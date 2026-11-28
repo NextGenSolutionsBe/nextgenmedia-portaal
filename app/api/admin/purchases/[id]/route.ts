@@ -7,6 +7,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import { laadAankoopActor, rechtenVoor, BEVESTIGD } from '@/lib/aankopen/rechten'
 import { bevestigAankoop } from '@/lib/aankopen/bewijs'
+import { aankoopRegels, nodigGoedkeuring } from '@/lib/aankopen/goedkeuring-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,7 +17,6 @@ export const dynamic = 'force-dynamic'
  * Aankopen, plus rechten per aanvraag (lib/aankopen/rechten.ts).
  */
 
-const THRESHOLD = 1000
 const UUID = /^[0-9a-f-]{36}$/i
 const VELDEN = ['title', 'description', 'amount_excl', 'vat_pct', 'supplier', 'category', 'entry_date'] as const
 type Veld = (typeof VELDEN)[number]
@@ -85,7 +85,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     }
 
     const incl = Number(nieuw.amount_excl) * (1 + Number(nieuw.vat_pct) / 100)
-    const needsApproval = incl > THRESHOLD
+    // De drempel en wie goedkeurt komen uit Werking en het dossier van de aanvrager (versie 3, fase 4).
+    const needsApproval = nodigGoedkeuring(incl, await aankoopRegels(admin, { userId: (p.requester_user_id as string | null) ?? null, email: (p.requester_email as string | null) ?? null }))
     const wasBevestigd = BEVESTIGD.includes(String(p.status))
     const materieel = MATERIEEL.some((v) => v in wijzigingen)
     const opmerking = tekst(b.opmerking)

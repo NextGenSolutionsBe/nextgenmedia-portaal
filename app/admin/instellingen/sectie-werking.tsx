@@ -7,6 +7,7 @@ import { Kop, OpslaanBalk, Groep, Veld, Getal, INP } from './ui'
 import { WerkingV3Groepen } from './sectie-werking-v3'
 import { GroepPresets } from './werking-presets'
 import { GroepUitvoering } from './groep-uitvoering'
+import { GroepMedewerkers } from './groep-medewerkers'
 
 /**
  * Werking (28 nov 2026): de afspraken van de nieuwe werking als instellingen.
@@ -309,6 +310,7 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
         </Rij>
       </Groep>
       <WerkingV3Groepen v={v} setV={setV} uit={uit} />
+      <GroepMedewerkers v={v.medewerkers} zet={(m) => setV((x) => ({ ...x, medewerkers: m }))} uit={uit} />
       </div>
 
       <OpslaanBalk vuil={vuil} bezig={ctx.bezig} onOpslaan={() => ctx.opslaan('werking', leesWerking(v), [])} onAnnuleer={() => setV(bron)} bijgewerkt={ctx.bijgewerkt.werking} />

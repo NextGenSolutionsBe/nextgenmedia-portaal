@@ -8,11 +8,11 @@ import { useRouter } from 'next/navigation'
 import { Plus, X, Loader2, Pencil, AlertTriangle, ArrowLeft } from 'lucide-react'
 import { toast } from 'sonner'
 import { readJson, fileTooBig, MAX_UPLOAD_MB } from '@/lib/upload'
+import { STANDAARD_MEDEWERKERS } from '@/lib/werking/medewerkers'
 
 const euro = (n: number) => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(n)
 const euro2 = (n: number) => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n)
 const CATEGORIES = ['Hardware', 'Software', 'Marketing', 'Materiaal', 'Reiskosten', 'Overige']
-const THRESHOLD = 1000
 
 /** De velden die bij het aanpassen vooringevuld en gewijzigd kunnen worden. */
 export type BewerkbareAanvraag = {
@@ -30,7 +30,10 @@ const LABEL: Record<string, string> = { title: 'Titel', description: 'Omschrijvi
  * `purchase` opent het meteen, vooringevuld, en toont vóór het opslaan een
  * overzicht van de wijzigingen; opslaan gebeurt pas na "Wijzigingen opslaan".
  */
-export function PurchaseForm({ purchase, onClose }: { purchase?: BewerkbareAanvraag; onClose?: () => void } = {}) {
+export function PurchaseForm({ purchase, onClose, regels }: { purchase?: BewerkbareAanvraag; onClose?: () => void; regels?: { drempel: number; altijd: boolean } } = {}) {
+  // Drempel uit Instellingen → Werking → Medewerkers; een medewerker heeft altijd een goedkeuring nodig (versie 3, fase 4).
+  const THRESHOLD = regels?.drempel ?? STANDAARD_MEDEWERKERS.aankopen.drempel_incl
+  const altijd = regels?.altijd ?? false
   const router = useRouter()
   const bewerken = !!purchase
   const [open, setOpen] = useState(bewerken)
@@ -52,7 +55,7 @@ export function PurchaseForm({ purchase, onClose }: { purchase?: BewerkbareAanvr
   const lbl = 'block text-xs font-medium text-gray-600 mb-1'
   const excl = leesGetal(form.amount_excl) ?? 0
   const incl = excl * (1 + (leesGetal(form.vat_pct) ?? 0) / 100)
-  const needsApproval = incl > THRESHOLD
+  const needsApproval = altijd || incl > THRESHOLD
   const wasBevestigd = !!purchase && BEVESTIGD.includes(purchase.status)
 
   const sluit = () => { setOpen(false); setOverzicht(false); onClose?.() }
@@ -139,7 +142,7 @@ export function PurchaseForm({ purchase, onClose }: { purchase?: BewerkbareAanvr
               </tbody>
             </table></KaartTabel></div>
             <div className={`text-sm rounded-lg px-3 py-2.5 border ${needsApproval ? 'bg-amber-50 border-amber-200' : 'bg-green-50 border-green-200'}`}>
-              Nieuw totaal incl. btw: <span className="font-semibold">{euro2(incl)}</span> · {needsApproval ? <span className="text-amber-700">boven €{THRESHOLD} → goedkeuring nodig</span> : <span className="text-green-700">onder €{THRESHOLD} → geen goedkeuring vereist</span>}
+              Nieuw totaal incl. btw: <span className="font-semibold">{euro2(incl)}</span> · {altijd ? <span className="text-amber-700">je vennoot keurt elke aankoop goed</span> : needsApproval ? <span className="text-amber-700">boven {euro(THRESHOLD)} → goedkeuring nodig</span> : <span className="text-green-700">onder {euro(THRESHOLD)} → geen goedkeuring vereist</span>}
             </div>
             <div><label className={lbl}>Interne opmerking (optioneel, komt in de geschiedenis)</label><input className={inp} value={opmerking} onChange={(e) => setOpmerking(e.target.value)} placeholder="bv. offerte aangepast door leverancier" /></div>
             {error && <div className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{error}</div>}
@@ -175,8 +178,9 @@ export function PurchaseForm({ purchase, onClose }: { purchase?: BewerkbareAanvr
             {excl > 0 && (
               <div className={`text-sm rounded-lg px-3 py-2.5 border ${needsApproval ? 'bg-amber-50 border-amber-200' : 'bg-green-50 border-green-200'}`}>
                 Incl. btw: <span className="font-semibold">{euro(incl)}</span> ·{' '}
-                {needsApproval ? <span className="text-amber-700">boven €{THRESHOLD} → goedkeuring door de twee andere zaakvoerders nodig</span>
-                  : <span className="text-green-700">onder €{THRESHOLD} → geen goedkeuring vereist</span>}
+                {altijd ? <span className="text-amber-700">de vennoot die je verlof goedkeurt, keurt ook deze aankoop goed</span>
+                  : needsApproval ? <span className="text-amber-700">boven {euro(THRESHOLD)} → goedkeuring door de andere zaakvoerders nodig</span>
+                  : <span className="text-green-700">onder {euro(THRESHOLD)} → geen goedkeuring vereist</span>}
               </div>
             )}
 

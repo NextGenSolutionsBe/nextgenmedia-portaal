@@ -9664,3 +9664,213 @@ DO $$ BEGIN
   END IF;
 END $$;
 CREATE INDEX IF NOT EXISTS webdesign_afgerond ON public.webdesign_change_requests (client_id, afgerond_op) WHERE afgerond_op IS NOT NULL;
+-- ── Werking versie 3, fase 4 (28 nov 2026) ──
+-- Medewerkers: vaste 1-op-1's, verlof en ziekte, de eerste keren nakijken,
+-- groeifase en gebroken afspraken. Enkel nieuwe kolommen en tabellen; niets
+-- bestaands verandert. RLS aan, enkel de service-role (zoals de rest van Personeel).
+
+-- Per medewerker: wie de 1-op-1's doet, het vaste blok in de agenda, wie het verlof goedkeurt, de groeifase.
+ALTER TABLE personeel ADD COLUMN IF NOT EXISTS een_op_een_door uuid;
+ALTER TABLE personeel ADD COLUMN IF NOT EXISTS een_op_een_reeks_id uuid;
+ALTER TABLE personeel ADD COLUMN IF NOT EXISTS verlof_goedkeurder uuid;
+ALTER TABLE personeel ADD COLUMN IF NOT EXISTS groeifase text;
+ALTER TABLE personeel ADD COLUMN IF NOT EXISTS groeifase_op timestamptz;
+ALTER TABLE personeel ADD COLUMN IF NOT EXISTS groeifase_door text;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'personeel_groeifase_check') THEN
+    ALTER TABLE personeel ADD CONSTRAINT personeel_groeifase_check CHECK (groeifase IS NULL OR groeifase IN ('nu', 'daarna', 'op_termijn'));
+  END IF;
+END $$;
+
+-- Verlof (aangevraagd door de medewerker, goedgekeurd door een vennoot) en ziekte (gezet door de vennoot).
+CREATE TABLE IF NOT EXISTS personeel_afwezigheid (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  personeel_id uuid NOT NULL REFERENCES personeel(id) ON DELETE CASCADE,
+  soort text NOT NULL CHECK (soort IN ('verlof', 'ziekte')),
+  van date NOT NULL,
+  tot date NOT NULL,
+  notitie text,
+  status text NOT NULL DEFAULT 'aangevraagd' CHECK (status IN ('aangevraagd', 'goedgekeurd', 'afgekeurd', 'ingetrokken')),
+  goedkeurder_user_id uuid,
+  aangevraagd_door text,
+  aangevraagd_door_user_id uuid,
+  beslist_door text,
+  beslist_door_user_id uuid,
+  beslist_op timestamptz,
+  opmerking text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT personeel_afwezigheid_periode CHECK (tot >= van)
+);
+CREATE INDEX IF NOT EXISTS personeel_afwezigheid_dagen ON personeel_afwezigheid (van, tot);
+CREATE INDEX IF NOT EXISTS personeel_afwezigheid_wie ON personeel_afwezigheid (personeel_id);
+ALTER TABLE personeel_afwezigheid ENABLE ROW LEVEL SECURITY;
+
+-- De eerste keren nakijken: wat ter controle staat, en wanneer een zaakvoerder de teller terugzette.
+CREATE TABLE IF NOT EXISTS nakijk_aanvragen (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  soort text NOT NULL CHECK (soort IN ('media_oplevering', 'media_content', 'solutions_audit', 'solutions_oplevering')),
+  ref text NOT NULL,
+  titel text NOT NULL,
+  href text,
+  aanvrager_user_id uuid NOT NULL,
+  aanvrager_naam text,
+  status text NOT NULL DEFAULT 'wacht' CHECK (status IN ('wacht', 'goedgekeurd', 'teruggestuurd', 'ingetrokken')),
+  beoordeeld_door text,
+  beoordeeld_door_user_id uuid,
+  beoordeeld_op timestamptz,
+  opmerking text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS nakijk_aanvragen_een_open ON nakijk_aanvragen (soort, ref) WHERE status = 'wacht';
+CREATE INDEX IF NOT EXISTS nakijk_aanvragen_wie ON nakijk_aanvragen (aanvrager_user_id, soort, status);
+ALTER TABLE nakijk_aanvragen ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS nakijk_terugzettingen (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  auth_user_id uuid NOT NULL,
+  soort text NOT NULL,
+  door text,
+  door_user_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS nakijk_terugzettingen_wie ON nakijk_terugzettingen (auth_user_id, soort);
+ALTER TABLE nakijk_terugzettingen ENABLE ROW LEVEL SECURITY;
+
+-- Deadline verschuiven vóór de deadline: reden, nieuwe deadline en oplossing (telt niet als gebroken).
+CREATE TABLE IF NOT EXISTS deadline_verschuivingen (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  item_id uuid,
+  team_taak_id uuid,
+  overleg_week date,
+  actie_id text,
+  titel text,
+  oude_deadline timestamptz NOT NULL,
+  nieuwe_deadline timestamptz NOT NULL,
+  reden text NOT NULL,
+  oplossing text NOT NULL,
+  door text,
+  door_user_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS deadline_verschuivingen_item ON deadline_verschuivingen (item_id);
+ALTER TABLE deadline_verschuivingen ENABLE ROW LEVEL SECURITY;
+
+-- Een deadline die al voorbij was en daarna nog verschoof (slepen, Dag afsluiten, Naar vandaag): de gemiste deadline blijft gekend.
+CREATE TABLE IF NOT EXISTS ag_gemiste_deadlines (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  item_id uuid NOT NULL,
+  deadline_op timestamptz NOT NULL,
+  titel text,
+  verschoven_naar timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT ag_gemiste_deadlines_uniek UNIQUE (item_id, deadline_op)
+);
+ALTER TABLE ag_gemiste_deadlines ENABLE ROW LEVEL SECURITY;
+CREATE OR REPLACE FUNCTION log_gemiste_deadline() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF OLD.deadline_op IS NOT NULL AND OLD.deadline_op < now() AND coalesce(OLD.status, '') <> 'klaar'
+     AND OLD.verwijderd_op IS NULL AND NEW.deadline_op IS DISTINCT FROM OLD.deadline_op THEN
+    INSERT INTO ag_gemiste_deadlines (item_id, deadline_op, titel, verschoven_naar)
+    VALUES (OLD.id, OLD.deadline_op, OLD.titel, NEW.deadline_op)
+    ON CONFLICT (item_id, deadline_op) DO NOTHING;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS ag_items_gemiste_deadline ON ag_items;
+CREATE TRIGGER ag_items_gemiste_deadline AFTER UPDATE OF deadline_op ON ag_items
+  FOR EACH ROW EXECUTE FUNCTION log_gemiste_deadline();
+
+-- Gebroken afspraken: enkel wat een vennoot bevestigde (of als "geen gebroken afspraak" wegzette). Nooit vanzelf.
+CREATE TABLE IF NOT EXISTS gebroken_afspraken (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  ref text NOT NULL,
+  bron text NOT NULL DEFAULT 'agenda' CHECK (bron IN ('agenda', 'overleg')),
+  item_id uuid,
+  persoon_user_id uuid NOT NULL,
+  persoon_naam text,
+  titel text NOT NULL,
+  deadline timestamptz NOT NULL,
+  status text NOT NULL CHECK (status IN ('geregistreerd', 'geen')),
+  nieuwe_afspraak text,
+  beslist_door text,
+  beslist_door_user_id uuid,
+  beslist_op timestamptz NOT NULL DEFAULT now(),
+  stap smallint CHECK (stap IS NULL OR stap BETWEEN 1 AND 3),
+  stap_gedaan_op timestamptz,
+  stap_gedaan_door text,
+  stap_ref text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT gebroken_afspraken_ref UNIQUE (ref)
+);
+ALTER TABLE gebroken_afspraken ADD COLUMN IF NOT EXISTS stap_gedaan_door_user_id uuid;
+CREATE INDEX IF NOT EXISTS gebroken_afspraken_wie ON gebroken_afspraken (persoon_user_id, deadline);
+ALTER TABLE gebroken_afspraken ENABLE ROW LEVEL SECURITY;
+
+-- Punten voor de volgende 1-op-1 (bv. de tweede gebroken afspraak binnen de telperiode).
+CREATE TABLE IF NOT EXISTS een_op_een_punten (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  personeel_id uuid NOT NULL REFERENCES personeel(id) ON DELETE CASCADE,
+  tekst text NOT NULL,
+  bron text,
+  bron_id uuid,
+  besproken_op timestamptz,
+  een_op_een_id uuid,
+  door text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS een_op_een_punten_wie ON een_op_een_punten (personeel_id);
+ALTER TABLE een_op_een_punten ENABLE ROW LEVEL SECURITY;
+
+-- Werkinstructies: een concept (enkel voor wie ze beheert) tot een zaakvoerder het publiceert.
+ALTER TABLE werkinstructies ADD COLUMN IF NOT EXISTS concept boolean NOT NULL DEFAULT false;
+ALTER TABLE werkinstructies ADD COLUMN IF NOT EXISTS gepubliceerd_op timestamptz;
+ALTER TABLE werkinstructies ADD COLUMN IF NOT EXISTS gepubliceerd_door text;
+-- De tekst "Onze waarden en afspraken" uit de opdracht als concept op de vaste pagina (enkel als er nog geen is).
+-- Een concept staat ook gearchiveerd: zo toont ook een oudere versie van de app het aan niemand
+-- (enkel wie beheert, met "Gearchiveerde tonen"). Publiceren zet beide terug.
+DO $$
+DECLARE nieuw uuid;
+DECLARE tekst text := $tekst$Onze vier waarden
+
+Snelheid. Snel en efficiënt werken, maar de kwaliteit lijdt er nooit onder.
+Afspraken. Geen verwachtingen. Is iets onduidelijk, vraag dan meteen: wat spreken we af?
+Integriteit. Doen wat je zegt. Lukt het niet, meld het op tijd, met een oplossing erbij.
+Eigenaarschap. Je draagt een heel project, niet alleen een taakje, en je denkt mee.
+
+Ook belangrijk: meedenken, eerlijke feedback, klanten ontzorgen, blijven verbeteren en loyaliteit.
+
+Als een afspraak niet lukt
+Een gebroken afspraak laten we nooit passeren, en we gaan niet in discussie over redenen. Het gesprek gaat altijd over de nieuwe afspraak.
+
+Meld je het vóór de deadline, met een reden, een nieuwe deadline en een oplossing, dan is het geen gebroken afspraak.
+Eerste keer: dezelfde dag een gesprek van 5 minuten. Wat was de afspraak, wat is er gebeurd, wat is de nieuwe afspraak?
+Tweede keer binnen een maand: dan is het een patroon. We bespreken het in de 1-op-1.
+Derde keer: twee vennoten zitten samen met de persoon en bekijken of de samenwerking klopt.
+
+Dit geldt ook voor de vennoten.
+
+Zo werken we samen
+
+Maandag tot vrijdag, 9 tot 17 uur, altijd op kantoor op Corda Campus.
+Intern communiceren via WhatsApp of op kantoor. Moet er iets gebeuren, dan maak je een taak in de app met een duidelijke titel en beschrijving, en je zegt dat je ze maakte.
+Op kantoor antwoord je binnen 30 minuten.
+Elke twee weken een 1-op-1 van een halfuur, ook als alles goed loopt.
+Je eerste vijf opleveringen worden nagekeken. Daarna verstuur je zelf.
+Verlof vraag je aan in de app: minstens twee weken vooraf voor een langere periode, twee werkdagen vooraf voor een losse dag.
+Ziek? Bel vóór 9 uur, geen bericht.
+Aankopen vraag je altijd eerst.
+Je werkt met je eigen toestel, met tweestapsverificatie op alles. Wachtwoorden staan enkel in de gedeelde wachtwoordmanager.
+Je tekent een geheimhoudingsclausule over klantgegevens, wachtwoorden en interne prijzen, ook voor na je vertrek.
+Werk tonen op je eigen sociale media mag, als NextGen erbij staat. Bij Solutions vraag je eerst toestemming aan de klant, en je toont nooit klantgegevens of interne schermen.
+Elke klant krijgt binnen één werkdag een eerste antwoord.$tekst$;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM werkinstructies WHERE soort = 'afspraken') THEN
+    INSERT INTO werkinstructies (titel, inhoud, soort, versie, concept, gearchiveerd_op, gemaakt_door, gewijzigd_door)
+    VALUES ('Onze waarden en afspraken', tekst, 'afspraken', 1, true, now(), 'De app (concept uit de opdracht)', 'De app (concept uit de opdracht)')
+    RETURNING id INTO nieuw;
+    INSERT INTO werkinstructie_versies (instructie_id, versie, titel, inhoud, opgeslagen_door)
+    VALUES (nieuw, 1, 'Onze waarden en afspraken', tekst, 'De app (concept uit de opdracht)');
+  END IF;
+END $$;

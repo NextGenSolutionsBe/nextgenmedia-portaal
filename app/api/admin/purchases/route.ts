@@ -4,7 +4,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { FOUNDER_EMAILS } from '@/lib/founders'
+import { aankoopRegels, nodigGoedkeuring } from '@/lib/aankopen/goedkeuring-server'
 import { randomUUID } from 'crypto'
 import { bevestigAankoop, volgendNummer } from '@/lib/aankopen/bewijs'
 import { laadAankoopActor, rechtenVoor } from '@/lib/aankopen/rechten'
@@ -12,21 +12,16 @@ import { laadAankoopActor, rechtenVoor } from '@/lib/aankopen/rechten'
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
 
-const THRESHOLD = 1000          // € incl. btw — boven deze drempel is goedkeuring nodig
 const BUCKET = 'contracts'
 
-// Wie moet er goedkeuren: de zaakvoerders behalve de aanvrager.
-function requiredApprovers(requesterEmail: string | null): string[] {
-  const req = (requesterEmail ?? '').toLowerCase()
-  return FOUNDER_EMAILS.filter((e) => e.toLowerCase() !== req)
-}
-
-async function recomputeStatus(admin: ReturnType<typeof createAdminSupabaseClient>, purchaseId: string, requesterEmail: string | null, needsApproval: boolean): Promise<string> {
+// Wie moet er goedkeuren en vanaf welk bedrag (versie 3, fase 4): zie lib/aankopen/goedkeuring-server.ts.
+// Een zaakvoerder: de andere zaakvoerders boven de drempel uit Werking. Een medewerker: altijd, de vennoot van zijn verlof.
+async function recomputeStatus(admin: ReturnType<typeof createAdminSupabaseClient>, purchaseId: string, goedkeurders: string[], needsApproval: boolean): Promise<string> {
   if (!needsApproval) return 'approved_under_threshold'
   const { data: appr } = await admin.from('purchase_approvals').select('approver_email, decision').eq('purchase_id', purchaseId)
   const rows = appr ?? []
   if (rows.some((a) => a.decision === 'rejected')) return 'rejected'
-  const required = requiredApprovers(requesterEmail).map((e) => e.toLowerCase())
+  const required = goedkeurders.map((e) => e.toLowerCase())
   const approved = new Set(rows.filter((a) => a.decision === 'approved').map((a) => (a.approver_email ?? '').toLowerCase()))
   return required.every((e) => approved.has(e)) ? 'approved' : 'pending'
 }
@@ -48,11 +43,11 @@ export async function POST(req: NextRequest) {
     if (!link.ok) return NextResponse.json({ error: link.fout }, { status: 400 })
 
     const incl = amountExcl * (1 + vatPct / 100)
-    const needsApproval = incl > THRESHOLD
+    const admin = createAdminSupabaseClient()
+    const regels = await aankoopRegels(admin, { userId: actor.id, email: actor.email ?? null })
+    const needsApproval = nodigGoedkeuring(incl, regels)
     const isConcept = fd.get('concept') === 'true'
     const status = isConcept ? 'concept' : needsApproval ? 'pending' : 'approved_under_threshold'
-
-    const admin = createAdminSupabaseClient()
 
     // Optionele bijlage
     let attachmentPath: string | null = null
@@ -119,7 +114,8 @@ export async function PATCH(req: NextRequest) {
       if ((p.requester_email ?? '').toLowerCase() === (actor.email ?? '').toLowerCase()) {
         return NextResponse.json({ error: 'Je kan je eigen aanvraag niet goedkeuren' }, { status: 400 })
       }
-      if (!requiredApprovers(p.requester_email).map(e => e.toLowerCase()).includes((actor.email ?? '').toLowerCase())) {
+      const regels = await aankoopRegels(admin, { userId: p.requester_user_id ?? null, email: p.requester_email ?? null })
+      if (!regels.goedkeurders.includes((actor.email ?? '').toLowerCase())) {
         return NextResponse.json({ error: 'Je goedkeuring is niet vereist voor deze aanvraag' }, { status: 400 })
       }
       // upsert beslissing (één per goedkeurder)
@@ -128,7 +124,7 @@ export async function PATCH(req: NextRequest) {
       if (existing) await admin.from('purchase_approvals').update(payload).eq('id', existing.id)
       else await admin.from('purchase_approvals').insert(payload)
 
-      const newStatus = await recomputeStatus(admin, purchase_id, p.requester_email, p.needs_approval)
+      const newStatus = await recomputeStatus(admin, purchase_id, regels.goedkeurders, p.needs_approval)
       await admin.from('purchases').update({ status: newStatus }).eq('id', purchase_id)
       // Beide zaakvoerders akkoord → officieel bevestigd → bewijsdocument (best-effort, één keer per versie).
       if (newStatus === 'approved') { try { await bevestigAankoop(admin, purchase_id, actor.email ?? null) } catch (e) { console.error('[purchases] bewijs:', e instanceof Error ? e.message : e) } }

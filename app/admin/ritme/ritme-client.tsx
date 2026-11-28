@@ -10,6 +10,8 @@ import {
   type Actiepunt, type AgendaKey, type Belofte, type Stem, type ScorecardInstellingen, type Week,
 } from '@/lib/ritme/model'
 import { DOMEINEN, domeinLabel, isEigenaar, eindUur } from '@/lib/werking/instellingen'
+import { DeadlineVerschuiven } from '@/components/admin/deadline-verschuiven'
+import { zoneNaarIso } from '@/lib/meetings/model'
 
 const TABS = [['scorecard', 'Scorecard'], ['overleg', 'Weekoverleg'], ['doelen', 'Kwartaaldoelen'], ['beslissingen', 'Beslissingen'], ['beloftes', 'Beloftes']] as const
 type Tab = (typeof TABS)[number][0]
@@ -155,6 +157,8 @@ function Weekoverleg() {
   }
   return (
     <div className="space-y-3">
+      {/* Versie 3, fase 4: de gebroken afspraken van de vennoten staan bovenaan het weekoverleg. */}
+      <GebrokenVennoten />
       {m && (
         <div className="card-base flex items-center gap-2 flex-wrap text-sm">
           <span className="text-gray-700">{m.reeks_id ? 'Vast moment' : 'Voorstel'}: <b>{DAG_LANG[m.dag - 1]} {m.van}–{eindUur(m.van, m.duur_min)}</b>, de drie vennoten</span>
@@ -199,6 +203,7 @@ function Weekoverleg() {
               <li key={a.id} className="py-2 flex items-start gap-2 text-sm">
                 <input type="checkbox" className="mt-1" checked={!!a.klaar} onChange={(e) => post({ actie: 'overleg.actie_wijzig', id: a.id, klaar: e.target.checked })} aria-label={`${a.tekst} afvinken`} />
                 <span className={`flex-1 ${a.klaar ? 'line-through text-gray-400' : ''}`}>{a.tekst}<span className="block text-xs text-gray-500">{a.wie}{a.aan_wie ? ` belooft aan ${a.aan_wie}` : ''}{a.tegen ? ` · tegen ${dagKort(a.tegen)}` : ''}{taak ? ' · taak gemaakt' : ''}</span></span>
+                {!taak && !a.klaar && a.tegen && <DeadlineVerschuiven klein doel={{ soort: 'overleg', id: a.id, week }} deadline={zoneNaarIso(a.tegen, '23:59')} onKlaar={() => laad()} />}
                 {!taak && !a.klaar && <button type="button" onClick={() => setTaakVoor(a)} className="text-xs inline-flex items-center gap-1 text-gray-600 hover:text-gray-900"><ListPlus className="h-3.5 w-3.5" />Taak</button>}
                 <button type="button" onClick={() => post({ actie: 'overleg.actie_wijzig', id: a.id, weg: true })} className="h-7 w-7 rounded-lg hover:bg-gray-100 flex items-center justify-center text-gray-400" aria-label="Weghalen"><Trash2 className="h-3.5 w-3.5" /></button>
               </li>
@@ -418,7 +423,8 @@ function BeslissingVenster({ ik, domeinen, drempel, onSluit, onBewaard }: { ik: 
 
 function Beloftes() {
   const [d, setD] = useState<{ beloftes: Belofte[]; vandaag: string } | null>(null)
-  useEffect(() => { api<{ beloftes: Belofte[]; vandaag: string }>('/api/admin/ritme?deel=beloftes').then(setD).catch((e) => toast.error(e.message)) }, [])
+  const laadB = useCallback(() => { api<{ beloftes: Belofte[]; vandaag: string }>('/api/admin/ritme?deel=beloftes').then(setD).catch((e) => toast.error(e.message)) }, [])
+  useEffect(() => { laadB() }, [laadB])
   if (!d) return <div className="card-base py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
   const groepen = beloftesPerPersoon(d.beloftes, d.vandaag)
   return (
@@ -428,9 +434,23 @@ function Beloftes() {
       {!groepen.length ? <p className="text-sm text-gray-500">Geen open beloftes.</p> : groepen.map((g) => (
         <div key={g.wie}>
           <div className="flex items-baseline gap-2"><span className="font-semibold text-sm">{g.wie}</span><span className="text-xs text-gray-500">{g.open} open{g.teLaat ? ` · ${g.teLaat} te laat` : ''}</span></div>
-          <ul className="mt-1 space-y-0.5">{g.lijst.map((b) => <li key={b.id} className="text-sm flex gap-2"><span className="flex-1">{b.wat} <span className="text-gray-500">· aan {b.aan_wie}</span></span>{b.tegen && <span className={`text-xs shrink-0 ${b.teLaat ? 'text-red-700 font-semibold' : 'text-gray-500'}`}>{b.teLaat ? 'te laat · ' : ''}{dagKort(b.tegen)}</span>}</li>)}</ul>
+          <ul className="mt-1 space-y-0.5">{g.lijst.map((b) => <li key={b.id} className="text-sm flex flex-wrap gap-x-2 gap-y-0.5"><span className="flex-1 min-w-0">{b.wat} <span className="text-gray-500">· aan {b.aan_wie}</span></span>{b.tegen && <span className={`text-xs shrink-0 ${b.teLaat ? 'text-red-700 font-semibold' : 'text-gray-500'}`}>{b.teLaat ? 'te laat · ' : ''}{dagKort(b.tegen)}</span>}{b.tegen && !b.klaar && b.bron && <DeadlineVerschuiven klein doel={b.bron === 'overleg' ? { soort: 'overleg', id: b.id, week: b.week } : { soort: 'team_taak', id: b.id }} deadline={zoneNaarIso(b.tegen, b.bron === 'overleg' ? '23:59' : '17:00')} onKlaar={() => laadB()} />}</li>)}</ul>
         </div>
       ))}
+    </div>
+  )
+}
+
+// ── Gebroken afspraken van de vennoten (versie 3, fase 4) ───────────────────
+
+function GebrokenVennoten() {
+  const [d, setD] = useState<{ lijst: { id: string; naam: string | null; titel: string; deadline: string; nieuwe_afspraak: string | null }[]; telperiode: number } | null>(null)
+  useEffect(() => { api<NonNullable<typeof d>>('/api/admin/medewerkers?deel=vennoten').then(setD).catch(() => setD(null)) }, [])
+  if (!d?.lijst.length) return null
+  return (
+    <div className="card-base ring-1 ring-red-200">
+      <div className="label-mono text-red-700 mb-1">Gebroken afspraken van vennoten, laatste {d.telperiode} dagen</div>
+      <ul className="text-sm space-y-1">{d.lijst.map((g) => <li key={g.id}><b>{(g.naam ?? '').split(' ')[0]}</b>: {g.titel} <span className="text-gray-500">· deadline {dagKort(new Date(g.deadline).toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' }))}{g.nieuwe_afspraak ? ` · nieuwe afspraak: ${g.nieuwe_afspraak}` : ''}</span></li>)}</ul>
     </div>
   )
 }

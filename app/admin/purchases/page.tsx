@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic'
 
 import { createClient, createAdminSupabaseClient, trySignedUrl } from '@/lib/supabase/server'
 import { ShoppingCart, Clock, Archive } from 'lucide-react'
-import { FOUNDER_EMAILS } from '@/lib/founders'
+import { aankoopRegels, type AankoopRegels } from '@/lib/aankopen/goedkeuring-server'
 import { laadAankoopActor, rechtenVoor } from '@/lib/aankopen/rechten'
 import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
 import { pastBijFilter } from '@/lib/bedrijven/model'
@@ -50,24 +50,34 @@ export default async function PurchasesPage() {
   const urls: Record<string, string | null> = {}
   await Promise.all(alle.filter(p => p.attachment_path).map(async p => { urls[p.id] = await trySignedUrl(admin, 'contracts', p.attachment_path) }))
 
+  // Wie goedkeurt (versie 3, fase 4): per aanvrager uit Werking en zijn dossier. Eén keer per aanvrager.
+  const aanvragers = [...new Map(alle.map((p) => [`${p.requester_user_id ?? ''}|${(p.requester_email ?? '').toLowerCase()}`, { userId: p.requester_user_id ?? null, email: p.requester_email ?? null }])).entries()]
+  const [ikRegels, ...perAanvrager] = await Promise.all([
+    aankoopRegels(admin, { userId: user?.id ?? null, email: currentEmail }),
+    ...aanvragers.map(([, a]) => aankoopRegels(admin, a)),
+  ])
+  const regelsMap = new Map<string, AankoopRegels>(aanvragers.map(([k], i) => [k, perAanvrager[i]]))
+  const regelsVan = (p: Purchase) => regelsMap.get(`${p.requester_user_id ?? ''}|${(p.requester_email ?? '').toLowerCase()}`) ?? ikRegels
   const me = currentEmail.toLowerCase()
   const needsMe = purchases.filter(p => p.status === 'pending'
-    && FOUNDER_EMAILS.filter(e => e.toLowerCase() !== (p.requester_email ?? '').toLowerCase()).map(e => e.toLowerCase()).includes(me)
+    && regelsVan(p).goedkeurders.includes(me)
     && !(approvalsByPurchase[p.id] ?? []).some(a => a.approver_email.toLowerCase() === me))
 
   const render = (list: Purchase[], archief = false) => list.map(p => (
     <PurchaseCard key={p.id} purchase={p} approvals={approvalsByPurchase[p.id] ?? []} currentEmail={currentEmail} attachmentUrl={urls[p.id] ?? null}
-      rechten={rechtenVan(p)} certificaten={certByPurchase[p.id] ?? []} wijzigingen={editsByPurchase[p.id] ?? []} archief={archief} />
+      rechten={rechtenVan(p)} certificaten={certByPurchase[p.id] ?? []} wijzigingen={editsByPurchase[p.id] ?? []} archief={archief}
+      goedkeurders={regelsVan(p).goedkeurders} regels={{ drempel: regelsVan(p).drempel, altijd: !regelsVan(p).isZaakvoerder }} />
   ))
+  const euroNl = (n: number) => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(n)
 
   return (
     <div className="space-y-6 animate-fade-in">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
           <h1 className="text-xl sm:text-2xl font-semibold">Aankopen</h1>
-          <p className="text-sm text-gray-500 mt-0.5">Aankopen boven €1.000 (incl. btw) vereisen goedkeuring van de twee andere zaakvoerders</p>
+          <p className="text-sm text-gray-500 mt-0.5">{ikRegels.isZaakvoerder ? `Boven ${euroNl(ikRegels.drempel)} (incl. btw) keuren de andere zaakvoerders goed. Een aankoop van een medewerker keurt altijd zijn vennoot goed.` : 'Elke aankoop vraag je eerst: de vennoot die je verlof goedkeurt, keurt ze goed.'}</p>
         </div>
-        <PurchaseForm />
+        <PurchaseForm regels={{ drempel: ikRegels.drempel, altijd: !ikRegels.isZaakvoerder }} />
       </div>
 
       <FoundersSetup />

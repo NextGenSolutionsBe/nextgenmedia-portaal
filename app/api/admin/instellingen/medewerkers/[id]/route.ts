@@ -8,6 +8,7 @@ import { eisHoofdbeheerder } from '@/lib/instellingen/api'
 import { STAFF_ROLLEN } from '@/lib/instellingen/model'
 import { isAdminId, adminUid, BAN_DUUR } from '@/lib/instellingen/medewerkers'
 import { netteBedrijven, bedrijvenLabel } from '@/lib/team/rollen'
+import { zonderDealwaarden } from '@/lib/werking/medewerkers'
 
 export const dynamic = 'force-dynamic'
 
@@ -107,6 +108,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     // Fase 4: toegang per bedrijf, rolsjabloon, start- en einddatum.
     if (Array.isArray(b.bedrijven)) { const bd = netteBedrijven(b.bedrijven); patch.bedrijven = bd.length ? bd : null; wijzigingen.push(`toegang → ${bedrijvenLabel(bd)}`) }
     if ('rol_sjabloon' in b) { patch.rol_sjabloon = typeof b.rol_sjabloon === 'string' && /^[a-z][a-z0-9_]{1,40}$/.test(b.rol_sjabloon) ? b.rol_sjabloon : null; wijzigingen.push(`sjabloon → ${patch.rol_sjabloon ?? 'geen'}`) }
+    // Uitvoerder Solutions ziet nooit dealwaarden of cijfers (versie 3, fase 4): de pipeline gaat er altijd af.
+    if ('permissions' in patch || 'rol_sjabloon' in patch) {
+      const { data: huidig } = await admin.from('staff_members').select('permissions, rol_sjabloon').eq('id', id).maybeSingle()
+      const h = huidig as { permissions?: string[] | null; rol_sjabloon?: string | null } | null
+      const sjabloonNa = 'rol_sjabloon' in patch ? (patch.rol_sjabloon as string | null) : h?.rol_sjabloon ?? null
+      const perms = (patch.permissions as string[] | undefined) ?? h?.permissions ?? []
+      const zonder = zonderDealwaarden(perms, sjabloonNa)
+      if (zonder.length !== perms.length) { patch.permissions = zonder; wijzigingen.push('zonder pipeline en cijfers (Uitvoerder Solutions)') }
+    }
     for (const veld of ['start_datum', 'eind_datum'] as const) {
       if (!(veld in b)) continue
       const v = b[veld]

@@ -7,6 +7,7 @@ import { inspreekPrompt, leesInspreekVoorstel, type InspreekContext } from '@/li
 import { mijnDeadlines } from '@/lib/agenda/deadlines-server'
 import { reeksenInBereik, laadBeschikbaarheid } from '@/lib/agenda/team-server'
 import type { Bezet } from '@/lib/agenda/team'
+import { afwezigheidInBereik } from '@/lib/team/medewerkers-server'
 import { MAX_VERPLAATS } from '@/lib/agenda/dag-afsluiten'
 import { schoonDocJson, vulDocAan, BEELD_PAD, BEELD_TYPES, MAX_BEELD, type DocNode } from '@/lib/agenda/doc-opmaak'
 import {
@@ -139,11 +140,14 @@ async function bereik(admin: Admin, k: Kijker, van: string | null, tot: string |
   // (af als het dubbel in ClickUp af is).
   // Teamweergave: wat je niet mag zien maar tijd inneemt, als "Bezet" (zonder titel).
   const bezet: Bezet[] | undefined = team ? [] : undefined
-  const [items, reeksen] = await Promise.all([
+  const [items, reeksen, afwezig] = await Promise.all([
     metToegewezen(admin, ruw.filter((r) => !r.clickup_id || !mt.clickupIds.has(r.clickup_id)), z, { subtaken: true, bezet }),
     // Vaste blokken en herhalende afspraken of taken (enkel de keren in deze periode).
     reeksenInBereik(admin, z, van, tot, bezet).catch(() => [] as Item[]),
+    // Goedgekeurd verlof als Bezet, ziekte als Afwezig (versie 3, fase 4), zonder wat of waarom.
+    team ? afwezigheidInBereik(admin, van, tot).catch(() => []) : Promise.resolve([]),
   ])
+  if (bezet) bezet.push(...afwezig)
   const meetings = metMeetingStatus(mt.items, ruw.filter((r) => r.clickup_id && mt.clickupIds.has(r.clickup_id)), mt.perClickup)
   return { items: [...items, ...meetings, ...shoots, ...reeksen], ...(team ? { bezet, beschikbaarheid } : {}) }
 }

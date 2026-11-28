@@ -7,6 +7,7 @@ import { leesMedia } from '@/lib/content/stil-akkoord-server'
 import { extraRondeOpen } from '@/lib/contentplanning/kwartaal'
 import { waitUntil } from '@vercel/functions'
 import { planRonde } from '@/lib/content/metricool-plannen-server'
+import { contentControle } from '@/lib/team/nakijken-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -38,6 +39,9 @@ export async function POST(req: NextRequest) {
       const { data: oud } = await admin.from('social_content_items').select('status, rondes, reviewed_at, extra_ronde_bevestigd_op').eq('id', String(id ?? '')).maybeSingle()
       const max = (await leesMedia(admin)).rondes
       if (oud && extraRondeOpen(oud, max)) return NextResponse.json({ error: `Dit is aanpassingsronde ${oud.rondes}. Er zitten er ${max} in per post: bevestig eerst dat we deze ronde doen.`, bevestigen: true }, { status: 409 })
+      // De eerste keren nakijken (versie 3, fase 4): per klant en maand ter controle.
+      const controle = await contentControle(admin, user.id, String(id ?? ''))
+      if (controle) return NextResponse.json(controle.body, { status: controle.status })
     }
 
     // Een mens kiest de status: het label "geen reactie" hoort er dan niet meer bij.

@@ -9,6 +9,7 @@ import { STANDAARD_METRICOOL, STANDAARD_KLANTEN, STANDAARD_AANWERVEN, leesMetric
 
 import { STANDAARD_PRESETS, leesPresets, type PresetInstellingen } from './presets'
 import { STANDAARD_UITVOERING, leesUitvoering, type UitvoeringInstellingen } from './uitvoering'
+import { STANDAARD_MEDEWERKERS, leesMedewerkers, type MedewerkerInstellingen } from './medewerkers'
 
 // ── Domeinen (fase 1) ───────────────────────────────────────────────────────
 
@@ -87,6 +88,8 @@ export type WerkingInstellingen = {
   aanwerven: AanwervenInstellingen
   /** Presets in de offerte-editor en de brandingpakketten (versie 3, fase 6a): lib/werking/presets.ts. */
   presets: PresetInstellingen
+  /** Medewerkers (versie 3, fase 4): 1-op-1's, verlof, nakijken, aankopen en gebroken afspraken. */
+  medewerkers: MedewerkerInstellingen
 }
 
 /** Bouwcapaciteit (fase 8): hoeveel dagen per week iemand bouwt en hoeveel workflows tegelijk. Leeg = nog niet ingesteld. */
@@ -214,6 +217,7 @@ export const STANDAARD_WERKING: WerkingInstellingen = {
   klanten: STANDAARD_KLANTEN,
   aanwerven: STANDAARD_AANWERVEN,
   presets: STANDAARD_PRESETS,
+  medewerkers: STANDAARD_MEDEWERKERS,
 }
 
 // ── Nakijken ────────────────────────────────────────────────────────────────
@@ -373,6 +377,7 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
     klanten: leesKlanten(r.klanten),
     aanwerven: leesAanwerven(r.aanwerven),
     presets: leesPresets(r.presets),
+    medewerkers: leesMedewerkers(r.medewerkers),
   }
 }
 

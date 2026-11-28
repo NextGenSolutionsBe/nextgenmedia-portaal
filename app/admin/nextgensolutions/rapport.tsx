@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { AlertTriangle, Check, FileText, Layers, Loader2, Plus, Sparkles, Trash2, Unlink, Lock, Unlock } from 'lucide-react'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
+import { naControleJson } from '@/components/admin/ter-controle'
 import {
   urenPerWeek, workflowUren, voorstelVoor, binnenVork, waaromNietApart, waaromNietAfronden, terugverdienMaanden,
   type Proces, type Workflow, type Prijzen, type ProcesVoorstel, type Betrokkene,
@@ -14,9 +15,13 @@ import { Venster, eur, inp, lbl } from './ui'
 
 type Data = { deal: RapportDeal; processen: Proces[]; workflows: Workflow[]; prijzen: Prijzen }
 const API = '/api/admin/nextgensolutions/levering/rapport'
+/** Afgehandeld via Ter controle (de eerste keren nakijken): geen foutmelding tonen. */
+class TerControle extends Error {}
+
 async function doe(body: Record<string, unknown>) {
   const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const j = await r.json().catch(() => ({}))
+  if (r.status === 409 && (await naControleJson(j))) throw new TerControle('Ter controle')
   if (!r.ok) throw new Error(j.error || 'Mislukt')
   return j as Record<string, unknown>
 }
@@ -45,7 +50,7 @@ export function RapportVenster({ dealId, onSluit }: { dealId: string; onSluit: (
   const stap = async (sleutel: string, body: Record<string, unknown>, melding?: string) => {
     setBezig(sleutel)
     try { await doe({ deal: dealId, ...body }); if (melding) toast.success(melding); await laad(); return true }
-    catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setBezig(null) }
+    catch (e) { if (!(e instanceof TerControle)) toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setBezig(null) }
   }
   if (!d) return <Venster titel="Auditrapport" onSluit={onSluit} breed><div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div></Venster>
 

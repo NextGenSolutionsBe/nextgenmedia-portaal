@@ -18,6 +18,10 @@ export type Werkinstructie = {
   updated_at: string
   /** 'afspraken' = de vaste pagina met gedragsafspraken en rolverdeling (fase 7, punt 96), bovenaan en te bevestigen. */
   soort?: 'instructie' | 'afspraken'
+  /** Versie 3, fase 4: een concept zien enkel wie beheert, tot een zaakvoerder het publiceert. Pas dan vraagt de app te lezen of te bevestigen. */
+  concept?: boolean
+  gepubliceerd_op?: string | null
+  gepubliceerd_door?: string | null
 }
 
 export type InstructieInvoer = Pick<Werkinstructie, 'titel' | 'inhoud' | 'bedrijf' | 'dienst_slug' | 'rol_sjabloon'> & { soort: 'instructie' | 'afspraken' }
@@ -65,3 +69,6 @@ export const LEES_LABEL: Record<LeesStand, string> = { gelezen: 'Gelezen', nieuw
 /** Vaste pagina's (gedragsafspraken) eerst, dan alfabetisch. */
 export const sorteerInstructies = <T extends Pick<Werkinstructie, 'titel' | 'soort'>>(l: T[]): T[] =>
   [...l].sort((a, b) => Number(b.soort === 'afspraken') - Number(a.soort === 'afspraken') || a.titel.localeCompare(b.titel, 'nl'))
+
+/** Moet iemand dit nog lezen of bevestigen? Nooit een concept of iets wat gearchiveerd is. */
+export const vraagtLezen = (i: Pick<Werkinstructie, 'concept' | 'gearchiveerd_op'>) => !i.concept && !i.gearchiveerd_op

@@ -13,6 +13,7 @@ import { welkomstMail } from '@/lib/klant-account'
 import { mailVoorstel } from '@/lib/algemene-contracten/model'
 import { aanhefVoor, adresSleutel, alleGebruikers, extraAdressen, metAanhef, standaardKeuze, type Ontvanger } from '@/lib/opleveringen-ontvangers'
 import { standaardShootKeuze } from '@/lib/shoots/model'
+import { naControle } from '@/components/admin/ter-controle'
 
 // Eén gedeelde mailcomponent voor ALLE handmatige mails (klant/contract/taak/
 // toegang/algemeen). Altijd preview + handmatige bevestiging; nooit automatisch.
@@ -397,8 +398,10 @@ export function MailDialog({ context, onClose, onSent }: { context: MailContext;
       } else if (context.type === 'ngs_workflow') {
         res = await fetch('/api/admin/email/send', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ to_email: toEmail, to_client_id: wfKlant, subject, body, cta_text: ctaText || null, cta_link: ctaLink || null, kind: 'ngs_workflow', verzend_sleutel: sleutel, merk }),
+          body: JSON.stringify({ to_email: toEmail, to_client_id: wfKlant, subject, body, cta_text: ctaText || null, cta_link: ctaLink || null, kind: 'ngs_workflow', workflow_id: context.workflowId, verzend_sleutel: sleutel, merk }),
         })
+        // De eerste keren nakijken: eerst ter controle, dan pas versturen.
+        if (res.status === 409 && (await naControle(res.clone()))) return
         const j = await res.clone().json().catch(() => ({}))
         if (res.ok && j.id) {
           // Op de workflow: video bij de klant. Lukt dat niet, dan is de mail toch vertrokken.

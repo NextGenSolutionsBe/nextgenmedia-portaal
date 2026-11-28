@@ -10,6 +10,7 @@ import { RapportFout, laadRapport, auditLijst, rapportActie } from '@/lib/ngs/au
 import { voorstelRapport } from '@/lib/ngs/audit-ai'
 import { maakRapportPdf } from '@/lib/ngs/rapport-pdf'
 import { leesInstellingen } from '@/lib/instellingen/laden'
+import { auditControle } from '@/lib/team/nakijken-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -73,6 +74,11 @@ export async function POST(req: NextRequest) {
       const notities = typeof b.audit_notities === 'string' ? b.audit_notities : r.deal.audit_notities ?? ''
       const briefing = typeof b.briefing_notities === 'string' ? b.briefing_notities : r.deal.briefing_notities ?? ''
       return NextResponse.json({ ok: true, voorstel: await voorstelRapport({ notities, briefing, klant: r.deal.bedrijf }) })
+    }
+    // De eerste keren nakijken (versie 3, fase 4): afronden = klaar voor de klant, dus eerst ter controle.
+    if (b.actie === 'afronden') {
+      const controle = await auditControle(admin, user.id, b.deal)
+      if (controle) return NextResponse.json(controle.body, { status: controle.status })
     }
     const antwoord = await rapportActie(admin, b, door)
     if (['afronden', 'heropen', 'samenvoegen', 'voorstel.overnemen'].includes(String(b.actie))) {

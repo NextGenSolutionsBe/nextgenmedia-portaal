@@ -237,7 +237,11 @@ export function statusLabel(status: string | null | undefined): string {
 
 // ── 94. Beloftes ────────────────────────────────────────────────────────────
 
-export type Belofte = { id: string; wat: string; wie: string | null; aan_wie: string; tegen: string | null; klaar: boolean }
+export type Belofte = {
+  id: string; wat: string; wie: string | null; aan_wie: string; tegen: string | null; klaar: boolean
+  /** Waar ze staat (versie 3, fase 4: om de deadline te verschuiven): een teamtaak, of een actiepunt van het weekoverleg van die week. */
+  bron?: 'taak' | 'overleg'; week?: string
+}
 
 /** Per persoon de open beloftes, wat te laat is eerst. */
 export function beloftesPerPersoon(l: Belofte[], vandaag: string): { wie: string; open: number; teLaat: number; lijst: (Belofte & { teLaat: boolean })[] }[] {
