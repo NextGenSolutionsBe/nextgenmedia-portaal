@@ -369,14 +369,14 @@ export async function buildNotifications(): Promise<Notif[]> {
     } catch { /* kolommen bestaan pas na de migratie */ }
   })
 
-  // Bouwcapaciteit (nieuwe werking fase 8): meer workflows gepland of in bouw dan iemand aankan.
+  // Bouwcapaciteit (versie 3, fase 9): meer workflows in bouw, of meer dan een volle ronde in de wachtrij, dan de bouwer tegelijk aankan. Nazorg telt niet.
   blok(async (out) => {
     try {
-      const { capaciteitStand } = await import('@/lib/ritme/doelen-server')
-      for (const c of (await capaciteitStand(admin)).filter((x) => x.rood)) {
+      const { bouwNu } = await import('@/lib/werk/capaciteit-v3-server')
+      for (const c of (await bouwNu(admin)).filter((x) => x.rood)) {
         out.push({
-          id: `bouwcapaciteit:${c.naam}:${c.gepland}`, kind: 'ngs', priority: 'high',
-          title: `Bouw vol: ${c.naam} heeft ${c.gepland} workflows gepland of in bouw en kan er ${String(c.capaciteit).replace('.', ',')} aan`,
+          id: `bouwcapaciteit:${c.naam}:${c.inBouw}:${c.wachtrij}`, kind: 'ngs', priority: 'high',
+          title: `Bouw vol: ${c.naam} heeft ${c.inBouw} in bouw en ${c.wachtrij} in de wachtrij, en bouwt er ${c.tegelijk} tegelijk`,
           date: null, href: '/admin/nextgensolutions/levering',
         })
       }
@@ -449,13 +449,15 @@ export type OpvolgItem = {
   taak?: OpvolgTaak | null
   /** Om een taak bij deze regel te maken. */
   nieuweTaak?: TaakVoorstel | null
+  /** Een knop bij de regel (POST naar `url` met `body`), bv. Doorgeven aan Solutions. */
+  actie?: { label: string; url: string; body: Record<string, unknown>; klaar: string } | null
 }
-export type OpvolgGroep = { key: 'aanvragen' | 'contracten' | 'tegentekenen' | 'facturen' | 'mails' | 'meetings' | 'projecten' | 'content' | 'onderhoud' | 'opleveringen' | 'offertes' | 'verlengen' | 'levering' | 'shoots'; titel: string; totaal: number; items: OpvolgItem[]; alles: string; leeg: string }
+export type OpvolgGroep = { key: 'aanvragen' | 'contracten' | 'tegentekenen' | 'facturen' | 'mails' | 'meetings' | 'projecten' | 'content' | 'onderhoud' | 'opleveringen' | 'offertes' | 'verlengen' | 'levering' | 'shoots' | 'betalingen'; titel: string; totaal: number; items: OpvolgItem[]; alles: string; leeg: string }
 
 const OPVOLG_MAX = 5
 const dagKort = (d: string) => new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
 
-export async function buildOpvolging(modules: string[] | null, weergave: BedrijfFilter = 'alles'): Promise<OpvolgGroep[]> {
+export async function buildOpvolging(modules: string[] | null, weergave: BedrijfFilter = 'alles', opties: { ikNaam?: string | null } = {}): Promise<OpvolgGroep[]> {
   let admin: ReturnType<typeof createAdminSupabaseClient>
   try { admin = createAdminSupabaseClient() } catch { return [] }
   const mag = (m: string) => modules === null || modules.includes(m)
@@ -492,6 +494,7 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
     mag('offertes') ? opvolgOffertes() : null,
     mag('ngs_levering') || mag('nextgensolutions') ? opvolgLevering() : null,
     mag('content') || mag('shoots') ? opvolgKwartaalShoots() : null,
+    mag('invoices') ? opvolgBetalingen() : null,
   ])
   const lijst = groepen.filter((g): g is OpvolgGroep => !!g)
   await koppelTaken(lijst).catch(() => null)
@@ -613,6 +616,35 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
    * Normaal plant de app ze bij het tekenen; lukte dat niet, dan staat het hier
    * tot iemand ze plant. Enkel zichtbaar als er iets is.
    */
+  /**
+   * Onbetaalde facturen (versie 3, fase 8): na de betaaltermijn, enkel bij wie de
+   * betalingen bewaakt (Instellingen → Werking; zonder naam bij iedereen met Facturen).
+   * Media volgt hij zelf op; bij Solutions geeft hij door (taak bij de verantwoordelijke van Solutions).
+   */
+  async function opvolgBetalingen(): Promise<OpvolgGroep | null> {
+    try {
+      const { werking, onbetaaldeFacturen } = await import('@/lib/klanten/v3-server')
+      const { bewakerVan, zelfdePersoon } = await import('@/lib/klanten/v3')
+      const w = await werking(admin)
+      const bewaker = bewakerVan(w)
+      if (bewaker && opties.ikNaam !== undefined && !zelfdePersoon(bewaker, opties.ikNaam)) return null
+      const lijst = (await onbetaaldeFacturen(admin)).filter((f) => past(f.bedrijf))
+      if (!lijst.length) return null
+      const eur = (n: number | null) => (n === null ? '' : ` · € ${n.toLocaleString('nl-BE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
+      return {
+        key: 'betalingen', titel: 'Onbetaalde facturen', totaal: lijst.length, alles: '/admin/invoices', leeg: 'Alles is betaald.',
+        items: lijst.slice(0, OPVOLG_MAX).map((f) => ({
+          id: f.id, titel: [f.klant, f.nummer].filter(Boolean).join(' – ') || 'Factuur',
+          sub: `${f.te_laat} dag${f.te_laat === 1 ? '' : 'en'} over de termijn${eur(f.bedrag)}${f.bedrijf === 'nextgensolutions' ? (f.doorgegeven_op ? ' · doorgegeven aan Solutions' : ' · Solutions') : ''}`,
+          href: f.taak_url ?? `/admin/invoices?factuur=${f.id}`, dringend: true,
+          label: teDoen(f.due_date, vandaag),
+          actie: f.bedrijf === 'nextgensolutions' && !f.doorgegeven_op ? { label: 'Doorgeven aan Solutions', url: '/api/admin/invoices/onbetaald', body: { invoice_id: f.id }, klaar: 'Doorgegeven: de verantwoordelijke van Solutions heeft een taak.' } : null,
+          nieuweTaak: f.bedrijf === 'nextgensolutions' ? null : teamTaak('betalingen', f.id, ['Klant bellen over de onbetaalde factuur', 'Herinnering sturen voor de factuur'], f.klant, f.client_id),
+        })),
+      }
+    } catch { return null }
+  }
+
   async function opvolgFacturenPlannen(): Promise<OpvolgGroep | null> {
     try {
       const { data, error } = await opBedrijf(admin.from('contracts').select('id, title, client_id, signed_at, looptijd_status')

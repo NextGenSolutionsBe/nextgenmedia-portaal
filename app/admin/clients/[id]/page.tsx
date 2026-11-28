@@ -29,6 +29,7 @@ import { OffertesBij } from '@/components/admin/offertes-bij'
 import { SolutionsBlok } from '@/components/admin/solutions-blok'
 import { DoorgevenKnop } from '@/components/admin/doorgeven-knop'
 import { KlantWaarde } from '@/components/admin/klant-waarde'
+import { KlantTakKaart } from '@/components/admin/klant-tak-kaart'
 import { MediaKlantKaart } from '@/components/admin/media-klant-kaart'
 
 async function getClient(id: string) {
@@ -219,6 +220,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
           <MediaKlantKaart clientId={id} />
           <SolutionsBlok clientId={id} />
           <KlantWaarde clientId={id} />
+          <KlantTakKaart clientId={id} />
 
           {/* Klanttaken */}
           <div id="taken" className="scroll-mt-20">

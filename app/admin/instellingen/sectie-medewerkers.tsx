@@ -28,6 +28,8 @@ export function SectieMedewerkers({ isAdmin }: { isAdmin: boolean }) {
   const [ik, setIk] = useState<string | null>(null)
   const [toonArchief, setToonArchief] = useState(false)
   const [nieuw, setNieuw] = useState(false)
+  // ?nieuw=1 opent meteen Nieuwe medewerker (bv. vanuit de melding "Tijd om aan te werven").
+  useEffect(() => { try { if (new URLSearchParams(window.location.search).get('nieuw') === '1') setNieuw(true) } catch { /* geen venster */ } }, [])
   const [bewerk, setBewerk] = useState<Medewerker | null>(null)
   const [vraag, setVraag] = useState<Vraag | null>(null)
   const [bezig, setBezig] = useState(false)

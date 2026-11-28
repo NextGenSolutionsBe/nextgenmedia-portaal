@@ -154,7 +154,7 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
         </Rij>
         <div className="mt-3 space-y-2">
           <div className="text-xs font-medium text-gray-600">Bouwcapaciteit per uitvoerder</div>
-          <p className="text-[12px] text-gray-500 -mt-1">Staan er meer workflows gepland of in bouw dan iemand aankan, dan kleurt de werkvoorraad van Solutions rood en komt er een melding.</p>
+          <p className="text-[12px] text-gray-500 -mt-1">Workflows tegelijk = hoeveel er tegelijk in bouw mogen. Nazorg telt niet mee. Meer in bouw, of meer dan een volle ronde in de wachtrij, kleurt de werkvoorraad van Solutions rood.</p>
           {v.capaciteit.map((b, i) => {
             const zetB = (w: Partial<typeof b>) => zetCap(v.capaciteit.map((x, j) => (j === i ? { ...x, ...w } : x)))
             return (
@@ -163,6 +163,13 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
                 <LeegGetal label="Dagen per week" value={b.dagen} disabled={uit} onChange={(w) => zetB({ dagen: w })} />
                 <LeegGetal label="Workflows tegelijk" value={b.tegelijk} disabled={uit} onChange={(w) => zetB({ tegelijk: w })} />
                 <button type="button" disabled={uit} onClick={() => zetCap(v.capaciteit.filter((_, j) => j !== i))} className="btn-secondary text-xs mb-0.5" aria-label={`${b.naam} weghalen`}>Weg</button>
+                <div className="col-span-4 flex gap-1 flex-wrap items-center">
+                  <span className="text-[11px] text-gray-500 mr-1">Bouwdagen</span>
+                  {['ma', 'di', 'wo', 'do', 'vr'].map((d, k) => {
+                    const nr = k + 1, aan = (b.weekdagen ?? []).includes(nr)
+                    return <button key={d} type="button" disabled={uit} aria-pressed={aan} onClick={() => zetB({ weekdagen: aan ? (b.weekdagen ?? []).filter((x) => x !== nr) : [...(b.weekdagen ?? []), nr].sort() })} className={`rounded-full px-2 py-0.5 text-[11px] border ${aan ? 'bg-black text-white border-black' : 'border-gray-200 text-gray-600'}`}>{d}</button>
+                  })}
+                </div>
               </div>
             )
           })}

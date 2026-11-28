@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
-  Inbox, FileText, CalendarClock, KanbanSquare, MessageSquare, Wrench, PackageCheck, Send, ArrowRight, PenLine, Receipt, Mail, ListPlus, ListChecks, X, RefreshCw, Hammer, Camera,
+  Inbox, FileText, CalendarClock, KanbanSquare, MessageSquare, Wrench, PackageCheck, Send, ArrowRight, PenLine, Receipt, Mail, ListPlus, ListChecks, X, RefreshCw, Hammer, Camera, Euro, Loader2,
 } from 'lucide-react'
 import type { OpvolgGroep, OpvolgItem } from '@/lib/notifications'
 import { dagLangNaam, standaardTaakDag, type LabelToon, type OpvolgLabel } from '@/lib/opvolging-label'
@@ -14,7 +14,7 @@ import { NieuweTaak } from '@/components/admin/clickup-taken'
 // namen en per regel wanneer het moet gebeuren. Elke regel kan een taak krijgen
 // (ClickUp en Taken in de app); dan telt de datum van die taak.
 const ICOON: Record<OpvolgGroep['key'], React.ElementType> = {
-  aanvragen: Inbox, contracten: FileText, tegentekenen: PenLine, meetings: CalendarClock, projecten: KanbanSquare, content: MessageSquare, onderhoud: Wrench, opleveringen: PackageCheck, offertes: Send, facturen: Receipt, mails: Mail, verlengen: RefreshCw, levering: Hammer, shoots: Camera,
+  aanvragen: Inbox, contracten: FileText, tegentekenen: PenLine, meetings: CalendarClock, projecten: KanbanSquare, content: MessageSquare, onderhoud: Wrench, opleveringen: PackageCheck, offertes: Send, facturen: Receipt, mails: Mail, verlengen: RefreshCw, levering: Hammer, shoots: Camera, betalingen: Euro,
 }
 
 const TOON: Record<LabelToon, string> = {
@@ -84,6 +84,7 @@ export function OpvolgingKaarten({ groepen: alle }: { groepen: OpvolgGroep[] }) 
                           </span>
                         )}
                       </Link>
+                      {i.actie && <ActieKnop actie={i.actie} onKlaar={() => router.refresh()} />}
                       {i.nieuweTaak && (
                         <button type="button" onClick={() => setTaakVoor(i)} title="Taak maken" aria-label={`Taak maken voor ${i.titel}`}
                           className="mt-1 mr-1 h-7 w-7 shrink-0 rounded-lg flex items-center justify-center text-gray-400 hover:text-gray-900 hover:bg-white">
@@ -132,5 +133,23 @@ function TaakVenster({ item, onSluit, onKlaar }: { item: OpvolgItem; onSluit: ()
           kader={false} onSluit={onSluit} onKlaar={onKlaar} />
       </div>
     </div>
+  )
+}
+
+/** Een knop bij een regel (bv. Doorgeven aan Solutions): één klik, daarna ververst het blok. */
+function ActieKnop({ actie, onKlaar }: { actie: NonNullable<OpvolgItem['actie']>; onKlaar: () => void }) {
+  const [bezig, setBezig] = useState(false)
+  const doe = async () => {
+    setBezig(true)
+    try {
+      const r = await fetch(actie.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(actie.body) })
+      const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error ?? 'Mislukt')
+      const { toast } = await import('sonner'); toast.success(actie.klaar); onKlaar()
+    } catch (e) { const { toast } = await import('sonner'); toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
+  }
+  return (
+    <button type="button" onClick={doe} disabled={bezig} className="mt-1 mr-1 shrink-0 rounded-lg px-2 h-7 text-[11px] font-medium border border-gray-200 bg-white text-gray-700 hover:border-gray-400 inline-flex items-center gap-1">
+      {bezig && <Loader2 className="h-3 w-3 animate-spin" />}{actie.label}
+    </button>
   )
 }

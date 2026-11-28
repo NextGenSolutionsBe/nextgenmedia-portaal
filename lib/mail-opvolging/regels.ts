@@ -140,7 +140,9 @@ const wd = (n: number) => `${n} werkdag${n === 1 ? '' : 'en'}`
  * Wat moet er voor dit project opgevolgd worden? Null = niets (nog niets
  * voorgelegd, al getekend of afgerond, of al als opgevolgd aangeduid).
  */
-export function bepaalOpvolging(p: { kolom: string; gebeurtenissen: Gebeurtenis[]; afgehandeld?: Set<string>; nu?: Date }): Opvolging | null {
+export function bepaalOpvolging(p: { kolom: string; gebeurtenissen: Gebeurtenis[]; afgehandeld?: Set<string>; nu?: Date; wachtOpOnsDringend?: number }): Opvolging | null {
+  // "Klant wacht op ons" wordt dringend na zoveel werkdagen: Instellingen → Werking → Klanten (versie 3, fase 8).
+  const wachtDringend = p.wachtOpOnsDringend ?? DREMPELS.wachtOpOnsDringend
   if (!OPGEVOLGDE_FASEN.has(p.kolom)) return null
   const nu = p.nu ?? new Date()
   const lijst = [...p.gebeurtenissen].filter((g) => new Date(g.op) <= nu).sort((a, b) => a.op.localeCompare(b.op))
@@ -162,7 +164,7 @@ export function bepaalOpvolging(p: { kolom: string; gebeurtenissen: Gebeurtenis[
         tekst: `${wie} lijkt af te haken (mail van ${dagKort(laatste.op)}${laatste.samenvatting ? `: ${laatste.samenvatting}` : ''}).` }
     }
     const wat = laatste.ai && laatste.ai !== 'anders' ? ` en ${AI_SOORT_LABEL[laatste.ai]}` : ''
-    return { ...basis, status: 'wacht_op_ons', dringend: n >= DREMPELS.wachtOpOnsDringend, actie: null,
+    return { ...basis, status: 'wacht_op_ons', dringend: n >= wachtDringend, actie: null,
       tekst: `${wie} mailde op ${dagKort(laatste.op)}${wat}${laatste.titel ? ` ("${laatste.titel}")` : ''}. Nog geen antwoord van ons${n ? `, ${wd(n)}` : ''}.${laatste.samenvatting ? ` ${laatste.samenvatting}` : ''}` }
   }
   if (laatste.soort === 'uit') {

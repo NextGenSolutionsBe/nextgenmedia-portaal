@@ -9529,3 +9529,50 @@ ALTER TABLE public.social_content_items ADD COLUMN IF NOT EXISTS metricool_netwe
 ALTER TABLE public.social_content_items ADD COLUMN IF NOT EXISTS metricool_poging_op timestamptz;
 CREATE INDEX IF NOT EXISTS social_content_items_metricool ON public.social_content_items(metricool_status) WHERE metricool_status IS NOT NULL;
 -- Scheduler (elke 10 minuten): SELECT cron.schedule('metricool-plannen', '*/10 * * * *', $$ SELECT net.http_post(url := 'https://app.nextgenmedia.be/api/cron/metricool-plannen', headers := jsonb_build_object('Content-Type','application/json','x-sync-secret',(SELECT waarde FROM public.cron_geheimen WHERE sleutel = 'klantmeetings')), body := '{}'::jsonb, timeout_milliseconds := 58000); $$);
+
+-- ── Werking versie 3, fase 8 (28 nov 2026): gunsten, klant stoppen per tak, onbetaalde facturen ──
+CREATE TABLE IF NOT EXISTS public.klant_gunsten (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_id uuid NOT NULL REFERENCES public.clients(id) ON DELETE CASCADE,
+  wat text NOT NULL,
+  normaal_bedrag numeric(12,2),
+  door text,
+  op timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS klant_gunsten_klant ON public.klant_gunsten(client_id, op DESC);
+ALTER TABLE public.klant_gunsten ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS public.klant_stops (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_id uuid NOT NULL REFERENCES public.clients(id) ON DELETE CASCADE,
+  bedrijf text NOT NULL CHECK (bedrijf IN ('nextgenmedia','nextgensolutions')),
+  soort text NOT NULL CHECK (soort IN ('gestopt','geweigerd')),
+  reden text NOT NULL,
+  door text,
+  op timestamptz NOT NULL DEFAULT now(),
+  teruggezet_op timestamptz,
+  teruggezet_door text
+);
+CREATE INDEX IF NOT EXISTS klant_stops_klant ON public.klant_stops(client_id);
+CREATE UNIQUE INDEX IF NOT EXISTS klant_stops_een_open ON public.klant_stops(client_id, bedrijf) WHERE teruggezet_op IS NULL;
+ALTER TABLE public.klant_stops ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS public.factuur_opvolging (
+  invoice_id uuid PRIMARY KEY REFERENCES public.invoices(id) ON DELETE CASCADE,
+  doorgegeven_op timestamptz,
+  doorgegeven_door text,
+  ag_item_id uuid
+);
+ALTER TABLE public.factuur_opvolging ENABLE ROW LEVEL SECURITY;
+
+-- ── Werking versie 3, fase 9 (28 nov 2026): capaciteit per week en aanwerven ──
+CREATE TABLE IF NOT EXISTS public.capaciteit_weken (
+  bedrijf text NOT NULL CHECK (bedrijf IN ('nextgenmedia','nextgensolutions')),
+  week date NOT NULL,
+  rood boolean NOT NULL DEFAULT false,
+  details jsonb,
+  bijgewerkt_op timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (bedrijf, week)
+);
+ALTER TABLE public.capaciteit_weken ENABLE ROW LEVEL SECURITY;
+-- Bouwcapaciteit van de uitvoerder van Solutions: 2 dagen per week (do en vr), 1 workflow tegelijk in bouw.
+UPDATE public.app_settings SET value = jsonb_set(value, '{capaciteit}', jsonb_build_array(jsonb_build_object('naam', COALESCE(value #>> '{levering,verantwoordelijke}', value #>> '{capaciteit,0,naam}'), 'dagen', 2, 'tegelijk', 1, 'weekdagen', jsonb_build_array(4, 5))))
+WHERE key = 'werking' AND (value #>> '{capaciteit,0,tegelijk}') IS NULL;

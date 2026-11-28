@@ -46,7 +46,8 @@ export type AppPost = {
 }
 
 export type KonceptKeuze =
-  | { ok: true; post: McPost; alIngepland: boolean }
+  /** `posts`: het team zet soms één post per kanaal in Metricool (Meta apart, LinkedIn apart); die horen samen bij één post in de app. */
+  | { ok: true; post: McPost; posts: McPost[]; alIngepland: boolean }
   | { ok: false; reden: 'geen_concept' | 'twijfel'; uitleg: string; kandidaten: McPost[] }
 
 const dagVan = (p: McPost) => (p.publicationDate?.dateTime ?? '').slice(0, 10)
@@ -100,21 +101,46 @@ export function kiesConcept(app: AppPost, posts: McPost[]): KonceptKeuze {
   const binnen = posts.filter((p) => dagVan(p) && verschil(p) <= 3)
   const soort = appSoort(app)
   const tekst = tekstVan(app)
+  const netwerken = (p: McPost) => (p.providers ?? []).map((x) => x.network)
   const score = (p: McPost) => (soortVan(p) === soort ? 2 : 0) + (verschil(p) === 0 ? 1 : 0) + gelijkenis(tekst, p.text ?? '') * 3
+  /** Posts die samen één post vormen: elk hun eigen kanalen en dezelfde inhoud. */
+  const isSet = (lijst: McPost[]) => {
+    if (lijst.length < 2) return lijst.length === 1
+    const gezien = new Set<string>()
+    for (const p of lijst) for (const n of netwerken(p)) { if (gezien.has(n)) return false; gezien.add(n) }
+    const eerste = lijst[0].text ?? ''
+    // Het soort mag verschillen (een LinkedIn-kopie van een reel is in Metricool een gewone post): de tekst beslist.
+    return lijst.every((p) => gelijkenis(eerste, p.text ?? '') >= 0.5 || (!eerste && !p.text))
+  }
   for (const concept of [true, false]) {
     const lijst = binnen.filter((p) => (p.draft === true) === concept)
     if (!lijst.length) continue
     const zelfdeDag = lijst.filter((p) => verschil(p) === 0)
-    if (zelfdeDag.length === 1 && (soortVan(zelfdeDag[0]) === soort || gelijkenis(tekst, zelfdeDag[0].text ?? '') >= 0.3)) {
-      return { ok: true, post: zelfdeDag[0], alIngepland: !concept }
-    }
+    const passend = zelfdeDag.filter((p) => soortVan(p) === soort || gelijkenis(tekst, p.text ?? '') >= 0.3)
+    if (passend.length && isSet(passend)) return { ok: true, post: passend[0], posts: passend, alIngepland: !concept }
     const gerangschikt = [...lijst].sort((x, y) => score(y) - score(x))
     const [eerste, tweede] = gerangschikt
     const goed = score(eerste) >= 3 && (!tweede || score(eerste) - score(tweede) >= 1)
-    if (goed) return { ok: true, post: eerste, alIngepland: !concept }
+    if (goed) return { ok: true, post: eerste, posts: [eerste], alIngepland: !concept }
     if (concept) return { ok: false, reden: 'twijfel', uitleg: 'Meer concepten in Metricool rond die dag. Kies welk het is.', kandidaten: gerangschikt.slice(0, 6) }
+    // Al ingepland in Metricool maar niet eenduidig: niets aanraken en geen fout tonen als er die dag iets van dit soort staat.
+    if (passend.length) return { ok: true, post: passend[0], posts: passend, alIngepland: true }
   }
   return { ok: false, reden: 'geen_concept', uitleg: 'Geen concept in Metricool binnen drie dagen van deze datum.', kandidaten: [] }
+}
+
+/**
+ * Welke kanalen elke post van een set krijgt: wat de app vraagt en die post al
+ * heeft. Een kanaal van de app dat in geen enkele post staat, komt bij de
+ * eerste. Een post die niets van de app overhoudt, blijft zoals hij is (null).
+ */
+export function verdeelNetwerken(posts: McPost[], appNetwerken: string[]): (string[] | null)[] {
+  if (!appNetwerken.length) return posts.map((p) => (p.providers ?? []).map((x) => x.network))
+  const per = posts.map((p) => (p.providers ?? []).map((x) => x.network).filter((n) => appNetwerken.includes(n)))
+  const gedekt = new Set(per.flat())
+  const rest = appNetwerken.filter((n) => !gedekt.has(n))
+  if (rest.length) per[0] = [...per[0], ...rest]
+  return per.map((n) => (n.length ? n : null))
 }
 
 /** Het moment in Brusselse tijd: de dag van de app, het uur van de app, anders dat van het concept op die dag, anders het standaarduur. */

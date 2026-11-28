@@ -83,7 +83,7 @@ export type WerkingInstellingen = {
 }
 
 /** Bouwcapaciteit (fase 8): hoeveel dagen per week iemand bouwt en hoeveel workflows tegelijk. Leeg = nog niet ingesteld. */
-export type Bouwer = { naam: string; dagen: number | null; tegelijk: number | null }
+export type Bouwer = { naam: string; dagen: number | null; tegelijk: number | null; /** Versie 3: op welke weekdagen hij bouwt (1 = ma … 5 = vr). Enkel als het ingesteld is. */ weekdagen?: number[] }
 /**
  * Doelen (fase 8). Aannames zijn leeg tot de zaakvoerders ze invullen: de
  * calculator rekent eerst met de echte cijfers van de laatste 13 weken en
@@ -293,7 +293,8 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
             const o = obj(x)
             const naam = naamOf(o.naam, '')
             const of = (v: unknown, min: number, max: number) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max ? Math.round(Number(v) * 10) / 10 : null)
-            return naam ? { naam, dagen: of(o.dagen, 0.5, 7), tegelijk: of(o.tegelijk, 1, 20) } : null
+            const wd = Array.isArray(o.weekdagen) ? [...new Set((o.weekdagen as unknown[]).map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 7))].sort() : []
+            return naam ? { naam, dagen: of(o.dagen, 0.5, 7), tegelijk: of(o.tegelijk, 1, 20), ...(wd.length ? { weekdagen: wd } : {}) } : null
           }).filter((x): x is Bouwer => !!x).slice(0, 10)
         : S.capaciteit,
     opleveringen: { bewaar_dagen: Math.round(getalOf(obj(r.opleveringen).bewaar_dagen, S.opleveringen.bewaar_dagen, 1, 60)) },
