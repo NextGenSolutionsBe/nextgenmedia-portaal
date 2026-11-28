@@ -5,6 +5,7 @@ import { leesInstellingen, bewaarInstelling } from '@/lib/instellingen/laden'
 import { vergeetInstellingenCache } from '@/lib/instellingen/edge'
 import { leesVennoten, VENNOTEN_SLEUTEL } from '@/lib/vesting-akkoord'
 import { controleerReeks } from '@/lib/agenda/reeksen'
+import { nieuweCijfers, leesWerkingUit, type NieuweCijfers } from './doelen-server'
 import { isDomein, eigenaarVanDomein, isEigenaar, domeinLabel, eindUur } from '@/lib/werking/instellingen'
 import {
   CIJFERS, leesScorecard, weken, perWeek, maandagVan, leesActies, leesNotities, controleerActie, controleerDoel, isStem, uitslag, werkvoorraad, beslisWijze, startStatus,
@@ -30,12 +31,19 @@ const veilig = async <T,>(q: PromiseLike<{ data: T[] | null; error: { message: s
 
 // ── Scorecard ───────────────────────────────────────────────────────────────
 
-export type ScorecardRij = { key: CijferKey; label: string; euro: boolean; uitleg: string; waarden: number[]; eigenaar: string | null; doel: number | null; aan: boolean }
+export type ScorecardRij = {
+  key: CijferKey; label: string; euro: boolean; eenheid: '%' | 'dagen' | null; lagerBeter: boolean; uitleg: string
+  waarden: (number | null)[]; eigenaar: string | null; doel: number | null; aan: boolean
+  /** Het doel telt pas vanaf deze maandag (belletjes Solutions). */
+  vanaf: string | null
+}
 
 export async function scorecard(admin: Admin): Promise<{ weken: Week[]; rijen: ScorecardRij[]; instellingen: ScorecardInstellingen }> {
   const w = weken(vandaagBrussel(), 13)
   const van = w[0].van, vanTs = `${van}T00:00:00Z`
-  const [inst, inv, opd, ofv, ofa, con, ngs, mt, abm, opl, aan] = await Promise.all([
+  const [nieuw, werking, inst, inv, opd, ofv, ofa, con, ngs, mt, abm, opl, aan] = await Promise.all([
+    nieuweCijfers(admin, w).catch(() => ({} as NieuweCijfers)),
+    leesWerkingUit(admin).catch(() => null),
     admin.from('app_settings').select('value').eq('key', SCORECARD).maybeSingle().then((r: { data: { value: unknown } | null }) => r.data?.value ?? null, () => null),
     veilig<{ invoice_date: string; amount_excl: number | null; kind: string | null }>(admin.from('invoices').select('invoice_date, amount_excl, kind').in('status', UITGEREIKT).gte('invoice_date', van).limit(5000)),
     veilig<{ created_at: string }>(admin.from('opdrachten').select('created_at').gte('created_at', vanTs).limit(5000)),
@@ -51,7 +59,17 @@ export async function scorecard(admin: Admin): Promise<{ weken: Week[]; rijen: S
   const instellingen = leesScorecard(inst)
   const brussel = (ts: string | null) => (ts ? new Date(ts).toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' }) : null)
   const facturen = inv.filter((f) => { const k = String(f.kind ?? 'client'); return k !== 'wam' && !k.startsWith('setter') })
-  const waarden: Record<CijferKey, number[]> = {
+  const waarden: Record<CijferKey, (number | null)[]> = {
+    belletjes_solutions: nieuw.belletjes_solutions ?? w.map(() => 0),
+    afspraken_solutions: nieuw.afspraken_solutions ?? w.map(() => 0),
+    voorstellen_solutions: nieuw.voorstellen_solutions ?? w.map(() => 0),
+    audits_verkocht: nieuw.audits_verkocht ?? w.map(() => 0),
+    workflows_opgeleverd: nieuw.workflows_opgeleverd ?? w.map(() => 0),
+    care_per_maand: nieuw.care_per_maand ?? w.map(() => 0),
+    nieuwe_media_klanten: nieuw.nieuwe_media_klanten ?? w.map(() => 0),
+    terugkerend_media: nieuw.terugkerend_media ?? w.map(() => 0),
+    content_op_schema: nieuw.content_op_schema ?? w.map(() => null),
+    tijd_tot_goedkeuring: nieuw.tijd_tot_goedkeuring ?? w.map(() => null),
     gefactureerd: perWeek(facturen.map((f) => ({ datum: f.invoice_date, waarde: Number(f.amount_excl) || 0 })), w),
     nieuwe_projecten: perWeek(opd.map((r) => ({ datum: brussel(r.created_at) })), w),
     offertes_verstuurd: perWeek(ofv.map((r) => ({ datum: brussel(r.verstuurd_op) })), w),
@@ -63,7 +81,14 @@ export async function scorecard(admin: Admin): Promise<{ weken: Week[]; rijen: S
     opleveringen_gedeeld: perWeek(opl.map((r) => ({ datum: brussel(r.gepubliceerd_op) })), w),
     aanvragen: perWeek(aan.map((r) => ({ datum: brussel(r.created_at) })), w),
   }
-  return { weken: w, instellingen, rijen: CIJFERS.map((c) => ({ key: c.key, label: c.label, euro: !!c.euro, uitleg: c.uitleg, waarden: waarden[c.key], ...instellingen[c.key] })) }
+  const vanaf = werking?.doelen.belletjes_start ?? null
+  return {
+    weken: w, instellingen,
+    rijen: CIJFERS.map((c) => ({
+      key: c.key, label: c.label, euro: !!c.euro, eenheid: c.eenheid ?? null, lagerBeter: !!c.lagerBeter, uitleg: c.uitleg,
+      waarden: waarden[c.key], ...instellingen[c.key], vanaf: c.key === 'belletjes_solutions' ? vanaf : null,
+    })),
+  }
 }
 
 export async function bewaarScorecard(admin: Admin, b: unknown, ik: Ik): Promise<ScorecardInstellingen> {

@@ -22,6 +22,18 @@ function Naam({ label, hint, value, onChange, disabled }: { label: string; hint?
   )
 }
 
+/** Een getal dat leeg mag blijven (leeg = nog niet ingevuld). */
+function LeegGetal({ label, hint, value, onChange, eenheid, disabled }: { label: string; hint?: string; value: number | null; onChange: (v: number | null) => void; eenheid?: string; disabled?: boolean }) {
+  return (
+    <Veld label={label} hint={hint}>
+      <div className="relative">
+        <input type="number" className={INP} value={value ?? ''} disabled={disabled} placeholder="Nog niet ingevuld" onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))} />
+        {eenheid && <span className="absolute right-3 top-2 text-xs text-gray-400">{eenheid}</span>}
+      </div>
+    </Veld>
+  )
+}
+
 export function Rij({ children }: { children: ReactNode }) {
   return <div className="grid gap-3 sm:grid-cols-2">{children}</div>
 }
@@ -35,6 +47,7 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
   useEffect(() => { zetVuil(vuil) }, [vuil, zetVuil])
   const uit = !ctx.isAdmin
   const zet = <K extends keyof WerkingInstellingen>(k: K, w: Partial<WerkingInstellingen[K]>) => setV((x) => ({ ...x, [k]: { ...x[k], ...w } }))
+  const zetCap = (c: WerkingInstellingen['capaciteit']) => setV((x) => ({ ...x, capaciteit: c }))
 
   return (
     <div className="card-base">
@@ -129,6 +142,50 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
           <Getal label="Nazorgcall" eenheid="min" value={v.levering.nazorg_call_min} min={5} max={240} onChange={(w) => zet('levering', { nazorg_call_min: w })} />
           <Naam label="Bouwt standaard" value={v.levering.verantwoordelijke} disabled={uit} onChange={(w) => zet('levering', { verantwoordelijke: w })} />
         </Rij>
+        <div className="mt-3 space-y-2">
+          <div className="text-xs font-medium text-gray-600">Bouwcapaciteit per uitvoerder</div>
+          <p className="text-[12px] text-gray-500 -mt-1">Staan er meer workflows gepland of in bouw dan iemand aankan, dan kleurt de werkvoorraad van Solutions rood en komt er een melding.</p>
+          {v.capaciteit.map((b, i) => {
+            const zetB = (w: Partial<typeof b>) => zetCap(v.capaciteit.map((x, j) => (j === i ? { ...x, ...w } : x)))
+            return (
+              <div key={i} className="grid grid-cols-[1fr_1fr_1fr_auto] gap-2 items-end">
+                <Naam label="Wie" value={b.naam} disabled={uit} onChange={(w) => zetB({ naam: w })} />
+                <LeegGetal label="Dagen per week" value={b.dagen} disabled={uit} onChange={(w) => zetB({ dagen: w })} />
+                <LeegGetal label="Workflows tegelijk" value={b.tegelijk} disabled={uit} onChange={(w) => zetB({ tegelijk: w })} />
+                <button type="button" disabled={uit} onClick={() => zetCap(v.capaciteit.filter((_, j) => j !== i))} className="btn-secondary text-xs mb-0.5" aria-label={`${b.naam} weghalen`}>Weg</button>
+              </div>
+            )
+          })}
+          {!uit && <button type="button" className="btn-secondary text-xs" onClick={() => zetCap([...v.capaciteit, { naam: '', dagen: null, tegelijk: null }])}>Uitvoerder toevoegen</button>}
+        </div>
+      </Groep>
+
+      <Groep titel="Doelen">
+        <p className="text-[12px] text-gray-500 -mt-1 mb-2">De doelcalculator in Cijfers van Solutions rekent met de echte cijfers van de laatste 13 weken. Een aanname telt enkel als er nog te weinig cijfers zijn.</p>
+        <Rij>
+          <Veld label="Belletjes Solutions tellen vanaf" hint="Het doel per week (Scorecard) telt pas vanaf deze maandag."><input type="date" className={INP} value={v.doelen.belletjes_start} disabled={uit} onChange={(e) => zet('doelen', { belletjes_start: e.target.value || v.doelen.belletjes_start })} /></Veld>
+          <Getal label="Echte cijfers vanaf" eenheid="gevallen" value={v.doelen.min_gegevens} min={1} max={100} onChange={(w) => zet('doelen', { min_gegevens: w })} hint="Minder gevallen in een stap = het doel of de aanname telt." />
+          <Getal label="Doel belletje → afspraak" eenheid="%" value={v.doelen.trechter_doel.belletje_afspraak} min={0.1} max={100} stap={0.1} onChange={(w) => zet('doelen', { trechter_doel: { ...v.doelen.trechter_doel, belletje_afspraak: w } })} />
+          <Getal label="Doel afspraak → voorstel" eenheid="%" value={v.doelen.trechter_doel.afspraak_voorstel} min={1} max={100} onChange={(w) => zet('doelen', { trechter_doel: { ...v.doelen.trechter_doel, afspraak_voorstel: w } })} />
+          <LeegGetal label="Aanname voorstel → audit" eenheid="%" disabled={uit} value={v.doelen.aannames.voorstel_audit} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, voorstel_audit: w } })} />
+          <LeegGetal label="Aanname audit → implementatie" eenheid="%" disabled={uit} value={v.doelen.aannames.audit_implementatie} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, audit_implementatie: w } })} />
+          <LeegGetal label="Aanname workflows per klant" disabled={uit} value={v.doelen.aannames.workflows_per_klant} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, workflows_per_klant: w } })} />
+          <LeegGetal label="Aanname prijs per workflow" eenheid="€" disabled={uit} value={v.doelen.aannames.prijs_per_workflow} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, prijs_per_workflow: w } })} />
+        </Rij>
+        <div className="mt-3 space-y-2">
+          <div className="text-xs font-medium text-gray-600">Jaardoelen (omzet, excl. btw)</div>
+          {v.doelen.jaardoelen.map((j, i) => {
+            const zetJ = (w: Partial<typeof j>) => zet('doelen', { jaardoelen: v.doelen.jaardoelen.map((x, k) => (k === i ? { ...x, ...w } : x)) })
+            return (
+              <div key={i} className="grid grid-cols-[1fr_2fr_auto] gap-2 items-end">
+                <Getal label="Jaar" value={j.jaar} min={2020} max={2100} onChange={(w) => zetJ({ jaar: w })} />
+                <Getal label="Doel" eenheid="€" value={j.bedrag} min={0} onChange={(w) => zetJ({ bedrag: w })} />
+                <button type="button" disabled={uit} onClick={() => zet('doelen', { jaardoelen: v.doelen.jaardoelen.filter((_, k) => k !== i) })} className="btn-secondary text-xs mb-0.5" aria-label={`Jaardoel ${j.jaar} weghalen`}>Weg</button>
+              </div>
+            )
+          })}
+          {!uit && <button type="button" className="btn-secondary text-xs" onClick={() => { const laatste = v.doelen.jaardoelen[v.doelen.jaardoelen.length - 1]; zet('doelen', { jaardoelen: [...v.doelen.jaardoelen, { jaar: (laatste?.jaar ?? new Date().getFullYear()) + 1, bedrag: laatste?.bedrag ?? 0 }] }) }}>Jaardoel toevoegen</button>}
+        </div>
       </Groep>
 
       <Groep titel="Media: pakketten social media">

@@ -1,4 +1,6 @@
 'use client'
+import { DoelenBlok } from './doelen-blok'
+import type { SolutionsDoelen } from '@/lib/ritme/doelen-server'
 
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
@@ -14,7 +16,7 @@ import { OmzetGrafiek } from './omzet-grafiek'
  * gewonnen en verloren in de gekozen periode, wat er elke maand binnenkomt
  * en wat er open staat. Per bron en waarom deals niet doorgingen.
  */
-export function CijfersClient({ deals, vandaag, gefactureerd = [], bespaard }: { deals: Deal[]; vandaag: string; gefactureerd?: { maand: string; bedrag: number; verstuurd: boolean }[]; bespaard?: { aantal: number; gemiddeld: number | null } }) {
+export function CijfersClient({ deals, vandaag, gefactureerd = [], bespaard, doelen = null }: { deals: Deal[]; vandaag: string; gefactureerd?: { maand: string; bedrag: number; verstuurd: boolean }[]; bespaard?: { aantal: number; gemiddeld: number | null }; doelen?: SolutionsDoelen | null }) {
   const nu = vandaag.slice(0, 7)
   const [soort, setSoort] = useState<PeriodeSoort | 'alles'>('jaar')
   const [periode, setPeriode] = useState(() => periodeVan('jaar', nu))
@@ -51,6 +53,9 @@ export function CijfersClient({ deals, vandaag, gefactureerd = [], bespaard }: {
           </div>
         )}
       </div>
+
+      {/* Trechter en doelcalculator (nieuwe werking fase 8) */}
+      {doelen && <DoelenBlok d={doelen} />}
 
       {/* Kerncijfers */}
       <div className="grid grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7 gap-2 sm:gap-3">
