@@ -596,10 +596,16 @@ function shootStand(data: CpData, rijen: MeetingRij[], maand: string) {
   const check = (r: MeetingRij) => data.checks.find((c) => c.routine_key === shootKey(r.sleutel, volgende) && c.datum === maandStart(maand))
   return { volgende, check, klaar: rijen.filter((r) => check(r)).length }
 }
+/** De maandelijkse shootlijst, zonder de klanten die al in de kwartaalcyclus zitten (nieuwe werking fase 7). */
+const shootRijenVan = (data: CpData, w: ReturnType<typeof useWerk>, volgende: string) => {
+  const kw = new Set(data.kwartaalKlanten ?? [])
+  return w.meetingRijen(volgende).filter((r) => !r.clientId || !kw.has(r.clientId))
+}
 function ShootsVastleggen({ data, doe, maand, kanSchrijven, onKlant }: { data: CpData; doe: Doe; maand: string; kanSchrijven: boolean; onKlant: (id: string) => void }) {
   const w = useWerk(data)
-  const rijen = w.meetingRijen(plusMaanden(maand, 1))
+  const rijen = shootRijenVan(data, w, plusMaanden(maand, 1))
   const { volgende, check, klaar } = shootStand(data, rijen, maand)
+  if (!rijen.length) return null
   return (
     <section className={`${KAART} overflow-hidden`}>
       <div className="h-2 bg-cp-r3" />
@@ -625,6 +631,53 @@ function ShootsVastleggen({ data, doe, maand, kanSchrijven, onKlant }: { data: C
             </li>
           )
         })}
+      </ul>
+    </section>
+  )
+}
+
+// ── Kwartaalcyclus per klant (nieuwe werking fase 7) ─────────────────────────
+const KW_SOORT = { strategie: 'Strategie, scripts en kalender', shoot: 'Shoot', montage: 'Montage en visuals', goedkeuring: 'Ter goedkeuring', vastleggen: 'Shoot vastleggen' } as const
+function KwartaalCyclus({ data, doe, maand, kanSchrijven, onKlant, enkelOpen = false }: { data: CpData; doe: Doe; maand: string; kanSchrijven: boolean; onKlant: (id: string) => void; enkelOpen?: boolean }) {
+  const rijen = (data.kwartaal ?? []).find((k) => k.maand === maand)?.rijen ?? []
+  const eig = eigenaarsVan(data)
+  const zicht = enkelOpen ? rijen.filter((r) => r.taken.some((t) => t.soort === 'vastleggen' && !t.vast)) : rijen
+  if (!zicht.length) return null
+  const open = rijen.filter((r) => r.taken.some((t) => t.soort === 'vastleggen' && !t.vast)).length
+  return (
+    <section className={`${KAART} overflow-hidden`}>
+      <div className="h-2 bg-cp-r1" />
+      <div className="px-5 py-4 flex items-center gap-3 flex-wrap">
+        <Layers className="h-5 w-5" />
+        <div className="flex-1 min-w-0">
+          <h2 className="text-cp-kop">Kwartaalcyclus {MAAND_KORT(maand)}</h2>
+          <p className="text-cp-klein text-cp-zacht">Per klant, vanaf de start van het contract{open > 0 ? ` · ${open} shoot${open === 1 ? '' : 's'} nog vast te leggen` : ''}</p>
+        </div>
+      </div>
+      <ul className="divide-y divide-cp-rand border-t border-cp-rand">
+        {zicht.map((r) => (
+          <li key={r.klant.id} className="px-5 py-3 space-y-2">
+            <button type="button" onClick={() => onKlant(r.klant.id)} className={`text-cp-basis font-semibold text-left ${focusRing} rounded`}>{r.klant.naam}</button>
+            <div className="flex flex-wrap gap-2">
+              {r.taken.map((t) => t.soort === 'vastleggen' ? (
+                <label key={`${t.soort}-${t.kwartaal}`} className={`w-full sm:w-auto flex flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl border px-3 py-1.5 text-cp-klein ${t.vast ? 'border-cp-rand text-cp-zacht' : 'border-amber-300 bg-amber-50 text-amber-900'}`}>
+                  <input type="checkbox" className={VINK} checked={!!t.vast} disabled={!kanSchrijven || t.vastBron === 'planner'}
+                    aria-label={`Shoot kwartaal ${t.kwartaal} van ${r.klant.naam} vastgelegd`}
+                    onChange={(e) => doe('kwartaal.shoot', { client_id: r.klant.id, maand: t.maand, vast: e.target.checked }, { stil: true })} />
+                  <span className={t.vast ? 'line-through' : 'font-semibold'}>{t.titel}</span>
+                  {t.vastBron === 'planner' ? <span className="whitespace-nowrap">in de planner</span>
+                    : !t.vast && <a href={`/admin/shoots/nieuw?klant=${r.klant.id}`} className="underline inline-flex items-center gap-0.5">Inplannen<ExternalLink className="h-3 w-3" /></a>}
+                  <WieChip naam={eig[t.wie]} />
+                </label>
+              ) : (
+                <span key={`${t.soort}-${t.kwartaal}-${t.titel}`} className="inline-flex items-center rounded-full border border-cp-rand px-3 py-1 text-cp-klein" title={t.titel}>
+                  {KW_SOORT[t.soort]}{t.soort === 'goedkeuring' ? `: ${t.titel.replace(/^Content van (.*) klaarzetten ter goedkeuring$/, '$1')}` : ''}
+                  <WieChip naam={eig[t.wie]} />
+                </span>
+              ))}
+            </div>
+          </li>
+        ))}
       </ul>
     </section>
   )
@@ -670,7 +723,7 @@ export function DagelijkseWerking(p: Props) {
     const meetingsOpen = w.meetingRijen(plusMaanden(maand, 1)).some((r) => r.status !== 'niet_nodig' && r.status !== 'ingepland')
     const toonMeetings = !!r3van && anker >= r3van && (anker === r3van || meetingsOpen)
     // Contentshoots: een eigen actiepunt, elke maandag (en op de eerste dag van reeks 3) tot alles vastligt.
-    const shootRijen = w.meetingRijen(plusMaanden(maand, 1))
+    const shootRijen = shootRijenVan(data, w, plusMaanden(maand, 1))
     const shootsOpen = shootStand(data, shootRijen, maand).klaar < shootRijen.length
     const toonShoots = shootsOpen && (weekdagNr(anker) === 1 || anker === r3van)
     const overige = REEKSEN.map((r) => r.nr).filter((r) => !reeksen.includes(r) && w.cellen(maand, r).length > 0)
@@ -696,6 +749,7 @@ export function DagelijkseWerking(p: Props) {
               </div>
             )}
             {toonMeetings && <MeetingPlanning data={data} doe={doe} maand={maand} kanSchrijven={kanSchrijven} onKlant={p.onKlant} />}
+            <KwartaalCyclus data={data} doe={doe} maand={maand} kanSchrijven={kanSchrijven} onKlant={p.onKlant} enkelOpen={!(weekdagNr(anker) === 1 || anker === eersteWerkdag(maand))} />
             {/* Reeks 3: de twee actiepunten naast elkaar; op een gewone maandag staat de shootlijst onder het reekswerk. */}
             {toonShoots && anker === r3van && <ShootsVastleggen data={data} doe={doe} maand={maand} kanSchrijven={kanSchrijven} onKlant={p.onKlant} />}
             {bordMelding}
@@ -741,6 +795,7 @@ export function DagelijkseWerking(p: Props) {
             )
           })}
         </div>
+        <KwartaalCyclus data={data} doe={doe} maand={maandVan(ma)} kanSchrijven={kanSchrijven} onKlant={p.onKlant} />
         <ShootsVastleggen data={data} doe={doe} maand={maandVan(ma)} kanSchrijven={kanSchrijven} onKlant={p.onKlant} />
         <div className="grid lg:grid-cols-[1fr_360px] gap-5 items-start">
           <div className="grid md:grid-cols-3 gap-3 items-start">{maanden.flatMap((m) => REEKSEN.map((r) => kaart(r.nr, m, vandaag, true)))}</div>
@@ -827,6 +882,7 @@ export function DagelijkseWerking(p: Props) {
         </>
       )}
       {per[3] && <MeetingPlanning data={data} doe={doe} maand={maand} kanSchrijven={kanSchrijven} onKlant={p.onKlant} />}
+      <KwartaalCyclus data={data} doe={doe} maand={maand} kanSchrijven={kanSchrijven} onKlant={p.onKlant} />
       <ShootsVastleggen data={data} doe={doe} maand={maand} kanSchrijven={kanSchrijven} onKlant={p.onKlant} />
       {paneel}
     </div>

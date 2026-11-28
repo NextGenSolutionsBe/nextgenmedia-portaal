@@ -5,7 +5,9 @@
 // "alles van oktober en november moet goedgekeurd zijn tegen 25 september".
 // De deadline-DAG telt nog volledig mee (tot 23:59 Brussel). Daarna keuren wij
 // manueel goed ("Alles goedkeuren"): wat nog "bij klant" staat; feedback en
-// concepten niet. Er wordt nooit automatisch goedgekeurd.
+// concepten niet. Enkel bij een klant met stil akkoord (nieuwe werking fase 7,
+// standaard uit) doet de ochtendronde dat zelf, met de status "Goedgekeurd
+// (geen reactie)" (lib/content/stil-akkoord-server.ts).
 
 export type Deadline = {
   id: string

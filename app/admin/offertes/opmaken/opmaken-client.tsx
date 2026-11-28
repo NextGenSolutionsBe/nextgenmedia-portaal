@@ -16,6 +16,8 @@ import {
 } from '@/lib/offerte-fiche'
 import type { OfferteContact } from '@/lib/offerte-afzender'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
+import { pakketInOfferte, pakketUitFiche, losItemLijn } from '@/lib/offerte-pakket'
+import type { MediaInstellingen } from '@/lib/werking/instellingen'
 
 const vandaag = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
 const plus = (n: number) => { const d = new Date(`${vandaag()}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
@@ -109,7 +111,7 @@ function Kaart({ titel, sub, children, rechts }: { titel: string; sub?: string; 
   )
 }
 
-export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVanaf = null }: { beginKlant: string | null; opdrachtId: string | null; offerteId: string | null; migratieVanaf?: number | null }) {
+export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVanaf = null, media = null }: { beginKlant: string | null; opdrachtId: string | null; offerteId: string | null; migratieVanaf?: number | null; media?: MediaInstellingen | null }) {
   const router = useRouter()
   const [klanten, setKlanten] = useState<KlantOptie[] | null>(null)
   const [klant, setKlant] = useState<KlantOptie | null>(null)
@@ -280,6 +282,31 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
           return (
             <Kaart key={d} titel={`${String(i + 1).padStart(2, '0')} · ${f.titel}`}
               rechts={<button type="button" onClick={() => wisselDienst(d)} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-red-600" title="Dienst weghalen"><X className="h-4 w-4" /></button>}>
+              {d === 'social_media' && media && merk === 'nextgenmedia' && (() => {
+                const gekozen = pakketUitFiche(inhoud.fiches.social_media, media.pakketten)
+                const kies = (key: string, cm: boolean) => setInhoud((x) => pakketInOfferte(x, key, cm, media))
+                return (
+                  <div className="rounded-lg border border-gray-200 p-3 space-y-2">
+                    <p className="text-xs font-medium text-gray-600">Pakket kiezen vult de fiche en het prijsblok in</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {media.pakketten.map((p) => {
+                        const aan = gekozen.pakket?.key === p.key
+                        return (
+                          <button key={p.key} type="button" onClick={() => kies(p.key, gekozen.community)} aria-pressed={aan}
+                            className={`text-sm px-3 py-1.5 rounded-full border transition ${aan ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'}`}>
+                            {p.naam} · € {p.prijs.toLocaleString('nl-BE')}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <label className="flex items-center gap-2 text-sm">
+                      <input type="checkbox" checked={gekozen.community} disabled={!gekozen.pakket} onChange={(e) => gekozen.pakket && kies(gekozen.pakket.key, e.target.checked)} />
+                      {media.community_management.naam} (+ € {media.community_management.prijs.toLocaleString('nl-BE')} per maand)
+                    </label>
+                    {gekozen.pakket && <p className="text-[11px] text-gray-500">Inbegrepen: {media.inbegrepen.join(', ').toLowerCase()}. Eerste contract {media.looptijd_eerste_maanden} maanden.</p>}
+                  </div>
+                )
+              })()}
               <div className="grid sm:grid-cols-2 gap-3">
                 {f.velden.map((v) => <VeldInvoer key={v.key} v={v} w={inhoud.fiches[d] ?? {}} zet={zetFiche(d)} id={d} />)}
               </div>
@@ -305,6 +332,13 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
             ))}
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => setInhoud((i) => ({ ...i, extra: [...i.extra, { omschrijving: '', bedrag: '' }] }))} className="btn-secondary text-xs"><Plus className="h-3.5 w-3.5" />Post toevoegen</button>
+              {merk === 'nextgenmedia' && media && media.losse_items.length > 0 && (
+                <select className={`${INP} !w-auto text-xs`} value="" aria-label="Losse foto of video toevoegen"
+                  onChange={(e) => { const x = media.losse_items.find((y) => y.key === e.target.value); if (x) setInhoud((i) => ({ ...i, extra: [...i.extra, losItemLijn(x)] })) }}>
+                  <option value="">+ Losse foto of video</option>
+                  {media.losse_items.map((x) => <option key={x.key} value={x.key}>{x.naam} · € {x.prijs.toLocaleString('nl-BE')}{x.bevestigd ? '' : ' (voorstel)'}</option>)}
+                </select>
+              )}
               {merk === 'nextgensolutions' && migratieVanaf !== null && !inhoud.extra.some((e) => e.omschrijving.startsWith('Migratie naar een ander platform')) && (
                 <button type="button" onClick={() => setInhoud((i) => ({ ...i, extra: [...i.extra, { omschrijving: `Migratie naar een ander platform (vanaf € ${migratieVanaf.toLocaleString('nl-BE')})`, bedrag: String(migratieVanaf) }] }))} className="btn-secondary text-xs"><Plus className="h-3.5 w-3.5" />Migratie</button>
               )}

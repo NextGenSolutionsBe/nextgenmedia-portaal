@@ -12,14 +12,17 @@ export const dynamic = 'force-dynamic'
  */
 export default async function OfferteOpmakenPagina({ searchParams }: { searchParams?: { client?: string; opdracht?: string; id?: string } }) {
   // Migratie naar een ander platform (Care, nieuwe werking fase 6): het vanaf-bedrag uit Instellingen → Werking.
-  const migratie = await leesInstellingen().then((i) => i.werking.care.migratie_vanaf).catch(() => null)
+  const werking = await leesInstellingen().then((i) => i.werking).catch(() => null)
+  const migratie = werking?.care.migratie_vanaf ?? null
+  // Pakketten social media, Community management en losse foto en video (nieuwe werking fase 7).
+  const media = werking?.media ?? null
   return (
     <div className="space-y-5 animate-fade-in">
       <div>
         <h1 className="text-xl sm:text-2xl font-semibold flex items-center gap-2"><FileSignature className="h-6 w-6" />{searchParams?.id ? 'Offerte aanpassen' : 'Offerte opmaken'}</h1>
         <p className="text-sm text-gray-500 mt-0.5">Je ziet eerst een voorbeeld. Er vertrekt niets tot je de mail verstuurt.</p>
       </div>
-      <OfferteOpmaken beginKlant={searchParams?.client ?? null} opdrachtId={searchParams?.opdracht ?? null} offerteId={searchParams?.id ?? null} migratieVanaf={migratie} />
+      <OfferteOpmaken beginKlant={searchParams?.client ?? null} opdrachtId={searchParams?.opdracht ?? null} offerteId={searchParams?.id ?? null} migratieVanaf={migratie} media={media} />
     </div>
   )
 }

@@ -127,6 +127,8 @@ const SHARED_API: Array<{ test: (p: string) => boolean; modules: string[] }> = [
   // opduiken. Strikt op /api/admin/clients/<id>/(clickup-sync|shoot-briefings) —
   // opdracht-sync (/api/admin/assignments/.../clickup-sync) valt hier bewust buiten.
   { test: (p) => /^\/api\/admin\/clients\/[^/]+\/(clickup-sync|shoot-briefings|framer)(\/|\?|$)/.test(p), modules: ['content', 'clients'] },
+  // Social media van één klant (pakket, start van de kwartaalcyclus, stil akkoord): content en de klantfiche.
+  { test: (p) => p === '/api/admin/social-content/klant' || p.startsWith('/api/admin/social-content/klant?'), modules: ['content', 'clients'] },
   // Meeting Inplanner: de centrale meetingmodule. Setters (Verkoop) boeken er
   // hun afspraken in, dus wie Verkoop mag, mag ook hier binnen.
   { test: (p) => p === '/api/admin/meetings' || p.startsWith('/api/admin/meetings/') || p.startsWith('/api/admin/meetings?'), modules: ['meetings', 'sales'] },

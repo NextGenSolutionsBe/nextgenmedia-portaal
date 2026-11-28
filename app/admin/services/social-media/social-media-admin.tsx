@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useTransition, useEffect, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
-import { ContentCalendar, type SocialContentItem, type SocialContentStatus, type KalenderStijlBeheer } from '@/components/calendar/content-calendar'
+import { ContentCalendar, type SocialContentItem, type SocialContentStatus, type KalenderStijlBeheer, type GoedkeuringInfo } from '@/components/calendar/content-calendar'
 import { leegStijl, type KalenderStijl } from '@/lib/content/kalender-stijl'
 import { Plus, X, Loader2, Sparkles, CheckSquare, Trash2, AlertTriangle, CalendarRange, ArrowRight, History } from 'lucide-react'
 import { GenerateDialog } from './generate-dialog'
@@ -285,6 +285,31 @@ export function SocialMediaAdmin({
     }
   }, [])
 
+  // Goedkeuring van de gekozen klant: rondes per post, stil akkoord en open termijnen (nieuwe werking fase 7).
+  const [goedkeuring, setGoedkeuring] = useState<GoedkeuringInfo | undefined>(undefined)
+  const [pakket, setPakket] = useState<{ naam: string; posts: number; reels: number; stories: number } | null>(null)
+  useEffect(() => {
+    setGoedkeuring(undefined); setPakket(null)
+    if (!selectedClient) return
+    let weg = false
+    fetch(`/api/admin/social-content/klant?client_id=${selectedClient}`, { cache: 'no-store' })
+      .then((r) => r.json().then((j) => ({ ok: r.ok, j })))
+      .then(({ ok, j }) => {
+        if (weg || !ok) return
+        setGoedkeuring({ rondes: j.instellingen?.rondes ?? 2, stilAkkoord: !!j.klant?.stil_akkoord, termijnen: j.termijnen ?? [] })
+        setPakket(((j.instellingen?.pakketten ?? []) as { key: string; naam: string; posts: number; reels: number; stories: number }[]).find((p) => p.key === j.klant?.media_pakket) ?? null)
+      })
+      .catch(() => { /* enkel informatief */ })
+    return () => { weg = true }
+  }, [selectedClient, deadlineVersie])
+  const handleRondeBevestigen = async (id: string) => {
+    const r = await fetch('/api/admin/social-content/status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, actie: 'ronde_bevestigen' }) })
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok) { toast.error(j.error || 'Bevestigen mislukt'); throw new Error(j.error) }
+    setItems((prev) => prev.map((it) => it.id === id ? { ...it, extra_ronde_bevestigd_op: j.extra_ronde_bevestigd_op } : it))
+    toast.success('Ronde bevestigd. Je kan de post opnieuw naar de klant sturen.')
+  }
+
   // Eigen labels en fasekleuren van de gekozen klant (dezelfde die de klant in het portaal ziet).
   const [stijl, setStijl] = useState<KalenderStijl>(leegStijl)
   useEffect(() => {
@@ -358,6 +383,9 @@ export function SocialMediaAdmin({
         body: JSON.stringify({ id, status }),
       })
       if (!res.ok) await mislukt(res, 'Status wijzigen mislukt')
+      // Deadline en rondes komen uit de databank (trigger): meteen zichtbaar in het paneel.
+      const j = await res.json().catch(() => ({}))
+      if (j.item) setItems((prev) => prev.map((it) => it.id === id ? { ...it, ...j.item } : it))
     } catch (err) {
       if (vorige) setItems((prev) => prev.map((it) => it.id === id ? vorige : it))
       toast.error(err instanceof Error ? err.message : 'Status wijzigen mislukt')
@@ -486,7 +514,7 @@ export function SocialMediaAdmin({
         </div>
       )}
 
-      {selectedClient && <DeliverablesStand items={clientItems} />}
+      {selectedClient && <DeliverablesStand items={clientItems} pakket={pakket} />}
 
       {/* Stats */}
       {selectedClient && (
@@ -526,8 +554,10 @@ export function SocialMediaAdmin({
           <ContentCalendar
             items={clientItems}
             stijlBeheer={stijlBeheer}
+            goedkeuring={goedkeuring}
             mode="admin"
             actions={{
+              onRondeBevestigen: handleRondeBevestigen,
               onUpdate: handleUpdate,
               onMove: handleMove,
               onSetStatus: handleSetStatus,
