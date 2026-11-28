@@ -47,3 +47,4 @@ dist-ssr
 
 # pdf.js-worker: bij elke build gekopieerd uit node_modules (scripts/kopieer-pdf-worker.mjs)
 /public/pdfjs/
+.claude/worktrees/

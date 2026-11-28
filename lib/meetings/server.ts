@@ -193,7 +193,13 @@ export async function bestaatGoogleAfspraak(admin: Admin, m: MeetingRij): Promis
  */
 export async function stapClickup(admin: Admin, m: MeetingRij): Promise<MeetingRij> {
   if (m.status === 'geannuleerd' || m.clickup_status === 'overgeslagen') return m
-  if (m.clickup_task_id) return m.clickup_status === 'ok' ? m : bewaar(admin, m.id, { clickup_status: 'ok', clickup_fout: null })
+  if (m.clickup_task_id) {
+    // Een meeting van vóór de overstap heeft nog een kopie uit ClickUp in de agenda. Die volgt
+    // het moment van de meeting, anders blijft ze het oude uur bezet houden (Calendar, klantboeking).
+    await admin.from('ag_items').update({ start_op: m.starts_at, eind_op: m.ends_at, in_app_gewijzigd_op: nu(), updated_at: nu() })
+      .eq('clickup_id', m.clickup_task_id).is('verwijderd_op', null)
+    return m.clickup_status === 'ok' ? m : bewaar(admin, m.id, { clickup_status: 'ok', clickup_fout: null })
+  }
   return bewaar(admin, m.id, { clickup_status: 'overgeslagen', clickup_fout: null })
 }
 

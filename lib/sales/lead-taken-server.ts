@@ -108,9 +108,12 @@ async function stapAgenda(admin: Admin, bron: Bron, t: TaakRij, ctx: Context): P
   try {
     const marker = bron.marker(t.id)
     const tekst = bron.omschrijving(t, ctx, marker).markdown.split('\n').filter((r) => !r.startsWith('Ref: ')).join('\n')
+    // Zonder lijst zou de taak voor iedereen zichtbaar zijn: dan liever een duidelijke fout.
+    const lijstId = await lijstVoor(admin, t.merk === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia')
+    if (!lijstId) throw new Error('Geen lijst in de agenda voor dit bedrijf. Kies er een bij Projecten → Instellingen.')
     const itemId = await maakAppTaak(admin, {
       bron_ref: marker, titel: bron.naam(t, ctx), beschrijving: tekst, deadline: t.deadline,
-      lijst: t.merk === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia',
+      lijst: { id: lijstId },
       toegewezen: t.persoon_id ? [t.persoon_id] : [], client_id: t.client_id ?? null, gemaakt_door: t.created_by_email,
     })
     return bewaar({ ag_item_id: itemId, clickup_url: appTaakUrl(itemId), clickup_status: 'open', clickup_status_type: 'open', status_gelezen_op: nu(), sync_status: 'ok', sync_fout: null })

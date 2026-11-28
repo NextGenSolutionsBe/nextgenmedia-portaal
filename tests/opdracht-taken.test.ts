@@ -22,10 +22,8 @@ process.env.NEXT_PUBLIC_SITE_URL = 'https://app.nextgenmedia.be'
 const OPDRACHT = 'c0000000-0000-4000-8000-000000000001'
 const KLANT = 'd0000000-0000-4000-8000-000000000001'
 const LEAD = 'b0000000-0000-4000-8000-000000000009'
-// Let op: met enkel de voornaam op de kaart ("Marco", zoals PROJECT_VERANTWOORDELIJKEN ze bewaart) vindt
-// kiesPersoon nu niemand: naamSleutel haalt de spaties weg vóór de split op de voornaam. Gemeld; zet dit
-// terug op 'Marco' zodra dat rechtgezet is.
-tabellen.opdrachten = [{ id: OPDRACHT, titel: 'Aftermovie zomerfeest', client_id: KLANT, klant_vrij: null, verantwoordelijke: 'Marco Castermans' }]
+// De kaart bewaart enkel de voornaam ("Marco", zoals PROJECT_VERANTWOORDELIJKEN): kiesPersoon vindt de persoon op voornaam.
+tabellen.opdrachten = [{ id: OPDRACHT, titel: 'Aftermovie zomerfeest', client_id: KLANT, klant_vrij: null, verantwoordelijke: 'Marco' }]
 tabellen.clients = [{ id: KLANT, company_name: 'Verheyen nv', contact_name: 'Jan Verheyen' }]
 tabellen.opdracht_taken = []
 tabellen.team_taken = []
