@@ -16,6 +16,8 @@ import { ShootDocumentKnop } from '@/components/shoot-document-knop'
 import { getLang } from '@/lib/i18n-server'
 import { goedkeuringenVoorKlant } from '@/lib/content/goedkeuring-deadlines'
 import { leesMedia } from '@/lib/content/stil-akkoord-server'
+import { leesInstellingen } from '@/lib/instellingen/laden'
+import { juridischIngevuld } from '@/lib/werking/instellingen'
 
 type FeedbackRow = Feedback & { shoot_id: string }
 type IdeaRow = Idea & { shoot_id: string; attachment_path: string | null }
@@ -25,10 +27,13 @@ export default async function PortalSocialMediaPage({ searchParams }: { searchPa
   const clientId = session.clientId
   const admin = createAdminSupabaseClient()
 
-  const [{ data: client }, media] = await Promise.all([
+  const [{ data: client }, media, inst] = await Promise.all([
     admin.from('clients').select('id, company_name, stil_akkoord').eq('id', clientId).maybeSingle(),
     leesMedia(admin),
+    leesInstellingen().catch(() => null),
   ])
+  // De clausule over stil akkoord (Instellingen → Werking → Juridische teksten), enkel zodra ze ingevuld is.
+  const clausule = inst && juridischIngevuld(inst.werking.juridisch.stil_akkoord_clausule) ? inst.werking.juridisch.stil_akkoord_clausule : null
 
   // Guard: redirect if client doesn't have social-media service
   const { data: svcRow } = await admin
@@ -133,7 +138,7 @@ export default async function PortalSocialMediaPage({ searchParams }: { searchPa
         clientId={clientId}
         rechten={rechten}
         goedkeuringen={goedkeuringen}
-        goedkeuring={{ rondes: media.rondes, stilAkkoord: !!(client as { stil_akkoord?: boolean } | null)?.stil_akkoord, termijnen: goedkeuringen.map((g) => ({ maanden: g.maanden, deadline: g.deadline })) }}
+        goedkeuring={{ rondes: media.rondes, stilAkkoord: !!(client as { stil_akkoord?: boolean } | null)?.stil_akkoord, termijnen: goedkeuringen.map((g) => ({ maanden: g.maanden, deadline: g.deadline })), clausule }}
         lang={lang}
         openItem={openItem}
       />

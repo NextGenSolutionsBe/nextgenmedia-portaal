@@ -86,8 +86,8 @@ export function resterend(ms: number): string {
   return `${min} ${min === 1 ? 'minuut' : 'minuten'}`
 }
 
-/** Vervaldatum bij publiceren of verlengen: 3 dagen vanaf nu. */
-export const nieuweVervaldatum = (nu: Date = new Date()): string => new Date(nu.getTime() + BEWAARTERMIJN_DAGEN * DAG).toISOString()
+/** Vervaldatum bij publiceren of verlengen: de bewaartermijn (Instellingen → Werking, beginwaarde 3 dagen) vanaf nu. */
+export const nieuweVervaldatum = (nu: Date = new Date(), dagen: number = BEWAARTERMIJN_DAGEN): string => new Date(nu.getTime() + dagen * DAG).toISOString()
 
 export type OpleveringStatus = 'concept' | 'wacht_op_klant' | 'revisie_gevraagd' | 'goedgekeurd' | 'finaal'
 

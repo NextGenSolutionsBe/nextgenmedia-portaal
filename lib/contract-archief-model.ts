@@ -38,6 +38,8 @@ export type Dossier = {
   akkoordVoorwaardenOp?: string | null
   akkoordPrivacyOp?: string | null
   privacyVersie?: string | null
+  /** Versie van eigen voorwaarden (bv. NextGenSolutions), als die aanvaard werden. */
+  voorwaardenVersie?: string | null
   /** Onze handtekening na die van de klant (ontbreekt zolang wij nog niet tekenden). */
   tegengetekendDoor?: string | null
   tegengetekendEmail?: string | null
@@ -231,7 +233,7 @@ export function certificaatBlokken(d: Dossier): CertificaatBlok[] {
       ['Datum en tijdstip', tijdstipBrussel(d.signedAt)],
       ['Tijdzone', TIJDZONE_LABEL],
       ['Wijze', wijzeVanOndertekenen(d.bron)],
-      ...akkoordRegels({ voorwaardenOp: d.akkoordVoorwaardenOp, privacyOp: d.akkoordPrivacyOp, privacyVersie: d.privacyVersie }),
+      ...akkoordRegels({ voorwaardenOp: d.akkoordVoorwaardenOp, privacyOp: d.akkoordPrivacyOp, privacyVersie: d.privacyVersie, voorwaardenVersie: d.voorwaardenVersie }),
       ...audit,
     ] },
     ...(d.tegengetekendOp ? [{ kop: `Ondertekening ${d.tegengetekendBedrijf ?? d.bedrijfsnaam ?? 'NextGenMedia'}`, regels: [

@@ -104,6 +104,7 @@ async function laadDossier(admin: Admin, contractId: string, bron: string, versi
     akkoordVoorwaardenOp: (sig?.voorwaarden_akkoord_op as string | null) ?? null,
     akkoordPrivacyOp: (sig?.privacy_akkoord_op as string | null) ?? null,
     privacyVersie: ((sig?.akkoord_details as { privacy?: { versie?: string } } | null)?.privacy?.versie as string | undefined) ?? null,
+    voorwaardenVersie: ((sig?.akkoord_details as { voorwaarden?: { versie?: string } } | null)?.voorwaarden?.versie as string | undefined) ?? null,
     tegengetekendDoor: (c.tegengetekend_door as string | null | undefined) ?? null,
     tegengetekendEmail: (c.tegengetekend_door_email as string | null | undefined) ?? null,
     tegengetekendOp: (c.tegengetekend_op as string | null | undefined) ?? null,

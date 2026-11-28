@@ -53,6 +53,13 @@ export type WerkingInstellingen = {
   levering: { bouw_dagen: number; nazorg_weken: number; nazorg_call_min: number; verantwoordelijke: string }
   /** Bouwcapaciteit per uitvoerder (fase 8). */
   capaciteit: Bouwer[]
+  /** Opleveringen (fase 9): hoeveel dagen gedeelde bestanden in de app blijven. */
+  opleveringen: { bewaar_dagen: number }
+  /**
+   * Juridische teksten (fase 9): de jurist schrijft ze, de app toont ze waar ze
+   * horen zodra tekst én versie ingevuld zijn. Leeg = alles blijft zoals het was.
+   */
+  juridisch: Record<JuridischKey, JuridischeTekst>
   /** Doelen (fase 8): startweek van de belletjes, jaardoelen, doelen van de trechter en aannames voor de calculator. */
   doelen: DoelInstellingen
   /** Care (fase 6): pakketten, werkuren voor de reactietijd en de prijs van een migratie. `bevestigd` = de zaakvoerders keurden de pakketten goed. */
@@ -76,6 +83,17 @@ export type DoelInstellingen = {
   /** Vanaf hoeveel gevallen een echte conversie telt. */
   min_gegevens: number
 }
+
+export const JURIDISCH = [
+  { key: 'solutions_voorwaarden', label: 'Algemene voorwaarden van NextGenSolutions', waar: 'Tekenpagina en offertepagina van NextGenSolutions: het vinkje verwijst dan naar deze tekst en versie.' },
+  { key: 'stil_akkoord_clausule', label: 'Clausule stil akkoord (zonder reactie binnen de termijn)', waar: 'Contentkalender in de klantapp, bij klanten met stil akkoord.' },
+  { key: 'verwijlintrest', label: 'Verwijlintrest en betalingsvoorwaarden', waar: 'Tekenpagina en offertepagina, onder de voorwaarden.' },
+  { key: 'care_voorwaarden', label: 'Voorwaarden van Care', waar: 'Care in de klantapp.' },
+] as const
+export type JuridischKey = (typeof JURIDISCH)[number]['key']
+export type JuridischeTekst = { tekst: string; versie: string }
+/** Een juridische tekst telt pas als tekst én versie ingevuld zijn. */
+export const juridischIngevuld = (t: JuridischeTekst | null | undefined): t is JuridischeTekst => !!t && !!t.tekst.trim() && !!t.versie.trim()
 
 export const MEDIA_PAKKET_KEYS = ['klein', 'middel', 'groot'] as const
 export type MediaPakketKey = (typeof MEDIA_PAKKET_KEYS)[number]
@@ -129,6 +147,9 @@ export const STANDAARD_WERKING: WerkingInstellingen = {
   // Hoeveel Jonathan per week bouwt en tegelijk aankan, staat nog open (Nog te beslissen).
   levering: { bouw_dagen: 14, nazorg_weken: 2, nazorg_call_min: 30, verantwoordelijke: 'Jonathan' },
   capaciteit: [{ naam: 'Jonathan', dagen: null, tegelijk: null }],
+  opleveringen: { bewaar_dagen: 3 },
+  // Nog te schrijven door de jurist (Nog te beslissen 6): leeg tot dan.
+  juridisch: { solutions_voorwaarden: { tekst: '', versie: '' }, stil_akkoord_clausule: { tekst: '', versie: '' }, verwijlintrest: { tekst: '', versie: '' }, care_voorwaarden: { tekst: '', versie: '' } },
   // Uit de opdracht van 28 nov 2026: 150 belletjes per week vanaf 7 december 2026, € 1 miljoen in 2027, € 5 miljoen in 2028, 7% en 100%.
   doelen: {
     belletjes_start: '2026-12-07',
@@ -253,6 +274,11 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
             return naam ? { naam, dagen: of(o.dagen, 0.5, 7), tegelijk: of(o.tegelijk, 1, 20) } : null
           }).filter((x): x is Bouwer => !!x).slice(0, 10)
         : S.capaciteit,
+    opleveringen: { bewaar_dagen: Math.round(getalOf(obj(r.opleveringen).bewaar_dagen, S.opleveringen.bewaar_dagen, 1, 60)) },
+    juridisch: Object.fromEntries(JURIDISCH.map((j) => {
+      const x = obj(obj(r.juridisch)[j.key])
+      return [j.key, { tekst: typeof x.tekst === 'string' ? x.tekst.replace(/\r\n/g, '\n').slice(0, 60_000) : '', versie: typeof x.versie === 'string' ? x.versie.trim().slice(0, 40) : '' }]
+    })) as Record<JuridischKey, JuridischeTekst>,
     doelen: (() => {
       const D = S.doelen, dl = obj(r.doelen), td = obj(dl.trechter_doel), an = obj(dl.aannames)
       const leeg = (v: unknown, min: number, max: number) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max ? Number(v) : null)

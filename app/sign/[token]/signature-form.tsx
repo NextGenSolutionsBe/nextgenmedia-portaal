@@ -3,7 +3,7 @@
 import { useRef, useState, useEffect } from 'react'
 import { Loader2, PenLine, RotateCcw, CheckCircle2, Download } from 'lucide-react'
 import Link from 'next/link'
-import { VOORWAARDEN_URL, PRIVACY_PAD, AKKOORD_VOORWAARDEN_TEKST, AKKOORD_PRIVACY_TEKST } from '@/lib/voorwaarden'
+import { VOORWAARDEN_URL, PRIVACY_PAD, AKKOORD_PRIVACY_TEKST, akkoordVoorwaardenTekst, type EigenVoorwaarden } from '@/lib/voorwaarden'
 
 type SignField = { label: string; type: string; required?: boolean; placeholder?: string }
 
@@ -15,7 +15,13 @@ export function SignatureForm({
   signerName,
   signerEmail,
   fields = [],
+  voorwaarden: eigen = null,
+  betaling = null,
 }: {
+  /** Eigen voorwaarden van het bedrijf (bv. NextGenSolutions), anders die van NextGenMedia met de link. */
+  voorwaarden?: EigenVoorwaarden | null
+  /** Verwijlintrest en betalingsvoorwaarden, enkel om te lezen. */
+  betaling?: { tekst: string; versie: string } | null
   contractId: string
   token: string
   signerName: string
@@ -110,6 +116,7 @@ export function SignatureForm({
           field_values: values,
           akkoord_voorwaarden: voorwaarden,
           akkoord_privacy: privacy,
+          voorwaarden_versie: eigen?.versie ?? null,
         }),
       })
       const json = await res.json()
@@ -271,8 +278,21 @@ export function SignatureForm({
             className="mt-0.5 h-4 w-4 rounded border-gray-300 accent-gray-900 shrink-0 cursor-pointer"
           />
           <div className="text-sm text-gray-600 leading-relaxed">
-            <label htmlFor="akkoord-voorwaarden" className="cursor-pointer">{AKKOORD_VOORWAARDEN_TEKST}</label>
-            <a href={VOORWAARDEN_URL} target="_blank" rel="noreferrer" className="block mt-0.5 text-[11px] text-gray-400 underline underline-offset-2 hover:text-gray-700">Lees nu de algemene voorwaarden</a>
+            <label htmlFor="akkoord-voorwaarden" className="cursor-pointer">{akkoordVoorwaardenTekst(eigen)}</label>
+            {eigen ? (
+              <details className="mt-0.5">
+                <summary className="text-[11px] text-gray-400 underline underline-offset-2 hover:text-gray-700 cursor-pointer">Lees nu de algemene voorwaarden</summary>
+                <div className="mt-2 max-h-64 overflow-y-auto rounded-lg border border-gray-200 p-3 text-xs text-gray-700 whitespace-pre-wrap">{eigen.tekst}</div>
+              </details>
+            ) : (
+              <a href={VOORWAARDEN_URL} target="_blank" rel="noreferrer" className="block mt-0.5 text-[11px] text-gray-400 underline underline-offset-2 hover:text-gray-700">Lees nu de algemene voorwaarden</a>
+            )}
+            {betaling && (
+              <details className="mt-0.5">
+                <summary className="text-[11px] text-gray-400 underline underline-offset-2 hover:text-gray-700 cursor-pointer">Betalingsvoorwaarden en verwijlintrest</summary>
+                <div className="mt-2 max-h-48 overflow-y-auto rounded-lg border border-gray-200 p-3 text-xs text-gray-700 whitespace-pre-wrap">{betaling.tekst}</div>
+              </details>
+            )}
           </div>
         </div>
         <div className="flex items-start gap-3">

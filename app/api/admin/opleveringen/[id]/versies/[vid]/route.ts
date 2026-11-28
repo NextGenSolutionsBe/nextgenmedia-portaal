@@ -4,6 +4,7 @@ import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
 import { wisBestanden } from '@/lib/opleveringen-server'
 import { nieuweVervaldatum } from '@/lib/opleveringen'
+import { leesInstellingen } from '@/lib/instellingen/laden'
 
 export const dynamic = 'force-dynamic'
 const isUuid = (v: string) => /^[0-9a-f-]{36}$/i.test(v)
@@ -27,18 +28,20 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const patch: Record<string, unknown> = {}
     if ('bericht' in b) patch.bericht = String(b.bericht ?? '').trim().slice(0, 4000) || null
     if ('is_finaal' in b) patch.is_finaal = b.is_finaal === true
+    // De bewaartermijn komt uit Instellingen → Werking → Opleveringen.
+    const bewaarDagen = b.publiceer === true || b.verleng === true ? (await leesInstellingen()).werking.opleveringen.bewaar_dagen : undefined
     if (b.publiceer === true) {
       if (versie.gepubliceerd_op) return NextResponse.json({ error: 'Deze versie is al gedeeld.' }, { status: 400 })
       const { data: bs } = await admin.from('oplevering_bestanden').select('status').eq('versie_id', vid)
       const lijst = (bs ?? []) as { status: string }[]
       if (!lijst.some((x) => x.status === 'klaar')) return NextResponse.json({ error: 'Laad eerst minstens één bestand op.' }, { status: 400 })
       if (lijst.some((x) => x.status !== 'klaar')) return NextResponse.json({ error: 'Er wordt nog een bestand opgeladen. Wacht tot alles klaar is.' }, { status: 400 })
-      Object.assign(patch, { gepubliceerd_op: new Date().toISOString(), gepubliceerd_door: persoon.naam || persoon.email || null, verloopt_op: nieuweVervaldatum() })
+      Object.assign(patch, { gepubliceerd_op: new Date().toISOString(), gepubliceerd_door: persoon.naam || persoon.email || null, verloopt_op: nieuweVervaldatum(new Date(), bewaarDagen) })
     }
     if (b.verleng === true) {
       if (!versie.gepubliceerd_op) return NextResponse.json({ error: 'Deel de versie eerst.' }, { status: 400 })
       if (versie.verwijderd_op) return NextResponse.json({ error: 'De bestanden zijn al weggehaald. Laad ze opnieuw op in een nieuwe versie.' }, { status: 400 })
-      patch.verloopt_op = nieuweVervaldatum()
+      patch.verloopt_op = nieuweVervaldatum(new Date(), bewaarDagen)
     }
     if (!Object.keys(patch).length) return NextResponse.json({ ok: true })
     const { error } = await admin.from('oplevering_versies').update(patch).eq('id', vid)

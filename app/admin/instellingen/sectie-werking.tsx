@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { DOMEINEN, WERK_SOORTEN, MATEN, leesWerking, eindUur, auditPrijs, type WerkingInstellingen, type Maat } from '@/lib/werking/instellingen'
+import { DOMEINEN, WERK_SOORTEN, MATEN, JURIDISCH, leesWerking, eindUur, auditPrijs, type WerkingInstellingen, type Maat } from '@/lib/werking/instellingen'
 import type { Ctx } from './instellingen-client'
 import { Kop, OpslaanBalk, Groep, Veld, Getal, INP } from './ui'
 
@@ -186,6 +186,30 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
           })}
           {!uit && <button type="button" className="btn-secondary text-xs" onClick={() => { const laatste = v.doelen.jaardoelen[v.doelen.jaardoelen.length - 1]; zet('doelen', { jaardoelen: [...v.doelen.jaardoelen, { jaar: (laatste?.jaar ?? new Date().getFullYear()) + 1, bedrag: laatste?.bedrag ?? 0 }] }) }}>Jaardoel toevoegen</button>}
         </div>
+      </Groep>
+
+      <Groep titel="Juridische teksten">
+        <p className="text-[12px] text-gray-500 -mt-1 mb-2">Jullie schrijven ze met de jurist. Een tekst verschijnt pas waar hij hoort als tekst én versie ingevuld zijn; tot dan blijft alles zoals het was. Een nieuwe versie = de klant aanvaardt die versie bij de volgende ondertekening.</p>
+        <div className="space-y-4">
+          {JURIDISCH.map((j) => {
+            const t = v.juridisch[j.key]
+            const zetJ = (w: Partial<typeof t>) => setV((x) => ({ ...x, juridisch: { ...x.juridisch, [j.key]: { ...x.juridisch[j.key], ...w } } }))
+            return (
+              <div key={j.key} className="space-y-2">
+                <div className="text-sm font-medium">{j.label}{t.tekst.trim() && t.versie.trim() ? <span className="ml-2 text-xs font-normal text-[#166534]">in gebruik (versie {t.versie})</span> : <span className="ml-2 text-xs font-normal text-gray-500">nog niet in gebruik</span>}</div>
+                <p className="text-[12px] text-gray-500 -mt-1">{j.waar}</p>
+                <textarea className={INP} rows={4} disabled={uit} value={t.tekst} onChange={(e) => zetJ({ tekst: e.target.value })} placeholder="Nog niet ingevuld" />
+                <Veld label="Versie" hint="Bv. 2027-01 of de datum van de jurist."><input className={INP} value={t.versie} maxLength={40} disabled={uit} onChange={(e) => zetJ({ versie: e.target.value })} /></Veld>
+              </div>
+            )
+          })}
+        </div>
+      </Groep>
+
+      <Groep titel="Opleveringen">
+        <Rij>
+          <Getal label="Bestanden beschikbaar" eenheid="dagen" value={v.opleveringen.bewaar_dagen} min={1} max={60} onChange={(w) => zet('opleveringen', { bewaar_dagen: w })} hint="Na het delen. Daarna haalt de app de bestanden weg; jullie houden altijd een backup." />
+        </Rij>
       </Groep>
 
       <Groep titel="Media: pakketten social media">

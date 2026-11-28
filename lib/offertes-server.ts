@@ -5,10 +5,11 @@ import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { kaartVoorOfferte, ruimKaartVanConceptOp, sluitTakenVanOfferte } from '@/lib/opdrachten-offertes'
 import { toestelVan } from '@/lib/klant-geopend'
-import { controleerAkkoord, VOORWAARDEN_URL, PRIVACY_PAD, PRIVACY_VERSIE } from '@/lib/voorwaarden'
+import { controleerAkkoord, VOORWAARDEN_URL, PRIVACY_PAD, PRIVACY_VERSIE, eigenVoorwaardenVoor, zelfdeVersie, type EigenVoorwaarden } from '@/lib/voorwaarden'
+import { leesWerking } from '@/lib/werking/instellingen'
 import { leesHandtekening } from '@/lib/contracten/tegenhandtekening'
 import {
-  OFFERTE_BUCKET, OFFERTE_AKKOORD_VOORWAARDEN, OFFERTE_AKKOORD_PRIVACY, geldigSjabloonPad, veiligePdfNaam, offerteLink, valideerOfferte,
+  OFFERTE_BUCKET, OFFERTE_AKKOORD_PRIVACY, offerteVoorwaardenTekst, geldigSjabloonPad, veiligePdfNaam, offerteLink, valideerOfferte,
   type Offerte, type Sjabloon,
 } from '@/lib/offertes'
 
@@ -251,7 +252,13 @@ export async function registreerGeopend(admin: Admin, o: Offerte, ua: string | n
  * keer klikken accepteert één keer. Daarna een interne melding naar info@
  * (nooit een mail naar de klant) en een notitie op het project.
  */
-export async function accepteer(admin: Admin, token: string, b: { naam: unknown; akkoord_voorwaarden?: unknown; akkoord_privacy?: unknown; handtekening?: unknown; ip: string | null; ua: string | null }): Promise<Offerte> {
+/** Eigen voorwaarden van het bedrijf van de offerte (Instellingen → Werking → Juridische teksten); leeg = de gewone. */
+export async function offerteVoorwaarden(admin: Admin, merk: string | null | undefined): Promise<EigenVoorwaarden | null> {
+  const { data } = await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()
+  return eigenVoorwaardenVoor(merk, leesWerking(data?.value).juridisch)
+}
+
+export async function accepteer(admin: Admin, token: string, b: { naam: unknown; akkoord_voorwaarden?: unknown; akkoord_privacy?: unknown; handtekening?: unknown; voorwaarden_versie?: unknown; ip: string | null; ua: string | null }): Promise<Offerte> {
   const o = await offerteVanToken(admin, token)
   if (!o) throw new OfferteFout('Deze offerte bestaat niet.', 404)
   if (o.status === 'geaccepteerd') return o
@@ -261,6 +268,9 @@ export async function accepteer(admin: Admin, token: string, b: { naam: unknown;
   if (naam.length < 2) throw new OfferteFout('Vul je naam in.')
   const akkoord = controleerAkkoord(b)
   if (!akkoord.ok) throw new OfferteFout(akkoord.fout)
+  // Eigen voorwaarden: de klant moet de versie gezien hebben die nu geldt.
+  const eigen = await offerteVoorwaarden(admin, o.merk).catch(() => null)
+  if (!zelfdeVersie(eigen, b.voorwaarden_versie)) throw new OfferteFout('De algemene voorwaarden werden net aangepast. Herlaad de pagina en lees ze opnieuw.', 409)
   // Handtekening is een keuze; als ze er is, moet ze kloppen.
   let handtekening: Uint8Array | null = null
   if (b.handtekening !== undefined && b.handtekening !== null && b.handtekening !== '') {
@@ -270,7 +280,9 @@ export async function accepteer(admin: Admin, token: string, b: { naam: unknown;
   }
   const t = nu()
   const details = {
-    voorwaarden: { tekst: OFFERTE_AKKOORD_VOORWAARDEN, url: VOORWAARDEN_URL, op: t },
+    voorwaarden: eigen
+      ? { tekst: offerteVoorwaardenTekst(eigen), url: '', op: t, versie: eigen.versie, inhoud: eigen.tekst }
+      : { tekst: offerteVoorwaardenTekst(null), url: VOORWAARDEN_URL, op: t },
     privacy: { tekst: OFFERTE_AKKOORD_PRIVACY, url: `${baseUrl().replace(/\/$/, '')}${PRIVACY_PAD}`, versie: PRIVACY_VERSIE, op: t },
     handtekening: !!handtekening,
   }
@@ -358,7 +370,9 @@ async function bewaarAkkoordPdf(admin: Admin, o: Offerte, a: { naam: string; op:
     const bron = await pdfVan(admin, o, true)
     if (!bron) return null
     const { voegAkkoordPaginaToe } = await import('@/lib/offerte-pdf')
-    bytes = await voegAkkoordPaginaToe(new Uint8Array(bron), { merk: o.merk, titel: o.titel, klant: o.klant_naam, naam: a.naam, op: a.op, handtekening: a.handtekening, voorwaardenUrl: VOORWAARDEN_URL })
+    // Eigen voorwaarden: de versie in plaats van de link.
+    const versie = (o as { akkoord_details?: { voorwaarden?: { versie?: string } } | null }).akkoord_details?.voorwaarden?.versie
+    bytes = await voegAkkoordPaginaToe(new Uint8Array(bron), { merk: o.merk, titel: o.titel, klant: o.klant_naam, naam: a.naam, op: a.op, handtekening: a.handtekening, voorwaardenUrl: versie ? `versie ${versie}` : VOORWAARDEN_URL })
   }
   const pad = `offertes/${o.id}/akkoord-${stamp}.pdf`
   const { error } = await admin.storage.from(OFFERTE_BUCKET).upload(pad, bytes, { contentType: 'application/pdf', upsert: false })

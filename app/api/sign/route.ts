@@ -8,7 +8,8 @@ import { isNietDoorgegaan } from '@/lib/contract-status'
 import { resolvePortalSession, canAccessContract } from '@/lib/portal-auth'
 import { FIELD_FONT_PT, baselineFromTopPct } from '@/lib/contract-render'
 import { naOndertekening } from '@/lib/contract-archief'
-import { controleerAkkoord, akkoordDetails, PRIVACY_VERSIE } from '@/lib/voorwaarden'
+import { controleerAkkoord, akkoordDetails, PRIVACY_VERSIE, eigenVoorwaardenVoor, zelfdeVersie } from '@/lib/voorwaarden'
+import { leesInstellingen } from '@/lib/instellingen/laden'
 import { baseUrl } from '@/lib/email'
 import { waitUntil } from '@vercel/functions'
 import { planNaOndertekening } from '@/lib/facturatie/contract-plan-server'
@@ -30,6 +31,7 @@ export async function POST(req: NextRequest) {
       field_values, // optioneel: { [label]: waarde } voor AI-gedetecteerde velden
       akkoord_voorwaarden, // verplicht: algemene voorwaarden (ook voor toekomstige opdrachten)
       akkoord_privacy,     // verplicht: privacyverklaring
+      voorwaarden_versie,  // de versie van de eigen voorwaarden die de ondertekenaar zag (leeg = die van NextGenMedia)
     } = await req.json()
 
     if (!token || !contract_id || !signer_name || !signer_email) {
@@ -70,6 +72,10 @@ export async function POST(req: NextRequest) {
     // Algemene voorwaarden en privacyverklaring: zonder beide vinkjes wordt er niets getekend.
     const akkoord = controleerAkkoord({ akkoord_voorwaarden, akkoord_privacy })
     if (!akkoord.ok) return NextResponse.json({ error: akkoord.fout }, { status: 400 })
+    // Eigen voorwaarden (Instellingen → Werking → Juridische teksten): de ondertekenaar moet de versie gezien hebben die nu geldt.
+    const juridisch = await leesInstellingen().then((i) => i.werking.juridisch).catch(() => null)
+    const eigenVoorwaarden = juridisch ? eigenVoorwaardenVoor((contract as { bedrijf?: string | null }).bedrijf, juridisch) : null
+    if (!zelfdeVersie(eigenVoorwaarden, voorwaarden_versie)) return NextResponse.json({ error: 'De algemene voorwaarden werden net aangepast. Herlaad de pagina en lees ze opnieuw.' }, { status: 409 })
 
     const signedAt = new Date().toISOString()
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
@@ -183,7 +189,7 @@ export async function POST(req: NextRequest) {
         user_agent: userAgent,
       }
       let { error: sigErr } = await admin.from('contract_signatures').insert({
-        ...sigRij, voorwaarden_akkoord_op: signedAt, privacy_akkoord_op: signedAt, akkoord_details: akkoordDetails(signedAt, baseUrl()),
+        ...sigRij, voorwaarden_akkoord_op: signedAt, privacy_akkoord_op: signedAt, akkoord_details: akkoordDetails(signedAt, baseUrl(), eigenVoorwaarden),
       })
       if (sigErr && /voorwaarden_akkoord_op|privacy_akkoord_op|akkoord_details|schema cache|column/i.test(sigErr.message)) {
         ({ error: sigErr } = await admin.from('contract_signatures').insert(sigRij))

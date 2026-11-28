@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import {
@@ -35,7 +35,11 @@ async function haalLink(opleveringId: string, bestandId: string, download: boole
   return j.url as string
 }
 
-export function OpleveringenKlant({ opleveringen, magDownloaden, magFeedback }: { opleveringen: KlantOplevering[]; magDownloaden: boolean; magFeedback: boolean }) {
+/** De bewaartermijn uit Instellingen → Werking (beginwaarde 3 dagen). */
+const BewaarDagen = createContext(3)
+const dagenTekst = (n: number) => `${n} ${n === 1 ? 'dag' : 'dagen'}`
+
+export function OpleveringenKlant({ opleveringen, magDownloaden, magFeedback, bewaarDagen = 3 }: { opleveringen: KlantOplevering[]; magDownloaden: boolean; magFeedback: boolean; bewaarDagen?: number }) {
   const [open, setOpen] = useState<string | null>(null)
   useEffect(() => {
     try {
@@ -46,13 +50,13 @@ export function OpleveringenKlant({ opleveringen, magDownloaden, magFeedback }: 
   }, [opleveringen])
   const huidige = opleveringen.find((o) => o.id === open) ?? null
 
-  if (huidige) return <Detail o={huidige} terug={opleveringen.length > 1 ? () => setOpen(null) : null} magDownloaden={magDownloaden} magFeedback={magFeedback} />
+  if (huidige) return <BewaarDagen.Provider value={bewaarDagen}><Detail o={huidige} terug={opleveringen.length > 1 ? () => setOpen(null) : null} magDownloaden={magDownloaden} magFeedback={magFeedback} /></BewaarDagen.Provider>
 
   return (
     <div className="space-y-5 animate-fade-in">
       <div>
         <h1 className="text-2xl font-semibold flex items-center gap-2"><PackageCheck className="h-6 w-6" />Opleveringen</h1>
-        <p className="text-sm text-gray-600 mt-1">Je video&apos;s, ontwerpen, foto&apos;s en documenten van ons. Bekijk ze, download ze in volle kwaliteit en laat weten wat er anders moet. Bestanden blijven 3 dagen beschikbaar: download ze tijdig.</p>
+        <p className="text-sm text-gray-600 mt-1">Je video&apos;s, ontwerpen, foto&apos;s en documenten van ons. Bekijk ze, download ze in volle kwaliteit en laat weten wat er anders moet. Bestanden blijven {dagenTekst(bewaarDagen)} beschikbaar: download ze tijdig.</p>
       </div>
       {opleveringen.length === 0 ? <div className="card-base text-sm text-gray-500">Er staat nog niets klaar. Zodra we iets met je delen, vind je het hier.</div> : (
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -85,6 +89,7 @@ export function OpleveringenKlant({ opleveringen, magDownloaden, magFeedback }: 
 }
 
 function Detail({ o, terug, magDownloaden, magFeedback }: { o: KlantOplevering; terug: (() => void) | null; magDownloaden: boolean; magFeedback: boolean }) {
+  const bewaar = dagenTekst(useContext(BewaarDagen))
   const router = useRouter()
   const versies = [...o.versies].sort((a, b) => b.nummer - a.nummer)
   const [versieId, setVersieId] = useState(versies[0]?.id ?? '')
@@ -149,7 +154,7 @@ function Detail({ o, terug, magDownloaden, magFeedback }: { o: KlantOplevering; 
             </p>
           ) : (
             <p className="text-sm rounded-xl border px-3.5 py-2.5 flex items-center gap-2 bg-gray-50 border-gray-200 text-gray-600">
-              <AlertTriangle className="h-4 w-4 shrink-0" /><span>Deze bestanden zijn niet meer beschikbaar: we halen ze na 3 dagen uit de app. Nood aan een nieuwe link? Laat het ons weten.</span>
+              <AlertTriangle className="h-4 w-4 shrink-0" /><span>Deze bestanden zijn niet meer beschikbaar: we halen ze na {bewaar} uit de app. Nood aan een nieuwe link? Laat het ons weten.</span>
             </p>
           )}
 
@@ -269,10 +274,11 @@ function Detail({ o, terug, magDownloaden, magFeedback }: { o: KlantOplevering; 
 }
 
 function StatusUitleg({ o, v }: { o: KlantOplevering; v: Versie }) {
+  const bewaar = dagenTekst(useContext(BewaarDagen))
   const fb = o.feedback.filter((f) => f.versie_id === v.id)
   const tekst = fb.some((f) => f.soort === 'goedkeuring') ? 'Je keurde deze versie goed. Bedankt!'
     : fb.some((f) => f.soort === 'revisie') ? 'We werken je feedback uit. Je ziet de nieuwe versie hier zodra ze klaarstaat.'
-    : v.is_finaal ? 'Dit is de finale versie. Download ze zeker binnen de 3 dagen.'
+    : v.is_finaal ? `Dit is de finale versie. Download ze zeker binnen de ${bewaar}.`
     : o.actieve_versie_id && o.actieve_versie_id !== v.id ? 'Er is een nieuwere versie. Geef je feedback daar.'
     : 'Feedback geven kan via een collega met de juiste rechten.'
   return <div className="rounded-2xl border border-gray-200 bg-white p-4 text-sm text-gray-700">{tekst}</div>

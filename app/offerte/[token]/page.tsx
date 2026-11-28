@@ -13,6 +13,9 @@ import { NgmKop, NgmSchil, NgmVoet } from '@/components/ngm-merk'
 import { NgsKop, NgsSchil, NgsVoet } from '@/components/ngs-merk'
 import { AccepteerKnop } from './accepteer-knop'
 import { getekendOp } from '@/lib/offerte-fiche'
+import { leesInstellingen } from '@/lib/instellingen/laden'
+import { eigenVoorwaardenVoor } from '@/lib/voorwaarden'
+import { juridischIngevuld } from '@/lib/werking/instellingen'
 
 export const metadata: Metadata = { title: 'Offerte', robots: { index: false, follow: false } }
 
@@ -36,6 +39,10 @@ export default async function OffertePagina({ params }: { params: { token: strin
   const Schil = ({ children }: { children: React.ReactNode }) => (ngm ? <NgmSchil>{children}{<NgmVoet />}</NgmSchil> : ngs ? <NgsSchil>{children}<NgsVoet /></NgsSchil> : <div className="min-h-screen">{children}</div>)
   const vandaag = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
   const verlopen = o.status === 'verstuurd' && !!o.geldig_tot && o.geldig_tot < vandaag
+  // Eigen voorwaarden en betalingsvoorwaarden (Instellingen → Werking → Juridische teksten; leeg = zoals vroeger).
+  const juridisch = await leesInstellingen().then((i) => i.werking.juridisch).catch(() => null)
+  const eigenVoorwaarden = juridisch ? eigenVoorwaardenVoor(o.merk, juridisch) : null
+  const betaling = juridisch && juridischIngevuld(juridisch.verwijlintrest) ? juridisch.verwijlintrest : null
 
   if (o.status === 'verstuurd' && !verlopen) {
     const h = headers()
@@ -95,7 +102,7 @@ export default async function OffertePagina({ params }: { params: { token: strin
               </a>
             </div>
             {o.status === 'verstuurd' && !verlopen && (
-              <AccepteerKnop token={params.token} naamVoorstel={o.ontvanger_naam ?? ''} klant={o.klant_naam} accent={m.accent} opAccent={m.opAccent} />
+              <AccepteerKnop token={params.token} naamVoorstel={o.ontvanger_naam ?? ''} klant={o.klant_naam} accent={m.accent} opAccent={m.opAccent} voorwaarden={eigenVoorwaarden} betaling={betaling} />
             )}
           </div>
         </section>

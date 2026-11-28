@@ -11,7 +11,7 @@ const datum = (d: string) => new Date(d.length === 10 ? `${d}T12:00:00Z` : d).to
 const euro = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
 const BLAUW = '#1E40AF'
 
-export function SolutionsKlant({ data, magGoedkeuren }: { data: { projecten: KlantProject[]; care: KlantCare[] }; magGoedkeuren: boolean }) {
+export function SolutionsKlant({ data, magGoedkeuren, careVoorwaarden = null }: { data: { projecten: KlantProject[]; care: KlantCare[] }; magGoedkeuren: boolean; careVoorwaarden?: { tekst: string; versie: string } | null }) {
   if (!data.projecten.length && !data.care.length) return <div className="card-base text-sm text-gray-500">Er loopt nog geen project bij NextGen Solutions.</div>
   return (
     <div className="space-y-5">
@@ -39,6 +39,12 @@ export function SolutionsKlant({ data, magGoedkeuren }: { data: { projecten: Kla
             <ul className="grid sm:grid-cols-2 gap-2">
               {data.care.filter((c) => c.stand).map((c) => <CareStand key={c.id} naam={c.naam} s={c.stand!} />)}
             </ul>
+          )}
+          {careVoorwaarden && (
+            <details>
+              <summary className="text-xs text-gray-500 underline underline-offset-2 cursor-pointer">Voorwaarden van Care (versie {careVoorwaarden.versie})</summary>
+              <div className="mt-2 max-h-64 overflow-y-auto rounded-lg border border-gray-200 p-3 text-xs text-gray-700 whitespace-pre-wrap">{careVoorwaarden.tekst}</div>
+            </details>
           )}
         </section>
       )}

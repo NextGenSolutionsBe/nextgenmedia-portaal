@@ -48,6 +48,9 @@ export type Offerte = {
 /** Wat de klant aanvinkt bij het aanvaarden van een offerte. */
 export const OFFERTE_AKKOORD_VOORWAARDEN = 'Ik ga akkoord met de algemene voorwaarden van NextGen. Ze gelden voor deze offerte en voor elke toekomstige samenwerking.'
 export const OFFERTE_AKKOORD_PRIVACY = 'Ik ga akkoord met de privacyverklaring van NextGen.'
+/** Met eigen voorwaarden van het bedrijf (Instellingen → Werking → Juridische teksten): de naam en de versie erbij. */
+export const offerteVoorwaardenTekst = (eigen?: { naam: string; versie: string } | null): string =>
+  eigen ? `Ik ga akkoord met de algemene voorwaarden van ${eigen.naam} (versie ${eigen.versie}). Ze gelden voor deze offerte en voor elke toekomstige samenwerking.` : OFFERTE_AKKOORD_VOORWAARDEN
 
 /** Bestandsnaam voor downloads: "Offerte OF-2026-014 Bakkerij Peeters.pdf". */
 export function offerteBestandsnaam(o: Pick<Offerte, 'offertenummer' | 'klant_naam' | 'titel' | 'pdf_naam'>): string {

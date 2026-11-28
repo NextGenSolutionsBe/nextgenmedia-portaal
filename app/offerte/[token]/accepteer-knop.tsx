@@ -3,15 +3,20 @@
 import { useState } from 'react'
 import { CheckCircle2, Loader2, PenLine } from 'lucide-react'
 import { HandtekeningVak } from '@/components/admin/handtekening-vak'
-import { VOORWAARDEN_URL, PRIVACY_PAD } from '@/lib/voorwaarden'
-import { OFFERTE_AKKOORD_VOORWAARDEN, OFFERTE_AKKOORD_PRIVACY } from '@/lib/offertes'
+import { VOORWAARDEN_URL, PRIVACY_PAD, type EigenVoorwaarden } from '@/lib/voorwaarden'
+import { OFFERTE_AKKOORD_VOORWAARDEN, OFFERTE_AKKOORD_PRIVACY, offerteVoorwaardenTekst } from '@/lib/offertes'
 
 /**
  * "Offerte accepteren": naam, twee verplichte vinkjes (algemene voorwaarden en
  * privacyverklaring, met een linkje om ze te lezen) en wie wil, tekent ook.
  * De handtekening komt met datum en uur op de pdf.
  */
-export function AccepteerKnop({ token, naamVoorstel, klant, accent, opAccent }: { token: string; naamVoorstel: string; klant: string | null; accent: string; opAccent: string }) {
+export function AccepteerKnop({ token, naamVoorstel, klant, accent, opAccent, voorwaarden: eigen = null, betaling = null }: {
+  token: string; naamVoorstel: string; klant: string | null; accent: string; opAccent: string
+  /** Eigen voorwaarden van het bedrijf (Instellingen → Werking → Juridische teksten), anders die met de link. */
+  voorwaarden?: EigenVoorwaarden | null
+  betaling?: { tekst: string; versie: string } | null
+}) {
   const [open, setOpen] = useState(false)
   const [naam, setNaam] = useState(naamVoorstel)
   const [voorwaarden, setVoorwaarden] = useState(false)
@@ -30,7 +35,7 @@ export function AccepteerKnop({ token, naamVoorstel, klant, accent, opAccent }: 
     try {
       const r = await fetch(`/api/offerte/${encodeURIComponent(token)}/accepteer`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ naam, akkoord_voorwaarden: voorwaarden, akkoord_privacy: privacy, handtekening: tekenen ? png : null }),
+        body: JSON.stringify({ naam, akkoord_voorwaarden: voorwaarden, akkoord_privacy: privacy, handtekening: tekenen ? png : null, voorwaarden_versie: eigen?.versie ?? null }),
       })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Er ging iets mis.')
@@ -75,8 +80,25 @@ export function AccepteerKnop({ token, naamVoorstel, klant, accent, opAccent }: 
         <input id="akkoord-naam" className="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-base" value={naam} onChange={(e) => setNaam(e.target.value)} autoComplete="name" autoFocus maxLength={120} />
       </div>
       <div className="space-y-3">
-        {vink(voorwaarden, setVoorwaarden, OFFERTE_AKKOORD_VOORWAARDEN, VOORWAARDEN_URL, 'Lees nu de algemene voorwaarden')}
+        {eigen ? (
+          <div>
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input type="checkbox" checked={voorwaarden} onChange={(e) => setVoorwaarden(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 rounded border-gray-300 accent-gray-900" />
+              <span className="text-sm text-gray-800">{offerteVoorwaardenTekst(eigen)}</span>
+            </label>
+            <details className="ml-8 mt-1">
+              <summary className="text-[11px] text-gray-400 underline underline-offset-2 hover:text-gray-700 cursor-pointer">Lees nu de algemene voorwaarden</summary>
+              <div className="mt-2 max-h-64 overflow-y-auto rounded-lg border border-gray-200 p-3 text-xs text-gray-700 whitespace-pre-wrap">{eigen.tekst}</div>
+            </details>
+          </div>
+        ) : vink(voorwaarden, setVoorwaarden, OFFERTE_AKKOORD_VOORWAARDEN, VOORWAARDEN_URL, 'Lees nu de algemene voorwaarden')}
         {vink(privacy, setPrivacy, OFFERTE_AKKOORD_PRIVACY, PRIVACY_PAD, 'Lees nu de privacyverklaring')}
+        {betaling && (
+          <details>
+            <summary className="text-[11px] text-gray-400 underline underline-offset-2 hover:text-gray-700 cursor-pointer">Betalingsvoorwaarden en verwijlintrest</summary>
+            <div className="mt-2 max-h-48 overflow-y-auto rounded-lg border border-gray-200 p-3 text-xs text-gray-700 whitespace-pre-wrap">{betaling.tekst}</div>
+          </details>
+        )}
       </div>
       <div className="rounded-xl border border-gray-200 p-3 space-y-2">
         <label className="flex items-center gap-3 cursor-pointer">

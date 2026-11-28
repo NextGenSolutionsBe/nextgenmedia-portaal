@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   Plus, Loader2, X, Upload, Film, ArrowRight, Search, Image as ImageIcon, FileText, Trash2, Download, Eye, Send, Clock, CheckCircle2, RotateCcw, Archive, MessageSquare, Lock, Timer,
@@ -41,7 +41,11 @@ export const OpleveringIcoon = ({ soort, className = 'h-4 w-4' }: { soort: unkno
   return s === 'video' ? <Film className={className} /> : s === 'ontwerp' ? <Palette className={className} /> : s === 'foto' ? <Camera className={className} /> : <FileText className={className} />
 }
 
-export function OpleveringenAdmin({ magToevoegen, magAanpassen, magVerwijderen }: { magToevoegen: boolean; magAanpassen: boolean; magVerwijderen: boolean }) {
+/** De bewaartermijn uit Instellingen → Werking (beginwaarde 3 dagen). */
+const BewaarDagen = createContext(3)
+const dagenTekst = (n: number) => `${n} ${n === 1 ? 'dag' : 'dagen'}`
+
+export function OpleveringenAdmin({ magToevoegen, magAanpassen, magVerwijderen, bewaarDagen = 3 }: { magToevoegen: boolean; magAanpassen: boolean; magVerwijderen: boolean; bewaarDagen?: number }) {
   const [lijst, setLijst] = useState<OpleveringVolledig[] | null>(null)
   const [klanten, setKlanten] = useState<Klant[]>([])
   const [opdrachten, setOpdrachten] = useState<Opdracht[]>([])
@@ -84,6 +88,7 @@ export function OpleveringenAdmin({ magToevoegen, magAanpassen, magVerwijderen }
   const chip = (actief: boolean) => `text-xs font-semibold px-3 py-1.5 rounded-xl border whitespace-nowrap ${actief ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 hover:bg-gray-50'}`
 
   return (
+    <BewaarDagen.Provider value={bewaarDagen}>
     <div className="space-y-4">
       {hint && <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">{hint}</p>}
       <div className="flex items-center gap-2 flex-wrap">
@@ -144,6 +149,7 @@ export function OpleveringenAdmin({ magToevoegen, magAanpassen, magVerwijderen }
       {open && (huidige ? <Detail key={huidige.id} o={huidige} opdrachten={opdrachten} mag={{ toevoegen: magToevoegen, aanpassen: magAanpassen, verwijderen: magVerwijderen }} onVernieuw={laad} onSluit={() => setOpen(null)} />
         : lijst && <DetailLaden id={open} onSluit={() => setOpen(null)} onGevonden={laad} />)}
     </div>
+    </BewaarDagen.Provider>
   )
 }
 
@@ -259,6 +265,7 @@ function NieuweOplevering({ klanten, opdrachten, onSluit, onKlaar }: { klanten: 
 type Upload = { id: string; naam: string; grootte: number; voortgang: Voortgang | null; fout: string | null; stop: AbortController }
 
 function Detail({ o, opdrachten, mag, onVernieuw, onSluit }: { o: OpleveringVolledig; opdrachten: Opdracht[]; mag: { toevoegen: boolean; aanpassen: boolean; verwijderen: boolean }; onVernieuw: () => Promise<void>; onSluit: () => void }) {
+  const bewaar = dagenTekst(useContext(BewaarDagen))
   const versies = [...o.versies].sort((a, b) => b.nummer - a.nummer)
   const concept = versies.find((v) => !v.gepubliceerd_op) ?? null
   const laatsteGedeeld = versies.find((v) => v.gepubliceerd_op) ?? null
@@ -314,7 +321,7 @@ function Detail({ o, opdrachten, mag, onVernieuw, onSluit }: { o: OpleveringVoll
     if (!concept) return
     await api(`/api/admin/opleveringen/${o.id}/versies/${concept.id}`, { method: 'PATCH', body: JSON.stringify({ bericht, is_finaal: finaal, publiceer: true }) })
     setNet(concept.id)
-  }, 'Gedeeld. De klant ziet de versie nu in de klantapp, 3 dagen lang.')
+  }, `Gedeeld. De klant ziet de versie nu in de klantapp, ${bewaar} lang.`)
 
   const urlVoor = (b: Bestand, download = false) => api<{ url: string }>(`/api/admin/opleveringen/bestanden/${b.id}${download ? '?download=1' : ''}`).then((j) => j.url)
   const download = async (b: Bestand) => { try { window.location.href = await urlVoor(b, true) } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } }
@@ -398,7 +405,7 @@ function Detail({ o, opdrachten, mag, onVernieuw, onSluit }: { o: OpleveringVoll
                     <textarea id="op-bericht" rows={2} className="input-base" value={bericht} onChange={(e) => setBericht(e.target.value)} maxLength={4000} placeholder={concept.nummer > 1 ? (soortVan(o.soort) === 'video' ? 'Bv. Muziek zachter gezet en het logo op het einde groter.' : 'Bv. Kleuren aangepast zoals gevraagd.') : 'Bv. Hier is de eerste versie. Laat ons weten wat je ervan vindt.'} /></div>
                   <div className="flex items-center gap-2 flex-wrap">
                     <button type="button" onClick={publiceer} disabled={bezig === 'publiceer' || bezigMetUpload || !concept.bestanden.some((b) => b.status === 'klaar')} className="btn-primary">{bezig === 'publiceer' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}Delen met de klant</button>
-                    <span className="text-xs text-gray-500">Vanaf dan 3 dagen beschikbaar. De klant krijgt geen automatische mail.</span>
+                    <span className="text-xs text-gray-500">Vanaf dan {bewaar} beschikbaar. De klant krijgt geen automatische mail.</span>
                     {mag.verwijderen && concept.nummer > 1 && <button type="button" onClick={() => doe('conceptweg', () => api(`/api/admin/opleveringen/${o.id}/versies/${concept.id}`, { method: 'DELETE' }), 'Concept verwijderd.')} className="text-xs text-red-600 underline ml-auto">Concept weggooien</button>}
                   </div>
                 </>
@@ -427,7 +434,7 @@ function Detail({ o, opdrachten, mag, onVernieuw, onSluit }: { o: OpleveringVoll
                     <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${v.is_finaal ? 'bg-[#166534] text-white' : 'bg-gray-900 text-white'}`}>{v.label}</span>
                     <span className="text-xs text-gray-500">gedeeld {datumTijd(v.gepubliceerd_op)}{v.gepubliceerd_door ? ` door ${v.gepubliceerd_door}` : ''}</span>
                     <span className={`ml-auto text-xs flex items-center gap-1 ${b.status === 'verlopen' ? 'text-gray-400' : b.resterendMs < 86_400_000 ? 'text-red-700 font-semibold' : 'text-gray-700'}`}><Clock className="h-3.5 w-3.5" />{b.status === 'verlopen' ? 'Bestanden weggehaald' : b.tekst}</span>
-                    {mag.aanpassen && b.status === 'beschikbaar' && <button type="button" onClick={() => doe(`verleng-${v.id}`, () => api(`/api/admin/opleveringen/${o.id}/versies/${v.id}`, { method: 'PATCH', body: JSON.stringify({ verleng: true }) }), 'Nog 3 dagen beschikbaar.')} className="text-xs underline text-gray-600">+3 dagen</button>}
+                    {mag.aanpassen && b.status === 'beschikbaar' && <button type="button" onClick={() => doe(`verleng-${v.id}`, () => api(`/api/admin/opleveringen/${o.id}/versies/${v.id}`, { method: 'PATCH', body: JSON.stringify({ verleng: true }) }), `Nog ${bewaar} beschikbaar.`)} className="text-xs underline text-gray-600">+{bewaar}</button>}
                   </div>
                   <div className="p-4 space-y-3">
                     {v.bericht && <p className="text-sm text-gray-700 whitespace-pre-line">{v.bericht}</p>}
