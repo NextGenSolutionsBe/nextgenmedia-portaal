@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { DOMEINEN, WERK_SOORTEN, MATEN, JURIDISCH, leesWerking, eindUur, auditPrijs, type WerkingInstellingen, type Maat } from '@/lib/werking/instellingen'
 import type { Ctx } from './instellingen-client'
 import { Kop, OpslaanBalk, Groep, Veld, Getal, INP } from './ui'
+import { GroepUitvoering } from './groep-uitvoering'
 
 /**
  * Werking (28 nov 2026): de afspraken van de nieuwe werking als instellingen.
@@ -98,11 +99,13 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
       <Groep titel="Planning Media">
         <p className="text-[12px] text-gray-500 -mt-1 mb-2">Wie standaard welk werk doet. Per taak kan je iemand anders kiezen.</p>
         <Rij>
-          {WERK_SOORTEN.map((s) => (
+          {WERK_SOORTEN.filter((s) => s.key !== 'shoot').map((s) => (
             <Naam key={s.key} label={s.label} hint={s.uitleg} value={v.planning[s.key]} disabled={uit} onChange={(w) => zet('planning', { [s.key]: w } as Partial<WerkingInstellingen['planning']>)} />
           ))}
         </Rij>
       </Groep>
+
+      <GroepUitvoering v={v} setV={setV} uit={uit} namen={NAMEN} />
 
       <Groep titel="Verkoop Solutions">
         <p className="text-[12px] text-gray-500 -mt-1 mb-2">Auditprijs = basis + prijs per proces. Nu: {[1, 2, 3, 4, 5].filter((n) => n <= v.verkoop.max_processen).map((n) => `${n} → € ${auditPrijs(n, v.verkoop).toLocaleString('nl-BE')}`).join(' · ')}</p>

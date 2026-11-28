@@ -12,6 +12,7 @@ import {
   resolveFriendlyKind,
   cleanDescription,
 } from '@/lib/utils'
+import { minutenUit, urenTekst } from '@/lib/website-onderhoud'
 
 type Request = {
   id: string; title: string; description: string | null; kind: string;
@@ -19,6 +20,8 @@ type Request = {
   status: string; image_urls: string[]; admin_notes: string | null;
   created_at: string; updated_at: string;
   clients: { id: string; company_name: string } | null;
+  /** Website-onderhoud met uren (werking versie 3, fase 6b). */
+  besteed_minuten?: number | null; afgerond_op?: string | null;
 }
 type Client = { id: string; company_name: string; active: boolean }
 
@@ -57,21 +60,25 @@ export function WebsiteAdmin({
     return { counts, filtered }
   }, [requests, filter])
 
-  const updateStatus = async (id: string, status: string) => {
+  // Afronden vraagt de bestede tijd (telt bij de onderhoudsuren van de klant deze maand).
+  const [afronden, setAfronden] = useState<string | null>(null)
+  const updateStatus = async (id: string, status: string, besteed?: string) => {
     setBusy(true)
     try {
       const res = await fetch('/api/admin/webdesign', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, status }),
+        body: JSON.stringify({ id, status, ...(besteed !== undefined ? { besteed } : {}) }),
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error)
-      setRequests(prev => prev.map(r => r.id === id ? { ...r, status } : r))
-      if (selected?.id === id) setSelected(s => s ? { ...s, status } : s)
+      const extra = status === 'done' ? { besteed_minuten: minutenUit(besteed), afgerond_op: new Date().toISOString() } : status === 'new' || status === 'in_progress' ? { afgerond_op: null } : {}
+      setRequests(prev => prev.map(r => r.id === id ? { ...r, status, ...extra } : r))
+      if (selected?.id === id) setSelected(s => s ? { ...s, status, ...extra } : s)
+      setAfronden(null)
       router.refresh()
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Fout')
+      toast.error(err instanceof Error ? err.message : 'Fout')
     } finally {
       setBusy(false)
     }
@@ -80,7 +87,7 @@ export function WebsiteAdmin({
   const [notes, setNotes] = useState('')
   const [notesBusy, setNotesBusy] = useState(false)
   const selectedId = selected?.id
-  useEffect(() => { setNotes(selected?.admin_notes ?? '') }, [selectedId]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setNotes(selected?.admin_notes ?? ''); setAfronden(null) }, [selectedId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const saveNotes = async () => {
     if (!selected) return
@@ -224,6 +231,12 @@ export function WebsiteAdmin({
                 <div className="text-xs text-gray-500 mb-1">Titel</div>
                 <div className="text-sm font-medium">{selected.title}</div>
               </div>
+              {selected.status !== 'new' && selected.status !== 'in_progress' && typeof selected.besteed_minuten === 'number' && (
+                <div>
+                  <div className="text-xs text-gray-500 mb-1">Bestede tijd</div>
+                  <div className="text-sm">{urenTekst(selected.besteed_minuten)}{selected.afgerond_op ? ` · afgerond ${formatDate(selected.afgerond_op)}` : ''}</div>
+                </div>
+              )}
               {selectedDescription && (
                 <div>
                   <div className="text-xs text-gray-500 mb-1">Omschrijving</div>
@@ -288,14 +301,28 @@ export function WebsiteAdmin({
                 )}
                 {selected.status === 'in_progress' && (
                   <>
-                    <button
-                      disabled={busy}
-                      onClick={() => updateStatus(selected.id, 'done')}
-                      className="btn-primary w-full text-xs"
-                    >
-                      {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-                      Markeer als afgerond
-                    </button>
+                    {afronden === null ? (
+                      <button
+                        disabled={busy}
+                        onClick={() => setAfronden('')}
+                        className="btn-primary w-full text-xs"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Markeer als afgerond
+                      </button>
+                    ) : (
+                      <form className="rounded-lg border border-gray-200 p-2.5 space-y-2" onSubmit={(e) => { e.preventDefault(); if (minutenUit(afronden) !== null) updateStatus(selected.id, 'done', afronden) }}>
+                        <label className="block text-xs text-gray-600" htmlFor="besteed">Bestede tijd</label>
+                        <input id="besteed" autoFocus inputMode="text" className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg" placeholder="Bv. 45 of 1u30" value={afronden} onChange={(e) => setAfronden(e.target.value)} />
+                        <p className="text-[11px] text-gray-500">{minutenUit(afronden) !== null ? `${urenTekst(minutenUit(afronden) as number)}, telt bij de onderhoudsuren van deze maand.` : 'Minuten of uren, bv. 45, 1u30 of 2u.'}</p>
+                        <div className="flex gap-2">
+                          <button type="submit" disabled={busy || minutenUit(afronden) === null} className="btn-primary flex-1 text-xs">
+                            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}Afronden
+                          </button>
+                          <button type="button" onClick={() => setAfronden(null)} className="btn-secondary text-xs">Annuleer</button>
+                        </div>
+                      </form>
+                    )}
                     <button
                       disabled={busy}
                       onClick={() => updateStatus(selected.id, 'rejected')}

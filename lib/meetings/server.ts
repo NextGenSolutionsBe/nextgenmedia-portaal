@@ -50,6 +50,8 @@ export type MeetingRij = {
   vorm?: 'online' | 'locatie' | null; locatie?: string | null; met_meet?: boolean | null
   /** Klantboeking met een gekozen teamlid: die ClickUp-gebruiker krijgt de taak. */
   teamlid_id?: string | null; clickup_toegewezen?: number | null
+  /** Werking versie 3, fase 6b: 'sparren' = Maandelijks sparren (daarna een sparrapport). */
+  meeting_soort?: string | null
 }
 
 export type HerinneringRij = {

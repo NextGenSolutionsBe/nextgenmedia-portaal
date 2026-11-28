@@ -30,6 +30,7 @@ import { SolutionsBlok } from '@/components/admin/solutions-blok'
 import { DoorgevenKnop } from '@/components/admin/doorgeven-knop'
 import { KlantWaarde } from '@/components/admin/klant-waarde'
 import { MediaKlantKaart } from '@/components/admin/media-klant-kaart'
+import { SparrapportenKaart } from '@/components/admin/sparrapport'
 
 async function getClient(id: string) {
   const admin = createAdminSupabaseClient()
@@ -217,6 +218,8 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
           {/* NextGenSolutions: deals, levering en Care (enkel als er iets is) */}
           {/* Social media: pakket, start van de kwartaalcyclus en stil akkoord (enkel bij social media) */}
           <MediaKlantKaart clientId={id} />
+          {/* Sparsessies: na elke sessie Rapport opmaken (enkel als er sparsessies zijn) */}
+          <SparrapportenKaart clientId={id} />
           <SolutionsBlok clientId={id} />
           <KlantWaarde clientId={id} />
 

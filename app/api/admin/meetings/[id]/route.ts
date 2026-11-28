@@ -14,6 +14,7 @@ import {
   annuleerClickup, bouwHerinnering, laatsteHerinnering, veiligeFout, type HerinneringRij, type MeetingRij,
 } from '@/lib/meetings/server'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
+import { leesMeetingSoort } from '@/lib/sparrapport/model'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -145,7 +146,9 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         clickupItemId = String(b.clickup_item ?? '').trim() ? clickupTaakIdUit(b.clickup_item) : null
         if (String(b.clickup_item ?? '').trim() && !clickupItemId) return NextResponse.json({ error: 'Geen geldig ClickUp-item. Plak de link of het taak-ID.' }, { status: 400 })
       }
-      const koppeling = clientId !== (m.client_id ?? null) || projectId !== (m.project_id ?? null) || clickupItemId !== (m.clickup_item_id ?? null) || klantNaam !== m.klant_naam
+      // Soort (werking versie 3, fase 6b): Maandelijks sparren enkel met een klant.
+      const soort = clientId ? (b.meeting_soort !== undefined ? leesMeetingSoort(b.meeting_soort) : (m.meeting_soort ?? null)) : null
+      const koppeling = clientId !== (m.client_id ?? null) || projectId !== (m.project_id ?? null) || clickupItemId !== (m.clickup_item_id ?? null) || klantNaam !== m.klant_naam || soort !== (m.meeting_soort ?? null)
 
       const w = wijzigingen(m, v.waarde)
       if (!w.iets && !koppeling) return antwoord({ ongewijzigd: true })
@@ -166,6 +169,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         klant_ontvangers: v.waarde.klant_ontvangers, deelnemers: v.waarde.deelnemers, herinnering_aan: v.waarde.herinnering_aan,
         client_id: clientId, klant_naam: klantNaam, project_id: projectId, clickup_item_id: clickupItemId,
         vorm: v.waarde.vorm, locatie: v.waarde.locatie, met_meet: v.waarde.metMeet,
+        ...(soort !== (m.meeting_soort ?? null) ? { meeting_soort: soort } : {}),
       })
       // Zelfde Google-afspraak bijwerken (Meet-link blijft, tenzij de meeting op
       // locatie zonder link wordt; genodigden krijgen de update); ClickUp volgt.

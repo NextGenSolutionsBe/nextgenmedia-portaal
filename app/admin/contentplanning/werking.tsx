@@ -13,9 +13,10 @@ import { Paneel, focusRing } from './bouwstenen'
 import type { BordCel, CpData, Doe, Weergave } from './types'
 import { MAANDEN, datumLang, datumNl } from './types'
 import { STANDAARD_WERKING } from '@/lib/werking/instellingen'
+import { planningEigenaars } from '@/lib/werking/uitvoering'
 
 /** Planning Media: wie standaard welk werk doet (Instellingen → Werking). */
-const eigenaarsVan = (d: CpData) => d.eigenaars ?? STANDAARD_WERKING.planning
+const eigenaarsVan = (d: CpData) => d.eigenaars ?? planningEigenaars(STANDAARD_WERKING.planning)
 function WieChip({ naam }: { naam: string }) {
   return <span className="ml-2 align-middle rounded-full bg-cp-achtergrond border border-cp-rand px-2 py-0.5 text-cp-klein font-normal text-cp-zacht">{naam}</span>
 }

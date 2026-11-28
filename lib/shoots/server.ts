@@ -10,6 +10,8 @@ import {
 } from './model'
 import { maakShootplanPdf, shootplanBestandsnaam } from './pdf'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
+import { leesInstellingen } from '@/lib/instellingen/laden'
+import type { ShootRollen, ShootSamen } from '@/lib/werking/uitvoering'
 
 /**
  * Shoot planner, de serverkant (regels in ./model.ts). Een shoot is een rij in
@@ -205,6 +207,38 @@ export async function teamLijst(admin: Admin): Promise<{ naam: string; rol: stri
       naam: [p.voornaam, p.achternaam].filter(Boolean).join(' ').trim() || (p.email ?? ''), rol: p.functie ?? '', email: isEmail(p.email) ? String(p.email).trim().toLowerCase() : '', telefoon: p.telefoon ?? '',
     }))
     .filter((t: { naam: string }) => t.naam)
+}
+
+/**
+ * Wie de app bij een nieuwe shoot voorstelt (werking versie 3, fase 6b): de
+ * rollen en de regels "shoot samen met … tot …" uit Instellingen → Werking, en
+ * per voornaam de gegevens uit Personeel (naam, functie, e-mail, telefoon).
+ * Het scherm kiest met `shootPloeg` wie er op de dag van de shoot bij hoort.
+ */
+export async function ploegInfo(admin: Admin): Promise<{
+  rollen: ShootRollen; shoot_samen: ShootSamen[]
+  personen: Record<string, { naam: string; rol: string; email: string; telefoon: string }>
+}> {
+  const [inst, { data }] = await Promise.all([
+    leesInstellingen(),
+    admin.from('personeel').select('voornaam, achternaam, email, telefoon, functie, actief, einddatum').order('voornaam'),
+  ])
+  const w = inst.werking
+  const rollen = { uitvoerder: w.planning.uitvoering, mediaVerantwoordelijke: w.domeinen.media }
+  const namen = new Set([rollen.uitvoerder, rollen.mediaVerantwoordelijke, ...w.uitvoering.shoot_samen.flatMap((r) => [r.wie, r.met])].filter((x): x is string => !!x))
+  const vandaag = new Date().toISOString().slice(0, 10)
+  const actief = ((data ?? []) as { voornaam: string | null; achternaam: string | null; email: string | null; telefoon: string | null; functie: string | null; actief: boolean | null; einddatum: string | null }[])
+    .filter((p) => p.actief !== false && (!p.einddatum || p.einddatum >= vandaag))
+  const personen: Record<string, { naam: string; rol: string; email: string; telefoon: string }> = {}
+  for (const n of namen) {
+    const v = n.trim().split(/\s+/)[0].toLowerCase()
+    const treffers = actief.filter((p) => (p.voornaam ?? '').trim().toLowerCase() === v)
+    const p = treffers.length === 1 ? treffers[0] : null
+    personen[n] = p
+      ? { naam: [p.voornaam, p.achternaam].filter(Boolean).join(' ').trim(), rol: p.functie ?? '', email: isEmail(p.email) ? String(p.email).trim().toLowerCase() : '', telefoon: p.telefoon ?? '' }
+      : { naam: n, rol: '', email: '', telefoon: '' }
+  }
+  return { rollen, shoot_samen: w.uitvoering.shoot_samen, personen }
 }
 
 // ── Persoonlijke link en mail ───────────────────────────────────────────────

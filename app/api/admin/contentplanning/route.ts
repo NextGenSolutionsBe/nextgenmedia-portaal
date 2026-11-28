@@ -3,6 +3,7 @@ import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk, leesInstellingen } from '@/lib/instellingen/laden'
 import { leesActorNamen } from '@/lib/actor-namen'
+import { planningEigenaars } from '@/lib/werking/uitvoering'
 import { kwartaalVoorMaand, mediaKlanten, zetShootVast } from '@/lib/contentplanning/kwartaal-server'
 import {
   leesCp, beurtenMetBord, bordVanKlant, teMakenTaken, isReeks, plusDagen, maandVan, plusMaanden, maandEind, werkdagenVanMaand, FASE_KEYS, STANDAARD_CP,
@@ -111,7 +112,8 @@ export async function GET(req: NextRequest) {
       const namen = await leesActorNamen(admin as never, ((admins ?? []) as { user_id: string }[]).map((a) => a.user_id))
       mensen = [...new Set([...Object.values(namen).map((n) => n.kort), ...((staff ?? []) as { name: string | null }[]).map((s) => (s.name ?? '').split(' ')[0])].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'nl'))
     } catch { /* lijst is een gemak, geen vereiste */ }
-    const eigenaars = (await leesInstellingen()).werking.planning
+    // Versie 3 (fase 6b): shoots en de shootbriefing doet de uitvoerder van Media.
+    const eigenaars = planningEigenaars((await leesInstellingen()).werking.planning)
     // Kwartaalcyclus (nieuwe werking fase 7): per maand van de periode wat er per klant te doen is.
     const kwMaanden = [...new Set([maandVan(van), maandVan(tot)])]
     const [kwartaal, kwKlanten] = await Promise.all([

@@ -9518,3 +9518,69 @@ values ('werking', jsonb_build_object(
   'capaciteit', jsonb_build_array(jsonb_build_object('naam','Jonathan','dagen',null,'tegelijk',null))
 ))
 on conflict (key) do nothing;
+
+-- ── Werking versie 3, fase 6b (28 nov 2026) ──
+-- Sparrapport: een meeting met een klant kan het soort "Maandelijks sparren" krijgen; na de sessie een rapport.
+ALTER TABLE public.klant_meetings ADD COLUMN IF NOT EXISTS meeting_soort text;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'klant_meetings_soort_check') THEN
+    ALTER TABLE public.klant_meetings ADD CONSTRAINT klant_meetings_soort_check CHECK (meeting_soort IS NULL OR meeting_soort IN ('sparren'));
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS klant_meetings_soort ON public.klant_meetings (meeting_soort, ends_at) WHERE meeting_soort IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.sparrapporten (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  meeting_id uuid REFERENCES public.klant_meetings(id) ON DELETE SET NULL,
+  client_id uuid NOT NULL REFERENCES public.clients(id) ON DELETE CASCADE,
+  titel text NOT NULL,
+  notities text NOT NULL DEFAULT '',
+  bevindingen jsonb NOT NULL DEFAULT '[]'::jsonb,
+  stappen jsonb NOT NULL DEFAULT '[]'::jsonb,
+  status text NOT NULL DEFAULT 'concept',
+  versie integer NOT NULL DEFAULT 1,
+  pdf_pad text,
+  bevestigd_op timestamptz,
+  bevestigd_door text,
+  verstuurd_op timestamptz,
+  verstuurd_door text,
+  verstuurd_email_id uuid,
+  gemaakt_door text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'sparrapporten_status_check') THEN
+    ALTER TABLE public.sparrapporten ADD CONSTRAINT sparrapporten_status_check CHECK (status IN ('concept', 'bevestigd', 'verstuurd'));
+  END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS sparrapporten_meeting_uniek ON public.sparrapporten (meeting_id) WHERE meeting_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS sparrapporten_klant ON public.sparrapporten (client_id, status);
+ALTER TABLE public.sparrapporten ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.sparrapporten FROM anon, authenticated;
+
+-- Privébucket voor de pdf's van de sparrapporten (enkel pdf, 10 MB).
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES ('sparrapporten', 'sparrapporten', false, 10485760, ARRAY['application/pdf'])
+ON CONFLICT (id) DO NOTHING;
+
+-- Volgende stappen voor de klant: één klik zet ze bij zijn Taken; dezelfde stap maakt nooit een tweede taak.
+ALTER TABLE public.client_tasks ADD COLUMN IF NOT EXISTS bron_ref text;
+CREATE UNIQUE INDEX IF NOT EXISTS client_tasks_bron_ref_uniek ON public.client_tasks (bron_ref) WHERE bron_ref IS NOT NULL;
+
+-- Website-onderhoud met uren: het pakket per klant en de bestede tijd per afgeronde aanvraag.
+ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS onderhoud_pakket text;
+ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS onderhoud_database boolean NOT NULL DEFAULT false;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'clients_onderhoud_pakket_check') THEN
+    ALTER TABLE public.clients ADD CONSTRAINT clients_onderhoud_pakket_check CHECK (onderhoud_pakket IS NULL OR onderhoud_pakket IN ('onepager', 'tot5', 'tot10'));
+  END IF;
+END $$;
+ALTER TABLE public.webdesign_change_requests ADD COLUMN IF NOT EXISTS besteed_minuten integer;
+ALTER TABLE public.webdesign_change_requests ADD COLUMN IF NOT EXISTS afgerond_op timestamptz;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'webdesign_besteed_check') THEN
+    ALTER TABLE public.webdesign_change_requests ADD CONSTRAINT webdesign_besteed_check CHECK (besteed_minuten IS NULL OR (besteed_minuten >= 0 AND besteed_minuten <= 6000));
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS webdesign_afgerond ON public.webdesign_change_requests (client_id, afgerond_op) WHERE afgerond_op IS NOT NULL;

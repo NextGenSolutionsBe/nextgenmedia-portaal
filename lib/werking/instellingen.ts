@@ -6,6 +6,8 @@
  * Pure regels (client-safe), getest in tests/werking-instellingen.test.ts.
  */
 
+import { STANDAARD_UITVOERING, leesUitvoering, type UitvoeringInstellingen } from './uitvoering'
+
 // ── Domeinen (fase 1) ───────────────────────────────────────────────────────
 
 export const DOMEINEN = [
@@ -62,6 +64,8 @@ export type WerkingInstellingen = {
   capaciteit: Bouwer[]
   /** Opleveringen (fase 9): hoeveel dagen gedeelde bestanden in de app blijven. */
   opleveringen: { bewaar_dagen: number }
+  /** Versie 3, fase 6b: wie shoot, website-onderhoud met uren en de termijn van het sparrapport (lib/werking/uitvoering.ts). */
+  uitvoering: UitvoeringInstellingen
   /**
    * Juridische teksten (fase 9): de jurist schrijft ze, de app toont ze waar ze
    * horen zodra tekst én versie ingevuld zijn. Leeg = alles blijft zoals het was.
@@ -156,6 +160,7 @@ export const STANDAARD_WERKING: WerkingInstellingen = {
   levering: { bouw_dagen: 14, nazorg_weken: 2, nazorg_call_min: 30, verantwoordelijke: 'Jonathan' },
   capaciteit: [{ naam: 'Jonathan', dagen: null, tegelijk: null }],
   opleveringen: { bewaar_dagen: 3 },
+  uitvoering: STANDAARD_UITVOERING,
   // Nog te schrijven door de jurist (Nog te beslissen 6): leeg tot dan.
   juridisch: { solutions_voorwaarden: { tekst: '', versie: '' }, stil_akkoord_clausule: { tekst: '', versie: '' }, verwijlintrest: { tekst: '', versie: '' }, care_voorwaarden: { tekst: '', versie: '' } },
   // Uit de opdracht van 28 nov 2026: 150 belletjes per week vanaf 7 december 2026, € 1 miljoen in 2027, € 5 miljoen in 2028, 7% en 100%.
@@ -287,6 +292,7 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
           }).filter((x): x is Bouwer => !!x).slice(0, 10)
         : S.capaciteit,
     opleveringen: { bewaar_dagen: Math.round(getalOf(obj(r.opleveringen).bewaar_dagen, S.opleveringen.bewaar_dagen, 1, 60)) },
+    uitvoering: leesUitvoering(r.uitvoering),
     juridisch: Object.fromEntries(JURIDISCH.map((j) => {
       const x = obj(obj(r.juridisch)[j.key])
       return [j.key, { tekst: typeof x.tekst === 'string' ? x.tekst.replace(/\r\n/g, '\n').slice(0, 60_000) : '', versie: typeof x.versie === 'string' ? x.versie.trim().slice(0, 40) : '' }]

@@ -12,6 +12,9 @@ import { Modal, focusRing } from '@/app/admin/materiaal/dialogen'
 import { MailComposer } from '@/components/admin/mail-composer'
 import { routeLink } from '@/lib/meetings/meeting-mail'
 import { zoekVeld } from '@/lib/zoekveld'
+import { SparrapportVenster } from '@/components/admin/sparrapport'
+import { NaarBody } from '@/components/admin/naar-body'
+import { STATUS_LABEL as SPAR_STATUS, sessieVoorbij } from '@/lib/sparrapport/model'
 import {
   DUUR_OPTIES, STANDAARD_TIJDZONE, TIJDZONE_OPTIES, valideerMeeting, kiesHerinnering, herinneringsMail, datumKort, datumLang, uur, dag,
   duurMinuten, wanneer, tijdzoneLabel, naamZonderKlant, ANTWOORD_LABEL, waarTekst, MAX_LOCATIE, KANTOOR,
@@ -41,6 +44,8 @@ export type Meeting = {
   bevestiging_status?: string | null; bevestiging_op?: string | null; bevestiging_fout?: string | null
   gsm_melding_status?: string | null; gsm_melding_fout?: string | null; google_event_id?: string | null
   vorm?: 'online' | 'locatie' | null; locatie?: string | null; met_meet?: boolean | null
+  /** 'sparren' = Maandelijks sparren: na de sessie een sparrapport (werking versie 3, fase 6b). */
+  meeting_soort?: string | null
   created_by_email: string | null; created_at: string; geannuleerd_op: string | null; geannuleerd_door: string | null
   herinnering: Herinnering | null
 }
@@ -180,6 +185,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   const [vorm, setVorm] = useState<'online' | 'locatie'>(bestaand ? (bestaand.vorm === 'locatie' ? 'locatie' : 'online') : soort === 'algemeen' ? 'locatie' : 'online')
   const [locatie, setLocatie] = useState(bestaand?.locatie ?? (soort === 'algemeen' ? KANTOOR.adres : ''))
   const [metMeet, setMetMeet] = useState(bestaand?.vorm === 'locatie' ? !!bestaand.met_meet : false)
+  const [sparren, setSparren] = useState(bestaand?.meeting_soort === 'sparren')
   // Wie zien de genodigden als organisator van de Google-uitnodiging? (agenda en Google-account)
   const [uitnodiger, setUitnodiger] = useState<{ agenda: string; account: string | null; viaInfo: boolean } | { fout: string } | null>(null)
   const [toonVoorbeeld, setToonVoorbeeld] = useState(false)
@@ -252,7 +258,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   async function bewaar(tochInplannen = false, tochConflict = false) {
     if (probleem) { toast.error(probleem); return }
     setBezig(true); setFout(null); setDubbel(null); setConflict(null)
-    const koppel = { client_id: clientId || null, project_id: projectId || null, clickup_item: clickupItem.trim(), ...(!bestaand && voorinvul?.ngsDealId ? { ngs_deal_id: voorinvul.ngsDealId } : {}), ...(!bestaand && voorinvul?.ngsWorkflowId ? { ngs_workflow_id: voorinvul.ngsWorkflowId } : {}) }
+    const koppel = { client_id: clientId || null, project_id: projectId || null, clickup_item: clickupItem.trim(), meeting_soort: clientId && sparren ? 'sparren' : null, ...(!bestaand && voorinvul?.ngsDealId ? { ngs_deal_id: voorinvul.ngsDealId } : {}), ...(!bestaand && voorinvul?.ngsWorkflowId ? { ngs_workflow_id: voorinvul.ngsWorkflowId } : {}) }
     try {
       if (bestaand) {
         const j = await api<{ meeting: Meeting; ongewijzigd?: boolean; herinneringFout?: string | null; googleFout?: string | null }>(`/api/admin/meetings/${bestaand.id}`, { method: 'PATCH', body: JSON.stringify({ actie: 'wijzig', ...invoer, ...koppel, controleer_vrij: !!controleerVrij, toch_conflict: tochConflict }) })
@@ -314,6 +320,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
           <Rijtje label="Gsm-melding">15 minuten vooraf, via de Google Agenda-app</Rijtje>
           {controleerVrij && <Rijtje label="Conflicten">Vlak vóór het opslaan kijken we of er intussen iets anders op dit moment staat (Google Agenda en de agenda van de app).</Rijtje>}
           <Rijtje label="Klant">{klantNaam ?? <span className="text-gray-500">Geen klant gekoppeld</span>}</Rijtje>
+          {klantNaam && sparren && <Rijtje label="Soort">Maandelijks sparren <span className="text-gray-500">(na de sessie maak je het sparrapport)</span></Rijtje>}
           {project && <Rijtje label="Project">{project.titel}</Rijtje>}
           {w.beschrijving && <Rijtje label="Beschrijving"><span className="whitespace-pre-wrap">{w.beschrijving}</span></Rijtje>}
         </dl>
@@ -478,6 +485,12 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
               </>
             )}
           </div>
+          {klant && (
+            <label className="flex items-start gap-2 text-sm cursor-pointer">
+              <input type="checkbox" className="mt-0.5" checked={sparren} onChange={(e) => setSparren(e.target.checked)} />
+              <span><span className="font-medium">Maandelijks sparren</span><span className="block text-[11px] text-gray-500">Na de sessie staat hier de knop Rapport opmaken.</span></span>
+            </label>
+          )}
           <div>
             <label className={lbl} htmlFor="mt-project">Project / opdracht</label>
             <select id="mt-project" className={INP} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
@@ -593,6 +606,8 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
 }) {
   const [d, setD] = useState<Detail | null>(null)
   const [bezig, setBezig] = useState<string | null>(null)
+  const [rapportOpen, setRapportOpen] = useState(false)
+  const [sparVersie, setSparVersie] = useState(0)
   const laad = useCallback(async () => {
     try { setD(await api<Detail>(`/api/admin/meetings/${id}`)) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); onSluit() }
   }, [id, onSluit])
@@ -672,6 +687,9 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
       </div>
       {tz !== STANDAARD_TIJDZONE && <p className="text-xs text-gray-500">In België: {wanneer(m.starts_at)}.</p>}
       {m.beschrijving && <div><div className={lbl}>Beschrijving</div><p className="text-sm whitespace-pre-wrap">{m.beschrijving}</p></div>}
+      {d.klant && actief && <SparRij key={sparVersie} m={m} kan={kan} bezig={bezig} onOpen={() => setRapportOpen(true)}
+        onSoort={(soort) => { setBezig('soort'); api('/api/admin/meetings/sparrapport', { method: 'PATCH', body: JSON.stringify({ actie: 'soort', meeting: m.id, soort }) }).then(() => { toast.success(soort ? 'Aangeduid als maandelijks sparren.' : 'Geen sparsessie meer.'); return laad() }).then(() => onVeranderd()).catch((e) => toast.error(e instanceof Error ? e.message : 'Mislukt')).finally(() => setBezig(null)) }} />}
+      {rapportOpen && <NaarBody><SparrapportVenster meetingId={m.id} onSluit={() => { setRapportOpen(false); setSparVersie((v) => v + 1) }} /></NaarBody>}
       {!actief && <p className="text-xs text-gray-500">Geannuleerd{m.geannuleerd_door ? ` door ${m.geannuleerd_door}` : ''}{m.geannuleerd_op ? ` op ${datumKort(m.geannuleerd_op)} ${uur(m.geannuleerd_op)}` : ''}.</p>}
 
       <div className="divide-y divide-gray-100 border-y border-gray-100">
@@ -738,6 +756,37 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
         </details>
       )}
     </Modal>
+  )
+}
+
+/** Sparsessie (werking versie 3, fase 6b): aanduiden en, na de sessie, het rapport opmaken. */
+function SparRij({ m, kan, bezig, onOpen, onSoort }: { m: Meeting; kan: boolean; bezig: string | null; onOpen: () => void; onSoort: (soort: 'sparren' | null) => void }) {
+  const [rapport, setRapport] = useState<{ status: keyof typeof SPAR_STATUS } | null | undefined>(undefined)
+  const spar = m.meeting_soort === 'sparren'
+  useEffect(() => {
+    if (!spar) return
+    let weg = false
+    api<{ rapport: { status: keyof typeof SPAR_STATUS } | null }>(`/api/admin/meetings/sparrapport?meeting=${m.id}`).then((j) => { if (!weg) setRapport(j.rapport) }).catch(() => { if (!weg) setRapport(null) })
+    return () => { weg = true }
+  }, [spar, m.id])
+  if (!spar) {
+    return kan ? (
+      <div className="flex items-center gap-2 flex-wrap text-xs text-gray-600">
+        <span>Is dit een maandelijkse sparsessie?</span>
+        <button type="button" disabled={!!bezig} onClick={() => onSoort('sparren')} className={`btn-secondary !px-2.5 !py-1 text-xs ${focusRing}`}>{bezig === 'soort' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Aanduiden als maandelijks sparren</button>
+      </div>
+    ) : null
+  }
+  const voorbij = sessieVoorbij(m)
+  return (
+    <div className="rounded-lg border border-gray-200 p-3 flex items-center gap-3 flex-wrap">
+      <div className="flex-1 min-w-0">
+        <div className="text-sm font-medium">Maandelijks sparren</div>
+        <div className="text-xs text-gray-500">{!voorbij ? 'Na de sessie maak je hier het sparrapport.' : rapport === undefined ? 'Even kijken…' : rapport ? `Sparrapport: ${SPAR_STATUS[rapport.status].toLowerCase()}` : 'Nog geen sparrapport.'}</div>
+      </div>
+      {voorbij && (rapport || kan) && <button type="button" onClick={onOpen} className={`btn-primary !px-3 !py-1.5 text-xs ${focusRing}`}><Pencil className="h-3.5 w-3.5" />{rapport ? 'Rapport openen' : 'Rapport opmaken'}</button>}
+      {kan && !rapport && rapport !== undefined && <button type="button" disabled={!!bezig} onClick={() => onSoort(null)} className={`text-xs underline underline-offset-2 text-gray-500 ${focusRing}`}>Geen sparsessie</button>}
+    </div>
   )
 }
 
@@ -922,6 +971,7 @@ export function MeetingsClient() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-baseline gap-2 flex-wrap">
                       <span className="font-medium text-gray-900 truncate">{x.soort === 'meeting' ? x.m.titel : afspraakTitel(x.a)}</span>
+                      {x.soort === 'meeting' && x.m.meeting_soort === 'sparren' && <span className="status-badge bg-gray-100 text-gray-700 shrink-0">Sparren</span>}
                       <span className="text-xs text-gray-500 tabular-nums">{uur(st)}–{uur(itemEind(x))}{x.soort === 'meeting' && x.m.tijdzone !== STANDAARD_TIJDZONE && ` (${uur(st, x.m.tijdzone)} ${x.m.tijdzone})`}</span>
                       <Bron x={x} />
                     </div>

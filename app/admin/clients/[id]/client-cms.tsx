@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Globe, Loader2, Save, Check, KeyRound, Database, RefreshCw, ExternalLink, Wrench, AlertTriangle } from 'lucide-react'
 import { toast } from 'sonner'
+import { urenTekst, type OnderhoudStand } from '@/lib/website-onderhoud'
+import type { OnderhoudPakket } from '@/lib/werking/uitvoering'
 
 type Field = { id: string; name: string; type: string; editable?: boolean }
 type Collection = {
@@ -13,7 +15,7 @@ type MaintStatus = { active: boolean; endDate: string | null; daysLeft: number |
 type Status = {
   platform: string; adminUrl: string
   projectUrl: string; hasApiKey: boolean; cmsEnabled: boolean; configured: boolean
-  maintenance: { included: boolean; startDate: string; months: number; status: MaintStatus }
+  maintenance: { included: boolean; startDate: string; months: number; status: MaintStatus; pakket?: string; database?: boolean; stand?: OnderhoudStand | null; pakketten?: OnderhoudPakket[] }
   collections: Collection[]
 }
 
@@ -32,6 +34,8 @@ export function ClientCms({ clientId }: { clientId: string }) {
   const [maintIncluded, setMaintIncluded] = useState(false)
   const [maintStart, setMaintStart] = useState('')
   const [maintMonths, setMaintMonths] = useState(12)
+  const [maintPakket, setMaintPakket] = useState('')
+  const [maintDb, setMaintDb] = useState(false)
 
   const base = `/api/admin/clients/${clientId}/framer`
 
@@ -49,6 +53,8 @@ export function ClientCms({ clientId }: { clientId: string }) {
         setMaintIncluded(!!j.maintenance?.included)
         setMaintStart(j.maintenance?.startDate ?? '')
         setMaintMonths(j.maintenance?.months ?? 12)
+        setMaintPakket(j.maintenance?.pakket ?? '')
+        setMaintDb(!!j.maintenance?.database)
       }
     } catch { /* stil */ } finally { setLoading(false) }
   }, [base])
@@ -59,7 +65,7 @@ export function ClientCms({ clientId }: { clientId: string }) {
     try {
       const body: Record<string, unknown> = {
         platform, adminUrl,
-        maintenance: { included: maintIncluded, startDate: maintStart, months: maintMonths },
+        maintenance: { included: maintIncluded, startDate: maintStart, months: maintMonths, pakket: maintPakket || null, database: maintDb },
       }
       if (platform === 'framer') {
         body.projectUrl = projectUrl
@@ -169,6 +175,32 @@ export function ClientCms({ clientId }: { clientId: string }) {
             </div>
           </div>
         )}
+        {maintIncluded && (
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-[11px] text-gray-500 mb-1">Onderhoudspakket</label>
+              <select className={inp} value={maintPakket} onChange={(e) => setMaintPakket(e.target.value)}>
+                <option value="">Nog niet gekozen</option>
+                {(status?.maintenance?.pakketten ?? []).map((p) => <option key={p.key} value={p.key}>{p.naam} · {urenTekst(p.uren * 60)} per maand</option>)}
+              </select>
+            </div>
+            <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer self-end pb-2">
+              <input type="checkbox" checked={maintDb} onChange={(e) => setMaintDb(e.target.checked)} className="h-4 w-4 rounded border-gray-300 accent-gray-900" />
+              Site met database
+            </label>
+          </div>
+        )}
+        {maintIncluded && status?.maintenance?.stand && (() => {
+          const st = status.maintenance.stand
+          return (
+            <div className="space-y-1">
+              <div className={`text-xs ${st.melding ? 'text-amber-700' : 'text-gray-600'}`}>
+                Deze maand {urenTekst(st.gebruikt)} van {urenTekst(st.beschikbaar)} gebruikt{st.doorgeschoven ? ` (waarvan ${urenTekst(st.doorgeschoven)} van vorige maand)` : ''} · nog {urenTekst(st.over)}
+              </div>
+              <div className="h-1.5 rounded-full bg-gray-100 overflow-hidden"><div className={`h-full rounded-full ${st.pct >= 100 ? 'bg-red-500' : st.melding ? 'bg-amber-500' : 'bg-gray-900'}`} style={{ width: `${Math.min(100, Math.max(2, st.pct))}%` }} /></div>
+            </div>
+          )
+        })()}
         {ms?.active && ms.endDate && (
           <div className={`text-xs flex items-center gap-1.5 ${ms.expired ? 'text-red-600' : ms.expiringSoon ? 'text-amber-600' : 'text-gray-600'}`}>
             {(ms.expired || ms.expiringSoon) && <AlertTriangle className="h-3.5 w-3.5" />}
