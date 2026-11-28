@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { DOMEINEN, WERK_SOORTEN, MATEN, JURIDISCH, leesWerking, eindUur, auditPrijs, type WerkingInstellingen, type Maat } from '@/lib/werking/instellingen'
 import type { Ctx } from './instellingen-client'
 import { Kop, OpslaanBalk, Groep, Veld, Getal, INP } from './ui'
+import { GroepMedewerkers } from './groep-medewerkers'
 
 /**
  * Werking (28 nov 2026): de afspraken van de nieuwe werking als instellingen.
@@ -288,6 +289,7 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.care.bevestigd} disabled={uit} onChange={(e) => zet('care', { bevestigd: e.target.checked })} />Pakketten bevestigd</label>
         </Rij>
       </Groep>
+      <GroepMedewerkers v={v.medewerkers} zet={(m) => setV((x) => ({ ...x, medewerkers: m }))} uit={uit} />
       </div>
 
       <OpslaanBalk vuil={vuil} bezig={ctx.bezig} onOpslaan={() => ctx.opslaan('werking', leesWerking(v), [])} onAnnuleer={() => setV(bron)} bijgewerkt={ctx.bijgewerkt.werking} />

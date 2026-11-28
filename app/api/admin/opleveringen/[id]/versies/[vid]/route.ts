@@ -5,6 +5,7 @@ import { safeMessage } from '@/lib/api-error'
 import { wisBestanden } from '@/lib/opleveringen-server'
 import { nieuweVervaldatum } from '@/lib/opleveringen'
 import { leesInstellingen } from '@/lib/instellingen/laden'
+import { controleVoor } from '@/lib/team/medewerkers-server'
 
 export const dynamic = 'force-dynamic'
 const isUuid = (v: string) => /^[0-9a-f-]{36}$/i.test(v)
@@ -32,6 +33,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const bewaarDagen = b.publiceer === true || b.verleng === true ? (await leesInstellingen()).werking.opleveringen.bewaar_dagen : undefined
     if (b.publiceer === true) {
       if (versie.gepubliceerd_op) return NextResponse.json({ error: 'Deze versie is al gedeeld.' }, { status: 400 })
+      // De eerste keren nakijken (versie 3, fase 4): zolang de teller van de medewerker onder de drempel staat, eerst Ter controle.
+      const { data: op } = await admin.from('opleveringen').select('titel, bedrijf').eq('id', id).maybeSingle()
+      const o = op as { titel?: string; bedrijf?: string | null } | null
+      const controle = await controleVoor(persoon.userId, { soort: o?.bedrijf === 'nextgensolutions' ? 'solutions_oplevering' : 'media_oplevering', ref: `oplevering:${vid}`, titel: o?.titel ?? 'Oplevering', href: `/admin/opleveringen?oplevering=${id}` })
+      if (controle) return NextResponse.json(controle.body, { status: controle.status })
       const { data: bs } = await admin.from('oplevering_bestanden').select('status').eq('versie_id', vid)
       const lijst = (bs ?? []) as { status: string }[]
       if (!lijst.some((x) => x.status === 'klaar')) return NextResponse.json({ error: 'Laad eerst minstens één bestand op.' }, { status: 400 })

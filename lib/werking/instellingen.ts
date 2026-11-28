@@ -6,6 +6,8 @@
  * Pure regels (client-safe), getest in tests/werking-instellingen.test.ts.
  */
 
+import { STANDAARD_MEDEWERKERS, leesMedewerkers, type MedewerkerInstellingen } from './medewerkers'
+
 // ── Domeinen (fase 1) ───────────────────────────────────────────────────────
 
 export const DOMEINEN = [
@@ -73,6 +75,8 @@ export type WerkingInstellingen = {
   care: { pakketten: CarePakket[]; werkdag_van: string; werkdag_tot: string; migratie_vanaf: number; bevestigd: boolean }
   /** Media (fase 7): pakketten social media, Community management, losse foto en video, goedkeuring en looptijd. */
   media: MediaInstellingen
+  /** Medewerkers (versie 3, fase 4): 1-op-1's, verlof, nakijken, aankopen en gebroken afspraken. */
+  medewerkers: MedewerkerInstellingen
 }
 
 /** Bouwcapaciteit (fase 8): hoeveel dagen per week iemand bouwt en hoeveel workflows tegelijk. Leeg = nog niet ingesteld. */
@@ -192,6 +196,7 @@ export const STANDAARD_WERKING: WerkingInstellingen = {
     ],
     goedkeuring_dagen: 7, rondes: 2, looptijd_eerste_maanden: 6, verlenging_maanden: 12, verlenging_template_id: null,
   },
+  medewerkers: STANDAARD_MEDEWERKERS,
 }
 
 // ── Nakijken ────────────────────────────────────────────────────────────────
@@ -345,6 +350,7 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
         bevestigd: cr.bevestigd === true,
       }
     })(),
+    medewerkers: leesMedewerkers(r.medewerkers),
   }
 }
 

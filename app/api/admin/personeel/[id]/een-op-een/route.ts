@@ -57,6 +57,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       met_user_id: g.persoon.userId, met_naam: g.persoon.naam ?? g.persoon.email,
     }).select('id').single()
     if (error) throw new Error(error.message)
+    // De punten voor de volgende 1-op-1 (bv. een tweede gebroken afspraak) zijn nu besproken (versie 3, fase 4).
+    try { await g.admin.from('een_op_een_punten').update({ besproken_op: nu, een_op_een_id: data.id }).eq('personeel_id', id).is('besproken_op', null) } catch { /* tabel nog niet gemigreerd */ }
     await audit(g.admin, { personeel_id: id, entiteit: 'een_op_een', actie: 'toegevoegd', oud: null, nieuw: { id: data.id, datum }, actor_email: g.persoon.email, actor_id: g.persoon.userId })
     return NextResponse.json({ ok: true, id: data.id })
   } catch (err) { return NextResponse.json({ error: safeMessage(err) }, { status: 400 }) }

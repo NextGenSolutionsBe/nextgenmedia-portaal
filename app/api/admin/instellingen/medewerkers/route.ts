@@ -11,6 +11,7 @@ import { STAFF_ROLLEN } from '@/lib/instellingen/model'
 import { lijstMedewerkers } from '@/lib/instellingen/medewerkers-server'
 import { netteBedrijven, PROFIEL_VAN_SJABLOON } from '@/lib/team/rollen'
 import { laadSjablonen, stappenToevoegen, onboardingOverzicht } from '@/lib/team/rollen-server'
+import { zonderDealwaarden } from '@/lib/werking/medewerkers'
 
 export const dynamic = 'force-dynamic'
 
@@ -65,7 +66,8 @@ export async function POST(req: NextRequest) {
     const rolRij = await admin.from('user_roles').upsert({ user_id: uid, role: 'employee' }, { onConflict: 'user_id,role' })
     if (rolRij.error) console.warn('user_roles employee insert overgeslagen:', rolRij.error.message)
 
-    const basis = { auth_user_id: uid, name: naam, email, active: true, permissions, created_by: g.persoon.userId, voornaam, achternaam: achternaam || null, functie, rol }
+    // Uitvoerder Solutions ziet nooit dealwaarden of cijfers (versie 3, fase 4): de pipeline gaat er altijd af.
+    const basis = { auth_user_id: uid, name: naam, email, active: true, permissions: zonderDealwaarden(permissions, sjabloon?.key), created_by: g.persoon.userId, voornaam, achternaam: achternaam || null, functie, rol }
     const fase4 = { rol_sjabloon: sjabloon?.key ?? null, bedrijven: bedrijven.length ? bedrijven : null, start_datum, eind_datum }
     let ins = await admin.from('staff_members').insert({ ...basis, ...fase4 }).select('id').single()
     // Vóór de migratie van fase 4 bestaan die kolommen nog niet: dan zonder.

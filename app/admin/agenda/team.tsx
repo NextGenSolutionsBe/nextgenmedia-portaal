@@ -76,11 +76,22 @@ export function TeamWeek({ dagen, items, team, mensen, kleur, onOpen, onDag }: P
   const bezetPer = useMemo(() => {
     const m = new Map<string, number>()
     for (const b of team.bezet) {
+      if (b.label === 'Afwezig') continue
       const p = plaatsVan({ start_op: b.start_op, eind_op: b.eind_op, heel_dag: false })
       if (p?.soort !== 'rooster') continue
       for (const w of b.personen) m.set(`${w}:${p.dag}`, (m.get(`${w}:${p.dag}`) ?? 0) + (p.totMin - p.vanMin))
     }
     return m
+  }, [team.bezet])
+  // Ziekte (versie 3, fase 4): de hele dag afwezig, zonder waarom.
+  const afwezigOp = useMemo(() => {
+    const s = new Set<string>()
+    for (const b of team.bezet) {
+      if (b.label !== 'Afwezig') continue
+      const p = plaatsVan({ start_op: b.start_op, eind_op: b.eind_op, heel_dag: false })
+      if (p?.soort === 'rooster') for (const w of b.personen) s.add(`${w}:${p.dag}`)
+    }
+    return s
   }, [team.bezet])
   const heeftBeschikbaarheid = (p: string) => team.beschikbaarheid.some((b) => b.persoon_id === p)
   const werktOp = (p: string, d: string) => team.beschikbaarheid.some((b) => b.persoon_id === p && b.weekdag === weekdagVan(d))
@@ -112,8 +123,9 @@ export function TeamWeek({ dagen, items, team, mensen, kleur, onOpen, onDag }: P
                   <div key={d} className={`border-b border-l border-gray-100 p-1 space-y-0.5 min-h-[64px] ${vrij ? 'bg-[repeating-linear-gradient(135deg,#f8f8f8_0_6px,#ffffff_6px_12px)]' : ''}`}>
                     {lijst.slice(0, 6).map((i) => <Blokje key={`${i.bron}-${i.id}`} i={i} kleur={kleur(i)} onOpen={onOpen} compact />)}
                     {lijst.length > 6 && <button type="button" onClick={() => onDag(d)} className="text-[11px] text-gray-500 hover:text-gray-900 px-1">+{lijst.length - 6} meer</button>}
+                    {afwezigOp.has(`${p.id}:${d}`) && <div className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-gray-700 bg-[repeating-linear-gradient(135deg,#eceff3_0_6px,#f6f7f9_6px_12px)]">Afwezig</div>}
                     {bezet > 0 && <div className="rounded-md px-1.5 py-0.5 text-[11px] text-gray-500 bg-gray-100">Bezet · {urenTekst(bezet)}</div>}
-                    {vrij && !lijst.length && !bezet && <div className="text-[11px] text-gray-400 px-1">Werkt niet</div>}
+                    {vrij && !lijst.length && !bezet && !afwezigOp.has(`${p.id}:${d}`) && <div className="text-[11px] text-gray-400 px-1">Werkt niet</div>}
                   </div>
                 )
               })}
@@ -140,9 +152,10 @@ export function TeamDag({ dagen, items, team, mensen, kleur, onOpen }: Props) {
       if (!pl) continue
       if (pl.soort === 'rooster') { if (pl.dag === d) rooster.push({ i, van: pl.vanMin, tot: pl.totMin }) } else if (pl.van <= d && d <= pl.tot) heleDag.push(i)
     }
-    const bezet = team.bezet.filter((b) => b.personen.includes(p.id)).map((b) => plaatsVan({ start_op: b.start_op, eind_op: b.eind_op, heel_dag: false })).filter((x): x is { soort: 'rooster'; dag: string; vanMin: number; totMin: number } => x?.soort === 'rooster' && x.dag === d)
+    const bezet = team.bezet.filter((b) => b.personen.includes(p.id)).map((b) => ({ pl: plaatsVan({ start_op: b.start_op, eind_op: b.eind_op, heel_dag: false }), label: b.label ?? 'Bezet' }))
+      .filter((x): x is { pl: { soort: 'rooster'; dag: string; vanMin: number; totMin: number }; label: 'Bezet' | 'Afwezig' } => x.pl?.soort === 'rooster' && x.pl.dag === d)
     // Naast elkaar leggen wat overlapt.
-    const alle = [...rooster.map((r) => ({ ...r, bezet: false })), ...bezet.map((b) => ({ i: null as Item | null, van: b.vanMin, tot: b.totMin, bezet: true }))].sort((a, b) => a.van - b.van || b.tot - a.tot)
+    const alle = [...rooster.map((r) => ({ ...r, bezet: false, label: 'Bezet' })), ...bezet.map((b) => ({ i: null as Item | null, van: b.pl.vanMin, tot: b.pl.totMin, bezet: true, label: b.label as string }))].sort((a, b) => a.van - b.van || b.tot - a.tot)
     // Per groep die elkaar overlapt: naast elkaar, elk blok zo breed als zijn groep toelaat.
     const geplaatst: ((typeof alle)[number] & { baan: number; banen: number })[] = []
     let groep: ((typeof alle)[number] & { baan: number })[] = [], groepEind = -1, banen: number[] = []
@@ -183,7 +196,7 @@ export function TeamDag({ dagen, items, team, mensen, kleur, onOpen }: Props) {
                   {k.besch && <div className="absolute left-0 right-0 bg-emerald-50/70" style={{ top: minVan(k.besch.van) * PX, height: (minVan(k.besch.tot) - minVan(k.besch.van)) * PX }} title={`Beschikbaar ${k.besch.van}–${k.besch.tot}`} />}
                   {k.geplaatst.map((x, n) => {
                     const stijl = { top: x.van * PX + 1, height: Math.max(18, (x.tot - x.van) * PX - 2), left: `calc(${(x.baan / x.banen) * 100}% + 2px)`, width: `calc(${100 / x.banen}% - 4px)` }
-                    if (x.bezet || !x.i) return <div key={`b${n}`} className="absolute rounded-md bg-[repeating-linear-gradient(135deg,#eceff3_0_6px,#f6f7f9_6px_12px)] text-[11px] text-gray-500 px-1.5 py-0.5 overflow-hidden" style={stijl} title={`Bezet ${hhmm(x.van)}–${hhmm(x.tot)}`}>Bezet</div>
+                    if (x.bezet || !x.i) return <div key={`b${n}`} className="absolute rounded-md bg-[repeating-linear-gradient(135deg,#eceff3_0_6px,#f6f7f9_6px_12px)] text-[11px] text-gray-500 px-1.5 py-0.5 overflow-hidden" style={stijl} title={`${x.label} ${hhmm(x.van)}–${hhmm(x.tot)}`}>{x.label}</div>
                     const i = x.i
                     return (
                       <button key={`${i.bron}-${i.id}`} type="button" data-item={i.bron === 'ag' ? i.id : undefined} onClick={() => onOpen(i)}

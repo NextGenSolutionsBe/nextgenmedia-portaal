@@ -13,6 +13,7 @@ import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { createClient } from '@/lib/supabase/client'
 import { actie, api, padVan, Lade, Popover, PersonenLijst, KleurKeuze, Schakel, MapKiezer, MapLabel, WieKiezer, labelVoorstel, focusRing, ApiFout, type BoomData } from './gedeeld'
 import { DeadlineLabel, KLAAR_STIJL } from './kalender'
+import { DeadlineVerschuiven } from '@/components/admin/deadline-verschuiven'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import type { DocNode } from '@/lib/agenda/doc-opmaak'
 
@@ -190,7 +191,7 @@ function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, he
 
         {i.soort !== 'meeting' && <>
           <Kop icoon={<Clock className="h-3.5 w-3.5" />}>Deadline</Kop>
-          <DeadlineVeld i={i} mag={mag} bewaar={bewaar} />
+          <DeadlineVeld i={i} mag={mag} bewaar={bewaar} naVerschuiven={() => { herlaad(); onGewijzigd() }} />
         </>}
 
         <Kop icoon={<Building2 className="h-3.5 w-3.5" />}>Klant</Kop>
@@ -313,7 +314,7 @@ function TekstVeld({ waarde, mag, plaats, onBewaar }: { waarde: string; mag: boo
  * moment, dan staat de taak bovenaan die dag. Bij een taak uit ClickUp met enkel
  * een einde schuift dat einde mee.
  */
-function DeadlineVeld({ i, mag, bewaar }: { i: Item; mag: boolean; bewaar: (v: Record<string, unknown>) => Promise<void> }) {
+function DeadlineVeld({ i, mag, bewaar, naVerschuiven }: { i: Item; mag: boolean; bewaar: (v: Record<string, unknown>) => Promise<void>; naVerschuiven: () => void }) {
   const gekoppeld = enkelDeadline(i) && !!i.eind_op
   const zet = (iso: string | null) => bewaar(gekoppeld ? { deadline_op: iso, eind_op: iso } : { deadline_op: iso })
   const dd = i.deadline_op ? dag(i.deadline_op) : '', du = i.deadline_op ? uur(i.deadline_op) : ''
@@ -333,6 +334,8 @@ function DeadlineVeld({ i, mag, bewaar }: { i: Item; mag: boolean; bewaar: (v: R
           ))}
         </div>
       )}
+      {/* Versie 3, fase 4: vóór de deadline verschuiven met reden en oplossing telt niet als een gebroken afspraak. */}
+      {i.bron === 'ag' && i.status !== 'klaar' && <DeadlineVerschuiven doel={{ soort: 'agenda', id: i.id }} deadline={i.deadline_op} onKlaar={naVerschuiven} />}
     </div>
   )
 }

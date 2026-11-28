@@ -9,7 +9,9 @@ import { controleerInstructie, nieuweVersieNodig, geldtVoor, type Werkinstructie
 
 export const dynamic = 'force-dynamic'
 // soort (fase 7): 'afspraken' = de vaste pagina met gedragsafspraken en rolverdeling.
-const VELDEN = 'id, titel, inhoud, bedrijf, dienst_slug, rol_sjabloon, versie, gearchiveerd_op, gewijzigd_door, updated_at, soort'
+const VELDEN_OUD = 'id, titel, inhoud, bedrijf, dienst_slug, rol_sjabloon, versie, gearchiveerd_op, gewijzigd_door, updated_at, soort'
+// Versie 3, fase 4: een concept is enkel zichtbaar voor wie beheert, tot een zaakvoerder het publiceert.
+const VELDEN = `${VELDEN_OUD}, concept, gepubliceerd_op, gepubliceerd_door`
 const UUID = /^[0-9a-f-]{36}$/i
 
 /** Wie mag werkinstructies schrijven? Een hoofdbeheerder of een beheerder met Informatief. */
@@ -36,16 +38,26 @@ export async function GET(req: NextRequest) {
     const { data: sj } = p.isAdmin ? { data: null } : await admin.from('staff_members').select('rol_sjabloon').eq('auth_user_id', p.userId).maybeSingle()
     const ik = { isAdmin: p.isAdmin, bedrijven: netteBedrijven(staff?.bedrijven ?? []), sjabloon: (sj as { rol_sjabloon: string | null } | null)?.rol_sjabloon ?? null }
 
-    let q = admin.from('werkinstructies').select(VELDEN).order('titel', { ascending: true })
-    if (!(beheer && sp.get('archief') === '1')) q = q.is('gearchiveerd_op', null)
+    // Een concept (versie 3, fase 4) zien enkel wie beheert, ook als het als concept gearchiveerd staat.
+    const lees = async (velden: string, metConcept: boolean) => {
+      let q = admin.from('werkinstructies').select(velden).order('titel', { ascending: true })
+      if (beheer && sp.get('archief') === '1') return q
+      if (beheer && metConcept) return q.or('gearchiveerd_op.is.null,concept.eq.true')
+      q = q.is('gearchiveerd_op', null)
+      return metConcept ? q.eq('concept', false) : q
+    }
+    const instructies = (async () => {
+      const r = await lees(VELDEN, true)
+      return r.error ? lees(VELDEN_OUD, false) : r
+    })()
     const [{ data: rijen, error }, { data: mijn }, { data: diensten }, sjablonen] = await Promise.all([
-      q,
+      instructies,
       admin.from('werkinstructie_gelezen').select('instructie_id, versie').eq('auth_user_id', p.userId),
       admin.from('diensten_catalogus').select('slug, naam, bedrijf').eq('actief', true).order('volgorde', { ascending: true }),
       laadSjablonen(admin, true),
     ])
     if (error) return NextResponse.json({ instructies: [], gelezen: {}, magBeheren: beheer, diensten: [], sjablonen: [], fout: 'Werkinstructies zijn nog niet beschikbaar.' })
-    const lijst = ((rijen ?? []) as Werkinstructie[]).filter((i) => beheer || geldtVoor(i, ik))
+    const lijst = ((rijen ?? []) as unknown as Werkinstructie[]).filter((i) => beheer || (!i.concept && geldtVoor(i, ik)))
     const gelezen: Record<string, number[]> = {}
     for (const g of (mijn ?? []) as { instructie_id: string; versie: number }[]) (gelezen[g.instructie_id] ??= []).push(g.versie)
 
@@ -61,7 +73,7 @@ export async function GET(req: NextRequest) {
       }
     }
     return NextResponse.json({
-      instructies: lijst, gelezen, lezers, magBeheren: beheer,
+      instructies: lijst, gelezen, lezers, magBeheren: beheer, magPubliceren: p.isAdmin,
       diensten: (diensten ?? []) as { slug: string; naam: string; bedrijf: string | null }[],
       sjablonen: sjablonen.map((s) => ({ key: s.key, naam: s.naam })),
     })
@@ -70,7 +82,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-/** POST — { actie: 'gelezen' | 'nieuw' | 'wijzig' | 'archiveer' | 'terugzetten', ... }. Verwijderen bestaat niet. */
+/** POST — { actie: 'gelezen' | 'nieuw' | 'wijzig' | 'publiceer' | 'archiveer' | 'terugzetten', ... }. Verwijderen bestaat niet. */
 export async function POST(req: NextRequest) {
   try {
     const p = await magIk('info', 'bekijken')
@@ -85,6 +97,9 @@ export async function POST(req: NextRequest) {
       if (!id) return NextResponse.json({ error: 'Onbekende instructie' }, { status: 400 })
       const { data: i } = await admin.from('werkinstructies').select('versie').eq('id', id).is('gearchiveerd_op', null).maybeSingle()
       if (!i) return NextResponse.json({ error: 'Deze instructie bestaat niet (meer).' }, { status: 404 })
+      // Een concept bevestigt niemand: pas na het publiceren.
+      const { data: c } = await admin.from('werkinstructies').select('concept').eq('id', id).maybeSingle()
+      if ((c as { concept?: boolean } | null)?.concept) return NextResponse.json({ error: 'Dit is nog een concept. Je leest het zodra het gepubliceerd is.' }, { status: 409 })
       const versie = (i as { versie: number }).versie
       const { error } = await admin.from('werkinstructie_gelezen').upsert({ instructie_id: id, versie, auth_user_id: p.userId, naam, gelezen_op: new Date().toISOString() }, { onConflict: 'instructie_id,versie,auth_user_id', ignoreDuplicates: true })
       if (error) throw new Error(error.message)
@@ -98,7 +113,8 @@ export async function POST(req: NextRequest) {
     if (b.actie === 'nieuw') {
       const c = controleerInstructie(b)
       if (!c.ok) return NextResponse.json({ error: c.fout }, { status: 400 })
-      const { data, error } = await admin.from('werkinstructies').insert({ ...c.invoer, versie: 1, gemaakt_door: naam, gewijzigd_door: naam }).select('id').single()
+      let { data, error } = await admin.from('werkinstructies').insert({ ...c.invoer, versie: 1, gemaakt_door: naam, gewijzigd_door: naam, ...(b.concept === true ? { concept: true } : {}) }).select('id').single()
+      if (error && /concept/.test(error.message)) ({ data, error } = await admin.from('werkinstructies').insert({ ...c.invoer, versie: 1, gemaakt_door: naam, gewijzigd_door: naam }).select('id').single())
       if (error || !data) throw new Error(error?.message ?? 'Bewaren mislukt')
       const nieuwId = (data as { id: string }).id
       await admin.from('werkinstructie_versies').insert({ instructie_id: nieuwId, versie: 1, titel: c.invoer.titel, inhoud: c.invoer.inhoud, opgeslagen_door: naam })
@@ -123,8 +139,19 @@ export async function POST(req: NextRequest) {
       await log('werkinstructie.gewijzigd', id, `Werkinstructie ${nieuw ? `naar versie ${versie}` : 'labels aangepast'}: ${c.invoer.titel}`)
       return NextResponse.json({ ok: true, versie, nieuweVersie: nieuw })
     }
+    // Publiceren (versie 3, fase 4): enkel een zaakvoerder. Pas dan vraagt de app iedereen te lezen of te bevestigen.
+    if (b.actie === 'publiceer') {
+      if (!p.isAdmin) return NextResponse.json({ error: 'Een zaakvoerder publiceert.' }, { status: 403 })
+      const { data: rij } = await admin.from('werkinstructies').select('concept').eq('id', id).maybeSingle()
+      if (!(rij as { concept?: boolean } | null)?.concept) return NextResponse.json({ ok: true, al: true })
+      const { error } = await admin.from('werkinstructies').update({ concept: false, gearchiveerd_op: null, gepubliceerd_op: new Date().toISOString(), gepubliceerd_door: naam, gewijzigd_door: naam }).eq('id', id).eq('concept', true)
+      if (error) throw new Error(error.message)
+      await log('werkinstructie.gepubliceerd', id, `Werkinstructie gepubliceerd: ${o.titel}`)
+      return NextResponse.json({ ok: true })
+    }
     if (b.actie === 'archiveer' || b.actie === 'terugzetten') {
-      const { error } = await admin.from('werkinstructies').update({ gearchiveerd_op: b.actie === 'archiveer' ? new Date().toISOString() : null, gewijzigd_door: naam }).eq('id', id)
+      // Een concept archiveren = het is geen concept meer, gewoon gearchiveerd.
+      const { error } = await admin.from('werkinstructies').update({ gearchiveerd_op: b.actie === 'archiveer' ? new Date().toISOString() : null, gewijzigd_door: naam, ...(b.actie === 'archiveer' && (o as Werkinstructie & { concept?: boolean }).concept ? { concept: false } : {}) }).eq('id', id)
       if (error) throw new Error(error.message)
       await log(`werkinstructie.${b.actie}`, id, `Werkinstructie ${b.actie === 'archiveer' ? 'gearchiveerd' : 'teruggezet'}: ${o.titel}`)
       return NextResponse.json({ ok: true })

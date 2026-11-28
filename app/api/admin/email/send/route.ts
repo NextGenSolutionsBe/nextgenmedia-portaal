@@ -5,6 +5,7 @@ import { sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor } from '@/lib/em
 import { mailMerkVan, MERK_STIJL } from '@/lib/merk-mail'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
+import { workflowControle } from '@/lib/team/nakijken-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -67,6 +68,12 @@ export async function POST(req: NextRequest) {
     const clientId = typeof b.to_client_id === 'string' && UUID.test(b.to_client_id) ? b.to_client_id : null
 
     const admin = createAdminSupabaseClient()
+
+    // De oplevering bij Solutions (video van een workflow): de eerste keren eerst ter controle (versie 3, fase 4).
+    if (b.kind === 'ngs_workflow') {
+      const controle = await workflowControle(admin, user.id, b.workflow_id)
+      if (controle) return NextResponse.json(controle.body, { status: controle.status })
+    }
 
     // De termijn moet van dezelfde klant zijn; anders koppelen we niets.
     let deadline: { id: string; deadline: string } | null = null

@@ -5,6 +5,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { keurAllesGoed, leesDeadlines, maandTellingen, conceptenNaarKlant } from '@/lib/content/goedkeuring-deadlines'
 import { maandenTekst, valideerDeadline, isMaand, geldigeTermijn, deadlineNaDagen, vandaagBrussel, voornaam } from '@/lib/content/deadline-model'
 import { revalidatePath } from 'next/cache'
+import { contentMaandenControle } from '@/lib/team/nakijken-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -80,6 +81,9 @@ export async function POST(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const { data: klant } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
     if (!klant) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
+    // De eerste keren nakijken (versie 3, fase 4): de kalender van die maanden eerst ter controle.
+    const controle = await contentMaandenControle(admin, actor.id, clientId, v.maanden)
+    if (controle) return NextResponse.json(controle.body, { status: controle.status })
 
     const nu = new Date().toISOString()
     // Zelfde maanden al open? Dan die termijn bijwerken (één aftelklok per aanvraag).

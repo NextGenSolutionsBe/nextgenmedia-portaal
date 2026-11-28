@@ -375,10 +375,10 @@ export async function beloftes(admin: Admin): Promise<Belofte[]> {
     veilig<{ week: string; acties: unknown }>(admin.from('ritme_weekoverleg').select('week, acties').gte('week', van)),
   ])
   const uitTaak = new Set(taken.map((t) => t.opvolg_ref).filter(Boolean))
-  const lijst: Belofte[] = taken.map((t) => ({ id: t.id, wat: t.omschrijving, wie: t.clickup_assignee_naam, aan_wie: t.beloofd_aan ?? '', tegen: t.deadline, klaar: !!t.afgerond_op }))
+  const lijst: Belofte[] = taken.map((t) => ({ id: t.id, wat: t.omschrijving, wie: t.clickup_assignee_naam, aan_wie: t.beloofd_aan ?? '', tegen: t.deadline, klaar: !!t.afgerond_op, bron: 'taak' as const }))
   for (const o of ov) for (const a of leesActies(o.acties)) {
     if (uitTaak.has(`overleg:${a.id}`)) continue
-    lijst.push({ id: a.id, wat: a.tekst, wie: a.wie, aan_wie: a.aan_wie ?? 'het team', tegen: a.tegen, klaar: !!a.klaar })
+    lijst.push({ id: a.id, wat: a.tekst, wie: a.wie, aan_wie: a.aan_wie ?? 'het team', tegen: a.tegen, klaar: !!a.klaar, bron: 'overleg', week: o.week })
   }
   return lijst
 }

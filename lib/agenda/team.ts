@@ -8,7 +8,7 @@ import { weekdagVan } from './reeksen'
 /** Wanneer iemand normaal werkt op een weekdag (1 = ma … 7 = zo), in Brusselse tijd. */
 export type Beschikbaarheid = { persoon_id: string; weekdag: number; van: string; tot: string }
 /** Een tijdstip dat iemand bezet is, zonder wat het is (privé of een lijst die je niet ziet). */
-export type Bezet = { start_op: string; eind_op: string; personen: string[] }
+export type Bezet = { start_op: string; eind_op: string; personen: string[]; label?: 'Bezet' | 'Afwezig' }
 
 const minVan = (u: string) => { const [h, m] = u.split(':').map(Number); return h * 60 + m }
 const UUR = /^([01]\d|2[0-3]):[0-5]\d$|^24:00$/

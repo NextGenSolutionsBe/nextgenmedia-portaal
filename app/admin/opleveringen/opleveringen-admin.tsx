@@ -17,6 +17,7 @@ import {
 } from '@/lib/opleveringen'
 import { zoekVeld } from '@/lib/zoekveld'
 import type { OpleveringVolledig } from '@/lib/opleveringen-server'
+import { naControle } from '@/components/admin/ter-controle'
 
 type Klant = { id: string; company_name: string; contact_name?: string | null; email?: string | null }
 type Opdracht = { id: string; titel: string; client_id: string | null; status: string }
@@ -317,11 +318,20 @@ function Detail({ o, opdrachten, mag, onVernieuw, onSluit }: { o: OpleveringVoll
     }
   }
 
-  const publiceer = () => doe('publiceer', async () => {
+  const publiceer = async () => {
     if (!concept) return
-    await api(`/api/admin/opleveringen/${o.id}/versies/${concept.id}`, { method: 'PATCH', body: JSON.stringify({ bericht, is_finaal: finaal, publiceer: true }) })
-    setNet(concept.id)
-  }, `Gedeeld. De klant ziet de versie nu in de klantapp, ${bewaar} lang.`)
+    setBezig('publiceer')
+    try {
+      const r = await fetch(`/api/admin/opleveringen/${o.id}/versies/${concept.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bericht, is_finaal: finaal, publiceer: true }) })
+      // De eerste keren nakijken: eerst ter controle, dan pas delen.
+      if (await naControle(r.clone())) return
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(j.error || 'Er ging iets mis')
+      setNet(concept.id)
+      toast.success(`Gedeeld. De klant ziet de versie nu in de klantapp, ${bewaar} lang.`)
+      await onVernieuw()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
+  }
 
   const urlVoor = (b: Bestand, download = false) => api<{ url: string }>(`/api/admin/opleveringen/bestanden/${b.id}${download ? '?download=1' : ''}`).then((j) => j.url)
   const download = async (b: Bestand) => { try { window.location.href = await urlVoor(b, true) } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } }

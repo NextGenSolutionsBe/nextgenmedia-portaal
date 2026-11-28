@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Hourglass, Plus, Loader2, Pencil, Trash2, X, Check, CheckCheck } from 'lucide-react'
 import { MailComposer } from '@/components/admin/mail-composer'
 import { GoedkeuringAanvragen } from '@/components/admin/goedkeuring-aanvragen'
+import { naControleJson } from '@/components/admin/ter-controle'
 import { dagenTot, maandLabel, maandenTekst, vandaagBrussel, type Tellingen } from '@/lib/content/deadline-model'
 
 type Rij = {
@@ -176,7 +177,9 @@ function DeadlineFormulier({ clientId, rij, onSluit, onKlaar }: { clientId: stri
         method: rij ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(rij ? { id: rij.id, maanden, deadline, notitie } : { client_id: clientId, maanden, deadline, notitie }),
       })
-      const j = await r.json(); if (!r.ok) throw new Error(j.error)
+      const j = await r.json()
+      if (r.status === 409 && (await naControleJson(j))) return
+      if (!r.ok) throw new Error(j.error)
       toast.success(rij ? 'Deadline aangepast.' : 'Deadline gezet — de klant ziet de aftelklok.'); onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
   }
