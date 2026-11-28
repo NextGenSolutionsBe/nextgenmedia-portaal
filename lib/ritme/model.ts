@@ -8,10 +8,27 @@
 // ── 90. Scorecard ───────────────────────────────────────────────────────────
 
 export type CijferKey =
+  | 'belletjes_solutions' | 'afspraken_solutions' | 'voorstellen_solutions' | 'audits_verkocht' | 'workflows_opgeleverd' | 'care_per_maand'
+  | 'nieuwe_media_klanten' | 'terugkerend_media' | 'content_op_schema' | 'tijd_tot_goedkeuring'
   | 'gefactureerd' | 'nieuwe_projecten' | 'offertes_verstuurd' | 'offertes_aanvaard' | 'contracten_getekend'
   | 'solutions_gewonnen' | 'klantmeetings' | 'abm_gesprekken' | 'opleveringen_gedeeld' | 'aanvragen'
 
-export const CIJFERS: { key: CijferKey; label: string; euro?: boolean; uitleg: string }[] = [
+/**
+ * `eenheid`: hoe het getal getoond wordt. `lagerBeter`: groen onder het doel
+ * (bv. dagen tot goedkeuring). `stand`: een stand op het einde van de week, geen som.
+ */
+export const CIJFERS: { key: CijferKey; label: string; euro?: boolean; eenheid?: '%' | 'dagen'; lagerBeter?: boolean; stand?: boolean; uitleg: string }[] = [
+  // Nieuwe werking fase 8 (28 nov 2026), per eigenaar.
+  { key: 'belletjes_solutions', label: 'Belletjes Solutions', uitleg: 'Belnotities met een uitkomst bij ABM-bedrijven "Voor: NextGenSolutions". Het doel geldt vanaf de startweek in Instellingen → Werking → Doelen.' },
+  { key: 'afspraken_solutions', label: 'Afspraken Solutions', uitleg: 'Deals die in Afspraak kwamen in de Pipeline van Solutions.' },
+  { key: 'voorstellen_solutions', label: 'Voorstellen', uitleg: 'Deals die naar Voorstel gingen.' },
+  { key: 'audits_verkocht', label: 'Audits verkocht', uitleg: 'Deals die naar Audit gingen.' },
+  { key: 'workflows_opgeleverd', label: 'Workflows opgeleverd', uitleg: 'Workflows die naar Oplevering gingen.' },
+  { key: 'care_per_maand', label: 'Care per maand', euro: true, stand: true, uitleg: 'Maandbedrag van de lopende Care-contracten op het einde van de week.' },
+  { key: 'nieuwe_media_klanten', label: 'Nieuwe Media-klanten', uitleg: 'Klanten die hun eerste contract van NextGenMedia tekenden.' },
+  { key: 'terugkerend_media', label: 'Terugkerende omzet Media', euro: true, stand: true, uitleg: 'Maandbedrag van de lopende maandreeksen van NextGenMedia op het einde van de week.' },
+  { key: 'content_op_schema', label: 'Content op schema', eenheid: '%', stand: true, uitleg: 'Voor de maand na de week: wat gepland stond tegenover wat afgesproken is (pakket van de klant, anders de standaard-deliverables).' },
+  { key: 'tijd_tot_goedkeuring', label: 'Tijd tot goedkeuring', eenheid: 'dagen', lagerBeter: true, uitleg: 'Gemiddeld aantal dagen tussen ter goedkeuring en het akkoord van de klant (zonder stil akkoord).' },
   { key: 'gefactureerd', label: 'Gefactureerd', euro: true, uitleg: 'Uitgereikte facturen op factuurdatum, excl. btw.' },
   { key: 'nieuwe_projecten', label: 'Nieuwe projecten', uitleg: 'Nieuwe kaarten op Projecten.' },
   { key: 'offertes_verstuurd', label: 'Offertes verstuurd', uitleg: 'Offertes die naar de klant vertrokken.' },
@@ -27,10 +44,19 @@ export const CIJFERS: { key: CijferKey; label: string; euro?: boolean; uitleg: s
 export type CijferInstelling = { eigenaar: string | null; doel: number | null; aan: boolean }
 export type ScorecardInstellingen = Record<CijferKey, CijferInstelling>
 
+/** Beginwaarden uit de opdracht van 28 nov 2026; wat in Eigenaars en doelen bewaard is, gaat voor. */
+export const STANDAARD_SCORECARD: Partial<Record<CijferKey, { eigenaar: string; doel?: number }>> = {
+  belletjes_solutions: { eigenaar: 'Marco', doel: 150 }, afspraken_solutions: { eigenaar: 'Marco', doel: 10 }, voorstellen_solutions: { eigenaar: 'Marco', doel: 10 },
+  audits_verkocht: { eigenaar: 'Marco' }, workflows_opgeleverd: { eigenaar: 'Marco' }, care_per_maand: { eigenaar: 'Marco' },
+  gefactureerd: { eigenaar: 'Bram' }, nieuwe_media_klanten: { eigenaar: 'Bram' }, terugkerend_media: { eigenaar: 'Bram' }, contracten_getekend: { eigenaar: 'Bram' },
+  content_op_schema: { eigenaar: 'Chiara' }, tijd_tot_goedkeuring: { eigenaar: 'Chiara' },
+}
+
 export function leesScorecard(v: unknown): ScorecardInstellingen {
   const r = (v && typeof v === 'object' ? v : {}) as Record<string, Record<string, unknown> | undefined>
   return Object.fromEntries(CIJFERS.map((c) => {
-    const x = r[c.key] ?? {}
+    const std = STANDAARD_SCORECARD[c.key]
+    const x = r[c.key] ?? (std ? { eigenaar: std.eigenaar, doel: std.doel } : {})
     const doel = Number(String(x.doel ?? '').replace(',', '.'))
     const eigenaar = typeof x.eigenaar === 'string' && x.eigenaar.trim() ? x.eigenaar.trim().slice(0, 40) : null
     return [c.key, { eigenaar, doel: Number.isFinite(doel) && doel > 0 ? doel : null, aan: x.aan !== false }]
@@ -71,10 +97,14 @@ export function perWeek(rijen: { datum: string | null; waarde?: number }[], w: W
   return uit.map((x) => Math.round(x * 100) / 100)
 }
 
-/** Groen als het doel gehaald is, rood als niet, niets zonder doel. De lopende week telt nog niet als rood. */
-export function kleurVan(waarde: number, doel: number | null, lopend = false): 'groen' | 'rood' | null {
-  if (!doel) return null
-  if (waarde >= doel) return 'groen'
+/**
+ * Groen als het doel gehaald is, rood als niet, niets zonder doel. De lopende
+ * week telt nog niet als rood. Bij `lagerBeter` is onder het doel goed; een
+ * week zonder waarde (null) krijgt geen kleur.
+ */
+export function kleurVan(waarde: number | null, doel: number | null, lopend = false, lagerBeter = false): 'groen' | 'rood' | null {
+  if (!doel || waarde === null) return null
+  if (lagerBeter ? waarde <= doel : waarde >= doel) return 'groen'
   return lopend ? null : 'rood'
 }
 

@@ -355,6 +355,20 @@ export async function buildNotifications(): Promise<Notif[]> {
     } catch { /* tabellen bestaan pas na de migratie */ }
   })
 
+  // Bouwcapaciteit (nieuwe werking fase 8): meer workflows gepland of in bouw dan iemand aankan.
+  blok(async (out) => {
+    try {
+      const { capaciteitStand } = await import('@/lib/ritme/doelen-server')
+      for (const c of (await capaciteitStand(admin)).filter((x) => x.rood)) {
+        out.push({
+          id: `bouwcapaciteit:${c.naam}:${c.gepland}`, kind: 'ngs', priority: 'high',
+          title: `Bouw vol: ${c.naam} heeft ${c.gepland} workflows gepland of in bouw en kan er ${String(c.capaciteit).replace('.', ',')} aan`,
+          date: null, href: '/admin/nextgensolutions/levering',
+        })
+      }
+    } catch { /* geen workflows of instellingen → geen signaal */ }
+  })
+
   // Websiteonderhoud: binnen 30 dagen af, verlopen of zonder startdatum. De id
   // bevat de einddatum, zodat een verlengd pakket later opnieuw meldt.
   blok(async (out) => {

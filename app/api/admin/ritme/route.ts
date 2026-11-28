@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { capaciteitStand } from '@/lib/ritme/doelen-server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesPersoon, leesInstellingen } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
@@ -32,7 +33,11 @@ export async function GET(req: NextRequest) {
     const sp = req.nextUrl.searchParams
     const deel = sp.get('deel')
     if (deel === 'scorecard') return NextResponse.json(await scorecard(admin))
-    if (deel === 'werkvoorraad') return NextResponse.json({ werkvoorraad: await werkvoorraadPerBedrijf(admin) })
+    if (deel === 'werkvoorraad') {
+      // Bouwcapaciteit van Solutions (nieuwe werking fase 8) naast de werkvoorraad.
+      const [werkvoorraad, capaciteit] = await Promise.all([werkvoorraadPerBedrijf(admin), capaciteitStand(admin).catch(() => [])])
+      return NextResponse.json({ werkvoorraad, capaciteit })
+    }
     if (deel === 'overleg') {
       const w = sp.get('week')
       const [o, inst] = await Promise.all([overleg(admin, w && /^\d{4}-\d{2}-\d{2}$/.test(w) ? w : vandaag()), leesInstellingen()])

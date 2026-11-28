@@ -47,7 +47,7 @@ export function RitmeClient({ start }: { start?: string }) {
 
 // ── Scorecard ──────────────────────────────────────────────────────────────
 
-type ScRij = { key: string; label: string; euro: boolean; uitleg: string; waarden: number[]; eigenaar: string | null; doel: number | null; aan: boolean }
+type ScRij = { key: string; label: string; euro: boolean; eenheid?: '%' | 'dagen' | null; lagerBeter?: boolean; uitleg: string; waarden: (number | null)[]; eigenaar: string | null; doel: number | null; aan: boolean; vanaf?: string | null }
 
 export function Scorecard({ compact = false }: { compact?: boolean }) {
   const [d, setD] = useState<{ weken: Week[]; rijen: ScRij[]; instellingen: ScorecardInstellingen } | null>(null)
@@ -56,7 +56,7 @@ export function Scorecard({ compact = false }: { compact?: boolean }) {
   useEffect(() => { laad() }, [laad])
   if (!d) return <div className="card-base py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
   const rijen = d.rijen.filter((r) => r.aan)
-  const toon = (r: ScRij, v: number) => (r.euro ? EUR(v) : v.toLocaleString('nl-BE'))
+  const toon = (r: ScRij, v: number | null) => (v === null ? '—' : r.euro ? EUR(v) : r.eenheid === '%' ? `${v}%` : r.eenheid === 'dagen' ? `${v.toLocaleString('nl-BE')} d` : v.toLocaleString('nl-BE'))
   const laatste = d.weken.length - 1
   return (
     <section className="card-base space-y-3">
@@ -78,7 +78,8 @@ export function Scorecard({ compact = false }: { compact?: boolean }) {
                 <td className="px-2 text-gray-600">{r.eigenaar ?? '—'}</td>
                 <td className="px-2 text-right tabular-nums text-gray-600">{r.doel ? toon(r, r.doel) : '—'}</td>
                 {r.waarden.map((v, i) => {
-                  const k = kleurVan(v, r.doel, i === laatste)
+                  // Het doel van de belletjes telt pas vanaf de startweek.
+                  const k = r.vanaf && d.weken[i].van < r.vanaf ? null : kleurVan(v, r.doel, i === laatste, !!r.lagerBeter)
                   return <td key={i} className={`px-1.5 text-right tabular-nums ${k === 'groen' ? 'text-[#166534] font-semibold' : k === 'rood' ? 'text-red-700' : ''}`}>{k === 'rood' ? '▼ ' : ''}{toon(r, v)}</td>
                 })}
               </tr>

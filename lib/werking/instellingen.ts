@@ -51,10 +51,30 @@ export type WerkingInstellingen = {
   }
   /** Levering per workflow (fase 4): bouwtermijn, nazorg en wie standaard bouwt (voornaam). */
   levering: { bouw_dagen: number; nazorg_weken: number; nazorg_call_min: number; verantwoordelijke: string }
+  /** Bouwcapaciteit per uitvoerder (fase 8). */
+  capaciteit: Bouwer[]
+  /** Doelen (fase 8): startweek van de belletjes, jaardoelen, doelen van de trechter en aannames voor de calculator. */
+  doelen: DoelInstellingen
   /** Care (fase 6): pakketten, werkuren voor de reactietijd en de prijs van een migratie. `bevestigd` = de zaakvoerders keurden de pakketten goed. */
   care: { pakketten: CarePakket[]; werkdag_van: string; werkdag_tot: string; migratie_vanaf: number; bevestigd: boolean }
   /** Media (fase 7): pakketten social media, Community management, losse foto en video, goedkeuring en looptijd. */
   media: MediaInstellingen
+}
+
+/** Bouwcapaciteit (fase 8): hoeveel dagen per week iemand bouwt en hoeveel workflows tegelijk. Leeg = nog niet ingesteld. */
+export type Bouwer = { naam: string; dagen: number | null; tegelijk: number | null }
+/**
+ * Doelen (fase 8). Aannames zijn leeg tot de zaakvoerders ze invullen: de
+ * calculator rekent eerst met de echte cijfers van de laatste 13 weken en
+ * gebruikt een aanname enkel als er te weinig gegevens zijn.
+ */
+export type DoelInstellingen = {
+  belletjes_start: string
+  jaardoelen: { jaar: number; bedrag: number }[]
+  trechter_doel: { belletje_afspraak: number; afspraak_voorstel: number }
+  aannames: { voorstel_audit: number | null; audit_implementatie: number | null; workflows_per_klant: number | null; prijs_per_workflow: number | null }
+  /** Vanaf hoeveel gevallen een echte conversie telt. */
+  min_gegevens: number
 }
 
 export const MEDIA_PAKKET_KEYS = ['klein', 'middel', 'groot'] as const
@@ -106,7 +126,17 @@ export const STANDAARD_WERKING: WerkingInstellingen = {
       groot: { van: 10, tot: null, min: 8400, max: null },
     },
   },
+  // Hoeveel Jonathan per week bouwt en tegelijk aankan, staat nog open (Nog te beslissen).
   levering: { bouw_dagen: 14, nazorg_weken: 2, nazorg_call_min: 30, verantwoordelijke: 'Jonathan' },
+  capaciteit: [{ naam: 'Jonathan', dagen: null, tegelijk: null }],
+  // Uit de opdracht van 28 nov 2026: 150 belletjes per week vanaf 7 december 2026, € 1 miljoen in 2027, € 5 miljoen in 2028, 7% en 100%.
+  doelen: {
+    belletjes_start: '2026-12-07',
+    jaardoelen: [{ jaar: 2027, bedrag: 1_000_000 }, { jaar: 2028, bedrag: 5_000_000 }],
+    trechter_doel: { belletje_afspraak: 7, afspraak_voorstel: 100 },
+    aannames: { voorstel_audit: null, audit_implementatie: null, workflows_per_klant: null, prijs_per_workflow: null },
+    min_gegevens: 5,
+  },
   // Voorstel uit de opdracht van 28 nov 2026, nog te bevestigen (Nog te beslissen 3).
   care: {
     pakketten: [
@@ -215,6 +245,33 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
       nazorg_call_min: Math.round(getalOf(lv.nazorg_call_min, L.nazorg_call_min, 5, 240)),
       verantwoordelijke: naamOf(lv.verantwoordelijke, L.verantwoordelijke),
     },
+    capaciteit: Array.isArray(r.capaciteit)
+        ? (r.capaciteit as unknown[]).map((x) => {
+            const o = obj(x)
+            const naam = naamOf(o.naam, '')
+            const of = (v: unknown, min: number, max: number) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max ? Math.round(Number(v) * 10) / 10 : null)
+            return naam ? { naam, dagen: of(o.dagen, 0.5, 7), tegelijk: of(o.tegelijk, 1, 20) } : null
+          }).filter((x): x is Bouwer => !!x).slice(0, 10)
+        : S.capaciteit,
+    doelen: (() => {
+      const D = S.doelen, dl = obj(r.doelen), td = obj(dl.trechter_doel), an = obj(dl.aannames)
+      const leeg = (v: unknown, min: number, max: number) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max ? Number(v) : null)
+      const start = typeof dl.belletjes_start === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dl.belletjes_start) ? dl.belletjes_start : D.belletjes_start
+      const jd = Array.isArray(dl.jaardoelen)
+        ? (dl.jaardoelen as unknown[]).map((x) => { const o = obj(x); const jaar = Math.round(Number(o.jaar)); const bedrag = Number(o.bedrag); return jaar >= 2020 && jaar <= 2100 && bedrag > 0 ? { jaar, bedrag: Math.round(bedrag) } : null })
+            .filter((x): x is { jaar: number; bedrag: number } => !!x).sort((a, b) => a.jaar - b.jaar).slice(0, 10)
+        : D.jaardoelen
+      return {
+        belletjes_start: start,
+        jaardoelen: jd,
+        trechter_doel: { belletje_afspraak: getalOf(td.belletje_afspraak, D.trechter_doel.belletje_afspraak, 0.1, 100), afspraak_voorstel: getalOf(td.afspraak_voorstel, D.trechter_doel.afspraak_voorstel, 1, 100) },
+        aannames: {
+          voorstel_audit: leeg(an.voorstel_audit, 1, 100), audit_implementatie: leeg(an.audit_implementatie, 1, 100),
+          workflows_per_klant: leeg(an.workflows_per_klant, 0.1, 50), prijs_per_workflow: leeg(an.prijs_per_workflow, 1, 10_000_000),
+        },
+        min_gegevens: Math.round(getalOf(dl.min_gegevens, D.min_gegevens, 1, 100)),
+      }
+    })(),
     media: (() => {
       const M = S.media, md = obj(r.media)
       const rp = Array.isArray(md.pakketten) ? (md.pakketten as unknown[]) : []
