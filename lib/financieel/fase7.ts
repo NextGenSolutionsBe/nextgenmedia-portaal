@@ -138,6 +138,21 @@ export function verlengingNodig(c: { status: string | null; end_date: string | n
   return over >= 0 && over <= dagen ? over : null
 }
 
+/**
+ * Wat het verlengingsgesprek voorstelt (werking versie 3): een nieuw contract
+ * dat de dag na het einde start en `maanden` loopt (Instellingen → Werking →
+ * Media, "daarna telkens", beginwaarde 12). Enkel een voorstel.
+ */
+export function verlengingVoorstel(eind: string, maanden: number): { van: string; tot: string; maanden: number } {
+  const van = new Date(`${eind.slice(0, 10)}T12:00:00Z`); van.setUTCDate(van.getUTCDate() + 1)
+  const n = Math.max(1, Math.round(maanden))
+  // Tot = dezelfde dag n maanden later, min één dag (1 feb + 12 maanden = 31 jan). Een maand zonder die dag = de laatste dag.
+  const j = van.getUTCFullYear(), m = van.getUTCMonth() + n, d = van.getUTCDate()
+  const laatste = new Date(Date.UTC(j, m + 1, 0, 12)).getUTCDate()
+  const tot = new Date(Date.UTC(j, m, Math.min(d, laatste), 12)); tot.setUTCDate(tot.getUTCDate() - 1)
+  return { van: van.toISOString().slice(0, 10), tot: tot.toISOString().slice(0, 10), maanden: n }
+}
+
 /** Wanneer het gesprek moet: 45 dagen voor het einde, of vandaag als dat al voorbij is. */
 export function verlengingDeadline(eind: string, vandaag: string): string {
   const d = new Date(`${eind.slice(0, 10)}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - 45)

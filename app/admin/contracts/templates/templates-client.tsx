@@ -296,6 +296,10 @@ function FromTemplateDialog({ template, clients, onClose }: { template: Template
   const opdrachtId = /^[0-9a-f-]{36}$/i.test(vooraf.get('opdracht') ?? '') ? vooraf.get('opdracht') : null
   // Vanaf een deal van NextGenSolutions (voorstel): ?client=<id>&deal=<id>. Het contract hangt dan aan de deal, niet aan Projecten.
   const dealId = /^[0-9a-f-]{36}$/i.test(vooraf.get('deal') ?? '') ? vooraf.get('deal') : null
+  // Verlengingsgesprek (werking versie 3): ?van=&tot=&maanden= = voorstel voor de looptijd van het nieuwe contract.
+  const isDag = (v: string | null) => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v)
+  const verlenging = isDag(vooraf.get('van')) && isDag(vooraf.get('tot')) ? { van: vooraf.get('van') as string, tot: vooraf.get('tot') as string, maanden: Number(vooraf.get('maanden')) || null } : null
+  const [looptijd, setLooptijd] = useState<{ van: string; tot: string } | null>(verlenging ? { van: verlenging.van, tot: verlenging.tot } : null)
   const [service, setService] = useState('')
   const [signerName, setSignerName] = useState('')
   const [signerEmail, setSignerEmail] = useState('')
@@ -335,6 +339,7 @@ function FromTemplateDialog({ template, clients, onClose }: { template: Template
           expires_at: expiresAt || null,
           ...(opdrachtId ? { opdracht_id: opdrachtId } : {}),
           ...(dealId ? { ngs_deal_id: dealId } : {}),
+          ...(looptijd ? { start_date: looptijd.van, end_date: looptijd.tot } : {}),
           verantwoordelijke,
           bedrijf,
         }),
@@ -388,6 +393,18 @@ function FromTemplateDialog({ template, clients, onClose }: { template: Template
             <input type="email" className={inp} value={signerEmail} onChange={(e) => setSignerEmail(e.target.value)} placeholder="jan@bedrijf.be" />
           </div>
         </div>
+        {verlenging && (
+          <div className="rounded-lg border border-gray-200 p-3 space-y-2">
+            <p className="text-xs font-medium text-gray-600">Verlenging{verlenging.maanden ? ` van ${verlenging.maanden} maanden` : ''} (voorstel)</p>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!looptijd} onChange={(e) => setLooptijd(e.target.checked ? { van: verlenging.van, tot: verlenging.tot } : null)} />Looptijd op het contract zetten</label>
+            {looptijd && (
+              <div className="grid grid-cols-2 gap-2">
+                <div><label className={lbl}>Van</label><input type="date" className={inp} value={looptijd.van} onChange={(e) => setLooptijd({ ...looptijd, van: e.target.value })} /></div>
+                <div><label className={lbl}>Tot</label><input type="date" className={inp} value={looptijd.tot} onChange={(e) => setLooptijd({ ...looptijd, tot: e.target.value })} /></div>
+              </div>
+            )}
+          </div>
+        )}
         <div>
           <label className={lbl}>Vervaldatum tekenlink (optioneel)</label>
           <input type="date" className={inp} value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />

@@ -170,6 +170,9 @@ export async function naOfferteAkkoord(admin: Admin, offerteId: string): Promise
   // Pakket social media uit de offerte op de klant (los van de kaart: lukt het niet, dan gaat de rest gewoon door).
   await import('@/lib/content/media-pakket-server').then((m) => m.pakketNaAkkoord(admin as never, offerteId))
     .catch((e) => console.warn('[offertes] pakket op de klant mislukt:', e instanceof Error ? e.message : e))
+  // Brandingpakket (versie 3, fase 6a): de facturen van het betaalschema bij Te factureren (versturen blijft een mens).
+  await import('@/lib/branding/server').then((m) => m.brandingNaAkkoord(admin, offerteId))
+    .catch((e) => console.warn('[offertes] brandingfacturen mislukt:', e instanceof Error ? e.message : e))
   const { opdrachtId } = await kaartVoorOfferte(admin, offerteId)
   if (!opdrachtId) return
   const o = await leesOfferte(admin, offerteId)

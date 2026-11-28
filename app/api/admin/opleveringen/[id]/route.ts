@@ -4,6 +4,7 @@ import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
 import { laadOpleveringen, wisBestanden } from '@/lib/opleveringen-server'
 import { soortVan } from '@/lib/opleveringen'
+import { brandingKoppeling } from '@/lib/branding/server'
 
 export const dynamic = 'force-dynamic'
 const isUuid = (v: string) => /^[0-9a-f-]{36}$/i.test(v)
@@ -19,7 +20,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'oplevering.GET') }, { status: 500 }) }
 }
 
-/** PATCH { titel?, soort?, omschrijving?, opdracht_id?, max_revisies?, extra_ronde?, archiveer? } */
+/** PATCH { titel?, soort?, omschrijving?, opdracht_id?, max_revisies?, extra_ronde?, archiveer?, branding_offerte_id?, branding_fase? } */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     if (!(await magIk('opleveringen', 'aanpassen'))) return NextResponse.json({ error: 'Je mag dit niet aanpassen.' }, { status: 403 })
@@ -27,7 +28,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!isUuid(id)) return NextResponse.json({ error: 'Onbekende oplevering.' }, { status: 400 })
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
     const admin = createAdminSupabaseClient()
-    const { data: o } = await admin.from('opleveringen').select('max_revisies').eq('id', id).maybeSingle()
+    const { data: o } = await admin.from('opleveringen').select('max_revisies, client_id').eq('id', id).maybeSingle()
     if (!o) return NextResponse.json({ error: 'Oplevering niet gevonden.' }, { status: 404 })
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
     if ('titel' in b) {
@@ -41,8 +42,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if ('max_revisies' in b && Number.isInteger(Number(b.max_revisies))) patch.max_revisies = Math.max(0, Math.min(10, Number(b.max_revisies)))
     if (b.extra_ronde === true) patch.max_revisies = Math.min(10, Number((o as { max_revisies: number }).max_revisies) + 1)
     if ('archiveer' in b) patch.gearchiveerd_op = b.archiveer ? new Date().toISOString() : null
+    // Bij een brandingtraject horen (versie 3, fase 6a).
+    const branding = await brandingKoppeling(admin, String((o as { client_id: string }).client_id), b)
+    if ('fout' in branding) return NextResponse.json({ error: branding.fout }, { status: 400 })
+    Object.assign(patch, branding.velden)
     const { error } = await admin.from('opleveringen').update(patch).eq('id', id)
     if (error) throw new Error(error.message)
+    // Net gekoppeld aan een traject en al goedgekeurd? Dan komt de factuur van die fase meteen vrij.
+    if (branding.velden.branding_offerte_id) await import('@/lib/branding/server').then((m) => m.brandingNaOplevering(admin, id)).catch(() => 0)
     return NextResponse.json({ ok: true })
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'oplevering.PATCH') }, { status: 500 }) }
 }

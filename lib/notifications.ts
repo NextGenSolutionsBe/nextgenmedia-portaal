@@ -16,7 +16,7 @@ import { moetOpvolgen as mailMoetOpvolgen, DREMPELS as MAIL_DREMPELS } from '@/l
 import { teDoen, gewenst, beschikbaar, meeting as meetingLabel, looptAf, info as infoLabel, taakLabel, vergelijkLabels, brusselDag, plusDagen, plusWerkdagen, type OpvolgLabel, type OpvolgTaak, type TaakVoorstel } from '@/lib/opvolging-label'
 import { taakIsAf } from '@/lib/sales/lead-taken'
 import { tegentekenSleutel } from '@/lib/contracten/tegenhandtekening-server'
-import { verlengingNodig, verlengingDeadline } from '@/lib/financieel/fase7'
+import { verlengingNodig, verlengingDeadline, verlengingVoorstel } from '@/lib/financieel/fase7'
 import { pastBijFilter, MEDIA, SOLUTIONS, type BedrijfFilter } from '@/lib/bedrijven/model'
 
 // Eén bron voor meldingen + "Vandaag": alles live afgeleid uit bestaande data
@@ -735,9 +735,9 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
       const media = await import('@/lib/instellingen/laden').then((m) => m.leesInstellingen()).then((i) => i.werking.media).catch(() => null)
       const tpl = media?.verlenging_template_id ?? null
       const tot = plusDagen(vandaag, 60)
-      const { data } = await opBedrijf(admin.from('contracts').select('id, title, client_id, status, end_date, looptijd_status, stop_datum')
+      const { data } = await opBedrijf(admin.from('contracts').select('id, title, client_id, status, end_date, looptijd_status, stop_datum, bedrijf')
         .eq('status', 'signed').gte('end_date', vandaag).lte('end_date', tot)).order('end_date').limit(200)
-      const rijen = ((data ?? []) as { id: string; title: string | null; client_id: string | null; status: string; end_date: string; looptijd_status: string | null; stop_datum: string | null }[])
+      const rijen = ((data ?? []) as { id: string; title: string | null; client_id: string | null; status: string; end_date: string; looptijd_status: string | null; stop_datum: string | null; bedrijf?: string | null }[])
         .filter((c) => verlengingNodig(c, vandaag) !== null)
       if (!rijen.length) return null
       const namen = await klantNamen(rijen.map((r) => r.client_id ?? ''))
@@ -746,11 +746,14 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
         items: rijen.slice(0, OPVOLG_MAX).map((c) => {
           const klant = c.client_id ? namen.get(c.client_id) ?? null : null
           const over = verlengingNodig(c, vandaag) ?? 0
+          // Werking versie 3: een verlenging (Media) is telkens `verlenging_maanden` (beginwaarde 12). Enkel een voorstel.
+          const v = c.bedrijf !== 'nextgensolutions' && media ? verlengingVoorstel(c.end_date, media.verlenging_maanden) : null
+          const metPeriode = v ? `&van=${v.van}&tot=${v.tot}&maanden=${v.maanden}` : ''
           return {
-            id: c.id, titel: klant ?? c.title ?? 'Contract', sub: `${c.title ?? 'Contract'} · loopt af op ${dagKort(c.end_date)} (nog ${over} ${over === 1 ? 'dag' : 'dagen'})`.slice(0, 80),
-            href: tpl && c.client_id ? `/admin/contracts/templates?template=${tpl}&client=${c.client_id}` : `/admin/contracts/${c.id}`, dringend: over <= 30,
+            id: c.id, titel: klant ?? c.title ?? 'Contract', sub: `${c.title ?? 'Contract'} · loopt af op ${dagKort(c.end_date)} (nog ${over} ${over === 1 ? 'dag' : 'dagen'})${v ? ` · voorstel: ${v.maanden} maanden` : ''}`.slice(0, 100),
+            href: tpl && c.client_id ? `/admin/contracts/templates?template=${tpl}&client=${c.client_id}${metPeriode}` : `/admin/contracts/${c.id}`, dringend: over <= 30,
             label: teDoen(verlengingDeadline(c.end_date, vandaag), vandaag),
-            nieuweTaak: teamTaak('verlengen', c.id, ['Verlengingsgesprek', 'Verlenging voorstellen', 'Klant bellen over de verlenging'], klant, c.client_id),
+            nieuweTaak: teamTaak('verlengen', c.id, [v ? `Verlenging van ${v.maanden} maanden voorstellen` : 'Verlenging voorstellen', 'Verlengingsgesprek', 'Klant bellen over de verlenging'], klant, c.client_id),
           }
         }),
       }

@@ -47,6 +47,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const { error } = await admin.from('oplevering_versies').update(patch).eq('id', vid)
     if (error) throw new Error(error.message)
     await admin.from('opleveringen').update({ updated_at: new Date().toISOString() }).eq('id', id)
+    // De finale versie gedeeld: hoort de oplevering bij een brandingtraject, dan komt de factuur van die fase vrij (versie 3, fase 6a).
+    if (b.publiceer === true) await import('@/lib/branding/server').then((m) => m.brandingNaOplevering(admin, id, persoon.email ?? null)).catch(() => 0)
     return NextResponse.json({ ok: true, verloopt_op: patch.verloopt_op ?? null })
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'oplevering.versie.PATCH') }, { status: 500 }) }
 }

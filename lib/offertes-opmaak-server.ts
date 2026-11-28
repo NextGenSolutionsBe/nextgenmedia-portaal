@@ -1,5 +1,5 @@
 import 'server-only'
-import { betaaltermijn } from '@/lib/ngs/facturatie'
+import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { randomUUID } from 'node:crypto'
 import { MERK_STIJL, mailMerkVan, type MailMerk } from '@/lib/merk-mail'
 import { OFFERTE_BUCKET, type Offerte } from '@/lib/offertes'
@@ -34,6 +34,19 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export async function offerteInstellingen(admin: Admin): Promise<OfferteInstellingen> {
   const { data } = await admin.from('app_settings').select('value').eq('key', OFFERTE_INSTELLINGEN_SLEUTEL).maybeSingle()
   return leesOfferteInstellingen((data as { value?: unknown } | null)?.value)
+}
+
+/** De betalingstermijn op een offerte: die van het bedrijf, anders de instelling bij Offertes (de terugval). */
+export async function offerteTermijn(admin: Admin, merk: MailMerk, oi?: OfferteInstellingen): Promise<number> {
+  const terugval = (oi ?? await offerteInstellingen(admin)).betalingstermijn
+  return betaaltermijnVan(admin, merk, terugval)
+}
+
+/** Termijn per bedrijf (voor Offertes → Instellingen). */
+export async function offerteTermijnen(admin: Admin): Promise<Record<MailMerk, number>> {
+  const oi = await offerteInstellingen(admin)
+  const [media, solutions] = await Promise.all([offerteTermijn(admin, 'nextgenmedia', oi), offerteTermijn(admin, 'nextgensolutions', oi)])
+  return { nextgenmedia: media, nextgensolutions: solutions }
 }
 
 export async function bewaarOfferteInstellingen(admin: Admin, b: unknown, door: string | null): Promise<OfferteInstellingen> {
@@ -108,11 +121,11 @@ export type PdfVraag = {
 export async function bouwOffertePdf(admin: Admin, v: PdfVraag): Promise<Uint8Array> {
   const [c, oi, b] = await Promise.all([
     contactMetFoto(admin, v.verantwoordelijke), offerteInstellingen(admin),
-    admin.from('bedrijven').select('betaaltermijn_dagen, handelsnaam').eq('slug', v.merk).maybeSingle(),
+    admin.from('bedrijven').select('handelsnaam').eq('slug', v.merk).maybeSingle(),
   ])
-  const bd = b.data as { betaaltermijn_dagen?: number | null; handelsnaam?: string | null } | null
-  // De betaaltermijn van het bedrijf (Instellingen → Diensten → Bedrijven), anders die van de offertes (nieuwe werking fase 5).
-  const termijn = betaaltermijn(bd?.betaaltermijn_dagen ?? null, oi.betalingstermijn)
+  const bd = b.data as { handelsnaam?: string | null } | null
+  // De betaaltermijn volgt het bedrijf (Instellingen → Diensten → Bedrijven); die van Offertes is enkel de terugval (versie 3, fase 6a).
+  const termijn = await offerteTermijn(admin, v.merk, oi)
   // De handelsnaam van het bedrijf van de offerte ("NextGen Agency BV, handelsnaam NextGenSolutions").
   const bedrijf = { ...offerteBedrijf(MERK_STIJL[v.merk]), ...(bd?.handelsnaam?.trim() ? { handelsnaam: bd.handelsnaam.trim() } : {}) }
   return maakOffertePdf({

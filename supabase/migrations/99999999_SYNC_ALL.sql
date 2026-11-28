@@ -9518,3 +9518,27 @@ values ('werking', jsonb_build_object(
   'capaciteit', jsonb_build_array(jsonb_build_object('naam','Jonathan','dagen',null,'tegelijk',null))
 ))
 on conflict (key) do nothing;
+
+-- ── Werking versie 3, fase 6a (28 nov 2026) ──
+-- Branding: een oplevering hoort bij het brandingtraject van een offerte, als concept of als eindoplevering.
+ALTER TABLE opleveringen ADD COLUMN IF NOT EXISTS branding_offerte_id uuid;
+ALTER TABLE opleveringen ADD COLUMN IF NOT EXISTS branding_fase text;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'opleveringen_branding_offerte_fkey') THEN
+    ALTER TABLE opleveringen ADD CONSTRAINT opleveringen_branding_offerte_fkey FOREIGN KEY (branding_offerte_id) REFERENCES offertes(id) ON DELETE SET NULL;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'opleveringen_branding_fase_check') THEN
+    ALTER TABLE opleveringen ADD CONSTRAINT opleveringen_branding_fase_check CHECK (branding_fase IS NULL OR branding_fase IN ('concept', 'oplevering'));
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS opleveringen_branding_offerte ON opleveringen (branding_offerte_id) WHERE branding_offerte_id IS NOT NULL;
+-- Een factuur die wacht (de brandingfactuur na het concept of bij oplevering). Leeg = klaar om te factureren.
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS wacht_op text;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'invoices_wacht_op_check') THEN
+    ALTER TABLE invoices ADD CONSTRAINT invoices_wacht_op_check CHECK (wacht_op IS NULL OR wacht_op IN ('branding_concept', 'branding_oplevering'));
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS invoices_wacht_op ON invoices (wacht_op) WHERE wacht_op IS NOT NULL;
+-- Betaaltermijn Media: 30 dagen, enkel als er nog niets stond (op 28 nov 2026 was het leeg).
+UPDATE bedrijven SET betaaltermijn_dagen = 30 WHERE slug = 'nextgenmedia' AND betaaltermijn_dagen IS NULL;

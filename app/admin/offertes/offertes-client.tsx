@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
-import { Loader2, FileText, Eye, Copy, Send, Ban, Trash2, Upload, Plus, Pencil, Check, X, Search, FilePlus2, CopyPlus, PenLine } from 'lucide-react'
+import { Loader2, FileText, Eye, Copy, Send, Ban, Trash2, Upload, Plus, Pencil, Check, X, Search, FilePlus2, CopyPlus, PenLine, Palette } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { formatEuro } from '@/lib/utils'
 import { zoekVeld } from '@/lib/zoekveld'
@@ -12,6 +12,9 @@ import { verwijderVraag, offerteWeergave, moetOpvolgen, MAX_PDF, type Offerte, t
 import { MailDialog } from '@/components/admin/mail-composer'
 import { OfferteVersturen } from '@/components/admin/offerte-versturen'
 import { KlantKiezer, type KlantOptie } from '@/components/admin/klant-kiezer'
+import { BrandingTraject } from '@/components/admin/branding-traject'
+import { brandingUitInhoud } from '@/lib/offerte-presets'
+import { leesInhoud } from '@/lib/offerte-fiche'
 
 type Rij = Offerte & { link: string }
 type Filter = 'alles' | 'opvolgen' | 'open' | 'geaccepteerd' | 'concept' | 'gesloten'
@@ -48,6 +51,7 @@ function OffertesLijst({ focus }: { focus: string | null }) {
   const [zoek, setZoek] = useState('')
   const [mail, setMail] = useState<Rij | null>(null)
   const [aanvaard, setAanvaard] = useState<Rij | null>(null)
+  const [branding, setBranding] = useState<Rij | null>(null)
   const [bezig, setBezig] = useState<string | null>(null)
   const [klanten, setKlanten] = useState<KlantOptie[] | null>(null)
   const [klant, setKlant] = useState<KlantOptie | null>(null)
@@ -145,6 +149,7 @@ function OffertesLijst({ focus }: { focus: string | null }) {
                     {(o.status === 'verstuurd' || o.status === 'concept') && <button type="button" onClick={() => setAanvaard(o)} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100 hover:text-green-700" title="Op aanvaard zetten (per mail, op papier of met een bestelbon)"><Check className="h-4 w-4" /></button>}
                     {o.status === 'verstuurd' && <button type="button" onClick={() => actie(o, 'intrekken')} disabled={bezig === o.id} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-red-600" title="Intrekken"><Ban className="h-4 w-4" /></button>}
                     <button type="button" onClick={() => actie(o, 'verwijderen')} disabled={bezig === o.id} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-red-600" title="Volledig verwijderen"><Trash2 className="h-4 w-4" /></button>
+                    {o.status === 'geaccepteerd' && o.bron === 'opgemaakt' && brandingUitInhoud(leesInhoud(o.inhoud)) && <button type="button" onClick={() => setBranding(o)} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100" title="Brandingtraject: start, facturen en verwachte oplevering"><Palette className="h-4 w-4" /></button>}
                     {o.opdracht_id && <Link href={`/admin/opdrachten?opdracht=${o.opdracht_id}`} className="text-xs text-gray-500 hover:text-black underline px-1">Project</Link>}
                   </div>
                 </li>
@@ -152,6 +157,18 @@ function OffertesLijst({ focus }: { focus: string | null }) {
             })}
           </ul>
         )}
+
+      {branding && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40" onClick={() => setBranding(null)}>
+          <div className="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl shadow-xl max-h-[92dvh] overflow-y-auto" role="dialog" aria-modal="true" aria-label="Brandingtraject" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between p-5 border-b border-gray-100">
+              <h3 className="font-semibold flex items-center gap-2"><Palette className="h-4 w-4" />Brandingtraject</h3>
+              <button type="button" onClick={() => setBranding(null)} aria-label="Sluiten" className="h-8 w-8 rounded-lg hover:bg-gray-100 flex items-center justify-center"><X className="h-4 w-4" /></button>
+            </div>
+            <div className="p-5"><BrandingTraject offerteId={branding.id} api="offertes" /></div>
+          </div>
+        </div>
+      )}
 
       {aanvaard && <AanvaardDialoog offerte={aanvaard} onSluit={() => setAanvaard(null)} onKlaar={() => { setAanvaard(null); toast.success('Offerte staat op aanvaard. De kaart schuift naar Offerte geaccepteerd.'); void laad() }} />}
 
@@ -329,18 +346,19 @@ function SjabloonRij({ s, onGewijzigd }: { s: Sjabloon; onGewijzigd: () => void 
 function OfferteInstellingenTab() {
   type C = { naam: string; functie: string; telefoon: string; email: string; heeftFoto?: boolean }
   const [termijn, setTermijn] = useState<number | null>(null)
+  const [termijnen, setTermijnen] = useState<{ nextgenmedia: number; nextgensolutions: number } | null>(null)
   const [contacten, setContacten] = useState<{ marco: C; bram: C } | null>(null)
   const [mag, setMag] = useState(false)
   const [bezig, setBezig] = useState(false)
   useEffect(() => {
-    api<{ instellingen: { betalingstermijn: number }; contacten: { marco: C; bram: C }; mag_aanpassen: boolean }>('/api/admin/offertes/instellingen')
-      .then((j) => { setTermijn(j.instellingen.betalingstermijn); setContacten(j.contacten); setMag(j.mag_aanpassen) })
+    api<{ instellingen: { betalingstermijn: number }; contacten: { marco: C; bram: C }; termijnen?: { nextgenmedia: number; nextgensolutions: number }; mag_aanpassen: boolean }>('/api/admin/offertes/instellingen')
+      .then((j) => { setTermijn(j.instellingen.betalingstermijn); setTermijnen(j.termijnen ?? null); setContacten(j.contacten); setMag(j.mag_aanpassen) })
       .catch((e) => toast.error(e instanceof Error ? e.message : 'Laden mislukt'))
   }, [])
   if (termijn === null || !contacten) return <div className="card-base flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
   const bewaar = async () => {
     setBezig(true)
-    try { await api('/api/admin/offertes/instellingen', { method: 'PUT', body: JSON.stringify({ betalingstermijn: termijn }) }); toast.success('Bewaard. Nieuwe offertes gebruiken deze termijn.') }
+    try { await api('/api/admin/offertes/instellingen', { method: 'PUT', body: JSON.stringify({ betalingstermijn: termijn }) }); toast.success('Bewaard. Deze termijn geldt voor een bedrijf zonder eigen termijn.') }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
   }
   return (
@@ -366,8 +384,14 @@ function OfferteInstellingenTab() {
         </div>
       </div>
       <div className="card-base space-y-2">
+        {termijnen && (
+          <p className="text-sm text-gray-700">
+            Op de offerte staat de termijn van het bedrijf: NextGenMedia {termijnen.nextgenmedia} dagen, NextGenSolutions {termijnen.nextgensolutions} dagen.
+            <span className="block text-xs text-gray-500 mt-0.5">Aanpassen in <Link href="/admin/instellingen" className="underline">Instellingen → Diensten → Bedrijven</Link>.</span>
+          </p>
+        )}
         <label className="block max-w-[260px]">
-          <span className="block text-xs font-medium text-gray-600 mb-1">Betalingstermijn op de offerte (dagen)</span>
+          <span className="block text-xs font-medium text-gray-600 mb-1">Terugval: als het bedrijf geen termijn heeft (dagen)</span>
           <input className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg disabled:bg-gray-50" disabled={!mag} inputMode="numeric" value={String(termijn)} onChange={(e) => setTermijn(Number(e.target.value.replace(/\D/g, '')) || 0)} />
         </label>
         {mag ? <button type="button" onClick={bewaar} disabled={bezig} className="btn-primary">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button>

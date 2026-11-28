@@ -4,6 +4,7 @@ import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
 import { laadOpleveringen } from '@/lib/opleveringen-server'
 import { MAX_REVISIES_STANDAARD, soortVan } from '@/lib/opleveringen'
+import { brandingKoppeling } from '@/lib/branding/server'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,7 +27,11 @@ export async function GET(req: NextRequest) {
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'opleveringen.GET') }, { status: 500 }) }
 }
 
-/** POST { client_id, titel, soort?, omschrijving?, opdracht_id?, max_revisies? } — nieuwe oplevering met een lege eerste versie. */
+/**
+ * POST { client_id, titel, soort?, omschrijving?, opdracht_id?, max_revisies?, branding_offerte_id?, branding_fase? }
+ * Nieuwe oplevering met een lege eerste versie. Met een brandingofferte van
+ * dezelfde klant hoort ze bij dat traject (concept of eindoplevering).
+ */
 export async function POST(req: NextRequest) {
   try {
     const persoon = await magIk('opleveringen', 'toevoegen')
@@ -45,8 +50,12 @@ export async function POST(req: NextRequest) {
       client_id: clientId, opdracht_id: opdracht, titel, omschrijving: String(b.omschrijving ?? '').trim().slice(0, 4000) || null,
       max_revisies: max, aangemaakt_door: persoon.naam || persoon.email || null, soort: soortVan(b.soort),
     }
+    const branding = await brandingKoppeling(admin, clientId, b)
+    if ('fout' in branding) return NextResponse.json({ error: branding.fout }, { status: 400 })
+    Object.assign(rij, branding.velden)
     let { data: o, error } = await admin.from('opleveringen').insert(rij).select('id').single()
-    // Vóór de migratie bestaat de kolom soort nog niet: dan zonder.
+    // Vóór de migratie bestaan de kolommen soort of branding nog niet: dan zonder.
+    if (error && /branding/.test(error.message)) { delete rij.branding_offerte_id; delete rij.branding_fase; ({ data: o, error } = await admin.from('opleveringen').insert(rij).select('id').single()) }
     if (error && /soort/.test(error.message)) { delete rij.soort; ({ data: o, error } = await admin.from('opleveringen').insert(rij).select('id').single()) }
     if (error) throw new Error(MIST.test(error.message) ? HINT : error.message)
     const { error: ev } = await admin.from('oplevering_versies').insert({ oplevering_id: (o as { id: string }).id, nummer: 1 })
@@ -54,3 +63,4 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ id: (o as { id: string }).id })
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'opleveringen.POST') }, { status: 500 }) }
 }
+
