@@ -59,7 +59,7 @@ export function SectieFacturatie({ ctx }: { ctx: Ctx }) {
           <div className="grid sm:grid-cols-2 gap-3">
             <Tekst label="Wie maakt de facturen op en verstuurt ze?" value={v.verantwoordelijke_naam} onChange={(w) => zet('verantwoordelijke_naam', w)} placeholder="Bram Reinquin" hint="Wordt getoond in de facturatieplanner en op factuurvoorstellen." />
           </div>
-          <p className="text-[11px] text-gray-500 mt-2">Facturen en contracten sturen geen taken meer naar ClickUp. De facturenlijst en de planner zijn de werklijst; de socialmediaplanning blijft wél via ClickUp lopen.</p>
+          <p className="text-[11px] text-gray-500 mt-2">Facturen en contracten maken geen taken buiten de app. De facturenlijst en de planner zijn de werklijst.</p>
         </Groep>
       </div>
       <OpslaanBalk vuil={vuil} bezig={ctx.bezig} onOpslaan={() => ctx.opslaan('facturatie', v, [])} onAnnuleer={() => setV(bron)} bijgewerkt={ctx.bijgewerkt.facturatie} />

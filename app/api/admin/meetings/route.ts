@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { controleerConflicten } from '@/lib/meetings/kalender-server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { plannerRechten } from '@/lib/meetings/rechten'
+import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
+import { pastBijFilter } from '@/lib/bedrijven/model'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { clickupTaakIdUit } from '@/lib/clickup'
@@ -91,7 +93,9 @@ export async function GET(req: NextRequest) {
     if (!r.meetings.bekijken) q = q.eq('bron', 'klantboeking')
     const { data, error } = await q
     if (error) throw new Error(error.message)
-    const meetings = (data ?? []) as MeetingRij[]
+    // De weergave Alles / Media / Solutions (versie 3): enkel meetings van het gekozen bedrijf (Algemeen en zonder bedrijf: overal).
+    const weergave = await leesBedrijfFilter(user.id).catch(() => 'alles' as const)
+    const meetings = ((data ?? []) as (MeetingRij & { bedrijf?: string | null })[]).filter((m) => pastBijFilter(weergave, m.bedrijf ?? null))
     const herinneringen: Record<string, HerinneringRij> = {}
     if (meetings.length) {
       const { data: h } = await admin.from('klant_meeting_herinneringen').select('*')

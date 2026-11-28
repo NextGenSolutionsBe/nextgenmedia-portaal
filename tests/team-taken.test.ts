@@ -19,7 +19,11 @@ assert.match(o.tekst, /Klant: Apex Fuel/)
 assert.match(o.tekst, /Ref: ngm-teamtaak:abc/)
 assert.match(o.markdown, /\[Command Center\]\(https:\/\/app\.nextgenmedia\.be\/admin\)/)
 
-// Zelfde validatie als bij leads en projecten: merk verplicht (NGM of NGS).
-assert.equal(valideerLeadTaak({ omschrijving: 'Iets doen', deadline: '2026-11-05', assignee_id: 5, merk: 'nextgensolutions' }, '2026-11-04').ok, true)
-assert.equal(valideerLeadTaak({ omschrijving: 'Iets doen', deadline: '2026-11-05', assignee_id: 5, merk: 'x' }, '2026-11-04').ok, false)
+// Zelfde validatie als bij leads en projecten: merk verplicht (NGM of NGS),
+// wie de taak doet = een persoon uit de agenda (ag_personen.id, uuid).
+const PERSOON = '11111111-2222-4333-8444-555555555555'
+assert.equal(valideerLeadTaak({ omschrijving: 'Iets doen', deadline: '2026-11-05', assignee_id: PERSOON, merk: 'nextgensolutions' }, '2026-11-04').ok, true)
+assert.equal(valideerLeadTaak({ omschrijving: 'Iets doen', deadline: '2026-11-05', assignee_id: PERSOON, merk: 'x' }, '2026-11-04').ok, false)
+// Een oud ClickUp-lid (getal) is geen persoon uit de agenda meer.
+assert.equal(valideerLeadTaak({ omschrijving: 'Iets doen', deadline: '2026-11-05', assignee_id: 5, merk: 'nextgenmedia' }, '2026-11-04').ok, false)
 console.log('team-taken: ok')

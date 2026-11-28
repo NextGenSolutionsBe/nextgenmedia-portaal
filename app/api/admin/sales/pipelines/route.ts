@@ -52,7 +52,7 @@ export async function PATCH(req: NextRequest) {
       brochure_url: text(b.brochure_url),
       brochure_filename: text(b.brochure_filename),
     }
-    // ClickUp-lijst en intern meldingsadres van dit merk. Enkel meenemen als
+    // Lijst in de agenda en intern meldingsadres van dit merk. Enkel meenemen als
     // het veld meegestuurd is, zodat een oudere UI deze waarden niet wist.
     //
     // ADMIN-ONLY: waar de afspraakgegevens heen gemaild worden en in welke
@@ -60,13 +60,13 @@ export async function PATCH(req: NextRequest) {
     // opent kan de herinneringsmail aanpassen (bestaand gedrag), maar deze
     // twee velden worden voor niet-admins stil genegeerd.
     if (await requireAdmin()) {
-      if ('clickup_list_id' in b) {
-        const lijst = text(b.clickup_list_id)
-        // ClickUp-lijst-ids zijn numeriek; al het andere is per definitie fout.
-        if (lijst && !/^\d{1,20}$/.test(lijst)) {
-          return NextResponse.json({ error: 'Dat is geen geldige ClickUp-lijst.' }, { status: 400 })
+      if ('ag_lijst_id' in b) {
+        const lijst = text(b.ag_lijst_id)
+        // Een lijst in de agenda is een uuid; al het andere is per definitie fout.
+        if (lijst && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(lijst)) {
+          return NextResponse.json({ error: 'Dat is geen geldige lijst in de agenda.' }, { status: 400 })
         }
-        patch.clickup_list_id = lijst
+        patch.ag_lijst_id = lijst
       }
       if ('notify_email' in b) {
         const adres = text(b.notify_email)
@@ -79,8 +79,8 @@ export async function PATCH(req: NextRequest) {
 
     let { error } = await admin.from('sales_pipelines').update(patch).eq('id', target.id)
     // Nieuwe kolommen nog niet gemigreerd → zonder die velden opnieuw.
-    if (error && /clickup_list_id|notify_email|PGRST204|schema cache/i.test(error.message)) {
-      delete patch.clickup_list_id
+    if (error && /ag_lijst_id|notify_email|PGRST204|schema cache/i.test(error.message)) {
+      delete patch.ag_lijst_id
       delete patch.notify_email
       ;({ error } = await admin.from('sales_pipelines').update(patch).eq('id', target.id))
     }

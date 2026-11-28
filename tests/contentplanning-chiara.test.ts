@@ -14,7 +14,7 @@ assert.equal(eigen.meeting_extra[0].client_id, '58fdd8b5-d9b4-4d22-a385-f29557c1
 assert.deepEqual(eigen.reeks_vervolg, [])
 assert.deepEqual(leesMeetingExtra([{ key: 'k', naam: 'K', client_id: 'geen-uuid' }]), [{ key: 'k', naam: 'K', client_id: null }])
 // De werkwijze van reeks 1 en 3 bevat de nieuwe stappen.
-assert.match(STANDAARD_CP.reeks_detail[1], /# Contentkalender doorgeven aan Bram/)
+assert.match(STANDAARD_CP.reeks_detail[1], /# Contentkalender doorgeven aan de verantwoordelijke van Media/)
 assert.match(STANDAARD_CP.reeks_detail[1], /# Shootbriefings opstellen en doorsturen/)
 // Reeks 3: meetings en contentshoots zijn twee aparte actiepunten (shoots elke week).
 assert.match(STANDAARD_CP.reeks_detail[3], /# Meetings inplannen voor begin volgende maand/)

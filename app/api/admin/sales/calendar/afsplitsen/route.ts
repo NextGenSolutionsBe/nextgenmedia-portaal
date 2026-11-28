@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
     const googleCalendarId = String(b.googleCalendarId ?? '')
     const naam = String(b.naam ?? '').trim().slice(0, 60)
     if (!bronId || !googleCalendarId) return NextResponse.json({ error: 'Bron en agenda zijn vereist' }, { status: 400 })
-    if (!naam) return NextResponse.json({ error: 'Geef de agenda een naam (bv. “Marco — NextGenMedia”)' }, { status: 400 })
+    if (!naam) return NextResponse.json({ error: 'Geef de agenda een naam (bv. “Voornaam, NextGenMedia”)' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
     const org = await getOrCreateSalesOrg()

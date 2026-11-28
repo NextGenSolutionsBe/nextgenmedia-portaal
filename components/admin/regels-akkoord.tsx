@@ -237,7 +237,7 @@ export function RegelsVenster({ set, data, begin, huidigeMaand, standaardRegels 
               <label className="block"><span className={lbl}>Tegoed telt vanaf</span><input type="month" className={inp} value={start} onChange={(e) => setStart(e.target.value)} /></label>
             </div>
           )}
-          <p className="text-xs text-gray-500">Bewaren maakt een nieuwe versie. Daarna tekenen Marco, Bram en Chiara alle drie opnieuw, elk met hun eigen account.</p>
+          <p className="text-xs text-gray-500">Bewaren maakt een nieuwe versie. Daarna tekenen de drie vennoten opnieuw, elk met hun eigen account.</p>
           <div className="flex gap-2">
             <button type="button" onClick={bewaar} disabled={bezig || !tekst.trim()} className="btn-primary flex-1">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Bewaren als nieuwe versie</button>
             {r && <button type="button" onClick={() => setModus('bekijk')} className="btn-secondary">Annuleer</button>}

@@ -2,11 +2,15 @@ import { redirect } from 'next/navigation'
 import { Aperture } from 'lucide-react'
 import { magIk } from '@/lib/instellingen/laden'
 import { ShootPlanner } from './shoot-planner'
+import { bedrijfBlok } from '@/lib/bedrijven/pagina-blok'
 
 export const dynamic = 'force-dynamic'
 
 /** Shoot planner: alle shoots in een kalender, met per shoot het plan per uur en locatie. */
 export default async function ShootsPagina() {
+  // Hoort enkel bij NextGenMedia: in de weergave van het andere bedrijf niet tonen.
+  const blok = await bedrijfBlok('nextgenmedia')
+  if (blok) return blok
   if (!(await magIk('shoots', 'bekijken'))) redirect('/admin')
   const toevoegen = await magIk('shoots', 'toevoegen')
   return (

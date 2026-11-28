@@ -11,7 +11,6 @@ import { Kop, OpslaanBalk, Groep, Veld, Getal, INP } from './ui'
  * heeft een beginwaarde; leeg of ongeldig = die beginwaarde.
  */
 
-const NAMEN = ['Marco', 'Bram', 'Chiara', 'Yasmine', 'Jonathan']
 const DAGEN = ['maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag']
 
 function Naam({ label, hint, value, onChange, disabled }: { label: string; hint?: string; value: string; onChange: (v: string) => void; disabled?: boolean }) {
@@ -48,6 +47,12 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
   const uit = !ctx.isAdmin
   const zet = <K extends keyof WerkingInstellingen>(k: K, w: Partial<WerkingInstellingen[K]>) => setV((x) => ({ ...x, [k]: { ...x[k], ...w } }))
   const zetCap = (c: WerkingInstellingen['capaciteit']) => setV((x) => ({ ...x, capaciteit: c }))
+  // Keuzes voor de namen: wie in Personeel staat, plus wat hier al ingevuld is. Nooit een vaste lijst in de code.
+  const [team, setTeam] = useState<string[]>([])
+  useEffect(() => {
+    fetch('/api/admin/team-fotos').then((r) => r.json()).then((j: { leden?: { voornaam: string }[] }) => setTeam((j.leden ?? []).map((l) => l.voornaam).filter(Boolean))).catch(() => {})
+  }, [])
+  const NAMEN = [...new Set([...team, ...Object.values(v.domeinen), ...Object.values(v.planning), v.levering.verantwoordelijke, v.verkoop.rapport_door, v.verkoop.auditdag_door, ...v.capaciteit.map((c) => c.naam)].map((n) => (n ?? '').trim()).filter(Boolean))]
 
   return (
     <div className="card-base">

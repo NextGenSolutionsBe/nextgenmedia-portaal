@@ -9475,3 +9475,46 @@ BEGIN
     END IF;
   END LOOP;
 END $$;
+
+-- ── Versie 3, fase 2 (28 nov 2026): ClickUp eruit, taken in de Agenda ─────────
+ALTER TABLE ag_items ADD COLUMN IF NOT EXISTS bron_ref text;
+CREATE UNIQUE INDEX IF NOT EXISTS ag_items_bron_ref_uniek ON ag_items (bron_ref) WHERE bron_ref IS NOT NULL AND verwijderd_op IS NULL;
+ALTER TABLE sales_pipelines ADD COLUMN IF NOT EXISTS ag_lijst_id uuid;
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['team_taken','opdracht_taken','sales_lead_taken','ngs_deal_taken'] LOOP
+    EXECUTE format('ALTER TABLE %I ADD COLUMN IF NOT EXISTS ag_item_id uuid', t);
+    EXECUTE format('ALTER TABLE %I ADD COLUMN IF NOT EXISTS persoon_id uuid', t);
+    -- Bestaande taken: hun kopie uit de ClickUp-import is de taak in de agenda.
+    EXECUTE format('UPDATE %I x SET ag_item_id = i.id FROM ag_items i WHERE x.ag_item_id IS NULL AND x.clickup_task_id IS NOT NULL AND i.clickup_id = x.clickup_task_id', t);
+    EXECUTE format('UPDATE %I x SET persoon_id = (SELECT persoon_id FROM ag_toegewezen g WHERE g.item_id = x.ag_item_id LIMIT 1) WHERE x.persoon_id IS NULL AND x.ag_item_id IS NOT NULL', t);
+  END LOOP;
+END $$;
+ALTER TABLE klant_aanvragen ADD COLUMN IF NOT EXISTS ag_item_id uuid;
+UPDATE klant_aanvragen a SET ag_item_id = i.id FROM ag_items i WHERE a.ag_item_id IS NULL AND a.clickup_task_id IS NOT NULL AND i.clickup_id = a.clickup_task_id;
+-- De lijst per merk: de lijst die vroeger in ClickUp de taken kreeg, zoals ze in de agenda staat.
+UPDATE sales_pipelines p SET ag_lijst_id = l.id FROM ag_lijsten l WHERE p.ag_lijst_id IS NULL AND p.clickup_list_id IS NOT NULL AND l.clickup_id = p.clickup_list_id AND l.verwijderd_op IS NULL;
+-- Geen import en geen sync meer met ClickUp (de jobs blijven staan, enkel uit).
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'cron') THEN
+    PERFORM cron.alter_job(jobid, active := false) FROM cron.job WHERE jobname IN ('agenda-clickup', 'clickup-agenda-sync');
+  END IF;
+END $$;
+
+-- ── Werking versie 3, fase 3 (28 nov 2026): bedrijfsnamen aan elkaar, namen uit Werking als gegevens ──
+insert into app_settings (key, value)
+select 'bedrijven_naam_backup_20261128', jsonb_agg(jsonb_build_object('slug', slug, 'naam', naam))
+from bedrijven
+on conflict (key) do nothing;
+update bedrijven set naam = 'NextGenMedia' where slug = 'nextgenmedia' and naam = 'NextGen Media';
+update bedrijven set naam = 'NextGenSolutions' where slug = 'nextgensolutions' and naam = 'NextGen Solutions';
+insert into app_settings (key, value)
+values ('werking', jsonb_build_object(
+  'domeinen', jsonb_build_object('solutions','Marco','media','Bram','financien_legal','Bram','marketing','Chiara','interne_werking','Marco'),
+  'planning', jsonb_build_object('management','Chiara','uitvoering','Yasmine','shoot','Bram'),
+  'verkoop', jsonb_build_object('auditdag_door','Marco','rapport_door','Jonathan'),
+  'levering', jsonb_build_object('verantwoordelijke','Jonathan'),
+  'capaciteit', jsonb_build_array(jsonb_build_object('naam','Jonathan','dagen',null,'tegelijk',null))
+))
+on conflict (key) do nothing;

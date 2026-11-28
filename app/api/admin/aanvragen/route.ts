@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
+import { pastBijFilter } from '@/lib/bedrijven/model'
+import { createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
 import { teamOverzicht } from '@/lib/aanvragen/server'
@@ -11,6 +13,12 @@ export const dynamic = 'force-dynamic'
 export async function GET(req: NextRequest) {
   try {
     if (!(await magIk('aanvragen', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang tot Aanvragen.' }, { status: 403 })
-    return NextResponse.json({ aanvragen: await teamOverzicht(createAdminSupabaseClient(), soortUit(req.nextUrl.searchParams.get('soort'))) }, { headers: { 'Cache-Control': 'no-store' } })
+    const [lijst, weergave] = await Promise.all([
+      teamOverzicht(createAdminSupabaseClient(), soortUit(req.nextUrl.searchParams.get('soort'))),
+      getSessionUser().then((u) => leesBedrijfFilter(u?.id)).catch(() => 'alles' as const),
+    ])
+    // De lijst volgt de weergave Alles / Media / Solutions.
+    const aanvragen = (lijst as { bedrijf?: string | null }[]).filter((a) => pastBijFilter(weergave, a.bedrijf ?? null))
+    return NextResponse.json({ aanvragen }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'aanvragen.GET') }, { status: 500 }) }
 }

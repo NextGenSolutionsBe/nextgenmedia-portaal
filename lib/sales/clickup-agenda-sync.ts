@@ -1,4 +1,5 @@
 import 'server-only'
+import { CLICKUP_UIT } from '@/lib/clickup'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { haalSyncTaken, clickupConfigured, type SyncTaak } from '@/lib/clickup'
 import { maakSubAgenda, schrijfTaakEvent, verwijderTaakEvent, lijstTaakEvents, type TaakEvent } from '@/lib/sales/google-calendar'
@@ -144,6 +145,8 @@ export type SyncResultaat = {
 }
 
 export async function draaiClickupAgendaSync(): Promise<SyncResultaat> {
+  // Sinds versie 3 staat de sync van ClickUp naar Google uit.
+  if (CLICKUP_UIT) return { ok: true, fout: 'ClickUp staat uit.', aangemaakt: 0, bijgewerkt: 0, verwijderd: 0, overgeslagen: 0 } as SyncResultaat
   const admin = createAdminSupabaseClient()
 
   // ── Runlock ────────────────────────────────────────────────────────────────
@@ -432,8 +435,9 @@ export type SyncGezondheid = {
 
 /** Voor de meldingen en de waarschuwing in het boekscherm. */
 export async function syncGezondheid(): Promise<SyncGezondheid> {
-  const admin = createAdminSupabaseClient()
   const geen: SyncGezondheid = { actief: false, laatsteOkOp: null, minutenSindsOk: null, laatsteFout: null, verouderd: false }
+  if (CLICKUP_UIT) return geen
+  const admin = createAdminSupabaseClient()
   try {
     const { data: t } = await admin.from('clickup_agenda_targets').select('id').eq('active', true).limit(1)
     if (!t || t.length === 0) return geen

@@ -51,7 +51,7 @@ export function InspreekVenster({ boom, onSluit, onToegevoegd }: { boom: BoomDat
       </div>
       {!zin && !bezig && (
         <p className="text-sm text-gray-500 italic leading-relaxed">
-          &ldquo;Titel: samenvatting sturen naar Marijn. Beschrijving: de punten van de meeting van dinsdag. Moet vrijdag om vijf uur af zijn. Bram en Marco erop.&rdquo;
+          &ldquo;Titel: samenvatting sturen naar Marijn. Beschrijving: de punten van de meeting van dinsdag. Moet vrijdag om vijf uur af zijn. Mijn collega's erop.&rdquo;
         </p>
       )}
       <textarea value={zin} onChange={(e) => setZin(e.target.value)} rows={5} className="input-base text-sm leading-relaxed" placeholder="Of typ het hier." aria-label="Wat moet er gebeuren" />

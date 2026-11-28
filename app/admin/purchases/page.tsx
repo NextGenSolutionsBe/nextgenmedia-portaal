@@ -4,6 +4,8 @@ import { createClient, createAdminSupabaseClient, trySignedUrl } from '@/lib/sup
 import { ShoppingCart, Clock, Archive } from 'lucide-react'
 import { FOUNDER_EMAILS } from '@/lib/founders'
 import { laadAankoopActor, rechtenVoor } from '@/lib/aankopen/rechten'
+import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
+import { pastBijFilter } from '@/lib/bedrijven/model'
 import { PurchaseForm } from './purchase-form'
 import { FoundersSetup } from './founders-setup'
 import { PurchaseCard, type Purchase, type Approval, type Certificaat, type Wijziging, type Rechten } from './purchase-card'
@@ -29,9 +31,12 @@ export default async function PurchasesPage() {
     const naam = new Map(((kl ?? []) as { id: string; company_name: string }[]).map((k) => [k.id, k.company_name]))
     for (const p of alle) if (p.client_id) p.klant_naam = naam.get(p.client_id) ?? null
   }
+  // De weergave Alles / Media / Solutions (versie 3): enkel wat bij het gekozen bedrijf hoort.
+  const weergave = await leesBedrijfFilter(user?.id)
+  const opBedrijf = alle.filter((p) => pastBijFilter(weergave, (p as Purchase & { bedrijf?: string | null }).bedrijf ?? null))
   // Verwijderde aanvragen horen niet in het actieve overzicht en tellen nergens mee.
-  const purchases = alle.filter((p) => !p.deleted_at)
-  const verwijderd = alle.filter((p) => !!p.deleted_at)
+  const purchases = opBedrijf.filter((p) => !p.deleted_at)
+  const verwijderd = opBedrijf.filter((p) => !!p.deleted_at)
   const approvalsByPurchase: Record<string, Approval[]> = {}
   for (const a of (aRows ?? []) as (Approval & { purchase_id: string })[]) (approvalsByPurchase[a.purchase_id] ??= []).push(a)
   const certByPurchase: Record<string, Certificaat[]> = {}

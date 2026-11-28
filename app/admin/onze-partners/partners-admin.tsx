@@ -117,7 +117,7 @@ function PartnerDialoog({ start, onSluit, onKlaar }: { start: { id: string | nul
             }} />
           </div>
         </div>
-        <div><label className={LBL} htmlFor="p-naam">Naam *</label><input id="p-naam" className={INP} value={c.naam} onChange={(e) => zet('naam', e.target.value)} placeholder="Bv. NextGen Solutions" /></div>
+        <div><label className={LBL} htmlFor="p-naam">Naam *</label><input id="p-naam" className={INP} value={c.naam} onChange={(e) => zet('naam', e.target.value)} placeholder="Bv. NextGenSolutions" /></div>
         <div><label className={LBL} htmlFor="p-uitleg">Korte uitleg</label><textarea id="p-uitleg" rows={3} maxLength={600} className={INP} value={c.korte_uitleg} onChange={(e) => zet('korte_uitleg', e.target.value)} placeholder="Wat doet dit bedrijf, in één of twee zinnen?" /></div>
         <div className="grid sm:grid-cols-2 gap-3">
           {LINKS.map((l) => (

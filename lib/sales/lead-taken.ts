@@ -1,10 +1,10 @@
-// Pipeline — taken bij een lead. Puur (geen server, geen ClickUp-aanroepen),
+// Taken bij een lead, project, deal of in het team. Puur (geen server),
 // zodat het scherm en de tests dezelfde regels gebruiken.
 
 import { zoneNaarIso } from '@/lib/meetings/model'
 
 export const MERKEN = [
-  { key: 'nextgenmedia', naam: 'NextGen Media' },
+  { key: 'nextgenmedia', naam: 'NextGenMedia' },
   { key: 'nextgensolutions', naam: 'NextGenSolutions' },
 ] as const
 export type Merk = (typeof MERKEN)[number]['key']
@@ -14,11 +14,12 @@ export const MAX_OMSCHRIJVING = 200
 export const MAX_NOTITIE = 5000
 
 export type LeadTaakInvoer = { omschrijving?: unknown; deadline?: unknown; notitie?: unknown; assignee_id?: unknown; merk?: unknown }
-export type GeldigeLeadTaak = { omschrijving: string; deadline: string; notitie: string | null; assigneeId: number; merk: Merk }
+/** `assigneeId` = de persoon in de agenda (ag_personen.id). */
+export type GeldigeLeadTaak = { omschrijving: string; deadline: string; notitie: string | null; assigneeId: string; merk: Merk }
 
 const isDag = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T12:00:00Z`))
 
-/** Vóór er iets naar ClickUp gaat. `vandaag` als JJJJ-MM-DD (Belgische tijd). */
+/** Vóór er een taak gemaakt wordt. `vandaag` als JJJJ-MM-DD (Belgische tijd). */
 export function valideerLeadTaak(b: LeadTaakInvoer, vandaag: string): { ok: true; waarde: GeldigeLeadTaak } | { ok: false; fout: string } {
   const omschrijving = String(b.omschrijving ?? '').trim().replace(/\s+/g, ' ')
   if (omschrijving.length < 2) return { ok: false, fout: 'Geef de taak een omschrijving.' }
@@ -27,20 +28,20 @@ export function valideerLeadTaak(b: LeadTaakInvoer, vandaag: string): { ok: true
   if (b.deadline < vandaag) return { ok: false, fout: 'De deadline ligt in het verleden.' }
   const notitie = String(b.notitie ?? '').trim()
   if (notitie.length > MAX_NOTITIE) return { ok: false, fout: `De notitie mag hoogstens ${MAX_NOTITIE} tekens hebben.` }
-  const assigneeId = Number(b.assignee_id)
-  if (!Number.isInteger(assigneeId) || assigneeId <= 0) return { ok: false, fout: 'Kies aan wie in ClickUp de taak wordt toegewezen.' }
+  const assigneeId = String(b.assignee_id ?? '').trim()
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(assigneeId)) return { ok: false, fout: 'Kies wie de taak doet.' }
   const merk = MERKEN.find((m) => m.key === b.merk)?.key
-  if (!merk) return { ok: false, fout: 'Kies de lijst: NextGen Media of NextGen Solutions.' }
+  if (!merk) return { ok: false, fout: 'Kies het bedrijf: NextGenMedia of NextGenSolutions.' }
   return { ok: true, waarde: { omschrijving, deadline: b.deadline, notitie: notitie || null, assigneeId, merk } }
 }
 
 /** De lead in de pipeline; opent meteen de leadfiche. */
 export const leadLink = (basis: string, leadId: string): string => `${basis.replace(/\/$/, '')}/admin/sales/pipeline?lead=${encodeURIComponent(leadId)}`
 
-/** Unieke referentie in de ClickUp-omschrijving, om een taak na een onduidelijke afloop terug te vinden. */
+/** Vaste terugverwijzing van de taak in de agenda (`ag_items.bron_ref`). */
 export const leadTaakMarker = (taakId: string): string => `ngm-leadtaak:${taakId}`
 
-/** Taaknaam in ClickUp: de omschrijving, met het bedrijf erbij zodat je de lead herkent. */
+/** Taaknaam in de agenda: de omschrijving, met het bedrijf erbij zodat je de lead herkent. */
 export function leadTaakNaam(omschrijving: string, bedrijf: string | null): string {
   if (!bedrijf || omschrijving.toLowerCase().includes(bedrijf.toLowerCase())) return omschrijving
   return `${omschrijving} (${bedrijf})`
@@ -51,7 +52,7 @@ export const deadlineMs = (dag: string): number => Date.parse(zoneNaarIso(dag, '
 
 const md = (s: string): string => s.replace(/([\\`*_[\]<>#|])/g, '\\$1')
 
-/** Omschrijving van de ClickUp-taak: link naar de lead bovenaan, dan de notitie. Platte tekst én Markdown. */
+/** Omschrijving van de taak: link naar de lead bovenaan, dan de notitie. Platte tekst én Markdown. */
 export function leadTaakOmschrijving(t: {
   link: string; bedrijf: string | null; contact: string | null; notitie: string | null; door: string | null; marker: string
 }): { tekst: string; markdown: string } {
@@ -73,17 +74,17 @@ export function leadTaakOmschrijving(t: {
   return { tekst, markdown }
 }
 
-/** Hoe de status in de leadfiche oogt. ClickUp-type 'closed' of 'done' = afgerond. */
+/** Hoe de status oogt. Type 'closed' of 'done' = afgerond. */
 export function statusToon(t: { sync_status: string; clickup_status: string | null; clickup_status_type: string | null }): { label: string; toon: 'ok' | 'bezig' | 'fout' | 'neutraal' } {
-  if (t.sync_status === 'fout') return { label: 'Niet in ClickUp', toon: 'fout' }
+  if (t.sync_status === 'fout') return { label: 'Niet in de agenda', toon: 'fout' }
   if (t.sync_status === 'wacht') return { label: 'Bezig…', toon: 'bezig' }
-  if (t.clickup_status_type === 'weg') return { label: 'Verwijderd in ClickUp', toon: 'neutraal' }
+  if (t.clickup_status_type === 'weg') return { label: 'Verwijderd in de agenda', toon: 'neutraal' }
   const label = t.clickup_status ?? 'onbekend'
   return { label, toon: t.clickup_status_type === 'closed' || t.clickup_status_type === 'done' ? 'ok' : 'neutraal' }
 }
 
 // ── Taken bij een opdracht (opdrachtenbord) ──────────────────────────────────
-// Zelfde soort ClickUp-taak als bij een lead, met een link naar de opdrachtkaart.
+// Zelfde soort taak als bij een lead, met een link naar de opdrachtkaart.
 
 /** De kaart op het opdrachtenbord; opent meteen het kaartvenster. */
 export const opdrachtLink = (basis: string, opdrachtId: string): string => `${basis.replace(/\/$/, '')}/admin/opdrachten?opdracht=${encodeURIComponent(opdrachtId)}`
@@ -140,11 +141,11 @@ export function ngsTaakOmschrijving(t: {
 }
 
 /**
- * Het ClickUp-lid dat bij een verantwoordelijke hoort: eerst op e-mailadres,
- * dan op naam ("Bram" → "Bram Reinquin"), dan op het begin van het e-mailadres
+ * Het lid dat bij een verantwoordelijke hoort: eerst op e-mailadres, dan op
+ * naam ("Bram" → "Bram Reinquin"), dan op het begin van het e-mailadres
  * (bram@…). Enkel een eenduidige match; anders null (dan kiest de mens).
  */
-export function kiesClickupLid(leden: { id: number; naam: string; email: string }[], wie: { email?: string | null; naam?: string | null }): number | null {
+export function kiesClickupLid<I extends string | number>(leden: { id: I; naam: string; email: string }[], wie: { email?: string | null; naam?: string | null }): I | null {
   const norm = (v: string | null | undefined) => (v ?? '').trim().toLowerCase()
   const email = norm(wie.email)
   if (email) {
@@ -183,7 +184,7 @@ export function teamTaakOmschrijving(t: { link: string; klant: string | null; no
   return { tekst, markdown }
 }
 
-/** Is de taak af? Afgevinkt in de app, of in ClickUp op een sluit- of klaarstatus gezet (of verwijderd). */
+/** Is de taak af? Afgevinkt in de app of in de agenda (of verwijderd). */
 export function taakIsAf(t: { afgerond_op?: string | null; clickup_status_type?: string | null }): boolean {
   return !!t.afgerond_op || t.clickup_status_type === 'closed' || t.clickup_status_type === 'done' || t.clickup_status_type === 'weg'
 }

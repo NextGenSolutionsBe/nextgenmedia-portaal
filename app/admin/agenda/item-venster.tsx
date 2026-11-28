@@ -5,9 +5,9 @@ import dynamic from 'next/dynamic'
 import type { Editor } from '@tiptap/react'
 import { toast } from 'sonner'
 import {
-  Check, Flag, Loader2, Trash2, ExternalLink, Video, MapPin, Lock, Plus, Tag, Users, Building2, ListTree, Palette, CalendarClock, ChevronRight, Search, Paperclip, FileText, FilePlus2, Clock,
+  Check, Flag, Loader2, Trash2, Video, MapPin, Lock, Plus, Tag, Users, Building2, ListTree, Palette, CalendarClock, ChevronRight, Search, Paperclip, FileText, FilePlus2, Clock,
 } from 'lucide-react'
-import { dag, uur, zoneNaarIso, plusDagen, vandaag, isKleur, enkelDeadline, snelleDeadlines, type Item } from '@/lib/agenda/model'
+import { dag, uur, zoneNaarIso, plusDagen, vandaag, enkelDeadline, snelleDeadlines, type Item } from '@/lib/agenda/model'
 import { zoekVeld } from '@/lib/zoekveld'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { createClient } from '@/lib/supabase/client'
@@ -108,7 +108,6 @@ export function ItemVenster({ id, boom, voorlopig, onSluit, onGewijzigd, onVerwi
       titel={<span className="flex items-center gap-1 min-w-0">{pad.length ? pad.map((s, n) => <span key={n} className="flex items-center gap-1 min-w-0"><span className="truncate">{s}</span>{n < pad.length - 1 && <ChevronRight className="h-3 w-3 shrink-0" />}</span>) : <span>Agenda</span>}</span>}
       acties={d && (
         <>
-          {d.item.clickup_url && <a href={d.item.clickup_url} target="_blank" rel="noopener noreferrer" className={`h-8 px-2 rounded-lg hover:bg-gray-100 text-xs text-gray-600 flex items-center gap-1 ${focusRing}`} title="Openen in ClickUp"><ExternalLink className="h-3.5 w-3.5" />ClickUp</a>}
           {boom.rechten.verwijderen && <button type="button" onClick={verwijder} className={`h-8 w-8 rounded-lg hover:bg-red-50 text-gray-500 hover:text-red-600 flex items-center justify-center ${focusRing}`} aria-label="Verwijderen" title="Naar de prullenbak"><Trash2 className="h-4 w-4" /></button>}
         </>
       )}>
@@ -166,7 +165,6 @@ function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, he
         )}
         {i.deadline_op && <DeadlineLabel i={i} lang />}
         {i.soort === 'meeting' && <span className="status-badge !text-xs"><Video className="h-3 w-3" />Meeting</span>}
-        {i.clickup_status && <span className="text-[11px] label-mono uppercase px-2 py-0.5 rounded-full border border-gray-200" style={isKleur(i.clickup_status_kleur) ? { borderColor: i.clickup_status_kleur, color: '#272727' } : undefined} title="Status in ClickUp">{i.clickup_status}</span>}
         <button type="button" disabled={!mag} onClick={() => bewaar({ urgent: !i.urgent })} aria-pressed={i.urgent}
           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs ${i.urgent ? 'bg-red-50 border-red-300 text-red-700' : 'border-gray-200 text-gray-600 hover:border-gray-400'} ${focusRing}`}>
           <Flag className={`h-3.5 w-3.5 ${i.urgent ? 'fill-red-600 text-red-600' : ''}`} />Dringend

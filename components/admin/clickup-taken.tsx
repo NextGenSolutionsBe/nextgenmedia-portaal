@@ -8,12 +8,12 @@ import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
 
 /**
- * Taken in ClickUp, bij een lead (leadfiche) of een opdracht (kaartvenster).
- * "Taak toevoegen" maakt een gewone ClickUp-taak (deadline, geen agenda-item)
- * in de lijst van NextGen Media of NextGen Solutions, toegewezen aan de
+ * Taken in de agenda, bij een lead (leadfiche) of een opdracht (kaartvenster).
+ * "Taak toevoegen" maakt een gewone taak in de agenda (deadline)
+ * in de lijst van NextGenMedia of NextGenSolutions, toegewezen aan de
  * verantwoordelijke, met een link terug naar de lead of de opdracht. De lijst
- * toont status en verantwoordelijke zoals ClickUp ze nu heeft; de
- * verantwoordelijke wijzigen past ook ClickUp aan.
+ * toont status en verantwoordelijke zoals de agenda ze nu heeft; de
+ * verantwoordelijke wijzigen past ook de agenda aan.
  */
 
 type Taak = {
@@ -22,8 +22,8 @@ type Taak = {
   clickup_status: string | null; clickup_status_kleur: string | null; clickup_status_type: string | null
   sync_status: 'wacht' | 'ok' | 'fout'; sync_fout: string | null; created_at: string; created_by_email: string | null
 }
-type Opties = { ingesteld: boolean; leden: { id: number; naam: string }[]; lijsten: { merk: string; naam: string; ok: boolean; probleem: string | null }[]; ik: number | null; standaard?: number | null }
-type Taak2 = Taak & { clickup_assignee_id: number | null }
+type Opties = { ingesteld: boolean; leden: { id: string; naam: string }[]; lijsten: { merk: string; naam: string; ok: boolean; probleem: string | null }[]; ik: string | null; standaard?: string | null }
+type Taak2 = Taak & { persoon_id?: string | null }
 
 const nieuweSleutel = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : '')
 const datum = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short' })
@@ -61,26 +61,26 @@ export function ClickupTaken({ api: basis, waarbij, standaardMerk, onGewijzigd, 
     setBezig(t.id)
     try {
       const j = await api<{ taak: Taak }>(basis, { method: 'PATCH', body: JSON.stringify({ taak_id: t.id, actie: 'opnieuw' }) })
-      if (j.taak.sync_status === 'ok') toast.success('Taak staat nu in ClickUp.')
+      if (j.taak.sync_status === 'ok') toast.success('Taak staat nu in de agenda.')
       else toast.error(j.taak.sync_fout ?? 'Nog steeds niet gelukt.')
       await laad()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
   }
 
-  // Verantwoordelijke wijzigen: de ClickUp-leden pas laden als iemand erop klikt.
+  // Verantwoordelijke wijzigen: de personen pas laden als iemand erop klikt.
   const openWijzig = async (t: Taak2) => {
     setWijzig(t.id)
     if (!opties) {
-      try { setOpties(await api<Opties>(`${basis}?opties=1`)) } catch (e) { toast.error(e instanceof Error ? e.message : 'ClickUp-leden niet te laden'); setWijzig(null) }
+      try { setOpties(await api<Opties>(`${basis}?opties=1`)) } catch (e) { toast.error(e instanceof Error ? e.message : 'De personen konden niet geladen worden'); setWijzig(null) }
     }
   }
   const zetVerantwoordelijke = async (t: Taak2, lid: string) => {
-    if (!lid || Number(lid) === t.clickup_assignee_id) { setWijzig(null); return }
+    if (!lid || lid === t.persoon_id) { setWijzig(null); return }
     setBezig(t.id)
     try {
-      const j = await api<{ taak: Taak2 }>(basis, { method: 'PATCH', body: JSON.stringify({ taak_id: t.id, actie: 'verantwoordelijke', assignee_id: Number(lid) }) })
+      const j = await api<{ taak: Taak2 }>(basis, { method: 'PATCH', body: JSON.stringify({ taak_id: t.id, actie: 'verantwoordelijke', assignee_id: lid }) })
       setTaken((l) => (l ?? []).map((x) => (x.id === t.id ? j.taak : x)))
-      toast.success(j.taak.sync_status === 'ok' ? `${j.taak.clickup_assignee_naam} staat nu ook in ClickUp op de taak.` : `Verantwoordelijke is nu ${j.taak.clickup_assignee_naam}.`)
+      toast.success(j.taak.sync_status === 'ok' ? `${j.taak.clickup_assignee_naam} staat nu op de taak.` : `Verantwoordelijke is nu ${j.taak.clickup_assignee_naam}.`)
       setWijzig(null); onGewijzigd?.()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
   }
@@ -114,14 +114,14 @@ export function ClickupTaken({ api: basis, waarbij, standaardMerk, onGewijzigd, 
                     {wijzig === t.id ? (
                       <div className="mt-1 flex items-center gap-1.5">
                         <select autoFocus className="input-base !py-1 text-xs max-w-[14rem]" aria-label="Verantwoordelijke" disabled={!opties || bezig === t.id}
-                          defaultValue={t.clickup_assignee_id ? String(t.clickup_assignee_id) : ''} onChange={(e) => zetVerantwoordelijke(t, e.target.value)}>
+                          defaultValue={t.persoon_id ?? ''} onChange={(e) => zetVerantwoordelijke(t, e.target.value)}>
                           <option value="">{opties ? 'Kies…' : 'Laden…'}</option>
                           {opties?.leden.map((m) => <option key={m.id} value={m.id}>{m.naam}</option>)}
                         </select>
                         {bezig === t.id ? <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-400" /> : <button type="button" onClick={() => setWijzig(null)} className="text-[11px] underline text-gray-500">Annuleer</button>}
                       </div>
                     ) : (
-                      <button type="button" onClick={() => openWijzig(t)} title="Verantwoordelijke wijzigen (ook in ClickUp)"
+                      <button type="button" onClick={() => openWijzig(t)} title="Verantwoordelijke wijzigen"
                         className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-gray-700 hover:text-black rounded px-1 -mx-1 hover:bg-white">
                         <UserRound className="h-3 w-3" />{t.clickup_assignee_naam || 'Nog niemand'}<span className="text-gray-400 underline underline-offset-2">wijzig</span>
                       </button>
@@ -135,7 +135,7 @@ export function ClickupTaken({ api: basis, waarbij, standaardMerk, onGewijzigd, 
                       {s.label}
                     </span>
                     {t.clickup_url && t.sync_status === 'ok' && (
-                      <a href={t.clickup_url} target="_blank" rel="noreferrer" className="text-[11px] underline underline-offset-2 inline-flex items-center gap-0.5 text-gray-600 hover:text-black">ClickUp<ExternalLink className="h-3 w-3" /></a>
+                      <a href={t.clickup_url} className="text-[11px] underline underline-offset-2 inline-flex items-center gap-0.5 text-gray-600 hover:text-black">Agenda<ExternalLink className="h-3 w-3" /></a>
                     )}
                     {t.sync_status === 'fout' && (
                       <button type="button" onClick={() => opnieuw(t)} disabled={bezig === t.id} className="text-[11px] underline inline-flex items-center gap-0.5">
@@ -168,7 +168,7 @@ export function NieuweTaak({ basis, waarbij, standaardMerk, onSluit, onKlaar, kl
   metVandaag?: boolean
   /** Extra velden mee in de vraag (bv. client_id en opvolg_ref). */
   extra?: Record<string, unknown>
-  /** De klant van de kaart: komt in de taaknaam in ClickUp ("Opvolgen (Kilowot)"). */
+  /** De klant van de kaart: komt in de taaknaam ("Opvolgen (Kilowot)"). */
   klant?: string | null
   /** Waar de taak bij hoort, voor het inspreken van de notitie (namen juist schrijven). */
   context?: string | null
@@ -189,7 +189,7 @@ export function NieuweTaak({ basis, waarbij, standaardMerk, onSluit, onKlaar, kl
   useEffect(() => {
     api<Opties>(`${basis}?opties=1`)
       .then((o) => { setOpties(o); const st = o.standaard ?? o.ik; if (st) setLid(String(st)) })
-      .catch((e) => setOptieFout(e instanceof Error ? e.message : 'ClickUp-leden niet te laden'))
+      .catch((e) => setOptieFout(e instanceof Error ? e.message : 'De personen konden niet geladen worden'))
   }, [basis])
 
   const lijst = opties?.lijsten.find((l) => l.merk === merk)
@@ -201,10 +201,10 @@ export function NieuweTaak({ basis, waarbij, standaardMerk, onSluit, onKlaar, kl
     setBezig(true); setFout(null)
     try {
       const j = await api<{ taak: Taak }>(basis, {
-        method: 'POST', body: JSON.stringify({ ...(extra ?? {}), aanvraag_sleutel: sleutel, omschrijving, deadline, notitie, assignee_id: Number(lid), merk }),
+        method: 'POST', body: JSON.stringify({ ...(extra ?? {}), aanvraag_sleutel: sleutel, omschrijving, deadline, notitie, assignee_id: lid, merk }),
       })
-      if (j.taak.sync_status === 'ok') toast.success(`Taak staat in ClickUp (${merkNaam(merk)}).`)
-      else toast.error(`Taak bewaard, maar niet in ClickUp: ${j.taak.sync_fout ?? 'onbekende fout'}. Probeer opnieuw vanuit de lijst.`)
+      if (j.taak.sync_status === 'ok') toast.success(`Taak staat in de agenda (${merkNaam(merk)}).`)
+      else toast.error(`Taak bewaard, maar niet in de agenda: ${j.taak.sync_fout ?? 'onbekende fout'}. Probeer opnieuw vanuit de lijst.`)
       onKlaar()
     } catch (e) { setFout(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
@@ -258,8 +258,8 @@ export function NieuweTaak({ basis, waarbij, standaardMerk, onSluit, onKlaar, kl
         })()}
       </div>
       <div>
-        <span className={lbl}>Lijst in ClickUp</span>
-        <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Lijst in ClickUp">
+        <span className={lbl}>Bedrijf</span>
+        <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Bedrijf">
           {MERKEN.map((m) => (
             <button key={m.key} type="button" role="radio" aria-checked={merk === m.key} onClick={() => setMerk(m.key)}
               className={`px-2 py-1.5 text-xs font-semibold rounded-lg border ${merk === m.key ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 text-gray-600 hover:border-gray-400'}`}>{m.naam}</button>
@@ -273,11 +273,11 @@ export function NieuweTaak({ basis, waarbij, standaardMerk, onSluit, onKlaar, kl
       </div>
       <p className="text-[11px] text-gray-500">
         {omschrijving.trim() && deadline
-          ? <>In ClickUp: <b className="font-medium text-gray-700">{leadTaakNaam(omschrijving.trim(), klant ?? null)}</b> op {datum(deadline)}{lidNaam ? ` voor ${lidNaam}` : ''}, met de notitie eronder.</>
-          : <>Wordt een gewone taak in ClickUp op die dag (geen agenda-item), toegewezen aan de verantwoordelijke, met een link naar {waarbij === 'lead' ? 'deze lead' : waarbij === 'deal' ? 'deze deal' : waarbij === 'opvolging' ? 'het Command Center' : 'deze kaart'}.</>}
+          ? <>In de agenda: <b className="font-medium text-gray-700">{leadTaakNaam(omschrijving.trim(), klant ?? null)}</b> op {datum(deadline)}{lidNaam ? ` voor ${lidNaam}` : ''}, met de notitie eronder.</>
+          : <>Wordt een taak in de agenda met die deadline, toegewezen aan de verantwoordelijke, met een link naar {waarbij === 'lead' ? 'deze lead' : waarbij === 'deal' ? 'deze deal' : waarbij === 'opvolging' ? 'het Command Center' : 'deze kaart'}.</>}
       </p>
       {optieFout && <p className="text-xs text-red-700">{optieFout}</p>}
-      {opties && !opties.ingesteld && <p className="text-xs text-red-700">ClickUp is niet gekoppeld; een taak aanmaken lukt nu niet.</p>}
+      
       {fout && <p className="text-xs text-red-700" role="alert">{fout}</p>}
       <div className="flex gap-2">
         <button type="button" onClick={bewaar} disabled={bezig || !opties?.ingesteld || (!!lijst && !lijst.ok)} className="btn-primary text-xs">{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Taak aanmaken</button>

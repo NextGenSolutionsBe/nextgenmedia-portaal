@@ -5,6 +5,7 @@ import { FolderUp } from 'lucide-react'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { MappenView, type KlantMap } from './mappen-view'
 import { NIET_TOEGEWEZEN, isUuid, laadKlanten, laadTelling } from './laad'
+import { bedrijfBlok } from '@/lib/bedrijven/pagina-blok'
 
 /**
  * Klantuploads als mappen: één map per klant, zoals een gedeelde schijf.
@@ -21,6 +22,9 @@ export default async function AdminUploadsPage({
 }: {
   searchParams?: { client?: string }
 }) {
+  // Hoort enkel bij NextGenMedia: in de weergave van het andere bedrijf niet tonen.
+  const blok = await bedrijfBlok('nextgenmedia')
+  if (blok) return blok
   // Oude diepe links (?client=<id>) blijven werken: rechtstreeks de map in.
   const oud = String(searchParams?.client ?? '').trim()
   if (oud && isUuid(oud)) redirect(`/admin/uploads/${oud}`)

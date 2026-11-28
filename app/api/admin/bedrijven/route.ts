@@ -4,6 +4,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesPersoon, magIk } from '@/lib/instellingen/laden'
 import { eisBeheer } from '@/lib/instellingen/api'
 import { requestMeta } from '@/lib/audit'
+import { vastBedrijfVan } from '@/lib/bedrijven/weergave'
 import { laadCatalogus, laadDeliverables, bewaarDeliverables, bewaarDienst, bewaarBedrijf, klassificatieLijst, klassificeer, bevestigVoorstellen, zetBedrijfOfDienst, type Actor } from '@/lib/bedrijven/server'
 import { isKlassificatieTabel, isBedrijfFilter, BEDRIJF_COOKIE, type KlassificatieVeld, type DienstInvoer, type BedrijfInvoer } from '@/lib/bedrijven/model'
 
@@ -50,6 +51,8 @@ export async function POST(req: NextRequest) {
       const persoon = await leesPersoon()
       if (!persoon) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
       if (!isBedrijfFilter(b.bedrijf)) return NextResponse.json({ error: 'Kies Alles, Media of Solutions.' }, { status: 400 })
+      // Wie maar bij één bedrijf hoort, heeft een vaste weergave: niets te wisselen.
+      if (await vastBedrijfVan(persoon.userId)) return NextResponse.json({ error: 'Je weergave staat vast op jouw bedrijf.' }, { status: 403 })
       // Ook in de databank, zodat de keuze je volgt naar een ander toestel. Lukt dat niet, dan blijft de cookie.
       await admin.from('gebruikers_voorkeuren').upsert({ auth_user_id: persoon.userId, bedrijf_filter: b.bedrijf, updated_at: new Date().toISOString() }, { onConflict: 'auth_user_id' })
       const res = NextResponse.json({ ok: true, bedrijf: b.bedrijf })

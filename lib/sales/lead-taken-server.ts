@@ -1,25 +1,24 @@
 import 'server-only'
 import { baseUrl } from '@/lib/email'
-import { clickupConfigured, listClickupMembers, maakGewoneTaak, leesTaakStatus, zoekTaakMetMarker, lijstToegang, zetToegewezene, sluitTaak, type TaakStatus } from '@/lib/clickup'
+import { appPersonen, kiesPersoon, lijstVoor, maakAppTaak, appTaakStanden, zetAppToegewezen, sluitAppTaak, appTaakUrl, type AppTaakStand } from '@/lib/agenda/app-taken-server'
 import { REF as OPVOLG_REF } from '@/lib/opvolging-label'
 import { veiligeFout } from '@/lib/meetings/server'
 import {
   valideerLeadTaak, leadLink, leadTaakMarker, leadTaakNaam, leadTaakOmschrijving, deadlineMs, merkNaam, type LeadTaakInvoer,
-  opdrachtLink, opdrachtTaakMarker, opdrachtTaakOmschrijving, kiesClickupLid, teamTaakMarker, teamTaakOmschrijving, taakIsAf,
+  opdrachtLink, opdrachtTaakMarker, opdrachtTaakOmschrijving, teamTaakMarker, teamTaakOmschrijving, taakIsAf,
   ngsLink, ngsTaakMarker, ngsTaakOmschrijving,
 } from '@/lib/sales/lead-taken'
 
 /**
- * Taken bij een lead (pipeline) en bij een opdracht (opdrachtenbord). Eén rij
- * per taak (sales_lead_taken of opdracht_taken), met de ClickUp-taak ernaast:
- * een gewone taak met deadline, nooit een agenda-item, toegewezen aan de
- * verantwoordelijke. Aanmaken is veilig te herhalen: dezelfde aanvraag_sleutel
- * geeft dezelfde taak terug, en na een onduidelijke afloop zoeken we de taak
- * eerst terug aan haar referentie voor we een nieuwe maken.
+ * Taken bij een lead, een project (opdracht), een deal van NextGenSolutions en
+ * teamtaken (Command Center). Eén rij per taak (sales_lead_taken,
+ * opdracht_taken, ngs_deal_taken, team_taken), met de taak in de Agenda van de
+ * app ernaast (`ag_item_id`, sinds versie 3: ClickUp is weg). Aanmaken is veilig
+ * te herhalen: dezelfde aanvraag_sleutel geeft dezelfde taak terug, en de
+ * agendataak heeft een vaste terugverwijzing (`bron_ref`).
  *
- * De verantwoordelijke blijft gelijk in beide richtingen: wijzigen in de app
- * zet de toegewezene in ClickUp; wie in ClickUp iemand anders op de taak zet,
- * ziet dat bij het volgende openen ook in de app.
+ * Status, wie en deadline komen uit de Agenda: wie daar iemand anders op de
+ * taak zet of ze afvinkt, ziet dat bij het volgende openen ook hier.
  */
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -32,6 +31,10 @@ export type TaakRij = {
   status_gelezen_op: string | null; sync_status: 'wacht' | 'ok' | 'fout'; sync_fout: string | null
   created_by: string | null; created_by_email: string | null; created_at: string; updated_at: string
   afgerond_op?: string | null; client_id?: string | null; klant_naam?: string | null
+  /** De taak in de Agenda (versie 3). */
+  ag_item_id?: string | null
+  /** Wie de taak doet (ag_personen.id). */
+  persoon_id?: string | null
 }
 export type LeadTaakRij = TaakRij & { lead_id: string }
 export type OpdrachtTaakRij = TaakRij & { opdracht_id: string }
@@ -63,92 +66,87 @@ async function bewaarIn(admin: Admin, tabel: Bron['tabel'], id: string, velden: 
   return data as TaakRij
 }
 
-const INSTELLING = (naam: string) => `Pipeline → Herinneringsmail → "ClickUp-lijst voor afspraken van ${naam}"`
-
-/** Uitleg als de lijst van een merk ontbreekt of niet bereikbaar is; null = in orde. */
-export function lijstProbleem(merk: string, listId: string | null, toegang: 'ok' | 'weg' | 'fout' | null): string | null {
-  const naam = merkNaam(merk)
-  if (!listId) return `Voor ${naam} is nog geen ClickUp-lijst ingesteld. Kies er een via ${INSTELLING(naam)}.`
-  if (toegang === 'weg') return `De ClickUp-lijst van ${naam} is niet bereikbaar voor de ClickUp-koppeling van de app: ze staat in een andere ClickUp-werkruimte of bestaat niet meer. Kies een bereikbare lijst via ${INSTELLING(naam)}, of geef de ClickUp-sleutel van de app toegang tot die werkruimte.`
-  return null
+/** Uitleg als er geen lijst in de agenda gevonden wordt voor dit bedrijf; null = in orde. */
+export function lijstProbleem(merk: string, lijstId: string | null): string | null {
+  if (lijstId) return null
+  return `Er is geen lijst in de Agenda voor ${merkNaam(merk)}. Kies er een bij Projecten → Instellingen.`
 }
 
 /**
- * ClickUp-leden om uit te kiezen, en de twee lijsten (ingesteld én bereikbaar?).
- * `standaard`: de verantwoordelijke van de lead of opdracht (e-mail of naam);
- * lukt dat niet, dan wie het venster open heeft.
+ * Wie je kan kiezen (de personen van de agenda) en per bedrijf of er een lijst
+ * is. `standaard`: de verantwoordelijke van de lead of opdracht (e-mail of
+ * naam); lukt dat niet, dan wie het venster open heeft.
  */
-// ClickUp-leden en toegang tot de lijsten veranderen zelden, maar elke vraag
-// kost 650 ms (de limiet van ClickUp). Tien minuten onthouden per serverinstantie;
-// een mislukte vraag onthouden we niet.
-const OPTIES_MS = 10 * 60_000
-const optiesCache = new Map<string, { tot: number; waarde: Promise<unknown> }>()
-function gecachet<T>(sleutel: string, vraag: () => Promise<T>): Promise<T> {
-  const c = optiesCache.get(sleutel)
-  if (c && c.tot > Date.now()) return c.waarde as Promise<T>
-  const waarde = vraag()
-  optiesCache.set(sleutel, { tot: Date.now() + OPTIES_MS, waarde })
-  waarde.catch(() => optiesCache.delete(sleutel))
-  return waarde
-}
-
-export async function leadTaakOpties(admin: Admin, mijnEmail: string | null = null, standaard: { email?: string | null; naam?: string | null } | null = null): Promise<{ ingesteld: boolean; leden: { id: number; naam: string; email: string }[]; lijsten: { merk: string; naam: string; ok: boolean; probleem: string | null }[]; ik: number | null; standaard: number | null }> {
-  const [leden, { data: pipes }] = await Promise.all([
-    gecachet('leden', () => listClickupMembers()),
-    admin.from('sales_pipelines').select('key, clickup_list_id'),
+export async function leadTaakOpties(admin: Admin, mijnEmail: string | null = null, standaard: { email?: string | null; naam?: string | null } | null = null): Promise<{ ingesteld: boolean; leden: { id: string; naam: string; email: string }[]; lijsten: { merk: string; naam: string; ok: boolean; probleem: string | null }[]; ik: string | null; standaard: string | null }> {
+  const [personen, lijsten] = await Promise.all([
+    appPersonen(admin),
+    Promise.all(['nextgenmedia', 'nextgensolutions'].map(async (k) => {
+      const id = await lijstVoor(admin, k as 'nextgenmedia' | 'nextgensolutions').catch(() => null)
+      const probleem = lijstProbleem(k, id)
+      return { merk: k, naam: merkNaam(k), ok: !probleem, probleem }
+    })),
   ])
-  const p = (pipes ?? []) as { key: string; clickup_list_id: string | null }[]
-  const lijsten = await Promise.all(['nextgenmedia', 'nextgensolutions'].map(async (k) => {
-    const id = p.find((x) => x.key === k)?.clickup_list_id ?? null
-    // Enkel "ok" onthouden: een probleem met de lijst zie je meteen weer na.
-    const toegang = id
-      ? await gecachet(`lijst:${id}`, async () => { const r = await lijstToegang(id); if (r !== 'ok') throw r; return r }).catch((r) => r as Awaited<ReturnType<typeof lijstToegang>>)
-      : null
-    const probleem = lijstProbleem(k, id, toegang)
-    return { merk: k, naam: merkNaam(k), ok: !probleem, probleem }
-  }))
-  const lijst = leden.map((m) => ({ id: m.id, naam: m.username || m.email, email: m.email })).sort((a, b) => a.naam.localeCompare(b.naam))
-  // Standaard: het ClickUp-lid met hetzelfde e-mailadres als wie het venster open heeft.
-  const ik = kiesClickupLid(lijst, { email: mijnEmail })
+  const leden = personen.map((p) => ({ id: p.id, naam: p.naam, email: p.email ?? '' }))
+  const ik = kiesPersoon(personen, { email: mijnEmail })
+  return { ingesteld: true, leden, lijsten, ik, standaard: (standaard ? kiesPersoon(personen, standaard) : null) ?? ik }
+}
+
+/** Velden op de rij zoals de agenda de taak nu toont. */
+function standVelden(s: AppTaakStand): Partial<TaakRij> {
   return {
-    ingesteld: clickupConfigured(),
-    leden: lijst,
-    lijsten,
-    ik,
-    standaard: (standaard ? kiesClickupLid(lijst, standaard) : null) ?? ik,
+    clickup_status: s.weg ? 'verwijderd' : s.klaar ? 'klaar' : 'open',
+    clickup_status_type: s.weg ? 'weg' : s.klaar ? 'closed' : 'open',
+    clickup_status_kleur: null, clickup_url: s.url,
+    ...(s.wie.length ? { persoon_id: s.wie[0].id, clickup_assignee_naam: s.wie.map((w) => w.naam).join(', ') } : { persoon_id: null, clickup_assignee_naam: null }),
+    ...(s.deadline ? { deadline: s.deadline } : {}),
   }
 }
 
-/** De ClickUp-stap van één taak. Werpt nooit: de uitkomst staat op de rij. */
-async function stapClickup(admin: Admin, bron: Bron, t: TaakRij, ctx: Context): Promise<TaakRij> {
+/** De agendastap van één taak. Werpt nooit: de uitkomst staat op de rij. */
+async function stapAgenda(admin: Admin, bron: Bron, t: TaakRij, ctx: Context): Promise<TaakRij> {
   const bewaar = (velden: Partial<TaakRij>) => bewaarIn(admin, bron.tabel, t.id, velden)
-  if (!t.clickup_list_id) return bewaar({ sync_status: 'fout', sync_fout: lijstProbleem(t.merk, null, null) })
-  const marker = bron.marker(t.id)
   try {
-    // Al eens geprobeerd en onduidelijk afgelopen? Eerst terugzoeken, nooit een tweede taak.
-    if (t.sync_status === 'fout') {
-      const al = await zoekTaakMetMarker(t.clickup_list_id, marker, Date.parse(t.created_at)).catch(() => null)
-      if (al) {
-        const s = await leesTaakStatus(al).catch(() => null)
-        return bewaar({ clickup_task_id: al, clickup_url: s?.url ?? `https://app.clickup.com/t/${al}`, clickup_status: s?.status ?? null, clickup_status_kleur: s?.kleur ?? null, clickup_status_type: s?.type ?? null, status_gelezen_op: nu(), sync_status: 'ok', sync_fout: null })
-      }
-    }
-    const tekst = bron.omschrijving(t, ctx, marker)
-    const taak = await maakGewoneTaak(t.clickup_list_id, {
-      naam: bron.naam(t, ctx), omschrijving: tekst.tekst, markdown: tekst.markdown,
-      deadlineMs: t.deadline ? deadlineMs(t.deadline) : null, assigneeId: t.clickup_assignee_id,
+    const marker = bron.marker(t.id)
+    const tekst = bron.omschrijving(t, ctx, marker).markdown.split('\n').filter((r) => !r.startsWith('Ref: ')).join('\n')
+    const itemId = await maakAppTaak(admin, {
+      bron_ref: marker, titel: bron.naam(t, ctx), beschrijving: tekst, deadline: t.deadline,
+      lijst: t.merk === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia',
+      toegewezen: t.persoon_id ? [t.persoon_id] : [], client_id: t.client_id ?? null, gemaakt_door: t.created_by_email,
     })
-    const s = await leesTaakStatus(taak.id).catch(() => null)
-    return bewaar({
-      clickup_task_id: taak.id, clickup_url: taak.url ?? s?.url ?? `https://app.clickup.com/t/${taak.id}`,
-      clickup_status: s?.status ?? null, clickup_status_kleur: s?.kleur ?? null, clickup_status_type: s?.type ?? null, status_gelezen_op: s ? nu() : null,
-      sync_status: 'ok', sync_fout: null,
-    })
+    return bewaar({ ag_item_id: itemId, clickup_url: appTaakUrl(itemId), clickup_status: 'open', clickup_status_type: 'open', status_gelezen_op: nu(), sync_status: 'ok', sync_fout: null })
   } catch (e) {
-    // Lijst in een andere werkruimte of verwijderd: zeg wat er moet gebeuren, niet enkel de ClickUp-code.
-    const weg = /→\s*404\b|SHARD_006|Team not authorized|OAUTH_027/.test(veiligeFout(e)) && (await lijstToegang(t.clickup_list_id)) === 'weg'
-    return bewaar({ sync_status: 'fout', sync_fout: weg ? lijstProbleem(t.merk, t.clickup_list_id, 'weg') : veiligeFout(e) })
+    return bewaar({ sync_status: 'fout', sync_fout: veiligeFout(e) })
   }
+}
+
+/** Taken van vóór versie 3 (in ClickUp gemaakt) vinden hun agendataak terug op het ClickUp-id. */
+async function koppelOudeTaken(admin: Admin, tabel: Bron['tabel'], rijen: TaakRij[]): Promise<TaakRij[]> {
+  const oud = rijen.filter((t) => !t.ag_item_id && t.clickup_task_id)
+  if (!oud.length) return rijen
+  const { data } = await admin.from('ag_items').select('id, clickup_id').in('clickup_id', oud.map((t) => t.clickup_task_id))
+  const per = new Map(((data ?? []) as { id: string; clickup_id: string }[]).map((r) => [r.clickup_id, r.id]))
+  return Promise.all(rijen.map(async (t) => {
+    const item = !t.ag_item_id && t.clickup_task_id ? per.get(t.clickup_task_id) : null
+    if (!item) return t
+    await admin.from(tabel).update({ ag_item_id: item }).eq('id', t.id)
+    return { ...t, ag_item_id: item }
+  }))
+}
+
+/** De rijen met hun stand uit de agenda; wat veranderde, komt ook op de rij. */
+async function metStand(admin: Admin, tabel: Bron['tabel'], rijen: TaakRij[]): Promise<TaakRij[]> {
+  const gekoppeld = await koppelOudeTaken(admin, tabel, rijen)
+  const standen = await appTaakStanden(admin, gekoppeld.map((t) => t.ag_item_id ?? '').filter(Boolean))
+  return Promise.all(gekoppeld.map(async (t) => {
+    const s = t.ag_item_id ? standen.get(t.ag_item_id) : null
+    if (!s) return t
+    const v = standVelden(s)
+    const anders = (Object.keys(v) as (keyof TaakRij)[]).some((k) => (v[k] ?? null) !== (t[k] ?? null))
+    if (!anders) return t
+    const extra = s.klaar && !t.afgerond_op ? { afgerond_op: nu() } : {}
+    const { data } = await admin.from(tabel).update({ ...v, ...extra, status_gelezen_op: nu(), updated_at: nu() }).eq('id', t.id).select('*').maybeSingle()
+    return (data as TaakRij | null) ?? { ...t, ...v, ...extra }
+  }))
 }
 
 // ── Bronnen ──────────────────────────────────────────────────────────────────
@@ -226,22 +224,15 @@ async function maakTaak(admin: Admin, bron: Bron, bronId: string, b: LeadTaakInv
   const w = v.waarde
   const ctx = await bron.info(admin, bronId)
   if (!ctx) throw new LeadTaakFout(bron.nietGevonden, 404)
-  if (!clickupConfigured()) throw new LeadTaakFout('ClickUp is niet gekoppeld (CLICKUP_API_KEY ontbreekt). Er is niets aangemaakt.', 503)
 
-  // Het gekozen lid moet echt in de ClickUp-werkruimte zitten.
-  const leden = await listClickupMembers()
-  if (!leden.length) throw new LeadTaakFout('De ClickUp-leden konden niet gelezen worden. Probeer het zo opnieuw; er is niets aangemaakt.', 503)
-  const lid = leden.find((m) => m.id === w.assigneeId)
-  if (!lid) throw new LeadTaakFout('Dit ClickUp-lid bestaat niet (meer). Kies iemand anders.')
-  const { data: pipe } = await admin.from('sales_pipelines').select('clickup_list_id').eq('key', w.merk).maybeSingle()
-  // Lijst niet ingesteld of niet bereikbaar: niets aanmaken, wel zeggen wat er moet gebeuren.
-  const listId = (pipe?.clickup_list_id as string | null) ?? null
-  const probleem = lijstProbleem(w.merk, listId, listId ? await lijstToegang(listId) : null)
-  if (probleem) throw new LeadTaakFout(probleem)
+  // Wie de taak doet: een persoon uit de agenda.
+  const personen = await appPersonen(admin)
+  const persoon = personen.find((p) => p.id === w.assigneeId)
+  if (!persoon) throw new LeadTaakFout('Deze persoon staat niet (meer) in de agenda. Kies iemand anders.')
 
   const { data: rij, error } = await admin.from(bron.tabel).insert({
     [bron.kolom]: bronId, aanvraag_sleutel: sleutel, omschrijving: w.omschrijving, notitie: w.notitie, deadline: w.deadline, merk: w.merk,
-    clickup_list_id: listId, clickup_assignee_id: lid.id, clickup_assignee_naam: lid.username || lid.email,
+    clickup_assignee_naam: persoon.naam, persoon_id: persoon.id,
     sync_status: 'wacht', created_by: door.userId, created_by_email: door.email, ...extra,
   }).select('*').single()
   if (error) {
@@ -249,12 +240,12 @@ async function maakTaak(admin: Admin, bron: Bron, bronId: string, b: LeadTaakInv
       const { data: dubbel } = await admin.from(bron.tabel).select('*').eq('aanvraag_sleutel', sleutel).maybeSingle()
       if (dubbel) return { taak: dubbel as TaakRij, herhaald: true }
     }
-    if (bron.tabel !== 'sales_lead_taken' && /_taken|relation|does not exist|schema cache/i.test(error.message)) {
+    if (/_taken|relation|does not exist|schema cache|persoon_id|ag_item_id/i.test(error.message)) {
       throw new LeadTaakFout('Deze taken zijn nog niet klaar in de databank (migratie ontbreekt). Er is niets aangemaakt.', 503)
     }
     throw new Error(error.message)
   }
-  const taak = await stapClickup(admin, bron, rij as TaakRij, ctx)
+  const taak = await stapAgenda(admin, bron, rij as TaakRij, ctx)
   return { taak, herhaald: false }
 }
 
@@ -262,81 +253,38 @@ async function taakOpnieuw(admin: Admin, bron: Bron, bronId: string, taakId: str
   if (!UUID.test(taakId)) throw new LeadTaakFout('Taak niet gevonden.', 404)
   const { data } = await admin.from(bron.tabel).select('*').eq('id', taakId).eq(bron.kolom, bronId).maybeSingle()
   if (!data) throw new LeadTaakFout('Taak niet gevonden.', 404)
-  let t = data as TaakRij
-  if (t.sync_status === 'ok') return t
-  // Intussen een lijst ingesteld voor dit merk? Dan die gebruiken.
-  if (!t.clickup_list_id) {
-    const { data: pipe } = await admin.from('sales_pipelines').select('clickup_list_id').eq('key', t.merk).maybeSingle()
-    if (pipe?.clickup_list_id) t = await bewaarIn(admin, bron.tabel, t.id, { clickup_list_id: pipe.clickup_list_id as string })
-  }
+  const t = data as TaakRij
+  if (t.sync_status === 'ok' && (t.ag_item_id || t.clickup_task_id)) return t
   const ctx = await bron.info(admin, bronId)
-  return stapClickup(admin, bron, t, ctx ?? { bedrijf: null, contact: null, titel: null, verantwoordelijke: { email: null, naam: null } })
+  return stapAgenda(admin, bron, t, ctx ?? { bedrijf: null, contact: null, titel: null, verantwoordelijke: { email: null, naam: null } })
 }
 
-/** Wat ClickUp nu zegt, op de rij: status en (gewijzigde) verantwoordelijke. */
-function verschil(t: TaakRij, s: TaakStatus): Partial<TaakRij> | null {
-  const velden: Partial<TaakRij> = {}
-  if (s.status !== t.clickup_status || s.type !== t.clickup_status_type || (s.url ?? t.clickup_url) !== t.clickup_url) {
-    Object.assign(velden, { clickup_status: s.status, clickup_status_kleur: s.kleur, clickup_status_type: s.type, clickup_url: s.url ?? t.clickup_url })
-  }
-  // Iemand anders op de taak gezet in ClickUp? Dan is dat de verantwoordelijke.
-  const wie = s.toegewezen
-  if (wie && wie.length && !wie.some((a) => a.id === Number(t.clickup_assignee_id))) {
-    Object.assign(velden, { clickup_assignee_id: wie[0].id, clickup_assignee_naam: wie.map((a) => a.naam).join(', ') })
-  } else if (wie && wie.length === 0 && t.clickup_assignee_id) {
-    Object.assign(velden, { clickup_assignee_id: null, clickup_assignee_naam: null })
-  }
-  return Object.keys(velden).length ? velden : null
-}
-
-/**
- * De taken van een lead of opdracht, met hun status en verantwoordelijke zoals
- * ClickUp ze nu toont. Lukt het lezen niet, dan de laatst gekende status en een
- * melding (nooit gegokt).
- */
+/** De taken van een lead, opdracht of deal, met hun stand zoals de agenda ze nu toont. */
 async function takenVan(admin: Admin, bron: Bron, bronId: string): Promise<{ taken: TaakRij[]; statusFout: string | null }> {
   const { data, error } = await admin.from(bron.tabel).select('*').eq(bron.kolom, bronId).order('created_at', { ascending: false }).limit(50)
   if (error) {
-    // Vóór de migratie: nog geen taken bij opdrachten, geen fout tonen.
     if ((bron.tabel === 'opdracht_taken' || bron.tabel === 'ngs_deal_taken') && /_taken|relation|does not exist|schema cache/i.test(error.message)) return { taken: [], statusFout: null }
     throw new Error(error.message)
   }
-  const taken = (data ?? []) as TaakRij[]
-  let statusFout: string | null = null
-  const uit = await Promise.all(taken.map(async (t) => {
-    if (!t.clickup_task_id || t.sync_status !== 'ok') return t
-    try {
-      const s = await leesTaakStatus(t.clickup_task_id)
-      if (!s) return t.clickup_status_type === 'weg' ? t : bewaarIn(admin, bron.tabel, t.id, { clickup_status: 'verwijderd', clickup_status_type: 'weg', status_gelezen_op: nu() })
-      const v = verschil(t, s)
-      if (!v) return { ...t, status_gelezen_op: nu() }
-      return bewaarIn(admin, bron.tabel, t.id, { ...v, status_gelezen_op: nu() })
-    } catch (e) {
-      statusFout = `Status niet bijgewerkt uit ClickUp (${veiligeFout(e)}). Je ziet de laatst gekende status.`
-      return t
-    }
-  }))
-  return { taken: uit, statusFout }
+  try {
+    return { taken: await metStand(admin, bron.tabel, (data ?? []) as TaakRij[]), statusFout: null }
+  } catch (e) {
+    return { taken: (data ?? []) as TaakRij[], statusFout: `De stand uit de agenda kon niet gelezen worden (${veiligeFout(e)}). Je ziet de laatst gekende stand.` }
+  }
 }
 
-/** Andere verantwoordelijke: eerst in ClickUp, dan bij ons. Lukt ClickUp niet, dan verandert er niets. */
-async function wijzigVerantwoordelijke(admin: Admin, bron: Bron, bronId: string, taakId: string, assigneeId: unknown): Promise<TaakRij> {
+/** Andere verantwoordelijke: in de agenda en bij ons. */
+async function wijzigVerantwoordelijke(admin: Admin, bron: Bron, bronId: string, taakId: string, persoonId: unknown): Promise<TaakRij> {
   if (!UUID.test(taakId)) throw new LeadTaakFout('Taak niet gevonden.', 404)
   const { data } = await admin.from(bron.tabel).select('*').eq('id', taakId).eq(bron.kolom, bronId).maybeSingle()
   if (!data) throw new LeadTaakFout('Taak niet gevonden.', 404)
   const t = data as TaakRij
-  const id = Number(assigneeId)
-  if (!Number.isInteger(id) || id <= 0) throw new LeadTaakFout('Kies wie verantwoordelijk is.')
-  const leden = await listClickupMembers()
-  const lid = leden.find((m) => m.id === id)
-  if (!lid) throw new LeadTaakFout('Dit ClickUp-lid bestaat niet (meer). Kies iemand anders.')
-  if (t.sync_status === 'ok' && t.clickup_task_id) {
-    try { await zetToegewezene(t.clickup_task_id, lid.id) } catch (e) {
-      throw new LeadTaakFout(`ClickUp aanpassen lukte niet (${veiligeFout(e)}). Er is niets gewijzigd.`, 502)
-    }
-  }
-  // Nog niet in ClickUp (fout): enkel bij ons; "Opnieuw" maakt de taak dan met deze persoon.
-  return bewaarIn(admin, bron.tabel, t.id, { clickup_assignee_id: lid.id, clickup_assignee_naam: lid.username || lid.email })
+  const personen = await appPersonen(admin)
+  const p = personen.find((x) => x.id === String(persoonId ?? ''))
+  if (!p) throw new LeadTaakFout('Kies wie verantwoordelijk is.')
+  const [gekoppeld] = await koppelOudeTaken(admin, bron.tabel, [t])
+  if (gekoppeld.ag_item_id) await zetAppToegewezen(admin, gekoppeld.ag_item_id, [p.id])
+  return bewaarIn(admin, bron.tabel, t.id, { persoon_id: p.id, clickup_assignee_naam: p.naam })
 }
 
 /** Standaard-verantwoordelijke voor het venster "Taak toevoegen". */
@@ -347,11 +295,11 @@ async function standaardVoor(admin: Admin, bron: Bron, bronId: string): Promise<
 
 // ── Leads (pipeline) ─────────────────────────────────────────────────────────
 
-/** Nieuwe taak bij een lead: eerst bij ons, dan in ClickUp. Zelfde aanvraag = zelfde taak. */
+/** Nieuwe taak bij een lead: eerst bij ons, dan in de agenda. Zelfde aanvraag = zelfde taak. */
 export async function maakLeadTaak(admin: Admin, leadId: string, b: LeadTaakInvoer & { aanvraag_sleutel?: unknown }, door: { userId: string | null; email: string | null }): Promise<{ taak: LeadTaakRij; herhaald: boolean }> {
   return maakTaak(admin, LEAD, leadId, b, door) as Promise<{ taak: LeadTaakRij; herhaald: boolean }>
 }
-/** Een taak die niet in ClickUp raakte opnieuw proberen (zonder dubbel). */
+/** Een taak die niet in de agenda raakte opnieuw proberen (zonder dubbel). */
 export async function leadTaakOpnieuw(admin: Admin, leadId: string, taakId: string): Promise<LeadTaakRij> {
   return taakOpnieuw(admin, LEAD, leadId, taakId) as Promise<LeadTaakRij>
 }
@@ -397,7 +345,7 @@ export const ngsStandaard = (admin: Admin, dealId: string) => standaardVoor(admi
 
 // ── Teamtaken (Command Center) ───────────────────────────────────────────────
 // Taken die we aan elkaar toewijzen, los van een lead of project. Zelfde
-// ClickUp-flow (gewone taak, deadline, toegewezen), in de lijst van
+// flow (gewone taak in de agenda, deadline, toegewezen), in de lijst van
 // NextGenMedia of NextGenSolutions. Alle rijen hangen aan bron 'team'.
 
 const TEAM_ID = 'team'
@@ -439,68 +387,36 @@ export async function maakTeamTaak(admin: Admin, b: LeadTaakInvoer & { aanvraag_
 export const teamTaakOpnieuw = (admin: Admin, taakId: string) => taakOpnieuw(admin, TEAM, TEAM_ID, taakId)
 export const teamTaakVerantwoordelijke = (admin: Admin, taakId: string, assigneeId: unknown) => wijzigVerantwoordelijke(admin, TEAM, TEAM_ID, taakId, assigneeId)
 
-/** Een taak afvinken: in ClickUp op de sluitstatus van de lijst, en bij ons afgerond. */
-export async function taakAfvinken(admin: Admin, soort: 'team' | 'opdracht', taakId: string): Promise<TaakRij> {
+/** Een taak afvinken: in de agenda en bij ons. */
+export async function taakAfvinken(admin: Admin, soort: 'team' | 'opdracht', taakId: string, door: string | null = null): Promise<TaakRij> {
   if (!UUID.test(taakId)) throw new LeadTaakFout('Taak niet gevonden.', 404)
   const tabel = soort === 'team' ? 'team_taken' : 'opdracht_taken'
   const { data } = await admin.from(tabel).select('*').eq('id', taakId).maybeSingle()
   if (!data) throw new LeadTaakFout('Taak niet gevonden.', 404)
-  const t = data as TaakRij
-  if (t.clickup_task_id && t.sync_status === 'ok' && !taakIsAf(t)) {
-    try { await sluitTaak(t.clickup_task_id) } catch (e) {
-      throw new LeadTaakFout(`ClickUp aanpassen lukte niet (${veiligeFout(e)}). De taak staat nog open.`, 502)
-    }
-  }
-  const s = t.clickup_task_id ? await leesTaakStatus(t.clickup_task_id).catch(() => null) : null
-  return bewaarIn(admin, tabel, t.id, { afgerond_op: nu(), ...(s ? { clickup_status: s.status, clickup_status_kleur: s.kleur, clickup_status_type: s.type, status_gelezen_op: nu() } : {}) })
+  const [t] = await koppelOudeTaken(admin, tabel, [data as TaakRij])
+  if (t.ag_item_id) await sluitAppTaak(admin, t.ag_item_id, door)
+  return bewaarIn(admin, tabel, t.id, { afgerond_op: nu(), clickup_status: 'klaar', clickup_status_type: 'closed', status_gelezen_op: nu() })
 }
 
 export type TaakInOverzicht = TaakRij & { soort: 'team' | 'opdracht'; project: { id: string; titel: string; klant: string | null } | null }
 
-/** Hoogstens n tegelijk, zodat ClickUp niet overspoeld wordt. */
-async function perStuk<T, U>(lijst: T[], n: number, f: (x: T) => Promise<U>): Promise<U[]> {
-  const uit: U[] = new Array(lijst.length)
-  let i = 0
-  await Promise.all(Array.from({ length: Math.min(n, lijst.length) }, async () => {
-    while (i < lijst.length) { const k = i++; uit[k] = await f(lijst[k]) }
-  }))
-  return uit
-}
-
 /**
- * Wanneer een taak voor het laatst in ClickUp nagekeken werd, per serverinstantie.
- * Samen met `status_gelezen_op` (enkel gezet als er iets veranderde) bepaalt
- * dit of een taak opnieuw nagekeken moet worden.
+ * De open taken voor het Command Center: teamtaken en taken bij projecten, met
+ * hun stand uit de agenda (één vraag, geen buitendienst meer). Wat in de agenda
+ * afgevinkt werd, valt weg. `live` en `teVerversen` blijven voor het scherm.
  */
-const NAGEKEKEN = new Map<string, number>()
-/** Een stand van minder dan drie minuten oud halen we niet opnieuw op. */
-const VERS_MS = 3 * 60_000
-/** Hoeveel taken één verversronde hoogstens bij ClickUp navraagt (650 ms per vraag, ruim binnen de 30 s). */
-const MAX_PER_RONDE = 25
-
-function moetNakijken(t: TaakRij, nuMs: number): boolean {
-  if (!t.clickup_task_id || t.sync_status !== 'ok') return false
-  const db = t.status_gelezen_op ? Date.parse(t.status_gelezen_op) : 0
-  return Math.max(Number.isFinite(db) ? db : 0, NAGEKEKEN.get(t.id) ?? 0) < nuMs - VERS_MS
-}
-
-/**
- * De open taken voor het Command Center: teamtaken en taken bij projecten.
- *
- * Snel eerst: zonder `live` komt de laatst gekende stand meteen uit de databank
- * (geen ClickUp), met `teVerversen` = hoeveel taken een nieuwe blik in ClickUp
- * nodig hebben. Het scherm vraagt die daarna op de achtergrond op (`live`):
- * dan kijken we enkel die taken na (status en toegewezene zoals ClickUp ze nu
- * toont; wat in ClickUp afgesloten werd, valt weg). Vroeger gebeurde dat voor
- * elke taak vóór er iets op het scherm kwam, aan 650 ms per taak.
- */
-export async function takenOverzicht(admin: Admin, opties: { live?: boolean } = {}): Promise<{ taken: TaakInOverzicht[]; statusFout: string | null; teVerversen: number }> {
+export async function takenOverzicht(admin: Admin, _opties: { live?: boolean } = {}): Promise<{ taken: TaakInOverzicht[]; statusFout: string | null; teVerversen: number }> {
+  void _opties
   const [team, opdr] = await Promise.all([
     admin.from('team_taken').select('*').is('afgerond_op', null).order('deadline', { ascending: true }).limit(150),
     admin.from('opdracht_taken').select('*').is('afgerond_op', null).order('deadline', { ascending: true }).limit(150),
   ])
-  const teamRijen = team.error ? [] : ((team.data ?? []) as TaakRij[])
-  const opdrRijen = opdr.error ? [] : ((opdr.data ?? []) as TaakRij[])
+  let statusFout: string | null = null
+  const lees = async (r: { data: unknown; error: unknown }, tabel: 'team_taken' | 'opdracht_taken') => {
+    const rijen = r.error ? [] : ((r.data ?? []) as TaakRij[])
+    try { return await metStand(admin, tabel, rijen) } catch (e) { statusFout = `De stand uit de agenda kon niet gelezen worden (${veiligeFout(e)}).`; return rijen }
+  }
+  const [teamRijen, opdrRijen] = await Promise.all([lees(team, 'team_taken'), lees(opdr, 'opdracht_taken')])
   // Projecten erbij (titel en klant) voor de link.
   const ids = [...new Set(opdrRijen.map((t) => t.opdracht_id).filter(Boolean))] as string[]
   const projecten = new Map<string, { id: string; titel: string; klant: string | null }>()
@@ -512,39 +428,12 @@ export async function takenOverzicht(admin: Admin, opties: { live?: boolean } = 
     const naam = new Map(((kl ?? []) as { id: string; company_name: string | null }[]).map((k) => [k.id, k.company_name]))
     for (const r of rijen) projecten.set(r.id, { id: r.id, titel: r.titel, klant: (r.client_id ? naam.get(r.client_id) : null) ?? r.klant_vrij ?? null })
   }
-  let statusFout: string | null = null
-  const ververs = async (t: TaakRij, tabel: 'team_taken' | 'opdracht_taken'): Promise<TaakRij> => {
-    if (!t.clickup_task_id || t.sync_status !== 'ok') return t
-    try {
-      const s = await leesTaakStatus(t.clickup_task_id)
-      NAGEKEKEN.set(t.id, Date.now())
-      if (!s) return t.clickup_status_type === 'weg' ? t : bewaarIn(admin, tabel, t.id, { clickup_status: 'verwijderd', clickup_status_type: 'weg', status_gelezen_op: nu() })
-      const v = verschil(t, s)
-      return v ? bewaarIn(admin, tabel, t.id, { ...v, status_gelezen_op: nu() }) : t
-    } catch (e) {
-      statusFout = `Status niet bijgewerkt uit ClickUp (${veiligeFout(e)}). Je ziet de laatst gekende stand.`
-      return t
-    }
-  }
-  const alle = [
-    ...teamRijen.map((t) => ({ t, tabel: 'team_taken' as const })),
-    ...opdrRijen.map((t) => ({ t, tabel: 'opdracht_taken' as const })),
+  const taken: TaakInOverzicht[] = [
+    ...teamRijen.map((t) => ({ t, soort: 'team' as const })),
+    ...opdrRijen.map((t) => ({ t, soort: 'opdracht' as const })),
   ]
-  const nuMs = Date.now()
-  const nakijken = new Set(alle.filter(({ t }) => moetNakijken(t, nuMs)).map(({ t }) => t.id))
-  let teVerversen = nakijken.size
-  let vers = alle
-  if (opties.live && nakijken.size) {
-    // De oudste stand eerst; wat niet past, volgt bij de volgende ronde.
-    const ronde = new Set(alle.filter(({ t }) => nakijken.has(t.id))
-      .sort((a, b) => String(a.t.status_gelezen_op ?? '').localeCompare(String(b.t.status_gelezen_op ?? '')))
-      .slice(0, MAX_PER_RONDE).map(({ t }) => t.id))
-    vers = await perStuk(alle, 6, async ({ t, tabel }) => ({ t: ronde.has(t.id) ? await ververs(t, tabel) : t, tabel }))
-    teVerversen = nakijken.size - ronde.size
-  }
-  const taken: TaakInOverzicht[] = vers
     .filter(({ t }) => !taakIsAf(t))
-    .map(({ t, tabel }) => ({ ...t, soort: tabel === 'team_taken' ? 'team' as const : 'opdracht' as const, project: t.opdracht_id ? projecten.get(t.opdracht_id) ?? null : null }))
+    .map(({ t, soort }) => ({ ...t, soort, project: t.opdracht_id ? projecten.get(t.opdracht_id) ?? null : null }))
     .sort((a, b) => String(a.deadline ?? '9999').localeCompare(String(b.deadline ?? '9999')))
-  return { taken, statusFout, teVerversen }
+  return { taken, statusFout, teVerversen: 0 }
 }

@@ -1,8 +1,8 @@
 import 'server-only'
 import { getOrCreateSalesOrg, listOwners, loadCalendar, type CalendarOwner } from '@/lib/sales/service'
 import { lijstAgendaEvents, type AgendaEvent } from '@/lib/sales/google-calendar'
-import { haalSyncTaken, clickupConfigured, type SyncTaak } from '@/lib/clickup'
-import { syncGezondheid } from '@/lib/sales/clickup-agenda-sync'
+import type { SyncTaak } from '@/lib/clickup'
+import { persoonVanKoppeling, agendaBezetVoor } from '@/lib/agenda/bezet-server'
 import { isBookable, mergeIntervals, type Interval } from '@/lib/sales/availability'
 import { veiligeFout } from '@/lib/meetings/server'
 import { vasteBlokkenVoor } from '@/lib/agenda/team-server'
@@ -77,13 +77,13 @@ export async function kalenderData(admin: Admin, opts: {
   const ruimVan = opts.van - 86400000, ruimTot = opts.tot + 86400000
 
   // ── Bronnen ophalen, elk met een eigen status ──────────────────────────────
+  // Wat in de Agenda van de app tijd inneemt (item met begin- en einduur), voor de persoon van deze agenda.
   const clickupP: Promise<{ taken: SyncTaak[]; fout: string | null }> = (async () => {
-    if (!clickupConfigured()) return { taken: [], fout: 'ClickUp is niet gekoppeld (CLICKUP_API_KEY ontbreekt).' }
-    if (!assignee) return { taken: [], fout: `Aan de agenda "${agenda.name}" is geen ClickUp-persoon gekoppeld.` }
     try {
-      return { taken: await haalSyncTaken([assignee], ruimVan, ruimTot), fout: null }
+      const p = await persoonVanKoppeling(admin, agenda)
+      return { taken: await agendaBezetVoor(admin, p, ruimVan, ruimTot), fout: null }
     } catch (e) {
-      return { taken: [], fout: `ClickUp antwoordde niet (${veiligeFout(e)}).` }
+      return { taken: [], fout: `De agenda van de app kon niet gelezen worden (${veiligeFout(e)}).` }
     }
   })()
   const googleP: Promise<{ events: AgendaEvent[]; fout: string | null }> = lijstAgendaEvents(agenda.id, opts.van, opts.tot)
@@ -93,24 +93,15 @@ export async function kalenderData(admin: Admin, opts: {
     .select('*')
     .in('agenda_id', persoon).eq('status', 'ingepland')
     .lt('starts_at', new Date(ruimTot).toISOString()).gt('ends_at', new Date(ruimVan).toISOString())
-  // Welke ClickUp-meetings zette de agendasync al (met gsm-melding) in Google?
-  const syncP = assignee
-    ? admin.from('clickup_agenda_targets').select('id').eq('clickup_assignee_id', assignee)
-        .then(async (r: { data: { id: string }[] | null }) => {
-          const ids = (r.data ?? []).map((x) => x.id)
-          if (!ids.length) return new Set<string>()
-          const { data } = await admin.from('clickup_agenda_items').select('clickup_task_id, vingerafdruk').in('target_id', ids)
-          return new Set(((data ?? []) as { clickup_task_id: string; vingerafdruk: string }[]).filter((x) => /\|v2:m$/.test(x.vingerafdruk)).map((x) => x.clickup_task_id))
-        })
-        .catch(() => undefined)
-    : Promise.resolve(undefined)
+  // De sync van ClickUp naar Google staat uit (versie 3): niets meer na te kijken.
+  const syncP: Promise<Set<string> | undefined> = Promise.resolve(undefined)
   // Vaste blokken uit de teamagenda (Sales, Focuswerk …): klantboekingen nooit daarin, intern een waarschuwing.
   const blokkenP = vasteBlokkenVoor(admin, assignee, ruimVan, ruimTot)
   const [cu, gg, mtRes, clickupMetMelding, blokken] = await Promise.all([clickupP, googleP, meetingsP, syncP, blokkenP])
   const meetings = ((mtRes as { data: (MeetingBron & { agenda_id: string })[] | null }).data ?? [])
   const meetingsFout = (mtRes as { error?: { message?: string } | null }).error?.message ?? null
 
-  // Extra bezet: ClickUp-meetings en meetings uit de app (die nog niet in Google staan).
+  // Extra bezet: items met uur uit de agenda van de app en meetings uit de app (die nog niet in Google staan).
   const negeerMeeting = opts.negeer?.meetingId ? meetings.find((m) => m.id === opts.negeer?.meetingId) : null
   const eigenTaken = new Set([negeerMeeting?.clickup_task_id].filter(Boolean) as string[])
   const extraBezet = mergeIntervals([
@@ -125,19 +116,14 @@ export async function kalenderData(admin: Admin, opts: {
   let segmenten = cal?.segments ?? []
   const negeerAfspraak = opts.negeer?.afspraakId ? cal?.appointments.find((a) => a.id === opts.negeer?.afspraakId) : null
   if (negeerAfspraak) {
-    // De taak van die afspraak blokkeert ze ook (ClickUp-meeting): zonder herberekening
+    // Haar eigen blok in de agenda blokkeert ze ook: zonder herberekening
     // geven we enkel haar eigen tijdvak terug vrij, binnen de werkuren.
     segmenten = mergeIntervals([...segmenten, { start: Date.parse(negeerAfspraak.starts_at), end: Date.parse(negeerAfspraak.ends_at) }])
   }
 
   const fouten = [cal?.beschikbaarheidFout, cu.fout, meetingsFout ? `Meetings niet gelezen (${meetingsFout}).` : null].filter(Boolean) as string[]
   const betrouwbaar = fouten.length === 0 && !!cal
-  const sync = await syncGezondheid()
-  const syncWaarschuwing = sync.actief && sync.verouderd
-    ? (sync.laatsteOkOp
-        ? `De ClickUp-agendasync liep ${sync.minutenSindsOk} minuten geleden voor het laatst (hoort elke minuut). Calendar leest ClickUp wel rechtstreeks, maar de Google-agenda op je gsm loopt mogelijk achter.`
-        : 'De ClickUp-agendasync heeft nog nooit gelopen.')
-    : null
+  const syncWaarschuwing: string | null = null
 
   const afspraken: AfspraakBron[] = (cal?.appointments ?? [])
     .filter((a) => !a.calendar_id || persoon.includes(a.calendar_id))
@@ -191,7 +177,7 @@ export type Conflict = { titel: string; start: string; eind: string; bron: strin
  * Intern plannen mag op ELK tijdstip (ook buiten de werkuren, de klanturen of
  * binnen 72 uur). Wat wél telt: overlapt het met iets anders in de agenda van
  * die persoon? Dat is een waarschuwing, geen verbod. `betrouwbaar: false` als
- * Google of ClickUp niet gelezen kon worden — ook dat melden we.
+ * Google of de agenda niet gelezen kon worden — ook dat melden we.
  */
 export async function controleerConflicten(admin: Admin, opts: { agendaId: string; start: number; eind: number; negeer?: Negeer }): Promise<{ betrouwbaar: boolean; fout: string | null; lijst: Conflict[] }> {
   const d = await kalenderData(admin, { agendaId: opts.agendaId, van: opts.start - 86400000, tot: opts.eind + 86400000, vrij: false, negeer: opts.negeer })

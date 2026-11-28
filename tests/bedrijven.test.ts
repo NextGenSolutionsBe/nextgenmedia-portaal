@@ -125,7 +125,7 @@ test('klant bij Media, Solutions of beide', () => {
 
 test('merkgegevens nakijken (fase 2)', () => {
   assert.equal(controleerBedrijf({ naam: '' }).ok, false)
-  assert.equal(controleerBedrijf({ naam: 'NextGen Solutions', email: 'geen-adres' }).ok, false)
+  assert.equal(controleerBedrijf({ naam: 'NextGenSolutions', email: 'geen-adres' }).ok, false)
   const r = controleerBedrijf({ naam: ' NextGen  Solutions ', website: 'https://nextgensolutions.be/', antwoord_email: 'Info@NextGenSolutions.be', kleur: '#3B82F6' })
   assert.ok(r.ok)
   if (r.ok) {

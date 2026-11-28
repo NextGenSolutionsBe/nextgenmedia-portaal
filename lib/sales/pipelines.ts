@@ -24,6 +24,8 @@ export type SalesPipeline = {
   reminder_reply_to: string | null
   /** ClickUp-lijst ("agenda") van dit merk: hier komen de afspraaktaken in. */
   clickup_list_id?: string | null
+  /** Lijst in de Agenda waar taken en afspraken van dit merk komen (versie 3). */
+  ag_lijst_id?: string | null
   /** Intern adres dat bij elke nieuw geboekte afspraak een melding krijgt. */
   notify_email?: string | null
   /** Vaste closer van dit merk: de agenda die het boekscherm klaarzet. */

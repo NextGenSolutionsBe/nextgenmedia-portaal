@@ -316,7 +316,7 @@ export function mapKleur(mapId: string | null, c: Pick<KleurContext, 'mappen' | 
   return metPalet && eerste ? paletVoor(eerste.id) : null
 }
 
-/** De eigen bedrijven als map ("NextGenMedia", "NextGen Solutions"): dat is altijd dat bedrijf. */
+/** De eigen bedrijven als map ("NextGenMedia", "NextGenSolutions"): dat is altijd dat bedrijf. */
 function eigenBedrijfVanNaam(naam: string): string | null {
   const n = naam.toLowerCase().replace(/[^a-z]/g, '')
   return n === 'nextgenmedia' ? 'nextgenmedia' : n === 'nextgensolutions' ? 'nextgensolutions' : null
@@ -606,6 +606,6 @@ export function shootAlsItem(r: ShootRij, klant: string, perEmail: globalThis.Ma
     start_op: start ? zoneNaarIso(r.shoot_date, start) : null, eind_op: zoneNaarIso(r.shoot_date, start ? einde! : '00:00'), deadline_op: null, heel_dag: !start,
     lijst_id: null, parent_id: null, client_id: r.client_id, labels: [], kleur: null, locatie: r.location, meet_url: null, prive: false,
     eigenaar_id: maker, toegewezen, afgerond_op: klaar ? r.updated_at : null, afgerond_door: null, clickup_url: null, velden: null, updated_at: r.updated_at ?? '',
-    bedrijf: 'nextgenmedia', // contentshoots zijn foto en video: een dienst van NextGen Media
+    bedrijf: 'nextgenmedia', // contentshoots zijn foto en video: een dienst van NextGenMedia
   }
 }

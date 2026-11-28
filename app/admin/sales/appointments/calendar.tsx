@@ -220,7 +220,7 @@ export function BookingPanel({ ownerId, ownerName, start, end, pipelines, initia
             <textarea rows={3} className="input-base" value={notes} onChange={(e) => setNotes(e.target.value)}
               placeholder="Wat heb je gehoord aan de telefoon? Waar ligt de behoefte, wat is het budget, waar moet hij op inspelen?" />
             <p className="text-[11px] text-gray-400 mt-1">
-              Dit staat in de agenda van Bram of Marco. Zij openen 's ochtends hun agenda en moeten daaraan
+              Dit staat in de agenda van de closer. Die opent 's ochtends hun agenda en moeten daaraan
               genoeg hebben — zonder de app te openen.
             </p>
           </div>

@@ -73,7 +73,7 @@ export default function NewContractPage() {
     e.preventDefault()
     if (!file) { setError('Selecteer een PDF-bestand'); return }
     if (!verantwoordelijke) { setError('Kies wie verantwoordelijk is voor dit contract.'); return }
-    if (!bedrijf) { setError('Kies voor welk bedrijf dit contract is: NextGen Media of NextGen Solutions.'); return }
+    if (!bedrijf) { setError('Kies voor welk bedrijf dit contract is: NextGenMedia of NextGenSolutions.'); return }
     if (!form.contract_type) { setError('Contracttype is verplicht'); return }
     if (pdfTeGroot(file)) { setError(`PDF te groot — max ${MAX_PDF_MB} MB. Comprimeer het bestand en probeer opnieuw.`); return }
     setLoading(true)

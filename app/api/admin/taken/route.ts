@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createAdminSupabaseClient, requireAdmin, requireStaff } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, requireAdmin, requireStaff, getSessionUser } from '@/lib/supabase/server'
+import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
+import { pastBijFilter } from '@/lib/bedrijven/model'
 import { teTekenenOverzicht } from '@/lib/te-tekenen-server'
 import { tegentekenSleutel } from '@/lib/contracten/tegenhandtekening-server'
 import { safeMessage } from '@/lib/api-error'
@@ -43,17 +45,18 @@ export async function GET(req: NextRequest) {
       }
       return NextResponse.json(o)
     }
-    // ?vernieuw=1: enkel de taken waarvan de stand ouder is dan een paar minuten
-    // opnieuw in ClickUp nakijken. Het scherm vraagt dit op de achtergrond, na
-    // de snelle eerste lezing uit de databank.
+    // ?vernieuw=1 blijft bestaan voor het scherm; de stand komt nu uit de agenda van de app.
     const live = req.nextUrl.searchParams.get('vernieuw') === '1'
     // Nog te tekenen (regels, vesting, uitgaven, tegentekenen): enkel voor de zaakvoerders.
     const isAdmin = !!(await requireAdmin())
-    const [{ taken, statusFout, teVerversen }, teTekenen] = await Promise.all([
+    const [{ taken: alleTaken, statusFout, teVerversen }, teTekenen, weergave] = await Promise.all([
       takenOverzicht(admin, { live }),
       isAdmin ? teTekenenOverzicht(admin) : Promise.resolve([]),
+      getSessionUser().then((u) => leesBedrijfFilter(u?.id)).catch(() => 'alles' as const),
     ])
-    // Een tegenteken-taak uit ClickUp staat al in "Nog te tekenen": niet dubbel tonen.
+    // De weergave Alles / Media / Solutions (versie 3): enkel de taken van het gekozen bedrijf.
+    const taken = alleTaken.filter((t) => pastBijFilter(weergave, (t as { bedrijf?: string | null }).bedrijf ?? t.merk ?? null))
+    // Een tegenteken-taak staat al in "Nog te tekenen": niet dubbel tonen.
     const tegenSleutels = new Set(teTekenen.flatMap((t) => (t.soort === 'tegentekenen' ? (t.lijst ?? []).map((c) => tegentekenSleutel(c.id)) : [])))
     return NextResponse.json({ taken: taken.filter((t) => !t.aanvraag_sleutel || !tegenSleutels.has(t.aanvraag_sleutel)), statusFout, teTekenen, teVerversen })
   } catch (e) { return fout(e, 'taken.GET') }

@@ -11,7 +11,7 @@ import { UITKOMSTEN } from '@/lib/abm'
 /**
  * NextGenSolutions — eigen pipeline (regels in lib/ngs/model.ts). Los van de
  * rest van de app; enkel de opvolgtaken gaan naar ClickUp (via
- * lib/sales/lead-taken-server.ts, lijst van NextGen Solutions).
+ * lib/sales/lead-taken-server.ts, lijst van NextGenSolutions).
  */
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>

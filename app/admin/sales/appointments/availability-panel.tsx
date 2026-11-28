@@ -205,7 +205,7 @@ export function AvailabilityPanel({ initialOwnerId, onClose, onSaved }: {
                   <label className="block text-xs font-medium text-gray-600 mb-1">Ondertekend door</label>
                   <input className="input-base" value={s.reminder_sender_name ?? ''}
                     onChange={(e) => setS((p) => ({ ...p, reminder_sender_name: e.target.value }))}
-                    placeholder="Bv. Bram Rekken" />
+                    placeholder="Bv. Voornaam Achternaam" />
                 </div>
               )}
             </div>

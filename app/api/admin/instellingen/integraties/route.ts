@@ -34,15 +34,8 @@ async function overzicht(): Promise<Integratie[]> {
   ])
 
   const uit: Integratie[] = []
-  uit.push({
-    key: 'clickup', naam: 'ClickUp', omschrijving: 'Contentkalender (social media) en afspraken. Facturen en contracten lopen niet via ClickUp.',
-    status: clickupConfigured() ? 'actief' : 'niet_ingesteld', sleutel: maskeer(process.env.CLICKUP_API_KEY),
-    laatsteSync: agenda?.laatsteOkOp ?? contentSync ?? null,
-    details: [
-      agenda?.actief ? `Agendasync: ${agenda.verouderd ? 'verouderd' : 'in orde'}${agenda.laatsteFout ? ` · laatste fout: ${agenda.laatsteFout.slice(0, 120)}` : ''}` : 'Agendasync: niet actief',
-    ],
-    kanTesten: clickupConfigured(), kanSync: clickupConfigured() && !!agenda?.actief,
-  })
+  // ClickUp staat uit sinds versie 3 (28 nov 2026): geen kaart meer bij de integraties.
+  void agenda; void contentSync; void clickupConfigured
   const resend = process.env.RESEND_API_KEY
   uit.push({
     key: 'resend', naam: 'Resend (e-mail)', omschrijving: 'Verzending van portaalmails.',

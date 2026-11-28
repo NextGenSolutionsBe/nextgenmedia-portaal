@@ -4,8 +4,17 @@ import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { doorgeven, DoorgevenFout } from '@/lib/sales/doorgeven-server'
+import { leesInstellingen } from '@/lib/instellingen/laden'
 
 export const dynamic = 'force-dynamic'
+
+/** Wie standaard opvolgt bij elk bedrijf: de verantwoordelijke van het domein (Instellingen → Werking). */
+export async function GET() {
+  const user = await requireStaff()
+  if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+  const w = (await leesInstellingen()).werking
+  return NextResponse.json({ nextgenmedia: w.domeinen.media, nextgensolutions: w.domeinen.solutions })
+}
 
 /** Doorgeven aan het andere bedrijf (fase 6, punt 75). Module Projecten (middleware). */
 export async function POST(req: NextRequest) {

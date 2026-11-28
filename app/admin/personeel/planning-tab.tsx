@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { Loader2, Plus, Ban, Trash2, RefreshCw, CalendarCheck, CalendarPlus, Users, Link2, Send } from 'lucide-react'
+import { Loader2, Plus, Ban, Trash2, RefreshCw, CalendarCheck, CalendarPlus, Users, Send } from 'lucide-react'
 import { Dialoog } from '@/app/admin/instellingen/ui'
 import { WeekKalender, WeekNavigatie, maandagVan, plusDagen, tint, type WkItem, type WkSelectie } from '@/components/personeel/week-kalender'
 import { api, Chip, datumNl, dagLang, kortUur, vandaagBE, verwijderBeschikbaarheid, INP, LBL, type LinkItem } from '@/components/personeel/ui'
@@ -269,12 +269,6 @@ function InboekDialoog({ start, data, actief, kleurVan, onSluit, onKlaar }: { st
 
         <Details v={v} zet={zet} data={data} />
 
-        <div>
-          <label className={LBL}><Link2 className="h-3 w-3 inline mr-1" />Bestaande ClickUp-taak <span className="font-normal text-gray-400">— optioneel, bv. de contentshoot</span></label>
-          <input className={INP} value={bestaandeTaak} onChange={(e) => setBestaandeTaak(e.target.value)} placeholder="https://app.clickup.com/t/…" />
-          <p className="text-[11px] text-gray-500 mt-1">Zodra iemand bevestigt, wordt die aan deze taak toegevoegd. Leeg = één nieuwe taak in &quot;Planning medewerkers&quot; voor deze inboeking, met iedereen die bevestigt als toegewezene.</p>
-        </div>
-
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onSluit} className="btn-secondary">Annuleren</button>
           <button type="button" disabled={bezig || !kiesbaar.length} onClick={boekIn} className="btn-primary">
@@ -371,7 +365,7 @@ function WerkblokDialoog({ w, data, onSluit, onKlaar }: { w: Partial<Werkblok>; 
     setBezig(true)
     try {
       const r = await api<{ status: string; toegewezen: string | null }>(`/api/admin/personeel/planning/${w.id}`, { body: { actie: 'clickup' } })
-      toast.success(r.status === 'toegewezen' ? `In ClickUp, toegewezen aan ${r.toegewezen}.` : 'In ClickUp gezet, zonder toegewezen persoon (niet gevonden in de werkruimte).'); onKlaar()
+      toast.success(r.status === 'toegewezen' ? `In de agenda, bij ${r.toegewezen}.` : 'In de agenda gezet, zonder persoon: die heeft nog geen account.'); onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
   // Wanneer is deze medewerker vrij? De komende 6 weken, om aan te klikken.
@@ -405,7 +399,7 @@ function WerkblokDialoog({ w, data, onSluit, onKlaar }: { w: Partial<Werkblok>; 
                   const actief = v.datum === b.datum && kortUur(String(v.start_tijd ?? '')) >= kortUur(b.start_tijd) && kortUur(String(v.eind_tijd ?? '')) <= kortUur(b.eind_tijd)
                   return <button key={b.id} type="button" onClick={() => setV((o) => ({ ...o, datum: b.datum, start_tijd: kortUur(b.start_tijd), eind_tijd: kortUur(b.eind_tijd) }))} className={`rounded-full border px-2.5 py-1 text-xs ${actief ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 hover:border-gray-400'}`}>{datumNl(b.datum)} · {kortUur(b.start_tijd)}–{kortUur(b.eind_tijd)}{b.status !== 'ingediend' ? ' (deels ingepland)' : ''}</button>
                 })}</div>}
-            <div className="text-[11px] text-gray-500 mt-1.5">Kies een moment; je kunt de uren daarna binnen dat venster inkorten. De medewerker krijgt een e-mail en bevestigt in de app — pas dan komt het in ClickUp.</div>
+            <div className="text-[11px] text-gray-500 mt-1.5">Kies een moment; je kunt de uren daarna binnen dat venster inkorten. De medewerker krijgt een e-mail en bevestigt in de app. Pas dan komt het in de agenda.</div>
           </div>
         )}
         {bestaand && w.status !== 'geannuleerd' && (
@@ -413,12 +407,12 @@ function WerkblokDialoog({ w, data, onSluit, onKlaar }: { w: Partial<Werkblok>; 
             <Chip cls={BEVESTIGING_INFO[bev].kleur}>{BEVESTIGING_INFO[bev].label}</Chip>
             {bev === 'geweigerd' && w.bevestiging_reden && <span className="text-gray-600">“{w.bevestiging_reden}”</span>}
             {bev === 'bevestigd' && (
-              w.clickup_status === 'toegewezen' ? <Chip cls="bg-green-50 text-green-800 border-green-200">ClickUp · {w.clickup_toegewezen}</Chip>
-              : w.clickup_status === 'zonder_toegewezene' ? <Chip cls="bg-gray-50 text-gray-700 border-gray-200">ClickUp · niemand toegewezen</Chip>
-              : w.clickup_status === 'fout' ? <Chip cls="bg-red-50 text-red-700 border-red-200">ClickUp mislukt{w.clickup_fout ? `: ${w.clickup_fout.slice(0, 80)}` : ''}</Chip>
-              : <Chip cls="bg-gray-50 text-gray-600 border-gray-200">Nog niet in ClickUp</Chip>
+              w.clickup_status === 'toegewezen' ? <Chip cls="bg-green-50 text-green-800 border-green-200">Agenda · {w.clickup_toegewezen}</Chip>
+              : w.clickup_status === 'zonder_toegewezene' ? <Chip cls="bg-gray-50 text-gray-700 border-gray-200">Agenda · niemand toegewezen</Chip>
+              : w.clickup_status === 'fout' ? <Chip cls="bg-red-50 text-red-700 border-red-200">Niet in de agenda{w.clickup_fout ? `: ${w.clickup_fout.slice(0, 80)}` : ''}</Chip>
+              : <Chip cls="bg-gray-50 text-gray-600 border-gray-200">Nog niet in de agenda</Chip>
             )}
-            {bev === 'bevestigd' && w.clickup_status !== 'toegewezen' && <button type="button" disabled={bezig} onClick={naarClickup} className="btn-secondary text-xs"><RefreshCw className="h-3.5 w-3.5" />{w.clickup_task_id ? 'Opnieuw toewijzen in ClickUp' : 'Naar ClickUp'}</button>}
+            {bev === 'bevestigd' && w.clickup_status !== 'toegewezen' && <button type="button" disabled={bezig} onClick={naarClickup} className="btn-secondary text-xs"><RefreshCw className="h-3.5 w-3.5" />Opnieuw in de agenda</button>}
           </div>
         )}
         <Details v={v} zet={zet} data={data} />

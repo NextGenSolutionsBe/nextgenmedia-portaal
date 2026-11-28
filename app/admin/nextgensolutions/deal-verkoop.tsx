@@ -83,7 +83,7 @@ export function BelpogingBlok({ deal, onVernieuw }: { deal: Deal; onVernieuw: ()
         <div className="text-sm font-semibold">Volgende opvolging</div>
         <NieuweTaak basis={`/api/admin/nextgensolutions/deals/${deal.id}/taken`} waarbij="deal" standaardMerk="nextgensolutions" kader={false}
           klant={deal.bedrijf} context={[deal.bedrijf, deal.titel].filter(Boolean).join(' · ')} standaardDeadline={voorstel}
-          onSluit={() => setVoorstel(null)} onKlaar={() => { setVoorstel(null); toast.success('De opvolgtaak staat in ClickUp.'); onVernieuw() }} />
+          onSluit={() => setVoorstel(null)} onKlaar={() => { setVoorstel(null); toast.success('De opvolgtaak staat in de agenda.'); onVernieuw() }} />
       </section>
     )
   }

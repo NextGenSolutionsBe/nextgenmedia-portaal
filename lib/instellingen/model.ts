@@ -117,7 +117,7 @@ export type Organisatie = {
   vennootschapsnaam: string; handelsnaam: string; ondernemingsnummer: string; btw_nummer: string
   maatschappelijke_zetel: string; facturatieadres: string; email: string; telefoon: string; website: string
   iban: string; bic: string; betalingstermijn_dagen: number; valuta: string; tijdzone: string; datumnotatie: string
-  /** Fase 4: wie de dagelijkse contentplanning doet ("Dagelijkse planning Chiara"). Een naam uit de instellingen, niet uit de code. */
+  /** Fase 4: wie de dagelijkse contentplanning doet. Een naam uit de instellingen, niet uit de code. */
   planning_persoon: string
 }
 export type FacturatieInstellingen = {

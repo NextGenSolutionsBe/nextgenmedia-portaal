@@ -13,7 +13,16 @@ import { DOMEINEN, domeinLabel, isEigenaar, eindUur } from '@/lib/werking/instel
 
 const TABS = [['scorecard', 'Scorecard'], ['overleg', 'Weekoverleg'], ['doelen', 'Kwartaaldoelen'], ['beslissingen', 'Beslissingen'], ['beloftes', 'Beloftes']] as const
 type Tab = (typeof TABS)[number][0]
-const MENSEN = ['Marco', 'Bram', 'Chiara']
+// De vennoten komen uit Instellingen → Werking (domeinen), niet uit de code.
+let mensenCache: string[] | null = null
+function useMensen(): string[] {
+  const [m, setM] = useState<string[]>(mensenCache ?? [])
+  useEffect(() => {
+    if (mensenCache) return
+    fetch('/api/admin/ritme?deel=mensen').then((r) => r.json()).then((j: { mensen?: string[] }) => { mensenCache = j.mensen ?? []; setM(mensenCache) }).catch(() => {})
+  }, [])
+  return m
+}
 const EUR = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
 const dagKort = (d: string | null) => (d ? new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short' }) : '')
 const vandaag = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
@@ -93,6 +102,7 @@ export function Scorecard({ compact = false }: { compact?: boolean }) {
 }
 
 function ScorecardInstellen({ inst, onSluit, onBewaard }: { inst: ScorecardInstellingen; onSluit: () => void; onBewaard: () => void }) {
+  const MENSEN = useMensen()
   const [v, setV] = useState(inst)
   const [bezig, setBezig] = useState(false)
   const zet = (k: string, p: Partial<ScorecardInstellingen[keyof ScorecardInstellingen]>) => setV((x) => ({ ...x, [k]: { ...x[k as keyof ScorecardInstellingen], ...p } }))
@@ -121,6 +131,7 @@ const DAG_LANG = ['maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag']
 type Overleg = { week: string; notities: Partial<Record<AgendaKey, string>>; acties: Actiepunt[]; aanwezig: string[]; afgesloten_op: string | null; bijgewerkt_door: string | null }
 
 function Weekoverleg() {
+  const MENSEN = useMensen()
   const [week, setWeek] = useState(maandagVan(vandaag()))
   const [d, setD] = useState<{ overleg: Overleg; vorige: Overleg | null; metTaak: string[]; moment?: Moment } | null>(null)
   const [zetBezig, setZetBezig] = useState(false)
@@ -221,6 +232,7 @@ function AgendaPunt({ a, notities, zet }: { a: (typeof OVERLEG_AGENDA)[number]; 
 }
 
 function NieuwActiepunt({ onToevoegen }: { onToevoegen: (b: Record<string, unknown>) => Promise<boolean> }) {
+  const MENSEN = useMensen()
   const [v, setV] = useState({ tekst: '', wie: '', aan_wie: '', tegen: '' })
   return (
     <div className="grid gap-2 sm:grid-cols-[1fr_110px_120px_140px_auto] items-center">
@@ -277,6 +289,7 @@ function Kwartaaldoelen() {
 }
 
 function DoelVenster({ d, kwartaal, onSluit, onBewaard }: { d: Doel | null; kwartaal: string; onSluit: () => void; onBewaard: () => void }) {
+  const MENSEN = useMensen()
   const [v, setV] = useState({ titel: d?.titel ?? '', eigenaar: d?.eigenaar ?? '', bedrijf: d?.bedrijf ?? '', status: d?.status ?? 'op_schema', notitie: d?.notitie ?? '' })
   const [bezig, setBezig] = useState(false)
   const doe = async (b: Record<string, unknown>) => { setBezig(true); try { await api('/api/admin/ritme', b); toast.success('Bewaard.'); onBewaard() } catch (e) { toast.error((e as Error).message) } finally { setBezig(false) } }

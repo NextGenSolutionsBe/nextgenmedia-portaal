@@ -1,11 +1,13 @@
 // Meeting Inplanner — herinneringen voor verkoopafspraken en klantboekingen van
 // begin tot eind, met de echte code (lib/meetings/*, lib/sales/service.ts,
-// lib/sales/google-calendar.ts, lib/clickup.ts, lib/email.ts) tegen nagebootste
-// Google-, ClickUp- en Resend-API's (tests/hulp-meetings-nep.ts).
+// lib/sales/google-calendar.ts, lib/agenda/bezet-server.ts, lib/email.ts) tegen
+// nagebootste Google- en Resend-API's en databank (tests/hulp-meetings-nep.ts).
+// Sinds versie 3 (28 nov 2026) komt bezet uit de Agenda van de app en maakt een
+// boeking geen ClickUp-taak meer.
 //
 //   npx tsx tests/meeting-inplanner.test.ts
 
-import { tabellen, nepDb, google, clickup, resend } from './hulp-meetings-nep'
+import { tabellen, nepDb, google, clickup, resend, dbStoring, agendaKlaarzetten, agendaItem, AG } from './hulp-meetings-nep'
 import assert from 'node:assert/strict'
 import { afspraakHerinneringBijwerken, verwerkHerinneringen, leesMeeting } from '../lib/meetings/server'
 import {
@@ -34,6 +36,9 @@ tabellen.sales_pipelines.push(
 )
 tabellen.sales_leads = [{ id: 'lead1', sales_companies: { name: 'Bakkerij Peeters' }, sales_contacts: { name: 'Ann Peeters' } }]
 tabellen.app_settings = []
+agendaKlaarzetten()
+const MARCO_TEAMLID = 'e0000000-0000-4000-8000-0000000000c2'
+tabellen.personeel = [{ id: MARCO_TEAMLID, voornaam: 'Marco', achternaam: 'Castermans', clickup_user_id: null, meeting_agenda_id: null, actief: true, meeting_zichtbaar: true }]
 
 const overUren = (u: number) => new Date(Date.now() + u * 3600e3).toISOString()
 const herinneringenAfspraak = (id: string) => tabellen.klant_meeting_herinneringen.filter((h) => h.afspraak_id === id)
@@ -122,23 +127,40 @@ async function main() {
     assert.ok(slots.every((s) => { const wd = new Date(`${dag(s)}T12:00:00Z`).getUTCDay(); return wd !== 0 && wd !== 6 }))
   })
 
-  await test('8. Bezet in Google, in ClickUp of door een meeting in de app: niet aangeboden', async () => {
-    const [s1, s2, s3] = [slots[0], slots[3], slots[6]]
-    google.bezet = [{ start: s1, end: new Date(new Date(s1).getTime() + 30 * 60e3).toISOString() }]
-    clickup.werkruimte = [{ id: 'cu-x', name: 'Geheim klantwerk', start_date: String(new Date(s2).getTime()), due_date: String(new Date(s2).getTime() + 30 * 60e3), assignees: [{ id: 200511713 }] }]
-    tabellen.klant_meetings.push({ id: 'km-x', bron: 'intern', status: 'ingepland', agenda_id: AGENDA, starts_at: s3, ends_at: new Date(new Date(s3).getTime() + 30 * 60e3).toISOString(), klant_ontvangers: [], deelnemers: [] })
+  await test('8. Bezet in Google, in de agenda van de app of door een meeting in de app: niet aangeboden', async () => {
+    const [s1, s2, s3, s4] = [slots[0], slots[3], slots[6], slots[9]]
+    const plus30 = (s: string) => new Date(new Date(s).getTime() + 30 * 60e3).toISOString()
+    google.bezet = [{ start: s1, end: plus30(s1) }]
+    agendaItem(AG.BRAM, 'Geheim klantwerk', s2, plus30(s2))
+    agendaItem(AG.BRAM, 'Enkel een deadline', null, null, { deadline_op: s4 })
+    agendaItem(AG.BRAM, 'Al gedaan', s4, plus30(s4), { status: 'klaar' })
+    tabellen.klant_meetings.push({ id: 'km-x', bron: 'intern', status: 'ingepland', agenda_id: AGENDA, starts_at: s3, ends_at: plus30(s3), klant_ontvangers: [], deelnemers: [] })
     const b = await berekenVrijeSlots(db, { vers: true })
     assert.ok(!b.slots.includes(s1) && !b.slots.includes(s2) && !b.slots.includes(s3))
     assert.ok(b.slots.includes(slots[1]))
+    assert.ok(b.slots.includes(s4), 'een deadline of een afgevinkte taak houdt niemand bezet')
     assert.ok(!JSON.stringify(b).includes('Geheim'))
-    google.bezet = []; clickup.werkruimte = []
+    google.bezet = []; tabellen.ag_items = []; tabellen.ag_toegewezen = []
     tabellen.klant_meetings = tabellen.klant_meetings.filter((m) => m.id !== 'km-x')
+    assert.equal(clickup.verzoeken, 0)
   })
 
-  await test('9. ClickUp of Google niet betrouwbaar te lezen: geen enkel tijdstip, geen gok', async () => {
-    clickup.teamFout = true
+  await test('8b. Met een gekozen teamlid telt ook diens agenda (op voornaam, zonder ClickUp-id)', async () => {
+    const s = slots[5]
+    agendaItem(AG.MARCO, 'Belblok Marco', s, new Date(new Date(s).getTime() + 30 * 60e3).toISOString())
+    assert.ok((await berekenVrijeSlots(db, { vers: true })).slots.includes(s), 'zonder keuze: enkel de agenda-eigenaar (Bram)')
+    assert.ok(!(await berekenVrijeSlots(db, { vers: true, teamlidId: MARCO_TEAMLID })).slots.includes(s), 'met Marco: zijn blok telt')
+    tabellen.ag_items = []; tabellen.ag_toegewezen = []
+  })
+
+  await test('9. Agenda van de app of Google niet betrouwbaar te lezen: geen enkel tijdstip, geen gok', async () => {
+    dbStoring.tabellen.add('ag_toegewezen')
     await assert.rejects(berekenVrijeSlots(db, { vers: true }), (e: unknown) => e instanceof BoekingFout && e.status === 503 && /niet betrouwbaar/.test(e.publiek))
-    clickup.teamFout = false
+    dbStoring.tabellen.delete('ag_toegewezen')
+    // Geen ClickUp-sleutel meer nodig: vroeger een fout, nu gewoon tijdstippen.
+    const sleutel = process.env.CLICKUP_API_KEY
+    delete process.env.CLICKUP_API_KEY
+    try { assert.ok((await berekenVrijeSlots(db, { vers: true })).slots.length > 20) } finally { process.env.CLICKUP_API_KEY = sleutel }
     google.freebusyKalenderFout = true
     await assert.rejects(berekenVrijeSlots(db, { vers: true }), (e: unknown) => e instanceof BoekingFout && e.status === 503)
     google.freebusyKalenderFout = false
@@ -150,8 +172,8 @@ async function main() {
   // ── Klantboekingen: boeken ───────────────────────────────────────────────
   let token = ''
   let geboekt = ''
-  await test('10. Klant boekt: één afspraak met Meet, ClickUp-taak, herinnering en bevestiging', async () => {
-    const voor = { g: google.aangemaakt, c: clickup.aangemaakt, r: resend.verstuurd.length }
+  await test('10. Klant boekt: één afspraak met Meet, herinnering en bevestiging; geen ClickUp-taak', async () => {
+    const voor = { g: google.aangemaakt, c: tabellen.ag_items.length, r: resend.verstuurd.length }
     const sleutel = nieuweSleutel()
     const r = await boekKlantmeeting(db, { aanvraag_sleutel: sleutel, naam: 'Jan Janssens', email: 'Jan@Voorbeeld.be', bedrijf: 'Janssens BV', reden: 'Nieuwe website', start: slots[1] })
     geboekt = r.id
@@ -160,14 +182,16 @@ async function main() {
     assert.equal(r.bevestigingVerstuurd, true)
     assert.match(r.meetUrl ?? '', /^https:\/\/meet\.google\.com\//)
     assert.equal(google.aangemaakt, voor.g + 1)
-    assert.equal(clickup.aangemaakt, voor.c + 1)
+    assert.equal(tabellen.ag_items.length, voor.c, 'de meeting staat zelf in de agenda: geen extra taak')
     assert.equal(resend.verstuurd.length, voor.r + 1)
     const m = (await leesMeeting(db, r.id))!
     assert.equal(m.bron, 'klantboeking')
     assert.equal(m.beheer_token_hash, hashToken(token))
     assert.ok(!JSON.stringify(m).includes(token)) // enkel de hash staat in de databank
     assert.deepEqual(google.events.get(m.google_event_id!)!.attendees, [{ email: 'jan@voorbeeld.be', displayName: 'Jan Janssens' }])
-    assert.equal(clickup.taken.get(m.clickup_task_id!)!.list, 'L-NGM')
+    assert.equal(m.clickup_status, 'overgeslagen')
+    assert.equal(m.clickup_task_id, null)
+    assert.equal(clickup.verzoeken, 0)
     assert.equal(tabellen.klant_meeting_herinneringen.filter((h) => h.meeting_id === m.id && h.status === 'gepland')[0].moment, '24u')
     const mail = resend.verstuurd[resend.verstuurd.length - 1]
     assert.match(mail.subject, /^Bevestigd: meeting met NextGenMedia op /)
@@ -206,11 +230,12 @@ async function main() {
     await assert.rejects(boekKlantmeeting(db, { aanvraag_sleutel: nieuweSleutel(), naam: 'Jan', email: 'jan@x', start: slots[10] }), (e: unknown) => e instanceof BoekingFout && /e-mailadres/.test(e.publiek))
   })
 
-  await test('14. Google weigert de afspraak: niet geboekt, geen ClickUp-taak, geen mail, moment vrij', async () => {
-    const voor = { c: clickup.aangemaakt, r: resend.verstuurd.length }
+  await test('14. Google weigert de afspraak: niet geboekt, niets in de agenda, geen mail, moment vrij', async () => {
+    const voor = { c: tabellen.ag_items.length, r: resend.verstuurd.length }
     google.weigerAanmaak = true
     await assert.rejects(boekKlantmeeting(db, { aanvraag_sleutel: nieuweSleutel(), naam: 'Jan', email: 'jan2@x.be', start: slots[12] }), (e: unknown) => e instanceof BoekingFout && e.status === 503)
-    assert.equal(clickup.aangemaakt, voor.c)
+    assert.equal(tabellen.ag_items.length, voor.c)
+    assert.equal(clickup.verzoeken, 0)
     assert.equal(resend.verstuurd.length, voor.r)
     assert.ok(!tabellen.klant_meetings.some((m) => m.bron === 'klantboeking' && new Date(m.starts_at).toISOString() === slots[12]))
     assert.ok((await berekenVrijeSlots(db, { vers: true })).slots.includes(slots[12]))
@@ -246,13 +271,14 @@ async function main() {
     await assert.rejects(verplaatsViaLink(db, m, token, zoneNaarIso(dag(overUren(30)), '14:00')), (e: unknown) => e instanceof BoekingFout && e.publiek === KB_MIN_VOORAF_TEKST)
   })
 
-  await test('18. Annuleren via de link: afspraak, ClickUp en herinnering mee, geen extra mail van de app', async () => {
+  await test('18. Annuleren via de link: afspraak en herinnering mee, niets naar ClickUp, geen extra mail van de app', async () => {
     let m = (await meetingVoorToken(db, token))!
     const voor = resend.verstuurd.length
     m = await annuleerViaLink(db, m)
     assert.equal(m.status, 'geannuleerd')
     assert.equal(google.events.get(m.google_event_id!)!.status, 'cancelled')
-    assert.match(clickup.taken.get(m.clickup_task_id!)!.name, /^\[GEANNULEERD\] /)
+    assert.equal(m.clickup_status, 'overgeslagen')
+    assert.equal(clickup.verzoeken, 0)
     assert.ok(tabellen.klant_meeting_herinneringen.filter((h) => h.meeting_id === m.id).every((h) => h.status !== 'gepland'))
     assert.equal(resend.verstuurd.length, voor)
     assert.equal(publiekeWeergave(m).magAnnuleren, false)

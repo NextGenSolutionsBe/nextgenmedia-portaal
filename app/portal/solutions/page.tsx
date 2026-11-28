@@ -25,7 +25,7 @@ export default async function PortalSolutionsPage() {
     <div className="space-y-5 animate-fade-in">
       <div>
         <h1 className="text-2xl font-semibold flex items-center gap-2"><Workflow className="h-6 w-6" />Software en automatisatie</h1>
-        <p className="text-sm text-gray-600 mt-1">Je project bij NextGen Solutions: waar we staan en wat jij nog moet goedkeuren.</p>
+        <p className="text-sm text-gray-600 mt-1">Je project bij NextGenSolutions: waar we staan en wat jij nog moet goedkeuren.</p>
       </div>
       <SolutionsKlant data={data} magGoedkeuren={sessionCan(session, 'solutions', 'goedkeuren')} careVoorwaarden={careVoorwaarden} />
     </div>

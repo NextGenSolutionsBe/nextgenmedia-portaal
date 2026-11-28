@@ -1013,7 +1013,7 @@ function Termijnen({ rij, onExtra }: { rij: WamRijBerekend; onExtra: () => void 
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); setBezig(null) }
   }
   const factureer = async (t: WamTermijn) => {
-    if (!confirm(`Factuur aanmaken voor ${rij.klant} — termijn ${t.volgnr} (${t.periode}, ${formatEuro(t.bedrag_excl)} excl. btw)?\n\nDe factuur komt in Facturen en er wordt een ClickUp-taak aangemaakt.`)) return
+    if (!confirm(`Factuur aanmaken voor ${rij.klant} — termijn ${t.volgnr} (${t.periode}, ${formatEuro(t.bedrag_excl)} excl. btw)?\n\nDe factuur komt in Facturen.`)) return
     setBezig(t.id)
     try {
       const r = await fetch('/api/admin/vesting', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resource: 'termijn', action: 'factuur', id: t.id }) })
@@ -1074,7 +1074,6 @@ function Termijnen({ rij, onExtra }: { rij: WamRijBerekend; onExtra: () => void 
                       {t.invoice_id ? (
                         <div className="flex items-center gap-2">
                           <Link href={`/admin/invoices?maand=${t.periode}`} className="text-blue-700 hover:underline inline-flex items-center gap-0.5"><Receipt className="h-3 w-3" />Facturen</Link>
-                          {t.clickup_task_id && <a href={`https://app.clickup.com/t/${t.clickup_task_id}`} target="_blank" rel="noreferrer" className="text-gray-500 hover:underline inline-flex items-center gap-0.5">ClickUp<ExternalLink className="h-3 w-3" /></a>}
                         </div>
                       ) : <span className="text-gray-400">—</span>}
                     </td>
@@ -1083,7 +1082,7 @@ function Termijnen({ rij, onExtra }: { rij: WamRijBerekend; onExtra: () => void 
                         {b && <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-400" />}
                         {t.status === 'gepland' && (
                           <>
-                            <button disabled={b} onClick={() => factureer(t)} className={`${knop} bg-black text-white border-black hover:bg-gray-800`} title="Factuur aanmaken in Facturen (+ ClickUp-taak)"><Receipt className="h-3 w-3" />Factuur maken</button>
+                            <button disabled={b} onClick={() => factureer(t)} className={`${knop} bg-black text-white border-black hover:bg-gray-800`} title="Factuur aanmaken in Facturen"><Receipt className="h-3 w-3" />Factuur maken</button>
                             <button disabled={b} onClick={() => setWeg(t)} className={`${knop} bg-white border-red-200 text-red-600 hover:bg-red-50 hover:border-red-400`} title="Verwijderen"><Trash2 className="h-3 w-3" /></button>
                           </>
                         )}

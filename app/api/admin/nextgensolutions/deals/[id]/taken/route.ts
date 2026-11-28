@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 30
 
 /**
- * Opvolgtaken bij een deal van NextGen Solutions (ClickUp), zelfde werking als bij projecten.
+ * Opvolgtaken bij een deal van NextGenSolutions (ClickUp), zelfde werking als bij projecten.
  *  GET            → de taken met status en verantwoordelijke, live uit ClickUp
  *  GET ?opties=1  → ClickUp-leden, lijsten en de standaard-verantwoordelijke
  *  POST           → nieuwe taak { aanvraag_sleutel, omschrijving, deadline, notitie, assignee_id, merk }

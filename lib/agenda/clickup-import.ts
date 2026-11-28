@@ -1,6 +1,7 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchMetLimiet, TijdslimietFout } from '@/lib/fetch-met-limiet'
+import { CLICKUP_UIT } from '@/lib/clickup'
 import { itemUitClickup, magOverschrijven, clickupVerschil, naamSleutel, isKleur, type ClickupTaak, type ClickupVerschil } from '@/lib/agenda/model'
 import { zorgVoorPersonen, persoonVoorClickup } from '@/lib/agenda/personen-server'
 import { stelLabelVoor, labelInvoerVoor, klantNamenVoorLabels, type LabelContext } from '@/lib/agenda/label-voorstel'
@@ -45,6 +46,7 @@ class Cu {
     this.laatste = Date.now()
     let res: Response
     try {
+      if (CLICKUP_UIT) throw new Error('ClickUp staat uit: de app gebruikt haar eigen Agenda.')
       res = await fetchMetLimiet(url, { headers: { Authorization: this.token, 'Content-Type': 'application/json' }, cache: 'no-store' }, 20_000)
     } catch (e) {
       if (e instanceof TijdslimietFout && poging < 2) return this.get(url, poging + 1)
@@ -502,6 +504,8 @@ export async function importeerBron(admin: Admin, bron: Bron, deadline: number):
 
 /** Alle actieve bronnen na elkaar, binnen het budget (cron of "Nu ophalen"). */
 export async function importeerClickup(admin: Admin, opts: { budgetMs?: number; enkel?: string } = {}): Promise<ImportUitkomst[]> {
+  // Sinds versie 3 staat de import uit: wat geïmporteerd is, blijft staan als gewone agenda.
+  if (CLICKUP_UIT) return []
   await zorgVoorGedeeldeBron(admin)
   const deadline = Date.now() + (opts.budgetMs ?? 50_000)
   let q = admin.from('ag_clickup_bronnen').select('*').eq('actief', true).order('created_at')
@@ -518,6 +522,7 @@ export async function importeerClickup(admin: Admin, opts: { budgetMs?: number; 
 
 /** Een persoonlijk ClickUp-token koppelen: eerst nagaan bij ClickUp, dan bewaren (het token verlaat de server nooit). */
 export async function koppelToken(admin: Admin, persoonId: string, token: string): Promise<{ naam: string }> {
+  if (CLICKUP_UIT) throw new Error('ClickUp staat uit: er valt niets meer te koppelen.')
   const t = token.trim()
   if (!/^pk_[A-Za-z0-9_]{10,}$/.test(t)) throw new Error('Dat lijkt geen persoonlijk ClickUp-token (begint met pk_).')
   const cu = new Cu(t)

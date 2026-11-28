@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
+import { pastBijFilter } from '@/lib/bedrijven/model'
+import { createAdminSupabaseClient, requireStaff, getSessionUser } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { maakOfferte, offertesLijst, sjablonen, publiekeLink } from '@/lib/offertes-server'
 import { fout } from './_fout'
@@ -21,7 +23,11 @@ export async function GET(req: NextRequest) {
     const sp = req.nextUrl.searchParams
     if (sp.get('sjablonen') === '1') return NextResponse.json({ sjablonen: await sjablonen(admin) })
     const lijst = await offertesLijst(admin, { opdracht_id: sp.get('opdracht_id') ?? undefined, client_id: sp.get('client_id') ?? undefined })
-    return NextResponse.json({ offertes: lijst.map((o) => ({ ...o, link: publiekeLink(o) })) })
+    // De lijst volgt de weergave Alles / Media / Solutions (bij een project of klant: alles van dat project).
+    const opBedrijf = !sp.get('opdracht_id') && !sp.get('client_id')
+    const weergave = opBedrijf ? await leesBedrijfFilter((await getSessionUser().catch(() => null))?.id) : 'alles'
+    const zichtbaar = lijst.filter((o) => pastBijFilter(weergave, (o as { bedrijf?: string | null; merk?: string | null }).bedrijf ?? (o as { merk?: string | null }).merk ?? null))
+    return NextResponse.json({ offertes: zichtbaar.map((o) => ({ ...o, link: publiekeLink(o) })) })
   } catch (e) { return fout(e, 'offertes.GET') }
 }
 

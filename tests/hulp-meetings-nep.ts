@@ -2,6 +2,12 @@
 // een databank in het geheugen (zelfde unieke indexen als de migratie) en
 // nep-API's voor Google Calendar, ClickUp en Resend via een eigen fetch.
 // Moet als EERSTE geïmporteerd worden: vervangt server-only modules.
+//
+// ClickUp staat uit sinds versie 3 (lib/clickup.ts, CLICKUP_UIT): de nep-API
+// blijft bestaan, maar telt elk verzoek (`clickup.verzoeken`), zodat tests
+// kunnen nagaan dat er niets meer naar ClickUp gaat. Taken en bezet komen uit
+// de Agenda van de app (ag_items, ag_toegewezen, ag_personen …, zie
+// `agendaKlaarzetten`).
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import Module from 'module'
@@ -42,8 +48,26 @@ function botsing(tabel: string, rijen: Rij[]): string | null {
     if (uniek('meeting_id', (r) => ['gepland', 'bezig', 'mislukt'].includes(r.status))) return 'klant_meeting_herinnering_actief'
   }
   if (tabel === 'email_messages' && uniek('verzend_sleutel')) return 'email_messages_verzend_sleutel_uniek'
+  // Zoals ag_items_bron_ref_uniek: één taak per bron, zolang ze niet in de prullenbak staat.
+  if (tabel === 'ag_items' && uniek('bron_ref', (r) => r.bron_ref != null && r.verwijderd_op == null)) return 'ag_items_bron_ref_uniek'
+  if (tabel === 'ag_toegewezen') {
+    const w = rijen.map((r) => `${r.item_id}|${r.persoon_id}`)
+    if (new Set(w).size !== w.length) return 'ag_toegewezen_pkey'
+  }
   return null
 }
+
+/** Ingebedde relaties zoals PostgREST ze geeft: select('item_id, ag_personen ( id, naam )'). */
+const RELATIES: Record<string, Record<string, { tabel: string; via: string }>> = {
+  ag_toegewezen: { ag_personen: { tabel: 'ag_personen', via: 'persoon_id' } },
+}
+
+/**
+ * Storingen in de databank: een tabel in `tabellen` geeft een fout op elke
+ * vraag; een tabel in `verliesAntwoord` voert de volgende insert wél uit, maar
+ * het antwoord gaat verloren (zoals een time-out).
+ */
+export const dbStoring = { tabellen: new Set<string>(), verliesAntwoord: new Set<string>() }
 
 /** PostgREST-filter zoals in .or('a.eq.x,and(b.lt."…",c.eq.y)'). */
 function parseOf(s: string): (r: Rij) => boolean {
@@ -97,8 +121,9 @@ class Vraag {
   private enkel: 'single' | 'maybe' | null = null
   private volgorde: { kol: string; op: boolean } | null = null
   private max: number | null = null
+  private kolommen = ''
   constructor(private tabel: string) { if (!tabellen[tabel]) tabellen[tabel] = [] }
-  select() { if (this.soort !== 'select') this.terug = true; return this }
+  select(kol?: string) { if (this.soort !== 'select') this.terug = true; if (typeof kol === 'string') this.kolommen = kol; return this }
   insert(d: any) { this.soort = 'insert'; this.data = d; return this }
   update(d: any) { this.soort = 'update'; this.data = d; return this }
   delete() { this.soort = 'delete'; return this }
@@ -106,6 +131,11 @@ class Vraag {
   neq(k: string, v: any) { this.filters.push((r) => r[k] !== v); return this }
   is(k: string, v: any) { this.filters.push((r) => (v === null ? r[k] == null : r[k] === v)); return this }
   in(k: string, v: any[]) { this.filters.push((r) => v.includes(r[k])); return this }
+  ilike(k: string, patroon: string) {
+    const delen = String(patroon).split('%').map((d) => d.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&'))
+    const re = new RegExp('^' + delen.join('.*') + '$', 'i')
+    this.filters.push((r) => re.test(String(r[k] ?? ''))); return this
+  }
   not(k: string, op: string, v: any) { this.filters.push((r) => !vergelijk(r[k], op, v)); return this }
   gte(k: string, v: any) { this.filters.push((r) => vergelijk(r[k], 'gte', v)); return this }
   lte(k: string, v: any) { this.filters.push((r) => vergelijk(r[k], 'lte', v)); return this }
@@ -120,6 +150,7 @@ class Vraag {
   then(ok: (v: any) => any, nok?: (e: any) => any) { return Promise.resolve().then(() => this.voerUit()).then(ok, nok) }
 
   private voerUit(): { data: any; error: any } {
+    if (dbStoring.tabellen.has(this.tabel)) return { data: null, error: { message: `storing in ${this.tabel}` } }
     const t = tabellen[this.tabel]
     const kopie = (r: Rij) => JSON.parse(JSON.stringify(r))
     const past = (r: Rij) => this.filters.every((f) => f(r))
@@ -131,6 +162,7 @@ class Vraag {
       const fout = botsing(this.tabel, [...t, ...nieuw])
       if (fout) return { data: null, error: { message: `duplicate key value violates unique constraint "${fout}"`, code: '23505' } }
       t.push(...nieuw)
+      if (dbStoring.verliesAntwoord.delete(this.tabel)) return { data: null, error: { message: 'fetch failed' } }
       rijen = nieuw
       if (!this.terug) return { data: null, error: null }
     } else if (this.soort === 'update') {
@@ -149,6 +181,10 @@ class Vraag {
     if (this.volgorde) { const { kol, op } = this.volgorde; rijen = [...rijen].sort((a, b) => (a[kol] < b[kol] ? -1 : a[kol] > b[kol] ? 1 : 0) * (op ? 1 : -1)) }
     if (this.max != null) rijen = rijen.slice(0, this.max)
     const uit = rijen.map(kopie)
+    for (const [naam, rel] of Object.entries(RELATIES[this.tabel] ?? {})) {
+      if (!new RegExp(`\\b${naam}\\s*\\(`).test(this.kolommen)) continue
+      for (const r of uit) if (!(naam in r)) { const doel = (tabellen[rel.tabel] ?? []).find((x) => x.id === r[rel.via]); r[naam] = doel ? kopie(doel) : null }
+    }
     if (this.enkel === 'single') return uit.length === 1 ? { data: uit[0], error: null } : { data: null, error: { message: `JSON object requested, ${uit.length} rows returned` } }
     if (this.enkel === 'maybe') return uit.length > 1 ? { data: null, error: { message: 'meerdere rijen' } } : { data: uit[0] ?? null, error: null }
     return { data: uit, error: null }
@@ -189,6 +225,8 @@ export const google = {
   lijstFout: false,
 }
 export const clickup = {
+  /** Elk verzoek naar api.clickup.com. Sinds versie 3 hoort dit altijd 0 te blijven. */
+  verzoeken: 0,
   taken: new Map<string, Rij>(), aangemaakt: 0, volgnr: 0,
   verliesAntwoord: false,
   /** Taken in de werkruimte (voor bezet): { id, name, start_date, due_date, assignees }. */
@@ -288,6 +326,7 @@ async function nepFetch(input: any, init: any = {}): Promise<Response> {
   }
 
   if (url.host === 'api.clickup.com') {
+    clickup.verzoeken++
     const p = url.pathname.replace('/api/v2', '')
     if (p === '/team') return clickup.teamFout ? json({ err: 'Team not authorized', ECODE: 'OAUTH_027' }, 401) : json({ teams: [{ id: 'T1', members: clickup.leden }] })
     if (p === '/team/T1/task') {
@@ -358,6 +397,62 @@ async function nepFetch(input: any, init: any = {}): Promise<Response> {
   throw new Error(`Onverwachte fetch naar ${url.host}`)
 }
 globalThis.fetch = nepFetch as typeof fetch
+
+// ── Agenda van de app (versie 3: vervangt ClickUp) ───────────────────────────
+
+/** Vaste id's voor de personen, mappen en lijsten van de agenda in de tests. */
+export const AG = {
+  BRAM: 'f0000000-0000-4000-8000-0000000000b1',
+  MARCO: 'f0000000-0000-4000-8000-0000000000b2',
+  CHIARA: 'f0000000-0000-4000-8000-0000000000b3',
+  MAP_NGM: 'f1000000-0000-4000-8000-000000000001',
+  MAP_NGS: 'f1000000-0000-4000-8000-000000000002',
+  LIJST_NGM: 'f2000000-0000-4000-8000-000000000001',
+  LIJST_NGS: 'f2000000-0000-4000-8000-000000000002',
+  LIJST_AANVRAGEN: 'f2000000-0000-4000-8000-000000000003',
+  LIJST_KALENDER: 'f2000000-0000-4000-8000-000000000004',
+}
+
+/**
+ * Zet de agenda klaar: Bram, Marco en Chiara als personen met een account (en
+ * hun oude ClickUp-id, de brug voor de Google-koppelingen), de mappen
+ * NextGenMedia en NextGenSolutions met hun lijst, en de lijst "Aanvragen".
+ */
+export function agendaKlaarzetten(personen: Partial<Record<'BRAM' | 'MARCO' | 'CHIARA', Partial<Rij>>> = {}) {
+  tabellen.ag_personen = [
+    { id: AG.BRAM, user_id: 'u-bram', naam: 'Bram Reinquin', email: 'bram@nextgenmedia.be', clickup_id: 200511713, actief: true, ...personen.BRAM },
+    { id: AG.MARCO, user_id: 'u-marco', naam: 'Marco Castermans', email: 'marco@nextgenmedia.be', clickup_id: 106693123, actief: true, ...personen.MARCO },
+    { id: AG.CHIARA, user_id: 'u-chiara', naam: 'Chiara Walmagh', email: 'chiara@nextgenmedia.be', clickup_id: 200511716, actief: true, ...personen.CHIARA },
+  ]
+  tabellen.ag_mappen = [
+    { id: AG.MAP_NGM, naam: 'NextGenMedia', verwijderd_op: null },
+    { id: AG.MAP_NGS, naam: 'NextGenSolutions', verwijderd_op: null },
+  ]
+  tabellen.ag_lijsten = [
+    { id: AG.LIJST_KALENDER, naam: 'Contentkalender', map_id: AG.MAP_NGM, volgorde: 0, verwijderd_op: null },
+    { id: AG.LIJST_NGM, naam: 'NextGenMedia', map_id: AG.MAP_NGM, volgorde: 1, verwijderd_op: null },
+    { id: AG.LIJST_AANVRAGEN, naam: 'Aanvragen', map_id: AG.MAP_NGM, volgorde: 2, verwijderd_op: null },
+    { id: AG.LIJST_NGS, naam: 'NextGenSolutions', map_id: AG.MAP_NGS, volgorde: 1, verwijderd_op: null },
+  ]
+  tabellen.ag_items = []
+  tabellen.ag_toegewezen = []
+}
+
+/** De (niet verwijderde) agendataak met deze terugverwijzing. */
+export const appTaak = (ref: string): Rij | undefined => (tabellen.ag_items ?? []).find((i) => i.bron_ref === ref && !i.verwijderd_op)
+/** Wie op een agendataak staat (ag_personen.id). */
+export const wieOp = (itemId: string): string[] => (tabellen.ag_toegewezen ?? []).filter((t) => t.item_id === itemId).map((t) => t.persoon_id)
+
+/** Een item in de agenda dat tijd inneemt (of niet), toegewezen aan één persoon. */
+export function agendaItem(persoonId: string, titel: string, start: string | null, eind: string | null, extra: Rij = {}): Rij {
+  const item: Rij = {
+    id: randomUUID(), soort: 'taak', titel, status: 'open', start_op: start, eind_op: eind, deadline_op: null, heel_dag: false,
+    verwijderd_op: null, afgerond_op: null, clickup_id: null, bron_ref: null, lijst_id: null, ...extra,
+  }
+  ;(tabellen.ag_items ??= []).push(item)
+  ;(tabellen.ag_toegewezen ??= []).push({ item_id: item.id, persoon_id: persoonId })
+  return item
+}
 
 // ── Modules vervangen ────────────────────────────────────────────────────────
 

@@ -2,7 +2,7 @@
 // Pure regels: veilig in server- en clientcomponenten.
 //
 // NextGen Agency BV werkt met twee handelsnamen die als aparte bedrijven
-// werken: NextGen Media (marketing) en NextGen Solutions (automatisatie).
+// werken: NextGenMedia (marketing) en NextGenSolutions (automatisatie).
 // "Algemeen" is voor wat bij geen van beide hoort (aankopen, kantoor).
 // De catalogus en de bedrijven staan in de databank (Instellingen → Diensten);
 // de standaardlijsten hieronder zijn enkel een terugval als die niet leesbaar is.
@@ -50,8 +50,8 @@ export const SOLUTIONS = 'nextgensolutions'
 export const ALGEMEEN = 'algemeen'
 
 export const STANDAARD_BEDRIJVEN: BedrijfRij[] = [
-  { slug: MEDIA, naam: 'NextGen Media', handelsnaam: 'NextGenMedia', kort: 'Media', kleur: '#0F0F0F', volgorde: 1, actief: true },
-  { slug: SOLUTIONS, naam: 'NextGen Solutions', handelsnaam: 'NextGenSolutions', kort: 'Solutions', kleur: '#3B82F6', volgorde: 2, actief: true },
+  { slug: MEDIA, naam: 'NextGenMedia', handelsnaam: 'NextGenMedia', kort: 'Media', kleur: '#0F0F0F', volgorde: 1, actief: true },
+  { slug: SOLUTIONS, naam: 'NextGenSolutions', handelsnaam: 'NextGenSolutions', kort: 'Solutions', kleur: '#3B82F6', volgorde: 2, actief: true },
   { slug: ALGEMEEN, naam: 'Algemeen', handelsnaam: 'NextGen Agency BV', kort: 'Algemeen', kleur: '#6B7280', volgorde: 3, actief: true },
 ]
 
@@ -294,7 +294,7 @@ export function aanvraagBedrijf(soort: string, type: string): typeof MEDIA | typ
 export function aanvraagGroepen<T extends { key: string }>(soort: string, lijst: T[]): { sleutel: string; titel: string; items: T[] }[] {
   const titel = soort === 'consultancy'
     ? { media: 'Marketing', solutions: 'Bedrijfsprocessen en automatisatie', anders: 'Iets anders' }
-    : { media: 'Marketing en content · NextGen Media', solutions: 'Automatisatie en software · NextGen Solutions', anders: 'Iets anders' }
+    : { media: 'Marketing en content · NextGenMedia', solutions: 'Automatisatie en software · NextGenSolutions', anders: 'Iets anders' }
   const groepen = [
     { sleutel: 'media', titel: titel.media, items: lijst.filter((x) => aanvraagBedrijf(soort, x.key) === MEDIA) },
     { sleutel: 'solutions', titel: titel.solutions, items: lijst.filter((x) => aanvraagBedrijf(soort, x.key) === SOLUTIONS) },

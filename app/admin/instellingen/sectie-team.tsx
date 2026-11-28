@@ -69,7 +69,7 @@ export function SectieTeam() {
   return (
     <div className="space-y-4">
       <div className="card-base space-y-3">
-        <Kop titel="Team in de klantapp" tekst="Wie ziet de klant bij “Kies jouw expert” (diensten en consultancy aanvragen) en bij “Met wie?” (meeting boeken)? Een gekozen teamlid krijgt de ClickUp-taak toegewezen. Wijzigingen worden meteen bewaard." />
+        <Kop titel="Team in de klantapp" tekst="Wie ziet de klant bij “Kies jouw expert” (diensten en consultancy aanvragen) en bij “Met wie?” (meeting boeken)? Een gekozen teamlid krijgt de taak in de agenda. Wijzigingen worden meteen bewaard." />
         <div className="rounded-xl border border-gray-200 p-3 space-y-2">
           <p className="text-sm font-medium">Kies jouw expert bij diensten</p>
           <div className="flex flex-col sm:flex-row gap-2">
@@ -123,16 +123,9 @@ export function SectieTeam() {
                     <option value="">Standaardagenda van klantboekingen</option>
                     {d.agendas.map((a) => <option key={a.id} value={a.id} disabled={!a.gekoppeld}>{a.naam}{a.gekoppeld ? '' : ' (koppeling verlopen)'}</option>)}
                   </select>
-                  <p className="text-[11px] text-gray-500 mt-1">Zonder eigen agenda: de standaardagenda, en de ClickUp-meetings van deze persoon blokkeren ook.</p>
+                  <p className="text-[11px] text-gray-500 mt-1">Zonder eigen agenda: de standaardagenda, en de items met uur in de agenda van deze persoon blokkeren ook.</p>
                 </div>
               )}
-              <div>
-                <label className="block text-[11px] font-medium text-gray-600 mb-1" htmlFor={`cu-${l.id}`}>ClickUp-gebruiker (krijgt de taak)</label>
-                <select id={`cu-${l.id}`} className={INP} value={l.clickup_user_id ?? ''} onChange={(e) => zetLid(l, { clickup_user_id: e.target.value ? Number(e.target.value) : null })}>
-                  <option value="">Niet gekoppeld</option>
-                  {d.clickupLeden.map((c) => <option key={c.id} value={c.id}>{c.naam}</option>)}
-                </select>
-              </div>
               <Link href={`/admin/personeel/${l.id}`} className="inline-block text-xs text-gray-500 underline">Dossier en expertises</Link>
             </div>
           </li>

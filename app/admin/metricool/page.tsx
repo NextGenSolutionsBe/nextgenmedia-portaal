@@ -11,6 +11,7 @@ import { Statistieken } from '@/app/portal/metricool/statistieken'
 import { MetricoolClient } from './metricool-client'
 import { Overzicht, type OverzichtRij } from './overzicht'
 import { BijwerkenKnop } from './bijwerken-knop'
+import { bedrijfBlok } from '@/lib/bedrijven/pagina-blok'
 
 type Zoek = { tab?: string; klant?: string; periode?: string; netwerk?: string }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -23,6 +24,9 @@ const plusDagen = (d: string, n: number) => { const x = new Date(`${d}T12:00:00Z
  * Alle cijfers komen uit onze databank; de planner haalt ze bij Metricool.
  */
 export default async function MetricoolPage({ searchParams }: { searchParams: Zoek }) {
+  // Hoort enkel bij NextGenMedia: in de weergave van het andere bedrijf niet tonen.
+  const blok = await bedrijfBlok('nextgenmedia')
+  if (blok) return blok
   if (!(await magIk('metricool', 'bekijken'))) redirect('/admin')
   const tab = searchParams.tab === 'planning' ? 'planning' : 'statistieken'
   const soort: PeriodeSoort = PERIODES.some((p) => p.key === searchParams.periode) ? (searchParams.periode as PeriodeSoort) : '30d'

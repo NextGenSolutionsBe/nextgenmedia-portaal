@@ -369,8 +369,7 @@ function AssignmentCard({
         )}
       </div>
 
-      {/* ClickUp-sync (opdracht → ClickUp, AI-naammatching voor toewijzing) */}
-      <ClickupSync assignmentId={a.id} synced={!!a.clickup_task_id} assignee={a.clickup_assignee ?? null} />
+      {/* ClickUp-sync staat uit (werking v3): ClickUp is uit de app, het blok wordt niet meer getoond. */}
     </div>
   )
 }

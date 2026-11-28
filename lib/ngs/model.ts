@@ -1,6 +1,6 @@
 // NextGenSolutions — eigen pipeline en cijfers. Puur (client én server),
 // getest in tests/ngs.test.ts. Staat los van de rest van de app: geen klanten,
-// projecten of facturen, enkel deals van NextGen Solutions.
+// projecten of facturen, enkel deals van NextGenSolutions.
 
 import { leesGetal } from '@/lib/getal'
 import { BRONNEN_LIJST, isBronKey, bronNaam, VERLIES_REDENEN } from '@/lib/sales/bronnen'

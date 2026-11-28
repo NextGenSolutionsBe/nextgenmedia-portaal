@@ -23,7 +23,7 @@ export async function kaartVanContract(admin: Admin, contractId: string): Promis
 /**
  * De verantwoordelijke van een contract zetten = die van zijn projectkaart (de
  * kaart komt er als ze nog ontbreekt). Een open taak "contract tegentekenen" in
- * ClickUp gaat mee naar de nieuwe verantwoordelijke.
+ * de agenda gaat mee naar de nieuwe verantwoordelijke.
  */
 export async function zetContractVerantwoordelijke(admin: Admin, contractId: string, waarde: unknown, door: string | null): Promise<{ verantwoordelijke: ContractVerantwoordelijke; kaartId: string }> {
   const v = contractVerantwoordelijke(waarde)
@@ -43,15 +43,15 @@ export async function zetContractVerantwoordelijke(admin: Admin, contractId: str
   return { verantwoordelijke: v, kaartId: kaart.id }
 }
 
-/** Een open tegenteken-taak in ClickUp naar de (nieuwe) verantwoordelijke. */
+/** Een open tegenteken-taak in de agenda naar de (nieuwe) verantwoordelijke. */
 async function verzetTegentekenTaak(admin: Admin, contractId: string, kaartId: string, v: ContractVerantwoordelijke): Promise<void> {
-  const { data } = await admin.from('opdracht_taken').select('id, clickup_assignee_id').eq('aanvraag_sleutel', tegentekenSleutel(contractId)).is('afgerond_op', null)
-  const taken = (data ?? []) as { id: string; clickup_assignee_id: number | null }[]
+  const { data } = await admin.from('opdracht_taken').select('id, persoon_id').eq('aanvraag_sleutel', tegentekenSleutel(contractId)).is('afgerond_op', null)
+  const taken = (data ?? []) as { id: string; persoon_id: string | null }[]
   if (!taken.length) return
   const opties = await leadTaakOpties(admin, null, taakVoorWie(v, null))
   if (!opties.ingesteld || !opties.standaard) return
   for (const t of taken) {
-    if (t.clickup_assignee_id === opties.standaard) continue
+    if (t.persoon_id === opties.standaard) continue
     await opdrachtTaakVerantwoordelijke(admin, kaartId, t.id, opties.standaard)
   }
 }

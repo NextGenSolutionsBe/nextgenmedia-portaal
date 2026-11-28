@@ -11,8 +11,8 @@ type Pipeline = {
   brochure_filename: string | null
   reminder_from: string | null
   reminder_reply_to: string | null
-  /** ClickUp-lijst waar de afspraaktaken van dit merk in komen. */
-  clickup_list_id?: string | null
+  /** Lijst in de Agenda waar de taken en afspraken van dit merk in komen. */
+  ag_lijst_id?: string | null
   /** Intern adres dat bij elke nieuwe afspraak van dit merk een melding krijgt. */
   notify_email?: string | null
   /** Heeft dit merk een eigen Resend-sleutel in de omgeving staan? */
@@ -52,8 +52,7 @@ export function ReminderSettings({ onClose }: { onClose: () => void }) {
   }, [])
   useEffect(() => { load() }, [load])
 
-  // De ClickUp-lijsten los laden: zijn die traag of niet ingesteld, dan staat
-  // de rest van het paneel er al.
+  // De lijsten van de agenda los laden: zijn die traag, dan staat de rest van het paneel er al.
   useEffect(() => {
     fetch('/api/admin/sales/clickup-opties')
       .then((r) => r.json())
@@ -184,7 +183,7 @@ export function ReminderSettings({ onClose }: { onClose: () => void }) {
               </p>
             </div>
 
-            {/* ── ClickUp & interne melding per merk ─────────────────────── */}
+            {/* ── Lijst in de agenda & interne melding per merk ───────────── */}
             <div className="border-t border-gray-100 pt-4 space-y-4">
               <div>
                 <label className="block text-xs font-medium text-gray-600 mb-1">
@@ -201,22 +200,17 @@ export function ReminderSettings({ onClose }: { onClose: () => void }) {
 
               <div>
                 <label className="block text-xs font-medium text-gray-600 mb-1">
-                  ClickUp-lijst voor afspraken van {p.name}
+                  Lijst in de agenda voor {p.name}
                 </label>
-                <select className="input-base" value={p.clickup_list_id ?? ''}
-                  onChange={(e) => set({ clickup_list_id: e.target.value })}>
-                  <option value="">Geen ClickUp-taak aanmaken</option>
-                  {/* Een opgeslagen lijst die (even) niet in ClickUp gevonden wordt
-                      blijft zichtbaar, anders zou openen+opslaan hem stilletjes wissen. */}
-                  {p.clickup_list_id && !lijsten.some((l) => l.id === p.clickup_list_id) && (
-                    <option value={p.clickup_list_id}>Huidige lijst ({p.clickup_list_id})</option>
-                  )}
+                <select className="input-base" value={p.ag_lijst_id ?? ''}
+                  onChange={(e) => set({ ag_lijst_id: e.target.value || null })}>
+                  <option value="">Standaard (de lijst {p.name} in de agenda)</option>
                   {lijsten.map((l) => <option key={l.id} value={l.id}>{l.pad}</option>)}
                 </select>
                 <p className="text-[11px] text-gray-500 mt-1">
                   {clickupIngesteld
-                    ? 'Elke geboekte afspraak wordt hier als taak gezet, toegewezen aan de closer van de gekozen agenda, met de afspraakdatum als deadline. Verzetten en annuleren bewegen mee.'
-                    : 'De ClickUp-koppeling is niet ingesteld (CLICKUP_API_KEY ontbreekt of hapert) — er kunnen nu geen lijsten opgehaald en geen taken aangemaakt worden.'}
+                    ? 'Taken uit de app (Command Center, Projecten, tegentekenen) en geboekte afspraken komen in deze lijst, bij wie ze moet doen.'
+                    : 'De lijsten van de agenda konden niet geladen worden.'}
                 </p>
               </div>
             </div>

@@ -1,18 +1,14 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { sendEmail, baseUrl } from '@/lib/email'
-import {
-  clickupConfigured, maakAfspraakTaak, werkAfspraakTaakBij, annuleerAfspraakTaak, isTaskGone,
-} from '@/lib/clickup'
+import { maakAppTaak, appTaakMetRef, werkAppTaakBij, zetAppToegewezen, verwijderAppTaak } from '@/lib/agenda/app-taken-server'
 import type { SalesPipeline } from '@/lib/sales/pipelines'
 
 /**
  * Wat er ná een geslaagde boeking nog moet gebeuren, buiten Google Calendar:
  *
- *  1. Een taak in de ClickUp-"agenda" van het merk (NextGenMedia-lijst of
- *     NextGenSolutions-lijst), toegewezen aan de closer van de gekozen agenda
- *     (Bram of Marco). Het team beheert alles in ClickUp; zonder deze taak
- *     bestaat de afspraak daar niet.
+ *  1. Een afspraak in de Agenda van de app (lijst van het merk), toegewezen
+ *     aan de closer van de gekozen agenda (sinds versie 3: geen ClickUp meer).
  *  2. Een interne melding naar het merk-adres (info@nextgenmedia.be of
  *     info@nextgensolutions.be): "er is een afspraak ingeboekt", met datum,
  *     tijd en alle gegevens. Dit is een mail naar het eigen bedrijf — de
@@ -20,7 +16,7 @@ import type { SalesPipeline } from '@/lib/sales/pipelines'
  *     klanten, en die krijgen hun uitnodiging via Google Calendar.
  *
  * Alles hier is BEST-EFFORT: de afspraak staat al in de database en in Google.
- * Hapert ClickUp of de mail, dan komt dat als waarschuwing terug naar het
+ * Hapert de agenda of de mail, dan komt dat als waarschuwing terug naar het
  * scherm, maar de boeking blijft gewoon staan.
  */
 
@@ -46,7 +42,7 @@ const fmtUur = (ms: number) => new Date(ms).toLocaleTimeString('nl-BE', {
   timeZone: 'Europe/Brussels', hour: '2-digit', minute: '2-digit',
 })
 
-/** Taaknaam in ClickUp: kort, herkenbaar, op alfabet vindbaar op bedrijf. */
+/** Naam in de agenda: kort, herkenbaar, op alfabet vindbaar op bedrijf. */
 export function taakNaam(g: Pick<AfspraakGegevens, 'bedrijf' | 'contact'>): string {
   return `Afspraak: ${g.bedrijf}${g.contact ? ` — ${g.contact}` : ''}`
 }
@@ -66,8 +62,19 @@ export function taakOmschrijving(g: AfspraakGegevens, merkNaam: string): string 
   return r.join('\n')
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const adminDb = () => createAdminSupabaseClient() as any
+const ref = (apptId: string) => `afspraak:${apptId}`
+
+/** De closer van de agenda als persoon in de agenda (via het ClickUp-id dat aan de agenda hangt). */
+async function persoonVoorAgenda(assigneeId: number | null): Promise<string | null> {
+  if (!assigneeId) return null
+  const { data } = await adminDb().from('ag_personen').select('id').eq('clickup_id', String(assigneeId)).maybeSingle()
+  return (data as { id?: string } | null)?.id ?? null
+}
+
 /**
- * ClickUp-taak aanmaken en het taak-id op de afspraak bewaren.
+ * De afspraak in de agenda van de app zetten (één per afspraak, vaste ref).
  * Geeft een waarschuwing (string) terug als er iets niet lukte, anders null.
  */
 export async function maakClickupTaak(
@@ -75,59 +82,57 @@ export async function maakClickupTaak(
   assigneeId: number | null,
   g: AfspraakGegevens,
 ): Promise<string | null> {
-  if (!pipeline?.clickup_list_id) {
-    // Geen lijst ingesteld voor dit merk → bewust stil: dat is een keuze, geen fout.
-    return null
-  }
-  if (!clickupConfigured()) return 'ClickUp is niet ingesteld (CLICKUP_API_KEY ontbreekt) — geen taak aangemaakt.'
   try {
-    const taskId = await maakAfspraakTaak(pipeline.clickup_list_id, {
-      naam: taakNaam(g),
-      omschrijving: taakOmschrijving(g, pipeline.name),
-      startMs: g.startMs,
-      eindMs: g.endMs,
-      assigneeId,
+    const persoon = await persoonVoorAgenda(assigneeId)
+    await maakAppTaak(adminDb(), {
+      bron_ref: ref(g.apptId), soort: 'meeting', titel: taakNaam(g), beschrijving: taakOmschrijving(g, pipeline?.name ?? ''),
+      start_op: new Date(g.startMs).toISOString(), eind_op: new Date(g.endMs).toISOString(),
+      lijst: pipeline?.key === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia',
+      toegewezen: persoon ? [persoon] : [], gemaakt_door: g.setterEmail, meet_url: g.meetUrl, locatie: g.adres,
     })
-    const admin = createAdminSupabaseClient()
-    // Kolom kan op een oudere installatie ontbreken; dan is de taak er wel,
-    // alleen de koppeling niet. Geen reden om de gebruiker lastig te vallen.
-    await admin.from('sales_appointments').update({ clickup_task_id: taskId }).eq('id', g.apptId)
     return null
   } catch (e) {
-    return `De afspraak staat geboekt, maar de ClickUp-taak is niet gelukt: ${e instanceof Error ? e.message : 'onbekende fout'}`
+    return `De afspraak staat geboekt, maar ze staat niet in de agenda: ${e instanceof Error ? e.message : 'onbekende fout'}`
   }
 }
 
-/** Bij verzetten of leadwissel: de bestaande taak laten meebewegen. */
+/** Bij verzetten, merk- of agendawissel: de afspraak in de agenda laten meebewegen (of alsnog maken). */
 export async function werkClickupTaakBij(
-  taskId: string | null,
+  _taskId: string | null,
   pipeline: SalesPipeline | null,
   g: AfspraakGegevens,
+  assigneeId?: number | null,
 ): Promise<string | null> {
-  if (!taskId || !clickupConfigured()) return null
+  void _taskId
   try {
-    await werkAfspraakTaakBij(taskId, {
-      naam: taakNaam(g),
-      omschrijving: taakOmschrijving(g, pipeline?.name ?? ''),
-      startMs: g.startMs,
-      eindMs: g.endMs,
+    const al = await appTaakMetRef(adminDb(), ref(g.apptId))
+    if (!al) return maakClickupTaak(pipeline, assigneeId ?? null, g)
+    await werkAppTaakBij(adminDb(), al.id, {
+      titel: taakNaam(g), beschrijving: taakOmschrijving(g, pipeline?.name ?? ''),
+      start_op: new Date(g.startMs).toISOString(), eind_op: new Date(g.endMs).toISOString(), meet_url: g.meetUrl, locatie: g.adres,
     })
+    if (assigneeId !== undefined) {
+      const persoon = await persoonVoorAgenda(assigneeId ?? null)
+      if (persoon) await zetAppToegewezen(adminDb(), al.id, [persoon])
+    }
     return null
   } catch (e) {
-    if (isTaskGone(e)) return null // handmatig verwijderd in ClickUp — prima
-    return `Verzet in de app en in Google, maar de ClickUp-taak is niet bijgewerkt: ${e instanceof Error ? e.message : 'onbekende fout'}`
+    return `Verzet in de app en in Google, maar de agenda is niet bijgewerkt: ${e instanceof Error ? e.message : 'onbekende fout'}`
   }
 }
 
-/** Bij annuleren: de taak dichtzetten met [GEANNULEERD] ervoor. */
-export async function sluitClickupTaak(taskId: string | null): Promise<string | null> {
-  if (!taskId || !clickupConfigured()) return null
+/** Bij annuleren: de afspraak (en een oude kopie uit ClickUp) naar de prullenbak van de agenda. */
+export async function sluitClickupTaak(apptId: string | null, oudeClickupTaak: string | null = null): Promise<string | null> {
   try {
-    await annuleerAfspraakTaak(taskId)
+    const db = adminDb()
+    if (apptId) {
+      const al = await appTaakMetRef(db, ref(apptId))
+      if (al) await verwijderAppTaak(db, al.id, 'De app (afspraak geannuleerd)')
+    }
+    if (oudeClickupTaak) await db.from('ag_items').update({ verwijderd_op: new Date().toISOString(), verwijderd_door: 'De app (afspraak geannuleerd)' }).eq('clickup_id', oudeClickupTaak).is('verwijderd_op', null)
     return null
   } catch (e) {
-    if (isTaskGone(e)) return null
-    return `Geannuleerd, maar de ClickUp-taak kon niet dichtgezet worden: ${e instanceof Error ? e.message : 'onbekende fout'}`
+    return `Geannuleerd, maar de agenda kon niet bijgewerkt worden: ${e instanceof Error ? e.message : 'onbekende fout'}`
   }
 }
 

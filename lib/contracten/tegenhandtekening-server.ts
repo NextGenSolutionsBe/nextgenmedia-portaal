@@ -33,7 +33,7 @@ export class TegentekenFout extends Error {
   constructor(message: string, public status = 400) { super(message) }
 }
 
-/** Vaste sleutel per contract voor de ClickUp-taak (één taak, ook bij herhaald proberen). */
+/** Vaste sleutel per contract voor de taak (één taak, ook bij herhaald proberen). */
 export function tegentekenSleutel(contractId: string): string {
   const h = createHash('sha256').update(`tegenteken:${contractId}`).digest('hex')
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${((parseInt(h.slice(16, 18), 16) & 0x3f) | 0x80).toString(16)}${h.slice(18, 20)}-${h.slice(20, 32)}`
@@ -128,7 +128,7 @@ export async function naTegentekenen(admin: Admin, contractId: string, door: { u
   await sluitTegentekenTaak(admin, contractId).catch(() => null)
 }
 
-/** Zodra de klant tekende: één ClickUp-taak op de projectkaart, voor de verantwoordelijke. */
+/** Zodra de klant tekende: één taak in de agenda, op de projectkaart, voor de verantwoordelijke. */
 export async function maakTegentekenTaak(admin: Admin, contractId: string): Promise<void> {
   const { data: c } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
   if (!c || !moetTegentekenen(c)) return
@@ -143,19 +143,18 @@ export async function maakTegentekenTaak(admin: Admin, contractId: string): Prom
   const t = tegentekenTaak({ klant, titel: String(c.title ?? 'Contract'), ondertekenaar: c.signer_name ?? null, op: c.signed_at ?? null, url: `${baseUrl()}/admin/contracts/${contractId}/tegentekenen` })
   try {
     const opties = await leadTaakOpties(admin, null, taakVoorWie(kaart.verantwoordelijke, null))
-    if (!opties.ingesteld) throw new Error('ClickUp is niet gekoppeld')
-    const assignee = opties.standaard ?? opties.leden.find((l) => /^bram\b/i.test(l.naam))?.id ?? null
-    if (!assignee) throw new Error('geen ClickUp-lid gevonden om de taak aan toe te wijzen')
+        const assignee = opties.standaard ?? opties.leden.find((l) => /^bram\b/i.test(l.naam))?.id ?? null
+    if (!assignee) throw new Error('niemand in de agenda gevonden om de taak aan toe te wijzen')
     await maakOpdrachtTaak(admin, kaart.id, {
       omschrijving: t.omschrijving, notitie: t.notitie, deadline: werkdagenLater(vandaagISO(), 2),
       assignee_id: assignee, merk: kaart.merk === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia', aanvraag_sleutel: tegentekenSleutel(contractId),
     }, { userId: null, email: null })
   } catch (e) {
-    await voegNotitieToe(admin, kaart.id, `De taak "${t.omschrijving}" kon niet in ClickUp (${e instanceof Error ? e.message : 'onbekende fout'}). Het contract staat wel bij "Contracten tegentekenen" in het Command Center.`, 'systeem', null).catch(() => null)
+    await voegNotitieToe(admin, kaart.id, `De taak "${t.omschrijving}" kon niet in de agenda (${e instanceof Error ? e.message : 'onbekende fout'}). Het contract staat wel bij "Contracten tegentekenen" in het Command Center.`, 'systeem', null).catch(() => null)
   }
 }
 
-/** De taak "contract tegentekenen" afvinken (ook in ClickUp), als ze nog open staat. */
+/** De taak "contract tegentekenen" afvinken (ook in de agenda), als ze nog open staat. */
 export async function sluitTegentekenTaak(admin: Admin, contractId: string): Promise<void> {
   const { data } = await admin.from('opdracht_taken').select('id').eq('aanvraag_sleutel', tegentekenSleutel(contractId)).is('afgerond_op', null)
   for (const t of (data ?? []) as { id: string }[]) {

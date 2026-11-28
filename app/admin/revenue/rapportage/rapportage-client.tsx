@@ -86,7 +86,7 @@ function Tabel<T extends { sleutel: string }>({ rijen, kolommen, onKlik, standaa
   )
 }
 
-export function RapportageClient() {
+export function RapportageClient({ startBedrijf = '' }: { startBedrijf?: string } = {}) {
   const [data, setData] = useState<Data | null>(null)
   const [fout, setFout] = useState<string | null>(null)
   const [preset, setPreset] = useState('dit_jaar')
@@ -94,7 +94,7 @@ export function RapportageClient() {
   const [van, setVan] = useState(''); const [tot, setTot] = useState('')
   const [dienst, setDienst] = useState(''); const [klant, setKlant] = useState('')
   const [status, setStatus] = useState<FeitStatus | ''>(''); const [type, setType] = useState<'' | 'eenmalig' | 'terugkerend'>('')
-  const [bedrijf, setBedrijf] = useState('')
+  const [bedrijf, setBedrijf] = useState(startBedrijf ?? '')
   const [gran, setGran] = useState<Gran>('maand')
   const [lijnen, setLijnen] = useState<string[]>([])
   const [toonTotaal, setToonTotaal] = useState(true)

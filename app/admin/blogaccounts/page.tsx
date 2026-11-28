@@ -1,8 +1,12 @@
 export const dynamic = 'force-dynamic'
 
 import { BlogAccountsManager } from './blog-accounts-manager'
+import { bedrijfBlok } from '@/lib/bedrijven/pagina-blok'
 
-export default function BlogAccountsPage() {
+export default async function BlogAccountsPage() {
+  // Hoort enkel bij NextGenMedia: in de weergave van het andere bedrijf niet tonen.
+  const blok = await bedrijfBlok('nextgenmedia')
+  if (blok) return blok
   return (
     <div className="space-y-6 animate-fade-in">
       <div>

@@ -1,26 +1,26 @@
 // Aanvragen — diensten en consultancy vanuit het klantportaal. Echte code
-// (lib/aanvragen/*, lib/clickup.ts) tegen een nagebootste databank, opslag en
-// ClickUp (tests/hulp-meetings-nep.ts).
+// (lib/aanvragen/*, lib/agenda/app-taken-server.ts) tegen een nagebootste
+// databank en opslag (tests/hulp-meetings-nep.ts). Sinds versie 3 (28 nov 2026)
+// komt elke aanvraag als taak in de Agenda van de app; er gaat niets naar ClickUp.
 //
 //   npx tsx tests/aanvragen.test.ts
 
-import { tabellen, nepDb, clickup, resend } from './hulp-meetings-nep'
+import { tabellen, nepDb, clickup, resend, dbStoring, agendaKlaarzetten, appTaak, wieOp, AG } from './hulp-meetings-nep'
 import assert from 'node:assert/strict'
 import {
   DIENSTEN, CONSULTANCY, valideerAanvraag, relevanteExperts, vindType, clickupNaam, clickupOmschrijving, VORM_MET_ADRES, STATUS, type ExpertBron,
 } from '../lib/aanvragen/model'
 import { padVanKlant, bouwPad } from '../lib/aanvragen/bestanden'
-import { NAKIJKEN, wisOngevraagdeVervaldatum } from '../lib/clickup'
-import { deadlineMs } from '../lib/sales/lead-taken'
+import { clickupConfigured } from '../lib/clickup'
+import { zoneNaarIso } from '../lib/meetings/model'
 import {
-  maakAanvraag, expertsVoor, aanvragenVanKlant, aanvraagVanKlant, klantBeslistOfferte, klantTrektIn, teamActie, teamDetail, AanvraagFout, CLICKUP_LIJST, type AanvraagRij,
+  maakAanvraag, expertsVoor, aanvragenVanKlant, aanvraagVanKlant, klantBeslistOfferte, klantTrektIn, teamActie, teamDetail, stapClickup, AanvraagFout, CLICKUP_LIJST, type AanvraagRij,
 } from '../lib/aanvragen/server'
 
 let n = 0
 const test = async (naam: string, fn: () => Promise<void> | void) => { await fn(); n++; console.log(`  ✓ ${naam}`) }
 const db = nepDb as never
 process.env.NEXT_PUBLIC_SITE_URL = 'https://app.nextgenmedia.be'
-NAKIJKEN.wachtMs = 0
 
 const KLANT = 'c0000000-0000-4000-8000-0000000000a1'
 const ANDER = 'c0000000-0000-4000-8000-0000000000b2'
@@ -30,13 +30,17 @@ const p = (id: string, voornaam: string, achternaam: string, expertises: string[
 const BRAM = 'e0000000-0000-4000-8000-000000000001', MARCO = 'e0000000-0000-4000-8000-000000000002', PJ = 'e0000000-0000-4000-8000-000000000003'
 const SENNE = 'e0000000-0000-4000-8000-000000000004', CHIARA = 'e0000000-0000-4000-8000-000000000005', STUDENT = 'e0000000-0000-4000-8000-000000000006'
 tabellen.personeel = [
-  p(BRAM, 'Bram', 'Reinquin', ['marketing', 'foto_video', 'sales', 'branding', 'seo', 'meta_ads'], { profielfoto_pad: 'fotos/bram.jpg', expert_rollen: ['Zaakvoerder'], clickup_user_id: 200511713 }),
+  p(BRAM, 'Bram', 'Reinquin', ['marketing', 'foto_video', 'sales', 'branding', 'seo', 'meta_ads'], { profielfoto_pad: 'fotos/bram.jpg', expert_rollen: ['Zaakvoerder'], auth_user_id: 'u-bram' }),
   p(MARCO, 'Marco', 'Castermans', ['ai', 'websites', 'seo', 'google_ads'], { email: 'marco@nextgenmedia.be' }),
   p(PJ, 'Pieter-Jan', 'Vanstraelen', ['campagnes', 'performance']),
   p(SENNE, 'Senne', 'Wellens', ['grafisch']),
-  p(CHIARA, 'Chiara', 'Walmagh', ['social', 'branding'], { clickup_user_id: 200511716 }),
+  p(CHIARA, 'Chiara', 'Walmagh', ['social', 'branding']),
   p(STUDENT, 'Alida', 'Daans', ['foto_video'], { expert_zichtbaar: false }),
 ]
+// De agenda: Bram vinden we op zijn account, Marco op zijn e-mailadres (andere naam in de agenda), Chiara op haar naam.
+agendaKlaarzetten({ BRAM: { naam: 'Bram R.' }, MARCO: { naam: 'M. Castermans' } })
+const ref = (a: { id: string }) => `ngm-aanvraag:${a.id}`
+const taakVan = (a: { id: string }) => appTaak(ref(a))!
 tabellen.klant_aanvragen = []
 tabellen.klant_aanvraag_bestanden = []
 const vandaag = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
@@ -121,7 +125,7 @@ async function main() {
     assert.deepEqual((await expertsVoor(db, 'consultancy', 'ai_workshop')).map((x) => x.naam), ['Marco Castermans'])
   })
 
-  await test('6. ClickUp-taaknaam en omschrijving: altijd herkenbaar als aanvraag, nooit als opdracht', () => {
+  await test('6. Taaknaam en omschrijving in de agenda: altijd herkenbaar als aanvraag, nooit als opdracht', () => {
     assert.equal(clickupNaam('dienst', 'Bakkerij Peeters', 'Content shoot'), 'Dienstenaanvraag – Bakkerij Peeters – Content shoot')
     assert.equal(clickupNaam('consultancy', 'Bakkerij Peeters', 'SEO-scan'), 'Consultancy aanvraag – Bakkerij Peeters – SEO-scan')
     const o = clickupOmschrijving({
@@ -131,7 +135,7 @@ async function main() {
     }, 'https://app.nextgenmedia.be/admin/aanvragen?aanvraag=x')
     assert.match(o, /^AANVRAAG – nog geen bevestigde opdracht of boeking/)
     assert.match(o, /Consultancy: duur en eventuele offerte bepalen wij\./)
-    assert.doesNotMatch(o, /€|per uur|tarief/i, 'geen uurtarief in de ClickUp-taak')
+    assert.doesNotMatch(o, /€|per uur|tarief/i, 'geen uurtarief in de taak')
     assert.match(o, /Expertvoorkeur: Geen voorkeur – stel zelf een expert voor \(voorkeur, nog niet bevestigd\)/)
     assert.match(o, /Onderwerp: Vindbaarheid/)
     assert.match(o, /Voorkeursdagen: Ma/)
@@ -139,48 +143,58 @@ async function main() {
   })
 
   let eerste: AanvraagRij
-  await test('7. Indienen: ClickUp-taak in "Aanvragen" op de gewenste datum, toegewezen aan de gekozen expert, en een mail naar info@', async () => {
+  await test('7. Indienen: taak in de lijst "Aanvragen" van de agenda op de gewenste datum, toegewezen aan de gekozen expert, en een mail naar info@', async () => {
     const pad = bouwPad(KLANT, 'application/pdf', crypto.randomUUID())
-    const voor = clickup.aangemaakt
+    const voor = tabellen.ag_items.length
     const { aanvraag } = await maakAanvraag(db, KLANT, { ...shoot(), bestanden: [{ pad, bestandsnaam: 'moodboard.pdf', mimetype: 'application/pdf', grootte: 12000 }] }, door)
     eerste = aanvraag
     assert.equal(aanvraag.status, 'ontvangen')
     assert.equal(aanvraag.expert_naam, 'Chiara Walmagh')
     assert.equal(aanvraag.clickup_status, 'ok')
-    assert.equal(clickup.aangemaakt, voor + 1)
-    const lijst = clickup.lijsten.find((l) => l.name === CLICKUP_LIJST)
-    assert.ok(lijst, 'de lijst "Aanvragen" werd aangemaakt')
-    const taak = clickup.taken.get(aanvraag.clickup_task_id!)!
-    assert.equal(taak.list, lijst!.id)
-    assert.equal(taak.name, 'Dienstenaanvraag – Bakkerij Peeters – Content shoot')
-    assert.equal(taak.due_date, deadlineMs(overDagen(7)), 'op de gewenste datum van de klant')
-    assert.equal(taak.due_date_time, false, 'enkel een dag, geen uur')
-    assert.deepEqual(taak.assignees, [200511716], 'toegewezen aan de gekozen expert (Chiara)')
+    assert.equal(tabellen.ag_items.length, voor + 1)
+    const taak = taakVan(aanvraag)
+    assert.ok(taak, 'de taak heeft een vaste terugverwijzing naar de aanvraag')
+    assert.equal(aanvraag.ag_item_id, taak.id)
+    assert.equal(aanvraag.clickup_url, `/admin/agenda?item=${taak.id}`)
+    assert.equal(aanvraag.clickup_task_id ?? null, null, 'geen ClickUp-taak meer')
+    assert.equal(taak.lijst_id, AG.LIJST_AANVRAGEN)
+    assert.equal(tabellen.ag_lijsten.find((l) => l.id === taak.lijst_id)!.naam, CLICKUP_LIJST)
+    assert.equal(taak.titel, 'Dienstenaanvraag – Bakkerij Peeters – Content shoot')
+    assert.equal(taak.soort, 'taak')
+    assert.equal(taak.status, 'open')
+    assert.equal(taak.deadline_op, zoneNaarIso(overDagen(7), '17:00'), 'op de gewenste datum van de klant')
+    assert.equal(taak.start_op, null, 'enkel een deadline, geen werkblok')
+    assert.equal(taak.client_id, KLANT)
+    assert.deepEqual(wieOp(taak.id), [AG.CHIARA], 'toegewezen aan de gekozen expert (Chiara, op naam)')
     assert.equal(aanvraag.team_mail_status, 'ok')
     const mail = resend.verstuurd.at(-1)!
     assert.deepEqual([mail.to].flat(), ['info@nextgenmedia.be'])
     assert.equal(mail.subject, 'Nieuwe dienstenaanvraag – Bakkerij Peeters – Content shoot')
     assert.match(String(mail.text), /Gewenste periode: .+ tot /)
-    assert.match(String(mail.text), /ClickUp-taak: https:\/\/app\.clickup\.com\/t\//)
+    assert.ok(String(mail.text).includes(`Taak in de agenda: https://app.nextgenmedia.be/admin/agenda?item=${taak.id}`), 'volledige link naar de taak')
+    assert.doesNotMatch(String(mail.text), /ClickUp/)
     assert.match(String(mail.html), /admin\/aanvragen\?aanvraag=/)
-    assert.match(String(taak.description), /AANVRAAG – nog geen bevestigde opdracht/)
-    assert.match(String(taak.description), /Locatie: Kerkstraat 12, 3500 Hasselt/)
-    assert.match(String(taak.description), /moodboard\.pdf/)
+    assert.match(String(taak.beschrijving), /AANVRAAG – nog geen bevestigde opdracht/)
+    assert.match(String(taak.beschrijving), /Locatie: Kerkstraat 12, 3500 Hasselt/)
+    assert.match(String(taak.beschrijving), /moodboard\.pdf/)
     assert.equal(tabellen.klant_aanvraag_bestanden.filter((b) => b.aanvraag_id === aanvraag.id).length, 1)
+    assert.equal(clickup.verzoeken, 0, 'niets naar ClickUp')
   })
 
-  await test('8. Dubbele klik: zelfde aanvraag, geen tweede taak; tweede aanvraag hergebruikt de lijst', async () => {
-    const voor = clickup.aangemaakt, lijsten = clickup.lijsten.length, mails = resend.verstuurd.length
+  await test('8. Dubbele klik: zelfde aanvraag, geen tweede taak; een tweede aanvraag komt in dezelfde lijst', async () => {
+    const voor = tabellen.ag_items.length, lijsten = tabellen.ag_lijsten.length, mails = resend.verstuurd.length
     const r = await maakAanvraag(db, KLANT, { ...shoot(), aanvraag_sleutel: eerste.aanvraag_sleutel }, door)
     assert.equal(r.herhaald, true)
-    assert.equal(clickup.aangemaakt, voor)
+    assert.equal(tabellen.ag_items.length, voor)
     assert.equal(resend.verstuurd.length, mails, 'geen tweede mail')
     const c = await maakAanvraag(db, KLANT, { aanvraag_sleutel: crypto.randomUUID(), soort: 'consultancy', type: 'seo_scan', wat: 'We staan nergens in Google.', periode_van: vandaag, antwoorden: { onderwerp: 'Vindbaarheid', website: 'https://peeters.be', vorm: 'Online' }, expert_id: MARCO }, door)
-    assert.deepEqual(clickup.taken.get(c.aanvraag.clickup_task_id!)!.assignees, [106693123], 'Marco teruggevonden op e-mailadres')
-    assert.equal(clickup.taken.get(c.aanvraag.clickup_task_id!)!.due_date, deadlineMs(vandaag), 'vandaag gekozen = taak vandaag')
+    const t = taakVan(c.aanvraag)
+    assert.deepEqual(wieOp(t.id), [AG.MARCO], 'Marco teruggevonden op e-mailadres')
+    assert.equal(t.deadline_op, zoneNaarIso(vandaag, '17:00'), 'vandaag gekozen = taak vandaag')
+    assert.equal(t.titel, 'Consultancy aanvraag – Bakkerij Peeters – SEO-scan')
+    assert.equal(t.lijst_id, AG.LIJST_AANVRAGEN)
     assert.equal(resend.verstuurd.at(-1)!.subject, 'Nieuwe consultancy aanvraag – Bakkerij Peeters – SEO-scan')
-    assert.equal(clickup.lijsten.length, lijsten)
-    assert.ok([...clickup.taken.values()].some((t) => t.name === 'Consultancy aanvraag – Bakkerij Peeters – SEO-scan'))
+    assert.equal(tabellen.ag_lijsten.length, lijsten, 'de app maakt geen lijsten aan')
   })
 
   await test('9. Geweigerd: bestand van een andere klant, of een expert die niet past of uitstaat', async () => {
@@ -201,28 +215,32 @@ async function main() {
     assert.equal(lijst.length, 1)
     assert.equal(lijst[0].status_label, 'Aanvraag ontvangen')
     const tekst = JSON.stringify(lijst)
-    assert.equal(/interne_notitie|Arthur|clickup|scope/.test(tekst), false)
+    assert.equal(/interne_notitie|Arthur|clickup|ag_item|agenda|scope/.test(tekst), false)
     assert.equal((await aanvragenVanKlant(db, ANDER, 'dienst')).length, 0)
     assert.equal(await aanvraagVanKlant(db, ANDER, eerste.id), null)
   })
 
-  await test('11. Team: scope binnen contract, aanvaarden, intern inplannen; ClickUp krijgt een reactie bij elke stap', async () => {
+  await test('11. Team: scope binnen contract, aanvaarden, intern inplannen; de taak krijgt een regel bij elke stap', async () => {
     let a = await teamActie(db, eerste, { actie: 'status', status: 'in_behandeling' }, 'Bram')
     a = await teamActie(db, a, { actie: 'scope', scope: 'binnen', notitie: '1 ad-hoc shoot per maand in het contract' }, 'Bram')
     await assert.rejects(teamActie(db, a, { actie: 'planning', datum: overDagen(10) }, 'Bram'), (e: unknown) => e instanceof AanvraagFout && /pas in nadat ze aanvaard/.test(e.publiek))
     a = await teamActie(db, a, { actie: 'status', status: 'aanvaard' }, 'Bram')
     a = await teamActie(db, a, { actie: 'toewijzen', personeel_id: BRAM }, 'Bram')
-    assert.deepEqual(clickup.taken.get(a.clickup_task_id!)!.assignees, [200511713], 'ClickUp volgt de toewijzing')
+    assert.deepEqual(wieOp(a.ag_item_id!), [AG.BRAM], 'de agenda volgt de toewijzing (Bram, op zijn account)')
     a = await teamActie(db, a, { actie: 'toewijzen', personeel_id: null }, 'Bram')
-    assert.deepEqual(clickup.taken.get(a.clickup_task_id!)!.assignees, [200511716], 'zonder toewijzing terug op de gekozen expert')
+    assert.deepEqual(wieOp(a.ag_item_id!), [AG.CHIARA], 'zonder toewijzing terug op de gekozen expert')
     a = await teamActie(db, a, { actie: 'toewijzen', personeel_id: CHIARA }, 'Bram')
     a = await teamActie(db, a, { actie: 'planning', datum: overDagen(10), notitie: 'Shoot met Arthur' }, 'Bram')
     assert.equal(a.status, 'ingepland')
     assert.equal(a.scope, 'binnen')
     assert.equal(a.toegewezen_naam, 'Chiara Walmagh')
-    const reacties = clickup.reacties.filter((r) => r.taak === a.clickup_task_id).map((r) => r.tekst)
-    assert.ok(reacties.some((r) => /Scope: binnen het bestaande contract/.test(r)))
-    assert.ok(reacties.some((r) => /Intern ingepland op/.test(r)))
+    assert.deepEqual(wieOp(a.ag_item_id!), [AG.CHIARA])
+    const tekst = String(taakVan(a).beschrijving)
+    assert.match(tekst, /AANVRAAG – nog geen bevestigde opdracht/, 'de omschrijving blijft staan')
+    assert.match(tekst, /Scope: binnen het bestaande contract \(door Bram\)/)
+    assert.match(tekst, /Opvolging bevestigd: Chiara Walmagh/)
+    assert.match(tekst, /Intern ingepland op .+ \(door Bram\)\.$/, 'nieuwste regel onderaan')
+    assert.equal(taakVan(a).status, 'open')
     const d = await teamDetail(db, a.id)
     assert.equal(d!.bestanden[0].url?.startsWith('https://opslag.test/aanvragen/'), true)
     assert.equal(d!.aanvraag.klant, 'Bakkerij Peeters')
@@ -246,15 +264,19 @@ async function main() {
     assert.equal(a.status, 'ingepland')
   })
 
-  await test('13. Offerte geweigerd: terug bij ons; afwijzen sluit de ClickUp-taak met een reden voor de klant', async () => {
+  await test('13. Offerte geweigerd: terug bij ons; afwijzen vinkt de taak af met een reden voor de klant', async () => {
     const { aanvraag } = await maakAanvraag(db, KLANT, shoot({ type: 'grafisch', wat: 'Een flyer voor de opendeurdag', antwoorden: {}, locatie: null, expert_id: null }), door)
-    assert.equal(clickup.taken.get(aanvraag.clickup_task_id!)!.assignees, undefined, 'geen voorkeur = nog niemand toegewezen')
+    assert.deepEqual(wieOp(aanvraag.ag_item_id!), [], 'geen voorkeur = nog niemand toegewezen')
     let a = await teamActie(db, aanvraag, { actie: 'offerte', url: 'https://docs.example/offerte' }, 'Bram')
     a = await klantBeslistOfferte(db, a, 'geweigerd', 'Te duur', 'Ann')
     assert.equal(a.status, 'in_behandeling')
     assert.equal(a.offerte_reden, 'Te duur')
+    assert.match(String(taakVan(a).beschrijving), /Offerte GEWEIGERD door Ann via het klantportaal\. Reden: Te duur/)
     a = await teamActie(db, a, { actie: 'status', status: 'afgewezen', reden_klant: 'We kunnen dit niet goedkoper.' }, 'Bram')
-    assert.equal(clickup.taken.get(a.clickup_task_id!)!.status, 'complete', 'taak gesloten')
+    const taak = taakVan(a)
+    assert.equal(taak.status, 'klaar', 'taak afgevinkt')
+    assert.ok(taak.afgerond_op)
+    assert.match(String(taak.beschrijving), /Reden voor de klant: We kunnen dit niet goedkoper\./)
     const zicht = (await aanvragenVanKlant(db, KLANT, 'dienst')).find((x) => x.id === a.id)!
     assert.equal(zicht.status_label, STATUS.afgewezen.klant)
     assert.equal(zicht.reden_klant, 'We kunnen dit niet goedkoper.')
@@ -264,30 +286,42 @@ async function main() {
     const { aanvraag } = await maakAanvraag(db, KLANT, shoot({ type: 'social_media', wat: 'Maandelijks 8 posts', antwoorden: {}, locatie: null, expert_id: null }), door)
     const a = await klantTrektIn(db, aanvraag, 'Ann')
     assert.equal(a.status, 'ingetrokken')
-    assert.equal(clickup.taken.get(a.clickup_task_id!)!.status, 'complete')
+    assert.equal(taakVan(a).status, 'klaar', 'ingetrokken = taak afgevinkt')
+    assert.match(String(taakVan(a).beschrijving), /Aanvraag INGETROKKEN door Ann via het klantportaal\./)
     await assert.rejects(klantTrektIn(db, eerste, 'Ann'), (e: unknown) => e instanceof AanvraagFout && e.status === 409)
     await assert.rejects(teamActie(db, a, { actie: 'status', status: 'aanvaard' }, 'Bram'), (e: unknown) => e instanceof AanvraagFout)
   })
 
-  await test('15. ClickUp onderweg kwijt: aanvraag blijft, "opnieuw" vindt de taak terug zonder dubbel', async () => {
-    clickup.verliesAntwoord = true
-    const voor = clickup.aangemaakt
+  await test('15. Antwoord van de agenda onderweg kwijt: aanvraag blijft, "opnieuw" vindt de taak terug zonder dubbel', async () => {
+    dbStoring.verliesAntwoord.add('ag_items')
+    const voor = tabellen.ag_items.length
     const { aanvraag } = await maakAanvraag(db, KLANT, shoot({ type: 'email', wat: 'Een maandelijkse nieuwsbrief', antwoorden: {}, locatie: null, expert_id: null }), door)
     assert.equal(aanvraag.clickup_status, 'fout')
-    assert.equal(clickup.aangemaakt, voor + 1)
+    assert.ok(aanvraag.clickup_fout)
+    assert.equal(tabellen.ag_items.length, voor + 1, 'de taak kwam wel in de agenda')
+    assert.match(String(resend.verstuurd.at(-1)!.text), /Let op: de taak in de agenda kon niet aangemaakt worden/)
     const x = await teamActie(db, aanvraag, { actie: 'clickup_opnieuw' }, 'Bram')
     assert.equal(x.clickup_status, 'ok')
-    assert.equal(clickup.aangemaakt, voor + 1)
+    assert.equal(tabellen.ag_items.length, voor + 1, 'teruggevonden op de terugverwijzing')
+    assert.equal(x.ag_item_id, taakVan(aanvraag).id)
   })
 
-  await test('16. ClickUp-automatisering met een vaste datum: de gewenste datum blijft; zonder datum wist de app ze', async () => {
-    clickup.automatischeVervaldatum = '1753236000000'
+  await test('16. Deadline en lijst: zonder gewenste datum geen deadline; zonder lijst "Aanvragen" de lijst van NextGenMedia', async () => {
+    assert.equal(clickupConfigured(), false, 'ClickUp staat uit, ook met een sleutel in de omgeving')
+    // Een oudere aanvraag zonder datum: geen deadline (vroeger zette een ClickUp-automatisering er een vaste datum op).
+    const oud = { ...eerste, id: crypto.randomUUID(), aanvraag_sleutel: crypto.randomUUID(), periode_van: null, periode_tot: null, ag_item_id: null, clickup_status: 'wacht', clickup_url: null }
+    tabellen.klant_aanvragen.push(oud)
+    const x = await stapClickup(db, oud as AanvraagRij)
+    assert.equal(x.clickup_status, 'ok')
+    assert.equal(taakVan(oud).deadline_op, null)
+    // De lijst "Aanvragen" staat in de prullenbak: de taak komt in de lijst NextGenMedia (niet in de contentkalender).
+    const lijst = tabellen.ag_lijsten.find((l) => l.id === AG.LIJST_AANVRAGEN)!
+    lijst.verwijderd_op = new Date().toISOString()
     const { aanvraag } = await maakAanvraag(db, KLANT, shoot({ type: 'branding', wat: 'Een nieuw logo en huisstijl', antwoorden: {}, locatie: null, expert_id: null }), door)
-    clickup.automatischeVervaldatum = null
-    assert.equal(clickup.taken.get(aanvraag.clickup_task_id!)!.due_date, deadlineMs(overDagen(7)))
-    clickup.taken.set('cu-oud', { id: 'cu-oud', list: 'L-1', name: 'oud', status: 'open', due_date: '1753236000000' })
-    assert.equal(await wisOngevraagdeVervaldatum('cu-oud'), true)
-    assert.equal(clickup.taken.get('cu-oud')!.due_date, null)
+    lijst.verwijderd_op = null
+    assert.equal(taakVan(aanvraag).lijst_id, AG.LIJST_NGM)
+    assert.equal(taakVan(aanvraag).deadline_op, zoneNaarIso(overDagen(7), '17:00'))
+    assert.equal(clickup.verzoeken, 0)
   })
 
   await test('17. Mail naar info@ lukt niet: de aanvraag staat er wel, met de fout erbij voor het team', async () => {
@@ -299,20 +333,24 @@ async function main() {
     assert.match(String(aanvraag.team_mail_fout), /not verified/)
   })
 
-  await test('18. In de API rondt ClickUp af na het antwoord; een ClickUp-fout laat een actie niet mislukken', async () => {
+  await test('18. In de API rondt de agenda af na het antwoord; een fout in de agenda laat een actie niet mislukken', async () => {
     const { aanvraag } = await maakAanvraag(db, KLANT, shoot({ type: 'branding', wat: 'Een nieuwe huisstijl', antwoorden: {}, locatie: null, expert_id: null }), door)
     const achtergrond: Promise<unknown>[] = []
-    const voor = clickup.reacties.length
+    const voor = String(taakVan(aanvraag).beschrijving)
     let x = await teamActie(db, aanvraag, { actie: 'status', status: 'in_behandeling' }, 'Bram', { achtergrond: (p) => { achtergrond.push(p) } })
     assert.equal(x.status, 'in_behandeling')
-    assert.equal(achtergrond.length, 1, 'ClickUp loopt op de achtergrond')
+    assert.equal(achtergrond.length, 1, 'de agenda loopt op de achtergrond')
     await Promise.all(achtergrond)
-    assert.equal(clickup.reacties.length, voor + 1)
-    // ClickUp onbereikbaar: de status staat er toch.
-    const echteFetch = globalThis.fetch
-    globalThis.fetch = (async (u: RequestInfo | URL, i?: RequestInit) => { if (String(u).includes('/comment')) throw new TypeError('fetch failed'); return echteFetch(u, i) }) as typeof fetch
-    try { x = await teamActie(db, x, { actie: 'status', status: 'aanvaard' }, 'Bram') } finally { globalThis.fetch = echteFetch }
+    const na = String(taakVan(aanvraag).beschrijving)
+    assert.ok(na.startsWith(voor) && na.length > voor.length, 'er kwam een regel bij')
+    assert.match(na, /Status: .+ \(door Bram\)\.$/)
+    // Agenda onbereikbaar: de status staat er toch.
+    const echteFrom = nepDb.from
+    nepDb.from = ((t: string) => { if (t === 'ag_items') throw new TypeError('fetch failed'); return echteFrom(t) }) as typeof nepDb.from
+    try { x = await teamActie(db, x, { actie: 'status', status: 'aanvaard' }, 'Bram') } finally { nepDb.from = echteFrom }
     assert.equal(x.status, 'aanvaard')
+    assert.equal(String(taakVan(aanvraag).beschrijving), na, 'agenda ongewijzigd')
+    assert.equal(clickup.verzoeken, 0)
   })
 
   console.log(`\n${n} tests geslaagd\n`)

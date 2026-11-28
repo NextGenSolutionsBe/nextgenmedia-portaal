@@ -123,7 +123,7 @@ export function AanvragenAdmin({ magAanpassen, magVerwijderen = false }: { magAa
                         {r.toegewezen_naam && <span>opvolging {r.toegewezen_naam}</span>}
                         {r.deadline && <span>deadline {datum(r.deadline)}</span>}
                         {r.aantal_bestanden > 0 && <span className="inline-flex items-center gap-0.5"><Paperclip className="h-3 w-3" />{r.aantal_bestanden}</span>}
-                        {r.clickup_status === 'fout' && <span className="text-red-600">ClickUp mislukt</span>}
+                        {r.clickup_status === 'fout' && <span className="text-red-600">Niet in de agenda</span>}
                       </p>
                     </div>
                     <div className="flex flex-col items-end gap-1 shrink-0">
@@ -205,10 +205,11 @@ function DetailPaneel({ id, magAanpassen, magVerwijderen, onSluit, onVeranderd, 
               {magAanpassen && <Offerte d={d} bezig={bezig} actie={actie} />}
               {magAanpassen && <Opvolging d={d} bezig={bezig} actie={actie} />}
               <section className="text-xs text-gray-600 space-y-1">
-                <h3 className="text-[11px] font-bold text-gray-400">ClickUp</h3>
-                {d.aanvraag.clickup_url ? <a href={d.aanvraag.clickup_url} target="_blank" rel="noreferrer" className="underline inline-flex items-center gap-1">Taak openen in de lijst “Aanvragen”<ExternalLink className="h-3 w-3" /></a>
-                  : <p className={d.aanvraag.clickup_status === 'fout' ? 'text-red-700' : ''}>{d.aanvraag.clickup_status === 'fout' ? `Niet in ClickUp: ${d.aanvraag.clickup_fout ?? 'onbekende fout'}` : 'Nog niet in ClickUp.'}</p>}
-                {d.aanvraag.clickup_status === 'fout' && magAanpassen && <button type="button" disabled={!!bezig} onClick={() => actie('cu', { actie: 'clickup_opnieuw' }, 'ClickUp opnieuw geprobeerd.')} className="btn-secondary !py-1 text-xs"><RotateCcw className="h-3.5 w-3.5" />Opnieuw</button>}
+                <h3 className="text-[11px] font-bold text-gray-400">Taak in de agenda</h3>
+                {/* Een link die met / begint is de taak in de agenda van de app; een oude ClickUp-link tonen we niet meer. */}
+                {d.aanvraag.clickup_url?.startsWith('/') ? <a href={d.aanvraag.clickup_url} className="underline inline-flex items-center gap-1">Openen in de agenda (lijst “Aanvragen”)</a>
+                  : <p className={d.aanvraag.clickup_status === 'fout' ? 'text-red-700' : ''}>{d.aanvraag.clickup_status === 'fout' ? `Niet in de agenda: ${d.aanvraag.clickup_fout ?? 'onbekende fout'}` : 'Nog niet in de agenda.'}</p>}
+                {d.aanvraag.clickup_status === 'fout' && magAanpassen && <button type="button" disabled={!!bezig} onClick={() => actie('cu', { actie: 'clickup_opnieuw' }, 'Opnieuw in de agenda gezet.')} className="btn-secondary !py-1 text-xs"><RotateCcw className="h-3.5 w-3.5" />Opnieuw in de agenda</button>}
                 {d.aanvraag.team_mail_status === 'ok' && <p>Melding verstuurd naar info@nextgenmedia.be.</p>}
                 {d.aanvraag.team_mail_status === 'fout' && <p className="text-red-700">Melding naar info@nextgenmedia.be niet verstuurd: {d.aanvraag.team_mail_fout ?? 'onbekende fout'}</p>}
               </section>
@@ -223,7 +224,7 @@ function DetailPaneel({ id, magAanpassen, magVerwijderen, onSluit, onVeranderd, 
       </aside>
       {vraagWeg && d && (
         <Bevestig titel="Aanvraag verwijderen" gevaarlijk bevestigLabel="Definitief verwijderen" bezig={wegBezig}
-          tekst={<>De aanvraag “{d.aanvraag.type_label}” van {d.aanvraag.klant} verdwijnt volledig, ook de bestanden en de offerte. De klant ziet ze niet meer in de klantapp.{d.aanvraag.clickup_task_id ? ' De ClickUp-taak wordt gesloten met een reactie.' : ''} Dit kan je niet ongedaan maken.</>}
+          tekst={<>De aanvraag “{d.aanvraag.type_label}” van {d.aanvraag.klant} verdwijnt volledig, ook de bestanden en de offerte. De klant ziet ze niet meer in de klantapp.{d.aanvraag.clickup_url || d.aanvraag.clickup_task_id ? ' De taak in de agenda wordt afgevinkt met een regel erbij.' : ''} Dit kan je niet ongedaan maken.</>}
           onAnnuleer={() => setVraagWeg(false)}
           onBevestig={async () => {
             setWegBezig(true)

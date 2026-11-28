@@ -32,6 +32,12 @@ export async function GET(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const sp = req.nextUrl.searchParams
     const deel = sp.get('deel')
+    if (deel === 'mensen') {
+      // De vennoten uit Instellingen → Werking (domeinen), nooit uit de code.
+      const inst = await leesInstellingen()
+      const namen = [...new Set(Object.values(inst.werking.domeinen).map((n) => n.trim()).filter(Boolean))]
+      return NextResponse.json({ mensen: namen })
+    }
     if (deel === 'scorecard') return NextResponse.json(await scorecard(admin))
     if (deel === 'werkvoorraad') {
       // Bouwcapaciteit van Solutions (nieuwe werking fase 8) naast de werkvoorraad.

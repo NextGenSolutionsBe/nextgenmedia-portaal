@@ -9,13 +9,16 @@ import {
 import { Modal, focusRing } from '@/app/admin/materiaal/dialogen'
 import { isBookable, mergeIntervals, snapToSlot, type Interval } from '@/lib/sales/availability'
 import { dag, uur, datumKort, datumLang, maandagVan, plusDagen, zoneNaarIso, STANDAARD_TIJDZONE } from '@/lib/meetings/model'
-import { BRON_LABEL, GSM_MELDING_MIN, type KalenderItem, type KalenderBron } from '@/lib/meetings/kalender'
+import { BRON_LABEL as BRON_LABEL_LIB, GSM_MELDING_MIN, type KalenderItem, type KalenderBron } from '@/lib/meetings/kalender'
 import { PlanVenster, DetailVenster, AnnuleerVenster, api, type Opties, type Meeting } from './meetings-client'
 import { BookingPanel } from '@/app/admin/sales/appointments/calendar'
 import { EditAppointment } from '@/app/admin/sales/appointments/edit-appointment'
 import { AgendaDialog } from '@/app/admin/sales/appointments/agenda-dialog'
 import { BusyCalendarsPanel } from '@/app/admin/sales/appointments/busy-calendars'
 import { AvailabilityPanel } from '@/app/admin/sales/appointments/availability-panel'
+
+// Items met bron 'clickup' komen sinds werking v3 uit de agenda van de app.
+const BRON_LABEL: Record<KalenderBron, string> = { ...BRON_LABEL_LIB, clickup: 'Agenda' }
 
 /**
  * Calendar — de centrale agenda van de Meeting Inplanner.
@@ -113,7 +116,7 @@ const gsmTekst = (i: KalenderItem): string => {
   if (i.gsm === 'ingesteld') return `Ingesteld: ${GSM_MELDING_MIN} minuten vooraf via de Google Agenda-app.`
   if (i.gsm === 'mislukt') return 'Mislukt. Open de meeting om het opnieuw te proberen.'
   if (i.gsm === 'wacht') return i.bron === 'clickup'
-    ? 'Nog niet in Google: de ClickUp-agendasync zet deze meeting binnen een paar minuten in Google, met de melding erbij.'
+    ? 'Nog niet in Google.'
     : 'Wordt binnen enkele minuten ingesteld in Google Agenda.'
   return 'Een afspraak die rechtstreeks in Google staat: de melding volgt je eigen instellingen in Google Agenda.'
 }
@@ -290,7 +293,7 @@ export function Calendar({ client, pipelines, isAdmin, verkoop, initialLeadId, i
         </div>
         {verkoop && (
           <div className="flex items-center gap-1.5 flex-wrap">
-            {agenda && <button type="button" onClick={() => setVenster({ soort: 'agenda', id: agenda.id })} className={`btn-secondary !py-1 text-xs ${focusRing}`} title="Naam, merk, ClickUp-persoon en handtekening"><UserRound className="h-3.5 w-3.5" />Agenda bewerken</button>}
+            {agenda && <button type="button" onClick={() => setVenster({ soort: 'agenda', id: agenda.id })} className={`btn-secondary !py-1 text-xs ${focusRing}`} title="Naam, merk en handtekening"><UserRound className="h-3.5 w-3.5" />Agenda bewerken</button>}
             {agenda && <button type="button" onClick={() => setVenster({ soort: 'agendas' })} className={`btn-secondary !py-1 text-xs ${focusRing}`} title="Welke Google-agenda's als bezet tellen"><CalendarRange className="h-3.5 w-3.5" />Agenda&apos;s</button>}
             <button type="button" onClick={() => setVenster({ soort: 'werkuren' })} className={`btn-secondary !py-1 text-xs ${focusRing}`} title="Werkuren, buffers en boekingsregels"><Settings2 className="h-3.5 w-3.5" />Werkuren</button>
             <button type="button" onClick={() => setVenster({ soort: 'agenda', id: 'new' })} className={`btn-secondary !py-1 text-xs ${focusRing}`}><Link2 className="h-3.5 w-3.5" />Agenda toevoegen</button>
@@ -341,7 +344,7 @@ export function Calendar({ client, pipelines, isAdmin, verkoop, initialLeadId, i
             </button>
             <button type="button" onClick={() => { if (!spookklik(venster.op)) setVenster({ soort: 'plan', start: venster.start, eind: venster.eind, wat: 'klant' }) }} className={`card-base !p-3 text-left hover:border-gray-400 ${focusRing}`}>
               <div className="font-medium flex items-center gap-2"><Video className="h-4 w-4" />Meeting met een klant</div>
-              <div className="text-xs text-gray-600 mt-0.5">Online of op locatie, gekoppeld aan de klant: uitnodiging, ClickUp en herinneringen.</div>
+              <div className="text-xs text-gray-600 mt-0.5">Online of op locatie, gekoppeld aan de klant: uitnodiging en herinneringen.</div>
             </button>
             <button type="button" disabled={!venster.vrij} onClick={() => { if (!spookklik(venster.op)) setVenster({ soort: 'lead', start: venster.start, eind: venster.eind }) }} className={`card-base !p-3 text-left hover:border-gray-400 disabled:opacity-50 disabled:hover:border-gray-200 ${focusRing}`}>
               <div className="font-medium flex items-center gap-2"><UserRound className="h-4 w-4" />Verkoopafspraak met een lead</div>
@@ -721,13 +724,17 @@ function InfoVenster({ item, onSluit }: { item: KalenderItem; onSluit: () => voi
         <div className="py-2 flex gap-3"><dt className="w-28 text-xs font-medium text-gray-500 pt-0.5">Gsm-melding</dt><dd>{gsmTekst(item)}</dd></div>
         {item.bron === 'afspraak' && <div className="py-2 text-gray-600">Deze verkoopafspraak bekijk en beheer je met het Verkoop-recht.</div>}
       </dl>
-      {item.link && (
-        <a href={item.link} target="_blank" rel="noreferrer" className={`btn-secondary w-fit ${focusRing}`}>
-          {item.bron === 'clickup' ? 'Openen in ClickUp' : 'Openen in Google Agenda'}<ExternalLink className="h-4 w-4" />
-        </a>
-      )}
+      {item.bron === 'clickup'
+        ? item.link?.startsWith('/') && (
+          <a href={item.link} className={`btn-secondary w-fit ${focusRing}`}>Openen in de agenda</a>
+        )
+        : item.link && (
+          <a href={item.link} target="_blank" rel="noreferrer" className={`btn-secondary w-fit ${focusRing}`}>
+            Openen in Google Agenda<ExternalLink className="h-4 w-4" />
+          </a>
+        )}
       {(item.bron === 'clickup' || item.bron === 'google') && (
-        <p className="text-xs text-gray-500">{item.bron === 'clickup' ? 'Verplaatsen of wijzigen doe je in ClickUp; de agenda volgt binnen een paar minuten.' : 'Verplaatsen of wijzigen doe je in Google Agenda.'}</p>
+        <p className="text-xs text-gray-500">{item.bron === 'clickup' ? 'Verplaatsen of wijzigen doe je in de agenda.' : 'Verplaatsen of wijzigen doe je in Google Agenda.'}</p>
       )}
     </Modal>
   )
@@ -766,7 +773,7 @@ function VerplaatsVenster({ item, start, eind, segmenten, beschikbaar, items, on
           }),
         })
       }
-      toast.success('Verplaatst. Google Agenda, ClickUp, de uitnodiging en de herinneringen zijn bijgewerkt.')
+      toast.success('Verplaatst. Google Agenda, de agenda van de app, de uitnodiging en de herinneringen zijn bijgewerkt.')
       onKlaar()
     } catch (e) {
       const data = (e as { data?: { conflict?: boolean; conflicten?: { titel: string; start: string; eind: string }[] } }).data
@@ -785,7 +792,7 @@ function VerplaatsVenster({ item, start, eind, segmenten, beschikbaar, items, on
         <MoveRight className="h-4 w-4" aria-hidden />
         <span className="font-semibold">{datumKort(nieuw)} {uur(nieuw)}–{uur(nieuwEind)}</span>
       </div>
-      <p className="text-sm text-gray-700">Dezelfde afspraak wordt bijgewerkt: Google Agenda (de Meet-link blijft), de uitnodiging aan de deelnemers, ClickUp en de herinneringen. Er komt geen tweede afspraak bij.</p>
+      <p className="text-sm text-gray-700">Dezelfde afspraak wordt bijgewerkt: Google Agenda (de Meet-link blijft), de agenda van de app, de uitnodiging aan de deelnemers en de herinneringen. Er komt geen tweede afspraak bij.</p>
       {!toekomst && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="alert">Dit moment ligt in het verleden.</p>}
       {toekomst && verkoop && !vrij && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="alert">Een verkoopafspraak verplaats je naar een wit (vrij) moment binnen de werkuren.</p>}
       {toekomst && !verkoop && conflicten.length > 0 && (

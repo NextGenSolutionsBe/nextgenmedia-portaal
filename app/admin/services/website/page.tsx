@@ -1,6 +1,7 @@
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { WebsiteAdmin } from './website-admin'
 import { MaintenanceOverview } from './maintenance-overview'
+import { bedrijfBlok } from '@/lib/bedrijven/pagina-blok'
 
 export const dynamic = 'force-dynamic'
 
@@ -74,6 +75,9 @@ async function getData() {
 }
 
 export default async function WebsitePage() {
+  // Hoort enkel bij NextGenMedia: in de weergave van het andere bedrijf niet tonen.
+  const blok = await bedrijfBlok('nextgenmedia')
+  if (blok) return blok
   const { requests, clients } = await getData()
 
   return (

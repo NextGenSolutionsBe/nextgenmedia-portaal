@@ -250,12 +250,12 @@ export const STANDAARD_CP: CpInstellingen = {
 - De aandachtspunten van de klant komen vanzelf mee (klantfiche → Voor de contentkalender)
 - Richting meegeven
 - Claude levert: concept per post, concept per story, scripts bij reels
-# Reelscripts doornemen met Bram
-# Contentkalender naar ClickUp [portaal]
-- Op de knop in de app drukken
-- Wordt automatisch weggeschreven naar ClickUp
-# Contentkalender doorgeven aan Bram
-- Na elke klant: de kalender doorgeven aan Bram
+# Reelscripts doornemen met de verantwoordelijke van Media
+# Contentkalender nakijken in de app [portaal]
+- De posts staan in de contentkalender van de klant, niet meer in ClickUp
+- Nakijken of elke post een datum, kanaal en type heeft
+# Contentkalender doorgeven aan de verantwoordelijke van Media
+- Na elke klant: de kalender doorgeven aan de verantwoordelijke van Media
 - Afvinken bij de klant in reeks 1
 # Shootbriefings opstellen en doorsturen
 - Per klant de shootbriefing opstellen
@@ -277,7 +277,7 @@ export const STANDAARD_CP: CpInstellingen = {
     2: `! Pitch Please als eerste editen.
 # Materiaal zoeken
 - Altijd eerst de app checken voor nieuwe foto's van projecten
-- Contentshoots van Bram: in de map met naam 'video's RAW F maand x V maand x - maand y'
+- Contentshoots: in de map met naam 'video's RAW F maand x V maand x - maand y'
 - Per klant: zie "Materiaal per klant" bovenaan
 # Volgorde bepalen
 - Per klant vastleggen wanneer je edit, op basis van de shootdata
@@ -293,7 +293,7 @@ export const STANDAARD_CP: CpInstellingen = {
 - Alles compleet: posts, stories, reels, captions
 - Metricool nakijken
 - Doorsturen ter goedkeuring
-# Opvolgtaak zetten [ClickUp]
+# Opvolgtaak zetten [Agenda]
 - Werkdagen tellen vanaf het versturen
 - Op die datum: "Aanpassingen + definitief inplannen"
 ## Termijn
@@ -312,7 +312,7 @@ export const STANDAARD_CP: CpInstellingen = {
 # Aanpassingen + definitief inplannen
 - Feedback verwerken
 - Definitief inplannen in Metricool
-- Daarna afvinken in ClickUp
+- Daarna afvinken in de Agenda
 # Statistieken [Metricool]
 ## Nieuwe klant
 - Automatische stats aanvinken

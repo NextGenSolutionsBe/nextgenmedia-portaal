@@ -10,22 +10,19 @@ import {
   maakMeetingEvent, haalMeetingEvent, werkMeetingEventBij, annuleerMeetingEvent, controleerAgenda, AgendaNietGekoppeld, type MeetingEvent,
 } from '@/lib/sales/google-calendar'
 import {
-  clickupConfigured, maakAfspraakTaak, werkAfspraakTaakBij, annuleerAfspraakTaak, isTaskGone, zoekTaakMetMarker, lijstToegang,
-} from '@/lib/clickup'
-import {
-  googleEventId, googleOmschrijving, genodigden, clickupMarker, clickupTaakNaam, clickupOmschrijving,
+  googleEventId, googleOmschrijving, genodigden,
   kiesHerinnering, magNogVersturen, herinneringsMail, STANDAARD_TIJDZONE, type Persoon, type Koppelingen,
 } from '@/lib/meetings/model'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 
 /**
  * Meetingplanner — de stappen naast de databank. Hergebruikt de Google-koppeling
- * (sales_calendar_connections) en de ClickUp-werkwijze van de afsprakentool.
+ * (sales_calendar_connections).
  *
  *  1. Google Calendar: afspraak met Meet-link, vaste event-id (geen dubbels).
  *     Google verstuurt zelf de uitnodiging naar de genodigden.
- *  2. ClickUp: taak in de lijst van het merk, toegewezen aan de eigenaar van de
- *     agenda — dezelfde werkwijze als de verkoopafspraken (lib/sales/afspraak-sync).
+ *  2. Agenda: de meeting staat rechtstreeks in de Agenda van de app (sinds
+ *     versie 3 geen ClickUp-taak meer).
  *  3. Herinnering: één geplande mail per meeting; de scheduler (pg_cron →
  *     /api/cron/klantmeetings) verstuurt hem op het juiste moment.
  *
@@ -186,90 +183,18 @@ export async function bestaatGoogleAfspraak(admin: Admin, m: MeetingRij): Promis
   }
 }
 
-// ── 2. ClickUp ───────────────────────────────────────────────────────────────
-
-/** Zelfde lijst en eigenaar als de verkoopafspraken: het merk van de agenda, anders NextGenMedia. */
-async function clickupDoel(admin: Admin, agendaId: string | null): Promise<{ listId: string | null; assigneeId: number | null }> {
-  let pipelineId: string | null = null
-  let assigneeId: number | null = null
-  if (agendaId) {
-    const { data } = await admin.from('sales_calendar_connections').select('pipeline_id, clickup_assignee_id').eq('id', agendaId).maybeSingle()
-    pipelineId = (data?.pipeline_id as string | null) ?? null
-    assigneeId = data?.clickup_assignee_id ? Number(data.clickup_assignee_id) : null
-  }
-  const { data: pipes } = await admin.from('sales_pipelines').select('id, key, clickup_list_id')
-  const lijst = (pipes ?? []) as { id: string; key: string; clickup_list_id: string | null }[]
-  const pipe = lijst.find((p) => p.id === pipelineId) ?? lijst.find((p) => p.key === 'nextgenmedia')
-  return { listId: pipe?.clickup_list_id ?? null, assigneeId }
-}
-
-/** Klant en project bij naam, voor de taakomschrijving. */
-async function koppelingenVoor(admin: Admin, m: MeetingRij): Promise<Koppelingen> {
-  const [klant, project] = await Promise.all([
-    m.client_id ? admin.from('clients').select('company_name, contact_name').eq('id', m.client_id).maybeSingle() : Promise.resolve({ data: null }),
-    m.project_id ? admin.from('opdrachten').select('titel').eq('id', m.project_id).maybeSingle() : Promise.resolve({ data: null }),
-  ]) as [{ data: { company_name?: string | null; contact_name?: string | null } | null }, { data: { titel?: string | null } | null }]
-  return {
-    klant: klant.data ? (klant.data.company_name || klant.data.contact_name || null) : null,
-    project: project.data?.titel ?? null,
-    clickupItemId: m.clickup_item_id ?? null,
-  }
-}
-
-const taakVelden = (m: MeetingRij, k: Koppelingen) => ({
-  naam: clickupTaakNaam(m),
-  omschrijving: clickupOmschrijving(m, baseUrl(), k),
-  startMs: new Date(m.starts_at).getTime(),
-  eindMs: new Date(m.ends_at).getTime(),
-})
-
-const CLICKUP_CLAIM_MS = 2 * 60_000
+// ── 2. Agenda (vroeger ClickUp) ──────────────────────────────────────────────
 
 /**
- * Taak aanmaken of bijwerken. Nooit twee taken: een poging wordt eerst
- * geclaimd, en na een onduidelijke fout zoeken we de taak terug aan de
- * referentie in de omschrijving voor we een nieuwe maken.
+ * Sinds versie 3 (28 nov 2026) maakt een meeting geen ClickUp-taak meer: ze
+ * staat rechtstreeks in de Agenda van de app (uit klant_meetings) en blokkeert
+ * daar tijd. De stap bestaat nog zodat elke flow dezelfde blijft; ze doet niets
+ * buiten de app.
  */
 export async function stapClickup(admin: Admin, m: MeetingRij): Promise<MeetingRij> {
-  if (m.status === 'geannuleerd') return m
-  if (!clickupConfigured()) return bewaar(admin, m.id, { clickup_status: 'fout', clickup_fout: 'ClickUp is niet ingesteld (CLICKUP_API_KEY ontbreekt).' })
-  const k = await koppelingenVoor(admin, m)
-
-  if (m.clickup_task_id) {
-    try {
-      await werkAfspraakTaakBij(m.clickup_task_id, taakVelden(m, k))
-      return bewaar(admin, m.id, { clickup_status: 'ok', clickup_fout: null })
-    } catch (e) {
-      if (!isTaskGone(e)) return bewaar(admin, m.id, { clickup_status: 'fout', clickup_fout: veiligeFout(e) })
-      // Handmatig verwijderd in ClickUp: opnieuw aanmaken, zoals een nieuwe meeting.
-      m = await bewaar(admin, m.id, { clickup_task_id: null })
-    }
-  }
-
-  const doel = await clickupDoel(admin, m.agenda_id)
-  if (!doel.listId) return bewaar(admin, m.id, { clickup_status: 'overgeslagen', clickup_fout: 'Geen ClickUp-lijst ingesteld voor dit merk.' })
-
-  // Claim: wie de stap al bezig heeft (minder dan 2 minuten), laten we doen.
-  const vorigeStart = m.clickup_gestart_op
-  const grens = new Date(Date.now() - CLICKUP_CLAIM_MS).toISOString()
-  const { data: claim } = await admin.from('klant_meetings')
-    .update({ clickup_status: 'bezig', clickup_gestart_op: nu(), clickup_list_id: doel.listId, updated_at: nu() })
-    .eq('id', m.id).is('clickup_task_id', null)
-    .or(`clickup_status.neq.bezig,clickup_gestart_op.lt."${grens}"`)
-    .select('*').maybeSingle()
-  if (!claim) return (await leesMeeting(admin, m.id)) ?? m
-  m = claim as MeetingRij
-
-  try {
-    let taskId: string | null = null
-    if (vorigeStart) taskId = await zoekTaakMetMarker(doel.listId, clickupMarker(m.id), new Date(vorigeStart).getTime())
-    if (taskId) await werkAfspraakTaakBij(taskId, taakVelden(m, k))
-    // Gekozen teamlid gaat voor op de eigenaar van de agenda.
-    else taskId = await maakAfspraakTaak(doel.listId, { ...taakVelden(m, k), assigneeId: m.clickup_toegewezen ? Number(m.clickup_toegewezen) : doel.assigneeId })
-    return bewaar(admin, m.id, { clickup_task_id: taskId, clickup_status: 'ok', clickup_fout: null })
-  } catch (e) {
-    return bewaar(admin, m.id, { clickup_status: 'fout', clickup_fout: veiligeFout(e) })
-  }
+  if (m.status === 'geannuleerd' || m.clickup_status === 'overgeslagen') return m
+  if (m.clickup_task_id) return m.clickup_status === 'ok' ? m : bewaar(admin, m.id, { clickup_status: 'ok', clickup_fout: null })
+  return bewaar(admin, m.id, { clickup_status: 'overgeslagen', clickup_fout: null })
 }
 
 // ── 3. Herinnering ───────────────────────────────────────────────────────────
@@ -563,7 +488,7 @@ export async function verwerkHerinneringen(admin: Admin, limiet = 25): Promise<R
 
 /**
  * Meeting annuleren: herinnering intrekken, Google-afspraak annuleren en de
- * ClickUp-taak sluiten zoals bij de verkoopafspraken ([GEANNULEERD] + dicht).
+ * oude kopie in de agenda opruimen (zie annuleerClickup).
  * De app stuurt zelf geen annuleringsmail.
  */
 export async function annuleer(admin: Admin, m: MeetingRij, door: string, genodigdenVerwittigen: boolean): Promise<MeetingRij> {
@@ -595,21 +520,16 @@ export async function annuleerGoogle(admin: Admin, m: MeetingRij, genodigdenVerw
   }
 }
 
+/**
+ * Een meeting van vóór versie 3 had een kopie uit ClickUp in de agenda. Bij
+ * annuleren gaat die kopie naar de prullenbak van de agenda (terug te zetten),
+ * zodat ze niet als losse afspraak blijft staan. Er gaat niets naar ClickUp.
+ */
 export async function annuleerClickup(admin: Admin, m: MeetingRij): Promise<MeetingRij> {
-  if (!clickupConfigured()) return m.clickup_task_id ? bewaar(admin, m.id, { clickup_status: 'fout', clickup_fout: 'ClickUp is niet ingesteld; de taak kon niet gesloten worden.' }) : m
-  try {
-    let taskId = m.clickup_task_id
-    // Een onduidelijk afgelopen aanmaak: eerst kijken of de taak er toch staat.
-    if (!taskId && m.clickup_list_id && m.clickup_gestart_op) {
-      taskId = await zoekTaakMetMarker(m.clickup_list_id, clickupMarker(m.id), new Date(m.clickup_gestart_op).getTime())
-    }
-    if (!taskId) return bewaar(admin, m.id, { clickup_status: 'overgeslagen', clickup_fout: null })
-    await annuleerAfspraakTaak(taskId)
-    return bewaar(admin, m.id, { clickup_task_id: taskId, clickup_status: 'ok', clickup_fout: null })
-  } catch (e) {
-    if (isTaskGone(e)) return bewaar(admin, m.id, { clickup_status: 'ok', clickup_fout: null })
-    return bewaar(admin, m.id, { clickup_status: 'fout', clickup_fout: veiligeFout(e) })
+  if (m.clickup_task_id) {
+    await admin.from('ag_items').update({ verwijderd_op: nu(), verwijderd_door: 'De app (meeting geannuleerd)', in_app_gewijzigd_op: nu() }).eq('clickup_id', m.clickup_task_id).is('verwijderd_op', null)
   }
+  return m.clickup_status === 'ok' || m.clickup_status === 'overgeslagen' ? m : bewaar(admin, m.id, { clickup_status: 'overgeslagen', clickup_fout: null })
 }
 
 export { bewaar as bewaarMeeting }
@@ -620,7 +540,7 @@ export type KoppelingCheck = { onderdeel: string; ok: boolean; melding: string }
 
 /**
  * Werken de bestaande koppelingen echt? Google: token vernieuwen en de agenda
- * lezen. ClickUp: de lijst van het merk bereiken. Resend: sleutel aanwezig en
+ * lezen. Resend: sleutel aanwezig en
  * aanvaard. Er wordt niets aangemaakt of verstuurd, en er komt nooit een
  * sleutel of token in de uitkomst.
  */
@@ -632,15 +552,6 @@ export async function controleerKoppelingen(admin: Admin, agendaId: string | nul
     if (r.ok && !r.schrijven) uit[uit.length - 1].ok = false
   } else uit.push({ onderdeel: 'Google Agenda', ok: false, melding: 'Geen agenda gekozen.' })
 
-  if (!clickupConfigured()) uit.push({ onderdeel: 'ClickUp', ok: false, melding: 'CLICKUP_API_KEY ontbreekt.' })
-  else {
-    const doel = await clickupDoel(admin, agendaId)
-    if (!doel.listId) uit.push({ onderdeel: 'ClickUp', ok: false, melding: 'Geen ClickUp-lijst ingesteld voor dit merk.' })
-    else {
-      const t = await lijstToegang(doel.listId)
-      uit.push({ onderdeel: 'ClickUp', ok: t === 'ok', melding: t === 'ok' ? `Lijst ${doel.listId} bereikbaar${doel.assigneeId ? ', toewijzing aan de eigenaar van de agenda' : ', zonder toewijzing'}` : t === 'weg' ? `Lijst ${doel.listId} niet (meer) bereikbaar met de sleutel.` : 'ClickUp tijdelijk niet bereikbaar.' })
-    }
-  }
 
   const sleutel = process.env.RESEND_API_KEY
   if (!sleutel) uit.push({ onderdeel: 'Herinneringsmail (Resend)', ok: false, melding: 'RESEND_API_KEY ontbreekt.' })

@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
     const contract_type = typeVanContract(b.contract_type)
 
     if (!templateId) return NextResponse.json({ error: 'Template is verplicht' }, { status: 400 })
-    if (!bedrijf && !service_slug) return NextResponse.json({ error: 'Kies voor welk bedrijf dit contract is: NextGen Media of NextGen Solutions.' }, { status: 400 })
+    if (!bedrijf && !service_slug) return NextResponse.json({ error: 'Kies voor welk bedrijf dit contract is: NextGenMedia of NextGenSolutions.' }, { status: 400 })
 
     const { data: tpl } = await admin.from('contract_templates').select('*').eq('id', templateId).maybeSingle()
     if (!tpl) return NextResponse.json({ error: 'Template niet gevonden' }, { status: 404 })

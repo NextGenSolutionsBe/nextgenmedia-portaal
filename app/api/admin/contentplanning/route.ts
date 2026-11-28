@@ -154,7 +154,7 @@ export async function POST(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const nu = new Date().toISOString()
     const ik = wie(r.persoon)
-    const beheer = () => (r.beheren ? null : NextResponse.json({ error: 'Enkel wie de planning beheert (Chiara of een hoofdbeheerder) kan dit aanpassen.' }, { status: 403 }))
+    const beheer = () => (r.beheren ? null : NextResponse.json({ error: 'Enkel wie de planning beheert (of een hoofdbeheerder) kan dit aanpassen.' }, { status: 403 }))
 
     // ── Taken ──
     if (actie === 'taak.maak') {

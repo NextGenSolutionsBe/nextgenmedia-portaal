@@ -3,7 +3,7 @@ import { randomBytes, createHash } from 'crypto'
 import { sendEmail, baseUrl, EMAIL_FROM } from '@/lib/email'
 import { buildEmailHtml } from '@/lib/email-html'
 import { haalBezetStrikt } from '@/lib/sales/google-calendar'
-import { clickupConfigured, haalSyncTaken } from '@/lib/clickup'
+import { persoonVanKoppeling, agendaBezetVoor } from '@/lib/agenda/bezet-server'
 import { zelfdePersoon } from '@/lib/meetings/kalender'
 import { getOrCreateSalesOrg, loadCalendar } from '@/lib/sales/service'
 import {
@@ -21,8 +21,8 @@ import { laadMerkGegevens } from '@/lib/merk-mail-server'
  * Klantboeking — server. Klanten boeken zelf een gratis meeting: via de publieke
  * pagina /boeken (beheren met een persoonlijke link) of vanuit hun klantapp
  * (/portal/meetings, beheren met hun login). Eén motor voor beide. Hergebruikt alles wat er al is: de Google-koppeling en de
- * werkuren van de agenda (Appointment setting), de ClickUp-taken als bezet, en
- * dezelfde meetingstappen (Google + Meet, ClickUp, herinnering) als intern.
+ * werkuren van de agenda (Appointment setting), wat in de Agenda van de app tijd
+ * inneemt als bezet, en dezelfde meetingstappen (Google + Meet, herinnering) als intern.
  *
  * Bij twijfel boeken we niet: lukt één van de bezet-controles niet, dan krijgt
  * de klant geen tijdstippen te zien in plaats van een gok.
@@ -167,24 +167,27 @@ export async function berekenVrijeSlots(admin: Admin, opts: { nu?: Date; van?: n
 
   const van = new Date(kandidaten[0]).getTime() - 3600_000
   const tot = new Date(kandidaten[kandidaten.length - 1]).getTime() + KB_DUUR_MIN * 60000 + 3600_000
-  if (!clickupConfigured()) throw new BoekingFout(NIET_BETROUWBAAR, 503, 'CLICKUP_API_KEY ontbreekt')
-  if (!agenda.clickup_assignee_id) throw new BoekingFout(NIET_BETROUWBAAR, 503, 'Geen ClickUp-gebruiker gekoppeld aan de agenda')
 
   let werkuren: Interval[]
   let google: Interval[]
   let clickup: Interval[]
   try {
     const org = await getOrCreateSalesOrg()
+    // Wat in de Agenda van de app tijd inneemt, van de agenda-eigenaar én van het gekozen teamlid.
+    const personen = [...new Set((await Promise.all([
+      persoonVanKoppeling(admin, agenda),
+      teamlid ? persoonVanKoppeling(admin, { clickup_assignee_id: teamlid.clickup_user_id, name: teamlid.voornaam }) : Promise.resolve(null),
+    ])).filter(Boolean) as string[])]
     const [cal, g, taken] = await Promise.all([
       loadCalendar(org.id, van, tot, agenda.id),
       haalBezetStrikt(agenda.id, van, tot),
-      // ClickUp-meetings van de agenda-eigenaar én van het gekozen teamlid.
-      haalSyncTaken([...new Set([Number(agenda.clickup_assignee_id), ...(teamlid?.clickup_user_id ? [teamlid.clickup_user_id] : [])])], van - 86400_000, tot + 86400_000),
+      Promise.all(personen.map((p) => agendaBezetVoor(admin, p, van - 86400_000, tot + 86400_000))).then((l) => l.flat()),
     ])
     if (!cal || cal.ownerId !== agenda.id) throw new Error('Werkuren van de agenda niet gelezen')
     werkuren = cal.segments
     google = g
-    clickup = clickupBezet(taken)
+    const eigenTaak = opts.negeerMeetingId ? (await leesMeeting(admin, opts.negeerMeetingId))?.clickup_task_id ?? null : null
+    clickup = clickupBezet(taken.filter((t) => t.id !== eigenTaak))
   } catch (e) {
     if (e instanceof BoekingFout) throw e
     throw new BoekingFout(NIET_BETROUWBAAR, 503, veiligeFout(e))

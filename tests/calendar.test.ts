@@ -1,15 +1,17 @@
-// Calendar — welke ClickUp-items meetings zijn, samenvoegen zonder dubbels,
-// strikte vrije momenten, ClickUp-paginering en de gsm-melding van 15 minuten.
-// Echte code (lib/meetings/*, lib/sales/*, lib/clickup.ts) tegen nagebootste
-// Google-, ClickUp- en Resend-API's (tests/hulp-meetings-nep.ts).
+// Calendar — welke items meetings zijn, samenvoegen zonder dubbels, strikte
+// vrije momenten, bezet uit de Agenda van de app en de gsm-melding van 15
+// minuten. Echte code (lib/meetings/*, lib/sales/*, lib/agenda/bezet-server.ts)
+// tegen nagebootste Google- en Resend-API's en databank (tests/hulp-meetings-nep.ts).
+// Sinds versie 3 (28 nov 2026) leest Calendar niets meer uit ClickUp.
 //
 //   npx tsx tests/calendar.test.ts
 
-import { tabellen, nepDb, google, clickup } from './hulp-meetings-nep'
+import { tabellen, nepDb, google, clickup, dbStoring, agendaKlaarzetten, agendaItem, AG } from './hulp-meetings-nep'
 import assert from 'node:assert/strict'
 import { isClickupMeeting, voegSamen, clickupMeetingBezet, zelfdePersoon, clickupPersoon, heeftUur } from '../lib/meetings/kalender'
 import { kalenderData, controleerVrij } from '../lib/meetings/kalender-server'
-import { haalSyncTaken, type SyncOphaalInfo } from '../lib/clickup'
+import { haalSyncTaken, clickupConfigured } from '../lib/clickup'
+import { persoonVanKoppeling, agendaBezetVoor } from '../lib/agenda/bezet-server'
 import { bouwEvent } from '../lib/sales/clickup-agenda-sync'
 import { maakMeetingEvent } from '../lib/sales/google-calendar'
 import { zorgVoorGsmMeldingen } from '../lib/meetings/gsm-melding'
@@ -34,6 +36,8 @@ tabellen.sales_availability_rules = [0, 1, 2, 3, 4].map((weekday) => ({ sales_cl
 tabellen.sales_availability_exceptions = []
 tabellen.sales_appointments = []
 tabellen.sales_pipelines.push({ id: 'p-ngm', key: 'nextgenmedia', name: 'NextGenMedia', clickup_list_id: 'L-NGM', default_calendar_id: BRAM })
+// Bram en Marco in de agenda, met hun oude ClickUp-id als brug naar de Google-koppelingen.
+agendaKlaarzetten()
 
 /** Eerstvolgende werkdag minstens `na` dagen vooruit (Brussel), als YYYY-MM-DD. */
 function werkdag(na: number): string {
@@ -47,9 +51,7 @@ function werkdag(na: number): string {
 const D = werkdag(3)
 const op = (u: string) => zoneNaarIso(D, u)
 const dagVan = ms(op('00:00')), dagTot = dagVan + 86400000
-const taak = (id: string, name: string, start: string | null, due: string, wie = 200511713) => ({
-  id, name, start_date: start ? String(ms(op(start))) : null, due_date: String(ms(op(due))), assignees: [{ id: wie }], url: `https://app.clickup.com/t/${id}`, list: { name: 'NextGenMedia' },
-})
+const leegAgenda = () => { tabellen.ag_items = []; tabellen.ag_toegewezen = [] }
 
 async function main() {
   console.log('\nCalendar\n')
@@ -115,26 +117,48 @@ async function main() {
     assert.equal(bouwEvent({ ...basis, startMs: ms(op('04:00')), dueMs: ms(op('04:00')) + 2 * 86400000 }, 'Europe/Brussels').heleDag, true)
   })
 
-  await test('5. ClickUp-paginering: doorlezen ondanks korte pagina\'s en een liegende last_page', async () => {
-    clickup.werkruimte = Array.from({ length: 5 }, (_, i) => taak(`p${i}`, `Taak ${i}`, null, '15:00'))
-    clickup.paginaGrootte = 2
-    clickup.zegtLaatstePagina = true
-    const info: SyncOphaalInfo = { paginas: 0, perPagina: [], laatstePaginaGemeld: false }
-    const taken = await haalSyncTaken([200511713], dagVan - 86400000, dagTot + 86400000, info)
-    assert.equal(taken.length, 5)
-    assert.deepEqual(info.perPagina, [2, 2, 1, 0])
-    assert.equal(info.laatstePaginaKloptNiet, true)
-    clickup.paginaGrootte = 100
-    clickup.zegtLaatstePagina = false
+  await test('5. ClickUp staat uit; bezet uit de agenda = items van die persoon met een begin- én einduur', async () => {
+    assert.equal(clickupConfigured(), false, 'ook met een sleutel in de omgeving')
+    assert.deepEqual(await haalSyncTaken([200511713], dagVan, dagTot), [])
+    // De persoon achter een Google-koppeling: op het oude ClickUp-id, anders op de voornaam.
+    const [b, bn, m] = tabellen.sales_calendar_connections as never[]
+    assert.equal(await persoonVanKoppeling(db, b), AG.BRAM)
+    assert.equal(await persoonVanKoppeling(db, bn), AG.BRAM, '"Bram - NextGenMedia" zonder ClickUp-id = Bram')
+    assert.equal(await persoonVanKoppeling(db, m), AG.MARCO)
+    assert.equal(await persoonVanKoppeling(db, { clickup_assignee_id: null, name: 'Senne' }), null, 'niemand gevonden = niemand')
+    const shoot = agendaItem(AG.BRAM, 'Contentshoot', op('10:00'), op('12:00'), { clickup_id: 'cu-shoot-5' })
+    const eigen = agendaItem(AG.BRAM, 'Offerte schrijven', op('16:00'), op('16:30'))
+    agendaItem(AG.BRAM, 'Factuur sturen', null, null, { deadline_op: op('14:00') })
+    agendaItem(AG.BRAM, 'Verlof', op('00:00'), new Date(dagTot).toISOString(), { heel_dag: true })
+    agendaItem(AG.BRAM, 'Al gedaan', op('13:00'), op('14:00'), { status: 'klaar' })
+    agendaItem(AG.BRAM, 'Prullenbak', op('13:00'), op('14:00'), { verwijderd_op: new Date().toISOString() })
+    agendaItem(AG.BRAM, 'Kopie verkoopafspraak', op('14:00'), op('14:30'), { bron_ref: 'afspraak:a1' })
+    agendaItem(AG.BRAM, 'Omgekeerd', op('11:00'), op('10:00'))
+    agendaItem(AG.BRAM, 'Volgende week', new Date(dagVan + 7 * 86400000).toISOString(), new Date(dagVan + 7 * 86400000 + 3600e3).toISOString())
+    agendaItem(AG.MARCO, 'Belblok Marco', op('15:00'), op('16:00'))
+    const t = await agendaBezetVoor(db, AG.BRAM, dagVan, dagTot)
+    assert.deepEqual(t.map((x) => x.naam), ['Contentshoot', 'Offerte schrijven'])
+    assert.equal(t[0].id, 'cu-shoot-5', 'een item uit de oude import houdt zijn ClickUp-id als sleutel (geen dubbels met Google)')
+    assert.equal(t[1].id, eigen.id, 'een taak uit de app: haar eigen id')
+    assert.deepEqual([t[0].startMs, t[0].dueMs, t[0].startHeeftUur, t[0].dueHeeftUur], [ms(op('10:00')), ms(op('12:00')), true, true])
+    assert.equal(t[0].url, `/admin/agenda?item=${shoot.id}`)
+    assert.ok(t.every((x) => isClickupMeeting(x)), 'telt als meeting in Calendar')
+    assert.deepEqual(await agendaBezetVoor(db, null, dagVan, dagTot), [])
+    leegAgenda()
+    // Veel taken: de agenda leest in stukken, niets valt weg.
+    for (let i = 0; i < 450; i++) agendaItem(AG.MARCO, `Blok ${i}`, op('09:00'), op('09:30'))
+    assert.equal((await agendaBezetVoor(db, AG.MARCO, dagVan, dagTot)).length, 450)
+    leegAgenda()
+    assert.equal(clickup.verzoeken, 0, 'niets naar ClickUp')
   })
 
-  await test('6. Calendar toont ClickUp-meetings met tasknaam, negeert taken zonder uur, en rekent de vrije tijd juist', async () => {
-    clickup.werkruimte = [
-      taak('cu-shoot', 'Contentshoot TM Technics', '10:00', '12:00'),
-      taak('cu-deadline', 'Factuur sturen', null, '14:00'),
-      taak('cu-dag', 'Mails beantwoorden', null, '04:00'),
-      taak('cu-marco', 'Belblok Marco', '15:00', '16:00', 106693123),
-    ]
+  await test('6. Calendar toont items met uur uit de agenda, negeert taken zonder uur, en rekent de vrije tijd juist', async () => {
+    agendaItem(AG.BRAM, 'Contentshoot TM Technics', op('10:00'), op('12:00'), { clickup_id: 'cu-shoot' })
+    agendaItem(AG.BRAM, 'Factuur sturen', null, null, { deadline_op: op('14:00') })
+    agendaItem(AG.BRAM, 'Mails beantwoorden', op('00:00'), new Date(dagTot).toISOString(), { heel_dag: true })
+    agendaItem(AG.BRAM, 'Kopie verkoopafspraak', op('14:00'), op('14:30'), { bron_ref: 'afspraak:a1' })
+    agendaItem(AG.BRAM, 'Offerte schrijven', op('16:30'), op('17:00'))
+    agendaItem(AG.MARCO, 'Belblok Marco', op('15:00'), op('16:00'))
     google.bezet = [{ start: op('13:00'), end: op('13:30') }]
     google.losseEvents = [
       { id: 'g-los', calendarId: 'bram@agenda', summary: 'Tandarts', status: 'confirmed', start: { dateTime: op('13:00') }, end: { dateTime: op('13:30') } },
@@ -142,13 +166,18 @@ async function main() {
     ]
     const d = await kalenderData(db, { agendaId: BRAM, van: dagVan, tot: dagTot })
     assert.equal(d.beschikbaarheid.ok, true, d.beschikbaarheid.fout ?? '')
-    assert.deepEqual(d.items.map((i) => `${i.bron}:${i.titel}`), ['clickup:Contentshoot TM Technics', 'google:Tandarts'])
+    assert.equal(d.bronnen.clickup.ok, true)
+    assert.equal(d.syncWaarschuwing, null, 'geen ClickUp-agendasync meer om over te waarschuwen')
+    // De oude Google-kopie van de shoot (via de ClickUp-sync) staat er niet dubbel bij.
+    assert.deepEqual(d.items.map((i) => `${i.bron}:${i.titel}`), ['clickup:Contentshoot TM Technics', 'google:Tandarts', 'clickup:Offerte schrijven'])
     const vrij = d.segmenten.map((s) => [new Date(s.start).toISOString(), new Date(s.end).toISOString()])
-    // Werkuren 9–17 min shoot (10–12) en Google (13–13:30); de deadline en Marco's belblok blokkeren niet.
-    assert.deepEqual(vrij, [[op('09:00'), op('10:00')], [op('12:00'), op('13:00')], [op('13:30'), op('17:00')]])
-    // Ook via de andere koppeling van Bram (zonder eigen ClickUp-persoon) dezelfde ClickUp-meetings.
+    // Werkuren 9–17 min shoot (10–12), Google (13–13:30) en de eigen taak (16:30–17);
+    // de deadline, de hele dag, de kopie van een verkoopafspraak en Marco's belblok blokkeren niet.
+    assert.deepEqual(vrij, [[op('09:00'), op('10:00')], [op('12:00'), op('13:00')], [op('13:30'), op('16:30')]])
+    // Ook via de andere koppeling van Bram (zonder eigen ClickUp-persoon) dezelfde items.
     const viaNgm = await kalenderData(db, { agendaId: BRAM_NGM, van: dagVan, tot: dagTot })
     assert.ok(viaNgm.items.some((i) => i.titel === 'Contentshoot TM Technics'))
+    assert.equal(clickup.verzoeken, 0)
   })
 
   await test('7. Kan de beschikbaarheid niet betrouwbaar gecontroleerd worden, dan geen vrije momenten en een duidelijke fout', async () => {
@@ -158,12 +187,23 @@ async function main() {
     assert.equal(g.beschikbaarheid.ok, false)
     assert.match(g.beschikbaarheid.fout ?? '', /Google Agenda/)
     google.freebusyFout = false
-    clickup.teamFout = true
+    dbStoring.tabellen.add('ag_toegewezen')
     const c = await kalenderData(db, { agendaId: BRAM, van: dagVan, tot: dagTot })
+    dbStoring.tabellen.delete('ag_toegewezen')
     assert.equal(c.segmenten.length, 0)
-    assert.match(c.beschikbaarheid.fout ?? '', /ClickUp/)
+    assert.match(c.beschikbaarheid.fout ?? '', /agenda van de app kon niet gelezen worden/)
     assert.equal(c.bronnen.clickup.ok, false)
-    clickup.teamFout = false
+    // Geen ClickUp-sleutel en geen persoon in de agenda voor deze koppeling: geen fout meer, gewoon niets extra bezet.
+    const sleutel = process.env.CLICKUP_API_KEY
+    delete process.env.CLICKUP_API_KEY
+    const personen = tabellen.ag_personen
+    tabellen.ag_personen = []
+    const z = await kalenderData(db, { agendaId: BRAM, van: dagVan, tot: dagTot })
+    tabellen.ag_personen = personen
+    process.env.CLICKUP_API_KEY = sleutel
+    assert.equal(z.beschikbaarheid.ok, true, z.beschikbaarheid.fout ?? '')
+    assert.equal(z.bronnen.clickup.ok, true)
+    assert.ok(z.segmenten.some((x) => x.start <= ms(op('10:30')) && x.end >= ms(op('11:00'))), 'zonder persoon telt de shoot niet')
   })
 
   await test('8. Vrij-controle vóór opslaan: bezet = nee (409), vrij = ja, eigen meeting telt niet bij verplaatsen', async () => {

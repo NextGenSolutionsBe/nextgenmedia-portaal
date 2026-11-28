@@ -76,7 +76,7 @@ export function PortalSidebar({
   /** Opleveringen enkel als de klant er een heeft (gedeeld). */
   hasOpleveringen?: boolean
   hasOffertes?: boolean
-  /** Software en automatisatie enkel als er een project of Care bij NextGen Solutions is. */
+  /** Software en automatisatie enkel als er een project of Care bij NextGenSolutions is. */
   hasSolutions?: boolean
   /** Modules met view-recht. Undefined = alles tonen (owner/backward compat). */
   allowedModules?: string[]
