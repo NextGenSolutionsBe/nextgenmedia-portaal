@@ -180,7 +180,7 @@ export default async function ReceiptPage({ params }: { params: { token: string 
               <div className="font-medium text-gray-900">{formatDateTime(contract.signed_at ?? sig?.signed_at)}</div>
             </div>
 
-            {akkoordRegels({ voorwaardenOp: sig?.voorwaarden_akkoord_op, privacyOp: sig?.privacy_akkoord_op, privacyVersie: sig?.akkoord_details?.privacy?.versie }).map(([kop, waarde]) => (
+            {akkoordRegels({ voorwaardenOp: sig?.voorwaarden_akkoord_op, privacyOp: sig?.privacy_akkoord_op, privacyVersie: sig?.akkoord_details?.privacy?.versie, voorwaardenVersie: sig?.akkoord_details?.voorwaarden?.versie }).map(([kop, waarde]) => (
               <div key={kop}>
                 <div className="text-xs text-gray-400 mb-1">{kop}</div>
                 <div className="text-gray-700">{waarde}</div>

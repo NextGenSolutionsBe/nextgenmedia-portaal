@@ -62,7 +62,7 @@ export type SocialContentItem = {
 }
 
 /** Goedkeuring volgens de nieuwe werking: rondes per post, stil akkoord en open termijnen van deze klant. */
-export type GoedkeuringInfo = { rondes: number; stilAkkoord: boolean; termijnen: { maanden: string[]; deadline: string }[] }
+export type GoedkeuringInfo = { rondes: number; stilAkkoord: boolean; termijnen: { maanden: string[]; deadline: string }[]; clausule?: { tekst: string; versie: string } | null }
 
 export type ContentActiviteit = { op: string; door: string | null; rol: 'klant' | 'nextgenmedia'; actie: string; details: Record<string, unknown> | null }
 
@@ -921,6 +921,12 @@ function ScriptPanel({
           <p className={`text-xs ${isAdmin ? 'text-gray-500' : 'rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-amber-800'}`}>
             {isAdmin ? `Deadline klant: ${deadlineZin(deadline, false).replace('Keur goed voor ', '').replace(/\.$/, '')}${goedkeuring?.stilAkkoord ? ' · daarna goedgekeurd (geen reactie)' : ''}` : deadlineZin(deadline, !!goedkeuring?.stilAkkoord)}
           </p>
+        )}
+        {deadline && !isAdmin && goedkeuring?.stilAkkoord && goedkeuring.clausule && (
+          <details className="-mt-2">
+            <summary className="text-[11px] text-gray-500 underline underline-offset-2 cursor-pointer">Wat betekent dit?</summary>
+            <p className="mt-1 text-xs text-gray-600 whitespace-pre-wrap">{goedkeuring.clausule.tekst}</p>
+          </details>
         )}
 
         {rondeOpen && goedkeuring && (

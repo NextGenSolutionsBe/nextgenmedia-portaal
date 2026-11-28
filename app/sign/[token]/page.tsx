@@ -10,6 +10,9 @@ import { NgmKop, NgmSchil, NgmVoet } from '@/components/ngm-merk'
 import { NgsKop, NgsSchil, NgsVoet } from '@/components/ngs-merk'
 import { logContractEvent } from '@/lib/contract-audit'
 import { isNietDoorgegaan } from '@/lib/contract-status'
+import { leesInstellingen } from '@/lib/instellingen/laden'
+import { eigenVoorwaardenVoor } from '@/lib/voorwaarden'
+import { juridischIngevuld } from '@/lib/werking/instellingen'
 
 export default async function SignContractPage({ params }: { params: { token: string } }) {
   const admin = createAdminSupabaseClient()
@@ -24,6 +27,10 @@ export default async function SignContractPage({ params }: { params: { token: st
   if (!contract) notFound()
   // Contracten van NextGenMedia (alles behalve NextGenSolutions) in de huisstijl van NextGenMedia.
   const ngm = (contract as { bedrijf?: string | null }).bedrijf !== 'nextgensolutions'
+  // Eigen voorwaarden en betalingsvoorwaarden uit Instellingen → Werking → Juridische teksten (leeg = zoals vroeger).
+  const juridisch = await leesInstellingen().then((i) => i.werking.juridisch).catch(() => null)
+  const eigenVoorwaarden = juridisch ? eigenVoorwaardenVoor((contract as { bedrijf?: string | null }).bedrijf, juridisch) : null
+  const betaling = juridisch && juridischIngevuld(juridisch.verwijlintrest) ? juridisch.verwijlintrest : null
   // NextGenMedia of NextGenSolutions: elk in de eigen huisstijl (lib/ngm-merk.ts, lib/ngs-merk.ts).
   const Schil = ({ children }: { children: React.ReactNode }) => (ngm ? <NgmSchil>{children}</NgmSchil> : <NgsSchil>{children}</NgsSchil>)
 
@@ -195,6 +202,8 @@ export default async function SignContractPage({ params }: { params: { token: st
         {/* Signature form — only for unsigned contracts */}
         {!alreadySigned && (
           <SignatureForm
+            voorwaarden={eigenVoorwaarden}
+            betaling={betaling}
             contractId={contract.id}
             token={params.token}
             signerName={signerName}

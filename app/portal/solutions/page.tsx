@@ -5,6 +5,8 @@ import { requirePortalView, sessionCan } from '@/lib/portal-auth'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { portaalSolutions } from '@/lib/ngs/levering-server'
 import { SolutionsKlant } from './solutions-klant'
+import { leesInstellingen } from '@/lib/instellingen/laden'
+import { juridischIngevuld } from '@/lib/werking/instellingen'
 
 /**
  * Klantapp — Software en automatisatie (verbeterplan K88): het project bij NextGen
@@ -13,14 +15,19 @@ import { SolutionsKlant } from './solutions-klant'
  */
 export default async function PortalSolutionsPage() {
   const session = await requirePortalView('solutions')
-  const data = await portaalSolutions(createAdminSupabaseClient(), session.clientId).catch(() => ({ projecten: [], care: [] }))
+  const [data, inst] = await Promise.all([
+    portaalSolutions(createAdminSupabaseClient(), session.clientId).catch(() => ({ projecten: [], care: [] })),
+    leesInstellingen().catch(() => null),
+  ])
+  // Voorwaarden van Care (Instellingen → Werking → Juridische teksten): enkel zodra ze ingevuld zijn.
+  const careVoorwaarden = inst && juridischIngevuld(inst.werking.juridisch.care_voorwaarden) ? inst.werking.juridisch.care_voorwaarden : null
   return (
     <div className="space-y-5 animate-fade-in">
       <div>
         <h1 className="text-2xl font-semibold flex items-center gap-2"><Workflow className="h-6 w-6" />Software en automatisatie</h1>
         <p className="text-sm text-gray-600 mt-1">Je project bij NextGen Solutions: waar we staan en wat jij nog moet goedkeuren.</p>
       </div>
-      <SolutionsKlant data={data} magGoedkeuren={sessionCan(session, 'solutions', 'goedkeuren')} />
+      <SolutionsKlant data={data} magGoedkeuren={sessionCan(session, 'solutions', 'goedkeuren')} careVoorwaarden={careVoorwaarden} />
     </div>
   )
 }
