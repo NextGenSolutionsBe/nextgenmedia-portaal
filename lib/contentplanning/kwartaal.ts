@@ -95,8 +95,35 @@ export function deadlineZin(deadline: string, stilAkkoord: boolean): string {
  * enkel een post die nog op de klant wacht, en pas na de deadline. Een deadline
  * die er niet is (oude posts) telt nooit.
  */
-export function magStilGoedkeuren(p: { status: string; goedkeuring_deadline: string | null }, stilAkkoord: boolean, vandaag: string, wachtStatus: string): boolean {
-  return stilAkkoord && p.status === wachtStatus && !!p.goedkeuring_deadline && p.goedkeuring_deadline < vandaag
+export function magStilGoedkeuren(p: { status: string; goedkeuring_deadline: string | null }, stilAkkoord: boolean, vandaag: string, wachtStatus: string, sinds?: string | null): boolean {
+  if (!stilAkkoord || p.status !== wachtStatus || !p.goedkeuring_deadline || p.goedkeuring_deadline >= vandaag) return false
+  // Nooit met terugwerkende kracht: een deadline van vóór stil akkoord aan stond, telt niet.
+  return !sinds || p.goedkeuring_deadline >= sinds.slice(0, 10)
+}
+
+/**
+ * De deadline die voor de klant geldt. Een open termijn van "Goedkeuring
+ * aanvragen" voor de maand van de post gaat voor (die stond in de mail), anders
+ * die van de post zelf (dag van ter goedkeuring + de termijn).
+ */
+export function effectieveDeadline(p: { planned_date: string | null; goedkeuring_deadline?: string | null }, termijnen: { maanden: string[]; deadline: string }[]): string | null {
+  const m = p.planned_date?.slice(0, 7)
+  const groep = m ? termijnen.filter((t) => t.maanden.includes(m)).map((t) => t.deadline).sort()[0] : undefined
+  return groep ?? p.goedkeuring_deadline ?? null
+}
+
+/** Het label van een post die zonder reactie goedgekeurd werd. */
+export const STIL_LABEL = 'Goedgekeurd (geen reactie)'
+
+/**
+ * Wacht een gevraagde aanpassing op de bevestiging van het team? `rondes` telt
+ * de gevraagde aanpassingen (databanktrigger). Boven het maximum moet het team
+ * elke nieuwe ronde bevestigen; een bevestiging van vóór de laatste vraag telt niet.
+ */
+export function extraRondeOpen(p: { status: string; rondes?: number | null; reviewed_at?: string | null; extra_ronde_bevestigd_op?: string | null }, max: number): boolean {
+  if (p.status !== 'changes_requested' || (p.rondes ?? 0) <= max) return false
+  if (!p.extra_ronde_bevestigd_op) return true
+  return !!p.reviewed_at && Date.parse(p.extra_ronde_bevestigd_op) < Date.parse(p.reviewed_at)
 }
 
 /** Nog een aanpassingsronde? Boven het aantal rondes vraagt het een bevestiging van het team. */

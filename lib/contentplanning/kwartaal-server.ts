@@ -12,20 +12,22 @@ const vandaag = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Bruss
 
 export type KwartaalKlant = { id: string; naam: string; media_start: string; media_start_bron: string | null }
 
-async function vastgelegdPerKlant(admin: Admin, ids: string[], van: string): Promise<Map<string, Set<Maand>>> {
-  const uit = new Map<string, Set<Maand>>()
+type Bron = 'planner' | 'hand'
+async function vastgelegdPerKlant(admin: Admin, ids: string[], van: string): Promise<Map<string, Map<Maand, Bron>>> {
+  const uit = new Map<string, Map<Maand, Bron>>()
   if (!ids.length) return uit
   const [{ data: s }, { data: h }] = await Promise.all([
     admin.from('shoot_briefings').select('client_id, shoot_date, status').in('client_id', ids).gte('shoot_date', van),
     admin.from('media_kwartaal_shoots').select('client_id, shoot_maand').in('client_id', ids),
   ])
-  const zet = (id: string, m: Maand) => { const x = uit.get(id) ?? new Set<Maand>(); x.add(m); uit.set(id, x) }
-  for (const r of (s ?? []) as { client_id: string; shoot_date: string | null; status: string | null }[]) if (r.shoot_date && r.status !== 'geannuleerd') zet(r.client_id, r.shoot_date.slice(0, 7))
-  for (const r of (h ?? []) as { client_id: string; shoot_maand: string }[]) zet(r.client_id, r.shoot_maand)
+  // Een shoot in de planner gaat voor op het vinkje met de hand.
+  const zet = (id: string, m: Maand, b: Bron) => { const x = uit.get(id) ?? new Map<Maand, Bron>(); if (x.get(m) !== 'planner') x.set(m, b); uit.set(id, x) }
+  for (const r of (h ?? []) as { client_id: string; shoot_maand: string }[]) zet(r.client_id, r.shoot_maand, 'hand')
+  for (const r of (s ?? []) as { client_id: string; shoot_date: string | null; status: string | null }[]) if (r.shoot_date && r.status !== 'geannuleerd') zet(r.client_id, r.shoot_date.slice(0, 7), 'planner')
   return uit
 }
 
-async function mediaKlanten(admin: Admin): Promise<KwartaalKlant[]> {
+export async function mediaKlanten(admin: Admin): Promise<KwartaalKlant[]> {
   const { data } = await admin.from('clients').select('id, company_name, media_start, media_start_bron').not('media_start', 'is', null).limit(1000)
   return ((data ?? []) as { id: string; company_name: string; media_start: string; media_start_bron: string | null }[]).map((c) => ({ id: c.id, naam: c.company_name, media_start: c.media_start, media_start_bron: c.media_start_bron }))
 }
@@ -35,16 +37,21 @@ export async function kwartaalShootsTeLaat(admin: Admin): Promise<{ client_id: s
   const klanten = await mediaKlanten(admin)
   const d = vandaag()
   const vast = await vastgelegdPerKlant(admin, klanten.map((k) => k.id), `${maandPlus(d.slice(0, 7), -2)}-01`)
-  return klanten.flatMap((k) => shootsTeLaat(k.media_start, d, vast.get(k.id) ?? new Set()).map((q) => ({ client_id: k.id, klant: k.naam, kwartaal: q.nr, shootMaand: q.shootMaand, tegen: q.vastleggenTegen })))
+  return klanten.flatMap((k) => shootsTeLaat(k.media_start, d, new Set(vast.get(k.id)?.keys() ?? [])).map((q) => ({ client_id: k.id, klant: k.naam, kwartaal: q.nr, shootMaand: q.shootMaand, tegen: q.vastleggenTegen })))
 }
 
 /** Planning Media: per klant wat er deze maand in de cyclus staat, met of de shoot al vastligt. */
-export async function kwartaalVoorMaand(admin: Admin, maand: Maand): Promise<{ klant: KwartaalKlant; taken: (CyclusTaak & { vast?: boolean })[] }[]> {
+export type KwartaalRij = { klant: KwartaalKlant; taken: (CyclusTaak & { vast?: boolean; vastBron?: Bron | null })[] }
+export async function kwartaalVoorMaand(admin: Admin, maand: Maand): Promise<KwartaalRij[]> {
   const klanten = await mediaKlanten(admin)
   const vast = await vastgelegdPerKlant(admin, klanten.map((k) => k.id), `${maandPlus(maand, -2)}-01`)
   return klanten.map((k) => ({
     klant: k,
-    taken: cyclusVoorMaand(k.media_start, maand).map((t) => (t.soort === 'vastleggen' ? { ...t, vast: vast.get(k.id)?.has(maand) ?? false } : t)),
+    taken: cyclusVoorMaand(k.media_start, maand).map((t) => {
+      if (t.soort !== 'vastleggen') return t
+      const bron = vast.get(k.id)?.get(maand) ?? null
+      return { ...t, vast: !!bron, vastBron: bron }
+    }),
   })).filter((x) => x.taken.length)
 }
 

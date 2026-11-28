@@ -27,16 +27,23 @@ function laad(): Promise<Deliverable[]> {
  * gepland staat. Enkel een richtlijn; niets wordt aangemaakt. Zonder
  * deliverables toont het niets.
  */
-export function DeliverablesStand({ items }: { items: { content_type?: string | null; planned_date?: string | null }[] }) {
+export function DeliverablesStand({ items, pakket = null }: {
+  items: { content_type?: string | null; planned_date?: string | null }[]
+  /** Het pakket van de klant (nieuwe werking fase 7): gaat voor op de standaard van de catalogus. */
+  pakket?: { naam: string; posts: number; reels: number; stories: number } | null
+}) {
   const [lijst, setLijst] = useState<Deliverable[] | null>(null)
   useEffect(() => { let weg = false; laad().then((l) => { if (!weg) setLijst(l) }); return () => { weg = true } }, [])
-  const perMaand = (lijst ?? []).filter((d) => d.per === 'maand')
+  const uitPakket: Deliverable[] | null = pakket
+    ? ([['posts', pakket.posts], ['reels', pakket.reels], ['stories', pakket.stories]] as const).filter(([, n]) => n > 0).map(([wat, aantal]) => ({ aantal, wat, per: 'maand' as const }))
+    : null
+  const perMaand = (uitPakket ?? (lijst ?? [])).filter((d) => d.per === 'maand')
   if (!perMaand.length) return null
   const nu = new Date().toISOString().slice(0, 7)
   return (
     <div className="card-base py-3">
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
-        <span className="label-mono text-gray-500" title={perMaand.map(deliverableTekst).join(' · ')}>Standaard afgesproken</span>
+        <span className="label-mono text-gray-500" title={perMaand.map(deliverableTekst).join(' · ')}>{pakket ? `Pakket ${pakket.naam}` : 'Standaard afgesproken'}</span>
         {[nu, volgende(nu)].map((m) => (
           <div key={m} className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="text-gray-500 capitalize">{maandNaam(m)}</span>

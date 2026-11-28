@@ -6,8 +6,9 @@ import { logContentActiviteit } from './kalender-beheer-server'
 
 /**
  * Goedkeuringsdeadlines (server). Eén plek voor het lezen en tellen, en voor de
- * manuele knop "Alles goedkeuren". Er wordt NOOIT automatisch goedgekeurd: na de
- * deadline blijft alles staan tot iemand van ons op de knop drukt.
+ * manuele knop "Alles goedkeuren". Na de deadline blijft alles staan tot iemand
+ * van ons op de knop drukt, behalve bij een klant met stil akkoord (standaard
+ * uit): daar doet de ochtendronde het (lib/content/stil-akkoord-server.ts).
  */
 
 export type DeadlineMet = Deadline & { klant: string | null; tellingen: Tellingen; laatsteMail: string | null }

@@ -84,7 +84,7 @@ export async function PATCH(req: NextRequest) {
         try { extra = publicatie(body, vandaagBE(), Array.isArray(oud.platforms) && oud.platforms.length ? oud.platforms : [oud.platform].filter(Boolean)) } catch (e) { return NextResponse.json({ error: e instanceof Error ? e.message : 'Ongeldige publicatiegegevens.' }, { status: 400 }) }
       } else if (oud.status === 'published') extra = { published_at: null, published_url: null, published_platform: null }
       // Voorwaardelijk op de oude status: twee gelijktijdige klikken veranderen niets dubbel.
-      const { data: rij, error } = await admin.from('social_content_items').update({ status: naar, ...extra, klant_gewijzigd_op: nu, klant_gewijzigd_door: door, updated_at: nu })
+      const { data: rij, error } = await admin.from('social_content_items').update({ status: naar, ...extra, stil_goedgekeurd_op: null, klant_gewijzigd_op: nu, klant_gewijzigd_door: door, updated_at: nu })
         .eq('id', id).eq('client_id', session.clientId).eq('status', oud.status).select(VELDEN).maybeSingle()
       if (error) throw new Error(error.message)
       if (!rij) return NextResponse.json({ error: 'Dit item werd intussen gewijzigd. Vernieuw de pagina.' }, { status: 409 })

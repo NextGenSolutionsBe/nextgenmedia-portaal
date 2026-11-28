@@ -3,6 +3,7 @@ import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk, leesInstellingen } from '@/lib/instellingen/laden'
 import { leesActorNamen } from '@/lib/actor-namen'
+import { kwartaalVoorMaand, mediaKlanten, zetShootVast } from '@/lib/contentplanning/kwartaal-server'
 import {
   leesCp, beurtenMetBord, bordVanKlant, teMakenTaken, isReeks, plusDagen, maandVan, plusMaanden, maandEind, werkdagenVanMaand, FASE_KEYS, STANDAARD_CP,
   batchNr, startmaandVoorBatch, leesKlantTaken, BORD_BATCHES, BORD_MAANDELIJKS, ritmeNaVerplaatsen, type BordKolom,
@@ -111,8 +112,14 @@ export async function GET(req: NextRequest) {
       mensen = [...new Set([...Object.values(namen).map((n) => n.kort), ...((staff ?? []) as { name: string | null }[]).map((s) => (s.name ?? '').split(' ')[0])].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'nl'))
     } catch { /* lijst is een gemak, geen vereiste */ }
     const eigenaars = (await leesInstellingen()).werking.planning
+    // Kwartaalcyclus (nieuwe werking fase 7): per maand van de periode wat er per klant te doen is.
+    const kwMaanden = [...new Set([maandVan(van), maandVan(tot)])]
+    const [kwartaal, kwKlanten] = await Promise.all([
+      Promise.all(kwMaanden.map(async (m) => ({ maand: m, rijen: await kwartaalVoorMaand(admin, m).catch(() => []) }))),
+      mediaKlanten(admin).catch(() => []),
+    ])
     return NextResponse.json({
-      eigenaars,
+      eigenaars, kwartaal, kwartaalKlanten: kwKlanten.map((k) => k.id),
       instellingen: inst, batches: batches ?? [], klanten: klanten ?? [], cpKlanten: cpKlanten ?? [], cycli: cycli ?? [], taken: taken ?? [],
       notities: notities ?? [], checks: checks ?? [],
       faseAanpassingen: Object.fromEntries(((fases ?? []) as { plan_date: string; categories: string[] }[]).map((f) => [String(f.plan_date).slice(0, 10), f.categories])),
@@ -218,6 +225,14 @@ export async function POST(req: NextRequest) {
       if (b.aan === false) { await admin.from('cp_routine_checks').delete().eq('routine_key', key).eq('datum', d); return NextResponse.json({ ok: true }) }
       const { error } = await admin.from('cp_routine_checks').upsert({ routine_key: key, datum: d, door: ik }, { onConflict: 'routine_key,datum', ignoreDuplicates: true })
       if (error) throw new Error(error.message)
+      return NextResponse.json({ ok: true })
+    }
+
+    // ── Kwartaalcyclus: de shoot van een kwartaal met de hand als vastgelegd aanduiden ──
+    if (actie === 'kwartaal.shoot') {
+      const cid = uuid(b.client_id); const m = tekst(b.maand, 7)
+      if (!cid || !m || !/^\d{4}-\d{2}$/.test(m)) return NextResponse.json({ error: 'Onbekende klant of maand.' }, { status: 400 })
+      await zetShootVast(admin, cid, m, b.vast !== false, ik)
       return NextResponse.json({ ok: true })
     }
 

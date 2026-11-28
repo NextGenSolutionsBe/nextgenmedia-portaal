@@ -167,6 +167,9 @@ async function naarGeaccepteerd(admin: Admin, kaartId: string, o: OfferteRij): P
  * Dezelfde offerte maakt nooit twee taken.
  */
 export async function naOfferteAkkoord(admin: Admin, offerteId: string): Promise<void> {
+  // Pakket social media uit de offerte op de klant (los van de kaart: lukt het niet, dan gaat de rest gewoon door).
+  await import('@/lib/content/media-pakket-server').then((m) => m.pakketNaAkkoord(admin as never, offerteId))
+    .catch((e) => console.warn('[offertes] pakket op de klant mislukt:', e instanceof Error ? e.message : e))
   const { opdrachtId } = await kaartVoorOfferte(admin, offerteId)
   if (!opdrachtId) return
   const o = await leesOfferte(admin, offerteId)

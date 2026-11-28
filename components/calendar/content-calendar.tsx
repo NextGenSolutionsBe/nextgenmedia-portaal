@@ -6,6 +6,7 @@ import {
   Send, Pencil, Save, Image, Video, FileText, Plus, MessageSquare, Palette, Trash2,
 } from 'lucide-react'
 import { ymd } from '@/lib/utils'
+import { STIL_LABEL, deadlineZin, effectieveDeadline, extraRondeOpen } from '@/lib/contentplanning/kwartaal'
 import { planningkleur, nuInBrussel, PLANNING_STIJL, type Planningkleur } from '@/lib/content/planning-kleur'
 import { KANAAL_SLUGS, KANALEN, kanaalLabel, normaliseerKanalen, publicatieKanalen } from '@/lib/social-platforms'
 import { KanaalLabels } from './kanaal-labels'
@@ -51,7 +52,17 @@ export type SocialContentItem = {
   published_platform?: string | null
   /** Eigen labels van deze klantkalender (ids uit content_labels). */
   labels?: string[] | null
+  /** Tegen wanneer de klant goedkeurt (dag van ter goedkeuring + de termijn; een open termijn voor die maand gaat voor). */
+  goedkeuring_deadline?: string | null
+  /** Goedgekeurd zonder reactie van de klant (stil akkoord). */
+  stil_goedgekeurd_op?: string | null
+  /** Aantal gevraagde aanpassingen; boven het aantal inbegrepen rondes bevestigt het team. */
+  rondes?: number | null
+  extra_ronde_bevestigd_op?: string | null
 }
+
+/** Goedkeuring volgens de nieuwe werking: rondes per post, stil akkoord en open termijnen van deze klant. */
+export type GoedkeuringInfo = { rondes: number; stilAkkoord: boolean; termijnen: { maanden: string[]; deadline: string }[] }
 
 export type ContentActiviteit = { op: string; door: string | null; rol: 'klant' | 'nextgenmedia'; actie: string; details: Record<string, unknown> | null }
 
@@ -132,6 +143,8 @@ export type CalendarActions = {
   onRequestChanges?: (id: string, feedback: string) => Promise<void>
   /** Opmerking bij een item (verandert niets aan inhoud of status); geeft de bijgewerkte activiteit terug. */
   onOpmerking?: (id: string, tekst: string) => Promise<ContentActiviteit[]>
+  /** Admin: een aanpassingsronde boven het aantal inbegrepen rondes bevestigen. */
+  onRondeBevestigen?: (id: string) => Promise<void>
 }
 
 /** Zonder rechten (zou niet mogen gebeuren in het portaal): enkel kijken. */
@@ -140,9 +153,11 @@ const tijdstip = (iso: string) => new Date(iso).toLocaleString('nl-BE', { timeZo
 const wie = (a: ContentActiviteit) => a.door ?? (a.rol === 'klant' ? 'Klant' : 'NextGenMedia')
 
 export function ContentCalendar({
-  items: itemsProp, mode, actions, selection, rechten, focus, stijlBeheer,
+  items: itemsProp, mode, actions, selection, rechten, focus, stijlBeheer, goedkeuring,
 }: {
   items: SocialContentItem[] | null
+  /** Deadline, stil akkoord en aanpassingsrondes (nieuwe werking fase 7). */
+  goedkeuring?: GoedkeuringInfo
   mode: CalendarMode
   actions: CalendarActions
   /** Eigen labels en fasekleuren van deze klant. */
@@ -329,7 +344,7 @@ export function ContentCalendar({
       {/* Script panel — on mobile appears ABOVE calendar when an item is selected */}
       {selected && (
         <div className="lg:hidden">
-          <ScriptPanel item={selected} mode={mode} actions={actions} rechten={rechten} onClose={() => setSelectedId(null)}
+          <ScriptPanel item={selected} mode={mode} actions={actions} rechten={rechten} onClose={() => setSelectedId(null)} goedkeuring={goedkeuring}
             stijl={stijl} itemLabels={selected ? labelIds(selected) : []} magLabels={magStijl} onLabels={zetItemLabels} />
         </div>
       )}
@@ -558,6 +573,7 @@ export function ContentCalendar({
           actions={actions}
           rechten={rechten}
           onClose={() => setSelectedId(null)}
+          goedkeuring={goedkeuring}
           stijl={stijl}
           itemLabels={selected ? labelIds(selected) : []}
           magLabels={magStijl}
@@ -570,9 +586,10 @@ export function ContentCalendar({
 }
 
 function ScriptPanel({
-  item, mode, actions, rechten, onClose, stijl = leegStijl, itemLabels = [], magLabels = false, onLabels,
+  item, mode, actions, rechten, onClose, stijl = leegStijl, itemLabels = [], magLabels = false, onLabels, goedkeuring,
 }: {
   item: SocialContentItem | null
+  goedkeuring?: GoedkeuringInfo
   mode: CalendarMode
   actions: CalendarActions
   rechten?: KalenderRechten
@@ -619,6 +636,10 @@ function ScriptPanel({
   const f = form ?? item
   const isAdmin = mode === 'admin'
   const style = STATUS_STYLE[item.status]
+  // "Goedgekeurd (geen reactie)": stil akkoord, door niemand aangeklikt.
+  const statusLabel = item.status === 'approved' && item.stil_goedgekeurd_op ? STIL_LABEL : style.label
+  const deadline = item.status === 'ready_for_review' ? effectieveDeadline(item, goedkeuring?.termijnen ?? []) : null
+  const rondeOpen = !!goedkeuring && extraRondeOpen(item, goedkeuring.rondes)
   const fase = faseBadge(item.status, stijl.faseKleuren)
   const inp = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-900/15 focus:border-gray-900'
 
@@ -686,11 +707,11 @@ function ScriptPanel({
       <div className="p-4 border-b border-gray-100 flex items-start gap-3">
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-2">
-            <span className={`status-badge border ${fase.className}`} style={fase.style}>{style.label}</span>
+            <span className={`status-badge border ${fase.className}`} style={fase.style}>{statusLabel}</span>
             <span className="text-xs text-gray-400">{f.planned_date}{f.planned_time ? ` · ${f.planned_time.slice(0, 5)}` : ''}</span>
           </div>
           {statusDoor && (
-            <p className="text-[11px] text-gray-400 -mt-1 mb-2">Op “{style.label}” gezet door {wie(statusDoor)}{statusDoor.rol === 'klant' ? ' (klant)' : ''} · {tijdstip(statusDoor.op)}</p>
+            <p className="text-[11px] text-gray-400 -mt-1 mb-2">Op “{statusLabel}” gezet door {wie(statusDoor)}{statusDoor.rol === 'klant' ? ' (klant)' : ''} · {tijdstip(statusDoor.op)}</p>
           )}
           {editing ? (
             <input
@@ -891,9 +912,31 @@ function ScriptPanel({
 
         {item.status === 'changes_requested' && item.client_feedback && (
           <div className="text-sm rounded-lg border border-red-200 bg-red-50 p-3 text-red-700">
-            <strong className="block mb-1 text-xs">Gevraagde aanpassing</strong>
+            <strong className="block mb-1 text-xs">Gevraagde aanpassing{(item.rondes ?? 0) > 0 ? ` · ronde ${item.rondes}` : ''}</strong>
             {item.client_feedback}
           </div>
+        )}
+
+        {deadline && (
+          <p className={`text-xs ${isAdmin ? 'text-gray-500' : 'rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-amber-800'}`}>
+            {isAdmin ? `Deadline klant: ${deadlineZin(deadline, false).replace('Keur goed voor ', '').replace(/\.$/, '')}${goedkeuring?.stilAkkoord ? ' · daarna goedgekeurd (geen reactie)' : ''}` : deadlineZin(deadline, !!goedkeuring?.stilAkkoord)}
+          </p>
+        )}
+
+        {rondeOpen && goedkeuring && (
+          isAdmin ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-2">
+              <p>Dit is aanpassingsronde {item.rondes}. Er zitten er {goedkeuring.rondes} in per post. Bevestig dat we deze ronde doen voor het opnieuw naar de klant gaat.</p>
+              {actions.onRondeBevestigen && (
+                <button type="button" disabled={busy} className="btn-secondary text-xs"
+                  onClick={async () => { setBusy(true); try { await actions.onRondeBevestigen!(item.id) } catch { /* melding komt van de handler */ } finally { setBusy(false) } }}>
+                  <Check className="h-3 w-3" />Ronde bevestigen
+                </button>
+              )}
+            </div>
+          ) : (
+            <p className="text-xs text-gray-500">Er zitten {goedkeuring.rondes} aanpassingsrondes in per post. We bekijken je vraag en laten je weten hoe we verdergaan.</p>
+          )
         )}
       </div>
 
@@ -934,7 +977,8 @@ function ScriptPanel({
               )}
               {(item.status === 'draft' || item.status === 'changes_requested') && (
                 <button
-                  disabled={busy}
+                  disabled={busy || rondeOpen}
+                  title={rondeOpen ? 'Bevestig eerst de extra aanpassingsronde.' : undefined}
                   onClick={async () => { setBusy(true); try { await actions.onSetStatus?.(item.id, 'ready_for_review') } catch { /* melding komt van de handler */ } finally { setBusy(false) } }}
                   className="btn-secondary text-xs flex-1"
                 >

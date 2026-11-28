@@ -133,7 +133,7 @@ export async function buildNotifications(): Promise<Notif[]> {
 
   // Goedkeuringsdeadlines van de contentkalender die binnen 3 dagen vallen
   // (of vandaag). De id bevat de datum: een verschoven deadline is opnieuw ongelezen.
-  // Verstreken maar nog open = wij moeten manueel "Alles goedkeuren" (nooit automatisch).
+  // Verstreken maar nog open = wij moeten manueel "Alles goedkeuren" (bij stil akkoord doet de ochtendronde het).
   blok(async (out) => {
     try {
       const vandaag = vandaagBrussel()
@@ -157,6 +157,20 @@ export async function buildNotifications(): Promise<Notif[]> {
         })
       }
     } catch { /* tabel nog niet gemigreerd → geen signaal */ }
+  })
+
+  // Een aanpassingsronde boven het aantal inbegrepen rondes: het team bevestigt eerst (nieuwe werking fase 7).
+  blok(async (out) => {
+    try {
+      const { extraRondesOpen } = await import('@/lib/content/stil-akkoord-server')
+      for (const p of await extraRondesOpen(admin)) {
+        out.push({
+          id: `content-ronde:${p.id}:${p.rondes}`, kind: 'content', priority: 'med',
+          title: `Aanpassingsronde ${p.rondes} gevraagd — ${names.get(p.client_id) ?? 'klant'}: ${p.title}. Bevestig of we ze doen`,
+          date: null, href: `/admin/services/social-media?client=${p.client_id}`,
+        })
+      }
+    } catch { /* kolommen nog niet gemigreerd → geen signaal */ }
   })
 
   // ClickUp→Google-agendasync: ligt die stil, dan zien de setters niet wat er

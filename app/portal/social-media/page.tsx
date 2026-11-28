@@ -15,6 +15,7 @@ import { ROL_INFO, kanGoedkeuren } from '@/lib/content/kalender-rol'
 import { ShootDocumentKnop } from '@/components/shoot-document-knop'
 import { getLang } from '@/lib/i18n-server'
 import { goedkeuringenVoorKlant } from '@/lib/content/goedkeuring-deadlines'
+import { leesMedia } from '@/lib/content/stil-akkoord-server'
 
 type FeedbackRow = Feedback & { shoot_id: string }
 type IdeaRow = Idea & { shoot_id: string; attachment_path: string | null }
@@ -24,8 +25,10 @@ export default async function PortalSocialMediaPage({ searchParams }: { searchPa
   const clientId = session.clientId
   const admin = createAdminSupabaseClient()
 
-  const { data: client } = await admin
-    .from('clients').select('id, company_name').eq('id', clientId).maybeSingle()
+  const [{ data: client }, media] = await Promise.all([
+    admin.from('clients').select('id, company_name, stil_akkoord').eq('id', clientId).maybeSingle(),
+    leesMedia(admin),
+  ])
 
   // Guard: redirect if client doesn't have social-media service
   const { data: svcRow } = await admin
@@ -50,8 +53,10 @@ export default async function PortalSocialMediaPage({ searchParams }: { searchPa
   // Expliciete kolommen: geen interne velden (ClickUp, aanmaker, contract) naar de klant.
   // Ontbreekt de kolom labels nog (vóór de migratie), dan zonder: de kalender blijft altijd zichtbaar.
   const KOLOMMEN = 'id, client_id, planned_date, planned_time, platform, platforms, content_type, title, caption, script, media_notes, status, client_feedback, reviewed_at, created_at, klant_aangemaakt_op, published_at, published_url, published_platform'
+  const GOEDKEURING = 'goedkeuring_deadline, stil_goedgekeurd_op, rondes, extra_ronde_bevestigd_op'
   const leesItems = (kolommen: string) => admin.from('social_content_items').select(kolommen).eq('client_id', clientId).order('planned_date', { ascending: true })
-  let res = await leesItems(`${KOLOMMEN}, labels`)
+  let res = await leesItems(`${KOLOMMEN}, labels, ${GOEDKEURING}`)
+  if (res.error) res = await leesItems(`${KOLOMMEN}, labels`)
   if (res.error && /labels/i.test(res.error.message)) res = await leesItems(KOLOMMEN)
   const items = (res.data ?? []) as unknown as Array<{ status: string; platform: string; platforms: unknown } & Record<string, unknown>>
   const stijl = await leesKalenderStijl(admin, clientId).catch(() => leegStijl)
@@ -128,6 +133,7 @@ export default async function PortalSocialMediaPage({ searchParams }: { searchPa
         clientId={clientId}
         rechten={rechten}
         goedkeuringen={goedkeuringen}
+        goedkeuring={{ rondes: media.rondes, stilAkkoord: !!(client as { stil_akkoord?: boolean } | null)?.stil_akkoord, termijnen: goedkeuringen.map((g) => ({ maanden: g.maanden, deadline: g.deadline })) }}
         lang={lang}
         openItem={openItem}
       />

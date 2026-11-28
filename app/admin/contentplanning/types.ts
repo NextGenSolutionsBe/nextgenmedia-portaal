@@ -38,7 +38,13 @@ export type CpData = {
   socialKlanten: string[]
   /** Werkwijze 1: per klant de maanden (YYYY-MM) waarvoor al content gepland staat. */
   contentMaanden?: Record<string, string[]>
+  /** Kwartaalcyclus (nieuwe werking fase 7): per maand van de periode wat er per klant te doen is. */
+  kwartaal?: { maand: string; rijen: KwartaalRij[] }[]
+  /** Klanten met een start van de kwartaalcyclus: die staan niet meer in de maandelijkse shootlijst. */
+  kwartaalKlanten?: string[]
 }
+export type KwartaalTaak = { soort: 'strategie' | 'shoot' | 'montage' | 'goedkeuring' | 'vastleggen'; titel: string; wie: 'management' | 'uitvoering' | 'shoot'; kwartaal: number; maand: string; vast?: boolean; vastBron?: 'planner' | 'hand' | null }
+export type KwartaalRij = { klant: { id: string; naam: string; media_start: string }; taken: KwartaalTaak[] }
 export type BordCel = { client_id: string; maand: string; reeks: Reeks; actief: boolean; door: string | null; updated_at: string; afgewerkt_op?: string | null; afgewerkt_door?: string | null }
 export type MeetingPlan = { client_id: string; maand: string; status: 'nodig' | 'niet_nodig' | 'ingepland'; door: string | null; updated_at: string }
 export type Weergave = 'werking' | 'reeksen' | 'batches' | 'bord'

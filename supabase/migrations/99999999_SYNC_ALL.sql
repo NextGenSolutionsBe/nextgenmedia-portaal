@@ -9374,3 +9374,50 @@ CREATE TABLE IF NOT EXISTS ngs_care_checks (
 CREATE INDEX IF NOT EXISTS ngs_care_checks_care_idx ON ngs_care_checks (care_id, op DESC);
 ALTER TABLE ngs_care_checks ENABLE ROW LEVEL SECURITY;
 -- Monitoring (pg_cron, elke 10 minuten): SELECT cron.schedule('care-monitoring', '*/10 * * * *', $$ SELECT net.http_post(url := 'https://app.nextgenmedia.be/api/cron/care', headers := jsonb_build_object('Content-Type','application/json','x-sync-secret',(SELECT waarde FROM public.cron_geheimen WHERE sleutel = 'klantmeetings')), body := '{}'::jsonb, timeout_milliseconds := 58000); $$);
+
+-- ── Nieuwe werking fase 7 (28 nov 2026): Media-pakketten, kwartaalcyclus en goedkeuring. Additief. ──
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS media_pakket text;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'clients_media_pakket_check') THEN
+    ALTER TABLE clients ADD CONSTRAINT clients_media_pakket_check CHECK (media_pakket IS NULL OR media_pakket IN ('klein','middel','groot'));
+  END IF;
+END $$;
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS media_opties jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS media_start date;
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS media_start_bron text;
+-- Stil akkoord: standaard uit. Pas als het aan staat, telt de termijn (nooit met terugwerkende kracht).
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS stil_akkoord boolean NOT NULL DEFAULT false;
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS stil_akkoord_sinds timestamptz;
+ALTER TABLE social_content_items ADD COLUMN IF NOT EXISTS ter_goedkeuring_op timestamptz;
+ALTER TABLE social_content_items ADD COLUMN IF NOT EXISTS goedkeuring_deadline date;
+ALTER TABLE social_content_items ADD COLUMN IF NOT EXISTS stil_goedgekeurd_op timestamptz;
+ALTER TABLE social_content_items ADD COLUMN IF NOT EXISTS rondes integer NOT NULL DEFAULT 0;
+ALTER TABLE social_content_items ADD COLUMN IF NOT EXISTS extra_ronde_bevestigd_op timestamptz;
+ALTER TABLE social_content_items ADD COLUMN IF NOT EXISTS extra_ronde_bevestigd_door text;
+-- Shoot vastgelegd met de hand (als er (nog) geen shoot in de planner staat).
+CREATE TABLE IF NOT EXISTS media_kwartaal_shoots (
+  client_id uuid NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  shoot_maand text NOT NULL CHECK (shoot_maand ~ '^\d{4}-\d{2}$'),
+  vastgelegd_op timestamptz NOT NULL DEFAULT now(),
+  door text,
+  PRIMARY KEY (client_id, shoot_maand)
+);
+ALTER TABLE media_kwartaal_shoots ENABLE ROW LEVEL SECURITY;
+-- Elke post die ter goedkeuring gaat, krijgt een deadline (termijn uit app_settings 'werking' → media.goedkeuring_dagen);
+-- elke gevraagde aanpassing telt als een ronde.
+CREATE OR REPLACE FUNCTION public.social_content_goedkeuring_stempel() RETURNS trigger LANGUAGE plpgsql SET search_path = public AS $$
+DECLARE dagen integer;
+BEGIN
+  IF NEW.status = 'ready_for_review' AND (TG_OP = 'INSERT' OR OLD.status IS DISTINCT FROM 'ready_for_review') THEN
+    SELECT CASE WHEN (value->'media'->>'goedkeuring_dagen') ~ '^\d+$' THEN LEAST(60, GREATEST(1, (value->'media'->>'goedkeuring_dagen')::int)) ELSE 7 END INTO dagen FROM app_settings WHERE key = 'werking';
+    NEW.ter_goedkeuring_op := now();
+    NEW.goedkeuring_deadline := ((now() AT TIME ZONE 'Europe/Brussels')::date + COALESCE(dagen, 7));
+  END IF;
+  IF TG_OP = 'UPDATE' AND NEW.status = 'changes_requested' AND OLD.status IS DISTINCT FROM 'changes_requested' THEN
+    NEW.rondes := COALESCE(OLD.rondes, 0) + 1;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS social_content_goedkeuring_stempel ON social_content_items;
+CREATE TRIGGER social_content_goedkeuring_stempel BEFORE INSERT OR UPDATE OF status ON social_content_items FOR EACH ROW EXECUTE FUNCTION public.social_content_goedkeuring_stempel();
+-- Stil akkoord (pg_cron, elke ochtend): SELECT cron.schedule('media-stil-akkoord', '7 5 * * *', $$ SELECT net.http_post(url := 'https://app.nextgenmedia.be/api/cron/media', headers := jsonb_build_object('Content-Type','application/json','x-sync-secret',(SELECT waarde FROM public.cron_geheimen WHERE sleutel = 'klantmeetings')), body := '{}'::jsonb, timeout_milliseconds := 58000); $$);

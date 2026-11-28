@@ -6,6 +6,7 @@ import { STATUS_LABEL, type Status } from '@/lib/content/kalender-beheer'
 import { revalidatePath } from 'next/cache'
 import { notifyClientScriptActivity } from '@/lib/admin-alerts'
 import { logPortalAction } from '@/lib/portal-auth'
+import { leesMedia } from '@/lib/content/stil-akkoord-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -41,11 +42,12 @@ export async function POST(req: NextRequest) {
         status: decision,
         client_feedback: decision === 'changes_requested' ? String(feedback).trim().slice(0, 5000) : (feedback ? String(feedback).slice(0, 5000) : null),
         reviewed_at: new Date().toISOString(),
+        stil_goedgekeurd_op: null,
       })
       .eq('id', oud.id)
       .eq('client_id', session.clientId)
       .eq('status', oud.status)
-      .select('id')
+      .select('id, rondes')
       .maybeSingle()
 
     if (error) throw new Error(error.message)
@@ -68,7 +70,10 @@ export async function POST(req: NextRequest) {
     // Directe interne adminmail met 1-uur bundeling per klant (best-effort).
     await notifyClientScriptActivity(session.clientId)
 
-    return NextResponse.json({ ok: true })
+    // Boven het aantal aanpassingsrondes (Instellingen → Werking → Media) bevestigt het team eerst de extra ronde.
+    const max = decision === 'changes_requested' ? (await leesMedia(admin)).rondes : 0
+    const ronde = Number((rij as { rondes?: number }).rondes ?? 0)
+    return NextResponse.json({ ok: true, ronde, extraRonde: decision === 'changes_requested' && ronde > max, rondesInbegrepen: max })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

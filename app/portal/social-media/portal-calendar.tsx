@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Plus, X, Loader2 } from 'lucide-react'
-import { ContentCalendar, type SocialContentItem, type SocialContentStatus, type ContentActiviteit } from '@/components/calendar/content-calendar'
+import { ContentCalendar, type SocialContentItem, type SocialContentStatus, type ContentActiviteit, type GoedkeuringInfo } from '@/components/calendar/content-calendar'
 import type { KalenderStijl } from '@/lib/content/kalender-stijl'
 import { KanaalKeuze, TypeKeuze } from '@/components/calendar/kalender-keuzes'
 import type { KalenderRechten } from '@/lib/content/kalender-rol'
@@ -12,8 +12,10 @@ import { GoedkeuringOverzicht, type Goedkeuring } from '@/components/portal/goed
 import type { Lang } from '@/lib/i18n'
 
 export function PortalCalendar({
-  initialItems, clientId, rechten, goedkeuringen = [], lang = 'nl', openItem = null, stijl, magStijl = false,
+  initialItems, clientId, rechten, goedkeuringen = [], lang = 'nl', openItem = null, stijl, magStijl = false, goedkeuring,
 }: {
+  /** Deadline per post, stil akkoord en aanpassingsrondes. */
+  goedkeuring?: GoedkeuringInfo
   /** Eigen labels en fasekleuren van deze kalender. */
   stijl: KalenderStijl
   /** Labels en kleuren beheren (Meewerken, Beheren). */
@@ -57,9 +59,13 @@ export function PortalCalendar({
     setItems((prev) => prev.map((it) => it.id === id ? {
       ...it,
       status: decision as SocialContentStatus,
-      ...(decision === 'changes_requested' ? { client_feedback: feedback ?? null } : {}),
+      stil_goedgekeurd_op: null,
+      reviewed_at: new Date().toISOString(),
+      ...(decision === 'changes_requested' ? { client_feedback: feedback ?? null, rondes: typeof j.ronde === 'number' ? j.ronde : it.rondes } : {}),
     } : it))
-    toast.success(decision === 'approved' ? 'Goedgekeurd.' : 'Aanpassing gevraagd. NextGenMedia ziet het meteen.')
+    toast.success(decision === 'approved' ? 'Goedgekeurd.'
+      : j.extraRonde ? `Aanpassing gevraagd. Er zitten ${j.rondesInbegrepen} rondes in per post; we laten je weten hoe we verdergaan.`
+      : 'Aanpassing gevraagd. NextGenMedia ziet het meteen.')
   }
   const handleApprove = (id: string) => review(id, 'approved')
   const handleRequestChanges = (id: string, feedback: string) => review(id, 'changes_requested', feedback)
@@ -123,6 +129,7 @@ export function PortalCalendar({
     <ContentCalendar
       items={items}
       mode="client"
+      goedkeuring={goedkeuring}
       rechten={rechten}
       focus={focus}
       stijlBeheer={stijlBeheer}
