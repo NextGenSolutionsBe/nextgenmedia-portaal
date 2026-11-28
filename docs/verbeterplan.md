@@ -167,7 +167,7 @@ Nieuwe dingen zoveel mogelijk in bestaande modules: scorecard en weekoverleg als
 90. Scorecard met ~10 wekelijkse cijfers (eigenaar, doel, automatisch gevuld, rood/groen, 13 weken historiek).
 91. Weekoverleg van de zaakvoerders met vaste agenda; notities worden taken.
 92. Kwartaaldoelen per bedrijf en per persoon.
-93. Beslissingenlog met stemming (twee van de drie).
+93. Beslissingenlog met stemming (sinds versie 3: klein door de verantwoordelijke, groot unaniem).
 94. Taak als belofte (wie, wat, aan wie, tegen wanneer) met overzicht per persoon.
 95. 1-op-1's in Personeel, enkel zichtbaar voor die twee en de zaakvoerders.
 96. Gedragsafspraken en rolverdeling als vaste pagina in Informatief, met versies en bevestiging.

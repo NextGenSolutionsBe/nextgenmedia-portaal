@@ -4,8 +4,8 @@ import { MEDIA, SOLUTIONS, ALGEMEEN } from '@/lib/bedrijven/model'
 import { cn } from '@/lib/utils'
 
 const OPTIES = [
-  { key: MEDIA, label: 'NextGen Media', uitleg: 'Marketing' },
-  { key: SOLUTIONS, label: 'NextGen Solutions', uitleg: 'Automatisatie en software' },
+  { key: MEDIA, label: 'NextGenMedia', uitleg: 'Marketing' },
+  { key: SOLUTIONS, label: 'NextGenSolutions', uitleg: 'Automatisatie en software' },
   { key: ALGEMEEN, label: 'Algemeen', uitleg: 'NextGen Agency BV' },
 ]
 

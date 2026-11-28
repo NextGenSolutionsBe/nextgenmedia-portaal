@@ -85,7 +85,7 @@ export function OpvolgingKaarten({ groepen: alle }: { groepen: OpvolgGroep[] }) 
                         )}
                       </Link>
                       {i.nieuweTaak && (
-                        <button type="button" onClick={() => setTaakVoor(i)} title="Taak maken (ClickUp en Taken)" aria-label={`Taak maken voor ${i.titel}`}
+                        <button type="button" onClick={() => setTaakVoor(i)} title="Taak maken" aria-label={`Taak maken voor ${i.titel}`}
                           className="mt-1 mr-1 h-7 w-7 shrink-0 rounded-lg flex items-center justify-center text-gray-400 hover:text-gray-900 hover:bg-white">
                           <ListPlus className="h-4 w-4" />
                         </button>

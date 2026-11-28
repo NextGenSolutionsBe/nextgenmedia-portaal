@@ -13,7 +13,7 @@ export const maxDuration = 30
 
 /**
  * Ritme van de zaakvoerders (verbeterplan fase 7): scorecard, weekoverleg,
- * kwartaaldoelen, beslissingen met stemming, beloftes en werkvoorraad.
+ * kwartaaldoelen, beslissingen (klein door de verantwoordelijke, groot unaniem), beloftes en werkvoorraad.
  * Enkel voor de zaakvoerders. Niets wordt ingepland of verstuurd.
  *  GET ?deel=scorecard|werkvoorraad|overleg(&week=)|doelen(&kwartaal=)|beslissingen|beloftes
  *  POST { actie } (scorecard.instellingen, overleg.*, doel.*, beslissing.*)
@@ -32,6 +32,12 @@ export async function GET(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const sp = req.nextUrl.searchParams
     const deel = sp.get('deel')
+    if (deel === 'mensen') {
+      // De vennoten uit Instellingen → Werking (domeinen), nooit uit de code.
+      const inst = await leesInstellingen()
+      const namen = [...new Set(Object.values(inst.werking.domeinen).map((n) => n.trim()).filter(Boolean))]
+      return NextResponse.json({ mensen: namen })
+    }
     if (deel === 'scorecard') return NextResponse.json(await scorecard(admin))
     if (deel === 'werkvoorraad') {
       // Bouwcapaciteit van Solutions (nieuwe werking fase 8) naast de werkvoorraad.
@@ -46,7 +52,7 @@ export async function GET(req: NextRequest) {
     if (deel === 'doelen') { const k = sp.get('kwartaal'); const kw = k && /^\d{4}-Q[1-4]$/.test(k) ? k : kwartaalVan(vandaag()); return NextResponse.json({ kwartaal: kw, doelen: await doelen(admin, kw) }) }
     if (deel === 'beslissingen') {
       const [lijst, inst] = await Promise.all([beslissingen(admin), leesInstellingen()])
-      return NextResponse.json({ beslissingen: lijst, ik: ik.naam, domeinen: inst.werking.domeinen })
+      return NextResponse.json({ beslissingen: lijst, ik: ik.naam, domeinen: inst.werking.domeinen, drempel: inst.werking.beslissen.groot_vanaf })
     }
     if (deel === 'beloftes') return NextResponse.json({ beloftes: await beloftes(admin), vandaag: vandaag() })
     return NextResponse.json({ error: 'Onbekend onderdeel' }, { status: 400 })

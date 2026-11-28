@@ -12,7 +12,7 @@ import { leadTaakOpties, maakOpdrachtTaak, taakAfvinken } from '@/lib/sales/lead
  * openen van het bord voor wat ervoor bestond) koppelt de app de offerte aan
  * de kaart van het project of van de klant, of maakt ze een kaart. Die kaart
  * staat dan in "Offerte gestuurd". Bevestigt de klant, dan schuift ze naar
- * "Offerte geaccepteerd" en komt er een taak in ClickUp (contract opmaken of in gang zetten). De testklant krijgt nooit een kaart.
+ * "Offerte geaccepteerd" en komt er een taak in de agenda (contract opmaken of in gang zetten). De testklant krijgt nooit een kaart.
  */
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -163,7 +163,7 @@ async function naarGeaccepteerd(admin: Admin, kaartId: string, o: OfferteRij): P
 
 /**
  * De klant bevestigde de offerte: kaart naar Offerte geaccepteerd en één taak
- * in ClickUp om het contract op te maken of het project in gang te zetten.
+ * in de agenda om het contract op te maken of het project in gang te zetten.
  * Dezelfde offerte maakt nooit twee taken.
  */
 export async function naOfferteAkkoord(admin: Admin, offerteId: string): Promise<void> {
@@ -185,20 +185,19 @@ export async function naOfferteAkkoord(admin: Admin, offerteId: string): Promise
   const taak = contractTaak({ klant, titel: o.titel, bedrag: o.bedrag_excl === null ? null : Number(o.bedrag_excl), door: o.geaccepteerd_door ?? null, op: o.geaccepteerd_op ?? null })
   try {
     const opties = await leadTaakOpties(admin, null, taakVoorWie(kaart?.verantwoordelijke, o.created_by_email))
-    if (!opties.ingesteld) throw new Error('ClickUp is niet gekoppeld')
-    const assignee = opties.standaard ?? opties.leden.find((l) => /^bram\b/i.test(l.naam))?.id ?? null
-    if (!assignee) throw new Error('geen ClickUp-lid gevonden om de taak aan toe te wijzen')
+        const assignee = opties.standaard ?? opties.leden.find((l) => /^bram\b/i.test(l.naam))?.id ?? null
+    if (!assignee) throw new Error('niemand in de agenda gevonden om de taak aan toe te wijzen')
     const merk = o.merk === 'nextgensolutions' || kaart?.merk === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia'
     await maakOpdrachtTaak(admin, opdrachtId, {
       omschrijving: taak.omschrijving, notitie: taak.notitie, deadline: werkdagenLater(vandaagISO(), 2),
       assignee_id: assignee, merk, aanvraag_sleutel: o.id,
     }, { userId: null, email: null })
   } catch (e) {
-    await voegNotitieToe(admin, opdrachtId, `De taak "${taak.omschrijving}" kon niet in ClickUp (${e instanceof Error ? e.message : 'onbekende fout'}). Maak ze zelf aan via Taak toevoegen.`, 'systeem', null).catch(() => null)
+    await voegNotitieToe(admin, opdrachtId, `De taak "${taak.omschrijving}" kon niet in de agenda (${e instanceof Error ? e.message : 'onbekende fout'}). Maak ze zelf aan via Taak toevoegen.`, 'systeem', null).catch(() => null)
   }
 }
 
-/** De taak "contract opmaken of in gang zetten" van deze kaart afvinken (ook in ClickUp), als ze nog open staat. */
+/** De taak "contract opmaken of in gang zetten" van deze kaart afvinken (ook in de agenda), als ze nog open staat. */
 export async function sluitContractTaak(admin: Admin, opdrachtId: string): Promise<void> {
   const { data: offertes } = await admin.from('offertes').select('id').eq('opdracht_id', opdrachtId).eq('status', 'geaccepteerd')
   const sleutels = ((offertes ?? []) as { id: string }[]).map((x) => x.id)
@@ -236,7 +235,7 @@ export async function ruimKaartVanConceptOp(admin: Admin, offerteId: string, opd
   return (weg ?? []).length > 0
 }
 
-/** De taak "contract opmaken of in gang zetten" van een offerte afvinken (ook in ClickUp), als ze nog open staat. */
+/** De taak "contract opmaken of in gang zetten" van een offerte afvinken (ook in de agenda), als ze nog open staat. */
 export async function sluitTakenVanOfferte(admin: Admin, offerteId: string): Promise<void> {
   const { data } = await admin.from('opdracht_taken').select('id').eq('aanvraag_sleutel', offerteId).is('afgerond_op', null)
   for (const t of (data ?? []) as { id: string }[]) {

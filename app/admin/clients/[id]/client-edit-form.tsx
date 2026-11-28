@@ -219,7 +219,7 @@ export function ClientEditForm({
               <option value="">— nog niet gekozen —</option>
               {[...verantwoordelijken, ...(form.sales_verantwoordelijke && !verantwoordelijken.includes(form.sales_verantwoordelijke) ? [form.sales_verantwoordelijke] : [])].map(n => <option key={n} value={n}>{n}</option>)}
             </select>
-            <p className="text-[11px] text-gray-400 mt-1">Het vaste aanspreekpunt. Media sluit Bram, Solutions sluit Marco.</p>
+            <p className="text-[11px] text-gray-400 mt-1">Het vaste aanspreekpunt bij ons voor deze klant.</p>
           </div>
           <div>
             <label className={lbl}>Appointment gezet door</label>

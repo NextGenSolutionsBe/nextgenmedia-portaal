@@ -124,7 +124,7 @@ export async function POST(req: NextRequest) {
     const requestedOwner = b.ownerId ? String(b.ownerId) : null
     const cal = await loadCalendar(salesClientId, start - 864e5, end + 864e5, requestedOwner)
     const ownerId = cal?.ownerId ?? null
-    if (!ownerId) return NextResponse.json({ error: 'Koppel eerst een agenda (Bram of Marco) via Appointment setting.' }, { status: 400 })
+    if (!ownerId) return NextResponse.json({ error: 'Koppel eerst een agenda via Appointment setting.' }, { status: 400 })
 
     // 1) Hervalideren tegen dezelfde berekening als de kalender tekent.
     await assertBookable(salesClientId, start, end, ownerId)
@@ -334,7 +334,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: `De afspraak is niet geboekt: ${e instanceof Error ? e.message : 'agenda-fout'}` }, { status: 502 })
     }
 
-    // 3b) ClickUp-taak in de agenda-lijst van het merk + interne melding naar
+    // 3b) De afspraak in de agenda van de app (lijst van het merk) + interne melding naar
     //     het merk-adres. Best-effort en parallel: de afspraak staat al vast in
     //     de database én in Google — wat hier misgaat wordt een waarschuwing op
     //     het scherm, nooit een mislukte boeking.
@@ -677,7 +677,7 @@ export async function PATCH(req: NextRequest) {
     // maken, en pas als dat gelukt is de oude dichtzetten. Andersom zou een
     // ClickUp-storing de taak van een gewoon doorgaande afspraak op
     // [GEANNULEERD] zetten zonder dat er ooit een nieuwe komt.
-    if (appt.clickup_task_id && (tijdGewijzigd || detailsGewijzigd || nieuweAgenda)) {
+    if (tijdGewijzigd || detailsGewijzigd || nieuweAgenda) {
       const gegevens: AfspraakGegevens = {
         apptId: id, startMs: start, endMs: end,
         bedrijf: info?.sales_companies?.name ?? 'Prospect',
@@ -691,31 +691,10 @@ export async function PATCH(req: NextRequest) {
         setterEmail: actor.email ?? null,
       }
 
+      // De afspraak in de agenda beweegt mee; bij een andere agenda gaat ze naar die closer.
       const merkGewisseld = !!eff.pipelineId && !!appt.pipeline_id && eff.pipelineId !== appt.pipeline_id
-      if (merkGewisseld || nieuweAgenda) {
-        if (nieuwePipeline?.clickup_list_id) {
-          // maakClickupTaak schrijft bij succes zelf het nieuwe taak-id op de
-          // afspraak; daarna mag de oude taak pas dicht.
-          const maakW = await maakClickupTaak(nieuwePipeline, agendaRij?.clickup_assignee_id ?? null, gegevens)
-          if (maakW) {
-            waarschuwingen.push(`${maakW} De oude taak blijft daarom gewoon staan.`)
-          } else {
-            const sluitW = await sluitClickupTaak(appt.clickup_task_id)
-            if (sluitW) waarschuwingen.push(sluitW)
-          }
-        } else {
-          // Geen ClickUp-lijst voor dit merk: de oude taak netjes afsluiten en
-          // de koppeling wissen — en dat eerlijk melden.
-          const sluitW = await sluitClickupTaak(appt.clickup_task_id)
-          await admin.from('sales_appointments').update({ clickup_task_id: null }).eq('id', id)
-          waarschuwingen.push(
-            sluitW ?? `${nieuwePipeline?.name ?? 'Het merk'} heeft geen ClickUp-lijst ingesteld; de oude ClickUp-taak is afgesloten en er is geen nieuwe aangemaakt.`,
-          )
-        }
-      } else {
-        const w = await werkClickupTaakBij(appt.clickup_task_id, nieuwePipeline, gegevens)
-        if (w) waarschuwingen.push(w)
-      }
+      const w = await werkClickupTaakBij(appt.clickup_task_id ?? null, nieuwePipeline, gegevens, merkGewisseld || nieuweAgenda ? (agendaRij?.clickup_assignee_id ?? null) : undefined)
+      if (w) waarschuwingen.push(w)
     }
 
     // Op de tijdlijn van de lead: wat er aan de afspraak veranderde.
@@ -776,8 +755,8 @@ export async function DELETE(req: NextRequest) {
     if (appt.external_event_id) {
       await deleteEvent(appt.calendar_id as string, appt.external_event_id as string)
     }
-    // ClickUp-taak dichtzetten met [GEANNULEERD] — best-effort.
-    const waarschuwing = await sluitClickupTaak(appt.clickup_task_id ?? null)
+    // De afspraak uit de agenda (prullenbak) — best-effort.
+    const waarschuwing = await sluitClickupTaak(id, (appt.clickup_task_id as string | null) ?? null)
     // Nog niet verstuurde herinnering intrekken (best-effort).
     await afspraakHerinneringBijwerken(admin, id)
     return NextResponse.json({ ok: true, waarschuwing })

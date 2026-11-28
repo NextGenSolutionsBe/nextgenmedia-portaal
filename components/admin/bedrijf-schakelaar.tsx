@@ -30,12 +30,8 @@ export function BedrijfSchakelaar({ huidig, vast = false }: { huidig: BedrijfFil
     }
   }
 
-  // Enkel toegang tot één bedrijf (fase 4): de weergave staat vast, niets te kiezen.
-  if (vast) return (
-    <div className="mx-3 mb-1 px-2.5 py-1 rounded-xl bg-white/50 border border-white/80 text-[11px] text-gray-600">
-      Enkel <b>{BEDRIJF_FILTERS.find((f) => f.key === huidig)?.label ?? huidig}</b>
-    </div>
-  )
+  // Enkel toegang tot één bedrijf: de weergave staat vast, dan is er niets te kiezen (versie 3: niet tonen).
+  if (vast) return null
 
   return (
     <div role="radiogroup" aria-label="Weergave per bedrijf" className="mx-3 mb-1 grid grid-cols-3 gap-0.5 p-0.5 rounded-xl bg-white/50 border border-white/80">

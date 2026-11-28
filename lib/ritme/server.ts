@@ -8,7 +8,7 @@ import { controleerReeks } from '@/lib/agenda/reeksen'
 import { nieuweCijfers, leesWerkingUit, type NieuweCijfers } from './doelen-server'
 import { isDomein, eigenaarVanDomein, isEigenaar, domeinLabel, eindUur } from '@/lib/werking/instellingen'
 import {
-  CIJFERS, leesScorecard, weken, perWeek, maandagVan, leesActies, leesNotities, controleerActie, controleerDoel, isStem, uitslag, werkvoorraad, beslisWijze, startStatus,
+  CIJFERS, leesScorecard, weken, perWeek, maandagVan, leesActies, leesNotities, controleerActie, controleerDoel, isStem, uitslag, werkvoorraad, beslisWijze, startStatus, grootteVan, statusLabel,
   type CijferKey, type ScorecardInstellingen, type Week, type Actiepunt, type Belofte, type Stem,
 } from './model'
 
@@ -246,11 +246,28 @@ export async function zetVastMoment(admin: Admin, ik: Ik): Promise<{ reeks_id: s
 // ── 93. Beslissingen ────────────────────────────────────────────────────────
 
 export async function beslissingen(admin: Admin) {
-  const [b, s] = await Promise.all([
+  const [b, s, r] = await Promise.all([
     veilig<Record<string, unknown>>(admin.from('ritme_beslissingen').select('*').is('gearchiveerd_op', null).order('created_at', { ascending: false }).limit(100)),
     veilig<{ beslissing_id: string; auth_user_id: string; naam: string | null; stem: Stem; updated_at: string }>(admin.from('ritme_stemmen').select('beslissing_id, auth_user_id, naam, stem, updated_at')),
+    veilig<{ id: string; beslissing_id: string; auth_user_id: string; naam: string | null; tekst: string; created_at: string }>(admin.from('ritme_beslissing_reacties').select('id, beslissing_id, auth_user_id, naam, tekst, created_at').order('created_at')),
   ])
-  return b.map((x) => ({ ...x, stemmen: s.filter((y) => y.beslissing_id === x.id) }))
+  return b.map((x) => ({ ...x, stemmen: s.filter((y) => y.beslissing_id === x.id), reacties: r.filter((y) => y.beslissing_id === x.id) }))
+}
+
+/** Ontbreekt een nieuwe kolom nog (vóór de migratie), dan zonder die kolommen opnieuw. */
+async function bewaarVeerkrachtig(poging: (rij: Record<string, unknown>) => PromiseLike<{ data: unknown; error: { message?: string } | null }>, rij: Record<string, unknown>) {
+  let r = await poging(rij)
+  let kopie = { ...rij }
+  for (let i = 0; i < 6 && r.error; i++) {
+    const m = /column "?([a-z_]+)"? .*does not exist|Could not find the '([a-z_]+)' column/i.exec(r.error.message ?? '')
+    const kol = m?.[1] ?? m?.[2]
+    if (!kol || !(kol in kopie)) break
+    const { [kol]: _weg, ...rest } = kopie
+    void _weg
+    kopie = rest
+    r = await poging(kopie)
+  }
+  return r
 }
 
 export async function beslissingActie(admin: Admin, b: Record<string, unknown>, ik: Ik) {
@@ -259,54 +276,84 @@ export async function beslissingActie(admin: Admin, b: Record<string, unknown>, 
     if (titel.length < 3) throw new RitmeFout('Wat wordt er beslist?')
     const werking = (await leesInstellingen()).werking
     const domein = isDomein(b.domein) ? b.domein : 'meerdere'
-    const eigenaar = eigenaarVanDomein(werking, domein)
-    const wijze = beslisWijze(domein, eigenaar)
-    const status = startStatus(wijze, isEigenaar(eigenaar, ik.naam))
+    const bedragRuw = b.bedrag === null || b.bedrag === undefined || b.bedrag === '' ? null : Number(String(b.bedrag).replace(',', '.'))
+    const bedrag = bedragRuw !== null && Number.isFinite(bedragRuw) && bedragRuw >= 0 ? Math.round(bedragRuw * 100) / 100 : null
+    const grootte = grootteVan({ domein, bedrag, groot: b.groot === true }, werking.beslissen.groot_vanaf)
+    const verantwoordelijke = eigenaarVanDomein(werking, domein)
+    const wijze = beslisWijze(grootte, verantwoordelijke)
+    const ikBen = isEigenaar(verantwoordelijke, ik.naam)
+    const uitleg = String(b.uitleg ?? b.toelichting ?? '').trim().slice(0, 5000)
+    // Een kleine beslissing die de verantwoordelijke zelf vastlegt, krijgt een korte uitleg.
+    if (wijze === 'verantwoordelijke' && ikBen && uitleg.length < 5) throw new RitmeFout('Schrijf er een korte uitleg bij, zodat de andere twee weten waarom.')
+    const status = startStatus(wijze, ikBen)
     const rij: Record<string, unknown> = {
-      titel, toelichting: String(b.toelichting ?? '').trim().slice(0, 5000) || null,
+      titel, toelichting: uitleg || null, uitleg: uitleg || null,
       bedrijf: b.bedrijf === 'nextgenmedia' || b.bedrijf === 'nextgensolutions' ? b.bedrijf : null,
-      voorgesteld_door: ik.naam ?? ik.email, status, domein, eigenaar: wijze === 'eigenaar' ? eigenaar : null,
+      voorgesteld_door: ik.naam ?? ik.email, status, domein, grootte, bedrag,
+      eigenaar: wijze === 'verantwoordelijke' ? verantwoordelijke : null,
+      ...(b.groot === true ? { groot_door: ik.naam ?? ik.email, groot_op: nu() } : {}),
       ...(status === 'aangenomen' ? { beslist_op: nu() } : {}),
     }
-    let r = await admin.from('ritme_beslissingen').insert(rij).select('id').single()
-    // Vóór de migratie (zonder domein en eigenaar): enkel een stemming kan dan.
-    if (r.error && /domein|eigenaar/.test(r.error.message ?? '')) {
-      if (wijze === 'eigenaar') throw new RitmeFout('Beslissingen per domein werken pas na de update van de databank.', 503)
-      const { domein: _d, eigenaar: _e, ...zonder } = rij
-      void _d; void _e
-      r = await admin.from('ritme_beslissingen').insert(zonder).select('id').single()
-    }
+    const r = await bewaarVeerkrachtig((x) => admin.from('ritme_beslissingen').insert(x).select('id').single(), rij)
     if (r.error) throw new Error(r.error.message)
-    const samenvatting = status === 'aangenomen' ? `Beslist (${domeinLabel(domein)}): ${titel}` : wijze === 'eigenaar' ? `Beslissing voor ${eigenaar} (${domeinLabel(domein)}): ${titel}` : `Beslissing voorgesteld: ${titel}`
-    await logAudit({ action: 'beslissing.nieuw', entityType: 'beslissing', entityId: r.data.id, summary: samenvatting, actorUserId: ik.userId, actorEmail: ik.email, metadata: { domein, eigenaar, wijze } })
+    const id = (r.data as { id: string }).id
+    const samenvatting = status === 'aangenomen'
+      ? `Beslist door ${verantwoordelijke} (${domeinLabel(domein)}): ${titel}`
+      : wijze === 'verantwoordelijke' ? `Kleine beslissing voor ${verantwoordelijke} (${domeinLabel(domein)}): ${titel}` : `Grote beslissing, wacht op de drie: ${titel}`
+    await logAudit({ action: 'beslissing.nieuw', entityType: 'beslissing', entityId: id, summary: samenvatting, actorUserId: ik.userId, actorEmail: ik.email, metadata: { domein, verantwoordelijke, wijze, grootte, bedrag } })
     return
   }
   const id = String(b.id ?? '')
   if (!UUID.test(id)) throw new RitmeFout('Onbekende beslissing', 404)
   const { data: bes } = await admin.from('ritme_beslissingen').select('*').eq('id', id).maybeSingle()
   if (!bes) throw new RitmeFout('Onbekende beslissing', 404)
-  const eigenaarVan = typeof bes.eigenaar === 'string' && bes.eigenaar ? bes.eigenaar as string : null
+  const verantwoordelijkeVan = typeof bes.eigenaar === 'string' && bes.eigenaar ? bes.eigenaar as string : null
   if (b.actie === 'beslissing.beslis') {
-    // Binnen één domein: enkel de eigenaar beslist, zonder stemming.
-    if (!eigenaarVan) throw new RitmeFout('Hierover stemmen jullie.', 409)
-    if (!isEigenaar(eigenaarVan, ik.naam)) throw new RitmeFout(`Dit beslist ${eigenaarVan}.`, 403)
+    // Een kleine beslissing in één domein: de verantwoordelijke beslist.
+    if (!verantwoordelijkeVan) throw new RitmeFout('Dit is een grote beslissing: jullie beslissen met drie.', 409)
+    if (!isEigenaar(verantwoordelijkeVan, ik.naam)) throw new RitmeFout(`Dit beslist ${verantwoordelijkeVan}.`, 403)
     if (bes.status !== 'open') throw new RitmeFout('Hierover is al beslist.', 409)
-    const besluit = b.besluit === 'nee' ? 'verworpen' : 'aangenomen'
-    const { data: gezet } = await admin.from('ritme_beslissingen').update({ status: besluit, beslist_op: nu(), updated_at: nu() }).eq('id', id).eq('status', 'open').select('id')
-    if (!gezet?.length) throw new RitmeFout('Hierover is al beslist.', 409)
-    await logAudit({ action: 'beslissing.beslis', entityType: 'beslissing', entityId: id, summary: `${besluit === 'aangenomen' ? 'Beslist' : 'Niet gedaan'}: "${bes.titel}" (${eigenaarVan})`, actorUserId: ik.userId, actorEmail: ik.email })
+    const besluit = b.besluit === 'nee' ? 'niet_aangenomen' : 'aangenomen'
+    const uitleg = String(b.uitleg ?? '').trim().slice(0, 5000)
+    if (uitleg.length < 5 && !bes.uitleg && !bes.toelichting) throw new RitmeFout('Schrijf er een korte uitleg bij.')
+    const patch: Record<string, unknown> = { status: besluit, beslist_op: nu(), updated_at: nu(), ...(uitleg ? { uitleg } : {}) }
+    const r = await bewaarVeerkrachtig((x) => admin.from('ritme_beslissingen').update(x).eq('id', id).eq('status', 'open').select('id'), patch)
+    if (r.error) throw new Error(r.error.message)
+    if (!(r.data as unknown[] | null)?.length) throw new RitmeFout('Hierover is al beslist.', 409)
+    await logAudit({ action: 'beslissing.beslis', entityType: 'beslissing', entityId: id, summary: `${besluit === 'aangenomen' ? 'Beslist' : 'Niet gedaan'}: "${bes.titel}" (${verantwoordelijkeVan})`, actorUserId: ik.userId, actorEmail: ik.email })
+    return
+  }
+  if (b.actie === 'beslissing.groot') {
+    // Elke vennoot kan een beslissing als groot aanduiden: dan beslissen de drie samen, unaniem.
+    if (bes.grootte === 'groot' && !verantwoordelijkeVan) throw new RitmeFout('Dit is al een grote beslissing.', 409)
+    const patch: Record<string, unknown> = { grootte: 'groot', eigenaar: null, status: 'open', beslist_op: null, groot_door: ik.naam ?? ik.email, groot_op: nu(), updated_at: nu() }
+    const r = await bewaarVeerkrachtig((x) => admin.from('ritme_beslissingen').update(x).eq('id', id).select('id'), patch)
+    if (r.error) throw new Error(r.error.message)
+    await logAudit({ action: 'beslissing.groot', entityType: 'beslissing', entityId: id, summary: `Als groot aangeduid door ${ik.naam ?? ik.email}: "${bes.titel}"`, actorUserId: ik.userId, actorEmail: ik.email })
     return
   }
   if (b.actie === 'beslissing.stem') {
-    if (eigenaarVan) throw new RitmeFout(`Dit beslist ${eigenaarVan}, zonder stemming.`, 409)
-    if (bes.status !== 'open') throw new RitmeFout('Over deze beslissing is al gestemd.', 409)
-    if (!isStem(b.stem)) throw new RitmeFout('Kies voor, tegen of onthouding.')
+    if (verantwoordelijkeVan) throw new RitmeFout(`Dit is een kleine beslissing voor ${verantwoordelijkeVan}. Duid ze aan als groot om er samen over te beslissen.`, 409)
+    if (bes.status !== 'open') throw new RitmeFout('Over deze beslissing is al beslist.', 409)
+    if (!isStem(b.stem)) throw new RitmeFout('Kies voor of tegen.')
     const { error } = await admin.from('ritme_stemmen').upsert({ beslissing_id: id, auth_user_id: ik.userId, naam: ik.naam ?? ik.email, stem: b.stem, updated_at: nu() }, { onConflict: 'beslissing_id,auth_user_id' })
     if (error) throw new Error(error.message)
     const stemmen = await veilig<{ stem: Stem }>(admin.from('ritme_stemmen').select('stem').eq('beslissing_id', id))
     const u = uitslag(stemmen)
-    if (u !== 'open') await admin.from('ritme_beslissingen').update({ status: u, beslist_op: nu(), updated_at: nu() }).eq('id', id).eq('status', 'open')
-    await logAudit({ action: 'beslissing.stem', entityType: 'beslissing', entityId: id, summary: `Stem ${b.stem} op "${bes.titel}"${u !== 'open' ? ` · ${u}` : ''}`, actorUserId: ik.userId, actorEmail: ik.email })
+    if (u !== 'open') {
+      const r = await bewaarVeerkrachtig((x) => admin.from('ritme_beslissingen').update(x).eq('id', id).eq('status', 'open'), { status: u, beslist_op: nu(), updated_at: nu() })
+      // Vóór de migratie kent de databank "niet_aangenomen" nog niet: dan als "verworpen".
+      if (r.error && u === 'niet_aangenomen') await admin.from('ritme_beslissingen').update({ status: 'verworpen', beslist_op: nu(), updated_at: nu() }).eq('id', id).eq('status', 'open')
+    }
+    await logAudit({ action: 'beslissing.stem', entityType: 'beslissing', entityId: id, summary: `Stem ${b.stem} op "${bes.titel}"${u !== 'open' ? ` · ${statusLabel(u).toLowerCase()}` : ''}`, actorUserId: ik.userId, actorEmail: ik.email })
+    return
+  }
+  if (b.actie === 'beslissing.reactie') {
+    const tekst = String(b.tekst ?? '').trim().slice(0, 2000)
+    if (tekst.length < 2) throw new RitmeFout('Wat wil je zeggen?')
+    const { error } = await admin.from('ritme_beslissing_reacties').insert({ beslissing_id: id, auth_user_id: ik.userId, naam: ik.naam ?? ik.email, tekst })
+    if (error) throw new RitmeFout(/does not exist|schema cache/.test(error.message) ? 'Reageren werkt pas na de update van de databank.' : error.message, /does not exist|schema cache/.test(error.message) ? 503 : 500)
+    await logAudit({ action: 'beslissing.reactie', entityType: 'beslissing', entityId: id, summary: `Reactie op "${bes.titel}"`, actorUserId: ik.userId, actorEmail: ik.email })
     return
   }
   if (b.actie === 'beslissing.archiveer') {

@@ -6,14 +6,23 @@ import { Check, ChevronLeft, ChevronRight, ListPlus, Loader2, Pencil, Plus, Tras
 import { NieuweTaak } from '@/components/admin/clickup-taken'
 import { NaarBody } from '@/components/admin/naar-body'
 import {
-  OVERLEG_AGENDA, DOEL_STATUS, kleurVan, kwartaalVan, volgendKwartaal, beloftesPerPersoon, maandagVan, CIJFERS,
+  OVERLEG_AGENDA, DOEL_STATUS, kleurVan, kwartaalVan, volgendKwartaal, beloftesPerPersoon, maandagVan, CIJFERS, statusLabel, grootteVan,
   type Actiepunt, type AgendaKey, type Belofte, type Stem, type ScorecardInstellingen, type Week,
 } from '@/lib/ritme/model'
 import { DOMEINEN, domeinLabel, isEigenaar, eindUur } from '@/lib/werking/instellingen'
 
 const TABS = [['scorecard', 'Scorecard'], ['overleg', 'Weekoverleg'], ['doelen', 'Kwartaaldoelen'], ['beslissingen', 'Beslissingen'], ['beloftes', 'Beloftes']] as const
 type Tab = (typeof TABS)[number][0]
-const MENSEN = ['Marco', 'Bram', 'Chiara']
+// De vennoten komen uit Instellingen → Werking (domeinen), niet uit de code.
+let mensenCache: string[] | null = null
+function useMensen(): string[] {
+  const [m, setM] = useState<string[]>(mensenCache ?? [])
+  useEffect(() => {
+    if (mensenCache) return
+    fetch('/api/admin/ritme?deel=mensen').then((r) => r.json()).then((j: { mensen?: string[] }) => { mensenCache = j.mensen ?? []; setM(mensenCache) }).catch(() => {})
+  }, [])
+  return m
+}
 const EUR = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
 const dagKort = (d: string | null) => (d ? new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short' }) : '')
 const vandaag = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
@@ -29,7 +38,7 @@ async function api<T>(url: string, body?: unknown): Promise<T> {
 /**
  * Ritme van de zaakvoerders (verbeterplan fase 7): tabblad bij het Command
  * Center. Scorecard (13 weken, eigenaar en doel per cijfer), weekoverleg met
- * vaste agenda, kwartaaldoelen, beslissingen (twee van de drie) en beloftes.
+ * vaste agenda, kwartaaldoelen, beslissingen (klein door de verantwoordelijke, groot unaniem) en beloftes.
  */
 export function RitmeClient({ start }: { start?: string }) {
   const [tab, setTab] = useState<Tab>(TABS.some(([k]) => k === start) ? (start as Tab) : 'scorecard')
@@ -93,6 +102,7 @@ export function Scorecard({ compact = false }: { compact?: boolean }) {
 }
 
 function ScorecardInstellen({ inst, onSluit, onBewaard }: { inst: ScorecardInstellingen; onSluit: () => void; onBewaard: () => void }) {
+  const MENSEN = useMensen()
   const [v, setV] = useState(inst)
   const [bezig, setBezig] = useState(false)
   const zet = (k: string, p: Partial<ScorecardInstellingen[keyof ScorecardInstellingen]>) => setV((x) => ({ ...x, [k]: { ...x[k as keyof ScorecardInstellingen], ...p } }))
@@ -121,6 +131,7 @@ const DAG_LANG = ['maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag']
 type Overleg = { week: string; notities: Partial<Record<AgendaKey, string>>; acties: Actiepunt[]; aanwezig: string[]; afgesloten_op: string | null; bijgewerkt_door: string | null }
 
 function Weekoverleg() {
+  const MENSEN = useMensen()
   const [week, setWeek] = useState(maandagVan(vandaag()))
   const [d, setD] = useState<{ overleg: Overleg; vorige: Overleg | null; metTaak: string[]; moment?: Moment } | null>(null)
   const [zetBezig, setZetBezig] = useState(false)
@@ -146,7 +157,7 @@ function Weekoverleg() {
     <div className="space-y-3">
       {m && (
         <div className="card-base flex items-center gap-2 flex-wrap text-sm">
-          <span className="text-gray-700">{m.reeks_id ? 'Vast moment' : 'Voorstel'}: <b>{DAG_LANG[m.dag - 1]} {m.van}–{eindUur(m.van, m.duur_min)}</b>, Marco, Bram en Chiara</span>
+          <span className="text-gray-700">{m.reeks_id ? 'Vast moment' : 'Voorstel'}: <b>{DAG_LANG[m.dag - 1]} {m.van}–{eindUur(m.van, m.duur_min)}</b>, de drie vennoten</span>
           <span className="flex-1" />
           <button type="button" disabled={zetBezig} onClick={zetVast} className={m.reeks_id ? 'btn-secondary text-xs' : 'btn-primary text-xs'}>{zetBezig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{m.reeks_id ? 'Opnieuw vastzetten' : 'Vast moment instellen'}</button>
         </div>
@@ -169,14 +180,13 @@ function Weekoverleg() {
       )}
 
       <div className="card-base space-y-3">
-        {OVERLEG_AGENDA.map((a) => a.key === 'scorecard'
-          ? <details key={a.key}><summary className="cursor-pointer text-sm font-semibold">{a.label} <span className="text-gray-400 font-normal">· {a.min} min</span></summary><div className="mt-2"><Scorecard compact /></div></details>
-          : (
-            <label key={a.key} className="block">
-              <span className="text-sm font-semibold">{a.label} <span className="text-gray-400 font-normal">· {a.min} min</span></span>
-              <textarea className="input-base mt-1" rows={a.key === 'problemen' ? 5 : 2} value={notities[a.key] ?? ''} onChange={(e) => { setNotities({ ...notities, [a.key]: e.target.value }); setVuil(true) }} />
-            </label>
-          ))}
+        {OVERLEG_AGENDA.filter((a) => !a.optioneel).map((a) => <AgendaPunt key={a.key} a={a} notities={notities} zet={(t) => { setNotities({ ...notities, [a.key]: t }); setVuil(true) }} />)}
+        <details>
+          <summary className="cursor-pointer text-sm text-gray-600">Andere punten</summary>
+          <div className="mt-2 space-y-3">
+            {OVERLEG_AGENDA.filter((a) => a.optioneel).map((a) => <AgendaPunt key={a.key} a={a} notities={notities} zet={(t) => { setNotities({ ...notities, [a.key]: t }); setVuil(true) }} />)}
+          </div>
+        </details>
         <div className="flex justify-end"><button type="button" disabled={!vuil} onClick={async () => { if (await post({ actie: 'overleg.bewaar', notities }, 'Notities bewaard.')) setVuil(false) }} className="btn-primary text-sm">Notities bewaren</button></div>
       </div>
 
@@ -209,7 +219,20 @@ function Weekoverleg() {
   )
 }
 
+function AgendaPunt({ a, notities, zet }: { a: (typeof OVERLEG_AGENDA)[number]; notities: Partial<Record<AgendaKey, string>>; zet: (t: string) => void }) {
+  const kop = <span className="text-sm font-semibold">{a.label} <span className="text-gray-400 font-normal">· {a.min} min</span></span>
+  if (a.key === 'scorecard') return <details><summary className="cursor-pointer">{kop}</summary><div className="mt-2"><Scorecard compact /></div></details>
+  if (a.key === 'beslissingen') return <details><summary className="cursor-pointer">{kop}</summary><div className="mt-2"><Beslissingen /></div></details>
+  return (
+    <label className="block">
+      {kop}
+      <textarea className="input-base mt-1" rows={a.key === 'problemen' || a.key === 'beloftes' ? 4 : 2} value={notities[a.key] ?? ''} onChange={(e) => zet(e.target.value)} />
+    </label>
+  )
+}
+
 function NieuwActiepunt({ onToevoegen }: { onToevoegen: (b: Record<string, unknown>) => Promise<boolean> }) {
+  const MENSEN = useMensen()
   const [v, setV] = useState({ tekst: '', wie: '', aan_wie: '', tegen: '' })
   return (
     <div className="grid gap-2 sm:grid-cols-[1fr_110px_120px_140px_auto] items-center">
@@ -266,6 +289,7 @@ function Kwartaaldoelen() {
 }
 
 function DoelVenster({ d, kwartaal, onSluit, onBewaard }: { d: Doel | null; kwartaal: string; onSluit: () => void; onBewaard: () => void }) {
+  const MENSEN = useMensen()
   const [v, setV] = useState({ titel: d?.titel ?? '', eigenaar: d?.eigenaar ?? '', bedrijf: d?.bedrijf ?? '', status: d?.status ?? 'op_schema', notitie: d?.notitie ?? '' })
   const [bezig, setBezig] = useState(false)
   const doe = async (b: Record<string, unknown>) => { setBezig(true); try { await api('/api/admin/ritme', b); toast.success('Bewaard.'); onBewaard() } catch (e) { toast.error((e as Error).message) } finally { setBezig(false) } }
@@ -289,12 +313,13 @@ function DoelVenster({ d, kwartaal, onSluit, onBewaard }: { d: Doel | null; kwar
 
 // ── Beslissingen ───────────────────────────────────────────────────────────
 
-type Beslissing = { id: string; titel: string; toelichting: string | null; bedrijf: string | null; voorgesteld_door: string | null; status: 'open' | 'aangenomen' | 'verworpen'; beslist_op: string | null; created_at: string; domein?: string | null; eigenaar?: string | null; stemmen: { auth_user_id: string; naam: string | null; stem: Stem }[] }
-const UITSLAG: Record<string, string> = { open: 'Open', aangenomen: 'Aangenomen', verworpen: 'Verworpen' }
+type Reactie = { id: string; naam: string | null; tekst: string; created_at: string }
+type Beslissing = { id: string; titel: string; toelichting: string | null; uitleg?: string | null; bedrijf: string | null; voorgesteld_door: string | null; status: string; beslist_op: string | null; created_at: string; domein?: string | null; eigenaar?: string | null; grootte?: string | null; bedrag?: number | null; groot_door?: string | null; stemmen: { auth_user_id: string; naam: string | null; stem: Stem }[]; reacties?: Reactie[] }
 type Domeinen = Record<string, string>
+const euroKort = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
 
 function statusTekst(b: Beslissing): string {
-  if (!b.eigenaar) return UITSLAG[b.status]
+  if (!b.eigenaar) return b.status === 'open' ? 'Wacht op de drie' : statusLabel(b.status)
   if (b.status === 'open') return `Wacht op ${b.eigenaar}`
   return b.status === 'aangenomen' ? `Beslist door ${b.eigenaar}` : `${b.eigenaar}: niet doen`
 }
@@ -303,59 +328,88 @@ function Beslissingen() {
   const [lijst, setLijst] = useState<Beslissing[] | null>(null)
   const [ik, setIk] = useState<string | null>(null)
   const [domeinen, setDomeinen] = useState<Domeinen>({})
+  const [drempel, setDrempel] = useState<number>(0)
   const [nieuw, setNieuw] = useState(false)
-  const laad = useCallback(() => { api<{ beslissingen: Beslissing[]; ik: string | null; domeinen: Domeinen }>('/api/admin/ritme?deel=beslissingen').then((j) => { setLijst(j.beslissingen); setIk(j.ik); setDomeinen(j.domeinen ?? {}) }).catch((e) => toast.error(e.message)) }, [])
+  const laad = useCallback(() => { api<{ beslissingen: Beslissing[]; ik: string | null; domeinen: Domeinen; drempel: number }>('/api/admin/ritme?deel=beslissingen').then((j) => { setLijst(j.beslissingen); setIk(j.ik); setDomeinen(j.domeinen ?? {}); setDrempel(j.drempel ?? 0) }).catch((e) => toast.error(e.message)) }, [])
   useEffect(() => { laad() }, [laad])
-  const stem = async (id: string, s: Stem) => { try { await api('/api/admin/ritme', { actie: 'beslissing.stem', id, stem: s }); laad() } catch (e) { toast.error((e as Error).message) } }
-  const beslis = async (id: string, besluit: 'ja' | 'nee') => { try { await api('/api/admin/ritme', { actie: 'beslissing.beslis', id, besluit }); laad() } catch (e) { toast.error((e as Error).message) } }
+  const doe = async (body: Record<string, unknown>, ok?: string) => { try { await api('/api/admin/ritme', body); if (ok) toast.success(ok); laad() } catch (e) { toast.error((e as Error).message) } }
   return (
     <div className="card-base space-y-3">
       <div className="flex items-center justify-between"><h2 className="font-semibold">Beslissingen</h2><button type="button" onClick={() => setNieuw(true)} className="btn-primary text-sm"><Plus className="h-4 w-4" />Beslissing</button></div>
-      <p className="text-xs text-gray-500">Binnen één domein beslist de eigenaar. Over meerdere domeinen: twee van de drie.</p>
+      <p className="text-xs text-gray-500">Klein: de verantwoordelijke beslist. Groot{drempel ? ` (boven ${euroKort(drempel)})` : ''}: jullie drie, unaniem.</p>
       {!lijst ? <Loader2 className="h-4 w-4 animate-spin text-gray-400" /> : !lijst.length ? <p className="text-sm text-gray-500">Nog geen beslissingen.</p> : (
         <ul className="divide-y divide-gray-100">
-          {lijst.map((b) => (
-            <li key={b.id} className="py-2.5 space-y-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className={`text-[11px] border rounded-full px-2 py-0.5 ${b.status === 'aangenomen' ? 'bg-green-50 text-[#166534] border-green-200' : b.status === 'verworpen' ? 'bg-red-50 text-red-700 border-red-200' : 'border-gray-200 text-gray-600'}`}>{statusTekst(b)}</span>
-                <span className="font-medium text-sm flex-1">{b.titel}</span>
-                <span className="text-xs text-gray-500">{domeinLabel(b.domein)} · {b.voorgesteld_door} · {dagKort(b.created_at)}</span>
-              </div>
-              {b.toelichting && <p className="text-sm text-gray-700 whitespace-pre-wrap">{b.toelichting}</p>}
-              <div className="flex items-center gap-2 flex-wrap text-xs">
-                {!b.eigenaar && b.stemmen.map((s) => <span key={s.auth_user_id} className="rounded-full border border-gray-200 px-2 py-0.5">{s.naam}: {s.stem}</span>)}
-                {!b.eigenaar && b.status === 'open' && (['voor', 'tegen', 'onthouding'] as Stem[]).map((s) => <button key={s} type="button" onClick={() => stem(b.id, s)} className="btn-secondary !py-1 text-xs">{s === 'voor' ? <Check className="h-3 w-3" /> : null}{s[0].toUpperCase() + s.slice(1)}</button>)}
-                {b.eigenaar && b.status === 'open' && isEigenaar(b.eigenaar, ik) && (<>
-                  <button type="button" onClick={() => beslis(b.id, 'ja')} className="btn-secondary !py-1 text-xs"><Check className="h-3 w-3" />Beslist</button>
-                  <button type="button" onClick={() => beslis(b.id, 'nee')} className="btn-secondary !py-1 text-xs"><X className="h-3 w-3" />Niet doen</button>
-                </>)}
-              </div>
-            </li>
-          ))}
+          {lijst.map((b) => <BeslissingRij key={b.id} b={b} ik={ik} doe={doe} />)}
         </ul>
       )}
-      {nieuw && <BeslissingVenster ik={ik} domeinen={domeinen} onSluit={() => setNieuw(false)} onBewaard={() => { setNieuw(false); laad() }} />}
+      {nieuw && <BeslissingVenster ik={ik} domeinen={domeinen} drempel={drempel} onSluit={() => setNieuw(false)} onBewaard={() => { setNieuw(false); laad() }} />}
     </div>
   )
 }
 
-function BeslissingVenster({ ik, domeinen, onSluit, onBewaard }: { ik: string | null; domeinen: Domeinen; onSluit: () => void; onBewaard: () => void }) {
-  const [v, setV] = useState({ titel: '', toelichting: '', bedrijf: '', domein: 'meerdere' })
+function BeslissingRij({ b, ik, doe }: { b: Beslissing; ik: string | null; doe: (body: Record<string, unknown>, ok?: string) => Promise<void> }) {
+  const [reactie, setReactie] = useState('')
+  const klein = !!b.eigenaar
+  const uitleg = b.uitleg ?? b.toelichting
+  const kleur = b.status === 'aangenomen' ? 'bg-green-50 text-[#166534] border-green-200' : b.status === 'verworpen' || b.status === 'niet_aangenomen' ? 'bg-red-50 text-red-700 border-red-200' : 'border-gray-200 text-gray-600'
+  return (
+    <li className="py-2.5 space-y-1.5">
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className={`text-[11px] border rounded-full px-2 py-0.5 ${kleur}`}>{statusTekst(b)}</span>
+        <span className="text-[11px] rounded-full bg-gray-100 px-2 py-0.5 text-gray-700">{klein ? 'Klein' : 'Groot'}</span>
+        <span className="font-medium text-sm flex-1 min-w-[10rem]">{b.titel}</span>
+        <span className="text-xs text-gray-500">{domeinLabel(b.domein)}{typeof b.bedrag === 'number' ? ` · ${euroKort(b.bedrag)}` : ''} · {b.voorgesteld_door} · {dagKort(b.created_at)}</span>
+      </div>
+      {uitleg && <p className="text-sm text-gray-700 whitespace-pre-wrap">{uitleg}</p>}
+      {b.groot_door && !klein && <p className="text-xs text-gray-500">Als groot aangeduid door {b.groot_door}.</p>}
+      <div className="flex items-center gap-2 flex-wrap text-xs">
+        {!klein && b.stemmen.map((s) => <span key={s.auth_user_id} className="rounded-full border border-gray-200 px-2 py-0.5">{s.naam}: {s.stem}</span>)}
+        {!klein && b.status === 'open' && (['voor', 'tegen'] as Stem[]).map((s) => <button key={s} type="button" onClick={() => doe({ actie: 'beslissing.stem', id: b.id, stem: s })} className="btn-secondary !py-1 text-xs">{s === 'voor' ? <Check className="h-3 w-3" /> : <X className="h-3 w-3" />}{s === 'voor' ? 'Voor' : 'Tegen'}</button>)}
+        {klein && b.status === 'open' && isEigenaar(b.eigenaar ?? null, ik) && (<>
+          <button type="button" onClick={() => doe({ actie: 'beslissing.beslis', id: b.id, besluit: 'ja' })} className="btn-secondary !py-1 text-xs"><Check className="h-3 w-3" />Beslist</button>
+          <button type="button" onClick={() => doe({ actie: 'beslissing.beslis', id: b.id, besluit: 'nee' })} className="btn-secondary !py-1 text-xs"><X className="h-3 w-3" />Niet doen</button>
+        </>)}
+        {klein && <button type="button" onClick={() => { if (window.confirm('Als groot aanduiden? Dan beslissen jullie met drie, unaniem.')) void doe({ actie: 'beslissing.groot', id: b.id }, 'Nu een grote beslissing.') }} className="btn-secondary !py-1 text-xs">Dit is groot</button>}
+      </div>
+      {!!b.reacties?.length && (
+        <ul className="space-y-0.5 pl-3 border-l-2 border-gray-100">
+          {b.reacties.map((r) => <li key={r.id} className="text-xs text-gray-700"><span className="font-semibold">{r.naam}</span> · {dagKort(r.created_at)}: {r.tekst}</li>)}
+        </ul>
+      )}
+      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (reactie.trim().length < 2) return; void doe({ actie: 'beslissing.reactie', id: b.id, tekst: reactie }).then(() => setReactie('')) }}>
+        <input className="input-base !py-1 text-xs flex-1" value={reactie} onChange={(e) => setReactie(e.target.value)} placeholder="Reageren" aria-label="Reageren" />
+        {reactie.trim().length >= 2 && <button type="submit" className="btn-secondary !py-1 text-xs">Plaatsen</button>}
+      </form>
+    </li>
+  )
+}
+
+function BeslissingVenster({ ik, domeinen, drempel, onSluit, onBewaard }: { ik: string | null; domeinen: Domeinen; drempel: number; onSluit: () => void; onBewaard: () => void }) {
+  const [v, setV] = useState({ titel: '', uitleg: '', bedrijf: '', domein: 'meerdere', bedrag: '', groot: false })
   const [bezig, setBezig] = useState(false)
-  const eigenaar = v.domein !== 'meerdere' ? domeinen[v.domein] ?? null : null
-  const zelf = !!eigenaar && isEigenaar(eigenaar, ik)
-  const knop = zelf ? 'Beslissen' : eigenaar ? `Voorleggen aan ${eigenaar}` : 'Ter stemming voorleggen'
+  const bedrag = v.bedrag.trim() ? Number(v.bedrag.replace(',', '.')) : null
+  const grootte = grootteVan({ domein: v.domein, bedrag: Number.isFinite(bedrag as number) ? bedrag : null, groot: v.groot }, drempel)
+  const verantwoordelijke = grootte === 'klein' && v.domein !== 'meerdere' ? domeinen[v.domein] ?? null : null
+  const zelf = !!verantwoordelijke && isEigenaar(verantwoordelijke, ik)
+  const knop = zelf ? 'Beslissen' : verantwoordelijke ? `Voorleggen aan ${verantwoordelijke}` : 'Voorleggen aan de drie'
+  const uitlegTekst = grootte === 'groot'
+    ? 'Groot: jullie beslissen met drie. Drie keer voor is aangenomen, één keer tegen is niet aangenomen.'
+    : zelf ? 'Klein en jouw domein: het is meteen beslist. De andere twee zien het en kunnen reageren.' : `${verantwoordelijke} beslist hierover.`
   return (
     <Venster titel="Beslissing" onSluit={onSluit}>
       <input className="input-base" value={v.titel} onChange={(e) => setV({ ...v, titel: e.target.value })} placeholder="Wat beslissen we?" aria-label="Beslissing" autoFocus />
-      <textarea className="input-base" rows={4} value={v.toelichting} onChange={(e) => setV({ ...v, toelichting: e.target.value })} placeholder="Toelichting (waarom, wat kost het, wat als we het niet doen)" aria-label="Toelichting" />
+      <textarea className="input-base" rows={4} value={v.uitleg} onChange={(e) => setV({ ...v, uitleg: e.target.value })} placeholder="Korte uitleg: waarom, wat kost het, wat als we het niet doen" aria-label="Uitleg" />
       <select className="input-base" value={v.domein} onChange={(e) => setV({ ...v, domein: e.target.value })} aria-label="Domein">
         {DOMEINEN.map((d) => <option key={d.key} value={d.key}>{d.label}{domeinen[d.key] ? ` · ${domeinen[d.key]}` : ''}</option>)}
-        <option value="meerdere">Meerdere domeinen · stemming</option>
+        <option value="meerdere">Meerdere domeinen</option>
       </select>
-      <select className="input-base" value={v.bedrijf} onChange={(e) => setV({ ...v, bedrijf: e.target.value })} aria-label="Bedrijf"><option value="">Beide bedrijven</option><option value="nextgenmedia">NextGenMedia</option><option value="nextgensolutions">NextGenSolutions</option></select>
-      <p className="text-xs text-gray-500">{zelf ? 'Dit is jouw domein: het wordt meteen bewaard als beslist, zonder stemming.' : eigenaar ? `${eigenaar} beslist hierover.` : 'Twee van de drie stemmen beslissen.'}</p>
-      <button type="button" disabled={bezig} onClick={async () => { setBezig(true); try { await api('/api/admin/ritme', { actie: 'beslissing.nieuw', ...v }); toast.success(zelf ? 'Beslist.' : 'Voorgelegd.'); onBewaard() } catch (e) { toast.error((e as Error).message) } finally { setBezig(false) } }} className="btn-primary w-full justify-center">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}{knop}</button>
+      <div className="grid sm:grid-cols-2 gap-2">
+        <input className="input-base" inputMode="decimal" value={v.bedrag} onChange={(e) => setV({ ...v, bedrag: e.target.value })} placeholder="Bedrag (excl. btw, als er een is)" aria-label="Bedrag" />
+        <select className="input-base" value={v.bedrijf} onChange={(e) => setV({ ...v, bedrijf: e.target.value })} aria-label="Bedrijf"><option value="">Beide bedrijven</option><option value="nextgenmedia">NextGenMedia</option><option value="nextgensolutions">NextGenSolutions</option></select>
+      </div>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.groot} onChange={(e) => setV({ ...v, groot: e.target.checked })} />Dit is een grote beslissing</label>
+      <p className="text-xs text-gray-500">{uitlegTekst}</p>
+      <button type="button" disabled={bezig} onClick={async () => { setBezig(true); try { await api('/api/admin/ritme', { actie: 'beslissing.nieuw', ...v, bedrag: v.bedrag.trim() || null }); toast.success(zelf ? 'Beslist.' : 'Voorgelegd.'); onBewaard() } catch (e) { toast.error((e as Error).message) } finally { setBezig(false) } }} className="btn-primary w-full justify-center">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}{knop}</button>
     </Venster>
   )
 }

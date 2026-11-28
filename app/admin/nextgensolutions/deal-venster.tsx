@@ -169,7 +169,7 @@ export function DealVenster({ deal, ik, namen, onSluit, onKlaar, onVerplaats, on
               </button>
             ))}
           </div>
-          {fase === 'opvolgen' && <p className="text-[11px] text-gray-500 mt-1">Na het toevoegen kies je wanneer je opvolgt; dat wordt een taak in ClickUp.</p>}
+          {fase === 'opvolgen' && <p className="text-[11px] text-gray-500 mt-1">Na het toevoegen kies je wanneer je opvolgt; dat wordt een taak in de agenda.</p>}
         </div>
         {fase === 'won' && (
           <div className="rounded-xl bg-green-50 border border-green-100 p-3 space-y-2">
@@ -211,7 +211,7 @@ export function DealVenster({ deal, ik, namen, onSluit, onKlaar, onVerplaats, on
       {isOpvolgFase(deal.fase) && <BelpogingBlok deal={deal} onVernieuw={() => { laadNotities(); onVernieuw() }} />}
       <AuditBlok deal={deal} verkoop={verkoop} onVernieuw={() => { laadNotities(); onVernieuw() }} />
 
-      <ClickupTaken api={`/api/admin/nextgensolutions/deals/${deal.id}/taken`} waarbij="deal" standaardMerk="nextgensolutions" titel="Opvolgtaken (ClickUp)"
+      <ClickupTaken api={`/api/admin/nextgensolutions/deals/${deal.id}/taken`} waarbij="deal" standaardMerk="nextgensolutions" titel="Opvolgtaken"
         klant={deal.bedrijf} context={[deal.bedrijf, deal.titel].filter(Boolean).join(' · ')} onGewijzigd={() => { laadNotities(); onVernieuw() }} />
 
       <DealLevering deal={deal} onVernieuw={onVernieuw} />
@@ -293,10 +293,10 @@ export function VerplaatsVenster({ deal, naar, onSluit, onKlaar, verkoop }: { de
   if (naar === 'opvolgen' || naar === 'opvolgen_rapport') {
     const label = faseLabel(naar)
     return (
-      <Venster titel={`${label}: ${deal.bedrijf}`} sub={`Wanneer bel je? Standaard één keer per week (elke ${verkoop.opvolg_dagen} dagen). Dat wordt een taak in ClickUp.`} onSluit={onSluit}>
+      <Venster titel={`${label}: ${deal.bedrijf}`} sub={`Wanneer bel je? Standaard één keer per week (elke ${verkoop.opvolg_dagen} dagen). Dat wordt een taak in de agenda.`} onSluit={onSluit}>
         <NieuweTaak basis={`/api/admin/nextgensolutions/deals/${deal.id}/taken`} waarbij="deal" standaardMerk="nextgensolutions" kader={false}
           klant={deal.bedrijf} context={[deal.bedrijf, deal.titel].filter(Boolean).join(' · ')} onSluit={onSluit} standaardDeadline={opvolgDatum(verkoop.opvolg_dagen)}
-          onKlaar={() => (deal.fase === naar ? onKlaar('Opvolgtaak staat in ClickUp.') : verplaats({}, `${deal.bedrijf} staat in ${label}, met de taak in ClickUp.`))} />
+          onKlaar={() => (deal.fase === naar ? onKlaar('Opvolgtaak staat in de agenda.') : verplaats({}, `${deal.bedrijf} staat in ${label}, met de taak in de agenda.`))} />
         {deal.fase !== naar && <button type="button" onClick={() => verplaats()} disabled={bezig} className="w-full text-xs text-gray-500 underline">Verplaatsen zonder opvolgtaak</button>}
       </Venster>
     )

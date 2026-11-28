@@ -7,9 +7,13 @@ import { gefactureerdSolutions } from '@/lib/ngs/levering-server'
 import { gemiddeldPerWorkflow } from '@/lib/ngs/audit-server'
 import { CijfersClient } from './cijfers-client'
 import { solutionsDoelen } from '@/lib/ritme/doelen-server'
+import { bedrijfBlok } from '@/lib/bedrijven/pagina-blok'
 
-/** NextGen Solutions: omzet en verkoopcijfers uit de eigen pipeline. Toegang: module nextgensolutions. */
+/** NextGenSolutions: omzet en verkoopcijfers uit de eigen pipeline. Toegang: module nextgensolutions. */
 export default async function NgsCijfersPagina() {
+  // Hoort enkel bij NextGenSolutions: in de weergave van het andere bedrijf niet tonen.
+  const blok = await bedrijfBlok('nextgensolutions')
+  if (blok) return blok
   const user = await requireStaff()
   if (!user) redirect('/admin')
   const admin = createAdminSupabaseClient()

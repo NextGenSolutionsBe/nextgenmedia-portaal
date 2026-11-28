@@ -72,7 +72,7 @@ export const MODULE_IMPLEMENTED: Record<PortalModule, boolean> = {
   events:       false,  // verborgen op vraag (2 nov 2026): de app is een werkomgeving, geen marketingkanaal; code en gegevens blijven (/portal/events)
   opleveringen: true,             // /portal/opleveringen — video's, ontwerpen, foto's en documenten bekijken, downloaden, feedback en revisierondes (3 dagen beschikbaar)
   offertes:     true,             // /portal/offertes — verstuurde offertes bekijken, downloaden en (via de offertepagina) aanvaarden
-  solutions:    true,             // /portal/solutions — project bij NextGen Solutions: status, user stories goedkeuren, Care (verbeterplan K88)
+  solutions:    true,             // /portal/solutions — project bij NextGenSolutions: status, user stories goedkeuren, Care (verbeterplan K88)
 }
 
 /**

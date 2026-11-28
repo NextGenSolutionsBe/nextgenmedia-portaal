@@ -58,11 +58,13 @@ test('kwartaaldoelen', () => {
 })
 
 test('beslissingen: twee van de drie', () => {
+  // Versie 3: unaniem. Drie keer voor = aangenomen, één keer tegen = niet aangenomen.
   assert.equal(uitslag([{ stem: 'voor' }]), 'open')
-  assert.equal(uitslag([{ stem: 'voor' }, { stem: 'voor' }]), 'aangenomen')
-  assert.equal(uitslag([{ stem: 'tegen' }, { stem: 'voor' }, { stem: 'tegen' }]), 'verworpen')
-  assert.equal(uitslag([{ stem: 'voor' }, { stem: 'onthouding' }, { stem: 'tegen' }]), 'open')
-  assert.ok(isStem('onthouding') && !isStem('misschien'))
+  assert.equal(uitslag([{ stem: 'voor' }, { stem: 'voor' }]), 'open')
+  assert.equal(uitslag([{ stem: 'voor' }, { stem: 'voor' }, { stem: 'voor' }]), 'aangenomen')
+  assert.equal(uitslag([{ stem: 'voor' }, { stem: 'voor' }, { stem: 'tegen' }]), 'niet_aangenomen')
+  assert.equal(uitslag([{ stem: 'tegen' }]), 'niet_aangenomen')
+  assert.ok(isStem('voor') && isStem('tegen') && !isStem('onthouding') && !isStem('misschien'))
 })
 
 test('beloftes per persoon: te laat eerst', () => {

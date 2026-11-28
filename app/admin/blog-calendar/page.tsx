@@ -2,8 +2,12 @@ export const dynamic = 'force-dynamic'
 
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { BlogCalendar, type CalEvent, type CalBlog } from './blog-calendar'
+import { bedrijfBlok } from '@/lib/bedrijven/pagina-blok'
 
 export default async function BlogCalendarPage({ searchParams }: { searchParams: Promise<{ account?: string }> }) {
+  // Hoort enkel bij NextGenMedia: in de weergave van het andere bedrijf niet tonen.
+  const blok = await bedrijfBlok('nextgenmedia')
+  if (blok) return blok
   const { account } = await searchParams
   const admin = createAdminSupabaseClient()
   const [{ data: blogs }, { data: accounts }] = await Promise.all([

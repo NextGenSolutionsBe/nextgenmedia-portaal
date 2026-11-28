@@ -145,7 +145,7 @@ export function SectieDiensten() {
     </div>
 
     <div className="card-base">
-      <Kop titel="Diensten" tekst="De diensten van NextGen Media en NextGen Solutions. Deze lijst geldt overal in de app."
+      <Kop titel="Diensten" tekst="De diensten van NextGenMedia en NextGenSolutions. Deze lijst geldt overal in de app."
         rechts={<button type="button" className="btn-primary" onClick={() => setBewerk({ slug: null, c: leegConcept('nextgenmedia') })}><Plus className="h-4 w-4" />Dienst toevoegen</button>} />
 
       <label className="flex items-center gap-2 text-xs text-gray-500 mb-3">

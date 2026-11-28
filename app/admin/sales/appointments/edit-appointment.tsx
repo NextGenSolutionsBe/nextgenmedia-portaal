@@ -263,7 +263,7 @@ export function EditAppointment({ appt, pipelines, owners = [], isAdmin, onClose
                   ? <>Het agenda-item verhuist naar de agenda van <b>{nieuweAgendaNaam}</b>; de prospect krijgt een annulering en een nieuwe uitnodiging.</>
                   : tijdGewijzigd
                     ? <>Bij opslaan verplaatsen we ook het agenda-item, en de prospect krijgt een gewijzigde uitnodiging. Staat de herinneringsmail nog klaar, dan wordt die op het nieuwe uur gezet.</>
-                    : <>Het agenda-item en de ClickUp-taak worden mee bijgewerkt. Staat er een genodigde op, dan krijgt die de wijziging te zien.</>}
+                    : <>Het agenda-item en de taak in de agenda worden mee bijgewerkt. Staat er een genodigde op, dan krijgt die de wijziging te zien.</>}
               </span>
             </p>
           )}

@@ -61,7 +61,7 @@ export function KlantboekingenTab() {
           <li>Gratis meeting van 30 minuten via Google Meet.</li>
           <li>Minstens 72 uur vooraf. De klant ziet: “Boek minstens 3 dagen vooraf.”</li>
           <li>Enkel tussen 11:00 en 17:00 Belgische tijd; laatste startuur 16:30.</li>
-          <li>Enkel momenten binnen de werkuren van de agenda die vrij zijn in Google, ClickUp en de app. De klant ziet nooit wat er gepland staat.</li>
+          <li>Enkel momenten binnen de werkuren van de agenda die vrij zijn in Google en in de agenda van de app. De klant ziet nooit wat er gepland staat.</li>
           <li>Lukt een van die controles niet, dan kan er niet geboekt worden.</li>
           <li>De klant krijgt een bevestiging met een persoonlijke link om te verplaatsen of te annuleren, de uitnodiging van Google en 24 uur vooraf een herinnering.</li>
         </ul>
@@ -76,9 +76,9 @@ export function KlantboekingenTab() {
         <div className="max-w-sm">
           <label className={lbl} htmlFor="kb-agenda">Agenda waarin klantboekingen komen</label>
           <select id="kb-agenda" className={INP} value={d.instellingen.agenda_id ?? ''} disabled={!d.magAanpassen || !!bezig} onChange={(e) => bewaar({ ...d.instellingen, agenda_id: e.target.value || null })}>
-            {d.agendas.map((a) => <option key={a.id} value={a.id} disabled={!a.gekoppeld}>{a.naam}{a.gekoppeld ? '' : ' (koppeling verlopen)'}{a.clickup ? '' : ' (geen ClickUp-gebruiker)'}</option>)}
+            {d.agendas.map((a) => <option key={a.id} value={a.id} disabled={!a.gekoppeld}>{a.naam}{a.gekoppeld ? '' : ' (koppeling verlopen)'}</option>)}
           </select>
-          <p className="text-[11px] text-gray-500 mt-1">De bezetting in ClickUp wordt gelezen voor de ClickUp-gebruiker van deze agenda{agenda && !agenda.clickup ? ' (die ontbreekt nu: zonder kan niemand boeken)' : ''}. Werkuren stel je in via Calendar.</p>
+          <p className="text-[11px] text-gray-500 mt-1">Werkuren stel je in via Calendar.</p>
         </div>
       </section>
 
@@ -90,7 +90,7 @@ export function KlantboekingenTab() {
         {!d.controle && <p className="text-sm text-gray-500">Nog niet gecontroleerd.</p>}
         {d.controle?.ok && (
           <div className="text-sm space-y-1">
-            <p className="flex items-center gap-1.5"><Check className="h-4 w-4" aria-hidden />Werkt: {d.controle.aantal} vrije momenten de komende vier weken (Google, ClickUp en werkuren gelezen).</p>
+            <p className="flex items-center gap-1.5"><Check className="h-4 w-4" aria-hidden />Werkt: {d.controle.aantal} vrije momenten de komende vier weken (Google, de agenda van de app en werkuren gelezen).</p>
             {!!d.controle.eerste?.length && <p className="text-xs text-gray-600">Eerste: {d.controle.eerste.join(' · ')}</p>}
           </div>
         )}

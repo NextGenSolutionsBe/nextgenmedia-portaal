@@ -222,12 +222,6 @@ function Expertprofiel({ m, onKlaar }: { m: Medewerker; onKlaar: () => void }) {
           })}
         </div>
       </div>
-      <div><label className={LBL} htmlFor="ep-clickup">ClickUp-gebruiker (krijgt de ClickUp-taak van een aanvraag)</label>
-        <select id="ep-clickup" className={INP} value={clickup} onChange={(e) => setClickup(e.target.value)} disabled={leden === null}>
-          <option value="">{leden === null ? 'Laden…' : 'Niet gekoppeld'}</option>
-          {clickup && leden && !leden.some((l) => String(l.id) === clickup) && <option value={clickup}>Gebruiker {clickup}</option>}
-          {(leden ?? []).map((l) => <option key={l.id} value={l.id}>{l.naam}{l.email ? ` (${l.email})` : ''}</option>)}
-        </select></div>
       <button type="button" disabled={bezig} onClick={bewaar} className="btn-primary">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Bewaren</button>
     </div>
   )

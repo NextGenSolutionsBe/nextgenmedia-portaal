@@ -12,7 +12,7 @@ export const maxDuration = 30
 /**
  * Taken bij een lead (ClickUp).
  *  GET            → de taken met hun status, live uit ClickUp
- *  GET ?opties=1  → ClickUp-leden en de lijsten NextGen Media / NextGen Solutions
+ *  GET ?opties=1  → ClickUp-leden en de lijsten NextGenMedia / NextGenSolutions
  *  POST           → nieuwe taak: { aanvraag_sleutel, omschrijving, deadline, notitie, assignee_id, merk }
  *  PATCH          → { taak_id, actie: 'opnieuw' }: een taak die niet in ClickUp raakte
  *                   { taak_id, actie: 'verantwoordelijke', assignee_id }: andere verantwoordelijke (ook in ClickUp)

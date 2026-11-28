@@ -81,7 +81,7 @@ test('verlengingsgesprek: getekend, lopend, binnen 60 dagen', () => {
 })
 
 test('export: puntkomma, komma als decimaal, veilige cellen', () => {
-  const csv = naarCsv([{ factuurnummer: '2026-101', datum: '2026-11-03', klant: 'Bakkerij "De Zon"; Hasselt', btw_nummer: 'BE0123456789', handelsnaam: 'NextGenMedia', bedrijf: 'NextGen Media', dienst: 'Social media', omschrijving: '=SUM(A1)', aantal: 1, eenheidsprijs: 1234.5, btw_pct: 21, excl: 1234.5, btw: 259.25, incl: 1493.75, referentie: '' }])
+  const csv = naarCsv([{ factuurnummer: '2026-101', datum: '2026-11-03', klant: 'Bakkerij "De Zon"; Hasselt', btw_nummer: 'BE0123456789', handelsnaam: 'NextGenMedia', bedrijf: 'NextGenMedia', dienst: 'Social media', omschrijving: '=SUM(A1)', aantal: 1, eenheidsprijs: 1234.5, btw_pct: 21, excl: 1234.5, btw: 259.25, incl: 1493.75, referentie: '' }])
   const [kop, rij] = csv.split('\r\n')
   assert.ok(kop.startsWith('Factuurnummer;Factuurdatum;Klant;Btw-nummer klant;Handelsnaam;Bedrijf;Dienst'))
   assert.ok(rij.includes('"Bakkerij ""De Zon""; Hasselt"'))

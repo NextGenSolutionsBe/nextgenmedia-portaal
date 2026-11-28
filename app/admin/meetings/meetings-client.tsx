@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
 import {
-  Plus, Loader2, Video, Check, AlertTriangle, Clock, Minus, Copy, ExternalLink, RotateCcw, Pencil, Ban, X, Users,
+  Plus, Loader2, Video, Check, AlertTriangle, Clock, Minus, Copy, RotateCcw, Pencil, Ban, X, Users,
   ChevronRight, CalendarDays, ShieldCheck, ArrowLeft, MapPin,
 } from 'lucide-react'
 import { INP } from '@/app/admin/instellingen/ui'
@@ -15,7 +15,7 @@ import { zoekVeld } from '@/lib/zoekveld'
 import {
   DUUR_OPTIES, STANDAARD_TIJDZONE, TIJDZONE_OPTIES, valideerMeeting, kiesHerinnering, herinneringsMail, datumKort, datumLang, uur, dag,
   duurMinuten, wanneer, tijdzoneLabel, naamZonderKlant, ANTWOORD_LABEL, waarTekst, MAX_LOCATIE, KANTOOR,
-  stapAgenda, stapMeet, stapUitnodiging, stapClickup, stapHerinnering, momentLabel, isEmail, type Persoon, type StapWeergave, type Toon,
+  stapAgenda, stapMeet, stapUitnodiging, stapHerinnering, momentLabel, isEmail, type Persoon, type StapWeergave, type Toon,
 } from '@/lib/meetings/model'
 
 /**
@@ -89,7 +89,8 @@ function StapChip({ s }: { s: StapWeergave }) {
   const t = TOON[s.toon]
   return <span className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${t.cls}`}><t.icoon className="h-3 w-3" aria-hidden />{s.label}</span>
 }
-const stappen = (m: Meeting) => [stapAgenda(m), stapMeet(m), stapUitnodiging(m), stapClickup(m), stapHerinnering(m, m.herinnering)]
+// Geen ClickUp-stap meer (werking v3): de meeting staat rechtstreeks in de agenda van de app.
+const stappen = (m: Meeting) => [stapAgenda(m), stapMeet(m), stapUitnodiging(m), stapHerinnering(m, m.herinnering)]
 /** Gsm-melding: wat Google echt op het event heeft (live), anders de laatst bewaarde status. */
 function stapGsm(m: Meeting, live?: number | null): StapWeergave {
   if (m.status === 'geannuleerd') return { label: 'Melding vervallen', toon: 'neutraal' }
@@ -161,7 +162,8 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   const [zoek, setZoek] = useState('')
   const [toonKlanten, setToonKlanten] = useState(false)
   const [projectId, setProjectId] = useState(bestaand?.project_id ?? '')
-  const [clickupItem, setClickupItem] = useState(bestaand?.clickup_item_id ? `https://app.clickup.com/t/${bestaand.clickup_item_id}` : '')
+  // Het veld ClickUp-item is weg (werking v3): een bestaande koppeling gaat ongewijzigd mee en blokkeert nooit.
+  const [clickupItem] = useState(bestaand?.clickup_item_id ? `https://app.clickup.com/t/${bestaand.clickup_item_id}` : '')
   const [titel, setTitel] = useState(bestaand?.titel ?? '')
   const [beschrijving, setBeschrijving] = useState(bestaand?.beschrijving ?? '')
   const [tijdzone, setTijdzone] = useState(tzStart)
@@ -227,7 +229,6 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   const zones = TIJDZONE_OPTIES.some((o) => o.key === tijdzone) ? TIJDZONE_OPTIES : [...TIJDZONE_OPTIES, { key: tijdzone, label: tijdzone }]
   const weergaveNaam = klantNaam ?? (controle.ok ? naamZonderKlant(controle.waarde.klant_ontvangers) : '')
   const project = opties.projecten.find((p) => p.id === projectId) ?? null
-  const clickupOngeldig = clickupItem.trim() !== '' && !/clickup\.com\/t\/(?:\d+\/)?[A-Za-z0-9_-]{5,40}|^#?[A-Za-z0-9_-]{5,40}$/.test(clickupItem.trim())
 
   const voorbeeld = controle.ok ? herinneringsMail({
     klant_naam: weergaveNaam, titel: controle.waarde.titel, starts_at: controle.waarde.startsAt, meet_url: meet ? bestaand?.meet_url ?? MEET_PLAATSHOUDER : null,
@@ -246,7 +247,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
     return () => { weg = true }
   }, [stap, uitnodigerAgenda])
 
-  const probleem = !controle.ok ? controle.fout : clickupOngeldig ? 'Geen geldig ClickUp-item. Plak de link of het taak-ID.' : !bestaand && !agendaId ? 'Kies de Google-agenda waarin de meeting komt.' : !bestaand && agenda && !agenda.gekoppeld ? 'De Google-koppeling van deze agenda is verlopen. Koppel ze opnieuw via Verkoop → Agenda.' : null
+  const probleem = !controle.ok ? controle.fout : !bestaand && !agendaId ? 'Kies de Google-agenda waarin de meeting komt.' : !bestaand && agenda && !agenda.gekoppeld ? 'De Google-koppeling van deze agenda is verlopen. Koppel ze opnieuw via Verkoop → Agenda.' : null
 
   async function bewaar(tochInplannen = false, tochConflict = false) {
     if (probleem) { toast.error(probleem); return }
@@ -311,11 +312,9 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
                 {!uitnodiger.viaInfo && <div className="text-xs text-amber-800 mt-1">Niet info@nextgenmedia.be. Wil je dat wel: koppel via &quot;Agenda toevoegen&quot; een Google-agenda waarmee je inlogt als info@nextgenmedia.be, en kies die agenda hier.</div>}
               </>}</Rijtje>
           <Rijtje label="Gsm-melding">15 minuten vooraf, via de Google Agenda-app</Rijtje>
-          {controleerVrij && <Rijtje label="Conflicten">Vlak vóór het opslaan kijken we of er intussen iets anders op dit moment staat (Google Agenda, ClickUp en de app).</Rijtje>}
-          <Rijtje label="ClickUp">{bestaand ? 'Bestaande taak wordt bijgewerkt' : 'Taak in de lijst van het merk, zoals bij de verkoopafspraken'}</Rijtje>
+          {controleerVrij && <Rijtje label="Conflicten">Vlak vóór het opslaan kijken we of er intussen iets anders op dit moment staat (Google Agenda en de agenda van de app).</Rijtje>}
           <Rijtje label="Klant">{klantNaam ?? <span className="text-gray-500">Geen klant gekoppeld</span>}</Rijtje>
           {project && <Rijtje label="Project">{project.titel}</Rijtje>}
-          {clickupItem.trim() && <Rijtje label="ClickUp-item">{clickupItem.trim()}</Rijtje>}
           {w.beschrijving && <Rijtje label="Beschrijving"><span className="whitespace-pre-wrap">{w.beschrijving}</span></Rijtje>}
         </dl>
         {dubbel && (
@@ -353,7 +352,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   // ── Stap 1: invullen ───────────────────────────────────────────────────────
   return (
     <Modal breed titel={bestaand ? 'Meeting aanpassen of verplaatsen' : soort === 'algemeen' ? 'Algemene afspraak' : soort === 'klant' ? 'Meeting met een klant' : 'Meeting plannen'}
-      sub={bestaand ? 'Zelfde Google-afspraak en Meet-link; de genodigden krijgen een update' : soort === 'algemeen' ? 'Stagebespreking, verzekering, overleg … Google Agenda met uitnodiging, ClickUp en herinneringsmail' : 'Google Agenda met Meet-link en uitnodiging, ClickUp en herinneringsmail'} onSluit={onSluit}
+      sub={bestaand ? 'Zelfde Google-afspraak en Meet-link; de genodigden krijgen een update' : soort === 'algemeen' ? 'Stagebespreking, verzekering, overleg … Google Agenda met uitnodiging en herinneringsmail' : 'Google Agenda met Meet-link, uitnodiging en herinneringsmail'} onSluit={onSluit}
       voet={<>
         <button type="button" onClick={onSluit} className={`btn-secondary ${focusRing}`}>Annuleren</button>
         <button type="button" onClick={() => { if (probleem) { toast.error(probleem); return } setStap('controle') }} disabled={!!probleem} className={`btn-primary ${focusRing}`} title={probleem ?? undefined}>
@@ -452,8 +451,8 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
         <textarea id="mt-besch" rows={3} className={INP} value={beschrijving} maxLength={5000} onChange={(e) => setBeschrijving(e.target.value)} placeholder="Wat bespreken we?" />
       </div>
 
-      <details className="rounded-lg border border-gray-200" open={!!(clientId || projectId || clickupItem) || soort === 'klant'}>
-        <summary className={`px-3 py-2 text-xs font-medium cursor-pointer ${focusRing}`}>Koppelen aan klant, project of ClickUp-item <span className="font-normal text-gray-500">(optioneel)</span></summary>
+      <details className="rounded-lg border border-gray-200" open={!!(clientId || projectId) || soort === 'klant'}>
+        <summary className={`px-3 py-2 text-xs font-medium cursor-pointer ${focusRing}`}>Koppelen aan klant of project <span className="font-normal text-gray-500">(optioneel)</span></summary>
         <div className="px-3 pb-3 space-y-3">
           <div>
             <span className={lbl}>Klant</span>
@@ -479,20 +478,13 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
               </>
             )}
           </div>
-          <div className="grid sm:grid-cols-2 gap-2">
-            <div>
-              <label className={lbl} htmlFor="mt-project">Project / opdracht</label>
-              <select id="mt-project" className={INP} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-                <option value="">Geen</option>
-                {projecten.map((p) => <option key={p.id} value={p.id}>{p.titel}{p.klant_vrij ? ` · ${p.klant_vrij}` : ''}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className={lbl} htmlFor="mt-cu">ClickUp-item</label>
-              <input id="mt-cu" className={`${INP} ${clickupOngeldig ? 'border-red-300' : ''}`} value={clickupItem} onChange={(e) => setClickupItem(e.target.value)} placeholder="Link of taak-ID" />
-            </div>
+          <div>
+            <label className={lbl} htmlFor="mt-project">Project / opdracht</label>
+            <select id="mt-project" className={INP} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+              <option value="">Geen</option>
+              {projecten.map((p) => <option key={p.id} value={p.id}>{p.titel}{p.klant_vrij ? ` · ${p.klant_vrij}` : ''}</option>)}
+            </select>
           </div>
-          <p className="text-[11px] text-gray-500">De koppeling komt in de ClickUp-taak van de meeting. Bestaande ClickUp-workflows blijven ongemoeid.</p>
         </div>
       </details>
 
@@ -546,7 +538,6 @@ export function AnnuleerVenster({ m, onSluit, onKlaar }: { m: Meeting; onSluit: 
       </>}>
       <ul className="text-sm text-gray-700 space-y-1 list-disc pl-5">
         <li>De afspraak in Google Agenda wordt geannuleerd.</li>
-        <li>De ClickUp-taak krijgt [GEANNULEERD] en wordt gesloten, zoals bij de verkoopafspraken.</li>
         <li>Een nog niet verstuurde herinneringsmail wordt ingetrokken.</li>
         <li>De app stuurt zelf geen annuleringsmail.</li>
       </ul>
@@ -672,7 +663,6 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
           <div className={lbl}>Koppelingen</div>
           <div>{d.klant ? <a className="underline underline-offset-2" href={`/admin/clients/${d.klant.id}`}>{d.klant.company_name}</a> : <span className="text-gray-500">Geen klant</span>}</div>
           {d.project && <div>Project: {d.project.titel}</div>}
-          {m.clickup_item_id && <a className="underline underline-offset-2 text-xs inline-flex items-center gap-1" href={`https://app.clickup.com/t/${m.clickup_item_id}`} target="_blank" rel="noreferrer">ClickUp-item {m.clickup_item_id}<ExternalLink className="h-3 w-3" /></a>}
         </div>
         <div><div className={lbl}>Agenda</div>{agenda?.naam ?? '—'}{m.organisator_naam ? ` · organisator ${m.organisator_naam}` : ''}</div>
         <div><div className={lbl}>{m.bron === 'klantboeking' ? 'Geboekt' : 'Ingepland door'}</div>{m.bron === 'klantboeking' ? 'door de klant via de boekingslink' : (m.created_by_email ?? '—')} · {datumKort(m.created_at)}</div>
@@ -702,12 +692,6 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
             {m.bevestiging_fout && <p className="text-xs text-red-700">{m.bevestiging_fout}</p>}
           </>,
           actief && komend ? knop('bevestiging', m.bevestiging_status === 'verzonden' ? 'Opnieuw (nieuwe link)' : 'Opnieuw versturen', { actie: 'bevestiging_opnieuw' }, 'Bevestiging verstuurd. De vorige beheerlink werkt niet meer.') : null)}
-        {rij('ClickUp', stapClickup(m),
-          <>
-            {m.clickup_task_id && <a href={`https://app.clickup.com/t/${m.clickup_task_id}`} target="_blank" rel="noreferrer" className="text-xs underline underline-offset-2 inline-flex items-center gap-1">Taak openen<ExternalLink className="h-3 w-3" /></a>}
-            {m.clickup_fout && <p className={`text-xs ${m.clickup_status === 'fout' ? 'text-red-700' : 'text-gray-500'}`}>{m.clickup_fout}</p>}
-          </>,
-          m.clickup_status === 'fout' ? knop('clickup', 'Opnieuw proberen', { actie: 'opnieuw', stap: 'clickup' }, 'ClickUp-stap opnieuw uitgevoerd.') : null)}
         {rij('Herinnering', stapHerinnering(m, h),
           <>
             {h && <p className="text-xs text-gray-600">{momentLabel(h.moment)} · {h.status === 'verzonden' && h.verzonden_op ? `verstuurd ${datumKort(h.verzonden_op)} ${uur(h.verzonden_op)}` : `gepland ${datumKort(h.gepland_voor)} ${uur(h.gepland_voor)} (Belgische tijd)`} · naar {h.ontvangers.map((p) => p.email).join(', ')}</p>}
@@ -773,7 +757,6 @@ function afspraakStappen(a: Afspraak): StapWeergave[] {
     actief ? (a.in_google ? { label: 'In Google Agenda', toon: 'ok' as Toon } : { label: 'Niet in Google', toon: 'fout' as Toon }) : { label: 'Geannuleerd', toon: 'neutraal' as Toon },
     a.meet_url ? { label: 'Meet-link klaar', toon: 'ok' as Toon } : a.adres ? { label: 'Ter plaatse', toon: 'neutraal' as Toon } : { label: 'Geen Meet-link', toon: 'neutraal' as Toon },
     actief ? (a.attendee_email ? (a.in_google ? { label: 'Uitnodiging verstuurd', toon: 'ok' as Toon } : { label: 'Uitnodiging niet verstuurd', toon: 'fout' as Toon }) : { label: 'Geen e-mail prospect', toon: 'neutraal' as Toon }) : { label: 'Uitnodiging vervallen', toon: 'neutraal' as Toon },
-    stapClickup(v),
     stapHerinnering(v, a.herinnering),
   ]
 }
@@ -794,7 +777,7 @@ function AfspraakVenster({ a, opties, onSluit, onVeranderd }: { a: Afspraak; opt
     <Modal breed titel={<span className="flex items-center gap-2">{afspraakTitel(a)}<span className="status-badge bg-gray-100 text-gray-700">Verkoop</span>{!actief && <span className="status-badge bg-gray-100 text-gray-600">Geannuleerd</span>}</span>}
       sub={`${wanneer(a.starts_at)} – ${uur(a.ends_at)} (Belgische tijd)`} onSluit={onSluit}
       voet={kan && actief && komend ? <>
-        <button type="button" disabled={!!bezig} onClick={() => { if (confirm('Deze afspraak annuleren? Het agenda-item wordt geannuleerd, de ClickUp-taak gesloten en de herinnering ingetrokken.')) doe('annuleer', () => api(`/api/admin/sales/appointments?id=${a.id}`, { method: 'DELETE' }), 'Afspraak geannuleerd.') }} className={`btn-danger ${focusRing}`}>{bezig === 'annuleer' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ban className="h-4 w-4" />}Annuleren</button>
+        <button type="button" disabled={!!bezig} onClick={() => { if (confirm('Deze afspraak annuleren? Het agenda-item wordt geannuleerd en de herinnering ingetrokken.')) doe('annuleer', () => api(`/api/admin/sales/appointments?id=${a.id}`, { method: 'DELETE' }), 'Afspraak geannuleerd.') }} className={`btn-danger ${focusRing}`}>{bezig === 'annuleer' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ban className="h-4 w-4" />}Annuleren</button>
         <button type="button" onClick={() => router.push(`/admin/meetings?tab=agenda&afspraak=${a.id}`)} className={`btn-primary ${focusRing}`}><Pencil className="h-4 w-4" />Bewerken of verplaatsen</button>
       </> : undefined}>
       {a.meet_url && actief && (
@@ -813,23 +796,22 @@ function AfspraakVenster({ a, opties, onSluit, onVeranderd }: { a: Afspraak; opt
       <div className="divide-y divide-gray-100 border-y border-gray-100">
         {afspraakStappen(a).map((s, i) => (
           <div key={i} className="py-2 flex items-start gap-3">
-            <div className="w-28 text-xs font-medium text-gray-500 pt-0.5">{['Google Agenda', 'Google Meet', 'Uitnodiging', 'ClickUp', 'Herinnering'][i]}</div>
+            <div className="w-28 text-xs font-medium text-gray-500 pt-0.5">{['Google Agenda', 'Google Meet', 'Uitnodiging', 'Herinnering'][i]}</div>
             <div className="flex-1 min-w-0 space-y-1">
               <div><StapChip s={s} /></div>
-              {i === 3 && a.clickup_task_id && <a href={`https://app.clickup.com/t/${a.clickup_task_id}`} target="_blank" rel="noreferrer" className="text-xs underline underline-offset-2 inline-flex items-center gap-1">Taak openen<ExternalLink className="h-3 w-3" /></a>}
-              {i === 4 && h && <p className="text-xs text-gray-600">{momentLabel(h.moment)} · {h.status === 'verzonden' && h.verzonden_op ? `verstuurd ${datumKort(h.verzonden_op)} ${uur(h.verzonden_op)}` : `gepland ${datumKort(h.gepland_voor)} ${uur(h.gepland_voor)}`} · naar {h.ontvangers.map((p) => p.email).join(', ')}</p>}
-              {i === 4 && h?.fout && <p className={`text-xs ${h.status === 'mislukt' ? 'text-red-700' : 'text-gray-500'}`}>{h.fout}</p>}
+              {i === 3 && h && <p className="text-xs text-gray-600">{momentLabel(h.moment)} · {h.status === 'verzonden' && h.verzonden_op ? `verstuurd ${datumKort(h.verzonden_op)} ${uur(h.verzonden_op)}` : `gepland ${datumKort(h.gepland_voor)} ${uur(h.gepland_voor)}`} · naar {h.ontvangers.map((p) => p.email).join(', ')}</p>}
+              {i === 3 && h?.fout && <p className={`text-xs ${h.status === 'mislukt' ? 'text-red-700' : 'text-gray-500'}`}>{h.fout}</p>}
             </div>
-            {i === 4 && kan && actief && h?.status === 'mislukt' && (
+            {i === 3 && kan && actief && h?.status === 'mislukt' && (
               <button type="button" disabled={!!bezig} onClick={() => doe('herinnering', () => api(`/api/admin/meetings/afspraak/${a.id}`, { method: 'PATCH', body: JSON.stringify({ actie: 'herinnering_opnieuw' }) }), 'Herinnering opnieuw verstuurd.')} className={`btn-secondary !px-2.5 !py-1 text-xs ${focusRing}`}>{bezig === 'herinnering' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}Opnieuw versturen</button>
             )}
-            {i === 4 && kan && actief && komend && a.attendee_email && (!h || h.status === 'geannuleerd') && kiesHerinnering(a.starts_at) && (
+            {i === 3 && kan && actief && komend && a.attendee_email && (!h || h.status === 'geannuleerd') && kiesHerinnering(a.starts_at) && (
               <button type="button" disabled={!!bezig} onClick={() => doe('plan', () => api(`/api/admin/meetings/afspraak/${a.id}`, { method: 'PATCH', body: JSON.stringify({ actie: 'herinnering_plannen' }) }), 'Herinnering gepland.')} className={`btn-secondary !px-2.5 !py-1 text-xs ${focusRing}`}><RotateCcw className="h-3.5 w-3.5" />Herinnering plannen</button>
             )}
           </div>
         ))}
       </div>
-      <p className="text-xs text-gray-500">Geboekt via Calendar. Bewerken, verplaatsen en de uitkomst registreren gebeuren daar, met dezelfde regels als voorheen (setter, merk, ClickUp, pipeline).</p>
+      <p className="text-xs text-gray-500">Geboekt via Calendar. Bewerken, verplaatsen en de uitkomst registreren gebeuren daar, met dezelfde regels als voorheen (setter, merk, pipeline).</p>
     </Modal>
   )
 }

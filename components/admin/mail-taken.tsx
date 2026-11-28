@@ -93,10 +93,10 @@ export function MailTaken({ leden, ik, onIngepland }: { leden: Lid[]; ik: number
                       </>
                     )}
                     {t.filter === 'verwijderd' && <button type="button" onClick={() => actie(t, 'terug')} disabled={bezig === t.id} className="text-xs text-gray-500 hover:text-black inline-flex items-center gap-1"><RotateCcw className="h-3 w-3" />Terugzetten</button>}
-                    {t.clickup_url && <a href={t.clickup_url} target="_blank" rel="noreferrer" className="text-gray-400 hover:text-gray-800 p-1" title="Openen in ClickUp"><ExternalLink className="h-3.5 w-3.5" /></a>}
+                    {t.clickup_url?.startsWith('/') && <Link href={t.clickup_url} className="text-gray-400 hover:text-gray-800 p-1" title="Openen in de agenda" aria-label="Openen in de agenda"><ExternalLink className="h-3.5 w-3.5" /></Link>}
                   </div>
                 </div>
-                {open === t.id && <ZetTaak t={t} leden={leden} ik={ik} onSluit={() => setOpen(null)} onKlaar={() => { setOpen(null); toast.success('Staat in ClickUp.'); laad(); onIngepland() }} />}
+                {open === t.id && <ZetTaak t={t} leden={leden} ik={ik} onSluit={() => setOpen(null)} onKlaar={() => { setOpen(null); toast.success('Staat in de agenda.'); laad(); onIngepland() }} />}
               </li>
             )
           })}
@@ -140,7 +140,7 @@ function ZetTaak({ t, leden, ik, onSluit, onKlaar }: { t: MailTaak; leden: Lid[]
         </div>
       </div>
       <div className="flex gap-2">
-        <button type="button" onClick={zet} disabled={bezig || !omschrijving.trim()} className="btn-primary text-xs h-8 flex-1 justify-center">{bezig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}In ClickUp zetten</button>
+        <button type="button" onClick={zet} disabled={bezig || !omschrijving.trim()} className="btn-primary text-xs h-8 flex-1 justify-center">{bezig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}In de agenda zetten</button>
         <button type="button" onClick={onSluit} className="btn-secondary text-xs h-8"><X className="h-3.5 w-3.5" /></button>
       </div>
     </div>

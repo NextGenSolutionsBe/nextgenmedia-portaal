@@ -235,7 +235,7 @@ function NieuweAanvraag({ soort, onVerstuurd }: { soort: AanvraagSoort; onVerstu
       {stap === 0 && (
         <div className="space-y-3">
           <p className="text-sm text-gray-600">{soort === 'dienst' ? 'Waarmee kunnen we je helpen?' : 'Waarover wil je advies, een workshop of een scan?'}</p>
-          {/* Per bedrijf gegroepeerd (verbeterplan K87): marketing bij NextGen Media, automatisatie bij NextGen Solutions. */}
+          {/* Per bedrijf gegroepeerd (verbeterplan K87): marketing bij NextGenMedia, automatisatie bij NextGenSolutions. */}
           <div className="space-y-4" role="radiogroup" aria-label={soort === 'dienst' ? 'Dienst' : 'Consultancy'}>
             {aanvraagGroepen(soort, catalogus(soort)).map((g) => (
               <div key={g.sleutel}>

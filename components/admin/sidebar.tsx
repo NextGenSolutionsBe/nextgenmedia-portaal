@@ -38,7 +38,8 @@ type NavEntry = {
   badge?: string
 }
 /** `open`: standaard opengeklapt (de dagelijkse secties). De andere klap je open met een klik; de keuze wordt onthouden. */
-type NavSection = { title?: string; items: NavEntry[]; open?: boolean }
+/** `bedrijf`: de sectie hoort enkel bij dat bedrijf en verdwijnt in de weergave van het andere (versie 3). */
+type NavSection = { title?: string; items: NavEntry[]; open?: boolean; bedrijf?: 'nextgenmedia' | 'nextgensolutions' }
 
 // Gegroepeerd per thema zodat de zijbalk overzichtelijk blijft. Volgorde binnen
 // een sectie = werkvolgorde. Gating (module/adminOnly) blijft per item behouden.
@@ -69,6 +70,7 @@ const SECTIONS: NavSection[] = [
   {
     // Het werk van NextGenMedia: plannen, maken en opleveren.
     title: 'NextGenMedia',
+    bedrijf: 'nextgenmedia',
     open: true,
     items: [
       { label: 'Planning Media', href: '/admin/contentplanning', icon: CalendarDays, module: 'info' },
@@ -95,6 +97,7 @@ const SECTIONS: NavSection[] = [
   {
     // Eigen omgeving van NextGenSolutions: pipeline en cijfers, los van de rest.
     title: 'NextGenSolutions',
+    bedrijf: 'nextgensolutions',
     open: true,
     items: [
       { label: 'Pipeline', href: '/admin/nextgensolutions', icon: Target, module: 'nextgensolutions', exact: true },
@@ -292,7 +295,9 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
     const v = k ? instellingen?.modules[k]?.volgorde : undefined
     return typeof v === 'number' ? v : Number.MAX_SAFE_INTEGER
   }
+  // Weergave Media of Solutions: de sectie van het andere bedrijf verdwijnt helemaal.
   const visibleSections = SECTIONS
+    .filter((s) => !s.bedrijf || bedrijfFilter === 'alles' || s.bedrijf === bedrijfFilter)
     .map((s) => ({
       title: s.title,
       open: s.open ?? false,

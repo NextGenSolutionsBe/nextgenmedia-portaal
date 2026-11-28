@@ -11,7 +11,6 @@ import { Kop, OpslaanBalk, Groep, Veld, Getal, INP } from './ui'
  * heeft een beginwaarde; leeg of ongeldig = die beginwaarde.
  */
 
-const NAMEN = ['Marco', 'Bram', 'Chiara', 'Yasmine', 'Jonathan']
 const DAGEN = ['maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag']
 
 function Naam({ label, hint, value, onChange, disabled }: { label: string; hint?: string; value: string; onChange: (v: string) => void; disabled?: boolean }) {
@@ -48,6 +47,12 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
   const uit = !ctx.isAdmin
   const zet = <K extends keyof WerkingInstellingen>(k: K, w: Partial<WerkingInstellingen[K]>) => setV((x) => ({ ...x, [k]: { ...x[k], ...w } }))
   const zetCap = (c: WerkingInstellingen['capaciteit']) => setV((x) => ({ ...x, capaciteit: c }))
+  // Keuzes voor de namen: wie in Personeel staat, plus wat hier al ingevuld is. Nooit een vaste lijst in de code.
+  const [team, setTeam] = useState<string[]>([])
+  useEffect(() => {
+    fetch('/api/admin/team-fotos').then((r) => r.json()).then((j: { leden?: { voornaam: string }[] }) => setTeam((j.leden ?? []).map((l) => l.voornaam).filter(Boolean))).catch(() => {})
+  }, [])
+  const NAMEN = [...new Set([...team, ...Object.values(v.domeinen), ...Object.values(v.planning), v.levering.verantwoordelijke, v.verkoop.rapport_door, v.verkoop.auditdag_door, ...v.capaciteit.map((c) => c.naam)].map((n) => (n ?? '').trim()).filter(Boolean))]
 
   return (
     <div className="card-base">
@@ -56,12 +61,16 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
       {uit && <p className="mb-4 text-sm text-gray-600">Enkel de zaakvoerders passen dit aan.</p>}
 
       <div className="space-y-6">
-      <Groep titel="Domeinen">
-        <p className="text-[12px] text-gray-500 -mt-1 mb-2">Een beslissing binnen één domein neemt de eigenaar, zonder stemming. Over meerdere domeinen stemmen jullie: twee op drie.</p>
+      <Groep titel="Domeinen en beslissen">
+        <p className="text-[12px] text-gray-500 -mt-1 mb-2">De verantwoordelijke neemt de kleine beslissingen in zijn domein. Een grote beslissing nemen jullie met drie, unaniem.</p>
         <Rij>
           {DOMEINEN.map((d) => (
-            <Naam key={d.key} label={d.label} value={v.domeinen[d.key]} disabled={uit} onChange={(w) => zet('domeinen', { [d.key]: w } as Partial<WerkingInstellingen['domeinen']>)} />
+            <Naam key={d.key} label={`Verantwoordelijke ${d.label}`} value={v.domeinen[d.key]} disabled={uit} onChange={(w) => zet('domeinen', { [d.key]: w } as Partial<WerkingInstellingen['domeinen']>)} />
           ))}
+          <Getal label="Groot vanaf" hint={v.beslissen.groot_vanaf_bevestigd ? 'Bevestigd. Een vennoot kan een beslissing ook zelf als groot aanduiden.' : 'Voorstel, nog te bevestigen. Een vennoot kan een beslissing ook zelf als groot aanduiden.'} value={v.beslissen.groot_vanaf} eenheid="€ excl. btw" onChange={(n) => zet('beslissen', { groot_vanaf: n })} />
+          <Veld label="Bedrag bevestigd">
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.beslissen.groot_vanaf_bevestigd} disabled={uit} onChange={(e) => zet('beslissen', { groot_vanaf_bevestigd: e.target.checked })} />De vennoten keurden dit bedrag goed</label>
+          </Veld>
         </Rij>
       </Groep>
 

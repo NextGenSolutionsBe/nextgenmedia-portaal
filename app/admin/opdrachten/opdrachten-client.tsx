@@ -122,7 +122,8 @@ export function OpdrachtenClient({ startBedrijf = '' }: { startBedrijf?: Bedrijf
     return rijen
       .filter((o) => inPeriode(o.datum ?? o.created_at, periode))
       .filter((o) => !klantFilter || o.klant_naam === klantFilter)
-      .filter((o) => !bedrijf || (o.merk ?? 'nextgenmedia') === bedrijf)
+      // Eerst de kolom bedrijf (versie 3), dan het oude merk; Algemeen staat in beide weergaven.
+      .filter((o) => { if (!bedrijf) return true; const b = (o as { bedrijf?: string | null }).bedrijf ?? o.merk ?? 'nextgenmedia'; return b === bedrijf || b === 'algemeen' })
       .filter((o) => inWaardeSchijf(o.waarde, waardeSchijf))
       .filter((o) => !wie || (wie === '-' ? !o.verantwoordelijke : o.verantwoordelijke === wie))
       .filter((o) => !dienst || (dienst === 'geen' ? o.diensten.length === 0 : o.diensten.some((d) => dienstInfo(d).key === dienst)))
@@ -203,7 +204,7 @@ export function OpdrachtenClient({ startBedrijf = '' }: { startBedrijf?: Bedrijf
           </p>
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
-          <button type="button" onClick={() => setInstellingen(true)} className="btn-secondary text-sm" title="ClickUp-lijsten, meldingen en herinneringsmail per bedrijf"><Settings2 className="h-4 w-4" /><span className="hidden sm:inline">Instellingen</span></button>
+          <button type="button" onClick={() => setInstellingen(true)} className="btn-secondary text-sm" title="Lijsten, meldingen en herinneringsmail per bedrijf"><Settings2 className="h-4 w-4" /><span className="hidden sm:inline">Instellingen</span></button>
           <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5" role="group" aria-label="Weergave">
             <button type="button" onClick={() => kiesWeergave('bord')} aria-pressed={weergave === 'bord'} className={`text-xs font-medium px-2.5 py-1.5 rounded-md flex items-center gap-1 ${weergave === 'bord' ? 'bg-gray-900 text-white' : 'text-gray-600'}`}><LayoutGrid className="h-3.5 w-3.5" />Bord</button>
             <button type="button" onClick={() => kiesWeergave('lijst')} aria-pressed={weergave === 'lijst'} className={`text-xs font-medium px-2.5 py-1.5 rounded-md flex items-center gap-1 ${weergave === 'lijst' ? 'bg-gray-900 text-white' : 'text-gray-600'}`}><List className="h-3.5 w-3.5" />Lijst</button>

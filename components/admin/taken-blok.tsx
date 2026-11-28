@@ -106,7 +106,7 @@ export function TakenBlok() {
     try {
       await api({ method: 'PATCH', body: JSON.stringify({ taak_id: t.id, soort: t.soort, actie: 'af' }) })
       setTaken((l) => (l ?? []).filter((x) => x.id !== t.id))
-      toast.success('Afgevinkt, ook in ClickUp.')
+      toast.success('Afgevinkt, ook in de agenda.')
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Afvinken mislukt') } finally { setBezig(null) }
   }
   const opnieuw = async (t: Taak) => {
@@ -114,7 +114,7 @@ export function TakenBlok() {
     try {
       const j = await api<{ taak: Taak }>({ method: 'PATCH', body: JSON.stringify({ taak_id: t.id, soort: t.soort, actie: 'opnieuw' }) })
       setTaken((l) => (l ?? []).map((x) => (x.id === t.id ? { ...x, ...j.taak } : x)))
-      if (j.taak.sync_status === 'ok') toast.success('Staat nu in ClickUp.'); else toast.error(j.taak.sync_fout ?? 'Nog niet in ClickUp')
+      if (j.taak.sync_status === 'ok') toast.success('Staat nu in de agenda.'); else toast.error(j.taak.sync_fout ?? 'Nog niet in de agenda')
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
   }
 
@@ -148,7 +148,7 @@ export function TakenBlok() {
       {taken === null || wacht ? (
         <div className="py-6 flex justify-center"><Loader2 className="h-4 w-4 animate-spin text-gray-400" /></div>
       ) : zichtbaar.length === 0 ? (
-        <p className="text-sm text-gray-400 py-2">{!taken.length ? 'Geen open taken in ClickUp. Wijs er een toe met de knop hierboven.' : filter === 'mij' ? 'Jij hebt geen open taken. Kies Iedereen om de rest te zien.' : 'Geen andere taken voor deze persoon.'}</p>
+        <p className="text-sm text-gray-400 py-2">{!taken.length ? 'Geen open taken. Wijs er een toe met de knop hierboven.' : filter === 'mij' ? 'Jij hebt geen open taken. Kies Iedereen om de rest te zien.' : 'Geen andere taken voor deze persoon.'}</p>
       ) : (
         <ul className="divide-y divide-gray-100 -mx-1">
           {zichtbaar.slice(0, 12).map((t) => {
@@ -157,7 +157,7 @@ export function TakenBlok() {
             const context = t.project ? [t.project.klant, t.project.titel].filter(Boolean).join(' – ') : t.klant_naam
             return (
               <li key={`${t.soort}-${t.id}`} className="flex items-start gap-2.5 px-1 py-2">
-                <button type="button" onClick={() => af(t)} disabled={bezig === t.id || t.sync_status !== 'ok'} title={t.sync_status === 'ok' ? 'Afvinken (ook in ClickUp)' : 'Staat nog niet in ClickUp'}
+                <button type="button" onClick={() => af(t)} disabled={bezig === t.id || t.sync_status !== 'ok'} title={t.sync_status === 'ok' ? 'Afvinken (ook in de agenda)' : 'Staat nog niet in de agenda'}
                   className="mt-0.5 h-5 w-5 rounded-full border-2 border-gray-300 hover:border-emerald-500 hover:bg-emerald-50 flex items-center justify-center shrink-0 disabled:opacity-40 group">
                   {bezig === t.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3 text-emerald-600 opacity-0 group-hover:opacity-100" />}
                 </button>
@@ -172,18 +172,19 @@ export function TakenBlok() {
                       : <span className="truncate max-w-[14rem]">· {context}</span>)}
                   </p>
                   {t.sync_status === 'fout' && (
-                    <p className="text-[11px] text-red-700 mt-0.5 flex items-start gap-1"><AlertTriangle className="h-3 w-3 mt-px shrink-0" />{t.sync_fout ?? 'Niet in ClickUp'}
+                    <p className="text-[11px] text-red-700 mt-0.5 flex items-start gap-1"><AlertTriangle className="h-3 w-3 mt-px shrink-0" />{t.sync_fout ?? 'Niet in de agenda'}
                       {t.soort === 'team' && <button type="button" onClick={() => opnieuw(t)} className="underline ml-1 inline-flex items-center gap-0.5"><RotateCcw className="h-3 w-3" />Opnieuw</button>}
                     </p>
                   )}
                 </div>
-                {t.clickup_url && <a href={t.clickup_url} target="_blank" rel="noreferrer" className="text-gray-400 hover:text-gray-800 p-1" title="Openen in ClickUp"><ExternalLink className="h-3.5 w-3.5" /></a>}
+                {/* Enkel de taak in de agenda van de app (link met /); een oude ClickUp-link tonen we niet meer. */}
+                {t.clickup_url?.startsWith('/') && <Link href={t.clickup_url} className="text-gray-400 hover:text-gray-800 p-1" title="Openen in de agenda" aria-label="Openen in de agenda"><ExternalLink className="h-3.5 w-3.5" /></Link>}
               </li>
             )
           })}
         </ul>
       )}
-      {zichtbaar.length > 12 && <p className="text-xs text-gray-500 mt-1">+ {zichtbaar.length - 12} andere taken in ClickUp.</p>}
+      {zichtbaar.length > 12 && <p className="text-xs text-gray-500 mt-1">+ {zichtbaar.length - 12} andere taken.</p>}
 
       {nieuw && <TaakToewijzen opties={opties} onSluit={() => setNieuw(false)} onKlaar={(t) => { setNieuw(false); setTaken((l) => [t, ...(l ?? [])].sort((a, b) => String(a.deadline ?? '9999').localeCompare(String(b.deadline ?? '9999')))) }} />}
     </section>
@@ -219,8 +220,8 @@ function TaakToewijzen({ opties, onSluit, onKlaar }: { opties: Opties | null; on
     setBezig(true)
     try {
       const j = await api<{ taak: Taak }>({ method: 'POST', body: JSON.stringify({ aanvraag_sleutel: sleutel, omschrijving, deadline, notitie, assignee_id: assignee, merk, ...(beloofdAan.trim() ? { beloofd_aan: beloofdAan.trim() } : {}) }) })
-      if (j.taak.sync_status === 'ok') toast.success(`Taak voor ${voornaam(j.taak.clickup_assignee_naam)} staat in ClickUp.`)
-      else toast.error(j.taak.sync_fout ?? 'Bewaard, maar nog niet in ClickUp.')
+      if (j.taak.sync_status === 'ok') toast.success(`Taak voor ${voornaam(j.taak.clickup_assignee_naam)} staat in de agenda.`)
+      else toast.error(j.taak.sync_fout ?? 'Bewaard, maar nog niet in de agenda.')
       onKlaar({ ...j.taak, soort: 'team', project: null })
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Toewijzen mislukt'); setBezig(false) }
   }
@@ -234,7 +235,7 @@ function TaakToewijzen({ opties, onSluit, onKlaar }: { opties: Opties | null; on
         </div>
         <div className="p-5 space-y-4">
           {!opties ? <div className="py-6 flex justify-center"><Loader2 className="h-4 w-4 animate-spin text-gray-400" /></div> : !opties.ingesteld ? (
-            <p className="text-sm text-amber-800 bg-amber-50 rounded-lg px-3 py-2">ClickUp is niet gekoppeld. Taken toewijzen kan pas als de ClickUp-sleutel ingesteld is.</p>
+            <p className="text-sm text-amber-800 bg-amber-50 rounded-lg px-3 py-2">Taken toewijzen lukt nu niet. Probeer het straks opnieuw.</p>
           ) : (
             <>
               <div>
@@ -277,7 +278,7 @@ function TaakToewijzen({ opties, onSluit, onKlaar }: { opties: Opties | null; on
 
               <div>
                 <label className="block text-xs font-medium text-gray-600 mb-1" htmlFor="taak-beloofd">Beloofd aan <span className="text-gray-400 font-normal">(optioneel: een klant of collega die erop rekent)</span></label>
-                <input id="taak-beloofd" className="input-base mb-3" value={beloofdAan} onChange={(e) => setBeloofdAan(e.target.value)} maxLength={80} placeholder="Bv. Bakkerij Peeters of Bram" />
+                <input id="taak-beloofd" className="input-base mb-3" value={beloofdAan} onChange={(e) => setBeloofdAan(e.target.value)} maxLength={80} placeholder="Bv. een klant of een collega" />
                 <label className="block text-xs font-medium text-gray-600 mb-1" htmlFor="taak-notitie">Notitie <span className="text-gray-400 font-normal">(optioneel)</span></label>
                 <textarea id="taak-notitie" rows={2} className="input-base" value={notitie} onChange={(e) => setNotitie(e.target.value)} maxLength={5000} placeholder="Extra uitleg of een link" />
               </div>
@@ -285,7 +286,7 @@ function TaakToewijzen({ opties, onSluit, onKlaar }: { opties: Opties | null; on
           )}
         </div>
         <div className="flex items-center gap-2 px-5 py-4 border-t border-gray-100 sticky bottom-0 bg-white">
-          <span className="text-[11px] text-gray-500 mr-auto">Komt in ClickUp, toegewezen aan die persoon.</span>
+          <span className="text-[11px] text-gray-500 mr-auto">Komt in de agenda, bij die persoon.</span>
           <button type="button" onClick={onSluit} className="btn-secondary">Annuleren</button>
           <button type="button" onClick={bewaar} disabled={bezig || !opties?.ingesteld || !assignee || omschrijving.trim().length < 2 || (lijst ? !lijst.ok : false)} className="btn-primary">
             {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}Toewijzen

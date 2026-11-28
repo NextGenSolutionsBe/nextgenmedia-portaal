@@ -6,7 +6,6 @@ import { ContentCalendar, type SocialContentItem, type SocialContentStatus, type
 import { leegStijl, type KalenderStijl } from '@/lib/content/kalender-stijl'
 import { Plus, X, Loader2, Sparkles, CheckSquare, Trash2, AlertTriangle, CalendarRange, ArrowRight, History } from 'lucide-react'
 import { GenerateDialog } from './generate-dialog'
-import { ClickUpSyncControl } from '@/components/admin/clickup-sync-control'
 import { ShootBriefings } from '@/components/admin/shoot-briefings'
 import { SendMailButton } from '@/components/admin/send-mail-button'
 import { GoedkeuringDeadlines } from '@/components/admin/goedkeuring-deadlines'
@@ -506,13 +505,6 @@ export function SocialMediaAdmin({
 
       {/* Goedkeuringsdeadlines: overzicht van alle klanten + beheer voor deze klant */}
       <GoedkeuringDeadlines clientId={selectedClient || undefined} onKiesKlant={handleClientChange} vernieuw={deadlineVersie} clients={clients} onAangevraagd={() => { setDeadlineVersie((v) => v + 1); if (selectedClient) loadItems(selectedClient) }} />
-
-      {/* ClickUp-sync (per klant) */}
-      {selectedClient && (
-        <div className="card-base">
-          <ClickUpSyncControl clientId={selectedClient} />
-        </div>
-      )}
 
       {selectedClient && <DeliverablesStand items={clientItems} pakket={pakket} />}
 

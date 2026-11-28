@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'PDF en titel zijn verplicht' }, { status: 400 })
     }
     if (!bedrijf && !service_slug) {
-      return NextResponse.json({ error: 'Kies voor welk bedrijf dit contract is: NextGen Media of NextGen Solutions.' }, { status: 400 })
+      return NextResponse.json({ error: 'Kies voor welk bedrijf dit contract is: NextGenMedia of NextGenSolutions.' }, { status: 400 })
     }
     // Zelfde grens als het formulier (lib/upload.ts) — maar hier afgedwongen,
     // want een browsercontrole is te omzeilen. Boven ~4,5 MB zou Vercel het

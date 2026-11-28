@@ -30,8 +30,8 @@ export function teamGroepen<T extends MetBedrijven>(team: T[]): { titel: string 
   if (!media.length || !solutions.length) return [{ titel: null, leden: team }]
   const rest = team.filter((t) => !media.includes(t) && !solutions.includes(t))
   return [
-    { titel: 'Marketing en content · NextGen Media', leden: media },
-    { titel: 'Automatisatie en software · NextGen Solutions', leden: solutions },
+    { titel: 'Marketing en content · NextGenMedia', leden: media },
+    { titel: 'Automatisatie en software · NextGenSolutions', leden: solutions },
     ...(rest.length ? [{ titel: 'Voor beide', leden: rest }] : []),
   ]
 }

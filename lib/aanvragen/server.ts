@@ -3,7 +3,7 @@ import { baseUrl, sendEmail } from '@/lib/email'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { INFO_ADRES } from '@/lib/meetings/meeting-mail'
 import { deadlineMs } from '@/lib/sales/lead-taken'
-import { clickupConfigured, maakGewoneTaak, zoekOfMaakLijst, sluitTaak, reageerOpTaak, zoekTaakMetMarker, wisOngevraagdeVervaldatum, zetToegewezene, listClickupMembers } from '@/lib/clickup'
+import { appPersonen, kiesPersoon, maakAppTaak, sluitAppTaak, notitieBijAppTaak, zetAppToegewezen, appTaakUrl } from '@/lib/agenda/app-taken-server'
 import { veiligeFout } from '@/lib/meetings/server'
 import {
   valideerAanvraag, vindType, nieuweAanvraagTitel, relevanteExperts, toonIedereen, teamKlantappUit, TEAM_KLANTAPP_SLEUTEL, type TeamKlantappInstelling, volleNaam, expertiseLabel, clickupNaam, clickupOmschrijving, magIntrekken,
@@ -16,7 +16,7 @@ const PERSONEEL_BUCKET = 'personeel'
 
 /**
  * Aanvragen van diensten en consultancy. Eén rij per aanvraag in
- * klant_aanvragen, met bestanden apart, en een ClickUp-taak in de lijst
+ * klant_aanvragen, met bestanden apart, en een taak in de agenda in de lijst
  * "Aanvragen" die altijd als aanvraag herkenbaar blijft (nooit als opdracht).
  * Indienen is veilig te herhalen: dezelfde aanvraag_sleutel = dezelfde aanvraag.
  */
@@ -43,6 +43,8 @@ export type AanvraagRij = {
   offerte_titel: string | null; offerte_pad: string | null; offerte_url: string | null; offerte_bestandsnaam: string | null; offerte_notitie: string | null
   offerte_status: OfferteStatus | null; offerte_verstuurd_op: string | null; offerte_beslist_op: string | null; offerte_beslist_door: string | null; offerte_reden: string | null
   clickup_task_id: string | null; clickup_url: string | null; clickup_status: 'wacht' | 'ok' | 'fout'; clickup_fout: string | null
+  /** De taak in de agenda (versie 3). */
+  ag_item_id?: string | null
   team_mail_status?: 'ok' | 'fout' | null; team_mail_fout?: string | null
   aanvraag_sleutel: string | null; ingediend_door_id: string | null; ingediend_door_email: string | null; ingediend_door_naam: string | null
   created_at: string; updated_at: string
@@ -170,61 +172,54 @@ export async function maakAanvraag(
     const { error: bFout } = await admin.from('klant_aanvraag_bestanden').insert(bestanden.map((x) => ({ ...x, aanvraag_id: a.id, client_id: clientId })))
     if (bFout) throw new Error(bFout.message)
   }
-  // ClickUp-taak, dan de melding naar info@ (met de ClickUp-link). In de API na het antwoord.
+  // Taak in de agenda, dan de melding naar info@ (met de link). In de API na het antwoord.
   const afronden = async () => stapTeamMail(admin, await stapClickup(admin, a))
   if (o?.achtergrond) { o.achtergrond(afronden().catch((e) => console.error('[aanvragen:afronden]', veiligeFout(e)))); return { aanvraag: a, herhaald: false } }
   return { aanvraag: await afronden(), herhaald: false }
 }
 
-// ── ClickUp ──────────────────────────────────────────────────────────────────
+// ── Taak in de agenda (vroeger ClickUp) ──────────────────────────────────────
 
-/**
- * ClickUp-gebruiker van een teamlid: wat in Personeel gekoppeld is, anders op
- * e-mailadres of volledige naam. null = niet te koppelen (dan geen toegewezene).
- */
-async function clickupLidVan(admin: Admin, personeelId: string | null): Promise<number | null> {
+/** De persoon in de agenda van een teamlid uit Personeel (account, e-mail of naam). */
+async function persoonVan(admin: Admin, personeelId: string | null): Promise<string | null> {
   if (!personeelId) return null
-  let { data, error } = await admin.from('personeel').select('voornaam, achternaam, email, clickup_user_id').eq('id', personeelId).maybeSingle()
+  let { data, error } = await admin.from('personeel').select('voornaam, achternaam, email, auth_user_id').eq('id', personeelId).maybeSingle()
   if (error) ({ data } = await admin.from('personeel').select('voornaam, achternaam, email').eq('id', personeelId).maybeSingle())
   if (!data) return null
-  if (data.clickup_user_id) return Number(data.clickup_user_id)
-  const leden = await listClickupMembers()
-  const mail = String(data.email ?? '').trim().toLowerCase()
-  const naam = volleNaam(data).toLowerCase()
-  return (mail ? leden.find((m) => m.email.toLowerCase() === mail)?.id : undefined) ?? leden.find((m) => m.username.toLowerCase() === naam)?.id ?? null
+  const personen = await appPersonen(admin)
+  return kiesPersoon(personen, { userId: (data as { auth_user_id?: string | null }).auth_user_id ?? null, email: data.email ?? null, naam: volleNaam(data) })
+}
+
+/** De agendataak van een aanvraag; een aanvraag van vóór versie 3 vindt haar kopie op het ClickUp-id. */
+async function taakVan(admin: Admin, a: AanvraagRij): Promise<string | null> {
+  if (a.ag_item_id) return a.ag_item_id
+  if (!a.clickup_task_id) return null
+  const { data } = await admin.from('ag_items').select('id').eq('clickup_id', a.clickup_task_id).maybeSingle()
+  const id = (data as { id?: string } | null)?.id ?? null
+  if (id) await admin.from('klant_aanvragen').update({ ag_item_id: id }).eq('id', a.id).then(() => null, () => null)
+  return id
 }
 
 /**
- * Taak in de lijst "Aanvragen" op de gewenste datum van de klant, toegewezen
- * aan de gekozen expert (of wie het team aanduidde). Werpt nooit; de uitkomst
- * staat op de aanvraag.
+ * Taak in de lijst "Aanvragen" van de agenda op de gewenste datum van de klant,
+ * toegewezen aan de gekozen expert (of wie het team aanduidde). Werpt nooit; de
+ * uitkomst staat op de aanvraag. Dezelfde aanvraag maakt nooit een tweede taak.
  */
 export async function stapClickup(admin: Admin, a: AanvraagRij): Promise<AanvraagRij> {
-  if (a.clickup_status === 'ok' && a.clickup_task_id) return a
-  if (!clickupConfigured()) return bewaar(admin, a.id, { clickup_status: 'fout', clickup_fout: 'ClickUp is niet gekoppeld (CLICKUP_API_KEY ontbreekt).' })
+  if (a.clickup_status === 'ok' && (a.ag_item_id || a.clickup_task_id)) return a
   try {
-    const lijst = await zoekOfMaakLijst(CLICKUP_LIJST)
-    const marker = `ngm-aanvraag:${a.id}`
-    // Eerder onduidelijk afgelopen? Eerst terugzoeken: nooit een tweede taak.
-    if (a.clickup_status === 'fout') {
-      const al = await zoekTaakMetMarker(lijst, marker, Date.parse(a.created_at)).catch(() => null)
-      if (al) return bewaar(admin, a.id, { clickup_task_id: al, clickup_url: `https://app.clickup.com/t/${al}`, clickup_status: 'ok', clickup_fout: null })
-    }
     const klant = await klantNaam(admin, a.client_id)
     const { data: bs } = await admin.from('klant_aanvraag_bestanden').select('bestandsnaam').eq('aanvraag_id', a.id)
-    const lid = await clickupLidVan(admin, a.toegewezen_id ?? a.expert_id).catch(() => null)
-    const taak = await maakGewoneTaak(lijst, {
-      naam: clickupNaam(a.soort, klant, a.type_label),
-      omschrijving: clickupOmschrijving({
+    const wie = await persoonVan(admin, a.toegewezen_id ?? a.expert_id).catch(() => null)
+    const itemId = await maakAppTaak(admin, {
+      bron_ref: `ngm-aanvraag:${a.id}`, lijst: 'aanvragen', titel: clickupNaam(a.soort, klant, a.type_label),
+      beschrijving: clickupOmschrijving({
         ...a, klant, ingediend_door: [a.ingediend_door_naam, a.ingediend_door_email].filter(Boolean).join(' – ') || null,
         bestanden: ((bs ?? []) as { bestandsnaam: string }[]).map((x) => x.bestandsnaam),
       }, adminLink(a.id)),
-      deadlineMs: a.periode_van ? deadlineMs(a.periode_van) : null, assigneeId: lid,
+      deadline: a.periode_van ?? null, toegewezen: wie ? [wie] : [], client_id: a.client_id, gemaakt_door: 'Aanvraag uit de klantapp',
     })
-    const x = await bewaar(admin, a.id, { clickup_task_id: taak.id, clickup_url: taak.url ?? `https://app.clickup.com/t/${taak.id}`, clickup_status: 'ok', clickup_fout: null })
-    // Oudere aanvraag zonder datum: een ClickUp-automatisering zet er anders een vaste datum op.
-    if (!a.periode_van) { try { await wisOngevraagdeVervaldatum(taak.id) } catch { /* bijzaak: de taak bestaat */ } }
-    return x
+    return bewaar(admin, a.id, { ag_item_id: itemId, clickup_url: appTaakUrl(itemId), clickup_status: 'ok', clickup_fout: null })
   } catch (e) {
     return bewaar(admin, a.id, { clickup_status: 'fout', clickup_fout: veiligeFout(e) })
   }
@@ -243,7 +238,7 @@ async function stapTeamMail(admin: Admin, a: AanvraagRij): Promise<AanvraagRij> 
       ...a, klant, ingediend_door: [a.ingediend_door_naam, a.ingediend_door_email].filter(Boolean).join(' – ') || null,
       bestanden: ((bs ?? []) as { bestandsnaam: string }[]).map((x) => x.bestandsnaam),
     }, adminLink(a.id))
-    const clickup = a.clickup_url ? `ClickUp-taak: ${a.clickup_url}` : `Let op: de ClickUp-taak kon niet aangemaakt worden (${a.clickup_fout ?? 'onbekende fout'}). Probeer opnieuw vanuit de aanvraag in de app.`
+    const clickup = a.clickup_url ? `Taak in de agenda: ${a.clickup_url.startsWith('http') ? a.clickup_url : `${baseUrl().replace(/\/$/, '')}${a.clickup_url}`}` : `Let op: de taak in de agenda kon niet aangemaakt worden (${a.clickup_fout ?? 'onbekende fout'}). Probeer opnieuw vanuit de aanvraag in de app.`
     const opts = { bodyText: `${inhoud}\n\n${clickup}`, ctaText: 'Aanvraag openen', ctaLink: adminLink(a.id) }
     r = await sendEmail({
       to: INFO_ADRES, subject: `${nieuweAanvraagTitel(a.soort)} – ${klant} – ${a.type_label}`,
@@ -254,34 +249,36 @@ async function stapTeamMail(admin: Admin, a: AanvraagRij): Promise<AanvraagRij> 
 }
 
 /**
- * Waar de ClickUp-stappen van een actie draaien. Zonder `achtergrond` wacht de
+ * Waar de agendastappen van een actie draaien. Zonder `achtergrond` wacht de
  * actie erop (tests, scripts). Met `achtergrond` (in de API: waitUntil) is de
- * gebruiker meteen verder en rondt ClickUp af na het antwoord. Een ClickUp-fout
+ * gebruiker meteen verder en rondt de agenda af na het antwoord. Een fout daar
  * laat een al bewaarde actie nooit mislukken.
  */
 export type ActieOpties = { achtergrond?: (p: Promise<unknown>) => void }
 async function inClickup(o: ActieOpties | undefined, stap: () => Promise<void>): Promise<void> {
-  const p = stap().catch((e) => { console.error('[aanvragen:clickup]', veiligeFout(e)) })
+  const p = stap().catch((e) => { console.error('[aanvragen:agenda]', veiligeFout(e)) })
   if (o?.achtergrond) o.achtergrond(p)
   else await p
 }
 
-/** ClickUp-taak op wie de aanvraag opvolgt, of anders op de gekozen expert. */
+/** De taak op wie de aanvraag opvolgt, of anders op de gekozen expert. */
 async function volgToegewezene(admin: Admin, a: AanvraagRij): Promise<void> {
-  if (!a.clickup_task_id || !clickupConfigured()) return
-  try { await zetToegewezene(a.clickup_task_id, await clickupLidVan(admin, a.toegewezen_id ?? a.expert_id)) } catch { /* bijzaak: de toewijzing staat in de app */ }
+  const item = await taakVan(admin, a)
+  if (!item) return
+  try { const p = await persoonVan(admin, a.toegewezen_id ?? a.expert_id); await zetAppToegewezen(admin, item, p ? [p] : []) } catch { /* bijzaak: de toewijzing staat in de app */ }
 }
 
-/** Een statuswissel als reactie op de taak; afgewezen, ingetrokken of afgerond sluit de taak. */
-async function meldInClickup(a: AanvraagRij, tekst: string, sluit = false): Promise<void> {
-  if (!a.clickup_task_id || !clickupConfigured()) return
-  await reageerOpTaak(a.clickup_task_id, tekst)
-  if (sluit) { try { await sluitTaak(a.clickup_task_id) } catch { /* bijzaak: de status staat in de app */ } }
+/** Een statuswissel als regel op de taak; afgewezen, ingetrokken of afgerond vinkt de taak af. */
+async function meldInClickup(admin: Admin, a: AanvraagRij, tekst: string, sluit = false): Promise<void> {
+  const item = await taakVan(admin, a)
+  if (!item) return
+  await notitieBijAppTaak(admin, item, tekst)
+  if (sluit) { try { await sluitAppTaak(admin, item) } catch { /* bijzaak: de status staat in de app */ } }
 }
 
 // ── Wat de klant ziet ────────────────────────────────────────────────────────
 
-/** Nooit interne notities, scope, ClickUp of interne planning naar de klant. */
+/** Nooit interne notities, scope, de interne taak of planning naar de klant. */
 export function klantWeergave(a: AanvraagRij, bestanden: BestandRij[]) {
   return {
     id: a.id, soort: a.soort, type: a.type, type_label: a.type_label, wat: a.wat, briefing: a.briefing, aandachtspunten: a.aandachtspunten,
@@ -343,7 +340,7 @@ export async function klantBeslistOfferte(admin: Admin, a: AanvraagRij, besluit:
     // Aanvaard: wij plannen in. Geweigerd: terug bij ons om op te volgen.
     status: besluit === 'aanvaard' ? 'aanvaard' : 'in_behandeling', status_gewijzigd_op: nu(),
   }, a.status)
-  await inClickup(o, () => meldInClickup(x, besluit === 'aanvaard'
+  await inClickup(o, () => meldInClickup(admin, x, besluit === 'aanvaard'
     ? `Offerte AANVAARD door ${door} via het klantportaal. Nog in te plannen.`
     : `Offerte GEWEIGERD door ${door} via het klantportaal.${r ? ` Reden: ${r}` : ''}`))
   return x
@@ -352,7 +349,7 @@ export async function klantBeslistOfferte(admin: Admin, a: AanvraagRij, besluit:
 export async function klantTrektIn(admin: Admin, a: AanvraagRij, door: string, o?: ActieOpties): Promise<AanvraagRij> {
   if (!magIntrekken(a.status)) throw new AanvraagFout('Deze aanvraag kan je niet meer intrekken. Neem contact op via info@nextgenmedia.be.', 409)
   const x = await bewaar(admin, a.id, { status: 'ingetrokken', status_gewijzigd_op: nu() }, a.status)
-  await inClickup(o, () => meldInClickup(x, `Aanvraag INGETROKKEN door ${door} via het klantportaal.`, true))
+  await inClickup(o, () => meldInClickup(admin, x, `Aanvraag INGETROKKEN door ${door} via het klantportaal.`, true))
   return x
 }
 
@@ -378,17 +375,17 @@ export async function teamActie(admin: Admin, a: AanvraagRij, b: TeamActie, door
       const reden = b.status === 'afgewezen' ? String(b.reden_klant ?? '').trim().slice(0, 1000) || null : a.reden_klant
       const st = b.status
       const x = await bewaar(admin, a.id, { status: st, status_gewijzigd_op: nu(), reden_klant: reden }, a.status)
-      await inClickup(o, () => meldInClickup(x, `Status: ${STATUS[st].team} (door ${door}).${st === 'afgewezen' && reden ? ` Reden voor de klant: ${reden}` : ''}`, st === 'afgewezen' || st === 'afgerond'))
+      await inClickup(o, () => meldInClickup(admin, x, `Status: ${STATUS[st].team} (door ${door}).${st === 'afgewezen' && reden ? ` Reden voor de klant: ${reden}` : ''}`, st === 'afgewezen' || st === 'afgerond'))
       return x
     }
     case 'scope': {
       const scope = b.scope === 'binnen' || b.scope === 'buiten' ? b.scope : null
       const x = await bewaar(admin, a.id, { scope, scope_notitie: String(b.notitie ?? '').trim().slice(0, 1000) || null })
-      await inClickup(o, () => meldInClickup(x, `Scope: ${scope === 'binnen' ? 'binnen het bestaande contract' : scope === 'buiten' ? 'buiten het bestaande contract' : 'nog niet bepaald'} (door ${door}).`))
+      await inClickup(o, () => meldInClickup(admin, x, `Scope: ${scope === 'binnen' ? 'binnen het bestaande contract' : scope === 'buiten' ? 'buiten het bestaande contract' : 'nog niet bepaald'} (door ${door}).`))
       return x
     }
     case 'toewijzen': {
-      // ClickUp volgt: de taak staat op wie opvolgt, en zonder toewijzing weer op de gekozen expert.
+      // De agenda volgt: de taak staat op wie opvolgt, en zonder toewijzing weer op de gekozen expert.
       if (b.personeel_id === null || b.personeel_id === '') {
         const x = await bewaar(admin, a.id, { toegewezen_id: null, toegewezen_naam: null })
         await inClickup(o, () => volgToegewezene(admin, x))
@@ -399,7 +396,7 @@ export async function teamActie(admin: Admin, a: AanvraagRij, b: TeamActie, door
       if (!p || !p.actief) throw new AanvraagFout('Dit teamlid bestaat niet of is niet actief.')
       const x = await bewaar(admin, a.id, { toegewezen_id: p.id, toegewezen_naam: volleNaam(p) })
       await inClickup(o, () => volgToegewezene(admin, x))
-      await inClickup(o, () => meldInClickup(x, `Opvolging bevestigd: ${volleNaam(p)} (door ${door}).`))
+      await inClickup(o, () => meldInClickup(admin, x, `Opvolging bevestigd: ${volleNaam(p)} (door ${door}).`))
       return x
     }
     case 'planning': {
@@ -410,7 +407,7 @@ export async function teamActie(admin: Admin, a: AanvraagRij, b: TeamActie, door
         planning_datum: datum, planning_notitie: String(b.notitie ?? '').trim().slice(0, 2000) || null,
         ...(datum ? { status: 'ingepland' as const, status_gewijzigd_op: nu() } : a.status === 'ingepland' ? { status: 'aanvaard' as const, status_gewijzigd_op: nu() } : {}),
       })
-      await inClickup(o, () => meldInClickup(x, datum ? `Intern ingepland op ${datum} (door ${door}).` : `Interne planning gewist (door ${door}).`))
+      await inClickup(o, () => meldInClickup(admin, x, datum ? `Intern ingepland op ${datum} (door ${door}).` : `Interne planning gewist (door ${door}).`))
       return x
     }
     case 'notitie':
@@ -431,14 +428,14 @@ export async function teamActie(admin: Admin, a: AanvraagRij, b: TeamActie, door
         // Een offerte hoort bij werk buiten de afgesproken scope.
         scope: a.scope ?? 'buiten',
       }, a.status)
-      await inClickup(o, () => meldInClickup(x, `Offerte gekoppeld en zichtbaar voor de klant (door ${door}). Wacht op akkoord van de klant.`))
+      await inClickup(o, () => meldInClickup(admin, x, `Offerte gekoppeld en zichtbaar voor de klant (door ${door}). Wacht op akkoord van de klant.`))
       return x
     }
     case 'offerte_intrekken': {
       if (a.offerte_status !== 'open') throw new AanvraagFout('Er is geen open offerte.', 409)
       const x = await bewaar(admin, a.id, { offerte_status: null, offerte_pad: null, offerte_url: null, offerte_titel: null, offerte_bestandsnaam: null, offerte_notitie: null, offerte_verstuurd_op: null, status: 'in_behandeling', status_gewijzigd_op: nu() }, a.status)
       if (a.offerte_pad) { try { await admin.storage.from(BUCKET).remove([a.offerte_pad]) } catch { /* best effort */ } }
-      await inClickup(o, () => meldInClickup(x, `Offerte ingetrokken (door ${door}).`))
+      await inClickup(o, () => meldInClickup(admin, x, `Offerte ingetrokken (door ${door}).`))
       return x
     }
     case 'clickup_opnieuw':
@@ -502,8 +499,8 @@ export async function teamDetail(admin: Admin, id: string) {
 
 /**
  * Een aanvraag volledig verwijderen: bestanden en offerte uit de opslag, de
- * rijen weg. De ClickUp-taak wordt gesloten met een reactie (niet weggegooid,
- * zodat de geschiedenis in ClickUp blijft); dat mag na het antwoord.
+ * rijen weg. De taak in de agenda wordt afgevinkt met een regel (niet
+ * weggegooid, zodat de geschiedenis blijft); dat mag na het antwoord.
  */
 export async function verwijderAanvraag(admin: Admin, id: string, door: string, o?: ActieOpties): Promise<{ titel: string } | null> {
   const { data } = await admin.from('klant_aanvragen').select('*').eq('id', id).maybeSingle()
@@ -515,9 +512,9 @@ export async function verwijderAanvraag(admin: Admin, id: string, door: string, 
   await admin.from('klant_aanvraag_bestanden').delete().eq('aanvraag_id', id)
   const { error } = await admin.from('klant_aanvragen').delete().eq('id', id)
   if (error) throw new Error(error.message)
-  if (a.clickup_task_id && clickupConfigured()) {
-    const taak = a.clickup_task_id
-    const sluit = (async () => { await reageerOpTaak(taak, `Aanvraag verwijderd in de app door ${door}.`); await sluitTaak(taak).catch(() => null) })()
+  const item = await taakVan(admin, a).catch(() => null)
+  if (item) {
+    const sluit = (async () => { await notitieBijAppTaak(admin, item, `Aanvraag verwijderd in de app door ${door}.`); await sluitAppTaak(admin, item).catch(() => null) })()
     if (o?.achtergrond) o.achtergrond(sluit); else await sluit
   }
   return { titel: a.type_label }

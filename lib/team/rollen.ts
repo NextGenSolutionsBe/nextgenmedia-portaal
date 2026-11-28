@@ -214,42 +214,43 @@ export type Functieprofiel = { doel: string; taken: string[]; verantwoordelijkhe
  * vennoten). Per persoon voor Personeel, en per sjabloon: een nieuw account met
  * dat sjabloon krijgt het profiel in zijn dossier als daar nog niets staat.
  */
+const VENNOOT = 'Vennoot, voor een derde eigenaar van beide takken. Kleine beslissingen in het eigen domein zelf, grote samen met de andere twee, unaniem.'
 export const PROFIEL_VENNOTEN: Record<'marco' | 'bram' | 'chiara', Functieprofiel> = {
   marco: {
     doel: 'COO: de interne werking en de groei van NextGenSolutions.',
     taken: ['Mensen, processen, tools en structuur', 'Sales en groei van NextGenSolutions', 'Supportcalls van Care opnemen', 'Auditdagen ter plaatse'],
-    verantwoordelijkheden: ['Domein Solutions', 'Domein Interne werking', 'Aanspreekpunt van Jonathan'],
-    rapporteert_aan: 'Geen hiërarchie: beslist binnen het eigen domein',
+    verantwoordelijkheden: ['Domein Solutions', 'Domein Interne werking', 'Aanspreekpunt van de uitvoerder Solutions'],
+    rapporteert_aan: VENNOOT,
     competenties: [],
   },
   bram: {
     doel: 'CFO: financiën, legal en de groei van NextGenMedia.',
     taken: ['Financiën, legal en contracten', "KPI's opvolgen", 'Investeren en besparen', 'Sales en groei van NextGenMedia'],
-    verantwoordelijkheden: ['Domein Financiën & legal'],
-    rapporteert_aan: 'Geen hiërarchie: beslist binnen het eigen domein',
+    verantwoordelijkheden: ['Domein Media', 'Domein Financiën & legal'],
+    rapporteert_aan: VENNOOT,
     competenties: [],
   },
   chiara: {
-    doel: 'Operationeel manager Media.',
-    taken: ['Planning en timing', 'Strategie achter de content', 'Contentmanagement', 'Ad-hocwerk en meetings'],
-    verantwoordelijkheden: ['Planning Media'],
-    rapporteert_aan: 'Geen hiërarchie: beslist binnen het eigen domein',
+    doel: 'CMO van NextGenMedia en NextGenSolutions: de marketing van beide takken.',
+    taken: ['Marketing van Media en Solutions', 'Bij Media: planning en timing', 'Bij Media: strategie achter de content', 'Bij Media: contentmanagement', 'Bij Media: ad-hocwerk en meetings'],
+    verantwoordelijkheden: ['Domein Marketing', 'Planning Media'],
+    rapporteert_aan: VENNOOT,
     competenties: [],
   },
 }
 export const PROFIEL_VAN_SJABLOON: Record<string, Functieprofiel> = {
   uitvoerder_media: {
     doel: 'Uitvoerend Media.',
-    taken: ['Posts', 'Videomontage', 'Visuals, folders en branding', 'Contentmanagement samen met Chiara', 'Later ook foto en video bij klanten'],
+    taken: ['Posts', 'Videomontage', 'Visuals, folders en branding', 'Contentmanagement samen met de CMO', 'Later ook foto en video bij klanten'],
     verantwoordelijkheden: ['Uitvoering in Planning Media'],
-    rapporteert_aan: 'Chiara (planning)',
+    rapporteert_aan: 'De CMO (planning)',
     competenties: [],
   },
   uitvoerder_solutions: {
     doel: 'Uitvoerend Solutions.',
     taken: ['Workflows bouwen', 'Auditrapport schrijven', 'Opleveringsvideo maken', 'Nazorg'],
     verantwoordelijkheden: ['Bouw, video en nazorg per workflow'],
-    rapporteert_aan: 'Marco',
+    rapporteert_aan: 'De verantwoordelijke van Solutions',
     competenties: [],
   },
 }

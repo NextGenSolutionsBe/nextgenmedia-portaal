@@ -88,8 +88,8 @@ test('7. Partnerlinks: @naam wordt een profiel, socials enkel op hun eigen domei
   assert.equal(normaliseerLink('linkedin', 'https://evil.com/linkedin').ok, false)
   assert.deepEqual(normaliseerLink('youtube', ''), { ok: true, waarde: null })
   assert.equal(valideerPartner({ naam: '' }).ok, false)
-  assert.equal(valideerPartner({ naam: 'NextGen Solutions', logo_pad: '../x.png' }).ok, false)
-  assert.ok(valideerPartner({ naam: 'NextGen Solutions', instagram: '@ngs' }).ok)
+  assert.equal(valideerPartner({ naam: 'NextGenSolutions', logo_pad: '../x.png' }).ok, false)
+  assert.ok(valideerPartner({ naam: 'NextGenSolutions', instagram: '@ngs' }).ok)
 })
 
 test('8. Founders of Flanders: YouTube-link en titel verplicht', () => {

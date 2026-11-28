@@ -320,7 +320,7 @@ function FromTemplateDialog({ template, clients, onClose }: { template: Template
 
   const submit = async () => {
     if (!verantwoordelijke) { setError('Kies wie verantwoordelijk is voor dit contract.'); return }
-    if (!bedrijf) { setError('Kies voor welk bedrijf dit contract is: NextGen Media of NextGen Solutions.'); return }
+    if (!bedrijf) { setError('Kies voor welk bedrijf dit contract is: NextGenMedia of NextGenSolutions.'); return }
     setLoading(true); setError(null)
     try {
       const res = await fetch('/api/admin/contracts/from-template', {

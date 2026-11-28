@@ -45,8 +45,15 @@ const NAME_EXCEPTIONS: Record<string, string> = {
   core_tennis_camp: 'Core_Tennis_Camp',
 }
 
+/**
+ * ClickUp staat uit sinds versie 3 (28 nov 2026): de app gebruikt enkel nog haar
+ * eigen Agenda. Elke oproep naar ClickUp wordt hier tegengehouden, ook als de
+ * sleutel nog in de omgeving staat. Aanzetten = deze vlag op false.
+ */
+export const CLICKUP_UIT = true
+
 export function clickupConfigured(): boolean {
-  return !!process.env.CLICKUP_API_KEY
+  return !CLICKUP_UIT && !!process.env.CLICKUP_API_KEY
 }
 
 export function mapClientName(appName: string): string {
@@ -174,6 +181,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const LEES_LIMIET_MS = 18_000
 
 async function clickupFetch(path: string, init: RequestInit = {}, attempt = 0): Promise<Response> {
+  if (CLICKUP_UIT) throw new Error('ClickUp staat uit: de app gebruikt haar eigen Agenda.')
   const key = process.env.CLICKUP_API_KEY
   if (!key) throw new Error('CLICKUP_API_KEY is niet ingesteld')
 

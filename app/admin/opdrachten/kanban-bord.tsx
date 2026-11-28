@@ -143,7 +143,7 @@ function TaakVenster({ o, onSluit, onKlaar }: { o: KaartOpdracht; onSluit: () =>
         <div className="flex items-start justify-between gap-2 mb-3">
           <div className="min-w-0">
             <p className="text-sm font-semibold text-gray-900">Taak toevoegen</p>
-            <p className="text-xs text-gray-500 truncate">{naam} · komt in ClickUp</p>
+            <p className="text-xs text-gray-500 truncate">{naam} · komt in de agenda</p>
           </div>
           <button type="button" onClick={onSluit} aria-label="Sluiten" className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100"><X className="h-4 w-4" /></button>
         </div>
@@ -258,7 +258,7 @@ function Kaart({ o, sleept, menuOpen, onOpen, onTaak, onMenu, onKolom, onVerwijd
         </div>
       </div>
       <div className="absolute right-1 bottom-1 sm:top-1 sm:bottom-auto flex items-center gap-0.5" onClick={stop}>
-        <button type="button" onClick={onTaak} aria-label="Taak toevoegen in ClickUp" title="Taak toevoegen (ClickUp)"
+        <button type="button" onClick={onTaak} aria-label="Taak toevoegen" title="Taak toevoegen"
           className="h-6 w-6 rounded-md flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-900 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100">
           <ListPlus className="h-4 w-4" />
         </button>

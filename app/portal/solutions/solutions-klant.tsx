@@ -12,7 +12,7 @@ const euro = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', curre
 const BLAUW = '#1E40AF'
 
 export function SolutionsKlant({ data, magGoedkeuren, careVoorwaarden = null }: { data: { projecten: KlantProject[]; care: KlantCare[] }; magGoedkeuren: boolean; careVoorwaarden?: { tekst: string; versie: string } | null }) {
-  if (!data.projecten.length && !data.care.length) return <div className="card-base text-sm text-gray-500">Er loopt nog geen project bij NextGen Solutions.</div>
+  if (!data.projecten.length && !data.care.length) return <div className="card-base text-sm text-gray-500">Er loopt nog geen project bij NextGenSolutions.</div>
   return (
     <div className="space-y-5">
       {data.projecten.map((p) => <ProjectKaart key={p.id} p={p} magGoedkeuren={magGoedkeuren} />)}

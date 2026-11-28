@@ -183,8 +183,8 @@ function TemplateDialog({ template, onClose, onSaved }: { template: Template | n
             <label className="block text-xs font-medium text-gray-600 mb-1">Bedrijf</label>
             <select className={inp} value={bedrijf} onChange={(e) => setBedrijf(e.target.value)}>
               <option value="">Beide bedrijven</option>
-              <option value="nextgenmedia">NextGen Media</option>
-              <option value="nextgensolutions">NextGen Solutions</option>
+              <option value="nextgenmedia">NextGenMedia</option>
+              <option value="nextgensolutions">NextGenSolutions</option>
             </select>
           </div>
           <div>

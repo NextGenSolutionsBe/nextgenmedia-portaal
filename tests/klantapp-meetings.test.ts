@@ -1,10 +1,11 @@
 // Klantapp — Meeting boeken: boeken, Mijn meetings, verplaatsen en annuleren
 // vanuit de klantapp, plus de interne conflictwaarschuwing (intern mag elk
-// tijdstip). Echte code tegen nagebootste Google-, ClickUp- en Resend-API's.
+// tijdstip). Echte code tegen nagebootste Google- en Resend-API's; bezet komt
+// sinds versie 3 uit de Agenda van de app (niet meer uit ClickUp).
 //
 //   npx tsx tests/klantapp-meetings.test.ts
 
-import { tabellen, nepDb, google, clickup, resend } from './hulp-meetings-nep'
+import { tabellen, nepDb, google, clickup, resend, agendaKlaarzetten, agendaItem, AG } from './hulp-meetings-nep'
 import assert from 'node:assert/strict'
 import {
   berekenVrijeSlots, boekKlantmeeting, klantappMeetings, klantappMeeting, klantappWeergave, verplaatsKlantboeking, annuleerViaLink,
@@ -35,6 +36,7 @@ tabellen.sales_appointments = []
 tabellen.sales_pipelines.push({ id: 'p-ngm', key: 'nextgenmedia', name: 'NextGenMedia', clickup_list_id: 'L-NGM', default_calendar_id: AGENDA })
 tabellen.app_settings = []
 tabellen.clients = [{ id: KLANT_A, company_name: 'Bakkerij Peeters' }, { id: KLANT_B, company_name: 'Garage Janssens' }]
+agendaKlaarzetten()
 
 const sleutel = () => crypto.randomUUID()
 const klantapp = (clientId: string, bedrijf: string, extra?: unknown) => ({ clientId, bedrijf, doorEmail: 'ann@peeters.be', extraDeelnemers: extra })
@@ -53,14 +55,18 @@ async function main() {
 
   let slots: string[] = []
   await test('2. Klant ziet enkel 11:00–16:30, minstens 72 uur vooraf, en geen agenda-inhoud', async () => {
-    clickup.werkruimte = [{ id: 'cu-geheim', name: 'Geheime meeting Garage Janssens', start_date: null, due_date: '0', assignees: [{ id: 200511713 }] }]
-    const b = await berekenVrijeSlots(db, { vers: true })
-    slots = b.slots
+    slots = (await berekenVrijeSlots(db, { vers: true })).slots
     assert.ok(slots.length > 10)
     assert.ok(slots.every((s) => { const u = new Date(s).toLocaleTimeString('nl-BE', { timeZone: 'Europe/Brussels', hour: '2-digit', minute: '2-digit' }); return u >= '11:00' && u <= '16:30' }))
     assert.ok(slots.every((s) => Date.parse(s) >= Date.now() + 72 * 3600e3 - 1000))
+    // Een afspraak in de agenda van Bram: dat moment valt weg, de titel ziet de klant nooit.
+    agendaItem(AG.BRAM, 'Geheime meeting Garage Janssens', slots[0], new Date(Date.parse(slots[0]) + 30 * 60e3).toISOString())
+    const b = await berekenVrijeSlots(db, { vers: true })
+    assert.ok(!b.slots.includes(slots[0]))
+    assert.ok(b.slots.includes(slots[1]))
     assert.ok(!JSON.stringify(b).includes('Geheim'))
-    clickup.werkruimte = []
+    tabellen.ag_items = []; tabellen.ag_toegewezen = []
+    assert.equal(clickup.verzoeken, 0)
   })
 
   let id = ''
@@ -78,7 +84,8 @@ async function main() {
     assert.equal(m.google_status, 'ok')
     assert.ok(m.meet_url?.startsWith('https://meet.google.com/'))
     assert.deepEqual(google.events.get(m.google_event_id!)?.attendees.map((a: { email: string }) => a.email), ['ann@peeters.be', 'jan@peeters.be'])
-    assert.equal(m.clickup_status, 'ok')
+    assert.equal(m.clickup_status, 'overgeslagen', 'geen ClickUp-taak: de meeting staat zelf in de agenda')
+    assert.equal(clickup.verzoeken, 0)
     const mail = resend.verstuurd[voor]
     assert.deepEqual(mail.to, ['ann@peeters.be'])
     assert.deepEqual(mail.cc, ['jan@peeters.be'])
@@ -99,13 +106,14 @@ async function main() {
   })
 
   await test('5. Hetzelfde moment door een andere klant: geweigerd, niets aangemaakt', async () => {
-    const voorG = google.aangemaakt, voorC = clickup.aangemaakt, voorM = resend.verstuurd.length
+    const voorG = google.aangemaakt, voorC = tabellen.ag_items.length, voorM = resend.verstuurd.length
     await assert.rejects(
       boekKlantmeeting(db, { aanvraag_sleutel: sleutel(), naam: 'Piet', email: 'piet@janssens.be', start: slots[0] }, new Date(), klantapp(KLANT_B, 'Garage Janssens')),
       (e: unknown) => e instanceof BoekingFout && e.status === 409,
     )
     assert.equal(google.aangemaakt, voorG)
-    assert.equal(clickup.aangemaakt, voorC)
+    assert.equal(tabellen.ag_items.length, voorC)
+    assert.equal(clickup.verzoeken, 0)
     assert.equal(resend.verstuurd.length, voorM)
   })
 
@@ -179,10 +187,15 @@ async function main() {
     const c1 = await controleerConflicten(db, { agendaId: AGENDA, ...avond })
     assert.equal(c1.betrouwbaar, true)
     assert.equal(c1.lijst.length, 0, '19:00 de dag erna: geen overlap, dus geen waarschuwing')
-    clickup.werkruimte = [{ id: 'cu-shoot', name: 'Contentshoot', start_date: String(avond.start - 30 * 60e3), due_date: String(avond.eind), assignees: [{ id: 200511713 }], url: 'x', list: { name: 'L' } }]
+    // Een shoot in de agenda van Bram (de persoon achter deze Google-agenda).
+    agendaItem(AG.BRAM, 'Contentshoot', new Date(avond.start - 30 * 60e3).toISOString(), new Date(avond.eind).toISOString())
+    agendaItem(AG.BRAM, 'Montage afwerken', null, null, { deadline_op: new Date(avond.eind).toISOString() })
+    agendaItem(AG.MARCO, 'Belblok Marco', new Date(avond.start).toISOString(), new Date(avond.eind).toISOString())
     const c2 = await controleerConflicten(db, { agendaId: AGENDA, ...avond })
-    assert.deepEqual(c2.lijst.map((x) => x.titel), ['Contentshoot'])
-    clickup.werkruimte = []
+    assert.equal(c2.betrouwbaar, true)
+    assert.deepEqual(c2.lijst.map((x) => x.titel), ['Contentshoot'], 'een deadline en Marco zijn geen overlap')
+    tabellen.ag_items = []; tabellen.ag_toegewezen = []
+    assert.equal(clickup.verzoeken, 0)
   })
 
   console.log(`\n${n} tests geslaagd\n`)

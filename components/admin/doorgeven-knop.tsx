@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { ArrowRightLeft, Check, Loader2, X } from 'lucide-react'
 import { PROJECT_VERANTWOORDELIJKEN } from '@/lib/opdrachten-kanban'
@@ -16,7 +16,16 @@ export function DoorgevenKnop({ clientId, opdrachtId, van, klein }: { clientId?:
   const [open, setOpen] = useState(false)
   const [naar, setNaar] = useState<'nextgenmedia' | 'nextgensolutions'>(van === 'nextgensolutions' ? 'nextgenmedia' : 'nextgensolutions')
   const [wat, setWat] = useState('')
-  const [wie, setWie] = useState<string>(naar === 'nextgensolutions' ? 'Marco' : 'Bram')
+  // Standaard de verantwoordelijke van het domein uit Instellingen → Werking.
+  const [std, setStd] = useState<Record<'nextgenmedia' | 'nextgensolutions', string>>({ nextgenmedia: '', nextgensolutions: '' })
+  const [wie, setWie] = useState<string>('')
+  useEffect(() => {
+    if (!open) return
+    fetch('/api/admin/opdrachten/doorgeven').then((r) => r.json()).then((j) => {
+      const s = { nextgenmedia: String(j.nextgenmedia ?? ''), nextgensolutions: String(j.nextgensolutions ?? '') }
+      setStd(s); setWie((w) => w || s[naar])
+    }).catch(() => {})
+  }, [open, naar])
   const [bezig, setBezig] = useState(false)
   const doe = async () => {
     setBezig(true)
@@ -39,7 +48,7 @@ export function DoorgevenKnop({ clientId, opdrachtId, van, klein }: { clientId?:
               <div className="flex items-center justify-between"><h3 className="font-semibold">Doorgeven aan het andere bedrijf</h3><button type="button" onClick={() => setOpen(false)} aria-label="Sluiten" className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-gray-100"><X className="h-4 w-4" /></button></div>
               <div className="grid grid-cols-2 gap-2">
                 {([['nextgensolutions', 'NextGenSolutions'], ['nextgenmedia', 'NextGenMedia']] as const).map(([k, l]) => (
-                  <button key={k} type="button" onClick={() => { setNaar(k); setWie(k === 'nextgensolutions' ? 'Marco' : 'Bram') }} disabled={van === k} className={`rounded-xl border px-3 py-2 text-sm text-left disabled:opacity-40 ${naar === k ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 hover:border-gray-400'}`}>{l}</button>
+                  <button key={k} type="button" onClick={() => { setNaar(k); setWie(std[k]) }} disabled={van === k} className={`rounded-xl border px-3 py-2 text-sm text-left disabled:opacity-40 ${naar === k ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 hover:border-gray-400'}`}>{l}</button>
                 ))}
               </div>
               <label className="block"><span className="block text-xs font-medium text-gray-600 mb-1">Wat heeft de klant nodig?</span><textarea rows={3} className="input-base" value={wat} onChange={(e) => setWat(e.target.value)} placeholder={naar === 'nextgensolutions' ? 'bv. offertes automatisch uit de mail' : 'bv. nieuwe bedrijfsvideo voor de website'} autoFocus /></label>

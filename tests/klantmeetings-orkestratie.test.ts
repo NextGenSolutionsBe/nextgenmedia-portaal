@@ -1,7 +1,9 @@
-// Klantmeetings — de stappen naast de databank, met nagebootste Google-, ClickUp-
-// en Resend-API's (tests/hulp-meetings-nep.ts). Test de echte code van
-// lib/meetings/server.ts, lib/sales/google-calendar.ts, lib/clickup.ts en
-// lib/email.ts: geen dubbele afspraken, taken of mails bij herhalingen.
+// Klantmeetings — de stappen naast de databank, met nagebootste Google- en
+// Resend-API's (tests/hulp-meetings-nep.ts). Test de echte code van
+// lib/meetings/server.ts, lib/sales/google-calendar.ts en lib/email.ts: geen
+// dubbele afspraken of mails bij herhalingen. Sinds versie 3 (28 nov 2026)
+// maakt een meeting geen ClickUp-taak meer: ze staat rechtstreeks in de Agenda
+// van de app (uit klant_meetings). Er gaat niets naar ClickUp.
 //
 //   npx tsx tests/klantmeetings-orkestratie.test.ts
 
@@ -45,14 +47,16 @@ async function plan(m: MeetingRij) {
   const h = await planHerinnering(db, m)
   return { m, h }
 }
-const takenVoor = (id: string) => [...clickup.taken.values()].filter((t) => String(t.description).includes(`ngm-meeting:${id}`))
+/** Een kopie uit de oude ClickUp-import in de agenda (meetings van vóór versie 3). */
+const oudeKopie = (clickupId: string) => { const r = { id: crypto.randomUUID(), soort: 'meeting', titel: 'Meeting: ERA NOBIS — Contentplanning', status: 'open', clickup_id: clickupId, verwijderd_op: null }; (tabellen.ag_items ??= []).push(r); return r }
 const herinneringenVan = (id: string) => tabellen.klant_meeting_herinneringen.filter((h) => h.meeting_id === id)
 const maakDue = (id: string) => { for (const h of herinneringenVan(id)) if (h.status === 'gepland') h.gepland_voor = new Date(Date.now() - 60e3).toISOString() }
 
 async function main() {
   console.log('\nKlantmeetings — orkestratie\n')
 
-  await test('1. Inplannen: echte afspraak met Meet-link, ClickUp-taak en herinnering 24 uur vooraf', async () => {
+  await test('1. Inplannen: echte afspraak met Meet-link en herinnering 24 uur vooraf; geen ClickUp-taak meer', async () => {
+    const items = (tabellen.ag_items ?? []).length
     const { m, h } = await plan(await nieuweMeeting(72))
     assert.equal(m.google_status, 'ok')
     assert.equal(m.google_event_id, googleEventId(m.id))
@@ -60,12 +64,12 @@ async function main() {
     const ev = google.events.get(m.google_event_id!)!
     assert.deepEqual(ev.attendees.map((a: { email: string }) => a.email), ['rob@klant.be', 'sam@nextgenmedia.be'])
     assert.equal(ev.start.timeZone, 'Europe/Brussels')
-    assert.equal(m.clickup_status, 'ok')
-    const taak = clickup.taken.get(m.clickup_task_id!)!
-    assert.equal(taak.list, 'L-NGM') // lijst van het merk NextGenMedia
-    assert.deepEqual(taak.assignees, [200511713]) // eigenaar van de agenda
-    assert.equal(taak.name, 'Meeting: ERA NOBIS — Contentplanning')
-    assert.ok(String(taak.description).includes(m.meet_url!))
+    // De meeting staat zelf in de agenda (uit klant_meetings): de stap maakt niets aan.
+    assert.equal(m.clickup_status, 'overgeslagen')
+    assert.equal(m.clickup_fout, null)
+    assert.equal(m.clickup_task_id, null)
+    assert.equal((tabellen.ag_items ?? []).length, items, 'geen kopie in de agenda')
+    assert.equal(clickup.verzoeken, 0, 'niets naar ClickUp')
     assert.equal(h?.moment, '24u')
     assert.equal(new Date(h!.gepland_voor).getTime(), new Date(m.starts_at).getTime() - 24 * 3600e3)
     assert.deepEqual(h?.ontvangers.map((p) => p.email), ['rob@klant.be']) // deelnemers krijgen geen herinnering
@@ -109,29 +113,34 @@ async function main() {
     assert.equal(google.aangemaakt, voor)
   })
 
-  await test('6. ClickUp antwoordt niet na het aanmaken: de taak wordt teruggevonden, geen tweede', async () => {
+  await test('6. Meeting van vóór versie 3 met een ClickUp-taak: de stap staat op ok, er gaat niets naar ClickUp', async () => {
     let m = await stapGoogle(db, await nieuweMeeting(48))
-    clickup.verliesAntwoord = true
+    m = await bewaarMeeting(db, m.id, { clickup_task_id: 'cu-oud-6', clickup_status: 'fout', clickup_fout: 'ClickUp antwoordde niet' })
     m = await stapClickup(db, m)
-    assert.equal(m.clickup_status, 'fout')
-    assert.equal(takenVoor(m.id).length, 1)
-    await bewaarMeeting(db, m.id, { clickup_gestart_op: new Date(Date.now() - 3 * 60e3).toISOString() }) // claim verlopen
-    m = (await stapClickup(db, (await leesMeeting(db, m.id))!))
     assert.equal(m.clickup_status, 'ok')
-    assert.equal(takenVoor(m.id).length, 1)
-    assert.equal(m.clickup_task_id, takenVoor(m.id)[0].id)
+    assert.equal(m.clickup_fout, null)
+    assert.equal(m.clickup_task_id, 'cu-oud-6', 'de oude koppeling blijft bewaard')
+    const nog = await stapClickup(db, m)
+    assert.equal(nog.updated_at, m.updated_at, 'al ok: niets meer te bewaren')
+    assert.equal(clickup.verzoeken, 0)
   })
 
-  await test('7. Twee gelijktijdige ClickUp-pogingen: één taak', async () => {
+  await test('7. De stap opnieuw (of twee keer tegelijk): niets aangemaakt, blijft overgeslagen; een geannuleerde meeting blijft zoals ze is', async () => {
+    const items = (tabellen.ag_items ?? []).length
     const m = await stapGoogle(db, await nieuweMeeting(48))
     const [a, b] = await Promise.all([stapClickup(db, m), stapClickup(db, m)])
-    assert.equal(takenVoor(m.id).length, 1)
+    assert.equal(a.clickup_status, 'overgeslagen')
+    assert.equal(b.clickup_status, 'overgeslagen')
     const eind = (await leesMeeting(db, m.id))!
-    assert.equal(eind.clickup_status, 'ok')
-    assert.ok([a.clickup_task_id, b.clickup_task_id].includes(eind.clickup_task_id))
+    assert.equal(eind.clickup_status, 'overgeslagen')
+    assert.equal((await stapClickup(db, eind)).updated_at, eind.updated_at, 'overgeslagen blijft overgeslagen zonder te bewaren')
+    const weg = await bewaarMeeting(db, (await nieuweMeeting(48)).id, { status: 'geannuleerd' })
+    assert.equal((await stapClickup(db, weg)).clickup_status, 'wacht')
+    assert.equal((tabellen.ag_items ?? []).length, items)
+    assert.equal(clickup.verzoeken, 0)
   })
 
-  await test('8. Aanpassen: zelfde afspraak bijgewerkt, Meet-link blijft, ClickUp volgt, herinnering vervangen', async () => {
+  await test('8. Aanpassen: zelfde afspraak bijgewerkt, Meet-link blijft, niets naar ClickUp, herinnering vervangen', async () => {
     let { m, h } = await plan(await nieuweMeeting(72))
     const link = m.meet_url
     const nieuweStart = overUren(96)
@@ -144,14 +153,15 @@ async function main() {
     assert.equal(m.meet_url, link)
     const patch = google.patches.find((p) => p.id === m.google_event_id && p.body.summary === 'Contentplanning (verzet)')
     assert.ok(patch && patch.sendUpdates === 'all' && !patch.body.conferenceData)
-    assert.equal(clickup.taken.get(m.clickup_task_id!)!.name, 'Meeting: ERA NOBIS — Contentplanning (verzet)')
+    assert.equal(m.clickup_status, 'overgeslagen')
+    assert.equal(clickup.verzoeken, 0)
     assert.equal(herinneringenVan(m.id).find((x) => x.id === h!.id)!.status, 'geannuleerd')
     assert.equal(h2!.status, 'gepland')
     assert.equal(new Date(h2!.gepland_voor).getTime(), new Date(nieuweStart).getTime() - 24 * 3600e3)
     assert.equal(herinneringenVan(m.id).filter((x) => x.status === 'gepland').length, 1)
   })
 
-  await test('9. Annuleren: afspraak geannuleerd, ClickUp [GEANNULEERD] en dicht, herinnering ingetrokken, geen mail', async () => {
+  await test('9. Annuleren: afspraak geannuleerd, herinnering ingetrokken, geen mail; een oude kopie uit ClickUp gaat naar de prullenbak van de agenda', async () => {
     let { m } = await plan(await nieuweMeeting(72))
     const mails = resend.verstuurd.length
     m = await annuleer(db, m, 'info@nextgenmedia.be', true)
@@ -159,12 +169,22 @@ async function main() {
     assert.equal(m.google_status, 'geannuleerd')
     assert.equal(google.events.get(m.google_event_id!)!.status, 'cancelled')
     assert.equal(google.verwijderd.find((x) => x.id === m.google_event_id)?.sendUpdates, 'all')
-    const taak = clickup.taken.get(m.clickup_task_id!)!
-    assert.match(taak.name, /^\[GEANNULEERD\] /)
-    assert.equal(taak.status, 'complete')
+    assert.equal(m.clickup_status, 'overgeslagen')
     assert.ok(herinneringenVan(m.id).every((x) => x.status === 'geannuleerd'))
     maakDue(m.id); await verwerkHerinneringen(db)
     assert.equal(resend.verstuurd.length, mails)
+    // Een meeting van vóór versie 3: haar kopie uit de ClickUp-import staat in de agenda.
+    let { m: oud } = await plan(await nieuweMeeting(72))
+    oud = await bewaarMeeting(db, oud.id, { clickup_task_id: 'cu-oud-9', clickup_status: 'ok' })
+    const kopie = oudeKopie('cu-oud-9'), ander = oudeKopie('cu-ander')
+    oud = await annuleer(db, oud, 'info@nextgenmedia.be', false)
+    assert.equal(oud.status, 'geannuleerd')
+    assert.equal(oud.clickup_status, 'ok')
+    const k = tabellen.ag_items.find((i) => i.id === kopie.id)!
+    assert.ok(k.verwijderd_op, 'kopie naar de prullenbak (terug te zetten)')
+    assert.match(String(k.verwijderd_door), /meeting geannuleerd/)
+    assert.equal(tabellen.ag_items.find((i) => i.id === ander.id)!.verwijderd_op, null, 'andere items blijven staan')
+    assert.equal(clickup.verzoeken, 0)
   })
 
   await test('10. Scheduler: herinnering vertrekt één keer, met Meet-link; een tweede run verstuurt niets', async () => {
@@ -243,7 +263,7 @@ async function main() {
     const { m, h } = await plan(m0)
     assert.equal(m.google_status, 'fout')
     assert.match(m.google_fout ?? '', /niet \(meer\) gekoppeld/)
-    assert.equal(m.clickup_status, 'ok')
+    assert.equal(m.clickup_status, 'overgeslagen')
     assert.ok(h)
   })
 
@@ -259,7 +279,7 @@ async function main() {
     assert.equal(herinneringenVan(m.id).filter((x) => ['gepland', 'bezig', 'mislukt'].includes(x.status)).length, 1)
   })
 
-  await test('18. Zonder klant: los e-mailadres krijgt uitnodiging via Google, taak zonder klantkoppeling', async () => {
+  await test('18. Zonder klant: los e-mailadres krijgt uitnodiging via Google en de herinnering', async () => {
     const m0 = await nieuweMeeting(72, { client_id: null, klant_naam: 'Jan Peeters', klant_ontvangers: [{ naam: 'Jan Peeters', email: 'jan@gmail.com' }], deelnemers: [] })
     const { m, h } = await plan(m0)
     assert.equal(m.google_status, 'ok')
@@ -267,21 +287,21 @@ async function main() {
     assert.deepEqual(m.uitnodiging_naar, ['jan@gmail.com'])
     assert.ok(m.uitnodiging_op)
     assert.deepEqual(google.events.get(m.google_event_id!)!.attendees, [{ email: 'jan@gmail.com', displayName: 'Jan Peeters' }])
-    const taak = clickup.taken.get(m.clickup_task_id!)!
-    assert.equal(taak.list, 'L-NGM')
-    assert.equal(taak.name, 'Meeting: Jan Peeters — Contentplanning')
-    assert.match(String(taak.description), /Klant: geen klant gekoppeld/)
+    assert.equal(m.client_id, null)
+    assert.equal(m.clickup_status, 'overgeslagen')
     assert.deepEqual(h?.ontvangers.map((p) => p.email), ['jan@gmail.com'])
   })
 
-  await test('19. Koppeling met klant, project en ClickUp-item komt in de taak', async () => {
+  await test('19. Koppeling met klant, project en een oud ClickUp-item blijft op de meeting; er gaat niets naar ClickUp', async () => {
     tabellen.clients = [{ id: 'c-era', company_name: 'ERA NOBIS', contact_name: 'Rob' }]
     tabellen.opdrachten = [{ id: 'p-web', titel: 'Website ERA NOBIS' }]
+    const voor = clickup.verzoeken
     const { m } = await plan(await nieuweMeeting(72, { client_id: 'c-era', project_id: 'p-web', clickup_item_id: '86c0abc12' }))
-    const o = String(clickup.taken.get(m.clickup_task_id!)!.description)
-    assert.match(o, /Klant: ERA NOBIS/)
-    assert.match(o, /Project: Website ERA NOBIS/)
-    assert.match(o, /Gekoppeld ClickUp-item: https:\/\/app\.clickup\.com\/t\/86c0abc12/)
+    const x = (await leesMeeting(db, m.id))!
+    assert.deepEqual([x.client_id, x.project_id, x.clickup_item_id], ['c-era', 'p-web', '86c0abc12'])
+    assert.equal(x.google_status, 'ok')
+    assert.equal(x.clickup_status, 'overgeslagen')
+    assert.equal(clickup.verzoeken, voor)
   })
 
   await test('20. Andere tijdzone: Google krijgt die zone, de mail toont de tijd in die zone', async () => {
@@ -326,14 +346,15 @@ async function main() {
   })
 
   await test('23. Koppelingen controleren: leest enkel, geeft per onderdeel een uitkomst zonder sleutels', async () => {
-    const voor = { g: google.aangemaakt, c: clickup.aangemaakt, r: resend.verstuurd.length }
+    const voor = { g: google.aangemaakt, c: clickup.verzoeken, r: resend.verstuurd.length }
     const checks = await controleerKoppelingen(db, AGENDA)
-    assert.deepEqual(checks.map((c) => [c.onderdeel, c.ok]), [['Google Agenda', true], ['ClickUp', true], ['Herinneringsmail (Resend)', true]])
+    // ClickUp is geen koppeling meer (versie 3): enkel Google en Resend.
+    assert.deepEqual(checks.map((c) => [c.onderdeel, c.ok]), [['Google Agenda', true], ['Herinneringsmail (Resend)', true]])
     assert.ok(!JSON.stringify(checks).includes('test-resend') && !JSON.stringify(checks).includes('tok'))
     const kapot = await controleerKoppelingen(db, AGENDA_ZONDER_TOKEN)
     assert.equal(kapot[0].ok, false)
     assert.match(kapot[0].melding, /niet \(meer\) gekoppeld/)
-    assert.deepEqual({ g: google.aangemaakt, c: clickup.aangemaakt, r: resend.verstuurd.length }, voor)
+    assert.deepEqual({ g: google.aangemaakt, c: clickup.verzoeken, r: resend.verstuurd.length }, voor)
   })
 
   await test('24. Schrijftest: afspraak zonder genodigden met Meet-link, meteen stil verwijderd', async () => {

@@ -810,7 +810,7 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
   }
 
   async function opvolgOnderhoud(): Promise<OpvolgGroep | null> {
-    if (!past(MEDIA)) return null // websites horen bij NextGen Media
+    if (!past(MEDIA)) return null // websites horen bij NextGenMedia
     try {
       const { data } = await admin.from('clients')
         .select('id, company_name, maintenance_included, maintenance_start_date, maintenance_months').eq('maintenance_included', true).limit(1000)
@@ -913,7 +913,7 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
   }
 
   async function opvolgContent(): Promise<OpvolgGroep | null> {
-    if (!past(MEDIA)) return null // de contentkalender hoort bij NextGen Media
+    if (!past(MEDIA)) return null // de contentkalender hoort bij NextGenMedia
     try {
       const { data } = await admin.from('social_content_items').select('client_id, reviewed_at, updated_at').eq('status', 'changes_requested').limit(2000)
       const perKlant = new Map<string, { n: number; laatste: string }>()

@@ -257,7 +257,7 @@ export function AgendaDialog({ existing, pipelines = [], owners = [], isAdmin = 
               {existing || modus === 'oauth' ? 'Van wie is deze agenda?' : 'Naam in de app'}
             </label>
             <input className="input-base" value={name} onChange={(e) => setName(e.target.value)}
-              placeholder={existing || modus === 'oauth' ? 'Bram' : 'Marco — NextGenMedia'} autoFocus />
+              placeholder={existing || modus === 'oauth' ? 'Voornaam' : 'Voornaam — NextGenMedia'} autoFocus />
             <p className="text-[11px] text-gray-500 mt-1">
               Deze naam staat bij de agendakiezer en onder “Met vriendelijke groeten”.
             </p>
@@ -281,26 +281,8 @@ export function AgendaDialog({ existing, pipelines = [], owners = [], isAdmin = 
             </div>
             <p className="text-[11px] text-gray-500 mt-1">
               {merkId
-                ? 'Deze agenda verschijnt enkel bij dat merk. Zo boek je "Marco — NextGenMedia" nooit per ongeluk voor het andere merk.'
+                ? 'Deze agenda verschijnt enkel bij dat merk. Zo boek je een agenda van NextGenMedia nooit per ongeluk voor het andere merk.'
                 : 'Geen merk gekozen = deze agenda is voor beide merken boekbaar.'}
-            </p>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Wie krijgt de taak in ClickUp?</label>
-            <select className="input-base" value={clickupId} onChange={(e) => setClickupId(e.target.value)}>
-              <option value="">Niemand toewijzen</option>
-              {/* De huidige toegewezene blijft zichtbaar, ook als ClickUp even
-                  geen ledenlijst geeft — anders zou openen+opslaan hem wissen. */}
-              {clickupId && !leden.some((l) => String(l.id) === clickupId) && (
-                <option value={clickupId}>Huidige persoon ({clickupId})</option>
-              )}
-              {leden.map((l) => <option key={l.id} value={String(l.id)}>{l.naam}</option>)}
-            </select>
-            <p className="text-[11px] text-gray-500 mt-1">
-              {clickupIngesteld
-                ? 'Elke afspraak in deze agenda wordt in ClickUp een taak, toegewezen aan deze persoon.'
-                : 'De ClickUp-koppeling is niet ingesteld (CLICKUP_API_KEY ontbreekt) — er worden geen taken aangemaakt.'}
             </p>
           </div>
 

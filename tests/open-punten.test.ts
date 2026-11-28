@@ -18,7 +18,7 @@ const lijst = (id: string, map_id: string | null, extra: Partial<Lijst> = {}): L
 const ctx = {
   labels: {}, klantKleuren: {},
   mappen: {
-    m1: map('m1', 'NextGenMedia'), m2: map('m2', 'NextGen Solutions'), m3: map('m3', 'Group Cé', { client_id: 'k1' }),
+    m1: map('m1', 'NextGenMedia'), m2: map('m2', 'NextGenSolutions'), m3: map('m3', 'Group Cé', { client_id: 'k1' }),
     m4: map('m4', 'Verheyen', { client_id: 'k2' }), m5: map('m5', 'Sub', { parent_id: 'm6' }), m6: map('m6', 'Klant X', { bedrijf: 'nextgensolutions', client_id: 'k1' }),
   } as Record<string, AgMap>,
   lijsten: { l1: lijst('l1', 'm1'), l2: lijst('l2', 'm2'), l3: lijst('l3', 'm3'), l4: lijst('l4', 'm4'), l5: lijst('l5', 'm5'), l6: lijst('l6', null) } as Record<string, Lijst>,
@@ -81,7 +81,7 @@ test('meeting boeken: klant van één bedrijf ziet enkel wie daarbij hoort, ande
   assert.deepEqual(teamVoorKlant(team, []).map((t) => t.id), ['b', 'm', 'c'])
   const g = teamGroepen(team)
   assert.equal(g.length, 3)
-  assert.ok(g[0].titel?.includes('NextGen Media') && g[1].titel?.includes('NextGen Solutions'))
+  assert.ok(g[0].titel?.includes('NextGenMedia') && g[1].titel?.includes('NextGenSolutions'))
   assert.deepEqual(teamGroepen([{ id: 'x', bedrijven: [] }]), [{ titel: null, leden: [{ id: 'x', bedrijven: [] }] }])
   // Niemand meer over voor dat bedrijf: dan toch iedereen (nooit een lege keuze).
   assert.equal(teamVoorKlant([{ id: 'm', bedrijven: ['nextgensolutions'] }], ['nextgenmedia']).length, 1)

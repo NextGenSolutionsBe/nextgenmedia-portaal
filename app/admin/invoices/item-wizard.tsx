@@ -432,7 +432,7 @@ function StapBasis({ basis, setBasis, contracten, nieuw }: { basis: Basis; setBa
         <div>
           <label className={lbl}>Geplande facturatiedatum *</label>
           <input type="date" className={INP} value={basis.datum} onChange={(e) => zet('datum', e.target.value)} />
-          <p className={hint}>Wanneer het gefactureerd moet worden — niet de dag waarop Bram de factuur effectief verstuurt.</p>
+          <p className={hint}>Wanneer het gefactureerd moet worden — niet de dag waarop de factuur effectief verstuurd wordt.</p>
         </div>
         <div>
           <label className={lbl}>Type</label>
@@ -484,7 +484,7 @@ function StapBasis({ basis, setBasis, contracten, nieuw }: { basis: Basis; setBa
         <div className="sm:col-span-2">
           <label className={lbl}>Bestelbonnummer of klantreferentie <span className="text-gray-400 font-normal">— optioneel</span></label>
           <input className={INP} value={basis.klant_referentie} onChange={(e) => zet('klant_referentie', e.target.value)} placeholder="bv. PO-2026-0815" />
-          <p className={hint}>Er wordt geen officieel factuurnummer aangemaakt; Bram kan het externe factuurnummer achteraf registreren.</p>
+          <p className={hint}>Er wordt geen officieel factuurnummer aangemaakt; het externe factuurnummer kan je achteraf registreren.</p>
         </div>
       </div>
     </div>
@@ -575,7 +575,7 @@ function StapArtikelen({ regels, setRegels, btw, inst, artikelen, setArtikelen, 
                     </div>
                   )}
                 </div>
-                <div className="sm:row-span-2"><label className={lbl}>Beschrijving <span className="text-gray-400 font-normal">— zo neemt Bram ze over op de factuur</span></label><textarea rows={3} className={INP} value={r.omschrijving} onChange={(e) => zet(i, { omschrijving: e.target.value })} placeholder="bv. Productshoot op locatie, 4 uur, inclusief nabewerking" /></div>
+                <div className="sm:row-span-2"><label className={lbl}>Beschrijving <span className="text-gray-400 font-normal">— zo komt ze over op de factuur</span></label><textarea rows={3} className={INP} value={r.omschrijving} onChange={(e) => zet(i, { omschrijving: e.target.value })} placeholder="bv. Productshoot op locatie, 4 uur, inclusief nabewerking" /></div>
                 <div className="grid grid-cols-2 gap-3">
                   <div><label className={lbl}>Aantal</label><GetalInvoer className={INP} waarde={r.aantal} min={0} onWaarde={(n) => zet(i, { aantal: n ?? 0 })} /></div>
                   <div>
@@ -754,10 +754,10 @@ function StapControle({ klant, basis, regels, totalen, kosten, ontbrekend, meded
       <div className="grid sm:grid-cols-2 gap-4">
         <div>
           <label className={lbl}>Mededeling voor op de factuur</label>
-          <textarea rows={4} className={INP} value={mededeling} onChange={(e) => setMededeling(e.target.value)} placeholder="Tekst die Bram op de factuur mag overnemen." />
+          <textarea rows={4} className={INP} value={mededeling} onChange={(e) => setMededeling(e.target.value)} placeholder="Tekst die op de factuur mag overnemen." />
         </div>
         <div>
-          <label className={lbl}>Interne notitie voor Bram <span className="text-gray-400 font-normal">— komt niet op de factuur</span></label>
+          <label className={lbl}>Interne notitie voor wie factureert <span className="text-gray-400 font-normal">— komt niet op de factuur</span></label>
           <textarea rows={4} className={`${INP} bg-amber-50/50`} value={notitie} onChange={(e) => setNotitie(e.target.value)} placeholder="Info voor het team, bv. ‘klant vroeg om aparte factuur voor de kilometers’." />
         </div>
       </div>
@@ -776,7 +776,7 @@ function StapControle({ klant, basis, regels, totalen, kosten, ontbrekend, meded
             <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-900">
               <div className="font-semibold flex items-center gap-1.5"><AlertTriangle className="h-4 w-4" />Gegevens ontbreken</div>
               <ul className="list-disc pl-5 mt-1">{ontbrekend.map((o) => <li key={o}>{o}</li>)}</ul>
-              <p className="text-xs mt-1">Je kunt het item toch opslaan; Bram ziet dan dat er iets ontbreekt.</p>
+              <p className="text-xs mt-1">Je kunt het item toch opslaan; wie factureert, ziet dan dat er iets ontbreekt.</p>
             </div>
           )}
           <Rij label="Klant" onWijzig={() => gaNaar(0)}>{klant ? <>{klant.naam}{klant.btw ? ` · ${klant.btw}` : ''}</> : <span className="text-red-600">nog geen klant</span>}</Rij>

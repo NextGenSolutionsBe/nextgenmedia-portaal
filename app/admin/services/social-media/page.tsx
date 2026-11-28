@@ -1,5 +1,6 @@
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { SocialMediaAdmin } from './social-media-admin'
+import { bedrijfBlok } from '@/lib/bedrijven/pagina-blok'
 
 export const dynamic = 'force-dynamic'
 
@@ -44,6 +45,9 @@ export default async function SocialMediaPage({
 }: {
   searchParams: Promise<{ client?: string }>
 }) {
+  // Hoort enkel bij NextGenMedia: in de weergave van het andere bedrijf niet tonen.
+  const blok = await bedrijfBlok('nextgenmedia')
+  if (blok) return blok
   const { client: clientId } = await searchParams
   const { clients, items } = await getData(clientId)
 

@@ -2,11 +2,15 @@ import { redirect } from 'next/navigation'
 import { PackageCheck } from 'lucide-react'
 import { magIk, leesInstellingen } from '@/lib/instellingen/laden'
 import { OpleveringenAdmin } from './opleveringen-admin'
+import { bedrijfBlok } from '@/lib/bedrijven/pagina-blok'
 
 export const dynamic = 'force-dynamic'
 
 /** Opleveringen: video's, ontwerpen, foto's en documenten laten bekijken, downloaden en feedback geven. */
 export default async function OpleveringenPage() {
+  // Hoort enkel bij NextGenMedia: in de weergave van het andere bedrijf niet tonen.
+  const blok = await bedrijfBlok('nextgenmedia')
+  if (blok) return blok
   if (!(await magIk('opleveringen', 'bekijken'))) redirect('/admin')
   const [toevoegen, aanpassen, verwijderen, inst] = await Promise.all([magIk('opleveringen', 'toevoegen'), magIk('opleveringen', 'aanpassen'), magIk('opleveringen', 'verwijderen'), leesInstellingen()])
   const dagen = inst.werking.opleveringen.bewaar_dagen
