@@ -16,6 +16,7 @@ import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { Bevestig, INP } from '@/app/admin/instellingen/ui'
 import { KANTOOR } from '@/lib/meetings/model'
 import { leesDocx } from '@/lib/docx-lezen'
+import { ploegVoorstel, type PloegInfo } from '@/lib/werking/uitvoering'
 import {
   LEEG_PLAN, SHOOT_STATUSSEN, STATUS_INFO, kaartLink, nieuwId, nogAanTeVullen, normaliseerPlan, shootNaam, voegVoorstelSamen, volgendTijdstip,
   type Betrokkene, type ProgrammaPunt, type ShootLocatie, type ShootPlan, type ShootStatus,
@@ -61,6 +62,9 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
   const [onduidelijk, setOnduidelijk] = useState<string[]>([])
   const [klanten, setKlanten] = useState<KlantOptie[] | null>(null)
   const [team, setTeam] = useState<TeamLid[]>([])
+  // Werking versie 3 (fase 6b): wie de app bij een nieuwe shoot voorstelt (de uitvoerder, en een tijd samen met iemand).
+  const [ploeg, setPloeg] = useState<PloegInfo<TeamLid> | null>(null)
+  const autoPloeg = useRef<Map<string, string>>(new Map())
   const [bezig, setBezig] = useState<null | 'bewaren' | 'ai' | 'upload' | 'weg'>(null)
   const [vraagWeg, setVraagWeg] = useState(false)
   const bestandInvoer = useRef<HTMLInputElement>(null)
@@ -86,8 +90,30 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
   useEffect(() => { void laad() }, [laad])
   useEffect(() => {
     fetch('/api/admin/clients-list', { cache: 'no-store' }).then((r) => r.json()).then((j) => setKlanten(j.clients ?? [])).catch(() => setKlanten([]))
-    fetch('/api/admin/shoots?team=1', { cache: 'no-store' }).then((r) => r.json()).then((j) => setTeam(j.team ?? [])).catch(() => setTeam([]))
+    fetch('/api/admin/shoots?team=1', { cache: 'no-store' }).then((r) => r.json()).then((j) => { setTeam(j.team ?? []); setPloeg(j.ploeg ?? null) }).catch(() => setTeam([]))
   }, [])
+
+  // Nieuwe shoot: de voorgestelde ploeg bij "Wie is erbij" voor de dag van de shoot. Wie je zelf toevoegde of aanpaste, blijft staan.
+  const vandaagDag = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
+  const voorstelDag = /^\d{4}-\d{2}-\d{2}$/.test(plan.datum) ? plan.datum : vandaagDag
+  const voorgesteld = useMemo(() => (nieuw && ploeg ? ploegVoorstel(ploeg, voorstelDag) : []), [nieuw, ploeg, voorstelDag])
+  useEffect(() => {
+    if (!nieuw || !voorgesteld.length) return
+    setPlan((p) => {
+      const auto = autoPloeg.current
+      const blijft = p.betrokkenen.filter((b) => auto.get(b.id) !== JSON.stringify(b))
+      const nieuweAuto = new Map<string, string>()
+      const erbij: Betrokkene[] = []
+      for (const t of voorgesteld) {
+        const al = blijft.some((b) => (t.email && b.email.trim().toLowerCase() === t.email) || b.naam.trim().toLowerCase() === t.naam.trim().toLowerCase())
+        if (al) continue
+        const b: Betrokkene = { id: nieuwId(), naam: t.naam, rol: t.rol, email: t.email ?? '', telefoon: t.telefoon ?? '' }
+        nieuweAuto.set(b.id, JSON.stringify(b)); erbij.push(b)
+      }
+      autoPloeg.current = nieuweAuto
+      return { ...p, betrokkenen: [...blijft, ...erbij] }
+    })
+  }, [nieuw, voorgesteld])
 
   // ── Bewerken ──────────────────────────────────────────────────────────────
   const zet = (deel: Partial<ShootPlan>) => setPlan((p) => ({ ...p, ...deel }))
@@ -363,6 +389,9 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
               <button type="button" onClick={() => voegPersoonToe({ naam: klantContact.contact_name || klantContact.company_name, rol: `Klant (${klantContact.company_name})`, email: klantContact.email ?? '', telefoon: '' })} className="text-xs rounded-full border border-gray-200 px-2.5 py-1 hover:bg-gray-50 inline-flex items-center gap-1"><Plus className="h-3 w-3" />Contact van {klantContact.company_name}</button>
             )}
           </div>
+        )}
+        {nieuw && voorgesteld.length > 0 && (
+          <p className="text-[11px] text-gray-500">Voorstel: {voorgesteld.map((t) => t.samenTot ? `${t.naam} (samen tot ${new Date(`${t.samenTot}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })})` : t.naam).join(' en ')}. Pas gerust aan.</p>
         )}
         {plan.betrokkenen.length === 0 && <p className="text-sm text-gray-500">Nog niemand. Iedereen met een e-mailadres kan je het plan sturen.</p>}
         <ul className="space-y-2">

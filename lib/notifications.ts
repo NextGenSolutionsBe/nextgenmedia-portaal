@@ -402,6 +402,23 @@ export async function buildNotifications(): Promise<Notif[]> {
     } catch { /* stil */ }
   })
 
+  // Website-onderhoud met uren (werking versie 3, fase 6b): vanaf de drempel uit Instellingen → Werking (beginwaarde 80%).
+  blok(async (out) => {
+    try {
+      const { standenVanKlanten } = await import('@/lib/website-onderhoud-server')
+      const { urenTekst } = await import('@/lib/website-onderhoud')
+      const maand = thisMonth()
+      for (const { klant, stand } of await standenVanKlanten(admin as never)) {
+        if (!stand.melding) continue
+        out.push({
+          id: `onderhoud-uren:${klant.id}:${maand}:${stand.pct >= 100 ? 'op' : 'drempel'}`, kind: 'website', priority: stand.pct >= 100 ? 'high' : 'med',
+          title: `Website-onderhoud ${klant.company_name ?? ''}: ${urenTekst(stand.gebruikt)} van ${urenTekst(stand.beschikbaar)} gebruikt deze maand (${stand.pct}%)`.replace(/\s+:/, ':'),
+          date: todayISO(), href: `/admin/clients/${klant.id}#website`,
+        })
+      }
+    } catch { /* kolommen nog niet gemigreerd → geen signaal */ }
+  })
+
   // Nieuwe projecten uit de mail: wat de AI voorstelt en nog op een ja of nee wacht (Command Center).
   blok(async (out) => {
     try {
@@ -452,7 +469,7 @@ export type OpvolgItem = {
   /** Een knop bij de regel (POST naar `url` met `body`), bv. Doorgeven aan Solutions. */
   actie?: { label: string; url: string; body: Record<string, unknown>; klaar: string } | null
 }
-export type OpvolgGroep = { key: 'aanvragen' | 'contracten' | 'tegentekenen' | 'facturen' | 'mails' | 'meetings' | 'projecten' | 'content' | 'onderhoud' | 'opleveringen' | 'offertes' | 'verlengen' | 'levering' | 'shoots' | 'betalingen'; titel: string; totaal: number; items: OpvolgItem[]; alles: string; leeg: string }
+export type OpvolgGroep = { key: 'aanvragen' | 'contracten' | 'tegentekenen' | 'facturen' | 'mails' | 'meetings' | 'projecten' | 'content' | 'onderhoud' | 'opleveringen' | 'offertes' | 'verlengen' | 'levering' | 'shoots' | 'betalingen' | 'sparren'; titel: string; totaal: number; items: OpvolgItem[]; alles: string; leeg: string }
 
 const OPVOLG_MAX = 5
 const dagKort = (d: string) => new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
@@ -495,6 +512,7 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
     mag('ngs_levering') || mag('nextgensolutions') ? opvolgLevering() : null,
     mag('content') || mag('shoots') ? opvolgKwartaalShoots() : null,
     mag('invoices') ? opvolgBetalingen() : null,
+    mag('meetings') ? opvolgSparren() : null,
   ])
   const lijst = groepen.filter((g): g is OpvolgGroep => !!g)
   await koppelTaken(lijst).catch(() => null)
@@ -854,6 +872,33 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
           label: teDoen(r.tegen, vandaag),
           nieuweTaak: teamTaak('shoots', r.client_id, ['Shoot vastleggen met de klant', 'Klant bellen voor een shootdatum'], r.klant, r.client_id),
         })),
+      }
+    } catch { return null }
+  }
+
+  /**
+   * Sparrapport (werking versie 3, fase 6b): na een sessie "Maandelijks sparren"
+   * is er binnen de termijn uit Instellingen → Werking geen rapport verstuurd.
+   * Zonder termijn (nog te beslissen) staat hier niets.
+   */
+  async function opvolgSparren(): Promise<OpvolgGroep | null> {
+    if (!past(MEDIA)) return null
+    try {
+      const { sparOpvolging } = await import('@/lib/sparrapport/server')
+      const lijst = await sparOpvolging(admin as never)
+      if (!lijst.length) return null
+      const namen = await klantNamen(lijst.map((x) => x.meeting.client_id ?? ''))
+      return {
+        key: 'sparren', titel: 'Sparrapport versturen', totaal: lijst.length, alles: '/admin/meetings', leeg: 'Elk sparrapport is verstuurd.',
+        items: lijst.slice(0, OPVOLG_MAX).map((x) => {
+          const klant = (x.meeting.client_id && namen.get(x.meeting.client_id)) || x.meeting.klant_naam
+          return {
+            id: x.meeting.id, titel: klant, sub: `Sessie van ${dagKort(x.meeting.starts_at)} · ${x.rapport ? (x.rapport.status === 'bevestigd' ? 'bevestigd, nog niet verstuurd' : 'rapport in concept') : 'nog geen rapport'}`,
+            href: `/admin/meetings?meeting=${x.meeting.id}`, dringend: x.deadline < vandaag,
+            label: teDoen(x.deadline, vandaag),
+            nieuweTaak: teamTaak('sparren', x.meeting.id, ['Sparrapport opmaken en versturen'], klant, x.meeting.client_id),
+          }
+        }),
       }
     } catch { return null }
   }

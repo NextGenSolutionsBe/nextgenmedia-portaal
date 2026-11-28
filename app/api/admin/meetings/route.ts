@@ -9,6 +9,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { clickupTaakIdUit } from '@/lib/clickup'
 import { controleerAgenda } from '@/lib/sales/google-calendar'
 import { valideerMeeting, naamZonderKlant, lijktOp, klantAdres } from '@/lib/meetings/model'
+import { leesMeetingSoort } from '@/lib/sparrapport/model'
 import {
   stapGoogle, stapClickup, planHerinnering, bestaatGoogleAfspraak, controleerKoppelingen, type MeetingRij, type HerinneringRij,
 } from '@/lib/meetings/server'
@@ -205,6 +206,8 @@ export async function POST(req: NextRequest) {
       created_by: user.id, created_by_email: persoon.email,
       ...(ngsDealId ? { ngs_deal_id: ngsDealId } : {}),
       ...(ngsWorkflowId ? { ngs_workflow_id: ngsWorkflowId } : {}),
+      // Maandelijks sparren hoort bij een klant (werking versie 3, fase 6b).
+      ...(clientId && leesMeetingSoort(b.meeting_soort) ? { meeting_soort: leesMeetingSoort(b.meeting_soort) } : {}),
     }
     let ins: { data: unknown; error: { message: string } | null } = { data: null, error: null }
     for (let i = 0; i < 6; i++) {
