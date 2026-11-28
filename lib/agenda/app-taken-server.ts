@@ -2,6 +2,7 @@ import 'server-only'
 import { zoneNaarIso } from '@/lib/meetings/model'
 import { zorgVoorPersonen } from '@/lib/agenda/personen-server'
 import { naamSleutel } from '@/lib/agenda/model'
+import { vulDocAan, type DocNode } from '@/lib/agenda/doc-opmaak'
 
 /**
  * Taken die de app zelf maakt (versie 3, 28 nov 2026: ClickUp is weg). Elke
@@ -47,8 +48,10 @@ export function kiesPersoon(personen: AppPersoon[], wie: { userId?: string | nul
   if (!naam) return null
   const exact = personen.filter((p) => naamSleutel(p.naam) === naam)
   if (exact.length === 1) return exact[0].id
-  const voornaam = naam.split(' ')[0]
-  const opVoornaam = personen.filter((p) => naamSleutel(p.naam).split(' ')[0] === voornaam)
+  // Voornaam vóór de sleutel (naamSleutel haalt de spaties weg): "Marco" vindt "Marco Castermans".
+  const voornaamVan = (s: string | null | undefined) => naamSleutel((s ?? '').trim().split(/\s+/)[0] ?? '')
+  const voornaam = voornaamVan(wie.naam)
+  const opVoornaam = voornaam ? personen.filter((p) => voornaamVan(p.naam) === voornaam) : []
   return opVoornaam.length === 1 ? opVoornaam[0].id : null
 }
 
@@ -158,11 +161,16 @@ export async function heropenAppTaak(admin: Admin, itemId: string): Promise<void
 
 /** Een regel onderaan de beschrijving (bv. een statuswijziging van een aanvraag). */
 export async function notitieBijAppTaak(admin: Admin, itemId: string, tekst: string): Promise<void> {
-  const { data } = await admin.from('ag_items').select('beschrijving').eq('id', itemId).maybeSingle()
-  const oud = ((data as { beschrijving?: string | null } | null)?.beschrijving ?? '').trimEnd()
+  const { data, error } = await admin.from('ag_items').select('beschrijving, beschrijving_json').eq('id', itemId).maybeSingle()
+  // Lukt het lezen niet, dan niets schrijven: anders zou de hele beschrijving één regel worden.
+  if (error || !data) return
+  const rij = data as { beschrijving?: string | null; beschrijving_json?: unknown }
+  const oud = (rij.beschrijving ?? '').trimEnd()
   const datum = new Date().toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
   const nieuw = `${oud ? `${oud}\n\n` : ''}${datum}: ${tekst.trim()}`.slice(0, 20000)
-  await admin.from('ag_items').update({ beschrijving: nieuw, beschrijving_json: null, in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', itemId)
+  // De opmaak blijft: de nieuwe regel komt onderaan (zoals bij Dag afsluiten).
+  const json = vulDocAan(rij.beschrijving_json as DocNode | null, oud, nieuw)
+  await admin.from('ag_items').update({ beschrijving: nieuw, beschrijving_json: json, in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', itemId)
 }
 
 /** Datums, titel of beschrijving van een bestaande taak bijwerken (bv. een verplaatste afspraak). */
