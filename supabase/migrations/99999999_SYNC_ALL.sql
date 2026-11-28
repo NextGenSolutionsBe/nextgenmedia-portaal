@@ -9421,3 +9421,57 @@ END $$;
 DROP TRIGGER IF EXISTS social_content_goedkeuring_stempel ON social_content_items;
 CREATE TRIGGER social_content_goedkeuring_stempel BEFORE INSERT OR UPDATE OF status ON social_content_items FOR EACH ROW EXECUTE FUNCTION public.social_content_goedkeuring_stempel();
 -- Stil akkoord (pg_cron, elke ochtend): SELECT cron.schedule('media-stil-akkoord', '7 5 * * *', $$ SELECT net.http_post(url := 'https://app.nextgenmedia.be/api/cron/media', headers := jsonb_build_object('Content-Type','application/json','x-sync-secret',(SELECT waarde FROM public.cron_geheimen WHERE sleutel = 'klantmeetings')), body := '{}'::jsonb, timeout_milliseconds := 58000); $$);
+
+-- ── Versie 3, fase 1 (28 nov 2026): beslissen unaniem, domeinen met verantwoordelijke ─────
+ALTER TABLE ritme_beslissingen ADD COLUMN IF NOT EXISTS grootte text;
+ALTER TABLE ritme_beslissingen ADD COLUMN IF NOT EXISTS bedrag numeric(12,2);
+ALTER TABLE ritme_beslissingen ADD COLUMN IF NOT EXISTS uitleg text;
+ALTER TABLE ritme_beslissingen ADD COLUMN IF NOT EXISTS groot_door text;
+ALTER TABLE ritme_beslissingen ADD COLUMN IF NOT EXISTS groot_op timestamptz;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ritme_beslissingen_grootte_check') THEN
+    ALTER TABLE ritme_beslissingen ADD CONSTRAINT ritme_beslissingen_grootte_check CHECK (grootte IS NULL OR grootte IN ('klein','groot'));
+  END IF;
+  -- Status: "niet aangenomen" erbij (unaniem); "verworpen" blijft geldig voor wat er al stond.
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ritme_beslissingen_status_check') THEN
+    ALTER TABLE ritme_beslissingen DROP CONSTRAINT ritme_beslissingen_status_check;
+  END IF;
+  ALTER TABLE ritme_beslissingen ADD CONSTRAINT ritme_beslissingen_status_check CHECK (status IN ('open','aangenomen','verworpen','niet_aangenomen'));
+  -- Domein Marketing erbij.
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ritme_beslissingen_domein_check') THEN
+    ALTER TABLE ritme_beslissingen DROP CONSTRAINT ritme_beslissingen_domein_check;
+  END IF;
+  ALTER TABLE ritme_beslissingen ADD CONSTRAINT ritme_beslissingen_domein_check
+    CHECK (domein IS NULL OR domein IN ('solutions','media','financien_legal','marketing','interne_werking','meerdere'));
+END $$;
+CREATE TABLE IF NOT EXISTS public.ritme_beslissing_reacties (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  beslissing_id uuid NOT NULL REFERENCES public.ritme_beslissingen(id) ON DELETE CASCADE,
+  auth_user_id uuid,
+  naam text,
+  tekst text NOT NULL CHECK (char_length(tekst) BETWEEN 1 AND 2000),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ritme_beslissing_reacties_beslissing ON ritme_beslissing_reacties (beslissing_id, created_at);
+ALTER TABLE public.ritme_beslissing_reacties ENABLE ROW LEVEL SECURITY;
+-- Functieprofielen van de vennoten (oude stand in personeel_audit).
+DO $$
+DECLARE r record; nieuw jsonb;
+BEGIN
+  FOR r IN SELECT id, voornaam, functieprofiel FROM personeel WHERE voornaam IN ('Marco','Bram','Chiara') AND functieprofiel IS NOT NULL LOOP
+    nieuw := r.functieprofiel || jsonb_build_object('rapporteert_aan', 'Vennoot, voor een derde eigenaar van beide takken. Kleine beslissingen in het eigen domein zelf, grote samen met de andere twee, unaniem.');
+    IF r.voornaam = 'Chiara' THEN
+      nieuw := nieuw || jsonb_build_object(
+        'doel', 'CMO van NextGenMedia en NextGenSolutions: de marketing van beide takken.',
+        'taken', jsonb_build_array('Marketing van Media en Solutions', 'Bij Media: planning en timing', 'Bij Media: strategie achter de content', 'Bij Media: contentmanagement', 'Bij Media: ad-hocwerk en meetings'),
+        'verantwoordelijkheden', jsonb_build_array('Domein Marketing', 'Planning Media'));
+    ELSIF r.voornaam = 'Bram' THEN
+      nieuw := nieuw || jsonb_build_object('verantwoordelijkheden', jsonb_build_array('Domein Media', 'Domein Financiën & legal'));
+    END IF;
+    IF nieuw IS DISTINCT FROM r.functieprofiel AND r.functieprofiel->>'rapporteert_aan' LIKE 'Geen hiërarchie%' THEN
+      INSERT INTO personeel_audit (personeel_id, entiteit, entiteit_id, actie, oud, nieuw, reden, actor_email)
+      VALUES (r.id, 'functieprofiel', r.id, 'gewijzigd', r.functieprofiel, nieuw, 'Werking versie 3: beslissen en rollen', 'systeem');
+      UPDATE personeel SET functieprofiel = nieuw WHERE id = r.id;
+    END IF;
+  END LOOP;
+END $$;

@@ -110,14 +110,20 @@ export function kleurVan(waarde: number | null, doel: number | null, lopend = fa
 
 // ── 91. Weekoverleg ─────────────────────────────────────────────────────────
 
+/**
+ * Vaste agenda van het weekoverleg (versie 3): eerst beloftes (wat open staat
+ * eerst), dan de KPI's, dan de beslissingen. De andere punten mogen blijven,
+ * maar staan dichtgeklapt onderaan (`optioneel`).
+ */
 export const OVERLEG_AGENDA = [
-  { key: 'goed_nieuws', label: 'Goed nieuws', min: 5 },
-  { key: 'scorecard', label: 'Scorecard', min: 5 },
-  { key: 'doelen', label: 'Kwartaaldoelen: op schema of niet', min: 5 },
-  { key: 'klanten_team', label: 'Klanten en team', min: 5 },
-  { key: 'beloftes', label: 'Beloftes van vorige week', min: 5 },
-  { key: 'problemen', label: 'Problemen oplossen', min: 30 },
-  { key: 'afsluiten', label: 'Afspraken en beloftes', min: 5 },
+  { key: 'beloftes', label: 'Beloftes van vorige week', min: 10, optioneel: false },
+  { key: 'scorecard', label: "KPI's", min: 10, optioneel: false },
+  { key: 'beslissingen', label: 'Beslissingen', min: 10, optioneel: false },
+  { key: 'goed_nieuws', label: 'Goed nieuws', min: 5, optioneel: true },
+  { key: 'doelen', label: 'Kwartaaldoelen: op schema of niet', min: 5, optioneel: true },
+  { key: 'klanten_team', label: 'Klanten en team', min: 5, optioneel: true },
+  { key: 'problemen', label: 'Problemen oplossen', min: 10, optioneel: true },
+  { key: 'afsluiten', label: 'Andere afspraken', min: 5, optioneel: true },
 ] as const
 export type AgendaKey = (typeof OVERLEG_AGENDA)[number]['key']
 
@@ -179,32 +185,54 @@ export function controleerDoel(b: Record<string, unknown>): { ok: true; doel: { 
   return { ok: true, doel: { kwartaal, titel, bedrijf, eigenaar, status, notitie } }
 }
 
-// ── 93. Beslissingen met stemming (twee van de drie) ────────────────────────
+// ── 93. Beslissingen (versie 3, 28 nov 2026) ────────────────────────────────
 
+/**
+ * De drie vennoten zijn elk voor een derde eigenaar van beide takken. Een
+ * kleine beslissing neemt de verantwoordelijke van het domein, met een korte
+ * uitleg; de andere twee zien ze en kunnen reageren. Een grote beslissing
+ * nemen de drie samen, en enkel unaniem: drie keer voor is aangenomen, één
+ * keer tegen is niet aangenomen. Groot = boven de drempel (instelling), over
+ * meerdere domeinen, of door een vennoot als groot aangeduid.
+ */
 export type Stem = 'voor' | 'tegen' | 'onthouding'
-export const isStem = (v: unknown): v is Stem => v === 'voor' || v === 'tegen' || v === 'onthouding'
+/** Nieuwe stemmen: enkel voor of tegen (bij unanimiteit telt een onthouding niet). Oude onthoudingen blijven leesbaar. */
+export const isStem = (v: unknown): v is 'voor' | 'tegen' => v === 'voor' || v === 'tegen'
+export type BeslisUitslag = 'aangenomen' | 'niet_aangenomen' | 'open'
 
-/** Aangenomen bij twee keer voor, verworpen bij twee keer tegen; anders open. */
-export function uitslag(stemmen: { stem: Stem }[], nodig = 2): 'aangenomen' | 'verworpen' | 'open' {
+/** Unaniem: aangenomen zodra alle vennoten voor stemden, niet aangenomen bij één keer tegen; anders open. */
+export function uitslag(stemmen: { stem: Stem }[], vennoten = 3): BeslisUitslag {
+  if (stemmen.some((s) => s.stem === 'tegen')) return 'niet_aangenomen'
   const voor = stemmen.filter((s) => s.stem === 'voor').length
-  const tegen = stemmen.filter((s) => s.stem === 'tegen').length
-  if (voor >= nodig) return 'aangenomen'
-  if (tegen >= nodig) return 'verworpen'
-  return 'open'
+  return voor >= vennoten ? 'aangenomen' : 'open'
+}
+
+export type BeslisGrootte = 'klein' | 'groot'
+/** Groot: over meerdere domeinen (of geen), boven de drempel, of door een vennoot als groot aangeduid. */
+export function grootteVan(b: { domein: string | null | undefined; bedrag?: number | null; groot?: boolean }, drempel: number): BeslisGrootte {
+  if (b.groot) return 'groot'
+  if (!b.domein || b.domein === 'meerdere') return 'groot'
+  if (typeof b.bedrag === 'number' && Number.isFinite(b.bedrag) && b.bedrag > drempel) return 'groot'
+  return 'klein'
 }
 
 /**
- * Beslissingen per domein (nieuwe werking, 28 nov 2026). Binnen één domein
- * beslist de eigenaar, zonder stemming: legt die het zelf vast, dan is het
- * meteen beslist; legt iemand anders het vast, dan wacht het op de eigenaar.
- * Over meerdere domeinen (of geen) blijft het de stemming twee op drie.
+ * Hoe er beslist wordt: `verantwoordelijke` = een kleine beslissing in één
+ * domein (die persoon beslist), `samen` = groot, unaniem met drie.
  */
-export type BeslisWijze = 'eigenaar' | 'stemming'
-export function beslisWijze(domein: string | null | undefined, eigenaar: string | null): BeslisWijze {
-  return domein && domein !== 'meerdere' && eigenaar ? 'eigenaar' : 'stemming'
+export type BeslisWijze = 'verantwoordelijke' | 'samen'
+export function beslisWijze(grootte: BeslisGrootte, verantwoordelijke: string | null): BeslisWijze {
+  return grootte === 'klein' && verantwoordelijke ? 'verantwoordelijke' : 'samen'
 }
-export function startStatus(wijze: BeslisWijze, ikBenEigenaar: boolean): 'open' | 'aangenomen' {
-  return wijze === 'eigenaar' && ikBenEigenaar ? 'aangenomen' : 'open'
+/** Legt de verantwoordelijke een kleine beslissing zelf vast, dan is ze meteen beslist. */
+export function startStatus(wijze: BeslisWijze, ikBenVerantwoordelijke: boolean): 'open' | 'aangenomen' {
+  return wijze === 'verantwoordelijke' && ikBenVerantwoordelijke ? 'aangenomen' : 'open'
+}
+/** Leesbaar label van een status (oude stemmingen met "verworpen" heten nu ook niet aangenomen). */
+export function statusLabel(status: string | null | undefined): string {
+  if (status === 'aangenomen') return 'Aangenomen'
+  if (status === 'verworpen' || status === 'niet_aangenomen') return 'Niet aangenomen'
+  return 'Open'
 }
 
 // ── 94. Beloftes ────────────────────────────────────────────────────────────

@@ -12,6 +12,7 @@ export const DOMEINEN = [
   { key: 'solutions', label: 'Solutions' },
   { key: 'media', label: 'Media' },
   { key: 'financien_legal', label: 'Financiën & legal' },
+  { key: 'marketing', label: 'Marketing' },
   { key: 'interne_werking', label: 'Interne werking' },
 ] as const
 export type Domein = (typeof DOMEINEN)[number]['key']
@@ -31,8 +32,14 @@ export const isWerkSoort = (v: unknown): v is WerkSoort => WERK_SOORTEN.some((s)
 // ── Alle groepen ────────────────────────────────────────────────────────────
 
 export type WerkingInstellingen = {
-  /** Eigenaar per domein (voornaam). Een beslissing binnen één domein neemt die persoon. */
+  /**
+   * Verantwoordelijke per domein (voornaam). Geen alleenrecht: een kleine
+   * beslissing in het domein neemt die persoon, een grote nemen de drie vennoten
+   * samen, unaniem (versie 3, 28 nov 2026).
+   */
   domeinen: Record<Domein, string>
+  /** Wat een grote beslissing is: vanaf welk bedrag (excl. btw). `groot_vanaf_bevestigd` = de vennoten keurden het bedrag goed. */
+  beslissen: { groot_vanaf: number; groot_vanaf_bevestigd: boolean }
   /** Het vaste moment van het weekoverleg (1 = maandag … 5 = vrijdag). `reeks_id` = het vaste blok in de agenda, als het er staat. */
   weekoverleg: { dag: number; van: string; duur_min: number; reeks_id: string | null }
   /** Wie standaard welk soort werk doet in Planning Media (voornaam). */
@@ -132,7 +139,8 @@ export type Maat = (typeof MATEN)[number]['key']
 export const maatLabel = (m: string | null | undefined) => MATEN.find((x) => x.key === m)?.label ?? null
 
 export const STANDAARD_WERKING: WerkingInstellingen = {
-  domeinen: { solutions: 'Marco', media: 'Chiara', financien_legal: 'Bram', interne_werking: 'Marco' },
+  domeinen: { solutions: 'Marco', media: 'Bram', financien_legal: 'Bram', marketing: 'Chiara', interne_werking: 'Marco' },
+  beslissen: { groot_vanaf: 1000, groot_vanaf_bevestigd: false },
   weekoverleg: { dag: 5, van: '16:00', duur_min: 30, reeks_id: null },
   planning: { management: 'Chiara', uitvoering: 'Yasmine', shoot: 'Bram' },
   verkoop: { audit_basis: 450, audit_per_proces: 295, max_processen: 5, opvolg_dagen: 7, presentatie_max_dagen: 7, presentatie_min_per_proces: 10, auditdag_door: 'Marco', rapport_door: 'Jonathan' },
@@ -235,6 +243,10 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
   }
   return {
     domeinen: Object.fromEntries(DOMEINEN.map((d) => [d.key, naamOf(dom[d.key], S.domeinen[d.key])])) as Record<Domein, string>,
+    beslissen: (() => {
+      const bs = obj(r.beslissen)
+      return { groot_vanaf: getalOf(bs.groot_vanaf, S.beslissen.groot_vanaf, 0, 10_000_000), groot_vanaf_bevestigd: bs.groot_vanaf_bevestigd === true }
+    })(),
     weekoverleg: {
       dag: getalOf(ov.dag, S.weekoverleg.dag, 1, 5),
       van: uurOf(ov.van, S.weekoverleg.van),
@@ -341,7 +353,8 @@ export function auditPrijs(processen: number, v: Pick<WerkingInstellingen['verko
   return Math.round((v.audit_basis + v.audit_per_proces * processen) * 100) / 100
 }
 
-/** Wie is eigenaar van dit domein? Leeg of "meerdere" = niemand (stemming). */
+/** Wie is verantwoordelijk voor dit domein? Leeg of "meerdere" = niemand (dan beslissen de drie samen). */
+export const verantwoordelijkeVanDomein = (w: Pick<WerkingInstellingen, 'domeinen'>, domein: string | null | undefined) => eigenaarVanDomein(w, domein)
 export function eigenaarVanDomein(w: Pick<WerkingInstellingen, 'domeinen'>, domein: string | null | undefined): string | null {
   return isDomein(domein) ? w.domeinen[domein] : null
 }

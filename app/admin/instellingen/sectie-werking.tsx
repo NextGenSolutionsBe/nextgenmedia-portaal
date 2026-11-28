@@ -56,12 +56,16 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
       {uit && <p className="mb-4 text-sm text-gray-600">Enkel de zaakvoerders passen dit aan.</p>}
 
       <div className="space-y-6">
-      <Groep titel="Domeinen">
-        <p className="text-[12px] text-gray-500 -mt-1 mb-2">Een beslissing binnen één domein neemt de eigenaar, zonder stemming. Over meerdere domeinen stemmen jullie: twee op drie.</p>
+      <Groep titel="Domeinen en beslissen">
+        <p className="text-[12px] text-gray-500 -mt-1 mb-2">De verantwoordelijke neemt de kleine beslissingen in zijn domein. Een grote beslissing nemen jullie met drie, unaniem.</p>
         <Rij>
           {DOMEINEN.map((d) => (
-            <Naam key={d.key} label={d.label} value={v.domeinen[d.key]} disabled={uit} onChange={(w) => zet('domeinen', { [d.key]: w } as Partial<WerkingInstellingen['domeinen']>)} />
+            <Naam key={d.key} label={`Verantwoordelijke ${d.label}`} value={v.domeinen[d.key]} disabled={uit} onChange={(w) => zet('domeinen', { [d.key]: w } as Partial<WerkingInstellingen['domeinen']>)} />
           ))}
+          <Getal label="Groot vanaf" hint={v.beslissen.groot_vanaf_bevestigd ? 'Bevestigd. Een vennoot kan een beslissing ook zelf als groot aanduiden.' : 'Voorstel, nog te bevestigen. Een vennoot kan een beslissing ook zelf als groot aanduiden.'} value={v.beslissen.groot_vanaf} eenheid="€ excl. btw" onChange={(n) => zet('beslissen', { groot_vanaf: n })} />
+          <Veld label="Bedrag bevestigd">
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.beslissen.groot_vanaf_bevestigd} disabled={uit} onChange={(e) => zet('beslissen', { groot_vanaf_bevestigd: e.target.checked })} />De vennoten keurden dit bedrag goed</label>
+          </Veld>
         </Rij>
       </Groep>
 

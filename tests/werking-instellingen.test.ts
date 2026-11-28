@@ -31,16 +31,16 @@ test('waarden nakijken: namen, getallen, uren', () => {
   assert.equal(w.domeinen.media, 'Bram'); assert.equal(w.domeinen.solutions, 'Marco')
 })
 
-test('domein: eigenaar beslist, meerdere = stemming', () => {
+test('domein: de verantwoordelijke beslist klein, groot beslissen de drie (versie 3)', () => {
   const w = STANDAARD_WERKING
   assert.equal(eigenaarVanDomein(w, 'solutions'), 'Marco')
   assert.equal(eigenaarVanDomein(w, 'meerdere'), null)
-  assert.equal(beslisWijze('solutions', 'Marco'), 'eigenaar')
-  assert.equal(beslisWijze('meerdere', null), 'stemming')
-  assert.equal(beslisWijze(null, null), 'stemming')
-  assert.equal(startStatus('eigenaar', true), 'aangenomen') // zonder stemming bewaard
-  assert.equal(startStatus('eigenaar', false), 'open')     // wacht op de eigenaar
-  assert.equal(startStatus('stemming', true), 'open')
+  assert.equal(beslisWijze('klein', 'Marco'), 'verantwoordelijke')
+  assert.equal(beslisWijze('groot', 'Marco'), 'samen')
+  assert.equal(beslisWijze('klein', null), 'samen')
+  assert.equal(startStatus('verantwoordelijke', true), 'aangenomen') // meteen beslist
+  assert.equal(startStatus('verantwoordelijke', false), 'open')     // wacht op de verantwoordelijke
+  assert.equal(startStatus('samen', true), 'open')
   assert.ok(isEigenaar('Marco', 'Marco Castermans'))
   assert.ok(isEigenaar('bram', 'Bram'))
   assert.ok(!isEigenaar('Marco', 'Bram Reinquin'))
