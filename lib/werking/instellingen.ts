@@ -7,6 +7,8 @@ import { STANDAARD_METRICOOL, STANDAARD_KLANTEN, STANDAARD_AANWERVEN, leesMetric
  * Pure regels (client-safe), getest in tests/werking-instellingen.test.ts.
  */
 
+import { STANDAARD_PRESETS, leesPresets, type PresetInstellingen } from './presets'
+
 // ── Domeinen (fase 1) ───────────────────────────────────────────────────────
 
 export const DOMEINEN = [
@@ -80,6 +82,8 @@ export type WerkingInstellingen = {
   klanten: KlantenInstellingen
   /** Versie 3, fase 9: aanwerven na rode weken. */
   aanwerven: AanwervenInstellingen
+  /** Presets in de offerte-editor en de brandingpakketten (versie 3, fase 6a): lib/werking/presets.ts. */
+  presets: PresetInstellingen
 }
 
 /** Bouwcapaciteit (fase 8): hoeveel dagen per week iemand bouwt en hoeveel workflows tegelijk. Leeg = nog niet ingesteld. */
@@ -111,13 +115,15 @@ export const juridischIngevuld = (t: JuridischeTekst | null | undefined): t is J
 
 export const MEDIA_PAKKET_KEYS = ['klein', 'middel', 'groot'] as const
 export type MediaPakketKey = (typeof MEDIA_PAKKET_KEYS)[number]
-export type MediaPakket = { key: MediaPakketKey; naam: string; prijs: number; posts: number; reels: number; stories: number }
+/** `community` = de prijs van Community management bij dit pakket, per maand (versie 3: per pakket, niet één prijs). */
+export type MediaPakket = { key: MediaPakketKey; naam: string; prijs: number; posts: number; reels: number; stories: number; community: number }
 export type LosItem = { key: string; naam: string; prijs: number; eenheid: string; bevestigd: boolean }
 export type MediaInstellingen = {
   pakketten: MediaPakket[]
   /** Bij elk pakket inbegrepen (één per regel op de offerte). */
   inbegrepen: string[]
-  community_management: { naam: string; prijs: number; uitleg: string }
+  /** De prijs staat per pakket (`MediaPakket.community`). `bevestigd` = prijzen en fiche goedgekeurd. */
+  community_management: { naam: string; uitleg: string; bevestigd: boolean }
   losse_items: LosItem[]
   /** Dagen die de klant heeft om goed te keuren. */
   goedkeuring_dagen: number
@@ -182,26 +188,28 @@ export const STANDAARD_WERKING: WerkingInstellingen = {
     ],
     werkdag_van: '09:00', werkdag_tot: '17:00', migratie_vanaf: 250, bevestigd: false,
   },
-  // Uit de opdracht van 28 nov 2026. Video per uur is bevestigd; foto per uur en de halve dagen zijn een voorstel (Nog te beslissen 4).
+  // Uit de opdracht van 28 nov 2026. Video en foto per uur zijn bevestigd (versie 3); de halve dagen zijn een voorstel.
+  // Community management per pakket (versie 3, fase 6): Klein € 125, Middel € 195, Groot € 295; fiche en prijzen nog een voorstel.
   media: {
     pakketten: [
-      { key: 'klein', naam: 'Klein', prijs: 595, posts: 4, reels: 0, stories: 0 },
-      { key: 'middel', naam: 'Middel', prijs: 1195, posts: 6, reels: 2, stories: 2 },
-      { key: 'groot', naam: 'Groot', prijs: 1495, posts: 10, reels: 4, stories: 4 },
+      { key: 'klein', naam: 'Klein', prijs: 595, posts: 4, reels: 0, stories: 0, community: 125 },
+      { key: 'middel', naam: 'Middel', prijs: 1195, posts: 6, reels: 2, stories: 2, community: 195 },
+      { key: 'groot', naam: 'Groot', prijs: 1495, posts: 10, reels: 4, stories: 4, community: 295 },
     ],
     inbegrepen: ['Strategie', 'Scripts', 'Contentkalender', 'Eén shoot per kwartaal'],
-    community_management: { naam: 'Community management', prijs: 195, uitleg: 'Reacties en berichten worden op werkdagen binnen 24 uur beantwoord.' },
+    community_management: { naam: 'Community management', uitleg: 'Reacties en berichten worden op werkdagen binnen 24 uur beantwoord.', bevestigd: false },
     losse_items: [
       { key: 'video_uur', naam: 'Video: per uur shooten, montage inbegrepen', prijs: 300, eenheid: 'uur', bevestigd: true },
-      { key: 'foto_uur', naam: 'Foto: per uur, nabewerking inbegrepen', prijs: 195, eenheid: 'uur', bevestigd: false },
-      { key: 'video_halve_dag', naam: 'Video: halve dag', prijs: 1200, eenheid: 'halve dag', bevestigd: false },
-      { key: 'foto_halve_dag', naam: 'Foto: halve dag', prijs: 780, eenheid: 'halve dag', bevestigd: false },
+      { key: 'foto_uur', naam: 'Foto: per uur shooten, nabewerking inbegrepen', prijs: 195, eenheid: 'uur', bevestigd: true },
+      { key: 'video_halve_dag', naam: 'Video: halve dag (4 uur)', prijs: 1200, eenheid: 'halve dag', bevestigd: false },
+      { key: 'foto_halve_dag', naam: 'Foto: halve dag (4 uur)', prijs: 780, eenheid: 'halve dag', bevestigd: false },
     ],
     goedkeuring_dagen: 7, rondes: 2, looptijd_eerste_maanden: 6, verlenging_maanden: 12, verlenging_template_id: null,
   },
   metricool: STANDAARD_METRICOOL,
   klanten: STANDAARD_KLANTEN,
   aanwerven: STANDAARD_AANWERVEN,
+  presets: STANDAARD_PRESETS,
 }
 
 // ── Nakijken ────────────────────────────────────────────────────────────────
@@ -331,10 +339,10 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
       return {
         pakketten: M.pakketten.map((std) => {
           const x = obj(rp.find((p) => obj(p).key === std.key))
-          return { key: std.key, naam: tekst(x.naam, std.naam, 30), prijs: getalOf(x.prijs, std.prijs, 0, 100_000), posts: Math.round(getalOf(x.posts, std.posts, 0, 200)), reels: Math.round(getalOf(x.reels, std.reels, 0, 200)), stories: Math.round(getalOf(x.stories, std.stories, 0, 200)) }
+          return { key: std.key, naam: tekst(x.naam, std.naam, 30), prijs: getalOf(x.prijs, std.prijs, 0, 100_000), posts: Math.round(getalOf(x.posts, std.posts, 0, 200)), reels: Math.round(getalOf(x.reels, std.reels, 0, 200)), stories: Math.round(getalOf(x.stories, std.stories, 0, 200)), community: getalOf(x.community, std.community, 0, 100_000) }
         }),
         inbegrepen: inbegrepen.length ? inbegrepen : M.inbegrepen,
-        community_management: { naam: tekst(cm.naam, M.community_management.naam, 60), prijs: getalOf(cm.prijs, M.community_management.prijs, 0, 100_000), uitleg: tekst(cm.uitleg, M.community_management.uitleg, 300) },
+        community_management: { naam: tekst(cm.naam, M.community_management.naam, 60), uitleg: tekst(cm.uitleg, M.community_management.uitleg, 300), bevestigd: cm.bevestigd === true },
         losse_items: M.losse_items.map((std) => {
           const x = obj(ri.find((p) => obj(p).key === std.key))
           return { key: std.key, naam: tekst(x.naam, std.naam, 80), prijs: getalOf(x.prijs, std.prijs, 0, 100_000), eenheid: tekst(x.eenheid, std.eenheid, 20), bevestigd: typeof x.bevestigd === 'boolean' ? x.bevestigd : std.bevestigd }
@@ -359,6 +367,7 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
     metricool: leesMetricool(r.metricool),
     klanten: leesKlanten(r.klanten),
     aanwerven: leesAanwerven(r.aanwerven),
+    presets: leesPresets(r.presets),
   }
 }
 

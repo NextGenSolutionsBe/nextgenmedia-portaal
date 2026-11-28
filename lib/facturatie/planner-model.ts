@@ -9,6 +9,8 @@ import { contractStand } from '@/lib/facturen/contract-stand'
 export type PlannerStatus = 'gepland' | 'te_versturen' | 'controle_vereist' | 'verstuurd' | 'betaald' | 'achterstallig' | 'geannuleerd' | 'gecrediteerd'
   // Factuur van een contract dat nog niet getekend is, of dat niet doorging.
   | 'wacht_op_contract' | 'contract_vervallen'
+  // Factuur die wacht op een goedkeuring in Opleveringen (branding: na het concept, bij oplevering; versie 3, fase 6a).
+  | 'wacht_op_oplevering'
 
 export const PLANNER_STATUSSEN: { key: PlannerStatus; label: string; cls: string; stip: string }[] = [
   // Sterk verschillende kleuren, altijd samen met tekst (en een icoon in de badge):
@@ -29,6 +31,8 @@ export const PLANNER_STATUSSEN: { key: PlannerStatus; label: string; cls: string
   //  · contract niet doorgegaan = grijs, telt nergens mee
   { key: 'wacht_op_contract', label: 'Wacht op handtekening contract', cls: 'bg-white text-blue-800 border-blue-300 border-dashed', stip: 'bg-blue-300' },
   { key: 'contract_vervallen', label: 'Contract niet doorgegaan', cls: 'bg-gray-100 text-gray-500 border-gray-200', stip: 'bg-gray-300' },
+  //  · wacht op goedkeuring in Opleveringen = blauw gestreept, nog niet te factureren
+  { key: 'wacht_op_oplevering', label: 'Wacht op goedkeuring in Opleveringen', cls: 'bg-white text-blue-800 border-blue-300 border-dashed', stip: 'bg-blue-300' },
 ]
 export const STATUS_INFO = Object.fromEntries(PLANNER_STATUSSEN.map((s) => [s.key, s])) as Record<PlannerStatus, (typeof PLANNER_STATUSSEN)[number]>
 
@@ -38,7 +42,7 @@ export const OPEN_STATUSSEN: PlannerStatus[] = ['gepland', 'te_versturen', 'cont
  * Telt nergens mee (niet als te factureren, niet als omzet): geannuleerd, en
  * facturen van een contract dat nog niet getekend is of niet doorging.
  */
-export const TELT_NIET: PlannerStatus[] = ['geannuleerd', 'gecrediteerd', 'wacht_op_contract', 'contract_vervallen']
+export const TELT_NIET: PlannerStatus[] = ['geannuleerd', 'gecrediteerd', 'wacht_op_contract', 'contract_vervallen', 'wacht_op_oplevering']
 export const teltNiet = (s: PlannerStatus): boolean => TELT_NIET.includes(s)
 
 /**
@@ -175,12 +179,14 @@ export const euro = (n: number): string => new Intl.NumberFormat('nl-BE', { styl
 export const euro2 = (n: number): string => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n)
 
 // ── Status bepalen (één regel voor alle bronnen) ────────────────────────────
-export function bepaalStatus(p: { ruweStatus: string | null | undefined; datum: string; ontbrekend: string[]; vandaag: string; contractStatus?: string | null }): PlannerStatus {
+export function bepaalStatus(p: { ruweStatus: string | null | undefined; datum: string; ontbrekend: string[]; vandaag: string; contractStatus?: string | null; wachtOp?: string | null }): PlannerStatus {
   const r = (p.ruweStatus ?? '').toLowerCase()
   if (r === 'geannuleerd') return 'geannuleerd'
   if (r === 'gecrediteerd') return 'gecrediteerd'
   if (r === 'betaald') return 'betaald'
   if (r === 'verstuurd' || r === 'gefactureerd' || r === 'afgehandeld') return 'verstuurd'
+  // Wacht de factuur op een goedkeuring in Opleveringen (invoices.wacht_op)? Dan nog niet te factureren.
+  if (p.wachtOp) return 'wacht_op_oplevering'
   // Hangt de factuur aan een contract? Pas te factureren zodra het getekend is.
   const stand = contractStand(p.contractStatus)
   if (stand === 'vervallen') return 'contract_vervallen'
@@ -386,7 +392,7 @@ export function dagTotalen(momenten: Moment[]): Map<string, { aantal: number; be
 }
 
 export type Sortering = { veld: 'datum' | 'klant' | 'bedrag' | 'status'; richting: 'asc' | 'desc' }
-const STATUS_VOLGORDE: PlannerStatus[] = ['achterstallig', 'te_versturen', 'controle_vereist', 'gepland', 'verstuurd', 'betaald', 'wacht_op_contract', 'geannuleerd', 'gecrediteerd', 'contract_vervallen']
+const STATUS_VOLGORDE: PlannerStatus[] = ['achterstallig', 'te_versturen', 'controle_vereist', 'gepland', 'verstuurd', 'betaald', 'wacht_op_contract', 'wacht_op_oplevering', 'geannuleerd', 'gecrediteerd', 'contract_vervallen']
 export function sorteer(momenten: Moment[], s: Sortering): Moment[] {
   const r = s.richting === 'asc' ? 1 : -1
   return [...momenten].sort((a, b) => {

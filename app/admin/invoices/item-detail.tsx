@@ -112,6 +112,18 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
             </div>
           )}
 
+          {status === 'wacht_op_oplevering' && (
+            <div className="rounded-xl border border-blue-200 bg-blue-50 text-blue-900 p-3 text-sm flex items-start justify-between gap-3 flex-wrap">
+              <span>{data.wacht_op === 'branding_oplevering' ? 'Deze factuur komt bij Te factureren zodra de oplevering in Opleveringen goedgekeurd is.' : 'Deze factuur komt bij Te factureren zodra het concept in Opleveringen goedgekeurd is.'}</span>
+              <button type="button" disabled={bezig} onClick={async () => {
+                if (!data.invoice_id || !confirm('Nu al klaarzetten bij Te factureren? De factuurdatum wordt vandaag.')) return
+                setBezig(true)
+                try { const r = await fetch('/api/admin/invoices/branding', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ invoice_id: data.invoice_id }) }); const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Mislukt'); toast.success('Staat bij Te factureren.'); onGewijzigd(); await laad() }
+                catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
+              }} className="btn-secondary text-xs">Nu klaarzetten</button>
+            </div>
+          )}
+
           {tab === 'te_factureren' && (
             <div className="rounded-xl border-2 border-[#166534]/30 bg-green-50/40 p-3 space-y-2">
               <div className="grid sm:grid-cols-[1fr_auto] gap-2 items-end">

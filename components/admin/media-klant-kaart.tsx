@@ -9,7 +9,7 @@ import type { MediaPakket } from '@/lib/werking/instellingen'
 type Klant = { media_pakket: string | null; media_opties: string[]; media_start: string | null; media_start_bron: string | null; stil_akkoord: boolean; stil_akkoord_sinds: string | null }
 type Antwoord = {
   klant: Klant; socialActief: boolean; kanAanpassen: boolean
-  instellingen: { pakketten: MediaPakket[]; community_management: { naam: string; prijs: number }; goedkeuring_dagen: number; rondes: number }
+  instellingen: { pakketten: MediaPakket[]; community_management: { naam: string }; goedkeuring_dagen: number; rondes: number }
 }
 
 const EUR = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
@@ -103,7 +103,8 @@ export function MediaKlantKaart({ clientId }: { clientId: string }) {
         </div>
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={form.community} disabled={!a.kanAanpassen} onChange={(e) => setForm({ ...form, community: e.target.checked })} />
-          <span>{I.community_management.naam} <span className="text-gray-500">(+ {EUR(I.community_management.prijs)}/maand)</span></span>
+          {/* Versie 3: de prijs van Community management hangt af van het pakket. */}
+          <span>{I.community_management.naam}{(() => { const p = I.pakketten.find((x) => x.key === form.pakket); return p ? <span className="text-gray-500"> (+ {EUR(p.community)}/maand)</span> : null })()}</span>
         </label>
         {a.kanAanpassen && gewijzigd && (
           <div className="flex gap-2">

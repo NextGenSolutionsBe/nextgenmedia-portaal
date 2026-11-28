@@ -100,6 +100,9 @@ export async function planFacturenUitContract(admin: Admin, contractId: string, 
   if (TESTKLANT.test(String(k?.company_name ?? '').trim())) return { status: 'overgeslagen', reden: 'Testklant' }
   const al = await bestaandeFacturatie(admin, contractId)
   if (al > 0) return { status: 'al_gepland', aantal: al }
+  // Zette de brandingofferte van dit project al de facturen van het schema klaar? Dan niet nog eens (versie 3, fase 6a).
+  const branding = await import('@/lib/branding/server').then((m) => m.brandingFacturenVoorContract(admin, contractId)).catch(() => 0)
+  if (branding > 0) return { status: 'al_gepland', aantal: branding }
 
   const { plan, contract } = await berekenPlan(admin, contractId)
   const status = String(contract.status ?? '')

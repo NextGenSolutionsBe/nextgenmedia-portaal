@@ -5,6 +5,7 @@ import { DOMEINEN, WERK_SOORTEN, MATEN, JURIDISCH, leesWerking, eindUur, auditPr
 import type { Ctx } from './instellingen-client'
 import { Kop, OpslaanBalk, Groep, Veld, Getal, INP } from './ui'
 import { WerkingV3Groepen } from './sectie-werking-v3'
+import { GroepPresets } from './werking-presets'
 
 /**
  * Werking (28 nov 2026): de afspraken van de nieuwe werking als instellingen.
@@ -235,12 +236,13 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
           {v.media.pakketten.map((p, i) => {
             const zetP = (w: Partial<typeof p>) => zet('media', { pakketten: v.media.pakketten.map((x, j) => (j === i ? { ...x, ...w } : x)) })
             return (
-              <div key={p.key} className="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
+              <div key={p.key} className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
                 <Veld label="Pakket"><input className={INP} value={p.naam} maxLength={30} disabled={uit} onChange={(e) => zetP({ naam: e.target.value })} /></Veld>
                 <Getal label="Prijs" eenheid="€" value={p.prijs} min={0} onChange={(w) => zetP({ prijs: w })} />
                 <Getal label="Posts" value={p.posts} min={0} onChange={(w) => zetP({ posts: w })} />
                 <Getal label="Reels" value={p.reels} min={0} onChange={(w) => zetP({ reels: w })} />
                 <Getal label="Extra stories" value={p.stories} min={0} onChange={(w) => zetP({ stories: w })} />
+                <Getal label={v.media.community_management.naam} eenheid="€/maand" value={p.community} min={0} onChange={(w) => zetP({ community: w })} />
               </div>
             )
           })}
@@ -249,11 +251,16 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
           <textarea className={INP} rows={3} disabled={uit} value={v.media.inbegrepen.join('\n')} onChange={(e) => zet('media', { inbegrepen: e.target.value.split('\n') })} />
         </Veld>
         <Rij>
-          <Getal label={v.media.community_management.naam} eenheid="€/maand" value={v.media.community_management.prijs} min={0} onChange={(w) => zet('media', { community_management: { ...v.media.community_management, prijs: w } })} hint={v.media.community_management.uitleg} />
+          <Veld label={`${v.media.community_management.naam}: wat de klant krijgt`} hint={v.media.community_management.bevestigd ? 'Bevestigd. De prijs staat per pakket hierboven.' : 'Voorstel, nog te bevestigen. De prijs staat per pakket hierboven.'}>
+            <input className={INP} value={v.media.community_management.uitleg} maxLength={300} disabled={uit} onChange={(e) => zet('media', { community_management: { ...v.media.community_management, uitleg: e.target.value } })} />
+          </Veld>
+          <Veld label="Community management bevestigd">
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.media.community_management.bevestigd} disabled={uit} onChange={(e) => zet('media', { community_management: { ...v.media.community_management, bevestigd: e.target.checked } })} />Prijzen en fiche goedgekeurd</label>
+          </Veld>
           <Getal label="Goedkeuring" eenheid="dagen" value={v.media.goedkeuring_dagen} min={1} max={60} onChange={(w) => zet('media', { goedkeuring_dagen: w })} hint="Zo lang heeft de klant om goed te keuren." />
           <Getal label="Aanpassingsrondes per post" value={v.media.rondes} min={0} max={10} onChange={(w) => zet('media', { rondes: w })} hint="Een ronde meer vraagt een bevestiging van het team." />
-          <Getal label="Eerste contract" eenheid="maanden" value={v.media.looptijd_eerste_maanden} min={1} onChange={(w) => zet('media', { looptijd_eerste_maanden: w })} />
-          <Getal label="Verlenging" eenheid="maanden" value={v.media.verlenging_maanden} min={1} onChange={(w) => zet('media', { verlenging_maanden: w })} />
+          <Getal label="Eerste contract" eenheid="maanden" value={v.media.looptijd_eerste_maanden} min={1} onChange={(w) => zet('media', { looptijd_eerste_maanden: w })} hint="Social media: het eerste contract." />
+          <Getal label="Daarna telkens" eenheid="maanden" value={v.media.verlenging_maanden} min={1} onChange={(w) => zet('media', { verlenging_maanden: w })} hint="Elke verlenging. Het verlengingsgesprek stelt dit voor." />
           <Veld label="Template voor de verlenging (id)" hint="Uit Klantcontracten → Templates. Leeg = je kiest de template zelf."><input className={INP} value={v.media.verlenging_template_id ?? ''} disabled={uit} onChange={(e) => zet('media', { verlenging_template_id: e.target.value.trim() || null })} /></Veld>
         </Rij>
         <div className="mt-3 space-y-2">
@@ -267,6 +274,8 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
           ))}
         </div>
       </Groep>
+
+      <GroepPresets v={v.presets} uit={uit} zet={(p) => setV((x) => ({ ...x, presets: p }))} />
 
       <Groep titel="Care-pakketten (Solutions)">
         <p className="text-[12px] text-gray-500 -mt-1 mb-2">{v.care.bevestigd ? 'Bevestigd.' : 'Dit is het voorstel uit de opdracht en nog niet bevestigd.'} Reactietijd in werkuren: één werkdag = de werkuren hieronder.</p>

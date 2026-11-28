@@ -33,6 +33,9 @@ export async function POST(req: NextRequest) {
     const signer_name = (b.signer_name as string)?.trim() || null
     const signer_email = (b.signer_email as string)?.trim() || null
     const expires_at = (b.expires_at as string) || null
+    // Looptijd (bv. het voorstel van het verlengingsgesprek): enkel geldige datums, tot na van.
+    const isDag = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+    const looptijd = isDag(b.start_date) && isDag(b.end_date) && b.end_date >= b.start_date ? { start_date: b.start_date, end_date: b.end_date } : {}
     const title = (b.title as string)?.trim()
     // Elk contract heeft een type; niets meegegeven → 'Niet toegewezen'.
     const contract_type = typeVanContract(b.contract_type)
@@ -63,6 +66,7 @@ export async function POST(req: NextRequest) {
         signer_name,
         signer_email,
         expires_at,
+        ...looptijd,
         detected_fields: Array.isArray(tpl.detected_fields) ? tpl.detected_fields : [],
         sig_page: tpl.sig_page ?? 1,
         sig_x_pct: tpl.sig_x_pct ?? 5,
