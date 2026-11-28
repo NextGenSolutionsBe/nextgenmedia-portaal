@@ -8,6 +8,7 @@ import { WerkingV3Groepen } from './sectie-werking-v3'
 import { GroepPresets } from './werking-presets'
 import { GroepUitvoering } from './groep-uitvoering'
 import { GroepMedewerkers } from './groep-medewerkers'
+import { KlantcontactGroep } from './werking-verkoop-v3'
 
 /**
  * Werking (28 nov 2026): de afspraken van de nieuwe werking als instellingen.
@@ -183,14 +184,16 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
       </Groep>
 
       <Groep titel="Doelen">
-        <p className="text-[12px] text-gray-500 -mt-1 mb-2">De doelcalculator in Cijfers van Solutions rekent met de echte cijfers van de laatste 13 weken. Een aanname telt enkel als er nog te weinig cijfers zijn.</p>
+        <p className="text-[12px] text-gray-500 -mt-1 mb-2">De doelcalculator in Cijfers van Solutions rekent met de echte cijfers van de laatste 13 weken. Een schatting telt enkel als er nog te weinig cijfers zijn.</p>
         <Rij>
           <Veld label="Belletjes Solutions tellen vanaf" hint="Het doel per week (Scorecard) telt pas vanaf deze maandag."><input type="date" className={INP} value={v.doelen.belletjes_start} disabled={uit} onChange={(e) => zet('doelen', { belletjes_start: e.target.value || v.doelen.belletjes_start })} /></Veld>
           <Getal label="Echte cijfers vanaf" eenheid="gevallen" value={v.doelen.min_gegevens} min={1} max={100} onChange={(w) => zet('doelen', { min_gegevens: w })} hint="Minder gevallen in een stap = het doel of de aanname telt." />
           <Getal label="Doel belletje → afspraak" eenheid="%" value={v.doelen.trechter_doel.belletje_afspraak} min={0.1} max={100} stap={0.1} onChange={(w) => zet('doelen', { trechter_doel: { ...v.doelen.trechter_doel, belletje_afspraak: w } })} />
           <Getal label="Doel afspraak → voorstel" eenheid="%" value={v.doelen.trechter_doel.afspraak_voorstel} min={1} max={100} onChange={(w) => zet('doelen', { trechter_doel: { ...v.doelen.trechter_doel, afspraak_voorstel: w } })} />
-          <LeegGetal label="Aanname voorstel → audit" eenheid="%" disabled={uit} value={v.doelen.aannames.voorstel_audit} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, voorstel_audit: w } })} />
-          <LeegGetal label="Aanname audit → implementatie" eenheid="%" disabled={uit} value={v.doelen.aannames.audit_implementatie} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, audit_implementatie: w } })} />
+          <LeegGetal label="Schatting voorstel → audit: voorzichtig" eenheid="%" disabled={uit} value={v.doelen.aannames.voorstel_audit} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, voorstel_audit: w } })} hint="Twee scenario's naast elkaar in de doelcalculator." />
+          <LeegGetal label="Schatting voorstel → audit: goed" eenheid="%" disabled={uit} value={v.doelen.aannames.voorstel_audit_goed} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, voorstel_audit_goed: w } })} />
+          <LeegGetal label="Schatting audit → bouw" eenheid="%" disabled={uit} value={v.doelen.aannames.audit_implementatie} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, audit_implementatie: w } })} />
+          <LeegGetal label="Schatting omzet per klant" eenheid="€" disabled={uit} value={v.doelen.aannames.omzet_per_klant} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, omzet_per_klant: w } })} hint="Telt zolang workflows per klant of prijs per workflow leeg zijn." />
           <LeegGetal label="Aanname workflows per klant" disabled={uit} value={v.doelen.aannames.workflows_per_klant} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, workflows_per_klant: w } })} />
           <LeegGetal label="Aanname prijs per workflow" eenheid="€" disabled={uit} value={v.doelen.aannames.prijs_per_workflow} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, prijs_per_workflow: w } })} />
         </Rij>
@@ -209,6 +212,8 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
           {!uit && <button type="button" className="btn-secondary text-xs" onClick={() => { const laatste = v.doelen.jaardoelen[v.doelen.jaardoelen.length - 1]; zet('doelen', { jaardoelen: [...v.doelen.jaardoelen, { jaar: (laatste?.jaar ?? new Date().getFullYear()) + 1, bedrag: laatste?.bedrag ?? 0 }] }) }}>Jaardoel toevoegen</button>}
         </div>
       </Groep>
+
+      <KlantcontactGroep v={v.klantcontact} zet={(w) => zet('klantcontact', w)} uit={uit} />
 
       <Groep titel="Juridische teksten">
         <p className="text-[12px] text-gray-500 -mt-1 mb-2">Jullie schrijven ze met de jurist. Een tekst verschijnt pas waar hij hoort als tekst én versie ingevuld zijn; tot dan blijft alles zoals het was. Een nieuwe versie = de klant aanvaardt die versie bij de volgende ondertekening.</p>

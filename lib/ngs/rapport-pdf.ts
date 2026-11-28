@@ -16,7 +16,12 @@ const A4 = { w: 595.28, h: 841.89 }
 const M = 48
 const eur = (n: number) => `€ ${n.toLocaleString('nl-BE', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`
 
-export async function maakRapportPdf(o: { klant: string; datum: string; workflows: KlantWorkflow[]; handelsnaam: string; nazorgWeken?: number | null }): Promise<Uint8Array> {
+/** Het akkoord van de klant (werking versie 3): wie, wanneer, welke workflows, de handtekening. */
+export type RapportAkkoordPdf = { naam: string | null; op: string; via: string | null; workflows: { naam: string; prijs: number | null }[]; totaal: number; handtekening: Uint8Array | null }
+
+const VIA: Record<string, string> = { app: 'getekend in de app', mail: 'aanvaard per mail', papier: 'getekend op papier', bestelbon: 'aanvaard via een bestelbon' }
+
+export async function maakRapportPdf(o: { klant: string; datum: string; workflows: KlantWorkflow[]; handelsnaam: string; nazorgWeken?: number | null; akkoord?: RapportAkkoordPdf | null }): Promise<Uint8Array> {
   const pdf = await PDFDocument.create()
   pdf.setTitle(`Auditrapport ${o.klant}`)
   pdf.setProducer('NextGen Agency')
@@ -76,6 +81,29 @@ export async function maakRapportPdf(o: { klant: string; datum: string; workflow
 
   ruimte(60)
   tekst(`Elke oplossing heeft een interface of minstens een logboek, zodat je altijd ziet wat er gebeurde. Na de bouw volgt een oplevering met video en ${o.nazorgWeken ? `${o.nazorgWeken} ${o.nazorgWeken === 1 ? 'week' : 'weken'} nazorg` : 'nazorg'}.`, f.font, 9.5, NGS_PDF.tekst)
+
+  // Het akkoord: welke workflows de klant nam, wie tekende en wanneer.
+  if (o.akkoord) {
+    const a = o.akkoord
+    ruimte(150)
+    y -= 6
+    monoLabel(page, f.mono, 'Akkoord', M, y, 9, NGS_PDF.blauw)
+    y -= 18
+    tekst(`${a.naam ?? 'De klant'} koos ${a.workflows.length === 1 ? 'deze workflow' : `deze ${a.workflows.length} workflows`} (${VIA[a.via ?? 'app'] ?? 'getekend'} op ${a.op}):`, f.nadruk, 10.5)
+    for (const w of a.workflows) tekst(`·  ${w.naam}${w.prijs ? `: ${eur(w.prijs)} excl. btw` : ''}`, f.font, 10.5)
+    tekst(`Samen: ${eur(a.totaal)} excl. btw`, f.vet, 11)
+    if (a.handtekening) {
+      try {
+        const beeld = await pdf.embedPng(a.handtekening)
+        const h = 60, b = Math.min(220, (beeld.width / beeld.height) * h)
+        ruimte(h + 20)
+        y -= h
+        page.drawImage(beeld, { x: M, y, width: b, height: h })
+        y -= 14
+        tekst(`${a.naam ?? ''} · ${a.op}`, f.font, 9, NGS_PDF.tekst)
+      } catch { /* zonder beeld: de regels hierboven blijven het bewijs */ }
+    }
+  }
 
   // Voet op elke pagina.
   const n = pdf.getPageCount()

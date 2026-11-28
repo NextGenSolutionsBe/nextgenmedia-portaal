@@ -38,14 +38,20 @@ export type AbmBedrijf = AbmRij & {
 // ── Notities en gesprekken (26 nov 2026) ────────────────────────────────────
 
 export type AbmUitkomst = 'niet_opgenomen' | 'voicemail' | 'terugbellen' | 'gesproken' | 'interesse'
+/**
+ * De keuzes voor een nieuwe belnotitie (ABM en de opvolging van Solutions).
+ * Geen voicemail meer (werking versie 3, fase 5): bij "Niet opgenomen" stuur je
+ * een sms. Oude notities met "Voicemail ingesproken" blijven leesbaar (ALLE_UITKOMSTEN).
+ */
 export const UITKOMSTEN: { key: AbmUitkomst; label: string }[] = [
   { key: 'niet_opgenomen', label: 'Niet opgenomen' },
-  { key: 'voicemail', label: 'Voicemail ingesproken' },
   { key: 'terugbellen', label: 'Terugbellen' },
   { key: 'gesproken', label: 'Gesproken' },
   { key: 'interesse', label: 'Interesse' },
 ]
-export const uitkomstLabel = (u: string | null | undefined) => UITKOMSTEN.find((x) => x.key === u)?.label ?? null
+/** Ook de oude uitkomsten, om bestaande notities te tonen. */
+export const ALLE_UITKOMSTEN: { key: AbmUitkomst; label: string }[] = [...UITKOMSTEN.slice(0, 1), { key: 'voicemail', label: 'Voicemail ingesproken' }, ...UITKOMSTEN.slice(1)]
+export const uitkomstLabel = (u: string | null | undefined) => ALLE_UITKOMSTEN.find((x) => x.key === u)?.label ?? null
 export type AbmNotitie = { id: string; abm_id: string; soort: 'notitie' | 'gesprek'; uitkomst: AbmUitkomst | null; telefoon: string | null; tekst: string | null; door: string | null; created_at: string }
 
 /** Een notitie of gesprek nakijken. Een gesprek mag zonder tekst (enkel de uitkomst). */

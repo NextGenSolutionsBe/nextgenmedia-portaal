@@ -2,6 +2,8 @@
 
 import { bronNaam } from '@/lib/sales/bronnen'
 import { DoorgevenKnop } from '@/components/admin/doorgeven-knop'
+import { DoorverwezenDoor } from '@/components/admin/doorverwezen-door'
+import { isDoorverwezen } from '@/lib/sales/doorverwijzing'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -416,6 +418,8 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
               {c.bron && !BRONNEN.some((b) => b.key === c.bron) && <option value={c.bron}>{bronNaam(c.bron)}</option>}
             </select>
           </div>
+          {/* Bron Doorverwezen (werking versie 3): wie ons aanraadde; bij de handtekening een cadeautaak in de agenda. */}
+          {o && isDoorverwezen(c.bron) && <div className="px-5"><DoorverwezenDoor api="/api/admin/opdrachten/doorverwijzing" waarbij={{ opdracht_id: o.id }} /></div>}
 
           {/* Taken: elke taak komt in ClickUp, toegewezen aan de verantwoordelijke. */}
           {o && (

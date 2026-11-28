@@ -46,6 +46,8 @@ export type MailContext =
   | { type: 'ngs_workflow'; workflowId: string }
   // Sparrapport (Meeting Inplanner): de link naar het rapport in de klantapp. Pas na echt versturen ziet de klant het.
   | { type: 'sparrapport'; rapportId: string }
+  // NextGenSolutions: het auditrapport naar de klant. De knop opent een persoonlijke link (kiezen en tekenen), aangemaakt bij het versturen.
+  | { type: 'ngs_rapport'; dealId: string }
 
 /** Resultaat van een gelukte verzending (of van een eerder gelukte, bij dezelfde verzendpoging). */
 export type MailVerstuurd = { id: string | null; verstuurd_op: string | null; al_verstuurd?: boolean }
@@ -148,7 +150,7 @@ export function MailDialog({ context, onClose, onSent }: { context: MailContext;
     (async () => {
       try {
         // Een meetingmail vertrekt uit de meeting zelf, niet uit een template.
-        const tpl = context.type === 'meeting' || context.type === 'offerte' || context.type === 'algemeen_contract' || context.type === 'shoot' || context.type === 'project' || context.type === 'ngs_workflow' || context.type === 'sparrapport' ? { templates: [] } : await (await fetch('/api/admin/email/templates')).json()
+        const tpl = context.type === 'meeting' || context.type === 'offerte' || context.type === 'algemeen_contract' || context.type === 'shoot' || context.type === 'project' || context.type === 'ngs_workflow' || context.type === 'sparrapport' || context.type === 'ngs_rapport' ? { templates: [] } : await (await fetch('/api/admin/email/templates')).json()
         const eigen = (tpl.templates ?? []) as Template[]
         // De ingebouwde template van deze soort tonen zolang er geen eigen versie van bestaat.
         const extra = context.type === 'client' && !eigen.some((t) => t.kind === context.kind) ? ingebouwd(context.kind) : null
@@ -262,6 +264,12 @@ export function MailDialog({ context, onClose, onSent }: { context: MailContext;
           if (!r.ok) throw new Error(j.error || 'Laden mislukt')
           setToEmail(j.aan ?? ''); setSubject(j.onderwerp); setBody(j.tekst); setCtaText(j.knop); setCtaLink(j.link)
           setSparKlant(j.client_id ?? null)
+        } else if (context.type === 'ngs_rapport') {
+          const r = await fetch(`/api/admin/nextgensolutions/deals/${context.dealId}/rapport`, { cache: 'no-store' })
+          const j = await r.json()
+          if (!r.ok) throw new Error(j.error || 'Laden mislukt')
+          setToEmail(j.aan ?? ''); setSubject(j.onderwerp); setBody(j.tekst); setCtaText(j.knop)
+          setCtaLink(`${window.location.origin}/rapport/(persoonlijke link, aangemaakt bij het versturen)`); setMerk('nextgensolutions')
         } else if (context.type === 'project') {
           const r = await fetch(`/api/admin/opdrachten/${context.opdrachtId}/mail`, { cache: 'no-store' })
           const j = await r.json()
@@ -285,7 +293,7 @@ export function MailDialog({ context, onClose, onSent }: { context: MailContext;
         } else {
           setToEmail(context.toEmail ?? '')
         }
-      } catch (e) { setError(e instanceof Error && (context.type === 'meeting' || context.type === 'klantaccount' || context.type === 'shoot' || context.type === 'project' || context.type === 'ngs_workflow' || context.type === 'sparrapport') ? e.message : 'Laden mislukt') } finally { setLoadingCtx(false) }
+      } catch (e) { setError(e instanceof Error && (context.type === 'meeting' || context.type === 'klantaccount' || context.type === 'shoot' || context.type === 'project' || context.type === 'ngs_workflow' || context.type === 'sparrapport' || context.type === 'ngs_rapport') ? e.message : 'Laden mislukt') } finally { setLoadingCtx(false) }
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -375,6 +383,11 @@ export function MailDialog({ context, onClose, onSent }: { context: MailContext;
         res = await fetch(`/api/admin/algemene-contracten/${context.contractId}/mail`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ to_email: toEmail, subject, body, cta_text: ctaText || null, verzend_sleutel: sleutel, merk, bijlage }),
+        })
+      } else if (context.type === 'ngs_rapport') {
+        res = await fetch(`/api/admin/nextgensolutions/deals/${context.dealId}/rapport`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ to_email: toEmail, subject, body, cta_text: ctaText || null, verzend_sleutel: sleutel }),
         })
       } else if (context.type === 'offerte') {
         res = await fetch(`/api/admin/offertes/${context.offerteId}/send-mail`, {

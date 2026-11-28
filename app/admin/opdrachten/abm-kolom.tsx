@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { ChevronLeft, ChevronRight, Crosshair, Download, ExternalLink, FileSignature, FileText, Loader2, Phone, Plus, Search, Trash2, Upload, UserPlus, CalendarClock, ArrowRight, X, ThumbsDown, RotateCcw, Copy, Mail, User, StickyNote, Pencil } from 'lucide-react'
+import { SmsKnop } from '@/components/admin/sms-knop'
+import { smsTekst } from '@/lib/sales/sms'
 import { ABM_KOLOMMEN, UITKOMSTEN, rijenUitTabel, leesCsv, voorbeeldCsv, belNummers, netNummer, opvolgLabel, uitkomstLabel, type AbmBedrijf, type AbmNotitie, type AbmRij, type AbmUitkomst, type AbmVeld } from '@/lib/abm'
 import { snelleDatums } from '@/lib/sales/lead-taken'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
@@ -313,6 +315,7 @@ function BedrijfDetail({ b, onSluit, onVernieuw, onInteresse }: { b: Bedrijf; on
   const [wie, setWie] = useState<string>('')
   const [clientId, setClientId] = useState<string | null>(b.client_id ?? null)
   const [notities, setNotities] = useState<AbmNotitie[] | null>(null)
+  const [sms, setSms] = useState<{ sjabloon: string | null; afzender: string | null }>({ sjabloon: null, afzender: null })
   const [tekst, setTekst] = useState('')
   const [gesprek, setGesprek] = useState<{ weergave: string; tel: string } | null>(null)
   const [uitkomst, setUitkomst] = useState<AbmUitkomst | null>(null)
@@ -331,7 +334,7 @@ function BedrijfDetail({ b, onSluit, onVernieuw, onInteresse }: { b: Bedrijf; on
 
   useEffect(() => {
     let weg = false
-    fetch(`/api/admin/abm?notities=${b.id}`, { cache: 'no-store' }).then((r) => r.json()).then((j) => { if (!weg) setNotities(j.notities ?? []) }).catch(() => { if (!weg) setNotities([]) })
+    fetch(`/api/admin/abm?notities=${b.id}`, { cache: 'no-store' }).then((r) => r.json()).then((j) => { if (!weg) { setNotities(j.notities ?? []); if (j.sms) setSms(j.sms) } }).catch(() => { if (!weg) setNotities([]) })
     return () => { weg = true }
   }, [b.id])
 
@@ -468,6 +471,11 @@ function BedrijfDetail({ b, onSluit, onVernieuw, onInteresse }: { b: Bedrijf; on
               className={`rounded-full border px-2.5 py-1 text-xs font-medium ${uitkomst === u.key ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-700 border-gray-200 hover:border-gray-400'}`}>{u.label}</button>
           ))}
         </div>
+        {/* Geen voicemail (werking versie 3): bij Niet opgenomen een sms met een voorgestelde tekst. Er vertrekt niets vanzelf. */}
+        {uitkomst === 'niet_opgenomen' && (
+          <SmsKnop tel={gesprek?.tel ?? nummers[0]?.tel ?? null}
+            tekst={smsTekst(sms.sjabloon, { voornaam: b.contactpersoon, afzender: sms.afzender, bedrijf: voor === 'nextgensolutions' ? 'NextGenSolutions' : voor === 'nextgenmedia' ? 'NextGenMedia' : null })} />
+        )}
         <div className="relative">
           <textarea ref={notitieVak} rows={3} value={tekst} onChange={(e) => setTekst(e.target.value)}
             onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); void voegToe() } }}

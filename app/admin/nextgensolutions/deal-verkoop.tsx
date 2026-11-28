@@ -7,6 +7,10 @@ import { AlertTriangle, CalendarPlus, Check, FileText, Loader2, Phone } from 'lu
 import { NieuweTaak } from '@/components/admin/clickup-taken'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { UITKOMSTEN } from '@/lib/abm'
+import { SmsKnop } from '@/components/admin/sms-knop'
+import { smsTekst } from '@/lib/sales/sms'
+import { beslisserBeantwoord } from '@/lib/ngs/verkoop-v3'
+import { BeslisserBlok } from './deal-v3'
 import { AUDIT_STAPPEN, leesChecklist, presentatieMinuten, faseLabel, type Deal } from '@/lib/ngs/model'
 import { auditPrijs, type WerkingInstellingen } from '@/lib/werking/instellingen'
 import type { Vervolg } from '@/lib/ngs/server'
@@ -66,7 +70,7 @@ export function VoorstelKnop({ deal, heeftVervolg }: { deal: Deal; heeftVervolg:
  * Na een gelogde belpoging stelt de app de volgende opvolgtaak voor (standaard
  * 7 dagen later, Instellingen → Werking); de datum pas je aan, de taak maak je zelf.
  */
-export function BelpogingBlok({ deal, onVernieuw }: { deal: Deal; onVernieuw: () => void }) {
+export function BelpogingBlok({ deal, onVernieuw, ik = null, smsSjabloon = null }: { deal: Deal; onVernieuw: () => void; ik?: string | null; smsSjabloon?: string | null }) {
   const [uitkomst, setUitkomst] = useState<string>('')
   const [tekst, setTekst] = useState('')
   const [bezig, setBezig] = useState(false)
@@ -91,6 +95,8 @@ export function BelpogingBlok({ deal, onVernieuw }: { deal: Deal; onVernieuw: ()
     <section className="rounded-xl border border-gray-100 p-3.5 space-y-2.5">
       <div className="text-sm font-semibold inline-flex items-center gap-1.5"><Phone className="h-4 w-4" />Belpoging</div>
       <div className="flex gap-1.5 flex-wrap">{UITKOMSTEN.map((u) => <Chip key={u.key} aan={uitkomst === u.key} onClick={() => setUitkomst(u.key)}>{u.label}</Chip>)}</div>
+      {/* Geen voicemail (werking versie 3): bij Niet opgenomen een sms. Er vertrekt niets vanzelf. */}
+      {uitkomst === 'niet_opgenomen' && <SmsKnop tel={deal.telefoon} tekst={smsTekst(smsSjabloon, { voornaam: deal.contactpersoon, afzender: ik, bedrijf: 'NextGenSolutions' })} />}
       <div className="relative">
         <textarea rows={2} className={`${inp} pr-10`} value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder="Wat werd er gezegd? (optioneel)" />
         <div className="absolute right-1.5 top-1.5"><DicteerKnop klein zet={(f) => setTekst(f)} context={deal.bedrijf} /></div>
@@ -140,11 +146,14 @@ export function AuditBlok({ deal, verkoop, onVernieuw }: { deal: Deal; verkoop: 
 export function NaarVoorstel({ deal, onKlaar }: { deal: Deal; onKlaar: (m: string) => void }) {
   const [hand, setHand] = useState(lokaal(deal.vervolg_op ?? null))
   const [bezig, setBezig] = useState(false)
+  // Werking versie 3: zonder antwoord op "wie beslist" geen Voorstel (de server weigert ook).
+  const [beslist, setBeslist] = useState(beslisserBeantwoord(deal))
   const verplaats = async (met: boolean) => {
     setBezig(true)
     try { await post({ actie: 'verplaats', id: deal.id, naar: 'voorstel', ...(met && hand ? { vervolg_op: new Date(hand).toISOString() } : {}) }); onKlaar(`${deal.bedrijf} staat in Voorstel.`) }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); setBezig(false) }
   }
+  if (!beslist) return <BeslisserBlok deal={deal} onBewaard={() => setBeslist(true)} />
   return (
     <div className="space-y-3">
       <p className="text-sm text-gray-700">Plan in het gesprek meteen de vervolgafspraak. Het voorstel stuur je vooraf.</p>

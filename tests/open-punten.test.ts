@@ -98,15 +98,13 @@ test('ABM: gesprekken per bedrijf, zonder bedrijf telt enkel het totaal', () => 
   assert.equal(a[0].solutions, 1)
 })
 
-test('klantapp Solutions: stories pas zichtbaar vanaf Wacht op akkoord, goedkeuren tot de review', () => {
+test('klantapp Solutions: geen user stories en geen goedkeuring meer (werking versie 3, achter een vlag)', () => {
   assert.equal(klantZietStories('briefing'), false)
   assert.equal(klantZietStories('user_stories'), false)
-  assert.equal(klantZietStories('akkoord'), true)
-  assert.equal(klantZietStories('care'), true)
-  assert.equal(magKlantGoedkeuren('akkoord', { klant_akkoord_op: null }), true)
-  assert.equal(magKlantGoedkeuren('review', { klant_akkoord_op: null }), true)
-  assert.equal(magKlantGoedkeuren('klaar', { klant_akkoord_op: null }), false)
-  assert.equal(magKlantGoedkeuren('akkoord', { klant_akkoord_op: '2026-11-27T10:00:00Z' }), false)
+  assert.equal(klantZietStories('bouw'), false)
+  assert.equal(klantZietStories('care'), false)
+  assert.equal(magKlantGoedkeuren('bouw', { klant_akkoord_op: null }), false)
+  assert.equal(magKlantGoedkeuren('review', { klant_akkoord_op: null }), false)
 })
 
 console.log(`\n${n} tests geslaagd`)

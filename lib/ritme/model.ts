@@ -9,6 +9,7 @@
 
 export type CijferKey =
   | 'belletjes_solutions' | 'afspraken_solutions' | 'voorstellen_solutions' | 'audits_verkocht' | 'workflows_opgeleverd' | 'care_per_maand'
+  | 'belletjes_media' | 'afspraken_media' | 'afspraken_gezet_door'
   | 'nieuwe_media_klanten' | 'terugkerend_media' | 'content_op_schema' | 'tijd_tot_goedkeuring'
   | 'gefactureerd' | 'nieuwe_projecten' | 'offertes_verstuurd' | 'offertes_aanvaard' | 'contracten_getekend'
   | 'solutions_gewonnen' | 'klantmeetings' | 'abm_gesprekken' | 'opleveringen_gedeeld' | 'aanvragen'
@@ -21,10 +22,14 @@ export const CIJFERS: { key: CijferKey; label: string; euro?: boolean; eenheid?:
   // Nieuwe werking fase 8 (28 nov 2026), per eigenaar.
   { key: 'belletjes_solutions', label: 'Belletjes Solutions', uitleg: 'Belnotities met een uitkomst bij ABM-bedrijven "Voor: NextGenSolutions". Het doel geldt vanaf de startweek in Instellingen → Werking → Doelen.' },
   { key: 'afspraken_solutions', label: 'Afspraken Solutions', uitleg: 'Deals die in Afspraak kwamen in de Pipeline van Solutions.' },
+  // Werking versie 3, fase 5: wie de afspraken voor Solutions zet, als aparte lijn (zo kiezen jullie later bij wie ze tellen).
+  { key: 'afspraken_gezet_door', label: 'Afspraken Solutions gezet door de verantwoordelijke Media', uitleg: 'Deals van Solutions die in Afspraak kwamen en waar "Afspraak gezet door" de verantwoordelijke van Media is. Ze tellen ook in Afspraken Solutions.' },
   { key: 'voorstellen_solutions', label: 'Voorstellen', uitleg: 'Deals die naar Voorstel gingen.' },
   { key: 'audits_verkocht', label: 'Audits verkocht', uitleg: 'Deals die naar Audit gingen.' },
   { key: 'workflows_opgeleverd', label: 'Workflows opgeleverd', uitleg: 'Workflows die naar Oplevering gingen.' },
   { key: 'care_per_maand', label: 'Care per maand', euro: true, stand: true, uitleg: 'Maandbedrag van de lopende Care-contracten op het einde van de week.' },
+  { key: 'belletjes_media', label: 'Belletjes Media', uitleg: 'Belnotities met een uitkomst bij ABM-bedrijven "Voor: NextGenMedia". Het doel geldt vanaf de startweek in Instellingen → Werking → Doelen.' },
+  { key: 'afspraken_media', label: 'Afspraken Media', uitleg: 'Verkoopafspraken in Calendar voor NextGenMedia, op de dag dat ze gezet werden (niet geannuleerd).' },
   { key: 'nieuwe_media_klanten', label: 'Nieuwe Media-klanten', uitleg: 'Klanten die hun eerste contract van NextGenMedia tekenden.' },
   { key: 'terugkerend_media', label: 'Terugkerende omzet Media', euro: true, stand: true, uitleg: 'Maandbedrag van de lopende maandreeksen van NextGenMedia op het einde van de week.' },
   { key: 'content_op_schema', label: 'Content op schema', eenheid: '%', stand: true, uitleg: 'Voor de maand na de week: wat gepland stond tegenover wat afgesproken is (pakket van de klant, anders de standaard-deliverables).' },
@@ -44,8 +49,17 @@ export const CIJFERS: { key: CijferKey; label: string; euro?: boolean; eenheid?:
 export type CijferInstelling = { eigenaar: string | null; doel: number | null; aan: boolean }
 export type ScorecardInstellingen = Record<CijferKey, CijferInstelling>
 
+/**
+ * Cijfers waarvan de eigenaar de verantwoordelijke van een domein is (Instellingen
+ * → Werking), nooit een vaste naam (werking versie 3, fase 5). Die eigenaar
+ * verandert mee met het domein; in Eigenaars en doelen pas je enkel het doel aan.
+ */
+export const EIGENAAR_DOMEIN: Partial<Record<CijferKey, 'media' | 'solutions'>> = { belletjes_media: 'media', afspraken_media: 'media', afspraken_gezet_door: 'media' }
+
 /** Beginwaarden uit de opdracht van 28 nov 2026; wat in Eigenaars en doelen bewaard is, gaat voor. */
-export const STANDAARD_SCORECARD: Partial<Record<CijferKey, { eigenaar: string; doel?: number }>> = {
+export const STANDAARD_SCORECARD: Partial<Record<CijferKey, { eigenaar?: string; doel?: number }>> = {
+  // Werking versie 3, fase 5: 150 belletjes en 10 afspraken per week (voorstel) voor Media.
+  belletjes_media: { doel: 150 }, afspraken_media: { doel: 10 },
   belletjes_solutions: { eigenaar: 'Marco', doel: 150 }, afspraken_solutions: { eigenaar: 'Marco', doel: 10 }, voorstellen_solutions: { eigenaar: 'Marco', doel: 10 },
   audits_verkocht: { eigenaar: 'Marco' }, workflows_opgeleverd: { eigenaar: 'Marco' }, care_per_maand: { eigenaar: 'Marco' },
   gefactureerd: { eigenaar: 'Bram' }, nieuwe_media_klanten: { eigenaar: 'Bram' }, terugkerend_media: { eigenaar: 'Bram' }, contracten_getekend: { eigenaar: 'Bram' },

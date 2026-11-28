@@ -17,6 +17,7 @@ import {
   type AfspraakGegevens,
 } from '@/lib/sales/afspraak-sync'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { afspraakHerinneringBijwerken } from '@/lib/meetings/server'
 import { controleerVrij } from '@/lib/meetings/kalender-server'
 
@@ -216,6 +217,12 @@ export async function POST(req: NextRequest) {
     if (apptErr || !appt) {
       const dup = /exclusion|overlap|sales_appt_no_overlap/i.test(apptErr?.message ?? '')
       return NextResponse.json({ error: dup ? 'Er staat al een afspraak op dit moment.' : 'Afspraak opslaan mislukt' }, { status: 409 })
+    }
+    // Werking versie 3: wie de afspraak zette (scorecard). Standaard wie boekt; vóór de migratie zonder.
+    {
+      const gekozen = String(b.gezetDoor ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)
+      const gezetDoor = gekozen || (await leesAdminIdentiteit().catch(() => null))?.naam || actor.email || null
+      if (gezetDoor) await admin.from('sales_appointments').update({ gezet_door: gezetDoor }).eq('id', appt.id).then(() => null, () => null)
     }
 
     // 2b) Nacontrole over de ZUSTER-agenda's. De exclusion-constraint werkt per

@@ -3,11 +3,11 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import type { SolutionsDoelen } from '@/lib/ritme/doelen-server'
-import type { Bron } from '@/lib/ritme/doelen'
+import { SCENARIO_LABEL, type Bron, type Calculator } from '@/lib/ritme/doelen'
 
 const eur = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
 const getal = (n: number) => n.toLocaleString('nl-BE', { maximumFractionDigits: 1 })
-const BRON: Record<Bron, string> = { gegevens: 'uit de cijfers', doel: 'doel, nog te weinig cijfers', aanname: 'aanname' }
+const BRON: Record<Bron, string> = { gegevens: 'uit de cijfers', doel: 'doel, nog te weinig cijfers', aanname: 'schatting' }
 const datum = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 
 /**
@@ -72,39 +72,56 @@ export function DoelenBlok({ d }: { d: SolutionsDoelen }) {
               <div className="rounded-lg border border-gray-200 p-2"><div className="text-[11px] text-gray-500">Nieuw nodig</div><div className="text-base sm:text-lg font-semibold tabular-nums">{eur(c.nieuwNodig)}</div></div>
             </div>
 
-            {c.nodig ? (
-              <>
-                <div className={`rounded-lg p-3 text-sm ${c.volstaat === false ? 'bg-red-50 border border-red-200 text-red-800' : c.volstaat ? 'bg-green-50 border border-green-200 text-[#166534]' : 'border border-gray-200'}`}>
-                  {c.doelBelletjes
-                    ? c.volstaat
-                      ? <><strong>{getal(c.doelBelletjes)} belletjes per week volstaan</strong> voor {eur(c.jaardoel)} in {c.jaar}. Nodig: {c.nodig.belletjes} per week.</>
-                      : <><strong>{getal(c.doelBelletjes)} belletjes per week volstaan niet</strong> voor {eur(c.jaardoel)} in {c.jaar}. Nodig: {c.nodig.belletjes} per week.</>
-                    : <>Nodig voor {eur(c.jaardoel)} in {c.jaar}: {c.nodig.belletjes} belletjes per week.</>}
-                </div>
-                <div className="text-xs text-gray-500">Per week nodig</div>
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-center">
-                  {[['Belletjes', c.nodig.belletjes], ['Afspraken', c.nodig.afspraken], ['Voorstellen', c.nodig.voorstellen], ['Audits', c.nodig.audits], ['Klanten', c.nodig.klanten], ['Workflows bouwen', c.nodig.workflows]].map(([l, n]) => (
-                    <div key={l as string} className="rounded-lg border border-gray-200 px-1 py-2"><div className="font-semibold tabular-nums">{getal(n as number)}</div><div className="text-[10px] text-gray-500 leading-tight">{l}</div></div>
-                  ))}
-                </div>
-                <p className="text-sm">Met het ritme van nu ({getal(c.ritme.belletjesPerWeek)} belletjes per week) verwachten we {c.ritme.verwacht === null ? '—' : eur(c.ritme.verwacht)} in {c.jaar}, terugkerend inbegrepen.</p>
-              </>
-            ) : (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-                Nog niet te zeggen of {c.doelBelletjes ? `${getal(c.doelBelletjes)} belletjes per week` : 'het ritme'} volstaat. Er zijn te weinig cijfers voor: {c.ontbreekt.join(', ')}. Vul een aanname in bij <Link href="/admin/instellingen?tab=werking" className="underline">Instellingen → Werking → Doelen</Link>, of wacht tot er genoeg deals door de trechter gingen.
-              </div>
-            )}
+            <div className="grid sm:grid-cols-2 gap-2">
+              <ScenarioKaart c={c} />
+              <ScenarioKaart c={c.goed} />
+            </div>
             <ul className="text-[11px] text-gray-500 space-y-0.5">
-              {([['belletje_afspraak', 'Belletje → afspraak'], ['afspraak_voorstel', 'Afspraak → voorstel'], ['voorstel_audit', 'Voorstel → audit'], ['audit_implementatie', 'Audit → implementatie']] as const).map(([k, l]) => {
+              {([['belletje_afspraak', 'Belletje → afspraak'], ['afspraak_voorstel', 'Afspraak → voorstel'], ['audit_implementatie', 'Audit → bouw']] as const).map(([k, l]) => {
                 const g = c.conversies[k]
                 return <li key={k}>{l}: {g ? `${getal(g.waarde)}% (${BRON[g.bron]})` : 'ontbreekt'}</li>
               })}
-              <li>Workflows per klant: {c.workflowsPerKlant ? `${getal(c.workflowsPerKlant.waarde)} (${BRON[c.workflowsPerKlant.bron]})` : 'ontbreekt'}</li>
-              <li>Prijs per workflow: {c.prijsPerWorkflow ? `${eur(c.prijsPerWorkflow.waarde)} (${BRON[c.prijsPerWorkflow.bron]})` : 'ontbreekt'}</li>
+              <li>Voorstel → audit: {c.conversies.voorstel_audit ? `${getal(c.conversies.voorstel_audit.waarde)}%` : 'ontbreekt'} voorzichtig, {c.goed.conversies.voorstel_audit ? `${getal(c.goed.conversies.voorstel_audit.waarde)}%` : 'ontbreekt'} goed{c.conversies.voorstel_audit ? ` (${BRON[c.conversies.voorstel_audit.bron]})` : ''}</li>
+              <li>Workflows per klant: {c.workflowsPerKlant ? `${getal(c.workflowsPerKlant.waarde)} (${BRON[c.workflowsPerKlant.bron]})` : 'nog geen'}</li>
+              <li>Prijs per workflow: {c.prijsPerWorkflow ? `${eur(c.prijsPerWorkflow.waarde)} (${BRON[c.prijsPerWorkflow.bron]})` : 'nog geen'}</li>
+              <li>Omzet per klant: {c.omzetPerKlant ? `${eur(c.omzetPerKlant.waarde)} (${c.workflowsPerKlant && c.prijsPerWorkflow ? 'workflows × prijs' : BRON[c.omzetPerKlant.bron]})` : 'ontbreekt'}</li>
             </ul>
+            {(Object.values(c.conversies).some((g) => g?.bron === 'aanname') || c.omzetPerKlant?.bron === 'aanname') && (
+              <p className="text-[11px] text-amber-800">Een schatting telt tot er genoeg echte cijfers zijn. Aanpassen in <Link href="/admin/instellingen?tab=werking" className="underline">Instellingen → Werking → Doelen</Link>.</p>
+            )}
           </>
         )}
       </section>
+    </div>
+  )
+}
+
+/** Eén scenario van de calculator (voorzichtig of goed): wat er per week nodig is en of het doel van de belletjes volstaat. */
+function ScenarioKaart({ c }: { c: Calculator }) {
+  const va = c.conversies.voorstel_audit
+  return (
+    <div className="rounded-lg border border-gray-200 p-3 space-y-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-sm font-semibold">{SCENARIO_LABEL[c.scenario]}</span>
+        <span className="text-[11px] text-gray-500">voorstel → audit {va ? `${getal(va.waarde)}%` : '—'}</span>
+      </div>
+      {c.nodig ? (
+        <>
+          <div className={`rounded-md px-2.5 py-2 text-xs ${c.volstaat === false ? 'bg-red-50 border border-red-200 text-red-800' : c.volstaat ? 'bg-green-50 border border-green-200 text-[#166534]' : 'border border-gray-200'}`}>
+            {c.doelBelletjes
+              ? <><strong>{getal(c.doelBelletjes)} belletjes per week {c.volstaat ? 'volstaan' : 'volstaan niet'}</strong>. Nodig: {c.nodig.belletjes}.</>
+              : <>Nodig: {c.nodig.belletjes} belletjes per week.</>}
+          </div>
+          <div className="grid grid-cols-3 gap-1.5 text-center">
+            {([['Afspraken', c.nodig.afspraken], ['Voorstellen', c.nodig.voorstellen], ['Audits', c.nodig.audits], ['Klanten', c.nodig.klanten], ['Workflows', c.nodig.workflows]] as [string, number | null][]).filter(([, n]) => n !== null).map(([l, n]) => (
+              <div key={l} className="rounded-md border border-gray-100 px-1 py-1.5"><div className="text-sm font-semibold tabular-nums">{getal(n as number)}</div><div className="text-[10px] text-gray-500 leading-tight">{l} / week</div></div>
+            ))}
+          </div>
+          <p className="text-xs text-gray-600">Met het ritme van nu ({getal(c.ritme.belletjesPerWeek)} belletjes per week): {c.ritme.verwacht === null ? '—' : eur(c.ritme.verwacht)} in {c.jaar}.</p>
+        </>
+      ) : (
+        <p className="text-xs text-amber-900">Te weinig cijfers voor: {c.ontbreekt.join(', ')}.</p>
+      )}
     </div>
   )
 }
