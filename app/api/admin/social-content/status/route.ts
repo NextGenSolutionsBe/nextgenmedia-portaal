@@ -5,6 +5,8 @@ import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/s
 import { revalidatePath } from 'next/cache'
 import { leesMedia } from '@/lib/content/stil-akkoord-server'
 import { extraRondeOpen } from '@/lib/contentplanning/kwartaal'
+import { waitUntil } from '@vercel/functions'
+import { planRonde } from '@/lib/content/metricool-plannen-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -52,6 +54,8 @@ export async function POST(req: NextRequest) {
       revalidatePath('/portal')
     } catch { }
 
+    // De stand in Metricool volgt de status (goedgekeurd = inplannen, terug naar concept = terugzetten).
+    if (rij) waitUntil(planRonde(admin, { itemIds: [String(id)] }).catch((e) => console.error('[metricool:plannen]', e)))
     return NextResponse.json({ ok: true, item: rij ? { status: rij.status, goedkeuring_deadline: rij.goedkeuring_deadline, stil_goedgekeurd_op: rij.stil_goedgekeurd_op, rondes: rij.rondes } : null })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

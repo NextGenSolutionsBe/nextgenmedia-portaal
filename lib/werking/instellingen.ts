@@ -1,3 +1,4 @@
+import { STANDAARD_METRICOOL, STANDAARD_KLANTEN, STANDAARD_AANWERVEN, leesMetricool, leesKlanten, leesAanwerven, type MetricoolInstellingen, type KlantenInstellingen, type AanwervenInstellingen } from './v3-instellingen'
 /**
  * Instellingen van de nieuwe werking (28 nov 2026, docs/nieuwe-werking-plan.md).
  * Eén sleutel in app_settings: `werking`. Elke waarde heeft een beginwaarde en
@@ -73,6 +74,12 @@ export type WerkingInstellingen = {
   care: { pakketten: CarePakket[]; werkdag_van: string; werkdag_tot: string; migratie_vanaf: number; bevestigd: boolean }
   /** Media (fase 7): pakketten social media, Community management, losse foto en video, goedkeuring en looptijd. */
   media: MediaInstellingen
+  /** Versie 3, fase 7: goedgekeurde posts inplannen in Metricool. */
+  metricool: MetricoolInstellingen
+  /** Versie 3, fase 8: klanten en betalingen. */
+  klanten: KlantenInstellingen
+  /** Versie 3, fase 9: aanwerven na rode weken. */
+  aanwerven: AanwervenInstellingen
 }
 
 /** Bouwcapaciteit (fase 8): hoeveel dagen per week iemand bouwt en hoeveel workflows tegelijk. Leeg = nog niet ingesteld. */
@@ -192,6 +199,9 @@ export const STANDAARD_WERKING: WerkingInstellingen = {
     ],
     goedkeuring_dagen: 7, rondes: 2, looptijd_eerste_maanden: 6, verlenging_maanden: 12, verlenging_template_id: null,
   },
+  metricool: STANDAARD_METRICOOL,
+  klanten: STANDAARD_KLANTEN,
+  aanwerven: STANDAARD_AANWERVEN,
 }
 
 // ── Nakijken ────────────────────────────────────────────────────────────────
@@ -345,6 +355,9 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
         bevestigd: cr.bevestigd === true,
       }
     })(),
+    metricool: leesMetricool(r.metricool),
+    klanten: leesKlanten(r.klanten),
+    aanwerven: leesAanwerven(r.aanwerven),
   }
 }
 

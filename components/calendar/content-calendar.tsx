@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { ymd } from '@/lib/utils'
 import { STIL_LABEL, deadlineZin, effectieveDeadline, extraRondeOpen } from '@/lib/contentplanning/kwartaal'
+import { MetricoolBlok } from './metricool-blok'
 import { planningkleur, nuInBrussel, PLANNING_STIJL, type Planningkleur } from '@/lib/content/planning-kleur'
 import { KANAAL_SLUGS, KANALEN, kanaalLabel, normaliseerKanalen, publicatieKanalen } from '@/lib/social-platforms'
 import { KanaalLabels } from './kanaal-labels'
@@ -922,6 +923,7 @@ function ScriptPanel({
             {isAdmin ? `Deadline klant: ${deadlineZin(deadline, false).replace('Keur goed voor ', '').replace(/\.$/, '')}${goedkeuring?.stilAkkoord ? ' · daarna goedgekeurd (geen reactie)' : ''}` : deadlineZin(deadline, !!goedkeuring?.stilAkkoord)}
           </p>
         )}
+        {isAdmin && <MetricoolBlok itemId={item.id} itemStatus={item.status} />}
         {deadline && !isAdmin && goedkeuring?.stilAkkoord && goedkeuring.clausule && (
           <details className="-mt-2">
             <summary className="text-[11px] text-gray-500 underline underline-offset-2 cursor-pointer">Wat betekent dit?</summary>

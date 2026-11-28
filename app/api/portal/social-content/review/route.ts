@@ -7,6 +7,8 @@ import { revalidatePath } from 'next/cache'
 import { notifyClientScriptActivity } from '@/lib/admin-alerts'
 import { logPortalAction } from '@/lib/portal-auth'
 import { leesMedia } from '@/lib/content/stil-akkoord-server'
+import { waitUntil } from '@vercel/functions'
+import { planRonde } from '@/lib/content/metricool-plannen-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -73,6 +75,8 @@ export async function POST(req: NextRequest) {
     // Boven het aantal aanpassingsrondes (Instellingen → Werking → Media) bevestigt het team eerst de extra ronde.
     const max = decision === 'changes_requested' ? (await leesMedia(admin)).rondes : 0
     const ronde = Number((rij as { rondes?: number }).rondes ?? 0)
+    // Goedgekeurd of net niet meer: Metricool volgt na het antwoord (fase 7, versie 3). Nooit een mail.
+    waitUntil(planRonde(admin, { itemIds: [oud.id] }).catch((e) => console.error('[metricool:plannen]', e)))
     return NextResponse.json({ ok: true, ronde, extraRonde: decision === 'changes_requested' && ronde > max, rondesInbegrepen: max })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

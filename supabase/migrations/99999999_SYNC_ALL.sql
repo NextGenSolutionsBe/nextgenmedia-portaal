@@ -9518,3 +9518,14 @@ values ('werking', jsonb_build_object(
   'capaciteit', jsonb_build_array(jsonb_build_object('naam','Jonathan','dagen',null,'tegelijk',null))
 ))
 on conflict (key) do nothing;
+
+-- ── Werking versie 3, fase 7 (28 nov 2026): goedgekeurde posts inplannen in Metricool ──
+ALTER TABLE public.social_content_items ADD COLUMN IF NOT EXISTS metricool_post_id text;
+ALTER TABLE public.social_content_items ADD COLUMN IF NOT EXISTS metricool_uuid text;
+ALTER TABLE public.social_content_items ADD COLUMN IF NOT EXISTS metricool_status text;
+ALTER TABLE public.social_content_items ADD COLUMN IF NOT EXISTS metricool_fout text;
+ALTER TABLE public.social_content_items ADD COLUMN IF NOT EXISTS metricool_gepland_voor text;
+ALTER TABLE public.social_content_items ADD COLUMN IF NOT EXISTS metricool_netwerken text[];
+ALTER TABLE public.social_content_items ADD COLUMN IF NOT EXISTS metricool_poging_op timestamptz;
+CREATE INDEX IF NOT EXISTS social_content_items_metricool ON public.social_content_items(metricool_status) WHERE metricool_status IS NOT NULL;
+-- Scheduler (elke 10 minuten): SELECT cron.schedule('metricool-plannen', '*/10 * * * *', $$ SELECT net.http_post(url := 'https://app.nextgenmedia.be/api/cron/metricool-plannen', headers := jsonb_build_object('Content-Type','application/json','x-sync-secret',(SELECT waarde FROM public.cron_geheimen WHERE sleutel = 'klantmeetings')), body := '{}'::jsonb, timeout_milliseconds := 58000); $$);

@@ -355,6 +355,20 @@ export async function buildNotifications(): Promise<Notif[]> {
     } catch { /* tabellen bestaan pas na de migratie */ }
   })
 
+  // Metricool (versie 3, fase 7): goedgekeurde posts die niet ingepland raakten, per klant.
+  blok(async (out) => {
+    try {
+      const { metricoolProblemen } = await import('@/lib/content/metricool-plannen-server')
+      for (const p of await metricoolProblemen(admin)) {
+        out.push({
+          id: `metricool:plannen:${p.client_id}:${p.eerste}:${p.aantal}`, kind: 'content', priority: 'high',
+          title: `Metricool: ${p.aantal} goedgekeurde post${p.aantal === 1 ? '' : 's'} van ${p.klant} niet ingepland. ${p.reden}`.slice(0, 220),
+          date: p.eerste, href: `/admin/services/social-media?client=${p.client_id}`,
+        })
+      }
+    } catch { /* kolommen bestaan pas na de migratie */ }
+  })
+
   // Bouwcapaciteit (nieuwe werking fase 8): meer workflows gepland of in bouw dan iemand aankan.
   blok(async (out) => {
     try {

@@ -89,15 +89,16 @@ test('Mail: voornaam uit de klantgegevens en het aantal dagen uit dezelfde deadl
   assert.equal(aantalDagenTekst('2026-10-19', '2026-10-19'), 'tot vanavond')
 })
 
-test('Template "Content klaar voor goedkeuring": de tekst van Kiara, zonder placeholders in de verstuurde mail', () => {
+// Versie 3 (28 nov 2026): geen namen in vaste teksten, en de app plant pas na de goedkeuring in Metricool.
+test('Template "Content klaar voor goedkeuring": zonder naam, zonder placeholders in de verstuurde mail', () => {
   const t = DEFAULT_TEMPLATES.find((x) => x.kind === 'goedkeuring_aanvraag')!
   assert.equal(t.subject, 'Content klaar voor goedkeuring')
   for (const p of ['{{voornaam}}', '{{aantal_dagen}}']) assert.ok(PLACEHOLDERS.includes(p), p)
   const vars = { voornaam: voornaam('Vera Verheyen'), aantal_dagen: aantalDagenTekst('2026-10-19', '2026-10-14'), scripts_link: 'https://app/portal/social-media' }
   const body = renderTemplate(t.body, vars)
   assert.ok(body.startsWith('Hey Vera,'))
-  assert.match(body, /We hebben de content zonet ingepland in Metricool\. Je hebt nog 5 dagen om alles te bekijken en goed te keuren\./)
-  assert.match(body, /Vriendelijke groeten,\nKiara\nNextGenMedia$/)
+  assert.match(body, /staat klaar in je contentkalender\. Je hebt nog 5 dagen om alles te bekijken en goed te keuren\./)
+  assert.match(body, /Vriendelijke groeten,\nHet team van NextGenMedia$/)
   assert.doesNotMatch(body + renderTemplate(t.subject, vars), /\{\{|\[voornaam\]|\[aantal dagen\]/)
   assert.equal(renderTemplate(t.cta_link, vars), 'https://app/portal/social-media')
 })
