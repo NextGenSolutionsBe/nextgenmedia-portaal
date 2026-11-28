@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, insertResilient } from '@/lib/supabase/server'
-import { magIk } from '@/lib/instellingen/laden'
+import { magIk, leesInstellingen } from '@/lib/instellingen/laden'
+import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import { dubbelSleutel, normaliseerRij, controleerNotitie, uitkomstLabel, type AbmBedrijf, type AbmNotitie } from '@/lib/abm'
@@ -21,7 +22,7 @@ const HINT = 'Account-based marketing vereist een database-migratie (abm_bedrijv
  *  POST { actie: 'klant', id }      → klant aanmaken (of de bestaande koppelen) voor offerte, contract, meeting of klantaccount.
  *  POST { actie: 'opdracht', id, opdracht_id } → gekoppeld aan de kaart in Opvolging.
  *  POST { actie: 'geen_interesse', id } / { actie: 'terug', id } → naar het vuilbakje "Geen interesse" en terug (niets wordt verwijderd).
- *  GET  ?notities=<id>              → de notities en gesprekken van één bedrijf (nieuwste eerst).
+ *  GET  ?notities=<id>              → de notities en gesprekken van één bedrijf (nieuwste eerst), met de sms na een gemist belletje (sjabloon en afzender).
  *  POST { actie: 'notitie', id, tekst?, uitkomst?, telefoon?, opvolgen_op? } → notitie of gesprek bijzetten (en eventueel de opvolgdatum).
  *  POST { actie: 'notitie_weg', id, notitie_id }
  *  POST { actie: 'opvolgen', id, opvolgen_op: 'YYYY-MM-DD' | null }
@@ -34,9 +35,15 @@ export async function GET(req: NextRequest) {
     const een = req.nextUrl.searchParams.get('notities')
     if (een) {
       if (!UUID.test(een)) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
-      const { data, error } = await admin.from('abm_notities').select('*').eq('abm_id', een).order('created_at', { ascending: false }).limit(500)
-      if (error) return NextResponse.json({ notities: [], hint: /abm_notities|schema cache/.test(error.message) ? 'Notities vereisen een database-migratie (abm_notities).' : error.message })
-      return NextResponse.json({ notities: data ?? [] })
+      const [{ data, error }, inst, ident] = await Promise.all([
+        admin.from('abm_notities').select('*').eq('abm_id', een).order('created_at', { ascending: false }).limit(500),
+        leesInstellingen().catch(() => null),
+        leesAdminIdentiteit().catch(() => null),
+      ])
+      // Werking versie 3: geen voicemail; bij Niet opgenomen een sms (voorgestelde tekst, er vertrekt niets vanzelf).
+      const sms = { sjabloon: inst?.werking.klantcontact.sms_tekst ?? null, afzender: ident?.naam ?? null }
+      if (error) return NextResponse.json({ notities: [], sms, hint: /abm_notities|schema cache/.test(error.message) ? 'Notities vereisen een database-migratie (abm_notities).' : error.message })
+      return NextResponse.json({ notities: data ?? [], sms })
     }
     // Tegelijk: de bedrijven en per bedrijf de laatste notitie (voor de kaart).
     const [{ data, error }, { data: nots }] = await Promise.all([

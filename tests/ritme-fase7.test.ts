@@ -10,8 +10,8 @@ import { sorteerInstructies, controleerInstructie } from '../lib/team/werkinstru
 let n = 0
 const test = (naam: string, f: () => void) => { f(); n++; console.log(`  ✓ ${naam}`) }
 
-test('scorecard: twintig cijfers (tien bij in de nieuwe werking fase 8), instellingen netjes', () => {
-  assert.equal(CIJFERS.length, 20)
+test('scorecard: drieëntwintig cijfers (tien bij in fase 8, drie van Media in versie 3), instellingen netjes', () => {
+  assert.equal(CIJFERS.length, 23)
   const s = leesScorecard({ gefactureerd: { eigenaar: ' Marco ', doel: '25000' }, aanvragen: { aan: false } })
   assert.deepEqual(s.gefactureerd, { eigenaar: 'Marco', doel: 25000, aan: true })
   assert.equal(s.aanvragen.aan, false)

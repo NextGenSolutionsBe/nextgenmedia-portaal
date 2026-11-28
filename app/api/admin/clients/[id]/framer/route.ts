@@ -6,6 +6,9 @@ import { framerConfigured } from '@/lib/framer-cms'
 import { importFramerCms } from '@/lib/cms-import'
 import { encryptSecret } from '@/lib/crypto'
 import { maintenanceStatus } from '@/lib/maintenance'
+import { isOnderhoudPakket } from '@/lib/werking/uitvoering'
+import { leesInstellingen } from '@/lib/instellingen/laden'
+import { standVoorKlant } from '@/lib/website-onderhoud-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -33,6 +36,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       collections = data ?? []
     } catch { /* tabel mogelijk nog niet gemigreerd */ }
 
+    // Website-onderhoud met uren (werking versie 3, fase 6b): pakket, database en de stand van deze maand.
+    const [inst, stand] = await Promise.all([leesInstellingen(), standVoorKlant(admin, client).catch(() => null)])
     return NextResponse.json({
       platform: client.website_platform ?? '',
       adminUrl: client.website_admin_url ?? '',
@@ -45,6 +50,10 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
         startDate: client.maintenance_start_date ?? '',
         months: client.maintenance_months ?? 12,
         status: maintenanceStatus(client),
+        pakket: client.onderhoud_pakket ?? '',
+        database: !!client.onderhoud_database,
+        stand,
+        pakketten: inst.werking.uitvoering.onderhoud.pakketten,
       },
       collections,
     })
@@ -89,12 +98,20 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       }
       // Instellingen gewijzigd → herinnering mag opnieuw uitgaan voor de nieuwe einddatum.
       patch.maintenance_reminder_sent_for = null
+      if (m.pakket !== undefined) patch.onderhoud_pakket = isOnderhoudPakket(m.pakket) ? m.pakket : null
+      if (typeof m.database === 'boolean') patch.onderhoud_database = m.database
     }
 
     if (Object.keys(patch).length === 0) return NextResponse.json({ ok: true })
 
-    const { error } = await admin.from('clients').update(patch).eq('id', id)
-    if (error) throw new Error(error.message)
+    // Veerkrachtig: een kolom die (nog) niet gemigreerd is, valt weg.
+    for (let i = 0; i < 4; i++) {
+      const { error } = await admin.from('clients').update(patch).eq('id', id)
+      if (!error) break
+      const kol = String(error.message || '').match(/Could not find the '([^']+)' column/)?.[1]
+      if (kol && kol in patch) { delete patch[kol]; continue }
+      throw new Error(error.message)
+    }
 
     // CMS meteen ophalen wanneer de koppeling compleet is en het CMS aan staat.
     let imported: { collections: number; items: number } | null = null

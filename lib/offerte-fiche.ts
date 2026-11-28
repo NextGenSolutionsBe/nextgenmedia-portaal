@@ -12,6 +12,8 @@
  * wat er ingevuld werd.
  */
 
+import type { SchemaStap } from './werking/presets'
+
 export type VeldSoort = 'tekst' | 'lang' | 'getal' | 'bedrag' | 'datum' | 'janee' | 'keuzes' | 'keuze'
 
 export type Veld = {
@@ -37,6 +39,8 @@ export type DienstFiche = { key: DienstFicheKey; titel: string; kort: string; ve
 export type DienstFicheKey = 'social_media' | 'video_foto' | 'website' | 'ads' | 'seo' | 'branding' | 'email' | 'consultancy' | 'ai'
 
 const nietInbegrepen = (ph = 'Bv. advertentiebudget, drukwerk, extra draaidagen'): Veld => ({ key: 'niet_inbegrepen', label: 'Niet inbegrepen', soort: 'lang', ph, breed: true })
+/** Wat inbegrepen is, één per regel (een preset vult dit in; versie 3, fase 6a). Op de offerte bij Inbegrepen. */
+const inbegrepenVeld: Veld = { key: 'inbegrepen', label: 'Inbegrepen', soort: 'lang', ph: 'Eén per regel', breed: true }
 const rapportering: Veld = { key: 'rapportering', label: 'Rapportering', soort: 'janee', bijJa: { key: 'rapportering_freq', label: 'Frequentie', soort: 'tekst', ph: 'Bv. maandelijks' } }
 
 /** 1. Algemene klant- en offertegegevens. De klant zelf kies je bovenaan. */
@@ -54,7 +58,7 @@ export const ALGEMEEN: Veld[] = [
   { key: 'feedback_contact', label: 'Contactpersoon voor feedback en goedkeuring', soort: 'tekst', breed: true },
 ]
 
-export const DIENST_FICHES: DienstFiche[] = [
+export const DIENST_FICHES: DienstFiche[] = ([
   {
     key: 'social_media', titel: 'Social media beheer', kort: 'sociale media',
     velden: [
@@ -160,6 +164,8 @@ export const DIENST_FICHES: DienstFiche[] = [
   {
     key: 'branding', titel: 'Branding en grafisch ontwerp', kort: 'grafisch ontwerp',
     velden: [
+      { key: 'pakket', label: 'Gekozen pakket', soort: 'tekst', ph: 'Bv. Compleet' },
+      { key: 'doorlooptijd', label: 'Doorlooptijd', soort: 'tekst', ph: 'Bv. 6 tot 8 weken' },
       { key: 'type', label: 'Type opdracht', soort: 'keuzes', opties: ['Logo', 'Brand guide', 'Rebranding', 'Campagnevisuals', 'Drukwerk'], breed: true },
       { key: 'onderdelen', label: 'Onderdelen inbegrepen', soort: 'lang', ph: 'Bv. logo, kleurenpalet, typografie, visitekaartje', breed: true },
       { key: 'concepten', label: 'Eerste concepten', soort: 'getal' },
@@ -168,6 +174,7 @@ export const DIENST_FICHES: DienstFiche[] = [
       { key: 'drukwerk', label: 'Drukwerk', soort: 'janee' },
       { key: 'drukkosten', label: 'Druk- of productiekosten', soort: 'janee' },
       { key: 'bronbestanden', label: 'Bronbestanden', soort: 'janee' },
+      { key: 'pakketten_overzicht', label: 'Onze pakketten', soort: 'lang', breed: true },
       nietInbegrepen('Bv. druk- en productiekosten'),
     ],
   },
@@ -214,7 +221,13 @@ export const DIENST_FICHES: DienstFiche[] = [
       nietInbegrepen('Bv. abonnementen van externe tools'),
     ],
   },
-]
+] as DienstFiche[]).map((f) => ({ ...f, velden: metInbegrepen(f.velden) }))
+
+/** Elke fiche krijgt het veld Inbegrepen, net voor Niet inbegrepen. */
+function metInbegrepen(velden: Veld[]): Veld[] {
+  const i = velden.findIndex((v) => v.key === 'niet_inbegrepen')
+  return i < 0 ? [...velden, inbegrepenVeld] : [...velden.slice(0, i), inbegrepenVeld, ...velden.slice(i)]
+}
 
 /** Dienst op de projectkaart (lib/opdrachten-kanban DIENSTEN) per fiche. */
 export const FICHE_NAAR_DIENST: Record<DienstFicheKey, string> = {
@@ -238,7 +251,20 @@ export const PRIJS: Veld[] = [
 ]
 
 export type Waarden = Record<string, string | string[]>
-export type ExtraLijn = { omschrijving: string; bedrag: string }
+/**
+ * Een eigen prijslijn. Zonder `per_maand` eenmalig (zoals vroeger). Met
+ * `per_maand` het bedrag × `maanden` (leeg = de maanden van het prijsblok).
+ * `preset` = de preset waaruit de lijn komt (Instellingen → Werking), `schema`
+ * het betaalschema van een brandingpakket, `upgrade_van` de vorige
+ * brandingofferte bij de upgradegarantie. Oude offertes hebben enkel
+ * omschrijving en bedrag en blijven precies zoals ze waren.
+ */
+export type ExtraLijn = { omschrijving: string; bedrag: string; per_maand?: boolean; maanden?: string; preset?: string; schema?: SchemaStap[]; upgrade_van?: string }
+
+/** Komt de lijn uit een preset Ads? Dan geen opstartkost en het advertentiebudget nooit via ons. */
+export const isAdsLijn = (e: Pick<ExtraLijn, 'preset'>) => /^ads_/.test(e.preset ?? '')
+/** Een preset "op maat" (geen prijs in de instellingen): de prijs vul je zelf in. */
+export const OP_MAAT_PRESETS = ['website_maat']
 
 export type OfferteInhoud = {
   algemeen: Waarden
@@ -307,11 +333,28 @@ export function leesInhoud(b: unknown): OfferteInhoud {
   const fichesRuw = (r.fiches && typeof r.fiches === 'object' ? r.fiches : {}) as Record<string, unknown>
   const fiches: OfferteInhoud['fiches'] = {}
   for (const k of uniek) fiches[k] = schoonSectie(ficheVan(k)!.velden, fichesRuw[k])
-  const extra = (Array.isArray(r.extra) ? r.extra : []).slice(0, 20).map((x) => {
-    const e = (x ?? {}) as Record<string, unknown>
-    return { omschrijving: tekst(e.omschrijving, 200), bedrag: tekst(e.bedrag, 30) }
-  }).filter((e) => e.omschrijving || e.bedrag)
-  return { algemeen: schoonSectie(ALGEMEEN, r.algemeen), diensten: uniek, fiches, prijs: schoonSectie(PRIJS, r.prijs), extra }
+  const extra = (Array.isArray(r.extra) ? r.extra : []).slice(0, 20).map((x) => leesExtraLijn(x)).filter((e) => e.omschrijving || e.bedrag)
+  const prijs = schoonSectie(PRIJS, r.prijs)
+  // Ads hebben geen opstartkost en het advertentiebudget betaalt de klant rechtstreeks (versie 3, fase 6).
+  if (extra.some(isAdsLijn)) { delete prijs.setup; prijs.budget_via_ons = 'nee' }
+  return { algemeen: schoonSectie(ALGEMEEN, r.algemeen), diensten: uniek, fiches, prijs, extra }
+}
+
+const MOMENTEN = ['start', 'concept', 'oplevering']
+/** Eén eigen lijn nakijken; enkel wat er echt staat, komt mee. */
+function leesExtraLijn(x: unknown): ExtraLijn {
+  const e = (x ?? {}) as Record<string, unknown>
+  const uit: ExtraLijn = { omschrijving: tekst(e.omschrijving, 200), bedrag: tekst(e.bedrag, 30) }
+  if (e.per_maand === true) { uit.per_maand = true; const m = tekst(e.maanden, 4); if (m) uit.maanden = m }
+  const preset = tekst(e.preset, 40)
+  if (/^[a-z0-9_]{1,40}$/.test(preset)) uit.preset = preset
+  if (Array.isArray(e.schema)) {
+    const stappen = e.schema.slice(0, 3).map((s) => ({ moment: String((s as Record<string, unknown>)?.moment ?? ''), pct: Number((s as Record<string, unknown>)?.pct) }))
+    const som = stappen.reduce((t, s) => t + s.pct, 0)
+    if (stappen.length && stappen.every((s) => MOMENTEN.includes(s.moment) && s.pct > 0 && s.pct <= 100) && Math.round(som * 100) === 10_000) uit.schema = stappen as SchemaStap[]
+  }
+  if (typeof e.upgrade_van === 'string' && /^[0-9a-f-]{36}$/i.test(e.upgrade_van)) uit.upgrade_van = e.upgrade_van
+  return uit
 }
 
 // ── Bedragen ────────────────────────────────────────────────────────────────
@@ -337,7 +380,7 @@ const rond = (n: number) => Math.round(n * 100) / 100
 export type PrijsLijn = { omschrijving: string; detail?: string; bedrag: number }
 export type Prijs = {
   lijnen: PrijsLijn[]
-  /** Eenmalig + maandelijks × maanden. */
+  /** Eenmalig + alles per maand × de maanden. */
   looptijd: number
   excl: number
   btwPct: number
@@ -345,9 +388,13 @@ export type Prijs = {
   incl: number
   /** Advertentiebudget dat de klant zelf betaalt (niet in het totaal). */
   budgetApart: number
+  /** Alles per maand samen: de maandelijkse vergoeding en de eigen lijnen per maand. */
   maandelijks: number
   maanden: number
 }
+
+/** Hoeveel maanden een lijn per maand loopt: haar eigen aantal, anders dat van het prijsblok, anders 1. */
+export const lijnMaanden = (e: Pick<ExtraLijn, 'maanden'>, p: Waarden): number => geheel(e.maanden) || geheel(p.maanden) || 1
 
 /** Het prijsblok uitrekenen: elke lijn, subtotaal, btw en totaal. */
 export function berekenPrijs(p: Waarden, extra: ExtraLijn[] = []): Prijs {
@@ -361,12 +408,21 @@ export function berekenPrijs(p: Waarden, extra: ExtraLijn[] = []): Prijs {
   for (const [k, l] of [['verplaatsing', 'Kilometer- en verplaatsingskosten'], ['huur', 'Huurmateriaal en locatiekosten'], ['licenties', 'Licenties, tools en AI-kosten'], ['extern', 'Andere externe kosten']] as const) {
     const b = bedragVan(p[k]); if (b) lijnen.push({ omschrijving: l, bedrag: b })
   }
-  for (const e of extra) { const b = bedragVan(e.bedrag); if (e.omschrijving || b) lijnen.push({ omschrijving: e.omschrijving || 'Extra', bedrag: b }) }
+  let perMaand = 0, perMaandTotaal = 0
+  for (const e of extra) {
+    const b = bedragVan(e.bedrag)
+    if (!e.omschrijving && !b) continue
+    if (e.per_maand) {
+      const n = lijnMaanden(e, p)
+      perMaand += b; perMaandTotaal += b * n
+      lijnen.push({ omschrijving: e.omschrijving || 'Extra', detail: `${n} ${n === 1 ? 'maand' : 'maanden'} × ${euro(b)}`, bedrag: rond(b * n) })
+    } else lijnen.push({ omschrijving: e.omschrijving || 'Extra', bedrag: b })
+  }
   const excl = rond(lijnen.reduce((s, l) => s + l.bedrag, 0))
   const pctRuw = Number(String(p.btw ?? '21').replace(',', '.'))
   const btwPct = Number.isFinite(pctRuw) && pctRuw >= 0 && pctRuw <= 100 ? pctRuw : 21
   const btw = rond(excl * btwPct / 100)
-  return { lijnen, looptijd: rond(setup + maand * maanden), excl, btwPct, btw, incl: rond(excl + btw), budgetApart: budget && !viaOns ? budget : 0, maandelijks: maand, maanden }
+  return { lijnen, looptijd: rond(setup + maand * maanden + perMaandTotaal), excl, btwPct, btw, incl: rond(excl + btw), budgetApart: budget && !viaOns ? budget : 0, maandelijks: rond(maand + perMaand), maanden }
 }
 
 export function euro(n: number): string {
@@ -419,9 +475,9 @@ export function ficheWeergave(k: DienstFicheKey, w: Waarden): FicheWeergave {
   const f = ficheVan(k)!
   const uit: FicheWeergave = { titel: f.titel, feiten: [], inbegrepen: [], niet: [], blokken: [] }
   for (const v of f.velden) {
-    if (v.key === 'niet_inbegrepen') {
+    if (v.key === 'niet_inbegrepen' || v.key === 'inbegrepen') {
       const s = String(w[v.key] ?? '')
-      if (s) uit.niet.push(...s.split(/\n|;/).map((x) => x.replace(/^[-•*\s]+/, '').trim()).filter(Boolean))
+      if (s) (v.key === 'inbegrepen' ? uit.inbegrepen : uit.niet).push(...s.split(/\n|;/).map((x) => x.replace(/^[-•*\s]+/, '').trim()).filter(Boolean))
       continue
     }
     if (v.soort === 'janee') {
@@ -477,5 +533,7 @@ export function controleerOpmaak(i: OfferteInhoud, extra: { klant: boolean; vera
     if (!isGeldigBedrag(i.prijs[k])) f.push({ veld: `prijs.${k}`, fout: 'Dat bedrag begrijpen we niet. Gebruik bv. 1250 of 1.250,50.' })
   }
   for (const e of i.extra) if (!isGeldigBedrag(e.bedrag)) f.push({ veld: 'extra', fout: `Het bedrag bij "${e.omschrijving || 'extra lijn'}" klopt niet.` })
+  // Op maat heeft geen prijs in de instellingen: die vul je zelf in voor je bewaart.
+  for (const e of i.extra) if (e.preset && OP_MAAT_PRESETS.includes(e.preset) && !(bedragVan(e.bedrag) > 0)) f.push({ veld: 'extra', fout: `Vul de prijs op maat in bij "${e.omschrijving}".` })
   return f
 }

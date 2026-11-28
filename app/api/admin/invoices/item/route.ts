@@ -71,7 +71,8 @@ export async function GET(req: NextRequest) {
       const ontbrekend = ontbrekendeGegevens(detail)
       return NextResponse.json({
         id: `inv:${inv.id}`, bron: 'invoice', invoice_id: inv.id, recurring_id: maand?.recurring_id ?? null, maand: maand?.month ?? null,
-        status: bepaalStatus({ ruweStatus: ruwe, datum: detail.datum, ontbrekend: inv.client_id ? [] : ['klant'], vandaag, contractStatus }),
+        status: bepaalStatus({ ruweStatus: ruwe, datum: detail.datum, ontbrekend: inv.client_id ? [] : ['klant'], vandaag, contractStatus, wachtOp: inv.wacht_op ?? null }),
+        wacht_op: inv.wacht_op ?? null,
         detail, ontbrekend, aandacht: aandachtspunten(detail), bijlagen: bijlagen ?? [],
         contract_id: contractId, contract_status: contractStatus, client_id: inv.client_id ?? null,
         verzonden_op: dag(inv.sent_at), verzonden_door: inv.sent_by_email ?? null, betaald_op: betaald ? dag(inv.betaald_op) : null,

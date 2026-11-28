@@ -3,14 +3,15 @@
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
-import { CalendarDays, CalendarPlus, Bell, LogOut, LayoutDashboard } from 'lucide-react'
+import { CalendarDays, CalendarPlus, Bell, LogOut, LayoutDashboard, Palmtree } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { Logo } from '@/components/logo'
 
-// Inklokken en uren zijn weg: planning (inboekingen bevestigen), beschikbaarheid en meldingen.
+// Inklokken en uren zijn weg: planning (inboekingen bevestigen), beschikbaarheid, verlof (versie 3, fase 4) en meldingen.
 const NAV: { href: string; label: string; icon: typeof CalendarDays; exact?: boolean }[] = [
   { href: '/team/planning', label: 'Planning', icon: CalendarDays },
   { href: '/team/beschikbaarheid', label: 'Beschikbaar', icon: CalendarPlus },
+  { href: '/team/verlof', label: 'Verlof', icon: Palmtree },
   { href: '/team/meldingen', label: 'Meldingen', icon: Bell },
 ]
 
@@ -45,7 +46,7 @@ export function TeamShell({ voornaam, portaal = false, children }: { voornaam: s
       </header>
       <main className="flex-1 w-full max-w-2xl mx-auto px-4 py-4 pb-28">{children}</main>
       <nav className="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-gray-200 pb-[env(safe-area-inset-bottom)]">
-        <div className="max-w-2xl mx-auto grid grid-cols-3">
+        <div className="max-w-2xl mx-auto grid grid-cols-4">
           {NAV.map((n) => {
             const actief = n.exact ? pad === n.href : pad.startsWith(n.href)
             const Icon = n.icon
@@ -53,7 +54,7 @@ export function TeamShell({ voornaam, portaal = false, children }: { voornaam: s
               <Link key={n.href} href={n.href} prefetch={false} className={`relative flex flex-col items-center gap-0.5 py-2 text-[11px] ${actief ? 'text-black font-semibold' : 'text-gray-500'}`}>
                 <span className={`rounded-full px-3 py-1 ${actief ? 'bg-gray-900 text-white' : ''}`}><Icon className="h-5 w-5" /></span>
                 {n.label}
-                {n.href === '/team/meldingen' && ongelezen > 0 && <span className="absolute top-1 right-[22%] min-w-4 h-4 px-1 rounded-full bg-red-600 text-white text-[10px] leading-4 text-center">{ongelezen}</span>}
+                {n.href === '/team/meldingen' && ongelezen > 0 && <span className="absolute top-1 right-[18%] min-w-4 h-4 px-1 rounded-full bg-red-600 text-white text-[10px] leading-4 text-center">{ongelezen}</span>}
               </Link>
             )
           })}

@@ -8,6 +8,9 @@ import { vestingRegelsMeldingVoor } from '@/lib/vesting-regels-server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { deadlineMeldingenVoor } from '@/lib/agenda/deadlines-server'
 import { algemeneMeldingVoor } from '@/lib/algemene-contracten/server'
+import { aanwervenMeldingVoor } from '@/lib/werk/capaciteit-v3-server'
+import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
+import { medewerkersMeldingenVoor } from '@/lib/team/medewerkers-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,7 +28,7 @@ export async function GET() {
     // Uitgaven vennoten: één keer laden voor beide meldingen.
     const vennoten = actor.isAdmin ? laadVennotenData(admin, actor.userId) : null
     vennoten?.catch(() => null)
-    const [all, vesting, regels, uitgaven, vestingRegels, deadlines, algemeen] = await Promise.all([
+    const [all, vesting, regels, uitgaven, vestingRegels, deadlines, algemeen, aanwerven, medewerkers] = await Promise.all([
       buildNotifications(),
       // Vesting: enkel voor Marco, Bram en Chiara, en enkel wat zij zelf nog moeten tekenen.
       actor.isAdmin ? extra(() => vestingMeldingVoor(actor.userId)) : [],
@@ -39,6 +42,10 @@ export async function GET() {
       actorCanSee(actor, 'agenda') ? extra(() => deadlineMeldingenVoor(admin, actor.userId)) : [],
       // Algemene contracten: wat op jouw handtekening wacht (enkel zaakvoerders).
       actor.isAdmin ? extra(() => algemeneMeldingVoor(admin, actor.userId)) : [],
+      // Aanwerven (versie 3, fase 9): enkel bij de verantwoordelijke van de tak die al weken rood staat.
+      actor.isAdmin ? extra(async () => aanwervenMeldingVoor(admin, (await leesAdminIdentiteit())?.naam ?? null)) : [],
+      // Medewerkers (versie 3, fase 4): verlof, controles en gebroken afspraken; voor medewerkers wat over hun werk beslist werd.
+      extra(() => medewerkersMeldingenVoor(admin, actor.userId, actor.isAdmin)),
     ])
     const KIND_MODULE: Record<string, string> = {
       invoice: 'invoices', contract: 'contracts', blog: 'blogs', website: 'content', client: 'clients', formulier: 'formulieren', personeel: 'personeel', content: 'content', meeting: 'meetings', aanvraag: 'aanvragen', offerte: 'offertes', oplevering: 'opleveringen', project: 'opdrachten', ngs: 'nextgensolutions',
@@ -50,7 +57,7 @@ export async function GET() {
       return !mod || actorCanSee(actor, mod)
     })
     // Zelfde volgorde als vroeger: de persoonlijke meldingen bovenaan.
-    const notifications = [...deadlines, ...algemeen, ...vestingRegels, ...uitgaven, ...regels, ...vesting, ...gefilterd]
+    const notifications = [...aanwerven, ...deadlines, ...medewerkers, ...algemeen, ...vestingRegels, ...uitgaven, ...regels, ...vesting, ...gefilterd]
     return NextResponse.json({ notifications })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

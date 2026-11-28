@@ -5,6 +5,7 @@ import { logContentActiviteit } from '@/lib/content/kalender-beheer-server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { clickupConfigured, deleteTask } from '@/lib/clickup'
+import { contentControle, contentMaandenControle } from '@/lib/team/nakijken-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -72,6 +73,13 @@ export async function POST(req: NextRequest) {
     )
     const primaryPlatform: string = resolvedPlatforms[0] ?? ''
 
+    // Meteen naar de klant: de eerste keren nakijken geldt ook hier (versie 3, fase 4).
+    if (status === 'ready_for_review' && typeof planned_date === 'string') {
+      const user = await assertAdmin()
+      const controle = await contentMaandenControle(admin, user.id, clientId, [planned_date.slice(0, 7)])
+      if (controle) return NextResponse.json(controle.body, { status: controle.status })
+    }
+
     const { data: row, error } = await admin
       .from('social_content_items')
       .insert({
@@ -117,6 +125,10 @@ export async function PATCH(req: NextRequest) {
       )
       clean.platforms = resolvedPlatforms
       clean.platform = resolvedPlatforms[0] ?? null
+    }
+    if (clean.status === 'ready_for_review') {
+      const controle = await contentControle(admin, user.id, String(id ?? ''))
+      if (controle) return NextResponse.json(controle.body, { status: controle.status })
     }
     if (Object.keys(clean).length) {
       const { data: rij, error } = await admin.from('social_content_items').update(clean).eq('id', id).select('id, client_id').maybeSingle()

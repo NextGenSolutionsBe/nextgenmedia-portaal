@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Hourglass, Loader2, X, Check, Mail } from 'lucide-react'
 import { MailDialog } from '@/components/admin/mail-composer'
+import { naControleJson } from '@/components/admin/ter-controle'
 import { TERMIJN_KEUZES, deadlineNaDagen, geldigeTermijn, maandLabel, maandenTekst, type Tellingen } from '@/lib/content/deadline-model'
 
 type Voorbereiding = {
@@ -104,7 +105,10 @@ function Instellen({ startKlant, clients, onSluit, onIngesteld }: {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ client_id: klant, maanden, termijn_dagen: termijn, concepten_naar_klant: naarKlant && concepten > 0 }),
       })
-      const j = await r.json(); if (!r.ok) throw new Error(j.error)
+      const j = await r.json()
+      // De eerste keren nakijken: eerst ter controle, dan pas naar de klant.
+      if (r.status === 409 && (await naControleJson(j))) return
+      if (!r.ok) throw new Error(j.error)
       toast.success(`${j.bijgewerkt ? 'Termijn bijgewerkt' : 'Termijn ingesteld'}: goedkeuren tegen ${langeDatum(j.deadline)}${j.naar_klant ? ` · ${j.naar_klant} concept(en) naar de klant` : ''}.`)
       onIngesteld({ id: j.id, clientId: klant, mail: metMail && !geenMail })
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }

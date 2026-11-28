@@ -10,6 +10,7 @@ import { ShootBriefings } from '@/components/admin/shoot-briefings'
 import { SendMailButton } from '@/components/admin/send-mail-button'
 import { GoedkeuringDeadlines } from '@/components/admin/goedkeuring-deadlines'
 import { GoedkeuringAanvragen } from '@/components/admin/goedkeuring-aanvragen'
+import { naControle } from '@/components/admin/ter-controle'
 import { ShootDocumentKnop } from '@/components/shoot-document-knop'
 import { DeliverablesStand } from '@/components/admin/deliverables-stand'
 import { KanaalKeuze, TypeKeuze } from '@/components/calendar/kalender-keuzes'
@@ -381,6 +382,11 @@ export function SocialMediaAdmin({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, status }),
       })
+      // De eerste keren nakijken: de status blijft staan, het werk gaat ter controle.
+      if (res.status === 409 && (await naControle(res.clone()))) {
+        if (vorige) setItems((prev) => prev.map((it) => it.id === id ? vorige : it))
+        return
+      }
       if (!res.ok) await mislukt(res, 'Status wijzigen mislukt')
       // Deadline en rondes komen uit de databank (trigger): meteen zichtbaar in het paneel.
       const j = await res.json().catch(() => ({}))

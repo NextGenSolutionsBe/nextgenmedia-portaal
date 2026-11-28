@@ -2,7 +2,7 @@ import 'server-only'
 import { metricoolConfigured, mcSchrijf, ruweGeplandePosts } from '@/lib/metricool'
 import { leesWerking } from '@/lib/werking/instellingen'
 import {
-  kiesConcept, doelMoment, alsTijdstip, netwerkenVan, inplanBody, conceptBody, datumVan, soortVan,
+  kiesConcept, doelMoment, alsTijdstip, netwerkenVan, inplanBody, conceptBody, datumVan, soortVan, verdeelNetwerken,
   MOET_TERUG, type AppPost, type McPost,
 } from './metricool-plannen'
 
@@ -108,51 +108,72 @@ export async function planRonde(admin: Admin, opties: { itemIds?: string[]; maxK
     // Een concept dat al aan een andere post van de app hangt, kiest de app nooit opnieuw.
     const { data: gekoppeld } = await admin.from('social_content_items').select('id, metricool_uuid').eq('client_id', klant).not('metricool_uuid', 'is', null)
     const eigenIds = new Set(lijst.map((x) => x.r.id))
-    const gebruikt = new Set<string>(((gekoppeld ?? []) as { id: string; metricool_uuid: string }[]).filter((g) => !eigenIds.has(g.id)).map((g) => g.metricool_uuid))
+    const gebruikt = new Set<string>(((gekoppeld ?? []) as { id: string; metricool_uuid: string }[]).filter((g) => !eigenIds.has(g.id)).flatMap((g) => uuidsVan(g.metricool_uuid)))
     for (const { r, wat } of lijst) {
-      const eigen = r.metricool_uuid ? posts.find((p) => String(p.uuid) === r.metricool_uuid) : undefined
+      const bewaard = uuidsVan(r.metricool_uuid)
+      const eigen = posts.filter((p) => bewaard.includes(String(p.uuid)))
       if (wat === 'terug') {
-        if (!eigen) { await bewaar(admin, r.id, { metricool_status: 'teruggezet', metricool_fout: 'De post staat niet meer in Metricool.' }); continue }
-        const res = await mcSchrijf('PUT', `/v2/scheduler/posts/${eigen.id}`, { blogId: blog }, conceptBody(eigen))
-        if (res.ok) { uit.teruggezet++; await bewaar(admin, r.id, { metricool_status: 'teruggezet', metricool_post_id: nieuwId(res.json) ?? String(eigen.id), metricool_fout: null }) }
-        else { uit.problemen++; await bewaar(admin, r.id, { metricool_fout: veilig(`Terugzetten mislukt (${res.status}): ${res.tekst}`) }) }
+        if (!eigen.length) { await bewaar(admin, r.id, { metricool_status: 'teruggezet', metricool_fout: 'De post staat niet meer in Metricool.' }); continue }
+        let fout: string | null = null
+        for (const p of eigen) {
+          const res = await mcSchrijf('PUT', `/v2/scheduler/posts/${p.id}`, { blogId: blog }, conceptBody(p))
+          if (!res.ok) fout = veilig(`Terugzetten mislukt (${res.status}): ${res.tekst}`)
+        }
+        if (fout) { uit.problemen++; await bewaar(admin, r.id, { metricool_fout: fout }) }
+        else { uit.teruggezet++; await bewaar(admin, r.id, { metricool_status: 'teruggezet', metricool_fout: null }) }
         continue
       }
-      let post = eigen
-      let alIngepland = eigen ? eigen.draft !== true : false
-      if (!post) {
+      let set = eigen
+      let alIngepland = eigen.length ? eigen.every((p) => p.draft !== true) : false
+      if (!set.length) {
         const keuze = kiesConcept(r, posts.filter((p) => !gebruikt.has(String(p.uuid))))
         if (!keuze.ok) { uit.problemen++; await bewaar(admin, r.id, { metricool_status: keuze.reden, metricool_fout: keuze.uitleg }); continue }
-        post = keuze.post; alIngepland = keuze.alIngepland
+        set = keuze.posts; alIngepland = keuze.alIngepland
       }
-      gebruikt.add(String(post.uuid))
-      const moment = doelMoment(r, post, inst.standaard_uur)
+      for (const p of set) gebruikt.add(String(p.uuid))
+      const uuids = set.map((p) => String(p.uuid)).join(',')
+      const moment = doelMoment(r, set[0], inst.standaard_uur)
       if (!moment) { uit.problemen++; await bewaar(admin, r.id, { metricool_status: 'geen_concept', metricool_fout: 'De post heeft geen datum in de app.' }); continue }
       if (alsTijdstip(moment) < nuMs + inst.min_minuten_vooraf * 60_000) {
-        uit.problemen++; await bewaar(admin, r.id, { metricool_status: 'te_laat', metricool_fout: 'Het moment is voorbij of te dichtbij om nog in te plannen.', metricool_uuid: String(post.uuid), metricool_post_id: String(post.id) }); continue
+        uit.problemen++; await bewaar(admin, r.id, { metricool_status: 'te_laat', metricool_fout: 'Het moment is voorbij of te dichtbij om nog in te plannen.', metricool_uuid: uuids, metricool_post_id: String(set[0].id) }); continue
       }
-      const netwerken = netwerkenVan(r)
-      const huidige = (post.providers ?? []).map((p) => p.network).sort().join(',')
-      const zelfde = alIngepland && post.publicationDate?.dateTime?.slice(0, 16) === moment.slice(0, 16) && (!netwerken.length || [...netwerken].sort().join(',') === huidige)
+      const verdeling = verdeelNetwerken(set, netwerkenVan(r))
+      const zelfde = alIngepland && set.every((p, i) => {
+        const nw = verdeling[i]
+        const huidige = (p.providers ?? []).map((x) => x.network).sort().join(',')
+        return p.publicationDate?.dateTime?.slice(0, 16) === moment.slice(0, 16) && (!nw || [...nw].sort().join(',') === huidige)
+      })
       if (zelfde) {
-        await bewaar(admin, r.id, { metricool_status: 'al_ingepland', metricool_post_id: String(post.id), metricool_uuid: String(post.uuid), metricool_gepland_voor: moment, metricool_fout: null })
+        await bewaar(admin, r.id, { metricool_status: 'al_ingepland', metricool_post_id: String(set[0].id), metricool_uuid: uuids, metricool_gepland_voor: moment, metricool_fout: null })
         if (r.status === 'approved') await bewaar(admin, r.id, { status: 'scheduled' }, 'approved')
         continue
       }
-      const plan = inplanBody(post, moment, netwerken)
-      if (!plan.ok) { uit.problemen++; await bewaar(admin, r.id, { metricool_status: 'fout', metricool_fout: plan.uitleg, metricool_uuid: String(post.uuid), metricool_post_id: String(post.id) }); continue }
-      const res = await mcSchrijf('PUT', `/v2/scheduler/posts/${post.id}`, { blogId: blog }, plan.body)
-      if (!res.ok) { uit.problemen++; await bewaar(admin, r.id, { metricool_status: 'fout', metricool_fout: veilig(`Metricool weigerde (${res.status}): ${res.tekst}`), metricool_uuid: String(post.uuid), metricool_post_id: String(post.id) }); continue }
+      let fout: string | null = null
+      const gelukt: string[] = []
+      const netwerkenAlles: string[] = []
+      for (const [i, p] of set.entries()) {
+        const nw = verdeling[i]
+        if (!nw) continue // dit concept hoort bij een kanaal dat de app niet vraagt: laten zoals het is
+        const plan = inplanBody(p, moment, nw)
+        if (!plan.ok) { fout = plan.uitleg; continue }
+        const res = await mcSchrijf('PUT', `/v2/scheduler/posts/${p.id}`, { blogId: blog }, plan.body)
+        if (!res.ok) { fout = veilig(`Metricool weigerde (${res.status}): ${res.tekst}`); continue }
+        gelukt.push(nieuwId(res.json) ?? String(p.id)); netwerkenAlles.push(...plan.netwerken)
+      }
+      if (!gelukt.length) { uit.problemen++; await bewaar(admin, r.id, { metricool_status: 'fout', metricool_fout: fout ?? 'Niets om in te plannen.', metricool_uuid: uuids, metricool_post_id: String(set[0].id) }); continue }
       if (wat === 'bijwerken') uit.bijgewerkt++; else uit.ingepland++
       await bewaar(admin, r.id, {
-        metricool_status: 'ingepland', metricool_post_id: nieuwId(res.json) ?? String(post.id), metricool_uuid: String(post.uuid),
-        metricool_gepland_voor: moment, metricool_netwerken: plan.netwerken, metricool_fout: null,
+        metricool_status: fout ? 'fout' : 'ingepland', metricool_post_id: gelukt.join(','), metricool_uuid: uuids,
+        metricool_gepland_voor: moment, metricool_netwerken: netwerkenAlles, metricool_fout: fout ? `Deels ingepland. ${fout}` : null,
       })
       if (r.status === 'approved') await bewaar(admin, r.id, { status: 'scheduled' }, 'approved')
     }
   }
   return uit
 }
+
+/** De uuid's van de posts in Metricool die bij een post van de app horen (komma's). */
+const uuidsVan = (v: string | null | undefined) => (v ?? '').split(',').map((x) => x.trim()).filter(Boolean)
 
 function nieuwId(json: unknown): string | null {
   const d = (json as { data?: { id?: unknown } } | null)?.data

@@ -48,6 +48,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     await admin.from('opleveringen').update({ updated_at: new Date().toISOString() }).eq('id', id)
     await logPortalAction(g.session, `oplevering.${v.waarde.soort}`, { type: 'oplevering', id }, { req, meta: { versie: versie.label, ronde } })
     waitUntil(meldFeedbackAanTeam({ oplevering: o, klant: o.klant_naam ?? 'Klant', versie, soort: v.waarde.soort, ronde, tekst: v.waarde.tekst, punten: v.waarde.punten, door, feedbackId: (data as { id: string }).id }))
+    // Branding (versie 3, fase 6a): het concept of de oplevering goedgekeurd = de factuur van die fase bij Te factureren.
+    if (v.waarde.soort === 'goedkeuring') waitUntil(import('@/lib/branding/server').then((m) => m.brandingNaOplevering(admin, id, g.session.email ?? null)).then(() => undefined).catch((e) => console.warn('[branding] na goedkeuring:', e instanceof Error ? e.message : e)))
     return NextResponse.json({ ok: true, ronde })
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'portal.oplevering.feedback') }, { status: 500 }) }
 }

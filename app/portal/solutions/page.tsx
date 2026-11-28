@@ -10,7 +10,8 @@ import { juridischIngevuld } from '@/lib/werking/instellingen'
 
 /**
  * Klantapp — Software en automatisatie (verbeterplan K88): het project bij NextGen
- * Solutions (fase, wat er gebouwd wordt, user stories goedkeuren) en wat in Care zit.
+ * Solutions (per workflow de fase, de uitleg en de video; werking versie 3: geen
+ * user stories of prijs meer) en wat in Care zit.
  * Altijd gekeyd op de geresolveerde klant; geen interne uren of notities.
  */
 export default async function PortalSolutionsPage() {
@@ -25,7 +26,7 @@ export default async function PortalSolutionsPage() {
     <div className="space-y-5 animate-fade-in">
       <div>
         <h1 className="text-2xl font-semibold flex items-center gap-2"><Workflow className="h-6 w-6" />Software en automatisatie</h1>
-        <p className="text-sm text-gray-600 mt-1">Je project bij NextGenSolutions: waar we staan en wat jij nog moet goedkeuren.</p>
+        <p className="text-sm text-gray-600 mt-1">Je project bij NextGenSolutions: per onderdeel waar we staan.</p>
       </div>
       <SolutionsKlant data={data} magGoedkeuren={sessionCan(session, 'solutions', 'goedkeuren')} careVoorwaarden={careVoorwaarden} />
     </div>

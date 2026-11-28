@@ -5,11 +5,11 @@ import { STANDAARD_WERKING, leesWerking } from '../lib/werking/instellingen'
 
 const D = STANDAARD_WERKING.doelen
 
-test('instellingen: de getallen uit de opdracht, aannames leeg', () => {
+test('instellingen: de getallen uit de opdracht, aannames als schatting (versie 3)', () => {
   assert.equal(D.belletjes_start, '2026-12-07')
   assert.deepEqual(D.jaardoelen, [{ jaar: 2027, bedrag: 1_000_000 }, { jaar: 2028, bedrag: 5_000_000 }])
   assert.deepEqual(D.trechter_doel, { belletje_afspraak: 7, afspraak_voorstel: 100 })
-  assert.deepEqual(Object.values(D.aannames), [null, null, null, null])
+  assert.deepEqual(D.aannames, { voorstel_audit: 15, voorstel_audit_goed: 35, audit_implementatie: 70, workflows_per_klant: null, prijs_per_workflow: null, omzet_per_klant: 7500 })
   assert.deepEqual(STANDAARD_WERKING.capaciteit, [{ naam: 'Jonathan', dagen: null, tegelijk: null }])
   const x = leesWerking({ doelen: { aannames: { prijs_per_workflow: '5000' }, jaardoelen: [{ jaar: 2029, bedrag: 9 }] }, capaciteit: [{ naam: 'Jonathan', dagen: 4, tegelijk: 2 }] })
   assert.equal(x.doelen.aannames.prijs_per_workflow, 5000)
@@ -31,7 +31,8 @@ test('trechter: hoe ver een deal raakte, ook als hij later verloren ging', () =>
 
 test('calculator: zonder genoeg gegevens zegt hij wat ontbreekt', () => {
   const t = trechterSolutions(3, [{ rang: 0 }], [], D.trechter_doel)
-  const c = doelCalculator({ jaar: 2027, jaardoel: 1_000_000, terugkerendPerJaar: 200_000, trechter: t, belletjesPerWeek: 20, doelBelletjes: 150, inst: D })
+  const leeg = { ...D, aannames: { voorstel_audit: null, voorstel_audit_goed: null, audit_implementatie: null, workflows_per_klant: null, prijs_per_workflow: null, omzet_per_klant: null } }
+  const c = doelCalculator({ jaar: 2027, jaardoel: 1_000_000, terugkerendPerJaar: 200_000, trechter: t, belletjesPerWeek: 20, doelBelletjes: 150, inst: leeg })
   assert.equal(c.nieuwNodig, 800_000)
   assert.equal(c.conversies.belletje_afspraak?.bron, 'doel')
   assert.equal(c.nodig, null)
@@ -40,7 +41,7 @@ test('calculator: zonder genoeg gegevens zegt hij wat ontbreekt', () => {
 })
 
 test('calculator: volstaan 150 belletjes per week voor het jaardoel?', () => {
-  const inst = { ...D, aannames: { voorstel_audit: 50, audit_implementatie: 50, workflows_per_klant: 2, prijs_per_workflow: 5000 } }
+  const inst = { ...D, aannames: { voorstel_audit: 50, voorstel_audit_goed: null, audit_implementatie: 50, workflows_per_klant: 2, prijs_per_workflow: 5000, omzet_per_klant: null } }
   const t = trechterSolutions(0, [], [], D.trechter_doel)
   // 1 000 000 − 220 000 = 780 000 nieuw; per klant 10 000 → 78 klanten per jaar = 1,5 per week
   const c = doelCalculator({ jaar: 2027, jaardoel: 1_000_000, terugkerendPerJaar: 220_000, trechter: t, belletjesPerWeek: 150, doelBelletjes: 150, inst })

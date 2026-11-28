@@ -3,6 +3,7 @@ import { verschuifMaanden, maandenTussen as maandAfstand } from './maanden'
 import { recurringActiveInMonth, billingDateFor, inclFromExcl, normalizeInvoiceStatus, shiftYM, type RecurringInvoice } from '@/lib/invoices'
 import { SERVICE_LABELS } from '@/lib/utils'
 import { leesInstellingen } from '@/lib/instellingen/laden'
+import { WACHT_LABEL, type WachtOp } from '@/lib/branding/model'
 import { bepaalStatus, ymVan, momentSleutel, magVerplaatsen, verwachtOp, OPEN_STATUSSEN, type Moment, type Herkomst } from './planner-model'
 
 /**
@@ -108,7 +109,7 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
     const reeks = maandLink ? recPerId.get(maandLink.recurring_id) : undefined
     // Een maand van een contractreeks met eigen artikelen volgt het contract van die reeks.
     const cStatus = statusVan((i.contract_id as string | null) ?? (reeks as { contract_id?: string | null } | undefined)?.contract_id)
-    const status = bepaalStatus({ ruweStatus: ruwe, datum, ontbrekend, vandaag, contractStatus: cStatus })
+    const status = bepaalStatus({ ruweStatus: ruwe, datum, ontbrekend, vandaag, contractStatus: cStatus, wachtOp: (i.wacht_op as string | null | undefined) ?? null })
     const herkomst: Herkomst = i.contract_id ? 'contract' : kind === 'wam' ? 'wam' : maandLink ? 'recurring' : 'eenmalig'
     const actief = OPEN_STATUSSEN.includes(status)
     const maand = ymVan(datum)
@@ -125,7 +126,7 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
       contract_status: cStatus,
       recurring_id: maandLink?.recurring_id ?? null, invoice_id: String(i.id), wam_id: (i.wam_id as string | null) ?? null,
       schema: maandLink ? `Maand ${maandLink.month} van een terugkerende facturatie${reeks?.deleted_at ? ' · reeks stopgezet' : ''} · eigen artikelen` : null,
-      opmerking: (i.note as string | null) ?? null,
+      opmerking: (i.wacht_op ? `${WACHT_LABEL[i.wacht_op as WachtOp] ?? 'Wacht'}. ` : '') + ((i.note as string | null) ?? '') || null,
       extern_nr: (i.extern_factuurnummer as string | null) ?? null, klant_referentie: (i.klant_referentie as string | null) ?? null,
       heeft_mededeling: !!(i.mededeling as string | null),
       // Terugkerende omzet: uitdrukkelijke keuze gaat voor; anders enkel als het item

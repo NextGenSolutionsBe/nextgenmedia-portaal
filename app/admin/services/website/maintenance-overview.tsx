@@ -2,6 +2,8 @@ import Link from 'next/link'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { maintenanceStatus, formatNL, resterendTekst, verstreken, REMINDER_DAYS, type MaintenanceClient } from '@/lib/maintenance'
 import { Wrench, Globe, Code2, ArrowUpRight } from 'lucide-react'
+import { standenVanKlanten } from '@/lib/website-onderhoud-server'
+import { urenTekst } from '@/lib/website-onderhoud'
 
 // Alle onderhoudscontracten van websites: wanneer ze startten, tot wanneer ze
 // lopen en hoeveel tijd er nog rest. Verlopen, bijna afgelopen en pakketten
@@ -14,10 +16,14 @@ const datum = (d: string | null) => (d ? formatNL(new Date(`${d}T00:00:00.000Z`)
 
 export async function MaintenanceOverview() {
   const admin = createAdminSupabaseClient()
-  const { data } = await admin
-    .from('clients')
-    .select('id, company_name, maintenance_included, maintenance_start_date, maintenance_months, maintenance_reminder_sent_for, website_url, website_platform')
-    .eq('maintenance_included', true)
+  // Uren deze maand per klant met een onderhoudspakket (werking versie 3, fase 6b), tegelijk gelezen.
+  const [{ data }, standen] = await Promise.all([
+    admin.from('clients')
+      .select('id, company_name, maintenance_included, maintenance_start_date, maintenance_months, maintenance_reminder_sent_for, website_url, website_platform')
+      .eq('maintenance_included', true),
+    standenVanKlanten(admin).catch(() => []),
+  ])
+  const urenVan = new Map(standen.map((x) => [x.klant.id, x.stand]))
 
   const nu = new Date()
   const rows = ((data ?? []) as Rij[])
@@ -71,7 +77,10 @@ export async function MaintenanceOverview() {
                       ? <>{datum(status.startDate)} <span className="text-gray-400">tot</span> {datum(status.endDate)}<span className="text-gray-400"> · {Number(client.maintenance_months) > 0 ? client.maintenance_months : 12} mnd</span></>
                       : <span className="text-amber-700">Startdatum nog invullen</span>}
                   </div>
-                  <div className={`text-sm font-medium text-right tabular-nums ${tone}`}>{resterendTekst(status, nu)}</div>
+                  <div className={`text-sm font-medium text-right tabular-nums ${tone}`}>
+                    {resterendTekst(status, nu)}
+                    {urenVan.get(client.id) && (() => { const u = urenVan.get(client.id)!; return <div className={`text-[11px] font-normal ${u.melding ? 'text-amber-700' : 'text-gray-500'}`}>{urenTekst(u.gebruikt)} van {urenTekst(u.beschikbaar)} deze maand</div> })()}
+                  </div>
                   <div className="col-span-2 sm:col-span-3">
                     <div className="sm:hidden text-xs text-gray-600 mb-1">
                       {status.startDate ? <>{datum(status.startDate)} tot {datum(status.endDate)}</> : <span className="text-amber-700">Startdatum nog invullen</span>}

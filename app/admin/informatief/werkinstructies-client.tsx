@@ -2,15 +2,17 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { Loader2, Plus, Check, Pencil, Archive, RotateCcw, History, ChevronDown, X } from 'lucide-react'
+import { Loader2, Plus, Check, Pencil, Archive, RotateCcw, History, ChevronDown, X, Send } from 'lucide-react'
 import { zoekVeld } from '@/lib/zoekveld'
-import { leesStand, LEES_LABEL, sorteerInstructies, type Werkinstructie, type LeesStand } from '@/lib/team/werkinstructies'
+import { leesStand, LEES_LABEL, sorteerInstructies, vraagtLezen, type Werkinstructie, type LeesStand } from '@/lib/team/werkinstructies'
 
 type Data = {
   instructies: Werkinstructie[]
   gelezen: Record<string, number[]>
   lezers: Record<string, { naam: string; op: string }[]>
   magBeheren: boolean
+  /** Enkel een zaakvoerder publiceert een concept. */
+  magPubliceren?: boolean
   diensten: { slug: string; naam: string; bedrijf: string | null }[]
   sjablonen: { key: string; naam: string }[]
   fout?: string
@@ -53,7 +55,7 @@ export function WerkinstructiesClient() {
   const rolNaam = (s: string | null) => (s ? d?.sjablonen.find((x) => x.key === s)?.naam ?? s : null)
 
   if (!d) return <div className="card-base py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
-  const teLezen = lijst.filter((i) => !i.gearchiveerd_op && leesStand(i.versie, d.gelezen[i.id] ?? []) !== 'gelezen').length
+  const teLezen = lijst.filter((i) => vraagtLezen(i) && leesStand(i.versie, d.gelezen[i.id] ?? []) !== 'gelezen').length
 
   return (
     <div className="space-y-3">
@@ -72,26 +74,28 @@ export function WerkinstructiesClient() {
           const isOpen = open === i.id
           const labels = [i.bedrijf ? BEDRIJF[i.bedrijf] ?? i.bedrijf : null, dienstNaam(i.dienst_slug), rolNaam(i.rol_sjabloon)].filter(Boolean) as string[]
           return (
-            <li key={i.id} className={`card-base !p-0 ${i.gearchiveerd_op ? 'opacity-60' : ''} ${i.soort === 'afspraken' ? 'ring-1 ring-gray-900' : ''}`}>
+            <li key={i.id} className={`card-base !p-0 ${i.gearchiveerd_op && !i.concept ? 'opacity-60' : ''} ${i.soort === 'afspraken' ? 'ring-1 ring-gray-900' : ''}`}>
               <button type="button" onClick={() => setOpen(isOpen ? null : i.id)} className="w-full text-left px-4 py-3 flex items-start gap-3">
                 <div className="flex-1 min-w-0">
-                  <div className="font-semibold text-sm">{i.titel}{i.soort === 'afspraken' && <span className="ml-2 label-mono text-gray-500">Vaste pagina</span>}</div>
+                  <div className="font-semibold text-sm">{i.titel}{i.soort === 'afspraken' && <span className="ml-2 label-mono text-gray-500">Vaste pagina</span>}{i.concept && <span className="ml-2 text-[11px] font-medium rounded-full border border-amber-200 bg-amber-50 text-amber-800 px-2 py-0.5">Concept</span>}</div>
                   <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px]">
                     {labels.length ? labels.map((l) => <span key={l} className="rounded-full border border-gray-200 px-2 py-0.5 text-gray-600">{l}</span>) : <span className="text-gray-400">Voor iedereen</span>}
                     <span className="text-gray-400">· versie {i.versie} · {datum(i.updated_at)}</span>
                   </div>
                 </div>
-                {!i.gearchiveerd_op && <span className={`shrink-0 text-[11px] border rounded-full px-2 py-0.5 ${STAND_KLEUR[stand]}`}>{LEES_LABEL[stand]}</span>}
+                {vraagtLezen(i) && <span className={`shrink-0 text-[11px] border rounded-full px-2 py-0.5 ${STAND_KLEUR[stand]}`}>{LEES_LABEL[stand]}</span>}
                 <ChevronDown className={`h-4 w-4 text-gray-400 shrink-0 mt-0.5 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
               </button>
               {isOpen && (
                 <div className="px-4 pb-4 space-y-3 border-t border-gray-100 pt-3">
                   <div className="text-sm text-gray-800 whitespace-pre-wrap leading-relaxed">{i.inhoud}</div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {!i.gearchiveerd_op && stand !== 'gelezen' && <button type="button" disabled={!!bezig} onClick={() => post({ actie: 'gelezen', id: i.id }, i.id, i.soort === 'afspraken' ? 'Bevestigd.' : 'Gelezen.')} className="btn-primary !py-1.5 !text-sm">{bezig === i.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}{i.soort === 'afspraken' ? 'Ik bevestig deze afspraken' : 'Gelezen'}</button>}
+                    {i.concept && <span className="text-xs text-gray-600">Nog niemand ziet dit. {d.magPubliceren ? 'Lees het na en publiceer: dan vraagt de app iedereen te bevestigen.' : 'Een zaakvoerder publiceert het.'}</span>}
+                    {i.concept && d.magPubliceren && <button type="button" disabled={!!bezig} onClick={() => { if (confirm('Publiceren? Vanaf nu ziet iedereen voor wie het geldt dit, en vraagt de app te bevestigen.')) void post({ actie: 'publiceer', id: i.id }, `p${i.id}`, 'Gepubliceerd.') }} className="btn-primary !py-1.5 !text-sm">{bezig === `p${i.id}` ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}Publiceren</button>}
+                    {vraagtLezen(i) && stand !== 'gelezen' && <button type="button" disabled={!!bezig} onClick={() => post({ actie: 'gelezen', id: i.id }, i.id, i.soort === 'afspraken' ? 'Bevestigd.' : 'Gelezen.')} className="btn-primary !py-1.5 !text-sm">{bezig === i.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}{i.soort === 'afspraken' ? 'Ik bevestig deze afspraken' : 'Gelezen'}</button>}
                     {d.magBeheren && <button type="button" onClick={() => setBewerk(i)} className="btn-secondary !py-1.5 !text-sm"><Pencil className="h-3.5 w-3.5" />Aanpassen</button>}
                     {d.magBeheren && <Versies id={i.id} />}
-                    {d.magBeheren && (i.gearchiveerd_op
+                    {d.magBeheren && (i.gearchiveerd_op && !i.concept
                       ? <button type="button" disabled={!!bezig} onClick={() => post({ actie: 'terugzetten', id: i.id }, `a${i.id}`, 'Teruggezet.')} className="btn-secondary !py-1.5 !text-sm"><RotateCcw className="h-3.5 w-3.5" />Terugzetten</button>
                       : <button type="button" disabled={!!bezig} onClick={() => { if (confirm('Archiveren? De instructie verdwijnt uit de lijst; terugzetten kan.')) void post({ actie: 'archiveer', id: i.id }, `a${i.id}`, 'Gearchiveerd.') }} className="btn-secondary !py-1.5 !text-sm"><Archive className="h-3.5 w-3.5" />Archiveren</button>)}
                   </div>
@@ -145,6 +149,7 @@ function InstructieVenster({ i, d, onSluit, onBewaar, bezig }: { i: Werkinstruct
   const [dienst, setDienst] = useState(i?.dienst_slug ?? '')
   const [rol, setRol] = useState(i?.rol_sjabloon ?? '')
   const [afspraken, setAfspraken] = useState(i?.soort === 'afspraken')
+  const [concept, setConcept] = useState(false)
   const INP = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/15'
   return (
     <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center p-4" onClick={onSluit}>
@@ -158,10 +163,11 @@ function InstructieVenster({ i, d, onSluit, onBewaar, bezig }: { i: Werkinstruct
           <label className="block"><span className="text-xs font-medium text-gray-600">Enkel voor rol</span><select className={INP} value={rol} onChange={(e) => setRol(e.target.value)}><option value="">Iedereen</option>{d.sjablonen.map((x) => <option key={x.key} value={x.key}>{x.naam}</option>)}</select></label>
         </div>
         <label className="flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" checked={afspraken} onChange={(e) => setAfspraken(e.target.checked)} />Vaste pagina: gedragsafspraken en rolverdeling (bovenaan, iedereen bevestigt)</label>
+        {!i && <label className="flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" checked={concept} onChange={(e) => setConcept(e.target.checked)} />Als concept bewaren: pas zichtbaar als een zaakvoerder het publiceert</label>}
         {i && <p className="text-[11px] text-gray-500">Pas je de titel of de tekst aan, dan wordt het versie {i.versie + 1} en vraagt de app iedereen ze opnieuw te lezen. Enkel labels aanpassen doet dat niet.</p>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onSluit} className="btn-secondary" disabled={bezig}>Annuleren</button>
-          <button type="button" disabled={bezig} onClick={() => onBewaar({ actie: i ? 'wijzig' : 'nieuw', id: i?.id, versie: i?.versie, titel, inhoud, bedrijf: bedrijf || null, dienst_slug: dienst || null, rol_sjabloon: rol || null, soort: afspraken ? 'afspraken' : 'instructie' })} className="btn-primary">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button>
+          <button type="button" disabled={bezig} onClick={() => onBewaar({ actie: i ? 'wijzig' : 'nieuw', id: i?.id, versie: i?.versie, titel, inhoud, bedrijf: bedrijf || null, dienst_slug: dienst || null, rol_sjabloon: rol || null, soort: afspraken ? 'afspraken' : 'instructie', ...(!i && concept ? { concept: true } : {}) })} className="btn-primary">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button>
         </div>
       </div>
     </div>

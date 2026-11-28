@@ -5,6 +5,10 @@ import { DOMEINEN, WERK_SOORTEN, MATEN, JURIDISCH, leesWerking, eindUur, auditPr
 import type { Ctx } from './instellingen-client'
 import { Kop, OpslaanBalk, Groep, Veld, Getal, INP } from './ui'
 import { WerkingV3Groepen } from './sectie-werking-v3'
+import { GroepPresets } from './werking-presets'
+import { GroepUitvoering } from './groep-uitvoering'
+import { GroepMedewerkers } from './groep-medewerkers'
+import { KlantcontactGroep } from './werking-verkoop-v3'
 
 /**
  * Werking (28 nov 2026): de afspraken van de nieuwe werking als instellingen.
@@ -99,11 +103,13 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
       <Groep titel="Planning Media">
         <p className="text-[12px] text-gray-500 -mt-1 mb-2">Wie standaard welk werk doet. Per taak kan je iemand anders kiezen.</p>
         <Rij>
-          {WERK_SOORTEN.map((s) => (
+          {WERK_SOORTEN.filter((s) => s.key !== 'shoot').map((s) => (
             <Naam key={s.key} label={s.label} hint={s.uitleg} value={v.planning[s.key]} disabled={uit} onChange={(w) => zet('planning', { [s.key]: w } as Partial<WerkingInstellingen['planning']>)} />
           ))}
         </Rij>
       </Groep>
+
+      <GroepUitvoering v={v} setV={setV} uit={uit} namen={NAMEN} />
 
       <Groep titel="Verkoop Solutions">
         <p className="text-[12px] text-gray-500 -mt-1 mb-2">Auditprijs = basis + prijs per proces. Nu: {[1, 2, 3, 4, 5].filter((n) => n <= v.verkoop.max_processen).map((n) => `${n} → € ${auditPrijs(n, v.verkoop).toLocaleString('nl-BE')}`).join(' · ')}</p>
@@ -154,7 +160,7 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
         </Rij>
         <div className="mt-3 space-y-2">
           <div className="text-xs font-medium text-gray-600">Bouwcapaciteit per uitvoerder</div>
-          <p className="text-[12px] text-gray-500 -mt-1">Staan er meer workflows gepland of in bouw dan iemand aankan, dan kleurt de werkvoorraad van Solutions rood en komt er een melding.</p>
+          <p className="text-[12px] text-gray-500 -mt-1">Workflows tegelijk = hoeveel er tegelijk in bouw mogen. Nazorg telt niet mee. Meer in bouw, of meer dan een volle ronde in de wachtrij, kleurt de werkvoorraad van Solutions rood.</p>
           {v.capaciteit.map((b, i) => {
             const zetB = (w: Partial<typeof b>) => zetCap(v.capaciteit.map((x, j) => (j === i ? { ...x, ...w } : x)))
             return (
@@ -163,6 +169,13 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
                 <LeegGetal label="Dagen per week" value={b.dagen} disabled={uit} onChange={(w) => zetB({ dagen: w })} />
                 <LeegGetal label="Workflows tegelijk" value={b.tegelijk} disabled={uit} onChange={(w) => zetB({ tegelijk: w })} />
                 <button type="button" disabled={uit} onClick={() => zetCap(v.capaciteit.filter((_, j) => j !== i))} className="btn-secondary text-xs mb-0.5" aria-label={`${b.naam} weghalen`}>Weg</button>
+                <div className="col-span-4 flex gap-1 flex-wrap items-center">
+                  <span className="text-[11px] text-gray-500 mr-1">Bouwdagen</span>
+                  {['ma', 'di', 'wo', 'do', 'vr'].map((d, k) => {
+                    const nr = k + 1, aan = (b.weekdagen ?? []).includes(nr)
+                    return <button key={d} type="button" disabled={uit} aria-pressed={aan} onClick={() => zetB({ weekdagen: aan ? (b.weekdagen ?? []).filter((x) => x !== nr) : [...(b.weekdagen ?? []), nr].sort() })} className={`rounded-full px-2 py-0.5 text-[11px] border ${aan ? 'bg-black text-white border-black' : 'border-gray-200 text-gray-600'}`}>{d}</button>
+                  })}
+                </div>
               </div>
             )
           })}
@@ -171,14 +184,16 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
       </Groep>
 
       <Groep titel="Doelen">
-        <p className="text-[12px] text-gray-500 -mt-1 mb-2">De doelcalculator in Cijfers van Solutions rekent met de echte cijfers van de laatste 13 weken. Een aanname telt enkel als er nog te weinig cijfers zijn.</p>
+        <p className="text-[12px] text-gray-500 -mt-1 mb-2">De doelcalculator in Cijfers van Solutions rekent met de echte cijfers van de laatste 13 weken. Een schatting telt enkel als er nog te weinig cijfers zijn.</p>
         <Rij>
           <Veld label="Belletjes Solutions tellen vanaf" hint="Het doel per week (Scorecard) telt pas vanaf deze maandag."><input type="date" className={INP} value={v.doelen.belletjes_start} disabled={uit} onChange={(e) => zet('doelen', { belletjes_start: e.target.value || v.doelen.belletjes_start })} /></Veld>
           <Getal label="Echte cijfers vanaf" eenheid="gevallen" value={v.doelen.min_gegevens} min={1} max={100} onChange={(w) => zet('doelen', { min_gegevens: w })} hint="Minder gevallen in een stap = het doel of de aanname telt." />
           <Getal label="Doel belletje → afspraak" eenheid="%" value={v.doelen.trechter_doel.belletje_afspraak} min={0.1} max={100} stap={0.1} onChange={(w) => zet('doelen', { trechter_doel: { ...v.doelen.trechter_doel, belletje_afspraak: w } })} />
           <Getal label="Doel afspraak → voorstel" eenheid="%" value={v.doelen.trechter_doel.afspraak_voorstel} min={1} max={100} onChange={(w) => zet('doelen', { trechter_doel: { ...v.doelen.trechter_doel, afspraak_voorstel: w } })} />
-          <LeegGetal label="Aanname voorstel → audit" eenheid="%" disabled={uit} value={v.doelen.aannames.voorstel_audit} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, voorstel_audit: w } })} />
-          <LeegGetal label="Aanname audit → implementatie" eenheid="%" disabled={uit} value={v.doelen.aannames.audit_implementatie} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, audit_implementatie: w } })} />
+          <LeegGetal label="Schatting voorstel → audit: voorzichtig" eenheid="%" disabled={uit} value={v.doelen.aannames.voorstel_audit} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, voorstel_audit: w } })} hint="Twee scenario's naast elkaar in de doelcalculator." />
+          <LeegGetal label="Schatting voorstel → audit: goed" eenheid="%" disabled={uit} value={v.doelen.aannames.voorstel_audit_goed} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, voorstel_audit_goed: w } })} />
+          <LeegGetal label="Schatting audit → bouw" eenheid="%" disabled={uit} value={v.doelen.aannames.audit_implementatie} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, audit_implementatie: w } })} />
+          <LeegGetal label="Schatting omzet per klant" eenheid="€" disabled={uit} value={v.doelen.aannames.omzet_per_klant} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, omzet_per_klant: w } })} hint="Telt zolang workflows per klant of prijs per workflow leeg zijn." />
           <LeegGetal label="Aanname workflows per klant" disabled={uit} value={v.doelen.aannames.workflows_per_klant} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, workflows_per_klant: w } })} />
           <LeegGetal label="Aanname prijs per workflow" eenheid="€" disabled={uit} value={v.doelen.aannames.prijs_per_workflow} onChange={(w) => zet('doelen', { aannames: { ...v.doelen.aannames, prijs_per_workflow: w } })} />
         </Rij>
@@ -197,6 +212,8 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
           {!uit && <button type="button" className="btn-secondary text-xs" onClick={() => { const laatste = v.doelen.jaardoelen[v.doelen.jaardoelen.length - 1]; zet('doelen', { jaardoelen: [...v.doelen.jaardoelen, { jaar: (laatste?.jaar ?? new Date().getFullYear()) + 1, bedrag: laatste?.bedrag ?? 0 }] }) }}>Jaardoel toevoegen</button>}
         </div>
       </Groep>
+
+      <KlantcontactGroep v={v.klantcontact} zet={(w) => zet('klantcontact', w)} uit={uit} />
 
       <Groep titel="Juridische teksten">
         <p className="text-[12px] text-gray-500 -mt-1 mb-2">Jullie schrijven ze met de jurist. Een tekst verschijnt pas waar hij hoort als tekst én versie ingevuld zijn; tot dan blijft alles zoals het was. Een nieuwe versie = de klant aanvaardt die versie bij de volgende ondertekening.</p>
@@ -228,12 +245,13 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
           {v.media.pakketten.map((p, i) => {
             const zetP = (w: Partial<typeof p>) => zet('media', { pakketten: v.media.pakketten.map((x, j) => (j === i ? { ...x, ...w } : x)) })
             return (
-              <div key={p.key} className="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
+              <div key={p.key} className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
                 <Veld label="Pakket"><input className={INP} value={p.naam} maxLength={30} disabled={uit} onChange={(e) => zetP({ naam: e.target.value })} /></Veld>
                 <Getal label="Prijs" eenheid="€" value={p.prijs} min={0} onChange={(w) => zetP({ prijs: w })} />
                 <Getal label="Posts" value={p.posts} min={0} onChange={(w) => zetP({ posts: w })} />
                 <Getal label="Reels" value={p.reels} min={0} onChange={(w) => zetP({ reels: w })} />
                 <Getal label="Extra stories" value={p.stories} min={0} onChange={(w) => zetP({ stories: w })} />
+                <Getal label={v.media.community_management.naam} eenheid="€/maand" value={p.community} min={0} onChange={(w) => zetP({ community: w })} />
               </div>
             )
           })}
@@ -242,11 +260,16 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
           <textarea className={INP} rows={3} disabled={uit} value={v.media.inbegrepen.join('\n')} onChange={(e) => zet('media', { inbegrepen: e.target.value.split('\n') })} />
         </Veld>
         <Rij>
-          <Getal label={v.media.community_management.naam} eenheid="€/maand" value={v.media.community_management.prijs} min={0} onChange={(w) => zet('media', { community_management: { ...v.media.community_management, prijs: w } })} hint={v.media.community_management.uitleg} />
+          <Veld label={`${v.media.community_management.naam}: wat de klant krijgt`} hint={v.media.community_management.bevestigd ? 'Bevestigd. De prijs staat per pakket hierboven.' : 'Voorstel, nog te bevestigen. De prijs staat per pakket hierboven.'}>
+            <input className={INP} value={v.media.community_management.uitleg} maxLength={300} disabled={uit} onChange={(e) => zet('media', { community_management: { ...v.media.community_management, uitleg: e.target.value } })} />
+          </Veld>
+          <Veld label="Community management bevestigd">
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.media.community_management.bevestigd} disabled={uit} onChange={(e) => zet('media', { community_management: { ...v.media.community_management, bevestigd: e.target.checked } })} />Prijzen en fiche goedgekeurd</label>
+          </Veld>
           <Getal label="Goedkeuring" eenheid="dagen" value={v.media.goedkeuring_dagen} min={1} max={60} onChange={(w) => zet('media', { goedkeuring_dagen: w })} hint="Zo lang heeft de klant om goed te keuren." />
           <Getal label="Aanpassingsrondes per post" value={v.media.rondes} min={0} max={10} onChange={(w) => zet('media', { rondes: w })} hint="Een ronde meer vraagt een bevestiging van het team." />
-          <Getal label="Eerste contract" eenheid="maanden" value={v.media.looptijd_eerste_maanden} min={1} onChange={(w) => zet('media', { looptijd_eerste_maanden: w })} />
-          <Getal label="Verlenging" eenheid="maanden" value={v.media.verlenging_maanden} min={1} onChange={(w) => zet('media', { verlenging_maanden: w })} />
+          <Getal label="Eerste contract" eenheid="maanden" value={v.media.looptijd_eerste_maanden} min={1} onChange={(w) => zet('media', { looptijd_eerste_maanden: w })} hint="Social media: het eerste contract." />
+          <Getal label="Daarna telkens" eenheid="maanden" value={v.media.verlenging_maanden} min={1} onChange={(w) => zet('media', { verlenging_maanden: w })} hint="Elke verlenging. Het verlengingsgesprek stelt dit voor." />
           <Veld label="Template voor de verlenging (id)" hint="Uit Klantcontracten → Templates. Leeg = je kiest de template zelf."><input className={INP} value={v.media.verlenging_template_id ?? ''} disabled={uit} onChange={(e) => zet('media', { verlenging_template_id: e.target.value.trim() || null })} /></Veld>
         </Rij>
         <div className="mt-3 space-y-2">
@@ -260,6 +283,8 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
           ))}
         </div>
       </Groep>
+
+      <GroepPresets v={v.presets} uit={uit} zet={(p) => setV((x) => ({ ...x, presets: p }))} />
 
       <Groep titel="Care-pakketten (Solutions)">
         <p className="text-[12px] text-gray-500 -mt-1 mb-2">{v.care.bevestigd ? 'Bevestigd.' : 'Dit is het voorstel uit de opdracht en nog niet bevestigd.'} Reactietijd in werkuren: één werkdag = de werkuren hieronder.</p>
@@ -290,6 +315,7 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
         </Rij>
       </Groep>
       <WerkingV3Groepen v={v} setV={setV} uit={uit} />
+      <GroepMedewerkers v={v.medewerkers} zet={(m) => setV((x) => ({ ...x, medewerkers: m }))} uit={uit} />
       </div>
 
       <OpslaanBalk vuil={vuil} bezig={ctx.bezig} onOpslaan={() => ctx.opslaan('werking', leesWerking(v), [])} onAnnuleer={() => setV(bron)} bijgewerkt={ctx.bijgewerkt.werking} />

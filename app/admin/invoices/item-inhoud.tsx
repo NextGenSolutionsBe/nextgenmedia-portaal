@@ -20,6 +20,8 @@ export type ItemData = {
   status: PlannerStatus; detail: ItemDetail; ontbrekend: string[]; aandacht: string[]; bijlagen: Bijlage[]
   contract_id: string | null; client_id: string | null; verzonden_op: string | null; verzonden_door: string | null; betaald_op: string | null
   betaald_bedrag: number; bedrag_incl: number
+  /** Wacht op een goedkeuring in Opleveringen (branding). */
+  wacht_op?: string | null
 }
 
 export async function laadItem(id: string): Promise<ItemData> {

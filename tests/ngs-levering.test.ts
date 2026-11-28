@@ -2,8 +2,8 @@
 //   npx tsx tests/ngs-levering.test.ts
 import assert from 'node:assert/strict'
 import {
-  PROJECT_FASES, netteBriefing, briefingOntbreekt, LEGE_BRIEFING, tijdscanLeeg, TIJDSCAN_SJABLOON, controleerStory, storyZin,
-  nieuweDod, netteDod, waaromNietKlaar, planUitStories, urenStand, planTeLaat, waaromNietNaar, actiepuntenUit,
+  PROJECT_FASES, netteBriefing, briefingOntbreekt, LEGE_BRIEFING, controleerStory, storyZin, leesProjectFase,
+  nieuweDod, netteDod, waaromNietKlaar, urenStand, waaromNietNaar, actiepuntenUit,
   controleerCare, volgendeControle, leesLeveringVoorstel, leadSoortVoorstel, type UserStory,
 } from '../lib/ngs/levering'
 
@@ -11,8 +11,9 @@ let n = 0
 const test = (naam: string, f: () => void) => { f(); n++; console.log(`  ✓ ${naam}`) }
 const story = (x: Partial<UserStory>): UserStory => ({ id: 's', project_id: 'p', nummer: 1, titel: 'T', als: '', wil: '', zodat: '', acceptatiecriteria: ['ok'], schatting_uren: 4, bestede_uren: 0, status: 'goedgekeurd', dod: nieuweDod(), klant_akkoord_op: null, klant_akkoord_door: null, volgorde: 1, ...x })
 
-test('fases in de juiste volgorde, van briefing tot care', () => {
-  assert.deepEqual(PROJECT_FASES.map((f) => f.key), ['briefing', 'user_stories', 'akkoord', 'bouw', 'review', 'klaar', 'care'])
+test('fases in de juiste volgorde, van briefing tot care (zonder Wacht op akkoord, werking versie 3)', () => {
+  assert.deepEqual(PROJECT_FASES.map((f) => f.key), ['briefing', 'user_stories', 'bouw', 'review', 'klaar', 'care'])
+  assert.equal(leesProjectFase('akkoord'), 'bouw', 'een oud project in Wacht op akkoord staat bij de volgende fase')
 })
 
 test('briefing: netjes en zegt wat ontbreekt', () => {
@@ -20,12 +21,6 @@ test('briefing: netjes en zegt wat ontbreekt', () => {
   assert.equal(b.doel, 'Sneller offertes')
   assert.deepEqual(briefingOntbreekt(b), ['Hoe het nu gaat', 'Hoe het moet gaan'])
   assert.equal(briefingOntbreekt(LEGE_BRIEFING).length, 4)
-})
-
-test('tijdscan: het lege sjabloon telt als leeg', () => {
-  assert.equal(tijdscanLeeg(TIJDSCAN_SJABLOON), true)
-  assert.equal(tijdscanLeeg(''), true)
-  assert.equal(tijdscanLeeg(TIJDSCAN_SJABLOON.replace('Systemen en tools:\n- ', 'Systemen en tools:\n- Teamleader')), false)
 })
 
 test('user story: titel verplicht, criteria uit regels, uren per kwartier', () => {
@@ -50,35 +45,20 @@ test('definitie van klaar: alles afvinken en criteria nodig', () => {
   assert.equal(waaromNietKlaar({ dod: [], acceptatiecriteria: [] }), 'Er staan nog geen acceptatiecriteria bij.')
 })
 
-test('plan: enkel goedgekeurde stories tellen, prijs = uren × tarief', () => {
-  const s = [story({ schatting_uren: 4 }), story({ schatting_uren: 6, status: 'bouw' }), story({ schatting_uren: 10, status: 'voorstel' }), story({ schatting_uren: null })]
-  assert.deepEqual(planUitStories(s, 95), { stories: 3, uren: 10, zonderSchatting: 1, prijs: 950 })
-  assert.equal(planUitStories(s, null).prijs, null)
-})
-
 test('uren: geschat tegenover besteed', () => {
   assert.deepEqual(urenStand([story({ schatting_uren: 4, bestede_uren: 5 }), story({ schatting_uren: 6, bestede_uren: 2 })]), { geschat: 10, besteed: 7, pct: 70, over: false })
   assert.equal(urenStand([story({ schatting_uren: 2, bestede_uren: 3 })]).over, true)
   assert.equal(urenStand([]).pct, null)
 })
 
-test('waarschuwing: 5 dagen na de tijdscan geen plan', () => {
-  assert.equal(planTeLaat({ tijdscan_op: '2026-11-20', plan_goedgekeurd_op: null, fase: 'user_stories' }, '2026-11-25'), null)
-  assert.equal(planTeLaat({ tijdscan_op: '2026-11-20', plan_goedgekeurd_op: null, fase: 'user_stories' }, '2026-11-27'), 7)
-  assert.equal(planTeLaat({ tijdscan_op: '2026-11-20', plan_goedgekeurd_op: '2026-11-22', fase: 'akkoord' }, '2026-11-27'), null)
-  assert.equal(planTeLaat({ tijdscan_op: '2026-11-20', plan_goedgekeurd_op: null, fase: 'bouw' }, '2026-11-27'), null)
-  assert.equal(planTeLaat({ tijdscan_op: null, plan_goedgekeurd_op: null, fase: 'briefing' }, '2026-11-27'), null)
-})
-
-test('fases: briefing eerst, dan stories, plan voor de bouw, alles klaar voor Klaar', () => {
-  const p = { fase: 'briefing' as const, briefing_bevestigd_op: null, plan_goedgekeurd_op: null }
+test('fases: briefing eerst, dan stories, geen plan met uren meer, alles klaar voor Klaar', () => {
+  const p = { fase: 'briefing' as const, briefing_bevestigd_op: null }
   assert.ok(waaromNietNaar(p, 'user_stories', [])?.includes('briefing'))
   const q = { ...p, briefing_bevestigd_op: 'x', fase: 'user_stories' as const }
   assert.equal(waaromNietNaar(q, 'user_stories', []), null)
-  assert.ok(waaromNietNaar(q, 'akkoord', [story({ status: 'voorstel' })])?.includes('user story'))
-  assert.equal(waaromNietNaar(q, 'akkoord', [story({})]), null)
-  assert.ok(waaromNietNaar(q, 'bouw', [story({})])?.includes('plan'))
-  const r = { ...q, plan_goedgekeurd_op: 'x', fase: 'review' as const }
+  assert.ok(waaromNietNaar(q, 'bouw', [story({ status: 'voorstel' })])?.includes('user story'))
+  assert.equal(waaromNietNaar(q, 'bouw', [story({})]), null, 'de prijs ligt vast in het getekende rapport: geen plan nodig')
+  const r = { ...q, fase: 'review' as const }
   assert.ok(waaromNietNaar(r, 'klaar', [story({ status: 'review' })])?.includes('niet klaar'))
   assert.equal(waaromNietNaar(r, 'klaar', [story({ status: 'klaar' }), story({ status: 'voorstel' })]), null)
   assert.equal(waaromNietNaar(r, 'briefing', []), null, 'terug kan altijd')

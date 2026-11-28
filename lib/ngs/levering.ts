@@ -1,7 +1,9 @@
 /**
  * Levering van NextGenSolutions (verbeterplan fase 5, 27 nov 2026): na Closed Won
- * een leveringsproject met briefing, audit, user stories, plan met vaste prijs,
- * wekelijkse review en Care. Pure regels (client én server), getest in
+ * een leveringsproject met briefing, user stories, wekelijkse review en Care.
+ * Werking versie 3 (28 nov 2026): de briefing komt uit het auditrapport, de prijs
+ * per workflow uit het getekende rapport. De user stories zijn enkel nog intern,
+ * voor de planning van de bouw. Pure regels (client én server), getest in
  * tests/ngs-levering.test.ts. De pipeline zelf (lib/ngs/model.ts) verandert niet.
  */
 
@@ -12,7 +14,6 @@ import { bronRichting } from '@/lib/sales/bronnen'
 export const PROJECT_FASES = [
   { key: 'briefing', label: 'Briefing' },
   { key: 'user_stories', label: 'User stories' },
-  { key: 'akkoord', label: 'Wacht op akkoord' },
   { key: 'bouw', label: 'In bouw' },
   { key: 'review', label: 'Review klant' },
   { key: 'klaar', label: 'Klaar' },
@@ -20,7 +21,13 @@ export const PROJECT_FASES = [
 ] as const
 export type ProjectFase = (typeof PROJECT_FASES)[number]['key']
 export const isProjectFase = (v: unknown): v is ProjectFase => PROJECT_FASES.some((f) => f.key === v)
-export const projectFaseLabel = (f: string) => PROJECT_FASES.find((x) => x.key === f)?.label ?? f
+export const projectFaseLabel = (f: string) => PROJECT_FASES.find((x) => x.key === f)?.label ?? (f === 'akkoord' ? 'In bouw' : f)
+/**
+ * De fase zoals de app ze toont. "Wacht op akkoord" bestaat niet meer (werking
+ * versie 3): een project dat daar nog stond, staat bij de volgende fase (In bouw).
+ * De databank wordt niet omgezet.
+ */
+export const leesProjectFase = (v: unknown): ProjectFase => (isProjectFase(v) ? v : v === 'akkoord' ? 'bouw' : 'briefing')
 
 // ── Briefing (vast formulier) ────────────────────────────────────────────────
 
@@ -45,30 +52,37 @@ export function netteBriefing(v: unknown): Briefing {
 /** Wat er nog ontbreekt in de briefing (de verplichte velden). Leeg = volledig. */
 export const briefingOntbreekt = (b: Briefing): string[] => BRIEFING_VELDEN.filter((v) => v.verplicht && !b[v.key]?.trim()).map((v) => v.label)
 
-// ── Tijdscan ─────────────────────────────────────────────────────────────────
+const uurTekst = (n: number) => `${Math.round(n * 10) / 10}`.replace('.', ',')
 
-/** Notitiesjabloon voor de audit (een meeting met de klant waarin we de processen doorlopen). */
-export const TIJDSCAN_SJABLOON = [
-  'Processen die we doorliepen:',
-  '- ',
-  '',
-  'Wat kost nu veel tijd (en hoeveel per week):',
-  '- ',
-  '',
-  'Systemen en tools:',
-  '- ',
-  '',
-  'Wat moet sneller of zonder fouten:',
-  '- ',
-  '',
-  'Prioriteit volgens de klant:',
-  '- ',
-  '',
-  'Afspraken en volgende stap:',
-  '- ',
-].join('\n')
+/**
+ * De briefing uit het auditrapport (werking versie 3): hoe het nu gaat (de
+ * processen, wie ze doet en hoeveel uur per week), hoe het moet gaan (de
+ * workflows die de klant koos, met de oplossing) en wie betrokken is. Doel en
+ * succes enkel als er uren gemeten zijn. Enkel een voorstel: een mens vult aan en bevestigt.
+ */
+export function briefingUitRapport(
+  processen: { naam: string; betrokkenen?: { naam: string; uren: number }[] | null; uren_per_week?: number | null }[],
+  workflows: { naam: string; oplossing?: string | null }[],
+): Briefing {
+  const uren = processen.reduce((s, p) => s + (Number(p.uren_per_week) || 0), 0)
+  const mensen = [...new Set(processen.flatMap((p) => (p.betrokkenen ?? []).map((b) => b.naam.trim()).filter(Boolean)))]
+  return {
+    ...LEGE_BRIEFING,
+    doel: uren > 0 ? `Tijd vrijmaken: de processen uit de audit kosten samen ${uurTekst(uren)} uur per week.` : '',
+    huidige_situatie: processen.map((p) => `- ${p.naam}${(p.betrokkenen ?? []).length ? `: ${(p.betrokkenen ?? []).map((b) => `${b.naam} ${uurTekst(b.uren)} u/week`).join(', ')}` : ''}`).join('\n'),
+    gewenste_situatie: workflows.map((w) => `- ${w.naam}${w.oplossing ? `: ${w.oplossing.replace(/\s+/g, ' ').trim()}` : ''}`).join('\n'),
+    betrokkenen: mensen.join(', '),
+    succes: uren > 0 ? `Minder tijd kwijt aan deze processen dan de ${uurTekst(uren)} uur per week uit de audit.` : '',
+  }
+}
 
-export const tijdscanLeeg = (t: string | null | undefined) => !t || t.replace(/[-\s:]/g, '') === TIJDSCAN_SJABLOON.replace(/[-\s:]/g, '')
+/** Enkel de lege velden aanvullen; wat er al staat, blijft. */
+export function vulLegeBriefing(huidig: Briefing, uit: Briefing): { briefing: Briefing; aantal: number } {
+  const briefing = { ...huidig }
+  let aantal = 0
+  for (const v of BRIEFING_VELDEN) if (!huidig[v.key]?.trim() && uit[v.key]?.trim()) { briefing[v.key] = uit[v.key].slice(0, 4000); aantal++ }
+  return { briefing, aantal }
+}
 
 // ── User stories ─────────────────────────────────────────────────────────────
 
@@ -155,15 +169,7 @@ export function waaromNietKlaar(s: Pick<UserStory, 'dod' | 'acceptatiecriteria'>
   return open.length ? `Nog af te vinken: ${open.map((p) => p.titel.toLowerCase()).join(', ')}.` : null
 }
 
-// ── Plan met vaste prijs ─────────────────────────────────────────────────────
-
-/** Uren en prijs uit de goedgekeurde stories (alles behalve een voorstel). Zonder uurtarief geen prijs. */
-export function planUitStories(stories: Pick<UserStory, 'status' | 'schatting_uren'>[], uurtarief: number | null): { stories: number; uren: number; zonderSchatting: number; prijs: number | null } {
-  const tellen = stories.filter((s) => s.status !== 'voorstel')
-  const uren = tellen.reduce((t, s) => t + (s.schatting_uren ?? 0), 0)
-  const zonderSchatting = tellen.filter((s) => s.schatting_uren === null).length
-  return { stories: tellen.length, uren, zonderSchatting, prijs: uurtarief && uurtarief > 0 ? Math.round(uren * uurtarief * 100) / 100 : null }
-}
+// ── Uren (intern) ───────────────────────────────────────────────────────────
 
 /** Uren: geschat tegenover besteed, per project. */
 export function urenStand(stories: Pick<UserStory, 'status' | 'schatting_uren' | 'bestede_uren'>[]): { geschat: number; besteed: number; pct: number | null; over: boolean } {
@@ -175,30 +181,23 @@ export function urenStand(stories: Pick<UserStory, 'status' | 'schatting_uren' |
 
 const dagenTussen = (van: string, tot: string) => Math.round((Date.parse(`${tot}T12:00:00Z`) - Date.parse(`${van}T12:00:00Z`)) / 86_400_000)
 
-/** Waarschuwing: 5 dagen na de audit nog geen goedgekeurd plan. */
-export function planTeLaat(p: { tijdscan_op: string | null; plan_goedgekeurd_op: string | null; fase: string }, vandaag: string): number | null {
-  if (!p.tijdscan_op || p.plan_goedgekeurd_op) return null
-  if (!['briefing', 'user_stories', 'akkoord'].includes(p.fase)) return null
-  const d = dagenTussen(p.tijdscan_op.slice(0, 10), vandaag)
-  return d > 5 ? d : null
-}
-
 // ── Fases: wat moet er klaar zijn ───────────────────────────────────────────
 
 export type ProjectStand = {
   fase: ProjectFase
   briefing_bevestigd_op: string | null
-  plan_goedgekeurd_op: string | null
 }
 
-/** Waarom kan een project (nog) niet naar die fase? Null = het mag. Terug kan altijd. */
-export function waaromNietNaar(p: ProjectStand, naar: ProjectFase, stories: Pick<UserStory, 'status' | 'dod' | 'acceptatiecriteria'>[], metWorkflows = false): string | null {
+/**
+ * Waarom kan een project (nog) niet naar die fase? Null = het mag. Terug kan altijd.
+ * De prijs ligt vast in het getekende auditrapport (per workflow): er is geen plan
+ * met uren meer om goed te keuren, en geen fase Wacht op akkoord.
+ */
+export function waaromNietNaar(p: ProjectStand, naar: ProjectFase, stories: Pick<UserStory, 'status' | 'dod' | 'acceptatiecriteria'>[]): string | null {
   const volgorde = PROJECT_FASES.map((f) => f.key) as string[]
   if (volgorde.indexOf(naar) <= volgorde.indexOf(p.fase)) return null
   if (naar !== 'briefing' && !p.briefing_bevestigd_op) return 'Bevestig eerst de briefing: zonder briefing geen user stories.'
-  if (['akkoord', 'bouw', 'review', 'klaar', 'care'].includes(naar) && !stories.some((s) => s.status !== 'voorstel')) return 'Keur eerst minstens één user story goed.'
-  // Met workflows uit het auditrapport (fase 4) ligt de vaste prijs al vast in het rapport.
-  if (['bouw', 'review', 'klaar', 'care'].includes(naar) && !p.plan_goedgekeurd_op && !metWorkflows) return 'Het plan met de vaste prijs is nog niet goedgekeurd door de klant.'
+  if (['bouw', 'review', 'klaar', 'care'].includes(naar) && !stories.some((s) => s.status !== 'voorstel')) return 'Plan eerst minstens één user story in.'
   if (['klaar', 'care'].includes(naar)) {
     const open = stories.filter((s) => s.status !== 'voorstel' && s.status !== 'klaar')
     if (open.length) return `Nog ${open.length} user ${open.length === 1 ? 'story' : 'stories'} niet klaar.`
@@ -274,7 +273,7 @@ export function volgendeControle(c: Pick<CareItem, 'status' | 'controle_elke_dag
   return { op, teLaat: d >= 0 ? d : null }
 }
 
-// ── AI-voorstel: user stories uit de tijdscan ────────────────────────────────
+// ── AI-voorstel: briefing en user stories uit het auditrapport ───────────────
 
 export type StoryVoorstel = StoryInvoer
 export type BriefingVoorstel = Partial<Briefing>
@@ -318,19 +317,26 @@ export function leadSoortVoorstel(bedrijf: string | null | undefined, bron: stri
 
 // ── Klantapp (verbeterplan K88, 27 nov 2026) ─────────────────────────────────
 
-/** Vanaf deze fases ziet de klant de user stories (daarvoor zijn het nog werkversies van ons). */
-export const KLANT_ZIET_STORIES: readonly ProjectFase[] = ['akkoord', 'bouw', 'review', 'klaar', 'care']
-/** In deze fases kan de klant een user story zelf goedkeuren. */
-export const KLANT_KEURT_GOED: readonly ProjectFase[] = ['akkoord', 'bouw', 'review']
-export const klantZietStories = (fase: ProjectFase) => KLANT_ZIET_STORIES.includes(fase)
+/**
+ * Werking versie 3 (28 nov 2026): de klant keurt geen user stories meer goed en
+ * ziet geen vaste prijs uit een plan; de user stories zijn intern. De klant ziet
+ * per workflow de fase, de uitleg en de video. De code hieronder blijft, achter
+ * deze vlag (uit).
+ */
+export const KLANT_STORIES_AAN = false
+
+/** Vanaf deze fases ziet de klant de user stories (enkel als KLANT_STORIES_AAN). */
+export const KLANT_ZIET_STORIES: readonly ProjectFase[] = ['bouw', 'review', 'klaar', 'care']
+/** In deze fases kan de klant een user story zelf goedkeuren (enkel als KLANT_STORIES_AAN). */
+export const KLANT_KEURT_GOED: readonly ProjectFase[] = ['bouw', 'review']
+export const klantZietStories = (fase: ProjectFase) => KLANT_STORIES_AAN && KLANT_ZIET_STORIES.includes(fase)
 export function magKlantGoedkeuren(fase: ProjectFase, s: { klant_akkoord_op: string | null }): boolean {
-  return KLANT_KEURT_GOED.includes(fase) && !s.klant_akkoord_op
+  return KLANT_STORIES_AAN && KLANT_KEURT_GOED.includes(fase) && !s.klant_akkoord_op
 }
 /** Wat de klant over de fase leest: kort en zonder intern jargon. */
 export const KLANT_FASE_UITLEG: Record<ProjectFase, string> = {
   briefing: 'We zetten samen op papier wat er moet gebeuren.',
-  user_stories: 'We schrijven uit wat de oplossing precies moet kunnen.',
-  akkoord: 'Klaar voor jouw akkoord. Kijk de user stories na en keur ze goed.',
+  user_stories: 'We plannen de bouw van de workflows die je koos.',
   bouw: 'We bouwen.',
   review: 'Klaar om te testen. We overlopen het samen.',
   klaar: 'Opgeleverd.',

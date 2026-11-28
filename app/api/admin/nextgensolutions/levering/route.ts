@@ -7,10 +7,10 @@ import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { controleerStory, type StoryInvoer } from '@/lib/ngs/levering'
 import {
   LeveringFout, laadLevering, projectDetail, dealKlant, projectStarten, projectVanDeal, wijzigProject, bevestigBriefing, naarFase,
-  keurPlanGoed, planTerug, archiveerProject, voegStoriesToe, wijzigStory, archiveerStory, planReview, actiesUitReview, zetActie,
-  bewaarCare, careGecontroleerd, archiveerCare, klantSolutions,
+  archiveerProject, voegStoriesToe, wijzigStory, archiveerStory, planReview, actiesUitReview, zetActie,
+  bewaarCare, careGecontroleerd, archiveerCare, klantSolutions, rapportTekstVoorAi, briefingUitRapportOvernemen,
 } from '@/lib/ngs/levering-server'
-import { voorstelUitTijdscan } from '@/lib/ngs/levering-ai'
+import { voorstelUitRapport } from '@/lib/ngs/levering-ai'
 import { CareFout, careDetail, careActie } from '@/lib/ngs/care-server'
 import { WfFout, workflowsVanProject, overnemenUitRapport, nieuweWorkflow, workflowActie, videoMailVoorstel } from '@/lib/ngs/workflow-levering-server'
 
@@ -63,17 +63,24 @@ export async function POST(req: NextRequest) {
     switch (b.actie) {
       case 'deal.klant': await dealKlant(admin, b.deal, b.client_id ?? null, door); break
       case 'project.start': antwoord = { ok: true, id: await projectStarten(admin, b.deal, door) }; break
+      case 'deal.workflows_overnemen': {
+        // Closed Won (werking versie 3): het leveringsproject (of het bestaande) en de workflows die de klant koos, in één klik.
+        const id = await projectStarten(admin, b.deal, door)
+        // Een oude deal zonder afgerond rapport: het project staat klaar, de workflows voeg je daar zelf toe.
+        const aantal = await overnemenUitRapport(admin, id, door).catch((e) => { if (e instanceof WfFout) return 0; throw e })
+        antwoord = { ok: true, id, aantal }
+        break
+      }
       case 'project.wijzig': await wijzigProject(admin, b.id, b, door); break
       case 'project.briefing': await bevestigBriefing(admin, b.id, door); break
       case 'project.fase': await naarFase(admin, b.id, b.naar, door); break
-      case 'project.plan': antwoord = { ok: true, prijs: await keurPlanGoed(admin, b.id, b.prijs, door) }; break
-      case 'project.plan_terug': await planTerug(admin, b.id, door); break
+      case 'project.briefing_uit_rapport': antwoord = { ok: true, aantal: await briefingUitRapportOvernemen(admin, b.id, door) }; break
       case 'project.archiveer': await archiveerProject(admin, b.id, door); break
       case 'project.voorstel': {
-        // AI: enkel een voorstel terug, er wordt niets bewaard.
+        // AI: enkel een voorstel terug uit het auditrapport, er wordt niets bewaard.
         const d = await projectDetail(admin, b.id)
-        const notities = typeof b.notities === 'string' ? b.notities : d.project.tijdscan_notities ?? ''
-        antwoord = { ok: true, voorstel: await voorstelUitTijdscan({ notities, briefing: d.project.briefing, klant: d.klant ?? d.project.titel }) }
+        const notities = await rapportTekstVoorAi(admin, d.project.deal_id)
+        antwoord = { ok: true, voorstel: await voorstelUitRapport({ notities, briefing: d.project.briefing, klant: d.klant ?? d.project.titel }) }
         break
       }
       case 'story.nieuw': {

@@ -78,9 +78,23 @@ export type Deal = {
   auditdag_op?: string | null
   presentatie_op?: string | null
   audit_checklist?: Record<string, string | null>
+  /** Werking versie 3, fase 5: wie beslist (lib/ngs/verkoop-v3.ts). */
+  beslist_alleen?: boolean | null
+  beslisser_naam?: string | null
+  beslisser_functie?: string | null
+  /** Wie de afspraak zette (scorecard: aparte lijn). */
+  gezet_door?: string | null
+  /** Het auditrapport getekend: in de app (persoonlijke link) of buiten de app (mail, papier, bestelbon). */
+  rapport_afgerond_op?: string | null
+  rapport_getekend_op?: string | null
+  rapport_getekend_door?: string | null
+  rapport_getekend_via?: string | null
+  rapport_bestelbon?: string | null
+  rapport_geopend_op?: string | null
 }
 
-export type DealInvoer = Omit<Deal, 'id' | 'fase' | 'fase_sinds' | 'gewonnen_op' | 'verloren_op' | 'verloren_reden' | 'created_at' | 'created_by' | 'client_id' | 'vervolg_op' | 'vervolg_meeting_id' | 'processen' | 'audit_prijs' | 'audit_contract_id' | 'audit_buiten_app' | 'audit_buiten_notitie' | 'auditdag_op' | 'presentatie_op' | 'audit_checklist'>
+export type DealInvoer = Omit<Deal, 'id' | 'fase' | 'fase_sinds' | 'gewonnen_op' | 'verloren_op' | 'verloren_reden' | 'created_at' | 'created_by' | 'client_id' | 'vervolg_op' | 'vervolg_meeting_id' | 'processen' | 'audit_prijs' | 'audit_contract_id' | 'audit_buiten_app' | 'audit_buiten_notitie' | 'auditdag_op' | 'presentatie_op' | 'audit_checklist'
+  | 'beslist_alleen' | 'beslisser_naam' | 'beslisser_functie' | 'rapport_afgerond_op' | 'rapport_getekend_op' | 'rapport_getekend_door' | 'rapport_getekend_via' | 'rapport_bestelbon' | 'rapport_geopend_op'>
 
 const DAG = /^\d{4}-\d{2}-\d{2}$/
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -127,6 +141,7 @@ export function controleerDeal(b: Record<string, unknown>): { ok: true; waarde: 
       afspraak_op: afspraak, waarde_eenmalig: eenmalig, waarde_maandelijks: maandelijks, looptijd_maanden: looptijd, start_datum: start,
       bron: isBronKey(b.bron) ? String(b.bron) : null,
       verantwoordelijke: tekst(b.verantwoordelijke, 80),
+      gezet_door: tekst(b.gezet_door, 80),
     },
   }
 }

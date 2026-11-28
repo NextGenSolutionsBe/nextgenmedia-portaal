@@ -13,7 +13,7 @@ import { KoppelKlant } from './koppel-klant'
 export type Approval = { id: string; approver_email: string; decision: string; comment: string | null; decided_at: string }
 export type Purchase = {
   id: string; title: string; description: string | null; amount_excl: number; vat_pct: number
-  supplier: string | null; category: string | null; requester_email: string | null; entry_date: string
+  supplier: string | null; category: string | null; requester_email: string | null; requester_user_id?: string | null; entry_date: string
   status: string; needs_approval: boolean; cost_entry_id: string | null; attachment_path: string | null
   // Aanpassen / verwijderen / bewijs
   reference?: string | null; version?: number
@@ -38,9 +38,13 @@ const STATUS: Record<string, { label: string; cls: string }> = {
 const VELD: Record<string, string> = { title: 'Titel', description: 'Omschrijving', amount_excl: 'Bedrag excl.', vat_pct: 'Btw %', supplier: 'Leverancier', category: 'Categorie', entry_date: 'Datum', status: 'Status', deleted_at: 'Verwijderd', bestel_link: 'Bestellink' }
 const ACTIE: Record<string, string> = { gewijzigd: 'Aangepast', nieuwe_versie: 'Nieuwe versie', verwijderd: 'Verwijderd', hersteld: 'Hersteld' }
 
-export function PurchaseCard({ purchase: p, approvals, currentEmail, attachmentUrl, rechten, certificaten = [], wijzigingen = [], archief = false }: {
+export function PurchaseCard({ purchase: p, approvals, currentEmail, attachmentUrl, rechten, certificaten = [], wijzigingen = [], archief = false, goedkeurders, regels }: {
   purchase: Purchase; approvals: Approval[]; currentEmail: string; attachmentUrl: string | null
   rechten?: Rechten; certificaten?: Certificaat[]; wijzigingen?: Wijziging[]; archief?: boolean
+  /** Wie deze aanvraag goedkeurt (versie 3, fase 4: voor een medewerker de vennoot van zijn verlof). */
+  goedkeurders?: string[]
+  /** Drempel en of een goedkeuring altijd nodig is, voor het formulier bij aanpassen. */
+  regels?: { drempel: number; altijd: boolean }
 }) {
   const router = useRouter()
   const [busy, setBusy] = useState<string | null>(null)
@@ -51,7 +55,7 @@ export function PurchaseCard({ purchase: p, approvals, currentEmail, attachmentU
 
   const incl = Number(p.amount_excl) * (1 + Number(p.vat_pct) / 100)
   const me = currentEmail.toLowerCase()
-  const required = FOUNDER_EMAILS.filter(e => e.toLowerCase() !== (p.requester_email ?? '').toLowerCase())
+  const required = goedkeurders ?? FOUNDER_EMAILS.filter(e => e.toLowerCase() !== (p.requester_email ?? '').toLowerCase())
   const byEmail = new Map(approvals.map(a => [a.approver_email.toLowerCase(), a]))
   const myDecision = byEmail.get(me)
   const isRequiredApprover = required.map(e => e.toLowerCase()).includes(me)
@@ -213,7 +217,7 @@ export function PurchaseCard({ purchase: p, approvals, currentEmail, attachmentU
       {bewerk && (
         <PurchaseForm
           purchase={{ id: p.id, reference: p.reference ?? null, version: p.version ?? 1, status: p.status, title: p.title, description: p.description, amount_excl: Number(p.amount_excl), vat_pct: Number(p.vat_pct), supplier: p.supplier, category: p.category, entry_date: p.entry_date, bestel_link: p.bestel_link ?? null }}
-          onClose={() => setBewerk(false)} />
+          regels={regels} onClose={() => setBewerk(false)} />
       )}
 
       {verwijderVenster && (

@@ -7,6 +7,8 @@ import {
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { auditPrijs, type WerkingInstellingen } from '@/lib/werking/instellingen'
 import { UITKOMSTEN } from '@/lib/abm'
+import { controleerBeslisser, waaromNietNaarFase, controleerBuitenApp, viaLabel } from './verkoop-v3'
+import type { KlantcontactInstellingen } from '@/lib/werking/verkoop-v3'
 
 /**
  * NextGenSolutions — eigen pipeline (regels in lib/ngs/model.ts). Los van de
@@ -41,13 +43,20 @@ function naarDeal(r: Record<string, unknown>): Deal {
     audit_buiten_app: r.audit_buiten_app === true, audit_buiten_notitie: (r.audit_buiten_notitie as string | null) ?? null,
     auditdag_op: r.auditdag_op ? String(r.auditdag_op).slice(0, 10) : null, presentatie_op: r.presentatie_op ? String(r.presentatie_op).slice(0, 10) : null,
     audit_checklist: leesChecklist(r.audit_checklist),
+    beslist_alleen: typeof r.beslist_alleen === 'boolean' ? r.beslist_alleen : null,
+    beslisser_naam: (r.beslisser_naam as string | null) ?? null, beslisser_functie: (r.beslisser_functie as string | null) ?? null,
+    gezet_door: (r.gezet_door as string | null) ?? null,
+    rapport_afgerond_op: (r.rapport_afgerond_op as string | null) ?? null,
+    rapport_getekend_op: (r.rapport_getekend_op as string | null) ?? null, rapport_getekend_door: (r.rapport_getekend_door as string | null) ?? null,
+    rapport_getekend_via: (r.rapport_getekend_via as string | null) ?? null, rapport_bestelbon: (r.rapport_bestelbon as string | null) ?? null,
+    rapport_geopend_op: (r.rapport_geopend_op as string | null) ?? null,
   }
 }
 
 export type Notitie = { id: string; tekst: string; soort: 'notitie' | 'systeem'; door: string | null; created_at: string; uitkomst?: string | null }
 /** De eerstvolgende meeting per deal (vervolgafspraak uit de Meeting Inplanner). */
 export type Vervolg = { id: string; starts_at: string; titel: string | null }
-export type NgsData = { deals: Deal[]; taken: TaakKort[]; ik: string | null; klaar: boolean; vervolg: Record<string, Vervolg>; verkoop: WerkingInstellingen['verkoop'] }
+export type NgsData = { deals: Deal[]; taken: TaakKort[]; ik: string | null; klaar: boolean; vervolg: Record<string, Vervolg>; verkoop: WerkingInstellingen['verkoop']; klantcontact?: KlantcontactInstellingen }
 
 /** Alle deals (niet verwijderd) en de opvolgtaken zoals laatst gekend (voor het bord; live status in het dealvenster). */
 export async function laadNgs(admin: Admin, ik: string | null): Promise<NgsData> {
@@ -58,10 +67,10 @@ export async function laadNgs(admin: Admin, ik: string | null): Promise<NgsData>
     admin.from('klant_meetings').select('id, ngs_deal_id, starts_at, titel, status').not('ngs_deal_id', 'is', null).neq('status', 'geannuleerd').gte('starts_at', sinds).order('starts_at', { ascending: true }).limit(2000),
     leesInstellingen(),
   ])
-  if (error) { if (MIST.test(error.message)) return { deals: [], taken: [], ik, klaar: false, vervolg: {}, verkoop: inst.werking.verkoop }; throw new Error(error.message) }
+  if (error) { if (MIST.test(error.message)) return { deals: [], taken: [], ik, klaar: false, vervolg: {}, verkoop: inst.werking.verkoop, klantcontact: inst.werking.klantcontact }; throw new Error(error.message) }
   const vervolg: Record<string, Vervolg> = {}
   for (const m of (mt ?? []) as { id: string; ngs_deal_id: string; starts_at: string; titel: string | null }[]) if (!vervolg[m.ngs_deal_id]) vervolg[m.ngs_deal_id] = { id: m.id, starts_at: m.starts_at, titel: m.titel }
-  return { deals: ((data ?? []) as Record<string, unknown>[]).map(naarDeal), taken: (t ?? []) as TaakKort[], ik, klaar: true, vervolg, verkoop: inst.werking.verkoop }
+  return { deals: ((data ?? []) as Record<string, unknown>[]).map(naarDeal), taken: (t ?? []) as TaakKort[], ik, klaar: true, vervolg, verkoop: inst.werking.verkoop, klantcontact: inst.werking.klantcontact }
 }
 
 /** Elke verplaatsing in de geschiedenis (trechter en scorecard). Mislukt het, dan geen fout: de deal zelf is al juist. */
@@ -106,11 +115,33 @@ export async function maakDeal(admin: Admin, b: Record<string, unknown>, door: s
   const fase = isFase(b.fase) ? b.fase : 'afspraak'
   const p = verplaatsing({ start_datum: v.waarde.start_datum }, fase, { datum: b.datum, reden: b.reden }, vandaagBrussel(), new Date().toISOString())
   if (!p.ok) throw new NgsFout(p.fout)
-  const { data, error } = await admin.from('ngs_deals').insert({ ...v.waarde, ...p.patch, created_by: door }).select('*').single()
+  // Werking versie 3: in Voorstel of verder enkel met het antwoord op "wie beslist";
+  // meteen Closed Won (bv. een bestaande klant) enkel met "getekend buiten de app".
+  const extra: Record<string, unknown> = {}
+  if (fase === 'voorstel' || fase === 'opvolgen') {
+    const bs = controleerBeslisser(b)
+    if (!bs.ok) throw new NgsFout(bs.fout)
+    Object.assign(extra, bs.waarde)
+  } else if (b.beslist_alleen === true || b.beslist_alleen === false) {
+    const bs = controleerBeslisser(b)
+    if (bs.ok) Object.assign(extra, bs.waarde)
+  }
+  if (fase === 'won') {
+    const ba = controleerBuitenApp((b.rapport ?? {}) as Record<string, unknown>, [])
+    if (!ba.ok) throw new NgsFout(ba.fout)
+    Object.assign(extra, { rapport_getekend_op: new Date().toISOString(), rapport_getekend_via: ba.waarde.via, rapport_bestelbon: ba.waarde.bestelbon, rapport_getekend_notitie: ba.waarde.notitie, rapport_getekend_door: door })
+  }
+  let { data, error } = await admin.from('ngs_deals').insert({ ...v.waarde, ...p.patch, ...extra, created_by: door }).select('*').single()
+  // Vóór de migratie: zonder de nieuwe kolommen (gezet_door, beslisser, rapport).
+  if (error && /column|schema cache/i.test(error.message) && !Object.keys(extra).length) {
+    const { gezet_door: _g, ...zonder } = v.waarde
+    void _g
+    ;({ data, error } = await admin.from('ngs_deals').insert({ ...zonder, ...p.patch, created_by: door }).select('*').single())
+  }
   if (error) throw new Error(error.message)
   const d = naarDeal(data as Record<string, unknown>)
-  const extra = d.fase === 'won' ? ` (${eur(dealWaarde(d))})` : d.fase === 'lost' ? `: ${d.verloren_reden}` : ''
-  await systeem(admin, d.id, `Toegevoegd in ${faseLabel(fase)}${extra}`, door)
+  const uitleg = d.fase === 'won' ? ` (${eur(dealWaarde(d))}, getekend ${viaLabel(d.rapport_getekend_via)?.toLowerCase() ?? 'buiten de app'})` : d.fase === 'lost' ? `: ${d.verloren_reden}` : ''
+  await systeem(admin, d.id, `Toegevoegd in ${faseLabel(fase)}${uitleg}`, door)
   await faseLog(admin, d.id, null, d.fase, door)
   return d.id
 }
@@ -119,8 +150,14 @@ export async function wijzigDeal(admin: Admin, id: string, b: Record<string, unk
   const oud = await leesDeal(admin, id)
   const v = controleerDeal(b)
   if (!v.ok) throw new NgsFout(v.fout)
-  const { error } = await admin.from('ngs_deals').update({ ...v.waarde, updated_at: new Date().toISOString() }).eq('id', id)
+  let { error } = await admin.from('ngs_deals').update({ ...v.waarde, updated_at: new Date().toISOString() }).eq('id', id)
+  if (error && /gezet_door|schema cache/i.test(error.message)) {
+    const { gezet_door: _g, ...zonder } = v.waarde
+    void _g
+    ;({ error } = await admin.from('ngs_deals').update({ ...zonder, updated_at: new Date().toISOString() }).eq('id', id))
+  }
   if (error) throw new Error(error.message)
+  if ((v.waarde.gezet_door ?? null) !== (oud.gezet_door ?? null)) await systeem(admin, id, v.waarde.gezet_door ? `Afspraak gezet door ${v.waarde.gezet_door}` : 'Afspraak gezet door: leeg', door)
   const nieuweWaarde = dealWaarde(v.waarde), oudeWaarde = dealWaarde(oud)
   if (nieuweWaarde !== oudeWaarde) await systeem(admin, id, `Waarde aangepast: ${eur(oudeWaarde)} → ${eur(nieuweWaarde)}`, door)
   const gewijzigd = DIENSTEN.filter((d) => v.waarde.diensten.includes(d.key) !== oud.diensten.includes(d.key)).length
@@ -138,6 +175,9 @@ export async function verplaatsDeal(admin: Admin, id: string, b: Record<string, 
   const v = verplaatsing(oud, b.naar, { datum: b.datum, reden: b.reden }, vandaagBrussel(), new Date().toISOString())
   if (!v.ok) throw new NgsFout(v.fout)
   if (v.patch.fase === oud.fase && v.patch.fase !== 'won' && v.patch.fase !== 'lost') return { deal: oud, waarschuwing: null }
+  // Werking versie 3: niet naar Voorstel zonder "wie beslist", niet naar Closed Won zonder getekend rapport.
+  const blok = waaromNietNaarFase(oud, String(b.naar))
+  if (blok) throw new NgsFout(blok, 409)
   const patch: Record<string, unknown> = { ...v.patch }
   let waarschuwing: string | null = null
   let extra = ''
@@ -184,6 +224,18 @@ export async function verplaatsDeal(admin: Admin, id: string, b: Record<string, 
     }
   }
   return { deal: nieuw, waarschuwing }
+}
+
+/** "Beslist deze persoon alleen?" (Afspraak): ja, of nee met naam en functie van de beslisser. */
+export async function zetBeslisser(admin: Admin, id: string, b: Record<string, unknown>, door: string | null): Promise<void> {
+  const oud = await leesDeal(admin, id)
+  const c = controleerBeslisser(b)
+  if (!c.ok) throw new NgsFout(c.fout)
+  const { error } = await admin.from('ngs_deals').update({ ...c.waarde, updated_at: new Date().toISOString() }).eq('id', id)
+  if (error) throw new Error(/beslist|schema cache/i.test(error.message) ? 'Wie beslist bewaren kan pas na de update van de databank.' : error.message)
+  const nu = c.waarde.beslist_alleen ? 'beslist alleen' : `beslist mee: ${c.waarde.beslisser_naam} (${c.waarde.beslisser_functie})`
+  const was = oud.beslist_alleen === null || oud.beslist_alleen === undefined ? null : oud.beslist_alleen ? 'beslist alleen' : `beslist mee: ${oud.beslisser_naam} (${oud.beslisser_functie})`
+  if (nu !== was) await systeem(admin, id, `Wie beslist: ${oud.contactpersoon ? `${oud.contactpersoon} ` : ''}${nu}`, door)
 }
 
 /** Vervolgafspraak met de hand (bv. al elders vastgelegd); leeg = weghalen. */

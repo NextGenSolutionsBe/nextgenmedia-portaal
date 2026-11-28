@@ -16,13 +16,15 @@ export default async function OfferteOpmakenPagina({ searchParams }: { searchPar
   const migratie = werking?.care.migratie_vanaf ?? null
   // Pakketten social media, Community management en losse foto en video (nieuwe werking fase 7).
   const media = werking?.media ?? null
+  // Presets (websites, hosting, onderhoud, ads, strategie) en branding (werking versie 3, fase 6a).
+  const presets = werking?.presets ?? null
   return (
     <div className="space-y-5 animate-fade-in">
       <div>
         <h1 className="text-xl sm:text-2xl font-semibold flex items-center gap-2"><FileSignature className="h-6 w-6" />{searchParams?.id ? 'Offerte aanpassen' : 'Offerte opmaken'}</h1>
         <p className="text-sm text-gray-500 mt-0.5">Je ziet eerst een voorbeeld. Er vertrekt niets tot je de mail verstuurt.</p>
       </div>
-      <OfferteOpmaken beginKlant={searchParams?.client ?? null} opdrachtId={searchParams?.opdracht ?? null} offerteId={searchParams?.id ?? null} migratieVanaf={migratie} media={media} />
+      <OfferteOpmaken beginKlant={searchParams?.client ?? null} opdrachtId={searchParams?.opdracht ?? null} offerteId={searchParams?.id ?? null} migratieVanaf={migratie} media={media} presets={presets} />
     </div>
   )
 }

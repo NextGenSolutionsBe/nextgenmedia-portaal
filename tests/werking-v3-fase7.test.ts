@@ -2,7 +2,7 @@
 // Uitvoeren: npx tsx --test tests/werking-v3-fase7.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { kiesConcept, doelMoment, netwerkenVan, inplanBody, conceptBody, gelijkenis, alsTijdstip, type AppPost, type McPost } from '../lib/content/metricool-plannen'
+import { kiesConcept, doelMoment, netwerkenVan, inplanBody, conceptBody, gelijkenis, alsTijdstip, verdeelNetwerken, type AppPost, type McPost } from '../lib/content/metricool-plannen'
 import { leesWerking } from '../lib/werking/instellingen'
 
 const app = (x: Partial<AppPost> = {}): AppPost => ({
@@ -21,9 +21,20 @@ test('één concept op dezelfde dag = dat concept', () => {
   assert.ok(k.ok && k.post.uuid === 'u100' && !k.alIngepland)
 })
 
-test('twee gelijke concepten op die dag = een mens kiest', () => {
-  const k = kiesConcept(app({ caption: '', title: '' }), [mc(), mc({ id: 102, uuid: 'u102', text: 'iets anders' })])
+test('twee concepten op die dag met dezelfde kanalen = een mens kiest', () => {
+  const k = kiesConcept(app({ caption: '', title: '', content_type: 'story' }), [mc(), mc({ id: 102, uuid: 'u102', text: 'iets anders' })])
   assert.ok(!k.ok && k.reden === 'twijfel' && k.kandidaten.length === 2)
+})
+
+test('één post per kanaal in Metricool (Meta en LinkedIn apart) = samen één post van de app', () => {
+  const li = mc({ id: 104, uuid: 'u104', providers: [{ network: 'linkedin' }], instagramData: {}, facebookData: undefined })
+  const k = kiesConcept(app(), [mc(), li])
+  assert.ok(k.ok && k.posts.length === 2)
+  assert.deepEqual(verdeelNetwerken([mc(), li], ['instagram', 'facebook', 'linkedin']), [['instagram', 'facebook'], ['linkedin']])
+  // De app vraagt geen LinkedIn: dat concept blijft zoals het is.
+  assert.deepEqual(verdeelNetwerken([mc(), li], ['instagram', 'facebook']), [['instagram', 'facebook'], null])
+  // Een kanaal van de app dat nergens staat, komt bij het eerste.
+  assert.deepEqual(verdeelNetwerken([mc()], ['instagram', 'facebook', 'tiktok']), [['instagram', 'facebook', 'tiktok']])
 })
 
 test('de tekst beslist tussen twee concepten', () => {
@@ -34,6 +45,9 @@ test('de tekst beslist tussen twee concepten', () => {
 test('al ingepland in Metricool (geen concept) = gekoppeld, geen fout', () => {
   const k = kiesConcept(app(), [mc({ draft: false })])
   assert.ok(k.ok && k.alIngepland)
+  // Twee al ingeplande posts die niet samen horen: niets aanraken, ook geen fout.
+  const twee = kiesConcept(app({ caption: '', title: '' }), [mc({ draft: false }), mc({ draft: false, id: 105, uuid: 'u105', text: 'iets anders' })])
+  assert.ok(twee.ok && twee.alIngepland)
 })
 
 test('niets binnen drie dagen = geen concept', () => {

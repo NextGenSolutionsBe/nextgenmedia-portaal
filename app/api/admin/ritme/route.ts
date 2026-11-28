@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { capaciteitStand } from '@/lib/ritme/doelen-server'
+import { capaciteitV3 } from '@/lib/werk/capaciteit-v3-server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesPersoon, leesInstellingen } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
@@ -40,9 +40,9 @@ export async function GET(req: NextRequest) {
     }
     if (deel === 'scorecard') return NextResponse.json(await scorecard(admin))
     if (deel === 'werkvoorraad') {
-      // Bouwcapaciteit van Solutions (nieuwe werking fase 8) naast de werkvoorraad.
-      const [werkvoorraad, capaciteit] = await Promise.all([werkvoorraadPerBedrijf(admin), capaciteitStand(admin).catch(() => [])])
-      return NextResponse.json({ werkvoorraad, capaciteit })
+      // Capaciteit (versie 3, fase 9): de bouw bij Solutions en de teamagenda van Media, per week.
+      const [werkvoorraad, cap] = await Promise.all([werkvoorraadPerBedrijf(admin), capaciteitV3(admin).catch(() => null)])
+      return NextResponse.json({ werkvoorraad, bouw: cap?.bouw ?? [], media: cap?.media ?? [], mediaPersonen: cap?.mediaPersonen ?? [] })
     }
     if (deel === 'overleg') {
       const w = sp.get('week')

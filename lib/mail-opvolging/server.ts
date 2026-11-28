@@ -1,4 +1,5 @@
 import 'server-only'
+import { leesWerking } from '@/lib/werking/instellingen'
 import { kolomVan } from '@/lib/opdrachten-kanban'
 import { mailboxen } from './mailboxen'
 import { bepaalOpvolging, type AiSoort, type Gebeurtenis, type Opvolging } from './regels'
@@ -52,6 +53,8 @@ export async function laadOpvolgingen(admin: Admin, opts: { opdrachtId?: string;
   const inOf = (kolom: string, lijst: string[]) => (lijst.length ? `${kolom}.in.(${lijst.join(',')})` : null)
   const of = (...d: (string | null)[]) => d.filter(Boolean).join(',')
 
+  // Tegelijk met de rest: de drempel voor "Klant wacht op ons" (Instellingen → Werking).
+  const werkingP = veilig<{ value: unknown }>(admin.from('app_settings').select('value').eq('key', 'werking'))
   const [mails, offertes, contracten, meetings, afspraken, agenda, klaar] = await Promise.all([
     veilig(admin.from('mail_berichten').select('id, message_id, richting, onderwerp, verzonden_op, client_id, opdracht_id, fragment, ai_soort, ai_samenvatting').or(of(inOf('opdracht_id', ids), inOf('client_id', clientIds))).gte('verzonden_op', sinds).order('verzonden_op').limit(5000)),
     veilig(admin.from('offertes').select('id, titel, client_id, opdracht_id, verstuurd_op').not('verstuurd_op', 'is', null).or(of(inOf('opdracht_id', ids), inOf('client_id', clientIds))).gte('verstuurd_op', sinds).limit(2000)),
@@ -85,12 +88,13 @@ export async function laadOpvolgingen(admin: Admin, opts: { opdrachtId?: string;
   for (const a of afspraken) voeg(perLead.get(a.lead_id) ?? null, { sleutel: `afspraak:${a.id}`, soort: 'meeting', op: a.ends_at, titel: a.titel ?? 'Afspraak' })
   for (const a of agenda) voeg(kies(a.opdracht_id, a.client_id), { sleutel: `agenda:${a.event_id}`, soort: 'meeting', op: a.eind, titel: a.titel ?? 'Meeting' })
 
+  const wachtOpOnsDringend = leesWerking((await werkingP)[0]?.value).klanten.eerste_antwoord_werkdagen
   const afgehandeld = new Map<string, Set<string>>()
   for (const k of klaar) { if (!afgehandeld.has(k.opdracht_id)) afgehandeld.set(k.opdracht_id, new Set()); afgehandeld.get(k.opdracht_id)!.add(k.sleutel) }
 
   return projecten.map((p) => {
     const lijst = (ev.get(p.id) ?? []).map((g) => (g.soort === 'in' ? { ...g, wie: p.klant ?? null } : g)).sort((a, b) => a.op.localeCompare(b.op))
-    return { project: p, gebeurtenissen: lijst, opvolging: bepaalOpvolging({ kolom: p.kolom, gebeurtenissen: lijst, afgehandeld: afgehandeld.get(p.id), nu }) }
+    return { project: p, gebeurtenissen: lijst, opvolging: bepaalOpvolging({ kolom: p.kolom, gebeurtenissen: lijst, afgehandeld: afgehandeld.get(p.id), nu, wachtOpOnsDringend }) }
   })
 }
 

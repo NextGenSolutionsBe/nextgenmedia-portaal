@@ -30,8 +30,9 @@ test('opvolglabel: te laat, vandaag, morgen, later', () => {
 
 test('notitie of gesprek: tekst of uitkomst verplicht', () => {
   assert.equal(controleerNotitie({ tekst: '  ' }).ok, false)
-  const g = controleerNotitie({ uitkomst: 'voicemail', telefoon: '+32470831282' })
+  const g = controleerNotitie({ uitkomst: 'niet_opgenomen', telefoon: '+32470831282' })
   assert.ok(g.ok && g.waarde.soort === 'gesprek' && g.waarde.tekst === null)
+  assert.equal(controleerNotitie({ uitkomst: 'voicemail' }).ok, false, 'geen voicemail meer voor nieuwe notities')
   const t = controleerNotitie({ tekst: ' Belt terug na 16u ', soort: 'notitie' })
   assert.ok(t.ok && t.waarde.soort === 'notitie' && t.waarde.tekst === 'Belt terug na 16u')
   const onbekend = controleerNotitie({ tekst: 'x', uitkomst: 'iets' })

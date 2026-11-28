@@ -16,8 +16,11 @@ import {
 } from '@/lib/offerte-fiche'
 import type { OfferteContact } from '@/lib/offerte-afzender'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
-import { pakketInOfferte, pakketUitFiche, losItemLijn } from '@/lib/offerte-pakket'
+import { pakketInOfferte, pakketUitFiche } from '@/lib/offerte-pakket'
+import { heeftAds, losItemInOfferte } from '@/lib/offerte-presets'
 import type { MediaInstellingen } from '@/lib/werking/instellingen'
+import type { PresetFiche, PresetInstellingen } from '@/lib/werking/presets'
+import { BrandingKeuze, PresetKnoppen } from './presets-blok'
 
 const vandaag = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
 const plus = (n: number) => { const d = new Date(`${vandaag()}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
@@ -111,7 +114,9 @@ function Kaart({ titel, sub, children, rechts }: { titel: string; sub?: string; 
   )
 }
 
-export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVanaf = null, media = null }: { beginKlant: string | null; opdrachtId: string | null; offerteId: string | null; migratieVanaf?: number | null; media?: MediaInstellingen | null }) {
+const PRESET_FICHES: PresetFiche[] = ['website', 'ads', 'consultancy']
+
+export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVanaf = null, media = null, presets = null }: { beginKlant: string | null; opdrachtId: string | null; offerteId: string | null; migratieVanaf?: number | null; media?: MediaInstellingen | null; presets?: PresetInstellingen | null }) {
   const router = useRouter()
   const [klanten, setKlanten] = useState<KlantOptie[] | null>(null)
   const [klant, setKlant] = useState<KlantOptie | null>(null)
@@ -172,6 +177,7 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
   const wisselDienst = (d: DienstFicheKey) => setInhoud((i) => (i.diensten.includes(d) ? { ...i, diensten: i.diensten.filter((x) => x !== d) } : { ...i, diensten: [...i.diensten, d] }))
 
   const prijs = useMemo(() => berekenPrijs(inhoud.prijs, inhoud.extra), [inhoud.prijs, inhoud.extra])
+  const ads = heeftAds(inhoud)
   // Minimumprijs en minimale marge uit de dienstencatalogus (fase 7): doorgaan kan, met een reden.
   const [catalogus, setCatalogus] = useState<{ slug: string; naam: string; min_prijs: number | null; min_marge_pct: number | null }[]>([])
   const [minReden, setMinReden] = useState('')
@@ -284,7 +290,9 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
               rechts={<button type="button" onClick={() => wisselDienst(d)} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-red-600" title="Dienst weghalen"><X className="h-4 w-4" /></button>}>
               {d === 'social_media' && media && merk === 'nextgenmedia' && (() => {
                 const gekozen = pakketUitFiche(inhoud.fiches.social_media, media.pakketten)
-                const kies = (key: string, cm: boolean) => setInhoud((x) => pakketInOfferte(x, key, cm, media))
+                // Eerste contract of verlenging (versie 3): de looptijd in de fiche zegt welke het is.
+                const verlenging = String(inhoud.fiches.social_media?.looptijd ?? '') === String(media.verlenging_maanden) && media.verlenging_maanden !== media.looptijd_eerste_maanden
+                const kies = (key: string, cm: boolean, verl = verlenging) => setInhoud((x) => pakketInOfferte(x, key, cm, media, { verlenging: verl }))
                 return (
                   <div className="rounded-lg border border-gray-200 p-3 space-y-2">
                     <p className="text-xs font-medium text-gray-600">Pakket kiezen vult de fiche en het prijsblok in</p>
@@ -301,12 +309,24 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
                     </div>
                     <label className="flex items-center gap-2 text-sm">
                       <input type="checkbox" checked={gekozen.community} disabled={!gekozen.pakket} onChange={(e) => gekozen.pakket && kies(gekozen.pakket.key, e.target.checked)} />
-                      {media.community_management.naam} (+ € {media.community_management.prijs.toLocaleString('nl-BE')} per maand)
+                      {media.community_management.naam} (+ € {(gekozen.pakket ?? media.pakketten[0]).community.toLocaleString('nl-BE')} per maand{gekozen.pakket ? '' : ` bij ${media.pakketten[0].naam}`}{media.community_management.bevestigd ? '' : ', voorstel'})
                     </label>
-                    {gekozen.pakket && <p className="text-[11px] text-gray-500">Inbegrepen: {media.inbegrepen.join(', ').toLowerCase()}. Eerste contract {media.looptijd_eerste_maanden} maanden.</p>}
+                    {gekozen.pakket && (
+                      <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden" role="group" aria-label="Looptijd">
+                        {[false, true].map((v) => (
+                          <button key={String(v)} type="button" aria-pressed={verlenging === v} onClick={() => kies(gekozen.pakket!.key, gekozen.community, v)}
+                            className={`text-xs font-semibold px-3 py-1.5 ${verlenging === v ? 'bg-gray-900 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'} ${v ? 'border-l border-gray-200' : ''}`}>
+                            {v ? `Verlenging · ${media.verlenging_maanden} maanden` : `Eerste contract · ${media.looptijd_eerste_maanden} maanden`}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {gekozen.pakket && <p className="text-[11px] text-gray-500">Inbegrepen: {media.inbegrepen.join(', ').toLowerCase()}.</p>}
                   </div>
                 )
               })()}
+              {merk === 'nextgenmedia' && presets && (PRESET_FICHES as string[]).includes(d) && <PresetKnoppen fiche={d as PresetFiche} presets={presets} inhoud={inhoud} zet={setInhoud} />}
+              {merk === 'nextgenmedia' && presets && d === 'branding' && <BrandingKeuze presets={presets} inhoud={inhoud} zet={setInhoud} klantId={klant?.id ?? null} />}
               <div className="grid sm:grid-cols-2 gap-3">
                 {f.velden.map((v) => <VeldInvoer key={v.key} v={v} w={inhoud.fiches[d] ?? {}} zet={zetFiche(d)} id={d} />)}
               </div>
@@ -316,17 +336,26 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
 
         <Kaart titel="3. Prijs en kosten" sub="Alles excl. btw. Advertentiebudget dat de klant zelf betaalt, telt niet mee in het totaal.">
           <div className="grid sm:grid-cols-2 gap-3">
-            {PRIJS.map((v) => <VeldInvoer key={v.key} v={v} w={inhoud.prijs} zet={zetSectie('prijs')} id="prijs" />)}
+            {/* Ads (versie 3): geen opstartkost en het advertentiebudget nooit via ons. */}
+            {PRIJS.filter((v) => !(ads && (v.key === 'setup' || v.key === 'budget_via_ons'))).map((v) => <VeldInvoer key={v.key} v={v} w={inhoud.prijs} zet={zetSectie('prijs')} id="prijs" />)}
           </div>
+          {ads && <p className="text-[11px] text-gray-500">Ads hebben geen opstartkost. Het advertentiebudget betaalt de klant rechtstreeks; het staat nooit in ons honorarium.</p>}
           <div className="space-y-2">
             <p className="text-xs font-medium text-gray-600">Andere posten</p>
             {inhoud.extra.map((e, idx) => (
-              <div key={idx} className="flex gap-2">
-                <input className={INP} placeholder="Omschrijving, bv. extra fotoshoot" value={e.omschrijving} onChange={(x) => setInhoud((i) => ({ ...i, extra: i.extra.map((y, j) => (j === idx ? { ...y, omschrijving: x.target.value } : y)) }))} />
+              <div key={idx} className="flex flex-wrap sm:flex-nowrap gap-2">
+                <input className={`${INP} min-w-0 flex-1 basis-full sm:basis-auto`} placeholder="Omschrijving, bv. extra fotoshoot" value={e.omschrijving} onChange={(x) => setInhoud((i) => ({ ...i, extra: i.extra.map((y, j) => (j === idx ? { ...y, omschrijving: x.target.value } : y)) }))} />
                 <div className="relative w-36 shrink-0">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">€</span>
-                  <input className={`${INP} pl-7 ${e.bedrag && !isGeldigBedrag(e.bedrag) ? '!border-red-400' : ''}`} inputMode="decimal" placeholder="0" value={e.bedrag} onChange={(x) => setInhoud((i) => ({ ...i, extra: i.extra.map((y, j) => (j === idx ? { ...y, bedrag: x.target.value } : y)) }))} />
+                  <input className={`${INP} pl-7 ${e.per_maand ? 'pr-12' : ''} ${e.bedrag && !isGeldigBedrag(e.bedrag) ? '!border-red-400' : ''}`} inputMode="decimal" placeholder={e.preset === 'website_maat' ? 'op maat' : '0'} value={e.bedrag} onChange={(x) => setInhoud((i) => ({ ...i, extra: i.extra.map((y, j) => (j === idx ? { ...y, bedrag: x.target.value } : y)) }))} />
+                  {e.per_maand && <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-gray-400">/maand</span>}
                 </div>
+                {e.per_maand && (
+                  <div className="relative w-28 shrink-0">
+                    <input className={`${INP} pr-16`} inputMode="numeric" aria-label="Aantal maanden" placeholder={String(inhoud.prijs.maanden ?? '') || '?'} value={e.maanden ?? ''} onChange={(x) => setInhoud((i) => ({ ...i, extra: i.extra.map((y, j) => (j === idx ? { ...y, maanden: x.target.value.replace(/[^0-9]/g, '').slice(0, 3) } : y)) }))} />
+                    <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-gray-400">maanden</span>
+                  </div>
+                )}
                 <button type="button" onClick={() => setInhoud((i) => ({ ...i, extra: i.extra.filter((_, j) => j !== idx) }))} className="h-9 w-9 shrink-0 rounded-lg flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-red-600" aria-label="Post weghalen"><Trash2 className="h-4 w-4" /></button>
               </div>
             ))}
@@ -334,7 +363,7 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
               <button type="button" onClick={() => setInhoud((i) => ({ ...i, extra: [...i.extra, { omschrijving: '', bedrag: '' }] }))} className="btn-secondary text-xs"><Plus className="h-3.5 w-3.5" />Post toevoegen</button>
               {merk === 'nextgenmedia' && media && media.losse_items.length > 0 && (
                 <select className={`${INP} !w-auto text-xs`} value="" aria-label="Losse foto of video toevoegen"
-                  onChange={(e) => { const x = media.losse_items.find((y) => y.key === e.target.value); if (x) setInhoud((i) => ({ ...i, extra: [...i.extra, losItemLijn(x)] })) }}>
+                  onChange={(e) => { const x = media.losse_items.find((y) => y.key === e.target.value); if (x) setInhoud((i) => losItemInOfferte(i, x)) }}>
                   <option value="">+ Losse foto of video</option>
                   {media.losse_items.map((x) => <option key={x.key} value={x.key}>{x.naam} · € {x.prijs.toLocaleString('nl-BE')}{x.bevestigd ? '' : ' (voorstel)'}</option>)}
                 </select>

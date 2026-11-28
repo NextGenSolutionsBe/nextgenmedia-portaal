@@ -7,6 +7,11 @@ import { STANDAARD_METRICOOL, STANDAARD_KLANTEN, STANDAARD_AANWERVEN, leesMetric
  * Pure regels (client-safe), getest in tests/werking-instellingen.test.ts.
  */
 
+import { STANDAARD_PRESETS, leesPresets, type PresetInstellingen } from './presets'
+import { STANDAARD_UITVOERING, leesUitvoering, type UitvoeringInstellingen } from './uitvoering'
+import { STANDAARD_MEDEWERKERS, leesMedewerkers, type MedewerkerInstellingen } from './medewerkers'
+import { STANDAARD_KLANTCONTACT, leesKlantcontact, type KlantcontactInstellingen } from './verkoop-v3'
+
 // ── Domeinen (fase 1) ───────────────────────────────────────────────────────
 
 export const DOMEINEN = [
@@ -63,6 +68,8 @@ export type WerkingInstellingen = {
   capaciteit: Bouwer[]
   /** Opleveringen (fase 9): hoeveel dagen gedeelde bestanden in de app blijven. */
   opleveringen: { bewaar_dagen: number }
+  /** Versie 3, fase 6b: wie shoot, website-onderhoud met uren en de termijn van het sparrapport (lib/werking/uitvoering.ts). */
+  uitvoering: UitvoeringInstellingen
   /**
    * Juridische teksten (fase 9): de jurist schrijft ze, de app toont ze waar ze
    * horen zodra tekst én versie ingevuld zijn. Leeg = alles blijft zoals het was.
@@ -80,20 +87,33 @@ export type WerkingInstellingen = {
   klanten: KlantenInstellingen
   /** Versie 3, fase 9: aanwerven na rode weken. */
   aanwerven: AanwervenInstellingen
+  /** Presets in de offerte-editor en de brandingpakketten (versie 3, fase 6a): lib/werking/presets.ts. */
+  presets: PresetInstellingen
+  /** Medewerkers (versie 3, fase 4): 1-op-1's, verlof, nakijken, aankopen en gebroken afspraken. */
+  medewerkers: MedewerkerInstellingen
+  /** Klantcontact (versie 3, fase 5): maandelijkse klantcall, link naar het auditrapport, cadeau, sms. */
+  klantcontact: KlantcontactInstellingen
 }
 
 /** Bouwcapaciteit (fase 8): hoeveel dagen per week iemand bouwt en hoeveel workflows tegelijk. Leeg = nog niet ingesteld. */
-export type Bouwer = { naam: string; dagen: number | null; tegelijk: number | null }
+export type Bouwer = { naam: string; dagen: number | null; tegelijk: number | null; /** Versie 3: op welke weekdagen hij bouwt (1 = ma … 5 = vr). Enkel als het ingesteld is. */ weekdagen?: number[] }
 /**
- * Doelen (fase 8). Aannames zijn leeg tot de zaakvoerders ze invullen: de
- * calculator rekent eerst met de echte cijfers van de laatste 13 weken en
+ * Doelen (fase 8). De aannames zijn een schatting (versie 3, fase 5: voorstel →
+ * audit 15% voorzichtig en 35% goed, audit → bouw 70%, omzet per klant € 7.500):
+ * de calculator rekent eerst met de echte cijfers van de laatste 13 weken en
  * gebruikt een aanname enkel als er te weinig gegevens zijn.
  */
 export type DoelInstellingen = {
   belletjes_start: string
   jaardoelen: { jaar: number; bedrag: number }[]
   trechter_doel: { belletje_afspraak: number; afspraak_voorstel: number }
-  aannames: { voorstel_audit: number | null; audit_implementatie: number | null; workflows_per_klant: number | null; prijs_per_workflow: number | null }
+  aannames: {
+    /** Voorstel → audit: voorzichtig scenario (`voorstel_audit`) en goed scenario (`voorstel_audit_goed`), naast elkaar. */
+    voorstel_audit: number | null; voorstel_audit_goed: number | null; audit_implementatie: number | null
+    workflows_per_klant: number | null; prijs_per_workflow: number | null
+    /** Zolang workflows per klant of prijs per workflow leeg zijn, rekent de calculator met de omzet per klant. */
+    omzet_per_klant: number | null
+  }
   /** Vanaf hoeveel gevallen een echte conversie telt. */
   min_gegevens: number
 }
@@ -111,13 +131,15 @@ export const juridischIngevuld = (t: JuridischeTekst | null | undefined): t is J
 
 export const MEDIA_PAKKET_KEYS = ['klein', 'middel', 'groot'] as const
 export type MediaPakketKey = (typeof MEDIA_PAKKET_KEYS)[number]
-export type MediaPakket = { key: MediaPakketKey; naam: string; prijs: number; posts: number; reels: number; stories: number }
+/** `community` = de prijs van Community management bij dit pakket, per maand (versie 3: per pakket, niet één prijs). */
+export type MediaPakket = { key: MediaPakketKey; naam: string; prijs: number; posts: number; reels: number; stories: number; community: number }
 export type LosItem = { key: string; naam: string; prijs: number; eenheid: string; bevestigd: boolean }
 export type MediaInstellingen = {
   pakketten: MediaPakket[]
   /** Bij elk pakket inbegrepen (één per regel op de offerte). */
   inbegrepen: string[]
-  community_management: { naam: string; prijs: number; uitleg: string }
+  /** De prijs staat per pakket (`MediaPakket.community`). `bevestigd` = prijzen en fiche goedgekeurd. */
+  community_management: { naam: string; uitleg: string; bevestigd: boolean }
   losse_items: LosItem[]
   /** Dagen die de klant heeft om goed te keuren. */
   goedkeuring_dagen: number
@@ -163,6 +185,7 @@ export const STANDAARD_WERKING: WerkingInstellingen = {
   levering: { bouw_dagen: 14, nazorg_weken: 2, nazorg_call_min: 30, verantwoordelijke: 'Jonathan' },
   capaciteit: [{ naam: 'Jonathan', dagen: null, tegelijk: null }],
   opleveringen: { bewaar_dagen: 3 },
+  uitvoering: STANDAARD_UITVOERING,
   // Nog te schrijven door de jurist (Nog te beslissen 6): leeg tot dan.
   juridisch: { solutions_voorwaarden: { tekst: '', versie: '' }, stil_akkoord_clausule: { tekst: '', versie: '' }, verwijlintrest: { tekst: '', versie: '' }, care_voorwaarden: { tekst: '', versie: '' } },
   // Uit de opdracht van 28 nov 2026: 150 belletjes per week vanaf 7 december 2026, € 1 miljoen in 2027, € 5 miljoen in 2028, 7% en 100%.
@@ -170,7 +193,8 @@ export const STANDAARD_WERKING: WerkingInstellingen = {
     belletjes_start: '2026-12-07',
     jaardoelen: [{ jaar: 2027, bedrag: 1_000_000 }, { jaar: 2028, bedrag: 5_000_000 }],
     trechter_doel: { belletje_afspraak: 7, afspraak_voorstel: 100 },
-    aannames: { voorstel_audit: null, audit_implementatie: null, workflows_per_klant: null, prijs_per_workflow: null },
+    // Schatting (versie 3, fase 5) tot er echte cijfers zijn.
+    aannames: { voorstel_audit: 15, voorstel_audit_goed: 35, audit_implementatie: 70, workflows_per_klant: null, prijs_per_workflow: null, omzet_per_klant: 7500 },
     min_gegevens: 5,
   },
   // Voorstel uit de opdracht van 28 nov 2026, nog te bevestigen (Nog te beslissen 3).
@@ -182,26 +206,30 @@ export const STANDAARD_WERKING: WerkingInstellingen = {
     ],
     werkdag_van: '09:00', werkdag_tot: '17:00', migratie_vanaf: 250, bevestigd: false,
   },
-  // Uit de opdracht van 28 nov 2026. Video per uur is bevestigd; foto per uur en de halve dagen zijn een voorstel (Nog te beslissen 4).
+  // Uit de opdracht van 28 nov 2026. Video en foto per uur zijn bevestigd (versie 3); de halve dagen zijn een voorstel.
+  // Community management per pakket (versie 3, fase 6): Klein € 125, Middel € 195, Groot € 295; fiche en prijzen nog een voorstel.
   media: {
     pakketten: [
-      { key: 'klein', naam: 'Klein', prijs: 595, posts: 4, reels: 0, stories: 0 },
-      { key: 'middel', naam: 'Middel', prijs: 1195, posts: 6, reels: 2, stories: 2 },
-      { key: 'groot', naam: 'Groot', prijs: 1495, posts: 10, reels: 4, stories: 4 },
+      { key: 'klein', naam: 'Klein', prijs: 595, posts: 4, reels: 0, stories: 0, community: 125 },
+      { key: 'middel', naam: 'Middel', prijs: 1195, posts: 6, reels: 2, stories: 2, community: 195 },
+      { key: 'groot', naam: 'Groot', prijs: 1495, posts: 10, reels: 4, stories: 4, community: 295 },
     ],
     inbegrepen: ['Strategie', 'Scripts', 'Contentkalender', 'Eén shoot per kwartaal'],
-    community_management: { naam: 'Community management', prijs: 195, uitleg: 'Reacties en berichten worden op werkdagen binnen 24 uur beantwoord.' },
+    community_management: { naam: 'Community management', uitleg: 'Reacties en berichten worden op werkdagen binnen 24 uur beantwoord.', bevestigd: false },
     losse_items: [
       { key: 'video_uur', naam: 'Video: per uur shooten, montage inbegrepen', prijs: 300, eenheid: 'uur', bevestigd: true },
-      { key: 'foto_uur', naam: 'Foto: per uur, nabewerking inbegrepen', prijs: 195, eenheid: 'uur', bevestigd: false },
-      { key: 'video_halve_dag', naam: 'Video: halve dag', prijs: 1200, eenheid: 'halve dag', bevestigd: false },
-      { key: 'foto_halve_dag', naam: 'Foto: halve dag', prijs: 780, eenheid: 'halve dag', bevestigd: false },
+      { key: 'foto_uur', naam: 'Foto: per uur shooten, nabewerking inbegrepen', prijs: 195, eenheid: 'uur', bevestigd: true },
+      { key: 'video_halve_dag', naam: 'Video: halve dag (4 uur)', prijs: 1200, eenheid: 'halve dag', bevestigd: false },
+      { key: 'foto_halve_dag', naam: 'Foto: halve dag (4 uur)', prijs: 780, eenheid: 'halve dag', bevestigd: false },
     ],
     goedkeuring_dagen: 7, rondes: 2, looptijd_eerste_maanden: 6, verlenging_maanden: 12, verlenging_template_id: null,
   },
   metricool: STANDAARD_METRICOOL,
   klanten: STANDAARD_KLANTEN,
   aanwerven: STANDAARD_AANWERVEN,
+  presets: STANDAARD_PRESETS,
+  medewerkers: STANDAARD_MEDEWERKERS,
+  klantcontact: STANDAARD_KLANTCONTACT,
 }
 
 // ── Nakijken ────────────────────────────────────────────────────────────────
@@ -293,17 +321,21 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
             const o = obj(x)
             const naam = naamOf(o.naam, '')
             const of = (v: unknown, min: number, max: number) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max ? Math.round(Number(v) * 10) / 10 : null)
-            return naam ? { naam, dagen: of(o.dagen, 0.5, 7), tegelijk: of(o.tegelijk, 1, 20) } : null
+            const wd = Array.isArray(o.weekdagen) ? [...new Set((o.weekdagen as unknown[]).map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 7))].sort() : []
+            return naam ? { naam, dagen: of(o.dagen, 0.5, 7), tegelijk: of(o.tegelijk, 1, 20), ...(wd.length ? { weekdagen: wd } : {}) } : null
           }).filter((x): x is Bouwer => !!x).slice(0, 10)
         : S.capaciteit,
     opleveringen: { bewaar_dagen: Math.round(getalOf(obj(r.opleveringen).bewaar_dagen, S.opleveringen.bewaar_dagen, 1, 60)) },
+    uitvoering: leesUitvoering(r.uitvoering),
     juridisch: Object.fromEntries(JURIDISCH.map((j) => {
       const x = obj(obj(r.juridisch)[j.key])
       return [j.key, { tekst: typeof x.tekst === 'string' ? x.tekst.replace(/\r\n/g, '\n').slice(0, 60_000) : '', versie: typeof x.versie === 'string' ? x.versie.trim().slice(0, 40) : '' }]
     })) as Record<JuridischKey, JuridischeTekst>,
     doelen: (() => {
       const D = S.doelen, dl = obj(r.doelen), td = obj(dl.trechter_doel), an = obj(dl.aannames)
-      const leeg = (v: unknown, min: number, max: number) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max ? Number(v) : null)
+      // Leeg (null of '') = bewust leeg; niet ingevuld (ontbreekt) = de schatting uit de beginwaarde.
+      const leeg = (v: unknown, min: number, max: number, std: number | null = null) => (v === undefined ? std : v === null || v === '' ? null : Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max ? Number(v) : null)
+      const A = D.aannames
       const start = typeof dl.belletjes_start === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dl.belletjes_start) ? dl.belletjes_start : D.belletjes_start
       const jd = Array.isArray(dl.jaardoelen)
         ? (dl.jaardoelen as unknown[]).map((x) => { const o = obj(x); const jaar = Math.round(Number(o.jaar)); const bedrag = Number(o.bedrag); return jaar >= 2020 && jaar <= 2100 && bedrag > 0 ? { jaar, bedrag: Math.round(bedrag) } : null })
@@ -314,8 +346,10 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
         jaardoelen: jd,
         trechter_doel: { belletje_afspraak: getalOf(td.belletje_afspraak, D.trechter_doel.belletje_afspraak, 0.1, 100), afspraak_voorstel: getalOf(td.afspraak_voorstel, D.trechter_doel.afspraak_voorstel, 1, 100) },
         aannames: {
-          voorstel_audit: leeg(an.voorstel_audit, 1, 100), audit_implementatie: leeg(an.audit_implementatie, 1, 100),
-          workflows_per_klant: leeg(an.workflows_per_klant, 0.1, 50), prijs_per_workflow: leeg(an.prijs_per_workflow, 1, 10_000_000),
+          voorstel_audit: leeg(an.voorstel_audit, 1, 100, A.voorstel_audit), voorstel_audit_goed: leeg(an.voorstel_audit_goed, 1, 100, A.voorstel_audit_goed),
+          audit_implementatie: leeg(an.audit_implementatie, 1, 100, A.audit_implementatie),
+          workflows_per_klant: leeg(an.workflows_per_klant, 0.1, 50, A.workflows_per_klant), prijs_per_workflow: leeg(an.prijs_per_workflow, 1, 10_000_000, A.prijs_per_workflow),
+          omzet_per_klant: leeg(an.omzet_per_klant, 1, 100_000_000, A.omzet_per_klant),
         },
         min_gegevens: Math.round(getalOf(dl.min_gegevens, D.min_gegevens, 1, 100)),
       }
@@ -330,10 +364,10 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
       return {
         pakketten: M.pakketten.map((std) => {
           const x = obj(rp.find((p) => obj(p).key === std.key))
-          return { key: std.key, naam: tekst(x.naam, std.naam, 30), prijs: getalOf(x.prijs, std.prijs, 0, 100_000), posts: Math.round(getalOf(x.posts, std.posts, 0, 200)), reels: Math.round(getalOf(x.reels, std.reels, 0, 200)), stories: Math.round(getalOf(x.stories, std.stories, 0, 200)) }
+          return { key: std.key, naam: tekst(x.naam, std.naam, 30), prijs: getalOf(x.prijs, std.prijs, 0, 100_000), posts: Math.round(getalOf(x.posts, std.posts, 0, 200)), reels: Math.round(getalOf(x.reels, std.reels, 0, 200)), stories: Math.round(getalOf(x.stories, std.stories, 0, 200)), community: getalOf(x.community, std.community, 0, 100_000) }
         }),
         inbegrepen: inbegrepen.length ? inbegrepen : M.inbegrepen,
-        community_management: { naam: tekst(cm.naam, M.community_management.naam, 60), prijs: getalOf(cm.prijs, M.community_management.prijs, 0, 100_000), uitleg: tekst(cm.uitleg, M.community_management.uitleg, 300) },
+        community_management: { naam: tekst(cm.naam, M.community_management.naam, 60), uitleg: tekst(cm.uitleg, M.community_management.uitleg, 300), bevestigd: cm.bevestigd === true },
         losse_items: M.losse_items.map((std) => {
           const x = obj(ri.find((p) => obj(p).key === std.key))
           return { key: std.key, naam: tekst(x.naam, std.naam, 80), prijs: getalOf(x.prijs, std.prijs, 0, 100_000), eenheid: tekst(x.eenheid, std.eenheid, 20), bevestigd: typeof x.bevestigd === 'boolean' ? x.bevestigd : std.bevestigd }
@@ -345,6 +379,7 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
         verlenging_template_id: typeof md.verlenging_template_id === 'string' && UUID.test(md.verlenging_template_id) ? md.verlenging_template_id : null,
       }
     })(),
+    klantcontact: leesKlantcontact(r.klantcontact),
     care: (() => {
       const van = uurOf(cr.werkdag_van, C.werkdag_van), tot = uurOf(cr.werkdag_tot, C.werkdag_tot)
       const goed = tot > van
@@ -358,6 +393,8 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
     metricool: leesMetricool(r.metricool),
     klanten: leesKlanten(r.klanten),
     aanwerven: leesAanwerven(r.aanwerven),
+    presets: leesPresets(r.presets),
+    medewerkers: leesMedewerkers(r.medewerkers),
   }
 }
 

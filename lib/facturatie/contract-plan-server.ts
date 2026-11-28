@@ -100,6 +100,9 @@ export async function planFacturenUitContract(admin: Admin, contractId: string, 
   if (TESTKLANT.test(String(k?.company_name ?? '').trim())) return { status: 'overgeslagen', reden: 'Testklant' }
   const al = await bestaandeFacturatie(admin, contractId)
   if (al > 0) return { status: 'al_gepland', aantal: al }
+  // Zette de brandingofferte van dit project al de facturen van het schema klaar? Dan niet nog eens (versie 3, fase 6a).
+  const branding = await import('@/lib/branding/server').then((m) => m.brandingFacturenVoorContract(admin, contractId)).catch(() => 0)
+  if (branding > 0) return { status: 'al_gepland', aantal: branding }
 
   const { plan, contract } = await berekenPlan(admin, contractId)
   const status = String(contract.status ?? '')
@@ -260,11 +263,14 @@ export async function voegFacturenToe(admin: Admin, contractId: string, invoer: 
 
 /** Voor waitUntil: nooit gooien, enkel loggen. */
 export function planNaOndertekening(admin: Admin, contractId: string, door?: string | null): Promise<void> {
-  return planFacturenUitContract(admin, contractId, { door }).then((r) => {
+  // Werking versie 3, fase 5: bracht iemand deze klant aan (bron Doorverwezen), dan een cadeautaak in de Agenda.
+  const cadeau = import('@/lib/sales/doorverwijzing-server').then((m) => m.cadeauNaTekenen(admin as never, { contractId })).catch((e) => { console.warn('[doorverwijzing]', e instanceof Error ? e.message : e); return 0 })
+  const plan = planFacturenUitContract(admin, contractId, { door }).then((r) => {
     if (r.status === 'onvolledig') console.warn('[facturen plannen] onvolledig:', contractId, r.ontbreekt.join(', '))
   }).catch(async (e) => {
     const fout = e instanceof Error ? e.message : String(e)
     console.error('[facturen plannen]', contractId, fout)
     await log(admin, contractId, null, 'fout', {}, fout)
   })
+  return Promise.all([plan, cadeau]).then(() => undefined)
 }

@@ -10,6 +10,8 @@ import { RapportFout, laadRapport, auditLijst, rapportActie } from '@/lib/ngs/au
 import { voorstelRapport } from '@/lib/ngs/audit-ai'
 import { maakRapportPdf } from '@/lib/ngs/rapport-pdf'
 import { leesInstellingen } from '@/lib/instellingen/laden'
+import { auditControle } from '@/lib/team/nakijken-server'
+import { akkoordVoorPdf } from '@/lib/ngs/rapport-link-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -37,11 +39,15 @@ export async function GET(req: NextRequest) {
     if (sp.get('audits')) return NextResponse.json({ audits: await auditLijst(admin) }, { headers: { 'Cache-Control': 'no-store' } })
     const pdfVan = sp.get('pdf')
     if (pdfVan) {
-      const [r, { data: b }, inst] = await Promise.all([
+      const [r, { data: b }, inst, { data: g }] = await Promise.all([
         laadRapport(admin, pdfVan),
         admin.from('bedrijven').select('handelsnaam, naam').eq('slug', 'nextgensolutions').maybeSingle(),
         leesInstellingen(),
+        admin.from('ngs_deals').select('rapport_getekend_op, rapport_getekend_door, rapport_getekend_via, rapport_handtekening_pad, rapport_akkoord_details').eq('id', pdfVan).maybeSingle(),
       ])
+      // Getekend (werking versie 3): het akkoord met de gekozen workflows en de handtekening achteraan.
+      const kv = r.workflows.map((w) => ({ ...klantWorkflow(w, r.processen, r.prijzen), id: w.id, gekozen: null }))
+      const akkoord = g ? await akkoordVoorPdf(admin, g as never, kv).catch(() => null) : null
       const handels = (b as { handelsnaam?: string | null; naam?: string | null } | null)?.handelsnaam || 'NextGenSolutions'
       const bytes = await maakRapportPdf({
         klant: r.deal.bedrijf,
@@ -49,6 +55,7 @@ export async function GET(req: NextRequest) {
         workflows: r.workflows.map((w) => klantWorkflow(w, r.processen, r.prijzen)),
         handelsnaam: `${BEDRIJF.vennootschap}, handelsnaam ${handels}`,
         nazorgWeken: inst.werking.levering.nazorg_weken,
+        akkoord,
       })
       const naam = `Auditrapport ${r.deal.bedrijf}`.replace(/[^\p{L}\p{N} _-]/gu, '').slice(0, 80)
       return new NextResponse(Buffer.from(bytes), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${naam}.pdf"`, 'Cache-Control': 'no-store' } })
@@ -73,6 +80,11 @@ export async function POST(req: NextRequest) {
       const notities = typeof b.audit_notities === 'string' ? b.audit_notities : r.deal.audit_notities ?? ''
       const briefing = typeof b.briefing_notities === 'string' ? b.briefing_notities : r.deal.briefing_notities ?? ''
       return NextResponse.json({ ok: true, voorstel: await voorstelRapport({ notities, briefing, klant: r.deal.bedrijf }) })
+    }
+    // De eerste keren nakijken (versie 3, fase 4): afronden = klaar voor de klant, dus eerst ter controle.
+    if (b.actie === 'afronden') {
+      const controle = await auditControle(admin, user.id, b.deal)
+      if (controle) return NextResponse.json(controle.body, { status: controle.status })
     }
     const antwoord = await rapportActie(admin, b, door)
     if (['afronden', 'heropen', 'samenvoegen', 'voorstel.overnemen'].includes(String(b.actie))) {

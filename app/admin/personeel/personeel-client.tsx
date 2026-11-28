@@ -2,14 +2,16 @@
 
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
-import { Contact, CalendarDays, Bell, UserCog, Settings } from 'lucide-react'
+import { Contact, CalendarDays, Bell, UserCog, Settings, ClipboardCheck } from 'lucide-react'
 import { SectieMedewerkers } from '@/app/admin/instellingen/sectie-medewerkers'
 import { OverzichtTab } from './overzicht-tab'
 import { PlanningTab } from './planning-tab'
 import { MeldingenTab } from './meldingen-tab'
+import { TeBeslissenTab } from './te-beslissen-tab'
 
 const TABS = [
   { key: 'overzicht', label: 'Personeel', icon: Contact },
+  { key: 'beslissen', label: 'Te beslissen', icon: ClipboardCheck },
   { key: 'planning', label: 'Planning', icon: CalendarDays },
   { key: 'meldingen', label: 'Meldingen', icon: Bell },
   { key: 'accounts', label: 'Accounts en rechten', icon: UserCog },
@@ -19,7 +21,7 @@ type Tab = (typeof TABS)[number]['key']
 export function PersoneelClient({ isAdmin = false }: { isAdmin?: boolean }) {
   const zoek = useSearchParams()
   const router = useRouter()
-  const tabs = TABS.filter((t) => t.key !== 'accounts' || isAdmin)
+  const tabs = TABS.filter((t) => (t.key !== 'accounts' && t.key !== 'beslissen') || isAdmin)
   const tab = (tabs.some((t) => t.key === zoek.get('tab')) ? zoek.get('tab') : 'overzicht') as Tab
   const kies = (t: Tab) => router.replace(`/admin/personeel${t === 'overzicht' ? '' : `?tab=${t}`}`, { scroll: false })
   return (
@@ -37,6 +39,7 @@ export function PersoneelClient({ isAdmin = false }: { isAdmin?: boolean }) {
       {tab === 'overzicht' && <OverzichtTab />}
       {tab === 'planning' && <PlanningTab />}
       {tab === 'meldingen' && <MeldingenTab />}
+      {tab === 'beslissen' && isAdmin && <TeBeslissenTab />}
       {tab === 'accounts' && isAdmin && (
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">

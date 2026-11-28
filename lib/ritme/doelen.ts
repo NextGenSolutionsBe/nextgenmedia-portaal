@@ -58,14 +58,20 @@ export function trechterSolutions(
 
 export type Bron = 'gegevens' | 'doel' | 'aanname'
 export type Gebruikt = { waarde: number; bron: Bron }
+/** Voorstel → audit in twee scenario's naast elkaar (versie 3, fase 5): voorzichtig en goed. */
+export type Scenario = 'voorzichtig' | 'goed'
+export const SCENARIO_LABEL: Record<Scenario, string> = { voorzichtig: 'Voorzichtig', goed: 'Goed' }
 export type Calculator = {
   jaar: number; jaardoel: number; terugkerend: number; nieuwNodig: number
+  scenario: Scenario
+  /** Omzet per klant: workflows per klant × prijs per workflow, of (zolang die ontbreken) de aanname omzet per klant. */
+  omzetPerKlant: Gebruikt | null
   /** Per stap de conversie (in %) en waar ze vandaan komt; null = ontbreekt. */
   conversies: Record<TrechterStap['key'], Gebruikt | null>
   workflowsPerKlant: Gebruikt | null; prijsPerWorkflow: Gebruikt | null
   ontbreekt: string[]
   /** Per week nodig om het jaardoel te halen (null als er iets ontbreekt). */
-  nodig: { klanten: number; audits: number; voorstellen: number; afspraken: number; belletjes: number; workflows: number } | null
+  nodig: { klanten: number; audits: number; voorstellen: number; afspraken: number; belletjes: number; workflows: number | null } | null
   /** Met het ritme van nu (gemiddelde belletjes per week van de laatste 13 weken). */
   ritme: { belletjesPerWeek: number; verwacht: number | null }
   /** Volstaat het aantal belletjes uit de scorecard (bv. 150 per week)? */
@@ -77,20 +83,23 @@ export type Calculator = {
  * Van jaardoel terug naar belletjes per week. De terugkerende omzet (Media en
  * Care) gaat eerst van het doel af. Elke stap gebruikt de echte conversie als
  * er genoeg gevallen zijn (`min_gegevens`), anders het doel uit de instellingen
- * (belletje → afspraak, afspraak → voorstel) of een ingevulde aanname. Ontbreekt
- * er iets, dan zegt de calculator wat en rekent hij niet verder.
+ * (belletje → afspraak, afspraak → voorstel) of een ingevulde aanname (een
+ * schatting). Voorstel → audit heeft twee scenario's (voorzichtig en goed). Zolang
+ * workflows per klant of prijs per workflow ontbreken, rekent hij met de omzet per
+ * klant. Ontbreekt er iets, dan zegt de calculator wat en rekent hij niet verder.
  */
 export function doelCalculator(i: {
   jaar: number; jaardoel: number; terugkerendPerJaar: number; trechter: Trechter; belletjesPerWeek: number
-  doelBelletjes: number | null; inst: DoelInstellingen; wekenPerJaar?: number
+  doelBelletjes: number | null; inst: DoelInstellingen; wekenPerJaar?: number; scenario?: Scenario
 }): Calculator {
+  const scenario: Scenario = i.scenario ?? 'voorzichtig'
   const W = i.wekenPerJaar ?? 52
   const t = i.trechter, a = i.inst.aannames, min = i.inst.min_gegevens
   const stap = (k: TrechterStap['key']): Gebruikt | null => {
     const s = t.stappen.find((x) => x.key === k)!
     if (s.van >= min && s.pct !== null && s.pct > 0) return { waarde: s.pct, bron: 'gegevens' }
     if (s.doel) return { waarde: s.doel, bron: 'doel' }
-    const aanname = k === 'voorstel_audit' ? a.voorstel_audit : k === 'audit_implementatie' ? a.audit_implementatie : null
+    const aanname = k === 'voorstel_audit' ? (scenario === 'goed' ? a.voorstel_audit_goed ?? a.voorstel_audit : a.voorstel_audit) : k === 'audit_implementatie' ? a.audit_implementatie : null
     return aanname ? { waarde: aanname, bron: 'aanname' } : null
   }
   const conversies = {
@@ -104,17 +113,20 @@ export function doelCalculator(i: {
   const ontbreekt: string[] = []
   const LABEL: Record<TrechterStap['key'], string> = { belletje_afspraak: 'belletje → afspraak', afspraak_voorstel: 'afspraak → voorstel', voorstel_audit: 'voorstel → audit', audit_implementatie: 'audit → implementatie' }
   for (const k of Object.keys(conversies) as TrechterStap['key'][]) if (!conversies[k]) ontbreekt.push(`conversie ${LABEL[k]}`)
-  if (!wpk) ontbreekt.push('workflows per klant')
-  if (!ppw) ontbreekt.push('prijs per workflow')
+  // Omzet per klant: uit workflows × prijs als beide er zijn, anders de aanname omzet per klant.
+  const opk: Gebruikt | null = wpk && ppw
+    ? { waarde: Math.round(wpk.waarde * ppw.waarde), bron: wpk.bron === 'gegevens' && ppw.bron === 'gegevens' ? 'gegevens' : 'aanname' }
+    : a.omzet_per_klant ? { waarde: a.omzet_per_klant, bron: 'aanname' } : null
+  if (!opk) { if (!wpk) ontbreekt.push('workflows per klant'); if (!ppw) ontbreekt.push('prijs per workflow') }
 
   const terugkerend = Math.round(i.terugkerendPerJaar)
   const nieuwNodig = Math.max(0, Math.round(i.jaardoel - terugkerend))
-  const basis = { jaar: i.jaar, jaardoel: i.jaardoel, terugkerend, nieuwNodig, conversies, workflowsPerKlant: wpk, prijsPerWorkflow: ppw, ontbreekt, doelBelletjes: i.doelBelletjes }
+  const basis = { jaar: i.jaar, jaardoel: i.jaardoel, terugkerend, nieuwNodig, scenario, omzetPerKlant: opk, conversies, workflowsPerKlant: wpk, prijsPerWorkflow: ppw, ontbreekt, doelBelletjes: i.doelBelletjes }
   const bpw = rond1(i.belletjesPerWeek)
   if (ontbreekt.length) return { ...basis, nodig: null, ritme: { belletjesPerWeek: bpw, verwacht: null }, volstaat: null }
 
   const c = (k: TrechterStap['key']) => conversies[k]!.waarde / 100
-  const perKlant = wpk!.waarde * ppw!.waarde
+  const perKlant = opk!.waarde
   const klanten = nieuwNodig / perKlant / W
   const audits = klanten / c('audit_implementatie')
   const voorstellen = audits / c('voorstel_audit')
@@ -124,7 +136,7 @@ export function doelCalculator(i: {
   const verwacht = Math.round(terugkerend + bpw * c('belletje_afspraak') * c('afspraak_voorstel') * c('voorstel_audit') * c('audit_implementatie') * perKlant * W)
   return {
     ...basis,
-    nodig: { klanten: r(klanten), audits: r(audits), voorstellen: r(voorstellen), afspraken: r(afspraken), belletjes: Math.ceil(belletjes), workflows: r(klanten * wpk!.waarde) },
+    nodig: { klanten: r(klanten), audits: r(audits), voorstellen: r(voorstellen), afspraken: r(afspraken), belletjes: Math.ceil(belletjes), workflows: wpk ? r(klanten * wpk.waarde) : null },
     ritme: { belletjesPerWeek: bpw, verwacht },
     volstaat: i.doelBelletjes ? i.doelBelletjes >= Math.ceil(belletjes) : null,
   }

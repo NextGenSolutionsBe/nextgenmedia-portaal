@@ -29,7 +29,10 @@ import { OffertesBij } from '@/components/admin/offertes-bij'
 import { SolutionsBlok } from '@/components/admin/solutions-blok'
 import { DoorgevenKnop } from '@/components/admin/doorgeven-knop'
 import { KlantWaarde } from '@/components/admin/klant-waarde'
+import { KlantTakKaart } from '@/components/admin/klant-tak-kaart'
 import { MediaKlantKaart } from '@/components/admin/media-klant-kaart'
+import { SparrapportenKaart } from '@/components/admin/sparrapport'
+import { KlantcallKaart } from '@/components/admin/klantcall-kaart'
 
 async function getClient(id: string) {
   const admin = createAdminSupabaseClient()
@@ -216,9 +219,14 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
 
           {/* NextGenSolutions: deals, levering en Care (enkel als er iets is) */}
           {/* Social media: pakket, start van de kwartaalcyclus en stil akkoord (enkel bij social media) */}
+          {/* Maandelijkse klantcall (versie 3): enkel bij klanten met een lopend contract */}
+          <KlantcallKaart clientId={id} />
           <MediaKlantKaart clientId={id} />
+          {/* Sparsessies: na elke sessie Rapport opmaken (enkel als er sparsessies zijn) */}
+          <SparrapportenKaart clientId={id} />
           <SolutionsBlok clientId={id} />
           <KlantWaarde clientId={id} />
+          <KlantTakKaart clientId={id} />
 
           {/* Klanttaken */}
           <div id="taken" className="scroll-mt-20">

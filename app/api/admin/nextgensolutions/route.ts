@@ -4,7 +4,8 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
-import { NgsFout, laadNgs, maakDeal, notities, verplaatsDeal, verwijderDeal, voegNotitieToe, wijzigDeal, zetVervolg, belpoging, auditStap, contractenVoorDeal } from '@/lib/ngs/server'
+import { NgsFout, laadNgs, maakDeal, notities, verplaatsDeal, verwijderDeal, voegNotitieToe, wijzigDeal, zetVervolg, belpoging, auditStap, contractenVoorDeal, zetBeslisser } from '@/lib/ngs/server'
+import { RapportLinkFout, rapportAkkoord, rapportBuitenApp, rapportBuitenAppTerug } from '@/lib/ngs/rapport-link-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,7 +14,9 @@ export const dynamic = 'force-dynamic'
  *  GET            → alle deals en de opvolgtaken (laatst gekend)
  *  GET ?deal=<id> → de notities van één deal
  *  GET ?contracten=<deal> → de contracten van de klant van de deal (getekend voorstel kiezen)
- *  POST { actie: 'nieuw' | 'wijzig' | 'verplaats' | 'verwijder' | 'notitie' | 'vervolg' | 'belpoging' | 'auditstap', … }
+ *  GET ?rapport=<deal> → het auditrapport bij de klant: links, geopend, getekend en de gekozen workflows
+ *  POST { actie: 'nieuw' | 'wijzig' | 'verplaats' | 'verwijder' | 'notitie' | 'vervolg' | 'belpoging' | 'auditstap'
+ *         | 'beslisser' | 'rapport.buiten' | 'rapport.buiten_terug', … }
  */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -31,8 +34,13 @@ export async function GET(req: NextRequest) {
     if (deal) return NextResponse.json({ notities: await notities(admin, deal) })
     const contractenVan = req.nextUrl.searchParams.get('contracten')
     if (contractenVan) return NextResponse.json({ contracten: await contractenVoorDeal(admin, contractenVan) })
+    const rapportVan = req.nextUrl.searchParams.get('rapport')
+    if (rapportVan) return NextResponse.json(await rapportAkkoord(admin, rapportVan), { headers: { 'Cache-Control': 'no-store' } })
     return NextResponse.json(await laadNgs(admin, await wie(user)), { headers: { 'Cache-Control': 'no-store' } })
-  } catch (e) { return NextResponse.json({ error: safeMessage(e, 'ngs.GET') }, { status: 500 }) }
+  } catch (e) {
+    if (e instanceof RapportLinkFout || e instanceof NgsFout) return NextResponse.json({ error: e.message }, { status: e.status })
+    return NextResponse.json({ error: safeMessage(e, 'ngs.GET') }, { status: 500 })
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -55,6 +63,9 @@ export async function POST(req: NextRequest) {
       case 'auditstap': await auditStap(admin, moetId(), b.stap, b.aan, door); samenvatting = `Audit: ${String(b.stap ?? '')}`; break
       case 'verwijder': await verwijderDeal(admin, moetId(), door); samenvatting = 'Deal verwijderd'; break
       case 'notitie': await voegNotitieToe(admin, moetId(), b.tekst, door); samenvatting = 'Notitie'; break
+      case 'beslisser': await zetBeslisser(admin, moetId(), b, door); samenvatting = 'Wie beslist'; break
+      case 'rapport.buiten': await rapportBuitenApp(admin, moetId(), b, door); samenvatting = `Rapport getekend buiten de app (${String(b.via ?? '')})`; break
+      case 'rapport.buiten_terug': await rapportBuitenAppTerug(admin, moetId(), door); samenvatting = 'Rapport buiten de app: teruggezet'; break
       default: throw new NgsFout('Onbekende actie.')
     }
     const meta = requestMeta(req)
@@ -62,7 +73,7 @@ export async function POST(req: NextRequest) {
     try { revalidatePath('/admin/nextgensolutions') } catch { }
     return NextResponse.json(antwoord)
   } catch (e) {
-    if (e instanceof NgsFout) return NextResponse.json({ error: e.message }, { status: e.status })
+    if (e instanceof NgsFout || e instanceof RapportLinkFout) return NextResponse.json({ error: e.message }, { status: e.status })
     return NextResponse.json({ error: safeMessage(e, 'ngs.POST') }, { status: 500 })
   }
 }

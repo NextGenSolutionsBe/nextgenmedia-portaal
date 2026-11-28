@@ -17,6 +17,8 @@ import {
 } from '@/lib/opleveringen'
 import { zoekVeld } from '@/lib/zoekveld'
 import type { OpleveringVolledig } from '@/lib/opleveringen-server'
+import { BrandingKoppelen, BrandingTraject, ExtraRondeKnop } from '@/components/admin/branding-traject'
+import { naControle } from '@/components/admin/ter-controle'
 
 type Klant = { id: string; company_name: string; contact_name?: string | null; email?: string | null }
 type Opdracht = { id: string; titel: string; client_id: string | null; status: string }
@@ -43,9 +45,11 @@ export const OpleveringIcoon = ({ soort, className = 'h-4 w-4' }: { soort: unkno
 
 /** De bewaartermijn uit Instellingen → Werking (beginwaarde 3 dagen). */
 const BewaarDagen = createContext(3)
+/** Prijs van een extra revisieronde (Instellingen → Werking → Branding). */
+const ExtraRonde = createContext<{ prijs: number; bevestigd: boolean }>({ prijs: 0, bevestigd: false })
 const dagenTekst = (n: number) => `${n} ${n === 1 ? 'dag' : 'dagen'}`
 
-export function OpleveringenAdmin({ magToevoegen, magAanpassen, magVerwijderen, bewaarDagen = 3 }: { magToevoegen: boolean; magAanpassen: boolean; magVerwijderen: boolean; bewaarDagen?: number }) {
+export function OpleveringenAdmin({ magToevoegen, magAanpassen, magVerwijderen, bewaarDagen = 3, extraRonde = { prijs: 0, bevestigd: false } }: { magToevoegen: boolean; magAanpassen: boolean; magVerwijderen: boolean; bewaarDagen?: number; extraRonde?: { prijs: number; bevestigd: boolean } }) {
   const [lijst, setLijst] = useState<OpleveringVolledig[] | null>(null)
   const [klanten, setKlanten] = useState<Klant[]>([])
   const [opdrachten, setOpdrachten] = useState<Opdracht[]>([])
@@ -89,6 +93,7 @@ export function OpleveringenAdmin({ magToevoegen, magAanpassen, magVerwijderen, 
 
   return (
     <BewaarDagen.Provider value={bewaarDagen}>
+    <ExtraRonde.Provider value={extraRonde}>
     <div className="space-y-4">
       {hint && <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">{hint}</p>}
       <div className="flex items-center gap-2 flex-wrap">
@@ -149,6 +154,7 @@ export function OpleveringenAdmin({ magToevoegen, magAanpassen, magVerwijderen, 
       {open && (huidige ? <Detail key={huidige.id} o={huidige} opdrachten={opdrachten} mag={{ toevoegen: magToevoegen, aanpassen: magAanpassen, verwijderen: magVerwijderen }} onVernieuw={laad} onSluit={() => setOpen(null)} />
         : lijst && <DetailLaden id={open} onSluit={() => setOpen(null)} onGevonden={laad} />)}
     </div>
+    </ExtraRonde.Provider>
     </BewaarDagen.Provider>
   )
 }
@@ -205,13 +211,14 @@ function NieuweOplevering({ klanten, opdrachten, onSluit, onKlaar }: { klanten: 
   const [omschrijving, setOmschrijving] = useState('')
   const [opdracht, setOpdracht] = useState('')
   const [max, setMax] = useState(2)
+  const [branding, setBranding] = useState<{ offerteId: string | null; fase: 'concept' | 'oplevering' | null }>({ offerteId: null, fase: null })
   const [bezig, setBezig] = useState(false)
   const [lokaal, setLokaal] = useState<KlantOptie[]>(klanten.map((k) => ({ id: k.id, company_name: k.company_name, contact_name: k.contact_name ?? null, email: k.email ?? null })))
   const vanKlant = opdrachten.filter((x) => x.client_id === klant)
   const maak = async () => {
     setBezig(true)
     try {
-      const j = await api<{ id: string }>('/api/admin/opleveringen', { method: 'POST', body: JSON.stringify({ client_id: klant, soort, titel, omschrijving, opdracht_id: opdracht || null, max_revisies: max }) })
+      const j = await api<{ id: string }>('/api/admin/opleveringen', { method: 'POST', body: JSON.stringify({ client_id: klant, soort, titel, omschrijving, opdracht_id: opdracht || null, max_revisies: max, ...(branding.offerteId ? { branding_offerte_id: branding.offerteId, branding_fase: branding.fase } : {}) }) })
       toast.success('Oplevering aangemaakt. Laad nu de bestanden op.')
       onKlaar(j.id)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
@@ -225,8 +232,10 @@ function NieuweOplevering({ klanten, opdrachten, onSluit, onKlaar }: { klanten: 
         </div>
         <div className="p-5 space-y-3">
           <div><p className="text-xs font-medium text-gray-600 mb-1">Klant *</p>
-            <KlantKiezer id="oplevering-klant" klanten={lokaal} waarde={klant} onKies={(k) => { setKlant(k?.id ?? ''); setOpdracht('') }} onNieuw={(k) => setLokaal((l) => [...l, k])} bron="oplevering" />
+            <KlantKiezer id="oplevering-klant" klanten={lokaal} waarde={klant} onKies={(k) => { setKlant(k?.id ?? ''); setOpdracht(''); setBranding({ offerteId: null, fase: null }) }} onNieuw={(k) => setLokaal((l) => [...l, k])} bron="oplevering" />
           </div>
+          {/* Branding (versie 3): het traject van de klant, met de rondes die in het pakket zitten. */}
+          {klant && <BrandingKoppelen clientId={klant} offerteId={branding.offerteId} fase={branding.fase} onChange={(v) => { setBranding({ offerteId: v.offerteId, fase: v.fase }); if (v.traject) { setMax(v.traject.revisies); setSoort('ontwerp') } }} />}
           <div><p className="text-xs font-medium text-gray-600 mb-1">Wat lever je op? *</p>
             <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Soort oplevering">
               {OPLEVERING_SOORTEN.map((s) => (
@@ -266,6 +275,7 @@ type Upload = { id: string; naam: string; grootte: number; voortgang: Voortgang 
 
 function Detail({ o, opdrachten, mag, onVernieuw, onSluit }: { o: OpleveringVolledig; opdrachten: Opdracht[]; mag: { toevoegen: boolean; aanpassen: boolean; verwijderen: boolean }; onVernieuw: () => Promise<void>; onSluit: () => void }) {
   const bewaar = dagenTekst(useContext(BewaarDagen))
+  const extraRonde = useContext(ExtraRonde)
   const versies = [...o.versies].sort((a, b) => b.nummer - a.nummer)
   const concept = versies.find((v) => !v.gepubliceerd_op) ?? null
   const laatsteGedeeld = versies.find((v) => v.gepubliceerd_op) ?? null
@@ -317,11 +327,20 @@ function Detail({ o, opdrachten, mag, onVernieuw, onSluit }: { o: OpleveringVoll
     }
   }
 
-  const publiceer = () => doe('publiceer', async () => {
+  const publiceer = async () => {
     if (!concept) return
-    await api(`/api/admin/opleveringen/${o.id}/versies/${concept.id}`, { method: 'PATCH', body: JSON.stringify({ bericht, is_finaal: finaal, publiceer: true }) })
-    setNet(concept.id)
-  }, `Gedeeld. De klant ziet de versie nu in de klantapp, ${bewaar} lang.`)
+    setBezig('publiceer')
+    try {
+      const r = await fetch(`/api/admin/opleveringen/${o.id}/versies/${concept.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bericht, is_finaal: finaal, publiceer: true }) })
+      // De eerste keren nakijken: eerst ter controle, dan pas delen.
+      if (await naControle(r.clone())) return
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(j.error || 'Er ging iets mis')
+      setNet(concept.id)
+      toast.success(`Gedeeld. De klant ziet de versie nu in de klantapp, ${bewaar} lang.`)
+      await onVernieuw()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
+  }
 
   const urlVoor = (b: Bestand, download = false) => api<{ url: string }>(`/api/admin/opleveringen/bestanden/${b.id}${download ? '?download=1' : ''}`).then((j) => j.url)
   const download = async (b: Bestand) => { try { window.location.href = await urlVoor(b, true) } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } }
@@ -356,11 +375,31 @@ function Detail({ o, opdrachten, mag, onVernieuw, onSluit }: { o: OpleveringVoll
               </label>
             ) : <span className="rounded-lg bg-gray-100 px-2.5 py-1 inline-flex items-center gap-1.5"><OpleveringIcoon soort={o.soort} className="h-3.5 w-3.5" />{soortInfo(o.soort).label}</span>}
             <span className="rounded-lg bg-gray-100 px-2.5 py-1">Revisierondes: <b>{o.revisies.gebruikt}</b> van {o.revisies.max} gebruikt</span>
-            {mag.aanpassen && <button type="button" onClick={() => doe('extra', () => api(`/api/admin/opleveringen/${o.id}`, { method: 'PATCH', body: JSON.stringify({ extra_ronde: true }) }), 'Extra revisieronde gegeven.')} className="underline text-gray-600">+ extra ronde geven</button>}
+            {mag.aanpassen && <ExtraRondeKnop prijs={extraRonde.prijs} bevestigd={extraRonde.bevestigd} bezig={bezig === 'extra'} onGeef={() => doe('extra', () => api(`/api/admin/opleveringen/${o.id}`, { method: 'PATCH', body: JSON.stringify({ extra_ronde: true }) }), 'Extra revisieronde gegeven.')} />}
+            {o.branding_offerte_id && <span className="rounded-lg bg-gray-100 px-2.5 py-1">Branding · {o.branding_fase === 'oplevering' ? 'eindoplevering' : 'concept'}</span>}
           </div>
         </header>
 
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+          {/* Branding (versie 3, fase 6a): bij welk traject hoort deze oplevering, en hoe staat dat traject? */}
+          {mag.aanpassen && !o.branding_offerte_id && (soortVan(o.soort) === 'ontwerp' || soortVan(o.soort) === 'document') && <BrandingKoppelen clientId={o.client_id} offerteId={null} fase={null} onChange={(v) => { if (v.offerteId) void doe('branding', () => api(`/api/admin/opleveringen/${o.id}`, { method: 'PATCH', body: JSON.stringify({ branding_offerte_id: v.offerteId, branding_fase: v.fase ?? 'concept' }) }), 'Gekoppeld aan het brandingtraject.') }} />}
+          {o.branding_offerte_id && (
+            <details className="rounded-2xl border border-gray-200 p-4">
+              <summary className="cursor-pointer select-none font-semibold text-sm">Brandingtraject</summary>
+              <div className="mt-3 space-y-3">
+                {mag.aanpassen && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    {(['concept', 'oplevering'] as const).map((f) => (
+                      <button key={f} type="button" aria-pressed={o.branding_fase === f} disabled={bezig === 'branding'} onClick={() => doe('branding', () => api(`/api/admin/opleveringen/${o.id}`, { method: 'PATCH', body: JSON.stringify({ branding_offerte_id: o.branding_offerte_id, branding_fase: f }) }))}
+                        className={`font-semibold px-3 py-1.5 rounded-full border ${o.branding_fase === f ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 text-gray-700'}`}>{f === 'concept' ? 'Concept' : 'Eindoplevering'}</button>
+                    ))}
+                    <button type="button" disabled={bezig === 'branding'} onClick={() => doe('branding', () => api(`/api/admin/opleveringen/${o.id}`, { method: 'PATCH', body: JSON.stringify({ branding_offerte_id: null }) }), 'Losgekoppeld.')} className="underline text-gray-500 ml-1">Loskoppelen</button>
+                  </div>
+                )}
+                <BrandingTraject offerteId={o.branding_offerte_id} />
+              </div>
+            </details>
+          )}
           {/* Concept: opladen en delen */}
           {mag.toevoegen && (
             <section className="rounded-2xl border-2 border-dashed border-gray-300 p-4 space-y-3">
