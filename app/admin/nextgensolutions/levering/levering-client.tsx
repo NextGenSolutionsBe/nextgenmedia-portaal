@@ -2,7 +2,6 @@
 
 import { useCallback, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { AlertTriangle } from 'lucide-react'
 import { PROJECT_FASES, type ProjectFase } from '@/lib/ngs/levering'
 import type { LeveringData } from '@/lib/ngs/levering-server'
 import { Kop } from '../ui'
@@ -58,7 +57,6 @@ export function LeveringClient({ begin, openProject, tab: beginTab, verkoop = tr
                       <div className="text-sm font-semibold truncate">{p.titel}</div>
                       <div className="text-[11px] text-gray-500 truncate">{p.klant ?? 'geen klant gekoppeld'}{p.verantwoordelijke ? ` · ${p.verantwoordelijke}` : ''}</div>
                       {p.stories.totaal > 0 && <div className="text-[11px] text-gray-600">{p.stories.klaar}/{p.stories.totaal - p.stories.voorstel} stories klaar · {p.stories.besteed}/{p.stories.geschat} u{p.stories.voorstel ? ` · ${p.stories.voorstel} voorstel` : ''}</div>}
-                      {p.planTeLaat && <div className="text-[11px] text-amber-800 flex items-center gap-1"><AlertTriangle className="h-3 w-3" />{p.planTeLaat} dagen na de audit geen plan</div>}
                       {f.key === 'briefing' && !p.briefing_bevestigd_op && <div className="text-[11px] text-gray-500">Briefing nog te bevestigen</div>}
                     </button>
                   ))}

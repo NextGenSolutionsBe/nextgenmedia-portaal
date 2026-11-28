@@ -1,9 +1,9 @@
 import 'server-only'
-import { leesWerking, type WerkingInstellingen } from '@/lib/werking/instellingen'
+import { leesWerking, isEigenaar, verantwoordelijkeVanDomein, type WerkingInstellingen } from '@/lib/werking/instellingen'
 import { laadDeliverables } from '@/lib/bedrijven/server'
 import { maandStand, type Deliverable } from '@/lib/bedrijven/deliverables'
 import { perWeek, weken, leesScorecard, type Week, type CijferKey } from './model'
-import { hoogsteRang, trechterSolutions, doelCalculator, jaardoelVoor, capaciteit, type Trechter, type Calculator, type CapaciteitRij } from './doelen'
+import { hoogsteRang, trechterSolutions, doelCalculator, jaardoelVoor, capaciteit, type Trechter, type Calculator, type CapaciteitRij, type Scenario } from './doelen'
 
 /**
  * Nieuwe werking fase 8: de cijfers achter de scorecard van Marco, Bram en
@@ -26,14 +26,25 @@ export async function leesWerkingUit(admin: Admin): Promise<WerkingInstellingen>
   return leesWerking(data?.value)
 }
 
-/** ABM-bedrijven van Solutions en hun belnotities met een uitkomst vanaf `van`. */
-async function belletjesSolutions(admin: Admin, vanTs: string): Promise<string[]> {
+/** ABM-bedrijven van een bedrijf ("Voor: …") en hun belnotities met een uitkomst vanaf `van`. */
+async function belletjesVoor(admin: Admin, bedrijf: 'nextgensolutions' | 'nextgenmedia', vanTs: string): Promise<string[]> {
   const [bedrijven, notities] = await Promise.all([
-    veilig<{ id: string }>(admin.from('abm_bedrijven').select('id').eq('bedrijf', 'nextgensolutions').limit(10000)),
+    veilig<{ id: string }>(admin.from('abm_bedrijven').select('id').eq('bedrijf', bedrijf).limit(10000)),
     veilig<{ abm_id: string; created_at: string }>(admin.from('abm_notities').select('abm_id, created_at').not('uitkomst', 'is', null).gte('created_at', vanTs).limit(20000)),
   ])
-  const ngs = new Set(bedrijven.map((b) => b.id))
-  return notities.filter((n) => ngs.has(n.abm_id)).map((n) => n.created_at)
+  const ids = new Set(bedrijven.map((b) => b.id))
+  return notities.filter((n) => ids.has(n.abm_id)).map((n) => n.created_at)
+}
+const belletjesSolutions = (admin: Admin, vanTs: string) => belletjesVoor(admin, 'nextgensolutions', vanTs)
+
+/** Verkoopafspraken in Calendar voor NextGenMedia, op de dag dat ze gezet werden (niet geannuleerd). */
+async function afsprakenMedia(admin: Admin, vanTs: string): Promise<string[]> {
+  const [pipes, afspraken] = await Promise.all([
+    veilig<{ id: string; key: string }>(admin.from('sales_pipelines').select('id, key')),
+    veilig<{ created_at: string; status: string | null; pipeline_id: string | null }>(admin.from('sales_appointments').select('created_at, status, pipeline_id').gte('created_at', vanTs).limit(20000)),
+  ])
+  const media = new Set(pipes.filter((p) => p.key === 'nextgenmedia').map((p) => p.id))
+  return afspraken.filter((a) => a.pipeline_id && media.has(a.pipeline_id) && a.status !== 'cancelled').map((a) => a.created_at)
 }
 
 export type NieuweCijfers = Partial<Record<CijferKey, (number | null)[]>>
@@ -44,10 +55,10 @@ export async function nieuweCijfers(admin: Admin, w: Week[]): Promise<NieuweCijf
   // De maand na de maand van elke week (week tot zo 29 nov → december).
   const doelMaanden = w.map((x) => maandPlus(x.tot.slice(0, 7), 1))
   const eersteDoel = doelMaanden[0], laatsteDoel = maandPlus(doelMaanden[doelMaanden.length - 1], 1)
-  const [werking, belletjes, fases, wfs, care, contracten, reeksen, social, items, klanten, catalogus, goed] = await Promise.all([
+  const [werking, belletjes, fases, wfs, care, contracten, reeksen, social, items, klanten, catalogus, goed, belMedia, afsprMedia, gezet] = await Promise.all([
     leesWerkingUit(admin),
     belletjesSolutions(admin, vanTs),
-    veilig<{ naar: string; op: string }>(admin.from('ngs_deal_fases').select('naar, op').gte('op', vanTs).limit(20000)),
+    veilig<{ deal_id: string; naar: string; op: string }>(admin.from('ngs_deal_fases').select('deal_id, naar, op').gte('op', vanTs).limit(20000)),
     veilig<{ oplevering_op: string | null }>(admin.from('ngs_workflows').select('oplevering_op').is('verwijderd_op', null).gte('oplevering_op', vanTs).limit(5000)),
     veilig<{ maandbedrag: number | null; care_contract: boolean | null; created_at: string; gearchiveerd_op: string | null }>(admin.from('ngs_care').select('maandbedrag, care_contract, created_at, gearchiveerd_op').limit(5000)),
     veilig<{ client_id: string | null; signed_at: string | null }>(admin.from('contracts').select('client_id, signed_at').eq('bedrijf', 'nextgenmedia').not('signed_at', 'is', null).limit(20000)),
@@ -57,6 +68,9 @@ export async function nieuweCijfers(admin: Admin, w: Week[]): Promise<NieuweCijf
     veilig<{ id: string; media_pakket: string | null }>(admin.from('clients').select('id, media_pakket').not('media_pakket', 'is', null)),
     laadDeliverables(admin as never).catch(() => ({} as Record<string, Deliverable[]>)),
     veilig<{ ter_goedkeuring_op: string | null; reviewed_at: string | null }>(admin.from('social_content_items').select('ter_goedkeuring_op, reviewed_at').in('status', ['approved', 'scheduled', 'published']).is('stil_goedgekeurd_op', null).not('ter_goedkeuring_op', 'is', null).gte('reviewed_at', vanTs).limit(20000)),
+    belletjesVoor(admin, 'nextgenmedia', vanTs),
+    afsprakenMedia(admin, vanTs),
+    veilig<{ id: string; gezet_door: string | null }>(admin.from('ngs_deals').select('id, gezet_door').not('gezet_door', 'is', null).limit(5000)),
   ])
   const telFase = (f: string) => perWeek(fases.filter((x) => x.naar === f).map((x) => ({ datum: brussel(x.op) })), w)
 
@@ -105,8 +119,15 @@ export async function nieuweCijfers(admin: Admin, w: Week[]): Promise<NieuweCijf
     return dagen.length ? Math.round((dagen.reduce((s, n) => s + n, 0) / dagen.length) * 10) / 10 : null
   })
 
+  // Afspraken voor Solutions gezet door de verantwoordelijke van Media (veld "Afspraak gezet door").
+  const mediaEigenaar = verantwoordelijkeVanDomein(werking, 'media')
+  const doorMedia = new Set(gezet.filter((d) => isEigenaar(mediaEigenaar, d.gezet_door)).map((d) => d.id))
+
   return {
     belletjes_solutions: perWeek(belletjes.map((b) => ({ datum: brussel(b) })), w),
+    belletjes_media: perWeek(belMedia.map((b) => ({ datum: brussel(b) })), w),
+    afspraken_media: perWeek(afsprMedia.map((b) => ({ datum: brussel(b) })), w),
+    afspraken_gezet_door: perWeek(fases.filter((x) => x.naar === 'afspraak' && doorMedia.has(x.deal_id)).map((x) => ({ datum: brussel(x.op) })), w),
     afspraken_solutions: telFase('afspraak'),
     voorstellen_solutions: telFase('voorstel'),
     audits_verkocht: telFase('audit'),
@@ -124,8 +145,8 @@ export async function nieuweCijfers(admin: Admin, w: Week[]): Promise<NieuweCijf
 export type SolutionsDoelen = {
   periode: { van: string; tot: string }
   trechter: Trechter
-  /** Eén per jaardoel; `standaard` = het eerstvolgende jaar. */
-  calculators: (Calculator & { media: number; care: number })[]
+  /** Eén per jaardoel (scenario voorzichtig), met daarnaast het scenario goed; `standaard` = het eerstvolgende jaar. */
+  calculators: (Calculator & { media: number; care: number; goed: Calculator })[]
   standaard: number | null
   belletjesPerWeek: number
 }
@@ -173,7 +194,8 @@ export async function solutionsDoelen(admin: Admin): Promise<SolutionsDoelen> {
     trechter,
     calculators: D.jaardoelen.map((d) => {
       const media = Math.round(reeksen.reduce((s, r) => s + (Number(r.amount_excl) || 0) * maandenIn(d.jaar, r.start_month, r.end_month, r.active), 0))
-      return { ...doelCalculator({ jaar: d.jaar, jaardoel: d.bedrag, terugkerendPerJaar: media + careJaar, trechter, belletjesPerWeek, doelBelletjes, inst: D }), media, care: careJaar }
+      const reken = (scenario: Scenario) => doelCalculator({ jaar: d.jaar, jaardoel: d.bedrag, terugkerendPerJaar: media + careJaar, trechter, belletjesPerWeek, doelBelletjes, inst: D, scenario })
+      return { ...reken('voorzichtig'), media, care: careJaar, goed: reken('goed') }
     }),
     standaard,
     belletjesPerWeek: Math.round(belletjesPerWeek * 10) / 10,

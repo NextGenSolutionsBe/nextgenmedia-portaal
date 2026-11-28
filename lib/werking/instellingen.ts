@@ -6,6 +6,8 @@
  * Pure regels (client-safe), getest in tests/werking-instellingen.test.ts.
  */
 
+import { STANDAARD_KLANTCONTACT, leesKlantcontact, type KlantcontactInstellingen } from './verkoop-v3'
+
 // ── Domeinen (fase 1) ───────────────────────────────────────────────────────
 
 export const DOMEINEN = [
@@ -73,20 +75,29 @@ export type WerkingInstellingen = {
   care: { pakketten: CarePakket[]; werkdag_van: string; werkdag_tot: string; migratie_vanaf: number; bevestigd: boolean }
   /** Media (fase 7): pakketten social media, Community management, losse foto en video, goedkeuring en looptijd. */
   media: MediaInstellingen
+  /** Klantcontact (versie 3, fase 5): maandelijkse klantcall, link naar het auditrapport, cadeau, sms. */
+  klantcontact: KlantcontactInstellingen
 }
 
 /** Bouwcapaciteit (fase 8): hoeveel dagen per week iemand bouwt en hoeveel workflows tegelijk. Leeg = nog niet ingesteld. */
 export type Bouwer = { naam: string; dagen: number | null; tegelijk: number | null }
 /**
- * Doelen (fase 8). Aannames zijn leeg tot de zaakvoerders ze invullen: de
- * calculator rekent eerst met de echte cijfers van de laatste 13 weken en
+ * Doelen (fase 8). De aannames zijn een schatting (versie 3, fase 5: voorstel →
+ * audit 15% voorzichtig en 35% goed, audit → bouw 70%, omzet per klant € 7.500):
+ * de calculator rekent eerst met de echte cijfers van de laatste 13 weken en
  * gebruikt een aanname enkel als er te weinig gegevens zijn.
  */
 export type DoelInstellingen = {
   belletjes_start: string
   jaardoelen: { jaar: number; bedrag: number }[]
   trechter_doel: { belletje_afspraak: number; afspraak_voorstel: number }
-  aannames: { voorstel_audit: number | null; audit_implementatie: number | null; workflows_per_klant: number | null; prijs_per_workflow: number | null }
+  aannames: {
+    /** Voorstel → audit: voorzichtig scenario (`voorstel_audit`) en goed scenario (`voorstel_audit_goed`), naast elkaar. */
+    voorstel_audit: number | null; voorstel_audit_goed: number | null; audit_implementatie: number | null
+    workflows_per_klant: number | null; prijs_per_workflow: number | null
+    /** Zolang workflows per klant of prijs per workflow leeg zijn, rekent de calculator met de omzet per klant. */
+    omzet_per_klant: number | null
+  }
   /** Vanaf hoeveel gevallen een echte conversie telt. */
   min_gegevens: number
 }
@@ -163,7 +174,8 @@ export const STANDAARD_WERKING: WerkingInstellingen = {
     belletjes_start: '2026-12-07',
     jaardoelen: [{ jaar: 2027, bedrag: 1_000_000 }, { jaar: 2028, bedrag: 5_000_000 }],
     trechter_doel: { belletje_afspraak: 7, afspraak_voorstel: 100 },
-    aannames: { voorstel_audit: null, audit_implementatie: null, workflows_per_klant: null, prijs_per_workflow: null },
+    // Schatting (versie 3, fase 5) tot er echte cijfers zijn.
+    aannames: { voorstel_audit: 15, voorstel_audit_goed: 35, audit_implementatie: 70, workflows_per_klant: null, prijs_per_workflow: null, omzet_per_klant: 7500 },
     min_gegevens: 5,
   },
   // Voorstel uit de opdracht van 28 nov 2026, nog te bevestigen (Nog te beslissen 3).
@@ -192,6 +204,7 @@ export const STANDAARD_WERKING: WerkingInstellingen = {
     ],
     goedkeuring_dagen: 7, rondes: 2, looptijd_eerste_maanden: 6, verlenging_maanden: 12, verlenging_template_id: null,
   },
+  klantcontact: STANDAARD_KLANTCONTACT,
 }
 
 // ── Nakijken ────────────────────────────────────────────────────────────────
@@ -293,7 +306,9 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
     })) as Record<JuridischKey, JuridischeTekst>,
     doelen: (() => {
       const D = S.doelen, dl = obj(r.doelen), td = obj(dl.trechter_doel), an = obj(dl.aannames)
-      const leeg = (v: unknown, min: number, max: number) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max ? Number(v) : null)
+      // Leeg (null of '') = bewust leeg; niet ingevuld (ontbreekt) = de schatting uit de beginwaarde.
+      const leeg = (v: unknown, min: number, max: number, std: number | null = null) => (v === undefined ? std : v === null || v === '' ? null : Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max ? Number(v) : null)
+      const A = D.aannames
       const start = typeof dl.belletjes_start === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dl.belletjes_start) ? dl.belletjes_start : D.belletjes_start
       const jd = Array.isArray(dl.jaardoelen)
         ? (dl.jaardoelen as unknown[]).map((x) => { const o = obj(x); const jaar = Math.round(Number(o.jaar)); const bedrag = Number(o.bedrag); return jaar >= 2020 && jaar <= 2100 && bedrag > 0 ? { jaar, bedrag: Math.round(bedrag) } : null })
@@ -304,8 +319,10 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
         jaardoelen: jd,
         trechter_doel: { belletje_afspraak: getalOf(td.belletje_afspraak, D.trechter_doel.belletje_afspraak, 0.1, 100), afspraak_voorstel: getalOf(td.afspraak_voorstel, D.trechter_doel.afspraak_voorstel, 1, 100) },
         aannames: {
-          voorstel_audit: leeg(an.voorstel_audit, 1, 100), audit_implementatie: leeg(an.audit_implementatie, 1, 100),
-          workflows_per_klant: leeg(an.workflows_per_klant, 0.1, 50), prijs_per_workflow: leeg(an.prijs_per_workflow, 1, 10_000_000),
+          voorstel_audit: leeg(an.voorstel_audit, 1, 100, A.voorstel_audit), voorstel_audit_goed: leeg(an.voorstel_audit_goed, 1, 100, A.voorstel_audit_goed),
+          audit_implementatie: leeg(an.audit_implementatie, 1, 100, A.audit_implementatie),
+          workflows_per_klant: leeg(an.workflows_per_klant, 0.1, 50, A.workflows_per_klant), prijs_per_workflow: leeg(an.prijs_per_workflow, 1, 10_000_000, A.prijs_per_workflow),
+          omzet_per_klant: leeg(an.omzet_per_klant, 1, 100_000_000, A.omzet_per_klant),
         },
         min_gegevens: Math.round(getalOf(dl.min_gegevens, D.min_gegevens, 1, 100)),
       }
@@ -335,6 +352,7 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
         verlenging_template_id: typeof md.verlenging_template_id === 'string' && UUID.test(md.verlenging_template_id) ? md.verlenging_template_id : null,
       }
     })(),
+    klantcontact: leesKlantcontact(r.klantcontact),
     care: (() => {
       const van = uurOf(cr.werkdag_van, C.werkdag_van), tot = uurOf(cr.werkdag_tot, C.werkdag_tot)
       const goed = tot > van

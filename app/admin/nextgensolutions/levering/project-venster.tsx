@@ -1,26 +1,26 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
-import { Check, Loader2, Plus, Sparkles, CalendarPlus, FileText, Archive, ChevronDown, Undo2, AlertTriangle } from 'lucide-react'
+import { Check, Loader2, Plus, Sparkles, CalendarPlus, FileText, Archive, ChevronDown, AlertTriangle, ClipboardList } from 'lucide-react'
 import {
-  PROJECT_FASES, BRIEFING_VELDEN, briefingOntbreekt, STORY_STATUSSEN, storyZin, planUitStories, urenStand, waaromNietKlaar,
-  TIJDSCAN_SJABLOON, type Briefing, type ProjectFase, type UserStory, type StoryVoorstel, type BriefingVoorstel,
+  PROJECT_FASES, BRIEFING_VELDEN, briefingOntbreekt, STORY_STATUSSEN, storyZin, urenStand, waaromNietKlaar,
+  type Briefing, type ProjectFase, type UserStory, type StoryVoorstel, type BriefingVoorstel,
 } from '@/lib/ngs/levering'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
-import { Venster, inp, lbl, dagKort, eur, eurCent, tijdstip } from '../ui'
+import { Venster, inp, lbl, dagKort, eur, tijdstip } from '../ui'
 import { CareLijst, lever, type CareRij } from './care'
 import { WorkflowsSectie, type WfData } from './workflows'
 
 type Project = {
   id: string; deal_id: string | null; client_id: string | null; titel: string; fase: ProjectFase; verantwoordelijke: string | null
   briefing: Briefing; briefing_bevestigd_op: string | null; briefing_bevestigd_door: string | null
-  tijdscan_op: string | null; tijdscan_notities: string | null; plan_uurtarief: number | null; plan_prijs: number | null
-  plan_goedgekeurd_op: string | null; plan_goedgekeurd_door: string | null; review_dag: number | null; review_uur: string | null; review_reeks_id: string | null
+  review_dag: number | null; review_uur: string | null; review_reeks_id: string | null
   acties: { id: string; tekst: string; wie: string | null; tegen: string | null; gedaan_op: string | null; uit_review: string | null }[]
 }
-type Detail = { project: Project; stories: UserStory[]; klant: string | null; deal: { id: string; bedrijf: string; fase: string } | null; care: CareRij[] }
+type Rapport = { afgerond_op: string | null; getekend_op: string | null; briefing_notities: string | null }
+type Detail = { project: Project; stories: UserStory[]; klant: string | null; deal: { id: string; bedrijf: string; fase: string } | null; care: CareRij[]; rapport: Rapport | null }
 const DAGEN = ['ma', 'di', 'wo', 'do', 'vr']
 
 function Sectie({ titel, sub, open, children, waarschuwing }: { titel: string; sub?: string; open?: boolean; children: React.ReactNode; waarschuwing?: boolean }) {
@@ -60,18 +60,16 @@ export function ProjectVenster({ id, onSluit, onVernieuw }: { id: string; onSlui
   if (!d) return <Venster titel="Project" onSluit={onSluit} breed><div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div></Venster>
   const p = d.project
   const geldig = d.stories
-  const plan = planUitStories(geldig, p.plan_uurtarief)
   const u = urenStand(geldig)
   const faseIdx = PROJECT_FASES.findIndex((f) => f.key === p.fase)
-  // Met workflows uit het auditrapport ligt de vaste prijs per workflow vast; het oude plan (uren × tarief) valt weg.
-  const metWf = !!wf?.workflows.length
+  // De vaste prijs per workflow ligt vast in het getekende auditrapport (werking versie 3).
   const wfPrijs = (wf?.workflows ?? []).reduce((s, w) => s + (w.prijs ?? 0), 0)
 
   return (
     <Venster breed onSluit={onSluit} titel={p.titel}
       sub={<span>{d.klant ? `Klant: ${d.klant}` : 'Nog geen klant gekoppeld'}{d.deal ? <> · <Link href={`/admin/nextgensolutions?deal=${d.deal.id}`} className="underline">deal</Link></> : null}{p.verantwoordelijke ? ` · ${p.verantwoordelijke}` : ''}</span>}>
       {/* Fase: klik = verplaatsen (de app zegt wat er nog ontbreekt) */}
-      <div className="grid grid-cols-4 sm:grid-cols-7 gap-1 p-1 rounded-xl bg-gray-100" role="group" aria-label="Fase">
+      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 p-1 rounded-xl bg-gray-100" role="group" aria-label="Fase">
         {PROJECT_FASES.map((f, i) => (
           <button key={f.key} type="button" disabled={!!bezig} onClick={() => f.key !== p.fase && doe({ actie: 'project.fase', naar: f.key }, 'fase', `Naar ${f.label}.`)} aria-pressed={p.fase === f.key}
             className={`h-9 rounded-lg text-[11px] leading-tight px-1 ${p.fase === f.key ? 'bg-white shadow-sm font-semibold text-gray-900' : i < faseIdx ? 'text-gray-700' : 'text-gray-500 hover:text-gray-900'}`}>{f.label}</button>
@@ -81,16 +79,13 @@ export function ProjectVenster({ id, onSluit, onVernieuw }: { id: string; onSlui
       <div className="grid grid-cols-3 gap-2 text-center">
         <Getal label="User stories" waarde={`${geldig.filter((s) => s.status === 'klaar').length}/${geldig.filter((s) => s.status !== 'voorstel').length}`} sub="klaar" />
         <Getal label="Uren" waarde={`${u.besteed}/${u.geschat}`} sub={u.over ? 'meer dan geschat' : 'besteed / geschat'} rood={u.over} />
-        {metWf
-          ? <Getal label="Vaste prijs" waarde={wfPrijs ? eur(wfPrijs) : '—'} sub={`${wf!.workflows.length} ${wf!.workflows.length === 1 ? 'workflow' : 'workflows'}`} />
-          : <Getal label="Vaste prijs" waarde={p.plan_goedgekeurd_op && p.plan_prijs ? eur(p.plan_prijs) : plan.prijs ? `± ${eur(plan.prijs)}` : '—'} sub={p.plan_goedgekeurd_op ? 'goedgekeurd' : 'nog niet goedgekeurd'} />}
+        <Getal label="Vaste prijs" waarde={wfPrijs ? eur(wfPrijs) : '—'} sub={wf?.workflows.length ? `${wf.workflows.length} ${wf.workflows.length === 1 ? 'workflow' : 'workflows'}` : 'uit het auditrapport'} />
       </div>
 
       {wf && <WorkflowsSectie data={wf} clientId={p.client_id} stories={d.stories} bezig={bezig} doe={doe} onVernieuw={() => { void laad(); onVernieuw() }} />}
-      <Tijdscan p={p} klantId={p.client_id} bezig={bezig} doe={doe} stories={d.stories} />
+      <RapportSectie p={p} rapport={d.rapport} dealId={d.deal?.id ?? null} bezig={bezig} doe={doe} stories={d.stories} />
       <BriefingSectie p={p} bezig={bezig} doe={doe} />
       <Stories p={p} stories={d.stories} bezig={bezig} doe={doe} workflows={(wf?.workflows ?? []).map((w) => ({ id: w.id, naam: w.naam }))} />
-      {!metWf && <PlanSectie p={p} stories={d.stories} bezig={bezig} doe={doe} />}
       <Review p={p} bezig={bezig} doe={doe} />
 
       <Sectie titel="Care" sub={d.care.length ? `${d.care.length} in Care` : 'na de oplevering'}>
@@ -118,37 +113,38 @@ function Getal({ label, waarde, sub, rood }: { label: string; waarde: string; su
 
 type Doe = (body: Record<string, unknown>, sleutel: string, ok?: string) => Promise<Record<string, unknown> | null>
 
-/** Audit (vroeger tijdscan): datum, notities met sjabloon, inplannen en een AI-voorstel voor briefing en stories. */
-function Tijdscan({ p, klantId, bezig, doe, stories }: { p: Project; klantId: string | null; bezig: string | null; doe: Doe; stories: UserStory[] }) {
-  const [datum, setDatum] = useState(p.tijdscan_op ?? '')
-  const [notities, setNotities] = useState(p.tijdscan_notities ?? TIJDSCAN_SJABLOON)
+/**
+ * Het auditrapport (werking versie 3): de briefing van de bouw komt hieruit.
+ * De lege briefingvelden aanvullen uit het rapport, of een voorstel van de AI
+ * voor de briefing en de user stories. Er wordt niets bewaard zonder klik.
+ */
+function RapportSectie({ p, rapport, dealId, bezig, doe, stories }: { p: Project; rapport: Rapport | null; dealId: string | null; bezig: string | null; doe: Doe; stories: UserStory[] }) {
   const [voorstel, setVoorstel] = useState<{ briefing: BriefingVoorstel; stories: StoryVoorstel[] } | null>(null)
   const [kies, setKies] = useState<Set<number>>(new Set())
-  const gewijzigd = datum !== (p.tijdscan_op ?? '') || notities !== (p.tijdscan_notities ?? TIJDSCAN_SJABLOON)
   const vraagVoorstel = async () => {
-    if (gewijzigd) await doe({ actie: 'project.wijzig', tijdscan_op: datum || null, tijdscan_notities: notities }, 'tijdscan')
-    const j = await doe({ actie: 'project.voorstel', notities }, 'ai')
+    const j = await doe({ actie: 'project.voorstel' }, 'ai')
     const v = j?.voorstel as typeof voorstel
     if (v) { setVoorstel(v); setKies(new Set(v.stories.map((_, i) => i))) }
   }
   const briefingLeeg = BRIEFING_VELDEN.filter((v) => voorstel?.briefing[v.key] && !p.briefing[v.key])
+  const sub = !rapport ? 'geen deal gekoppeld' : rapport.getekend_op ? `getekend op ${dagKort(rapport.getekend_op)}` : rapport.afgerond_op ? 'afgerond, nog niet getekend' : 'nog niet afgerond'
   return (
-    <Sectie titel="Audit" sub={p.tijdscan_op ? `op ${dagKort(p.tijdscan_op)}` : 'nog niet gehouden'} open={p.fase === 'briefing' && !p.briefing_bevestigd_op}>
-      <div className="flex flex-wrap gap-2 items-end">
-        <label className="block"><span className={lbl}>Datum van de audit</span><input type="date" className={inp} value={datum} onChange={(e) => setDatum(e.target.value)} /></label>
-        <Link href={`/admin/meetings?plan=1${klantId ? `&klant=${klantId}` : ''}`} className="btn-secondary !py-2 !text-sm"><CalendarPlus className="h-4 w-4" />Audit inplannen</Link>
-      </div>
-      <label className="block">
-        <span className={lbl}>Notities</span>
-        <div className="relative">
-          <textarea rows={10} className={`${inp} pr-10 font-mono text-[13px]`} value={notities} onChange={(e) => setNotities(e.target.value)} />
-          <div className="absolute right-1.5 top-1.5"><DicteerKnop klein zet={setNotities} context={p.titel} /></div>
-        </div>
-      </label>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={!gewijzigd || !!bezig} onClick={() => doe({ actie: 'project.wijzig', tijdscan_op: datum || null, tijdscan_notities: notities }, 'tijdscan', 'Tijdscan bewaard.')} className="btn-secondary !py-1.5 !text-sm">{bezig === 'tijdscan' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Bewaren</button>
-        <button type="button" disabled={!!bezig} onClick={vraagVoorstel} className="btn-primary !py-1.5 !text-sm">{bezig === 'ai' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}Voorstel voor briefing en user stories</button>
-      </div>
+    <Sectie titel="Auditrapport" sub={sub} open={p.fase === 'briefing' && !p.briefing_bevestigd_op}>
+      {!rapport ? <p className="text-xs text-gray-500">Dit project hangt aan geen deal. Vul de briefing zelf in.</p> : (
+        <>
+          {rapport.briefing_notities && (
+            <div className="rounded-lg bg-gray-50 border border-gray-100 p-3">
+              <div className="text-[11px] font-semibold text-gray-600 mb-1">Briefing aan de bouwer</div>
+              <p className="text-sm text-gray-800 whitespace-pre-wrap">{rapport.briefing_notities}</p>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={!!bezig} onClick={() => doe({ actie: 'project.briefing_uit_rapport' }, 'bri-r', 'Briefing aangevuld uit het rapport. Kijk ze na en bevestig.')} className="btn-secondary !py-1.5 !text-sm">{bezig === 'bri-r' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ClipboardList className="h-4 w-4" />}Lege velden van de briefing uit het rapport</button>
+            <button type="button" disabled={!!bezig} onClick={vraagVoorstel} className="btn-primary !py-1.5 !text-sm">{bezig === 'ai' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}Voorstel voor briefing en user stories</button>
+            {dealId && <Link href={`/admin/nextgensolutions?deal=${dealId}`} className="btn-secondary !py-1.5 !text-sm"><FileText className="h-4 w-4" />Rapport bij de deal</Link>}
+          </div>
+        </>
+      )}
       {voorstel && (
         <div className="rounded-xl border border-dashed border-gray-300 p-3 space-y-3">
           <p className="text-xs text-gray-600">Enkel een voorstel: kijk na en neem over wat klopt. Er is nog niets bewaard.</p>
@@ -178,7 +174,7 @@ function Tijdscan({ p, klantId, bezig, doe, stories }: { p: Project; klantId: st
           <button type="button" onClick={() => setVoorstel(null)} className="text-xs text-gray-500 underline">Voorstel sluiten</button>
         </div>
       )}
-      {stories.length === 0 && p.briefing_bevestigd_op && !voorstel && <p className="text-[11px] text-gray-500">Tip: het voorstel maakt ook user stories uit deze notities.</p>}
+      {stories.length === 0 && p.briefing_bevestigd_op && !voorstel && <p className="text-[11px] text-gray-500">Tip: het voorstel maakt ook user stories uit het rapport.</p>}
     </Sectie>
   )
 }
@@ -210,7 +206,7 @@ function Stories({ p, stories, bezig, doe, workflows }: { p: Project; stories: U
   const [nieuw, setNieuw] = useState<{ titel: string; als: string; wil: string; zodat: string; acceptatiecriteria: string; schatting_uren: string } | null>(null)
   const [open, setOpen] = useState<string | null>(null)
   return (
-    <Sectie titel="User stories" sub={stories.length ? `${stories.length} stories` : p.briefing_bevestigd_op ? 'nog geen' : 'na de briefing'} open={!!p.briefing_bevestigd_op && ['user_stories', 'akkoord', 'bouw', 'review'].includes(p.fase)}>
+    <Sectie titel="User stories" sub={stories.length ? `${stories.length} stories` : p.briefing_bevestigd_op ? 'nog geen' : 'na de briefing'} open={!!p.briefing_bevestigd_op && ['user_stories', 'bouw', 'review'].includes(p.fase)}>
       {!p.briefing_bevestigd_op && <p className="text-xs text-gray-500">Bevestig eerst de briefing.</p>}
       <ul className="space-y-1.5">
         {stories.map((s) => {
@@ -305,43 +301,14 @@ function StoryDetail({ p, s, bezig, doe, klaarFout, workflows }: { p: Project; s
         </form>
       </div>
       <div className="flex flex-wrap gap-2 items-center">
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!s.klant_akkoord_op} disabled={!!bezig} onChange={(e) => wijzig({ klant_akkoord: e.target.checked }, `k${s.id}`, e.target.checked ? 'Klant akkoord genoteerd.' : undefined)} />Klant keurde deze story goed (acceptatie)</label>
-        {s.klant_akkoord_op && <span className="text-[11px] text-gray-500">{s.klant_akkoord_door} · {tijdstip(s.klant_akkoord_op)}</span>}
+        {/* User stories zijn intern (werking versie 3): de klant keurt ze niet meer goed. Een oud akkoord blijft zichtbaar. */}
+        {s.klant_akkoord_op && <span className="text-[11px] text-gray-500">Klant keurde goed: {s.klant_akkoord_door} · {tijdstip(s.klant_akkoord_op)}</span>}
         <div className="flex-1" />
         <button type="button" disabled={!!bezig} onClick={() => { if (confirm(`User story #${s.nummer} weghalen? Ze blijft bewaard in het archief.`)) void doe({ actie: 'story.archiveer', story: s.id }, `x${s.id}`, 'Weggehaald.') }} className="text-xs text-gray-500 hover:text-gray-900 inline-flex items-center gap-1"><Archive className="h-3.5 w-3.5" />Weghalen</button>
       </div>
       {s.status !== 'klaar' && klaarFout && s.status !== 'voorstel' && <p className="text-[11px] text-gray-500">Klaar kan pas als: {klaarFout.toLowerCase()}</p>}
       <span className="hidden">{p.id}</span>
     </div>
-  )
-}
-
-/** Plan met vaste prijs uit de goedgekeurde stories; de klant keurt het goed. */
-function PlanSectie({ p, stories, bezig, doe }: { p: Project; stories: UserStory[]; bezig: string | null; doe: Doe }) {
-  const [tarief, setTarief] = useState(p.plan_uurtarief === null ? '' : String(p.plan_uurtarief).replace('.', ','))
-  const [prijs, setPrijs] = useState('')
-  const t = Number(tarief.replace(',', '.'))
-  const plan = useMemo(() => planUitStories(stories, Number.isFinite(t) && t > 0 ? t : null), [stories, t])
-  return (
-    <Sectie titel="Plan met vaste prijs" sub={p.plan_goedgekeurd_op ? `goedgekeurd: ${eur(p.plan_prijs ?? 0)}` : plan.stories ? `${plan.stories} stories, ${plan.uren} u` : 'na de user stories'} open={['user_stories', 'akkoord'].includes(p.fase) && plan.stories > 0}>
-      <div className="grid sm:grid-cols-3 gap-2 items-end">
-        <label className="block"><span className={lbl}>Uurtarief (€, excl. btw)</span><input inputMode="decimal" className={inp} value={tarief} onChange={(e) => setTarief(e.target.value)} onBlur={() => tarief !== (p.plan_uurtarief === null ? '' : String(p.plan_uurtarief).replace('.', ',')) && doe({ actie: 'project.wijzig', plan_uurtarief: tarief }, 'tar')} placeholder="bv. 95" /></label>
-        <div className="text-sm"><div className="text-[11px] text-gray-500">Goedgekeurde stories</div><div className="font-semibold">{plan.stories} · {plan.uren} uur{plan.zonderSchatting ? ` (${plan.zonderSchatting} zonder schatting)` : ''}</div></div>
-        <div className="text-sm"><div className="text-[11px] text-gray-500">Prijs uit de uren</div><div className="font-semibold">{plan.prijs ? eurCent(plan.prijs) : '—'}</div></div>
-      </div>
-      {p.plan_goedgekeurd_op ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-green-50 border border-green-100 px-3 py-2 text-sm text-green-900">
-          <Check className="h-4 w-4" /> Goedgekeurd: {eur(p.plan_prijs ?? 0)} vaste prijs{p.plan_goedgekeurd_door ? ` · ${p.plan_goedgekeurd_door}` : ''} · {tijdstip(p.plan_goedgekeurd_op)}
-          <button type="button" disabled={!!bezig} onClick={() => doe({ actie: 'project.plan_terug' }, 'pt', 'Teruggezet.')} className="ml-auto text-xs underline inline-flex items-center gap-1"><Undo2 className="h-3 w-3" />Terugzetten</button>
-        </div>
-      ) : (
-        <div className="flex flex-wrap gap-2 items-end">
-          <label className="block"><span className={lbl}>Vaste prijs (leeg = uit de uren)</span><input inputMode="decimal" className={`${inp} !w-40`} value={prijs} onChange={(e) => setPrijs(e.target.value)} placeholder={plan.prijs ? String(plan.prijs).replace('.', ',') : ''} /></label>
-          <button type="button" disabled={!plan.stories || !!bezig} onClick={() => { if (confirm('De klant keurde dit plan goed? Het project gaat dan naar In bouw.')) void doe({ actie: 'project.plan', prijs: prijs || null }, 'plan', 'Plan goedgekeurd.') }} className="btn-primary !py-2 !text-sm"><Check className="h-4 w-4" />Klant keurde het plan goed</button>
-        </div>
-      )}
-      <p className="text-[11px] text-gray-500">De prijs gaat via de offerte of het contract naar de klant, zoals altijd. Hier hou je bij wat afgesproken is.</p>
-    </Sectie>
   )
 }
 

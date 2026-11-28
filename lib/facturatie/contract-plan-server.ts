@@ -260,11 +260,14 @@ export async function voegFacturenToe(admin: Admin, contractId: string, invoer: 
 
 /** Voor waitUntil: nooit gooien, enkel loggen. */
 export function planNaOndertekening(admin: Admin, contractId: string, door?: string | null): Promise<void> {
-  return planFacturenUitContract(admin, contractId, { door }).then((r) => {
+  // Werking versie 3, fase 5: bracht iemand deze klant aan (bron Doorverwezen), dan een cadeautaak in de Agenda.
+  const cadeau = import('@/lib/sales/doorverwijzing-server').then((m) => m.cadeauNaTekenen(admin as never, { contractId })).catch((e) => { console.warn('[doorverwijzing]', e instanceof Error ? e.message : e); return 0 })
+  const plan = planFacturenUitContract(admin, contractId, { door }).then((r) => {
     if (r.status === 'onvolledig') console.warn('[facturen plannen] onvolledig:', contractId, r.ontbreekt.join(', '))
   }).catch(async (e) => {
     const fout = e instanceof Error ? e.message : String(e)
     console.error('[facturen plannen]', contractId, fout)
     await log(admin, contractId, null, 'fout', {}, fout)
   })
+  return Promise.all([plan, cadeau]).then(() => undefined)
 }

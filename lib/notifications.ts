@@ -436,7 +436,7 @@ export type OpvolgItem = {
   /** Om een taak bij deze regel te maken. */
   nieuweTaak?: TaakVoorstel | null
 }
-export type OpvolgGroep = { key: 'aanvragen' | 'contracten' | 'tegentekenen' | 'facturen' | 'mails' | 'meetings' | 'projecten' | 'content' | 'onderhoud' | 'opleveringen' | 'offertes' | 'verlengen' | 'levering' | 'shoots'; titel: string; totaal: number; items: OpvolgItem[]; alles: string; leeg: string }
+export type OpvolgGroep = { key: 'aanvragen' | 'contracten' | 'tegentekenen' | 'facturen' | 'mails' | 'meetings' | 'projecten' | 'content' | 'onderhoud' | 'opleveringen' | 'offertes' | 'verlengen' | 'levering' | 'shoots' | 'klantcall'; titel: string; totaal: number; items: OpvolgItem[]; alles: string; leeg: string }
 
 const OPVOLG_MAX = 5
 const dagKort = (d: string) => new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
@@ -469,6 +469,7 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
     mag('contracts') ? opvolgTegentekenen() : null,
     mag('contracts') ? opvolgFacturenPlannen() : null,
     mag('contracts') ? opvolgVerlengen() : null,
+    mag('clients') ? opvolgKlantcall() : null,
     mag('opdrachten') ? opvolgMails() : null,
     mag('meetings') ? opvolgMeetings() : null,
     mag('opdrachten') ? opvolgProjecten() : null,
@@ -753,6 +754,30 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
             nieuweTaak: teamTaak('verlengen', c.id, ['Verlengingsgesprek', 'Verlenging voorstellen', 'Klant bellen over de verlenging'], klant, c.client_id),
           }
         }),
+      }
+    } catch { return null }
+  }
+
+  /**
+   * Maandelijkse klantcall (werking versie 3, fase 5): vanaf de ingestelde dag
+   * (Instellingen → Werking → Klantcontact, standaard de 20e) de klanten met een
+   * lopend contract die deze maand nog niet gebeld werden. Enkel een regel met een
+   * voorstel voor de taak; er wordt niets vanzelf ingepland.
+   */
+  async function opvolgKlantcall(): Promise<OpvolgGroep | null> {
+    try {
+      const { klantcallsOpvolgen } = await import('@/lib/klantcall-server')
+      const lijst = (await klantcallsOpvolgen(admin)).filter((k) => !k.bedrijven.length || k.bedrijven.some((b) => past(b)))
+      if (!lijst.length) return null
+      const maand = vandaag.slice(0, 7)
+      return {
+        key: 'klantcall', titel: 'Maandelijkse klantcall', totaal: lijst.length, alles: '/admin/clients', leeg: 'Alle klanten zijn deze maand gebeld.',
+        items: lijst.slice(0, OPVOLG_MAX).map((k) => ({
+          id: k.client_id, titel: k.klant, sub: k.verantwoordelijke ? `${k.verantwoordelijke} belt deze maand` : 'nog geen verantwoordelijke (Klant van)',
+          href: `/admin/clients/${k.client_id}#klantcall`, dringend: k.tegen < vandaag,
+          label: teDoen(k.tegen, vandaag),
+          nieuweTaak: teamTaak('klantcall', `${k.client_id}:${maand}`, ['Klant bellen voor de maandelijkse call', 'Vragen of hij iemand kent die ons kan gebruiken'], k.klant, k.client_id),
+        })),
       }
     } catch { return null }
   }

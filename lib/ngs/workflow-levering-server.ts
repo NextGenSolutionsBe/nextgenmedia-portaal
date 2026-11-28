@@ -65,7 +65,7 @@ export async function workflowsVanProject(admin: Admin, projectIdIn: unknown): P
   const [{ data: m }, rapport] = await Promise.all([
     ws.length ? admin.from('klant_meetings').select('id, titel, starts_at, status, ngs_workflow_id').in('ngs_workflow_id', ws.map((x) => x.id)).neq('status', 'geannuleerd') : Promise.resolve({ data: [] }),
     dealId ? Promise.all([
-      admin.from('ngs_workflows').select('id', { count: 'exact', head: true }).eq('deal_id', dealId).is('project_id', null).is('verwijderd_op', null),
+      admin.from('ngs_workflows').select('id', { count: 'exact', head: true }).eq('deal_id', dealId).is('project_id', null).is('verwijderd_op', null).or('klant_gekozen.is.null,klant_gekozen.eq.true'),
       admin.from('ngs_deals').select('rapport_afgerond_op').eq('id', dealId).maybeSingle(),
     ]) : Promise.resolve(null),
   ])
@@ -113,7 +113,8 @@ async function zetWf(admin: Admin, id: string, patch: Partial<WfLevering> | Reco
 
 /**
  * Workflows uit het afgeronde rapport overnemen in het project (één klik).
- * Ze starten op Gepland, met de standaard verantwoordelijke uit Instellingen.
+ * Enkel die de klant koos bij het tekenen (werking versie 3); wat hij niet nam,
+ * blijft in het rapport. Ze starten op Gepland, met de standaard verantwoordelijke uit Instellingen.
  */
 export async function overnemenUitRapport(admin: Admin, projectIdIn: unknown, door: string | null): Promise<number> {
   const projectId = moetId(projectIdIn, 'Project')
@@ -125,7 +126,7 @@ export async function overnemenUitRapport(admin: Admin, projectIdIn: unknown, do
   const inst = await leesInstellingen()
   const { data, error } = await admin.from('ngs_workflows')
     .update({ project_id: projectId, fase: 'gepland', fase_sinds: nu(), verantwoordelijke: inst.werking.levering.verantwoordelijke, updated_at: nu() })
-    .eq('deal_id', dealId).is('project_id', null).is('verwijderd_op', null).select('id')
+    .eq('deal_id', dealId).is('project_id', null).is('verwijderd_op', null).or('klant_gekozen.is.null,klant_gekozen.eq.true').select('id')
   if (error) throw new Error(error.message)
   const n = (data ?? []).length
   if (n) await tijdlijn(admin, dealId, `Levering: ${n} ${n === 1 ? 'workflow' : 'workflows'} uit het auditrapport overgenomen`, door)

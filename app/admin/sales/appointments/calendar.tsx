@@ -47,6 +47,12 @@ export function BookingPanel({ ownerId, ownerName, start, end, pipelines, initia
   const [notes, setNotes] = useState('')
   const [adres, setAdres] = useState('')
   const [clientNote, setClientNote] = useState('')
+  // Wie de afspraak zette (werking versie 3, aparte lijn in de scorecard). Leeg = jij.
+  const [gezetDoor, setGezetDoor] = useState('')
+  const [team, setTeam] = useState<string[]>([])
+  useEffect(() => {
+    fetch('/api/admin/team-fotos').then((r) => r.json()).then((j: { leden?: { voornaam: string }[] }) => setTeam((j.leden ?? []).map((l) => l.voornaam).filter(Boolean))).catch(() => {})
+  }, [])
   const [withMeet, setWithMeet] = useState(true)
   const [saving, setSaving] = useState(false)
   // Eerst nakijken, dan bevestigen (Meeting Inplanner): zo gaat er nooit een
@@ -73,7 +79,7 @@ export function BookingPanel({ ownerId, ownerName, start, end, pipelines, initia
           startsAt: start, endsAt: end,
           titel: titel.trim() || null,
           leadId: leadId || null, attendeeEmail: email.trim() || null,
-          notes, clientNote, adres, withMeet,
+          notes, clientNote, adres, withMeet, gezetDoor: gezetDoor.trim() || null,
         }),
       })
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
@@ -223,6 +229,11 @@ export function BookingPanel({ ownerId, ownerName, start, end, pipelines, initia
               Dit staat in de agenda van de closer. Die opent 's ochtends hun agenda en moeten daaraan
               genoeg hebben — zonder de app te openen.
             </p>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1" htmlFor="afspraak-gezet-door">Afspraak gezet door</label>
+            <input id="afspraak-gezet-door" className="input-base" value={gezetDoor} onChange={(e) => setGezetDoor(e.target.value)} list="afspraak-gezet-door-namen" placeholder="Jij (leeg laten)" maxLength={80} />
+            <datalist id="afspraak-gezet-door-namen">{team.map((n) => <option key={n} value={n} />)}</datalist>
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-600 mb-1">Afgesproken met de prospect</label>

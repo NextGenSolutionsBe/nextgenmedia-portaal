@@ -6,7 +6,7 @@ import { Check, ChevronLeft, ChevronRight, ListPlus, Loader2, Pencil, Plus, Tras
 import { NieuweTaak } from '@/components/admin/clickup-taken'
 import { NaarBody } from '@/components/admin/naar-body'
 import {
-  OVERLEG_AGENDA, DOEL_STATUS, kleurVan, kwartaalVan, volgendKwartaal, beloftesPerPersoon, maandagVan, CIJFERS, statusLabel, grootteVan,
+  OVERLEG_AGENDA, DOEL_STATUS, kleurVan, kwartaalVan, volgendKwartaal, beloftesPerPersoon, maandagVan, CIJFERS, EIGENAAR_DOMEIN, statusLabel, grootteVan,
   type Actiepunt, type AgendaKey, type Belofte, type Stem, type ScorecardInstellingen, type Week,
 } from '@/lib/ritme/model'
 import { DOMEINEN, domeinLabel, isEigenaar, eindUur } from '@/lib/werking/instellingen'
@@ -112,7 +112,9 @@ function ScorecardInstellen({ inst, onSluit, onBewaard }: { inst: ScorecardInste
         {CIJFERS.map((c) => (
           <div key={c.key} className="grid grid-cols-[1fr_110px_100px_auto] gap-2 items-center text-sm">
             <span className={v[c.key].aan ? '' : 'text-gray-400'}>{c.label}</span>
-            <input className="input-base !py-1.5" list="ritme-mensen" value={v[c.key].eigenaar ?? ''} onChange={(e) => zet(c.key, { eigenaar: e.target.value || null })} placeholder="Eigenaar" aria-label={`Eigenaar ${c.label}`} />
+            {EIGENAAR_DOMEIN[c.key]
+              ? <input className="input-base !py-1.5" disabled value="" placeholder={`Domein ${EIGENAAR_DOMEIN[c.key] === 'media' ? 'Media' : 'Solutions'}`} title="De verantwoordelijke van het domein (Instellingen → Werking)" aria-label={`Eigenaar ${c.label}`} />
+              : <input className="input-base !py-1.5" list="ritme-mensen" value={v[c.key].eigenaar ?? ''} onChange={(e) => zet(c.key, { eigenaar: e.target.value || null })} placeholder="Eigenaar" aria-label={`Eigenaar ${c.label}`} />}
             <input className="input-base !py-1.5" inputMode="decimal" value={v[c.key].doel ?? ''} onChange={(e) => zet(c.key, { doel: Number(e.target.value.replace(',', '.')) || null })} placeholder="Doel" aria-label={`Doel ${c.label}`} />
             <input type="checkbox" checked={v[c.key].aan} onChange={(e) => zet(c.key, { aan: e.target.checked })} aria-label={`${c.label} tonen`} />
           </div>

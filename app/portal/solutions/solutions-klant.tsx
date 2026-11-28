@@ -95,8 +95,9 @@ function ProjectKaart({ p, magGoedkeuren }: { p: KlantProject; magGoedkeuren: bo
         </div>
       )}
 
+      {/* Werking versie 3: geen user stories en geen goedkeuring meer in de klantapp (code achter KLANT_STORIES_AAN); per workflow fase, uitleg en video. */}
       {p.stories === null ? (
-        <p className="text-sm text-gray-500">We werken uit wat de oplossing precies moet kunnen. Zodra dat klaar is, zie je het hier en keur je het goed.</p>
+        !p.workflows.length ? <p className="text-sm text-gray-500">We plannen de bouw. Zodra die start, zie je hier per onderdeel waar we staan.</p> : null
       ) : !p.stories.length ? (
         <p className="text-sm text-gray-500">Nog geen user stories.</p>
       ) : (

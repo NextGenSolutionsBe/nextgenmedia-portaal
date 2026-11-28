@@ -160,7 +160,7 @@ export function PipelineClient({ begin, vandaag, openDeal }: { begin: NgsData; v
 
       {open?.soort === 'deal' && (
         <DealVenster deal={open.deal} ik={data.ik ? data.ik.split(' ')[0] : null} namen={namen} onSluit={() => setOpen(null)} onKlaar={klaar}
-          onVernieuw={() => { herlaad() }} onVerplaats={verplaats} vervolg={open.deal ? data.vervolg?.[open.deal.id] ?? null : null} verkoop={data.verkoop} />
+          onVernieuw={() => { herlaad() }} onVerplaats={verplaats} vervolg={open.deal ? data.vervolg?.[open.deal.id] ?? null : null} verkoop={data.verkoop} smsSjabloon={data.klantcontact?.sms_tekst ?? null} />
       )}
       {open?.soort === 'verplaats' && <VerplaatsVenster deal={open.deal} naar={open.naar} verkoop={data.verkoop} onSluit={() => setOpen(null)} onKlaar={(m) => klaar(m)} />}
     </div>

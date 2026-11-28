@@ -173,12 +173,12 @@ export function leesLink(v: unknown): { ok: true; link: string | null } | { ok: 
 
 // ── Het project volgt de workflows ──────────────────────────────────────────
 
-const NAAR_PROJECT: Record<WfFase, ProjectFase> = { gepland: 'akkoord', bouw: 'bouw', oplevering: 'review', nazorg: 'review', klaar: 'klaar' }
+const NAAR_PROJECT: Record<WfFase, ProjectFase> = { gepland: 'user_stories', bouw: 'bouw', oplevering: 'review', nazorg: 'review', klaar: 'klaar' }
 
 /**
  * De fase van het project uit zijn workflows: die van de vroegste die nog loopt.
  * Alles klaar = Klaar (Care blijft Care). Staat alles nog op Gepland, dan blijft
- * de fase van het project (briefing, user stories, akkoord). Null = niets veranderen.
+ * de fase van het project (briefing, user stories). Null = niets veranderen.
  */
 export function projectFaseUitWorkflows(ws: Pick<WfLevering, 'fase' | 'volgorde'>[], huidig: ProjectFase): ProjectFase | null {
   if (!ws.length) return null

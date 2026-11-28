@@ -9518,3 +9518,84 @@ values ('werking', jsonb_build_object(
   'capaciteit', jsonb_build_array(jsonb_build_object('naam','Jonathan','dagen',null,'tegelijk',null))
 ))
 on conflict (key) do nothing;
+
+-- ── Werking versie 3, fase 5 (28 nov 2026) ──
+-- Verkoop: wie beslist, het auditrapport getekend (persoonlijke link of buiten de app),
+-- afspraak gezet door, maandelijkse klantcall en doorverwijzingen. Enkel toevoegen.
+ALTER TABLE ngs_deals ADD COLUMN IF NOT EXISTS beslist_alleen boolean;
+ALTER TABLE ngs_deals ADD COLUMN IF NOT EXISTS beslisser_naam text;
+ALTER TABLE ngs_deals ADD COLUMN IF NOT EXISTS beslisser_functie text;
+ALTER TABLE ngs_deals ADD COLUMN IF NOT EXISTS gezet_door text;
+ALTER TABLE ngs_deals ADD COLUMN IF NOT EXISTS rapport_getekend_op timestamptz;
+ALTER TABLE ngs_deals ADD COLUMN IF NOT EXISTS rapport_getekend_door text;
+ALTER TABLE ngs_deals ADD COLUMN IF NOT EXISTS rapport_getekend_via text;
+ALTER TABLE ngs_deals ADD COLUMN IF NOT EXISTS rapport_bestelbon text;
+ALTER TABLE ngs_deals ADD COLUMN IF NOT EXISTS rapport_getekend_notitie text;
+ALTER TABLE ngs_deals ADD COLUMN IF NOT EXISTS rapport_akkoord_details jsonb;
+ALTER TABLE ngs_deals ADD COLUMN IF NOT EXISTS rapport_handtekening_pad text;
+ALTER TABLE ngs_deals ADD COLUMN IF NOT EXISTS rapport_geopend_op timestamptz;
+ALTER TABLE ngs_workflows ADD COLUMN IF NOT EXISTS klant_gekozen boolean;
+ALTER TABLE sales_appointments ADD COLUMN IF NOT EXISTS gezet_door text;
+
+-- Persoonlijke link naar het auditrapport (enkel de SHA-256 van de token).
+CREATE TABLE IF NOT EXISTS ngs_rapport_links (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  deal_id uuid NOT NULL REFERENCES ngs_deals(id) ON DELETE CASCADE,
+  token_hash text NOT NULL UNIQUE,
+  email text,
+  verloopt_op timestamptz NOT NULL,
+  geopend_op timestamptz,
+  created_by text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ngs_rapport_links_deal ON ngs_rapport_links (deal_id);
+ALTER TABLE ngs_rapport_links ENABLE ROW LEVEL SECURITY;
+
+-- Maandelijkse klantcall: één rij per call, met de uitkomst en of we om een doorverwijzing vroegen.
+CREATE TABLE IF NOT EXISTS klant_calls (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_id uuid NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  maand text NOT NULL,
+  gebeld_op timestamptz NOT NULL DEFAULT now(),
+  uitkomst text NOT NULL,
+  notitie text,
+  doorverwijzing_gevraagd boolean NOT NULL DEFAULT false,
+  verantwoordelijke text,
+  door text,
+  door_user_id uuid,
+  verwijderd_op timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS klant_calls_klant_maand ON klant_calls (client_id, maand);
+ALTER TABLE klant_calls ENABLE ROW LEVEL SECURITY;
+
+-- Wie ons aanraadde (bron Doorverwezen), per projectkaart of deal, en de cadeautaak.
+CREATE TABLE IF NOT EXISTS doorverwijzingen (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  opdracht_id uuid UNIQUE REFERENCES opdrachten(id) ON DELETE CASCADE,
+  ngs_deal_id uuid UNIQUE REFERENCES ngs_deals(id) ON DELETE CASCADE,
+  door_client_id uuid REFERENCES clients(id) ON DELETE SET NULL,
+  door_naam text,
+  cadeau_taak_id uuid,
+  cadeau_op timestamptz,
+  created_by text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT doorverwijzingen_waarbij CHECK (opdracht_id IS NOT NULL OR ngs_deal_id IS NOT NULL)
+);
+ALTER TABLE doorverwijzingen ENABLE ROW LEVEL SECURITY;
+
+-- Privébucket voor de handtekening onder het auditrapport.
+INSERT INTO storage.buckets (id, name, public) VALUES ('ngs-rapporten', 'ngs-rapporten', false) ON CONFLICT (id) DO NOTHING;
+
+-- Werking: de aannames van de doelcalculator (schatting tot er echte cijfers zijn) en
+-- de instellingen van klantcontact. Wat er al staat, blijft staan.
+UPDATE app_settings SET value = jsonb_set(
+  COALESCE(value, '{}'::jsonb), '{doelen}',
+  COALESCE(value->'doelen', '{}'::jsonb) || jsonb_build_object('aannames',
+    jsonb_build_object('voorstel_audit', 15, 'voorstel_audit_goed', 35, 'audit_implementatie', 70, 'workflows_per_klant', null, 'prijs_per_workflow', null, 'omzet_per_klant', 7500)
+    || COALESCE(value->'doelen'->'aannames', '{}'::jsonb)),
+  true)
+WHERE key = 'werking';
+UPDATE app_settings SET value = value || jsonb_build_object('klantcontact', jsonb_build_object('call_vanaf_dag', 20, 'rapport_link_dagen', 30, 'cadeau_dagen', 7, 'sms_tekst', ''))
+WHERE key = 'werking' AND NOT (value ? 'klantcontact');

@@ -7,8 +7,9 @@ import { leesVennoten, VENNOTEN_SLEUTEL } from '@/lib/vesting-akkoord'
 import { controleerReeks } from '@/lib/agenda/reeksen'
 import { nieuweCijfers, leesWerkingUit, type NieuweCijfers } from './doelen-server'
 import { isDomein, eigenaarVanDomein, isEigenaar, domeinLabel, eindUur } from '@/lib/werking/instellingen'
+import { klantcallScorecard } from '@/lib/klantcall-server'
 import {
-  CIJFERS, leesScorecard, weken, perWeek, maandagVan, leesActies, leesNotities, controleerActie, controleerDoel, isStem, uitslag, werkvoorraad, beslisWijze, startStatus, grootteVan, statusLabel,
+  CIJFERS, EIGENAAR_DOMEIN, leesScorecard, weken, perWeek, maandagVan, leesActies, leesNotities, controleerActie, controleerDoel, isStem, uitslag, werkvoorraad, beslisWijze, startStatus, grootteVan, statusLabel,
   type CijferKey, type ScorecardInstellingen, type Week, type Actiepunt, type Belofte, type Stem,
 } from './model'
 
@@ -32,7 +33,8 @@ const veilig = async <T,>(q: PromiseLike<{ data: T[] | null; error: { message: s
 // ── Scorecard ───────────────────────────────────────────────────────────────
 
 export type ScorecardRij = {
-  key: CijferKey; label: string; euro: boolean; eenheid: '%' | 'dagen' | null; lagerBeter: boolean; uitleg: string
+  /** Een cijfer, of per verantwoordelijke de maandelijkse klantcall (`klantcall:<naam>`). */
+  key: CijferKey | `klantcall:${string}`; label: string; euro: boolean; eenheid: '%' | 'dagen' | null; lagerBeter: boolean; uitleg: string
   waarden: (number | null)[]; eigenaar: string | null; doel: number | null; aan: boolean
   /** Het doel telt pas vanaf deze maandag (belletjes Solutions). */
   vanaf: string | null
@@ -41,7 +43,7 @@ export type ScorecardRij = {
 export async function scorecard(admin: Admin): Promise<{ weken: Week[]; rijen: ScorecardRij[]; instellingen: ScorecardInstellingen }> {
   const w = weken(vandaagBrussel(), 13)
   const van = w[0].van, vanTs = `${van}T00:00:00Z`
-  const [nieuw, werking, inst, inv, opd, ofv, ofa, con, ngs, mt, abm, opl, aan] = await Promise.all([
+  const [nieuw, werking, inst, inv, opd, ofv, ofa, con, ngs, mt, abm, opl, aan, calls] = await Promise.all([
     nieuweCijfers(admin, w).catch(() => ({} as NieuweCijfers)),
     leesWerkingUit(admin).catch(() => null),
     admin.from('app_settings').select('value').eq('key', SCORECARD).maybeSingle().then((r: { data: { value: unknown } | null }) => r.data?.value ?? null, () => null),
@@ -55,6 +57,7 @@ export async function scorecard(admin: Admin): Promise<{ weken: Week[]; rijen: S
     veilig<{ created_at: string }>(admin.from('abm_notities').select('created_at').not('uitkomst', 'is', null).gte('created_at', vanTs).limit(5000)),
     veilig<{ gepubliceerd_op: string }>(admin.from('oplevering_versies').select('gepubliceerd_op').gte('gepubliceerd_op', vanTs).limit(5000)),
     veilig<{ created_at: string }>(admin.from('klant_aanvragen').select('created_at').gte('created_at', vanTs).limit(5000)),
+    klantcallScorecard(admin, w).catch(() => [] as { naam: string; waarden: (number | null)[] }[]),
   ])
   const instellingen = leesScorecard(inst)
   const brussel = (ts: string | null) => (ts ? new Date(ts).toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' }) : null)
@@ -66,6 +69,9 @@ export async function scorecard(admin: Admin): Promise<{ weken: Week[]; rijen: S
     audits_verkocht: nieuw.audits_verkocht ?? w.map(() => 0),
     workflows_opgeleverd: nieuw.workflows_opgeleverd ?? w.map(() => 0),
     care_per_maand: nieuw.care_per_maand ?? w.map(() => 0),
+    belletjes_media: nieuw.belletjes_media ?? w.map(() => 0),
+    afspraken_media: nieuw.afspraken_media ?? w.map(() => 0),
+    afspraken_gezet_door: nieuw.afspraken_gezet_door ?? w.map(() => 0),
     nieuwe_media_klanten: nieuw.nieuwe_media_klanten ?? w.map(() => 0),
     terugkerend_media: nieuw.terugkerend_media ?? w.map(() => 0),
     content_op_schema: nieuw.content_op_schema ?? w.map(() => null),
@@ -82,13 +88,24 @@ export async function scorecard(admin: Admin): Promise<{ weken: Week[]; rijen: S
     aanvragen: perWeek(aan.map((r) => ({ datum: brussel(r.created_at) })), w),
   }
   const vanaf = werking?.doelen.belletjes_start ?? null
-  return {
-    weken: w, instellingen,
-    rijen: CIJFERS.map((c) => ({
-      key: c.key, label: c.label, euro: !!c.euro, eenheid: c.eenheid ?? null, lagerBeter: !!c.lagerBeter, uitleg: c.uitleg,
-      waarden: waarden[c.key], ...instellingen[c.key], vanaf: c.key === 'belletjes_solutions' ? vanaf : null,
-    })),
+  // Werking versie 3: de eigenaar van de cijfers van Media is de verantwoordelijke van het domein (geen vaste naam).
+  const domeinEigenaar = (k: CijferKey) => { const d = EIGENAAR_DOMEIN[k]; return d && werking ? eigenaarVanDomein(werking, d) : null }
+  const mediaNaam = werking ? eigenaarVanDomein(werking, 'media') : null
+  const rijen: ScorecardRij[] = CIJFERS.map((c) => ({
+    key: c.key, label: c.key === 'afspraken_gezet_door' && mediaNaam ? `Afspraken Solutions gezet door ${mediaNaam}` : c.label,
+    euro: !!c.euro, eenheid: c.eenheid ?? null, lagerBeter: !!c.lagerBeter, uitleg: c.uitleg,
+    waarden: waarden[c.key], ...instellingen[c.key], ...(EIGENAAR_DOMEIN[c.key] ? { eigenaar: domeinEigenaar(c.key) ?? instellingen[c.key].eigenaar } : {}),
+    vanaf: c.key === 'belletjes_solutions' || c.key === 'belletjes_media' ? vanaf : null,
+  }))
+  // Maandelijkse klantcall: per verantwoordelijke het aandeel van zijn klanten dat in de maand van de week gebeld is.
+  for (const c of calls) {
+    rijen.push({
+      key: `klantcall:${c.naam}`, label: `Klantcall deze maand: ${c.naam}`, euro: false, eenheid: '%', lagerBeter: false,
+      uitleg: `Aandeel van de klanten van ${c.naam} (met een lopend contract) dat in de maand van die week gebeld is.`,
+      waarden: c.waarden, eigenaar: c.naam, doel: null, aan: true, vanaf: null,
+    })
   }
+  return { weken: w, instellingen, rijen }
 }
 
 export async function bewaarScorecard(admin: Admin, b: unknown, ik: Ik): Promise<ScorecardInstellingen> {

@@ -102,8 +102,8 @@ test('links: enkel http(s)', () => {
 
 test('het project volgt de vroegste workflow die loopt', () => {
   assert.equal(projectFaseUitWorkflows([], 'briefing'), null)
-  assert.equal(projectFaseUitWorkflows([{ fase: 'gepland', volgorde: 1 }], 'akkoord'), null)
-  assert.equal(projectFaseUitWorkflows([{ fase: 'nazorg', volgorde: 1 }, { fase: 'bouw', volgorde: 2 }], 'akkoord'), 'review')
+  assert.equal(projectFaseUitWorkflows([{ fase: 'gepland', volgorde: 1 }], 'user_stories'), null)
+  assert.equal(projectFaseUitWorkflows([{ fase: 'nazorg', volgorde: 1 }, { fase: 'bouw', volgorde: 2 }], 'user_stories'), 'review')
   assert.equal(projectFaseUitWorkflows([{ fase: 'klaar', volgorde: 1 }, { fase: 'bouw', volgorde: 2 }], 'review'), 'bouw')
   assert.equal(projectFaseUitWorkflows([{ fase: 'klaar', volgorde: 1 }], 'bouw'), 'klaar')
   assert.equal(projectFaseUitWorkflows([{ fase: 'klaar', volgorde: 1 }], 'care'), null)

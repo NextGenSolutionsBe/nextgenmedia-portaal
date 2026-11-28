@@ -6,7 +6,11 @@ import { Check, Loader2, Trash2 } from 'lucide-react'
 import { leesGetal } from '@/lib/getal'
 import { ClickupTaken, NieuweTaak } from '@/components/admin/clickup-taken'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
-import { UITKOMSTEN } from '@/lib/abm'
+import { uitkomstLabel } from '@/lib/abm'
+import { isDoorverwezen } from '@/lib/sales/doorverwijzing'
+import { DoorverwezenDoor } from '@/components/admin/doorverwezen-door'
+import { beslisserBeantwoord } from '@/lib/ngs/verkoop-v3'
+import { BeslisserBlok, BeslisserVelden, BuitenAppVelden, RapportTekenBlok, beslisserVan, useRapportAkkoord, LEEG_BUITEN, type BeslisserWaarde, type BuitenWaarde } from './deal-v3'
 import {
   BRONNEN, FASES, STANDAARD_LOOPTIJD, VERLOREN_REDENEN, dealWaarde, faseLabel, bronLabel, type Deal, type Fase,
 } from '@/lib/ngs/model'
@@ -22,6 +26,8 @@ type Velden = {
   bedrijf: string; contactpersoon: string; email: string; telefoon: string; titel: string; diensten: string[]
   afspraak_op: string; waarde_eenmalig: string; waarde_maandelijks: string; looptijd_maanden: string; start_datum: string
   bron: string; verantwoordelijke: string
+  /** Wie de afspraak zette (werking versie 3; aparte lijn in de scorecard). */
+  gezet_door: string
 }
 
 /** Een ISO-tijdstip als waarde voor <input type="datetime-local"> (tijd van de browser). */
@@ -34,6 +40,7 @@ const veldenVan = (d: Deal | null, ik: string | null): Velden => ({
   waarde_eenmalig: bedragTekst(d?.waarde_eenmalig ?? null), waarde_maandelijks: bedragTekst(d?.waarde_maandelijks ?? null),
   looptijd_maanden: d?.looptijd_maanden ? String(d.looptijd_maanden) : '', start_datum: d?.start_datum ?? '',
   bron: d?.bron ?? '', verantwoordelijke: d?.verantwoordelijke ?? ik ?? '',
+  gezet_door: d?.gezet_door ?? (d ? '' : ik ?? ''),
 })
 
 /** De volgende opvolging: vandaag + x dagen (Instellingen → Werking), in het weekend de maandag erna. */
@@ -85,6 +92,11 @@ function Formulier({ v, zet, namen }: { v: Velden; zet: (p: Partial<Velden>) => 
           <datalist id="ngs-namen">{namen.map((n) => <option key={n} value={n} />)}</datalist>
           <div className="flex gap-1.5 flex-wrap mt-1.5">{namen.slice(0, 4).map((n) => <PersoonKnop key={n} naam={n} klein rol="button" aan={v.verantwoordelijke === n} onClick={() => zet({ verantwoordelijke: n })} />)}</div>
         </div>
+        <div className="sm:col-span-2">
+          <span className={lbl}>Afspraak gezet door</span>
+          <input className={inp} value={v.gezet_door} onChange={(e) => zet({ gezet_door: e.target.value })} list="ngs-namen" placeholder="Wie zette de afspraak?" maxLength={80} />
+          <div className="flex gap-1.5 flex-wrap mt-1.5">{namen.slice(0, 4).map((n) => <PersoonKnop key={n} naam={n} klein rol="button" aan={v.gezet_door === n} onClick={() => zet({ gezet_door: n })} />)}</div>
+        </div>
       </div>
       <div>
         <span className={lbl}>Bron</span>
@@ -104,8 +116,10 @@ type Notitie = { id: string; tekst: string; soort: 'notitie' | 'systeem'; door: 
  * Bestaand: de fase (klik = verplaatsen), de gegevens, de opvolgtaken (ClickUp)
  * en de notities met de tijdlijn.
  */
-export function DealVenster({ deal, ik, namen, onSluit, onKlaar, onVerplaats, onVernieuw, vervolg, verkoop }: {
+export function DealVenster({ deal, ik, namen, onSluit, onKlaar, onVerplaats, onVernieuw, vervolg, verkoop, smsSjabloon = null }: {
   deal: Deal | null; ik: string | null; namen: string[]
+  /** Instellingen → Werking → Klantcontact: de sms na een gemist belletje (leeg = de tekst uit de app). */
+  smsSjabloon?: string | null
   /** De eerstvolgende meeting van de deal (Meeting Inplanner). */
   vervolg?: Vervolg | null
   /** Instellingen → Werking: auditprijs, opvolgritme, wie de audit doet. */
@@ -123,6 +137,9 @@ export function DealVenster({ deal, ik, namen, onSluit, onKlaar, onVerplaats, on
   const vandaagBE = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
   const [datum, setDatum] = useState(vandaagBE)
   const [reden, setReden] = useState('')
+  // Nieuw in Voorstel of Opvolgen: wie beslist. Nieuw als Closed Won: hoe het rapport getekend werd (buiten de app).
+  const [beslisser, setBeslisser] = useState<BeslisserWaarde>(() => beslisserVan(null))
+  const [buiten, setBuiten] = useState<BuitenWaarde>(LEEG_BUITEN)
   const [bezig, setBezig] = useState(false)
   const [notities, setNotities] = useState<Notitie[] | null>(null)
   const [nieuweNotitie, setNieuweNotitie] = useState('')
@@ -143,7 +160,7 @@ export function DealVenster({ deal, ik, namen, onSluit, onKlaar, onVerplaats, on
     setBezig(true)
     try {
       if (deal) { await post({ actie: 'wijzig', id: deal.id, ...lichaam(v) }); onKlaar('Deal bewaard.') }
-      else { const j = await post({ actie: 'nieuw', fase, datum, reden, ...lichaam(v) }); onKlaar(`${v.bedrijf} staat in ${faseLabel(fase)}.`, { id: String(j.id), fase }) }
+      else { const j = await post({ actie: 'nieuw', fase, datum, reden, ...lichaam(v), ...(beslisser.beslist_alleen !== null ? beslisser : {}), ...(fase === 'won' ? { rapport: buiten } : {}) }); onKlaar(`${v.bedrijf} staat in ${faseLabel(fase)}.`, { id: String(j.id), fase }) }
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt'); setBezig(false) }
   }
   const voegNotitieToe = async () => {
@@ -174,8 +191,13 @@ export function DealVenster({ deal, ik, namen, onSluit, onKlaar, onVerplaats, on
         {fase === 'won' && (
           <div className="rounded-xl bg-green-50 border border-green-100 p-3 space-y-2">
             <label className="block"><span className={lbl}>Gewonnen op</span><input type="date" className={inp} value={datum} max={vandaagBE} onChange={(e) => setDatum(e.target.value)} /></label>
+            <span className={lbl}>Hoe tekende de klant?</span>
+            <BuitenAppVelden v={buiten} zet={(p) => setBuiten((x) => ({ ...x, ...p }))} />
             <p className="text-[11px] text-green-900">Vul hieronder de waarde in (eenmalig en/of per maand): daar komen de cijfers uit.</p>
           </div>
+        )}
+        {(fase === 'voorstel' || fase === 'opvolgen') && (
+          <div className="rounded-xl border border-gray-100 p-3"><BeslisserVelden v={beslisser} zet={(p) => setBeslisser((x) => ({ ...x, ...p }))} wie={v.contactpersoon || null} /></div>
         )}
         {fase === 'lost' && (
           <div className="rounded-xl bg-gray-50 border border-gray-100 p-3 space-y-2">
@@ -186,7 +208,7 @@ export function DealVenster({ deal, ik, namen, onSluit, onKlaar, onVerplaats, on
           </div>
         )}
         <Formulier v={v} zet={zet} namen={namen} />
-        <button type="button" onClick={bewaar} disabled={bezig || !v.bedrijf.trim() || (fase === 'lost' && reden.trim().length < 2)} className="btn-primary w-full">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Toevoegen</button>
+        <button type="button" onClick={bewaar} disabled={bezig || !v.bedrijf.trim() || (fase === 'lost' && reden.trim().length < 2) || ((fase === 'voorstel' || fase === 'opvolgen') && beslisser.beslist_alleen === null) || (fase === 'won' && (!buiten.via || (buiten.via === 'bestelbon' && !buiten.bestelbon.trim())))} className="btn-primary w-full">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Toevoegen</button>
       </Venster>
     )
   }
@@ -207,9 +229,11 @@ export function DealVenster({ deal, ik, namen, onSluit, onKlaar, onVerplaats, on
       {deal.fase === 'won' && deal.gewonnen_op && <p className="text-xs text-green-800 -mt-2">Gewonnen op {dagKort(deal.gewonnen_op)}{deal.waarde_maandelijks ? `, maandbedrag vanaf ${dagKort(deal.start_datum ?? deal.gewonnen_op)}` : ''}.</p>}
       {deal.fase === 'lost' && <p className="text-xs text-gray-600 -mt-2">Verloren{deal.verloren_op ? ` op ${dagKort(deal.verloren_op)}` : ''}: {deal.verloren_reden}</p>}
 
+      {deal.fase !== 'won' && deal.fase !== 'lost' && <BeslisserBlok deal={deal} onVernieuw={() => { laadNotities(); onVernieuw() }} />}
       {(deal.fase === 'voorstel' || deal.fase === 'opvolgen') && <VervolgBlok deal={deal} vervolg={vervolg ?? null} onVernieuw={onVernieuw} />}
-      {isOpvolgFase(deal.fase) && <BelpogingBlok deal={deal} onVernieuw={() => { laadNotities(); onVernieuw() }} />}
+      {isOpvolgFase(deal.fase) && <BelpogingBlok deal={deal} ik={ik} smsSjabloon={smsSjabloon} onVernieuw={() => { laadNotities(); onVernieuw() }} />}
       <AuditBlok deal={deal} verkoop={verkoop} onVernieuw={() => { laadNotities(); onVernieuw() }} />
+      {(deal.auditdag_op || deal.processen || deal.rapport_afgerond_op || deal.rapport_getekend_op) && <RapportTekenBlok deal={deal} onVernieuw={() => { laadNotities(); onVernieuw() }} />}
 
       <ClickupTaken api={`/api/admin/nextgensolutions/deals/${deal.id}/taken`} waarbij="deal" standaardMerk="nextgensolutions" titel="Opvolgtaken"
         klant={deal.bedrijf} context={[deal.bedrijf, deal.titel].filter(Boolean).join(' · ')} onGewijzigd={() => { laadNotities(); onVernieuw() }} />
@@ -220,6 +244,7 @@ export function DealVenster({ deal, ik, namen, onSluit, onKlaar, onVerplaats, on
         <summary className="px-3.5 py-2.5 text-sm font-semibold cursor-pointer select-none">Gegevens</summary>
         <div className="px-3.5 pb-3.5 space-y-3">
           <Formulier v={v} zet={zet} namen={namen} />
+          {isDoorverwezen(deal.bron) && <DoorverwezenDoor api="/api/admin/nextgensolutions/doorverwijzing" waarbij={{ ngs_deal_id: deal.id }} />}
           <button type="button" onClick={bewaar} disabled={bezig || !gewijzigd} className="btn-primary w-full">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Wijzigingen bewaren</button>
         </div>
       </details>
@@ -237,7 +262,7 @@ export function DealVenster({ deal, ik, namen, onSluit, onKlaar, onVerplaats, on
               <li key={n.id} className={n.soort === 'systeem' ? 'text-[11px] text-gray-500 px-1' : 'rounded-lg bg-gray-50 border border-gray-100 px-3 py-2'}>
                 {n.soort === 'systeem' ? <>{n.tekst} · {tijdstip(n.created_at)}{n.door ? ` · ${n.door}` : ''}</> : (
                   <>
-                    {n.uitkomst && <p className="text-[11px] font-semibold text-gray-600">{UITKOMSTEN.find((u) => u.key === n.uitkomst)?.label ?? n.uitkomst}</p>}
+                    {n.uitkomst && <p className="text-[11px] font-semibold text-gray-600">{uitkomstLabel(n.uitkomst) ?? n.uitkomst}</p>}
                     <p className="text-sm text-gray-800 whitespace-pre-wrap break-words">{n.tekst}</p>
                     <p className="text-[11px] text-gray-500 mt-0.5">{n.door ?? '—'} · {tijdstip(n.created_at)}</p>
                   </>
@@ -265,6 +290,14 @@ export function VerplaatsVenster({ deal, naar, onSluit, onKlaar, verkoop }: { de
   const [w, setW] = useState(() => ({ waarde_eenmalig: bedragTekst(deal.waarde_eenmalig), waarde_maandelijks: bedragTekst(deal.waarde_maandelijks), looptijd_maanden: deal.looptijd_maanden ? String(deal.looptijd_maanden) : '', start_datum: deal.start_datum ?? '' }))
   const [afspraak, setAfspraak] = useState(lokaal(deal.afspraak_op))
   const [bezig, setBezig] = useState(false)
+  // Closed Won: de waarde voorstellen uit wat de klant tekende (som van de gekozen workflows), als er nog niets staat.
+  const { r: akkoord } = useRapportAkkoord(deal.id, naar === 'won' && !!deal.rapport_getekend_op)
+  // Uit Afspraak verder (opvolgen, audit …) vraagt eerst "wie beslist" (Voorstel doet dat zelf).
+  const [beslist, setBeslist] = useState(beslisserBeantwoord(deal))
+  useEffect(() => {
+    const totaal = akkoord?.getekend?.totaal
+    if (totaal && !deal.waarde_eenmalig && !deal.waarde_maandelijks) setW((x) => (x.waarde_eenmalig ? x : { ...x, waarde_eenmalig: bedragTekst(totaal) }))
+  }, [akkoord, deal.waarde_eenmalig, deal.waarde_maandelijks])
 
   const verplaats = async (extra: Record<string, unknown> = {}, melding?: string) => {
     setBezig(true)
@@ -272,6 +305,14 @@ export function VerplaatsVenster({ deal, naar, onSluit, onKlaar, verkoop }: { de
       await post({ actie: 'verplaats', id: deal.id, naar, ...extra })
       onKlaar(melding ?? `${deal.bedrijf} staat in ${faseLabel(naar)}.`)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); setBezig(false) }
+  }
+
+  if (!beslist && deal.fase === 'afspraak' && naar !== 'voorstel' && naar !== 'lost' && naar !== 'afspraak') {
+    return (
+      <Venster titel={`${faseLabel(naar)}: ${deal.bedrijf}`} sub="Eerst: wie beslist?" onSluit={onSluit}>
+        <BeslisserBlok deal={deal} onBewaard={() => setBeslist(true)} />
+      </Venster>
+    )
   }
 
   if (naar === 'voorstel') {
@@ -298,6 +339,15 @@ export function VerplaatsVenster({ deal, naar, onSluit, onKlaar, verkoop }: { de
           klant={deal.bedrijf} context={[deal.bedrijf, deal.titel].filter(Boolean).join(' · ')} onSluit={onSluit} standaardDeadline={opvolgDatum(verkoop.opvolg_dagen)}
           onKlaar={() => (deal.fase === naar ? onKlaar('Opvolgtaak staat in de agenda.') : verplaats({}, `${deal.bedrijf} staat in ${label}, met de taak in de agenda.`))} />
         {deal.fase !== naar && <button type="button" onClick={() => verplaats()} disabled={bezig} className="w-full text-xs text-gray-500 underline">Verplaatsen zonder opvolgtaak</button>}
+      </Venster>
+    )
+  }
+
+  if (naar === 'won' && deal.fase !== 'won' && !deal.rapport_getekend_op) {
+    return (
+      <Venster titel={`Closed Won: ${deal.bedrijf}`} sub="Eerst tekent de klant het auditrapport." onSluit={onSluit}>
+        <p className="text-sm text-gray-700">Closed Won kan pas als de klant het auditrapport tekende: via de persoonlijke link, of getekend buiten de app (per mail, op papier of via een bestelbon).</p>
+        <RapportTekenBlok deal={deal} altijd onVernieuw={() => onKlaar('Bewaard. Open de deal opnieuw om naar Closed Won te gaan.')} />
       </Venster>
     )
   }
