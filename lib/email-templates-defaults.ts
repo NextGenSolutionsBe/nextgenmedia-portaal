@@ -9,15 +9,14 @@ export const DEFAULT_TEMPLATES: { name: string; subject: string; body: string; k
     subject: 'Content klaar voor goedkeuring',
     body: `Hey {{voornaam}},
 
-We hebben de content zonet ingepland in Metricool. Je hebt nog {{aantal_dagen}} om alles te bekijken en goed te keuren.
+De content voor de komende maand staat klaar in je contentkalender. Je hebt nog {{aantal_dagen}} om alles te bekijken en goed te keuren. Wat je goedkeurt, plannen wij daarna in.
 
-Mocht het niet lukken om alles binnen die termijn na te kijken, laat het gerust even weten. Dan bekijken we samen hoe we dit eventueel kunnen aanpassen.
+Lukt het niet binnen die termijn, laat het gerust even weten. Dan bekijken we samen hoe we het aanpakken.
 
 Alvast bedankt!
 
 Vriendelijke groeten,
-Kiara
-NextGenMedia`,
+Het team van NextGenMedia`,
     cta_text: 'Content bekijken en goedkeuren',
     cta_link: '{{scripts_link}}',
   },

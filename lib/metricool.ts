@@ -1,9 +1,11 @@
 import { fetchMetLimiet } from '@/lib/fetch-met-limiet'
 
 // ── Metricool integratie (server-side only) ──────────────────────────────────
-// READ-ONLY. App → Metricool, nooit terug. Uitsluitend server-side; de sleutels
+// Lezen, en één soort schrijven (werking versie 3, fase 7): een concept dat in de
+// app goedgekeurd is, ingepland zetten (`mcSchrijf`, enkel vanuit
+// lib/content/metricool-plannen-server.ts). Uitsluitend server-side; de sleutels
 // komen enkel uit process.env (METRICOOL_USER_TOKEN + METRICOOL_USER_ID) en mogen
-// nooit in clientcode lekken. Plannen/goedkeuren gebeurt volledig in Metricool zelf.
+// nooit in clientcode lekken.
 //
 // Auth: header 'X-Mc-Auth: <token>'. Elke call vereist userId (+ meestal blogId).
 // Rate limits publiceert Metricool niet → we throttlen (~1 req/s) en cachen.
@@ -67,6 +69,34 @@ export async function mcVraag(path: string, query: Record<string, string | numbe
   let json: unknown = null
   try { json = tekst ? JSON.parse(tekst) : null } catch { json = null }
   return { ok: res.ok, status: res.status, json, tekst: tekst.slice(0, 300) }
+}
+
+/**
+ * Eén schrijfvraag (PUT of POST) met JSON. Werpt niet: status en antwoord terug.
+ * Zelfde throttling als de leesvragen.
+ */
+export async function mcSchrijf(method: 'PUT' | 'POST', path: string, query: Record<string, string | number | undefined>, body: unknown): Promise<{ ok: boolean; status: number; json: unknown; tekst: string }> {
+  const { token, userId } = creds()
+  const wait = lastRequestAt + MIN_INTERVAL_MS - Date.now()
+  if (wait > 0) await sleep(wait)
+  lastRequestAt = Date.now()
+  const url = new URL(`${API_BASE}${path}`)
+  url.searchParams.set('userId', userId)
+  for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== '') url.searchParams.set(k, String(v))
+  const res = await fetchMetLimiet(url.toString(), {
+    method, headers: { 'X-Mc-Auth': token, 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store',
+  })
+  const tekst = await res.text()
+  let json: unknown = null
+  try { json = tekst ? JSON.parse(tekst) : null } catch { json = null }
+  return { ok: res.ok, status: res.status, json, tekst: tekst.slice(0, 400) }
+}
+
+/** De ruwe geplande posts (met concepten) van één merk, zonder normaliseren. */
+export async function ruweGeplandePosts(blogId: string, van: string, tot: string): Promise<Record<string, unknown>[]> {
+  const data = await mcJson<unknown>('/v2/scheduler/posts', { blogId, start: `${van.slice(0, 10)}T00:00:00`, end: `${tot.slice(0, 10)}T23:59:59`, timezone: 'Europe/Brussels', extendedRange: 'true' })
+  const arr = Array.isArray(data) ? data : (data as { data?: unknown[] })?.data
+  return Array.isArray(arr) ? (arr as Record<string, unknown>[]) : []
 }
 
 /** De ruwe profielen van de merken (om te zien welke netwerken gekoppeld zijn). */
