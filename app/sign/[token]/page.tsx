@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic'
 
 import { createAdminSupabaseClient, getSessionUser, getUserRole, isActiveStaff } from '@/lib/supabase/server'
+import { klantVelden, saneerVelden } from '@/lib/contracten/ons-velden'
 import { notFound } from 'next/navigation'
 import { headers } from 'next/headers'
 import { isAutomatischeBezoeker, toestelVan } from '@/lib/klant-geopend'
@@ -208,7 +209,7 @@ export default async function SignContractPage({ params }: { params: { token: st
             token={params.token}
             signerName={signerName}
             signerEmail={signerEmail}
-            fields={Array.isArray(contract.detected_fields) ? contract.detected_fields : []}
+            fields={klantVelden(saneerVelden(contract.detected_fields))}
           />
         )}
       </div>

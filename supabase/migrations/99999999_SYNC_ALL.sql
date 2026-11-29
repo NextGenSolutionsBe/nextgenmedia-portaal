@@ -10092,3 +10092,9 @@ ALTER TABLE public.werkopdracht_events ENABLE ROW LEVEL SECURITY;
 INSERT INTO storage.buckets (id, name, public, file_size_limit)
 VALUES ('werkopdrachten', 'werkopdrachten', false, 209715200)
 ON CONFLICT (id) DO NOTHING;
+
+-- ── Invulvelden voor ons bij klantcontracten (29 nov 2026) ────────────────────
+-- Wat Marco, Bram of Chiara bij het tegentekenen in onze velden invulden
+-- (datum, naam, btw-nummer …), als { label: waarde }. Welke velden van ons zijn,
+-- staat in detected_fields (wie = 'ons'). Additief.
+ALTER TABLE public.contracts ADD COLUMN IF NOT EXISTS ons_veld_waarden jsonb;

@@ -1,4 +1,5 @@
 import { safeMessage } from '@/lib/api-error'
+import { isOnsVeld } from '@/lib/contracten/ons-velden'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib'
@@ -103,7 +104,8 @@ export async function POST(req: NextRequest) {
           const fields = Array.isArray(contract.detected_fields) ? contract.detected_fields : []
           const values = (field_values && typeof field_values === 'object') ? field_values as Record<string, unknown> : {}
           for (const f of fields as Array<Record<string, unknown>>) {
-            if (String(f.type) === 'signature') continue
+            // Onze velden (wie = 'ons') vullen wij in bij het tegentekenen, nooit de klant.
+            if (String(f.type) === 'signature' || isOnsVeld(f)) continue
             const raw = values[String(f.label)]
             if (raw === undefined || raw === null || String(raw) === '') continue
             const text = String(f.type) === 'checkbox' ? (raw ? 'X' : '') : String(raw)
