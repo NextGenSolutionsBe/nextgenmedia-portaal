@@ -10,7 +10,7 @@ import { loadPdfjs } from '@/lib/pdfjs-laden'
 // gerenderd op exact dezelfde schaal als de overlay. Wat je hier ziet = wat op de
 // uiteindelijke PDF terechtkomt (zelfde paginamaten, zelfde positie, zelfde font).
 
-type Field = { label: string; type: string; page_number: number; x: number; y: number; width: number; height: number; required: boolean; placeholder?: string; confidence?: number }
+type Field = { label: string; type: string; page_number: number; x: number; y: number; width: number; height: number; required: boolean; placeholder?: string; confidence?: number; wie?: 'ons' }
 type Zone = { sig_page: number; sig_x_pct: number; sig_y_pct: number; sig_width: number; sig_height: number }
 /** Zone voor de handtekening van NextGenMedia (x/y in %, w/h in punten, zoals die van de klant). */
 export type OnsZone = { page: number; x: number; y: number; w: number; h: number }
@@ -227,13 +227,15 @@ export function FieldOverlayEditor({
             >
               {pageFields.map(({ f, i }) => {
                 const lowConf = typeof f.confidence === 'number' && f.confidence < 0.6
+                // Velden van ons (wie = 'ons') in het geel van onze handtekening; die van de klant blauw.
+                const ons = f.wie === 'ons'
                 return (
                   <div
                     key={i}
                     onPointerDown={(e) => onPointerDown(e, 'field', i, 'move')}
-                    className={`absolute rounded-sm border bg-blue-500/10 cursor-move select-none ${selected === i ? 'border-blue-600 ring-1 ring-blue-400' : lowConf ? 'border-amber-500 border-dashed' : 'border-blue-400'}`}
+                    className={`absolute rounded-sm border cursor-move select-none ${ons ? 'bg-amber-400/15' : 'bg-blue-500/10'} ${selected === i ? (ons ? 'border-amber-600 ring-1 ring-amber-400' : 'border-blue-600 ring-1 ring-blue-400') : lowConf ? 'border-amber-500 border-dashed' : ons ? 'border-amber-500' : 'border-blue-400'}`}
                     style={boxStyle(f.x, f.y, f.width, f.height)}
-                    title={lowConf ? 'Lage zekerheid — controle aanbevolen' : f.label}
+                    title={lowConf ? 'Lage zekerheid — controle aanbevolen' : `${f.label}${ons ? ' · vullen wij in' : ''}`}
                   >
                     {/* De waarde/het label op exact dezelfde plek + grootte als de stamping */}
                     <span
@@ -242,8 +244,8 @@ export function FieldOverlayEditor({
                     >
                       {f.placeholder || f.label}
                     </span>
-                    <GripVertical className="absolute -left-3 top-0 h-3 w-3 text-blue-500" />
-                    <span onPointerDown={(e) => onPointerDown(e, 'field', i, 'resize')} className="absolute -bottom-1 -right-1 h-3 w-3 bg-blue-600 rounded-sm cursor-se-resize" />
+                    <GripVertical className={`absolute -left-3 top-0 h-3 w-3 ${ons ? 'text-amber-600' : 'text-blue-500'}`} />
+                    <span onPointerDown={(e) => onPointerDown(e, 'field', i, 'resize')} className={`absolute -bottom-1 -right-1 h-3 w-3 rounded-sm cursor-se-resize ${ons ? 'bg-amber-600' : 'bg-blue-600'}`} />
                   </div>
                 )
               })}

@@ -5,6 +5,7 @@ import { Save, Loader2, Sparkles, Plus, Trash2, Blocks } from 'lucide-react'
 import { toast } from 'sonner'
 import { FieldOverlayEditor, type OnsZone } from './field-overlay-editor'
 import { CONTRACT_BLOCKS } from '@/lib/contract-blocks'
+import { ONS_SNELLE_VELDEN } from '@/lib/contracten/ons-velden'
 
 interface Zone {
   sig_page: number
@@ -14,7 +15,7 @@ interface Zone {
   sig_height: number
 }
 
-type Field = { label: string; type: string; page_number: number; x: number; y: number; width: number; height: number; required: boolean; placeholder?: string; confidence?: number }
+type Field = { label: string; type: string; page_number: number; x: number; y: number; width: number; height: number; required: boolean; placeholder?: string; confidence?: number; wie?: 'ons' }
 const FIELD_TYPES = ['text', 'email', 'phone', 'date', 'number', 'checkbox', 'signature']
 
 export function SignatureZoneEditor({
@@ -71,6 +72,15 @@ export function SignatureZoneEditor({
   const addField = () => {
     setSelected(fields.length)
     setFields((fs) => [...fs, { label: 'Nieuw veld', type: 'text', page_number: page, x: 10, y: nextY(fs, page), width: 180, height: 22, required: false }])
+  }
+  // Een veld dat wij invullen (datum, naam, btw-nummer …): bij het tegentekenen, nooit door de klant.
+  const addOnsField = (label: string, type: string) => {
+    setSelected(fields.length)
+    setFields((fs) => {
+      let l = label, n = 2
+      while (fs.some((f) => f.label === l)) l = `${label} ${n++}`
+      return [...fs, { label: l, type, page_number: page, x: ons && ons.page === page ? ons.x : 55, y: nextY(fs, page), width: 160, height: 16, required: false, wie: 'ons' }]
+    })
   }
   const delField = (i: number) => {
     setFields((fs) => fs.filter((_, idx) => idx !== i))
@@ -158,6 +168,12 @@ export function SignatureZoneEditor({
             <h2 className="font-semibold text-gray-900">Velden ({fields.length})</h2>
             <button onClick={addField} className="btn-secondary text-xs"><Plus className="h-3.5 w-3.5" />Veld toevoegen</button>
           </div>
+          <div className="flex items-center gap-1.5 flex-wrap mb-3">
+            <span className="text-[11px] text-gray-500">Vullen wij in:</span>
+            {ONS_SNELLE_VELDEN.map((v) => (
+              <button key={v.label} onClick={() => addOnsField(v.label, v.type)} className="text-[11px] px-2 py-0.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100">+ {v.label}</button>
+            ))}
+          </div>
           {error && <div className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2 mb-2">{error}</div>}
           {fields.length === 0 ? (
             <p className="text-sm text-gray-400">Nog geen velden. Klik op <b>Analyseer met AI</b>, voeg een <b>standaardblok</b> toe of voeg handmatig een veld toe.</p>
@@ -178,13 +194,20 @@ export function SignatureZoneEditor({
                     <label className="col-span-3 sm:col-span-2 text-[11px] text-gray-600 flex items-center gap-1"><input type="checkbox" checked={f.required} onChange={(e) => setF(i, { required: e.target.checked })} />verpl.</label>
                     <button onClick={(e) => { e.stopPropagation(); delField(i) }} className="col-span-1 h-7 w-7 flex items-center justify-center rounded-lg hover:bg-red-50 text-red-400 justify-self-end" title="Verwijderen"><Trash2 className="h-3.5 w-3.5" /></button>
                   </div>
+                  {f.type !== 'signature' && (
+                    <div className="flex items-center gap-1 pl-1 text-[11px]" onClick={(e) => e.stopPropagation()}>
+                      <span className="text-gray-500 mr-0.5">Vult in:</span>
+                      <button type="button" onClick={() => setF(i, { wie: undefined })} className={`px-2 py-0.5 rounded-md border ${f.wie !== 'ons' ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}>Klant</button>
+                      <button type="button" onClick={() => setF(i, { wie: 'ons' })} className={`px-2 py-0.5 rounded-md border ${f.wie === 'ons' ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}>Wij, bij het tegentekenen</button>
+                    </div>
+                  )}
                   {lowConf && <div className="text-[10px] text-amber-600 pl-1">⚠ Lage zekerheid — controle aanbevolen</div>}
                 </div>
                 )
               })}
             </div>
           )}
-          <p className="text-[11px] text-gray-400 mt-3">Posities en grootte stel je in door op de PDF te slepen. De ontvanger vult deze velden in bij ondertekening.</p>
+          <p className="text-[11px] text-gray-400 mt-3">Posities en grootte stel je in door op de PDF te slepen. De klant vult de blauwe velden in bij ondertekening; de gele vullen wij in bij het tegentekenen (de klant ziet ze niet).</p>
         </div>
       </div>
     </div>

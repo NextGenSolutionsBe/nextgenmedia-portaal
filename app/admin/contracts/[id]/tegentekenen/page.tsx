@@ -8,6 +8,8 @@ import { formatDate } from '@/lib/utils'
 import { hoortBij } from '@/lib/te-tekenen'
 import { TegentekenScherm } from './tegenteken-scherm'
 import { isTegentekenaar } from '@/lib/contracten/verantwoordelijke'
+import { onsVelden, saneerVelden } from '@/lib/contracten/ons-velden'
+import { BEDRIJF } from '@/lib/offerte-afzender'
 
 export const dynamic = 'force-dynamic'
 
@@ -83,6 +85,9 @@ export default async function TegentekenenPagina({ params, searchParams }: { par
         pdfUrl={pdfUrl}
         beginZone={onsZoneVan(c)}
         naam={naam}
+        email={ik.email ?? null}
+        vennootschap={BEDRIJF.vennootschap}
+        beginVelden={onsVelden(saneerVelden(c.detected_fields))}
         volgendeId={volgende}
         qs={qs}
         aantalOpen={open.length}

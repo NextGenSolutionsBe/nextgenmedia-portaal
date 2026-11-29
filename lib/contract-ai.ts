@@ -6,21 +6,8 @@ import 'server-only'
 
 const MODEL = () => process.env.BLOG_AI_MODEL || 'claude-sonnet-4-6'
 
-export const CONTRACT_FIELD_TYPES = ['text', 'email', 'phone', 'date', 'number', 'checkbox', 'signature'] as const
-export type ContractFieldType = (typeof CONTRACT_FIELD_TYPES)[number]
-
-export type ContractField = {
-  label: string
-  type: ContractFieldType
-  page_number: number      // 1-indexed
-  x: number                // % van links (0-100)
-  y: number                // % van boven (0-100)
-  width: number            // punten
-  height: number           // punten
-  required: boolean
-  placeholder?: string
-  confidence?: number      // 0-1; < 0.6 → "controle aanbevolen"
-}
+import { CONTRACT_FIELD_TYPES, type ContractField, type ContractFieldType } from './contract-field'
+export { CONTRACT_FIELD_TYPES, type ContractField, type ContractFieldType }
 
 export type ContractAnalysis = {
   fields: ContractField[]
@@ -45,6 +32,7 @@ function coerceField(raw: Record<string, unknown>): ContractField | null {
     required: raw.required === undefined ? true : !!raw.required,
     placeholder: raw.placeholder ? String(raw.placeholder).slice(0, 120) : undefined,
     confidence: Number.isFinite(conf) ? Math.max(0, Math.min(1, conf)) : undefined,
+    ...(String(raw.wie ?? '').toLowerCase() === 'ons' ? { wie: 'ons' as const } : {}),
   }
 }
 
@@ -61,7 +49,7 @@ export async function analyzeContractPdf(base64Pdf: string): Promise<ContractAna
 Geef UITSLUITEND geldige JSON terug met deze structuur:
 {
   "fields": [
-    { "label": "BTW-nummer", "type": "text", "page_number": 1, "x": 32, "y": 41.5, "width": 200, "height": 14, "required": true, "placeholder": "BE0123456789", "confidence": 0.9 }
+    { "label": "BTW-nummer", "type": "text", "page_number": 1, "x": 32, "y": 41.5, "width": 200, "height": 14, "required": true, "placeholder": "BE0123456789", "confidence": 0.9, "wie": "klant" }
   ],
   "signature": { "page": 1, "x": 10, "y": 80, "width": 200, "height": 60 }
 }
@@ -80,6 +68,7 @@ Regels:
 - "confidence" = 0..1: hoe zeker je bent van de POSITIE (1 = exact op de lijn herkend, < 0.6 = onzeker → mens controleert)
 - Detecteer velden zoals: naam, bedrijfsnaam, e-mailadres, telefoonnummer, adres, btw-nummer, ondernemingsnummer, datum, functie, prijs, dienst, looptijd, startdatum.
 - "signature" = de plek waar de klant moet ondertekenen (null als er geen is).
+- "wie": "klant" of "ons". "ons" enkel voor velden die duidelijk door de dienstverlener ingevuld worden (NextGenMedia, NextGenSolutions of NextGen Agency, bv. onder "Voor de dienstverlener" of naast de naam van ons bedrijf, bij onze handtekening). Bij twijfel "klant". Onze handtekening zelf is geen veld.
 - Geef nooit een wilde gok als hoge confidence; bij twijfel een lage confidence i.p.v. een verkeerde positie.`
 
   let res: Response
