@@ -15,6 +15,7 @@ import { KlantKiezer, type KlantOptie } from '@/components/admin/klant-kiezer'
 import { BrandingTraject } from '@/components/admin/branding-traject'
 import { brandingUitInhoud } from '@/lib/offerte-presets'
 import { leesInhoud } from '@/lib/offerte-fiche'
+import { haalJson, uitGeheugen } from '@/lib/snel-laden'
 
 type Rij = Offerte & { link: string }
 type Filter = 'alles' | 'opvolgen' | 'open' | 'geaccepteerd' | 'concept' | 'gesloten'
@@ -57,7 +58,14 @@ function OffertesLijst({ focus }: { focus: string | null }) {
   const [klant, setKlant] = useState<KlantOptie | null>(null)
 
   const laad = useCallback(async () => {
-    try { setRijen((await api<{ offertes: Rij[] }>('/api/admin/offertes')).offertes) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setRijen([]) }
+    // Snel laden: meteen wat dit tabblad de vorige keer zag, daarna vers.
+    const eerder = uitGeheugen<{ offertes: Rij[] }>('/api/admin/offertes')
+    if (eerder) setRijen(eerder.offertes)
+    try {
+      const { ok, data } = await haalJson<{ offertes: Rij[]; error?: string }>('/api/admin/offertes')
+      if (!ok) throw new Error(data.error || 'Er ging iets mis')
+      setRijen(data.offertes)
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); if (!eerder) setRijen([]) }
   }, [])
   useEffect(() => { void laad() }, [laad])
   useEffect(() => {

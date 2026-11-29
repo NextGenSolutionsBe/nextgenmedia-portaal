@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation'
 import { Toaster } from 'sonner'
+import { SnelLaden } from '@/components/snel-laden'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { PortalSidebar } from '@/components/portal/sidebar'
 import { resolvePortalSession, sessionCan, touchLastLogin } from '@/lib/portal-auth'
@@ -72,6 +73,7 @@ export default async function PortalLayout({ children }: { children: React.React
 
   return (
     <div className="flex min-h-screen">
+      <SnelLaden />
       <PortalSidebar
         companyName={client?.company_name ?? 'Klantenportaal'}
         activeServices={activeServices}

@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Plus, Search, KanbanSquare, LayoutGrid, List, Sparkles, X, FileSpreadsheet, Settings2, SlidersHorizontal } from 'lucide-react'
 import {
@@ -18,6 +18,7 @@ import { AanvullenDialoog } from './aanvullen-dialoog'
 import type { KaartOpdracht, Klant, ContractOptie, FactuurOptie, VerplaatsExtra } from './types'
 import { zoekVeld } from '@/lib/zoekveld'
 import { ReminderSettings } from '@/components/admin/projecten/instellingen-per-bedrijf'
+import { haalJson, uitGeheugen } from '@/lib/snel-laden'
 
 const MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december']
 
@@ -31,6 +32,9 @@ const WEERGAVE_SLEUTEL = 'ngm-opdrachten-weergave'
  * bevestigen, een contract opmaken, laten tekenen en volledig factureren
  * schuiven de kaart vanzelf door; In uitvoering zet je zelf.
  */
+const BORD_URL = '/api/admin/opdrachten'
+type BordAntwoord = { opdrachten?: KaartOpdracht[]; klanten?: Klant[]; verantwoordelijken?: string[]; contracten?: ContractOptie[]; facturen?: FactuurOptie[]; ik?: string | null; hint?: string | null }
+
 export function OpdrachtenClient({ startBedrijf = '' }: { startBedrijf?: Bedrijf | '' } = {}) {
   const [rijen, setRijen] = useState<KaartOpdracht[]>([])
   const [klanten, setKlanten] = useState<Klant[]>([])
@@ -66,32 +70,40 @@ export function OpdrachtenClient({ startBedrijf = '' }: { startBedrijf?: Bedrijf
   }, [])
   const kiesWeergave = (w: 'bord' | 'lijst') => { setWeergave(w); try { localStorage.setItem(WEERGAVE_SLEUTEL, w) } catch { /* niet erg */ } }
 
+  // Elke keer dat er verse gegevens binnenkomen (niet als we toonden wat dit tabblad nog wist).
+  const [versie, setVersie] = useState(0)
   const laad = useCallback(async (o?: { stil?: boolean }) => {
-    if (!o?.stil) setLaden(true)
+    // Snel laden: meteen tonen wat dit tabblad de vorige keer zag, en daarna verversen.
+    const eerder = o?.stil ? null : uitGeheugen<BordAntwoord>(BORD_URL)
+    if (eerder) { toepassen(eerder); setLaden(false) } else if (!o?.stil) setLaden(true)
     try {
-      const res = await fetch('/api/admin/opdrachten', { cache: 'no-store' })
-      const j = await res.json(); if (!res.ok) throw new Error(j.error)
-      setRijen(j.opdrachten ?? [])
-      setKlanten(j.klanten ?? [])
-      setNamen(j.verantwoordelijken ?? [])
-      setContracten(j.contracten ?? [])
-      setFacturen(j.facturen ?? [])
-      setIk(j.ik ?? null)
-      setHint(j.hint ?? null)
+      const { ok, data: j } = await haalJson<BordAntwoord & { error?: string }>(BORD_URL)
+      if (!ok) throw new Error(j.error)
+      toepassen(j)
+      setVersie((v) => v + 1)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLaden(false) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  function toepassen(j: BordAntwoord) {
+    setRijen(j.opdrachten ?? [])
+    setKlanten(j.klanten ?? [])
+    setNamen(j.verantwoordelijken ?? [])
+    setContracten(j.contracten ?? [])
+    setFacturen(j.facturen ?? [])
+    setIk(j.ik ?? null)
+    setHint(j.hint ?? null)
+  }
   useEffect(() => { void laad() }, [laad])
   // Mail-opvolging per kaart (wat er na een meeting, offerte of contract nog moet gebeuren).
   const [opvolging, setOpvolging] = useState<Record<string, { dringend: boolean; tekst: string; telt: boolean }>>({})
   // Meteen bij het openen (tegelijk met het bord) en opnieuw na elke wijziging,
   // maar niet nog eens zodra het bord de eerste keer binnenkomt.
-  const opvolgRonde = useRef(0)
   useEffect(() => {
-    if (++opvolgRonde.current === 2) return
+    if (versie === 1) return
     fetch('/api/admin/mail-opvolging?lijst=1', { cache: 'no-store' }).then((r) => r.json()).then((j: { items?: { opdracht_id: string; dringend: boolean; tekst: string; telt: boolean }[] }) => {
       setOpvolging(Object.fromEntries((j.items ?? []).map((x) => [x.opdracht_id, { dringend: x.dringend, tekst: x.tekst, telt: x.telt }])))
     }).catch(() => { /* kaartjes zijn een extra */ })
-  }, [rijen])
+  }, [versie])
   // Het archief van de oude pipeline (enkel zichtbaar voor admins).
   useEffect(() => {
     fetch('/api/admin/opdrachten/pipeline-archief?info=1', { cache: 'no-store' })

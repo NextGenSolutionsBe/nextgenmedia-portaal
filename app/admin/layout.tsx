@@ -3,6 +3,7 @@ import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { AdminSidebar } from '@/components/admin/sidebar'
 import { AdminTopBar } from '@/components/admin/admin-topbar'
 import { Toaster } from 'sonner'
+import { SnelLaden } from '@/components/snel-laden'
 import { leesInstellingen, leesPersoon, leesVoorkeuren } from '@/lib/instellingen/laden'
 import { moduleBeschikbaar, magActie, MODULE_INSTELLINGEN_KEY } from '@/lib/instellingen/model'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
@@ -42,6 +43,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
 
   return (
     <div className="flex min-h-screen">
+      {/* Eerst: zo vangt het de eerste vragen van de pagina op (zie lib/snel-laden.ts). */}
+      <SnelLaden />
       <Toaster richColors position="top-right" />
       <AdminSidebar
         allowedModules={allowedModules}

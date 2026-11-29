@@ -1,0 +1,58 @@
+/**
+ * Regels voor snel laden (zie lib/snel-laden.ts). Puur, getest in tests/snel-laden.test.ts.
+ */
+
+export const OPSLAG_SLEUTEL = 'ngm-snel'
+/** Hoe oud een voorgeladen antwoord hoogstens mag zijn om nog gebruikt te worden. */
+export const MAX_OUD_MS = 15_000
+const MAX_PAGINAS = 60
+const MAX_PER_PAGINA = 6
+
+/** Per pagina: `l` = wat de laatste keer gevraagd werd, `s` = wat twee keer na elkaar hetzelfde was. */
+export type Geleerd = Record<string, { l: string[]; s: string[]; t: number }>
+
+/** Een GET naar onze eigen API (admin of klantapp). */
+export function isApiGet(url: string, methode: string): boolean {
+  return (methode === 'GET') && (url.startsWith('/api/admin/') || url.startsWith('/api/portal/'))
+}
+
+/**
+ * Mag dit vooraf opgehaald worden? Nooit downloads, exports, pdf's of vragen die
+ * iets bij een andere dienst nakijken (vernieuw=1); enkel onze eigen API.
+ */
+export function magVoorladen(url: string): boolean {
+  if (!isApiGet(url, 'GET')) return false
+  if (url.length > 500) return false
+  return !/(export|download|\.pdf|\/pdf\b|print|csv|vernieuw=1|zelftest|diagnose|bijlage=|docbeeld=|\/foto\b|signed|link\b)/i.test(url)
+}
+
+/** De sleutel van een pagina: pad + zoekdeel, enkel voor /admin en /portal. */
+export function paginaSleutel(href: string, origin: string): string | null {
+  try {
+    const u = new URL(href, origin)
+    if (u.origin !== origin) return null
+    if (!(u.pathname === '/admin' || u.pathname.startsWith('/admin/') || u.pathname === '/portal' || u.pathname.startsWith('/portal/'))) return null
+    return u.pathname + u.search
+  } catch { return null }
+}
+
+/** Een bezoek bijleren: wat deze keer én de vorige keer gevraagd werd, wordt voorgeladen. */
+export function leer(g: Geleerd, sleutel: string, urls: string[], nu = Date.now()): Geleerd {
+  const nieuw = urls.filter(magVoorladen).slice(0, MAX_PER_PAGINA * 2)
+  const vorig = g[sleutel]
+  const stabiel = vorig ? nieuw.filter((u) => vorig.l.includes(u)).slice(0, MAX_PER_PAGINA) : []
+  const uit: Geleerd = { ...g, [sleutel]: { l: nieuw, s: stabiel, t: nu } }
+  const sleutels = Object.keys(uit)
+  if (sleutels.length > MAX_PAGINAS) {
+    sleutels.sort((a, b) => uit[a].t - uit[b].t)
+    for (const k of sleutels.slice(0, sleutels.length - MAX_PAGINAS)) delete uit[k]
+  }
+  return uit
+}
+
+/**
+ * Het script dat in <head> loopt, vóór React: bij het openen (of herladen) van een
+ * pagina vertrekken haar vragen al terwijl de server de rest van de HTML maakt.
+ * Klein en zonder imports; dezelfde sleutel en dezelfde regels als hierboven.
+ */
+export const VOORLAAD_SCRIPT = `(function(){try{var p=location.pathname;if(!(p==='/admin'||p.indexOf('/admin/')===0||p==='/portal'||p.indexOf('/portal/')===0))return;var g=JSON.parse(localStorage.getItem('${OPSLAG_SLEUTEL}')||'{}');var e=g[p+location.search];if(!e||!e.s||!e.s.length)return;var v=window.__ngmVoor={},t=Date.now();e.s.slice(0,${MAX_PER_PAGINA}).forEach(function(u){if(typeof u==='string'&&(u.indexOf('/api/admin/')===0||u.indexOf('/api/portal/')===0)){var q=fetch(u,{credentials:'same-origin',cache:'no-store'});q.catch(function(){});v[u]={t:t,p:q}}})}catch(_){}})()`

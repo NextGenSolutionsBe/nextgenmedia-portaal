@@ -3,7 +3,7 @@
 // het aantal databaselezingen laag; bij een fout of tijdsoverschrijding
 // gelden de standaardwaarden — nooit "alles dicht" door een storing.
 
-import { samenvoegen, standaardInstellingen, type AlleInstellingen, type InstellingenSleutel } from './model'
+import { samenvoegen, standaardInstellingen, INSTELLINGEN_SLEUTELS, type AlleInstellingen, type InstellingenSleutel } from './model'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = { from: (t: string) => any }
@@ -18,7 +18,7 @@ export async function leesInstellingenEdge(db: Db, tijdslimietMs = 2500): Promis
   if (cache && cache.tot > Date.now()) return cache.waarde
   let klok: ReturnType<typeof setTimeout> | undefined
   try {
-    const lezing = Promise.resolve(db.from('app_settings').select('key, value')).then((r: { data: { key: string; value: unknown }[] | null; error: unknown }) => r)
+    const lezing = Promise.resolve(db.from('app_settings').select('key, value').in('key', [...INSTELLINGEN_SLEUTELS])).then((r: { data: { key: string; value: unknown }[] | null; error: unknown }) => r)
     const uitkomst = await Promise.race([
       lezing,
       new Promise<null>((los) => { klok = setTimeout(() => los(null), tijdslimietMs) }),
