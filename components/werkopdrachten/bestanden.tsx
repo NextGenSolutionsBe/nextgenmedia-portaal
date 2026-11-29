@@ -3,15 +3,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Download, Eye, EyeOff, FileImage, FileSpreadsheet, FileText, FileVideo, File as FileIcon, Loader2, Lock, Trash2, Upload, X } from 'lucide-react'
-import { createClient } from '@/lib/supabase/client'
-import { bestandSoort, MAX_BESTAND_MB } from '@/lib/werkopdrachten/model'
-import { datumUur, grootteTekst, type Api, type Bestand } from './gedeeld'
+import { bestandSoort } from '@/lib/werkopdrachten/model'
+import type { Voortgang } from '@/lib/grote-upload'
+import { datumUur, grootteTekst, laadBestandOp, procent, type Api, type Bestand } from './gedeeld'
 
 const ICOON = { excel: FileSpreadsheet, pdf: FileText, beeld: FileImage, word: FileText, video: FileVideo, ander: FileIcon }
 
 /**
  * Bestanden bij een werkopdracht: briefingdocumenten van ons, werk van de
- * medewerker. Rechtstreeks naar de privéopslag (ondertekende link), tot 200 MB.
+ * medewerker. Rechtstreeks naar de privéopslag (ondertekende link), zonder
+ * limiet van de app: grote bestanden gaan hervatbaar in stukjes.
  * Excel en csv, pdf en foto's zijn meteen te bekijken. Een bestand "enkel intern"
  * ziet de medewerker nooit.
  */
@@ -20,22 +21,19 @@ export function Bestanden({ woId, api, bestanden, team, ikId, magOpladen, onVera
 }) {
   const kies = useRef<HTMLInputElement>(null)
   const [bezig, setBezig] = useState<string | null>(null)
+  const [voortgang, setVoortgang] = useState<Voortgang | null>(null)
   const [voorbeeld, setVoorbeeld] = useState<Bestand | null>(null)
 
   const laadOp = async (files: FileList | null) => {
     if (!files?.length) return
     for (const f of Array.from(files)) {
-      if (f.size > MAX_BESTAND_MB * 1024 * 1024) { toast.error(`${f.name} is groter dan ${MAX_BESTAND_MB} MB.`); continue }
-      setBezig(f.name)
+      setBezig(f.name); setVoortgang(null)
       try {
-        const link = await api.post<{ pad: string; token: string; bucket: string }>({ actie: 'bestand.link', id: woId, naam: f.name, grootte: f.size })
-        const { error } = await createClient().storage.from(link.bucket).uploadToSignedUrl(link.pad, link.token, f, { contentType: f.type || 'application/octet-stream', upsert: false })
-        if (error) throw new Error(error.message)
-        await api.post({ actie: 'bestand.bewaar', id: woId, pad: link.pad, naam: f.name, type: f.type, grootte: f.size })
+        await laadBestandOp(api, woId, f, { onVoortgang: setVoortgang })
         toast.success(`${f.name} opgeladen.`)
       } catch (e) { toast.error(`${f.name}: ${e instanceof Error ? e.message : 'opladen mislukt'}`) }
     }
-    setBezig(null)
+    setBezig(null); setVoortgang(null)
     if (kies.current) kies.current.value = ''
     onVeranderd()
   }
@@ -55,7 +53,7 @@ export function Bestanden({ woId, api, bestanden, team, ikId, magOpladen, onVera
           onDrop={(e) => { e.preventDefault(); void laadOp(e.dataTransfer.files) }}
           className="rounded-xl border border-dashed border-gray-300 p-3 flex items-center gap-3 text-sm text-gray-600">
           <Upload className="h-4 w-4 shrink-0" />
-          <span className="flex-1">{bezig ? `Bezig met ${bezig}…` : 'Sleep bestanden hierheen of'}</span>
+          <span className="flex-1 min-w-0 truncate">{bezig ? `${bezig} · ${procent(voortgang)}%` : 'Sleep bestanden hierheen of'}</span>
           <button type="button" className="btn-secondary !py-1.5 text-sm" disabled={!!bezig} onClick={() => kies.current?.click()}>{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : null}Kies bestanden</button>
           <input ref={kies} type="file" multiple className="hidden" onChange={(e) => void laadOp(e.target.files)} />
         </div>
@@ -65,13 +63,13 @@ export function Bestanden({ woId, api, bestanden, team, ikId, magOpladen, onVera
           {bestanden.map((b) => {
             const soort = bestandSoort(b.naam)
             const Icoon = ICOON[soort]
-            const kanZien = soort === 'excel' || soort === 'pdf' || soort === 'beeld'
+            const kanZien = soort === 'excel' || soort === 'pdf' || soort === 'beeld' || soort === 'video'
             const eigen = team ? true : b.personeel_id === ikId
             return (
               <li key={b.id} className="py-2 flex items-center gap-3">
                 <Icoon className={`h-5 w-5 shrink-0 ${soort === 'excel' ? 'text-green-700' : soort === 'pdf' ? 'text-red-600' : 'text-gray-500'}`} />
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm truncate">{b.naam}{b.intern && <span className="ml-2 inline-flex items-center gap-0.5 text-[11px] text-gray-500"><Lock className="h-3 w-3" />enkel intern</span>}{b.bij_oplevering && <span className="ml-2 text-[11px] text-violet-700">oplevering</span>}</div>
+                  <div className="text-sm truncate">{b.naam}{b.intern && <span className="ml-2 inline-flex items-center gap-0.5 text-[11px] text-gray-500"><Lock className="h-3 w-3" />enkel intern</span>}{b.bij_oplevering && <span className="ml-2 text-[11px] text-violet-700">oplevering</span>}{b.update_id && <span className="ml-2 text-[11px] text-blue-700">tussentijds</span>}</div>
                   <div className="text-[11px] text-gray-500">{b.van === 'medewerker' ? 'Van ' : ''}{b.door_naam ?? ''} · {datumUur(b.created_at)}{b.grootte ? ` · ${grootteTekst(b.grootte)}` : ''}</div>
                 </div>
                 {kanZien && <button type="button" className="p-1.5 text-gray-500 hover:text-black" title="Bekijken" onClick={() => setVoorbeeld(b)}><Eye className="h-4 w-4" /></button>}
@@ -89,7 +87,7 @@ export function Bestanden({ woId, api, bestanden, team, ikId, magOpladen, onVera
 }
 
 /** Bekijken zonder te downloaden: Excel en csv als tabel, pdf in een kader, een foto groot. */
-function Voorbeeld({ woId, api, bestand, onDicht }: { woId: string; api: Api; bestand: Bestand; onDicht: () => void }) {
+export function Voorbeeld({ woId, api, bestand, onDicht }: { woId: string; api: Api; bestand: Bestand; onDicht: () => void }) {
   const [url, setUrl] = useState<string | null>(null)
   const [rijen, setRijen] = useState<string[][] | null>(null)
   const [fout, setFout] = useState<string | null>(null)
@@ -124,8 +122,10 @@ function Voorbeeld({ woId, api, bestand, onDicht }: { woId: string; api: Api; be
           <button type="button" onClick={onDicht} className="p-1 text-gray-400 hover:text-black" aria-label="Sluiten"><X className="h-5 w-5" /></button>
         </div>
         <div className="flex-1 overflow-auto bg-gray-50">
+          {soort === 'video' && url && <video src={url} controls playsInline className="mx-auto max-h-[80dvh] bg-black" />}
           {fout ? <p className="p-6 text-sm text-gray-600">{fout}</p>
             : !url ? <div className="p-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+            : soort === 'video' ? null
             : soort === 'pdf' ? <iframe src={url} title={bestand.naam} className="w-full h-[80dvh] bg-white" />
             : soort === 'beeld' ? (
               // eslint-disable-next-line @next/next/no-img-element

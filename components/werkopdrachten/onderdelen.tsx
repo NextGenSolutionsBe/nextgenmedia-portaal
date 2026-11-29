@@ -147,7 +147,7 @@ export function Tijdlijn({ woId, api, events, team, onVeranderd }: { woId: strin
   const [intern, setIntern] = useState(false)
   const [bezig, setBezig] = useState(false)
   const [alles, setAlles] = useState(false)
-  const zichtbaar = alles ? events : events.filter((e) => e.soort === 'bericht' || e.soort === 'intern' || ['aangeboden', 'geaccepteerd', 'geweigerd', 'opgeleverd', 'afgerond', 'terug', 'project'].includes(e.soort))
+  const zichtbaar = alles ? events : events.filter((e) => e.soort === 'bericht' || e.soort === 'intern' || ['aangeboden', 'geaccepteerd', 'geweigerd', 'opgeleverd', 'afgerond', 'terug', 'project', 'update', 'feedback', 'link'].includes(e.soort))
   const stuur = async () => {
     setBezig(true)
     try { await api.post({ actie: 'bericht', id: woId, tekst, intern }); setTekst(''); onVeranderd() } catch (e) { toast.error(e instanceof Error ? e.message : 'Versturen mislukt') } finally { setBezig(false) }

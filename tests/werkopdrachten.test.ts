@@ -6,6 +6,7 @@ import {
   statusUitMensen, magBeslissen, controleerWeigering, magOpleveren, projectAfronden, volgendeTaakStatus, magTaakVerplaatsen,
   controleerTaak, controleerWerkopdracht, leesDuur, controleerUren, duur, standVan, deadlineTekst, takenTeLaat, voorMedewerker,
   controleerBestand, bestandSoort, type Persoon,
+  controleerLinks, linksUitTekst, linkSoort, linkLabel, leesUrl, controleerUpdate, controleerReactie, naReactie,
 } from '../lib/werkopdrachten/model'
 
 const p = (status: Persoon['status'], id = 'a'): Persoon => ({ personeel_id: id, status })
@@ -106,8 +107,43 @@ test('de medewerker ziet nooit een bedrag of de interne koppelingen', () => {
 test('bestanden', () => {
   assert.equal(controleerBestand('offerte.xlsx', 2000), null)
   assert.match(controleerBestand('virus.exe', 2000)!, /programma/)
-  assert.match(controleerBestand('groot.mp4', 300 * 1024 * 1024)!, /groter/)
+  // Sinds 29 nov 2026 geen limiet van de app meer: ook 300 MB of 20 GB mag (de opslag zelf heeft een globale limiet).
+  assert.equal(controleerBestand('groot.mp4', 300 * 1024 * 1024), null)
+  assert.equal(controleerBestand('rauw.mov', 20 * 1024 ** 3), null)
+  assert.match(controleerBestand('leeg.txt', 0)!, /Leeg/)
   assert.equal(bestandSoort('Planning.XLSX'), 'excel')
   assert.equal(bestandSoort('brief.pdf'), 'pdf')
   assert.equal(bestandSoort('foto.heic'), 'beeld')
+})
+
+test('links: enkel http(s), geen dubbels, YouTube herkend', () => {
+  assert.equal(leesUrl('javascript:alert(1)'), null)
+  assert.equal(leesUrl('www.youtube.com/watch?v=dQw4w9WgXcQ'), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ')
+  assert.equal(leesUrl('geen link'), null)
+  const l = controleerLinks([{ url: 'https://youtu.be/dQw4w9WgXcQ', titel: ' Voorbeeld  video ' }, 'https://youtu.be/dQw4w9WgXcQ', { url: 'ftp://x.be' }, { url: 'https://we.tl/t-abc' }])
+  assert.deepEqual(l.map((x) => x.url), ['https://youtu.be/dQw4w9WgXcQ', 'https://we.tl/t-abc'])
+  assert.equal(l[0].titel, 'Voorbeeld video')
+  assert.equal(linkSoort(l[0].url), 'youtube')
+  assert.equal(linkSoort(l[1].url), 'wetransfer')
+  assert.equal(linkLabel({ url: 'https://drive.google.com/file/d/1', titel: null }), 'Google Drive-link')
+  assert.equal(linkLabel({ url: 'https://voorbeeld.be/pagina', titel: null }), 'voorbeeld.be')
+  assert.deepEqual(linksUitTekst('Kijk eens: https://youtu.be/dQw4w9WgXcQ. En www.peppedup.be!').map((x) => x.url), ['https://youtu.be/dQw4w9WgXcQ', 'https://www.peppedup.be/'])
+})
+
+test('tussentijds werk en feedback', () => {
+  assert.equal(controleerUpdate({}).ok, false)
+  assert.equal(controleerUpdate({ met_bestanden: true }).ok, true)
+  assert.equal(controleerUpdate({ links: [{ url: 'https://youtu.be/dQw4w9WgXcQ' }] }).ok, true)
+  assert.match((controleerUpdate({ met_bestanden: true, feedback: true }) as { fout: string }).fout, /feedback/)
+  const u = controleerUpdate({ tekst: '  Eerste versie van het logo  ', feedback: true })
+  assert.deepEqual(u, { ok: true, tekst: 'Eerste versie van het logo', links: [], feedback: true })
+  assert.equal(controleerReactie({}, true).ok, false)
+  assert.deepEqual(controleerReactie({ oordeel: 'goed' }, true), { ok: true, tekst: 'Goed zo, ga verder', oordeel: 'goed' })
+  assert.equal(controleerReactie({ oordeel: 'aanpassen', tekst: '' }, true).ok, false)
+  assert.deepEqual(controleerReactie({ oordeel: 'goed', tekst: 'Top' }, false), { ok: true, tekst: 'Top', oordeel: null }) // een medewerker geeft geen oordeel
+  // Het team antwoordt op een vraag: feedback gegeven; een medewerker die reageert verandert niets.
+  assert.deepEqual(naReactie({ feedback: 'gevraagd', oordeel: null }, { van: 'team', oordeel: 'aanpassen' }), { feedback: 'gegeven', oordeel: 'aanpassen' })
+  assert.deepEqual(naReactie({ feedback: 'gevraagd', oordeel: null }, { van: 'team', oordeel: null }), { feedback: 'gegeven', oordeel: null })
+  assert.deepEqual(naReactie({ feedback: 'gevraagd', oordeel: null }, { van: 'medewerker', oordeel: null }), { feedback: 'gevraagd', oordeel: null })
+  assert.deepEqual(naReactie({ feedback: null, oordeel: null }, { van: 'team', oordeel: 'goed' }), { feedback: null, oordeel: 'goed' })
 })

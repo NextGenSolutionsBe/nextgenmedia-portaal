@@ -5,7 +5,9 @@ import Link from 'next/link'
 import { toast } from 'sonner'
 import { ArrowLeft, Check, Loader2, PackageCheck, X } from 'lucide-react'
 import { deadlineTekst, standVan, type WoStatus } from '@/lib/werkopdrachten/model'
-import { Balk, Gezicht, MENS_RING, StatusLabel, datumUur, maakApi, type Bestand, type Fase, type Gebeurtenis, type Mens, type MensOp, type Taak, type Uur } from '@/components/werkopdrachten/gedeeld'
+import { Balk, Gezicht, MENS_RING, StatusLabel, datumUur, maakApi, type Bestand, type Fase, type Gebeurtenis, type Link as WoLink, type Mens, type MensOp, type Taak, type Update, type Uur } from '@/components/werkopdrachten/gedeeld'
+import { LinkLijst } from '@/components/werkopdrachten/links'
+import { Updates } from '@/components/werkopdrachten/updates'
 import { TakenBord } from '@/components/werkopdrachten/taken-bord'
 import { Bestanden } from '@/components/werkopdrachten/bestanden'
 import { Fases, Uren, Tijdlijn } from '@/components/werkopdrachten/onderdelen'
@@ -14,11 +16,11 @@ import { Briefing } from '@/components/werkopdrachten/briefing'
 const API = maakApi('/api/team/werkopdrachten')
 
 type Detail = {
-  wo: { id: string; titel: string; status: WoStatus; prioriteit: string; briefing: string | null; briefing_json: unknown; doel: string | null; deliverables: string | null; werkwijze: string | null; start_op: string | null; deadline_op: string | null; geschatte_uren: number | null; verantwoordelijke: string | null; opgeleverd_op: string | null; oplever_notitie: string | null }
+  wo: { id: string; titel: string; status: WoStatus; prioriteit: string; briefing: string | null; briefing_json: unknown; doel: string | null; deliverables: string | null; werkwijze: string | null; start_op: string | null; deadline_op: string | null; geschatte_uren: number | null; verantwoordelijke: string | null; opgeleverd_op: string | null; oplever_notitie: string | null; links?: WoLink[] }
   klant: string | null
   mensen: MensOp[]
   ik: { personeel_id: string; status: MensOp['status'] }
-  fases: Fase[]; taken: Taak[]; bestanden: Bestand[]; uren: Uur[]; events: Gebeurtenis[]
+  fases: Fase[]; taken: Taak[]; bestanden: Bestand[]; uren: Uur[]; events: Gebeurtenis[]; updates?: Update[]
   totaalMinuten: number; nakijken: boolean
 }
 
@@ -99,6 +101,7 @@ export function MijnOpdracht({ id }: { id: string }) {
         {wo.doel && <Blok label="Doel" tekst={wo.doel} />}
         {wo.deliverables && <Blok label="Wat lever je op?" tekst={wo.deliverables} />}
         {wo.werkwijze && <Blok label="Werkwijze" tekst={wo.werkwijze} />}
+        {(wo.links ?? []).length > 0 && <div className="space-y-1.5"><div className="label-mono text-[11px] text-gray-500">Links</div><LinkLijst links={wo.links ?? []} /></div>}
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
           {wo.start_op && <span>Start {new Date(`${wo.start_op}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long' })}</span>}
           {wo.geschatte_uren !== null && <span>Geschat {String(wo.geschatte_uren).replace('.', ',')} uur</span>}
@@ -111,6 +114,13 @@ export function MijnOpdracht({ id }: { id: string }) {
           <div className="flex items-center gap-2"><h2 className="font-semibold flex-1">Fases</h2>{stand.taken > 0 && <span className="text-xs text-gray-500">{stand.procent}%</span>}</div>
           {stand.taken > 0 && <Balk procent={stand.procent} />}
           <Fases woId={id} api={API} fases={d.fases} taken={d.taken} team={false} onVeranderd={laad} />
+        </section>
+      )}
+
+      {(geaccepteerd || (d.updates ?? []).length > 0) && (
+        <section className="card-base space-y-3">
+          <h2 className="font-semibold">Tussentijds werk en feedback</h2>
+          <Updates woId={id} api={API} updates={d.updates ?? []} bestanden={d.bestanden} fases={d.fases} team={false} ikId={ik.personeel_id} magPlaatsen={magWerken} onVeranderd={laad} />
         </section>
       )}
 

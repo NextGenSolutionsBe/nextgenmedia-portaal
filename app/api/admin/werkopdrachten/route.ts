@@ -4,8 +4,11 @@ import { magIk } from '@/lib/instellingen/laden'
 import { leesActorNamen } from '@/lib/actor-namen'
 import { safeMessage } from '@/lib/api-error'
 import * as wo from '@/lib/werkopdrachten/server'
+import { leesInspraak } from '@/lib/werkopdrachten/inspreken-server'
 
 export const dynamic = 'force-dynamic'
+// Inspreken laat de AI een lange inspraak lezen.
+export const maxDuration = 60
 
 /**
  * Werkopdrachten (admin). Module `werkopdrachten` (de middleware schermt af per
@@ -55,13 +58,17 @@ export async function POST(req: NextRequest) {
   try {
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
     const actie = String(b.actie ?? '')
-    const soort = actie === 'maak' ? 'toevoegen' : actie === 'archiveer' ? 'verwijderen' : 'aanpassen'
+    const soort = actie === 'maak' || actie === 'inspreek' ? 'toevoegen' : actie === 'archiveer' ? 'verwijderen' : 'aanpassen'
     const w = await wie(soort)
     if (!w) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    // Inspreken: enkel een voorstel voor het formulier, er wordt niets bewaard.
+    if (actie === 'inspreek') return NextResponse.json({ voorstel: await leesInspraak(w.admin, b.tekst, w.door.naam) })
     const id = typeof b.id === 'string' ? b.id : ''
     if (actie !== 'maak' && !/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: 'Geen werkopdracht.' }, { status: 400 })
     switch (actie) {
       case 'maak': return NextResponse.json({ ok: true, ...(await wo.maak(w.admin, b, w.door)) })
+      case 'links': await wo.zetLinks(w.admin, id, b.links, w.door); break
+      case 'update': return NextResponse.json({ ok: true, ...(await wo.update(w.admin, id, b, w.door)) })
       case 'wijzig': await wo.wijzig(w.admin, id, b, w.door); break
       case 'mensen': await wo.zetMensen(w.admin, id, Array.isArray(b.personeel_ids) ? (b.personeel_ids as unknown[]).filter((x): x is string => typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x)) : [], w.door); break
       case 'aanbieden': await wo.aanbieden(w.admin, id, w.door); break

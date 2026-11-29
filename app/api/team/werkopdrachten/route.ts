@@ -45,6 +45,7 @@ export async function POST(req: NextRequest) {
       case 'bestand.bewaar': await wo.bestandBewaar(g.admin, id, b, door); break
       case 'bestand.weg': await wo.bestandWeg(g.admin, id, String(b.bestand_id ?? ''), door); break
       case 'bericht': await wo.bericht(g.admin, id, b.tekst, door); break
+      case 'update': return NextResponse.json({ ok: true, ...(await wo.update(g.admin, id, b, door)) })
       default: return NextResponse.json({ error: 'Onbekende actie.' }, { status: 400 })
     }
     return NextResponse.json({ ok: true })

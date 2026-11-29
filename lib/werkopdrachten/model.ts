@@ -10,6 +10,7 @@
  *   werkopdrachten van die kaart opgeleverd zijn (instelling, standaard aan).
  */
 import { schoonDocJson, markdownVanDoc } from '@/lib/agenda/doc-opmaak'
+import { youtubeId } from '@/lib/youtube'
 
 export type WoStatus = 'concept' | 'aangeboden' | 'bezig' | 'opgeleverd' | 'afgerond' | 'geweigerd' | 'geannuleerd'
 export const WO_STATUS: Record<WoStatus, { label: string; kleur: string; medewerkerZiet: boolean; open: boolean }> = {
@@ -117,6 +118,7 @@ export type WoInvoer = {
   titel: string; client_id: string | null; opdracht_id: string | null; contract_id: string | null; bedrijf: string | null
   briefing: string | null; briefing_json: unknown | null; doel: string | null; deliverables: string | null; werkwijze: string | null
   start_op: string | null; deadline_op: string | null; geschatte_uren: number | null; prioriteit: 'laag' | 'normaal' | 'hoog' | 'dringend'
+  links: Link[]
 }
 
 const tekst = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null)
@@ -146,8 +148,106 @@ export function controleerWerkopdracht(v: Record<string, unknown>): { ok: true; 
       doel: tekst(v.doel, 4000), deliverables: tekst(v.deliverables, 4000), werkwijze: tekst(v.werkwijze, 8000),
       start_op: start, deadline_op: deadline ? new Date(deadline).toISOString() : null,
       geschatte_uren: uren === null ? null : Math.round(uren * 4) / 4, prioriteit,
+      links: controleerLinks(v.links),
     },
   }
+}
+
+// ── Links (YouTube, Drive, WeTransfer …) ─────────────────────────────────────
+
+export type Link = { titel: string | null; url: string }
+export const MAX_LINKS = 30
+
+/** Een link nakijken: enkel http(s), zonder spaties; "www.…" krijgt https ervoor. */
+export function leesUrl(v: unknown): string | null {
+  let s = typeof v === 'string' ? v.trim() : ''
+  if (!s || s.length > 2000 || /\s/.test(s)) return null
+  if (/^www\./i.test(s)) s = `https://${s}`
+  try {
+    const u = new URL(s)
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null
+    if (!u.hostname.includes('.')) return null
+    return u.toString()
+  } catch { return null }
+}
+
+/** Een lijst links nakijken: geldige adressen, geen dubbels, titel hoogstens 120 tekens. */
+export function controleerLinks(v: unknown): Link[] {
+  const uit: Link[] = []
+  for (const r of Array.isArray(v) ? v : []) {
+    const ruw: { titel?: unknown; url?: unknown } = r && typeof r === 'object' ? r as { titel?: unknown; url?: unknown } : { url: r }
+    const url = leesUrl(ruw.url)
+    if (!url || uit.some((l) => l.url === url)) continue
+    const titel = typeof ruw.titel === 'string' && ruw.titel.trim() ? ruw.titel.replace(/\s+/g, ' ').trim().slice(0, 120) : null
+    uit.push({ titel, url })
+    if (uit.length >= MAX_LINKS) break
+  }
+  return uit
+}
+
+/** Alle links in een stuk tekst (briefing, inspraak). */
+export function linksUitTekst(tekst: string): Link[] {
+  const gevonden = tekst.match(/\b(?:https?:\/\/|www\.)[^\s<>"')\]]+/gi) ?? []
+  return controleerLinks(gevonden.map((u) => ({ url: u.replace(/[.,;:!?]+$/, '') })))
+}
+
+export type LinkSoort = 'youtube' | 'vimeo' | 'drive' | 'dropbox' | 'wetransfer' | 'figma' | 'canva' | 'frameio' | 'ander'
+export function linkSoort(url: string): LinkSoort {
+  if (youtubeId(url)) return 'youtube'
+  let host = ''
+  try { host = new URL(url).hostname.replace(/^www\./, '').toLowerCase() } catch { return 'ander' }
+  if (host.endsWith('vimeo.com')) return 'vimeo'
+  if (host.endsWith('drive.google.com') || host.endsWith('docs.google.com')) return 'drive'
+  if (host.endsWith('dropbox.com')) return 'dropbox'
+  if (host.endsWith('wetransfer.com') || host === 'we.tl') return 'wetransfer'
+  if (host.endsWith('figma.com')) return 'figma'
+  if (host.endsWith('canva.com')) return 'canva'
+  if (host.endsWith('frame.io') || host === 'f.io') return 'frameio'
+  return 'ander'
+}
+const SOORT_NAAM: Record<LinkSoort, string> = { youtube: 'YouTube', vimeo: 'Vimeo', drive: 'Google Drive', dropbox: 'Dropbox', wetransfer: 'WeTransfer', figma: 'Figma', canva: 'Canva', frameio: 'Frame.io', ander: '' }
+/** Wat we tonen: de titel, anders de dienst en het domein. */
+export function linkLabel(l: Link): string {
+  if (l.titel) return l.titel
+  const soort = linkSoort(l.url)
+  let host = l.url
+  try { host = new URL(l.url).hostname.replace(/^www\./, '') } catch { /* laat staan */ }
+  return SOORT_NAAM[soort] ? `${SOORT_NAAM[soort]}${soort === 'youtube' ? '-video' : '-link'}` : host
+}
+
+// ── Updates: tussentijds werk, notities per fase, feedback ───────────────────
+
+export type Oordeel = 'goed' | 'aanpassen'
+export const OORDEEL: Record<Oordeel, string> = { goed: 'Goed zo, ga verder', aanpassen: 'Aanpassen' }
+export type Reactie = { van: 'team' | 'medewerker'; door_naam: string | null; tekst: string; oordeel?: Oordeel | null; op: string }
+
+/**
+ * Een update van de medewerker (of het team): wat er gebeurde, eventueel bij
+ * een fase, met bestanden of links, en of er feedback gevraagd wordt.
+ * Leeg mag niet: tekst, een link of een bestand.
+ */
+export function controleerUpdate(v: { tekst?: unknown; links?: unknown; feedback?: unknown; met_bestanden?: unknown }): { ok: true; tekst: string | null; links: Link[]; feedback: boolean } | { ok: false; fout: string } {
+  const tekst = typeof v.tekst === 'string' && v.tekst.trim() ? v.tekst.trim().slice(0, 8000) : null
+  const links = controleerLinks(v.links)
+  if (!tekst && !links.length && v.met_bestanden !== true) return { ok: false, fout: 'Schrijf wat je deed, of voeg een bestand of link toe.' }
+  if (v.feedback === true && !tekst) return { ok: false, fout: 'Zeg kort waarop je feedback wil.' }
+  return { ok: true, tekst, links, feedback: v.feedback === true }
+}
+
+/** Een reactie op een update. Het team kan bij een feedbackvraag een oordeel geven. */
+export function controleerReactie(v: { tekst?: unknown; oordeel?: unknown }, team: boolean): { ok: true; tekst: string; oordeel: Oordeel | null } | { ok: false; fout: string } {
+  const oordeel = team && (v.oordeel === 'goed' || v.oordeel === 'aanpassen') ? v.oordeel : null
+  const tekst = typeof v.tekst === 'string' ? v.tekst.trim().slice(0, 4000) : ''
+  if (!tekst && !oordeel) return { ok: false, fout: 'Schrijf een reactie.' }
+  if (oordeel === 'aanpassen' && tekst.length < 3) return { ok: false, fout: 'Zeg wat er aangepast moet worden.' }
+  return { ok: true, tekst: tekst || OORDEEL[oordeel!], oordeel }
+}
+
+/** Een update na een reactie: het team antwoordt op een feedbackvraag = feedback gegeven. */
+export function naReactie(u: { feedback: 'gevraagd' | 'gegeven' | null; oordeel: Oordeel | null }, r: { van: 'team' | 'medewerker'; oordeel: Oordeel | null }): { feedback: 'gevraagd' | 'gegeven' | null; oordeel: Oordeel | null } {
+  if (r.van === 'team' && u.feedback === 'gevraagd') return { feedback: 'gegeven', oordeel: r.oordeel ?? u.oordeel }
+  if (r.van === 'team' && r.oordeel) return { feedback: u.feedback, oordeel: r.oordeel }
+  return u
 }
 
 // ── Uren ─────────────────────────────────────────────────────────────────────
@@ -224,7 +324,7 @@ export function voorMedewerker<T extends Record<string, unknown>>(wo: T): Omit<T
 
 // ── Bestanden ────────────────────────────────────────────────────────────────
 
-export const MAX_BESTAND_MB = 200
+/** Geen eigen limiet meer (29 nov 2026): de globale limiet van de opslag geldt, zoals bij opleveringen. */
 const VERBODEN = /\.(exe|msi|bat|cmd|com|scr|ps1|sh|js|mjs|vbs|jar|apk|dmg|app|html?|php|svgz)$/i
 export function controleerBestand(naam: unknown, grootte: unknown): string | null {
   const n = typeof naam === 'string' ? naam.trim() : ''
@@ -232,7 +332,6 @@ export function controleerBestand(naam: unknown, grootte: unknown): string | nul
   if (VERBODEN.test(n)) return 'Dit soort bestand kan niet (geen programma\'s of webpagina\'s).'
   const g = Number(grootte)
   if (!Number.isFinite(g) || g <= 0) return 'Leeg bestand.'
-  if (g > MAX_BESTAND_MB * 1024 * 1024) return `Het bestand is groter dan ${MAX_BESTAND_MB} MB.`
   return null
 }
 export const veiligeNaam = (n: string) => n.normalize('NFKD').replace(/[^\w.\- ]+/g, '').replace(/\s+/g, '-').slice(-120) || 'bestand'
@@ -243,6 +342,6 @@ export function bestandSoort(naam: string): 'excel' | 'pdf' | 'beeld' | 'word' |
   if (e === 'pdf') return 'pdf'
   if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'svg'].includes(e)) return 'beeld'
   if (['doc', 'docx', 'odt', 'pages', 'txt', 'rtf'].includes(e)) return 'word'
-  if (['mp4', 'mov', 'm4v', 'webm', 'avi'].includes(e)) return 'video'
+  if (['mp4', 'mov', 'm4v', 'webm', 'avi', 'mkv', 'mxf', 'braw', 'r3d'].includes(e)) return 'video'
   return 'ander'
 }

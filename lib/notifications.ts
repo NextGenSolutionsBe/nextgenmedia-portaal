@@ -359,7 +359,7 @@ export async function buildNotifications(): Promise<Notif[]> {
   blok(async (out) => {
     try {
       const { opTeVolgen } = await import('@/lib/werkopdrachten/server')
-      for (const w of await opTeVolgen(admin)) out.push({ id: `werkopdracht:${w.id}:${w.reden.slice(0, 12)}`, kind: 'werkopdracht', priority: w.dringend ? 'high' : 'med', title: `${w.titel}: ${w.reden}`, date: w.sinds, href: `/admin/werkopdrachten/${w.id}` })
+      for (const w of await opTeVolgen(admin)) out.push({ id: `werkopdracht:${w.id}:${w.reden.slice(0, 12)}`, kind: 'werkopdracht', priority: w.dringend ? 'high' : 'med', title: `${w.titel}: ${w.reden}`, date: w.sinds, href: `/admin/werkopdrachten/${w.id}${w.reden.includes('feedback') ? '#tussentijds' : ''}` })
     } catch { /* tabellen bestaan pas na de migratie */ }
   })
 
@@ -845,8 +845,9 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
       if (!lijst.length) return null
       return {
         key: 'werkopdrachten', titel: 'Werkopdrachten', totaal: lijst.length, alles: '/admin/werkopdrachten', leeg: 'Alle werkopdrachten lopen.',
-        items: lijst.slice(0, OPVOLG_MAX).map((w) => ({
-          id: w.id, titel: w.titel, sub: w.reden, href: `/admin/werkopdrachten/${w.id}`, dringend: w.dringend,
+        // Eén werkopdracht kan twee keer voorkomen (bv. feedback gevraagd én over de deadline): unieke id per regel.
+        items: lijst.slice(0, OPVOLG_MAX).map((w, i) => ({
+          id: `${w.id}:${i}`, titel: w.titel, sub: w.reden, href: `/admin/werkopdrachten/${w.id}${w.reden.includes('feedback') ? '#tussentijds' : ''}`, dringend: w.dringend,
           label: w.sinds ? teDoen(w.sinds.slice(0, 10), vandaag) : null,
         })),
       }

@@ -4,9 +4,11 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Archive, ArrowLeft, Ban, Check, ExternalLink, FileSignature, KanbanSquare, Loader2, RotateCcw, Send, UserPlus } from 'lucide-react'
+import { Archive, ArrowLeft, Ban, Check, ExternalLink, FileSignature, KanbanSquare, Loader2, MessagesSquare, RotateCcw, Send, UserPlus } from 'lucide-react'
 import { deadlineTekst, standVan, type WoStatus } from '@/lib/werkopdrachten/model'
-import { Balk, Gezicht, MENS_LABEL, MENS_RING, PRIORITEIT, StatusLabel, datumUur, maakApi, type Bestand, type Fase, type Gebeurtenis, type Mens, type MensOp, type Taak, type Uur } from '@/components/werkopdrachten/gedeeld'
+import { Balk, Gezicht, MENS_LABEL, MENS_RING, PRIORITEIT, StatusLabel, datumUur, maakApi, type Bestand, type Fase, type Gebeurtenis, type Link as WoLink, type Mens, type MensOp, type Taak, type Update, type Uur } from '@/components/werkopdrachten/gedeeld'
+import { LinkInvoer, LinkLijst } from '@/components/werkopdrachten/links'
+import { Updates } from '@/components/werkopdrachten/updates'
 import { TakenBord } from '@/components/werkopdrachten/taken-bord'
 import { Bestanden } from '@/components/werkopdrachten/bestanden'
 import { Fases, Uren, Tijdlijn } from '@/components/werkopdrachten/onderdelen'
@@ -19,13 +21,14 @@ type Wo = {
   briefing: string | null; briefing_json: unknown; doel: string | null; deliverables: string | null; werkwijze: string | null
   start_op: string | null; deadline_op: string | null; geschatte_uren: number | null; verantwoordelijke: string | null; interne_notitie: string | null
   aangemaakt_door: string | null; opgeleverd_op: string | null; opgeleverd_door: string | null; oplever_notitie: string | null; afgerond_op: string | null; verwijderd_op: string | null
+  links: WoLink[]
 }
 type Detail = {
   wo: Wo; klant: string | null
   project: { id: string; titel: string; status: string } | null
   contract: { id: string; titel: string; status: string; getekend: boolean } | null
   mensen: (MensOp & { id: string; beslist_op: string | null })[]
-  fases: Fase[]; taken: Taak[]; bestanden: Bestand[]; uren: Uur[]; events: Gebeurtenis[]; medewerkers: Mens[]
+  fases: Fase[]; taken: Taak[]; bestanden: Bestand[]; uren: Uur[]; events: Gebeurtenis[]; medewerkers: Mens[]; updates: Update[]
 }
 
 const dagVan = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Europe/Brussels' }) : '')
@@ -104,12 +107,24 @@ export function Detail({ id, magAanpassen }: { id: string; magAanpassen: boolean
               <TekstVeld label="Wat leveren ze op?" hint="Bestanden, formaten, aantallen" waarde={wo.deliverables} mag={mag} onBewaar={(v) => wijzig({ deliverables: v })} />
             </div>
             <TekstVeld label="Werkwijze" hint="Hoe pakken ze het aan, waarop letten, wie contacteren" waarde={wo.werkwijze} mag={mag} onBewaar={(v) => wijzig({ werkwijze: v })} />
+            {(mag || (wo.links ?? []).length > 0) && (
+              <div className="space-y-2">
+                <div className="label-mono text-[11px] text-gray-500">Links</div>
+                <LinkLijst links={wo.links ?? []} onWeg={mag ? (url) => void doe('links', { links: (wo.links ?? []).filter((l) => l.url !== url) }) : undefined} />
+                {mag && <LinkInvoer bezig={bezig === 'links'} onToevoegen={(l) => void doe('links', { links: [...(wo.links ?? []), l] }, 'Link toegevoegd.')} />}
+              </div>
+            )}
           </section>
 
           <section className="card-base space-y-3">
             <div className="flex items-center gap-2"><h2 className="font-semibold flex-1">Fases</h2>{stand.taken > 0 && <span className="text-xs text-gray-500">{stand.procent}% van de taken klaar</span>}</div>
             {stand.taken > 0 && <Balk procent={stand.procent} />}
             <Fases woId={id} api={API} fases={d.fases} taken={d.taken} team={mag} onVeranderd={laad} />
+          </section>
+
+          <section className="card-base space-y-3" id="tussentijds">
+            <h2 className="font-semibold inline-flex items-center gap-2"><MessagesSquare className="h-4 w-4" />Tussentijds werk en feedback</h2>
+            <Updates woId={id} api={API} updates={d.updates ?? []} bestanden={d.bestanden} fases={d.fases} team magPlaatsen={mag && wo.status !== 'afgerond' && wo.status !== 'geannuleerd'} onVeranderd={laad} />
           </section>
 
           <section className="card-base space-y-3">

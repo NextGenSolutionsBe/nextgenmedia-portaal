@@ -1,8 +1,8 @@
 'use client'
 
-import * as tus from 'tus-js-client'
 import { createClient } from '@/lib/supabase/client'
 import { loadPdfjs } from '@/lib/pdfjs-laden'
+import { STANDAARD_UPLOAD_MAX, TE_GROOT, gewoneUpload, isTeGroot, tusUpload, type Voortgang } from '@/lib/grote-upload'
 
 /**
  * Een bestand voor een oplevering opladen, rechtstreeks van de browser naar
@@ -14,16 +14,7 @@ import { loadPdfjs } from '@/lib/pdfjs-laden'
  * overzichten nooit een video hoeven te laden.
  */
 
-export type Voortgang = { geladen: number; totaal: number; fase: 'voorbereiden' | 'opladen' | 'afronden' }
-
-const STANDAARD_UPLOAD_MAX = 5 * 1024 * 1024 * 1024
-
-function storageHost(): string {
-  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? '').replace(/\/$/, '')
-  // https://<ref>.supabase.co → https://<ref>.storage.supabase.co (aangeraden voor grote uploads)
-  return url.replace(/^https:\/\/([a-z0-9]+)\.supabase\.co$/i, 'https://$1.storage.supabase.co')
-}
-const anonKey = () => process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? ''
+export type { Voortgang }
 
 /** Een foto via een gewoon <img> (ook svg, dat createImageBitmap niet altijd leest). */
 function laadAlsImg(f: File): Promise<HTMLImageElement> {
@@ -110,46 +101,6 @@ export async function leesBeeld(f: File): Promise<{ poster: Blob | null; duur: n
   } catch { return leeg }
 }
 
-function tusUpload(f: File, bucket: string, pad: string, token: string, onVoortgang: (g: Voortgang) => void, signaal?: AbortSignal): Promise<void> {
-  return new Promise((ok, fout) => {
-    const upload = new tus.Upload(f, {
-      endpoint: `${storageHost()}/storage/v1/upload/resumable`,
-      retryDelays: [0, 3000, 5000, 10000, 20000, 30000],
-      headers: { 'x-signature': token, apikey: anonKey(), 'x-upsert': 'false' },
-      uploadDataDuringCreation: true,
-      // Elke poging krijgt een nieuw pad: nooit een oude upload (naar een ander pad) hervatten.
-      // Binnen één poging hervat tus wel zelf na een haperend netwerk (retryDelays).
-      storeFingerprintForResuming: false,
-      metadata: { bucketName: bucket, objectName: pad, contentType: f.type || 'application/octet-stream', cacheControl: '3600' },
-      chunkSize: 6 * 1024 * 1024, // vereist door Supabase
-      onProgress: (geladen, totaal) => onVoortgang({ geladen, totaal, fase: 'opladen' }),
-      onSuccess: () => ok(),
-      onError: (e) => fout(e),
-    })
-    signaal?.addEventListener('abort', () => { upload.abort(true).catch(() => null); fout(new DOMException('Gestopt', 'AbortError')) })
-    upload.start()
-  })
-}
-
-/** Terugval: gewone ondertekende upload (tot 5 GB), met voortgang via XHR. */
-function gewoneUpload(f: File, bucket: string, pad: string, token: string, onVoortgang: (g: Voortgang) => void, signaal?: AbortSignal): Promise<void> {
-  return new Promise((ok, fout) => {
-    const basis = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? '').replace(/\/$/, '')
-    const url = `${basis}/storage/v1/object/upload/sign/${bucket}/${pad.split('/').map(encodeURIComponent).join('/')}?token=${encodeURIComponent(token)}`
-    const xhr = new XMLHttpRequest()
-    xhr.open('PUT', url)
-    xhr.setRequestHeader('apikey', anonKey())
-    xhr.setRequestHeader('Authorization', `Bearer ${anonKey()}`)
-    xhr.setRequestHeader('x-upsert', 'false')
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onVoortgang({ geladen: e.loaded, totaal: e.total, fase: 'opladen' }) }
-    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? ok() : fout(new Error(`Opladen mislukt (${xhr.status}): ${xhr.responseText.slice(0, 200)}`)))
-    xhr.onerror = () => fout(new Error('Netwerkfout tijdens het opladen.'))
-    signaal?.addEventListener('abort', () => { xhr.abort(); fout(new DOMException('Gestopt', 'AbortError')) })
-    const fd = new FormData(); fd.append('cacheControl', '3600'); fd.append('', f)
-    xhr.send(fd)
-  })
-}
-
 export async function laadOpleveringBestandOp(o: { opleveringId: string; versieId: string; bestand: File; onVoortgang: (g: Voortgang) => void; signaal?: AbortSignal }): Promise<void> {
   const f = o.bestand
   o.onVoortgang({ geladen: 0, totaal: f.size, fase: 'voorbereiden' })
@@ -166,8 +117,7 @@ export async function laadOpleveringBestandOp(o: { opleveringId: string; versieI
     const { error } = await createClient().storage.from(j.bucket).uploadToSignedUrl(j.poster.pad, j.poster.token, beeld.poster, { contentType: 'image/jpeg', upsert: false })
     posterOk = !error
   }
-  const teGroot = (e: unknown) => /413|too large|maximum allowed size|exceeded/i.test(String((e as Error)?.message ?? e))
-  const TE_GROOT = 'Dit bestand is groter dan de limiet van de opslag. Zet in Supabase bij Storage > Settings de "Global file size limit" hoger (bv. 50 GB) en probeer opnieuw.'
+  const teGroot = isTeGroot
   const afbreken = () => fetch(`/api/admin/opleveringen/bestanden/${j.bestand_id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ afgebroken: true }) }).catch(() => null)
   try {
     await tusUpload(f, j.bucket, j.pad, j.token, o.onVoortgang, o.signaal)
