@@ -30,7 +30,7 @@ import { haalJson, uitGeheugen } from '@/lib/snel-laden'
  * over in het externe systeem en markeert het als gefactureerd.
  *
  * Daarom opent dit scherm op “Te factureren” (achterstallig bovenaan), met
- * bovenaan enkel aantal + totaal. Kosten, winst, marges en betalingen staan in
+ * bovenaan enkel aantal + totaal. Kosten, winst en marges staan in
  * een secundair blok; de kalender blijft beschikbaar als tweede weergave.
  */
 
@@ -133,7 +133,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
   const geselecteerdMoment = geselecteerd ? alle.find((m) => m.id === geselecteerd) ?? null : null
   const typen = useMemo(() => [...new Set(alle.map((m) => m.type))].sort(), [alle])
   const verantwoordelijken = useMemo(() => [...new Set(alle.map((m) => m.verantwoordelijke).filter((v): v is string => !!v))].sort(), [alle])
-  // Secundair: kosten, winst en betalingen van de gekozen maand.
+  // Secundair: kosten en winst van de gekozen maand.
   const maandMomenten = useMemo(() => gefilterd.filter((m) => m.datum >= maandBereik.van && m.datum <= maandBereik.tot), [gefilterd, maandBereik.van, maandBereik.tot])
   const fk = useMemo(() => faseKpi(maandMomenten), [maandMomenten])
   const res = useMemo(() => resultaat(maandMomenten), [maandMomenten])
@@ -323,7 +323,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
           <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-5 gap-2 pt-2 border-t border-gray-100">
             <div className="flex items-center gap-1 col-span-2"><input type="date" className={`${sel} flex-1`} value={filters.van} onChange={(e) => zet('van', e.target.value)} aria-label="Periode van" /><span className="text-xs text-gray-400">–</span><input type="date" className={`${sel} flex-1`} value={filters.tot} onChange={(e) => zet('tot', e.target.value)} aria-label="Periode tot" /></div>
             <select className={sel} value={filters.klant} onChange={(e) => zet('klant', e.target.value)}><option value="">Alle klanten</option>{(data?.klanten ?? []).map((k) => <option key={k.id} value={k.id}>{k.company_name}</option>)}</select>
-            <select className={sel} value={filters.status} onChange={(e) => zet('status', e.target.value as Filters['status'])}><option value="">Alle statussen</option>{PLANNER_STATUSSEN.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}</select>
+            <select className={sel} value={filters.status} onChange={(e) => zet('status', e.target.value as Filters['status'])}><option value="">Alle statussen</option>{PLANNER_STATUSSEN.filter((s) => s.key !== 'betaald').map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}</select>
             <select className={sel} value={filters.type} onChange={(e) => zet('type', e.target.value)}><option value="">Alle types</option>{typen.map((t) => <option key={t} value={t}>{t}</option>)}</select>
             <select className={sel} value={filters.terugkerend} onChange={(e) => zet('terugkerend', e.target.value as Filters['terugkerend'])}><option value="">Eenmalig en terugkerend</option><option value="eenmalig">Eenmalig</option><option value="terugkerend">Terugkerend</option></select>
             <select className={sel} value={filters.verantwoordelijke} onChange={(e) => zet('verantwoordelijke', e.target.value)}><option value="">Alle verantwoordelijken</option>{verantwoordelijken.map((v) => <option key={v} value={v}>{v}</option>)}</select>
@@ -470,20 +470,20 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
         </div>
       )}
 
-      {/* ── Secundair: kosten, winst en betalingen ── */}
+      {/* ── Secundair: kosten en winst ── */}
       <div className="card-base p-0 overflow-hidden">
         <button type="button" onClick={() => setToonDetails((x) => !x)} className="w-full flex items-center justify-between gap-2 px-4 py-3 text-sm font-medium text-gray-700 hover:bg-gray-50">
-          <span className="inline-flex items-center gap-2"><ChevronDown className={`h-4 w-4 transition-transform ${toonDetails ? '' : '-rotate-90'}`} />Details · kosten, winst en betalingen — <span className="capitalize">{maandNaam(ym)}</span></span>
+          <span className="inline-flex items-center gap-2"><ChevronDown className={`h-4 w-4 transition-transform ${toonDetails ? '' : '-rotate-90'}`} />Details · kosten en winst — <span className="capitalize">{maandNaam(ym)}</span></span>
           <span className="text-xs text-gray-500 font-normal">secundair</span>
         </button>
         {toonDetails && (
           <div className="px-4 pb-4 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {FASEN.map((f) => (
                 <div key={f} className={`rounded-xl border border-l-4 p-3 ${FASE_INFO[f].kaart} ${FASE_INFO[f].rand}`}>
-                  <div className="flex items-center justify-between text-[11px] font-medium text-gray-600"><span>{FASE_INFO[f].label}</span>{f === 'te_factureren' ? <Wallet className="h-3.5 w-3.5" /> : f === 'open' ? <Send className="h-3.5 w-3.5" /> : <CheckCircle2 className="h-3.5 w-3.5" />}</div>
+                  <div className="flex items-center justify-between text-[11px] font-medium text-gray-600"><span>{FASE_INFO[f].label}</span>{f === 'te_factureren' ? <Wallet className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}</div>
                   <div className={`text-xl font-bold mt-1 tabular-nums ${FASE_INFO[f].tekst}`}>{euro2(fk[f].bedrag)}</div>
-                  <div className="text-[11px] text-gray-500">{fk[f].aantal} item{fk[f].aantal === 1 ? '' : 's'}{f === 'open' && kpi.verwachtBinnenAantal > 0 && <> · verwacht binnen deze maand: {euro(kpi.verwachtBinnen)}</>}</div>
+                  <div className="text-[11px] text-gray-500">{fk[f].aantal} item{fk[f].aantal === 1 ? '' : 's'}</div>
                 </div>
               ))}
             </div>
@@ -492,7 +492,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
               <span>Kosten bij facturen <b className="tabular-nums text-red-600">{euro2(res.kosten)}</b></span>
               <span>Winst <b className={`tabular-nums ${res.winst < 0 ? 'text-red-600' : 'text-green-700'}`}>{euro2(res.winst)}</b>{res.marge !== null && <span className="text-xs text-gray-500"> · marge {res.marge}%</span>}</span>
             </div>
-            <p className="text-[11px] text-gray-500">Gefactureerd betekent niet automatisch betaald: betalingen duid je per item aan (Bekijken → Meer). Kosten log je per item via “Kosten en winst”.</p>
+            <p className="text-[11px] text-gray-500">Kosten log je per item via “Kosten en winst”.</p>
           </div>
         )}
       </div>

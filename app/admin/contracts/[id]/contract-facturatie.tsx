@@ -130,7 +130,8 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
   const verborgen = (afl?.items.length ?? 0) - (afl?.items.filter((i) => isActiefItem(i.status)).length ?? 0)
   const telling = useMemo(() => {
     const t: Partial<Record<AflStatus, number>> = {}
-    for (const i of afl?.items ?? []) t[i.status] = (t[i.status] ?? 0) + 1
+    // Een oude status betaald telt gewoon bij gefactureerd (één teller).
+    for (const i of afl?.items ?? []) { const k: AflStatus = i.status === 'betaald' ? 'verstuurd' : i.status; t[k] = (t[k] ?? 0) + 1 }
     return t
   }, [afl])
   const actieveWijzigingen = (afl?.wijzigingen ?? []).filter((x) => !x.verwijderd_op)
@@ -292,7 +293,7 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
         <div className="space-y-2">
           <div className="flex items-center gap-2 flex-wrap text-xs">
             <h3 className="text-sm font-semibold mr-1">Facturen</h3>
-            {(['te_factureren', 'verstuurd', 'betaald', 'gecrediteerd', 'geannuleerd'] as AflStatus[]).filter((s) => telling[s]).map((s) => (
+            {(['te_factureren', 'verstuurd', 'gecrediteerd', 'geannuleerd'] as AflStatus[]).filter((s) => telling[s]).map((s) => (
               <span key={s} className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-medium ${STATUS_CLS[s]}`}>{telling[s]} {AFL_STATUS_LABEL[s].toLowerCase()}</span>
             ))}
             {verborgen > 0 && <label className="flex items-center gap-1.5 cursor-pointer text-gray-500 ml-auto"><input type="checkbox" checked={toonAfgesloten} onChange={(e) => setToonAfgesloten(e.target.checked)} />Toon geannuleerd en gecrediteerd ({verborgen})</label>}

@@ -1,5 +1,5 @@
-// Facturenlijst: Te factureren → Verstuurd → Betaald. Knoppen, terugdraaien,
-// en drie overzichtskaarten die nooit dubbel tellen.
+// Facturenlijst: Te factureren → Gefactureerd (betaald volgt de boekhouding,
+// niet de app). Knoppen, terugdraaien, en overzichtskaarten die nooit dubbel tellen.
 //
 //   npx tsx tests/factuur-fasen.test.ts
 
@@ -27,20 +27,20 @@ console.log('\nFacturen — fasen en knoppen\n')
 test('1. Elke status valt in precies één fase; geannuleerd in geen', () => {
   for (const s of ['gepland', 'te_versturen', 'controle_vereist', 'achterstallig'] as PlannerStatus[]) assert.equal(faseVan({ status: s }), 'te_factureren', s)
   assert.equal(faseVan({ status: 'verstuurd' }), 'open')
-  assert.equal(faseVan({ status: 'betaald' }), 'betaald')
+  assert.equal(faseVan({ status: 'betaald' }), 'open', 'een oude status betaald leest als gefactureerd')
   assert.equal(faseVan({ status: 'geannuleerd' }), null)
   assert.equal(faseVan({ status: 'gecrediteerd' }), null)
 })
 
-test('2. Knoppen volgen de volgorde: verstuurd → betaald → niets', () => {
+test('2. Knoppen volgen de volgorde: gefactureerd → niets (geen betaald-knop)', () => {
   assert.equal(volgendeStap(m('a', 'gepland', 1))?.label, 'Markeren als gefactureerd')
-  assert.equal(volgendeStap(m('a', 'verstuurd', 1))?.label, 'Markeren als betaald')
+  assert.equal(volgendeStap(m('a', 'verstuurd', 1)), null)
   assert.equal(volgendeStap(m('a', 'betaald', 1)), null)
   assert.equal(volgendeStap(m('a', 'geannuleerd', 1)), null)
 })
 
-test('3. Terugdraaien: betaald → verstuurd, verstuurd → te factureren', () => {
-  assert.equal(vorigeStap(m('a', 'betaald', 1))?.actie, 'onbetaald')
+test('3. Terugdraaien: gefactureerd (ook een oude status betaald) → te factureren', () => {
+  assert.equal(vorigeStap(m('a', 'betaald', 1))?.actie, 'heropen')
   assert.equal(vorigeStap(m('a', 'verstuurd', 1))?.actie, 'heropen')
   assert.equal(vorigeStap(m('a', 'gepland', 1)), null)
 })
@@ -48,38 +48,33 @@ test('3. Terugdraaien: betaald → verstuurd, verstuurd → te factureren', () =
 test('4. WAM-termijnen krijgen geen knoppen (die beheer je in Vesting)', () => {
   assert.equal(volgendeStap(m('w', 'gepland', 1, { bron: 'wam' })), null)
   assert.equal(vorigeStap(m('w', 'betaald', 1, { bron: 'wam' })), null)
-  assert.ok(volgendeStap(m('r', 'verstuurd', 1, { bron: 'recurring' })))
+  assert.ok(volgendeStap(m('r', 'gepland', 1, { bron: 'recurring' })))
 })
 
-test('5. Kaarten tellen nooit dubbel: betaald enkel bij Betaald', () => {
+test('5. Kaarten tellen nooit dubbel: een oude status betaald telt bij Gefactureerd', () => {
   const k = faseKpi([m('a', 'gepland', 100), m('b', 'achterstallig', 50), m('c', 'verstuurd', 200), m('d', 'betaald', 300), m('e', 'geannuleerd', 999)])
   assert.deepEqual(k.te_factureren, { bedrag: 150, aantal: 2 })
-  assert.deepEqual(k.open, { bedrag: 200, aantal: 1 })
-  assert.deepEqual(k.betaald, { bedrag: 300, aantal: 1 })
-  assert.equal(k.te_factureren.bedrag + k.open.bedrag + k.betaald.bedrag, 650)
+  assert.deepEqual(k.open, { bedrag: 500, aantal: 2 })
+  assert.equal(k.te_factureren.bedrag + k.open.bedrag, 650)
 })
 
 test('6. Lokale stap: status en datum meteen bijgewerkt, terugdraaien wist de datum', () => {
   const v = naStap(m('a', 'gepland', 1, { datum: '2026-09-30' }), 'verstuurd', VANDAAG)
   assert.equal(v.status, 'verstuurd'); assert.equal(v.verzonden_op, VANDAAG)
-  const b = naStap(v, 'betaald', VANDAAG)
-  assert.equal(b.status, 'betaald'); assert.equal(b.betaald_op, VANDAAG)
-  const o = naStap(b, 'onbetaald', VANDAAG)
-  assert.equal(o.status, 'verstuurd'); assert.equal(o.betaald_op, null)
-  const h = naStap(o, 'heropen', VANDAAG)
+  const h = naStap(v, 'heropen', VANDAAG)
   assert.equal(h.status, 'gepland'); assert.equal(h.verzonden_op, null)
   assert.equal(naStap(m('x', 'verstuurd', 1, { datum: '2026-09-01' }), 'heropen', VANDAAG).status, 'achterstallig')
 })
 
 test('7. Filter per fase ("klik op de kaart")', () => {
   const set = [m('a', 'gepland', 1), m('b', 'verstuurd', 1), m('c', 'betaald', 1)]
-  assert.deepEqual(pasFiltersToe(set, { ...LEEG_FILTERS, fase: 'open' }, VANDAAG).map((x) => x.id), ['b'])
-  assert.deepEqual(pasFiltersToe(set, { ...LEEG_FILTERS, fase: 'betaald' }, VANDAAG).map((x) => x.id), ['c'])
+  assert.deepEqual(pasFiltersToe(set, { ...LEEG_FILTERS, fase: 'open' }, VANDAAG).map((x) => x.id), ['b', 'c'])
+  assert.deepEqual(pasFiltersToe(set, { ...LEEG_FILTERS, status: 'verstuurd' }, VANDAAG).map((x) => x.id), ['b', 'c'], 'filter Gefactureerd toont ook een oude status betaald')
   assert.equal(pasFiltersToe(set, LEEG_FILTERS, VANDAAG).length, 3)
 })
 
-test('8. Betaald valt onder gefactureerd, maar blijft een apart gegeven', () => {
-  assert.equal(STATUS_INFO.betaald.label, 'Gefactureerd · betaald')
+test('8. Een oude status betaald leest gewoon als Gefactureerd', () => {
+  assert.equal(STATUS_INFO.betaald.label, 'Gefactureerd')
 })
 
 test('9. Omzet, kosten en winst per factuur; geannuleerd telt niet mee', () => {
