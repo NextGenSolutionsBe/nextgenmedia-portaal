@@ -17,13 +17,13 @@ export const PLANNER_STATUSSEN: { key: PlannerStatus; label: string; cls: string
   //  · te factureren  = wit met donkere tekst
   //  · achterstallig  = opvallend oranje badge
   //  · gegevens ontbreken = amber rand
-  //  · gefactureerd   = donkergroen (#166534) met witte tekst — betaald blijft een apart gegeven
+  //  · gefactureerd   = donkergroen (#166534) met witte tekst; een oude status 'betaald' leest ook gewoon als gefactureerd
   //  · geannuleerd    = neutraal grijs, telt nergens mee
   { key: 'gepland', label: 'Te factureren', cls: 'bg-white text-gray-900 border-gray-300', stip: 'bg-gray-400' },
   { key: 'te_versturen', label: 'Te factureren · vandaag', cls: 'bg-white text-gray-900 border-gray-900', stip: 'bg-gray-900' },
   { key: 'controle_vereist', label: 'Gegevens ontbreken', cls: 'bg-white text-amber-800 border-amber-500', stip: 'bg-amber-500' },
   { key: 'verstuurd', label: 'Gefactureerd', cls: 'bg-[#166534] text-white border-[#166534]', stip: 'bg-[#166534]' },
-  { key: 'betaald', label: 'Gefactureerd · betaald', cls: 'bg-[#166534] text-white border-[#166534]', stip: 'bg-[#166534]' },
+  { key: 'betaald', label: 'Gefactureerd', cls: 'bg-[#166534] text-white border-[#166534]', stip: 'bg-[#166534]' },
   { key: 'achterstallig', label: 'Achterstallig', cls: 'bg-orange-500 text-white border-orange-600', stip: 'bg-orange-500' },
   { key: 'geannuleerd', label: 'Geannuleerd', cls: 'bg-gray-100 text-gray-500 border-gray-200', stip: 'bg-gray-300' },
   { key: 'gecrediteerd', label: 'Geannuleerd (gecrediteerd)', cls: 'bg-gray-100 text-gray-500 border-gray-200', stip: 'bg-gray-300' },
@@ -262,30 +262,29 @@ export function maandKpi(momenten: Moment[], ym: string): MaandKpi {
   return { teFactureren: r(teFactureren), teFacturerenAantal: nTe, verstuurd: r(verstuurd), verstuurdAantal: nV, gepland: r(teFactureren + verstuurd), verwachtBinnen: r(verwacht), verwachtBinnenAantal: nW }
 }
 
-// ── Facturatiefase: de drie stappen van de facturenlijst ────────────────────
+// ── Facturatiefase: de twee stappen van de facturenlijst ────────────────────
 //
-// Te factureren → Verstuurd → Betaald. Elke factuur zit in precies één fase
-// (geannuleerd in geen enkele), zodat de drie overzichtskaarten nooit dubbel
-// tellen: een betaalde factuur hoort enkel bij "Betaald".
-export type Fase = 'te_factureren' | 'open' | 'betaald'
-export const FASEN: Fase[] = ['te_factureren', 'open', 'betaald']
+// Te factureren → Gefactureerd. Of een factuur betaald is, volgt de boekhouding,
+// niet de app (29 nov 2026): een factuur met de oude status 'betaald' telt
+// gewoon als gefactureerd. Elke factuur zit in precies één fase (geannuleerd in
+// geen enkele), zodat de overzichtskaarten nooit dubbel tellen.
+export type Fase = 'te_factureren' | 'open'
+export const FASEN: Fase[] = ['te_factureren', 'open']
 export const FASE_INFO: Record<Fase, { label: string; kort: string; rij: string; rand: string; tekst: string; kaart: string; stip: string }> = {
   te_factureren: { label: 'Te factureren', kort: 'Te factureren', rij: 'bg-white', rand: 'border-l-gray-300', tekst: 'text-gray-900', kaart: 'border-gray-300 bg-white', stip: 'bg-gray-400' },
-  open: { label: 'Gefactureerd – nog niet betaald', kort: 'Gefactureerd', rij: 'bg-[#166534] text-white', rand: 'border-l-[#14532d]', tekst: 'text-[#166534]', kaart: 'border-green-700 bg-green-50', stip: 'bg-[#166534]' },
-  betaald: { label: 'Gefactureerd & betaald', kort: 'Gefactureerd · betaald', rij: 'bg-[#166534] text-white', rand: 'border-l-[#14532d]', tekst: 'text-[#166534]', kaart: 'border-green-800 bg-green-100', stip: 'bg-[#14532d]' },
+  open: { label: 'Gefactureerd', kort: 'Gefactureerd', rij: 'bg-[#166534] text-white', rand: 'border-l-[#14532d]', tekst: 'text-[#166534]', kaart: 'border-green-700 bg-green-50', stip: 'bg-[#166534]' },
 }
 
 export function faseVan(m: Pick<Moment, 'status'>): Fase | null {
   if (OPEN_STATUSSEN.includes(m.status)) return 'te_factureren'
-  if (m.status === 'verstuurd') return 'open'
-  if (m.status === 'betaald') return 'betaald'
+  if (m.status === 'verstuurd' || m.status === 'betaald') return 'open'
   return null
 }
 
 export type FaseKpi = Record<Fase, { bedrag: number; aantal: number }>
 /** Bedrag (excl. btw) en aantal per fase. Geannuleerd telt nergens mee. */
 export function faseKpi(momenten: Moment[]): FaseKpi {
-  const uit: FaseKpi = { te_factureren: { bedrag: 0, aantal: 0 }, open: { bedrag: 0, aantal: 0 }, betaald: { bedrag: 0, aantal: 0 } }
+  const uit: FaseKpi = { te_factureren: { bedrag: 0, aantal: 0 }, open: { bedrag: 0, aantal: 0 } }
   for (const m of momenten) {
     const f = faseVan(m)
     if (!f) continue
@@ -296,24 +295,22 @@ export function faseKpi(momenten: Moment[]): FaseKpi {
   return uit
 }
 
-export type StapActie = 'verstuurd' | 'betaald' | 'heropen' | 'onbetaald'
+export type StapActie = 'verstuurd' | 'heropen'
 /** Bronnen waarvan de lijst zelf de status mag bijwerken (WAM beheer je in Vesting). */
 const LIJST_BRONNEN: Bron[] = ['invoice', 'recurring']
 
-/** De knop voor de volgende stap: "Markeren als verstuurd" of "Markeren als betaald". */
+/** De knop voor de volgende stap: "Markeren als gefactureerd". Gefactureerd is de laatste stap. */
 export function volgendeStap(m: Pick<Moment, 'status' | 'bron'>): { actie: StapActie; label: string } | null {
   if (!LIJST_BRONNEN.includes(m.bron)) return null
   const f = faseVan(m)
   if (f === 'te_factureren') return { actie: 'verstuurd', label: 'Markeren als gefactureerd' }
-  if (f === 'open') return { actie: 'betaald', label: 'Markeren als betaald' }
   return null
 }
 
-/** Een foutieve stap terugdraaien: betaald → verstuurd, verstuurd → te factureren. */
+/** Een foutieve stap terugdraaien: gefactureerd → te factureren. */
 export function vorigeStap(m: Pick<Moment, 'status' | 'bron'>): { actie: StapActie; label: string; naar: string } | null {
   if (!LIJST_BRONNEN.includes(m.bron)) return null
   const f = faseVan(m)
-  if (f === 'betaald') return { actie: 'onbetaald', label: 'Betaling terugdraaien', naar: 'Gefactureerd – nog niet betaald' }
   if (f === 'open') return { actie: 'heropen', label: 'Terugzetten naar te factureren', naar: 'Te factureren' }
   return null
 }
@@ -321,8 +318,6 @@ export function vorigeStap(m: Pick<Moment, 'status' | 'bron'>): { actie: StapAct
 /** Een status meteen lokaal bijwerken (zonder herladen), tot de server de nieuwe lijst stuurt. */
 export function naStap(m: Moment, actie: StapActie, vandaag: string): Moment {
   if (actie === 'verstuurd') return { ...m, status: 'verstuurd', ruweStatus: 'verstuurd', verzonden_op: vandaag }
-  if (actie === 'betaald') return { ...m, status: 'betaald', ruweStatus: 'betaald', betaald_op: vandaag }
-  if (actie === 'onbetaald') return { ...m, status: 'verstuurd', ruweStatus: 'verstuurd', betaald_op: null }
   const status = bepaalStatus({ ruweStatus: 'te_versturen', datum: m.datum, ontbrekend: m.ontbrekend, vandaag, contractStatus: m.contract_status })
   return { ...m, status, ruweStatus: 'te_versturen', verzonden_op: null, verzonden_door: null, betaald_op: null }
 }
@@ -368,7 +363,8 @@ export function pasFiltersToe(momenten: Moment[], f: Filters, vandaag: string): 
     if (f.tot && m.datum > f.tot) return false
     if (f.klant && m.client_id !== f.klant) return false
     if (f.project && !`${m.klant} ${m.project ?? ''} ${m.dienst ?? ''} ${m.contract_titel ?? ''} ${m.omschrijving ?? ''} ${m.opmerking ?? ''}`.toLowerCase().includes(f.project.toLowerCase())) return false
-    if (f.status && m.status !== f.status) return false
+    // Een oude status 'betaald' leest als gefactureerd: de filter Gefactureerd toont ze ook.
+    if (f.status && m.status !== f.status && !(f.status === 'verstuurd' && m.status === 'betaald')) return false
     if (f.type && m.type !== f.type) return false
     if (f.terugkerend === 'terugkerend' && !m.terugkerend) return false
     if (f.terugkerend === 'eenmalig' && m.terugkerend) return false

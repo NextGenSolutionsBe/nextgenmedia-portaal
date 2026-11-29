@@ -2,13 +2,13 @@
 
 import { useState, type ReactNode } from 'react'
 import Link from 'next/link'
-import { X, RotateCcw, Send, CalendarClock, Ban, Eye, Pencil, FilePlus2, Loader2, AlertTriangle, Repeat, Plus, Wallet, CheckCircle2, Clock } from 'lucide-react'
+import { X, RotateCcw, Send, CalendarClock, Ban, Eye, Pencil, FilePlus2, Loader2, AlertTriangle, Repeat, Plus, CheckCircle2, Clock } from 'lucide-react'
 import { Bevestig, INP } from '@/app/admin/instellingen/ui'
 import { STATUS_INFO, HERKOMST_LABEL, datumLang, datumNl, euro2, isDatum, type Moment } from '@/lib/facturatie/planner-model'
 import { ReeksBewerken, MaandBedrag } from './reeks-bewerken'
 import { KilometerCheck } from '../kilometer-check'
 
-export type Actie = 'verstuurd' | 'verplaats' | 'annuleer' | 'heropen' | 'betaald' | 'onbetaald'
+export type Actie = 'verstuurd' | 'verplaats' | 'annuleer' | 'heropen'
 export type ActieUitvoerder = (actie: Actie, moment: Moment, extra?: { datum?: string }) => Promise<boolean>
 
 function Rij({ label, children }: { label: string; children: ReactNode }) {
@@ -102,8 +102,6 @@ export function PlannerDetail({ moment: m, onSluit, onActie, bezig, onOpenFactuu
           {!isFactuur && !isReeks && a.aanpassenUrl && <Link href={a.aanpassenUrl} prefetch={false} className="btn-secondary text-xs"><Pencil className="h-3.5 w-3.5" />Aanpassen</Link>}
           {a.voorbereidenUrl && <Link href={a.voorbereidenUrl} prefetch={false} className="btn-secondary text-xs"><FilePlus2 className="h-3.5 w-3.5" />Factuur voorbereiden</Link>}
           {a.kanVerstuurd && <button type="button" disabled={bezig || kmVoor !== m.id} title={kmVoor !== m.id ? 'Vink eerst de kilometervergoeding aan' : undefined} onClick={() => onActie('verstuurd', m)} className="btn-primary text-xs">{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}Markeren als verstuurd</button>}
-          {(m.bron === 'invoice' || m.bron === 'recurring') && m.status === 'verstuurd' && <button type="button" disabled={bezig} onClick={() => onActie('betaald', m)} className="btn-primary text-xs bg-emerald-700 hover:bg-emerald-800 text-white border-emerald-700"><Wallet className="h-3.5 w-3.5" />Markeren als betaald</button>}
-          {(m.bron === 'invoice' || m.bron === 'recurring') && m.status === 'betaald' && <button type="button" disabled={bezig} onClick={() => onActie('onbetaald', m)} className="btn-secondary text-xs"><RotateCcw className="h-3.5 w-3.5" />Betaling terugdraaien</button>}
           {a.kanVerplaatsen && <button type="button" disabled={bezig} onClick={() => setVerplaatsen((v) => !v)} className="btn-secondary text-xs"><CalendarClock className="h-3.5 w-3.5" />Facturatiedatum verplaatsen</button>}
           {(m.bron === 'invoice' || m.bron === 'recurring') && ['verstuurd', 'betaald', 'geannuleerd', 'gecrediteerd'].includes(m.status) && <button type="button" disabled={bezig} onClick={() => onActie('heropen', m)} className="btn-secondary text-xs"><RotateCcw className="h-3.5 w-3.5" />Terug naar te factureren</button>}
           {a.kanAnnuleren && <button type="button" disabled={bezig} onClick={() => setVraagAnnuleer(true)} className="btn-secondary text-xs text-red-600"><Ban className="h-3.5 w-3.5" />Annuleren</button>}
@@ -117,7 +115,7 @@ export function PlannerDetail({ moment: m, onSluit, onActie, bezig, onOpenFactuu
             </div>
             <button type="button" disabled={bezig || !isDatum(nieuweDatum) || nieuweDatum === m.datum} onClick={async () => { const ok = await onActie('verplaats', m, { datum: nieuweDatum }); if (ok) setVerplaatsen(false) }} className="btn-primary text-xs">Verplaatsen</button>
             <button type="button" onClick={() => setVerplaatsen(false)} className="btn-secondary text-xs">Annuleren</button>
-            {(m.status === 'verstuurd' || m.status === 'betaald') && <p className="w-full text-[11px] text-gray-500">Ook een verstuurde of betaalde factuur mag van datum veranderen; de nieuwe datum staat meteen in Facturen en op het contract.</p>}
+            {(m.status === 'verstuurd' || m.status === 'betaald') && <p className="w-full text-[11px] text-gray-500">Ook een verstuurde factuur mag van datum veranderen; de nieuwe datum staat meteen in Facturen en op het contract.</p>}
           </div>
         )}
         {!a.kanVerstuurd && !a.kanVerplaatsen && !a.kanAnnuleren && m.bron === 'wam' && <p className="text-[11px] text-gray-500">WAM-termijnen beheer je in Vesting → WAM-portefeuille.</p>}

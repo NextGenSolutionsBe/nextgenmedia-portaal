@@ -10,7 +10,7 @@ import { opvolgMedewerkers } from '@/lib/team/medewerkers-server'
 // De weergave Alles / Media / Solutions (zijbalk) geldt ook hier.
 export async function OpvolgingPanel({ modules = null, userId = null }: { modules?: string[] | null; userId?: string | null }) {
   const [weergave, ik] = await Promise.all([leesBedrijfFilter(userId), leesAdminIdentiteit().catch(() => null)])
-  // Wie bekijkt het: sommige blokken staan enkel bij één persoon (bv. onbetaalde facturen bij wie de betalingen bewaakt).
+  // Wie bekijkt het (de naam gaat mee voor blokken die enkel bij één persoon horen).
   const [groepen, team] = await Promise.all([
     buildOpvolging(modules, weergave, { ikNaam: ik?.naam ?? null }),
     // Medewerkers (versie 3, fase 4), enkel voor zaakvoerders: 1-op-1's, verlof, controles en gebroken afspraken.
