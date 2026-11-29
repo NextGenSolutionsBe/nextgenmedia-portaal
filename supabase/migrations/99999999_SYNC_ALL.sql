@@ -10098,3 +10098,31 @@ ON CONFLICT (id) DO NOTHING;
 -- (datum, naam, btw-nummer …), als { label: waarde }. Welke velden van ons zijn,
 -- staat in detected_fields (wie = 'ons'). Additief.
 ALTER TABLE public.contracts ADD COLUMN IF NOT EXISTS ons_veld_waarden jsonb;
+
+-- ── Werkopdrachten ronde 2 (29 nov 2026): links, tussentijds werk en feedback ──
+-- Bestanden zonder eigen limiet (de globale limiet van de opslag geldt, zoals bij opleveringen).
+UPDATE storage.buckets SET file_size_limit = NULL WHERE id = 'werkopdrachten' AND file_size_limit IS NOT NULL;
+-- Links bij de briefing (YouTube, Drive, WeTransfer …): [{ titel, url }].
+ALTER TABLE public.werkopdrachten ADD COLUMN IF NOT EXISTS links jsonb NOT NULL DEFAULT '[]'::jsonb;
+-- Updates: een notitie, tussentijds werk of een feedbackvraag, eventueel bij een fase.
+CREATE TABLE IF NOT EXISTS public.werkopdracht_updates (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  werkopdracht_id uuid NOT NULL REFERENCES public.werkopdrachten(id) ON DELETE CASCADE,
+  fase_id uuid REFERENCES public.werkopdracht_fases(id) ON DELETE SET NULL,
+  van text NOT NULL CHECK (van IN ('team','medewerker')),
+  personeel_id uuid REFERENCES public.personeel(id) ON DELETE SET NULL,
+  door_naam text,
+  tekst text,
+  links jsonb NOT NULL DEFAULT '[]'::jsonb,
+  feedback text CHECK (feedback IN ('gevraagd','gegeven')),
+  oordeel text CHECK (oordeel IN ('goed','aanpassen')),
+  reacties jsonb NOT NULL DEFAULT '[]'::jsonb,
+  verwijderd_op timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS werkopdracht_updates_wo ON public.werkopdracht_updates (werkopdracht_id, created_at DESC) WHERE verwijderd_op IS NULL;
+CREATE INDEX IF NOT EXISTS werkopdracht_updates_feedback ON public.werkopdracht_updates (feedback) WHERE feedback = 'gevraagd' AND verwijderd_op IS NULL;
+ALTER TABLE public.werkopdracht_updates ENABLE ROW LEVEL SECURITY;
+-- Een bestand kan bij een update horen (tussentijds werk).
+ALTER TABLE public.werkopdracht_bestanden ADD COLUMN IF NOT EXISTS update_id uuid REFERENCES public.werkopdracht_updates(id) ON DELETE SET NULL;

@@ -12,7 +12,7 @@ import { NieuwVenster } from './nieuw-venster'
 
 type Wo = {
   id: string; titel: string; status: WoStatus; prioriteit: string; klant: string | null; project: string | null
-  deadline_op: string | null; geschatte_uren: number | null; taken: number; klaar: number; teLaatTaken: number; minuten: number
+  deadline_op: string | null; geschatte_uren: number | null; taken: number; klaar: number; teLaatTaken: number; minuten: number; feedbackOpen?: number
   mensen: (MensOp & { id: string })[]; updated_at: string; opgeleverd_op: string | null
 }
 type Antwoord = { werkopdrachten: Wo[]; medewerkers: Mens[]; urenPerPersoon: Record<string, { week: number; maand: number }> }
@@ -114,6 +114,7 @@ function Kaart({ w }: { w: Wo }) {
         {w.minuten > 0 && <span className="text-[11px] text-gray-500 inline-flex items-center gap-0.5"><Clock className="h-3 w-3" />{duur(w.minuten)}{w.geschatte_uren ? `/${String(w.geschatte_uren).replace('.', ',')}u` : ''}</span>}
         {dl && w.status !== 'afgerond' && <span className={`text-[11px] inline-flex items-center gap-0.5 ${laat ? 'text-red-600 font-medium' : 'text-gray-500'}`}><CalendarDays className="h-3 w-3" />{dl}</span>}
         {w.teLaatTaken > 0 && <span className="text-[11px] text-red-600">{w.teLaatTaken} taak te laat</span>}
+        {(w.feedbackOpen ?? 0) > 0 && <span className="text-[11px] rounded-full bg-amber-100 px-1.5 text-amber-900">Feedback gevraagd</span>}
       </div>
     </Link>
   )

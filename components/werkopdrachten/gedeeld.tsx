@@ -4,14 +4,17 @@
  * Gedeelde bouwstenen van Werkopdrachten (admin en Mijn werk): types, de API,
  * een persoon met foto en kleine labels. Zie lib/werkopdrachten/model.ts.
  */
-import type { TaakStatus, WoStatus } from '@/lib/werkopdrachten/model'
+import type { Link, Oordeel, Reactie, TaakStatus, WoStatus } from '@/lib/werkopdrachten/model'
+import { laadOpNaarLink, type Voortgang } from '@/lib/grote-upload'
 
 export type Mens = { id: string; voornaam: string; achternaam: string | null; functie: string | null; foto: string | null }
 export type Taak = { id: string; fase_id: string | null; titel: string; beschrijving: string | null; status: TaakStatus; personeel_id: string | null; deadline: string | null; geschatte_min: number | null; volgorde: number; klaar_op: string | null; gemaakt_door: string | null; created_at: string }
 export type Fase = { id: string; naam: string; volgorde: number; deadline: string | null; klaar_op: string | null }
-export type Bestand = { id: string; taak_id: string | null; naam: string; type: string | null; grootte: number | null; van: 'team' | 'medewerker'; door_naam: string | null; personeel_id: string | null; intern: boolean; bij_oplevering: boolean; created_at: string }
+export type Bestand = { id: string; taak_id: string | null; update_id?: string | null; naam: string; type: string | null; grootte: number | null; van: 'team' | 'medewerker'; door_naam: string | null; personeel_id: string | null; intern: boolean; bij_oplevering: boolean; created_at: string }
 export type Uur = { id: string; taak_id: string | null; personeel_id: string; datum: string; minuten: number; wat: string; door_naam: string | null; created_at: string }
 export type Gebeurtenis = { id: string; soort: string; tekst: string; van: 'team' | 'medewerker' | 'systeem'; door_naam: string | null; personeel_id: string | null; created_at: string }
+export type Update = { id: string; fase_id: string | null; van: 'team' | 'medewerker'; personeel_id: string | null; door_naam: string | null; tekst: string | null; links: Link[]; feedback: 'gevraagd' | 'gegeven' | null; oordeel: Oordeel | null; reacties: Reactie[]; created_at: string; updated_at: string }
+export type { Link }
 export type MensOp = { personeel_id: string; status: 'aangeboden' | 'geaccepteerd' | 'geweigerd'; reden?: string | null; info: Mens | null }
 
 export type Api = {
@@ -36,6 +39,18 @@ export function maakApi(basis: '/api/admin/werkopdrachten' | '/api/team/werkopdr
     },
   }
 }
+
+/**
+ * Eén bestand opladen bij een werkopdracht (of bij een update): uploadlink van
+ * de server, dan rechtstreeks naar de opslag (groot = hervatbaar), dan bewaren.
+ * Geen limiet van de app; de globale limiet van de opslag geldt.
+ */
+export async function laadBestandOp(api: Api, woId: string, f: File, opties: { updateId?: string | null; onVoortgang?: (g: Voortgang) => void } = {}): Promise<void> {
+  const link = await api.post<{ pad: string; token: string; bucket: string }>({ actie: 'bestand.link', id: woId, naam: f.name, grootte: f.size })
+  await laadOpNaarLink({ bestand: f, bucket: link.bucket, pad: link.pad, token: link.token, onVoortgang: opties.onVoortgang })
+  await api.post({ actie: 'bestand.bewaar', id: woId, pad: link.pad, naam: f.name, type: f.type, grootte: f.size, update_id: opties.updateId ?? null })
+}
+export const procent = (g: Voortgang | null) => (g && g.totaal ? Math.round((g.geladen / g.totaal) * 100) : 0)
 
 export function Gezicht({ mens, maat = 28, ring }: { mens: Mens | null | undefined; maat?: number; ring?: string }) {
   const init = mens ? `${mens.voornaam[0] ?? ''}${mens.achternaam?.[0] ?? ''}`.toUpperCase() : '?'
