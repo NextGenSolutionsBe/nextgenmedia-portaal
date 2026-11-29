@@ -14,13 +14,13 @@ export type VeldWie = 'klant' | 'ons'
 type MetWie = { wie?: unknown }
 type Veld = { label: string; type: string; required?: boolean; wie?: unknown }
 
-export const isOnsVeld = (f: MetWie): boolean => f.wie === 'ons'
+export const isOnsVeld = (f: object): boolean => (f as MetWie).wie === 'ons'
 
 /** Enkel wat de klant invult (ook de handtekeningvelden). */
-export const klantVelden = <T extends MetWie>(velden: T[]): T[] => velden.filter((f) => !isOnsVeld(f))
+export const klantVelden = <T extends object>(velden: T[]): T[] => velden.filter((f) => !isOnsVeld(f))
 
 /** Wat wij invullen, zonder handtekeningvelden (onze handtekening is het gele blok). */
-export const onsVelden = <T extends MetWie & { type: string }>(velden: T[]): T[] => velden.filter((f) => isOnsVeld(f) && f.type !== 'signature')
+export const onsVelden = <T extends { type: string }>(velden: T[]): T[] => velden.filter((f) => isOnsVeld(f) && f.type !== 'signature')
 
 /** Snelle keuzes in de editor en bij het tegentekenen. */
 export const ONS_SNELLE_VELDEN: { label: string; type: ContractField['type'] }[] = [

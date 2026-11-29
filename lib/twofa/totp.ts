@@ -6,7 +6,9 @@ import { Secret, TOTP } from 'otpauth'
  * 1Password en elke andere standaard authenticator-app.
  *
  *  · 6 cijfers, periode 30 s, SHA-1 (de standaard die alle apps ondersteunen)
- *  · venster ±1 stap (30 s klokverschil) — het minimum dat in de praktijk nodig is
+ *  · venster ±2 stappen (29 nov 2026; was ±1): een code die net verspringt terwijl je
+ *    typt, of een gsm waarvan de klok een halve minuut afwijkt, blijft werken. Raden
+ *    blijft afgeschermd door de pogingslimiet (5 foute per 5 minuten).
  *  · replay: controleerTotp geeft het TIJDSTAP-nummer terug; de aanroeper aanvaardt
  *    enkel een stap die groter is dan de laatst gebruikte (zie kern.ts).
  */
@@ -14,7 +16,7 @@ import { Secret, TOTP } from 'otpauth'
 export const TOTP_ISSUER = 'NextGen'
 export const TOTP_CIJFERS = 6
 export const TOTP_PERIODE = 30
-export const TOTP_VENSTER = 1
+export const TOTP_VENSTER = 2
 
 /** Nieuw geheim: 20 cryptografisch willekeurige bytes (160 bit), als base32. */
 export function nieuwGeheim(): string {

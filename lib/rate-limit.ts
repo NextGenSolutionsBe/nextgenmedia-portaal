@@ -59,6 +59,28 @@ export async function rateLimit(
   }
 }
 
+/**
+ * Enkel kijken (niets meetellen): zit deze sleutel nog onder de limiet? Voor
+ * codes en wachtwoorden tellen we pas een MISLUKTE poging (`telPoging`), zodat
+ * wie juist inlogt of een actie bevestigt nooit vastloopt.
+ */
+export async function rateLimitKijk(key: string, opts: { limit: number; windowSec: number; failClosed?: boolean }): Promise<boolean> {
+  try {
+    const admin = createAdminSupabaseClient()
+    const since = new Date(Date.now() - opts.windowSec * 1000).toISOString()
+    const { count, error } = await admin.from('rate_limit_hits').select('id', { count: 'exact', head: true }).eq('key', key).gte('created_at', since)
+    if (error) return !opts.failClosed
+    return (count ?? 0) < opts.limit
+  } catch {
+    return !opts.failClosed
+  }
+}
+
+/** Eén (mislukte) poging meetellen. */
+export async function telPoging(key: string): Promise<void> {
+  try { await createAdminSupabaseClient().from('rate_limit_hits').insert({ key, created_at: new Date().toISOString() }) } catch { /* een teller mag nooit iets breken */ }
+}
+
 /** Oude tellers opruimen (aangeroepen vanuit een cron; houdt de tabel klein). */
 export async function pruneRateLimits(olderThanSec = 24 * 3600): Promise<number> {
   try {
