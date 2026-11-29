@@ -52,6 +52,9 @@ export async function doorgeven(admin: Admin, b: Record<string, unknown>, door: 
     const id = (data as { id: string }).id
     await admin.from('ngs_deal_notities').insert({ deal_id: id, tekst: `Doorgegeven door ${wie} vanuit NextGenMedia`, soort: 'systeem', door: wie })
     if (opdrachtId) await voegNotitieToe(admin, opdrachtId, `Doorgegeven aan NextGenSolutions: ${wat}`, 'systeem', { id: null, naam: wie, email: door.email })
+    // Projecten = één overzicht: de deal krijgt meteen zijn eigen kaart in Opvolging.
+    const { zorgVoorDealKaart } = await import('./deal-kaarten-server')
+    await zorgVoorDealKaart(admin, id)
     return { naar, id }
   }
   if (!verantwoordelijke) throw new DoorgevenFout('Kies wie het opvolgt.')

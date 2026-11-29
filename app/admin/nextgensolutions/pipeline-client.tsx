@@ -82,7 +82,10 @@ export function PipelineClient({ begin, vandaag, openDeal }: { begin: NgsData; v
   const zichtbaar = useMemo(() => data.deals.filter((d) => zoekDeal(d, zoek) && (!wie || d.verantwoordelijke === wie)), [data.deals, zoek, wie])
   const grens = new Date(Date.parse(`${vandaag}T12:00:00Z`) - RECENT_DAGEN * 86_400_000).toISOString().slice(0, 10)
   const kolom = (f: Fase) => {
-    const l = sorteerKolom(zichtbaar, f, opvolging)
+    // Opvolgen toont ook de deals in Audit en Opvolgen rapport (label op de kaart).
+    const l = f === 'opvolgen'
+      ? [...sorteerKolom(zichtbaar, 'opvolgen', opvolging), ...sorteerKolom(zichtbaar, 'audit', opvolging), ...sorteerKolom(zichtbaar, 'opvolgen_rapport', opvolging)]
+      : sorteerKolom(zichtbaar, f, opvolging)
     if ((f === 'won' || f === 'lost') && !alles[f]) return { toon: l.filter((d) => (d.gewonnen_op ?? d.verloren_op ?? '') >= grens), ouder: l.filter((d) => (d.gewonnen_op ?? d.verloren_op ?? '') < grens).length }
     return { toon: l, ouder: 0 }
   }
@@ -128,7 +131,7 @@ export function PipelineClient({ begin, vandaag, openDeal }: { begin: NgsData; v
       {/* Gsm: één fase tegelijk */}
       <div className="lg:hidden -mx-1 overflow-x-auto">
         <div className="flex gap-1.5 px-1 w-max">
-          {FASES.map((f) => {
+          {BORD_KOLOMMEN.map((f) => {
             const n = kolom(f.key).toon.length
             return (
               <button key={f.key} type="button" onClick={() => setMobiel(f.key)} aria-pressed={mobiel === f.key}
@@ -146,11 +149,11 @@ export function PipelineClient({ begin, vandaag, openDeal }: { begin: NgsData; v
 
       {/* Computer: alle fases naast elkaar, slepen kan */}
       <div className="hidden lg:flex gap-3 items-start overflow-x-auto pb-2">
-        {FASES.map((f) => (
+        {BORD_KOLOMMEN.map((f) => (
           <div key={f.key} className="w-[236px] shrink-0"
             onDragOver={(e) => { if (sleep) { e.preventDefault(); setBoven(f.key) } }}
             onDragLeave={() => setBoven((b) => (b === f.key ? null : b))}
-            onDrop={(e) => { e.preventDefault(); const d = data.deals.find((x) => x.id === sleep); setSleep(null); setBoven(null); if (d) verplaats(d, f.key) }}>
+            onDrop={(e) => { e.preventDefault(); const d = data.deals.find((x) => x.id === sleep); setSleep(null); setBoven(null); if (d && kolomVanFase(d.fase) !== f.key) verplaats(d, f.key) }}>
             <Kolom fase={f.key} {...kolom(f.key)} vandaag={vandaag} opvolging={opvolging} sleep={sleep} boven={boven === f.key}
               onOpen={(d) => setOpen({ soort: 'deal', deal: d })} onVerplaats={verplaats} onSleep={setSleep}
               onAlles={() => setAlles((a) => ({ ...a, [f.key]: !a[f.key] }))} alles={!!alles[f.key]} vervolg={data.vervolg ?? {}} />
@@ -177,6 +180,27 @@ function Tegel({ label, waarde, sub, rood }: { label: string; waarde: string; su
   )
 }
 
+/**
+ * De kolommen van het bord (29 nov 2026): Audit en Opvolgen rapport zijn geen
+ * eigen kolom meer. Die deals staan bij Opvolgen, met een duidelijk label op de
+ * kaart. De fase van de deal zelf verandert niet (cijfers, scorecard en
+ * facturatie blijven zoals ze waren).
+ */
+const BORD_KOLOMMEN: { key: Fase; label: string; kort: string }[] = [
+  { key: 'afspraak', label: 'Afspraak', kort: 'Afspraak' },
+  { key: 'voorstel', label: 'Voorstel', kort: 'Voorstel' },
+  { key: 'opvolgen', label: 'Opvolgen', kort: 'Opvolgen' },
+  { key: 'won', label: 'Closed Won', kort: 'Won' },
+  { key: 'lost', label: 'Closed Lost', kort: 'Lost' },
+]
+const kolomVanFase = (f: Fase): Fase => (f === 'audit' || f === 'opvolgen_rapport' ? 'opvolgen' : f)
+/** Het label op een kaart in Opvolgen: waar de deal echt staat. */
+const OPVOLG_LABEL: Partial<Record<Fase, { tekst: string; cls: string }>> = {
+  opvolgen: { tekst: 'Opvolgen voorstel', cls: 'bg-gray-100 text-gray-800 border-gray-200' },
+  audit: { tekst: 'Audit', cls: 'bg-blue-50 text-blue-800 border-blue-200' },
+  opvolgen_rapport: { tekst: 'Opvolgen rapport', cls: 'bg-indigo-50 text-indigo-800 border-indigo-200' },
+}
+
 const VOLGENDE: Partial<Record<Fase, { naar: Fase; label: string }>> = {
   afspraak: { naar: 'voorstel', label: 'Voorstel' },
   voorstel: { naar: 'opvolgen', label: 'Opvolgen' },
@@ -189,7 +213,7 @@ function Kolom({ fase, toon, ouder, vandaag, opvolging, sleep, boven, onOpen, on
   onOpen: (d: Deal) => void; onVerplaats: (d: Deal, naar: Fase) => void; onSleep?: (id: string | null) => void; onAlles: () => void; alles: boolean
   vervolg: Record<string, Vervolg>
 }) {
-  const f = FASES.find((x) => x.key === fase)!
+  const f = BORD_KOLOMMEN.find((x) => x.key === fase) ?? FASES.find((x) => x.key === fase)!
   const som = toon.reduce((s, d) => s + dealWaarde(d), 0)
   return (
     <section className={`rounded-2xl p-2 transition ${boven ? 'bg-blue-50 ring-2 ring-blue-300' : 'bg-gray-100/70'}`} aria-label={f.label}>
@@ -222,6 +246,9 @@ function Kaart({ d, vandaag, opvolging, vervolg, sleept, onOpen, onVerplaats, on
     <article draggable={!!onSleep} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; onSleep?.(d.id) }} onDragEnd={() => onSleep?.(null)}
       className={`rounded-xl bg-white border border-gray-200/80 shadow-sm hover:shadow transition ${sleept ? 'opacity-40' : ''} ${onSleep ? 'cursor-grab active:cursor-grabbing' : ''}`}>
       <button type="button" onClick={onOpen} className="w-full text-left p-3 space-y-1.5">
+        {OPVOLG_LABEL[d.fase] && (
+          <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${OPVOLG_LABEL[d.fase]!.cls}`}>{OPVOLG_LABEL[d.fase]!.tekst}</span>
+        )}
         <div className="flex items-start gap-2">
           <span className="font-semibold text-sm text-gray-900 flex-1 min-w-0 break-words">{d.bedrijf}</span>
           {d.verantwoordelijke && <span title={d.verantwoordelijke} className="h-6 w-6 shrink-0 rounded-full bg-gray-100 text-[10px] font-semibold text-gray-700 flex items-center justify-center">{initialen(d.verantwoordelijke)}</span>}

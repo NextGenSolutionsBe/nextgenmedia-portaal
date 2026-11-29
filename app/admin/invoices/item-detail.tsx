@@ -17,7 +17,7 @@ import { heeftKilometers } from '@/lib/facturen/regels'
 /**
  * “Bekijken”: alles van één facturatie-item op één plek. Bovenaan wat je
  * dagelijks nodig hebt (kopiëren, aanpassen, markeren als gefactureerd);
- * betaling, kosten en historiek staan eronder als secundaire details.
+ * datum, kosten en historiek staan eronder als secundaire details.
  */
 export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArtikelen, onGeavanceerd, onVerwijder }: {
   moment: Moment
@@ -138,7 +138,7 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
               <KilometerCheck klein aan={kmVoor === data.id} heeftKm={heeftKilometers(data.detail.regels)} onChange={(aan) => setKmVoor(aan ? data.id : null)}
                 momentId={data.id} titel={data.detail.titel} onKm={(nieuw) => { onGewijzigd(); if (nieuw) onSluit(); else void laad() }} />
               {ontbreekt && <label className="flex items-start gap-2 text-xs text-amber-900"><input type="checkbox" checked={bevestigOntbrekend} onChange={(e) => setBevestigOntbrekend(e.target.checked)} className="mt-0.5" />Er ontbreken gegevens (zie hieronder). Ik heb de factuur toch volledig opgemaakt.</label>}
-              <p className="text-[11px] text-gray-500">Gefactureerd = extern aangemaakt en verstuurd. Betaling volg je apart op.</p>
+              <p className="text-[11px] text-gray-500">Gefactureerd = extern aangemaakt en verstuurd.</p>
             </div>
           )}
           {tab === 'gefactureerd' && (
@@ -172,16 +172,16 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
             </section>
           )}
 
-          {/* Secundair: planning, betaling, kosten en historiek */}
+          {/* Secundair: planning, kosten en historiek */}
           <section className="border-t border-gray-100 pt-3">
-            <button type="button" onClick={() => setMeer((x) => !x)} className="text-sm font-medium text-gray-700 inline-flex items-center gap-1.5">{meer ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}Meer: datum, betaling, kosten en historiek</button>
+            <button type="button" onClick={() => setMeer((x) => !x)} className="text-sm font-medium text-gray-700 inline-flex items-center gap-1.5">{meer ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}Meer: datum, kosten en historiek</button>
             {meer && (
               <div className="mt-3 space-y-3">
                 <div className="flex flex-wrap gap-2">
                   {moment.acties.kanVerplaatsen && <button type="button" onClick={() => setVerplaats((x) => !x)} className="btn-secondary text-xs"><CalendarClock className="h-3.5 w-3.5" />Geplande datum verplaatsen</button>}
                   {(moment.bron === 'invoice' || moment.bron === 'recurring') && <button type="button" onClick={() => setKosten(true)} className="btn-secondary text-xs"><Wallet className="h-3.5 w-3.5" />Kosten en winst</button>}
                   {isReeksMaand && data.recurring_id && <button type="button" onClick={() => setReeks(true)} className="btn-secondary text-xs"><Repeat className="h-3.5 w-3.5" />Reeks bewerken</button>}
-                  {isFactuur && <button type="button" onClick={() => onGeavanceerd(data.invoice_id!)} className="btn-secondary text-xs" title="Historiek, gedeeltelijke betaling, crediteren of verwijderen"><History className="h-3.5 w-3.5" />Historiek en geavanceerd</button>}
+                  {isFactuur && <button type="button" onClick={() => onGeavanceerd(data.invoice_id!)} className="btn-secondary text-xs" title="Historiek, crediteren of verwijderen"><History className="h-3.5 w-3.5" />Historiek en geavanceerd</button>}
                   {data.contract_id && <Link href={`/admin/contracts/${data.contract_id}`} prefetch={false} className="btn-secondary text-xs"><ExternalLink className="h-3.5 w-3.5" />Contract</Link>}
                   {moment.acties.kanAnnuleren && tab === 'te_factureren' && <button type="button" onClick={() => setVraag('annuleer')} className="btn-secondary text-xs text-red-600"><Ban className="h-3.5 w-3.5" />Annuleren</button>}
                   {(status === 'geannuleerd' || status === 'gecrediteerd') && <button type="button" onClick={() => actie('heropen', {}, 'Teruggezet naar te factureren.')} className="btn-secondary text-xs"><RotateCcw className="h-3.5 w-3.5" />Terug naar te factureren</button>}
@@ -190,14 +190,6 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
                   <div className="rounded-xl border border-gray-200 p-3 flex items-end gap-2 flex-wrap">
                     <div className="flex-1 min-w-[160px]"><label className="block text-xs font-medium text-gray-600 mb-1">Nieuwe geplande facturatiedatum</label><input type="date" className={INP} value={nieuweDatum} onChange={(e) => setNieuweDatum(e.target.value)} /></div>
                     <button type="button" disabled={bezig || !isDatum(nieuweDatum) || nieuweDatum === moment.datum} onClick={async () => { if (await actie('verplaats', { datum: nieuweDatum }, 'Datum verplaatst.')) setVerplaats(false) }} className="btn-primary text-xs">Verplaatsen</button>
-                  </div>
-                )}
-                {tab === 'gefactureerd' && (
-                  <div className="rounded-xl border border-gray-200 p-3 text-sm space-y-2">
-                    <div className="text-[11px] text-gray-400">Betaling (apart van gefactureerd)</div>
-                    {status === 'betaald'
-                      ? <div className="flex items-center gap-2 flex-wrap"><span className="text-[#166534] font-medium">Betaald{data.betaald_op ? ` op ${datumNl(data.betaald_op)}` : ''}</span><button type="button" disabled={bezig} onClick={() => actie('onbetaald', {}, 'Betaling teruggedraaid.')} className="btn-secondary text-xs ml-auto"><RotateCcw className="h-3.5 w-3.5" />Betaling terugdraaien</button></div>
-                      : <div className="flex items-center gap-2 flex-wrap"><span className="text-gray-700">Nog niet betaald · verwacht rond {datumNl(moment.verwacht_op)}</span><button type="button" disabled={bezig} onClick={() => actie('betaald', {}, 'Gemarkeerd als betaald.')} className="btn-secondary text-xs ml-auto"><Wallet className="h-3.5 w-3.5" />Markeren als betaald</button></div>}
                   </div>
                 )}
                 <div className="text-[11px] text-gray-400 flex items-center gap-1"><Copy className="h-3 w-3" />Referentie in de app: <code>{data.id}</code></div>

@@ -41,7 +41,7 @@ export function LeadTaken({ leadId, standaardMerk, onGewijzigd }: { leadId: stri
   return <ClickupTaken api={`/api/admin/sales/leads/${leadId}/taken`} waarbij="lead" standaardMerk={standaardMerk} onGewijzigd={onGewijzigd} />
 }
 
-export function ClickupTaken({ api: basis, waarbij, standaardMerk, onGewijzigd, titel = 'Taken', klant, context }: { api: string; waarbij: 'lead' | 'opdracht' | 'deal'; standaardMerk: string | null; onGewijzigd?: () => void; titel?: string; klant?: string | null; context?: string | null }) {
+export function ClickupTaken({ api: basis, waarbij, standaardMerk, onGewijzigd, titel = 'Taken', klant, context, versie = 0 }: { api: string; waarbij: 'lead' | 'opdracht' | 'deal'; standaardMerk: string | null; onGewijzigd?: () => void; titel?: string; klant?: string | null; context?: string | null; versie?: number }) {
   const [taken, setTaken] = useState<Taak2[] | null>(null)
   const [opties, setOpties] = useState<Opties | null>(null)
   const [wijzig, setWijzig] = useState<string | null>(null)
@@ -56,6 +56,8 @@ export function ClickupTaken({ api: basis, waarbij, standaardMerk, onGewijzigd, 
     } catch (e) { setTaken([]); setStatusFout(e instanceof Error ? e.message : 'Laden mislukt') }
   }, [basis])
   useEffect(() => { setTaken(null); laad() }, [laad])
+  // Een taak die elders gemaakt werd (bv. Opvolgen bij een notitie): stil herladen.
+  useEffect(() => { if (versie) laad() }, [versie, laad])
 
   const opnieuw = async (t: Taak) => {
     setBezig(t.id)
@@ -158,7 +160,7 @@ export function ClickupTaken({ api: basis, waarbij, standaardMerk, onGewijzigd, 
  * datums of zelf kiezen), voor wie en een notitie die je ook kan inspreken.
  * Ook gebruikt in het venster "Taak" op de kaarten van het bord.
  */
-export function NieuweTaak({ basis, waarbij, standaardMerk, onSluit, onKlaar, klant, context, kader = true, voorstellen, standaardDeadline, metVandaag = false, extra }: {
+export function NieuweTaak({ basis, waarbij, standaardMerk, onSluit, onKlaar, klant, context, kader = true, voorstellen, standaardDeadline, metVandaag = false, extra, standaardNotitie }: {
   basis: string; waarbij: 'lead' | 'opdracht' | 'deal' | 'opvolging'; standaardMerk: string | null; onSluit: () => void; onKlaar: () => void
   /** Eigen snelle keuzes voor "Wat moet er gebeuren?"; de eerste staat klaar. */
   voorstellen?: readonly string[]
@@ -168,6 +170,8 @@ export function NieuweTaak({ basis, waarbij, standaardMerk, onSluit, onKlaar, kl
   metVandaag?: boolean
   /** Extra velden mee in de vraag (bv. client_id en opvolg_ref). */
   extra?: Record<string, unknown>
+  /** De notitie die klaarstaat (bv. de notitie die je net op de kaart zette). */
+  standaardNotitie?: string
   /** De klant van de kaart: komt in de taaknaam ("Opvolgen (Kilowot)"). */
   klant?: string | null
   /** Waar de taak bij hoort, voor het inspreken van de notitie (namen juist schrijven). */
@@ -179,7 +183,7 @@ export function NieuweTaak({ basis, waarbij, standaardMerk, onSluit, onKlaar, kl
   const keuzes = voorstellen?.length ? voorstellen : SNELLE_TAKEN
   const [omschrijving, setOmschrijving] = useState<string>(voorstellen?.[0] ?? 'Opvolgen')
   const [deadline, setDeadline] = useState(standaardDeadline && standaardDeadline >= vandaag() ? standaardDeadline : '')
-  const [notitie, setNotitie] = useState('')
+  const [notitie, setNotitie] = useState(standaardNotitie ?? '')
   const [lid, setLid] = useState<string>('')
   const [merk, setMerk] = useState<string>(MERKEN.some((m) => m.key === standaardMerk) ? (standaardMerk as string) : 'nextgenmedia')
   const [sleutel] = useState(nieuweSleutel)

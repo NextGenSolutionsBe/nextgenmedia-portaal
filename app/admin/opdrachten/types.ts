@@ -1,6 +1,8 @@
 import type { Opdracht } from '@/lib/opdrachten'
 import type { Facturatie, KolomKey, Bron, Bedrijf } from '@/lib/opdrachten-kanban'
 import type { OfferteOpKaart } from '@/lib/offertes'
+import type { DealLabel } from '@/lib/sales/deal-kaarten'
+import type { OpvolgTaak } from '@/lib/opdrachten-opvolgtaak'
 
 /** Een opdracht zoals de API ze voor het bord teruggeeft. */
 export type KaartOpdracht = Opdracht & {
@@ -24,6 +26,10 @@ export type KaartOpdracht = Opdracht & {
   datum?: string | null
   /** Laatste verstuurde of geaccepteerde offerte via de app. */
   offerte?: OfferteOpKaart | null
+  /** De deal van NextGenSolutions die aan de kaart hangt: in welke fase ze in de Pipeline zit. */
+  ngs?: DealLabel | null
+  /** De eerstvolgende open opvolgtaak (van de kaart of van de deal). */
+  opvolgtaak?: OpvolgTaak | null
 }
 
 export type Klant = { id: string; naam: string; contact_name?: string | null; email?: string | null; verantwoordelijke?: string | null; btw?: string | null }

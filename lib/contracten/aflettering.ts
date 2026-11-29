@@ -21,9 +21,10 @@ import { berekenRegel } from '@/lib/facturen/regels'
 import { normaliseerVerzendstatus } from '@/lib/facturen/status'
 
 export type AflStatus = 'te_factureren' | 'verstuurd' | 'betaald' | 'geannuleerd' | 'gecrediteerd'
-// Zelfde benamingen als in Facturen: verstuurd = "Gefactureerd"; betaald valt daaronder.
+// Zelfde benamingen als in Facturen: verstuurd = "Gefactureerd"; een oude status betaald leest ook zo
+// (betalingen volgt de boekhouding, niet de app).
 export const AFL_STATUS_LABEL: Record<AflStatus, string> = {
-  te_factureren: 'Te factureren', verstuurd: 'Gefactureerd', betaald: 'Gefactureerd · betaald', geannuleerd: 'Geannuleerd', gecrediteerd: 'Gecrediteerd',
+  te_factureren: 'Te factureren', verstuurd: 'Gefactureerd', betaald: 'Gefactureerd', geannuleerd: 'Geannuleerd', gecrediteerd: 'Gecrediteerd',
 }
 export const isActiefItem = (s: AflStatus) => s === 'te_factureren' || s === 'verstuurd' || s === 'betaald'
 export const isGefactureerd = (s: AflStatus) => s === 'verstuurd' || s === 'betaald'

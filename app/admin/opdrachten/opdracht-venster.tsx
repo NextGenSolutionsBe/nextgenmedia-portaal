@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import {
-  X, Loader2, Check, Trash2, Euro, FileSignature, Receipt, Send, MessageSquare, Sparkles, Plus, ExternalLink, Building2, Lock,
+  X, Loader2, Check, Trash2, Euro, FileSignature, Receipt, Send, MessageSquare, Sparkles, Plus, ExternalLink, Building2, Lock, BellRing,
 } from 'lucide-react'
 import {
   KOLOMMEN, kolomInfo, kolomVan, stapLabel, kaartKleur, DIENSTEN, dienstInfo, BRONNEN, OFFERTE_VIA, raadDiensten, normaliseerDiensten, PROJECT_VERANTWOORDELIJKEN, projectVerantwoordelijke,
@@ -19,7 +19,7 @@ import type { OpdrachtStatus } from '@/lib/opdrachten'
 import { formatEuro } from '@/lib/utils'
 import { geopendTekst } from '@/lib/klant-geopend'
 import { KlantKiezer, type KlantOptie } from '@/components/admin/klant-kiezer'
-import { ClickupTaken } from '@/components/admin/clickup-taken'
+import { ClickupTaken, NieuweTaak } from '@/components/admin/clickup-taken'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { MailOpvolging } from './mail-opvolging'
 import { OffertesBij } from '@/components/admin/offertes-bij'
@@ -95,6 +95,8 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
   const [c, setC] = useState<Concept>(() => uit(o))
   // Na een opvolgmail: de tijdlijn opnieuw laden (de mail staat er als notitie).
   const [notitieVersie, setNotitieVersie] = useState(0)
+  // Na een opvolgtaak vanuit de notities: de takenlijst opnieuw laden.
+  const [takenVersie, setTakenVersie] = useState(0)
   const aangeraakt = useRef(new Set<Veld>())
   const [bezig, setBezig] = useState(false)
   const [eigenDienst, setEigenDienst] = useState('')
@@ -274,8 +276,7 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
               <div>
                 <label className={LBL} htmlFor="opdracht-merk">Bedrijf</label>
                 <select id="opdracht-merk" className="input-base" value={c.merk || bedrijfVan(null, c.diensten)} onChange={(e) => zet('merk', e.target.value as Bedrijf)}>
-                  {/* Solutions staat enkel in de Pipeline (28 nov 2026): enkel tonen als de kaart het al was. */}
-                  {BEDRIJVEN.filter((b) => b.key !== 'nextgensolutions' || (c.merk || bedrijfVan(null, c.diensten)) === 'nextgensolutions').map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
+                  {BEDRIJVEN.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
                 </select>
               </div>
               <div>
@@ -287,7 +288,7 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
             <div>
               <p className={LBL}>Diensten <span className="font-normal text-gray-400">· de eerste bepaalt de kleur van de kaart</span></p>
               <div className="flex flex-wrap gap-1.5">
-                {DIENSTEN.filter((d) => d.key !== 'ngs' || c.diensten.includes('ngs')).map((d) => {
+                {DIENSTEN.map((d) => {
                   const aan = c.diensten.includes(d.key as string)
                   return (
                     <button key={d.key} type="button" onClick={() => wisselDienst(d.key as string)} aria-pressed={aan}
@@ -428,7 +429,7 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
           {/* Taken: elke taak komt in ClickUp, toegewezen aan de verantwoordelijke. */}
           {o && (
             <section className="px-5 py-4 border-b border-gray-100">
-              <ClickupTaken api={`/api/admin/opdrachten/${o.id}/taken`} waarbij="opdracht" klant={klantNaam} context={dicteerContext}
+              <ClickupTaken api={`/api/admin/opdrachten/${o.id}/taken`} waarbij="opdracht" klant={klantNaam} context={dicteerContext} versie={takenVersie} onGewijzigd={onVernieuw}
                 standaardMerk={(o.merk ?? bedrijfVan(null, o.diensten)) === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia'} />
             </section>
           )}
@@ -436,7 +437,9 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
           {/* Interne communicatie. */}
           <section className="px-5 py-4">
             <p className="text-sm font-semibold flex items-center gap-2"><MessageSquare className="h-4 w-4" />Notities <span className="text-[11px] font-normal text-gray-500 flex items-center gap-1"><Lock className="h-3 w-3" />enkel intern</span></p>
-            {o ? <Notities opdrachtId={o.id} ik={ik} context={dicteerContext} versie={notitieVersie} /> : (
+            {o ? <Notities opdrachtId={o.id} ik={ik} context={dicteerContext} versie={notitieVersie} klant={klantNaam}
+              merk={(o.merk ?? bedrijfVan(null, o.diensten)) === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia'}
+              onTaak={() => { setTakenVersie((v) => v + 1); onVernieuw?.() }} /> : (
               <div className="mt-2">
                 <textarea rows={3} className="input-base" value={eersteNotitie} onChange={(e) => setEersteNotitie(e.target.value)} maxLength={4000}
                   placeholder="Bv. afspraak gehad om dit te bespreken, klant wil starten in januari" aria-label="Eerste notitie" />
@@ -463,9 +466,11 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
 }
 
 /** Tijdlijn van de kaart: notities van het team en wat er automatisch gebeurde. */
-function Notities({ opdrachtId, ik, context, versie = 0 }: { opdrachtId: string; ik: string | null; context?: string | null; versie?: number }) {
+function Notities({ opdrachtId, ik, context, versie = 0, klant, merk, onTaak }: { opdrachtId: string; ik: string | null; context?: string | null; versie?: number; klant?: string | null; merk: string; onTaak?: () => void }) {
   const [lijst, setLijst] = useState<Notitie[] | null>(null)
   const [tekst, setTekst] = useState('')
+  // "Opvolgen": na de notitie meteen een opvolgtaak (wanneer en wie), met de notitie erbij.
+  const [opvolgen, setOpvolgen] = useState<{ notitie: string } | null>(null)
   const [bezig, setBezig] = useState(false)
   const [toonSysteem, setToonSysteem] = useState(true)
 
@@ -478,15 +483,16 @@ function Notities({ opdrachtId, ik, context, versie = 0 }: { opdrachtId: string;
   }, [opdrachtId])
   useEffect(() => { void laad() }, [laad, versie])
 
-  const plaats = async () => {
+  const plaats = async (metOpvolgen = false) => {
     const t = tekst.trim()
-    if (!t) return
+    if (!t) { if (metOpvolgen) setOpvolgen({ notitie: '' }); return }
     setBezig(true)
     try {
       const res = await fetch(`/api/admin/opdrachten/${opdrachtId}/notities`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tekst: t }) })
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
       setLijst((p) => [j.notitie, ...(p ?? [])])
       setTekst('')
+      if (metOpvolgen) setOpvolgen({ notitie: t })
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Plaatsen mislukt') } finally { setBezig(false) }
   }
   const weg = async (n: Notitie) => {
@@ -511,11 +517,23 @@ function Notities({ opdrachtId, ik, context, versie = 0 }: { opdrachtId: string;
               <input type="checkbox" className="h-3.5 w-3.5 accent-gray-900" checked={toonSysteem} onChange={(e) => setToonSysteem(e.target.checked)} />Toon verplaatsingen
             </label>
           </span>
-          <button type="button" onClick={plaats} disabled={bezig || !tekst.trim()} className="btn-primary text-xs px-3 py-1.5">
-            {bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}Plaatsen
-          </button>
+          <span className="flex items-center gap-1.5 shrink-0">
+            <button type="button" onClick={() => plaats(true)} disabled={bezig} className="btn-secondary text-xs px-3 py-1.5" title="Notitie plaatsen en zeggen wanneer en door wie het opgevolgd wordt">
+              <BellRing className="h-3.5 w-3.5" />Opvolgen
+            </button>
+            <button type="button" onClick={() => plaats()} disabled={bezig || !tekst.trim()} className="btn-primary text-xs px-3 py-1.5">
+              {bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}Plaatsen
+            </button>
+          </span>
         </div>
       </div>
+      {opvolgen && (
+        <div className="mt-2">
+          <NieuweTaak basis={`/api/admin/opdrachten/${opdrachtId}/taken`} waarbij="opdracht" standaardMerk={merk} klant={klant ?? null} context={context}
+            voorstellen={['Opvolgen', 'Bellen', 'Mail sturen', 'Offerte opmaken', 'Meeting inplannen']} standaardNotitie={opvolgen.notitie}
+            onSluit={() => setOpvolgen(null)} onKlaar={() => { setOpvolgen(null); void laad(); onTaak?.() }} />
+        </div>
+      )}
       {lijst === null ? (
         <div className="py-6 text-center text-gray-400"><Loader2 className="h-4 w-4 animate-spin mx-auto" /></div>
       ) : zichtbaar.length === 0 ? (

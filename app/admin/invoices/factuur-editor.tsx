@@ -13,7 +13,7 @@ import { formatEuro } from '@/lib/utils'
 import { DEFAULT_VAT } from '@/lib/invoices'
 import { factuurdagVan } from '@/lib/facturatie/reeks'
 import { heeftKilometers, berekenTotalen, berekenRegel, nieuweRegel, hernummer, verplaatsRegel, dupliceerRegel, verwijderRegel, getal, EENHEDEN, type FactuurRegel } from '@/lib/facturen/regels'
-import { VERZENDSTATUS, BETAALSTATUS, KIESBARE_STATUSSEN, redenVerplicht, normaliseerVerzendstatus, type Verzendstatus, type Betaalstatus } from '@/lib/facturen/status'
+import { VERZENDSTATUS, KIESBARE_STATUSSEN, redenVerplicht, normaliseerVerzendstatus, type Verzendstatus, type Betaalstatus } from '@/lib/facturen/status'
 import { Bevestig, INP } from '@/app/admin/instellingen/ui'
 import { KostenEnWinstDialoog, KostenSamenvatting } from './kosten-en-winst'
 
@@ -48,17 +48,9 @@ const plusDagen = (d: string, n: number) => { const x = new Date(d + 'T12:00:00Z
 const ACTIE_LABEL: Record<string, string> = { aangemaakt: 'Aangemaakt', bevestigd: 'Bevestigd uit voorstel', aangepast: 'Aangepast', verplaatst: 'Datum verplaatst', verstuurd: 'Verstuurd', geannuleerd: 'Geannuleerd', gecrediteerd: 'Gecrediteerd', betaalstatus: 'Betaling' }
 const VELD_LABEL: Record<string, string> = { invoice_date: 'factuurdatum', due_date: 'vervaldatum', periode: 'periode', reference: 'referentie', note: 'interne notitie', payment_term_days: 'betaaltermijn', client_id: 'klant', contract_id: 'contract', description: 'omschrijving', currency: 'valuta', vat_pct: 'btw-tarief', amount_excl: 'bedrag excl.', amount_incl: 'bedrag incl.', contract_bedrag_excl: 'contractueel bedrag', regels: 'factuurregels', status: 'status', betaald_bedrag: 'betaald bedrag' }
 
-export function StatusChip({ status, klein, betaald }: { status: Verzendstatus | string; klein?: boolean; betaald?: boolean }) {
+// Of een factuur betaald is, volgt de boekhouding, niet de app: verstuurd is de laatste stap.
+export function StatusChip({ status, klein }: { status: Verzendstatus | string; klein?: boolean }) {
   const s = VERZENDSTATUS[status as Verzendstatus] ?? VERZENDSTATUS.te_versturen
-  // Een betaalde factuur mag nergens nog als "enkel verstuurd" ogen.
-  const label = betaald && s.key === 'verstuurd' ? 'Verstuurd & betaald' : s.label
-  // Zelfde kleuren als de facturenlijst: betaald = donkergroen.
-  const cls = betaald && s.key === 'verstuurd' ? 'bg-emerald-700 text-white border-emerald-800' : s.cls
-  return <span className={`inline-flex items-center gap-1 rounded-full border px-2 ${klein ? 'py-0 text-[10px]' : 'py-0.5 text-[11px]'} font-medium whitespace-nowrap ${cls}`}><span className={`h-1.5 w-1.5 rounded-full ${betaald && s.key === 'verstuurd' ? 'bg-white' : s.stip}`} />{label}</span>
-}
-export function BetaalChip({ status, klein }: { status: Betaalstatus | null; klein?: boolean }) {
-  if (!status) return <span className="text-[11px] text-gray-400">—</span>
-  const s = BETAALSTATUS[status]
   return <span className={`inline-flex items-center gap-1 rounded-full border px-2 ${klein ? 'py-0 text-[10px]' : 'py-0.5 text-[11px]'} font-medium whitespace-nowrap ${s.cls}`}><span className={`h-1.5 w-1.5 rounded-full ${s.stip}`} />{s.label}</span>
 }
 
@@ -146,7 +138,6 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
   const [vraag, setVraag] = useState<{ naar: Verzendstatus } | null>(null)
   const [kmOk, setKmOk] = useState(false)
   const [reden, setReden] = useState('')
-  const [betaling, setBetaling] = useState<{ bedrag: string; op: string } | null>(null)
   const [vraagVerwijder, setVraagVerwijder] = useState(false)
   // Interne kosten (onderaanneming, materiaal, …): enkel voor ons, nooit voor de klant.
   const [kosten, setKosten] = useState(false)
@@ -261,17 +252,6 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Verwijderen mislukt') } finally { setBezig(null) }
   }
 
-  const bewaarBetaling = async (betaalstatus?: Betaalstatus) => {
-    if (!id) return
-    setBezig('betaling')
-    try {
-      const r = await fetch(`/api/admin/invoices/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'betaling', betaalstatus, betaald_bedrag: betaling?.bedrag, betaald_op: betaling?.op || null }) })
-      const j = await r.json(); if (!r.ok) throw new Error(j.error)
-      toast.success('Betaalstatus bijgewerkt.'); setBetaling(null)
-      onSaved?.(id); await laad()
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
-  }
-
   const klantNaam = klanten.find((k) => k.id === kop.client_id)?.naam ?? factuur?.klant_naam ?? '—'
   const contractTitel = contracten.find((c) => c.id === kop.contract_id)?.titel ?? factuur?.contract_titel ?? null
 
@@ -284,7 +264,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
             <h3 className="font-semibold text-gray-900 truncate">{klantNaam}{contractTitel ? ` · ${contractTitel}` : ''}</h3>
             {!nieuw && factuur && (
               <div className="flex items-center gap-2 mt-1 flex-wrap text-xs text-gray-500">
-                <StatusChip status={status} betaald={factuur.betaalstatus_afgeleid === 'betaald'} /><BetaalChip status={factuur.betaalstatus_afgeleid} />
+                <StatusChip status={status} />
                 {factuur.sent_at && <span>verstuurd op {dag(factuur.sent_at).split('-').reverse().join('/')}{factuur.sent_by_email ? ` door ${factuur.sent_by_email.split('@')[0]}` : ''}</span>}
                 {factuur.status_reden && <span className="text-red-700">reden: {factuur.status_reden}</span>}
               </div>
@@ -383,29 +363,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
                     )}
                     {bezig && bezig !== 'opslaan' && <Loader2 className="h-4 w-4 animate-spin text-gray-400 mb-2.5" />}
                   </div>
-                  {status === 'verstuurd' && factuur.sent_by_email && <p className="text-[11px] text-gray-500">Als verstuurd gemarkeerd door {factuur.sent_by_email.split('@')[0]}. Verwacht binnen = verzenddatum + betaaltermijn.</p>}
-                  {status === 'verstuurd' && (
-                    <div className="pt-2 border-t border-gray-100 space-y-2">
-                      <div className="flex items-center gap-2 flex-wrap text-xs">
-                        <Wallet className="h-3.5 w-3.5 text-gray-400" /><span className="text-gray-600">Betaling:</span><BetaalChip status={factuur.betaalstatus_afgeleid} />
-                        <span className="text-gray-500">{formatEuro(factuur.betaald_bedrag)} van {formatEuro(factuur.amount_incl)} ontvangen{factuur.betaald_op ? ` · op ${dag(factuur.betaald_op).split('-').reverse().join('/')}` : ''}</span>
-                      </div>
-                      {betaling ? (
-                        <div className="flex items-end gap-2 flex-wrap">
-                          <div><label className="block text-[11px] text-gray-500 mb-1">Ontvangen bedrag (incl. btw)</label><input className={`${INP} w-40`} inputMode="decimal" value={betaling.bedrag} onChange={(e) => setBetaling({ ...betaling, bedrag: e.target.value })} /></div>
-                          <div><label className="block text-[11px] text-gray-500 mb-1">Ontvangen op</label><input type="date" className={`${INP} w-44`} value={betaling.op} onChange={(e) => setBetaling({ ...betaling, op: e.target.value })} /></div>
-                          <button type="button" disabled={!!bezig} onClick={() => bewaarBetaling()} className="btn-primary text-xs">Opslaan</button>
-                          <button type="button" onClick={() => setBetaling(null)} className="btn-secondary text-xs">Annuleren</button>
-                        </div>
-                      ) : (
-                        <div className="flex gap-2 flex-wrap">
-                          <button type="button" disabled={!!bezig} onClick={() => bewaarBetaling('betaald')} className="btn-secondary text-xs">Volledig betaald</button>
-                          <button type="button" disabled={!!bezig} onClick={() => setBetaling({ bedrag: String(factuur.betaald_bedrag || ''), op: dag(factuur.betaald_op) || new Date().toISOString().slice(0, 10) })} className="btn-secondary text-xs">Gedeeltelijk betaald…</button>
-                          {factuur.betaald_bedrag > 0 && <button type="button" disabled={!!bezig} onClick={() => bewaarBetaling('niet_betaald')} className="btn-secondary text-xs">Betaling terugzetten</button>}
-                        </div>
-                      )}
-                    </div>
-                  )}
+                  {status === 'verstuurd' && factuur.sent_by_email && <p className="text-[11px] text-gray-500">Als verstuurd gemarkeerd door {factuur.sent_by_email.split('@')[0]}.</p>}
                 </div>
               )}
 

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { Loader2, Plus, Search, KanbanSquare, LayoutGrid, List, Sparkles, X, FileSpreadsheet, Settings2, SlidersHorizontal } from 'lucide-react'
+import { Loader2, Plus, Search, KanbanSquare, LayoutGrid, List, Sparkles, X, FileSpreadsheet, Settings2, SlidersHorizontal, Users } from 'lucide-react'
 import {
   KOLOMMEN, kolomInfo, kolomVan, statusVoorKolom, stapLabel, kaartKleur, DIENSTEN, dienstInfo, sorteerInKolom, projectVerantwoordelijke, projectNaam,
   BEDRIJVEN, WAARDE_SCHIJVEN, inPeriode, inWaardeSchijf, bedrijfLabel,
@@ -19,6 +19,7 @@ import type { KaartOpdracht, Klant, ContractOptie, FactuurOptie, VerplaatsExtra 
 import { zoekVeld } from '@/lib/zoekveld'
 import { ReminderSettings } from '@/components/admin/projecten/instellingen-per-bedrijf'
 import { haalJson, uitGeheugen } from '@/lib/snel-laden'
+import { PersoonKnop } from '@/components/admin/persoon-foto'
 
 const MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december']
 
@@ -33,7 +34,7 @@ const WEERGAVE_SLEUTEL = 'ngm-opdrachten-weergave'
  * schuiven de kaart vanzelf door; In uitvoering zet je zelf.
  */
 const BORD_URL = '/api/admin/opdrachten'
-type BordAntwoord = { opdrachten?: KaartOpdracht[]; klanten?: Klant[]; verantwoordelijken?: string[]; contracten?: ContractOptie[]; facturen?: FactuurOptie[]; ik?: string | null; hint?: string | null }
+type BordAntwoord = { opdrachten?: KaartOpdracht[]; klanten?: Klant[]; verantwoordelijken?: string[]; contracten?: ContractOptie[]; facturen?: FactuurOptie[]; ik?: string | null; ikNaam?: string | null; hint?: string | null }
 
 export function OpdrachtenClient({ startBedrijf = '' }: { startBedrijf?: Bedrijf | '' } = {}) {
   const [rijen, setRijen] = useState<KaartOpdracht[]>([])
@@ -46,7 +47,10 @@ export function OpdrachtenClient({ startBedrijf = '' }: { startBedrijf?: Bedrijf
   const [laden, setLaden] = useState(true)
 
   const [q, setQ] = useState('')
-  const [wie, setWie] = useState('')
+  // Wie: standaard enkel je eigen kaarten (Marco, Bram of Chiara); "Iedereen" toont meteen alles.
+  // null = nog niet gekozen: het bord zet dan de ingelogde persoon zodra het binnenkomt.
+  const [wieKeuze, setWie] = useState<string | null>(null)
+  const wie = wieKeuze ?? ''
   const [dienst, setDienst] = useState<DienstKey | 'geen' | ''>('')
   const [periodeSoort, setPeriodeSoort] = useState<Periode['soort']>('alles')
   const [jaar, setJaar] = useState(new Date().getFullYear())
@@ -92,6 +96,8 @@ export function OpdrachtenClient({ startBedrijf = '' }: { startBedrijf?: Bedrijf
     setFacturen(j.facturen ?? [])
     setIk(j.ik ?? null)
     setHint(j.hint ?? null)
+    // Eerste keer: de ingelogde persoon als filter (enkel als die kaarten kan hebben).
+    setWie((w) => (w !== null ? w : j.ikNaam && (j.verantwoordelijken ?? []).includes(j.ikNaam) ? j.ikNaam : (j.opdrachten ? '' : null)))
   }
   useEffect(() => { void laad() }, [laad])
   // Mail-opvolging per kaart (wat er na een meeting, offerte of contract nog moet gebeuren).
@@ -137,7 +143,8 @@ export function OpdrachtenClient({ startBedrijf = '' }: { startBedrijf?: Bedrijf
       // Eerst de kolom bedrijf (versie 3), dan het oude merk; Algemeen staat in beide weergaven.
       .filter((o) => { if (!bedrijf) return true; const b = (o as { bedrijf?: string | null }).bedrijf ?? o.merk ?? 'nextgenmedia'; return b === bedrijf || b === 'algemeen' })
       .filter((o) => inWaardeSchijf(o.waarde, waardeSchijf))
-      .filter((o) => !wie || (wie === '-' ? !o.verantwoordelijke : o.verantwoordelijke === wie))
+      // Een gezamenlijke lead hoort bij Marco én Bram (zoals bij het tegentekenen).
+      .filter((o) => !wie || (wie === '-' ? !projectVerantwoordelijke(o.verantwoordelijke) : o.verantwoordelijke === wie || (o.verantwoordelijke === 'Gezamenlijke lead' && (wie === 'Marco' || wie === 'Bram'))))
       .filter((o) => !dienst || (dienst === 'geen' ? o.diensten.length === 0 : o.diensten.some((d) => dienstInfo(d).key === dienst)))
       .filter((o) => !naald || [o.titel, o.omschrijving, o.klant_naam, o.contract?.title, o.verantwoordelijke, o.laatste_notitie?.tekst, ...o.diensten.map((d) => dienstInfo(d).label)]
         .some((v) => (v ?? '').toLowerCase().includes(naald)))
@@ -199,12 +206,14 @@ export function OpdrachtenClient({ startBedrijf = '' }: { startBedrijf?: Bedrijf
   const vraagKaart = vraag ? rijen.find((r) => r.id === vraag.id) ?? null : null
   const chip = (actief: boolean) => `text-xs font-medium px-2.5 py-1 rounded-lg border transition-colors whitespace-nowrap ${actief ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'}`
   const kiezer = 'text-[13px] border border-gray-200 rounded-lg px-2.5 py-1.5 bg-white text-gray-700'
-  const filtersActief = !!(q || wie || dienst || klantFilter || bedrijf || waardeSchijf !== 'alle' || periodeSoort !== 'alles')
+  const filtersActief = !!(q || dienst || klantFilter || bedrijf || waardeSchijf !== 'alle' || periodeSoort !== 'alles')
+  const personen = namen.filter((n) => n !== 'Gezamenlijke lead')
+  const zonderWie = rijen.filter((o) => kolomVan(o.status) !== 'stopgezet' && !projectVerantwoordelijke(o.verantwoordelijke)).length
   // De minder gebruikte filters (periode, klant, bedrijf, waarde, dienst) zitten achter één knop.
   const extraActief = [dienst, klantFilter, bedrijf, waardeSchijf !== 'alle' ? 'w' : '', periodeSoort !== 'alles' ? 'p' : ''].filter(Boolean).length
   const [meerFilters, setMeerFilters] = useState(false)
   const toonMeer = meerFilters || extraActief > 0
-  const wisFilters = () => { setQ(''); setWie(''); setDienst(''); setKlantFilter(''); setBedrijf(''); setWaardeSchijf('alle'); setPeriodeSoort('alles') }
+  const wisFilters = () => { setQ(''); setDienst(''); setKlantFilter(''); setBedrijf(''); setWaardeSchijf('alle'); setPeriodeSoort('alles') }
 
   return (
     <div className="space-y-4 animate-fade-in">
@@ -245,18 +254,28 @@ export function OpdrachtenClient({ startBedrijf = '' }: { startBedrijf?: Bedrijf
             <Search className="h-4 w-4 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input {...zoekVeld()} className="input-base !py-1.5 pl-8 sm:w-64 text-[13px]" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek op klant, project, notitie…" aria-label="Zoeken" />
           </div>
-          <select className={kiezer} value={wie} onChange={(e) => setWie(e.target.value)} aria-label="Verantwoordelijke">
-            <option value="">Iedereen</option>
-            {namen.map((n) => <option key={n} value={n}>{n}</option>)}
-            <option value="-">Zonder verantwoordelijke</option>
-          </select>
-          <button type="button" onClick={() => setMeerFilters((x) => !x)} aria-expanded={toonMeer} className={`${kiezer} inline-flex items-center gap-1.5`}>
-            <SlidersHorizontal className="h-3.5 w-3.5" />Filters{extraActief > 0 && <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-gray-900 text-white text-[10px] font-bold inline-flex items-center justify-center">{extraActief}</span>}
+          <button type="button" onClick={() => setMeerFilters((x) => !x)} aria-expanded={toonMeer}
+            className={`h-10 px-4 rounded-xl border text-sm font-semibold inline-flex items-center gap-2 transition-colors ${toonMeer ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-900 border-gray-300 hover:border-gray-900'}`}>
+            <SlidersHorizontal className="h-4 w-4" />Filters{extraActief > 0 && <span className={`min-w-[20px] h-[20px] px-1 rounded-full text-[11px] font-bold inline-flex items-center justify-center ${toonMeer ? 'bg-white text-gray-900' : 'bg-gray-900 text-white'}`}>{extraActief}</span>}
           </button>
           {filtersActief && (
             <button type="button" onClick={() => { wisFilters(); setMeerFilters(false) }} className="text-xs text-gray-600 hover:text-black inline-flex items-center gap-1 px-1"><X className="h-3.5 w-3.5" />Wissen</button>
           )}
           <span className="text-xs text-gray-500 ml-auto">{zichtbaar.length} van {rijen.length}</span>
+        </div>
+        {/* Wiens kaarten: standaard die van wie ingelogd is; Iedereen toont alles. */}
+        <div className="flex items-center gap-1.5 flex-wrap" role="radiogroup" aria-label="Verantwoordelijke">
+          <button type="button" role="radio" aria-checked={wie === ''} onClick={() => setWie('')}
+            className={`inline-flex items-center gap-1.5 rounded-full border pl-2 pr-3 py-1 text-sm transition-colors ${wie === '' ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'}`}>
+            <Users className="h-4 w-4" />Iedereen
+          </button>
+          {personen.map((n) => <PersoonKnop key={n} naam={n} aan={wie === n} onClick={() => setWie(wie === n ? '' : n)} />)}
+          {zonderWie > 0 && (
+            <button type="button" role="radio" aria-checked={wie === '-'} onClick={() => setWie(wie === '-' ? '' : '-')}
+              className={`rounded-full border px-3 py-1 text-sm transition-colors ${wie === '-' ? 'bg-amber-600 text-white border-amber-600' : 'bg-white border-amber-200 text-amber-800 hover:border-amber-400'}`}>
+              Zonder verantwoordelijke ({zonderWie})
+            </button>
+          )}
         </div>
         {toonMeer && (
         <div className="flex items-center gap-1.5 flex-wrap">

@@ -44,8 +44,8 @@ export async function kaartVoorContract(admin: Admin, contractId: string, opties
   if (r.error) r = await admin.from('contracts').select('id, title, status, client_id, created_at, expires_at, contract_type').eq('id', contractId).maybeSingle()
   const contract = r.data as Contract | null
   if (!contract || String(contract.status ?? '').toLowerCase() === 'template') return 'overgeslagen'
-  // Nieuwe werking (28 nov 2026): Solutions staat enkel in de Pipeline, nooit op Projecten.
-  if (contract.bedrijf === 'nextgensolutions' || contract.ngs_deal_id) return 'overgeslagen'
+  // Projecten = één overzicht (29 nov 2026): ook contracten van NextGenSolutions krijgen een kaart.
+  const solutions = contract.bedrijf === 'nextgensolutions' || !!contract.ngs_deal_id
 
   type Klant = { company_name?: string | null; sales_verantwoordelijke?: string | null }
   let klant: Klant | null = null
@@ -67,6 +67,12 @@ export async function kaartVoorContract(admin: Admin, contractId: string, opties
     const { data: gekozen } = await admin.from('opdrachten').select('id, status, contract_id, client_id').eq('id', opties.opdrachtId).maybeSingle()
     const g = gekozen as { id: string; status: OpdrachtStatus; contract_id: string | null; client_id: string | null } | null
     if (g && !g.contract_id && kolomVan(g.status) !== 'stopgezet') kandidaat = { id: g.id, zonderKlant: !g.client_id }
+  }
+  // Een contract bij een deal van NextGenSolutions: de kaart van die deal (zolang ze nog geen contract heeft).
+  if (!kandidaat && contract.ngs_deal_id) {
+    const { data: dk } = await admin.from('opdrachten').select('id, status, contract_id, client_id').eq('ngs_deal_id', contract.ngs_deal_id).maybeSingle()
+    const d = dk as { id: string; status: OpdrachtStatus; contract_id: string | null; client_id: string | null } | null
+    if (d && !d.contract_id && kolomVan(d.status) !== 'stopgezet') kandidaat = { id: d.id, zonderKlant: !d.client_id }
   }
   if (!kandidaat && contract.client_id) {
     const { data: open } = await admin.from('opdrachten').select('id, status, titel')
@@ -102,11 +108,12 @@ export async function kaartVoorContract(admin: Admin, contractId: string, opties
     }
   }
 
-  const diensten = raadDiensten(`${titel} ${contract.contract_type ?? ''}`)
+  const geraden = raadDiensten(`${titel} ${contract.contract_type ?? ''}`)
+  const diensten = solutions && !geraden.includes('ngs') ? [...geraden, 'ngs'] : geraden
   const rij: Record<string, unknown> = {
     client_id: contract.client_id, klant_vrij: null, titel: titel.slice(0, 200), status, contract_id: contract.id,
     status_bron: 'automatisch', auto_status: status, status_gewijzigd_op: nu,
-    diensten, merk: bedrijfVan(null, diensten), datum: String(contract.created_at ?? nu).slice(0, 10),
+    diensten, merk: solutions ? 'nextgensolutions' : bedrijfVan(null, diensten), datum: String(contract.created_at ?? nu).slice(0, 10),
     verantwoordelijke: gekozen ?? projectVerantwoordelijke(klant?.sales_verantwoordelijke),
     stop_reden: status === 'geen_interesse' ? 'Contract verlopen of niet doorgegaan' : null,
   }
@@ -132,7 +139,7 @@ export async function zorgVoorContractKaarten(admin: Admin): Promise<number> {
   ])
   const metKaart = new Set(((os ?? []) as { contract_id: string }[]).map((o) => o.contract_id))
   const zonder = ((cs ?? []) as { id: string; status: string | null; bedrijf?: string | null }[])
-    .filter((c) => !metKaart.has(c.id) && String(c.status ?? '').toLowerCase() !== 'template' && c.bedrijf !== 'nextgensolutions')
+    .filter((c) => !metKaart.has(c.id) && String(c.status ?? '').toLowerCase() !== 'template')
   let n = 0
   for (const c of zonder.slice(0, 25)) {
     try { if ((await kaartVoorContract(admin, c.id)) !== 'overgeslagen') n++ } catch (e) { console.warn('[opdrachten] kaart voor contract mislukt:', e instanceof Error ? e.message : e) }
