@@ -3,7 +3,7 @@ import { cache } from 'react'
 import { createAdminSupabaseClient, getSessionUser, getUserRole, getStaffRow } from '@/lib/supabase/server'
 import { FOUNDER_EMAILS } from '@/lib/founders'
 import {
-  samenvoegen, standaardInstellingen, moduleBeschikbaar, magActie, rolVanStaff, MODULE_INSTELLINGEN_KEY,
+  samenvoegen, standaardInstellingen, INSTELLINGEN_SLEUTELS, moduleBeschikbaar, magActie, rolVanStaff, MODULE_INSTELLINGEN_KEY,
   type AlleInstellingen, type InstellingenSleutel, type Persoon, type Actie, type Rol,
 } from './model'
 
@@ -20,7 +20,7 @@ type Admin = { from: (t: string) => any }
 export const leesInstellingen = cache(async (): Promise<AlleInstellingen> => {
   try {
     const admin = createAdminSupabaseClient()
-    const { data, error } = await admin.from('app_settings').select('key, value')
+    const { data, error } = await admin.from('app_settings').select('key, value').in('key', [...INSTELLINGEN_SLEUTELS])
     if (error) return standaardInstellingen()
     const ruw: Partial<Record<InstellingenSleutel, unknown>> = {}
     for (const r of (data ?? []) as { key: string; value: unknown }[]) (ruw as Record<string, unknown>)[r.key] = r.value

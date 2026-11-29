@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic'
 
 import { Suspense } from 'react'
 import Link from 'next/link'
-import { RitmeClient } from './ritme/ritme-client'
+import lazy from 'next/dynamic'
 import { overlegLoopt } from '@/lib/werking/instellingen'
 import { WerkvoorraadBlok } from './ritme/werkvoorraad'
 import { getActor, actorCanSee } from '@/lib/actor-modules'
@@ -18,6 +18,9 @@ import { DeadlinesBlok } from './agenda/deadlines-blok'
 import { SnelleAgendaKnoppen } from './agenda/inspreken'
 import { TeClassificeren } from '@/components/admin/te-classificeren'
 import { aantalTeClassificeren } from '@/lib/bedrijven/server'
+
+// Ritme is een apart tabblad (enkel zaakvoerders): pas laden als het opengaat, niet bij elke start van het Command Center.
+const RitmeClient = lazy(() => import('./ritme/ritme-client').then((m) => m.RitmeClient), { loading: () => <div className="card-base text-sm text-gray-400">Ritme laden…</div> })
 
 /** Te classificeren (verbeterplan fase 1): enkel een telling hier; de lijst laadt pas bij het openklappen. */
 async function TeClassificerenBlok() {

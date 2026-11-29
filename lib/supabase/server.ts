@@ -1,5 +1,5 @@
 import { createServerClient } from '@supabase/ssr'
-import { cookies } from 'next/headers'
+import { cookies, headers } from 'next/headers'
 import { cache } from 'react'
 import { type SupabaseClient } from '@supabase/supabase-js'
 import type { User } from '@supabase/supabase-js'
@@ -60,6 +60,14 @@ export const getSessionUser = cache(async (): Promise<User | null> => {
  * werknemer zijn eigen rij niet laat lezen → login-loop).
  */
 export const getUserRole = cache(async (userId: string): Promise<string | undefined> => {
+  // De middleware zocht de rol in dit verzoek al op en gaf ze mee (enkel 'admin',
+  // en enkel voor de gebruiker van wie de token net gecontroleerd werd). Een
+  // meegestuurde header van de bezoeker zelf haalt de middleware altijd eerst weg.
+  // De route controleert de sessie zelf nog steeds (getSessionUser).
+  try {
+    const h = await headers()
+    if (h.get('x-ngm-user') === userId && h.get('x-ngm-role') === 'admin') return 'admin'
+  } catch { /* buiten een verzoek: gewoon opzoeken */ }
   try {
     const admin = createAdminSupabaseClient()
     const { data } = await admin

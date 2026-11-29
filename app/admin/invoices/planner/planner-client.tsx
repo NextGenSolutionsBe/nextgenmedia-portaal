@@ -22,6 +22,7 @@ import { facturenWerkmap, type FactuurExportRij } from '@/lib/excel/rapporten/fa
 import { zoekVeld } from '@/lib/zoekveld'
 import { MaanddoelPerBedrijf, useMaanddoelen } from './maanddoel-bedrijf'
 import { pastBijFilter, BEDRIJF_FILTERS, type BedrijfFilter } from '@/lib/bedrijven/model'
+import { haalJson, uitGeheugen } from '@/lib/snel-laden'
 
 /**
  * Facturen = interne facturatieplanner en communicatietool. Het team geeft aan
@@ -83,10 +84,14 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
   const laad = useCallback(async (key: string, van: string, tot: string) => {
     const bekend = cache.current.get(key)
     if (bekend) { setData(bekend); return }
-    setLaden(true); setFout(null)
+    const url = `/api/admin/invoices/planner?van=${van}&tot=${tot}`
+    // Snel laden: meteen tonen wat dit tabblad de vorige keer zag (nooit iets van vóór een wijziging), dan verversen.
+    const eerder = uitGeheugen<Data>(url)
+    if (eerder) setData(eerder); else setLaden(true)
+    setFout(null)
     try {
-      const r = await fetch(`/api/admin/invoices/planner?van=${van}&tot=${tot}`, { cache: 'no-store' })
-      const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Laden mislukt')
+      const { ok, data: j } = await haalJson<Data & { error?: string }>(url)
+      if (!ok) throw new Error(j.error || 'Laden mislukt')
       cache.current.set(key, j as Data); setData(j as Data)
     } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLaden(false) }
   }, [])

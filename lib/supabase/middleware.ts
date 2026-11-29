@@ -342,7 +342,10 @@ export async function updateSession(request: NextRequest) {
           return NextResponse.json({ error: 'Deze module is verborgen. Zet ze weer aan via Instellingen → Tabbladen en modules.', code: 'module_verborgen' }, { status: 403 })
         }
       }
-      return doorgeven()
+      // De rol meegeven: zo zoekt de route-guard (getUserRole) ze niet nog eens op.
+      // Veilig om dezelfde reden als bij de pagina's: doorgeven() gooit wat de
+      // bezoeker zelf meestuurde altijd eerst weg.
+      return doorgeven({ userId: user.id, role: 'admin' })
     }
 
     // Geen admin → enkel actieve werknemers, binnen hun modules.
