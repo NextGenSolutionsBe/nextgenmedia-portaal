@@ -1,7 +1,6 @@
 export const dynamic = 'force-dynamic'
 
 import { OpdrachtenClient } from './opdrachten-client'
-import { SolutionsKaarten } from './solutions-kaarten'
 import { leesPersoon } from '@/lib/instellingen/laden'
 import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
 
@@ -18,8 +17,7 @@ export default async function OpdrachtenPage() {
   const weergave = await leesBedrijfFilter(persoon?.userId)
   return (
     <>
-      {/* Nieuwe werking: de Solutions-kaarten die nog op Projecten staan (enkel zaakvoerders beslissen). */}
-      {persoon?.isAdmin && <div className="mb-4"><SolutionsKaarten /></div>}
+      {/* Sinds 29 nov 2026 staan de Solutions-deals zelf als kaart op Projecten; de lijst "Verhuizen naar de Pipeline" is niet meer nodig (solutions-kaarten.tsx blijft bewaard). */}
       <OpdrachtenClient startBedrijf={weergave === 'alles' ? '' : weergave} />
     </>
   )

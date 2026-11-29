@@ -57,7 +57,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const admin = createAdminSupabaseClient()
     const { taak, herhaald } = await maakOpdrachtTaak(admin, id, b, { userId: user.id, email: user.email ?? null })
     if (!herhaald) {
-      await systeemregel(id, `Taak ${taak.sync_status === 'ok' ? 'in ClickUp' : 'aangemaakt (ClickUp mislukt)'}: ${taak.omschrijving}${taak.deadline ? `, deadline ${datumKort(taak.deadline)}` : ''}, voor ${taak.clickup_assignee_naam ?? '—'} (${merkNaam(taak.merk)})`, user)
+      await systeemregel(id, `Taak ${taak.sync_status === 'ok' ? 'in de agenda' : 'aangemaakt (agenda mislukt)'}: ${taak.omschrijving}${taak.deadline ? `, deadline ${datumKort(taak.deadline)}` : ''}, voor ${taak.clickup_assignee_naam ?? '—'} (${merkNaam(taak.merk)})`, user)
       await admin.from('opdrachten').update({ updated_at: new Date().toISOString() }).eq('id', id)
       const { ip, userAgent } = requestMeta(req)
       await logAudit({

@@ -9,6 +9,7 @@ import { kopieerInstagramMedia, ontbrekendeMedia } from '@/lib/founders-media-se
 import { revalidatePath } from 'next/cache'
 import { ruimOpleveringenOp } from '@/lib/opleveringen-server'
 import { ruimAlgemeneContractenOp } from '@/lib/algemene-contracten/server'
+import { zorgVoorDealKaarten } from '@/lib/sales/deal-kaarten-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -54,7 +55,9 @@ export async function POST(req: NextRequest) {
     const algemeneContracten = new Date().getUTCMinutes() < 5
       ? await ruimAlgemeneContractenOp(admin).catch((e) => { console.error('[cron:klantmeetings:algemene-contracten]', e); return { fout: 1 } })
       : null
-    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, algemeneContracten })
+    // Projecten = één overzicht: elke deal van NextGenSolutions heeft een kaart die de fase volgt (vangnet).
+    const dealKaarten = await zorgVoorDealKaarten(admin).catch((e) => { console.error('[cron:klantmeetings:deal-kaarten]', e); return { fout: 1 } })
+    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, algemeneContracten, dealKaarten })
   } catch (e) {
     console.error('[cron:klantmeetings]', e)
     return NextResponse.json({ ok: false, error: 'Herinneringen niet verwerkt' }, { status: 500 })

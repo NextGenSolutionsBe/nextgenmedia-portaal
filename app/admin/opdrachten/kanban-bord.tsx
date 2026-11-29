@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { MessageSquare, Plus, MoreHorizontal, Check, FileSignature, AlertCircle, Send, Mail, ListPlus, X, Trash2 } from 'lucide-react'
+import { MessageSquare, Plus, MoreHorizontal, Check, FileSignature, AlertCircle, Send, Mail, ListPlus, X, Trash2, BellRing, Cpu } from 'lucide-react'
 import { NieuweTaak } from '@/components/admin/clickup-taken'
 import { offerteBevestigdLabel } from '@/lib/opdrachten-offerte-model'
 import {
@@ -12,6 +12,7 @@ import { formatEuro } from '@/lib/utils'
 import { geopendTekst } from '@/lib/klant-geopend'
 import { datumKort, type KaartOpdracht } from './types'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
+import { opvolgRegel } from '@/lib/opdrachten-opvolgtaak'
 
 const PER_KOLOM = 30
 
@@ -183,7 +184,9 @@ function Kaart({ o, sleept, menuOpen, onOpen, onTaak, onMenu, onKolom, onVerwijd
   const onderwerp = projectOnderwerp(o.diensten, o.titel)
   const bedrijf = o.merk && o.merk !== 'nextgenmedia' ? BEDRIJVEN.find((b) => b.key === o.merk)?.kort : null
   const stop = (e: React.SyntheticEvent) => e.stopPropagation()
-  const waarschuwing = kolom === 'offerte' && !o.offerte_via ? 'Hoe is de offerte gedeeld?' : kolom === 'contract' && !o.contract ? 'Nog geen contract gekoppeld' : null
+  // Een kaart uit de Pipeline van NextGenSolutions volgt de deal: daar staat hoe het voorstel ging.
+  const waarschuwing = kolom === 'offerte' && !o.offerte_via && !o.ngs ? 'Hoe is de offerte gedeeld?' : kolom === 'contract' && !o.contract ? 'Nog geen contract gekoppeld' : null
+  const taak = o.opvolgtaak ? opvolgRegel(o.opvolgtaak, new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })) : null
 
   return (
     <article
@@ -205,6 +208,18 @@ function Kaart({ o, sleept, menuOpen, onOpen, onTaak, onMenu, onKolom, onVerwijd
             <span className="text-xs tabular-nums text-gray-700 shrink-0">{o.waarde !== null && o.waarde !== undefined ? formatEuro(o.waarde) : ''}</span>
           </div>
           {o.titel && o.klant_naam && o.diensten.length > 0 && <p className="text-xs text-gray-500 leading-snug line-clamp-2">{o.titel}</p>}
+          {/* De fase in de Pipeline van NextGenSolutions (Audit, Opvolgen rapport … zijn geen eigen kolom). */}
+          {o.ngs && (
+            <p className={`mt-1 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${o.ngs.kleur === 'groen' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : o.ngs.kleur === 'grijs' ? 'bg-gray-50 text-gray-600 border-gray-200' : 'bg-blue-50 text-blue-800 border-blue-200'}`} title="Fase in de Pipeline van NextGenSolutions">
+              <Cpu className="h-3 w-3" />Solutions · {o.ngs.label}
+            </p>
+          )}
+          {/* De eerstvolgende opvolgtaak, groot genoeg om niet te missen. */}
+          {taak && (
+            <p className={`mt-1.5 flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-semibold ${taak.telaat ? 'bg-red-50 text-red-800 ring-1 ring-red-200' : taak.vandaag ? 'bg-amber-50 text-amber-900 ring-1 ring-amber-200' : 'bg-gray-100 text-gray-800'}`} title={o.opvolgtaak?.omschrijving}>
+              <BellRing className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{taak.tekst}</span>
+            </p>
+          )}
           {opvolging?.telt && (
             <p className={`mt-1 text-[11px] flex items-center gap-1 ${opvolging.dringend ? 'text-red-700' : 'text-amber-700'}`} title={opvolging.tekst}><Mail className="h-3 w-3 shrink-0" /><span className="truncate">{opvolging.tekst}</span></p>
           )}

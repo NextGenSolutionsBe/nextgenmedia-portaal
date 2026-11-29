@@ -326,7 +326,7 @@ export async function maakKaartUitMail(
     throw new MailProjectFout('Hierover werd net al beslist.', 409)
   }
 
-  // Nieuwe werking (28 nov 2026): Solutions staat enkel in de Pipeline. Ja = een deal in Afspraak, geen kaart op Projecten.
+  // Solutions: Ja = een deal in Afspraak in de Pipeline, en (sinds 29 nov 2026) daarmee ook een kaart op Projecten.
   if (merk === 'nextgensolutions') {
     const naamKlant = clientId ? ((await admin.from('clients').select('company_name').eq('id', clientId).maybeSingle()).data as { company_name?: string | null } | null)?.company_name ?? klantVrij : klantVrij
     const info = [titel, (r.samenvatting as string | null) ?? null].filter(Boolean).join('\n')
@@ -344,7 +344,13 @@ export async function maakKaartUitMail(
       ontvangen: r.ontvangen_op as string, samenvatting: (r.samenvatting as string | null) ?? null, project: (r.project as string | null) ?? null,
     }) }).then(() => null, () => null)
     await admin.from('ngs_deal_fases').insert({ deal_id: dealId, van: null, naar: 'afspraak', door: door.naam ?? door.email }).then(() => null, () => null)
-    return { opdrachtId: null, dealId }
+    // Projecten = één overzicht (29 nov 2026): de deal krijgt meteen zijn kaart in Opvolging.
+    const { zorgVoorDealKaart } = await import('@/lib/sales/deal-kaarten-server')
+    await zorgVoorDealKaart(admin, dealId)
+    const { data: kaart } = await admin.from('opdrachten').select('id').eq('ngs_deal_id', dealId).maybeSingle()
+    const kaartId = (kaart as { id: string } | null)?.id ?? null
+    if (kaartId) await admin.from('mail_projecten').update({ opdracht_id: kaartId, updated_at: new Date().toISOString() }).eq('id', id).then(() => null, () => null)
+    return { opdrachtId: kaartId, dealId }
   }
 
   const rij: Record<string, unknown> = {

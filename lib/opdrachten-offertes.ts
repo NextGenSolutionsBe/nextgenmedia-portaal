@@ -62,8 +62,7 @@ async function naarOfferte(admin: Admin, kaartId: string, o: OfferteRij, auteur:
 export async function kaartVoorOfferte(admin: Admin, offerteId: string, auteur: Auteur = null): Promise<{ opdrachtId: string | null; actie: 'bestaat' | 'verplaatst' | 'gekoppeld' | 'aangemaakt' | 'overgeslagen' }> {
   const o = await leesOfferte(admin, offerteId)
   if (!o || o.status === 'ingetrokken') return { opdrachtId: o?.opdracht_id ?? null, actie: 'overgeslagen' }
-  // Nieuwe werking (28 nov 2026): een offerte van NextGenSolutions maakt geen kaart op Projecten (Solutions = enkel de Pipeline).
-  if (o.merk === 'nextgensolutions' && !o.opdracht_id) return { opdrachtId: null, actie: 'overgeslagen' }
+  // Projecten = één overzicht (29 nov 2026): ook een offerte van NextGenSolutions hangt aan een kaart.
 
   let klantNaam = o.klant_naam
   let verantwoordelijke: string | null = null
@@ -96,7 +95,8 @@ export async function kaartVoorOfferte(admin: Admin, offerteId: string, auteur: 
   }
 
   // 3. Een nieuwe kaart in Offerte gestuurd.
-  const diensten = raadDiensten(o.titel)
+  const geraden = raadDiensten(o.titel)
+  const diensten = o.merk === 'nextgensolutions' && !geraden.includes('ngs') ? [...geraden, 'ngs'] : geraden
   const rij: Record<string, unknown> = {
     client_id: o.client_id, klant_vrij: o.client_id ? null : (klantNaam ?? null), titel: o.titel.slice(0, 200),
     status: 'voorstel_voorgelegd' as OpdrachtStatus, status_bron: 'automatisch', status_gewijzigd_op: nu(),

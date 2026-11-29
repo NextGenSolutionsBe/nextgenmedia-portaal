@@ -3,6 +3,7 @@ import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { notitiesVan, voegNotitieToe } from '@/lib/opdrachten-notities'
+import { notitieNaarDeal } from '@/lib/sales/deal-kaarten-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,6 +40,8 @@ export async function POST(req: NextRequest, { params: p }: { params: Promise<{ 
     const n = await voegNotitieToe(admin, params.id, tekst, 'notitie', { id: actor.id, email: actor.email ?? null, naam: ident?.naam || null })
     if (!n) return NextResponse.json({ error: 'Bewaren lukte niet. Probeer opnieuw.' }, { status: 503 })
     await admin.from('opdrachten').update({ updated_at: new Date().toISOString() }).eq('id', params.id)
+    // Hangt er een deal van NextGenSolutions aan, dan staat de notitie ook bij de deal.
+    await notitieNaarDeal(admin, params.id, n.id, tekst, ident?.naam || actor.email || null).catch(() => null)
     return NextResponse.json({ notitie: n })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

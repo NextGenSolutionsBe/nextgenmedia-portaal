@@ -10,9 +10,10 @@ import { canonicalStatus, statusInfo as contractStatusInfo } from '@/lib/contrac
 import { logAudit, requestMeta } from '@/lib/audit'
 import { zorgVoorContractKaarten } from '@/lib/opdrachten-contracten'
 import { zorgVoorOfferteKaarten } from '@/lib/opdrachten-offertes'
+import { zorgVoorDealKaarten, dealNaVerloren, notitieNaarDeal } from '@/lib/sales/deal-kaarten-server'
 import {
   automatischeStatus, facturatieVan, kolomVan, verplaatsTekst, normaliseerDiensten, normaliseerVia, isBron, bronUitLead, PROJECT_VERANTWOORDELIJKEN, projectVerantwoordelijke,
-  isBedrijf, bedrijfVan, normaliseerBtw, ontbreektVoorFase, wordtSolutions, SOLUTIONS_NIET_OP_PROJECTEN,
+  isBedrijf, bedrijfVan, normaliseerBtw, ontbreektVoorFase,
   type Facturatie,
 } from '@/lib/opdrachten-kanban'
 import { laadAflettering } from '@/lib/contracten/aflettering-server'
@@ -20,6 +21,10 @@ import { voegNotitieToe, notitieSamenvatting, type Auteur } from '@/lib/opdracht
 import { verwijderKaart } from '@/lib/opdrachten-verwijderen-server'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import type { OfferteOpKaart } from '@/lib/offertes'
+import { dealLabel } from '@/lib/sales/deal-kaarten'
+import { eersteOpenTaak, type OpvolgTaak, type TaakVoorKaart } from '@/lib/opdrachten-opvolgtaak'
+import { appTaakStanden } from '@/lib/agenda/app-taken-server'
+import { taakIsAf } from '@/lib/sales/lead-taken'
 
 export const dynamic = 'force-dynamic'
 
@@ -181,6 +186,49 @@ async function laatsteOffertes(admin: Admin): Promise<Map<string, OfferteOpKaart
   return uit
 }
 
+type TaakRijKort = { omschrijving: string | null; deadline: string | null; afgerond_op: string | null; clickup_status_type: string | null; clickup_assignee_naam: string | null; ag_item_id?: string | null }
+
+/**
+ * Per kaart de deal van NextGenSolutions (fase) en de eerstvolgende open
+ * opvolgtaak: die van de kaart zelf en die van de deal. De stand komt uit de
+ * agenda (afgevinkt of weg = niet meer open). Mislukt iets, dan gewoon niets.
+ */
+async function solutionsEnTaken(admin: Admin): Promise<{ fase: Map<string, string>; taak: Map<string, OpvolgTaak> }> {
+  const fase = new Map<string, string>()
+  const taak = new Map<string, OpvolgTaak>()
+  try {
+    const [{ data: gekoppeld }, { data: kaartTaken }, { data: dealTaken }] = await Promise.all([
+      admin.from('opdrachten').select('id, ngs_deal_id, ngs_fase').not('ngs_deal_id', 'is', null).limit(2000),
+      admin.from('opdracht_taken').select('opdracht_id, omschrijving, deadline, afgerond_op, clickup_status_type, clickup_assignee_naam, ag_item_id').is('afgerond_op', null).limit(2000),
+      admin.from('ngs_deal_taken').select('deal_id, omschrijving, deadline, afgerond_op, clickup_status_type, clickup_assignee_naam, ag_item_id').is('afgerond_op', null).limit(2000),
+    ])
+    const kaartVanDeal = new Map<string, string>()
+    for (const r of (gekoppeld ?? []) as { id: string; ngs_deal_id: string; ngs_fase: string | null }[]) {
+      kaartVanDeal.set(r.ngs_deal_id, r.id)
+      if (r.ngs_fase) fase.set(r.id, r.ngs_fase)
+    }
+    const per = new Map<string, (TaakRijKort & { kaart: string })[]>()
+    for (const t of (kaartTaken ?? []) as (TaakRijKort & { opdracht_id: string })[]) per.set(t.opdracht_id, [...(per.get(t.opdracht_id) ?? []), { ...t, kaart: t.opdracht_id }])
+    for (const t of (dealTaken ?? []) as (TaakRijKort & { deal_id: string })[]) {
+      const k = kaartVanDeal.get(t.deal_id)
+      if (k) per.set(k, [...(per.get(k) ?? []), { ...t, kaart: k }])
+    }
+    const alle = [...per.values()].flat()
+    const standen = await appTaakStanden(admin as unknown as Parameters<typeof appTaakStanden>[0], alle.map((t) => t.ag_item_id ?? '').filter(Boolean)).catch(() => new Map())
+    for (const [kaart, lijst] of per) {
+      const t = eersteOpenTaak(lijst.map((r): TaakVoorKaart => {
+        const s = r.ag_item_id ? standen.get(r.ag_item_id) : null
+        return {
+          omschrijving: r.omschrijving, deadline: s?.deadline ?? r.deadline, af: taakIsAf(r) || !!s?.klaar || !!s?.weg,
+          wie: s?.wie?.length ? s.wie.map((w: { naam: string }) => w.naam.split(' ')[0]).join(', ') : r.clickup_assignee_naam, url: s?.url ?? null,
+        }
+      }))
+      if (t) taak.set(kaart, t)
+    }
+  } catch (e) { console.warn('[opdrachten] taken en Solutions:', e instanceof Error ? e.message : e) }
+  return { fase, taak }
+}
+
 /** Laatste keer dat het vangnet liep in deze serverinstantie. */
 let vangnetOp = 0
 function vangnet(admin: Admin): void {
@@ -191,6 +239,8 @@ function vangnet(admin: Admin): void {
     await zorgVoorContractKaarten(admin).catch((e) => console.warn('[opdrachten] contractkaarten:', e instanceof Error ? e.message : e))
     // Elke offerte heeft een kaart in Offerte gestuurd.
     await zorgVoorOfferteKaarten(admin).catch((e) => console.warn('[opdrachten] offertekaarten:', e instanceof Error ? e.message : e))
+    // Elke deal van NextGenSolutions heeft een kaart die de fase van de Pipeline volgt.
+    await zorgVoorDealKaarten(admin).catch((e) => console.warn('[opdrachten] dealkaarten:', e instanceof Error ? e.message : e))
   })())
 }
 
@@ -226,13 +276,11 @@ export async function GET() {
       if (MIST.test(error.message)) return NextResponse.json({ opdrachten: [], klanten: [], contracten: [], facturen: [], hint: HINT })
       throw new Error(error.message)
     }
-    // Nieuwe werking (28 nov 2026): een naar de Pipeline verhuisde Solutions-kaart blijft bewaard maar staat niet meer op het bord.
-    const { data: verhuisd } = await admin.from('opdrachten').select('id').eq('ngs_keuze', 'verhuisd')
-    const weg = new Set(((verhuisd ?? []) as { id: string }[]).map((x) => x.id))
-    const rijen = ((data ?? []) as Rij[]).filter((r) => !weg.has(r.id))
+    // Sinds 29 nov 2026 staat elke kaart op het bord, ook een vroeger naar de Pipeline verhuisde Solutions-kaart (die hangt aan haar deal).
+    const rijen = (data ?? []) as Rij[]
 
     const leadIds = [...new Set(rijen.map((r) => r.lead_id).filter(Boolean))] as string[]
-    const [{ data: klantRijen }, { data: contractRijen }, { data: factuurRijen }, koppelingen, notities, { data: leadRijen }, offerteVan] = await Promise.all([
+    const [{ data: klantRijen }, { data: contractRijen }, { data: factuurRijen }, koppelingen, notities, { data: leadRijen }, offerteVan, extra, ident] = await Promise.all([
       admin.from('clients').select('id, company_name, contact_name, email, sales_verantwoordelijke, btw_nummer').is('archived_at', null).order('company_name'),
       // Keuzelijsten voor het koppelen: recente contracten en facturen.
       admin.from('contracts').select('id, title, status, client_id, created_at').neq('status', 'template').order('created_at', { ascending: false }).limit(400),
@@ -241,6 +289,8 @@ export async function GET() {
       notitieSamenvatting(admin, rijen.map((r) => r.id)).catch(() => new Map()),
       leadIds.length ? admin.from('sales_leads').select('id, leadbron').in('id', leadIds) : Promise.resolve({ data: [] }),
       laatsteOffertes(admin),
+      solutionsEnTaken(admin),
+      leesAdminIdentiteit().catch(() => null),
     ])
     const facturatie = nieuweKolommen ? await laadFacturatie(admin, rijen, koppelingen) : new Map<string, Facturatie>()
     const leadbronVan = new Map(((leadRijen ?? []) as { id: string; leadbron: string | null }[]).map((l) => [l.id, l.leadbron]))
@@ -296,6 +346,9 @@ export async function GET() {
         laatste_notitie: notities.get(o.id)?.laatste ?? null,
         offerte: offerteVan.get(o.id) ?? null,
         bron_voorstel: o.lead_id ? bronUitLead(leadbronVan.get(String(o.lead_id)) ?? null) : null,
+        // Projecten = één overzicht: de fase van de deal in de Pipeline van NextGenSolutions, en de eerstvolgende opvolgtaak.
+        ngs: dealLabel(extra.fase.get(o.id) ?? null),
+        opvolgtaak: extra.taak.get(o.id) ?? null,
       }
     }))
 
@@ -304,7 +357,8 @@ export async function GET() {
     const facturen = ((factuurRijen ?? []) as { id: string; description: string | null; status: string; invoice_date: string | null; client_id: string | null; contract_id: string | null; amount_incl: number | null }[])
       .map((f) => ({ ...f, klant_naam: f.client_id ? naamVan.get(f.client_id) ?? null : null }))
 
-    return NextResponse.json({ opdrachten, klanten, contracten, facturen, verantwoordelijken: [...PROJECT_VERANTWOORDELIJKEN], ik: ik.id })
+    // Wie kijkt (Marco, Bram, Chiara): het bord toont standaard enkel die kaarten.
+    return NextResponse.json({ opdrachten, klanten, contracten, facturen, verantwoordelijken: [...PROJECT_VERANTWOORDELIJKEN], ik: ik.id, ikNaam: projectVerantwoordelijke(ident?.naam ?? null) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
@@ -445,7 +499,6 @@ export async function POST(req: NextRequest) {
     if (rij.offerte_via && !rij.offerte_op && kolomVan(status) === 'offerte') rij.offerte_op = vandaagISO()
     if (!rij.datum) rij.datum = vandaagISO()
     if (!rij.merk) rij.merk = bedrijfVan(null, (rij.diensten as string[] | undefined) ?? [])
-    if (wordtSolutions(null, { merk: rij.merk as string, diensten: (rij.diensten as string[] | undefined) ?? [] })) return NextResponse.json({ error: SOLUTIONS_NIET_OP_PROJECTEN }, { status: 400 })
     const verplicht = await controleerVerplicht(admin, status, {
       client_id: clientId, klant_vrij: (rij.klant_vrij as string | null) ?? null,
       diensten: (rij.diensten as string[] | undefined) ?? [], btw_nummer: (rij.btw_nummer as string | null | undefined) ?? null,
@@ -519,11 +572,6 @@ export async function PATCH(req: NextRequest) {
 
     const fout = (await leesKoppelingen(admin, b, patch)) ?? leesKanban(b, patch)
     if (fout) return NextResponse.json({ error: fout }, { status: 400 })
-    if ('merk' in patch || 'diensten' in patch) {
-      const { data: huidig } = await admin.from('opdrachten').select('merk, diensten').eq('id', id).maybeSingle()
-      const h = huidig as { merk: string | null; diensten: string[] | null } | null
-      if (wordtSolutions(h, { merk: (patch.merk as string | null | undefined) ?? undefined, diensten: (patch.diensten as string[] | undefined) ?? undefined })) return NextResponse.json({ error: SOLUTIONS_NIET_OP_PROJECTEN }, { status: 400 })
-    }
 
     let oud: { status?: string; titel?: string } | null = null
     const { data: voorKlant } = await admin.from('opdrachten').select('client_id, klant_vrij').eq('id', id).maybeSingle()
@@ -591,6 +639,11 @@ export async function PATCH(req: NextRequest) {
           via: (patch.offerte_via as string | null | undefined) ?? null, reden: (patch.stop_reden as string | null | undefined) ?? null,
         })
         if (regel) await voegNotitieToe(admin, id, regel, 'systeem', await auteurVan(actor))
+        // Een kaart met een deal van NextGenSolutions op Verloren = de deal op Closed Lost (best effort).
+        if (patch.status === 'geen_interesse' || patch.status === 'geannuleerd') {
+          await dealNaVerloren(admin, id, (patch.stop_reden as string | null | undefined) ?? null, (await auteurVan(actor)).naam ?? actor.email ?? null)
+            .catch((e) => console.warn('[opdrachten] deal op verloren:', e instanceof Error ? e.message : e))
+        }
         const meta = requestMeta(req)
         await logAudit({
           action: 'opdracht.status', entityType: 'opdracht', entityId: id,
@@ -601,7 +654,12 @@ export async function PATCH(req: NextRequest) {
       }
     }
     const extra = tekst(b.notitie, 4000)
-    if (extra) await voegNotitieToe(admin, id, extra, 'notitie', await auteurVan(actor))
+    if (extra) {
+      const auteur = await auteurVan(actor)
+      const n = await voegNotitieToe(admin, id, extra, 'notitie', auteur)
+      // Hangt er een deal aan, dan staat de notitie ook bij de deal in de Pipeline.
+      if (n) await notitieNaarDeal(admin, id, n.id, extra, auteur.naam ?? auteur.email ?? null).catch(() => null)
+    }
     return NextResponse.json({ ok: true })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

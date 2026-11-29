@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { waitUntil } from '@vercel/functions'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
@@ -6,6 +7,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { NgsFout, laadNgs, maakDeal, notities, verplaatsDeal, verwijderDeal, voegNotitieToe, wijzigDeal, zetVervolg, belpoging, auditStap, contractenVoorDeal, zetBeslisser } from '@/lib/ngs/server'
 import { RapportLinkFout, rapportAkkoord, rapportBuitenApp, rapportBuitenAppTerug } from '@/lib/ngs/rapport-link-server'
+import { zorgVoorDealKaart } from '@/lib/sales/deal-kaarten-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -71,6 +73,8 @@ export async function POST(req: NextRequest) {
     const meta = requestMeta(req)
     await logAudit({ action: `ngs.${String(b.actie)}`, entityType: 'ngs_deal', entityId: typeof b.id === 'string' ? b.id : null, summary: samenvatting.slice(0, 300), actorUserId: user.id, actorEmail: user.email ?? null, ip: meta.ip, userAgent: meta.userAgent })
     try { revalidatePath('/admin/nextgensolutions') } catch { }
+    // Projecten = één overzicht (29 nov 2026): de kaart van de deal volgt, na het antwoord.
+    if (typeof b.id === 'string') waitUntil(zorgVoorDealKaart(admin, b.id))
     return NextResponse.json(antwoord)
   } catch (e) {
     if (e instanceof NgsFout || e instanceof RapportLinkFout) return NextResponse.json({ error: e.message }, { status: e.status })

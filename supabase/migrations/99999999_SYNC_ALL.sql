@@ -10126,3 +10126,13 @@ CREATE INDEX IF NOT EXISTS werkopdracht_updates_feedback ON public.werkopdracht_
 ALTER TABLE public.werkopdracht_updates ENABLE ROW LEVEL SECURITY;
 -- Een bestand kan bij een update horen (tussentijds werk).
 ALTER TABLE public.werkopdracht_bestanden ADD COLUMN IF NOT EXISTS update_id uuid REFERENCES public.werkopdracht_updates(id) ON DELETE SET NULL;
+
+-- ── Projecten: Solutions-deals als kaarten (29 nov 2026) ─────────────────────
+-- Elke deal van NextGenSolutions heeft een kaart op Projecten (lib/sales/deal-kaarten*.ts).
+-- ngs_fase = de fase van de deal die de kaart laatst volgde, ngs_waarde = de waarde
+-- die de kaart van de deal kreeg (een eigen bedrag op de kaart blijft dan staan).
+ALTER TABLE public.opdrachten ADD COLUMN IF NOT EXISTS ngs_fase text;
+ALTER TABLE public.opdrachten ADD COLUMN IF NOT EXISTS ngs_waarde numeric(12,2);
+ALTER TABLE public.opdracht_notities ADD COLUMN IF NOT EXISTS ngs_notitie_id uuid;
+CREATE UNIQUE INDEX IF NOT EXISTS opdrachten_ngs_deal_uniek ON public.opdrachten (ngs_deal_id) WHERE ngs_deal_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS opdracht_notities_ngs_uniek ON public.opdracht_notities (opdracht_id, ngs_notitie_id) WHERE ngs_notitie_id IS NOT NULL;
