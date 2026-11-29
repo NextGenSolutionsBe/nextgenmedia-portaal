@@ -71,7 +71,7 @@ const SECTIE_VAN: Record<string, string> = {
   ngs_levering: 'NextGenSolutions',
   finance: 'Financieel', invoices: 'Financieel', vesting: 'Financieel', purchases: 'Financieel',
   founders: 'Klantapp', onze_partners: 'Klantapp', nieuwsbrieven: 'Klantapp', events: 'Klantapp',
-  kantoor: 'Team & partners', partners: 'Team & partners', assignments: 'Team & partners', settlements: 'Team & partners',
+  kantoor: 'Team & partners', werkopdrachten: 'Team & partners', partners: 'Team & partners', assignments: 'Team & partners', settlements: 'Team & partners',
   email: 'Overig', info: 'Overig',
   personeel: 'Beheer',
 }
@@ -81,7 +81,7 @@ const HREF_VAN: Record<string, string> = {
   sales: '/admin/opdrachten', harrie_api: '/admin/sales/koppeling', nextgensolutions: '/admin/nextgensolutions', ngs_levering: '/admin/nextgensolutions/levering',
   finance: '/admin/revenue/omzet', invoices: '/admin/invoices', vesting: '/admin/vesting', purchases: '/admin/purchases',
   email: '/admin/email', info: '/admin/informatief', materiaal: '/admin/materiaal',
-  personeel: '/admin/personeel', agenda: '/admin/agenda',
+  personeel: '/admin/personeel', agenda: '/admin/agenda', werkopdrachten: '/admin/werkopdrachten',
 }
 const ESSENTIEEL = new Set(['invoices', 'contracts', 'purchases', 'werknemers', 'instellingen'])
 /**

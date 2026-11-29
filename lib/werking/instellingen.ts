@@ -1,4 +1,4 @@
-import { STANDAARD_METRICOOL, STANDAARD_KLANTEN, STANDAARD_AANWERVEN, leesMetricool, leesKlanten, leesAanwerven, type MetricoolInstellingen, type KlantenInstellingen, type AanwervenInstellingen } from './v3-instellingen'
+import { STANDAARD_METRICOOL, STANDAARD_KLANTEN, STANDAARD_AANWERVEN, STANDAARD_WERKOPDRACHTEN, leesMetricool, leesKlanten, leesAanwerven, leesWerkopdrachten, type MetricoolInstellingen, type KlantenInstellingen, type AanwervenInstellingen, type WerkopdrachtInstellingen } from './v3-instellingen'
 /**
  * Instellingen van de nieuwe werking (28 nov 2026, docs/nieuwe-werking-plan.md).
  * Eén sleutel in app_settings: `werking`. Elke waarde heeft een beginwaarde en
@@ -87,6 +87,8 @@ export type WerkingInstellingen = {
   klanten: KlantenInstellingen
   /** Versie 3, fase 9: aanwerven na rode weken. */
   aanwerven: AanwervenInstellingen
+  /** Werkopdrachten voor medewerkers (29 nov 2026). */
+  werkopdrachten: WerkopdrachtInstellingen
   /** Presets in de offerte-editor en de brandingpakketten (versie 3, fase 6a): lib/werking/presets.ts. */
   presets: PresetInstellingen
   /** Medewerkers (versie 3, fase 4): 1-op-1's, verlof, nakijken, aankopen en gebroken afspraken. */
@@ -227,6 +229,7 @@ export const STANDAARD_WERKING: WerkingInstellingen = {
   metricool: STANDAARD_METRICOOL,
   klanten: STANDAARD_KLANTEN,
   aanwerven: STANDAARD_AANWERVEN,
+  werkopdrachten: STANDAARD_WERKOPDRACHTEN,
   presets: STANDAARD_PRESETS,
   medewerkers: STANDAARD_MEDEWERKERS,
   klantcontact: STANDAARD_KLANTCONTACT,
@@ -393,6 +396,7 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
     metricool: leesMetricool(r.metricool),
     klanten: leesKlanten(r.klanten),
     aanwerven: leesAanwerven(r.aanwerven),
+    werkopdrachten: leesWerkopdrachten(r.werkopdrachten),
     presets: leesPresets(r.presets),
     medewerkers: leesMedewerkers(r.medewerkers),
   }
