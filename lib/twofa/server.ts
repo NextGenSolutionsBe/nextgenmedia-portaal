@@ -4,7 +4,7 @@ import { headers } from 'next/headers'
 import { createClient as createSupabaseJs } from '@supabase/supabase-js'
 import type { User } from '@supabase/supabase-js'
 import { createAdminSupabaseClient, createClient } from '@/lib/supabase/server'
-import { rateLimit } from '@/lib/rate-limit'
+import { rateLimit, rateLimitKijk, telPoging } from '@/lib/rate-limit'
 import { twoFactorRequired } from '@/lib/two-factor'
 import { leesSleutel } from './geheimen'
 import type { Kern, TotpRij, TwofaOpslag } from './kern'
@@ -111,6 +111,9 @@ export function maakKern(): Kern | null {
     sleutel,
     nu: () => Date.now(),
     limiet: async (k, limit, windowSec) => (await rateLimit(k, { limit, windowSec, failClosed: true })).allowed,
+    // Enkel mislukte pogingen tellen mee (29 nov 2026).
+    kijk: (k, limit, windowSec) => rateLimitKijk(k, { limit, windowSec, failClosed: true }),
+    tel: (k) => telPoging(k),
   }
 }
 
@@ -259,9 +262,12 @@ export const klantTweedeStapOk = cache(async (userId: string): Promise<boolean> 
 
 /** Wachtwoordcontrole met een eigen rem (5 per kwartier per account), zodat ze niet als raadmachine dient. */
 export async function wachtwoordMetLimiet(userId: string, email: string | null | undefined, wachtwoord: unknown): Promise<'ok' | 'fout' | 'te_veel'> {
-  const rl = await rateLimit(`2fa-wachtwoord:${userId}`, { limit: 5, windowSec: 900, failClosed: true })
-  if (!rl.allowed) return 'te_veel'
-  return (await wachtwoordKlopt(email, wachtwoord)) ? 'ok' : 'fout'
+  const sleutel = `2fa-wachtwoord:${userId}`
+  if (!(await rateLimitKijk(sleutel, { limit: 5, windowSec: 900, failClosed: true }))) return 'te_veel'
+  if (await wachtwoordKlopt(email, wachtwoord)) return 'ok'
+  // Enkel een fout wachtwoord telt mee.
+  await telPoging(sleutel)
+  return 'fout'
 }
 
 /** Alle sessies van een gebruiker intrekken: 2FA-markeringen én aanmeldsessies (refresh-tokens). */

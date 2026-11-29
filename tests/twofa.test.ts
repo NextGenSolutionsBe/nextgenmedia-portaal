@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import {
-  bevestigSetup, controleerFactor, FOUT_CODE, FOUT_HERBEVESTIGING, FOUT_TE_VEEL, nieuweHerstelcodes,
+  bevestigSetup, controleerFactor, FOUT_CODE, FOUT_GEBRUIKT, FOUT_HERBEVESTIGING, FOUT_TE_VEEL, nieuweHerstelcodes, normaliseerCode,
   schakelUit, startSetup, herbevestigAdmin, startHerSetup, bevestigHerSetup, type Kern, type TotpRij, type TwofaOpslag,
 } from '../lib/twofa/kern'
 import { codeVoor, controleerTotp, otpauthUri, TOTP_PERIODE } from '../lib/twofa/totp'
@@ -90,6 +90,15 @@ function maakOmgeving() {
     tik: (sec: number) => { klok += sec * 1000 },
     nu: () => klok,
   }
+}
+
+/** Zoals de echte server (29 nov 2026): kijken telt niets, enkel mislukte pogingen tellen mee. */
+function maakOmgevingEnkelFouten() {
+  const o = maakOmgeving()
+  const hits = new Map<string, number[]>()
+  o.kern.kijk = async (k, limiet, sec) => (hits.get(k) ?? []).filter((x) => x > o.nu() - sec * 1000).length < limiet
+  o.kern.tel = async (k) => { hits.set(k, [...(hits.get(k) ?? []), o.nu()]) }
+  return { ...o, hits }
 }
 
 /** Status van een mislukte uitkomst (undefined bij succes). */
@@ -209,10 +218,11 @@ async function main() {
     assert.equal((await bevestigSetup(o.kern, A, codeVoor(s.geheim, o.nu()))).ok, false)
   })
 
-  await test('   Setup-QR hergebruiken: een nieuwe setup maakt de vorige ongeldig; na activeren geen nieuwe setup', async () => {
+  await test('   Setup-QR hergebruiken: een bewust nieuwe setup maakt de vorige ongeldig; na activeren geen nieuwe setup', async () => {
     const o = maakOmgeving()
     const s1 = await startSetup(o.kern, A, 'a@x.be'); assert.ok(s1.ok)
-    const s2 = await startSetup(o.kern, A, 'a@x.be'); assert.ok(s2.ok)
+    // Sinds 29 nov 2026 toont opnieuw openen dezelfde QR (zie G4); een nieuwe vraag je bewust.
+    const s2 = await startSetup(o.kern, A, 'a@x.be', null, { nieuw: true }); assert.ok(s2.ok)
     assert.notEqual(s1.geheim, s2.geheim)
     const oud = codeVoor(s1.geheim, o.nu())
     if (oud !== codeVoor(s2.geheim, o.nu())) assert.equal((await bevestigSetup(o.kern, A, oud)).ok, false)
@@ -384,6 +394,67 @@ async function main() {
     const rem = maakOmgeving()
     for (let i = 0; i < 5; i++) await herbevestigAdmin(rem.kern, A, { wachtwoordOk: false })
     assert.equal(status(await herbevestigAdmin(rem.kern, A, { wachtwoordOk: true })), 429)
+  })
+
+  console.log('\nGeen valse fouten meer (29 nov 2026)\n')
+
+  await test('G1. Juiste codes tellen niet mee: tien keer na elkaar bevestigen loopt nooit vast', async () => {
+    const o = maakOmgevingEnkelFouten()
+    const { geheim } = await activeer(o, A)
+    for (let i = 0; i < 10; i++) {
+      o.tik(TOTP_PERIODE)
+      assert.equal((await herbevestigAdmin(o.kern, A, { wachtwoordOk: true, code: codeVoor(geheim, o.nu()) })).ok, true, `poging ${i + 1}`)
+    }
+    // Foute codes tellen wel: na 5 foute is ook de juiste even geweigerd.
+    for (let i = 0; i < 5; i++) await controleerFactor(o.kern, A, { code: '000000' })
+    assert.equal(status(await controleerFactor(o.kern, A, { code: codeVoor(geheim, o.nu()) })), 429)
+  })
+
+  await test('G2. Dezelfde code meteen na het inloggen nog eens voor een actie: aanvaard; bij het inloggen een duidelijke melding', async () => {
+    const o = maakOmgevingEnkelFouten()
+    const { geheim } = await activeer(o, A)
+    const code = codeVoor(geheim, o.nu())
+    assert.equal((await controleerFactor(o.kern, A, { code })).ok, true)              // inloggen
+    assert.equal((await herbevestigAdmin(o.kern, A, { wachtwoordOk: true, code })).ok, true) // actie bevestigen
+    assert.equal((await schakelUit(o.kern, A, { wachtwoordOk: true, code })).ok, true)
+    const o2 = maakOmgevingEnkelFouten()
+    const g2 = await activeer(o2, A)
+    const c2 = codeVoor(g2.geheim, o2.nu())
+    assert.equal((await controleerFactor(o2.kern, A, { code: c2 })).ok, true)
+    assert.deepEqual(await controleerFactor(o2.kern, A, { code: c2 }), { ok: false, fout: FOUT_GEBRUIKT, status: 400 }) // replay blijft dicht
+    assert.equal(o2.hits.size, 0) // en telt niet als foute poging
+  })
+
+  await test('G3. Spaties, streepjes en punten in de code; een code die net verspringt', async () => {
+    assert.equal(normaliseerCode(' 123 456 '), '123456')
+    assert.equal(normaliseerCode('123-456'), '123456')
+    assert.equal(normaliseerCode('123.456'), '123456')
+    const o = maakOmgevingEnkelFouten()
+    const { geheim } = await activeer(o, A)
+    const code = codeVoor(geheim, o.nu())
+    assert.equal((await controleerFactor(o.kern, A, { code: `${code.slice(0, 3)} ${code.slice(3)}` })).ok, true)
+    o.tik(TOTP_PERIODE)
+    // Code van een minuut geleden (traag getypt of een gsm die achterloopt): nog goed.
+    const minuutOud = codeVoor(geheim, o.nu() - 60_000 + 1000)
+    assert.notEqual(controleerTotp(geheim, minuutOud, o.nu()), null)
+  })
+
+  await test('G4. Het venster opnieuw openen toont dezelfde QR-code (zodat een al gescande app blijft kloppen)', async () => {
+    const o = maakOmgevingEnkelFouten()
+    const s1 = await startSetup(o.kern, B, 'b@x.be')
+    o.tik(60)
+    const s2 = await startSetup(o.kern, B, 'b@x.be')
+    assert.ok(s1.ok && s2.ok)
+    if (s1.ok && s2.ok) {
+      assert.equal(s2.geheim, s1.geheim)
+      assert.equal((await bevestigSetup(o.kern, B, codeVoor(s1.geheim, o.nu()))).ok, true)
+    }
+    // Na een kwartier: een nieuw geheim.
+    const o2 = maakOmgevingEnkelFouten()
+    const a = await startSetup(o2.kern, B, 'b@x.be')
+    o2.tik(16 * 60)
+    const b = await startSetup(o2.kern, B, 'b@x.be')
+    assert.ok(a.ok && b.ok && a.geheim !== b.geheim)
   })
 
   console.log('\nKlantportaal (vrijwillige 2FA)\n')

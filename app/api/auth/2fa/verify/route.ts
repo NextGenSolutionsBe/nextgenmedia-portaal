@@ -2,7 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { rateLimit, clientIp } from '@/lib/rate-limit'
+import { rateLimitKijk, telPoging, clientIp } from '@/lib/rate-limit'
 import { TWO_FA_COOKIE } from '@/lib/two-factor'
 import { controleerFactor } from '@/lib/twofa/kern'
 import { accountRol, huidigeSessie, maakKern, markeerSessie } from '@/lib/twofa/server'
@@ -33,12 +33,13 @@ export async function POST(req: NextRequest) {
 
     // Rem per IP bovenop de rem per account: zonder deze rem zou iemand steeds
     // eindeloos codes kunnen raden vanaf verschillende accounts.
+    // Enkel mislukte pogingen tellen mee: een kantoor met één IP en veel juiste logins loopt nooit vast.
     const ip = clientIp(req)
-    const rl = await rateLimit(`2fa-verify:${ip}`, { limit: 20, windowSec: 15 * 60, failClosed: true })
-    if (!rl.allowed) {
+    const ipSleutel = `2fa-verify:${ip}`
+    if (!(await rateLimitKijk(ipSleutel, { limit: 20, windowSec: 15 * 60, failClosed: true }))) {
       return NextResponse.json(
-        { error: 'Te veel pogingen. Probeer het over een kwartier opnieuw.' },
-        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } },
+        { error: 'Te veel foute pogingen vanaf dit netwerk. Probeer het over een kwartier opnieuw.' },
+        { status: 429, headers: { 'Retry-After': String(15 * 60) } },
       )
     }
 
@@ -58,7 +59,10 @@ export async function POST(req: NextRequest) {
     const kern = maakKern()
     if (!kern) return NextResponse.json({ error: 'Tweestapsverificatie is tijdelijk niet beschikbaar. Neem contact op met een beheerder.' }, { status: 503 })
     const r = await controleerFactor(kern, user.id, { code, herstelcode })
-    if (!r.ok) return NextResponse.json({ error: r.fout }, { status: r.status })
+    if (!r.ok) {
+      if (r.status !== 429) await telPoging(ipSleutel)
+      return NextResponse.json({ error: r.fout }, { status: r.status })
+    }
     const methode = r.methode
     const herstelcodesOver = r.herstelcodesOver
     await markeerSessie(user.id, sessie.sessionId, methode)

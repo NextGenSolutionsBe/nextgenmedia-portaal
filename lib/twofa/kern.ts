@@ -44,8 +44,15 @@ export interface TwofaOpslag {
 
 /** true = toegestaan. Telt de poging mee. */
 export type Limiet = (sleutel: string, limiet: number, vensterSec: number) => Promise<boolean>
+/** true = nog binnen de limiet. Telt NIETS mee (enkel kijken). */
+export type Kijk = (sleutel: string, limiet: number, vensterSec: number) => Promise<boolean>
 
-export type Kern = { opslag: TwofaOpslag; sleutel: Buffer; limiet: Limiet; nu: () => number }
+/**
+ * `kijk` + `tel` (29 nov 2026): enkel mislukte pogingen tellen mee voor de
+ * limiet. Wie snel na elkaar inlogt en een paar acties bevestigt met een juiste
+ * code, loopt zo nooit vast. Zonder `kijk`/`tel` telt elke poging (oude werking).
+ */
+export type Kern = { opslag: TwofaOpslag; sleutel: Buffer; limiet: Limiet; nu: () => number; kijk?: Kijk; tel?: (sleutel: string) => Promise<void> }
 
 export type Fout = { ok: false; fout: string; status: number }
 export type Uitkomst<T extends object = object> = ({ ok: true } & T) | Fout
@@ -53,13 +60,20 @@ export type Uitkomst<T extends object = object> = ({ ok: true } & T) | Fout
 // Bewust vaag: nooit prijsgeven WAAROM iets mislukte.
 export const FOUT_CODE = 'De code is ongeldig of verlopen.'
 export const FOUT_HERBEVESTIGING = 'Het wachtwoord of de code is ongeldig.'
-export const FOUT_TE_VEEL = 'Te veel pogingen. Probeer het later opnieuw.'
+export const FOUT_TE_VEEL = 'Te veel foute pogingen na elkaar. Wacht een paar minuten en probeer opnieuw.'
+/** Een juiste code die net gebruikt werd (bij het inloggen): zeggen wat er aan de hand is. */
+export const FOUT_GEBRUIKT = 'Deze code is net gebruikt. Wacht tot je app een nieuwe code toont en probeer opnieuw.'
+
+/** Wat mensen typen of plakken: "123 456", "123-456", "123.456" → "123456". */
+export function normaliseerCode(v: unknown): string {
+  return String(v ?? '').replace(/[\s\u00a0\-.]/g, '').replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+}
 
 export const SETUP_GELDIG_MS = 15 * 60 * 1000
 
 const fout = (f: string, status = 400): Fout => ({ ok: false, fout: f, status })
 
-/** Meerdere vensters tegelijk (bv. per 5 minuten én per dag). */
+/** Meerdere vensters tegelijk (bv. per 5 minuten én per dag). Telt elke poging (voor wat geen raden is, zoals een QR maken). */
 async function binnenLimieten(k: Kern, basis: string, vensters: [number, number][]): Promise<boolean> {
   for (const [limiet, sec] of vensters) {
     if (!(await k.limiet(`${basis}:${sec}`, limiet, sec))) return false
@@ -67,10 +81,41 @@ async function binnenLimieten(k: Kern, basis: string, vensters: [number, number]
   return true
 }
 
+/**
+ * Vóór het raden van een code: nog binnen de limiet? Met `kijk` telt dit niets
+ * mee; pas een mislukte poging wordt geteld (`telFout`).
+ */
+async function magRaden(k: Kern, basis: string, vensters: [number, number][]): Promise<boolean> {
+  if (!k.kijk) return binnenLimieten(k, basis, vensters)
+  for (const [limiet, sec] of vensters) {
+    if (!(await k.kijk(`${basis}:${sec}`, limiet, sec))) return false
+  }
+  return true
+}
+async function telFout(k: Kern, basis: string, vensters: [number, number][]): Promise<void> {
+  if (!k.tel) return
+  for (const [, sec] of vensters) await k.tel(`${basis}:${sec}`)
+}
+/** Een mislukte poging: tellen en de fout teruggeven. */
+async function mislukt(k: Kern, basis: string, vensters: [number, number][], f: Fout): Promise<Fout> {
+  await telFout(k, basis, vensters)
+  return f
+}
+
 /** 1. Setup starten: nieuw geheim, versleuteld bewaard; nog NIET actief. */
-export async function startSetup(k: Kern, userId: string, account: string, door: string | null = null): Promise<Uitkomst<{ geheim: string; geheimLeesbaar: string; uri: string }>> {
+export async function startSetup(k: Kern, userId: string, account: string, door: string | null = null, opties: { nieuw?: boolean } = {}): Promise<Uitkomst<{ geheim: string; geheimLeesbaar: string; uri: string }>> {
   const rij = await k.opslag.lees(userId)
   if (rij?.actief) return fout('Tweestapsverificatie met een app is al actief.', 409)
+  // Loopt er nog een instelling (venster opnieuw geopend, pagina herladen)? Zelfde QR-code tonen:
+  // wie de eerste al scande, heeft anders een app met een oud geheim en elke code is "fout".
+  // Met `nieuw` (iemand vraagt zelf een nieuwe QR-code) komt er wel een nieuw geheim en is het vorige ongeldig.
+  if (!opties.nieuw && rij?.setup_secret_enc && rij.setup_gestart_op && k.nu() - Date.parse(rij.setup_gestart_op) < SETUP_GELDIG_MS && (rij.setup_door ?? null) === door) {
+    try {
+      const geheim = ontsleutel(k.sleutel, rij.setup_secret_enc)
+      await k.opslag.bewaarSetup(userId, rij.setup_secret_enc, new Date(k.nu()).toISOString(), door)
+      return { ok: true, geheim, geheimLeesbaar: formatteerGeheim(geheim), uri: otpauthUri(geheim, account) }
+    } catch { /* onleesbaar: een nieuw geheim */ }
+  }
   if (!(await binnenLimieten(k, `2fa-setup:${userId}`, [[10, 3600]]))) return fout(FOUT_TE_VEEL, 429)
   const geheim = nieuwGeheim()
   const ok = await k.opslag.bewaarSetup(userId, versleutel(k.sleutel, geheim), new Date(k.nu()).toISOString(), door)
@@ -80,14 +125,15 @@ export async function startSetup(k: Kern, userId: string, account: string, door:
 
 /** 2. Setup bevestigen met een geldige code → pas dan actief + herstelcodes. */
 export async function bevestigSetup(k: Kern, userId: string, code: string): Promise<Uitkomst<{ herstelcodes: string[] }>> {
-  if (!(await binnenLimieten(k, `2fa-bevestig:${userId}`, [[5, 600], [20, 86400]]))) return fout(FOUT_TE_VEEL, 429)
+  const basis = `2fa-bevestig:${userId}`, vensters: [number, number][] = [[5, 600], [20, 86400]]
+  if (!(await magRaden(k, basis, vensters))) return fout(FOUT_TE_VEEL, 429)
   const rij = await k.opslag.lees(userId)
   if (!rij || rij.actief || !rij.setup_secret_enc || !rij.setup_gestart_op) return fout(FOUT_CODE)
   if (k.nu() - Date.parse(rij.setup_gestart_op) > SETUP_GELDIG_MS) return fout('Deze QR-code is verlopen. Start de instelling opnieuw.')
   let geheim: string
   try { geheim = ontsleutel(k.sleutel, rij.setup_secret_enc) } catch { return fout('Start de instelling opnieuw.') }
-  const stap = controleerTotp(geheim, code.trim(), k.nu())
-  if (stap === null) return fout(FOUT_CODE)
+  const stap = controleerTotp(geheim, normaliseerCode(code), k.nu())
+  if (stap === null) return mislukt(k, basis, vensters, fout(FOUT_CODE))
   if (!(await k.opslag.activeer(userId, rij.setup_secret_enc, stap, new Date(k.nu()).toISOString()))) return fout(FOUT_CODE)
   const herstelcodes = genereerHerstelcodes()
   await k.opslag.vervangHerstelcodes(userId, herstelcodes.map((c) => hashHerstelcode(k.sleutel, normaliseerHerstelcode(c)!)))
@@ -101,38 +147,46 @@ export type FactorInvoer = { code?: string | null; herstelcode?: string | null }
  * Mislukt altijd met dezelfde melding. Een corrupt geheim laat de app-code
  * falen, maar herstelcodes blijven werken (die hebben het geheim niet nodig).
  */
-export async function controleerFactor(k: Kern, userId: string, invoer: FactorInvoer): Promise<Uitkomst<{ methode: 'totp' | 'herstelcode'; herstelcodesOver?: number }>> {
-  if (!(await binnenLimieten(k, `2fa-factor:${userId}`, [[5, 300], [20, 86400]]))) return fout(FOUT_TE_VEEL, 429)
+export async function controleerFactor(k: Kern, userId: string, invoer: FactorInvoer, opties: { herbevestiging?: boolean } = {}): Promise<Uitkomst<{ methode: 'totp' | 'herstelcode'; herstelcodesOver?: number }>> {
+  const basis = `2fa-factor:${userId}`, vensters: [number, number][] = [[5, 300], [20, 86400]]
+  if (!(await magRaden(k, basis, vensters))) return fout(FOUT_TE_VEEL, 429)
   const rij = await k.opslag.lees(userId)
   if (!rij?.actief) return fout(FOUT_CODE)
   const nu = new Date(k.nu()).toISOString()
 
   if (invoer.herstelcode) {
     const norm = normaliseerHerstelcode(invoer.herstelcode)
-    if (!norm) return fout(FOUT_CODE)
-    if (!(await k.opslag.gebruikHerstelcode(userId, hashHerstelcode(k.sleutel, norm), nu))) return fout(FOUT_CODE)
+    if (!norm) return mislukt(k, basis, vensters, fout(FOUT_CODE))
+    if (!(await k.opslag.gebruikHerstelcode(userId, hashHerstelcode(k.sleutel, norm), nu))) return mislukt(k, basis, vensters, fout(FOUT_CODE))
     return { ok: true, methode: 'herstelcode', herstelcodesOver: await k.opslag.aantalHerstelcodes(userId) }
   }
 
-  const code = String(invoer.code ?? '').trim()
-  if (!rij.secret_enc || !/^\d{6}$/.test(code)) return fout(FOUT_CODE)
+  const code = normaliseerCode(invoer.code)
+  if (!rij.secret_enc || !/^\d{6}$/.test(code)) return mislukt(k, basis, vensters, fout(FOUT_CODE))
   let geheim: string
   try { geheim = ontsleutel(k.sleutel, rij.secret_enc) } catch { return fout(FOUT_CODE) }
   const stap = controleerTotp(geheim, code, k.nu())
-  if (stap === null) return fout(FOUT_CODE)
-  // Dezelfde (of een oudere) code opnieuw → geweigerd.
-  if (!(await k.opslag.claimStap(userId, stap))) return fout(FOUT_CODE)
+  if (stap === null) return mislukt(k, basis, vensters, fout(FOUT_CODE))
+  if (!(await k.opslag.claimStap(userId, stap))) {
+    // De juiste code, maar al gebruikt. Binnen een sessie met wachtwoord (een actie
+    // bevestigen vlak na het inloggen) mag dezelfde code nog eens: wie hem zag, heeft
+    // ook het wachtwoord en de sessie nodig. Bij het inloggen niet (replay), wel met
+    // een duidelijke melding in plaats van "ongeldig".
+    if (opties.herbevestiging && rij.laatste_stap !== null && stap === rij.laatste_stap) return { ok: true, methode: 'totp' }
+    return fout(FOUT_GEBRUIKT)
+  }
   return { ok: true, methode: 'totp' }
 }
 
 /** 4. Uitschakelen: wachtwoord én (app-code of herstelcode). */
 export async function schakelUit(k: Kern, userId: string, p: { wachtwoordOk: boolean } & FactorInvoer): Promise<Uitkomst> {
-  if (!(await binnenLimieten(k, `2fa-uit:${userId}`, [[5, 900]]))) return fout(FOUT_TE_VEEL, 429)
+  const basis = `2fa-uit:${userId}`, vensters: [number, number][] = [[5, 900]]
+  if (!(await magRaden(k, basis, vensters))) return fout(FOUT_TE_VEEL, 429)
   // Eerst het wachtwoord: bij een fout wachtwoord wordt er geen herstelcode verbruikt.
-  if (!p.wachtwoordOk) return fout(FOUT_HERBEVESTIGING)
+  if (!p.wachtwoordOk) return mislukt(k, basis, vensters, fout(FOUT_HERBEVESTIGING))
   if (!p.code && !p.herstelcode) return fout(FOUT_HERBEVESTIGING)
-  const f = await controleerFactor(k, userId, p)
-  if (!f.ok) return f.status === 429 ? f : fout(FOUT_HERBEVESTIGING)
+  const f = await controleerFactor(k, userId, p, { herbevestiging: true })
+  if (!f.ok) return f.status === 429 ? f : mislukt(k, basis, vensters, fout(FOUT_HERBEVESTIGING))
   await k.opslag.verwijder(userId)
   await k.opslag.vervangHerstelcodes(userId, [])
   return { ok: true }
@@ -140,10 +194,11 @@ export async function schakelUit(k: Kern, userId: string, p: { wachtwoordOk: boo
 
 /** 5. Nieuwe herstelcodes: wachtwoord én een code uit de app; oude codes vervallen. */
 export async function nieuweHerstelcodes(k: Kern, userId: string, p: { wachtwoordOk: boolean; code?: string | null; herstelcode?: string | null }): Promise<Uitkomst<{ herstelcodes: string[] }>> {
-  if (!(await binnenLimieten(k, `2fa-herstel:${userId}`, [[5, 900]]))) return fout(FOUT_TE_VEEL, 429)
-  if (!p.wachtwoordOk || (!p.code && !p.herstelcode)) return fout(FOUT_HERBEVESTIGING)
-  const f = await controleerFactor(k, userId, p.herstelcode ? { herstelcode: p.herstelcode } : { code: p.code })
-  if (!f.ok) return f.status === 429 ? f : fout(FOUT_HERBEVESTIGING)
+  const basis = `2fa-herstel:${userId}`, vensters: [number, number][] = [[5, 900]]
+  if (!(await magRaden(k, basis, vensters))) return fout(FOUT_TE_VEEL, 429)
+  if (!p.wachtwoordOk || (!p.code && !p.herstelcode)) return mislukt(k, basis, vensters, fout(FOUT_HERBEVESTIGING))
+  const f = await controleerFactor(k, userId, p.herstelcode ? { herstelcode: p.herstelcode } : { code: p.code }, { herbevestiging: true })
+  if (!f.ok) return f.status === 429 ? f : mislukt(k, basis, vensters, fout(FOUT_HERBEVESTIGING))
   const herstelcodes = genereerHerstelcodes()
   await k.opslag.vervangHerstelcodes(userId, herstelcodes.map((c) => hashHerstelcode(k.sleutel, normaliseerHerstelcode(c)!)))
   return { ok: true, herstelcodes }
@@ -155,12 +210,13 @@ export async function nieuweHerstelcodes(k: Kern, userId: string, p: { wachtwoor
  * lopende setup; het oude blijft actief tot de nieuwe code bevestigd is.
  */
 export async function startHerSetup(k: Kern, userId: string, account: string, p: { wachtwoordOk: boolean } & FactorInvoer): Promise<Uitkomst<{ geheim: string; geheimLeesbaar: string; uri: string }>> {
-  if (!(await binnenLimieten(k, `2fa-opnieuw:${userId}`, [[5, 900]]))) return fout(FOUT_TE_VEEL, 429)
-  if (!p.wachtwoordOk || (!p.code && !p.herstelcode)) return fout(FOUT_HERBEVESTIGING)
+  const basis = `2fa-opnieuw:${userId}`, vensters: [number, number][] = [[5, 900]]
+  if (!(await magRaden(k, basis, vensters))) return fout(FOUT_TE_VEEL, 429)
+  if (!p.wachtwoordOk || (!p.code && !p.herstelcode)) return mislukt(k, basis, vensters, fout(FOUT_HERBEVESTIGING))
   const rij = await k.opslag.lees(userId)
   if (!rij?.actief) return fout('Tweestapsverificatie staat niet aan.', 409)
-  const f = await controleerFactor(k, userId, p)
-  if (!f.ok) return f.status === 429 ? f : fout(FOUT_HERBEVESTIGING)
+  const f = await controleerFactor(k, userId, p, { herbevestiging: true })
+  if (!f.ok) return f.status === 429 ? f : mislukt(k, basis, vensters, fout(FOUT_HERBEVESTIGING))
   const geheim = nieuwGeheim()
   if (!(await k.opslag.bewaarSetup(userId, versleutel(k.sleutel, geheim), new Date(k.nu()).toISOString(), null, true))) return fout('Opnieuw instellen lukte niet. Probeer het opnieuw.', 409)
   return { ok: true, geheim, geheimLeesbaar: formatteerGeheim(geheim), uri: otpauthUri(geheim, account) }
@@ -168,14 +224,15 @@ export async function startHerSetup(k: Kern, userId: string, account: string, p:
 
 /** 5c. Opnieuw instellen bevestigen met een code uit de NIEUWE app → nieuw geheim actief + nieuwe herstelcodes. */
 export async function bevestigHerSetup(k: Kern, userId: string, code: string): Promise<Uitkomst<{ herstelcodes: string[] }>> {
-  if (!(await binnenLimieten(k, `2fa-bevestig:${userId}`, [[5, 600], [20, 86400]]))) return fout(FOUT_TE_VEEL, 429)
+  const basis = `2fa-bevestig:${userId}`, vensters: [number, number][] = [[5, 600], [20, 86400]]
+  if (!(await magRaden(k, basis, vensters))) return fout(FOUT_TE_VEEL, 429)
   const rij = await k.opslag.lees(userId)
   if (!rij?.actief || !rij.setup_secret_enc || !rij.setup_gestart_op) return fout(FOUT_CODE)
   if (k.nu() - Date.parse(rij.setup_gestart_op) > SETUP_GELDIG_MS) return fout('Deze QR-code is verlopen. Start opnieuw.')
   let geheim: string
   try { geheim = ontsleutel(k.sleutel, rij.setup_secret_enc) } catch { return fout('Start opnieuw.') }
-  const stap = controleerTotp(geheim, code.trim(), k.nu())
-  if (stap === null) return fout(FOUT_CODE)
+  const stap = controleerTotp(geheim, normaliseerCode(code), k.nu())
+  if (stap === null) return mislukt(k, basis, vensters, fout(FOUT_CODE))
   if (!(await k.opslag.vervangGeheim(userId, rij.setup_secret_enc, stap, new Date(k.nu()).toISOString()))) return fout(FOUT_CODE)
   const herstelcodes = genereerHerstelcodes()
   await k.opslag.vervangHerstelcodes(userId, herstelcodes.map((c) => hashHerstelcode(k.sleutel, normaliseerHerstelcode(c)!)))
@@ -189,12 +246,13 @@ export async function bevestigHerSetup(k: Kern, userId: string, code: string): P
  * daaruit. Zo vraagt de actie minstens wat de admin zelf bij het inloggen toont.
  */
 export async function herbevestigAdmin(k: Kern, adminId: string, p: { wachtwoordOk: boolean; code?: string | null }): Promise<Uitkomst> {
-  if (!(await binnenLimieten(k, `2fa-admin:${adminId}`, [[5, 900]]))) return fout(FOUT_TE_VEEL, 429)
-  if (!p.wachtwoordOk) return fout(FOUT_HERBEVESTIGING)
+  const basis = `2fa-admin:${adminId}`, vensters: [number, number][] = [[5, 900]]
+  if (!(await magRaden(k, basis, vensters))) return fout(FOUT_TE_VEEL, 429)
+  if (!p.wachtwoordOk) return mislukt(k, basis, vensters, fout(FOUT_HERBEVESTIGING))
   const eigen = await k.opslag.lees(adminId)
   if (!eigen?.actief) return { ok: true }
   if (!p.code) return fout(FOUT_HERBEVESTIGING)
-  const f = await controleerFactor(k, adminId, { code: p.code })
-  if (!f.ok) return f.status === 429 ? f : fout(FOUT_HERBEVESTIGING)
+  const f = await controleerFactor(k, adminId, { code: p.code }, { herbevestiging: true })
+  if (!f.ok) return f.status === 429 ? f : mislukt(k, basis, vensters, fout(FOUT_HERBEVESTIGING))
   return { ok: true }
 }
