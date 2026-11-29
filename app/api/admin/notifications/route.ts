@@ -48,7 +48,7 @@ export async function GET() {
       extra(() => medewerkersMeldingenVoor(admin, actor.userId, actor.isAdmin)),
     ])
     const KIND_MODULE: Record<string, string> = {
-      invoice: 'invoices', contract: 'contracts', blog: 'blogs', website: 'content', client: 'clients', formulier: 'formulieren', personeel: 'personeel', content: 'content', meeting: 'meetings', aanvraag: 'aanvragen', offerte: 'offertes', oplevering: 'opleveringen', project: 'opdrachten', ngs: 'nextgensolutions',
+      invoice: 'invoices', contract: 'contracts', blog: 'blogs', website: 'content', client: 'clients', formulier: 'formulieren', personeel: 'personeel', content: 'content', meeting: 'meetings', aanvraag: 'aanvragen', offerte: 'offertes', oplevering: 'opleveringen', project: 'opdrachten', ngs: 'nextgensolutions', werkopdracht: 'werkopdrachten',
     }
     const gefilterd = all.filter((n) => {
       const mod = KIND_MODULE[n.kind]

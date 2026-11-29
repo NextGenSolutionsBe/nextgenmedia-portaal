@@ -52,6 +52,25 @@ export const STANDAARD_METRICOOL: MetricoolInstellingen = { inplannen: true, sta
 export const STANDAARD_KLANTEN: KlantenInstellingen = { eerste_antwoord_werkdagen: 1, betalingen_bewaker: '', stoppen_media: '', stoppen_solutions: '', gunsten_per_kwartaal: 1 }
 export const STANDAARD_AANWERVEN: AanwervenInstellingen = { rode_weken: 4 }
 
+/** Werkopdrachten voor medewerkers (29 nov 2026). */
+export type WerkopdrachtInstellingen = {
+  /** Opleveren door de medewerker zet de projectkaart op Afgerond (als alle werkopdrachten van de kaart klaar zijn). */
+  project_afronden: boolean
+  /** De medewerker zet taken op Ter controle; enkel wij zetten ze op Klaar. */
+  taken_nakijken: boolean
+  /** Nog niet geaccepteerd na zoveel dagen = Op te volgen. */
+  antwoord_dagen: number
+}
+export const STANDAARD_WERKOPDRACHTEN: WerkopdrachtInstellingen = { project_afronden: true, taken_nakijken: false, antwoord_dagen: 2 }
+export function leesWerkopdrachten(ruw: unknown): WerkopdrachtInstellingen {
+  const r = obj(ruw), S = STANDAARD_WERKOPDRACHTEN
+  return {
+    project_afronden: typeof r.project_afronden === 'boolean' ? r.project_afronden : S.project_afronden,
+    taken_nakijken: typeof r.taken_nakijken === 'boolean' ? r.taken_nakijken : S.taken_nakijken,
+    antwoord_dagen: Math.round(getal(r.antwoord_dagen, S.antwoord_dagen, 0, 30)),
+  }
+}
+
 export function leesMetricool(ruw: unknown): MetricoolInstellingen {
   const r = obj(ruw), S = STANDAARD_METRICOOL
   return {

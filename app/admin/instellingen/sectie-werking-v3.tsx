@@ -39,6 +39,17 @@ export function WerkingV3Groepen({ v, setV, uit }: { v: WerkingInstellingen; set
           </Veld>
         </div>
       </Groep>
+      <Groep titel="Werkopdrachten voor medewerkers">
+        <div className="grid sm:grid-cols-3 gap-3">
+          <Veld label="Opleveren rondt het project af" hint="Zodra elke werkopdracht van een projectkaart opgeleverd is, staat de kaart op Afgerond.">
+            <Schakelaar aan={v.werkopdrachten.project_afronden} disabled={uit} onChange={(a) => setV((x) => ({ ...x, werkopdrachten: { ...x.werkopdrachten, project_afronden: a } }))} label="Projectkaart afronden" />
+          </Veld>
+          <Veld label="Taken nakijken" hint="De medewerker zet een taak op Ter controle; enkel jullie zetten ze op Klaar.">
+            <Schakelaar aan={v.werkopdrachten.taken_nakijken} disabled={uit} onChange={(a) => setV((x) => ({ ...x, werkopdrachten: { ...x.werkopdrachten, taken_nakijken: a } }))} label="Eerst nakijken" />
+          </Veld>
+          <Getal label="Op te volgen als niet geaccepteerd na" eenheid="dagen" value={v.werkopdrachten.antwoord_dagen} min={0} max={30} onChange={(n) => setV((x) => ({ ...x, werkopdrachten: { ...x.werkopdrachten, antwoord_dagen: n } }))} />
+        </div>
+      </Groep>
       <Groep titel="Aanwerven">
         <div className="grid sm:grid-cols-3 gap-3">
           <Getal label="Melding na zoveel weken op rij rood" eenheid="weken" value={aw.rode_weken} min={1} max={26} onChange={(n) => setV((x) => ({ ...x, aanwerven: { rode_weken: n } }))} />

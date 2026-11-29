@@ -355,6 +355,14 @@ export async function buildNotifications(): Promise<Notif[]> {
     } catch { /* tabellen bestaan pas na de migratie */ }
   })
 
+  // Werkopdrachten (29 nov 2026): opgeleverd en na te kijken, geweigerd, over de deadline.
+  blok(async (out) => {
+    try {
+      const { opTeVolgen } = await import('@/lib/werkopdrachten/server')
+      for (const w of await opTeVolgen(admin)) out.push({ id: `werkopdracht:${w.id}:${w.reden.slice(0, 12)}`, kind: 'werkopdracht', priority: w.dringend ? 'high' : 'med', title: `${w.titel}: ${w.reden}`, date: w.sinds, href: `/admin/werkopdrachten/${w.id}` })
+    } catch { /* tabellen bestaan pas na de migratie */ }
+  })
+
   // Metricool (versie 3, fase 7): goedgekeurde posts die niet ingepland raakten, per klant.
   blok(async (out) => {
     try {
@@ -469,7 +477,7 @@ export type OpvolgItem = {
   /** Een knop bij de regel (POST naar `url` met `body`), bv. Doorgeven aan Solutions. */
   actie?: { label: string; url: string; body: Record<string, unknown>; klaar: string } | null
 }
-export type OpvolgGroep = { key: 'aanvragen' | 'contracten' | 'tegentekenen' | 'facturen' | 'mails' | 'meetings' | 'projecten' | 'content' | 'onderhoud' | 'opleveringen' | 'offertes' | 'verlengen' | 'levering' | 'shoots' | 'betalingen' | 'sparren' | 'medewerkers' | 'klantcall'; titel: string; totaal: number; items: OpvolgItem[]; alles: string; leeg: string }
+export type OpvolgGroep = { key: 'aanvragen' | 'contracten' | 'tegentekenen' | 'facturen' | 'mails' | 'meetings' | 'projecten' | 'content' | 'onderhoud' | 'opleveringen' | 'offertes' | 'verlengen' | 'levering' | 'shoots' | 'betalingen' | 'sparren' | 'medewerkers' | 'klantcall' | 'werkopdrachten'; titel: string; totaal: number; items: OpvolgItem[]; alles: string; leeg: string }
 
 const OPVOLG_MAX = 5
 const dagKort = (d: string) => new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
@@ -503,6 +511,7 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
     mag('contracts') ? opvolgFacturenPlannen() : null,
     mag('contracts') ? opvolgVerlengen() : null,
     mag('clients') ? opvolgKlantcall() : null,
+    mag('werkopdrachten') ? opvolgWerkopdrachten() : null,
     mag('opdrachten') ? opvolgMails() : null,
     mag('meetings') ? opvolgMeetings() : null,
     mag('opdrachten') ? opvolgProjecten() : null,
@@ -821,6 +830,25 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
             nieuweTaak: teamTaak('verlengen', c.id, [v ? `Verlenging van ${v.maanden} maanden voorstellen` : 'Verlenging voorstellen', 'Verlengingsgesprek', 'Klant bellen over de verlenging'], klant, c.client_id),
           }
         }),
+      }
+    } catch { return null }
+  }
+
+  /**
+   * Werkopdrachten voor medewerkers (29 nov 2026): opgeleverd en na te kijken,
+   * geweigerd, te lang niet geaccepteerd (Instellingen → Werking) of over de deadline.
+   */
+  async function opvolgWerkopdrachten(): Promise<OpvolgGroep | null> {
+    try {
+      const { opTeVolgen } = await import('@/lib/werkopdrachten/server')
+      const lijst = await opTeVolgen(admin)
+      if (!lijst.length) return null
+      return {
+        key: 'werkopdrachten', titel: 'Werkopdrachten', totaal: lijst.length, alles: '/admin/werkopdrachten', leeg: 'Alle werkopdrachten lopen.',
+        items: lijst.slice(0, OPVOLG_MAX).map((w) => ({
+          id: w.id, titel: w.titel, sub: w.reden, href: `/admin/werkopdrachten/${w.id}`, dringend: w.dringend,
+          label: w.sinds ? teDoen(w.sinds.slice(0, 10), vandaag) : null,
+        })),
       }
     } catch { return null }
   }

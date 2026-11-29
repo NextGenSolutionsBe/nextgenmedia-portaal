@@ -9954,3 +9954,141 @@ UPDATE app_settings SET value = jsonb_set(
 WHERE key = 'werking';
 UPDATE app_settings SET value = value || jsonb_build_object('klantcontact', jsonb_build_object('call_vanaf_dag', 20, 'rapport_link_dagen', 30, 'cadeau_dagen', 7, 'sms_tekst', ''))
 WHERE key = 'werking' AND NOT (value ? 'klantcontact');
+-- ── Werkopdrachten (29 nov 2026): opdrachten voor medewerkers met briefing, fases, taken, bestanden, uren en tijdlijn.
+CREATE TABLE IF NOT EXISTS public.werkopdrachten (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  titel text NOT NULL,
+  client_id uuid REFERENCES public.clients(id) ON DELETE SET NULL,
+  opdracht_id uuid REFERENCES public.opdrachten(id) ON DELETE SET NULL,
+  contract_id uuid REFERENCES public.contracts(id) ON DELETE SET NULL,
+  bedrijf text,
+  status text NOT NULL DEFAULT 'concept' CHECK (status IN ('concept','aangeboden','bezig','opgeleverd','afgerond','geweigerd','geannuleerd')),
+  prioriteit text NOT NULL DEFAULT 'normaal' CHECK (prioriteit IN ('laag','normaal','hoog','dringend')),
+  briefing text,
+  briefing_json jsonb,
+  doel text,
+  deliverables text,
+  werkwijze text,
+  start_op date,
+  deadline_op timestamptz,
+  geschatte_uren numeric,
+  verantwoordelijke text,
+  interne_notitie text,
+  aangemaakt_door text,
+  aangemaakt_door_id uuid,
+  aangeboden_op timestamptz,
+  opgeleverd_op timestamptz,
+  opgeleverd_door text,
+  oplever_notitie text,
+  afgerond_op timestamptz,
+  afgerond_door text,
+  project_vorige_status text,
+  verwijderd_op timestamptz,
+  versie integer NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS werkopdrachten_status ON public.werkopdrachten (status) WHERE verwijderd_op IS NULL;
+CREATE INDEX IF NOT EXISTS werkopdrachten_opdracht ON public.werkopdrachten (opdracht_id) WHERE opdracht_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS werkopdrachten_klant ON public.werkopdrachten (client_id) WHERE client_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.werkopdracht_mensen (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  werkopdracht_id uuid NOT NULL REFERENCES public.werkopdrachten(id) ON DELETE CASCADE,
+  personeel_id uuid NOT NULL REFERENCES public.personeel(id) ON DELETE CASCADE,
+  status text NOT NULL DEFAULT 'aangeboden' CHECK (status IN ('aangeboden','geaccepteerd','geweigerd')),
+  reden text,
+  beslist_op timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (werkopdracht_id, personeel_id)
+);
+CREATE INDEX IF NOT EXISTS werkopdracht_mensen_persoon ON public.werkopdracht_mensen (personeel_id);
+
+CREATE TABLE IF NOT EXISTS public.werkopdracht_fases (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  werkopdracht_id uuid NOT NULL REFERENCES public.werkopdrachten(id) ON DELETE CASCADE,
+  naam text NOT NULL,
+  volgorde integer NOT NULL DEFAULT 0,
+  deadline date,
+  klaar_op timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS werkopdracht_fases_wo ON public.werkopdracht_fases (werkopdracht_id, volgorde);
+
+CREATE TABLE IF NOT EXISTS public.werkopdracht_taken (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  werkopdracht_id uuid NOT NULL REFERENCES public.werkopdrachten(id) ON DELETE CASCADE,
+  fase_id uuid REFERENCES public.werkopdracht_fases(id) ON DELETE SET NULL,
+  titel text NOT NULL,
+  beschrijving text,
+  status text NOT NULL DEFAULT 'te_doen' CHECK (status IN ('te_doen','bezig','ter_controle','klaar')),
+  personeel_id uuid REFERENCES public.personeel(id) ON DELETE SET NULL,
+  deadline date,
+  geschatte_min integer,
+  volgorde numeric NOT NULL DEFAULT 0,
+  klaar_op timestamptz,
+  gemaakt_door text,
+  verwijderd_op timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS werkopdracht_taken_wo ON public.werkopdracht_taken (werkopdracht_id) WHERE verwijderd_op IS NULL;
+CREATE INDEX IF NOT EXISTS werkopdracht_taken_persoon ON public.werkopdracht_taken (personeel_id) WHERE verwijderd_op IS NULL AND status <> 'klaar';
+
+CREATE TABLE IF NOT EXISTS public.werkopdracht_bestanden (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  werkopdracht_id uuid NOT NULL REFERENCES public.werkopdrachten(id) ON DELETE CASCADE,
+  taak_id uuid REFERENCES public.werkopdracht_taken(id) ON DELETE SET NULL,
+  naam text NOT NULL,
+  pad text NOT NULL,
+  type text,
+  grootte bigint,
+  van text NOT NULL DEFAULT 'team' CHECK (van IN ('team','medewerker')),
+  door_naam text,
+  personeel_id uuid REFERENCES public.personeel(id) ON DELETE SET NULL,
+  intern boolean NOT NULL DEFAULT false,
+  bij_oplevering boolean NOT NULL DEFAULT false,
+  verwijderd_op timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS werkopdracht_bestanden_wo ON public.werkopdracht_bestanden (werkopdracht_id) WHERE verwijderd_op IS NULL;
+
+CREATE TABLE IF NOT EXISTS public.werkopdracht_uren (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  werkopdracht_id uuid NOT NULL REFERENCES public.werkopdrachten(id) ON DELETE CASCADE,
+  taak_id uuid REFERENCES public.werkopdracht_taken(id) ON DELETE SET NULL,
+  personeel_id uuid NOT NULL REFERENCES public.personeel(id) ON DELETE CASCADE,
+  datum date NOT NULL,
+  minuten integer NOT NULL CHECK (minuten > 0 AND minuten <= 960),
+  wat text NOT NULL,
+  door_naam text,
+  verwijderd_op timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS werkopdracht_uren_wo ON public.werkopdracht_uren (werkopdracht_id) WHERE verwijderd_op IS NULL;
+CREATE INDEX IF NOT EXISTS werkopdracht_uren_persoon ON public.werkopdracht_uren (personeel_id, datum) WHERE verwijderd_op IS NULL;
+
+CREATE TABLE IF NOT EXISTS public.werkopdracht_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  werkopdracht_id uuid NOT NULL REFERENCES public.werkopdrachten(id) ON DELETE CASCADE,
+  soort text NOT NULL,
+  tekst text NOT NULL,
+  van text NOT NULL DEFAULT 'systeem' CHECK (van IN ('team','medewerker','systeem')),
+  door_naam text,
+  personeel_id uuid REFERENCES public.personeel(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS werkopdracht_events_wo ON public.werkopdracht_events (werkopdracht_id, created_at DESC);
+
+ALTER TABLE public.werkopdrachten ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.werkopdracht_mensen ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.werkopdracht_fases ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.werkopdracht_taken ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.werkopdracht_bestanden ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.werkopdracht_uren ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.werkopdracht_events ENABLE ROW LEVEL SECURITY;
+
+-- Privébucket voor de bestanden (enkel via ondertekende links, tot 200 MB).
+INSERT INTO storage.buckets (id, name, public, file_size_limit)
+VALUES ('werkopdrachten', 'werkopdrachten', false, 209715200)
+ON CONFLICT (id) DO NOTHING;

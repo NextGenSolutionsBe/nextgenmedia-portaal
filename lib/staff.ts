@@ -58,6 +58,9 @@ export const ADMIN_MODULES: AdminModule[] = [
   // Personeel: dossiers, planning, uren en personeelskosten. De medewerker zelf
   // werkt in /team (eigen omgeving, eigen API /api/team), nooit in /admin.
   { key: 'personeel',   label: 'Personeel',            prefixes: ['/admin/personeel', '/api/admin/personeel'] },
+  // Werkopdrachten: opdrachten voor medewerkers (briefing, fases, taken, bestanden, uren).
+  // De medewerker zelf werkt erin via /team/opdrachten en /api/team/werkopdrachten.
+  { key: 'werkopdrachten', label: 'Werkopdrachten',      prefixes: ['/admin/werkopdrachten', '/api/admin/werkopdrachten'] },
   // Algemene contracten: eigen contracten van NextGenMedia (huur, verzekeringen, NDA's …) met e-sign. Enkel zaakvoerders.
   { key: 'algemene_contracten', label: 'Algemene contracten', prefixes: ['/admin/algemene-contracten', '/api/admin/algemene-contracten'] },
   { key: 'kantoor',     label: 'Kantoor',              prefixes: ['/admin/kantoor', '/api/kantoor'] },

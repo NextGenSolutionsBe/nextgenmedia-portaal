@@ -23,6 +23,7 @@ import { ClickupTaken } from '@/components/admin/clickup-taken'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { MailOpvolging } from './mail-opvolging'
 import { OffertesBij } from '@/components/admin/offertes-bij'
+import { WerkopdrachtenBijProject } from '@/components/werkopdrachten/bij-project'
 import { BtwOpzoeken } from '@/components/admin/btw-opzoeken'
 import { toonVolgendeStapNaOfferte } from '@/lib/opdrachten-offerte-model'
 import {
@@ -407,6 +408,9 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
               </div>
             )}
           </section>
+
+          {/* Werkopdrachten voor medewerkers bij dit project (briefing, taken, uren; opleveren rondt de kaart af). */}
+          {o && <WerkopdrachtenBijProject opdrachtId={o.id} clientId={o.client_id ?? null} contractId={o.contract_id ?? null} titel={o.titel ?? ''} />}
 
           {o && <div className="px-5"><DoorgevenKnop opdrachtId={o.id} clientId={o.client_id ?? null} van={(o.merk ?? bedrijfVan(null, o.diensten)) === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia'} klein /></div>}
 

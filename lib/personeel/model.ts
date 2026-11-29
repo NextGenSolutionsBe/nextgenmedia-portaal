@@ -87,6 +87,7 @@ export type MeldingEvent =
   | 'beschikbaarheid_ingediend' | 'planning_goedgekeurd' | 'planning_gewijzigd' | 'planning_afgewezen' | 'planning_bevestigd'
   | 'werkblok_binnenkort' | 'vergeten_uitklokken' | 'uren_te_controleren' | 'correctie_gevraagd'
   | 'uren_goedgekeurd' | 'uren_afgekeurd' | 'documenten'
+  | 'werkopdracht' | 'werkopdracht_team'
 export const MELDING_EVENTS: { key: MeldingEvent; label: string; voor: 'admin' | 'medewerker' | 'beide' }[] = [
   { key: 'beschikbaarheid_ingediend', label: 'Medewerker dient beschikbaarheid in', voor: 'admin' },
   { key: 'planning_goedgekeurd', label: 'Planning goedgekeurd', voor: 'medewerker' },
@@ -100,6 +101,8 @@ export const MELDING_EVENTS: { key: MeldingEvent; label: string; voor: 'admin' |
   { key: 'uren_goedgekeurd', label: 'Uren goedgekeurd', voor: 'medewerker' },
   { key: 'uren_afgekeurd', label: 'Uren afgekeurd', voor: 'medewerker' },
   { key: 'documenten', label: 'Verplichte documenten ontbreken of vervallen', voor: 'admin' },
+  { key: 'werkopdracht', label: 'Werkopdracht: nieuw, aangepast, bericht of teruggestuurd', voor: 'medewerker' },
+  { key: 'werkopdracht_team', label: 'Werkopdracht: geaccepteerd, geweigerd, bericht of opgeleverd', voor: 'admin' },
 ]
 export type MeldingInstellingen = Record<MeldingEvent, { inapp: boolean; email: boolean }>
 export function standaardMeldingInstellingen(): MeldingInstellingen {

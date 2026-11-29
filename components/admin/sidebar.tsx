@@ -131,6 +131,8 @@ const SECTIONS: NavSection[] = [
       // Personeel = iedereen die voor ons werkt: dossiers, planning, uren, kosten
       // en (voor hoofdbeheerders) de logins met rollen en modules.
       { label: 'Personeel', href: '/admin/personeel', icon: Contact, module: 'personeel', adminOnly: true },
+      // Werkopdrachten voor medewerkers: briefing, taken, deadlines, uren. Zij werken erin via Mijn werk.
+      { label: 'Werkopdrachten', href: '/admin/werkopdrachten', icon: ClipboardList, module: 'werkopdrachten' },
       { label: 'Kantoor', href: '/admin/kantoor', icon: Building2, module: 'kantoor' },
       { label: 'Partners',    href: '/admin/partners',    icon: UserSquare2, module: 'partners' },
       { label: 'Opdrachten partners', href: '/admin/assignments', icon: Briefcase, module: 'assignments' },
