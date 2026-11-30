@@ -6,6 +6,7 @@ import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/s
 import { revalidatePath } from 'next/cache'
 import { clickupConfigured, deleteTask } from '@/lib/clickup'
 import { contentControle, contentMaandenControle } from '@/lib/team/nakijken-server'
+import { naContentWijziging } from '@/lib/content/agenda-sync-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -95,6 +96,7 @@ export async function POST(req: NextRequest) {
       .single()
     if (error) throw new Error(error.message)
     await logContentActiviteit(admin, { item_id: row.id, client_id: clientId, door: (await currentEmail()) ?? null, rol: 'nextgenmedia', actie: 'aangemaakt', details: { titel: title, datum: planned_date } })
+    naContentWijziging(admin, clientId)
     return NextResponse.json({ id: row.id })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
@@ -135,6 +137,7 @@ export async function PATCH(req: NextRequest) {
       if (error) throw new Error(error.message)
       const velden = Object.keys(clean).filter((k) => k !== 'platform')
       if (rij) await logContentActiviteit(admin, { item_id: rij.id, client_id: rij.client_id, door: user.email ?? null, rol: 'nextgenmedia', actie: velden.every((v) => v === 'planned_date' || v === 'planned_time') ? 'verplaatst' : 'aangepast', details: { velden } })
+      if (rij) naContentWijziging(admin, rij.client_id)
     } else if (interne_notitie !== undefined) {
       // Enkel de interne notitie: geen klantzichtbare activiteit.
     }

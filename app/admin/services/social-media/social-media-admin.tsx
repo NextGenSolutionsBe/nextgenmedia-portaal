@@ -1,5 +1,6 @@
 'use client'
 
+import { AgendaKoppeling } from './agenda-koppeling'
 import { useState, useCallback, useTransition, useEffect, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import { ContentCalendar, type SocialContentItem, type SocialContentStatus, type KalenderStijlBeheer, type GoedkeuringInfo } from '@/components/calendar/content-calendar'
@@ -508,6 +509,8 @@ export function SocialMediaAdmin({
           </div>
         )}
       </div>
+
+      {selectedClient && <AgendaKoppeling key={selectedClient} clientId={selectedClient} />}
 
       {/* Goedkeuringsdeadlines: overzicht van alle klanten + beheer voor deze klant */}
       <GoedkeuringDeadlines clientId={selectedClient || undefined} onKiesKlant={handleClientChange} vernieuw={deadlineVersie} clients={clients} onAangevraagd={() => { setDeadlineVersie((v) => v + 1); if (selectedClient) loadItems(selectedClient) }} />

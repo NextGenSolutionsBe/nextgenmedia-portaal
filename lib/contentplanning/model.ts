@@ -121,6 +121,23 @@ export type MeetingExtra = { key: string; naam: string; client_id: string | null
 export const shootHerinnering = (maandNaam: string) => `Contentshoots voor ${maandNaam} vastleggen`
 /** Afvinken van een contentshoot: per rij (klant-id of extra sleutel) en shootmaand, datum = eerste dag van deze maand. */
 export const shootSleutel = (rij: string) => `shoot:${rij}`
+
+/**
+ * Contentshoots: dezelfde drie keuzes als de meetings (30 nov 2026). Bewaard in
+ * cp_routine_checks: Ingepland = de oude afvinking (`shoot:<rij>:<maand>`, dus
+ * wat al vastgelegd was blijft Ingepland), de andere twee met hun status erachter.
+ */
+export type ShootStatus = 'nodig' | 'ingepland' | 'niet_nodig'
+export const SHOOT_STATUSSEN: ShootStatus[] = ['nodig', 'ingepland', 'niet_nodig']
+export const shootStatusSleutel = (rij: string, shootMaand: string, s: ShootStatus) =>
+  s === 'ingepland' ? `${shootSleutel(rij)}:${shootMaand}` : `${shootSleutel(rij)}:${shootMaand}:${s}`
+/** De status van een rij uit de afvinkingen van die maand (Ingepland gaat voor als er toch twee staan). */
+export function shootStatusUit(keys: Set<string>, rij: string, shootMaand: string): ShootStatus | null {
+  for (const s of ['ingepland', 'niet_nodig', 'nodig'] as ShootStatus[]) if (keys.has(shootStatusSleutel(rij, shootMaand, s))) return s
+  return null
+}
+/** Beslist = Ingepland of Niet nodig, net als bij de meetings. */
+export const shootBeslist = (s: ShootStatus | null) => s === 'ingepland' || s === 'niet_nodig'
 /** Afvinken van een vervolgstap: per klant en stap, datum = eerste dag van de maand. */
 export const vervolgSleutel = (clientId: string, key: string) => `vs:${clientId}:${key}`
 

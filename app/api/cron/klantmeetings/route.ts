@@ -57,7 +57,12 @@ export async function POST(req: NextRequest) {
       : null
     // Projecten = één overzicht: elke deal van NextGenSolutions heeft een kaart die de fase volgt (vangnet).
     const dealKaarten = await zorgVoorDealKaarten(admin).catch((e) => { console.error('[cron:klantmeetings:deal-kaarten]', e); return { fout: 1 } })
-    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, algemeneContracten, dealKaarten })
+    // Contentkalenders → Agenda (lijst "… CONTENTKALENDER" van de klant), vangnet naast de sync na elke wijziging.
+    const contentAgenda = await import('@/lib/content/agenda-sync-server')
+      .then((m) => m.syncAlleContentkalenders(admin, 12_000))
+      .then((r) => ({ klanten: r.klanten, zonderLijst: r.fouten.length }))
+      .catch((e) => { console.error('[cron:klantmeetings:content-agenda]', e); return { fout: 1 } })
+    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, algemeneContracten, dealKaarten, contentAgenda })
   } catch (e) {
     console.error('[cron:klantmeetings]', e)
     return NextResponse.json({ ok: false, error: 'Herinneringen niet verwerkt' }, { status: 500 })

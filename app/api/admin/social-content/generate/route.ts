@@ -1,3 +1,4 @@
+import { naContentWijziging } from '@/lib/content/agenda-sync-server'
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
@@ -116,6 +117,7 @@ export async function POST(req: NextRequest) {
       revalidatePath('/portal/social-media')
     } catch { }
 
+    naContentWijziging(admin, clientId)
     return NextResponse.json({ ok: true, created: data?.length ?? 0, items: data ?? [] })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

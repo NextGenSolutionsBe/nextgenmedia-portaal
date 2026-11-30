@@ -7,7 +7,8 @@ import {
   REEKSEN, MAANDSTART, DAG_KORT, eersteWerkdag, faseplanVanMaand, reeksPeriodes, leesWerkwijze, maandag, maandVan, plusDagen, plusMaanden, weekdagNr, werkdagenVanMaand,
   werkwijze1Beurten, inReeks1, REEKS1_AANPASSINGEN, reeks1AanpassingenCheckDatum, type Reeks, type Werk1Beurt,
   vasteTakenVanDag, isDagtaak, leesKlantTaken, klantTaakSleutel, maandStart, type VasteTaak,
-  shootHerinnering, shootSleutel, vervolgSleutel, wieDoet, REEKS_SOORT,
+  shootHerinnering, vervolgSleutel, wieDoet, REEKS_SOORT,
+  SHOOT_STATUSSEN, shootStatusSleutel, shootStatusUit, shootBeslist, type ShootStatus,
 } from '@/lib/contentplanning/model'
 import { Paneel, focusRing } from './bouwstenen'
 import type { BordCel, CpData, Doe, Weergave } from './types'
@@ -37,7 +38,8 @@ type Props = {
   reeksenOp: (d: string) => Reeks[]
 }
 
-const MEETING_LABEL = { nodig: 'Meeting nodig', ingepland: 'Ingepland', niet_nodig: 'Niet nodig' } as const
+// Meetings en contentshoots: dezelfde drie keuzes met dezelfde namen (30 nov 2026).
+const MEETING_LABEL = { nodig: 'Nog niet ingepland', ingepland: 'Ingepland', niet_nodig: 'Niet nodig' } as const
 type MeetingStatus = keyof typeof MEETING_LABEL
 const MAAND_KORT = (ym: string) => MAANDEN[Number(ym.slice(5, 7)) - 1]
 
@@ -591,11 +593,16 @@ function MeetingPlanning({ data, doe, maand, kanSchrijven, onKlant }: { data: Cp
 }
 
 // ── Reeks 3: contentshoots vastleggen (volgende maand), een eigen wekelijks actiepunt ──
-const shootKey = (rij: string, volgende: string) => `${shootSleutel(rij)}:${volgende}`
+// Dezelfde drie keuzes als de meetings: Nog niet ingepland, Ingepland, Niet nodig.
 function shootStand(data: CpData, rijen: MeetingRij[], maand: string) {
   const volgende = plusMaanden(maand, 1)
-  const check = (r: MeetingRij) => data.checks.find((c) => c.routine_key === shootKey(r.sleutel, volgende) && c.datum === maandStart(maand))
-  return { volgende, check, klaar: rijen.filter((r) => check(r)).length }
+  const keys = new Set(data.checks.filter((c) => c.datum === maandStart(maand)).map((c) => c.routine_key))
+  const status = (r: MeetingRij) => shootStatusUit(keys, r.sleutel, volgende)
+  const door = (r: MeetingRij) => {
+    const s = status(r)
+    return s ? data.checks.find((c) => c.routine_key === shootStatusSleutel(r.sleutel, volgende, s) && c.datum === maandStart(maand))?.door ?? null : null
+  }
+  return { volgende, status, door, klaar: rijen.filter((r) => shootBeslist(status(r))).length }
 }
 /** De maandelijkse shootlijst, zonder de klanten die al in de kwartaalcyclus zitten (nieuwe werking fase 7). */
 const shootRijenVan = (data: CpData, w: ReturnType<typeof useWerk>, volgende: string) => {
@@ -605,8 +612,9 @@ const shootRijenVan = (data: CpData, w: ReturnType<typeof useWerk>, volgende: st
 function ShootsVastleggen({ data, doe, maand, kanSchrijven, onKlant }: { data: CpData; doe: Doe; maand: string; kanSchrijven: boolean; onKlant: (id: string) => void }) {
   const w = useWerk(data)
   const rijen = shootRijenVan(data, w, plusMaanden(maand, 1))
-  const { volgende, check, klaar } = shootStand(data, rijen, maand)
+  const { volgende, status, door, klaar } = shootStand(data, rijen, maand)
   if (!rijen.length) return null
+  const zet = (r: MeetingRij, s: ShootStatus) => doe('shootplan.zet', { rij: r.sleutel, maand: volgende, datum: maandStart(maand), status: status(r) === s ? null : s }, { stil: true })
   return (
     <section className={`${KAART} overflow-hidden`}>
       <div className="h-2 bg-cp-r3" />
@@ -620,15 +628,20 @@ function ShootsVastleggen({ data, doe, maand, kanSchrijven, onKlant }: { data: C
       </div>
       <ul className="divide-y divide-cp-rand border-t border-cp-rand">
         {rijen.map((r) => {
-          const ck = check(r)
+          const s = status(r)
+          const wie = door(r)
           return (
-            <li key={r.sleutel} className="px-5 py-3 flex items-center gap-3">
-              <input type="checkbox" className={VINK} checked={!!ck} disabled={!kanSchrijven} aria-label={`Shoot ${r.naam} vastgelegd`}
-                onChange={(e) => doe('routine.check', { routine_key: shootKey(r.sleutel, volgende), datum: maandStart(maand), aan: e.target.checked }, { stil: true })} />
+            <li key={r.sleutel} className="px-5 py-3 flex items-center gap-3 flex-wrap">
               {r.clientId
-                ? <button type="button" onClick={() => onKlant(r.clientId!)} className={`text-cp-basis text-left min-w-0 flex-1 truncate ${ck ? 'line-through text-cp-zacht' : 'font-semibold'} ${focusRing} rounded`}>{r.naam}</button>
-                : <span className={`text-cp-basis min-w-0 flex-1 truncate ${ck ? 'line-through text-cp-zacht' : 'font-semibold'}`}>{r.naam}</span>}
-              {ck?.door && <span className="text-cp-klein text-cp-zacht shrink-0">{ck.door}</span>}
+                ? <button type="button" onClick={() => onKlant(r.clientId!)} className={`text-cp-basis font-semibold text-left min-w-[160px] flex-1 truncate ${focusRing} rounded`}>{r.naam}</button>
+                : <span className="text-cp-basis font-semibold min-w-[160px] flex-1 truncate">{r.naam}</span>}
+              {wie && <span className="text-cp-klein text-cp-zacht shrink-0">{wie}</span>}
+              <div className="inline-flex rounded-xl border border-cp-rand overflow-hidden" role="group" aria-label={`Shoot ${r.naam}`}>
+                {SHOOT_STATUSSEN.map((x) => (
+                  <button key={x} type="button" disabled={!kanSchrijven} aria-pressed={s === x} onClick={() => zet(r, x)}
+                    className={`h-10 px-3 text-cp-klein font-semibold border-l first:border-l-0 border-cp-rand transition-colors ${s === x ? 'bg-cp-ink text-cp-op-ink' : 'bg-cp-vlak hover:bg-cp-achtergrond'} ${focusRing}`}>{MEETING_LABEL[x]}</button>
+                ))}
+              </div>
             </li>
           )
         })}

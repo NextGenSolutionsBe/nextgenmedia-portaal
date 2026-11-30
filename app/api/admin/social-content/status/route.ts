@@ -1,3 +1,4 @@
+import { naContentWijziging } from '@/lib/content/agenda-sync-server'
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { logContentActiviteit } from '@/lib/content/kalender-beheer-server'
@@ -60,6 +61,7 @@ export async function POST(req: NextRequest) {
 
     // De stand in Metricool volgt de status (goedgekeurd = inplannen, terug naar concept = terugzetten).
     if (rij) waitUntil(planRonde(admin, { itemIds: [String(id)] }).catch((e) => console.error('[metricool:plannen]', e)))
+    if (rij) naContentWijziging(admin, rij.client_id)
     return NextResponse.json({ ok: true, item: rij ? { status: rij.status, goedkeuring_deadline: rij.goedkeuring_deadline, stil_goedgekeurd_op: rij.stil_goedgekeurd_op, rondes: rij.rondes } : null })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
