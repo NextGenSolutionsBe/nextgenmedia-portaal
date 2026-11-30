@@ -8,11 +8,11 @@ import { STANDAARD_WERKING, leesWerking } from '../lib/werking/instellingen'
 
 const C = STANDAARD_WERKING.care
 
-test('pakketten: voorstel uit de opdracht, nog te bevestigen', () => {
+test('pakketten: uit de opdracht, bevestigd met de prijslijst van 30 nov 2026', () => {
   assert.deepEqual(C.pakketten.map((p) => [p.naam, p.prijs, p.db_gb, p.bestanden_gb, p.uren_per_maand, p.monitoring]), [
     ['Basis', 59, 2, 10, 0, false], ['Plus', 149, 5, 50, 1, false], ['Pro', 349, 8, 100, 3, true],
   ])
-  assert.equal(C.bevestigd, false)
+  assert.equal(C.bevestigd, true)
   assert.equal(reactieLabel(pakketVan('basis', C)!.reactie_werkuren, C), '2 werkdagen')
   assert.equal(reactieLabel(pakketVan('plus', C)!.reactie_werkuren, C), '1 werkdag')
   assert.equal(reactieLabel(pakketVan('pro', C)!.reactie_werkuren, C), '4 werkuren')

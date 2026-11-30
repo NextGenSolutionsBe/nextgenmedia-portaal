@@ -47,7 +47,7 @@ test('media-instellingen: de bedragen uit de opdracht, aan te passen', () => {
   assert.deepEqual(M.pakketten.map((p) => [p.naam, p.prijs, p.posts, p.reels, p.stories]), [['Klein', 595, 4, 0, 0], ['Middel', 1195, 6, 2, 2], ['Groot', 1495, 10, 4, 4]])
   // Versie 3 (fase 6a): Community management per pakket, foto per uur bevestigd.
   assert.deepEqual(M.pakketten.map((p) => p.community), [125, 195, 295])
-  assert.deepEqual(M.losse_items.map((x) => [x.key, x.prijs, x.bevestigd]), [['video_uur', 300, true], ['foto_uur', 195, true], ['video_halve_dag', 1200, false], ['foto_halve_dag', 780, false]])
+  assert.deepEqual(M.losse_items.map((x) => [x.key, x.prijs, x.bevestigd]), [['video_uur', 300, true], ['foto_uur', 195, true], ['video_halve_dag', 1200, true], ['foto_halve_dag', 780, true]])
   assert.equal(leesWerking({ media: { pakketten: [{ key: 'middel', prijs: 1250 }], rondes: 3 } }).media.pakketten[1].prijs, 1250)
 })
 

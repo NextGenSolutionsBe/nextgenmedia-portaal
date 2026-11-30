@@ -22,9 +22,9 @@ test('uitvoering: leeg of stuk = de beginwaarden, en leesWerking blijft de begin
   assert.deepEqual(leesUitvoering({ onderhoud: { melding_pct: 'veel', pakketten: [{ key: 'tot5', uren: -1 }] }, sparren: { rapport_dagen: 'x' } }), STANDAARD_UITVOERING)
 })
 
-test('beginwaarden: 1, 2 en 3 uur; melding vanaf 80%; schuiven niet door; prijs en termijn leeg', () => {
+test('beginwaarden: een kwartier, 1 uur en 1,5 uur (prijslijst 30 nov 2026); melding vanaf 80%; schuiven niet door; prijs en termijn leeg', () => {
   const O = STANDAARD_UITVOERING.onderhoud
-  assert.deepEqual(O.pakketten.map((p) => [p.key, p.uren]), [['onepager', 1], ['tot5', 2], ['tot10', 3]])
+  assert.deepEqual(O.pakketten.map((p) => [p.key, p.uren]), [['onepager', 0.25], ['tot5', 1], ['tot10', 1.5]])
   assert.equal(O.melding_pct, 80)
   assert.equal(O.doorschuiven, false)
   assert.equal(O.extra_uur_prijs, null)
@@ -44,7 +44,7 @@ test('uitvoering: eigen waarden blijven; een lege lijst blijft leeg; ongeldige r
   assert.deepEqual(u.shoot_samen, [{ wie: 'Alex', met: 'Sam', tot: '2027-03-01' }])
   assert.equal(u.onderhoud.pakketten[0].uren, 1.5)
   assert.equal(u.onderhoud.pakketten[0].naam, 'Klein')
-  assert.equal(u.onderhoud.pakketten[1].uren, 2)
+  assert.equal(u.onderhoud.pakketten[1].uren, 1) // beginwaarde tot 5 pagina's (prijslijst 30 nov 2026)
   assert.equal(u.onderhoud.melding_pct, 90)
   assert.equal(u.onderhoud.doorschuiven, true)
   assert.equal(u.onderhoud.extra_uur_prijs, 85)
@@ -125,7 +125,8 @@ test('maand in Belgische tijd en de maand ervoor', () => {
   assert.equal(vorigeMaand('2026-11'), '2026-10')
 })
 
-const inst = { onderhoud: STANDAARD_UITVOERING.onderhoud }
+// Vaste uren voor de rekentests (1, 2 en 3 uur), los van de beginwaarden uit de prijslijst (getest bovenaan).
+const inst = { onderhoud: { ...STANDAARD_UITVOERING.onderhoud, pakketten: [{ key: 'onepager' as const, naam: 'Onepager', uren: 1 }, { key: 'tot5' as const, naam: "Tot 5 pagina's", uren: 2 }, { key: 'tot10' as const, naam: "Tot 10 pagina's", uren: 3 }] } }
 const werk = [
   { besteed_minuten: 50, afgerond_op: '2026-11-05T10:00:00Z' },
   { besteed_minuten: 50, afgerond_op: '2026-11-20T10:00:00Z' },
