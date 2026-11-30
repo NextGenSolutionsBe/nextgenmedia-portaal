@@ -345,11 +345,12 @@ export function controleerKeuze(c: Catalogus, veld: KlassificatieVeld, keuze: un
   return null
 }
 
-// ── Bedrijfsschakelaar (Alles, Media, Solutions) ─────────────────────────────
+// ── Bedrijfsschakelaar (Agency, Media, Solutions) ────────────────────────────
+// De sleutel van het geheel blijft 'alles' (cookie, voorkeuren); sinds 30 nov 2026 heet het Agency.
 
 export type BedrijfFilter = 'alles' | typeof MEDIA | typeof SOLUTIONS
 export const BEDRIJF_FILTERS: { key: BedrijfFilter; label: string }[] = [
-  { key: 'alles', label: 'Alles' },
+  { key: 'alles', label: 'Agency' },
   { key: MEDIA, label: 'Media' },
   { key: SOLUTIONS, label: 'Solutions' },
 ]

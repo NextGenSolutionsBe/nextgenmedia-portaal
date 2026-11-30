@@ -753,7 +753,7 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
       const namen = await klantNamen(rijen.map((r) => r.client_id ?? ''))
       const offerte = new Set(['voorstel_klaar', 'voorstel_voorgelegd'])
       return {
-        key: 'projecten', titel: 'Projecten opvolgen', totaal: count ?? rijen.length, alles: '/admin/opdrachten', leeg: 'Geen projecten die al een week stilstaan.',
+        key: 'projecten', titel: 'Pipeline opvolgen', totaal: count ?? rijen.length, alles: '/admin/opdrachten', leeg: 'Geen kaarten in de pipeline die al een week stilstaan.',
         items: rijen.map((r) => {
           const dagen = Math.floor((Date.now() - new Date(r.status_gewijzigd_op ?? r.created_at).getTime()) / 86_400_000)
           return {

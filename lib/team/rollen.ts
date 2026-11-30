@@ -54,7 +54,7 @@ export const START_SJABLONEN: RolSjabloon[] = [
   },
   {
     key: 'operations', naam: 'Operations', omschrijving: 'Klanten, projecten, contracten, meetings en levering opvolgen.',
-    rol: 'medewerker', modules: ['agenda', 'clients', 'contracts', 'aanvragen', 'offertes', 'opdrachten', 'meetings', 'opleveringen', 'shoots', 'content', 'uploads', 'formulieren', 'materiaal', 'email', 'info'],
+    rol: 'medewerker', modules: ['agenda', 'clients', 'contracts', 'aanvragen', 'offertes', 'opdrachten', 'projecten', 'meetings', 'opleveringen', 'shoots', 'content', 'uploads', 'formulieren', 'materiaal', 'email', 'info'],
     bedrijven: [], startpagina: '/admin', volgorde: 2, actief: true, standaard: true,
     onboarding: [...ALGEMENE_STAPPEN, 'Projecten en Op te volgen doornemen', 'Meeting Inplanner: een meeting plannen'],
   },
@@ -66,7 +66,7 @@ export const START_SJABLONEN: RolSjabloon[] = [
   },
   {
     key: 'uitvoerder_media', naam: 'Uitvoerder Media', omschrijving: 'Content, shoots en opleveringen voor NextGenMedia.',
-    rol: 'medewerker', modules: ['agenda', 'content', 'metricool', 'shoots', 'opleveringen', 'uploads', 'blogs', 'clients', 'info'],
+    rol: 'medewerker', modules: ['agenda', 'projecten', 'content', 'metricool', 'shoots', 'opleveringen', 'uploads', 'blogs', 'clients', 'info'],
     bedrijven: [MEDIA], startpagina: '/admin/agenda', volgorde: 4, actief: true, standaard: true,
     onboarding: [...ALGEMENE_STAPPEN, 'Contentkalender en Metricool doornemen', 'Shoot planner en opleveringen bekijken'],
   },

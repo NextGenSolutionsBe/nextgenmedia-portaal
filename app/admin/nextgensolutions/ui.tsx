@@ -33,9 +33,12 @@ export async function post(body: Record<string, unknown>) {
   return j as Record<string, unknown>
 }
 
-/** Bovenaan elke pagina: wie we zijn (logo en NextGenSolutions) en de twee tabbladen. */
-export function Kop({ actief, titel, sub, rechts, tabs }: { actief: 'pipeline' | 'levering' | 'cijfers'; titel: string; sub?: React.ReactNode; rechts?: React.ReactNode; tabs?: ('pipeline' | 'levering' | 'cijfers')[] }) {
-  const tab = (k: 'pipeline' | 'levering' | 'cijfers', href: string, label: string) => (tabs && !tabs.includes(k)) ? null : (
+/** Bovenaan elke pagina: wie we zijn (logo en NextGenSolutions) en de tabbladen.
+ *  Sinds 30 nov 2026: Projecten (het werk na de Pipeline), Levering en Cijfers. De oude
+ *  pipeline van Solutions (actief 'pipeline') heeft geen tabblad meer. */
+type KopTab = 'projecten' | 'pipeline' | 'levering' | 'cijfers'
+export function Kop({ actief, titel, sub, rechts, tabs }: { actief: KopTab; titel: string; sub?: React.ReactNode; rechts?: React.ReactNode; tabs?: KopTab[] }) {
+  const tab = (k: KopTab, href: string, label: string) => (tabs && !tabs.includes(k)) ? null : (
     <Link href={href} aria-current={actief === k ? 'page' : undefined}
       className={`px-3.5 py-1.5 rounded-full text-sm transition ${actief === k ? 'bg-white shadow-sm text-gray-900 font-semibold' : 'text-gray-600 hover:text-gray-900'}`}>{label}</Link>
   )
@@ -48,7 +51,7 @@ export function Kop({ actief, titel, sub, rechts, tabs }: { actief: 'pipeline' |
           <span className="text-base font-semibold text-gray-900 tracking-tight">NextGenSolutions</span>
         </div>
         <nav className="inline-flex p-1 rounded-full bg-gray-100" aria-label="NextGenSolutions">
-          {tab('pipeline', '/admin/nextgensolutions', 'Pipeline')}
+          {tab('projecten', '/admin/projecten/solutions', 'Projecten')}
           {tab('levering', '/admin/nextgensolutions/levering', 'Levering')}
           {tab('cijfers', '/admin/nextgensolutions/cijfers', 'Cijfers')}
         </nav>

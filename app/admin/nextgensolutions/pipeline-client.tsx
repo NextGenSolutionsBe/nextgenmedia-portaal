@@ -1,5 +1,7 @@
 'use client'
 
+import Link from 'next/link'
+
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -101,11 +103,17 @@ export function PipelineClient({ begin, vandaag, openDeal }: { begin: NgsData; v
 
   return (
     <div className="space-y-5 animate-fade-in">
-      <Kop actief="pipeline" titel="Pipeline"
+      <Kop actief="pipeline" titel="Deals (oude pipeline)"
         sub={(() => { const n = data.deals.filter((d) => isOpen(d.fase)).length; return `${eur(deze.pipelineWaarde)} open · ${n} ${n === 1 ? 'deal' : 'deals'}` })()}
         rechts={<button type="button" onClick={() => setOpen({ soort: 'deal', deal: null })} className="btn-primary text-sm"><Plus className="h-4 w-4" />Klant</button>} />
 
       {!data.klaar && <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">De databank is nog niet klaar voor de pipeline (migratie ontbreekt).</div>}
+
+      {/* 30 nov 2026: de verkoop van Solutions loopt in de gewone Pipeline. Deze pagina staat niet meer in de zijbalk. */}
+      <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-950 flex items-center justify-between gap-3 flex-wrap">
+        <span>De verkoop van Solutions volg je nu op in de Pipeline. Elke deal hier heeft daar al een kaart.</span>
+        <Link href="/admin/opdrachten" className="btn-secondary !py-1.5 text-sm">Naar de Pipeline</Link>
+      </div>
 
       {/* Kort overzicht */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">

@@ -25,6 +25,8 @@ import { dealLabel } from '@/lib/sales/deal-kaarten'
 import { eersteOpenTaak, type OpvolgTaak, type TaakVoorKaart } from '@/lib/opdrachten-opvolgtaak'
 import { appTaakStanden } from '@/lib/agenda/app-taken-server'
 import { taakIsAf } from '@/lib/sales/lead-taken'
+import { gaatInUitvoering } from '@/lib/uitvoering/model'
+import { maakUitvoeringKaarten } from '@/lib/uitvoering/server'
 
 export const dynamic = 'force-dynamic'
 
@@ -517,6 +519,8 @@ export async function POST(req: NextRequest) {
     const auteur = await auteurVan(actor)
     const eerste = tekst(b.notitie, 4000)
     if (eerste) await voegNotitieToe(admin, String((data as { id: string }).id), eerste, 'notitie', auteur)
+    // Meteen in In uitvoering gezet: ook een kaart op Projecten (na het antwoord, de Pipeline wacht er niet op).
+    if (gaatInUitvoering(null, status)) waitUntil(maakUitvoeringKaarten(admin, String((data as { id: string }).id), auteur.naam ?? auteur.email ?? null).then(() => null, (e) => console.warn('[projecten] kaart maken:', e instanceof Error ? e.message : e)))
     const meta = requestMeta(req)
     await logAudit({
       action: 'opdracht.create', entityType: 'opdracht', entityId: String((data as { id: string }).id),
@@ -639,6 +643,12 @@ export async function PATCH(req: NextRequest) {
           via: (patch.offerte_via as string | null | undefined) ?? null, reden: (patch.stop_reden as string | null | undefined) ?? null,
         })
         if (regel) await voegNotitieToe(admin, id, regel, 'systeem', await auteurVan(actor))
+        // Naar In uitvoering: de kaart(en) op Projecten van dat bedrijf, in de eerste fase (30 nov 2026).
+        // Na het antwoord en stil bij een fout: de Pipeline zelf is al juist.
+        if (gaatInUitvoering(oud.status, String(patch.status))) {
+          const door = (await auteurVan(actor)).naam ?? actor.email ?? null
+          waitUntil(maakUitvoeringKaarten(admin, id, door).then(() => null, (e) => console.warn('[projecten] kaart maken:', e instanceof Error ? e.message : e)))
+        }
         // Een kaart met een deal van NextGenSolutions op Verloren = de deal op Closed Lost (best effort).
         if (patch.status === 'geen_interesse' || patch.status === 'geannuleerd') {
           await dealNaVerloren(admin, id, (patch.stop_reden as string | null | undefined) ?? null, (await auteurVan(actor)).naam ?? actor.email ?? null)

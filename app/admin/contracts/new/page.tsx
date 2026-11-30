@@ -10,6 +10,8 @@ import { ContracttypeKiezer } from '../contracttype-kiezer'
 import { KlantKiezer, vulOndertekenaar, type KlantOptie } from '@/components/admin/klant-kiezer'
 import { VerantwoordelijkeKiezer } from '@/components/admin/verantwoordelijke-kiezer'
 import { BedrijfKiezer } from '@/components/admin/bedrijf-kiezer'
+import { NgsSoortKiezer } from '@/components/admin/ngs-soort-kiezer'
+import type { NgsSoort } from '@/lib/uitvoering/model'
 import { SERVICE_SLUG_NAAR_DIENST, STANDAARD_DIENSTEN } from '@/lib/bedrijven/model'
 import type { ContractVerantwoordelijke } from '@/lib/contracten/verantwoordelijke'
 
@@ -24,6 +26,8 @@ export default function NewContractPage() {
   // Voor welk bedrijf (verbeterplan fase 1): verplicht. Voorstel uit de projectkaart of de dienst.
   const [bedrijf, setBedrijf] = useState<string | null>(null)
   const [bedrijfZelf, setBedrijfZelf] = useState(false)
+  // Solutions (30 nov 2026): audit, implementatie of anders. Bepaalt de kaart op Projecten.
+  const [ngsSoort, setNgsSoort] = useState<NgsSoort | null>(null)
   const now = new Date()
   const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
   const [form, setForm] = useState({
@@ -74,6 +78,7 @@ export default function NewContractPage() {
     if (!file) { setError('Selecteer een PDF-bestand'); return }
     if (!verantwoordelijke) { setError('Kies wie verantwoordelijk is voor dit contract.'); return }
     if (!bedrijf) { setError('Kies voor welk bedrijf dit contract is: NextGenMedia of NextGenSolutions.'); return }
+    if (bedrijf === 'nextgensolutions' && !ngsSoort) { setError('Kies of dit contract voor een audit, een implementatie of iets anders is.'); return }
     if (!form.contract_type) { setError('Contracttype is verplicht'); return }
     if (pdfTeGroot(file)) { setError(`PDF te groot — max ${MAX_PDF_MB} MB. Comprimeer het bestand en probeer opnieuw.`); return }
     setLoading(true)
@@ -95,6 +100,7 @@ export default function NewContractPage() {
       fd.append('start_month', form.start_month)
       fd.append('verantwoordelijke', verantwoordelijke)
       fd.append('bedrijf', bedrijf)
+      if (bedrijf === 'nextgensolutions' && ngsSoort) fd.append('ngs_soort', ngsSoort)
       // Vanaf een projectkaart (?opdracht=<id>): het contract hangt aan die kaart.
       try { const op = new URLSearchParams(window.location.search).get('opdracht'); if (op && /^[0-9a-f-]{36}$/i.test(op)) fd.append('opdracht_id', op) } catch { /* geen querystring */ }
       fd.append('duration_months', form.duration_months)
@@ -141,6 +147,12 @@ export default function NewContractPage() {
           <span className={lbl} id="nieuw-bedrijf-label">Bedrijf *</span>
           <BedrijfKiezer id="nieuw-bedrijf" waarde={bedrijf} onChange={(v) => { setBedrijf(v); setBedrijfZelf(true) }} />
         </div>
+        {bedrijf === 'nextgensolutions' && (
+          <div>
+            <span className={lbl} id="nieuw-soort-label">Waarvoor is dit contract? *</span>
+            <NgsSoortKiezer id="nieuw-soort" waarde={ngsSoort} onChange={setNgsSoort} />
+          </div>
+        )}
         <div>
           <span className={lbl} id="nieuw-verantwoordelijke-label">Verantwoordelijke *</span>
           <VerantwoordelijkeKiezer id="nieuw-verantwoordelijke" waarde={verantwoordelijke} onChange={(v) => { setVerantwoordelijke(v); setZelfGekozen(true) }} />

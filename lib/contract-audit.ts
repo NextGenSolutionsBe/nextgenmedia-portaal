@@ -34,6 +34,8 @@ export type ContractEvent =
   | 'facturen_gepland' | 'facturen_plannen_onvolledig'
   // Een nieuwe versie van de pdf in hetzelfde contract (lib/contracten/pdf-vervangen.ts).
   | 'pdf_vervangen'
+  // Soort van een contract van NextGenSolutions (30 nov 2026): audit, implementatie of anders.
+  | 'soort_gewijzigd'
   // Bestelbonnummer uit een bijgevoegde bestelbon gelezen (lib/contracten/bestelbon-server.ts).
   | 'bestelbon_gelezen'
 

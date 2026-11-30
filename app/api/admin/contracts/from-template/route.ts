@@ -61,6 +61,8 @@ export async function POST(req: NextRequest) {
         template_id: templateId,
         service_slug,
         bedrijf,
+        // Solutions: audit, implementatie of anders (30 nov 2026); bepaalt de kaart op Projecten.
+        ...(bedrijf === 'nextgensolutions' && ['audit', 'implementatie', 'anders'].includes(String(b.ngs_soort ?? '')) ? { ngs_soort: String(b.ngs_soort) } : {}),
         ...(typeof b.ngs_deal_id === 'string' && /^[0-9a-f-]{36}$/i.test(b.ngs_deal_id) ? { ngs_deal_id: b.ngs_deal_id } : {}),
         status: 'draft',
         signer_name,

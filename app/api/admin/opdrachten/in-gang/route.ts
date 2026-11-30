@@ -5,6 +5,8 @@ import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { kolomVan, ontbreektVoorFase } from '@/lib/opdrachten-kanban'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { sluitContractTaak } from '@/lib/opdrachten-offertes'
+import { waitUntil } from '@vercel/functions'
+import { maakUitvoeringKaarten } from '@/lib/uitvoering/server'
 
 export const dynamic = 'force-dynamic'
 
@@ -51,6 +53,8 @@ export async function POST(req: NextRequest) {
     const ident = await leesAdminIdentiteit().catch(() => null)
     await voegNotitieToe(admin, id, `In gang gezet${titel ? ` op basis van de bevestigde offerte "${titel}"` : ''}, zonder contract. De kaart staat nu in In uitvoering.`, 'systeem', { id: ik.id, email: ik.email ?? null, naam: ident?.naam || null })
     await sluitContractTaak(admin, id).catch(() => {})
+    // In uitvoering = ook een kaart op Projecten van dat bedrijf (na het antwoord).
+    waitUntil(maakUitvoeringKaarten(admin, id, ident?.naam || ik.email || null).then(() => null, (e) => console.warn('[projecten] kaart maken:', e instanceof Error ? e.message : e)))
     return NextResponse.json({ ok: true })
   } catch (e) {
     return NextResponse.json({ error: safeMessage(e, 'In gang zetten mislukt') }, { status: 500 })

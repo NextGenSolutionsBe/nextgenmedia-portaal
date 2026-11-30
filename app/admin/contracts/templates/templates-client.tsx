@@ -13,6 +13,8 @@ import { ContracttypesBeheer } from '../contracttypes-beheer'
 import { KlantKiezer, vulOndertekenaar, type KlantOptie } from '@/components/admin/klant-kiezer'
 import { VerantwoordelijkeKiezer } from '@/components/admin/verantwoordelijke-kiezer'
 import { BedrijfKiezer, BedrijfLabel } from '@/components/admin/bedrijf-kiezer'
+import { NgsSoortKiezer } from '@/components/admin/ngs-soort-kiezer'
+import type { NgsSoort } from '@/lib/uitvoering/model'
 import { SERVICE_SLUG_NAAR_DIENST, STANDAARD_DIENSTEN } from '@/lib/bedrijven/model'
 import type { ContractVerantwoordelijke } from '@/lib/contracten/verantwoordelijke'
 
@@ -314,6 +316,8 @@ function FromTemplateDialog({ template, clients, onClose }: { template: Template
   const dienstBedrijf = (slug: string) => STANDAARD_DIENSTEN.find((x) => x.slug === SERVICE_SLUG_NAAR_DIENST[slug])?.bedrijf ?? null
   const [bedrijf, setBedrijf] = useState<string | null>(() => (dealId ? 'nextgensolutions' : null) ?? (template.bedrijf && template.bedrijf !== "algemeen" ? template.bedrijf : null) ?? dienstBedrijf(service))
   const [bedrijfZelf, setBedrijfZelf] = useState(false)
+  // Solutions (30 nov 2026): audit, implementatie of anders. Bepaalt de kaart op Projecten.
+  const [ngsSoort, setNgsSoort] = useState<NgsSoort | null>(null)
   useEffect(() => {
     if (zelfGekozen) return
     const q = new URLSearchParams({ ...(clientId ? { client: clientId } : {}), ...(opdrachtId ? { opdracht: opdrachtId } : {}) })
@@ -325,6 +329,7 @@ function FromTemplateDialog({ template, clients, onClose }: { template: Template
   const submit = async () => {
     if (!verantwoordelijke) { setError('Kies wie verantwoordelijk is voor dit contract.'); return }
     if (!bedrijf) { setError('Kies voor welk bedrijf dit contract is: NextGenMedia of NextGenSolutions.'); return }
+    if (bedrijf === 'nextgensolutions' && !ngsSoort) { setError('Kies of dit contract voor een audit, een implementatie of iets anders is.'); return }
     setLoading(true); setError(null)
     try {
       const res = await fetch('/api/admin/contracts/from-template', {
@@ -342,6 +347,7 @@ function FromTemplateDialog({ template, clients, onClose }: { template: Template
           ...(looptijd ? { start_date: looptijd.van, end_date: looptijd.tot } : {}),
           verantwoordelijke,
           bedrijf,
+          ...(bedrijf === 'nextgensolutions' && ngsSoort ? { ngs_soort: ngsSoort } : {}),
         }),
       })
       const json = await readJson(res)
@@ -372,6 +378,12 @@ function FromTemplateDialog({ template, clients, onClose }: { template: Template
           <span className={lbl} id="tpl-bedrijf-label">Bedrijf *</span>
           <BedrijfKiezer id="tpl-bedrijf" waarde={bedrijf} onChange={(v) => { setBedrijf(v); setBedrijfZelf(true) }} />
         </div>
+        {bedrijf === 'nextgensolutions' && (
+          <div>
+            <span className={lbl} id="tpl-soort-label">Waarvoor is dit contract? *</span>
+            <NgsSoortKiezer id="tpl-soort" waarde={ngsSoort} onChange={setNgsSoort} />
+          </div>
+        )}
         <div>
           <span className={lbl} id="tpl-verantwoordelijke-label">Verantwoordelijke *</span>
           <VerantwoordelijkeKiezer id="tpl-verantwoordelijke" waarde={verantwoordelijke} onChange={(v) => { setVerantwoordelijke(v); setZelfGekozen(true) }} />

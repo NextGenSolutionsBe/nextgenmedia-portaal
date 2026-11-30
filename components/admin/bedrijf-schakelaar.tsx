@@ -7,9 +7,10 @@ import { BEDRIJF_FILTERS, type BedrijfFilter } from '@/lib/bedrijven/model'
 import { cn } from '@/lib/utils'
 
 /**
- * Eigen weergave: Alles, Media of Solutions. Filtert de lijsten en het
+ * Eigen weergave: Agency (alles), Media of Solutions. Filtert de lijsten en het
  * Command Center op het bedrijf; "Algemeen" en wat nog geen bedrijf heeft,
- * blijft overal zichtbaar. Enkel voor jezelf, onthouden per gebruiker.
+ * blijft overal zichtbaar. In Agency staan de secties van NextGenMedia en
+ * NextGenSolutions niet in de zijbalk. Enkel voor jezelf, onthouden per gebruiker.
  */
 export function BedrijfSchakelaar({ huidig, vast = false }: { huidig: BedrijfFilter; vast?: boolean }) {
   const router = useRouter()

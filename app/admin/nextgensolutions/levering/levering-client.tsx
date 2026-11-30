@@ -33,7 +33,7 @@ export function LeveringClient({ begin, openProject, tab: beginTab, verkoop = tr
 
   return (
     <div className="space-y-5 animate-fade-in">
-      <Kop actief="levering" titel="Levering" sub="Van briefing tot Care, per gewonnen project." tabs={verkoop ? undefined : ['levering']} />
+      <Kop actief="levering" titel="Levering" sub="Van briefing tot Care, per gewonnen project." tabs={verkoop ? undefined : ['projecten', 'levering']} />
       {!data.klaar && <div className="card-base text-sm text-gray-600">De levering is er pas na de update van de databank.</div>}
       <div className="inline-flex rounded-full p-1 bg-gray-100" role="tablist">
         {([['projecten', `Projecten (${data.projecten.length})`], ['audits', 'Audits'], ['care', `Care (${data.care.length})${teLaatCare ? ` · ${teLaatCare} te laat` : ''}`]] as const).map(([k, l]) => (
