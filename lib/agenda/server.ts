@@ -102,7 +102,7 @@ export function docZichtbaar(d: { space_id: string | null; map_id: string | null
   return !d.clickup_parent_id
 }
 
-export const ITEM_VELDEN = 'id, soort, titel, status, clickup_status, clickup_status_kleur, urgent, prioriteit, start_op, eind_op, deadline_op, heel_dag, lijst_id, parent_id, client_id, labels, kleur, locatie, meet_url, prive, eigenaar_id, afgerond_op, afgerond_door, clickup_url, clickup_id, clickup_lijst_id, updated_at'
+export const ITEM_VELDEN = 'id, soort, titel, status, clickup_status, clickup_status_kleur, urgent, prioriteit, start_op, eind_op, deadline_op, heel_dag, lijst_id, parent_id, client_id, labels, kleur, locatie, meet_url, prive, eigenaar_id, afgerond_op, afgerond_door, clickup_url, clickup_id, clickup_lijst_id, updated_at, herhaling'
 
 /** Items met hun toegewezenen en het aantal subtaken, enkel wat de kijker mag zien. */
 export async function metToegewezen(admin: Admin, ruw: RuwItem[], z: Zicht, opts: { subtaken?: boolean; bezet?: { start_op: string; eind_op: string; personen: string[] }[] } = {}): Promise<Item[]> {

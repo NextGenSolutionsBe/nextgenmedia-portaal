@@ -4,6 +4,7 @@
 // Structuur zoals in ClickUp: space → map (klant, freelancer …) → lijst → taak.
 // Een item is een taak of een meeting. Met een uur erbij en begin en einde op
 // dezelfde dag staat het in het uurrooster; al de rest bovenaan de dag.
+import { isHerhaling, type Herhaling } from '@/lib/agenda/herhaling'
 import { dag, uur, zoneNaarIso, plusDagen, maandagVan, STANDAARD_TIJDZONE } from '@/lib/meetings/model'
 import { schoonDocJson, markdownVanDoc } from './doc-opmaak'
 
@@ -62,6 +63,8 @@ export type Item = {
   reeks?: { id: string; soort: 'blok' | 'afspraak' | 'taak'; blok_type: string | null; datum: string }
   /** Meetings en shoots: het bedrijf dat erop staat (taken halen het uit hun map of klant, bedrijfVanItem). */
   bedrijf?: string | null
+  /** Terugkerende taak (lib/agenda/herhaling.ts): afvinken = de volgende keer komt erbij. */
+  herhaling?: Herhaling | null
 }
 
 // ── Datums ──────────────────────────────────────────────────────────────────
@@ -497,7 +500,7 @@ export function naamSleutel(s: string): string {
 export type ItemInvoer = {
   titel?: unknown; beschrijving?: unknown; beschrijving_json?: unknown; soort?: unknown; status?: unknown; urgent?: unknown; prioriteit?: unknown
   start_op?: unknown; eind_op?: unknown; deadline_op?: unknown; heel_dag?: unknown; lijst_id?: unknown; parent_id?: unknown; client_id?: unknown
-  labels?: unknown; kleur?: unknown; locatie?: unknown; meet_url?: unknown; prive?: unknown; toegewezen?: unknown
+  labels?: unknown; kleur?: unknown; locatie?: unknown; meet_url?: unknown; prive?: unknown; toegewezen?: unknown; herhaling?: unknown
 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v)
@@ -557,6 +560,11 @@ export function controleerItem(b: ItemInvoer, nieuw: boolean): { velden: Record<
     v.meet_url = u
   }
   if (heeft('prive')) v.prive = b.prive === true
+  if (heeft('herhaling')) {
+    if (b.herhaling === null || b.herhaling === '') v.herhaling = null
+    else if (isHerhaling(b.herhaling)) v.herhaling = b.herhaling
+    else return { velden: v, fout: 'Kies elke dag, week, maand of jaar.' }
+  }
   const toegewezen = heeft('toegewezen') ? (Array.isArray(b.toegewezen) ? [...new Set(b.toegewezen.filter(isUuid))].slice(0, 30) : []) : undefined
   return { velden: v, toegewezen }
 }

@@ -9,6 +9,7 @@ import {
   leesCp, beurtenMetBord, bordVanKlant, teMakenTaken, isReeks, plusDagen, maandVan, plusMaanden, maandEind, werkdagenVanMaand, FASE_KEYS, STANDAARD_CP,
   batchNr, startmaandVoorBatch, leesKlantTaken, BORD_BATCHES, BORD_MAANDELIJKS, ritmeNaVerplaatsen, type BordKolom,
   type ActiviteitRitme, type CpInstellingen, type Ritme, type Reeks,
+  SHOOT_STATUSSEN, shootStatusSleutel, type ShootStatus,
 } from '@/lib/contentplanning/model'
 
 export const dynamic = 'force-dynamic'
@@ -227,6 +228,23 @@ export async function POST(req: NextRequest) {
       if (b.aan === false) { await admin.from('cp_routine_checks').delete().eq('routine_key', key).eq('datum', d); return NextResponse.json({ ok: true }) }
       const { error } = await admin.from('cp_routine_checks').upsert({ routine_key: key, datum: d, door: ik }, { onConflict: 'routine_key,datum', ignoreDuplicates: true })
       if (error) throw new Error(error.message)
+      return NextResponse.json({ ok: true })
+    }
+
+    // ── Reeks 3: contentshoots, dezelfde drie keuzes als de meetings (één per rij en maand) ──
+    if (actie === 'shootplan.zet') {
+      const rij = typeof b.rij === 'string' && /^[a-z0-9_-]{1,40}$/i.test(b.rij) ? b.rij : null
+      const shootMaand = typeof b.maand === 'string' && YM.test(b.maand) ? b.maand : null
+      const d = dag(b.datum)
+      const status = (SHOOT_STATUSSEN as unknown[]).includes(b.status) ? (b.status as ShootStatus) : null
+      if (!rij || !shootMaand || !d) return NextResponse.json({ error: 'Kies klant en maand.' }, { status: 400 })
+      const keys = SHOOT_STATUSSEN.map((s) => shootStatusSleutel(rij, shootMaand, s))
+      const { error: e1 } = await admin.from('cp_routine_checks').delete().in('routine_key', keys).eq('datum', d)
+      if (e1) throw new Error(e1.message)
+      if (status) {
+        const { error } = await admin.from('cp_routine_checks').upsert({ routine_key: shootStatusSleutel(rij, shootMaand, status), datum: d, door: ik }, { onConflict: 'routine_key,datum', ignoreDuplicates: true })
+        if (error) throw new Error(error.message)
+      }
       return NextResponse.json({ ok: true })
     }
 

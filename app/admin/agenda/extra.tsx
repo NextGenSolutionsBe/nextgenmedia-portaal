@@ -1,5 +1,7 @@
 'use client'
 
+import { volgendeKeer, type Herhaling } from '@/lib/agenda/herhaling'
+import { HerhaalKeuze, langeDag } from './herhaal-keuze'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import {
@@ -41,6 +43,7 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
   const [lijst, setLijst] = useState<string | null>(standaardLijst)
   const [wie, setWie] = useState<string[]>([boom.ik])
   const [prive, setPrive] = useState(false)
+  const [herhaling, setHerhaling] = useState<Herhaling | null>(null)
   const [wijze, setWijze] = useState<Wijze>(m.heelDag ? 'zonder' : 'afspraak')
   const soort: 'taak' | 'meeting' = wijze === 'afspraak' ? 'meeting' : 'taak'
   const metUur = wijze !== 'zonder'
@@ -90,6 +93,7 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
         actie: 'item.nieuw', titel: titel.trim(), soort, start_op: enkelDl ? null : start, eind_op: enkelDl ? null : eind, heel_dag: enkelDl ? false : !metUur,
         deadline_op: metDeadline ? deadlineIso : null, lijst_id: lijst, toegewezen: wie, prive, labels,
         ...(notitie.trim() ? { beschrijving: notitie.trim() } : {}),
+        ...(soort === 'taak' && herhaling ? { herhaling } : {}),
       })
       toast.success(soort === 'meeting' ? 'Afspraak in de agenda gezet.' : 'Taak toegevoegd.')
       if (r.id) onTaak(r.id)
@@ -165,6 +169,13 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
             </div>
           )}
           {metDeadline && !metUur && deadlineIso && dag(deadlineIso) !== opDag && <p className="text-[11px] text-gray-500 mt-1">De taak staat op {kortDag(opDag)}, met de deadline erbij.</p>}
+        </div>
+      )}
+      {soort === 'taak' && (
+        <div>
+          <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">Herhalen</div>
+          <HerhaalKeuze waarde={herhaling} onKies={setHerhaling}
+            uitleg={herhaling ? `Vink je ze af, dan staat ze er opnieuw op ${langeDag(volgendeKeer(opDag, herhaling, opDag))}.` : null} />
         </div>
       )}
       <div>

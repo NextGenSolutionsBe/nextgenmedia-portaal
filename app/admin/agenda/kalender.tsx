@@ -3,7 +3,7 @@
 import { isTik, isZijwaarts, VEEG_RUST_MS, vingerRichting } from '@/lib/agenda/veeg'
 import { schaalVoor, weekendGewicht, maxBegin, klem, verend, naarStap, zichtVoor, beginNaKnijpen, beginNaVegen, snelheid, dagVanDeel, deelVanDag, RUIM_TOT } from '@/lib/agenda/zoom'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
-import { Check, Flag, Video, MapPin, Plus, Lock, RotateCcw, Clock, Folder, Aperture } from 'lucide-react'
+import { Check, Flag, Video, MapPin, Plus, Lock, RotateCcw, Clock, Folder, Aperture, Repeat } from 'lucide-react'
 import {
   plaatsVan, dagenVan, perDagVan, legUit, vandaag, plusDagen, zoneNaarIso, dag, uur, kortDag, enkelDeadline, deadlineLabel,
   type Item, type Weergave, type Persoon,
@@ -192,6 +192,7 @@ function Chip({ i, kleur, h, onOpen, onKlaar, personen, tijd, sleep, opDag, lang
       {h && <span className="inline-flex min-w-0 shrink-[100] overflow-hidden"><HerkomstLabel h={h} klein /></span>}
       {!dl && i.deadline_op && <DeadlineLabel i={i} opDag={opDag} klein />}
       {i.prive && <Lock className="h-2.5 w-2.5 shrink-0 opacity-60" />}
+      {i.herhaling && <Repeat className="h-2.5 w-2.5 shrink-0 opacity-60" aria-label="Terugkerende taak" />}
       {/* Bij een deadline in de week gaat de plaats naar de titel; wie het doet staat in de taak. */}
       {!(dl && !lang) && <span className="hidden sm:inline-flex [@media(hover:hover)]:group-hover:invisible"><Avatars ids={i.toegewezen} personen={personen} max={2} maat={20} /></span>}
       {magKlaar && <SnelKlaar i={i} onKlaar={onKlaar} tekst={false} />}
@@ -817,6 +818,7 @@ function DagKaart({ i, kleur, h, personen, onOpen, onKlaar, opDag }: { i: Item; 
           {i.urgent && !klaar && <Flag className="h-3.5 w-3.5 shrink-0 text-red-600 fill-red-600" />}
           <span className="truncate">{i.titel}</span>
           {i.prive && <Lock className="h-3 w-3 shrink-0 opacity-60" />}
+          {i.herhaling && <Repeat className="h-3 w-3 shrink-0 opacity-60" aria-label="Terugkerende taak" />}
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-gray-600">
           {(i.meet_url || i.bron === 'meeting') && <Video className="h-3.5 w-3.5 shrink-0" />}

@@ -93,7 +93,7 @@ async function boom(c: Ctx) {
   // Bij welk bedrijf een klant klant is (kleur en filter op bedrijf, verbeterplan E39): tegelijk met de rest.
   const bedrijfRijen = Promise.all((['opdrachten', 'contracts', 'offertes'] as const).map((t) =>
     admin.from(t).select('client_id, bedrijf').not('client_id', 'is', null).in('bedrijf', ['nextgenmedia', 'nextgensolutions']).limit(5000)))
-  const [b, personen, labels, klanten, kleuren, delen, bronnen, mail, rechten, rollen, bd] = await Promise.all([
+  const [b, personen, labels, klanten, kleuren, delen, bronnen, mail, rechten, rollen, bd, controle] = await Promise.all([
     boomVoor(admin, z),
     laadPersonen(admin),
     laadLabels(admin),
@@ -105,6 +105,8 @@ async function boom(c: Ctx) {
     Promise.all((['toevoegen', 'aanpassen', 'verwijderen', 'instellingen'] as Actie[]).map(async (a) => [a, !!(await magIk('agenda', a))] as const)),
     admin.from('user_roles').select('user_id').eq('role', 'admin'),
     bedrijfRijen,
+    // Dagelijkse controle: enkel voor de controleur; voor iedereen anders null.
+    import('@/lib/agenda/controle-server').then((m) => m.controleVoor(admin, k.persoonId)).catch(() => null),
   ])
   const klantBedrijf = enkelBedrijfPerKlant(bd.flatMap((r) => (r.data ?? []) as { client_id: string | null; bedrijf: string | null }[]))
   const admins = new Set(((rollen.data ?? []) as { user_id: string }[]).map((r) => r.user_id))
@@ -123,6 +125,7 @@ async function boom(c: Ctx) {
     meetings: await magMeetings(),
     shoots: !!(await magIk('shoots', 'toevoegen')),
     rechten: Object.fromEntries(rechten),
+    controle,
   }
 }
 

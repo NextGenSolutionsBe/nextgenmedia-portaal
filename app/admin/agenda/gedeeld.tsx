@@ -26,6 +26,8 @@ export type BoomData = {
   meetings: boolean
   /** Mag shoots plannen in de Shoot planner. */
   shoots?: boolean
+  /** Dagelijkse controle van de planning: enkel voor de controleur (lib/agenda/controle.ts). */
+  controle?: { van: string; naam: string } | null
   /** Klanten die maar bij één bedrijf klant zijn (voor kleur en filter op bedrijf). */
   klantBedrijf?: Record<string, string>
   rechten: { toevoegen?: boolean; aanpassen?: boolean; verwijderen?: boolean; instellingen?: boolean }

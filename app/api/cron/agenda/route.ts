@@ -17,8 +17,13 @@ export async function POST(req: NextRequest) {
   const toegang = await cronToegang(req)
   if (toegang === 'onbereikbaar') return NextResponse.json({ error: 'Databank even niet bereikbaar' }, { status: 503 })
   if (toegang !== 'ja') return NextResponse.json({ error: 'Niet geautoriseerd' }, { status: 401 })
-  const b = (await req.json().catch(() => ({}))) as { mail?: unknown; controle?: unknown; labels?: unknown }
+  const b = (await req.json().catch(() => ({}))) as { mail?: unknown; controle?: unknown; labels?: unknown; kleuren?: unknown }
   const admin = createAdminSupabaseClient()
+  if (b.kleuren === 'proef' || b.kleuren === 'toepassen') {
+    // Klantkleuren uit ClickUp: enkel lezen, op vraag (lib/agenda/clickup-kleuren.ts).
+    const { leesClickupKleuren } = await import('@/lib/agenda/clickup-kleuren')
+    return NextResponse.json({ ok: true, kleuren: await leesClickupKleuren(admin, { toepassen: b.kleuren === 'toepassen' }) })
+  }
   if (b.labels === 'proef' || b.labels === 'toepassen') {
     // Een categorielabel op elke taak die er nog geen heeft (enkel bijzetten, nooit iets weghalen).
     const { labelAlleTaken } = await import('@/lib/agenda/labels-server')

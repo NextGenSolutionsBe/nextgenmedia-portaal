@@ -30,6 +30,7 @@ import { NieuwVenster, AfgevinktPaneel, PrullenbakPaneel, MailPaneel, Instelling
 import { InspreekVenster } from './inspreken'
 import { DagAfsluiten } from './dag-afsluiten'
 import { NaarVandaag } from './naar-vandaag'
+import { ControleBalk } from './controle-balk'
 
 type Modus = Weergave | 'lijst'
 type Paneel = null | 'klaar' | 'prullenbak' | 'instellingen' | 'mail'
@@ -565,6 +566,11 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles' }: { metTo
           <button type="button" onClick={() => setPaneel('mail')} className={`flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm text-left hover:border-gray-400 ${focusRing}`}>
             <Mail className="h-4 w-4" /><span className="flex-1"><strong>{boom.mailVoorstellen} uitnodiging{boom.mailVoorstellen > 1 ? 'en' : ''}</strong> uit de mail om in te plannen</span><ChevronRight className="h-4 w-4 text-gray-400" />
           </button>
+        )}
+
+        {/* Dagelijkse controle: enkel voor de controleur, in de agenda van de planningspersoon. */}
+        {boom.controle && personen.includes(boom.controle.van) && keuze?.soort !== 'doc' && modus !== 'lijst' && weergave !== 'maand' && (
+          <ControleBalk van={boom.controle.van} naam={boom.controle.naam} dagen={dagenVan(weergave, datum)} items={items ?? []} />
         )}
 
         {/* Inhoud: op de gsm van rand tot rand; opzij vegen = vorige of volgende week (dag, maand). */}

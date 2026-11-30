@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic'
 import type { Editor } from '@tiptap/react'
 import { toast } from 'sonner'
 import {
-  Check, Flag, Loader2, Trash2, Video, MapPin, Lock, Plus, Tag, Users, Building2, ListTree, Palette, CalendarClock, ChevronRight, Search, Paperclip, FileText, FilePlus2, Clock,
+  Check, Flag, Loader2, Trash2, Video, MapPin, Lock, Plus, Tag, Users, Building2, ListTree, Palette, CalendarClock, ChevronRight, Search, Paperclip, FileText, FilePlus2, Clock, Repeat,
 } from 'lucide-react'
 import { dag, uur, zoneNaarIso, plusDagen, vandaag, enkelDeadline, snelleDeadlines, type Item } from '@/lib/agenda/model'
 import { zoekVeld } from '@/lib/zoekveld'
@@ -14,6 +14,8 @@ import { createClient } from '@/lib/supabase/client'
 import { actie, api, padVan, Lade, Popover, PersonenLijst, KleurKeuze, Schakel, MapKiezer, MapLabel, WieKiezer, labelVoorstel, focusRing, ApiFout, type BoomData } from './gedeeld'
 import { DeadlineLabel, KLAAR_STIJL } from './kalender'
 import { DeadlineVerschuiven } from '@/components/admin/deadline-verschuiven'
+import { volgendeKeer } from '@/lib/agenda/herhaling'
+import { HerhaalKeuze, itemDatum, langeDag } from './herhaal-keuze'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import type { DocNode } from '@/lib/agenda/doc-opmaak'
 
@@ -192,6 +194,12 @@ function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, he
         {i.soort !== 'meeting' && <>
           <Kop icoon={<Clock className="h-3.5 w-3.5" />}>Deadline</Kop>
           <DeadlineVeld i={i} mag={mag} bewaar={bewaar} naVerschuiven={() => { herlaad(); onGewijzigd() }} />
+        </>}
+
+        {i.soort !== 'meeting' && i.bron === 'ag' && <>
+          <Kop icoon={<Repeat className="h-3.5 w-3.5" />}>Herhalen</Kop>
+          <HerhaalKeuze waarde={i.herhaling ?? null} disabled={!mag} onKies={(h) => bewaar({ herhaling: h })}
+            uitleg={i.herhaling ? `Vink je ze af, dan staat ze er opnieuw op ${langeDag(volgendeKeer(itemDatum(i), i.herhaling, vandaag()))}.` : null} />
         </>}
 
         <Kop icoon={<Building2 className="h-3.5 w-3.5" />}>Klant</Kop>

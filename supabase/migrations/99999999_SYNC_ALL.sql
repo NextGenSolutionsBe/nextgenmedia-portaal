@@ -10182,3 +10182,83 @@ do $$ begin
     alter table public.contracts add constraint contracts_ngs_soort_check check (ngs_soort is null or ngs_soort in ('audit', 'implementatie', 'anders'));
   end if;
 end $$;
+
+-- ── Terugkerende taken (30 nov 2026) ─────────────────────────────────────────
+-- Per taak: elke dag, week, maand of jaar. Afvinken = de volgende keer komt erbij
+-- (trigger, dus overal waar je afvinkt). Nooit dubbel: één opvolger per taak.
+alter table public.ag_items add column if not exists herhaling text;
+alter table public.ag_items add column if not exists herhaald_van uuid;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'ag_items_herhaling_check') then
+    alter table public.ag_items add constraint ag_items_herhaling_check check (herhaling is null or herhaling in ('dag', 'week', 'maand', 'jaar'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'ag_items_herhaald_van_fkey') then
+    alter table public.ag_items add constraint ag_items_herhaald_van_fkey foreign key (herhaald_van) references public.ag_items(id) on delete set null;
+  end if;
+end $$;
+create unique index if not exists ag_items_herhaald_van_uniek on public.ag_items (herhaald_van) where herhaald_van is not null;
+
+create or replace function public.ag_items_volgende_keer() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  stap interval;
+  ref timestamptz;
+  vandaag date := (now() at time zone 'Europe/Brussels')::date;
+  n int := 1;
+  nieuw_id uuid;
+begin
+  stap := case new.herhaling when 'dag' then interval '1 day' when 'week' then interval '7 days' when 'maand' then interval '1 month' when 'jaar' then interval '1 year' end;
+  if stap is null then return new; end if;
+  ref := coalesce(new.start_op, new.eind_op, new.deadline_op);
+  -- Zonder datum: de volgende keer vanaf vandaag, als hele dag.
+  if ref is null then
+    ref := (vandaag::timestamp + interval '4 hours') at time zone 'Europe/Brussels';
+  end if;
+  -- Nooit in het verleden: zoveel stappen als nodig tot vandaag of later.
+  while ((ref at time zone 'Europe/Brussels') + stap * n)::date < vandaag and n < 2000 loop
+    n := n + 1;
+  end loop;
+  insert into public.ag_items (
+    lijst_id, parent_id, soort, titel, beschrijving, beschrijving_json, status, urgent, prioriteit,
+    start_op, eind_op, deadline_op, heel_dag, client_id, labels, kleur, locatie, meet_url, velden, prive,
+    eigenaar_id, gemaakt_door, in_app_gewijzigd_op, volgorde, herhaling, herhaald_van
+  ) values (
+    new.lijst_id, new.parent_id, new.soort, new.titel, new.beschrijving, new.beschrijving_json, 'open', new.urgent, new.prioriteit,
+    case when new.start_op is null then null else ((new.start_op at time zone 'Europe/Brussels') + stap * n) at time zone 'Europe/Brussels' end,
+    case when new.eind_op is null and new.start_op is null and new.deadline_op is null then ((ref at time zone 'Europe/Brussels') + stap * n) at time zone 'Europe/Brussels'
+         when new.eind_op is null then null else ((new.eind_op at time zone 'Europe/Brussels') + stap * n) at time zone 'Europe/Brussels' end,
+    case when new.deadline_op is null then null else ((new.deadline_op at time zone 'Europe/Brussels') + stap * n) at time zone 'Europe/Brussels' end,
+    case when new.start_op is null and new.eind_op is null and new.deadline_op is null then true else new.heel_dag end,
+    new.client_id, new.labels, new.kleur, new.locatie, new.meet_url, new.velden, new.prive,
+    new.eigenaar_id, 'Herhaling', now(), new.volgorde, new.herhaling, new.id
+  )
+  on conflict (herhaald_van) where herhaald_van is not null do nothing
+  returning id into nieuw_id;
+  if nieuw_id is not null then
+    insert into public.ag_toegewezen (item_id, persoon_id)
+      select nieuw_id, persoon_id from public.ag_toegewezen where item_id = new.id
+      on conflict do nothing;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists ag_items_herhaal on public.ag_items;
+create trigger ag_items_herhaal after update of status on public.ag_items
+  for each row when (new.status = 'klaar' and old.status is distinct from 'klaar' and new.herhaling is not null and new.verwijderd_op is null)
+  execute function public.ag_items_volgende_keer();
+
+-- ── Dagelijkse controle van de planning (30 nov 2026) ───────────────────────
+-- Enkel de controleur ziet en vinkt dit (lib/agenda/controle.ts). Per dag apart.
+-- RLS aan zonder policies: enkel de server (service role) kan lezen en schrijven.
+create table if not exists public.planning_controles (
+  persoon_id uuid not null references public.ag_personen(id) on delete cascade,
+  datum date not null,
+  bekeken boolean not null default false,
+  uitgevoerd boolean not null default false,
+  bekeken_op timestamptz,
+  uitgevoerd_op timestamptz,
+  door text,
+  updated_at timestamptz not null default now(),
+  primary key (persoon_id, datum)
+);
+alter table public.planning_controles enable row level security;
