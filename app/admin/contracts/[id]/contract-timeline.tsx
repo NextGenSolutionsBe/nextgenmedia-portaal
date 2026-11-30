@@ -24,6 +24,7 @@ function detail(e: Event): string | null {
   }
   if (e.event_type === 'signed' && mm.wijze === 'manueel') return typeof mm.notitie === 'string' && mm.notitie ? mm.notitie : null
   if (e.event_type === 'bijlage_toegevoegd' || e.event_type === 'bijlage_verwijderd') return typeof mm.naam === 'string' ? mm.naam : null
+  if (e.event_type === 'pdf_vervangen') return typeof mm.regel === 'string' ? mm.regel : null
   if (e.event_type === 'herinnering_verstuurd') return typeof mm.to === 'string' ? `naar ${mm.to}` : null
   if (e.event_type === 'cancelled' || e.event_type === 'niet_geaccepteerd') return typeof mm.reden === 'string' && mm.reden ? mm.reden : null
   if (e.event_type !== 'looptijd_gewijzigd') return null
@@ -39,6 +40,7 @@ const META: Record<string, { label: string; icon: React.ComponentType<{ classNam
   created:               { label: 'Aangemaakt',            icon: FileUp,      cls: 'bg-gray-100 text-gray-600' },
   created_from_template: { label: 'Aangemaakt uit template', icon: FileUp,    cls: 'bg-gray-100 text-gray-600' },
   ai_analyzed:           { label: 'AI geanalyseerd',       icon: Sparkles,    cls: 'bg-gray-100 text-gray-600' },
+  pdf_vervangen:         { label: 'PDF vervangen',         icon: FileUp,      cls: 'bg-blue-100 text-blue-600' },
   fields_edited:         { label: 'Velden aangepast',      icon: PencilLine,  cls: 'bg-gray-100 text-gray-600' },
   sent:                  { label: 'Verzonden',             icon: Send,        cls: 'bg-blue-100 text-blue-600' },
   opened:                { label: 'Geopend',               icon: Eye,         cls: 'bg-amber-100 text-amber-600' },

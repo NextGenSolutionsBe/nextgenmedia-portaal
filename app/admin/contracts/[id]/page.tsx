@@ -12,6 +12,7 @@ import { laatsteMeldingStatus, meldingOpnieuwNodig } from '@/lib/contract-archie
 import { ContractMailButton } from '@/components/admin/contract-mail-button'
 import { ContractLinkManager } from './contract-link-manager'
 import { ContractPdfPreview } from './contract-pdf-preview'
+import { PdfVervangen } from './pdf-vervangen'
 import { ContractTimeline } from './contract-timeline'
 import { VerzondenMails } from '@/components/contracten/verzonden-mails'
 import { ContractFacturatie } from './contract-facturatie'
@@ -94,6 +95,12 @@ async function getContract(id: string) {
   }
 }
 
+/** De gebeurtenissen sinds de laatste keer dat de pdf vervangen werd (de lijst staat nieuwste eerst). */
+function sindsLaatstePdf<E extends { event_type?: string }>(events: E[]): E[] {
+  const i = events.findIndex((e) => e.event_type === 'pdf_vervangen')
+  return i === -1 ? events : events.slice(0, i)
+}
+
 export default async function ContractDetailPage({ params }: { params: { id: string } }) {
   const data = await getContract(params.id)
   if (!data) notFound()
@@ -170,6 +177,10 @@ export default async function ContractDetailPage({ params }: { params: { id: str
           {!isSigned && !nietDoorgegaan && statusKey !== 'template' && (
             <OpGetekendZetten contractId={c.id} />
           )}
+          {/* Een nieuwe versie van de pdf in hetzelfde contract, zolang de klant niet tekende. */}
+          {!isSigned && !nietDoorgegaan && statusKey !== 'template' && signatures.length === 0 && !!c.pdf_path && (
+            <PdfVervangen contractId={c.id} verstuurd={!!c.sent_at} />
+          )}
           {!isSigned && (
             <Link
               href={`/admin/contracts/${c.id}/setup`}
@@ -184,9 +195,10 @@ export default async function ContractDetailPage({ params }: { params: { id: str
       </div>
 
       {/* Opgeladen zonder velden: meteen zoeken (geen omweg via AI-velden & zone). */}
+      {/* Ook na "PDF vervangen" met Opnieuw zoeken: enkel een analyse van na de laatste vervanging telt (events: nieuwste eerst). */}
       <VeldenZoeken contractId={c.id} nodig={!isSigned && !nietDoorgegaan && statusKey !== 'template' && !!c.pdf_path
         && !(Array.isArray(c.detected_fields) && c.detected_fields.length)
-        && !(events ?? []).some((e: { event_type?: string }) => e.event_type === 'ai_analyzed')} />
+        && !sindsLaatstePdf(events ?? []).some((e: { event_type?: string }) => e.event_type === 'ai_analyzed')} />
 
       {statusKey !== 'template' && (
         <RecordBedrijfKaart tabel="contracts" id={c.id} begin={(c as { bedrijf?: string | null }).bedrijf ?? null} />
