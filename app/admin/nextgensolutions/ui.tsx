@@ -50,11 +50,14 @@ export function Kop({ actief, titel, sub, rechts, tabs }: { actief: KopTab; tite
           <img src="/logos/nextgensolutions-icoon-128.png" alt="" width={36} height={36} className="h-9 w-9" />
           <span className="text-base font-semibold text-gray-900 tracking-tight">NextGenSolutions</span>
         </div>
-        <nav className="inline-flex p-1 rounded-full bg-gray-100" aria-label="NextGenSolutions">
-          {tab('projecten', '/admin/projecten/solutions', 'Projecten')}
-          {tab('levering', '/admin/nextgensolutions/levering', 'Levering')}
-          {tab('cijfers', '/admin/nextgensolutions/cijfers', 'Cijfers')}
-        </nav>
+        {/* Sinds 30 nov 2026 enkel nog tabbladen als een pagina ze vraagt (Levering en Cijfers staan niet meer in de zijbalk). */}
+        {tabs && tabs.length > 1 && (
+          <nav className="inline-flex p-1 rounded-full bg-gray-100" aria-label="NextGenSolutions">
+            {tab('projecten', '/admin/projecten/solutions', 'Projecten')}
+            {tab('levering', '/admin/nextgensolutions/levering', 'Care en rapporten')}
+            {tab('cijfers', '/admin/nextgensolutions/cijfers', 'Cijfers')}
+          </nav>
+        )}
       </div>
       <div className="flex items-end justify-between gap-3 flex-wrap">
         <div className="min-w-0">

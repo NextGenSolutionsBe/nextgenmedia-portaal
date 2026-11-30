@@ -38,8 +38,8 @@ export async function POST(req: NextRequest) {
       naam = (c as { company_name?: string | null } | null)?.company_name ?? naam
       btw = (c as { btw_nummer?: string | null } | null)?.btw_nummer ?? btw
     }
+    // Naam, btw-nummer en dienst zijn niet meer verplicht (30 nov 2026); enkel nog een regel in de tijdlijn als iets ontbreekt.
     const mist = ontbreektVoorFase('uitvoering', { naam, btw, diensten: k.diensten ?? [] })
-    if (mist.length) return NextResponse.json({ error: `Vul eerst aan: ${mist.join(', ')}.`, ontbreekt: mist }, { status: 400 })
 
     const nu = new Date().toISOString()
     const { data: gelukt, error } = await admin.from('opdrachten')
@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
     const { data: offerte } = await admin.from('offertes').select('titel').eq('opdracht_id', id).eq('status', 'geaccepteerd').order('geaccepteerd_op', { ascending: false }).limit(1)
     const titel = ((offerte ?? []) as { titel: string }[])[0]?.titel
     const ident = await leesAdminIdentiteit().catch(() => null)
-    await voegNotitieToe(admin, id, `In gang gezet${titel ? ` op basis van de bevestigde offerte "${titel}"` : ''}, zonder contract. De kaart staat nu in In uitvoering.`, 'systeem', { id: ik.id, email: ik.email ?? null, naam: ident?.naam || null })
+    await voegNotitieToe(admin, id, `In gang gezet${titel ? ` op basis van de bevestigde offerte "${titel}"` : ''}, zonder contract. De kaart staat nu in In uitvoering.${mist.length ? ` Nog aan te vullen: ${mist.join(', ')}.` : ''}`, 'systeem', { id: ik.id, email: ik.email ?? null, naam: ident?.naam || null })
     await sluitContractTaak(admin, id).catch(() => {})
     // In uitvoering = ook een kaart op Projecten van dat bedrijf (na het antwoord).
     waitUntil(maakUitvoeringKaarten(admin, id, ident?.naam || ik.email || null).then(() => null, (e) => console.warn('[projecten] kaart maken:', e instanceof Error ? e.message : e)))

@@ -35,7 +35,7 @@ export function CijfersClient({ deals, vandaag, gefactureerd = [], bespaard, doe
 
   return (
     <div className="space-y-5 animate-fade-in">
-      <Kop actief="cijfers" titel="Cijfers" sub="Omzet en verkoop uit de pipeline van NextGenSolutions, excl. btw." />
+      <Kop actief="cijfers" titel="Cijfers" sub="Omzet en verkoop uit de pipeline van NextGenSolutions, excl. btw." tabs={['projecten', 'cijfers']} />
 
       {/* Periode */}
       <div className="flex items-center gap-2 flex-wrap">

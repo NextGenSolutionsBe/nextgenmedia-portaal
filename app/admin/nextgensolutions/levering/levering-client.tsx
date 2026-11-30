@@ -17,6 +17,7 @@ export function LeveringClient({ begin, openProject, tab: beginTab, verkoop = tr
   const router = useRouter()
   const [data, setData] = useState(begin)
   const [tab, setTab] = useState(beginTab)
+  void verkoop // sinds 30 nov 2026 dezelfde tabbladen voor iedereen (Projecten, Care en rapporten)
   const [open, setOpen] = useState<string | null>(openProject)
   const vernieuw = useCallback(async () => {
     const r = await fetch('/api/admin/nextgensolutions/levering', { cache: 'no-store' })
@@ -33,7 +34,7 @@ export function LeveringClient({ begin, openProject, tab: beginTab, verkoop = tr
 
   return (
     <div className="space-y-5 animate-fade-in">
-      <Kop actief="levering" titel="Levering" sub="Van briefing tot Care, per gewonnen project." tabs={verkoop ? undefined : ['projecten', 'levering']} />
+      <Kop actief="levering" titel="Care en rapporten" sub="Auditrapporten, Care en de details van een project (workflows, user stories)." tabs={['projecten', 'levering']} />
       {!data.klaar && <div className="card-base text-sm text-gray-600">De levering is er pas na de update van de databank.</div>}
       <div className="inline-flex rounded-full p-1 bg-gray-100" role="tablist">
         {([['projecten', `Projecten (${data.projecten.length})`], ['audits', 'Audits'], ['care', `Care (${data.care.length})${teLaatCare ? ` · ${teLaatCare} te laat` : ''}`]] as const).map(([k, l]) => (

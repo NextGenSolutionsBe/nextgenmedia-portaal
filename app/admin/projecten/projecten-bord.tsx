@@ -81,7 +81,11 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
   }
 
   const kop = bedrijf === 'nextgensolutions'
-    ? <Kop actief="projecten" titel="Projecten" sub="Het werk na de Pipeline: audits en implementaties." tabs={tabs} />
+    ? <Kop actief="projecten" titel="Projecten" sub="Het werk na de Pipeline: audits en implementaties." tabs={tabs}
+        rechts={<>
+          <Link href="/admin/nextgensolutions/levering?tab=audits" className="btn-secondary !py-1.5 text-sm">Auditrapporten</Link>
+          <Link href="/admin/nextgensolutions/levering?tab=care" className="btn-secondary !py-1.5 text-sm">Care</Link>
+        </>} />
     : (
       <div className="flex items-end justify-between gap-3 flex-wrap">
         <div>
@@ -265,7 +269,7 @@ function KiesRij({ kaart, onKlaar }: { kaart: Kaart; onKlaar: () => void }) {
 // ── Kaartvenster ─────────────────────────────────────────────────────────────
 
 function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string; fasesPer: Map<string, Fase[]>; team: string[]; onSluit: () => void; onGewijzigd: () => void }) {
-  const [d, setD] = useState<{ kaart: UitvoeringKaart; notities: UitvoeringNotitie[]; contract: { id: string; titel: string } | null } | null>(null)
+  const [d, setD] = useState<{ kaart: UitvoeringKaart; notities: UitvoeringNotitie[]; contract: { id: string; titel: string } | null; levering?: { id: string } | null } | null>(null)
   const [bezig, setBezig] = useState(false)
   const [tekst, setTekst] = useState('')
   const [omschrijving, setOmschrijving] = useState('')
@@ -302,6 +306,7 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
       <div className="flex flex-wrap gap-2">
         {k.opdracht_id && <Link href={`/admin/opdrachten?opdracht=${k.opdracht_id}`} className="btn-secondary !py-1.5 text-sm"><ExternalLink className="h-4 w-4" />Kaart in de Pipeline</Link>}
         {d.contract && <Link href={`/admin/contracts/${d.contract.id}`} className="btn-secondary !py-1.5 text-sm"><FileText className="h-4 w-4" />Contract</Link>}
+        {d.levering && <Link href={`/admin/nextgensolutions/levering?project=${d.levering.id}`} className="btn-secondary !py-1.5 text-sm"><ExternalLink className="h-4 w-4" />Workflows en user stories</Link>}
       </div>
 
       <label className="block">

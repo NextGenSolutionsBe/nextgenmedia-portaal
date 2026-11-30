@@ -183,14 +183,19 @@ export async function laadBord(admin: Admin, bedrijf: UitvoeringBedrijf, opties:
   return { klaar: true, bedrijf, soorten, kaarten: kaarten.map((k) => ({ ...k, wie: k.wie ?? [], notities: tellers.get(k.id) ?? 0 })), lopend, team }
 }
 
-export async function kaartDetail(admin: Admin, id: string): Promise<{ kaart: UitvoeringKaart; notities: UitvoeringNotitie[]; contract: { id: string; titel: string; ngs_soort: string | null } | null }> {
+export async function kaartDetail(admin: Admin, id: string): Promise<{ kaart: UitvoeringKaart; notities: UitvoeringNotitie[]; contract: { id: string; titel: string; ngs_soort: string | null } | null; levering: { id: string } | null }> {
   const kaart = await haal(admin, id)
-  const [notsR, contractR] = await Promise.all([
+  const [notsR, contractR, leveringR] = await Promise.all([
     admin.from('uitvoering_notities').select('id, kaart_id, tekst, soort, auteur_naam, created_at').eq('kaart_id', id).order('created_at', { ascending: false }).limit(300),
     kaart.contract_id ? admin.from('contracts').select('id, title, ngs_soort').eq('id', kaart.contract_id).maybeSingle() : Promise.resolve({ data: null }),
+    // Solutions: het uitgebreide leveringsproject van die klant (workflows, user stories), als het er is.
+    kaart.bedrijf === 'nextgensolutions' && kaart.client_id
+      ? admin.from('ngs_projecten').select('id').eq('client_id', kaart.client_id).is('gearchiveerd_op', null).order('created_at', { ascending: false }).limit(1)
+      : Promise.resolve({ data: [] }),
   ])
   const c = (contractR as { data: { id: string; title: string | null; ngs_soort: string | null } | null }).data
-  return { kaart, notities: (notsR.data ?? []) as UitvoeringNotitie[], contract: c ? { id: c.id, titel: c.title ?? 'Contract', ngs_soort: c.ngs_soort } : null }
+  const lev = (((leveringR as { data: { id: string }[] | null }).data) ?? [])[0] ?? null
+  return { kaart, notities: (notsR.data ?? []) as UitvoeringNotitie[], contract: c ? { id: c.id, titel: c.title ?? 'Contract', ngs_soort: c.ngs_soort } : null, levering: lev ? { id: lev.id } : null }
 }
 
 async function haal(admin: Admin, id: string): Promise<UitvoeringKaart> {

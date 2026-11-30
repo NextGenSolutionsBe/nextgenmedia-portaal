@@ -425,7 +425,7 @@ function leesKanban(b: Record<string, unknown>, patch: Record<string, unknown>):
 }
 
 /**
- * Vanaf Offerte gestuurd zijn naam, btw-nummer en dienst verplicht. Het
+ * Sinds 30 nov 2026 niet meer verplicht (naam, btw-nummer en dienst). Het
  * btw-nummer hoort bij de klant: is er een klantdossier zonder btw, dan komt
  * het daar (nooit op twee plaatsen); voor een prospect op de kaart.
  */
@@ -442,8 +442,9 @@ async function controleerVerplicht(admin: Admin, status: OpdrachtStatus, k: { cl
       btw = k.btw_nummer
     }
   }
-  const mist = ontbreektVoorFase(kolomVan(status), { naam, btw, diensten: k.diensten })
-  return mist.length ? `Vanaf Offerte gestuurd zijn naam, btw-nummer en dienst verplicht. Vul nog in: ${mist.join(', ')}.` : null
+  // Sinds 30 nov 2026 niet meer verplicht (op vraag): verplaatsen lukt altijd. Wat ontbreekt, zegt het scherm (Aanvullen).
+  void ontbreektVoorFase(kolomVan(status), { naam, btw, diensten: k.diensten })
+  return null
 }
 
 /** Schrijven met terugval: zonder de nieuwe kolommen (migratie nog niet gedraaid) gaat de rest gewoon door. */
