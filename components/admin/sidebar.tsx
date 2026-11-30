@@ -11,9 +11,9 @@ import { cn } from '@/lib/utils'
 import {
   LayoutDashboard, Users, FileText, UserSquare2, ArrowLeftRight, TrendingUp,
   LogOut, ChevronDown, Globe, Calendar, Briefcase, RefreshCcw, Menu, X,
-  Info, Camera, ClipboardList, BookOpen, Wrench, CalendarDays, ShoppingCart, Mail, Receipt, Newspaper, Rocket, CalendarClock, BarChart3, KanbanSquare,
+  Info, Camera, ClipboardList, BookOpen, CalendarDays, ShoppingCart, Mail, Receipt, Newspaper, Rocket, CalendarClock, BarChart3, KanbanSquare,
   FolderUp, Settings, ClipboardPen, Contact, Timer, Video, Building2, FileSignature, ScrollText, Wallet, PackageCheck,
-  LineChart, CalendarRange,
+  CalendarRange,
 } from 'lucide-react'
 import { canSeeModule } from '@/lib/staff'
 import { DISABLED_MODULE_KEYS } from '@/lib/features'
@@ -38,6 +38,10 @@ type NavEntry = {
   children?: NavChild[]
   /** Sleutel uit /api/admin/badges: toont een rood telbolletje. */
   badge?: string
+  /** Enkel in de weergave Agency (30 nov 2026): niet bij Media of Solutions, tenzij je aan één bedrijf vastzit. */
+  alleenAgency?: boolean
+  /** Niet in de weergave van dit bedrijf (bv. Werkopdrachten zijn van Media). */
+  nietIn?: 'nextgenmedia' | 'nextgensolutions'
 }
 /** `open`: standaard opengeklapt (de dagelijkse secties). De andere klap je open met een klik; de keuze wordt onthouden. */
 /** `bedrijf`: de sectie hoort enkel bij dat bedrijf en staat enkel in de weergave van dat bedrijf (30 nov 2026: niet in Agency). */
@@ -104,9 +108,9 @@ const SECTIONS: NavSection[] = [
     bedrijf: 'nextgensolutions',
     open: true,
     items: [
+      // Levering en Cijfers staan niet meer in de zijbalk (30 nov 2026): Projecten is het werk, Facturen (gefilterd op
+      // Solutions) de cijfers. Care en auditrapporten open je vanaf het bord; de pagina's blijven bestaan.
       { label: 'Projecten', href: '/admin/projecten/solutions', icon: Briefcase, module: 'projecten', ookModules: ['ngs_levering', 'nextgensolutions'] },
-      { label: 'Levering', href: '/admin/nextgensolutions/levering', icon: Wrench, module: 'ngs_levering', ookModule: 'nextgensolutions' },
-      { label: 'Cijfers', href: '/admin/nextgensolutions/cijfers', icon: LineChart, module: 'nextgensolutions' },
     ],
   },
   {
@@ -116,9 +120,10 @@ const SECTIONS: NavSection[] = [
       { label: 'Facturen', href: '/admin/invoices',      icon: Receipt, module: 'invoices' },
       { label: 'Financiën', href: '/admin/revenue/omzet', icon: TrendingUp, module: 'finance' },
       { label: 'Omzetrapportage', href: '/admin/revenue/rapportage', icon: BarChart3, module: 'finance' },
-      { label: 'Aankopen', href: '/admin/purchases',     icon: ShoppingCart, module: 'purchases' },
-      { label: 'Vesting',  href: '/admin/vesting',       icon: Rocket, module: 'vesting' },
-      { label: 'Uitgaven vennoten', href: '/admin/vennoten', icon: Wallet, module: 'vennoten', adminOnly: true },
+      // Aankopen, Vesting en Uitgaven vennoten horen bij Agency: niet in de weergave Media of Solutions (30 nov 2026).
+      { label: 'Aankopen', href: '/admin/purchases',     icon: ShoppingCart, module: 'purchases', alleenAgency: true },
+      { label: 'Vesting',  href: '/admin/vesting',       icon: Rocket, module: 'vesting', alleenAgency: true },
+      { label: 'Uitgaven vennoten', href: '/admin/vennoten', icon: Wallet, module: 'vennoten', adminOnly: true, alleenAgency: true },
     ],
   },
   // Founders of Flanders en Onze partners staan niet meer in de zijbalk (30 nov 2026). Onze partners blijft
@@ -130,7 +135,7 @@ const SECTIONS: NavSection[] = [
       // en (voor hoofdbeheerders) de logins met rollen en modules.
       { label: 'Personeel', href: '/admin/personeel', icon: Contact, module: 'personeel', adminOnly: true },
       // Werkopdrachten voor medewerkers: briefing, taken, deadlines, uren. Zij werken erin via Mijn werk.
-      { label: 'Werkopdrachten', href: '/admin/werkopdrachten', icon: ClipboardList, module: 'werkopdrachten' },
+      { label: 'Werkopdrachten', href: '/admin/werkopdrachten', icon: ClipboardList, module: 'werkopdrachten', nietIn: 'nextgensolutions' },
       { label: 'Kantoor', href: '/admin/kantoor', icon: Building2, module: 'kantoor' },
       { label: 'Partners',    href: '/admin/partners',    icon: UserSquare2, module: 'partners' },
       { label: 'Opdrachten partners', href: '/admin/assignments', icon: Briefcase, module: 'assignments' },
@@ -296,6 +301,12 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
     const v = k ? instellingen?.modules[k]?.volgorde : undefined
     return typeof v === 'number' ? v : Number.MAX_SAFE_INTEGER
   }
+  // Hoort een item in deze weergave? Wie aan één bedrijf vastzit, houdt zijn items zoals ze waren.
+  const inWeergave = (item: NavEntry): boolean => {
+    if (bedrijfVast || bedrijfFilter === 'alles') return true
+    if (item.alleenAgency) return false
+    return item.nietIn !== bedrijfFilter
+  }
   // Weergave Agency: de secties van NextGenMedia en NextGenSolutions staan er niet (30 nov 2026);
   // weergave Media of Solutions: enkel de sectie van dat bedrijf.
   const visibleSections = SECTIONS
@@ -303,7 +314,7 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
     .map((s) => ({
       title: s.title,
       open: s.open ?? false,
-      items: s.items.filter(canSee).map((it, i) => [it, i] as const).sort((a, b) => (volgordeVan(a[0]) - volgordeVan(b[0])) || (a[1] - b[1])).map(([it]) => it),
+      items: s.items.filter(canSee).filter(inWeergave).map((it, i) => [it, i] as const).sort((a, b) => (volgordeVan(a[0]) - volgordeVan(b[0])) || (a[1] - b[1])).map(([it]) => it),
     }))
     .filter((s) => s.items.length > 0)
 

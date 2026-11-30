@@ -53,14 +53,20 @@ export default async function ClientsPage({
   const weergave = await leesBedrijfFilter(persoon?.userId)
   const bijKeuze = bij === 'media' || bij === 'solutions' || bij === 'beide' || bij === 'alle'
     ? bij : weergave === MEDIA ? 'media' : weergave === SOLUTIONS ? 'solutions' : 'alle'
-  const bijVan = (id: string) => bijMap.get(id) ?? []
+  // Een klant met lopende diensten in de app (social media, website …) is klant bij Media, ook zonder project of contract met een bedrijf.
+  const metDiensten = new Set(clients.filter((c) => (c.client_services ?? []).some((s: { active?: boolean | null }) => s.active !== false)).map((c) => c.id as string))
+  const bijVan = (id: string) => { const b = bijMap.get(id) ?? []; return b.length ? b : metDiensten.has(id) ? [MEDIA] : [] }
+  // Weergave Media of Solutions in de zijbalk (30 nov 2026): enkel de klanten van dat bedrijf. Wie nog bij geen
+  // bedrijf hoort, staat er dan niet; een linkje eronder toont ze (niets verdwijnt stil).
+  const uitWeergave = !(bij === 'media' || bij === 'solutions' || bij === 'beide' || bij === 'alle')
   const pastBij = (id: string) => {
     const b = bijVan(id)
     if (bijKeuze === 'alle') return true
-    if (b.length === 0) return true // nog niets geclassificeerd: nooit stil verbergen
+    if (b.length === 0) return !uitWeergave // nog niets geclassificeerd: bij een eigen keuze altijd tonen
     if (bijKeuze === 'beide') return b.length === 2
     return b.includes(bijKeuze === 'media' ? MEDIA : SOLUTIONS)
   }
+  const zonderBedrijf = uitWeergave && bijKeuze !== 'alle' ? clients.filter((c) => bijVan(c.id).length === 0).length : 0
 
   const filtered = clients.filter((c) => {
     if (!pastBij(c.id)) return false
@@ -110,6 +116,9 @@ export default async function ClientsPage({
         {([['alle', 'Alle'], ['media', 'Media'], ['solutions', 'Solutions'], ['beide', 'Beide']] as const).map(([k, l]) => (
           <Link key={k} href={filterHref(van ?? null, k)} className={chip(bijKeuze === k)}>{l}</Link>
         ))}
+        {zonderBedrijf > 0 && (
+          <Link href={filterHref(van ?? null, 'alle')} className="text-xs text-gray-500 underline ml-2">{zonderBedrijf} {zonderBedrijf === 1 ? 'klant hoort' : 'klanten horen'} nog bij geen bedrijf</Link>
+        )}
       </div>
 
       {/* Klant van: wie is het aanspreekpunt / wiens klant is het */}

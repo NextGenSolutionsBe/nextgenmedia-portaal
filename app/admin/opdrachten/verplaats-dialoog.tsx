@@ -15,8 +15,7 @@ export type VerplaatsSoort = 'offerte' | 'contract' | 'stop' | 'afronden' | 'geg
 /** Welke vraag hoort bij een verplaatsing? Null = meteen verplaatsen. */
 export function vraagBijVerplaatsen(o: KaartOpdracht, doel: KolomKey): VerplaatsSoort | null {
   if (doel === 'offerte') return 'offerte'
-  // Vanaf Offerte gestuurd: eerst naam, btw-nummer en dienst.
-  if (ontbreektVoorFase(doel, { naam: o.klant_naam, btw: o.btw, diensten: o.diensten }).length) return 'gegevens'
+  // Naam, btw-nummer en dienst zijn niet meer verplicht om te verplaatsen (30 nov 2026, op vraag): vul ze aan wanneer je wil.
   if (doel === 'contract' && !o.contract_id) return 'contract'
   if (doel === 'stopgezet') return 'stop'
   if (doel === 'afgerond' && !o.facturatie?.volledig) return 'afronden'
@@ -63,9 +62,10 @@ export function VerplaatsDialoog({ o, soort, doel = 'offerte', contracten, onClo
     setFout(null)
     const extra: VerplaatsExtra = {}
     let status: OpdrachtStatus = statusVoorKolom(o.status, doelKolom)
-    if (mist.includes('naam')) { if (!naam.trim()) { setFout('Vul de bedrijfsnaam in.'); return } extra.klant_vrij = naam.trim() }
-    if (mist.includes('btw-nummer')) { if (!normaliseerBtw(btw)) { setFout('Vul een geldig btw-nummer in (bv. BE0123456789).'); return } extra.btw_nummer = normaliseerBtw(btw) }
-    if (mist.includes('dienst')) { if (!diensten.length) { setFout('Kies minstens één dienst.'); return } extra.diensten = diensten }
+    // Optioneel: enkel wat ingevuld is gaat mee. Een btw-nummer dat je typt moet wel kloppen.
+    if (mist.includes('naam') && naam.trim()) extra.klant_vrij = naam.trim()
+    if (mist.includes('btw-nummer') && btw.trim()) { if (!normaliseerBtw(btw)) { setFout('Dat btw-nummer klopt niet (bv. BE0123456789). Laat het leeg als je het nog niet hebt.'); return } extra.btw_nummer = normaliseerBtw(btw) }
+    if (mist.includes('dienst') && diensten.length) extra.diensten = diensten
     if (soort === 'offerte') {
       const gekozen = via === 'andere' ? viaEigen.trim() : via
       if (!gekozen) { setFout('Kies hoe je de prijs of offerte gedeeld hebt.'); return }
@@ -104,7 +104,7 @@ export function VerplaatsDialoog({ o, soort, doel = 'offerte', contracten, onClo
         <div className="px-5 pb-2 space-y-4 overflow-y-auto">
           {mist.length > 0 && (
             <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 space-y-3">
-              <p className="text-xs text-gray-600">Vanaf Offerte gestuurd zijn naam, btw-nummer en dienst verplicht. Nog nodig:</p>
+              <p className="text-xs text-gray-600">Nog niet ingevuld. Mag ook later:</p>
               {mist.includes('naam') && (
                 <div>
                   <label className="block text-xs font-medium text-gray-600 mb-1" htmlFor="vd-naam">Bedrijfsnaam</label>
