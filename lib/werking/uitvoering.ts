@@ -45,9 +45,10 @@ export const STANDAARD_UITVOERING: UitvoeringInstellingen = {
   shoot_samen: [{ wie: null, met: null, tot: '2027-01-28' }],
   onderhoud: {
     pakketten: [
-      { key: 'onepager', naam: 'Onepager', uren: 1 },
-      { key: 'tot5', naam: "Tot 5 pagina's", uren: 2 },
-      { key: 'tot10', naam: "Tot 10 pagina's", uren: 3 },
+      // Prijslijst van 30 nov 2026: tot een kwartier, 1 uur en 1,5 uur per maand.
+      { key: 'onepager', naam: 'Onepager', uren: 0.25 },
+      { key: 'tot5', naam: "Tot 5 pagina's", uren: 1 },
+      { key: 'tot10', naam: "Tot 10 pagina's", uren: 1.5 },
     ],
     melding_pct: 80, doorschuiven: false, extra_uur_prijs: null,
   },

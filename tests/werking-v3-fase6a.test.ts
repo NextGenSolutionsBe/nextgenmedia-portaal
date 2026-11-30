@@ -32,10 +32,11 @@ const pakket = (k: string) => W.presets.branding.pakketten.find((p) => p.key ===
 
 test('instellingen: Community management per pakket, foto en video per uur bevestigd, looptijd 6 en daarna 12', () => {
   assert.deepEqual(W.media.pakketten.map((p) => [p.key, p.prijs, p.community]), [['klein', 595, 125], ['middel', 1195, 195], ['groot', 1495, 295]])
-  assert.equal(W.media.community_management.bevestigd, false, 'fiche en prijzen van Community management zijn nog een voorstel')
+  // Prijslijst van 30 nov 2026: Community management en de halve dagen zijn bevestigd.
+  assert.equal(W.media.community_management.bevestigd, true)
   assert.match(W.media.community_management.uitleg, /werkdagen binnen 24 uur/)
   const status = Object.fromEntries(W.media.losse_items.map((x) => [x.key, x.bevestigd]))
-  assert.deepEqual(status, { video_uur: true, foto_uur: true, video_halve_dag: false, foto_halve_dag: false })
+  assert.deepEqual(status, { video_uur: true, foto_uur: true, video_halve_dag: true, foto_halve_dag: true })
   assert.equal(W.media.looptijd_eerste_maanden, 6)
   assert.equal(W.media.verlenging_maanden, 12)
   // aan te passen, ongeldig = de beginwaarde
@@ -81,8 +82,9 @@ test('presets uit de tabel: prijzen en status, op maat zonder prijs', () => {
   const tabel = Object.fromEntries(STANDAARD_PRESETS.items.map((p) => [p.key, [p.prijs, p.per, p.bevestigd]]))
   assert.deepEqual(tabel, {
     website_onepager: [995, 'eenmalig', true], website_5: [1995, 'eenmalig', true], website_10: [2995, 'eenmalig', true], website_maat: [null, 'eenmalig', true],
-    cms: [750, 'eenmalig', true], online_betalen: [750, 'eenmalig', true], hosting: [15, 'maand', true], hosting_db: [35, 'maand', true],
-    onderhoud_1: [95, 'maand', true], onderhoud_5: [165, 'maand', true], onderhoud_10: [245, 'maand', true], onderhoud_db: [20, 'maand', true],
+    cms: [750, 'eenmalig', true], online_betalen: [750, 'eenmalig', true], hosting: [30, 'maand', true], hosting_db: [65, 'maand', true],
+    // Prijslijst van 30 nov 2026.
+    onderhoud_1: [65, 'maand', true], onderhoud_5: [105, 'maand', true], onderhoud_10: [145, 'maand', true], onderhoud_db: [35, 'maand', true],
     ads_een: [495, 'maand', true], ads_beide: [895, 'maand', true], strategie: [2950, 'eenmalig', true], sparren: [395, 'maand', true],
   })
   assert.ok(preset('cms').vanaf && preset('online_betalen').vanaf)
@@ -97,15 +99,15 @@ test('een preset zet fiche en prijs op de offerte, nog een klik haalt ze weg', (
   const s = leesInhoud(i)
   assert.deepEqual(s.diensten, ['website'])
   const f = ficheWeergave('website', s.fiches.website!)
-  assert.ok(f.inbegrepen.includes("Tot 5 pagina's") && f.inbegrepen.includes('2 uur aanpassingen per maand'))
+  assert.ok(f.inbegrepen.includes("Tot 5 pagina's") && f.inbegrepen.includes('1 uur aanpassingen per maand'))
   assert.ok(f.niet.includes('Hosting en domein (apart)'))
   const p = berekenPrijs(s.prijs, s.extra)
-  assert.equal(p.excl, 1995 + 165 * 12)
-  assert.match(p.lijnen[1].detail ?? '', /12 maanden × €\s165/)
+  assert.equal(p.excl, 1995 + 105 * 12)
+  assert.match(p.lijnen[1].detail ?? '', /12 maanden × €\s105/)
   // weg: de lijn en de regels die enkel die preset nodig had
   const z = presetUitOfferte(i, preset('onderhoud_5'), W.presets.items)
   assert.equal(z.extra.length, 1)
-  assert.ok(!String(z.fiches.website!.inbegrepen).includes('2 uur aanpassingen per maand'))
+  assert.ok(!String(z.fiches.website!.inbegrepen).includes('1 uur aanpassingen per maand'))
   assert.ok(String(z.fiches.website!.niet_inbegrepen).includes('Onderhoud (apart)'), 'gedeelde regels van de website blijven')
   // op maat: bewaren kan pas met een prijs
   const m = leesInhoud({ ...presetInOfferte(leeg(), preset('website_maat')), algemeen: { projectnaam: 'Site', geldig_tot: '2026-12-28' } })
@@ -141,7 +143,7 @@ test('losse foto of video komt met haar fiche', () => {
 
 test('brandingpakketten: prijs, doorlooptijd, rondes en schema, alles een voorstel, volgorde Autoriteit, Compleet, Basis', () => {
   const B = STANDAARD_PRESETS.branding
-  assert.equal(B.bevestigd, false)
+  assert.equal(B.bevestigd, true) // bevestigd met de prijslijst van 30 nov 2026
   assert.deepEqual(brandingInVolgorde(B.pakketten).map((p) => [p.naam, p.prijs, p.weken_van, p.weken_tot, p.revisies_logo, schemaTekst(p.schema)]), [
     ['Autoriteit', 6950, 8, 12, 3, '30% bij de start, 30% na het concept, 40% bij oplevering'],
     ['Compleet', 3950, 6, 8, 2, '40% bij de start, 30% na het concept, 30% bij oplevering'],

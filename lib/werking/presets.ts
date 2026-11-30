@@ -84,25 +84,27 @@ export const STANDAARD_PRESETS: PresetInstellingen = {
     website('website_maat', "Website meer dan 10 pagina's", null, ["Meer dan 10 pagina's, op maat"]),
     website('cms', 'CMS met database (bv. vacatures of projecten)', 750, ['CMS met database'], { vanaf: true, niet: [] }),
     website('online_betalen', 'Online betalen', 750, ['Online betalen'], { vanaf: true, niet: [] }),
-    maand('hosting', 'Hosting en domein, zonder database', 'hosting', 'website', 15, ['Hosting en domein'], ['Database']),
-    maand('hosting_db', 'Hosting met database', 'hosting', 'website', 35, ['Hosting en domein', 'Database']),
-    maand('onderhoud_1', 'Onderhoud onepager, hosting en 1 uur', 'onderhoud', 'website', 95, ['Onderhoud van een onepager', 'Hosting', '1 uur aanpassingen per maand']),
-    maand('onderhoud_5', "Onderhoud tot 5 pagina's, hosting en 2 uur", 'onderhoud', 'website', 165, ["Onderhoud tot 5 pagina's", 'Hosting', '2 uur aanpassingen per maand']),
-    maand('onderhoud_10', "Onderhoud tot 10 pagina's, hosting en 3 uur", 'onderhoud', 'website', 245, ["Onderhoud tot 10 pagina's", 'Hosting', '3 uur aanpassingen per maand']),
-    maand('onderhoud_db', 'Toeslag onderhoud voor een site met database', 'onderhoud', 'website', 20, ['Onderhoud van de database']),
+    // Prijslijst van 30 nov 2026: hosting € 30 / € 65, onderhoud = hosting en domeinnaam plus de inbegrepen tijd.
+    maand('hosting', 'Hosting en domeinnaam', 'hosting', 'website', 30, ['Hosting en domeinnaam'], ['Database']),
+    maand('hosting_db', 'Hosting en domeinnaam met database', 'hosting', 'website', 65, ['Hosting en domeinnaam', 'Database op een eigen server: tot 2 GB database, 10 GB bestanden en 20 GB dataverkeer per maand'], ['Meer nodig? Dan eerst een prijs']),
+    maand('onderhoud_1', 'Onderhoud onepager, hosting en tot een kwartier', 'onderhoud', 'website', 65, ['Onderhoud van een onepager', 'Hosting en domeinnaam', 'Tot een kwartier aanpassingen per maand']),
+    maand('onderhoud_5', "Onderhoud tot 5 pagina's, hosting en 1 uur", 'onderhoud', 'website', 105, ["Onderhoud tot 5 pagina's", 'Hosting en domeinnaam', '1 uur aanpassingen per maand']),
+    maand('onderhoud_10', "Onderhoud tot 10 pagina's, hosting en 1,5 uur", 'onderhoud', 'website', 145, ["Onderhoud tot 10 pagina's", 'Hosting en domeinnaam', '1,5 uur aanpassingen per maand']),
+    maand('onderhoud_db', 'Database bij onderhoud', 'onderhoud', 'website', 35, ['Database bij het onderhoud']),
     maand('ads_een', 'Ads, één kanaal (Meta of Google)', 'ads', 'ads', 495, ['Beheer van één kanaal: Meta of Google', 'Geen opstartkost'], ['Advertentiebudget: dat betaal je rechtstreeks aan het platform']),
     maand('ads_beide', 'Ads, Meta en Google samen', 'ads', 'ads', 895, ['Beheer van Meta en Google samen', 'Geen opstartkost'], ['Advertentiebudget: dat betaal je rechtstreeks aan het platform']),
     { key: 'strategie', naam: 'Strategietraject marketing', fiche: 'consultancy', groep: 'strategie', prijs: 2950, vanaf: false, per: 'eenmalig', bevestigd: true, inbegrepen: ['Scan', 'Workshop van een halve dag', 'Plan', 'Presentatie', 'Klaar in 2 tot 3 weken'], niet: ['Uitvoering van het plan'] },
     maand('sparren', 'Maandelijks sparren', 'strategie', 'consultancy', 395, ['Eén uur sparren per maand', 'Daarna een rapport in pdf'], ['Uitvoering van de volgende stappen']),
   ],
-  // Branding: alles is nog een voorstel (opdracht van 28 nov 2026). Wat elk pakket inhoudt, vullen jullie zelf in.
+  // Branding: prijslijst van 30 nov 2026 (prijzen, weken, concepten, rondes en betaalschema).
   branding: {
     pakketten: [
-      { key: 'autoriteit', naam: 'Autoriteit', prijs: 6950, weken_van: 8, weken_tot: 12, revisies_logo: 3, schema: [{ moment: 'start', pct: 30 }, { moment: 'concept', pct: 30 }, { moment: 'oplevering', pct: 40 }], inbegrepen: [], niet: [] },
-      { key: 'compleet', naam: 'Compleet', prijs: 3950, weken_van: 6, weken_tot: 8, revisies_logo: 2, schema: [{ moment: 'start', pct: 40 }, { moment: 'concept', pct: 30 }, { moment: 'oplevering', pct: 30 }], inbegrepen: [], niet: [] },
-      { key: 'basis', naam: 'Basis', prijs: 1950, weken_van: 4, weken_tot: 4, revisies_logo: 2, schema: [{ moment: 'start', pct: 50 }, { moment: 'oplevering', pct: 50 }], inbegrepen: [], niet: [] },
+      // Prijslijst van 30 nov 2026 (bevestigd).
+      { key: 'autoriteit', naam: 'Autoriteit', prijs: 6950, weken_van: 8, weken_tot: 12, revisies_logo: 3, schema: [{ moment: 'start', pct: 30 }, { moment: 'concept', pct: 30 }, { moment: 'oplevering', pct: 40 }], inbegrepen: ['4 logoconcepten', '3 revisierondes', 'Een volledig brandboek met tone of voice', 'Voor een team dat zijn merk sterk wil neerzetten'], niet: [] },
+      { key: 'compleet', naam: 'Compleet', prijs: 3950, weken_van: 6, weken_tot: 8, revisies_logo: 2, schema: [{ moment: 'start', pct: 40 }, { moment: 'concept', pct: 30 }, { moment: 'oplevering', pct: 30 }], inbegrepen: ['3 logoconcepten', '2 revisierondes', "Een brandboek van 15 tot 25 pagina's", 'Voor een groeiende kmo van 5 tot 25 mensen'], niet: [] },
+      { key: 'basis', naam: 'Basis', prijs: 1950, weken_van: 4, weken_tot: 4, revisies_logo: 2, schema: [{ moment: 'start', pct: 50 }, { moment: 'oplevering', pct: 50 }], inbegrepen: ['3 logoconcepten', '2 revisierondes', 'Een mini-stijlgids', 'Voor een starter of een kleine zaak'], niet: [] },
     ],
-    extra_ronde: 120, upgrade_dagen: 30, feedback_werkdagen: 3, bevestigd: false,
+    extra_ronde: 120, upgrade_dagen: 30, feedback_werkdagen: 3, bevestigd: true,
   },
 }
 
@@ -165,7 +167,7 @@ export function leesPresets(ruw: unknown): PresetInstellingen {
       extra_ronde: getal(br.extra_ronde, S.branding.extra_ronde, 0, 100_000),
       upgrade_dagen: Math.round(getal(br.upgrade_dagen, S.branding.upgrade_dagen, 0, 365)),
       feedback_werkdagen: Math.round(getal(br.feedback_werkdagen, S.branding.feedback_werkdagen, 0, 60)),
-      bevestigd: br.bevestigd === true,
+      bevestigd: typeof br.bevestigd === 'boolean' ? br.bevestigd : S.branding.bevestigd,
     },
   }
 }

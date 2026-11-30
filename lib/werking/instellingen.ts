@@ -206,7 +206,8 @@ export const STANDAARD_WERKING: WerkingInstellingen = {
       { key: 'plus', naam: 'Plus', prijs: 149, db_gb: 5, bestanden_gb: 50, reactie_werkuren: 8, uren_per_maand: 1, monitoring: false, maandrapport: false },
       { key: 'pro', naam: 'Pro', prijs: 349, db_gb: 8, bestanden_gb: 100, reactie_werkuren: 4, uren_per_maand: 3, monitoring: true, maandrapport: true },
     ],
-    werkdag_van: '09:00', werkdag_tot: '17:00', migratie_vanaf: 250, bevestigd: false,
+    // Bevestigd met de prijslijst van 30 nov 2026.
+    werkdag_van: '09:00', werkdag_tot: '17:00', migratie_vanaf: 250, bevestigd: true,
   },
   // Uit de opdracht van 28 nov 2026. Video en foto per uur zijn bevestigd (versie 3); de halve dagen zijn een voorstel.
   // Community management per pakket (versie 3, fase 6): Klein € 125, Middel € 195, Groot € 295; fiche en prijzen nog een voorstel.
@@ -216,13 +217,14 @@ export const STANDAARD_WERKING: WerkingInstellingen = {
       { key: 'middel', naam: 'Middel', prijs: 1195, posts: 6, reels: 2, stories: 2, community: 195 },
       { key: 'groot', naam: 'Groot', prijs: 1495, posts: 10, reels: 4, stories: 4, community: 295 },
     ],
-    inbegrepen: ['Strategie', 'Scripts', 'Contentkalender', 'Eén shoot per kwartaal'],
-    community_management: { naam: 'Community management', uitleg: 'Reacties en berichten worden op werkdagen binnen 24 uur beantwoord.', bevestigd: false },
+    // Prijslijst van 30 nov 2026: altijd inbegrepen strategie, kalender en een shoot per kwartaal (alles bevestigd).
+    inbegrepen: ['Strategie', 'Contentkalender', 'Eén shoot per kwartaal'],
+    community_management: { naam: 'Community management', uitleg: 'Reacties en berichten worden op werkdagen binnen 24 uur beantwoord.', bevestigd: true },
     losse_items: [
       { key: 'video_uur', naam: 'Video: per uur shooten, montage inbegrepen', prijs: 300, eenheid: 'uur', bevestigd: true },
       { key: 'foto_uur', naam: 'Foto: per uur shooten, nabewerking inbegrepen', prijs: 195, eenheid: 'uur', bevestigd: true },
-      { key: 'video_halve_dag', naam: 'Video: halve dag (4 uur)', prijs: 1200, eenheid: 'halve dag', bevestigd: false },
-      { key: 'foto_halve_dag', naam: 'Foto: halve dag (4 uur)', prijs: 780, eenheid: 'halve dag', bevestigd: false },
+      { key: 'video_halve_dag', naam: 'Video: halve dag (4 uur)', prijs: 1200, eenheid: 'halve dag', bevestigd: true },
+      { key: 'foto_halve_dag', naam: 'Foto: halve dag (4 uur)', prijs: 780, eenheid: 'halve dag', bevestigd: true },
     ],
     goedkeuring_dagen: 7, rondes: 2, looptijd_eerste_maanden: 6, verlenging_maanden: 12, verlenging_template_id: null,
   },
@@ -370,7 +372,7 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
           return { key: std.key, naam: tekst(x.naam, std.naam, 30), prijs: getalOf(x.prijs, std.prijs, 0, 100_000), posts: Math.round(getalOf(x.posts, std.posts, 0, 200)), reels: Math.round(getalOf(x.reels, std.reels, 0, 200)), stories: Math.round(getalOf(x.stories, std.stories, 0, 200)), community: getalOf(x.community, std.community, 0, 100_000) }
         }),
         inbegrepen: inbegrepen.length ? inbegrepen : M.inbegrepen,
-        community_management: { naam: tekst(cm.naam, M.community_management.naam, 60), uitleg: tekst(cm.uitleg, M.community_management.uitleg, 300), bevestigd: cm.bevestigd === true },
+        community_management: { naam: tekst(cm.naam, M.community_management.naam, 60), uitleg: tekst(cm.uitleg, M.community_management.uitleg, 300), bevestigd: typeof cm.bevestigd === 'boolean' ? cm.bevestigd : M.community_management.bevestigd },
         losse_items: M.losse_items.map((std) => {
           const x = obj(ri.find((p) => obj(p).key === std.key))
           return { key: std.key, naam: tekst(x.naam, std.naam, 80), prijs: getalOf(x.prijs, std.prijs, 0, 100_000), eenheid: tekst(x.eenheid, std.eenheid, 20), bevestigd: typeof x.bevestigd === 'boolean' ? x.bevestigd : std.bevestigd }
@@ -390,7 +392,7 @@ export function leesWerking(ruw: unknown): WerkingInstellingen {
         pakketten: C.pakketten.map(pakket),
         werkdag_van: goed ? van : C.werkdag_van, werkdag_tot: goed ? tot : C.werkdag_tot,
         migratie_vanaf: getalOf(cr.migratie_vanaf, C.migratie_vanaf, 0, 100_000),
-        bevestigd: cr.bevestigd === true,
+        bevestigd: typeof cr.bevestigd === 'boolean' ? cr.bevestigd : S.care.bevestigd,
       }
     })(),
     metricool: leesMetricool(r.metricool),
