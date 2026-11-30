@@ -10136,3 +10136,49 @@ ALTER TABLE public.opdrachten ADD COLUMN IF NOT EXISTS ngs_waarde numeric(12,2);
 ALTER TABLE public.opdracht_notities ADD COLUMN IF NOT EXISTS ngs_notitie_id uuid;
 CREATE UNIQUE INDEX IF NOT EXISTS opdrachten_ngs_deal_uniek ON public.opdrachten (ngs_deal_id) WHERE ngs_deal_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS opdracht_notities_ngs_uniek ON public.opdracht_notities (opdracht_id, ngs_notitie_id) WHERE ngs_notitie_id IS NOT NULL;
+
+-- ── Projecten: het werk na de Pipeline (30 nov 2026) ─────────────────────────
+-- Een kaart per project en soort (Solutions: audit of implementatie; Media: per dienst).
+-- Enkel nieuwe tabellen en één nieuwe kolom; geen bestaande gegevens gewijzigd.
+create table if not exists public.uitvoering_kaarten (
+  id uuid primary key default gen_random_uuid(),
+  opdracht_id uuid references public.opdrachten(id) on delete set null,
+  client_id uuid references public.clients(id) on delete set null,
+  contract_id uuid references public.contracts(id) on delete set null,
+  klant_naam text,
+  titel text not null,
+  bedrijf text not null check (bedrijf in ('nextgenmedia', 'nextgensolutions')),
+  soort text not null,
+  fase text not null,
+  fase_sinds timestamptz not null default now(),
+  wie text[] not null default '{}',
+  deadline date,
+  omschrijving text,
+  afgerond_op timestamptz,
+  gearchiveerd_op timestamptz,
+  created_by uuid,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists uitvoering_kaarten_opdracht_soort on public.uitvoering_kaarten (opdracht_id, soort) where opdracht_id is not null;
+create index if not exists uitvoering_kaarten_bord on public.uitvoering_kaarten (bedrijf, created_at desc) where gearchiveerd_op is null;
+alter table public.uitvoering_kaarten enable row level security;
+
+create table if not exists public.uitvoering_notities (
+  id uuid primary key default gen_random_uuid(),
+  kaart_id uuid not null references public.uitvoering_kaarten(id) on delete cascade,
+  tekst text not null,
+  soort text not null default 'notitie' check (soort in ('notitie', 'systeem')),
+  auteur_naam text,
+  created_at timestamptz not null default now()
+);
+create index if not exists uitvoering_notities_kaart on public.uitvoering_notities (kaart_id, created_at desc);
+alter table public.uitvoering_notities enable row level security;
+
+-- Soort van een contract van NextGenSolutions: audit, implementatie of anders.
+alter table public.contracts add column if not exists ngs_soort text;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'contracts_ngs_soort_check') then
+    alter table public.contracts add constraint contracts_ngs_soort_check check (ngs_soort is null or ngs_soort in ('audit', 'implementatie', 'anders'));
+  end if;
+end $$;

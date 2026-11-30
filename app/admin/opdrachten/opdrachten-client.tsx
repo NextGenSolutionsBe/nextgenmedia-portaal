@@ -11,7 +11,7 @@ import {
 import type { OpdrachtStatus } from '@/lib/opdrachten'
 import { formatEuro } from '@/lib/utils'
 import { KanbanBord } from './kanban-bord'
-import { AbmKolom } from './abm-kolom'
+// De kolom Account-based marketing (./abm-kolom) staat niet meer op het bord (30 nov 2026); code en gegevens blijven.
 import { OpdrachtVenster } from './opdracht-venster'
 import { VerplaatsDialoog, vraagBijVerplaatsen, type VerplaatsSoort } from './verplaats-dialoog'
 import { AanvullenDialoog } from './aanvullen-dialoog'
@@ -219,7 +219,7 @@ export function OpdrachtenClient({ startBedrijf = '' }: { startBedrijf?: Bedrijf
     <div className="space-y-4 animate-fade-in">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight flex items-center gap-2"><KanbanSquare className="h-5 w-5 text-gray-500" />Projecten</h1>
+          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight flex items-center gap-2"><KanbanSquare className="h-5 w-5 text-gray-500" />Pipeline</h1>
           <p className="text-sm text-gray-500 mt-0.5">
             Leads en projecten in één overzicht. {open.aantal} lopend · {formatEuro(open.waarde)} open{open.gewonnen ? ` · ${formatEuro(open.gewonnen)} afgerond` : ''} (excl. btw)
           </p>
@@ -329,7 +329,7 @@ export function OpdrachtenClient({ startBedrijf = '' }: { startBedrijf?: Bedrijf
       {laden && rijen.length === 0 ? (
         <div className="py-16 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
       ) : weergave === 'bord' ? (
-        <KanbanBord kaarten={zichtbaar} laden={laden} opvolging={opvolging} voor={<AbmKolom onVernieuw={() => laad({ stil: true })} />} onVernieuw={() => laad({ stil: true })}
+        <KanbanBord kaarten={zichtbaar} laden={laden} opvolging={opvolging} onVernieuw={() => laad({ stil: true })}
           onOpen={(o) => setVenster({ id: o.id, kolom: kolomVan(o.status) })}
           onVerplaats={verplaats}
           onVerwijder={verwijder}

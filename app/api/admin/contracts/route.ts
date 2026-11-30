@@ -99,6 +99,8 @@ export async function POST(req: NextRequest) {
         created_by: user.id,
         service_slug: service_slug || null,
         bedrijf,
+        // Solutions: audit, implementatie of anders (30 nov 2026); bepaalt de kaart op Projecten.
+        ...(bedrijf === 'nextgensolutions' && ['audit', 'implementatie', 'anders'].includes(String(formData.get('ngs_soort') ?? '')) ? { ngs_soort: String(formData.get('ngs_soort')) } : {}),
         status: alreadySigned ? 'signed' : 'draft',
         signer_name: signer_name || null,
         signer_email: signer_email || null,

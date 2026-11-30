@@ -1,0 +1,473 @@
+'use client'
+
+import Link from 'next/link'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
+import {
+  Archive, ArrowRight, Briefcase, CalendarClock, ChevronDown, ChevronUp, ExternalLink, FileText, Loader2, MessageSquare,
+  Plus, RotateCcw, Search, Settings2, Trash2, X,
+} from 'lucide-react'
+import { zoekVeld } from '@/lib/zoekveld'
+import { PersoonFoto } from '@/components/admin/persoon-foto'
+import { Kop, Venster, Chip, tijdstip } from '@/app/admin/nextgensolutions/ui'
+import {
+  KIEZEN, NGS_SOORTEN, BEDRIJF_NAAM, PAD_VAN_BEDRIJF, STANDAARD_FASES, faseVanKaart, volgendeFase, deadlineLabel, soortLabel,
+  type Fase, type UitvoeringBedrijf, type NgsSoort,
+} from '@/lib/uitvoering/model'
+import type { BordData, UitvoeringKaart, UitvoeringNotitie } from '@/lib/uitvoering/server'
+
+/**
+ * Projecten (30 nov 2026): het werk na de Pipeline, per bedrijf. Bovenaan "Alles"
+ * (een lijst met wat het eerst moet, op deadline) en per soort een bord met de
+ * eigen fases. Een kaart komt er vanzelf bij als het project in de Pipeline naar
+ * In uitvoering gaat; lopende projecten zet je er met één klik bij.
+ */
+
+type Bord = BordData & { zaakvoerder?: boolean }
+type Kaart = Bord['kaarten'][number]
+
+const vandaag = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
+const dagenSinds = (iso: string) => Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 86_400_000))
+
+async function post(body: Record<string, unknown>) {
+  const r = await fetch('/api/admin/projecten', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(j.error || 'Bewaren mislukt')
+  return j as Record<string, unknown>
+}
+
+export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; tabs?: ('projecten' | 'levering' | 'cijfers')[] }) {
+  const pad = PAD_VAN_BEDRIJF[bedrijf]
+  const [data, setData] = useState<Bord | null>(null)
+  const [fout, setFout] = useState<string | null>(null)
+  const [archief, setArchief] = useState(false)
+  const [tab, setTab] = useState<string>('alles')
+  const [zoek, setZoek] = useState('')
+  const [wie, setWie] = useState<string | null>(null)
+  const [open, setOpen] = useState<string | null>(null)
+  const [toevoegen, setToevoegen] = useState(false)
+  const [fasesVan, setFasesVan] = useState<string | null>(null)
+  const [sleept, setSleept] = useState<string | null>(null)
+
+  const laad = useCallback(async () => {
+    try {
+      const r = await fetch(`/api/admin/projecten?bedrijf=${pad}${archief ? '&archief=1' : ''}`, { cache: 'no-store' })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(j.error || 'Laden mislukt')
+      setData(j as Bord); setFout(null)
+    } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') }
+  }, [pad, archief])
+  useEffect(() => { void laad() }, [laad])
+  // ?kaart=<id> opent meteen die kaart (vanuit de Pipeline of een melding).
+  useEffect(() => { try { const k = new URLSearchParams(window.location.search).get('kaart'); if (k) setOpen(k) } catch { /* geen adres */ } }, [])
+
+  const fasesPer = useMemo(() => new Map((data?.soorten ?? []).map((s) => [s.key, s.fases])), [data])
+  const zichtbaar = useMemo(() => {
+    const z = zoek.trim().toLowerCase()
+    return (data?.kaarten ?? []).filter((k) => (!z || `${k.klant_naam ?? ''} ${k.titel}`.toLowerCase().includes(z)) && (!wie || (k.wie ?? []).includes(wie)))
+  }, [data, zoek, wie])
+  const kiezen = zichtbaar.filter((k) => k.soort === KIEZEN)
+  const perSoort = useMemo(() => {
+    const m = new Map<string, Kaart[]>()
+    for (const k of zichtbaar) if (k.soort !== KIEZEN) m.set(k.soort, [...(m.get(k.soort) ?? []), k])
+    return m
+  }, [zichtbaar])
+  const mensen = useMemo(() => [...new Set((data?.kaarten ?? []).flatMap((k) => k.wie ?? []))].sort(), [data])
+
+  const verplaats = async (k: Kaart, fase: string) => {
+    if (k.fase === fase) return
+    setData((d) => d && { ...d, kaarten: d.kaarten.map((x) => x.id === k.id ? { ...x, fase, fase_sinds: new Date().toISOString() } : x) })
+    try { await post({ actie: 'wijzig', id: k.id, fase }) } catch (e) { toast.error(e instanceof Error ? e.message : 'Verplaatsen mislukt'); void laad() }
+  }
+
+  const kop = bedrijf === 'nextgensolutions'
+    ? <Kop actief="projecten" titel="Projecten" sub="Het werk na de Pipeline: audits en implementaties." tabs={tabs} />
+    : (
+      <div className="flex items-end justify-between gap-3 flex-wrap">
+        <div>
+          <p className="label-mono text-[11px] uppercase text-gray-500">NextGenMedia</p>
+          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight flex items-center gap-2"><Briefcase className="h-5 w-5 text-gray-500" />Projecten</h1>
+          <p className="text-sm text-gray-500 mt-0.5">Het werk na de Pipeline, per dienst.</p>
+        </div>
+      </div>
+    )
+
+  if (fout && !data) return <div className="space-y-5">{kop}<div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{fout}</div></div>
+  if (!data) return <div className="space-y-5">{kop}<div className="py-16 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div></div>
+
+  const soortTab = data.soorten.find((s) => s.key === tab)
+  return (
+    <div className="space-y-5 animate-fade-in">
+      {kop}
+      {!data.klaar && <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">De databank is nog niet klaar voor Projecten (migratie ontbreekt).</div>}
+
+      {/* Solutions: wachten op de keuze audit of implementatie. */}
+      {!archief && kiezen.length > 0 && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 space-y-2">
+          <p className="text-sm font-medium text-blue-950">Audit of implementatie? Kies het voor {kiezen.length === 1 ? 'dit project' : `deze ${kiezen.length} projecten`}.</p>
+          {kiezen.map((k) => <KiesRij key={k.id} kaart={k} onKlaar={laad} />)}
+        </div>
+      )}
+
+      {/* Tabbladen en filters */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="inline-flex p-1 rounded-full bg-gray-100 flex-wrap">
+          {[{ key: 'alles', label: 'Alles', n: zichtbaar.filter((k) => k.soort !== KIEZEN).length }, ...data.soorten.map((s) => ({ key: s.key, label: s.label, n: perSoort.get(s.key)?.length ?? 0 }))]
+            .filter((t) => t.key === 'alles' || t.n > 0 || t.key === tab || bedrijf === 'nextgensolutions')
+            .map((t) => (
+              <button key={t.key} type="button" onClick={() => setTab(t.key)} aria-pressed={tab === t.key}
+                className={`px-3 py-1.5 rounded-full text-sm transition ${tab === t.key ? 'bg-white shadow-sm text-gray-900 font-semibold' : 'text-gray-600 hover:text-gray-900'}`}>
+                {t.label}{t.n ? <span className="ml-1 text-xs text-gray-400 tabular-nums">{t.n}</span> : null}
+              </button>
+            ))}
+        </div>
+        <div className="ml-auto flex items-center gap-2 flex-wrap">
+          {!archief && data.lopend.length > 0 && (
+            <button type="button" onClick={() => setToevoegen(true)} className="btn-secondary !py-1.5 text-sm"><Plus className="h-4 w-4" />Lopende projecten ({data.lopend.length})</button>
+          )}
+          {data.zaakvoerder && soortTab && (
+            <button type="button" onClick={() => setFasesVan(soortTab.key)} className="btn-secondary !py-1.5 text-sm"><Settings2 className="h-4 w-4" />Fases aanpassen</button>
+          )}
+          <button type="button" onClick={() => setArchief((a) => !a)} aria-pressed={archief} className={`btn-secondary !py-1.5 text-sm ${archief ? '!bg-gray-900 !text-white' : ''}`}><Archive className="h-4 w-4" />Archief</button>
+        </div>
+      </div>
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="relative flex-1 min-w-[200px] max-w-sm">
+          <Search className="h-4 w-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input {...zoekVeld()} className="input-base text-sm pl-9" placeholder="Zoek klant of project" value={zoek} onChange={(e) => setZoek(e.target.value)} aria-label="Zoek een project" />
+        </div>
+        {mensen.length > 0 && (
+          <div className="flex gap-1.5 flex-wrap">
+            <Chip aan={wie === null} onClick={() => setWie(null)}>Iedereen</Chip>
+            {mensen.map((m) => <Chip key={m} aan={wie === m} onClick={() => setWie(wie === m ? null : m)}><span className="inline-flex items-center gap-1"><PersoonFoto naam={m} maat={16} />{m.split(' ')[0]}</span></Chip>)}
+          </div>
+        )}
+      </div>
+
+      {tab === 'alles' || !soortTab ? (
+        <AllesLijst kaarten={zichtbaar.filter((k) => k.soort !== KIEZEN)} fasesPer={fasesPer} onOpen={setOpen} archief={archief} />
+      ) : (
+        <div className="flex gap-3 overflow-x-auto pb-3 -mx-1 px-1 snap-x">
+          {soortTab.fases.map((f) => {
+            const kaarten = (perSoort.get(soortTab.key) ?? []).filter((k) => faseVanKaart(soortTab.fases, k.fase).key === f.key)
+              .sort((a, b) => (a.deadline ?? '9999').localeCompare(b.deadline ?? '9999'))
+            return (
+              <section key={f.key} className="w-[270px] shrink-0 snap-start rounded-xl bg-gray-50/80 border border-black/[0.04] p-2"
+                onDragOver={(e) => { if (sleept) e.preventDefault() }}
+                onDrop={(e) => { e.preventDefault(); const k = data.kaarten.find((x) => x.id === sleept); setSleept(null); if (k && !archief) void verplaats(k, f.key) }}>
+                <h2 className="px-1.5 pb-2 flex items-center justify-between text-[12px] font-semibold text-gray-700">
+                  <span className="truncate">{f.label}</span><span className="text-gray-400 tabular-nums">{kaarten.length}</span>
+                </h2>
+                <div className="space-y-2 min-h-[40px]">
+                  {kaarten.map((k) => (
+                    <KaartBlok key={k.id} k={k} fases={soortTab.fases} sleept={sleept === k.id} archief={archief}
+                      onOpen={() => setOpen(k.id)} onDrag={(aan) => setSleept(aan ? k.id : null)}
+                      onVolgende={(fase) => void verplaats(k, fase)} />
+                  ))}
+                </div>
+              </section>
+            )
+          })}
+        </div>
+      )}
+
+      {open && <KaartVenster id={open} fasesPer={fasesPer} team={data.team} onSluit={() => setOpen(null)} onGewijzigd={laad} />}
+      {toevoegen && <ToevoegenVenster bedrijf={bedrijf} lopend={data.lopend} onSluit={() => setToevoegen(false)} onKlaar={() => { setToevoegen(false); void laad() }} />}
+      {fasesVan && <FasesVenster soort={fasesVan} label={soortLabel(fasesVan)} fases={fasesPer.get(fasesVan) ?? []} onSluit={() => setFasesVan(null)} onKlaar={() => { setFasesVan(null); void laad() }} />}
+    </div>
+  )
+}
+
+// ── Kaart op het bord ────────────────────────────────────────────────────────
+
+function DeadlineChip({ deadline }: { deadline: string | null }) {
+  const d = deadlineLabel(deadline, vandaag())
+  if (!d) return null
+  return <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${d.telaat ? 'bg-red-50 text-red-800 ring-1 ring-red-200' : d.vandaag ? 'bg-amber-50 text-amber-900 ring-1 ring-amber-200' : 'bg-gray-100 text-gray-700'}`}><CalendarClock className="h-3 w-3" />{d.tekst}</span>
+}
+
+function Wie({ namen }: { namen: string[] }) {
+  if (!namen.length) return <span className="text-[11px] text-gray-400">Niemand aangeduid</span>
+  return <span className="flex items-center gap-1 min-w-0">{namen.slice(0, 3).map((n) => <PersoonFoto key={n} naam={n} maat={18} />)}<span className="text-[11px] text-gray-600 truncate">{namen.map((n) => n.split(' ')[0]).join(', ')}</span></span>
+}
+
+function KaartBlok({ k, fases, sleept, archief, onOpen, onDrag, onVolgende }: { k: Kaart; fases: Fase[]; sleept: boolean; archief: boolean; onOpen: () => void; onDrag: (aan: boolean) => void; onVolgende: (fase: string) => void }) {
+  const volgende = volgendeFase(fases, k.fase)
+  return (
+    <article draggable={!archief} onDragStart={() => onDrag(true)} onDragEnd={() => onDrag(false)} onClick={onOpen} tabIndex={0}
+      onKeyDown={(e) => { if (e.key === 'Enter') onOpen() }}
+      className={`group relative rounded-lg border border-gray-200 bg-white px-2.5 py-2 cursor-pointer hover:border-gray-300 hover:shadow-sm transition ${sleept ? 'opacity-40' : ''}`}>
+      <p className="text-[13px] font-medium text-gray-900 leading-snug truncate pr-6">{k.klant_naam || k.titel}</p>
+      {k.klant_naam && k.titel && k.titel !== k.klant_naam && <p className="text-xs text-gray-500 leading-snug line-clamp-2">{k.titel}</p>}
+      {k.deadline && <p className="mt-1"><DeadlineChip deadline={k.deadline} /></p>}
+      <div className="mt-1.5 flex items-center gap-2 min-w-0">
+        <Wie namen={k.wie ?? []} />
+        <span className="ml-auto flex items-center gap-2 shrink-0 text-[11px] text-gray-400">
+          {k.notities > 0 && <span className="flex items-center gap-0.5"><MessageSquare className="h-3 w-3" />{k.notities}</span>}
+          <span title="Zo lang in deze fase">{dagenSinds(k.fase_sinds) === 0 ? 'vandaag' : `${dagenSinds(k.fase_sinds)} d`}</span>
+        </span>
+      </div>
+      {volgende && !archief && (
+        <button type="button" onClick={(e) => { e.stopPropagation(); onVolgende(volgende.key) }} title={`Naar ${volgende.label}`} aria-label={`Naar ${volgende.label}`}
+          className="absolute right-1 top-1 h-6 w-6 rounded-md flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-900 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100">
+          <ArrowRight className="h-4 w-4" />
+        </button>
+      )}
+    </article>
+  )
+}
+
+/** Alles: één lijst, te laat en eerstvolgende deadlines bovenaan. */
+function AllesLijst({ kaarten, fasesPer, onOpen, archief }: { kaarten: Kaart[]; fasesPer: Map<string, Fase[]>; onOpen: (id: string) => void; archief: boolean }) {
+  const rijen = [...kaarten].sort((a, b) => (a.deadline ?? '9999').localeCompare(b.deadline ?? '9999') || b.updated_at.localeCompare(a.updated_at))
+  if (!rijen.length) return <div className="rounded-xl border border-dashed border-gray-200 py-12 text-center text-sm text-gray-500">{archief ? 'Niets in het archief.' : 'Nog geen projecten. Ze komen hier zodra een kaart in de Pipeline naar In uitvoering gaat.'}</div>
+  return (
+    <div className="card-base divide-y divide-gray-100 overflow-hidden">
+      {rijen.map((k) => {
+        const fases = fasesPer.get(k.soort) ?? []
+        const fase = fases.length ? faseVanKaart(fases, k.fase) : null
+        const stap = fase ? fases.findIndex((f) => f.key === fase.key) + 1 : 0
+        return (
+          <button key={k.id} type="button" onClick={() => onOpen(k.id)} className="w-full text-left px-4 py-3 hover:bg-gray-50 flex items-center gap-3 flex-wrap sm:flex-nowrap">
+            <div className="min-w-0 flex-1 basis-full sm:basis-auto">
+              <p className="text-sm font-medium text-gray-900 truncate">{k.klant_naam || k.titel}{k.klant_naam && k.titel !== k.klant_naam ? <span className="font-normal text-gray-500"> · {k.titel}</span> : null}</p>
+              <p className="text-xs text-gray-500 flex items-center gap-1.5 flex-wrap">
+                <span className="status-badge bg-gray-100 text-gray-700">{soortLabel(k.soort)}</span>
+                {fase && <span>{fase.label} <span className="text-gray-400">({stap}/{fases.length})</span></span>}
+              </p>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              <DeadlineChip deadline={k.deadline} />
+              <span className="w-36 hidden md:block"><Wie namen={k.wie ?? []} /></span>
+            </div>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function KiesRij({ kaart, onKlaar }: { kaart: Kaart; onKlaar: () => void }) {
+  const [bezig, setBezig] = useState(false)
+  const kies = async (soort: NgsSoort) => {
+    setBezig(true)
+    try { await post({ actie: 'kies', id: kaart.id, soort }); toast.success(soort === 'anders' ? 'Geen apart traject. De kaart staat in het archief.' : `Staat bij ${soortLabel(soort)}.`); onKlaar() }
+    catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
+  }
+  return (
+    <div className="flex items-center gap-2 flex-wrap rounded-lg bg-white px-3 py-2">
+      <span className="text-sm text-gray-900 flex-1 min-w-[160px] truncate">{kaart.klant_naam || kaart.titel}{kaart.klant_naam && kaart.titel !== kaart.klant_naam ? <span className="text-gray-500"> · {kaart.titel}</span> : null}</span>
+      {NGS_SOORTEN.map((s) => <button key={s.key} type="button" disabled={bezig} onClick={() => kies(s.key)} className="btn-secondary !py-1 text-sm">{s.label}</button>)}
+    </div>
+  )
+}
+
+// ── Kaartvenster ─────────────────────────────────────────────────────────────
+
+function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string; fasesPer: Map<string, Fase[]>; team: string[]; onSluit: () => void; onGewijzigd: () => void }) {
+  const [d, setD] = useState<{ kaart: UitvoeringKaart; notities: UitvoeringNotitie[]; contract: { id: string; titel: string } | null } | null>(null)
+  const [bezig, setBezig] = useState(false)
+  const [tekst, setTekst] = useState('')
+  const [omschrijving, setOmschrijving] = useState('')
+  const [titel, setTitel] = useState('')
+
+  // onSluit verandert bij elke weergave van het bord; via een ref haalt het venster enkel opnieuw op als de kaart verandert.
+  const sluit = useRef(onSluit)
+  sluit.current = onSluit
+  const laad = useCallback(async () => {
+    try {
+      const r = await fetch(`/api/admin/projecten?kaart=${id}`, { cache: 'no-store' })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(j.error || 'Laden mislukt')
+      setD(j); setOmschrijving(j.kaart.omschrijving ?? ''); setTitel(j.kaart.titel ?? '')
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); sluit.current() }
+  }, [id])
+  useEffect(() => { void laad() }, [laad])
+
+  const wijzig = async (velden: Record<string, unknown>) => {
+    setBezig(true)
+    try { await post({ actie: 'wijzig', id, ...velden }); await laad(); onGewijzigd() }
+    catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
+  }
+
+  if (!d) return <Venster titel="Project" onSluit={onSluit}><div className="py-8 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div></Venster>
+  const k = d.kaart
+  const fases = fasesPer.get(k.soort) ?? STANDAARD_FASES.algemeen
+  const huidig = k.soort === KIEZEN ? null : faseVanKaart(fases, k.fase)
+  const wie = k.wie ?? []
+  const kandidaten = [...new Set([...team, ...wie])]
+
+  return (
+    <Venster breed titel={k.klant_naam || k.titel} sub={<span>{BEDRIJF_NAAM[k.bedrijf]} · {soortLabel(k.soort)}{k.gearchiveerd_op ? ' · in het archief' : ''}</span>} onSluit={onSluit}>
+      <div className="flex flex-wrap gap-2">
+        {k.opdracht_id && <Link href={`/admin/opdrachten?opdracht=${k.opdracht_id}`} className="btn-secondary !py-1.5 text-sm"><ExternalLink className="h-4 w-4" />Kaart in de Pipeline</Link>}
+        {d.contract && <Link href={`/admin/contracts/${d.contract.id}`} className="btn-secondary !py-1.5 text-sm"><FileText className="h-4 w-4" />Contract</Link>}
+      </div>
+
+      <label className="block">
+        <span className="block text-xs font-medium text-gray-600 mb-1">Titel</span>
+        <input className="input-base text-sm" value={titel} onChange={(e) => setTitel(e.target.value)} onBlur={() => { if (titel.trim() && titel.trim() !== k.titel) void wijzig({ titel }) }} />
+      </label>
+
+      {huidig && (
+        <div>
+          <span className="block text-xs font-medium text-gray-600 mb-1">Fase</span>
+          <div className="flex flex-wrap gap-1.5">
+            {fases.map((f, i) => (
+              <button key={f.key} type="button" disabled={bezig || !!k.gearchiveerd_op} onClick={() => wijzig({ fase: f.key })} aria-pressed={huidig.key === f.key}
+                className={`px-2.5 py-1 rounded-full text-xs border transition ${huidig.key === f.key ? 'bg-gray-900 border-gray-900 text-white' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'}`}>
+                {i + 1}. {f.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-gray-500 mt-1">In deze fase sinds {tijdstip(k.fase_sinds)}.</p>
+        </div>
+      )}
+
+      <div className="grid sm:grid-cols-2 gap-4">
+        <div>
+          <span className="block text-xs font-medium text-gray-600 mb-1">Wie werkt eraan</span>
+          <div className="flex flex-wrap gap-1.5">
+            {kandidaten.length ? kandidaten.map((n) => {
+              const aan = wie.includes(n)
+              return (
+                <button key={n} type="button" disabled={bezig} onClick={() => wijzig({ wie: aan ? wie.filter((x) => x !== n) : [...wie, n] })} aria-pressed={aan}
+                  className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full text-xs border ${aan ? 'bg-gray-900 border-gray-900 text-white' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'}`}>
+                  <PersoonFoto naam={n} maat={18} />{n.split(' ')[0]}
+                </button>
+              )
+            }) : <span className="text-xs text-gray-400">Nog niemand in Personeel.</span>}
+          </div>
+        </div>
+        <div>
+          <span className="block text-xs font-medium text-gray-600 mb-1">Deadline</span>
+          <div className="flex items-center gap-2">
+            <input type="date" className="input-base text-sm" value={k.deadline ?? ''} disabled={bezig} onChange={(e) => wijzig({ deadline: e.target.value || null })} />
+            {k.deadline && <button type="button" onClick={() => wijzig({ deadline: null })} className="h-9 w-9 shrink-0 rounded-lg flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-900" aria-label="Deadline weghalen"><X className="h-4 w-4" /></button>}
+          </div>
+          {k.deadline && <p className="mt-1"><DeadlineChip deadline={k.deadline} /></p>}
+        </div>
+      </div>
+
+      <label className="block">
+        <span className="block text-xs font-medium text-gray-600 mb-1">Wat moet er gebeuren</span>
+        <textarea className="input-base text-sm min-h-[90px]" value={omschrijving} onChange={(e) => setOmschrijving(e.target.value)} placeholder="Briefing, afspraken, links …"
+          onBlur={() => { if (omschrijving !== (k.omschrijving ?? '')) void wijzig({ omschrijving }) }} />
+      </label>
+
+      <div>
+        <span className="block text-xs font-medium text-gray-600 mb-1">Notities</span>
+        <div className="flex gap-2">
+          <textarea className="input-base text-sm min-h-[44px] flex-1" value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder="Wat gebeurde er, wat is de volgende stap?" />
+          <button type="button" disabled={bezig || !tekst.trim()} className="btn-primary !py-1.5 text-sm self-start"
+            onClick={async () => { setBezig(true); try { await post({ actie: 'notitie', id, tekst }); setTekst(''); await laad(); onGewijzigd() } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) } }}>Plaatsen</button>
+        </div>
+        <ul className="mt-3 space-y-2">
+          {d.notities.map((n) => (
+            <li key={n.id} className={`text-sm rounded-lg px-3 py-2 ${n.soort === 'systeem' ? 'bg-gray-50 text-gray-600' : 'bg-white border border-gray-200 text-gray-900'}`}>
+              <p className="whitespace-pre-wrap">{n.tekst}</p>
+              <p className="text-[11px] text-gray-400 mt-0.5">{tijdstip(n.created_at)}{n.auteur_naam ? ` · ${n.auteur_naam}` : ''}</p>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div className="pt-2 border-t border-gray-100 flex justify-end">
+        <button type="button" disabled={bezig} className="btn-secondary !py-1.5 text-sm"
+          onClick={async () => { setBezig(true); try { await post({ actie: 'archiveer', id, terug: !!k.gearchiveerd_op }); toast.success(k.gearchiveerd_op ? 'Terug op het bord.' : 'Gearchiveerd.'); onGewijzigd(); onSluit() } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) } }}>
+          {k.gearchiveerd_op ? <><RotateCcw className="h-4 w-4" />Terugzetten</> : <><Archive className="h-4 w-4" />Archiveren</>}
+        </button>
+      </div>
+    </Venster>
+  )
+}
+
+// ── Lopende projecten toevoegen ──────────────────────────────────────────────
+
+function ToevoegenVenster({ bedrijf, lopend, onSluit, onKlaar }: { bedrijf: UitvoeringBedrijf; lopend: Bord['lopend']; onSluit: () => void; onKlaar: () => void }) {
+  const solutions = bedrijf === 'nextgensolutions'
+  const [keuze, setKeuze] = useState<Record<string, string>>({})
+  const [bezig, setBezig] = useState(false)
+  const gekozen = Object.entries(keuze).filter(([, v]) => v)
+  const voegToe = async () => {
+    setBezig(true)
+    try {
+      let n = 0
+      const groepen = new Map<string, string[]>()
+      for (const [id, v] of gekozen) groepen.set(v, [...(groepen.get(v) ?? []), id])
+      for (const [v, ids] of groepen) {
+        const j = await post({ actie: 'toevoegen', bedrijf: PAD_VAN_BEDRIJF[bedrijf], ids, soort: solutions && v !== 'ja' && v !== 'later' ? v : null })
+        n += Number(j.nieuw ?? 0)
+      }
+      toast.success(n === 1 ? '1 kaart op het bord.' : `${n} kaarten op het bord.`)
+      onKlaar()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Toevoegen mislukt') } finally { setBezig(false) }
+  }
+  return (
+    <Venster breed titel="Lopende projecten toevoegen" sub="Projecten die in de Pipeline al In uitvoering staan, maar nog niet op dit bord." onSluit={onSluit}>
+      <ul className="divide-y divide-gray-100 -my-2">
+        {lopend.map((p) => (
+          <li key={p.id} className="py-2 flex items-center gap-3 flex-wrap">
+            <span className="flex-1 min-w-[180px]">
+              <span className="block text-sm text-gray-900">{p.naam}</span>
+              {p.titel && p.titel !== p.naam && <span className="block text-xs text-gray-500 truncate">{p.titel}</span>}
+            </span>
+            {solutions ? (
+              <select className="input-base text-sm !w-auto" value={keuze[p.id] ?? ''} onChange={(e) => setKeuze((k) => ({ ...k, [p.id]: e.target.value }))} aria-label={`Soort voor ${p.naam}`}>
+                <option value="">Niet toevoegen</option>
+                {NGS_SOORTEN.map((s) => <option key={s.key} value={s.key}>{s.label}{p.contractSoort === s.key ? ' (contract)' : ''}</option>)}
+                <option value="later">Later kiezen</option>
+              </select>
+            ) : (
+              <label className="inline-flex items-center gap-2 text-sm text-gray-700">
+                <input type="checkbox" className="accent-gray-900" checked={!!keuze[p.id]} onChange={(e) => setKeuze((k) => ({ ...k, [p.id]: e.target.checked ? 'ja' : '' }))} />Toevoegen
+              </label>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className="text-xs text-gray-500">{solutions ? 'Elk project komt in de eerste fase van zijn soort. Anders = geen apart traject.' : 'Eén kaart per dienst van het project, in de eerste fase.'}</p>
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={onSluit} className="btn-secondary text-sm">Annuleren</button>
+        <button type="button" onClick={voegToe} disabled={bezig || !gekozen.length} className="btn-primary text-sm">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}Toevoegen ({gekozen.length})</button>
+      </div>
+    </Venster>
+  )
+}
+
+// ── Fases aanpassen (zaakvoerders) ───────────────────────────────────────────
+
+function FasesVenster({ soort, label, fases, onSluit, onKlaar }: { soort: string; label: string; fases: Fase[]; onSluit: () => void; onKlaar: () => void }) {
+  const [lijst, setLijst] = useState<Fase[]>(fases)
+  const [bezig, setBezig] = useState(false)
+  const zet = (i: number, v: Partial<Fase>) => setLijst((l) => l.map((x, j) => j === i ? { ...x, ...v } : x))
+  const schuif = (i: number, r: -1 | 1) => setLijst((l) => { const n = [...l]; const j = i + r; if (j < 0 || j >= n.length) return l; [n[i], n[j]] = [n[j], n[i]]; return n })
+  const bewaar = async () => {
+    setBezig(true)
+    try { await post({ actie: 'fases', soort, fases: lijst }); toast.success('Fases bewaard.'); onKlaar() }
+    catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
+  }
+  return (
+    <Venster titel={`Fases: ${label}`} sub="Kaarten in een fase die je weghaalt, staan daarna in de eerste fase." onSluit={onSluit}>
+      <ol className="space-y-1.5">
+        {lijst.map((f, i) => (
+          <li key={`${f.key}-${i}`} className="flex items-center gap-1.5">
+            <span className="w-5 text-xs text-gray-400 tabular-nums">{i + 1}.</span>
+            <input className="input-base text-sm flex-1" value={f.label} maxLength={40} onChange={(e) => zet(i, { label: e.target.value })} aria-label={`Fase ${i + 1}`} />
+            <button type="button" onClick={() => schuif(i, -1)} disabled={i === 0} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100 disabled:opacity-30" aria-label="Hoger"><ChevronUp className="h-4 w-4" /></button>
+            <button type="button" onClick={() => schuif(i, 1)} disabled={i === lijst.length - 1} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100 disabled:opacity-30" aria-label="Lager"><ChevronDown className="h-4 w-4" /></button>
+            <button type="button" onClick={() => setLijst((l) => l.filter((_, j) => j !== i))} disabled={lijst.length <= 1} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-400 hover:bg-red-50 hover:text-red-700 disabled:opacity-30" aria-label="Weghalen"><Trash2 className="h-4 w-4" /></button>
+          </li>
+        ))}
+      </ol>
+      <div className="flex items-center gap-2 flex-wrap">
+        <button type="button" onClick={() => setLijst((l) => [...l, { key: '', label: 'Nieuwe fase' }])} disabled={lijst.length >= 12} className="btn-secondary !py-1.5 text-sm"><Plus className="h-4 w-4" />Fase</button>
+        <button type="button" onClick={() => setLijst(STANDAARD_FASES[soort] ?? STANDAARD_FASES.algemeen)} className="text-xs text-gray-500 hover:underline">Beginwaarden terugzetten</button>
+        <div className="ml-auto flex gap-2">
+          <button type="button" onClick={onSluit} className="btn-secondary text-sm">Annuleren</button>
+          <button type="button" onClick={bewaar} disabled={bezig} className="btn-primary text-sm">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button>
+        </div>
+      </div>
+    </Venster>
+  )
+}

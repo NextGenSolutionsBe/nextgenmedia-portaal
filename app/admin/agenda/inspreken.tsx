@@ -191,7 +191,9 @@ export function SnelleAgendaKnoppen({ magToevoegen, magMeetings }: { magToevoege
     setLaden(true)
     try { setBoom(await api<BoomData>('/api/admin/agenda?boom=1')); setOpen(true) } catch (e) { toast.error(e instanceof Error ? e.message : 'De agenda kon niet laden.') } finally { setLaden(false) }
   }
-  if (!magToevoegen && !magMeetings) return null
+  // Meeting inplannen staat hier niet meer (30 nov 2026, op vraag): dat gebeurt in de agenda of de Meeting Inplanner.
+  void magMeetings
+  if (!magToevoegen) return null
   return (
     <div className="flex flex-wrap gap-2">
       {magToevoegen && (
@@ -199,7 +201,6 @@ export function SnelleAgendaKnoppen({ magToevoegen, magMeetings }: { magToevoege
           {laden ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mic className="h-4 w-4" />}Taak inspreken
         </button>
       )}
-      {magMeetings && <a href="/admin/meetings?plan=1" className="btn-secondary !py-2"><CalendarPlus className="h-4 w-4" />Meeting inplannen</a>}
       {magToevoegen && <a href="/admin/agenda?afsluiten=1" className="btn-secondary !py-2"><MoonStar className="h-4 w-4" />Dag afsluiten</a>}
       {open && boom && (
         <InspreekVenster boom={boom} onSluit={() => setOpen(false)}

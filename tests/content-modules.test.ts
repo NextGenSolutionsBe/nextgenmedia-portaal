@@ -110,12 +110,15 @@ test('9. Founders-aanvraag: eigen soort, module en ClickUp-naam; datum verplicht
   assert.ok(valideerAanvraag({ soort: 'founders', type: 'founder_video', wat: 'Mijn verhaal als ondernemer', periode_van: vandaag, antwoorden: { wie: 'ik' } }, vandaag).ok)
 })
 
-test('10. Klantapp-modules Founders en Onze partners werken en staan standaard aan; Nieuws bestaat maar is verborgen (2 nov 2026)', () => {
+test('10. Klantapp-modules Founders en Onze partners bestaan en staan standaard aan; Nieuws (2 nov) en Founders (30 nov 2026) zijn op vraag verborgen', () => {
   for (const m of ['founders', 'nieuws', 'partners'] as const) {
     assert.ok((PORTAL_MODULES as readonly string[]).includes(m), m)
     assert.ok(STANDAARD_AAN.includes(m), m)
   }
-  assert.equal(MODULE_IMPLEMENTED.founders, true)
+  assert.equal(MODULE_IMPLEMENTED.founders, false, 'op vraag verborgen (30 nov 2026): Founders of Flanders uit de klantapp')
+  // Aanvragen in de klantapp ook uit (30 nov 2026): aanvragen komen via de websites in de pipeline.
+  assert.equal(MODULE_IMPLEMENTED.diensten, false)
+  assert.equal(MODULE_IMPLEMENTED.consultancy, false)
   assert.equal(MODULE_IMPLEMENTED.partners, true)
   assert.equal(MODULE_IMPLEMENTED.nieuws, false, 'op vraag verborgen: geen marketing in de app')
 })

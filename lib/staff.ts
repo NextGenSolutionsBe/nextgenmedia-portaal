@@ -53,7 +53,10 @@ export const ADMIN_MODULES: AdminModule[] = [
   // Uitgaven vennoten: aankopen op de zaak met een persoonlijk voordeel (enkel admins = de drie vennoten).
   { key: 'vennoten',    label: 'Uitgaven vennoten',    prefixes: ['/admin/vennoten', '/api/admin/vennoten'] },
   { key: 'uploads',     label: 'Klantuploads',         prefixes: ['/admin/uploads', '/api/admin/uploads'] },
-  { key: 'opdrachten',  label: 'Opdrachten (klanten)', prefixes: ['/admin/opdrachten', '/api/admin/opdrachten'] },
+  { key: 'opdrachten',  label: 'Pipeline (klanten)',   prefixes: ['/admin/opdrachten', '/api/admin/opdrachten'] },
+  // Projecten (30 nov 2026): het werk na de Pipeline, per bedrijf een bord met fases per dienst.
+  // Het bord van Solutions mag ook met ngs_levering of nextgensolutions (zie SHARED_PAGES / SHARED_API).
+  { key: 'projecten',   label: 'Projecten (uitvoering)', prefixes: ['/admin/projecten', '/api/admin/projecten'] },
   { key: 'formulieren', label: 'Formulieren',          prefixes: ['/admin/formulieren', '/api/admin/formulieren'] },
   // Personeel: dossiers, planning, uren en personeelskosten. De medewerker zelf
   // werkt in /team (eigen omgeving, eigen API /api/team), nooit in /admin.
@@ -137,6 +140,8 @@ const SHARED_API: Array<{ test: (p: string) => boolean; modules: string[] }> = [
   // Meeting Inplanner: de centrale meetingmodule. Setters (Verkoop) boeken er
   // hun afspraken in, dus wie Verkoop mag, mag ook hier binnen.
   { test: (p) => p === '/api/admin/meetings' || p.startsWith('/api/admin/meetings/') || p.startsWith('/api/admin/meetings?'), modules: ['meetings', 'sales'] },
+  // Projecten (uitvoering): de route zelf beperkt Solutions-kaarten tot wie Solutions mag en Media-kaarten tot wie projecten mag.
+  { test: (p) => p === '/api/admin/projecten' || p.startsWith('/api/admin/projecten/') || p.startsWith('/api/admin/projecten?'), modules: ['projecten', 'ngs_levering', 'nextgensolutions'] },
   // Levering van Solutions: met het eigen recht, of met de hele module NextGenSolutions.
   { test: (p) => p === '/api/admin/nextgensolutions/levering' || p.startsWith('/api/admin/nextgensolutions/levering/') || p.startsWith('/api/admin/nextgensolutions/levering?'), modules: ['ngs_levering', 'nextgensolutions'] },
   // Offertes versturen kan ook vanuit een projectkaart of de klantdetail.
@@ -163,6 +168,7 @@ export function modulesForApiPath(path: string): string[] | null {
 const SHARED_PAGES: Array<{ test: (p: string) => boolean; modules: string[] }> = [
   { test: (p) => p === '/admin/meetings' || p.startsWith('/admin/meetings/') || p.startsWith('/admin/meetings?'), modules: ['meetings', 'sales'] },
   { test: (p) => p === '/admin/nextgensolutions/levering' || p.startsWith('/admin/nextgensolutions/levering/') || p.startsWith('/admin/nextgensolutions/levering?'), modules: ['ngs_levering', 'nextgensolutions'] },
+  { test: (p) => p === '/admin/projecten/solutions' || p.startsWith('/admin/projecten/solutions?'), modules: ['projecten', 'ngs_levering', 'nextgensolutions'] },
 ]
 
 /** Module(s) die toegang geven tot een /admin-pagina; null = niet gegate. */

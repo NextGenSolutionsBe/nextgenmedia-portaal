@@ -1,0 +1,344 @@
+import 'server-only'
+import type { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { voegNotitieToe } from '@/lib/opdrachten-notities'
+import { kolomVan } from '@/lib/opdrachten-kanban'
+import {
+  KIEZEN, FASES_SLEUTEL, SOORTEN, BEDRIJF_NAAM, isNgsSoort, isUitvoeringBedrijf, fasesVan, faseVanKaart, beginFase, kaartenVoorProject,
+  controleerFases, soortLabel, soortInfo, leesDeadline, leesWie, pipelineRegel,
+  type FaseInstellingen, type UitvoeringBedrijf, type Fase, type NgsSoort,
+} from './model'
+
+/**
+ * Projecten (30 nov 2026): de borden met het werk na de Pipeline (regels in model.ts).
+ * Nooit iets verwijderd: een kaart wordt hoogstens gearchiveerd, de kaart in de
+ * Pipeline verandert niet (er komt enkel een regel in haar tijdlijn bij).
+ */
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Admin = ReturnType<typeof createAdminSupabaseClient> | { from: (t: string) => any }
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const MIST = /uitvoering_|ngs_soort|does not exist|schema cache/i
+
+export class UitvoeringFout extends Error {
+  constructor(message: string, public status = 400) { super(message) }
+}
+
+export type UitvoeringKaart = {
+  id: string
+  opdracht_id: string | null
+  client_id: string | null
+  contract_id: string | null
+  klant_naam: string | null
+  titel: string
+  bedrijf: UitvoeringBedrijf
+  soort: string
+  fase: string
+  fase_sinds: string
+  wie: string[]
+  deadline: string | null
+  omschrijving: string | null
+  afgerond_op: string | null
+  gearchiveerd_op: string | null
+  created_at: string
+  updated_at: string
+}
+export type UitvoeringNotitie = { id: string; kaart_id: string; tekst: string; soort: 'notitie' | 'systeem'; auteur_naam: string | null; created_at: string }
+
+const KAART_VELDEN = 'id, opdracht_id, client_id, contract_id, klant_naam, titel, bedrijf, soort, fase, fase_sinds, wie, deadline, omschrijving, afgerond_op, gearchiveerd_op, created_at, updated_at'
+
+export async function leesFaseInstellingen(admin: Admin): Promise<FaseInstellingen> {
+  try {
+    const { data } = await admin.from('app_settings').select('value').eq('key', FASES_SLEUTEL).maybeSingle()
+    const v = (data as { value?: unknown } | null)?.value
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return {}
+    const uit: FaseInstellingen = {}
+    for (const [k, lijst] of Object.entries(v as Record<string, unknown>)) {
+      if (!soortInfo(k)) continue
+      const c = controleerFases(lijst)
+      if (c.ok) uit[k] = c.fases
+    }
+    return uit
+  } catch { return {} }
+}
+
+async function systeem(admin: Admin, kaartId: string, tekst: string, door: string | null) {
+  await admin.from('uitvoering_notities').insert({ kaart_id: kaartId, tekst: tekst.slice(0, 4000), soort: 'systeem', auteur_naam: door }).then(() => null, () => null)
+}
+
+type PipelineKaart = { id: string; titel: string | null; klant_vrij: string | null; client_id: string | null; contract_id: string | null; merk: string | null; diensten: string[] | null; verantwoordelijke: string | null; status: string }
+
+async function pipelineKaart(admin: Admin, opdrachtId: string): Promise<(PipelineKaart & { klant_naam: string | null; ngs_soort: string | null }) | null> {
+  const { data } = await admin.from('opdrachten').select('id, titel, klant_vrij, client_id, contract_id, merk, diensten, verantwoordelijke, status').eq('id', opdrachtId).maybeSingle()
+  const k = data as PipelineKaart | null
+  if (!k) return null
+  const [klant, contract] = await Promise.all([
+    k.client_id ? admin.from('clients').select('company_name').eq('id', k.client_id).maybeSingle() : Promise.resolve({ data: null }),
+    k.contract_id ? admin.from('contracts').select('ngs_soort').eq('id', k.contract_id).maybeSingle() : Promise.resolve({ data: null }),
+  ])
+  return {
+    ...k,
+    klant_naam: ((klant as { data: { company_name?: string | null } | null }).data?.company_name ?? null) || k.klant_vrij,
+    ngs_soort: ((contract as { data: { ngs_soort?: string | null } | null }).data?.ngs_soort ?? null),
+  }
+}
+
+/**
+ * Na een verplaatsing naar In uitvoering: de kaarten op Projecten maken (één per
+ * soort, nooit dubbel dankzij de unieke index op opdracht en soort). Fouten stil:
+ * de Pipeline is al juist, dit is er een gevolg van.
+ */
+export async function maakUitvoeringKaarten(admin: Admin, opdrachtId: string, door: string | null, opties: { ngsSoort?: NgsSoort } = {}): Promise<{ bedrijf: UitvoeringBedrijf; nieuw: UitvoeringKaart[] } | null> {
+  if (!UUID.test(opdrachtId)) return null
+  const p = await pipelineKaart(admin, opdrachtId)
+  if (!p) return null
+  const ngsSoort = opties.ngsSoort ?? p.ngs_soort
+  const { bedrijf, soorten } = kaartenVoorProject({ merk: p.merk, diensten: p.diensten, ngsSoort })
+  if (!soorten.length) {
+    if (opties.ngsSoort === 'anders') await voegNotitieToe(admin, p.id, 'Geen apart traject op Projecten van NextGenSolutions (soort: anders).', 'systeem', door ? { id: null, email: null, naam: door } : null)
+    return { bedrijf, nieuw: [] }
+  }
+  const inst = await leesFaseInstellingen(admin)
+  const { data: al } = await admin.from('uitvoering_kaarten').select('soort').eq('opdracht_id', p.id)
+  const bestaand = new Set(((al ?? []) as { soort: string }[]).map((r) => r.soort))
+  // Een kaart die op de keuze wachtte, telt als die van Solutions: niet nog eens.
+  const teMaken = soorten.filter((s) => !bestaand.has(s) && !(bedrijf === 'nextgensolutions' && bestaand.has(KIEZEN)))
+  const nieuw: UitvoeringKaart[] = []
+  const nu = new Date().toISOString()
+  for (const soort of teMaken) {
+    const rij = {
+      opdracht_id: p.id, client_id: p.client_id, contract_id: p.contract_id, klant_naam: p.klant_naam,
+      titel: (p.titel || p.klant_naam || 'Project').slice(0, 200), bedrijf, soort, fase: beginFase(inst, soort), fase_sinds: nu,
+      wie: p.verantwoordelijke && p.verantwoordelijke !== 'Gezamenlijke lead' ? [p.verantwoordelijke] : [],
+    }
+    const { data, error } = await admin.from('uitvoering_kaarten').insert(rij).select(KAART_VELDEN).single()
+    if (error || !data) { if (error && !/duplicate|unique/i.test(error.message)) console.warn('[uitvoering] kaart maken:', error.message); continue }
+    const k = data as UitvoeringKaart
+    nieuw.push(k)
+    await systeem(admin, k.id, soort === KIEZEN ? 'Uit de Pipeline. Kies of het een audit of een implementatie is.' : `Uit de Pipeline, fase ${fasesVan(inst, soort)[0].label}.`, door)
+  }
+  if (nieuw.length) {
+    await voegNotitieToe(admin, p.id, pipelineRegel(bedrijf, nieuw, inst), 'systeem', door ? { id: null, email: null, naam: door } : null)
+  }
+  return { bedrijf, nieuw }
+}
+
+// ── Lezen ────────────────────────────────────────────────────────────────────
+
+export type BordData = {
+  klaar: boolean
+  bedrijf: UitvoeringBedrijf
+  soorten: { key: string; label: string; fases: Fase[] }[]
+  kaarten: (UitvoeringKaart & { notities: number })[]
+  /** Lopende projecten in de Pipeline (In uitvoering) zonder kaart op dit bord: om toe te voegen. */
+  lopend: { id: string; naam: string; titel: string | null; status: string; diensten: string[]; contractSoort: string | null }[]
+  /** Teamleden uit Personeel, om aan te duiden wie eraan werkt. */
+  team: string[]
+}
+
+export async function laadBord(admin: Admin, bedrijf: UitvoeringBedrijf, opties: { archief?: boolean } = {}): Promise<BordData> {
+  const inst = await leesFaseInstellingen(admin)
+  const soorten = SOORTEN.filter((s) => s.bedrijf === bedrijf).map((s) => ({ key: s.key, label: s.label, fases: fasesVan(inst, s.key) }))
+  let q = admin.from('uitvoering_kaarten').select(KAART_VELDEN).eq('bedrijf', bedrijf).order('created_at', { ascending: false }).limit(1000)
+  q = opties.archief ? q.not('gearchiveerd_op', 'is', null) : q.is('gearchiveerd_op', null)
+  const [kaartenR, teamR, pipelineR] = await Promise.all([
+    q,
+    admin.from('personeel').select('voornaam, achternaam, actief').order('voornaam').limit(200),
+    admin.from('opdrachten').select('id, titel, klant_vrij, client_id, contract_id, merk, diensten, status').in('status', ['bezig', 'wacht', 'opgeleverd', 'te_factureren', 'factuur_verstuurd']).limit(1000),
+  ])
+  if (kaartenR.error) {
+    if (MIST.test(kaartenR.error.message)) return { klaar: false, bedrijf, soorten, kaarten: [], lopend: [], team: [] }
+    throw new Error(kaartenR.error.message)
+  }
+  const kaarten = (kaartenR.data ?? []) as UitvoeringKaart[]
+  const ids = kaarten.map((k) => k.id)
+  const tellers = new Map<string, number>()
+  if (ids.length) {
+    const { data: nots } = await admin.from('uitvoering_notities').select('kaart_id').in('kaart_id', ids).eq('soort', 'notitie').limit(10000)
+    for (const n of (nots ?? []) as { kaart_id: string }[]) tellers.set(n.kaart_id, (tellers.get(n.kaart_id) ?? 0) + 1)
+  }
+  const team = ((teamR.data ?? []) as { voornaam: string | null; achternaam: string | null; actief: boolean | null }[])
+    .filter((p) => p.actief !== false).map((p) => [p.voornaam, p.achternaam].filter(Boolean).join(' ').trim()).filter(Boolean)
+
+  // Lopend in de Pipeline maar nog niet op dit bord (bv. projecten die al liepen vóór 30 nov 2026).
+  const pipeline = ((pipelineR.data ?? []) as PipelineKaart[]).filter((k) => kolomVan(k.status) === 'uitvoering')
+  const metKaart = new Set<string>()
+  if (pipeline.length) {
+    const { data: al } = await admin.from('uitvoering_kaarten').select('opdracht_id').in('opdracht_id', pipeline.map((k) => k.id)).limit(5000)
+    for (const r of (al ?? []) as { opdracht_id: string | null }[]) if (r.opdracht_id) metKaart.add(r.opdracht_id)
+  }
+  const kandidaten = pipeline.filter((k) => !metKaart.has(k.id) && kaartenVoorProject({ merk: k.merk, diensten: k.diensten, ngsSoort: null }).bedrijf === bedrijf)
+  const klantIds = [...new Set(kandidaten.map((k) => k.client_id).filter((x): x is string => !!x))]
+  const contractIds = [...new Set(kandidaten.map((k) => k.contract_id).filter((x): x is string => !!x))]
+  const [klantenR, contractenR] = await Promise.all([
+    klantIds.length ? admin.from('clients').select('id, company_name').in('id', klantIds) : Promise.resolve({ data: [] }),
+    contractIds.length && bedrijf === 'nextgensolutions' ? admin.from('contracts').select('id, ngs_soort').in('id', contractIds) : Promise.resolve({ data: [] }),
+  ])
+  const klantNaam = new Map(((klantenR.data ?? []) as { id: string; company_name: string | null }[]).map((c) => [c.id, c.company_name]))
+  const contractSoort = new Map(((contractenR.data ?? []) as { id: string; ngs_soort: string | null }[]).map((c) => [c.id, c.ngs_soort]))
+  const lopend = kandidaten.map((k) => ({
+    id: k.id, naam: (k.client_id ? klantNaam.get(k.client_id) : null) || k.klant_vrij || k.titel || 'Project', titel: k.titel,
+    status: k.status, diensten: k.diensten ?? [], contractSoort: k.contract_id ? contractSoort.get(k.contract_id) ?? null : null,
+  })).sort((a, b) => a.naam.localeCompare(b.naam, 'nl'))
+
+  return { klaar: true, bedrijf, soorten, kaarten: kaarten.map((k) => ({ ...k, wie: k.wie ?? [], notities: tellers.get(k.id) ?? 0 })), lopend, team }
+}
+
+export async function kaartDetail(admin: Admin, id: string): Promise<{ kaart: UitvoeringKaart; notities: UitvoeringNotitie[]; contract: { id: string; titel: string; ngs_soort: string | null } | null }> {
+  const kaart = await haal(admin, id)
+  const [notsR, contractR] = await Promise.all([
+    admin.from('uitvoering_notities').select('id, kaart_id, tekst, soort, auteur_naam, created_at').eq('kaart_id', id).order('created_at', { ascending: false }).limit(300),
+    kaart.contract_id ? admin.from('contracts').select('id, title, ngs_soort').eq('id', kaart.contract_id).maybeSingle() : Promise.resolve({ data: null }),
+  ])
+  const c = (contractR as { data: { id: string; title: string | null; ngs_soort: string | null } | null }).data
+  return { kaart, notities: (notsR.data ?? []) as UitvoeringNotitie[], contract: c ? { id: c.id, titel: c.title ?? 'Contract', ngs_soort: c.ngs_soort } : null }
+}
+
+async function haal(admin: Admin, id: string): Promise<UitvoeringKaart> {
+  if (!UUID.test(id)) throw new UitvoeringFout('Onbekende kaart.', 404)
+  const { data, error } = await admin.from('uitvoering_kaarten').select(KAART_VELDEN).eq('id', id).maybeSingle()
+  if (error) throw new Error(error.message)
+  if (!data) throw new UitvoeringFout('Die kaart bestaat niet (meer).', 404)
+  return { ...(data as UitvoeringKaart), wie: (data as UitvoeringKaart).wie ?? [] }
+}
+
+// ── Schrijven ────────────────────────────────────────────────────────────────
+
+/** Fase, wie, deadline, titel of omschrijving aanpassen. Elke wijziging komt in de tijdlijn. */
+export async function wijzigKaart(admin: Admin, id: string, b: Record<string, unknown>, door: string | null): Promise<UitvoeringKaart> {
+  const k = await haal(admin, id)
+  if (k.soort === KIEZEN && 'fase' in b) throw new UitvoeringFout('Kies eerst of het een audit of een implementatie is.', 409)
+  const inst = await leesFaseInstellingen(admin)
+  const fases = fasesVan(inst, k.soort)
+  const patch: Record<string, unknown> = {}
+  const regels: string[] = []
+  if ('fase' in b) {
+    const naar = fases.find((x) => x.key === b.fase)
+    if (!naar) throw new UitvoeringFout('Onbekende fase.')
+    if (naar.key !== k.fase) {
+      patch.fase = naar.key
+      patch.fase_sinds = new Date().toISOString()
+      patch.afgerond_op = fases[fases.length - 1].key === naar.key ? new Date().toISOString() : null
+      regels.push(`${faseVanKaart(fases, k.fase).label} → ${naar.label}`)
+    }
+  }
+  if ('wie' in b) {
+    const w = leesWie(b.wie)
+    if (w.join('|') !== (k.wie ?? []).join('|')) { patch.wie = w; regels.push(w.length ? `Wie: ${w.join(', ')}` : 'Niemand meer aangeduid') }
+  }
+  if ('deadline' in b) {
+    const d = leesDeadline(b.deadline)
+    if (d === undefined) throw new UitvoeringFout('Die datum klopt niet.')
+    if (d !== k.deadline) { patch.deadline = d; regels.push(d ? `Deadline ${new Date(`${d}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', timeZone: 'UTC' })}` : 'Deadline weggehaald') }
+  }
+  if ('titel' in b) {
+    const t = String(b.titel ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
+    if (!t) throw new UitvoeringFout('De titel mag niet leeg zijn.')
+    if (t !== k.titel) patch.titel = t
+  }
+  if ('omschrijving' in b) {
+    const o = String(b.omschrijving ?? '').trim().slice(0, 4000) || null
+    if (o !== k.omschrijving) patch.omschrijving = o
+  }
+  if (!Object.keys(patch).length) return k
+  patch.updated_at = new Date().toISOString()
+  // Voorwaardelijk op de fase die we lazen: twee mensen tegelijk = de tweede herlaadt.
+  const { data, error } = await admin.from('uitvoering_kaarten').update(patch).eq('id', id).eq('fase', k.fase).select(KAART_VELDEN)
+  if (error) throw new Error(error.message)
+  if (!(data ?? []).length) throw new UitvoeringFout('Iemand anders verplaatste deze kaart net. Herlaad het bord.', 409)
+  if (regels.length) await systeem(admin, id, regels.join(' · '), door)
+  return { ...((data as UitvoeringKaart[])[0]), wie: (data as UitvoeringKaart[])[0].wie ?? [] }
+}
+
+export async function notitie(admin: Admin, id: string, tekst: unknown, door: string | null): Promise<UitvoeringNotitie> {
+  await haal(admin, id)
+  const t = String(tekst ?? '').trim().slice(0, 4000)
+  if (!t) throw new UitvoeringFout('Schrijf eerst iets.')
+  const { data, error } = await admin.from('uitvoering_notities').insert({ kaart_id: id, tekst: t, soort: 'notitie', auteur_naam: door }).select('id, kaart_id, tekst, soort, auteur_naam, created_at').single()
+  if (error) throw new Error(error.message)
+  await admin.from('uitvoering_kaarten').update({ updated_at: new Date().toISOString() }).eq('id', id)
+  return data as UitvoeringNotitie
+}
+
+export async function archiveer(admin: Admin, id: string, terug: boolean, door: string | null): Promise<void> {
+  const k = await haal(admin, id)
+  if (terug === !k.gearchiveerd_op) return
+  const { error } = await admin.from('uitvoering_kaarten').update({ gearchiveerd_op: terug ? null : new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', id)
+  if (error) throw new Error(error.message)
+  await systeem(admin, id, terug ? 'Teruggezet op het bord.' : 'Gearchiveerd.', door)
+}
+
+/**
+ * Solutions: audit, implementatie of anders kiezen voor een kaart die op de keuze
+ * wacht. Het contract krijgt dezelfde soort als er nog geen op staat. Anders =
+ * geen apart traject: de kaart gaat naar het archief (terugzetten kan).
+ */
+export async function kiesSoort(admin: Admin, id: string, soort: unknown, door: string | null): Promise<UitvoeringKaart> {
+  if (!isNgsSoort(soort)) throw new UitvoeringFout('Kies audit, implementatie of anders.')
+  const k = await haal(admin, id)
+  if (k.bedrijf !== 'nextgensolutions' || k.soort !== KIEZEN) throw new UitvoeringFout('Voor deze kaart is de soort al gekozen.', 409)
+  if (k.contract_id) await admin.from('contracts').update({ ngs_soort: soort }).eq('id', k.contract_id).is('ngs_soort', null).then(() => null, () => null)
+  if (soort === 'anders') {
+    await admin.from('uitvoering_kaarten').update({ gearchiveerd_op: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', id)
+    await systeem(admin, id, 'Soort: anders. Geen apart traject, de kaart staat in het archief.', door)
+    return haal(admin, id)
+  }
+  const inst = await leesFaseInstellingen(admin)
+  const eerste = fasesVan(inst, soort)[0]
+  const { data, error } = await admin.from('uitvoering_kaarten')
+    .update({ soort, fase: eerste.key, fase_sinds: new Date().toISOString(), updated_at: new Date().toISOString() })
+    .eq('id', id).eq('soort', KIEZEN).select(KAART_VELDEN)
+  if (error) {
+    if (/duplicate|unique/i.test(error.message)) throw new UitvoeringFout(`Dit project heeft al een kaart ${soortLabel(soort)}.`, 409)
+    throw new Error(error.message)
+  }
+  if (!(data ?? []).length) throw new UitvoeringFout('Iemand anders koos net. Herlaad het bord.', 409)
+  await systeem(admin, id, `Soort: ${soortLabel(soort)}. Fase ${eerste.label}.`, door)
+  return { ...((data as UitvoeringKaart[])[0]), wie: (data as UitvoeringKaart[])[0].wie ?? [] }
+}
+
+/** Lopende projecten uit de Pipeline (In uitvoering) op het bord zetten, op een klik. */
+export async function voegLopendeToe(admin: Admin, bedrijf: UitvoeringBedrijf, opdrachtIds: unknown, ngsSoort: unknown, door: string | null): Promise<number> {
+  const ids = Array.isArray(opdrachtIds) ? opdrachtIds.filter((x): x is string => typeof x === 'string' && UUID.test(x)).slice(0, 100) : []
+  if (!ids.length) throw new UitvoeringFout('Kies minstens één project.')
+  if (bedrijf === 'nextgensolutions' && ngsSoort !== undefined && ngsSoort !== null && !isNgsSoort(ngsSoort)) throw new UitvoeringFout('Kies audit, implementatie of anders.')
+  let n = 0
+  for (const id of ids) {
+    const { data } = await admin.from('opdrachten').select('status').eq('id', id).maybeSingle()
+    const status = (data as { status?: string } | null)?.status
+    if (!status || kolomVan(status) !== 'uitvoering') continue
+    const uit = await maakUitvoeringKaarten(admin, id, door, isNgsSoort(ngsSoort) ? { ngsSoort } : {})
+    if (uit && uit.bedrijf === bedrijf) n += uit.nieuw.length
+    if (isNgsSoort(ngsSoort)) {
+      const { data: c } = await admin.from('opdrachten').select('contract_id').eq('id', id).maybeSingle()
+      const cid = (c as { contract_id?: string | null } | null)?.contract_id
+      if (cid) await admin.from('contracts').update({ ngs_soort: ngsSoort }).eq('id', cid).is('ngs_soort', null).then(() => null, () => null)
+    }
+  }
+  return n
+}
+
+/** Fases van één soort bewaren (enkel zaakvoerders; de route kijkt dat na). */
+export async function bewaarFases(admin: Admin, soort: unknown, fases: unknown): Promise<Fase[]> {
+  const s = typeof soort === 'string' ? soortInfo(soort) : null
+  if (!s) throw new UitvoeringFout('Onbekende soort.')
+  const c = controleerFases(fases)
+  if (!c.ok) throw new UitvoeringFout(c.fout)
+  const huidig = await leesFaseInstellingen(admin)
+  const { data } = await admin.from('app_settings').select('value').eq('key', FASES_SLEUTEL).maybeSingle()
+  const ruw = (data as { value?: unknown } | null)?.value
+  const waarde = { ...(ruw && typeof ruw === 'object' && !Array.isArray(ruw) ? ruw as Record<string, unknown> : {}), ...huidig, [s.key]: c.fases }
+  const { error } = await admin.from('app_settings').upsert({ key: FASES_SLEUTEL, value: waarde }, { onConflict: 'key' })
+  if (error) throw new Error(error.message)
+  return c.fases
+}
+
+/** De soort van een Solutions-contract (contractpagina). Leeg mag: dan wordt het gevraagd bij In uitvoering. */
+export async function zetContractSoort(admin: Admin, contractId: string, soort: unknown): Promise<void> {
+  if (!UUID.test(contractId)) throw new UitvoeringFout('Onbekend contract.', 404)
+  if (soort !== null && soort !== '' && !isNgsSoort(soort)) throw new UitvoeringFout('Kies audit, implementatie of anders.')
+  const { error } = await admin.from('contracts').update({ ngs_soort: soort || null }).eq('id', contractId)
+  if (error) throw new Error(MIST.test(error.message) ? 'De databank is nog niet klaar (migratie ontbreekt).' : error.message)
+}
+
+export const isBedrijfOk = isUitvoeringBedrijf
+export { BEDRIJF_NAAM }

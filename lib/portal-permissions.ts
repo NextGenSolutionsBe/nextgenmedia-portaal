@@ -64,9 +64,11 @@ export const MODULE_IMPLEMENTED: Record<PortalModule, boolean> = {
   tasks:        true,
   files:        true,             // /portal/bestanden — aanleveren van beeldmateriaal
   meetings:     true,             // /portal/meetings — gratis meeting boeken + Mijn meetings
-  diensten:     true,             // /portal/diensten — dienst aanvragen (geen boeking) + Mijn aanvragen
-  consultancy:  true,             // /portal/consultancy — consultancy aanvragen + Mijn aanvragen
-  founders:     true,             // /portal/founders — voorbeeldvideo's + founder video aanvragen (via Aanvragen)
+  // Aanvragen en Founders of Flanders uit op vraag (30 nov 2026): aanvragen komen via de websites in de pipeline.
+  // Code en gegevens blijven (/portal/diensten, /portal/consultancy, /portal/founders); op true = terug zoals het was.
+  diensten:     false,
+  consultancy:  false,
+  founders:     false,
   nieuws:       false,  // verborgen op vraag (2 nov 2026): de app is een werkomgeving, geen marketingkanaal; code en gegevens blijven (/portal/nieuws)
   partners:     true,             // /portal/partners — onze bedrijven met uitleg en socials
   events:       false,  // verborgen op vraag (2 nov 2026): de app is een werkomgeving, geen marketingkanaal; code en gegevens blijven (/portal/events)

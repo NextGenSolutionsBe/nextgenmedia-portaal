@@ -12,8 +12,8 @@ import {
   LayoutDashboard, Users, FileText, UserSquare2, ArrowLeftRight, TrendingUp,
   LogOut, ChevronDown, Globe, Calendar, Briefcase, RefreshCcw, Menu, X,
   Info, Camera, ClipboardList, BookOpen, Wrench, CalendarDays, ShoppingCart, Mail, Receipt, Newspaper, Rocket, CalendarClock, BarChart3, KanbanSquare,
-  MailCheck, FolderUp, Handshake, Settings, ClipboardPen, Contact, Timer, Video, Inbox, Clapperboard, Building2, FileSignature, ScrollText, Wallet, PackageCheck, Aperture,
-  Target, LineChart, CalendarRange,
+  FolderUp, Settings, ClipboardPen, Contact, Timer, Video, Building2, FileSignature, ScrollText, Wallet, PackageCheck,
+  LineChart, CalendarRange,
 } from 'lucide-react'
 import { canSeeModule } from '@/lib/staff'
 import { DISABLED_MODULE_KEYS } from '@/lib/features'
@@ -32,13 +32,15 @@ type NavEntry = {
   module?: string
   /** Tweede module die het item ook zichtbaar maakt (gedeelde pagina, zie lib/staff.ts). */
   ookModule?: string
+  /** Nog meer modules die het item zichtbaar maken (één volstaat). */
+  ookModules?: string[]
   adminOnly?: boolean
   children?: NavChild[]
   /** Sleutel uit /api/admin/badges: toont een rood telbolletje. */
   badge?: string
 }
 /** `open`: standaard opengeklapt (de dagelijkse secties). De andere klap je open met een klik; de keuze wordt onthouden. */
-/** `bedrijf`: de sectie hoort enkel bij dat bedrijf en verdwijnt in de weergave van het andere (versie 3). */
+/** `bedrijf`: de sectie hoort enkel bij dat bedrijf en staat enkel in de weergave van dat bedrijf (30 nov 2026: niet in Agency). */
 type NavSection = { title?: string; items: NavEntry[]; open?: boolean; bedrijf?: 'nextgenmedia' | 'nextgensolutions' }
 
 // Gegroepeerd per thema zodat de zijbalk overzichtelijk blijft. Volgorde binnen
@@ -53,14 +55,14 @@ const SECTIONS: NavSection[] = [
     ],
   },
   {
-    // Algemeen, voor beide bedrijven: klanten, projecten en alles wat getekend wordt.
+    // Algemeen, voor beide bedrijven (Agency): klanten, de pipeline en alles wat getekend wordt.
     title: 'Klanten & legal',
     open: true,
     items: [
       { label: 'Klanten',     href: '/admin/clients',    icon: Users, module: 'clients' },
-      // Eén overzicht voor leads en projecten (vervangt de vroegere pipeline).
-      { label: 'Projecten',   href: '/admin/opdrachten', icon: KanbanSquare, module: 'opdrachten' },
-      { label: 'Aanvragen',   href: '/admin/aanvragen',  icon: Inbox, module: 'aanvragen' },
+      // Eén pipeline voor leads en projecten van beide bedrijven, tot het werk start (heette tot 30 nov 2026 Projecten).
+      // Aanvragen staat niet meer in de zijbalk (30 nov 2026): aanvragen komen via de websites in de pipeline.
+      { label: 'Pipeline',    href: '/admin/opdrachten', icon: KanbanSquare, module: 'opdrachten' },
       { label: 'Offertes',    href: '/admin/offertes',   icon: FileSignature, module: 'offertes' },
       { label: 'Klantcontracten',  href: '/admin/contracts',  icon: FileText, module: 'contracts' },
       // Eigen contracten van NextGenMedia (huur, verzekeringen, NDA's …) met e-sign; enkel zaakvoerders.
@@ -73,11 +75,12 @@ const SECTIONS: NavSection[] = [
     bedrijf: 'nextgenmedia',
     open: true,
     items: [
+      // Het werk na de pipeline: elk project in uitvoering, per dienst met eigen fases (30 nov 2026).
+      { label: 'Projecten', href: '/admin/projecten/media', icon: Briefcase, module: 'projecten' },
       { label: 'Planning Media', href: '/admin/contentplanning', icon: CalendarDays, module: 'info' },
       // De contentkalenders per klant (ingeplande posts, feedback van de klant).
       { label: 'Social media', href: '/admin/services/social-media', icon: Calendar, module: 'content' },
-      // Shoots: kalender, plan per uur en locatie, briefing en mail met het plan.
-      { label: 'Shoot planner', href: '/admin/shoots', icon: Aperture, module: 'shoots' },
+      // De Shoot planner staat niet meer in de zijbalk (30 nov 2026): shoots plan je in de agenda. De pagina blijft bestaan.
       { label: 'Opleveringen', href: '/admin/opleveringen', icon: PackageCheck, module: 'opleveringen' },
       { label: 'Metricool', href: '/admin/metricool', icon: CalendarClock, module: 'metricool', exact: true },
       // Enkel nog onderhoud: wanneer start en loopt elk onderhoudscontract af.
@@ -95,12 +98,13 @@ const SECTIONS: NavSection[] = [
     ],
   },
   {
-    // Eigen omgeving van NextGenSolutions: pipeline en cijfers, los van de rest.
+    // Het werk van NextGenSolutions. De verkoop loopt in de gewone Pipeline; de oude
+    // pipeline van Solutions (/admin/nextgensolutions) staat niet meer in de zijbalk (30 nov 2026).
     title: 'NextGenSolutions',
     bedrijf: 'nextgensolutions',
     open: true,
     items: [
-      { label: 'Pipeline', href: '/admin/nextgensolutions', icon: Target, module: 'nextgensolutions', exact: true },
+      { label: 'Projecten', href: '/admin/projecten/solutions', icon: Briefcase, module: 'projecten', ookModules: ['ngs_levering', 'nextgensolutions'] },
       { label: 'Levering', href: '/admin/nextgensolutions/levering', icon: Wrench, module: 'ngs_levering', ookModule: 'nextgensolutions' },
       { label: 'Cijfers', href: '/admin/nextgensolutions/cijfers', icon: LineChart, module: 'nextgensolutions' },
     ],
@@ -117,14 +121,8 @@ const SECTIONS: NavSection[] = [
       { label: 'Uitgaven vennoten', href: '/admin/vennoten', icon: Wallet, module: 'vennoten', adminOnly: true },
     ],
   },
-  {
-    // Wat klanten in hun app te zien krijgen.
-    title: 'Klantapp',
-    items: [
-      { label: 'Founders of Flanders', href: '/admin/founders-of-flanders', icon: Clapperboard, module: 'founders' },
-      { label: 'Onze partners', href: '/admin/onze-partners', icon: Handshake, module: 'onze_partners' },
-    ],
-  },
+  // Founders of Flanders en Onze partners staan niet meer in de zijbalk (30 nov 2026). Onze partners blijft
+  // zichtbaar in de klantapp; de pagina's en gegevens blijven bestaan.
   {
     title: 'Team & partners',
     items: [
@@ -278,6 +276,7 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
   // Werknemer ziet enkel toegestane modules; admin (allowedModules undefined) ziet alles.
   const padNu = usePathname() ?? ''
   const canSee = (item: NavEntry): boolean => {
+    if (item.ookModules?.length) return [item.module, ...item.ookModules].some((m) => canSee({ ...item, module: m, ookModules: undefined }))
     if (item.ookModule) return canSee({ ...item, ookModule: undefined }) || canSee({ ...item, module: item.ookModule, ookModule: undefined })
     // Uitgeschakelde features (lib/features.ts) tonen we voor niemand — ook niet
     // voor admin; de middleware blokkeert die paden sowieso.
@@ -297,9 +296,10 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
     const v = k ? instellingen?.modules[k]?.volgorde : undefined
     return typeof v === 'number' ? v : Number.MAX_SAFE_INTEGER
   }
-  // Weergave Media of Solutions: de sectie van het andere bedrijf verdwijnt helemaal.
+  // Weergave Agency: de secties van NextGenMedia en NextGenSolutions staan er niet (30 nov 2026);
+  // weergave Media of Solutions: enkel de sectie van dat bedrijf.
   const visibleSections = SECTIONS
-    .filter((s) => !s.bedrijf || bedrijfFilter === 'alles' || s.bedrijf === bedrijfFilter)
+    .filter((s) => !s.bedrijf || s.bedrijf === bedrijfFilter)
     .map((s) => ({
       title: s.title,
       open: s.open ?? false,

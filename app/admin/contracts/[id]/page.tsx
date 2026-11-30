@@ -13,6 +13,8 @@ import { ContractMailButton } from '@/components/admin/contract-mail-button'
 import { ContractLinkManager } from './contract-link-manager'
 import { ContractPdfPreview } from './contract-pdf-preview'
 import { PdfVervangen } from './pdf-vervangen'
+import { NgsSoortKaart } from './ngs-soort-kaart'
+import { isNgsSoort } from '@/lib/uitvoering/model'
 import { ContractTimeline } from './contract-timeline'
 import { VerzondenMails } from '@/components/contracten/verzonden-mails'
 import { ContractFacturatie } from './contract-facturatie'
@@ -202,6 +204,11 @@ export default async function ContractDetailPage({ params }: { params: { id: str
 
       {statusKey !== 'template' && (
         <RecordBedrijfKaart tabel="contracts" id={c.id} begin={(c as { bedrijf?: string | null }).bedrijf ?? null} />
+      )}
+
+      {/* Solutions (30 nov 2026): audit, implementatie of anders, voor de kaart op Projecten. */}
+      {statusKey !== 'template' && ((c as { bedrijf?: string | null }).bedrijf === 'nextgensolutions' || !!(c as { ngs_deal_id?: string | null }).ngs_deal_id) && (
+        <NgsSoortKaart contractId={c.id} begin={isNgsSoort((c as { ngs_soort?: unknown }).ngs_soort) ? (c as { ngs_soort: 'audit' | 'implementatie' | 'anders' }).ngs_soort : null} />
       )}
 
       {statusKey !== 'template' && !/^test$/i.test(String(clientName ?? '').trim()) && (

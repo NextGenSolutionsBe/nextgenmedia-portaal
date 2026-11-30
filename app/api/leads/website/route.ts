@@ -2,8 +2,11 @@ import { NextRequest, NextResponse } from 'next/server'
 import { timingSafeEqual } from 'node:crypto'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
-import { raadDiensten, bedrijfVan } from '@/lib/opdrachten-kanban'
+import { raadDiensten, bedrijfVan, projectVerantwoordelijke, type DienstKey } from '@/lib/opdrachten-kanban'
 import { vandaagISO } from '@/lib/opdrachten'
+import { siteVan, dienstenVoorSite, domeinVoorSite } from '@/lib/sales/website-site'
+import { leesInstellingen } from '@/lib/instellingen/laden'
+import { eigenaarVanDomein } from '@/lib/werking/instellingen'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,8 +18,14 @@ export const dynamic = 'force-dynamic'
  *   POST https://app.nextgenmedia.be/api/leads/website
  *   Headers:  Content-Type: application/json
  *             x-lead-token: <WEBSITE_LEAD_TOKEN>          (verplicht)
- *   Body:     { bedrijf, naam, email, telefoon, website, bericht, dienst,
+ *   Body:     { site, bedrijf, naam, email, telefoon, website, bericht, dienst,
  *               utm_source, utm_medium, utm_campaign, utm_term, utm_content, pagina }
+ *
+ * `site` (30 nov 2026): van welke website het formulier komt: "solutions",
+ * "media" of "agency" (ook "nextgensolutions.be" e.d. mag). Solutions en Media
+ * zetten de kaart meteen bij dat bedrijf, met de verantwoordelijke van dat domein
+ * (Instellingen → Werking) als verantwoordelijke. Agency of zonder `site` = zoals
+ * vroeger: het bedrijf volgt uit de dienst, geen verantwoordelijke (staat in Aanvullen).
  *
  * Alle velden zijn tekst en optioneel behalve: minstens een bedrijfsnaam OF een
  * naam, en minstens een e-mail OF een telefoonnummer. Het token staat in de
@@ -86,8 +95,9 @@ export async function POST(req: NextRequest) {
 
     const admin = createAdminSupabaseClient()
     const contactRegels = [naam && `Contact: ${naam}`, email && `E-mail: ${email}`, telefoon && `Telefoon: ${telefoon}`, website && `Website: ${website}`].filter(Boolean) as string[]
+    const siteNaam = { nextgensolutions: 'NextGenSolutions', nextgenmedia: 'NextGenMedia', agency: 'NextGen Agency' }[siteVan(b.site ?? b.merk ?? b.website_van) ?? 'agency']
     const notitie = [
-      'Websiteaanvraag ontvangen',
+      b.site || b.merk || b.website_van ? `Websiteaanvraag ontvangen via de website van ${siteNaam}` : 'Websiteaanvraag ontvangen',
       dienst ? `Dienst: ${dienst}` : null,
       bericht || null,
       aanvraag.utm_source ? `UTM: ${[aanvraag.utm_source, aanvraag.utm_medium, aanvraag.utm_campaign].filter(Boolean).join(' / ')}` : null,
@@ -118,16 +128,22 @@ export async function POST(req: NextRequest) {
       clientId = (k as { id: string } | null)?.id ?? null
     }
 
-    const diensten = raadDiensten(`${dienst} ${bericht}`)
+    const site = siteVan(b.site ?? b.merk ?? b.website_van)
+    const diensten = dienstenVoorSite<DienstKey>(site, raadDiensten(`${dienst} ${bericht}`), 'ngs' as DienstKey)
+    const merk = site === 'nextgensolutions' || site === 'nextgenmedia' ? site : bedrijfVan(null, diensten)
+    const domein = domeinVoorSite(site)
+    const verantwoordelijke = domein ? projectVerantwoordelijke(await leesInstellingen().then((i) => eigenaarVanDomein(i.werking, domein)).catch(() => null)) : null
     const rij: Record<string, unknown> = {
       client_id: clientId, klant_vrij: clientId ? null : (bedrijf || naam),
       titel: (dienst || 'Websiteaanvraag').slice(0, 200), omschrijving: contactRegels.join('\n') || null,
       status: 'open', status_bron: 'handmatig', status_gewijzigd_op: new Date().toISOString(),
-      bron: 'inbound', diensten, merk: bedrijfVan(null, diensten), datum: vandaagISO(),
+      bron: 'inbound', diensten, merk, datum: vandaagISO(),
+      ...(site === 'nextgensolutions' || site === 'nextgenmedia' ? { bedrijf: site } : {}),
+      ...(verantwoordelijke ? { verantwoordelijke } : {}),
     }
     let { data: nieuw, error } = await admin.from('opdrachten').insert(rij).select('id').single()
-    if (error && /merk|datum|bron|diensten|schema cache|column/i.test(error.message)) {
-      delete rij.merk; delete rij.datum
+    if (error && /merk|datum|bron|diensten|bedrijf|schema cache|column/i.test(error.message)) {
+      delete rij.merk; delete rij.datum; delete rij.bedrijf
       ;({ data: nieuw, error } = await admin.from('opdrachten').insert(rij).select('id').single())
     }
     if (error) throw new Error(error.message)
