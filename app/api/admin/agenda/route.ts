@@ -1,3 +1,4 @@
+import { waitUntil } from '@vercel/functions'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
@@ -684,16 +685,23 @@ async function delen(c: Ctx, b: Record<string, unknown>) {
 
 async function clickupActie(c: Ctx, actie: string, b: Record<string, unknown>) {
   const { admin, k } = c
-  const { koppelToken, importeerClickup } = await import('@/lib/agenda/clickup-import')
+  const { koppelToken, importeerClickup, importeerPriveMappen } = await import('@/lib/agenda/clickup-import')
+  const { CLICKUP_UIT } = await import('@/lib/clickup')
   if (actie === 'clickup.koppel') {
     if (typeof b.token !== 'string') throw new Error('Plak je persoonlijke ClickUp-token.')
     const r = await koppelToken(admin, k.persoonId, b.token)
+    // ClickUp staat uit: enkel je eigen privémap ophalen, na het antwoord.
+    if (CLICKUP_UIT) waitUntil(importeerPriveMappen(admin, { toepassen: true, persoonId: k.persoonId, budgetMs: 50_000 }).catch(() => undefined))
     return { ok: true, naam: r.naam }
   }
   if (actie === 'clickup.ontkoppel') {
     // Het token gaat weg; wat al overgenomen is, blijft staan.
     await admin.from('ag_clickup_bronnen').update({ actief: false, token: null }).eq('sleutel', `persoon:${k.persoonId}`)
     return { ok: true }
+  }
+  if (actie === 'clickup.nu' && CLICKUP_UIT) {
+    const r = await importeerPriveMappen(admin, { toepassen: true, persoonId: k.persoonId, budgetMs: 50_000 })
+    return { ok: true, prive: r.map((x) => ({ map: x.map, toegang: x.toegang, bewaard: x.bewaard, taken: x.lijsten.reduce((n, l) => n + l.taken, 0), fout: x.fout })) }
   }
   if (actie === 'clickup.nu') {
     const { data: bron } = await admin.from('ag_clickup_bronnen').select('id').eq('sleutel', k.isAdmin && b.alle === true ? 'gedeeld' : `persoon:${k.persoonId}`).maybeSingle()

@@ -468,11 +468,12 @@ function VoorstelKaart({ v, boom, onKlaar }: { v: Voorstel; boom: BoomData; onKl
 // ── Instellingen ────────────────────────────────────────────────────────────
 
 export function InstellingenPaneel({ boom, onSluit, onVernieuw, startTab, onOpenItem }: { boom: BoomData; onSluit: () => void; onVernieuw: () => void; startTab?: 'beschikbaarheid' | 'abonnement' | 'verschillen'; onOpenItem?: (id: string) => void }) {
-  // ClickUp is uit de app (werking v3): de tabbladen ClickUp en Verschillen met ClickUp bestaan niet meer.
-  const [tab, setTab] = useState<'labels' | 'klanten' | 'delen' | 'beschikbaarheid' | 'abonnement'>(startTab && startTab !== 'verschillen' ? startTab : (boom.rechten.instellingen ? 'labels' : 'delen'))
+  // ClickUp is uit de app (werking v3): enkel nog het tabblad om je eigen privémap op te halen.
+  const [tab, setTab] = useState<'labels' | 'klanten' | 'delen' | 'beschikbaarheid' | 'abonnement' | 'clickup'>(startTab && startTab !== 'verschillen' ? startTab : (boom.rechten.instellingen ? 'labels' : 'delen'))
   const tabs = [
     ...(boom.rechten.instellingen ? [{ k: 'labels' as const, l: 'Labels' }, { k: 'klanten' as const, l: 'Kleur per klant' }] : []),
     { k: 'delen' as const, l: 'Mijn agenda delen' }, { k: 'beschikbaarheid' as const, l: 'Beschikbaarheid' }, { k: 'abonnement' as const, l: 'Agenda-abonnement' },
+    { k: 'clickup' as const, l: 'Privémap uit ClickUp' },
   ]
   return (
     <Modal titel="Instellingen agenda" onSluit={onSluit} breed>
@@ -484,6 +485,7 @@ export function InstellingenPaneel({ boom, onSluit, onVernieuw, startTab, onOpen
       {tab === 'delen' && <Delen boom={boom} onVernieuw={onVernieuw} />}
       {tab === 'beschikbaarheid' && <BeschikbaarheidTab boom={boom} />}
       {tab === 'abonnement' && <AbonnementTab />}
+      {tab === 'clickup' && <Clickup boom={boom} onVernieuw={onVernieuw} />}
     </Modal>
   )
 }
@@ -569,50 +571,38 @@ function Delen({ boom, onVernieuw }: { boom: BoomData; onVernieuw: () => void })
 }
 
 function Clickup({ boom, onVernieuw }: { boom: BoomData; onVernieuw: () => void }) {
+  // ClickUp staat uit (werking v3). Enkel nog: je eigen privémap uit ClickUp ophalen (1 dec 2026).
   const [token, setToken] = useState('')
   const [bezig, setBezig] = useState<null | 'koppel' | 'nu' | 'ontkoppel'>(null)
   const eigen = boom.clickup.find((b) => b.eigen && b.actief)
   const doe = async (body: Record<string, unknown>, wat: 'koppel' | 'nu' | 'ontkoppel', melding: string) => {
     setBezig(wat)
-    try { await actie(body); toast.success(melding); setToken(''); onVernieuw() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
+    try {
+      const j = await actie<{ prive?: { map: string; toegang: boolean; bewaard: number; taken: number; fout: string | null }[] }>(body)
+      const r = j.prive ?? []
+      if (wat === 'nu' && r.length) {
+        for (const x of r) x.toegang ? toast.success(`${x.map}: ${x.taken} taken, ${x.bewaard} nieuw of bijgewerkt`) : toast.error(`${x.map}: ${x.fout ?? 'geen toegang'}`)
+      } else if (wat === 'nu') toast.error('Je staat in geen enkele privémap uit ClickUp.')
+      else toast.success(melding)
+      setToken(''); onVernieuw()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
   }
-  const tijd = (t: string | null) => (t ? new Date(t).toLocaleString('nl-BE', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Brussels' }) : 'nog niet')
   return (
-    <div className="space-y-4">
-      <p className="text-sm text-gray-600">De agenda neemt alles uit ClickUp over en houdt het elke 5 minuten bij: nieuwe en aangepaste taken, mappen, lijsten en docs. Wat je hier in de app aanpast, blijft staan.</p>
-      <ul className="space-y-2">
-        {boom.clickup.map((b) => {
-          const p = b.persoon_id ? boom.personen.find((x) => x.id === b.persoon_id) : null
-          return (
-            <li key={b.id} className="rounded-xl border border-gray-200 px-3 py-2.5 text-sm">
-              <div className="flex items-center gap-2">
-                {p && <PersoonFoto naam={p.naam} maat={22} />}
-                <span className="font-medium">{b.gedeeld ? 'Gedeeld account' : 'Eigen account'}{b.clickup_naam ? ` · ${b.clickup_naam}` : ''}</span>
-                <span className="ml-auto text-xs text-gray-500">{!b.actief ? 'Uitgeschakeld' : b.bezig_sinds ? 'Bezig…' : b.volledig_op ? 'Bijgewerkt' : 'Eerste keer ophalen…'}</span>
-              </div>
-              <div className="text-xs text-gray-500 mt-1">Laatst bijgewerkt {tijd(b.laatste_sync_op)}{b.tellers?.totaal_bewaard ? ` · ${b.tellers.totaal_bewaard.toLocaleString('nl-BE')} taken overgenomen` : ''}{b.tellers?.totaal_docs ? ` · ${b.tellers.totaal_docs} docs` : ''}</div>
-              {b.fout && <div className="text-xs text-red-700 mt-1">{b.fout}</div>}
-            </li>
-          )
-        })}
-      </ul>
-      <div className="rounded-xl bg-gray-50 p-4 space-y-2">
-        <div className="font-semibold text-sm">Je eigen privélijsten mee overnemen</div>
-        <p className="text-xs text-gray-600">ClickUp toont privélijsten enkel aan de eigenaar. Koppel je eigen account, dan komen ook jouw privélijsten (bv. &quot;Bram privé&quot;) in de agenda, enkel zichtbaar voor jou. In ClickUp: klik op je profielfoto → Settings → Apps → API Token → Generate, en plak het hier. Het token blijft op de server en wordt nooit getoond.</p>
-        {eigen ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm">Gekoppeld als <strong>{eigen.clickup_naam ?? 'jij'}</strong></span>
-            <button type="button" disabled={!!bezig} onClick={() => doe({ actie: 'clickup.nu' }, 'nu', 'Opgehaald.')} className="btn-secondary !py-1 !text-xs">{bezig === 'nu' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}Nu ophalen</button>
-            <button type="button" disabled={!!bezig} onClick={() => { if (confirm('Je ClickUp-account loskoppelen? Wat al overgenomen is, blijft staan.')) doe({ actie: 'clickup.ontkoppel' }, 'ontkoppel', 'Losgekoppeld.') }} className="text-xs underline text-gray-600">Loskoppelen</button>
-          </div>
-        ) : (
-          <div className="flex gap-2">
-            <input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder="pk_…" className="input-base !py-1.5 text-sm font-mono" aria-label="Persoonlijk ClickUp-token" />
-            <button type="button" disabled={!token.trim() || !!bezig} onClick={() => doe({ actie: 'clickup.koppel', token: token.trim() }, 'koppel', 'Gekoppeld. Je privélijsten komen binnen enkele minuten binnen.')} className="btn-primary !py-1.5 shrink-0">{bezig === 'koppel' && <Loader2 className="h-4 w-4 animate-spin" />}Koppelen</button>
-          </div>
-        )}
-      </div>
-      {boom.isAdmin && <button type="button" disabled={!!bezig} onClick={() => doe({ actie: 'clickup.nu', alle: true }, 'nu', 'Bijgewerkt.')} className="btn-secondary !py-1.5 !text-xs">{bezig === 'nu' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}Gedeeld account nu bijwerken</button>}
+    <div className="space-y-3">
+      <p className="text-sm text-gray-600">Staat je privémap in ClickUp enkel voor jou open, dan ziet de app ze niet. Plak hier je persoonlijke ClickUp-token: de app haalt je privémap met al je taken binnen, enkel zichtbaar voor jou. Wat je in de app al aanpaste, blijft staan; er wordt niets verwijderd.</p>
+      <p className="text-xs text-gray-500">In ClickUp: profielfoto → Settings → Apps → API Token → Generate. Het token blijft op de server en wordt nooit getoond.</p>
+      {eigen ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-gray-50 p-3">
+          <span className="text-sm">Gekoppeld als <strong>{eigen.clickup_naam ?? 'jij'}</strong></span>
+          <button type="button" disabled={!!bezig} onClick={() => doe({ actie: 'clickup.nu' }, 'nu', 'Opgehaald.')} className="btn-secondary !py-1 !text-xs">{bezig === 'nu' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}Opnieuw ophalen</button>
+          <button type="button" disabled={!!bezig} onClick={() => { if (confirm('Je ClickUp-account loskoppelen? Wat al overgenomen is, blijft staan.')) doe({ actie: 'clickup.ontkoppel' }, 'ontkoppel', 'Losgekoppeld.') }} className="text-xs underline text-gray-600">Loskoppelen</button>
+        </div>
+      ) : (
+        <div className="flex gap-2">
+          <input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder="pk_…" className="input-base !py-1.5 text-sm font-mono" aria-label="Persoonlijk ClickUp-token" />
+          <button type="button" disabled={!token.trim() || !!bezig} onClick={() => doe({ actie: 'clickup.koppel', token: token.trim() }, 'koppel', 'Gekoppeld. Je privémap komt binnen een minuut binnen.')} className="btn-primary !py-1.5 shrink-0">{bezig === 'koppel' && <Loader2 className="h-4 w-4 animate-spin" />}Koppelen</button>
+        </div>
+      )}
     </div>
   )
 }

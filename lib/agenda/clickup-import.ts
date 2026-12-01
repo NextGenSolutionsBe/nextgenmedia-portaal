@@ -523,10 +523,10 @@ export async function importeerClickup(admin: Admin, opts: { budgetMs?: number; 
 
 /** Een persoonlijk ClickUp-token koppelen: eerst nagaan bij ClickUp, dan bewaren (het token verlaat de server nooit). */
 export async function koppelToken(admin: Admin, persoonId: string, token: string): Promise<{ naam: string }> {
-  if (CLICKUP_UIT) throw new Error('ClickUp staat uit: er valt niets meer te koppelen.')
+  // Ook met ClickUp uit: enkel om de eigen privémap op te halen (importeerPriveMappen).
   const t = token.trim()
   if (!/^pk_[A-Za-z0-9_]{10,}$/.test(t)) throw new Error('Dat lijkt geen persoonlijk ClickUp-token (begint met pk_).')
-  const cu = new Cu(t)
+  const cu = new Cu(t, true)
   const u = await cu.get<{ user?: { id: number; username?: string; email?: string } }>(`${V2}/user`).catch(() => null)
   if (!u?.user) throw new Error('ClickUp aanvaardt dit token niet.')
   await admin.from('ag_clickup_bronnen').upsert({
@@ -564,19 +564,29 @@ type CuMapDetail = { id: string; name: string; space?: { id: string }; lists?: C
  * Probeert het gedeelde account en elke gekoppelde persoonlijke token: ClickUp
  * toont een privémap enkel aan wie er toegang toe heeft.
  */
-export async function importeerPriveMappen(admin: Admin, opts: { toepassen: boolean; budgetMs?: number }): Promise<PriveRapport[]> {
+export async function importeerPriveMappen(admin: Admin, opts: { toepassen: boolean; budgetMs?: number; persoonId?: string }): Promise<PriveRapport[]> {
   const deadline = Date.now() + (opts.budgetMs ?? 240_000)
   const tokens: { via: string; token: string }[] = []
-  if (process.env.CLICKUP_API_KEY) tokens.push({ via: 'gedeeld account', token: process.env.CLICKUP_API_KEY })
-  const { data: bronnen } = await admin.from('ag_clickup_bronnen').select('sleutel, token, clickup_naam').not('token', 'is', null)
+  if (process.env.CLICKUP_API_KEY && !opts.persoonId) tokens.push({ via: 'gedeeld account', token: process.env.CLICKUP_API_KEY })
+  // Met `persoonId`: enkel het eigen token van die persoon, enkel de privémappen waar die persoon in staat.
+  let q = admin.from('ag_clickup_bronnen').select('sleutel, token, clickup_naam').not('token', 'is', null)
+  if (opts.persoonId) q = q.eq('sleutel', `persoon:${opts.persoonId}`)
+  const { data: bronnen } = await q
   for (const b of (bronnen ?? []) as { sleutel: string; token: string | null; clickup_naam: string | null }[]) {
     if (b.token && !tokens.some((t) => t.token === b.token)) tokens.push({ via: b.clickup_naam ?? b.sleutel, token: b.token })
+  }
+  let eigenMappen: Set<string> | null = null
+  if (opts.persoonId) {
+    const { data: rijen } = await admin.from('ag_leden').select('doel_id').eq('soort', 'map').eq('persoon_id', opts.persoonId)
+    const { data: mp } = await admin.from('ag_mappen').select('clickup_id').in('id', ((rijen ?? []) as { doel_id: string }[]).map((r) => r.doel_id))
+    eigenMappen = new Set(((mp ?? []) as { clickup_id: string | null }[]).map((m) => m.clickup_id ?? ''))
   }
   const clients = new Map(tokens.map((t) => [t.token, new Cu(t.token, true)]))
   const vast = await vastgezet(admin)
   const uit: PriveRapport[] = []
 
   for (const pm of PRIVE_MAPPEN) {
+    if (eigenMappen && !eigenMappen.has(pm.clickup_id)) continue
     const rapport: PriveRapport = { map: pm.naam, toegang: false, via: null, fout: null, bewaard: 0, lijsten: [] }
     uit.push(rapport)
     if (Date.now() > deadline) { rapport.fout = 'Geen tijd meer in deze ronde.'; continue }
