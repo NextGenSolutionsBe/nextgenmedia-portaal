@@ -17,8 +17,13 @@ export async function POST(req: NextRequest) {
   const toegang = await cronToegang(req)
   if (toegang === 'onbereikbaar') return NextResponse.json({ error: 'Databank even niet bereikbaar' }, { status: 503 })
   if (toegang !== 'ja') return NextResponse.json({ error: 'Niet geautoriseerd' }, { status: 401 })
-  const b = (await req.json().catch(() => ({}))) as { mail?: unknown; controle?: unknown; labels?: unknown; kleuren?: unknown }
+  const b = (await req.json().catch(() => ({}))) as { mail?: unknown; controle?: unknown; labels?: unknown; kleuren?: unknown; prive?: unknown }
   const admin = createAdminSupabaseClient()
+  if (b.prive === 'proef' || b.prive === 'toepassen') {
+    // De privémappen van Bram, Marco en Chiara uit ClickUp (op vraag, 1 dec 2026). Proef = enkel tellen.
+    const { importeerPriveMappen } = await import('@/lib/agenda/clickup-import')
+    return NextResponse.json({ ok: true, prive: await importeerPriveMappen(admin, { toepassen: b.prive === 'toepassen', budgetMs: 270_000 }) })
+  }
   if (b.kleuren === 'proef' || b.kleuren === 'toepassen') {
     // Klantkleuren uit ClickUp: enkel lezen, op vraag (lib/agenda/clickup-kleuren.ts).
     const { leesClickupKleuren } = await import('@/lib/agenda/clickup-kleuren')

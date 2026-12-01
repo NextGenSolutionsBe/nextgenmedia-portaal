@@ -2,7 +2,7 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchMetLimiet, TijdslimietFout } from '@/lib/fetch-met-limiet'
 import { CLICKUP_UIT } from '@/lib/clickup'
-import { itemUitClickup, magOverschrijven, clickupVerschil, naamSleutel, isKleur, type ClickupTaak, type ClickupVerschil } from '@/lib/agenda/model'
+import { itemUitClickup, magOverschrijven, clickupVerschil, naamSleutel, isKleur, clickupKlaar, type ClickupTaak, type ClickupVerschil } from '@/lib/agenda/model'
 import { zorgVoorPersonen, persoonVoorClickup } from '@/lib/agenda/personen-server'
 import { stelLabelVoor, labelInvoerVoor, klantNamenVoorLabels, type LabelContext } from '@/lib/agenda/label-voorstel'
 
@@ -39,14 +39,15 @@ class ClickupFout extends Error { constructor(msg: string, public status: number
 
 class Cu {
   private laatste = 0
-  constructor(private token: string) {}
+  /** `uitzondering`: enkel de eenmalige import van de privémappen mag ClickUp nog lezen terwijl ClickUp uit staat. */
+  constructor(private token: string, private uitzondering = false) {}
   async get<T>(url: string, poging = 0): Promise<T> {
     const wacht = this.laatste + PAUZE_MS - Date.now()
     if (wacht > 0) await new Promise((r) => setTimeout(r, wacht))
     this.laatste = Date.now()
     let res: Response
     try {
-      if (CLICKUP_UIT) throw new Error('ClickUp staat uit: de app gebruikt haar eigen Agenda.')
+      if (CLICKUP_UIT && !this.uitzondering) throw new Error('ClickUp staat uit: de app gebruikt haar eigen Agenda.')
       res = await fetchMetLimiet(url, { headers: { Authorization: this.token, 'Content-Type': 'application/json' }, cache: 'no-store' }, 20_000)
     } catch (e) {
       if (e instanceof TijdslimietFout && poging < 2) return this.get(url, poging + 1)
@@ -533,4 +534,117 @@ export async function koppelToken(admin: Admin, persoonId: string, token: string
     actief: true, fase: 'structuur', cursor: {}, volledig_op: null, laatste_sync_op: null, fout: null, updated_at: new Date().toISOString(),
   }, { onConflict: 'sleutel' })
   return { naam: u.user.username ?? u.user.email ?? 'ClickUp' }
+}
+
+// ── Privémappen van de zaakvoerders (1 dec 2026, op vraag) ───────────────────
+
+/** De privémappen in ClickUp (space Zaakvoerders), met hun ClickUp-id. */
+export const PRIVE_MAPPEN = [
+  { clickup_id: '1200340000004315', naam: 'Bram Privé' },
+  { clickup_id: '1200340000004316', naam: 'Marco Privé' },
+  { clickup_id: '1200340000004319', naam: 'Chiara Privé' },
+] as const
+
+export type PriveLijstRapport = {
+  naam: string; clickup_id: string; nieuw_in_app: boolean; leden_clickup: string[]
+  taken: number; open: number; al_in_app: number; nieuw: number
+}
+/** `bewaard` = nieuw of bijgewerkt; wat in de app aangepast werd, telt niet (blijft staan). */
+export type PriveRapport = { map: string; toegang: boolean; via: string | null; fout: string | null; bewaard: number; lijsten: PriveLijstRapport[] }
+
+type CuMapDetail = { id: string; name: string; space?: { id: string }; lists?: CuLijst[] }
+
+/**
+ * De privémappen van Bram, Marco en Chiara uit ClickUp naar de agenda (op vraag,
+ * terwijl ClickUp verder uit staat). `toepassen: false` = enkel tellen.
+ * Elke lijst van die mappen met al haar taken (ook afgevinkte en subtaken) komt
+ * in de map met hetzelfde ClickUp-id. Idempotent op het ClickUp-id; wat in de
+ * app aangepast werd blijft staan (`magOverschrijven`); er wordt nooit iets
+ * verwijderd. Een nieuwe lijst krijgt dezelfde mensen als haar map (privé).
+ * Probeert het gedeelde account en elke gekoppelde persoonlijke token: ClickUp
+ * toont een privémap enkel aan wie er toegang toe heeft.
+ */
+export async function importeerPriveMappen(admin: Admin, opts: { toepassen: boolean; budgetMs?: number }): Promise<PriveRapport[]> {
+  const deadline = Date.now() + (opts.budgetMs ?? 240_000)
+  const tokens: { via: string; token: string }[] = []
+  if (process.env.CLICKUP_API_KEY) tokens.push({ via: 'gedeeld account', token: process.env.CLICKUP_API_KEY })
+  const { data: bronnen } = await admin.from('ag_clickup_bronnen').select('sleutel, token, clickup_naam').not('token', 'is', null)
+  for (const b of (bronnen ?? []) as { sleutel: string; token: string | null; clickup_naam: string | null }[]) {
+    if (b.token && !tokens.some((t) => t.token === b.token)) tokens.push({ via: b.clickup_naam ?? b.sleutel, token: b.token })
+  }
+  const clients = new Map(tokens.map((t) => [t.token, new Cu(t.token, true)]))
+  const vast = await vastgezet(admin)
+  const uit: PriveRapport[] = []
+
+  for (const pm of PRIVE_MAPPEN) {
+    const rapport: PriveRapport = { map: pm.naam, toegang: false, via: null, fout: null, bewaard: 0, lijsten: [] }
+    uit.push(rapport)
+    if (Date.now() > deadline) { rapport.fout = 'Geen tijd meer in deze ronde.'; continue }
+    // Wie ziet deze map in ClickUp?
+    let map: CuMapDetail | null = null
+    let cu: Cu | null = null
+    for (const t of tokens) {
+      try {
+        map = await clients.get(t.token)!.get<CuMapDetail>(`${V2}/folder/${pm.clickup_id}`)
+        cu = clients.get(t.token)!; rapport.via = t.via; break
+      } catch (e) {
+        if (!(e instanceof ClickupFout && [401, 403, 404].includes(e.status))) { rapport.fout = e instanceof Error ? e.message.slice(0, 200) : 'ClickUp gaf een fout.'; break }
+      }
+    }
+    if (!map || !cu) { if (!rapport.fout) rapport.fout = 'Geen van de gekoppelde ClickUp-accounts heeft toegang tot deze map.'; continue }
+    rapport.toegang = true
+
+    // De map in de app (bestaat al; anders in de space van ClickUp, privé).
+    const { data: appMap } = await admin.from('ag_mappen').select('id, space_id, prive, leden_vast').eq('clickup_id', pm.clickup_id).maybeSingle()
+    const { data: mapLedenRijen } = appMap ? await admin.from('ag_leden').select('persoon_id').eq('soort', 'map').eq('doel_id', appMap.id) : { data: [] }
+    const mapLeden = ((mapLedenRijen ?? []) as { persoon_id: string }[]).map((r) => r.persoon_id)
+
+    const alleTaken: ClickupTaak[] = []
+    for (const [li, l] of (map.lists ?? []).entries()) {
+      if (Date.now() > deadline) { rapport.fout = 'Geen tijd meer in deze ronde.'; break }
+      const lr: PriveLijstRapport = { naam: l.name, clickup_id: l.id, nieuw_in_app: false, leden_clickup: [], taken: 0, open: 0, al_in_app: 0, nieuw: 0 }
+      rapport.lijsten.push(lr)
+      try { lr.leden_clickup = ((await cu.get<{ members: CuLid[] }>(`${V2}/list/${l.id}/member`)).members ?? []).map((m) => m.username ?? m.email ?? String(m.id)) } catch { /* enkel ter info */ }
+      // Alle taken van de lijst: ook afgevinkte en subtaken. ClickUp's last_page klopt niet altijd: lezen tot een lege pagina.
+      const taken: ClickupTaak[] = []
+      for (let page = 0; page < 60; page++) {
+        const p = new URLSearchParams({ page: String(page), include_closed: 'true', subtasks: 'true', include_markdown_description: 'true', archived: 'false' })
+        const { tasks } = await cu.get<{ tasks: ClickupTaak[] }>(`${V2}/list/${l.id}/task?${p}`)
+        if (!tasks?.length) break
+        taken.push(...tasks.filter((t) => !t.archived))
+      }
+      lr.taken = taken.length
+      lr.open = taken.filter((t) => !clickupKlaar(t)).length
+      const ids = taken.map((t) => t.id)
+      for (let i = 0; i < ids.length; i += 200) {
+        const { count } = await admin.from('ag_items').select('id', { count: 'exact', head: true }).in('clickup_id', ids.slice(i, i + 200))
+        lr.al_in_app += count ?? 0
+      }
+      lr.nieuw = lr.taken - lr.al_in_app
+      const { data: bestaand } = await admin.from('ag_lijsten').select('id').eq('clickup_id', l.id).maybeSingle()
+      lr.nieuw_in_app = !bestaand
+
+      if (opts.toepassen && appMap) {
+        await bewaarLijst(admin, l, appMap.space_id, appMap.id, li, vast.lijstPlaats.has(l.id))
+        const { data: lijst } = await admin.from('ag_lijsten').select('id, leden_vast').eq('clickup_id', l.id).maybeSingle()
+        // Een nieuwe lijst, of een lijst in een vastgezette privémap: dezelfde mensen als de map.
+        if (lijst && mapLeden.length && (!bestaand || (appMap.leden_vast && appMap.prive))) {
+          await admin.from('ag_lijsten').update({ prive: true, ...(appMap.leden_vast ? { leden_vast: true } : {}) }).eq('id', lijst.id)
+          await zetLeden(admin, 'lijst', lijst.id, mapLeden)
+        }
+      }
+      alleTaken.push(...taken)
+    }
+
+    if (opts.toepassen && appMap && alleTaken.length) {
+      const ctx = await laadCtx(admin) // na het bewaren van de lijsten: de nieuwe lijsten en het slotje erbij
+      for (let i = 0; i < alleTaken.length; i += 100) {
+        rapport.bewaard += await bewaarTaken(admin, alleTaken.slice(i, i + 100), ctx)
+      }
+    } else if (opts.toepassen && !appMap) {
+      rapport.fout = 'Deze map bestaat nog niet in de agenda.'
+    }
+  }
+  if (opts.toepassen) await admin.rpc('ag_koppel_ouders')
+  return uit
 }
