@@ -14,6 +14,7 @@ import { dag, uur, kortDag, plusDagen, vandaag, zoneNaarIso, snelleDeadlines, ty
 import { actie, api, padVan, Popover, PersonenLijst, KleurKeuze, Schakel, Avatars, MapKiezer, MapLabel, WieKiezer, LabelKeuze, labelVoorstel, focusRing, type BoomData } from './gedeeld'
 import { wanneer } from './lijst'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
+import { NieuweBijlagen, bewaarWachtend, type Wachtend } from './bijlagen'
 import { BeschikbaarheidTab, AbonnementTab } from './team-instellingen'
 
 const hhmm = (min: number) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
@@ -44,6 +45,8 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
   const [wie, setWie] = useState<string[]>([boom.ik])
   const [prive, setPrive] = useState(false)
   const [herhaling, setHerhaling] = useState<Herhaling | null>(null)
+  // Bestanden en links: klaargezet, ze gaan mee zodra de taak bestaat.
+  const [wachtend, setWachtend] = useState<Wachtend[]>([])
   const [wijze, setWijze] = useState<Wijze>(m.heelDag ? 'zonder' : 'afspraak')
   const soort: 'taak' | 'meeting' = wijze === 'afspraak' ? 'meeting' : 'taak'
   const metUur = wijze !== 'zonder'
@@ -95,6 +98,10 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
         ...(notitie.trim() ? { beschrijving: notitie.trim() } : {}),
         ...(soort === 'taak' && herhaling ? { herhaling } : {}),
       })
+      if (r.id && wachtend.length) {
+        const mislukt = await bewaarWachtend(r.id, wachtend)
+        if (mislukt.length) toast.error(`Toegevoegd, maar niet alles kwam mee: ${mislukt.join('; ')}`)
+      }
       toast.success(soort === 'meeting' ? 'Afspraak in de agenda gezet.' : 'Taak toegevoegd.')
       if (r.id) onTaak(r.id)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Toevoegen mislukt') } finally { setBezig(false) }
@@ -128,7 +135,7 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
   }
   return (
     <Modal titel={wijze === 'afspraak' ? 'Nieuw in de agenda' : 'Nieuwe taak'} sub={nuTekst} onSluit={onSluit}
-      voet={<><button type="button" onClick={onSluit} className="btn-secondary">Annuleren</button><button type="button" disabled={!titel.trim() || bezig || uurFout} onClick={maak} className="btn-primary">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Toevoegen</button></>}>
+      voet={<><button type="button" onClick={onSluit} className="btn-secondary">Annuleren</button><button type="button" disabled={!titel.trim() || bezig || uurFout} onClick={maak} className="btn-primary">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}{bezig && wachtend.length ? 'Opladen…' : 'Toevoegen'}</button></>}>
 
       <input autoFocus value={titel} onChange={(e) => setTitel(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') maak() }} className="input-base text-base" placeholder={m.heelDag ? 'Wat moet er gebeuren?' : 'Waarover gaat het?'} aria-label="Titel" maxLength={500} />
       {boom.shoots && <a href={shootLink} className="inline-flex items-center gap-1.5 text-xs text-gray-600 hover:text-black underline underline-offset-2"><Aperture className="h-3.5 w-3.5" />Is het een contentshoot? Plan ze in de Shoot planner</a>}
@@ -196,6 +203,7 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
         <textarea value={notitie} onChange={(e) => setNotitie(e.target.value)} rows={notitie.split('\n').length > 2 ? 5 : 2} maxLength={20000}
           className="input-base text-sm" placeholder="Typ of spreek in wat erbij hoort (optioneel)" aria-label="Notities" />
       </div>
+      <NieuweBijlagen wachtend={wachtend} zet={setWachtend} />
       <div>
         <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">Wie</div>
         <WieKiezer boom={boom} gekozen={wie} onWissel={(p) => setWie(wie.includes(p) ? wie.filter((x) => x !== p) : [...wie, p])} />

@@ -14,6 +14,8 @@ import {
   kiesHerinnering, magNogVersturen, herinneringsMail, STANDAARD_TIJDZONE, type Persoon, type Koppelingen,
 } from '@/lib/meetings/model'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
+import { viaApp } from '@/lib/meetings/uitnodiging'
+import { stuurUitnodiging } from '@/lib/meetings/uitnodiging-server'
 
 /**
  * Meetingplanner — de stappen naast de databank. Hergebruikt de Google-koppeling
@@ -52,6 +54,9 @@ export type MeetingRij = {
   teamlid_id?: string | null; clickup_toegewezen?: number | null
   /** Werking versie 3, fase 6b: 'sparren' = Maandelijks sparren (daarna een sparrapport). */
   meeting_soort?: string | null
+  /** 1 dec 2026: 'app' = de app stuurt de uitnodiging (vanaf het adres van de organisator), 'google' = Google (meetings van vroeger). */
+  uitnodiging_via?: string | null; uitnodiging_fout?: string | null
+  bedrijf?: string | null
 }
 
 export type HerinneringRij = {
@@ -112,7 +117,7 @@ const eventVelden = (m: MeetingRij) => ({
  * aanvraag die nog loopt laten we lopen; bij een herhaling (de afspraak
  * bestond al) of een mislukte aanvraag vragen we een nieuwe link aan.
  */
-async function zorgVoorMeet(agendaId: string, ev: MeetingEvent, meetingId: string, herhaling: boolean): Promise<MeetingEvent> {
+async function zorgVoorMeet(agendaId: string, ev: MeetingEvent, meetingId: string, herhaling: boolean, verwittigen = true): Promise<MeetingEvent> {
   if (ev.meetUrl) return ev
   if (ev.meetStatus === 'bezig') {
     await new Promise((r) => setTimeout(r, 1500))
@@ -120,7 +125,7 @@ async function zorgVoorMeet(agendaId: string, ev: MeetingEvent, meetingId: strin
     if (opnieuw?.meetUrl) return opnieuw
     if (opnieuw?.meetStatus === 'bezig' && !herhaling) return opnieuw
   }
-  return werkMeetingEventBij(agendaId, ev.calendarId, ev.eventId, { nieuweMeetRequestId: `${meetingId}-${Date.now()}` })
+  return werkMeetingEventBij(agendaId, ev.calendarId, ev.eventId, { nieuweMeetRequestId: `${meetingId}-${Date.now()}`, verwittigen })
 }
 
 /**
@@ -132,37 +137,58 @@ export async function stapGoogle(admin: Admin, m: MeetingRij, opts: { bijwerken?
   if (m.status === 'geannuleerd') return m
   if (!m.agenda_id) return bewaar(admin, m.id, { google_status: 'fout', google_fout: 'Er is geen agenda gekozen voor deze meeting.' })
   const bijwerken = opts.bijwerken ?? m.google_status === 'fout'
+  // Uitnodiging van de app zelf (vanaf het adres van de organisator) of, voor meetings van vroeger, van Google.
+  const eigen = viaApp(m)
+  const verwittigen = !eigen
   try {
     let ev: MeetingEvent | null = null
     let herhaling = false
     if (m.google_event_id && m.google_calendar_id) {
       herhaling = true
       ev = bijwerken
-        ? await werkMeetingEventBij(m.agenda_id, m.google_calendar_id, m.google_event_id, eventVelden(m))
+        ? await werkMeetingEventBij(m.agenda_id, m.google_calendar_id, m.google_event_id, { ...eventVelden(m), verwittigen })
         : await haalMeetingEvent(m.agenda_id, m.google_calendar_id, m.google_event_id)
       if (ev?.geannuleerd) ev = null
     }
     if (!ev) {
       ev = await maakMeetingEvent(m.agenda_id, {
-        ...eventVelden(m), eventId: googleEventId(m.id), meetRequestId: m.id, calendarId: m.google_calendar_id, metMeet: wilMeet(m),
+        ...eventVelden(m), eventId: googleEventId(m.id), meetRequestId: m.id, calendarId: m.google_calendar_id, metMeet: wilMeet(m), verwittigen,
       })
     }
-    if (wilMeet(m)) ev = await zorgVoorMeet(m.agenda_id, ev, m.id, herhaling)
+    if (wilMeet(m)) ev = await zorgVoorMeet(m.agenda_id, ev, m.id, herhaling, verwittigen)
     // Werd een online meeting een meeting op locatie zonder link: de Meet-link eraf.
-    else if (ev.meetUrl) ev = await werkMeetingEventBij(m.agenda_id, ev.calendarId, ev.eventId, { geenMeet: true })
-    // Google stuurde de uitnodiging bij het aanmaken; na een wijziging een update.
+    else if (ev.meetUrl) ev = await werkMeetingEventBij(m.agenda_id, ev.calendarId, ev.eventId, { geenMeet: true, verwittigen })
+    // Een nieuwe uitnodiging bij het aanmaken; na een wijziging een update.
     const nieuweUitnodiging = m.uitnodiging_status !== 'verzonden' || !!opts.bijwerken
-    return bewaar(admin, m.id, {
+    const basis: Partial<MeetingRij> = {
       google_event_id: ev.eventId, google_calendar_id: ev.calendarId, meet_url: wilMeet(m) ? ev.meetUrl ?? m.meet_url : null,
       google_status: 'ok', google_fout: null,
-      uitnodiging_status: 'verzonden',
       // Gsm-melding: wat Google echt bewaart. Ontbreekt ze (ouder event), dan zet de scheduler ze.
       gsm_melding_status: ev.gsmMelding === GSM_MELDING_MIN ? 'ingesteld' : null,
-      ...(nieuweUitnodiging ? { uitnodiging_op: nu(), uitnodiging_naar: genodigden(m).map((g) => g.email) } : {}),
+    }
+    if (!eigen) {
+      // Google stuurde de uitnodiging (of de update) zelf.
+      return bewaar(admin, m.id, {
+        ...basis, uitnodiging_status: 'verzonden',
+        ...(nieuweUitnodiging ? { uitnodiging_op: nu(), uitnodiging_naar: genodigden(m).map((g) => g.email) } : {}),
+      })
+    }
+    // Klantboeking: de bevestiging is de uitnodiging (met het agendabestand), geen tweede mail.
+    if (m.bron === 'klantboeking' || !nieuweUitnodiging) {
+      return bewaar(admin, m.id, { ...basis, uitnodiging_via: 'app', ...(m.bron === 'klantboeking' ? { uitnodiging_status: 'in_bevestiging' } : {}) })
+    }
+    const mee = { ...m, ...basis } as MeetingRij
+    const r = await stuurUitnodiging(admin, mee, m.uitnodiging_status === 'verzonden' ? 'update' : 'nieuw')
+    return bewaar(admin, m.id, {
+      ...basis, uitnodiging_via: 'app',
+      ...(r.ok
+        ? { uitnodiging_status: 'verzonden', uitnodiging_fout: null, uitnodiging_op: nu(), uitnodiging_naar: r.naar }
+        : { uitnodiging_status: m.uitnodiging_status === 'verzonden' ? 'verzonden' : 'mislukt', uitnodiging_fout: r.fout }),
     })
   } catch (e) {
     return bewaar(admin, m.id, {
       google_status: 'fout', google_fout: veiligeFout(e),
+      ...(eigen ? { uitnodiging_via: 'app' } : {}),
       ...(m.uitnodiging_status === 'verzonden' ? {} : { uitnodiging_status: 'mislukt' }),
     })
   }
@@ -519,7 +545,13 @@ export async function annuleerGoogle(admin: Admin, m: MeetingRij, genodigdenVerw
       const { data } = await admin.from('sales_calendar_connections').select('calendar_id').eq('id', m.agenda_id).maybeSingle()
       calendarId = (data?.calendar_id as string | null) || 'primary'
     }
-    await annuleerMeetingEvent(m.agenda_id, calendarId, eventId, genodigdenVerwittigen)
+    const eigen = viaApp(m)
+    await annuleerMeetingEvent(m.agenda_id, calendarId, eventId, eigen ? false : genodigdenVerwittigen)
+    // Via de app uitgenodigd: de annulering komt ook van de app, vanaf hetzelfde adres.
+    if (eigen && genodigdenVerwittigen && (m.uitnodiging_status === 'verzonden' || m.uitnodiging_status === 'in_bevestiging')) {
+      const r = await stuurUitnodiging(admin, m, 'annulering')
+      return bewaar(admin, m.id, { google_status: 'geannuleerd', google_fout: null, ...(r.ok ? {} : { uitnodiging_fout: `Annulering niet verstuurd: ${r.fout}` }) })
+    }
     return bewaar(admin, m.id, { google_status: 'geannuleerd', google_fout: null })
   } catch (e) {
     // Nooit een afspraak aangemaakt (geen event-id bewaard): niets om te annuleren.

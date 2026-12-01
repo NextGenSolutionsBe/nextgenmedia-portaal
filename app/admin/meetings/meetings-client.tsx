@@ -11,6 +11,7 @@ import { INP } from '@/app/admin/instellingen/ui'
 import { Modal, focusRing } from '@/app/admin/materiaal/dialogen'
 import { MailComposer } from '@/components/admin/mail-composer'
 import { routeLink } from '@/lib/meetings/meeting-mail'
+import { EIGEN_UITNODIGING, viaApp } from '@/lib/meetings/uitnodiging'
 import { zoekVeld } from '@/lib/zoekveld'
 import { SparrapportVenster } from '@/components/admin/sparrapport'
 import { NaarBody } from '@/components/admin/naar-body'
@@ -40,6 +41,8 @@ export type Meeting = {
   clickup_task_id: string | null; clickup_status: string; clickup_fout: string | null
   project_id?: string | null; clickup_item_id?: string | null
   uitnodiging_status?: string | null; uitnodiging_op?: string | null; uitnodiging_naar?: string[] | null
+  /** 1 dec 2026: 'app' = de app stuurde de uitnodiging vanaf het adres van de organisator. */
+  uitnodiging_via?: string | null; uitnodiging_fout?: string | null; organisator_email?: string | null
   bron?: 'intern' | 'klantboeking'; boeker_bedrijf?: string | null; boeker_reden?: string | null
   bevestiging_status?: string | null; bevestiging_op?: string | null; bevestiging_fout?: string | null
   gsm_melding_status?: string | null; gsm_melding_fout?: string | null; google_event_id?: string | null
@@ -187,7 +190,10 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   const [metMeet, setMetMeet] = useState(bestaand?.vorm === 'locatie' ? !!bestaand.met_meet : false)
   const [sparren, setSparren] = useState(bestaand?.meeting_soort === 'sparren')
   // Wie zien de genodigden als organisator van de Google-uitnodiging? (agenda en Google-account)
-  const [uitnodiger, setUitnodiger] = useState<{ agenda: string; account: string | null; viaInfo: boolean } | { fout: string } | null>(null)
+  const [uitnodiger, setUitnodiger] = useState<{ agenda: string; account: string | null; viaInfo: boolean; van?: { naam: string; email: string } | null } | { fout: string } | null>(null)
+  // Sinds 1 dec 2026 stuurt de app de uitnodiging zelf (vanaf het adres van de organisator); meetings van vroeger blijven via Google.
+  const eigenNieuw = EIGEN_UITNODIGING && !!uitnodiger && !('fout' in uitnodiger) && !!uitnodiger.van
+  const eigen = bestaand ? viaApp(bestaand) : eigenNieuw
   const [toonVoorbeeld, setToonVoorbeeld] = useState(false)
   const [bezig, setBezig] = useState(false)
   const [fout, setFout] = useState<string | null>(null)
@@ -247,7 +253,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   useEffect(() => {
     if (stap !== 'controle' || !uitnodigerAgenda) return
     let weg = false
-    api<{ agenda: string; account: string | null; viaInfo: boolean }>(`/api/admin/meetings?organisator=${uitnodigerAgenda}`)
+    api<{ agenda: string; account: string | null; viaInfo: boolean; van?: { naam: string; email: string } | null }>(`/api/admin/meetings?organisator=${uitnodigerAgenda}`)
       .then((j) => { if (!weg) setUitnodiger(j) })
       .catch((e) => { if (!weg) setUitnodiger({ fout: e instanceof Error ? e.message : 'Niet na te gaan' }) })
     return () => { weg = true }
@@ -263,12 +269,12 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
       if (bestaand) {
         const j = await api<{ meeting: Meeting; ongewijzigd?: boolean; herinneringFout?: string | null; googleFout?: string | null }>(`/api/admin/meetings/${bestaand.id}`, { method: 'PATCH', body: JSON.stringify({ actie: 'wijzig', ...invoer, ...koppel, controleer_vrij: !!controleerVrij, toch_conflict: tochConflict }) })
         if (j.googleFout) { toast.error(j.googleFout); onKlaar(j.meeting, ''); return }
-        onKlaar(j.meeting, j.ongewijzigd ? 'Er was niets gewijzigd.' : j.herinneringFout ? `Aangepast, maar de herinnering is niet opnieuw gepland: ${j.herinneringFout}` : 'Meeting aangepast. De genodigden krijgen de wijziging van Google.')
+        onKlaar(j.meeting, j.ongewijzigd ? 'Er was niets gewijzigd.' : j.herinneringFout ? `Aangepast, maar de herinnering is niet opnieuw gepland: ${j.herinneringFout}` : (j.meeting.uitnodiging_via === 'app' ? 'Meeting aangepast. De genodigden krijgen de wijziging.' : 'Meeting aangepast. De genodigden krijgen de wijziging van Google.'))
       } else {
         const j = await api<{ meeting: Meeting; herhaald?: boolean; herinneringFout?: string | null }>('/api/admin/meetings', {
           method: 'POST', body: JSON.stringify({ aanvraag_sleutel: sleutel, agenda_id: agendaId, organisator_naam: organisator, toch_inplannen: tochInplannen, controleer_vrij: !!controleerVrij, toch_conflict: tochConflict, ...invoer, ...koppel }),
         })
-        onKlaar(j.meeting, j.herhaald ? 'Deze meeting stond al ingepland.' : j.herinneringFout ? `Ingepland, maar de herinnering kon niet gepland worden: ${j.herinneringFout}` : 'Meeting ingepland. Google stuurt de uitnodiging.')
+        onKlaar(j.meeting, j.herhaald ? 'Deze meeting stond al ingepland.' : j.herinneringFout ? `Ingepland, maar de herinnering kon niet gepland worden: ${j.herinneringFout}` : j.meeting.uitnodiging_via === 'app' && j.meeting.uitnodiging_status === 'mislukt' ? `Ingepland, maar de uitnodiging is niet vertrokken: ${j.meeting.uitnodiging_fout ?? 'onbekende fout'}` : j.meeting.uitnodiging_via === 'app' ? 'Meeting ingepland en uitnodiging verstuurd.' : 'Meeting ingepland. Google stuurt de uitnodiging.')
       }
     } catch (e) {
       if (e instanceof ApiFout && e.status === 409 && e.data.bestaand) { setDubbel(e.data.bestaand as Meeting); return }
@@ -288,7 +294,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   if (stap === 'controle' && controle.ok) {
     const w = controle.waarde
     return (
-      <Modal breed titel={bestaand ? 'Wijzigingen nakijken' : 'Nakijken en inplannen'} sub="Klopt alles? Na bevestigen maakt Google de afspraak aan en verstuurt de uitnodiging." onSluit={onSluit}
+      <Modal breed titel={bestaand ? 'Wijzigingen nakijken' : 'Nakijken en inplannen'} sub={eigen ? 'Klopt alles? Na bevestigen komt de afspraak in Google Agenda en vertrekt de uitnodiging.' : 'Klopt alles? Na bevestigen maakt Google de afspraak aan en verstuurt de uitnodiging.'} onSluit={onSluit}
         voet={<>
           <button type="button" onClick={() => { setStap('invullen'); setFout(null); setDubbel(null) }} className={`btn-secondary ${focusRing}`}><ArrowLeft className="h-4 w-4" />Terug</button>
           <button type="button" onClick={() => bewaar(false)} disabled={bezig} className={`btn-primary ${focusRing}`}>
@@ -299,7 +305,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
           <Rijtje label="Titel">{w.titel}</Rijtje>
           <Rijtje label="Wanneer">{wanneer(w.startsAt, w.tijdzone)} – {uur(w.endsAt, w.tijdzone)} <span className="text-gray-500">({tijdzoneLabel(w.tijdzone)}, {w.duur} min)</span>
             {w.tijdzone !== STANDAARD_TIJDZONE && <div className="text-xs text-gray-500">In België: {wanneer(w.startsAt)}</div>}</Rijtje>
-          <Rijtje label="Uitnodiging via Google naar">
+          <Rijtje label={eigen ? 'Uitnodiging naar' : 'Uitnodiging via Google naar'}>
             <ul>{w.klant_ontvangers.map((p) => <li key={p.email} className="font-medium">{persoonTekst(p)}</li>)}{w.deelnemers.map((p) => <li key={p.email}>{persoonTekst(p)} <span className="text-xs text-gray-500">(extra deelnemer)</span></li>)}</ul>
           </Rijtje>
           <Rijtje label="Herinneringsmail">
@@ -313,6 +319,9 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
             : `${agenda?.naam ?? '—'}, ${w.metMeet ? 'met Google Meet-link' : 'zonder Meet-link'}`}</Rijtje>
           <Rijtje label="Uitnodiging van">{!uitnodiger ? <span className="text-gray-500">Even nagaan…</span>
             : 'fout' in uitnodiger ? <span className="text-amber-700">Niet na te gaan: {uitnodiger.fout}</span>
+            : eigen && uitnodiger.van ? <>
+                <b>{uitnodiger.van.naam}</b> ({uitnodiger.van.email}), in de huisstijl, met de Meet-link en een agendabestand. Google stuurt niets.
+              </>
             : <>
                 Google stuurt de uitnodiging. Genodigden zien als organisator <b>{uitnodiger.agenda}</b>{uitnodiger.account ? <> (Google-account {uitnodiger.account})</> : null}.
                 {!uitnodiger.viaInfo && <div className="text-xs text-amber-800 mt-1">Niet info@nextgenmedia.be. Wil je dat wel: koppel via &quot;Agenda toevoegen&quot; een Google-agenda waarmee je inlogt als info@nextgenmedia.be, en kies die agenda hier.</div>}
@@ -643,7 +652,9 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
     </div>
   )
   const persoonMetAntwoord = (p: Persoon, extra?: boolean) => {
-    const a = antwoordVan(p.email)
+    const ruw = antwoordVan(p.email)
+    // Via de app uitgenodigd: wie niet in Google antwoordt, antwoordt per mail. "Nog niet geantwoord" zou dan niet kloppen.
+    const a = m.uitnodiging_via === 'app' && ruw === 'needsAction' ? undefined : ruw
     return <div key={p.email} className="break-words">{persoonTekst(p)}{extra && <span className="text-[11px] text-gray-500"> · extra</span>}{a && actief && <span className={`text-[11px] ${a === 'declined' ? 'text-red-700' : 'text-gray-500'}`}> · {ANTWOORD_LABEL[a] ?? a}</span>}</div>
   }
 
@@ -700,9 +711,12 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
           actief && m.google_status === 'ok' && !m.meet_url && (m.vorm !== 'locatie' || m.met_meet) ? knop('meet', 'Meet-link aanvragen', { actie: 'opnieuw', stap: 'google' }, 'Meet-link opnieuw aangevraagd.') : null)}
         {rij('Uitnodiging', stapUitnodiging(m),
           <>
-            {m.uitnodiging_op && actief && <p className="text-xs text-gray-600">Door Google verstuurd op {datumKort(m.uitnodiging_op)} {uur(m.uitnodiging_op)} naar {(m.uitnodiging_naar ?? []).join(', ')}</p>}
-            {d.antwoordenFout && <p className="text-xs text-gray-500">Antwoorden niet op te halen: {d.antwoordenFout}</p>}
-          </>)}
+            {m.uitnodiging_op && actief && <p className="text-xs text-gray-600">{m.uitnodiging_via === 'app' ? `Verstuurd vanaf ${m.organisator_email ?? 'het adres van de organisator'}` : 'Door Google verstuurd'} op {datumKort(m.uitnodiging_op)} {uur(m.uitnodiging_op)} naar {(m.uitnodiging_naar ?? []).join(', ')}</p>}
+            {m.uitnodiging_status === 'in_bevestiging' && actief && <p className="text-xs text-gray-600">Het agendabestand zit in de bevestiging aan de klant.</p>}
+            {m.uitnodiging_fout && <p className="text-xs text-red-700">{m.uitnodiging_fout}</p>}
+            {d.antwoordenFout && m.uitnodiging_via !== 'app' && <p className="text-xs text-gray-500">Antwoorden niet op te halen: {d.antwoordenFout}</p>}
+          </>,
+          actief && m.uitnodiging_via === 'app' && m.uitnodiging_status === 'mislukt' && m.google_status === 'ok' ? knop('uitnodiging', 'Opnieuw versturen', { actie: 'opnieuw', stap: 'google' }, 'Uitnodiging opnieuw verstuurd.') : null)}
         {m.bron === 'klantboeking' && rij('Bevestiging',
           m.status === 'geannuleerd' ? { label: 'Bevestiging vervallen', toon: 'neutraal' } : m.bevestiging_status === 'verzonden' ? { label: 'Bevestiging verstuurd', toon: 'ok' } : m.bevestiging_status === 'mislukt' ? { label: 'Bevestiging mislukt', toon: 'fout' } : { label: 'Geen bevestiging', toon: 'neutraal' },
           <>

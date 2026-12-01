@@ -210,6 +210,8 @@ export const nepDb = {
 export const google = {
   events: new Map<string, Rij>(),
   aangemaakt: 0, verwijderd: [] as { id: string; sendUpdates: string | null }[], patches: [] as { id: string; body: Rij; sendUpdates: string | null }[],
+  /** Bij elke aanmaak: of Google de genodigden zelf mailt (sendUpdates). */
+  aanmaken: [] as { id: string; sendUpdates: string | null }[],
   /** Volgende POST maakt het event wél aan, maar het antwoord gaat verloren (time-out). */
   verliesAntwoord: false,
   /** Meet-link komt niet meteen (Google meldt 'pending'). */
@@ -294,6 +296,7 @@ async function nepFetch(input: any, init: any = {}): Promise<Response> {
       const ev = metMeet({ ...body, status: 'confirmed', calendarId: decodeURIComponent(m[1]) }, !!body.conferenceData?.createRequest)
       delete ev.conferenceData?.createRequest?.requestId
       google.events.set(body.id, ev); google.aangemaakt++
+      google.aanmaken.push({ id: body.id, sendUpdates: url.searchParams.get('sendUpdates') })
       if (google.verliesAntwoord) { google.verliesAntwoord = false; throw new TypeError('fetch failed') }
       return json(ev)
     }

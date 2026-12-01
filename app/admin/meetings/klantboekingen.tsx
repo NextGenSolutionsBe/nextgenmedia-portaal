@@ -63,7 +63,7 @@ export function KlantboekingenTab() {
           <li>Enkel tussen 11:00 en 17:00 Belgische tijd; laatste startuur 16:30.</li>
           <li>Enkel momenten binnen de werkuren van de agenda die vrij zijn in Google en in de agenda van de app. De klant ziet nooit wat er gepland staat.</li>
           <li>Lukt een van die controles niet, dan kan er niet geboekt worden.</li>
-          <li>De klant krijgt een bevestiging met een persoonlijke link om te verplaatsen of te annuleren, de uitnodiging van Google en 24 uur vooraf een herinnering.</li>
+          <li>De klant krijgt een bevestiging met de uitnodiging voor de agenda en een persoonlijke link om te verplaatsen of te annuleren, en 24 uur vooraf een herinnering.</li>
         </ul>
       </section>
 

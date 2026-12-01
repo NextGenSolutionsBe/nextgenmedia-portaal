@@ -342,6 +342,7 @@ export type MeetingStatusVelden = {
   clickup_status: string; clickup_fout?: string | null; herinnering_aan: boolean
   uitnodiging_status?: string | null
   met_meet?: boolean | null
+  bevestiging_status?: string | null
 }
 export type HerinneringStatusVelden = { status: string; gepland_voor: string; fout?: string | null; verzonden_op?: string | null } | null
 
@@ -358,9 +359,11 @@ export function stapMeet(m: MeetingStatusVelden): StapWeergave {
   if (m.google_status === 'ok') return { label: 'Meet-link ontbreekt', toon: 'fout' }
   return { label: 'Meet wacht op agenda', toon: 'neutraal' }
 }
-/** De uitnodiging verstuurt Google zelf, bij het aanmaken van de afspraak. */
+/** De uitnodiging: van de app (sinds 1 dec 2026) of, bij meetings van vroeger, van Google. */
 export function stapUitnodiging(m: MeetingStatusVelden): StapWeergave {
   if (m.status === 'geannuleerd') return { label: 'Uitnodiging vervallen', toon: 'neutraal' }
+  // Klantboeking: het agendabestand zit in de bevestiging.
+  if (m.uitnodiging_status === 'in_bevestiging') return m.bevestiging_status === 'verzonden' ? { label: 'In de bevestiging', toon: 'ok' } : { label: 'Met de bevestiging', toon: 'neutraal' }
   if (m.uitnodiging_status === 'verzonden' || (!m.uitnodiging_status && m.google_status === 'ok')) return { label: 'Uitnodiging verstuurd', toon: 'ok' }
   if (m.uitnodiging_status === 'mislukt' || m.google_status === 'fout') return { label: 'Uitnodiging niet verstuurd', toon: 'fout' }
   return { label: 'Uitnodiging wacht', toon: 'bezig' }
