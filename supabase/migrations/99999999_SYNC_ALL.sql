@@ -10262,3 +10262,18 @@ create table if not exists public.planning_controles (
   primary key (persoon_id, datum)
 );
 alter table public.planning_controles enable row level security;
+
+-- ── Uitnodiging van de app en links bij taken (1 dec 2026) ─────────────────
+-- Meetings: de app stuurt de uitnodiging zelf vanaf het adres van de organisator
+-- (uitnodiging_via = 'app'); meetings van vroeger blijven via Google ('google' of leeg).
+-- Agenda: een bijlage kan ook een link naar een website zijn (url, zonder bestand).
+-- Additief; geen bestaande data gewijzigd.
+ALTER TABLE public.klant_meetings ADD COLUMN IF NOT EXISTS uitnodiging_via text;
+ALTER TABLE public.klant_meetings ADD COLUMN IF NOT EXISTS uitnodiging_fout text;
+ALTER TABLE public.ag_bijlagen ADD COLUMN IF NOT EXISTS url text;
+ALTER TABLE public.ag_bijlagen ALTER COLUMN pad DROP NOT NULL;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ag_bijlagen_pad_of_url') THEN
+    ALTER TABLE public.ag_bijlagen ADD CONSTRAINT ag_bijlagen_pad_of_url CHECK (pad IS NOT NULL OR url IS NOT NULL);
+  END IF;
+END $$;

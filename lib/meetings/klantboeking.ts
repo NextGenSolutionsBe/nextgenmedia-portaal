@@ -155,6 +155,8 @@ export function bevestigingsMail(b: {
   organisator?: { naam: string | null; email: string | null } | null
   /** Geboekt in de klantapp: beheren gebeurt daar, niet via een losse link. */
   viaKlantapp?: boolean
+  /** De uitnodiging zit als agendabestand in deze mail (sinds 1 dec 2026), niet meer apart van Google. */
+  metAgendabestand?: boolean
 }): { onderwerp: string; tekst: string; ctaTekst: string; ctaLink: string } {
   const org = b.organisator?.naam
     ? `Je spreekt met ${b.organisator.naam}${b.organisator.email ? ` (${b.organisator.email})` : ''} van NextGenMedia.`
@@ -167,7 +169,9 @@ export function bevestigingsMail(b: {
     b.onderwerp ? `Onderwerp: ${b.onderwerp}` : null,
     b.meetUrl ? `Je neemt deel via Google Meet:\n${b.meetUrl}` : 'De Google Meet-link volgt in de agenda-uitnodiging.',
     org,
-    'Je krijgt ook een uitnodiging van Google Agenda. De dag ervoor sturen we je nog een korte herinnering.',
+    b.metAgendabestand
+      ? 'De uitnodiging voor je agenda zit in de bijlage. De dag ervoor sturen we je nog een korte herinnering.'
+      : 'Je krijgt ook een uitnodiging van Google Agenda. De dag ervoor sturen we je nog een korte herinnering.',
     b.viaKlantapp
       ? `Past het toch niet? Verplaats of annuleer je meeting in je klantapp, onder Meeting boeken:\n${b.beheerUrl}`
       : `Past het toch niet? Verplaats of annuleer je meeting via deze persoonlijke link:\n${b.beheerUrl}`,

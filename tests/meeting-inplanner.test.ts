@@ -196,6 +196,11 @@ async function main() {
     const mail = resend.verstuurd[resend.verstuurd.length - 1]
     assert.match(mail.subject, /^Bevestigd: meeting met NextGenMedia op /)
     assert.ok(String(mail.text).includes(token))
+    // Sinds 1 dec 2026: de uitnodiging zit als agendabestand in de bevestiging, met de organisator als afzender in de agenda.
+    const bijlage = (mail.attachments as { content: string; content_type?: string }[] | undefined)?.[0]
+    assert.match(String(bijlage?.content_type), /method=REQUEST/)
+    assert.match(Buffer.from(String(bijlage?.content), 'base64').toString('utf8').replace(/\r\n /g, ''), /ORGANIZER;CN="[^"]+":mailto:bram@nextgenmedia\.be/)
+    assert.match(String(mail.text), /De uitnodiging voor je agenda zit in de bijlage\./)
     assert.ok(!tabellen.email_messages.some((e) => String(e.body ?? '').includes(token))) // niet in het logboek
     // Herhaling (time-out, dubbele klik): niets dubbel.
     const z = await boekKlantmeeting(db, { aanvraag_sleutel: sleutel, naam: 'Jan Janssens', email: 'jan@voorbeeld.be', start: slots[1] })
@@ -271,16 +276,23 @@ async function main() {
     await assert.rejects(verplaatsViaLink(db, m, token, zoneNaarIso(dag(overUren(30)), '14:00')), (e: unknown) => e instanceof BoekingFout && e.publiek === KB_MIN_VOORAF_TEKST)
   })
 
-  await test('18. Annuleren via de link: afspraak en herinnering mee, niets naar ClickUp, geen extra mail van de app', async () => {
+  // Sinds 1 dec 2026 stuurt de app de uitnodiging en dus ook de annulering (vanaf het adres van de organisator),
+  // in de plaats van Google. Het blijft één mail: Google stuurt zelf niets meer.
+  await test('18. Annuleren via de link: afspraak en herinnering mee, niets naar ClickUp, één annulering van de organisator (Google stuurt niets)', async () => {
     let m = (await meetingVoorToken(db, token))!
     const voor = resend.verstuurd.length
     m = await annuleerViaLink(db, m)
     assert.equal(m.status, 'geannuleerd')
     assert.equal(google.events.get(m.google_event_id!)!.status, 'cancelled')
+    assert.equal(google.verwijderd.find((x) => x.id === m.google_event_id)?.sendUpdates, 'none')
     assert.equal(m.clickup_status, 'overgeslagen')
     assert.equal(clickup.verzoeken, 0)
     assert.ok(tabellen.klant_meeting_herinneringen.filter((h) => h.meeting_id === m.id).every((h) => h.status !== 'gepland'))
-    assert.equal(resend.verstuurd.length, voor)
+    assert.equal(resend.verstuurd.length, voor + 1)
+    const annulering = resend.verstuurd[resend.verstuurd.length - 1]
+    assert.match(String(annulering.subject), /^Geannuleerd:/)
+    assert.match(String(annulering.from), /<bram@nextgenmedia\.be>$/)
+    assert.match(String((annulering.attachments as { content_type?: string }[] | undefined)?.[0]?.content_type), /method=CANCEL/)
     assert.equal(publiekeWeergave(m).magAnnuleren, false)
     // Het moment is weer vrij.
     assert.ok((await berekenVrijeSlots(db, { vers: true })).slots.includes(slots[20]))

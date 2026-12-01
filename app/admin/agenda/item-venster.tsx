@@ -5,18 +5,19 @@ import dynamic from 'next/dynamic'
 import type { Editor } from '@tiptap/react'
 import { toast } from 'sonner'
 import {
-  Check, Flag, Loader2, Trash2, Video, MapPin, Lock, Plus, Tag, Users, Building2, ListTree, Palette, CalendarClock, ChevronRight, Search, Paperclip, FileText, FilePlus2, Clock, Repeat,
+  Check, Flag, Loader2, Trash2, Video, MapPin, Lock, Plus, Tag, Users, Building2, ListTree, Palette, CalendarClock, ChevronRight, Search, Paperclip, FileText, FilePlus2, Clock, Repeat, Link2,
 } from 'lucide-react'
 import { dag, uur, zoneNaarIso, plusDagen, vandaag, enkelDeadline, snelleDeadlines, type Item } from '@/lib/agenda/model'
 import { zoekVeld } from '@/lib/zoekveld'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
-import { createClient } from '@/lib/supabase/client'
 import { actie, api, padVan, Lade, Popover, PersonenLijst, KleurKeuze, Schakel, MapKiezer, MapLabel, WieKiezer, labelVoorstel, focusRing, ApiFout, type BoomData } from './gedeeld'
 import { DeadlineLabel, KLAAR_STIJL } from './kalender'
 import { DeadlineVerschuiven } from '@/components/admin/deadline-verschuiven'
 import { volgendeKeer } from '@/lib/agenda/herhaling'
 import { HerhaalKeuze, itemDatum, langeDag } from './herhaal-keuze'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
+import { laadTaakBestandOp, voegTaakLinkToe, LinkInvoer, uitPlaksel } from './bijlagen'
+import { isBeeld, linkNaam } from '@/lib/agenda/bijlagen'
 import type { DocNode } from '@/lib/agenda/doc-opmaak'
 
 // De editor (TipTap) pas laden als een taak opengaat.
@@ -25,7 +26,7 @@ const RijkeEditor = dynamic(() => import('./rijke-editor').then((m) => m.RijkeEd
   loading: () => <div className="py-6 flex justify-center"><Loader2 className="h-4 w-4 animate-spin text-gray-400" /></div>,
 })
 
-type Bijlage = { id: string; naam: string; type: string | null; grootte: number | null; geupload_door: string | null; created_at: string }
+type Bijlage = { id: string; naam: string; type: string | null; grootte: number | null; geupload_door: string | null; created_at: string; url?: string | null }
 type TaakDoc = { id: string; titel: string; updated_at: string; bijgewerkt_door: string | null }
 type Detail = { item: Item; beschrijving_json?: DocNode | null; subtaken: Item[]; ouder: { id: string; titel: string } | null; gemaakt_door: string | null; gemaakt_op: string; bijlagen: Bijlage[]; docs: TaakDoc[]; voorlopig?: true }
 
@@ -577,24 +578,28 @@ export function LijstKiezer({ boom, gekozen, onKies, zonder = 'Enkel in de agend
 
 const grootteTekst = (b: number | null) => (!b ? '' : b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} kB` : `${(b / 1024 / 1024).toFixed(1).replace('.', ',')} MB`)
 
-/** Bestanden en documenten bij een taak: opladen (rechtstreeks naar de opslag), bekijken, weghalen. */
+/**
+ * Bestanden, links en documenten bij een taak: opladen (rechtstreeks naar de opslag), een link naar een
+ * website, een screenshot plakken, foto's als voorbeeld, weghalen (het bestand zelf blijft bewaard).
+ */
 function Bijlagen({ d, mag, magToevoegen, herlaad, onDoc }: { d: Detail; mag: boolean; magToevoegen: boolean; herlaad: () => void; onDoc: (id: string) => void }) {
   const [bezig, setBezig] = useState<string | null>(null)
+  const [linkOpen, setLinkOpen] = useState(false)
   const invoer = useRef<HTMLInputElement>(null)
-  const laadOp = async (bestanden: FileList | null) => {
-    if (!bestanden?.length) return
-    for (const f of Array.from(bestanden)) {
+  const laadOp = async (bestanden: FileList | File[] | null) => {
+    const lijst = bestanden ? Array.from(bestanden) : []
+    if (!lijst.length) return
+    for (const f of lijst) {
       setBezig(f.name)
-      try {
-        const j = await actie<{ ok: true; pad: string; token: string; bucket: string }>({ actie: 'bijlage.upload', item_id: d.item.id, naam: f.name, grootte: f.size, type: f.type })
-        const { error } = await createClient().storage.from(j.bucket).uploadToSignedUrl(j.pad, j.token, f, { contentType: f.type || 'application/octet-stream', upsert: false })
-        if (error) throw new Error(error.message)
-        await actie({ actie: 'bijlage.bewaar', item_id: d.item.id, pad: j.pad, naam: f.name, grootte: f.size, type: f.type })
-      } catch (e) { toast.error(`${f.name}: ${e instanceof Error ? e.message : 'opladen mislukt'}`) }
+      try { await laadTaakBestandOp(d.item.id, f) } catch (e) { toast.error(`${f.name}: ${e instanceof Error ? e.message : 'opladen mislukt'}`) }
     }
     setBezig(null)
     if (invoer.current) invoer.current.value = ''
     herlaad()
+  }
+  const link = async (url: string, naam: string | null) => {
+    setBezig(naam || linkNaam(url))
+    try { await voegTaakLinkToe(d.item.id, url, naam); setLinkOpen(false); herlaad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Link toevoegen mislukt') } finally { setBezig(null) }
   }
   const weg = async (b: Bijlage) => {
     if (!confirm(`"${b.naam}" uit deze taak halen?`)) return
@@ -603,45 +608,84 @@ function Bijlagen({ d, mag, magToevoegen, herlaad, onDoc }: { d: Detail; mag: bo
   const nieuwDoc = async () => {
     try { const r = await actie({ actie: 'doc.nieuw', item_id: d.item.id, titel: `Notities: ${d.item.titel}`.slice(0, 300) }); if (r.id) onDoc(r.id) } catch (e) { toast.error(e instanceof Error ? e.message : 'Aanmaken mislukt') }
   }
+  // Een screenshot of een link plakken (Cmd/Ctrl+V) in dit blok.
+  const plak = (e: React.ClipboardEvent) => {
+    if (!mag || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+    const p = uitPlaksel(e)
+    if (p.bestanden.length) { e.preventDefault(); laadOp(p.bestanden) } else if (p.link) { e.preventDefault(); link(p.link, null) }
+  }
+  const beelden = d.bijlagen.filter((b) => !b.url && isBeeld(b))
+  const links = d.bijlagen.filter((b) => !!b.url)
+  const bestanden = d.bijlagen.filter((b) => !b.url && !isBeeld(b))
   const leeg = !d.bijlagen.length && !d.docs.length
+  const opVal = (e: React.DragEvent) => { e.preventDefault(); if (mag) laadOp(e.dataTransfer.files) }
   if (leeg && !mag) return null
+  const verwijderKnop = (b: Bijlage) => mag && <button type="button" onClick={() => weg(b)} aria-label={`${b.naam} weghalen`} className={`h-7 w-7 rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-600 flex items-center justify-center shrink-0 ${focusRing}`}><Trash2 className="h-3.5 w-3.5" /></button>
   return (
-    <div>
-      <div className="flex items-center justify-between mb-1.5">
-        <div className="label-mono text-[10px] uppercase text-gray-500">Bijlagen en documenten {!leeg && <span className="text-gray-400">· {d.bijlagen.length + d.docs.length}</span>}</div>
+    <div onPaste={plak}>
+      <div className="flex items-center justify-between mb-1.5 gap-2">
+        <div className="label-mono text-[10px] uppercase text-gray-500">Bestanden en links {!leeg && <span className="text-gray-400">· {d.bijlagen.length + d.docs.length}</span>}</div>
         {mag && (
-          <div className="flex gap-1.5">
+          <div className="flex flex-wrap justify-end gap-1.5">
             {magToevoegen && <button type="button" onClick={nieuwDoc} className="btn-secondary !py-1 !px-2.5 !text-xs"><FilePlus2 className="h-3.5 w-3.5" />Document</button>}
+            <button type="button" onClick={() => setLinkOpen(true)} className="btn-secondary !py-1 !px-2.5 !text-xs"><Link2 className="h-3.5 w-3.5" />Link</button>
             <button type="button" disabled={!!bezig} onClick={() => invoer.current?.click()} className="btn-secondary !py-1 !px-2.5 !text-xs">{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />}Bestand</button>
             <input ref={invoer} type="file" multiple className="hidden" onChange={(e) => laadOp(e.target.files)} />
           </div>
         )}
       </div>
+      {linkOpen && mag && <div className="mb-1.5"><LinkInvoer bezig={!!bezig} onSluit={() => setLinkOpen(false)} onToevoegen={link} /></div>}
       {leeg ? (
         <button type="button" disabled={!mag || !!bezig} onClick={() => invoer.current?.click()}
-          onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); laadOp(e.dataTransfer.files) }}
+          onDragOver={(e) => e.preventDefault()} onDrop={opVal}
           className="w-full rounded-xl border border-dashed border-gray-200 px-4 py-5 text-sm text-gray-400 hover:border-gray-400 text-center">
-          {bezig ? `Opladen: ${bezig}…` : 'Sleep hier een pdf, xml, Word- of Excelbestand, of klik om te kiezen'}
+          {bezig ? `Bezig: ${bezig}…` : 'Sleep hier een pdf, foto (png, jpg), Word- of Excelbestand, of klik om te kiezen. Een link naar een website voeg je toe met Link; een screenshot kan je plakken.'}
         </button>
       ) : (
-        <ul className="divide-y divide-gray-100 rounded-xl border border-gray-100" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); if (mag) laadOp(e.dataTransfer.files) }}>
-          {d.docs.map((x) => (
-            <li key={x.id} className="flex items-center gap-2.5 px-3 py-2">
-              <FileText className="h-4 w-4 text-gray-500 shrink-0" />
-              <button type="button" onClick={() => onDoc(x.id)} className="flex-1 min-w-0 text-left text-sm truncate hover:underline">{x.titel}</button>
-              <span className="text-[11px] text-gray-400 shrink-0">document</span>
-            </li>
-          ))}
-          {d.bijlagen.map((b) => (
-            <li key={b.id} className="flex items-center gap-2.5 px-3 py-2">
-              <Paperclip className="h-4 w-4 text-gray-500 shrink-0" />
-              <a href={`/api/admin/agenda?bijlage=${b.id}`} target="_blank" rel="noopener noreferrer" className="flex-1 min-w-0 text-sm truncate hover:underline" title={b.naam}>{b.naam}</a>
-              <span className="text-[11px] text-gray-400 shrink-0 hidden sm:inline">{grootteTekst(b.grootte)}{b.geupload_door ? ` · ${b.geupload_door.split(' ')[0]}` : ''}</span>
-              {mag && <button type="button" onClick={() => weg(b)} aria-label={`${b.naam} weghalen`} className={`h-7 w-7 rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-600 flex items-center justify-center shrink-0 ${focusRing}`}><Trash2 className="h-3.5 w-3.5" /></button>}
-            </li>
-          ))}
-          {bezig && <li className="px-3 py-2 text-xs text-gray-500 flex items-center gap-2"><Loader2 className="h-3.5 w-3.5 animate-spin" />Opladen: {bezig}…</li>}
-        </ul>
+        <div className="space-y-2" onDragOver={(e) => e.preventDefault()} onDrop={opVal}>
+          {beelden.length > 0 && (
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+              {beelden.map((b) => (
+                <div key={b.id} className="group relative rounded-xl border border-gray-100 overflow-hidden bg-gray-50">
+                  <a href={`/api/admin/agenda?bijlage=${b.id}`} target="_blank" rel="noopener noreferrer" title={b.naam} className="block">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={`/api/admin/agenda?bijlage=${b.id}`} alt={b.naam} loading="lazy" className="h-20 w-full object-cover" />
+                    <span className="block px-1.5 py-1 text-[11px] text-gray-600 truncate">{b.naam}</span>
+                  </a>
+                  {mag && <button type="button" onClick={() => weg(b)} aria-label={`${b.naam} weghalen`} className={`absolute top-1 right-1 h-6 w-6 rounded-lg bg-white/90 text-gray-500 hover:text-red-600 flex items-center justify-center shadow-sm [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 ${focusRing}`}><Trash2 className="h-3 w-3" /></button>}
+                </div>
+              ))}
+            </div>
+          )}
+          {(d.docs.length > 0 || links.length > 0 || bestanden.length > 0 || bezig) && (
+            <ul className="divide-y divide-gray-100 rounded-xl border border-gray-100">
+              {d.docs.map((x) => (
+                <li key={x.id} className="flex items-center gap-2.5 px-3 py-2">
+                  <FileText className="h-4 w-4 text-gray-500 shrink-0" />
+                  <button type="button" onClick={() => onDoc(x.id)} className="flex-1 min-w-0 text-left text-sm truncate hover:underline">{x.titel}</button>
+                  <span className="text-[11px] text-gray-400 shrink-0">document</span>
+                </li>
+              ))}
+              {links.map((b) => (
+                <li key={b.id} className="flex items-center gap-2.5 px-3 py-2">
+                  <Link2 className="h-4 w-4 text-gray-500 shrink-0" />
+                  <a href={b.url!} target="_blank" rel="noopener noreferrer nofollow" className="flex-1 min-w-0 text-sm truncate hover:underline" title={b.url!}>{b.naam}</a>
+                  <span className="text-[11px] text-gray-400 shrink-0 hidden sm:inline">{linkNaam(b.url!)}{b.geupload_door ? ` · ${b.geupload_door.split(' ')[0]}` : ''}</span>
+                  {verwijderKnop(b)}
+                </li>
+              ))}
+              {bestanden.map((b) => (
+                <li key={b.id} className="flex items-center gap-2.5 px-3 py-2">
+                  <Paperclip className="h-4 w-4 text-gray-500 shrink-0" />
+                  <a href={`/api/admin/agenda?bijlage=${b.id}`} target="_blank" rel="noopener noreferrer" className="flex-1 min-w-0 text-sm truncate hover:underline" title={b.naam}>{b.naam}</a>
+                  <span className="text-[11px] text-gray-400 shrink-0 hidden sm:inline">{grootteTekst(b.grootte)}{b.geupload_door ? ` · ${b.geupload_door.split(' ')[0]}` : ''}</span>
+                  {verwijderKnop(b)}
+                </li>
+              ))}
+              {bezig && <li className="px-3 py-2 text-xs text-gray-500 flex items-center gap-2"><Loader2 className="h-3.5 w-3.5 animate-spin" />Bezig: {bezig}…</li>}
+            </ul>
+          )}
+        </div>
       )}
     </div>
   )

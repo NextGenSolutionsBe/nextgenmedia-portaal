@@ -10,6 +10,8 @@ import { clickupTaakIdUit } from '@/lib/clickup'
 import { controleerAgenda } from '@/lib/sales/google-calendar'
 import { valideerMeeting, naamZonderKlant, lijktOp, klantAdres } from '@/lib/meetings/model'
 import { leesMeetingSoort } from '@/lib/sparrapport/model'
+import { EIGEN_UITNODIGING } from '@/lib/meetings/uitnodiging'
+import { organisatorVan } from '@/lib/meetings/uitnodiging-server'
 import {
   stapGoogle, stapClickup, planHerinnering, bestaatGoogleAfspraak, controleerKoppelingen, type MeetingRij, type HerinneringRij,
 } from '@/lib/meetings/server'
@@ -47,13 +49,18 @@ export async function GET(req: NextRequest) {
     const orgAgenda = req.nextUrl.searchParams.get('organisator')
     if (orgAgenda !== null) {
       if (!UUID.test(orgAgenda)) return NextResponse.json({ error: 'Ongeldige agenda' }, { status: 400 })
-      const { data: k } = await admin.from('sales_calendar_connections').select('name, account_email, calendar_id').eq('id', orgAgenda).maybeSingle()
+      const { data: k } = await admin.from('sales_calendar_connections').select('name, account_email, calendar_id, signature_email').eq('id', orgAgenda).maybeSingle()
       if (!k) return NextResponse.json({ error: 'Agenda niet gevonden' }, { status: 404 })
-      const g = await controleerAgenda(orgAgenda)
+      const [g, van] = await Promise.all([
+        controleerAgenda(orgAgenda),
+        // Sinds 1 dec 2026 stuurt de app de uitnodiging, in naam van wie bij deze agenda hoort.
+        organisatorVan(admin, { organisator_naam: String(k.name ?? '').split(/\s+[—-]\s+/)[0] || null, organisator_email: (k.signature_email as string | null) ?? null }),
+      ])
       const account = (k.account_email as string | null) ?? null
       return NextResponse.json({
         agenda: g.ok ? g.naam : (k.name as string),
         account,
+        van: EIGEN_UITNODIGING ? van : null,
         // Organisator is het Google-account van info@ zelf, of diens agenda.
         viaInfo: [account, k.calendar_id].some((x) => String(x ?? '').toLowerCase() === 'info@nextgenmedia.be'),
       })

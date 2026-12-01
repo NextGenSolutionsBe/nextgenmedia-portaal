@@ -10,6 +10,7 @@ import type { Bezet } from '@/lib/agenda/team'
 import { afwezigheidInBereik } from '@/lib/team/medewerkers-server'
 import { MAX_VERPLAATS } from '@/lib/agenda/dag-afsluiten'
 import { schoonDocJson, vulDocAan, BEELD_PAD, BEELD_TYPES, MAX_BEELD, type DocNode } from '@/lib/agenda/doc-opmaak'
+import { MAX_BIJLAGE_MB, VERBODEN_BESTAND, leesLink, linkTitel } from '@/lib/agenda/bijlagen'
 import {
   kijkerVan, laadZicht, boomVoor, metToegewezen, meetingsInBereik, shootsInBereik, metMeetingStatus, itemsInBereik, itemZichtbaar, docZichtbaar, laadPersonen, laadLabels, alleRijen,
   ITEM_VELDEN, type Kijker, type Zicht, type RuwItem,
@@ -194,7 +195,7 @@ async function eenItem(admin: Admin, k: Kijker, id: string) {
     laadZicht(admin, k),
     haalItem(),
     admin.from('ag_items').select(ITEM_VELDEN).eq('parent_id', id).is('verwijderd_op', null).order('created_at').limit(300),
-    admin.from('ag_bijlagen').select('id, naam, type, grootte, geupload_door, created_at').eq('item_id', id).is('verwijderd_op', null).order('created_at'),
+    leesBijlagen(admin, id),
     admin.from('ag_docs').select('id, titel, updated_at, bijgewerkt_door').eq('item_id', id).is('verwijderd_op', null).order('created_at'),
   ])
   if (!data) throw new Error('Dit item bestaat niet meer.')
@@ -260,10 +261,15 @@ async function docBeeldOpenen(admin: Admin, k: Kijker, pad: string) {
 /** Een bijlage bekijken of downloaden: een kortlevende link, enkel voor wie de taak ziet. */
 async function bijlageOpenen(admin: Admin, k: Kijker, id: string) {
   if (!isUuid(id)) return fout('Onbekende bijlage')
-  const { data: b } = await admin.from('ag_bijlagen').select('id, item_id, pad, naam').eq('id', id).is('verwijderd_op', null).maybeSingle()
+  const { data: b } = await admin.from('ag_bijlagen').select('*').eq('id', id).is('verwijderd_op', null).maybeSingle()
   if (!b) return fout('Deze bijlage bestaat niet meer.', 404)
   const z = await laadZicht(admin, k)
   await zichtbaarItem(admin, z, b.item_id)
+  // Een link: nog eens nagekeken (enkel http(s)) en dan erheen.
+  if (!b.pad) {
+    const url = leesLink(b.url)
+    return url ? NextResponse.redirect(url) : fout('Deze link is niet geldig.', 400)
+  }
   const { data, error } = await admin.storage.from(BIJLAGE_BUCKET).createSignedUrl(b.pad, 120, { download: false })
   if (error || !data?.signedUrl) return fout('De bijlage kon niet geopend worden.', 500)
   return NextResponse.redirect(data.signedUrl)
@@ -317,7 +323,7 @@ const ACTIE_RECHT: Record<string, Actie> = {
   'label.bewaar': 'instellingen', 'label.verwijder': 'instellingen', 'klantkleur': 'instellingen',
   'delen': 'bekijken', 'clickup.koppel': 'bekijken', 'clickup.ontkoppel': 'bekijken', 'clickup.nu': 'bekijken',
   'mail.plan': 'toevoegen', 'mail.negeer': 'bekijken', 'mail.terug': 'bekijken',
-  'bijlage.upload': 'aanpassen', 'bijlage.bewaar': 'aanpassen', 'bijlage.verwijder': 'aanpassen',
+  'bijlage.upload': 'aanpassen', 'bijlage.bewaar': 'aanpassen', 'bijlage.verwijder': 'aanpassen', 'bijlage.link': 'aanpassen',
   'inspreek.lees': 'toevoegen',
   'meeting.klaar': 'aanpassen',
 }
@@ -761,9 +767,16 @@ function deelnemersTekst(org: unknown, deelnemers: unknown): string | null {
 // ── Bijlagen bij een taak (pdf, xml, Word, Excel, foto's …) ─────────────────
 
 const BIJLAGE_BUCKET = 'agenda'
-const MAX_BIJLAGE = 50 * 1024 * 1024
+const MAX_BIJLAGE = MAX_BIJLAGE_MB * 1024 * 1024
 // Geen programma's, scripts of webpagina's.
-const VERBODEN = /\.(exe|msi|bat|cmd|com|scr|ps1|sh|js|mjs|vbs|jar|apk|dmg|app|html?|php|svgz)$/i
+const VERBODEN = VERBODEN_BESTAND
+
+/** Bijlagen van een taak; zonder de kolom url (vóór de migratie) gewoon zonder links. */
+async function leesBijlagen(admin: Admin, itemId: string) {
+  const r = await admin.from('ag_bijlagen').select('id, naam, type, grootte, geupload_door, created_at, url').eq('item_id', itemId).is('verwijderd_op', null).order('created_at')
+  if (!r.error) return r
+  return admin.from('ag_bijlagen').select('id, naam, type, grootte, geupload_door, created_at').eq('item_id', itemId).is('verwijderd_op', null).order('created_at')
+}
 const veiligeNaam = (n: string) => n.normalize('NFKD').replace(/[^\w.\- ]+/g, '').replace(/\s+/g, '-').slice(-120) || 'bestand'
 
 async function bijlageActie(c: Ctx, actie: string, b: Record<string, unknown>) {
@@ -797,6 +810,18 @@ async function bijlageActie(c: Ctx, actie: string, b: Record<string, unknown>) {
       grootte: Number((bestand.metadata as { size?: number } | null)?.size ?? b.grootte) || null, persoon_id: k.persoonId, geupload_door: k.naam,
     }).select('id').single()
     if (error) throw new Error(error.message)
+    await admin.from('ag_items').update({ in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', item.id)
+    return { ok: true, id: data?.id }
+  }
+  if (actie === 'bijlage.link') {
+    // Een link naar een website (Drive, WeTransfer, Figma, een webpagina …): enkel http(s).
+    const item = await zichtbaarItem(admin, z, b.item_id)
+    const url = leesLink(b.url)
+    if (!url) throw new Error('Dat is geen geldige link. Begin met https:// of www.')
+    const { data, error } = await admin.from('ag_bijlagen').insert({
+      item_id: item.id, pad: null, url, naam: linkTitel(url, b.naam), type: 'link', grootte: null, persoon_id: k.persoonId, geupload_door: k.naam,
+    }).select('id').single()
+    if (error) throw new Error(/url|pad/.test(error.message) ? 'Links bij taken zijn nog niet klaar in de databank.' : error.message)
     await admin.from('ag_items').update({ in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', item.id)
     return { ok: true, id: data?.id }
   }

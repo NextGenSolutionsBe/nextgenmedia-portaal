@@ -16,6 +16,8 @@ import {
 import { isEmail, type Persoon } from '@/lib/meetings/model'
 import { vasteBlokkenVoor } from '@/lib/agenda/team-server'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
+import { viaApp } from '@/lib/meetings/uitnodiging'
+import { uitnodigingBijlage } from '@/lib/meetings/uitnodiging-server'
 
 /**
  * Klantboeking — server. Klanten boeken zelf een gratis meeting: via de publieke
@@ -261,10 +263,12 @@ export async function stuurBevestiging(admin: Admin, m: MeetingRij, beheer: Behe
   const [ontvanger, ...kopie] = m.klant_ontvangers
   if (!ontvanger) return bewaarMeeting(admin, m.id, { bevestiging_status: 'mislukt', bevestiging_fout: 'Geen e-mailadres.' })
   const url = beheer.soort === 'link' ? beheerUrl(beheer.token) : klantappUrl()
+  // Uitnodiging via de app: het agendabestand (organisator = het eigen nextgenmedia.be-adres) zit in deze bevestiging.
+  const bijlage = viaApp(m) ? await uitnodigingBijlage(admin, m) : null
   const mail = bevestigingsMail({
     naam: ontvanger.naam || m.klant_naam, startsAt: m.starts_at, meetUrl: m.meet_url, beheerUrl: url, verplaatst,
     onderwerp: m.boeker_reden ?? null, organisator: { naam: m.organisator_naam, email: m.organisator_email },
-    viaKlantapp: beheer.soort === 'klantapp',
+    viaKlantapp: beheer.soort === 'klantapp', metAgendabestand: !!bijlage,
   })
   await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven
   const html = buildEmailHtml({ bodyText: mail.tekst, ctaText: mail.ctaTekst, ctaLink: mail.ctaLink })
@@ -273,6 +277,7 @@ export async function stuurBevestiging(admin: Admin, m: MeetingRij, beheer: Behe
   const res = await sendEmail({
     to: ontvanger.email, cc: kopie.map((p) => p.email).filter((e) => e && e !== ontvanger.email),
     subject: mail.onderwerp, text: mail.tekst, html, replyTo: m.organisator_email || null, idempotencyKey: sleutel,
+    ...(bijlage ? { attachments: [bijlage] } : {}),
   })
   try {
     await admin.from('email_messages').insert({

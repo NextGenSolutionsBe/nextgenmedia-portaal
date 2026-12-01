@@ -292,6 +292,53 @@ async function main() {
     assert.deepEqual(h?.ontvangers.map((p) => p.email), ['jan@gmail.com'])
   })
 
+  await test('18b. Met het adres van de organisator (1 dec 2026): de app stuurt uitnodiging, wijziging en annulering vanaf dat adres; Google stuurt niets', async () => {
+    const voor = resend.verstuurd.length
+    let { m } = await plan(await nieuweMeeting(72, { organisator_email: 'bram@nextgenmedia.be' }))
+    assert.equal(google.aanmaken.find((x) => x.id === m.google_event_id)?.sendUpdates, 'none')
+    assert.equal(m.uitnodiging_via, 'app')
+    assert.equal(m.uitnodiging_status, 'verzonden')
+    assert.deepEqual(m.uitnodiging_naar, ['rob@klant.be', 'sam@nextgenmedia.be'])
+    assert.equal(resend.verstuurd.length, voor + 1)
+    const uitn = resend.verstuurd[resend.verstuurd.length - 1]
+    assert.match(String(uitn.from), /<bram@nextgenmedia\.be>$/)
+    assert.match(String(uitn.subject), /^Uitnodiging: Contentplanning/)
+    assert.match(String(uitn.text), /^Beste Rob,/)
+    const ics = Buffer.from(String((uitn.attachments as { content: string }[])[0].content), 'base64').toString('utf8').replace(/\r\n /g, '')
+    assert.match(ics, /METHOD:REQUEST/)
+    assert.match(ics, /ORGANIZER;CN="[^"]+":mailto:bram@nextgenmedia\.be/)
+    assert.ok(ics.includes(m.meet_url!))
+    // Opnieuw de stap zonder wijziging: geen tweede uitnodiging.
+    m = await stapGoogle(db, m)
+    assert.equal(resend.verstuurd.length, voor + 1)
+    // Verplaatst: Google werkt bij zonder te mailen, de app stuurt de wijziging.
+    const nieuw = overUren(96)
+    m = await bewaarMeeting(db, m.id, { starts_at: nieuw, ends_at: new Date(new Date(nieuw).getTime() + 45 * 60e3).toISOString() })
+    m = await stapGoogle(db, m, { bijwerken: true })
+    assert.ok(google.patches.filter((p) => p.id === m.google_event_id).every((p) => p.sendUpdates === 'none'))
+    assert.equal(resend.verstuurd.length, voor + 2)
+    assert.match(String(resend.verstuurd[resend.verstuurd.length - 1].subject), /^Gewijzigd:/)
+    // Annuleren: Google annuleert zonder te mailen, de app stuurt de annulering.
+    m = await annuleer(db, m, 'bram@nextgenmedia.be', true)
+    assert.equal(google.verwijderd.find((x) => x.id === m.google_event_id)?.sendUpdates, 'none')
+    assert.equal(resend.verstuurd.length, voor + 3)
+    assert.match(String(resend.verstuurd[resend.verstuurd.length - 1].subject), /^Geannuleerd:/)
+    assert.ok(tabellen.email_messages.some((e) => e.kind === 'meeting_uitnodiging' && e.related_id === m.id))
+  })
+
+  await test('18c. Mailprovider weigert de uitnodiging: meeting staat in Google, uitnodiging mislukt met reden, opnieuw lukt', async () => {
+    resend.weiger = 'Domein niet geverifieerd'
+    let { m } = await plan(await nieuweMeeting(72, { organisator_email: 'bram@nextgenmedia.be' }))
+    assert.equal(m.google_status, 'ok')
+    assert.equal(m.uitnodiging_status, 'mislukt')
+    assert.match(String(m.uitnodiging_fout), /Domein niet geverifieerd/)
+    const voor = resend.verstuurd.length
+    m = await stapGoogle(db, m)
+    assert.equal(m.uitnodiging_status, 'verzonden')
+    assert.equal(m.uitnodiging_fout, null)
+    assert.equal(resend.verstuurd.length, voor + 1)
+  })
+
   await test('19. Koppeling met klant, project en een oud ClickUp-item blijft op de meeting; er gaat niets naar ClickUp', async () => {
     tabellen.clients = [{ id: 'c-era', company_name: 'ERA NOBIS', contact_name: 'Rob' }]
     tabellen.opdrachten = [{ id: 'p-web', titel: 'Website ERA NOBIS' }]

@@ -714,6 +714,8 @@ const meetAanvraag = (requestId: string) => ({ createRequest: { requestId, confe
  */
 export async function maakMeetingEvent(connectionId: string, opts: MeetingEventVelden & {
   eventId: string; meetRequestId: string; calendarId?: string | null; metMeet?: boolean
+  /** false = Google mailt de genodigden niet (de app stuurt zelf de uitnodiging). Standaard true. */
+  verwittigen?: boolean
 }): Promise<MeetingEvent> {
   const auth = await accessToken(connectionId)
   if (!auth) throw new AgendaNietGekoppeld()
@@ -729,7 +731,7 @@ export async function maakMeetingEvent(connectionId: string, opts: MeetingEventV
     ...(opts.metMeet === false ? {} : { conferenceData: meetAanvraag(opts.meetRequestId) }),
     reminders: popupMelding(GSM_MELDING_MIN),
   }
-  const res = await fetchMetLimiet(`${eventUrl(calendarId)}?conferenceDataVersion=1&sendUpdates=all`, {
+  const res = await fetchMetLimiet(`${eventUrl(calendarId)}?conferenceDataVersion=1&sendUpdates=${opts.verwittigen === false ? 'none' : 'all'}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -743,7 +745,7 @@ export async function maakMeetingEvent(connectionId: string, opts: MeetingEventV
     // In Google verwijderd: dezelfde id terug actief zetten met de juiste gegevens.
     return werkMeetingEventBij(connectionId, calendarId, opts.eventId, {
       summary: opts.summary, description: opts.description, startsAt: opts.startsAt, endsAt: opts.endsAt,
-      timezone: opts.timezone, attendees: opts.attendees, location: opts.location ?? '', status: 'confirmed',
+      timezone: opts.timezone, attendees: opts.attendees, location: opts.location ?? '', status: 'confirmed', verwittigen: opts.verwittigen,
       ...(opts.metMeet === false ? { geenMeet: true } : { nieuweMeetRequestId: `${opts.meetRequestId}-herstel` }),
     })
   }
@@ -798,6 +800,8 @@ export async function werkMeetingEventBij(connectionId: string, calendarId: stri
   /** De Meet-link van het event halen (meeting werd op locatie, zonder link). */
   geenMeet?: boolean
   status?: 'confirmed'
+  /** false = Google mailt de genodigden niet (de app stuurt zelf de update). Standaard true. */
+  verwittigen?: boolean
 }): Promise<MeetingEvent> {
   const auth = await accessToken(connectionId)
   if (!auth) throw new AgendaNietGekoppeld()
@@ -813,7 +817,7 @@ export async function werkMeetingEventBij(connectionId: string, calendarId: stri
   else if (velden.geenMeet) body.conferenceData = null
   // Elke wijziging zet ook de gsm-melding goed (oudere events hadden er geen).
   body.reminders = popupMelding(GSM_MELDING_MIN)
-  const res = await fetchMetLimiet(`${eventUrl(calendarId, eventId)}?conferenceDataVersion=1&sendUpdates=all`, {
+  const res = await fetchMetLimiet(`${eventUrl(calendarId, eventId)}?conferenceDataVersion=1&sendUpdates=${velden.verwittigen === false ? 'none' : 'all'}`, {
     method: 'PATCH',
     headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
