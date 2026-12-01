@@ -1,19 +1,25 @@
 'use client'
 
 import { useState, useTransition } from 'react'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { BEDRIJF_FILTERS, type BedrijfFilter } from '@/lib/bedrijven/model'
+import { blijftZichtbaar } from '@/lib/bedrijven/zijbalk-weergave'
 import { cn } from '@/lib/utils'
 
 /**
  * Eigen weergave: Agency (alles), Media of Solutions. Filtert de lijsten en het
  * Command Center op het bedrijf; "Algemeen" en wat nog geen bedrijf heeft,
  * blijft overal zichtbaar. In Agency staan de secties van NextGenMedia en
- * NextGenSolutions niet in de zijbalk. Enkel voor jezelf, onthouden per gebruiker.
+ * NextGenSolutions niet in de zijbalk; in Media of Solutions enkel de sectie van
+ * dat bedrijf. Enkel voor jezelf, onthouden per gebruiker.
+ *
+ * `links`: per weergave de links in de zijbalk. Staat de pagina waar je bent in
+ * de zijbalk, maar niet in de nieuwe weergave, dan ga je naar het Command Center.
  */
-export function BedrijfSchakelaar({ huidig, vast = false }: { huidig: BedrijfFilter; vast?: boolean }) {
+export function BedrijfSchakelaar({ huidig, vast = false, links }: { huidig: BedrijfFilter; vast?: boolean; links?: Record<BedrijfFilter, string[]> }) {
   const router = useRouter()
+  const pad = usePathname() ?? ''
   const [keuze, setKeuze] = useState<BedrijfFilter>(huidig)
   const [, start] = useTransition()
 
@@ -24,7 +30,8 @@ export function BedrijfSchakelaar({ huidig, vast = false }: { huidig: BedrijfFil
     try {
       const r = await fetch('/api/admin/bedrijven', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'weergave', bedrijf: b }) })
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Bewaren mislukt')
-      start(() => router.refresh())
+      if (links && !blijftZichtbaar(pad, links, b)) start(() => { router.push('/admin'); router.refresh() })
+      else start(() => router.refresh())
     } catch (e) {
       setKeuze(vorige)
       toast.error(e instanceof Error ? e.message : 'Bewaren mislukt')

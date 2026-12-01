@@ -2,6 +2,7 @@
 
 import { BedrijfSchakelaar } from './bedrijf-schakelaar'
 import type { BedrijfFilter } from '@/lib/bedrijven/model'
+import { sectieInWeergave } from '@/lib/bedrijven/zijbalk-weergave'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 
 import Link from 'next/link'
@@ -302,21 +303,28 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
     return typeof v === 'number' ? v : Number.MAX_SAFE_INTEGER
   }
   // Hoort een item in deze weergave? Wie aan één bedrijf vastzit, houdt zijn items zoals ze waren.
-  const inWeergave = (item: NavEntry): boolean => {
-    if (bedrijfVast || bedrijfFilter === 'alles') return true
+  const inWeergave = (item: NavEntry, filter: BedrijfFilter): boolean => {
+    if (bedrijfVast || filter === 'alles') return true
     if (item.alleenAgency) return false
-    return item.nietIn !== bedrijfFilter
+    return item.nietIn !== filter
   }
-  // Weergave Agency: de secties van NextGenMedia en NextGenSolutions staan er niet (30 nov 2026);
-  // weergave Media of Solutions: enkel de sectie van dat bedrijf.
-  const visibleSections = SECTIONS
-    .filter((s) => !s.bedrijf || s.bedrijf === bedrijfFilter)
+  // Weergave Agency: alles behalve de secties van NextGenMedia en NextGenSolutions (30 nov 2026).
+  // Weergave Media of Solutions (1 dec 2026): bovenaan Command Center, Agenda en Meeting Inplanner,
+  // daaronder enkel de sectie van dat bedrijf. Klanten & legal, Financieel, Team & partners en
+  // Overig horen bij Agency. Wie aan één bedrijf vastzit, houdt alles wat hij mag zien.
+  const sectiesVoor = (filter: BedrijfFilter) => SECTIONS
+    .filter((s) => sectieInWeergave(s, filter, bedrijfVast))
     .map((s) => ({
       title: s.title,
       open: s.open ?? false,
-      items: s.items.filter(canSee).filter(inWeergave).map((it, i) => [it, i] as const).sort((a, b) => (volgordeVan(a[0]) - volgordeVan(b[0])) || (a[1] - b[1])).map(([it]) => it),
+      items: s.items.filter(canSee).filter((it) => inWeergave(it, filter)).map((it, i) => [it, i] as const).sort((a, b) => (volgordeVan(a[0]) - volgordeVan(b[0])) || (a[1] - b[1])).map(([it]) => it),
     }))
     .filter((s) => s.items.length > 0)
+  const visibleSections = sectiesVoor(bedrijfFilter)
+  // Per weergave de links in de zijbalk: de schakelaar weet zo of de huidige pagina in de nieuwe weergave staat.
+  const linksPerWeergave = Object.fromEntries(
+    (['alles', 'nextgenmedia', 'nextgensolutions'] as BedrijfFilter[]).map((f) => [f, sectiesVoor(f).flatMap((s) => s.items.flatMap((it) => [it.href, ...(it.children ?? []).map((c) => c.href)]))]),
+  ) as Record<BedrijfFilter, string[]>
 
   const handleLogout = async () => {
     const supabase = createClient()
@@ -423,7 +431,7 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
           </Link>
         )}
 
-        <BedrijfSchakelaar huidig={bedrijfFilter} vast={bedrijfVast} />
+        <BedrijfSchakelaar huidig={bedrijfFilter} vast={bedrijfVast} links={linksPerWeergave} />
 
         {/* Navigation */}
         <nav className="flex-1 px-3 py-3 overflow-y-auto no-scrollbar">
