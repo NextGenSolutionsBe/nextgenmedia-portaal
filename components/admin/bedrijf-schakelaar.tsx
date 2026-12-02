@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useEffect, useState, useTransition } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { BEDRIJF_FILTERS, BEDRIJF_COOKIE, type BedrijfFilter } from '@/lib/bedrijven/model'
@@ -17,16 +17,26 @@ import { cn } from '@/lib/utils'
  * `links`: per weergave de links in de zijbalk. Staat de pagina waar je bent in
  * de zijbalk, maar niet in de nieuwe weergave, dan ga je naar het Command Center.
  */
-export function BedrijfSchakelaar({ huidig, vast = false, links }: { huidig: BedrijfFilter; vast?: boolean; links?: Record<BedrijfFilter, string[]> }) {
+export function BedrijfSchakelaar({ huidig, vast = false, links, onKies }: { huidig: BedrijfFilter; vast?: boolean; links?: Record<BedrijfFilter, string[]>; onKies?: (b: BedrijfFilter) => void }) {
   const router = useRouter()
   const pad = usePathname() ?? ''
   const [keuze, setKeuze] = useState<BedrijfFilter>(huidig)
-  const [, start] = useTransition()
+  const [bezig, start] = useTransition()
+  useEffect(() => { setKeuze(huidig) }, [huidig])
+  // Zolang de nieuwe weergave laadt: de pagina zachtjes gedimd met een balkje bovenaan (CSS op data-weergave-laden),
+  // zodat je meteen ziet dat de klik aankwam.
+  useEffect(() => {
+    try {
+      if (bezig) document.documentElement.dataset.weergaveLaden = '1'
+      else delete document.documentElement.dataset.weergaveLaden
+    } catch { /* */ }
+  }, [bezig])
 
   const kies = (b: BedrijfFilter) => {
     if (b === keuze) return
     const vorige = keuze
     setKeuze(b)
+    onKies?.(b)
     // Snel (2 dec 2026): niet meer wachten op de server. Eerst de bewaarvraag vertrekken (dat gooit ook
     // voorgeladen antwoorden van de oude weergave weg), dan de cookie zelf zetten (de server leest die eerst)
     // en meteen vernieuwen. De layout hangt de inhoud aan de weergave, dus elk scherm begint opnieuw.
@@ -38,6 +48,7 @@ export function BedrijfSchakelaar({ huidig, vast = false, links }: { huidig: Bed
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Bewaren mislukt')
     }).catch((e) => {
       setKeuze(vorige)
+      onKies?.(vorige)
       try { document.cookie = `${BEDRIJF_COOKIE}=${vorige}; path=/; max-age=${60 * 60 * 24 * 365}; samesite=lax` } catch { /* */ }
       start(() => router.refresh())
       toast.error(e instanceof Error ? e.message : 'Bewaren mislukt')

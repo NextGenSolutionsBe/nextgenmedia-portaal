@@ -511,3 +511,12 @@ input[type='search']::-webkit-search-results-decoration { -webkit-appearance: no
 .ngs .input-base:focus { border-color: var(--ngs-blauw); box-shadow: 0 0 0 3px rgba(30, 64, 175, 0.12); }
 .ngs input[type=checkbox] { accent-color: var(--ngs-blauw); }
 .ngs a.text-blue-600, .ngs .text-blue-600 { color: var(--ngs-blauw); }
+
+/* Wisselen tussen Agency, Media en Solutions (2 dec 2026): de zijbalk springt meteen om, de pagina
+   dimt zachtjes met een balkje bovenaan tot de nieuwe weergave er is. */
+html[data-weergave-laden] main { opacity: .55; transition: opacity .12s ease; pointer-events: none; }
+html[data-weergave-laden] body::after {
+  content: ''; position: fixed; top: 0; left: 0; height: 2px; width: 40%; z-index: 9999;
+  background: #0F0F0F; animation: weergave-balk 1s ease-in-out infinite;
+}
+@keyframes weergave-balk { 0% { transform: translateX(-100%); } 100% { transform: translateX(260%); } }
