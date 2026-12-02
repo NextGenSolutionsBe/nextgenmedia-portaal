@@ -3,19 +3,20 @@
 import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Archive, Check, ChevronLeft, ChevronRight, Paperclip, Pencil, PiggyBank, Plus, Repeat, RotateCcw, X } from 'lucide-react'
+import { Archive, Check, ChevronLeft, ChevronRight, PiggyBank, Plus, RotateCcw, X } from 'lucide-react'
 import { RegelsKaart, RegelsKnop, RegelsVenster, type RegelsBegin } from '@/components/admin/regels-akkoord'
 import type { RegelsData } from '@/lib/regels-akkoord'
 import {
-  FREQ, STANDAARD_REGELS, akkoordStand, budgetVan, deelVan, isVerdeeld, namenLijst, wieBetrokken, openAkkoorden, openAkkoordenTekst, perMaand, periodeOpties, periodeVan, standPerVennoot,
-  terugkerendStand, terugkerendeUitgaven, uitgavenIn, verschuif,
-  type BudgetExtra, type Periode, type PeriodeSoort, type Terugkerend, type Uitgave, type Vennoot,
+  FREQ, STANDAARD_REGELS, VENNOTEN, budgetVan, namenLijst, wieBetrokken, openAkkoorden, openAkkoordenTekst, periodeOpties, periodeVan, rekeningIn, rekeningOverzicht,
+  standPerVennoot, terugkerendeUitgaven, uitgavenIn, verschuif, volgendeStorting,
+  type BudgetExtra, type Periode, type PeriodeSoort, type RekeningRegel, type Terugkerend, type Uitgave, type Vennoot,
 } from '@/lib/vennoot-uitgaven'
 import type { VennotenData } from '@/lib/vennoot-uitgaven-server'
-import { AkkoordChips, SchrapVenster, dag, eur, eurKort, maand, post } from './gedeeld'
+import { SchrapVenster, dag, eur, eurKort, maand, post } from './gedeeld'
 import { ExtraBudgetKaart, ExtraVenster, extraTeTonen } from './extra-budget'
 import { TerugkerendKaart } from './terugkerend'
 import { UitgaveVenster, type Soort } from './uitgave-venster'
+import { PeriodeTegels, RekeningLijst } from './rekening'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 
 type Open =
@@ -26,21 +27,26 @@ type Open =
   | { soort: 'schrapExtra'; e: BudgetExtra }
   | { soort: 'schrapTerugkerend'; t: Terugkerend }
 
+const SOORTEN = [['alles', 'Alles'], ['maand', 'Maand'], ['kwartaal', 'Kwartaal'], ['jaar', 'Jaar']] as const
+const kortDag = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short' })
+
 /**
- * Uitgaven vennoten. Bovenaan per vennoot het tegoed (opgespaard budget plus
- * goedgekeurd extra budget, min wat al besteed is) en wat er in de gekozen
- * periode uitging; klik op een vennoot voor enkel zijn of haar uitgaven.
- * "+ Uitgave" is eenmalig (met bonnetje) of terugkerend (lease, huur,
- * abonnement: elke betaling telt vanzelf mee). "Extra budget" = een vennoot
- * (of alle drie) mag in een maand meer uitgeven, met een onderbouwing; het
- * telt pas als alle drie akkoord gaven.
+ * Uitgaven vennoten, als een rekening. Bovenaan per vennoot wat er nu
+ * beschikbaar is en wat er de volgende 1e bijkomt. Daaronder het
+ * rekeningoverzicht: elke storting (maandbudget, goedgekeurd extra budget) en
+ * elke uitgave met de stand erna, voor één vennoot of de drie samen, met
+ * Alles, Maand, Kwartaal of Jaar en voor die periode de stand bij het begin,
+ * wat erbij kwam, wat eraf ging en de stand op het einde. "+ Uitgave" is
+ * eenmalig (met bonnetje) of terugkerend; "Extra budget" telt pas als alle
+ * drie akkoord gaven.
  */
 export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoordFilter = false }: { data: VennotenData; vandaag: string; beginVennoot: Vennoot | null; regelsOpen: boolean; akkoordFilter?: boolean }) {
   const router = useRouter()
   const huidigeMaand = vandaag.slice(0, 7)
-  const [soort, setSoort] = useState<PeriodeSoort | 'alles'>('maand')
+  const [soort, setSoort] = useState<PeriodeSoort | 'alles'>('alles')
   const [periode, setPeriode] = useState<Periode>(() => periodeVan('maand', huidigeMaand))
-  const [vennoot, setVennoot] = useState<Vennoot | null>(beginVennoot)
+  // Standaard je eigen rekening (zoals je loonrekening); klik op een kaart voor een andere, of Alle vennoten.
+  const [vennoot, setVennoot] = useState<Vennoot | null>(beginVennoot ?? (akkoordFilter ? null : data.ik))
   const [archief, setArchief] = useState(false)
   const [open, setOpen] = useState<Open | null>(null)
   const [regels, setRegels] = useState<RegelsBegin | null>(regelsOpen ? 'bekijk' : null)
@@ -52,25 +58,24 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
   const terugMap = useMemo(() => new Map(data.terugkerend.map((t) => [t.id, t])), [data.terugkerend])
   const alleUitgaven = useMemo(() => [...data.uitgaven, ...terugkerendeUitgaven(data.terugkerend, vandaag)], [data.uitgaven, data.terugkerend, vandaag])
   const mijnOpen = useMemo(() => (data.ik ? openAkkoorden(data, data.ik) : null), [data])
-  const mijnWacht = mijnOpen?.uitgaven ?? []
+  const mijnWacht = useMemo(() => new Set((mijnOpen?.uitgaven ?? []).map((u) => u.id)), [mijnOpen])
 
   const geefAkkoord = async (u: Uitgave) => {
     setAkkoordBezig(u.id)
     try { await post({ actie: 'akkoord', id: u.id }); klaar('Akkoord gegeven.') } catch (e) { toast.error(e instanceof Error ? e.message : 'Akkoord mislukt') } finally { setAkkoordBezig(null) }
   }
 
-  const budget = budgetVan(data.regels, data.uitgaven, huidigeMaand)
+  const budget = useMemo(() => budgetVan(data.regels, data.uitgaven, huidigeMaand), [data.regels, data.uitgaven, huidigeMaand])
   const alles = soort === 'alles'
-  const stand = useMemo(() => standPerVennoot(alleUitgaven, budget, periode, huidigeMaand, data.extras, data.extraAkkoorden), [alleUitgaven, budget, periode, huidigeMaand, data.extras, data.extraAkkoorden])
-  const lijst = useMemo(() => {
-    const l = uitgavenIn(alleUitgaven, alles ? null : periode, vennoot, archief)
-    return enkelWacht && !archief ? l.filter((u) => mijnWacht.some((w) => w.id === u.id)) : l
-  }, [alleUitgaven, alles, periode, vennoot, archief, enkelWacht, mijnWacht])
-  const aantalArchief = useMemo(() => uitgavenIn(data.uitgaven, alles ? null : periode, vennoot, true).length, [data.uitgaven, alles, periode, vennoot])
-  // Met een gekozen vennoot telt enkel zijn of haar deel van een verdeelde uitgave.
-  const totaal = lijst.reduce((s, u) => s + (vennoot ? deelVan(u, vennoot) : u.bedrag), 0)
+  // Het tegoed van vandaag per vennoot (de periode doet hier niet ter zake).
+  const stand = useMemo(() => standPerVennoot(alleUitgaven, budget, periodeVan('maand', huidigeMaand), huidigeMaand, data.extras, data.extraAkkoorden), [alleUitgaven, budget, huidigeMaand, data.extras, data.extraAkkoorden])
+  const rekening = useMemo(() => rekeningOverzicht({ uitgaven: alleUitgaven, budget, huidigeMaand, extras: data.extras, extraAkkoorden: data.extraAkkoorden }, vennoot), [alleUitgaven, budget, huidigeMaand, data.extras, data.extraAkkoorden, vennoot])
+  const per = useMemo(() => rekeningIn(rekening, alles ? null : periode), [rekening, alles, periode])
+  const zichtbaar = useMemo(() => (enkelWacht ? per.regels.filter((r) => r.uitgave && mijnWacht.has(r.uitgave.id)) : per.regels), [per.regels, enkelWacht, mijnWacht])
+  const archiefLijst = useMemo(() => uitgavenIn(data.uitgaven, alles ? null : periode, vennoot, true), [data.uitgaven, alles, periode, vennoot])
   const regelsData: RegelsData = { versie: data.regels, handtekeningen: data.handtekeningen, namen: data.namen, ik: data.ik }
   const label = alles ? 'alle periodes' : periode.label
+  const loopt = alles || periode.maanden.includes(huidigeMaand)
 
   // De periodes om uit te kiezen: van de eerste uitgave (of de start van het budget) tot nu.
   const eersteMaand = useMemo(() => [budget.start_maand, ...alleUitgaven.map((u) => u.datum.slice(0, 7))].sort()[0] ?? null, [budget.start_maand, alleUitgaven])
@@ -79,20 +84,30 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
     const l = periodeOpties(soort as PeriodeSoort, eersteMaand, huidigeMaand)
     return l.some((p) => p.ref === periode.ref) ? l : [...l, periode].sort((a, b) => b.ref.localeCompare(a.ref))
   }, [alles, soort, eersteMaand, huidigeMaand, periode])
-  const groepen = useMemo(() => perMaand(lijst, vennoot), [lijst, vennoot])
-  const metKoppen = groepen.length > 1 || soort !== 'maand'
   const kiesSoort = (s: PeriodeSoort | 'alles') => { setSoort(s); if (s !== 'alles') setPeriode(periodeVan(s, periode.ref > huidigeMaand ? huidigeMaand : periode.ref)) }
+  const kiesMaand = (m: string) => { setSoort('maand'); setPeriode(periodeVan('maand', m)) }
+
+  const openRegel = (r: RekeningRegel) => {
+    if (r.soort === 'budget') { setRegels('bekijk'); return }
+    if (r.extra) { setOpen({ soort: 'extra', e: r.extra }); return }
+    const u = r.uitgave
+    if (!u) return
+    const t = u.terugkerend_id ? terugMap.get(u.terugkerend_id) : null
+    if (t) setOpen({ soort: 'terugkerend', t })
+    else setOpen({ soort: 'uitgave', u })
+  }
 
   // De kaarten voor extra budget en terugkerende uitgaven verschijnen zodra er iets in staat.
   const toonExtra = extraTeTonen(data, vennoot, alles ? null : periode)
   const toonTerug = data.terugkerend.some((t) => !vennoot || t.vennoot === vennoot)
+  const wieNaam = vennoot ? data.namen[vennoot] : `${namenLijst(VENNOTEN.map((k) => data.namen[k]))} samen`
 
   return (
     <div className="space-y-5 animate-fade-in">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div className="min-w-0">
           <h1 className="text-xl sm:text-2xl font-semibold">Uitgaven vennoten</h1>
-          <p className="text-sm text-gray-500 mt-0.5 max-w-2xl">{eur(budget.maandbudget)} per vennoot per maand; wat je niet gebruikt, spaar je.</p>
+          <p className="text-sm text-gray-500 mt-0.5 max-w-2xl">Elke 1e van de maand komt er {eurKort(budget.maandbudget)} bij per vennoot; wat je niet gebruikt, blijft staan.</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <RegelsKnop set="vennoten" data={regelsData} onOpen={setRegels} />
@@ -105,59 +120,108 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
       {mijnOpen && mijnOpen.totaal > 0 && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 flex items-center gap-3 flex-wrap">
           <span className="flex-1 min-w-[200px]"><b className="font-semibold">{openAkkoordenTekst(mijnOpen)} {mijnOpen.totaal === 1 ? 'wacht' : 'wachten'} op jouw akkoord.</b> Kijk na en druk op Akkoord, zo is er achteraf geen discussie.</span>
-          {mijnWacht.length > 0 && <button type="button" onClick={() => { setEnkelWacht((x) => !x); setArchief(false); if (!enkelWacht) setSoort('alles') }} className="btn-secondary text-sm">{enkelWacht ? 'Alle uitgaven tonen' : 'Toon enkel die uitgaven'}</button>}
+          {mijnWacht.size > 0 && (
+            <button type="button" onClick={() => { const aan = !enkelWacht; setEnkelWacht(aan); setArchief(false); if (aan) { setSoort('alles'); setVennoot(null) } }} className="btn-secondary text-sm">
+              {enkelWacht ? 'Alles tonen' : 'Toon enkel die uitgaven'}
+            </button>
+          )}
         </div>
       )}
 
-      {/* Periode */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden bg-white" role="group" aria-label="Periode">
-          {(['maand', 'kwartaal', 'jaar', 'alles'] as const).map((s) => (
-            <button key={s} type="button" onClick={() => kiesSoort(s)} aria-pressed={soort === s} className={`text-xs px-3 py-1.5 border-l first:border-l-0 border-gray-200 capitalize ${soort === s ? 'bg-black text-white' : 'hover:bg-gray-50'}`}>{s}</button>
-          ))}
-        </div>
-        {!alles && (
-          <div className="inline-flex items-center gap-1">
-            <button type="button" onClick={() => setPeriode((p) => verschuif(p, -1))} className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-gray-100" aria-label="Vorige periode"><ChevronLeft className="h-4 w-4" /></button>
-            <select aria-label="Kies de periode" value={periode.ref} onChange={(e) => setPeriode(periodeVan(soort as PeriodeSoort, e.target.value))}
-              className="text-sm font-semibold capitalize bg-white border border-gray-200 rounded-lg pl-3 pr-8 py-1.5 min-w-[9.5rem]">
-              {opties.map((p) => <option key={p.ref} value={p.ref}>{p.label}</option>)}
-            </select>
-            <button type="button" onClick={() => setPeriode((p) => verschuif(p, 1))} disabled={periode.maanden.includes(huidigeMaand) || periode.ref > huidigeMaand} className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-gray-100 disabled:opacity-30" aria-label="Volgende periode"><ChevronRight className="h-4 w-4" /></button>
-            {!periode.maanden.includes(huidigeMaand) && <button type="button" onClick={() => setPeriode(periodeVan(soort as PeriodeSoort, huidigeMaand))} className="text-xs text-gray-500 underline ml-1">Nu</button>}
-          </div>
-        )}
-      </div>
-
-      {/* Per vennoot */}
+      {/* Nu: per vennoot wat er beschikbaar is en wat er de volgende 1e bijkomt */}
       <div className="grid gap-2 sm:gap-3 grid-cols-3">
         {stand.map((s) => {
-          const besteed = alles ? s.besteedTotaal : s.besteedPeriode
-          const max = alles ? s.budgetTotaal : s.budgetPeriode
-          const extra = alles ? s.extraTotaal : s.extraPeriode
-          const pct = max > 0 ? Math.min(100, Math.round((besteed / max) * 100)) : besteed > 0 ? 100 : 0
           const aan = vennoot === s.vennoot
+          const volgende = volgendeStorting(budget, huidigeMaand, data.extras, data.extraAkkoorden, s.vennoot)
+          const erbij = volgende.budget + volgende.extra
           return (
-            <button key={s.vennoot} type="button" onClick={() => setVennoot(aan ? null : s.vennoot)} aria-pressed={aan}
+            <button key={s.vennoot} type="button" onClick={() => { setVennoot(aan ? null : s.vennoot); setEnkelWacht(false) }} aria-pressed={aan}
               className={`card-base !p-3 sm:!p-5 text-left space-y-1.5 sm:space-y-2 transition min-w-0 ${aan ? 'ring-2 ring-gray-900' : 'hover:border-gray-300'}`}>
               <div className="flex items-center justify-between gap-1">
                 <span className="flex items-center gap-1.5 min-w-0"><PersoonFoto naam={data.namen[s.vennoot]} maat={24} /><span className="font-semibold text-gray-900 truncate">{data.namen[s.vennoot]}</span></span>
                 {aan ? <Check className="h-4 w-4 shrink-0" /> : <span className="hidden sm:inline text-[11px] text-gray-500">klik om te kiezen</span>}
               </div>
               <div>
-                <div className="text-[10px] sm:text-[11px] text-gray-500">Tegoed</div>
-                <div className={`text-base sm:text-2xl font-semibold tabular-nums ${s.tegoed < 0 ? 'text-red-600' : 'text-green-700'}`}>{eur(s.tegoed)}</div>
+                <div className="text-[10px] sm:text-[11px] text-gray-500">Nu beschikbaar</div>
+                <div className={`text-base min-[380px]:text-lg sm:text-2xl font-semibold tabular-nums whitespace-nowrap ${s.tegoed < 0 ? 'text-red-600' : 'text-green-700'}`}>{eur(s.tegoed)}</div>
               </div>
-              <div>
-                <div className="flex flex-col sm:flex-row sm:justify-between text-[10px] sm:text-xs text-gray-600"><span className="truncate">Besteed{alles ? '' : ` in ${label}`}</span><span className="tabular-nums">{eur(besteed)}<span className="hidden sm:inline"> van {eur(max)}</span></span></div>
-                <div className="h-1.5 rounded-full bg-gray-100 mt-1 overflow-hidden"><div className={`h-1.5 rounded-full ${besteed > max ? 'bg-red-500' : 'bg-gray-900'}`} style={{ width: `${pct}%` }} /></div>
-              </div>
-              {extra > 0 && <div className="text-[10px] sm:text-[11px] text-green-700 font-medium truncate">+{eurKort(extra)} extra<span className="hidden sm:inline"> budget</span></div>}
-              <div className="hidden sm:block text-[11px] text-gray-500">In totaal besteed: {eur(s.besteedTotaal)}</div>
+              {erbij > 0 && (
+                <div className="text-[10px] sm:text-xs text-gray-600 truncate" title={volgende.extra > 0 ? `${eur(volgende.budget)} maandbudget en ${eur(volgende.extra)} extra budget` : undefined}>
+                  <span className="xl:hidden">Op {kortDag(volgende.datum)} <b className="font-semibold text-gray-900">+{eurKort(erbij)}</b></span>
+                  <span className="hidden xl:inline">Op {kortDag(volgende.datum)} komt er <b className="font-semibold text-gray-900">{eurKort(erbij)}</b> bij</span>
+                </div>
+              )}
+              {volgende.extra > 0 && <div className="hidden sm:block text-[11px] text-green-700 truncate">waarvan {eurKort(volgende.extra)} extra budget</div>}
+              {volgende.later.slice(0, 2).map((l) => (
+                <div key={l.maand} className="hidden sm:block text-[11px] text-green-700 truncate" title={l.reden}>Op {kortDag(`${l.maand}-01`)} +{eurKort(l.bedrag)} extra</div>
+              ))}
             </button>
           )
         })}
       </div>
+
+      {/* Periode */}
+      <div className="space-y-3">
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden bg-white" role="group" aria-label="Periode">
+            {SOORTEN.map(([s, naam]) => (
+              <button key={s} type="button" onClick={() => kiesSoort(s)} aria-pressed={soort === s} className={`text-xs px-3 py-1.5 border-l first:border-l-0 border-gray-200 ${soort === s ? 'bg-black text-white' : 'hover:bg-gray-50'}`}>{naam}</button>
+            ))}
+          </div>
+          {!alles && (
+            <div className="inline-flex items-center gap-1">
+              <button type="button" onClick={() => setPeriode((p) => verschuif(p, -1))} className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-gray-100" aria-label="Vorige periode"><ChevronLeft className="h-4 w-4" /></button>
+              <select aria-label="Kies de periode" value={periode.ref} onChange={(e) => setPeriode(periodeVan(soort as PeriodeSoort, e.target.value))}
+                className="text-sm font-semibold capitalize bg-white border border-gray-200 rounded-lg pl-3 pr-8 py-1.5 min-w-[9.5rem]">
+                {opties.map((p) => <option key={p.ref} value={p.ref}>{p.label}</option>)}
+              </select>
+              <button type="button" onClick={() => setPeriode((p) => verschuif(p, 1))} disabled={periode.maanden.includes(huidigeMaand) || periode.ref > huidigeMaand} className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-gray-100 disabled:opacity-30" aria-label="Volgende periode"><ChevronRight className="h-4 w-4" /></button>
+              {!periode.maanden.includes(huidigeMaand) && <button type="button" onClick={() => setPeriode(periodeVan(soort as PeriodeSoort, huidigeMaand))} className="text-xs text-gray-500 underline ml-1">Nu</button>}
+            </div>
+          )}
+        </div>
+        {!archief && <PeriodeTegels per={per} alles={alles} van={alles ? vandaag : periode.van} tot={alles ? vandaag : periode.tot} loopt={loopt} />}
+      </div>
+
+      {/* Rekeningoverzicht */}
+      <section className="card-base !p-0 overflow-hidden">
+        <div className="flex items-center gap-2 flex-wrap px-4 py-3 border-b border-gray-100">
+          <div className="w-full sm:w-auto sm:flex-1 min-w-0">
+            <h2 className="font-semibold text-gray-900">{archief ? 'Gearchiveerd' : 'Rekeningoverzicht'}</h2>
+            <p className="text-xs text-gray-500 truncate">{wieNaam} · {label}{enkelWacht && !archief ? ' · wacht op jouw akkoord' : ''}</p>
+          </div>
+          {vennoot && <button type="button" onClick={() => setVennoot(null)} className="text-xs px-2.5 py-1 rounded-full border border-gray-200 hover:bg-gray-50 inline-flex items-center gap-1"><X className="h-3 w-3" />Alle vennoten</button>}
+          {enkelWacht && !archief && <button type="button" onClick={() => setEnkelWacht(false)} className="text-xs px-2.5 py-1 rounded-full border border-gray-200 hover:bg-gray-50 inline-flex items-center gap-1"><X className="h-3 w-3" />Enkel wachtend</button>}
+          <button type="button" onClick={() => setArchief((a) => !a)} aria-pressed={archief} className={`text-xs px-2.5 py-1 rounded-full border inline-flex items-center gap-1 ${archief ? 'bg-black text-white border-black' : 'border-gray-200 hover:bg-gray-50'}`}><Archive className="h-3 w-3" />Archief ({archiefLijst.length})</button>
+        </div>
+
+        {archief ? (
+          archiefLijst.length === 0 ? (
+            <p className="px-4 py-8 text-sm text-gray-500 text-center">Niets gearchiveerd in {label}.</p>
+          ) : (
+            <ul className="divide-y divide-gray-100">
+              {archiefLijst.map((u) => (
+                <li key={u.id} className="px-4 py-3 flex items-start gap-2">
+                  <div className="min-w-0 flex-1 text-sm">
+                    <div className="text-xs text-gray-500">{dag(u.datum)} · {namenLijst(wieBetrokken(u).map((k) => data.namen[k]))}</div>
+                    <div className="font-medium text-gray-900 mt-0.5 flex items-start justify-between gap-2"><span className="min-w-0">{u.omschrijving}</span><span className="tabular-nums whitespace-nowrap text-gray-500 line-through">{eur(u.bedrag)}</span></div>
+                    <div className="text-xs text-amber-800 mt-1">Gearchiveerd{u.gearchiveerd_door ? ` door ${u.gearchiveerd_door}` : ''}: {u.archief_reden}</div>
+                  </div>
+                  <button type="button" onClick={async () => { try { await post({ actie: 'terugzetten', id: u.id }); klaar('Teruggezet.') } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } }} className="h-9 w-9 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100 shrink-0" title="Terugzetten" aria-label="Terugzetten"><RotateCcw className="h-4 w-4" /></button>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : zichtbaar.length === 0 ? (
+          <div className="px-4 py-8 text-sm text-gray-500 text-center space-y-2">
+            <p>{enkelWacht ? 'Niets meer dat op jouw akkoord wacht.' : `Geen bewegingen in ${label}.`}</p>
+            {!alles && soort !== 'jaar' && <button type="button" onClick={() => kiesSoort('jaar')} className="btn-secondary text-xs">Toon het hele jaar</button>}
+          </div>
+        ) : (
+          <RekeningLijst key={`${vennoot}|${soort}|${periode.ref}|${enkelWacht}`} regels={zichtbaar} wie={vennoot} data={data} terugMap={terugMap}
+            akkoordBezig={akkoordBezig} onAkkoord={geefAkkoord} onOpen={openRegel} onMaand={soort === 'maand' ? null : kiesMaand} />
+        )}
+      </section>
 
       {/* Extra budget en terugkerende uitgaven */}
       {(toonExtra || toonTerug) && (
@@ -168,84 +232,6 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
             onNieuw={() => setOpen({ soort: 'uitgave', u: null, begin: 'terugkerend' })} onBewerk={(t) => setOpen({ soort: 'terugkerend', t })} onKlaar={klaar} />}
         </div>
       )}
-
-      {/* Lijst */}
-      <section className="card-base !p-0 overflow-hidden">
-        <div className="flex items-center gap-2 flex-wrap px-4 py-3 border-b border-gray-100">
-          <h2 className="font-semibold text-gray-900 w-full sm:w-auto sm:flex-1 min-w-0">
-            {vennoot ? `${data.namen[vennoot]}: ` : 'Alle vennoten: '}{archief ? 'gearchiveerd' : 'uitgaven'} in {label}
-          </h2>
-          {vennoot && <button type="button" onClick={() => setVennoot(null)} className="text-xs px-2.5 py-1 rounded-full border border-gray-200 hover:bg-gray-50 inline-flex items-center gap-1"><X className="h-3 w-3" />Alle vennoten</button>}
-          <button type="button" onClick={() => setArchief((a) => !a)} aria-pressed={archief} className={`text-xs px-2.5 py-1 rounded-full border inline-flex items-center gap-1 ${archief ? 'bg-black text-white border-black' : 'border-gray-200 hover:bg-gray-50'}`}><Archive className="h-3 w-3" />Archief ({aantalArchief})</button>
-        </div>
-        {lijst.length === 0 ? (
-          <div className="px-4 py-8 text-sm text-gray-500 text-center space-y-2">
-            <p>{archief ? 'Niets gearchiveerd' : `Geen uitgaven${vennoot ? ` van ${data.namen[vennoot]}` : ''}`} in {label}.</p>
-            {!alles && soort !== 'jaar' && <button type="button" onClick={() => kiesSoort('jaar')} className="btn-secondary text-xs">Toon het hele jaar</button>}
-          </div>
-        ) : (
-          <div>
-            {groepen.map((g) => (
-              <div key={g.maand}>
-                {metKoppen && (
-                  <div className="px-4 py-2 bg-gray-50/80 border-b border-gray-100 flex items-baseline justify-between text-xs">
-                    <span className="font-semibold text-gray-700 capitalize">{g.label}</span>
-                    <span className="text-gray-500 tabular-nums">{g.uitgaven.length} · <b className="font-semibold text-gray-800">{eur(g.totaal)}</b></span>
-                  </div>
-                )}
-                <ul className="divide-y divide-gray-100 border-b border-gray-100 last:border-b-0">
-                  {g.uitgaven.map((u) => {
-                    const t = u.terugkerend_id ? terugMap.get(u.terugkerend_id) ?? null : null
-                    const bewerk = () => (t ? setOpen({ soort: 'terugkerend', t }) : u.gearchiveerd_op ? null : setOpen({ soort: 'uitgave', u }))
-                    return (
-                      <li key={u.id} className="px-4 py-3 flex items-start gap-2">
-                        <div className="min-w-0 flex-1">
-                          <button type="button" onClick={bewerk} disabled={!t && !!u.gearchiveerd_op} className="w-full text-left flex items-start gap-3 rounded-lg -m-1 p-1 hover:bg-gray-50 disabled:hover:bg-transparent">
-                            <span className="min-w-0 flex-1">
-                              <span className="text-xs text-gray-500 flex items-center gap-2 flex-wrap">
-                                <span className="tabular-nums">{dag(u.datum)}</span>
-                                {!vennoot && wieBetrokken(u).map((k) => <span key={k} className="inline-flex text-[11px] font-semibold text-gray-800 rounded-full bg-gray-100 px-2 py-0.5">{data.namen[k]}</span>)}
-                                {vennoot && isVerdeeld(u) && <span className="inline-flex text-[11px] text-gray-700 rounded-full border border-gray-200 px-2 py-0.5">gedeeld met {namenLijst(wieBetrokken(u).filter((k) => k !== vennoot).map((k) => data.namen[k]))}</span>}
-                                {t ? (
-                                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-800 rounded-full bg-blue-50 border border-blue-100 px-2 py-0.5"><Repeat className="h-3 w-3" />{FREQ[t.frequentie].elke}</span>
-                                ) : u.bewijs_pad ? <span className="inline-flex items-center gap-1 text-gray-600"><Paperclip className="h-3.5 w-3.5" />Bon</span> : <span className="text-amber-700">geen bon</span>}
-                              </span>
-                              <span className="block text-sm font-medium text-gray-900 mt-0.5">{u.omschrijving}</span>
-                              {u.doel && <span className="block text-xs text-gray-500 mt-0.5">{u.doel}</span>}
-                            </span>
-                            <span className="text-right shrink-0">
-                              <span className="block text-sm font-semibold tabular-nums">{eur(vennoot ? deelVan(u, vennoot) : u.bedrag)}</span>
-                              {isVerdeeld(u) && <span className="block text-[11px] text-gray-500 tabular-nums">{vennoot ? `van ${eur(u.bedrag)}` : 'verdeeld'}</span>}
-                            </span>
-                          </button>
-                          {u.gearchiveerd_op && <div className="text-xs text-amber-800 mt-1">Gearchiveerd{u.gearchiveerd_door ? ` door ${u.gearchiveerd_door}` : ''}: {u.archief_reden}</div>}
-                          {!u.gearchiveerd_op && !t && (
-                            <div className="mt-1.5"><AkkoordChips stand={akkoordStand(u, data.akkoorden)} namen={data.namen} ik={data.ik} bezig={akkoordBezig === u.id} onAkkoord={() => geefAkkoord(u)} /></div>
-                          )}
-                          {t && !terugkerendStand(t, data.terugkerendAkkoorden).allen && <div className="text-[11px] text-amber-700 mt-1">De afspraak wacht nog op een akkoord</div>}
-                        </div>
-                        <div className="flex flex-col items-center gap-0.5 shrink-0 -mr-1">
-                          {t ? (
-                            <button type="button" onClick={bewerk} className="h-9 w-9 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100" title="Terugkerende uitgave aanpassen" aria-label="Terugkerende uitgave aanpassen"><Pencil className="h-4 w-4" /></button>
-                          ) : u.gearchiveerd_op ? (
-                            <button type="button" onClick={async () => { try { await post({ actie: 'terugzetten', id: u.id }); klaar('Teruggezet.') } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } }} className="h-9 w-9 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100" title="Terugzetten" aria-label="Terugzetten"><RotateCcw className="h-4 w-4" /></button>
-                          ) : (
-                            <>
-                              <button type="button" onClick={bewerk} className="h-9 w-9 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100" title="Aanpassen" aria-label="Aanpassen"><Pencil className="h-4 w-4" /></button>
-                              <button type="button" onClick={() => setOpen({ soort: 'archiveer', u })} className="h-9 w-9 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100" title="Archiveren" aria-label="Archiveren"><Archive className="h-4 w-4" /></button>
-                            </>
-                          )}
-                        </div>
-                      </li>
-                    )
-                  })}
-                </ul>
-              </div>
-            ))}
-          </div>
-        )}
-        {lijst.length > 0 && <div className="px-4 py-3 border-t border-gray-100 flex justify-between text-sm"><span className="text-gray-600">{lijst.length} {lijst.length === 1 ? 'uitgave' : 'uitgaven'}</span><span className="font-semibold tabular-nums">{eur(totaal)}</span></div>}
-      </section>
 
       <RegelsKaart set="vennoten" data={regelsData} onOpen={setRegels} />
 
