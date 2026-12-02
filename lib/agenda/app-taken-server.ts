@@ -101,7 +101,7 @@ export type NieuweAppTaak = {
   meet_url?: string | null
 }
 
-const deadlineVan = (dag: string) => zoneNaarIso(dag, '17:00')
+export const deadlineVan = (dag: string) => zoneNaarIso(dag, '17:00')
 
 /** Bestaat er al een taak met deze ref? Dan die (niet verwijderd). */
 export async function appTaakMetRef(admin: Admin, ref: string): Promise<{ id: string; status: string; afgerond_op: string | null } | null> {

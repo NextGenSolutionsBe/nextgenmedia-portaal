@@ -24,6 +24,7 @@ import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { MailOpvolging } from './mail-opvolging'
 import { OffertesBij } from '@/components/admin/offertes-bij'
 import { WerkopdrachtenBijProject } from '@/components/werkopdrachten/bij-project'
+import { VoorstelVoorbereiden } from './voorstel-voorbereiden'
 import { BtwOpzoeken } from '@/components/admin/btw-opzoeken'
 import { toonVolgendeStapNaOfferte } from '@/lib/opdrachten-offerte-model'
 import {
@@ -240,6 +241,9 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
           {/* Opvolging: wat er na een meeting, offerte of contract nog moet gebeuren (uit mails en agenda). */}
           {o && <MailOpvolging opdrachtId={o.id} onNaarFase={(k) => onVerplaats(o, k)}
             contractOpen={o.kolom === 'contract' && !!o.contract_id} offerteOpen={o.offerte?.status === 'verstuurd'} onMail={() => setNotitieVersie((v) => v + 1)} />}
+
+          {/* Voorstel voorbereiden (2 dec 2026): wie maakt het, wat moet erin, tegen wanneer (taak in de agenda). */}
+          {o && (['potentieel', 'offerte', 'geaccepteerd'] as string[]).includes(kolom) && <VoorstelVoorbereiden opdrachtId={o.id} onGewijzigd={() => { setNotitieVersie((v) => v + 1); onVernieuw?.() }} />}
 
           <section className="px-5 py-4 space-y-4 border-b border-gray-100">
             <div>

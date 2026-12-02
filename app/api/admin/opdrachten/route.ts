@@ -1,6 +1,8 @@
 import { waitUntil } from '@vercel/functions'
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
+import { vastBedrijf } from '@/lib/team/rollen'
+import { SJABLOON_ZONDER_DEALWAARDEN, pipelineZonderBedragen as zonderBedragen } from '@/lib/werking/medewerkers'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import {
   isStatus, statusInfo, magAutomatischNaar, vandaagISO, waardeVan,
@@ -295,6 +297,10 @@ export async function GET() {
       leesAdminIdentiteit().catch(() => null),
     ])
     const facturatie = nieuweKolommen ? await laadFacturatie(admin, rijen, koppelingen) : new Map<string, Facturatie>()
+    // Voorstel voorbereiden (2 dec 2026): wie het maakt staat op de kaart. Vóór de migratie: niets.
+    const voorstelR = await admin.from('opdrachten').select('id, voorstel_door, voorstel_deadline, voorstel_klaar_op').not('voorstel_door', 'is', null).limit(1000)
+    const voorstelVan = new Map(((voorstelR.error ? [] : voorstelR.data ?? []) as { id: string; voorstel_door: string; voorstel_deadline: string | null; voorstel_klaar_op: string | null }[])
+      .map((v) => [v.id, { door: v.voorstel_door, deadline: v.voorstel_deadline, klaar_op: v.voorstel_klaar_op }]))
     const leadbronVan = new Map(((leadRijen ?? []) as { id: string; leadbron: string | null }[]).map((l) => [l.id, l.leadbron]))
 
     const klanten = ((klantRijen ?? []) as { id: string; company_name: string | null; contact_name?: string | null; email?: string | null; sales_verantwoordelijke?: string | null; btw_nummer?: string | null }[])
@@ -351,6 +357,7 @@ export async function GET() {
         // Projecten = één overzicht: de fase van de deal in de Pipeline van NextGenSolutions, en de eerstvolgende opvolgtaak.
         ngs: dealLabel(extra.fase.get(o.id) ?? null),
         opvolgtaak: extra.taak.get(o.id) ?? null,
+        voorstel: voorstelVan.get(o.id) ?? null,
       }
     }))
 
@@ -359,8 +366,20 @@ export async function GET() {
     const facturen = ((factuurRijen ?? []) as { id: string; description: string | null; status: string; invoice_date: string | null; client_id: string | null; contract_id: string | null; amount_incl: number | null }[])
       .map((f) => ({ ...f, klant_naam: f.client_id ? naamVan.get(f.client_id) ?? null : null }))
 
+    // Medewerkers (2 dec 2026): wie aan één bedrijf vastzit, ziet enkel de kaarten van dat bedrijf;
+    // een Uitvoerder Solutions ziet de Pipeline zonder bedragen (nooit dealwaarden, versie 3).
+    const beperking = ident?.role === 'admin' ? null : await pipelineBeperking(admin, ik.id)
+    if (beperking) {
+      const zicht = opdrachten
+        .filter((o) => !beperking.vast || o.merk === beperking.vast)
+        .map((o) => (beperking.zonderBedragen ? zonderBedragen(o) : o))
+      return NextResponse.json({
+        opdrachten: zicht, klanten, contracten, facturen: beperking.zonderBedragen ? [] : facturen,
+        verantwoordelijken: [...PROJECT_VERANTWOORDELIJKEN], ik: ik.id, ikNaam: projectVerantwoordelijke(ident?.naam ?? null), ikVolledig: ident?.naam ?? null, zonderBedragen: beperking.zonderBedragen,
+      })
+    }
     // Wie kijkt (Marco, Bram, Chiara): het bord toont standaard enkel die kaarten.
-    return NextResponse.json({ opdrachten, klanten, contracten, facturen, verantwoordelijken: [...PROJECT_VERANTWOORDELIJKEN], ik: ik.id, ikNaam: projectVerantwoordelijke(ident?.naam ?? null) })
+    return NextResponse.json({ opdrachten, klanten, contracten, facturen, verantwoordelijken: [...PROJECT_VERANTWOORDELIJKEN], ik: ik.id, ikNaam: projectVerantwoordelijke(ident?.naam ?? null), ikVolledig: ident?.naam ?? null })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
@@ -702,4 +721,19 @@ export async function DELETE(req: NextRequest) {
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
+}
+
+
+/**
+ * Beperking op de Pipeline voor een medewerker (2 dec 2026): vast aan één bedrijf
+ * (`staff_members.bedrijven`) en, voor het rolsjabloon Uitvoerder Solutions, geen
+ * bedragen. Null = geen beperking.
+ */
+async function pipelineBeperking(admin: ReturnType<typeof createAdminSupabaseClient>, userId: string): Promise<{ vast: string | null; zonderBedragen: boolean } | null> {
+  const { data } = await admin.from('staff_members').select('bedrijven, rol_sjabloon').eq('auth_user_id', userId).maybeSingle()
+  const r = data as { bedrijven: string[] | null; rol_sjabloon: string | null } | null
+  if (!r) return null
+  const vast = vastBedrijf(r.bedrijven ?? null)
+  const zonder = r.rol_sjabloon === SJABLOON_ZONDER_DEALWAARDEN
+  return vast || zonder ? { vast: vast ?? null, zonderBedragen: zonder } : null
 }

@@ -30,6 +30,8 @@ export type KaartOpdracht = Opdracht & {
   ngs?: DealLabel | null
   /** De eerstvolgende open opvolgtaak (van de kaart of van de deal). */
   opvolgtaak?: OpvolgTaak | null
+  /** Voorstel voorbereiden (2 dec 2026): wie het maakt, tegen wanneer, of het klaar is. */
+  voorstel?: { door: string; deadline: string | null; klaar_op: string | null } | null
 }
 
 export type Klant = { id: string; naam: string; contact_name?: string | null; email?: string | null; verantwoordelijke?: string | null; btw?: string | null }

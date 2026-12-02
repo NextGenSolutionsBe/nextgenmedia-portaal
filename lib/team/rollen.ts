@@ -60,8 +60,9 @@ export const START_SJABLONEN: RolSjabloon[] = [
   },
   {
     key: 'uitvoerder_solutions', naam: 'Uitvoerder Solutions', omschrijving: 'Werkt aan AI-automatisatie en software voor NextGenSolutions.',
-    rol: 'medewerker', modules: ['agenda', 'ngs_levering', 'meetings', 'uploads', 'info'],
-    bedrijven: [SOLUTIONS], startpagina: '/admin/nextgensolutions/levering', volgorde: 3, actief: true, standaard: true,
+    // 2 dec 2026: ook de Pipeline (zonder bedragen) en Klanten, start op Projecten van Solutions.
+    rol: 'medewerker', modules: ['agenda', 'ngs_levering', 'projecten', 'opdrachten', 'clients', 'meetings', 'uploads', 'info'],
+    bedrijven: [SOLUTIONS], startpagina: '/admin/projecten/solutions', volgorde: 3, actief: true, standaard: true,
     onboarding: [...ALGEMENE_STAPPEN, 'Levering van NextGenSolutions doornemen (workflows, user stories, Care)', 'Briefing van 30 minuten met Marco over de werkwijze'],
   },
   {

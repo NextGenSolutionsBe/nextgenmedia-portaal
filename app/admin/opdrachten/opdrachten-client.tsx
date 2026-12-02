@@ -34,7 +34,7 @@ const WEERGAVE_SLEUTEL = 'ngm-opdrachten-weergave'
  * schuiven de kaart vanzelf door; In uitvoering zet je zelf.
  */
 const BORD_URL = '/api/admin/opdrachten'
-type BordAntwoord = { opdrachten?: KaartOpdracht[]; klanten?: Klant[]; verantwoordelijken?: string[]; contracten?: ContractOptie[]; facturen?: FactuurOptie[]; ik?: string | null; ikNaam?: string | null; hint?: string | null }
+type BordAntwoord = { opdrachten?: KaartOpdracht[]; klanten?: Klant[]; verantwoordelijken?: string[]; contracten?: ContractOptie[]; facturen?: FactuurOptie[]; ik?: string | null; ikNaam?: string | null; hint?: string | null; zonderBedragen?: boolean; ikVolledig?: string | null }
 
 export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { startBedrijf?: Bedrijf | ''; bedrijfVast?: boolean } = {}) {
   const [rijen, setRijen] = useState<KaartOpdracht[]>([])
@@ -58,6 +58,11 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
   const [kwartaal, setKwartaal] = useState<1 | 2 | 3 | 4>((Math.floor(new Date().getMonth() / 3) + 1) as 1 | 2 | 3 | 4)
   const [klantFilter, setKlantFilter] = useState('')
   const [bedrijf, setBedrijf] = useState<Bedrijf | ''>(startBedrijf)
+  // Uitvoerder Solutions: de Pipeline zonder bedragen (2 dec 2026).
+  const [zonderBedragen, setZonderBedragen] = useState(false)
+  // Mijn voorstellen: kaarten waar ik het voorstel voor maak (2 dec 2026).
+  const [ikVolledig, setIkVolledig] = useState<string | null>(null)
+  const [mijnVoorstellen, setMijnVoorstellen] = useState(false)
   const [waardeSchijf, setWaardeSchijf] = useState('alle')
   const [archief, setArchief] = useState<{ op: string | null } | null>(null)
   const [instellingen, setInstellingen] = useState(false)
@@ -90,6 +95,8 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
   }, [])
   function toepassen(j: BordAntwoord) {
     setRijen(j.opdrachten ?? [])
+    setZonderBedragen(!!j.zonderBedragen)
+    setIkVolledig(j.ikVolledig ?? null)
     setKlanten(j.klanten ?? [])
     setNamen(j.verantwoordelijken ?? [])
     setContracten(j.contracten ?? [])
@@ -146,11 +153,13 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
       // Een gezamenlijke lead hoort bij Marco én Bram (zoals bij het tegentekenen).
       .filter((o) => !wie || (wie === '-' ? !projectVerantwoordelijke(o.verantwoordelijke) : o.verantwoordelijke === wie || (o.verantwoordelijke === 'Gezamenlijke lead' && (wie === 'Marco' || wie === 'Bram'))))
       .filter((o) => !dienst || (dienst === 'geen' ? o.diensten.length === 0 : o.diensten.some((d) => dienstInfo(d).key === dienst)))
+      .filter((o) => !mijnVoorstellen || (!!o.voorstel && !o.voorstel.klaar_op && voorstelVanMij(o.voorstel.door, ikVolledig)))
       .filter((o) => !naald || [o.titel, o.omschrijving, o.klant_naam, o.contract?.title, o.verantwoordelijke, o.laatste_notitie?.tekst, ...o.diensten.map((d) => dienstInfo(d).label)]
         .some((v) => (v ?? '').toLowerCase().includes(naald)))
       .sort(sorteerInKolom)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rijen, q, wie, dienst, periodeSoort, jaar, maand, kwartaal, klantFilter, bedrijf, waardeSchijf])
+  }, [rijen, q, wie, dienst, periodeSoort, jaar, maand, kwartaal, klantFilter, bedrijf, waardeSchijf, mijnVoorstellen, ikVolledig])
+  const aantalMijnVoorstellen = rijen.filter((o) => o.voorstel && !o.voorstel.klaar_op && voorstelVanMij(o.voorstel.door, ikVolledig)).length
 
   const open = useMemo(() => {
     const lopend = zichtbaar.filter((o) => !['afgerond', 'stopgezet'].includes(kolomVan(o.status)))
@@ -221,7 +230,7 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
         <div>
           <h1 className="text-xl sm:text-2xl font-semibold tracking-tight flex items-center gap-2"><KanbanSquare className="h-5 w-5 text-gray-500" />Pipeline</h1>
           <p className="text-sm text-gray-500 mt-0.5">
-            Leads en projecten in één overzicht. {open.aantal} lopend · {formatEuro(open.waarde)} open{open.gewonnen ? ` · ${formatEuro(open.gewonnen)} afgerond` : ''} (excl. btw)
+            Leads en projecten in één overzicht. {open.aantal} lopend{!zonderBedragen && <> · {formatEuro(open.waarde)} open{open.gewonnen ? ` · ${formatEuro(open.gewonnen)} afgerond` : ''} (excl. btw)</>}
           </p>
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -279,6 +288,12 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
             <Users className="h-4 w-4" />Iedereen
           </button>
           {personen.map((n) => <PersoonKnop key={n} naam={n} aan={wie === n} onClick={() => setWie(wie === n ? '' : n)} />)}
+          {(aantalMijnVoorstellen > 0 || mijnVoorstellen) && (
+            <button type="button" aria-pressed={mijnVoorstellen} onClick={() => setMijnVoorstellen((m) => !m)}
+              className={`rounded-full border px-3 py-1 text-sm transition-colors ${mijnVoorstellen ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'}`}>
+              Mijn voorstellen ({aantalMijnVoorstellen})
+            </button>
+          )}
           {zonderWie > 0 && (
             <button type="button" role="radio" aria-checked={wie === '-'} onClick={() => setWie(wie === '-' ? '' : '-')}
               className={`rounded-full border px-3 py-1 text-sm transition-colors ${wie === '-' ? 'bg-amber-600 text-white border-amber-600' : 'bg-white border-amber-200 text-amber-800 hover:border-amber-400'}`}>
@@ -340,13 +355,13 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
       {laden && rijen.length === 0 ? (
         <div className="py-16 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
       ) : weergave === 'bord' ? (
-        <KanbanBord kaarten={zichtbaar} laden={laden} opvolging={opvolging} onVernieuw={() => laad({ stil: true })}
+        <KanbanBord kaarten={zichtbaar} laden={laden} zonderBedragen={zonderBedragen} opvolging={opvolging} onVernieuw={() => laad({ stil: true })}
           onOpen={(o) => setVenster({ id: o.id, kolom: kolomVan(o.status) })}
           onVerplaats={verplaats}
           onVerwijder={verwijder}
           onNieuw={(k) => setVenster({ id: null, kolom: k })} />
       ) : (
-        <Lijst kaarten={zichtbaar} onOpen={(o) => setVenster({ id: o.id, kolom: kolomVan(o.status) })} />
+        <Lijst kaarten={zichtbaar} zonderBedragen={zonderBedragen} onOpen={(o) => setVenster({ id: o.id, kolom: kolomVan(o.status) })} />
       )}
 
       {venster && (venster.id === null || vensterKaart) && (
@@ -394,7 +409,7 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
 }
 
 /** Compacte lijst, per fase gegroepeerd. Zelfde kaartvenster als het bord. */
-function Lijst({ kaarten, onOpen }: { kaarten: KaartOpdracht[]; onOpen: (o: KaartOpdracht) => void }) {
+function Lijst({ kaarten, onOpen, zonderBedragen = false }: { kaarten: KaartOpdracht[]; onOpen: (o: KaartOpdracht) => void; zonderBedragen?: boolean }) {
   if (!kaarten.length) return <div className="card-base text-center py-12 text-sm text-gray-500">Niets gevonden met deze filters.</div>
   return (
     <div className="space-y-5">
@@ -405,7 +420,7 @@ function Lijst({ kaarten, onOpen }: { kaarten: KaartOpdracht[]; onOpen: (o: Kaar
           <section key={kol.key}>
             <div className="flex items-center gap-2 mb-2">
               <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${kol.label_kleur}`}>{kol.label}</span>
-              <span className="text-xs text-gray-500">{lijst.length} · {formatEuro(lijst.reduce((t, o) => t + (o.waarde ?? 0), 0))}</span>
+              <span className="text-xs text-gray-500">{lijst.length}{!zonderBedragen && <> · {formatEuro(lijst.reduce((t, o) => t + (o.waarde ?? 0), 0))}</>}</span>
             </div>
             <ul className="space-y-1.5">
               {lijst.map((o) => {
@@ -434,4 +449,11 @@ function Lijst({ kaarten, onOpen }: { kaarten: KaartOpdracht[]; onOpen: (o: Kaar
       })}
     </div>
   )
+}
+
+/** Maak ik dit voorstel? Op volledige naam, anders op voornaam. */
+function voorstelVanMij(door: string, ik: string | null): boolean {
+  if (!ik) return false
+  const a = door.trim().toLowerCase(), b = ik.trim().toLowerCase()
+  return a === b || a.split(/\s+/)[0] === b.split(/\s+/)[0]
 }

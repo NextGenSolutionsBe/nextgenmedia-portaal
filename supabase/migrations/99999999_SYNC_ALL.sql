@@ -10277,3 +10277,33 @@ DO $$ BEGIN
     ALTER TABLE public.ag_bijlagen ADD CONSTRAINT ag_bijlagen_pad_of_url CHECK (pad IS NOT NULL OR url IS NOT NULL);
   END IF;
 END $$;
+
+-- ── Werk geven: briefing, bestanden en taken op projectkaarten; voorstel voorbereiden (2 dec 2026) ──
+alter table public.uitvoering_kaarten add column if not exists briefing text;
+alter table public.uitvoering_kaarten add column if not exists briefing_json jsonb;
+create table if not exists public.werk_bijlagen (
+  id uuid primary key default gen_random_uuid(),
+  kaart_id uuid references public.uitvoering_kaarten(id) on delete cascade,
+  opdracht_id uuid references public.opdrachten(id) on delete cascade,
+  naam text not null,
+  pad text,
+  url text,
+  type text,
+  grootte bigint,
+  door text,
+  created_at timestamptz not null default now(),
+  verwijderd_op timestamptz,
+  constraint werk_bijlagen_doel check (kaart_id is not null or opdracht_id is not null),
+  constraint werk_bijlagen_pad_of_url check (pad is not null or url is not null)
+);
+create index if not exists werk_bijlagen_kaart on public.werk_bijlagen (kaart_id) where verwijderd_op is null;
+create index if not exists werk_bijlagen_opdracht on public.werk_bijlagen (opdracht_id) where verwijderd_op is null;
+alter table public.werk_bijlagen enable row level security;
+alter table public.opdrachten add column if not exists voorstel_briefing text;
+alter table public.opdrachten add column if not exists voorstel_door text;
+alter table public.opdrachten add column if not exists voorstel_deadline date;
+alter table public.opdrachten add column if not exists voorstel_klaar_op timestamptz;
+alter table public.opdrachten add column if not exists voorstel_taak_id uuid;
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('projecten', 'projecten', false, 52428800)
+on conflict (id) do nothing;
