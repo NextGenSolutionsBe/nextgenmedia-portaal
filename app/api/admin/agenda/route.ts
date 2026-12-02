@@ -6,6 +6,8 @@ import type { Actie } from '@/lib/instellingen/model'
 import { controleerItem, isUuid, isKleur, vandaag, enkelBedrijfPerKlant, type Item } from '@/lib/agenda/model'
 import { inspreekPrompt, leesInspreekVoorstel, type InspreekContext } from '@/lib/agenda/inspreken'
 import { mijnDeadlines } from '@/lib/agenda/deadlines-server'
+import { mijnTaken } from '@/lib/agenda/mijn-taken-server'
+import { nodigErbij } from '@/lib/agenda/mijn-taken'
 import { reeksenInBereik, laadBeschikbaarheid } from '@/lib/agenda/team-server'
 import type { Bezet } from '@/lib/agenda/team'
 import { afwezigheidInBereik } from '@/lib/team/medewerkers-server'
@@ -13,6 +15,7 @@ import { MAX_VERPLAATS } from '@/lib/agenda/dag-afsluiten'
 import { schoonDocJson, vulDocAan, BEELD_PAD, BEELD_TYPES, MAX_BEELD, type DocNode } from '@/lib/agenda/doc-opmaak'
 import { MAX_BIJLAGE_MB, VERBODEN_BESTAND, leesLink, linkTitel } from '@/lib/agenda/bijlagen'
 import { klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
+import { lijstVoor } from '@/lib/agenda/app-taken-server'
 import {
   kijkerVan, laadZicht, boomVoor, metToegewezen, meetingsInBereik, shootsInBereik, metMeetingStatus, itemsInBereik, itemZichtbaar, docZichtbaar, laadPersonen, laadLabels, alleRijen,
   ITEM_VELDEN, type Kijker, type Zicht, type RuwItem,
@@ -84,6 +87,7 @@ export async function GET(req: NextRequest) {
     if (q.get('mail')) return NextResponse.json(await mailVoorstellen(admin, k))
     if (q.get('zoek') !== null) return NextResponse.json(await zoek(admin, k, q.get('zoek') ?? ''))
     if (q.get('deadlines')) return NextResponse.json({ deadlines: await mijnDeadlines(admin, k.userId) })
+    if (q.get('mijn')) return NextResponse.json({ taken: await mijnTaken(admin, k.userId) })
     return fout('Onbekende vraag')
   } catch (e) {
     return fout(e instanceof Error ? e.message : 'Er ging iets mis', 500)
@@ -96,7 +100,7 @@ async function boom(c: Ctx) {
   // Bij welk bedrijf een klant klant is (kleur en filter op bedrijf, verbeterplan E39): tegelijk met de rest.
   const bedrijfRijen = Promise.all((['opdrachten', 'contracts', 'offertes'] as const).map((t) =>
     admin.from(t).select('client_id, bedrijf').not('client_id', 'is', null).in('bedrijf', ['nextgenmedia', 'nextgensolutions']).limit(5000)))
-  const [b, personen, labels, klanten, kleuren, delen, bronnen, mail, rechten, rollen, bd, controle] = await Promise.all([
+  const [b, personen, labels, klanten, kleuren, delen, bronnen, mail, rechten, rollen, bd, controle, bedrijfsLijsten] = await Promise.all([
     boomVoor(admin, z),
     laadPersonen(admin),
     laadLabels(admin),
@@ -110,6 +114,8 @@ async function boom(c: Ctx) {
     bedrijfRijen,
     // Dagelijkse controle: enkel voor de controleur; voor iedereen anders null.
     import('@/lib/agenda/controle-server').then((m) => m.controleVoor(admin, k.persoonId)).catch(() => null),
+    // De takenlijst van elk bedrijf (2 dec 2026): standaard bij Nieuwe taak in de weergave Media of Solutions.
+    Promise.all([lijstVoor(admin, 'nextgenmedia'), lijstVoor(admin, 'nextgensolutions')]).catch(() => [null, null] as (string | null)[]),
   ])
   const klantBedrijf = enkelBedrijfPerKlant(bd.flatMap((r) => (r.data ?? []) as { client_id: string | null; bedrijf: string | null }[]))
   // Vast aan één bedrijf: enkel de klanten van dat bedrijf in de keuzelijsten.
@@ -122,6 +128,10 @@ async function boom(c: Ctx) {
       .filter((x) => !mijnKlanten || mijnKlanten.has(x.id))
       .map((x) => ({ id: x.id, naam: x.company_name ?? 'Klant', gearchiveerd: !!x.archived_at })),
     bedrijfVast: k.vast ?? null,
+    bedrijfLijsten: {
+      nextgenmedia: bedrijfsLijsten[0] && z.zichtbaar.lijsten.has(bedrijfsLijsten[0]) ? bedrijfsLijsten[0] : null,
+      nextgensolutions: bedrijfsLijsten[1] && z.zichtbaar.lijsten.has(bedrijfsLijsten[1]) ? bedrijfsLijsten[1] : null,
+    },
     klantKleuren: Object.fromEntries(((kleuren.data ?? []) as { client_id: string; kleur: string }[]).map((x) => [x.client_id, x.kleur])),
     klantBedrijf,
     deelIkMet: ((delen.data ?? []) as { eigenaar_id: string; kijker_id: string }[]).filter((d) => d.eigenaar_id === k.persoonId).map((d) => d.kijker_id),
@@ -162,6 +172,13 @@ async function bereik(admin: Admin, k: Kijker, van: string | null, tot: string |
   const alleMeetings = metMeetingStatus(mt.items, ruw.filter((r) => r.clickup_id && mt.clickupIds.has(r.clickup_id)), mt.perClickup)
   // Vast aan één bedrijf: enkel meetings van dat bedrijf, of waar hij zelf op staat.
   const meetings = k.vast ? alleMeetings.filter((m) => m.bedrijf === k.vast || m.toegewezen.includes(k.persoonId)) : alleMeetings
+  // Teamweergave: een meeting van een collega die niet van zijn bedrijf is, staat er als Bezet (geen titel, geen klant).
+  if (k.vast && bezet) {
+    for (const m of alleMeetings) {
+      if (meetings.includes(m) || !m.start_op || !m.eind_op || m.heel_dag || !m.toegewezen.length) continue
+      bezet.push({ start_op: m.start_op, eind_op: m.eind_op, personen: m.toegewezen })
+    }
+  }
   const eigenShoots = k.vast ? shoots.filter((s) => s.bedrijf === k.vast || s.toegewezen.includes(k.persoonId)) : shoots
   return { items: [...items, ...meetings, ...eigenShoots, ...reeksen], ...(team ? { bezet, beschikbaarheid } : {}) }
 }
@@ -336,6 +353,8 @@ const ACTIE_RECHT: Record<string, Actie> = {
   'bijlage.upload': 'aanpassen', 'bijlage.bewaar': 'aanpassen', 'bijlage.verwijder': 'aanpassen', 'bijlage.link': 'aanpassen',
   'inspreek.lees': 'toevoegen',
   'meeting.klaar': 'aanpassen',
+  // "Dit heb ik nog nodig" op een taak waar je op staat (2 dec 2026): enkel lezen-recht nodig.
+  'item.nodig': 'bekijken',
 }
 
 export async function POST(req: NextRequest) {
@@ -453,6 +472,22 @@ async function itemActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     if (error) throw new Error(error.message)
     if (toegewezen) await zetToegewezen(admin, bestaand.id, toegewezen)
     return { ok: true, id: bestaand.id, versie: upd?.updated_at ?? null }
+  }
+  if (actie === 'item.nodig') {
+    // Wat je nog nodig hebt (bv. een login, een document): onderaan de beschrijving en in velden.nodig,
+    // zodat wie de taak gaf een melding krijgt. De taak zelf blijft open.
+    const r = await zichtbaarItem(admin, z, b.id)
+    const tekst = String(b.tekst ?? '').replace(/\s+\n/g, '\n').trim().slice(0, 1000)
+    if (!tekst) throw new Error('Schrijf wat je nog nodig hebt.')
+    const { data: oud } = await admin.from('ag_items').select('beschrijving, beschrijving_json, velden').eq('id', r.id).maybeSingle()
+    const o = (oud ?? {}) as { beschrijving?: string | null; beschrijving_json?: DocNode | null; velden?: Record<string, unknown> | null }
+    const beschrijving = nodigErbij(o.beschrijving ?? null, tekst, k.naam)
+    const patch: Record<string, unknown> = { beschrijving, velden: { ...(o.velden ?? {}), nodig: { tekst, door: k.naam, op: nu() } }, in_app_gewijzigd_op: nu(), updated_at: nu() }
+    if (o.beschrijving_json) patch.beschrijving_json = vulDocAan(o.beschrijving_json, o.beschrijving ?? null, beschrijving)
+    let { error } = await admin.from('ag_items').update(patch).eq('id', r.id)
+    if (error && /beschrijving_json/.test(error.message)) { delete patch.beschrijving_json; ({ error } = await admin.from('ag_items').update(patch).eq('id', r.id)) }
+    if (error) throw new Error(error.message)
+    return { ok: true }
   }
   if (actie === 'item.verwijder') {
     const r = await zichtbaarItem(admin, z, b.id)

@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import { redirect } from 'next/navigation'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { AdminSidebar } from '@/components/admin/sidebar'
@@ -65,7 +66,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           {/* Topbar (zoek/notificaties) is admin-only: de onderliggende
               API's zijn dat ook — voor werknemers verbergen i.p.v. 403-ruis. */}
           {role === 'admin' && <AdminTopBar />}
-          {children}
+          {/* De inhoud hangt aan de weergave (2 dec 2026): wisselen tussen Agency, Media en Solutions laat
+              elk scherm opnieuw beginnen met de nieuwe keuze, in plaats van de oude vast te houden. */}
+          <Fragment key={bedrijfFilter}>{children}</Fragment>
         </div>
       </main>
     </div>

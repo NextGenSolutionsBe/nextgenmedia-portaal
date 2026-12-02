@@ -17,6 +17,8 @@ export type LijstMetStatus = Lijst & { statussen?: { status: string; kleur: stri
 
 export type BoomData = {
   ik: string; isAdmin: boolean
+  /** De takenlijst per bedrijf (2 dec 2026): standaard bij Nieuwe taak in de weergave Media of Solutions. */
+  bedrijfLijsten?: Record<string, string | null>; bedrijfVast?: string | null
   spaces: Space[]; mappen: AgMap[]; lijsten: LijstMetStatus[]; docs: DocKort[]
   leden: Record<string, string[]>
   personen: Persoon[]; zaakvoerders: string[]; labels: Label[]; klanten: Klant[]; klantKleuren: Record<string, string>

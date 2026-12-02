@@ -3,7 +3,7 @@
 import { useState, useTransition } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { BEDRIJF_FILTERS, type BedrijfFilter } from '@/lib/bedrijven/model'
+import { BEDRIJF_FILTERS, BEDRIJF_COOKIE, type BedrijfFilter } from '@/lib/bedrijven/model'
 import { blijftZichtbaar } from '@/lib/bedrijven/zijbalk-weergave'
 import { cn } from '@/lib/utils'
 
@@ -23,19 +23,25 @@ export function BedrijfSchakelaar({ huidig, vast = false, links }: { huidig: Bed
   const [keuze, setKeuze] = useState<BedrijfFilter>(huidig)
   const [, start] = useTransition()
 
-  const kies = async (b: BedrijfFilter) => {
+  const kies = (b: BedrijfFilter) => {
     if (b === keuze) return
     const vorige = keuze
     setKeuze(b)
-    try {
-      const r = await fetch('/api/admin/bedrijven', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'weergave', bedrijf: b }) })
+    // Snel (2 dec 2026): niet meer wachten op de server. Eerst de bewaarvraag vertrekken (dat gooit ook
+    // voorgeladen antwoorden van de oude weergave weg), dan de cookie zelf zetten (de server leest die eerst)
+    // en meteen vernieuwen. De layout hangt de inhoud aan de weergave, dus elk scherm begint opnieuw.
+    const bewaar = fetch('/api/admin/bedrijven', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'weergave', bedrijf: b }) })
+    try { document.cookie = `${BEDRIJF_COOKIE}=${b}; path=/; max-age=${60 * 60 * 24 * 365}; samesite=lax` } catch { /* geen cookies: de server zet ze */ }
+    if (links && !blijftZichtbaar(pad, links, b)) start(() => { router.push('/admin'); router.refresh() })
+    else start(() => router.refresh())
+    bewaar.then(async (r) => {
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Bewaren mislukt')
-      if (links && !blijftZichtbaar(pad, links, b)) start(() => { router.push('/admin'); router.refresh() })
-      else start(() => router.refresh())
-    } catch (e) {
+    }).catch((e) => {
       setKeuze(vorige)
+      try { document.cookie = `${BEDRIJF_COOKIE}=${vorige}; path=/; max-age=${60 * 60 * 24 * 365}; samesite=lax` } catch { /* */ }
+      start(() => router.refresh())
       toast.error(e instanceof Error ? e.message : 'Bewaren mislukt')
-    }
+    })
   }
 
   // Enkel toegang tot één bedrijf: de weergave staat vast, dan is er niets te kiezen (versie 3: niet tonen).

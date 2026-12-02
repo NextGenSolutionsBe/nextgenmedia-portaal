@@ -7,7 +7,7 @@ import { baseUrl } from '@/lib/email'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
-import { bedrijfVan, projectOnderwerp } from '@/lib/opdrachten-kanban'
+import { bedrijfVanKaart, projectOnderwerp } from '@/lib/opdrachten-kanban'
 import { canonicalStatus } from '@/lib/contract-status'
 import { offerteLink } from '@/lib/offertes'
 import { MERK_STIJL } from '@/lib/merk-mail'
@@ -38,7 +38,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (!(await magKaartZien(ik.isAdmin ? null : ik.userId, id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     if (!UUID.test(id)) return NextResponse.json({ error: 'Project niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
-    const { data: o } = await admin.from('opdrachten').select('id, titel, client_id, klant_vrij, diensten, merk, contract_id').eq('id', id).maybeSingle()
+    const { data: o } = await admin.from('opdrachten').select('id, titel, client_id, klant_vrij, diensten, merk, bedrijf, contract_id').eq('id', id).maybeSingle()
     if (!o) return NextResponse.json({ error: 'Project niet gevonden' }, { status: 404 })
     const vandaag = new Date().toISOString().slice(0, 10)
 
@@ -59,7 +59,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     const offerteOpen = !!of && !!of.token && !(of.geldig_tot && String(of.geldig_tot).slice(0, 10) < vandaag)
     const p = (opv as Awaited<ReturnType<typeof laadOpvolgingen>>)[0]
     const meeting = [...(p?.gebeurtenissen ?? [])].reverse().find((g) => g.soort === 'meeting') ?? null
-    const merk = bedrijfVan(o.merk as string | null, o.diensten as string[] | null) === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia'
+    const merk = bedrijfVanKaart({ merk: o.merk as string | null, bedrijf: (o as { bedrijf?: string | null }).bedrijf, diensten: o.diensten as string[] | null }) === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia'
     const basis = baseUrl().replace(/\/$/, '')
 
     const info: ProjectMailInfo = {

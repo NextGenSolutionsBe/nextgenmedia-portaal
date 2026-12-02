@@ -11,7 +11,7 @@ import { zoekVeld } from '@/lib/zoekveld'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { Kop, Venster, Chip, tijdstip } from '@/app/admin/nextgensolutions/ui'
 import {
-  KIEZEN, NGS_SOORTEN, BEDRIJF_NAAM, PAD_VAN_BEDRIJF, STANDAARD_FASES, faseVanKaart, volgendeFase, deadlineLabel, soortLabel,
+  KIEZEN, WACHTRIJ_LABEL, NGS_SOORTEN, BEDRIJF_NAAM, PAD_VAN_BEDRIJF, STANDAARD_FASES, faseVanKaart, volgendeFase, deadlineLabel, soortLabel,
   type Fase, type UitvoeringBedrijf, type NgsSoort,
 } from '@/lib/uitvoering/model'
 import type { BordData, UitvoeringKaart, UitvoeringNotitie } from '@/lib/uitvoering/server'
@@ -52,8 +52,6 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
   const [fasesVan, setFasesVan] = useState<string | null>(null)
   const [sleept, setSleept] = useState<string | null>(null)
   const [nieuw, setNieuw] = useState(false)
-  // Medewerkers zien standaard hun eigen projecten (2 dec 2026); Iedereen toont alles.
-  const eigenGezet = useRef(false)
 
   const laad = useCallback(async () => {
     try {
@@ -64,11 +62,7 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
     } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') }
   }, [pad, archief])
   useEffect(() => { void laad() }, [laad])
-  useEffect(() => {
-    if (!data || eigenGezet.current) return
-    eigenGezet.current = true
-    if (!data.zaakvoerder && data.ik && data.kaarten.some((k) => (k.wie ?? []).includes(data.ik!))) setWie(data.ik)
-  }, [data])
+  // Iedereen die het bord mag zien, ziet alle projecten (2 dec 2026); niemand hoeft aangeduid te zijn.
   // ?kaart=<id> opent meteen die kaart (vanuit de Pipeline of een melding).
   useEffect(() => { try { const k = new URLSearchParams(window.location.search).get('kaart'); if (k) setOpen(k) } catch { /* geen adres */ } }, [])
 
@@ -85,6 +79,10 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
   }, [zichtbaar])
   const mensen = useMemo(() => [...new Set((data?.kaarten ?? []).flatMap((k) => k.wie ?? []))].sort(), [data])
 
+  const naarSoort = async (k: Kaart, soort: 'audit' | 'implementatie') => {
+    try { await post({ actie: 'kies', id: k.id, soort }); toast.success(`${k.klant_naam || k.titel} staat bij ${soortLabel(soort)}.`); void laad() }
+    catch (e) { toast.error(e instanceof Error ? e.message : 'Verplaatsen mislukt') }
+  }
   const verplaats = async (k: Kaart, fase: string) => {
     if (k.fase === fase) return
     setData((d) => d && { ...d, kaarten: d.kaarten.map((x) => x.id === k.id ? { ...x, fase, fase_sinds: new Date().toISOString() } : x) })
@@ -116,18 +114,18 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
       {kop}
       {!data.klaar && <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">De databank is nog niet klaar voor Projecten (migratie ontbreekt).</div>}
 
-      {/* Solutions: wachten op de keuze audit of implementatie. */}
+      {/* Solutions: de wachtrij. Elk project dat In uitvoering gaat, staat hier eerst; van hier naar audit of meteen naar implementatie. */}
       {!archief && kiezen.length > 0 && (
         <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 space-y-2">
-          <p className="text-sm font-medium text-blue-950">Audit of implementatie? Kies het voor {kiezen.length === 1 ? 'dit project' : `deze ${kiezen.length} projecten`}.</p>
-          {kiezen.map((k) => <KiesRij key={k.id} kaart={k} onKlaar={laad} />)}
+          <p className="text-sm font-semibold text-blue-950">Wachtrij <span className="font-normal text-blue-900/70">· {kiezen.length} {kiezen.length === 1 ? 'project' : 'projecten'}, kies audit of meteen implementatie</span></p>
+          {kiezen.map((k) => <KiesRij key={k.id} kaart={k} onOpen={() => setOpen(k.id)} onKies={(s) => naarSoort(k, s)} />)}
         </div>
       )}
 
       {/* Tabbladen en filters */}
       <div className="flex items-center gap-2 flex-wrap">
         <div className="inline-flex p-1 rounded-full bg-gray-100 flex-wrap">
-          {[{ key: 'alles', label: 'Alles', n: zichtbaar.filter((k) => k.soort !== KIEZEN).length }, ...data.soorten.map((s) => ({ key: s.key, label: s.label, n: perSoort.get(s.key)?.length ?? 0 }))]
+          {[{ key: 'alles', label: 'Alles', n: zichtbaar.length }, ...data.soorten.map((s) => ({ key: s.key, label: s.label, n: perSoort.get(s.key)?.length ?? 0 }))]
             .filter((t) => t.key === 'alles' || t.n > 0 || t.key === tab || bedrijf === 'nextgensolutions')
             .map((t) => (
               <button key={t.key} type="button" onClick={() => setTab(t.key)} aria-pressed={tab === t.key}
@@ -137,7 +135,7 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
             ))}
         </div>
         <div className="ml-auto flex items-center gap-2 flex-wrap">
-          {!archief && data.lopend.length > 0 && (
+          {!archief && bedrijf === 'nextgenmedia' && data.lopend.length > 0 && (
             <button type="button" onClick={() => setToevoegen(true)} className="btn-secondary !py-1.5 text-sm"><Plus className="h-4 w-4" />Lopende projecten ({data.lopend.length})</button>
           )}
           {data.zaakvoerder && soortTab && (
@@ -161,7 +159,7 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
       </div>
 
       {tab === 'alles' || !soortTab ? (
-        <AllesLijst kaarten={zichtbaar.filter((k) => k.soort !== KIEZEN)} fasesPer={fasesPer} onOpen={setOpen} archief={archief} />
+        <AllesLijst kaarten={zichtbaar} fasesPer={fasesPer} onOpen={setOpen} archief={archief} />
       ) : (
         <div className="flex gap-3 overflow-x-auto pb-3 -mx-1 px-1 snap-x">
           {soortTab.fases.map((f) => {
@@ -178,7 +176,8 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
                   {kaarten.map((k) => (
                     <KaartBlok key={k.id} k={k} fases={soortTab.fases} sleept={sleept === k.id} archief={archief}
                       onOpen={() => setOpen(k.id)} onDrag={(aan) => setSleept(aan ? k.id : null)}
-                      onVolgende={(fase) => void verplaats(k, fase)} />
+                      onVolgende={(fase) => void verplaats(k, fase)}
+                      onImplementatie={k.soort === 'audit' ? () => void naarSoort(k, 'implementatie') : undefined} />
                   ))}
                 </div>
               </section>
@@ -188,7 +187,8 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
       )}
 
       {open && <KaartVenster id={open} fasesPer={fasesPer} team={data.team} onSluit={() => setOpen(null)} onGewijzigd={laad} />}
-      {nieuw && <NieuwProjectVenster bedrijf={bedrijf} soorten={data.soorten} team={data.team} ik={data.ik ?? null} standaardSoort={soortTab?.key ?? null}
+      {nieuw && <NieuwProjectVenster bedrijf={bedrijf} team={data.team} ik={data.ik ?? null} standaardSoort={soortTab?.key ?? null}
+        soorten={bedrijf === 'nextgensolutions' ? [{ key: KIEZEN, label: WACHTRIJ_LABEL }, ...data.soorten] : data.soorten}
         onSluit={() => setNieuw(false)} onKlaar={(id) => { setNieuw(false); void laad(); setOpen(id) }} />}
       {toevoegen && <ToevoegenVenster bedrijf={bedrijf} lopend={data.lopend} onSluit={() => setToevoegen(false)} onKlaar={() => { setToevoegen(false); void laad() }} />}
       {fasesVan && <FasesVenster soort={fasesVan} label={soortLabel(fasesVan)} fases={fasesPer.get(fasesVan) ?? []} onSluit={() => setFasesVan(null)} onKlaar={() => { setFasesVan(null); void laad() }} />}
@@ -205,11 +205,11 @@ function DeadlineChip({ deadline }: { deadline: string | null }) {
 }
 
 function Wie({ namen }: { namen: string[] }) {
-  if (!namen.length) return <span className="text-[11px] text-gray-400">Niemand aangeduid</span>
+  if (!namen.length) return null
   return <span className="flex items-center gap-1 min-w-0">{namen.slice(0, 3).map((n) => <PersoonFoto key={n} naam={n} maat={18} />)}<span className="text-[11px] text-gray-600 truncate">{namen.map((n) => n.split(' ')[0]).join(', ')}</span></span>
 }
 
-function KaartBlok({ k, fases, sleept, archief, onOpen, onDrag, onVolgende }: { k: Kaart; fases: Fase[]; sleept: boolean; archief: boolean; onOpen: () => void; onDrag: (aan: boolean) => void; onVolgende: (fase: string) => void }) {
+function KaartBlok({ k, fases, sleept, archief, onOpen, onDrag, onVolgende, onImplementatie }: { k: Kaart; fases: Fase[]; sleept: boolean; archief: boolean; onOpen: () => void; onDrag: (aan: boolean) => void; onVolgende: (fase: string) => void; onImplementatie?: () => void }) {
   const volgende = volgendeFase(fases, k.fase)
   return (
     <article draggable={!archief} onDragStart={() => onDrag(true)} onDragEnd={() => onDrag(false)} onClick={onOpen} tabIndex={0}
@@ -230,6 +230,13 @@ function KaartBlok({ k, fases, sleept, archief, onOpen, onDrag, onVolgende }: { 
         <button type="button" onClick={(e) => { e.stopPropagation(); onVolgende(volgende.key) }} title={`Naar ${volgende.label}`} aria-label={`Naar ${volgende.label}`}
           className="absolute right-1 top-1 h-6 w-6 rounded-md flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-900 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100">
           <ArrowRight className="h-4 w-4" />
+        </button>
+      )}
+      {/* Audit klaar (rapport opgeleverd): in één klik naar de implementatie, dezelfde kaart gaat mee. */}
+      {!volgende && onImplementatie && !archief && (
+        <button type="button" onClick={(e) => { e.stopPropagation(); onImplementatie() }}
+          className="mt-2 w-full inline-flex items-center justify-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-900 hover:bg-blue-100">
+          Naar implementatie <ArrowRight className="h-3 w-3" />
         </button>
       )}
     </article>
@@ -266,17 +273,17 @@ function AllesLijst({ kaarten, fasesPer, onOpen, archief }: { kaarten: Kaart[]; 
   )
 }
 
-function KiesRij({ kaart, onKlaar }: { kaart: Kaart; onKlaar: () => void }) {
+function KiesRij({ kaart, onOpen, onKies }: { kaart: Kaart; onOpen: () => void; onKies: (soort: 'audit' | 'implementatie') => Promise<void> }) {
   const [bezig, setBezig] = useState(false)
-  const kies = async (soort: NgsSoort) => {
-    setBezig(true)
-    try { await post({ actie: 'kies', id: kaart.id, soort }); toast.success(soort === 'anders' ? 'Geen apart traject. De kaart staat in het archief.' : `Staat bij ${soortLabel(soort)}.`); onKlaar() }
-    catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
-  }
+  const kies = async (soort: 'audit' | 'implementatie') => { setBezig(true); try { await onKies(soort) } finally { setBezig(false) } }
   return (
     <div className="flex items-center gap-2 flex-wrap rounded-lg bg-white px-3 py-2">
-      <span className="text-sm text-gray-900 flex-1 min-w-[160px] truncate">{kaart.klant_naam || kaart.titel}{kaart.klant_naam && kaart.titel !== kaart.klant_naam ? <span className="text-gray-500"> · {kaart.titel}</span> : null}</span>
-      {NGS_SOORTEN.map((s) => <button key={s.key} type="button" disabled={bezig} onClick={() => kies(s.key)} className="btn-secondary !py-1 text-sm">{s.label}</button>)}
+      <button type="button" onClick={onOpen} className="text-left text-sm text-gray-900 flex-1 min-w-[160px] truncate hover:underline">
+        {kaart.klant_naam || kaart.titel}{kaart.klant_naam && kaart.titel !== kaart.klant_naam ? <span className="text-gray-500"> · {kaart.titel}</span> : null}
+      </button>
+      {kaart.deadline && <DeadlineChip deadline={kaart.deadline} />}
+      <button type="button" disabled={bezig} onClick={() => kies('audit')} className="btn-secondary !py-1 text-sm">Audit</button>
+      <button type="button" disabled={bezig} onClick={() => kies('implementatie')} className="btn-secondary !py-1 text-sm">Implementatie</button>
     </div>
   )
 }
@@ -308,6 +315,12 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
     try { await post({ actie: 'wijzig', id, ...velden }); await laad(); onGewijzigd() }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
   }
+  // Wachtrij → audit of implementatie, audit → implementatie: dezelfde kaart, in de eerste fase van het nieuwe traject.
+  const soortWissel = async (soort: 'audit' | 'implementatie') => {
+    setBezig(true)
+    try { await post({ actie: 'kies', id, soort }); toast.success(`Staat bij ${soortLabel(soort)}.`); await laad(); onGewijzigd() }
+    catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
+  }
 
   if (!d) return <Venster titel="Project" onSluit={onSluit}><div className="py-8 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div></Venster>
   const k = d.kaart
@@ -329,6 +342,13 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
         <input className="input-base text-sm" value={titel} onChange={(e) => setTitel(e.target.value)} onBlur={() => { if (titel.trim() && titel.trim() !== k.titel) void wijzig({ titel }) }} />
       </label>
 
+      {k.soort === KIEZEN && !k.gearchiveerd_op && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5 flex items-center gap-2 flex-wrap">
+          <span className="text-sm text-blue-950 flex-1 min-w-[180px]">In de wachtrij. Waar gaat het naartoe?</span>
+          <button type="button" disabled={bezig} onClick={() => soortWissel('audit')} className="btn-secondary !py-1 text-sm">Audit</button>
+          <button type="button" disabled={bezig} onClick={() => soortWissel('implementatie')} className="btn-secondary !py-1 text-sm">Implementatie</button>
+        </div>
+      )}
       {huidig && (
         <div>
           <span className="block text-xs font-medium text-gray-600 mb-1">Fase</span>
@@ -341,6 +361,11 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
             ))}
           </div>
           <p className="text-[11px] text-gray-500 mt-1">In deze fase sinds {tijdstip(k.fase_sinds)}.</p>
+          {k.soort === 'audit' && !k.gearchiveerd_op && (
+            <button type="button" disabled={bezig} onClick={() => soortWissel('implementatie')} className="mt-2 btn-secondary !py-1 text-sm">
+              Naar implementatie <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       )}
 

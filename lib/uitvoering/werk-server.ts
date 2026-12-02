@@ -173,7 +173,9 @@ export async function nieuwProject(admin: Admin, b: Record<string, unknown>, doo
   if (!bedrijf) throw new UitvoeringFout('Kies Media of Solutions.')
   const soort = typeof b.soort === 'string' ? b.soort : ''
   const info = soortInfo(soort)
-  if (!info || info.bedrijf !== bedrijf || soort === KIEZEN) throw new UitvoeringFout('Kies wat voor project het is.')
+  // Solutions mag ook in de wachtrij beginnen (2 dec 2026); van daar naar audit of implementatie.
+  const wachtrij = bedrijf === 'nextgensolutions' && soort === KIEZEN
+  if (!wachtrij && (!info || info.bedrijf !== bedrijf)) throw new UitvoeringFout('Kies wat voor project het is.')
   const titel = typeof b.titel === 'string' ? b.titel.trim().slice(0, 200) : ''
   if (!titel) throw new UitvoeringFout('Geef het project een titel.')
   const deadline = leesDeadline(b.deadline)

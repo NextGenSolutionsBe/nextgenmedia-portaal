@@ -62,15 +62,14 @@ export async function magKlantZien(userId: string | null | undefined, clientId: 
 
 /**
  * Mag deze gebruiker deze pipelinekaart zien? Zelfde regel als de Pipeline
- * (bedrijfVan uit merk en diensten). Een kaart die niet bestaat: ja (de route
+ * (bedrijfVanKaart: merk, bedrijfsveld, diensten). Een kaart die niet bestaat: ja (de route
  * zegt dan zelf dat ze niet bestaat).
  */
 export async function magKaartZien(userId: string | null | undefined, opdrachtId: string | null | undefined): Promise<boolean> {
   const vast = await vastVoor(userId)
   if (!vast || !opdrachtId) return true
-  const { bedrijfVan } = await import('@/lib/opdrachten-kanban')
-  const { data } = await createAdminSupabaseClient().from('opdrachten').select('merk, diensten').eq('id', opdrachtId).maybeSingle()
+  const { bedrijfVanKaart } = await import('@/lib/opdrachten-kanban')
+  const { data } = await createAdminSupabaseClient().from('opdrachten').select('merk, bedrijf, diensten').eq('id', opdrachtId).maybeSingle()
   if (!data) return true
-  const o = data as { merk: string | null; diensten: string[] | null }
-  return bedrijfVan(o.merk, o.diensten) === vast
+  return bedrijfVanKaart(data as { merk: string | null; bedrijf: string | null; diensten: string[] | null }) === vast
 }

@@ -7,7 +7,7 @@
  *
  * Pure regels, getest in tests/uitvoering.test.ts.
  */
-import { dienstInfo, kolomVan, bedrijfVan, type DienstKey } from '@/lib/opdrachten-kanban'
+import { dienstInfo, kolomVan, bedrijfVanKaart, type DienstKey } from '@/lib/opdrachten-kanban'
 
 export type UitvoeringBedrijf = 'nextgenmedia' | 'nextgensolutions'
 export const isUitvoeringBedrijf = (v: unknown): v is UitvoeringBedrijf => v === 'nextgenmedia' || v === 'nextgensolutions'
@@ -27,8 +27,13 @@ export const NGS_SOORTEN: { key: NgsSoort; label: string; uitleg: string }[] = [
 export const isNgsSoort = (v: unknown): v is NgsSoort => v === 'audit' || v === 'implementatie' || v === 'anders'
 export const ngsSoortLabel = (v: string | null | undefined) => NGS_SOORTEN.find((s) => s.key === v)?.label ?? null
 
-/** Een kaart van Solutions waarvan nog niemand zei of het een audit of een implementatie is. */
+/**
+ * De wachtrij van Solutions (2 dec 2026): elk project dat In uitvoering gaat, komt
+ * hier eerst. Van daar naar Audit of meteen naar Implementatie (bv. een opleiding).
+ * De sleutel bleef `kiezen`, zodat bestaande kaarten gewoon in de wachtrij staan.
+ */
 export const KIEZEN = 'kiezen'
+export const WACHTRIJ_LABEL = 'Wachtrij'
 
 // ── Soorten en hun fases ─────────────────────────────────────────────────────
 
@@ -54,7 +59,8 @@ export const SOORTEN: Soort[] = [
 
 /** Beginwaarden; de zaakvoerders passen ze aan op het bord (Fases aanpassen). */
 export const STANDAARD_FASES: Record<string, Fase[]> = {
-  audit: f('Audit inplannen', 'Audit', 'Rapport maken', 'Rapport opgeleverd'),
+  // "Audit inplannen" is weg (2 dec 2026): een kaart die daar stond, staat nu in Audit (de eerste fase).
+  audit: f('Audit', 'Rapport maken', 'Rapport opgeleverd'),
   implementatie: f('Briefing', 'User stories', 'In bouw', 'Review klant', 'Oplevering', 'Nazorg', 'Klaar'),
   social_media: f('Intakegesprek', 'Logins en gegevens', 'Wireframe Instagram', 'Shoot en scripts', 'Loopt'),
   webdesign: f('Intakegesprek', 'Eerste versie', 'Feedback', 'Tweede oplevering', 'Online'),
@@ -70,7 +76,7 @@ export type FaseInstellingen = Record<string, Fase[]>
 export const FASES_SLEUTEL = 'uitvoering_fases'
 
 export const soortInfo = (key: string | null | undefined): Soort | null => SOORTEN.find((s) => s.key === key) ?? null
-export const soortLabel = (key: string | null | undefined): string => key === KIEZEN ? 'Nog te kiezen' : soortInfo(key)?.label ?? 'Algemeen'
+export const soortLabel = (key: string | null | undefined): string => key === KIEZEN ? WACHTRIJ_LABEL : soortInfo(key)?.label ?? 'Algemeen'
 export const soortenVoor = (b: UitvoeringBedrijf): Soort[] => SOORTEN.filter((s) => s.bedrijf === b)
 
 /** De fases van een soort: wat bewaard is, anders de beginwaarde. */
@@ -127,21 +133,32 @@ export function gaatInUitvoering(oudStatus: string | null | undefined, nieuwStat
 
 /**
  * Welke kaarten bij een project uit de Pipeline horen.
- * Solutions: één kaart volgens de soort van het contract (audit of implementatie);
- * "anders" = geen apart traject; nog niet gekozen = één kaart die op de keuze wacht.
+ * Solutions: altijd één kaart in de wachtrij (2 dec 2026); van daar gaat ze naar
+ * Audit of Implementatie. De soort op het contract is enkel nog een hint.
  * Media: één kaart per dienst; zonder dienst één kaart Algemeen.
+ * Het bedrijf: gekozen merk, dan het bedrijfsveld, dan de diensten (bedrijfVanKaart).
  */
-export function kaartenVoorProject(p: { merk: string | null | undefined; diensten: string[] | null | undefined; ngsSoort: string | null | undefined }): { bedrijf: UitvoeringBedrijf; soorten: string[] } {
-  const b = bedrijfVan(p.merk, p.diensten)
-  if (b === 'nextgensolutions') {
-    const s = isNgsSoort(p.ngsSoort) ? p.ngsSoort : null
-    return { bedrijf: 'nextgensolutions', soorten: s === 'anders' ? [] : [s ?? KIEZEN] }
-  }
+export function kaartenVoorProject(p: { merk: string | null | undefined; bedrijf?: string | null; diensten: string[] | null | undefined; ngsSoort?: string | null | undefined }): { bedrijf: UitvoeringBedrijf; soorten: string[] } {
+  const b = bedrijfVanKaart({ merk: p.merk, bedrijf: p.bedrijf, diensten: p.diensten })
+  if (b === 'nextgensolutions') return { bedrijf: 'nextgensolutions', soorten: [KIEZEN] }
   const diensten = [...new Set((p.diensten ?? []).map((d) => dienstInfo(d).key).filter((k): k is DienstKey => !!k && MEDIA_DIENSTEN.includes(k)))]
   return { bedrijf: 'nextgenmedia', soorten: diensten.length ? diensten : ['algemeen'] }
 }
 
-/** De eerste fase van een soort (een kaart die op de keuze wacht, krijgt de fase "kiezen"). */
+/**
+ * Naar welk traject mag een kaart van Solutions? Uit de wachtrij naar Audit of
+ * Implementatie (audit overslaan), en een audit naar Implementatie (na het rapport,
+ * of eerder als de klant meteen wil bouwen). Null = mag, anders de reden.
+ */
+export function waaromNietNaarSoort(van: string, naar: string): string | null {
+  if (naar !== 'audit' && naar !== 'implementatie') return 'Kies audit of implementatie.'
+  if (van === naar) return `Deze kaart staat al bij ${soortLabel(naar)}.`
+  if (van === KIEZEN) return null
+  if (van === 'audit' && naar === 'implementatie') return null
+  return 'Een implementatie gaat niet terug naar de audit.'
+}
+
+/** De eerste fase van een soort (een kaart in de wachtrij krijgt de fase "kiezen"). */
 export function beginFase(inst: FaseInstellingen | null | undefined, soort: string): string {
   return soort === KIEZEN ? KIEZEN : fasesVan(inst, soort)[0].key
 }
@@ -178,6 +195,6 @@ export function leesWie(v: unknown): string[] {
 /** De regel op de kaart in de Pipeline als er kaarten op Projecten bijkomen. */
 export function pipelineRegel(bedrijf: UitvoeringBedrijf, kaarten: { soort: string; fase: string }[], inst: FaseInstellingen | null | undefined): string {
   if (!kaarten.length) return ''
-  const delen = kaarten.map((k) => k.soort === KIEZEN ? 'nog te kiezen: audit of implementatie' : `${soortLabel(k.soort)} (${fasesVan(inst, k.soort)[0].label})`)
+  const delen = kaarten.map((k) => k.soort === KIEZEN ? 'in de wachtrij (daarna audit of implementatie)' : `${soortLabel(k.soort)} (${fasesVan(inst, k.soort)[0].label})`)
   return `Staat nu ook op Projecten van ${BEDRIJF_NAAM[bedrijf]}: ${delen.join(', ')}.`
 }

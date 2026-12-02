@@ -32,7 +32,7 @@ type Dossier = {
   historiek?: { sessies: number; kostenposten: number; planning: number }
   intern: { gekoppeld: Intern | null; kandidaat: Intern | null }
 }
-type Intern = { id: string; email: string | null; name: string | null; rol?: string | null; permissions?: string[]; active?: boolean | null }
+type Intern = { id: string; email: string | null; name: string | null; rol?: string | null; permissions?: string[]; active?: boolean | null; bedrijven?: string[] | null }
 
 // Inklokken, uren en kosten zijn weg: dossier, planning (beschikbaarheid + inboekingen), account en logboek.
 const TABS = [['gegevens', 'Gegevens'], ['functie', 'Functieprofiel'], ['een_op_een', "1-op-1's"], ['werking', 'Groei en afspraken'], ['documenten', 'Documenten'], ['planning', 'Planning'], ['tarief', 'Tarief'], ['account', 'Account'], ['logboek', 'Logboek']] as const
@@ -75,7 +75,7 @@ export function DossierClient({ id }: { id: string }) {
       <div className="flex gap-1.5 overflow-x-auto pb-1">
         {tabs.map(([k, l]) => <button key={k} type="button" onClick={() => router.replace(`/admin/personeel/${id}?tab=${k}`, { scroll: false })} className={`px-3 py-2 rounded-lg text-sm font-medium border whitespace-nowrap ${tab === k ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>{l}</button>)}
       </div>
-      {tab === 'gegevens' && <><StudentUrenKaart id={id} /><Gegevens d={d} onKlaar={laad} /></>}
+      {tab === 'gegevens' && <>{d.intern.gekoppeld && <ToegangKaart staff={d.intern.gekoppeld} naam={d.medewerker.voornaam ?? null} onKlaar={laad} />}<StudentUrenKaart id={id} /><Gegevens d={d} onKlaar={laad} /></>}
       {tab === 'functie' && <FunctieprofielTab id={id} />}
       {tab === 'een_op_een' && <EenOpEenTab id={id} />}
       {tab === 'werking' && <WerkingTab id={id} />}
@@ -393,6 +393,47 @@ function DocBewerk({ id, doc, mappen, onSluit, onKlaar }: { id: string; doc: Doc
         </div>
       </div>
     </Dialoog>
+  )
+}
+
+/**
+ * Wat ziet deze medewerker in de app (2 dec 2026)? Agency = Media en Solutions samen,
+ * Media of Solutions = enkel dat bedrijf, overal (Pipeline, Projecten, Klanten, Agenda …).
+ * Bewaart `staff_members.bedrijven` via de medewerkers-API (enkel zaakvoerders).
+ */
+const TOEGANG: { key: 'agency' | 'nextgenmedia' | 'nextgensolutions'; label: string; uitleg: string }[] = [
+  { key: 'agency', label: 'Agency', uitleg: 'Media en Solutions samen' },
+  { key: 'nextgenmedia', label: 'Media', uitleg: 'Enkel NextGenMedia' },
+  { key: 'nextgensolutions', label: 'Solutions', uitleg: 'Enkel NextGenSolutions' },
+]
+function ToegangKaart({ staff, naam, onKlaar }: { staff: Intern; naam: string | null; onKlaar: () => void }) {
+  const b = staff.bedrijven ?? []
+  const huidig: 'agency' | 'nextgenmedia' | 'nextgensolutions' = b.length === 1 && (b[0] === 'nextgenmedia' || b[0] === 'nextgensolutions') ? b[0] : 'agency'
+  const [bezig, setBezig] = useState<string | null>(null)
+  const zet = async (k: typeof huidig) => {
+    if (k === huidig) return
+    setBezig(k)
+    try {
+      await api(`/api/admin/instellingen/medewerkers/${staff.id}`, { method: 'PATCH', body: { bedrijven: k === 'agency' ? [] : [k] } })
+      toast.success(`${naam ?? 'Deze medewerker'} ziet nu ${k === 'agency' ? 'Media en Solutions' : k === 'nextgenmedia' ? 'enkel Media' : 'enkel Solutions'}.`)
+      onKlaar()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
+  }
+  return (
+    <div className="card-base p-4 flex items-center gap-3 flex-wrap">
+      <div className="flex-1 min-w-[200px]">
+        <h2 className="text-sm font-semibold">Ziet in de app</h2>
+        <p className="text-xs text-gray-500">Pipeline, Projecten, Klanten, Agenda en meldingen volgen deze keuze.</p>
+      </div>
+      <div className="inline-flex p-1 rounded-full bg-gray-100">
+        {TOEGANG.map((t) => (
+          <button key={t.key} type="button" disabled={!!bezig} onClick={() => zet(t.key)} aria-pressed={huidig === t.key} title={t.uitleg}
+            className={`px-3 py-1.5 rounded-full text-sm transition inline-flex items-center gap-1.5 ${huidig === t.key ? 'bg-white shadow-sm text-gray-900 font-semibold' : 'text-gray-600 hover:text-gray-900'}`}>
+            {bezig === t.key && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{t.label}
+          </button>
+        ))}
+      </div>
+    </div>
   )
 }
 

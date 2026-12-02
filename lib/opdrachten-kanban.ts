@@ -382,6 +382,18 @@ export function bedrijfVan(merk: string | null | undefined, diensten: string[] |
   return 'nextgenmedia'
 }
 
+/**
+ * Het bedrijf van een kaart, één regel voor de hele app (2 dec 2026): een
+ * gekozen merk gaat voor, dan het bedrijfsveld (`opdrachten.bedrijf`, uit de
+ * classificatie), pas dan de diensten. Zo staat een Media-project met een
+ * extra Solutions-dienst (bv. AI-video's) bij Media.
+ */
+export function bedrijfVanKaart(o: { merk?: string | null; bedrijf?: string | null; diensten?: string[] | null }): Bedrijf {
+  if (isBedrijf(o.merk)) return o.merk
+  if (o.bedrijf === 'nextgenmedia' || o.bedrijf === 'nextgensolutions') return o.bedrijf
+  return bedrijfVan(null, o.diensten)
+}
+
 // ── Verplichte velden vanaf Offerte gestuurd ─────────────────────────────────
 
 /** Btw-nummer zoals we het bewaren: hoofdletters, zonder spaties, punten of streepjes. */

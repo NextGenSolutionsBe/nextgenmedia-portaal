@@ -15,6 +15,8 @@ import { magIk, leesInstellingen } from '@/lib/instellingen/laden'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { mijnDeadlines } from '@/lib/agenda/deadlines-server'
 import { DeadlinesBlok } from './agenda/deadlines-blok'
+import { MijnTakenBlok } from './agenda/mijn-taken-blok'
+import { mijnTaken } from '@/lib/agenda/mijn-taken-server'
 import { SnelleAgendaKnoppen } from './agenda/inspreken'
 import { TeClassificeren } from '@/components/admin/te-classificeren'
 import { aantalTeClassificeren } from '@/lib/bedrijven/server'
@@ -35,6 +37,12 @@ async function AgendaDeadlines({ userId }: { userId: string }) {
     magIk('agenda', 'aanpassen'),
   ])
   return <DeadlinesBlok begin={lijst} magAanpassen={!!aanpassen} />
+}
+
+/** Medewerkers (2 dec 2026): al hun open taken op één plek, met afvinken en "nog nodig". */
+async function MijnTaken({ userId }: { userId: string }) {
+  const lijst = await mijnTaken(createAdminSupabaseClient(), userId).catch(() => [])
+  return <MijnTakenBlok begin={lijst} />
 }
 
 // Compact Command Center: wat beslist moet worden (nieuwe projecten), taken,
@@ -97,7 +105,7 @@ export default async function CommandCenter({ searchParams }: { searchParams?: {
       {/* Jouw deadlines van vandaag, het uur groot vooraan. */}
       {actor && can('agenda') && (
         <Suspense fallback={null}>
-          <AgendaDeadlines userId={actor.userId} />
+          {isAdmin ? <AgendaDeadlines userId={actor.userId} /> : <MijnTaken userId={actor.userId} />}
         </Suspense>
       )}
 
@@ -105,7 +113,8 @@ export default async function CommandCenter({ searchParams }: { searchParams?: {
       {can('opdrachten') && <MailProjecten />}
 
       {/* Taken aan elkaar toewijzen, gesynchroniseerd met ClickUp. */}
-      {actor && <TakenBlok />}
+      {/* Zaakvoerders: taken aan elkaar toewijzen. Medewerkers zien hun taken in Mijn taken hierboven (niet dubbel). */}
+      {actor && isAdmin && <TakenBlok />}
 
       {/* Te classificeren: records zonder zeker bedrijf of dienst (zaakvoerders). */}
       {isAdmin && (

@@ -8,7 +8,7 @@ import type { Admin } from './server'
  * met één account in het portaal (zijn modules) én klokt hij in via /team.
  */
 
-type Staff = { id: string; auth_user_id: string | null; email: string | null; name: string | null; voornaam?: string | null; achternaam?: string | null; functie?: string | null; active?: boolean | null; verwijderd_at?: string | null }
+type Staff = { id: string; auth_user_id: string | null; email: string | null; name: string | null; voornaam?: string | null; achternaam?: string | null; functie?: string | null; active?: boolean | null; verwijderd_at?: string | null; bedrijven?: string[] | null }
 
 /** Een personeelsdossier voor een interne werknemer: bestaat er al een met hetzelfde e-mailadres, dan koppelen we dat. */
 export async function dossierVoorWerknemer(admin: Admin, s: Staff, door: string | null): Promise<{ id: string; nieuw: boolean } | null> {
@@ -38,8 +38,10 @@ export async function dossierVoorWerknemer(admin: Admin, s: Staff, door: string 
 export async function internAccount(admin: Admin, p: { auth_user_id: string | null; email: string | null }): Promise<{ gekoppeld: Staff & { rol?: string | null; permissions?: string[] } | null; kandidaat: Staff | null }> {
   const kol = 'id, auth_user_id, email, name, rol, permissions, active, verwijderd_at'
   if (p.auth_user_id) {
-    const { data } = await admin.from('staff_members').select(kol).eq('auth_user_id', p.auth_user_id).maybeSingle()
-    if (data) return { gekoppeld: data, kandidaat: null }
+    // Met de toegang per bedrijf (2 dec 2026, keuze Agency/Media/Solutions in het dossier); vóór die kolom zonder.
+    let r = await admin.from('staff_members').select(`${kol}, bedrijven`).eq('auth_user_id', p.auth_user_id).maybeSingle()
+    if (r.error) r = await admin.from('staff_members').select(kol).eq('auth_user_id', p.auth_user_id).maybeSingle()
+    if (r.data) return { gekoppeld: r.data, kandidaat: null }
   }
   if (!p.auth_user_id && p.email) {
     const { data } = await admin.from('staff_members').select(kol).ilike('email', p.email).is('verwijderd_at', null).maybeSingle()
