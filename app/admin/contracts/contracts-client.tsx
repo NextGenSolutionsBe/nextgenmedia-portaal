@@ -3,7 +3,7 @@
 import { BedrijfLabel } from '@/components/admin/bedrijf-kiezer'
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
-import { useMemo, useState, useEffect, useCallback } from 'react'
+import { useMemo, useState, useEffect, useCallback, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -75,7 +75,7 @@ const ALL_SERVICES = ['social-media', 'webdesign', 'foto-video', 'grafisch-ontwe
 const MAPPEN_SLEUTEL = 'ngm.contractMappen'
 
 export function ContractsClient({
-  initialContracts, clients, templates = [], contracttypes = [], initialStatus = 'all', initialTegentekenen = false,
+  initialContracts, clients, templates = [], contracttypes = [], initialStatus = 'all', initialTegentekenen = false, bedrijfChip,
 }: {
   initialContracts: Contract[]
   clients: Client[]
@@ -84,6 +84,8 @@ export function ContractsClient({
   initialStatus?: string
   /** Vanuit het Command Center: enkel wat nog op onze handtekening wacht. */
   initialTegentekenen?: boolean
+  /** Enkel Media/Solutions of alle bedrijven (2 dec 2026). */
+  bedrijfChip?: ReactNode
 }) {
   const router = useRouter()
   // Lokale kopie: een statuswijziging werkt meteen door in mappen, cijfers en
@@ -310,6 +312,7 @@ export function ContractsClient({
           <p className="text-sm text-gray-500 mt-0.5">
             {cijfers.mappen} klantmap{cijfers.mappen === 1 ? '' : 'pen'} · {cijfers.contracten} van {contracten.length} contracten
           </p>
+          {bedrijfChip && <div className="mt-2">{bedrijfChip}</div>}
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <Link href="/admin/contracts/legal-verzending" className="btn-secondary shrink-0" title="Elk contract apart naar het archiefadres mailen, met pdf en certificaat">

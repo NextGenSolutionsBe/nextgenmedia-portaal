@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
+import { lijstWeergave } from '@/lib/bedrijven/weergave'
 import { pastBijFilter } from '@/lib/bedrijven/model'
 import { createAdminSupabaseClient, requireStaff, getSessionUser } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
@@ -25,7 +25,8 @@ export async function GET(req: NextRequest) {
     const lijst = await offertesLijst(admin, { opdracht_id: sp.get('opdracht_id') ?? undefined, client_id: sp.get('client_id') ?? undefined })
     // De lijst volgt de weergave Alles / Media / Solutions (bij een project of klant: alles van dat project).
     const opBedrijf = !sp.get('opdracht_id') && !sp.get('client_id')
-    const weergave = opBedrijf ? await leesBedrijfFilter((await getSessionUser().catch(() => null))?.id) : 'alles'
+    // Standaard de weergave; ?bedrijf=alle toont alle bedrijven (wie aan één bedrijf vastzit, nooit).
+    const weergave = opBedrijf ? (await lijstWeergave((await getSessionUser().catch(() => null))?.id, sp.get('bedrijf'))).filter : 'alles'
     const zichtbaar = lijst.filter((o) => pastBijFilter(weergave, (o as { bedrijf?: string | null; merk?: string | null }).bedrijf ?? (o as { merk?: string | null }).merk ?? null))
     return NextResponse.json({ offertes: zichtbaar.map((o) => ({ ...o, link: publiekeLink(o) })) })
   } catch (e) { return fout(e, 'offertes.GET') }

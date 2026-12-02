@@ -85,7 +85,7 @@ export function VerplaatsDialoog({ o, soort, doel = 'offerte', contracten, onClo
     if (ok) onClose()
   }
 
-  const titel = soort === 'offerte' ? 'Offerte gestuurd' : soort === 'contract' ? 'Contract koppelen' : soort === 'stop' ? 'Verloren' : soort === 'gegevens' ? `Naar ${kolomInfo(doel).label}` : 'Afronden'
+  const titel = soort === 'offerte' ? 'Voorstel gestuurd' : soort === 'contract' ? 'Contract koppelen' : soort === 'stop' ? 'Verloren' : soort === 'gegevens' ? `Naar ${kolomInfo(doel).label}` : 'Afronden'
   const Ikoon = soort === 'offerte' ? Send : soort === 'contract' ? FileSignature : soort === 'stop' ? Ban : CheckCircle2
   const keuze = (actief: boolean) => `text-sm px-3 py-2 rounded-xl border transition-colors ${actief ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 hover:border-gray-400'}`
 

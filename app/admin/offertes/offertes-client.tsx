@@ -31,7 +31,7 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
   return j as T
 }
 
-export function OffertesClient({ tabStart, focus }: { tabStart: 'offertes' | 'sjablonen' | 'instellingen'; focus: string | null }) {
+export function OffertesClient({ tabStart, focus, alleBedrijven = false }: { tabStart: 'offertes' | 'sjablonen' | 'instellingen'; focus: string | null; alleBedrijven?: boolean }) {
   const [tab, setTab] = useState(tabStart)
   const LABEL = { offertes: 'Offertes', sjablonen: 'Sjablonen (pdf)', instellingen: 'Instellingen' } as const
   return (
@@ -41,12 +41,12 @@ export function OffertesClient({ tabStart, focus }: { tabStart: 'offertes' | 'sj
           <button key={t} type="button" onClick={() => setTab(t)} className={`text-sm font-medium px-3 py-1.5 rounded-md ${tab === t ? 'bg-gray-900 text-white' : 'text-gray-600'}`}>{LABEL[t]}</button>
         ))}
       </div>
-      {tab === 'offertes' ? <OffertesLijst focus={focus} /> : tab === 'sjablonen' ? <Sjablonen /> : <OfferteInstellingenTab />}
+      {tab === 'offertes' ? <OffertesLijst focus={focus} alleBedrijven={alleBedrijven} /> : tab === 'sjablonen' ? <Sjablonen /> : <OfferteInstellingenTab />}
     </div>
   )
 }
 
-function OffertesLijst({ focus }: { focus: string | null }) {
+function OffertesLijst({ focus, alleBedrijven }: { focus: string | null; alleBedrijven: boolean }) {
   const [rijen, setRijen] = useState<Rij[] | null>(null)
   const [filter, setFilter] = useState<Filter>('alles')
   const [zoek, setZoek] = useState('')
@@ -59,14 +59,15 @@ function OffertesLijst({ focus }: { focus: string | null }) {
 
   const laad = useCallback(async () => {
     // Snel laden: meteen wat dit tabblad de vorige keer zag, daarna vers.
-    const eerder = uitGeheugen<{ offertes: Rij[] }>('/api/admin/offertes')
+    const url = alleBedrijven ? '/api/admin/offertes?bedrijf=alle' : '/api/admin/offertes'
+    const eerder = uitGeheugen<{ offertes: Rij[] }>(url)
     if (eerder) setRijen(eerder.offertes)
     try {
-      const { ok, data } = await haalJson<{ offertes: Rij[]; error?: string }>('/api/admin/offertes')
+      const { ok, data } = await haalJson<{ offertes: Rij[]; error?: string }>(url)
       if (!ok) throw new Error(data.error || 'Er ging iets mis')
       setRijen(data.offertes)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); if (!eerder) setRijen([]) }
-  }, [])
+  }, [alleBedrijven])
   useEffect(() => { void laad() }, [laad])
   useEffect(() => {
     if (focus && rijen?.length) document.getElementById(`offerte-${focus}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
@@ -178,7 +179,7 @@ function OffertesLijst({ focus }: { focus: string | null }) {
         </div>
       )}
 
-      {aanvaard && <AanvaardDialoog offerte={aanvaard} onSluit={() => setAanvaard(null)} onKlaar={() => { setAanvaard(null); toast.success('Offerte staat op aanvaard. De kaart schuift naar Offerte geaccepteerd.'); void laad() }} />}
+      {aanvaard && <AanvaardDialoog offerte={aanvaard} onSluit={() => setAanvaard(null)} onKlaar={() => { setAanvaard(null); toast.success('Offerte staat op aanvaard. De kaart schuift naar Voorstel aanvaard.'); void laad() }} />}
 
       {mail && (
         <MailDialog

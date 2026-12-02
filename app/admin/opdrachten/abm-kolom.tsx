@@ -145,7 +145,7 @@ export function AbmKolom({ onVernieuw }: { onVernieuw: () => void }) {
               )}
               <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
                 {b.client_id && <span className="text-[10px] rounded-full bg-green-50 text-green-800 border border-green-200 px-1.5">klant</span>}
-                {b.opdracht_id && <span className="text-[10px] rounded-full bg-slate-100 text-slate-700 border border-slate-200 px-1.5">in Opvolging</span>}
+                {b.opdracht_id && <span className="text-[10px] rounded-full bg-slate-100 text-slate-700 border border-slate-200 px-1.5">in Afspraak</span>}
                 {nr[0] && <a href={`tel:${nr[0].tel}`} onClick={(e) => e.stopPropagation()} title="Bellen" className="text-[11px] font-medium text-gray-800 hover:text-black inline-flex items-center gap-1 rounded-md border border-gray-200 px-1.5 py-0.5 hover:border-gray-400 tabular-nums"><Phone className="h-3 w-3" />{nr[0].weergave}{nr.length > 1 && <span className="text-gray-400">+{nr.length - 1}</span>}</a>}
                 <button type="button" onClick={(e) => { e.stopPropagation(); void zetInteresse(b, true) }} title="Geen interesse: naar het vuilbakje"
                   className="ml-auto text-[10px] text-gray-400 hover:text-red-700 inline-flex items-center gap-0.5"><ThumbsDown className="h-3 w-3" />Geen interesse</button>
@@ -404,7 +404,7 @@ function BedrijfDetail({ b, onSluit, onVernieuw, onInteresse }: { b: Bedrijf; on
           geschiedenis.length ? `Notities:\n${geschiedenis.join('\n')}` : null].filter(Boolean).join('\n'),
       })
       if (j.id) await post('/api/admin/abm', { actie: 'opdracht', id: b.id, opdracht_id: j.id })
-      toast.success(`${b.naam} staat in Opvolging.`); onVernieuw(); onSluit()
+      toast.success(`${b.naam} staat in Afspraak.`); onVernieuw(); onSluit()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
   }
 
@@ -428,7 +428,7 @@ function BedrijfDetail({ b, onSluit, onVernieuw, onInteresse }: { b: Bedrijf; on
           {sub && <span>{sub}</span>}
           {b.website && <a href={b.website} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-gray-700 hover:text-black underline underline-offset-2">{b.website.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')}<ExternalLink className="h-3 w-3" /></a>}
           {clientId && <a href={`/admin/clients/${clientId}`} className="text-[11px] rounded-full bg-green-50 text-green-800 border border-green-200 px-2 py-0.5">klant{b.klant_naam ? `: ${b.klant_naam}` : ''}</a>}
-          {b.opdracht_id && <a href={`/admin/opdrachten?opdracht=${b.opdracht_id}`} className="text-[11px] rounded-full bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5">in Opvolging</a>}
+          {b.opdracht_id && <a href={`/admin/opdrachten?opdracht=${b.opdracht_id}`} className="text-[11px] rounded-full bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5">in Afspraak</a>}
         </div>
         {b.notitie && <p className="text-[14px] leading-relaxed text-gray-800 whitespace-pre-line">{b.notitie}</p>}
       </section>
@@ -553,9 +553,9 @@ function BedrijfDetail({ b, onSluit, onVernieuw, onInteresse }: { b: Bedrijf; on
             <div className="w-full flex gap-1.5 flex-wrap" role="radiogroup" aria-label="Wie volgt op?">
               {PROJECT_VERANTWOORDELIJKEN.map((p) => <PersoonKnop key={p} naam={p} aan={wie === p} klein onClick={() => setWie(p)} />)}
             </div>
-            <button type="button" onClick={naarOpvolging} disabled={!!bezig} className="btn-primary text-sm flex-1 justify-center">{bezig === 'opvolging' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}Naar Opvolging</button>
+            <button type="button" onClick={naarOpvolging} disabled={!!bezig} className="btn-primary text-sm flex-1 justify-center">{bezig === 'opvolging' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}Naar Afspraak</button>
           </div>
-        ) : <a href={`/admin/opdrachten?opdracht=${b.opdracht_id}`} className="text-xs text-gray-600 underline">Staat in Opvolging: kaart openen</a>}
+        ) : <a href={`/admin/opdrachten?opdracht=${b.opdracht_id}`} className="text-xs text-gray-600 underline">Staat in Afspraak: kaart openen</a>}
       </section>
 
       <section className="rounded-xl border border-gray-200">

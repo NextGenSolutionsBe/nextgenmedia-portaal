@@ -2,7 +2,7 @@
 
 import { BedrijfSchakelaar } from './bedrijf-schakelaar'
 import type { BedrijfFilter } from '@/lib/bedrijven/model'
-import { sectieInWeergave } from '@/lib/bedrijven/zijbalk-weergave'
+import { sectieInWeergave, itemInWeergave } from '@/lib/bedrijven/zijbalk-weergave'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 
 import Link from 'next/link'
@@ -43,6 +43,8 @@ type NavEntry = {
   alleenAgency?: boolean
   /** Niet in de weergave van dit bedrijf (bv. Werkopdrachten zijn van Media). */
   nietIn?: 'nextgenmedia' | 'nextgensolutions'
+  /** Ook in de weergave Media of Solutions, gefilterd op dat bedrijf (2 dec 2026). */
+  ookPerBedrijf?: boolean
 }
 /** `open`: standaard opengeklapt (de dagelijkse secties). De andere klap je open met een klik; de keuze wordt onthouden. */
 /** `bedrijf`: de sectie hoort enkel bij dat bedrijf en staat enkel in de weergave van dat bedrijf (30 nov 2026: niet in Agency). */
@@ -64,12 +66,12 @@ const SECTIONS: NavSection[] = [
     title: 'Klanten & legal',
     open: true,
     items: [
-      { label: 'Klanten',     href: '/admin/clients',    icon: Users, module: 'clients' },
+      { label: 'Klanten',     href: '/admin/clients',    icon: Users, module: 'clients', ookPerBedrijf: true },
       // Eén pipeline voor leads en projecten van beide bedrijven, tot het werk start (heette tot 30 nov 2026 Projecten).
       // Aanvragen staat niet meer in de zijbalk (30 nov 2026): aanvragen komen via de websites in de pipeline.
-      { label: 'Pipeline',    href: '/admin/opdrachten', icon: KanbanSquare, module: 'opdrachten' },
-      { label: 'Offertes',    href: '/admin/offertes',   icon: FileSignature, module: 'offertes' },
-      { label: 'Klantcontracten',  href: '/admin/contracts',  icon: FileText, module: 'contracts' },
+      { label: 'Pipeline',    href: '/admin/opdrachten', icon: KanbanSquare, module: 'opdrachten', ookPerBedrijf: true },
+      { label: 'Offertes',    href: '/admin/offertes',   icon: FileSignature, module: 'offertes', ookPerBedrijf: true },
+      { label: 'Klantcontracten',  href: '/admin/contracts',  icon: FileText, module: 'contracts', ookPerBedrijf: true },
       // Eigen contracten van NextGenMedia (huur, verzekeringen, NDA's …) met e-sign; enkel zaakvoerders.
       { label: 'Algemene contracten', href: '/admin/algemene-contracten', icon: ScrollText, module: 'algemene_contracten', adminOnly: true },
     ],
@@ -118,7 +120,7 @@ const SECTIONS: NavSection[] = [
     // Facturatie en geld: facturen, cijfers, aankopen, vesting en de vennoten.
     title: 'Financieel',
     items: [
-      { label: 'Facturen', href: '/admin/invoices',      icon: Receipt, module: 'invoices' },
+      { label: 'Facturen', href: '/admin/invoices',      icon: Receipt, module: 'invoices', ookPerBedrijf: true },
       { label: 'Financiën', href: '/admin/revenue/omzet', icon: TrendingUp, module: 'finance' },
       { label: 'Omzetrapportage', href: '/admin/revenue/rapportage', icon: BarChart3, module: 'finance' },
       // Aankopen, Vesting en Uitgaven vennoten horen bij Agency: niet in de weergave Media of Solutions (30 nov 2026).
@@ -303,21 +305,17 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
     return typeof v === 'number' ? v : Number.MAX_SAFE_INTEGER
   }
   // Hoort een item in deze weergave? Wie aan één bedrijf vastzit, houdt zijn items zoals ze waren.
-  const inWeergave = (item: NavEntry, filter: BedrijfFilter): boolean => {
-    if (bedrijfVast || filter === 'alles') return true
-    if (item.alleenAgency) return false
-    return item.nietIn !== filter
-  }
+
   // Weergave Agency: alles behalve de secties van NextGenMedia en NextGenSolutions (30 nov 2026).
-  // Weergave Media of Solutions (1 dec 2026): bovenaan Command Center, Agenda en Meeting Inplanner,
-  // daaronder enkel de sectie van dat bedrijf. Klanten & legal, Financieel, Team & partners en
-  // Overig horen bij Agency. Wie aan één bedrijf vastzit, houdt alles wat hij mag zien.
+  // Weergave Media of Solutions (2 dec 2026): bovenaan Command Center, Agenda en Meeting Inplanner,
+  // de sectie van dat bedrijf, en Klanten, Pipeline, Offertes, Klantcontracten en Facturen (gefilterd
+  // op dat bedrijf). Personeel, vesting en de rest van Agency niet. Wie aan één bedrijf vastzit, houdt alles.
   const sectiesVoor = (filter: BedrijfFilter) => SECTIONS
     .filter((s) => sectieInWeergave(s, filter, bedrijfVast))
     .map((s) => ({
       title: s.title,
       open: s.open ?? false,
-      items: s.items.filter(canSee).filter((it) => inWeergave(it, filter)).map((it, i) => [it, i] as const).sort((a, b) => (volgordeVan(a[0]) - volgordeVan(b[0])) || (a[1] - b[1])).map(([it]) => it),
+      items: s.items.filter(canSee).filter((it) => itemInWeergave(s, it, filter, bedrijfVast)).map((it, i) => [it, i] as const).sort((a, b) => (volgordeVan(a[0]) - volgordeVan(b[0])) || (a[1] - b[1])).map(([it]) => it),
     }))
     .filter((s) => s.items.length > 0)
   const visibleSections = sectiesVoor(bedrijfFilter)
