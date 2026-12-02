@@ -6,7 +6,7 @@ import { bevestigShoot, ShootFout } from '@/lib/shoots/server'
 export const dynamic = 'force-dynamic'
 
 /**
- * POST — wie het shootplan per mail kreeg, bevestigt de shoot (enkel met de
+ * POST: wie het shootplan per mail kreeg, bevestigt de shoot (enkel met de
  * persoonlijke link: eigen controle op de token, niet verlopen). Eén keer per
  * link; opnieuw klikken geeft het eerste moment terug. Iemand van het team die
  * de link opent, bevestigt niet in naam van de ontvanger.
