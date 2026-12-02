@@ -32,7 +32,7 @@ export function DoorgevenKnop({ clientId, opdrachtId, van, klein }: { clientId?:
     try {
       const r = await fetch('/api/admin/opdrachten/doorgeven', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ naar, client_id: clientId ?? null, opdracht_id: opdrachtId ?? null, wat, verantwoordelijke: wie }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
-      toast.success(naar === 'nextgensolutions' ? 'Doorgegeven: staat als deal in Afspraak bij NextGenSolutions.' : 'Doorgegeven: staat als kaart in Opvolging op Projecten.', {
+      toast.success(naar === 'nextgensolutions' ? 'Doorgegeven: staat als deal in Afspraak bij NextGenSolutions.' : 'Doorgegeven: staat als kaart in Afspraak op de Pipeline.', {
         action: { label: 'Openen', onClick: () => { window.location.href = naar === 'nextgensolutions' ? `/admin/nextgensolutions?deal=${j.id}` : `/admin/opdrachten?opdracht=${j.id}` } },
       })
       setOpen(false); setWat('')
@@ -56,7 +56,7 @@ export function DoorgevenKnop({ clientId, opdrachtId, van, klein }: { clientId?:
                 <span className="block text-xs font-medium text-gray-600 mb-1">Wie volgt op?</span>
                 <div className="flex gap-1.5 flex-wrap">{PROJECT_VERANTWOORDELIJKEN.map((n) => <PersoonKnop key={n} naam={n} klein rol="button" aan={wie === n} onClick={() => setWie(n)} />)}</div>
               </div>
-              <p className="text-[11px] text-gray-500">{naar === 'nextgensolutions' ? 'Er komt een deal in Afspraak bij NextGenSolutions, gekoppeld aan de klant.' : 'Er komt een kaart in Opvolging op Projecten.'} Er vertrekt geen mail.</p>
+              <p className="text-[11px] text-gray-500">{naar === 'nextgensolutions' ? 'Er komt een deal in Afspraak bij NextGenSolutions, gekoppeld aan de klant.' : 'Er komt een kaart in Afspraak op de Pipeline.'} Er vertrekt geen mail.</p>
               <button type="button" onClick={doe} disabled={bezig || wat.trim().length < 3} className="btn-primary w-full">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Doorgeven</button>
             </div>
           </div>

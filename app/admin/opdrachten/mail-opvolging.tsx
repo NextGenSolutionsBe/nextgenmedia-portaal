@@ -109,7 +109,7 @@ export function MailOpvolging({ opdrachtId, onNaarFase, contractOpen = false, of
           {o.elders && <p className="text-xs opacity-80">Staat ook bij Offertes of Contracten opvolgen in het Command Center.</p>}
           {o.status !== 'wacht_op_klant' && (
             <div className="flex gap-2 flex-wrap">
-              {o.actie === 'naar_geaccepteerd' && <button type="button" onClick={() => onNaarFase('geaccepteerd')} className="btn-primary text-xs">Naar Offerte geaccepteerd</button>}
+              {o.actie === 'naar_geaccepteerd' && <button type="button" onClick={() => onNaarFase('geaccepteerd')} className="btn-primary text-xs">Naar Voorstel aanvaard</button>}
               {o.actie === 'naar_verloren' && <button type="button" onClick={() => onNaarFase('stopgezet')} className="btn-secondary text-xs">Naar Verloren</button>}
               <button type="button" onClick={opgevolgd} disabled={!!bezig} className="btn-secondary text-xs">{bezig === 'klaar' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Opgevolgd</button>
             </div>

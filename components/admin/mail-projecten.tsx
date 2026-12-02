@@ -108,7 +108,7 @@ export function MailProjecten() {
                   setOpen(null)
                   setLijst((l) => (l ?? []).map((x) => (x.id === p.id ? { ...x, status: 'ja', kaart: id ? { id, titel: x.titel ?? '' } : x.kaart } : x)))
                   if (dealId) toast.success('De deal staat in de Pipeline van NextGenSolutions (Afspraak).', { action: { label: 'Openen', onClick: () => router.push(`/admin/nextgensolutions?deal=${dealId}`) } })
-                  else toast.success('De kaart staat in Opvolging.', { action: { label: 'Openen', onClick: () => router.push(`/admin/opdrachten?opdracht=${id}`) } })
+                  else toast.success('De kaart staat in Afspraak.', { action: { label: 'Openen', onClick: () => router.push(`/admin/opdrachten?opdracht=${id}`) } })
                 }} />
               )}
             </li>
@@ -183,7 +183,7 @@ function KaartMaken({ p, naam, onSluit, onKlaar }: { p: MailProject; naam: strin
       </div>
       {p.contact.email || p.contact.telefoon ? <p className="text-[11px] text-gray-500">Op de kaart: {[p.contact.naam, p.contact.email, p.contact.telefoon].filter(Boolean).join(' · ')}, met de samenvatting als eerste notitie.</p> : null}
       <div className="flex gap-2">
-        <button type="button" onClick={maak} disabled={bezig || !titel.trim() || (!p.client_id && !klant.trim())} className="btn-primary text-xs h-8">{bezig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Kaart maken in Opvolging</button>
+        <button type="button" onClick={maak} disabled={bezig || !titel.trim() || (!p.client_id && !klant.trim())} className="btn-primary text-xs h-8">{bezig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Kaart maken in Afspraak</button>
         <button type="button" onClick={onSluit} className="btn-secondary text-xs h-8">Annuleren</button>
       </div>
     </div>

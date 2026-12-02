@@ -17,7 +17,8 @@ const test = (naam: string, fn: () => void) => { fn(); n++; console.log(`  ✓ $
 console.log('\nOpdrachten als kanban\n')
 
 test('1. Acht fasen in de gevraagde volgorde (2 nov 2026; Offerte geaccepteerd erbij op 6 nov); elke bestaande status valt in precies één fase', () => {
-  assert.deepEqual(KOLOMMEN.map((k) => k.label), ['Opvolging', 'Offerte gestuurd', 'Offerte geaccepteerd', 'Contract verstuurd', 'Contract getekend', 'In uitvoering', 'Afgerond', 'Verloren'])
+  // 2 dec 2026: andere namen, zelfde statussen (Afspraak, Voorstel gestuurd, Voorstel aanvaard).
+  assert.deepEqual(KOLOMMEN.map((k) => k.label), ['Afspraak', 'Voorstel gestuurd', 'Voorstel aanvaard', 'Contract verstuurd', 'Contract getekend', 'In uitvoering', 'Afgerond', 'Verloren'])
   for (const s of STATUSSEN) assert.equal(KOLOMMEN.filter((k) => k.stappen.includes(s.key)).length, 1, s.key)
   for (const k of KOLOMMEN) assert.equal(kolomVan(k.standaard), k.key)
 })
@@ -41,7 +42,7 @@ test('3. Slepen: standaardstatus per kolom, binnen dezelfde kolom verandert niet
   assert.equal(statusVoorKolom('wacht', 'uitvoering'), 'wacht', 'de fijnere stap blijft')
   assert.equal(statusVoorKolom('interesse', 'stopgezet'), 'geen_interesse')
   assert.equal(statusVoorKolom('voorstel_voorgelegd', 'geaccepteerd'), 'interesse')
-  assert.equal(stapLabel('interesse'), 'Offerte geaccepteerd')
+  assert.equal(stapLabel('interesse'), 'Voorstel aanvaard')
   assert.equal(statusVoorKolom('contract_verstuurd', 'stopgezet'), 'geen_interesse', 'contract nooit getekend = geen akkoord')
   assert.equal(statusVoorKolom('bezig', 'stopgezet'), 'geannuleerd', 'al bezig = vroegtijdig stopgezet')
   assert.equal(statusVoorKolom('geannuleerd', 'potentieel'), 'open')
@@ -153,7 +154,7 @@ test('10b. Offerte bevestigd → Offerte geaccepteerd; een contract of volledige
   assert.equal(magAutomatischNaar('contract_verstuurd', 'interesse'), false)
   assert.equal(magAutomatischNaar('bezig', 'interesse'), false)
   assert.equal(magAutomatischNaar('voorstel_voorgelegd', 'interesse', 'interesse'), false, 'bewust teruggezet: niet nog eens')
-  assert.equal(verplaatsTekst('voorstel_voorgelegd', 'interesse', { automatisch: 'offerte bevestigd door de klant' }), 'Automatisch naar Offerte geaccepteerd: offerte bevestigd door de klant')
+  assert.equal(verplaatsTekst('voorstel_voorgelegd', 'interesse', { automatisch: 'offerte bevestigd door de klant' }), 'Automatisch naar Voorstel aanvaard: offerte bevestigd door de klant')
 })
 
 test('11. Enkel vooruit: een kaart die we zelf in uitvoering zetten, valt niet terug naar Getekend; stopgezet blijft stopgezet', () => {
@@ -168,7 +169,7 @@ test('11. Enkel vooruit: een kaart die we zelf in uitvoering zetten, valt niet t
 })
 
 test('12. Tijdlijn: korte systeemnotities bij verplaatsen', () => {
-  assert.equal(verplaatsTekst('open', 'voorstel_voorgelegd', { via: 'mail' }), 'Naar Offerte gestuurd (per mail)')
+  assert.equal(verplaatsTekst('open', 'voorstel_voorgelegd', { via: 'mail' }), 'Naar Voorstel gestuurd (per mail)')
   assert.equal(verplaatsTekst('contract_verstuurd', 'getekend', { automatisch: 'contract ondertekend' }), 'Automatisch naar Contract getekend: contract ondertekend')
   assert.equal(verplaatsTekst('bezig', 'geannuleerd', { reden: 'budget weg' }), 'Vroegtijdig stopgezet: budget weg')
   assert.equal(verplaatsTekst('bezig', 'wacht'), 'Stap: In uitvoering → Wacht op klant')

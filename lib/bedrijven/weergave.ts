@@ -34,3 +34,16 @@ export const leesBedrijfFilter = cache(async (userId?: string | null): Promise<B
   }
   return 'alles'
 })
+
+/**
+ * De filter van een lijst (Klantcontracten, Offertes): standaard de weergave,
+ * maar `?bedrijf=alle` toont alle bedrijven (2 dec 2026). Wie aan één bedrijf
+ * vastzit, krijgt altijd dat bedrijf.
+ */
+export async function lijstWeergave(userId: string | null | undefined, vraag: string | null | undefined): Promise<{ filter: BedrijfFilter; weergave: BedrijfFilter; vast: boolean; alle: boolean }> {
+  const vast = await vastBedrijfVan(userId)
+  if (vast) return { filter: vast, weergave: vast, vast: true, alle: false }
+  const weergave = await leesBedrijfFilter(userId)
+  const alle = vraag === 'alle' && weergave !== 'alles'
+  return { filter: alle ? 'alles' : weergave, weergave, vast: false, alle }
+}

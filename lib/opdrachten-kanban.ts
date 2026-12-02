@@ -36,22 +36,22 @@ export type Kolom = {
 }
 
 export const KOLOMMEN: Kolom[] = [
-  { key: 'potentieel', label: 'Opvolging', uitleg: 'Interesse of een eerste gesprek. Naam, dienst en notities volstaan.',
+  { key: 'potentieel', label: 'Afspraak', uitleg: 'Een afspraak of eerste gesprek dat je opvolgt. Naam, dienst en notities volstaan.',
     stappen: ['open', 'voorstel_gevraagd', 'voorstel_bezig'], standaard: 'open',
     label_kleur: 'bg-slate-700 text-white', balk: 'bg-slate-500' },
-  { key: 'offerte', label: 'Offerte gestuurd', uitleg: 'Prijs of voorstel gedeeld. Vanaf hier zijn naam, btw-nummer en dienst verplicht.',
+  { key: 'offerte', label: 'Voorstel gestuurd', uitleg: 'Voorstel of offerte gedeeld met de klant.',
     stappen: ['voorstel_klaar', 'voorstel_voorgelegd'], standaard: 'voorstel_voorgelegd',
     label_kleur: 'bg-violet-600 text-white', balk: 'bg-violet-500' },
-  { key: 'geaccepteerd', label: 'Offerte geaccepteerd', uitleg: 'Vanzelf zodra de klant de offerte bevestigt. Maak het contract op of zet het project in gang.',
+  { key: 'geaccepteerd', label: 'Voorstel aanvaard', uitleg: 'Vanzelf zodra de klant het voorstel bevestigt. Maak het contract op of zet het project in gang.',
     stappen: ['interesse'], standaard: 'interesse',
     label_kleur: 'bg-lime-600 text-white', balk: 'bg-lime-500' },
   { key: 'contract', label: 'Contract verstuurd', uitleg: 'Komt hier vanzelf zodra er een contract voor de klant gemaakt wordt.',
     stappen: ['contract_verstuurd'], standaard: 'contract_verstuurd',
     label_kleur: 'bg-blue-600 text-white', balk: 'bg-blue-500' },
-  { key: 'getekend', label: 'Contract getekend', uitleg: 'Vanzelf zodra het contract getekend is.',
+  { key: 'getekend', label: 'Contract getekend', uitleg: 'Vanzelf zodra het contract getekend is. Wacht om in uitvoering te gaan.',
     stappen: ['getekend'], standaard: 'getekend',
     label_kleur: 'bg-teal-700 text-white', balk: 'bg-teal-600' },
-  { key: 'uitvoering', label: 'In uitvoering', uitleg: 'Het project loopt. Hier zet je het zelf.',
+  { key: 'uitvoering', label: 'In uitvoering', uitleg: 'Het project loopt en staat op Projecten. Hier zet je het zelf.',
     stappen: ['bezig', 'wacht', 'opgeleverd', 'te_factureren', 'factuur_verstuurd'], standaard: 'bezig',
     label_kleur: 'bg-orange-500 text-white', balk: 'bg-orange-400' },
   { key: 'afgerond', label: 'Afgerond', uitleg: 'Vanzelf zodra de volledige waarde gefactureerd is.',
@@ -77,8 +77,8 @@ export const kolomRang = (key: KolomKey): number => KOLOMMEN.findIndex((k) => k.
 const STAP_LABEL: Partial<Record<OpdrachtStatus, string>> = {
   open: 'Nieuw',
   voorstel_klaar: 'Projectvoorstel klaar',
-  voorstel_voorgelegd: 'Offerte gedeeld',
-  interesse: 'Offerte geaccepteerd',
+  voorstel_voorgelegd: 'Voorstel gedeeld',
+  interesse: 'Voorstel aanvaard',
   geen_interesse: 'Geen akkoord',
   geannuleerd: 'Vroegtijdig stopgezet',
 }

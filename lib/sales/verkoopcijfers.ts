@@ -16,7 +16,7 @@ const conversies = (labels: string[], bereikt: number[]): Stap[] =>
 
 export type KaartKort = { status: string | null; bron: string | null; stop_reden: string | null; offerte_op: string | null; offerte_via: string | null; contract_id: string | null; created_at: string; bedrijf: string | null }
 
-export const MEDIA_STAPPEN = ['Opvolging', 'Offerte gestuurd', 'Contract verstuurd', 'Contract getekend', 'Afgerond']
+export const MEDIA_STAPPEN = ['Afspraak', 'Voorstel gestuurd', 'Contract verstuurd', 'Contract getekend', 'Afgerond']
 const DREMPEL = [0, 1, 3, 4, 6] // kolomRang van elke stap
 
 /**

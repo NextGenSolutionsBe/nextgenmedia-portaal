@@ -1,7 +1,8 @@
 export const dynamic = 'force-dynamic'
 
 import { leesPersoon } from '@/lib/instellingen/laden'
-import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
+import { lijstWeergave } from '@/lib/bedrijven/weergave'
+import { BedrijfFilterChip } from '@/components/admin/bedrijf-filter-chip'
 import { pastBijFilter } from '@/lib/bedrijven/model'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { ContractsClient, type Contract } from './contracts-client'
@@ -113,12 +114,12 @@ async function getContracts() {
   return { contracts: enriched, clients: clients ?? [], templates: templates ?? [], contracttypes }
 }
 
-export default async function ContractsPage({ searchParams }: { searchParams: Promise<{ status?: string; tegentekenen?: string }> }) {
-  const [{ contracts: alle, clients, templates, contracttypes }, persoon] = await Promise.all([getContracts(), leesPersoon()])
-  // Eigen weergave Alles / Media / Solutions (zijbalk). Algemeen en nog niet geclassificeerd blijven altijd zichtbaar.
-  const weergave = await leesBedrijfFilter(persoon?.userId)
-  const contracts = alle.filter((c) => pastBijFilter(weergave, c.bedrijf))
-  const sp = await searchParams
+export default async function ContractsPage({ searchParams }: { searchParams: Promise<{ status?: string; tegentekenen?: string; bedrijf?: string }> }) {
+  const [{ contracts: alle, clients, templates, contracttypes }, persoon, sp] = await Promise.all([getContracts(), leesPersoon(), searchParams])
+  // Eigen weergave Agency / Media / Solutions (zijbalk), af te zetten met ?bedrijf=alle.
+  // Algemeen en nog niet geclassificeerd blijven altijd zichtbaar.
+  const w = await lijstWeergave(persoon?.userId, sp?.bedrijf)
+  const contracts = alle.filter((c) => pastBijFilter(w.filter, c.bedrijf))
   const initialStatus = typeof sp?.status === 'string' ? sp.status : 'all'
 
   return (
@@ -129,6 +130,7 @@ export default async function ContractsPage({ searchParams }: { searchParams: Pr
       clients={clients as Array<{ id: string; company_name: string }>}
       templates={templates as Array<{ id: string; name: string }>}
       contracttypes={contracttypes}
+      bedrijfChip={<BedrijfFilterChip weergave={w.weergave} alle={w.alle} vast={w.vast} />}
     />
   )
 }

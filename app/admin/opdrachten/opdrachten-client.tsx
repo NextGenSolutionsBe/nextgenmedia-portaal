@@ -36,7 +36,7 @@ const WEERGAVE_SLEUTEL = 'ngm-opdrachten-weergave'
 const BORD_URL = '/api/admin/opdrachten'
 type BordAntwoord = { opdrachten?: KaartOpdracht[]; klanten?: Klant[]; verantwoordelijken?: string[]; contracten?: ContractOptie[]; facturen?: FactuurOptie[]; ik?: string | null; ikNaam?: string | null; hint?: string | null }
 
-export function OpdrachtenClient({ startBedrijf = '' }: { startBedrijf?: Bedrijf | '' } = {}) {
+export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { startBedrijf?: Bedrijf | ''; bedrijfVast?: boolean } = {}) {
   const [rijen, setRijen] = useState<KaartOpdracht[]>([])
   const [klanten, setKlanten] = useState<Klant[]>([])
   const [namen, setNamen] = useState<string[]>([])
@@ -206,14 +206,14 @@ export function OpdrachtenClient({ startBedrijf = '' }: { startBedrijf?: Bedrijf
   const vraagKaart = vraag ? rijen.find((r) => r.id === vraag.id) ?? null : null
   const chip = (actief: boolean) => `text-xs font-medium px-2.5 py-1 rounded-lg border transition-colors whitespace-nowrap ${actief ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'}`
   const kiezer = 'text-[13px] border border-gray-200 rounded-lg px-2.5 py-1.5 bg-white text-gray-700'
-  const filtersActief = !!(q || dienst || klantFilter || bedrijf || waardeSchijf !== 'alle' || periodeSoort !== 'alles')
+  const filtersActief = !!(q || dienst || klantFilter || (bedrijf && !bedrijfVast) || waardeSchijf !== 'alle' || periodeSoort !== 'alles')
   const personen = namen.filter((n) => n !== 'Gezamenlijke lead')
   const zonderWie = rijen.filter((o) => kolomVan(o.status) !== 'stopgezet' && !projectVerantwoordelijke(o.verantwoordelijke)).length
   // De minder gebruikte filters (periode, klant, bedrijf, waarde, dienst) zitten achter één knop.
-  const extraActief = [dienst, klantFilter, bedrijf, waardeSchijf !== 'alle' ? 'w' : '', periodeSoort !== 'alles' ? 'p' : ''].filter(Boolean).length
+  const extraActief = [dienst, klantFilter, bedrijfVast ? '' : bedrijf, waardeSchijf !== 'alle' ? 'w' : '', periodeSoort !== 'alles' ? 'p' : ''].filter(Boolean).length
   const [meerFilters, setMeerFilters] = useState(false)
   const toonMeer = meerFilters || extraActief > 0
-  const wisFilters = () => { setQ(''); setDienst(''); setKlantFilter(''); setBedrijf(''); setWaardeSchijf('alle'); setPeriodeSoort('alles') }
+  const wisFilters = () => { setQ(''); setDienst(''); setKlantFilter(''); setBedrijf(bedrijfVast ? startBedrijf : ''); setWaardeSchijf('alle'); setPeriodeSoort('alles') }
 
   return (
     <div className="space-y-4 animate-fade-in">
@@ -261,6 +261,15 @@ export function OpdrachtenClient({ startBedrijf = '' }: { startBedrijf?: Bedrijf
           {filtersActief && (
             <button type="button" onClick={() => { wisFilters(); setMeerFilters(false) }} className="text-xs text-gray-600 hover:text-black inline-flex items-center gap-1 px-1"><X className="h-3.5 w-3.5" />Wissen</button>
           )}
+          {/* Weergave Media of Solutions: standaard enkel dat bedrijf, met één klik alle bedrijven (2 dec 2026). */}
+          {startBedrijf && !bedrijfVast && (
+            <span className="inline-flex items-center gap-2 rounded-full border border-gray-200 bg-white px-3 py-1 text-xs">
+              <span className="text-gray-700">{bedrijf === startBedrijf ? `Enkel ${BEDRIJVEN.find((b) => b.key === startBedrijf)?.label ?? startBedrijf}` : 'Alle bedrijven'}</span>
+              <button type="button" onClick={() => setBedrijf(bedrijf === startBedrijf ? '' : startBedrijf)} className="font-semibold underline underline-offset-2 text-gray-900">
+                {bedrijf === startBedrijf ? 'Alle bedrijven tonen' : `Enkel ${BEDRIJVEN.find((b) => b.key === startBedrijf)?.label ?? startBedrijf}`}
+              </button>
+            </span>
+          )}
           <span className="text-xs text-gray-500 ml-auto">{zichtbaar.length} van {rijen.length}</span>
         </div>
         {/* Wiens kaarten: standaard die van wie ingelogd is; Iedereen toont alles. */}
@@ -304,10 +313,12 @@ export function OpdrachtenClient({ startBedrijf = '' }: { startBedrijf?: Bedrijf
             <option value="">Alle klanten</option>
             {klantNamen.map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
+          {!bedrijfVast && (
           <select className={kiezer} value={bedrijf} onChange={(e) => setBedrijf(e.target.value as Bedrijf | '')} aria-label="Bedrijf">
             <option value="">Alle bedrijven</option>
             {BEDRIJVEN.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
           </select>
+          )}
           <select className={kiezer} value={waardeSchijf} onChange={(e) => setWaardeSchijf(e.target.value)} aria-label="Waarde">
             {WAARDE_SCHIJVEN.map((w) => <option key={w.key} value={w.key}>{w.label}</option>)}
           </select>
