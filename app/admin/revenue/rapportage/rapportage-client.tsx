@@ -11,6 +11,9 @@ import {
   filter as filterFeiten, totalen, groepeer, evolutie, facturen, periodeVan, vorigePeriode,
   type Feit, type FeitStatus, type Gran, type Groep, type Periode,
 } from '@/lib/omzet/analyse'
+import { bereikVan } from '@/lib/financieel/rapport'
+import { RapportOverzicht } from './overzicht'
+import { KostenOverzicht } from './kosten-overzicht'
 
 /**
  * Omzetrapportage — live uit de facturenmodule. Bedragen excl. btw, in centen
@@ -35,7 +38,9 @@ const KLEUR: Record<string, string> = {
 }
 const ALLE_DIENSTEN = [...Object.keys(DIENST_LABELS), DOORGEREKEND, NIET_GECATEGORISEERD]
 const STATUS_LABEL: Record<FeitStatus, string> = { betaald: 'Betaald', gedeeltelijk: 'Gedeeltelijk betaald', open: 'Openstaand', gecrediteerd: 'Gecrediteerd' }
-const PRESETS: [string, string][] = [['deze_maand', 'Deze maand'], ['vorige_maand', 'Vorige maand'], ['dit_kwartaal', 'Dit kwartaal'], ['vorig_kwartaal', 'Vorig kwartaal'], ['dit_jaar', 'Dit jaar'], ['vorig_jaar', 'Vorig jaar'], ['laatste_12', 'Laatste 12 maanden']]
+const PRESETS: [string, string][] = [['deze_maand', 'Deze maand'], ['vorige_maand', 'Vorige maand'], ['dit_kwartaal', 'Dit kwartaal'], ['vorig_kwartaal', 'Vorig kwartaal'], ['dit_jaar', 'Dit jaar'], ['vorig_jaar', 'Vorig jaar'], ['laatste_12', 'Laatste 12 maanden'], ['alles', 'Alles']]
+type Weergave = 'overzicht' | 'details' | 'kosten'
+const WEERGAVEN: [Weergave, string][] = [['overzicht', 'Overzicht'], ['details', 'Details'], ['kosten', 'Kosten']]
 const sel = 'rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-sm'
 const BEDRIJF_NAAM: Record<string, string> = { nextgenmedia: 'NextGenMedia', nextgensolutions: 'NextGenSolutions', algemeen: 'Algemeen' }
 const bedrijfNaam = (k: string) => BEDRIJF_NAAM[k] ?? 'Nog geen bedrijf'
@@ -99,6 +104,8 @@ export function RapportageClient({ startBedrijf = '' }: { startBedrijf?: string 
   const [lijnen, setLijnen] = useState<string[]>([])
   const [toonTotaal, setToonTotaal] = useState(true)
   const [drill, setDrill] = useState<Drill>(null)
+  // Overzicht (wat brengt het meeste op), Details (alles van vroeger) of Kosten.
+  const [weergave, setWeergave] = useState<Weergave>('overzicht')
 
   const laad = useCallback(async () => {
     try { const r = await fetch('/api/admin/revenue/analyse', { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error); setData(j); setFout(null) } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') }
@@ -107,8 +114,11 @@ export function RapportageClient({ startBedrijf = '' }: { startBedrijf?: string 
 
   const vandaag = data?.vandaag ?? new Date().toISOString().slice(0, 10)
   const sleutel = preset === 'specifiek' && specifiek ? specifiek : preset === 'aangepast' && van && tot ? `aangepast:${van}:${tot}` : preset
-  const P: Periode = periodeVan(sleutel, vandaag)
+  const bereik = useMemo(() => bereikVan(data?.feiten ?? []), [data])
+  const P: Periode = periodeVan(sleutel, vandaag, bereik)
   const V: Periode = vorigePeriode(P)
+  // "Alles" heeft geen vorige periode om mee te vergelijken.
+  const metVergelijking = sleutel !== 'alles'
   const f = useMemo(() => filterFeiten(data?.feiten ?? [], { dienst: dienst || null, klant: klant || null, status: status || null, type: type || null, bedrijf: bedrijf || null }), [data, dienst, klant, status, type, bedrijf])
   const t = useMemo(() => totalen(f, P), [f, P.van, P.tot]) // eslint-disable-line react-hooks/exhaustive-deps
   const tv = useMemo(() => totalen(f, V), [f, V.van, V.tot]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -186,6 +196,13 @@ export function RapportageClient({ startBedrijf = '' }: { startBedrijf?: string 
 
   return (
     <div className="space-y-4">
+      <div role="tablist" aria-label="Rapport" className="inline-flex max-w-full overflow-x-auto no-scrollbar rounded-xl border border-gray-200 bg-gray-50 p-1">
+        {WEERGAVEN.map(([w, l]) => (
+          <button key={w} role="tab" type="button" aria-selected={weergave === w} onClick={() => setWeergave(w)}
+            className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${weergave === w ? 'bg-black text-white' : 'text-gray-700 hover:bg-white'}`}>{l}</button>
+        ))}
+      </div>
+
       {/* Filters — één rij, combineerbaar */}
       <div className="card-base p-3 flex flex-wrap items-center gap-2">
         <select className={sel} value={preset} onChange={(e) => setPreset(e.target.value)} aria-label="Periode">
@@ -193,16 +210,26 @@ export function RapportageClient({ startBedrijf = '' }: { startBedrijf?: string 
         </select>
         {preset === 'specifiek' && <select className={sel} value={specifiek} onChange={(e) => setSpecifiek(e.target.value)} aria-label="Specifieke periode"><option value="">— kies —</option>{specifiekeOpties.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}
         {preset === 'aangepast' && <><input type="date" className={sel} value={van} onChange={(e) => setVan(e.target.value)} aria-label="Van" /><span className="text-gray-400">–</span><input type="date" className={sel} value={tot} onChange={(e) => setTot(e.target.value)} aria-label="Tot" /></>}
+        {weergave !== 'kosten' && <>
         <select className={sel} value={dienst} onChange={(e) => setDienst(e.target.value)} aria-label="Dienst"><option value="">Alle diensten</option>{ALLE_DIENSTEN.map((d) => <option key={d} value={d}>{dienstLabel(d)}</option>)}</select>
         <select className={`${sel} max-w-[200px]`} value={klant} onChange={(e) => setKlant(e.target.value)} aria-label="Klant"><option value="">Alle klanten</option>{Object.entries(data.klanten).filter(([id]) => data.feiten.some((x) => x.client_id === id)).sort((a, b) => a[1].localeCompare(b[1], 'nl')).map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select>
         <select className={sel} value={status} onChange={(e) => setStatus(e.target.value as FeitStatus | '')} aria-label="Factuurstatus"><option value="">Alle statussen</option>{(Object.keys(STATUS_LABEL) as FeitStatus[]).map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}</select>
         <select className={sel} value={type} onChange={(e) => setType(e.target.value as typeof type)} aria-label="Eenmalig of terugkerend"><option value="">Eenmalig + terugkerend</option><option value="eenmalig">Eenmalig</option><option value="terugkerend">Terugkerend</option></select>
+        </>}
         <select className={sel} value={bedrijf} onChange={(e) => setBedrijf(e.target.value)} aria-label="Bedrijf"><option value="">Beide bedrijven</option>{Object.entries(BEDRIJF_NAAM).map(([k, l]) => <option key={k} value={k}>{l}</option>)}<option value="geen">Nog geen bedrijf</option></select>
-        {(dienst || klant || status || type || bedrijf) && <button type="button" onClick={() => { setDienst(''); setKlant(''); setStatus(''); setType(''); setBedrijf('') }} className="btn-secondary text-xs"><X className="h-3.5 w-3.5" />Filters wissen</button>}
+        {(weergave === 'kosten' ? !!bedrijf : (dienst || klant || status || type || bedrijf)) && <button type="button" onClick={() => { setDienst(''); setKlant(''); setStatus(''); setType(''); setBedrijf('') }} className="btn-secondary text-xs"><X className="h-3.5 w-3.5" />Filters wissen</button>}
         <div className="flex-1" />
-        <span className="text-xs text-gray-500">{datumKort(P.van)} – {datumKort(P.tot)} · vergeleken met {datumKort(V.van)} – {datumKort(V.tot)}</span>
-        <ExportKnop werkmap={werkmap} label="Excel" className="btn-secondary text-xs" title="Exporteert exact de huidige selectie" />
+        <span className="text-xs text-gray-500">{datumKort(P.van)} – {datumKort(P.tot)}{metVergelijking && weergave !== 'kosten' ? ` · vergeleken met ${datumKort(V.van)} – ${datumKort(V.tot)}` : ''}</span>
+        {weergave !== 'kosten' && <ExportKnop werkmap={werkmap} label="Excel" className="btn-secondary text-xs" title="Exporteert exact de huidige selectie" />}
       </div>
+
+      {weergave === 'overzicht' && (
+        <RapportOverzicht feiten={f} P={P} V={V} metVergelijking={metVergelijking} klantNaam={klantNaam}
+          onDienst={(d) => setDrill({ soort: 'dienst', sleutel: d })} onKlant={(k) => setDrill({ soort: 'klant', sleutel: k })} onBedrijf={setBedrijf} />
+      )}
+      {weergave === 'kosten' && <KostenOverzicht P={P} bedrijf={bedrijf} />}
+
+      {weergave === 'details' && <>
 
       {/* KPI's */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
@@ -308,6 +335,8 @@ export function RapportageClient({ startBedrijf = '' }: { startBedrijf?: string 
           <div><h3 className="text-sm font-medium mb-1">Per klant</h3><Tabel rijen={recKlant} kolommen={klantKolommen.filter((k) => ['Klant', 'Gefactureerd', 'Ontvangen', 'Aandeel'].includes(k.kop))} onKlik={(g) => g.sleutel !== '—' && setDrill({ soort: 'klant', sleutel: g.sleutel })} /></div>
         </div>
       </section>
+
+      </>}
 
       {drill && <DrillPaneel drill={drill} feiten={f} P={P} klantNaam={klantNaam} onSluit={() => setDrill(null)} onGewijzigd={laad} />}
     </div>
