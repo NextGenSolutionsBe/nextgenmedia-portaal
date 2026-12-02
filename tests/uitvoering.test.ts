@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import {
   KIEZEN, STANDAARD_FASES, SOORTEN, gaatInUitvoering, kaartenVoorProject, fasesVan, controleerFases, faseVanKaart,
-  volgendeFase, isLaatsteFase, beginFase, deadlineLabel, leesDeadline, leesWie, pipelineRegel, soortLabel, soortenVoor, isNgsSoort,
+  volgendeFase, isLaatsteFase, beginFase, deadlineLabel, leesDeadline, leesWie, pipelineRegel, soortLabel, soortenVoor, isNgsSoort, waaromNietNaarSoort,
 } from '../lib/uitvoering/model'
 
 let n = 0
@@ -20,12 +20,28 @@ test('enkel naar In uitvoering vanuit een fase ervoor, nooit terug uit Afgerond'
   assert.equal(gaatInUitvoering('open', 'voorstel_klaar'), false)
 })
 
-test('Solutions: één kaart volgens het contract, anders = geen, onbekend = kiezen', () => {
-  assert.deepEqual(kaartenVoorProject({ merk: 'nextgensolutions', diensten: ['ngs'], ngsSoort: 'audit' }), { bedrijf: 'nextgensolutions', soorten: ['audit'] })
-  assert.deepEqual(kaartenVoorProject({ merk: null, diensten: ['ngs'], ngsSoort: 'implementatie' }), { bedrijf: 'nextgensolutions', soorten: ['implementatie'] })
-  assert.deepEqual(kaartenVoorProject({ merk: 'nextgensolutions', diensten: [], ngsSoort: 'anders' }), { bedrijf: 'nextgensolutions', soorten: [] })
-  assert.deepEqual(kaartenVoorProject({ merk: 'nextgensolutions', diensten: [], ngsSoort: null }), { bedrijf: 'nextgensolutions', soorten: [KIEZEN] })
-  assert.deepEqual(kaartenVoorProject({ merk: 'nextgensolutions', diensten: [], ngsSoort: 'iets' }), { bedrijf: 'nextgensolutions', soorten: [KIEZEN] })
+// 2 dec 2026 (op vraag): elk Solutions-project komt eerst in de wachtrij, ook een opleiding; het contract is enkel een hint.
+test('Solutions: altijd één kaart in de wachtrij, wat het contract ook zegt', () => {
+  for (const ngsSoort of ['audit', 'implementatie', 'anders', null, 'iets']) {
+    assert.deepEqual(kaartenVoorProject({ merk: 'nextgensolutions', diensten: ['ngs'], ngsSoort }), { bedrijf: 'nextgensolutions', soorten: [KIEZEN] })
+  }
+})
+
+test('Bedrijf: gekozen merk, dan het bedrijfsveld, dan de diensten', () => {
+  // Media-project met een extra Solutions-dienst (AI-video's): het bedrijfsveld zegt Media.
+  assert.deepEqual(kaartenVoorProject({ merk: null, bedrijf: 'nextgenmedia', diensten: ['foto_video', 'ngs'] }), { bedrijf: 'nextgenmedia', soorten: ['foto_video'] })
+  assert.deepEqual(kaartenVoorProject({ merk: null, bedrijf: 'nextgensolutions', diensten: [] }).bedrijf, 'nextgensolutions')
+  assert.deepEqual(kaartenVoorProject({ merk: 'nextgenmedia', bedrijf: 'nextgensolutions', diensten: [] }).bedrijf, 'nextgenmedia')
+  assert.deepEqual(kaartenVoorProject({ merk: null, bedrijf: 'algemeen', diensten: ['ngs'] }).bedrijf, 'nextgensolutions')
+})
+
+test('Wachtrij → audit of implementatie, audit → implementatie, nooit terug', () => {
+  assert.equal(waaromNietNaarSoort(KIEZEN, 'audit'), null)
+  assert.equal(waaromNietNaarSoort(KIEZEN, 'implementatie'), null)
+  assert.equal(waaromNietNaarSoort('audit', 'implementatie'), null)
+  assert.ok(waaromNietNaarSoort('implementatie', 'audit'))
+  assert.ok(waaromNietNaarSoort('audit', 'audit'))
+  assert.ok(waaromNietNaarSoort(KIEZEN, 'anders'))
 })
 
 test('Media: één kaart per dienst (oude sleutels tellen mee), zonder dienst Algemeen', () => {
@@ -36,7 +52,9 @@ test('Media: één kaart per dienst (oude sleutels tellen mee), zonder dienst Al
 })
 
 test('fases: beginwaarden, eigen fases gaan voor, onbekende fase telt als de eerste', () => {
-  assert.deepEqual(fasesVan({}, 'audit').map((f) => f.label), ['Audit inplannen', 'Audit', 'Rapport maken', 'Rapport opgeleverd'])
+  assert.deepEqual(fasesVan({}, 'audit').map((f) => f.label), ['Audit', 'Rapport maken', 'Rapport opgeleverd'])
+  // Een kaart die nog in "Audit inplannen" stond, telt als de eerste fase.
+  assert.equal(faseVanKaart(fasesVan({}, 'audit'), 'audit_inplannen').key, 'audit')
   assert.equal(fasesVan({}, 'social_media')[0].label, 'Intakegesprek')
   assert.deepEqual(fasesVan({}, 'webdesign').map((f) => f.label), ['Intakegesprek', 'Eerste versie', 'Feedback', 'Tweede oplevering', 'Online'])
   const eigen = { social_media: [{ key: 'a', label: 'A' }, { key: 'b', label: 'B' }] }
@@ -88,9 +106,9 @@ test('wie: namen zonder dubbels, hoogstens 6', () => {
 
 test('regel op de pipelinekaart en labels', () => {
   assert.equal(pipelineRegel('nextgenmedia', [{ soort: 'social_media', fase: 'intakegesprek' }], {}), 'Staat nu ook op Projecten van NextGenMedia: Sociale media (Intakegesprek).')
-  assert.equal(pipelineRegel('nextgensolutions', [{ soort: KIEZEN, fase: KIEZEN }], {}), 'Staat nu ook op Projecten van NextGenSolutions: nog te kiezen: audit of implementatie.')
+  assert.equal(pipelineRegel('nextgensolutions', [{ soort: KIEZEN, fase: KIEZEN }], {}), 'Staat nu ook op Projecten van NextGenSolutions: in de wachtrij (daarna audit of implementatie).')
   assert.equal(pipelineRegel('nextgenmedia', [], {}), '')
-  assert.equal(soortLabel(KIEZEN), 'Nog te kiezen')
+  assert.equal(soortLabel(KIEZEN), 'Wachtrij')
   assert.deepEqual(soortenVoor('nextgensolutions').map((s) => s.key), ['audit', 'implementatie'])
   assert.ok(soortenVoor('nextgenmedia').every((s) => s.key !== 'ngs' && s.key !== 'founders'))
   assert.ok(isNgsSoort('anders') && !isNgsSoort('kiezen'))

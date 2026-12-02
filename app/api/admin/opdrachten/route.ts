@@ -2,7 +2,8 @@ import { waitUntil } from '@vercel/functions'
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { vastBedrijf } from '@/lib/team/rollen'
-import { SJABLOON_ZONDER_DEALWAARDEN, pipelineZonderBedragen as zonderBedragen } from '@/lib/werking/medewerkers'
+import { pipelineZonderBedragen as zonderBedragen } from '@/lib/werking/medewerkers'
+import { klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import {
   isStatus, statusInfo, magAutomatischNaar, vandaagISO, waardeVan,
@@ -15,7 +16,7 @@ import { zorgVoorOfferteKaarten } from '@/lib/opdrachten-offertes'
 import { zorgVoorDealKaarten, dealNaVerloren, notitieNaarDeal } from '@/lib/sales/deal-kaarten-server'
 import {
   automatischeStatus, facturatieVan, kolomVan, verplaatsTekst, normaliseerDiensten, normaliseerVia, isBron, bronUitLead, PROJECT_VERANTWOORDELIJKEN, projectVerantwoordelijke,
-  isBedrijf, bedrijfVan, normaliseerBtw, ontbreektVoorFase,
+  isBedrijf, bedrijfVan, bedrijfVanKaart, normaliseerBtw, ontbreektVoorFase,
   type Facturatie,
 } from '@/lib/opdrachten-kanban'
 import { laadAflettering } from '@/lib/contracten/aflettering-server'
@@ -37,9 +38,9 @@ const HINT = 'De tabel voor opdrachten bestaat nog niet. Draai supabase/migratio
 
 const KOLOMMEN_BASIS = 'id, client_id, klant_vrij, titel, omschrijving, status, afgerond_op, created_at'
 const KOLOMMEN_FLOW = `${KOLOMMEN_BASIS}, contract_id, invoice_id, lead_id, status_bron, auto_status, status_gewijzigd_op, bedrag_excl, verantwoordelijke`
-const KOLOMMEN = `${KOLOMMEN_FLOW}, bron, diensten, offerte_via, offerte_op, stop_reden, btw_nummer, merk, datum`
+const KOLOMMEN = `${KOLOMMEN_FLOW}, bron, diensten, offerte_via, offerte_op, stop_reden, btw_nummer, merk, datum, bedrijf`
 /** Kolommen die pas na latere migraties bestaan. */
-const NIEUWE_KOLOMMEN = /contract_id|invoice_id|lead_id|status_bron|auto_status|status_gewijzigd_op|bedrag_excl|verantwoordelijke|bron|diensten|offerte_via|offerte_op|stop_reden|btw_nummer|merk|datum/i
+const NIEUWE_KOLOMMEN = /contract_id|invoice_id|lead_id|status_bron|auto_status|status_gewijzigd_op|bedrag_excl|verantwoordelijke|bron|diensten|offerte_via|offerte_op|stop_reden|btw_nummer|merk|datum|bedrijf/i
 const KANBAN_VELDEN = ['bron', 'diensten', 'offerte_via', 'offerte_op', 'stop_reden', 'btw_nummer', 'merk', 'datum']
 const FLOW_VELDEN = ['contract_id', 'invoice_id', 'lead_id', 'status_bron', 'auto_status', 'status_gewijzigd_op', 'bedrag_excl', 'verantwoordelijke']
 
@@ -267,6 +268,10 @@ export async function GET() {
 
     // Vóór de statusflow-migratie bestaan de koppelkolommen niet: dan valt de
     // selectie terug op de basiskolommen, zodat het scherm blijft werken.
+    // Medewerker die aan één bedrijf vastzit: dat weten we meteen (tegelijk met de kaarten), zodat
+    // de server enkel die kaarten verder verwerkt (2 dec 2026, sneller voor hem, en niets van het andere bedrijf).
+    const identPromise = leesAdminIdentiteit().catch(() => null)
+    const beperkingPromise = identPromise.then((i) => (i?.role === 'admin' ? null : pipelineBeperking(admin, ik.id))).catch(() => null)
     let nieuweKolommen = true
     let data: unknown = null
     let error: { message: string } | null = null
@@ -281,10 +286,11 @@ export async function GET() {
       throw new Error(error.message)
     }
     // Sinds 29 nov 2026 staat elke kaart op het bord, ook een vroeger naar de Pipeline verhuisde Solutions-kaart (die hangt aan haar deal).
-    const rijen = (data ?? []) as Rij[]
+    const beperking = await beperkingPromise
+    const rijen = ((data ?? []) as Rij[]).filter((o) => !beperking?.vast || bedrijfVanKaart({ merk: o.merk as string | null | undefined, bedrijf: (o as { bedrijf?: string | null }).bedrijf, diensten: Array.isArray(o.diensten) ? o.diensten as string[] : [] }) === beperking.vast)
 
     const leadIds = [...new Set(rijen.map((r) => r.lead_id).filter(Boolean))] as string[]
-    const [{ data: klantRijen }, { data: contractRijen }, { data: factuurRijen }, koppelingen, notities, { data: leadRijen }, offerteVan, extra, ident] = await Promise.all([
+    const [{ data: klantRijen }, { data: contractRijen }, { data: factuurRijen }, koppelingen, notities, { data: leadRijen }, offerteVan, extra, ident, voorstelR, mijnKlanten] = await Promise.all([
       admin.from('clients').select('id, company_name, contact_name, email, sales_verantwoordelijke, btw_nummer').is('archived_at', null).order('company_name'),
       // Keuzelijsten voor het koppelen: recente contracten en facturen.
       admin.from('contracts').select('id, title, status, client_id, created_at').neq('status', 'template').order('created_at', { ascending: false }).limit(400),
@@ -294,11 +300,12 @@ export async function GET() {
       leadIds.length ? admin.from('sales_leads').select('id, leadbron').in('id', leadIds) : Promise.resolve({ data: [] }),
       laatsteOffertes(admin),
       solutionsEnTaken(admin),
-      leesAdminIdentiteit().catch(() => null),
+      identPromise,
+      // Voorstel voorbereiden (2 dec 2026): wie het maakt staat op de kaart. Vóór de migratie: niets.
+      admin.from('opdrachten').select('id, voorstel_door, voorstel_deadline, voorstel_klaar_op').not('voorstel_door', 'is', null).limit(1000),
+      beperking?.vast ? klantenVanBedrijf(beperking.vast as 'nextgensolutions') : Promise.resolve(null),
     ])
     const facturatie = nieuweKolommen ? await laadFacturatie(admin, rijen, koppelingen) : new Map<string, Facturatie>()
-    // Voorstel voorbereiden (2 dec 2026): wie het maakt staat op de kaart. Vóór de migratie: niets.
-    const voorstelR = await admin.from('opdrachten').select('id, voorstel_door, voorstel_deadline, voorstel_klaar_op').not('voorstel_door', 'is', null).limit(1000)
     const voorstelVan = new Map(((voorstelR.error ? [] : voorstelR.data ?? []) as { id: string; voorstel_door: string; voorstel_deadline: string | null; voorstel_klaar_op: string | null }[])
       .map((v) => [v.id, { door: v.voorstel_door, deadline: v.voorstel_deadline, klaar_op: v.voorstel_klaar_op }]))
     const leadbronVan = new Map(((leadRijen ?? []) as { id: string; leadbron: string | null }[]).map((l) => [l.id, l.leadbron]))
@@ -347,7 +354,8 @@ export async function GET() {
         diensten: normaliseerDiensten(Array.isArray(o.diensten) ? o.diensten : []),
         // Btw: van de klant als die gekoppeld is, anders wat op de kaart staat (prospect).
         btw: (o.client_id ? btwVan.get(String(o.client_id)) : null) || (o.btw_nummer as string | null | undefined) || null,
-        merk: bedrijfVan(o.merk as string | null | undefined, Array.isArray(o.diensten) ? o.diensten as string[] : []),
+        // Eén regel voor het bedrijf (2 dec 2026): gekozen merk, dan het bedrijfsveld, dan de diensten.
+        merk: bedrijfVanKaart({ merk: o.merk as string | null | undefined, bedrijf: (o as { bedrijf?: string | null }).bedrijf, diensten: Array.isArray(o.diensten) ? o.diensten as string[] : [] }),
         datum: (o.datum as string | null | undefined) || String(o.created_at ?? '').slice(0, 10),
         facturatie: f,
         notities_aantal: notities.get(o.id)?.aantal ?? 0,
@@ -368,13 +376,18 @@ export async function GET() {
 
     // Medewerkers (2 dec 2026): wie aan één bedrijf vastzit, ziet enkel de kaarten van dat bedrijf;
     // een Uitvoerder Solutions ziet de Pipeline zonder bedragen (nooit dealwaarden, versie 3).
-    const beperking = ident?.role === 'admin' ? null : await pipelineBeperking(admin, ik.id)
     if (beperking) {
       const zicht = opdrachten
         .filter((o) => !beperking.vast || o.merk === beperking.vast)
         .map((o) => (beperking.zonderBedragen ? zonderBedragen(o) : o))
+      // Keuzelijsten (klant, contract, factuur koppelen): enkel wat van zijn bedrijf is.
+      const kaartKlanten = new Set(rijen.map((o) => o.client_id ? String(o.client_id) : '').filter(Boolean))
+      const eigenKlant = (id: string | null | undefined) => !mijnKlanten || (!!id && (mijnKlanten.has(id) || kaartKlanten.has(id)))
       return NextResponse.json({
-        opdrachten: zicht, klanten, contracten, facturen: beperking.zonderBedragen ? [] : facturen,
+        opdrachten: zicht,
+        klanten: klanten.filter((c) => eigenKlant(c.id)),
+        contracten: contracten.filter((c) => eigenKlant(c.client_id)),
+        facturen: beperking.zonderBedragen ? [] : facturen.filter((f) => eigenKlant(f.client_id)),
         verantwoordelijken: [...PROJECT_VERANTWOORDELIJKEN], ik: ik.id, ikNaam: projectVerantwoordelijke(ident?.naam ?? null), ikVolledig: ident?.naam ?? null, zonderBedragen: beperking.zonderBedragen,
       })
     }
@@ -726,14 +739,17 @@ export async function DELETE(req: NextRequest) {
 
 /**
  * Beperking op de Pipeline voor een medewerker (2 dec 2026): vast aan één bedrijf
- * (`staff_members.bedrijven`) en, voor het rolsjabloon Uitvoerder Solutions, geen
- * bedragen. Null = geen beperking.
+ * (`staff_members.bedrijven`). Bedragen zijn sinds 2 dec 2026 ook voor de
+ * Uitvoerder Solutions zichtbaar (op vraag); `zonderBedragen` blijft bestaan
+ * voor sjablonen die het ooit wel nodig hebben (`SJABLONEN_ZONDER_BEDRAGEN`, nu leeg).
+ * Null = geen beperking.
  */
+const SJABLONEN_ZONDER_BEDRAGEN: string[] = []
 async function pipelineBeperking(admin: ReturnType<typeof createAdminSupabaseClient>, userId: string): Promise<{ vast: string | null; zonderBedragen: boolean } | null> {
   const { data } = await admin.from('staff_members').select('bedrijven, rol_sjabloon').eq('auth_user_id', userId).maybeSingle()
   const r = data as { bedrijven: string[] | null; rol_sjabloon: string | null } | null
   if (!r) return null
   const vast = vastBedrijf(r.bedrijven ?? null)
-  const zonder = r.rol_sjabloon === SJABLOON_ZONDER_DEALWAARDEN
+  const zonder = !!r.rol_sjabloon && SJABLONEN_ZONDER_BEDRAGEN.includes(r.rol_sjabloon)
   return vast || zonder ? { vast: vast ?? null, zonderBedragen: zonder } : null
 }

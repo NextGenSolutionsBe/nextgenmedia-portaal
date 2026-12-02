@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
-import { bedrijfVan } from '@/lib/opdrachten-kanban'
+import { bedrijfVanKaart } from '@/lib/opdrachten-kanban'
 import { magKaartZien } from '@/lib/bedrijven/afscherming-server'
 import { UitvoeringFout } from '@/lib/uitvoering/server'
 import {
@@ -24,15 +24,15 @@ type Admin = ReturnType<typeof createAdminSupabaseClient>
 
 async function kaart(admin: Admin, id: unknown) {
   if (typeof id !== 'string' || !UUID.test(id)) throw new UitvoeringFout('Onbekende kaart.', 404)
-  const { data } = await admin.from('opdrachten').select('id, titel, klant_vrij, client_id, merk, diensten').eq('id', id).maybeSingle()
+  const { data } = await admin.from('opdrachten').select('id, titel, klant_vrij, client_id, merk, bedrijf, diensten').eq('id', id).maybeSingle()
   if (!data) throw new UitvoeringFout('Deze kaart bestaat niet (meer).', 404)
-  const o = data as { id: string; titel: string | null; klant_vrij: string | null; client_id: string | null; merk: string | null; diensten: string[] | null }
+  const o = data as { id: string; titel: string | null; klant_vrij: string | null; client_id: string | null; merk: string | null; bedrijf: string | null; diensten: string[] | null }
   let klant = o.klant_vrij || o.titel || 'klant'
   if (o.client_id) {
     const { data: c } = await admin.from('clients').select('company_name').eq('id', o.client_id).maybeSingle()
     klant = (c as { company_name: string | null } | null)?.company_name || klant
   }
-  const merk = bedrijfVan(o.merk, o.diensten)
+  const merk = bedrijfVanKaart(o)
   return { ...o, klant, bedrijf: merk === 'nextgensolutions' ? 'nextgensolutions' as const : 'nextgenmedia' as const }
 }
 
