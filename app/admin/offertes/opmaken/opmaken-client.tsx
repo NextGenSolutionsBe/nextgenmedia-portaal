@@ -21,6 +21,9 @@ import { heeftAds, losItemInOfferte } from '@/lib/offerte-presets'
 import type { MediaInstellingen } from '@/lib/werking/instellingen'
 import type { PresetFiche, PresetInstellingen } from '@/lib/werking/presets'
 import { BrandingKeuze, PresetKnoppen } from './presets-blok'
+import { InsprekenBlok } from './inspreken-blok'
+import { kopInvullen, metKlantContact, vulOfferteIn } from '@/lib/offerte-invullen'
+import type { OfferteVoorstel } from '@/lib/offerte-inspreken'
 
 const vandaag = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
 const plus = (n: number) => { const d = new Date(`${vandaag()}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
@@ -162,12 +165,26 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
     setKlant(k)
     if (!k) return
     // Contactgegevens van de klant invullen waar nog niets staat.
-    setInhoud((i) => ({ ...i, algemeen: {
-      ...i.algemeen,
-      contactpersoon: (i.algemeen.contactpersoon as string) || k.contact_name || '',
-      email: (i.algemeen.email as string) || k.email || '',
-      feedback_contact: (i.algemeen.feedback_contact as string) || k.contact_name || '',
-    } }))
+    setInhoud((i) => metKlantContact(i, k))
+  }
+
+  // Offerte inspreken: het voorstel invullen, met de stand van ervoor om ongedaan te maken.
+  type Stand = { inhoud: OfferteInhoud; klant: KlantOptie | null; merk: MailMerk; wie: Verantwoordelijke | null }
+  const [voorInspraak, setVoorInspraak] = useState<Stand | null>(null)
+  const vulInUitInspraak = (v: OfferteVoorstel, overschrijven: boolean, opnieuw: boolean) => {
+    const basis: Stand = opnieuw && voorInspraak ? voorInspraak : { inhoud, klant, merk, wie }
+    const kop = kopInvullen({ klantId: basis.klant?.id ?? null, merk: basis.merk, wie: basis.wie }, v, overschrijven)
+    const nieuweKlant = kop.klantId === (basis.klant?.id ?? null) ? basis.klant
+      : klanten?.find((k) => k.id === kop.klantId) ?? (v.klant ? { id: v.klant.id, company_name: v.klant.naam } : null)
+    const r = vulOfferteIn(basis.inhoud, v, { overschrijven, merk: kop.merk, media, presets, standaardGeldigTot: plus(GELDIG_DAGEN) })
+    setVoorInspraak(basis)
+    setInhoud(nieuweKlant && nieuweKlant !== basis.klant ? metKlantContact(r.inhoud, nieuweKlant) : r.inhoud)
+    setKlant(nieuweKlant); setMerk(kop.merk); setWie(kop.wie)
+    return { gevuld: [...kop.gevuld, ...r.gevuld], behouden: [...kop.behouden, ...r.behouden], notities: r.notities }
+  }
+  const inspraakOngedaan = () => {
+    if (!voorInspraak) return
+    setInhoud(voorInspraak.inhoud); setKlant(voorInspraak.klant); setMerk(voorInspraak.merk); setWie(voorInspraak.wie); setVoorInspraak(null)
   }
 
   const zetSectie = (sectie: 'algemeen' | 'prijs') => (k: string, x: string | string[] | undefined) =>
@@ -221,6 +238,8 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] items-start pb-24 lg:pb-0">
       <div className="space-y-4 min-w-0">
         <Link href="/admin/offertes" className="text-xs text-gray-500 hover:text-black inline-flex items-center gap-1"><ArrowLeft className="h-3.5 w-3.5" />Terug naar Offertes</Link>
+
+        <InsprekenBlok vulIn={vulInUitInspraak} ongedaan={inspraakOngedaan} kanOngedaan={!!voorInspraak} />
 
         <Kaart titel="Klant en afzender">
           <div className="grid sm:grid-cols-2 gap-3">
