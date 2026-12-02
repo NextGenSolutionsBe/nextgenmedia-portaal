@@ -1,5 +1,6 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
+import { vastVoor, magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 
@@ -19,7 +20,7 @@ function cleanPayload(body: Record<string, unknown>) {
 // GET — alle shoots van een klant
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    { const u = await requireStaff(); if (!u || (await vastVoor(u.id)) === 'nextgensolutions') return NextResponse.json({ error: 'Geen toegang' }, { status: 403 }) }
     const { id } = await params
     const admin = createAdminSupabaseClient()
     const { data, error } = await admin
@@ -37,7 +38,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 // POST — nieuwe shoot
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    { const u = await requireStaff(); if (!u || (await vastVoor(u.id)) === 'nextgensolutions') return NextResponse.json({ error: 'Geen toegang' }, { status: 403 }) }
     const { id } = await params
     const admin = createAdminSupabaseClient()
     const body = await req.json()
@@ -59,7 +60,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 // PATCH — shoot bewerken
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    { const u = await requireStaff(); if (!u || (await vastVoor(u.id)) === 'nextgensolutions') return NextResponse.json({ error: 'Geen toegang' }, { status: 403 }) }
     const { id } = await params
     const admin = createAdminSupabaseClient()
     const body = await req.json()
@@ -86,7 +87,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 // DELETE — shoot verwijderen (?shoot_id=)
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    { const u = await requireStaff(); if (!u || (await vastVoor(u.id)) === 'nextgensolutions') return NextResponse.json({ error: 'Geen toegang' }, { status: 403 }) }
     const { id } = await params
     const shootId = req.nextUrl.searchParams.get('shoot_id')
     if (!shootId) return NextResponse.json({ error: 'shoot_id vereist' }, { status: 400 })

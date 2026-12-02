@@ -482,14 +482,16 @@ export type OpvolgGroep = { key: 'aanvragen' | 'contracten' | 'tegentekenen' | '
 const OPVOLG_MAX = 5
 const dagKort = (d: string) => new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
 
-export async function buildOpvolging(modules: string[] | null, weergave: BedrijfFilter = 'alles', opties: { ikNaam?: string | null } = {}): Promise<OpvolgGroep[]> {
+export async function buildOpvolging(modules: string[] | null, weergave: BedrijfFilter = 'alles', opties: { ikNaam?: string | null; vast?: boolean } = {}): Promise<OpvolgGroep[]> {
   let admin: ReturnType<typeof createAdminSupabaseClient>
   try { admin = createAdminSupabaseClient() } catch { return [] }
   const mag = (m: string) => modules === null || modules.includes(m)
   // Weergave Alles / Media / Solutions (zijbalk): enkel wat bij dat bedrijf hoort. Algemeen en
   // nog niet geclassificeerd staan altijd in beide (pastBijFilter), zodat er nooit iets stil verdwijnt.
-  const past = (bedrijf: string | null | undefined) => pastBijFilter(weergave, bedrijf)
-  const opBedrijf = <Q extends { or: (f: string) => Q }>(q: Q): Q => (weergave === 'alles' ? q : q.or(`bedrijf.is.null,bedrijf.in.(algemeen,${weergave})`))
+  // Wie aan één bedrijf vastzit (`vast`, 2 dec 2026): enkel wat zeker van dat bedrijf is.
+  const strikt = !!opties.vast && weergave !== 'alles'
+  const past = (bedrijf: string | null | undefined) => (strikt ? bedrijf === weergave : pastBijFilter(weergave, bedrijf))
+  const opBedrijf = <Q extends { or: (f: string) => Q }>(q: Q): Q => (weergave === 'alles' ? q : strikt ? q.or(`bedrijf.eq.${weergave}`) : q.or(`bedrijf.is.null,bedrijf.in.(algemeen,${weergave})`))
   const klantNamen = async (ids: string[]): Promise<Map<string, string>> => {
     const uniek = [...new Set(ids.filter(Boolean))]
     if (!uniek.length) return new Map()
@@ -720,7 +722,7 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
       const nuIso = new Date().toISOString()
       const [km, sa] = await Promise.all([
         opBedrijf(admin.from('klant_meetings').select('id, titel, klant_naam, starts_at, client_id', { count: 'exact' }).eq('status', 'ingepland').gte('starts_at', nuIso)).order('starts_at').limit(OPVOLG_MAX),
-        admin.from('sales_appointments').select('id, titel, starts_at', { count: 'exact' }).eq('status', 'scheduled').gte('starts_at', nuIso).order('starts_at').limit(OPVOLG_MAX),
+        strikt ? Promise.resolve({ data: [], count: 0 }) : admin.from('sales_appointments').select('id, titel, starts_at', { count: 'exact' }).eq('status', 'scheduled').gte('starts_at', nuIso).order('starts_at').limit(OPVOLG_MAX),
       ])
       const items = [
         ...((km.data ?? []) as { id: string; titel: string; klant_naam: string | null; starts_at: string; client_id: string | null }[]).map((m) => ({ id: m.id, titel: [m.klant_naam, m.titel].filter(Boolean).join(' · '), starts: m.starts_at, href: `/admin/meetings?meeting=${m.id}`, klant: m.klant_naam, client_id: m.client_id })),
@@ -833,7 +835,7 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
   async function opvolgKlantcall(): Promise<OpvolgGroep | null> {
     try {
       const { klantcallsOpvolgen } = await import('@/lib/klantcall-server')
-      const lijst = (await klantcallsOpvolgen(admin)).filter((k) => !k.bedrijven.length || k.bedrijven.some((b) => past(b)))
+      const lijst = (await klantcallsOpvolgen(admin)).filter((k) => (strikt ? k.bedrijven.includes(weergave) : !k.bedrijven.length || k.bedrijven.some((b) => past(b))))
       if (!lijst.length) return null
       const maand = vandaag.slice(0, 7)
       return {

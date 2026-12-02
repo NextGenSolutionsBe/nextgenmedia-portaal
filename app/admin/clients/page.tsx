@@ -9,6 +9,7 @@ import { ClientsSearch } from './clients-search'
 import { leesVerantwoordelijken } from '@/lib/verkoop/verantwoordelijken'
 import { leesPersoon } from '@/lib/instellingen/laden'
 import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
+import { vastVoor, klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
 import { klantBedrijven, klantBedrijfLabel, MEDIA, SOLUTIONS } from '@/lib/bedrijven/model'
 
 /** Bij welk van onze bedrijven is elke klant klant? Uit de bedrijven van zijn projecten, contracten en facturen. */
@@ -50,7 +51,9 @@ export default async function ClientsPage({
   const { q, van, bij } = await searchParams
   const [clients, namen, bijMap, persoon] = await Promise.all([getClients(), leesVerantwoordelijken(), klantBedrijvenMap(), leesPersoon()])
   // Klant bij: Media, Solutions of beide (verbeterplan fase 1). Zonder eigen keuze volgt het de weergave in de zijbalk.
-  const weergave = await leesBedrijfFilter(persoon?.userId)
+  const [weergave, vast] = await Promise.all([leesBedrijfFilter(persoon?.userId), persoon?.isAdmin ? null : vastVoor(persoon?.userId)])
+  // Wie aan één bedrijf vastzit (2 dec 2026): enkel de klanten van dat bedrijf, zonder keuze.
+  const mijnKlanten = vast ? await klantenVanBedrijf(vast) : null
   const bijKeuze = bij === 'media' || bij === 'solutions' || bij === 'beide' || bij === 'alle'
     ? bij : weergave === MEDIA ? 'media' : weergave === SOLUTIONS ? 'solutions' : 'alle'
   // Een klant met lopende diensten in de app (social media, website …) is klant bij Media, ook zonder project of contract met een bedrijf.
@@ -69,7 +72,7 @@ export default async function ClientsPage({
   const zonderBedrijf = uitWeergave && bijKeuze !== 'alle' ? clients.filter((c) => bijVan(c.id).length === 0).length : 0
 
   const filtered = clients.filter((c) => {
-    if (!pastBij(c.id)) return false
+    if (mijnKlanten ? !mijnKlanten.has(c.id) : !pastBij(c.id)) return false
     // "Klant van": een naam, of '-' voor klanten zonder verantwoordelijke.
     if (van === '-' && c.sales_verantwoordelijke) return false
     if (van && van !== '-' && c.sales_verantwoordelijke !== van) return false
@@ -105,12 +108,13 @@ export default async function ClientsPage({
       </div>
 
       {/* Wat zit vast bij klanten (fase 6): pas geladen bij het openklappen. */}
-      <WachtOpKlant />
+      {!vast && <WachtOpKlant />}
 
       {/* Search */}
       <ClientsSearch defaultValue={q} />
 
       {/* Klant bij: Media, Solutions of beide (verbeterplan fase 1) */}
+      {!vast && (
       <div className="flex items-center gap-1.5 flex-wrap -mt-2">
         <span className="text-xs text-gray-500 mr-1">Klant bij:</span>
         {([['alle', 'Alle'], ['media', 'Media'], ['solutions', 'Solutions'], ['beide', 'Beide']] as const).map(([k, l]) => (
@@ -120,6 +124,7 @@ export default async function ClientsPage({
           <Link href={filterHref(van ?? null, 'alle')} className="text-xs text-gray-500 underline ml-2">{zonderBedrijf} {zonderBedrijf === 1 ? 'klant hoort' : 'klanten horen'} nog bij geen bedrijf</Link>
         )}
       </div>
+      )}
 
       {/* Klant van: wie is het aanspreekpunt / wiens klant is het */}
       <div className="flex items-center gap-1.5 flex-wrap -mt-2">

@@ -1,6 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { naamOfNull } from '@/lib/verkoop/verantwoordelijken'
 import { NextRequest, NextResponse } from 'next/server'
+import { vastVoor, magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { revalidatePath } from 'next/cache'
@@ -49,6 +50,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const supabase = await createClient()
     const user = await requireStaffLocal(supabase)
     if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    // Wie aan één bedrijf vastzit (2 dec 2026): enkel klanten van dat bedrijf.
+    if (!(await magKlantZien(user.id, id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
 
     const body = await req.json()
     const admin = createAdminSupabaseClient()

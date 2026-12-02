@@ -3,6 +3,7 @@ import { soortLabel as eventSoortLabel, type EventSoort } from '@/lib/events'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { getActor, actorCanSee } from '@/lib/actor-modules'
+import { vastVoor, klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
 import { FEATURES } from '@/lib/features'
 import { kolomInfo, kolomVan } from '@/lib/opdrachten-kanban'
 import { dienstLabel } from '@/lib/formulieren/model'
@@ -44,9 +45,9 @@ export async function GET(req: NextRequest) {
       safe(admin.from('revenue_entries').select('id, title, client_id').ilike('title', like).limit(L)),
       safe(admin.from('client_tasks').select('id, title, client_id, status').ilike('title', like).limit(L)),
       safe(admin.from('freelancers').select('id, name').ilike('name', like).limit(L)),
-      safe(admin.from('opdrachten').select('id, titel, status').ilike('titel', like).limit(L)),
+      safe(admin.from('opdrachten').select('id, titel, status, bedrijf').ilike('titel', like).limit(L)),
       safe(admin.from('formulieren').select('id, titel, dienst, doel').is('gearchiveerd_op', null).or(`titel.ilike.${like},doel.ilike.${like}`).limit(L)),
-      safe(admin.from('klant_meetings').select('id, titel, klant_naam, starts_at, status').or(`titel.ilike.${like},klant_naam.ilike.${like}`).order('starts_at', { ascending: false }).limit(L)),
+      safe(admin.from('klant_meetings').select('id, titel, klant_naam, starts_at, status, bedrijf').or(`titel.ilike.${like},klant_naam.ilike.${like}`).order('starts_at', { ascending: false }).limit(L)),
       safe(admin.from('klant_aanvragen').select('id, client_id, soort, type_label, status, created_at').or(`type_label.ilike.${like},wat.ilike.${like}`).order('created_at', { ascending: false }).limit(L)),
     ]) as [
       { id: string; company_name: string; btw_nummer?: string | null }[],
@@ -61,6 +62,18 @@ export async function GET(req: NextRequest) {
       { id: string; titel: string; klant_naam: string; starts_at: string; status: string }[],
       { id: string; client_id: string; soort: string; type_label: string; status: string; created_at: string }[],
     ]
+
+    // Vast aan één bedrijf (2 dec 2026): enkel klanten, kaarten en meetings van dat bedrijf.
+    const vast = actor.isAdmin ? null : await vastVoor(actor.userId)
+    if (vast) {
+      const mijn = await klantenVanBedrijf(vast)
+      const houd = <T,>(lijst: T[], ok: (x: T) => boolean) => { const k = lijst.filter(ok); lijst.length = 0; lijst.push(...k) }
+      houd(clients, (c) => mijn.has(c.id))
+      houd(tasks, (t) => !!t.client_id && mijn.has(t.client_id))
+      houd(opdrachten as (typeof opdrachten[number] & { bedrijf?: string | null })[], (o) => o.bedrijf === vast)
+      houd(meetings as (typeof meetings[number] & { bedrijf?: string | null })[], (m) => m.bedrijf === vast)
+      houd(aanvragen, () => false)
+    }
 
     // Vaste prioriteitsvolgorde: klanten → contracten → facturen → taken → blogs → prognose → partners.
     const results: Result[] = []

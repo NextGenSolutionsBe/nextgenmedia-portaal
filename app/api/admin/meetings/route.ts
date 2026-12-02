@@ -4,6 +4,7 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { plannerRechten } from '@/lib/meetings/rechten'
 import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
 import { pastBijFilter } from '@/lib/bedrijven/model'
+import { vastVoor, vanVast, klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { clickupTaakIdUit } from '@/lib/clickup'
@@ -67,13 +68,19 @@ export async function GET(req: NextRequest) {
     }
 
     if (req.nextUrl.searchParams.get('opties')) {
-      const [{ data: klanten }, { data: contacten }, { data: projecten }, { data: agendas }, { data: pipes }] = await Promise.all([
+      // Vast aan één bedrijf: enkel de klanten en kaarten van dat bedrijf.
+      const vast = await vastVoor(user.id)
+      const mijnKlanten = vast ? await klantenVanBedrijf(vast) : null
+      const [{ data: alleKlanten }, { data: alleContacten }, { data: alleProjecten }, { data: agendas }, { data: pipes }] = await Promise.all([
         admin.from('clients').select('id, company_name, contact_name, email, adres_straat, adres_postcode, adres_gemeente, adres_land').is('archived_at', null).order('company_name').limit(2000),
         admin.from('client_users').select('client_id, name, email').eq('active', true).limit(5000),
-        admin.from('opdrachten').select('id, titel, client_id, klant_vrij, status').order('created_at', { ascending: false }).limit(500),
+        admin.from('opdrachten').select('id, titel, client_id, klant_vrij, status, bedrijf').order('created_at', { ascending: false }).limit(500),
         admin.from('sales_calendar_connections').select('id, name, status, active, provider').eq('active', true).order('name'),
         admin.from('sales_pipelines').select('key, default_calendar_id'),
       ])
+      const klanten = mijnKlanten ? (alleKlanten ?? []).filter((k) => mijnKlanten.has((k as { id: string }).id)) : alleKlanten
+      const contacten = mijnKlanten ? (alleContacten ?? []).filter((k) => mijnKlanten.has((k as { client_id: string }).client_id)) : alleContacten
+      const projecten = vast ? (alleProjecten ?? []).filter((p) => (p as { bedrijf: string | null }).bedrijf === vast) : alleProjecten
       const ngm = ((pipes ?? []) as { key: string; default_calendar_id: string | null }[]).find((p) => p.key === 'nextgenmedia')
       return NextResponse.json({
         // Adres uit het dossier, om een meeting op locatie snel in te vullen.
@@ -102,8 +109,14 @@ export async function GET(req: NextRequest) {
     const { data, error } = await q
     if (error) throw new Error(error.message)
     // De weergave Alles / Media / Solutions (versie 3): enkel meetings van het gekozen bedrijf (Algemeen en zonder bedrijf: overal).
-    const weergave = await leesBedrijfFilter(user.id).catch(() => 'alles' as const)
-    const meetings = ((data ?? []) as (MeetingRij & { bedrijf?: string | null })[]).filter((m) => pastBijFilter(weergave, m.bedrijf ?? null))
+    const [weergave, vast] = await Promise.all([leesBedrijfFilter(user.id).catch(() => 'alles' as const), vastVoor(user.id)])
+    // Vast aan één bedrijf (2 dec 2026): enkel meetings van dat bedrijf, of waar hij zelf bij is.
+    const ikMail = String(persoon.email ?? '').toLowerCase()
+    const benIkErbij = (m: MeetingRij & { organisator_email?: string | null }) => !!ikMail &&
+      [m.organisator_email, ...((m.deelnemers ?? []) as { email?: string }[]).map((d) => d.email), ...((m.klant_ontvangers ?? []) as { email?: string }[]).map((d) => d.email)]
+        .some((e) => String(e ?? '').toLowerCase() === ikMail)
+    const meetings = ((data ?? []) as (MeetingRij & { bedrijf?: string | null; organisator_email?: string | null })[])
+      .filter((m) => vast ? vanVast(vast, m.bedrijf) || benIkErbij(m) : pastBijFilter(weergave, m.bedrijf ?? null))
     const herinneringen: Record<string, HerinneringRij> = {}
     if (meetings.length) {
       const { data: h } = await admin.from('klant_meeting_herinneringen').select('*')

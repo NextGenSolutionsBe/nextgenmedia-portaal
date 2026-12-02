@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { magKaartZien } from '@/lib/bedrijven/afscherming-server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
@@ -40,6 +41,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const user = await requireStaff()
     if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    if (!(await magKaartZien(user.id, id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     if (!UUID.test(id)) return NextResponse.json({ error: 'Opdracht niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     if (req.nextUrl.searchParams.get('opties') === '1') return NextResponse.json(await leadTaakOpties(admin, user.email ?? null, await opdrachtStandaard(admin, id)))
@@ -52,6 +54,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const user = await requireStaff()
     if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    if (!(await magKaartZien(user.id, id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     if (!UUID.test(id)) return NextResponse.json({ error: 'Opdracht niet gevonden' }, { status: 404 })
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
     const admin = createAdminSupabaseClient()
@@ -74,6 +77,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const user = await requireStaff()
     if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    if (!(await magKaartZien(user.id, id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     if (!UUID.test(id)) return NextResponse.json({ error: 'Opdracht niet gevonden' }, { status: 404 })
     const b = await req.json().catch(() => ({})) as { taak_id?: string; actie?: string; assignee_id?: unknown }
     const admin = createAdminSupabaseClient()

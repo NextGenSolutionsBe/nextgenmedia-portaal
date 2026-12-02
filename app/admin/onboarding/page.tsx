@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { vastBlok } from '@/lib/bedrijven/pagina-blok'
 import {
   Share2, Palette, LayoutDashboard, Eye, FileText, RefreshCw, Camera, Info,
   History, BarChart3, Megaphone, FolderUp, Target,
@@ -183,6 +184,9 @@ const TABBLADEN = [
 export default async function OnboardingInfoPage({
   searchParams,
 }: { searchParams: Promise<{ meeting?: string }> }) {
+  // Onboarding van Media-klanten: niet voor wie aan Solutions vastzit.
+  const blok = await vastBlok('nextgenmedia')
+  if (blok) return blok
   const { meeting } = await searchParams
   // Onbekende waarde valt terug op de intake; dat is het gesprek dat het vaakst
   // opgezocht wordt.

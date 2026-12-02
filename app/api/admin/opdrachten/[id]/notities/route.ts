@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { magKaartZien } from '@/lib/bedrijven/afscherming-server'
 import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
@@ -12,9 +13,11 @@ const isUuid = (v: string) => /^[0-9a-f-]{36}$/i.test(v)
 // GET — de tijdlijn van één kaart: notities van het team en systeemregels.
 export async function GET(_req: NextRequest, { params: p }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const ik = await requireStaff()
+    if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const params = await p
     if (!isUuid(params.id)) return NextResponse.json({ error: 'Onbekende opdracht' }, { status: 400 })
+    if (!(await magKaartZien(ik.id, params.id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
     return NextResponse.json({ notities: await notitiesVan(admin, params.id) })
   } catch (err) {
@@ -29,6 +32,7 @@ export async function POST(req: NextRequest, { params: p }: { params: Promise<{ 
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const params = await p
     if (!isUuid(params.id)) return NextResponse.json({ error: 'Onbekende opdracht' }, { status: 400 })
+    if (!(await magKaartZien(actor.id, params.id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const b = await req.json().catch(() => ({}))
     const tekst = String(b.tekst ?? '').trim()
     if (!tekst) return NextResponse.json({ error: 'Schrijf eerst iets.' }, { status: 400 })

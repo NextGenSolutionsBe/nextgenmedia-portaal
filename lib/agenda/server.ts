@@ -2,8 +2,9 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Space, Map as AgMap, Lijst, DocKort, Item, Label, Persoon } from '@/lib/agenda/model'
 import { dag } from '@/lib/meetings/model'
-import { shootAlsItem, type ShootRij } from '@/lib/agenda/model'
+import { shootAlsItem, zichtVoorBedrijf, type ShootRij } from '@/lib/agenda/model'
 import { persoonVanGebruiker } from '@/lib/agenda/personen-server'
+import { vastVoor, klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
 
 type Admin = SupabaseClient
 
@@ -16,9 +17,11 @@ type Admin = SupabaseClient
  *  · Een privé-item zien de eigenaar, wie erop staat en wie de eigenaar het deelde.
  *  · Wie op een item staat of het maakte, ziet het altijd.
  * Admins krijgen hier geen uitzondering: privé blijft privé.
+ * Wie aan één bedrijf vastzit (`vast`, 2 dec 2026) ziet daarbovenop enkel wat
+ * van dat bedrijf is (zichtVoorBedrijf), plus wat van hem is.
  */
 
-export type Kijker = { persoonId: string; userId: string; naam: string; isAdmin: boolean }
+export type Kijker = { persoonId: string; userId: string; naam: string; isAdmin: boolean; vast?: string | null }
 
 export type Zicht = {
   ik: string
@@ -26,12 +29,16 @@ export type Zicht = {
   spaces: Space[]; mappen: AgMap[]; lijsten: Lijst[]
   leden: Map<string, string[]> // `${soort}:${id}` → personen
   zichtbaar: { spaces: Set<string>; mappen: Set<string>; lijsten: Set<string> }
+  /** Vast aan één bedrijf: enkel dat bedrijf. `volledig` = mappen waarvan alles van dat bedrijf is (de rest is enkel een mapje). */
+  vast?: string | null
+  volledig?: Set<string>
 }
 
 export async function kijkerVan(admin: Admin, p: { userId: string; naam: string | null; email: string; isAdmin: boolean }): Promise<Kijker | null> {
   const persoon = await persoonVanGebruiker(admin, p.userId)
   if (!persoon) return null
-  return { persoonId: persoon.id, userId: p.userId, naam: persoon.naam || p.naam || p.email, isAdmin: p.isAdmin }
+  const vast = p.isAdmin ? null : await vastVoor(p.userId).catch(() => null)
+  return { persoonId: persoon.id, userId: p.userId, naam: persoon.naam || p.naam || p.email, isAdmin: p.isAdmin, vast }
 }
 
 const SPACE_VELDEN = 'id, naam, kleur, prive, volgorde, clickup_id, verantwoordelijke_id'
@@ -73,7 +80,30 @@ export async function laadZicht(admin: Admin, k: Kijker, opts: { metVerwijderd?:
   }
   for (const m of z.mappen) if (mapOk(m.id)) z.zichtbaar.mappen.add(m.id)
   for (const l of z.lijsten) if (z.zichtbaar.spaces.has(l.space_id) && (!l.map_id || z.zichtbaar.mappen.has(l.map_id)) && mag('lijst', l.id)) z.zichtbaar.lijsten.add(l.id)
+  if (k.vast) await beperkTotBedrijf(admin, z, k.vast)
   return z
+}
+
+/** Vast aan één bedrijf: enkel wat van dat bedrijf is (enkel voor die medewerkers, dus geen extra werk voor de rest). */
+async function beperkTotBedrijf(admin: Admin, z: Zicht, vast: string) {
+  const ander = vast === 'nextgensolutions' ? 'nextgenmedia' : 'nextgensolutions'
+  const [mijn, andere, pipe] = await Promise.all([
+    klantenVanBedrijf(vast as 'nextgensolutions'),
+    klantenVanBedrijf(ander as 'nextgenmedia'),
+    admin.from('sales_pipelines').select('ag_lijst_id').eq('key', vast).maybeSingle(),
+  ])
+  // Enkel klanten die alleen bij dit bedrijf klant zijn: een klantmap van een klant van beide bedrijven bevat ook werk van het andere.
+  const klantBedrijf: Record<string, string> = {}
+  for (const id of mijn) if (!andere.has(id)) klantBedrijf[id] = vast
+  for (const id of andere) if (!mijn.has(id)) klantBedrijf[id] = ander
+  const lijst = (pipe.data as { ag_lijst_id?: string | null } | null)?.ag_lijst_id
+  const r = zichtVoorBedrijf({
+    vast, ik: z.ik, mappen: z.mappen as never, lijsten: z.lijsten as never, zichtbaar: z.zichtbaar, leden: z.leden,
+    klantBedrijf, bedrijfsLijsten: new Set(lijst ? [lijst] : []),
+  })
+  z.zichtbaar = { spaces: r.spaces, mappen: r.mappen, lijsten: r.lijsten }
+  z.vast = vast
+  z.volledig = r.volledig
 }
 
 /** Wie (persoon) heeft deze container voor zichzelf? (één lid = iemands eigen agenda) */
@@ -89,7 +119,7 @@ export function itemZichtbaar(i: Pick<RuwItem, 'lijst_id' | 'clickup_lijst_id' |
   if (i.prive && !(i.eigenaar_id && z.gedeeldMet.has(i.eigenaar_id))) return false
   if (i.lijst_id) return z.zichtbaar.lijsten.has(i.lijst_id)
   if (i.clickup_lijst_id) return false // lijst (nog) niet gekend: liever niet tonen
-  return true
+  return !z.vast // zonder lijst: niet voor wie aan één bedrijf vastzit
 }
 
 export function docZichtbaar(d: { space_id: string | null; map_id: string | null; lijst_id: string | null; prive: boolean; eigenaar_id: string | null; clickup_parent_id?: string | null; kijkers?: string[] | null }, z: Zicht): boolean {
@@ -97,6 +127,8 @@ export function docZichtbaar(d: { space_id: string | null; map_id: string | null
   // Privé: de eigenaar, wie in het doc zelf toegevoegd werd, en wie de eigenaar zijn agenda deelde.
   if (d.prive) return !!d.kijkers?.includes(z.ik) || (!!d.eigenaar_id && z.gedeeldMet.has(d.eigenaar_id))
   if (d.lijst_id) return z.zichtbaar.lijsten.has(d.lijst_id)
+  // Vast aan één bedrijf: een doc in een map enkel als die map van dat bedrijf is (niet een mapje erboven), in een space nooit.
+  if (z.vast) return !!d.map_id && !!z.volledig?.has(d.map_id)
   if (d.map_id) return z.zichtbaar.mappen.has(d.map_id)
   if (d.space_id) return z.zichtbaar.spaces.has(d.space_id)
   return !d.clickup_parent_id
