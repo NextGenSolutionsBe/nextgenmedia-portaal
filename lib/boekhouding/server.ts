@@ -27,7 +27,7 @@ async function factuurKosten(admin: Admin, van: string, tot: string): Promise<Aa
       const datum = `${maand}-01` < van ? van : `${maand}-01`
       if (datum > tot) continue
       f.kosten.forEach((k, i) => {
-        if (k.status !== 'actief' || k.kostprijs_excl === null) continue
+        if (k.status !== 'actief' || k.kostprijs_excl === null) return
         const bedrag = Number(k.kostprijs_excl) || 0
         if (!bedrag) return
         uit.push({
