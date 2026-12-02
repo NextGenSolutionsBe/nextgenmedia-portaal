@@ -3,6 +3,7 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { bedrijfVan } from '@/lib/opdrachten-kanban'
+import { magKaartZien } from '@/lib/bedrijven/afscherming-server'
 import { UitvoeringFout } from '@/lib/uitvoering/server'
 import {
   leesVoorstel, zetVoorstel, voorstelKlaar, werkVan, uploadLink, bewaarBestand, bewaarLink, haalBijlageWeg, bijlageAdres,
@@ -40,7 +41,8 @@ const fout = (e: unknown, plek: string) => e instanceof UitvoeringFout
   : NextResponse.json({ error: safeMessage(e, plek) }, { status: 500 })
 
 export async function GET(req: NextRequest) {
-  if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+  const ik = await requireStaff()
+  if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
     const admin = createAdminSupabaseClient()
     const sp = req.nextUrl.searchParams
@@ -51,6 +53,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.redirect(b.adres)
     }
     const k = await kaart(admin, sp.get('opdracht'))
+    if (!(await magKaartZien(ik.id, k.id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const [voorstel, werk] = await Promise.all([leesVoorstel(admin, k.id), werkVan(admin, { soort: 'opdracht', id: k.id })])
     return NextResponse.json({ voorstel, bijlagen: werk.bijlagen }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (e) { return fout(e, 'voorstel.GET') }
@@ -64,6 +67,7 @@ export async function POST(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const door = (await leesAdminIdentiteit().catch(() => null))?.naam || user.email || null
     const k = await kaart(admin, b.opdracht_id)
+    if (!(await magKaartZien(user.id, k.id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const doel = { soort: 'opdracht' as const, id: k.id }
     switch (String(b.actie ?? '')) {
       case 'zet': return NextResponse.json({ ok: true, voorstel: await zetVoorstel(admin, k.id, b, { bedrijf: k.bedrijf, klant: k.klant, client_id: k.client_id, door }) })

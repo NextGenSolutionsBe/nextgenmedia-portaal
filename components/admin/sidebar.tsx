@@ -24,7 +24,7 @@ import { useEffect, useState } from 'react'
 import { useRefresh } from '@/lib/use-refresh'
 import { Woordmerk } from '@/components/logo'
 
-type NavChild = { label: string; href: string; icon: React.ElementType; exact?: boolean }
+type NavChild = { label: string; href: string; icon: React.ElementType; exact?: boolean; nietIn?: 'nextgenmedia' | 'nextgensolutions' }
 type NavEntry = {
   label: string
   href: string
@@ -153,7 +153,7 @@ const SECTIONS: NavSection[] = [
         label: 'Informatief', href: '/admin/informatief', icon: Info, module: 'info',
         children: [
           { label: 'Werkinstructies', href: '/admin/informatief', icon: BookOpen },
-          { label: 'Onboarding Info', href: '/admin/onboarding',   icon: ClipboardList },
+          { label: 'Onboarding Info', href: '/admin/onboarding',   icon: ClipboardList, nietIn: 'nextgensolutions' },
         ],
       },
     ],
@@ -315,7 +315,10 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
     .map((s) => ({
       title: s.title,
       open: s.open ?? false,
-      items: s.items.filter(canSee).filter((it) => itemInWeergave(s, it, filter, bedrijfVast)).map((it, i) => [it, i] as const).sort((a, b) => (volgordeVan(a[0]) - volgordeVan(b[0])) || (a[1] - b[1])).map(([it]) => it),
+      items: s.items.filter(canSee).filter((it) => itemInWeergave(s, it, filter, bedrijfVast))
+        // Een onderdeel van een ander bedrijf (bv. Onboarding Info = Media) niet in de weergave of bij wie vastzit aan het andere.
+        .map((it) => (it.children ? { ...it, children: it.children.filter((c) => !c.nietIn || c.nietIn !== filter) } : it))
+        .map((it, i) => [it, i] as const).sort((a, b) => (volgordeVan(a[0]) - volgordeVan(b[0])) || (a[1] - b[1])).map(([it]) => it),
     }))
     .filter((s) => s.items.length > 0)
   const visibleSections = sectiesVoor(bedrijfFilter)

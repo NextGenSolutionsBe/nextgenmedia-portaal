@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation'
 import { AlertTriangle, ArrowLeft, Folder } from 'lucide-react'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { UploadsView } from '../uploads-view'
+import { bedrijfBlok } from '@/lib/bedrijven/pagina-blok'
 import { NIET_TOEGEWEZEN, isUuid, laadKlanten, laadMappen, laadTelling, laadUploads } from '../laad'
 
 /**
@@ -18,6 +19,9 @@ import { NIET_TOEGEWEZEN, isUuid, laadKlanten, laadMappen, laadTelling, laadUplo
  * Toegang: middleware (module 'uploads' op prefix /admin/uploads).
  */
 export default async function KlantMapPage({ params }: { params: { clientId: string } }) {
+  // Hoort bij NextGenMedia, net als het overzicht van Klantuploads.
+  const blok = await bedrijfBlok('nextgenmedia')
+  if (blok) return blok
   const id = String(params.clientId ?? '').trim()
   const isWees = id === NIET_TOEGEWEZEN
   if (!isWees && !isUuid(id)) notFound()

@@ -3,7 +3,8 @@ export const dynamic = 'force-dynamic'
 import { PasBijOpenen } from '@/components/admin/pas-bij-openen'
 import { notFound, redirect } from 'next/navigation'
 import { statusInfo } from '@/lib/contract-status'
-import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
+import { vastVoor, klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
 import { formatDate, formatEuro, SERVICE_LABELS, daysUntil } from '@/lib/utils'
 import Link from 'next/link'
 import { ChevronDown, ChevronLeft, Globe, Calendar, FileText } from 'lucide-react'
@@ -73,9 +74,17 @@ function ContractStatusBadge({ status }: { status: string }) {
 
 export default async function ClientDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const { client, services: allServices, contracts, scontracts } = await getClient(id)
+  const [{ client, services: allServices, contracts: alleContracten, scontracts }, vast] = await Promise.all([
+    getClient(id),
+    getSessionUser().then((u) => vastVoor(u?.id)).catch(() => null),
+  ])
 
   if (!client) notFound()
+  // Wie aan één bedrijf vastzit (2 dec 2026): enkel klanten van dat bedrijf, en op de fiche enkel wat van dat
+  // bedrijf is (contactgegevens, klantapp, contracten van dat bedrijf, het blok van Solutions). De rest niet.
+  if (vast && !(await klantenVanBedrijf(vast)).has(id)) notFound()
+  const volledig = !vast
+  const contracts = vast ? alleContracten.filter((c: { bedrijf?: string | null }) => c.bedrijf === vast) : alleContracten
 
   // Diensten die in het bewerkformulier werden uitgevinkt blijven bewaard
   // (inactief, config.removed) voor de historiek, maar tellen niet meer mee.
@@ -142,23 +151,25 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
           )}
         </div>
         <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
-          {hasSocial && (
+          {volledig && hasSocial && (
             <Link href={`/admin/services/social-media?client=${id}`} className="btn-secondary">
               <Calendar className="h-4 w-4" />
               Kalender
             </Link>
           )}
+          {volledig && (<>
           <Link href="/admin/contracts/new" className="btn-primary">
             <FileText className="h-4 w-4" />
             Nieuw contract
           </Link>
           <DoorgevenKnop clientId={id} van={null} />
           <DeleteClientButton clientId={id} companyName={client.company_name} />
+          </>)}
         </div>
       </div>
 
       {/* Centrale hub: klikbaar overzicht van alles wat aan deze klant hangt */}
-      <ClientHub clientId={id} btw={client.btw_nummer ?? null} />
+      {volledig && <ClientHub clientId={id} btw={client.btw_nummer ?? null} />}
 
       <div className="grid lg:grid-cols-3 gap-6">
         {/* Left: Info */}
@@ -188,6 +199,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
           </div>
 
           {/* Klantapp en toegang: account, login, gebruikers, rechten en tweestap. Ingeklapt: niet dagelijks nodig. */}
+          {volledig && (<>
           <OpenBijAnker id="gebruikers" />
           <details id="gebruikers" className="group scroll-mt-20">
             <summary className="card-base !py-3 cursor-pointer list-none flex items-center gap-2">
@@ -200,17 +212,23 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
               {/* Klantaccount: aanmaken en de login doorsturen (activatielink, zelf wachtwoord kiezen, 2FA). */}
               <KlantAccountKaart clientId={id} clientName={client.company_name} emailVoorstel={client.email ?? null} />
               {/* Login credentials */}
+              {volledig && (
               <CredentialsCard
                 endpoint={`/api/admin/clients/${id}/credentials`}
                 email={client.email ?? null}
               />
+              )}
               {/* Subaccounts & rechten */}
               <ClientUsers clientId={id} clientName={client.company_name} ownerEmail={client.email ?? null} />
               <KalenderRolInstelling clientId={id} />
               <KlantTweestap clientId={id} />
             </PasBijOpenen>
           </details>
+          </>)}
 
+          {vast === 'nextgensolutions' && <SolutionsBlok clientId={id} />}
+
+          {volledig && (<>
           {/* Klant Lifecycle (batch, contract, reviews) */}
           <ClientLifecycleBlock clientId={id} companyName={client.company_name} />
 
@@ -328,6 +346,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
           {portalAccessServices.length > 0 && (
             <PortalAccessCard clientId={id} services={portalAccessServices} />
           )}
+          </>)}
         </div>
 
         {/* Right: Contracts + edit */}
@@ -336,10 +355,12 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
           <div className="card-base">
             <div className="flex items-center justify-between mb-4">
               <h2 className="font-semibold text-gray-900">Contracten</h2>
+              {volledig && (
               <Link href="/admin/contracts/new" className="btn-secondary text-xs">
                 <FileText className="h-3.5 w-3.5" />
                 Nieuw contract
               </Link>
+              )}
             </div>
             {contracts.length === 0 ? (
               <div className="text-sm text-gray-400 text-center py-6">
@@ -385,6 +406,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
             )}
           </div>
 
+          {volledig && (<>
           {/* Offertes: versturen vanuit de klant, met wanneer de klant opende of accepteerde. */}
           <div className="card-base" id="offertes">
             <h2 className="font-semibold text-gray-900 mb-3">Offertes</h2>
@@ -443,6 +465,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
             adsConfig={adsConfig}
             webdesignConfig={webdesignConfig}
           />
+          </>)}
         </div>
       </div>
     </div>

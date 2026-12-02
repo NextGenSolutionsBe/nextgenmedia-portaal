@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { FEATURES } from '@/lib/features'
 import { Newspaper, Globe, ListChecks, ArrowRight, Sun } from 'lucide-react'
+import { vastVoor } from '@/lib/bedrijven/afscherming-server'
 
 // "Vandaag" — geen cijfers, enkel acties. De dagelijkse werkplek bovenaan het
 // Command Center. Dezelfde tabellen als het notificatiecentrum, enkel geteld.
@@ -9,8 +10,10 @@ import { Newspaper, Globe, ListChecks, ArrowRight, Sun } from 'lucide-react'
 // `modules` = de rechten van de ingelogde werknemer (null = admin, ziet alles).
 // Elke regel hangt aan de module waar hij naartoe linkt: wie de module niet
 // heeft, krijgt de regel niet te zien én kan er toch niet bij.
-export async function TodayPanel({ modules = null }: { modules?: string[] | null }) {
-  const maySee = (key: string) => modules === null || modules.includes(key)
+export async function TodayPanel({ modules = null, userId = null }: { modules?: string[] | null; userId?: string | null }) {
+  // Wie aan één bedrijf vastzit (2 dec 2026): de klanttaken zijn van alle klanten, dus niet.
+  const vast = modules === null ? null : await vastVoor(userId)
+  const maySee = (key: string) => modules === null || (modules.includes(key) && !(vast && key === 'clients'))
 
   // Enkel drie tellingen, tegelijk. Vroeger liep hier het hele notificatiecentrum
   // (een twintigtal lezingen plus de opslagtelling) om twee getallen te tonen.

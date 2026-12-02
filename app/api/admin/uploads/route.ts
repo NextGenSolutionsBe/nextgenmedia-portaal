@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { vastVoor, klantenVanBedrijf, magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { createAdminSupabaseClient, insertResilient, requireStaff, signedUrlMap } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
@@ -21,11 +22,16 @@ const HINT = 'De tabel voor klantuploads bestaat nog niet. Draai supabase/migrat
 
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const ik = await requireStaff()
+    if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
 
     const admin = createAdminSupabaseClient()
     const status = String(req.nextUrl.searchParams.get('status') ?? '').trim()
     const klant = String(req.nextUrl.searchParams.get('client') ?? '').trim()
+    // Wie aan één bedrijf vastzit (2 dec 2026): enkel uploads van klanten van dat bedrijf.
+    const vast = await vastVoor(ik.id)
+    const mijn = vast ? [...(await klantenVanBedrijf(vast))] : null
+    if (mijn && (klant ? !mijn.includes(klant) : !mijn.length)) return NextResponse.json({ uploads: [], clients: [] })
 
     const KOLOMMEN = 'id, client_id, titel, beschrijving, bestandspad, bestandsnaam, mimetype, grootte, status, admin_notitie, door_naam, door_email, created_at, map_id'
 
@@ -37,6 +43,7 @@ export async function GET(req: NextRequest) {
         .limit(500)
       if (status && (STATUSSEN as readonly string[]).includes(status)) vraag = vraag.eq('status', status)
       if (klant) vraag = vraag.eq('client_id', klant)
+      else if (mijn) vraag = vraag.in('client_id', mijn.slice(0, 300))
       return vraag
     }
 
@@ -60,6 +67,7 @@ export async function GET(req: NextRequest) {
     const { data: klantRijen } = await admin
       .from('clients').select('id, company_name').order('company_name')
     const clients = ((klantRijen ?? []) as { id: string; company_name: string | null }[])
+      .filter((c) => !mijn || mijn.includes(c.id))
       .map((c) => ({ id: c.id, naam: c.company_name ?? '(zonder naam)' }))
     const naamVan = new Map(clients.map((c) => [c.id, c.naam]))
 
@@ -108,6 +116,7 @@ export async function POST(req: NextRequest) {
 
     const b = await req.json().catch(() => ({}))
     const clientId = String(b.client_id ?? '').trim()
+    if (!(await magKlantZien(actor.id, clientId))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const pad = String(b.pad ?? '')
     const mime = typeVanBestand(b.bestandsnaam, b.mimetype) ?? ''
     const titel = String(b.titel ?? '').trim() || schooneNaam(b.bestandsnaam).replace(/\.[^.]+$/, '')
@@ -203,6 +212,11 @@ export async function PATCH(req: NextRequest) {
     const b = await req.json().catch(() => ({}))
     const id = String(b.id ?? '').trim()
     if (!id) return NextResponse.json({ error: 'Geen upload opgegeven' }, { status: 400 })
+    if (await vastVoor(actor.id)) {
+      const { data: eigen } = await createAdminSupabaseClient().from('client_uploads').select('client_id').eq('id', id).maybeSingle()
+      if (!(await magKlantZien(actor.id, (eigen as { client_id?: string } | null)?.client_id)) || (b.client_id !== undefined && !(await magKlantZien(actor.id, String(b.client_id ?? '')))))
+        return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    }
 
     const admin = createAdminSupabaseClient()
     const wijziging: Record<string, unknown> = {}
@@ -297,7 +311,8 @@ export async function DELETE(req: NextRequest) {
 
     const admin = createAdminSupabaseClient()
     const { data: rij } = await admin
-      .from('client_uploads').select('bestandspad, titel').eq('id', id).maybeSingle()
+      .from('client_uploads').select('bestandspad, titel, client_id').eq('id', id).maybeSingle()
+    if (rij && !(await magKlantZien(actor.id, (rij as { client_id?: string }).client_id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     if (!rij) return NextResponse.json({ error: 'Upload niet gevonden' }, { status: 404 })
 
     await admin.storage.from(BUCKET).remove([rij.bestandspad])

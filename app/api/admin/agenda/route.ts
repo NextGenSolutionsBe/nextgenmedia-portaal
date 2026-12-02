@@ -12,6 +12,7 @@ import { afwezigheidInBereik } from '@/lib/team/medewerkers-server'
 import { MAX_VERPLAATS } from '@/lib/agenda/dag-afsluiten'
 import { schoonDocJson, vulDocAan, BEELD_PAD, BEELD_TYPES, MAX_BEELD, type DocNode } from '@/lib/agenda/doc-opmaak'
 import { MAX_BIJLAGE_MB, VERBODEN_BESTAND, leesLink, linkTitel } from '@/lib/agenda/bijlagen'
+import { klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
 import {
   kijkerVan, laadZicht, boomVoor, metToegewezen, meetingsInBereik, shootsInBereik, metMeetingStatus, itemsInBereik, itemZichtbaar, docZichtbaar, laadPersonen, laadLabels, alleRijen,
   ITEM_VELDEN, type Kijker, type Zicht, type RuwItem,
@@ -111,11 +112,16 @@ async function boom(c: Ctx) {
     import('@/lib/agenda/controle-server').then((m) => m.controleVoor(admin, k.persoonId)).catch(() => null),
   ])
   const klantBedrijf = enkelBedrijfPerKlant(bd.flatMap((r) => (r.data ?? []) as { client_id: string | null; bedrijf: string | null }[]))
+  // Vast aan één bedrijf: enkel de klanten van dat bedrijf in de keuzelijsten.
+  const mijnKlanten = k.vast ? await klantenVanBedrijf(k.vast as 'nextgensolutions') : null
   const admins = new Set(((rollen.data ?? []) as { user_id: string }[]).map((r) => r.user_id))
   return {
     ik: k.persoonId, isAdmin: k.isAdmin, ...b, personen, labels,
     zaakvoerders: personen.filter((p) => p.user_id && admins.has(p.user_id)).map((p) => p.id),
-    klanten: ((klanten.data ?? []) as { id: string; company_name: string | null; archived_at: string | null }[]).map((x) => ({ id: x.id, naam: x.company_name ?? 'Klant', gearchiveerd: !!x.archived_at })),
+    klanten: ((klanten.data ?? []) as { id: string; company_name: string | null; archived_at: string | null }[])
+      .filter((x) => !mijnKlanten || mijnKlanten.has(x.id))
+      .map((x) => ({ id: x.id, naam: x.company_name ?? 'Klant', gearchiveerd: !!x.archived_at })),
+    bedrijfVast: k.vast ?? null,
     klantKleuren: Object.fromEntries(((kleuren.data ?? []) as { client_id: string; kleur: string }[]).map((x) => [x.client_id, x.kleur])),
     klantBedrijf,
     deelIkMet: ((delen.data ?? []) as { eigenaar_id: string; kijker_id: string }[]).filter((d) => d.eigenaar_id === k.persoonId).map((d) => d.kijker_id),
@@ -153,8 +159,11 @@ async function bereik(admin: Admin, k: Kijker, van: string | null, tot: string |
     team ? afwezigheidInBereik(admin, van, tot).catch(() => []) : Promise.resolve([]),
   ])
   if (bezet) bezet.push(...afwezig)
-  const meetings = metMeetingStatus(mt.items, ruw.filter((r) => r.clickup_id && mt.clickupIds.has(r.clickup_id)), mt.perClickup)
-  return { items: [...items, ...meetings, ...shoots, ...reeksen], ...(team ? { bezet, beschikbaarheid } : {}) }
+  const alleMeetings = metMeetingStatus(mt.items, ruw.filter((r) => r.clickup_id && mt.clickupIds.has(r.clickup_id)), mt.perClickup)
+  // Vast aan één bedrijf: enkel meetings van dat bedrijf, of waar hij zelf op staat.
+  const meetings = k.vast ? alleMeetings.filter((m) => m.bedrijf === k.vast || m.toegewezen.includes(k.persoonId)) : alleMeetings
+  const eigenShoots = k.vast ? shoots.filter((s) => s.bedrijf === k.vast || s.toegewezen.includes(k.persoonId)) : shoots
+  return { items: [...items, ...meetings, ...eigenShoots, ...reeksen], ...(team ? { bezet, beschikbaarheid } : {}) }
 }
 
 async function container(admin: Admin, k: Kijker, soort: string, id: string | null) {

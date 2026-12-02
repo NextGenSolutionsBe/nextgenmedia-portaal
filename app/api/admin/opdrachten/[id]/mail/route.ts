@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { magKaartZien } from '@/lib/bedrijven/afscherming-server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
@@ -31,8 +32,10 @@ const OPEN_CONTRACT = new Set(['verzonden', 'geopend', 'ingevuld'])
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await magIk('opdrachten', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const ik = await magIk('opdrachten', 'bekijken')
+    if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    if (!(await magKaartZien(ik.isAdmin ? null : ik.userId, id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     if (!UUID.test(id)) return NextResponse.json({ error: 'Project niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const { data: o } = await admin.from('opdrachten').select('id, titel, client_id, klant_vrij, diensten, merk, contract_id').eq('id', id).maybeSingle()
@@ -86,6 +89,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!p) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
     if (!UUID.test(id)) return NextResponse.json({ error: 'Project niet gevonden' }, { status: 404 })
+    if (!(await magKaartZien(p.isAdmin ? null : p.userId, id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
     if (b.actie !== 'verstuurd') return NextResponse.json({ error: 'Onbekende actie' }, { status: 400 })
     const emailId = typeof b.email_id === 'string' && UUID.test(b.email_id) ? b.email_id : null

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
+import { vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import { MailProjectFout, mailProjectenLijst, maakKaartUitMail, zetMailProject } from '@/lib/mail-opvolging/projecten-server'
@@ -18,8 +19,12 @@ const UUID = /^[0-9a-f-]{36}$/i
  */
 export async function GET() {
   try {
-    if (!(await magIk('opdrachten', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-    return NextResponse.json({ projecten: await mailProjectenLijst(createAdminSupabaseClient()) })
+    const p = await magIk('opdrachten', 'bekijken')
+    if (!p) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const [lijst, vast] = await Promise.all([mailProjectenLijst(createAdminSupabaseClient()), p.isAdmin ? null : vastVoor(p.userId)])
+    // Vast aan één bedrijf (2 dec 2026): enkel wat in de mailbox van dat bedrijf binnenkwam.
+    const projecten = vast ? lijst.filter((x) => (/nextgensolutions/i.test(x.merk) ? 'nextgensolutions' : 'nextgenmedia') === vast) : lijst
+    return NextResponse.json({ projecten })
   } catch (e) { return NextResponse.json({ error: safeMessage(e) }, { status: 400 }) }
 }
 

@@ -320,9 +320,75 @@ export function mapKleur(mapId: string | null, c: Pick<KleurContext, 'mappen' | 
 }
 
 /** De eigen bedrijven als map ("NextGenMedia", "NextGenSolutions"): dat is altijd dat bedrijf. */
-function eigenBedrijfVanNaam(naam: string): string | null {
+export function eigenBedrijfVanNaam(naam: string): string | null {
   const n = naam.toLowerCase().replace(/[^a-z]/g, '')
   return n === 'nextgenmedia' ? 'nextgenmedia' : n === 'nextgensolutions' ? 'nextgensolutions' : null
+}
+
+/**
+ * Wie aan één bedrijf vastzit (2 dec 2026) ziet in de agenda enkel wat zeker van
+ * dat bedrijf is: een map met dat bedrijf (gekozen, de eigen map of een klant die
+ * enkel bij dat bedrijf klant is, ook via een map erboven), een lijst van zo'n
+ * klant of de takenlijst van dat bedrijf, en alles in een space, map of lijst
+ * waar hij zelf lid van is. De mappen erboven blijven staan als mapje (zonder hun
+ * andere inhoud), anders valt de boom uiteen. Wie op een taak staat of ze maakte,
+ * ziet ze altijd (itemZichtbaar).
+ */
+export function zichtVoorBedrijf(p: {
+  vast: string
+  ik: string
+  mappen: { id: string; space_id: string; parent_id: string | null; naam: string; client_id: string | null; bedrijf?: string | null }[]
+  lijsten: { id: string; space_id: string; map_id: string | null; client_id: string | null; naam?: string | null }[]
+  zichtbaar: { spaces: Set<string>; mappen: Set<string>; lijsten: Set<string> }
+  leden: globalThis.Map<string, string[]>
+  /** Klanten die enkel bij één bedrijf klant zijn → dat bedrijf. */
+  klantBedrijf: Record<string, string>
+  /** De takenlijst(en) van het vaste bedrijf (sales_pipelines.ag_lijst_id). */
+  bedrijfsLijsten: Set<string>
+}): { spaces: Set<string>; mappen: Set<string>; lijsten: Set<string>; volledig: Set<string> } {
+  const lid = (soort: string, id: string | null | undefined) => !!id && (p.leden.get(`${soort}:${id}`) ?? []).includes(p.ik)
+  const mapPer = new globalThis.Map(p.mappen.map((m) => [m.id, m]))
+  const bedrijfVanMap = (id: string | null): string | null => {
+    for (let m = id ? mapPer.get(id) : undefined, n = 0; m && n < 8; n++) {
+      const b = m.bedrijf || eigenBedrijfVanNaam(m.naam) || (m.client_id ? p.klantBedrijf[m.client_id] : null)
+      if (b) return b
+      m = m.parent_id ? mapPer.get(m.parent_id) : undefined
+    }
+    return null
+  }
+  const lidInKeten = (id: string | null): boolean => {
+    for (let m = id ? mapPer.get(id) : undefined, n = 0; m && n < 8; n++) {
+      if (lid('map', m.id) || lid('space', m.space_id)) return true
+      m = m.parent_id ? mapPer.get(m.parent_id) : undefined
+    }
+    return false
+  }
+  const volledig = new Set<string>()
+  for (const m of p.mappen) if (p.zichtbaar.mappen.has(m.id) && (bedrijfVanMap(m.id) === p.vast || lidInKeten(m.id))) volledig.add(m.id)
+  const lijsten = new Set<string>()
+  for (const l of p.lijsten) {
+    if (!p.zichtbaar.lijsten.has(l.id)) continue
+    // Een contentkalender is altijd werk van Media, ook in de map van NextGenSolutions (hun eigen socials).
+    const b = (l.naam && /contentkalender/i.test(l.naam) ? 'nextgenmedia' : null)
+      ?? (l.client_id ? p.klantBedrijf[l.client_id] : null) ?? (l.map_id ? bedrijfVanMap(l.map_id) : null)
+    if (b === p.vast || p.bedrijfsLijsten.has(l.id) || lid('lijst', l.id) || (l.map_id ? lidInKeten(l.map_id) : lid('space', l.space_id))) lijsten.add(l.id)
+  }
+  // De mappen erboven als mapje, zodat de boom klopt.
+  const mappen = new Set<string>()
+  const metOuders = (id: string | null) => {
+    for (let m = id ? mapPer.get(id) : undefined, n = 0; m && n < 8 && p.zichtbaar.mappen.has(m.id); n++) {
+      mappen.add(m.id)
+      m = m.parent_id ? mapPer.get(m.parent_id) : undefined
+    }
+  }
+  for (const id of volledig) metOuders(id)
+  const lijstPer = new globalThis.Map(p.lijsten.map((l) => [l.id, l]))
+  for (const id of lijsten) metOuders(lijstPer.get(id)?.map_id ?? null)
+  const spaces = new Set<string>()
+  for (const id of mappen) { const s = mapPer.get(id)?.space_id; if (s) spaces.add(s) }
+  for (const id of lijsten) { const s = lijstPer.get(id)?.space_id; if (s) spaces.add(s) }
+  for (const s of p.zichtbaar.spaces) if (lid('space', s)) spaces.add(s)
+  return { spaces: new Set([...spaces].filter((s) => p.zichtbaar.spaces.has(s))), mappen, lijsten, volledig }
 }
 /**
  * Bij welk bedrijf een item hoort (verbeterplan E39), zonder te gokken: wat op een

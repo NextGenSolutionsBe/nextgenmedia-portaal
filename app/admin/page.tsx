@@ -121,7 +121,7 @@ export default async function CommandCenter({ searchParams }: { searchParams?: {
 
       {/* Vandaag — enkel wat niet al bij "Op te volgen" staat (blogs, websitefeedback, klanttaken). */}
       <Suspense fallback={null}>
-        <TodayPanel modules={actor?.modules ?? null} />
+        <TodayPanel modules={actor?.modules ?? null} userId={actor?.userId ?? null} />
       </Suspense>
 
       {/* Werkvoorraad per bedrijf (fase 7): weken getekend werk. */}

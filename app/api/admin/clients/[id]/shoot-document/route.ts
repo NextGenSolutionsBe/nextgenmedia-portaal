@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { vastVoor, magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
@@ -17,6 +18,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
   try {
     const actor = await requireStaff()
+    if (actor && (await vastVoor(actor.id)) === 'nextgensolutions') return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     if (!UUID.test(params.id)) return NextResponse.json({ error: 'Ongeldig klant-id' }, { status: 400 })
     const shootParam = req.nextUrl.searchParams.get('shoot')

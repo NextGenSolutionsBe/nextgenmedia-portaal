@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin, requireStaff, getSessionUser } from '@/lib/supabase/server'
 import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
 import { pastBijFilter } from '@/lib/bedrijven/model'
+import { vastVoor, vanVast } from '@/lib/bedrijven/afscherming-server'
+import { persoonVanGebruiker } from '@/lib/agenda/personen-server'
 import { teTekenenOverzicht } from '@/lib/te-tekenen-server'
 import { tegentekenSleutel } from '@/lib/contracten/tegenhandtekening-server'
 import { safeMessage } from '@/lib/api-error'
@@ -49,13 +51,20 @@ export async function GET(req: NextRequest) {
     const live = req.nextUrl.searchParams.get('vernieuw') === '1'
     // Nog te tekenen (regels, vesting, uitgaven, tegentekenen): enkel voor de zaakvoerders.
     const isAdmin = !!(await requireAdmin())
-    const [{ taken: alleTaken, statusFout, teVerversen }, teTekenen, weergave] = await Promise.all([
+    const [{ taken: alleTaken, statusFout, teVerversen }, teTekenen, weergave, vast] = await Promise.all([
       takenOverzicht(admin, { live }),
       isAdmin ? teTekenenOverzicht(admin) : Promise.resolve([]),
-      getSessionUser().then((u) => leesBedrijfFilter(u?.id)).catch(() => 'alles' as const),
+      leesBedrijfFilter(user.id).catch(() => 'alles' as const),
+      isAdmin ? null : vastVoor(user.id),
     ])
+    // Vast aan één bedrijf (2 dec 2026): enkel de taken van dat bedrijf, of die van hem zijn.
+    const mijnPersoon = vast ? (await persoonVanGebruiker(admin, user.id).catch(() => null))?.id ?? null : null
     // De weergave Alles / Media / Solutions (versie 3): enkel de taken van het gekozen bedrijf.
-    const taken = alleTaken.filter((t) => pastBijFilter(weergave, (t as { bedrijf?: string | null }).bedrijf ?? t.merk ?? null))
+    const taken = alleTaken.filter((t) => {
+      const bedrijf = (t as { bedrijf?: string | null }).bedrijf ?? t.merk ?? null
+      if (vast) return vanVast(vast, bedrijf) || (!!mijnPersoon && t.persoon_id === mijnPersoon) || t.created_by === user.id
+      return pastBijFilter(weergave, bedrijf)
+    })
     // Een tegenteken-taak staat al in "Nog te tekenen": niet dubbel tonen.
     const tegenSleutels = new Set(teTekenen.flatMap((t) => (t.soort === 'tegentekenen' ? (t.lijst ?? []).map((c) => tegentekenSleutel(c.id)) : [])))
     return NextResponse.json({ taken: taken.filter((t) => !t.aanvraag_sleutel || !tegenSleutels.has(t.aanvraag_sleutel)), statusFout, teTekenen, teVerversen })
