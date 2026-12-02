@@ -168,8 +168,11 @@ export async function POST(req: NextRequest) {
         const verval = new Date(`${b.datum}T12:00:00Z`); verval.setUTCDate(verval.getUTCDate() + dagen)
         const { error } = await admin.from('invoices').update({ invoice_date: b.datum, invoice_month: ymVan(b.datum!), due_date: verval.toISOString().slice(0, 10), payment_term_days: dagen, updated_at: new Date().toISOString() }).eq('id', inv.id)
         if (error) throw new Error(error.message)
-        try { await admin.from('invoice_wijzigingen').insert({ invoice_id: inv.id, actie: 'verplaatst', veld: 'invoice_date', oud: String(inv.invoice_date).slice(0, 10), nieuw: b.datum, reden: 'Verplaatst in de facturatieplanner', actor_email: actor.email ?? null }) } catch { /* */ }
-        await audit(`Factuurdatum verplaatst ${inv.invoice_date} → ${b.datum}`, { van: inv.invoice_date, naar: b.datum })
+        // Historiek en logboek hangen niet van elkaar af: tegelijk (sneller antwoord).
+        await Promise.all([
+          (async () => { try { await admin.from('invoice_wijzigingen').insert({ invoice_id: inv.id, actie: 'verplaatst', veld: 'invoice_date', oud: String(inv.invoice_date).slice(0, 10), nieuw: b.datum, reden: 'Verplaatst in de facturatieplanner', actor_email: actor.email ?? null }) } catch { /* */ } })(),
+          audit(`Factuurdatum verplaatst ${inv.invoice_date} → ${b.datum}`, { van: inv.invoice_date, naar: b.datum }),
+        ])
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
       }
       if (b.actie === 'heropen') {
@@ -221,9 +224,12 @@ export async function POST(req: NextRequest) {
 
     // ── Maand van een terugkerende facturatie ──
     if (sleutel.bron === 'recurring' && sleutel.maand) {
-      const { data: rec } = await admin.from('recurring_invoices').select('*').eq('id', sleutel.bronId).maybeSingle()
+      // Reeks en maand tegelijk lezen (de maand hangt enkel af van het id uit de sleutel).
+      const [{ data: rec }, { data: rij }] = await Promise.all([
+        admin.from('recurring_invoices').select('*').eq('id', sleutel.bronId).maybeSingle(),
+        admin.from('recurring_invoice_months').select('*').eq('recurring_id', sleutel.bronId).eq('month', sleutel.maand).maybeSingle(),
+      ])
       if (!rec) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden.' }, { status: 404 })
-      const { data: rij } = await admin.from('recurring_invoice_months').select('*').eq('recurring_id', rec.id).eq('month', sleutel.maand).maybeSingle()
       const definitief = rij && (rij.status === 'verstuurd' || rij.status === 'betaald' || rij.invoice_id)
       const huidigeDatum: string = rij?.billing_date ?? billingDateFor(sleutel.maand, rec.invoice_day)
       if (b.actie === 'bedrag') {
@@ -257,9 +263,11 @@ export async function POST(req: NextRequest) {
         const r: Record<string, unknown> = { recurring_id: rec.id, month: sleutel.maand, status: rij?.status ?? 'te_versturen', billing_date: b.datum }
         const { error } = await admin.from('recurring_invoice_months').upsert(r, { onConflict: 'recurring_id,month' })
         if (error) throw new Error(error.message)
-        // Hangt er al een echte factuur aan deze maand, dan krijgt die dezelfde datum.
-        if (rij?.invoice_id) await admin.from('invoices').update({ invoice_date: b.datum, invoice_month: ymVan(b.datum!) }).eq('id', rij.invoice_id)
-        await audit(`Factuurdatum maand ${sleutel.maand} verplaatst ${huidigeDatum} → ${b.datum}`, { van: huidigeDatum, naar: b.datum })
+        // Hangt er al een echte factuur aan deze maand, dan krijgt die dezelfde datum (tegelijk met het logboek).
+        await Promise.all([
+          rij?.invoice_id ? admin.from('invoices').update({ invoice_date: b.datum, invoice_month: ymVan(b.datum!) }).eq('id', rij.invoice_id).then(() => undefined) : Promise.resolve(),
+          audit(`Factuurdatum maand ${sleutel.maand} verplaatst ${huidigeDatum} → ${b.datum}`, { van: huidigeDatum, naar: b.datum }),
+        ])
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
       }
       if (b.actie === 'heropen') {

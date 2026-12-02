@@ -15,7 +15,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   try {
     const admin = createAdminSupabaseClient()
     const shoot = await laadShoot(admin, id)
-    return NextResponse.json({ shoot, verzonden: await verzondenAan(admin, id).catch(() => []) })
+    return NextResponse.json({ shoot, verzonden: await verzondenAan(admin, id, shoot).catch(() => []) })
   } catch (e) { return fout(e) }
 }
 

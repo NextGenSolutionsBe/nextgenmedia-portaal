@@ -7,7 +7,7 @@ import { isUuid, leesBriefing, ShootFout, teamLijst } from '@/lib/shoots/server'
 import { planUitBriefing } from '@/lib/shoots/ai'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 90
+export const maxDuration = 120
 
 /**
  * POST { tekst, briefing_pad?, client_id?, plan? } — een voorstel van shootplan

@@ -1,5 +1,6 @@
 import 'server-only'
-import { PDFDocument, rgb, type PDFPage } from 'pdf-lib'
+import { PDFDocument, PDFString, rgb, type PDFPage } from 'pdf-lib'
+import { kaartLink } from '@/lib/kaart-link'
 import { wikkel } from '@/lib/shoot-document'
 import { veilig, asciiNaamdeel } from '@/lib/shoot-document-model'
 import { monoLabel, ngmFonts, ngmLogo, NGM_PDF } from '@/lib/pdf-merk'
@@ -48,6 +49,15 @@ export async function maakShootplanPdf(s: Shoot): Promise<Uint8Array> {
   }
   const ruimte = (nodig: number) => { if (y - nodig < ONDER) nieuwePagina() }
   const regels = (t: string, grootte: number, b: number, f = font) => wikkel(f, veilig(t), grootte, b)
+  // Een adres in de pdf is klikbaar: het opent de kaarten-app (een link is mooi meegenomen, nooit nodig).
+  const kaartOp = (x: number, yy: number, w: number, h: number, adres: string) => {
+    const url = kaartLink(adres)
+    if (!url) return
+    try {
+      const annot = pdf.context.register(pdf.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [x, yy, x + w, yy + h], Border: [0, 0, 0], A: { Type: 'Action', S: 'URI', URI: PDFString.of(url) } }))
+      page.node.addAnnot(annot)
+    } catch { /* zonder link blijft het adres gewoon leesbaar */ }
+  }
 
   const kop = (titel: string, eersteBlok = 0) => {
     ruimte(40 + eersteBlok)
@@ -154,9 +164,9 @@ export async function maakShootplanPdf(s: Shoot): Promise<Uint8Array> {
 
   // ── Locaties ────────────────────────────────────────────────────────────────
   if (s.locaties.length) {
-    const blokVan = (l: Shoot['locaties'][number]) => [
+    const blokVan = (l: Shoot['locaties'][number]): { t: string; vet: boolean; adres?: string }[] => [
       ...regels(l.naam, 10.5, breedte, nadruk).map((t) => ({ t, vet: true })),
-      ...(l.adres && l.adres !== l.naam ? regels(l.adres, 10, breedte) : []).map((t) => ({ t, vet: false })),
+      ...(l.adres && l.adres !== l.naam ? regels(l.adres, 10, breedte) : []).map((t) => ({ t, vet: false, adres: l.adres })),
       ...(l.contact || l.telefoon ? regels(`Contact ter plaatse: ${[l.contact, l.telefoon].filter(Boolean).join(', ')}`, 10, breedte) : []).map((t) => ({ t, vet: false })),
       ...(l.notitie ? regels(l.notitie, 9.5, breedte) : []).map((t) => ({ t, vet: false })),
     ]
@@ -164,7 +174,11 @@ export async function maakShootplanPdf(s: Shoot): Promise<Uint8Array> {
     for (const l of s.locaties) {
       const b = blokVan(l)
       ruimte(b.length * 14 + 10)
-      for (const r of b) { page.drawText(r.t, { x: MARGE, y: y - 10, size: r.vet ? 10.5 : 10, font: r.vet ? nadruk : font, color: r.vet ? ZWART : GRIJS }); y -= 14 }
+      for (const r of b) {
+        page.drawText(r.t, { x: MARGE, y: y - 10, size: r.vet ? 10.5 : 10, font: r.vet ? nadruk : font, color: r.vet ? ZWART : GRIJS })
+        if (r.adres) kaartOp(MARGE, y - 13, font.widthOfTextAtSize(r.t, 10), 14, r.adres)
+        y -= 14
+      }
       y -= 8
     }
   }

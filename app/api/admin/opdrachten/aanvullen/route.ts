@@ -1,15 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
-import { normaliseerDiensten, isBron, projectVerantwoordelijke } from '@/lib/opdrachten-kanban'
+import { normaliseerDiensten, isBron, projectVerantwoordelijke, normaliseerBtw } from '@/lib/opdrachten-kanban'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { magKaartZien } from '@/lib/bedrijven/afscherming-server'
 
 export const dynamic = 'force-dynamic'
 
 /**
- * POST { items: [{ id, diensten?, verantwoordelijke?, bron? }] } — kaarten in één keer aanvullen
- * (dienst en verantwoordelijke), na nakijken in het venster "Kaarten aanvullen". Enkel wat
- * meegestuurd wordt verandert; status en koppelingen blijven ongemoeid.
+ * POST { items: [{ id, diensten?, verantwoordelijke?, bron?, btw_nummer? }] } — kaarten in één
+ * keer aanvullen, na nakijken in het venster "Kaarten aanvullen". Enkel de verantwoordelijke is
+ * verplicht op een kaart; dienst en btw-nummer zijn er optioneel bij. Het btw-nummer hoort bij de
+ * klant (enkel als die er nog geen heeft), anders op de kaart (prospect). Enkel wat meegestuurd
+ * wordt verandert; status en koppelingen blijven ongemoeid. Wie aan één bedrijf vastzit, past
+ * enkel kaarten van dat bedrijf aan (magKaartZien).
  */
 export async function POST(req: NextRequest) {
   try {
@@ -25,11 +29,26 @@ export async function POST(req: NextRequest) {
     for (const it of items as Record<string, unknown>[]) {
       const id = String(it.id ?? '')
       if (!/^[0-9a-f-]{36}$/i.test(id)) continue
+      if (!(await magKaartZien(actor.id, id))) continue
       const patch: Record<string, unknown> = { updated_at: nu }
       if ('diensten' in it) patch.diensten = normaliseerDiensten(it.diensten)
       if ('bron' in it) { if (it.bron && !isBron(it.bron)) continue; patch.bron = it.bron || null }
       if ('verantwoordelijke' in it) { const v = projectVerantwoordelijke(it.verantwoordelijke); if (!v) continue; patch.verantwoordelijke = v }
-      if (Object.keys(patch).length === 1) continue
+      // Btw-nummer (optioneel): bij de klant als die er nog geen heeft, anders op de kaart van een prospect.
+      let btwBijKlant = false
+      const btw = 'btw_nummer' in it ? normaliseerBtw(it.btw_nummer) : null
+      if (btw) {
+        const { data: kaart } = await admin.from('opdrachten').select('client_id, btw_nummer').eq('id', id).maybeSingle()
+        const k = (kaart ?? {}) as { client_id?: string | null; btw_nummer?: string | null }
+        if (k.client_id) {
+          const { data: kl } = await admin.from('clients').select('btw_nummer').eq('id', k.client_id).maybeSingle()
+          if (!normaliseerBtw((kl as { btw_nummer?: string | null } | null)?.btw_nummer)) {
+            const { error } = await admin.from('clients').update({ btw_nummer: btw }).eq('id', k.client_id)
+            if (error) fouten.push(error.message); else btwBijKlant = true
+          }
+        } else if (kaart && !normaliseerBtw(k.btw_nummer)) patch.btw_nummer = btw
+      }
+      if (Object.keys(patch).length === 1) { if (btwBijKlant) gelukt++; continue }
       const { error } = await admin.from('opdrachten').update(patch).eq('id', id)
       if (error) fouten.push(error.message); else gelukt++
     }
@@ -37,7 +56,7 @@ export async function POST(req: NextRequest) {
     const meta = requestMeta(req)
     await logAudit({
       action: 'opdracht.aanvullen', entityType: 'opdracht', entityId: null,
-      summary: `${gelukt} opdracht${gelukt === 1 ? '' : 'en'} aangevuld (dienst/verantwoordelijke)`,
+      summary: `${gelukt} opdracht${gelukt === 1 ? '' : 'en'} aangevuld (verantwoordelijke, dienst of btw)`,
       actorUserId: actor.id, actorEmail: actor.email ?? null, actorRole: 'admin', ip: meta.ip, userAgent: meta.userAgent,
     })
     return NextResponse.json({ ok: true, gelukt, mislukt: fouten.length })

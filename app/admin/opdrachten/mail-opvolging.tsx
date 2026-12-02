@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ArrowDownLeft, ArrowUpRight, CalendarCheck, Check, ChevronDown, FileSignature, FileText, Loader2, Mail, RefreshCw, Send } from 'lucide-react'
 import { createPortal } from 'react-dom'
@@ -28,23 +28,27 @@ const tijd = (iso: string) => new Date(iso).toLocaleString('nl-BE', { day: 'nume
  * met een voorgestelde tekst, altijd met voorbeeld en zelf op Verstuur. Daarna
  * staat ze als notitie op de kaart en telt ze in de opvolging.
  */
-export function MailOpvolging({ opdrachtId, onNaarFase, contractOpen = false, offerteOpen = false, onMail }: {
+export function MailOpvolging({ opdrachtId, onNaarFase, contractOpen = false, offerteOpen = false, onMail, onGebeurtenissen }: {
   opdrachtId: string; onNaarFase: (kolom: 'geaccepteerd' | 'stopgezet') => void
   contractOpen?: boolean; offerteOpen?: boolean
   /** Na een verstuurde mail (de kaart toont de notitie). */
   onMail?: () => void
+  /** Mails en meetings voor de activiteit van de kaart (zelfde vraag, geen tweede). */
+  onGebeurtenissen?: (g: Gebeurtenis[]) => void
 }) {
   const [data, setData] = useState<Data | null>(null)
   const [bezig, setBezig] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
   // Mailvenster: welk voorstel eerst ('' = wat het best past).
   const [mail, setMail] = useState<string | null>(null)
+  const doorgeven = useRef(onGebeurtenissen)
+  doorgeven.current = onGebeurtenissen
 
   const laad = useCallback(async () => {
     try {
       const r = await fetch(`/api/admin/mail-opvolging?opdracht=${opdrachtId}`, { cache: 'no-store' })
       const j = await r.json()
-      if (r.ok) setData(j)
+      if (r.ok) { setData(j); doorgeven.current?.(Array.isArray(j.gebeurtenissen) ? j.gebeurtenissen : []) }
     } catch { /* blok is een extra */ }
   }, [opdrachtId])
   useEffect(() => { laad() }, [laad])

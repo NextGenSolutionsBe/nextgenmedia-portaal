@@ -403,9 +403,10 @@ export function normaliseerBtw(v: unknown): string | null {
 }
 
 /**
- * Wat ontbreekt er om een kaart naar `doel` te zetten? Vanaf Offerte gestuurd
- * (en verder, behalve Verloren) moeten naam, btw-nummer en dienst er zijn.
- * Leeg = in orde.
+ * Wat is er nog aan te vullen op een kaart in `doel`? Vanaf Offerte gestuurd
+ * (en verder, behalve Verloren) horen naam, btw-nummer en dienst er te staan.
+ * Enkel een hint ("Nog aan te vullen"), nooit verplicht: verplaatsen en een
+ * offerte versturen lukken altijd (2 dec 2026). Leeg = in orde.
  */
 export function ontbreektVoorFase(doel: KolomKey, k: { naam: string | null | undefined; btw: string | null | undefined; diensten: string[] | null | undefined }): string[] {
   if (doel === 'stopgezet' || kolomRang(doel) < kolomRang('offerte')) return []

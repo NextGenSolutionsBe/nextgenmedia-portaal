@@ -36,7 +36,7 @@ type Modus = Weergave | 'lijst'
 type Paneel = null | 'klaar' | 'prullenbak' | 'instellingen' | 'mail'
 type MeetingVenster =
   | null
-  | { soort: 'plan'; wat: 'algemeen' | 'klant'; m: NieuwMoment }
+  | { soort: 'plan'; wat: 'algemeen' | 'klant' | 'afspraak'; m: NieuwMoment }
   | { soort: 'detail'; id: string }
   | { soort: 'wijzig'; meeting: Meeting }
   | { soort: 'annuleer'; meeting: Meeting }

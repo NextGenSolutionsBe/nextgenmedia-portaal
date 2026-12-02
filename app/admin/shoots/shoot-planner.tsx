@@ -1,36 +1,64 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ChevronLeft, ChevronRight, Loader2, MapPin, Plus, Send, Users } from 'lucide-react'
 import { vandaagBrussel } from '@/lib/content/deadline-model'
 import { datumKort, maandNaam, maandRaster, plusDagen, shootNaam, STATUS_INFO, tijdBereik, volgendeMaand, type ShootKort } from '@/lib/shoots/model'
 import { shootRapport, urenTekst, afspraakLabel, LEGE_TIJD } from '@/lib/shoots/tijd'
+import { maandagVan, weekDagen, weekLabel } from '@/lib/shoots/week'
+import { WeekKalender } from './week-kalender'
 
 const DAGEN = ['ma', 'di', 'wo', 'do', 'vr', 'za', 'zo']
+const WEERGAVE_SLEUTEL = 'ngm-shoots-weergave'
+type Weergave = 'week' | 'maand'
 
-/** De kalender met alle shoots (maand) en daaronder de komende shoots. */
+/** De kalender met alle shoots (week of maand) en daaronder de komende shoots. */
 export function ShootPlanner({ magToevoegen }: { magToevoegen: boolean }) {
   const router = useRouter()
   const vandaag = vandaagBrussel()
+  const [weergave, setWeergaveState] = useState<Weergave | null>(null)
   const [maand, setMaand] = useState(vandaag.slice(0, 7))
+  const [maandag, setMaandag] = useState(() => maandagVan(vandaag))
   const [shoots, setShoots] = useState<ShootKort[] | null>(null)
   const [komend, setKomend] = useState<ShootKort[] | null>(null)
   const [fout, setFout] = useState<string | null>(null)
   const raster = useMemo(() => maandRaster(maand), [maand])
+  const dagen = useMemo(() => weekDagen(maandag), [maandag])
 
+  // Week of maand: de browser onthoudt de keuze (standaard de week).
+  useEffect(() => {
+    let w: Weergave = 'week'
+    try { if (localStorage.getItem(WEERGAVE_SLEUTEL) === 'maand') w = 'maand' } catch { /* geen opslag: standaard */ }
+    setWeergaveState(w)
+  }, [])
+  const kiesWeergave = (w: Weergave) => {
+    if (w === weergave) return
+    try { localStorage.setItem(WEERGAVE_SLEUTEL, w) } catch { /* niet bewaard, enkel nu */ }
+    // De andere weergave opent op dezelfde periode.
+    if (w === 'week') setMaandag(maandagVan(maand === vandaag.slice(0, 7) ? vandaag : `${maand}-01`))
+    else setMaand(plusDagen(maandag, 3).slice(0, 7))
+    setShoots(null)
+    setWeergaveState(w)
+  }
+
+  const verzoek = useRef(0)
   const laad = useCallback(async () => {
+    if (!weergave) return
+    const nr = ++verzoek.current
     setFout(null)
     try {
-      const van = raster[0][0], tot = raster[raster.length - 1][6]
+      const van = weergave === 'week' ? dagen[0] : raster[0][0]
+      const tot = weergave === 'week' ? dagen[6] : raster[raster.length - 1][6]
       const [a, b] = await Promise.all([
         fetch(`/api/admin/shoots?van=${van}&tot=${tot}`, { cache: 'no-store' }).then((r) => r.json().then((j) => (r.ok ? j : Promise.reject(new Error(j.error))))),
         fetch(`/api/admin/shoots?van=${vandaag}&tot=${plusDagen(vandaag, 180)}`, { cache: 'no-store' }).then((r) => r.json().then((j) => (r.ok ? j : Promise.reject(new Error(j.error))))),
       ])
+      if (nr !== verzoek.current) return // intussen een andere week of maand gekozen
       setShoots(a.shoots ?? []); setKomend(b.shoots ?? [])
-    } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') }
-  }, [raster, vandaag])
+    } catch (e) { if (nr === verzoek.current) setFout(e instanceof Error ? e.message : 'Laden mislukt') }
+  }, [weergave, dagen, raster, vandaag])
   useEffect(() => { void laad() }, [laad])
 
   const perDag = useMemo(() => {
@@ -47,15 +75,34 @@ export function ShootPlanner({ magToevoegen }: { magToevoegen: boolean }) {
     <div className="space-y-5">
       <div className="card-base !p-0 overflow-hidden">
         <div className="flex items-center gap-2 flex-wrap px-4 py-3 border-b border-gray-100">
-          <button type="button" onClick={() => setMaand((m) => volgendeMaand(m, -1))} className="h-8 w-8 rounded-full hover:bg-gray-100 flex items-center justify-center" aria-label="Vorige maand"><ChevronLeft className="h-4 w-4" /></button>
-          <h2 className="font-semibold capitalize min-w-[9rem] text-center">{maandNaam(maand)}</h2>
-          <button type="button" onClick={() => setMaand((m) => volgendeMaand(m, 1))} className="h-8 w-8 rounded-full hover:bg-gray-100 flex items-center justify-center" aria-label="Volgende maand"><ChevronRight className="h-4 w-4" /></button>
-          {maand !== vandaag.slice(0, 7) && <button type="button" onClick={() => setMaand(vandaag.slice(0, 7))} className="btn-secondary text-xs">Vandaag</button>}
+          {weergave === 'week' ? (
+            <>
+              <button type="button" onClick={() => setMaandag((m) => plusDagen(m, -7))} className="h-8 w-8 rounded-full hover:bg-gray-100 flex items-center justify-center" aria-label="Vorige week"><ChevronLeft className="h-4 w-4" /></button>
+              <h2 className="font-semibold min-w-[11rem] text-center">{weekLabel(maandag)}</h2>
+              <button type="button" onClick={() => setMaandag((m) => plusDagen(m, 7))} className="h-8 w-8 rounded-full hover:bg-gray-100 flex items-center justify-center" aria-label="Volgende week"><ChevronRight className="h-4 w-4" /></button>
+              {maandag !== maandagVan(vandaag) && <button type="button" onClick={() => setMaandag(maandagVan(vandaag))} className="btn-secondary text-xs">Vandaag</button>}
+            </>
+          ) : (
+            <>
+              <button type="button" onClick={() => setMaand((m) => volgendeMaand(m, -1))} className="h-8 w-8 rounded-full hover:bg-gray-100 flex items-center justify-center" aria-label="Vorige maand"><ChevronLeft className="h-4 w-4" /></button>
+              <h2 className="font-semibold capitalize min-w-[9rem] text-center">{maandNaam(maand)}</h2>
+              <button type="button" onClick={() => setMaand((m) => volgendeMaand(m, 1))} className="h-8 w-8 rounded-full hover:bg-gray-100 flex items-center justify-center" aria-label="Volgende maand"><ChevronRight className="h-4 w-4" /></button>
+              {maand !== vandaag.slice(0, 7) && <button type="button" onClick={() => setMaand(vandaag.slice(0, 7))} className="btn-secondary text-xs">Vandaag</button>}
+            </>
+          )}
           <div className="flex-1" />
           {shoots === null && !fout && <Loader2 className="h-4 w-4 animate-spin text-gray-400" />}
+          <div className="inline-flex rounded-full bg-gray-100 p-0.5 text-xs" role="tablist" aria-label="Weergave">
+            {(['week', 'maand'] as const).map((w) => (
+              <button key={w} type="button" role="tab" aria-selected={weergave === w} onClick={() => kiesWeergave(w)}
+                className={`px-3 py-1 rounded-full capitalize ${weergave === w ? 'bg-white shadow-sm font-semibold text-gray-900' : 'text-gray-600 hover:text-gray-900'}`}>{w}</button>
+            ))}
+          </div>
           {magToevoegen && <button type="button" onClick={() => nieuw()} className="btn-primary text-sm"><Plus className="h-4 w-4" />Nieuwe shoot</button>}
         </div>
         {fout && <div className="px-4 py-3 text-sm text-red-700 bg-red-50">{fout}</div>}
+        {weergave === 'week' && <WeekKalender dagen={dagen} shoots={shoots ?? []} vandaag={vandaag} magToevoegen={magToevoegen} />}
+        {weergave === 'maand' && <>
         <div className="hidden sm:block">
           <div className="grid grid-cols-7 border-b border-gray-100 text-[11px] font-medium text-gray-500">
             {DAGEN.map((d) => <div key={d} className="px-2 py-1.5">{d}</div>)}
@@ -87,9 +134,11 @@ export function ShootPlanner({ magToevoegen }: { magToevoegen: boolean }) {
           ))}
         </div>
         <p className="sm:hidden px-4 py-3 text-xs text-gray-500">Op de gsm zie je hieronder de komende shoots.</p>
+        </>}
+        {weergave === null && <div className="h-40" />}
       </div>
 
-      {rapport.length > 0 && (
+      {weergave === 'maand' && rapport.length > 0 && (
         <details className="card-base">
           <summary className="cursor-pointer select-none font-semibold text-sm">Rapport <span className="capitalize">{maandNaam(maand)}</span> <span className="text-gray-500 font-normal">· {rapport.reduce((t, r) => t + r.shoots, 0)} shoots · {urenTekst(rapport.reduce((t, r) => t + r.totaal, 0))}</span></summary>
           <div className="overflow-x-auto mt-3">

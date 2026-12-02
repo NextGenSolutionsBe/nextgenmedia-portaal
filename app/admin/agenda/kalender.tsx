@@ -1,6 +1,6 @@
 'use client'
 
-import { isTik, isZijwaarts, VEEG_RUST_MS, vingerRichting } from '@/lib/agenda/veeg'
+import { isTik, isZijwaarts, VEEG_RUST_MS, vingerRichting, HOUD_MS, HOUD_LEEG_MS, teVerVoorHouden, selectieEinde, geselecteerdTot, beginOpRooster, randScroll } from '@/lib/agenda/veeg'
 import { schaalVoor, weekendGewicht, maxBegin, klem, verend, naarStap, zichtVoor, beginNaKnijpen, beginNaVegen, snelheid, dagVanDeel, deelVanDag, RUIM_TOT } from '@/lib/agenda/zoom'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import { Check, Flag, Video, MapPin, Plus, Lock, RotateCcw, Clock, Folder, Aperture, Repeat } from 'lucide-react'
@@ -122,6 +122,25 @@ export function Kalender(p: Props) {
   return <Rooster {...p} />
 }
 
+/**
+ * Een toestel zonder muis (gsm, tablet): een taak zonder uur versleep je dan door ze even in te
+ * houden (zoals een blok), niet met het slepen van de browser, dat daar niet of slecht werkt.
+ */
+function useGrof(): boolean {
+  const vraag = '(hover: none) and (pointer: coarse)'
+  const [grof, setGrof] = useState(() => typeof window !== 'undefined' && window.matchMedia(vraag).matches)
+  useEffect(() => {
+    const mq = window.matchMedia(vraag)
+    const f = () => setGrof(mq.matches)
+    f(); mq.addEventListener('change', f)
+    return () => mq.removeEventListener('change', f)
+  }, [])
+  return grof
+}
+
+/** Kort trilsignaal bij het optillen (niet elk toestel kan het, een iPhone bv. niet). */
+const tril = () => { try { navigator.vibrate?.(15) } catch { /* niet elk toestel */ } }
+
 /** Gsm-breedte: week en werkweek passen dan op het scherm met compacte blokjes. */
 function useSmal(): boolean {
   const [smal, setSmal] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches)
@@ -163,14 +182,22 @@ function SnelKlaar({ i, onKlaar, tekst, onder = false }: { i: Item; onKlaar: (i:
   )
 }
 
-function Chip({ i, kleur, h, onOpen, onKlaar, personen, tijd, sleep, opDag, lang, magKlaar, compact = false }: { i: Item; kleur: string; h?: Herkomst | null; onOpen: (i: Item) => void; onKlaar: (i: Item) => void; personen: Map<string, Persoon>; tijd?: string | null; sleep: boolean; opDag?: string; lang?: boolean; magKlaar: boolean; compact?: boolean }) {
+/**
+ * `onHoud`: met de vinger of pen even inhouden = optillen om naar een andere dag of op een uur te slepen
+ * (enkel wat je mag verplaatsen). `staat`: opgetild of onderweg (dan staat hier enkel een schim).
+ */
+function Chip({ i, kleur, h, onOpen, onKlaar, personen, tijd, sleep, opDag, lang, magKlaar, compact = false, onHoud, staat }: { i: Item; kleur: string; h?: Herkomst | null; onOpen: (i: Item) => void; onKlaar: (i: Item) => void; personen: Map<string, Persoon>; tijd?: string | null; sleep: boolean; opDag?: string; lang?: boolean; magKlaar: boolean; compact?: boolean; onHoud?: (e: RPointerEvent) => void; staat?: 'opgetild' | 'weg' | null }) {
   const klaar = isKlaar(i)
   const dl = enkelDeadline(i)
+  // Net met de vinger versleept: dat loslaten opent de taak niet.
+  const open = () => { if (Date.now() - agendaSleep.tot < 400) return; onOpen(i) }
+  const houdProps = onHoud ? { onPointerDown: (e: RPointerEvent) => { if (e.pointerType !== 'mouse') onHoud(e) } } : {}
+  const staatCls = staat === 'weg' ? 'opacity-30' : staat === 'opgetild' ? 'z-10 ring-2 ring-gray-900 shadow-lg scale-[1.03] transition-transform' : ''
   // Smalle kolom (week op de gsm): enkel de titel, tikken opent de taak.
   if (compact) {
     return (
-      <div data-item={voorladenId(i)} onClick={() => onOpen(i)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(i) }}
-        className={`relative flex items-center rounded-[4px] pl-[3px] pr-0 h-[22px] text-[11.5px] font-normal tracking-[-0.01em] leading-none cursor-pointer select-none overflow-hidden ${focusRing}`}
+      <div data-item={voorladenId(i)} onClick={open} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(i) }} {...houdProps}
+        className={`relative flex items-center rounded-[4px] pl-[3px] pr-0 h-[22px] text-[11.5px] font-normal tracking-[-0.01em] leading-none cursor-pointer select-none [-webkit-touch-callout:none] overflow-hidden ${staatCls} ${focusRing}`}
         style={{ ...stijlVan(i, kleur), borderLeftWidth: 2 }} title={h ? `${i.titel} · ${h.naam}` : i.titel}>
         {/* Zonder puntjes: zo past er meer van de titel in, net als in ClickUp. */}
         <span className={`whitespace-nowrap overflow-hidden ${klaar ? 'line-through decoration-1 opacity-80' : ''}`}>{i.titel}</span>
@@ -179,8 +206,8 @@ function Chip({ i, kleur, h, onOpen, onKlaar, personen, tijd, sleep, opDag, lang
   }
   return (
     <div data-item={voorladenId(i)} draggable={sleep} onDragStart={(e) => { e.dataTransfer.setData('text/agenda-item', i.id); e.dataTransfer.effectAllowed = 'move' }}
-      onClick={() => onOpen(i)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(i) }}
-      className={`group relative flex items-center gap-1.5 rounded-lg pl-2 pr-1 h-[30px] text-[13px] font-medium leading-none cursor-pointer select-none shadow-[0_1px_2px_rgba(0,0,0,0.05)] hover:brightness-[0.97] ${focusRing}`}
+      onClick={open} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(i) }} {...houdProps}
+      className={`group relative flex items-center gap-1.5 rounded-lg pl-2 pr-1 h-[30px] text-[13px] font-medium leading-none cursor-pointer select-none [-webkit-touch-callout:none] shadow-[0_1px_2px_rgba(0,0,0,0.05)] hover:brightness-[0.97] ${staatCls} ${focusRing}`}
       style={stijlVan(i, kleur)} title={h ? `${i.titel} · ${h.naam}` : i.titel}>
       <Vinkje i={i} onKlaar={onKlaar} klein />
       {i.urgent && !klaar && <Flag className="h-3.5 w-3.5 shrink-0 text-red-600 fill-red-600" />}
@@ -202,15 +229,21 @@ function Chip({ i, kleur, h, onOpen, onKlaar, personen, tijd, sleep, opDag, lang
 
 // ── Dag en week ─────────────────────────────────────────────────────────────
 
-/** `opgetild`: met de vinger eerst ingehouden (gsm); loslaten zonder te bewegen opent dan niets. */
+/** Waar een opgetilde taak zonder uur terechtkomt: een andere dag (rij Hele dag) of een uur in het rooster. */
+type Doel = { soort: 'dag'; dagIndex: number } | { soort: 'uur'; dagIndex: number; van: number }
+
+/**
+ * `opgetild`: met de vinger eerst ingehouden (gsm); loslaten zonder te bewegen opent dan niets.
+ * `zonderUur`: een taak uit de rij Hele dag, met de vinger opgetild (`grijp` = de dag onder de vinger bij het optillen).
+ */
 type Sleep =
-  | { soort: 'nieuw'; dag: string; van: number; tot: number; x: number; y: number }
+  | { soort: 'nieuw'; dag: string; van: number; tot: number; x: number; y: number; opgetild?: boolean }
   | { soort: 'verplaats'; item: Item; dagIndex: number; van: number; duur: number; grijpMin: number; x: number; y: number; bewogen: boolean; opgetild?: boolean }
   | { soort: 'rek'; item: Item; dag: string; van: number; tot: number; y: number; bewogen: boolean; opgetild?: boolean }
+  | { soort: 'zonderUur'; item: Item; grijp: number; x: number; y: number; doel: Doel | null; bewogen: boolean; opgetild: true }
 
-/** Op de gsm eerst zo lang inhouden voor je een blok verplaatst; gewoon vegen = scrollen. */
-const HOUD_MS = 450
-const HOUD_SPELING = 8
+/** Een taak zonder uur op het rooster gelegd duurt een uur (zoals met de muis). */
+const DUUR_OP_ROOSTER = 60
 
 /** Breedte per dag (fr): het weekend smaller zolang de hele week past (`weekend` = gsm-week). */
 const gewichtenVan = (dagen: string[], weekend: boolean, s: number) => dagen.map((d) => (weekend && weekdag(d) >= 5 ? weekendGewicht(s) : 1))
@@ -221,8 +254,11 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
   const kolommenRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const wortelRef = useRef<HTMLDivElement>(null)
+  // De strook met de dagen in de rij Hele dag (waar een taak zonder uur naartoe kan).
+  const dagRijRef = useRef<HTMLDivElement>(null)
   const [sleep, setSleep] = useState<Sleep | null>(null)
   const smal = useSmal()
+  const grof = useGrof()
   const compact = smal && dagen.length > 1
   const pxMin = smal ? PX_MIN_GSM : PX_MIN
   // Inzoomen op de gsm (week en werkweek): k dagen in beeld, de strook met alle dagen is n/k keer zo breed.
@@ -249,15 +285,19 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
   const begin = schaal > 1 ? eerste / nDagen : 0
   // Meer tonen in een blok als er plaats is (drie dagen of minder).
   const blokCompact = compact && !(zoombaar && k <= RUIM_TOT)
-  // Met de vinger: een blok wacht eerst tot je het even inhoudt. Beweeg je eerder, dan scroll je gewoon.
-  const houd = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number; item: Item } | null>(null)
+  // Met de vinger: een blok, een taak zonder uur of een leeg moment wacht eerst tot je het even inhoudt.
+  // Beweeg je eerder, dan scroll, veeg of knijp je gewoon. `item` leeg = een leeg moment.
+  // `openBijLos`: kort getikt = openen (blokken; een taak zonder uur opent via haar eigen klik).
+  const houd = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number; item: Item | null; openBijLos: boolean } | null>(null)
   const aanSlepen = useRef(false)
   const stopHouden = () => { if (houd.current) { clearTimeout(houd.current.timer); houd.current = null } }
   useEffect(() => () => stopHouden(), [])
-  // Zolang een opgetild blok meegaat met de vinger, scrollt de pagina niet mee.
+  // Waar de vinger nu is (schermcoördinaten), tijdens het verslepen met de vinger.
+  const punt = useRef<{ x: number; y: number } | null>(null)
+  // Zolang iets opgetild met de vinger meegaat, scrollt de pagina niet mee (ook boven, in de rij Hele dag).
   // Vast luisteraar (niet-passief), zodat de browser het tegenhouden ook echt toelaat.
   useEffect(() => {
-    const el = scrollRef.current
+    const el = wortelRef.current
     if (!el) return
     const f = (e: TouchEvent) => { if (aanSlepen.current) e.preventDefault() }
     el.addEventListener('touchmove', f, { passive: false })
@@ -337,33 +377,66 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
     return { dagIndex, min: (y - r.top) / pxMin }
   }
 
-  // Vinger of pen op een leeg moment: pas bij loslaten, en enkel als het een korte tik was (geen veeg of scroll).
+  // Vinger of pen op een leeg moment: kort tikken = daar iets plannen (bij loslaten, geen veeg of scroll);
+  // even inhouden = een stuk tijd selecteren, naar beneden trekken maakt het langer.
   const tik = useRef<{ x: number; y: number; t: number; dag: string; van: number } | null>(null)
   const netGeveegd = () => Date.now() - agendaSleep.veegOp < VEEG_RUST_MS
+  /** Een tweede vinger terwijl er al iets ingehouden of opgetild is: dat is knijpen of per ongeluk, dan niets. */
+  const tweedeVinger = () => {
+    if (aanSlepen.current && sleep) return true
+    aanSlepen.current = false
+    if (houd.current || tik.current) { tik.current = null; stopHouden(); return true }
+    return false
+  }
+  /** Vinger of pen: na `ms` stil inhouden tillen we op (met een kort trilsignaal); beweeg je eerder, dan is het scrollen of vegen. */
+  const houdVast = (e: RPointerEvent, item: Item | null, openBijLos: boolean, ms: number, begin: () => void) => {
+    const el = e.currentTarget as HTMLElement, id = e.pointerId, x = e.clientX, y = e.clientY
+    stopHouden()
+    const timer = setTimeout(() => {
+      houd.current = null
+      tik.current = null
+      aanSlepen.current = true
+      agendaSleep.bezig = true
+      punt.current = { x, y }
+      tril()
+      try { el.setPointerCapture(id) } catch { /* de vinger is al weg */ }
+      begin()
+    }, ms)
+    houd.current = { timer, x, y, item, openBijLos }
+  }
   const startNieuw = (e: RPointerEvent, d: string) => {
     if (!magToevoegen || e.button !== 0) return
     if ((e.target as HTMLElement).closest('[data-blok]')) return
     const pos = positie(e.clientX, e.clientY)
     if (!pos) return
     const van = Math.min(1440 - SNAP, Math.floor(pos.min / SNAP) * SNAP)
-    if (e.pointerType !== 'mouse') { tik.current = { x: e.clientX, y: e.clientY, t: performance.now(), dag: d, van }; return }
+    if (e.pointerType !== 'mouse') {
+      if (tweedeVinger()) return
+      const x = e.clientX, y = e.clientY
+      tik.current = { x, y, t: performance.now(), dag: d, van }
+      houdVast(e, null, false, HOUD_LEEG_MS, () => setSleep({ soort: 'nieuw', dag: d, van, tot: van + SNAP, x, y, opgetild: true }))
+      return
+    }
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
     setSleep({ soort: 'nieuw', dag: d, van, tot: van + SNAP, x: e.clientX, y: e.clientY })
   }
-  /** Muis: meteen. Vinger of pen: pas na even inhouden (met een kort trilsignaal), anders is het scrollen of tikken. */
-  const naInhouden = (e: RPointerEvent, item: Item, begin: (opgetild: boolean) => void) => {
-    const el = e.currentTarget as HTMLElement, id = e.pointerId
-    const vang = () => { try { el.setPointerCapture(id) } catch { /* de vinger is al weg */ } }
-    if (e.pointerType === 'mouse') { vang(); begin(false); return }
-    stopHouden()
-    const timer = setTimeout(() => {
-      houd.current = null
-      aanSlepen.current = true
-      agendaSleep.bezig = true
-      try { navigator.vibrate?.(15) } catch { /* niet elk toestel */ }
-      vang(); begin(true)
-    }, HOUD_MS)
-    houd.current = { timer, x: e.clientX, y: e.clientY, item }
+  /** Muis: meteen. Vinger of pen: pas na even inhouden, anders is het scrollen of tikken. */
+  const naInhouden = (e: RPointerEvent, item: Item, begin: (opgetild: boolean) => void, openBijLos = true) => {
+    if (e.pointerType === 'mouse') {
+      try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId) } catch { /* de muis is al weg */ }
+      begin(false)
+      return
+    }
+    if (tweedeVinger()) return
+    houdVast(e, item, openBijLos, HOUD_MS, () => begin(true))
+  }
+  /** Een taak uit de rij Hele dag met de vinger optillen: naar een andere dag of op een uur in het rooster. */
+  const startZonderUur = (e: RPointerEvent, item: Item) => {
+    if (e.button !== 0) return
+    const x = e.clientX, y = e.clientY
+    const r = dagRijRef.current?.getBoundingClientRect()
+    const grijp = r ? dagOnder(x, r) : 0
+    naInhouden(e, item, () => setSleep({ soort: 'zonderUur', item, grijp, x, y, doel: null, bewogen: false, opgetild: true }), false)
   }
   const startVerplaats = (e: RPointerEvent, item: Item, dagIndex: number, van: number, tot: number) => {
     if (e.button !== 0) return
@@ -380,52 +453,73 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
     const y = e.clientY
     naInhouden(e, item, (opgetild) => setSleep({ soort: 'rek', item, dag: d, van, tot, y, bewogen: false, opgetild }))
   }
-  const beweeg = (e: RPointerEvent) => {
-    // Een tik die beweegt is vegen of scrollen: dan plant hij niets.
-    if (tik.current && !isTik(e.clientX - tik.current.x, e.clientY - tik.current.y, 0)) tik.current = null
-    // Nog niet ingehouden en de vinger beweegt: dat is scrollen, geen verplaatsen.
-    if (houd.current) {
-      if (Math.abs(e.clientX - houd.current.x) + Math.abs(e.clientY - houd.current.y) > HOUD_SPELING) stopHouden()
-      return
-    }
+  /** Waar een opgetilde taak zonder uur nu zou landen: in het rooster op een uur, erboven op een andere dag. */
+  const doelOnder = (x: number, y: number, pos: { dagIndex: number; min: number }): Doel => {
+    const raster = scrollRef.current?.getBoundingClientRect()
+    if (raster && y >= raster.top) return { soort: 'uur', dagIndex: pos.dagIndex, van: beginOpRooster(pos.min, DUUR_OP_ROOSTER) }
+    const rij = dagRijRef.current?.getBoundingClientRect()
+    return { soort: 'dag', dagIndex: rij ? Math.max(0, Math.min(dagen.length - 1, dagOnder(x, rij))) : pos.dagIndex }
+  }
+  /** Wat je sleept volgt de vinger of de muis (ook als het rooster onder de vinger meescrolt). */
+  const volg = (x: number, y: number, e?: RPointerEvent) => {
     if (!sleep) return
-    const pos = positie(e.clientX, e.clientY)
+    const pos = positie(x, y)
     if (!pos) return
     if (sleep.soort === 'nieuw') {
-      // Vooral opzij (of net geveegd met de touchpad): geen nieuwe afspraak.
-      if (isZijwaarts(e.clientX - sleep.x, e.clientY - sleep.y) || netGeveegd()) { try { (e.target as HTMLElement).releasePointerCapture?.(e.pointerId) } catch { /* al los */ } setSleep(null); return }
-      setSleep({ ...sleep, tot: Math.max(sleep.van + SNAP, Math.min(1440, Math.ceil(pos.min / SNAP) * SNAP)) })
+      // Met de muis: vooral opzij (of net geveegd met de touchpad) = geen nieuwe afspraak. Met de vinger ingehouden telt het altijd.
+      if (!sleep.opgetild && (isZijwaarts(x - sleep.x, y - sleep.y) || netGeveegd())) { if (e) { try { (e.target as HTMLElement).releasePointerCapture?.(e.pointerId) } catch { /* al los */ } } setSleep(null); return }
+      setSleep({ ...sleep, tot: selectieEinde(sleep.van, pos.min) })
     }
     if (sleep.soort === 'verplaats') {
-      const ver = Math.abs(e.clientX - sleep.x) + Math.abs(e.clientY - sleep.y) > 4
+      const ver = Math.abs(x - sleep.x) + Math.abs(y - sleep.y) > 4
       if (!ver && !sleep.bewogen) return
       const van = Math.max(0, Math.min(1440 - sleep.duur, snap(pos.min - sleep.grijpMin)))
       setSleep({ ...sleep, dagIndex: pos.dagIndex, van, bewogen: true })
     }
     if (sleep.soort === 'rek') {
-      if (Math.abs(e.clientY - sleep.y) < 3 && !sleep.bewogen) return
+      if (Math.abs(y - sleep.y) < 3 && !sleep.bewogen) return
       setSleep({ ...sleep, tot: Math.max(sleep.van + SNAP, Math.min(1440, snap(pos.min))), bewogen: true })
     }
+    if (sleep.soort === 'zonderUur') {
+      if (!sleep.bewogen && Math.abs(x - sleep.x) + Math.abs(y - sleep.y) <= 4) return
+      setSleep({ ...sleep, doel: doelOnder(x, y, pos), bewogen: true })
+    }
   }
+  const volgRef = useRef(volg)
+  volgRef.current = volg
+  const beweeg = (e: RPointerEvent) => {
+    // Een tik die beweegt is vegen of scrollen: dan plant hij niets.
+    if (tik.current && !isTik(e.clientX - tik.current.x, e.clientY - tik.current.y, 0)) tik.current = null
+    // Nog niet ingehouden en de vinger beweegt: dat is scrollen of vegen, geen verplaatsen of selecteren.
+    if (houd.current) {
+      if (teVerVoorHouden(e.clientX - houd.current.x, e.clientY - houd.current.y)) stopHouden()
+      return
+    }
+    if (!sleep) return
+    if (aanSlepen.current && punt.current) punt.current = { x: e.clientX, y: e.clientY }
+    volg(e.clientX, e.clientY, e)
+  }
+  const annuleer = () => { tik.current = null; stopHouden(); aanSlepen.current = false; punt.current = null; stopSleep(); setSleep(null) }
   const los = (e?: RPointerEvent) => {
     aanSlepen.current = false
+    punt.current = null
     stopSleep()
     // Kort getikt op een leeg moment (vinger of pen): daar iets plannen. Na een veeg nooit.
     const t = tik.current
     tik.current = null
     if (t) {
+      stopHouden()
       if (e && isTik(e.clientX - t.x, e.clientY - t.y, performance.now() - t.t) && !netGeveegd()) onNieuw({ dag: t.dag, vanMin: t.van, totMin: Math.min(1440, t.van + 60), heelDag: false })
       return
     }
-    // Kort getikt op een blok (niet ingehouden): openen.
-    if (houd.current) { const it = houd.current.item; stopHouden(); onOpen(it); return }
+    // Kort getikt op een blok (niet ingehouden): openen. Een taak zonder uur opent via haar eigen klik.
+    if (houd.current) { const h = houd.current; stopHouden(); if (h.openBijLos && h.item) onOpen(h.item); return }
     const s = sleep
     setSleep(null)
     if (!s) return
     if (s.soort === 'nieuw') {
-      if (netGeveegd()) return
-      const klik = s.tot - s.van <= SNAP
-      onNieuw({ dag: s.dag, vanMin: s.van, totMin: klik ? Math.min(1440, s.van + 60) : s.tot, heelDag: false })
+      if (!s.opgetild && netGeveegd()) return
+      onNieuw({ dag: s.dag, vanMin: s.van, totMin: geselecteerdTot(s.van, s.tot), heelDag: false })
     }
     if (s.soort === 'verplaats') {
       if (!s.bewogen) { if (!s.opgetild) onOpen(s.item); return }
@@ -433,7 +527,34 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
       onVerplaats(s.item, { start_op: isoOp(d, s.van), eind_op: isoOp(d, s.van + s.duur), heel_dag: false })
     }
     if (s.soort === 'rek' && s.bewogen) onVerplaats(s.item, { start_op: s.item.start_op ?? isoOp(s.dag, s.van), eind_op: isoOp(s.dag, s.tot), heel_dag: false })
+    if (s.soort === 'zonderUur' && s.bewogen && s.doel) {
+      const d = dagen[s.doel.dagIndex]
+      if (s.doel.soort === 'uur') onVerplaats(s.item, { start_op: isoOp(d, s.doel.van), eind_op: isoOp(d, s.doel.van + DUUR_OP_ROOSTER), heel_dag: false })
+      else if (s.doel.dagIndex !== s.grijp) naarDag(s.item, d, s.doel.dagIndex - s.grijp)
+    }
   }
+  // Met de vinger tot aan de boven- of onderrand van het rooster: het rooster scrolt mee (pas als je al iets bewoog).
+  const getild = !!sleep?.opgetild
+  useEffect(() => {
+    if (!getild) return
+    const start = punt.current
+    let raf = 0
+    const stap = () => {
+      const el = scrollRef.current, p = punt.current
+      if (el && p && start && Math.abs(p.x - start.x) + Math.abs(p.y - start.y) > 12) {
+        const r = el.getBoundingClientRect()
+        const v = randScroll(p.y, r.top, r.bottom)
+        if (v) {
+          const voor = el.scrollTop
+          el.scrollTop = voor + v
+          if (el.scrollTop !== voor) volgRef.current(p.x, p.y)
+        }
+      }
+      raf = requestAnimationFrame(stap)
+    }
+    raf = requestAnimationFrame(stap)
+    return () => cancelAnimationFrame(raf)
+  }, [getild])
 
   // ── Inzoomen (gsm, week en werkweek): knijpen met twee vingers, ingezoomd dag per dag opzij schuiven ──
   // Tijdens het gebaar zetten we breedte en begin rechtstreeks op de pagina (vlot, zonder alles opnieuw
@@ -601,6 +722,13 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
     const van = pos ? Math.min(1440 - 60, snap(pos.min)) : 540
     onVerplaats(item, { start_op: isoOp(d, van), eind_op: isoOp(d, van + 60), heel_dag: false })
   }
+  /** Een taak uit de rij Hele dag `n` dagen verder (of terug); `d` = de dag waar ze dan staat. */
+  const naarDag = (item: Item, d: string, n: number) => {
+    if (enkelDeadline(item)) { if (n) onVerplaats(item, deadlineVerschoven(item, n)); return }
+    if (!n && item.heel_dag) return
+    if (item.heel_dag) onVerplaats(item, { start_op: verschuifDagen(item.start_op, n), eind_op: verschuifDagen(item.eind_op, n), heel_dag: true })
+    else onVerplaats(item, { start_op: item.start_op ? zoneNaarIso(d, '04:00') : null, eind_op: zoneNaarIso(d, '04:00'), heel_dag: true })
+  }
   const dropOpDag = (e: React.DragEvent, d: string) => {
     const id = e.dataTransfer.getData('text/agenda-item')
     const item = items.find((x) => x.id === id)
@@ -608,11 +736,7 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
     e.preventDefault()
     const p = plaatsVan(item)
     const van = p ? (p.soort === 'dag' ? p.van : p.dag) : d
-    const n = dagenTussen(van, d)
-    if (enkelDeadline(item)) { if (n) onVerplaats(item, deadlineVerschoven(item, n)); return }
-    if (!n && item.heel_dag) return
-    if (item.heel_dag) onVerplaats(item, { start_op: verschuifDagen(item.start_op, n), eind_op: verschuifDagen(item.eind_op, n), heel_dag: true })
-    else onVerplaats(item, { start_op: item.start_op ? zoneNaarIso(d, '04:00') : null, eind_op: zoneNaarIso(d, '04:00'), heel_dag: true })
+    naarDag(item, d, dagenTussen(van, d))
   }
 
   const vandaagD = vandaag()
@@ -621,10 +745,30 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
   // De strook met alle dagen: ingezoomd breder dan het scherm en opzij geschoven (--zs, --zo).
   const strook: React.CSSProperties | undefined = zoombaar ? { width: 'calc(var(--zs, 1) * 100%)', transform: 'translateX(calc(var(--zo, 0) * -100%))' } : undefined
   const venster = zoombaar ? 'overflow-hidden' : ''
+  // Een taak zonder uur met de vinger op weg naar een andere dag: die dag licht op.
+  const doelDag = sleep?.soort === 'zonderUur' && sleep.bewogen && sleep.doel?.soort === 'dag' ? sleep.doel.dagIndex : null
+  // Met de vinger: boven de vinger staat waar het terechtkomt (de vinger zelf bedekt het blok).
+  const zweef = (() => {
+    const p = punt.current, w = wortelRef.current
+    if (!sleep?.opgetild || !p || !w) return null
+    let tekst: string | null = null
+    if (sleep.soort === 'nieuw') tekst = `${kortDag(sleep.dag)} ${hhmm(sleep.van)}–${hhmm(sleep.tot)}`
+    else if (sleep.soort === 'verplaats' && sleep.bewogen) tekst = `${kortDag(dagen[sleep.dagIndex])} ${hhmm(sleep.van)}–${hhmm(sleep.van + sleep.duur)}`
+    else if (sleep.soort === 'zonderUur' && sleep.bewogen && sleep.doel) tekst = sleep.doel.soort === 'uur' ? `${kortDag(dagen[sleep.doel.dagIndex])} ${hhmm(sleep.doel.van)} · ${sleep.item.titel}` : `${kortDag(dagen[sleep.doel.dagIndex])} · ${sleep.item.titel}`
+    if (!tekst) return null
+    const r = w.getBoundingClientRect()
+    const x = p.x - r.left, y = p.y - r.top
+    return { tekst, left: Math.max(4, Math.min(x - 70, r.width - 224)), top: y > 64 ? y - 56 : y + 32 }
+  })()
 
   return (
-    <div ref={wortelRef} className={`card-base !p-0 overflow-hidden h-full max-md:!rounded-none max-md:!border-x-0 max-md:!shadow-none ${zoombaar ? 'touch-pan-y' : ''}`}
-      style={zoombaar ? ({ '--zs': String(schaal), '--zo': String(begin) } as React.CSSProperties) : undefined}>
+    <div ref={wortelRef} className={`relative card-base !p-0 overflow-hidden h-full max-md:!rounded-none max-md:!border-x-0 max-md:!shadow-none ${zoombaar ? 'touch-pan-y' : ''}`}
+      style={zoombaar ? ({ '--zs': String(schaal), '--zo': String(begin) } as React.CSSProperties) : undefined}
+      onPointerMove={beweeg} onPointerUp={los} onPointerCancel={annuleer}
+      onContextMenu={(e) => { if (houd.current || aanSlepen.current) e.preventDefault() }}>
+     {zweef && (
+       <div className="absolute z-40 pointer-events-none max-w-[220px] truncate rounded-lg bg-gray-900 text-white text-[12px] font-semibold tabular-nums px-2 py-1 shadow-lg" style={{ left: zweef.left, top: zweef.top }} aria-hidden>{zweef.tekst}</div>
+     )}
      {/* Op de gsm past de hele week (of werkweek) op het scherm, met compacte blokjes. */}
      <div className="h-full overflow-x-auto overscroll-x-contain">
       <div className="h-full flex flex-col min-h-0">
@@ -674,13 +818,13 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
            <div className={alleDag ? 'max-h-[38vh] overflow-y-auto' : ''}>
             <div className={venster}>
             {/* Loslaten mag overal in de rij, ook bovenop andere taken: de dag onder de muis telt. */}
-            <div className="relative" style={strook}
+            <div ref={dagRijRef} className="relative" style={strook}
               onDragOver={(e) => { if (!magAanpassen || !e.dataTransfer.types.includes('text/agenda-item')) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; const n = dagOnder(e.clientX, e.currentTarget.getBoundingClientRect()); if (n !== dropDag) setDropDag(n) }}
               onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropDag(null) }}
               onDrop={(e) => { const n = dagOnder(e.clientX, e.currentTarget.getBoundingClientRect()); setDropDag(null); dropOpDag(e, dagen[n]) }}>
             <div data-strook-grid className="absolute inset-0 grid" style={{ gridTemplateColumns: kolTpl }}>
               {dagen.map((d, n) => (
-                <div key={d} className={`border-l border-gray-100 group relative transition-colors ${dropDag === n ? 'bg-gray-200/60' : ''}`}
+                <div key={d} className={`border-l border-gray-100 group relative transition-colors ${dropDag === n || doelDag === n ? 'bg-gray-200/60' : ''}`}
                   onDoubleClick={() => magToevoegen && onNieuw({ dag: d, heelDag: true })}>
                   {magToevoegen && <button type="button" onClick={() => onNieuw({ dag: d, heelDag: true })} aria-label={`Taak op ${kortDag(d)}`} className={`absolute right-1 bottom-1 h-5 w-5 rounded-md bg-white border border-gray-200 text-gray-500 hidden [@media(hover:hover)]:flex opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus:opacity-100 items-center justify-center z-10 ${focusRing}`}><Plus className="h-3 w-3" /></button>}
                   {/* Eén tik klapt open: niets in deze cel verschijnt bij "hover" op een gsm (anders slikt iOS de eerste tik in). */}
@@ -689,11 +833,17 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
               ))}
             </div>
             <div data-strook-grid className={`relative grid pointer-events-none ${compact ? 'gap-y-0.5 py-1 px-0' : 'gap-y-1 py-2 px-1'}`} style={{ gridTemplateColumns: kolTpl, gridAutoRows: compact ? '22px' : '30px', minHeight: magToevoegen ? 44 : undefined, paddingBottom: verborgenPerDag.size ? 24 : undefined }}>
-              {balken.filter((b) => b.baan < toonBanen).map((b) => (
-                <div key={`${b.item.bron}-${b.item.id}`} className={`pointer-events-auto min-w-0 ${compact ? 'px-0.5' : 'px-1'}`} style={{ gridColumn: `${b.van + 1} / ${b.tot + 2}`, gridRow: b.baan + 1 }}>
-                  <Chip i={b.item} kleur={kleur(b.item)} h={herkomst?.(b.item)} onOpen={onOpen} onKlaar={onKlaar} personen={personen} sleep={sleepbaar(b.item, magAanpassen)} magKlaar={magAanpassen} opDag={dagen[b.van]} lang={weergave === 'dag'} compact={compact} />
-                </div>
-              ))}
+              {balken.filter((b) => b.baan < toonBanen).map((b) => {
+                const sl = sleepbaar(b.item, magAanpassen)
+                const mijn = sleep?.soort === 'zonderUur' && sleep.item.id === b.item.id
+                return (
+                  <div key={`${b.item.bron}-${b.item.id}`} className={`pointer-events-auto min-w-0 ${compact ? 'px-0.5' : 'px-1'}`} style={{ gridColumn: `${b.van + 1} / ${b.tot + 2}`, gridRow: b.baan + 1 }}>
+                    {/* Zonder muis (gsm, tablet) versleep je door even in te houden; het slepen van de browser staat dan uit. */}
+                    <Chip i={b.item} kleur={kleur(b.item)} h={herkomst?.(b.item)} onOpen={onOpen} onKlaar={onKlaar} personen={personen} sleep={sl && !grof} magKlaar={magAanpassen} opDag={dagen[b.van]} lang={weergave === 'dag'} compact={compact}
+                      onHoud={sl ? (e) => startZonderUur(e, b.item) : undefined} staat={mijn ? (sleep.bewogen ? 'weg' : 'opgetild') : null} />
+                  </div>
+                )
+              })}
             </div>
             </div>
             </div>
@@ -710,8 +860,8 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
             {Array.from({ length: 24 }, (_, h) => h > 0 && <div key={h} className={`absolute -translate-y-1/2 tabular-nums text-gray-500 ${smal ? 'right-1 text-[10px]' : 'right-2 text-[12px]'}`} style={{ top: h * 60 * pxMin }}>{String(h).padStart(2, '0')}:00</div>)}
           </div>
           <div data-zoom-venster className={`relative min-w-0 ${venster}`}>
-          <div ref={kolommenRef} data-strook-grid className="relative grid" style={{ gridTemplateColumns: kolTpl, height: 1440 * pxMin, ...strook }}
-            onPointerMove={beweeg} onPointerUp={los} onPointerCancel={() => { tik.current = null; stopHouden(); aanSlepen.current = false; stopSleep(); setSleep(null) }}>
+          {/* Bewegen, loslaten en annuleren vangt de wortel op (ook voor de rij Hele dag). */}
+          <div ref={kolommenRef} data-strook-grid className="relative grid select-none [-webkit-touch-callout:none]" style={{ gridTemplateColumns: kolTpl, height: 1440 * pxMin, ...strook }}>
             {/* lijnen */}
             <div className="absolute inset-0 pointer-events-none">
               {Array.from({ length: 24 }, (_, h) => <div key={h} className="absolute left-0 right-0 border-t border-gray-100" style={{ top: h * 60 * pxMin }} />)}
@@ -779,6 +929,9 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
                   )}
                   {sleep?.soort === 'verplaats' && sleep.bewogen && sleep.dagIndex === n && (
                     <div className="absolute left-0.5 right-0.5 rounded-md border-2 border-gray-900 bg-white/80 text-[11px] px-1.5 py-1 pointer-events-none z-20 font-semibold" style={{ top: sleep.van * pxMin, height: Math.max(18, sleep.duur * pxMin) }}>{hhmm(sleep.van)}–{hhmm(sleep.van + sleep.duur)} {sleep.item.titel}</div>
+                  )}
+                  {sleep?.soort === 'zonderUur' && sleep.bewogen && sleep.doel?.soort === 'uur' && sleep.doel.dagIndex === n && (
+                    <div className="absolute left-0.5 right-0.5 rounded-md border-2 border-gray-900 bg-white/80 text-[11px] px-1.5 py-1 pointer-events-none z-20 font-semibold" style={{ top: sleep.doel.van * pxMin, height: Math.max(18, DUUR_OP_ROOSTER * pxMin) }}>{hhmm(sleep.doel.van)}–{hhmm(sleep.doel.van + DUUR_OP_ROOSTER)} {sleep.item.titel}</div>
                   )}
                   {sleep?.soort === 'rek' && sleep.bewogen && sleep.dag === d && (
                     <div className="absolute left-0.5 right-0.5 rounded-md border-2 border-gray-900 bg-white/60 text-[11px] px-1.5 py-1 pointer-events-none z-20" style={{ top: sleep.van * pxMin, height: (sleep.tot - sleep.van) * pxMin }}>tot {hhmm(sleep.tot)}</div>

@@ -10307,3 +10307,10 @@ alter table public.opdrachten add column if not exists voorstel_taak_id uuid;
 insert into storage.buckets (id, name, public, file_size_limit)
 values ('projecten', 'projecten', false, 52428800)
 on conflict (id) do nothing;
+
+-- ── Shoot planner: de ontvanger bevestigt de shoot via zijn persoonlijke link (2 dec 2026) ──
+-- Eén keer per link; bevestigd_moment = datum|van|tot op het moment van bevestigen,
+-- zodat de editor ziet of het moment daarna nog veranderde. Enkel toevoegen.
+ALTER TABLE public.shoot_links ADD COLUMN IF NOT EXISTS bevestigd_op timestamptz;
+ALTER TABLE public.shoot_links ADD COLUMN IF NOT EXISTS bevestigd_moment text;
+CREATE INDEX IF NOT EXISTS shoot_links_bevestigd ON public.shoot_links (bevestigd_op) WHERE bevestigd_op IS NOT NULL;

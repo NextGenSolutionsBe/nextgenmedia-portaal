@@ -8,28 +8,29 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import {
-  X, Loader2, Check, Trash2, Euro, FileSignature, Receipt, Send, MessageSquare, Sparkles, Plus, ExternalLink, Building2, Lock, BellRing,
+  X, Loader2, Check, Trash2, Euro, FileSignature, Receipt, Send, MessageSquare, Sparkles, Plus, ExternalLink, Building2, Lock, ChevronDown, ClipboardList, Share2,
 } from 'lucide-react'
 import {
   KOLOMMEN, kolomInfo, kolomVan, stapLabel, kaartKleur, DIENSTEN, dienstInfo, BRONNEN, OFFERTE_VIA, raadDiensten, normaliseerDiensten, PROJECT_VERANTWOORDELIJKEN, projectVerantwoordelijke,
-  BEDRIJVEN, bedrijfVan, projectOnderwerp,
+  BEDRIJVEN, bedrijfVan, projectOnderwerp, ontbreektVoorFase, offerteViaLabel,
   type KolomKey, type Bron, type Bedrijf,
 } from '@/lib/opdrachten-kanban'
 import type { OpdrachtStatus } from '@/lib/opdrachten'
 import { formatEuro } from '@/lib/utils'
 import { geopendTekst } from '@/lib/klant-geopend'
 import { KlantKiezer, type KlantOptie } from '@/components/admin/klant-kiezer'
-import { ClickupTaken, NieuweTaak } from '@/components/admin/clickup-taken'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { MailOpvolging } from './mail-opvolging'
+import { KaartActiviteit, KaartTaken, useKaartTaken } from './kaart-activiteit'
+import type { Gebeurtenis } from '@/lib/mail-opvolging/regels'
 import { OffertesBij } from '@/components/admin/offertes-bij'
 import { WerkopdrachtenBijProject } from '@/components/werkopdrachten/bij-project'
 import { VoorstelVoorbereiden } from './voorstel-voorbereiden'
 import { BtwOpzoeken } from '@/components/admin/btw-opzoeken'
 import { toonVolgendeStapNaOfferte } from '@/lib/opdrachten-offerte-model'
 import {
-  FACTUUR_LABEL, datumKort, hoeLangGeleden,
-  type KaartOpdracht, type Klant, type ContractOptie, type FactuurOptie, type Notitie,
+  FACTUUR_LABEL, datumKort,
+  type KaartOpdracht, type Klant, type ContractOptie, type FactuurOptie,
 } from './types'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
 
@@ -73,9 +74,11 @@ const uit = (o: KaartOpdracht | null): Concept => ({
 const gelijk = (a: Concept[Veld], b: Concept[Veld]) => JSON.stringify(a) === JSON.stringify(b)
 
 /**
- * Het venster van één kaart: alle gegevens, de koppelingen en de interne
- * tijdlijn. De gegevens zijn een concept met één knop Bewaren (of Cmd/Ctrl+S);
- * de fase wijzigen en notities plaatsen gebeurt meteen.
+ * Het venster van één kaart. Bovenaan fase en verantwoordelijke, dan **Taken**
+ * en **Activiteit** (alles wat er op de kaart gebeurde, met de notitie en
+ * Opvolgen bovenaan); daaronder de opvolging, het voorstel en de gegevens en
+ * koppelingen als inklapbare blokken. De gegevens zijn een concept met één knop
+ * Bewaren (of Cmd/Ctrl+S); de fase, taken en notities gebeuren meteen.
  */
 export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, namen, ik, onClose, onOpgeslagen, onVerplaats, onStap, onVerwijder, onKlantNieuw, onVernieuw }: {
   o: KaartOpdracht | null
@@ -94,10 +97,11 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
   onVernieuw?: () => void
 }) {
   const [c, setC] = useState<Concept>(() => uit(o))
-  // Na een opvolgmail: de tijdlijn opnieuw laden (de mail staat er als notitie).
+  // Na een opvolgmail of een nieuwe taak: de activiteit opnieuw laden (er staat een regel bij).
   const [notitieVersie, setNotitieVersie] = useState(0)
-  // Na een opvolgtaak vanuit de notities: de takenlijst opnieuw laden.
-  const [takenVersie, setTakenVersie] = useState(0)
+  // Taken van de kaart (gedeeld door Taken en Activiteit) en de mails en meetings uit de opvolging.
+  const { taken, setTaken, statusFout: takenFout, laad: laadTaken } = useKaartTaken(o?.id ?? null)
+  const [gebeurtenissen, setGebeurtenissen] = useState<Gebeurtenis[]>([])
   const aangeraakt = useRef(new Set<Veld>())
   const [bezig, setBezig] = useState(false)
   const [eigenDienst, setEigenDienst] = useState('')
@@ -138,6 +142,26 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
   // Waar de kaart over gaat: voor het inspreken (namen juist) en de taaknaam in ClickUp.
   const klantNaam = (c.client_id ? klanten.find((k) => k.id === c.client_id)?.naam ?? (c.client_id === o?.client_id ? o?.klant_naam : null) : c.klant_vrij) || null
   const dicteerContext = [klantNaam, c.titel, c.diensten.length ? projectOnderwerp(c.diensten) : null].filter(Boolean).join(' · ') || null
+  const merkKaart = (o ? (o.merk ?? bedrijfVan(null, o.diensten)) : (c.merk || bedrijfVan(null, c.diensten))) === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia'
+  const klantBtw = c.client_id ? klanten.find((k) => k.id === c.client_id)?.btw ?? null : null
+
+  // Wat een dicht blok in één regel toont. Niets is verplicht behalve de verantwoordelijke:
+  // wat nog ontbreekt staat er rustig bij ("nog aan te vullen").
+  const nogAanTeVullen = o ? ontbreektVoorFase(kolom, { naam: klantNaam, btw: klantBtw || c.btw_nummer, diensten: c.diensten }) : []
+  const waardeGetal = Number(String(c.bedrag_excl).replace(',', '.'))
+  const gegevensKort = [
+    c.diensten.length ? projectOnderwerp(c.diensten) : null,
+    c.bedrag_excl && Number.isFinite(waardeGetal) ? formatEuro(waardeGetal) : o?.waarde ? formatEuro(o.waarde) : null,
+    nogAanTeVullen.length ? `nog aan te vullen: ${nogAanTeVullen.join(', ')}` : null,
+  ].filter(Boolean).join(' · ')
+  const OFFERTE_STAND: Record<string, string> = { concept: 'concept', verstuurd: 'verstuurd', geaccepteerd: 'bevestigd', ingetrokken: 'ingetrokken' }
+  const offerteKort = o?.offerte ? `${o.offerte.titel} · ${OFFERTE_STAND[o.offerte.status] ?? o.offerte.status}`
+    : c.offerte_via ? `Prijs gedeeld: ${offerteViaLabel(c.offerte_via) ?? c.offerte_via}${c.offerte_op ? `, ${datumKort(c.offerte_op)}` : ''}` : 'Nog geen offerte'
+  const contractGekozen = c.contract_id ? contracten.find((x) => x.id === c.contract_id) : null
+  const contractKort = [
+    contractGekozen ? `${contractGekozen.titel} · ${contractGekozen.label}` : c.contract_id ? 'Contract gekoppeld' : 'Geen contract',
+    o?.facturatie?.bron ? `gefactureerd ${formatEuro(o.facturatie.gefactureerd)}${o.facturatie.totaal ? ` van ${formatEuro(o.facturatie.totaal)}` : ''}` : null,
+  ].filter(Boolean).join(' · ')
   const factuurTekst = (f: FactuurOptie) => `${datumKort(f.invoice_date)} · ${formatEuro(Number(f.amount_incl) || 0)} · ${FACTUUR_LABEL[f.status] ?? f.status}${f.description ? ` · ${f.description}` : ''}${!c.client_id && f.klant_naam ? ` · ${f.klant_naam}` : ''}`
 
   const sluit = useCallback(() => {
@@ -203,49 +227,74 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
             placeholder="Wat is het project? Bv. Bestickering camionette"
             className="mt-2 w-full bg-transparent text-xl font-semibold tracking-tight leading-tight outline-none rounded-lg px-1 -mx-1 focus:ring-2 focus:ring-gray-200 placeholder:text-gray-300" aria-label="Titel" />
           <p className="mt-1 text-sm flex items-center gap-1.5 text-gray-600">
-            <Building2 className="h-4 w-4" />{(c.client_id ? klanten.find((k) => k.id === c.client_id)?.naam ?? (c.client_id === o?.client_id ? o?.klant_naam : null) : c.klant_vrij) || 'Nog geen klant'}
+            <Building2 className="h-4 w-4" />{klantNaam || 'Nog geen klant'}
             {c.diensten.length > 0 && <span className="text-gray-500">({projectOnderwerp(c.diensten)})</span>}
             {o?.created_at && <span className="opacity-70">· sinds {datumKort(o.created_at.slice(0, 10))}</span>}
           </p>
         </header>
 
         <div className="flex-1 overflow-y-auto">
+          {/* Fase en verantwoordelijke: meteen onder de titel. */}
+          <section className="px-5 py-4 border-b border-gray-100 space-y-3.5">
+            {o && (
+              <div>
+                <p className={LBL}>Fase</p>
+                <div className="flex gap-1.5 flex-wrap">
+                  {KOLOMMEN.map((k) => (
+                    <button key={k.key} type="button" onClick={() => k.key !== kolom && onVerplaats(o, k.key)} aria-pressed={k.key === kolom}
+                      className={`shrink-0 text-xs font-semibold px-2.5 py-1.5 rounded-full border transition-colors ${k.key === kolom ? `${k.label_kleur} border-transparent` : 'bg-white text-gray-700 border-gray-200 hover:border-gray-400'}`}>
+                      {k.label}
+                    </button>
+                  ))}
+                </div>
+                {kol.stappen.length > 1 && (
+                  <div className="mt-2.5 flex items-center gap-2 flex-wrap">
+                    <span className="text-xs text-gray-500">Stap:</span>
+                    {kol.stappen.map((s) => (
+                      <button key={s} type="button" onClick={() => s !== status && onStap(o, s)} className={keuze(s === status)}>{stapLabel(s)}</button>
+                    ))}
+                  </div>
+                )}
+                {o.status_bron === 'automatisch' && <p className="mt-2 text-[11px] text-gray-500">Deze fase volgde automatisch uit het gekoppelde contract of de facturen.</p>}
+              </div>
+            )}
+            <div>
+              <p className={LBL}>Verantwoordelijke <span className="text-red-600">*</span></p>
+              <div className="flex gap-1.5 flex-wrap">
+                {PROJECT_VERANTWOORDELIJKEN.map((n) => (
+                  <PersoonKnop key={n} naam={n} klein aan={c.verantwoordelijke === n} rol="button" onClick={() => zet('verantwoordelijke', n)} />
+                ))}
+              </div>
+              {!c.verantwoordelijke && <p className="text-[11px] text-amber-700 mt-1">Kies wie dit project opvolgt.</p>}
+              {o && gewijzigd.includes('verantwoordelijke') && <p className="text-[11px] text-amber-700 mt-1">Nog niet bewaard. Klik onderaan op Bewaren.</p>}
+            </div>
+          </section>
+
           {/* Offerte bevestigd: zelf beslissen of er een contract nodig is of de offerte volstaat. */}
           {o && toonVolgendeStapNaOfferte(o.offerte?.status, kolom) && (
             <OfferteBevestigd o={o} onVernieuw={onVernieuw} />
           )}
-          {/* Fase: meteen verplaatsen, zoals slepen op het bord. */}
+
+          {/* Taken en activiteit (2 dec 2026): wat moet er gebeuren en wat gebeurde er al. */}
           {o && (
-            <section className="px-5 py-4 border-b border-gray-100">
-              <p className={LBL}>Fase</p>
-              <div className="flex gap-1.5 flex-wrap">
-                {KOLOMMEN.map((k) => (
-                  <button key={k.key} type="button" onClick={() => k.key !== kolom && onVerplaats(o, k.key)}
-                    className={`shrink-0 text-xs font-semibold px-2.5 py-1.5 rounded-full border transition-colors ${k.key === kolom ? `${k.label_kleur} border-transparent` : 'bg-white text-gray-700 border-gray-200 hover:border-gray-400'}`}>
-                    {k.label}
-                  </button>
-                ))}
-              </div>
-              {kol.stappen.length > 1 && (
-                <div className="mt-2.5 flex items-center gap-2 flex-wrap">
-                  <span className="text-xs text-gray-500">Stap:</span>
-                  {kol.stappen.map((s) => (
-                    <button key={s} type="button" onClick={() => s !== status && onStap(o, s)} className={keuze(s === status)}>{stapLabel(s)}</button>
-                  ))}
-                </div>
-              )}
-              {o.status_bron === 'automatisch' && <p className="mt-2 text-[11px] text-gray-500">Deze fase volgde automatisch uit het gekoppelde contract of de facturen.</p>}
-            </section>
+            <KaartTaken opdrachtId={o.id} taken={taken} setTaken={setTaken} statusFout={takenFout} laad={laadTaken}
+              merk={merkKaart} klant={klantNaam} context={dicteerContext}
+              onGewijzigd={() => { setNotitieVersie((v) => v + 1); onVernieuw?.() }} />
+          )}
+          {o && (
+            <KaartActiviteit opdrachtId={o.id} ik={ik} taken={taken} gebeurtenissen={gebeurtenissen} versie={notitieVersie}
+              merk={merkKaart} klant={klantNaam} context={dicteerContext}
+              onTaak={() => { void laadTaken(); onVernieuw?.() }} />
           )}
 
           {/* Opvolging: wat er na een meeting, offerte of contract nog moet gebeuren (uit mails en agenda). */}
-          {o && <MailOpvolging opdrachtId={o.id} onNaarFase={(k) => onVerplaats(o, k)}
+          {o && <MailOpvolging opdrachtId={o.id} onNaarFase={(k) => onVerplaats(o, k)} onGebeurtenissen={setGebeurtenissen}
             contractOpen={o.kolom === 'contract' && !!o.contract_id} offerteOpen={o.offerte?.status === 'verstuurd'} onMail={() => setNotitieVersie((v) => v + 1)} />}
 
           {/* Voorstel voorbereiden (2 dec 2026): wie maakt het, wat moet erin, tegen wanneer (taak in de agenda). */}
           {o && (['potentieel', 'offerte', 'geaccepteerd'] as string[]).includes(kolom) && <VoorstelVoorbereiden opdrachtId={o.id} onGewijzigd={() => { setNotitieVersie((v) => v + 1); onVernieuw?.() }} />}
 
-          <section className="px-5 py-4 space-y-4 border-b border-gray-100">
+          <Blok titel="Gegevens" icoon={ClipboardList} standaardOpen={!o} samenvatting={gegevensKort}>
             <div>
               <p className={LBL}>Klant</p>
               <KlantKiezer id="opdracht-klant" klanten={klantOpties} waarde={c.client_id} leegLabel="Geen klant uit de lijst (prospect)"
@@ -263,19 +312,16 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
 
             <div className="grid sm:grid-cols-3 gap-3">
               <div>
-                <label className={LBL} htmlFor="opdracht-btw">Btw-nummer <span className="font-normal text-gray-400">vanaf offerte</span></label>
-                {(() => {
-                  const klantBtw = c.client_id ? klanten.find((k) => k.id === c.client_id)?.btw ?? null : null
-                  return klantBtw ? (
-                    <p className="input-base bg-gray-50 text-gray-700" title="Staat bij de klant">{klantBtw}</p>
-                  ) : (
-                    <>
-                      <input id="opdracht-btw" className="input-base" value={c.btw_nummer} onChange={(e) => zet('btw_nummer', e.target.value)} placeholder="BE0123456789" />
-                      <BtwOpzoeken btw={c.btw_nummer} onNetjes={(x) => zet('btw_nummer', x)} onGevonden={(g) => { if (!c.client_id && !c.klant_vrij.trim() && g.naam) zet('klant_vrij', g.naam) }} />
-                      {c.client_id && <p className="text-[11px] text-gray-500 mt-1">Wordt bij de klant bewaard.</p>}
-                    </>
-                  )
-                })()}
+                <label className={LBL} htmlFor="opdracht-btw">Btw-nummer</label>
+                {klantBtw ? (
+                  <p className="input-base bg-gray-50 text-gray-700" title="Staat bij de klant">{klantBtw}</p>
+                ) : (
+                  <>
+                    <input id="opdracht-btw" className="input-base" value={c.btw_nummer} onChange={(e) => zet('btw_nummer', e.target.value)} placeholder="BE0123456789" />
+                    <BtwOpzoeken btw={c.btw_nummer} onNetjes={(x) => zet('btw_nummer', x)} onGevonden={(g) => { if (!c.client_id && !c.klant_vrij.trim() && g.naam) zet('klant_vrij', g.naam) }} />
+                    {c.client_id && <p className="text-[11px] text-gray-500 mt-1">Wordt bij de klant bewaard.</p>}
+                  </>
+                )}
               </div>
               <div>
                 <label className={LBL} htmlFor="opdracht-merk">Bedrijf</label>
@@ -322,16 +368,6 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
             </div>
 
             <div>
-              <p className={LBL}>Verantwoordelijke <span className="text-red-600">*</span></p>
-              <div className="flex gap-1.5 flex-wrap">
-                {PROJECT_VERANTWOORDELIJKEN.map((n) => (
-                  <PersoonKnop key={n} naam={n} aan={c.verantwoordelijke === n} rol="button" onClick={() => zet('verantwoordelijke', n)} />
-                ))}
-              </div>
-              {!c.verantwoordelijke && <p className="text-[11px] text-amber-700 mt-1">Kies wie dit project opvolgt.</p>}
-            </div>
-
-            <div>
               <label className={LBL} htmlFor="opdracht-bedrag">Waarde excl. btw</label>
               <div className="relative max-w-xs">
                 <Euro className="h-4 w-4 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -345,15 +381,13 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
               <textarea id="opdracht-omschrijving" rows={3} className="input-base" value={c.omschrijving} onChange={(e) => zet('omschrijving', e.target.value)} maxLength={4000}
                 placeholder="Wat houdt het project in? Afspraken, planning, wensen van de klant." />
             </div>
-          </section>
+          </Blok>
 
           {/* Offerte: hoe en wanneer de prijs gedeeld werd. */}
-          <section className={`px-5 py-4 space-y-3 border-b border-gray-100 ${kolom === 'offerte' && !c.offerte_via ? 'bg-amber-50/60' : ''}`}>
-            <p className="text-sm font-semibold flex items-center gap-2"><Send className="h-4 w-4" />Offerte</p>
+          <Blok titel="Offerte" icoon={Send} standaardOpen={kolom === 'offerte' && !c.offerte_via && !o?.offerte} samenvatting={offerteKort}>
             {o && (
               <OffertesBij opdrachtId={o.id} clientId={o.client_id ?? null} klantNaam={o.client_id ? null : (o.klant_vrij ?? null)}
-                merk={(o.merk ?? bedrijfVan(null, o.diensten)) === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia'}
-                onVerstuurd={onVernieuw} />
+                merk={merkKaart} onVerstuurd={onVernieuw} />
             )}
             <p className="text-[11px] text-gray-500">{o ? 'Of hou bij hoe je de prijs anders deelde:' : 'Hoe deelde je de prijs?'}</p>
             <div className="flex flex-wrap gap-1.5">
@@ -367,11 +401,10 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
               <label className="text-xs text-gray-600" htmlFor="opdracht-offerte-op">Gedeeld op</label>
               <input id="opdracht-offerte-op" type="date" className="input-base !w-auto" value={c.offerte_op} onChange={(e) => zet('offerte_op', e.target.value)} />
             </div>
-          </section>
+          </Blok>
 
           {/* Contract en facturen. */}
-          <section className="px-5 py-4 space-y-3 border-b border-gray-100">
-            <p className="text-sm font-semibold flex items-center gap-2"><FileSignature className="h-4 w-4" />Contract en facturen</p>
+          <Blok titel="Contract en facturen" icoon={FileSignature} samenvatting={contractKort}>
             <p className="text-[11px] text-gray-500 -mt-1">Contract opgemaakt → Contract verstuurd. Getekend → Contract getekend. Alles gefactureerd (ook voorschotten en maandfacturen) → Afgerond.</p>
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1" htmlFor="opdracht-contract">Contract</label>
@@ -412,45 +445,37 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
                 )}
               </div>
             )}
-          </section>
+          </Blok>
 
           {/* Werkopdrachten voor medewerkers bij dit project (briefing, taken, uren; opleveren rondt de kaart af). */}
           {o && <WerkopdrachtenBijProject opdrachtId={o.id} clientId={o.client_id ?? null} contractId={o.contract_id ?? null} titel={o.titel ?? ''} />}
 
-          {o && <div className="px-5"><DoorgevenKnop opdrachtId={o.id} clientId={o.client_id ?? null} van={(o.merk ?? bedrijfVan(null, o.diensten)) === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia'} klein /></div>}
+          {/* Bron en doorgeven aan het andere bedrijf. */}
+          <Blok titel="Bron en doorgeven" icoon={Share2} samenvatting={c.bron ? `Bron: ${bronNaam(c.bron)}` : 'Bron onbekend'}>
+            <div className="flex items-center gap-2 text-xs text-gray-600">
+              <label htmlFor="opdracht-bron">Bron (optioneel)</label>
+              <select id="opdracht-bron" className="input-base !w-auto !py-1.5 text-sm" value={c.bron} onChange={(e) => zet('bron', e.target.value as Bron | '')}>
+                <option value="">Onbekend</option>
+                {BRONNEN.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
+                {c.bron && !BRONNEN.some((b) => b.key === c.bron) && <option value={c.bron}>{bronNaam(c.bron)}</option>}
+              </select>
+            </div>
+            {/* Bron Doorverwezen (werking versie 3): wie ons aanraadde; bij de handtekening een cadeautaak in de agenda. */}
+            {o && isDoorverwezen(c.bron) && <DoorverwezenDoor api="/api/admin/opdrachten/doorverwijzing" waarbij={{ opdracht_id: o.id }} />}
+            {o && <DoorgevenKnop opdrachtId={o.id} clientId={o.client_id ?? null} van={merkKaart} klein />}
+          </Blok>
 
-          <div className="flex items-center gap-2 text-xs text-gray-500">
-            <label htmlFor="opdracht-bron">Bron (optioneel)</label>
-            <select id="opdracht-bron" className="text-xs border border-gray-200 rounded-md bg-white px-2 py-1" value={c.bron} onChange={(e) => zet('bron', e.target.value as Bron | '')}>
-              <option value="">Onbekend</option>
-              {BRONNEN.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
-              {c.bron && !BRONNEN.some((b) => b.key === c.bron) && <option value={c.bron}>{bronNaam(c.bron)}</option>}
-            </select>
-          </div>
-          {/* Bron Doorverwezen (werking versie 3): wie ons aanraadde; bij de handtekening een cadeautaak in de agenda. */}
-          {o && isDoorverwezen(c.bron) && <div className="px-5"><DoorverwezenDoor api="/api/admin/opdrachten/doorverwijzing" waarbij={{ opdracht_id: o.id }} /></div>}
-
-          {/* Taken: elke taak komt in ClickUp, toegewezen aan de verantwoordelijke. */}
-          {o && (
-            <section className="px-5 py-4 border-b border-gray-100">
-              <ClickupTaken api={`/api/admin/opdrachten/${o.id}/taken`} waarbij="opdracht" klant={klantNaam} context={dicteerContext} versie={takenVersie} onGewijzigd={onVernieuw}
-                standaardMerk={(o.merk ?? bedrijfVan(null, o.diensten)) === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia'} />
-            </section>
-          )}
-
-          {/* Interne communicatie. */}
-          <section className="px-5 py-4">
-            <p className="text-sm font-semibold flex items-center gap-2"><MessageSquare className="h-4 w-4" />Notities <span className="text-[11px] font-normal text-gray-500 flex items-center gap-1"><Lock className="h-3 w-3" />enkel intern</span></p>
-            {o ? <Notities opdrachtId={o.id} ik={ik} context={dicteerContext} versie={notitieVersie} klant={klantNaam}
-              merk={(o.merk ?? bedrijfVan(null, o.diensten)) === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia'}
-              onTaak={() => { setTakenVersie((v) => v + 1); onVernieuw?.() }} /> : (
+          {/* Nieuwe kaart: meteen een eerste notitie. */}
+          {!o && (
+            <section className="px-5 py-4">
+              <p className="text-sm font-semibold flex items-center gap-2"><MessageSquare className="h-4 w-4" />Eerste notitie <span className="text-[11px] font-normal text-gray-500 flex items-center gap-1"><Lock className="h-3 w-3" />enkel intern</span></p>
               <div className="mt-2">
                 <textarea rows={3} className="input-base" value={eersteNotitie} onChange={(e) => setEersteNotitie(e.target.value)} maxLength={4000}
                   placeholder="Bv. afspraak gehad om dit te bespreken, klant wil starten in januari" aria-label="Eerste notitie" />
                 <div className="mt-1"><DicteerKnop zet={setEersteNotitie} context={dicteerContext} /></div>
               </div>
-            )}
-          </section>
+            </section>
+          )}
         </div>
 
         <footer className="p-3 sm:p-4 border-t border-gray-200 flex items-center gap-2 bg-white">
@@ -469,104 +494,22 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
   )
 }
 
-/** Tijdlijn van de kaart: notities van het team en wat er automatisch gebeurde. */
-function Notities({ opdrachtId, ik, context, versie = 0, klant, merk, onTaak }: { opdrachtId: string; ik: string | null; context?: string | null; versie?: number; klant?: string | null; merk: string; onTaak?: () => void }) {
-  const [lijst, setLijst] = useState<Notitie[] | null>(null)
-  const [tekst, setTekst] = useState('')
-  // "Opvolgen": na de notitie meteen een opvolgtaak (wanneer en wie), met de notitie erbij.
-  const [opvolgen, setOpvolgen] = useState<{ notitie: string } | null>(null)
-  const [bezig, setBezig] = useState(false)
-  const [toonSysteem, setToonSysteem] = useState(true)
-
-  const laad = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/admin/opdrachten/${opdrachtId}/notities`, { cache: 'no-store' })
-      const j = await res.json(); if (!res.ok) throw new Error(j.error)
-      setLijst(j.notities ?? [])
-    } catch (e) { setLijst([]); toast.error(e instanceof Error ? e.message : 'Notities laden mislukt') }
-  }, [opdrachtId])
-  useEffect(() => { void laad() }, [laad, versie])
-
-  const plaats = async (metOpvolgen = false) => {
-    const t = tekst.trim()
-    if (!t) { if (metOpvolgen) setOpvolgen({ notitie: '' }); return }
-    setBezig(true)
-    try {
-      const res = await fetch(`/api/admin/opdrachten/${opdrachtId}/notities`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tekst: t }) })
-      const j = await res.json(); if (!res.ok) throw new Error(j.error)
-      setLijst((p) => [j.notitie, ...(p ?? [])])
-      setTekst('')
-      if (metOpvolgen) setOpvolgen({ notitie: t })
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Plaatsen mislukt') } finally { setBezig(false) }
-  }
-  const weg = async (n: Notitie) => {
-    if (!confirm('Deze notitie verwijderen?')) return
-    const res = await fetch(`/api/admin/opdrachten/${opdrachtId}/notities?notitie=${n.id}`, { method: 'DELETE' })
-    const j = await res.json().catch(() => ({}))
-    if (!res.ok) { toast.error(j.error ?? 'Verwijderen mislukt'); return }
-    setLijst((p) => (p ?? []).filter((x) => x.id !== n.id))
-  }
-
-  const zichtbaar = (lijst ?? []).filter((n) => toonSysteem || n.soort === 'notitie')
+/** Een blok onder de taken en de activiteit: dicht toont het één regel met wat erin staat. */
+function Blok({ titel, icoon: I, standaardOpen = false, samenvatting, children }: {
+  titel: string; icoon: React.ElementType; standaardOpen?: boolean; samenvatting?: string | null; children: React.ReactNode
+}) {
+  const [open, setOpen] = useState(standaardOpen)
   return (
-    <div className="mt-2">
-      <div className="rounded-xl border border-gray-200 focus-within:ring-2 focus-within:ring-gray-900/15">
-        <textarea rows={2} className="w-full px-3 pt-2.5 text-sm outline-none resize-none rounded-t-xl" value={tekst} onChange={(e) => setTekst(e.target.value)} maxLength={4000}
-          onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); void plaats() } }}
-          placeholder="Schrijf of spreek een notitie in voor het team… (Cmd/Ctrl+Enter)" aria-label="Nieuwe notitie" />
-        <div className="flex items-center justify-between px-2 pb-2">
-          <span className="flex items-center gap-2 min-w-0">
-            <DicteerKnop zet={setTekst} context={context} />
-            <label className="text-[11px] text-gray-500 flex items-center gap-1.5 cursor-pointer px-1 shrink-0">
-              <input type="checkbox" className="h-3.5 w-3.5 accent-gray-900" checked={toonSysteem} onChange={(e) => setToonSysteem(e.target.checked)} />Toon verplaatsingen
-            </label>
-          </span>
-          <span className="flex items-center gap-1.5 shrink-0">
-            <button type="button" onClick={() => plaats(true)} disabled={bezig} className="btn-secondary text-xs px-3 py-1.5" title="Notitie plaatsen en zeggen wanneer en door wie het opgevolgd wordt">
-              <BellRing className="h-3.5 w-3.5" />Opvolgen
-            </button>
-            <button type="button" onClick={() => plaats()} disabled={bezig || !tekst.trim()} className="btn-primary text-xs px-3 py-1.5">
-              {bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}Plaatsen
-            </button>
-          </span>
-        </div>
-      </div>
-      {opvolgen && (
-        <div className="mt-2">
-          <NieuweTaak basis={`/api/admin/opdrachten/${opdrachtId}/taken`} waarbij="opdracht" standaardMerk={merk} klant={klant ?? null} context={context}
-            voorstellen={['Opvolgen', 'Bellen', 'Mail sturen', 'Offerte opmaken', 'Meeting inplannen']} standaardNotitie={opvolgen.notitie}
-            onSluit={() => setOpvolgen(null)} onKlaar={() => { setOpvolgen(null); void laad(); onTaak?.() }} />
-        </div>
-      )}
-      {lijst === null ? (
-        <div className="py-6 text-center text-gray-400"><Loader2 className="h-4 w-4 animate-spin mx-auto" /></div>
-      ) : zichtbaar.length === 0 ? (
-        <p className="text-xs text-gray-400 py-4 text-center">Nog geen notities.</p>
-      ) : (
-        <ol className="mt-3 space-y-2">
-          {zichtbaar.map((n) => n.soort === 'systeem' ? (
-            <li key={n.id} className="text-[12px] text-gray-500 flex items-center gap-2 pl-1">
-              <span className="h-1.5 w-1.5 rounded-full bg-gray-300 shrink-0" />
-              <span className="flex-1">{n.tekst}</span>
-              <span className="shrink-0 text-gray-400">{n.auteur_naam ? `${n.auteur_naam} · ` : ''}{hoeLangGeleden(n.created_at)}</span>
-            </li>
-          ) : (
-            <li key={n.id} className="rounded-xl bg-gray-50 border border-gray-100 px-3 py-2.5 group">
-              <div className="flex items-center justify-between gap-2 text-[11px] text-gray-500">
-                <span className="font-semibold text-gray-800">{n.auteur_naam || n.auteur_email?.split('@')[0] || 'Team'}</span>
-                <span className="flex items-center gap-2">
-                  <span title={new Date(n.created_at).toLocaleString('nl-BE')}>{hoeLangGeleden(n.created_at)}</span>
-                  {ik && n.auteur_user_id === ik && (
-                    <button type="button" onClick={() => weg(n)} className="text-gray-400 hover:text-red-600" aria-label="Notitie verwijderen"><Trash2 className="h-3.5 w-3.5" /></button>
-                  )}
-                </span>
-              </div>
-              <p className="mt-1 text-sm text-gray-800 whitespace-pre-line break-words">{n.tekst}</p>
-            </li>
-          ))}
-        </ol>
-      )}
-    </div>
+    <section className="border-b border-gray-100">
+      <button type="button" onClick={() => setOpen((x) => !x)} aria-expanded={open}
+        className="w-full px-5 py-3.5 flex items-center gap-2 text-left hover:bg-gray-50">
+        <I className="h-4 w-4 shrink-0 text-gray-700" />
+        <span className="text-sm font-semibold shrink-0">{titel}</span>
+        {!open && samenvatting && <span className="text-xs text-gray-500 truncate min-w-0">{samenvatting}</span>}
+        <ChevronDown className={`ml-auto h-4 w-4 shrink-0 text-gray-400 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && <div className="px-5 pb-4 space-y-4">{children}</div>}
+    </section>
   )
 }
 

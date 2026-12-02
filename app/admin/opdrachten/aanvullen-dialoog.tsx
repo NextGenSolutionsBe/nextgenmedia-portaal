@@ -3,23 +3,26 @@
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, X, Sparkles, Check } from 'lucide-react'
-import { DIENSTEN, PROJECT_VERANTWOORDELIJKEN, projectVerantwoordelijke, raadDiensten, kaartKleur, kolomInfo, kolomVan } from '@/lib/opdrachten-kanban'
+import { DIENSTEN, PROJECT_VERANTWOORDELIJKEN, projectVerantwoordelijke, raadDiensten, kaartKleur, kolomInfo, kolomVan, normaliseerBtw } from '@/lib/opdrachten-kanban'
 import type { KaartOpdracht } from './types'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
+import { BtwOpzoeken } from '@/components/admin/btw-opzoeken'
 
-type Rij = { id: string; diensten: string[]; verantwoordelijke: string }
+type Rij = { id: string; diensten: string[]; verantwoordelijke: string; btw: string }
 
 /**
- * Kaarten zonder dienst of verantwoordelijke in één keer aanvullen. Per kaart
- * staat een voorstel klaar (dienst uit de titel); je past aan wat niet klopt en
- * bewaart. Niets wordt zonder deze knop gewijzigd.
+ * Kaarten zonder verantwoordelijke in één keer aanvullen (2 dec 2026: enkel de
+ * verantwoordelijke is verplicht). Dienst en btw-nummer mag je er meteen bij
+ * zetten, hoeft niet. De dienst is een voorstel uit de titel; je past aan wat
+ * niet klopt en bewaart. Niets wordt zonder deze knop gewijzigd.
  */
 export function AanvullenDialoog({ kaarten, onClose, onKlaar }: { kaarten: KaartOpdracht[]; onClose: () => void; onKlaar: () => void }) {
-  const teDoen = useMemo(() => kaarten.filter((o) => o.diensten.length === 0 || !projectVerantwoordelijke(o.verantwoordelijke)), [kaarten])
+  const teDoen = useMemo(() => kaarten.filter((o) => !projectVerantwoordelijke(o.verantwoordelijke)), [kaarten])
   const [rijen, setRijen] = useState<Record<string, Rij>>(() => Object.fromEntries(teDoen.map((o) => [o.id, {
     id: o.id,
     diensten: o.diensten.length ? o.diensten : raadDiensten(o.titel),
     verantwoordelijke: projectVerantwoordelijke(o.verantwoordelijke) ?? '',
+    btw: '',
   }])))
   const [bezig, setBezig] = useState(false)
 
@@ -30,11 +33,14 @@ export function AanvullenDialoog({ kaarten, onClose, onKlaar }: { kaarten: Kaart
   }
 
   const bewaar = async () => {
+    const fout = teDoen.find((o) => rijen[o.id].btw.trim() && !normaliseerBtw(rijen[o.id].btw))
+    if (fout) { toast.error(`Het btw-nummer bij ${fout.klant_naam || fout.titel} klopt niet (bv. BE0123456789). Pas het aan of maak het leeg.`); return }
     const items = teDoen.map((o) => {
       const r = rijen[o.id]
       const it: Record<string, unknown> = { id: o.id }
       if (o.diensten.length === 0 && r.diensten.length) it.diensten = r.diensten
       if (!projectVerantwoordelijke(o.verantwoordelijke) && r.verantwoordelijke) it.verantwoordelijke = r.verantwoordelijke
+      if (!normaliseerBtw(o.btw) && normaliseerBtw(r.btw)) it.btw_nummer = normaliseerBtw(r.btw)
       return it
     }).filter((it) => Object.keys(it).length > 1)
     if (!items.length) { toast.message('Niets ingevuld om te bewaren.'); return }
@@ -53,7 +59,7 @@ export function AanvullenDialoog({ kaarten, onClose, onKlaar }: { kaarten: Kaart
         <div className="flex items-start justify-between gap-3 p-5 border-b border-gray-100">
           <div>
             <h3 className="text-lg font-semibold flex items-center gap-2"><Sparkles className="h-5 w-5" />Kaarten aanvullen</h3>
-            <p className="text-sm text-gray-600 mt-0.5">{teDoen.length} kaart{teDoen.length === 1 ? '' : 'en'} zonder dienst of verantwoordelijke. De dienst is een voorstel uit de titel: klopt het niet, klik het weg.</p>
+            <p className="text-sm text-gray-600 mt-0.5">{teDoen.length} kaart{teDoen.length === 1 ? '' : 'en'} zonder verantwoordelijke. Dienst en btw-nummer mag je er meteen bij zetten, hoeft niet. De dienst is een voorstel uit de titel: klopt het niet, klik het weg.</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Sluiten" className="h-9 w-9 rounded-lg flex items-center justify-center hover:bg-gray-100"><X className="h-4 w-4" /></button>
         </div>
@@ -71,7 +77,8 @@ export function AanvullenDialoog({ kaarten, onClose, onKlaar }: { kaarten: Kaart
                     <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${kolomInfo(kolomVan(o.status)).label_kleur}`}>{kolomInfo(kolomVan(o.status)).label}</span>
                   </div>
                   {o.diensten.length === 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1">
+                    <div className="mt-2 flex flex-wrap items-center gap-1">
+                      <span className="text-[11px] text-gray-500 mr-1">Dienst (mag ook later):</span>
                       {DIENSTEN.map((d) => {
                         const aan = r.diensten.includes(d.key as string)
                         return (
@@ -90,6 +97,13 @@ export function AanvullenDialoog({ kaarten, onClose, onKlaar }: { kaarten: Kaart
                       {PROJECT_VERANTWOORDELIJKEN.map((n) => (
                         <PersoonKnop key={n} naam={n} aan={r.verantwoordelijke === n} klein rol="button" onClick={() => zet(o.id, { verantwoordelijke: r.verantwoordelijke === n ? '' : n })} />
                       ))}
+                    </div>
+                  )}
+                  {!normaliseerBtw(o.btw) && (
+                    <div className="mt-2 max-w-xs">
+                      <label className="text-[11px] text-gray-500" htmlFor={`aanvullen-btw-${o.id}`}>Btw-nummer (mag ook later)</label>
+                      <input id={`aanvullen-btw-${o.id}`} className="input-base mt-0.5 !py-1.5 text-sm" value={r.btw} onChange={(e) => zet(o.id, { btw: e.target.value })} placeholder="BE0123456789" />
+                      <BtwOpzoeken btw={r.btw} onNetjes={(x) => zet(o.id, { btw: x })} onGevonden={() => undefined} />
                     </div>
                   )}
                 </div>

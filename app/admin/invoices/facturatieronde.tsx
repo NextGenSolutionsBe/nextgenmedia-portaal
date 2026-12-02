@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { X, Loader2, CheckCircle2, SkipForward, ChevronRight, ChevronLeft, RotateCcw, AlertTriangle, PartyPopper, ExternalLink } from 'lucide-react'
 import { INP } from '@/app/admin/instellingen/ui'
 import { datumNl, euro2, type Moment } from '@/lib/facturatie/planner-model'
+import { DubbelMelding, type DubbelRegel } from './dubbel'
 import { StatusBadge } from './planner/planner-detail'
 import { ItemInhoud, KopieerKnop, factuurTekst, laadItem, type ItemData } from './item-inhoud'
 import { useVolgendNummer } from './volgend-nummer'
@@ -22,7 +23,7 @@ import { KilometerCheck } from './kilometer-check'
  *  · Een vergissing draai je terug met “Ongedaan maken”.
  *  · Ontbreken er gegevens, dan moet Bram dat eerst uitdrukkelijk aanvinken.
  */
-export function Facturatieronde({ items, onSluit, onGewijzigd }: { items: Moment[]; onSluit: () => void; onGewijzigd: () => void }) {
+export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { items: Moment[]; onSluit: () => void; onGewijzigd: () => void; /** Mogelijke dubbels per item (enkel een waarschuwing). */ dubbels?: (id: string) => DubbelRegel[] }) {
   const [lijst, setLijst] = useState(items)   // vaste volgorde voor de hele ronde (een reeksmaand kan een eigen factuur worden)
   const [index, setIndex] = useState(0)
   const [cache, setCache] = useState<Record<string, ItemData>>({})
@@ -154,6 +155,7 @@ export function Facturatieronde({ items, onSluit, onGewijzigd }: { items: Moment
                   : <StatusBadge status={huidig.status} />}
               </div>
 
+              {!isKlaar && dubbels && <DubbelMelding metLink regels={dubbels(huidig.id)} />}
               {fout && !data && <div className="text-sm text-red-700">{fout}</div>}
               {!data && !fout && <div className="py-10 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>}
               {data && (
