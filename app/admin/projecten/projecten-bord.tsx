@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   Archive, ArrowRight, Briefcase, CalendarClock, ChevronDown, ChevronUp, ExternalLink, FileText, Loader2, MessageSquare,
-  Plus, RotateCcw, Search, Settings2, Trash2, X,
+  ListChecks, Plus, RotateCcw, Search, Settings2, Trash2, X,
 } from 'lucide-react'
 import { zoekVeld } from '@/lib/zoekveld'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
@@ -15,6 +15,9 @@ import {
   type Fase, type UitvoeringBedrijf, type NgsSoort,
 } from '@/lib/uitvoering/model'
 import type { BordData, UitvoeringKaart, UitvoeringNotitie } from '@/lib/uitvoering/server'
+import { Briefing } from '@/components/werkopdrachten/briefing'
+import { KlantKiezer, type KlantOptie } from '@/components/admin/klant-kiezer'
+import { WerkBijlagen, WerkTaken, type Bijlage, type Taak } from './werk-blok'
 
 /**
  * Projecten (30 nov 2026): het werk na de Pipeline, per bedrijf. Bovenaan "Alles"
@@ -23,7 +26,7 @@ import type { BordData, UitvoeringKaart, UitvoeringNotitie } from '@/lib/uitvoer
  * In uitvoering gaat; lopende projecten zet je er met één klik bij.
  */
 
-type Bord = BordData & { zaakvoerder?: boolean }
+type Bord = Omit<BordData, 'kaarten'> & { kaarten: (BordData['kaarten'][number] & { taken?: number })[]; zaakvoerder?: boolean; ik?: string | null }
 type Kaart = Bord['kaarten'][number]
 
 const vandaag = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
@@ -48,6 +51,9 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
   const [toevoegen, setToevoegen] = useState(false)
   const [fasesVan, setFasesVan] = useState<string | null>(null)
   const [sleept, setSleept] = useState<string | null>(null)
+  const [nieuw, setNieuw] = useState(false)
+  // Medewerkers zien standaard hun eigen projecten (2 dec 2026); Iedereen toont alles.
+  const eigenGezet = useRef(false)
 
   const laad = useCallback(async () => {
     try {
@@ -58,6 +64,11 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
     } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') }
   }, [pad, archief])
   useEffect(() => { void laad() }, [laad])
+  useEffect(() => {
+    if (!data || eigenGezet.current) return
+    eigenGezet.current = true
+    if (!data.zaakvoerder && data.ik && data.kaarten.some((k) => (k.wie ?? []).includes(data.ik!))) setWie(data.ik)
+  }, [data])
   // ?kaart=<id> opent meteen die kaart (vanuit de Pipeline of een melding).
   useEffect(() => { try { const k = new URLSearchParams(window.location.search).get('kaart'); if (k) setOpen(k) } catch { /* geen adres */ } }, [])
 
@@ -133,6 +144,7 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
             <button type="button" onClick={() => setFasesVan(soortTab.key)} className="btn-secondary !py-1.5 text-sm"><Settings2 className="h-4 w-4" />Fases aanpassen</button>
           )}
           <button type="button" onClick={() => setArchief((a) => !a)} aria-pressed={archief} className={`btn-secondary !py-1.5 text-sm ${archief ? '!bg-gray-900 !text-white' : ''}`}><Archive className="h-4 w-4" />Archief</button>
+          {!archief && <button type="button" onClick={() => setNieuw(true)} className="btn-primary !py-1.5 text-sm"><Plus className="h-4 w-4" />Nieuw project</button>}
         </div>
       </div>
       <div className="flex items-center gap-2 flex-wrap">
@@ -143,7 +155,7 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
         {mensen.length > 0 && (
           <div className="flex gap-1.5 flex-wrap">
             <Chip aan={wie === null} onClick={() => setWie(null)}>Iedereen</Chip>
-            {mensen.map((m) => <Chip key={m} aan={wie === m} onClick={() => setWie(wie === m ? null : m)}><span className="inline-flex items-center gap-1"><PersoonFoto naam={m} maat={16} />{m.split(' ')[0]}</span></Chip>)}
+            {mensen.map((m) => <Chip key={m} aan={wie === m} onClick={() => setWie(wie === m ? null : m)}><span className="inline-flex items-center gap-1"><PersoonFoto naam={m} maat={16} />{m === data.ik ? 'Mijn projecten' : m.split(' ')[0]}</span></Chip>)}
           </div>
         )}
       </div>
@@ -176,6 +188,8 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
       )}
 
       {open && <KaartVenster id={open} fasesPer={fasesPer} team={data.team} onSluit={() => setOpen(null)} onGewijzigd={laad} />}
+      {nieuw && <NieuwProjectVenster bedrijf={bedrijf} soorten={data.soorten} team={data.team} ik={data.ik ?? null} standaardSoort={soortTab?.key ?? null}
+        onSluit={() => setNieuw(false)} onKlaar={(id) => { setNieuw(false); void laad(); setOpen(id) }} />}
       {toevoegen && <ToevoegenVenster bedrijf={bedrijf} lopend={data.lopend} onSluit={() => setToevoegen(false)} onKlaar={() => { setToevoegen(false); void laad() }} />}
       {fasesVan && <FasesVenster soort={fasesVan} label={soortLabel(fasesVan)} fases={fasesPer.get(fasesVan) ?? []} onSluit={() => setFasesVan(null)} onKlaar={() => { setFasesVan(null); void laad() }} />}
     </div>
@@ -207,6 +221,7 @@ function KaartBlok({ k, fases, sleept, archief, onOpen, onDrag, onVolgende }: { 
       <div className="mt-1.5 flex items-center gap-2 min-w-0">
         <Wie namen={k.wie ?? []} />
         <span className="ml-auto flex items-center gap-2 shrink-0 text-[11px] text-gray-400">
+          {(k.taken ?? 0) > 0 && <span className="flex items-center gap-0.5" title="Open taken"><ListChecks className="h-3 w-3" />{k.taken}</span>}
           {k.notities > 0 && <span className="flex items-center gap-0.5"><MessageSquare className="h-3 w-3" />{k.notities}</span>}
           <span title="Zo lang in deze fase">{dagenSinds(k.fase_sinds) === 0 ? 'vandaag' : `${dagenSinds(k.fase_sinds)} d`}</span>
         </span>
@@ -269,7 +284,7 @@ function KiesRij({ kaart, onKlaar }: { kaart: Kaart; onKlaar: () => void }) {
 // ── Kaartvenster ─────────────────────────────────────────────────────────────
 
 function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string; fasesPer: Map<string, Fase[]>; team: string[]; onSluit: () => void; onGewijzigd: () => void }) {
-  const [d, setD] = useState<{ kaart: UitvoeringKaart; notities: UitvoeringNotitie[]; contract: { id: string; titel: string } | null; levering?: { id: string } | null } | null>(null)
+  const [d, setD] = useState<{ kaart: UitvoeringKaart; notities: UitvoeringNotitie[]; contract: { id: string; titel: string } | null; levering?: { id: string } | null; bijlagen?: Bijlage[]; taken?: Taak[]; briefing?: string | null; briefing_json?: unknown } | null>(null)
   const [bezig, setBezig] = useState(false)
   const [tekst, setTekst] = useState('')
   const [omschrijving, setOmschrijving] = useState('')
@@ -355,10 +370,21 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
       </div>
 
       <label className="block">
-        <span className="block text-xs font-medium text-gray-600 mb-1">Wat moet er gebeuren</span>
-        <textarea className="input-base text-sm min-h-[90px]" value={omschrijving} onChange={(e) => setOmschrijving(e.target.value)} placeholder="Briefing, afspraken, links …"
+        <span className="block text-xs font-medium text-gray-600 mb-1">Wat moet er gebeuren (kort)</span>
+        <textarea className="input-base text-sm min-h-[60px]" value={omschrijving} onChange={(e) => setOmschrijving(e.target.value)} placeholder="In een paar zinnen: het doel en de volgende stap."
           onBlur={() => { if (omschrijving !== (k.omschrijving ?? '')) void wijzig({ omschrijving }) }} />
       </label>
+
+      {/* Werk geven (2 dec 2026): briefing, bestanden en links, taken. Alles optioneel. */}
+      <div>
+        <span className="block text-xs font-medium text-gray-600 mb-1">Briefing</span>
+        <div className="rounded-xl border border-gray-200 px-3 py-2">
+          <Briefing woId={`project-${k.id}`} json={d.briefing_json ?? null} tekst={d.briefing ?? null} mag
+            onBewaar={(json, tekst) => { void post({ actie: 'briefing', id, json, tekst }).catch((e) => toast.error(e instanceof Error ? e.message : 'Bewaren mislukt')) }} />
+        </div>
+      </div>
+      <WerkBijlagen bijlagen={d.bijlagen ?? []} post={(b) => post({ ...b, id })} open={(bid) => `/api/admin/projecten?bijlage=${bid}`} onVernieuw={laad} />
+      <WerkTaken taken={d.taken ?? []} team={kandidaten} standaardWie={wie} post={(b) => post({ ...b, id })} onVernieuw={() => { void laad(); onGewijzigd() }} />
 
       <div>
         <span className="block text-xs font-medium text-gray-600 mb-1">Notities</span>
@@ -471,6 +497,88 @@ function FasesVenster({ soort, label, fases, onSluit, onKlaar }: { soort: string
         <div className="ml-auto flex gap-2">
           <button type="button" onClick={onSluit} className="btn-secondary text-sm">Annuleren</button>
           <button type="button" onClick={bewaar} disabled={bezig} className="btn-primary text-sm">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button>
+        </div>
+      </div>
+    </Venster>
+  )
+}
+
+// ── Nieuw project zonder Pipeline ────────────────────────────────────────────
+
+/**
+ * Werk geven zonder dat het eerst door de Pipeline gaat (2 dec 2026): titel,
+ * soort, eventueel een klant, wie eraan werkt en een deadline. De briefing,
+ * bestanden en taken voeg je daarna toe in de kaart die meteen opengaat.
+ */
+function NieuwProjectVenster({ bedrijf, soorten, team, ik, standaardSoort, onSluit, onKlaar }: {
+  bedrijf: UitvoeringBedrijf; soorten: { key: string; label: string }[]; team: string[]; ik: string | null; standaardSoort: string | null
+  onSluit: () => void; onKlaar: (id: string) => void
+}) {
+  const [titel, setTitel] = useState('')
+  const [soort, setSoort] = useState(standaardSoort ?? soorten[0]?.key ?? '')
+  const [klanten, setKlanten] = useState<KlantOptie[] | null>(null)
+  const [klant, setKlant] = useState<KlantOptie | null>(null)
+  const [wie, setWie] = useState<string[]>([])
+  const [deadline, setDeadline] = useState('')
+  const [omschrijving, setOmschrijving] = useState('')
+  const [bezig, setBezig] = useState(false)
+  useEffect(() => { fetch('/api/admin/clients-list').then((r) => r.json()).then((j) => setKlanten(j.clients ?? [])).catch(() => setKlanten([])) }, [])
+  const kandidaten = [...new Set([...team, ...(ik ? [ik] : [])])]
+
+  const maak = async () => {
+    setBezig(true)
+    try {
+      const j = await post({ actie: 'nieuw', bedrijf, soort, titel, client_id: klant?.id ?? null, wie, deadline: deadline || null, omschrijving })
+      toast.success('Project gemaakt. Voeg de briefing, bestanden en taken toe.')
+      onKlaar(String(j.id))
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
+  }
+
+  return (
+    <Venster breed titel="Nieuw project" sub={`${BEDRIJF_NAAM[bedrijf]} · zonder Pipeline. De briefing, bestanden en taken voeg je daarna toe.`} onSluit={onSluit}>
+      <div className="space-y-4">
+        <label className="block">
+          <span className="block text-xs font-medium text-gray-600 mb-1">Titel</span>
+          <input autoFocus className="input-base text-sm" value={titel} onChange={(e) => setTitel(e.target.value)} placeholder="Bv. Chatbot voor de website" />
+        </label>
+        <div>
+          <span className="block text-xs font-medium text-gray-600 mb-1">Soort</span>
+          <div className="flex flex-wrap gap-1.5">
+            {soorten.map((s) => (
+              <button key={s.key} type="button" onClick={() => setSoort(s.key)} aria-pressed={soort === s.key}
+                className={`px-2.5 py-1 rounded-full text-xs border ${soort === s.key ? 'bg-gray-900 border-gray-900 text-white' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'}`}>{s.label}</button>
+            ))}
+          </div>
+        </div>
+        <div>
+          <span className="block text-xs font-medium text-gray-600 mb-1">Klant (mag leeg)</span>
+          <KlantKiezer klanten={klanten} waarde={klant?.id ?? ''} onKies={setKlant} onNieuw={(k) => setKlanten((l) => [...(l ?? []), k])} leegLabel="Geen klant (intern)" bron="project" id="project-klant" />
+        </div>
+        <div>
+          <span className="block text-xs font-medium text-gray-600 mb-1">Wie werkt eraan</span>
+          <div className="flex flex-wrap gap-1.5">
+            {kandidaten.map((n) => {
+              const aan = wie.includes(n)
+              return (
+                <button key={n} type="button" onClick={() => setWie(aan ? wie.filter((x) => x !== n) : [...wie, n])} aria-pressed={aan}
+                  className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full text-xs border ${aan ? 'bg-gray-900 border-gray-900 text-white' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'}`}>
+                  <PersoonFoto naam={n} maat={18} />{n.split(' ')[0]}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+        <label className="block">
+          <span className="block text-xs font-medium text-gray-600 mb-1">Deadline (mag leeg)</span>
+          <input type="date" className="input-base text-sm w-auto" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
+        </label>
+        <label className="block">
+          <span className="block text-xs font-medium text-gray-600 mb-1">Wat moet er gebeuren (kort, mag leeg)</span>
+          <textarea className="input-base text-sm min-h-[60px]" value={omschrijving} onChange={(e) => setOmschrijving(e.target.value)} />
+        </label>
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" onClick={onSluit} className="btn-secondary">Annuleren</button>
+          <button type="button" disabled={bezig || !titel.trim() || !soort} onClick={maak} className="btn-primary">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Project maken</button>
         </div>
       </div>
     </Venster>

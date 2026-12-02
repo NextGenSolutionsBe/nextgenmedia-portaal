@@ -82,7 +82,9 @@ test('rechten: Levering van Solutions apart, de pipeline niet', () => {
   assert.deepEqual(modulesForPagePath('/admin/nextgensolutions/levering'), ['ngs_levering', 'nextgensolutions'])
   const sol = START_SJABLONEN.find((s) => s.key === 'uitvoerder_solutions')!
   assert.ok(sol.modules.includes('ngs_levering'))
-  for (const verboden of ['nextgensolutions', 'opdrachten', 'finance', 'invoices', 'vesting', 'vennoten', 'personeel', 'purchases']) assert.ok(!sol.modules.includes(verboden), verboden)
+  // 2 dec 2026: de Pipeline (opdrachten) mag erbij, zonder bedragen (zie werking-v3-fase4: pipelineZonderBedragen).
+  assert.ok(sol.modules.includes('opdrachten'))
+  for (const verboden of ['nextgensolutions', 'finance', 'invoices', 'vesting', 'vennoten', 'personeel', 'purchases']) assert.ok(!sol.modules.includes(verboden), verboden)
   const med = START_SJABLONEN.find((s) => s.key === 'uitvoerder_media')!
   for (const verboden of ['finance', 'invoices', 'vesting', 'vennoten', 'personeel', 'purchases']) assert.ok(!med.modules.includes(verboden), verboden)
   assert.ok(PROFIEL_VAN_SJABLOON.uitvoerder_media.taken.length > 0)

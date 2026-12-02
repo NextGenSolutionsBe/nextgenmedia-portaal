@@ -118,6 +118,15 @@ export function zonderDealwaarden(modules: string[], sjabloon: string | null | u
   return sjabloon === SJABLOON_ZONDER_DEALWAARDEN ? modules.filter((m) => m !== 'nextgensolutions') : modules
 }
 
+/**
+ * Sinds 2 dec 2026 ziet de Uitvoerder Solutions de Pipeline (enkel Solutions) om
+ * voorstellen voor te bereiden, maar nooit bedragen: elke kaart gaat hierdoor.
+ */
+export function pipelineZonderBedragen<T extends Record<string, unknown>>(o: T): T {
+  const offerte = o.offerte && typeof o.offerte === 'object' ? { ...(o.offerte as Record<string, unknown>), bedrag_excl: null, bedrag: null } : o.offerte
+  return { ...o, bedrag_excl: null, waarde: null, waarde_bron: null, facturatie: null, facturen: [], ngs_waarde: null, offerte } as T
+}
+
 // ── De eerste keren nakijken ────────────────────────────────────────────────
 
 export const NAKIJK_SOORTEN = [

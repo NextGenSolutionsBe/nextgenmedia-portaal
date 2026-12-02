@@ -27,7 +27,9 @@ const FASE_STIP: Record<KolomKey, string> = {
  * muis; op een touchscherm (en voor wie liever klikt) via het menu "…" op de
  * kaart. De kleur van de dienst is een stip, het bedrag staat rechts.
  */
-export function KanbanBord({ kaarten, laden, onOpen, onVerplaats, onNieuw, onVerwijder, voor, opvolging, onVernieuw }: {
+export function KanbanBord({ kaarten, laden, onOpen, onVerplaats, onNieuw, onVerwijder, voor, opvolging, onVernieuw, zonderBedragen = false }: {
+  /** Geen totalen per kolom (wie geen dealwaarden mag zien). */
+  zonderBedragen?: boolean
   /** "Kaart verwijderen" in het menu van de kaart. */
   onVerwijder?: (o: KaartOpdracht) => void
   /** Na een taak via de kaart: het bord stil herladen (de notitie verschijnt). */
@@ -86,7 +88,7 @@ export function KanbanBord({ kaarten, laden, onOpen, onVerplaats, onNieuw, onVer
                 <span className="text-xs text-gray-500 tabular-nums">{lijst.length}</span>
               </div>
               <div className="flex items-center gap-0.5 shrink-0">
-                <span className={`text-xs tabular-nums ${waarde ? 'text-gray-600' : 'text-gray-300'}`} title="Waarde excl. btw">{formatEuro(waarde)}</span>
+                {!zonderBedragen && <span className={`text-xs tabular-nums ${waarde ? 'text-gray-600' : 'text-gray-300'}`} title="Waarde excl. btw">{formatEuro(waarde)}</span>}
                 {(kol.key === 'potentieel' || kol.key === 'offerte') && (
                   <button type="button" onClick={() => onNieuw(kol.key)} title={`Nieuwe kaart in ${kol.label}`} aria-label={`Nieuwe kaart in ${kol.label}`}
                     className="h-6 w-6 rounded-md flex items-center justify-center text-gray-500 hover:bg-white hover:text-black">
@@ -216,6 +218,13 @@ function Kaart({ o, sleept, menuOpen, onOpen, onTaak, onMenu, onKolom, onVerwijd
           {taak && (
             <p className={`mt-1.5 flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-semibold ${taak.telaat ? 'bg-red-50 text-red-800 ring-1 ring-red-200' : taak.vandaag ? 'bg-amber-50 text-amber-900 ring-1 ring-amber-200' : 'bg-gray-100 text-gray-800'}`} title={o.opvolgtaak?.omschrijving}>
               <BellRing className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{taak.tekst}</span>
+            </p>
+          )}
+          {/* Voorstel voorbereiden: wie het maakt en tegen wanneer (2 dec 2026). */}
+          {o.voorstel && (
+            <p className={`mt-1 text-[11px] flex items-center gap-1 ${o.voorstel.klaar_op ? 'text-green-700' : 'text-gray-700'}`}>
+              <FileSignature className="h-3 w-3 shrink-0" />
+              <span className="truncate">{o.voorstel.klaar_op ? `Voorstel klaar (${o.voorstel.door.split(' ')[0]})` : `Voorstel: ${o.voorstel.door.split(' ')[0]}${o.voorstel.deadline ? ` · ${new Date(`${o.voorstel.deadline}T12:00:00`).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short' })}` : ''}`}</span>
             </p>
           )}
           {opvolging?.telt && (

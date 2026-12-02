@@ -7,14 +7,22 @@ import { BEDRIJF_VAN_PAD, isUitvoeringBedrijf, type UitvoeringBedrijf } from '@/
 import {
   UitvoeringFout, laadBord, kaartDetail, wijzigKaart, notitie, archiveer, kiesSoort, voegLopendeToe, bewaarFases,
 } from '@/lib/uitvoering/server'
+import {
+  werkVan, openTakenPerKaart, bewaarBriefing, leesBriefing, uploadLink, bewaarBestand, bewaarLink, haalBijlageWeg, bijlageAdres,
+  nieuweTaak, taakKlaar, nieuwProject,
+} from '@/lib/uitvoering/werk-server'
 
 export const dynamic = 'force-dynamic'
 
 /**
  * Projecten (30 nov 2026): de borden met het werk na de Pipeline.
  *  GET ?bedrijf=media|solutions[&archief=1]  → het bord
- *  GET ?kaart=<id>                           → één kaart met tijdlijn
- *  POST { actie: wijzig | notitie | archiveer | kies | toevoegen | fases, … }
+ *  GET ?kaart=<id>                           → één kaart met tijdlijn, briefing, bestanden en taken
+ *  GET ?bijlage=<id>                         → een bestand (link van 2 minuten) of de website
+ *  POST { actie: wijzig | notitie | archiveer | kies | toevoegen | fases | nieuw | briefing |
+ *         bijlage.upload | bijlage.bewaar | bijlage.link | bijlage.weg | taak.nieuw | taak.klaar, … }
+ * Werk geven (2 dec 2026): briefing, bestanden en links, taken in de agenda van wie ze krijgt
+ * en een project zonder Pipeline (`nieuw`). Medewerkers zien standaard hun eigen projecten (`ik`).
  * Toegang (de middleware liet enkel projecten, ngs_levering of nextgensolutions door):
  * Media met het recht projecten, Solutions met een van de drie; wie aan één bedrijf
  * vastzit, ziet enkel dat bord. Fases aanpassen: enkel zaakvoerders.
@@ -28,7 +36,7 @@ async function toegang() {
   const vast = zaakvoerder ? null : vastBedrijf((await getStaffRow(user.id))?.bedrijven ?? null)
   const media = zaakvoerder || (modules.includes('projecten') && vast !== 'nextgensolutions')
   const solutions = zaakvoerder || (['projecten', 'ngs_levering', 'nextgensolutions'].some((m) => modules.includes(m)) && vast !== 'nextgenmedia')
-  return { user, door: ident?.naam || user.email || null, zaakvoerder, mag: (b: UitvoeringBedrijf) => (b === 'nextgenmedia' ? media : solutions) }
+  return { user, door: ident?.naam || user.email || null, ik: ident?.naam ?? null, zaakvoerder, mag: (b: UitvoeringBedrijf) => (b === 'nextgenmedia' ? media : solutions) }
 }
 
 const fout = (e: unknown, plek: string) => e instanceof UitvoeringFout
@@ -41,17 +49,26 @@ export async function GET(req: NextRequest) {
   try {
     const admin = createAdminSupabaseClient()
     const sp = req.nextUrl.searchParams
+    const bijlage = sp.get('bijlage')
+    if (bijlage) {
+      const b = await bijlageAdres(admin, bijlage)
+      if (!b || b.doel.soort !== 'kaart') return NextResponse.json({ error: 'Dit bestand bestaat niet meer.' }, { status: 404 })
+      const { kaart: k } = await kaartDetail(admin, b.doel.id)
+      if (!t.mag(k.bedrijf)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+      return NextResponse.redirect(b.adres)
+    }
     const kaart = sp.get('kaart')
     if (kaart) {
       const d = await kaartDetail(admin, kaart)
       if (!t.mag(d.kaart.bedrijf)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-      return NextResponse.json(d, { headers: { 'Cache-Control': 'no-store' } })
+      const [werk, brief] = await Promise.all([werkVan(admin, { soort: 'kaart', id: kaart }), leesBriefing(admin, kaart)])
+      return NextResponse.json({ ...d, ...werk, ...brief }, { headers: { 'Cache-Control': 'no-store' } })
     }
     const bedrijf = BEDRIJF_VAN_PAD[sp.get('bedrijf') ?? ''] ?? (isUitvoeringBedrijf(sp.get('bedrijf')) ? sp.get('bedrijf') as UitvoeringBedrijf : null)
     if (!bedrijf) return NextResponse.json({ error: 'Kies Media of Solutions.' }, { status: 400 })
     if (!t.mag(bedrijf)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-    const bord = await laadBord(admin, bedrijf, { archief: sp.get('archief') === '1' })
-    return NextResponse.json({ ...bord, zaakvoerder: t.zaakvoerder }, { headers: { 'Cache-Control': 'no-store' } })
+    const [bord, taken] = await Promise.all([laadBord(admin, bedrijf, { archief: sp.get('archief') === '1' }), openTakenPerKaart(admin).catch(() => new Map<string, number>())])
+    return NextResponse.json({ ...bord, kaarten: bord.kaarten.map((k) => ({ ...k, taken: taken.get(k.id) ?? 0 })), zaakvoerder: t.zaakvoerder, ik: t.ik }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (e) {
     return fout(e, 'projecten.GET')
   }
@@ -69,6 +86,12 @@ export async function POST(req: NextRequest) {
       if (!t.zaakvoerder) return NextResponse.json({ error: 'Enkel de zaakvoerders passen de fases aan.' }, { status: 403 })
       return NextResponse.json({ ok: true, fases: await bewaarFases(admin, b.soort, b.fases) })
     }
+    if (actie === 'nieuw') {
+      // Een project zonder Pipeline: werk geven aan iemand, met of zonder klant.
+      const bedrijf = BEDRIJF_VAN_PAD[String(b.bedrijf ?? '')] ?? (isUitvoeringBedrijf(b.bedrijf) ? b.bedrijf : null)
+      if (!bedrijf || !t.mag(bedrijf)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+      return NextResponse.json({ ok: true, id: await nieuwProject(admin, { ...b, bedrijf }, t.door) })
+    }
     if (actie === 'toevoegen') {
       const bedrijf = BEDRIJF_VAN_PAD[String(b.bedrijf ?? '')] ?? (isUitvoeringBedrijf(b.bedrijf) ? b.bedrijf : null)
       if (!bedrijf || !t.mag(bedrijf)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -83,6 +106,14 @@ export async function POST(req: NextRequest) {
     if (actie === 'notitie') return NextResponse.json({ ok: true, notitie: await notitie(admin, id, b.tekst, t.door) })
     if (actie === 'archiveer') { await archiveer(admin, id, b.terug === true, t.door); return NextResponse.json({ ok: true }) }
     if (actie === 'kies') return NextResponse.json({ ok: true, kaart: await kiesSoort(admin, id, b.soort, t.door) })
+    const doel = { soort: 'kaart' as const, id }
+    if (actie === 'briefing') { await bewaarBriefing(admin, id, b.json, b.tekst); return NextResponse.json({ ok: true }) }
+    if (actie === 'bijlage.upload') return NextResponse.json({ ok: true, ...(await uploadLink(admin, doel, b.naam, b.grootte)) })
+    if (actie === 'bijlage.bewaar') return NextResponse.json({ ok: true, id: await bewaarBestand(admin, doel, b, t.door) })
+    if (actie === 'bijlage.link') return NextResponse.json({ ok: true, id: await bewaarLink(admin, doel, b.url, b.naam, t.door) })
+    if (actie === 'bijlage.weg') { await haalBijlageWeg(admin, doel, b.bijlage_id); return NextResponse.json({ ok: true }) }
+    if (actie === 'taak.nieuw') return NextResponse.json({ ok: true, id: await nieuweTaak(admin, doel, b, { bedrijf: kaart.bedrijf, client_id: kaart.client_id, klant: kaart.klant_naam || kaart.titel, door: t.door }) })
+    if (actie === 'taak.klaar') { await taakKlaar(admin, doel, b.taak_id, b.klaar !== false, t.door); return NextResponse.json({ ok: true }) }
     return NextResponse.json({ error: 'Onbekende actie.' }, { status: 400 })
   } catch (e) {
     return fout(e, 'projecten.POST')

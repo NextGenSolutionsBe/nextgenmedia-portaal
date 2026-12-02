@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   STANDAARD_MEDEWERKERS, leesMedewerkers, verlofFout, goedkeurderVan, magVerlofBeslissen, magBeoordelen, teller, moetNagekeken, nakijkDomein,
-  nakijkTekst, verstuurtZelf, eenOpEenTeLaat, eenOpEenVennoot, aankoopNodigGoedkeuring, aankoopGoedkeurders, zonderDealwaarden,
+  nakijkTekst, verstuurtZelf, eenOpEenTeLaat, eenOpEenVennoot, aankoopNodigGoedkeuring, aankoopGoedkeurders, zonderDealwaarden, pipelineZonderBedragen,
   kanVerschuiven, controleerVerschuiving, controleerRegistratie, telGebroken, volgendeStap, gemisteDeadlines, gebrokenRef, dagenInPeriode,
   isGroeifase, GROEIPAD, type NakijkAanvraag, type Terugzetting, type DeadlineItem,
 } from '../lib/werking/medewerkers'
@@ -115,6 +115,14 @@ test('groeifase en Uitvoerder Solutions: nooit de pipeline of de cijfers', () =>
   assert.match(GROEIPAD.uitvoerder_solutions.fases.daarna, /nooit dealwaarden of cijfers/)
   assert.deepEqual(zonderDealwaarden(['agenda', 'ngs_levering', 'nextgensolutions'], 'uitvoerder_solutions'), ['agenda', 'ngs_levering'])
   assert.deepEqual(zonderDealwaarden(['agenda', 'nextgensolutions'], 'operations'), ['agenda', 'nextgensolutions'])
+  // 2 dec 2026: de Pipeline zonder bedragen voor de Uitvoerder Solutions.
+  const kaart = { id: 'k', titel: 'Chatbot', bedrag_excl: 4200, waarde: 4200, waarde_bron: 'kaart', facturatie: { totaal: 4200 }, facturen: [{ id: 'f' }], ngs_waarde: 3000, offerte: { status: 'verstuurd', bedrag_excl: 4200 } }
+  const zonder = pipelineZonderBedragen(kaart)
+  assert.equal(zonder.titel, 'Chatbot')
+  for (const k of ['bedrag_excl', 'waarde', 'waarde_bron', 'facturatie', 'ngs_waarde'] as const) assert.equal(zonder[k], null, k)
+  assert.deepEqual(zonder.facturen, [])
+  assert.equal((zonder.offerte as { bedrag_excl: unknown }).bedrag_excl, null)
+  assert.equal((zonder.offerte as { status: string }).status, 'verstuurd')
 })
 
 test('1-op-1: na 14 dagen zonder gesprek staat het bij de vennoot die het doet', () => {
