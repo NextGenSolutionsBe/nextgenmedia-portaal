@@ -1,5 +1,5 @@
-// Zijbalk per weergave (1 dec 2026, aangepast 2 dec 2026): Media en Solutions tonen hun eigen sectie
-// plus Klanten, Pipeline, Offertes, Klantcontracten en Facturen (gefilterd op dat bedrijf).
+// Zijbalk per weergave (1 dec 2026, aangepast 2 dec 2026 op vraag van Bram): Media en Solutions tonen
+// enkel de bovenste items en hun eigen sectie; Klanten, Pipeline, Offertes, contracten en Facturen horen bij Agency.
 //   npx tsx tests/zijbalk-weergave.test.ts
 import assert from 'node:assert/strict'
 import { sectieInWeergave, itemInWeergave, blijftZichtbaar, type WeergaveItem } from '../lib/bedrijven/zijbalk-weergave'
@@ -23,11 +23,15 @@ test('Agency: alles behalve de secties van Media en Solutions', () => {
   assert.deepEqual(zicht('alles'), ['boven', 'Klanten & legal', 'Financieel', 'Team & partners', 'Overig'])
 })
 
-test('Media en Solutions: bovenaan, de eigen sectie en klanten, pipeline, offertes, contracten, facturen', () => {
-  assert.deepEqual(zicht('nextgenmedia'), ['boven', 'Klanten & legal', 'NextGenMedia', 'Financieel'])
-  assert.deepEqual(items('nextgensolutions'), ['Command Center', 'Agenda', 'Klanten', 'Pipeline', 'Offertes', 'Klantcontracten', 'Projecten Solutions', 'Facturen'])
+test('Media en Solutions: enkel bovenaan en de eigen sectie', () => {
+  assert.deepEqual(zicht('nextgenmedia'), ['boven', 'NextGenMedia'])
+  assert.deepEqual(items('nextgensolutions'), ['Command Center', 'Agenda', 'Projecten Solutions'])
+  assert.deepEqual(items('nextgenmedia'), ['Command Center', 'Agenda', 'Projecten Media'])
   // Agency-zaken nooit in Media of Solutions.
-  for (const n of ['Algemene contracten', 'Omzetrapportage', 'Vesting', 'Personeel', 'Werkopdrachten']) assert.ok(!items('nextgensolutions').includes(n), n)
+  for (const n of ['Klanten', 'Pipeline', 'Offertes', 'Klantcontracten', 'Facturen', 'Algemene contracten', 'Omzetrapportage', 'Vesting', 'Personeel', 'Werkopdrachten']) {
+    assert.ok(!items('nextgensolutions').includes(n), n)
+    assert.ok(!items('nextgenmedia').includes(n), n)
+  }
 })
 
 test('vast aan één bedrijf: alles wat hij mag zien, zonder het andere bedrijf', () => {

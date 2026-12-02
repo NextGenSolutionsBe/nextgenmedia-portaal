@@ -2,10 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { ChevronLeft, ChevronRight, CalendarDays, CalendarRange, List, Loader2, X, ArrowUpDown, Eye, AlertTriangle, Filter, Search, StickyNote, Plus, Play, ChevronDown, Wallet, Send, CheckCircle2, Repeat, Trash2, Target, Car } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CalendarDays, CalendarRange, CalendarClock, List, Loader2, X, ArrowUpDown, Eye, AlertTriangle, Filter, Search, StickyNote, Plus, Play, ChevronDown, Wallet, Send, CheckCircle2, Repeat, Trash2, Target, Car } from 'lucide-react'
 import {
   vandaagBrussel, isDatum, ymVan, plusDagen, maandStart, maandEind, maandRooster, roosterBereik, weekBereik, shiftYM,
-  maandNaam, datumKort, DAGEN_KORT, euro, euro2, kort, pasFiltersToe, dagTotalen, sorteer, filtersActief,
+  maandNaam, datumKort, datumLang, DAGEN_KORT, euro, euro2, kort, pasFiltersToe, dagTotalen, sorteer, filtersActief,
   LEEG_FILTERS, PLANNER_STATUSSEN, STATUS_INFO, isMaandloos, FASEN, FASE_INFO, faseKpi, resultaat, maandKpi,
   TABS, tabVan, inTab, sorteerWerklijst, tabTellingen, rondeItems, maandOverzicht, omzetMeter, maandPerBedrijf,
   type Moment, type Filters, type Sortering, type Tab,
@@ -23,6 +23,10 @@ import { zoekVeld } from '@/lib/zoekveld'
 import { MaanddoelPerBedrijf, useMaanddoelen } from './maanddoel-bedrijf'
 import { pastBijFilter, BEDRIJF_FILTERS, type BedrijfFilter } from '@/lib/bedrijven/model'
 import { haalJson, uitGeheugen } from '@/lib/snel-laden'
+import { naVerplaatsen } from '@/lib/facturatie/verplaatsen'
+import { vindDubbels, kandidaatVan } from '@/lib/facturatie/dubbels'
+import { useGeenDubbel, DubbelBadge, type DubbelRegel } from '../dubbel'
+import { DatumMenu } from '../datum-snel'
 
 /**
  * Facturen = interne facturatieplanner en communicatietool. Het team geeft aan
@@ -64,8 +68,13 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
   // Kilometervergoeding op een factuur in Te factureren (autootje per regel).
   const [kmVoor, setKmVoor] = useState<Moment | null>(null)
   const kanKm = (m: Moment) => (m.bron === 'invoice' || m.bron === 'recurring') && tabVan(m) === 'te_factureren'
+  // Datum snel aanpassen in de lijst: enkel wat nog te factureren is (een verkeerde datum van een gefactureerd item zet je recht in het item zelf).
+  const kanDatum = (m: Moment) => (m.bron === 'invoice' || m.bron === 'recurring') && m.acties.kanVerplaatsen && tabVan(m) === 'te_factureren'
   const cache = useRef(new Map<string, Data>())
   const [versie, setVersie] = useState(0)
+  // Mogelijke dubbels: "Geen dubbel" onthouden, en de lijst desgewenst enkel daarop.
+  const geenDubbel = useGeenDubbel()
+  const [enkelDubbels, setEnkelDubbels] = useState(false)
   const startGeopend = useRef(false)
 
   // ── Welke periode laden? Ruim genoeg dat achterstallige items uit vorige
@@ -80,6 +89,8 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
     return { van, tot }
   }, [zicht.van, zicht.tot, vandaag, filters.van, filters.tot])
   const sleutel = `${bereik.van}|${bereik.tot}`
+  const sleutelRef = useRef(sleutel)
+  sleutelRef.current = sleutel
 
   const laad = useCallback(async (key: string, van: string, tot: string) => {
     const bekend = cache.current.get(key)
@@ -113,11 +124,24 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
   // "Alle nog te versturen" kijkt over alle maanden heen.
   const tabBasis = isMaandloos(tab) ? gefilterd : maandBasis
   const tellingen = useMemo(() => ({ ...tabTellingen(maandBasis), open_alle: gefilterd.filter((m) => tabVan(m) === 'te_factureren').length }), [maandBasis, gefilterd])
-  const lijst = useMemo(() => {
+  // Mogelijke dubbels over alles wat geladen is (alle bedrijven), enkel een waarschuwing.
+  const perId = useMemo(() => new Map(alleBedrijven.map((m) => [m.id, m])), [alleBedrijven])
+  const kandidaten = useMemo(() => alleBedrijven.filter((m) => m.bron === 'invoice' || m.bron === 'recurring').map(kandidaatVan), [alleBedrijven])
+  const dubbels = useMemo(() => vindDubbels(kandidaten, geenDubbel.paren), [kandidaten, geenDubbel.paren])
+  const dubbelRegels = useCallback((id: string): DubbelRegel[] => (dubbels.get(id) ?? []).flatMap((match) => {
+    const a = perId.get(match.met)
+    return a ? [{ match, ander: { klant: a.klant, datum: a.datum, bedrag_excl: a.bedrag_excl, titel: a.project, omschrijving: a.omschrijving, invoice_id: a.invoice_id } }] : []
+  }), [dubbels, perId])
+  const inTabLijst = useMemo(() => {
     let l = tabBasis.filter((m) => inTab(m, tab))
     if (!filters.toonGeannuleerd && tab !== 'alles') l = l.filter((m) => m.status !== 'geannuleerd' && m.status !== 'gecrediteerd')
+    return l
+  }, [tabBasis, tab, filters.toonGeannuleerd])
+  const aantalDubbel = useMemo(() => inTabLijst.filter((m) => dubbels.has(m.id)).length, [inTabLijst, dubbels])
+  const lijst = useMemo(() => {
+    const l = enkelDubbels ? inTabLijst.filter((m) => dubbels.has(m.id)) : inTabLijst
     return sortering ? sorteer(l, sortering) : tab === 'te_factureren' ? sorteerWerklijst(l) : sorteer(l, { veld: 'datum', richting: 'asc' })
-  }, [tabBasis, tab, sortering, filters.toonGeannuleerd])
+  }, [inTabLijst, enkelDubbels, dubbels, tab, sortering])
   // Totaalbalk: exact de zichtbare lijst (met zoeken en filters).
   const zichtbaarOpen = lijst.filter((m) => tabVan(m) === 'te_factureren')
   const zichtbaarOpenTotaal = Math.round(zichtbaarOpen.reduce((s, m) => s + m.bedrag_excl, 0) * 100) / 100
@@ -130,7 +154,8 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
   const lijstTotaal = lijst.filter((m) => m.status !== 'geannuleerd' && m.status !== 'gecrediteerd').reduce((s, m) => s + m.bedrag_excl, 0)
   const perDag = useMemo(() => { const m = new Map<string, Moment[]>(); for (const x of gefilterd.filter((y) => filters.toonGeannuleerd || (y.status !== 'geannuleerd' && y.status !== 'gecrediteerd'))) { const l = m.get(x.datum) ?? []; l.push(x); m.set(x.datum, l) } return m }, [gefilterd, filters.toonGeannuleerd])
   const totalen = useMemo(() => dagTotalen(gefilterd), [gefilterd])
-  const geselecteerdMoment = geselecteerd ? alle.find((m) => m.id === geselecteerd) ?? null : null
+  // Ook buiten de weergave (bv. de dubbel bij het andere bedrijf) blijft een gekozen item open.
+  const geselecteerdMoment = geselecteerd ? perId.get(geselecteerd) ?? null : null
   const typen = useMemo(() => [...new Set(alle.map((m) => m.type))].sort(), [alle])
   const verantwoordelijken = useMemo(() => [...new Set(alle.map((m) => m.verantwoordelijke).filter((v): v is string => !!v))].sort(), [alle])
   // Secundair: kosten en winst van de gekozen maand.
@@ -174,15 +199,47 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
     if (m) setGeselecteerd(m.id); else setGeavanceerd(startFactuur)
   }, [data, startFactuur])
 
+  // ── Datum aanpassen: meteen in de lijst (zonder alles opnieuw te laden), dan bewaren ──
+  // Lukt het bewaren niet, dan komt de oude datum terug. Enkel de datum en wat
+  // ervan afhangt verandert (lib/facturatie/verplaatsen.ts).
+  const pasMoment = useCallback((id: string, f: (x: Moment) => Moment) => {
+    setData((d) => {
+      if (!d) return d
+      const nd = { ...d, momenten: d.momenten.map((x) => (x.id === id ? f(x) : x)) }
+      // Andere periodes in het geheugen kennen de nieuwe datum niet: die laden opnieuw.
+      cache.current.clear(); cache.current.set(sleutelRef.current, nd)
+      return nd
+    })
+  }, [])
+  const verplaatsSnel = useCallback(async function verplaatsSnel(m: Moment, datum: string, ongedaan = false): Promise<boolean> {
+    if (!isDatum(datum) || datum === m.datum) return true
+    const terug = { datum: m.datum, maand: m.maand, status: m.status, verwacht_op: m.verwacht_op, acties: m.acties }
+    const na = naVerplaatsen(m, datum, vandaag)
+    pasMoment(m.id, (x) => naVerplaatsen(x, datum, vandaag))
+    try {
+      const r = await fetch('/api/admin/invoices/planner', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'verplaats', id: m.id, datum }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error((j as { error?: string }).error || 'Datum aanpassen mislukt')
+      if (ongedaan) toast.success('Datum teruggezet.')
+      else toast.success(`${m.klant}: gepland op ${datumLang(datum)}.`, { action: { label: 'Ongedaan maken', onClick: () => { void verplaatsSnel(na, terug.datum, true) } } })
+      return true
+    } catch (e) {
+      pasMoment(m.id, (x) => ({ ...x, ...terug }))
+      toast.error(e instanceof Error ? e.message : 'Datum aanpassen mislukt')
+      return false
+    }
+  }, [pasMoment, vandaag])
+
   // ── Acties vanuit kalender/oude detail (verplaatsen, annuleren …) ──
   const voerUit = useCallback(async (actie: Actie, m: Moment, extra?: { datum?: string }): Promise<boolean> => {
+    if (actie === 'verplaats' && extra?.datum && (m.bron === 'invoice' || m.bron === 'recurring')) return verplaatsSnel(m, extra.datum)
     setBezig(true)
     try {
       const r = await fetch('/api/admin/invoices/planner', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie, id: m.id, datum: extra?.datum }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Actie mislukt')
       toast.success(j.melding ?? 'Bijgewerkt.'); ververs(); return true
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Actie mislukt'); return false } finally { setBezig(false) }
-  }, [ververs])
+  }, [ververs, verplaatsSnel])
 
   // ── Verwijderen: meteen weg uit lijst, totalen en meter; daarna bewaard ──
   const verwijder = useCallback(async (m: Moment, bereik: VerwijderBereik) => {
@@ -205,7 +262,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
   const laatVallen = async (e: React.DragEvent, d: string) => {
     e.preventDefault(); setSleepDoel(null)
     const m = alle.find((x) => x.id === e.dataTransfer.getData('text/plain'))
-    if (m && sleepbaar(m) && m.datum !== d) await voerUit('verplaats', m, { datum: d })
+    if (m && sleepbaar(m) && m.datum !== d) await voerUit('verplaats', m, { datum: d })   // factuur of reeksmaand: meteen, zonder herladen
   }
 
   const ga = (richting: -1 | 1) => setAnker((a) => (weergave === 'week' ? plusDagen(a, 7 * richting) : `${shiftYM(ymVan(a), richting)}-01`))
@@ -334,6 +391,15 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
 
       {fout && <div className="card-base text-sm text-red-700 bg-red-50 border-red-100">Laden mislukt: {fout}</div>}
 
+      {/* ── Mogelijke dubbels: enkel een waarschuwing, nooit iets weg ── */}
+      {weergave === 'lijst' && (aantalDubbel > 0 || enkelDubbels) && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950 flex items-center gap-2 flex-wrap" role="status">
+          <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0" />
+          <span className="flex-1 min-w-[200px]">{aantalDubbel === 0 ? 'Geen mogelijke dubbels meer in deze lijst.' : aantalDubbel === 1 ? '1 item lijkt een dubbel van een ander item.' : `${aantalDubbel} items lijken een dubbel van een ander item.`} Open een item om te vergelijken.</span>
+          <button type="button" onClick={() => setEnkelDubbels((x) => !x)} className="btn-secondary text-xs !py-1">{enkelDubbels ? 'Toon alles' : 'Toon enkel die'}</button>
+        </div>
+      )}
+
       {/* ── Lijst ── */}
       {weergave === 'lijst' && (
         <div className="card-base p-0 overflow-hidden">
@@ -344,11 +410,12 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
               <div key={m.id} className={`flex items-stretch ${gef ? 'bg-[#f1f7f3] text-gray-900 shadow-[inset_3px_0_0_#166534]' : grijs ? 'bg-gray-50 text-gray-500' : 'bg-white'}`}>
                 <button type="button" onClick={() => bekijk(m)} className="flex-1 min-w-0 text-left px-3 py-3 space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0"><div className="font-semibold text-sm truncate"><BedrijfStip bedrijf={m.bedrijf} />{m.klant}</div><div className="text-xs truncate text-gray-600">{m.project ?? m.dienst ?? m.omschrijving ?? '—'}</div>{m.klant_referentie && <div className="text-[10.5px] font-semibold text-amber-800">Bestelbon {m.klant_referentie}</div>}</div>
+                    <div className="min-w-0"><div className="font-semibold text-sm truncate"><BedrijfStip bedrijf={m.bedrijf} />{m.klant}<DubbelBadge matches={dubbels.get(m.id)} /></div><div className="text-xs truncate text-gray-600">{m.project ?? m.dienst ?? m.omschrijving ?? '—'}</div>{m.klant_referentie && <div className="text-[10.5px] font-semibold text-amber-800">Bestelbon {m.klant_referentie}</div>}</div>
                     <div className="font-bold tabular-nums text-sm shrink-0">{euro2(m.bedrag_excl)}</div>
                   </div>
                   <div className="flex items-center gap-2 flex-wrap text-[11px]"><StatusBadge status={m.status} klein /><span>{datumNlKort(m.datum)}</span>{m.terugkerend && <Repeat className="h-3 w-3" aria-label="terugkerend" />}{!m.volledig && !gef && <span className="text-amber-700">gegevens ontbreken</span>}</div>
                 </button>
+                {kanDatum(m) && <DatumMenu datum={m.datum} vandaag={vandaag} onKies={(d) => { void verplaatsSnel(m, d) }} label={`Datum aanpassen voor ${m.klant}`} className="px-3 text-gray-700 hover:bg-gray-100"><CalendarClock className="h-4 w-4" /></DatumMenu>}
                 {kanKm(m) && <button type="button" onClick={() => setKmVoor(m)} className="px-3 text-gray-700 hover:bg-gray-100" aria-label={`Kilometers toevoegen voor ${m.klant}`} title="Kilometers toevoegen"><AutoPlus /></button>}
                 {(m.bron === 'invoice' || m.bron === 'recurring') && <button type="button" onClick={() => setTeVerwijderen(m)} className="px-3 text-red-600 hover:bg-red-50" aria-label={`${m.klant} verwijderen`}><Trash2 className="h-4 w-4" /></button>}
               </div>
@@ -372,8 +439,13 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
               {lijst.length === 0 && <tr><td colSpan={7}><LeegLijst tab={tab} onNieuw={() => setWizard({ datum: vandaag })} /></td></tr>}
               {lijst.map((m) => { const gef = tabVan(m) === 'gefactureerd'; const grijs = !tabVan(m); return (
                 <tr key={m.id} onClick={() => bekijk(m)} className={`cursor-pointer border-b ${gef ? 'bg-[#f1f7f3] text-gray-900 border-gray-100 shadow-[inset_3px_0_0_#166534] hover:bg-[#e7f1ea]' : grijs ? 'bg-gray-50 text-gray-500 border-gray-100 hover:bg-gray-100' : 'bg-white border-gray-100 hover:bg-gray-100'}`}>
-                  <td className="px-3 py-2.5 whitespace-nowrap tabular-nums">{datumNlKort(m.datum)}</td>
-                  <td className="px-3 py-2.5 font-medium truncate" title={m.klant}><BedrijfStip bedrijf={m.bedrijf} />{m.klant}</td>
+                  <td className="px-3 py-2.5 whitespace-nowrap tabular-nums">
+                    {kanDatum(m)
+                      ? <DatumMenu datum={m.datum} vandaag={vandaag} onKies={(d) => { void verplaatsSnel(m, d) }} label={`Datum aanpassen voor ${m.klant}`}
+                          className="group inline-flex items-center gap-1 rounded-md -mx-1 px-1 py-0.5 hover:bg-white hover:ring-1 hover:ring-gray-300">{datumNlKort(m.datum)}<CalendarClock className="h-3 w-3 text-gray-400 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" /></DatumMenu>
+                      : datumNlKort(m.datum)}
+                  </td>
+                  <td className="px-3 py-2.5 font-medium truncate" title={m.klant}><BedrijfStip bedrijf={m.bedrijf} />{m.klant}<DubbelBadge matches={dubbels.get(m.id)} /></td>
                   <td className="px-3 py-2.5 truncate" title={m.project ?? m.dienst ?? ''}><span className="text-gray-600">{m.project ?? m.dienst ?? '—'}</span>{m.terugkerend && <Repeat className={`h-3 w-3 inline ml-1 -mt-0.5 ${gef ? 'text-gray-500' : 'text-purple-700'}`} aria-label="terugkerend" />}</td>
                   <td className="px-3 py-2.5 truncate" title={m.omschrijving ?? ''}><span className="text-gray-600">{m.omschrijving ?? '—'}</span>{m.opmerking && <StickyNote className="h-3 w-3 inline ml-1 -mt-0.5 text-amber-500" aria-label="interne notitie" />}{m.extern_nr && <span className="ml-1 text-[11px] text-gray-500">· nr {m.extern_nr}</span>}{m.klant_referentie && <span className="ml-1.5 inline-flex rounded-full bg-amber-100 text-amber-900 px-1.5 py-0.5 text-[10.5px] font-semibold" title="Bestelbonnummer">Bestelbon {m.klant_referentie}</span>}</td>
                   <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{euro2(m.bedrag_excl)}</td>
@@ -430,8 +502,8 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
                   </button>
                   <div className="hidden sm:flex flex-col gap-0.5 mt-1">
                     {toon.map((m) => (
-                      <button key={m.id} type="button" onClick={() => bekijk(m)} title={`${kort(m)} · ${STATUS_INFO[m.status].label}`} draggable={sleepbaar(m)} onDragStart={(e) => sleepStart(e, m)}
-                        className={`text-left text-[10.5px] leading-tight px-1.5 py-0.5 rounded border truncate ${STATUS_INFO[m.status].cls} ${sleepbaar(m) ? 'cursor-grab' : ''}`}>{kort(m)}</button>
+                      <button key={m.id} type="button" onClick={() => bekijk(m)} title={`${kort(m)} · ${STATUS_INFO[m.status].label}${dubbels.has(m.id) ? ' · lijkt een dubbel' : ''}`} draggable={sleepbaar(m)} onDragStart={(e) => sleepStart(e, m)}
+                        className={`text-left text-[10.5px] leading-tight px-1.5 py-0.5 rounded border truncate ${STATUS_INFO[m.status].cls} ${sleepbaar(m) ? 'cursor-grab' : ''} ${dubbels.has(m.id) ? 'ring-1 ring-amber-400' : ''}`}>{dubbels.has(m.id) && <AlertTriangle className="h-2.5 w-2.5 inline -mt-0.5 mr-0.5 text-amber-600" aria-label="lijkt een dubbel" />}{kort(m)}</button>
                     ))}
                     {meer > 0 && <button type="button" onClick={() => setDag(d)} className="text-[10.5px] text-gray-500 hover:text-black text-left px-1.5">+{meer} meer</button>}
                   </div>
@@ -440,7 +512,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
               )
             })}
           </div>
-          <p className="px-3 py-2 text-[11px] text-gray-500 hidden sm:block">Sleep een item naar een andere dag om de geplande facturatiedatum te verplaatsen.</p>
+          <p className="px-3 py-2 text-[11px] text-gray-500 hidden sm:block">Sleep een item naar een andere dag om de geplande facturatiedatum te verplaatsen.{dubbels.size > 0 ? ' Een oranje rand = lijkt een dubbel.' : ''}</p>
         </div>
       )}
       {weergave === 'week' && (
@@ -457,8 +529,8 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
                   </button>
                   <div className="space-y-1">
                     {items.map((m) => (
-                      <button key={m.id} type="button" onClick={() => bekijk(m)} draggable={sleepbaar(m)} onDragStart={(e) => sleepStart(e, m)} className={`w-full text-left rounded-lg border px-2 py-1.5 ${STATUS_INFO[m.status].cls}`}>
-                        <div className="text-xs font-medium truncate">{m.klant}</div><div className="text-[10.5px] truncate">{euro(m.bedrag_excl)} · {m.project ?? m.dienst ?? m.type}</div>
+                      <button key={m.id} type="button" onClick={() => bekijk(m)} draggable={sleepbaar(m)} onDragStart={(e) => sleepStart(e, m)} className={`w-full text-left rounded-lg border px-2 py-1.5 ${STATUS_INFO[m.status].cls} ${dubbels.has(m.id) ? 'ring-1 ring-amber-400' : ''}`}>
+                        <div className="text-xs font-medium truncate">{dubbels.has(m.id) && <AlertTriangle className="h-3 w-3 inline -mt-0.5 mr-0.5 text-amber-600" aria-label="lijkt een dubbel" />}{m.klant}</div><div className="text-[10.5px] truncate">{euro(m.bedrag_excl)} · {m.project ?? m.dienst ?? m.type}</div>
                       </button>
                     ))}
                     {items.length === 0 && <div className="text-[11px] text-gray-300">—</div>}
@@ -502,6 +574,8 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
       {dag && <DagPaneel datum={dag} momenten={perDag.get(dag) ?? []} onSluit={() => setDag(null)} onKies={(m) => { setDag(null); bekijk(m) }} onNieuw={(d) => { setDag(null); setWizard({ datum: d }) }} />}
       {geselecteerdMoment && (geselecteerdMoment.bron === 'invoice' || geselecteerdMoment.bron === 'recurring'
         ? <ItemDetail key={geselecteerdMoment.id} moment={geselecteerdMoment} onSluit={() => setGeselecteerd(null)} onGewijzigd={ververs}
+            vandaag={vandaag} onDatum={(d) => verplaatsSnel(geselecteerdMoment, d)}
+            dubbels={dubbelRegels(geselecteerdMoment.id)} onBekijkDubbel={(id) => setGeselecteerd(id)} onGeenDubbel={(paar) => { void geenDubbel.zet(paar) }}
             onBewerk={(id) => { setGeselecteerd(null); setWizard({ invoiceId: id }) }}
             onEigenArtikelen={(m) => { setGeselecteerd(null); setWizard({ recurringMaand: { recurring_id: m.bronId, maand: m.maand, momentId: m.id } }) }}
             onGeavanceerd={(id) => { setGeselecteerd(null); setGeavanceerd(id) }}
@@ -512,11 +586,12 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
           invoiceId={'invoiceId' in wizard ? wizard.invoiceId : null}
           recurringMaand={'recurringMaand' in wizard ? wizard.recurringMaand : null}
           standaardDatum={'datum' in wizard ? wizard.datum : undefined}
+          bestaande={kandidaten} genegeerd={geenDubbel.paren}
           onClose={() => setWizard(null)} onSaved={(id, datum) => opgeslagen(id, datum)} />
       )}
       {geavanceerd && <FactuurEditor invoiceId={geavanceerd} onClose={() => setGeavanceerd(null)} onSaved={() => ververs()} />}
       {teVerwijderen && <VerwijderDialoog m={teVerwijderen} onAnnuleer={() => setTeVerwijderen(null)} onBevestig={(bereik) => verwijder(teVerwijderen, bereik)} />}
-      {ronde && <Facturatieronde items={ronde} onSluit={() => { setRonde(null); ververs() }} onGewijzigd={ververs} />}
+      {ronde && <Facturatieronde items={ronde} onSluit={() => { setRonde(null); ververs() }} onGewijzigd={ververs} dubbels={dubbelRegels} />}
     </div>
   )
 }

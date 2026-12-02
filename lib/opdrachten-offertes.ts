@@ -34,7 +34,7 @@ async function leesOfferte(admin: Admin, id: string): Promise<OfferteRij | null>
   return (data ?? null) as OfferteRij | null
 }
 
-/** De kaart naar Offerte gestuurd zetten (enkel vanuit Opvolging). Ontbreekt er iets, dan zegt een notitie wat. */
+/** De kaart naar Offerte gestuurd zetten (enkel vanuit Opvolging). Niets is verplicht: ontbreekt er iets, dan zegt de notitie wat nog aan te vullen is. */
 async function naarOfferte(admin: Admin, kaartId: string, o: OfferteRij, auteur: Auteur): Promise<boolean> {
   const { data } = await admin.from('opdrachten').select('id, status, client_id, klant_vrij, diensten, btw_nummer').eq('id', kaartId).maybeSingle()
   const k = data as { id: string; status: OpdrachtStatus; client_id: string | null; klant_vrij: string | null; diensten: string[] | null; btw_nummer: string | null } | null
@@ -51,7 +51,7 @@ async function naarOfferte(admin: Admin, kaartId: string, o: OfferteRij, auteur:
     btw = (c as { btw_nummer?: string | null } | null)?.btw_nummer ?? btw
   }
   const mist = ontbreektVoorFase('offerte', { naam, btw, diensten: k.diensten ?? [] })
-  await voegNotitieToe(admin, k.id, `Offerte "${o.titel}": de kaart staat nu in Offerte gestuurd.${mist.length ? ` Vul nog aan: ${mist.join(', ')}.` : ''}`, 'systeem', auteur).catch(() => null)
+  await voegNotitieToe(admin, k.id, `Offerte "${o.titel}": de kaart staat nu in Offerte gestuurd.${mist.length ? ` Nog aan te vullen: ${mist.join(', ')}.` : ''}`, 'systeem', auteur).catch(() => null)
   return true
 }
 

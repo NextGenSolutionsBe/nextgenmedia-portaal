@@ -307,9 +307,8 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
   // Hoort een item in deze weergave? Wie aan één bedrijf vastzit, houdt zijn items zoals ze waren.
 
   // Weergave Agency: alles behalve de secties van NextGenMedia en NextGenSolutions (30 nov 2026).
-  // Weergave Media of Solutions (2 dec 2026): bovenaan Command Center, Agenda en Meeting Inplanner,
-  // de sectie van dat bedrijf, en Klanten, Pipeline, Offertes, Klantcontracten en Facturen (gefilterd
-  // op dat bedrijf). Personeel, vesting en de rest van Agency niet. Wie aan één bedrijf vastzit, houdt alles.
+  // Weergave Media of Solutions (2 dec 2026): enkel Command Center, Agenda, Meeting Inplanner en de
+  // sectie van dat bedrijf. Wie aan één bedrijf vastzit, houdt alles.
   const sectiesVoor = (filter: BedrijfFilter) => SECTIONS
     .filter((s) => sectieInWeergave(s, filter, bedrijfVast))
     .map((s) => ({
@@ -321,7 +320,10 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
         .map((it, i) => [it, i] as const).sort((a, b) => (volgordeVan(a[0]) - volgordeVan(b[0])) || (a[1] - b[1])).map(([it]) => it),
     }))
     .filter((s) => s.items.length > 0)
-  const visibleSections = sectiesVoor(bedrijfFilter)
+  // De weergave verandert meteen bij een klik (2 dec 2026): niet wachten op de server om de zijbalk om te zetten.
+  const [weergave, setWeergave] = useState<BedrijfFilter>(bedrijfFilter)
+  useEffect(() => { setWeergave(bedrijfFilter) }, [bedrijfFilter])
+  const visibleSections = sectiesVoor(weergave)
   // Per weergave de links in de zijbalk: de schakelaar weet zo of de huidige pagina in de nieuwe weergave staat.
   const linksPerWeergave = Object.fromEntries(
     (['alles', 'nextgenmedia', 'nextgensolutions'] as BedrijfFilter[]).map((f) => [f, sectiesVoor(f).flatMap((s) => s.items.flatMap((it) => [it.href, ...(it.children ?? []).map((c) => c.href)]))]),
@@ -432,7 +434,7 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
           </Link>
         )}
 
-        <BedrijfSchakelaar huidig={bedrijfFilter} vast={bedrijfVast} links={linksPerWeergave} />
+        <BedrijfSchakelaar huidig={bedrijfFilter} vast={bedrijfVast} links={linksPerWeergave} onKies={setWeergave} />
 
         {/* Navigation */}
         <nav className="flex-1 px-3 py-3 overflow-y-auto no-scrollbar">

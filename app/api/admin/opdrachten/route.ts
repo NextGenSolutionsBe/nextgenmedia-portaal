@@ -628,7 +628,7 @@ export async function PATCH(req: NextRequest) {
       if (kolomVan(s) === 'offerte' && patch.offerte_via && !('offerte_op' in b)) patch.offerte_op = vandaagISO()
     }
 
-    // Handmatig naar Offerte gestuurd of verder: naam, btw-nummer en dienst moeten er zijn.
+    // Handmatig naar Offerte gestuurd of verder: niets verplicht (controleerVerplicht zet enkel een btw-nummer bij de klant).
     if ('status' in b && oud && kolomVan(String(patch.status)) !== kolomVan(String(oud.status))) {
       const { data: huidig } = await admin.from('opdrachten').select('client_id, klant_vrij, diensten, btw_nummer').eq('id', id).maybeSingle()
       const h = (huidig ?? {}) as { client_id?: string | null; klant_vrij?: string | null; diensten?: string[] | null; btw_nummer?: string | null }

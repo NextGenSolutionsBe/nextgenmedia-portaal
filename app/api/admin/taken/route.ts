@@ -40,7 +40,8 @@ export async function GET(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     if (req.nextUrl.searchParams.get('opties') === '1') {
       const o = await leadTaakOpties(admin, user.email ?? null)
-      // In ClickUp staat soms een ander adres dan de login (bv. info@): dan op voornaam.
+      // Wie ben ik: eerst de persoon die aan mijn account hangt, dan op voornaam (login is soms info@).
+      if (!o.ik) o.ik = (await persoonVanGebruiker(admin, user.id).catch(() => null))?.id ?? null
       if (!o.ik) {
         const ident = await leesAdminIdentiteit().catch(() => null)
         o.ik = ident?.naam ? kiesClickupLid(o.leden, { naam: ident.naam }) : null

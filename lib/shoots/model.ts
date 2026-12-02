@@ -257,15 +257,24 @@ export function shootOntvangers(betrokkenen: Betrokkene[], klant?: { email?: str
 /** Standaard aangevinkt: iedereen bij "Wie is erbij" (niet het algemene klantadres). */
 export const standaardShootKeuze = (lijst: Ontvanger[]) => lijst.filter((o) => o.soort !== 'klantadres').map((o) => o.email)
 
-export function shootMail(s: { titel?: string | null; klant?: string | null; datum: string; start?: string | null; einde?: string | null; locaties: ShootLocatie[] }): { onderwerp: string; tekst: string; knop: string } {
+export function shootMail(s: { titel?: string | null; klant?: string | null; datum: string; start?: string | null; einde?: string | null; locaties: ShootLocatie[]; status?: ShootStatus | null }): { onderwerp: string; tekst: string; knop: string } {
   const naam = shootNaam(s)
   const wanneer = [datumLang(s.datum), tijdBereik(s.start, s.einde) ? `van ${tijdBereik(s.start, s.einde).replace(' – ', ' tot ')}` : ''].filter(Boolean).join(', ')
-  const waar = s.locaties.length === 1 ? `\nWe spreken af op ${[s.locaties[0].naam, s.locaties[0].adres].filter((x, i, l) => x && l.indexOf(x) === i).join(', ')}.`
-    : s.locaties.length > 1 ? `\nWe draaien op ${s.locaties.length} locaties: ${s.locaties.map((l) => l.naam).join(', ')}.` : ''
+  const plek = (l: ShootLocatie) => [l.naam, l.adres].filter((x, i, a) => x && a.indexOf(x) === i).join(', ')
+  // Adressen voluit: in de mail worden ze een link naar de kaart.
+  const waar = s.locaties.length === 1 ? `\nWe spreken af op ${plek(s.locaties[0])}.`
+    : s.locaties.length > 1 ? `\nWe draaien op ${s.locaties.length} locaties:\n${s.locaties.map((l) => `- ${plek(l)}`).join('\n')}` : ''
+  if (s.status === 'geannuleerd') {
+    return {
+      onderwerp: `Geannuleerd: ${naam}${s.datum ? ` (${datumKort(s.datum)})` : ''}`,
+      tekst: `Beste [voornaam],\n\nDe shoot ${naam}${wanneer ? ` op ${wanneer}` : ''} gaat niet door. Opent je agenda de bijlage, dan verdwijnt de afspraak vanzelf.\n\nWe nemen contact op voor een nieuw moment.\n\nMet vriendelijke groet,\nNextGenMedia`,
+      knop: 'Shootplan bekijken',
+    }
+  }
   return {
     onderwerp: `Shootplan: ${naam}${s.datum ? ` (${datumKort(s.datum)})` : ''}`,
-    tekst: `Beste [voornaam],\n\nHier is het plan voor ${naam}${wanneer ? ` op ${wanneer}` : ''}.${waar}\n\nVia de knop zie je alles: het programma per uur, de adressen, wie er is en wat je meebrengt. De link toont altijd de laatste versie, dus wijzigt er nog iets, dan zie je dat meteen.\n\nTot dan!\nNextGenMedia`,
-    knop: 'Shootplan bekijken',
+    tekst: `Beste [voornaam],\n\nHier is het plan voor ${naam}${wanneer ? ` op ${wanneer}` : ''}.${waar}\n\nVia de knop zie je alles: het programma per uur, de adressen, wie er is en wat je meebrengt. Klopt alles voor jou? Bevestig de shoot daar met één klik.\n\nDe shoot zit ook als afspraak in de bijlage, zo staat hij meteen in je agenda. Wijzigt er nog iets, dan zie je via de knop altijd de laatste versie.\n\nTot dan!\nNextGenMedia`,
+    knop: 'Shootplan bekijken en bevestigen',
   }
 }
 
@@ -289,11 +298,41 @@ export function naarVoorstel(antwoord: string): ShootVoorstel | null {
 
 /**
  * Het voorstel over het huidige plan leggen. Wat de AI vond, komt erin; wat de
- * AI leeg liet, blijft zoals het stond. Mensen worden aangevuld, nooit gewist.
- * Status en briefing blijven altijd van het scherm.
+ * AI leeg liet, blijft zoals het stond. Niets wordt gewist: mensen en locaties
+ * worden aangevuld (een adres, contact of telefoon die er al stond blijft),
+ * paklijst en shotlist krijgen de nieuwe punten erbij. Heeft het voorstel geen
+ * uren en het plan wel (bv. het vak dat je in de week sleepte), dan blijven de
+ * uren. Status en briefing blijven altijd van het scherm.
  */
 export function voegVoorstelSamen(huidig: ShootPlan, v: ShootPlan): ShootPlan {
-  const of = <T,>(nieuw: T[], oud: T[]) => (nieuw.length ? nieuw : oud)
+  const laag = (x: string) => x.trim().toLowerCase()
+  const lijstErbij = (oud: string[], nieuw: string[]) => {
+    const al = new Set(oud.map(laag))
+    return [...oud, ...nieuw.filter((x) => { const k = laag(x); if (!k || al.has(k)) return false; al.add(k); return true })]
+  }
+  const vProgramma = v.programma.map((p) => ({ ...p }))
+  const locaties = huidig.locaties.map((l) => ({ ...l }))
+  for (const l of v.locaties) {
+    const al = locaties.find((x) => laag(x.naam) === laag(l.naam) || (!!l.adres && laag(x.adres) === laag(l.adres)))
+    if (!al) { locaties.push({ ...l }); continue }
+    if (!al.adres && l.adres) al.adres = l.adres
+    if (!al.contact && l.contact) al.contact = l.contact
+    if (!al.telefoon && l.telefoon) al.telefoon = l.telefoon
+    if (!al.notitie && l.notitie) al.notitie = l.notitie
+    // Het programma van het voorstel noemt de locatie zoals ze er al stond.
+    if (al.naam !== l.naam) for (const p of vProgramma) if (laag(p.locatie) === laag(l.naam)) p.locatie = al.naam
+  }
+  let programma = vProgramma.length ? vProgramma : huidig.programma
+  if (vProgramma.length && !vProgramma.some((p) => p.van) && huidig.programma.some((p) => p.van)) {
+    // Geen uren in het voorstel: de uren van het plan blijven, een leeg vak krijgt wat er gebeurt.
+    const rest = [...vProgramma]
+    programma = huidig.programma.map((p) => {
+      if (p.wat.trim() || p.locatie.trim() || !rest.length) return { ...p }
+      const x = rest.shift()!
+      return { ...p, wat: x.wat, locatie: x.locatie, wie: p.wie || x.wie }
+    })
+    programma = sorteerProgramma([...programma, ...rest])
+  }
   const voornaam = (n: string) => n.trim().toLowerCase().split(/\s+/)[0] ?? ''
   // Dezelfde persoon: zelfde e-mail, zelfde naam, of "Bram" tegenover "Bram Reinquin" zolang de e-mailadressen niet botsen.
   const zelfde = (a: Betrokkene, b: Betrokkene) => {
@@ -317,11 +356,11 @@ export function voegVoorstelSamen(huidig: ShootPlan, v: ShootPlan): ShootPlan {
     titel: v.titel || huidig.titel,
     datum: v.datum || huidig.datum,
     doel: v.doel || huidig.doel,
-    locaties: of(v.locaties, huidig.locaties),
-    programma: of(v.programma, huidig.programma),
+    locaties,
+    programma,
     betrokkenen,
-    paklijst: of(v.paklijst, huidig.paklijst),
-    shotlist: of(v.shotlist, huidig.shotlist),
+    paklijst: lijstErbij(huidig.paklijst, v.paklijst),
+    shotlist: lijstErbij(huidig.shotlist, v.shotlist),
     praktisch: v.praktisch || huidig.praktisch,
   }
 }

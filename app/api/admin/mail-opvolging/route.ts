@@ -7,6 +7,8 @@ import { safeMessage } from '@/lib/api-error'
 import { laadOpvolgingen, syncStand } from '@/lib/mail-opvolging/server'
 import { leesMailEnAgenda } from '@/lib/mail-opvolging/sync-server'
 import { moetOpvolgen } from '@/lib/mail-opvolging/regels'
+import { vastVoor, magKaartZien } from '@/lib/bedrijven/afscherming-server'
+import { bedrijfVanKaart } from '@/lib/opdrachten-kanban'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -22,16 +24,26 @@ const UUID = /^[0-9a-f-]{36}$/i
  */
 export async function GET(req: NextRequest) {
   try {
-    if (!(await magIk('opdrachten', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const ik = await magIk('opdrachten', 'bekijken')
+    if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
     const id = req.nextUrl.searchParams.get('opdracht')
     if (id) {
       if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
+      // Vast aan één bedrijf: enkel kaarten van dat bedrijf (zelfde regel als het kaartvenster).
+      if (!(await magKaartZien(ik.userId, id))) return NextResponse.json({ error: 'Niet gevonden' }, { status: 404 })
       const [lijst, stand] = await Promise.all([laadOpvolgingen(admin, { opdrachtId: id }), syncStand(admin)])
       const p = lijst[0] ?? null
       return NextResponse.json({ opvolging: p?.opvolging ?? null, gebeurtenissen: (p?.gebeurtenissen ?? []).slice(-25).reverse(), actief: !!p, stand })
     }
-    const lijst = await laadOpvolgingen(admin)
+    const [alle, vast] = await Promise.all([laadOpvolgingen(admin), vastVoor(ik.userId)])
+    let lijst = alle
+    if (vast) {
+      const ids = alle.map((x) => x.project.id)
+      const { data } = ids.length ? await admin.from('opdrachten').select('id, merk, bedrijf, diensten').in('id', ids) : { data: [] }
+      const van = new Set(((data ?? []) as { id: string; merk: string | null; bedrijf: string | null; diensten: string[] | null }[]).filter((k) => bedrijfVanKaart(k) === vast).map((k) => k.id))
+      lijst = alle.filter((x) => van.has(x.project.id))
+    }
     return NextResponse.json({
       items: lijst.filter((x) => x.opvolging && x.opvolging.status !== 'wacht_op_klant').map((x) => ({ opdracht_id: x.project.id, status: x.opvolging!.status, dringend: x.opvolging!.dringend, tekst: x.opvolging!.tekst, telt: moetOpvolgen(x.opvolging) })),
     })

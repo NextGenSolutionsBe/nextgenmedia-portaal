@@ -116,7 +116,9 @@ export function bouwFeiten(facturen: RuweFactuur[], regels: RuweRegel[], reeksen
 
   const reeksMap = new Map(reeksen.map((r) => [r.id, r]))
   for (const m of maanden) {
-    if (String(m.status) !== 'verstuurd' || m.invoice_id || m.verwijderd_op) continue
+    // Gefactureerde maand zonder eigen factuur. Een oude rij met status 'betaald' of 'gefactureerd' telt ook (zoals in Facturen).
+    const st = String(m.status ?? '').toLowerCase()
+    if (!['verstuurd', 'gefactureerd', 'betaald'].includes(st) || m.invoice_id || m.verwijderd_op) continue
     const r = reeksMap.get(m.recurring_id); if (!r) continue
     const maand = m.month.slice(0, 7)
     const bedrag = m.amount_excl !== null && m.amount_excl !== undefined ? c(m.amount_excl) : c(r.amount_excl)
@@ -126,7 +128,7 @@ export function bouwFeiten(facturen: RuweFactuur[], regels: RuweRegel[], reeksen
     const delen = eigen.length && somRegels === bedrag
       ? eigen.map((x) => ({ sleutel: x.id, cent: regelCent(x), dienst: dienstVan(x, r.service_slug), tekst: x.artikel || x.omschrijving || r.description || 'Maandelijkse facturatie' }))
       : [{ sleutel: '0', cent: bedrag, dienst: dienstVan(null, r.service_slug), tekst: r.description || 'Maandelijkse facturatie' }]
-    const betaald = !!m.betaald_op
+    const betaald = !!m.betaald_op || st === 'betaald'
     delen.forEach((d) => {
       uit.push({
         sleutel: `rec:${r.id}:${maand}:${d.sleutel}`, factuur: `rec:${r.id}:${maand}`, invoice_id: null, recurring_id: r.id, ref: m.extern_factuurnummer ?? null,
@@ -150,8 +152,16 @@ const maandRange = (y: number, m: number, n = 1): Periode => {
 }
 const MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december']
 
-/** preset: deze_maand | vorige_maand | dit_kwartaal | vorig_kwartaal | dit_jaar | vorig_jaar | laatste_12 | maand:YYYY-MM | kwartaal:YYYY-Qn | jaar:YYYY | aangepast:YYYY-MM-DD:YYYY-MM-DD */
-export function periodeVan(preset: string, vandaag: string): Periode {
+/**
+ * preset: deze_maand | vorige_maand | dit_kwartaal | vorig_kwartaal | dit_jaar | vorig_jaar | laatste_12 | alles | maand:YYYY-MM | kwartaal:YYYY-Qn | jaar:YYYY | aangepast:YYYY-MM-DD:YYYY-MM-DD
+ * 'alles' = van de eerste tot de laatste factuur (`bereik`), anders van 2000 tot vandaag.
+ */
+export function periodeVan(preset: string, vandaag: string, bereik?: { van: string; tot: string } | null): Periode {
+  if (preset === 'alles') {
+    const tot = bereik?.tot && bereik.tot > vandaag ? bereik.tot : vandaag
+    const van = bereik?.van && bereik.van < tot ? bereik.van : bereik?.van ? tot : '2000-01-01'
+    return { van, tot, label: 'Alles' }
+  }
   const y = Number(vandaag.slice(0, 4)), m = Number(vandaag.slice(5, 7)), q = Math.ceil(m / 3)
   const kw = (yy: number, qq: number): Periode => ({ ...maandRange(yy, (qq - 1) * 3 + 1, 3), label: `Q${qq} ${yy}` })
   const ma = (yy: number, mm: number): Periode => ({ ...maandRange(yy, mm), label: `${MAANDEN[mm - 1]} ${yy}` })

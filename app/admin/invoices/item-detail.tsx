@@ -5,7 +5,10 @@ import Link from 'next/link'
 import { toast } from 'sonner'
 import { Loader2, Pencil, CheckCircle2, RotateCcw, CalendarClock, Ban, Wallet, ChevronDown, ChevronRight, Paperclip, Trash2, Repeat, History, ExternalLink, Copy } from 'lucide-react'
 import { Bevestig, INP } from '@/app/admin/instellingen/ui'
-import { datumLang, datumNl, euro2, isDatum, tabVan, type Moment } from '@/lib/facturatie/planner-model'
+import { datumLang, datumNl, euro2, tabVan, vandaagBrussel, type Moment } from '@/lib/facturatie/planner-model'
+import { naVerplaatsen } from '@/lib/facturatie/verplaatsen'
+import { SnelleDatumKnoppen } from './datum-snel'
+import { DubbelMelding, type DubbelRegel } from './dubbel'
 import { Lade, StatusBadge } from './planner/planner-detail'
 import { ReeksBewerken } from './planner/reeks-bewerken'
 import { ItemInhoud, KopieerKnop, factuurTekst, laadItem, type ItemData } from './item-inhoud'
@@ -19,8 +22,15 @@ import { heeftKilometers } from '@/lib/facturen/regels'
  * dagelijks nodig hebt (kopiëren, aanpassen, markeren als gefactureerd);
  * datum, kosten en historiek staan eronder als secundaire details.
  */
-export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArtikelen, onGeavanceerd, onVerwijder }: {
+export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArtikelen, onGeavanceerd, onVerwijder, vandaag = vandaagBrussel(), onDatum, dubbels = [], onBekijkDubbel, onGeenDubbel }: {
   moment: Moment
+  vandaag?: string
+  /** Datum aanpassen: de lijst past meteen aan en bewaart op de achtergrond (true = bewaard). */
+  onDatum?: (datum: string) => Promise<boolean>
+  /** Mogelijke dubbels van dit item (enkel een waarschuwing). */
+  dubbels?: DubbelRegel[]
+  onBekijkDubbel?: (id: string) => void
+  onGeenDubbel?: (paar: string) => void
   onSluit: () => void
   onGewijzigd: () => void
   onBewerk: (invoiceId: string) => void
@@ -36,8 +46,6 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
   // Kilometervergoeding nagekeken (per item: wisselt het item, dan opnieuw vinken).
   const [kmVoor, setKmVoor] = useState<string | null>(null)
   const [vraag, setVraag] = useState<'heropen' | 'annuleer' | null>(null)
-  const [verplaats, setVerplaats] = useState(false)
-  const [nieuweDatum, setNieuweDatum] = useState(moment.datum)
   const [meer, setMeer] = useState(false)
   const [kosten, setKosten] = useState(false)
   const [reeks, setReeks] = useState(false)
@@ -62,6 +70,17 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
       if (!r.ok) { if (j.code === 'nummer_bezet') { setAangeraakt(false); void nummerOpnieuw() } throw new Error(j.error || 'Actie mislukt') }
       toast.success(j.melding ?? melding); onGewijzigd(); await laad(); return true
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Actie mislukt'); return false } finally { setBezig(false) }
+  }
+
+  // Datum aanpassen: meteen zichtbaar, de server bewaart op de achtergrond; lukt dat niet, dan terug.
+  const zetDatum = async (d: string) => {
+    if (d === moment.datum) return
+    if (!onDatum) { await actie('verplaats', { datum: d }, 'Datum aangepast.'); return }
+    const vorig = data ? { status: data.status, datum: data.detail.datum } : null
+    const na = naVerplaatsen(moment, d, vandaag)
+    setData((x) => (x ? { ...x, status: na.status, detail: { ...x.detail, datum: d } } : x))
+    const ok = await onDatum(d)
+    if (!ok && vorig) setData((x) => (x ? { ...x, status: vorig.status, detail: { ...x.detail, datum: vorig.datum } } : x))
   }
 
   const status = data?.status ?? moment.status
@@ -102,6 +121,15 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
             {isReeksMaand && tab === 'te_factureren' && <button type="button" onClick={() => onEigenArtikelen(moment)} className="btn-secondary text-sm" title="Extra kilometers of kosten enkel voor deze maand"><Pencil className="h-4 w-4" />Artikelen voor deze maand aanpassen</button>}
             <button type="button" onClick={() => onVerwijder(moment)} className="btn-secondary text-sm text-red-600 hover:border-red-300"><Trash2 className="h-4 w-4" />Verwijderen</button>
           </div>
+
+          <DubbelMelding regels={dubbels} onBekijk={onBekijkDubbel} onGeenDubbel={onGeenDubbel} />
+
+          {moment.acties.kanVerplaatsen && (
+            <div className="rounded-xl border border-gray-200 bg-white p-3 space-y-2">
+              <div className="text-xs text-gray-600 inline-flex items-center gap-1.5"><CalendarClock className="h-3.5 w-3.5" />Gepland op <b className="text-gray-900 font-semibold">{datumLang(moment.datum)}</b></div>
+              <SnelleDatumKnoppen huidig={moment.datum} vandaag={vandaag} onKies={(d) => { void zetDatum(d) }} />
+            </div>
+          )}
 
           {(status === 'wacht_op_contract' || status === 'contract_vervallen') && (
             <div className={`rounded-xl border p-3 text-sm flex items-start justify-between gap-3 flex-wrap ${status === 'wacht_op_contract' ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-gray-200 bg-gray-50 text-gray-700'}`}>
@@ -174,11 +202,10 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
 
           {/* Secundair: planning, kosten en historiek */}
           <section className="border-t border-gray-100 pt-3">
-            <button type="button" onClick={() => setMeer((x) => !x)} className="text-sm font-medium text-gray-700 inline-flex items-center gap-1.5">{meer ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}Meer: datum, kosten en historiek</button>
+            <button type="button" onClick={() => setMeer((x) => !x)} className="text-sm font-medium text-gray-700 inline-flex items-center gap-1.5">{meer ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}Meer: kosten en historiek</button>
             {meer && (
               <div className="mt-3 space-y-3">
                 <div className="flex flex-wrap gap-2">
-                  {moment.acties.kanVerplaatsen && <button type="button" onClick={() => setVerplaats((x) => !x)} className="btn-secondary text-xs"><CalendarClock className="h-3.5 w-3.5" />Geplande datum verplaatsen</button>}
                   {(moment.bron === 'invoice' || moment.bron === 'recurring') && <button type="button" onClick={() => setKosten(true)} className="btn-secondary text-xs"><Wallet className="h-3.5 w-3.5" />Kosten en winst</button>}
                   {isReeksMaand && data.recurring_id && <button type="button" onClick={() => setReeks(true)} className="btn-secondary text-xs"><Repeat className="h-3.5 w-3.5" />Reeks bewerken</button>}
                   {isFactuur && <button type="button" onClick={() => onGeavanceerd(data.invoice_id!)} className="btn-secondary text-xs" title="Historiek, crediteren of verwijderen"><History className="h-3.5 w-3.5" />Historiek en geavanceerd</button>}
@@ -186,12 +213,6 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
                   {moment.acties.kanAnnuleren && tab === 'te_factureren' && <button type="button" onClick={() => setVraag('annuleer')} className="btn-secondary text-xs text-red-600"><Ban className="h-3.5 w-3.5" />Annuleren</button>}
                   {(status === 'geannuleerd' || status === 'gecrediteerd') && <button type="button" onClick={() => actie('heropen', {}, 'Teruggezet naar te factureren.')} className="btn-secondary text-xs"><RotateCcw className="h-3.5 w-3.5" />Terug naar te factureren</button>}
                 </div>
-                {verplaats && (
-                  <div className="rounded-xl border border-gray-200 p-3 flex items-end gap-2 flex-wrap">
-                    <div className="flex-1 min-w-[160px]"><label className="block text-xs font-medium text-gray-600 mb-1">Nieuwe geplande facturatiedatum</label><input type="date" className={INP} value={nieuweDatum} onChange={(e) => setNieuweDatum(e.target.value)} /></div>
-                    <button type="button" disabled={bezig || !isDatum(nieuweDatum) || nieuweDatum === moment.datum} onClick={async () => { if (await actie('verplaats', { datum: nieuweDatum }, 'Datum verplaatst.')) setVerplaats(false) }} className="btn-primary text-xs">Verplaatsen</button>
-                  </div>
-                )}
                 <div className="text-[11px] text-gray-400 flex items-center gap-1"><Copy className="h-3 w-3" />Referentie in de app: <code>{data.id}</code></div>
               </div>
             )}

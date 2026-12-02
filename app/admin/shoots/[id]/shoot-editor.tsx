@@ -6,24 +6,26 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import {
-  AlertTriangle, ArrowLeft, Backpack, Building2, Clock, Eye, FileText, Info, ListChecks, Loader2, MapPin, Navigation, Paperclip, Plus,
-  Save, Send, Sparkles, Trash2, UserPlus, Users, X,
+  AlertTriangle, ArrowLeft, Backpack, Building2, CheckCircle2, Clock, Eye, FileText, Info, ListChecks, Loader2, MapPin, Navigation, Paperclip, Plus,
+  Save, Send, Sparkles, Trash2, Upload, UserPlus, Users, X,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { KlantKiezer, type KlantOptie } from '@/components/admin/klant-kiezer'
 import { MailComposer } from '@/components/admin/mail-composer'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
+import { AdresInvoer, AdresLink } from '@/components/admin/adres-invoer'
+import { kaartLink, wazeLink } from '@/lib/kaart-link'
 import { Bevestig, INP } from '@/app/admin/instellingen/ui'
 import { KANTOOR } from '@/lib/meetings/model'
 import { leesDocx } from '@/lib/docx-lezen'
 import { ploegVoorstel, type PloegInfo } from '@/lib/werking/uitvoering'
 import {
-  LEEG_PLAN, SHOOT_STATUSSEN, STATUS_INFO, kaartLink, nieuwId, nogAanTeVullen, normaliseerPlan, shootNaam, voegVoorstelSamen, volgendTijdstip,
+  LEEG_PLAN, SHOOT_STATUSSEN, STATUS_INFO, nieuwId, nogAanTeVullen, normaliseerPlan, shootNaam, voegVoorstelSamen, volgendTijdstip,
   type Betrokkene, type ProgrammaPunt, type ShootLocatie, type ShootPlan, type ShootStatus,
 } from '@/lib/shoots/model'
 
 type Bestand = { pad: string; naam: string; type: string }
-type Verzonden = { email: string | null; naam: string | null; op: string; geopend_op: string | null }
+type Verzonden = { email: string | null; naam: string | null; op: string; geopend_op: string | null; bevestigd_op?: string | null; bevestiging?: 'open' | 'bevestigd' | 'gewijzigd' }
 type TeamLid = { naam: string; rol: string; email: string; telefoon: string }
 
 const LBL = 'block text-xs font-medium text-gray-600 mb-1'
@@ -67,6 +69,7 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
   const autoPloeg = useRef<Map<string, string>>(new Map())
   const [bezig, setBezig] = useState<null | 'bewaren' | 'ai' | 'upload' | 'weg'>(null)
   const [vraagWeg, setVraagWeg] = useState(false)
+  const [sleeptBestand, setSleeptBestand] = useState(false)
   const bestandInvoer = useRef<HTMLInputElement>(null)
 
   const vuil = nieuw || momentopname(klantId, plan, bestand, controleerTijd(tijd)) !== snapshot
@@ -237,18 +240,19 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
         )}
       </div>
 
-      {/* Briefing */}
-      <section className="card-base space-y-3">
-        <div className="flex items-start gap-2">
-          <div className="flex-1">
-            <h2 className="font-semibold">Briefing</h2>
-            <p className="text-xs text-gray-500">Typ, spreek in of plak wat er gaat gebeuren, of voeg het document toe. Daarna zet de app het plan klaar; jij kijkt het na.</p>
-          </div>
-          <DicteerKnop zet={(f) => setPlan((p) => ({ ...p, briefing: f(p.briefing) }))} context={[klant?.company_name, 'shootbriefing'].filter(Boolean).join(' · ')} />
+      {/* Briefing: de eerste stap. Inspreken, typen of een document, dan maakt de app het plan. */}
+      <section
+        className={`card-base space-y-3 transition ${sleeptBestand ? 'ring-2 ring-gray-900' : ''}`}
+        onDragOver={(e) => { if (magAanpassen && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setSleeptBestand(true) } }}
+        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSleeptBestand(false) }}
+        onDrop={(e) => { if (!magAanpassen) return; e.preventDefault(); setSleeptBestand(false); const f = e.dataTransfer.files?.[0]; if (f) void kiesBestand(f) }}>
+        <div>
+          <div className="label-mono text-gray-500">Stap 1 · Briefing</div>
+          <h2 className="font-semibold text-lg">Vertel wat er gaat gebeuren</h2>
+          <p className="text-xs text-gray-500">Spreek het in, typ het of laad het document op. De app maakt er een volledig plan van; jij kijkt na en bewaart.</p>
         </div>
-        <textarea rows={7} className={INP} value={plan.briefing} onChange={(e) => zet({ briefing: e.target.value })}
-          placeholder={'bv. Zaterdag 28 november shoot voor Bakkerij Peeters. 9u opbouw in de winkel op de Markt in Hasselt, 10u interview met Jan (zaakvoerder), 12u30 productshots in het atelier in Genk. Bram regie, Chiara foto. Model brengt eigen kleding mee.'} />
         <div className="flex items-center gap-2 flex-wrap">
+          <DicteerKnop label="Inspreken" zet={(f) => setPlan((p) => ({ ...p, briefing: f(p.briefing) }))} context={[klant?.company_name, 'shootbriefing'].filter(Boolean).join(' · ')} />
           <input ref={bestandInvoer} type="file" className="hidden" accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.txt" onChange={(e) => { const f = e.target.files?.[0]; if (f) void kiesBestand(f) }} />
           {bestand ? (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white pl-3 pr-1 py-1 text-xs max-w-full">
@@ -257,18 +261,22 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
               <button type="button" onClick={() => setBestand(null)} className="h-6 w-6 rounded-full hover:bg-gray-100 flex items-center justify-center" aria-label="Document weghalen"><X className="h-3.5 w-3.5" /></button>
             </span>
           ) : (
-            <button type="button" onClick={() => bestandInvoer.current?.click()} disabled={bezig === 'upload'} className="btn-secondary text-sm">
-              {bezig === 'upload' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}Document toevoegen
-            </button>
-          )}
-          <div className="flex-1" />
-          {magAanpassen && (
-            <button type="button" onClick={maakPlan} disabled={!!bezig || (!plan.briefing.trim() && !leesbaarBestand)} className="btn-primary text-sm">
-              {bezig === 'ai' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}{bezig === 'ai' ? 'Plan maken…' : 'Plan maken uit de briefing'}
+            <button type="button" onClick={() => bestandInvoer.current?.click()} disabled={bezig === 'upload'} className="btn-secondary">
+              {bezig === 'upload' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}Pdf, foto of Word opladen
             </button>
           )}
         </div>
-        <p className="text-[11px] text-gray-500">Pdf, foto, Word (.docx) of tekst, tot 25 MB. De tekst uit een Word-document komt hierboven bij de briefing. De briefing ziet de klant ook bij Social media in de klantapp.</p>
+        <textarea rows={6} className={INP} value={plan.briefing} onChange={(e) => zet({ briefing: e.target.value })}
+          placeholder={'bv. Zaterdag 28 november shoot voor Bakkerij Peeters. 9u opbouw in de winkel op de Markt in Hasselt, 10u interview met Jan (zaakvoerder), 12u30 productshots in het atelier in Genk. Bram regie, Chiara foto. Model brengt eigen kleding mee.'} />
+        <div className="flex items-center gap-3 flex-wrap">
+          <p className="text-[11px] text-gray-500 flex-1 min-w-[14rem]">Pdf, foto, Word of tekst tot 25 MB, ook door het hierheen te slepen. De klant ziet de briefing bij Social media in de klantapp.</p>
+          {magAanpassen && (
+            <button type="button" onClick={maakPlan} disabled={!!bezig || (!plan.briefing.trim() && !leesbaarBestand)} className="btn-primary px-5 py-2.5">
+              {bezig === 'ai' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}{bezig === 'ai' ? 'Plan maken…' : 'Plan maken'}
+            </button>
+          )}
+        </div>
+        {bezig === 'ai' && <p className="text-xs text-gray-500" aria-live="polite">Programma, locaties, shotlist en paklijst worden klaargezet. Dat duurt even.</p>}
       </section>
 
       {/* Wat nog ontbreekt */}
@@ -334,6 +342,7 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
               </div>
               <textarea rows={2} aria-label="Wat" className={INP} value={p.wat} onChange={(e) => zetPunt(p.id, { wat: e.target.value })} placeholder="Wat gebeurt er? bv. Interview met de zaakvoerder" />
               <input aria-label="Wie" className={INP} value={p.wie} onChange={(e) => zetPunt(p.id, { wie: e.target.value })} placeholder="Wie moet erbij zijn? bv. Bram, Chiara, de zaakvoerder" />
+              <AdresLink adres={plan.locaties.find((l) => p.locatie.trim() && l.naam.trim().toLowerCase() === p.locatie.trim().toLowerCase())?.adres} className="text-[11px] text-gray-500" />
               {p.locatie.trim() && !plan.locaties.some((l) => l.naam.trim().toLowerCase() === p.locatie.trim().toLowerCase()) && (
                 <p className="text-[11px] text-amber-800">
                   &quot;{p.locatie.trim()}&quot; staat nog niet bij de locaties.{' '}
@@ -360,13 +369,14 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
           <div key={l.id} className="rounded-xl border border-gray-200 p-3 space-y-2">
             <div className="grid sm:grid-cols-2 gap-2">
               <div><label className={LBL}>Naam</label><input className={INP} value={l.naam} onChange={(e) => zetLocatie(l.id, { naam: e.target.value })} placeholder="bv. Winkel Hasselt" /></div>
-              <div><label className={LBL}>Adres</label><input className={INP} value={l.adres} onChange={(e) => zetLocatie(l.id, { adres: e.target.value })} placeholder="Straat nr, postcode gemeente" /></div>
+              <AdresInvoer label="Adres" waarde={l.adres} onChange={(a) => zetLocatie(l.id, { adres: a })} placeholder="Straat nr, postcode gemeente" zonderLink />
               <div><label className={LBL}>Contact ter plaatse</label><input className={INP} value={l.contact} onChange={(e) => zetLocatie(l.id, { contact: e.target.value })} /></div>
               <div><label className={LBL}>Telefoon</label><input className={INP} type="tel" value={l.telefoon} onChange={(e) => zetLocatie(l.id, { telefoon: e.target.value })} /></div>
             </div>
             <div><label className={LBL}>Praktisch voor deze plek</label><textarea rows={2} className={INP} value={l.notitie} onChange={(e) => zetLocatie(l.id, { notitie: e.target.value })} placeholder="Parkeren, toegang, sleutel, stroom …" /></div>
             <div className="flex items-center gap-2">
-              {l.adres && <a href={kaartLink(l.adres)} target="_blank" rel="noopener noreferrer" className="text-xs underline inline-flex items-center gap-1"><Navigation className="h-3 w-3" />Bekijk in Maps</a>}
+              {kaartLink(l.adres) && <a href={kaartLink(l.adres)!} target="_blank" rel="noopener noreferrer" className="text-xs hover:underline inline-flex items-center gap-1"><Navigation className="h-3 w-3" />Google Maps</a>}
+              {wazeLink(l.adres) && <a href={wazeLink(l.adres)!} target="_blank" rel="noopener noreferrer" className="text-xs hover:underline inline-flex items-center gap-1"><Navigation className="h-3 w-3" />Waze</a>}
               <div className="flex-1" />
               <button type="button" onClick={() => setPlan((p) => ({ ...p, locaties: p.locaties.filter((x) => x.id !== l.id) }))} className="text-xs text-gray-500 hover:text-red-600 inline-flex items-center gap-1"><Trash2 className="h-3.5 w-3.5" />Weghalen</button>
             </div>
@@ -451,11 +461,16 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
               <li key={`${v.email}-${v.op}`} className="py-1.5 flex items-center gap-2 flex-wrap">
                 <span className="flex-1 min-w-0 truncate">{v.naam ? <><span className="font-medium">{v.naam}</span> <span className="text-gray-500">· {v.email}</span></> : v.email}</span>
                 <span className="text-xs text-gray-500">{new Date(v.op).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short' })}</span>
-                {v.geopend_op ? <span className="text-[11px] rounded-full bg-green-50 text-green-800 border border-green-200 px-2">Geopend</span> : <span className="text-[11px] rounded-full bg-gray-100 text-gray-600 border border-gray-200 px-2">Nog niet geopend</span>}
+                {v.bevestiging === 'bevestigd' && v.bevestigd_op
+                  ? <span className="text-[11px] rounded-full bg-green-50 text-green-800 border border-green-200 px-2 inline-flex items-center gap-1" title="Bevestigd door de ontvanger"><CheckCircle2 className="h-3 w-3" />Bevestigd op {new Date(v.bevestigd_op).toLocaleDateString('nl-BE', { timeZone: 'Europe/Brussels', day: 'numeric', month: 'short' })}</span>
+                  : v.bevestiging === 'gewijzigd'
+                    ? <span className="text-[11px] rounded-full bg-amber-50 text-amber-900 border border-amber-200 px-2" title="Bevestigd, maar daarna veranderde de datum of het uur">Bevestigd vóór een wijziging</span>
+                    : <span className="text-[11px] rounded-full bg-gray-100 text-gray-600 border border-gray-200 px-2">Nog niet bevestigd</span>}
+                {v.geopend_op ? <span className="text-[11px] rounded-full bg-gray-50 text-gray-700 border border-gray-200 px-2">Geopend</span> : <span className="text-[11px] rounded-full bg-gray-50 text-gray-500 border border-gray-200 px-2">Nog niet geopend</span>}
               </li>
             ))}
           </ul>
-          <p className="text-[11px] text-gray-500 mt-2">Wie de link heeft, ziet altijd de laatste versie. Pas je iets belangrijks aan (uur, plaats), stuur dan gerust opnieuw.</p>
+          <p className="text-[11px] text-gray-500 mt-2">Wie de link heeft, ziet altijd de laatste versie en bevestigt daar de shoot. Verandert de datum of het uur, stuur dan opnieuw zodat de agenda mee verandert.</p>
         </section>
       )}
 

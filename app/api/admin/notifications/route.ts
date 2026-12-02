@@ -17,7 +17,7 @@ import { vastVoor } from '@/lib/bedrijven/afscherming-server'
 // Wie aan één bedrijf vastzit (2 dec 2026) krijgt enkel meldingen die zeker van dat bedrijf zijn.
 const EIGEN_SOORTEN: Record<string, Set<string>> = {
   nextgensolutions: new Set(['ngs']),
-  nextgenmedia: new Set(['content', 'website', 'oplevering', 'blog']),
+  nextgenmedia: new Set(['content', 'website', 'oplevering', 'blog', 'shoot']),
 }
 
 export const dynamic = 'force-dynamic'
@@ -59,7 +59,7 @@ export async function GET() {
       actorCanSee(actor, 'agenda') ? extra(() => takenMeldingenVoor(admin, actor.userId)) : [],
     ])
     const KIND_MODULE: Record<string, string> = {
-      invoice: 'invoices', contract: 'contracts', blog: 'blogs', website: 'content', client: 'clients', formulier: 'formulieren', personeel: 'personeel', content: 'content', meeting: 'meetings', aanvraag: 'aanvragen', offerte: 'offertes', oplevering: 'opleveringen', project: 'opdrachten', ngs: 'nextgensolutions', werkopdracht: 'werkopdrachten',
+      invoice: 'invoices', contract: 'contracts', blog: 'blogs', website: 'content', client: 'clients', formulier: 'formulieren', personeel: 'personeel', content: 'content', meeting: 'meetings', aanvraag: 'aanvragen', offerte: 'offertes', oplevering: 'opleveringen', shoot: 'shoots', project: 'opdrachten', ngs: 'nextgensolutions', werkopdracht: 'werkopdrachten',
     }
     const gefilterd = all.filter((n) => {
       if (vast) {

@@ -6,15 +6,20 @@ import { Aperture } from 'lucide-react'
 import { NgmKop, NgmSchil, NgmVoet } from '@/components/ngm-merk'
 import { createAdminSupabaseClient, getSessionUser, getUserRole, isActiveStaff } from '@/lib/supabase/server'
 import { isAutomatischeBezoeker } from '@/lib/klant-geopend'
+import { baseUrl } from '@/lib/email'
+import { vandaagBrussel } from '@/lib/content/deadline-model'
 import { markeerGeopend, vindLink } from '@/lib/shoots/server'
+import { bevestigStand, googleAgendaLink, magBevestigen, momentTekst } from '@/lib/shoots/agenda'
 import { ShootplanWeergave } from './weergave'
+import { BevestigBlok } from './bevestigen'
 
 export const metadata: Metadata = { title: 'Shootplan', robots: { index: false, follow: false } }
 
 /**
- * Het shootplan voor wie de mail kreeg: programma per uur, adressen met een
- * routeknop, wie er is (tikken om te bellen), shotlist, paklijst en de pdf.
- * Enkel met de persoonlijke link; toont altijd de laatste versie.
+ * Het shootplan voor wie de mail kreeg: bevestigen en in de agenda zetten,
+ * programma per uur, adressen (Google Maps en Waze), wie er is (tikken om te
+ * bellen), shotlist, paklijst en de pdf. Enkel met de persoonlijke link; toont
+ * altijd de laatste versie.
  */
 export default async function ShootPagina({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params
@@ -48,10 +53,30 @@ export default async function ShootPagina({ params }: { params: Promise<{ token:
   } catch { team = false }
   if (!team && !isAutomatischeBezoeker(ua)) await markeerGeopend(admin, l.linkId).catch(() => null)
 
+  const s = l.shoot
+  const geannuleerd = s.status === 'geannuleerd'
+  const link = `${baseUrl().replace(/\/$/, '')}/shoot/${token}`
+  const metDatum = !!s.datum && !geannuleerd
+
   return (
     <NgmSchil>
       {kop}
-      <ShootplanWeergave s={l.shoot} pdf={`/api/shoot/${token}/pdf`} />
+      <ShootplanWeergave
+        s={s}
+        pdf={`/api/shoot/${token}/pdf`}
+        bovenaan={geannuleerd ? null : (
+          <BevestigBlok
+            token={token}
+            stand={bevestigStand(l, s)}
+            bevestigdOp={l.bevestigd_op}
+            kan={magBevestigen(s, vandaagBrussel())}
+            team={team}
+            agenda={metDatum ? `/api/shoot/${token}/agenda` : null}
+            google={metDatum ? googleAgendaLink(s, link) : null}
+            wanneer={momentTekst(s)}
+          />
+        )}
+      />
       <NgmVoet />
     </NgmSchil>
   )

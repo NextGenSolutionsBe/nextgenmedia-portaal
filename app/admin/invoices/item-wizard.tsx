@@ -15,6 +15,8 @@ import { berekenRegel, berekenTotalen, hernummer, kmRegel, nieuweRegel, verplaat
 import { FACTUUR_TYPES, adresRegels, ontbrekendeGegevens, type FactuurType, type KlantInfo } from '@/lib/facturatie/item-model'
 import { factuurdagVan } from '@/lib/facturatie/reeks'
 import { MaandKiezer } from '@/components/ui/maand-kiezer'
+import { dubbelsVoorNieuw, type DubbelKandidaat } from '@/lib/facturatie/dubbels'
+import { DubbelMelding } from './dubbel'
 
 /**
  * Een facturatie-item toevoegen of aanpassen, in vier duidelijke stappen:
@@ -41,6 +43,10 @@ export type WizardProps = {
   standaardDatum?: string
   onClose: () => void
   onSaved?: (id: string | null, datum?: string | null) => void
+  /** Wat al gepland of gefactureerd is: waarschuwt (zonder te blokkeren) bij een mogelijke dubbel. */
+  bestaande?: DubbelKandidaat[]
+  /** Paren die iemand als "Geen dubbel" aanduidde. */
+  genegeerd?: Set<string>
 }
 
 const STAPPEN = ['Klantinformatie', 'Basisinformatie', 'Artikelen', 'Mededeling & controle'] as const
@@ -48,7 +54,7 @@ const vandaagIso = () => new Date().toISOString().slice(0, 10)
 const lbl = 'block text-xs font-medium text-gray-700 mb-1'
 const hint = 'text-[11px] text-gray-500 mt-1'
 
-export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, standaardDatum, onClose, onSaved }: WizardProps) {
+export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, standaardDatum, onClose, onSaved, bestaande, genegeerd }: WizardProps) {
   const bewerken = !!invoiceId
   const [stap, setStap] = useState(0)
   const [laden, setLaden] = useState(true)
@@ -128,6 +134,19 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
   }, [contracten])
 
   const totalen = useMemo(() => berekenTotalen(regels), [regels])
+  // Mogelijke dubbel: zelfde klant en bedrag, bijna dezelfde omschrijving … Enkel een waarschuwing; bewaren kan altijd.
+  const [dubbelGezien, setDubbelGezien] = useState<Set<string>>(() => new Set())
+  const perBestaand = useMemo(() => new Map((bestaande ?? []).map((b) => [b.id, b])), [bestaande])
+  const dubbels = useMemo(() => {
+    if (!bestaande?.length || !klant || !(totalen.excl > 0) || !basis.datum) return []
+    const zelf = invoiceId ? `inv:${invoiceId}` : recurringMaand ? recurringMaand.momentId : 'nieuw'
+    const nieuw: DubbelKandidaat = {
+      id: zelf, client_id: klant.id, klant: klant.naam, datum: basis.datum, bedrag_excl: totalen.excl,
+      titel: contracten.find((c) => c.id === basis.contract_id)?.titel ?? null, omschrijving: basis.titel || null,
+      extern_nr: null, recurring_id: recurringMaand?.recurring_id ?? perBestaand.get(zelf)?.recurring_id ?? null, invoice_id: invoiceId, status: 'gepland',
+    }
+    return dubbelsVoorNieuw(nieuw, bestaande, genegeerd ?? []).filter((d) => !dubbelGezien.has(d.paar)).slice(0, 3)
+  }, [bestaande, perBestaand, genegeerd, klant, totalen.excl, basis.datum, basis.titel, basis.contract_id, contracten, invoiceId, recurringMaand, dubbelGezien])
   const ontbrekend = useMemo(() => ontbrekendeGegevens({ klant, regels, datum: basis.datum }), [klant, regels, basis.datum])
   const stapFout = (i: number): string | null => {
     if (i === 0 && !klant) return 'Kies een klant of maak een nieuwe aan.'
@@ -236,6 +255,12 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
           )}
         </div>
 
+        {!laden && stap > 0 && dubbels.length > 0 && (
+          <div className="bg-white border-t border-gray-200 px-4 sm:px-6 pt-3">
+            <DubbelMelding metLink onGeenDubbel={(paar) => setDubbelGezien((s) => new Set(s).add(paar))}
+              regels={dubbels.flatMap((match) => { const a = perBestaand.get(match.met); return a ? [{ match, ander: a }] : [] })} />
+          </div>
+        )}
         <div className="bg-white border-t border-gray-200 px-4 sm:px-6 py-3 flex items-center gap-2 flex-wrap">
           <div className="text-xs text-gray-600 tabular-nums mr-auto">
             Totaal <b className="text-gray-900">{formatEuro(totalen.excl)}</b> excl. · <b className="text-gray-900">{formatEuro(totalen.incl)}</b> incl. btw

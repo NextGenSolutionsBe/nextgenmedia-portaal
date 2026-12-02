@@ -1,22 +1,29 @@
 import type { ReactNode } from 'react'
 import { Aperture, CalendarDays, Clock, Download, MapPin, Navigation, Phone, Mail, Users, ListChecks, Backpack, Info, FileText } from 'lucide-react'
-import { belLink, datumLang, kaartLink, locatieVan, shootNaam, tijdBereik, type Shoot } from '@/lib/shoots/model'
+import { belLink, datumLang, locatieVan, shootNaam, tijdBereik, type Shoot } from '@/lib/shoots/model'
+import { kaartLink, wazeLink } from '@/lib/kaart-link'
 
-/** Het shootplan zoals de ontvanger het ziet (gsm eerst). `pdf` = de link naar de pdf van deze shoot. */
-export function ShootplanWeergave({ s, pdf }: { s: Shoot; pdf: string }) {
+/**
+ * Het shootplan zoals de ontvanger het ziet (gsm eerst). `pdf` = de link naar
+ * de pdf van deze shoot, `bovenaan` = het blok om te bevestigen en de shoot in
+ * je agenda te zetten. Elk adres opent de kaarten-app (Google Maps of Waze).
+ */
+export function ShootplanWeergave({ s, pdf, bovenaan }: { s: Shoot; pdf: string; bovenaan?: ReactNode }) {
   const bijgewerkt = s.updated_at ? new Date(s.updated_at).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : null
 
   return (
       <main className="flex-1 w-full max-w-2xl mx-auto px-4 py-6 space-y-4">
         <div>
-          <div className="text-xs text-gray-500 mb-1 inline-flex items-center gap-1.5"><Aperture className="h-3.5 w-3.5" />Shootplan{s.klant ? ` · ${s.klant}` : ''}</div>
-          <h1 className="text-2xl font-bold text-gray-900">{shootNaam(s)}</h1>
+          <div className="ngm-label text-gray-500 mb-1.5 inline-flex items-center gap-1.5"><Aperture className="h-3.5 w-3.5" />Shootplan{s.klant ? ` · ${s.klant}` : ''}</div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">{shootNaam(s)}</h1>
           {bijgewerkt && <p className="text-xs text-gray-500 mt-1">Laatst bijgewerkt op {bijgewerkt}. Deze pagina toont altijd de laatste versie.</p>}
         </div>
 
         {s.status === 'geannuleerd' && (
           <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 font-medium">Deze shoot is geannuleerd.</div>
         )}
+
+        {bovenaan}
 
         <section className="card-base grid sm:grid-cols-2 gap-3">
           <div className="flex items-start gap-3"><CalendarDays className="h-5 w-5 text-gray-400 mt-0.5" /><div><div className="text-xs text-gray-500">Datum</div><div className="font-semibold">{datumLang(s.datum) || 'Nog niet vastgelegd'}</div></div></div>
@@ -34,15 +41,18 @@ export function ShootplanWeergave({ s, pdf }: { s: Shoot; pdf: string }) {
             <ol className="relative border-l-2 border-geel ml-2 space-y-4">
               {s.programma.map((p) => {
                 const loc = p.locatie ? locatieVan(s, p.locatie) : null
+                const kaart = kaartLink(loc?.adres)
                 return (
                   <li key={p.id} className="pl-4 relative">
                     <span className="absolute -left-[7px] top-1.5 h-3 w-3 rounded-full bg-gray-900 ring-2 ring-white" />
                     <div className="text-sm font-bold text-gray-900">{tijdBereik(p.van, p.tot) || 'Later'}</div>
                     {p.wat && <div className="text-sm text-gray-800 whitespace-pre-wrap">{p.wat}</div>}
                     {p.locatie && (
-                      <div className="text-xs text-gray-600 mt-1 flex items-center gap-1.5 flex-wrap">
-                        <MapPin className="h-3.5 w-3.5" />{p.locatie}{loc?.adres && loc.adres !== p.locatie ? ` · ${loc.adres}` : ''}
-                        {loc?.adres && <a href={kaartLink(loc.adres)} target="_blank" rel="noopener noreferrer" className="underline font-medium">Route</a>}
+                      <div className="text-xs text-gray-600 mt-1 flex items-start gap-1.5">
+                        <MapPin className="h-3.5 w-3.5 mt-px shrink-0" />
+                        {kaart
+                          ? <a href={kaart} target="_blank" rel="noopener noreferrer" className="hover:underline">{p.locatie}{loc?.adres && loc.adres !== p.locatie ? ` · ${loc.adres}` : ''}</a>
+                          : <span>{p.locatie}</span>}
                       </div>
                     )}
                     {p.wie && <div className="text-xs text-gray-600 mt-0.5 flex items-center gap-1.5"><Users className="h-3.5 w-3.5" />{p.wie}</div>}
@@ -57,15 +67,25 @@ export function ShootplanWeergave({ s, pdf }: { s: Shoot; pdf: string }) {
           <section className="card-base">
             <h2 className="font-semibold mb-3 flex items-center gap-2"><MapPin className="h-4 w-4 text-gray-400" />{s.locaties.length > 1 ? 'Locaties' : 'Locatie'}</h2>
             <ul className="space-y-3">
-              {s.locaties.map((x) => (
-                <li key={x.id} className="rounded-xl border border-gray-100 p-3">
-                  <div className="font-medium">{x.naam}</div>
-                  {x.adres && x.adres !== x.naam && <div className="text-sm text-gray-600">{x.adres}</div>}
-                  {(x.contact || x.telefoon) && <div className="text-sm text-gray-600 mt-1">Ter plaatse: {x.contact}{x.telefoon && <> · <a href={belLink(x.telefoon)} className="underline">{x.telefoon}</a></>}</div>}
-                  {x.notitie && <p className="text-xs text-gray-500 mt-1 whitespace-pre-wrap">{x.notitie}</p>}
-                  {x.adres && <a href={kaartLink(x.adres)} target="_blank" rel="noopener noreferrer" className="btn-secondary text-xs mt-2"><Navigation className="h-3.5 w-3.5" />Route in Maps</a>}
-                </li>
-              ))}
+              {s.locaties.map((x) => {
+                const kaart = kaartLink(x.adres), waze = wazeLink(x.adres)
+                return (
+                  <li key={x.id} className="rounded-xl border border-gray-100 p-3">
+                    <div className="font-medium">{x.naam}</div>
+                    {x.adres && x.adres !== x.naam && (kaart
+                      ? <a href={kaart} target="_blank" rel="noopener noreferrer" className="block text-sm text-gray-600 hover:underline">{x.adres}</a>
+                      : <div className="text-sm text-gray-600">{x.adres}</div>)}
+                    {(x.contact || x.telefoon) && <div className="text-sm text-gray-600 mt-1">Ter plaatse: {x.contact}{x.telefoon && <> · <a href={belLink(x.telefoon)} className="underline">{x.telefoon}</a></>}</div>}
+                    {x.notitie && <p className="text-xs text-gray-500 mt-1 whitespace-pre-wrap">{x.notitie}</p>}
+                    {kaart && (
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        <a href={kaart} target="_blank" rel="noopener noreferrer" className="btn-secondary text-xs"><Navigation className="h-3.5 w-3.5" />Google Maps</a>
+                        {waze && <a href={waze} target="_blank" rel="noopener noreferrer" className="btn-secondary text-xs"><Navigation className="h-3.5 w-3.5" />Waze</a>}
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
           </section>
         )}

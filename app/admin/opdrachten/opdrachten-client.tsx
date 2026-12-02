@@ -166,7 +166,8 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
     const gewonnen = zichtbaar.filter((o) => kolomVan(o.status) === 'afgerond')
     return { aantal: lopend.length, waarde: lopend.reduce((t, o) => t + (o.waarde ?? 0), 0), gewonnen: gewonnen.reduce((t, o) => t + (o.waarde ?? 0), 0) }
   }, [zichtbaar])
-  const onvolledig = rijen.filter((o) => kolomVan(o.status) !== 'stopgezet' && (o.diensten.length === 0 || !projectVerantwoordelijke(o.verantwoordelijke))).length
+  // Enkel de verantwoordelijke is verplicht (2 dec 2026); dienst en btw mogen leeg blijven.
+  const onvolledig = rijen.filter((o) => kolomVan(o.status) !== 'stopgezet' && !projectVerantwoordelijke(o.verantwoordelijke)).length
 
   /** Status zetten: meteen tonen, bij een fout terugdraaien. Daarna stil herladen (tijdlijn, facturatie, automatische stappen). */
   const zetStatus = useCallback(async (o: KaartOpdracht, status: OpdrachtStatus, extra: VerplaatsExtra = {}): Promise<boolean> => {
@@ -247,7 +248,7 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
 
       {onvolledig > 0 && !laden && !bannerWeg && (
         <div className="flex items-center justify-between gap-3 flex-wrap rounded-lg border border-gray-200 bg-white px-3 py-2">
-          <p className="text-[13px] text-gray-700"><b>{onvolledig}</b> kaart{onvolledig === 1 ? '' : 'en'} zonder dienst of verantwoordelijke.</p>
+          <p className="text-[13px] text-gray-700"><b>{onvolledig}</b> kaart{onvolledig === 1 ? '' : 'en'} zonder verantwoordelijke.</p>
           <div className="flex items-center gap-1">
             <button type="button" onClick={() => setAanvullen(true)} className="btn-secondary text-xs"><Sparkles className="h-3.5 w-3.5" />Aanvullen</button>
             <button type="button" onClick={() => { setBannerWeg(true); try { sessionStorage.setItem('ngm-opdrachten-aanvullen-weg', '1') } catch { /* niet erg */ } }}

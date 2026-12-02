@@ -92,3 +92,43 @@ export const isTik = (dx: number, dy: number, ms: number) => Math.abs(dx) <= TIK
 
 /** Muis: een sleep die vooral opzij gaat is geen nieuwe afspraak (een afspraak trek je op en neer). */
 export const isZijwaarts = (dx: number, dy: number) => Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy) * 1.5
+
+// ── Lang indrukken met de vinger (2 dec 2026) ──────────────────────────────
+// Een blok of een taak zonder uur even inhouden = optillen en verslepen; een leeg moment
+// even inhouden = een stuk tijd selecteren (naar beneden trekken = langer) om iets te plannen.
+// Beweegt de vinger eerder, dan is het scrollen, vegen of knijpen: dan gebeurt er niets.
+
+/** Een blok of een taak zonder uur: zo lang inhouden voor je ze verplaatst. */
+export const HOUD_MS = 450
+/** Een leeg moment: zo lang inhouden voor je een stuk tijd selecteert. */
+export const HOUD_LEEG_MS = 500
+/** Meer bewegen dan dit (px) voor het inhouden klaar is = scrollen of vegen, geen inhouden. */
+export const HOUD_SPELING = 8
+export const teVerVoorHouden = (dx: number, dy: number) => Math.abs(dx) + Math.abs(dy) > HOUD_SPELING
+
+const STAP = 15
+
+/** Een selectie trekken (vinger of muis): het einde volgt per kwartier, minstens één kwartier na het begin. */
+export const selectieEinde = (van: number, min: number, stap = STAP) => Math.max(van + stap, Math.min(1440, Math.ceil(min / stap) * stap))
+
+/** Losgelaten zonder te trekken (een klik of enkel ingehouden): een uur, zoals altijd. */
+export const geselecteerdTot = (van: number, tot: number, stap = STAP) => (tot - van <= stap ? Math.min(1440, van + 60) : tot)
+
+/** Een taak zonder uur op het rooster gelegd: ze begint waar je loslaat (per kwartier) en duurt `duur` minuten. */
+export const beginOpRooster = (min: number, duur = 60, stap = STAP) => Math.max(0, Math.min(1440 - duur, Math.round(min / stap) * stap))
+
+/** Zo dicht bij de boven- of onderrand van het rooster scrolt het mee tijdens het verslepen (px). */
+export const RAND_PX = 44
+/** Hoogstens zoveel px per beeld. */
+export const RAND_MAX = 12
+
+/**
+ * Verslepen met de vinger tot aan de rand van het rooster: zoveel px per beeld scrollen
+ * (negatief = omhoog, 0 = niet). Boven het rooster (de rij Hele dag) scrolt niets.
+ */
+export function randScroll(y: number, boven: number, onder: number): number {
+  if (onder - boven < RAND_PX * 3 || y < boven) return 0
+  if (y < boven + RAND_PX) return -Math.ceil(((boven + RAND_PX - y) / RAND_PX) * RAND_MAX)
+  if (y > onder - RAND_PX) return Math.ceil(Math.min(1, (y - (onder - RAND_PX)) / RAND_PX) * RAND_MAX)
+  return 0
+}

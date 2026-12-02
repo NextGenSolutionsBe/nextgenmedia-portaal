@@ -106,6 +106,8 @@ export const STAFF_API_WHITELIST = [
   // Bedrijven en dienstencatalogus: lezen voor elk teamlid; elke schrijfactie
   // controleert zelf (beheer, zaakvoerder of de module van het record).
   '/api/admin/bedrijven',
+  // Adressen opzoeken terwijl je typt (afspraken, shoots): enkel het adres gaat naar OpenStreetMap.
+  '/api/admin/adressen',
 ]
 
 /** Gevoelige API-paden die ALTIJD admin-only blijven, ook al valt het pad binnen

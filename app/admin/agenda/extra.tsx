@@ -5,7 +5,7 @@ import { HerhaalKeuze, langeDag } from './herhaal-keuze'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import {
-  Loader2, RotateCcw, CheckSquare, CalendarDays, Video, UserRound, Aperture, Check, Trash2, Plus, Search, ExternalLink, AlertTriangle, Users, Mail, Lock, ListTree, RefreshCw, Link2, X,
+  Loader2, RotateCcw, Video, Aperture, Check, Trash2, Plus, Search, AlertTriangle, Users, Mail, Lock, ListTree, RefreshCw, Link2, X,
 } from 'lucide-react'
 import { Modal } from '@/app/admin/materiaal/dialogen'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
@@ -33,7 +33,7 @@ export type NieuwKeuze = { dag: string; vanMin?: number; totMin?: number; heelDa
 export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeting, magMeeting }: {
   m: NieuwKeuze; boom: BoomData; standaardLijst: string | null
   onSluit: () => void; onTaak: (id: string) => void
-  onMeeting: (soort: 'algemeen' | 'klant') => void
+  onMeeting: (soort: 'algemeen' | 'klant' | 'afspraak') => void
   magMeeting: boolean
 }) {
   const [stap, setStap] = useState<'kies' | 'taak'>(m.heelDag || (!magMeeting && !boom.shoots) ? 'taak' : 'kies')
@@ -111,24 +111,22 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
     ? `/admin/shoots/nieuw?datum=${opDag}${m.heelDag ? '' : `&van=${hhmm(m.vanMin ?? 540)}&tot=${hhmm(Math.min(m.totMin ?? 600, 1439))}`}&terug=agenda`
     : `/admin/shoots/nieuw?datum=${opDag}${metUur && !uurFout ? `&van=${van}&tot=${hhmm(Math.min(totMin, 1439))}` : ''}&terug=agenda`
   if (stap === 'kies') {
+    // Twee grote keuzes. Een gewone taak (geen uitnodiging, geen mail) via het linkje eronder.
+    // Zonder recht op meetings is een afspraak enkel een blok in onze agenda.
+    const afspraak = () => { if (magMeeting) onMeeting('afspraak'); else { setWijze('afspraak'); setStap('taak') } }
     return (
       <Modal titel="Wat wil je plannen?" sub={wanneerTekst} onSluit={onSluit}>
-        <div className="grid gap-2">
-          <Keuze icoon={<CheckSquare className="h-4 w-4" />} titel="Taak of afspraak in de agenda" tekst="Enkel in onze agenda: zonder uitnodiging of mail. Bv. een shoot voorbereiden, een blok focuswerk, tandarts." onClick={() => setStap('taak')} />
+        <div className={`grid gap-2 ${boom.shoots ? 'sm:grid-cols-2' : ''}`}>
+          <Keuze groot icoon={<Video className="h-5 w-5" />} titel="Afspraak" tekst={magMeeting ? 'Google Meet of op locatie, met uitnodiging en herinnering.' : 'In onze agenda, zonder uitnodiging.'} onClick={afspraak} />
           {boom.shoots && (
-            <a href={shootLink} className={`card-base !p-3 text-left hover:border-gray-400 block ${focusRing}`}>
-              <div className="font-medium flex items-center gap-2"><Aperture className="h-4 w-4" />Contentshoot</div>
-              <div className="text-xs text-gray-600 mt-0.5">In de Shoot planner, met deze dag en dit uur al ingevuld: klant, locatie, programma, wie erbij is en de shotlist. Staat daarna ook in de agenda.</div>
+            <a href={shootLink} className={`card-base !p-4 text-left hover:border-gray-400 block ${focusRing}`}>
+              <div className="font-semibold text-base flex items-center gap-2"><Aperture className="h-5 w-5" />Contentshoot</div>
+              <div className="text-xs text-gray-600 mt-1">In de Shoot planner, met deze dag en dit uur al ingevuld.</div>
             </a>
           )}
-          {magMeeting && <>
-            <Keuze icoon={<CalendarDays className="h-4 w-4" />} titel="Algemene afspraak met Google Meet" tekst="Via de Meeting Inplanner: Google Agenda, Meet-link, uitnodiging en herinnering. Stagebespreking, verzekering, overleg." onClick={() => onMeeting('algemeen')} />
-            <Keuze icoon={<Video className="h-4 w-4" />} titel="Meeting met een klant" tekst="Online of op locatie, gekoppeld aan de klant: uitnodiging, mail en herinnering zoals altijd." onClick={() => onMeeting('klant')} />
-            <a href={`/admin/meetings?tab=agenda`} className={`card-base !p-3 text-left hover:border-gray-400 block ${focusRing}`}>
-              <div className="font-medium flex items-center gap-2"><UserRound className="h-4 w-4" />Verkoopafspraak met een lead<ExternalLink className="h-3.5 w-3.5 text-gray-400" /></div>
-              <div className="text-xs text-gray-600 mt-0.5">Opent Calendar in de Meeting Inplanner, met setter, merk en uitkomst zoals altijd.</div>
-            </a>
-          </>}
+        </div>
+        <div className="text-center">
+          <button type="button" onClick={() => { setWijze('uur'); setStap('taak') }} className={`text-sm text-gray-600 underline underline-offset-2 hover:text-black rounded ${focusRing}`}>Enkel een taak in de agenda</button>
         </div>
       </Modal>
     )
@@ -238,11 +236,11 @@ export function DagKeuze({ dag: gekozen, onKies, label = 'Welke dag?' }: { dag: 
   )
 }
 
-function Keuze({ icoon, titel, tekst, onClick }: { icoon: React.ReactNode; titel: string; tekst: string; onClick: () => void }) {
+function Keuze({ icoon, titel, tekst, onClick, groot = false }: { icoon: React.ReactNode; titel: string; tekst: string; onClick: () => void; groot?: boolean }) {
   return (
-    <button type="button" onClick={onClick} className={`card-base !p-3 text-left hover:border-gray-400 ${focusRing}`}>
-      <div className="font-medium flex items-center gap-2">{icoon}{titel}</div>
-      <div className="text-xs text-gray-600 mt-0.5">{tekst}</div>
+    <button type="button" onClick={onClick} className={`card-base ${groot ? '!p-4' : '!p-3'} text-left hover:border-gray-400 ${focusRing}`}>
+      <div className={`flex items-center gap-2 ${groot ? 'font-semibold text-base' : 'font-medium'}`}>{icoon}{titel}</div>
+      <div className={`text-xs text-gray-600 ${groot ? 'mt-1' : 'mt-0.5'}`}>{tekst}</div>
     </button>
   )
 }

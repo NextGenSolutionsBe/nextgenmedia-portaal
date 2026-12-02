@@ -178,7 +178,7 @@ test('12. Tijdlijn: korte systeemnotities bij verplaatsen', () => {
   assert.equal(dagenSinds(null), null)
 })
 
-test('Projecten: vanaf Offerte gestuurd zijn naam, btw-nummer en dienst verplicht; Opvolging en Verloren niet', () => {
+test('Projecten: vanaf Offerte gestuurd een hint als naam, btw-nummer of dienst ontbreekt (nooit verplicht); Opvolging en Verloren niet', () => {
   const leeg = { naam: '', btw: null, diensten: [] }
   assert.deepEqual(ontbreektVoorFase('potentieel', leeg), [])
   assert.deepEqual(ontbreektVoorFase('stopgezet', leeg), [])

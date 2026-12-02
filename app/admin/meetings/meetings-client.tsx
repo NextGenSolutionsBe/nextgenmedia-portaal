@@ -10,7 +10,7 @@ import {
 import { INP } from '@/app/admin/instellingen/ui'
 import { Modal, focusRing } from '@/app/admin/materiaal/dialogen'
 import { MailComposer } from '@/components/admin/mail-composer'
-import { routeLink } from '@/lib/meetings/meeting-mail'
+import { AdresInvoer, AdresLink } from '@/components/admin/adres-invoer'
 import { EIGEN_UITNODIGING, viaApp } from '@/lib/meetings/uitnodiging'
 import { zoekVeld } from '@/lib/zoekveld'
 import { SparrapportVenster } from '@/components/admin/sparrapport'
@@ -155,8 +155,11 @@ function Rijtje({ label, children }: { label: string; children: ReactNode }) {
 
 export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerVrij, onSluit, onKlaar, onOpen, soort }: {
   opties: Opties; bestaand: Meeting | null; startDag?: string
-  /** Vanuit Calendar: een algemene afspraak (stage, verzekering, overleg; standaard op ons kantoor) of een meeting met een klant. */
-  soort?: 'algemeen' | 'klant'
+  /**
+   * Vanuit Calendar: een algemene afspraak (stage, verzekering, overleg; standaard op ons kantoor) of een meeting met een klant.
+   * Vanuit de agenda: `afspraak` = eerst kiezen tussen Google Meet en op locatie; met wie en de klant blijven erbij.
+   */
+  soort?: 'algemeen' | 'klant' | 'afspraak'
   /** Vanuit Calendar (gesleept of getikt): datum, uur, duur en agenda alvast ingevuld. */
   voorinvul?: { dag?: string; uur?: string; duur?: number; agendaId?: string | null; clientId?: string | null; ngsDealId?: string | null; ngsWorkflowId?: string | null }
   /** Vlak vóór het opslaan opnieuw nagaan of het moment nog vrij is (Calendar). */
@@ -312,7 +315,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
             {!w.herinnering_aan ? 'Geen' : keuze ? <>{datumLang(keuze.geplandVoor)} om {uur(keuze.geplandVoor)} ({keuze.label}) naar {w.klant_ontvangers.map((p) => p.email).join(', ')}</> : <span className="text-amber-700">Geen: de meeting begint te snel.</span>}
           </Rijtje>
           <Rijtje label="Waar">{w.vorm === 'locatie'
-            ? <><span className="inline-flex items-start gap-1"><MapPin className="h-3.5 w-3.5 mt-0.5 shrink-0" aria-hidden />{w.locatie}</span><div className="text-xs text-gray-500">{w.metMeet ? 'Met een Google Meet-link erbij.' : 'Geen Google Meet-link.'} Het adres staat in de agenda-afspraak en de herinneringsmail.</div></>
+            ? <><AdresLink adres={w.locatie} /><div className="text-xs text-gray-500">{w.metMeet ? 'Met een Google Meet-link erbij.' : 'Geen Google Meet-link.'} Het adres staat in de agenda-afspraak en de herinneringsmail.</div></>
             : <span className="inline-flex items-center gap-1"><Video className="h-3.5 w-3.5" aria-hidden />Online via Google Meet</span>}</Rijtje>
           <Rijtje label="Google-agenda">{bestaand
             ? (w.metMeet ? (bestaand.meet_url ? 'Zelfde afspraak, wordt bijgewerkt (Meet-link blijft)' : 'Zelfde afspraak, wordt bijgewerkt en krijgt een Meet-link') : 'Zelfde afspraak, wordt bijgewerkt (zonder Meet-link)')
@@ -365,10 +368,41 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
     )
   }
 
+  // Waar: Google Meet of op locatie. Bij een afspraak uit de agenda staat dit bovenaan, anders onder het tijdstip.
+  const waarBlok = (
+    <fieldset className="space-y-2">
+      <legend className={lbl}>Waar</legend>
+      <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Online of op locatie">
+        {([['online', soort === 'afspraak' ? 'Google Meet' : 'Online via Google Meet', Video], ['locatie', 'Op locatie', MapPin]] as const).map(([k, label, Icoon]) => (
+          <button key={k} type="button" role="radio" aria-checked={vorm === k} onClick={() => setVorm(k)}
+            className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-sm ${vorm === k ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 hover:border-gray-400'} ${focusRing}`}>
+            <Icoon className="h-4 w-4" aria-hidden />{label}
+          </button>
+        ))}
+      </div>
+      {vorm === 'online'
+        ? <p className="text-[11px] text-gray-500">De Meet-link maakt Google aan bij het inplannen; hij staat in de afspraak en in de herinneringsmail.</p>
+        : (
+          <div className="space-y-2">
+            <div>
+              {/* Voorstellen terwijl je typt; Corda Campus met één klik. */}
+              <AdresInvoer waarde={locatie} onChange={(a) => setLocatie(a)} label="Adres" placeholder="Straat en nummer, postcode en gemeente"
+                snel={locatie.trim() !== KANTOOR.adres ? [{ label: 'Corda Campus', adres: KANTOOR.adres }] : undefined} />
+              {locatie.length > MAX_LOCATIE && <p className="text-[11px] text-red-700 mt-0.5">Hoogstens {MAX_LOCATIE} tekens.</p>}
+              {klant?.adres && locatie.trim() !== klant.adres && (
+                <button type="button" onClick={() => setLocatie(klant.adres ?? '')} className={`mt-1 text-xs underline underline-offset-2 ${focusRing}`}>Adres van {klantNaam} gebruiken: {klant.adres}</button>
+              )}
+            </div>
+            <label className="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" checked={metMeet} onChange={(e) => setMetMeet(e.target.checked)} />Ook een Google Meet-link toevoegen</label>
+          </div>
+        )}
+    </fieldset>
+  )
+
   // ── Stap 1: invullen ───────────────────────────────────────────────────────
   return (
-    <Modal breed titel={bestaand ? 'Meeting aanpassen of verplaatsen' : soort === 'algemeen' ? 'Algemene afspraak' : soort === 'klant' ? 'Meeting met een klant' : 'Meeting plannen'}
-      sub={bestaand ? 'Zelfde Google-afspraak en Meet-link; de genodigden krijgen een update' : soort === 'algemeen' ? 'Stagebespreking, verzekering, overleg … Google Agenda met uitnodiging en herinneringsmail' : 'Google Agenda met Meet-link, uitnodiging en herinneringsmail'} onSluit={onSluit}
+    <Modal breed titel={bestaand ? 'Meeting aanpassen of verplaatsen' : soort === 'algemeen' ? 'Algemene afspraak' : soort === 'klant' ? 'Meeting met een klant' : soort === 'afspraak' ? 'Afspraak' : 'Meeting plannen'}
+      sub={bestaand ? 'Zelfde Google-afspraak en Meet-link; de genodigden krijgen een update' : soort === 'algemeen' ? 'Stagebespreking, verzekering, overleg … Google Agenda met uitnodiging en herinneringsmail' : soort === 'afspraak' ? 'Google Meet of op locatie, met uitnodiging en herinneringsmail' : 'Google Agenda met Meet-link, uitnodiging en herinneringsmail'} onSluit={onSluit}
       voet={<>
         <button type="button" onClick={onSluit} className={`btn-secondary ${focusRing}`}>Annuleren</button>
         <button type="button" onClick={() => { if (probleem) { toast.error(probleem); return } setStap('controle') }} disabled={!!probleem} className={`btn-primary ${focusRing}`} title={probleem ?? undefined}>
@@ -376,12 +410,14 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
         </button>
       </>}>
       <div>
-        <label className={lbl} htmlFor="mt-titel">{soort === 'algemeen' ? 'Waarover gaat de afspraak?' : 'Titel'}</label>
+        <label className={lbl} htmlFor="mt-titel">{soort === 'algemeen' || soort === 'afspraak' ? 'Waarover gaat de afspraak?' : 'Titel'}</label>
         <input id="mt-titel" autoFocus={!bestaand} className={INP} value={titel} maxLength={200} onChange={(e) => setTitel(e.target.value)} placeholder={soort === 'algemeen' ? 'Bv. Stagebespreking Semih, nieuwe verzekering' : 'Bv. Kennismaking'} />
       </div>
+      {/* Afspraak uit de agenda: meteen kiezen hoe (Google Meet of op locatie). */}
+      {soort === 'afspraak' && waarBlok}
 
-      <Personen label={soort === 'algemeen' ? 'Met wie?' : 'Genodigden'} rijen={genodigden} zet={setGenodigden}
-        uitleg={soort === 'algemeen' ? 'Bv. de stagiair of de verzekeraar: krijgt de agenda-uitnodiging en de herinneringsmail.' : 'Krijgen de agenda-uitnodiging van Google én de herinneringsmail. Iedereen kan, ook wie geen klant is.'}
+      <Personen label={soort === 'algemeen' || soort === 'afspraak' ? 'Met wie?' : 'Genodigden'} rijen={genodigden} zet={setGenodigden}
+        uitleg={soort === 'algemeen' ? 'Bv. de stagiair of de verzekeraar: krijgt de agenda-uitnodiging en de herinneringsmail.' : soort === 'afspraak' ? 'Krijgt de uitnodiging en de herinneringsmail. Iedereen kan, ook wie geen klant is.' : 'Krijgen de agenda-uitnodiging van Google én de herinneringsmail. Iedereen kan, ook wie geen klant is.'}
         leegTekst="Nog niemand. Voeg minstens één e-mailadres toe." />
       {suggesties.length > 0 && (
         <div className="flex flex-wrap gap-1.5 -mt-1" aria-label="Contactpersonen van de klant">
@@ -416,34 +452,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
         </p>
       </div>
 
-      <fieldset className="space-y-2">
-        <legend className={lbl}>Waar</legend>
-        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Online of op locatie">
-          {([['online', 'Online via Google Meet', Video], ['locatie', 'Op locatie', MapPin]] as const).map(([k, label, Icoon]) => (
-            <button key={k} type="button" role="radio" aria-checked={vorm === k} onClick={() => setVorm(k)}
-              className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-sm ${vorm === k ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 hover:border-gray-400'} ${focusRing}`}>
-              <Icoon className="h-4 w-4" aria-hidden />{label}
-            </button>
-          ))}
-        </div>
-        {vorm === 'online'
-          ? <p className="text-[11px] text-gray-500">De Meet-link maakt Google aan bij het inplannen; hij staat in de afspraak en in de herinneringsmail.</p>
-          : (
-            <div className="space-y-2">
-              <div>
-                <label className={lbl} htmlFor="mt-locatie">Adres</label>
-                <textarea id="mt-locatie" rows={2} className={INP} value={locatie} maxLength={MAX_LOCATIE} onChange={(e) => setLocatie(e.target.value)} placeholder="Straat en nummer, postcode en gemeente" />
-                {locatie.trim() !== KANTOOR.adres && (
-                  <button type="button" onClick={() => setLocatie(KANTOOR.adres)} className={`mt-1 mr-3 inline-flex items-center gap-1 rounded-full border border-gray-300 px-2.5 py-0.5 text-xs hover:bg-gray-50 ${focusRing}`}><MapPin className="h-3 w-3" aria-hidden />Corda Campus (gebouw 6A)</button>
-                )}
-                {klant?.adres && locatie.trim() !== klant.adres && (
-                  <button type="button" onClick={() => setLocatie(klant.adres ?? '')} className={`mt-1 text-xs underline underline-offset-2 ${focusRing}`}>Adres van {klantNaam} gebruiken: {klant.adres}</button>
-                )}
-              </div>
-              <label className="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" checked={metMeet} onChange={(e) => setMetMeet(e.target.checked)} />Ook een Google Meet-link toevoegen</label>
-            </div>
-          )}
-      </fieldset>
+      {soort !== 'afspraak' && waarBlok}
 
       {!bestaand && (
         <div className="grid sm:grid-cols-2 gap-2">
@@ -671,8 +680,7 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
       <div className="text-sm flex items-center gap-1.5 text-gray-700">{m.vorm === 'locatie' ? <MapPin className="h-4 w-4" aria-hidden /> : <Video className="h-4 w-4" aria-hidden />}{m.vorm === 'locatie' ? (m.met_meet ? 'Op locatie, met Google Meet-link' : 'Op locatie') : 'Online via Google Meet'}</div>
       {m.vorm === 'locatie' && m.locatie && (
         <div className="flex items-center gap-2 rounded-lg border border-gray-200 p-3">
-          <MapPin className="h-4 w-4 shrink-0" aria-hidden />
-          <a href={routeLink(m.locatie)} target="_blank" rel="noreferrer" className="text-sm font-medium underline underline-offset-2 break-words flex-1" title="Openen in Google Maps">{m.locatie}</a>
+          <AdresLink adres={m.locatie} className="text-sm font-medium break-words flex-1" />
           <Kopieer tekst={m.locatie} />
         </div>
       )}

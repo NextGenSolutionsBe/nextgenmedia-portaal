@@ -9,6 +9,8 @@ import {
   type Shoot, type ShootKort,
 } from './model'
 import { maakShootplanPdf, shootplanBestandsnaam } from './pdf'
+import { adresLinksInHtml, bevestigStand, bouwShootIcs, icsBestandsnaam, magBevestigen, momentSleutel, type BevestigStand } from './agenda'
+import { volgnummer } from '@/lib/meetings/uitnodiging'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import type { ShootRollen, ShootSamen } from '@/lib/werking/uitvoering'
@@ -250,14 +252,22 @@ export async function maakLink(admin: Admin, s: Pick<Shoot, 'id' | 'datum'>, ema
   return `${basis()}/shoot/${token}`
 }
 
-/** De shoot achter een link, of null (onbekend of verlopen). */
-export async function vindLink(admin: Admin, token: string): Promise<{ linkId: string; email: string | null; shoot: Shoot } | null> {
+const ontbreektKolom = (e: { message?: string; code?: string } | null | undefined) =>
+  !!e && (e.code === '42703' || e.code === 'PGRST204' || /column .* does not exist|Could not find the '.*' column/i.test(e.message ?? ''))
+
+export type LinkInfo = { linkId: string; email: string | null; naam: string | null; bevestigd_op: string | null; bevestigd_moment: string | null; shoot: Shoot }
+
+/** De shoot achter een link, of null (onbekend of verlopen). Werkt ook vóór de migratie (zonder de kolommen van bevestigen). */
+export async function vindLink(admin: Admin, token: string): Promise<LinkInfo | null> {
   if (!/^[A-Za-z0-9_-]{30,80}$/.test(token)) return null
-  const { data: l } = await admin.from('shoot_links').select('id, shoot_id, email, verloopt_op').eq('token_hash', tokenHash(token)).maybeSingle()
+  const hash = tokenHash(token)
+  let res = await admin.from('shoot_links').select('id, shoot_id, email, naam, verloopt_op, bevestigd_op, bevestigd_moment').eq('token_hash', hash).maybeSingle()
+  if (ontbreektKolom(res.error)) res = await admin.from('shoot_links').select('id, shoot_id, email, naam, verloopt_op').eq('token_hash', hash).maybeSingle()
+  const l = res.data
   if (!l || new Date(l.verloopt_op).getTime() < Date.now()) return null
   try {
     const s = await laadShoot(admin, l.shoot_id)
-    return { linkId: l.id, email: l.email ?? null, shoot: s }
+    return { linkId: l.id, email: l.email ?? null, naam: l.naam ?? null, bevestigd_op: l.bevestigd_op ?? null, bevestigd_moment: l.bevestigd_moment ?? null, shoot: s }
   } catch { return null }
 }
 
@@ -265,14 +275,47 @@ export async function markeerGeopend(admin: Admin, linkId: string): Promise<void
   await admin.from('shoot_links').update({ geopend_op: new Date().toISOString() }).eq('id', linkId).is('geopend_op', null)
 }
 
-/** Wie het plan kreeg en wie het opende (voor het scherm). */
-export async function verzondenAan(admin: Admin, id: string): Promise<{ email: string | null; naam: string | null; op: string; geopend_op: string | null }[]> {
-  const { data } = await admin.from('shoot_links').select('email, naam, created_at, geopend_op').eq('shoot_id', id).order('created_at', { ascending: false }).limit(100)
-  const uit: { email: string | null; naam: string | null; op: string; geopend_op: string | null }[] = []
-  for (const r of data ?? []) {
+/**
+ * Wie het plan kreeg bevestigt de shoot (2 dec 2026). Eén keer per link: een
+ * tweede klik verandert niets en geeft het eerste moment terug. We bewaren
+ * ook datum en uur zoals ze toen waren, zodat het team ziet als de shoot
+ * daarna verschoof. Nooit een mail; het team ziet het in het belletje.
+ */
+export async function bevestigShoot(admin: Admin, token: string, vandaag: string): Promise<{ bevestigd_op: string; al: boolean }> {
+  const l = await vindLink(admin, token)
+  if (!l) throw new ShootFout('Deze link werkt niet meer.', 404)
+  if (l.bevestigd_op) return { bevestigd_op: l.bevestigd_op, al: true }
+  if (!magBevestigen(l.shoot, vandaag)) throw new ShootFout(l.shoot.status === 'geannuleerd' ? 'Deze shoot is geannuleerd.' : 'Deze shoot kan je niet meer bevestigen.', 409)
+  const op = new Date().toISOString()
+  const { data, error } = await admin.from('shoot_links').update({ bevestigd_op: op, bevestigd_moment: momentSleutel(l.shoot) })
+    .eq('id', l.linkId).is('bevestigd_op', null).select('bevestigd_op')
+  if (ontbreektKolom(error)) throw new ShootFout('Bevestigen lukt nog niet. Probeer het later opnieuw.', 503)
+  if (error) throw new ShootFout(error.message ?? 'Bevestigen mislukt', 500)
+  if (!(data as unknown[] | null)?.length) {
+    // Intussen al bevestigd (twee klikken tegelijk): het eerste moment telt.
+    const { data: nu } = await admin.from('shoot_links').select('bevestigd_op').eq('id', l.linkId).maybeSingle()
+    return { bevestigd_op: nu?.bevestigd_op ?? op, al: true }
+  }
+  return { bevestigd_op: op, al: false }
+}
+
+export type Verzonden = { email: string | null; naam: string | null; op: string; geopend_op: string | null; bevestigd_op: string | null; bevestiging: BevestigStand }
+
+/** Wie het plan kreeg, wie het opende en wie bevestigde (voor het scherm). Per adres de laatste mail. */
+export async function verzondenAan(admin: Admin, id: string, s?: Pick<Shoot, 'datum' | 'start' | 'einde'>): Promise<Verzonden[]> {
+  let res = await admin.from('shoot_links').select('email, naam, created_at, geopend_op, bevestigd_op, bevestigd_moment').eq('shoot_id', id).order('created_at', { ascending: false }).limit(100)
+  if (ontbreektKolom(res.error)) res = await admin.from('shoot_links').select('email, naam, created_at, geopend_op').eq('shoot_id', id).order('created_at', { ascending: false }).limit(100)
+  const uit: Verzonden[] = []
+  for (const r of res.data ?? []) {
+    const stand: BevestigStand = s ? bevestigStand(r, s) : r.bevestigd_op ? 'bevestigd' : 'open'
     const al = uit.find((x) => x.email === r.email)
-    if (al) { if (!al.geopend_op && r.geopend_op) al.geopend_op = r.geopend_op; continue }
-    uit.push({ email: r.email, naam: r.naam, op: r.created_at, geopend_op: r.geopend_op })
+    if (al) {
+      if (!al.geopend_op && r.geopend_op) al.geopend_op = r.geopend_op
+      // Een oudere link die bevestigd werd telt ook (de nieuwste mail kan nog openstaan).
+      if (!al.bevestigd_op && r.bevestigd_op) { al.bevestigd_op = r.bevestigd_op; al.bevestiging = stand }
+      continue
+    }
+    uit.push({ email: r.email, naam: r.naam, op: r.created_at, geopend_op: r.geopend_op, bevestigd_op: r.bevestigd_op ?? null, bevestiging: stand })
   }
   return uit
 }
@@ -287,8 +330,9 @@ export async function mailVoorbereiden(admin: Admin, id: string) {
 /**
  * Eén mail naar één ontvanger (de MailComposer stuurt per persoon, na
  * voorbeeld en bevestiging; nooit automatisch). De knop opent een eigen link
- * naar het shootplan, de pdf gaat als bijlage mee. Het E-mail Center bewaart
- * de mail zonder de link.
+ * naar het shootplan (daar bevestigt de ontvanger), de pdf en de afspraak voor
+ * de agenda (.ics, met dezelfde link) gaan als bijlage mee. Het E-mail Center
+ * bewaart de mail zonder de link.
  */
 export async function verstuurMail(admin: Admin, id: string, b: Record<string, unknown>, door: { userId: string; email: string | null }): Promise<{ id: string | null; verstuurd_op: string; al_verstuurd?: boolean }> {
   const s = await laadShoot(admin, id)
@@ -308,13 +352,18 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
   const knop = String(b.cta_text ?? '').trim().slice(0, 60) || 'Shootplan bekijken'
   const url = await maakLink(admin, s, aan, naam, door.email)
   await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven
-  const html = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: url, merk })
+  // Adressen in de tekst worden een link naar de kaart.
+  const adressen = s.locaties.map((l) => l.adres).filter(Boolean)
+  const html = adresLinksInHtml(buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: url, merk }), adressen)
   const text = buildEmailText({ bodyText: tekst, ctaText: knop, ctaLink: url, merk })
-  const htmlLog = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: `${basis()}/shoot/(persoonlijke link)`, merk })
-  let bijlage: { filename: string; content: string; contentType: string } | null = null
+  const htmlLog = adresLinksInHtml(buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: `${basis()}/shoot/(persoonlijke link)`, merk }), adressen)
+  const bijlagen: { filename: string; content: string; contentType: string }[] = []
   if (b.bijlage !== false) {
-    try { bijlage = { filename: shootplanBestandsnaam(s), content: Buffer.from(await maakShootplanPdf(s)).toString('base64'), contentType: 'application/pdf' } } catch { bijlage = null }
+    try { bijlagen.push({ filename: shootplanBestandsnaam(s), content: Buffer.from(await maakShootplanPdf(s)).toString('base64'), contentType: 'application/pdf' }) } catch { /* zonder pdf */ }
   }
+  // De shoot als afspraak in de agenda van de ontvanger, met de persoonlijke link in de omschrijving.
+  const ics = bouwShootIcs(s, { methode: 'REQUEST', link: url, genodigde: { naam, email: aan }, volgnummer: volgnummer() })
+  if (ics) bijlagen.push({ filename: icsBestandsnaam(s), content: Buffer.from(ics, 'utf8').toString('base64'), contentType: `text/calendar; charset=utf-8; method=${s.status === 'geannuleerd' ? 'CANCEL' : 'REQUEST'}` })
   const t = () => new Date().toISOString()
   let logId: string | null = null
   try {
@@ -326,7 +375,7 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
   } catch { /* logboek mag het versturen niet tegenhouden */ }
   const res = await sendEmailMetAfzenderTerugval({
     to: aan, subject: onderwerp, text, html, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk),
-    idempotencyKey: sleutel ? `shoot-${id}-${sleutel}` : null, ...(bijlage ? { attachments: [bijlage] } : {}),
+    idempotencyKey: sleutel ? `shoot-${id}-${sleutel}` : null, ...(bijlagen.length ? { attachments: bijlagen } : {}),
   })
   if (logId) await admin.from('email_messages').update({ status: res.ok ? 'sent' : 'error', error: res.ok ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
   if (!res.ok) throw new ShootFout(res.error || 'Verzenden mislukt')

@@ -32,12 +32,14 @@ function herkennerKlasse(): HerkennerKlasse | null {
  *
  * `zet` is de setter van het tekstvak (bv. setTekst uit useState).
  */
-export function DicteerKnop({ zet, context, klein, onBezig }: {
+export function DicteerKnop({ zet, context, klein, onBezig, label }: {
   zet: (f: (oud: string) => string) => void
   /** Waar de notitie bij hoort, zodat namen juist geschreven worden (bv. "Kilowot · sociale media"). */
   context?: string | null
   klein?: boolean
   onBezig?: (bezig: boolean) => void
+  /** Tekst op de knop (bv. "Inspreken"); zonder = enkel het icoon. */
+  label?: string
 }) {
   const [stand, setStand] = useState<'uit' | 'luistert' | 'kuist'>('uit')
   const [live, setLive] = useState('')
@@ -123,8 +125,11 @@ export function DicteerKnop({ zet, context, klein, onBezig }: {
     <span className="inline-flex items-center gap-1.5 min-w-0">
       <button type="button" onClick={stand === 'luistert' ? stop : start} disabled={stand === 'kuist'}
         title={stand === 'luistert' ? 'Stoppen' : 'Inspreken'} aria-label={stand === 'luistert' ? 'Stoppen met inspreken' : 'Notitie inspreken'} aria-pressed={stand === 'luistert'}
-        className={`${maat} shrink-0 rounded-full flex items-center justify-center transition ${stand === 'luistert' ? 'bg-red-600 text-white animate-pulse' : 'text-gray-500 hover:bg-gray-100 hover:text-gray-900'}`}>
+        className={label
+          ? `btn-secondary shrink-0 ${stand === 'luistert' ? '!bg-red-600 !text-white !border-red-600 animate-pulse' : ''}`
+          : `${maat} shrink-0 rounded-full flex items-center justify-center transition ${stand === 'luistert' ? 'bg-red-600 text-white animate-pulse' : 'text-gray-500 hover:bg-gray-100 hover:text-gray-900'}`}>
         {stand === 'kuist' ? <Loader2 className="h-4 w-4 animate-spin" /> : stand === 'luistert' ? <Square className="h-3.5 w-3.5 fill-current" /> : <Mic className="h-4 w-4" />}
+        {label && (stand === 'luistert' ? 'Stoppen' : label)}
       </button>
       {stand === 'luistert' && <span className="text-[11px] text-red-700 truncate max-w-[220px]" aria-live="polite">{live ? `…${live.slice(-60)}` : 'Aan het luisteren…'}</span>}
       {stand === 'kuist' && <span className="text-[11px] text-gray-500">Netjes maken…</span>}

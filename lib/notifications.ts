@@ -226,6 +226,23 @@ export async function buildNotifications(): Promise<Notif[]> {
     } catch { /* meldingen mogen nooit stuklopen */ }
   })
 
+  // Shoot planner: een ontvanger bevestigde de shoot via zijn persoonlijke link (/shoot/<token>).
+  blok(async (out) => {
+    try {
+      const bev = await safe(admin.from('shoot_links').select('id, shoot_id, email, naam, bevestigd_op').gte('bevestigd_op', since).order('bevestigd_op', { ascending: false }).limit(30)) as { id: string; shoot_id: string; email: string | null; naam: string | null; bevestigd_op: string }[]
+      if (bev.length) {
+        const sh = await safe(admin.from('shoot_briefings').select('id, titel, client_id, shoot_date').in('id', [...new Set(bev.map((b) => b.shoot_id))])) as { id: string; titel: string | null; client_id: string; shoot_date: string | null }[]
+        const per = new Map(sh.map((x) => [x.id, x]))
+        for (const b of bev) {
+          const x = per.get(b.shoot_id); if (!x) continue
+          const klant = names.get(x.client_id) ?? 'Klant'
+          const wanneer = x.shoot_date ? ` (${new Date(`${x.shoot_date}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short' })})` : ''
+          out.push({ id: `shoot-bevestigd:${b.id}`, kind: 'shoot', priority: 'med', title: `Shoot bevestigd door ${b.naam || b.email || 'de ontvanger'}: ${klant}${x.titel ? `, ${x.titel}` : ''}${wanneer}`, date: b.bevestigd_op, href: `/admin/shoots/${x.id}` })
+        }
+      }
+    } catch { /* meldingen mogen nooit stuklopen */ }
+  })
+
   // Offertes: de klant accepteerde (via de knop op /offerte/<token>).
   blok(async (out) => {
     try {

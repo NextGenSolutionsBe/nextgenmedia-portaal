@@ -181,8 +181,9 @@ export async function offertesLijst(admin: Admin, f: { opdracht_id?: string; cli
 
 /**
  * Na een gelukte mail via de MailComposer: de offerte staat op verstuurd (ook
- * bij opnieuw versturen) en het project schuift naar Offerte gestuurd als
- * naam, btw en dienst in orde zijn; anders zegt een notitie wat ontbreekt.
+ * bij opnieuw versturen) en het project schuift naar Offerte gestuurd (enkel
+ * vooruit). Naam, btw en dienst zijn niet verplicht: ontbreekt er iets, dan
+ * zegt de notitie op de kaart wat nog aan te vullen is.
  */
 export async function markeerVerstuurd(admin: Admin, o: Offerte, m: { aan: string; logId: string | null; door: { id: string; email: string | null; naam: string | null } }): Promise<void> {
   const eerste = o.status === 'concept'
