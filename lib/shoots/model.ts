@@ -8,6 +8,7 @@
 // shootdocument blijven kloppen.
 
 import type { ShootTijd } from './tijd'
+import { normaliseerScripts, type Opnames, type ShootScript } from './scripts'
 import type { Ontvanger } from '@/lib/opleveringen-ontvangers'
 
 export const SHOOT_STATUSSEN = ['concept', 'gepland', 'afgerond', 'geannuleerd'] as const
@@ -36,6 +37,8 @@ export type ShootPlan = {
   shotlist: string[]
   praktisch: string
   briefing: string
+  /** Scripts om op te nemen (3 dec 2026). Afgevinkt staat apart, zie `opnames`. */
+  scripts: ShootScript[]
 }
 
 export type Shoot = ShootPlan & {
@@ -53,13 +56,15 @@ export type Shoot = ShootPlan & {
   /** Fase 6: tijd per onderdeel en soort afspraak (los van het plan). */
   tijd?: ShootTijd
   bijgewerkt_door: string | null
+  /** Welke scripts opgenomen zijn (per script-id), uit shoot_script_opnames. */
+  opnames?: Opnames
 }
 
 /** Een shoot in de kalender of de lijst met komende shoots. */
 export type ShootKort = Pick<Shoot, 'id' | 'client_id' | 'klant' | 'titel' | 'datum' | 'status' | 'start' | 'einde'> & { locaties: string[]; punten: number; mensen: number; verstuurd: string | null; tijd?: ShootTijd }
 
 export const LEEG_PLAN: ShootPlan = {
-  titel: '', datum: '', status: 'gepland', doel: '', locaties: [], programma: [], betrokkenen: [], paklijst: [], shotlist: [], praktisch: '', briefing: '',
+  titel: '', datum: '', status: 'gepland', doel: '', locaties: [], programma: [], betrokkenen: [], paklijst: [], shotlist: [], praktisch: '', briefing: '', scripts: [],
 }
 
 export const MAX = { titel: 160, doel: 2000, kort: 200, adres: 300, notitie: 1000, praktisch: 5000, briefing: 30000, lijst: 80, regel: 300 }
@@ -138,6 +143,7 @@ export function normaliseerPlan(b: unknown): ShootPlan {
     shotlist: lijstUitTekst(o.shotlist),
     praktisch: tekst(o.praktisch, MAX.praktisch),
     briefing: tekst(o.briefing, MAX.briefing),
+    scripts: normaliseerScripts(o.scripts),
   }
 }
 
@@ -285,7 +291,7 @@ export function shootOntvangers(betrokkenen: Betrokkene[], klant?: { email?: str
 /** Standaard aangevinkt: iedereen bij "Wie is erbij" (niet het algemene klantadres). */
 export const standaardShootKeuze = (lijst: Ontvanger[]) => lijst.filter((o) => o.soort !== 'klantadres').map((o) => o.email)
 
-export function shootMail(s: { titel?: string | null; klant?: string | null; datum: string; start?: string | null; einde?: string | null; locaties: ShootLocatie[]; status?: ShootStatus | null }): { onderwerp: string; tekst: string; knop: string } {
+export function shootMail(s: { titel?: string | null; klant?: string | null; datum: string; start?: string | null; einde?: string | null; locaties: ShootLocatie[]; status?: ShootStatus | null; scripts?: unknown[] }): { onderwerp: string; tekst: string; knop: string } {
   const naam = shootNaam(s)
   const wanneer = [datumLang(s.datum), tijdBereik(s.start, s.einde) ? `van ${tijdBereik(s.start, s.einde).replace(' – ', ' tot ')}` : ''].filter(Boolean).join(', ')
   const plek = (l: ShootLocatie) => [l.naam, l.adres].filter((x, i, a) => x && a.indexOf(x) === i).join(', ')
@@ -301,7 +307,7 @@ export function shootMail(s: { titel?: string | null; klant?: string | null; dat
   }
   return {
     onderwerp: `Shootplan: ${naam}${s.datum ? ` (${datumKort(s.datum)})` : ''}`,
-    tekst: `Beste [voornaam],\n\nHier is het plan voor ${naam}${wanneer ? ` op ${wanneer}` : ''}.${waar}\n\nVia de knop zie je alles: het programma per uur, de adressen, wie er is en wat je meebrengt. Klopt alles voor jou? Bevestig de shoot daar met één klik.\n\nDe shoot zit ook als afspraak in de bijlage, zo staat hij meteen in je agenda. Wijzigt er nog iets, dan zie je via de knop altijd de laatste versie.\n\nTot dan!\nNextGenMedia`,
+    tekst: `Beste [voornaam],\n\nHier is het plan voor ${naam}${wanneer ? ` op ${wanneer}` : ''}.${waar}\n\nVia de knop zie je alles: het programma per uur, de adressen, wie er is${s.scripts?.length ? ', de scripts' : ''} en wat je meebrengt. Klopt alles voor jou? Bevestig de shoot daar met één klik.\n\nDe shoot zit ook als afspraak in de bijlage, zo staat hij meteen in je agenda. Wijzigt er nog iets, dan zie je via de knop altijd de laatste versie.\n\nTot dan!\nNextGenMedia`,
     knop: 'Shootplan bekijken en bevestigen',
   }
 }

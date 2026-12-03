@@ -15,7 +15,7 @@ M._load = function (req: string, parent: unknown, isMain: boolean) {
   return oud.call(this, req, parent, isMain)
 }
 /* eslint-disable @typescript-eslint/no-require-imports */
-const { maakShootplanPdf } = require('../lib/shoots/pdf') as typeof import('../lib/shoots/pdf')
+const { maakShootplanPdf, shootplanBestandsnaam } = require('../lib/shoots/pdf') as typeof import('../lib/shoots/pdf')
 const { normaliseerPlan } = require('../lib/shoots/model') as typeof import('../lib/shoots/model')
 
 async function main() {
@@ -44,7 +44,18 @@ async function main() {
   assert.equal(urls.length, 1, 'één link: enkel de locatie met een adres')
   assert.equal(urls[0], 'https://www.google.com/maps/search/?api=1&query=Grote%20Markt%201%2C%203500%20Hasselt')
   console.log('  ✓ adres van een locatie is een link naar de kaart, een locatie zonder adres niet')
-  console.log('\n1 test geslaagd\n')
+
+  // Scripts (3 dec 2026): in het volledige plan en als aparte pdf met enkel de scripts.
+  const metScripts = { ...s, scripts: [{ id: 'aaaa-1', titel: 'Reel 1', tekst: 'Hook: Wist je dat?\n(kijkt in de camera)\n- Tip een\n1. Stap een' }, { id: 'bbbb-2', titel: '', tekst: 'Tweede script.' }], opnames: { 'aaaa-1': { op: '2026-12-12T09:00:00Z', door: 'Bram' } } }
+  const alles = await PDFDocument.load(await maakShootplanPdf(metScripts))
+  const enkel = await PDFDocument.load(await maakShootplanPdf(metScripts, { deel: 'scripts' }))
+  assert.equal(alles.getTitle(), 'Shootplan Bedrijfsvideo')
+  assert.equal(enkel.getTitle(), 'Scripts Bedrijfsvideo')
+  assert.ok(alles.getPageCount() >= 2, 'de scripts komen achteraan het plan')
+  assert.equal(enkel.getPageCount(), 1)
+  assert.equal(shootplanBestandsnaam(metScripts, 'scripts'), 'Scripts-Bedrijfsvideo-2026-12-12.pdf')
+  console.log('  ✓ scripts in het shootplan en als aparte pdf met enkel de scripts')
+  console.log('\n2 tests geslaagd\n')
 }
 
 main().catch((e) => { console.error(e); process.exit(1) })

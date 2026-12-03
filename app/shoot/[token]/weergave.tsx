@@ -2,13 +2,16 @@ import type { ReactNode } from 'react'
 import { Aperture, CalendarDays, Clock, Download, MapPin, Navigation, Phone, Mail, Users, ListChecks, Backpack, Info, FileText } from 'lucide-react'
 import { belLink, datumLang, locatieVan, shootNaam, tijdBereik, type Shoot } from '@/lib/shoots/model'
 import { kaartLink, wazeLink } from '@/lib/kaart-link'
+import { ScriptsLezen } from '@/components/shoots/scripts'
 
 /**
  * Het shootplan zoals de ontvanger het ziet (gsm eerst). `pdf` = de link naar
  * de pdf van deze shoot, `bovenaan` = het blok om te bevestigen en de shoot in
  * je agenda te zetten. Elk adres opent de kaarten-app (Google Maps of Waze).
+ * De scripts staan er opgemaakt bij; wie van het team ingelogd is (`kanVinken`)
+ * vinkt ze hier ook af als opgenomen.
  */
-export function ShootplanWeergave({ s, pdf, bovenaan }: { s: Shoot; pdf: string; bovenaan?: ReactNode }) {
+export function ShootplanWeergave({ s, pdf, bovenaan, kanVinken = false }: { s: Shoot; pdf: string; bovenaan?: ReactNode; kanVinken?: boolean }) {
   const bijgewerkt = s.updated_at ? new Date(s.updated_at).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : null
 
   return (
@@ -104,6 +107,8 @@ export function ShootplanWeergave({ s, pdf, bovenaan }: { s: Shoot; pdf: string;
             </ul>
           </section>
         )}
+
+        {s.scripts.length > 0 && <ScriptsLezen shootId={s.id} scripts={s.scripts} opnamesStart={s.opnames ?? {}} kanVinken={kanVinken} pdf={`${pdf}?deel=scripts`} />}
 
         {s.shotlist.length > 0 && <Lijst titel="Shotlist" icoon={<ListChecks className="h-4 w-4 text-gray-400" />} punten={s.shotlist} />}
         {s.paklijst.length > 0 && <Lijst titel="Mee te nemen" icoon={<Backpack className="h-4 w-4 text-gray-400" />} punten={s.paklijst} />}

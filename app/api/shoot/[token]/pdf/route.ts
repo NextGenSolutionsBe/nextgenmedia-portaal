@@ -11,11 +11,12 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
   const l = await vindLink(createAdminSupabaseClient(), token).catch(() => null)
   if (!l) return NextResponse.json({ error: 'Deze link werkt niet meer.' }, { status: 404 })
   try {
-    const pdf = await maakShootplanPdf(l.shoot)
+    const deel = req.nextUrl.searchParams.get('deel') === 'scripts' ? 'scripts' : 'alles'
+    const pdf = await maakShootplanPdf(l.shoot, { deel })
     return new NextResponse(Buffer.from(pdf), {
       headers: {
         'Content-Type': 'application/pdf', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex',
-        'Content-Disposition': `${req.nextUrl.searchParams.get('download') === '1' ? 'attachment' : 'inline'}; filename="${shootplanBestandsnaam(l.shoot)}"`,
+        'Content-Disposition': `${req.nextUrl.searchParams.get('download') === '1' ? 'attachment' : 'inline'}; filename="${shootplanBestandsnaam(l.shoot, deel)}"`,
       },
     })
   } catch { return NextResponse.json({ error: 'Het shootplan kon niet gemaakt worden.' }, { status: 500 }) }
