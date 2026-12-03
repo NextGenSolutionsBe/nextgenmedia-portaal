@@ -153,7 +153,7 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
         {mensen.length > 0 && (
           <div className="flex gap-1.5 flex-wrap">
             <Chip aan={wie === null} onClick={() => setWie(null)}>Iedereen</Chip>
-            {mensen.map((m) => <Chip key={m} aan={wie === m} onClick={() => setWie(wie === m ? null : m)}><span className="inline-flex items-center gap-1"><PersoonFoto naam={m} maat={16} />{m === data.ik ? 'Mijn projecten' : m.split(' ')[0]}</span></Chip>)}
+            {mensen.map((m) => <Chip key={m} aan={wie === m} onClick={() => setWie(wie === m ? null : m)}><span className="inline-flex items-center gap-1"><PersoonFoto naam={m} maat={16} />{m === data.ik || m.split(' ')[0] === data.ik ? 'Mijn projecten' : m.split(' ')[0]}</span></Chip>)}
           </div>
         )}
       </div>
@@ -548,7 +548,8 @@ function NieuwProjectVenster({ bedrijf, soorten, team, ik, standaardSoort, onSlu
   const [omschrijving, setOmschrijving] = useState('')
   const [bezig, setBezig] = useState(false)
   useEffect(() => { fetch('/api/admin/clients-list').then((r) => r.json()).then((j) => setKlanten(j.clients ?? [])).catch(() => setKlanten([])) }, [])
-  const kandidaten = [...new Set([...team, ...(ik ? [ik] : [])])]
+  // ik = de voornaam, het team = volledige namen: niet twee keer dezelfde persoon in de keuze (3 dec 2026).
+  const kandidaten = [...new Set([...team, ...(ik && !team.some((t) => t === ik || t.split(' ')[0] === ik) ? [ik] : [])])]
 
   const maak = async () => {
     setBezig(true)

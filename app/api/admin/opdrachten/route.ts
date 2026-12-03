@@ -3,7 +3,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { vastBedrijf } from '@/lib/team/rollen'
 import { pipelineZonderBedragen as zonderBedragen } from '@/lib/werking/medewerkers'
-import { klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
+import { klantenVanBedrijf, magKaartZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import {
   isStatus, statusInfo, magAutomatischNaar, vandaagISO, waardeVan,
@@ -534,6 +534,10 @@ export async function POST(req: NextRequest) {
     if (rij.offerte_via && !rij.offerte_op && kolomVan(status) === 'offerte') rij.offerte_op = vandaagISO()
     if (!rij.datum) rij.datum = vandaagISO()
     if (!rij.merk) rij.merk = bedrijfVan(null, (rij.diensten as string[] | undefined) ?? [])
+    // Wie aan één bedrijf vastzit (bv. Jonathan bij Solutions) maakt altijd een kaart van dat bedrijf (3 dec 2026);
+    // anders werd ze Media volgens de diensten en verdween ze meteen van zijn bord.
+    const vastBij = await vastVoor(actor.id)
+    if (vastBij) rij.merk = vastBij
     const verplicht = await controleerVerplicht(admin, status, {
       client_id: clientId, klant_vrij: (rij.klant_vrij as string | null) ?? null,
       diensten: (rij.diensten as string[] | undefined) ?? [], btw_nummer: (rij.btw_nummer as string | null | undefined) ?? null,
@@ -575,6 +579,10 @@ export async function PATCH(req: NextRequest) {
     const b = await req.json().catch(() => ({}))
     const id = String(b.id ?? '')
     if (!id) return NextResponse.json({ error: 'id ontbreekt' }, { status: 400 })
+    // Wie aan één bedrijf vastzit, past enkel kaarten van dat bedrijf aan en zet ze niet naar het andere.
+    if (!(await magKaartZien(actor.id, id))) return NextResponse.json({ error: 'Kaart niet gevonden.' }, { status: 404 })
+    const vastBij = await vastVoor(actor.id)
+    if (vastBij && b.merk && b.merk !== vastBij) return NextResponse.json({ error: 'Je kan deze kaart niet naar een ander bedrijf zetten.' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
@@ -717,6 +725,7 @@ export async function DELETE(req: NextRequest) {
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const id = req.nextUrl.searchParams.get('id') ?? ''
     if (!id) return NextResponse.json({ error: 'id ontbreekt' }, { status: 400 })
+    if (!(await magKaartZien(actor.id, id))) return NextResponse.json({ error: 'Kaart niet gevonden.' }, { status: 404 })
 
     const admin = createAdminSupabaseClient()
     // Wat aan de kaart hangt verhuist of wordt losgekoppeld (anders weigert de databank).

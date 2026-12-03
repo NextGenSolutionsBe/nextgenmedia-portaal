@@ -60,6 +60,7 @@ export async function POST(req: NextRequest) {
       const id = typeof b.opdracht_id === 'string' && UUID.test(b.opdracht_id) ? b.opdracht_id : null
       const sleutel = typeof b.sleutel === 'string' && /^[a-z]+:[\w:.@-]{1,600}$/i.test(b.sleutel) ? b.sleutel : null
       if (!id || !sleutel) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
+      if (!(await magKaartZien(p.userId, id))) return NextResponse.json({ error: 'Kaart niet gevonden.' }, { status: 404 })
       const reden = typeof b.reden === 'string' && b.reden.trim() ? b.reden.trim().slice(0, 300) : null
       const { error } = await admin.from('mail_opvolging_afgehandeld').upsert({ opdracht_id: id, sleutel, reden, door: p.naam ?? p.email ?? null }, { onConflict: 'opdracht_id,sleutel' })
       if (error) throw new Error(error.message)

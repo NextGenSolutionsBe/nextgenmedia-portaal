@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { magKaartZien } from '@/lib/bedrijven/afscherming-server'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
@@ -22,6 +23,8 @@ export async function POST(req: NextRequest) {
   if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
+    // Wie aan één bedrijf vastzit, geeft enkel een kaart van zijn eigen bedrijf door.
+    if (typeof b.opdracht_id === 'string' && !(await magKaartZien(user.id, b.opdracht_id))) return NextResponse.json({ error: 'Kaart niet gevonden.' }, { status: 404 })
     const ident = await leesAdminIdentiteit().catch(() => null)
     const r = await doorgeven(createAdminSupabaseClient(), b, { naam: ident?.naam ?? null, email: user.email ?? null })
     const meta = requestMeta(req)

@@ -62,10 +62,11 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         bedrijfVast={!!bedrijfVast}
       />
       <main className="flex-1 min-w-0 md:ml-[var(--sidebar-width)] min-h-screen overflow-x-clip">
-        <div className={`max-w-[1400px] mx-auto px-4 pb-8 md:pt-6 md:px-6 lg:px-8 ${role === 'admin' ? 'pt-0' : 'pt-16'}`}>
-          {/* Topbar (zoek/notificaties) is admin-only: de onderliggende
-              API's zijn dat ook — voor werknemers verbergen i.p.v. 403-ruis. */}
-          {role === 'admin' && <AdminTopBar />}
+        <div className="max-w-[1400px] mx-auto px-4 pb-8 pt-0 md:pt-6 md:px-6 lg:px-8">
+          {/* Zoeken (Cmd/Ctrl+K) en het belletje voor iedereen van het team (3 dec 2026): de API's tonen
+              een medewerker enkel wat hij mag zien (meldingen per module en per bedrijf). De snelknoppen
+              (nieuwe klant, contract, factuur) blijven voor zaakvoerders. */}
+          <AdminTopBar snelknoppen={role === 'admin'} />
           {/* De inhoud hangt aan de weergave (2 dec 2026): wisselen tussen Agency, Media en Solutions laat
               elk scherm opnieuw beginnen met de nieuwe keuze, in plaats van de oude vast te houden. */}
           <Fragment key={bedrijfFilter}>{children}</Fragment>

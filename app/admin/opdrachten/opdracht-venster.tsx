@@ -80,8 +80,10 @@ const gelijk = (a: Concept[Veld], b: Concept[Veld]) => JSON.stringify(a) === JSO
  * koppelingen als inklapbare blokken. De gegevens zijn een concept met één knop
  * Bewaren (of Cmd/Ctrl+S); de fase, taken en notities gebeuren meteen.
  */
-export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, namen, ik, onClose, onOpgeslagen, onVerplaats, onStap, onVerwijder, onKlantNieuw, onVernieuw }: {
+export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, namen, ik, onClose, onOpgeslagen, onVerplaats, onStap, onVerwijder, onKlantNieuw, onVernieuw, standaardMerk = '' }: {
   o: KaartOpdracht | null
+  /** Nieuwe kaart in de weergave Media of Solutions (of voor wie vastzit): dat bedrijf staat al gekozen (3 dec 2026). */
+  standaardMerk?: Bedrijf | ''
   nieuwKolom: KolomKey
   klanten: Klant[]
   contracten: ContractOptie[]
@@ -96,7 +98,7 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
   onKlantNieuw: (k: Klant) => void
   onVernieuw?: () => void
 }) {
-  const [c, setC] = useState<Concept>(() => uit(o))
+  const [c, setC] = useState<Concept>(() => (!o && standaardMerk ? { ...uit(o), merk: standaardMerk } : uit(o)))
   // Na een opvolgmail of een nieuwe taak: de activiteit opnieuw laden (er staat een regel bij).
   const [notitieVersie, setNotitieVersie] = useState(0)
   // Taken van de kaart (gedeeld door Taken en Activiteit) en de mails en meetings uit de opvolging.

@@ -4,7 +4,7 @@ import { NotificationBell } from './notification-bell'
 
 // Globale topbalk: notificatiecentrum + Quick Actions. Sticky boven de
 // paginainhoud. De zoekbalk is weg (31 okt 2026); zoeken kan nog met Cmd/Ctrl+K.
-export function AdminTopBar() {
+export function AdminTopBar({ snelknoppen = true }: { snelknoppen?: boolean } = {}) {
   return (
     // Geen balk: enkel de knoppen zweven rechtsboven (glas), zoals in het design.
     // De strook zelf laat klikken door naar de inhoud eronder.
@@ -13,7 +13,8 @@ export function AdminTopBar() {
       <div data-zwevende-knoppen className="pointer-events-auto flex items-center gap-2 md:gap-3 rounded-full glas shadow-md p-1">
         <GlobalSearch verborgen />
         <NotificationBell />
-        <QuickActions />
+        {/* Nieuwe klant, contract, factuur …: enkel voor zaakvoerders (3 dec 2026). */}
+        {snelknoppen && <QuickActions />}
       </div>
     </div>
   )
