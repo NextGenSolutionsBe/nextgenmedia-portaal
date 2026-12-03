@@ -104,7 +104,9 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
     setIk(j.ik ?? null)
     setHint(j.hint ?? null)
     // Eerste keer: de ingelogde persoon als filter (enkel als die kaarten kan hebben).
-    setWie((w) => (w !== null ? w : j.ikNaam && (j.verantwoordelijken ?? []).includes(j.ikNaam) ? j.ikNaam : (j.opdrachten ? '' : null)))
+    // In de weergave Media of Solutions (3 dec 2026): meteen alle kaarten van dat bedrijf (Iedereen).
+    const allesVanBedrijf = !!startBedrijf && !bedrijfVast
+    setWie((w) => (w !== null ? w : !allesVanBedrijf && j.ikNaam && (j.verantwoordelijken ?? []).includes(j.ikNaam) ? j.ikNaam : (j.opdrachten ? '' : null)))
   }
   useEffect(() => { void laad() }, [laad])
   // Mail-opvolging per kaart (wat er na een meeting, offerte of contract nog moet gebeuren).

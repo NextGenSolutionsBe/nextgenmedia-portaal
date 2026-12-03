@@ -240,6 +240,34 @@ export function linkVerlooptOp(datum: string | null | undefined, nu: Date): stri
   return new Date(Math.max(minstens, naShoot)).toISOString()
 }
 
+// ── Wie is erbij, vanuit de agenda (3 dec 2026) ─────────────────────────────
+
+/**
+ * Het team op een shoot zetten zoals in de agenda gekozen. `team` = de
+ * e-mailadressen van iedereen die in de agenda als persoon bestaat; enkel die
+ * rijen kan de agenda weghalen. Wie geen teamlid is (de klant, een contact ter
+ * plaatse, een freelancer) blijft altijd staan. Nieuwe mensen komen achteraan.
+ */
+export function teamOpShoot(huidig: Betrokkene[], gekozen: Omit<Betrokkene, 'id'>[], team: Set<string>): Betrokkene[] {
+  const adres = (e: string | null | undefined) => String(e ?? '').trim().toLowerCase()
+  const kies = new Set(gekozen.map((g) => adres(g.email)).filter(Boolean))
+  const uit = huidig.filter((b) => !b.email || !team.has(adres(b.email)) || kies.has(adres(b.email)))
+  const al = new Set(uit.map((b) => adres(b.email)).filter(Boolean))
+  for (const g of gekozen) {
+    const e = adres(g.email)
+    if (!e || al.has(e)) continue
+    al.add(e)
+    uit.push({ id: nieuwId(), naam: g.naam, rol: g.rol, email: e, telefoon: g.telefoon })
+  }
+  return uit
+}
+
+/** Afvinken in de agenda: afgerond, en bij terug open de status van daarvoor (nooit geannuleerd of afgerond). */
+export function statusNaVinken(klaar: boolean, terug?: unknown): ShootStatus {
+  if (klaar) return 'afgerond'
+  return terug === 'concept' ? 'concept' : 'gepland'
+}
+
 // ── Mail ────────────────────────────────────────────────────────────────────
 
 /** Wie de mail kan krijgen: iedereen met een e-mailadres bij "Wie is erbij", plus het adres van de klant. */

@@ -5,8 +5,8 @@ import { baseUrl, sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor } from 
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { mailMerkVan, MERK_STIJL } from '@/lib/merk-mail'
 import {
-  afgeleid, controleerBewaren, isEmail, linkVerlooptOp, nogAanTeVullen, normaliseerPlan, shootMail, shootOntvangers,
-  type Shoot, type ShootKort,
+  afgeleid, controleerBewaren, isEmail, linkVerlooptOp, nogAanTeVullen, normaliseerPlan, shootMail, shootOntvangers, statusNaVinken, statusVan, teamOpShoot,
+  type Shoot, type ShootKort, type ShootStatus,
 } from './model'
 import { maakShootplanPdf, shootplanBestandsnaam } from './pdf'
 import { adresLinksInHtml, bevestigStand, bouwShootIcs, icsBestandsnaam, magBevestigen, momentSleutel, type BevestigStand } from './agenda'
@@ -152,6 +152,71 @@ export async function bewaarShoot(admin: Admin, id: string | null, b: Record<str
   const oudPad = huidig.data.briefing_pad as string | null
   if (oudPad && 'briefing_pad' in rij && rij.briefing_pad !== oudPad) await admin.storage.from(SHOOT_BUCKET).remove([oudPad]).catch(() => null)
   return { id, versie: oudeVersie + 1 }
+}
+
+// ── Vanuit de agenda (3 dec 2026): afvinken en wie erbij is ─────────────────
+// Elke wijziging is een nieuwe versie, zodat wie de shoot in de planner open
+// heeft bij bewaren hoort dat er intussen iets veranderde (niets overschreven).
+
+async function zetVersie(admin: Admin, id: string, oud: number, rij: Record<string, unknown>): Promise<void> {
+  const { data, error } = await veerkrachtig({ ...rij, versie: oud + 1, updated_at: new Date().toISOString() }, (r) => {
+    let q = admin.from('shoot_briefings').update(r).eq('id', id)
+    if ('versie' in r) q = q.eq('versie', oud)
+    return q.select('id')
+  })
+  if (error) throw new ShootFout(error.message ?? 'Bewaren mislukt', 500)
+  if (!(data as unknown[] | null)?.length) throw new ShootFout('Iemand anders paste deze shoot net aan. Probeer opnieuw.', 409)
+}
+
+/** Shoot afvinken of terug openzetten. Geeft de status van daarvoor terug (voor Ongedaan maken). */
+export async function vinkShootAf(admin: Admin, id: unknown, klaar: boolean, terug: unknown, door: string): Promise<{ vorige: ShootStatus }> {
+  if (!isUuid(id)) throw new ShootFout('Ongeldige shoot.')
+  const { data } = await admin.from('shoot_briefings').select('id, status, versie').eq('id', id).maybeSingle()
+  if (!data) throw new ShootFout('Deze shoot bestaat niet meer.', 404)
+  const vorige = statusVan(data.status)
+  if (vorige === 'geannuleerd') throw new ShootFout('Deze shoot is geannuleerd.', 409)
+  const status = statusNaVinken(klaar, terug)
+  if (status === vorige) return { vorige }
+  await zetVersie(admin, id, Number(data.versie ?? 1) || 1, {
+    status, afgerond_op: klaar ? new Date().toISOString() : null, afgerond_door: klaar ? door.slice(0, 120) : null, bijgewerkt_door: door.slice(0, 200),
+  })
+  return { vorige }
+}
+
+/**
+ * Wie erbij is, zoals gekozen in de agenda (personen uit de agenda). Enkel
+ * teamleden komen erbij of gaan eraf; de klant en andere contacten blijven.
+ * Naam, functie en telefoon uit Personeel als die er zijn. Nooit een mail.
+ */
+export async function zetShootTeam(admin: Admin, id: unknown, personen: unknown, door: string): Promise<{ zonderAdres: string[] }> {
+  if (!isUuid(id)) throw new ShootFout('Ongeldige shoot.')
+  const ids = Array.isArray(personen) ? [...new Set(personen.filter(isUuid))] : []
+  if (ids.length > 30) throw new ShootFout('Hoogstens 30 mensen.')
+  const [{ data: shoot }, { data: ag }, { data: pers }] = await Promise.all([
+    admin.from('shoot_briefings').select('id, status, versie, betrokkenen').eq('id', id).maybeSingle(),
+    admin.from('ag_personen').select('id, naam, email'),
+    admin.from('personeel').select('voornaam, achternaam, email, telefoon, functie'),
+  ])
+  if (!shoot) throw new ShootFout('Deze shoot bestaat niet meer.', 404)
+  const agenda = (ag ?? []) as { id: string; naam: string | null; email: string | null }[]
+  const team = new Set(agenda.map((p) => String(p.email ?? '').trim().toLowerCase()).filter(isEmail))
+  const perAdres = new Map(((pers ?? []) as { voornaam: string | null; achternaam: string | null; email: string | null; telefoon: string | null; functie: string | null }[])
+    .filter((p) => isEmail(p.email)).map((p) => [String(p.email).trim().toLowerCase(), p]))
+  const zonderAdres: string[] = []
+  const gekozen = ids.flatMap((pid) => {
+    const p = agenda.find((x) => x.id === pid)
+    if (!p) return []
+    const email = String(p.email ?? '').trim().toLowerCase()
+    if (!isEmail(email)) { zonderAdres.push(p.naam ?? 'Iemand'); return [] }
+    const r = perAdres.get(email)
+    const naam = (r ? [r.voornaam, r.achternaam].filter(Boolean).join(' ').trim() : '') || (p.naam ?? '').trim() || email
+    return [{ naam: naam.slice(0, 120), rol: (r?.functie ?? '').slice(0, 120), email, telefoon: (r?.telefoon ?? '').slice(0, 40) }]
+  })
+  const huidig = normaliseerPlan({ betrokkenen: shoot.betrokkenen }).betrokkenen
+  await zetVersie(admin, id, Number(shoot.versie ?? 1) || 1, {
+    betrokkenen: teamOpShoot(huidig, gekozen, team), wie_gekozen_op: new Date().toISOString(), bijgewerkt_door: door.slice(0, 200),
+  })
+  return { zonderAdres }
 }
 
 export async function verwijderShoot(admin: Admin, id: string): Promise<void> {
