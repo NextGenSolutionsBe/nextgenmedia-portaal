@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { Aperture, Check, ExternalLink, Loader2, ScrollText, Users } from 'lucide-react'
+import { Aperture, Check, ExternalLink, ListTree, Loader2, ScrollText, Users } from 'lucide-react'
 import { Modal } from '@/app/admin/materiaal/dialogen'
 import { AdresLink } from '@/components/admin/adres-invoer'
 import type { Item } from '@/lib/agenda/model'
@@ -15,6 +15,7 @@ import { duurTekst, scriptStand, scriptTitel, spreekSeconden, type Opnames } fro
 import { VinkKnop, useScriptVinken } from '@/components/shoots/scripts'
 import { actie, WieKiezer, focusRing, type BoomData } from './gedeeld'
 import { KLAAR_STIJL } from './kalender'
+import { LijstKeuze } from './extra'
 
 const tijd = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' }) : '')
 const dagTekst = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Brussels' }) : '')
@@ -28,6 +29,9 @@ export function ShootVenster({ item, boom, onSluit, onKlaar, onVeranderd }: {
   const [shoot, setShoot] = useState<Shoot | null>(null)
   const [wie, setWie] = useState<string[]>(item.toegewezen)
   const [bezig, setBezig] = useState(false)
+  // De lijst in de agenda (3 dec 2026): de shoot krijgt de kleur van die lijst.
+  const [lijst, setLijst] = useState<string | null>(item.lijst_id)
+  const [lijstBezig, setLijstBezig] = useState(false)
   const [opnames, setOpnames] = useState<Opnames>({})
   const scriptVink = useScriptVinken(item.id, opnames, setOpnames, (m) => toast.error(m))
   const mag = !!boom.shootAanpassen
@@ -40,6 +44,7 @@ export function ShootVenster({ item, boom, onSluit, onKlaar, onVeranderd }: {
     return () => { weg = true }
   }, [item.id])
   useEffect(() => { setWie(item.toegewezen) }, [item.toegewezen])
+  useEffect(() => { setLijst(item.lijst_id) }, [item.lijst_id])
 
   // Teamleden staan in de kiezer; wie geen teamlid is (klant, contact ter plaatse) blijft gewoon staan.
   const teamAdressen = new Set(boom.personen.map((p) => (p.email ?? '').toLowerCase()).filter(Boolean))
@@ -59,6 +64,14 @@ export function ShootVenster({ item, boom, onSluit, onKlaar, onVeranderd }: {
       onVeranderd()
     } catch (e) { setWie(vorig); toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') }
     setBezig(false)
+  }
+
+  const kiesLijst = async (l: string | null) => {
+    if (!mag || lijstBezig || l === lijst) return
+    const vorig = lijst
+    setLijst(l); setLijstBezig(true)
+    try { await actie({ actie: 'shoot.lijst', id: item.id, lijst_id: l }); onVeranderd() } catch (e) { setLijst(vorig); toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') }
+    setLijstBezig(false)
   }
 
   const wanneer = item.heel_dag ? dagTekst(item.eind_op) : `${dagTekst(item.start_op)} · ${tijd(item.start_op)}–${tijd(item.eind_op)}`
@@ -97,6 +110,12 @@ export function ShootVenster({ item, boom, onSluit, onKlaar, onVeranderd }: {
           </ul>
         )}
         <p className="mt-1.5 text-[11px] text-gray-400">Er vertrekt geen mail. Het plan versturen doe je in de Shoot planner.</p>
+      </div>
+
+      <div>
+        <div className="label-mono mb-2 flex items-center gap-1.5"><ListTree className="h-3.5 w-3.5" />Lijst in de agenda{lijstBezig && <Loader2 className="h-3 w-3 animate-spin" />}</div>
+        {mag ? <LijstKeuze boom={boom} lijst={lijst} onKies={(l) => void kiesLijst(l)} leeg="Nog geen lijst. Kies er een, dan krijgt de shoot haar kleur." />
+          : <p className="text-sm text-gray-700">{lijst ? boom.lijsten.find((l) => l.id === lijst)?.naam ?? 'Lijst' : 'Geen lijst'}</p>}
       </div>
 
       {!!shoot?.scripts?.length && (

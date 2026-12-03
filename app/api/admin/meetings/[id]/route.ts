@@ -15,6 +15,7 @@ import {
 } from '@/lib/meetings/server'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { leesMeetingSoort } from '@/lib/sparrapport/model'
+import { agLijstUit } from '@/lib/agenda/lijst-koppeling'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -150,8 +151,17 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       const soort = clientId ? (b.meeting_soort !== undefined ? leesMeetingSoort(b.meeting_soort) : (m.meeting_soort ?? null)) : null
       const koppeling = clientId !== (m.client_id ?? null) || projectId !== (m.project_id ?? null) || clickupItemId !== (m.clickup_item_id ?? null) || klantNaam !== m.klant_naam || soort !== (m.meeting_soort ?? null)
 
+      // Lijst in de agenda (3 dec 2026): enkel voor de kleur in de agenda; Google verandert er niet van.
+      let agLijst = m.ag_lijst_id ?? null
+      if (b.ag_lijst_id !== undefined) {
+        const l = await agLijstUit(admin, b.ag_lijst_id)
+        if (!l.ok) return NextResponse.json({ error: l.fout }, { status: 400 })
+        agLijst = l.id
+      }
+      const lijstAnders = agLijst !== (m.ag_lijst_id ?? null)
+
       const w = wijzigingen(m, v.waarde)
-      if (!w.iets && !koppeling) return antwoord({ ongewijzigd: true })
+      if (!w.iets && !koppeling && !lijstAnders) return antwoord({ ongewijzigd: true })
       // Verplaatst vanuit Calendar: overlapt het nieuwe moment met iets anders
       // (de meeting zelf telt niet)? Intern mag elk tijdstip: een waarschuwing,
       // die je bewust kan negeren met toch_conflict.
@@ -170,6 +180,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         client_id: clientId, klant_naam: klantNaam, project_id: projectId, clickup_item_id: clickupItemId,
         vorm: v.waarde.vorm, locatie: v.waarde.locatie, met_meet: v.waarde.metMeet,
         ...(soort !== (m.meeting_soort ?? null) ? { meeting_soort: soort } : {}),
+        ...(lijstAnders ? { ag_lijst_id: agLijst } : {}),
       })
       // Zelfde Google-afspraak bijwerken (Meet-link blijft, tenzij de meeting op
       // locatie zonder link wordt; genodigden krijgen de update); ClickUp volgt.

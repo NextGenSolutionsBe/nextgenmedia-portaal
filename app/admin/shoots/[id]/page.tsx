@@ -6,8 +6,11 @@ import { ShootEditor } from './shoot-editor'
 export const dynamic = 'force-dynamic'
 const uur = (v: string | undefined) => (v && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null)
 
-/** Eén shoot in de shoot planner (id = "nieuw" voor een nieuwe, met ?datum=, ?klant=, ?van= en ?tot=; ?terug=agenda vanuit de agenda). */
-export default async function ShootPagina({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ datum?: string; klant?: string; van?: string; tot?: string; terug?: string }> }) {
+/**
+ * Eén shoot in de shoot planner (id = "nieuw" voor een nieuwe, met ?datum=, ?klant=, ?van= en ?tot=; ?terug=agenda vanuit de agenda).
+ * Vanuit de agenda ook ?lijst= (de lijst in de agenda) en ?wie= (e-mailadressen van wie erbij is, gescheiden door komma's).
+ */
+export default async function ShootPagina({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ datum?: string; klant?: string; van?: string; tot?: string; terug?: string; lijst?: string; wie?: string }> }) {
   const { id } = await params
   const sp = await searchParams
   const nieuw = id === 'nieuw'
@@ -18,6 +21,8 @@ export default async function ShootPagina({ params, searchParams }: { params: Pr
     <div className="animate-fade-in">
       <ShootEditor id={id} startDatum={isDatum(sp.datum) ? sp.datum : null} startKlant={sp.klant && /^[0-9a-f-]{36}$/i.test(sp.klant) ? sp.klant : null}
         startVan={uur(sp.van)} startTot={uur(sp.tot)} terug={sp.terug === 'agenda' ? 'agenda' : null}
+        startLijst={nieuw && sp.lijst && /^[0-9a-f-]{36}$/i.test(sp.lijst) ? sp.lijst : null}
+        startWie={nieuw && sp.wie ? sp.wie.split(',').map((e) => e.trim().toLowerCase()).filter((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)).slice(0, 20) : []}
         magAanpassen={!!aanpassen} magVerwijderen={!!verwijderen && !nieuw} />
     </div>
   )

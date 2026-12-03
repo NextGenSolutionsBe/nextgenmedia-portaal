@@ -13,6 +13,7 @@ import { valideerMeeting, naamZonderKlant, lijktOp, klantAdres } from '@/lib/mee
 import { leesMeetingSoort } from '@/lib/sparrapport/model'
 import { EIGEN_UITNODIGING } from '@/lib/meetings/uitnodiging'
 import { organisatorVan } from '@/lib/meetings/uitnodiging-server'
+import { agLijstUit } from '@/lib/agenda/lijst-koppeling'
 import {
   stapGoogle, stapClickup, planHerinnering, bestaatGoogleAfspraak, controleerKoppelingen, type MeetingRij, type HerinneringRij,
 } from '@/lib/meetings/server'
@@ -189,6 +190,9 @@ export async function POST(req: NextRequest) {
       clickupItemId = clickupTaakIdUit(b.clickup_item)
       if (!clickupItemId) return NextResponse.json({ error: 'Geen geldig ClickUp-item. Plak de link of het taak-ID.' }, { status: 400 })
     }
+    // Lijst in de agenda (3 dec 2026): de afspraak krijgt de kleur van die lijst.
+    const lijst = await agLijstUit(admin, b.ag_lijst_id)
+    if (!lijst.ok) return NextResponse.json({ error: lijst.fout }, { status: 400 })
 
     const agendaId = String(b.agenda_id ?? '')
     if (!UUID.test(agendaId)) return NextResponse.json({ error: 'Kies de Google-agenda waarin de meeting komt.' }, { status: 400 })
@@ -226,6 +230,7 @@ export async function POST(req: NextRequest) {
       created_by: user.id, created_by_email: persoon.email,
       ...(ngsDealId ? { ngs_deal_id: ngsDealId } : {}),
       ...(ngsWorkflowId ? { ngs_workflow_id: ngsWorkflowId } : {}),
+      ...(lijst.id ? { ag_lijst_id: lijst.id } : {}),
       // Maandelijks sparren hoort bij een klant (werking versie 3, fase 6b).
       ...(clientId && leesMeetingSoort(b.meeting_soort) ? { meeting_soort: leesMeetingSoort(b.meeting_soort) } : {}),
     }

@@ -10339,3 +10339,18 @@ CREATE TABLE IF NOT EXISTS public.shoot_script_opnames (
   UNIQUE (shoot_id, script_id)
 );
 ALTER TABLE public.shoot_script_opnames ENABLE ROW LEVEL SECURITY;
+
+-- ── Agenda: lijst op afspraken en shoots (3 dec 2026) ─────────────────────────
+-- Een afspraak uit de Meeting Inplanner en een shoot krijgen een lijst uit de
+-- agenda: zo hebben ze de kleur van die lijst en staat de klant erop. Leeg =
+-- zoals vroeger. Enkel kolommen erbij, niets bestaands verandert.
+ALTER TABLE public.klant_meetings ADD COLUMN IF NOT EXISTS ag_lijst_id uuid;
+ALTER TABLE public.shoot_briefings ADD COLUMN IF NOT EXISTS ag_lijst_id uuid;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'klant_meetings_ag_lijst_fk') THEN
+    ALTER TABLE public.klant_meetings ADD CONSTRAINT klant_meetings_ag_lijst_fk FOREIGN KEY (ag_lijst_id) REFERENCES public.ag_lijsten(id) ON DELETE SET NULL;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'shoot_briefings_ag_lijst_fk') THEN
+    ALTER TABLE public.shoot_briefings ADD CONSTRAINT shoot_briefings_ag_lijst_fk FOREIGN KEY (ag_lijst_id) REFERENCES public.ag_lijsten(id) ON DELETE SET NULL;
+  END IF;
+END $$;

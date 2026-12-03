@@ -5,8 +5,10 @@ import { HerhaalKeuze, langeDag } from './herhaal-keuze'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import {
-  Loader2, RotateCcw, Video, Aperture, Check, Trash2, Plus, Search, AlertTriangle, Users, Mail, Lock, ListTree, RefreshCw, Link2, X,
+  Loader2, RotateCcw, Video, Aperture, Check, Trash2, Plus, Search, AlertTriangle, Users, Mail, Lock, ListTree, RefreshCw, Link2, X, ArrowLeft,
 } from 'lucide-react'
+import { AdresInvoer } from '@/components/admin/adres-invoer'
+import { KANTOOR } from '@/lib/meetings/model'
 import { Modal } from '@/app/admin/materiaal/dialogen'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { zoekVeld } from '@/lib/zoekveld'
@@ -22,9 +24,31 @@ const isUur = (t: string) => /^\d{2}:\d{2}$/.test(t)
 const naarMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
 const duurTekst = (min: number) => { const h = Math.floor(min / 60), m = min % 60; return h ? `${h} u${m ? ` ${m}` : ''}` : `${m} min` }
 
-/** Hoe het in de agenda komt: een taak op de dag (zonder uur), een taak van zoveel tot zoveel, of een afspraak. */
+/**
+ * Hoe het in de agenda komt: een taak op de dag (zonder uur), een taak van zoveel tot zoveel,
+ * of een interne meeting (3 dec 2026; tot dan "Afspraak"): enkel ons team, met wie erbij is,
+ * een lijst, waar en een briefing. Geen uitnodiging, geen mail.
+ */
 type Wijze = 'zonder' | 'uur' | 'afspraak'
-const WIJZEN: { key: Wijze; label: string }[] = [{ key: 'zonder', label: 'Taak zonder uur' }, { key: 'uur', label: 'Taak met uur' }, { key: 'afspraak', label: 'Afspraak' }]
+const WIJZEN: { key: Wijze; label: string }[] = [{ key: 'zonder', label: 'Taak zonder uur' }, { key: 'uur', label: 'Taak met uur' }, { key: 'afspraak', label: 'Interne meeting' }]
+/** Waar een interne meeting is (optioneel). */
+type Waar = 'kantoor' | 'online' | 'elders'
+const WAAR: { key: Waar; label: string }[] = [{ key: 'kantoor', label: 'Op kantoor' }, { key: 'online', label: 'Online' }, { key: 'elders', label: 'Elders' }]
+
+/** Bij welke lijst (map) iets hoort: een knop met het pad, eronder de mappenkiezer. De kleur volgt de lijst. */
+export function LijstKeuze({ boom, lijst, onKies, fout = false, leeg = 'Kies de lijst, bv. Group Cé of Pitch Please' }: {
+  boom: BoomData; lijst: string | null; onKies: (id: string | null) => void; fout?: boolean; leeg?: string
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className={`w-full rounded-xl border px-3 py-2.5 text-left text-sm hover:border-gray-400 ${fout && !lijst ? 'border-red-400 bg-red-50/40' : 'border-gray-200'} ${focusRing}`}>
+        <MapLabel boom={boom} lijstId={lijst} leeg={leeg} />
+      </button>
+      {open && <div className="mt-1.5 rounded-xl border border-gray-200"><MapKiezer vol boom={boom} gekozen={lijst} onKies={(l) => { onKies(l); setOpen(false) }} /></div>}
+    </div>
+  )
+}
 
 // ── Nieuw: wat wil je plannen? ──────────────────────────────────────────────
 
@@ -36,7 +60,7 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
   onMeeting: (soort: 'algemeen' | 'klant' | 'afspraak') => void
   magMeeting: boolean
 }) {
-  const [stap, setStap] = useState<'kies' | 'taak'>(m.heelDag || (!magMeeting && !boom.shoots) ? 'taak' : 'kies')
+  const [stap, setStap] = useState<'kies' | 'taak' | 'shoot'>(m.heelDag || (!magMeeting && !boom.shoots) ? 'taak' : 'kies')
   // De dag van de taak: start op de aangeklikte dag, met één klik een andere.
   const [opDag, setOpDag] = useState(m.dag)
   const [titel, setTitel] = useState('')
@@ -49,7 +73,15 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
   const [wachtend, setWachtend] = useState<Wachtend[]>([])
   const [wijze, setWijze] = useState<Wijze>(m.heelDag ? 'zonder' : 'afspraak')
   const soort: 'taak' | 'meeting' = wijze === 'afspraak' ? 'meeting' : 'taak'
+  const intern = wijze === 'afspraak'
   const metUur = wijze !== 'zonder'
+  // Waar de interne meeting is: niets gekozen, op kantoor (Corda Campus), online (link mag) of elders (adres).
+  const [waar, setWaar] = useState<Waar | null>(null)
+  const [link, setLink] = useState('')
+  const [adres, setAdres] = useState('')
+  const linkFout = intern && waar === 'online' && !!link.trim() && !/^https:\/\//i.test(link.trim())
+  // Wie erbij kan zijn bij een shoot: enkel teamleden met een e-mailadres (zo komen ze op het shootplan).
+  const metAdres = useMemo(() => ({ ...boom, personen: boom.personen.filter((p) => p.email) }), [boom])
   // Van en tot: uit het aangeklikte moment, anders 09:00–10:00. Een einde om 00:00 = middernacht.
   const [van, setVan] = useState(hhmm(m.heelDag ? 540 : m.vanMin ?? 540))
   const [tot, setTot] = useState(m.heelDag ? '10:00' : (m.totMin ?? 600) >= 1440 ? '00:00' : hhmm(m.totMin ?? 600))
@@ -82,7 +114,7 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
   const wanneerTekst = m.heelDag ? `${kortDag(opDag)}, hele dag` : `${kortDag(opDag)}, ${hhmm(m.vanMin ?? 540)}–${hhmm(m.totMin ?? 600)}`
   const nuTekst = `${kortDag(opDag)}, ${metUur ? (uurFout ? 'uur nog niet juist' : `${van}–${tot}`) : 'zonder uur'}`
   const maak = async () => {
-    if (!titel.trim() || uurFout) return
+    if (!titel.trim() || uurFout || linkFout) return
     // Elke taak hoort bij een map (klant): zo krijgt ze ook de kleur van die map.
     if (!lijst) { setMapNodig(true); setOpen('lijst'); return }
     setBezig(true)
@@ -96,13 +128,17 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
         actie: 'item.nieuw', titel: titel.trim(), soort, start_op: enkelDl ? null : start, eind_op: enkelDl ? null : eind, heel_dag: enkelDl ? false : !metUur,
         deadline_op: metDeadline ? deadlineIso : null, lijst_id: lijst, toegewezen: wie, prive, labels,
         ...(notitie.trim() ? { beschrijving: notitie.trim() } : {}),
+        // Interne meeting: waar (optioneel). Online = de link (mag leeg), op kantoor of elders = het adres.
+        ...(intern && waar === 'kantoor' ? { locatie: KANTOOR.adres } : {}),
+        ...(intern && waar === 'elders' && adres.trim() ? { locatie: adres.trim() } : {}),
+        ...(intern && waar === 'online' && link.trim() ? { meet_url: link.trim() } : {}),
         ...(soort === 'taak' && herhaling ? { herhaling } : {}),
       })
       if (r.id && wachtend.length) {
         const mislukt = await bewaarWachtend(r.id, wachtend)
         if (mislukt.length) toast.error(`Toegevoegd, maar niet alles kwam mee: ${mislukt.join('; ')}`)
       }
-      toast.success(soort === 'meeting' ? 'Afspraak in de agenda gezet.' : 'Taak toegevoegd.')
+      toast.success(soort === 'meeting' ? 'Interne meeting in de agenda gezet.' : 'Taak toegevoegd.')
       if (r.id) onTaak(r.id)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Toevoegen mislukt') } finally { setBezig(false) }
   }
@@ -111,19 +147,15 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
     ? `/admin/shoots/nieuw?datum=${opDag}${m.heelDag ? '' : `&van=${hhmm(m.vanMin ?? 540)}&tot=${hhmm(Math.min(m.totMin ?? 600, 1439))}`}&terug=agenda`
     : `/admin/shoots/nieuw?datum=${opDag}${metUur && !uurFout ? `&van=${van}&tot=${hhmm(Math.min(totMin, 1439))}` : ''}&terug=agenda`
   if (stap === 'kies') {
-    // Twee grote keuzes. Een gewone taak (geen uitnodiging, geen mail) via het linkje eronder.
-    // Zonder recht op meetings is een afspraak enkel een blok in onze agenda.
-    const afspraak = () => { if (magMeeting) onMeeting('afspraak'); else { setWijze('afspraak'); setStap('taak') } }
+    // Grote keuzes: een afspraak met iemand van buiten (uitnodiging en herinnering, enkel met recht op meetings),
+    // een interne meeting (enkel ons team, geen uitnodiging) of een contentshoot. Een gewone taak via het linkje eronder.
+    const aantal = 1 + (magMeeting ? 1 : 0) + (boom.shoots ? 1 : 0)
     return (
-      <Modal titel="Wat wil je plannen?" sub={wanneerTekst} onSluit={onSluit}>
-        <div className={`grid gap-2 ${boom.shoots ? 'sm:grid-cols-2' : ''}`}>
-          <Keuze groot icoon={<Video className="h-5 w-5" />} titel="Afspraak" tekst={magMeeting ? 'Google Meet of op locatie, met uitnodiging en herinnering.' : 'In onze agenda, zonder uitnodiging.'} onClick={afspraak} />
-          {boom.shoots && (
-            <a href={shootLink} className={`card-base !p-4 text-left hover:border-gray-400 block ${focusRing}`}>
-              <div className="font-semibold text-base flex items-center gap-2"><Aperture className="h-5 w-5" />Contentshoot</div>
-              <div className="text-xs text-gray-600 mt-1">In de Shoot planner, met deze dag en dit uur al ingevuld.</div>
-            </a>
-          )}
+      <Modal titel="Wat wil je plannen?" sub={wanneerTekst} onSluit={onSluit} breed={aantal > 2}>
+        <div className={`grid gap-2 ${aantal === 3 ? 'sm:grid-cols-3' : aantal === 2 ? 'sm:grid-cols-2' : ''}`}>
+          {magMeeting && <Keuze groot icoon={<Video className="h-5 w-5" />} titel="Afspraak met iemand van buiten" tekst="Google Meet of op locatie. Zij krijgen een uitnodiging en een herinnering." onClick={() => onMeeting('afspraak')} />}
+          <Keuze groot icoon={<Users className="h-5 w-5" />} titel="Interne meeting" tekst="Enkel ons team: wie erbij is, de lijst en een briefing. Geen uitnodiging." onClick={() => { setWijze('afspraak'); setStap('taak') }} />
+          {boom.shoots && <Keuze groot icoon={<Aperture className="h-5 w-5" />} titel="Contentshoot" tekst="Kies de lijst en wie erbij is, de rest vul je in de Shoot planner in." onClick={() => setStap('shoot')} />}
         </div>
         <div className="text-center">
           <button type="button" onClick={() => { setWijze('uur'); setStap('taak') }} className={`text-sm text-gray-600 underline underline-offset-2 hover:text-black rounded ${focusRing}`}>Enkel een taak in de agenda</button>
@@ -131,12 +163,35 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
       </Modal>
     )
   }
+  if (stap === 'shoot') {
+    // Contentshoot: eerst de lijst (kleur in de agenda) en wie erbij is; klant, locaties en programma in de Shoot planner.
+    const naarShoot = () => {
+      if (!lijst) { setMapNodig(true); return }
+      const adressen = wie.map((id) => metAdres.personen.find((p) => p.id === id)?.email).filter((e): e is string => !!e)
+      window.location.assign(`${shootLink}&lijst=${lijst}${adressen.length ? `&wie=${encodeURIComponent(adressen.join(','))}` : ''}`)
+    }
+    return (
+      <Modal titel="Contentshoot" sub={wanneerTekst} onSluit={onSluit}
+        voet={<><button type="button" onClick={() => setStap('kies')} className="btn-secondary"><ArrowLeft className="h-4 w-4" />Terug</button><button type="button" onClick={naarShoot} className="btn-primary">Verder naar de Shoot planner</button></>}>
+        <div>
+          <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">Bij welke lijst hoort de shoot?</div>
+          <LijstKeuze boom={boom} lijst={lijst} onKies={(l) => { setLijst(l); setMapNodig(false) }} fout={mapNodig} />
+          {mapNodig && !lijst ? <p className="text-xs text-red-700 mt-1">Kies eerst de lijst. De shoot krijgt de kleur ervan in de agenda.</p> : <p className="text-[11px] text-gray-500 mt-1">De shoot krijgt de kleur van die lijst in de agenda.</p>}
+        </div>
+        <div>
+          <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">Wie is erbij</div>
+          <WieKiezer boom={metAdres} gekozen={wie} onWissel={(p) => setWie(wie.includes(p) ? wie.filter((x) => x !== p) : [...wie, p])} />
+        </div>
+        <p className="text-xs text-gray-500">Klant, locaties, programma en scripts vul je daarna in de Shoot planner in.</p>
+      </Modal>
+    )
+  }
   return (
-    <Modal titel={wijze === 'afspraak' ? 'Nieuw in de agenda' : 'Nieuwe taak'} sub={nuTekst} onSluit={onSluit}
-      voet={<><button type="button" onClick={onSluit} className="btn-secondary">Annuleren</button><button type="button" disabled={!titel.trim() || bezig || uurFout} onClick={maak} className="btn-primary">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}{bezig && wachtend.length ? 'Opladen…' : 'Toevoegen'}</button></>}>
+    <Modal titel={intern ? 'Interne meeting' : 'Nieuwe taak'} sub={nuTekst} onSluit={onSluit}
+      voet={<><button type="button" onClick={onSluit} className="btn-secondary">Annuleren</button><button type="button" disabled={!titel.trim() || bezig || uurFout || linkFout} onClick={maak} className="btn-primary">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}{bezig && wachtend.length ? 'Opladen…' : 'Toevoegen'}</button></>}>
 
-      <input autoFocus value={titel} onChange={(e) => setTitel(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') maak() }} className="input-base text-base" placeholder={m.heelDag ? 'Wat moet er gebeuren?' : 'Waarover gaat het?'} aria-label="Titel" maxLength={500} />
-      {boom.shoots && <a href={shootLink} className="inline-flex items-center gap-1.5 text-xs text-gray-600 hover:text-black underline underline-offset-2"><Aperture className="h-3.5 w-3.5" />Is het een contentshoot? Plan ze in de Shoot planner</a>}
+      <input autoFocus value={titel} onChange={(e) => setTitel(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') maak() }} className="input-base text-base" placeholder={intern ? 'Waarover gaat de meeting?' : m.heelDag ? 'Wat moet er gebeuren?' : 'Waarover gaat het?'} aria-label="Titel" maxLength={500} />
+      {boom.shoots && <button type="button" onClick={() => setStap('shoot')} className="inline-flex items-center gap-1.5 text-xs text-gray-600 hover:text-black underline underline-offset-2 self-start"><Aperture className="h-3.5 w-3.5" />Is het een contentshoot? Plan ze in de Shoot planner</button>}
       <DagKeuze dag={opDag} onKies={setOpDag} />
       {/* Hoe: zonder uur, met uur (van–tot) of als afspraak; daaronder meteen de deadline. */}
       <div>
@@ -156,6 +211,29 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
           </div>
         )}
       </div>
+      {/* Interne meeting: wie erbij is meteen onder het uur (zoals "ik en Marco van 3 tot 4"). */}
+      {intern && (
+        <div>
+          <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">Wie is erbij</div>
+          <WieKiezer boom={boom} gekozen={wie} onWissel={(p) => setWie(wie.includes(p) ? wie.filter((x) => x !== p) : [...wie, p])} />
+        </div>
+      )}
+      {intern && (
+        <div>
+          <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">Waar <span className="normal-case">(optioneel)</span></div>
+          <div className="flex flex-wrap gap-1.5">
+            {WAAR.map((w) => <button key={w.key} type="button" onClick={() => setWaar(waar === w.key ? null : w.key)} aria-pressed={waar === w.key} className={`rounded-full border px-3 py-1 text-xs ${waar === w.key ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200 text-gray-700 hover:border-gray-400'} ${focusRing}`}>{w.label}</button>)}
+          </div>
+          {waar === 'kantoor' && <p className="text-[11px] text-gray-500 mt-1.5">{KANTOOR.adres}</p>}
+          {waar === 'online' && (
+            <div className="mt-2">
+              <input value={link} onChange={(e) => setLink(e.target.value)} className={`input-base !py-1.5 text-sm ${linkFout ? '!border-red-400' : ''}`} placeholder="Link van de meeting (Meet, Teams …), mag leeg" aria-label="Link van de meeting" maxLength={1000} />
+              {linkFout && <p className="text-xs text-red-700 mt-1">De link moet met https:// beginnen.</p>}
+            </div>
+          )}
+          {waar === 'elders' && <div className="mt-2"><AdresInvoer waarde={adres} onChange={(a) => setAdres(a)} placeholder="Straat en nummer, gemeente" /></div>}
+        </div>
+      )}
       {soort === 'taak' && (
         <div>
           <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">Deadline</div>
@@ -184,28 +262,31 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
         </div>
       )}
       <div>
-        <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">Voor welke map (klant)?</div>
+        <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">{intern ? 'Bij welke lijst hoort de meeting?' : 'Voor welke map (klant)?'}</div>
         <div className="relative">
           <button type="button" onClick={() => setOpen(open === 'lijst' ? null : 'lijst')} className={`w-full rounded-xl border px-3 py-2.5 text-left text-sm hover:border-gray-400 ${mapNodig && !lijst ? 'border-red-400 bg-red-50/40' : 'border-gray-200'} ${focusRing}`}>
             <MapLabel boom={boom} lijstId={lijst} leeg="Kies de map, bv. Group Cé of Pitch Please" />
           </button>
         </div>
         {open === 'lijst' && <div className="mt-1.5 rounded-xl border border-gray-200"><MapKiezer vol boom={boom} gekozen={lijst} onKies={(l) => { setLijst(l); setMapNodig(false); sluitPop() }} /></div>}
-        {mapNodig && !lijst && <p className="text-xs text-red-700 mt-1">Kies eerst bij welke map deze taak hoort.</p>}
+        {mapNodig && !lijst && <p className="text-xs text-red-700 mt-1">{intern ? 'Kies eerst bij welke lijst deze meeting hoort.' : 'Kies eerst bij welke map deze taak hoort.'}</p>}
+        {intern && lijst && <p className="text-[11px] text-gray-500 mt-1">De meeting krijgt de kleur van die lijst.</p>}
       </div>
       <div>
         <div className="flex items-center justify-between mb-1">
-          <div className="label-mono text-[10px] uppercase text-gray-500">Notities</div>
+          <div className="label-mono text-[10px] uppercase text-gray-500">{intern ? 'Briefing' : 'Notities'}</div>
           <DicteerKnop zet={setNotitie} context={titel || null} klein />
         </div>
-        <textarea value={notitie} onChange={(e) => setNotitie(e.target.value)} rows={notitie.split('\n').length > 2 ? 5 : 2} maxLength={20000}
-          className="input-base text-sm" placeholder="Typ of spreek in wat erbij hoort (optioneel)" aria-label="Notities" />
+        <textarea value={notitie} onChange={(e) => setNotitie(e.target.value)} rows={notitie.split('\n').length > 2 ? 6 : intern ? 4 : 2} maxLength={20000}
+          className="input-base text-sm" placeholder={intern ? 'Waarover gaat het, wat moet er gebeuren en wat bereid je voor? Typ of spreek in.' : 'Typ of spreek in wat erbij hoort (optioneel)'} aria-label={intern ? 'Briefing' : 'Notities'} />
       </div>
       <NieuweBijlagen wachtend={wachtend} zet={setWachtend} />
-      <div>
-        <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">Wie</div>
-        <WieKiezer boom={boom} gekozen={wie} onWissel={(p) => setWie(wie.includes(p) ? wie.filter((x) => x !== p) : [...wie, p])} />
-      </div>
+      {!intern && (
+        <div>
+          <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">Wie</div>
+          <WieKiezer boom={boom} gekozen={wie} onWissel={(p) => setWie(wie.includes(p) ? wie.filter((x) => x !== p) : [...wie, p])} />
+        </div>
+      )}
       <div>
         <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">Label</div>
         <LabelKeuze boom={boom} gekozen={labels} voorstel={voorstel} onZet={(l) => { setLabels(l); setLabelsGekozen(true) }} />

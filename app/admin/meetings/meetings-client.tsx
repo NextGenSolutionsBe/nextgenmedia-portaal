@@ -21,6 +21,21 @@ import {
   duurMinuten, wanneer, tijdzoneLabel, naamZonderKlant, ANTWOORD_LABEL, waarTekst, MAX_LOCATIE, KANTOOR,
   stapAgenda, stapMeet, stapUitnodiging, stapHerinnering, momentLabel, isEmail, type Persoon, type StapWeergave, type Toon,
 } from '@/lib/meetings/model'
+import { deelnemersMetTeam, teamOpAfspraak, zonderTeam, type TeamLid } from '@/lib/agenda/afspraak-team'
+
+/**
+ * Vanuit de agenda (3 dec 2026): de afspraak hoort bij een lijst (kleur in de agenda,
+ * verplicht bij een nieuwe) en je duidt aan wie van ons erbij is. De velden zelf komen
+ * uit de agenda (lijstVeld, teamVeld), zodat dit venster de agenda niet hoeft te laden.
+ */
+export type AgendaVelden = {
+  team: TeamLid[]
+  ik: string | null
+  standaardLijst: string | null
+  lijstNaam: (id: string) => string
+  lijstVeld: (p: { lijst: string | null; kies: (id: string | null) => void; fout: boolean }) => ReactNode
+  teamVeld: (p: { gekozen: string[]; wissel: (id: string) => void }) => ReactNode
+}
 
 /**
  * Meetingplanner — plannen, bekijken, verplaatsen en annuleren zonder de app
@@ -49,6 +64,8 @@ export type Meeting = {
   vorm?: 'online' | 'locatie' | null; locatie?: string | null; met_meet?: boolean | null
   /** 'sparren' = Maandelijks sparren: na de sessie een sparrapport (werking versie 3, fase 6b). */
   meeting_soort?: string | null
+  /** De lijst in de agenda (3 dec 2026). */
+  ag_lijst_id?: string | null
   created_by_email: string | null; created_at: string; geannuleerd_op: string | null; geannuleerd_door: string | null
   herinnering: Herinnering | null
 }
@@ -153,8 +170,10 @@ function Rijtje({ label, children }: { label: string; children: ReactNode }) {
 
 // ── Planvenster (nieuw of aanpassen) ─────────────────────────────────────────
 
-export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerVrij, onSluit, onKlaar, onOpen, soort }: {
+export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerVrij, onSluit, onKlaar, onOpen, soort, agendaVelden }: {
   opties: Opties; bestaand: Meeting | null; startDag?: string
+  /** Vanuit de agenda: lijst en wie van ons erbij is (zie AgendaVelden). */
+  agendaVelden?: AgendaVelden
   /**
    * Vanuit Calendar: een algemene afspraak (stage, verzekering, overleg; standaard op ons kantoor) of een meeting met een klant.
    * Vanuit de agenda: `afspraak` = eerst kiezen tussen Google Meet en op locatie; met wie en de klant blijven erbij.
@@ -186,7 +205,18 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
     ?? opties.agendas.find((a) => a.id === opties.standaardAgenda && a.gekoppeld)?.id ?? opties.agendas.find((a) => a.gekoppeld)?.id ?? '')
   const [organisator, setOrganisator] = useState(bestaand?.organisator_naam ?? '')
   const [genodigden, setGenodigden] = useState<Rij[]>(bestaand ? bestaand.klant_ontvangers.map((p) => ({ naam: p.naam ?? '', email: p.email })) : [{ naam: '', email: '' }])
-  const [extra, setExtra] = useState<Rij[]>((bestaand?.deelnemers ?? []).map((p) => ({ naam: p.naam ?? '', email: p.email })))
+  // Vanuit de agenda staan teamleden apart (Wie van ons); het vrije veld houdt de anderen.
+  const [extra, setExtra] = useState<Rij[]>(() => {
+    const rijen = (bestaand?.deelnemers ?? []).map((p) => ({ naam: p.naam ?? '', email: p.email }))
+    return agendaVelden ? zonderTeam(rijen, agendaVelden.team) : rijen
+  })
+  const [agLijst, setAgLijst] = useState<string | null>(bestaand ? bestaand.ag_lijst_id ?? null : agendaVelden?.standaardLijst ?? null)
+  const [wieVanOns, setWieVanOns] = useState<string[]>(() => {
+    if (!agendaVelden) return []
+    if (bestaand) return teamOpAfspraak(agendaVelden.team, bestaand.deelnemers, bestaand.organisator_email)
+    const v = agendaVelden
+    return v.ik && v.team.some((t) => t.id === v.ik && t.email) ? [v.ik] : []
+  })
   const [herinnering, setHerinnering] = useState(bestaand?.herinnering_aan ?? true)
   const [vorm, setVorm] = useState<'online' | 'locatie'>(bestaand ? (bestaand.vorm === 'locatie' ? 'locatie' : 'online') : soort === 'algemeen' ? 'locatie' : 'online')
   const [locatie, setLocatie] = useState(bestaand?.locatie ?? (soort === 'algemeen' ? KANTOOR.adres : ''))
@@ -230,12 +260,18 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   const zetEind = (v: string) => { if (!v || !tijd) return; const d = minVan(v) - minVan(tijd); if (d > 0) setDuur(d) }
 
   const meet = vorm === 'online' || metMeet
+  // De organisator (de gekozen Google-agenda) staat er altijd op: niet nog eens als deelnemer.
+  const orgEmail = bestaand?.organisator_email ?? (uitnodiger && !('fout' in uitnodiger) ? uitnodiger.van?.email ?? null : null)
+  const ontvangers = genodigden.filter((r) => r.email.trim()).map((r) => ({ naam: r.naam, email: r.email }))
+  const vrij = extra.filter((r) => r.email.trim()).map((r) => ({ naam: r.naam, email: r.email }))
   const invoer = {
     titel, beschrijving, dag: datum, uur: tijd, duur_minuten: duur, tijdzone, herinnering_aan: herinnering,
     vorm, locatie: vorm === 'locatie' ? locatie : null, met_meet: vorm === 'locatie' ? metMeet : true,
-    klant_ontvangers: genodigden.filter((r) => r.email.trim()).map((r) => ({ naam: r.naam, email: r.email })),
-    deelnemers: extra.filter((r) => r.email.trim()).map((r) => ({ naam: r.naam, email: r.email })),
+    klant_ontvangers: ontvangers,
+    // Vanuit de agenda: de vrije deelnemers plus wie van ons erbij is (met een e-mailadres).
+    deelnemers: agendaVelden ? deelnemersMetTeam(vrij, agendaVelden.team, wieVanOns, orgEmail, ontvangers) : vrij,
   }
+  const wisselWie = (id: string) => setWieVanOns((w) => (w.includes(id) ? w.filter((x) => x !== id) : [...w, id]))
   const controle = valideerMeeting(invoer)
   const startsAt = controle.ok ? controle.waarde.startsAt : null
   const keuze = startsAt ? kiesHerinnering(startsAt) : null
@@ -253,21 +289,24 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
 
   // In de controlestap: wie staat er als organisator op de Google-uitnodiging?
   const uitnodigerAgenda = bestaand?.agenda_id ?? agendaId
+  const metAgenda = !!agendaVelden
   useEffect(() => {
-    if (stap !== 'controle' || !uitnodigerAgenda) return
+    // Vanuit de agenda al bij het invullen: zo weten we wie organisator is (die staat er altijd op).
+    if ((stap !== 'controle' && !metAgenda) || !uitnodigerAgenda) return
     let weg = false
     api<{ agenda: string; account: string | null; viaInfo: boolean; van?: { naam: string; email: string } | null }>(`/api/admin/meetings?organisator=${uitnodigerAgenda}`)
       .then((j) => { if (!weg) setUitnodiger(j) })
       .catch((e) => { if (!weg) setUitnodiger({ fout: e instanceof Error ? e.message : 'Niet na te gaan' }) })
     return () => { weg = true }
-  }, [stap, uitnodigerAgenda])
+  }, [stap, uitnodigerAgenda, metAgenda])
 
-  const probleem = !controle.ok ? controle.fout : !bestaand && !agendaId ? 'Kies de Google-agenda waarin de meeting komt.' : !bestaand && agenda && !agenda.gekoppeld ? 'De Google-koppeling van deze agenda is verlopen. Koppel ze opnieuw via Verkoop → Agenda.' : null
+  const probleem = !controle.ok ? controle.fout : !bestaand && !agendaId ? 'Kies de Google-agenda waarin de meeting komt.' : !bestaand && agenda && !agenda.gekoppeld ? 'De Google-koppeling van deze agenda is verlopen. Koppel ze opnieuw via Verkoop → Agenda.'
+    : agendaVelden && !bestaand && !agLijst ? 'Kies bij welke lijst in de agenda dit hoort.' : null
 
   async function bewaar(tochInplannen = false, tochConflict = false) {
     if (probleem) { toast.error(probleem); return }
     setBezig(true); setFout(null); setDubbel(null); setConflict(null)
-    const koppel = { client_id: clientId || null, project_id: projectId || null, clickup_item: clickupItem.trim(), meeting_soort: clientId && sparren ? 'sparren' : null, ...(!bestaand && voorinvul?.ngsDealId ? { ngs_deal_id: voorinvul.ngsDealId } : {}), ...(!bestaand && voorinvul?.ngsWorkflowId ? { ngs_workflow_id: voorinvul.ngsWorkflowId } : {}) }
+    const koppel = { client_id: clientId || null, project_id: projectId || null, clickup_item: clickupItem.trim(), meeting_soort: clientId && sparren ? 'sparren' : null, ...(!bestaand && voorinvul?.ngsDealId ? { ngs_deal_id: voorinvul.ngsDealId } : {}), ...(!bestaand && voorinvul?.ngsWorkflowId ? { ngs_workflow_id: voorinvul.ngsWorkflowId } : {}), ...(agendaVelden ? { ag_lijst_id: agLijst } : {}) }
     try {
       if (bestaand) {
         const j = await api<{ meeting: Meeting; ongewijzigd?: boolean; herinneringFout?: string | null; googleFout?: string | null }>(`/api/admin/meetings/${bestaand.id}`, { method: 'PATCH', body: JSON.stringify({ actie: 'wijzig', ...invoer, ...koppel, controleer_vrij: !!controleerVrij, toch_conflict: tochConflict }) })
@@ -306,6 +345,12 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
         </>}>
         <dl className="divide-y divide-gray-100">
           <Rijtje label="Titel">{w.titel}</Rijtje>
+          {agendaVelden && (
+            <>
+              <Rijtje label="In de agenda">{agLijst ? agendaVelden.lijstNaam(agLijst) : <span className="text-gray-500">Geen lijst</span>}</Rijtje>
+              <Rijtje label="Wie van ons">{wieVanOns.length ? wieVanOns.map((id) => agendaVelden.team.find((t) => t.id === id)?.naam ?? '').filter(Boolean).join(', ') : <span className="text-gray-500">Enkel de organisator</span>}</Rijtje>
+            </>
+          )}
           <Rijtje label="Wanneer">{wanneer(w.startsAt, w.tijdzone)} – {uur(w.endsAt, w.tijdzone)} <span className="text-gray-500">({tijdzoneLabel(w.tijdzone)}, {w.duur} min)</span>
             {w.tijdzone !== STANDAARD_TIJDZONE && <div className="text-xs text-gray-500">In België: {wanneer(w.startsAt)}</div>}</Rijtje>
           <Rijtje label={eigen ? 'Uitnodiging naar' : 'Uitnodiging via Google naar'}>
@@ -416,6 +461,22 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
       {/* Afspraak uit de agenda: meteen kiezen hoe (Google Meet of op locatie). */}
       {soort === 'afspraak' && waarBlok}
 
+      {/* Vanuit de agenda: bij welke lijst (kleur) en wie van ons erbij is, zoals bij een taak. */}
+      {agendaVelden && (
+        <>
+          <div>
+            <span className={lbl}>Bij welke lijst in de agenda?{!bestaand && <span className="text-red-600"> *</span>}</span>
+            {agendaVelden.lijstVeld({ lijst: agLijst, kies: setAgLijst, fout: !bestaand && !agLijst && !!titel.trim() })}
+            <p className="text-[11px] text-gray-500 mt-1">De afspraak krijgt de kleur van die lijst.</p>
+          </div>
+          <div>
+            <span className={lbl}>Wie van ons is erbij?</span>
+            {agendaVelden.teamVeld({ gekozen: wieVanOns, wissel: wisselWie })}
+            <p className="text-[11px] text-gray-500 mt-1">Krijgen de uitnodiging ook, zonder herinneringsmail. Wie de Google-agenda heeft (de organisator) staat er altijd bij.</p>
+          </div>
+        </>
+      )}
+
       <Personen label={soort === 'algemeen' || soort === 'afspraak' ? 'Met wie?' : 'Genodigden'} rijen={genodigden} zet={setGenodigden}
         uitleg={soort === 'algemeen' ? 'Bv. de stagiair of de verzekeraar: krijgt de agenda-uitnodiging en de herinneringsmail.' : soort === 'afspraak' ? 'Krijgt de uitnodiging en de herinneringsmail. Iedereen kan, ook wie geen klant is.' : 'Krijgen de agenda-uitnodiging van Google én de herinneringsmail. Iedereen kan, ook wie geen klant is.'}
         leegTekst="Nog niemand. Voeg minstens één e-mailadres toe." />
@@ -427,7 +488,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
           })}
         </div>
       )}
-      <Personen label="Extra deelnemers" rijen={extra} zet={setExtra} uitleg="Enkel de agenda-uitnodiging, geen herinneringsmail. Bv. collega's." leegTekst="Geen extra deelnemers." />
+      <Personen label={agendaVelden ? 'Andere deelnemers' : 'Extra deelnemers'} rijen={extra} zet={setExtra} uitleg={agendaVelden ? 'Enkel de agenda-uitnodiging, geen herinneringsmail.' : "Enkel de agenda-uitnodiging, geen herinneringsmail. Bv. collega's."} leegTekst={agendaVelden ? 'Geen andere deelnemers.' : 'Geen extra deelnemers.'} />
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <div className="col-span-2 sm:col-span-1"><label className={lbl} htmlFor="mt-dag">Datum</label><input id="mt-dag" type="date" className={INP} value={datum} onChange={(e) => setDatum(e.target.value)} /></div>

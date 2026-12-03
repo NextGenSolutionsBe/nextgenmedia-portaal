@@ -57,6 +57,8 @@ export type MeetingRij = {
   /** 1 dec 2026: 'app' = de app stuurt de uitnodiging (vanaf het adres van de organisator), 'google' = Google (meetings van vroeger). */
   uitnodiging_via?: string | null; uitnodiging_fout?: string | null
   bedrijf?: string | null
+  /** De lijst in de agenda (3 dec 2026): de afspraak krijgt de kleur van die lijst. */
+  ag_lijst_id?: string | null
 }
 
 export type HerinneringRij = {

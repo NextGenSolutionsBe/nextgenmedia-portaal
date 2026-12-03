@@ -658,6 +658,8 @@ export type ShootRij = {
   afgerond_op?: string | null; afgerond_door?: string | null
   /** Iemand koos in de agenda wie erbij is: vanaf dan telt enkel "Wie is erbij", niet meer de maker. */
   wie_gekozen_op?: string | null
+  /** De lijst in de agenda (3 dec 2026): de shoot krijgt de kleur van die lijst. */
+  ag_lijst_id?: string | null
 }
 
 /**
@@ -686,7 +688,7 @@ export function shootAlsItem(r: ShootRij, klant: string, perEmail: globalThis.Ma
     id: r.id, bron: 'shoot', soort: 'meeting', titel: r.titel?.trim() || `Shoot${klant ? ` ${klant}` : ''}`, beschrijving: null,
     status: klaar ? 'klaar' : 'open', clickup_status: null, clickup_status_kleur: null, urgent: false, prioriteit: null,
     start_op: start ? zoneNaarIso(r.shoot_date, start) : null, eind_op: zoneNaarIso(r.shoot_date, start ? einde! : '00:00'), deadline_op: null, heel_dag: !start,
-    lijst_id: null, parent_id: null, client_id: r.client_id, labels: [], kleur: null, locatie: r.location, meet_url: null, prive: false,
+    lijst_id: r.ag_lijst_id ?? null, parent_id: null, client_id: r.client_id, labels: [], kleur: null, locatie: r.location, meet_url: null, prive: false,
     eigenaar_id: maker, toegewezen, afgerond_op: klaar ? r.afgerond_op ?? r.updated_at : null, afgerond_door: klaar ? r.afgerond_door ?? null : null, clickup_url: null, velden: null, updated_at: r.updated_at ?? '',
     bedrijf: 'nextgenmedia', // contentshoots zijn foto en video: een dienst van NextGenMedia
   }
