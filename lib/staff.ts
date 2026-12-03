@@ -146,6 +146,9 @@ const SHARED_API: Array<{ test: (p: string) => boolean; modules: string[] }> = [
   { test: (p) => p === '/api/admin/projecten' || p.startsWith('/api/admin/projecten/') || p.startsWith('/api/admin/projecten?'), modules: ['projecten', 'ngs_levering', 'nextgensolutions'] },
   // Levering van Solutions: met het eigen recht, of met de hele module NextGenSolutions.
   { test: (p) => p === '/api/admin/nextgensolutions/levering' || p.startsWith('/api/admin/nextgensolutions/levering/') || p.startsWith('/api/admin/nextgensolutions/levering?'), modules: ['ngs_levering', 'nextgensolutions'] },
+  // Mail-opvolging op het bord en in het kaartvenster van de Pipeline (3 dec 2026): de route kijkt zelf
+  // het recht opdrachten na en toont wie aan één bedrijf vastzit enkel de kaarten van dat bedrijf.
+  { test: (p) => p === '/api/admin/mail-opvolging' || p.startsWith('/api/admin/mail-opvolging?'), modules: ['opdrachten'] },
   // Offertes versturen kan ook vanuit een projectkaart of de klantdetail.
   { test: (p) => p === '/api/admin/offertes' || p.startsWith('/api/admin/offertes/') || p.startsWith('/api/admin/offertes?'), modules: ['offertes', 'opdrachten', 'clients'] },
   // Mail-composer: content (scripts/shoot), klanten (hub), contracten, blogs, partners.

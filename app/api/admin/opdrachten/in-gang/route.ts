@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { magKaartZien } from '@/lib/bedrijven/afscherming-server'
 import { safeMessage } from '@/lib/api-error'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { kolomVan, ontbreektVoorFase } from '@/lib/opdrachten-kanban'
@@ -24,6 +25,7 @@ export async function POST(req: NextRequest) {
     const b = (await req.json().catch(() => ({}))) as { id?: unknown }
     const id = typeof b.id === 'string' && UUID.test(b.id) ? b.id : null
     if (!id) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
+    if (!(await magKaartZien(ik.id, id))) return NextResponse.json({ error: 'Kaart niet gevonden.' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const { data } = await admin.from('opdrachten').select('id, status, client_id, klant_vrij, diensten, btw_nummer').eq('id', id).maybeSingle()
     const k = data as { id: string; status: string; client_id: string | null; klant_vrij: string | null; diensten: string[] | null; btw_nummer: string | null } | null

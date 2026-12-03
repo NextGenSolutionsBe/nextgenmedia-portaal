@@ -107,7 +107,8 @@ export function MailProjecten() {
                 <KaartMaken p={p} naam={naam} onSluit={() => setOpen(null)} onKlaar={(id, dealId) => {
                   setOpen(null)
                   setLijst((l) => (l ?? []).map((x) => (x.id === p.id ? { ...x, status: 'ja', kaart: id ? { id, titel: x.titel ?? '' } : x.kaart } : x)))
-                  if (dealId) toast.success('De deal staat in de Pipeline van NextGenSolutions (Afspraak).', { action: { label: 'Openen', onClick: () => router.push(`/admin/nextgensolutions?deal=${dealId}`) } })
+                  // De kaart van de deal verschijnt in de gewone Pipeline (de oude dealpagina is enkel voor wie NextGenSolutions mag, 3 dec 2026).
+                  if (dealId) toast.success('De deal staat in de Pipeline bij NextGenSolutions (Afspraak).', { action: { label: 'Openen', onClick: () => router.push('/admin/opdrachten') } })
                   else toast.success('De kaart staat in Afspraak.', { action: { label: 'Openen', onClick: () => router.push(`/admin/opdrachten?opdracht=${id}`) } })
                 }} />
               )}

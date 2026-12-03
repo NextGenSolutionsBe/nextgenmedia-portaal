@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
+import { klantenVanBedrijf, vastVoor } from '@/lib/bedrijven/afscherming-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -24,11 +25,15 @@ export async function GET() {
     }
 
     const admin = createAdminSupabaseClient()
-    const { data } = await admin
-      .from('clients')
-      .select('id, company_name, contact_name, email, archived_at')
-      .order('company_name')
-
+    const [{ data }, vast] = await Promise.all([
+      admin.from('clients').select('id, company_name, contact_name, email, archived_at').order('company_name'),
+      roleData?.role === 'admin' ? Promise.resolve(null) : vastVoor(user.id),
+    ])
+    // Wie aan één bedrijf vastzit (3 dec 2026), krijgt enkel de klanten van dat bedrijf.
+    if (vast) {
+      const mag = await klantenVanBedrijf(vast)
+      return NextResponse.json({ clients: (data ?? []).filter((k: { id: string }) => mag.has(k.id)) })
+    }
     return NextResponse.json({ clients: data ?? [] })
   } catch {
     return NextResponse.json({ clients: [] })
