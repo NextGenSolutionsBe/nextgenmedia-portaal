@@ -74,13 +74,28 @@ export const KLANT_TEKENDE_IN_APP = 'contract_signatures!inner(id)'
 export const moetTegentekenen = (c: ContractStand): boolean => canonicalStatus(c.status) === 'getekend' && !c.tegengetekend_op
 export const isTegengetekend = (c: ContractStand): boolean => !!c.tegengetekend_op
 
+/**
+ * Contract van de klant of een andere partij (3 dec 2026): enkel wij tekenen in de app
+ * (`contracts.enkel_ons`). De andere partij tekende al of tekent buiten de app; er
+ * vertrekt geen tekenlink. Wij mogen dus tekenen zonder dat de klant eerst tekende.
+ */
+export const isEnkelOns = (c: { enkel_ons?: boolean | null }): boolean => c.enkel_ons === true
+
 /** Waarom kan dit contract (nog) niet door ons getekend worden? null = het kan. */
-export function redenNietTegentekenen(c: ContractStand & { pdf_path?: string | null; signed_pdf_path?: string | null }): string | null {
+export function redenNietTegentekenen(c: ContractStand & { pdf_path?: string | null; signed_pdf_path?: string | null; enkel_ons?: boolean | null }): string | null {
   if (c.tegengetekend_op) return 'Dit contract is al door ons ondertekend.'
-  if (canonicalStatus(c.status) !== 'getekend') return 'De klant moet het contract eerst ondertekenen.'
+  const k = canonicalStatus(c.status)
+  if (isEnkelOns(c)) {
+    if (k === 'template') return 'Een template kan niet getekend worden.'
+    if (k === 'geannuleerd' || k === 'niet_geaccepteerd' || k === 'vervangen') return 'Dit contract ging niet door. Zet het eerst terug open bij Acties.'
+  } else if (k !== 'getekend') return 'De klant moet het contract eerst ondertekenen.'
   if (!c.signed_pdf_path && !c.pdf_path) return 'Dit contract heeft geen PDF om te ondertekenen.'
   return null
 }
+
+/** Enkel wij tekenen en we deden het nog niet: hoort bij "Contracten tegentekenen". */
+export const wachtOpOnsEnkel = (c: ContractStand & { pdf_path?: string | null; signed_pdf_path?: string | null; enkel_ons?: boolean | null }): boolean =>
+  isEnkelOns(c) && redenNietTegentekenen(c) === null
 
 /** Namens welk bedrijf we tekenen: het bedrijf van het contract, anders het merk van de projectkaart. */
 export const bedrijfVoorMerk = (merk: string | null | undefined): string =>

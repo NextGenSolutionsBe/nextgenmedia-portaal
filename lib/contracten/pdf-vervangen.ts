@@ -9,9 +9,11 @@ export type VeldenKeuze = 'behouden' | 'opnieuw'
 export const isVeldenKeuze = (v: unknown): v is VeldenKeuze => v === 'behouden' || v === 'opnieuw'
 
 /** Waarom het (nog) niet kan; null = het mag. */
-export function waaromNietVervangen(c: { status: string; handtekeningen: number }): string | null {
+export function waaromNietVervangen(c: { status: string; handtekeningen: number; tegengetekend?: boolean }): string | null {
   if (c.status === 'template') return 'Een template vervang je bij Contracttemplates.'
   if (c.status === 'getekend' || c.handtekeningen > 0) return 'De klant tekende dit contract al. Een getekend contract vervang je niet; maak een nieuw contract.'
+  // Enkel wij tekenen (contract van de klant of een andere partij): onze handtekening staat al op deze pdf.
+  if (c.tegengetekend) return 'Wij tekenden dit contract al. Een getekend contract vervang je niet; maak een nieuw contract.'
   if (c.status === 'geannuleerd' || c.status === 'niet_geaccepteerd' || c.status === 'vervangen') return 'Dit contract ging niet door. Zet het eerst terug open bij Acties.'
   return null
 }

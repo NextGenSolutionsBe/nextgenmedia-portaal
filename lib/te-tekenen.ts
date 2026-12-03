@@ -30,7 +30,7 @@ const meervoud = (n: number, een: string, meer: string) => `${n} ${n === 1 ? een
 const dag = (iso: string) => new Date(iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
 const DRIE_DAGEN = 3 * 86_400_000
 
-export type TegentekenContract = { id: string; titel: string; klant: string | null; signed_at: string | null; verantwoordelijke: string | null }
+export type TegentekenContract = { id: string; titel: string; klant: string | null; signed_at: string | null; verantwoordelijke: string | null; enkel_ons?: boolean }
 
 /**
  * Contracten tegentekenen, per persoon één taak met de lijst eronder. Volgorde
@@ -57,7 +57,7 @@ export function tegentekenTaken(contracten: TegentekenContract[], nu = new Date(
         const v = contractVerantwoordelijke(c.verantwoordelijke)
         return {
           id: c.id, titel: [c.klant, c.titel].filter(Boolean).join(' – '),
-          sub: [c.signed_at ? `klant tekende ${dag(c.signed_at)}` : null, !v ? 'nog geen verantwoordelijke' : v === 'Gezamenlijke lead' ? 'gezamenlijke lead' : null].filter(Boolean).join(' · ') || null,
+          sub: [c.enkel_ons ? 'enkel wij tekenen' : c.signed_at ? `klant tekende ${dag(c.signed_at)}` : null, !v ? 'nog geen verantwoordelijke' : v === 'Gezamenlijke lead' ? 'gezamenlijke lead' : null].filter(Boolean).join(' · ') || null,
           href: `/admin/contracts/${c.id}/tegentekenen?van=${p}`,
         }
       }),

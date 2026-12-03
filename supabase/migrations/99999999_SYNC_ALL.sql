@@ -10314,3 +10314,6 @@ on conflict (id) do nothing;
 ALTER TABLE public.shoot_links ADD COLUMN IF NOT EXISTS bevestigd_op timestamptz;
 ALTER TABLE public.shoot_links ADD COLUMN IF NOT EXISTS bevestigd_moment text;
 CREATE INDEX IF NOT EXISTS shoot_links_bevestigd ON public.shoot_links (bevestigd_op) WHERE bevestigd_op IS NOT NULL;
+
+-- Contract van de klant of een andere partij: enkel wij tekenen in de app (3 dec 2026).
+ALTER TABLE public.contracts ADD COLUMN IF NOT EXISTS enkel_ons boolean NOT NULL DEFAULT false;

@@ -44,6 +44,8 @@ export async function POST(req: NextRequest) {
 
     // "Already signed" path — for existing clients whose contract is signed offline
     const alreadySigned = formData.get('already_signed') === 'true'
+    // Contract van de klant of een andere partij (3 dec 2026): enkel wij tekenen in de app, geen tekenlink.
+    const enkelOns = formData.get('enkel_ons') === 'true'
     const signedAt = formData.get('signed_at') as string | null
     const startMonth = formData.get('start_month') as string | null   // YYYY-MM
     const durationMonths = formData.get('duration_months') as string | null
@@ -108,8 +110,9 @@ export async function POST(req: NextRequest) {
         start_date: startDate,
         end_date: endDate,
         access_token: accessToken,
+        ...(enkelOns ? { enkel_ons: true } : {}),
       },
-      { required: ['client_id', 'title', 'access_token'] },
+      { required: ['client_id', 'title', 'access_token', ...(enkelOns ? ['enkel_ons'] : [])] },
     )
 
     if (contractErr || !contract) throw new Error(contractErr?.message ?? 'Aanmaken mislukt')
@@ -143,7 +146,7 @@ export async function POST(req: NextRequest) {
       waitUntil(planNaOndertekening(admin, contractId, user.email ?? null))
     }
 
-    await logContractEvent(admin, contractId, 'uploaded', { actor: user.email ?? user.id, meta: { title } })
+    await logContractEvent(admin, contractId, 'uploaded', { actor: user.email ?? user.id, meta: { title, ...(enkelOns ? { enkel_ons: true } : {}) } })
 
     // Invalidate caches so new contract appears in lists immediately
     try {

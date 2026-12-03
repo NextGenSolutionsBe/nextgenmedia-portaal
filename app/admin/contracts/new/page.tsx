@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
-import { ChevronLeft, Loader2, Upload } from 'lucide-react'
+import { ChevronLeft, Loader2, Upload, PenLine, Send } from 'lucide-react'
 import { readJson, pdfTeGroot, MAX_PDF_MB } from '@/lib/upload'
 import { laadContractPdfOp } from '@/lib/contracten/pdf-opladen'
 import { DURATION_TYPES } from '@/lib/contract-status'
@@ -28,6 +28,8 @@ export default function NewContractPage() {
   const [bedrijfZelf, setBedrijfZelf] = useState(false)
   // Solutions (30 nov 2026): audit, implementatie of anders. Bepaalt de kaart op Projecten.
   const [ngsSoort, setNgsSoort] = useState<NgsSoort | null>(null)
+  // Contract van de klant of een andere partij (3 dec 2026): enkel wij tekenen in de app, geen tekenlink.
+  const [enkelOns, setEnkelOns] = useState(false)
   const now = new Date()
   const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
   const [form, setForm] = useState({
@@ -60,6 +62,7 @@ export default function NewContractPage() {
       const sp = new URLSearchParams(window.location.search)
       const vooraf = sp.get('client') || sp.get('client_id') || ''
       if (/^[0-9a-f-]{36}$/i.test(vooraf)) setForm((p) => (p.client_id ? p : { ...p, client_id: vooraf }))
+      if (sp.get('enkel_ons') === '1') setEnkelOns(true)
     } catch { /* geen querystring */ }
   }, [])
 
@@ -105,11 +108,13 @@ export default function NewContractPage() {
       try { const op = new URLSearchParams(window.location.search).get('opdracht'); if (op && /^[0-9a-f-]{36}$/i.test(op)) fd.append('opdracht_id', op) } catch { /* geen querystring */ }
       fd.append('duration_months', form.duration_months)
       if (form.already_signed) fd.append('signed_at', form.signed_at)
+      if (enkelOns) fd.append('enkel_ons', 'true')
 
       const res = await fetch('/api/admin/contracts', { method: 'POST', body: fd })
       const json = await readJson(res)
-      // Hard redirect — guarantees the contracts list shows the new contract
-      window.location.href = `/admin/contracts/${json.id as string}`
+      // Hard redirect — guarantees the contracts list shows the new contract.
+      // Enkel wij tekenen: meteen naar onze handtekening.
+      window.location.href = enkelOns ? `/admin/contracts/${json.id as string}/tegentekenen` : `/admin/contracts/${json.id as string}`
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Fout')
     } finally {
@@ -134,6 +139,25 @@ export default function NewContractPage() {
 
       <form onSubmit={handleSubmit} className="card-base space-y-4">
         <div>
+          <span className={lbl} id="wie-tekent-label">Wie tekent?</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="radiogroup" aria-labelledby="wie-tekent-label">
+            {[
+              { aan: false, icoon: Send, titel: 'De klant tekent via de app', uitleg: 'Ons contract, de klant krijgt een tekenlink.' },
+              { aan: true, icoon: PenLine, titel: 'Enkel wij tekenen', uitleg: 'Contract van de klant of een andere partij. Geen tekenlink.' },
+            ].map((o) => {
+              const Icoon = o.icoon
+              const actief = enkelOns === o.aan
+              return (
+                <button key={String(o.aan)} type="button" role="radio" aria-checked={actief} onClick={() => setEnkelOns(o.aan)}
+                  className={`text-left rounded-xl border px-3 py-2.5 transition-colors ${actief ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 hover:border-gray-400'}`}>
+                  <span className="flex items-center gap-2 text-sm font-medium"><Icoon className="h-4 w-4 shrink-0" />{o.titel}</span>
+                  <span className={`block text-xs mt-0.5 ${actief ? 'text-gray-300' : 'text-gray-500'}`}>{o.uitleg}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+        <div>
           <label className={lbl} htmlFor="contract-klant">Klant (optioneel)</label>
           <KlantKiezer id="contract-klant" klanten={clients} waarde={form.client_id} leegLabel="Geen klant (los/intern contract)" bron="contract"
             onNieuw={(k) => setClients((l) => [...(l ?? []), k])}
@@ -156,7 +180,7 @@ export default function NewContractPage() {
         <div>
           <span className={lbl} id="nieuw-verantwoordelijke-label">Verantwoordelijke *</span>
           <VerantwoordelijkeKiezer id="nieuw-verantwoordelijke" waarde={verantwoordelijke} onChange={(v) => { setVerantwoordelijke(v); setZelfGekozen(true) }} />
-          <p className="text-xs text-gray-400 mt-1">Volgt het contract op en tekent namens ons tegen zodra de klant getekend heeft.</p>
+          <p className="text-xs text-gray-400 mt-1">{enkelOns ? 'Volgt het contract op en tekent het namens ons.' : 'Volgt het contract op en tekent namens ons tegen zodra de klant getekend heeft.'}</p>
         </div>
         <div>
           <label className={lbl}>Contracttitel *</label>
@@ -193,11 +217,11 @@ export default function NewContractPage() {
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className={lbl}>Naam ondertekenaar</label>
+            <label className={lbl}>{enkelOns ? 'Naam andere partij' : 'Naam ondertekenaar'}</label>
             <input className={inp} value={form.signer_name} onChange={(e) => setForm((p) => ({ ...p, signer_name: e.target.value }))} placeholder="Jan Janssen" />
           </div>
           <div>
-            <label className={lbl}>E-mail ondertekenaar</label>
+            <label className={lbl}>{enkelOns ? 'E-mail andere partij' : 'E-mail ondertekenaar'}</label>
             <input type="email" className={inp} value={form.signer_email} onChange={(e) => setForm((p) => ({ ...p, signer_email: e.target.value }))} placeholder="jan@bedrijf.be" />
           </div>
         </div>
@@ -236,9 +260,11 @@ export default function NewContractPage() {
               className="mt-0.5 h-4 w-4 rounded border-gray-300 accent-gray-900"
             />
             <div>
-              <div className="text-sm font-medium text-gray-900">Dit contract is al getekend</div>
+              <div className="text-sm font-medium text-gray-900">{enkelOns ? 'De andere partij tekende al' : 'Dit contract is al getekend'}</div>
               <div className="text-xs text-gray-500 mt-0.5">
-                Voor bestaande klanten die offline/eerder al tekenden. De PDF verschijnt meteen als getekend in hun portaal.
+                {enkelOns
+                  ? 'Hun handtekening staat al op de pdf. Tekenen ze nog buiten de app? Laat dit uit en zet het contract later op getekend.'
+                  : 'Voor bestaande klanten die offline/eerder al tekenden. De PDF verschijnt meteen als getekend in hun portaal.'}
               </div>
             </div>
           </label>
@@ -274,7 +300,7 @@ export default function NewContractPage() {
         <div className="flex gap-2">
           <button type="submit" disabled={loading} className="btn-primary">
             {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-            Contract aanmaken
+            {enkelOns ? 'Opladen en ondertekenen' : 'Contract aanmaken'}
           </button>
           <Link href="/admin/contracts" className="btn-secondary">Annuleren</Link>
         </div>

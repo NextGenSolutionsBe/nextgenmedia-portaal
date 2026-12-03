@@ -9,7 +9,7 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import {
   Plus, FileText, Filter as FilterIcon, X, Search, Bell, Folder, FolderOpen, ChevronRight,
-  Download, Trash2, Loader2, Mail,
+  Download, Trash2, Loader2, Mail, PenLine,
 } from 'lucide-react'
 import { formatDate, formatEuro, SERVICE_LABELS } from '@/lib/utils'
 import { statusInfo, canonicalStatus, STATUS_FILTER_OPTIONS, DURATION_TYPES } from '@/lib/contract-status'
@@ -320,6 +320,10 @@ export function ContractsClient({
             Naar archiefadres
           </Link>
           <ArchiefKnop />
+          <Link href="/admin/contracts/new?enkel_ons=1" className="btn-secondary shrink-0" title="Contract van de klant of een andere partij opladen en zelf ondertekenen, zonder tekenlink">
+            <PenLine className="h-4 w-4" />
+            Zelf ondertekenen
+          </Link>
           <Link href="/admin/contracts/new" className="btn-primary shrink-0">
             <Plus className="h-4 w-4" />
             Nieuw contract

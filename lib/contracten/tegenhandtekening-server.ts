@@ -3,6 +3,7 @@ import { createHash } from 'crypto'
 import { logContractEvent } from '@/lib/contract-audit'
 import { archiveerContract, laatsteArchief, meldOndertekening } from '@/lib/contract-archief'
 import { MANUEEL } from '@/lib/contracten/manueel-getekend'
+import { canonicalStatus } from '@/lib/contract-status'
 import { baseUrl } from '@/lib/email'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { vandaagISO } from '@/lib/opdrachten'
@@ -134,9 +135,10 @@ export async function tegenteken(admin: Admin, contractId: string, inv: Tegentek
  * een notitie en de taak "contract tegentekenen" wordt afgevinkt.
  */
 export async function naTegentekenen(admin: Admin, contractId: string, door: { userId: string; email: string | null; naam: string }): Promise<void> {
-  const { data: c } = await admin.from('contracts').select('id, title, ondertekening_wijze, tegengetekend_bedrijf').eq('id', contractId).maybeSingle()
+  const { data: c } = await admin.from('contracts').select('id, title, status, ondertekening_wijze, tegengetekend_bedrijf').eq('id', contractId).maybeSingle()
   if (!c) return
-  if (c.ondertekening_wijze !== MANUEEL) {
+  // Enkel wij tekenden (de andere partij tekent nog buiten de app): nog niets om te archiveren of aan Legal te melden.
+  if (c.ondertekening_wijze !== MANUEEL && canonicalStatus(c.status) === 'getekend') {
     try {
       const vorige = await laatsteArchief(admin, contractId)
       const bron = vorige?.dossier?.bron && vorige.dossier.bron !== 'handmatig' ? vorige.dossier.bron : 'tekenlink'

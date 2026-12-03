@@ -11,7 +11,7 @@ type VerwijderInfo = { titel: string; klant: string | null; facturen: number; re
 export function ContractActions({
   contract,
 }: {
-  contract: { id: string; status: string; access_token: string; title?: string | null; clientName?: string | null }
+  contract: { id: string; status: string; access_token: string; title?: string | null; clientName?: string | null; enkelOns?: boolean }
 }) {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
@@ -92,7 +92,8 @@ export function ContractActions({
       <div className="card-base space-y-2">
         <h2 className="font-semibold text-sm">Acties</h2>
 
-        {contract.status === 'draft' && (
+        {/* Enkel wij tekenen (contract van de klant of een andere partij): niets naar de klant te versturen. */}
+        {contract.status === 'draft' && !contract.enkelOns && (
           <button
             disabled={loading}
             onClick={() => doAction('send')}
