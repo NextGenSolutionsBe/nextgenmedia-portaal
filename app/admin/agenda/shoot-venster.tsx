@@ -6,11 +6,13 @@
 
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { Aperture, Check, ExternalLink, Loader2, Users } from 'lucide-react'
+import { Aperture, Check, ExternalLink, Loader2, ScrollText, Users } from 'lucide-react'
 import { Modal } from '@/app/admin/materiaal/dialogen'
 import { AdresLink } from '@/components/admin/adres-invoer'
 import type { Item } from '@/lib/agenda/model'
 import type { Shoot } from '@/lib/shoots/model'
+import { duurTekst, scriptStand, scriptTitel, spreekSeconden, type Opnames } from '@/lib/shoots/scripts'
+import { VinkKnop, useScriptVinken } from '@/components/shoots/scripts'
 import { actie, WieKiezer, focusRing, type BoomData } from './gedeeld'
 import { KLAAR_STIJL } from './kalender'
 
@@ -26,13 +28,15 @@ export function ShootVenster({ item, boom, onSluit, onKlaar, onVeranderd }: {
   const [shoot, setShoot] = useState<Shoot | null>(null)
   const [wie, setWie] = useState<string[]>(item.toegewezen)
   const [bezig, setBezig] = useState(false)
+  const [opnames, setOpnames] = useState<Opnames>({})
+  const scriptVink = useScriptVinken(item.id, opnames, setOpnames, (m) => toast.error(m))
   const mag = !!boom.shootAanpassen
   const klaar = item.status === 'klaar'
 
   useEffect(() => {
     let weg = false
     fetch(`/api/admin/shoots/${item.id}`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null)).then((j) => { if (!weg && j?.shoot) setShoot(j.shoot as Shoot) }).catch(() => null)
+      .then((r) => (r.ok ? r.json() : null)).then((j) => { if (!weg && j?.shoot) { setShoot(j.shoot as Shoot); setOpnames((j.shoot as Shoot).opnames ?? {}) } }).catch(() => null)
     return () => { weg = true }
   }, [item.id])
   useEffect(() => { setWie(item.toegewezen) }, [item.toegewezen])
@@ -94,6 +98,22 @@ export function ShootVenster({ item, boom, onSluit, onKlaar, onVeranderd }: {
         )}
         <p className="mt-1.5 text-[11px] text-gray-400">Er vertrekt geen mail. Het plan versturen doe je in de Shoot planner.</p>
       </div>
+
+      {!!shoot?.scripts?.length && (
+        <div>
+          <div className="label-mono mb-2 flex items-center gap-1.5"><ScrollText className="h-3.5 w-3.5" />Scripts · {scriptStand(shoot.scripts, opnames).opgenomen} van {shoot.scripts.length} opgenomen</div>
+          <ul className="space-y-1">
+            {shoot.scripts.map((sc, i) => (
+              <li key={sc.id} className="flex items-center gap-2.5">
+                <VinkKnop compact aan={!!opnames[sc.id]} bezig={scriptVink.bezig === sc.id} disabled={!mag} onKlik={() => void scriptVink.vink(sc.id)} />
+                <span className={`text-sm flex-1 min-w-0 truncate ${opnames[sc.id] ? 'text-gray-500' : 'text-gray-900'}`}>{scriptTitel(sc, i)}</span>
+                <span className="text-[11px] text-gray-500 shrink-0">{duurTekst(spreekSeconden(sc.tekst))}</span>
+              </li>
+            ))}
+          </ul>
+          <a href={`/admin/shoots/${item.id}?terug=agenda#scripts`} className="mt-1.5 inline-block text-xs text-gray-600 hover:underline">Scripts lezen</a>
+        </div>
+      )}
 
       {locaties.length > 0 && (
         <div>

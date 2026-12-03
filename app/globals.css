@@ -478,6 +478,9 @@ input[type='search']::-webkit-search-results-decoration { -webkit-appearance: no
 .ngm .btn-secondary:hover:not(:disabled) { border-color: var(--ngm-woud); }
 .ngm .input-base:focus { border-color: var(--ngm-woud); box-shadow: 0 0 0 3px rgba(12, 43, 30, 0.12); }
 .ngm input[type=checkbox] { accent-color: var(--ngm-woud); }
+.ngm .ngm-titel { font-family: var(--font-ngm-titel), var(--font-ngm-tekst), sans-serif; letter-spacing: -0.02em; }
+/* Een vlak in de huisstijl van NextGenMedia binnen de app (bv. de scripts in de Shoot planner): zonder eigen achtergrond. */
+.ngm.ngm-vlak { background: transparent; }
 
 /* ── Huisstijl NextGenSolutions (27 nov 2026, lib/ngs-merk.ts, components/ngs-merk.tsx) ──
    Enkel binnen .ngs: de publieke pagina's van NextGenSolutions (tekenen, ontvangstbewijs,

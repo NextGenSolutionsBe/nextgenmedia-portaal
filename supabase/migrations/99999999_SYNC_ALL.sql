@@ -10324,3 +10324,18 @@ ALTER TABLE public.contracts ADD COLUMN IF NOT EXISTS enkel_ons boolean NOT NULL
 ALTER TABLE public.shoot_briefings ADD COLUMN IF NOT EXISTS afgerond_op timestamptz;
 ALTER TABLE public.shoot_briefings ADD COLUMN IF NOT EXISTS afgerond_door text;
 ALTER TABLE public.shoot_briefings ADD COLUMN IF NOT EXISTS wie_gekozen_op timestamptz;
+
+-- ── Scripts bij een shoot (3 dec 2026) ─────────────────────────────────────
+-- De scripts zelf staan bij het plan (bewaard met de versie van de shoot);
+-- afvinken als opgenomen staat apart, zodat een vinkje op de set nooit botst
+-- met iemand die het plan bewaart. Enkel de service-role (RLS aan, geen policies).
+ALTER TABLE public.shoot_briefings ADD COLUMN IF NOT EXISTS scripts jsonb NOT NULL DEFAULT '[]'::jsonb;
+CREATE TABLE IF NOT EXISTS public.shoot_script_opnames (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  shoot_id uuid NOT NULL REFERENCES public.shoot_briefings(id) ON DELETE CASCADE,
+  script_id text NOT NULL,
+  opgenomen_op timestamptz NOT NULL DEFAULT now(),
+  opgenomen_door text,
+  UNIQUE (shoot_id, script_id)
+);
+ALTER TABLE public.shoot_script_opnames ENABLE ROW LEVEL SECURITY;

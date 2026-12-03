@@ -19,6 +19,8 @@ import { Bevestig, INP } from '@/app/admin/instellingen/ui'
 import { KANTOOR } from '@/lib/meetings/model'
 import { leesDocx } from '@/lib/docx-lezen'
 import { ploegVoorstel, type PloegInfo } from '@/lib/werking/uitvoering'
+import { scriptStand, type Opnames, type ShootScript } from '@/lib/shoots/scripts'
+import { ScriptsBlok } from './scripts-blok'
 import {
   LEEG_PLAN, SHOOT_STATUSSEN, STATUS_INFO, nieuwId, nogAanTeVullen, normaliseerPlan, shootNaam, voegVoorstelSamen, volgendTijdstip,
   type Betrokkene, type ProgrammaPunt, type ShootLocatie, type ShootPlan, type ShootStatus,
@@ -61,6 +63,9 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
   const [snapshot, setSnapshot] = useState('')
   const [meta, setMeta] = useState<{ bijgewerkt_door: string | null; updated_at: string | null }>({ bijgewerkt_door: null, updated_at: null })
   const [verzonden, setVerzonden] = useState<Verzonden[]>([])
+  // Scripts: welke opgenomen zijn (bewaart meteen) en welke bewaard zijn (enkel die kan je afvinken).
+  const [opnames, setOpnames] = useState<Opnames>({})
+  const [bewaardeScripts, setBewaardeScripts] = useState<Set<string>>(new Set())
   const [onduidelijk, setOnduidelijk] = useState<string[]>([])
   const [klanten, setKlanten] = useState<KlantOptie[] | null>(null)
   const [team, setTeam] = useState<TeamLid[]>([])
@@ -86,6 +91,7 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
       setKlantId(s.client_id); setPlan(p); setBestand(b); setVersie(s.versie); setTijd(tijdNaarTekst(s.tijd))
       setMeta({ bijgewerkt_door: s.bijgewerkt_door, updated_at: s.updated_at })
       setVerzonden(j.verzonden ?? [])
+      setOpnames(s.opnames ?? {}); setBewaardeScripts(new Set(p.scripts.map((x) => x.id)))
       setSnapshot(momentopname(s.client_id, p, b, controleerTijd(s.tijd)))
     } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLaden(false) }
   }, [id, nieuw])
@@ -128,6 +134,8 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
       ? p.programma.map((x) => (x.locatie && x.locatie === oud.naam ? { ...x, locatie: deel.naam as string } : x)) : p.programma
     return { ...p, programma, locaties: p.locaties.map((l) => (l.id === lid ? { ...l, ...deel } : l)) }
   })
+  const zetScripts = useCallback((f: (l: ShootScript[]) => ShootScript[]) => setPlan((p) => ({ ...p, scripts: f(p.scripts) })), [])
+  const scriptsStand = scriptStand(plan.scripts, opnames)
   const zetPersoon = (bid: string, deel: Partial<Betrokkene>) => setPlan((p) => ({ ...p, betrokkenen: p.betrokkenen.map((b) => (b.id === bid ? { ...b, ...deel } : b)) }))
   const voegPersoonToe = (b: Omit<Betrokkene, 'id'>) => setPlan((p) => ({ ...p, betrokkenen: [...p.betrokkenen, { ...b, id: nieuwId() }] }))
 
@@ -231,6 +239,9 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
         </div>
         {!nieuw && (
           <div className="flex items-center gap-2 flex-wrap">
+            {plan.scripts.length > 0 && (
+              <a href="#scripts" className="btn-secondary text-sm" title="Naar de scripts"><ListChecks className="h-4 w-4" />Scripts {scriptsStand.opgenomen}/{scriptsStand.totaal}</a>
+            )}
             <a href={`/api/admin/shoots/${id}/pdf`} target="_blank" rel="noopener noreferrer" className="btn-secondary text-sm"><FileText className="h-4 w-4" />Shootplan (pdf)</a>
             {vuil
               ? <button type="button" onClick={() => toast.info('Bewaar eerst je wijzigingen, dan stuur je de laatste versie.')} className="btn-secondary text-sm"><Send className="h-4 w-4" />Versturen</button>
@@ -416,6 +427,10 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
           ))}
         </ul>
       </section>
+
+      {/* Scripts: plakken, in de huisstijl van NextGenMedia, afvinken als opgenomen */}
+      <ScriptsBlok shootId={nieuw ? null : id} scripts={plan.scripts} zetScripts={zetScripts} opnames={opnames} zetOpnames={setOpnames}
+        bewaard={bewaardeScripts} magAanpassen={magAanpassen} />
 
       {/* Shotlist, paklijst, praktisch */}
       <section className="card-base grid md:grid-cols-2 gap-3">

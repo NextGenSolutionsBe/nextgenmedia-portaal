@@ -9,6 +9,7 @@ import {
   type Shoot, type ShootKort, type ShootStatus,
 } from './model'
 import { maakShootplanPdf, shootplanBestandsnaam } from './pdf'
+import { isScriptId, opnamesUit, type Opnames } from './scripts'
 import { adresLinksInHtml, bevestigStand, bouwShootIcs, icsBestandsnaam, magBevestigen, momentSleutel, type BevestigStand } from './agenda'
 import { volgnummer } from '@/lib/meetings/uitnodiging'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
@@ -46,7 +47,7 @@ const isBriefingPad = (v: unknown): v is string => typeof v === 'string' && /^br
 function naarShoot(r: any, klant: string | null): Shoot {
   const plan = normaliseerPlan({
     titel: r.titel, datum: r.shoot_date, status: r.status, doel: r.doel, locaties: r.locaties, programma: r.programma,
-    betrokkenen: r.betrokkenen, paklijst: r.paklijst, shotlist: r.shotlist, praktisch: r.praktisch, briefing: r.briefing,
+    betrokkenen: r.betrokkenen, paklijst: r.paklijst, shotlist: r.shotlist, praktisch: r.praktisch, briefing: r.briefing, scripts: r.scripts,
   })
   // Een oudere shoot zonder plan: de vrije locatie van toen als enige locatie.
   if (!plan.locaties.length && r.location) plan.locaties.push({ id: 'oud', naam: String(r.location).slice(0, 200), adres: '', contact: '', telefoon: '', notitie: '' })
@@ -90,8 +91,39 @@ export async function laadShoot(admin: Admin, id: string): Promise<Shoot & { kla
   const { data, error } = await admin.from('shoot_briefings').select('*').eq('id', id).maybeSingle()
   if (error) throw new ShootFout(error.message, 500)
   if (!data) throw new ShootFout('Deze shoot bestaat niet meer.', 404)
-  const k = (await klantNamen(admin, [data.client_id])).get(data.client_id)
-  return { ...naarShoot(data, k?.naam ?? null), klantEmail: k?.email ?? null, klantContact: k?.contact ?? null }
+  const [namen, opnames] = await Promise.all([klantNamen(admin, [data.client_id]), laadOpnames(admin, id)])
+  const k = namen.get(data.client_id)
+  return { ...naarShoot(data, k?.naam ?? null), opnames, klantEmail: k?.email ?? null, klantContact: k?.contact ?? null }
+}
+
+/** Welke scripts van een shoot opgenomen zijn. Vóór de migratie (geen tabel): niets. */
+export async function laadOpnames(admin: Admin, shootId: string): Promise<Opnames> {
+  const { data, error } = await admin.from('shoot_script_opnames').select('script_id, opgenomen_op, opgenomen_door').eq('shoot_id', shootId)
+  return error ? {} : opnamesUit(data)
+}
+
+/**
+ * Een script afvinken als opgenomen, of terug open. Staat los van het plan
+ * (geen nieuwe versie), zodat een vinkje op de set nooit botst met iemand die
+ * het plan bewaart. Enkel voor een script dat bewaard is. De eerste keer
+ * afvinken telt (wanneer en door wie). Nooit een mail.
+ */
+export async function vinkScript(admin: Admin, id: unknown, scriptId: unknown, opgenomen: boolean, door: string): Promise<Opnames> {
+  if (!isUuid(id)) throw new ShootFout('Ongeldige shoot.')
+  if (!isScriptId(scriptId)) throw new ShootFout('Ongeldig script.')
+  const { data } = await admin.from('shoot_briefings').select('id, scripts').eq('id', id).maybeSingle()
+  if (!data) throw new ShootFout('Deze shoot bestaat niet meer.', 404)
+  const bestaat = normaliseerPlan({ scripts: data.scripts }).scripts.some((x) => x.id === scriptId)
+  if (!bestaat) throw new ShootFout('Bewaar eerst de shoot, dan kan je dit script afvinken.', 409)
+  if (opgenomen) {
+    const { error } = await admin.from('shoot_script_opnames')
+      .upsert({ shoot_id: id, script_id: scriptId, opgenomen_op: new Date().toISOString(), opgenomen_door: door.slice(0, 120) || null }, { onConflict: 'shoot_id,script_id', ignoreDuplicates: true })
+    if (error) throw new ShootFout(/shoot_script_opnames/.test(error.message ?? '') ? 'Afvinken lukt nog niet (de databank wordt bijgewerkt).' : error.message, 500)
+  } else {
+    const { error } = await admin.from('shoot_script_opnames').delete().eq('shoot_id', id).eq('script_id', scriptId)
+    if (error) throw new ShootFout(error.message, 500)
+  }
+  return laadOpnames(admin, id)
 }
 
 /** Kolommen die er pas na de migratie zijn: ontbreekt er één, dan laten we die weg en proberen opnieuw. */
@@ -119,7 +151,7 @@ export async function bewaarShoot(admin: Admin, id: string | null, b: Record<str
   const rij: Record<string, unknown> = {
     client_id: clientId, shoot_date: plan.datum, start_time: a.start_time, end_time: a.end_time, location: a.location, briefing: plan.briefing || null,
     titel: plan.titel || null, status: plan.status, doel: plan.doel || null, locaties: plan.locaties, programma: plan.programma, betrokkenen: plan.betrokkenen,
-    paklijst: plan.paklijst, shotlist: plan.shotlist, praktisch: plan.praktisch || null, bijgewerkt_door: door.email, updated_at: new Date().toISOString(),
+    paklijst: plan.paklijst, shotlist: plan.shotlist, praktisch: plan.praktisch || null, scripts: plan.scripts, bijgewerkt_door: door.email, updated_at: new Date().toISOString(),
   }
   // Fase 6: tijd per onderdeel en soort afspraak (vóór de migratie vallen die kolommen weg, zie veerkrachtig).
   if (b.tijd && typeof b.tijd === 'object') {

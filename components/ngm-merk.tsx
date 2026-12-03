@@ -18,6 +18,11 @@ export function NgmSchil({ children, className }: { children: React.ReactNode; c
   return <div className={cn(titel.variable, tekst.variable, mono.variable, 'ngm min-h-screen flex flex-col', className)}>{children}</div>
 }
 
+/** Een stuk van een pagina in de huisstijl van NextGenMedia (lettertypes en kleuren), bv. de scripts in de Shoot planner. */
+export function NgmVlak({ children, className }: { children: React.ReactNode; className?: string }) {
+  return <div className={cn(titel.variable, tekst.variable, mono.variable, 'ngm ngm-vlak', className)}>{children}</div>
+}
+
 /** Het logo: zonnegeel op woud, woud op kalk of wit. */
 export function NgmLogo({ kleur = 'woud', className }: { kleur?: 'woud' | 'zonnegeel' | 'kalk'; className?: string }) {
   // eslint-disable-next-line @next/next/no-img-element

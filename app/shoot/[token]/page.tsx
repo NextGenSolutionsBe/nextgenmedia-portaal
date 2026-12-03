@@ -64,6 +64,7 @@ export default async function ShootPagina({ params }: { params: Promise<{ token:
       <ShootplanWeergave
         s={s}
         pdf={`/api/shoot/${token}/pdf`}
+        kanVinken={team && !geannuleerd}
         bovenaan={geannuleerd ? null : (
           <BevestigBlok
             token={token}
