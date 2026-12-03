@@ -8,7 +8,7 @@ import { openAkkoorden, openAkkoordenTekst, tekenStand } from '@/lib/vennoot-uit
 import { algemeneTaken, tegentekenTaken, voornaam, type AlgemeenTeTekenen, type TeTekenenItem, type TegentekenContract } from '@/lib/te-tekenen'
 
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { KLANT_TEKENDE_IN_APP } from '@/lib/contracten/tegenhandtekening'
+import { KLANT_TEKENDE_IN_APP, wachtOpOnsEnkel } from '@/lib/contracten/tegenhandtekening'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 
@@ -64,10 +64,20 @@ export async function teTekenenOverzicht(admin: Admin): Promise<TeTekenenItem[]>
     }, []),
     veilig('tegentekenen', async (): Promise<TeTekenenItem[]> => {
       // Enkel wat de klant in de app tekende (KLANT_TEKENDE_IN_APP), niet wat handmatig op getekend kwam.
-      const { data, error } = await admin.from('contracts').select(`id, title, client_id, signed_at, ${KLANT_TEKENDE_IN_APP}`)
-        .in('status', ['signed', 'getekend']).is('tegengetekend_op', null).order('signed_at', { ascending: false, nullsFirst: false }).limit(500)
+      // Plus de contracten van de klant of een andere partij waar enkel wij tekenen (enkel_ons, 3 dec 2026).
+      const [{ data, error }, enkel] = await Promise.all([
+        admin.from('contracts').select(`id, title, client_id, signed_at, ${KLANT_TEKENDE_IN_APP}`)
+          .in('status', ['signed', 'getekend']).is('tegengetekend_op', null).order('signed_at', { ascending: false, nullsFirst: false }).limit(500),
+        admin.from('contracts').select('id, title, client_id, signed_at, status, pdf_path, signed_pdf_path, tegengetekend_op, enkel_ons')
+          .eq('enkel_ons', true).is('tegengetekend_op', null).order('created_at', { ascending: false }).limit(200),
+      ])
       if (error) throw new Error(error.message)
-      const rijen = (data ?? []) as { id: string; title: string | null; client_id: string | null; signed_at: string | null }[]
+      const gezien = new Set(((data ?? []) as { id: string }[]).map((r) => r.id))
+      type EnkelRij = { id: string; title: string | null; client_id: string | null; signed_at: string | null; status: string | null; pdf_path: string | null; signed_pdf_path: string | null; tegengetekend_op: string | null; enkel_ons: boolean | null }
+      const enkelRijen = ((enkel.error ? [] : enkel.data ?? []) as EnkelRij[])
+        .filter((r) => wachtOpOnsEnkel(r) && !gezien.has(r.id))
+      const enkelIds = new Set(enkelRijen.map((r) => r.id))
+      const rijen = [...((data ?? []) as { id: string; title: string | null; client_id: string | null; signed_at: string | null }[]), ...enkelRijen]
       if (!rijen.length) return []
       const klantIds = Array.from(new Set(rijen.map((r) => r.client_id).filter(Boolean))) as string[]
       const [{ data: klanten }, { data: kaarten }] = await Promise.all([
@@ -77,7 +87,7 @@ export async function teTekenenOverzicht(admin: Admin): Promise<TeTekenenItem[]>
       const klant = new Map(((klanten ?? []) as { id: string; company_name: string | null }[]).map((k) => [k.id, k.company_name]))
       const verantw = new Map(((kaarten ?? []) as { contract_id: string; verantwoordelijke: string | null }[]).map((k) => [k.contract_id, k.verantwoordelijke]))
       const lijst: TegentekenContract[] = rijen
-        .map((r) => ({ id: r.id, titel: String(r.title ?? 'Contract'), klant: r.client_id ? klant.get(r.client_id) ?? null : null, signed_at: r.signed_at, verantwoordelijke: verantw.get(r.id) ?? null }))
+        .map((r) => ({ id: r.id, titel: String(r.title ?? 'Contract'), klant: r.client_id ? klant.get(r.client_id) ?? null : null, signed_at: r.signed_at, verantwoordelijke: verantw.get(r.id) ?? null, ...(enkelIds.has(r.id) ? { enkel_ons: true } : {}) }))
         .filter((c) => !/^test$/i.test(String(c.klant ?? '').trim()))
       return tegentekenTaken(lijst)
     }, []),

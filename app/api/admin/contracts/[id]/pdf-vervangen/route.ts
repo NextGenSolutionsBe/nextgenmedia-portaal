@@ -40,7 +40,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       admin.from('contract_signatures').select('id', { count: 'exact', head: true }).eq('contract_id', id),
     ])
     if (!contract) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 404 })
-    const blok = waaromNietVervangen({ status: canonicalStatus(contract.status), handtekeningen: count ?? 0 })
+    const blok = waaromNietVervangen({ status: canonicalStatus(contract.status), handtekeningen: count ?? 0, tegengetekend: !!contract.tegengetekend_op })
     if (blok) return NextResponse.json({ error: blok }, { status: 409 })
 
     const bytes = await haalOpgeladenPdf(admin, b.pdf_pad)

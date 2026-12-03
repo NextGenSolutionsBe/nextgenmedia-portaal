@@ -32,7 +32,7 @@ export function TegentekenScherm({ contractId, pdfUrl, beginZone, naam, email, v
   /** Naam uit je account; staat in het certificaat, niet in het blok. */
   naam: string
   bedrijf: string
-  klant: { naam: string | null; op: string | null; manueel: boolean }
+  klant: { naam: string | null; op: string | null; manueel: boolean; enkelOns?: boolean }
   /** Het volgende contract dat nog op onze handtekening wacht (null = dit is het laatste). */
   volgendeId: string | null
   /** "?van=Bram": de ronde blijft bij de contracten van die persoon. */
@@ -111,7 +111,9 @@ export function TegentekenScherm({ contractId, pdfUrl, beginZone, naam, email, v
         <div>
           <h2 className="font-semibold text-gray-900">Namens {bedrijf}</h2>
           <p className="text-xs text-gray-500 mt-1">
-            {klant.manueel ? 'De klant tekende buiten de app.' : `${klant.naam ?? 'De klant'} tekende${op ? ` op ${op}` : ''}.`} Je tekent als {naam}. Datum en uur komen vanzelf onder je handtekening.
+            {klant.manueel ? 'De klant tekende buiten de app.'
+              : klant.enkelOns ? (op ? `Contract van ${klant.naam ?? 'de andere partij'}, getekend op ${op}. Enkel wij tekenen in de app.` : `Contract van ${klant.naam ?? 'de andere partij'}. Enkel wij tekenen in de app; zij tekenen buiten de app.`)
+              : `${klant.naam ?? 'De klant'} tekende${op ? ` op ${op}` : ''}.`} Je tekent als {naam}. Datum en uur komen vanzelf onder je handtekening.
           </p>
         </div>
         <div className="space-y-2">

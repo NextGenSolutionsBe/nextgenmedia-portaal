@@ -34,6 +34,7 @@ import { contractVerantwoordelijke } from '@/lib/contracten/verantwoordelijke'
 import { ContractVerantwoordelijkeKaart } from './verantwoordelijke'
 import { RecordBedrijfKaart } from '@/components/admin/record-bedrijf-kaart'
 import { isTegentekenaar } from '@/lib/contracten/verantwoordelijke'
+import { isEnkelOns } from '@/lib/contracten/tegenhandtekening'
 import { VeldenZoeken } from '@/components/admin/velden-zoeken'
 
 async function getContract(id: string) {
@@ -61,7 +62,8 @@ async function getContract(id: string) {
         ? admin.from('clients').select('id, company_name, btw_nummer').eq('id', contract.client_id).maybeSingle()
         : Promise.resolve({ data: null }),
       trySignedUrl(admin, 'contracts', contract.pdf_path),
-      isSigned ? trySignedUrl(admin, 'contracts', contract.signed_pdf_path) : Promise.resolve(null),
+      // Enkel wij tekenen en we deden het al: onze getekende versie bestaat ook vóór de andere partij tekent.
+      isSigned || (contract.enkel_ons === true && !!contract.tegengetekend_op) ? trySignedUrl(admin, 'contracts', contract.signed_pdf_path) : Promise.resolve(null),
       isSigned ? trySignedUrl(admin, 'contracts', `signed/${contract.id}.pdf`) : Promise.resolve(null),
       // Nieuwste archiefversie (certificaatnummer, datum) — enkel relevant als getekend.
       isSigned ? laatsteArchief(admin, contract.id).catch(() => null) : Promise.resolve(null),
@@ -112,6 +114,8 @@ export default async function ContractDetailPage({ params }: { params: { id: str
   const statusKey = canonicalStatus(c.status)
   const isSigned = statusKey === 'getekend'
   const manueel = isManueelGetekend(c)
+  // Contract van de klant of een andere partij: enkel wij tekenen in de app, geen tekenlink (3 dec 2026).
+  const enkelOns = isEnkelOns(c)
   // Geannuleerd, niet geaccepteerd of vervangen: niet meer versturen of laten tekenen.
   const nietDoorgegaan = isNietDoorgegaan(c.status)
   const stopEvent = nietDoorgegaan
@@ -150,7 +154,7 @@ export default async function ContractDetailPage({ params }: { params: { id: str
         <div className="flex items-center gap-2 flex-wrap shrink-0">
           <ContractGegevens contractId={c.id} isSigned={!!isSigned} klanten={data.klantenLijst}
             begin={{ title: c.title, client_id: c.client_id ?? null, service_slug: c.service_slug ?? null, signer_name: c.signer_name ?? null, signer_email: c.signer_email ?? null, duration_type: c.duration_type ?? null }} />
-          {!isSigned && !nietDoorgegaan && (
+          {!isSigned && !nietDoorgegaan && !enkelOns && (
             <ContractMailButton bedrijf={(c as { bedrijf?: string | null }).bedrijf ?? null}
               contractId={c.id}
               contractTitle={c.title}
@@ -180,7 +184,7 @@ export default async function ContractDetailPage({ params }: { params: { id: str
             <OpGetekendZetten contractId={c.id} />
           )}
           {/* Een nieuwe versie van de pdf in hetzelfde contract, zolang de klant niet tekende. */}
-          {!isSigned && !nietDoorgegaan && statusKey !== 'template' && signatures.length === 0 && !!c.pdf_path && (
+          {!isSigned && !nietDoorgegaan && statusKey !== 'template' && signatures.length === 0 && !!c.pdf_path && !c.tegengetekend_op && (
             <PdfVervangen contractId={c.id} verstuurd={!!c.sent_at} />
           )}
           {!isSigned && (
@@ -223,13 +227,28 @@ export default async function ContractDetailPage({ params }: { params: { id: str
         </div>
       )}
 
+      {/* Enkel wij tekenen (contract van de klant of een andere partij) en de andere partij tekende nog niet in de app. */}
+      {enkelOns && !isSigned && !nietDoorgegaan && (c.tegengetekend_op ? (
+        <div className="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-800 flex items-start gap-2 flex-wrap">
+          <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0 text-green-600" />
+          <span className="flex-1 min-w-[200px]"><b className="font-semibold">Door ons ondertekend</b> door {c.tegengetekend_door} op {formatDate(c.tegengetekend_op)}. De andere partij tekent buiten de app: download de pdf met onze handtekening en zet het contract op getekend zodra je hun handtekening hebt.</span>
+          <a href={`/api/admin/contracts/${c.id}/download?type=signed`} className="btn-secondary text-sm shrink-0">Pdf met onze handtekening</a>
+        </div>
+      ) : (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 flex items-center gap-3 flex-wrap">
+          <PenLine className="h-4 w-4 shrink-0" />
+          <span className="flex-1 min-w-[200px]"><b className="font-semibold">Wacht op onze handtekening{isTegentekenaar(verantwoordelijke) ? ` (${verantwoordelijke})` : ''}.</b> Contract van de klant of een andere partij: enkel wij tekenen in de app, er vertrekt geen tekenlink.</span>
+          <Link href={`/admin/contracts/${c.id}/tegentekenen`} className="btn-primary text-sm shrink-0"><PenLine className="h-4 w-4" />Nu ondertekenen</Link>
+        </div>
+      ))}
+
       {/* Na de klant tekenen wij ook: wacht het nog op ons, of staan beide handtekeningen erop? Enkel als de klant in de app tekende. */}
       {isSigned && (c.tegengetekend_op ? (
         <div className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-900 flex items-start gap-2">
           <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0" />
           <span><b className="font-semibold">Door beide partijen ondertekend.</b> {c.signer_name ?? 'De klant'}{c.signed_at ? ` op ${formatDate(c.signed_at)}` : ''}, {c.tegengetekend_door} namens {c.tegengetekend_bedrijf ?? 'NextGenMedia'} op {formatDate(c.tegengetekend_op)}. De klant ziet deze versie in de klantapp.</span>
         </div>
-      ) : signatures.length === 0 ? (
+      ) : signatures.length === 0 && !enkelOns ? (
         // Handmatig op getekend gezet of als getekende pdf opgeladen: geen opdracht, tegentekenen kan wel.
         <div className="text-xs text-gray-500 flex items-center gap-2 flex-wrap">
           <PenLine className="h-3.5 w-3.5 shrink-0" />
@@ -239,7 +258,7 @@ export default async function ContractDetailPage({ params }: { params: { id: str
       ) : (
         <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 flex items-center gap-3 flex-wrap">
           <PenLine className="h-4 w-4 shrink-0" />
-          <span className="flex-1 min-w-[200px]"><b className="font-semibold">Wacht nog op onze handtekening{isTegentekenaar(verantwoordelijke) ? ` (${verantwoordelijke})` : ''}.</b> De klant tekende{c.signed_at ? ` op ${formatDate(c.signed_at)}` : ''}. Zet ook de handtekening van NextGenMedia, dan krijgt de klant het contract met beide handtekeningen.</span>
+          <span className="flex-1 min-w-[200px]"><b className="font-semibold">Wacht nog op onze handtekening{isTegentekenaar(verantwoordelijke) ? ` (${verantwoordelijke})` : ''}.</b> {enkelOns ? `De andere partij tekende${c.signed_at ? ` op ${formatDate(c.signed_at)}` : ''}. Enkel wij tekenen in de app.` : `De klant tekende${c.signed_at ? ` op ${formatDate(c.signed_at)}` : ''}. Zet ook de handtekening van NextGenMedia, dan krijgt de klant het contract met beide handtekeningen.`}</span>
           <Link href={`/admin/contracts/${c.id}/tegentekenen`} className="btn-primary text-sm shrink-0"><PenLine className="h-4 w-4" />Nu ondertekenen</Link>
         </div>
       ))}
@@ -348,8 +367,8 @@ export default async function ContractDetailPage({ params }: { params: { id: str
           </div>
 
 
-          {/* Sign link — only for unsigned contracts */}
-          {!isSigned && !nietDoorgegaan && (
+          {/* Sign link — only for unsigned contracts (niet als enkel wij tekenen) */}
+          {!isSigned && !nietDoorgegaan && !enkelOns && (
             <>
               <div className="card-base space-y-3">
                 <h2 className="font-semibold text-sm">Ondertekeningslink</h2>
@@ -374,7 +393,7 @@ export default async function ContractDetailPage({ params }: { params: { id: str
           {/* Handtekeningzone: via de knop 'AI-velden & zone' bovenaan (zelfde pagina). */}
 
           {/* Actions */}
-          <ContractActions contract={{ id: c.id, status: c.status, access_token: c.access_token, title: c.title, clientName }} />
+          <ContractActions contract={{ id: c.id, status: c.status, access_token: c.access_token, title: c.title, clientName, enkelOns }} />
 
           {/* Signatures */}
           {signatures.length > 0 && (

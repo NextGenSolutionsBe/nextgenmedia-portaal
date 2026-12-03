@@ -53,6 +53,8 @@ export async function POST(req: NextRequest) {
     if (!contract) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     if (contract.status === 'signed' || contract.status === 'getekend') return NextResponse.json({ error: 'Contract is al ondertekend' }, { status: 400 })
     if (isNietDoorgegaan(contract.status)) return NextResponse.json({ error: 'Dit contract is niet meer geldig. Neem contact op met NextGenMedia.' }, { status: 400 })
+    // Contract van de klant of een andere partij: enkel wij tekenen in de app, nooit via deze link.
+    if (contract.enkel_ons === true) return NextResponse.json({ error: 'Dit contract wordt niet via deze link ondertekend. Neem contact op met NextGenMedia.' }, { status: 409 })
 
     // Subaccount-bescherming: een ingelogde portaalgebruiker van DEZELFDE klant
     // mag enkel tekenen met contracts.sign. Externe ontvangers (geen sessie of

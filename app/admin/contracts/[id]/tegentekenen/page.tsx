@@ -3,8 +3,9 @@ import { notFound } from 'next/navigation'
 import { ChevronLeft, CheckCircle2 } from 'lucide-react'
 import { createAdminSupabaseClient, requireAdmin, trySignedUrl } from '@/lib/supabase/server'
 import { leesProfiel } from '@/lib/account-server'
-import { KLANT_TEKENDE_IN_APP, namensVoor, onsZoneVan, redenNietTegentekenen, volgendeInLijst } from '@/lib/contracten/tegenhandtekening'
+import { KLANT_TEKENDE_IN_APP, isEnkelOns, namensVoor, onsZoneVan, redenNietTegentekenen, volgendeInLijst, wachtOpOnsEnkel } from '@/lib/contracten/tegenhandtekening'
 import { formatDate } from '@/lib/utils'
+import { canonicalStatus } from '@/lib/contract-status'
 import { hoortBij } from '@/lib/te-tekenen'
 import { TegentekenScherm } from './tegenteken-scherm'
 import { isTegentekenaar } from '@/lib/contracten/verantwoordelijke'
@@ -19,14 +20,20 @@ export default async function TegentekenenPagina({ params, searchParams }: { par
   // Vanuit de taak "contracten tegentekenen" van Marco, Bram of Chiara: enkel hun contracten (+ gezamenlijk en zonder verantwoordelijke).
   const van = isTegentekenaar(searchParams?.van) ? searchParams.van : null
   const qs = van ? `?van=${van}` : ''
-  const [{ data: c }, { data: openRijen }] = await Promise.all([
+  const [{ data: c }, { data: openRijen }, enkelRijen] = await Promise.all([
     admin.from('contracts').select('*').eq('id', params.id).maybeSingle(),
     // Alles wat nog op onze handtekening wacht (de klant tekende in de app), recentste eerst: zelfde lijst als het Command Center.
     admin.from('contracts').select(`id, ${KLANT_TEKENDE_IN_APP}`).in('status', ['signed', 'getekend']).is('tegengetekend_op', null)
       .order('signed_at', { ascending: false, nullsFirst: false }).order('id').limit(500),
+    // Plus de contracten waar enkel wij tekenen (contract van de klant of een andere partij).
+    admin.from('contracts').select('id, status, pdf_path, signed_pdf_path, tegengetekend_op, enkel_ons')
+      .eq('enkel_ons', true).is('tegengetekend_op', null).order('created_at', { ascending: false }).limit(200),
   ])
   if (!c) notFound()
-  let open = ((openRijen ?? []) as { id: string }[]).map((r) => r.id)
+  const viaLink = ((openRijen ?? []) as { id: string }[]).map((r) => r.id)
+  const enkel = (enkelRijen.error ? [] : (enkelRijen.data ?? []) as { id: string; status: string | null; pdf_path: string | null; signed_pdf_path: string | null; tegengetekend_op: string | null; enkel_ons: boolean | null }[])
+    .filter((r) => wachtOpOnsEnkel(r) && !viaLink.includes(r.id)).map((r) => r.id)
+  let open = [...viaLink, ...enkel]
   if (van && open.length) {
     const { data: kaarten } = await admin.from('opdrachten').select('contract_id, verantwoordelijke').in('contract_id', open)
     const verantw = new Map(((kaarten ?? []) as { contract_id: string; verantwoordelijke: string | null }[]).map((k) => [k.contract_id, k.verantwoordelijke]))
@@ -56,7 +63,7 @@ export default async function TegentekenenPagina({ params, searchParams }: { par
         {kop('')}
         <div className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-900 flex items-start gap-2">
           <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0" />
-          <span>Al ondertekend door {c.tegengetekend_door} op {formatDate(c.tegengetekend_op)}. Het contract staat met beide handtekeningen in de klantapp.</span>
+          <span>Al ondertekend door {c.tegengetekend_door} op {formatDate(c.tegengetekend_op)}. {isEnkelOns(c) && canonicalStatus(c.status) !== 'getekend' ? 'De andere partij tekent buiten de app: zet het contract op getekend zodra je hun handtekening hebt.' : 'Het contract staat met beide handtekeningen in de klantapp.'}</span>
         </div>
         {naarVolgende ?? <p className="text-sm text-gray-600">Er wachten geen andere contracten meer op onze handtekening.</p>}
       </div>
@@ -93,7 +100,7 @@ export default async function TegentekenenPagina({ params, searchParams }: { par
         aantalOpen={open.length}
         positie={Math.max(1, open.indexOf(c.id) + 1)}
         bedrijf={namensVoor((c as { bedrijf?: string | null }).bedrijf ?? (kaart as { merk?: string | null } | null)?.merk)}
-        klant={{ naam: c.signer_name ?? klantNaam, op: c.signed_at ?? null, manueel: c.ondertekening_wijze === 'manueel' }}
+        klant={{ naam: c.signer_name ?? klantNaam, op: c.signed_at ?? null, manueel: c.ondertekening_wijze === 'manueel', enkelOns: isEnkelOns(c) }}
       />
     </div>
   )
