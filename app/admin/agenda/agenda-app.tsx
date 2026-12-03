@@ -13,9 +13,9 @@ import {
   type Item, type Weergave, type KleurVolgens,
 } from '@/lib/agenda/model'
 import { pastBijFilter, BEDRIJF_FILTERS, type BedrijfFilter } from '@/lib/bedrijven/model'
-import { PlanVenster, DetailVenster, AnnuleerVenster, api as meetingApi, type Opties, type Meeting } from '@/app/admin/meetings/meetings-client'
+import { PlanVenster, DetailVenster, AnnuleerVenster, api as meetingApi, type Opties, type Meeting, type AgendaVelden } from '@/app/admin/meetings/meetings-client'
 import { Modal } from '@/app/admin/materiaal/dialogen'
-import { api, actie, kleurContext, padVan, Popover, PersonenLijst, focusRing, type BoomData } from './gedeeld'
+import { api, actie, kleurContext, padVan, Popover, PersonenLijst, WieKiezer, focusRing, type BoomData } from './gedeeld'
 import { Kalender, type Verplaatsing, type NieuwMoment } from './kalender'
 import { useVeeg } from './veeg'
 import { TeamDag, TeamWeek, type TeamData } from './team'
@@ -26,7 +26,7 @@ import { Boom, type Keuze } from './boom'
 import { ItemVenster, KlantLijst, voorladen } from './item-venster'
 import { LijstWeergave, wanneer } from './lijst'
 import { DocWeergave } from './doc'
-import { NieuwVenster, AfgevinktPaneel, PrullenbakPaneel, MailPaneel, InstellingenPaneel } from './extra'
+import { NieuwVenster, LijstKeuze, AfgevinktPaneel, PrullenbakPaneel, MailPaneel, InstellingenPaneel } from './extra'
 import { InspreekVenster } from './inspreken'
 import { DagAfsluiten } from './dag-afsluiten'
 import { NaarVandaag } from './naar-vandaag'
@@ -400,6 +400,21 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
   }) // eslint-disable-line react-hooks/exhaustive-deps
   const kiesModus = (m: Modus) => { setModus(m); if (m !== 'lijst') bewaarVoorkeur({ modus: m }) }
 
+  // Afspraken vanuit de agenda (3 dec 2026): een lijst (kleur) en wie van ons erbij is, zoals bij een taak.
+  const standaardLijst = !boom ? null : keuze?.soort === 'lijst' ? keuze.id : keuze?.soort === 'map' ? boom.lijsten.find((l) => l.map_id === keuze.id)?.id ?? null : (bedrijfW !== 'alles' ? boom.bedrijfLijsten?.[bedrijfW] ?? null : null)
+  const agendaVelden = useMemo<AgendaVelden | undefined>(() => {
+    if (!boom) return undefined
+    const metAdres = { ...boom, personen: boom.personen.filter((p) => p.email) }
+    return {
+      team: metAdres.personen.map((p) => ({ id: p.id, naam: p.naam, email: p.email })),
+      ik: boom.ik,
+      standaardLijst,
+      lijstNaam: (id) => padVan(boom, id).join(' › ') || 'Lijst',
+      lijstVeld: ({ lijst, kies, fout }) => <LijstKeuze boom={boom} lijst={lijst} onKies={kies} fout={fout} />,
+      teamVeld: ({ gekozen, wissel }) => <WieKiezer boom={metAdres} gekozen={gekozen} onWissel={wissel} />,
+    }
+  }, [boom, standaardLijst])
+
   if (fout) return <div className="card-base text-sm text-red-700">{fout}</div>
   if (!boom) return <div className="card-base flex justify-center py-20"><Loader2 className="h-6 w-6 animate-spin text-gray-400" /></div>
 
@@ -624,7 +639,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
       )}
       {afsluiten && <DagAfsluiten boom={boom} onSluit={() => { setAfsluiten(false); if (new URLSearchParams(window.location.search).get('afsluiten')) window.history.replaceState(null, '', window.location.pathname) }} onVernieuw={vernieuw} />}
       {nieuw && (
-        <NieuwVenster m={nieuw} boom={boom} standaardLijst={keuze?.soort === 'lijst' ? keuze.id : keuze?.soort === 'map' ? boom.lijsten.find((l) => l.map_id === keuze.id)?.id ?? null : (bedrijfW !== 'alles' ? boom.bedrijfLijsten?.[bedrijfW] ?? null : null)} magMeeting={boom.meetings}
+        <NieuwVenster m={nieuw} boom={boom} standaardLijst={standaardLijst} magMeeting={boom.meetings}
           onSluit={() => setNieuw(null)}
           onTaak={(id) => { setNieuw(null); vernieuw(); setOpenItem(id) }}
           onMeeting={(wat) => { laadOpties(); setMv({ soort: 'plan', wat, m: nieuw }); setNieuw(null) }} />
@@ -635,7 +650,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
       )}
       {mv && !opties && <Modal titel="Meeting Inplanner" onSluit={() => setMv(null)}><div className="py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div></Modal>}
       {mv?.soort === 'plan' && opties && (
-        <PlanVenster opties={opties} bestaand={null} soort={mv.wat} controleerVrij
+        <PlanVenster opties={opties} bestaand={null} soort={mv.wat} controleerVrij agendaVelden={agendaVelden}
           voorinvul={{ dag: mv.m.dag, uur: hhmm(mv.m.vanMin ?? 600), duur: Math.max(15, (mv.m.totMin ?? (mv.m.vanMin ?? 600) + 60) - (mv.m.vanMin ?? 600)) }}
           onSluit={() => setMv(null)} onOpen={(id) => setMv({ soort: 'detail', id })}
           onKlaar={(m, melding) => { if (melding) toast.success(melding); laadItems(); setMv({ soort: 'detail', id: m.id }) }} />
@@ -645,7 +660,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
           onWijzig={(m) => setMv({ soort: 'wijzig', meeting: m })} onAnnuleer={(m) => setMv({ soort: 'annuleer', meeting: m })} />
       )}
       {mv?.soort === 'wijzig' && opties && (
-        <PlanVenster opties={opties} bestaand={mv.meeting} controleerVrij onSluit={() => setMv({ soort: 'detail', id: mv.meeting.id })}
+        <PlanVenster opties={opties} bestaand={mv.meeting} controleerVrij agendaVelden={agendaVelden} onSluit={() => setMv({ soort: 'detail', id: mv.meeting.id })}
           onOpen={(id) => setMv({ soort: 'detail', id })} onKlaar={(m, melding) => { if (melding) toast.success(melding); laadItems(); setMv({ soort: 'detail', id: m.id }) }} />
       )}
       {mv?.soort === 'annuleer' && (

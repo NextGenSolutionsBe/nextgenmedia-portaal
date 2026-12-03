@@ -43,10 +43,12 @@ const momentopname = (k: string, p: ShootPlan, b: Bestand | null, t: ShootTijd =
 const plakTekst = (oud: string, nieuw: string) => (oud.trim() ? `${oud.trimEnd()}\n\n${nieuw.trim()}` : nieuw.trim())
 
 /** Eén shoot: de briefing, het plan per uur en locatie, wie erbij is en versturen. */
-export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, terug, magAanpassen, magVerwijderen }: {
+export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, terug, startLijst, startWie, magAanpassen, magVerwijderen }: {
   id: string; startDatum?: string | null; startKlant?: string | null; magAanpassen: boolean; magVerwijderen: boolean
   /** Vanuit de agenda: het uur dat je koos wordt het eerste tijdstip van het programma. */
   startVan?: string | null; startTot?: string | null; terug?: 'agenda' | null
+  /** Vanuit de agenda (3 dec 2026): de gekozen lijst (kleur in de agenda) en wie erbij is (e-mailadressen van het team). */
+  startLijst?: string | null; startWie?: string[]
 }) {
   const router = useRouter()
   const nieuw = id === 'nieuw'
@@ -105,7 +107,18 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
   // Nieuwe shoot: de voorgestelde ploeg bij "Wie is erbij" voor de dag van de shoot. Wie je zelf toevoegde of aanpaste, blijft staan.
   const vandaagDag = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
   const voorstelDag = /^\d{4}-\d{2}-\d{2}$/.test(plan.datum) ? plan.datum : vandaagDag
-  const voorgesteld = useMemo(() => (nieuw && ploeg ? ploegVoorstel(ploeg, voorstelDag) : []), [nieuw, ploeg, voorstelDag])
+  // Koos je in de agenda al wie erbij is, dan stelt de app niemand anders voor.
+  const metWie = !!startWie?.length
+  const voorgesteld = useMemo(() => (nieuw && ploeg && !metWie ? ploegVoorstel(ploeg, voorstelDag) : []), [nieuw, ploeg, voorstelDag, metWie])
+  // Wie je in de agenda koos, staat er meteen bij (met naam, functie en telefoon uit het team).
+  const wieGezet = useRef(false)
+  useEffect(() => {
+    if (!nieuw || !metWie || wieGezet.current || !team.length) return
+    wieGezet.current = true
+    const gekozen = team.filter((t) => t.email && startWie!.includes(t.email.trim().toLowerCase()))
+    if (!gekozen.length) return
+    setPlan((p) => ({ ...p, betrokkenen: [...p.betrokkenen, ...gekozen.filter((t) => !p.betrokkenen.some((b) => b.email.trim().toLowerCase() === t.email!.trim().toLowerCase())).map((t) => ({ id: nieuwId(), naam: t.naam, rol: t.rol, email: t.email ?? '', telefoon: t.telefoon ?? '' }))] }))
+  }, [nieuw, metWie, startWie, team])
   useEffect(() => {
     if (!nieuw || !voorgesteld.length) return
     setPlan((p) => {
@@ -193,7 +206,7 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
     if (!plan.datum) { toast.error('Kies de datum van de shoot.'); return }
     setBezig('bewaren')
     try {
-      const body = { client_id: klantId, plan, versie: versie ?? undefined, briefing_pad: bestand?.pad ?? null, briefing_naam: bestand?.naam ?? null, briefing_type: bestand?.type ?? null, tijd }
+      const body = { client_id: klantId, plan, versie: versie ?? undefined, briefing_pad: bestand?.pad ?? null, briefing_naam: bestand?.naam ?? null, briefing_type: bestand?.type ?? null, tijd, ...(nieuw && startLijst ? { ag_lijst_id: startLijst } : {}) }
       const r = await fetch(nieuw ? '/api/admin/shoots' : `/api/admin/shoots/${id}`, { method: nieuw ? 'POST' : 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const j = await r.json()
       if (!r.ok) {
@@ -204,7 +217,7 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
       if (nieuw) router.replace(`/admin/shoots/${j.id}${terug === 'agenda' ? '?terug=agenda' : ''}`)
       else await laad()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
-  }, [bestand, id, klantId, laad, nieuw, plan, router, versie, tijd])
+  }, [bestand, id, klantId, laad, nieuw, plan, router, versie, tijd, startLijst])
 
   useEffect(() => {
     const toets = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (magAanpassen && !bezig) void bewaar() } }

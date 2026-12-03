@@ -16,7 +16,7 @@ import { schoonDocJson, vulDocAan, BEELD_PAD, BEELD_TYPES, MAX_BEELD, type DocNo
 import { MAX_BIJLAGE_MB, VERBODEN_BESTAND, leesLink, linkTitel } from '@/lib/agenda/bijlagen'
 import { klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
 import { lijstVoor } from '@/lib/agenda/app-taken-server'
-import { vinkShootAf, zetShootTeam, ShootFout } from '@/lib/shoots/server'
+import { vinkShootAf, zetShootTeam, zetShootLijst, ShootFout } from '@/lib/shoots/server'
 import {
   kijkerVan, laadZicht, boomVoor, metToegewezen, meetingsInBereik, shootsInBereik, metMeetingStatus, itemsInBereik, itemZichtbaar, docZichtbaar, laadPersonen, laadLabels, alleRijen,
   ITEM_VELDEN, type Kijker, type Zicht, type RuwItem,
@@ -357,7 +357,7 @@ const ACTIE_RECHT: Record<string, Actie> = {
   'inspreek.lees': 'toevoegen',
   'meeting.klaar': 'aanpassen',
   // Shoots uit de Shoot planner (3 dec 2026): afvinken en wie erbij is, zoals bij een meeting.
-  'shoot.klaar': 'aanpassen', 'shoot.wie': 'aanpassen',
+  'shoot.klaar': 'aanpassen', 'shoot.wie': 'aanpassen', 'shoot.lijst': 'aanpassen',
   // "Dit heb ik nog nodig" op een taak waar je op staat (2 dec 2026): enkel lezen-recht nodig.
   'item.nodig': 'bekijken',
 }
@@ -380,7 +380,7 @@ export async function POST(req: NextRequest) {
     if (actie.startsWith('bijlage.')) return NextResponse.json(await bijlageActie(c, actie, b))
     if (actie === 'inspreek.lees') return NextResponse.json(await inspreekLees(c, b))
     if (actie === 'meeting.klaar') return NextResponse.json(await meetingKlaar(c, b))
-    if (actie === 'shoot.klaar' || actie === 'shoot.wie') return NextResponse.json(await shootActie(c, actie, b))
+    if (actie === 'shoot.klaar' || actie === 'shoot.wie' || actie === 'shoot.lijst') return NextResponse.json(await shootActie(c, actie, b))
     return fout('Onbekende actie')
   } catch (e) {
     const m = e instanceof Error ? e.message : 'Er ging iets mis'
@@ -946,6 +946,12 @@ async function shootActie(c: Ctx, actie: string, b: Record<string, unknown>) {
   if (!(await magIk('shoots', 'aanpassen'))) throw new Error('Je kan shoots niet aanpassen.')
   try {
     if (actie === 'shoot.klaar') return { ok: true, ...(await vinkShootAf(c.admin, b.id, b.klaar === true, b.status, c.k.naam)) }
+    // De lijst in de agenda (3 dec 2026): enkel een lijst die je zelf ziet.
+    if (actie === 'shoot.lijst') {
+      if (b.lijst_id && !(isUuid(b.lijst_id) && (await laadZicht(c.admin, c.k)).zichtbaar.lijsten.has(b.lijst_id))) throw new Error('Deze lijst kan je niet kiezen.')
+      await zetShootLijst(c.admin, b.id, b.lijst_id ?? null, c.k.naam)
+      return { ok: true }
+    }
     return { ok: true, ...(await zetShootTeam(c.admin, b.id, b.toegewezen, c.k.naam)) }
   } catch (e) {
     if (e instanceof ShootFout && e.status === 409) throw new Error(`Conflict: ${e.message}`)

@@ -14,6 +14,7 @@ import { adresLinksInHtml, bevestigStand, bouwShootIcs, icsBestandsnaam, magBeve
 import { volgnummer } from '@/lib/meetings/uitnodiging'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
+import { agLijstUit } from '@/lib/agenda/lijst-koppeling'
 import type { ShootRollen, ShootSamen } from '@/lib/werking/uitvoering'
 
 /**
@@ -158,6 +159,8 @@ export async function bewaarShoot(admin: Admin, id: string | null, b: Record<str
     const t = controleerTijd(b.tijd)
     Object.assign(rij, { tijd_rijden_min: t.rijden_min, tijd_shoot_min: t.shoot_min, tijd_nabewerking_min: t.nabewerking_min, afspraak_soort: t.afspraak })
   }
+  // De lijst in de agenda (3 dec 2026), gekozen bij het plannen vanuit de agenda. Een lijst die niet (meer) bestaat: geen lijst.
+  if (b.ag_lijst_id !== undefined) { const l = await agLijstUit(admin, b.ag_lijst_id); if (l.ok) rij.ag_lijst_id = l.id }
   if (b.briefing_pad === null) Object.assign(rij, { briefing_pad: null, briefing_naam: null, briefing_type: null })
   else if (isBriefingPad(b.briefing_pad)) {
     Object.assign(rij, { briefing_pad: b.briefing_pad, briefing_naam: String(b.briefing_naam ?? '').slice(0, 200) || b.briefing_pad.split('/').pop(), briefing_type: typeof b.briefing_type === 'string' ? b.briefing_type.slice(0, 120) : null })
@@ -249,6 +252,16 @@ export async function zetShootTeam(admin: Admin, id: unknown, personen: unknown,
     betrokkenen: teamOpShoot(huidig, gekozen, team), wie_gekozen_op: new Date().toISOString(), bijgewerkt_door: door.slice(0, 200),
   })
   return { zonderAdres }
+}
+
+/** De lijst in de agenda kiezen of weghalen (3 dec 2026): de shoot krijgt de kleur van die lijst. Nooit een mail. */
+export async function zetShootLijst(admin: Admin, id: unknown, lijst: unknown, door: string): Promise<void> {
+  if (!isUuid(id)) throw new ShootFout('Ongeldige shoot.')
+  const l = await agLijstUit(admin, lijst)
+  if (!l.ok) throw new ShootFout(l.fout)
+  const { data } = await admin.from('shoot_briefings').select('id, versie').eq('id', id).maybeSingle()
+  if (!data) throw new ShootFout('Deze shoot bestaat niet meer.', 404)
+  await zetVersie(admin, id, Number(data.versie ?? 1) || 1, { ag_lijst_id: l.id, bijgewerkt_door: door.slice(0, 200) })
 }
 
 export async function verwijderShoot(admin: Admin, id: string): Promise<void> {

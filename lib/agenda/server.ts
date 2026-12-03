@@ -170,12 +170,16 @@ export async function metToegewezen(admin: Admin, ruw: RuwItem[], z: Zicht, opts
 
 /** Meetings uit de Meeting Inplanner in dezelfde vorm (enkel voor wie de module Meetings mag zien). */
 export async function meetingsInBereik(admin: Admin, van: string, tot: string, persoonVoorEmail: Map<string, string>): Promise<{ items: Item[]; clickupIds: Set<string>; perClickup: Map<string, string> }> {
-  const { data } = await admin.from('klant_meetings')
-    .select('id, titel, beschrijving, starts_at, ends_at, status, client_id, klant_naam, meet_url, locatie, vorm, organisator_email, clickup_task_id, bron, updated_at, deelnemers, afgevinkt_op, afgevinkt_door, bedrijf')
-    .lt('starts_at', tot).gt('ends_at', van).neq('status', 'geannuleerd').limit(1000)
+  const basis = 'id, titel, beschrijving, starts_at, ends_at, status, client_id, klant_naam, meet_url, locatie, vorm, organisator_email, clickup_task_id, bron, updated_at, deelnemers, afgevinkt_op, afgevinkt_door, bedrijf'
+  const lees = (velden: string) => admin.from('klant_meetings').select(velden).lt('starts_at', tot).gt('ends_at', van).neq('status', 'geannuleerd').limit(1000)
+  // De lijst in de agenda (3 dec 2026); vóór de migratie bestaat die kolom nog niet: dan zonder.
+  let { data, error } = await lees(`${basis}, ag_lijst_id`)
+  if (error && /ag_lijst_id|column/i.test(error.message ?? '')) ({ data } = await lees(basis))
   const clickupIds = new Set<string>()
   const items: Item[] = []
-  for (const m of (data ?? []) as { id: string; titel: string | null; beschrijving: string | null; starts_at: string; ends_at: string; status: string; client_id: string | null; klant_naam: string | null; meet_url: string | null; locatie: string | null; vorm: string | null; organisator_email: string | null; clickup_task_id: string | null; bron: string | null; updated_at: string; deelnemers: unknown; afgevinkt_op?: string | null; afgevinkt_door?: string | null; bedrijf?: string | null }[]) {
+  type Rij = { id: string; titel: string | null; beschrijving: string | null; starts_at: string; ends_at: string; status: string; client_id: string | null; klant_naam: string | null; meet_url: string | null; locatie: string | null; vorm: string | null; organisator_email: string | null; clickup_task_id: string | null; bron: string | null; updated_at: string; deelnemers: unknown; afgevinkt_op?: string | null; afgevinkt_door?: string | null; bedrijf?: string | null; ag_lijst_id?: string | null }
+  const rijen = (data ?? []) as unknown as Rij[]
+  for (const m of rijen) {
     if (m.clickup_task_id) clickupIds.add(m.clickup_task_id)
     const toegewezen: string[] = []
     const org = m.organisator_email ? persoonVoorEmail.get(m.organisator_email.toLowerCase()) : null
@@ -188,12 +192,12 @@ export async function meetingsInBereik(admin: Admin, van: string, tot: string, p
       id: m.id, bron: 'meeting', soort: 'meeting', titel: m.titel || (m.klant_naam ? `Meeting ${m.klant_naam}` : 'Meeting'), beschrijving: m.beschrijving,
       // Afgevinkt in de agenda (`afgevinkt_op`) of het dubbel in ClickUp is af (zie metMeetingStatus).
       status: m.afgevinkt_op ? 'klaar' : 'open', clickup_status: null, clickup_status_kleur: null, urgent: false, prioriteit: null,
-      start_op: m.starts_at, eind_op: m.ends_at, deadline_op: null, heel_dag: false, lijst_id: null, parent_id: null, client_id: m.client_id, labels: [], kleur: null,
+      start_op: m.starts_at, eind_op: m.ends_at, deadline_op: null, heel_dag: false, lijst_id: m.ag_lijst_id ?? null, parent_id: null, client_id: m.client_id, labels: [], kleur: null,
       locatie: m.vorm === 'locatie' ? m.locatie : null, meet_url: m.meet_url, prive: false, eigenaar_id: null, toegewezen, afgerond_op: m.afgevinkt_op ?? null, afgerond_door: m.afgevinkt_door ?? null,
       clickup_url: null, velden: m.bron === 'klantboeking' ? { Bron: 'Klantboeking' } : null, updated_at: m.updated_at, bedrijf: m.bedrijf ?? null,
     })
   }
-  return { items, clickupIds, perClickup: new Map((data ?? []).filter((m) => (m as { clickup_task_id: string | null }).clickup_task_id).map((m) => [(m as { clickup_task_id: string }).clickup_task_id, (m as { id: string }).id])) }
+  return { items, clickupIds, perClickup: new Map(rijen.filter((m) => m.clickup_task_id).map((m) => [m.clickup_task_id as string, m.id])) }
 }
 
 /** Shoots uit de Shoot planner in dezelfde vorm (enkel voor wie de Shoot planner mag zien). Openen gaat naar de planner. */
@@ -202,7 +206,8 @@ export async function shootsInBereik(admin: Admin, van: string, tot: string, per
   const lees = (velden: string) => admin.from('shoot_briefings').select(velden)
     .gte('shoot_date', dag(van, 'Europe/Brussels')).lte('shoot_date', dag(tot, 'Europe/Brussels')).limit(500)
   // Vóór de migratie van 3 dec 2026 bestaan afgerond_* en wie_gekozen_op nog niet: dan zonder.
-  let { data, error } = await lees(`${basis}, afgerond_op, afgerond_door, wie_gekozen_op`)
+  let { data, error } = await lees(`${basis}, afgerond_op, afgerond_door, wie_gekozen_op, ag_lijst_id`)
+  if (error && /column|afgerond_|wie_gekozen|ag_lijst/i.test(error.message ?? '')) ({ data, error } = await lees(`${basis}, afgerond_op, afgerond_door, wie_gekozen_op`))
   if (error && /column|afgerond_|wie_gekozen/i.test(error.message ?? '')) ({ data, error } = await lees(basis))
   if (error || !data?.length) return []
   const rijen = (data as unknown as ShootRij[]).filter((r) => r.status !== 'geannuleerd' && /^\d{4}-\d{2}-\d{2}$/.test(r.shoot_date ?? ''))
