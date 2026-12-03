@@ -10317,3 +10317,10 @@ CREATE INDEX IF NOT EXISTS shoot_links_bevestigd ON public.shoot_links (bevestig
 
 -- Contract van de klant of een andere partij: enkel wij tekenen in de app (3 dec 2026).
 ALTER TABLE public.contracts ADD COLUMN IF NOT EXISTS enkel_ons boolean NOT NULL DEFAULT false;
+
+-- ── Shoots in de agenda: afvinken en mensen kiezen (3 dec 2026) ─────────────
+-- Afgevinkt in de agenda: wanneer en door wie. wie_gekozen_op: iemand koos in
+-- de agenda wie erbij is; vanaf dan telt enkel "Wie is erbij" (niet meer de maker).
+ALTER TABLE public.shoot_briefings ADD COLUMN IF NOT EXISTS afgerond_op timestamptz;
+ALTER TABLE public.shoot_briefings ADD COLUMN IF NOT EXISTS afgerond_door text;
+ALTER TABLE public.shoot_briefings ADD COLUMN IF NOT EXISTS wie_gekozen_op timestamptz;

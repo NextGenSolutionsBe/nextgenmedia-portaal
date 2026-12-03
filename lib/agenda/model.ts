@@ -652,13 +652,21 @@ export function kortDag(d: string): string {
 
 // ── Shoots uit de Shoot planner in de agenda (26 nov 2026) ─────────────────
 
-export type ShootRij = { id: string; client_id: string | null; titel: string | null; shoot_date: string; start_time: string | null; end_time: string | null; location: string | null; status: string | null; betrokkenen: unknown; created_by: string | null; updated_at: string | null }
+export type ShootRij = {
+  id: string; client_id: string | null; titel: string | null; shoot_date: string; start_time: string | null; end_time: string | null; location: string | null; status: string | null; betrokkenen: unknown; created_by: string | null; updated_at: string | null
+  /** Afgevinkt in de agenda (3 dec 2026): wanneer en door wie. */
+  afgerond_op?: string | null; afgerond_door?: string | null
+  /** Iemand koos in de agenda wie erbij is: vanaf dan telt enkel "Wie is erbij", niet meer de maker. */
+  wie_gekozen_op?: string | null
+}
 
 /**
  * Een shoot als item in de kalender: op het uur van het programma (begin en
  * einde uit de planner), zonder uur een hele dag; een einde dat ontbreekt = een uur.
  * Wie erbij is (op e-mail) en wie ze maakte staan erop, zodat ze in "Mijn agenda" staat.
- * Afgerond = afgevinkt. Een geannuleerde shoot komt er niet in (zie shootsInBereik).
+ * Afgerond = afgevinkt (sinds 3 dec 2026 ook vanuit de agenda, shoot.klaar). Koos iemand in de agenda
+ * wie erbij is (wie_gekozen_op), dan telt de maker niet meer vanzelf mee.
+ * Een geannuleerde shoot komt er niet in (zie shootsInBereik).
  */
 export function shootAlsItem(r: ShootRij, klant: string, perEmail: globalThis.Map<string, string>, perGebruiker: globalThis.Map<string, string>): Item {
   const uurVan = (t: string | null) => (t && /^\d{1,2}:\d{2}/.test(t) ? t.slice(0, 5).padStart(5, '0') : null)
@@ -672,14 +680,14 @@ export function shootAlsItem(r: ShootRij, klant: string, perEmail: globalThis.Ma
     if (p && !toegewezen.includes(p)) toegewezen.push(p)
   }
   const maker = r.created_by ? perGebruiker.get(r.created_by) ?? null : null
-  if (maker && !toegewezen.includes(maker)) toegewezen.push(maker)
+  if (maker && !r.wie_gekozen_op && !toegewezen.includes(maker)) toegewezen.push(maker)
   const klaar = r.status === 'afgerond'
   return {
     id: r.id, bron: 'shoot', soort: 'meeting', titel: r.titel?.trim() || `Shoot${klant ? ` ${klant}` : ''}`, beschrijving: null,
     status: klaar ? 'klaar' : 'open', clickup_status: null, clickup_status_kleur: null, urgent: false, prioriteit: null,
     start_op: start ? zoneNaarIso(r.shoot_date, start) : null, eind_op: zoneNaarIso(r.shoot_date, start ? einde! : '00:00'), deadline_op: null, heel_dag: !start,
     lijst_id: null, parent_id: null, client_id: r.client_id, labels: [], kleur: null, locatie: r.location, meet_url: null, prive: false,
-    eigenaar_id: maker, toegewezen, afgerond_op: klaar ? r.updated_at : null, afgerond_door: null, clickup_url: null, velden: null, updated_at: r.updated_at ?? '',
+    eigenaar_id: maker, toegewezen, afgerond_op: klaar ? r.afgerond_op ?? r.updated_at : null, afgerond_door: klaar ? r.afgerond_door ?? null : null, clickup_url: null, velden: null, updated_at: r.updated_at ?? '',
     bedrijf: 'nextgenmedia', // contentshoots zijn foto en video: een dienst van NextGenMedia
   }
 }

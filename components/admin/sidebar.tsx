@@ -2,7 +2,7 @@
 
 import { BedrijfSchakelaar } from './bedrijf-schakelaar'
 import type { BedrijfFilter } from '@/lib/bedrijven/model'
-import { sectieInWeergave, itemInWeergave } from '@/lib/bedrijven/zijbalk-weergave'
+import { sectieInWeergave, itemInWeergave, zonderDubbeleLinks } from '@/lib/bedrijven/zijbalk-weergave'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 
 import Link from 'next/link'
@@ -82,6 +82,8 @@ const SECTIONS: NavSection[] = [
     bedrijf: 'nextgenmedia',
     open: true,
     items: [
+      // De pipeline van Media (3 dec 2026): dezelfde Pipeline, in deze weergave gefilterd op NextGenMedia.
+      { label: 'Pipeline', href: '/admin/opdrachten', icon: KanbanSquare, module: 'opdrachten' },
       // Het werk na de pipeline: elk project in uitvoering, per dienst met eigen fases (30 nov 2026).
       { label: 'Projecten', href: '/admin/projecten/media', icon: Briefcase, module: 'projecten' },
       { label: 'Planning Media', href: '/admin/contentplanning', icon: CalendarDays, module: 'info' },
@@ -113,6 +115,8 @@ const SECTIONS: NavSection[] = [
     items: [
       // Levering en Cijfers staan niet meer in de zijbalk (30 nov 2026): Projecten is het werk, Facturen (gefilterd op
       // Solutions) de cijfers. Care en auditrapporten open je vanaf het bord; de pagina's blijven bestaan.
+      // De pipeline van Solutions (3 dec 2026): dezelfde Pipeline, in deze weergave gefilterd op NextGenSolutions.
+      { label: 'Pipeline', href: '/admin/opdrachten', icon: KanbanSquare, module: 'opdrachten' },
       { label: 'Projecten', href: '/admin/projecten/solutions', icon: Briefcase, module: 'projecten', ookModules: ['ngs_levering', 'nextgensolutions'] },
     ],
   },
@@ -308,17 +312,18 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
 
   // Weergave Agency: alles behalve de secties van NextGenMedia en NextGenSolutions (30 nov 2026).
   // Weergave Media of Solutions (2 dec 2026): enkel Command Center, Agenda, Meeting Inplanner en de
-  // sectie van dat bedrijf. Wie aan één bedrijf vastzit, houdt alles.
-  const sectiesVoor = (filter: BedrijfFilter) => SECTIONS
+  // sectie van dat bedrijf, met Pipeline (gefilterd op dat bedrijf, 3 dec 2026). Wie aan één bedrijf vastzit, houdt alles.
+  const sectiesVoor = (filter: BedrijfFilter) => zonderDubbeleLinks(SECTIONS
     .filter((s) => sectieInWeergave(s, filter, bedrijfVast))
     .map((s) => ({
       title: s.title,
+      bedrijf: s.bedrijf,
       open: s.open ?? false,
       items: s.items.filter(canSee).filter((it) => itemInWeergave(s, it, filter, bedrijfVast))
         // Een onderdeel van een ander bedrijf (bv. Onboarding Info = Media) niet in de weergave of bij wie vastzit aan het andere.
         .map((it) => (it.children ? { ...it, children: it.children.filter((c) => !c.nietIn || c.nietIn !== filter) } : it))
         .map((it, i) => [it, i] as const).sort((a, b) => (volgordeVan(a[0]) - volgordeVan(b[0])) || (a[1] - b[1])).map(([it]) => it),
-    }))
+    })))
     .filter((s) => s.items.length > 0)
   // De weergave verandert meteen bij een klik (2 dec 2026): niet wachten op de server om de zijbalk om te zetten.
   const [weergave, setWeergave] = useState<BedrijfFilter>(bedrijfFilter)

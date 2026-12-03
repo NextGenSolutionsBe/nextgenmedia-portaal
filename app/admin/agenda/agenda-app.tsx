@@ -31,6 +31,7 @@ import { InspreekVenster } from './inspreken'
 import { DagAfsluiten } from './dag-afsluiten'
 import { NaarVandaag } from './naar-vandaag'
 import { ControleBalk } from './controle-balk'
+import { ShootVenster } from './shoot-venster'
 
 type Modus = Weergave | 'lijst'
 type Paneel = null | 'klaar' | 'prullenbak' | 'instellingen' | 'mail'
@@ -98,6 +99,8 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
   const [instellingenTab, setInstellingenTab] = useState<'beschikbaarheid' | 'abonnement' | 'verschillen' | undefined>(undefined)
   const [paneel, setPaneel] = useState<Paneel>(null)
   const [mv, setMv] = useState<MeetingVenster>(null)
+  // Een shoot uit de Shoot planner, geopend in de agenda (afvinken en wie erbij is).
+  const [shootOpen, setShootOpen] = useState<Item | null>(null)
   const [opties, setOpties] = useState<Opties | null>(null)
   const [pop, setPop] = useState<null | 'personen' | 'labels' | 'klant' | 'zoek' | 'spaces'>(null)
   const [spaces, setSpaces] = useState<string[]>([])
@@ -331,6 +334,18 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
       try { await teamActie({ actie: 'reeks.keer', id: i.id, klaar: true }); toast.success(`Completed: ${i.titel}`); vernieuw() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }
       return
     }
+    // Een shoot: de status in de Shoot planner (afgerond of terug zoals ervoor), met Ongedaan maken.
+    if (i.bron === 'shoot') {
+      if (!boom.shootAanpassen) { toast.error('Enkel wie shoots mag aanpassen, kan een shoot afvinken.'); return }
+      const klaar = i.status !== 'klaar'
+      pasLokaalAan(i.id, { status: klaar ? 'klaar' : 'open', afgerond_op: klaar ? new Date().toISOString() : null })
+      try {
+        const r = await actie<{ ok: true; vorige?: string }>({ actie: 'shoot.klaar', id: i.id, klaar })
+        const terug = () => { pasLokaalAan(i.id, { status: i.status, afgerond_op: i.afgerond_op }); actie({ actie: 'shoot.klaar', id: i.id, klaar: !klaar, status: r.vorige }).catch(() => toast.error('Terugzetten mislukt')) }
+        toast.success(klaar ? `Completed: ${i.titel}` : `Terug open: ${i.titel}`, { action: { label: 'Ongedaan maken', onClick: terug } })
+      } catch (e) { pasLokaalAan(i.id, { status: i.status, afgerond_op: i.afgerond_op }); toast.error(e instanceof Error ? e.message : 'Mislukt') }
+      return
+    }
     const status = i.status === 'klaar' ? 'open' : 'klaar'
     // Een meeting uit de Meeting Inplanner: enkel het vinkje in de agenda (de meeting zelf verandert niet).
     const zet = (s: 'open' | 'klaar') => (i.bron === 'meeting' ? actie({ actie: 'meeting.klaar', id: i.id, klaar: s === 'klaar' }) : actie({ actie: 'item.wijzig', id: i.id, status: s }))
@@ -354,8 +369,8 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
     } catch (e) { pasLokaalAan(i.id, oud); toast.error(e instanceof Error ? e.message : 'Verplaatsen mislukt') }
   }
   const open = (i: Item) => {
-    // Een shoot open je in de Shoot planner (met de weg terug naar de agenda).
-    if (i.bron === 'shoot') { window.location.assign(`/admin/shoots/${i.id}?terug=agenda`); return }
+    // Een shoot opent zoals een meeting: afvinken en wie erbij is, de rest in de Shoot planner.
+    if (i.bron === 'shoot') { setShootOpen(i); return }
     if (i.bron === 'reeks') { setReeksItem(i); return }
     if (i.bron === 'meeting') { laadOpties(); setMv({ soort: 'detail', id: i.id }) } else { setVoorlopig(i); setOpenItem(i.id) }
   }
@@ -369,7 +384,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
   useEffect(() => {
     const t = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement
-      if (el?.closest?.('input,textarea,select,[contenteditable="true"]') || e.metaKey || e.ctrlKey || e.altKey || openItem || nieuw || inspreek || afsluiten || paneel || mv) return
+      if (el?.closest?.('input,textarea,select,[contenteditable="true"]') || e.metaKey || e.ctrlKey || e.altKey || openItem || nieuw || inspreek || afsluiten || paneel || mv || shootOpen) return
       if (e.key === 'Escape' && groot && !pop) { setGroot(false); return }
       if (modus === 'lijst' || keuze?.soort === 'doc') return
       if (e.key === 'ArrowLeft') setDatum((d) => verschuif(weergave, d, -1))
@@ -613,6 +628,10 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
           onSluit={() => setNieuw(null)}
           onTaak={(id) => { setNieuw(null); vernieuw(); setOpenItem(id) }}
           onMeeting={(wat) => { laadOpties(); setMv({ soort: 'plan', wat, m: nieuw }); setNieuw(null) }} />
+      )}
+      {shootOpen && boom && (
+        <ShootVenster boom={boom} item={items?.find((x) => x.bron === 'shoot' && x.id === shootOpen.id) ?? shootOpen}
+          onSluit={() => setShootOpen(null)} onKlaar={wisselKlaar} onVeranderd={laadItems} />
       )}
       {mv && !opties && <Modal titel="Meeting Inplanner" onSluit={() => setMv(null)}><div className="py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div></Modal>}
       {mv?.soort === 'plan' && opties && (

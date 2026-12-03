@@ -198,11 +198,14 @@ export async function meetingsInBereik(admin: Admin, van: string, tot: string, p
 
 /** Shoots uit de Shoot planner in dezelfde vorm (enkel voor wie de Shoot planner mag zien). Openen gaat naar de planner. */
 export async function shootsInBereik(admin: Admin, van: string, tot: string, perEmail: Map<string, string>, perGebruiker: Map<string, string>): Promise<Item[]> {
-  const { data, error } = await admin.from('shoot_briefings')
-    .select('id, client_id, titel, shoot_date, start_time, end_time, location, status, betrokkenen, created_by, updated_at')
+  const basis = 'id, client_id, titel, shoot_date, start_time, end_time, location, status, betrokkenen, created_by, updated_at'
+  const lees = (velden: string) => admin.from('shoot_briefings').select(velden)
     .gte('shoot_date', dag(van, 'Europe/Brussels')).lte('shoot_date', dag(tot, 'Europe/Brussels')).limit(500)
+  // Vóór de migratie van 3 dec 2026 bestaan afgerond_* en wie_gekozen_op nog niet: dan zonder.
+  let { data, error } = await lees(`${basis}, afgerond_op, afgerond_door, wie_gekozen_op`)
+  if (error && /column|afgerond_|wie_gekozen/i.test(error.message ?? '')) ({ data, error } = await lees(basis))
   if (error || !data?.length) return []
-  const rijen = (data as ShootRij[]).filter((r) => r.status !== 'geannuleerd' && /^\d{4}-\d{2}-\d{2}$/.test(r.shoot_date ?? ''))
+  const rijen = (data as unknown as ShootRij[]).filter((r) => r.status !== 'geannuleerd' && /^\d{4}-\d{2}-\d{2}$/.test(r.shoot_date ?? ''))
   const klantIds = [...new Set(rijen.map((r) => r.client_id).filter((x): x is string => !!x))]
   const { data: kl } = klantIds.length ? await admin.from('clients').select('id, company_name').in('id', klantIds) : { data: [] }
   const klant = new Map(((kl ?? []) as { id: string; company_name: string | null }[]).map((k) => [k.id, k.company_name ?? '']))
