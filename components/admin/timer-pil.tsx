@@ -2,22 +2,29 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Square } from 'lucide-react'
+import { PictureInPicture2, Square } from 'lucide-react'
 import { NaarBody } from './naar-body'
-import { TIMER_NAKIJKEN_MIN, duurTekst, klokTekst, lopendeMinuten } from '@/lib/uitvoering/tijd'
+import { TimerWidget, openLosVenster, type LopendeTimer } from './timer-widget'
+import { TIMER_NAKIJKEN_MIN, duurTekst, klokTekst, lopendeMinuten, type TimerGeld } from '@/lib/uitvoering/tijd'
 import { leesDuur } from '@/lib/duur'
 
 /**
  * De lopende timer bovenaan elke pagina (4 dec 2026): zo zie je altijd dat hij
  * loopt en stop je hem overal met één klik. Enkel voor wie Projecten ziet.
  */
-type Lopend = { id: string; kaart_id: string; start_op: string; titel: string; bedrijf: string }
+type Lopend = LopendeTimer
 
 export function TimerPil() {
+  const router = useRouter()
   const [lopend, setLopend] = useState<Lopend | null>(null)
+  const [geld, setGeld] = useState<TimerGeld | null>(null)
   const [nakijken, setNakijken] = useState<string | null>(null)
   const [bezig, setBezig] = useState(false)
+  // Het losse venster (Picture-in-Picture), zolang het openstaat.
+  const [los, setLos] = useState<Window | null>(null)
   const [, tik] = useState(0)
 
   const laad = useCallback(async () => {
@@ -26,6 +33,7 @@ export function TimerPil() {
       if (!r.ok) return
       const j = await r.json().catch(() => ({}))
       setLopend((j.lopend as Lopend | null) ?? null)
+      setGeld((j.geld as TimerGeld | null) ?? null)
     } catch { /* geen verbinding: niets tonen */ }
   }, [])
   useEffect(() => {
@@ -42,6 +50,17 @@ export function TimerPil() {
     return () => window.clearInterval(i)
   }, [lopend])
 
+  // Gestopt (hier, in het losse venster of elders): het losse venster gaat dicht.
+  useEffect(() => { if (!lopend && los) { try { los.close() } catch { /* al dicht */ } } }, [lopend, los])
+
+  const losmaken = async () => {
+    if (los) { try { los.focus() } catch { /* */ } return }
+    const w = await openLosVenster(!!geld)
+    if (!w) return
+    w.addEventListener('pagehide', () => setLos(null))
+    setLos(w)
+  }
+
   if (!lopend) return null
   const stop = async (minuten?: number) => {
     setBezig(true)
@@ -51,7 +70,7 @@ export function TimerPil() {
       if (!r.ok) throw new Error(j.error || 'Stoppen mislukt')
       const m = (j.gestopt as { minuten?: number } | null)?.minuten
       toast.success(m ? `${duurTekst(m)} bewaard op ${lopend.titel}.` : 'Timer gestopt.')
-      setLopend(null); setNakijken(null)
+      setLopend(null); setGeld(null); setNakijken(null)
       try { window.dispatchEvent(new Event('ngm-timer')) } catch { /* */ }
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Stoppen mislukt') } finally { setBezig(false) }
   }
@@ -68,7 +87,16 @@ export function TimerPil() {
         <button type="button" disabled={bezig} aria-label="Timer stoppen" title="Timer stoppen"
           onClick={() => { if (minuten >= TIMER_NAKIJKEN_MIN) setNakijken(duurTekst(minuten).replace(' ', '')); else void stop() }}
           className="ml-1 h-7 w-7 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"><Square className="h-3 w-3 fill-current" /></button>
+        <button type="button" aria-label="Timer losmaken" title="Losmaken: de timer als klein venster boven al je vensters"
+          onClick={() => void losmaken()}
+          className="h-7 w-7 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"><PictureInPicture2 className="h-3.5 w-3.5" /></button>
       </span>
+      {los && createPortal(
+        <TimerWidget lopend={lopend} geld={geld} win={los} bezig={bezig}
+          onStop={(m) => void stop(m)}
+          onOpen={() => { try { window.focus() } catch { /* */ } router.push(pad) }} />,
+        los.document.body,
+      )}
       {nakijken !== null && (
         <NaarBody>
           <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/30 p-4" onClick={() => setNakijken(null)}>
