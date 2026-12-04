@@ -286,6 +286,9 @@ export async function POST(req: NextRequest) {
         setter: actor.email ?? null,
         briefing: String(b.notes ?? '').trim() || null,
         klantNotitie: String(b.clientNote ?? '').trim() || null,
+        // Zo mailt de prospect naar bram@ (en niet naar het Gmail-account van de agenda).
+        closerNaam: agenda?.name?.split(/\s+[—-]\s+/)[0] ?? null,
+        closerEmail: (agenda as { signature_email?: string | null } | null)?.signature_email ?? null,
       }
 
       // Titel: wat de setter intikte, anders "Bedrijf — Merk". De prospect
@@ -600,6 +603,8 @@ export async function PATCH(req: NextRequest) {
         email: info?.sales_contacts?.email || eff.attendee || null,
         adres: eff.adres, merk: nieuwePipeline?.name ?? null, setter: setterEmail,
         briefing: eff.notes, klantNotitie: eff.clientNote, meetUrl: meetInTekst,
+        closerNaam: agendaRij?.name?.split(/\s+[—-]\s+/)[0] ?? null,
+        closerEmail: (agendaRij as { signature_email?: string | null } | null)?.signature_email ?? null,
       }
       let titel = eff.titel || bouwAgendaTitel(briefing)
       if (briefing.merk && !titel.toLowerCase().includes(briefing.merk.toLowerCase())) titel = `${titel} — ${briefing.merk}`

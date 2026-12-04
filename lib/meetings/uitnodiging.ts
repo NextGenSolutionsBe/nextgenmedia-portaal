@@ -1,4 +1,4 @@
-import { datumKort, datumLang, uur, tijdzoneLabel, type Persoon } from '@/lib/meetings/model'
+import { contactAdres, contactRegel, datumKort, datumLang, uur, tijdzoneLabel, type Persoon } from '@/lib/meetings/model'
 
 /**
  * Uitnodiging van de app zelf (1 dec 2026). Google stuurde de uitnodiging vanaf
@@ -107,10 +107,12 @@ export function bouwUitnodigingIcs(m: IcsMeeting, o: {
 }): string {
   const annuleren = o.soort === 'annulering'
   const plaats = opLocatie(m) ? m.locatie!.trim() : metMeet(m) ? `Google Meet: ${m.meet_url}` : 'Online'
+  const contact = contactRegel({ organisator_naam: o.organisator.naam, organisator_email: o.organisator.email })
   const omschrijving = [
+    contact,
     m.beschrijving?.trim() || null,
     metMeet(m) ? `Deelnemen via Google Meet: ${m.meet_url}` : null,
-    `Georganiseerd door ${o.organisator.naam} (${o.organisator.email}).`,
+    contact ? null : `Georganiseerd door ${o.organisator.naam} (${o.organisator.email}).`,
   ].filter(Boolean).join('\n\n')
   const regels = [
     'BEGIN:VCALENDAR', 'PRODID:-//NextGen Agency//Meetings//NL', 'VERSION:2.0', 'CALSCALE:GREGORIAN',
@@ -160,6 +162,10 @@ export function uitnodigingMail(m: MailMeeting, o: { soort: UitnodigingSoort; or
     ? [`Waar: ${m.locatie!.trim()}`, meet ? `Liever online? Neem deel via Google Meet: ${meet}` : null]
     : [meet ? `Waar: online via Google Meet\n${meet}` : 'Waar: online']
   const ondertekening = `${o.organisator.naam}\n${o.bedrijf}`
+  // Het eigen adres uitdrukkelijk in de tekst: wie de meeting in Google Agenda
+  // opent, ziet daar het Gmail-account achter de agenda als organisator.
+  const adres = contactAdres({ organisator_email: o.organisator.email })
+  const ofMail = adres ? ` of mail naar ${adres}` : ''
 
   if (o.soort === 'annulering') {
     return {
@@ -167,7 +173,7 @@ export function uitnodigingMail(m: MailMeeting, o: { soort: UitnodigingSoort; or
       tekst: [
         aanhef,
         `De meeting "${m.titel}" van ${momentTekst(m)} gaat niet door. De afspraak verdwijnt uit je agenda als je de bijlage opent of de annulering aanvaardt.`,
-        'Wil je een ander moment? Antwoord gewoon op deze mail.',
+        `Wil je een ander moment? Antwoord gewoon op deze mail${ofMail}.`,
         `Groeten,\n${ondertekening}`,
       ].join('\n\n'),
       ctaTekst: null, ctaLink: null,
@@ -183,7 +189,8 @@ export function uitnodigingMail(m: MailMeeting, o: { soort: UitnodigingSoort; or
       intro,
       [m.titel, `Wanneer: ${momentTekst(m)}`, ...waar.filter(Boolean)].join('\n'),
       m.beschrijving?.trim() ? `Agenda:\n${m.beschrijving.trim()}` : null,
-      'De uitnodiging zit in de bijlage, zo staat de meeting meteen in je agenda. Past het moment niet? Antwoord gewoon op deze mail.',
+      'De uitnodiging zit in de bijlage, zo staat de meeting meteen in je agenda.',
+      `Past het moment niet of wil je afzeggen? Antwoord gewoon op deze mail${ofMail}.`,
       `Tot dan,\n${ondertekening}`,
     ].filter(Boolean).join('\n\n'),
     ctaTekst: meet ? 'Deelnemen via Google Meet' : null,

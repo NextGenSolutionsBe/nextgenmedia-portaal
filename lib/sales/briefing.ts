@@ -14,6 +14,8 @@
  * dichte deur staat.
  */
 
+import { contactRegel } from '@/lib/meetings/model'
+
 export type BriefingInput = {
   bedrijf?: string | null
   contact?: string | null
@@ -27,6 +29,9 @@ export type BriefingInput = {
   /** Extra opmerking die ook voor de prospect bedoeld is. */
   klantNotitie?: string | null
   meetUrl?: string | null
+  /** Wie de afspraak doet (voornaam) en zijn eigen adres (bv. bram@nextgenmedia.be). */
+  closerNaam?: string | null
+  closerEmail?: string | null
 }
 
 const schoon = (v: string | null | undefined): string => (v ?? '').trim()
@@ -84,6 +89,10 @@ export function bouwKlantOmschrijving(i: BriefingInput): string {
   if (schoon(i.adres)) blokken.push(`Adres:\n${schoon(i.adres)}`)
   if (schoon(i.klantNotitie)) blokken.push(schoon(i.klantNotitie))
   if (schoon(i.meetUrl)) blokken.push(`Online deelnemen: ${schoon(i.meetUrl)}`)
+  // Google stuurt deze uitnodiging vanaf het Gmail-account achter de agenda; wie
+  // daarop antwoordt, komt in een mailbox die niemand leest. Daarom het eigen adres.
+  const contact = contactRegel({ organisator_naam: i.closerNaam, organisator_email: i.closerEmail })
+  if (contact) blokken.push(contact)
   return blokken.join('\n\n')
 }
 
