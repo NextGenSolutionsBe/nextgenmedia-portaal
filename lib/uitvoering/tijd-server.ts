@@ -9,7 +9,7 @@ import { kostTotaal } from '@/lib/financieel/fase7'
 import { normaliseerTarief, uurOpbouw, rond2 } from '@/lib/personeel/kost'
 import {
   controleerHandUren, dagInBrussel, minutenBijStoppen, leesBedrag, staatOpProject, isFacturatieSoort, rendabiliteit, projectwaardeVan,
-  factuurStand, urenPlan, urenSleutel, urenRegelTekst, factuurDatumVoor, maandNaam, duurTekst, MAX_MINUTEN, kostOp, timerGeld,
+  factuurStand, urenPlan, urenSleutel, urenRegelTekst, factuurDatumVoor, maandNaam, duurTekst, MAX_MINUTEN, kostOp, timerGeld, leesNotitie,
   type Uurkost, type Rendabiliteit, type FacturatieSoort, type UurFactuur, type FactuurStand, type TimerGeld,
 } from './tijd'
 import { UitvoeringFout } from './server'
@@ -192,7 +192,7 @@ export async function wijzigUren(admin: Admin, id: string, b: Record<string, unk
   const r = await urenRij(admin, id)
   if (r.user_id !== ik.userId && !ik.zaakvoerder) throw new UitvoeringFout('Je past enkel je eigen uren aan.', 403)
   const patch: Record<string, unknown> = {}
-  if ('notitie' in b) patch.notitie = typeof b.notitie === 'string' ? b.notitie.trim().slice(0, 500) || null : null
+  if ('notitie' in b) patch.notitie = leesNotitie(b.notitie)
   const tijdAnders = 'datum' in b || 'duur' in b || 'factureerbaar' in b
   if (tijdAnders) {
     if (!r.eind_op && r.bron === 'timer' && r.minuten === null) throw new UitvoeringFout('Deze timer loopt nog. Stop hem eerst.', 409)
@@ -565,6 +565,63 @@ export async function minutenPerKaart(admin: Admin, ids: string[]): Promise<Map<
   if (error) return m
   for (const r of (data ?? []) as { kaart_id: string; minuten: number }[]) m.set(r.kaart_id, (m.get(r.kaart_id) ?? 0) + (r.minuten ?? 0))
   return m
+}
+
+// ── Mijn dag (Dag afsluiten) ─────────────────────────────────────────────────
+
+export type DagRegel = {
+  id: string; kaart_id: string; project: string; bedrijf: string; datum: string; start_op: string | null; eind_op: string | null
+  minuten: number | null; notitie: string | null; bron: 'timer' | 'hand'; lopend: boolean
+}
+export type MijnDag = { dag: string; regels: DagRegel[]; eerder: DagRegel[]; projecten: { id: string; naam: string; bedrijf: string }[] }
+
+/** Hoeveel dagen terug Dag afsluiten nog uren toont die niet zeggen wat je deed. */
+export const DAGEN_NOG_TE_BESCHRIJVEN = 7
+
+/**
+ * Mijn uren van een dag (4 dec 2026, Dag afsluiten): elke regel met het project, en
+ * van de voorbije week de regels die nog niet zeggen wat je deed. Daarbij de projecten
+ * waarop je uren mag noteren (om iets toe te voegen dat je zonder timer deed).
+ * Enkel je eigen uren; `mag` = de borden die je ziet.
+ */
+export async function mijnDag(admin: Admin, ik: Ik, mag: (bedrijf: string) => boolean, dag: string = vandaag()): Promise<MijnDag> {
+  const d = new Date(`${dag}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - DAGEN_NOG_TE_BESCHRIJVEN)
+  const vanaf = d.toISOString().slice(0, 10)
+  const [urenR, kaartenR] = await Promise.all([
+    admin.from('project_uren').select('id, kaart_id, datum, start_op, eind_op, minuten, notitie, bron')
+      .eq('user_id', ik.userId).is('verwijderd_op', null).gte('datum', vanaf).lte('datum', dag)
+      .order('datum', { ascending: true }).order('start_op', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true }).limit(500),
+    admin.from('uitvoering_kaarten').select('id, titel, klant_naam, bedrijf, wie').is('gearchiveerd_op', null).order('updated_at', { ascending: false }).limit(1000),
+  ])
+  if (urenR.error) throw new Error(urenR.error.message)
+  const kaarten = (kaartenR.data ?? []) as { id: string; titel: string; klant_naam: string | null; bedrijf: string; wie: string[] | null }[]
+  const naamVan = (k: { titel: string; klant_naam: string | null }) => (k.klant_naam && k.klant_naam !== k.titel ? `${k.klant_naam} · ${k.titel}` : k.titel)
+  const opId = new Map(kaarten.map((k) => [k.id, k]))
+  const rijen = (urenR.data ?? []) as { id: string; kaart_id: string; datum: string; start_op: string | null; eind_op: string | null; minuten: number | null; notitie: string | null; bron: 'timer' | 'hand' }[]
+  // Een project dat intussen gearchiveerd is, staat niet in de lijst: zijn naam apart ophalen.
+  const ontbreekt = [...new Set(rijen.map((r) => r.kaart_id).filter((id) => !opId.has(id)))]
+  if (ontbreekt.length) {
+    const { data } = await admin.from('uitvoering_kaarten').select('id, titel, klant_naam, bedrijf, wie').in('id', ontbreekt)
+    for (const k of (data ?? []) as typeof kaarten) opId.set(k.id, k)
+  }
+  const regels: DagRegel[] = rijen.map((r) => {
+    const k = opId.get(r.kaart_id)
+    return { ...r, project: k ? naamVan(k) : 'Project', bedrijf: k?.bedrijf ?? 'nextgensolutions', lopend: r.bron === 'timer' && !r.eind_op && r.minuten === null }
+  })
+  const recent = new Map<string, number>()
+  regels.forEach((r, i) => recent.set(r.kaart_id, i))
+  const projecten = kaarten
+    // Uren schrijf je (voorlopig) enkel op projecten van Solutions, zoals in de projectkaart.
+    .filter((k) => k.bedrijf === 'nextgensolutions' && mag(k.bedrijf) && magLoggen(k, ik))
+    .map((k) => ({ id: k.id, naam: naamVan(k), bedrijf: k.bedrijf }))
+    // Waar je de voorbije week aan werkte eerst, dan de rest op naam.
+    .sort((a, b) => (recent.get(b.id) ?? -1) - (recent.get(a.id) ?? -1) || a.naam.localeCompare(b.naam, 'nl'))
+  return {
+    dag,
+    regels: regels.filter((r) => r.datum === dag || r.lopend),
+    eerder: regels.filter((r) => r.datum < dag && !r.lopend && !r.notitie?.trim()),
+    projecten,
+  }
 }
 
 /** Rendabiliteit van alle lopende projecten van een bedrijf (zaakvoerders). */

@@ -69,7 +69,7 @@ export function TimerPil() {
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Stoppen mislukt')
       const m = (j.gestopt as { minuten?: number } | null)?.minuten
-      toast.success(m ? `${duurTekst(m)} bewaard op ${lopend.titel}.` : 'Timer gestopt.')
+      toast.success(m ? `${duurTekst(m)} bewaard op ${lopend.titel}.` : 'Timer gestopt.', { description: 'Wat je deed, schrijf je bij Dag afsluiten.' })
       setLopend(null); setGeld(null); setNakijken(null)
       try { window.dispatchEvent(new Event('ngm-timer')) } catch { /* */ }
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Stoppen mislukt') } finally { setBezig(false) }
