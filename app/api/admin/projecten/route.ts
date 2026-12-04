@@ -12,7 +12,7 @@ import {
   nieuweTaak, taakKlaar, nieuwProject,
 } from '@/lib/uitvoering/werk-server'
 import {
-  laadTijd, mijnTimer, startTimer, stopTimer, handUren, wijzigUren, haalUrenWeg, zetFacturatie, koppelFactuur,
+  laadTijd, mijnTimer, geldVoorTimer, startTimer, stopTimer, handUren, wijzigUren, haalUrenWeg, zetFacturatie, koppelFactuur,
   syncUrenFacturen, minutenPerKaart, overzicht, type Ik,
 } from '@/lib/uitvoering/tijd-server'
 
@@ -67,7 +67,12 @@ export async function GET(req: NextRequest) {
       if (!t.mag(k.bedrijf)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
       return NextResponse.redirect(b.adres)
     }
-    if (sp.get('lopend') === '1') return NextResponse.json({ lopend: await mijnTimer(admin, t.user.id) }, { headers: { 'Cache-Control': 'no-store' } })
+    if (sp.get('lopend') === '1') {
+      const lopend = await mijnTimer(admin, t.user.id)
+      // Wat de timer per uur waard is (losse timer): geld enkel voor de zaakvoerders.
+      const geld = lopend && t.zaakvoerder ? await geldVoorTimer(admin, lopend.id, lopend.kaart_id) : null
+      return NextResponse.json({ lopend, geld }, { headers: { 'Cache-Control': 'no-store' } })
+    }
     const tijd = sp.get('tijd')
     if (tijd) {
       const { kaart: k } = await kaartDetail(admin, tijd)

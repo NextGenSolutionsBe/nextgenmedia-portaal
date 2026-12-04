@@ -9,8 +9,8 @@ import { kostTotaal } from '@/lib/financieel/fase7'
 import { normaliseerTarief, uurOpbouw, rond2 } from '@/lib/personeel/kost'
 import {
   controleerHandUren, dagInBrussel, minutenBijStoppen, leesBedrag, staatOpProject, isFacturatieSoort, rendabiliteit, projectwaardeVan,
-  factuurStand, urenPlan, urenSleutel, urenRegelTekst, factuurDatumVoor, maandNaam, duurTekst, MAX_MINUTEN,
-  type Uurkost, type Rendabiliteit, type FacturatieSoort, type UurFactuur, type FactuurStand,
+  factuurStand, urenPlan, urenSleutel, urenRegelTekst, factuurDatumVoor, maandNaam, duurTekst, MAX_MINUTEN, kostOp, timerGeld,
+  type Uurkost, type Rendabiliteit, type FacturatieSoort, type UurFactuur, type FactuurStand, type TimerGeld,
 } from './tijd'
 import { UitvoeringFout } from './server'
 
@@ -86,6 +86,25 @@ export async function mijnTimer(admin: Admin, userId: string): Promise<{ id: str
   const { data: k } = await admin.from('uitvoering_kaarten').select('titel, klant_naam, bedrijf').eq('id', r.kaart_id).maybeSingle()
   const kk = k as { titel: string; klant_naam: string | null; bedrijf: string } | null
   return { ...r, titel: kk ? (kk.klant_naam || kk.titel) : 'Project', bedrijf: kk?.bedrijf ?? 'nextgensolutions' }
+}
+
+/**
+ * Wat de lopende timer per uur waard is, voor de losse timer (4 dec 2026). Enkel
+ * voor zaakvoerders (de route vraagt het niet voor anderen): per uur met een
+ * uurtarief = opbrengst, anders de kost van wie werkt uit Personeel.
+ */
+export async function geldVoorTimer(admin: Admin, timerId: string, kaartId: string): Promise<TimerGeld | null> {
+  try {
+    const [kaartR, rijR] = await Promise.all([
+      admin.from('uitvoering_kaarten').select('facturatie_soort, uurtarief').eq('id', kaartId).maybeSingle(),
+      admin.from('project_uren').select('personeel_id').eq('id', timerId).maybeSingle(),
+    ])
+    const k = kaartR.data as { facturatie_soort: string | null; uurtarief: number | string | null } | null
+    if (!k) return null
+    const pid = (rijR.data as { personeel_id: string | null } | null)?.personeel_id ?? null
+    const kost = pid ? kostOp((await kostenVan(admin, [pid])).get(pid) ?? [], vandaag()) : null
+    return timerGeld({ facturatie_soort: isFacturatieSoort(k.facturatie_soort) ? k.facturatie_soort : 'vast', uurtarief: k.uurtarief === null ? null : Number(k.uurtarief) }, kost)
+  } catch { return null }
 }
 
 async function stopRij(admin: Admin, r: { id: string; kaart_id: string; start_op: string }, minuten?: number): Promise<number> {

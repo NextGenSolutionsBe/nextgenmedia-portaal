@@ -75,6 +75,31 @@ export function klokTekst(startOp: string, nu: number = Date.now()): string {
   return `${u}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
 }
 
+/** Klok met honderdsten voor de losse timer: 3723456 ms → "1:02:03,45". */
+export function klokFijn(ms: number): string {
+  const t = Math.max(0, Math.floor(ms / 10))
+  const cs = t % 100, s = Math.floor(t / 100)
+  const u = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60
+  return `${u}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')},${String(cs).padStart(2, '0')}`
+}
+
+/**
+ * Wat de lopende timer waard is (4 dec 2026, losse timer, enkel zaakvoerders).
+ * Een project per uur met een uurtarief = opbrengst aan dat tarief; anders de kost
+ * van wie werkt (tarief in Personeel). Geen van beide = geen bedrag.
+ */
+export type TimerGeld = { soort: 'opbrengst' | 'kost'; per_uur: number; ook_kost: number | null }
+export function timerGeld(k: { facturatie_soort: FacturatieSoort; uurtarief: number | null }, kostPerUur: number | null): TimerGeld | null {
+  const kost = kostPerUur !== null && Number.isFinite(kostPerUur) && kostPerUur > 0 ? rond2(kostPerUur) : null
+  if (k.facturatie_soort === 'uren' && k.uurtarief !== null && Number.isFinite(k.uurtarief) && k.uurtarief > 0) {
+    return { soort: 'opbrengst', per_uur: rond2(k.uurtarief), ook_kost: kost }
+  }
+  return kost !== null ? { soort: 'kost', per_uur: kost, ook_kost: null } : null
+}
+
+/** Het bedrag na zoveel milliseconden aan een uurtarief (niet afgerond: de timer toont het live). */
+export const bedragNa = (perUur: number, ms: number) => (Math.max(0, ms) * perUur) / 3_600_000
+
 // ── Invoer ───────────────────────────────────────────────────────────────────
 
 /** Uren met de hand: datum (niet in de toekomst), duur zoals mensen typen (1u30, 1,5, 45 min). */

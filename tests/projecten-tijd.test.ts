@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import {
   duurTekst, urenVan, maandNaam, volgendeMaand, lopendeMinuten, minutenBijStoppen, klokTekst, controleerHandUren, leesBedrag, staatOpProject,
   kostOp, rendabiliteit, projectwaardeVan, factuurStand, urenPlan, urenSleutel, urenRegelTekst, factuurDatumVoor, dagInBrussel,
+  klokFijn, timerGeld, bedragNa,
   type Uurkost, type UrenRij,
 } from '../lib/uitvoering/tijd'
 
@@ -200,6 +201,24 @@ test('maanditems: een open item zonder uren meer krijgt bedrag 0 (nooit weg); al
   })
   assert.deepEqual(dicht.zonderItem, ['x'])
   assert.deepEqual(dicht.items, [])
+})
+
+test('losse timer: klok met honderdsten en het bedrag dat oploopt', () => {
+  assert.equal(klokFijn(0), '0:00:00,00')
+  assert.equal(klokFijn(3_723_456), '1:02:03,45')
+  assert.equal(klokFijn(-5), '0:00:00,00')
+  // Per uur met een uurtarief: opbrengst aan dat tarief, de kost erbij als die gekend is.
+  assert.deepEqual(timerGeld({ facturatie_soort: 'uren', uurtarief: 95 }, 42.5), { soort: 'opbrengst', per_uur: 95, ook_kost: 42.5 })
+  // Vaste prijs: de kost van wie werkt (tarief in Personeel).
+  assert.deepEqual(timerGeld({ facturatie_soort: 'vast', uurtarief: 95 }, 42.5), { soort: 'kost', per_uur: 42.5, ook_kost: null })
+  // Per uur zonder tarief: terug naar de kost; niets gekend = geen bedrag.
+  assert.deepEqual(timerGeld({ facturatie_soort: 'uren', uurtarief: null }, 40), { soort: 'kost', per_uur: 40, ook_kost: null })
+  assert.equal(timerGeld({ facturatie_soort: 'vast', uurtarief: null }, null), null)
+  assert.equal(timerGeld({ facturatie_soort: 'vast', uurtarief: null }, 0), null)
+  // Een uur aan € 90 = € 90; een milliseconde = € 0,000025.
+  assert.equal(bedragNa(90, 3_600_000), 90)
+  assert.ok(Math.abs(bedragNa(90, 1) - 0.000025) < 1e-12)
+  assert.equal(bedragNa(90, -10), 0)
 })
 
 console.log(`\n${n} tests geslaagd`)
