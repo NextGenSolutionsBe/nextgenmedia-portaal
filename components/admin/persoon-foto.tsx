@@ -12,25 +12,44 @@ import { useEffect, useState } from 'react'
 type Lid = { voornaam: string; achternaam: string | null; foto: string | null }
 
 let klaar: Lid[] | null = null
+let klaarOp = 0
 let laden: Promise<Lid[]> | null = null
+let vernieuwdOp = 0
+const luisteraars = new Set<(l: Lid[]) => void>()
+/** De links zijn 6 uur geldig. Een tabblad dat de hele dag openstaat, haalt na een uur nieuwe. */
+const VERS_MS = 60 * 60 * 1000
 
-function haal(): Promise<Lid[]> {
+function haal(vers = false): Promise<Lid[]> {
+  if (klaar && Date.now() - klaarOp > VERS_MS) { klaar = null; laden = null }
   if (!laden) {
-    laden = fetch('/api/admin/team-fotos')
+    laden = fetch('/api/admin/team-fotos', vers ? { cache: 'no-store' } : undefined)
       .then((r) => (r.ok ? r.json() : { leden: [] }))
-      .then((j: { leden?: Lid[] }) => { klaar = j.leden ?? []; return klaar })
+      .then((j: { leden?: Lid[] }) => {
+        const l = j.leden ?? []
+        klaar = l; klaarOp = Date.now()
+        luisteraars.forEach((f) => f(l))
+        return l
+      })
       .catch(() => { laden = null; return [] })
   }
   return laden
 }
 
+/** Een foto laadt niet (link verlopen): nieuwe links halen, hoogstens één keer per minuut. */
+function fotoKapot() {
+  if (Date.now() - vernieuwdOp < 60_000) return
+  vernieuwdOp = Date.now(); laden = null
+  void haal(true)
+}
+
 export function useTeamFotos(): Lid[] | null {
   const [leden, setLeden] = useState<Lid[] | null>(klaar)
   useEffect(() => {
-    if (klaar) { setLeden(klaar); return }
     let weg = false
-    haal().then((l) => { if (!weg) setLeden(l) })
-    return () => { weg = true }
+    const zet = (l: Lid[]) => { if (!weg) setLeden(l) }
+    luisteraars.add(zet)
+    void haal().then(zet)
+    return () => { weg = true; luisteraars.delete(zet) }
   }, [])
   return leden
 }
@@ -52,11 +71,14 @@ export function fotoVoor(leden: Lid[] | null, naam: string): string | null {
 const initialen = (naam: string) => naam.trim().split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('') || '?'
 
 function Bol({ naam, foto, maat, rand }: { naam: string; foto: string | null; maat: number; rand?: boolean }) {
+  const [kapot, setKapot] = useState<string | null>(null)
   const stijl = { width: maat, height: maat }
   const ring = rand ? 'ring-2 ring-white' : ''
-  if (foto) {
+  // Laadt de foto niet, dan de initialen (nooit een gebroken prentje) en op de achtergrond nieuwe links.
+  if (foto && foto !== kapot) {
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={foto} alt="" aria-hidden width={maat} height={maat} loading="lazy" style={stijl} className={`shrink-0 rounded-full object-cover bg-gray-100 ${ring}`} />
+    return <img src={foto} alt="" aria-hidden width={maat} height={maat} loading="lazy" style={stijl} onError={() => { setKapot(foto); fotoKapot() }}
+      className={`shrink-0 rounded-full object-cover bg-gray-100 ${ring}`} />
   }
   return (
     <span aria-hidden style={{ ...stijl, fontSize: Math.max(9, Math.round(maat * 0.4)) }}

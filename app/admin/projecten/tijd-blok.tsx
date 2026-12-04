@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { Clock, Loader2, Pencil, Play, Plus, RefreshCw, Square, Trash2, Unlink } from 'lucide-react'
+import { ChevronDown, Clock, Loader2, Pencil, Play, Plus, RefreshCw, Square, Trash2, Unlink } from 'lucide-react'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { FACTURATIE_SOORTEN, TIMER_NAKIJKEN_MIN, duurTekst, klokTekst, lopendeMinuten, type FacturatieSoort } from '@/lib/uitvoering/tijd'
 import { leesDuur } from '@/lib/duur'
@@ -28,6 +28,7 @@ export function TijdBlok({ kaartId, post, onGewijzigd }: { kaartId: string; post
   const [fout, setFout] = useState<string | null>(null)
   const [bezig, setBezig] = useState(false)
   const [hand, setHand] = useState(false)
+  const [alleUren, setAlleUren] = useState(false)
   const [, tik] = useState(0)
 
   const laad = useCallback(async () => {
@@ -100,8 +101,12 @@ export function TijdBlok({ kaartId, post, onGewijzigd }: { kaartId: string; post
         )}
         {t.uren.length > 0 && (
           <ul className="divide-y divide-gray-100 -mx-1">
-            {t.uren.slice(0, 60).map((u) => <UrenRij key={u.id} u={u} soort={t.soort} mag={u.mijn || t.zaakvoerder} bezig={bezig} doe={doe} />)}
-            {t.uren.length > 60 && <li className="px-1 pt-2 text-xs text-gray-500">En nog {t.uren.length - 60} oudere regels.</li>}
+            {/* Het blok staat bovenaan het venster: standaard enkel de laatste regels. */}
+            {t.uren.slice(0, alleUren ? 60 : 3).map((u) => <UrenRij key={u.id} u={u} soort={t.soort} mag={u.mijn || t.zaakvoerder} bezig={bezig} doe={doe} />)}
+            {!alleUren && t.uren.length > 3 && (
+              <li className="px-1 pt-2"><button type="button" onClick={() => setAlleUren(true)} className="text-xs font-semibold text-gray-700 hover:text-gray-900">Alle uren tonen ({t.uren.length})</button></li>
+            )}
+            {alleUren && t.uren.length > 60 && <li className="px-1 pt-2 text-xs text-gray-500">En nog {t.uren.length - 60} oudere regels.</li>}
           </ul>
         )}
       </div>
@@ -205,6 +210,7 @@ function Rendabiliteit({ kaartId, t, geld, doe }: { kaartId: string; t: TijdData
   const [waarde, setWaarde] = useState(geld.projectwaarde ? String(geld.projectwaarde).replace('.', ',') : '')
   const [tarief, setTarief] = useState(geld.uurtarief ? String(geld.uurtarief).replace('.', ',') : '')
   const [koppel, setKoppel] = useState('')
+  const [open, setOpen] = useState(false)
   const zet = (velden: Record<string, unknown>, ok?: string) => doe({ actie: 'project.facturatie', id: kaartId, ...velden }, ok)
   const oordeel = r.oordeel === 'rendabel'
     ? { tekst: 'Rendabel', klas: 'bg-emerald-50 text-emerald-900 ring-emerald-200' }
@@ -215,11 +221,15 @@ function Rendabiliteit({ kaartId, t, geld, doe }: { kaartId: string; t: TijdData
 
   return (
     <div className="rounded-xl border border-gray-200 p-3 space-y-3">
-      <div className="flex items-center gap-2 flex-wrap">
+      {/* Ingeklapt: het oordeel en de winst in één regel, de rest bij een klik. */}
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="w-full flex items-center gap-2 flex-wrap text-left">
         <span className="text-sm font-semibold text-gray-900">Rendabiliteit</span>
         <span className={`status-badge ring-1 ${oordeel.klas}`}>{oordeel.tekst}</span>
+        {r.winst !== null && <span className={`text-sm tabular-nums ${r.winst >= 0 ? 'text-emerald-800' : 'text-red-700'}`}>winst {eur(r.winst)}</span>}
         <span className="text-[11px] text-gray-400 ml-auto">Enkel voor de zaakvoerders</span>
-      </div>
+        <ChevronDown className={`h-4 w-4 text-gray-400 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && <>
       {r.waarom && <p className="text-xs text-gray-600">{r.waarom}</p>}
 
       {/* Hoe het project gefactureerd wordt */}
@@ -322,6 +332,7 @@ function Rendabiliteit({ kaartId, t, geld, doe }: { kaartId: string; t: TijdData
           </div>
         )}
       </div>
+      </>}
     </div>
   )
 }

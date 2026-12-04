@@ -335,7 +335,15 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
   const fases = fasesPer.get(k.soort) ?? STANDAARD_FASES.algemeen
   const huidig = k.soort === KIEZEN ? null : faseVanKaart(fases, k.fase)
   const wie = k.wie ?? []
-  const kandidaten = [...new Set([...team, ...wie])]
+  // "Marco" op de kaart en "Marco Castermans" in het team is dezelfde persoon: één knop (4 dec 2026).
+  const voornaam = (n: string) => n.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
+  const volNaam = (n: string) => {
+    if (team.includes(n) || /\s/.test(n.trim())) return n
+    const zelfde = team.filter((t) => voornaam(t) === voornaam(n))
+    return zelfde.length === 1 ? zelfde[0] : n
+  }
+  const wieVol = [...new Set(wie.map(volNaam))]
+  const kandidaten = [...new Set([...team, ...wieVol])]
 
   return (
     <Venster breed titel={k.klant_naam || k.titel} sub={<span>{BEDRIJF_NAAM[k.bedrijf]} · {soortLabel(k.soort)}{k.gearchiveerd_op ? ' · in het archief' : ''}</span>} onSluit={onSluit}>
@@ -382,9 +390,9 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
           <span className="block text-xs font-medium text-gray-600 mb-1">Wie werkt eraan</span>
           <div className="flex flex-wrap gap-1.5">
             {kandidaten.length ? kandidaten.map((n) => {
-              const aan = wie.includes(n)
+              const aan = wieVol.includes(n)
               return (
-                <button key={n} type="button" disabled={bezig} onClick={() => wijzig({ wie: aan ? wie.filter((x) => x !== n) : [...wie, n] })} aria-pressed={aan}
+                <button key={n} type="button" disabled={bezig} onClick={() => wijzig({ wie: aan ? wie.filter((x) => volNaam(x) !== n) : [...wie, n] })} aria-pressed={aan}
                   className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full text-xs border ${aan ? 'bg-gray-900 border-gray-900 text-white' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'}`}>
                   <PersoonFoto naam={n} maat={18} />{n.split(' ')[0]}
                 </button>
@@ -402,6 +410,8 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
         </div>
       </div>
 
+      {/* Tijd en rendabiliteit (4 dec 2026, meteen onder wie en deadline): timer en uren voor wie erop staat; geld enkel voor de zaakvoerders. */}
+      {k.bedrijf === 'nextgensolutions' && <TijdBlok kaartId={k.id} post={post} onGewijzigd={onGewijzigd} />}
       <label className="block">
         <span className="block text-xs font-medium text-gray-600 mb-1">Wat moet er gebeuren (kort)</span>
         <textarea className="input-base text-sm min-h-[60px]" value={omschrijving} onChange={(e) => setOmschrijving(e.target.value)} placeholder="In een paar zinnen: het doel en de volgende stap."
@@ -417,9 +427,7 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
         </div>
       </div>
       <WerkBijlagen bijlagen={d.bijlagen ?? []} post={(b) => post({ ...b, id })} open={(bid) => `/api/admin/projecten?bijlage=${bid}`} onVernieuw={laad} />
-      <WerkTaken taken={d.taken ?? []} team={kandidaten} standaardWie={wie} post={(b) => post({ ...b, id })} onVernieuw={() => { void laad(); onGewijzigd() }} />
-      {/* Tijd en rendabiliteit (4 dec 2026): timer en uren voor wie erop staat; geld enkel voor de zaakvoerders. */}
-      {k.bedrijf === 'nextgensolutions' && <TijdBlok kaartId={k.id} post={post} onGewijzigd={onGewijzigd} />}
+      <WerkTaken taken={d.taken ?? []} team={kandidaten} standaardWie={wieVol} post={(b) => post({ ...b, id })} onVernieuw={() => { void laad(); onGewijzigd() }} />
 
       <div>
         <span className="block text-xs font-medium text-gray-600 mb-1">Notities</span>
