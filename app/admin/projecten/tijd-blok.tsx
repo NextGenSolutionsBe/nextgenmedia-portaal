@@ -3,8 +3,9 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { ChevronDown, Clock, Loader2, Pencil, Play, Plus, RefreshCw, Square, Trash2, Unlink } from 'lucide-react'
+import { ChevronDown, Clock, Loader2, Pencil, PictureInPicture2, Play, Plus, RefreshCw, Square, Trash2, Unlink } from 'lucide-react'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
+import { vraagLosmaken } from '@/components/admin/timer-pil'
 import { FACTURATIE_SOORTEN, TIMER_NAKIJKEN_MIN, duurTekst, klokTekst, lopendeMinuten, type FacturatieSoort } from '@/lib/uitvoering/tijd'
 import { leesDuur } from '@/lib/duur'
 import type { TijdData, UrenRegel, ProjectFactuurRij } from '@/lib/uitvoering/tijd-server'
@@ -89,7 +90,9 @@ export function TijdBlok({ kaartId, post, onGewijzigd }: { kaartId: string; post
         </div>
         {!t.magLoggen && <p className="text-xs text-gray-500">Wie bij "Wie werkt eraan" staat, kan hier zijn uren bijhouden.</p>}
         {t.lopend && !hier && t.magLoggen && <p className="text-xs text-gray-500">Je timer loopt nu op {t.lopend.titel}. Start je hier, dan stopt die eerst.</p>}
-        {hier && <LopendeTimer startOp={hier.start_op} bezig={bezig} onStop={(minuten) => doe({ actie: 'tijd.stop', ...(minuten ? { minuten } : {}) }, 'Uren bewaard.')} />}
+        {hier && <LopendeTimer startOp={hier.start_op} bezig={bezig}
+          onLos={() => vraagLosmaken({ lopend: { ...hier, bedrijf: 'nextgensolutions' }, metGeld: t.zaakvoerder })}
+          onStop={(minuten) => doe({ actie: 'tijd.stop', ...(minuten ? { minuten } : {}) }, 'Uren bewaard.')} />}
         {hand && <HandUren soort={t.soort} bezig={bezig} onAnnuleer={() => setHand(false)} onBewaar={async (v) => { if (await doe({ actie: 'tijd.hand', id: kaartId, ...v }, 'Uren bewaard.')) setHand(false) }} />}
 
         {perPersoon.size > 1 && (
@@ -115,7 +118,7 @@ export function TijdBlok({ kaartId, post, onGewijzigd }: { kaartId: string; post
   )
 }
 
-function LopendeTimer({ startOp, bezig, onStop }: { startOp: string; bezig: boolean; onStop: (minuten?: number) => Promise<boolean> }) {
+function LopendeTimer({ startOp, bezig, onStop, onLos }: { startOp: string; bezig: boolean; onStop: (minuten?: number) => Promise<boolean>; onLos: () => void }) {
   const [nakijken, setNakijken] = useState<string | null>(null)
   const minuten = lopendeMinuten(startOp)
   const stop = () => {
@@ -129,7 +132,10 @@ function LopendeTimer({ startOp, bezig, onStop }: { startOp: string; bezig: bool
       <span className="font-mono text-lg tabular-nums">{klokTekst(startOp)}</span>
       <span className="text-xs text-white/60">sinds {new Date(startOp).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}</span>
       {nakijken === null ? (
-        <button type="button" disabled={bezig} onClick={stop} className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-white text-gray-900 px-3 py-1.5 text-sm font-semibold hover:bg-gray-100"><Square className="h-3.5 w-3.5 fill-current" />Stop</button>
+        <div className="ml-auto flex items-center gap-2">
+          <button type="button" onClick={onLos} title="De timer als klein venster boven al je vensters" className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 text-white px-3 py-1.5 text-sm font-semibold hover:bg-white/20"><PictureInPicture2 className="h-3.5 w-3.5" />Losmaken</button>
+          <button type="button" disabled={bezig} onClick={stop} className="inline-flex items-center gap-1.5 rounded-lg bg-white text-gray-900 px-3 py-1.5 text-sm font-semibold hover:bg-gray-100"><Square className="h-3.5 w-3.5 fill-current" />Stop</button>
+        </div>
       ) : (
         <div className="basis-full flex items-center gap-2 flex-wrap text-sm">
           <span className="text-white/80">De timer liep {duurTekst(minuten)}. Hoe lang werkte je echt?</span>
