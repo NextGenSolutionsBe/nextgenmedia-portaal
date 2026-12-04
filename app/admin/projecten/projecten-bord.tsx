@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   Archive, ArrowRight, Briefcase, CalendarClock, ChevronDown, ChevronUp, ExternalLink, FileText, Loader2, MessageSquare,
-  ListChecks, Plus, RotateCcw, Search, Settings2, Trash2, X,
+  ListChecks, Plus, RotateCcw, Search, Settings2, Timer, Trash2, X,
 } from 'lucide-react'
 import { zoekVeld } from '@/lib/zoekveld'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
@@ -18,6 +18,8 @@ import type { BordData, UitvoeringKaart, UitvoeringNotitie } from '@/lib/uitvoer
 import { Briefing } from '@/components/werkopdrachten/briefing'
 import { KlantKiezer, type KlantOptie } from '@/components/admin/klant-kiezer'
 import { WerkBijlagen, WerkTaken, type Bijlage, type Taak } from './werk-blok'
+import { TijdBlok, RendabiliteitOverzicht } from './tijd-blok'
+import { duurTekst } from '@/lib/uitvoering/tijd'
 
 /**
  * Projecten (30 nov 2026): het werk na de Pipeline, per bedrijf. Bovenaan "Alles"
@@ -26,7 +28,7 @@ import { WerkBijlagen, WerkTaken, type Bijlage, type Taak } from './werk-blok'
  * In uitvoering gaat; lopende projecten zet je er met één klik bij.
  */
 
-type Bord = Omit<BordData, 'kaarten'> & { kaarten: (BordData['kaarten'][number] & { taken?: number })[]; zaakvoerder?: boolean; ik?: string | null }
+type Bord = Omit<BordData, 'kaarten'> & { kaarten: (BordData['kaarten'][number] & { taken?: number; minuten?: number })[]; zaakvoerder?: boolean; ik?: string | null }
 type Kaart = Bord['kaarten'][number]
 
 const vandaag = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
@@ -52,6 +54,7 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
   const [fasesVan, setFasesVan] = useState<string | null>(null)
   const [sleept, setSleept] = useState<string | null>(null)
   const [nieuw, setNieuw] = useState(false)
+  const [rendabel, setRendabel] = useState(false)
 
   const laad = useCallback(async () => {
     try {
@@ -94,6 +97,7 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
         rechts={<>
           <Link href="/admin/nextgensolutions/levering?tab=audits" className="btn-secondary !py-1.5 text-sm">Auditrapporten</Link>
           <Link href="/admin/nextgensolutions/levering?tab=care" className="btn-secondary !py-1.5 text-sm">Care</Link>
+          {data?.zaakvoerder && <button type="button" onClick={() => setRendabel(true)} className="btn-secondary !py-1.5 text-sm"><Timer className="h-4 w-4" />Uren en winst</button>}
         </>} />
     : (
       <div className="flex items-end justify-between gap-3 flex-wrap">
@@ -186,6 +190,9 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
         </div>
       )}
 
+      {rendabel && <Venster breed titel="Uren en winst per project" sub="Wat elk project kost, opbrengt en of het rendabel is. Enkel voor de zaakvoerders." onSluit={() => setRendabel(false)}>
+        <RendabiliteitOverzicht bedrijf={pad === 'solutions' ? 'solutions' : 'media'} onOpen={(id) => { setRendabel(false); setOpen(id) }} />
+      </Venster>}
       {open && <KaartVenster id={open} fasesPer={fasesPer} team={data.team} onSluit={() => setOpen(null)} onGewijzigd={laad} />}
       {nieuw && <NieuwProjectVenster bedrijf={bedrijf} team={data.team} ik={data.ik ?? null} standaardSoort={soortTab?.key ?? null}
         soorten={bedrijf === 'nextgensolutions' ? [{ key: KIEZEN, label: WACHTRIJ_LABEL }, ...data.soorten] : data.soorten}
@@ -221,6 +228,7 @@ function KaartBlok({ k, fases, sleept, archief, onOpen, onDrag, onVolgende, onIm
       <div className="mt-1.5 flex items-center gap-2 min-w-0">
         <Wie namen={k.wie ?? []} />
         <span className="ml-auto flex items-center gap-2 shrink-0 text-[11px] text-gray-400">
+          {(k.minuten ?? 0) > 0 && <span className="flex items-center gap-0.5" title="Gewerkt op dit project"><Timer className="h-3 w-3" />{duurTekst(k.minuten ?? 0)}</span>}
           {(k.taken ?? 0) > 0 && <span className="flex items-center gap-0.5" title="Open taken"><ListChecks className="h-3 w-3" />{k.taken}</span>}
           {k.notities > 0 && <span className="flex items-center gap-0.5"><MessageSquare className="h-3 w-3" />{k.notities}</span>}
           <span title="Zo lang in deze fase">{dagenSinds(k.fase_sinds) === 0 ? 'vandaag' : `${dagenSinds(k.fase_sinds)} d`}</span>
@@ -410,6 +418,8 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
       </div>
       <WerkBijlagen bijlagen={d.bijlagen ?? []} post={(b) => post({ ...b, id })} open={(bid) => `/api/admin/projecten?bijlage=${bid}`} onVernieuw={laad} />
       <WerkTaken taken={d.taken ?? []} team={kandidaten} standaardWie={wie} post={(b) => post({ ...b, id })} onVernieuw={() => { void laad(); onGewijzigd() }} />
+      {/* Tijd en rendabiliteit (4 dec 2026): timer en uren voor wie erop staat; geld enkel voor de zaakvoerders. */}
+      {k.bedrijf === 'nextgensolutions' && <TijdBlok kaartId={k.id} post={post} onGewijzigd={onGewijzigd} />}
 
       <div>
         <span className="block text-xs font-medium text-gray-600 mb-1">Notities</span>

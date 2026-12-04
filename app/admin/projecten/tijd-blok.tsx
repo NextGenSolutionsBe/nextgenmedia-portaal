@@ -1,0 +1,402 @@
+'use client'
+
+import Link from 'next/link'
+import { useCallback, useEffect, useState } from 'react'
+import { toast } from 'sonner'
+import { Clock, Loader2, Pencil, Play, Plus, RefreshCw, Square, Trash2, Unlink } from 'lucide-react'
+import { PersoonFoto } from '@/components/admin/persoon-foto'
+import { FACTURATIE_SOORTEN, TIMER_NAKIJKEN_MIN, duurTekst, klokTekst, lopendeMinuten, type FacturatieSoort } from '@/lib/uitvoering/tijd'
+import { leesDuur } from '@/lib/duur'
+import type { TijdData, UrenRegel, ProjectFactuurRij } from '@/lib/uitvoering/tijd-server'
+
+const leesMinuten = (v: string) => leesDuur(v)
+
+/**
+ * Tijd op een project (4 dec 2026): een timer en uren met de hand voor wie erop
+ * staat, en voor de zaakvoerders wat het project kost, opbrengt en of het rendabel is.
+ */
+
+type Post = (b: Record<string, unknown>) => Promise<Record<string, unknown>>
+const vandaag = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
+const eur = (n: number, cent = false) => n.toLocaleString('nl-BE', { style: 'currency', currency: 'EUR', minimumFractionDigits: cent ? 2 : 0, maximumFractionDigits: cent ? 2 : 0 })
+const datumKort = (d: string | null) => d ? new Date(`${d}T12:00:00`).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short' }) : ''
+/** Laat de timer bovenaan (en andere vensters) weten dat er iets veranderde. */
+export const meldTimer = () => { try { window.dispatchEvent(new Event('ngm-timer')) } catch { /* buiten de browser */ } }
+
+export function TijdBlok({ kaartId, post, onGewijzigd }: { kaartId: string; post: Post; onGewijzigd?: () => void }) {
+  const [t, setT] = useState<TijdData | null>(null)
+  const [fout, setFout] = useState<string | null>(null)
+  const [bezig, setBezig] = useState(false)
+  const [hand, setHand] = useState(false)
+  const [, tik] = useState(0)
+
+  const laad = useCallback(async () => {
+    try {
+      const r = await fetch(`/api/admin/projecten?tijd=${kaartId}`, { cache: 'no-store' })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(j.error || 'Laden mislukt')
+      setT(j as TijdData); setFout(null)
+    } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') }
+  }, [kaartId])
+  useEffect(() => { void laad() }, [laad])
+  useEffect(() => {
+    const opnieuw = () => { void laad() }
+    window.addEventListener('ngm-timer', opnieuw)
+    return () => window.removeEventListener('ngm-timer', opnieuw)
+  }, [laad])
+
+  const hier = t?.lopend && t.lopend.kaart_id === kaartId ? t.lopend : null
+  useEffect(() => {
+    if (!hier) return
+    const i = window.setInterval(() => tik((n) => n + 1), 1000)
+    return () => window.clearInterval(i)
+  }, [hier])
+
+  const doe = async (b: Record<string, unknown>, ok?: string) => {
+    setBezig(true)
+    try {
+      const j = await post(b)
+      if (ok) toast.success(ok)
+      const gestopt = j.gestopt as { titel?: string; minuten: number } | null | undefined
+      if (b.actie === 'tijd.start' && gestopt?.titel) toast.message(`Timer op ${gestopt.titel} gestopt (${duurTekst(gestopt.minuten)}).`)
+      meldTimer(); onGewijzigd?.() // meldTimer laat dit blok (en de timer bovenaan) opnieuw laden
+      return true
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt'); return false } finally { setBezig(false) }
+  }
+
+  if (fout && !t) return <div className="rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-500">Tijd: {fout}</div>
+  if (!t) return <div className="rounded-xl border border-gray-200 px-3 py-3 text-center text-gray-400"><Loader2 className="h-4 w-4 animate-spin mx-auto" /></div>
+
+  const perPersoon = new Map<string, number>()
+  for (const u of t.uren) perPersoon.set(u.wie_naam, (perPersoon.get(u.wie_naam) ?? 0) + (u.minuten ?? 0))
+
+  return (
+    <div className="space-y-3">
+      <div className="rounded-xl border border-gray-200 p-3 space-y-3">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Clock className="h-4 w-4 text-gray-500" />
+          <span className="text-sm font-semibold text-gray-900">Tijd</span>
+          <span className="text-sm text-gray-500">{t.totaalMinuten ? `${duurTekst(t.totaalMinuten)} in totaal` : 'nog geen uren'}</span>
+          <div className="ml-auto flex items-center gap-2 flex-wrap">
+            {t.magLoggen && !hier && (
+              <button type="button" disabled={bezig} onClick={() => void doe({ actie: 'tijd.start', id: kaartId }, 'Timer loopt.')} className="btn-primary !py-1.5 text-sm">
+                <Play className="h-4 w-4" />Start timer
+              </button>
+            )}
+            {t.magLoggen && <button type="button" onClick={() => setHand((h) => !h)} className="btn-secondary !py-1.5 text-sm"><Plus className="h-4 w-4" />Uren toevoegen</button>}
+          </div>
+        </div>
+        {!t.magLoggen && <p className="text-xs text-gray-500">Wie bij "Wie werkt eraan" staat, kan hier zijn uren bijhouden.</p>}
+        {t.lopend && !hier && t.magLoggen && <p className="text-xs text-gray-500">Je timer loopt nu op {t.lopend.titel}. Start je hier, dan stopt die eerst.</p>}
+        {hier && <LopendeTimer startOp={hier.start_op} bezig={bezig} onStop={(minuten) => doe({ actie: 'tijd.stop', ...(minuten ? { minuten } : {}) }, 'Uren bewaard.')} />}
+        {hand && <HandUren soort={t.soort} bezig={bezig} onAnnuleer={() => setHand(false)} onBewaar={async (v) => { if (await doe({ actie: 'tijd.hand', id: kaartId, ...v }, 'Uren bewaard.')) setHand(false) }} />}
+
+        {perPersoon.size > 1 && (
+          <div className="flex flex-wrap gap-1.5">
+            {[...perPersoon].sort((a, b) => b[1] - a[1]).map(([n, m]) => (
+              <span key={n} className="inline-flex items-center gap-1.5 rounded-full bg-gray-100 pl-1 pr-2.5 py-0.5 text-xs text-gray-700"><PersoonFoto naam={n} maat={16} />{n.split(' ')[0]} · {duurTekst(m)}</span>
+            ))}
+          </div>
+        )}
+        {t.uren.length > 0 && (
+          <ul className="divide-y divide-gray-100 -mx-1">
+            {t.uren.slice(0, 60).map((u) => <UrenRij key={u.id} u={u} soort={t.soort} mag={u.mijn || t.zaakvoerder} bezig={bezig} doe={doe} />)}
+            {t.uren.length > 60 && <li className="px-1 pt-2 text-xs text-gray-500">En nog {t.uren.length - 60} oudere regels.</li>}
+          </ul>
+        )}
+      </div>
+      {t.geld && <Rendabiliteit kaartId={kaartId} t={t} geld={t.geld} doe={doe} />}
+    </div>
+  )
+}
+
+function LopendeTimer({ startOp, bezig, onStop }: { startOp: string; bezig: boolean; onStop: (minuten?: number) => Promise<boolean> }) {
+  const [nakijken, setNakijken] = useState<string | null>(null)
+  const minuten = lopendeMinuten(startOp)
+  const stop = () => {
+    // Liep de timer heel lang (vergeten?), dan eerst vragen hoe lang er echt gewerkt werd.
+    if (minuten >= TIMER_NAKIJKEN_MIN) { setNakijken(duurTekst(minuten).replace(' ', '')); return }
+    void onStop()
+  }
+  return (
+    <div className="rounded-lg bg-gray-900 text-white px-3 py-2 flex items-center gap-3 flex-wrap">
+      <span className="relative flex h-2.5 w-2.5"><span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60 animate-ping" /><span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" /></span>
+      <span className="font-mono text-lg tabular-nums">{klokTekst(startOp)}</span>
+      <span className="text-xs text-white/60">sinds {new Date(startOp).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}</span>
+      {nakijken === null ? (
+        <button type="button" disabled={bezig} onClick={stop} className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-white text-gray-900 px-3 py-1.5 text-sm font-semibold hover:bg-gray-100"><Square className="h-3.5 w-3.5 fill-current" />Stop</button>
+      ) : (
+        <div className="basis-full flex items-center gap-2 flex-wrap text-sm">
+          <span className="text-white/80">De timer liep {duurTekst(minuten)}. Hoe lang werkte je echt?</span>
+          <input className="input-base !py-1 text-sm w-24 text-gray-900" value={nakijken} onChange={(e) => setNakijken(e.target.value)} aria-label="Hoe lang" />
+          <button type="button" disabled={bezig} onClick={() => void onStop(leesMinuten(nakijken) ?? undefined)} className="rounded-lg bg-white text-gray-900 px-3 py-1 font-semibold">Bewaren</button>
+          <button type="button" onClick={() => setNakijken(null)} className="text-white/70 hover:text-white">Annuleren</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function HandUren({ soort, bezig, start, onBewaar, onAnnuleer }: {
+  soort: FacturatieSoort; bezig: boolean; start?: { datum: string; duur: string; notitie: string; factureerbaar: boolean }
+  onBewaar: (v: { datum: string; duur: string; notitie: string; factureerbaar: boolean }) => void; onAnnuleer: () => void
+}) {
+  const [v, setV] = useState(start ?? { datum: vandaag(), duur: '', notitie: '', factureerbaar: true })
+  const min = leesMinuten(v.duur)
+  return (
+    <form className="rounded-lg bg-gray-50 p-2.5 space-y-2" onSubmit={(e) => { e.preventDefault(); if (min) onBewaar(v) }}>
+      <div className="flex gap-2 flex-wrap">
+        <input type="date" className="input-base !py-1.5 text-sm w-auto" max={vandaag()} value={v.datum} onChange={(e) => setV({ ...v, datum: e.target.value })} aria-label="Datum" />
+        <input className="input-base !py-1.5 text-sm w-28" placeholder="1u30" value={v.duur} onChange={(e) => setV({ ...v, duur: e.target.value })} aria-label="Hoe lang" autoFocus={!start} />
+        <input className="input-base !py-1.5 text-sm flex-1 min-w-[160px]" placeholder="Waaraan (optioneel)" value={v.notitie} onChange={(e) => setV({ ...v, notitie: e.target.value })} aria-label="Notitie" />
+      </div>
+      <div className="flex items-center gap-3 flex-wrap">
+        {soort === 'uren' && (
+          <label className="inline-flex items-center gap-1.5 text-xs text-gray-700"><input type="checkbox" checked={v.factureerbaar} onChange={(e) => setV({ ...v, factureerbaar: e.target.checked })} />Factureren aan de klant</label>
+        )}
+        <span className="text-xs text-gray-500">{v.duur ? (min ? duurTekst(min) : 'Typ bv. 1u30, 1,5 of 45 min') : ''}</span>
+        <div className="ml-auto flex gap-2">
+          <button type="button" onClick={onAnnuleer} className="btn-secondary !py-1 text-sm">Annuleren</button>
+          <button type="submit" disabled={bezig || !min} className="btn-primary !py-1 text-sm">Bewaren</button>
+        </div>
+      </div>
+    </form>
+  )
+}
+
+function UrenRij({ u, soort, mag, bezig, doe }: { u: UrenRegel; soort: FacturatieSoort; mag: boolean; bezig: boolean; doe: (b: Record<string, unknown>, ok?: string) => Promise<boolean> }) {
+  const [bewerk, setBewerk] = useState(false)
+  const loopt = !u.eind_op && u.bron === 'timer' && u.minuten === null
+  const vast = u.opFactuur === 'verstuurd'
+  if (bewerk) {
+    return (
+      <li className="px-1 py-2">
+        <HandUren soort={soort} bezig={bezig} start={{ datum: u.datum, duur: duurTekst(u.minuten ?? 0).replace(' ', ''), notitie: u.notitie ?? '', factureerbaar: u.factureerbaar }}
+          onAnnuleer={() => setBewerk(false)} onBewaar={async (v) => { if (await doe({ actie: 'tijd.wijzig', regel_id: u.id, ...v }, 'Aangepast.')) setBewerk(false) }} />
+      </li>
+    )
+  }
+  return (
+    <li className="px-1 py-1.5 flex items-center gap-2 text-sm group">
+      <PersoonFoto naam={u.wie_naam} maat={18} />
+      <span className="w-24 shrink-0 text-xs text-gray-500">{datumKort(u.datum)}</span>
+      <span className="w-16 shrink-0 tabular-nums font-medium text-gray-900">{loopt ? 'loopt' : duurTekst(u.minuten ?? 0)}</span>
+      <span className="flex-1 min-w-0 truncate text-gray-600">{u.notitie || <span className="text-gray-400">{u.wie_naam.split(' ')[0]}</span>}</span>
+      {soort === 'uren' && !u.factureerbaar && <span className="status-badge bg-gray-100 text-gray-600">niet factureren</span>}
+      {u.opFactuur === 'open' && <span className="status-badge bg-amber-50 text-amber-900">te factureren</span>}
+      {vast && <span className="status-badge bg-emerald-50 text-emerald-800">gefactureerd</span>}
+      {mag && !loopt && !vast && (
+        <span className="flex items-center gap-0.5 shrink-0 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+          <button type="button" onClick={() => setBewerk(true)} className="h-7 w-7 rounded-md flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-900" aria-label="Aanpassen"><Pencil className="h-3.5 w-3.5" /></button>
+          <button type="button" disabled={bezig} onClick={() => { if (window.confirm('Deze uren weghalen?')) void doe({ actie: 'tijd.weg', regel_id: u.id }, 'Weggehaald.') }} className="h-7 w-7 rounded-md flex items-center justify-center text-gray-400 hover:bg-red-50 hover:text-red-700" aria-label="Weghalen"><Trash2 className="h-3.5 w-3.5" /></button>
+        </span>
+      )}
+    </li>
+  )
+}
+
+// ── Rendabiliteit (enkel zaakvoerders) ──────────────────────────────────────
+
+type Geld = NonNullable<TijdData['geld']>
+const BRON: Record<ProjectFactuurRij['bron'], string> = { contract: 'uit het contract', deal: 'audit of workflow', uren: 'uren', hand: 'gekoppeld' }
+
+function Rendabiliteit({ kaartId, t, geld, doe }: { kaartId: string; t: TijdData; geld: Geld; doe: (b: Record<string, unknown>, ok?: string) => Promise<boolean> }) {
+  const r = geld.rendabiliteit
+  const [waarde, setWaarde] = useState(geld.projectwaarde ? String(geld.projectwaarde).replace('.', ',') : '')
+  const [tarief, setTarief] = useState(geld.uurtarief ? String(geld.uurtarief).replace('.', ',') : '')
+  const [koppel, setKoppel] = useState('')
+  const zet = (velden: Record<string, unknown>, ok?: string) => doe({ actie: 'project.facturatie', id: kaartId, ...velden }, ok)
+  const oordeel = r.oordeel === 'rendabel'
+    ? { tekst: 'Rendabel', klas: 'bg-emerald-50 text-emerald-900 ring-emerald-200' }
+    : r.oordeel === 'niet_rendabel'
+      ? { tekst: 'Niet rendabel', klas: 'bg-red-50 text-red-900 ring-red-200' }
+      : { tekst: 'Nog niet te zeggen', klas: 'bg-gray-100 text-gray-700 ring-gray-200' }
+  const bronTekst = geld.waarde.bron === 'contract' ? 'uit het contract' : geld.waarde.bron === 'pipeline' ? 'uit de Pipeline' : null
+
+  return (
+    <div className="rounded-xl border border-gray-200 p-3 space-y-3">
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="text-sm font-semibold text-gray-900">Rendabiliteit</span>
+        <span className={`status-badge ring-1 ${oordeel.klas}`}>{oordeel.tekst}</span>
+        <span className="text-[11px] text-gray-400 ml-auto">Enkel voor de zaakvoerders</span>
+      </div>
+      {r.waarom && <p className="text-xs text-gray-600">{r.waarom}</p>}
+
+      {/* Hoe het project gefactureerd wordt */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="inline-flex p-1 rounded-full bg-gray-100">
+          {FACTURATIE_SOORTEN.map((s) => (
+            <button key={s.key} type="button" title={s.uitleg} onClick={() => { if (s.key !== t.soort) void zet({ soort: s.key }, s.key === 'uren' ? 'Dit project wordt per uur gefactureerd.' : 'Vaste projectwaarde.') }} aria-pressed={t.soort === s.key}
+              className={`px-3 py-1 rounded-full text-sm transition ${t.soort === s.key ? 'bg-white shadow-sm text-gray-900 font-semibold' : 'text-gray-600 hover:text-gray-900'}`}>{s.label}</button>
+          ))}
+        </div>
+        {t.soort === 'vast' ? (
+          <label className="flex items-center gap-2 text-sm">
+            <span className="text-gray-600">Projectwaarde</span>
+            <input className="input-base !py-1 text-sm w-32" inputMode="decimal" value={waarde} placeholder={geld.waarde.waarde && geld.waarde.bron !== 'kaart' ? String(geld.waarde.waarde).replace('.', ',') : 'excl. btw'}
+              onChange={(e) => setWaarde(e.target.value)} onBlur={() => { if ((waarde || null) !== (geld.projectwaarde ? String(geld.projectwaarde).replace('.', ',') : null)) void zet({ projectwaarde: waarde }) }} />
+            {bronTekst && !geld.projectwaarde && <span className="text-xs text-gray-500">{eur(geld.waarde.waarde ?? 0)} {bronTekst}</span>}
+          </label>
+        ) : (
+          <label className="flex items-center gap-2 text-sm">
+            <span className="text-gray-600">Uurtarief</span>
+            <input className="input-base !py-1 text-sm w-24" inputMode="decimal" value={tarief} placeholder="€ per uur"
+              onChange={(e) => setTarief(e.target.value)} onBlur={() => { if ((tarief || null) !== (geld.uurtarief ? String(geld.uurtarief).replace('.', ',') : null)) void zet({ uurtarief: tarief }) }} />
+            <span className="text-xs text-gray-500">excl. btw</span>
+          </label>
+        )}
+      </div>
+      {t.soort === 'uren' && (
+        <div className="rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-700 flex items-center gap-2 flex-wrap">
+          <span className="flex-1 min-w-[200px]">{geld.uurtarief
+            ? (geld.klant ? 'De uren komen elke maand vanzelf bij Te factureren (gedateerd op de 1ste van de maand erna). Versturen blijft altijd een mens.' : 'Dit project heeft nog geen klant. Zet de klant op de kaart in de Pipeline, dan komen de uren bij Te factureren.')
+            : 'Geef een uurtarief, dan komen de uren elke maand bij Te factureren.'}</span>
+          {geld.uurtarief && geld.klant && <button type="button" onClick={() => void doe({ actie: 'uren.sync', id: kaartId }, 'Bijgewerkt.')} className="btn-secondary !py-1 text-xs"><RefreshCw className="h-3.5 w-3.5" />Nu bijwerken</button>}
+        </div>
+      )}
+
+      {/* De cijfers */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <Tegel label={t.soort === 'uren' ? 'Opbrengst (uren × tarief)' : 'Projectwaarde'} waarde={r.opbrengst === null ? '–' : eur(r.opbrengst)} />
+        <Tegel label="Kost" waarde={eur(r.kosten)} sub={r.minutenZonderKost ? `${duurTekst(r.minutenZonderKost)} zonder kost` : undefined} />
+        <Tegel label="Winst" waarde={r.winst === null ? '–' : eur(r.winst)} toon={r.winst === null ? undefined : r.winst >= 0 ? 'goed' : 'slecht'} />
+        <Tegel label="Marge" waarde={r.margePct === null ? '–' : `${r.margePct.toLocaleString('nl-BE')}%`} toon={r.margePct === null ? undefined : r.margePct >= 0 ? 'goed' : 'slecht'} />
+      </div>
+      <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-1 text-sm">
+        <Regel label="Gewerkt" waarde={duurTekst(r.minuten) || '0 min'} />
+        {t.soort === 'uren' && <Regel label="Te factureren uren" waarde={duurTekst(r.factureerbareMinuten) || '0 min'} />}
+        {r.effectiefUurtarief !== null && <Regel label="Opbrengst per gewerkt uur" waarde={eur(r.effectiefUurtarief, true)} />}
+        {r.kostPerUur !== null && <Regel label="Kost per gewerkt uur" waarde={eur(r.kostPerUur, true)} />}
+        {r.urenTotBreakEven !== null && <Regel label="Nog uren voor het niets meer opbrengt" waarde={`${r.urenTotBreakEven.toLocaleString('nl-BE')} u`} />}
+        <Regel label="Loonkost (uren)" waarde={eur(r.kostUren, true)} />
+        {r.extraKosten > 0 && <Regel label="Andere kosten op het project" waarde={eur(r.extraKosten, true)} />}
+      </dl>
+      {r.perPersoon.length > 0 && (
+        <div>
+          <p className="label-mono text-[11px] uppercase text-gray-500 mb-1">Per persoon</p>
+          <ul className="space-y-1">
+            {r.perPersoon.map((p) => {
+              const ontbreekt = geld.zonderKost.find((z) => z.naam === p.naam)
+              return (
+                <li key={p.naam} className="flex items-center gap-2 text-sm flex-wrap">
+                  <PersoonFoto naam={p.naam} maat={18} /><span className="text-gray-900">{p.naam}</span>
+                  <span className="text-gray-500 tabular-nums">{duurTekst(p.minuten)}</span>
+                  <span className="ml-auto tabular-nums">{p.kost === null ? <KostZetten persoon={ontbreekt ?? null} /> : eur(p.kost, true)}</span>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      )}
+
+      {/* Facturen van het project: te factureren of gefactureerd (betalingen volgt de boekhouding). */}
+      <div>
+        <div className="flex items-baseline gap-2 flex-wrap mb-1">
+          <p className="label-mono text-[11px] uppercase text-gray-500">Facturen</p>
+          <span className="text-xs text-gray-600">Gefactureerd {eur(r.gefactureerd)} · Te factureren {eur(r.teFactureren)}{r.nogNietGepland ? ` · Nog op geen factuur ${eur(r.nogNietGepland)}` : ''}</span>
+        </div>
+        {geld.facturen.length ? (
+          <ul className="divide-y divide-gray-100 rounded-lg border border-gray-100">
+            {geld.facturen.map((f) => (
+              <li key={f.id} className="px-2.5 py-1.5 flex items-center gap-2 text-sm group">
+                <Link href={`/admin/invoices?factuur=${f.id}`} className="flex-1 min-w-0 truncate text-gray-900 hover:underline">{f.nummer ? `${f.nummer} · ` : ''}{f.titel}</Link>
+                <span className="text-xs text-gray-500 hidden sm:inline">{BRON[f.bron]}</span>
+                <span className="text-xs text-gray-500 w-20 text-right">{datumKort(f.datum)}</span>
+                <span className={`status-badge ${f.stand === 'gefactureerd' ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`}>{f.stand === 'gefactureerd' ? 'Gefactureerd' : 'Te factureren'}</span>
+                <span className="w-24 text-right tabular-nums">{eur(f.bedrag, true)}</span>
+                {f.bron !== 'uren' && (
+                  <button type="button" title="Niet bij dit project" aria-label="Niet bij dit project" onClick={() => { if (window.confirm('Deze factuur niet meer bij dit project tellen? De factuur zelf blijft gewoon staan.')) void doe({ actie: 'factuur.los', id: kaartId, invoice_id: f.id }, 'Niet meer bij dit project.') }}
+                    className="h-7 w-7 shrink-0 rounded-md flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-900 [@media(hover:hover)]:opacity-0 group-hover:opacity-100"><Unlink className="h-3.5 w-3.5" /></button>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-xs text-gray-500">Nog geen facturen bij dit project. Facturen van het contract komen er vanzelf bij.</p>}
+        {geld.kandidaten.length > 0 && (
+          <div className="mt-2 flex items-center gap-2 flex-wrap">
+            <select className="input-base !py-1 text-sm flex-1 min-w-[200px]" value={koppel} onChange={(e) => setKoppel(e.target.value)} aria-label="Factuur van deze klant koppelen">
+              <option value="">Een andere factuur van deze klant erbij zetten…</option>
+              {geld.kandidaten.map((f) => <option key={f.id} value={f.id}>{datumKort(f.datum)} · {f.titel} · {eur(f.bedrag, true)} · {f.stand === 'gefactureerd' ? 'gefactureerd' : 'te factureren'}</option>)}
+            </select>
+            <button type="button" disabled={!koppel} onClick={async () => { if (await doe({ actie: 'factuur.koppel', id: kaartId, invoice_id: koppel }, 'Gekoppeld.')) setKoppel('') }} className="btn-secondary !py-1 text-sm">Koppelen</button>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Tegel({ label, waarde, sub, toon }: { label: string; waarde: string; sub?: string; toon?: 'goed' | 'slecht' }) {
+  return (
+    <div className="rounded-lg bg-gray-50 px-3 py-2">
+      <p className="text-[11px] text-gray-500 leading-tight">{label}</p>
+      <p className={`text-lg sm:text-xl font-semibold tabular-nums whitespace-nowrap ${toon === 'goed' ? 'text-emerald-800' : toon === 'slecht' ? 'text-red-700' : 'text-gray-900'}`}>{waarde}</p>
+      {sub && <p className="text-[11px] text-amber-800 leading-tight">{sub}</p>}
+    </div>
+  )
+}
+
+function Regel({ label, waarde }: { label: string; waarde: string }) {
+  return <div className="flex items-baseline justify-between gap-3 border-b border-dashed border-gray-100 py-0.5"><dt className="text-gray-600">{label}</dt><dd className="tabular-nums text-gray-900">{waarde}</dd></div>
+}
+
+/** Iemand zonder tarief: het tarief staat op één plek, in Personeel (tabblad Tarief). */
+function KostZetten({ persoon }: { persoon: { personeel_id: string | null; naam: string } | null }) {
+  if (!persoon?.personeel_id) return <span className="text-xs text-amber-800">geen kost (niet in Personeel)</span>
+  return <Link href={`/admin/personeel/${persoon.personeel_id}?tab=tarief`} className="text-xs font-semibold text-amber-800 hover:underline">Tarief instellen in Personeel</Link>
+}
+
+// ── Overzicht van alle projecten (zaakvoerders) ─────────────────────────────
+
+type OverzichtRij = { id: string; naam: string; soort: FacturatieSoort; fase: string; r: Geld['rendabiliteit'] }
+
+export function RendabiliteitOverzicht({ bedrijf, onOpen }: { bedrijf: 'solutions' | 'media'; onOpen: (id: string) => void }) {
+  const [rijen, setRijen] = useState<OverzichtRij[] | null>(null)
+  const [fout, setFout] = useState<string | null>(null)
+  useEffect(() => {
+    let weg = false
+    fetch(`/api/admin/projecten?rendabiliteit=${bedrijf}`, { cache: 'no-store' })
+      .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Laden mislukt'); if (!weg) setRijen(j.projecten as OverzichtRij[]) })
+      .catch((e) => { if (!weg) setFout(e instanceof Error ? e.message : 'Laden mislukt') })
+    return () => { weg = true }
+  }, [bedrijf])
+  if (fout) return <p className="text-sm text-red-700">{fout}</p>
+  if (!rijen) return <div className="py-8 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
+  const met = rijen.filter((x) => x.r.minuten > 0 || x.r.opbrengst !== null)
+  const som = (f: (x: OverzichtRij) => number | null) => met.reduce((s, x) => s + (f(x) ?? 0), 0)
+  const totaal = { minuten: som((x) => x.r.minuten), opbrengst: som((x) => x.r.opbrengst), kosten: som((x) => x.r.kosten), winst: som((x) => x.r.winst), gef: som((x) => x.r.gefactureerd), te: som((x) => x.r.teFactureren) }
+  const gesorteerd = [...met].sort((a, b) => (a.r.winst ?? Infinity) - (b.r.winst ?? Infinity))
+  if (!met.length) return <p className="text-sm text-gray-500 py-6 text-center">Nog geen uren of projectwaarden. Start een timer op een project en het verschijnt hier.</p>
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <Tegel label="Gewerkt" waarde={duurTekst(totaal.minuten) || '0 min'} />
+        <Tegel label="Opbrengst" waarde={eur(totaal.opbrengst)} />
+        <Tegel label="Kost" waarde={eur(totaal.kosten)} />
+        <Tegel label="Winst" waarde={eur(totaal.winst)} toon={totaal.winst >= 0 ? 'goed' : 'slecht'} />
+      </div>
+      <p className="text-xs text-gray-600">Gefactureerd {eur(totaal.gef)} · Te factureren {eur(totaal.te)}. De minst rendabele projecten staan bovenaan.</p>
+      <div className="overflow-x-auto -mx-1">
+        <table className="w-full text-sm min-w-[640px]">
+          <thead><tr className="text-left">
+            <th className="table-th">Project</th><th className="table-th">Soort</th><th className="table-th text-right">Gewerkt</th>
+            <th className="table-th text-right">Opbrengst</th><th className="table-th text-right">Kost</th><th className="table-th text-right">Winst</th><th className="table-th text-right">Marge</th>
+          </tr></thead>
+          <tbody className="divide-y divide-gray-100">
+            {gesorteerd.map((x) => (
+              <tr key={x.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => onOpen(x.id)}>
+                <td className="py-2 pr-2"><span className="font-medium text-gray-900">{x.naam}</span>{x.r.oordeel === 'onbekend' && x.r.waarom && <span className="block text-[11px] text-gray-500">{x.r.waarom}</span>}</td>
+                <td className="py-2 pr-2 text-gray-600">{x.soort === 'uren' ? 'Per uur' : 'Vast'}</td>
+                <td className="py-2 pr-2 text-right tabular-nums">{duurTekst(x.r.minuten) || '–'}</td>
+                <td className="py-2 pr-2 text-right tabular-nums">{x.r.opbrengst === null ? '–' : eur(x.r.opbrengst)}</td>
+                <td className="py-2 pr-2 text-right tabular-nums">{eur(x.r.kosten)}</td>
+                <td className={`py-2 pr-2 text-right tabular-nums font-semibold ${x.r.winst === null ? 'text-gray-400' : x.r.winst >= 0 ? 'text-emerald-800' : 'text-red-700'}`}>{x.r.winst === null ? '–' : eur(x.r.winst)}</td>
+                <td className="py-2 text-right tabular-nums">{x.r.margePct === null ? '–' : `${x.r.margePct.toLocaleString('nl-BE')}%`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}

@@ -10354,3 +10354,56 @@ DO $$ BEGIN
     ALTER TABLE public.shoot_briefings ADD CONSTRAINT shoot_briefings_ag_lijst_fk FOREIGN KEY (ag_lijst_id) REFERENCES public.ag_lijsten(id) ON DELETE SET NULL;
   END IF;
 END $$;
+
+-- ── Projecten: tijd, kost per uur en rendabiliteit (4 dec 2026) ───────────────
+-- Uren per projectkaart (timer of met de hand) en facturen per project. De kost per
+-- uur komt uit het bestaande tarief in Personeel (personeel_tarieven), niet hier. Een uurproject krijgt elke maand een item
+-- bij Te factureren (`voorstel_sleutel` uren:<kaart>:<maand>). Enkel tabellen en
+-- kolommen erbij; geen bestaande factuur verandert. RLS aan, geen policies.
+ALTER TABLE public.uitvoering_kaarten ADD COLUMN IF NOT EXISTS facturatie_soort text NOT NULL DEFAULT 'vast';
+ALTER TABLE public.uitvoering_kaarten ADD COLUMN IF NOT EXISTS uurtarief numeric(10,2);
+ALTER TABLE public.uitvoering_kaarten ADD COLUMN IF NOT EXISTS projectwaarde numeric(12,2);
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'uitvoering_kaarten_facturatie_soort_check') THEN
+    ALTER TABLE public.uitvoering_kaarten ADD CONSTRAINT uitvoering_kaarten_facturatie_soort_check CHECK (facturatie_soort IN ('vast', 'uren'));
+  END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS public.project_uren (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  kaart_id uuid NOT NULL REFERENCES public.uitvoering_kaarten(id) ON DELETE CASCADE,
+  user_id uuid,
+  personeel_id uuid REFERENCES public.personeel(id) ON DELETE SET NULL,
+  wie_naam text NOT NULL,
+  datum date NOT NULL,
+  start_op timestamptz,
+  eind_op timestamptz,
+  minuten integer CHECK (minuten IS NULL OR (minuten > 0 AND minuten <= 1440)),
+  notitie text,
+  factureerbaar boolean NOT NULL DEFAULT true,
+  bron text NOT NULL DEFAULT 'hand' CHECK (bron IN ('timer', 'hand')),
+  factuur_id uuid,
+  verwijderd_op timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS project_uren_kaart_idx ON public.project_uren (kaart_id) WHERE verwijderd_op IS NULL;
+-- Eén lopende timer per persoon.
+CREATE UNIQUE INDEX IF NOT EXISTS project_uren_een_timer ON public.project_uren (user_id) WHERE eind_op IS NULL AND start_op IS NOT NULL AND verwijderd_op IS NULL;
+ALTER TABLE public.project_uren ENABLE ROW LEVEL SECURITY;
+
+-- Facturen bij een project: 'hand' = met de hand gekoppeld, 'uit' = een factuur die de
+-- app vanzelf vond maar niet bij dit project hoort, 'uren' = het maanditem met de uren
+-- (met het bedrag dat de app schreef: anders aangepast = de app blijft eraf).
+CREATE TABLE IF NOT EXISTS public.project_facturen (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  kaart_id uuid NOT NULL REFERENCES public.uitvoering_kaarten(id) ON DELETE CASCADE,
+  invoice_id uuid NOT NULL,
+  soort text NOT NULL CHECK (soort IN ('hand', 'uit', 'uren')),
+  maand text,
+  geschreven_bedrag numeric(12,2),
+  door text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (kaart_id, invoice_id)
+);
+ALTER TABLE public.project_facturen ENABLE ROW LEVEL SECURITY;

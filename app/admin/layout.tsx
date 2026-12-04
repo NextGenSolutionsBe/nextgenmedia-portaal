@@ -66,7 +66,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           {/* Zoeken (Cmd/Ctrl+K) en het belletje voor iedereen van het team (3 dec 2026): de API's tonen
               een medewerker enkel wat hij mag zien (meldingen per module en per bedrijf). De snelknoppen
               (nieuwe klant, contract, factuur) blijven voor zaakvoerders. */}
-          <AdminTopBar snelknoppen={role === 'admin'} />
+          <AdminTopBar snelknoppen={role === 'admin'} timer={role === 'admin' || ['projecten', 'ngs_levering', 'nextgensolutions'].some((m) => (allowedModules ?? []).includes(m))} />
           {/* De inhoud hangt aan de weergave (2 dec 2026): wisselen tussen Agency, Media en Solutions laat
               elk scherm opnieuw beginnen met de nieuwe keuze, in plaats van de oude vast te houden. */}
           <Fragment key={bedrijfFilter}>{children}</Fragment>
