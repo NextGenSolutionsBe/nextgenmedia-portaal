@@ -18,6 +18,7 @@ import { wanneer } from './lijst'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { NieuweBijlagen, bewaarWachtend, type Wachtend } from './bijlagen'
 import { BeschikbaarheidTab, AbonnementTab } from './team-instellingen'
+import { PipelineBijNieuw, zetInPipeline, KoppelFout, type PipelineStand } from './pipeline-keuze'
 
 const hhmm = (min: number) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
 const isUur = (t: string) => /^\d{2}:\d{2}$/.test(t)
@@ -111,6 +112,10 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
   useEffect(() => { if (!labelsGekozen) setLabels(voorstel ? [voorstel.id] : []) }, [voorstel, labelsGekozen])
   const [bezig, setBezig] = useState(false)
   const [mapNodig, setMapNodig] = useState(false)
+  // In de Pipeline zetten (4 dec 2026): een nieuwe kaart of een bestaande, de taak hangt eraan.
+  const [inPipeline, setInPipeline] = useState(false)
+  const [pipeline, setPipeline] = useState<PipelineStand>({ keuze: null, fout: null })
+  const [pipelineFout, setPipelineFout] = useState(false)
   const sluitPop = useCallback(() => setOpen(null), [])
   const wanneerTekst = m.heelDag ? `${kortDag(opDag)}, hele dag` : `${kortDag(opDag)}, ${hhmm(m.vanMin ?? 540)}–${hhmm(m.totMin ?? 600)}`
   const nuTekst = `${kortDag(opDag)}, ${metUur ? (uurFout ? 'uur nog niet juist' : `${van}–${tot}`) : 'zonder uur'}`
@@ -118,6 +123,8 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
     if (!titel.trim() || uurFout || linkFout) return
     // Elke taak hoort bij een map (klant): zo krijgt ze ook de kleur van die map.
     if (!lijst) { setMapNodig(true); setOpen('lijst'); return }
+    // In de Pipeline: eerst alles in orde, anders komt de taak er zonder kaart.
+    if (inPipeline && !pipeline.keuze) { setPipelineFout(true); toast.error(pipeline.fout ?? 'Vul de kaart voor de Pipeline aan.'); return }
     setBezig(true)
     try {
       const start = metUur ? zoneNaarIso(opDag, van) : null
@@ -139,7 +146,16 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
         const mislukt = await bewaarWachtend(r.id, wachtend)
         if (mislukt.length) toast.error(`Toegevoegd, maar niet alles kwam mee: ${mislukt.join('; ')}`)
       }
-      toast.success(soort === 'meeting' ? 'Interne meeting in de agenda gezet.' : 'Taak toegevoegd.')
+      let inDePipeline = false
+      if (r.id && inPipeline && pipeline.keuze) {
+        try { await zetInPipeline(r.id, pipeline.keuze); inDePipeline = true } catch (e) {
+          const m = e instanceof Error ? e.message : 'onbekende fout'
+          toast.error(e instanceof KoppelFout && e.kaartId
+            ? `Toegevoegd en de kaart staat in de Pipeline, maar de taak hangt er nog niet aan (${m}). Open de taak en kies Bestaande kaart.`
+            : `Toegevoegd, maar de Pipeline lukte niet: ${m}. Open de taak en probeer opnieuw.`)
+        }
+      }
+      toast.success(`${soort === 'meeting' ? 'Interne meeting in de agenda gezet' : 'Taak toegevoegd'}${inDePipeline ? ' en in de Pipeline gezet' : ''}.`)
       if (r.id) onTaak(r.id)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Toevoegen mislukt') } finally { setBezig(false) }
   }
@@ -283,6 +299,7 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
           className="input-base text-sm" placeholder={intern ? 'Waarover gaat het, wat moet er gebeuren en wat bereid je voor? Typ of spreek in.' : 'Typ of spreek in wat erbij hoort (optioneel)'} aria-label={intern ? 'Briefing' : 'Notities'} />
       </div>
       <NieuweBijlagen wachtend={wachtend} zet={setWachtend} />
+      <PipelineBijNieuw boom={boom} titel={titel} lijstId={lijst} aan={inPipeline} onAan={(a) => { setInPipeline(a); if (!a) setPipelineFout(false) }} toonFout={pipelineFout} onStand={setPipeline} />
       {!intern && (
         <div>
           <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">Wie</div>

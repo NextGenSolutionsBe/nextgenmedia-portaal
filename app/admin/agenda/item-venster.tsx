@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic'
 import type { Editor } from '@tiptap/react'
 import { toast } from 'sonner'
 import {
-  Check, Flag, Loader2, Trash2, Video, MapPin, Lock, Plus, Tag, Users, Building2, ListTree, Palette, CalendarClock, ChevronRight, Search, Paperclip, FileText, FilePlus2, Clock, Repeat, Link2,
+  Check, Flag, Loader2, Trash2, Video, MapPin, Lock, Plus, Tag, Users, Building2, ListTree, Palette, CalendarClock, ChevronRight, Search, Paperclip, FileText, FilePlus2, Clock, Repeat, Link2, KanbanSquare,
 } from 'lucide-react'
 import { dag, uur, zoneNaarIso, plusDagen, vandaag, enkelDeadline, snelleDeadlines, type Item } from '@/lib/agenda/model'
 import { zoekVeld } from '@/lib/zoekveld'
@@ -20,6 +20,8 @@ import { AdresLink } from '@/components/admin/adres-invoer'
 import { laadTaakBestandOp, voegTaakLinkToe, LinkInvoer, uitPlaksel } from './bijlagen'
 import { isBeeld, linkNaam } from '@/lib/agenda/bijlagen'
 import type { DocNode } from '@/lib/agenda/doc-opmaak'
+import type { PipelineKaart } from '@/lib/agenda/pipeline'
+import { PipelineVeld } from './pipeline-keuze'
 
 // De editor (TipTap) pas laden als een taak opengaat.
 const RijkeEditor = dynamic(() => import('./rijke-editor').then((m) => m.RijkeEditor), {
@@ -29,7 +31,9 @@ const RijkeEditor = dynamic(() => import('./rijke-editor').then((m) => m.RijkeEd
 
 type Bijlage = { id: string; naam: string; type: string | null; grootte: number | null; geupload_door: string | null; created_at: string; url?: string | null }
 type TaakDoc = { id: string; titel: string; updated_at: string; bijgewerkt_door: string | null }
-type Detail = { item: Item; beschrijving_json?: DocNode | null; subtaken: Item[]; ouder: { id: string; titel: string } | null; gemaakt_door: string | null; gemaakt_op: string; bijlagen: Bijlage[]; docs: TaakDoc[]; voorlopig?: true }
+type Detail = { item: Item; beschrijving_json?: DocNode | null; subtaken: Item[]; ouder: { id: string; titel: string } | null; gemaakt_door: string | null; gemaakt_op: string; bijlagen: Bijlage[]; docs: TaakDoc[]; voorlopig?: true
+  /** De kaart in de Pipeline waar de taak bij hoort (Agenda → Pipeline, 4 dec 2026); null = geen of geen recht. */
+  pipeline?: PipelineKaart | null }
 
 /**
  * Sneller openen: een taak wordt al geladen zodra de muis erover gaat (of de vinger erop
@@ -211,6 +215,13 @@ function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, he
           </button>
           <Popover open={open === 'klant'} onSluit={sluit}><KlantLijst boom={boom} gekozen={i.client_id} onKies={(k) => { bewaar({ client_id: k }); sluit() }} /></Popover>
         </div>
+
+        {/* Agenda → Pipeline: bij welke kaart de taak hoort, of met één klik een (nieuwe) kaart. */}
+        {i.bron === 'ag' && !d.voorlopig && (d.pipeline || boom.pipeline?.nieuw || boom.pipeline?.koppelen) && <>
+          <Kop icoon={<KanbanSquare className="h-3.5 w-3.5" />}>Pipeline</Kop>
+          <PipelineVeld boom={boom} itemId={i.id} titel={i.titel} lijstId={i.lijst_id} clientId={i.client_id} kaart={d.pipeline ?? null}
+            onGekoppeld={() => { onGewijzigd(); herlaad() }} />
+        </>}
 
         <Kop icoon={<Tag className="h-3.5 w-3.5" />}>Labels</Kop>
         <div className="relative">

@@ -10407,3 +10407,7 @@ CREATE TABLE IF NOT EXISTS public.project_facturen (
   UNIQUE (kaart_id, invoice_id)
 );
 ALTER TABLE public.project_facturen ENABLE ROW LEVEL SECURITY;
+
+-- Agenda → Pipeline (4 dec 2026): een agendataak aan een kaart hangen (opdracht_taken.ag_item_id).
+-- Enkel een index om snel te vinden bij welke kaart een taak hoort; niets aan de data.
+CREATE INDEX IF NOT EXISTS opdracht_taken_ag_item ON public.opdracht_taken (ag_item_id) WHERE ag_item_id IS NOT NULL;

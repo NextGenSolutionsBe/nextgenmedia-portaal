@@ -14,6 +14,7 @@ import { leesMeetingSoort } from '@/lib/sparrapport/model'
 import { EIGEN_UITNODIGING } from '@/lib/meetings/uitnodiging'
 import { organisatorVan } from '@/lib/meetings/uitnodiging-server'
 import { agLijstUit } from '@/lib/agenda/lijst-koppeling'
+import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import {
   stapGoogle, stapClickup, planHerinnering, bestaatGoogleAfspraak, controleerKoppelingen, type MeetingRij, type HerinneringRij,
 } from '@/lib/meetings/server'
@@ -275,6 +276,13 @@ export async function POST(req: NextRequest) {
         const wanneer = new Date(m.starts_at).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
         await admin.from('ngs_deal_notities').insert({ deal_id: ngsDealId, tekst: `Vervolgafspraak ingepland: ${wanneer}`, soort: 'systeem', door: persoon.naam ?? persoon.email })
       } catch { /* de meeting staat er; de deal toont ze ook via de koppeling */ }
+    }
+    if (projectId) {
+      // Agenda → Pipeline (4 dec 2026): de kaart toont dat er een meeting ingepland staat.
+      try {
+        const wanneer = new Date(m.starts_at).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+        await voegNotitieToe(admin, projectId, `Meeting ingepland: ${m.titel}, ${wanneer}`, 'systeem', { id: user.id, email: persoon.email ?? null, naam: persoon.naam ?? null })
+      } catch { /* de meeting staat er; de kaart kent ze via project_id */ }
     }
     let herinnering: HerinneringRij | null = null
     let herinneringFout: string | null = null
