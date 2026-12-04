@@ -163,7 +163,7 @@ export async function contactregelOpKomendeMeetings(admin: Admin, opts: { toepas
  * de meeting. Bijwerken (met een agenda-update naar de genodigden) enkel na
  * een wijziging, of als de vorige poging daartoe mislukte.
  */
-export async function stapGoogle(admin: Admin, m: MeetingRij, opts: { bijwerken?: boolean } = {}): Promise<MeetingRij> {
+export async function stapGoogle(admin: Admin, m: MeetingRij, opts: { bijwerken?: boolean; verplaatstVan?: { starts_at: string; ends_at: string } | null } = {}): Promise<MeetingRij> {
   if (m.status === 'geannuleerd') return m
   if (!m.agenda_id) return bewaar(admin, m.id, { google_status: 'fout', google_fout: 'Er is geen agenda gekozen voor deze meeting.' })
   const bijwerken = opts.bijwerken ?? m.google_status === 'fout'
@@ -208,7 +208,7 @@ export async function stapGoogle(admin: Admin, m: MeetingRij, opts: { bijwerken?
       return bewaar(admin, m.id, { ...basis, uitnodiging_via: 'app', ...(m.bron === 'klantboeking' ? { uitnodiging_status: 'in_bevestiging' } : {}) })
     }
     const mee = { ...m, ...basis } as MeetingRij
-    const r = await stuurUitnodiging(admin, mee, m.uitnodiging_status === 'verzonden' ? 'update' : 'nieuw')
+    const r = await stuurUitnodiging(admin, mee, m.uitnodiging_status === 'verzonden' ? 'update' : 'nieuw', { verplaatstVan: opts.verplaatstVan ?? null })
     return bewaar(admin, m.id, {
       ...basis, uitnodiging_via: 'app',
       ...(r.ok

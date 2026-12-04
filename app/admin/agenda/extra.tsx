@@ -13,7 +13,7 @@ import { Modal } from '@/app/admin/materiaal/dialogen'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { zoekVeld } from '@/lib/zoekveld'
 import { dag, uur, kortDag, plusDagen, vandaag, zoneNaarIso, snelleDeadlines, type Item } from '@/lib/agenda/model'
-import { actie, api, padVan, Popover, PersonenLijst, KleurKeuze, Schakel, Avatars, MapKiezer, MapLabel, WieKiezer, LabelKeuze, labelVoorstel, focusRing, type BoomData } from './gedeeld'
+import { actie, api, padVan, Popover, PersonenLijst, KleurKeuze, Schakel, Avatars, MapKiezer, MapLabel, BedrijfLijstKnoppen, WieKiezer, LabelKeuze, labelVoorstel, focusRing, type BoomData } from './gedeeld'
 import { wanneer } from './lijst'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { NieuweBijlagen, bewaarWachtend, type Wachtend } from './bijlagen'
@@ -42,6 +42,7 @@ export function LijstKeuze({ boom, lijst, onKies, fout = false, leeg = 'Kies de 
   const [open, setOpen] = useState(false)
   return (
     <div>
+      <BedrijfLijstKnoppen boom={boom} gekozen={lijst} onKies={(l) => { onKies(l); setOpen(false) }} />
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className={`w-full rounded-xl border px-3 py-2.5 text-left text-sm hover:border-gray-400 ${fout && !lijst ? 'border-red-400 bg-red-50/40' : 'border-gray-200'} ${focusRing}`}>
         <MapLabel boom={boom} lijstId={lijst} leeg={leeg} />
       </button>
@@ -263,6 +264,7 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
       )}
       <div>
         <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">{intern ? 'Bij welke lijst hoort de meeting?' : 'Voor welke map (klant)?'}</div>
+        <BedrijfLijstKnoppen boom={boom} gekozen={lijst} onKies={(l) => { setLijst(l); setMapNodig(false); sluitPop() }} />
         <div className="relative">
           <button type="button" onClick={() => setOpen(open === 'lijst' ? null : 'lijst')} className={`w-full rounded-xl border px-3 py-2.5 text-left text-sm hover:border-gray-400 ${mapNodig && !lijst ? 'border-red-400 bg-red-50/40' : 'border-gray-200'} ${focusRing}`}>
             <MapLabel boom={boom} lijstId={lijst} leeg="Kies de map, bv. Group Cé of Pitch Please" />

@@ -174,6 +174,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
           }, { status: 409 })
         }
       }
+      // Het moment van vóór de wijziging: de mail aan de genodigden zegt dan "Verplaatst" met het oude moment erbij.
+      const vorigMoment = { starts_at: m.starts_at, ends_at: m.ends_at }
       m = await bewaarMeeting(admin, m.id, {
         titel: v.waarde.titel, beschrijving: v.waarde.beschrijving, starts_at: v.waarde.startsAt, ends_at: v.waarde.endsAt, tijdzone: v.waarde.tijdzone,
         klant_ontvangers: v.waarde.klant_ontvangers, deelnemers: v.waarde.deelnemers, herinnering_aan: v.waarde.herinnering_aan,
@@ -185,7 +187,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       // Zelfde Google-afspraak bijwerken (Meet-link blijft, tenzij de meeting op
       // locatie zonder link wordt; genodigden krijgen de update); ClickUp volgt.
       const naarGoogle = w.tijd || w.inhoud || w.genodigden || w.plaats
-      if (naarGoogle) m = await stapGoogle(admin, m, { bijwerken: true })
+      if (naarGoogle) m = await stapGoogle(admin, m, { bijwerken: true, verplaatstVan: w.tijd ? vorigMoment : null })
       if (naarGoogle || koppeling) m = m.google_status === 'ok' ? await stapClickup(admin, m) : m
       let herinneringFout: string | null = null
       // Al verstuurd en enkel ontvangers gewijzigd of terug aangezet: geen tweede herinnering.
