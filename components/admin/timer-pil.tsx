@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -16,6 +16,17 @@ import { leesDuur } from '@/lib/duur'
  * loopt en stop je hem overal met één klik. Enkel voor wie Projecten ziet.
  */
 type Lopend = LopendeTimer
+
+/** Vraag om de timer los te maken, vanop een andere plek dan de pil (de projectkaart). */
+export const LOS_EVENT = 'ngm-timer-los'
+export type LosVraag = { lopend: LopendeTimer; metGeld: boolean; opgevangen?: boolean }
+
+/** Maakt de timer los; vangt niemand het op, dan het kleine gewone venster. */
+export function vraagLosmaken(vraag: LosVraag) {
+  const d: LosVraag = { ...vraag }
+  try { window.dispatchEvent(new CustomEvent<LosVraag>(LOS_EVENT, { detail: d })) } catch { /* */ }
+  if (!d.opgevangen) window.open('/timer', 'ngm-timer', `popup=yes,width=360,height=${vraag.metGeld ? 240 : 190}`)
+}
 
 export function TimerPil() {
   const router = useRouter()
@@ -53,13 +64,29 @@ export function TimerPil() {
   // Gestopt (hier, in het losse venster of elders): het losse venster gaat dicht.
   useEffect(() => { if (!lopend && los) { try { los.close() } catch { /* al dicht */ } } }, [lopend, los])
 
-  const losmaken = async () => {
+  const losmaken = async (metGeld = !!geld) => {
     if (los) { try { los.focus() } catch { /* */ } return }
-    const w = await openLosVenster(!!geld)
+    const w = await openLosVenster(metGeld)
     if (!w) return
     w.addEventListener('pagehide', () => setLos(null))
     setLos(w)
   }
+
+  // "Losmaken" vanuit de timer op een projectkaart (dat venster ligt over deze pil).
+  // Meteen in de klik openen: de browser laat het losse venster enkel toe na een klik.
+  const losRef = useRef(losmaken)
+  losRef.current = losmaken
+  useEffect(() => {
+    const h = (e: Event) => {
+      const d = (e as CustomEvent<LosVraag>).detail
+      if (!d) return
+      d.opgevangen = true
+      setLopend((l) => l ?? d.lopend)
+      void losRef.current(d.metGeld || !!geld)
+    }
+    window.addEventListener(LOS_EVENT, h)
+    return () => window.removeEventListener(LOS_EVENT, h)
+  }, [geld])
 
   if (!lopend) return null
   const stop = async (minuten?: number) => {
