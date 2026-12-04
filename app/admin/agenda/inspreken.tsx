@@ -7,7 +7,7 @@ import { Modal } from '@/app/admin/materiaal/dialogen'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { zoneNaarIso, plusDagen, snelleDeadlines, vandaag, dag, uur } from '@/lib/agenda/model'
 import type { InspreekVoorstel } from '@/lib/agenda/inspreken'
-import { actie, api, MapKiezer, MapLabel, WieKiezer, LabelKeuze, labelVoorstel, focusRing, type BoomData } from './gedeeld'
+import { actie, api, MapKiezer, MapLabel, BedrijfLijstKnoppen, WieKiezer, LabelKeuze, labelVoorstel, focusRing, type BoomData } from './gedeeld'
 
 /**
  * Een taak of afspraak inspreken (of typen). De AI vult het formulier in; jij
@@ -158,6 +158,7 @@ function Formulier({ boom, begin, zin, onTerug, onSluit, onToegevoegd }: {
 
       <div>
         <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">Map (klant)</div>
+        <BedrijfLijstKnoppen boom={boom} gekozen={f.lijst_id} onKies={(l) => { zet('lijst_id', l); setMapNodig(false); setMapOpen(false) }} />
         <button type="button" onClick={() => setMapOpen(!mapOpen)} className={`w-full rounded-xl border px-3 py-2.5 text-left text-sm hover:border-gray-400 ${mapNodig && !f.lijst_id ? 'border-red-400 bg-red-50/40' : 'border-gray-200'} ${focusRing}`}>
           <MapLabel boom={boom} lijstId={f.lijst_id} leeg="Kies de map, bv. Group Cé of Pitch Please" />
         </button>

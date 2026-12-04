@@ -137,6 +137,22 @@ test('eigen adres om te mailen: in de mail, het agendabestand, Google en de heri
   assert.doesNotMatch(lead, /—/)
 })
 
+test('verplaatst: onderwerp "Verplaatst", het oude moment in de tekst; enkel als het moment echt veranderde', () => {
+  const nieuw = { ...m, starts_at: '2026-12-08T09:00:00.000Z', ends_at: '2026-12-08T09:30:00.000Z' }
+  const o = { soort: 'update' as const, organisator: ORG, bedrijf: 'NextGenMedia', ontvangers: ontvangersVan(nieuw, ORG.email) }
+  const v = uitnodigingMail(nieuw, { ...o, verplaatstVan: { starts_at: m.starts_at, ends_at: m.ends_at } })
+  assert.match(v.onderwerp, /^Verplaatst: /)
+  assert.match(v.tekst, /is verplaatst\. Ze stond op .+ om \d{2}:\d{2}\. Dit is het nieuwe moment:/)
+  assert.match(v.tekst, /Wanneer: dinsdag 8 december 2026, 10:00 tot 10:30/)
+  assert.match(v.tekst, /schuift de meeting in je agenda mee/)
+  assert.doesNotMatch(v.tekst, /—/)
+  // Zelfde moment (bv. enkel de beschrijving aangepast): gewoon "Gewijzigd".
+  assert.match(uitnodigingMail(nieuw, { ...o, verplaatstVan: { starts_at: nieuw.starts_at, ends_at: nieuw.ends_at } }).onderwerp, /^Gewijzigd: /)
+  assert.match(uitnodigingMail(nieuw, o).onderwerp, /^Gewijzigd: /)
+  // Een nieuwe uitnodiging blijft een uitnodiging, ook met een vorig moment erbij.
+  assert.match(uitnodigingMail(nieuw, { ...o, soort: 'nieuw', verplaatstVan: { starts_at: m.starts_at, ends_at: m.ends_at } }).onderwerp, /^Uitnodiging: /)
+})
+
 test('verzendsleutel: zelfde inhoud = zelfde sleutel, ander uur = andere', () => {
   const o = ontvangersVan(m, ORG.email)
   assert.equal(verzendSleutel(m, 'nieuw', o), verzendSleutel({ ...m }, 'nieuw', [...o].reverse()))

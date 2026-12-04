@@ -611,6 +611,88 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   )
 }
 
+// ── Verplaatsen ──────────────────────────────────────────────────────────────
+
+/**
+ * Enkel het moment verzetten (4 dec 2026): nieuwe dag, uur en duur. Alles anders blijft
+ * (genodigden, plaats, Meet-link, beschrijving). Langs dezelfde weg als Aanpassen
+ * (PATCH `wijzig`): Google schuift mee, de herinnering wordt opnieuw gepland en de
+ * genodigden krijgen "Verplaatst: …" met het nieuwe moment (van de app of van Google).
+ */
+export function VerplaatsVenster({ m, onSluit, onKlaar }: { m: Meeting; onSluit: () => void; onKlaar: (m: Meeting, melding: string) => void }) {
+  const tz = m.tijdzone || STANDAARD_TIJDZONE
+  const oud = { dag: dag(m.starts_at, tz), uur: uur(m.starts_at, tz), duur: duurMinuten(m.starts_at, m.ends_at) }
+  const [datum, setDatum] = useState(oud.dag)
+  const [tijd, setTijd] = useState(oud.uur)
+  const [duur, setDuur] = useState(oud.duur)
+  const [bezig, setBezig] = useState(false)
+  const [conflict, setConflict] = useState<{ lijst: { titel: string; start: string; eind: string; bron: string }[]; melding: string } | null>(null)
+  const zelfde = datum === oud.dag && tijd === oud.uur && duur === oud.duur
+  const geldig = /^\d{4}-\d{2}-\d{2}$/.test(datum) && /^\d{2}:\d{2}$/.test(tijd)
+  const genodigden = m.klant_ontvangers.length + m.deelnemers.length
+  const eigen = viaApp(m)
+  const wieKrijgtHet = !genodigden ? 'Er staan geen genodigden op deze meeting, dus er vertrekt geen mail.'
+    : eigen ? `${genodigden === 1 ? 'De genodigde krijgt' : `De ${genodigden} genodigden krijgen`} een mail "Verplaatst" met het oude en het nieuwe moment, en de afspraak schuift mee in hun agenda.`
+      : 'Google laat de genodigden het nieuwe moment weten en de afspraak schuift mee in hun agenda.'
+
+  async function doe(toch = false) {
+    if (!geldig || zelfde) return
+    setBezig(true); setConflict(null)
+    try {
+      const j = await api<{ meeting: Meeting; ongewijzigd?: boolean; herinneringFout?: string | null; googleFout?: string | null }>(`/api/admin/meetings/${m.id}`, {
+        method: 'PATCH', body: JSON.stringify({ actie: 'wijzig', dag: datum, uur: tijd, duur_minuten: duur, controleer_vrij: true, toch_conflict: toch }),
+      })
+      if (j.googleFout) { toast.error(j.googleFout); onKlaar(j.meeting, ''); return }
+      const n = j.meeting
+      const melding = j.ongewijzigd ? 'Er was niets gewijzigd.'
+        : n.uitnodiging_via === 'app' && n.uitnodiging_fout ? `Verplaatst, maar de mail naar de genodigden is niet vertrokken: ${n.uitnodiging_fout}`
+          : j.herinneringFout ? `Verplaatst, maar de herinnering is niet opnieuw gepland: ${j.herinneringFout}`
+            : !genodigden ? 'Meeting verplaatst.'
+              : n.uitnodiging_via === 'app' ? 'Meeting verplaatst. De genodigden kregen een mail met het nieuwe moment.' : 'Meeting verplaatst. Google laat de genodigden het nieuwe moment weten.'
+      onKlaar(n, melding)
+    } catch (e) {
+      if (e instanceof ApiFout && e.status === 409 && e.data.conflict) {
+        setConflict({ lijst: (e.data.conflicten ?? []) as { titel: string; start: string; eind: string; bron: string }[], melding: e.message })
+        return
+      }
+      toast.error(e instanceof Error ? e.message : 'Verplaatsen mislukt')
+    } finally { setBezig(false) }
+  }
+
+  return (
+    <Modal titel="Meeting verplaatsen" sub={`${m.titel} · nu ${wanneer(m.starts_at, tz)}`} onSluit={onSluit}
+      voet={<>
+        <button type="button" onClick={onSluit} className={`btn-secondary ${focusRing}`}>Terug</button>
+        <button type="button" onClick={() => doe(false)} disabled={bezig || zelfde || !geldig} className={`btn-primary ${focusRing}`}>
+          {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarDays className="h-4 w-4" />}Verplaatsen
+        </button>
+      </>}>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+        <label className="col-span-2 sm:col-span-1"><span className={lbl}>Nieuwe dag</span>
+          <input type="date" value={datum} min={dag(new Date().toISOString(), tz)} onChange={(e) => { setDatum(e.target.value); setConflict(null) }} className={INP} />
+        </label>
+        <label><span className={lbl}>Uur</span>
+          <input type="time" step={300} value={tijd} onChange={(e) => { setTijd(e.target.value); setConflict(null) }} className={INP} />
+        </label>
+        <label><span className={lbl}>Duur</span>
+          <select value={duur} onChange={(e) => { setDuur(Number(e.target.value)); setConflict(null) }} className={INP}>
+            {[...new Set([...DUUR_OPTIES, duur])].sort((a, b) => a - b).map((d) => <option key={d} value={d}>{d < 60 ? `${d} min` : `${Math.floor(d / 60)} u${d % 60 ? ` ${d % 60}` : ''}`}</option>)}
+          </select>
+        </label>
+      </div>
+      {geldig && !zelfde && <p className="text-sm text-gray-700">Nieuw moment: <span className="font-semibold">{datumLang(`${datum}T12:00:00Z`)}, {tijd} tot {uurVan(minVan(tijd) + duur)}</span>{tz !== STANDAARD_TIJDZONE ? ` (${tijdzoneLabel(tz)})` : ''}</p>}
+      <p className="text-xs text-gray-600">{wieKrijgtHet} Plaats, link en beschrijving blijven zoals ze zijn.</p>
+      {conflict && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="alert">
+          <p className="font-medium">{conflict.melding}</p>
+          {conflict.lijst.length > 0 && <ul className="mt-1 space-y-0.5 text-xs">{conflict.lijst.slice(0, 5).map((c, i) => <li key={i}>{c.titel} · {uur(c.start, tz)}–{uur(c.eind, tz)}</li>)}</ul>}
+          <button type="button" onClick={() => doe(true)} disabled={bezig} className={`btn-secondary !px-2.5 !py-1 text-xs mt-2 ${focusRing}`}>Toch verplaatsen</button>
+        </div>
+      )}
+    </Modal>
+  )
+}
+
 // ── Annuleren ────────────────────────────────────────────────────────────────
 
 export function AnnuleerVenster({ m, onSluit, onKlaar }: { m: Meeting; onSluit: () => void; onKlaar: (m: Meeting) => void }) {
@@ -632,11 +714,13 @@ export function AnnuleerVenster({ m, onSluit, onKlaar }: { m: Meeting; onSluit: 
       <ul className="text-sm text-gray-700 space-y-1 list-disc pl-5">
         <li>De afspraak in Google Agenda wordt geannuleerd.</li>
         <li>Een nog niet verstuurde herinneringsmail wordt ingetrokken.</li>
-        <li>De app stuurt zelf geen annuleringsmail.</li>
+        {!viaApp(m) && <li>De app stuurt zelf geen annuleringsmail.</li>}
       </ul>
       <label className="flex items-start gap-2 text-sm cursor-pointer">
         <input type="checkbox" className="mt-0.5" checked={verwittigen} onChange={(e) => setVerwittigen(e.target.checked)} />
-        <span>Google laat de genodigden weten dat de afspraak vervalt<span className="block text-[11px] text-gray-500">Zonder dit blijft de afspraak in agenda&apos;s buiten Google soms gewoon staan.</span></span>
+        {viaApp(m)
+          ? <span>De genodigden krijgen een mail dat de meeting niet doorgaat<span className="block text-[11px] text-gray-500">De afspraak verdwijnt dan ook uit hun agenda.</span></span>
+          : <span>Google laat de genodigden weten dat de afspraak vervalt<span className="block text-[11px] text-gray-500">Zonder dit blijft de afspraak in agenda&apos;s buiten Google soms gewoon staan.</span></span>}
       </label>
     </Modal>
   )
@@ -687,6 +771,7 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
   const [d, setD] = useState<Detail | null>(null)
   const [bezig, setBezig] = useState<string | null>(null)
   const [rapportOpen, setRapportOpen] = useState(false)
+  const [verplaats, setVerplaats] = useState(false)
   const [sparVersie, setSparVersie] = useState(0)
   const laad = useCallback(async () => {
     try { setD(await api<Detail>(`/api/admin/meetings/${id}`)) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); onSluit() }
@@ -734,8 +819,10 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
       sub={`${wanneer(m.starts_at, tz)} – ${uur(m.ends_at, tz)} (${tijdzoneLabel(tz)})`} onSluit={onSluit}
       voet={kan && actief && komend ? <>
         <button type="button" onClick={() => onAnnuleer(m)} className={`btn-danger ${focusRing}`}><Ban className="h-4 w-4" />Annuleren</button>
-        <button type="button" onClick={() => onWijzig(m)} className={`btn-primary ${focusRing}`}><Pencil className="h-4 w-4" />Aanpassen of verplaatsen</button>
+        <button type="button" onClick={() => onWijzig(m)} className={`btn-secondary ${focusRing}`}><Pencil className="h-4 w-4" />Aanpassen</button>
+        <button type="button" onClick={() => setVerplaats(true)} className={`btn-primary ${focusRing}`}><CalendarDays className="h-4 w-4" />Meeting verplaatsen</button>
       </> : undefined}>
+      {verplaats && <NaarBody><VerplaatsVenster m={m} onSluit={() => setVerplaats(false)} onKlaar={(n, melding) => { if (melding) toast.success(melding); setVerplaats(false); laad(); onVeranderd() }} /></NaarBody>}
       {m.google_status !== 'ok' && actief && (
         <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">Niet ingepland in Google Agenda. Er is (nog) geen uitnodiging verstuurd. Probeer de agenda-stap opnieuw of annuleer de meeting.</p>
       )}

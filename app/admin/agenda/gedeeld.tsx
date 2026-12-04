@@ -305,6 +305,33 @@ export function MapLabel({ boom, lijstId, leeg = 'Kies de map' }: { boom: BoomDa
 }
 
 /**
+ * De twee lijsten waar we meestal iets inplannen, als knop boven de mappenkiezer:
+ * NextGenMedia en NextGenSolutions (de takenlijst van elk bedrijf, `boom.bedrijfLijsten`).
+ * Een andere klant of map kies je eronder zoals altijd. Geen van beide te zien = niets.
+ */
+export function BedrijfLijstKnoppen({ boom, gekozen, onKies }: { boom: BoomData; gekozen: string | null; onKies: (lijstId: string) => void }) {
+  const knoppen = [
+    { id: boom.bedrijfLijsten?.nextgenmedia ?? null, label: 'NextGenMedia', kleur: '#4f6b5a' },
+    { id: boom.bedrijfLijsten?.nextgensolutions ?? null, label: 'NextGenSolutions', kleur: '#1e40af' },
+  ].filter((k): k is { id: string; label: string; kleur: string } => !!k.id && boom.lijsten.some((l) => l.id === k.id))
+  if (!knoppen.length) return null
+  return (
+    <div className="flex flex-wrap gap-1.5 mb-1.5">
+      {knoppen.map((k) => {
+        const aan = gekozen === k.id
+        return (
+          <button key={k.id} type="button" onClick={() => onKies(k.id)} aria-pressed={aan}
+            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${aan ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200 text-gray-800 hover:border-gray-400'} ${focusRing}`}>
+            <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ background: k.kleur }} aria-hidden />
+            {k.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
  * Een map (klant) kiezen, gegroepeerd per space. Een map met één lijst kies je
  * in één klik; met meer lijsten klapt ze open en kies je de lijst.
  */

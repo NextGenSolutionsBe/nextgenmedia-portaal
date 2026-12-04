@@ -148,7 +148,11 @@ export function momentTekst(m: Pick<MailMeeting, 'starts_at' | 'ends_at' | 'tijd
   return `${datumLang(m.starts_at, m.tijdzone)}, ${uur(m.starts_at, m.tijdzone)} tot ${uur(m.ends_at, m.tijdzone)} (${tijdzoneLabel(m.tijdzone)})`
 }
 
-export function uitnodigingMail(m: MailMeeting, o: { soort: UitnodigingSoort; organisator: Organisator; bedrijf: string; ontvangers: Persoon[] }): {
+export function uitnodigingMail(m: MailMeeting, o: {
+  soort: UitnodigingSoort; organisator: Organisator; bedrijf: string; ontvangers: Persoon[]
+  /** Bij een update waarin het moment veranderde: het vorige moment ("Verplaatst" in plaats van "Gewijzigd"). */
+  verplaatstVan?: { starts_at: string; ends_at: string } | null
+}): {
   onderwerp: string; tekst: string; ctaTekst: string | null; ctaLink: string | null
 } {
   // Aanhef: de klant bij voornaam, anders wie de mail krijgt, anders de klantnaam.
@@ -179,17 +183,21 @@ export function uitnodigingMail(m: MailMeeting, o: { soort: UitnodigingSoort; or
       ctaTekst: null, ctaLink: null,
     }
   }
-  const intro = o.soort === 'update'
-    ? `De meeting "${m.titel}" is aangepast. Zo ziet ze er nu uit:`
-    : `Ik nodig je graag uit voor een meeting.`
+  // Verplaatst: het moment veranderde echt (niet enkel de tekst of de genodigden).
+  const van = o.soort === 'update' && o.verplaatstVan && (o.verplaatstVan.starts_at !== m.starts_at || o.verplaatstVan.ends_at !== m.ends_at) ? o.verplaatstVan : null
+  const intro = van
+    ? `De meeting "${m.titel}" is verplaatst. Ze stond op ${datumLang(van.starts_at, m.tijdzone)} om ${uur(van.starts_at, m.tijdzone)}. Dit is het nieuwe moment:`
+    : o.soort === 'update'
+      ? `De meeting "${m.titel}" is aangepast. Zo ziet ze er nu uit:`
+      : `Ik nodig je graag uit voor een meeting.`
   return {
-    onderwerp: `${o.soort === 'update' ? 'Gewijzigd' : 'Uitnodiging'}: ${m.titel} (${kort})`,
+    onderwerp: `${van ? 'Verplaatst' : o.soort === 'update' ? 'Gewijzigd' : 'Uitnodiging'}: ${m.titel} (${kort})`,
     tekst: [
       aanhef,
       intro,
       [m.titel, `Wanneer: ${momentTekst(m)}`, ...waar.filter(Boolean)].join('\n'),
       m.beschrijving?.trim() ? `Agenda:\n${m.beschrijving.trim()}` : null,
-      'De uitnodiging zit in de bijlage, zo staat de meeting meteen in je agenda.',
+      van ? 'Open de bijlage, dan schuift de meeting in je agenda mee naar het nieuwe moment.' : 'De uitnodiging zit in de bijlage, zo staat de meeting meteen in je agenda.',
       `Past het moment niet of wil je afzeggen? Antwoord gewoon op deze mail${ofMail}.`,
       `Tot dan,\n${ondertekening}`,
     ].filter(Boolean).join('\n\n'),

@@ -46,14 +46,14 @@ const bedrijfNaam = (b?: string | null) => (b === 'nextgensolutions' ? 'NextGenS
  * organisator, met het agendabestand als bijlage. Werpt nooit: de uitkomst
  * komt terug en de oproeper bewaart ze op de meeting. Gelogd in het E-mail Center.
  */
-export async function stuurUitnodiging(admin: Admin, m: UitnodigingMeetingRij, soort: UitnodigingSoort): Promise<{ ok: true; naar: string[]; van: string } | { ok: false; fout: string }> {
+export async function stuurUitnodiging(admin: Admin, m: UitnodigingMeetingRij, soort: UitnodigingSoort, extra: { verplaatstVan?: { starts_at: string; ends_at: string } | null } = {}): Promise<{ ok: true; naar: string[]; van: string } | { ok: false; fout: string }> {
   try {
     const org = await organisatorVan(admin, m)
     if (!org) return { ok: false, fout: 'Deze agenda heeft geen e-mailadres om de uitnodiging van te sturen (Instellingen → agenda, e-mail van de handtekening).' }
     const ontvangers = ontvangersVan(m, org.email)
     if (!ontvangers.length) return { ok: true, naar: [], van: org.email }
     const ics = bouwUitnodigingIcs(m, { soort, organisator: org, genodigden: ontvangers, uid: icsUid(m, googleEventId), volgnummer: volgnummer() })
-    const mail = uitnodigingMail(m, { soort, organisator: org, bedrijf: bedrijfNaam(m.bedrijf), ontvangers })
+    const mail = uitnodigingMail(m, { soort, organisator: org, bedrijf: bedrijfNaam(m.bedrijf), ontvangers, verplaatstVan: extra.verplaatstVan ?? null })
     await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven
     const merk = m.bedrijf === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia'
     const html = buildEmailHtml({ bodyText: mail.tekst, ctaText: mail.ctaTekst, ctaLink: mail.ctaLink, merk })
