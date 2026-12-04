@@ -10,7 +10,7 @@ import {
   maakMeetingEvent, haalMeetingEvent, werkMeetingEventBij, annuleerMeetingEvent, controleerAgenda, AgendaNietGekoppeld, type MeetingEvent,
 } from '@/lib/sales/google-calendar'
 import {
-  googleEventId, googleOmschrijving, genodigden,
+  googleEventId, googleOmschrijving, genodigden, contactRegel,
   kiesHerinnering, magNogVersturen, herinneringsMail, STANDAARD_TIJDZONE, type Persoon, type Koppelingen,
 } from '@/lib/meetings/model'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
@@ -128,6 +128,34 @@ async function zorgVoorMeet(agendaId: string, ev: MeetingEvent, meetingId: strin
     if (opnieuw?.meetStatus === 'bezig' && !herhaling) return opnieuw
   }
   return werkMeetingEventBij(agendaId, ev.calendarId, ev.eventId, { nieuweMeetRequestId: `${meetingId}-${Date.now()}`, verwittigen })
+}
+
+/**
+ * Eenmalig (4 dec 2026): op komende meetings de omschrijving in Google bijwerken,
+ * zodat ook wie al uitgenodigd was ziet naar welk eigen adres hij mailt
+ * (contactRegel). Enkel de omschrijving en stil (sendUpdates=none): Google mailt
+ * niemand, de app ook niet, tijd, gasten en Meet-link blijven. Zonder toepassen = proef.
+ */
+export async function contactregelOpKomendeMeetings(admin: Admin, opts: { toepassen: boolean }): Promise<{ bekeken: number; bijgewerkt: number; overgeslagen: number; fouten: string[] }> {
+  const { data } = await admin.from('klant_meetings').select('*')
+    .eq('status', 'ingepland').gt('starts_at', nu()).not('google_event_id', 'is', null).limit(200)
+  const rijen = (data ?? []) as MeetingRij[]
+  let bijgewerkt = 0
+  let overgeslagen = 0
+  const fouten: string[] = []
+  for (const m of rijen) {
+    const nieuw = googleOmschrijving(m)
+    const heeftGasten = genodigden(m).length > 0
+    if (!m.agenda_id || !m.google_calendar_id || !m.google_event_id || !heeftGasten || !contactRegel(m)) { overgeslagen++; continue }
+    if (!opts.toepassen) { bijgewerkt++; continue }
+    try {
+      await werkMeetingEventBij(m.agenda_id, m.google_calendar_id, m.google_event_id, { description: nieuw, verwittigen: false })
+      bijgewerkt++
+    } catch (e) {
+      fouten.push(`${m.id}: ${veiligeFout(e)}`)
+    }
+  }
+  return { bekeken: rijen.length, bijgewerkt, overgeslagen, fouten }
 }
 
 /**
@@ -284,7 +312,7 @@ export async function laatsteHerinnering(admin: Admin, meetingId: string): Promi
 export function bouwHerinnering(m: MeetingRij, ontvangers: Persoon[]) {
   const mail = herinneringsMail({
     klant_naam: m.klant_naam, titel: m.titel, starts_at: m.starts_at, meet_url: wilMeet(m) ? m.meet_url : null,
-    beschrijving: m.beschrijving, organisator_naam: m.organisator_naam, ontvangers, tijdzone: m.tijdzone,
+    beschrijving: m.beschrijving, organisator_naam: m.organisator_naam, organisator_email: m.organisator_email, ontvangers, tijdzone: m.tijdzone,
     locatie: m.vorm === 'locatie' ? m.locatie ?? null : null,
   })
   return { ...mail, html: buildEmailHtml({ bodyText: mail.tekst, ctaText: mail.ctaTekst, ctaLink: mail.ctaLink }) }
@@ -446,12 +474,13 @@ async function verstuurAfspraakHerinnering(admin: Admin, r: HerinneringRij, zet:
     ? await admin.from('sales_pipelines').select('key, name, reminder_from, reminder_reply_to').eq('id', a.pipeline_id).maybeSingle()
     : { data: null }
   const merk = pipe as { key?: string; name?: string; reminder_from?: string | null; reminder_reply_to?: string | null } | null
-  const { data: agenda } = a.calendar_id ? await admin.from('sales_calendar_connections').select('name').eq('id', a.calendar_id).maybeSingle() : { data: null }
+  const { data: agenda } = a.calendar_id ? await admin.from('sales_calendar_connections').select('name, signature_email').eq('id', a.calendar_id).maybeSingle() : { data: null }
   const merkNaam = merk?.name ?? 'NextGenMedia'
   const mail = herinneringsMail({
     klant_naam: a.sales_leads?.sales_contacts?.name || a.sales_leads?.sales_companies?.name || 'klant',
     titel: a.titel || `Afspraak met ${merkNaam}`, starts_at: a.starts_at, meet_url: a.meet_url, beschrijving: null,
     organisator_naam: (agenda as { name?: string } | null)?.name?.split(/\s+[—-]\s+/)[0] ?? null,
+    organisator_email: (agenda as { signature_email?: string | null } | null)?.signature_email ?? null,
     ontvangers, afzender: merkNaam, locatie: a.meet_url ? null : a.adres,
   })
   await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven

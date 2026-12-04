@@ -5,7 +5,8 @@ import {
   viaApp, afzenderVoor, ontvangersVan, bouwUitnodigingIcs, uitnodigingMail, verzendSleutel, volgnummer, vouw, icsUid,
 } from '../lib/meetings/uitnodiging'
 import { leesIcs } from '../lib/agenda/ics'
-import { googleEventId } from '../lib/meetings/model'
+import { googleEventId, googleOmschrijving, contactAdres, contactRegel, herinneringsMail } from '../lib/meetings/model'
+import { bouwKlantOmschrijving } from '../lib/sales/briefing'
 
 let n = 0
 const test = (naam: string, f: () => void) => { f(); n++; console.log(`  ✓ ${naam}`) }
@@ -96,6 +97,44 @@ test('mail: aanhef met de voornaam van de klant, Meet-knop, ondertekend door de 
   const ann = uitnodigingMail(m, { soort: 'annulering', organisator: ORG, bedrijf: 'NextGenMedia', ontvangers: [] })
   assert.match(ann.onderwerp, /^Geannuleerd:/)
   assert.equal(ann.ctaLink, null)
+})
+
+test('eigen adres om te mailen: in de mail, het agendabestand, Google en de herinnering (niet het Gmail-account)', () => {
+  assert.equal(contactAdres({ organisator_email: ' Bram@NextGenMedia.be ' }), 'bram@nextgenmedia.be')
+  assert.equal(contactAdres({ organisator_email: 'nextgenmedia@gmail.com' }), null)
+  assert.equal(contactAdres({ organisator_email: '7462abc@group.calendar.google.com' }), null)
+  assert.equal(contactAdres({ organisator_email: null }), null)
+  assert.equal(contactRegel({ organisator_naam: 'Bram Reinquin', organisator_email: 'bram@nextgenmedia.be' }), 'Vragen, iets verplaatsen of afzeggen? Mail Bram op bram@nextgenmedia.be.')
+  assert.equal(contactRegel({ organisator_naam: null, organisator_email: 'chiara@nextgenmedia.be' }), 'Vragen, iets verplaatsen of afzeggen? Mail naar chiara@nextgenmedia.be.')
+
+  const g = googleOmschrijving({ beschrijving: 'Doelen', organisator_naam: 'Bram', organisator_email: 'bram@nextgenmedia.be' })
+  assert.equal(g, 'Vragen, iets verplaatsen of afzeggen? Mail Bram op bram@nextgenmedia.be.\n\nDoelen\n\nIngepland door NextGenMedia.')
+  // Zonder bruikbaar adres: zoals vroeger.
+  assert.equal(googleOmschrijving({ beschrijving: null, organisator_naam: 'Bram', organisator_email: 'x@gmail.com' }), 'Ingepland door NextGenMedia.')
+
+  const mail = uitnodigingMail(m, { soort: 'nieuw', organisator: ORG, bedrijf: 'NextGenMedia', ontvangers: ontvangersVan(m, ORG.email) })
+  assert.match(mail.tekst, /Past het moment niet of wil je afzeggen\? Antwoord gewoon op deze mail of mail naar bram@nextgenmedia\.be\./)
+  const ann = uitnodigingMail(m, { soort: 'annulering', organisator: ORG, bedrijf: 'NextGenMedia', ontvangers: [] })
+  assert.match(ann.tekst, /Antwoord gewoon op deze mail of mail naar bram@nextgenmedia\.be\./)
+  const zonder = uitnodigingMail(m, { soort: 'nieuw', organisator: { naam: 'Bram', email: 'bram@gmail.com' }, bedrijf: 'NextGenMedia', ontvangers: [] })
+  assert.match(zonder.tekst, /Antwoord gewoon op deze mail\./)
+  assert.doesNotMatch(zonder.tekst, /gmail/)
+
+  const ics = bouwUitnodigingIcs(m, { soort: 'nieuw', organisator: ORG, genodigden: [], uid: 'x', volgnummer: 1 })
+  const plat = ics.replace(/\r\n /g, '')
+  assert.ok(plat.includes('DESCRIPTION:Vragen\\, iets verplaatsen of afzeggen? Mail Bram op bram@nextgenmedia.be.'))
+  assert.match(plat, /ORGANIZER;CN="Bram Reinquin":mailto:bram@nextgenmedia\.be/)
+
+  const h = herinneringsMail({ klant_naam: 'X', titel: 'Call', starts_at: m.starts_at, meet_url: null, beschrijving: null, organisator_naam: 'Bram', organisator_email: 'bram@nextgenmedia.be', ontvangers: [{ naam: 'Jana', email: 'jana@voorbeeld.be' }] })
+  assert.match(h.tekst, /Lukt het toch niet\? Mail naar bram@nextgenmedia\.be, dan zoeken we een ander moment\./)
+  const h2 = herinneringsMail({ klant_naam: 'X', titel: 'Call', starts_at: m.starts_at, meet_url: null, beschrijving: null, organisator_naam: 'Bram', ontvangers: [] })
+  assert.doesNotMatch(h2.tekst, /Lukt het toch niet/)
+
+  // Verkoopafspraak met een lead: Google stuurt die zelf, dus het adres staat in de omschrijving.
+  const lead = bouwKlantOmschrijving({ merk: 'NextGenMedia', meetUrl: 'https://meet.google.com/a', closerNaam: 'Marco', closerEmail: 'marco@nextgenmedia.be' })
+  assert.match(lead, /Mail Marco op marco@nextgenmedia\.be\.$/)
+  assert.equal(bouwKlantOmschrijving({ merk: 'NextGenMedia' }), 'Afspraak met NextGenMedia')
+  assert.doesNotMatch(lead, /—/)
 })
 
 test('verzendsleutel: zelfde inhoud = zelfde sleutel, ander uur = andere', () => {

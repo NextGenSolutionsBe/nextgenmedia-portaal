@@ -247,6 +247,8 @@ const naamLijst = (namen: string[]): string => (namen.length <= 1 ? namen.join('
 export type MailMeeting = {
   klant_naam: string; titel: string; starts_at: string; meet_url: string | null; beschrijving: string | null
   organisator_naam: string | null; ontvangers: Persoon[]; tijdzone?: string | null
+  /** Eigen adres van de organisator: komt in de mail als adres om te verplaatsen of af te zeggen. */
+  organisator_email?: string | null
   /** Merk onder de mail (NextGenMedia of NextGenSolutions). */
   afzender?: string | null
   /** Voor een afspraak ter plaatse in plaats van via Meet. */
@@ -265,6 +267,8 @@ export function herinneringsMail(m: MailMeeting): { onderwerp: string; tekst: st
   if (m.meet_url) delen.push(`Je neemt deel via Google Meet:\n${m.meet_url}`)
   if (m.locatie) delen.push(`Locatie:\n${m.locatie}`)
   if (m.beschrijving) delen.push(`Agenda:\n${m.beschrijving}`)
+  const adres = contactAdres(m)
+  if (adres) delen.push(`Lukt het toch niet? Mail naar ${adres}, dan zoeken we een ander moment.`)
   delen.push(`Tot dan,\n${m.organisator_naam ? `${m.organisator_naam}\n` : ''}${m.afzender || 'NextGenMedia'}`)
   return {
     onderwerp: `Herinnering: ${m.titel} op ${datumKort(m.starts_at, tz)} om ${uur(m.starts_at, tz)}`,
@@ -283,9 +287,30 @@ export function herinneringsMail(m: MailMeeting): { onderwerp: string; tekst: st
  */
 export const googleEventId = (meetingId: string): string => `ngm${meetingId.replace(/-/g, '').toLowerCase()}`
 
-/** Enkel wat de genodigden nodig hebben: de agenda van de meeting. */
-export function googleOmschrijving(m: { beschrijving: string | null }): string {
-  return [m.beschrijving?.trim() || null, 'Ingepland door NextGenMedia.'].filter(Boolean).join('\n\n')
+/**
+ * Waar de gast naartoe mailt voor vragen, verplaatsen of afzeggen: de organisator
+ * op zijn eigen adres (bram@, chiara@, marco@nextgenmedia.be). Google toont bij de
+ * gast het Gmail-account achter de agenda als organisator, en wie daarop antwoordt
+ * komt in een mailbox die niemand leest (4 dec 2026). Geen bruikbaar adres = null.
+ */
+export function contactAdres(o: { organisator_email?: string | null }): string | null {
+  const email = (o.organisator_email ?? '').trim().toLowerCase()
+  if (!/^[^\s@<>"]+@[^\s@<>"]+\.[a-z]{2,}$/.test(email)) return null
+  if (/@(gmail\.com|googlemail\.com|group\.calendar\.google\.com)$/.test(email)) return null
+  return email
+}
+
+/** "Vragen, iets verplaatsen of afzeggen? Mail Bram op bram@nextgenmedia.be." */
+export function contactRegel(o: { organisator_naam?: string | null; organisator_email?: string | null }): string | null {
+  const email = contactAdres(o)
+  if (!email) return null
+  const voornaam = (o.organisator_naam ?? '').replace(/["<>\r\n]/g, '').trim().split(/\s+/)[0]
+  return `Vragen, iets verplaatsen of afzeggen? Mail ${voornaam ? `${voornaam} op` : 'naar'} ${email}.`
+}
+
+/** Enkel wat de genodigden nodig hebben: wie ze mailen, en de agenda van de meeting. */
+export function googleOmschrijving(m: { beschrijving: string | null; organisator_naam?: string | null; organisator_email?: string | null }): string {
+  return [contactRegel(m), m.beschrijving?.trim() || null, 'Ingepland door NextGenMedia.'].filter(Boolean).join('\n\n')
 }
 
 export function genodigden(m: { klant_ontvangers: Persoon[]; deelnemers: Persoon[] }): { email: string; displayName?: string }[] {

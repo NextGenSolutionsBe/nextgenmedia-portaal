@@ -284,6 +284,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   const voorbeeld = controle.ok ? herinneringsMail({
     klant_naam: weergaveNaam, titel: controle.waarde.titel, starts_at: controle.waarde.startsAt, meet_url: meet ? bestaand?.meet_url ?? MEET_PLAATSHOUDER : null,
     beschrijving: controle.waarde.beschrijving, organisator_naam: organisator.trim() || agendaNaamKort(agenda?.naam) || null,
+    organisator_email: bestaand?.organisator_email ?? null,
     ontvangers: controle.waarde.klant_ontvangers, tijdzone, locatie: controle.waarde.locatie,
   }) : null
 
