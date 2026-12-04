@@ -32,6 +32,7 @@ import { DagAfsluiten } from './dag-afsluiten'
 import { NaarVandaag } from './naar-vandaag'
 import { ControleBalk } from './controle-balk'
 import { ShootVenster } from './shoot-venster'
+import { PipelineBijNieuw, maakPipelineKaart } from './pipeline-keuze'
 
 type Modus = Weergave | 'lijst'
 type Paneel = null | 'klaar' | 'prullenbak' | 'instellingen' | 'mail'
@@ -412,6 +413,11 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
       lijstNaam: (id) => padVan(boom, id).join(' › ') || 'Lijst',
       lijstVeld: ({ lijst, kies, fout }) => <LijstKeuze boom={boom} lijst={lijst} onKies={kies} fout={fout} />,
       teamVeld: ({ gekozen, wissel }) => <WieKiezer boom={metAdres} gekozen={gekozen} onWissel={wissel} />,
+      // Agenda → Pipeline (4 dec 2026): de afspraak meteen aan een (nieuwe) kaart hangen.
+      ...(boom.pipeline?.nieuw || boom.pipeline?.koppelen ? {
+        pipelineVeld: ({ titel, lijst, aan, onAan, toonFout, onStand }) => <PipelineBijNieuw boom={boom} titel={titel} lijstId={lijst} aan={aan} onAan={onAan} toonFout={toonFout} onStand={onStand} />,
+        maakKaart: maakPipelineKaart,
+      } : {}),
     }
   }, [boom, standaardLijst])
 

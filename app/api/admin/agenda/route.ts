@@ -17,6 +17,8 @@ import { MAX_BIJLAGE_MB, VERBODEN_BESTAND, leesLink, linkTitel } from '@/lib/age
 import { klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
 import { lijstVoor } from '@/lib/agenda/app-taken-server'
 import { vinkShootAf, zetShootTeam, zetShootLijst, ShootFout } from '@/lib/shoots/server'
+import { kaartVanItem, kaartenOmTeKoppelen, koppelItemAanKaart } from '@/lib/agenda/pipeline-server'
+import { magKaartZien } from '@/lib/bedrijven/afscherming-server'
 import {
   kijkerVan, laadZicht, boomVoor, metToegewezen, meetingsInBereik, shootsInBereik, metMeetingStatus, itemsInBereik, itemZichtbaar, docZichtbaar, laadPersonen, laadLabels, alleRijen,
   ITEM_VELDEN, type Kijker, type Zicht, type RuwItem,
@@ -34,6 +36,7 @@ export const maxDuration = 60
  *      ?item=<id>                 één item met beschrijving en subtaken
  *      ?klaar=1[&persoon=][&na=]  afgevinkte items, laatst afgevinkt eerst
  *      ?doc=<id> | ?prullenbak=1 | ?mail=1 | ?zoek=<tekst>
+ *      ?kaarten=<tekst>           kaarten in de Pipeline om een taak aan te koppelen (recht Pipeline)
  * POST { actie, ... }             zie onderaan
  */
 
@@ -89,6 +92,11 @@ export async function GET(req: NextRequest) {
     if (q.get('zoek') !== null) return NextResponse.json(await zoek(admin, k, q.get('zoek') ?? ''))
     if (q.get('deadlines')) return NextResponse.json({ deadlines: await mijnDeadlines(admin, k.userId) })
     if (q.get('mijn')) return NextResponse.json({ taken: await mijnTaken(admin, k.userId) })
+    if (q.get('kaarten') !== null) {
+      // Agenda → Pipeline (4 dec 2026): enkel wie de Pipeline ziet, en wie vastzit enkel zijn bedrijf.
+      if (!(await magIk('opdrachten', 'bekijken'))) return fout('Geen toegang tot de Pipeline', 403)
+      return NextResponse.json({ kaarten: await kaartenOmTeKoppelen(admin, q.get('kaarten') ?? '', k.vast ?? null) })
+    }
     return fout('Onbekende vraag')
   } catch (e) {
     return fout(e instanceof Error ? e.message : 'Er ging iets mis', 500)
@@ -145,6 +153,11 @@ async function boom(c: Ctx) {
     shoots: !!(await magIk('shoots', 'toevoegen')),
     // Shoots afvinken en wie erbij is kiezen in de agenda (3 dec 2026).
     shootAanpassen: !!(await magIk('shoots', 'aanpassen')),
+    // Agenda → Pipeline (4 dec 2026): een kaart maken vanuit een taak, of een taak aan een kaart hangen.
+    pipeline: {
+      nieuw: !!(await magIk('opdrachten', 'toevoegen')),
+      koppelen: !!(await magIk('opdrachten', 'toevoegen')) || !!(await magIk('opdrachten', 'aanpassen')),
+    },
     rechten: Object.fromEntries(rechten),
     controle,
   }
@@ -221,12 +234,18 @@ async function eenItem(admin: Admin, k: Kijker, id: string) {
     if (error && /beschrijving_json/.test(error.message)) return (await admin.from('ag_items').select(`${ITEM_VELDEN}, beschrijving, velden, gemaakt_door, created_at, in_app_gewijzigd_op`).eq('id', id).maybeSingle()).data
     return data
   }
-  const [z, data, { data: subs }, { data: bijlagen }, { data: docs }] = await Promise.all([
+  const [z, data, { data: subs }, { data: bijlagen }, { data: docs }, pipeline] = await Promise.all([
     laadZicht(admin, k),
     haalItem(),
     admin.from('ag_items').select(ITEM_VELDEN).eq('parent_id', id).is('verwijderd_op', null).order('created_at').limit(300),
     leesBijlagen(admin, id),
     admin.from('ag_docs').select('id, titel, updated_at, bijgewerkt_door').eq('item_id', id).is('verwijderd_op', null).order('created_at'),
+    // Bij welke kaart in de Pipeline de taak hoort (enkel voor wie de Pipeline ziet en die kaart mag zien).
+    magIk('opdrachten', 'bekijken').then(async (ja) => {
+      if (!ja) return null
+      const kaart = await kaartVanItem(admin, id).catch(() => null)
+      return kaart && (await magKaartZien(k.userId, kaart.id)) ? kaart : null
+    }).catch(() => null),
   ])
   if (!data) throw new Error('Dit item bestaat niet meer.')
   const ouderId = (data as unknown as { parent_id?: string | null }).parent_id ?? null
@@ -241,7 +260,7 @@ async function eenItem(admin: Admin, k: Kijker, id: string) {
   const ouder = ouders[0] ? { id: ouders[0].id, titel: ouders[0].titel } : null
   const extra = data as unknown as { gemaakt_door: string | null; created_at: string }
   const opmaak = (data as unknown as { beschrijving_json?: DocNode | null }).beschrijving_json ?? null
-  return { item, beschrijving_json: opmaak, subtaken, ouder, gemaakt_door: extra.gemaakt_door, gemaakt_op: extra.created_at, bijlagen: bijlagen ?? [], docs: docs ?? [] }
+  return { item, beschrijving_json: opmaak, subtaken, ouder, gemaakt_door: extra.gemaakt_door, gemaakt_op: extra.created_at, bijlagen: bijlagen ?? [], docs: docs ?? [], pipeline }
 }
 
 async function afgevinkt(admin: Admin, k: Kijker, persoon: string | null, na: string | null, zoek: string | null) {
@@ -360,6 +379,8 @@ const ACTIE_RECHT: Record<string, Actie> = {
   'shoot.klaar': 'aanpassen', 'shoot.wie': 'aanpassen', 'shoot.lijst': 'aanpassen',
   // "Dit heb ik nog nodig" op een taak waar je op staat (2 dec 2026): enkel lezen-recht nodig.
   'item.nodig': 'bekijken',
+  // Agenda → Pipeline (4 dec 2026): de taak moet je zien; het recht op de Pipeline controleert pipelineKoppel.
+  'pipeline.koppel': 'bekijken',
 }
 
 export async function POST(req: NextRequest) {
@@ -381,6 +402,7 @@ export async function POST(req: NextRequest) {
     if (actie === 'inspreek.lees') return NextResponse.json(await inspreekLees(c, b))
     if (actie === 'meeting.klaar') return NextResponse.json(await meetingKlaar(c, b))
     if (actie === 'shoot.klaar' || actie === 'shoot.wie' || actie === 'shoot.lijst') return NextResponse.json(await shootActie(c, actie, b))
+    if (actie === 'pipeline.koppel') return await pipelineKoppel(c, b)
     return fout('Onbekende actie')
   } catch (e) {
     const m = e instanceof Error ? e.message : 'Er ging iets mis'
@@ -972,4 +994,20 @@ async function meetingKlaar(c: Ctx, b: Record<string, unknown>) {
     await admin.from('ag_items').update({ status: klaar ? 'klaar' : 'open', afgerond_op: klaar ? nu() : null, afgerond_door: klaar ? k.naam : null, in_app_gewijzigd_op: nu() }).eq('clickup_id', m.clickup_task_id)
   }
   return { ok: true }
+}
+
+// ── Agenda → Pipeline (4 dec 2026) ──────────────────────────────────────────
+
+/** Een agendataak of interne meeting aan een kaart in de Pipeline hangen (de kaart maakt het scherm eerst via de Pipeline). */
+async function pipelineKoppel(c: Ctx, b: Record<string, unknown>) {
+  const { admin, k } = c
+  const [nieuw, aanpassen] = await Promise.all([magIk('opdrachten', 'toevoegen'), magIk('opdrachten', 'aanpassen')])
+  if (!nieuw && !aanpassen) return fout('Je hebt geen toegang tot de Pipeline.', 403)
+  if (!isUuid(b.opdracht_id)) return fout('Kies een kaart in de Pipeline.')
+  const opdrachtId = b.opdracht_id as string
+  if (!(await magKaartZien(k.userId, opdrachtId))) return fout('Die kaart bestaat niet (meer) in de Pipeline.', 404)
+  const z = await laadZicht(admin, k)
+  const r = await zichtbaarItem(admin, z, b.id)
+  const uit = await koppelItemAanKaart(admin, { itemId: r.id, opdrachtId, door: { id: k.userId, email: c.persoon.email ?? null, naam: k.naam } })
+  return NextResponse.json({ ok: true, ...uit })
 }

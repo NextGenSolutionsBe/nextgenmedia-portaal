@@ -30,6 +30,8 @@ export type BoomData = {
   shoots?: boolean
   /** Mag shoots afvinken en zeggen wie erbij is (vanuit de agenda). */
   shootAanpassen?: boolean
+  /** Agenda → Pipeline (4 dec 2026): een kaart maken vanuit een taak (nieuw) of een taak aan een kaart hangen (koppelen). */
+  pipeline?: { nieuw: boolean; koppelen: boolean }
   /** Dagelijkse controle van de planning: enkel voor de controleur (lib/agenda/controle.ts). */
   controle?: { van: string; naam: string } | null
   /** Klanten die maar bij één bedrijf klant zijn (voor kleur en filter op bedrijf). */

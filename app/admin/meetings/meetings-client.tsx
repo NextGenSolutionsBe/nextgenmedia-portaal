@@ -22,6 +22,7 @@ import {
   stapAgenda, stapMeet, stapUitnodiging, stapHerinnering, momentLabel, isEmail, type Persoon, type StapWeergave, type Toon,
 } from '@/lib/meetings/model'
 import { deelnemersMetTeam, teamOpAfspraak, zonderTeam, type TeamLid } from '@/lib/agenda/afspraak-team'
+import type { PipelineKeuze } from '@/lib/agenda/pipeline'
 
 /**
  * Vanuit de agenda (3 dec 2026): de afspraak hoort bij een lijst (kleur in de agenda,
@@ -35,6 +36,13 @@ export type AgendaVelden = {
   lijstNaam: (id: string) => string
   lijstVeld: (p: { lijst: string | null; kies: (id: string | null) => void; fout: boolean }) => ReactNode
   teamVeld: (p: { gekozen: string[]; wissel: (id: string) => void }) => ReactNode
+  /**
+   * Agenda → Pipeline (4 dec 2026): een nieuwe kaart of een bestaande; de meeting hangt eraan (project_id).
+   * Enkel bij een nieuwe afspraak en met recht op de Pipeline.
+   */
+  pipelineVeld?: (p: { titel: string; lijst: string | null; aan: boolean; onAan: (aan: boolean) => void; toonFout: boolean; onStand: (s: { keuze: PipelineKeuze | null; fout: string | null }) => void }) => ReactNode
+  /** Maakt de nieuwe kaart in de Pipeline (via de Pipeline zelf) en geeft haar id. */
+  maakKaart?: (keuze: Extract<PipelineKeuze, { soort: 'nieuw' }>) => Promise<string>
 }
 
 /**
@@ -217,6 +225,12 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
     const v = agendaVelden
     return v.ik && v.team.some((t) => t.id === v.ik && t.email) ? [v.ik] : []
   })
+  // Agenda → Pipeline (4 dec 2026): een nieuwe of bestaande kaart; een gemaakte kaart wordt bij opnieuw proberen hergebruikt.
+  const metPipeline = !bestaand && !!agendaVelden?.pipelineVeld && !!agendaVelden.maakKaart
+  const [pipelineAan, setPipelineAan] = useState(false)
+  const [pipeline, setPipeline] = useState<{ keuze: PipelineKeuze | null; fout: string | null }>({ keuze: null, fout: null })
+  const [pipelineFout, setPipelineFout] = useState(false)
+  const [gemaakteKaart, setGemaakteKaart] = useState<string | null>(null)
   const [herinnering, setHerinnering] = useState(bestaand?.herinnering_aan ?? true)
   const [vorm, setVorm] = useState<'online' | 'locatie'>(bestaand ? (bestaand.vorm === 'locatie' ? 'locatie' : 'online') : soort === 'algemeen' ? 'locatie' : 'online')
   const [locatie, setLocatie] = useState(bestaand?.locatie ?? (soort === 'algemeen' ? KANTOOR.adres : ''))
@@ -302,12 +316,25 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   }, [stap, uitnodigerAgenda, metAgenda])
 
   const probleem = !controle.ok ? controle.fout : !bestaand && !agendaId ? 'Kies de Google-agenda waarin de meeting komt.' : !bestaand && agenda && !agenda.gekoppeld ? 'De Google-koppeling van deze agenda is verlopen. Koppel ze opnieuw via Verkoop → Agenda.'
-    : agendaVelden && !bestaand && !agLijst ? 'Kies bij welke lijst in de agenda dit hoort.' : null
+    : agendaVelden && !bestaand && !agLijst ? 'Kies bij welke lijst in de agenda dit hoort.'
+    : metPipeline && pipelineAan && !pipeline.keuze && !gemaakteKaart ? (pipeline.fout ?? 'Vul de kaart voor de Pipeline aan.') : null
 
   async function bewaar(tochInplannen = false, tochConflict = false) {
-    if (probleem) { toast.error(probleem); return }
+    if (probleem) { if (metPipeline && pipelineAan) setPipelineFout(true); toast.error(probleem); return }
     setBezig(true); setFout(null); setDubbel(null); setConflict(null)
-    const koppel = { client_id: clientId || null, project_id: projectId || null, clickup_item: clickupItem.trim(), meeting_soort: clientId && sparren ? 'sparren' : null, ...(!bestaand && voorinvul?.ngsDealId ? { ngs_deal_id: voorinvul.ngsDealId } : {}), ...(!bestaand && voorinvul?.ngsWorkflowId ? { ngs_workflow_id: voorinvul.ngsWorkflowId } : {}), ...(agendaVelden ? { ag_lijst_id: agLijst } : {}) }
+    // In de Pipeline: eerst de kaart (één keer, ook als je daarna opnieuw probeert), dan hangt de meeting eraan.
+    let kaartId: string | null = null
+    if (metPipeline && pipelineAan) {
+      try {
+        if (pipeline.keuze?.soort === 'bestaand') kaartId = pipeline.keuze.id
+        else if (gemaakteKaart) kaartId = gemaakteKaart
+        else if (pipeline.keuze?.soort === 'nieuw' && agendaVelden?.maakKaart) { kaartId = await agendaVelden.maakKaart(pipeline.keuze); setGemaakteKaart(kaartId) }
+      } catch (e) {
+        setFout(`De kaart in de Pipeline lukte niet: ${e instanceof Error ? e.message : 'onbekende fout'}. Er is nog niets ingepland.`)
+        setBezig(false); return
+      }
+    }
+    const koppel = { client_id: clientId || null, project_id: kaartId ?? (projectId || null), clickup_item: clickupItem.trim(), meeting_soort: clientId && sparren ? 'sparren' : null, ...(!bestaand && voorinvul?.ngsDealId ? { ngs_deal_id: voorinvul.ngsDealId } : {}), ...(!bestaand && voorinvul?.ngsWorkflowId ? { ngs_workflow_id: voorinvul.ngsWorkflowId } : {}), ...(agendaVelden ? { ag_lijst_id: agLijst } : {}) }
     try {
       if (bestaand) {
         const j = await api<{ meeting: Meeting; ongewijzigd?: boolean; herinneringFout?: string | null; googleFout?: string | null }>(`/api/admin/meetings/${bestaand.id}`, { method: 'PATCH', body: JSON.stringify({ actie: 'wijzig', ...invoer, ...koppel, controleer_vrij: !!controleerVrij, toch_conflict: tochConflict }) })
@@ -350,6 +377,9 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
             <>
               <Rijtje label="In de agenda">{agLijst ? agendaVelden.lijstNaam(agLijst) : <span className="text-gray-500">Geen lijst</span>}</Rijtje>
               <Rijtje label="Wie van ons">{wieVanOns.length ? wieVanOns.map((id) => agendaVelden.team.find((t) => t.id === id)?.naam ?? '').filter(Boolean).join(', ') : <span className="text-gray-500">Enkel de organisator</span>}</Rijtje>
+              {metPipeline && pipelineAan && pipeline.keuze && (
+                <Rijtje label="Pipeline">{pipeline.keuze.soort === 'bestaand' ? pipeline.keuze.naam : `Nieuwe kaart in Afspraak: ${pipeline.keuze.klant_vrij ? `${pipeline.keuze.klant_vrij} · ` : ''}${pipeline.keuze.titel}`}</Rijtje>
+              )}
             </>
           )}
           <Rijtje label="Wanneer">{wanneer(w.startsAt, w.tijdzone)} – {uur(w.endsAt, w.tijdzone)} <span className="text-gray-500">({tijdzoneLabel(w.tijdzone)}, {w.duur} min)</span>
@@ -475,6 +505,10 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
             {agendaVelden.teamVeld({ gekozen: wieVanOns, wissel: wisselWie })}
             <p className="text-[11px] text-gray-500 mt-1">Krijgen de uitnodiging ook, zonder herinneringsmail. Wie de Google-agenda heeft (de organisator) staat er altijd bij.</p>
           </div>
+          {metPipeline && agendaVelden.pipelineVeld?.({
+            titel, lijst: agLijst, aan: pipelineAan, toonFout: pipelineFout, onStand: setPipeline,
+            onAan: (a) => { setPipelineAan(a); if (!a) setPipelineFout(false) },
+          })}
         </>
       )}
 
