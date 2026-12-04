@@ -1,0 +1,90 @@
+'use client'
+
+import Link from 'next/link'
+import { useCallback, useEffect, useState } from 'react'
+import { toast } from 'sonner'
+import { Square } from 'lucide-react'
+import { NaarBody } from './naar-body'
+import { TIMER_NAKIJKEN_MIN, duurTekst, klokTekst, lopendeMinuten } from '@/lib/uitvoering/tijd'
+import { leesDuur } from '@/lib/duur'
+
+/**
+ * De lopende timer bovenaan elke pagina (4 dec 2026): zo zie je altijd dat hij
+ * loopt en stop je hem overal met één klik. Enkel voor wie Projecten ziet.
+ */
+type Lopend = { id: string; kaart_id: string; start_op: string; titel: string; bedrijf: string }
+
+export function TimerPil() {
+  const [lopend, setLopend] = useState<Lopend | null>(null)
+  const [nakijken, setNakijken] = useState<string | null>(null)
+  const [bezig, setBezig] = useState(false)
+  const [, tik] = useState(0)
+
+  const laad = useCallback(async () => {
+    try {
+      const r = await fetch('/api/admin/projecten?lopend=1', { cache: 'no-store' })
+      if (!r.ok) return
+      const j = await r.json().catch(() => ({}))
+      setLopend((j.lopend as Lopend | null) ?? null)
+    } catch { /* geen verbinding: niets tonen */ }
+  }, [])
+  useEffect(() => {
+    void laad()
+    const opnieuw = () => { void laad() }
+    const zichtbaar = () => { if (document.visibilityState === 'visible') void laad() }
+    window.addEventListener('ngm-timer', opnieuw)
+    document.addEventListener('visibilitychange', zichtbaar)
+    return () => { window.removeEventListener('ngm-timer', opnieuw); document.removeEventListener('visibilitychange', zichtbaar) }
+  }, [laad])
+  useEffect(() => {
+    if (!lopend) return
+    const i = window.setInterval(() => tik((n) => n + 1), 1000)
+    return () => window.clearInterval(i)
+  }, [lopend])
+
+  if (!lopend) return null
+  const stop = async (minuten?: number) => {
+    setBezig(true)
+    try {
+      const r = await fetch('/api/admin/projecten', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'tijd.stop', ...(minuten ? { minuten } : {}) }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(j.error || 'Stoppen mislukt')
+      const m = (j.gestopt as { minuten?: number } | null)?.minuten
+      toast.success(m ? `${duurTekst(m)} bewaard op ${lopend.titel}.` : 'Timer gestopt.')
+      setLopend(null); setNakijken(null)
+      try { window.dispatchEvent(new Event('ngm-timer')) } catch { /* */ }
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Stoppen mislukt') } finally { setBezig(false) }
+  }
+  const minuten = lopendeMinuten(lopend.start_op)
+  const pad = `/admin/projecten/${lopend.bedrijf === 'nextgenmedia' ? 'media' : 'solutions'}?kaart=${lopend.kaart_id}`
+  return (
+    <>
+      <span className="flex items-center gap-1 rounded-full bg-gray-900 text-white pl-3 pr-1 py-1">
+        <span className="relative flex h-2 w-2 shrink-0"><span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60 animate-ping" /><span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" /></span>
+        <Link href={pad} className="ml-1.5 flex items-center gap-1.5 min-w-0" title={`Timer op ${lopend.titel}`}>
+          <span className="font-mono text-sm tabular-nums">{klokTekst(lopend.start_op)}</span>
+          <span className="hidden sm:inline text-xs text-white/70 max-w-[140px] truncate">{lopend.titel}</span>
+        </Link>
+        <button type="button" disabled={bezig} aria-label="Timer stoppen" title="Timer stoppen"
+          onClick={() => { if (minuten >= TIMER_NAKIJKEN_MIN) setNakijken(duurTekst(minuten).replace(' ', '')); else void stop() }}
+          className="ml-1 h-7 w-7 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"><Square className="h-3 w-3 fill-current" /></button>
+      </span>
+      {nakijken !== null && (
+        <NaarBody>
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/30 p-4" onClick={() => setNakijken(null)}>
+            <form className="bg-white rounded-2xl shadow-xl w-full max-w-sm p-4 space-y-3" onClick={(e) => e.stopPropagation()}
+              onSubmit={(e) => { e.preventDefault(); const m = leesDuur(nakijken); if (m) void stop(m) }}>
+              <p className="text-sm font-semibold text-gray-900">De timer liep {duurTekst(minuten)}</p>
+              <p className="text-sm text-gray-600">Vergeten te stoppen? Zeg hoe lang je echt aan {lopend.titel} werkte.</p>
+              <input className="input-base text-sm" value={nakijken} onChange={(e) => setNakijken(e.target.value)} autoFocus aria-label="Hoe lang" />
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setNakijken(null)} className="btn-secondary !py-1.5 text-sm">Annuleren</button>
+                <button type="submit" disabled={bezig || !leesDuur(nakijken)} className="btn-primary !py-1.5 text-sm">Bewaren</button>
+              </div>
+            </form>
+          </div>
+        </NaarBody>
+      )}
+    </>
+  )
+}

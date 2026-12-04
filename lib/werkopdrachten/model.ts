@@ -11,6 +11,7 @@
  */
 import { schoonDocJson, markdownVanDoc } from '@/lib/agenda/doc-opmaak'
 import { youtubeId } from '@/lib/youtube'
+import { leesDuur } from '@/lib/duur'
 
 export type WoStatus = 'concept' | 'aangeboden' | 'bezig' | 'opgeleverd' | 'afgerond' | 'geweigerd' | 'geannuleerd'
 export const WO_STATUS: Record<WoStatus, { label: string; kleur: string; medewerkerZiet: boolean; open: boolean }> = {
@@ -252,19 +253,8 @@ export function naReactie(u: { feedback: 'gevraagd' | 'gegeven' | null; oordeel:
 
 // ── Uren ─────────────────────────────────────────────────────────────────────
 
-/** Uren zoals mensen ze typen: 2, 1,5, 1u30, 1:30, 90m, 45 min. Geeft minuten of null. */
-export function leesDuur(v: unknown): number | null {
-  if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? Math.round(v * 60) : null
-  const s = String(v ?? '').trim().toLowerCase().replace(/\s+/g, '')
-  if (!s) return null
-  let m = s.match(/^(\d{1,2})(?:u|h|:)(\d{1,2})?(?:m|min)?$/)
-  if (m) return Number(m[1]) * 60 + Number(m[2] ?? 0)
-  m = s.match(/^(\d{1,4})(?:m|min)$/)
-  if (m) return Number(m[1])
-  m = s.match(/^(\d{1,2})(?:[.,](\d{1,2}))?(?:u|h|uur)?$/)
-  if (m) return Math.round(Number(`${m[1]}.${m[2] ?? 0}`) * 60)
-  return null
-}
+/** Uren zoals mensen ze typen (zelfde lezing als de tijd op projecten, lib/duur.ts). */
+export { leesDuur }
 
 export function controleerUren(v: { datum?: unknown; duur?: unknown; wat?: unknown }, vandaag: string): { ok: true; datum: string; minuten: number; wat: string } | { ok: false; fout: string } {
   const datum = typeof v.datum === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.datum) ? v.datum : null
