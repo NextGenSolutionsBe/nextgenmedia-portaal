@@ -9,14 +9,15 @@ import { vandaag, plusDagen, kortDag, zoneNaarIso, uur, type Item } from '@/lib/
 import { afTeSluiten, naarDag, volgendeWerkdag, laatsteDag, hoeLangOpen, notitieErbij, DAGEN_TERUG } from '@/lib/agenda/dag-afsluiten'
 import { actie, api, Popover, MapKiezer, MapLabel, focusRing, type BoomData } from './gedeeld'
 import { DeadlineLabel } from './kalender'
+import { UrenVanVandaag } from './uren-van-vandaag'
 
 type Uitkomst = { soort: 'gedaan' } | { soort: 'verplaatst'; naar: string }
 
 const dagNaam = (d: string) => (d === vandaag() ? 'vandaag' : d === plusDagen(vandaag(), 1) ? 'morgen' : kortDag(d))
 
 /**
- * Dag afsluiten: alles van jou dat nog open staat (vandaag en de voorbije 30 dagen)
- * en je meetings van vandaag. Per taak: gedaan, naar de volgende werkdag of een
+ * Dag afsluiten: je uren van vandaag met wat je deed (4 dec 2026, `UrenVanVandaag`),
+ * alles van jou dat nog open staat (vandaag en de voorbije 30 dagen) en je meetings van vandaag. Per taak: gedaan, naar de volgende werkdag of een
  * andere dag, en eventueel een notitie (typen of inspreken). Onderaan taken voor
  * morgen toevoegen. Elke klik bewaart meteen en kan ongedaan gemaakt worden.
  */
@@ -97,6 +98,8 @@ export function DagAfsluiten({ boom, onSluit, onVernieuw }: { boom: BoomData; on
       {!items && <div className="py-12 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>}
       {items && (
         <>
+          <UrenVanVandaag onGewijzigd={() => setGewijzigd(true)} />
+
           {meetings.length > 0 && (
             <section>
               <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">Meetings van vandaag</div>

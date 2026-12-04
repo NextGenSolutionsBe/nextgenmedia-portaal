@@ -13,7 +13,7 @@ import {
 } from '@/lib/uitvoering/werk-server'
 import {
   laadTijd, mijnTimer, geldVoorTimer, startTimer, stopTimer, handUren, wijzigUren, haalUrenWeg, zetFacturatie, koppelFactuur,
-  syncUrenFacturen, minutenPerKaart, overzicht, type Ik,
+  syncUrenFacturen, minutenPerKaart, overzicht, mijnDag, type Ik,
 } from '@/lib/uitvoering/tijd-server'
 
 export const dynamic = 'force-dynamic'
@@ -26,7 +26,7 @@ export const dynamic = 'force-dynamic'
  *  POST { actie: wijzig | notitie | archiveer | kies | toevoegen | fases | nieuw | briefing |
  *         bijlage.upload | bijlage.bewaar | bijlage.link | bijlage.weg | taak.nieuw | taak.klaar, … }
  * Tijd en rendabiliteit (4 dec 2026, lib/uitvoering/tijd-server.ts):
- *  GET ?tijd=<kaart> · ?lopend=1 · ?rendabiliteit=solutions (zaakvoerders)
+ *  GET ?tijd=<kaart> · ?lopend=1 · ?mijndag=1 (Dag afsluiten: je eigen uren) · ?rendabiliteit=solutions (zaakvoerders)
  *  POST tijd.start | tijd.stop | tijd.hand | tijd.wijzig | tijd.weg (wie op het project staat of zaakvoerder)
  *       project.facturatie | factuur.koppel | factuur.los | uren.sync (enkel zaakvoerders)
  *  De kost per uur komt uit het tarief in Personeel.
@@ -72,6 +72,10 @@ export async function GET(req: NextRequest) {
       // Wat de timer per uur waard is (losse timer): geld enkel voor de zaakvoerders.
       const geld = lopend && t.zaakvoerder ? await geldVoorTimer(admin, lopend.id, lopend.kaart_id) : null
       return NextResponse.json({ lopend, geld }, { headers: { 'Cache-Control': 'no-store' } })
+    }
+    if (sp.get('mijndag') === '1') {
+      // Dag afsluiten: enkel je eigen uren, en de projecten van de borden die je ziet.
+      return NextResponse.json(await mijnDag(admin, t.wie, (b) => isUitvoeringBedrijf(b) && t.mag(b)), { headers: { 'Cache-Control': 'no-store' } })
     }
     const tijd = sp.get('tijd')
     if (tijd) {

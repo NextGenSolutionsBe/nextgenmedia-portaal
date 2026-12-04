@@ -22,6 +22,8 @@ export const FACTURATIE_SOORTEN: { key: FacturatieSoort; label: string; uitleg: 
 export const TIMER_NAKIJKEN_MIN = 8 * 60
 /** Eén regel uren: hoogstens een etmaal. */
 export const MAX_MINUTEN = 24 * 60
+/** Wat je deed, bij een regel uren (typen of inspreken bij Dag afsluiten). */
+export const NOTITIE_MAX = 2000
 
 const rond2 = (n: number) => Math.round(n * 100) / 100
 
@@ -111,8 +113,26 @@ export function controleerHandUren(v: { datum?: unknown; duur?: unknown; notitie
   const minuten = leesDuur(v.duur)
   if (!minuten) return { ok: false, fout: 'Hoe lang? Typ bv. 1u30, 1,5 of 45 min.' }
   if (minuten > MAX_MINUTEN) return { ok: false, fout: 'Hoogstens 24 uur per regel.' }
-  const notitie = typeof v.notitie === 'string' ? v.notitie.trim().slice(0, 500) || null : null
-  return { ok: true, datum, minuten, notitie, factureerbaar: v.factureerbaar !== false }
+  return { ok: true, datum, minuten, notitie: leesNotitie(v.notitie), factureerbaar: v.factureerbaar !== false }
+}
+
+/** Wat je deed: getrimd, hoogstens NOTITIE_MAX tekens, leeg = null. */
+export function leesNotitie(v: unknown): string | null {
+  return typeof v === 'string' ? v.trim().slice(0, NOTITIE_MAX) || null : null
+}
+
+/**
+ * Je dag in uren (Dag afsluiten, 4 dec 2026): hoeveel minuten, en hoeveel regels al
+ * zeggen wat je deed. Een lopende timer telt mee met de minuten tot nu.
+ */
+export function dagStand(regels: { minuten: number | null; notitie: string | null; start_op: string | null; lopend: boolean }[], nu: number = Date.now()):
+  { minuten: number; regels: number; beschreven: number } {
+  let minuten = 0, beschreven = 0
+  for (const r of regels) {
+    minuten += r.lopend && r.start_op ? lopendeMinuten(r.start_op, nu) : (r.minuten ?? 0)
+    if (r.notitie?.trim()) beschreven++
+  }
+  return { minuten, regels: regels.length, beschreven }
 }
 
 /** Een bedrag in euro uit wat het scherm stuurt; leeg = null, ongeldig = undefined. */

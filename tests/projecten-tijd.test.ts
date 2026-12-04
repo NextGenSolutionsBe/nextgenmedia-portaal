@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import {
   duurTekst, urenVan, maandNaam, volgendeMaand, lopendeMinuten, minutenBijStoppen, klokTekst, controleerHandUren, leesBedrag, staatOpProject,
   kostOp, rendabiliteit, projectwaardeVan, factuurStand, urenPlan, urenSleutel, urenRegelTekst, factuurDatumVoor, dagInBrussel,
-  klokFijn, timerGeld, bedragNa,
+  klokFijn, timerGeld, bedragNa, leesNotitie, dagStand, NOTITIE_MAX,
   type Uurkost, type UrenRij,
 } from '../lib/uitvoering/tijd'
 
@@ -219,6 +219,25 @@ test('losse timer: klok met honderdsten en het bedrag dat oploopt', () => {
   assert.equal(bedragNa(90, 3_600_000), 90)
   assert.ok(Math.abs(bedragNa(90, 1) - 0.000025) < 1e-12)
   assert.equal(bedragNa(90, -10), 0)
+})
+
+test('dag afsluiten: wat je deed per regel en de stand van je dag', () => {
+  assert.equal(leesNotitie('  offerteflow gebouwd  '), 'offerteflow gebouwd')
+  assert.equal(leesNotitie('   '), null)
+  assert.equal(leesNotitie(42), null)
+  assert.equal(leesNotitie('x'.repeat(NOTITIE_MAX + 50))?.length, NOTITIE_MAX)
+  // Met de hand ook: de notitie wordt op dezelfde manier gelezen.
+  const h = controleerHandUren({ datum: '2026-12-04', duur: '1u30', notitie: '  testen bij de klant ' }, '2026-12-04')
+  assert.ok(h.ok && h.notitie === 'testen bij de klant')
+  // Een lopende timer telt mee tot nu; lege of witte notities tellen niet als beschreven.
+  const nu = Date.parse('2026-12-04T15:00:00Z')
+  const stand = dagStand([
+    { minuten: 90, notitie: 'flow gebouwd', start_op: '2026-12-04T08:00:00Z', lopend: false },
+    { minuten: 30, notitie: '  ', start_op: null, lopend: false },
+    { minuten: null, notitie: null, start_op: '2026-12-04T14:15:00Z', lopend: true },
+  ], nu)
+  assert.deepEqual(stand, { minuten: 90 + 30 + 45, regels: 3, beschreven: 1 })
+  assert.deepEqual(dagStand([]), { minuten: 0, regels: 0, beschreven: 0 })
 })
 
 console.log(`\n${n} tests geslaagd`)
