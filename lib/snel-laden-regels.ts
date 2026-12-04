@@ -26,6 +26,27 @@ export function magVoorladen(url: string): boolean {
   return !/(export|download|\.pdf|\/pdf\b|print|csv|vernieuw=1|zelftest|diagnose|bijlage=|docbeeld=|\/foto\b|signed|link\b)/i.test(url)
 }
 
+/**
+ * Stil opnieuw proberen (4 dec 2026). De middleware antwoordt 503 met deze
+ * header als ze de rechten even niet kon opzoeken (lib/supabase/middleware.ts).
+ * Zo'n vraag bereikte de route nooit, dus opnieuw sturen is veilig, ook een
+ * POST. Twee keer, na een halve en na anderhalve seconde; pas daarna ziet
+ * iemand de melding.
+ */
+export const HERKANS_HEADER = 'x-ngm-herkansbaar'
+export const HERKANS_PAUZES_MS = [500, 1500] as const
+
+export function isHerkansbaar(status: number, header: string | null | undefined): boolean {
+  return status === 503 && header === '1'
+}
+
+/** Kan deze vraag nog eens verstuurd worden? Niet met een stroom als inhoud (die is op). */
+export function kanOpnieuw(methode: string, inhoud: unknown, isRequestObject: boolean): boolean {
+  if (isRequestObject && methode !== 'GET' && methode !== 'HEAD') return false
+  if (inhoud && typeof ReadableStream !== 'undefined' && inhoud instanceof ReadableStream) return false
+  return true
+}
+
 /** De sleutel van een pagina: pad + zoekdeel, enkel voor /admin en /portal. */
 export function paginaSleutel(href: string, origin: string): string | null {
   try {

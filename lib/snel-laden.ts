@@ -23,7 +23,7 @@
  *
  * Regels in `lib/snel-laden-regels.ts` (getest in tests/snel-laden.test.ts).
  */
-import { magVoorladen, isApiGet, paginaSleutel, leer, type Geleerd, MAX_OUD_MS, OPSLAG_SLEUTEL } from './snel-laden-regels'
+import { magVoorladen, isApiGet, paginaSleutel, leer, type Geleerd, MAX_OUD_MS, OPSLAG_SLEUTEL, HERKANS_HEADER, HERKANS_PAUZES_MS, isHerkansbaar, kanOpnieuw } from './snel-laden-regels'
 
 type Voor = { t: number; p: Promise<Response> }
 
@@ -115,6 +115,30 @@ function gewoneHeaders(h: HeadersInit | undefined): boolean {
   return namen.every((k) => ['content-type', 'accept'].includes(k.toLowerCase()))
 }
 
+function wacht(ms: number, signaal?: AbortSignal | null): Promise<void> {
+  return new Promise((los, weiger) => {
+    if (signaal?.aborted) return weiger(new DOMException('Aborted', 'AbortError'))
+    const klok = setTimeout(() => { signaal?.removeEventListener('abort', af); los() }, ms)
+    const af = () => { clearTimeout(klok); weiger(new DOMException('Aborted', 'AbortError')) }
+    signaal?.addEventListener('abort', af, { once: true })
+  })
+}
+
+/**
+ * Een 503 van de middleware ("de databank reageert even niet") stil opnieuw
+ * proberen. Enkel als de middleware zegt dat het mag (header), en enkel als de
+ * vraag nog eens verstuurd kan worden. Zie HERKANS_PAUZES_MS.
+ */
+async function metHerkansing(eerste: Promise<Response>, opnieuw: () => Promise<Response>, signaal?: AbortSignal | null): Promise<Response> {
+  let r = await eerste
+  for (const pauze of HERKANS_PAUZES_MS) {
+    if (!isHerkansbaar(r.status, r.headers.get(HERKANS_HEADER))) return r
+    await wacht(pauze, signaal)
+    r = await opnieuw()
+  }
+  return r
+}
+
 export function installeer() {
   if (typeof window === 'undefined' || window.__ngmSnel) return
   window.__ngmSnel = true
@@ -125,19 +149,24 @@ export function installeer() {
 
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     const url = relatief(input)
-    const methode = (init?.method ?? (typeof input === 'object' && 'method' in input ? (input as Request).method : 'GET')).toUpperCase()
+    const isRequest = typeof Request !== 'undefined' && input instanceof Request
+    const methode = (init?.method ?? (isRequest ? (input as Request).method : 'GET')).toUpperCase()
+    const signaal = init?.signal ?? (isRequest ? (input as Request).signal : null)
+    // Enkel onze eigen app, en enkel als de vraag nog eens kan vertrekken.
+    const herkans = !!url && kanOpnieuw(methode, init?.body, isRequest)
+    const opnieuw = () => origineel!(isRequest ? (input as Request).clone() : input, init)
     if (url && isApiGet(url, methode)) {
       noteer(url)
       // Enkel een gewone vraag (geen body, hoogstens Content-Type of Accept): dan is het voorgeladen antwoord hetzelfde.
       if (!init?.body && gewoneHeaders(init?.headers)) {
         const klaar = neemVoorraad(url)
         if (klaar) {
-          const signaal = init?.signal
-          if (!signaal) return klaar
+          const metReserve = herkans ? metHerkansing(klaar, opnieuw, signaal) : klaar
+          if (!signaal) return metReserve
           if (signaal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'))
           return new Promise<Response>((los, weiger) => {
             signaal.addEventListener('abort', () => weiger(new DOMException('Aborted', 'AbortError')), { once: true })
-            klaar.then(los, weiger)
+            metReserve.then(los, weiger)
           })
         }
       }
@@ -146,7 +175,10 @@ export function installeer() {
       voorraad.clear()
       wijzigingen++
     }
-    return origineel!(input, init)
+    if (!herkans) return origineel!(input, init)
+    // Een Request-object kan maar één keer gelezen worden: de eerste keer met een kopie.
+    const eerste = origineel!(isRequest ? (input as Request).clone() : input, init)
+    return metHerkansing(eerste, opnieuw, signaal)
   }
 }
 

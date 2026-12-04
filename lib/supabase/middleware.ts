@@ -10,6 +10,7 @@ import { sessieStatus, sessieIdUitToken, tweedeStapActie, klantStapActie, type S
 // React's cache(), en dat bestaat niet in de edge-runtime waar deze middleware
 // draait. Zie de toelichting in lib/supabase/admin-client.ts.
 import { createAdminSupabaseClient } from '@/lib/supabase/admin-client'
+import { leesMetReserve, type Lezing, type DbAntwoord } from '@/lib/supabase/lezing-reserve'
 
 // Rol/rechten worden via de service-role client gelezen (bypasst RLS). Reden:
 // user_roles heeft een RESTRICTIVE admin-only policy, waardoor een niet-admin
@@ -52,6 +53,8 @@ const HDR_NAAM = 'x-ngm-naam'
 // (lib/twofa/server.ts), zodat die het niet nog eens in de databank opzoeken.
 const HDR_TWEEDE_STAP = 'x-ngm-2fa'
 const ONZE_HEADERS = [HDR_USER, HDR_ROLE, HDR_MODULES, HDR_NAAM, HDR_TWEEDE_STAP]
+/** Op een 503 van hieronder: de vraag bereikte de route niet, opnieuw sturen is veilig. */
+const HDR_HERKANSBAAR = 'x-ngm-herkansbaar'
 
 // ── Nooit onbeperkt wachten ──────────────────────────────────────────────────
 //
@@ -79,16 +82,14 @@ async function metTijdslimiet<T>(belofte: PromiseLike<T>, ms: number, terugval: 
   }
 }
 
-/** Uitkomst van een lezing: gelukt (met of zonder rij), of niet gelukt. */
-type Lezing<T> = { ok: true; data: T | null } | { ok: false }
-
-/** Eén databaselezing, met tijdslimiet. Traag of stuk → `{ ok: false }`. */
-function lees<T>(vraag: PromiseLike<{ data: T | null }>): Promise<Lezing<T>> {
-  return metTijdslimiet<Lezing<T>>(
-    Promise.resolve(vraag).then((r) => ({ ok: true as const, data: r.data })),
-    DB_TIJDSLIMIET_MS,
-    { ok: false },
-  )
+/**
+ * Eén databaselezing: na 1,5 s zonder antwoord vertrekt een tweede, een
+ * tijdelijke fout (geen verbinding, 5xx) wordt opnieuw gevraagd, na 5 s geven
+ * we op. Zie lib/supabase/lezing-reserve.ts. Altijd met een functie die de
+ * vraag maakt, zodat een tweede poging echt een nieuwe vraag is.
+ */
+function lees<T>(maak: () => PromiseLike<DbAntwoord<T>>): Promise<Lezing<T>> {
+  return leesMetReserve<T>(maak)
 }
 
 /**
@@ -99,16 +100,22 @@ function lees<T>(vraag: PromiseLike<{ data: T | null }>): Promise<Lezing<T>> {
  * zou lijken alsof je uitgelogd bent terwijl je sessie prima in orde is. Een
  * eerlijke 503 met "probeer opnieuw" is duidelijker en zelfherstellend.
  */
-function databankOnbereikbaar(path: string): NextResponse {
+function databankOnbereikbaar(path: string, waarom: string): NextResponse {
+  // Eén regel in de logboeken van Vercel (zonder gebruiker), zodat we kunnen
+  // tellen hoe vaak dit nog gebeurt en waar het blijft hangen.
+  console.warn(`[databank-503] ${waarom} ${path.slice(0, 80)}`)
   if (path.startsWith('/api/')) {
+    // x-ngm-herkansbaar: de vraag kwam nooit bij de route, dus de browser mag
+    // ze stil opnieuw sturen (lib/snel-laden.ts), ook een POST.
     return NextResponse.json(
-      { error: 'De databank reageert even niet. Probeer het zo opnieuw.' },
-      { status: 503, headers: { 'Retry-After': '5' } },
+      { error: 'De databank reageert even niet. Probeer het zo opnieuw.', code: 'databank_tijdelijk' },
+      { status: 503, headers: { 'Retry-After': '5', [HDR_HERKANSBAAR]: '1' } },
     )
   }
   return new NextResponse(
     `<!doctype html><html lang="nl"><head><meta charset="utf-8">
      <meta name="viewport" content="width=device-width,initial-scale=1">
+     <meta http-equiv="refresh" content="3">
      <title>Even geen verbinding</title>
      <style>
        body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#fafafa;color:#0f0f0f;
@@ -120,10 +127,10 @@ function databankOnbereikbaar(path: string): NextResponse {
          font-size:.875rem;padding:.6rem 1.1rem;border-radius:6px}
      </style></head><body><div class="k">
        <h1>Even geen verbinding met de databank</h1>
-       <p>Je bent nog gewoon ingelogd. Dit duurt meestal een paar seconden.</p>
+       <p>Je bent nog gewoon ingelogd. De pagina probeert het over enkele seconden vanzelf opnieuw.</p>
        <a href="${path.replace(/"/g, '&quot;')}">Opnieuw proberen</a>
      </div></body></html>`,
-    { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Retry-After': '5' } },
+    { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Retry-After': '5', [HDR_HERKANSBAAR]: '1' } },
   )
 }
 
@@ -236,7 +243,7 @@ export async function updateSession(request: NextRequest) {
    * `'onbekend'` = we kónden het niet vaststellen. Dat is iets ánders dan
    * uitgelogd: iemand met een prima sessie mag daar niet om buitengezet worden.
    */
-  let user: Wie | null | 'onbekend' = 'onbekend'
+  let vastgesteld: Wie | null | 'onbekend' = 'onbekend'
   /** De Supabase-sessie (session_id in de JWT) — daaraan hangt de tweede stap. */
   let sessionId: string | null = null
   try {
@@ -250,43 +257,44 @@ export async function updateSession(request: NextRequest) {
     )
     if (res) {
       const sub = res.data?.claims?.sub
-      user = sub ? { id: sub as string, email: res.data?.claims?.email as string | undefined } : null
+      vastgesteld = sub ? { id: sub as string, email: res.data?.claims?.email as string | undefined } : null
       const sid = (res.data?.claims as { session_id?: unknown } | undefined)?.session_id
       sessionId = typeof sid === 'string' ? sid : null
     }
   } catch {
-    user = 'onbekend'
+    vastgesteld = 'onbekend'
   }
 
   // Lukte de lokale controle niet, probeer dan alsnog de oude weg (navraag bij
   // de Auth-server). Zo blijft een hapering in de sleutelcache onzichtbaar.
-  if (user === 'onbekend') {
+  if (vastgesteld === 'onbekend') {
     try {
       const res = await metTijdslimiet(
         supabase.auth.getUser(),
         DB_TIJDSLIMIET_MS,
         null as Awaited<ReturnType<typeof supabase.auth.getUser>> | null,
       )
-      if (res) user = res.data.user ? { id: res.data.user.id, email: res.data.user.email } : null
+      if (res) vastgesteld = res.data.user ? { id: res.data.user.id, email: res.data.user.email } : null
       // getUser heeft de token net gecontroleerd; het session_id eruit lezen is veilig.
-      if (user) sessionId = sessieIdUitToken((await supabase.auth.getSession()).data.session?.access_token)
+      if (vastgesteld) sessionId = sessieIdUitToken((await supabase.auth.getSession()).data.session?.access_token)
     } catch {
-      user = 'onbekend'
+      vastgesteld = 'onbekend'
     }
   }
 
   // Allebei mislukt: eerlijk zeggen dat het even niet lukt. Publieke paden
   // mogen gewoon door — die hebben geen identiteit nodig.
-  if (user === 'onbekend' && (path.startsWith('/admin') || path.startsWith('/api/admin')
+  if (vastgesteld === 'onbekend' && (path.startsWith('/admin') || path.startsWith('/api/admin')
     || path.startsWith('/portal') || path.startsWith('/partner') || path.startsWith('/team'))) {
-    return databankOnbereikbaar(path)
+    return databankOnbereikbaar(path, 'inloggen')
   }
-  if (user === 'onbekend') user = null
+  // Vanaf hier vast (const), zodat het ook binnen de lezingen hieronder klopt.
+  const user: Wie | null = vastgesteld === 'onbekend' ? null : vastgesteld
 
   /** De 2FA-rij van deze sessie (twofa_sessies) — één opzoeking op de primaire sleutel. */
   const leesTweedeStap = (db: { from: (t: string) => any }): Promise<Lezing<SessieRij>> => // eslint-disable-line @typescript-eslint/no-explicit-any
     sessionId
-      ? lees<SessieRij>(db.from('twofa_sessies').select('user_id, verloopt_op').eq('session_id', sessionId).maybeSingle())
+      ? lees<SessieRij>(() => db.from('twofa_sessies').select('user_id, verloopt_op').eq('session_id', sessionId).maybeSingle())
       : Promise.resolve({ ok: true as const, data: null })
 
   // Uitgeschakelde features (lib/features.ts) centraal dichtzetten — voor
@@ -306,10 +314,10 @@ export async function updateSession(request: NextRequest) {
     const db = roleReader(supabase)
     // Rol en 2FA-sessie tegelijk opvragen (geen extra wachttijd).
     const [rol, stap] = await Promise.all([
-      lees<{ role?: string }>(db.from('user_roles').select('role').eq('user_id', user.id).limit(1).maybeSingle()),
+      lees<{ role?: string }>(() => db.from('user_roles').select('role').eq('user_id', user.id).limit(1).maybeSingle()),
       leesTweedeStap(db),
     ])
-    if (!rol.ok || !stap.ok) return databankOnbereikbaar(path)
+    if (!rol.ok || !stap.ok) return databankOnbereikbaar(path, 'rol/2fa (api)')
     const roleData = rol.data
 
     // Interne accounts moeten óók de tweestapsverificatie hebben doorlopen —
@@ -349,10 +357,10 @@ export async function updateSession(request: NextRequest) {
     }
 
     // Geen admin → enkel actieve werknemers, binnen hun modules.
-    const staffLezing = await lees<{ active?: boolean; permissions?: unknown; rol?: string | null }>(
+    const staffLezing = await lees<{ active?: boolean; permissions?: unknown; rol?: string | null }>(() =>
       db.from('staff_members').select('active, permissions, rol').eq('auth_user_id', user.id).maybeSingle(),
     )
-    if (!staffLezing.ok) return databankOnbereikbaar(path)
+    if (!staffLezing.ok) return databankOnbereikbaar(path, 'medewerker')
     const staff = staffLezing.data
     const activeStaff = !!staff && staff.active !== false
     if (!activeStaff) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -432,12 +440,12 @@ export async function updateSession(request: NextRequest) {
 
   // Fetch role (via service-role — zie roleReader hierboven)
   const db = roleReader(supabase)
-  const rolLezing = await lees<{ role?: string }>(
+  const rolLezing = await lees<{ role?: string }>(() =>
     db.from('user_roles').select('role').eq('user_id', user.id).limit(1).maybeSingle(),
   )
   // Geen rol kunnen lezen = niet weten of iemand admin is. Dan de deur dicht
   // houden en dat eerlijk zeggen, in plaats van 25 seconden blijven hangen.
-  if (!rolLezing.ok) return databankOnbereikbaar(path)
+  if (!rolLezing.ok) return databankOnbereikbaar(path, 'rol')
 
   let role = rolLezing.data?.role as string | undefined
 
@@ -447,10 +455,10 @@ export async function updateSession(request: NextRequest) {
   // de rol geen bekende non-employee is (bespaart een query voor admin/klant/partner).
   let staff: { active?: boolean; permissions?: string[]; name?: string | null; rol?: string | null } | null = null
   if (role !== 'admin' && role !== 'client' && role !== 'freelancer') {
-    const staffLezing = await lees<{ active?: boolean; permissions?: string[]; name?: string | null; rol?: string | null }>(
+    const staffLezing = await lees<{ active?: boolean; permissions?: string[]; name?: string | null; rol?: string | null }>(() =>
       db.from('staff_members').select('active, permissions, name, rol').eq('auth_user_id', user.id).maybeSingle(),
     )
-    if (!staffLezing.ok) return databankOnbereikbaar(path)
+    if (!staffLezing.ok) return databankOnbereikbaar(path, 'medewerker')
     staff = staffLezing.data
     if (staff && staff.active !== false) role = 'employee'
   }
@@ -459,7 +467,7 @@ export async function updateSession(request: NextRequest) {
   // in het Kantoor. Klanten en partners loggen gewoon met wachtwoord in.
   if ((role === 'admin' || role === 'employee') && (path.startsWith('/admin') || path.startsWith('/kantoor'))) {
     const stap = await leesTweedeStap(db)
-    if (!stap.ok) return databankOnbereikbaar(path)
+    if (!stap.ok) return databankOnbereikbaar(path, '2fa')
     const status = sessieStatus(stap.data, user.id, Date.now())
     // Door een admin (tijdelijk) vrijgesteld? Dan volstaat e-mail + wachtwoord.
     // Anders is de app-code verplicht (of eerst een app koppelen) — zie
@@ -488,21 +496,20 @@ export async function updateSession(request: NextRequest) {
    */
   if (path.startsWith('/kantoor')) {
     if (role === 'admin' || role === 'employee') return doorgeven({ userId: user.id, role })
-    const lidLezing = await lees<{ id: string }>(
-      db.from('kantoor_leden').select('id')
+    const lidLezing = await lees<{ id: string }>(() => db.from('kantoor_leden').select('id')
         .eq('auth_user_id', user.id).eq('actief', true).limit(1).maybeSingle(),
     )
-    if (!lidLezing.ok) return databankOnbereikbaar(path)
+    if (!lidLezing.ok) return databankOnbereikbaar(path, 'lid')
     if (lidLezing.data) return doorgeven()
     // Geen lidmaatschap op gebruikers-id? Dan kan de uitnodiging nog op het
     // e-mailadres staan (account net aangemaakt, koppeling nog niet gelegd).
-    const opEmail = user.email
-      ? await lees<{ id: string }>(
-          db.from('kantoor_leden').select('id')
-            .eq('email', user.email).eq('actief', true).limit(1).maybeSingle(),
+    const mail = user.email
+    const opEmail = mail
+      ? await lees<{ id: string }>(() => db.from('kantoor_leden').select('id')
+            .eq('email', mail).eq('actief', true).limit(1).maybeSingle(),
         )
       : { ok: true as const, data: null }
-    if (!opEmail.ok) return databankOnbereikbaar(path)
+    if (!opEmail.ok) return databankOnbereikbaar(path, 'lid')
     if (opEmail.data) return doorgeven()
     return NextResponse.redirect(new URL('/login', request.url))
   }
@@ -514,16 +521,17 @@ export async function updateSession(request: NextRequest) {
    * e-mailadres staan; de pagina legt die dan zelf (lib/personeel/server.ts).
    */
   if (path.startsWith('/team')) {
-    const lidLezing = await lees<{ actief?: boolean; account_status?: string }>(
+    const lidLezing = await lees<{ actief?: boolean; account_status?: string }>(() =>
       db.from('personeel').select('actief, account_status').eq('auth_user_id', user.id).limit(1).maybeSingle(),
     )
-    if (!lidLezing.ok) return databankOnbereikbaar(path)
+    if (!lidLezing.ok) return databankOnbereikbaar(path, 'lid')
     let lid = lidLezing.data
-    if (!lid && user.email) {
-      const opEmail = await lees<{ actief?: boolean; account_status?: string }>(
-        db.from('personeel').select('actief, account_status').ilike('email', user.email).is('auth_user_id', null).limit(1).maybeSingle(),
+    const mail = user.email
+    if (!lid && mail) {
+      const opEmail = await lees<{ actief?: boolean; account_status?: string }>(() =>
+        db.from('personeel').select('actief, account_status').ilike('email', mail).is('auth_user_id', null).limit(1).maybeSingle(),
       )
-      if (!opEmail.ok) return databankOnbereikbaar(path)
+      if (!opEmail.ok) return databankOnbereikbaar(path, 'lid')
       lid = opEmail.data
     }
     if (lid && lid.actief !== false && lid.account_status !== 'geblokkeerd') return doorgeven()
@@ -586,10 +594,10 @@ export async function updateSession(request: NextRequest) {
   // (portaal-API's) en in de RLS (policy clients_na_tweede_stap).
   if (path.startsWith('/portal')) {
     const [app, stap] = await Promise.all([
-      lees<{ actief?: boolean }>(db.from('user_totp').select('actief').eq('user_id', user.id).maybeSingle()),
+      lees<{ actief?: boolean }>(() => db.from('user_totp').select('actief').eq('user_id', user.id).maybeSingle()),
       leesTweedeStap(db),
     ])
-    if (!app.ok || !stap.ok) return databankOnbereikbaar(path)
+    if (!app.ok || !stap.ok) return databankOnbereikbaar(path, '2fa klant')
     const actie = klantStapActie(!!app.data?.actief, sessieStatus(stap.data, user.id, Date.now()))
     if (actie === 'verificatie') {
       const url = request.nextUrl.clone()
