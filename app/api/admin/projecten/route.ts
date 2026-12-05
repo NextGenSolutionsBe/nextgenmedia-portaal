@@ -127,7 +127,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, id: await nieuwProject(admin, { ...b, bedrijf }, t.door) })
     }
     // Tijd: de timer en eigen uren (de server kijkt per kaart na of je erop staat).
-    if (actie === 'tijd.stop') return NextResponse.json({ ok: true, gestopt: await stopTimer(admin, t.wie, b.minuten) })
+    if (actie === 'tijd.stop') return NextResponse.json({ ok: true, gestopt: await stopTimer(admin, t.wie, b.minuten, b.notitie) })
     if (actie === 'tijd.wijzig') { await wijzigUren(admin, String(b.regel_id ?? ''), b, t.wie); return NextResponse.json({ ok: true }) }
     if (actie === 'tijd.weg') { await haalUrenWeg(admin, String(b.regel_id ?? ''), t.wie); return NextResponse.json({ ok: true }) }
     if (actie === 'toevoegen') {

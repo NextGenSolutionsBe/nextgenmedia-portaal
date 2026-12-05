@@ -1,12 +1,13 @@
 'use client'
 
 import Link from 'next/link'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ChevronDown, Clock, Loader2, Pencil, PictureInPicture2, Play, Plus, RefreshCw, Square, Trash2, Unlink } from 'lucide-react'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
+import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { vraagLosmaken } from '@/components/admin/timer-pil'
-import { FACTURATIE_SOORTEN, TIMER_NAKIJKEN_MIN, duurTekst, klokTekst, lopendeMinuten, type FacturatieSoort } from '@/lib/uitvoering/tijd'
+import { FACTURATIE_SOORTEN, NOTITIE_MAX, TIMER_NAKIJKEN_MIN, duurTekst, klokTekst, lopendeMinuten, type FacturatieSoort } from '@/lib/uitvoering/tijd'
 import { leesDuur } from '@/lib/duur'
 import type { TijdData, UrenRegel, ProjectFactuurRij } from '@/lib/uitvoering/tijd-server'
 
@@ -69,6 +70,17 @@ export function TijdBlok({ kaartId, post, onGewijzigd }: { kaartId: string; post
   if (fout && !t) return <div className="rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-500">Tijd: {fout}</div>
   if (!t) return <div className="rounded-xl border border-gray-200 px-3 py-3 text-center text-gray-400"><Loader2 className="h-4 w-4 animate-spin mx-auto" /></div>
 
+  // Eigen regels (gestopt) waar nog niet bij staat wat je deed.
+  const zonderNotitie = t.uren.filter((u) => u.mijn && !(!u.eind_op && u.bron === 'timer' && u.minuten === null) && !u.notitie?.trim()).length
+  const bewaarNotitie = async (id: string, notitie: string): Promise<boolean> => {
+    try {
+      await post({ actie: 'tijd.wijzig', regel_id: id, notitie })
+      const n = notitie.trim() || null
+      setT((d) => d && ({ ...d, uren: d.uren.map((u) => (u.id === id ? { ...u, notitie: n } : u)) }))
+      return true
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt'); return false }
+  }
+
   const perPersoon = new Map<string, number>()
   for (const u of t.uren) perPersoon.set(u.wie_naam, (perPersoon.get(u.wie_naam) ?? 0) + (u.minuten ?? 0))
 
@@ -90,10 +102,15 @@ export function TijdBlok({ kaartId, post, onGewijzigd }: { kaartId: string; post
         </div>
         {!t.magLoggen && <p className="text-xs text-gray-500">Wie bij "Wie werkt eraan" staat, kan hier zijn uren bijhouden.</p>}
         {t.lopend && !hier && t.magLoggen && <p className="text-xs text-gray-500">Je timer loopt nu op {t.lopend.titel}. Start je hier, dan stopt die eerst.</p>}
-        {hier && <LopendeTimer startOp={hier.start_op} bezig={bezig}
+        {hier && <LopendeTimer key={hier.id} regelId={hier.id} startOp={hier.start_op} notitie={hier.notitie} project={hier.titel} bezig={bezig} post={post}
           onLos={() => vraagLosmaken({ lopend: { ...hier, bedrijf: 'nextgensolutions' }, metGeld: t.zaakvoerder })}
-          onStop={(minuten) => doe({ actie: 'tijd.stop', ...(minuten ? { minuten } : {}) }, 'Uren bewaard.')} />}
-        {hand && <HandUren soort={t.soort} bezig={bezig} onAnnuleer={() => setHand(false)} onBewaar={async (v) => { if (await doe({ actie: 'tijd.hand', id: kaartId, ...v }, 'Uren bewaard.')) setHand(false) }} />}
+          onStop={(minuten, notitie) => doe({ actie: 'tijd.stop', ...(minuten ? { minuten } : {}), ...(notitie ? { notitie } : {}) }, 'Uren bewaard.')} />}
+        {hand && <HandUren soort={t.soort} bezig={bezig} project={hier?.titel ?? null} onAnnuleer={() => setHand(false)} onBewaar={async (v) => { if (await doe({ actie: 'tijd.hand', id: kaartId, ...v }, 'Uren bewaard.')) setHand(false) }} />}
+        {zonderNotitie > 0 && (
+          <button type="button" onClick={() => setAlleUren(true)} className="block text-left text-xs font-semibold text-amber-800 hover:text-amber-950">
+            {zonderNotitie === 1 ? 'Bij 1 regel van jou staat nog niet wat je deed.' : `Bij ${zonderNotitie} regels van jou staat nog niet wat je deed.`}
+          </button>
+        )}
 
         {perPersoon.size > 1 && (
           <div className="flex flex-wrap gap-1.5">
@@ -105,7 +122,7 @@ export function TijdBlok({ kaartId, post, onGewijzigd }: { kaartId: string; post
         {t.uren.length > 0 && (
           <ul className="divide-y divide-gray-100 -mx-1">
             {/* Het blok staat bovenaan het venster: standaard enkel de laatste regels. */}
-            {t.uren.slice(0, alleUren ? 60 : 3).map((u) => <UrenRij key={u.id} u={u} soort={t.soort} mag={u.mijn || t.zaakvoerder} bezig={bezig} doe={doe} />)}
+            {t.uren.slice(0, alleUren ? 60 : 3).map((u) => <UrenRij key={u.id} u={u} soort={t.soort} mag={u.mijn || t.zaakvoerder} bezig={bezig} doe={doe} bewaarNotitie={bewaarNotitie} />)}
             {!alleUren && t.uren.length > 3 && (
               <li className="px-1 pt-2"><button type="button" onClick={() => setAlleUren(true)} className="text-xs font-semibold text-gray-700 hover:text-gray-900">Alle uren tonen ({t.uren.length})</button></li>
             )}
@@ -118,38 +135,98 @@ export function TijdBlok({ kaartId, post, onGewijzigd }: { kaartId: string; post
   )
 }
 
-function LopendeTimer({ startOp, bezig, onStop, onLos }: { startOp: string; bezig: boolean; onStop: (minuten?: number) => Promise<boolean>; onLos: () => void }) {
+/**
+ * De lopende timer op het project, met meteen eronder "Wat doe je?": typen of
+ * inspreken terwijl je werkt (bewaart vanzelf). Stop je zonder iets te zeggen,
+ * dan vraagt de timer eerst wat je deed.
+ */
+function LopendeTimer({ regelId, startOp, notitie, project, bezig, post, onStop, onLos }: {
+  regelId: string; startOp: string; notitie: string | null; project: string; bezig: boolean; post: Post
+  onStop: (minuten?: number, notitie?: string) => Promise<boolean>; onLos: () => void
+}) {
   const [nakijken, setNakijken] = useState<string | null>(null)
+  const [vraag, setVraag] = useState(false)
+  const [wat, setWat] = useState(notitie ?? '')
+  const [stand, setStand] = useState<'' | 'bewaren' | 'bewaard' | 'fout'>('')
+  const [spreekt, setSpreekt] = useState(false)
+  const bewaard = useRef(notitie ?? '')
+  const vak = useRef<HTMLTextAreaElement>(null)
   const minuten = lopendeMinuten(startOp)
+
+  const bewaar = useCallback(async (tekst: string) => {
+    if (tekst === bewaard.current) return
+    setStand('bewaren')
+    try { await post({ actie: 'tijd.wijzig', regel_id: regelId, notitie: tekst }); bewaard.current = tekst; setStand('bewaard') } catch { setStand('fout') }
+  }, [post, regelId])
+  // Venster dicht of timer elders gestopt: wat nog niet bewaard was, gaat alsnog mee.
+  const laatste = useRef(wat)
+  laatste.current = wat
+  useEffect(() => () => {
+    if (laatste.current !== bewaard.current) void post({ actie: 'tijd.wijzig', regel_id: regelId, notitie: laatste.current }).catch(() => {})
+  }, [post, regelId])
+  // Bewaart een seconde na het typen (niet terwijl je inspreekt).
+  useEffect(() => {
+    if (spreekt || wat === bewaard.current) return
+    const h = window.setTimeout(() => void bewaar(wat), 1000)
+    return () => window.clearTimeout(h)
+  }, [wat, spreekt, bewaar])
+
   const stop = () => {
     // Liep de timer heel lang (vergeten?), dan eerst vragen hoe lang er echt gewerkt werd.
-    if (minuten >= TIMER_NAKIJKEN_MIN) { setNakijken(duurTekst(minuten).replace(' ', '')); return }
-    void onStop()
+    if (minuten >= TIMER_NAKIJKEN_MIN) setNakijken(duurTekst(minuten).replace(' ', ''))
+    if (minuten >= TIMER_NAKIJKEN_MIN || !wat.trim()) { setVraag(true); window.setTimeout(() => vak.current?.focus(), 0); return }
+    void onStop(undefined, wat.trim())
   }
+  const bevestig = () => void onStop(nakijken !== null ? (leesMinuten(nakijken) ?? undefined) : undefined, wat.trim() || undefined)
+
   return (
-    <div className="rounded-lg bg-gray-900 text-white px-3 py-2 flex items-center gap-3 flex-wrap">
-      <span className="relative flex h-2.5 w-2.5"><span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60 animate-ping" /><span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" /></span>
-      <span className="font-mono text-lg tabular-nums">{klokTekst(startOp)}</span>
-      <span className="text-xs text-white/60">sinds {new Date(startOp).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}</span>
-      {nakijken === null ? (
-        <div className="ml-auto flex items-center gap-2">
-          <button type="button" onClick={onLos} title="De timer als klein venster boven al je vensters" className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 text-white px-3 py-1.5 text-sm font-semibold hover:bg-white/20"><PictureInPicture2 className="h-3.5 w-3.5" />Losmaken</button>
-          <button type="button" disabled={bezig} onClick={stop} className="inline-flex items-center gap-1.5 rounded-lg bg-white text-gray-900 px-3 py-1.5 text-sm font-semibold hover:bg-gray-100"><Square className="h-3.5 w-3.5 fill-current" />Stop</button>
+    <div className="rounded-lg overflow-hidden ring-1 ring-gray-900">
+      <div className="bg-gray-900 text-white px-3 py-2 flex items-center gap-3 flex-wrap">
+        <span className="relative flex h-2.5 w-2.5"><span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60 animate-ping" /><span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" /></span>
+        <span className="font-mono text-lg tabular-nums">{klokTekst(startOp)}</span>
+        <span className="text-xs text-white/60">sinds {new Date(startOp).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}</span>
+        {!vraag && (
+          <div className="ml-auto flex items-center gap-2">
+            <button type="button" onClick={onLos} title="De timer als klein venster boven al je vensters" className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 text-white px-3 py-1.5 text-sm font-semibold hover:bg-white/20"><PictureInPicture2 className="h-3.5 w-3.5" />Losmaken</button>
+            <button type="button" disabled={bezig} onClick={stop} className="inline-flex items-center gap-1.5 rounded-lg bg-white text-gray-900 px-3 py-1.5 text-sm font-semibold hover:bg-gray-100"><Square className="h-3.5 w-3.5 fill-current" />Stop</button>
+          </div>
+        )}
+      </div>
+      <div className="bg-white p-2.5 space-y-2">
+        <div className="flex items-start gap-2">
+          <textarea ref={vak} rows={2} value={wat} onChange={(e) => setWat(e.target.value)} onBlur={() => { if (!spreekt) void bewaar(wat) }}
+            maxLength={NOTITIE_MAX} aria-label="Wat doe je?"
+            placeholder={vraag ? 'Wat heb je gedaan?' : 'Wat doe je? Schrijf het erbij terwijl je werkt, het bewaart vanzelf.'}
+            className={`input-base text-sm flex-1 min-h-[56px] ${vraag && !wat.trim() ? 'ring-2 ring-amber-300' : ''}`} />
+          <DicteerKnop zet={setWat} context={project} klein onBezig={setSpreekt} />
         </div>
-      ) : (
-        <div className="basis-full flex items-center gap-2 flex-wrap text-sm">
-          <span className="text-white/80">De timer liep {duurTekst(minuten)}. Hoe lang werkte je echt?</span>
-          <input className="input-base !py-1 text-sm w-24 text-gray-900" value={nakijken} onChange={(e) => setNakijken(e.target.value)} aria-label="Hoe lang" />
-          <button type="button" disabled={bezig} onClick={() => void onStop(leesMinuten(nakijken) ?? undefined)} className="rounded-lg bg-white text-gray-900 px-3 py-1 font-semibold">Bewaren</button>
-          <button type="button" onClick={() => setNakijken(null)} className="text-white/70 hover:text-white">Annuleren</button>
-        </div>
-      )}
+        {!vraag && stand && (
+          <p className="text-[11px] text-gray-400">{stand === 'bewaren' ? 'Bewaren…' : stand === 'bewaard' ? 'Bewaard' : 'Niet bewaard, probeer opnieuw.'}</p>
+        )}
+        {vraag && (
+          <div className="space-y-2">
+            {nakijken !== null && (
+              <div className="flex items-center gap-2 flex-wrap text-sm">
+                <span className="text-gray-700">De timer liep {duurTekst(minuten)}. Hoe lang werkte je echt?</span>
+                <input className="input-base !py-1 text-sm w-24" value={nakijken} onChange={(e) => setNakijken(e.target.value)} aria-label="Hoe lang" />
+              </div>
+            )}
+            {!wat.trim() && <p className="text-xs text-gray-600">Schrijf erbij wat je deed, dan weet iedereen waar de tijd naartoe ging.</p>}
+            <div className="flex items-center gap-2 justify-end flex-wrap">
+              <button type="button" onClick={() => { setVraag(false); setNakijken(null) }} className="btn-secondary !py-1 text-sm">Verder werken</button>
+              <button type="button" disabled={bezig || (nakijken !== null && !leesMinuten(nakijken))} onClick={bevestig} className="btn-primary !py-1 text-sm">
+                <Square className="h-3.5 w-3.5 fill-current" />{wat.trim() ? 'Stoppen en bewaren' : 'Stoppen zonder notitie'}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   )
 }
 
-function HandUren({ soort, bezig, start, onBewaar, onAnnuleer }: {
-  soort: FacturatieSoort; bezig: boolean; start?: { datum: string; duur: string; notitie: string; factureerbaar: boolean }
+function HandUren({ soort, bezig, start, project, onBewaar, onAnnuleer }: {
+  soort: FacturatieSoort; bezig: boolean; start?: { datum: string; duur: string; notitie: string; factureerbaar: boolean }; project?: string | null
   onBewaar: (v: { datum: string; duur: string; notitie: string; factureerbaar: boolean }) => void; onAnnuleer: () => void
 }) {
   const [v, setV] = useState(start ?? { datum: vandaag(), duur: '', notitie: '', factureerbaar: true })
@@ -159,7 +236,11 @@ function HandUren({ soort, bezig, start, onBewaar, onAnnuleer }: {
       <div className="flex gap-2 flex-wrap">
         <input type="date" className="input-base !py-1.5 text-sm w-auto" max={vandaag()} value={v.datum} onChange={(e) => setV({ ...v, datum: e.target.value })} aria-label="Datum" />
         <input className="input-base !py-1.5 text-sm w-28" placeholder="1u30" value={v.duur} onChange={(e) => setV({ ...v, duur: e.target.value })} aria-label="Hoe lang" autoFocus={!start} />
-        <input className="input-base !py-1.5 text-sm flex-1 min-w-[160px]" placeholder="Waaraan (optioneel)" value={v.notitie} onChange={(e) => setV({ ...v, notitie: e.target.value })} aria-label="Notitie" />
+      </div>
+      <div className="flex items-start gap-2">
+        <textarea rows={2} className="input-base text-sm flex-1 min-h-[56px]" placeholder="Wat heb je gedaan?" maxLength={NOTITIE_MAX}
+          value={v.notitie} onChange={(e) => setV({ ...v, notitie: e.target.value })} aria-label="Wat heb je gedaan?" />
+        <DicteerKnop zet={(f) => setV((o) => ({ ...o, notitie: f(o.notitie) }))} context={project ?? null} klein />
       </div>
       <div className="flex items-center gap-3 flex-wrap">
         {soort === 'uren' && (
@@ -175,8 +256,12 @@ function HandUren({ soort, bezig, start, onBewaar, onAnnuleer }: {
   )
 }
 
-function UrenRij({ u, soort, mag, bezig, doe }: { u: UrenRegel; soort: FacturatieSoort; mag: boolean; bezig: boolean; doe: (b: Record<string, unknown>, ok?: string) => Promise<boolean> }) {
+function UrenRij({ u, soort, mag, bezig, doe, bewaarNotitie }: {
+  u: UrenRegel; soort: FacturatieSoort; mag: boolean; bezig: boolean
+  doe: (b: Record<string, unknown>, ok?: string) => Promise<boolean>; bewaarNotitie: (id: string, notitie: string) => Promise<boolean>
+}) {
   const [bewerk, setBewerk] = useState(false)
+  const [schrijf, setSchrijf] = useState(false)
   const loopt = !u.eind_op && u.bron === 'timer' && u.minuten === null
   const vast = u.opFactuur === 'verstuurd'
   if (bewerk) {
@@ -187,12 +272,29 @@ function UrenRij({ u, soort, mag, bezig, doe }: { u: UrenRegel; soort: Facturati
       </li>
     )
   }
+  if (schrijf) {
+    return (
+      <li className="px-1 py-2">
+        <NotitieInvoer start={u.notitie ?? ''} onAnnuleer={() => setSchrijf(false)}
+          onBewaar={async (n) => { if (await bewaarNotitie(u.id, n)) setSchrijf(false) }} />
+      </li>
+    )
+  }
+  // Wat je deed: aanklikbaar om aan te vullen of aan te passen (eigen regels, zaakvoerders alle).
+  const kanSchrijven = mag && !loopt
   return (
     <li className="px-1 py-1.5 flex items-center gap-2 text-sm group">
       <PersoonFoto naam={u.wie_naam} maat={18} />
       <span className="w-24 shrink-0 text-xs text-gray-500">{datumKort(u.datum)}</span>
       <span className="w-16 shrink-0 tabular-nums font-medium text-gray-900">{loopt ? 'loopt' : duurTekst(u.minuten ?? 0)}</span>
-      <span className="flex-1 min-w-0 truncate text-gray-600">{u.notitie || <span className="text-gray-400">{u.wie_naam.split(' ')[0]}</span>}</span>
+      {kanSchrijven ? (
+        <button type="button" onClick={() => setSchrijf(true)} title={u.notitie ?? 'Schrijf erbij wat je deed'}
+          className={`flex-1 min-w-0 truncate text-left ${u.notitie ? 'text-gray-600 hover:text-gray-900' : 'font-semibold text-amber-800 hover:text-amber-950'}`}>
+          {u.notitie || 'Wat heb je gedaan?'}
+        </button>
+      ) : (
+        <span className="flex-1 min-w-0 truncate text-gray-600" title={u.notitie ?? undefined}>{u.notitie || <span className="text-gray-400">{u.wie_naam.split(' ')[0]}</span>}</span>
+      )}
       {soort === 'uren' && !u.factureerbaar && <span className="status-badge bg-gray-100 text-gray-600">niet factureren</span>}
       {u.opFactuur === 'open' && <span className="status-badge bg-amber-50 text-amber-900">te factureren</span>}
       {vast && <span className="status-badge bg-emerald-50 text-emerald-800">gefactureerd</span>}
@@ -203,6 +305,27 @@ function UrenRij({ u, soort, mag, bezig, doe }: { u: UrenRegel; soort: Facturati
         </span>
       )}
     </li>
+  )
+}
+
+/** "Wat heb je gedaan?" bij een regel: typen of inspreken, Bewaren (of Cmd/Ctrl+Enter). */
+function NotitieInvoer({ start, onBewaar, onAnnuleer }: { start: string; onBewaar: (n: string) => void; onAnnuleer: () => void }) {
+  const [tekst, setTekst] = useState(start)
+  const [bezig, setBezig] = useState(false)
+  const bewaar = async () => { setBezig(true); try { await onBewaar(tekst) } finally { setBezig(false) } }
+  return (
+    <div className="rounded-lg bg-gray-50 p-2.5 space-y-2">
+      <div className="flex items-start gap-2">
+        <textarea rows={2} autoFocus className="input-base text-sm flex-1 min-h-[56px]" placeholder="Wat heb je gedaan?" maxLength={NOTITIE_MAX}
+          value={tekst} onChange={(e) => setTekst(e.target.value)} aria-label="Wat heb je gedaan?"
+          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void bewaar() } if (e.key === 'Escape') onAnnuleer() }} />
+        <DicteerKnop zet={setTekst} klein />
+      </div>
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={onAnnuleer} className="btn-secondary !py-1 text-sm">Annuleren</button>
+        <button type="button" disabled={bezig || tekst.trim() === start.trim()} onClick={() => void bewaar()} className="btn-primary !py-1 text-sm">Bewaren</button>
+      </div>
+    </div>
   )
 }
 
