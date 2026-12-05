@@ -10411,3 +10411,28 @@ ALTER TABLE public.project_facturen ENABLE ROW LEVEL SECURITY;
 -- Agenda → Pipeline (4 dec 2026): een agendataak aan een kaart hangen (opdracht_taken.ag_item_id).
 -- Enkel een index om snel te vinden bij welke kaart een taak hoort; niets aan de data.
 CREATE INDEX IF NOT EXISTS opdracht_taken_ag_item ON public.opdracht_taken (ag_item_id) WHERE ag_item_id IS NOT NULL;
+
+-- Bestanden in de agenda (5 dec 2026): pdf's, foto's, csv's en andere documenten (of een link)
+-- in een space, map of lijst, zodat die ook als mapje dienen. Bestanden in de privébucket
+-- agenda onder bestanden/<uuid>/<naam>; weghalen = verwijderd_op (het bestand blijft).
+CREATE TABLE IF NOT EXISTS public.ag_bestanden (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  space_id uuid REFERENCES public.ag_spaces(id) ON DELETE SET NULL,
+  map_id uuid REFERENCES public.ag_mappen(id) ON DELETE SET NULL,
+  lijst_id uuid REFERENCES public.ag_lijsten(id) ON DELETE SET NULL,
+  pad text,
+  url text,
+  naam text NOT NULL,
+  type text,
+  grootte bigint,
+  persoon_id uuid,
+  geupload_door text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  verwijderd_op timestamptz,
+  verwijderd_door text,
+  CONSTRAINT ag_bestanden_pad_of_url CHECK (pad IS NOT NULL OR url IS NOT NULL),
+  CONSTRAINT ag_bestanden_een_plek CHECK (num_nonnulls(space_id, map_id, lijst_id) <= 1)
+);
+CREATE INDEX IF NOT EXISTS ag_bestanden_actief_idx ON public.ag_bestanden (created_at) WHERE verwijderd_op IS NULL;
+ALTER TABLE public.ag_bestanden ENABLE ROW LEVEL SECURITY;

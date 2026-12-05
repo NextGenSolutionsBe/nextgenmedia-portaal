@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   ChevronLeft, ChevronRight, ChevronDown, Loader2, Plus, Printer, PanelLeft, Search, Tag, Building2, Eye, EyeOff, Mail, X, Users, List as ListIcon, Maximize2, Minimize2, Layers, Check, Mic, MoonStar,
-  CalendarRange, Repeat,
+  CalendarRange, Repeat, FolderOpen,
 } from 'lucide-react'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { zoekVeld } from '@/lib/zoekveld'
@@ -33,6 +33,7 @@ import { NaarVandaag } from './naar-vandaag'
 import { ControleBalk } from './controle-balk'
 import { ShootVenster } from './shoot-venster'
 import { PipelineBijNieuw, maakPipelineKaart } from './pipeline-keuze'
+import { BestandenVenster, bestandenVan, type Plek } from './bestanden'
 
 type Modus = Weergave | 'lijst'
 type Paneel = null | 'klaar' | 'prullenbak' | 'instellingen' | 'mail'
@@ -89,6 +90,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
   const [voorlopig, setVoorlopig] = useState<Item | null>(null)
   const laatstVerplaatst = useRef(new Map<string, number>())
   const [nieuw, setNieuw] = useState<NieuwMoment | null>(null)
+  const [bestandenOpen, setBestandenOpen] = useState(false)
   const [inspreek, setInspreek] = useState(false)
   const [afsluiten, setAfsluiten] = useState(false)
   // Teamagenda (verbeterplan fase 3): kolom per persoon (dag) of rij per persoon (week). Nooit standaard aan.
@@ -427,6 +429,9 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
   // Ik eerst, dan de zaakvoerders, dan de rest met een account.
   const rang = (id: string) => (id === boom.ik ? 0 : boom.zaakvoerders.includes(id) ? 1 : 2)
   const mensen = boom.personen.filter((p) => p.actief && p.user_id).sort((a, b) => rang(a.id) - rang(b.id) || a.naam.localeCompare(b.naam))
+  const plek: Plek | null = keuze && (keuze.soort === 'space' || keuze.soort === 'map' || keuze.soort === 'lijst') ? { soort: keuze.soort, id: keuze.id } : null
+  const aantalBestanden = plek ? bestandenVan(boom, plek).length : 0
+  const magBestanden = !!boom.rechten.toevoegen && !(plek?.soort === 'space' && boom.bedrijfVast)
   const titelKeuze = keuze && keuze.soort !== 'doc'
     ? keuze.soort === 'alles' ? ['All tasks'] : (keuze.soort === 'lijst' ? padVan(boom, keuze.id) : keuze.soort === 'map' ? [boom.mappen.find((m) => m.id === keuze.id)?.naam ?? 'Map'] : [boom.spaces.find((s) => s.id === keuze.id)?.naam ?? 'Space'])
     : null
@@ -464,7 +469,15 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
           <button type="button" onClick={() => { setToonBoom(!toonBoom); bewaarVoorkeur({ boom: !toonBoom }) }} aria-label={toonBoom ? 'Mappen verbergen' : 'Mappen tonen'} title={toonBoom ? 'Mappen verbergen' : 'Mappen tonen'} className={`order-1 h-9 w-9 shrink-0 rounded-lg border border-gray-200 bg-white flex items-center justify-center hover:border-gray-400 ${focusRing}`}><PanelLeft className="h-4 w-4" /></button>
           {/* Op de gsm enkel een titel als je een map of lijst koos (de knoppen hebben de plaats nodig). */}
           <div className={`min-w-0 md:flex-none md:mr-2 md:order-2 ${titelKeuze ? 'order-0 w-full md:w-auto' : 'hidden md:block'}`}>
-            <h1 className="text-xl font-bold text-gray-900 truncate">{titelKeuze ? titelKeuze[titelKeuze.length - 1] : keuze?.soort === 'doc' ? 'Document' : 'Agenda'}</h1>
+            <div className="flex items-center gap-2 min-w-0">
+              <h1 className="text-xl font-bold text-gray-900 truncate">{titelKeuze ? titelKeuze[titelKeuze.length - 1] : keuze?.soort === 'doc' ? 'Document' : 'Agenda'}</h1>
+              {/* Bestanden in deze space, map of lijst (5 dec 2026). */}
+              {plek && (aantalBestanden > 0 || magBestanden) && (
+                <button type="button" onClick={() => setBestandenOpen(true)} title="Bestanden en links in deze map" className={`shrink-0 inline-flex items-center gap-1 rounded-full border border-gray-200 bg-white h-7 px-2.5 text-xs font-semibold text-gray-700 hover:border-gray-400 ${focusRing}`}>
+                  <FolderOpen className="h-3.5 w-3.5" />{aantalBestanden ? `${aantalBestanden} bestand${aantalBestanden > 1 ? 'en' : ''}` : 'Bestanden'}
+                </button>
+              )}
+            </div>
             {titelKeuze && titelKeuze.length > 1 && <div className="text-xs text-gray-500 truncate">{titelKeuze.slice(0, -1).join(' › ')}</div>}
           </div>
           {keuze?.soort !== 'doc' && boom.rechten.toevoegen && (
@@ -642,6 +655,9 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
           onDoc={(id) => { setOpenItem(null); setKeuze({ soort: 'doc', id }) }}
           onGewijzigd={() => { if (modus === 'lijst') laadLijst(); else laadItems() }}
           onVerwijderd={(id) => { setOpenItem(null); setItems((l) => l?.filter((x) => x.id !== id) ?? null); setLijstItems((l) => l?.filter((x) => x.id !== id) ?? null) }} />
+      )}
+      {bestandenOpen && plek && titelKeuze && (
+        <BestandenVenster plek={plek} naam={titelKeuze[titelKeuze.length - 1]} boom={boom} onSluit={() => setBestandenOpen(false)} onVernieuw={laadBoom} />
       )}
       {afsluiten && <DagAfsluiten boom={boom} onSluit={() => { setAfsluiten(false); if (new URLSearchParams(window.location.search).get('afsluiten')) window.history.replaceState(null, '', window.location.pathname) }} onVernieuw={vernieuw} />}
       {nieuw && (

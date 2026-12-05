@@ -19,6 +19,8 @@ export type Space = { id: string; naam: string; kleur: string | null; prive: boo
 export type Map = { id: string; space_id: string; parent_id: string | null; naam: string; kleur: string | null; client_id: string | null; prive: boolean; volgorde: number; clickup_id: string | null; bedrijf?: string | null }
 export type Lijst = { id: string; space_id: string; map_id: string | null; naam: string; kleur: string | null; client_id: string | null; prive: boolean; volgorde: number; clickup_id: string | null }
 export type DocKort = { id: string; titel: string; space_id: string | null; map_id: string | null; lijst_id: string | null; prive: boolean; updated_at: string }
+/** Een bestand (of link) in een space, map of lijst (5 dec 2026): de boom als mapjes. */
+export type BestandKort = { id: string; naam: string; type: string | null; grootte: number | null; url: string | null; space_id: string | null; map_id: string | null; lijst_id: string | null; geupload_door: string | null; created_at: string }
 export type Boom = { spaces: Space[]; mappen: Map[]; lijsten: Lijst[]; docs: DocKort[] }
 
 export type Soort = 'taak' | 'meeting'

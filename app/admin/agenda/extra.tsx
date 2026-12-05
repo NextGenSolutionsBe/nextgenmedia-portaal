@@ -422,7 +422,7 @@ export function AfgevinktPaneel({ boom, onSluit, onOpen, onVernieuw }: { boom: B
 
 type Weg = { id: string; naam?: string; titel?: string; verwijderd_op: string | null; verwijderd_door: string | null; soort?: string }
 export function PrullenbakPaneel({ boom, onSluit, onVernieuw }: { boom: BoomData; onSluit: () => void; onVernieuw: () => void }) {
-  const [d, setD] = useState<{ spaces: Weg[]; mappen: Weg[]; lijsten: Weg[]; items: Weg[]; docs: Weg[] } | null>(null)
+  const [d, setD] = useState<{ spaces: Weg[]; mappen: Weg[]; lijsten: Weg[]; items: Weg[]; docs: Weg[]; bestanden?: Weg[] } | null>(null)
   const laad = useCallback(() => { api<typeof d>('/api/admin/agenda?prullenbak=1').then(setD).catch((e) => toast.error(e instanceof Error ? e.message : 'Laden mislukt')) }, [])
   useEffect(() => { laad() }, [laad])
   const zetTerug = async (body: Record<string, unknown>) => {
@@ -434,6 +434,7 @@ export function PrullenbakPaneel({ boom, onSluit, onVernieuw }: { boom: BoomData
     { titel: 'Lijsten', rijen: d.lijsten, body: (w) => ({ actie: 'container.herstel', soort: 'lijst', id: w.id }) },
     { titel: 'Taken en afspraken', rijen: d.items, body: (w) => ({ actie: 'item.herstel', id: w.id }) },
     { titel: 'Documenten', rijen: d.docs, body: (w) => ({ actie: 'doc.herstel', id: w.id }) },
+    { titel: 'Bestanden', rijen: d.bestanden ?? [], body: (w) => ({ actie: 'bestand.herstel', bestand_id: w.id }) },
   ] : []
   const leeg = d && groepen.every((g) => !g.rijen.length)
   return (

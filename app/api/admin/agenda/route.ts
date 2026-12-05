@@ -20,7 +20,7 @@ import { vinkShootAf, zetShootTeam, zetShootLijst, ShootFout } from '@/lib/shoot
 import { kaartVanItem, kaartenOmTeKoppelen, koppelItemAanKaart } from '@/lib/agenda/pipeline-server'
 import { magKaartZien } from '@/lib/bedrijven/afscherming-server'
 import {
-  kijkerVan, laadZicht, boomVoor, metToegewezen, meetingsInBereik, shootsInBereik, metMeetingStatus, itemsInBereik, itemZichtbaar, docZichtbaar, laadPersonen, laadLabels, alleRijen,
+  kijkerVan, laadZicht, boomVoor, metToegewezen, meetingsInBereik, shootsInBereik, metMeetingStatus, itemsInBereik, itemZichtbaar, docZichtbaar, bestandZichtbaar, laadPersonen, laadLabels, alleRijen,
   ITEM_VELDEN, type Kijker, type Zicht, type RuwItem,
 } from '@/lib/agenda/server'
 
@@ -37,6 +37,7 @@ export const maxDuration = 60
  *      ?klaar=1[&persoon=][&na=]  afgevinkte items, laatst afgevinkt eerst
  *      ?doc=<id> | ?prullenbak=1 | ?mail=1 | ?zoek=<tekst>
  *      ?kaarten=<tekst>           kaarten in de Pipeline om een taak aan te koppelen (recht Pipeline)
+ *      ?bestand=<id>[&download=1]  een bestand uit een space, map of lijst openen (kortlevende link)
  * POST { actie, ... }             zie onderaan
  */
 
@@ -86,6 +87,7 @@ export async function GET(req: NextRequest) {
     if (q.get('klaar')) return NextResponse.json(await afgevinkt(admin, k, q.get('persoon'), q.get('na'), q.get('q')))
     if (q.get('doc')) return NextResponse.json(await eenDoc(admin, k, q.get('doc')!))
     if (q.get('bijlage')) return await bijlageOpenen(admin, k, q.get('bijlage')!)
+    if (q.get('bestand')) return await bestandOpenen(admin, k, q.get('bestand')!, q.get('download') === '1')
     if (q.get('docbeeld')) return await docBeeldOpenen(admin, k, q.get('docbeeld')!)
     if (q.get('prullenbak')) return NextResponse.json(await prullenbak(admin, k))
     if (q.get('mail')) return NextResponse.json(await mailVoorstellen(admin, k))
@@ -331,9 +333,10 @@ async function prullenbak(admin: Admin, k: Kijker) {
   const spaces = weg(z.spaces as unknown as MetV[], z.zichtbaar.spaces)
   const mappen = weg(z.mappen as unknown as MetV[], z.zichtbaar.mappen)
   const lijsten = weg(z.lijsten as unknown as MetV[], z.zichtbaar.lijsten)
-  const [{ data: it }, { data: dc }] = await Promise.all([
+  const [{ data: it }, { data: dc }, bs] = await Promise.all([
     admin.from('ag_items').select(`${ITEM_VELDEN}, verwijderd_op, verwijderd_door`).not('verwijderd_op', 'is', null).order('verwijderd_op', { ascending: false }).limit(500),
     admin.from('ag_docs').select('id, titel, space_id, map_id, lijst_id, prive, eigenaar_id, kijkers, clickup_parent_id, verwijderd_op, verwijderd_door').not('verwijderd_op', 'is', null).order('verwijderd_op', { ascending: false }).limit(300),
+    admin.from('ag_bestanden').select('id, naam, space_id, map_id, lijst_id, verwijderd_op, verwijderd_door').not('verwijderd_op', 'is', null).order('verwijderd_op', { ascending: false }).limit(300),
   ])
   const ruw = (it ?? []) as unknown as (RuwItem & { verwijderd_door: string | null })[]
   const zichtbaar = await metToegewezen(admin, ruw, z)
@@ -343,6 +346,8 @@ async function prullenbak(admin: Admin, k: Kijker) {
     items: zichtbaar.map((i) => ({ id: i.id, titel: i.titel, soort: i.soort, lijst_id: i.lijst_id, verwijderd_op: per.get(i.id)?.verwijderd_op ?? null, verwijderd_door: per.get(i.id)?.verwijderd_door ?? null })),
     docs: ((dc ?? []) as { id: string; titel: string; space_id: string | null; map_id: string | null; lijst_id: string | null; prive: boolean; eigenaar_id: string | null; clickup_parent_id: string | null; verwijderd_op: string; verwijderd_door: string | null }[])
       .filter((d) => docZichtbaar(d, z)).map((d) => ({ id: d.id, titel: d.titel, verwijderd_op: d.verwijderd_op, verwijderd_door: d.verwijderd_door })),
+    bestanden: bs.error ? [] : ((bs.data ?? []) as { id: string; naam: string; space_id: string | null; map_id: string | null; lijst_id: string | null; verwijderd_op: string; verwijderd_door: string | null }[])
+      .filter((f) => bestandZichtbaar(f, z)).map((f) => ({ id: f.id, naam: f.naam, verwijderd_op: f.verwijderd_op, verwijderd_door: f.verwijderd_door })),
   }
 }
 
@@ -373,6 +378,8 @@ const ACTIE_RECHT: Record<string, Actie> = {
   'delen': 'bekijken', 'clickup.koppel': 'bekijken', 'clickup.ontkoppel': 'bekijken', 'clickup.nu': 'bekijken',
   'mail.plan': 'toevoegen', 'mail.negeer': 'bekijken', 'mail.terug': 'bekijken',
   'bijlage.upload': 'aanpassen', 'bijlage.bewaar': 'aanpassen', 'bijlage.verwijder': 'aanpassen', 'bijlage.link': 'aanpassen',
+  // Bestanden in een space, map of lijst (5 dec 2026): opladen = toevoegen, weghalen zoals een doc.
+  'bestand.upload': 'toevoegen', 'bestand.bewaar': 'toevoegen', 'bestand.link': 'toevoegen', 'bestand.wijzig': 'aanpassen', 'bestand.verwijder': 'verwijderen', 'bestand.herstel': 'verwijderen',
   'inspreek.lees': 'toevoegen',
   'meeting.klaar': 'aanpassen',
   // Shoots uit de Shoot planner (3 dec 2026): afvinken en wie erbij is, zoals bij een meeting.
@@ -399,6 +406,7 @@ export async function POST(req: NextRequest) {
     if (actie.startsWith('clickup.')) return NextResponse.json(await clickupActie(c, actie, b))
     if (actie.startsWith('mail.')) return NextResponse.json(await mailActie(c, actie, b))
     if (actie.startsWith('bijlage.')) return NextResponse.json(await bijlageActie(c, actie, b))
+    if (actie.startsWith('bestand.')) return NextResponse.json(await bestandActie(c, actie, b))
     if (actie === 'inspreek.lees') return NextResponse.json(await inspreekLees(c, b))
     if (actie === 'meeting.klaar') return NextResponse.json(await meetingKlaar(c, b))
     if (actie === 'shoot.klaar' || actie === 'shoot.wie' || actie === 'shoot.lijst') return NextResponse.json(await shootActie(c, actie, b))
@@ -912,6 +920,115 @@ async function bijlageActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     await zichtbaarItem(admin, z, bl.item_id)
     // Uit de taak, het bestand zelf blijft bewaard.
     await admin.from('ag_bijlagen').update({ verwijderd_op: nu(), verwijderd_door: k.naam }).eq('id', bl.id)
+    return { ok: true }
+  }
+  throw new Error('Onbekende actie')
+}
+
+// ── Bestanden in een space, map of lijst (5 dec 2026): de boom als mapjes ──
+
+type Plek = { space_id: string | null; map_id: string | null; lijst_id: string | null }
+
+/** Waar een bestand komt: een space, map of lijst die je ziet (anders een fout). */
+function plekVan(soort: unknown, id: unknown, z: Zicht): Plek {
+  if (!isUuid(id) || (soort !== 'space' && soort !== 'map' && soort !== 'lijst')) throw new Error('Kies een space, map of lijst.')
+  const plek: Plek = { space_id: soort === 'space' ? id : null, map_id: soort === 'map' ? id : null, lijst_id: soort === 'lijst' ? id : null }
+  if (!bestandZichtbaar(plek, z)) throw new Error('Deze plek bestaat niet (meer) of je ziet ze niet.')
+  return plek
+}
+
+async function zichtbaarBestand(admin: Admin, z: Zicht, id: unknown, metVerwijderd = false) {
+  if (!isUuid(id)) throw new Error('Onbekend bestand')
+  let q = admin.from('ag_bestanden').select('id, naam, pad, url, space_id, map_id, lijst_id, verwijderd_op').eq('id', id)
+  if (!metVerwijderd) q = q.is('verwijderd_op', null)
+  const { data } = await q.maybeSingle()
+  const f = data as ({ id: string; naam: string; pad: string | null; url: string | null; verwijderd_op: string | null } & Plek) | null
+  if (!f || !bestandZichtbaar(f, z)) throw new Error('Dit bestand bestaat niet meer.')
+  return f
+}
+
+/** Een bestand openen: een link van 2 minuten, enkel voor wie de plek ziet. */
+async function bestandOpenen(admin: Admin, k: Kijker, id: string, download: boolean) {
+  if (!isUuid(id)) return fout('Onbekend bestand')
+  const z = await laadZicht(admin, k)
+  let f
+  try { f = await zichtbaarBestand(admin, z, id) } catch { return fout('Dit bestand bestaat niet meer.', 404) }
+  if (!f.pad) {
+    const url = leesLink(f.url)
+    return url ? NextResponse.redirect(url) : fout('Deze link is niet geldig.', 400)
+  }
+  const { data, error } = await admin.storage.from(BIJLAGE_BUCKET).createSignedUrl(f.pad, 120, download ? { download: f.naam } : undefined)
+  if (error || !data?.signedUrl) return fout('Het bestand kon niet geopend worden.', 500)
+  return NextResponse.redirect(data.signedUrl)
+}
+
+async function bestandActie(c: Ctx, actie: string, b: Record<string, unknown>) {
+  const { admin, k } = c
+  const z = await laadZicht(admin, k)
+  if (actie === 'bestand.upload') {
+    plekVan(b.soort, b.id, z)
+    const naam = typeof b.naam === 'string' ? b.naam.trim() : ''
+    const grootte = Number(b.grootte)
+    if (!naam) throw new Error('Geen bestandsnaam.')
+    if (VERBODEN.test(naam)) throw new Error('Dit soort bestand kan niet (geen programma\'s of webpagina\'s).')
+    if (!Number.isFinite(grootte) || grootte <= 0) throw new Error('Leeg bestand.')
+    if (grootte > MAX_BIJLAGE) throw new Error(`Het bestand is groter dan ${MAX_BIJLAGE_MB} MB.`)
+    const pad = `bestanden/${crypto.randomUUID()}/${veiligeNaam(naam)}`
+    const { data, error } = await admin.storage.from(BIJLAGE_BUCKET).createSignedUploadUrl(pad)
+    if (error || !data?.token) throw new Error(error?.message ?? 'Uploadlink maken mislukt')
+    return { ok: true, pad, token: data.token, bucket: BIJLAGE_BUCKET }
+  }
+  if (actie === 'bestand.bewaar') {
+    const plek = plekVan(b.soort, b.id, z)
+    const pad = typeof b.pad === 'string' && /^bestanden\/[0-9a-f-]{36}\/[^/]+$/i.test(b.pad) ? b.pad : null
+    if (!pad) throw new Error('Laad het bestand eerst op.')
+    // Nooit twee keer hetzelfde bestand bewaren.
+    const { data: al } = await admin.from('ag_bestanden').select('id').eq('pad', pad).maybeSingle()
+    if (al) return { ok: true, id: (al as { id: string }).id }
+    const map = pad.split('/').slice(0, 2).join('/')
+    const { data: lijst } = await admin.storage.from(BIJLAGE_BUCKET).list(map, { limit: 5 })
+    const bestand = (lijst ?? []).find((f) => `${map}/${f.name}` === pad)
+    if (!bestand) throw new Error('Het bestand is niet (volledig) opgeladen. Probeer opnieuw.')
+    const naam = typeof b.naam === 'string' && b.naam.trim() ? b.naam.trim().slice(0, 200) : pad.split('/').pop()!
+    const { data, error } = await admin.from('ag_bestanden').insert({
+      ...plek, pad, naam, type: typeof b.type === 'string' && b.type ? b.type.slice(0, 120) : null,
+      grootte: Number((bestand.metadata as { size?: number } | null)?.size ?? b.grootte) || null, persoon_id: k.persoonId, geupload_door: k.naam,
+    }).select('id').single()
+    if (error) throw new Error(/ag_bestanden/.test(error.message) ? 'Bestanden in mappen zijn nog niet klaar in de databank.' : error.message)
+    return { ok: true, id: data?.id }
+  }
+  if (actie === 'bestand.link') {
+    const plek = plekVan(b.soort, b.id, z)
+    const url = leesLink(b.url)
+    if (!url) throw new Error('Dat is geen geldige link. Begin met https:// of www.')
+    const { data, error } = await admin.from('ag_bestanden').insert({
+      ...plek, pad: null, url, naam: linkTitel(url, b.naam), type: 'link', grootte: null, persoon_id: k.persoonId, geupload_door: k.naam,
+    }).select('id').single()
+    if (error) throw new Error(error.message)
+    return { ok: true, id: data?.id }
+  }
+  if (actie === 'bestand.wijzig') {
+    // Naam aanpassen of naar een andere space, map of lijst slepen.
+    const f = await zichtbaarBestand(admin, z, b.bestand_id)
+    const upd: Record<string, unknown> = { updated_at: nu() }
+    if (typeof b.naam === 'string') {
+      const n = b.naam.replace(/\s+/g, ' ').trim().slice(0, 200)
+      if (!n) throw new Error('Geef het bestand een naam.')
+      upd.naam = n
+    }
+    if (b.soort !== undefined || b.id !== undefined) Object.assign(upd, plekVan(b.soort, b.id, z))
+    await admin.from('ag_bestanden').update(upd).eq('id', f.id)
+    return { ok: true, vorige: { soort: f.lijst_id ? 'lijst' : f.map_id ? 'map' : 'space', id: f.lijst_id ?? f.map_id ?? f.space_id } }
+  }
+  if (actie === 'bestand.verwijder') {
+    // Uit de map; het bestand zelf blijft bewaard (terug te zetten in de prullenbak).
+    const f = await zichtbaarBestand(admin, z, b.bestand_id)
+    await admin.from('ag_bestanden').update({ verwijderd_op: nu(), verwijderd_door: k.naam }).eq('id', f.id)
+    return { ok: true }
+  }
+  if (actie === 'bestand.herstel') {
+    const f = await zichtbaarBestand(admin, z, b.bestand_id, true)
+    await admin.from('ag_bestanden').update({ verwijderd_op: null, verwijderd_door: null }).eq('id', f.id)
     return { ok: true }
   }
   throw new Error('Onbekende actie')
