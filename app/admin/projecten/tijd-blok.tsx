@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { ChevronDown, Clock, Loader2, Pencil, PictureInPicture2, Play, Plus, RefreshCw, Square, Trash2, Unlink } from 'lucide-react'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
+import { UrenExcel } from '@/components/admin/uren-excel'
 import { vraagLosmaken } from '@/components/admin/timer-pil'
 import { FACTURATIE_SOORTEN, NOTITIE_MAX, TIMER_NAKIJKEN_MIN, duurTekst, klokTekst, lopendeMinuten, type FacturatieSoort } from '@/lib/uitvoering/tijd'
 import { leesDuur } from '@/lib/duur'
@@ -92,6 +93,7 @@ export function TijdBlok({ kaartId, post, onGewijzigd }: { kaartId: string; post
           <span className="text-sm font-semibold text-gray-900">Tijd</span>
           <span className="text-sm text-gray-500">{t.totaalMinuten ? `${duurTekst(t.totaalMinuten)} in totaal` : 'nog geen uren'}</span>
           <div className="ml-auto flex items-center gap-2 flex-wrap">
+            <UrenExcel zaakvoerder={t.zaakvoerder} standaard="week" />
             {t.magLoggen && !hier && (
               <button type="button" disabled={bezig} onClick={() => void doe({ actie: 'tijd.start', id: kaartId }, 'Timer loopt.')} className="btn-primary !py-1.5 text-sm">
                 <Play className="h-4 w-4" />Start timer

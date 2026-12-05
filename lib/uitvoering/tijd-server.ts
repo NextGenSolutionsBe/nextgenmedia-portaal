@@ -13,6 +13,9 @@ import {
   type Uurkost, type Rendabiliteit, type FacturatieSoort, type UurFactuur, type FactuurStand, type TimerGeld,
 } from './tijd'
 import { UitvoeringFout } from './server'
+import { lopendeMinuten } from './tijd'
+import { urenWerkmap, type Periode, type ExportRegel } from './uren-export'
+import type { Werkmap } from '@/lib/excel/spec'
 
 /**
  * Tijd en rendabiliteit per project (4 dec 2026), regels in tijd.ts.
@@ -640,4 +643,48 @@ export async function overzicht(admin: Admin, bedrijf: string, ik: Ik): Promise<
     for (const d of deel) if (d) uit.push(d)
   }
   return uit
+}
+
+// ── Uren als Excel (5 dec 2026) ──────────────────────────────────────────────
+
+/**
+ * De uren van een periode als werkmap. Iedereen krijgt zijn eigen uren; een
+ * zaakvoerder kan ook die van het hele team vragen (`iedereen`), dan enkel van
+ * de borden die hij ziet (`mag`). Niets wordt gewijzigd.
+ */
+export async function urenExport(admin: Admin, ik: Ik, periode: Periode, iedereen: boolean, mag: (bedrijf: string) => boolean): Promise<Werkmap> {
+  const team = iedereen && ik.zaakvoerder
+  type Rij = UrenDb
+  const rijen: Rij[] = []
+  for (let van = 0; van < 20_000; van += 1000) {
+    let q = admin.from('project_uren').select(UREN).is('verwijderd_op', null).gte('datum', periode.van).lte('datum', periode.tot)
+    if (!team) q = q.eq('user_id', ik.userId)
+    const { data, error } = await q.order('datum').order('id').range(van, van + 999)
+    if (error) throw new Error(error.message)
+    rijen.push(...((data ?? []) as Rij[]))
+    if (!data || data.length < 1000) break
+  }
+  // De projecten erbij, per 150 tegelijk.
+  const ids = [...new Set(rijen.map((r) => r.kaart_id))]
+  const kaarten = new Map<string, { titel: string; klant_naam: string | null; bedrijf: string }>()
+  const stukken: string[][] = []
+  for (let i = 0; i < ids.length; i += 150) stukken.push(ids.slice(i, i + 150))
+  await Promise.all(stukken.map(async (s) => {
+    const { data } = await admin.from('uitvoering_kaarten').select('id, titel, klant_naam, bedrijf').in('id', s)
+    for (const k of (data ?? []) as { id: string; titel: string; klant_naam: string | null; bedrijf: string }[]) kaarten.set(k.id, k)
+  }))
+  const nuMs = Date.now()
+  const regels: ExportRegel[] = []
+  for (const r of rijen) {
+    const k = kaarten.get(r.kaart_id)
+    const bedrijf = k?.bedrijf ?? 'nextgensolutions'
+    if (team && !mag(bedrijf)) continue
+    const lopend = r.bron === 'timer' && !r.eind_op && r.minuten === null && !!r.start_op
+    regels.push({
+      datum: r.datum, wie: r.wie_naam, klant: k?.klant_naam ?? null, project: k?.titel ?? 'Project', bedrijf,
+      start_op: r.start_op, eind_op: r.eind_op, minuten: lopend ? lopendeMinuten(r.start_op!, nuMs) : Number(r.minuten ?? 0),
+      notitie: r.notitie, factureerbaar: r.factureerbaar, bron: r.bron, lopend, opFactuur: !!r.factuur_id,
+    })
+  }
+  return urenWerkmap({ periode, regels, iedereen: team, wie: ik.naam || ik.email || 'Mijn uren' })
 }
