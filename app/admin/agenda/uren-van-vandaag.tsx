@@ -9,6 +9,7 @@ import { dagStand, duurTekst, lopendeMinuten, TIMER_NAKIJKEN_MIN, NOTITIE_MAX } 
 import { leesDuur } from '@/lib/duur'
 import type { MijnDag, DagRegel } from '@/lib/uitvoering/tijd-server'
 import { focusRing } from './gedeeld'
+import { UrenExcel } from '@/components/admin/uren-excel'
 
 const uurVan = (iso: string) => new Date(iso).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })
 
@@ -27,7 +28,7 @@ const timerVeranderd = () => { try { window.dispatchEvent(new Event('ngm-timer')
  * deed. Enkel je eigen uren; wie Projecten niet ziet, krijgt dit blok niet.
  */
 export function UrenVanVandaag({ onGewijzigd }: { onGewijzigd: () => void }) {
-  const [data, setData] = useState<MijnDag | null>(null)
+  const [data, setData] = useState<(MijnDag & { zaakvoerder?: boolean }) | null>(null)
   const [geenToegang, setGeenToegang] = useState(false)
   const [, tik] = useState(0)
 
@@ -61,11 +62,14 @@ export function UrenVanVandaag({ onGewijzigd }: { onGewijzigd: () => void }) {
         <div className="label-mono text-[10px] uppercase text-gray-500">
           Je uren van vandaag{stand.regels ? ` · ${duurTekst(stand.minuten)}` : ''}
         </div>
-        {stand.regels > 0 && (
-          <div className={`text-xs ${stand.beschreven === stand.regels ? 'text-gray-500' : 'font-semibold text-gray-800'}`}>
-            {stand.beschreven === stand.regels ? 'Alles beschreven' : `${stand.beschreven} van ${stand.regels} beschreven`}
-          </div>
-        )}
+        <div className="flex items-center gap-2">
+          {stand.regels > 0 && (
+            <div className={`text-xs ${stand.beschreven === stand.regels ? 'text-gray-500' : 'font-semibold text-gray-800'}`}>
+              {stand.beschreven === stand.regels ? 'Alles beschreven' : `${stand.beschreven} van ${stand.regels} beschreven`}
+            </div>
+          )}
+          <UrenExcel zaakvoerder={!!data.zaakvoerder} />
+        </div>
       </div>
       {!data.regels.length && (
         <p className="rounded-xl border border-dashed border-gray-200 px-4 py-3 text-sm text-gray-500">Vandaag liep er geen timer. Werkte je toch aan een project? Voeg het hieronder toe.</p>

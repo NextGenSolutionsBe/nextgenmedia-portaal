@@ -10,6 +10,7 @@ import { NaarBody } from './naar-body'
 import { TimerWidget, openLosVenster, type LopendeTimer } from './timer-widget'
 import { TIMER_NAKIJKEN_MIN, duurTekst, klokTekst, lopendeMinuten, type TimerGeld } from '@/lib/uitvoering/tijd'
 import { leesDuur } from '@/lib/duur'
+import { UrenExcel } from './uren-excel'
 
 /**
  * De lopende timer bovenaan elke pagina (4 dec 2026): zo zie je altijd dat hij
@@ -32,6 +33,7 @@ export function TimerPil() {
   const router = useRouter()
   const [lopend, setLopend] = useState<Lopend | null>(null)
   const [geld, setGeld] = useState<TimerGeld | null>(null)
+  const [zaakvoerder, setZaakvoerder] = useState(false)
   const [nakijken, setNakijken] = useState<string | null>(null)
   const [bezig, setBezig] = useState(false)
   // Het losse venster (Picture-in-Picture), zolang het openstaat.
@@ -45,6 +47,7 @@ export function TimerPil() {
       const j = await r.json().catch(() => ({}))
       setLopend((j.lopend as Lopend | null) ?? null)
       setGeld((j.geld as TimerGeld | null) ?? null)
+      setZaakvoerder(!!j.zaakvoerder)
     } catch { /* geen verbinding: niets tonen */ }
   }, [])
   useEffect(() => {
@@ -117,6 +120,7 @@ export function TimerPil() {
         <button type="button" aria-label="Timer losmaken" title="Losmaken: de timer als klein venster boven al je vensters"
           onClick={() => void losmaken()}
           className="h-7 w-7 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"><PictureInPicture2 className="h-3.5 w-3.5" /></button>
+        <UrenExcel knop="donker" zaakvoerder={zaakvoerder} />
       </span>
       {los && createPortal(
         <TimerWidget lopend={lopend} geld={geld} win={los} bezig={bezig}
