@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import { Check, Search, X, Folder, List as ListIcon, ChevronRight, Plus } from 'lucide-react'
 import { PersoonFoto, PersoonKnop } from '@/components/admin/persoon-foto'
 import { zoekVeld } from '@/lib/zoekveld'
-import type { Persoon, Label, Space, Map as AgMap, Lijst, DocKort, Item, KleurContext } from '@/lib/agenda/model'
+import type { Persoon, Label, Space, Map as AgMap, Lijst, DocKort, BestandKort, Item, KleurContext } from '@/lib/agenda/model'
 import { PALET, mapKleur, isKleur } from '@/lib/agenda/model'
 import { stelLabelVoor, labelInvoerVoor, klantNamenVoorLabels } from '@/lib/agenda/label-voorstel'
 
@@ -20,6 +20,8 @@ export type BoomData = {
   /** De takenlijst per bedrijf (2 dec 2026): standaard bij Nieuwe taak in de weergave Media of Solutions. */
   bedrijfLijsten?: Record<string, string | null>; bedrijfVast?: string | null
   spaces: Space[]; mappen: AgMap[]; lijsten: LijstMetStatus[]; docs: DocKort[]
+  /** Bestanden in een space, map of lijst (5 dec 2026). */
+  bestanden?: BestandKort[]
   leden: Record<string, string[]>
   personen: Persoon[]; zaakvoerders: string[]; labels: Label[]; klanten: Klant[]; klantKleuren: Record<string, string>
   deelIkMet: string[]; zieIkVan: string[]

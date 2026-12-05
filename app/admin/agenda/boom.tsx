@@ -1,16 +1,17 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
-  ChevronRight, Folder, List as ListIcon, FileText, Lock, MoreHorizontal, Plus, CalendarDays, Trash2, CheckCheck, Settings2, Mail, Search, Pencil, Palette, Building2, LockOpen, FolderPlus, ListPlus, FilePlus, ListChecks, Minimize2, Briefcase,
+  ChevronRight, Folder, List as ListIcon, FileText, Lock, MoreHorizontal, Plus, CalendarDays, Trash2, CheckCheck, Settings2, Mail, Search, Pencil, Palette, Building2, LockOpen, FolderPlus, ListPlus, FilePlus, ListChecks, Minimize2, Briefcase, Upload, FolderOpen,
 } from 'lucide-react'
 import { Modal } from '@/app/admin/materiaal/dialogen'
 import { zoekVeld } from '@/lib/zoekveld'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { actie, Popover, KleurKeuze, PersonenLijst, Schakel, MapIcoon, donkerder, kleurVanMap, focusRing, type BoomData, type AgMap } from './gedeeld'
 import { KlantLijst } from './item-venster'
-import { BEDRIJF_KLEUR } from '@/lib/agenda/model'
+import { BEDRIJF_KLEUR, type BestandKort } from '@/lib/agenda/model'
+import { BestandIcoon, BestandenVenster, bestandUrl, bestandenVan, haalBestandWeg, laadBestandenOp, type Plek } from './bestanden'
 
 const BEDRIJF_NAMEN: Record<string, string> = { nextgenmedia: 'NextGenMedia', nextgensolutions: 'NextGenSolutions', algemeen: 'Algemeen' }
 
@@ -21,19 +22,21 @@ type Soort = 'space' | 'map' | 'lijst'
 const OPEN_SLEUTEL = 'ngm-agenda-boom'
 
 // ── Slepen in de boom: docs, lijsten en mappen verplaatsen, taken naar een lijst ──
-type Sleepbaar = { soort: 'doc' | 'lijst' | 'map'; id: string; naam: string }
+type Sleepbaar = { soort: 'doc' | 'lijst' | 'map' | 'bestand'; id: string; naam: string }
 const SLEEP_TYPE = 'text/agenda-boom'
 function zetSleep(e: React.DragEvent, s: Sleepbaar) {
   e.stopPropagation()
   e.dataTransfer.setData(SLEEP_TYPE, JSON.stringify(s))
   e.dataTransfer.effectAllowed = 'move'
 }
-/** Wat mag waarin: een doc overal, een lijst in een map of space, een map in een map of space, een taak in een lijst. */
+/** Wat mag waarin: een doc of bestand overal, een lijst in een map of space, een map in een map of space, een taak in een lijst. */
 function aanvaardt(doel: Soort, e: React.DragEvent): boolean {
   const t = e.dataTransfer.types
   if (t.includes('text/agenda-item')) return doel === 'lijst'
   return t.includes(SLEEP_TYPE)
 }
+/** Bestanden van de computer (niet iets uit de agenda zelf). */
+const zijnBestanden = (e: React.DragEvent) => e.dataTransfer.types.includes('Files') && !e.dataTransfer.types.includes(SLEEP_TYPE) && !e.dataTransfer.types.includes('text/agenda-item')
 async function laatVallen(e: React.DragEvent, doel: { soort: Soort; id: string; naam: string }, boom: BoomData, onVernieuw: () => void) {
   e.preventDefault()
   e.stopPropagation()
@@ -50,6 +53,13 @@ async function laatVallen(e: React.DragEvent, doel: { soort: Soort; id: string; 
     if (!ruw) return
     const s = JSON.parse(ruw) as Sleepbaar
     if (s.id === doel.id) return
+    if (s.soort === 'bestand') {
+      const r = await actie<{ ok: true; vorige?: { soort: string; id: string | null } }>({ actie: 'bestand.wijzig', bestand_id: s.id, soort: doel.soort, id: doel.id })
+      onVernieuw()
+      const v = r.vorige
+      toast.success(`"${s.naam}" staat nu in ${doel.naam}`, v?.id ? { action: { label: 'Ongedaan maken', onClick: () => { actie({ actie: 'bestand.wijzig', bestand_id: s.id, soort: v.soort, id: v.id }).then(onVernieuw).catch(() => toast.error('Terugzetten mislukt')) } } } : undefined)
+      return
+    }
     const sleutel = doel.soort === 'space' ? 'space_id' : doel.soort === 'map' ? 'map_id' : 'lijst_id'
     if (s.soort === 'doc') {
       const d = boom.docs.find((x) => x.id === s.id)
@@ -87,6 +97,15 @@ export function Boom({ boom, keuze, groot = false, onKies, onVernieuw, onPaneel,
   const [q, setQ] = useState('')
   const [naam, setNaam] = useState<null | { titel: string; waarde: string; onBewaar: (n: string) => Promise<void> }>(null)
   const [spaceVenster, setSpaceVenster] = useState<null | { id?: string }>(null)
+  const [bestandenVenster, setBestandenVenster] = useState<null | { plek: Plek; naam: string }>(null)
+  // Na het opladen in een dichte map: openklappen zodat je het bestand ziet.
+  const zetOpen = (id: string) => setOpen((o) => {
+    if (o.has(id)) return o
+    const n = new Set([...o, id])
+    try { localStorage.setItem(OPEN_SLEUTEL, JSON.stringify([...n])) } catch { /* */ }
+    return n
+  })
+  const bestandenProps: BestandenProps = { zetOpen, onBestanden: (plek, naam) => setBestandenVenster({ plek, naam }) }
   useEffect(() => { try { setOpen(new Set(JSON.parse(localStorage.getItem(OPEN_SLEUTEL) ?? '[]'))) } catch { /* */ } }, [])
   const wissel = (id: string) => setOpen((o) => {
     const n = new Set(o)
@@ -129,6 +148,13 @@ export function Boom({ boom, keuze, groot = false, onKies, onVernieuw, onPaneel,
       else if (d.map_id) { const m = mapVan.get(d.map_id); if (m) { ok.add(m.id); markeerOuders(m.parent_id, m.space_id) } }
       else if (d.space_id) ok.add(d.space_id)
     }
+    for (const f of boom.bestanden ?? []) if (f.naam.toLowerCase().includes(z)) {
+      ok.add(f.id)
+      const l = f.lijst_id ? boom.lijsten.find((x) => x.id === f.lijst_id) : null
+      if (l) { ok.add(l.id); markeerOuders(l.map_id, l.space_id) }
+      else if (f.map_id) { const m = mapVan.get(f.map_id); if (m) { ok.add(m.id); markeerOuders(m.parent_id, m.space_id) } }
+      else if (f.space_id) ok.add(f.space_id)
+    }
     return ok
   }, [zoekt, z, boom])
   const isOpen = (id: string) => zoekt || open.has(id)
@@ -168,7 +194,7 @@ export function Boom({ boom, keuze, groot = false, onKies, onVernieuw, onPaneel,
         )}
         {boom.spaces.filter((s) => toon(s.id)).map((s) => (
           <div key={s.id} className="mb-1">
-            <Rij diepte={0} soort="space" id={s.id} naam={s.naam} kleur={s.kleur} eigenKleur={s.kleur} verantwoordelijke={s.verantwoordelijke_id ?? null} onToegang={() => setSpaceVenster({ id: s.id })} prive={s.prive || !!boom.leden[`space:${s.id}`]} open={isOpen(s.id)} onWissel={() => wissel(s.id)}
+            <Rij diepte={0} soort="space" id={s.id} naam={s.naam} kleur={s.kleur} eigenKleur={s.kleur} verantwoordelijke={s.verantwoordelijke_id ?? null} onToegang={() => setSpaceVenster({ id: s.id })} prive={s.prive || !!boom.leden[`space:${s.id}`]} open={isOpen(s.id)} onWissel={() => wissel(s.id)} bp={bestandenProps}
               gekozen={keuze?.soort === 'space' && keuze.id === s.id} onKies={() => onKies({ soort: 'space', id: s.id })} boom={boom} onVernieuw={onVernieuw}
               menu={{
                 nieuweMap: mag.toevoegen ? () => maak('map', { space_id: s.id }, `Nieuwe map in ${s.naam}`) : undefined,
@@ -179,12 +205,13 @@ export function Boom({ boom, keuze, groot = false, onKies, onVernieuw, onPaneel,
             {isOpen(s.id) && (
               <div>
                 {boom.mappen.filter((m) => m.space_id === s.id && !m.parent_id && toon(m.id)).map((m) => (
-                  <MapTak key={m.id} m={m} diepte={1} boom={boom} keuze={keuze} isOpen={isOpen} toon={toon} wissel={wissel} onKies={onKies} maak={maak} setNaam={setNaam} onVernieuw={onVernieuw} onNieuwDoc={onNieuwDoc} />
+                  <MapTak key={m.id} m={m} diepte={1} boom={boom} keuze={keuze} isOpen={isOpen} toon={toon} wissel={wissel} onKies={onKies} maak={maak} setNaam={setNaam} onVernieuw={onVernieuw} onNieuwDoc={onNieuwDoc} bp={bestandenProps} />
                 ))}
                 {boom.lijsten.filter((l) => l.space_id === s.id && !l.map_id && toon(l.id)).map((l) => (
-                  <LijstTak key={l.id} l={l} diepte={1} boom={boom} keuze={keuze} isOpen={isOpen} toon={toon} wissel={wissel} onKies={onKies} setNaam={setNaam} onVernieuw={onVernieuw} onNieuwDoc={onNieuwDoc} />
+                  <LijstTak key={l.id} l={l} diepte={1} boom={boom} keuze={keuze} isOpen={isOpen} toon={toon} wissel={wissel} onKies={onKies} setNaam={setNaam} onVernieuw={onVernieuw} onNieuwDoc={onNieuwDoc} bp={bestandenProps} />
                 ))}
                 {boom.docs.filter((d) => d.space_id === s.id && !d.map_id && !d.lijst_id && toon(d.id)).map((d) => <DocRij key={d.id} d={d} diepte={1} gekozen={keuze?.soort === 'doc' && keuze.id === d.id} onKies={onKies} />)}
+                {bestandenVan(boom, { soort: 'space', id: s.id }).filter((f) => toon(f.id)).map((f) => <BestandRij key={f.id} f={f} diepte={1} boom={boom} onVernieuw={onVernieuw} />)}
               </div>
             )}
           </div>
@@ -206,6 +233,7 @@ export function Boom({ boom, keuze, groot = false, onKies, onVernieuw, onPaneel,
         <VoetKnop onClick={() => onPaneel('instellingen')} icoon={<Settings2 className="h-3.5 w-3.5" />}>Instellingen</VoetKnop>
       </div>
       {naam && <NaamVenster titel={naam.titel} waarde={naam.waarde} onSluit={() => setNaam(null)} onBewaar={async (n) => { await naam.onBewaar(n); setNaam(null) }} />}
+      {bestandenVenster && <BestandenVenster plek={bestandenVenster.plek} naam={bestandenVenster.naam} boom={boom} onSluit={() => setBestandenVenster(null)} onVernieuw={onVernieuw} />}
       {spaceVenster && <SpaceVenster boom={boom} id={spaceVenster.id} onSluit={() => setSpaceVenster(null)} onKlaar={(id) => { setSpaceVenster(null); onVernieuw(); if (id) { setOpen((o) => new Set([...o, id])); onKies({ soort: 'space', id }) } }} />}
     </nav>
   )
@@ -221,16 +249,18 @@ function VoetKnop({ onClick, icoon, children, teller }: { onClick: () => void; i
 }
 
 type NaamZetter = (n: { titel: string; waarde: string; onBewaar: (n: string) => Promise<void> }) => void
+/** Bestanden in de boom: een map openklappen na het opladen, en het venster met alle bestanden openen. */
+type BestandenProps = { zetOpen: (id: string) => void; onBestanden: (plek: Plek, naam: string) => void }
 type Maak = (soort: Soort, extra: Record<string, unknown>, titel: string) => void
 
-function MapTak({ m, diepte, boom, keuze, isOpen, toon, wissel, onKies, maak, setNaam, onVernieuw, onNieuwDoc }: {
+function MapTak({ m, diepte, boom, keuze, isOpen, toon, wissel, onKies, maak, setNaam, onVernieuw, onNieuwDoc, bp }: {
   m: AgMap; diepte: number; boom: BoomData; keuze: Keuze; isOpen: (id: string) => boolean; toon: (id: string) => boolean; wissel: (id: string) => void
-  onKies: (k: Keuze) => void; maak: Maak; setNaam: NaamZetter; onVernieuw: () => void; onNieuwDoc: (w: { map_id?: string; lijst_id?: string }) => void
+  onKies: (k: Keuze) => void; maak: Maak; setNaam: NaamZetter; onVernieuw: () => void; onNieuwDoc: (w: { map_id?: string; lijst_id?: string }) => void; bp: BestandenProps
 }) {
   const mag = boom.rechten
   return (
     <div>
-      <Rij diepte={diepte} soort="map" id={m.id} naam={m.naam} kleur={kleurVanMap(boom, m.id)} eigenKleur={m.kleur} prive={m.prive || !!boom.leden[`map:${m.id}`]} open={isOpen(m.id)} onWissel={() => wissel(m.id)}
+      <Rij diepte={diepte} soort="map" id={m.id} naam={m.naam} kleur={kleurVanMap(boom, m.id)} eigenKleur={m.kleur} prive={m.prive || !!boom.leden[`map:${m.id}`]} open={isOpen(m.id)} onWissel={() => wissel(m.id)} bp={bp}
         gekozen={keuze?.soort === 'map' && keuze.id === m.id} onKies={() => onKies({ soort: 'map', id: m.id })} boom={boom} onVernieuw={onVernieuw} klantId={m.client_id}
         menu={{
           nieuweMap: mag.toevoegen && diepte < 4 ? () => maak('map', { space_id: m.space_id, parent_id: m.id }, `Nieuwe map in ${m.naam}`) : undefined,
@@ -241,29 +271,32 @@ function MapTak({ m, diepte, boom, keuze, isOpen, toon, wissel, onKies, maak, se
       {isOpen(m.id) && (
         <div>
           {boom.mappen.filter((x) => x.parent_id === m.id && toon(x.id)).map((x) => (
-            <MapTak key={x.id} m={x} diepte={diepte + 1} boom={boom} keuze={keuze} isOpen={isOpen} toon={toon} wissel={wissel} onKies={onKies} maak={maak} setNaam={setNaam} onVernieuw={onVernieuw} onNieuwDoc={onNieuwDoc} />
+            <MapTak key={x.id} m={x} diepte={diepte + 1} boom={boom} keuze={keuze} isOpen={isOpen} toon={toon} wissel={wissel} onKies={onKies} maak={maak} setNaam={setNaam} onVernieuw={onVernieuw} onNieuwDoc={onNieuwDoc} bp={bp} />
           ))}
           {boom.lijsten.filter((l) => l.map_id === m.id && toon(l.id)).map((l) => (
-            <LijstTak key={l.id} l={l} diepte={diepte + 1} boom={boom} keuze={keuze} isOpen={isOpen} toon={toon} wissel={wissel} onKies={onKies} setNaam={setNaam} onVernieuw={onVernieuw} onNieuwDoc={onNieuwDoc} />
+            <LijstTak key={l.id} l={l} diepte={diepte + 1} boom={boom} keuze={keuze} isOpen={isOpen} toon={toon} wissel={wissel} onKies={onKies} setNaam={setNaam} onVernieuw={onVernieuw} onNieuwDoc={onNieuwDoc} bp={bp} />
           ))}
           {boom.docs.filter((d) => d.map_id === m.id && !d.lijst_id && toon(d.id)).map((d) => <DocRij key={d.id} d={d} diepte={diepte + 1} gekozen={keuze?.soort === 'doc' && keuze.id === d.id} onKies={onKies} />)}
+          {bestandenVan(boom, { soort: 'map', id: m.id }).filter((f) => toon(f.id)).map((f) => <BestandRij key={f.id} f={f} diepte={diepte + 1} boom={boom} onVernieuw={onVernieuw} />)}
         </div>
       )}
     </div>
   )
 }
 
-function LijstTak({ l, diepte, boom, keuze, isOpen, toon, wissel, onKies, setNaam, onVernieuw, onNieuwDoc }: {
+function LijstTak({ l, diepte, boom, keuze, isOpen, toon, wissel, onKies, setNaam, onVernieuw, onNieuwDoc, bp }: {
   l: BoomData['lijsten'][number]; diepte: number; boom: BoomData; keuze: Keuze; isOpen: (id: string) => boolean; toon: (id: string) => boolean; wissel: (id: string) => void
-  onKies: (k: Keuze) => void; setNaam: NaamZetter; onVernieuw: () => void; onNieuwDoc: (w: { lijst_id?: string }) => void
+  onKies: (k: Keuze) => void; setNaam: NaamZetter; onVernieuw: () => void; onNieuwDoc: (w: { lijst_id?: string }) => void; bp: BestandenProps
 }) {
   const docs = boom.docs.filter((d) => d.lijst_id === l.id && toon(d.id))
+  const bestanden = bestandenVan(boom, { soort: 'lijst', id: l.id }).filter((f) => toon(f.id))
   return (
     <div>
-      <Rij diepte={diepte} soort="lijst" id={l.id} naam={l.naam} kleur={l.kleur ?? kleurVanMap(boom, l.map_id)} eigenKleur={l.kleur} prive={l.prive || !!boom.leden[`lijst:${l.id}`]} open={isOpen(l.id)} onWissel={docs.length ? () => wissel(l.id) : undefined}
+      <Rij diepte={diepte} soort="lijst" id={l.id} naam={l.naam} kleur={l.kleur ?? kleurVanMap(boom, l.map_id)} eigenKleur={l.kleur} prive={l.prive || !!boom.leden[`lijst:${l.id}`]} open={isOpen(l.id)} onWissel={docs.length || bestanden.length ? () => wissel(l.id) : undefined} bp={bp}
         gekozen={keuze?.soort === 'lijst' && keuze.id === l.id} onKies={() => onKies({ soort: 'lijst', id: l.id })} boom={boom} onVernieuw={onVernieuw} klantId={l.client_id}
         menu={{ nieuwDoc: boom.rechten.toevoegen ? () => onNieuwDoc({ lijst_id: l.id }) : undefined, hernoem: setNaam }} />
       {isOpen(l.id) && docs.map((d) => <DocRij key={d.id} d={d} diepte={diepte + 1} gekozen={keuze?.soort === 'doc' && keuze.id === d.id} onKies={onKies} />)}
+      {isOpen(l.id) && bestanden.map((f) => <BestandRij key={f.id} f={f} diepte={diepte + 1} boom={boom} onVernieuw={onVernieuw} />)}
     </div>
   )
 }
@@ -278,12 +311,41 @@ function DocRij({ d, diepte, gekozen, onKies, sleep = true }: { d: BoomData['doc
   )
 }
 
-function Rij({ diepte, soort, id, naam, kleur, eigenKleur, prive, open, onWissel, gekozen, onKies, boom, onVernieuw, menu, klantId, verantwoordelijke, onToegang }: {
+/** Een bestand in de boom: klik = openen in een nieuw tabblad, slepen = naar een andere map of lijst. */
+function BestandRij({ f, diepte, boom, onVernieuw }: { f: BestandKort; diepte: number; boom: BoomData; onVernieuw: () => void }) {
+  const mag = boom.rechten
+  return (
+    <div className="group relative flex items-center rounded-lg text-gray-700 hover:bg-gray-100" style={{ paddingLeft: 10 + diepte * 14 + 16 }}
+      draggable={!!mag.aanpassen} onDragStart={mag.aanpassen ? (e) => zetSleep(e, { soort: 'bestand', id: f.id, naam: f.naam }) : undefined}>
+      <a href={bestandUrl(f.id)} target="_blank" rel="noopener noreferrer" draggable={false} title={mag.aanpassen ? `${f.naam} (sleep naar een andere map of lijst)` : f.naam}
+        className={`flex-1 min-w-0 flex items-center gap-2 pr-1 py-1.5 text-[13px] rounded ${focusRing}`}>
+        <BestandIcoon f={f} className="h-3.5 w-3.5 shrink-0 opacity-70" /><span className="truncate">{f.naam}</span>
+      </a>
+      {mag.verwijderen && (
+        <button type="button" onClick={() => { if (confirm(`"${f.naam}" uit de map halen? Het staat daarna in de prullenbak.`)) void haalBestandWeg(f, onVernieuw) }} aria-label={`${f.naam} weghalen`} title="Naar de prullenbak"
+          className={`h-6 w-6 mr-1 rounded flex items-center justify-center text-gray-500 hover:text-red-600 hover:bg-gray-200 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus:opacity-100 ${focusRing}`}>
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
+  )
+}
+
+function Rij({ diepte, soort, id, naam, kleur, eigenKleur, prive, open, onWissel, gekozen, onKies, boom, onVernieuw, menu, klantId, verantwoordelijke, onToegang, bp }: {
   diepte: number; soort: Soort; id: string; naam: string; kleur: string | null; eigenKleur: string | null; prive: boolean; open: boolean; onWissel?: () => void
   verantwoordelijke?: string | null; onToegang?: () => void
   gekozen: boolean; onKies: () => void; boom: BoomData; onVernieuw: () => void; klantId?: string | null
   menu: { nieuweMap?: () => void; nieuweLijst?: () => void; nieuwDoc?: () => void; hernoem: NaamZetter }
+  bp: BestandenProps
 }) {
+  const invoer = useRef<HTMLInputElement>(null)
+  const aantalBestanden = bestandenVan(boom, { soort, id }).length
+  // Wie aan één bedrijf vastzit, legt geen bestanden in een space (enkel in mappen en lijsten van dat bedrijf).
+  const magOpladen = !!boom.rechten.toevoegen && !(soort === 'space' && boom.bedrijfVast)
+  const opladen = async (lijst: File[]) => {
+    const ok = await laadBestandenOp({ soort, id }, naam, lijst, onVernieuw)
+    if (ok) bp.zetOpen(id)
+  }
   const [menuOpen, setMenuOpen] = useState<null | 'menu' | 'kleur' | 'klant' | 'bedrijf'>(null)
   // Bedrijf van een map (verbeterplan E39): kleur en filter op bedrijf in de agenda.
   const bedrijfNu = soort === 'map' ? boom.mappen.find((m) => m.id === id)?.bedrijf ?? null : null
@@ -309,9 +371,17 @@ function Rij({ diepte, soort, id, naam, kleur, eigenKleur, prive, open, onWissel
   return (
     <div className={`group relative flex items-center rounded-lg ${erboven ? 'ring-2 ring-gray-900 bg-gray-100' : ''} ${gekozen ? 'bg-gray-900 text-white' : 'hover:bg-gray-100 text-gray-800'}`} style={{ paddingLeft: 4 + diepte * 14 }}
       draggable={kanSlepen} onDragStart={kanSlepen ? (e) => zetSleep(e, { soort: soort as 'map' | 'lijst', id, naam }) : undefined}
-      onDragOver={mag.aanpassen ? (e) => { if (aanvaardt(soort, e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (!erboven) setErboven(true) } } : undefined}
+      onDragOver={mag.aanpassen || mag.toevoegen ? (e) => {
+        // Bestanden van de computer: opladen in deze space, map of lijst. Anders verplaatsen.
+        const ok = zijnBestanden(e) ? magOpladen : !!mag.aanpassen && aanvaardt(soort, e)
+        if (ok) { e.preventDefault(); e.dataTransfer.dropEffect = zijnBestanden(e) ? 'copy' : 'move'; if (!erboven) setErboven(true) }
+      } : undefined}
       onDragLeave={() => setErboven(false)}
-      onDrop={mag.aanpassen ? (e) => { setErboven(false); void laatVallen(e, { soort, id, naam }, boom, onVernieuw) } : undefined}>
+      onDrop={mag.aanpassen || mag.toevoegen ? (e) => {
+        setErboven(false)
+        if (zijnBestanden(e)) { e.preventDefault(); e.stopPropagation(); if (magOpladen) void opladen(Array.from(e.dataTransfer.files)); return }
+        if (mag.aanpassen) void laatVallen(e, { soort, id, naam }, boom, onVernieuw)
+      } : undefined}>
       <button type="button" onClick={onWissel} disabled={!onWissel} aria-label={open ? 'Dichtklappen' : 'Openklappen'} aria-expanded={onWissel ? open : undefined}
         className={`h-6 w-5 shrink-0 flex items-center justify-center rounded ${onWissel ? '' : 'invisible'} ${focusRing}`}>
         <ChevronRight className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-90' : ''} opacity-60`} />
@@ -335,6 +405,8 @@ function Rij({ diepte, soort, id, naam, kleur, eigenKleur, prive, open, onWissel
             {menu.nieuweLijst && <MenuKnop icoon={<ListPlus className="h-4 w-4" />} onClick={() => { sluit(); menu.nieuweLijst!() }}>Nieuwe lijst</MenuKnop>}
             {menu.nieuweMap && <MenuKnop icoon={<FolderPlus className="h-4 w-4" />} onClick={() => { sluit(); menu.nieuweMap!() }}>Nieuwe map</MenuKnop>}
             {menu.nieuwDoc && <MenuKnop icoon={<FilePlus className="h-4 w-4" />} onClick={() => { sluit(); menu.nieuwDoc!() }}>Nieuw document</MenuKnop>}
+            {magOpladen && <MenuKnop icoon={<Upload className="h-4 w-4" />} onClick={() => { sluit(); invoer.current?.click() }}>Bestanden opladen</MenuKnop>}
+            {(aantalBestanden > 0 || magOpladen) && <MenuKnop icoon={<FolderOpen className="h-4 w-4" />} onClick={() => { sluit(); bp.onBestanden({ soort, id }, naam) }}>{aantalBestanden ? `Bestanden (${aantalBestanden})` : 'Bestanden en links'}</MenuKnop>}
             {mag.aanpassen && <>
               <div className="my-1 border-t border-gray-100" />
               <MenuKnop icoon={<Pencil className="h-4 w-4" />} onClick={() => { sluit(); menu.hernoem({ titel: 'Naam aanpassen', waarde: naam, onBewaar: (n) => wijzig({ naam: n }) }) }}>Naam aanpassen</MenuKnop>
@@ -346,6 +418,7 @@ function Rij({ diepte, soort, id, naam, kleur, eigenKleur, prive, open, onWissel
             </>}
             {mag.verwijderen && <><div className="my-1 border-t border-gray-100" /><MenuKnop icoon={<Trash2 className="h-4 w-4" />} gevaar onClick={verwijder}>Naar de prullenbak</MenuKnop></>}
           </Popover>
+          <input ref={invoer} type="file" multiple className="hidden" onChange={(e) => { void opladen(Array.from(e.target.files ?? [])); e.target.value = '' }} />
           <Popover zwevend open={menuOpen === 'kleur'} onSluit={sluit} uitlijnen="rechts" className="p-3 w-64">
             <KleurKeuze waarde={eigenKleur} onKies={(k) => { sluit(); wijzig({ kleur: k }) }} leeg="Automatisch" />
           </Popover>

@@ -53,3 +53,18 @@ export function linkUitPlaksel(tekst: string): string | null {
   if (!t || /\s/.test(t)) return null
   return /^(https?:\/\/|www\.)/i.test(t) ? leesLink(t) : null
 }
+
+/**
+ * Bestanden in een space, map of lijst (5 dec 2026): wie die plek ziet, ziet de bestanden.
+ * Wie aan één bedrijf vastzit: zoals bij docs (een map enkel als die van dat bedrijf is, een space nooit).
+ */
+export function bestandZichtbaar(
+  f: { space_id: string | null; map_id: string | null; lijst_id: string | null },
+  z: { zichtbaar: { spaces: Set<string>; mappen: Set<string>; lijsten: Set<string> }; vast?: string | null; volledig?: Set<string> },
+): boolean {
+  if (f.lijst_id) return z.zichtbaar.lijsten.has(f.lijst_id)
+  if (z.vast) return !!f.map_id && !!z.volledig?.has(f.map_id)
+  if (f.map_id) return z.zichtbaar.mappen.has(f.map_id)
+  if (f.space_id) return z.zichtbaar.spaces.has(f.space_id)
+  return false
+}

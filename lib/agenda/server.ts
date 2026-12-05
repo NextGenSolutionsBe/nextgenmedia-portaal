@@ -1,10 +1,11 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { Space, Map as AgMap, Lijst, DocKort, Item, Label, Persoon } from '@/lib/agenda/model'
+import type { Space, Map as AgMap, Lijst, DocKort, BestandKort, Item, Label, Persoon } from '@/lib/agenda/model'
 import { dag } from '@/lib/meetings/model'
 import { shootAlsItem, zichtVoorBedrijf, type ShootRij } from '@/lib/agenda/model'
 import { persoonVanGebruiker } from '@/lib/agenda/personen-server'
 import { vastVoor, klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
+import { bestandZichtbaar } from '@/lib/agenda/bijlagen'
 
 type Admin = SupabaseClient
 
@@ -134,6 +135,11 @@ export function docZichtbaar(d: { space_id: string | null; map_id: string | null
   return !d.clickup_parent_id
 }
 
+/** Bestanden in een space, map of lijst (5 dec 2026): regel in lib/agenda/bijlagen.ts. */
+export { bestandZichtbaar }
+
+export const BESTAND_VELDEN = 'id, naam, type, grootte, url, space_id, map_id, lijst_id, geupload_door, created_at'
+
 export const ITEM_VELDEN = 'id, soort, titel, status, clickup_status, clickup_status_kleur, urgent, prioriteit, start_op, eind_op, deadline_op, heel_dag, lijst_id, parent_id, client_id, labels, kleur, locatie, meet_url, prive, eigenaar_id, afgerond_op, afgerond_door, clickup_url, clickup_id, clickup_lijst_id, updated_at, herhaling'
 
 /** Items met hun toegewezenen en het aantal subtaken, enkel wat de kijker mag zien. */
@@ -229,13 +235,17 @@ export function metMeetingStatus(meetings: Item[], dubbels: Pick<RuwItem, 'click
 
 export type BoomAntwoord = {
   spaces: Space[]; mappen: AgMap[]; lijsten: Lijst[]; docs: DocKort[]
+  bestanden: BestandKort[]
   leden: Record<string, string[]>
 }
 
 /** De boom zoals de kijker hem mag zien (met de docs, zonder inhoud). */
 export async function boomVoor(admin: Admin, z: Zicht): Promise<BoomAntwoord> {
-  // Docs die bij een taak horen staan in die taak, niet in de boom.
-  const { data: docs } = await admin.from('ag_docs').select('id, titel, space_id, map_id, lijst_id, prive, eigenaar_id, kijkers, clickup_parent_id, updated_at').is('verwijderd_op', null).is('item_id', null).order('titel').limit(5000)
+  // Docs die bij een taak horen staan in die taak, niet in de boom. Bestanden tegelijk (vóór de migratie: geen).
+  const [{ data: docs }, best] = await Promise.all([
+    admin.from('ag_docs').select('id, titel, space_id, map_id, lijst_id, prive, eigenaar_id, kijkers, clickup_parent_id, updated_at').is('verwijderd_op', null).is('item_id', null).order('titel').limit(5000),
+    admin.from('ag_bestanden').select(BESTAND_VELDEN).is('verwijderd_op', null).order('naam').limit(5000),
+  ])
   const leden: Record<string, string[]> = {}
   for (const [k, v] of z.leden) {
     const [soort, id] = k.split(':')
@@ -248,6 +258,7 @@ export async function boomVoor(admin: Admin, z: Zicht): Promise<BoomAntwoord> {
     docs: ((docs ?? []) as (DocKort & { eigenaar_id: string | null; clickup_parent_id: string | null; kijkers: string[] | null })[])
       .filter((d) => docZichtbaar(d, z))
       .map(({ eigenaar_id: _e, clickup_parent_id: _c, kijkers: _k, ...d }) => { void _e; void _c; void _k; return d }),
+    bestanden: best.error ? [] : ((best.data ?? []) as unknown as BestandKort[]).filter((f) => bestandZichtbaar(f, z)),
     leden,
   }
 }
