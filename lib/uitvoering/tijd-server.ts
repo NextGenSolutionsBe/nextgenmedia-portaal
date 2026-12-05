@@ -78,10 +78,10 @@ export async function personeelVan(admin: Admin, ik: Ik): Promise<{ id: string; 
 // ── Timer en uren ────────────────────────────────────────────────────────────
 
 /** Mijn lopende timer (op welk project ook), of null. */
-export async function mijnTimer(admin: Admin, userId: string): Promise<{ id: string; kaart_id: string; start_op: string; titel: string; bedrijf: string } | null> {
-  const { data, error } = await admin.from('project_uren').select('id, kaart_id, start_op').eq('user_id', userId).is('eind_op', null).not('start_op', 'is', null).is('verwijderd_op', null).limit(1)
+export async function mijnTimer(admin: Admin, userId: string): Promise<{ id: string; kaart_id: string; start_op: string; notitie: string | null; titel: string; bedrijf: string } | null> {
+  const { data, error } = await admin.from('project_uren').select('id, kaart_id, start_op, notitie').eq('user_id', userId).is('eind_op', null).not('start_op', 'is', null).is('verwijderd_op', null).limit(1)
   if (error) return null
-  const r = ((data ?? []) as { id: string; kaart_id: string; start_op: string }[])[0]
+  const r = ((data ?? []) as { id: string; kaart_id: string; start_op: string; notitie: string | null }[])[0]
   if (!r) return null
   const { data: k } = await admin.from('uitvoering_kaarten').select('titel, klant_naam, bedrijf').eq('id', r.kaart_id).maybeSingle()
   const kk = k as { titel: string; klant_naam: string | null; bedrijf: string } | null
@@ -107,9 +107,10 @@ export async function geldVoorTimer(admin: Admin, timerId: string, kaartId: stri
   } catch { return null }
 }
 
-async function stopRij(admin: Admin, r: { id: string; kaart_id: string; start_op: string }, minuten?: number): Promise<number> {
+async function stopRij(admin: Admin, r: { id: string; kaart_id: string; start_op: string }, minuten?: number, notitie?: string | null): Promise<number> {
   const m = minuten ?? minutenBijStoppen(r.start_op)
-  const { error } = await admin.from('project_uren').update({ eind_op: nu(), minuten: Math.min(MAX_MINUTEN, Math.max(1, m)), updated_at: nu() }).eq('id', r.id).is('eind_op', null)
+  // Een notitie bij het stoppen ("wat heb je gedaan?"); leeg laat wat er al stond staan.
+  const { error } = await admin.from('project_uren').update({ eind_op: nu(), minuten: Math.min(MAX_MINUTEN, Math.max(1, m)), ...(notitie ? { notitie } : {}), updated_at: nu() }).eq('id', r.id).is('eind_op', null)
   if (error) throw new Error(error.message)
   return m
 }
@@ -142,7 +143,7 @@ export async function startTimer(admin: Admin, kaartId: string, ik: Ik): Promise
 }
 
 /** Mijn lopende timer stoppen. `minuten` = zelf aangepast (bv. de timer liep de hele nacht). */
-export async function stopTimer(admin: Admin, ik: Ik, minuten?: unknown): Promise<{ kaart_id: string; minuten: number } | null> {
+export async function stopTimer(admin: Admin, ik: Ik, minuten?: unknown, notitie?: unknown): Promise<{ kaart_id: string; minuten: number } | null> {
   const lopend = await mijnTimer(admin, ik.userId)
   if (!lopend) return null
   let m: number | undefined
@@ -151,7 +152,7 @@ export async function stopTimer(admin: Admin, ik: Ik, minuten?: unknown): Promis
     if (!Number.isFinite(n) || n < 1 || n > MAX_MINUTEN) throw new UitvoeringFout('Tussen 1 minuut en 24 uur.')
     m = n
   }
-  const uit = await stopRij(admin, lopend, m)
+  const uit = await stopRij(admin, lopend, m, leesNotitie(notitie))
   await naUrenWijziging(admin, lopend.kaart_id, ik.naam)
   return { kaart_id: lopend.kaart_id, minuten: uit }
 }
@@ -476,7 +477,7 @@ export type TijdData = {
   magLoggen: boolean
   zaakvoerder: boolean
   /** Mijn lopende timer (op welk project ook). */
-  lopend: { id: string; kaart_id: string; start_op: string; titel: string } | null
+  lopend: { id: string; kaart_id: string; start_op: string; titel: string; notitie: string | null } | null
   uren: UrenRegel[]
   totaalMinuten: number
   /** Enkel voor zaakvoerders: geld, facturen en rendabiliteit. */
@@ -528,7 +529,7 @@ export async function laadTijd(admin: Admin, kaartId: string, ik: Ik): Promise<T
     mijn: r.user_id === ik.userId, opFactuur: r.factuur_id ? standen.get(r.factuur_id) ?? null : null,
   }))
   const totaalMinuten = rijen.reduce((s, r) => s + (r.minuten ?? 0), 0)
-  const basis = { soort: k.facturatie_soort, magLoggen: magLoggen(k, ik), zaakvoerder: ik.zaakvoerder, lopend: lopend ? { id: lopend.id, kaart_id: lopend.kaart_id, start_op: lopend.start_op, titel: lopend.titel } : null, uren, totaalMinuten }
+  const basis = { soort: k.facturatie_soort, magLoggen: magLoggen(k, ik), zaakvoerder: ik.zaakvoerder, lopend: lopend ? { id: lopend.id, kaart_id: lopend.kaart_id, start_op: lopend.start_op, titel: lopend.titel, notitie: lopend.notitie } : null, uren, totaalMinuten }
   if (!ik.zaakvoerder) return { ...basis, geld: null }
 
   const pipe = await pipelineVan(admin, k)
