@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic'
 import type { Editor } from '@tiptap/react'
 import { toast } from 'sonner'
 import {
-  Check, Flag, Loader2, Trash2, Video, MapPin, Lock, Plus, Tag, Users, Building2, ListTree, Palette, CalendarClock, ChevronRight, Search, Paperclip, FileText, FilePlus2, Clock, Repeat, Link2, KanbanSquare,
+  Check, Flag, Loader2, Trash2, Copy, Video, MapPin, Lock, Plus, Tag, Users, Building2, ListTree, Palette, CalendarClock, ChevronRight, Search, Paperclip, FileText, FilePlus2, Clock, Repeat, Link2, KanbanSquare,
 } from 'lucide-react'
 import { dag, uur, zoneNaarIso, plusDagen, vandaag, enkelDeadline, snelleDeadlines, type Item } from '@/lib/agenda/model'
 import { zoekVeld } from '@/lib/zoekveld'
@@ -111,12 +111,30 @@ export function ItemVenster({ id, boom, voorlopig, onSluit, onGewijzigd, onVerwi
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Verwijderen mislukt') }
   }
 
+  // Dupliceren (6 dec 2026): een kopie met alles erop en eraan; je komt meteen in de kopie terecht.
+  const [dupliceert, setDupliceert] = useState(false)
+  const dupliceer = async () => {
+    if (!d || dupliceert) return
+    setDupliceert(true)
+    try {
+      const r = await actie<{ ok: true; id: string; subtaken: number; bijlagen: number }>({ actie: 'item.dupliceer', id: d.item.id })
+      const origineel = d.item.id
+      onGewijzigd()
+      onOpen(r.id)
+      const extra = [r.subtaken ? `${r.subtaken} ${r.subtaken === 1 ? 'subtaak' : 'subtaken'}` : '', r.bijlagen ? `${r.bijlagen} ${r.bijlagen === 1 ? 'bijlage' : 'bijlagen'}` : ''].filter(Boolean).join(' en ')
+      toast.success(`Kopie gemaakt${extra ? ` met ${extra}` : ''}. Je zit nu in de kopie.`, {
+        action: { label: 'Ongedaan maken', onClick: () => { actie({ actie: 'item.verwijder', id: r.id }).then(() => { onGewijzigd(); onOpen(origineel) }).catch(() => toast.error('Ongedaan maken mislukt')) } },
+      })
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Dupliceren mislukt') } finally { setDupliceert(false) }
+  }
+
   const pad = d ? padVan(boom, d.item.lijst_id) : []
   return (
     <Lade onSluit={onSluit} maat="groot"
       titel={<span className="flex items-center gap-1 min-w-0">{pad.length ? pad.map((s, n) => <span key={n} className="flex items-center gap-1 min-w-0"><span className="truncate">{s}</span>{n < pad.length - 1 && <ChevronRight className="h-3 w-3 shrink-0" />}</span>) : <span>Agenda</span>}</span>}
       acties={d && (
         <>
+          {boom.rechten.toevoegen && !d.voorlopig && <button type="button" onClick={dupliceer} disabled={dupliceert} className={`h-8 w-8 rounded-lg hover:bg-gray-100 text-gray-500 hover:text-gray-900 flex items-center justify-center disabled:opacity-50 ${focusRing}`} aria-label="Dupliceren" title="Dupliceren">{dupliceert ? <Loader2 className="h-4 w-4 animate-spin" /> : <Copy className="h-4 w-4" />}</button>}
           {boom.rechten.verwijderen && <button type="button" onClick={verwijder} className={`h-8 w-8 rounded-lg hover:bg-red-50 text-gray-500 hover:text-red-600 flex items-center justify-center ${focusRing}`} aria-label="Verwijderen" title="Naar de prullenbak"><Trash2 className="h-4 w-4" /></button>}
         </>
       )}>
