@@ -6,7 +6,7 @@ import { leesGetal } from '@/lib/getal'
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Loader2, Receipt, Plus, CalendarRange, Link2, Unlink, Pencil, Repeat, AlertTriangle, ChevronDown, Sparkles, ExternalLink, MinusCircle, Wallet, Trash2, Search, History } from 'lucide-react'
+import { Loader2, Receipt, Plus, CalendarRange, Link2, Unlink, Pencil, Repeat, AlertTriangle, ChevronDown, Sparkles, ExternalLink, MinusCircle, Wallet, Trash2, Search, History, ArrowRight } from 'lucide-react'
 import { formatEuro } from '@/lib/utils'
 import { DEFAULT_VAT } from '@/lib/invoices'
 import { maakReeks, valideerReeks, isDoorlopend, reeksTotaal, type ReeksInvoer } from '@/lib/facturatie/reeks'
@@ -17,6 +17,10 @@ import { FactuurEditor, StatusChip } from '@/app/admin/invoices/factuur-editor'
 import { KostenEnWinstDialoog } from '@/app/admin/invoices/kosten-en-winst'
 import { INP } from '@/app/admin/instellingen/ui'
 import { FactuurVoorstellen } from './factuur-voorstellen'
+import { SlimInvullen } from '@/app/admin/invoices/slim-invullen'
+
+/** Andere blokken op het contract (bv. "nog geen facturen") openen hiermee hetzelfde venster. */
+export const FACTUREN_GENEREREN = 'ngm-facturen-genereren'
 import { zoekVeld } from '@/lib/zoekveld'
 
 /**
@@ -91,6 +95,12 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
   const [waardeInvoer, setWaardeInvoer] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const [verdelen, setVerdelen] = useState<{ id: string; titel: string } | null>(null)
+  const [genereren, setGenereren] = useState(false)
+  useEffect(() => {
+    const open = () => { setGenereren(true); document.getElementById('facturatie')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }
+    window.addEventListener(FACTUREN_GENEREREN, open)
+    return () => window.removeEventListener(FACTUREN_GENEREREN, open)
+  }, [])
 
   const laad = useCallback(async () => {
     try {
@@ -180,6 +190,19 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
           <button type="button" onClick={() => setVermindering('nieuw')} disabled={!afl || afl.waarde === null} title={afl?.waarde === null ? 'Vul eerst de contractwaarde in' : undefined} className="btn-secondary text-xs"><MinusCircle className="h-3.5 w-3.5" />Vermindering</button>
         </div>
       </div>
+
+      {/* Eén duidelijke knop: de app leest de pdf en zet de facturen klaar bij Te factureren (eerst nakijken). */}
+      {!nietDoorgegaan && (
+        <button type="button" onClick={() => setGenereren(true)} disabled={!clientId} title={clientId ? undefined : 'Koppel eerst een klant aan het contract'}
+          className="w-full rounded-xl bg-gray-900 text-white px-4 py-3.5 flex items-center gap-3 text-left hover:bg-black transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+          <Sparkles className="h-5 w-5 shrink-0" />
+          <span className="flex-1 min-w-0">
+            <span className="block text-sm sm:text-base font-semibold">Facturen genereren uit het contract</span>
+            <span className="block text-xs text-gray-300">De app leest de pdf en zet elke factuur klaar bij Te factureren. Jij kijkt na en bevestigt.</span>
+          </span>
+          <ArrowRight className="h-5 w-5 shrink-0" />
+        </button>
+      )}
 
       {/* Facturen van een niet-getekend contract staan nog niet bij "te factureren" in Facturen. */}
       {!isSigned && (
@@ -384,6 +407,14 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
         </div>
       )}
 
+      {genereren && clientId && (
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-6 bg-black/40 overflow-y-auto" role="dialog" aria-modal="true" aria-label="Facturen genereren uit het contract" onClick={(e) => { if (e.target === e.currentTarget) setGenereren(false) }}>
+          <div className="w-full max-w-3xl rounded-2xl bg-white shadow-xl p-3 sm:p-4 my-auto">
+            <SlimInvullen contractId={contractId} titel="Facturen genereren uit het contract" onSluit={() => setGenereren(false)}
+              onToegevoegd={(n) => { if (n) { setGenereren(false); laad(); router.refresh() } }} />
+          </div>
+        </div>
+      )}
       {factuurId && <FactuurEditor invoiceId={factuurId} onClose={() => setFactuurId(null)} onSaved={() => { laad(); router.refresh() }} />}
       {nieuweFactuur && <FactuurEditor standaard={{ client_id: clientId, contract_id: contractId, description: contractTitle }} onClose={() => setNieuweFactuur(false)} onSaved={() => { laad(); router.refresh() }} />}
       {kostenVan && (

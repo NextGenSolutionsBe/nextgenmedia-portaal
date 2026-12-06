@@ -4,11 +4,11 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Archive, ArchiveRestore, ChevronLeft, Clock, Download, FileText, Loader2, MapPin, PenLine, Save, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, Building2, ChevronLeft, Clock, Download, FileText, Loader2, MapPin, PenLine, Save, Trash2 } from 'lucide-react'
 import { MailDialog } from '@/components/admin/mail-composer'
 import { PdfVakken } from '@/components/esign/pdf-vakken'
-import { PERSONEN, STATUS_INFO, boom, handtekeningenOns, namenLijst, padNaam, redenOnsNiet, statusLabel, statusVan, tekenaarsOns, wieMoetNog, type AlgemeenContract, type Map } from '@/lib/algemene-contracten/model'
-import { LabelsVeld } from '../overzicht'
+import { PERSONEN, STATUS_INFO, boom, handtekeningenOns, namenLijst, padNaam, redenOnsNiet, statusLabel, statusVan, tekenaarsOns, wieMoetNog, type AcKlant, type AlgemeenContract, type Map } from '@/lib/algemene-contracten/model'
+import { KlantVeld, LabelsVeld, useKlantenLijst } from '../overzicht'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
 
 const moment = (iso: string) => new Date(iso).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -16,12 +16,15 @@ const moment = (iso: string) => new Date(iso).toLocaleString('nl-BE', { timeZone
 const ACTIE: Record<string, string> = {
   opgeladen: 'Opgeladen', ons_getekend: 'Ondertekend namens NextGen Agency BV', partij_getekend: 'Ondertekend door de andere partij',
   verstuurd: 'Verstuurd', geopend: 'Geopend door de andere partij', aangepast: 'Gegevens aangepast', gearchiveerd: 'Gearchiveerd', teruggezet: 'Uit het archief gehaald',
+  verplaatst: 'Verplaatst',
 }
 
 type Tijd = { actie: string; door: string | null; details: Record<string, unknown> | null; created_at: string }
 
-export function AcDetail({ contract: c, heeftGetekendeVersie, mappen, tijdlijn, labelVoorstellen, versturenOpen, ik }: {
+export function AcDetail({ contract: c, klant = null, heeftGetekendeVersie, mappen, tijdlijn, labelVoorstellen, versturenOpen, ik }: {
   contract: AlgemeenContract
+  /** De klant waar het contract bij hoort, of null. */
+  klant?: AcKlant | null
   heeftGetekendeVersie: boolean
   mappen: Map[]
   tijdlijn: Tijd[]
@@ -62,12 +65,13 @@ export function AcDetail({ contract: c, heeftGetekendeVersie, mappen, tijdlijn, 
   return (
     <div className="space-y-5 animate-fade-in">
       <div className="flex items-start gap-3 flex-wrap">
-        <Link href={`/admin/algemene-contracten${c.map_id ? `?map=${c.map_id}` : ''}`} className="btn-secondary px-2 shrink-0" title={c.map_id ? `Terug naar ${padNaam(mappen, c.map_id) ?? 'de map'}` : 'Alle algemene contracten'}><ChevronLeft className="h-4 w-4" /></Link>
+        <Link href={`/admin/algemene-contracten${c.map_id ? `?map=${c.map_id}` : ''}`} className="btn-secondary px-2 shrink-0" title={c.map_id ? `Terug naar ${padNaam(mappen, c.map_id) ?? 'de map'}` : 'Contractbibliotheek'}><ChevronLeft className="h-4 w-4" /></Link>
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold break-words">{c.titel}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-gray-500">
             <span className={`status-badge border text-[11px] ${STATUS_INFO[s].cls}`}>{statusLabel(c)}</span>
-            {c.tegenpartij && <span>{c.tegenpartij}</span>}
+            {klant && <Link href={`/admin/clients/${klant.id}`} className="inline-flex items-center gap-1 font-medium text-gray-800 hover:underline"><Building2 className="h-3.5 w-3.5" />{klant.naam}</Link>}
+            {c.tegenpartij && c.tegenpartij !== klant?.naam && <span>{c.tegenpartij}</span>}
             {padNaam(mappen, c.map_id) && <span className="text-xs">· {padNaam(mappen, c.map_id)}</span>}
             {c.gearchiveerd_op && <span className="text-[11px] rounded-full bg-gray-100 px-2 py-0.5">Gearchiveerd</span>}
           </div>
@@ -123,7 +127,7 @@ export function AcDetail({ contract: c, heeftGetekendeVersie, mappen, tijdlijn, 
                   <li key={i} className="flex gap-2 text-xs">
                     <Clock className="h-3.5 w-3.5 text-gray-400 mt-0.5 shrink-0" />
                     <div className="min-w-0">
-                      <div className="text-gray-800">{t.actie === 'ons_getekend' && !t.details?.persoon && typeof t.details?.naam === 'string' ? 'Ondertekend' : ACTIE[t.actie] ?? t.actie}{t.actie === 'verstuurd' && typeof t.details?.aan === 'string' ? ` naar ${t.details.aan}` : ''}{(t.actie === 'ons_getekend' || t.actie === 'partij_getekend') && typeof t.details?.naam === 'string' ? ` · ${t.details.naam}` : ''}</div>
+                      <div className="text-gray-800">{t.actie === 'ons_getekend' && !t.details?.persoon && typeof t.details?.naam === 'string' ? 'Ondertekend' : ACTIE[t.actie] ?? t.actie}{t.actie === 'verstuurd' && typeof t.details?.aan === 'string' ? ` naar ${t.details.aan}` : ''}{t.actie === 'verplaatst' && typeof t.details?.naar === 'string' ? ` naar ${t.details.naar}` : ''}{(t.actie === 'ons_getekend' || t.actie === 'partij_getekend') && typeof t.details?.naam === 'string' ? ` · ${t.details.naam}` : ''}</div>
                       <div className="text-gray-500">{moment(t.created_at)}{t.door && t.actie !== 'ons_getekend' && t.actie !== 'partij_getekend' ? ` · ${t.door}` : ''}</div>
                     </div>
                   </li>
@@ -189,8 +193,9 @@ function Handtekeningen({ c, ik }: { c: AlgemeenContract; ik: string | null }) {
 function Gegevens({ c, mappen, labelVoorstellen, bezig, onBewaar }: {
   c: AlgemeenContract; mappen: Map[]; labelVoorstellen: string[]; bezig: boolean; onBewaar: (b: Record<string, unknown>) => Promise<boolean>
 }) {
+  const [klanten, nieuweKlant] = useKlantenLijst()
   const begin = () => ({
-    titel: c.titel, map_id: c.map_id ?? '', tegenpartij: c.tegenpartij ?? '', tegenpartij_email: c.tegenpartij_email ?? '', labels: c.labels,
+    titel: c.titel, map_id: c.map_id ?? '', client_id: c.client_id ?? '', tegenpartij: c.tegenpartij ?? '', tegenpartij_email: c.tegenpartij_email ?? '', labels: c.labels,
     begin_datum: c.begin_datum ?? '', eind_datum: c.eind_datum ?? '', notitie: c.notitie ?? '', ons_nodig: c.ons_nodig, ons_tekenaars: tekenaarsOns(c), partij_nodig: c.partij_nodig,
   })
   const getekend = handtekeningenOns(c).map((x) => x.persoon)
@@ -201,6 +206,11 @@ function Gegevens({ c, mappen, labelVoorstellen, bezig, onBewaar }: {
     <div className="card-base space-y-3">
       <h2 className="text-sm font-semibold">Gegevens</h2>
       <div><label className={LBL}>Titel</label><input className="input-base" value={v.titel} maxLength={200} onChange={(e) => setV({ ...v, titel: e.target.value })} /></div>
+      <div>
+        <label className={LBL}>Klant</label>
+        <KlantVeld id="ac-gegevens-klant" klanten={klanten} waarde={v.client_id} tegenpartij={v.tegenpartij} onNieuw={nieuweKlant}
+          onKies={(k) => setV((x) => ({ ...x, client_id: k?.id ?? '', tegenpartij: k && !x.tegenpartij.trim() ? k.company_name : x.tegenpartij }))} />
+      </div>
       <div className="grid grid-cols-2 gap-2">
         <div>
           <label className={LBL}>Map</label>
@@ -240,7 +250,7 @@ function Gegevens({ c, mappen, labelVoorstellen, bezig, onBewaar }: {
       <div><label className={LBL}>Notitie</label><textarea className="input-base min-h-[70px]" value={v.notitie} maxLength={4000} onChange={(e) => setV({ ...v, notitie: e.target.value })} /></div>
       {gewijzigd && (
         <div className="flex gap-2">
-          <button type="button" disabled={bezig || (v.ons_nodig && !v.ons_tekenaars.length && !getekend.length)} title={v.ons_nodig && !v.ons_tekenaars.length && !getekend.length ? 'Duid aan wie van ons tekent' : undefined} onClick={async () => { await onBewaar({ ...v, map_id: v.map_id || null, begin_datum: v.begin_datum || null, eind_datum: v.eind_datum || null, ons_tekenaars: v.ons_nodig ? Array.from(new Set([...v.ons_tekenaars, ...getekend.filter((g) => (PERSONEN as readonly string[]).includes(g))])) : [] }) }} className="btn-primary text-sm">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Bewaren</button>
+          <button type="button" disabled={bezig || (v.ons_nodig && !v.ons_tekenaars.length && !getekend.length)} title={v.ons_nodig && !v.ons_tekenaars.length && !getekend.length ? 'Duid aan wie van ons tekent' : undefined} onClick={async () => { await onBewaar({ ...v, map_id: v.map_id || null, client_id: v.client_id || null, begin_datum: v.begin_datum || null, eind_datum: v.eind_datum || null, ons_tekenaars: v.ons_nodig ? Array.from(new Set([...v.ons_tekenaars, ...getekend.filter((g) => (PERSONEN as readonly string[]).includes(g))])) : [] }) }} className="btn-primary text-sm">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Bewaren</button>
           <button type="button" onClick={() => setV(begin())} className="btn-secondary text-sm">Annuleren</button>
         </div>
       )}

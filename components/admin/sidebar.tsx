@@ -71,9 +71,9 @@ const SECTIONS: NavSection[] = [
       // Aanvragen staat niet meer in de zijbalk (30 nov 2026): aanvragen komen via de websites in de pipeline.
       { label: 'Pipeline',    href: '/admin/opdrachten', icon: KanbanSquare, module: 'opdrachten', ookPerBedrijf: true },
       { label: 'Offertes',    href: '/admin/offertes',   icon: FileSignature, module: 'offertes', ookPerBedrijf: true },
-      { label: 'Klantcontracten',  href: '/admin/contracts',  icon: FileText, module: 'contracts', ookPerBedrijf: true },
+      { label: 'Klantovereenkomsten',  href: '/admin/contracts',  icon: FileText, module: 'contracts', ookPerBedrijf: true },
       // Eigen contracten van NextGenMedia (huur, verzekeringen, NDA's …) met e-sign; enkel zaakvoerders.
-      { label: 'Algemene contracten', href: '/admin/algemene-contracten', icon: ScrollText, module: 'algemene_contracten', adminOnly: true },
+      { label: 'Contractbibliotheek', href: '/admin/algemene-contracten', icon: ScrollText, module: 'algemene_contracten', adminOnly: true },
     ],
   },
   {

@@ -4,15 +4,16 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Archive, ArchiveRestore, ChevronRight, FileText, Folder, FolderOpen, FolderPlus, Loader2, Pencil, Plus, Search, Sparkles, Trash2, Undo2, Upload, X } from 'lucide-react'
+import { Archive, ArchiveRestore, Building2, ChevronRight, FileText, Folder, FolderInput, FolderOpen, FolderPlus, Loader2, Pencil, Plus, Search, Sparkles, Trash2, Undo2, Upload, X } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { zoekVeld } from '@/lib/zoekveld'
 import {
-  PERSONEN, STATUS_INFO, aantalIn, boom, filter, kinderen, labelsInGebruik, looptAf, magIn, nakomelingen, padNaam, padVan, statusLabel, statusVan,
-  type AcStatus, type AlgemeenContract, type Map,
+  PERSONEN, STATUS_INFO, aantalIn, boom, filter, kinderen, klantVoorPartij, klantenInGebruik, labelsInGebruik, looptAf, magIn, nakomelingen, padNaam, padVan, redenNietVerplaatsen, statusLabel, statusVan,
+  type AcKlant, type AcStatus, type AlgemeenContract, type Map,
   type AcVoorstel,
 } from '@/lib/algemene-contracten/model'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
+import { KlantKiezer, type KlantOptie } from '@/components/admin/klant-kiezer'
 
 const dag = (iso: string) => new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })
 const vandaag = () => new Date().toISOString().slice(0, 10)
@@ -35,21 +36,87 @@ async function archiveer(id: string, aan: boolean): Promise<boolean> {
   } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt'); return false }
 }
 
+/** Een contract in een andere map zetten (null = zonder map); geeft true als het lukte. */
+async function zetInMap(id: string, mapId: string | null): Promise<boolean> {
+  try {
+    const r = await fetch(`/api/admin/algemene-contracten/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ map_id: mapId }) })
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(j.error || 'Verplaatsen mislukt')
+    return true
+  } catch (e) { toast.error(e instanceof Error ? e.message : 'Verplaatsen mislukt'); return false }
+}
+
+/** De klantenlijst voor de klantkiezer: pas geladen als een venster ze nodig heeft. */
+export function useKlantenLijst(): [KlantOptie[] | null, (k: KlantOptie) => void] {
+  const [lijst, setLijst] = useState<KlantOptie[] | null>(null)
+  useEffect(() => {
+    let weg = false
+    fetch('/api/admin/clients-list', { cache: 'no-store' }).then((r) => r.json()).then((j) => { if (!weg) setLijst((j.clients ?? []) as KlantOptie[]) }).catch(() => { if (!weg) setLijst([]) })
+    return () => { weg = true }
+  }, [])
+  return [lijst, (k) => setLijst((l) => [...(l ?? []), k])]
+}
+
+/**
+ * De klant van een algemeen contract kiezen (of een nieuwe toevoegen). Heet de andere
+ * partij precies zoals een klant, dan staat er een voorstel om te koppelen.
+ */
+export function KlantVeld({ klanten, waarde, onKies, onNieuw, tegenpartij, id }: {
+  klanten: KlantOptie[] | null; waarde: string; onKies: (k: KlantOptie | null) => void; onNieuw: (k: KlantOptie) => void; tegenpartij: string; id: string
+}) {
+  const voorstel = !waarde ? klantVoorPartij(tegenpartij, klanten ?? []) : null
+  const k = voorstel ? klanten?.find((x) => x.id === voorstel) ?? null : null
+  return (
+    <div className="space-y-1">
+      <KlantKiezer klanten={klanten} waarde={waarde} onKies={onKies} onNieuw={onNieuw} leegLabel="Geen klant" bron="algemeen_contract" id={id} />
+      {k && (
+        <button type="button" onClick={() => onKies(k)} className="inline-flex items-center gap-1 text-xs text-gray-700 hover:text-black underline underline-offset-2">
+          <Building2 className="h-3 w-3" />Hoort bij klant {k.company_name}? Koppelen
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** Wat er gesleept wordt: een contract of een map. */
+type Sleep = { soort: 'contract' | 'map'; id: string }
+/** Een plek om op te laten vallen: een map, of null = bovenaan (contracten: zonder map). */
+export type Dnd = {
+  doel: (naar: string | null, sleutel: string) => React.HTMLAttributes<HTMLElement>
+  over: string | null
+  start: (s: Sleep) => (e: React.DragEvent) => void
+  eind: () => void
+  sleept: Sleep | null
+}
+
 /**
  * Overzicht van de algemene contracten als verkenner: links de mappenboom,
  * bovenaan het pad en de submappen als tegels, daaronder de contracten in die
  * map. Zoeken of filteren zoekt in de map en alle submappen. Archiveren kan
  * vanuit de lijst; het archief staat altijd bovenaan.
+ * Contracten sleep je naar een map in de boom, een tegel of het pad (op de gsm:
+ * het mapje op de rij); mappen sleep je net zo in een andere map.
  */
-export function AcOverzicht({ mappen, contracten, fout, beginMap = null }: { mappen: Map[]; contracten: AlgemeenContract[]; fout: string | null; beginMap?: string | null }) {
+export function AcOverzicht({ mappen, contracten, klanten = [], fout, beginMap = null, beginKlant = null, beginOpladen = false }: {
+  mappen: Map[]; contracten: AlgemeenContract[]; klanten?: AcKlant[]; fout: string | null; beginMap?: string | null
+  /** Klant-id uit de adresbalk (?klant=): meteen gefilterd, en een nieuw contract hoort bij die klant. */
+  beginKlant?: string | null
+  /** ?opladen=1: meteen het venster om een PDF op te laden. */
+  beginOpladen?: boolean
+}) {
   const router = useRouter()
   const [map, setMapState] = useState<string | null>(beginMap && mappen.some((m) => m.id === beginMap) ? beginMap : null)
   const [status, setStatus] = useState<AcStatus | 'loopt_af' | null>(null)
   const [label, setLabel] = useState<string | null>(null)
+  const [klant, setKlant] = useState<string | null>(beginKlant)
   const [zoek, setZoek] = useState('')
   const [archief, setArchief] = useState(false)
-  const [opladen, setOpladen] = useState(false)
+  const [opladen, setOpladen] = useState(beginOpladen)
   const [mapVenster, setMapVenster] = useState<{ modus: 'maak' } | { modus: 'bewerk'; map: Map } | null>(null)
+  const [verplaatsVan, setVerplaatsVan] = useState<AlgemeenContract | null>(null)
+  // De contracten zoals het scherm ze toont: een verplaatsing staat er meteen, de server volgt.
+  const [lijst, setLijst] = useState(contracten)
+  useEffect(() => { setLijst(contracten) }, [contracten])
 
   // De gekozen map in de adresbalk: terug vanuit een contract kom je in dezelfde map.
   const setMap = (id: string | null) => {
@@ -59,23 +126,26 @@ export function AcOverzicht({ mappen, contracten, fout, beginMap = null }: { map
   // Map verwijderd (of niet meer te vinden): terug naar bovenaan.
   useEffect(() => { if (map && !mappen.some((m) => m.id === map)) setMap(null) }, [mappen]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const zoekModus = !!zoek.trim() || !!status || !!label || archief
+  const zoekModus = !!zoek.trim() || !!status || !!label || !!klant || archief
   const pad = padVan(mappen, map)
   const huidig = pad[pad.length - 1] ?? null
   const submappen = kinderen(mappen, map)
   const naamPad = (id: string | null) => padNaam(mappen, id)
-  const labels = useMemo(() => labelsInGebruik(contracten), [contracten])
-  const actief = contracten.filter((c) => !c.gearchiveerd_op)
+  const klantNaam = (id: string | null | undefined) => (id ? klanten.find((k) => k.id === id)?.naam ?? null : null)
+  const labels = useMemo(() => labelsInGebruik(lijst), [lijst])
+  const klantKeuzes = useMemo(() => klantenInGebruik(lijst, klanten, archief), [lijst, klanten, archief])
+  const zonderKlant = lijst.filter((c) => !c.client_id && !!c.gearchiveerd_op === archief).length
+  const actief = lijst.filter((c) => !c.gearchiveerd_op)
   const wachtOpOns = actief.filter((c) => statusVan(c) === 'wacht_op_ons').length
-  const aantalArchief = contracten.length - actief.length
+  const aantalArchief = lijst.length - actief.length
 
   // Zoeken en filteren: in deze map en alle submappen (bovenaan: overal).
   const bereik = useMemo(() => (map ? new Set([map, ...Array.from(nakomelingen(mappen, map))]) : null), [map, mappen])
   // Het archief toont altijd alles, ongeacht de map.
-  const resultaten = useMemo(() => filter(contracten, { status, label, zoek, archief }, vandaag(), naamPad).filter((c) => archief || !bereik || (c.map_id && bereik.has(c.map_id))), [contracten, status, label, zoek, archief, bereik]) // eslint-disable-line react-hooks/exhaustive-deps
+  const resultaten = useMemo(() => filter(lijst, { status, label, zoek, archief, klant }, vandaag(), naamPad, klantNaam).filter((c) => archief || !bereik || (c.map_id && bereik.has(c.map_id))), [lijst, status, label, zoek, archief, klant, bereik]) // eslint-disable-line react-hooks/exhaustive-deps
   const hier = actief.filter((c) => (c.map_id ?? null) === map)
 
-  const wisFilters = () => { setStatus(null); setLabel(null); setZoek(''); setArchief(false) }
+  const wisFilters = () => { setStatus(null); setLabel(null); setZoek(''); setArchief(false); setKlant(null) }
   const openMap = (id: string | null) => { wisFilters(); setMap(id) }
   const archiveerRij = async (c: AlgemeenContract) => {
     const aan = !c.gearchiveerd_op
@@ -86,12 +156,72 @@ export function AcOverzicht({ mappen, contracten, fout, beginMap = null }: { map
     })
   }
 
+  /** Een contract naar een map (null = zonder map): meteen op het scherm, met Ongedaan maken. */
+  const verplaats = async (c: AlgemeenContract, naar: string | null, stil = false) => {
+    const reden = redenNietVerplaatsen(c, naar, mappen)
+    if (reden) { if (!/al in die map/.test(reden)) toast.error(reden); return }
+    const van = c.map_id ?? null
+    setLijst((l) => l.map((x) => (x.id === c.id ? { ...x, map_id: naar } : x)))
+    if (!(await zetInMap(c.id, naar))) { setLijst((l) => l.map((x) => (x.id === c.id ? { ...x, map_id: van } : x))); return }
+    router.refresh()
+    if (!stil) toast.success(`“${c.titel}” staat nu in ${naamPad(naar) ?? 'Zonder map'}.`, {
+      action: { label: 'Ongedaan maken', onClick: () => { void verplaats({ ...c, map_id: naar }, van, true) } },
+    })
+  }
+  /** Een map in een andere map (null = bovenaan). */
+  const verplaatsMap = async (id: string, naar: string | null) => {
+    const m = mappen.find((x) => x.id === id)
+    if (!m || (m.parent_id ?? null) === naar) return
+    if (!magIn(mappen, id, naar)) { toast.error('Een map kan niet in zichzelf of in een eigen submap, en niet zo diep.'); return }
+    try {
+      const r = await fetch('/api/admin/algemene-contracten/mappen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'hernoem', id, naam: m.naam, parent_id: naar }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(j.error || 'Verplaatsen mislukt')
+      router.refresh()
+      const terug = m.parent_id ?? null
+      toast.success(`Map “${m.naam}” staat nu in ${naamPad(naar) ?? 'Alle mappen'}.`, {
+        action: { label: 'Ongedaan maken', onClick: () => { void fetch('/api/admin/algemene-contracten/mappen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'hernoem', id, naam: m.naam, parent_id: terug }) }).then(() => router.refresh()) } },
+      })
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Verplaatsen mislukt') }
+  }
+
+  // Slepen: wat er gesleept wordt (voor dragover, waar de gegevens nog niet te lezen zijn) en waar het boven hangt.
+  const sleepRef = useRef<Sleep | null>(null)
+  const [sleept, setSleept] = useState<Sleep | null>(null)
+  const [over, setOver] = useState<string | null>(null)
+  const eind = () => { sleepRef.current = null; setSleept(null); setOver(null) }
+  const dnd: Dnd = {
+    over, sleept, eind,
+    start: (s) => (e) => {
+      sleepRef.current = s; setSleept(s)
+      try { e.dataTransfer.setData('text/plain', s.id); e.dataTransfer.effectAllowed = 'move' } catch { /* oude browser */ }
+    },
+    doel: (naar, sleutel) => ({
+      onDragOver: (e) => {
+        const s = sleepRef.current
+        if (!s || (s.soort === 'map' && (s.id === naar || (naar && !magIn(mappen, s.id, naar))))) return
+        e.preventDefault(); e.dataTransfer.dropEffect = 'move'
+        if (over !== sleutel) setOver(sleutel)
+      },
+      onDragLeave: (e) => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) setOver((o) => (o === sleutel ? null : o)) },
+      onDrop: (e) => {
+        e.preventDefault()
+        const s = sleepRef.current
+        eind()
+        if (!s) return
+        if (s.soort === 'contract') { const c = lijst.find((x) => x.id === s.id); if (c) void verplaats(c, naar) }
+        else void verplaatsMap(s.id, naar)
+      },
+    }),
+  }
+  const doelKlasse = (sleutel: string) => (over === sleutel ? 'ring-2 ring-gray-900 bg-gray-100' : '')
+
   return (
     <div className="space-y-5 animate-fade-in">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <h1 className="text-xl sm:text-2xl font-semibold">Algemene contracten</h1>
-          <p className="text-sm text-gray-500 mt-0.5">Eigen contracten van NextGenMedia: opladen, tekenen en terugsturen.</p>
+          <h1 className="text-xl sm:text-2xl font-semibold">Contractbibliotheek</h1>
+          <p className="text-sm text-gray-500 mt-0.5">Algemene contracten, sjablonen en interne documenten die we hergebruiken.</p>
         </div>
         <button type="button" onClick={() => setOpladen(true)} className="btn-primary"><Upload className="h-4 w-4" />PDF opladen</button>
       </div>
@@ -99,19 +229,30 @@ export function AcOverzicht({ mappen, contracten, fout, beginMap = null }: { map
       {fout && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{fout}</div>}
 
       {wachtOpOns > 0 && (
-        <button type="button" onClick={() => { setMap(null); setLabel(null); setZoek(''); setArchief(false); setStatus('wacht_op_ons') }} className="w-full text-left rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+        <button type="button" onClick={() => { setMap(null); setLabel(null); setZoek(''); setArchief(false); setKlant(null); setStatus('wacht_op_ons') }} className="w-full text-left rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
           <b className="font-semibold">{wachtOpOns === 1 ? '1 contract wacht' : `${wachtOpOns} contracten wachten`} op onze handtekening.</b> Klik om ze te tonen.
         </button>
       )}
 
       <div className="grid lg:grid-cols-[250px_minmax(0,1fr)] gap-5 items-start">
-        <MappenBoom mappen={mappen} contracten={contracten} gekozen={archief ? null : map} onKies={openMap} onNieuw={() => setMapVenster({ modus: 'maak' })} />
+        <MappenBoom mappen={mappen} contracten={lijst} gekozen={archief ? null : map} onKies={openMap} onNieuw={() => setMapVenster({ modus: 'maak' })} dnd={dnd} />
 
         <section className="space-y-4 min-w-0">
           <div className="card-base space-y-3">
-            <div className="relative">
-              <Search className="h-4 w-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input {...zoekVeld('algemene-contracten')} className="input-base pl-9" value={zoek} onChange={(e) => setZoek(e.target.value)} placeholder={huidig ? `Zoek in ${huidig.naam} en de submappen` : 'Zoek op titel, partij, label of notitie'} aria-label="Zoeken" />
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Search className="h-4 w-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input {...zoekVeld('algemene-contracten')} className="input-base pl-9" value={zoek} onChange={(e) => setZoek(e.target.value)} placeholder={huidig ? `Zoek in ${huidig.naam} en de submappen` : 'Zoek op titel, partij, klant, label of notitie'} aria-label="Zoeken" />
+              </div>
+              <div className="relative sm:w-60 shrink-0">
+                <Building2 className="h-4 w-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <select className={`input-base pl-9 ${klant ? 'border-gray-900 font-medium' : ''}`} value={klant ?? ''} onChange={(e) => setKlant(e.target.value || null)} aria-label="Filter op klant">
+                  <option value="">Alle klanten</option>
+                  {klantKeuzes.map((k) => <option key={k.id} value={k.id}>{k.naam} ({k.aantal})</option>)}
+                  {klant && klant !== 'zonder' && !klantKeuzes.some((k) => k.id === klant) && <option value={klant}>{klantNaam(klant) ?? 'Deze klant'} (0)</option>}
+                  <option value="zonder">Zonder klant ({zonderKlant})</option>
+                </select>
+              </div>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {STATUS_FILTERS.map((f) => (
@@ -132,15 +273,15 @@ export function AcOverzicht({ mappen, contracten, fout, beginMap = null }: { map
             )}
           </div>
 
-          {/* Pad: waar je nu bent, met de acties voor deze map. */}
+          {/* Pad: waar je nu bent, met de acties voor deze map. Elk stuk is ook een plek om naartoe te slepen. */}
           <div className="flex items-center gap-2 flex-wrap">
             <nav className="flex items-center gap-1 text-sm min-w-0 flex-wrap" aria-label="Map">
-              <button type="button" onClick={() => openMap(null)} className={`px-1.5 py-0.5 rounded-md hover:bg-white ${!map && !archief ? 'font-semibold text-gray-900' : 'text-gray-500'}`}>Alle mappen</button>
+              <button type="button" onClick={() => openMap(null)} {...dnd.doel(null, 'pad:root')} className={`px-1.5 py-0.5 rounded-md hover:bg-white ${doelKlasse('pad:root')} ${!map && !archief ? 'font-semibold text-gray-900' : 'text-gray-500'}`}>Alle mappen</button>
               {archief && <span className="inline-flex items-center gap-1"><ChevronRight className="h-3.5 w-3.5 text-gray-400" /><span className="px-1.5 font-semibold text-gray-900">Archief</span></span>}
               {!archief && pad.map((m, i) => (
                 <span key={m.id} className="inline-flex items-center gap-1 min-w-0">
                   <ChevronRight className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                  <button type="button" onClick={() => openMap(m.id)} className={`px-1.5 py-0.5 rounded-md hover:bg-white truncate ${i === pad.length - 1 ? 'font-semibold text-gray-900' : 'text-gray-500'}`}>{m.naam}</button>
+                  <button type="button" onClick={() => openMap(m.id)} {...dnd.doel(m.id, `pad:${m.id}`)} className={`px-1.5 py-0.5 rounded-md hover:bg-white truncate ${doelKlasse(`pad:${m.id}`)} ${i === pad.length - 1 ? 'font-semibold text-gray-900' : 'text-gray-500'}`}>{m.naam}</button>
                 </span>
               ))}
               {zoekModus && <span className="text-gray-400 ml-1">· {resultaten.length} {resultaten.length === 1 ? 'resultaat' : 'resultaten'}</span>}
@@ -152,13 +293,16 @@ export function AcOverzicht({ mappen, contracten, fout, beginMap = null }: { map
             </div>
           </div>
 
+          {sleept?.soort === 'contract' && <p className="text-xs text-gray-500 -mt-2">Laat het contract los op een map: links in de boom, op een tegel of bovenaan in het pad.</p>}
+
           {!zoekModus && submappen.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
               {submappen.map((m) => {
-                const n = aantalIn(contracten, mappen, m.id)
+                const n = aantalIn(lijst, mappen, m.id)
                 const sub = kinderen(mappen, m.id).length
                 return (
-                  <button key={m.id} type="button" onClick={() => openMap(m.id)} className="card-base text-left p-4 hover:shadow-md transition-shadow group">
+                  <button key={m.id} type="button" onClick={() => openMap(m.id)} draggable onDragStart={dnd.start({ soort: 'map', id: m.id })} onDragEnd={dnd.eind} {...dnd.doel(m.id, `tegel:${m.id}`)}
+                    className={`card-base text-left p-4 hover:shadow-md transition-shadow group ${doelKlasse(`tegel:${m.id}`)} ${sleept?.soort === 'map' && sleept.id === m.id ? 'opacity-50' : ''}`}>
                     <Folder className="h-7 w-7 text-amber-500 fill-amber-100 group-hover:fill-amber-200" />
                     <div className="mt-2 font-medium text-gray-900 truncate">{m.naam}</div>
                     <div className="text-xs text-gray-500">{n === 1 ? '1 contract' : `${n} contracten`}{sub ? ` · ${sub} ${sub === 1 ? 'submap' : 'submappen'}` : ''}</div>
@@ -169,35 +313,37 @@ export function AcOverzicht({ mappen, contracten, fout, beginMap = null }: { map
           )}
 
           {zoekModus ? (
-            <Lijst lijst={resultaten} naamPad={naamPad} toonPad leeg={archief ? 'Het archief is leeg.' : 'Geen contracten voor deze keuze.'} onArchiveer={archiveerRij} />
-          ) : !huidig && hier.length === 0 && contracten.length > 0 ? null : (
+            <Lijst lijst={resultaten} naamPad={naamPad} klantNaam={klantNaam} toonPad leeg={archief ? 'Het archief is leeg.' : 'Geen contracten voor deze keuze.'} onArchiveer={archiveerRij} onVerplaats={setVerplaatsVan} dnd={dnd} />
+          ) : !huidig && hier.length === 0 && lijst.length > 0 ? null : (
             <div className="space-y-2">
               <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">{huidig ? `In ${huidig.naam}` : 'Zonder map'}</h2>
               {hier.length === 0 ? (
                 <div className="card-base text-center py-8 space-y-2">
                   <FileText className="h-7 w-7 text-gray-300 mx-auto" />
-                  <p className="text-sm text-gray-600">{huidig ? `Nog geen contracten in ${huidig.naam}.` : contracten.length === 0 ? 'Nog geen algemene contracten. Laad een PDF op om te beginnen.' : 'Alle contracten zitten in een map. Open een map hierboven.'}</p>
-                  {(huidig || contracten.length === 0) && <button type="button" onClick={() => setOpladen(true)} className="btn-secondary text-sm"><Upload className="h-4 w-4" />PDF opladen{huidig ? ` in ${huidig.naam}` : ''}</button>}
+                  <p className="text-sm text-gray-600">{huidig ? `Nog geen contracten in ${huidig.naam}. Sleep er een naartoe of laad er een op.` : lijst.length === 0 ? 'De bibliotheek is nog leeg. Laad een PDF op om te beginnen.' : 'Alle contracten zitten in een map. Open een map hierboven.'}</p>
+                  {(huidig || lijst.length === 0) && <button type="button" onClick={() => setOpladen(true)} className="btn-secondary text-sm"><Upload className="h-4 w-4" />PDF opladen{huidig ? ` in ${huidig.naam}` : ''}</button>}
                 </div>
               ) : (
-                <Lijst lijst={hier} naamPad={naamPad} leeg="" onArchiveer={archiveerRij} />
+                <Lijst lijst={hier} naamPad={naamPad} klantNaam={klantNaam} leeg="" onArchiveer={archiveerRij} onVerplaats={setVerplaatsVan} dnd={dnd} />
               )}
             </div>
           )}
         </section>
       </div>
 
-      {opladen && <OpladenVenster mappen={mappen} beginMap={map} labels={labels.map((l) => l.label)} onSluit={() => setOpladen(false)}
+      {opladen && <OpladenVenster mappen={mappen} beginMap={map} beginKlant={klant && klant !== 'zonder' ? klant : null} labels={labels.map((l) => l.label)} onSluit={() => setOpladen(false)}
         onKlaar={(id, tekenen) => { setOpladen(false); router.push(tekenen ? `/admin/algemene-contracten/${id}/tekenen` : `/admin/algemene-contracten/${id}`) }} />}
       {mapVenster && <MapVenster mappen={mappen} bewerk={mapVenster.modus === 'bewerk' ? mapVenster.map : null} beginOuder={mapVenster.modus === 'bewerk' ? mapVenster.map.parent_id ?? null : map}
         onSluit={() => setMapVenster(null)} onKlaar={(verwijderdNaar) => { setMapVenster(null); if (verwijderdNaar !== undefined) setMap(verwijderdNaar); router.refresh() }} />}
+      {verplaatsVan && <VerplaatsVenster contract={verplaatsVan} mappen={mappen} onSluit={() => setVerplaatsVan(null)} onKies={(naar) => { const c = verplaatsVan; setVerplaatsVan(null); void verplaats(c, naar) }} />}
     </div>
   )
 }
 
-/** De contracten als lijst; met het mappad erbij bij zoeken. Archiveren met het icoontje rechts. */
-function Lijst({ lijst, naamPad, toonPad = false, leeg, onArchiveer }: {
-  lijst: AlgemeenContract[]; naamPad: (id: string | null) => string | null; toonPad?: boolean; leeg: string; onArchiveer: (c: AlgemeenContract) => void
+/** De contracten als lijst; met het mappad erbij bij zoeken. Slepen naar een map, of het mapje rechts; archiveren met het icoontje ernaast. */
+function Lijst({ lijst, naamPad, klantNaam, toonPad = false, leeg, onArchiveer, onVerplaats, dnd }: {
+  lijst: AlgemeenContract[]; naamPad: (id: string | null) => string | null; klantNaam: (id: string | null | undefined) => string | null; toonPad?: boolean; leeg: string
+  onArchiveer: (c: AlgemeenContract) => void; onVerplaats: (c: AlgemeenContract) => void; dnd: Dnd
 }) {
   if (!lijst.length) return <div className="card-base text-center py-8 text-sm text-gray-600">{leeg}</div>
   return (
@@ -206,14 +352,18 @@ function Lijst({ lijst, naamPad, toonPad = false, leeg, onArchiveer }: {
         const s = statusVan(c)
         const af = looptAf(c, vandaag())
         const p = naamPad(c.map_id)
+        const k = klantNaam(c.client_id)
+        const sleepbaar = !c.gearchiveerd_op
         return (
-          <li key={c.id} className="group relative">
-            <Link href={`/admin/algemene-contracten/${c.id}`} className="flex items-start gap-3 px-4 py-3 pr-12 hover:bg-gray-50">
+          <li key={c.id} className={`group relative ${dnd.sleept?.soort === 'contract' && dnd.sleept.id === c.id ? 'opacity-50' : ''}`}
+            draggable={sleepbaar} onDragStart={sleepbaar ? dnd.start({ soort: 'contract', id: c.id }) : undefined} onDragEnd={dnd.eind}>
+            <Link href={`/admin/algemene-contracten/${c.id}`} draggable={false} className={`flex items-start gap-3 px-4 py-3 pr-24 hover:bg-gray-50 ${sleepbaar ? 'lg:cursor-grab lg:active:cursor-grabbing' : ''}`}>
               <FileText className="h-5 w-5 text-gray-400 mt-0.5 shrink-0" />
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-gray-900 truncate">{c.titel}</div>
                 <div className="text-xs text-gray-500 mt-0.5 flex flex-wrap gap-x-2">
-                  {c.tegenpartij && <span>{c.tegenpartij}</span>}
+                  {k && <span className="inline-flex items-center gap-1 font-medium text-gray-700"><Building2 className="h-3 w-3" />{k}</span>}
+                  {c.tegenpartij && c.tegenpartij !== k && <span>{c.tegenpartij}</span>}
                   {toonPad && <span className="inline-flex items-center gap-1"><Folder className="h-3 w-3" />{p ?? 'Zonder map'}</span>}
                   {c.eind_datum && <span className={af ? 'text-red-700 font-medium' : ''}>loopt tot {dag(c.eind_datum)}</span>}
                   {c.gearchiveerd_op ? <span>gearchiveerd {dag(c.gearchiveerd_op)}</span> : <span>opgeladen {dag(c.created_at)}</span>}
@@ -224,10 +374,16 @@ function Lijst({ lijst, naamPad, toonPad = false, leeg, onArchiveer }: {
               </div>
               <span className={`status-badge border text-[11px] shrink-0 ${STATUS_INFO[s].cls}`}>{statusLabel(c)}</span>
             </Link>
-            <button type="button" onClick={() => onArchiveer(c)} title={c.gearchiveerd_op ? 'Uit het archief halen' : 'Archiveren'} aria-label={c.gearchiveerd_op ? `${c.titel} uit het archief halen` : `${c.titel} archiveren`}
-              className="absolute right-3 top-3 h-8 w-8 flex items-center justify-center rounded-lg text-gray-400 hover:text-gray-900 hover:bg-gray-100 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100">
-              {c.gearchiveerd_op ? <ArchiveRestore className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
-            </button>
+            <div className="absolute right-3 top-3 flex gap-0.5 lg:opacity-0 lg:group-hover:opacity-100 focus-within:opacity-100">
+              {sleepbaar && (
+                <button type="button" onClick={() => onVerplaats(c)} title="In een map steken" aria-label={`${c.titel} in een map steken`}
+                  className="h-8 w-8 flex items-center justify-center rounded-lg text-gray-400 hover:text-gray-900 hover:bg-gray-100"><FolderInput className="h-4 w-4" /></button>
+              )}
+              <button type="button" onClick={() => onArchiveer(c)} title={c.gearchiveerd_op ? 'Uit het archief halen' : 'Archiveren'} aria-label={c.gearchiveerd_op ? `${c.titel} uit het archief halen` : `${c.titel} archiveren`}
+                className="h-8 w-8 flex items-center justify-center rounded-lg text-gray-400 hover:text-gray-900 hover:bg-gray-100">
+                {c.gearchiveerd_op ? <ArchiveRestore className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
+              </button>
+            </div>
           </li>
         )
       })}
@@ -235,32 +391,69 @@ function Lijst({ lijst, naamPad, toonPad = false, leeg, onArchiveer }: {
   )
 }
 
-/** De mappenstructuur als boom: alle mappen en submappen, met hoeveel contracten erin zitten. */
-function MappenBoom({ mappen, contracten, gekozen, onKies, onNieuw }: {
-  mappen: Map[]; contracten: AlgemeenContract[]; gekozen: string | null; onKies: (id: string | null) => void; onNieuw: () => void
+/** In een map steken zonder slepen (gsm): een lijst van alle mappen. */
+function VerplaatsVenster({ contract, mappen, onSluit, onKies }: { contract: AlgemeenContract; mappen: Map[]; onSluit: () => void; onKies: (naar: string | null) => void }) {
+  const opties: { id: string | null; pad: string; diepte: number }[] = [{ id: null, pad: 'Zonder map', diepte: 0 }, ...boom(mappen).map(({ map: m, pad, diepte }) => ({ id: m.id, pad: m.naam || pad, diepte }))]
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4" onClick={onSluit}>
+      <div className="bg-white w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl shadow-xl max-h-[80dvh] flex flex-col" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="In een map steken">
+        <div className="flex items-start justify-between gap-2 px-5 py-4 border-b border-gray-100">
+          <div className="min-w-0">
+            <h3 className="font-semibold">In een map steken</h3>
+            <p className="text-xs text-gray-500 truncate">{contract.titel}</p>
+          </div>
+          <button type="button" onClick={onSluit} className="h-8 w-8 shrink-0 flex items-center justify-center rounded-lg hover:bg-gray-100" aria-label="Sluiten"><X className="h-4 w-4" /></button>
+        </div>
+        <ul className="p-2 overflow-y-auto">
+          {opties.map((o) => {
+            const nu = (contract.map_id ?? null) === o.id
+            return (
+              <li key={o.id ?? 'zonder'}>
+                <button type="button" disabled={nu} onClick={() => onKies(o.id)} style={{ paddingLeft: 10 + o.diepte * 16 }}
+                  className={`w-full flex items-center gap-2 pr-3 py-2 rounded-lg text-sm text-left ${nu ? 'bg-gray-100 text-gray-500' : 'text-gray-800 hover:bg-gray-100'}`}>
+                  {o.id ? <Folder className="h-4 w-4 shrink-0 text-amber-500 fill-amber-100" /> : <FolderOpen className="h-4 w-4 shrink-0 text-gray-400" />}
+                  <span className="flex-1 truncate">{o.pad}</span>
+                  {nu && <span className="text-[11px]">zit er nu in</span>}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      </div>
+    </div>
+  )
+}
+
+/** De mappenstructuur als boom: alle mappen en submappen, met hoeveel contracten erin zitten. Slepen naar een map kan hier ook. */
+function MappenBoom({ mappen, contracten, gekozen, onKies, onNieuw, dnd }: {
+  mappen: Map[]; contracten: AlgemeenContract[]; gekozen: string | null; onKies: (id: string | null) => void; onNieuw: () => void; dnd: Dnd
 }) {
   const open = new Set(padVan(mappen, gekozen).map((m) => m.id))
   const [dicht, setDicht] = useState<Set<string>>(new Set())
   // Een dichtgeklapte map verbergt haar submappen, behalve op het pad naar de gekozen map.
   const zichtbaar = boom(mappen).filter(({ map }) => padVan(mappen, map.parent_id ?? null).every((o) => !dicht.has(o.id) || open.has(o.id)))
   const zonder = contracten.filter((c) => !c.gearchiveerd_op && !c.map_id).length
+  const ring = (sleutel: string) => (dnd.over === sleutel ? 'ring-2 ring-gray-900 bg-gray-100' : '')
   return (
     <aside className="card-base p-2 hidden lg:block">
       <div className="px-2 pt-1 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500">Mappen</div>
-      <button type="button" onClick={() => onKies(null)} className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-left ${gekozen === null ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-100'}`}>
+      <button type="button" onClick={() => onKies(null)} {...dnd.doel(null, 'boom:root')} title={dnd.sleept?.soort === 'contract' ? 'Hier loslaten = zonder map' : undefined}
+        className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-left ${ring('boom:root')} ${gekozen === null ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-100'}`}>
         <FolderOpen className="h-4 w-4 shrink-0" /><span className="flex-1">Alle mappen</span>{zonder > 0 && <span className="text-xs opacity-60" title="Contracten zonder map">{zonder}</span>}
       </button>
       <ul className="mt-0.5">
         {zichtbaar.map(({ map: m, diepte }) => {
           const heeftKind = mappen.some((x) => (x.parent_id ?? null) === m.id)
           const isDicht = dicht.has(m.id) && !open.has(m.id)
+          const sleutel = `boom:${m.id}`
           return (
             <li key={m.id} className="flex items-center" style={{ paddingLeft: diepte * 14 }}>
               <button type="button" onClick={() => setDicht((d) => { const n = new Set(d); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n })} disabled={!heeftKind}
                 className="h-6 w-5 flex items-center justify-center text-gray-400 hover:text-gray-700 disabled:invisible" aria-label={isDicht ? `${m.naam} openklappen` : `${m.naam} dichtklappen`}>
                 <ChevronRight className={`h-3.5 w-3.5 transition-transform ${isDicht ? '' : 'rotate-90'}`} />
               </button>
-              <button type="button" onClick={() => onKies(m.id)} className={`flex-1 min-w-0 flex items-center gap-2 px-1.5 py-1.5 rounded-lg text-sm text-left ${gekozen === m.id ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-100'}`}>
+              <button type="button" onClick={() => onKies(m.id)} draggable onDragStart={dnd.start({ soort: 'map', id: m.id })} onDragEnd={dnd.eind} {...dnd.doel(m.id, sleutel)}
+                className={`flex-1 min-w-0 flex items-center gap-2 px-1.5 py-1.5 rounded-lg text-sm text-left ${ring(sleutel)} ${gekozen === m.id ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-100'} ${dnd.sleept?.soort === 'map' && dnd.sleept.id === m.id ? 'opacity-50' : ''}`}>
                 <Folder className={`h-4 w-4 shrink-0 ${gekozen === m.id ? '' : 'text-amber-500 fill-amber-100'}`} />
                 <span className="flex-1 truncate">{m.naam}</span>
                 <span className="text-xs opacity-60">{aantalIn(contracten, mappen, m.id)}</span>
@@ -367,9 +560,13 @@ export function LabelsVeld({ waarde, onChange, voorstellen }: { waarde: string[]
  * en vult de lege velden in (enkel een voorstel, Ongedaan maken kan). Pas bij
  * "Opladen" wordt het een contract.
  */
-function OpladenVenster({ mappen, beginMap, labels, onSluit, onKlaar }: {
-  mappen: Map[]; beginMap: string | null; labels: string[]; onSluit: () => void; onKlaar: (id: string, tekenen: boolean) => void
+function OpladenVenster({ mappen, beginMap, beginKlant = null, labels, onSluit, onKlaar }: {
+  mappen: Map[]; beginMap: string | null; beginKlant?: string | null; labels: string[]; onSluit: () => void; onKlaar: (id: string, tekenen: boolean) => void
 }) {
+  const [klanten, nieuweKlant] = useKlantenLijst()
+  const klantenRef = useRef(klanten)
+  klantenRef.current = klanten
+  const [klantId, setKlantId] = useState<string>(beginKlant ?? '')
   const [bestand, setBestand] = useState<File | null>(null)
   const [titel, setTitel] = useState('')
   const [mapId, setMapId] = useState<string>(beginMap ?? '')
@@ -388,8 +585,8 @@ function OpladenVenster({ mappen, beginMap, labels, onSluit, onKlaar }: {
   const [lezen, setLezen] = useState(false)
   const [ingevuld, setIngevuld] = useState<null | { velden: string[]; terug: () => void }>(null)
   const geraakt = useRef(new Set<string>())
-  const huidig = useRef({ titel, mapId, tegenpartij, email, lbls, begin, eind, notitie, onsNodig, tekenaars, partijNodig })
-  huidig.current = { titel, mapId, tegenpartij, email, lbls, begin, eind, notitie, onsNodig, tekenaars, partijNodig }
+  const huidig = useRef({ titel, mapId, tegenpartij, email, lbls, begin, eind, notitie, onsNodig, tekenaars, partijNodig, klantId })
+  huidig.current = { titel, mapId, tegenpartij, email, lbls, begin, eind, notitie, onsNodig, tekenaars, partijNodig, klantId }
   const standaardTitel = useRef('')
   const raak = (veld: string) => geraakt.current.add(veld)
   const LBL = 'block text-xs font-medium text-gray-600 mb-1'
@@ -423,6 +620,8 @@ function OpladenVenster({ mappen, beginMap, labels, onSluit, onKlaar }: {
     zet('ons', true, v.ons_nodig, nu.onsNodig, setOnsNodig, 'wij tekenen')
     zet('tekenaars', !nu.tekenaars.length, v.ons_tekenaars, nu.tekenaars, setTekenaars, 'wie tekent')
     zet('partij', true, v.partij_nodig, nu.partijNodig, setPartijNodig, 'andere partij tekent')
+    // De andere partij heet precies zoals één klant: die klant als voorstel.
+    zet('klant', !nu.klantId, klantVoorPartij(v.tegenpartij ?? nu.tegenpartij, klantenRef.current ?? []), nu.klantId, setKlantId, 'klant')
     if (velden.length) setIngevuld({ velden, terug: () => { terug.forEach((f) => f()); setIngevuld(null) } })
   }
 
@@ -453,7 +652,7 @@ function OpladenVenster({ mappen, beginMap, labels, onSluit, onKlaar }: {
       setBezig('Bewaren…')
       const r2 = await fetch('/api/admin/algemene-contracten', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pad, bestand_naam: bestand.name, titel, map_id: mapId || null, tegenpartij, tegenpartij_email: email, labels: lbls, begin_datum: begin || null, eind_datum: eind || null, notitie, ons_nodig: onsNodig, ons_tekenaars: onsNodig ? tekenaars : [], partij_nodig: partijNodig }),
+        body: JSON.stringify({ pad, bestand_naam: bestand.name, titel, map_id: mapId || null, client_id: klantId || null, tegenpartij, tegenpartij_email: email, labels: lbls, begin_datum: begin || null, eind_datum: eind || null, notitie, ons_nodig: onsNodig, ons_tekenaars: onsNodig ? tekenaars : [], partij_nodig: partijNodig }),
       })
       const j = await r2.json(); if (!r2.ok) throw new Error(j.error || 'Bewaren mislukt')
       toast.success(onsNodig ? 'Opgeladen. Zet nu je handtekening.' : 'Opgeladen.')
@@ -488,6 +687,11 @@ function OpladenVenster({ mappen, beginMap, labels, onSluit, onKlaar }: {
           <div>
             <label className={LBL}>Titel</label>
             <input className="input-base" value={titel} onChange={(e) => { raak('titel'); setTitel(e.target.value) }} maxLength={200} placeholder="bv. Huurovereenkomst kantoor Corda Campus" />
+          </div>
+          <div>
+            <label className={LBL}>Klant <span className="text-gray-400 font-normal">(optioneel)</span></label>
+            <KlantVeld id="ac-klant" klanten={klanten} waarde={klantId} tegenpartij={tegenpartij} onNieuw={nieuweKlant}
+              onKies={(k) => { raak('klant'); setKlantId(k?.id ?? ''); if (k && !huidig.current.tegenpartij.trim()) setTegenpartij(k.company_name) }} />
           </div>
           <div className="grid sm:grid-cols-2 gap-3">
             <div>

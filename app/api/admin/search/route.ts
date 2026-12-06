@@ -118,7 +118,7 @@ export async function GET(req: NextRequest) {
     // Algemene contracten (huur, verzekeringen, NDA's …): enkel zaakvoerders.
     if (actor.isAdmin) {
       const ac = await safe(admin.from('algemene_contracten').select('id, titel, tegenpartij, gearchiveerd_op').or(`titel.ilike.${like},tegenpartij.ilike.${like},notitie.ilike.${like}`).order('created_at', { ascending: false }).limit(L)) as { id: string; titel: string; tegenpartij: string | null; gearchiveerd_op: string | null }[]
-      for (const a of ac) results.push({ type: 'algemeen_contract', label: 'Algemeen contract', title: a.titel, subtitle: [a.tegenpartij, a.gearchiveerd_op ? 'archief' : null].filter(Boolean).join(' · ') || undefined, href: `/admin/algemene-contracten/${a.id}` })
+      for (const a of ac) results.push({ type: 'algemeen_contract', label: 'Contractbibliotheek', title: a.titel, subtitle: [a.tegenpartij, a.gearchiveerd_op ? 'archief' : null].filter(Boolean).join(' · ') || undefined, href: `/admin/algemene-contracten/${a.id}` })
     }
     if (may('aanvragen')) {
       // Ook aanvragen van een gevonden klant (op klantnaam), niet enkel op dienst of tekst.

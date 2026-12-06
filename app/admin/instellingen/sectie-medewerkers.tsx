@@ -262,7 +262,7 @@ function Formulier({ m, onSluit, onKlaar }: { m: Medewerker | null; onSluit: () 
             <Veld label="Laatste werkdag"><input type="date" className={INP} value={eind} onChange={(e) => setEind(e.target.value)} /></Veld>
           </div>
         )}
-        {!admin && <div><label className="text-xs font-medium text-gray-600 block mb-1">Toegang</label><BedrijfKeuze waarde={bedrijven} onChange={setBedrijven} /><p className="text-[11px] text-gray-400 mt-1">Bij één bedrijf ziet de medewerker in Klanten, Klantcontracten en Projecten enkel dat bedrijf (en wat Algemeen of nog niet ingedeeld is).</p></div>}
+        {!admin && <div><label className="text-xs font-medium text-gray-600 block mb-1">Toegang</label><BedrijfKeuze waarde={bedrijven} onChange={setBedrijven} /><p className="text-[11px] text-gray-400 mt-1">Bij één bedrijf ziet de medewerker in Klanten, Klantovereenkomsten en Projecten enkel dat bedrijf (en wat Algemeen of nog niet ingedeeld is).</p></div>}
         {!admin && (
           <div>
             <div className="flex items-center justify-between mb-1">
