@@ -6,6 +6,7 @@ import type { Actie } from '@/lib/instellingen/model'
 import { controleerItem, isUuid, isKleur, vandaag, enkelBedrijfPerKlant, type Item } from '@/lib/agenda/model'
 import { inspreekPrompt, leesInspreekVoorstel, type InspreekContext } from '@/lib/agenda/inspreken'
 import { mijnDeadlines } from '@/lib/agenda/deadlines-server'
+import { metReistijd } from '@/lib/agenda/reistijd-server'
 import { mijnTaken } from '@/lib/agenda/mijn-taken-server'
 import { nodigErbij } from '@/lib/agenda/mijn-taken'
 import { reeksenInBereik, laadBeschikbaarheid } from '@/lib/agenda/team-server'
@@ -180,7 +181,7 @@ async function bereik(admin: Admin, k: Kijker, van: string | null, tot: string |
   // Teamweergave: wat je niet mag zien maar tijd inneemt, als "Bezet" (zonder titel).
   const bezet: Bezet[] | undefined = team ? [] : undefined
   const [items, reeksen, afwezig] = await Promise.all([
-    metToegewezen(admin, ruw.filter((r) => !r.clickup_id || !mt.clickupIds.has(r.clickup_id)), z, { subtaken: true, bezet }),
+    metToegewezen(admin, ruw.filter((r) => !r.clickup_id || !mt.clickupIds.has(r.clickup_id)), z, { subtaken: true, bijlagen: true, bezet }),
     // Vaste blokken en herhalende afspraken of taken (enkel de keren in deze periode).
     reeksenInBereik(admin, z, van, tot, bezet).catch(() => [] as Item[]),
     // Goedgekeurd verlof als Bezet, ziekte als Afwezig (versie 3, fase 4), zonder wat of waarom.
@@ -198,7 +199,11 @@ async function bereik(admin: Admin, k: Kijker, van: string | null, tot: string |
     }
   }
   const eigenShoots = k.vast ? shoots.filter((s) => s.bedrijf === k.vast || s.toegewezen.includes(k.persoonId)) : shoots
-  return { items: [...items, ...meetings, ...eigenShoots, ...reeksen], ...(team ? { bezet, beschikbaarheid } : {}) }
+  // Meetings op locatie: de rijtijd vanaf Corda Campus (uit het geheugen van ag_reistijden; wat ontbreekt
+  // rekent de server na het antwoord uit en het scherm vraagt de week straks opnieuw).
+  const alle = [...items, ...meetings, ...eigenShoots, ...reeksen]
+  const reis = await metReistijd(admin, alle).catch(() => ({ items: alle, volgt: false }))
+  return { items: reis.items, ...(reis.volgt ? { reistijdVolgt: true } : {}), ...(team ? { bezet, beschikbaarheid } : {}) }
 }
 
 async function container(admin: Admin, k: Kijker, soort: string, id: string | null) {
@@ -224,7 +229,7 @@ async function container(admin: Admin, k: Kijker, soort: string, id: string | nu
   for (let i = 0; i < lijsten.length; i += 100) {
     ruw.push(...await alleRijen<RuwItem>((a, b) => admin.from('ag_items').select(ITEM_VELDEN).is('verwijderd_op', null).in('lijst_id', lijsten.slice(i, i + 100)).order('id').range(a, b)))
   }
-  return { items: await metToegewezen(admin, ruw, z, { subtaken: true }) }
+  return { items: await metToegewezen(admin, ruw, z, { subtaken: true, bijlagen: ruw.length <= 3000 }) }
 }
 
 async function eenItem(admin: Admin, k: Kijker, id: string) {
@@ -386,6 +391,8 @@ const ACTIE_RECHT: Record<string, Actie> = {
   'shoot.klaar': 'aanpassen', 'shoot.wie': 'aanpassen', 'shoot.lijst': 'aanpassen',
   // "Dit heb ik nog nodig" op een taak waar je op staat (2 dec 2026): enkel lezen-recht nodig.
   'item.nodig': 'bekijken',
+  // Een taak dupliceren (6 dec 2026) = een nieuwe taak toevoegen.
+  'item.dupliceer': 'toevoegen',
   // Agenda → Pipeline (4 dec 2026): de taak moet je zien; het recht op de Pipeline controleert pipelineKoppel.
   'pipeline.koppel': 'bekijken',
 }
@@ -508,6 +515,54 @@ async function itemActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     if (error) throw new Error(error.message)
     if (toegewezen) await zetToegewezen(admin, bestaand.id, toegewezen)
     return { ok: true, id: bestaand.id, versie: upd?.updated_at ?? null }
+  }
+  if (actie === 'item.dupliceer') {
+    // Een kopie van de taak (6 dec 2026): zelfde titel, beschrijving, datums, lijst, klant, labels,
+    // wie, herhaling, bestanden en links, docs en open subtaken. Altijd open, zonder ClickUp-id,
+    // zonder koppeling met de Pipeline of een reeks. Het origineel blijft zoals het was.
+    const r = await zichtbaarItem(admin, z, b.id)
+    const { data: vol, error: e1 } = await admin.from('ag_items').select('*').eq('id', r.id).maybeSingle()
+    if (e1 || !vol) throw new Error('Dit item bestaat niet meer.')
+    const o = vol as Record<string, unknown>
+    const KOPIE = ['soort', 'titel', 'beschrijving', 'beschrijving_json', 'urgent', 'prioriteit', 'start_op', 'eind_op', 'deadline_op', 'heel_dag', 'lijst_id', 'client_id', 'labels', 'kleur', 'locatie', 'meet_url', 'prive', 'herhaling']
+    const kopieVan = (x: Record<string, unknown>, extra: Record<string, unknown>) => {
+      const rij: Record<string, unknown> = {}
+      for (const v of KOPIE) if (v in x) rij[v] = x[v]
+      // Enkel eigen velden (ClickUp-velden, notities); niet wat bij het origineel hoort (sync, "nodig").
+      const velden = x.velden && typeof x.velden === 'object' ? { ...(x.velden as Record<string, unknown>) } : null
+      if (velden) { delete velden.content_sync; delete velden.nodig; rij.velden = velden }
+      return { ...rij, ...extra, status: 'open', labels: Array.isArray(x.labels) ? x.labels : [], eigenaar_id: k.persoonId, gemaakt_door: k.naam, in_app_gewijzigd_op: nu() }
+    }
+    const voeg = async (rij: Record<string, unknown>) => {
+      let { data, error } = await admin.from('ag_items').insert(rij).select('id').single()
+      if (error && /beschrijving_json|herhaling/.test(error.message)) { delete rij.beschrijving_json; delete rij.herhaling; ({ data, error } = await admin.from('ag_items').insert(rij).select('id').single()) }
+      if (error || !data) throw new Error(error?.message ?? 'Dupliceren mislukt')
+      return data.id as string
+    }
+    const nieuwId = await voeg(kopieVan(o, { parent_id: o.parent_id ?? null }))
+    const [{ data: tw }, { data: subs }, bijl, { data: docs }] = await Promise.all([
+      admin.from('ag_toegewezen').select('persoon_id').eq('item_id', r.id),
+      admin.from('ag_items').select('*').eq('parent_id', r.id).is('verwijderd_op', null).neq('status', 'klaar').order('created_at').limit(100),
+      admin.from('ag_bijlagen').select('*').eq('item_id', r.id).is('verwijderd_op', null),
+      admin.from('ag_docs').select('titel, inhoud, inhoud_json, space_id, map_id, lijst_id, prive, kijkers').eq('item_id', r.id).is('verwijderd_op', null),
+    ])
+    const wie = ((tw ?? []) as { persoon_id: string }[]).map((x) => x.persoon_id)
+    if (wie.length) await admin.from('ag_toegewezen').insert(wie.map((p) => ({ item_id: nieuwId, persoon_id: p })))
+    // Bestanden en links: dezelfde bestanden in de opslag (weghalen haalt enkel de rij weg, nooit het bestand).
+    const bijlagen = ((bijl.data ?? []) as Record<string, unknown>[]).map(({ id: _i, item_id: _t, created_at: _c, verwijderd_op: _v, verwijderd_door: _d, ...x }) => { void _i; void _t; void _c; void _v; void _d; return { ...x, item_id: nieuwId } })
+    if (bijlagen.length) await admin.from('ag_bijlagen').insert(bijlagen)
+    const nieuweDocs = ((docs ?? []) as Record<string, unknown>[]).map((d) => ({ ...d, item_id: nieuwId, eigenaar_id: k.persoonId, bijgewerkt_door: k.naam }))
+    if (nieuweDocs.length) await admin.from('ag_docs').insert(nieuweDocs)
+    let subtaken = 0
+    for (const sub of (subs ?? []) as Record<string, unknown>[]) {
+      const id = await voeg(kopieVan(sub, { parent_id: nieuwId })).catch(() => null)
+      if (!id) continue
+      subtaken++
+      const { data: stw } = await admin.from('ag_toegewezen').select('persoon_id').eq('item_id', sub.id as string)
+      const sw = ((stw ?? []) as { persoon_id: string }[]).map((x) => x.persoon_id)
+      if (sw.length) await admin.from('ag_toegewezen').insert(sw.map((p) => ({ item_id: id, persoon_id: p })))
+    }
+    return { ok: true, id: nieuwId, subtaken, bijlagen: bijlagen.length + nieuweDocs.length }
   }
   if (actie === 'item.nodig') {
     // Wat je nog nodig hebt (bv. een login, een document): onderaan de beschrijving en in velden.nodig,

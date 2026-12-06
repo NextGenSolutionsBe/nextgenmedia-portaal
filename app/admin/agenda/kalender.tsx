@@ -3,11 +3,12 @@
 import { isTik, isZijwaarts, VEEG_RUST_MS, vingerRichting, HOUD_MS, HOUD_LEEG_MS, teVerVoorHouden, selectieEinde, geselecteerdTot, beginOpRooster, randScroll } from '@/lib/agenda/veeg'
 import { schaalVoor, weekendGewicht, maxBegin, klem, verend, naarStap, zichtVoor, beginNaKnijpen, beginNaVegen, snelheid, dagVanDeel, deelVanDag, RUIM_TOT } from '@/lib/agenda/zoom'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
-import { Check, Flag, Video, MapPin, Plus, Lock, RotateCcw, Clock, Folder, Aperture, Repeat } from 'lucide-react'
+import { Check, Flag, Video, MapPin, Plus, Lock, RotateCcw, Clock, Folder, Aperture, Repeat, Paperclip, Car } from 'lucide-react'
 import {
-  plaatsVan, dagenVan, perDagVan, legUit, vandaag, plusDagen, zoneNaarIso, dag, uur, kortDag, enkelDeadline, deadlineLabel,
+  plaatsVan, dagenVan, perDagVan, legUit, vandaag, plusDagen, zoneNaarIso, dag, uur, kortDag, enkelDeadline, deadlineLabel, waarIs,
   type Item, type Weergave, type Persoon,
 } from '@/lib/agenda/model'
+import { reisZones, reisTekst } from '@/lib/agenda/reistijd'
 import { Avatars, focusRing, donkerder } from './gedeeld'
 
 const PX_MIN = 1 // 60 px per uur (computer)
@@ -50,11 +51,29 @@ export function vlak(kleur: string): React.CSSProperties {
   }
 }
 
+/** De reistijdzone: dezelfde kleur als het blok, maar vervaagd en fijn gearceerd, met een stippellijn. */
+function reisVlak(kleur: string): React.CSSProperties {
+  const c = rgb(/^#[0-9a-f]{6}$/i.test(kleur) ? kleur : '#e5e7eb')
+  const licht = (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255 > 0.6
+  return {
+    backgroundColor: mix(c, [255, 255, 255], licht ? 0.74 : 0.93),
+    backgroundImage: 'repeating-linear-gradient(135deg, rgba(255,255,255,0.6) 0 4px, transparent 4px 9px)',
+    borderLeft: `3px dashed ${licht ? mix(c, [0, 0, 0], 0.15) : mix(c, [255, 255, 255], 0.45)}`,
+  }
+}
+
 export type Verplaatsing = { start_op: string | null; eind_op: string | null; heel_dag: boolean; deadline_op?: string | null }
 /** Klant of map van een item ("TM Technics") met de kleur van de map. */
 export type Herkomst = { naam: string; kleur: string | null }
 
 /** Klein label met het gekleurde mapje en de klant of map, zodat je ziet waarvoor een blok is. */
+/** Waar de meeting is, op het eerste zicht: een camera voor Google Meet, een pin voor een adres (6 dec 2026). */
+function WaarIcoon({ i, cls }: { i: Item; cls: string }) {
+  if (i.bron === 'shoot') return <Aperture className={cls} aria-label="Shoot" />
+  const w = waarIs(i)
+  return <>{w.online && <Video className={cls} aria-label="Google Meet" />}{w.locatie && <MapPin className={cls} aria-label="Op locatie" />}</>
+}
+
 function HerkomstLabel({ h, klein = false }: { h: Herkomst | null | undefined; klein?: boolean }) {
   if (!h) return null
   return (
@@ -212,8 +231,7 @@ function Chip({ i, kleur, h, onOpen, onKlaar, personen, tijd, sleep, opDag, lang
       style={stijlVan(i, kleur)} title={h ? `${i.titel} · ${h.naam}` : i.titel}>
       <Vinkje i={i} onKlaar={onKlaar} klein />
       {i.urgent && !klaar && <Flag className="h-3.5 w-3.5 shrink-0 text-red-600 fill-red-600" />}
-      {(i.meet_url || i.bron === 'meeting') && <Video className="h-3.5 w-3.5 shrink-0 opacity-70" />}
-      {i.bron === 'shoot' && <Aperture className="h-3.5 w-3.5 shrink-0 opacity-70" aria-label="Shoot" />}
+      <WaarIcoon i={i} cls="h-3.5 w-3.5 shrink-0 opacity-70" />
       {dl ? <DeadlineLabel i={i} opDag={opDag ?? dag(i.deadline_op!)} lang={lang} klein /> : tijd && <span className="shrink-0 tabular-nums opacity-75">{tijd}</span>}
       <span className={`truncate min-w-0 flex-auto ${klaar ? 'line-through decoration-1 opacity-80' : ''}`}>{i.titel}</span>
       {/* De titel gaat voor: is het smal, dan krimpt eerst het label (tot enkel het mapje). */}
@@ -221,6 +239,7 @@ function Chip({ i, kleur, h, onOpen, onKlaar, personen, tijd, sleep, opDag, lang
       {!dl && i.deadline_op && <DeadlineLabel i={i} opDag={opDag} klein />}
       {i.prive && <Lock className="h-2.5 w-2.5 shrink-0 opacity-60" />}
       {i.herhaling && <Repeat className="h-2.5 w-2.5 shrink-0 opacity-60" aria-label="Terugkerende taak" />}
+      {!!i.bijlagen && <Paperclip className="h-2.5 w-2.5 shrink-0 opacity-60" aria-label="Met bijlage" />}
       {/* Bij een deadline in de week gaat de plaats naar de titel; wie het doet staat in de taak. */}
       {!(dl && !lang) && <span className="hidden sm:inline-flex [@media(hover:hover)]:group-hover:invisible"><Avatars ids={i.toegewezen} personen={personen} max={2} maat={20} /></span>}
       {magKlaar && <SnelKlaar i={i} onKlaar={onKlaar} tekst={false} />}
@@ -873,6 +892,27 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
               return (
                 <div key={d} className={`relative border-l border-gray-100 ${d === vandaagD ? 'bg-gray-50/50' : ''} ${magToevoegen ? 'cursor-crosshair' : ''}`}
                   onPointerDown={(e) => startNieuw(e, d)} onDragOver={(e) => { if (magAanpassen) e.preventDefault() }} onDrop={(e) => dropOpRooster(e, d)}>
+                  {/* Reistijd (6 dec 2026): vóór en na een meeting op locatie een vervaagde zone met de rijtijd
+                      vanaf Corda Campus. Onder de blokken; klikken en slepen gaan gewoon naar de dag. */}
+                  {blokken.flatMap((b) => {
+                    const i = b.item
+                    if (!i.reistijd) return []
+                    const z = reisZones(b.vanMin, b.totMin, i.reistijd)
+                    const kl = kleur(i)
+                    const links = `calc(${(b.kolom / b.kolommen) * 100}% + ${blokCompact ? 1 : 3}px)`, breed = `calc(${100 / b.kolommen}% - ${blokCompact ? 2 : 6}px)`
+                    return (['heen', 'terug'] as const).map((k) => {
+                      const r = z[k]
+                      if (!r) return null
+                      const hoog = (r.tot - r.van) * pxMin
+                      return (
+                        <div key={`reis-${k}-${i.bron}-${i.id}`} data-reistijd={k} title={`Reistijd ${k === 'heen' ? 'heen' : 'terug'}: ${reisTekst(i.reistijd!)} rijden (vanaf Corda Campus)`}
+                          className={`absolute overflow-hidden flex items-center gap-1 text-gray-600 ${blokCompact ? 'rounded-[4px] px-0.5 text-[9.5px]' : 'rounded-md px-1.5 text-[10.5px]'}`}
+                          style={{ ...reisVlak(kl), top: r.van * pxMin + (k === 'heen' ? 1 : 0), height: Math.max(2, hoog - 1), left: links, width: breed }}>
+                          {hoog >= 15 && <><Car className="h-3 w-3 shrink-0 opacity-70" /><span className="truncate tabular-nums">{reisTekst(i.reistijd!)}{!blokCompact && hoog >= 15 ? ' rijden' : ''}</span></>}
+                        </div>
+                      )
+                    })
+                  })}
                   {blokken.map((b) => {
                     const i = b.item
                     const bezig = sleep && sleep.soort !== 'nieuw' && sleep.item.id === i.id && sleep.bewogen
@@ -893,14 +933,17 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
                         {blokCompact ? (
                           // Smalle kolom: de titel (zoveel regels als passen) en bij een groter blok het beginuur.
                           <>
-                            <span className={`block font-medium overflow-hidden ${b.kolommen > 1 ? 'whitespace-nowrap' : ''} ${klaar ? 'line-through decoration-1 opacity-80' : ''}`} style={b.kolommen > 1 ? undefined : { maxHeight: Math.max(13, Math.floor((hoogte - (hoogte >= 52 && b.kolommen === 1 ? 14 : 2)) / 13) * 13) }}>{i.titel}</span>
+                            <span className={`block font-medium overflow-hidden ${b.kolommen > 1 ? 'whitespace-nowrap' : ''} ${klaar ? 'line-through decoration-1 opacity-80' : ''}`} style={b.kolommen > 1 ? undefined : { maxHeight: Math.max(13, Math.floor((hoogte - (hoogte >= 52 && b.kolommen === 1 ? 14 : 2)) / 13) * 13) }}><WaarIcoon i={i} cls="inline h-2.5 w-2.5 mr-0.5 align-[-1px] opacity-75" />{i.titel}</span>
                             {hoogte >= 52 && b.kolommen === 1 && <span className="block tabular-nums text-[10px] text-gray-600">{hhmm(b.vanMin)}</span>}
                           </>
                         ) : (<>
                         <div className="flex items-start gap-1">
                           <span className="mt-px"><Vinkje i={i} onKlaar={onKlaar} klein /></span>
                           {i.urgent && !klaar && <Flag className="h-3.5 w-3.5 mt-px shrink-0 text-red-600 fill-red-600" />}
+                          {/* Meet of op locatie: meteen naast het vinkje, ook bij een kort blok. */}
+                          <WaarIcoon i={i} cls="h-3.5 w-3.5 mt-[2px] shrink-0 opacity-75" />
                           <span className={`font-semibold min-w-0 ${klaar ? 'line-through decoration-1 opacity-80' : ''} ${hoogte < 34 ? 'truncate' : hoogte < 70 ? 'line-clamp-2' : 'line-clamp-3'}`}>{i.titel}</span>
+                          {!!i.bijlagen && <Paperclip className="h-3 w-3 mt-[3px] shrink-0 opacity-60" aria-label="Met bijlage" />}
                           {i.deadline_op && hoogte < 50 && <span className="ml-auto"><DeadlineLabel i={i} opDag={d} klein /></span>}
                           {/* Kort blok: de klant naast de titel. */}
                           {h && hoogte < 34 && !i.deadline_op && <span className="ml-auto inline-flex min-w-0 shrink-[100] overflow-hidden"><HerkomstLabel h={h} klein /></span>}
@@ -908,9 +951,6 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
                         {i.deadline_op && hoogte >= 50 && <div className="mt-0.5 overflow-hidden"><DeadlineLabel i={i} opDag={d} lang={weergave === 'dag'} klein /></div>}
                         {hoogte >= 34 && (
                           <div className={`flex items-center gap-1 mt-0.5 tabular-nums text-[12px] ${klaar ? 'text-[#2b4a36]/80' : 'text-gray-600'}`}>
-                            {(i.meet_url || i.bron === 'meeting') && <Video className="h-3 w-3 shrink-0" />}
-                            {i.bron === 'shoot' && <Aperture className="h-3 w-3 shrink-0" aria-label="Shoot" />}
-                            {i.locatie && !i.meet_url && <MapPin className="h-3 w-3 shrink-0" />}
                             <span className={`shrink-0 ${h ? '[@container(max-width:200px)]:hidden' : ''}`}>{hhmm(b.vanMin)}–{hhmm(b.totMin)}</span>
                             {h && <span className="inline-flex min-w-0"><HerkomstLabel h={h} klein /></span>}
                             <span className="flex-1" />
@@ -973,10 +1013,11 @@ function DagKaart({ i, kleur, h, personen, onOpen, onKlaar, opDag }: { i: Item; 
           <span className="truncate">{i.titel}</span>
           {i.prive && <Lock className="h-3 w-3 shrink-0 opacity-60" />}
           {i.herhaling && <Repeat className="h-3 w-3 shrink-0 opacity-60" aria-label="Terugkerende taak" />}
+          {!!i.bijlagen && <Paperclip className="h-3 w-3 shrink-0 opacity-60" aria-label="Met bijlage" />}
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-gray-600">
-          {(i.meet_url || i.bron === 'meeting') && <Video className="h-3.5 w-3.5 shrink-0" />}
-          {i.bron === 'shoot' && <Aperture className="h-3.5 w-3.5 shrink-0" aria-label="Shoot" />}
+          <WaarIcoon i={i} cls="h-3.5 w-3.5 shrink-0" />
+          {i.reistijd ? <span className="inline-flex items-center gap-1"><Car className="h-3 w-3" />{reisTekst(i.reistijd)} rijden</span> : null}
           {tijd && <span className="inline-flex items-center gap-1 tabular-nums"><Clock className="h-3 w-3" />{tijd}</span>}
           {i.deadline_op && <DeadlineLabel i={i} opDag={opDag} klein />}
           {h && <span className="inline-flex min-w-0 max-w-full"><HerkomstLabel h={h} /></span>}

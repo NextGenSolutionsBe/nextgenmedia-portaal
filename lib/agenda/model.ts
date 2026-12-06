@@ -67,6 +67,10 @@ export type Item = {
   bedrijf?: string | null
   /** Terugkerende taak (lib/agenda/herhaling.ts): afvinken = de volgende keer komt erbij. */
   herhaling?: Herhaling | null
+  /** Bestanden, links en docs bij de taak (enkel geteld, voor het paperclipje in de kalender). */
+  bijlagen?: number
+  /** Meeting op locatie: minuten rijden vanaf Corda Campus, één richting (lib/agenda/reistijd.ts). */
+  reistijd?: number
 }
 
 // ── Datums ──────────────────────────────────────────────────────────────────
@@ -411,6 +415,19 @@ export function bedrijfVanItem(i: Pick<Item, 'client_id' | 'lijst_id'> & { bedri
   return klant ? c.klantBedrijf?.[klant] ?? null : null
 }
 
+/** De map van een klant (de map met die klant erop; een bovenste map gaat voor), één keer per boom opgebouwd. */
+const klantMapCache = new WeakMap<object, globalThis.Map<string, string>>()
+export function mapVanKlant(clientId: string, mappen: Record<string, Map>): string | null {
+  let per = klantMapCache.get(mappen)
+  if (!per) {
+    per = new globalThis.Map()
+    const alle = Object.values(mappen).filter((m) => m.client_id)
+    for (const m of [...alle.filter((x) => !x.parent_id), ...alle.filter((x) => x.parent_id)]) if (!per.has(m.client_id!)) per.set(m.client_id!, m.id)
+    klantMapCache.set(mappen, per)
+  }
+  return per.get(clientId) ?? null
+}
+
 /** De kleur van een item in de kalender. Een eigen kleur gaat altijd voor. */
 export function kleurVan(i: Pick<Item, 'kleur' | 'client_id' | 'lijst_id' | 'labels' | 'clickup_status_kleur' | 'status' | 'bron' | 'bedrijf'>, c: KleurContext, volgens: KleurVolgens): string {
   if (isKleur(i.kleur)) return i.kleur
@@ -421,12 +438,25 @@ export function kleurVan(i: Pick<Item, 'kleur' | 'client_id' | 'lijst_id' | 'lab
   const viaLijst = lijst ? (isKleur(lijst.kleur) ? lijst.kleur : paletVoor(lijst.id)) : null
   const viaStatus = isKleur(i.clickup_status_kleur) ? i.clickup_status_kleur : null
   // Map: de lijst zelf als die een kleur kreeg, anders de map (of een map erboven), anders de klant.
-  const viaMap = lijst ? (isKleur(lijst.kleur) ? lijst.kleur : mapKleur(lijst.map_id, c)) : null
+  // Zonder lijst maar met een klant (bv. een meeting met een klant): de kleur van de map van die klant.
+  const klantMap = !lijst && klant ? mapVanKlant(klant, c.mappen) : null
+  const viaMap = lijst ? (isKleur(lijst.kleur) ? lijst.kleur : mapKleur(lijst.map_id, c)) : klantMap ? mapKleur(klantMap, c) : null
   const standaard = i.bron === 'meeting' ? '#bbf7d0' : '#e5e7eb'
   if (volgens === 'bedrijf') { const b = bedrijfVanItem(i, c); return (b && BEDRIJF_KLEUR[b]) || '#e5e7eb' }
   const volgorde = volgens === 'map' ? [viaMap, viaKlant, viaLabel, viaLijst] : volgens === 'klant' ? [viaKlant, viaLabel, viaLijst] : volgens === 'label' ? [viaLabel, viaKlant, viaLijst] : volgens === 'lijst' ? [viaLijst, viaKlant] : [viaStatus, viaLijst]
   return volgorde.find((x): x is string => !!x) ?? standaard
 }
+/**
+ * Waar een meeting doorgaat, voor het icoontje op het blok (6 dec 2026): een camera voor
+ * Google Meet (of een andere vergaderlink), een pin voor een adres. Een meeting uit de
+ * Meeting Inplanner zonder adres is online, ook als de Meet-link er nog niet is.
+ */
+export function waarIs(i: Pick<Item, 'bron' | 'soort' | 'locatie' | 'meet_url'>): { online: boolean; locatie: boolean } {
+  const adres = !!i.locatie?.trim() && !/^https?:\/\//i.test(i.locatie.trim())
+  const online = !!i.meet_url?.trim() || (i.bron === 'meeting' && !adres)
+  return { online, locatie: adres }
+}
+
 /** Leesbare tekstkleur op een achtergrond (zwart op licht, wit op donker). */
 export function tekstOp(hex: string): string {
   const n = parseInt(hex.replace('#', ''), 16)

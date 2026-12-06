@@ -15,7 +15,7 @@ import {
 } from '@/lib/meetings/server'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { leesMeetingSoort } from '@/lib/sparrapport/model'
-import { agLijstUit } from '@/lib/agenda/lijst-koppeling'
+import { agLijstUit, lijstPad } from '@/lib/agenda/lijst-koppeling'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -60,17 +60,19 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
         gsmLive = ev ? ev.gsmMelding : undefined
       } catch (e) { antwoordenFout = veiligeFout(e) }
     }
-    const [{ data: klant }, { data: project }, { data: mails }] = await Promise.all([
+    const [{ data: klant }, { data: project }, { data: mails }, agLijst] = await Promise.all([
       m.client_id ? admin.from('clients').select('id, company_name').eq('id', m.client_id).maybeSingle() : Promise.resolve({ data: null }),
       m.project_id ? admin.from('opdrachten').select('id, titel').eq('id', m.project_id).maybeSingle() : Promise.resolve({ data: null }),
       // Mails aan de deelnemers (vanuit info@), zoals ze in het E-mail Center staan.
       admin.from('email_messages').select('id, created_at, to_email, subject, status, error, from_email, sent_by_email')
         .eq('related_id', m.id).eq('kind', 'meeting_mail').order('created_at', { ascending: false }).limit(20),
-    ]) as [{ data: { id: string; company_name: string | null } | null }, { data: { id: string; titel: string } | null }, { data: unknown[] | null }]
+      // De lijst in de agenda als pad ("Metaalwerken Bartels › Taken"), voor in het detail.
+      lijstPad(admin, m.ag_lijst_id ?? null).catch(() => null),
+    ]) as [{ data: { id: string; company_name: string | null } | null }, { data: { id: string; titel: string } | null }, { data: unknown[] | null }, { id: string; pad: string[] } | null]
 
     return NextResponse.json({
       meeting: { ...m, herinnering: laatste }, herinneringen: lijst, mail: { onderwerp: mail.onderwerp, tekst: mail.tekst },
-      antwoorden, antwoordenFout, klant, project, mails: mails ?? [], ...(gsmLive !== undefined ? { gsmLive } : {}),
+      antwoorden, antwoordenFout, klant, project, agLijst, mails: mails ?? [], ...(gsmLive !== undefined ? { gsmLive } : {}),
     })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err, 'meetings.id.GET') }, { status: 500 })
@@ -105,6 +107,17 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       if (x.clickup_status === 'wacht') x = await stapClickup(admin, x)
       if (x.herinnering_aan && !(await laatsteHerinnering(admin, x.id))) await planHerinnering(admin, x)
       return x
+    }
+
+    // Enkel de lijst in de agenda (6 dec 2026): voor de kleur en de klant in de agenda. Kan ook bij een
+    // voorbije meeting; Google, de genodigden en de herinnering veranderen er niet van.
+    if (actie === 'lijst') {
+      const l = await agLijstUit(admin, b.ag_lijst_id)
+      if (!l.ok) return NextResponse.json({ error: l.fout }, { status: 400 })
+      if (l.id === (m.ag_lijst_id ?? null)) return antwoord({ ongewijzigd: true })
+      m = await bewaarMeeting(admin, m.id, { ag_lijst_id: l.id })
+      await audit('meeting.lijst', { lijst: l.id })
+      return antwoord()
     }
 
     if (actie === 'wijzig') {

@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
 import {
@@ -23,6 +24,10 @@ import {
 } from '@/lib/meetings/model'
 import { deelnemersMetTeam, teamOpAfspraak, zonderTeam, type TeamLid } from '@/lib/agenda/afspraak-team'
 import type { PipelineKeuze } from '@/lib/agenda/pipeline'
+import type { BoomData } from '@/app/admin/agenda/gedeeld'
+
+// De lijst in de agenda kiezen (6 dec 2026), ook in de Meeting Inplanner: pas geladen als het venster opengaat.
+const LijstKiezer = dynamic(() => import('@/app/admin/agenda/lijst-kiezer').then((m) => m.LijstKiezer), { ssr: false, loading: () => null })
 
 /**
  * Vanuit de agenda (3 dec 2026): de afspraak hoort bij een lijst (kleur in de agenda,
@@ -34,7 +39,7 @@ export type AgendaVelden = {
   ik: string | null
   standaardLijst: string | null
   lijstNaam: (id: string) => string
-  lijstVeld: (p: { lijst: string | null; kies: (id: string | null) => void; fout: boolean }) => ReactNode
+  lijstVeld: (p: { lijst: string | null; kies: (id: string | null) => void; fout: boolean; titel?: string; clientId?: string | null }) => ReactNode
   teamVeld: (p: { gekozen: string[]; wissel: (id: string) => void }) => ReactNode
   /**
    * Agenda → Pipeline (4 dec 2026): een nieuwe kaart of een bestaande; de meeting hangt eraan (project_id).
@@ -92,6 +97,8 @@ type Detail = {
   gsmLive?: number | null
   /** Mails aan de deelnemers (vanuit info@nextgenmedia.be). */
   mails?: { id: string; created_at: string; to_email: string; subject: string; status: string; error: string | null; from_email: string | null; sent_by_email: string | null }[]
+  /** De lijst in de agenda als pad (6 dec 2026). */
+  agLijst?: { id: string; pad: string[] } | null
 }
 
 const lbl = 'block text-xs font-medium text-gray-700 mb-1'
@@ -219,6 +226,9 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
     return agendaVelden ? zonderTeam(rijen, agendaVelden.team) : rijen
   })
   const [agLijst, setAgLijst] = useState<string | null>(bestaand ? bestaand.ag_lijst_id ?? null : agendaVelden?.standaardLijst ?? null)
+  // In de Meeting Inplanner: kan je een lijst kiezen (je ziet de agenda)? Dan is ze verplicht bij een nieuwe meeting.
+  const [kanLijst, setKanLijst] = useState(false)
+  const metLijst = !!agendaVelden || kanLijst
   const [wieVanOns, setWieVanOns] = useState<string[]>(() => {
     if (!agendaVelden) return []
     if (bestaand) return teamOpAfspraak(agendaVelden.team, bestaand.deelnemers, bestaand.organisator_email)
@@ -316,7 +326,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   }, [stap, uitnodigerAgenda, metAgenda])
 
   const probleem = !controle.ok ? controle.fout : !bestaand && !agendaId ? 'Kies de Google-agenda waarin de meeting komt.' : !bestaand && agenda && !agenda.gekoppeld ? 'De Google-koppeling van deze agenda is verlopen. Koppel ze opnieuw via Verkoop → Agenda.'
-    : agendaVelden && !bestaand && !agLijst ? 'Kies bij welke lijst in de agenda dit hoort.'
+    : metLijst && !bestaand && !agLijst ? 'Kies bij welke lijst in de agenda dit hoort.'
     : metPipeline && pipelineAan && !pipeline.keuze && !gemaakteKaart ? (pipeline.fout ?? 'Vul de kaart voor de Pipeline aan.') : null
 
   async function bewaar(tochInplannen = false, tochConflict = false) {
@@ -334,7 +344,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
         setBezig(false); return
       }
     }
-    const koppel = { client_id: clientId || null, project_id: kaartId ?? (projectId || null), clickup_item: clickupItem.trim(), meeting_soort: clientId && sparren ? 'sparren' : null, ...(!bestaand && voorinvul?.ngsDealId ? { ngs_deal_id: voorinvul.ngsDealId } : {}), ...(!bestaand && voorinvul?.ngsWorkflowId ? { ngs_workflow_id: voorinvul.ngsWorkflowId } : {}), ...(agendaVelden ? { ag_lijst_id: agLijst } : {}) }
+    const koppel = { client_id: clientId || null, project_id: kaartId ?? (projectId || null), clickup_item: clickupItem.trim(), meeting_soort: clientId && sparren ? 'sparren' : null, ...(!bestaand && voorinvul?.ngsDealId ? { ngs_deal_id: voorinvul.ngsDealId } : {}), ...(!bestaand && voorinvul?.ngsWorkflowId ? { ngs_workflow_id: voorinvul.ngsWorkflowId } : {}), ...(metLijst ? { ag_lijst_id: agLijst } : {}) }
     try {
       if (bestaand) {
         const j = await api<{ meeting: Meeting; ongewijzigd?: boolean; herinneringFout?: string | null; googleFout?: string | null }>(`/api/admin/meetings/${bestaand.id}`, { method: 'PATCH', body: JSON.stringify({ actie: 'wijzig', ...invoer, ...koppel, controleer_vrij: !!controleerVrij, toch_conflict: tochConflict }) })
@@ -492,12 +502,20 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
       {/* Afspraak uit de agenda: meteen kiezen hoe (Google Meet of op locatie). */}
       {soort === 'afspraak' && waarBlok}
 
+      {/* In de Meeting Inplanner (6 dec 2026): ook hier de lijst van de klant, voor de kleur in de agenda. */}
+      {!agendaVelden && (
+        <LijstKiezer lijst={agLijst} onKies={setAgLijst} titel={titel} clientId={clientId || null} onGeladen={setKanLijst}
+          fout={!bestaand && !agLijst && !!titel.trim()}
+          kop={<span className={lbl}>Bij welke lijst in de agenda?{!bestaand && <span className="text-red-600"> *</span>}</span>}
+          uitleg={<p className="text-[11px] text-gray-500 mt-1">De meeting krijgt in de agenda de kleur van die lijst.</p>} />
+      )}
+
       {/* Vanuit de agenda: bij welke lijst (kleur) en wie van ons erbij is, zoals bij een taak. */}
       {agendaVelden && (
         <>
           <div>
             <span className={lbl}>Bij welke lijst in de agenda?{!bestaand && <span className="text-red-600"> *</span>}</span>
-            {agendaVelden.lijstVeld({ lijst: agLijst, kies: setAgLijst, fout: !bestaand && !agLijst && !!titel.trim() })}
+            {agendaVelden.lijstVeld({ lijst: agLijst, kies: setAgLijst, fout: !bestaand && !agLijst && !!titel.trim(), titel, clientId: clientId || null })}
             <p className="text-[11px] text-gray-500 mt-1">De afspraak krijgt de kleur van die lijst.</p>
           </div>
           <div>
@@ -799,10 +817,13 @@ function KoppelingenVenster({ opties, onSluit }: { opties: Opties; onSluit: () =
 
 const H_LABEL: Record<string, string> = { gepland: 'Gepland', bezig: 'Bezig', verzonden: 'Verzonden', mislukt: 'Mislukt', geannuleerd: 'Ingetrokken', overgeslagen: 'Te laat, niet verstuurd' }
 
-export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVeranderd }: {
+export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVeranderd, boom }: {
   id: string; opties: Opties; onSluit: () => void; onWijzig: (m: Meeting) => void; onAnnuleer: (m: Meeting) => void; onVeranderd: () => void
+  /** Vanuit de agenda: de boom die er al is, zodat de lijstkiezer niets hoeft te laden. */
+  boom?: BoomData | null
 }) {
   const [d, setD] = useState<Detail | null>(null)
+  const [lijstOpen, setLijstOpen] = useState(false)
   const [bezig, setBezig] = useState<string | null>(null)
   const [rapportOpen, setRapportOpen] = useState(false)
   const [verplaats, setVerplaats] = useState(false)
@@ -883,6 +904,23 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
         </div>
         <div><div className={lbl}>Agenda</div>{agenda?.naam ?? '—'}{m.organisator_naam ? ` · organisator ${m.organisator_naam}` : ''}</div>
         <div><div className={lbl}>{m.bron === 'klantboeking' ? 'Geboekt' : 'Ingepland door'}</div>{m.bron === 'klantboeking' ? 'door de klant via de boekingslink' : (m.created_by_email ?? '—')} · {datumKort(m.created_at)}</div>
+        {/* Lijst in de agenda (6 dec 2026): de meeting krijgt de kleur en de klant van die lijst. */}
+        <div className="sm:col-span-2">
+          {d.agLijst && !lijstOpen ? (
+            <>
+              <div className={lbl}>Lijst in de agenda</div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="break-words">{d.agLijst.pad.join(' › ') || 'Lijst'}</span>
+                {kan && <button type="button" onClick={() => setLijstOpen(true)} className={`btn-secondary !px-2.5 !py-1 text-xs ${focusRing}`}><Pencil className="h-3.5 w-3.5" />Wijzigen</button>}
+              </div>
+            </>
+          ) : kan ? (
+            <LijstKiezer boom={boom} lijst={m.ag_lijst_id ?? null} titel={m.titel} clientId={m.client_id ?? null}
+              onKies={(lijst) => { setLijstOpen(false); actie('lijst', { actie: 'lijst', ag_lijst_id: lijst }, 'Lijst gekozen. De meeting krijgt die kleur in de agenda.') }}
+              kop={<div className={lbl}>Lijst in de agenda{bezig === 'lijst' && <Loader2 className="inline h-3 w-3 ml-1 animate-spin" />}</div>}
+              uitleg={<p className="text-[11px] text-gray-500 mt-1">{d.agLijst ? <button type="button" onClick={() => setLijstOpen(false)} className="underline underline-offset-2">Niet wijzigen</button> : 'Nog geen lijst: in de agenda staat de meeting dan in het groen. Kies de lijst van de klant voor de kleur van zijn map.'}</p>} />
+          ) : null}
+        </div>
         {m.bron === 'klantboeking' && (m.boeker_bedrijf || m.boeker_reden) && (
           <div className="sm:col-span-2"><div className={lbl}>Van de klant</div>{m.boeker_bedrijf && <div>Bedrijf: {m.boeker_bedrijf}</div>}{m.boeker_reden && <div className="whitespace-pre-wrap text-gray-700">{m.boeker_reden}</div>}</div>
         )}

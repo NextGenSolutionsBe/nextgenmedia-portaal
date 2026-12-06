@@ -26,7 +26,8 @@ import { Boom, type Keuze } from './boom'
 import { ItemVenster, KlantLijst, voorladen } from './item-venster'
 import { LijstWeergave, wanneer } from './lijst'
 import { DocWeergave } from './doc'
-import { NieuwVenster, LijstKeuze, AfgevinktPaneel, PrullenbakPaneel, MailPaneel, InstellingenPaneel } from './extra'
+import { NieuwVenster, AfgevinktPaneel, PrullenbakPaneel, MailPaneel, InstellingenPaneel } from './extra'
+import { LijstKiezer } from './lijst-kiezer'
 import { InspreekVenster } from './inspreken'
 import { DagAfsluiten } from './dag-afsluiten'
 import { NaarVandaag } from './naar-vandaag'
@@ -222,6 +223,9 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
     voorraad.current.set(k, { items: l, t: Date.now() })
     if (voorraad.current.size > 12) voorraad.current.delete(voorraad.current.keys().next().value as string)
   }
+  // Reistijd (6 dec 2026): de server rekent een nieuw adres na het antwoord uit; dan de week één keer opnieuw.
+  const [reisTik, setReisTik] = useState(0)
+  const reisHerladen = useRef(new Set<string>())
   const laadItems = useCallback(async () => {
     const n = ++vraag.current
     const k = sleutelVan(bereik)
@@ -229,9 +233,13 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
     if (al) { setItems(al.items); setItemsVan(k) }
     setLaden(!al)
     try {
-      const j = await api<{ items: Item[] } & Partial<TeamData>>(`/api/admin/agenda?van=${encodeURIComponent(bereik.van)}&tot=${encodeURIComponent(bereik.tot)}${team ? '&team=1' : ''}`)
+      const j = await api<{ items: Item[]; reistijdVolgt?: boolean } & Partial<TeamData>>(`/api/admin/agenda?van=${encodeURIComponent(bereik.van)}&tot=${encodeURIComponent(bereik.tot)}${team ? '&team=1' : ''}`)
       if (!team) bewaarVoorraad(k, j.items)
       if (n === vraag.current) { setItems(j.items); setItemsVan(k); if (team) setTeamData({ bezet: j.bezet ?? [], beschikbaarheid: j.beschikbaarheid ?? [] }) }
+      if (j.reistijdVolgt && n === vraag.current && !reisHerladen.current.has(k)) {
+        reisHerladen.current.add(k)
+        setTimeout(() => setReisTik((t) => t + 1), 4500)
+      }
     } catch (e) { if (n === vraag.current) toast.error(e instanceof Error ? e.message : 'Agenda laden mislukt') } finally { if (n === vraag.current) setLaden(false) }
     // De vorige en volgende periode alvast laden (voor het vegen), enkel als ze er nog niet (vers) zijn.
     if (!team && n === vraag.current) {
@@ -243,7 +251,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
           .then((j) => { bewaarVoorraad(kb, j.items); setVoorraadVersie((v) => v + 1) }).catch(() => null)
       }
     }
-  }, [bereik, team, weergave, datum]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bereik, team, weergave, datum, reisTik]) // eslint-disable-line react-hooks/exhaustive-deps
   // Wat je hier aanpast (verplaatsen, afvinken), staat ook in de voorraad van deze periode.
   useEffect(() => { if (items && !team && itemsVan === sleutelVan(bereik)) bewaarVoorraad(itemsVan, items) }, [items]) // eslint-disable-line react-hooks/exhaustive-deps
   const burenItems = useCallback((d: string) => voorraad.current.get(sleutelVan(bereikVan(weergave, d)))?.items ?? [], [weergave, voorraadVersie]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -413,7 +421,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
       ik: boom.ik,
       standaardLijst,
       lijstNaam: (id) => padVan(boom, id).join(' › ') || 'Lijst',
-      lijstVeld: ({ lijst, kies, fout }) => <LijstKeuze boom={boom} lijst={lijst} onKies={kies} fout={fout} />,
+      lijstVeld: ({ lijst, kies, fout, titel, clientId }) => <LijstKiezer boom={boom} lijst={lijst} onKies={kies} fout={fout} titel={titel} clientId={clientId} />,
       teamVeld: ({ gekozen, wissel }) => <WieKiezer boom={metAdres} gekozen={gekozen} onWissel={wissel} />,
       // Agenda → Pipeline (4 dec 2026): de afspraak meteen aan een (nieuwe) kaart hangen.
       ...(boom.pipeline?.nieuw || boom.pipeline?.koppelen ? {
@@ -678,7 +686,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
           onKlaar={(m, melding) => { if (melding) toast.success(melding); laadItems(); setMv({ soort: 'detail', id: m.id }) }} />
       )}
       {mv?.soort === 'detail' && opties && (
-        <DetailVenster id={mv.id} opties={opties} onSluit={() => setMv(null)} onVeranderd={laadItems}
+        <DetailVenster id={mv.id} opties={opties} boom={boom} onSluit={() => setMv(null)} onVeranderd={laadItems}
           onWijzig={(m) => setMv({ soort: 'wijzig', meeting: m })} onAnnuleer={(m) => setMv({ soort: 'annuleer', meeting: m })} />
       )}
       {mv?.soort === 'wijzig' && opties && (

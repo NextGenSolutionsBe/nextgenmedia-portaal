@@ -10442,3 +10442,17 @@ ALTER TABLE public.ag_bestanden ENABLE ROW LEVEL SECURITY;
 -- overzicht van alle contracten op de klantfiche). Klant weg = het contract blijft.
 alter table public.algemene_contracten add column if not exists client_id uuid references public.clients(id) on delete set null;
 create index if not exists algemene_contracten_client on public.algemene_contracten (client_id) where client_id is not null;
+
+-- ── Agenda: reistijd vanaf Corda Campus (6 dec 2026) ─────────────────────────
+-- Per adres één keer berekend (OpenStreetMap), zodat de agenda nooit wacht op de routeplanner.
+-- Enkel bijgevoegd; terugdraaien: drop table public.ag_reistijden;
+CREATE TABLE IF NOT EXISTS public.ag_reistijden (
+  sleutel text PRIMARY KEY,
+  adres text NOT NULL,
+  minuten integer,
+  km integer,
+  gevonden text,
+  fout text,
+  berekend_op timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.ag_reistijden ENABLE ROW LEVEL SECURITY;

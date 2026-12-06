@@ -143,16 +143,21 @@ export const BESTAND_VELDEN = 'id, naam, type, grootte, url, space_id, map_id, l
 export const ITEM_VELDEN = 'id, soort, titel, status, clickup_status, clickup_status_kleur, urgent, prioriteit, start_op, eind_op, deadline_op, heel_dag, lijst_id, parent_id, client_id, labels, kleur, locatie, meet_url, prive, eigenaar_id, afgerond_op, afgerond_door, clickup_url, clickup_id, clickup_lijst_id, updated_at, herhaling'
 
 /** Items met hun toegewezenen en het aantal subtaken, enkel wat de kijker mag zien. */
-export async function metToegewezen(admin: Admin, ruw: RuwItem[], z: Zicht, opts: { subtaken?: boolean; bezet?: { start_op: string; eind_op: string; personen: string[] }[] } = {}): Promise<Item[]> {
+export async function metToegewezen(admin: Admin, ruw: RuwItem[], z: Zicht, opts: { subtaken?: boolean; bijlagen?: boolean; bezet?: { start_op: string; eind_op: string; personen: string[] }[] } = {}): Promise<Item[]> {
   if (!ruw.length) return []
   const ids = ruw.map((r) => r.id)
   // Per 150 id's (de lijst gaat in de adresregel) en alle stukken tegelijk.
   const stukken: string[][] = []
   for (let i = 0; i < ids.length; i += 150) stukken.push(ids.slice(i, i + 150))
-  const [twRijen, subRijen] = await Promise.all([
+  // Bestanden, links en docs bij een taak: enkel geteld, voor het paperclipje (samen met de subtaken).
+  const telBij = (tabel: 'ag_bijlagen' | 'ag_docs') => Promise.all(stukken.map((s) => admin.from(tabel).select('item_id').in('item_id', s).is('verwijderd_op', null).then((r) => (r.data ?? []) as { item_id: string }[])))
+  const [twRijen, subRijen, bijRijen] = await Promise.all([
     Promise.all(stukken.map((s) => admin.from('ag_toegewezen').select('item_id, persoon_id').in('item_id', s).then((r) => (r.data ?? []) as { item_id: string; persoon_id: string }[]))),
     opts.subtaken ? Promise.all(stukken.map((s) => admin.from('ag_items').select('parent_id').in('parent_id', s).is('verwijderd_op', null).then((r) => (r.data ?? []) as { parent_id: string }[]))) : Promise.resolve([]),
+    opts.bijlagen ? Promise.all([telBij('ag_bijlagen'), telBij('ag_docs')]).then((x) => x.flat(2)).catch(() => [] as { item_id: string }[]) : Promise.resolve([] as { item_id: string }[]),
   ])
+  const bij = new Map<string, number>()
+  for (const r of bijRijen) bij.set(r.item_id, (bij.get(r.item_id) ?? 0) + 1)
   const tw = new Map<string, string[]>()
   for (const r of twRijen.flat()) tw.set(r.item_id, [...(tw.get(r.item_id) ?? []), r.persoon_id])
   const sub = new Map<string, number>()
@@ -170,7 +175,7 @@ export async function metToegewezen(admin: Admin, ruw: RuwItem[], z: Zicht, opts
     .map((r) => {
       const { clickup_id: _c, clickup_lijst_id: _l, verwijderd_op: _v, ...rest } = r
       void _c; void _l; void _v
-      return { ...rest, bron: 'ag' as const, beschrijving: (r as { beschrijving?: string | null }).beschrijving ?? null, velden: (r as { velden?: Record<string, unknown> | null }).velden ?? null, labels: r.labels ?? [], toegewezen: tw.get(r.id) ?? [], ...(opts.subtaken ? { subtaken: sub.get(r.id) ?? 0 } : {}) }
+      return { ...rest, bron: 'ag' as const, beschrijving: (r as { beschrijving?: string | null }).beschrijving ?? null, velden: (r as { velden?: Record<string, unknown> | null }).velden ?? null, labels: r.labels ?? [], toegewezen: tw.get(r.id) ?? [], ...(opts.subtaken ? { subtaken: sub.get(r.id) ?? 0 } : {}), ...(bij.get(r.id) ? { bijlagen: bij.get(r.id) } : {}) }
     })
 }
 

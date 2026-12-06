@@ -98,6 +98,28 @@ export async function routeKm(a: { lat: number; lon: number }, b: { lat: number;
   throw laatste instanceof Error ? laatste : new Error('Geen route gevonden')
 }
 
+/** Rijtijd in seconden en afstand in km (één richting), voor de reistijd in de agenda. */
+export async function routeTijd(a: { lat: number; lon: number }, b: { lat: number; lon: number }): Promise<{ sec: number; km: number }> {
+  const punten = `${a.lon.toFixed(6)},${a.lat.toFixed(6)};${b.lon.toFixed(6)},${b.lat.toFixed(6)}`
+  const sleutel = `t:${punten}`
+  const al = uitCache<{ sec: number; km: number }>(sleutel)
+  if (al) return al
+  let laatste: unknown = null
+  for (const basis of ['https://routing.openstreetmap.de/routed-car/route/v1/driving', 'https://router.project-osrm.org/route/v1/driving']) {
+    try {
+      const j = await haal(`${basis}/${punten}?overview=false`) as { code?: string; routes?: { distance?: number; duration?: number }[] }
+      const r = j.code === 'Ok' ? j.routes?.[0] : undefined
+      if (r && typeof r.duration === 'number' && r.duration >= 0) {
+        const uit = { sec: Math.round(r.duration), km: Math.round((r.distance ?? 0) / 1000) }
+        inCache(sleutel, uit, 24 * UUR)
+        return uit
+      }
+      laatste = new Error(j.code ?? 'geen route')
+    } catch (e) { laatste = e }
+  }
+  throw laatste instanceof Error ? laatste : new Error('Geen route gevonden')
+}
+
 export class AfstandFout extends Error {}
 
 /** Van en naar (adres, eventueel met coördinaten) → km over de weg en de gevonden adressen. */
