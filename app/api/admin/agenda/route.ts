@@ -6,7 +6,7 @@ import type { Actie } from '@/lib/instellingen/model'
 import { controleerItem, isUuid, isKleur, vandaag, enkelBedrijfPerKlant, type Item } from '@/lib/agenda/model'
 import { inspreekPrompt, leesInspreekVoorstel, type InspreekContext } from '@/lib/agenda/inspreken'
 import { mijnDeadlines } from '@/lib/agenda/deadlines-server'
-import { metReistijd } from '@/lib/agenda/reistijd-server'
+import { metReistijd, berekenReistijden } from '@/lib/agenda/reistijd-server'
 import { mijnTaken } from '@/lib/agenda/mijn-taken-server'
 import { nodigErbij } from '@/lib/agenda/mijn-taken'
 import { reeksenInBereik, laadBeschikbaarheid } from '@/lib/agenda/team-server'
@@ -199,11 +199,11 @@ async function bereik(admin: Admin, k: Kijker, van: string | null, tot: string |
     }
   }
   const eigenShoots = k.vast ? shoots.filter((s) => s.bedrijf === k.vast || s.toegewezen.includes(k.persoonId)) : shoots
-  // Meetings op locatie: de rijtijd vanaf Corda Campus (uit het geheugen van ag_reistijden; wat ontbreekt
-  // rekent de server na het antwoord uit en het scherm vraagt de week straks opnieuw).
+  // Alles op locatie: de rijtijd vanaf Corda Campus (uit het geheugen van ag_reistijden). Wat nog nooit
+  // berekend werd, staat in reisTeBerekenen: het scherm vraagt dat apart (reistijd.bereken) en ververst.
   const alle = [...items, ...meetings, ...eigenShoots, ...reeksen]
-  const reis = await metReistijd(admin, alle).catch(() => ({ items: alle, volgt: false }))
-  return { items: reis.items, ...(reis.volgt ? { reistijdVolgt: true } : {}), ...(team ? { bezet, beschikbaarheid } : {}) }
+  const reis = await metReistijd(admin, alle).catch(() => ({ items: alle, teBerekenen: [] as string[] }))
+  return { items: reis.items, ...(reis.teBerekenen.length ? { reisTeBerekenen: reis.teBerekenen } : {}), ...(team ? { bezet, beschikbaarheid } : {}) }
 }
 
 async function container(admin: Admin, k: Kijker, soort: string, id: string | null) {
@@ -395,6 +395,8 @@ const ACTIE_RECHT: Record<string, Actie> = {
   'item.dupliceer': 'toevoegen',
   // Agenda → Pipeline (4 dec 2026): de taak moet je zien; het recht op de Pipeline controleert pipelineKoppel.
   'pipeline.koppel': 'bekijken',
+  // Reistijd (6 dec 2026): de adressen die de agenda nog niet kent uitrekenen (enkel adressen, hoogstens 12).
+  'reistijd.bereken': 'bekijken',
 }
 
 export async function POST(req: NextRequest) {
@@ -418,6 +420,10 @@ export async function POST(req: NextRequest) {
     if (actie === 'meeting.klaar') return NextResponse.json(await meetingKlaar(c, b))
     if (actie === 'shoot.klaar' || actie === 'shoot.wie' || actie === 'shoot.lijst') return NextResponse.json(await shootActie(c, actie, b))
     if (actie === 'pipeline.koppel') return await pipelineKoppel(c, b)
+    if (actie === 'reistijd.bereken') {
+      const adressen = (Array.isArray(b.adressen) ? b.adressen : []).filter((a): a is string => typeof a === 'string').slice(0, 20)
+      return NextResponse.json(await berekenReistijden(c.admin, adressen))
+    }
     return fout('Onbekende actie')
   } catch (e) {
     const m = e instanceof Error ? e.message : 'Er ging iets mis'

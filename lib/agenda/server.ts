@@ -204,7 +204,8 @@ export async function meetingsInBereik(admin: Admin, van: string, tot: string, p
       // Afgevinkt in de agenda (`afgevinkt_op`) of het dubbel in ClickUp is af (zie metMeetingStatus).
       status: m.afgevinkt_op ? 'klaar' : 'open', clickup_status: null, clickup_status_kleur: null, urgent: false, prioriteit: null,
       start_op: m.starts_at, eind_op: m.ends_at, deadline_op: null, heel_dag: false, lijst_id: m.ag_lijst_id ?? null, parent_id: null, client_id: m.client_id, labels: [], kleur: null,
-      locatie: m.vorm === 'locatie' ? m.locatie : null, meet_url: m.meet_url, prive: false, eigenaar_id: null, toegewezen, afgerond_op: m.afgevinkt_op ?? null, afgerond_door: m.afgevinkt_door ?? null,
+      // Op locatie (of een oude meeting zonder vorm met een adres, geen link).
+      locatie: m.vorm === 'locatie' || (!m.vorm && m.locatie && !/^https?:\/\//i.test(m.locatie)) ? m.locatie : null, meet_url: m.meet_url, prive: false, eigenaar_id: null, toegewezen, afgerond_op: m.afgevinkt_op ?? null, afgerond_door: m.afgevinkt_door ?? null,
       clickup_url: null, velden: m.bron === 'klantboeking' ? { Bron: 'Klantboeking' } : null, updated_at: m.updated_at, bedrijf: m.bedrijf ?? null,
     })
   }
@@ -213,7 +214,7 @@ export async function meetingsInBereik(admin: Admin, van: string, tot: string, p
 
 /** Shoots uit de Shoot planner in dezelfde vorm (enkel voor wie de Shoot planner mag zien). Openen gaat naar de planner. */
 export async function shootsInBereik(admin: Admin, van: string, tot: string, perEmail: Map<string, string>, perGebruiker: Map<string, string>): Promise<Item[]> {
-  const basis = 'id, client_id, titel, shoot_date, start_time, end_time, location, status, betrokkenen, created_by, updated_at'
+  const basis = 'id, client_id, titel, shoot_date, start_time, end_time, location, locaties, programma, status, betrokkenen, created_by, updated_at'
   const lees = (velden: string) => admin.from('shoot_briefings').select(velden)
     .gte('shoot_date', dag(van, 'Europe/Brussels')).lte('shoot_date', dag(tot, 'Europe/Brussels')).limit(500)
   // Vóór de migratie van 3 dec 2026 bestaan afgerond_* en wie_gekozen_op nog niet: dan zonder.

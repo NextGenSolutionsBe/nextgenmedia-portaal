@@ -6,7 +6,7 @@ import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { plaatsVan, TZ, kortDag, type Item, type Persoon } from '@/lib/agenda/model'
 import { beschikbaarMinuten, geplandMinuten, capaciteit, urenTekst, type Beschikbaarheid, type Bezet } from '@/lib/agenda/team'
 import { weekdagVan } from '@/lib/agenda/reeksen'
-import { vlak } from './kalender'
+import { vlak, ReisZones, WaarBadge, BijlageBadge } from './kalender'
 import { focusRing } from './gedeeld'
 
 /**
@@ -48,7 +48,9 @@ function Blokje({ i, kleur, onOpen, compact = false }: { i: Item; kleur: string;
       style={vlak(kleur)}>
       {vast ? <Lock className="h-3 w-3 shrink-0" /> : i.reeks ? <Repeat className="h-3 w-3 shrink-0" /> : null}
       {tijd && <span className="tabular-nums shrink-0 opacity-80">{tijd}</span>}
+      <WaarBadge i={i} klein={compact} />
       <span className="truncate font-medium">{i.titel}</span>
+      <BijlageBadge n={i.bijlagen} klein={compact} />
     </button>
   )
 }
@@ -194,6 +196,11 @@ export function TeamDag({ dagen, items, team, mensen, kleur, onOpen }: Props) {
                 <div key={k.p.id} className="relative border-l border-gray-100">
                   {Array.from({ length: 24 }, (_, h) => <div key={h} className="absolute left-0 right-0 border-t border-gray-100" style={{ top: h * 60 * PX }} />)}
                   {k.besch && <div className="absolute left-0 right-0 bg-emerald-50/70" style={{ top: minVan(k.besch.van) * PX, height: (minVan(k.besch.tot) - minVan(k.besch.van)) * PX }} title={`Beschikbaar ${k.besch.van}–${k.besch.tot}`} />}
+                  {/* Reistijd vóór en na alles op locatie, zoals in de gewone kalender. */}
+                  {k.geplaatst.map((x) => x.i && (
+                    <ReisZones key={`reis-${x.i.bron}-${x.i.id}`} i={x.i} vanMin={x.van} totMin={x.tot} pxMin={PX} kleur={kleur(x.i)}
+                      links={`calc(${(x.baan / x.banen) * 100}% + 2px)`} breed={`calc(${100 / x.banen}% - 4px)`} />
+                  ))}
                   {k.geplaatst.map((x, n) => {
                     const stijl = { top: x.van * PX + 1, height: Math.max(18, (x.tot - x.van) * PX - 2), left: `calc(${(x.baan / x.banen) * 100}% + 2px)`, width: `calc(${100 / x.banen}% - 4px)` }
                     if (x.bezet || !x.i) return <div key={`b${n}`} className="absolute rounded-md bg-[repeating-linear-gradient(135deg,#eceff3_0_6px,#f6f7f9_6px_12px)] text-[11px] text-gray-500 px-1.5 py-0.5 overflow-hidden" style={stijl} title={`${x.label} ${hhmm(x.van)}–${hhmm(x.tot)}`}>{x.label}</div>
@@ -202,7 +209,7 @@ export function TeamDag({ dagen, items, team, mensen, kleur, onOpen }: Props) {
                       <button key={`${i.bron}-${i.id}`} type="button" data-item={i.bron === 'ag' ? i.id : undefined} onClick={() => onOpen(i)}
                         className={`absolute rounded-md px-1.5 py-0.5 text-left text-[12px] leading-tight overflow-hidden hover:brightness-[0.97] hover:z-[2] ${i.status === 'klaar' ? 'opacity-60' : ''} ${focusRing}`}
                         style={{ ...vlak(kleur(i)), ...stijl }} title={`${hhmm(x.van)}–${hhmm(x.tot)} ${i.titel}`}>
-                        <span className="flex items-center gap-1 font-medium">{i.reeks?.soort === 'blok' && <Lock className="h-3 w-3 shrink-0" />}<span className={`truncate ${i.status === 'klaar' ? 'line-through' : ''}`}>{i.titel}</span></span>
+                        <span className="flex items-center gap-1 font-medium">{i.reeks?.soort === 'blok' && <Lock className="h-3 w-3 shrink-0" />}<WaarBadge i={i} klein /><span className={`truncate ${i.status === 'klaar' ? 'line-through' : ''}`}>{i.titel}</span><BijlageBadge n={i.bijlagen} klein /></span>
                         {x.tot - x.van >= 45 && <span className="block text-[11px] opacity-75 tabular-nums">{hhmm(x.van)}–{hhmm(x.tot)}</span>}
                       </button>
                     )

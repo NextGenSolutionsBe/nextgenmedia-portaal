@@ -285,13 +285,14 @@ function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, he
         <Kop icoon={<Palette className="h-3.5 w-3.5" />}>Kleur</Kop>
         <KleurKeuze waarde={i.kleur} onKies={(k) => mag && bewaar({ kleur: k })} leeg="Automatisch" />
 
-        {(i.soort === 'meeting' || i.locatie || i.meet_url) && <>
-          <Kop icoon={<MapPin className="h-3.5 w-3.5" />}>Plaats</Kop>
-          <div className="space-y-1">
-            <TekstVeld waarde={i.locatie ?? ''} mag={mag} plaats="Adres of plaats" onBewaar={(v) => bewaar({ locatie: v || null })} />
-            {/* Tikken opent het adres in de kaarten-app. */}
-            {i.locatie && <AdresLink adres={i.locatie} className="text-xs text-gray-600 break-words" />}
-          </div>
+        {/* Plaats bij elke taak (6 dec 2026): een adres geeft de reistijd vanaf Corda Campus in de agenda. */}
+        <Kop icoon={<MapPin className="h-3.5 w-3.5" />}>Plaats</Kop>
+        <div className="space-y-1">
+          <TekstVeld waarde={i.locatie ?? ''} mag={mag} plaats="Adres, voor de reistijd" onBewaar={(v) => bewaar({ locatie: v || null })} />
+          {/* Tikken opent het adres in de kaarten-app. */}
+          {i.locatie && <AdresLink adres={i.locatie} className="text-xs text-gray-600 break-words" />}
+        </div>
+        {(i.soort === 'meeting' || i.meet_url) && <>
           <Kop icoon={<Video className="h-3.5 w-3.5" />}>Link</Kop>
           <div className="flex items-center gap-2 min-w-0">
             <div className="flex-1 min-w-0"><TekstVeld waarde={i.meet_url ?? ''} mag={mag} plaats="https://…" onBewaar={(v) => bewaar({ meet_url: v || null })} /></div>

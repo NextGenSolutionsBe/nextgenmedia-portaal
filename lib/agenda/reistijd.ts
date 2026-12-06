@@ -20,13 +20,30 @@ export function reisSleutel(adres: string): string {
   return adres.toLowerCase().normalize('NFKC').replace(/\s+/g, ' ').replace(/^[\s,.;:-]+|[\s,.;:-]+$/g, '').slice(0, 300)
 }
 
-/** Een link (Meet, Teams, Zoom) is geen plaats om naartoe te rijden. */
+/** Een link of een online vergadering (Meet, Teams, Zoom) is geen plaats om naartoe te rijden. */
 export function isRijAdres(adres: string | null | undefined): boolean {
   const a = (adres ?? '').trim()
   if (a.length < 3) return false
-  if (/^https?:\/\//i.test(a) || /\b(meet\.google|teams\.microsoft|zoom\.us)\b/i.test(a)) return false
-  if (/^(online|google meet|teams|zoom|telefonisch|bellen)$/i.test(a)) return false
+  if (/^https?:\/\//i.test(a) || /\b(meet\.google|teams\.microsoft|teams\.live|zoom\.us|webex\.com|whereby\.com)\b/i.test(a)) return false
+  if (/\b(online|google meet|microsoft teams|teams[- ]?(vergadering|meeting|call)|zoom[- ]?(meeting|call|vergadering)?|webex|skype|videocall|videogesprek|telefonisch|bellen|via meet)\b/i.test(a) && !/\d{4}/.test(a)) return false
+  if (/^(teams|zoom|meet)$/i.test(a)) return false
   return !isKantoor(a)
+}
+
+/** Waar de rit naartoe gaat: een apart adres (shoot) of de locatie zelf. */
+export function reisAdresVan(i: { locatie: string | null; reisAdres?: string | null }): string | null {
+  return i.reisAdres?.trim() || i.locatie?.trim() || null
+}
+
+/** Vond de kaart het adres niet, dan rekenen we zoveel minuten (en zeggen we dat het een schatting is). */
+export const GESCHAT_MIN = 30
+
+/** In de tabel: het adres bestaat niet op de kaart (pas na een week opnieuw proberen). */
+export const NIET_GEVONDEN = 'Niet gevonden op de kaart'
+
+/** Wanneer een adres zonder reistijd opnieuw berekend mag worden: niet gevonden na een week, een fout van de kaart na 10 minuten. */
+export function opnieuwNaMs(fout: string | null): number {
+  return fout === NIET_GEVONDEN ? 7 * 24 * 3_600_000 : 10 * 60_000
 }
 
 /**
@@ -45,17 +62,19 @@ export function reisTekst(min: number): string {
   return h ? `${h} u${m ? ` ${m}` : ''}` : `${m} min`
 }
 
-/** Waar de zones op de dag komen (in minuten van 0 tot 1440): heen vóór de meeting, terug erna. */
-export function reisZones(vanMin: number, totMin: number, min: number): { heen: { van: number; tot: number } | null; terug: { van: number; tot: number } | null } {
-  if (!(min > 0)) return { heen: null, terug: null }
-  const heen = vanMin > 0 ? { van: Math.max(0, vanMin - min), tot: vanMin } : null
-  const terug = totMin < 1440 ? { van: totMin, tot: Math.min(1440, totMin + min) } : null
+/** Waar de zones op de dag komen (in minuten van 0 tot 1440): heen vóór de afspraak, terug erna (eventueel met een andere rijtijd). */
+export function reisZones(vanMin: number, totMin: number, min: number, minTerug: number = min): { heen: { van: number; tot: number } | null; terug: { van: number; tot: number } | null } {
+  const heen = min > 0 && vanMin > 0 ? { van: Math.max(0, vanMin - min), tot: vanMin } : null
+  const terug = minTerug > 0 && totMin < 1440 ? { van: totMin, tot: Math.min(1440, totMin + minTerug) } : null
   return { heen, terug }
 }
 
-/** Welke items krijgen een reistijd: meetings (ook shoots en interne meetings) met een uur en een adres buiten het kantoor. */
-export function heeftRit(i: { soort: string; heel_dag: boolean; start_op: string | null; eind_op: string | null; locatie: string | null }): boolean {
-  return i.soort === 'meeting' && !i.heel_dag && !!i.start_op && !!i.eind_op && isRijAdres(i.locatie)
+/**
+ * Welke items krijgen een reistijd: alles met een uur en een adres buiten het kantoor, wat het ook is
+ * (meeting, interne meeting, taak, shoot, afspraak uit ClickUp). Zonder uur weten we niet wanneer je rijdt.
+ */
+export function heeftRit(i: { heel_dag: boolean; start_op: string | null; locatie: string | null; reisAdres?: string | null }): boolean {
+  return !i.heel_dag && !!i.start_op && isRijAdres(reisAdresVan(i))
 }
 
 /** Woorden die niets zeggen over waar het is ("Kantoor Bram": enkel "bram" telt). */
@@ -88,4 +107,24 @@ export function adresVarianten(adres: string): string[] {
   const laatste = delen[delen.length - 1] ?? ''
   if (delen.length >= 2 && /\b\d{4}\b/.test(laatste)) uit.push(laatste)
   return [...new Set(uit.filter((x) => x.length >= 3))]
+}
+
+/** Een adres buiten België: het adressenregister van Vlaanderen kent het niet. */
+export function isBuitenland(adres: string): boolean {
+  return /\b(nederland|netherlands|holland|france|frankrijk|deutschland|duitsland|germany|luxemb\w*)\b/i.test(adres) || /\b\d{4}\s?[A-Z]{2}\b/.test(adres)
+}
+
+const STRAAT = /([\p{L}'.-]*(?:straat|laan|weg|steenweg|plein|baan|dreef|lei|kaai|singel|ring|markt|dijk|pad|vest|hof|park|berg|veld|gracht|kade|allee|wal|heide|broek|beemd|hoek|rue|avenue|chaussée))\s+(\d+[a-z]?)\b/iu
+
+/**
+ * Een adres zonder komma's met er een naam rond ("Pyxis College Lanaken Stationsstraat 232"):
+ * straat en nummer met elk ander woord als gemeente, enkel voor het adressenregister van
+ * Vlaanderen, dat een gemeente die niet bestaat niet raadt.
+ */
+export function registerVarianten(adres: string): string[] {
+  const m = adres.match(STRAAT)
+  if (!m) return []
+  const straat = `${m[1]} ${m[2]}`
+  const rest = adres.replace(m[0], ' ').split(/[\s,]+/).map((w) => w.replace(/[^\p{L}-]/gu, '')).filter((w) => w.length >= 3 && !LEEG.has(w.toLowerCase()) && /^\p{Lu}/u.test(w))
+  return [...new Set(rest)].reverse().slice(0, 3).map((w) => `${straat}, ${w}`)
 }
