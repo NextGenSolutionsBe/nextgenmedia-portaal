@@ -111,7 +111,12 @@ function omschrijvingVoor(p: { naam: string; periode: string | null; inbegrepen:
     const zin = /[.!?]$/.test(t) ? t : `${t}.`
     if (!p.periode) return zin.replace(/\s*(voor|in|over|tijdens)\s+de\s+periode\s+\[periode\]/gi, '').replace(/\s*\[periode\]/gi, '').replace(/\s+([,.])/g, '$1')
     if (/\[periode\]/i.test(zin)) return zin.replace(/\[periode\]/gi, p.periode)
-    if (/conform (de )?overeenkomst/i.test(zin)) return zin.replace(/conform (de )?overeenkomst/i, (m) => `${m} voor de periode ${p.periode}`)
+    // "conform de overeenkomst (van 12 november 2026)": de periode komt erna.
+    const conform = /conform (de )?overeenkomst( van \d{1,2}[ /.-]\S+[ /.-]\d{4}| van \d{1,2}\/\d{1,2}\/\d{4})?/i
+    if (conform.test(zin)) return zin.replace(conform, (m) => `${m} voor de periode ${p.periode}`)
+    // Meerdere zinnen: de periode hoort bij de eerste (wat we leveren), niet achteraan.
+    const eerste = zin.match(/^(.+?[a-z0-9)%])\.(\s+[A-Z].*)$/)
+    if (eerste) return `${eerste[1]} voor de periode ${p.periode}.${eerste[2]}`
     return `${zin.replace(/\.$/, '')} voor de periode ${p.periode}.`
   }
   const incl = p.inbegrepen.length ? `, inclusief ${opsomming(p.inbegrepen)}` : ''

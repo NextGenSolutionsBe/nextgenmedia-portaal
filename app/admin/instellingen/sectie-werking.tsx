@@ -270,7 +270,7 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
           <Getal label="Aanpassingsrondes per post" value={v.media.rondes} min={0} max={10} onChange={(w) => zet('media', { rondes: w })} hint="Een ronde meer vraagt een bevestiging van het team." />
           <Getal label="Eerste contract" eenheid="maanden" value={v.media.looptijd_eerste_maanden} min={1} onChange={(w) => zet('media', { looptijd_eerste_maanden: w })} hint="Social media: het eerste contract." />
           <Getal label="Daarna telkens" eenheid="maanden" value={v.media.verlenging_maanden} min={1} onChange={(w) => zet('media', { verlenging_maanden: w })} hint="Elke verlenging. Het verlengingsgesprek stelt dit voor." />
-          <Veld label="Template voor de verlenging (id)" hint="Uit Klantcontracten → Templates. Leeg = je kiest de template zelf."><input className={INP} value={v.media.verlenging_template_id ?? ''} disabled={uit} onChange={(e) => zet('media', { verlenging_template_id: e.target.value.trim() || null })} /></Veld>
+          <Veld label="Template voor de verlenging (id)" hint="Uit Klantovereenkomsten → Templates. Leeg = je kiest de template zelf."><input className={INP} value={v.media.verlenging_template_id ?? ''} disabled={uit} onChange={(e) => zet('media', { verlenging_template_id: e.target.value.trim() || null })} /></Veld>
         </Rij>
         <div className="mt-3 space-y-2">
           <div className="text-xs font-medium text-gray-600">Losse foto en video (offerte-items)</div>

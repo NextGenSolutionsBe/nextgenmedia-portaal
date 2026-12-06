@@ -88,7 +88,7 @@ export function algemeneTaken(lijst: AlgemeenTeTekenen[], nu = new Date()): TeTe
     const oud = l.filter((c) => nu.getTime() - new Date(c.created_at).getTime() > DRIE_DAGEN).length
     uit.push({
       id: `algemeen:${p}`, soort: 'algemeen', voor: [p],
-      wat: `${meervoud(l.length, 'algemeen contract', 'algemene contracten')} tekenen`,
+      wat: `${meervoud(l.length, 'contract uit de bibliotheek', 'contracten uit de bibliotheek')} tekenen`,
       sub: oud ? `${oud} wacht al langer dan 3 dagen` : null,
       href: `/admin/algemene-contracten/${l[0].id}/tekenen`,
       dringend: oud > 0,

@@ -26,9 +26,11 @@ const cel = 'w-full px-2 py-1 text-xs border border-gray-200 rounded-md bg-white
  * titel; hosting of onderhoud apart). Je kiest, past aan en voegt toe als
  * "Te factureren", of vult er één in dit venster in. Wat er al staat, is aangeduid.
  */
-export function SlimInvullen({ contractId, onInvullen, onToegevoegd, onSluit }: {
+export function SlimInvullen({ contractId, onInvullen, onToegevoegd, onSluit, titel = 'Slim invullen uit het contract' }: {
   contractId: string
-  onInvullen: (f: SlimFactuur, extra: { bestelbon: string | null; klantId: string | null }) => void
+  titel?: string
+  /** Enkel in Nieuwe factuur: één factuur in dat venster invullen. */
+  onInvullen?: (f: SlimFactuur, extra: { bestelbon: string | null; klantId: string | null }) => void
   onToegevoegd: (aantal: number) => void
   onSluit: () => void
 }) {
@@ -72,7 +74,7 @@ export function SlimInvullen({ contractId, onInvullen, onToegevoegd, onSluit }: 
     <div className="rounded-xl border border-violet-200 bg-violet-50/50 p-3 space-y-3">
       <div className="flex items-center gap-2">
         <Sparkles className="h-4 w-4 text-violet-700" />
-        <div className="text-sm font-semibold text-gray-900 flex-1">Slim invullen uit het contract</div>
+        <div className="text-sm font-semibold text-gray-900 flex-1">{titel}</div>
         <button type="button" onClick={onSluit} className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-white" aria-label="Sluiten"><X className="h-4 w-4" /></button>
       </div>
 
@@ -105,6 +107,9 @@ export function SlimInvullen({ contractId, onInvullen, onToegevoegd, onSluit }: 
                   <div className="mt-0.5 ml-6 text-[11px] text-gray-500">
                     {kort(r.datum)} · {r.btw}% btw{r.bestaat && <span className="ml-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 px-1.5">staat er al</span>}
                   </div>
+                  {!r.open && r.omschrijving && (
+                    <button type="button" onClick={() => zet(i, { open: true })} className="mt-1 ml-6 block text-left text-[11.5px] leading-snug text-gray-600 line-clamp-3 hover:text-gray-900" title="Omschrijving aanpassen">{r.omschrijving}</button>
+                  )}
                   {r.open && <textarea rows={6} className={`${cel} mt-2 ml-6 w-[calc(100%-1.5rem)] leading-relaxed`} value={r.omschrijving} onChange={(e) => zet(i, { omschrijving: e.target.value })} aria-label="Omschrijving op de factuur" />}
                 </li>
               ))}
@@ -114,7 +119,7 @@ export function SlimInvullen({ contractId, onInvullen, onToegevoegd, onSluit }: 
           {rijen.length > 0 && (
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-xs text-gray-600 mr-auto">{gekozen.length} gekozen · {formatEuro(somGekozen)} excl. btw</span>
-              {gekozen.length === 1 && (
+              {gekozen.length === 1 && onInvullen && (
                 <button type="button" onClick={() => onInvullen(metBedrag(gekozen[0]), { bestelbon: v.bestelbon, klantId: v.klantId })} className="btn-secondary text-sm">In dit venster invullen</button>
               )}
               <button type="button" onClick={toevoegen} disabled={bezig || !gekozen.length} className="btn-primary text-sm">

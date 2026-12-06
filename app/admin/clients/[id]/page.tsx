@@ -3,7 +3,7 @@ export const dynamic = 'force-dynamic'
 import { PasBijOpenen } from '@/components/admin/pas-bij-openen'
 import { notFound, redirect } from 'next/navigation'
 import { statusInfo } from '@/lib/contract-status'
-import { createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, getSessionUser, requireAdmin } from '@/lib/supabase/server'
 import { vastVoor, klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
 import { formatDate, formatEuro, SERVICE_LABELS, daysUntil } from '@/lib/utils'
 import Link from 'next/link'
@@ -34,6 +34,9 @@ import { KlantTakKaart } from '@/components/admin/klant-tak-kaart'
 import { MediaKlantKaart } from '@/components/admin/media-klant-kaart'
 import { SparrapportenKaart } from '@/components/admin/sparrapport'
 import { KlantcallKaart } from '@/components/admin/klantcall-kaart'
+import { ClientContracten, type BibliotheekRij, type KlantContractRij } from './client-contracten'
+import { contractenVanKlant } from '@/lib/algemene-contracten/server'
+import { STATUS_INFO, statusLabel, statusVan } from '@/lib/algemene-contracten/model'
 
 async function getClient(id: string) {
   const admin = createAdminSupabaseClient()
@@ -66,17 +69,12 @@ async function getClient(id: string) {
   }
 }
 
-function ContractStatusBadge({ status }: { status: string }) {
-  // Zelfde labels en kleuren als de Contractenmodule (ook voor "niet geaccepteerd").
-  const s = statusInfo(status)
-  return <span className={`status-badge ${s.cls}`}>{s.label}</span>
-}
-
 export default async function ClientDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const [{ client, services: allServices, contracts: alleContracten, scontracts }, vast] = await Promise.all([
+  const [{ client, services: allServices, contracts: alleContracten, scontracts }, vast, zaakvoerder] = await Promise.all([
     getClient(id),
     getSessionUser().then((u) => vastVoor(u?.id)).catch(() => null),
+    requireAdmin().then((u) => !!u).catch(() => false),
   ])
 
   if (!client) notFound()
@@ -85,6 +83,17 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
   if (vast && !(await klantenVanBedrijf(vast)).has(id)) notFound()
   const volledig = !vast
   const contracts = vast ? alleContracten.filter((c: { bedrijf?: string | null }) => c.bedrijf === vast) : alleContracten
+  // De contractbibliotheek (algemene contracten) is enkel voor de zaakvoerders.
+  const bibliotheek = zaakvoerder && !vast ? await contractenVanKlant(createAdminSupabaseClient(), id).catch(() => []) : []
+  const klantRijen: KlantContractRij[] = contracts.map((c: { id: string; title: string; status: string; service_slug: string | null; sent_at: string | null; signed_at: string | null; created_at: string }) => ({
+    id: c.id, titel: c.title, created_at: c.created_at, status: statusInfo(c.status),
+    dienst: c.service_slug ? SERVICE_LABELS[c.service_slug] ?? c.service_slug : null,
+    datumTekst: c.signed_at ? `Getekend op ${formatDate(c.signed_at)}` : c.sent_at ? `Verstuurd op ${formatDate(c.sent_at)}` : `Aangemaakt op ${formatDate(c.created_at)}`,
+  }))
+  const bibRijen: BibliotheekRij[] = bibliotheek.map((b) => ({
+    id: b.id, titel: b.titel, tegenpartij: b.tegenpartij, map: b.map_pad, created_at: b.created_at, gearchiveerd: !!b.gearchiveerd_op, eind_datum: b.eind_datum,
+    status: { label: statusLabel(b), cls: STATUS_INFO[statusVan(b)].cls },
+  }))
 
   // Diensten die in het bewerkformulier werden uitgevinkt blijven bewaard
   // (inactief, config.removed) voor de historiek, maar tellen niet meer mee.
@@ -351,60 +360,8 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
 
         {/* Right: Contracts + edit */}
         <div className="lg:col-span-2 space-y-6">
-          {/* Contracts */}
-          <div className="card-base">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="font-semibold text-gray-900">Contracten</h2>
-              {volledig && (
-              <Link href="/admin/contracts/new" className="btn-secondary text-xs">
-                <FileText className="h-3.5 w-3.5" />
-                Nieuw contract
-              </Link>
-              )}
-            </div>
-            {contracts.length === 0 ? (
-              <div className="text-sm text-gray-400 text-center py-6">
-                Nog geen contracten voor deze klant
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {contracts.map((c: {
-                  id: string
-                  title: string
-                  status: string
-                  service_slug: string | null
-                  sent_at: string | null
-                  signed_at: string | null
-                  created_at: string
-                }) => (
-                  <Link
-                    key={c.id}
-                    href={`/admin/contracts/${c.id}`}
-                    className="flex items-center justify-between gap-3 py-2 px-3 rounded-lg hover:bg-gray-50 transition-colors"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-medium">{c.title}</div>
-                      <div className="text-xs text-gray-400 flex items-center gap-2">
-                        <span>
-                          {c.signed_at
-                            ? `Getekend op ${formatDate(c.signed_at)}`
-                            : c.sent_at
-                            ? `Verstuurd op ${formatDate(c.sent_at)}`
-                            : `Aangemaakt op ${formatDate(c.created_at)}`}
-                        </span>
-                        {c.service_slug && (
-                          <span className="px-1.5 py-0.5 bg-gray-100 text-gray-600 rounded text-[10px]">
-                            {SERVICE_LABELS[c.service_slug] ?? c.service_slug}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <ContractStatusBadge status={c.status} />
-                  </Link>
-                ))}
-              </div>
-            )}
-          </div>
+          {/* Contracten: klantovereenkomsten en (zaakvoerders) de contractbibliotheek, samen of apart. */}
+          <ClientContracten clientId={id} klant={klantRijen} bibliotheek={bibRijen} toonBibliotheek={zaakvoerder && !vast} nieuwContract={volledig} />
 
           {volledig && (<>
           {/* Offertes: versturen vanuit de klant, met wanneer de klant opende of accepteerde. */}

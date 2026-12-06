@@ -294,7 +294,8 @@ async function main() {
     const per = (id: string) => t.find((x) => x.id === id)
     assert.deepEqual(per('algemeen:Bram')?.lijst?.map((x) => x.id), ['a', 'b'], 'oudste eerst')
     assert.deepEqual(per('algemeen:Marco')?.lijst?.map((x) => x.id), ['b'])
-    assert.equal(per('algemeen:Bram')?.wat, '2 algemene contracten tekenen')
+    // Sinds 6 dec 2026 heet de module Contractbibliotheek (enkel de naam).
+    assert.equal(per('algemeen:Bram')?.wat, '2 contracten uit de bibliotheek tekenen')
     assert.equal(per('algemeen:Bram')?.dringend, true)
     assert.equal(per('algemeen:Bram')?.href, '/admin/algemene-contracten/a/tekenen')
   })

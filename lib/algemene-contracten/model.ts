@@ -50,7 +50,12 @@ export type AlgemeenContract = {
   created_at: string
   created_by: string | null
   versie: number
+  /** De klant waar dit contract bij hoort (optioneel, sinds 6 dec 2026). */
+  client_id?: string | null
 }
+
+/** Een klant zoals de module ze toont: id en naam. */
+export type AcKlant = { id: string; naam: string }
 
 export type Map = { id: string; naam: string; volgorde: number; parent_id?: string | null }
 
@@ -250,6 +255,7 @@ export type ContractVelden = {
   titel: string; map_id: string | null; tegenpartij: string | null; tegenpartij_email: string | null
   labels: string[]; notitie: string | null; begin_datum: string | null; eind_datum: string | null
   ons_nodig: boolean; partij_nodig: boolean; ondertekenaar: string | null; ons_tekenaars: string[] | null
+  client_id: string | null
 }
 
 /**
@@ -267,6 +273,10 @@ export function controleerVelden(b: Record<string, unknown>, deel = false): { ve
   if (heeft('map_id')) {
     if (b.map_id !== null && b.map_id !== undefined && b.map_id !== '' && !(typeof b.map_id === 'string' && UUID.test(b.map_id))) return { fout: 'Ongeldige map.' }
     v.map_id = typeof b.map_id === 'string' && b.map_id ? b.map_id : null
+  }
+  if (heeft('client_id') && 'client_id' in b) {
+    if (b.client_id !== null && b.client_id !== undefined && b.client_id !== '' && !(typeof b.client_id === 'string' && UUID.test(b.client_id))) return { fout: 'Ongeldige klant.' }
+    v.client_id = typeof b.client_id === 'string' && b.client_id ? b.client_id : null
   }
   if (heeft('tegenpartij')) v.tegenpartij = tekst(b.tegenpartij, 200)
   if (heeft('tegenpartij_email')) {
@@ -316,7 +326,8 @@ export const zoneOfNull = (v: unknown, paginas?: number): Zone | null => (v && t
 export const standaardZone = (wie: 'ons' | 'partij', paginas = 1): Zone =>
   ({ page: Math.max(1, paginas), x: wie === 'ons' ? 8 : 55, y: 78, w: 200, h: 70 })
 
-export type Filter = { map?: string | null; label?: string | null; status?: AcStatus | 'loopt_af' | null; zoek?: string | null; archief?: boolean }
+/** `klant`: een klant-id, of 'zonder' = contracten die bij geen klant horen. */
+export type Filter = { map?: string | null; label?: string | null; status?: AcStatus | 'loopt_af' | null; zoek?: string | null; archief?: boolean; klant?: string | null }
 
 /** Loopt binnen 60 dagen af (verzekering of huur vernieuwen), of is net verlopen. */
 export function looptAf(c: Pick<AlgemeenContract, 'eind_datum'>, vandaag: string): boolean {
@@ -326,15 +337,16 @@ export function looptAf(c: Pick<AlgemeenContract, 'eind_datum'>, vandaag: string
 }
 
 /** Filteren en zoeken (titel, andere partij, e-mail, labels, notitie, bestandsnaam). */
-export function filter<T extends AlgemeenContract>(lijst: T[], f: Filter, vandaag: string, mapNaam?: (id: string | null) => string | null): T[] {
+export function filter<T extends AlgemeenContract>(lijst: T[], f: Filter, vandaag: string, mapNaam?: (id: string | null) => string | null, klantNaam?: (id: string | null | undefined) => string | null): T[] {
   const woorden = (f.zoek ?? '').toLowerCase().split(/\s+/).filter(Boolean)
   return lijst.filter((c) => {
     if (!!f.archief !== !!c.gearchiveerd_op) return false
     if (f.map === 'zonder' ? c.map_id : f.map && c.map_id !== f.map) return false
+    if (f.klant === 'zonder' ? c.client_id : f.klant && c.client_id !== f.klant) return false
     if (f.label && !c.labels.some((l) => l.toLowerCase() === f.label!.toLowerCase())) return false
     if (f.status === 'loopt_af' ? !looptAf(c, vandaag) : f.status && statusVan(c) !== f.status) return false
     if (woorden.length) {
-      const hooi = [c.titel, c.tegenpartij, c.tegenpartij_email, c.notitie, c.bestand_naam, mapNaam?.(c.map_id), ...c.labels].filter(Boolean).join(' ').toLowerCase()
+      const hooi = [c.titel, c.tegenpartij, c.tegenpartij_email, c.notitie, c.bestand_naam, mapNaam?.(c.map_id), klantNaam?.(c.client_id), ...c.labels].filter(Boolean).join(' ').toLowerCase()
       if (!woorden.every((w) => hooi.includes(w))) return false
     }
     return true
@@ -354,6 +366,44 @@ export function labelsInGebruik(lijst: Pick<AlgemeenContract, 'labels' | 'gearch
     }
   }
   return Array.from(m.values()).sort((a, b) => a.label.localeCompare(b.label, 'nl'))
+}
+
+/** De klanten met minstens één contract (niet gearchiveerd, tenzij `archief`), alfabetisch, met hoe vaak. */
+export function klantenInGebruik(lijst: Pick<AlgemeenContract, 'client_id' | 'gearchiveerd_op'>[], klanten: AcKlant[], archief = false): { id: string; naam: string; aantal: number }[] {
+  const naam = new Map(klanten.map((k) => [k.id, k.naam]))
+  const tel = new Map<string, number>()
+  for (const c of lijst) {
+    if (!c.client_id || !!c.gearchiveerd_op !== archief) continue
+    tel.set(c.client_id, (tel.get(c.client_id) ?? 0) + 1)
+  }
+  return Array.from(tel, ([id, aantal]) => ({ id, naam: naam.get(id) ?? 'Onbekende klant', aantal })).sort((a, b) => a.naam.localeCompare(b.naam, 'nl'))
+}
+
+/** Een naam vergelijken zonder rechtsvorm, accenten of leestekens: "Falcomotive BV" = "falcomotive". */
+export function naamSleutelAc(naam: string): string {
+  return naam.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\./g, '')
+    .replace(/[,'’"&()/-]/g, ' ').replace(/\b(bv|bvba|nv|vzw|vof|commv|cv|srl|sa|sprl|asbl|ltd|gmbh)\b/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * Hoort de andere partij bij een klant? Enkel bij precies één klant met dezelfde
+ * naam (zonder rechtsvorm); bij twijfel niets. Enkel een voorstel voor het scherm.
+ */
+export function klantVoorPartij(tegenpartij: string | null | undefined, klanten: { id: string; company_name: string; archived_at?: string | null }[]): string | null {
+  const s = naamSleutelAc(String(tegenpartij ?? ''))
+  if (s.length < 3) return null
+  const treffers = klanten.filter((k) => naamSleutelAc(k.company_name) === s)
+  const actief = treffers.filter((k) => !k.archived_at)
+  const lijst = actief.length ? actief : treffers
+  return lijst.length === 1 ? lijst[0].id : null
+}
+
+/** Mag dit contract naar die map (null = zonder map)? null = ja, anders waarom niet. */
+export function redenNietVerplaatsen(c: Pick<AlgemeenContract, 'map_id' | 'gearchiveerd_op'>, naar: string | null, mappen: Map[]): string | null {
+  if (c.gearchiveerd_op) return 'Een gearchiveerd contract zet je eerst terug.'
+  if (naar !== null && !mappen.some((m) => m.id === naar)) return 'Die map bestaat niet meer.'
+  if ((c.map_id ?? null) === naar) return 'Het contract zit al in die map.'
+  return null
 }
 
 /** Een bestandsnaam voor de download: titel + "getekend". */

@@ -10436,3 +10436,9 @@ CREATE TABLE IF NOT EXISTS public.ag_bestanden (
 );
 CREATE INDEX IF NOT EXISTS ag_bestanden_actief_idx ON public.ag_bestanden (created_at) WHERE verwijderd_op IS NULL;
 ALTER TABLE public.ag_bestanden ENABLE ROW LEVEL SECURITY;
+
+-- ── Algemene contracten: aan een klant hangen (6 dec 2026) ─────────────────
+-- Optioneel: een algemeen contract kan bij een klant horen (filter in de module,
+-- overzicht van alle contracten op de klantfiche). Klant weg = het contract blijft.
+alter table public.algemene_contracten add column if not exists client_id uuid references public.clients(id) on delete set null;
+create index if not exists algemene_contracten_client on public.algemene_contracten (client_id) where client_id is not null;

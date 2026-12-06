@@ -38,7 +38,7 @@ export const CIJFERS: { key: CijferKey; label: string; euro?: boolean; eenheid?:
   { key: 'nieuwe_projecten', label: 'Nieuwe projecten', uitleg: 'Nieuwe kaarten op Projecten.' },
   { key: 'offertes_verstuurd', label: 'Offertes verstuurd', uitleg: 'Offertes die naar de klant vertrokken.' },
   { key: 'offertes_aanvaard', label: 'Offertes aanvaard', uitleg: 'Offertes die de klant aanvaardde.' },
-  { key: 'contracten_getekend', label: 'Contracten getekend', uitleg: 'Klantcontracten getekend door de klant.' },
+  { key: 'contracten_getekend', label: 'Contracten getekend', uitleg: 'Klantovereenkomsten getekend door de klant.' },
   { key: 'solutions_gewonnen', label: 'Solutions gewonnen', uitleg: 'Deals naar Closed Won bij NextGenSolutions.' },
   { key: 'klantmeetings', label: 'Klantmeetings', uitleg: 'Meetings in de Meeting Inplanner (niet geannuleerd).' },
   { key: 'abm_gesprekken', label: 'ABM-gesprekken', uitleg: 'Belnotities met een uitkomst bij account-based marketing.' },

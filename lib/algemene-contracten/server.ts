@@ -8,8 +8,8 @@ import { INFO_ADRES } from '@/lib/meetings/meeting-mail'
 import { pdfInfo, stempelBlok } from './pdf'
 import { leesContractPdf } from './ai'
 import {
-  blokRegels, controleerMapnaam, controleerVelden, downloadNaam, handtekeningenOns, magIn, onsKlaar, persoonVan, redenOnsNiet, redenPartijNiet, standaardZone, tekenaarsOns, wieMoetNog, zoneOfNull, zoneVoor,
-  type AcVoorstel, type AlgemeenContract, type Map, type OnsHandtekening, type Zone,
+  blokRegels, controleerMapnaam, controleerVelden, downloadNaam, handtekeningenOns, magIn, onsKlaar, padNaam, persoonVan, redenOnsNiet, redenPartijNiet, standaardZone, tekenaarsOns, wieMoetNog, zoneOfNull, zoneVoor,
+  type AcKlant, type AcVoorstel, type AlgemeenContract, type Map, type OnsHandtekening, type Zone,
 } from './model'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 
@@ -41,7 +41,10 @@ const veiligeNaam = (naam: string) => naam.normalize('NFKD').replace(/[^\w.\-]+/
 const stempel = (op: string) => op.replace(/[^0-9]/g, '').slice(0, 17)
 const basis = () => baseUrl().replace(/\/$/, '')
 
-export const KOLOMMEN = 'id, map_id, titel, tegenpartij, tegenpartij_email, labels, notitie, begin_datum, eind_datum, bestand_naam, bestand_grootte, ons_nodig, ondertekenaar, ons_tekenaars, ons_zones, ons_handtekeningen, ons_zone, ons_getekend_op, ons_getekend_door, partij_nodig, partij_zone, partij_getekend_op, partij_naam, partij_geopend_op, laatst_verstuurd_op, gearchiveerd_op, created_at, created_by, versie, paginas'
+const KOLOMMEN_BASIS = 'id, map_id, titel, tegenpartij, tegenpartij_email, labels, notitie, begin_datum, eind_datum, bestand_naam, bestand_grootte, ons_nodig, ondertekenaar, ons_tekenaars, ons_zones, ons_handtekeningen, ons_zone, ons_getekend_op, ons_getekend_door, partij_nodig, partij_zone, partij_getekend_op, partij_naam, partij_geopend_op, laatst_verstuurd_op, gearchiveerd_op, created_at, created_by, versie, paginas'
+/** Met de klant (client_id, sinds 6 dec 2026). Ontbreekt die kolom nog, dan leest de module zonder. */
+export const KOLOMMEN = `${KOLOMMEN_BASIS}, client_id`
+const zonderKlantKolom = (e: { message?: string } | null | undefined) => !!e && /client_id/.test(e.message ?? '')
 
 type Volledig = AlgemeenContract & { bestand_pad: string; huidig_pad: string | null; paginas: number | null }
 
@@ -49,22 +52,55 @@ export async function logEvent(admin: Admin, contractId: string, actie: string, 
   await admin.from('algemene_contract_events').insert({ contract_id: contractId, actie, door, details: details ?? null }).then(() => null, () => null)
 }
 
-/** Alles voor het overzicht: mappen en contracten (ook gearchiveerde, het scherm filtert). */
-export async function laadOverzicht(admin: Admin): Promise<{ mappen: Map[]; contracten: AlgemeenContract[] }> {
-  const [m, c] = await Promise.all([
+/** De namen van deze klanten (voor de filter en de lijst). */
+export async function klantNamen(admin: Admin, ids: (string | null | undefined)[]): Promise<AcKlant[]> {
+  const uniek = Array.from(new Set(ids.filter((x): x is string => !!x)))
+  if (!uniek.length) return []
+  const uit: AcKlant[] = []
+  for (let i = 0; i < uniek.length; i += 150) {
+    const { data } = await admin.from('clients').select('id, company_name').in('id', uniek.slice(i, i + 150))
+    for (const k of (data ?? []) as { id: string; company_name: string }[]) uit.push({ id: k.id, naam: k.company_name })
+  }
+  return uit.sort((a, b) => a.naam.localeCompare(b.naam, 'nl'))
+}
+
+/** Alles voor het overzicht: mappen, contracten (ook gearchiveerde, het scherm filtert) en de klanten die eraan hangen. */
+export async function laadOverzicht(admin: Admin): Promise<{ mappen: Map[]; contracten: AlgemeenContract[]; klanten: AcKlant[] }> {
+  const lees = (kol: string) => admin.from('algemene_contracten').select(kol).order('created_at', { ascending: false }).limit(2000)
+  const [m, c0] = await Promise.all([
     // select('*'): parent_id (submappen) bestaat pas na de migratie.
     admin.from('algemene_contract_mappen').select('*').order('volgorde').order('naam'),
-    admin.from('algemene_contracten').select(KOLOMMEN).order('created_at', { ascending: false }).limit(2000),
+    lees(KOLOMMEN),
   ])
   if (m.error) throw new AcFout(/does not exist|schema cache/i.test(m.error.message) ? 'De tabellen voor algemene contracten bestaan nog niet. Draai supabase/migrations/99999999_SYNC_ALL.sql.' : m.error.message, 500)
+  const c = zonderKlantKolom(c0.error) ? await lees(KOLOMMEN_BASIS) : c0
   const mappen = ((m.data ?? []) as Map[]).map((x) => ({ id: x.id, naam: x.naam, volgorde: x.volgorde, parent_id: x.parent_id ?? null }))
-  return { mappen, contracten: ((c.data ?? []) as AlgemeenContract[]).map((x) => ({ ...x, labels: x.labels ?? [] })) }
+  const contracten = ((c.data ?? []) as AlgemeenContract[]).map((x) => ({ ...x, labels: x.labels ?? [], client_id: x.client_id ?? null }))
+  const klanten = await klantNamen(admin, contracten.map((x) => x.client_id)).catch(() => [])
+  return { mappen, contracten, klanten }
 }
 
 export async function laadContract(admin: Admin, id: string): Promise<Volledig> {
-  const { data } = await admin.from('algemene_contracten').select(`${KOLOMMEN}, bestand_pad, huidig_pad`).eq('id', id).maybeSingle()
+  const lees = (kol: string) => admin.from('algemene_contracten').select(`${kol}, bestand_pad, huidig_pad`).eq('id', id).maybeSingle()
+  let r = await lees(KOLOMMEN)
+  if (zonderKlantKolom(r.error)) r = await lees(KOLOMMEN_BASIS)
+  const data = r.data
   if (!data) throw new AcFout('Contract niet gevonden.', 404)
-  return { ...data, labels: data.labels ?? [] }
+  return { ...data, labels: data.labels ?? [], client_id: data.client_id ?? null }
+}
+
+/**
+ * De algemene contracten van één klant, voor de klantfiche (enkel zaakvoerders roepen dit aan).
+ * Met het pad van de map; gearchiveerde ook, het scherm zet ze onderaan.
+ */
+export async function contractenVanKlant(admin: Admin, clientId: string): Promise<(AlgemeenContract & { map_pad: string | null })[]> {
+  const [m, c] = await Promise.all([
+    admin.from('algemene_contract_mappen').select('*'),
+    admin.from('algemene_contracten').select(KOLOMMEN).eq('client_id', clientId).order('created_at', { ascending: false }).limit(200),
+  ])
+  if (c.error) return []
+  const mappen = ((m.data ?? []) as Map[]).map((x) => ({ id: x.id, naam: x.naam, volgorde: x.volgorde, parent_id: x.parent_id ?? null }))
+  return ((c.data ?? []) as AlgemeenContract[]).map((x) => ({ ...x, labels: x.labels ?? [], map_pad: padNaam(mappen, x.map_id) }))
 }
 
 export async function tijdlijn(admin: Admin, id: string) {
@@ -98,11 +134,14 @@ export async function maakContract(admin: Admin, b: Record<string, unknown>, doo
   let paginas = 1
   try { paginas = (await pdfInfo(bytes)).paginas } catch { throw new AcFout('De PDF kan niet gelezen worden (beschadigd of beveiligd).') }
   const naam = typeof b.bestand_naam === 'string' && b.bestand_naam.trim() ? b.bestand_naam.trim().slice(0, 200) : pad.split('/').pop()
-  const { data, error: insFout } = await admin.from('algemene_contracten').insert({
+  const rij: Record<string, unknown> = {
     ...c.velden, bestand_pad: pad, bestand_naam: naam, bestand_grootte: bytes.length, bestand_sha256: sha(bytes), paginas,
     ons_zone: standaardZone('ons', paginas), partij_zone: standaardZone('partij', paginas),
     created_by: door.email, created_by_user: door.userId,
-  }).select('id').single()
+  }
+  let r = await admin.from('algemene_contracten').insert(rij).select('id').single()
+  if (zonderKlantKolom(r.error)) { delete rij.client_id; r = await admin.from('algemene_contracten').insert(rij).select('id').single() }
+  const { data, error: insFout } = r
   if (insFout || !data) throw new AcFout(insFout?.message ?? 'Bewaren mislukt', 500)
   await logEvent(admin, data.id, 'opgeladen', door.email, { bestand: naam, paginas, sha256: sha(bytes) })
   return data.id as string
@@ -146,13 +185,31 @@ export async function wijzigContract(admin: Admin, id: string, b: Record<string,
     if (klaar && !c.ons_getekend_op) { upd.ons_getekend_op = h[h.length - 1].op; upd.ons_getekend_door = h.map((x) => x.naam).join(' en ') }
     if (!klaar && c.ons_getekend_op && na.ons_nodig) { upd.ons_getekend_op = null; upd.ons_getekend_door = null }
   }
+  // Enkel wat echt verandert (zo telt "naar dezelfde map slepen" niet als aanpassing).
+  for (const k of Object.keys(upd)) if (k in c && JSON.stringify((c as Record<string, unknown>)[k] ?? null) === JSON.stringify(upd[k] ?? null) && !['ons_handtekeningen', 'ons_getekend_op', 'ons_getekend_door'].includes(k)) delete upd[k]
   if (!Object.keys(upd).length) return
-  const { data: gelukt, error } = await admin.from('algemene_contracten').update({ ...upd, updated_at: new Date().toISOString() }).eq('id', id).eq('versie', c.versie).select('id')
+  if ('client_id' in upd && upd.client_id) {
+    const { data: k } = await admin.from('clients').select('id').eq('id', upd.client_id).maybeSingle()
+    if (!k) throw new AcFout('Die klant bestaat niet (meer).')
+  }
+  const schrijf = (u: Record<string, unknown>) => admin.from('algemene_contracten').update({ ...u, updated_at: new Date().toISOString() }).eq('id', id).eq('versie', c.versie).select('id')
+  let r = await schrijf(upd)
+  if (zonderKlantKolom(r.error) && 'client_id' in upd) {
+    delete upd.client_id
+    if (!Object.keys(upd).length) throw new AcFout('Een klant koppelen kan pas als de databank bijgewerkt is.', 503)
+    r = await schrijf(upd)
+  }
+  const { data: gelukt, error } = r
   if (error) throw new AcFout(error.message, 500)
   if (!(gelukt ?? []).length) throw new AcFout('Er werd net getekend op dit contract. Herlaad de pagina en probeer opnieuw.', 409)
   const velden = Object.keys(upd).filter((k) => !k.endsWith('_zone') && !['ons_zones', 'ons_handtekeningen', 'ons_getekend_op', 'ons_getekend_door', 'ondertekenaar'].includes(k))
   if ('archief' in b) await logEvent(admin, id, b.archief ? 'gearchiveerd' : 'teruggezet', door)
-  else if (velden.length) await logEvent(admin, id, 'aangepast', door, { velden })
+  else if (velden.length === 1 && velden[0] === 'map_id') {
+    // Verplaatst (ook door te slepen): naar welke map, met het pad erbij.
+    const { data: rijen } = await admin.from('algemene_contract_mappen').select('*')
+    const mappen = ((rijen ?? []) as Map[]).map((x) => ({ ...x, parent_id: x.parent_id ?? null }))
+    await logEvent(admin, id, 'verplaatst', door, { naar: padNaam(mappen, (upd.map_id as string | null) ?? null) ?? 'Zonder map', van: padNaam(mappen, c.map_id) ?? 'Zonder map' })
+  } else if (velden.length) await logEvent(admin, id, 'aangepast', door, { velden })
 }
 
 /** Verwijderen kan enkel zolang niemand tekende (een vergissing bij het opladen); anders archiveren. */
@@ -470,7 +527,7 @@ export async function algemeneMeldingVoor(admin: Admin, userId: string): Promise
   const een = open[0]
   return [{
     id: `algemeen-contract:${persoon}:${open.map((c) => c.id.slice(0, 8)).join('.')}`, kind: 'algemeen_contract', priority: 'high',
-    title: open.length === 1 ? `“${[een.tegenpartij, een.titel].filter(Boolean).join(' – ')}” wacht op jouw handtekening` : `${open.length} algemene contracten wachten op jouw handtekening`,
+    title: open.length === 1 ? `“${[een.tegenpartij, een.titel].filter(Boolean).join(' – ')}” wacht op jouw handtekening` : `${open.length} contracten uit de contractbibliotheek wachten op jouw handtekening`,
     date: een.created_at, href: `/admin/algemene-contracten/${een.id}/tekenen`,
   }]
 }

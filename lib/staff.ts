@@ -19,7 +19,7 @@ export const ADMIN_MODULES: AdminModule[] = [
   // Agenda: spaces, mappen, lijsten, taken, meetings en docs (de planning die vroeger in ClickUp stond).
   { key: 'agenda',      label: 'Agenda',               prefixes: ['/admin/agenda', '/api/admin/agenda'] },
   { key: 'clients',     label: 'Klanten',              prefixes: ['/admin/clients', '/api/admin/clients', '/api/admin/tasks'] },
-  { key: 'contracts',   label: 'Klantcontracten',      prefixes: ['/admin/contracts', '/api/admin/contracts', '/api/admin/contract-templates'] },
+  { key: 'contracts',   label: 'Klantovereenkomsten',      prefixes: ['/admin/contracts', '/api/admin/contracts', '/api/admin/contract-templates'] },
   // Aanvragen van diensten en consultancy uit het klantportaal (geen opdrachten of boekingen).
   { key: 'aanvragen',   label: 'Aanvragen',            prefixes: ['/admin/aanvragen', '/api/admin/aanvragen'] },
   // Offertes: sjablonen (pdf's) en verstuurde offertes met publieke link en accepteren.
@@ -65,7 +65,7 @@ export const ADMIN_MODULES: AdminModule[] = [
   // De medewerker zelf werkt erin via /team/opdrachten en /api/team/werkopdrachten.
   { key: 'werkopdrachten', label: 'Werkopdrachten',      prefixes: ['/admin/werkopdrachten', '/api/admin/werkopdrachten'] },
   // Algemene contracten: eigen contracten van NextGenMedia (huur, verzekeringen, NDA's …) met e-sign. Enkel zaakvoerders.
-  { key: 'algemene_contracten', label: 'Algemene contracten', prefixes: ['/admin/algemene-contracten', '/api/admin/algemene-contracten'] },
+  { key: 'algemene_contracten', label: 'Contractbibliotheek', prefixes: ['/admin/algemene-contracten', '/api/admin/algemene-contracten'] },
   { key: 'kantoor',     label: 'Kantoor',              prefixes: ['/admin/kantoor', '/api/kantoor'] },
   // Materiaalbeheer: camera's, lenzen, audio… wie heeft wat sinds wanneer.
   { key: 'materiaal',   label: 'Materiaalbeheer',      prefixes: ['/admin/materiaal', '/api/admin/materiaal'] },

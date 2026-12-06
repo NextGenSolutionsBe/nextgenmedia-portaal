@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Loader2, Receipt, AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react'
+import { FACTUREN_GENEREREN } from './contract-facturatie'
 
 type Laatste = { sync_status: 'ok' | 'onvolledig' | 'fout'; fout: string | null; details: { samenvatting?: string; opmerkingen?: string[]; ontbreekt?: string[] } | null; created_at: string } | null
 
@@ -66,16 +67,21 @@ export function FacturenUitContract({ contractId }: { contractId: string }) {
         <div className="flex-1 min-w-[220px]">
           <b className="font-semibold">Getekend, maar er zijn nog geen facturen gepland.</b>
           {laatste?.sync_status === 'onvolledig' && laatste.details?.ontbreekt?.length
-            ? <span> Ontbreekt: {laatste.details.ontbreekt.join(', ')}. Vul dat aan bij de contractgegevens of de looptijd en probeer opnieuw, of plan ze zelf hieronder.</span>
+            ? <span> Ontbreekt: {laatste.details.ontbreekt.join(', ')}. Vul dat aan bij de contractgegevens of de looptijd, of genereer ze en vul aan wat ontbreekt.</span>
             : laatste?.sync_status === 'fout'
-              ? <span> Het automatisch plannen lukte niet{laatste.fout ? ` (${laatste.fout})` : ''}. Probeer opnieuw of plan ze zelf hieronder.</span>
+              ? <span> Het automatisch plannen lukte niet{laatste.fout ? ` (${laatste.fout})` : ''}. Genereer ze en kijk ze na.</span>
               : <span> De app leest het contract en zet elke factuur bij Te factureren.</span>}
           {opm.length > 0 && <ul className="pl-4 mt-1 list-disc text-xs space-y-0.5">{opm.map((o, i) => <li key={i}>{o}</li>)}</ul>}
         </div>
-        <button type="button" onClick={plan} disabled={bezig} className="btn-primary text-sm shrink-0">
-          {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : laatste ? <RefreshCw className="h-4 w-4" /> : <Receipt className="h-4 w-4" />}
-          {bezig ? 'Contract lezen…' : laatste ? 'Opnieuw proberen' : 'Facturen plannen'}
+        {/* Zelfde venster als de grote knop in het financieel overzicht: eerst nakijken, dan toevoegen. */}
+        <button type="button" onClick={() => window.dispatchEvent(new Event(FACTUREN_GENEREREN))} className="btn-primary text-sm shrink-0">
+          <Receipt className="h-4 w-4" />Facturen genereren
         </button>
+        {laatste && (
+          <button type="button" onClick={plan} disabled={bezig} className="btn-secondary text-sm shrink-0" title="Meteen plannen zonder voorbeeld, zoals bij het tekenen">
+            {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}{bezig ? 'Contract lezen…' : 'Opnieuw proberen'}
+          </button>
+        )}
       </div>
     </div>
   )

@@ -34,11 +34,11 @@ Geef UITSLUITEND geldige JSON:
       "aantal_perioden": 6,
       "start": "2027-01-01",
       "inbegrepen": ["contentplanning", "creatie en publicatie van berichten", "beheer van de afgesproken sociale mediakanalen"],
-      "omschrijving": "Socialmediadiensten conform overeenkomst voor de periode [periode], inclusief contentplanning, creatie en publicatie van berichten en beheer van de afgesproken sociale mediakanalen.",
+      "omschrijving": "Beheer van de sociale media voor de periode [periode], conform de overeenkomst van 12 november 2026. Inbegrepen: de maandelijkse contentplanning, 12 posts en 4 reels per maand op Instagram en Facebook, de opmaak van de visuals en het community management.",
       "citaat": "…"
     },
-    { "naam": "Opstartkost sociale media", "soort": "eenmalig", "frequentie": "eenmalig", "bedrag_excl": 500, "aantal_perioden": 1, "start": null, "inbegrepen": ["strategie en opmaak van de contentlijnen"], "omschrijving": "Eenmalige opstartkost conform overeenkomst, inclusief de strategie en de opmaak van de contentlijnen.", "citaat": "…" },
-    { "naam": "Hosting", "soort": "terugkerend", "frequentie": "jaarlijks", "bedrag_excl": 240, "aantal_perioden": 1, "start": "2027-01-01", "inbegrepen": ["hosting", "SSL-certificaat"], "omschrijving": "Hosting van de website conform overeenkomst voor de periode [periode], inclusief SSL-certificaat en back-ups.", "citaat": "…" }
+    { "naam": "Opstartkost sociale media", "soort": "eenmalig", "frequentie": "eenmalig", "bedrag_excl": 500, "aantal_perioden": 1, "start": null, "inbegrepen": ["strategie en opmaak van de contentlijnen"], "omschrijving": "Eenmalige opstartkost voor de sociale media, conform de overeenkomst van 12 november 2026. Omvat de uitwerking van de contentstrategie en de opmaak van de contentlijnen.", "citaat": "…" },
+    { "naam": "Hosting", "soort": "terugkerend", "frequentie": "jaarlijks", "bedrag_excl": 240, "aantal_perioden": 1, "start": "2027-01-01", "inbegrepen": ["hosting", "SSL-certificaat"], "omschrijving": "Hosting van de website voor de periode [periode], conform de overeenkomst van 12 november 2026. Inbegrepen: het SSL-certificaat en dagelijkse back-ups.", "citaat": "…" }
   ],
   "btw_pct": 21,
   "facturatiemoment": "eerste",
@@ -48,7 +48,11 @@ Geef UITSLUITEND geldige JSON:
 Regels:
 - analyse: 1 tot 3 korte zinnen: wat het contract zegt over prijzen, looptijd en wanneer er gefactureerd wordt.
 - naam: korte, duidelijke titel van wat we leveren (max 6 woorden), zoals op een factuur, zo specifiek als het contract toelaat (geen klantnaam, geen periode, geen bedrag). Bv. "Sociale media management", "Ontwerp infopanelen", "Website", "Hosting", "Onderhoudscontract website", "Bedrijfsvideo".
-- omschrijving: één duidelijke, zakelijke zin voor op de factuur, in de stijl van het voorbeeld: wat de klant krijgt, "conform overeenkomst", en bij een terugkerende post letterlijk "voor de periode [periode]" (de app vult de maand, het kwartaal of het jaar in). Geen bedragen, geen datums, geen klantnaam. Elke factuur van dezelfde post krijgt zo exact dezelfde titel en omschrijving, enkel de periode verschilt.
+- omschrijving: de tekst die de klant op de factuur leest, 2 of 3 zakelijke zinnen in correct Nederlands, in de stijl van het voorbeeld:
+  · zin 1: wat we leveren, bij een terugkerende post letterlijk "voor de periode [periode]" (de app vult de maand, het kwartaal of het jaar in), en "conform de overeenkomst". Staat de datum of het nummer van de overeenkomst ingevuld in het document, zet die erbij ("conform de overeenkomst van 12 november 2026"); anders gewoon "conform de overeenkomst".
+  · zin 2: wat concreet inbegrepen is, met de aantallen, kanalen, pagina's, uren of deliverables zoals het contract ze noemt ("Inbegrepen: …" of "Omvat …").
+  · zin 3 (enkel als het contract het zegt): een afspraak die bij deze factuur hoort, bv. "Het saldo van 50% volgt bij de oplevering." of "Dit voorschot wordt verrekend met de eindfactuur."
+  Alles moet letterlijk uit het contract komen: verzin nooit aantallen, kanalen, datums of diensten, en laat weg wat je niet zeker weet. Geen bedragen in euro (een percentage van een voorschot of schijf mag), geen klantnaam, geen betaaltermijn. Elke factuur van dezelfde post krijgt zo exact dezelfde titel en omschrijving, enkel de periode verschilt.
 - soort ∈ terugkerend | eenmalig. frequentie ∈ eenmalig | maandelijks | tweemaandelijks | kwartaal | halfjaarlijks | jaarlijks.
 - Hosting, onderhoud, licenties of een onderhoudscontract zijn altijd een aparte post met hun eigen frequentie en startdatum.
 - Voorschot: altijd een aparte eenmalige post ("Voorschot website (50%)"), met als start de datum van ondertekening of de datum die het contract noemt (onbekend: null). Het saldo ook apart ("Saldo website (50%)"), met als start de opleverdatum als die er staat (anders null). Gaat het voorschot af van latere facturen, zeg dat in "opmerking".
@@ -66,7 +70,7 @@ Regels:
     res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: MODEL(), max_tokens: 4000, messages: [{ role: 'user', content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: base64Pdf } }, { type: 'text', text: prompt }] }] }),
+      body: JSON.stringify({ model: MODEL(), max_tokens: 6000, messages: [{ role: 'user', content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: base64Pdf } }, { type: 'text', text: prompt }] }] }),
     })
   } catch (e) { throw new Error(`Kan de AI-dienst niet bereiken: ${e instanceof Error ? e.message : 'netwerkfout'}`) }
   const json = await res.json().catch(() => null)
@@ -88,7 +92,7 @@ Regels:
       start: typeof r.start === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.start) ? r.start : null,
       inbegrepen: Array.isArray(r.inbegrepen) ? r.inbegrepen.filter((x): x is string => typeof x === 'string').map((x) => x.replace(/\s+/g, ' ').trim().slice(0, 140)).filter(Boolean).slice(0, 8) : [],
       citaat: typeof r.citaat === 'string' ? r.citaat.slice(0, 300) : null,
-      omschrijving: typeof r.omschrijving === 'string' && r.omschrijving.trim() ? r.omschrijving.replace(/\s+/g, ' ').trim().slice(0, 400) : null,
+      omschrijving: typeof r.omschrijving === 'string' && r.omschrijving.trim() ? r.omschrijving.replace(/\s+/g, ' ').trim().slice(0, 900) : null,
     }
   }).filter((x) => x.naam || x.bedrag)
   const btw = getal(p.btw_pct)
