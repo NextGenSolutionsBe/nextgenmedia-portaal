@@ -76,6 +76,8 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
   const [wijze, setWijze] = useState<Wijze>(m.heelDag ? 'zonder' : 'afspraak')
   const soort: 'taak' | 'meeting' = wijze === 'afspraak' ? 'meeting' : 'taak'
   const intern = wijze === 'afspraak'
+  // Waar: bij een interne meeting en (6 dec 2026) bij een taak met uur, voor de reistijd in de agenda.
+  const metWaar = intern || wijze === 'uur'
   const metUur = wijze !== 'zonder'
   // Waar de interne meeting is: niets gekozen, op kantoor (Corda Campus), online (link mag) of elders (adres).
   const [waar, setWaar] = useState<Waar | null>(null)
@@ -137,8 +139,8 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
         deadline_op: metDeadline ? deadlineIso : null, lijst_id: lijst, toegewezen: wie, prive, labels,
         ...(notitie.trim() ? { beschrijving: notitie.trim() } : {}),
         // Interne meeting: waar (optioneel). Online = de link (mag leeg), op kantoor of elders = het adres.
-        ...(intern && waar === 'kantoor' ? { locatie: KANTOOR.adres } : {}),
-        ...(intern && waar === 'elders' && adres.trim() ? { locatie: adres.trim() } : {}),
+        ...(metWaar && waar === 'kantoor' ? { locatie: KANTOOR.adres } : {}),
+        ...(metWaar && waar === 'elders' && adres.trim() ? { locatie: adres.trim() } : {}),
         ...(intern && waar === 'online' && link.trim() ? { meet_url: link.trim() } : {}),
         ...(soort === 'taak' && herhaling ? { herhaling } : {}),
       })
@@ -235,20 +237,20 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
           <WieKiezer boom={boom} gekozen={wie} onWissel={(p) => setWie(wie.includes(p) ? wie.filter((x) => x !== p) : [...wie, p])} />
         </div>
       )}
-      {intern && (
+      {metWaar && (
         <div>
           <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">Waar <span className="normal-case">(optioneel)</span></div>
           <div className="flex flex-wrap gap-1.5">
-            {WAAR.map((w) => <button key={w.key} type="button" onClick={() => setWaar(waar === w.key ? null : w.key)} aria-pressed={waar === w.key} className={`rounded-full border px-3 py-1 text-xs ${waar === w.key ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200 text-gray-700 hover:border-gray-400'} ${focusRing}`}>{w.label}</button>)}
+            {WAAR.filter((w) => intern || w.key !== 'online').map((w) => <button key={w.key} type="button" onClick={() => setWaar(waar === w.key ? null : w.key)} aria-pressed={waar === w.key} className={`rounded-full border px-3 py-1 text-xs ${waar === w.key ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200 text-gray-700 hover:border-gray-400'} ${focusRing}`}>{w.label}</button>)}
           </div>
           {waar === 'kantoor' && <p className="text-[11px] text-gray-500 mt-1.5">{KANTOOR.adres}</p>}
-          {waar === 'online' && (
+          {intern && waar === 'online' && (
             <div className="mt-2">
               <input value={link} onChange={(e) => setLink(e.target.value)} className={`input-base !py-1.5 text-sm ${linkFout ? '!border-red-400' : ''}`} placeholder="Link van de meeting (Meet, Teams …), mag leeg" aria-label="Link van de meeting" maxLength={1000} />
               {linkFout && <p className="text-xs text-red-700 mt-1">De link moet met https:// beginnen.</p>}
             </div>
           )}
-          {waar === 'elders' && <div className="mt-2"><AdresInvoer waarde={adres} onChange={(a) => setAdres(a)} placeholder="Straat en nummer, gemeente" /></div>}
+          {waar === 'elders' && <div className="mt-2"><AdresInvoer waarde={adres} onChange={(a) => setAdres(a)} placeholder="Straat en nummer, gemeente" /><p className="text-[11px] text-gray-500 mt-1">De rijtijd vanaf Corda Campus komt er vanzelf bij in de agenda.</p></div>}
         </div>
       )}
       {soort === 'taak' && (

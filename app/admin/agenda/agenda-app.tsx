@@ -223,9 +223,23 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
     voorraad.current.set(k, { items: l, t: Date.now() })
     if (voorraad.current.size > 12) voorraad.current.delete(voorraad.current.keys().next().value as string)
   }
-  // Reistijd (6 dec 2026): de server rekent een nieuw adres na het antwoord uit; dan de week één keer opnieuw.
+  // Reistijd (6 dec 2026): adressen die de server nog niet kent, vragen we apart uit te rekenen
+  // (de week laadt dus nooit trager); zodra er iets klaar is, de week opnieuw. Elk adres hoogstens
+  // om de twee minuten, zodat een adres dat de kaart niet vindt geen lus geeft.
   const [reisTik, setReisTik] = useState(0)
-  const reisHerladen = useRef(new Set<string>())
+  const reisGevraagd = useRef(new Map<string, number>())
+  const vraagReistijd = useCallback((adressen: string[] | undefined) => {
+    const nu = Date.now()
+    const nieuw = (adressen ?? []).filter((a) => nu - (reisGevraagd.current.get(a) ?? 0) > 120_000)
+    if (!nieuw.length) return
+    for (const a of nieuw) reisGevraagd.current.set(a, nu)
+    actie<{ klaar: number; over: number }>({ actie: 'reistijd.bereken', adressen: nieuw })
+      .then((r) => {
+        if (r.over > 0) for (const a of nieuw) reisGevraagd.current.delete(a)
+        if (r.klaar > 0 || r.over > 0) { voorraad.current.clear(); setReisTik((t) => t + 1) }
+      })
+      .catch(() => null)
+  }, [])
   const laadItems = useCallback(async () => {
     const n = ++vraag.current
     const k = sleutelVan(bereik)
@@ -233,13 +247,10 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
     if (al) { setItems(al.items); setItemsVan(k) }
     setLaden(!al)
     try {
-      const j = await api<{ items: Item[]; reistijdVolgt?: boolean } & Partial<TeamData>>(`/api/admin/agenda?van=${encodeURIComponent(bereik.van)}&tot=${encodeURIComponent(bereik.tot)}${team ? '&team=1' : ''}`)
+      const j = await api<{ items: Item[]; reisTeBerekenen?: string[] } & Partial<TeamData>>(`/api/admin/agenda?van=${encodeURIComponent(bereik.van)}&tot=${encodeURIComponent(bereik.tot)}${team ? '&team=1' : ''}`)
       if (!team) bewaarVoorraad(k, j.items)
       if (n === vraag.current) { setItems(j.items); setItemsVan(k); if (team) setTeamData({ bezet: j.bezet ?? [], beschikbaarheid: j.beschikbaarheid ?? [] }) }
-      if (j.reistijdVolgt && n === vraag.current && !reisHerladen.current.has(k)) {
-        reisHerladen.current.add(k)
-        setTimeout(() => setReisTik((t) => t + 1), 4500)
-      }
+      if (n === vraag.current) vraagReistijd(j.reisTeBerekenen)
     } catch (e) { if (n === vraag.current) toast.error(e instanceof Error ? e.message : 'Agenda laden mislukt') } finally { if (n === vraag.current) setLaden(false) }
     // De vorige en volgende periode alvast laden (voor het vegen), enkel als ze er nog niet (vers) zijn.
     if (!team && n === vraag.current) {

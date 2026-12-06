@@ -2,10 +2,10 @@
 
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { Check, ChevronRight, Flag, FileText, Plus, Loader2, Video, ListTree, Lock, Paperclip, MapPin } from 'lucide-react'
-import { vandaag, plaatsVan, plusDagen, kortDag, waarIs, type Item, type Persoon } from '@/lib/agenda/model'
+import { Check, ChevronRight, Flag, FileText, Plus, Loader2, CalendarDays, ListTree, Lock } from 'lucide-react'
+import { vandaag, plaatsVan, plusDagen, kortDag, type Item, type Persoon } from '@/lib/agenda/model'
 import { actie, Avatars, padVan, focusRing, type BoomData } from './gedeeld'
-import { DeadlineLabel } from './kalender'
+import { DeadlineLabel, WaarBadge, BijlageBadge } from './kalender'
 
 /** Alle taken van een lijst, map of space, per lijst gegroepeerd, open eerst. */
 export function LijstWeergave({ lijstIds, items, boom, personen, laden, magToevoegen, onOpen, onKlaar, onToegevoegd, onDoc, alles = false }: {
@@ -125,7 +125,7 @@ function Rij({ i, personen, labels, onOpen, onKlaar }: { i: Item; personen: Map<
   return (
     <li className="grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_120px_150px] gap-3 items-center px-4 py-2 hover:bg-gray-50/70">
       <div className="flex items-center gap-2.5 min-w-0">
-        {i.soort === 'meeting' ? (waarIs(i).locatie && !waarIs(i).online ? <MapPin className="h-4 w-4 shrink-0 text-gray-400" aria-label="Op locatie" /> : <Video className="h-4 w-4 shrink-0 text-gray-400" />) : (
+        {i.soort === 'meeting' ? <CalendarDays className="h-4 w-4 shrink-0 text-gray-400" aria-label="Afspraak" /> : (
           <button type="button" onClick={() => onKlaar(i)} aria-label={klaar ? 'Terug open zetten' : 'Afvinken'}
             className={`h-4 w-4 shrink-0 rounded-full border flex items-center justify-center ${klaar ? 'bg-gray-900 border-gray-900 text-white' : 'border-gray-400 hover:border-gray-900'} ${focusRing}`}>{klaar && <Check className="h-2.5 w-2.5" />}</button>
         )}
@@ -134,7 +134,8 @@ function Rij({ i, personen, labels, onOpen, onKlaar }: { i: Item; personen: Map<
           <span className={`truncate ${klaar ? 'line-through text-gray-400' : 'text-gray-900'}`}>{i.titel}</span>
           {!!i.subtaken && <span className="shrink-0 text-[11px] text-gray-400">{i.subtaken} sub</span>}
           {i.prive && <Lock className="h-3 w-3 shrink-0 text-gray-400" />}
-          {!!i.bijlagen && <Paperclip className="h-3 w-3 shrink-0 text-gray-400" aria-label="Met bijlage" />}
+          <WaarBadge i={i} tekst="altijd" />
+          <BijlageBadge n={i.bijlagen} />
           {i.labels.map((l) => labels.get(l)).filter(Boolean).slice(0, 3).map((l) => <span key={l!.id} className="hidden md:inline shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold" style={{ background: l!.kleur }}>{l!.naam}</span>)}
         </button>
       </div>

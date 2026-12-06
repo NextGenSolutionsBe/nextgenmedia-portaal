@@ -69,8 +69,16 @@ export type Item = {
   herhaling?: Herhaling | null
   /** Bestanden, links en docs bij de taak (enkel geteld, voor het paperclipje in de kalender). */
   bijlagen?: number
-  /** Meeting op locatie: minuten rijden vanaf Corda Campus, één richting (lib/agenda/reistijd.ts). */
+  /** Op locatie: minuten rijden vanaf Corda Campus, één richting (lib/agenda/reistijd.ts). */
   reistijd?: number
+  /** De terugrit als die van een ander adres vertrekt (een shoot op meerdere plaatsen). */
+  reistijdTerug?: number
+  /** Het adres vond de kaart niet: de reistijd is een schatting (GESCHAT_MIN). */
+  reisGeschat?: boolean
+  /** Waar de rit naartoe gaat als dat niet de getoonde locatie is (shoot: het adres van de eerste plaats). */
+  reisAdres?: string | null
+  /** Waar de terugrit vertrekt als dat een ander adres is (shoot: de laatste plaats van het programma). */
+  reisTerugAdres?: string | null
 }
 
 // ── Datums ──────────────────────────────────────────────────────────────────
@@ -690,6 +698,8 @@ export type ShootRij = {
   afgerond_op?: string | null; afgerond_door?: string | null
   /** Iemand koos in de agenda wie erbij is: vanaf dan telt enkel "Wie is erbij", niet meer de maker. */
   wie_gekozen_op?: string | null
+  /** Het plan (Shoot planner): locaties met hun adres en het programma, voor de reistijd. */
+  locaties?: unknown; programma?: unknown
   /** De lijst in de agenda (3 dec 2026): de shoot krijgt de kleur van die lijst. */
   ag_lijst_id?: string | null
 }
@@ -702,6 +712,27 @@ export type ShootRij = {
  * wie erbij is (wie_gekozen_op), dan telt de maker niet meer vanzelf mee.
  * Een geannuleerde shoot komt er niet in (zie shootsInBereik).
  */
+/**
+ * Waar je voor een shoot naartoe rijdt en van waar je terugkomt (6 dec 2026): het adres van de
+ * eerste plaats in het programma en dat van de laatste (als die anders is). Zonder programma met
+ * plaatsen: het eerste adres bij de locaties. `location` op de shoot is enkel namen bij meerdere plaatsen.
+ */
+export function shootReisAdressen(locaties: unknown, programma: unknown): { heen: string | null; terug: string | null } {
+  const locs = (Array.isArray(locaties) ? locaties : []) as { naam?: unknown; adres?: unknown }[]
+  const adresVan = (naam: unknown) => {
+    const n = String(naam ?? '').trim().toLowerCase()
+    const l = n ? locs.find((x) => String(x?.naam ?? '').trim().toLowerCase() === n) : undefined
+    const a = String(l?.adres ?? '').trim()
+    return a || null
+  }
+  const min = (t: unknown) => { const m = String(t ?? '').match(/^(\d{1,2})[:.u](\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : 9999 }
+  const punten = ((Array.isArray(programma) ? programma : []) as { van?: unknown; locatie?: unknown }[])
+    .filter((p) => p && adresVan(p.locatie)).sort((a, b) => min(a.van) - min(b.van))
+  const eerste = punten.length ? adresVan(punten[0].locatie) : (locs.map((l) => String(l?.adres ?? '').trim()).find(Boolean) ?? null)
+  const laatste = punten.length ? adresVan(punten[punten.length - 1].locatie) : null
+  return { heen: eerste, terug: laatste && laatste !== eerste ? laatste : null }
+}
+
 export function shootAlsItem(r: ShootRij, klant: string, perEmail: globalThis.Map<string, string>, perGebruiker: globalThis.Map<string, string>): Item {
   const uurVan = (t: string | null) => (t && /^\d{1,2}:\d{2}/.test(t) ? t.slice(0, 5).padStart(5, '0') : null)
   const plus = (t: string, min: number) => { const m = Math.min(23 * 60 + 59, Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) + min); return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}` }
@@ -716,7 +747,9 @@ export function shootAlsItem(r: ShootRij, klant: string, perEmail: globalThis.Ma
   const maker = r.created_by ? perGebruiker.get(r.created_by) ?? null : null
   if (maker && !r.wie_gekozen_op && !toegewezen.includes(maker)) toegewezen.push(maker)
   const klaar = r.status === 'afgerond'
+  const reis = shootReisAdressen(r.locaties, r.programma)
   return {
+    ...(reis.heen ? { reisAdres: reis.heen } : {}), ...(reis.terug ? { reisTerugAdres: reis.terug } : {}),
     id: r.id, bron: 'shoot', soort: 'meeting', titel: r.titel?.trim() || `Shoot${klant ? ` ${klant}` : ''}`, beschrijving: null,
     status: klaar ? 'klaar' : 'open', clickup_status: null, clickup_status_kleur: null, urgent: false, prioriteit: null,
     start_op: start ? zoneNaarIso(r.shoot_date, start) : null, eind_op: zoneNaarIso(r.shoot_date, start ? einde! : '00:00'), deadline_op: null, heel_dag: !start,
