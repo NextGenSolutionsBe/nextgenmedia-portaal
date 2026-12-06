@@ -17,8 +17,8 @@ type Voorstel = {
 }
 type Rij = SlimFactuur & { gekozen: boolean; open: boolean; bedragTekst: string }
 
-const kort = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`
-const cel = 'w-full px-2 py-1 text-xs border border-gray-200 rounded-md bg-white'
+// Zonder breedte: elk veld zet zijn eigen breedte (w-full won vroeger van w-32 en w-24, en dan liep de rij uit het venster).
+const cel = 'px-2 py-1 text-xs border border-gray-200 rounded-md bg-white'
 
 /**
  * Slim invullen: de app leest het contract en stelt de facturen voor (titel,
@@ -97,18 +97,19 @@ export function SlimInvullen({ contractId, onInvullen, onToegevoegd, onSluit, ti
                 <li key={r.sleutel} className="px-2.5 py-2">
                   <div className="flex items-center gap-2">
                     <input type="checkbox" checked={r.gekozen} onChange={(e) => zet(i, { gekozen: e.target.checked })} className="h-4 w-4 accent-gray-900 shrink-0" aria-label={`${r.titel} kiezen`} />
-                    <input className={`${cel} flex-1 min-w-0 font-medium`} value={r.titel} onChange={(e) => zet(i, { titel: e.target.value })} aria-label="Titel" />
-                    <input type="date" className={`${cel} w-32 shrink-0`} value={r.datum} onChange={(e) => zet(i, { datum: e.target.value })} aria-label="Factuurdatum" />
-                    <input className={`${cel} w-24 shrink-0 text-right`} inputMode="decimal" value={r.bedragTekst} onChange={(e) => zet(i, { bedragTekst: e.target.value })} aria-label="Bedrag excl. btw" />
-                    <button type="button" onClick={() => zet(i, { open: !r.open })} className="h-7 w-7 flex items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 shrink-0" title="Omschrijving" aria-label="Omschrijving tonen">
+                    <input className={`${cel} flex-1 min-w-0 text-sm font-medium`} value={r.titel} onChange={(e) => zet(i, { titel: e.target.value })} aria-label="Titel" />
+                    <button type="button" onClick={() => zet(i, { open: !r.open })} className="h-7 w-7 flex items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 shrink-0" title="Omschrijving aanpassen" aria-label="Omschrijving aanpassen">
                       {r.open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                     </button>
                   </div>
-                  <div className="mt-0.5 ml-6 text-[11px] text-gray-500">
-                    {kort(r.datum)} · {r.btw}% btw{r.bestaat && <span className="ml-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 px-1.5">staat er al</span>}
+                  <div className="mt-1.5 ml-6 flex items-center gap-2 flex-wrap text-[11px] text-gray-500">
+                    <input type="date" className={`${cel} w-36`} value={r.datum} onChange={(e) => zet(i, { datum: e.target.value })} aria-label="Factuurdatum" />
+                    <span className="inline-flex items-center gap-1">€<input className={`${cel} w-24 text-right`} inputMode="decimal" value={r.bedragTekst} onChange={(e) => zet(i, { bedragTekst: e.target.value })} aria-label="Bedrag excl. btw" /></span>
+                    <span>excl. btw · {r.btw}% btw</span>
+                    {r.bestaat && <span className="rounded-full bg-amber-50 border border-amber-200 text-amber-800 px-1.5">staat er al</span>}
                   </div>
                   {!r.open && r.omschrijving && (
-                    <button type="button" onClick={() => zet(i, { open: true })} className="mt-1 ml-6 block text-left text-[11.5px] leading-snug text-gray-600 line-clamp-3 hover:text-gray-900" title="Omschrijving aanpassen">{r.omschrijving}</button>
+                    <button type="button" onClick={() => zet(i, { open: true })} className="mt-1.5 ml-6 w-[calc(100%-1.5rem)] text-left text-[11.5px] leading-snug text-gray-600 line-clamp-3 hover:text-gray-900" title="Omschrijving aanpassen">{r.omschrijving}</button>
                   )}
                   {r.open && <textarea rows={6} className={`${cel} mt-2 ml-6 w-[calc(100%-1.5rem)] leading-relaxed`} value={r.omschrijving} onChange={(e) => zet(i, { omschrijving: e.target.value })} aria-label="Omschrijving op de factuur" />}
                 </li>
