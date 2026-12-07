@@ -79,7 +79,7 @@ export function AcDetail({ contract: c, klant = null, heeftGetekendeVersie, mapp
         </div>
         <div className="flex flex-wrap gap-2">
           {ikMoet && <Link href={`/admin/algemene-contracten/${c.id}/tekenen`} className="btn-primary text-sm"><PenLine className="h-4 w-4" />Tekenen</Link>}
-          {c.partij_nodig && !c.partij_getekend_op && !c.gearchiveerd_op && !ikMoet && <Link href={`/admin/algemene-contracten/${c.id}/tekenen`} className="btn-secondary text-sm"><MapPin className="h-4 w-4" />Plaats voor {partij}</Link>}
+          {c.partij_nodig && !c.partij_getekend_op && !c.gearchiveerd_op && !ikMoet && <Link href={`/admin/algemene-contracten/${c.id}/tekenen`} className="btn-secondary text-sm"><MapPin className="h-4 w-4" />Plaats en velden voor {partij}</Link>}
           {!c.gearchiveerd_op && <button type="button" onClick={() => setMail(true)} className={s === 'wacht_op_ons' || ikMoet ? 'btn-secondary text-sm' : 'btn-primary text-sm'}>Versturen</button>}
           <a href={`${pdf}?download=1`} className="btn-secondary text-sm"><Download className="h-4 w-4" />{heeftGetekendeVersie ? 'Getekende PDF' : 'PDF'}</a>
           <button type="button" disabled={!!bezig} onClick={() => patch({ archief: !c.gearchiveerd_op }, 'archief', c.gearchiveerd_op ? 'Uit het archief gehaald.' : 'Gearchiveerd. Je vindt het terug onder Archief.')} className="btn-secondary text-sm" title={c.gearchiveerd_op ? 'Uit het archief halen' : 'Archiveren'}>

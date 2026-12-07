@@ -7,6 +7,8 @@ import { createAdminSupabaseClient, getSessionUser, getUserRole, isActiveStaff }
 import { isAutomatischeBezoeker } from '@/lib/klant-geopend'
 import { markeerGeopend, vindLink } from '@/lib/algemene-contracten/server'
 import { standaardZone } from '@/lib/algemene-contracten/model'
+import { laadVelden } from '@/lib/algemene-contracten/velden-server'
+import { partijVelden } from '@/lib/algemene-contracten/velden'
 import { DocumentTekenen } from './document-tekenen'
 
 /**
@@ -51,6 +53,10 @@ export default async function DocumentPagina({ params }: { params: Promise<{ tok
   if (!team && !isAutomatischeBezoeker(ua)) await markeerGeopend(admin, l.linkId, l.contract.id).catch(() => null)
 
   const c = l.contract
+  // Hun invulvelden (nooit de onze): wat nog niet op de PDF staat.
+  const moetTekenen = c.partij_nodig && !c.partij_getekend_op
+  const v = moetTekenen ? await laadVelden(admin, c.id) : null
+  const velden = v ? partijVelden(v.velden).filter((f) => !(f.label in v.waarden.partij)) : []
   return (
     <div className="min-h-screen flex flex-col">
       {kop}
@@ -58,7 +64,8 @@ export default async function DocumentPagina({ params }: { params: Promise<{ tok
         <DocumentTekenen
           token={token}
           titel={c.titel}
-          moetTekenen={c.partij_nodig && !c.partij_getekend_op}
+          moetTekenen={moetTekenen}
+          velden={velden}
           zone={c.partij_zone ?? standaardZone('partij', c.paginas ?? 1)}
           onsGetekend={c.ons_getekend_op ? { door: c.ons_getekend_door, op: c.ons_getekend_op } : null}
           partijGetekend={c.partij_getekend_op ? { naam: c.partij_naam, op: c.partij_getekend_op } : null}

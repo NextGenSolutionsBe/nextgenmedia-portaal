@@ -10456,3 +10456,9 @@ CREATE TABLE IF NOT EXISTS public.ag_reistijden (
   berekend_op timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE public.ag_reistijden ENABLE ROW LEVEL SECURITY;
+
+-- Contractbibliotheek: invulvelden (7 dec 2026). AI zoekt ze in de pdf, wij vullen
+-- onze velden in bij het tekenen, de andere partij de hare via de link. Enkel kolommen erbij.
+alter table public.algemene_contracten add column if not exists velden jsonb;
+alter table public.algemene_contracten add column if not exists veld_waarden jsonb;
+alter table public.algemene_contracten add column if not exists velden_gezocht_op timestamptz;

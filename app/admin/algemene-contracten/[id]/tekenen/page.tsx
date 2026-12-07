@@ -4,6 +4,7 @@ import { ChevronLeft } from 'lucide-react'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { leesProfiel } from '@/lib/account-server'
 import { laadContract, pdfLink } from '@/lib/algemene-contracten/server'
+import { laadVelden } from '@/lib/algemene-contracten/velden-server'
 import { handtekeningenOns, persoonVan, redenOnsNiet, standaardZone, wieMoetNog, zoneVoor, type AlgemeenContract } from '@/lib/algemene-contracten/model'
 import { AcTekenScherm } from './teken-scherm'
 
@@ -18,12 +19,13 @@ export default async function AcTekenenPagina({ params }: { params: Promise<{ id
   const admin = createAdminSupabaseClient()
   const c = await laadContract(admin, id).catch(() => null)
   if (!c) notFound()
-  const [pdfUrl, profiel, { data: open }] = await Promise.all([
+  const [pdfUrl, profiel, { data: open }, velden] = await Promise.all([
     pdfLink(admin, c, { seconden: 3600 }),
     leesProfiel(ik).catch(() => null),
     // Wat daarna nog op jouw handtekening wacht (oudste eerst), voor "Ondertekenen en volgende".
     admin.from('algemene_contracten').select('id, ons_nodig, ondertekenaar, ons_tekenaars, ons_handtekeningen, ons_getekend_op, ons_getekend_door, ons_zone, gearchiveerd_op')
       .eq('ons_nodig', true).is('ons_getekend_op', null).is('gearchiveerd_op', null).neq('id', id).order('created_at').limit(200),
+    laadVelden(admin, id),
   ])
   const naam = (profiel ? `${profiel.voornaam} ${profiel.achternaam}`.trim() : '') || (ik.email ?? '').split('@')[0]
   const persoon = persoonVan(naam)
@@ -47,6 +49,7 @@ export default async function AcTekenenPagina({ params }: { params: Promise<{ id
         contractId={c.id}
         pdfUrl={pdfUrl}
         naam={naam}
+        email={ik.email ?? null}
         tegenpartij={c.tegenpartij}
         onsKan={!reden}
         reden={reden}
@@ -56,6 +59,9 @@ export default async function AcTekenenPagina({ params }: { params: Promise<{ id
         beginOns={persoon ? zoneVoor(c, persoon, paginas) : standaardZone('ons', paginas)}
         beginPartij={c.partij_zone ?? standaardZone('partij', paginas)}
         volgendeId={volgende?.id ?? null}
+        beginVelden={velden.velden}
+        waardenAl={velden.waarden}
+        gezocht={velden.gezocht}
       />
     </div>
   )
