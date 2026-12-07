@@ -5,7 +5,9 @@ import { baseUrl, sendEmail, sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKey
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { mailMerkVan, MERK_STIJL } from '@/lib/merk-mail'
 import { INFO_ADRES } from '@/lib/meetings/meeting-mail'
-import { pdfInfo, stempelBlok } from './pdf'
+import { pdfInfo, stempelBlok, type Invulling } from './pdf'
+import { laadVelden } from './velden-server'
+import { controleerOnsNieuw, controleerPartijWaarden, invulling, veldenNaAanpassing, type AcVeld, type VeldWaarden } from './velden'
 import { leesContractPdf } from './ai'
 import {
   blokRegels, controleerMapnaam, controleerVelden, downloadNaam, handtekeningenOns, magIn, onsKlaar, padNaam, persoonVan, redenOnsNiet, redenPartijNiet, standaardZone, tekenaarsOns, wieMoetNog, zoneOfNull, zoneVoor,
@@ -281,12 +283,12 @@ export async function pdfLink(admin: Admin, c: Volledig, o: { origineel?: boolea
 // ── Tekenen ─────────────────────────────────────────────────────────────────
 
 /** Een handtekening op de huidige versie zetten en die als nieuwe kopie bewaren. */
-async function stempelEnBewaar(admin: Admin, c: Volledig, wie: 'ons' | 'partij', png: Buffer, zone: unknown, regels: string[], op: string): Promise<{ pad: string; zone: Zone; voor: string; na: string }> {
+async function stempelEnBewaar(admin: Admin, c: Volledig, wie: 'ons' | 'partij', png: Buffer, zone: unknown, regels: string[], op: string, velden?: Invulling): Promise<{ pad: string; zone: Zone; voor: string; na: string }> {
   const { data: bestand, error } = await admin.storage.from(AC_BUCKET).download(c.huidig_pad ?? c.bestand_pad)
   if (error || !bestand) throw new AcFout('De PDF werd niet gevonden in de opslag.', 500)
   const bron = new Uint8Array(await bestand.arrayBuffer())
   let g: { bytes: Uint8Array; zone: Zone }
-  try { g = await stempelBlok(bron, png, zone, regels) } catch (e) {
+  try { g = await stempelBlok(bron, png, zone, regels, velden) } catch (e) {
     throw new AcFout(`De handtekening kon niet op de PDF gezet worden (${e instanceof Error ? e.message : 'onbekende fout'}).`, 500)
   }
   const pad = `getekend/${c.id}-${stempel(op)}-${wie}.pdf`
@@ -294,6 +296,21 @@ async function stempelEnBewaar(admin: Admin, c: Volledig, wie: 'ons' | 'partij',
   if (upFout) throw new AcFout(`Bewaren van de PDF mislukt: ${upFout.message}`, 500)
   await admin.storage.from(AC_BUCKET).upload(`handtekeningen/${c.id}-${wie}-${stempel(op)}.png`, png, { contentType: 'image/png', upsert: false }).catch(() => null)
   return { pad, zone: g.zone, voor: sha(bron), na: sha(g.bytes) }
+}
+
+/** De velden van het contract, met wat iemand bij het tekenen verplaatste, toevoegde of weghaalde. */
+async function veldenVoorTekenen(admin: Admin, c: Volledig, defs: unknown): Promise<{ velden: AcVeld[]; waarden: VeldWaarden; aangepast: boolean }> {
+  const v = await laadVelden(admin, c.id)
+  if (defs === undefined || defs === null) return { ...v, aangepast: false }
+  return { velden: veldenNaAanpassing(v.velden, defs, v.waarden, c.paginas ?? 1), waarden: v.waarden, aangepast: true }
+}
+
+/** De kolommen van de velden: enkel als er iets aan veranderde (zonder velden blijft het tekenen zoals vroeger). */
+function veldKolommen(v: { velden: AcVeld[]; waarden: VeldWaarden; aangepast: boolean }, wie: 'ons' | 'partij', nieuw: Record<string, string>): Record<string, unknown> {
+  const uit: Record<string, unknown> = {}
+  if (v.aangepast) uit.velden = v.velden
+  if (Object.keys(nieuw).length) uit.veld_waarden = { ...v.waarden, [wie]: { ...v.waarden[wie], ...nieuw } }
+  return uit
 }
 
 /**
@@ -310,8 +327,13 @@ export async function tekenOns(admin: Admin, id: string, b: Record<string, unkno
   if (reden) throw new AcFout(reden, /al ondertekend/.test(reden) ? 409 : 400)
   const hand = leesHandtekening(b.handtekening)
   if (!hand.ok) throw new AcFout(hand.fout)
+  // Onze invulvelden (datum, naam, functie …): enkel wat nog niet op de pdf staat; verplicht en leeg = weigeren.
+  const v = await veldenVoorTekenen(admin, c, b.veld_defs)
+  const ingevuld = controleerOnsNieuw(v.velden, v.waarden, b.velden)
+  if (!ingevuld.ok) throw new AcFout(ingevuld.fout)
   const op = new Date().toISOString()
-  const r = await stempelEnBewaar(admin, c, 'ons', Buffer.from(hand.base64, 'base64'), b.zone ?? zoneVoor(c, persoon!, c.paginas ?? 1), blokRegels({ naam, namens: 'NextGen Agency BV', datum: datumRegel(op) }), op)
+  const r = await stempelEnBewaar(admin, c, 'ons', Buffer.from(hand.base64, 'base64'), b.zone ?? zoneVoor(c, persoon!, c.paginas ?? 1), blokRegels({ naam, namens: 'NextGen Agency BV', datum: datumRegel(op) }), op,
+    invulling(v.velden, ingevuld.waarden, 'ons'))
   const partijZone = 'partij_zone' in b ? zoneOfNull(b.partij_zone, c.paginas ?? undefined) : undefined
   const handtekeningen: OnsHandtekening[] = [...handtekeningenOns(c), { persoon: persoon!, naam, email: door.email, op, zone: r.zone }]
   const lijst = tekenaarsOns(c)
@@ -322,12 +344,13 @@ export async function tekenOns(admin: Admin, id: string, b: Record<string, unkno
     huidig_pad: r.pad, huidig_sha256: r.na, versie: c.versie + 1, ons_zone: r.zone, ons_zones: { ...(c.ons_zones ?? {}), [persoon!]: r.zone },
     ...(partijZone !== undefined ? { partij_zone: partijZone } : {}),
     ons_handtekeningen: handtekeningen, ...(tekenaars.length ? { ons_tekenaars: tekenaars } : {}),
+    ...veldKolommen(v, 'ons', ingevuld.waarden),
     ons_getekend_op: klaar ? c.ons_getekend_op ?? op : null, ons_getekend_door: klaar ? handtekeningen.map((x) => x.naam).join(' en ') : null,
     ...(c.ons_getekend_op ? {} : { ons_getekend_email: door.email, ons_user_id: door.userId }), updated_at: op,
   }).eq('id', id).eq('versie', c.versie).select('id')
   if (error) throw new AcFout(error.message, 500)
   if (!(gelukt ?? []).length) throw new AcFout('Er werd net iets anders op dit contract getekend. Herlaad de pagina.', 409)
-  await logEvent(admin, id, 'ons_getekend', door.email ?? naam, { naam, persoon, zone: r.zone, sha256_voor: r.voor, sha256_na: r.na, ip: door.ip ?? null, ua: door.ua ?? null })
+  await logEvent(admin, id, 'ons_getekend', door.email ?? naam, { naam, persoon, zone: r.zone, sha256_voor: r.voor, sha256_na: r.na, ip: door.ip ?? null, ua: door.ua ?? null, ...(Object.keys(ingevuld.waarden).length ? { velden: ingevuld.waarden } : {}) })
   const nog = tekenaars.filter((p) => !handtekeningen.some((x) => x.persoon.toLowerCase() === p.toLowerCase()))
   return { op, klaar, nog }
 }
@@ -373,15 +396,21 @@ export async function tekenPartij(admin: Admin, token: string, b: Record<string,
   if (!naam) throw new AcFout('Vul je volledige naam in.')
   const hand = leesHandtekening(b.handtekening)
   if (!hand.ok) throw new AcFout(hand.fout)
+  // Hun invulvelden, zoals wij ze aanduidden; verplicht en leeg = weigeren.
+  const v = await veldenVoorTekenen(admin, c, undefined)
+  const ingevuld = controleerPartijWaarden(v.velden, b.velden)
+  if (!ingevuld.ok) throw new AcFout(ingevuld.fout)
   const op = new Date().toISOString()
-  const r = await stempelEnBewaar(admin, c, 'partij', Buffer.from(hand.base64, 'base64'), c.partij_zone ?? standaardZone('partij', c.paginas ?? 1), blokRegels({ naam, datum: datumRegel(op) }), op)
+  const r = await stempelEnBewaar(admin, c, 'partij', Buffer.from(hand.base64, 'base64'), c.partij_zone ?? standaardZone('partij', c.paginas ?? 1), blokRegels({ naam, datum: datumRegel(op) }), op,
+    invulling(v.velden, ingevuld.waarden, 'partij'))
   const { data: gelukt, error } = await admin.from('algemene_contracten').update({
     huidig_pad: r.pad, huidig_sha256: r.na, versie: c.versie + 1, partij_zone: r.zone,
     partij_getekend_op: op, partij_naam: naam, partij_email: l.email, partij_ip: meta.ip, partij_ua: meta.ua?.slice(0, 300) ?? null, updated_at: op,
+    ...veldKolommen(v, 'partij', ingevuld.waarden),
   }).eq('id', c.id).eq('versie', c.versie).is('partij_getekend_op', null).select('id')
   if (error) throw new AcFout(error.message, 500)
   if (!(gelukt ?? []).length) throw new AcFout('Er werd net iets anders op dit document getekend. Herlaad de pagina en probeer opnieuw.', 409)
-  await logEvent(admin, c.id, 'partij_getekend', naam, { naam, email: l.email, zone: r.zone, sha256_voor: r.voor, sha256_na: r.na, ip: meta.ip, ua: meta.ua })
+  await logEvent(admin, c.id, 'partij_getekend', naam, { naam, email: l.email, zone: r.zone, sha256_voor: r.voor, sha256_na: r.na, ip: meta.ip, ua: meta.ua, ...(Object.keys(ingevuld.waarden).length ? { velden: ingevuld.waarden } : {}) })
   // Interne melding (geen klantmail): wie tekende wat.
   await sendEmail({
     to: INFO_ADRES,

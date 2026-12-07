@@ -1,6 +1,10 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 import { controleerZone } from '@/lib/contracten/tegenhandtekening'
 import type { Zone } from './model'
+import { FIELD_FONT_PT, baselineFromTopPct } from '@/lib/contract-render'
+
+/** Ingevulde velden die mee op dezelfde kopie komen (zelfde plek en grootte als bij de klantovereenkomsten). */
+export type Invulling = { velden: { label: string; page_number: number; x: number; y: number }[]; waarden: Record<string, string> }
 
 /** Onleesbare tekens (buiten WinAnsi) vervangen, anders weigert de standaardfont. */
 const veilig = (s: string) => s.replace(/[^\x20-\x7E -ÿ]/g, '?')
@@ -19,7 +23,7 @@ export async function pdfInfo(bytes: Uint8Array): Promise<{ paginas: number }> {
  * getekende handtekening, eronder de regels (naam, datum en uur). x/y in %
  * vanaf linksboven, breedte en hoogte in punten, zoals bij het tegentekenen.
  */
-export async function stempelBlok(bron: Uint8Array, png: Uint8Array, zoneIn: unknown, regels: string[]): Promise<{ bytes: Uint8Array; zone: Zone }> {
+export async function stempelBlok(bron: Uint8Array, png: Uint8Array, zoneIn: unknown, regels: string[], invulling?: Invulling): Promise<{ bytes: Uint8Array; zone: Zone }> {
   const pdf = await PDFDocument.load(bron, { ignoreEncryption: true })
   const paginas = pdf.getPages()
   const zone = controleerZone(zoneIn, paginas.length)
@@ -44,5 +48,13 @@ export async function stempelBlok(bron: Uint8Array, png: Uint8Array, zoneIn: unk
     const y = onder + 2 + (regels.length - 1 - i) * REGEL_HOOGTE
     pagina.drawText(t, { x: x + Math.max(0, (zone.w - tw) / 2), y, size: grootte, font, color: rgb(0.2, 0.2, 0.2) })
   })
+  // De ingevulde velden: x vanaf links, de basislijn uit de bovenkant, zoals bij de klantovereenkomsten.
+  for (const f of invulling?.velden ?? []) {
+    const waarde = veilig(String(invulling!.waarden[f.label] ?? '')).slice(0, 200)
+    if (!waarde) continue
+    const p = paginas[Math.max(0, Math.min(paginas.length - 1, (Number(f.page_number) || 1) - 1))]
+    const { width: pw, height: ph } = p.getSize()
+    p.drawText(waarde, { x: (Number(f.x) || 0) / 100 * pw, y: baselineFromTopPct(Number(f.y) || 0, ph), size: FIELD_FONT_PT, font, color: rgb(0.1, 0.1, 0.1) })
+  }
   return { bytes: await pdf.save(), zone }
 }

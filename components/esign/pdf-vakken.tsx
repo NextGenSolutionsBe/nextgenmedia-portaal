@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react'
 import { loadPdfjs } from '@/lib/pdfjs-laden'
 import type { Zone } from '@/lib/algemene-contracten/model'
+import { FIELD_FONT_PT } from '@/lib/contract-render'
 
 const rond = (v: number) => Math.round(v * 10) / 10
 /** Hoogte (punten) per regel onder de handtekening; zelfde als op de PDF (lib/algemene-contracten/pdf.ts). */
@@ -24,6 +25,28 @@ export type Vak = {
   bewerkbaar: boolean
 }
 
+/** Een invulveld op de PDF (datum, naam …): de waarde op exact de plek en grootte waar ze op de PDF komt. */
+export type VeldVak = {
+  key: string
+  label: string
+  /** Geel = wij vullen in, blauw = de andere partij, grijs = staat al op de PDF. */
+  kleur: 'geel' | 'blauw' | 'grijs'
+  page: number
+  x: number
+  y: number
+  /** Breedte en hoogte in punten. */
+  w: number
+  h: number
+  waarde?: string
+  bewerkbaar: boolean
+}
+
+const VELD_STIJL = {
+  geel: 'border-dashed border-amber-600 bg-amber-50/70',
+  blauw: 'border-dashed border-blue-600 bg-blue-50/70',
+  grijs: 'border-transparent bg-transparent',
+}
+
 const STIJL = {
   geel: { vak: 'border-amber-500 bg-amber-100/60', tekst: 'text-amber-900', hoek: 'bg-amber-600' },
   blauw: { vak: 'border-blue-500 bg-blue-100/60', tekst: 'text-blue-900', hoek: 'bg-blue-600' },
@@ -36,9 +59,12 @@ const STIJL = {
  * mee). Zelfde rekenwijze als de PDF: x/y in % vanaf linksboven, breedte en
  * hoogte in punten.
  */
-export function PdfVakken({ pdfUrl, vakken, actief, onZone, onPagina }: {
+export function PdfVakken({ pdfUrl, vakken, velden = [], actief, onZone, onVeld, onPagina }: {
   pdfUrl: string | null
   vakken: Vak[]
+  /** Invulvelden, te verslepen als ze bewerkbaar zijn. */
+  velden?: VeldVak[]
+  onVeld?: (key: string, pos: { x: number; y: number }) => void
   /** Het vak dat met de paginaknoppen meegaat. */
   actief?: string | null
   onZone?: (key: string, z: Zone) => void
@@ -57,11 +83,11 @@ export function PdfVakken({ pdfUrl, vakken, actief, onZone, onPagina }: {
   const [maten, setMaten] = useState({ wPt: 595, hPt: 842, wPx: 1, hPx: 1 })
   const [laden, setLaden] = useState(false)
   const [fout, setFout] = useState<string | null>(null)
-  const sleep = useRef<null | { key: string; modus: 'move' | 'resize'; sx: number; sy: number; o: Zone }>(null)
+  const sleep = useRef<null | { key: string; modus: 'move' | 'resize' | 'veld'; sx: number; sy: number; o: Zone }>(null)
   const schaal = maten.wPx / maten.wPt
 
   // Een ander vak actief: toon zijn pagina.
-  useEffect(() => { if (actiefVak) setPagina(actiefVak.zone.page) }, [actiefVak?.key]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (actiefVak) { setPagina(actiefVak.zone.page); onPagina?.(actiefVak.zone.page) } }, [actiefVak?.key]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const teken = useCallback(async () => {
     if (!pdfUrl || !wrap.current || !canvas.current) return
@@ -113,9 +139,22 @@ export function PdfVakken({ pdfUrl, vakken, actief, onZone, onPagina }: {
     ;(e.target as HTMLElement).setPointerCapture?.(e.pointerId)
     sleep.current = { key: v.key, modus, sx: e.clientX, sy: e.clientY, o: v.zone }
   }
+  const neerVeld = (e: React.PointerEvent, v: VeldVak) => {
+    if (!v.bewerkbaar || !onVeld) return
+    e.preventDefault(); e.stopPropagation()
+    ;(e.target as HTMLElement).setPointerCapture?.(e.pointerId)
+    sleep.current = { key: v.key, modus: 'veld', sx: e.clientX, sy: e.clientY, o: { page: v.page, x: v.x, y: v.y, w: v.w, h: v.h } }
+  }
   const beweeg = (e: React.PointerEvent) => {
     const s = sleep.current
-    if (!s || !onZone) return
+    if (!s) return
+    if (s.modus === 'veld') {
+      const nx = Math.max(0, Math.min(98, s.o.x + ((e.clientX - s.sx) / maten.wPx) * 100))
+      const ny = Math.max(0, Math.min(98, s.o.y + ((e.clientY - s.sy) / maten.hPx) * 100))
+      onVeld?.(s.key, { x: rond(nx), y: rond(ny) })
+      return
+    }
+    if (!onZone) return
     if (s.modus === 'move') {
       const nx = Math.max(0, Math.min(98, s.o.x + ((e.clientX - s.sx) / maten.wPx) * 100))
       const ny = Math.max(0, Math.min(98, s.o.y + ((e.clientY - s.sy) / maten.hPx) * 100))
@@ -149,6 +188,17 @@ export function PdfVakken({ pdfUrl, vakken, actief, onZone, onPagina }: {
           <div className="relative" style={{ width: maten.wPx, height: maten.hPx }}>
             <canvas ref={canvas} className="block" />
             <div className="absolute inset-0" onPointerMove={beweeg} onPointerUp={los} onPointerLeave={los} style={{ touchAction: 'none' }}>
+              {velden.filter((v) => v.page === pagina).map((v) => (
+                <div key={v.key} onPointerDown={(e) => neerVeld(e, v)} data-vak="veld" title={v.bewerkbaar ? `${v.label} · sleep om te verplaatsen` : v.label}
+                  className={`absolute rounded-sm border select-none ${VELD_STIJL[v.kleur]} ${v.bewerkbaar ? 'cursor-move' : ''}`}
+                  style={{ left: `${(v.x / 100) * maten.wPx}px`, top: `${(v.y / 100) * maten.hPx}px`, width: `${Math.max(8, v.w * schaal)}px`, height: `${Math.max(10, v.h * schaal)}px` }}>
+                  {v.kleur !== 'grijs' && (
+                    <span className={`absolute left-0 top-0 whitespace-nowrap leading-none pointer-events-none ${v.waarde ? 'text-gray-900' : v.kleur === 'blauw' ? 'text-blue-800/70' : 'text-amber-800/70'}`} style={{ fontSize: `${FIELD_FONT_PT * schaal}px`, lineHeight: 1 }}>
+                      {v.waarde || v.label}
+                    </span>
+                  )}
+                </div>
+              ))}
               {vakken.filter((v) => v.zone.page === pagina).map((v) => {
                 const st = STIJL[v.kleur]
                 const regelsH = v.regels.length * REGEL * schaal
