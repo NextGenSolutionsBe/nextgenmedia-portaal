@@ -30,11 +30,12 @@ export function magVoorladen(url: string): boolean {
  * Stil opnieuw proberen (4 dec 2026). De middleware antwoordt 503 met deze
  * header als ze de rechten even niet kon opzoeken (lib/supabase/middleware.ts).
  * Zo'n vraag bereikte de route nooit, dus opnieuw sturen is veilig, ook een
- * POST. Twee keer, na een halve en na anderhalve seconde; pas daarna ziet
- * iemand de melding.
+ * POST. Twee keer, na anderhalve en na vier seconden (7 dec 2026: vroeger na
+ * een halve en anderhalve seconde, wat een overbelaste databank nog meer werk
+ * gaf); pas daarna ziet iemand de melding.
  */
 export const HERKANS_HEADER = 'x-ngm-herkansbaar'
-export const HERKANS_PAUZES_MS = [500, 1500] as const
+export const HERKANS_PAUZES_MS = [1500, 4000] as const
 
 export function isHerkansbaar(status: number, header: string | null | undefined): boolean {
   return status === 503 && header === '1'
