@@ -7,7 +7,7 @@ import { Loader2, Pencil, Save } from 'lucide-react'
 import { Dialoog, INP } from '@/app/admin/instellingen/ui'
 import { SERVICE_LABELS } from '@/lib/utils'
 import { DURATION_TYPES } from '@/lib/contract-status'
-import { KlantKiezer, vulOndertekenaar, type KlantOptie } from '@/components/admin/klant-kiezer'
+import { KlantKiezer, useDocKlant, vulOndertekenaar, type KlantOptie } from '@/components/admin/klant-kiezer'
 
 type Gegevens = { title: string; client_id: string | null; service_slug: string | null; signer_name: string | null; signer_email: string | null; duration_type: string | null }
 const LBL = 'block text-xs font-medium text-gray-600 mb-1'
@@ -23,6 +23,8 @@ export function ContractGegevens({ contractId, begin, isSigned, klanten: beginKl
   const [open, setOpen] = useState(false)
   const [v, setV] = useState<Gegevens>(begin)
   const [bezig, setBezig] = useState(false)
+  // Zonder klant: op vraag de klant uit de pdf van dit contract laten lezen.
+  const doc = useDocKlant()
   const zet = <K extends keyof Gegevens>(k: K, w: Gegevens[K]) => setV((o) => ({ ...o, [k]: w }))
   const bewaar = async () => {
     setBezig(true)
@@ -43,6 +45,7 @@ export function ContractGegevens({ contractId, begin, isSigned, klanten: beginKl
               <div className="sm:col-span-2"><label className={LBL}>Titel *</label><input className={INP} value={v.title} onChange={(e) => zet('title', e.target.value)} /></div>
               <div className="sm:col-span-2"><label className={LBL} htmlFor="gegevens-klant">Klant</label>
                 <KlantKiezer id="gegevens-klant" klanten={klanten} waarde={v.client_id ?? ''} leegLabel="Geen klant" bron="contract-gegevens"
+                  voorstel={doc.voorstel} voorstelBron="het contract" voorstelBezig={doc.bezig} onVoorstelLezen={() => void doc.lees({ soort: 'contract', id: contractId })}
                   onNieuw={(k) => setKlanten((l) => [...l, k])}
                   onKies={(k) => setV((o) => {
                     const s = vulOndertekenaar({ naam: o.signer_name, email: o.signer_email }, klanten.find((c) => c.id === o.client_id), k)

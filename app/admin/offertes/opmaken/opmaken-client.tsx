@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { ArrowLeft, Check, Eye, Loader2, Plus, Save, Send, Trash2, X } from 'lucide-react'
-import { KlantKiezer, type KlantOptie } from '@/components/admin/klant-kiezer'
+import { KlantKiezer, type KlantOptie, type KlantUitDocument } from '@/components/admin/klant-kiezer'
 import { MailDialog } from '@/components/admin/mail-composer'
 import { MERK_STIJL, type MailMerk } from '@/lib/merk-mail'
 import { GELDIG_DAGEN, type Offerte } from '@/lib/offertes'
@@ -171,7 +171,10 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
   // Offerte inspreken: het voorstel invullen, met de stand van ervoor om ongedaan te maken.
   type Stand = { inhoud: OfferteInhoud; klant: KlantOptie | null; merk: MailMerk; wie: Verantwoordelijke | null }
   const [voorInspraak, setVoorInspraak] = useState<Stand | null>(null)
+  // Een ingesproken klant die nog niet bestaat: voorstel om ze aan te maken (met contact uit de offerte).
+  const [gehoord, setGehoord] = useState<string | null>(null)
   const vulInUitInspraak = (v: OfferteVoorstel, overschrijven: boolean, opnieuw: boolean) => {
+    setGehoord(v.klantGehoord ?? null)
     const basis: Stand = opnieuw && voorInspraak ? voorInspraak : { inhoud, klant, merk, wie }
     const kop = kopInvullen({ klantId: basis.klant?.id ?? null, merk: basis.merk, wie: basis.wie }, v, overschrijven)
     const nieuweKlant = kop.klantId === (basis.klant?.id ?? null) ? basis.klant
@@ -184,7 +187,7 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
   }
   const inspraakOngedaan = () => {
     if (!voorInspraak) return
-    setInhoud(voorInspraak.inhoud); setKlant(voorInspraak.klant); setMerk(voorInspraak.merk); setWie(voorInspraak.wie); setVoorInspraak(null)
+    setInhoud(voorInspraak.inhoud); setKlant(voorInspraak.klant); setMerk(voorInspraak.merk); setWie(voorInspraak.wie); setVoorInspraak(null); setGehoord(null)
   }
 
   const zetSectie = (sectie: 'algemeen' | 'prijs') => (k: string, x: string | string[] | undefined) =>
@@ -245,7 +248,8 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
           <div className="grid sm:grid-cols-2 gap-3">
             <div className="sm:col-span-2">
               <span className={LBL}>Klant *</span>
-              <KlantKiezer klanten={klanten} waarde={klant?.id ?? ''} onKies={kiesKlant} onNieuw={(k) => { setKlanten((l) => [...(l ?? []), k]); kiesKlant(k) }} bron="offerte" id="opmaak-klant" />
+              <KlantKiezer klanten={klanten} waarde={klant?.id ?? ''} onKies={kiesKlant} onNieuw={(k) => { setKlanten((l) => [...(l ?? []), k]); kiesKlant(k) }} bron="offerte" id="opmaak-klant"
+                voorstel={gehoord ? gehoordeKlant(gehoord, inhoud.algemeen) : null} voorstelBron="wat je insprak" />
               {fout('klant') && <p className="text-[11px] text-red-700 mt-0.5">{fout('klant')}</p>}
             </div>
             <div>
@@ -441,4 +445,10 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
       )}
     </div>
   )
+}
+
+/** De ingesproken klant met het contact dat al in de offerte staat: voorstel voor Nieuwe klant. */
+function gehoordeKlant(naam: string, algemeen: Record<string, unknown>): KlantUitDocument {
+  const t = (k: string) => { const v = algemeen[k]; return typeof v === 'string' && v.trim() ? v.trim() : null }
+  return { company_name: naam, btw_nummer: null, contact_name: t('contactpersoon'), email: t('email'), telefoon: t('telefoon'), adres_straat: null, adres_postcode: null, adres_gemeente: null }
 }

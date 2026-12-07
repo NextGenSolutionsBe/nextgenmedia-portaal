@@ -12,6 +12,7 @@
  * nieuwe kopie; het opgeladen origineel blijft altijd ongewijzigd.
  */
 import { controleerZone, type OnsZone } from '@/lib/contracten/tegenhandtekening'
+import { leesKlantUitDocument, type KlantUitDocument } from '@/lib/clients/uit-document'
 
 export type Zone = OnsZone
 
@@ -458,9 +459,11 @@ export type AcVoorstel = {
   ons_tekenaars: string[]
   partij_nodig: boolean | null
   notitie: string | null
+  /** De andere partij met haar gegevens (btw, adres, contact): voorstel voor Nieuwe klant. */
+  klant: KlantUitDocument | null
 }
 
-const LEEG_VOORSTEL: AcVoorstel = { titel: null, map_id: null, tegenpartij: null, tegenpartij_email: null, begin_datum: null, eind_datum: null, labels: [], ons_nodig: null, ons_tekenaars: [], partij_nodig: null, notitie: null }
+const LEEG_VOORSTEL: AcVoorstel = { titel: null, map_id: null, tegenpartij: null, tegenpartij_email: null, begin_datum: null, eind_datum: null, labels: [], ons_nodig: null, ons_tekenaars: [], partij_nodig: null, notitie: null, klant: null }
 
 const echteDatum = (v: unknown): string | null => {
   if (typeof v !== 'string' || !DATUM.test(v)) return null
@@ -500,5 +503,9 @@ export function leesAcVoorstel(text: string, mappen: Map[]): AcVoorstel {
   v.partij_nodig = typeof p.partij_nodig === 'boolean' ? p.partij_nodig : null
   const n = typeof p.notitie === 'string' ? p.notitie.trim().slice(0, 600) : ''
   v.notitie = n || null
+  v.klant = leesKlantUitDocument(p.klant)
+  // Geen aparte e-mail bij de andere partij: die van de klantgegevens.
+  if (!v.tegenpartij_email && v.klant?.email) v.tegenpartij_email = v.klant.email
+  if (!v.tegenpartij && v.klant) v.tegenpartij = v.klant.company_name
   return v
 }

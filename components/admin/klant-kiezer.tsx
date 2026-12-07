@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Check, ChevronDown, Loader2, Plus, Search, UserPlus, X, Building2 } from 'lucide-react'
+import { Check, ChevronDown, Loader2, Plus, Search, UserPlus, X, Building2, Sparkles } from 'lucide-react'
 import { naamSleutel } from '@/lib/clients/snel'
 import { BtwOpzoeken } from '@/components/admin/btw-opzoeken'
 import { zoekVeld as zoekVeldProps } from '@/lib/zoekveld'
+import { bestaandeKlant, hoortBijVoorstel, klantRegel, watErInStaat, type KlantUitDocument } from '@/lib/clients/uit-document'
 
 /**
  * Klant kiezen of meteen een nieuwe toevoegen, zonder het formulier te
@@ -13,9 +14,15 @@ import { zoekVeld as zoekVeldProps } from '@/lib/zoekveld'
  * contactpersoon of e-mail; onderaan "Nieuwe klant toevoegen" met de
  * zoektekst al ingevuld. Een nieuwe klant krijgt enkel de basis (geen login,
  * geen diensten, geen mail); de rest vul je later aan in de klantfiche.
+ *
+ * Met een `voorstel` (de klant zoals ze in het contract of de offerte staat) toont
+ * de kiezer "Voorgestelde klant": bestaat ze al, dan kies je ze met één klik,
+ * anders opent Nieuwe klant met alle gegevens uit het document ingevuld. Er
+ * wordt niets bewaard tot je op Klant aanmaken klikt.
  */
 
-export type KlantOptie = { id: string; company_name: string; contact_name?: string | null; email?: string | null; archived_at?: string | null }
+export type KlantOptie = { id: string; company_name: string; contact_name?: string | null; email?: string | null; btw_nummer?: string | null; archived_at?: string | null }
+export type { KlantUitDocument } from '@/lib/clients/uit-document'
 export { vulOndertekenaar } from '@/lib/clients/snel'
 
 type Bestaand = { id: string; company_name: string; reden: 'btw' | 'naam' | 'email'; gearchiveerd: boolean; mag_toch_nieuw: boolean }
@@ -24,7 +31,37 @@ const INP = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg bg-white
 const LBL = 'block text-xs font-medium text-gray-600 mb-1'
 const MAX = 50
 
-export function KlantKiezer({ klanten, waarde, onKies, onNieuw, leegLabel, bron = 'contract', id = 'klant-kiezer' }: {
+type Nieuw = { company_name: string; contact_name: string; email: string; telefoon: string; btw_nummer: string; adres_straat: string; adres_postcode: string; adres_gemeente: string }
+const LEEG: Omit<Nieuw, 'company_name'> = { contact_name: '', email: '', telefoon: '', btw_nummer: '', adres_straat: '', adres_postcode: '', adres_gemeente: '' }
+const uit = (v: Partial<KlantUitDocument>, naam: string): Nieuw => ({
+  company_name: naam, contact_name: v.contact_name ?? '', email: v.email ?? '', telefoon: v.telefoon ?? '', btw_nummer: v.btw_nummer ?? '',
+  adres_straat: v.adres_straat ?? '', adres_postcode: v.adres_postcode ?? '', adres_gemeente: v.adres_gemeente ?? '',
+})
+
+/**
+ * De klant uit een document laten lezen (POST /api/admin/clients/uit-document).
+ * `lees({ soort, pad | id })`; een oudere vraag die later antwoordt, telt niet.
+ * Lukt het niet, dan blijft het stil: het is een hulp, geen stap.
+ */
+export function useDocKlant(): { voorstel: KlantUitDocument | null; bezig: boolean; lees: (bron: Record<string, string>) => Promise<void>; wis: () => void } {
+  const [voorstel, setVoorstel] = useState<KlantUitDocument | null>(null)
+  const [bezig, setBezig] = useState(false)
+  const nr = useRef(0)
+  const lees = async (bron: Record<string, string>) => {
+    const mijn = ++nr.current
+    setBezig(true); setVoorstel(null)
+    try {
+      const r = await fetch('/api/admin/clients/uit-document', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bron) })
+      const j = await r.json().catch(() => ({}))
+      if (mijn !== nr.current) return
+      if (r.ok && j.klant) setVoorstel(j.klant as KlantUitDocument)
+      else if (r.ok) toast.message('Geen klantgegevens gevonden in het document.')
+    } catch { /* stil: je kiest of maakt de klant zelf */ } finally { if (mijn === nr.current) setBezig(false) }
+  }
+  return { voorstel, bezig, lees, wis: () => { nr.current++; setVoorstel(null); setBezig(false) } }
+}
+
+export function KlantKiezer({ klanten, waarde, onKies, onNieuw, leegLabel, bron = 'contract', id = 'klant-kiezer', voorstel = null, voorstelBron = 'het document', voorstelBezig = false, vooraf = null, onVoorstelLezen }: {
   klanten: KlantOptie[] | null
   waarde: string
   onKies: (klant: KlantOptie | null) => void
@@ -34,11 +71,25 @@ export function KlantKiezer({ klanten, waarde, onKies, onNieuw, leegLabel, bron 
   leegLabel?: string
   bron?: string
   id?: string
+  /** De klant zoals ze in het document staat (AI, nagekeken): kaart "Voorgestelde klant" zolang er geen klant gekozen is. */
+  voorstel?: KlantUitDocument | null
+  /** Waar het voorstel vandaan komt: "het contract", "de offerte", "de pdf". */
+  voorstelBron?: string
+  /** Het document wordt nog gelezen. */
+  voorstelBezig?: boolean
+  /** Zonder voorstel: wat Nieuwe klant al invult (bv. de andere partij en haar e-mail). */
+  vooraf?: Partial<KlantUitDocument> | null
+  /** Er is een document maar het is nog niet gelezen: link "Klantgegevens uit … halen". */
+  onVoorstelLezen?: () => void
 }) {
   const [open, setOpen] = useState(false)
   const [zoek, setZoek] = useState('')
   const [actief, setActief] = useState(0)
-  const [nieuw, setNieuw] = useState<null | { company_name: string; contact_name: string; email: string; telefoon: string; btw_nummer: string; adres_straat: string; adres_postcode: string; adres_gemeente: string }>(null)
+  const [nieuw, setNieuw] = useState<null | Nieuw>(null)
+  // Het formulier kwam uit het document: zeg het, zodat iemand het even nakijkt.
+  const [uitDoc, setUitDoc] = useState(false)
+  // Het voorstel weggeklikt (per naam: een ander document toont het weer).
+  const [genegeerd, setGenegeerd] = useState<string | null>(null)
   const [meer, setMeer] = useState(false)
   const [bezig, setBezig] = useState(false)
   const [fout, setFout] = useState<string | null>(null)
@@ -74,9 +125,22 @@ export function KlantKiezer({ klanten, waarde, onKies, onNieuw, leegLabel, bron 
   function sluit() { setOpen(false); setZoek('') }
   function kies(k: KlantOptie | null) { onKies(k); sluit() }
   function startNieuw() {
-    setNieuw({ company_name: zoek.trim(), contact_name: '', email: '', telefoon: '', btw_nummer: '', adres_straat: '', adres_postcode: '', adres_gemeente: '' })
-    setMeer(false); setFout(null); setBestaand(null); setOpen(false)
+    const z = zoek.trim()
+    // Hoort de zoektekst bij het voorstel (of is ze leeg), dan alles uit het document.
+    if (voorstel && hoortBijVoorstel(z, voorstel.company_name)) { vanVoorstel(); return }
+    const v = vooraf && (!z || hoortBijVoorstel(z, vooraf.company_name ?? '')) ? vooraf : null
+    setNieuw(v ? uit(v, z || v.company_name || '') : { company_name: z, ...LEEG })
+    setUitDoc(false); setMeer(!!(v?.telefoon || v?.adres_straat || v?.adres_gemeente)); setFout(null); setBestaand(null); setOpen(false)
   }
+  function vanVoorstel() {
+    if (!voorstel) return
+    setNieuw(uit(voorstel, voorstel.company_name)); setUitDoc(true)
+    setMeer(!!(voorstel.telefoon || voorstel.adres_straat || voorstel.adres_postcode || voorstel.adres_gemeente))
+    setFout(null); setBestaand(null); setOpen(false); setZoek('')
+  }
+  // Bestaat de voorgestelde klant al (btw, naam of e-mail) in wat je hier ziet?
+  const match = useMemo(() => (voorstel ? bestaandeKlant(voorstel, (klanten ?? []).map((k) => ({ ...k, btw_nummer: k.btw_nummer ?? null }))) : null), [voorstel, klanten])
+  const toonVoorstel = !waarde && !!voorstel && genegeerd !== voorstel.company_name
   function kiesRij(i: number) {
     const r = rijen[i]
     if (!r) return
@@ -97,7 +161,7 @@ export function KlantKiezer({ klanten, waarde, onKies, onNieuw, leegLabel, bron 
       const k = j.klant as KlantOptie
       onNieuw?.(k); onKies(k)
       toast.success(`${k.company_name} aangemaakt en gekozen. Aanvullen kan later in de klantfiche.`)
-      setNieuw(null); setBestaand(null)
+      setNieuw(null); setBestaand(null); setUitDoc(false)
     } catch (e) { setFout(e instanceof Error ? e.message : 'Klant aanmaken mislukt') } finally { setBezig(false) }
   }
   function kiesBestaand() {
@@ -121,6 +185,10 @@ export function KlantKiezer({ klanten, waarde, onKies, onNieuw, leegLabel, bron 
           <p id={`${id}-nieuw-titel`} className="text-sm font-semibold flex items-center gap-1.5"><UserPlus className="h-4 w-4" />Nieuwe klant</p>
           <button type="button" onClick={() => setNieuw(null)} className="h-7 w-7 rounded-lg hover:bg-gray-200 flex items-center justify-center" aria-label="Annuleren"><X className="h-4 w-4" /></button>
         </div>
+        {uitDoc && <p className="flex items-start gap-1.5 rounded-lg bg-white border border-gray-200 px-2.5 py-1.5 text-xs text-gray-700"><Sparkles className="h-3.5 w-3.5 mt-0.5 shrink-0" />Ingevuld uit {voorstelBron}. Kijk het even na voor je de klant aanmaakt.</p>}
+        {!uitDoc && voorstel && !match && (
+          <button type="button" onClick={vanVoorstel} className="inline-flex items-center gap-1 text-xs text-gray-700 hover:text-black underline underline-offset-2"><Sparkles className="h-3 w-3" />Invullen met {voorstel.company_name} uit {voorstelBron}</button>
+        )}
         <div className="grid sm:grid-cols-2 gap-2">
           {veld('company_name', 'Bedrijfsnaam *', { autoFocus: true, placeholder: 'Bv. Bakkerij Peeters', autoComplete: 'organization' })}
           <div>
@@ -201,7 +269,9 @@ export function KlantKiezer({ klanten, waarde, onKies, onNieuw, leegLabel, bron 
             if (r.soort === 'nieuw') return (
               <li key="nieuw" id={`${id}-rij-${i}`} role="option" aria-selected={false} className="border-t border-gray-100 mt-1 pt-1">
                 <button type="button" onMouseEnter={() => setActief(i)} onClick={startNieuw} className={`${basis} font-medium text-gray-900`}>
-                  <UserPlus className="h-4 w-4" />{zoek.trim() ? <>Nieuwe klant toevoegen: <span className="truncate">“{zoek.trim()}”</span></> : 'Nieuwe klant toevoegen'}
+                  <UserPlus className="h-4 w-4" />{zoek.trim() ? <>Nieuwe klant toevoegen: <span className="truncate">“{zoek.trim()}”</span></>
+                    : voorstel && !match ? <>Nieuwe klant: <span className="truncate">{voorstel.company_name}</span><span className="text-[11px] font-normal text-gray-500 shrink-0">uit {voorstelBron}</span></>
+                    : 'Nieuwe klant toevoegen'}
                 </button>
               </li>
             )
@@ -220,6 +290,31 @@ export function KlantKiezer({ klanten, waarde, onKies, onNieuw, leegLabel, bron 
           })}
           {klanten !== null && treffers.length === 0 && zoek.trim() && <li className="px-3 pb-1 text-xs text-gray-500">Geen klant gevonden met “{zoek.trim()}”.</li>}
         </ul>
+      )}
+      {!waarde && !open && !voorstelBezig && !voorstel && onVoorstelLezen && (
+        <button type="button" onClick={onVoorstelLezen} className="mt-1.5 inline-flex items-center gap-1 text-xs text-gray-700 hover:text-black underline underline-offset-2"><Sparkles className="h-3 w-3" />Klantgegevens uit {voorstelBron} halen</button>
+      )}
+      {!waarde && !open && voorstelBezig && !voorstel && (
+        <p className="mt-1.5 flex items-center gap-1.5 text-xs text-gray-500"><Loader2 className="h-3.5 w-3.5 animate-spin" />De klantgegevens worden uit {voorstelBron} gelezen…</p>
+      )}
+      {toonVoorstel && !open && voorstel && (
+        <div className="mt-2 rounded-xl border border-gray-200 bg-gray-50 p-3" role="group" aria-label="Voorgestelde klant">
+          <p className="text-[11px] font-medium text-gray-500 flex items-center gap-1"><Sparkles className="h-3 w-3" />Voorgestelde klant uit {voorstelBron}</p>
+          <p className="text-sm font-semibold text-gray-900 break-words">{voorstel.company_name}</p>
+          {klantRegel(voorstel) && <p className="text-xs text-gray-600 break-words">{klantRegel(voorstel)}</p>}
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            {match ? (
+              <>
+                <button type="button" onClick={() => kies(match)} className="btn-primary !py-1.5 text-xs"><Check className="h-3.5 w-3.5" />Kiezen: {match.company_name}</button>
+                <span className="text-[11px] text-gray-500">Deze klant bestaat al{match.archived_at ? ' (gearchiveerd)' : ''}.</span>
+              </>
+            ) : (
+              <button type="button" onClick={vanVoorstel} className="btn-primary !py-1.5 text-xs"><UserPlus className="h-3.5 w-3.5" />Nieuwe klant met deze gegevens</button>
+            )}
+            <button type="button" onClick={() => setGenegeerd(voorstel.company_name)} className="text-xs text-gray-500 hover:text-gray-800 underline underline-offset-2">Negeren</button>
+          </div>
+          {!match && watErInStaat(voorstel).length > 0 && <p className="mt-1.5 text-[11px] text-gray-500">Neemt over: naam, {watErInStaat(voorstel).join(', ')}.</p>}
+        </div>
       )}
     </div>
   )

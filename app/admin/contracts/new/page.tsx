@@ -7,7 +7,7 @@ import { readJson, pdfTeGroot, MAX_PDF_MB } from '@/lib/upload'
 import { laadContractPdfOp } from '@/lib/contracten/pdf-opladen'
 import { DURATION_TYPES } from '@/lib/contract-status'
 import { ContracttypeKiezer } from '../contracttype-kiezer'
-import { KlantKiezer, vulOndertekenaar, type KlantOptie } from '@/components/admin/klant-kiezer'
+import { KlantKiezer, useDocKlant, vulOndertekenaar, type KlantOptie } from '@/components/admin/klant-kiezer'
 import { VerantwoordelijkeKiezer } from '@/components/admin/verantwoordelijke-kiezer'
 import { BedrijfKiezer } from '@/components/admin/bedrijf-kiezer'
 import { NgsSoortKiezer } from '@/components/admin/ngs-soort-kiezer'
@@ -20,6 +20,9 @@ export default function NewContractPage() {
   const [error, setError] = useState<string | null>(null)
   const [clients, setClients] = useState<KlantOptie[] | null>(null)
   const [file, setFile] = useState<File | null>(null)
+  // De pdf staat al in de opslag (meteen opgeladen om de klant eruit te lezen): bij Aanmaken niet opnieuw.
+  const [opgeladen, setOpgeladen] = useState<{ file: File; pad: string } | null>(null)
+  const doc = useDocKlant()
   // Wie volgt het contract op en tekent namens ons tegen (verplicht). Voorstel uit de kaart of de klant.
   const [verantwoordelijke, setVerantwoordelijke] = useState<ContractVerantwoordelijke | null>(null)
   const [zelfGekozen, setZelfGekozen] = useState(false)
@@ -89,7 +92,7 @@ export default function NewContractPage() {
 
     try {
       // De pdf gaat rechtstreeks naar de opslag (tot 10 MB); het aanmaken haalt hem daar op.
-      const pad = await laadContractPdfOp(file)
+      const pad = opgeladen?.file === file ? opgeladen.pad : await laadContractPdfOp(file)
       const fd = new FormData()
       fd.append('pdf_pad', pad)
       fd.append('client_id', form.client_id)
@@ -120,6 +123,20 @@ export default function NewContractPage() {
     } finally {
       setLoading(false)
     }
+  }
+
+  /**
+   * Een pdf kiezen. Zonder klant gaat ze meteen naar de opslag en leest de app
+   * wie de klant is (naam, btw, adres, contact): enkel een voorstel in de klantkiezer.
+   */
+  const kiesPdf = async (f: File | null) => {
+    setFile(f); doc.wis()
+    if (!f || form.client_id || pdfTeGroot(f)) return
+    try {
+      const pad = await laadContractPdfOp(f)
+      setOpgeladen({ file: f, pad })
+      await doc.lees({ soort: 'contract_upload', pad })
+    } catch { /* lezen is een hulp: bij Aanmaken laadt de pdf gewoon op */ }
   }
 
   const inp = 'input-base'
@@ -158,8 +175,26 @@ export default function NewContractPage() {
           </div>
         </div>
         <div>
+          <label className={lbl}>PDF-contract *</label>
+          <label className="flex flex-col items-center justify-center gap-2 p-6 border-2 border-dashed border-gray-200 rounded-xl cursor-pointer hover:border-gray-900 transition-colors">
+            <Upload className="h-6 w-6 text-gray-400" />
+            <span className="text-sm text-gray-500">
+              {file ? file.name : 'Klik om PDF te selecteren'}
+            </span>
+            <input
+              type="file"
+              accept=".pdf"
+              className="hidden"
+              onChange={(e) => void kiesPdf(e.target.files?.[0] ?? null)}
+            />
+          </label>
+        </div>
+
+        <div>
           <label className={lbl} htmlFor="contract-klant">Klant (optioneel)</label>
           <KlantKiezer id="contract-klant" klanten={clients} waarde={form.client_id} leegLabel="Geen klant (los/intern contract)" bron="contract"
+            voorstel={doc.voorstel} voorstelBron="het contract" voorstelBezig={doc.bezig}
+            onVoorstelLezen={file && !pdfTeGroot(file) ? () => void (opgeladen?.file === file ? doc.lees({ soort: 'contract_upload', pad: opgeladen.pad }) : kiesPdf(file)) : undefined}
             onNieuw={(k) => setClients((l) => [...(l ?? []), k])}
             onKies={(k) => setForm((p) => {
               const o = vulOndertekenaar({ naam: p.signer_name, email: p.signer_email }, clients?.find((c) => c.id === p.client_id), k)
@@ -275,22 +310,6 @@ export default function NewContractPage() {
             </div>
           )}
         </div>
-        <div>
-          <label className={lbl}>PDF-contract *</label>
-          <label className="flex flex-col items-center justify-center gap-2 p-6 border-2 border-dashed border-gray-200 rounded-xl cursor-pointer hover:border-gray-900 transition-colors">
-            <Upload className="h-6 w-6 text-gray-400" />
-            <span className="text-sm text-gray-500">
-              {file ? file.name : 'Klik om PDF te selecteren'}
-            </span>
-            <input
-              type="file"
-              accept=".pdf"
-              className="hidden"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            />
-          </label>
-        </div>
-
         {error && (
           <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg px-4 py-3">
             {error}

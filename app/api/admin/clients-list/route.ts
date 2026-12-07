@@ -26,7 +26,7 @@ export async function GET() {
 
     const admin = createAdminSupabaseClient()
     const [{ data }, vast] = await Promise.all([
-      admin.from('clients').select('id, company_name, contact_name, email, archived_at').order('company_name'),
+      admin.from('clients').select('id, company_name, contact_name, email, btw_nummer, archived_at').order('company_name'),
       roleData?.role === 'admin' ? Promise.resolve(null) : vastVoor(user.id),
     ])
     // Wie aan één bedrijf vastzit (3 dec 2026), krijgt enkel de klanten van dat bedrijf.

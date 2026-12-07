@@ -149,6 +149,9 @@ const SHARED_API: Array<{ test: (p: string) => boolean; modules: string[] }> = [
   // Mail-opvolging op het bord en in het kaartvenster van de Pipeline (3 dec 2026): de route kijkt zelf
   // het recht opdrachten na en toont wie aan één bedrijf vastzit enkel de kaarten van dat bedrijf.
   { test: (p) => p === '/api/admin/mail-opvolging' || p.startsWith('/api/admin/mail-opvolging?'), modules: ['opdrachten'] },
+  // De klant uit een contract of offerte lezen (voorstel in de klantkiezer): de route kijkt zelf
+  // het recht van het document na (Klantovereenkomsten of Offertes).
+  { test: (p) => p === '/api/admin/clients/uit-document', modules: ['contracts', 'offertes', 'opdrachten', 'clients'] },
   // Offertes versturen kan ook vanuit een projectkaart of de klantdetail.
   { test: (p) => p === '/api/admin/offertes' || p.startsWith('/api/admin/offertes/') || p.startsWith('/api/admin/offertes?'), modules: ['offertes', 'opdrachten', 'clients'] },
   // Mail-composer: content (scripts/shoot), klanten (hub), contracten, blogs, partners.
