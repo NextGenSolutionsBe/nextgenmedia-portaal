@@ -9,6 +9,7 @@ import { MailDialog } from '@/components/admin/mail-composer'
 import { PdfVakken } from '@/components/esign/pdf-vakken'
 import { PERSONEN, STATUS_INFO, boom, handtekeningenOns, namenLijst, padNaam, redenOnsNiet, statusLabel, statusVan, tekenaarsOns, wieMoetNog, type AcKlant, type AlgemeenContract, type Map } from '@/lib/algemene-contracten/model'
 import { KlantVeld, LabelsVeld, useKlantenLijst } from '../overzicht'
+import { useDocKlant } from '@/components/admin/klant-kiezer'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
 
 const moment = (iso: string) => new Date(iso).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -194,6 +195,7 @@ function Gegevens({ c, mappen, labelVoorstellen, bezig, onBewaar }: {
   c: AlgemeenContract; mappen: Map[]; labelVoorstellen: string[]; bezig: boolean; onBewaar: (b: Record<string, unknown>) => Promise<boolean>
 }) {
   const [klanten, nieuweKlant] = useKlantenLijst()
+  const doc = useDocKlant()
   const begin = () => ({
     titel: c.titel, map_id: c.map_id ?? '', client_id: c.client_id ?? '', tegenpartij: c.tegenpartij ?? '', tegenpartij_email: c.tegenpartij_email ?? '', labels: c.labels,
     begin_datum: c.begin_datum ?? '', eind_datum: c.eind_datum ?? '', notitie: c.notitie ?? '', ons_nodig: c.ons_nodig, ons_tekenaars: tekenaarsOns(c), partij_nodig: c.partij_nodig,
@@ -208,7 +210,8 @@ function Gegevens({ c, mappen, labelVoorstellen, bezig, onBewaar }: {
       <div><label className={LBL}>Titel</label><input className="input-base" value={v.titel} maxLength={200} onChange={(e) => setV({ ...v, titel: e.target.value })} /></div>
       <div>
         <label className={LBL}>Klant</label>
-        <KlantVeld id="ac-gegevens-klant" klanten={klanten} waarde={v.client_id} tegenpartij={v.tegenpartij} onNieuw={nieuweKlant}
+        <KlantVeld id="ac-gegevens-klant" klanten={klanten} waarde={v.client_id} tegenpartij={v.tegenpartij} tegenpartijEmail={v.tegenpartij_email} onNieuw={nieuweKlant}
+          docKlant={doc.voorstel} docBezig={doc.bezig} onDocLezen={() => void doc.lees({ soort: 'algemeen_contract', id: c.id })}
           onKies={(k) => setV((x) => ({ ...x, client_id: k?.id ?? '', tegenpartij: k && !x.tegenpartij.trim() ? k.company_name : x.tegenpartij }))} />
       </div>
       <div className="grid grid-cols-2 gap-2">

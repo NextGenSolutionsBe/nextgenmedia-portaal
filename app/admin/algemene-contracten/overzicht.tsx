@@ -13,7 +13,7 @@ import {
   type AcVoorstel,
 } from '@/lib/algemene-contracten/model'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
-import { KlantKiezer, type KlantOptie } from '@/components/admin/klant-kiezer'
+import { KlantKiezer, type KlantOptie, type KlantUitDocument } from '@/components/admin/klant-kiezer'
 
 const dag = (iso: string) => new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })
 const vandaag = () => new Date().toISOString().slice(0, 10)
@@ -61,14 +61,22 @@ export function useKlantenLijst(): [KlantOptie[] | null, (k: KlantOptie) => void
  * De klant van een algemeen contract kiezen (of een nieuwe toevoegen). Heet de andere
  * partij precies zoals een klant, dan staat er een voorstel om te koppelen.
  */
-export function KlantVeld({ klanten, waarde, onKies, onNieuw, tegenpartij, id }: {
+export function KlantVeld({ klanten, waarde, onKies, onNieuw, tegenpartij, tegenpartijEmail = '', docKlant = null, docBezig = false, onDocLezen, id }: {
   klanten: KlantOptie[] | null; waarde: string; onKies: (k: KlantOptie | null) => void; onNieuw: (k: KlantOptie) => void; tegenpartij: string; id: string
+  tegenpartijEmail?: string
+  /** De andere partij zoals ze in de pdf staat (naam, btw, adres, contact): kaart "Voorgestelde klant". */
+  docKlant?: KlantUitDocument | null
+  docBezig?: boolean
+  /** Een bewaard contract: de klantgegevens op vraag uit de pdf halen. */
+  onDocLezen?: () => void
 }) {
-  const voorstel = !waarde ? klantVoorPartij(tegenpartij, klanten ?? []) : null
+  const voorstel = !waarde && !docKlant ? klantVoorPartij(tegenpartij, klanten ?? []) : null
   const k = voorstel ? klanten?.find((x) => x.id === voorstel) ?? null : null
   return (
     <div className="space-y-1">
-      <KlantKiezer klanten={klanten} waarde={waarde} onKies={onKies} onNieuw={onNieuw} leegLabel="Geen klant" bron="algemeen_contract" id={id} />
+      <KlantKiezer klanten={klanten} waarde={waarde} onKies={onKies} onNieuw={onNieuw} leegLabel="Geen klant" bron="algemeen_contract" id={id}
+        voorstel={docKlant} voorstelBron="de pdf" voorstelBezig={docBezig} onVoorstelLezen={onDocLezen}
+        vooraf={tegenpartij.trim() ? { company_name: tegenpartij.trim(), email: tegenpartijEmail.trim() || null } : null} />
       {k && (
         <button type="button" onClick={() => onKies(k)} className="inline-flex items-center gap-1 text-xs text-gray-700 hover:text-black underline underline-offset-2">
           <Building2 className="h-3 w-3" />Hoort bij klant {k.company_name}? Koppelen
@@ -584,6 +592,8 @@ function OpladenVenster({ mappen, beginMap, beginKlant = null, labels, onSluit, 
   const [opgeladen, setOpgeladen] = useState<{ pad: string; bestand: File } | null>(null)
   const [lezen, setLezen] = useState(false)
   const [ingevuld, setIngevuld] = useState<null | { velden: string[]; terug: () => void }>(null)
+  // De andere partij met haar gegevens uit de pdf: voorstel om als klant te kiezen of aan te maken.
+  const [docKlant, setDocKlant] = useState<KlantUitDocument | null>(null)
   const geraakt = useRef(new Set<string>())
   const huidig = useRef({ titel, mapId, tegenpartij, email, lbls, begin, eind, notitie, onsNodig, tekenaars, partijNodig, klantId })
   huidig.current = { titel, mapId, tegenpartij, email, lbls, begin, eind, notitie, onsNodig, tekenaars, partijNodig, klantId }
@@ -622,6 +632,7 @@ function OpladenVenster({ mappen, beginMap, beginKlant = null, labels, onSluit, 
     zet('partij', true, v.partij_nodig, nu.partijNodig, setPartijNodig, 'andere partij tekent')
     // De andere partij heet precies zoals één klant: die klant als voorstel.
     zet('klant', !nu.klantId, klantVoorPartij(v.tegenpartij ?? nu.tegenpartij, klantenRef.current ?? []), nu.klantId, setKlantId, 'klant')
+    setDocKlant(v.klant ?? null)
     if (velden.length) setIngevuld({ velden, terug: () => { terug.forEach((f) => f()); setIngevuld(null) } })
   }
 
@@ -629,7 +640,7 @@ function OpladenVenster({ mappen, beginMap, beginKlant = null, labels, onSluit, 
     if (!f) return
     if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') { toast.error('Enkel PDF. Een Word-document sla je eerst op als PDF (Bestand → Opslaan als → PDF).'); return }
     if (f.size > 50 * 1024 * 1024) { toast.error('Het bestand is groter dan 50 MB.'); return }
-    setBestand(f); setOpgeladen(null); setIngevuld(null)
+    setBestand(f); setOpgeladen(null); setIngevuld(null); setDocKlant(null)
     const t = f.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim()
     if (!huidig.current.titel.trim() || huidig.current.titel === standaardTitel.current) { setTitel(t); standaardTitel.current = t }
     setLezen(true)
@@ -690,7 +701,7 @@ function OpladenVenster({ mappen, beginMap, beginKlant = null, labels, onSluit, 
           </div>
           <div>
             <label className={LBL}>Klant <span className="text-gray-400 font-normal">(optioneel)</span></label>
-            <KlantVeld id="ac-klant" klanten={klanten} waarde={klantId} tegenpartij={tegenpartij} onNieuw={nieuweKlant}
+            <KlantVeld id="ac-klant" klanten={klanten} waarde={klantId} tegenpartij={tegenpartij} tegenpartijEmail={email} docKlant={docKlant} docBezig={lezen} onNieuw={nieuweKlant}
               onKies={(k) => { raak('klant'); setKlantId(k?.id ?? ''); if (k && !huidig.current.tegenpartij.trim()) setTegenpartij(k.company_name) }} />
           </div>
           <div className="grid sm:grid-cols-2 gap-3">

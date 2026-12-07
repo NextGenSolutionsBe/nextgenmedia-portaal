@@ -1,5 +1,6 @@
 import 'server-only'
 import { boom, leesAcVoorstel, type AcVoorstel, type Map } from './model'
+import { KLANT_JSON } from '@/lib/clients/uit-document'
 
 // De gegevens van een algemeen contract uit de PDF lezen, met Claude.
 // Enkel een voorstel: het scherm vult er lege velden mee in, niets wordt bewaard
@@ -26,7 +27,9 @@ Lees het document en geef UITSLUITEND geldige JSON met deze velden:
   "ons_nodig": true of false: moet NextGen Agency BV (een van de zaakvoerders) dit ondertekenen?,
   "ons_tekenaars": ["wie van Marco, Bram en Chiara als ondertekenaar voor NextGen Agency BV in het document staat, bv. bij \\"Ondergetekende\\" of onder de handtekeningen"],
   "partij_nodig": true of false: moet de andere partij ook tekenen?,
-  "notitie": "één of twee zinnen met wat later belangrijk is (opzegtermijn, verlenging, bedrag, waarvoor de volmacht dient); null als er niets bijzonders is"
+  "notitie": "één of twee zinnen met wat later belangrijk is (opzegtermijn, verlenging, bedrag, waarvoor de volmacht dient); null als er niets bijzonders is",
+  "klant": de gegevens van die andere partij zoals ze in het document staan (nooit die van NextGen Agency BV, Marco, Bram of Chiara), of null als er geen andere partij is:
+  ${KLANT_JSON}
 }
 
 Mappen:
@@ -39,7 +42,7 @@ Verzin niets: wat niet in het document staat, wordt null of een lege lijst.`
       method: 'POST',
       headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       body: JSON.stringify({
-        model: MODEL(), max_tokens: 900,
+        model: MODEL(), max_tokens: 1400,
         messages: [{ role: 'user', content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: pdfBase64 } }, { type: 'text', text: prompt }] }],
       }),
     })
