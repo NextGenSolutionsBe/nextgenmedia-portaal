@@ -1,5 +1,5 @@
 import 'server-only'
-import { raadDiensten, bedrijfVan, kolomVan, statusUitContract, projectVerantwoordelijke } from '@/lib/opdrachten-kanban'
+import { raadDiensten, bedrijfVan, kolomVan, statusUitContract, projectVerantwoordelijke, kaartPastBijContract } from '@/lib/opdrachten-kanban'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { vandaagISO, type OpdrachtStatus } from '@/lib/opdrachten'
 import { sluitContractTaak } from '@/lib/opdrachten-offertes'
@@ -75,10 +75,15 @@ export async function kaartVoorContract(admin: Admin, contractId: string, opties
     if (d && !d.contract_id && kolomVan(d.status) !== 'stopgezet') kandidaat = { id: d.id, zonderKlant: !d.client_id }
   }
   if (!kandidaat && contract.client_id) {
-    const { data: open } = await admin.from('opdrachten').select('id, status, titel')
+    let q = await admin.from('opdrachten').select('id, status, titel, merk, bedrijf, diensten')
       .eq('client_id', contract.client_id).is('contract_id', null).order('created_at', { ascending: false }).limit(20)
-    const lopend = ((open ?? []) as { id: string; status: OpdrachtStatus; titel: string }[])
+    if (q.error) q = await admin.from('opdrachten').select('id, status, titel')
+      .eq('client_id', contract.client_id).is('contract_id', null).order('created_at', { ascending: false }).limit(20)
+    type Open = { id: string; status: OpdrachtStatus; titel: string; merk?: string | null; bedrijf?: string | null; diensten?: string[] | null }
+    // Enkel een kaart van hetzelfde bedrijf: een Media-contract hoort niet op de Solutions-kaart van de klant.
+    const lopend = ((q.data ?? []) as Open[])
       .filter((o) => kolomVan(o.status) === 'potentieel' || kolomVan(o.status) === 'offerte' || kolomVan(o.status) === 'geaccepteerd')
+      .filter((o) => kaartPastBijContract(o, contract))
     // Een kaart in Offerte geaccepteerd (of met een bevestigde offerte) gaat voor.
     const geaccepteerd = lopend.find((o) => kolomVan(o.status) === 'geaccepteerd')
     if (geaccepteerd) kandidaat = geaccepteerd
@@ -113,7 +118,7 @@ export async function kaartVoorContract(admin: Admin, contractId: string, opties
   const rij: Record<string, unknown> = {
     client_id: contract.client_id, klant_vrij: null, titel: titel.slice(0, 200), status, contract_id: contract.id,
     status_bron: 'automatisch', auto_status: status, status_gewijzigd_op: nu,
-    diensten, merk: solutions ? 'nextgensolutions' : bedrijfVan(null, diensten), datum: String(contract.created_at ?? nu).slice(0, 10),
+    diensten, merk: solutions ? 'nextgensolutions' : contract.bedrijf === 'nextgenmedia' ? 'nextgenmedia' : bedrijfVan(null, diensten), datum: String(contract.created_at ?? nu).slice(0, 10),
     verantwoordelijke: gekozen ?? projectVerantwoordelijke(klant?.sales_verantwoordelijke),
     stop_reden: status === 'geen_interesse' ? 'Contract verlopen of niet doorgegaan' : null,
   }

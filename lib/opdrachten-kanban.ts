@@ -394,6 +394,25 @@ export function bedrijfVanKaart(o: { merk?: string | null; bedrijf?: string | nu
   return bedrijfVan(null, o.diensten)
 }
 
+/**
+ * Mag een lopende kaart van de klant een nieuw contract vanzelf krijgen? Een
+ * contract van NextGenMedia komt nooit op een kaart van NextGenSolutions en
+ * omgekeerd (7 dec 2026: het Media-contract van een klant belandde op zijn
+ * Solutions-kaart). Weten we het bedrijf van het contract of de kaart niet, dan mag het.
+ */
+export function kaartPastBijContract(
+  kaart: { merk?: string | null; bedrijf?: string | null; diensten?: string[] | null },
+  contract: { bedrijf?: string | null; ngs_deal_id?: string | null },
+): boolean {
+  const vanContract = contract.ngs_deal_id ? 'nextgensolutions' : contract.bedrijf
+  if (vanContract !== 'nextgenmedia' && vanContract !== 'nextgensolutions') return true
+  const gekend = isBedrijf(kaart.merk) || kaart.bedrijf === 'nextgenmedia' || kaart.bedrijf === 'nextgensolutions' || (kaart.diensten ?? []).length > 0
+  if (!gekend) return true
+  const vanKaart = bedrijfVanKaart(kaart)
+  if (vanKaart !== 'nextgenmedia' && vanKaart !== 'nextgensolutions') return true
+  return vanKaart === vanContract
+}
+
 // ── Verplichte velden vanaf Offerte gestuurd ─────────────────────────────────
 
 /** Btw-nummer zoals we het bewaren: hoofdletters, zonder spaties, punten of streepjes. */

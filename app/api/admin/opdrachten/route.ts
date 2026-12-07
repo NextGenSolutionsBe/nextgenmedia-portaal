@@ -399,13 +399,17 @@ export async function GET() {
 }
 
 /** Koppelingen uit het verzoek lezen en controleren dat ze bestaan. */
-async function leesKoppelingen(admin: Admin, b: Record<string, unknown>, patch: Record<string, unknown>): Promise<string | null> {
+async function leesKoppelingen(admin: Admin, b: Record<string, unknown>, patch: Record<string, unknown>, eigenId?: string): Promise<string | null> {
   if ('contract_id' in b) {
     const id = uuid(b.contract_id)
     if (b.contract_id && !id) return 'Dat contract begrijpen we niet.'
     if (id) {
       const { data } = await admin.from('contracts').select('id').eq('id', id).maybeSingle()
       if (!data) return 'Dat contract bestaat niet.'
+      // Eén contract hoort bij één kaart: zeg bij welke, in plaats van een vage fout van de databank.
+      const { data: al } = await admin.from('opdrachten').select('id, titel, verantwoordelijke').eq('contract_id', id).limit(1)
+      const andere = ((al ?? []) as { id: string; titel: string | null; verantwoordelijke: string | null }[]).find((o) => o.id !== eigenId)
+      if (andere) return `Dit contract hangt al aan de kaart "${andere.titel ?? 'zonder titel'}"${andere.verantwoordelijke ? ` (${andere.verantwoordelijke})` : ''}. Zet Iedereen aan in de Pipeline om ze te zien.`
     }
     patch.contract_id = id
   }
@@ -615,7 +619,7 @@ export async function PATCH(req: NextRequest) {
       patch.bedrag_excl = w
     }
 
-    const fout = (await leesKoppelingen(admin, b, patch)) ?? leesKanban(b, patch)
+    const fout = (await leesKoppelingen(admin, b, patch, id)) ?? leesKanban(b, patch)
     if (fout) return NextResponse.json({ error: fout }, { status: 400 })
 
     let oud: { status?: string; titel?: string } | null = null
