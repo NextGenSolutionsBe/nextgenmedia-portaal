@@ -14,6 +14,12 @@ let cache: { tot: number; waarde: AlleInstellingen } | null = null
 /** Cache leegmaken (na een wijziging vanuit dezelfde instantie). */
 export function vergeetInstellingenCache(): void { cache = null }
 
+function houdVast(): AlleInstellingen {
+  const waarde = cache?.waarde ?? standaardInstellingen()
+  cache = { tot: Date.now() + CACHE_MS, waarde }
+  return waarde
+}
+
 export async function leesInstellingenEdge(db: Db, tijdslimietMs = 2500): Promise<AlleInstellingen> {
   if (cache && cache.tot > Date.now()) return cache.waarde
   let klok: ReturnType<typeof setTimeout> | undefined
@@ -23,14 +29,16 @@ export async function leesInstellingenEdge(db: Db, tijdslimietMs = 2500): Promis
       lezing,
       new Promise<null>((los) => { klok = setTimeout(() => los(null), tijdslimietMs) }),
     ])
-    if (!uitkomst || uitkomst.error) return cache?.waarde ?? standaardInstellingen()
+    // Mislukt: dezelfde waarde nog even houden, zodat niet elke vraag de
+    // (drukke) databank opnieuw bevraagt (7 dec 2026).
+    if (!uitkomst || uitkomst.error) return houdVast()
     const ruw: Partial<Record<InstellingenSleutel, unknown>> = {}
     for (const r of uitkomst.data ?? []) (ruw as Record<string, unknown>)[r.key] = r.value
     const waarde = samenvoegen(ruw)
     cache = { tot: Date.now() + CACHE_MS, waarde }
     return waarde
   } catch {
-    return cache?.waarde ?? standaardInstellingen()
+    return houdVast()
   } finally {
     if (klok) clearTimeout(klok)
   }

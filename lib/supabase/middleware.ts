@@ -10,7 +10,7 @@ import { sessieStatus, sessieIdUitToken, tweedeStapActie, klantStapActie, type S
 // React's cache(), en dat bestaat niet in de edge-runtime waar deze middleware
 // draait. Zie de toelichting in lib/supabase/admin-client.ts.
 import { createAdminSupabaseClient } from '@/lib/supabase/admin-client'
-import { leesMetReserve, type Lezing, type DbAntwoord } from '@/lib/supabase/lezing-reserve'
+import { leesMetReserve, Drukmeter, KorteCache, type Lezing, type DbAntwoord } from '@/lib/supabase/lezing-reserve'
 
 // Rol/rechten worden via de service-role client gelezen (bypasst RLS). Reden:
 // user_roles heeft een RESTRICTIVE admin-only policy, waardoor een niet-admin
@@ -89,7 +89,60 @@ async function metTijdslimiet<T>(belofte: PromiseLike<T>, ms: number, terugval: 
  * vraag maakt, zodat een tweede poging echt een nieuwe vraag is.
  */
 function lees<T>(maak: () => PromiseLike<DbAntwoord<T>>): Promise<Lezing<T>> {
-  return leesMetReserve<T>(maak)
+  return leesMetReserve<T>(maak, { meter: DRUKMETER })
+}
+
+// ── Niet bij elke klik opnieuw vragen (7 dec 2026) ───────────────────────────
+//
+// Eén pagina stelt al gauw tien vragen aan /api, en elke vraag liep hier langs
+// user_roles en twofa_sessies: twintig lezingen voor één klik. Op 7 dec 2026
+// was dat meer dan de helft van alle verkeer naar de databank, en toen die
+// even traag werd, hield die stroom de drukte in stand. Nu onthoudt elke
+// instantie het antwoord kort, enkel op de nagekeken gebruiker of sessie:
+// - rol en medewerkersrij: 30 s (een nieuwe rol of op non-actief zetten geldt
+//   dus binnen een halve minuut; "geen rij" maar 10 s);
+// - de tweede stap: enkel als ze in orde is, hoogstens 30 s en nooit voorbij
+//   het einde van die stap. "Nog niet gedaan" onthouden we nooit, zodat de app
+//   meteen verdergaat zodra iemand de code invult.
+const DRUKMETER = new Drukmeter()
+const ONTHOUD_MS = 30_000
+const ONTHOUD_LEEG_MS = 10_000
+const rolCache = new KorteCache<{ role?: string } | null>()
+const staffCache = new KorteCache<StaffRij | null>()
+const stapCache = new KorteCache<SessieRij>()
+
+type StaffRij = { active?: boolean; permissions?: unknown; name?: string | null; rol?: string | null }
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Db = { from: (t: string) => any }
+
+async function leesRol(db: Db, userId: string): Promise<Lezing<{ role?: string }>> {
+  const nu = Date.now()
+  const al = rolCache.get(userId, nu)
+  if (al) return { ok: true, data: al.w }
+  const l = await lees<{ role?: string }>(() => db.from('user_roles').select('role').eq('user_id', userId).limit(1).maybeSingle())
+  if (l.ok) rolCache.zet(userId, l.data, nu + (l.data ? ONTHOUD_MS : ONTHOUD_LEEG_MS))
+  return l
+}
+
+async function leesStaff(db: Db, userId: string): Promise<Lezing<StaffRij>> {
+  const nu = Date.now()
+  const al = staffCache.get(userId, nu)
+  if (al) return { ok: true, data: al.w }
+  const l = await lees<StaffRij>(() => db.from('staff_members').select('active, permissions, name, rol').eq('auth_user_id', userId).maybeSingle())
+  if (l.ok) staffCache.zet(userId, l.data, nu + (l.data ? ONTHOUD_MS : ONTHOUD_LEEG_MS))
+  return l
+}
+
+async function leesStap(db: Db, sessionId: string, userId: string): Promise<Lezing<SessieRij>> {
+  const nu = Date.now()
+  const al = stapCache.get(sessionId, nu)
+  if (al) return { ok: true, data: al.w }
+  const l = await lees<SessieRij>(() => db.from('twofa_sessies').select('user_id, verloopt_op').eq('session_id', sessionId).maybeSingle())
+  if (l.ok && l.data && sessieStatus(l.data, userId, nu) === 'ok') {
+    stapCache.zet(sessionId, l.data, Math.min(nu + ONTHOUD_MS, Date.parse(l.data.verloopt_op)))
+  }
+  return l
 }
 
 /**
@@ -115,7 +168,7 @@ function databankOnbereikbaar(path: string, waarom: string): NextResponse {
   return new NextResponse(
     `<!doctype html><html lang="nl"><head><meta charset="utf-8">
      <meta name="viewport" content="width=device-width,initial-scale=1">
-     <meta http-equiv="refresh" content="3">
+     <meta http-equiv="refresh" content="6">
      <title>Even geen verbinding</title>
      <style>
        body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#fafafa;color:#0f0f0f;
@@ -293,8 +346,8 @@ export async function updateSession(request: NextRequest) {
 
   /** De 2FA-rij van deze sessie (twofa_sessies) — één opzoeking op de primaire sleutel. */
   const leesTweedeStap = (db: { from: (t: string) => any }): Promise<Lezing<SessieRij>> => // eslint-disable-line @typescript-eslint/no-explicit-any
-    sessionId
-      ? lees<SessieRij>(() => db.from('twofa_sessies').select('user_id, verloopt_op').eq('session_id', sessionId).maybeSingle())
+    sessionId && user
+      ? leesStap(db, sessionId, user.id)
       : Promise.resolve({ ok: true as const, data: null })
 
   // Uitgeschakelde features (lib/features.ts) centraal dichtzetten — voor
@@ -314,7 +367,7 @@ export async function updateSession(request: NextRequest) {
     const db = roleReader(supabase)
     // Rol en 2FA-sessie tegelijk opvragen (geen extra wachttijd).
     const [rol, stap] = await Promise.all([
-      lees<{ role?: string }>(() => db.from('user_roles').select('role').eq('user_id', user.id).limit(1).maybeSingle()),
+      leesRol(db, user.id),
       leesTweedeStap(db),
     ])
     if (!rol.ok || !stap.ok) return databankOnbereikbaar(path, 'rol/2fa (api)')
@@ -357,9 +410,7 @@ export async function updateSession(request: NextRequest) {
     }
 
     // Geen admin → enkel actieve werknemers, binnen hun modules.
-    const staffLezing = await lees<{ active?: boolean; permissions?: unknown; rol?: string | null }>(() =>
-      db.from('staff_members').select('active, permissions, rol').eq('auth_user_id', user.id).maybeSingle(),
-    )
+    const staffLezing = await leesStaff(db, user.id)
     if (!staffLezing.ok) return databankOnbereikbaar(path, 'medewerker')
     const staff = staffLezing.data
     const activeStaff = !!staff && staff.active !== false
@@ -440,9 +491,7 @@ export async function updateSession(request: NextRequest) {
 
   // Fetch role (via service-role — zie roleReader hierboven)
   const db = roleReader(supabase)
-  const rolLezing = await lees<{ role?: string }>(() =>
-    db.from('user_roles').select('role').eq('user_id', user.id).limit(1).maybeSingle(),
-  )
+  const rolLezing = await leesRol(db, user.id)
   // Geen rol kunnen lezen = niet weten of iemand admin is. Dan de deur dicht
   // houden en dat eerlijk zeggen, in plaats van 25 seconden blijven hangen.
   if (!rolLezing.ok) return databankOnbereikbaar(path, 'rol')
@@ -455,11 +504,9 @@ export async function updateSession(request: NextRequest) {
   // de rol geen bekende non-employee is (bespaart een query voor admin/klant/partner).
   let staff: { active?: boolean; permissions?: string[]; name?: string | null; rol?: string | null } | null = null
   if (role !== 'admin' && role !== 'client' && role !== 'freelancer') {
-    const staffLezing = await lees<{ active?: boolean; permissions?: string[]; name?: string | null; rol?: string | null }>(() =>
-      db.from('staff_members').select('active, permissions, name, rol').eq('auth_user_id', user.id).maybeSingle(),
-    )
+    const staffLezing = await leesStaff(db, user.id)
     if (!staffLezing.ok) return databankOnbereikbaar(path, 'medewerker')
-    staff = staffLezing.data
+    staff = staffLezing.data as { active?: boolean; permissions?: string[]; name?: string | null; rol?: string | null } | null
     if (staff && staff.active !== false) role = 'employee'
   }
 
