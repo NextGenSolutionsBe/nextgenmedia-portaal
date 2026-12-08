@@ -18,6 +18,7 @@ import { AanvullenDialoog } from './aanvullen-dialoog'
 import type { KaartOpdracht, Klant, ContractOptie, FactuurOptie, VerplaatsExtra } from './types'
 import { zoekVeld } from '@/lib/zoekveld'
 import { ReminderSettings } from '@/components/admin/projecten/instellingen-per-bedrijf'
+import { MetaLeadsVenster } from '@/components/admin/projecten/meta-leads'
 import { haalJson, uitGeheugen } from '@/lib/snel-laden'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
 
@@ -66,6 +67,8 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
   const [waardeSchijf, setWaardeSchijf] = useState('alle')
   const [archief, setArchief] = useState<{ op: string | null } | null>(null)
   const [instellingen, setInstellingen] = useState(false)
+  // Leads uit Meta (Google-blad, 8 dec 2026): ?leads=1 of de terugkeer van Google opent het venster.
+  const [metaLeads, setMetaLeads] = useState(false)
   const [weergave, setWeergave] = useState<'bord' | 'lijst'>('bord')
 
   const [venster, setVenster] = useState<{ id: string | null; kolom: KolomKey } | null>(null)
@@ -123,6 +126,20 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
   useEffect(() => {
     fetch('/api/admin/opdrachten/pipeline-archief?info=1', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null)).then((j) => setArchief(j?.archief ?? null)).catch(() => setArchief(null))
+  }, [])
+
+  useEffect(() => {
+    try {
+      const url = new URL(window.location.href)
+      const l = url.searchParams.get('leads')
+      if (!l) return
+      if (l === 'gekoppeld') toast.success('Het blad is gekoppeld. De leads komen er nu om de 5 minuten in.')
+      else if (l === 'mislukt') toast.error('Koppelen met Google lukte niet. Probeer het opnieuw.')
+      else if (l === 'geweigerd') toast.error('Google gaf geen toestemming.')
+      setMetaLeads(true)
+      url.searchParams.delete('leads')
+      window.history.replaceState(null, '', url.pathname + url.search)
+    } catch { /* niets */ }
   }, [])
 
   // Deeplink: /admin/opdrachten?opdracht=<id> opent die kaart.
@@ -407,7 +424,8 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
         </div>
       )}
 
-      {instellingen && <ReminderSettings onClose={() => setInstellingen(false)} />}
+      {instellingen && <ReminderSettings onClose={() => setInstellingen(false)} onMetaLeads={() => { setInstellingen(false); setMetaLeads(true) }} />}
+      {metaLeads && <MetaLeadsVenster onClose={() => setMetaLeads(false)} />}
       {aanvullen && <AanvullenDialoog kaarten={rijen.filter((o) => kolomVan(o.status) !== 'stopgezet')} onClose={() => setAanvullen(false)} onKlaar={() => { setAanvullen(false); void laad({ stil: true }) }} />}
     </div>
   )

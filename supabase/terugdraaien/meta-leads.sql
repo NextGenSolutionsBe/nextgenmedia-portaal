@@ -1,0 +1,6 @@
+-- Leads uit Meta via een Google-blad (8 dec 2026) terugdraaien.
+-- De kaarten die al op de Pipeline staan blijven staan (bron meta_ads).
+-- SELECT cron.unschedule('meta-leads');
+-- DROP TABLE IF EXISTS public.lead_bron_rijen;
+-- DROP TABLE IF EXISTS public.lead_bronnen;
+-- De bron meta_ads in opdrachten_bron_check laten staan zolang er kaarten met die bron zijn.

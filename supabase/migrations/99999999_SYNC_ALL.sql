@@ -10462,3 +10462,66 @@ ALTER TABLE public.ag_reistijden ENABLE ROW LEVEL SECURITY;
 alter table public.algemene_contracten add column if not exists velden jsonb;
 alter table public.algemene_contracten add column if not exists veld_waarden jsonb;
 alter table public.algemene_contracten add column if not exists velden_gezocht_op timestamptz;
+
+-- ── Leads uit Meta via een Google-blad (8 dec 2026) ─────────────────────────
+-- Meta zet elke lead uit een leadformulier in een Google-blad; de app leest het blad
+-- (enkel leesrecht, tokens versleuteld) en zet nieuwe leads in de Pipeline (Afspraak).
+-- Enkel bijgevoegd. Terugdraaien: supabase/terugdraaien/meta-leads.sql
+CREATE TABLE IF NOT EXISTS public.lead_bronnen (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  naam text NOT NULL,
+  sheet_id text NOT NULL UNIQUE,
+  tab_gid bigint NOT NULL DEFAULT 0,
+  bedrijf text NOT NULL DEFAULT 'nextgenmedia' CHECK (bedrijf IN ('nextgenmedia', 'nextgensolutions')),
+  vanaf timestamptz,
+  actief boolean NOT NULL DEFAULT true,
+  account_email text,
+  access_token text,
+  refresh_token text,
+  token_verloopt_op timestamptz,
+  gekoppeld_op timestamptz,
+  laatst_gelezen_op timestamptz,
+  laatste_fout text,
+  laatste_fout_op timestamptz,
+  rijen_gezien integer,
+  aangemaakt_door uuid,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.lead_bronnen ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE IF NOT EXISTS public.lead_bron_rijen (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  bron_id uuid NOT NULL REFERENCES public.lead_bronnen(id) ON DELETE CASCADE,
+  extern_id text NOT NULL,
+  status text NOT NULL CHECK (status IN ('bezig', 'kaart', 'notitie', 'test', 'te_oud', 'fout')),
+  opdracht_id uuid REFERENCES public.opdrachten(id) ON DELETE SET NULL,
+  naam text,
+  lead_op timestamptz,
+  fout text,
+  pogingen integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (bron_id, extern_id)
+);
+CREATE INDEX IF NOT EXISTS lead_bron_rijen_recent ON public.lead_bron_rijen (status, created_at DESC);
+ALTER TABLE public.lead_bron_rijen ENABLE ROW LEVEL SECURITY;
+
+-- Bron "Meta-advertentie" erbij (alle bestaande waarden blijven geldig).
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'opdrachten_bron_check' AND pg_get_constraintdef(oid) NOT LIKE '%meta_ads%') THEN
+    ALTER TABLE public.opdrachten DROP CONSTRAINT opdrachten_bron_check;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'opdrachten_bron_check') THEN
+    ALTER TABLE public.opdrachten ADD CONSTRAINT opdrachten_bron_check CHECK (bron IS NULL OR bron IN ('inbound','outbound','inbound_website','meta_ads','doorverwezen','netwerk','lezing','event','bestaande_klant','doorverwijzing','andere'));
+  END IF;
+END $$;
+
+-- Elke 5 minuten de gekoppelde bladen lezen.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron') AND NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'meta-leads') THEN
+    PERFORM cron.schedule('meta-leads', '*/5 * * * *', $job$ SELECT net.http_post( url := 'https://app.nextgenmedia.be/api/cron/meta-leads', headers := jsonb_build_object( 'Content-Type', 'application/json', 'x-sync-secret', (SELECT waarde FROM public.cron_geheimen WHERE sleutel = 'klantmeetings') ), body := '{}'::jsonb, timeout_milliseconds := 58000 ); $job$);
+  END IF;
+END $$;

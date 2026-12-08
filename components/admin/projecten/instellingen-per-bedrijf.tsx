@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { Loader2, X, Save, Mail, Send, Paperclip } from 'lucide-react'
+import { Loader2, X, Save, Mail, Send, Paperclip, FileSpreadsheet, ChevronRight } from 'lucide-react'
 
 type Pipeline = {
   id: string; key: string; name: string
@@ -30,7 +30,7 @@ type ClickupLijst = { id: string; naam: string; pad: string }
  * Dit is de enige mail in het platform die automatisch vertrekt. Daarom staat
  * er een schakelaar per merk op, en kun je hem eerst naar jezelf sturen.
  */
-export function ReminderSettings({ onClose }: { onClose: () => void }) {
+export function ReminderSettings({ onClose, onMetaLeads }: { onClose: () => void; onMetaLeads?: () => void }) {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
@@ -117,6 +117,16 @@ export function ReminderSettings({ onClose }: { onClose: () => void }) {
           <div className="py-16 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
         ) : (
           <div className="p-5 space-y-4 overflow-y-auto">
+            {onMetaLeads && (
+              <button type="button" onClick={onMetaLeads}
+                className="w-full flex items-center justify-between gap-2 rounded-xl border border-gray-200 px-3 py-2.5 text-left hover:bg-gray-50">
+                <span className="flex items-center gap-2 text-sm">
+                  <FileSpreadsheet className="h-4 w-4 text-gray-400" />
+                  <span><span className="font-medium text-gray-900">Leads uit Meta</span><span className="block text-[11px] text-gray-500">Google-blad koppelen, nieuwe leads komen vanzelf in Afspraak</span></span>
+                </span>
+                <ChevronRight className="h-4 w-4 text-gray-400" />
+              </button>
+            )}
             <div className="inline-flex rounded-lg border border-gray-200 p-0.5 bg-gray-50">
               {rows.map((r, i) => (
                 <button key={r.id} onClick={() => setActive(i)}

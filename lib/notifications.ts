@@ -486,6 +486,18 @@ export async function buildNotifications(): Promise<Notif[]> {
     } catch { /* tabel nog niet gemigreerd → geen signaal */ }
   })
 
+  // Leads uit Meta (Google-blad, 8 dec 2026): nieuwe leads die nog in Afspraak staan,
+  // en een blad dat niet (meer) gelezen wordt (enkel zaakvoerders, kind 'leadbron').
+  blok(async (out) => {
+    try {
+      const { leadMeldingen } = await import('@/lib/leads/meta-leads-server')
+      const { nieuw, probleem } = await leadMeldingen(admin)
+      if (nieuw.length === 1) out.push({ id: `meta-lead:${nieuw[0].opdracht_id}`, kind: 'project', priority: 'high', title: `Nieuwe lead uit Meta: ${nieuw[0].naam ?? 'bekijk de kaart'}`, date: nieuw[0].op.slice(0, 10), href: `/admin/opdrachten?opdracht=${nieuw[0].opdracht_id}` })
+      else if (nieuw.length > 1) out.push({ id: `meta-leads:${nieuw[0].opdracht_id}:${nieuw.length}`, kind: 'project', priority: 'high', title: `${nieuw.length} nieuwe leads uit Meta in Afspraak`, date: nieuw[0].op.slice(0, 10), href: '/admin/opdrachten' })
+      for (const p of probleem) out.push({ id: `leadbron:${p.naam}:${p.tekst.slice(0, 40)}`, kind: 'leadbron', priority: 'high', title: `Leads uit Meta komen niet binnen (${p.naam}): ${p.tekst}`, date: new Date().toISOString().slice(0, 10), href: '/admin/opdrachten?leads=1' })
+    } catch { /* tabel nog niet gemigreerd → geen signaal */ }
+  })
+
   // Opslag in Supabase: een signaal vanaf 70% van de 100 GB (zie lib/opslag.ts).
   blok(async (out) => {
     try {
