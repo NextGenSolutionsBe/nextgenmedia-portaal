@@ -7,6 +7,7 @@
 export const BRONNEN_LIJST = [
   { key: 'outbound', label: 'Outbound', uitleg: 'Wij gingen er zelf op af.' },
   { key: 'inbound_website', label: 'Inbound website', uitleg: 'Via de website, een formulier of een mail.' },
+  { key: 'meta_ads', label: 'Meta-advertentie', uitleg: 'Via een leadformulier op Facebook of Instagram.' },
   { key: 'doorverwezen', label: 'Doorverwezen', uitleg: 'Iemand stuurde de klant naar ons.' },
   { key: 'netwerk', label: 'Netwerk', uitleg: 'Uit ons eigen netwerk.' },
   { key: 'lezing', label: 'Lezing', uitleg: 'Na een lezing of workshop van ons.' },
@@ -26,7 +27,7 @@ export const isOudeBron = (v: string | null | undefined) => !!v && v in OUDE_BRO
 /** Kwam de klant zelf (inbound) of gingen wij erop af (outbound)? Onzeker = null (nooit gokken). */
 export function bronRichting(v: string | null | undefined): 'inbound' | 'outbound' | null {
   if (v === 'outbound') return 'outbound'
-  if (v === 'inbound' || v === 'inbound_website') return 'inbound'
+  if (v === 'inbound' || v === 'inbound_website' || v === 'meta_ads') return 'inbound'
   return null
 }
 

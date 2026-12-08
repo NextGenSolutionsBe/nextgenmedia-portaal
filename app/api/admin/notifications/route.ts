@@ -69,6 +69,7 @@ export async function GET() {
       const mod = KIND_MODULE[n.kind]
       if (mod === 'personeel') return actor.isAdmin // Personeel = enkel hoofdbeheerders
       if (n.kind === 'opslag') return actor.isAdmin  // opslag = instellingen
+      if (n.kind === 'leadbron') return actor.isAdmin // een blad met leads koppelen = zaakvoerders
       return !mod || actorCanSee(actor, mod)
     })
     // Zelfde volgorde als vroeger: de persoonlijke meldingen bovenaan.

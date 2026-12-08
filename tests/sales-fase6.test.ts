@@ -14,7 +14,9 @@ const test = (naam: string, f: () => void) => { f(); n++; console.log(`  ✓ ${n
 const kaart = (x: Partial<KaartKort>): KaartKort => ({ status: 'open', bron: null, stop_reden: null, offerte_op: null, offerte_via: null, contract_id: null, created_at: '2026-11-01', bedrijf: null, ...x })
 
 test('bronnen: één lijst, oude waarden blijven geldig en leesbaar', () => {
-  assert.equal(BRONNEN_LIJST.length, 7)
+  // 8 sinds 8 dec 2026: Meta-advertentie (leads uit het Google-blad van Meta).
+  assert.equal(BRONNEN_LIJST.length, 8)
+  assert.equal(bronNaam('meta_ads'), 'Meta-advertentie')
   assert.ok(isBronKey('inbound_website') && isBronKey('bestaande_klant'))
   assert.ok(isBronKey('inbound') && isBronKey('doorverwijzing') && isBronKey('andere'), 'oude waarden')
   assert.equal(isBronKey('facebook'), false)
@@ -28,6 +30,7 @@ test('bronnen: inbound of outbound enkel als het zeker is', () => {
   assert.equal(bronRichting('outbound'), 'outbound')
   assert.equal(bronRichting('inbound'), 'inbound')
   assert.equal(bronRichting('inbound_website'), 'inbound')
+  assert.equal(bronRichting('meta_ads'), 'inbound')
   assert.equal(bronRichting('netwerk'), null)
   assert.equal(bronRichting(null), null)
 })
