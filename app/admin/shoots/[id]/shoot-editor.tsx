@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { KlantKiezer, type KlantOptie } from '@/components/admin/klant-kiezer'
-import { MailComposer } from '@/components/admin/mail-composer'
+import { MailDialog } from '@/components/admin/mail-composer'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { AdresInvoer, AdresLink } from '@/components/admin/adres-invoer'
 import { kaartLink, wazeLink } from '@/lib/kaart-link'
@@ -21,6 +21,7 @@ import { leesDocx } from '@/lib/docx-lezen'
 import { ploegVoorstel, type PloegInfo } from '@/lib/werking/uitvoering'
 import { scriptStand, type Opnames, type ShootScript } from '@/lib/shoots/scripts'
 import { ScriptsBlok } from './scripts-blok'
+import { moetVersturen, verstuurStand, verstuurZin } from '@/lib/shoots/verstuurd'
 import {
   LEEG_PLAN, SHOOT_STATUSSEN, STATUS_INFO, nieuwId, nogAanTeVullen, normaliseerPlan, shootNaam, voegVoorstelSamen, volgendTijdstip,
   type Betrokkene, type ProgrammaPunt, type ShootLocatie, type ShootPlan, type ShootStatus,
@@ -43,8 +44,10 @@ const momentopname = (k: string, p: ShootPlan, b: Bestand | null, t: ShootTijd =
 const plakTekst = (oud: string, nieuw: string) => (oud.trim() ? `${oud.trimEnd()}\n\n${nieuw.trim()}` : nieuw.trim())
 
 /** Eén shoot: de briefing, het plan per uur en locatie, wie erbij is en versturen. */
-export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, terug, startLijst, startWie, magAanpassen, magVerwijderen }: {
+export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, terug, startLijst, startWie, versturen, magAanpassen, magVerwijderen }: {
   id: string; startDatum?: string | null; startKlant?: string | null; magAanpassen: boolean; magVerwijderen: boolean
+  /** 8 dec 2026: het venster om het shootplan te versturen meteen openen (?versturen=1). */
+  versturen?: boolean
   /** Vanuit de agenda: het uur dat je koos wordt het eerste tijdstip van het programma. */
   startVan?: string | null; startTot?: string | null; terug?: 'agenda' | null
   /** Vanuit de agenda (3 dec 2026): de gekozen lijst (kleur in de agenda) en wie erbij is (e-mailadressen van het team). */
@@ -76,6 +79,9 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
   const autoPloeg = useRef<Map<string, string>>(new Map())
   const [bezig, setBezig] = useState<null | 'bewaren' | 'ai' | 'upload' | 'weg'>(null)
   const [vraagWeg, setVraagWeg] = useState(false)
+  // Shootplan versturen (8 dec 2026): één venster, ook vanuit de banner en na het aanmaken.
+  const [mailOpen, setMailOpen] = useState(false)
+  const bewaardeStatus = useRef<string | null>(null)
   const [sleeptBestand, setSleeptBestand] = useState(false)
   const bestandInvoer = useRef<HTMLInputElement>(null)
 
@@ -90,7 +96,7 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
       const s = j.shoot
       const p = normaliseerPlan(s)
       const b = s.briefing_pad ? { pad: s.briefing_pad, naam: s.briefing_naam ?? 'briefing', type: s.briefing_type ?? '' } : null
-      setKlantId(s.client_id); setPlan(p); setBestand(b); setVersie(s.versie); setTijd(tijdNaarTekst(s.tijd))
+      setKlantId(s.client_id); setPlan(p); setBestand(b); setVersie(s.versie); setTijd(tijdNaarTekst(s.tijd)); bewaardeStatus.current = p.status
       setMeta({ bijgewerkt_door: s.bijgewerkt_door, updated_at: s.updated_at })
       setVerzonden(j.verzonden ?? [])
       setOpnames(s.opnames ?? {}); setBewaardeScripts(new Set(p.scripts.map((x) => x.id)))
@@ -99,6 +105,8 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
   }, [id, nieuw])
 
   useEffect(() => { void laad() }, [laad])
+  // ?versturen=1: na het laden meteen het venster, zolang er iemand is die het nog niet kreeg.
+  const versturenGedaan = useRef(false)
   useEffect(() => {
     fetch('/api/admin/clients-list', { cache: 'no-store' }).then((r) => r.json()).then((j) => setKlanten(j.clients ?? [])).catch(() => setKlanten([]))
     fetch('/api/admin/shoots?team=1', { cache: 'no-store' }).then((r) => r.json()).then((j) => { setTeam(j.team ?? []); setPloeg(j.ploeg ?? null) }).catch(() => setTeam([]))
@@ -158,6 +166,16 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
   const teamTeKiezen = team.filter((t) => !(t.email && emails.has(t.email)) && !namen.has(t.naam.trim().toLowerCase()))
   const klantContact = klant?.email && !emails.has(klant.email.toLowerCase()) ? klant : null
   const nog = useMemo(() => nogAanTeVullen(normaliseerPlan(plan)), [plan])
+  // Wie het shootplan nog niet kreeg (8 dec 2026): de app stuurt nooit zelf, ze zegt het hier luid.
+  const vandaagDagNu = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
+  const stand = useMemo(() => verstuurStand(plan, verzonden.map((v) => v.email), vandaagDagNu), [plan, verzonden, vandaagDagNu])
+  useEffect(() => {
+    if (!versturen || versturenGedaan.current || laden || nieuw) return
+    versturenGedaan.current = true
+    if (moetVersturen(stand)) setMailOpen(true)
+    // De vraag uit het adres halen, zodat herladen het venster niet opnieuw opent.
+    router.replace(`/admin/shoots/${id}${terug === 'agenda' ? '?terug=agenda' : ''}`, { scroll: false })
+  }, [versturen, laden, nieuw, stand, router, id, terug])
   const locatieNamen = plan.locaties.map((l) => l.naam).filter(Boolean)
 
   // ── Briefingdocument ──────────────────────────────────────────────────────
@@ -201,7 +219,7 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
   }
 
   // ── Bewaren ───────────────────────────────────────────────────────────────
-  const bewaar = useCallback(async () => {
+  const bewaar = useCallback(async (opts?: { danVersturen?: boolean }) => {
     if (!klantId) { toast.error('Kies voor welke klant de shoot is.'); return }
     if (!plan.datum) { toast.error('Kies de datum van de shoot.'); return }
     setBezig('bewaren')
@@ -213,11 +231,20 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
         if (r.status === 409) { toast.error(j.error, { duration: 10000, action: { label: 'Herladen', onClick: () => void laad() } }); return }
         throw new Error(j.error || 'Bewaren mislukt')
       }
-      toast.success(nieuw ? 'Shoot aangemaakt.' : 'Bewaard.')
-      if (nieuw) router.replace(`/admin/shoots/${j.id}${terug === 'agenda' ? '?terug=agenda' : ''}`)
-      else await laad()
+      // Gepland en iemand met een e-mailadres die het nog niet kreeg: meteen het venster om te versturen (8 dec 2026).
+      const teVersturen = moetVersturen(verstuurStand(plan, verzonden.map((v) => v.email), new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })))
+      toast.success(nieuw ? (teVersturen ? 'Shoot aangemaakt. Verstuur nu het shootplan.' : 'Shoot aangemaakt.') : 'Bewaard.')
+      if (nieuw) {
+        const q = [terug === 'agenda' ? 'terug=agenda' : '', teVersturen ? 'versturen=1' : ''].filter(Boolean).join('&')
+        router.replace(`/admin/shoots/${j.id}${q ? `?${q}` : ''}`)
+        return
+      }
+      // Net op Gepland gezet (was concept): ook meteen het venster.
+      const wasGepland = bewaardeStatus.current === 'gepland'
+      await laad()
+      if (opts?.danVersturen || (teVersturen && !wasGepland)) setMailOpen(true)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
-  }, [bestand, id, klantId, laad, nieuw, plan, router, versie, tijd, startLijst])
+  }, [bestand, id, klantId, laad, nieuw, plan, router, versie, tijd, startLijst, verzonden, terug])
 
   useEffect(() => {
     const toets = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (magAanpassen && !bezig) void bewaar() } }
@@ -225,6 +252,14 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
     window.addEventListener('keydown', toets); window.addEventListener('beforeunload', weg)
     return () => { window.removeEventListener('keydown', toets); window.removeEventListener('beforeunload', weg) }
   }, [bewaar, bezig, magAanpassen, nieuw, vuil])
+
+  // Versturen: niet bewaarde wijzigingen eerst bewaren, zodat iedereen de laatste versie krijgt.
+  const openVersturen = () => {
+    if (nieuw) return
+    if (!vuil) { setMailOpen(true); return }
+    if (!magAanpassen) { toast.info('Er zijn wijzigingen die niet bewaard zijn.'); return }
+    void bewaar({ danVersturen: true })
+  }
 
   const verwijder = async () => {
     setBezig('weg')
@@ -256,13 +291,27 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
               <a href="#scripts" className="btn-secondary text-sm" title="Naar de scripts"><ListChecks className="h-4 w-4" />Scripts {scriptsStand.opgenomen}/{scriptsStand.totaal}</a>
             )}
             <a href={`/api/admin/shoots/${id}/pdf`} target="_blank" rel="noopener noreferrer" className="btn-secondary text-sm"><FileText className="h-4 w-4" />Shootplan (pdf)</a>
-            {vuil
-              ? <button type="button" onClick={() => toast.info('Bewaar eerst je wijzigingen, dan stuur je de laatste versie.')} className="btn-secondary text-sm"><Send className="h-4 w-4" />Versturen</button>
-              : <MailComposer context={{ type: 'shoot', shootId: id }} label="Versturen" className="btn-secondary text-sm" onSent={() => void laad()} />}
+            <button type="button" onClick={openVersturen} disabled={!!bezig} className={`${moetVersturen(stand) ? 'btn-primary' : 'btn-secondary'} text-sm`}>
+              {bezig === 'bewaren' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}{vuil && magAanpassen ? 'Bewaren en versturen' : 'Versturen'}
+            </button>
             {magVerwijderen && <button type="button" onClick={() => setVraagWeg(true)} className="h-9 w-9 rounded-full text-gray-500 hover:bg-red-50 hover:text-red-600 flex items-center justify-center" aria-label="Shoot verwijderen"><Trash2 className="h-4 w-4" /></button>}
           </div>
         )}
       </div>
+
+      {/* Shootplan nog niet verstuurd (8 dec 2026): luid, met één knop. De app stuurt nooit zelf. */}
+      {!nieuw && moetVersturen(stand) && (
+        <section className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex items-start gap-3 flex-wrap" role="status">
+          <Send className="h-5 w-5 text-amber-800 mt-0.5 shrink-0" aria-hidden />
+          <div className="flex-1 min-w-[14rem]">
+            <div className="font-semibold text-amber-950">{verstuurZin(stand)}</div>
+            <p className="text-[13px] text-amber-900">Pas na het versturen heeft {stand.soort === 'niemand' ? 'iedereen' : 'wie erbij is'} het programma, de adressen en de shoot in de agenda. De app stuurt het nooit vanzelf.</p>
+          </div>
+          <button type="button" onClick={openVersturen} disabled={!!bezig} className="btn-primary">
+            {bezig === 'bewaren' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}{vuil && magAanpassen ? 'Bewaren en versturen' : 'Shootplan versturen'}
+          </button>
+        </section>
+      )}
 
       {/* Briefing: de eerste stap. Inspreken, typen of een document, dan maakt de app het plan. */}
       <section
@@ -513,6 +562,8 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
           </div>
         </div>
       )}
+
+      {mailOpen && <MailDialog context={{ type: 'shoot', shootId: id }} onClose={() => setMailOpen(false)} onSent={() => void laad()} />}
 
       {vraagWeg && (
         <Bevestig titel="Shoot verwijderen" gevaarlijk bezig={bezig === 'weg'} bevestigLabel="Verwijderen"

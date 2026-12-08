@@ -181,7 +181,9 @@ export function ShootPlanner({ magToevoegen }: { magToevoegen: boolean }) {
                       <div className="text-[11px] text-gray-500 mt-1 flex items-center gap-3 flex-wrap">
                         {s.locaties.length > 0 && <span className="inline-flex items-center gap-1"><MapPin className="h-3 w-3" />{s.locaties.join(', ')}</span>}
                         {s.mensen > 0 && <span className="inline-flex items-center gap-1"><Users className="h-3 w-3" />{s.mensen}</span>}
-                        {s.verstuurd && <span className="inline-flex items-center gap-1 text-green-700"><Send className="h-3 w-3" />Verstuurd</span>}
+                        {(s.nogTeVersturen ?? 0) > 0
+                          ? <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-300 text-amber-900 px-2 font-medium"><Send className="h-3 w-3" />{s.verstuurd ? `Nog niet naar ${s.nogTeVersturen}` : 'Nog niet verstuurd'}</span>
+                          : s.verstuurd && <span className="inline-flex items-center gap-1 text-green-700"><Send className="h-3 w-3" />Verstuurd</span>}
                       </div>
                     </div>
                   </Link>

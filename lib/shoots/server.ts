@@ -16,6 +16,7 @@ import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { agLijstUit } from '@/lib/agenda/lijst-koppeling'
 import type { ShootRollen, ShootSamen } from '@/lib/werking/uitvoering'
+import { moetVersturen, verstuurStand, type OpenPersoon } from './verstuurd'
 
 /**
  * Shoot planner, de serverkant (regels in ./model.ts). Een shoot is een rij in
@@ -77,14 +78,57 @@ export async function laadShoots(admin: Admin, o: { van: string; tot?: string | 
   if (o.tot) q = q.lte('shoot_date', o.tot)
   const { data, error } = await q
   if (error) throw new ShootFout(error.message, 500)
-  const namen = await klantNamen(admin, (data ?? []).map((r: { client_id: string }) => r.client_id))
-  return (data ?? []).map((r: { client_id: string }) => {
+  const vandaag = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
+  const komend = (data ?? []).filter((r: { shoot_date: string | null }) => r.shoot_date && r.shoot_date >= vandaag).map((r: { id: string }) => r.id)
+  const [namen, links] = await Promise.all([
+    klantNamen(admin, (data ?? []).map((r: { client_id: string }) => r.client_id)),
+    verstuurdPerShoot(admin, komend),
+  ])
+  return (data ?? []).map((r: { id: string; client_id: string }) => {
     const s = naarShoot(r, namen.get(r.client_id)?.naam ?? null)
+    const stand = verstuurStand(s, links.get(s.id) ?? [], vandaag)
     return {
       id: s.id, client_id: s.client_id, klant: s.klant, titel: s.titel, datum: s.datum, status: s.status, start: s.start, einde: s.einde,
       locaties: s.locaties.map((l) => l.naam), punten: s.programma.length, mensen: s.betrokkenen.length, verstuurd: s.laatst_verstuurd_op, tijd: s.tijd,
+      nogTeVersturen: moetVersturen(stand) ? stand.open.length : 0,
     }
   }).sort((a: ShootKort, b: ShootKort) => `${a.datum}${a.start ?? '99'}`.localeCompare(`${b.datum}${b.start ?? '99'}`))
+}
+
+/** Naar wie elk van deze shoots al verstuurd werd (e-mailadressen uit shoot_links). Lukt het niet: leeg. */
+async function verstuurdPerShoot(admin: Admin, ids: string[]): Promise<Map<string, string[]>> {
+  const uit = new Map<string, string[]>()
+  if (!ids.length) return uit
+  const { data, error } = await admin.from('shoot_links').select('shoot_id, email').in('shoot_id', ids).limit(2000)
+  if (error) return uit
+  for (const l of (data ?? []) as { shoot_id: string; email: string | null }[]) {
+    if (!l.email) continue
+    const lijst = uit.get(l.shoot_id)
+    if (lijst) lijst.push(l.email); else uit.set(l.shoot_id, [l.email])
+  }
+  return uit
+}
+
+/**
+ * Komende geplande shoots waarvan het shootplan nog niet naar iedereen bij
+ * "Wie is erbij" ging (8 dec 2026), voor Op te volgen en het belletje. Enkel
+ * lezen; versturen blijft altijd een klik in de Shoot planner.
+ */
+export async function shootsNietVerstuurd(admin: Admin, vandaag: string): Promise<{
+  id: string; client_id: string; klant: string | null; titel: string | null; datum: string; aangemaakt: string; soort: 'niemand' | 'deels'; open: OpenPersoon[]
+}[]> {
+  const { data, error } = await admin.from('shoot_briefings').select('id, titel, client_id, shoot_date, status, betrokkenen, created_at')
+    .gte('shoot_date', vandaag).or('status.eq.gepland,status.is.null').order('shoot_date', { ascending: true }).limit(100)
+  if (error || !data?.length) return []
+  const rijen = data as { id: string; titel: string | null; client_id: string; shoot_date: string; status: string | null; betrokkenen: unknown; created_at: string }[]
+  const [links, namen] = await Promise.all([verstuurdPerShoot(admin, rijen.map((r) => r.id)), klantNamen(admin, rijen.map((r) => r.client_id))])
+  const uit: Awaited<ReturnType<typeof shootsNietVerstuurd>> = []
+  for (const r of rijen) {
+    const stand = verstuurStand({ status: r.status, datum: r.shoot_date, betrokkenen: Array.isArray(r.betrokkenen) ? r.betrokkenen as { naam?: string; email?: string }[] : [] }, links.get(r.id) ?? [], vandaag)
+    if (!moetVersturen(stand)) continue
+    uit.push({ id: r.id, client_id: r.client_id, klant: namen.get(r.client_id)?.naam ?? null, titel: r.titel, datum: r.shoot_date, aangemaakt: r.created_at, soort: stand.soort, open: stand.open })
+  }
+  return uit
 }
 
 export async function laadShoot(admin: Admin, id: string): Promise<Shoot & { klantEmail: string | null; klantContact: string | null }> {

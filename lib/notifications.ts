@@ -243,6 +243,39 @@ export async function buildNotifications(): Promise<Notif[]> {
     } catch { /* meldingen mogen nooit stuklopen */ }
   })
 
+  // Shoot planner (8 dec 2026): een geplande shoot die nog komt, waarvan het shootplan
+  // nog niet naar iedereen bij "Wie is erbij" ging. Versturen blijft een klik.
+  blok(async (out) => {
+    try {
+      const vandaag = vandaagBrussel()
+      const [{ shootsNietVerstuurd }, { namenLijst, verstuurDringend }] = await Promise.all([import('@/lib/shoots/server'), import('@/lib/shoots/verstuurd')])
+      for (const r of (await shootsNietVerstuurd(admin, vandaag)).slice(0, 15)) {
+        const naam = [names.get(r.client_id) ?? r.klant, r.titel].filter(Boolean).join(', ') || 'Shoot'
+        const wanneer = new Date(`${r.datum}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short' })
+        out.push({ id: `shootplan:${r.id}:${r.open.length}`, kind: 'shoot', priority: verstuurDringend(r.datum, vandaag) ? 'high' : 'med', title: `Shootplan nog niet verstuurd${r.soort === 'deels' ? ` naar ${namenLijst(r.open)}` : ''}: ${naam} (${wanneer})`, date: r.aangemaakt, href: `/admin/shoots/${r.id}?versturen=1` })
+      }
+    } catch { /* meldingen mogen nooit stuklopen */ }
+  })
+
+  // Meeting Inplanner (8 dec 2026): een komende meeting waarvan de klant nog geen mail
+  // kreeg (de uitnodiging vertrok niet of er staat niemand van de klant bij de genodigden).
+  blok(async (out) => {
+    try {
+      const { klantMailStand } = await import('@/lib/meetings/model')
+      const rijen = await safe(admin.from('klant_meetings').select('id, titel, klant_naam, client_id, starts_at, created_at, status, google_status, meet_url, clickup_status, herinnering_aan, uitnodiging_status, bevestiging_status, klant_ontvangers')
+        .eq('status', 'ingepland').gte('starts_at', new Date().toISOString()).order('starts_at').limit(60)) as ({ id: string; titel: string; klant_naam: string | null; client_id: string | null; starts_at: string; created_at: string; klant_ontvangers: unknown[] | null } & import('@/lib/meetings/model').MeetingStatusVelden)[]
+      if (!rijen.length) return
+      const mails = await safe(admin.from('email_messages').select('related_id').eq('kind', 'meeting_mail').eq('status', 'sent').in('related_id', rijen.map((r) => r.id))) as { related_id: string }[]
+      const gemaild = new Set(mails.map((x) => x.related_id))
+      for (const m of rijen) {
+        const stand = klantMailStand(m, gemaild.has(m.id) ? 1 : 0)
+        if (stand.soort !== 'open') continue
+        const wanneer = new Date(m.starts_at).toLocaleDateString('nl-BE', { timeZone: 'Europe/Brussels', day: 'numeric', month: 'short' })
+        out.push({ id: `meeting-geen-mail:${m.id}`, kind: 'meeting', priority: 'high', title: `Klant kreeg nog geen mail over de meeting: ${[m.klant_naam ?? (m.client_id ? names.get(m.client_id) : null), m.titel].filter(Boolean).join(', ')} (${wanneer})`, date: m.created_at, href: `/admin/meetings?meeting=${m.id}` })
+      }
+    } catch { /* meldingen mogen nooit stuklopen */ }
+  })
+
   // Offertes: de klant accepteerde (via de knop op /offerte/<token>).
   blok(async (out) => {
     try {
@@ -494,7 +527,7 @@ export type OpvolgItem = {
   /** Een knop bij de regel (POST naar `url` met `body`), bv. Doorgeven aan Solutions. */
   actie?: { label: string; url: string; body: Record<string, unknown>; klaar: string } | null
 }
-export type OpvolgGroep = { key: 'aanvragen' | 'contracten' | 'tegentekenen' | 'facturen' | 'mails' | 'meetings' | 'projecten' | 'content' | 'onderhoud' | 'opleveringen' | 'offertes' | 'verlengen' | 'levering' | 'shoots' | 'sparren' | 'medewerkers' | 'klantcall' | 'werkopdrachten'; titel: string; totaal: number; items: OpvolgItem[]; alles: string; leeg: string }
+export type OpvolgGroep = { key: 'aanvragen' | 'contracten' | 'tegentekenen' | 'facturen' | 'mails' | 'meetings' | 'projecten' | 'content' | 'onderhoud' | 'opleveringen' | 'offertes' | 'verlengen' | 'levering' | 'shoots' | 'shootplan' | 'sparren' | 'medewerkers' | 'klantcall' | 'werkopdrachten'; titel: string; totaal: number; items: OpvolgItem[]; alles: string; leeg: string }
 
 const OPVOLG_MAX = 5
 const dagKort = (d: string) => new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
@@ -540,6 +573,7 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
     mag('offertes') ? opvolgOffertes() : null,
     mag('ngs_levering') || mag('nextgensolutions') ? opvolgLevering() : null,
     mag('content') || mag('shoots') ? opvolgKwartaalShoots() : null,
+    mag('shoots') ? opvolgShootplan() : null,
     mag('meetings') ? opvolgSparren() : null,
   ])
   const lijst = groepen.filter((g): g is OpvolgGroep => !!g)
@@ -737,20 +771,32 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
   async function opvolgMeetings(): Promise<OpvolgGroep | null> {
     try {
       const nuIso = new Date().toISOString()
+      // 8 dec 2026: de komende 60, zodat een meeting waarvan de klant nog geen mail kreeg
+      // (uitnodiging niet vertrokken, niemand van de klant genodigd) altijd bovenaan staat.
+      const { klantMailStand, KLANT_MAIL_OPEN } = await import('@/lib/meetings/model')
       const [km, sa] = await Promise.all([
-        opBedrijf(admin.from('klant_meetings').select('id, titel, klant_naam, starts_at, client_id', { count: 'exact' }).eq('status', 'ingepland').gte('starts_at', nuIso)).order('starts_at').limit(OPVOLG_MAX),
+        opBedrijf(admin.from('klant_meetings').select('id, titel, klant_naam, starts_at, client_id, status, google_status, meet_url, clickup_status, herinnering_aan, uitnodiging_status, bevestiging_status, klant_ontvangers', { count: 'exact' }).eq('status', 'ingepland').gte('starts_at', nuIso)).order('starts_at').limit(60),
         strikt ? Promise.resolve({ data: [], count: 0 }) : admin.from('sales_appointments').select('id, titel, starts_at', { count: 'exact' }).eq('status', 'scheduled').gte('starts_at', nuIso).order('starts_at').limit(OPVOLG_MAX),
       ])
+      type Km = { id: string; titel: string; klant_naam: string | null; starts_at: string; client_id: string | null; klant_ontvangers: unknown[] | null } & import('@/lib/meetings/model').MeetingStatusVelden
+      const kmRijen = (km.data ?? []) as Km[]
+      const gemaild = new Set<string>()
+      if (kmRijen.length) {
+        const { data: mails } = await admin.from('email_messages').select('related_id').eq('kind', 'meeting_mail').eq('status', 'sent').in('related_id', kmRijen.map((m) => m.id))
+        for (const x of (mails ?? []) as { related_id: string }[]) gemaild.add(x.related_id)
+      }
+      const geenMail = (m: Km) => { const st = klantMailStand(m, gemaild.has(m.id) ? 1 : 0); return st.soort === 'open' ? KLANT_MAIL_OPEN[st.waarom] : null }
       const items = [
-        ...((km.data ?? []) as { id: string; titel: string; klant_naam: string | null; starts_at: string; client_id: string | null }[]).map((m) => ({ id: m.id, titel: [m.klant_naam, m.titel].filter(Boolean).join(' · '), starts: m.starts_at, href: `/admin/meetings?meeting=${m.id}`, klant: m.klant_naam, client_id: m.client_id })),
-        ...((sa.data ?? []) as { id: string; titel: string | null; starts_at: string }[]).map((a) => ({ id: a.id, titel: a.titel || 'Leadafspraak', starts: a.starts_at, href: '/admin/meetings?tab=agenda', klant: null, client_id: null })),
-      ].sort((a, b) => a.starts.localeCompare(b.starts)).slice(0, OPVOLG_MAX)
+        ...kmRijen.map((m) => ({ id: m.id, titel: [m.klant_naam, m.titel].filter(Boolean).join(' · '), starts: m.starts_at, href: `/admin/meetings?meeting=${m.id}`, klant: m.klant_naam, client_id: m.client_id, geenMail: geenMail(m) })),
+        ...((sa.data ?? []) as { id: string; titel: string | null; starts_at: string }[]).map((a) => ({ id: a.id, titel: a.titel || 'Leadafspraak', starts: a.starts_at, href: '/admin/meetings?tab=agenda', klant: null, client_id: null, geenMail: null as string | null })),
+      ].sort((a, b) => Number(!!b.geenMail) - Number(!!a.geenMail) || a.starts.localeCompare(b.starts)).slice(0, OPVOLG_MAX)
       const vandaag = vandaagBrussel()
       return {
         key: 'meetings', titel: 'Komende meetings', totaal: (km.count ?? 0) + (sa.count ?? 0), alles: '/admin/meetings', leeg: 'Geen meetings meer ingepland.',
         items: items.map((m) => ({
-          id: m.id, titel: m.titel, sub: null, href: m.href, dringend: new Date(m.starts).toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' }) === vandaag,
-          label: meetingLabel(m.starts, vandaag), nieuweTaak: teamTaak('meetings', m.id, ['Meeting voorbereiden', 'Agenda doorsturen'], m.klant, m.client_id),
+          id: m.id, titel: m.titel, sub: m.geenMail, href: m.href, dringend: !!m.geenMail || new Date(m.starts).toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' }) === vandaag,
+          label: m.geenMail ? teDoen(vandaag, vandaag) : meetingLabel(m.starts, vandaag),
+          nieuweTaak: teamTaak('meetings', m.id, m.geenMail ? ['Klant mailen over de meeting', 'Meeting voorbereiden'] : ['Meeting voorbereiden', 'Agenda doorsturen'], m.klant, m.client_id),
         })),
       }
     } catch { return null }
@@ -914,6 +960,31 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
           href: `/admin/shoots/nieuw?klant=${r.client_id}`, dringend: true,
           label: teDoen(r.tegen, vandaag),
           nieuweTaak: teamTaak('shoots', r.client_id, ['Shoot vastleggen met de klant', 'Klant bellen voor een shootdatum'], r.klant, r.client_id),
+        })),
+      }
+    } catch { return null }
+  }
+
+  /**
+   * Shootplan nog niet verstuurd (8 dec 2026): een geplande shoot die nog komt,
+   * met mensen bij "Wie is erbij" die het plan nog niet kregen. Tegen de dag na
+   * het aanmaken, zeker 3 dagen voor de shoot; binnen 3 dagen = dringend.
+   * Versturen blijft een klik in de Shoot planner (voorbeeld + bevestiging).
+   */
+  async function opvolgShootplan(): Promise<OpvolgGroep | null> {
+    if (!past(MEDIA)) return null
+    try {
+      const [{ shootsNietVerstuurd }, { namenLijst, verstuurDeadline, verstuurDringend }] = await Promise.all([import('@/lib/shoots/server'), import('@/lib/shoots/verstuurd')])
+      const lijst = await shootsNietVerstuurd(admin, vandaag)
+      if (!lijst.length) return null
+      return {
+        key: 'shootplan', titel: 'Shootplan versturen', totaal: lijst.length, alles: '/admin/shoots', leeg: 'Elk shootplan is verstuurd.',
+        items: lijst.slice(0, OPVOLG_MAX).map((r) => ({
+          id: r.id, titel: r.titel || `Shoot ${r.klant ?? ''}`.trim(),
+          sub: `Shoot op ${dagKort(r.datum)} · ${r.soort === 'niemand' ? 'nog naar niemand verstuurd' : `nog niet naar ${namenLijst(r.open)}`}`.slice(0, 90),
+          href: `/admin/shoots/${r.id}?versturen=1`, dringend: verstuurDringend(r.datum, vandaag),
+          label: teDoen(verstuurDeadline(brusselDag(r.aangemaakt), r.datum), vandaag),
+          nieuweTaak: teamTaak('shootplan', r.id, ['Shootplan versturen'], r.klant, r.client_id),
         })),
       }
     } catch { return null }

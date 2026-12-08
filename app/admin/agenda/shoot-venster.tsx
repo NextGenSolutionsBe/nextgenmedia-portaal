@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { Aperture, Check, ExternalLink, ListTree, Loader2, ScrollText, Users } from 'lucide-react'
+import { Aperture, Check, ExternalLink, ListTree, Loader2, ScrollText, Send, Users } from 'lucide-react'
 import { Modal } from '@/app/admin/materiaal/dialogen'
 import { AdresLink } from '@/components/admin/adres-invoer'
 import type { Item } from '@/lib/agenda/model'
@@ -16,6 +16,7 @@ import { VinkKnop, useScriptVinken } from '@/components/shoots/scripts'
 import { actie, WieKiezer, focusRing, type BoomData } from './gedeeld'
 import { KLAAR_STIJL } from './kalender'
 import { LijstKeuze } from './extra'
+import { moetVersturen, verstuurStand, verstuurZin } from '@/lib/shoots/verstuurd'
 
 const tijd = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' }) : '')
 const dagTekst = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Brussels' }) : '')
@@ -27,6 +28,8 @@ export function ShootVenster({ item, boom, onSluit, onKlaar, onVeranderd }: {
   onVeranderd: () => void
 }) {
   const [shoot, setShoot] = useState<Shoot | null>(null)
+  // Naar wie het shootplan al ging (8 dec 2026): nog niet = een duidelijke regel met Versturen.
+  const [verzondenNaar, setVerzondenNaar] = useState<string[] | null>(null)
   const [wie, setWie] = useState<string[]>(item.toegewezen)
   const [bezig, setBezig] = useState(false)
   // De lijst in de agenda (3 dec 2026): de shoot krijgt de kleur van die lijst.
@@ -40,7 +43,9 @@ export function ShootVenster({ item, boom, onSluit, onKlaar, onVeranderd }: {
   useEffect(() => {
     let weg = false
     fetch(`/api/admin/shoots/${item.id}`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null)).then((j) => { if (!weg && j?.shoot) { setShoot(j.shoot as Shoot); setOpnames((j.shoot as Shoot).opnames ?? {}) } }).catch(() => null)
+      .then((r) => (r.ok ? r.json() : null)).then((j) => {
+        if (!weg && j?.shoot) { setShoot(j.shoot as Shoot); setOpnames((j.shoot as Shoot).opnames ?? {}); setVerzondenNaar(((j.verzonden ?? []) as { email: string | null }[]).map((v) => v.email ?? '').filter(Boolean)) }
+      }).catch(() => null)
     return () => { weg = true }
   }, [item.id])
   useEffect(() => { setWie(item.toegewezen) }, [item.toegewezen])
@@ -97,6 +102,16 @@ export function ShootVenster({ item, boom, onSluit, onKlaar, onVeranderd }: {
         )}
         {!mag && <span className="text-xs text-gray-500">Enkel wie shoots mag aanpassen, kan afvinken.</span>}
       </div>
+      {shoot && verzondenNaar && (() => {
+        const st = verstuurStand(shoot, verzondenNaar, new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' }))
+        return moetVersturen(st) ? (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 flex items-center gap-2.5 flex-wrap" role="status">
+            <Send className="h-4 w-4 text-amber-800 shrink-0" aria-hidden />
+            <span className="text-sm font-medium text-amber-950 flex-1 min-w-[12rem]">{verstuurZin(st)}</span>
+            <a href={`/admin/shoots/${item.id}?terug=agenda&versturen=1`} className="btn-primary text-sm">Shootplan versturen</a>
+          </div>
+        ) : null
+      })()}
       {klaar && item.afgerond_op && (
         <p className="text-xs text-gray-500">Completed{item.afgerond_door ? ` door ${item.afgerond_door}` : ''} op {new Date(item.afgerond_op).toLocaleString('nl-BE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Brussels' })}</p>
       )}

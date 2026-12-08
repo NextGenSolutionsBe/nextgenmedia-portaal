@@ -217,10 +217,13 @@ export function WeekKalender({ dagen, shoots, vandaag, magToevoegen }: { dagen: 
                   return (
                     <Link key={s.id} href={`/admin/shoots/${s.id}`} prefetch={false} data-shoot
                       onPointerDown={(e) => e.stopPropagation()}
-                      title={[shootNaam(s), tijdBereik(s.start, s.einde)].filter(Boolean).join(' · ')}
+                      title={[shootNaam(s), tijdBereik(s.start, s.einde), (s.nogTeVersturen ?? 0) > 0 ? 'Shootplan nog niet verstuurd' : null].filter(Boolean).join(' · ')}
                       className={`absolute z-10 rounded-md border-l-[3px] shadow-sm overflow-hidden px-1.5 py-1 text-[11px] leading-tight hover:shadow-md hover:z-30 cursor-pointer ${kleur(s)}`}
                       style={{ top: (s.top / 60) * PX + 1, height: Math.max(hoog - 2, 18), left: `calc(${(l.baan / l.banen) * 100}% + 2px)`, width: `calc(${100 / l.banen}% - 4px)` }}>
-                      <div className="font-semibold tabular-nums truncate">{tijdBereik(s.start, s.einde)}</div>
+                      <div className="font-semibold tabular-nums truncate flex items-center gap-1">
+                        {(s.nogTeVersturen ?? 0) > 0 && <span className="h-2 w-2 rounded-full bg-amber-500 shrink-0" aria-label="Shootplan nog niet verstuurd" />}
+                        {tijdBereik(s.start, s.einde)}
+                      </div>
                       {hoog >= 34 && <div className="truncate">{s.klant ?? shootNaam(s)}</div>}
                       {hoog >= 50 && s.titel && <div className="truncate text-gray-500">{s.titel}</div>}
                     </Link>

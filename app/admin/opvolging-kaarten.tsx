@@ -14,7 +14,7 @@ import { NieuweTaak } from '@/components/admin/clickup-taken'
 // namen en per regel wanneer het moet gebeuren. Elke regel kan een taak krijgen
 // (ClickUp en Taken in de app); dan telt de datum van die taak.
 const ICOON: Record<OpvolgGroep['key'], React.ElementType> = {
-  aanvragen: Inbox, contracten: FileText, tegentekenen: PenLine, meetings: CalendarClock, projecten: KanbanSquare, content: MessageSquare, onderhoud: Wrench, opleveringen: PackageCheck, offertes: Send, facturen: Receipt, mails: Mail, verlengen: RefreshCw, levering: Hammer, shoots: Camera, sparren: MessagesSquare, medewerkers: Users, klantcall: PhoneCall, werkopdrachten: ClipboardList,
+  aanvragen: Inbox, contracten: FileText, tegentekenen: PenLine, meetings: CalendarClock, projecten: KanbanSquare, content: MessageSquare, onderhoud: Wrench, opleveringen: PackageCheck, offertes: Send, facturen: Receipt, mails: Mail, verlengen: RefreshCw, levering: Hammer, shoots: Camera, shootplan: Send, sparren: MessagesSquare, medewerkers: Users, klantcall: PhoneCall, werkopdrachten: ClipboardList,
 }
 
 const TOON: Record<LabelToon, string> = {

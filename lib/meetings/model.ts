@@ -393,6 +393,31 @@ export function stapUitnodiging(m: MeetingStatusVelden): StapWeergave {
   if (m.uitnodiging_status === 'mislukt' || m.google_status === 'fout') return { label: 'Uitnodiging niet verstuurd', toon: 'fout' }
   return { label: 'Uitnodiging wacht', toon: 'bezig' }
 }
+/**
+ * Kreeg de klant al een mail over deze meeting? (8 dec 2026) De uitnodiging
+ * vertrekt vanzelf bij het inplannen (met datum, Meet-link of adres en een
+ * agendabestand), dus "Mail deelnemers" is een extra. Dit is het vangnet als de
+ * uitnodiging niet vertrok of er niemand van de klant bij de genodigden staat.
+ */
+export type KlantMailStand =
+  | { soort: 'niet_nodig' }
+  | { soort: 'ok'; via: 'uitnodiging' | 'bevestiging' | 'mail' }
+  | { soort: 'wacht' }
+  | { soort: 'open'; waarom: 'mislukt' | 'geen_genodigden' }
+export function klantMailStand(m: MeetingStatusVelden & { klant_ontvangers?: unknown[] | null; client_id?: string | null }, mailsVerstuurd = 0): KlantMailStand {
+  if (m.status === 'geannuleerd') return { soort: 'niet_nodig' }
+  if (mailsVerstuurd > 0) return { soort: 'ok', via: 'mail' }
+  if (!(m.klant_ontvangers ?? []).length) return m.client_id ? { soort: 'open', waarom: 'geen_genodigden' } : { soort: 'niet_nodig' }
+  const s = stapUitnodiging(m)
+  if (s.toon === 'ok') return { soort: 'ok', via: m.uitnodiging_status === 'in_bevestiging' ? 'bevestiging' : 'uitnodiging' }
+  if (s.toon === 'fout') return { soort: 'open', waarom: 'mislukt' }
+  return { soort: 'wacht' }
+}
+export const KLANT_MAIL_OPEN: Record<'mislukt' | 'geen_genodigden', string> = {
+  mislukt: 'De uitnodiging is niet vertrokken. De klant kreeg nog geen mail over deze meeting.',
+  geen_genodigden: 'Er staat niemand van de klant bij de genodigden. De klant kreeg nog geen mail over deze meeting.',
+}
+
 export function stapClickup(m: MeetingStatusVelden): StapWeergave {
   if (m.clickup_status === 'ok') return { label: m.status === 'geannuleerd' ? 'ClickUp afgesloten' : 'In ClickUp', toon: m.status === 'geannuleerd' ? 'neutraal' : 'ok' }
   if (m.clickup_status === 'overgeslagen') return { label: 'ClickUp overgeslagen', toon: 'neutraal' }
