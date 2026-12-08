@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
 import {
   Plus, Loader2, Video, Check, AlertTriangle, Clock, Minus, Copy, RotateCcw, Pencil, Ban, X, Users,
-  ChevronRight, CalendarDays, ShieldCheck, ArrowLeft, MapPin,
+  ChevronRight, CalendarDays, ShieldCheck, ArrowLeft, MapPin, Mail,
 } from 'lucide-react'
 import { INP } from '@/app/admin/instellingen/ui'
 import { Modal, focusRing } from '@/app/admin/materiaal/dialogen'
@@ -20,7 +20,7 @@ import { STATUS_LABEL as SPAR_STATUS, sessieVoorbij } from '@/lib/sparrapport/mo
 import {
   DUUR_OPTIES, STANDAARD_TIJDZONE, TIJDZONE_OPTIES, valideerMeeting, kiesHerinnering, herinneringsMail, datumKort, datumLang, uur, dag,
   duurMinuten, wanneer, tijdzoneLabel, naamZonderKlant, ANTWOORD_LABEL, waarTekst, MAX_LOCATIE, KANTOOR,
-  stapAgenda, stapMeet, stapUitnodiging, stapHerinnering, momentLabel, isEmail, type Persoon, type StapWeergave, type Toon,
+  stapAgenda, stapMeet, stapUitnodiging, stapHerinnering, momentLabel, isEmail, klantMailStand, KLANT_MAIL_OPEN, type Persoon, type StapWeergave, type Toon,
 } from '@/lib/meetings/model'
 import { deelnemersMetTeam, teamOpAfspraak, zonderTeam, type TeamLid } from '@/lib/agenda/afspraak-team'
 import type { PipelineKeuze } from '@/lib/agenda/pipeline'
@@ -354,7 +354,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
         const j = await api<{ meeting: Meeting; herhaald?: boolean; herinneringFout?: string | null }>('/api/admin/meetings', {
           method: 'POST', body: JSON.stringify({ aanvraag_sleutel: sleutel, agenda_id: agendaId, organisator_naam: organisator, toch_inplannen: tochInplannen, controleer_vrij: !!controleerVrij, toch_conflict: tochConflict, ...invoer, ...koppel }),
         })
-        onKlaar(j.meeting, j.herhaald ? 'Deze meeting stond al ingepland.' : j.herinneringFout ? `Ingepland, maar de herinnering kon niet gepland worden: ${j.herinneringFout}` : j.meeting.uitnodiging_via === 'app' && j.meeting.uitnodiging_status === 'mislukt' ? `Ingepland, maar de uitnodiging is niet vertrokken: ${j.meeting.uitnodiging_fout ?? 'onbekende fout'}` : j.meeting.uitnodiging_via === 'app' ? 'Meeting ingepland en uitnodiging verstuurd.' : 'Meeting ingepland. Google stuurt de uitnodiging.')
+        onKlaar(j.meeting, j.herhaald ? 'Deze meeting stond al ingepland.' : j.herinneringFout ? `Ingepland, maar de herinnering kon niet gepland worden: ${j.herinneringFout}` : j.meeting.uitnodiging_via === 'app' && j.meeting.uitnodiging_status === 'mislukt' ? `Ingepland, maar de uitnodiging is niet vertrokken: ${j.meeting.uitnodiging_fout ?? 'onbekende fout'}` : !(j.meeting.klant_ontvangers ?? []).length ? 'Meeting ingepland. Er staat niemand bij de genodigden, dus niemand kreeg een uitnodiging.' : j.meeting.uitnodiging_via === 'app' ? `Meeting ingepland. De uitnodiging ging per mail naar ${(j.meeting.uitnodiging_naar ?? []).join(', ') || 'de genodigden'}.` : 'Meeting ingepland. Google stuurt de uitnodiging.')
       }
     } catch (e) {
       if (e instanceof ApiFout && e.status === 409 && e.data.bestaand) { setDubbel(e.data.bestaand as Meeting); return }
@@ -848,6 +848,7 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
   const kan = opties.rechten.aanpassen
   const actief = m.status === 'ingepland'
   const komend = new Date(m.starts_at).getTime() > Date.now()
+  const mailStand = klantMailStand(m, (d.mails ?? []).filter((x) => x.status === 'sent').length)
   const h = m.herinnering
   const antwoordVan = (email: string) => d.antwoorden?.find((a) => a.email.toLowerCase() === email.toLowerCase())?.antwoord
   const knop = (sleutel: string, tekst: string, body: Record<string, unknown>, ok: string) => kan && (
@@ -880,6 +881,20 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
       {verplaats && <NaarBody><VerplaatsVenster m={m} onSluit={() => setVerplaats(false)} onKlaar={(n, melding) => { if (melding) toast.success(melding); setVerplaats(false); laad(); onVeranderd() }} /></NaarBody>}
       {m.google_status !== 'ok' && actief && (
         <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">Niet ingepland in Google Agenda. Er is (nog) geen uitnodiging verstuurd. Probeer de agenda-stap opnieuw of annuleer de meeting.</p>
+      )}
+      {/* Kreeg de klant al een mail? (8 dec 2026) De uitnodiging vertrekt vanzelf; staat er iets open, dan luid en met één knop. */}
+      {actief && komend && mailStand.soort === 'open' && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 flex items-center gap-2.5 flex-wrap" role="alert">
+          <Mail className="h-4 w-4 text-amber-800 shrink-0" aria-hidden />
+          <span className="text-sm font-medium text-amber-950 flex-1 min-w-[12rem]">{KLANT_MAIL_OPEN[mailStand.waarom]}</span>
+          {kan && <MailComposer context={{ type: 'meeting', meetingId: m.id }} label="Mail opstellen" className={`btn-primary text-sm ${focusRing}`} onSent={() => { laad(); onVeranderd() }} />}
+        </div>
+      )}
+      {actief && komend && mailStand.soort === 'ok' && mailStand.via === 'uitnodiging' && m.uitnodiging_op && (
+        <p className="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-900 flex items-start gap-2">
+          <Check className="h-4 w-4 mt-0.5 shrink-0" aria-hidden />
+          <span>De uitnodiging ging per mail naar {(m.uitnodiging_naar ?? []).join(', ') || 'de genodigden'} op {datumKort(m.uitnodiging_op)} om {uur(m.uitnodiging_op)}, met {m.vorm === 'locatie' ? 'het adres' : 'de Meet-link'} en een agendabestand. Een extra mail hoeft niet.</span>
+        </p>
       )}
       <div className="text-sm flex items-center gap-1.5 text-gray-700">{m.vorm === 'locatie' ? <MapPin className="h-4 w-4" aria-hidden /> : <Video className="h-4 w-4" aria-hidden />}{m.vorm === 'locatie' ? (m.met_meet ? 'Op locatie, met Google Meet-link' : 'Op locatie') : 'Online via Google Meet'}</div>
       {m.vorm === 'locatie' && m.locatie && (
@@ -961,15 +976,15 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
           </>,
           actief && h?.status === 'mislukt' ? knop('herinnering', 'Nu opnieuw versturen', { actie: 'herinnering_opnieuw' }, 'Herinnering opnieuw verstuurd.')
             : actief && komend && m.google_status === 'ok' && m.herinnering_aan && (!h || h.status === 'geannuleerd') && kiesHerinnering(m.starts_at) ? knop('plan', 'Herinnering plannen', { actie: 'opnieuw', stap: 'herinnering' }, 'Herinnering gepland.') : null)}
-        {rij('Mail deelnemers',
-          (d.mails ?? []).some((x) => x.status === 'sent') ? { label: 'Mail verstuurd', toon: 'ok' } : (d.mails ?? []).some((x) => x.status === 'error') ? { label: 'Mail mislukt', toon: 'fout' } : { label: 'Nog geen mail', toon: 'neutraal' },
+        {rij('Extra mail',
+          (d.mails ?? []).some((x) => x.status === 'sent') ? { label: 'Mail verstuurd', toon: 'ok' } : (d.mails ?? []).some((x) => x.status === 'error') ? { label: 'Mail mislukt', toon: 'fout' } : mailStand.soort === 'ok' ? { label: 'Niet nodig', toon: 'neutraal' } : { label: 'Nog geen mail', toon: 'neutraal' },
           <>
             {(d.mails ?? []).map((x) => (
               <p key={x.id} className={`text-xs ${x.status === 'error' ? 'text-red-700' : 'text-gray-600'}`}>
                 {datumKort(x.created_at)} {uur(x.created_at)} · {x.status === 'sent' ? 'verstuurd' : x.status === 'error' ? `mislukt${x.error ? `: ${x.error}` : ''}` : 'bezig'} · naar {x.to_email}{x.from_email ? ` · van ${x.from_email}` : ''}
               </p>
             ))}
-            {!(d.mails ?? []).length && <p className="text-xs text-gray-500">Stel een mail op met de datum, {m.vorm === 'locatie' ? 'het adres' : 'de Meet-link'} en een korte briefing. Vertrekt vanuit info@nextgenmedia.be, pas na je klik op Versturen.</p>}
+            {!(d.mails ?? []).length && <p className="text-xs text-gray-500">{mailStand.soort === 'ok' ? 'De uitnodiging ging al naar de genodigden. Wil je nog een briefing of extra uitleg sturen, stel hier een mail op.' : `Stel een mail op met de datum, ${m.vorm === 'locatie' ? 'het adres' : 'de Meet-link'} en een korte briefing.`} Vertrekt vanuit info@nextgenmedia.be, pas na je klik op Versturen.</p>}
           </>,
           kan && actief ? <MailComposer context={{ type: 'meeting', meetingId: m.id }} label="Mail opstellen" className={`btn-secondary !px-2.5 !py-1 text-xs ${focusRing}`} onSent={() => { laad() }} /> : null)}
         {rij('Gsm-melding', stapGsm(m, d.gsmLive),

@@ -61,7 +61,9 @@ export type Shoot = ShootPlan & {
 }
 
 /** Een shoot in de kalender of de lijst met komende shoots. */
-export type ShootKort = Pick<Shoot, 'id' | 'client_id' | 'klant' | 'titel' | 'datum' | 'status' | 'start' | 'einde'> & { locaties: string[]; punten: number; mensen: number; verstuurd: string | null; tijd?: ShootTijd }
+export type ShootKort = Pick<Shoot, 'id' | 'client_id' | 'klant' | 'titel' | 'datum' | 'status' | 'start' | 'einde'> & { locaties: string[]; punten: number; mensen: number; verstuurd: string | null; tijd?: ShootTijd
+  /** Hoeveel mensen bij "Wie is erbij" het shootplan nog niet kregen (8 dec 2026); 0 = niets te doen. */
+  nogTeVersturen?: number }
 
 export const LEEG_PLAN: ShootPlan = {
   titel: '', datum: '', status: 'gepland', doel: '', locaties: [], programma: [], betrokkenen: [], paklijst: [], shotlist: [], praktisch: '', briefing: '', scripts: [],
