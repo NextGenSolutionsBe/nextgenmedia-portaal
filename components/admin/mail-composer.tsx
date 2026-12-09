@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Mail, X, Loader2, Send, CheckCircle2, AlertTriangle } from 'lucide-react'
 import { renderTemplate, type MailVars } from '@/lib/email-render'
 import { DEFAULT_TEMPLATES } from '@/lib/email-templates-defaults'
-import { MERK_STIJL, MAIL_MERKEN, merkStijl, zetMerkGegevens, type MailMerk, type MerkGegevens } from '@/lib/merk-mail'
+import { MERK_STIJL, MAIL_MERKEN, merkStijl, zetMerkGegevens, wisselMerkInTekst, isMailMerk, type MailMerk, type MerkGegevens } from '@/lib/merk-mail'
 import { NGM } from '@/lib/ngm-merk'
 import { NGS } from '@/lib/ngs-merk'
 import { zonderLosseLink } from '@/lib/email-html'
@@ -100,7 +100,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
   const [kopieInfo, setKopieInfo] = useState(true)
   // Algemeen contract: de huidige PDF (met de handtekeningen) als bijlage meesturen.
   const [bijlage, setBijlage] = useState(true)
-  // Huisstijl van de mail: NextGenMedia (woud en zonnegeel) of NextGenSolutions (blauw). Meetingmails vertrekken altijd van NextGenMedia.
+  // Huisstijl van de mail: NextGenMedia (woud en zonnegeel) of NextGenSolutions (blauw). Bij elke mail te kiezen (9 dec 2026).
   const [merk, setMerk] = useState<MailMerk>('nextgenmedia')
   // Projectkaart: klant, contract (voor de herinnering via de contractroute) en het beste adres per soort voorstel.
   const [project, setProject] = useState<{ client_id: string | null; contract_id: string | null; adressen: { contract: string | null; offerte: string | null; klant: string | null } } | null>(null)
@@ -121,12 +121,13 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
     }).catch(() => null)
     return () => { weg = true }
   }, [])
-  const stijl = merkStijl(context.type === 'meeting' ? 'nextgenmedia' : merk)
-  // Wisselen van merk past ook de merknaam in onderwerp en tekst aan ("Met vriendelijke groet, NextGenMedia").
+  const stijl = merkStijl(merk)
+  // Wisselen van merk past ook de merknaam, het algemene adres en de website in onderwerp, tekst en knop aan
+  // ("Met vriendelijke groet, Bram, NextGenSolutions"); persoonlijke adressen blijven staan.
   const kiesMerk = (m: MailMerk) => {
     if (m === merk) return
-    const oud = new RegExp(MERK_STIJL[merk].naam, 'g'), nieuw = MERK_STIJL[m].naam
-    setSubject((x) => x.replace(oud, nieuw)); setBody((x) => x.replace(oud, nieuw)); setMerk(m)
+    const w = (x: string) => wisselMerkInTekst(x, merk, m)
+    setSubject(w); setBody(w); setCtaText(w); setMerk(m)
   }
   // Oplevering: alle accounts van de klant om uit te kiezen ("Alle gebruikers"), plus vrije adressen. Eén mail per persoon.
   const [ontvangers, setOntvangers] = useState<Ontvanger[] | null>(null)
@@ -300,6 +301,8 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
           setSubject(j.voorstel.onderwerp); setBody(j.voorstel.tekst)
           setCtaText(j.voorstel.ctaTekst ?? ''); setCtaLink(j.voorstel.ctaLink ?? '')
           setAfzender(j.afzender)
+          // Huisstijl volgt het bedrijf van de meeting; wisselen blijft kunnen.
+          if (isMailMerk(j.merk)) setMerk(j.merk)
         } else {
           setToEmail(context.toEmail ?? '')
         }
@@ -387,7 +390,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
       if (context.type === 'meeting') {
         res = await fetch(`/api/admin/meetings/${context.meetingId}/mail`, {
           method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ aan: toEmail, onderwerp: subject, tekst: body, cta_tekst: ctaText || null, cta_link: ctaLink || null, verzend_sleutel: sleutel, kopie_info: kopieInfo }),
+          body: JSON.stringify({ aan: toEmail, onderwerp: subject, tekst: body, cta_tekst: ctaText || null, cta_link: ctaLink || null, verzend_sleutel: sleutel, kopie_info: kopieInfo, merk }),
         })
       } else if (context.type === 'algemeen_contract') {
         res = await fetch(`/api/admin/algemene-contracten/${context.contractId}/mail`, {
@@ -397,7 +400,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
       } else if (context.type === 'ngs_rapport') {
         res = await fetch(`/api/admin/nextgensolutions/deals/${context.dealId}/rapport`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ to_email: toEmail, subject, body, cta_text: ctaText || null, verzend_sleutel: sleutel }),
+          body: JSON.stringify({ to_email: toEmail, subject, body, cta_text: ctaText || null, verzend_sleutel: sleutel, merk }),
         })
       } else if (context.type === 'offerte') {
         res = await fetch(`/api/admin/offertes/${context.offerteId}/send-mail`, {
@@ -501,7 +504,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
             <CheckCircle2 className="h-10 w-10 text-green-500 mx-auto" />
             <p className="text-sm font-medium">{meer && verstuurdAan.length > 1 ? `Mail verstuurd naar ${verstuurdAan.length} personen` : `Mail verstuurd naar ${toEmail}`}</p>
             {meer && verstuurdAan.length > 1 && <p className="text-xs text-gray-600">{verstuurdAan.join(', ')}. Elk kreeg een eigen mail; ze staan in het E-mail Center.</p>}
-            {context.type === 'meeting' && afzender && <p className="text-xs text-gray-600">Vanaf {afzender.van}{kopieInfo ? ', met een kopie in de mailbox van info@nextgenmedia.be' : ''}. Staat in het E-mail Center.</p>}
+            {context.type === 'meeting' && afzender && <p className="text-xs text-gray-600">Vanaf {merk === 'nextgenmedia' ? afzender.van : MERK_STIJL[merk].van}{kopieInfo ? ', met een kopie in de mailbox van info@nextgenmedia.be' : ''}. Staat in het E-mail Center.</p>}
             <button onClick={onClose} className="btn-primary">Sluiten</button>
           </div>
         ) : loadingCtx ? (
@@ -512,7 +515,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
             {uitleg && <div className="text-xs text-gray-700 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">{uitleg}</div>}
             {context.type === 'meeting' && afzender && (
               afzender.ok
-                ? <div className="text-xs text-gray-600"><span className="font-medium text-gray-700">Van:</span> {afzender.van}</div>
+                ? <div className="text-xs text-gray-600"><span className="font-medium text-gray-700">Van:</span> {merk === 'nextgenmedia' ? afzender.van : MERK_STIJL[merk].van}</div>
                 : <div className="text-sm text-red-700 bg-red-50 border border-red-100 rounded-lg px-3 py-2" role="alert">Versturen kan nu niet: {afzender.fout}</div>
             )}
             {isShoot && shootNog.length > 0 && (
@@ -561,19 +564,17 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
                 </select>
               </div>
             )}
-            {context.type !== 'meeting' && (
-              <div>
-                <span className="block text-xs font-medium text-gray-600 mb-1">Huisstijl</span>
-                <div className="inline-flex rounded-lg border border-gray-200 p-0.5">
-                  {MAIL_MERKEN.map((m) => (
-                    <button key={m} type="button" onClick={() => kiesMerk(m)}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs transition-colors ${merk === m ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-50'}`}>
-                      <span className="h-2.5 w-2.5 rounded-full border border-black/10" style={{ background: MERK_STIJL[m].kleur }} />{MERK_STIJL[m].naam}
-                    </button>
-                  ))}
-                </div>
+            <div>
+              <span className="block text-xs font-medium text-gray-600 mb-1">Huisstijl</span>
+              <div className="inline-flex rounded-lg border border-gray-200 p-0.5">
+                {MAIL_MERKEN.map((m) => (
+                  <button key={m} type="button" onClick={() => kiesMerk(m)}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs transition-colors ${merk === m ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-50'}`}>
+                    <span className="h-2.5 w-2.5 rounded-full border border-black/10" style={{ background: MERK_STIJL[m].kleur }} />{MERK_STIJL[m].naam}
+                  </button>
+                ))}
               </div>
-            )}
+            </div>
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Onderwerp</label>
               <input className={inp} value={subject} onChange={(e) => setSubject(e.target.value)} />

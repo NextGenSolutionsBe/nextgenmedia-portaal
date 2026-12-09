@@ -85,3 +85,24 @@ export function merkStijl(m: unknown): MerkStijl {
     voettekst: typeof g.voettekst === 'string' && g.voettekst.trim() ? g.voettekst.trim().slice(0, 300) : null,
   }
 }
+
+const regexVan = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * Een mail van het ene merk naar het andere zetten (keuze Huisstijl in de MailComposer):
+ * de merknaam ("NextGenMedia", ook "NextGen Media"), het algemene adres (info@…) en de
+ * website. Persoonlijke adressen (bram@nextgenmedia.be) blijven staan: die bestaan
+ * niet vanzelf bij het andere bedrijf.
+ */
+export function wisselMerkInTekst(tekst: string, van: MailMerk, naar: MailMerk): string {
+  if (!tekst || van === naar) return tekst
+  const a = merkStijl(van), b = merkStijl(naar)
+  const A = MERK_STIJL[van], B = MERK_STIJL[naar]
+  let uit = tekst.replace(new RegExp(`${regexVan(A.deel1)}\\s?${regexVan(A.deel2)}`, 'g'), B.naam)
+  for (const adres of new Set([A.adres, a.adres])) uit = uit.replace(new RegExp(regexVan(adres), 'gi'), b.adres)
+  // Website: enkel als ze niet in een e-mailadres staat (geen @ of letter ervoor).
+  for (const site of new Set([A.website, a.website].map((w) => w.replace(/^www\./i, '')))) {
+    uit = uit.replace(new RegExp(`(^|[^@\\w.-])((?:https?://)?(?:www\\.)?)${regexVan(site)}`, 'gi'), (_m, voor: string, pre: string) => `${voor}${pre}${b.website.replace(/^www\./i, '')}`)
+  }
+  return uit
+}

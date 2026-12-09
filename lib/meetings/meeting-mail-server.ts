@@ -1,5 +1,6 @@
 import 'server-only'
-import { sendEmail, EMAIL_FROM } from '@/lib/email'
+import { sendEmail, sendEmailMetAfzenderTerugval, resendKeyFor, EMAIL_FROM } from '@/lib/email'
+import { MERK_STIJL, isMailMerk, mailMerkVan } from '@/lib/merk-mail'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { isEmail, MAX_PERSONEN } from '@/lib/meetings/model'
 import { veiligeFout, type MeetingRij } from '@/lib/meetings/server'
@@ -12,13 +13,17 @@ type Admin = { from: (t: string) => any }
 
 export type MeetingMailInvoer = {
   aan: unknown; onderwerp: unknown; tekst: unknown; cta_tekst?: unknown; cta_link?: unknown; verzend_sleutel: unknown; kopie_info?: unknown
+  /** Huisstijl gekozen in de MailComposer; zonder = het bedrijf van de meeting. */
+  merk?: unknown
 }
 export type MeetingMailUitkomst =
   | { ok: true; id: string; verstuurd_op: string; van: string; provider_id: string | null; al_verstuurd?: boolean; aan: string[]; kopie: boolean }
   | { ok: false; status: number; fout: string; log_id?: string | null }
 
 /**
- * Eén mail aan de deelnemers van een meeting, vanuit info@nextgenmedia.be.
+ * Eén mail aan de deelnemers van een meeting, vanuit info@nextgenmedia.be. In de huisstijl van
+ * NextGenSolutions vertrekt ze als NextGenSolutions (zelfde terugval als elke mail van Solutions:
+ * tot nextgensolutions.be geverifieerd is, van het hoofdadres met antwoordadres info@nextgensolutions.be).
  * Controleert de inhoud en de afzender vóór er iets vertrekt; logt elke poging
  * in het E-mail Center (kind 'meeting_mail'). Dezelfde verzend_sleutel
  * verstuurt nooit twee keer.
@@ -52,11 +57,13 @@ export async function verstuurMeetingMail(admin: Admin, m: MeetingRij, b: Meetin
   if (!afzender.ok) return fout(503, afzender.fout)
 
   await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven
-  const html = buildEmailHtml({ bodyText: tekst, ctaText: ctaTekst, ctaLink })
-  const text = buildEmailText({ bodyText: tekst, ctaText: ctaTekst, ctaLink })
+  const merk = isMailMerk(b.merk) ? b.merk : mailMerkVan(m.bedrijf)
+  const van = merk === 'nextgenmedia' ? afzender.van : MERK_STIJL[merk].van
+  const html = buildEmailHtml({ bodyText: tekst, ctaText: ctaTekst, ctaLink, merk })
+  const text = buildEmailText({ bodyText: tekst, ctaText: ctaTekst, ctaLink, merk })
   const nu = () => new Date().toISOString()
   const rij = {
-    to_email: aan.join(', '), to_client_id: m.client_id, subject: onderwerp, body: tekst, html, from_email: afzender.van,
+    to_email: aan.join(', '), to_client_id: m.client_id, subject: onderwerp, body: tekst, html, from_email: van,
     kind: 'meeting_mail', audience: 'client', trigger_type: 'manual', related_id: m.id,
     sent_by: door.userId, sent_by_email: door.email, updated_at: nu(),
   }
@@ -69,10 +76,11 @@ export async function verstuurMeetingMail(admin: Admin, m: MeetingRij, b: Meetin
     logId = String(ins.id)
   }
 
-  const res = await sendEmail({ to: aan, subject: onderwerp, text, html, bcc: kopie ? [INFO_ADRES] : null, idempotencyKey: `meetingmail-${sleutel}` })
+  const opts = { to: aan, subject: onderwerp, text, html, bcc: kopie ? [INFO_ADRES] : null, idempotencyKey: `meetingmail-${sleutel}` }
+  const res = merk === 'nextgenmedia' ? await sendEmail(opts) : await sendEmailMetAfzenderTerugval({ ...opts, from: van, apiKey: resendKeyFor(merk) })
   await admin.from('email_messages').update({
     status: res.ok ? 'sent' : 'error', error: res.ok ? null : veiligeFout(res.error), provider_id: res.id ?? null, updated_at: nu(),
   }).eq('id', logId)
   if (!res.ok) return { ok: false, status: 502, fout: `Niet verstuurd: ${veiligeFout(res.error)}`, log_id: logId }
-  return { ok: true, id: logId as string, verstuurd_op: nu(), van: afzender.van, provider_id: res.id ?? null, aan, kopie }
+  return { ok: true, id: logId as string, verstuurd_op: nu(), van, provider_id: res.id ?? null, aan, kopie }
 }

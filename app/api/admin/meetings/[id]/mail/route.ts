@@ -7,11 +7,13 @@ import { leesMeeting } from '@/lib/meetings/server'
 import { meetingMailVoorstel } from '@/lib/meetings/meeting-mail'
 import { controleerAfzender } from '@/lib/meetings/afzender'
 import { verstuurMeetingMail, type MeetingMailInvoer } from '@/lib/meetings/meeting-mail-server'
+import { mailMerkVan } from '@/lib/merk-mail'
 
 export const dynamic = 'force-dynamic'
 
 /**
- * Mail aan de deelnemers van een meeting, vanuit info@nextgenmedia.be.
+ * Mail aan de deelnemers van een meeting, vanuit info@nextgenmedia.be (of NextGenSolutions,
+ * in de huisstijl die in het venster gekozen is; standaard het bedrijf van de meeting).
  *  GET  → voorstel (ontvangers, onderwerp, tekst met datum, tijdzone, Meet-link
  *         of adres, organisator en briefing), de afzender en eerdere mails
  *  PATCH → versturen, enkel na een klik op Versturen in de MailComposer. Klopt
@@ -39,7 +41,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
     const m = await leesMeeting(admin, params.id)
     if (!m || !magMeeting(r, m, 'bekijken')) return NextResponse.json({ error: 'Meeting niet gevonden' }, { status: 404 })
     const [afzender, verstuurd] = await Promise.all([controleerAfzender(), eerdere(admin, m.id)])
-    return NextResponse.json({ voorstel: meetingMailVoorstel(m), afzender, verstuurd })
+    return NextResponse.json({ voorstel: meetingMailVoorstel(m), afzender, verstuurd, merk: mailMerkVan(m.bedrijf) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err, 'meetings.mail.GET') }, { status: 500 })
   }

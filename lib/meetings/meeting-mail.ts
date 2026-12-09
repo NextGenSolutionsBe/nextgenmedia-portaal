@@ -13,6 +13,8 @@ export type MeetingVoorMail = {
   meet_url: string | null; vorm?: string | null; locatie?: string | null; met_meet?: boolean | null
   organisator_naam: string | null; organisator_email: string | null
   klant_naam: string; klant_ontvangers: Persoon[]; deelnemers: Persoon[]
+  /** Bedrijf van de meeting: de mail wordt ondertekend namens NextGenMedia of NextGenSolutions. */
+  bedrijf?: string | null
 }
 
 const naamLijst = (namen: string[]): string => (namen.length <= 1 ? namen.join('') : `${namen.slice(0, -1).join(', ')} en ${namen[namen.length - 1]}`)
@@ -40,7 +42,7 @@ export function meetingMailVoorstel(m: MeetingVoorMail): { aan: string[]; onderw
     [`Wanneer: ${datumLang(m.starts_at, tz)} om ${uur(m.starts_at, tz)} (${tijdzoneLabel(tz)}), ${duurMinuten(m.starts_at, m.ends_at)} minuten`, ...waar, organisator]
       .filter(Boolean).join('\n'),
     `Waarover gaat het?\n${m.beschrijving?.trim() || BRIEFING_PLAATSHOUDER}`,
-    `Tot dan,\n${m.organisator_naam ? `${m.organisator_naam}\n` : ''}NextGenMedia`,
+    `Tot dan,\n${m.organisator_naam ? `${m.organisator_naam}\n` : ''}${m.bedrijf === 'nextgensolutions' ? 'NextGenSolutions' : 'NextGenMedia'}`,
   ].join('\n\n')
 
   return {
