@@ -121,22 +121,6 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
   const [zicht, setZicht] = useState<number | null>(null)
   const sluitPop = useCallback(() => setPop(null), [])
   const geladen = useRef(false)
-  // De zwevende knoppen rechtsboven (meldingen, Nieuw): de bovenbalk laat er plaats voor, gemeten want hun plek hangt af van de schermbreedte.
-  const balkRef = useRef<HTMLDivElement>(null)
-  const [ruimteRechts, setRuimteRechts] = useState(0)
-  useEffect(() => {
-    if (!metTopbalk || groot) { setRuimteRechts(0); return }
-    const meet = () => {
-      const balk = balkRef.current, knoppen = document.querySelector('[data-zwevende-knoppen]')
-      if (!balk || !knoppen || window.innerWidth < 768) { setRuimteRechts(0); return }
-      const b = balk.getBoundingClientRect(), k = knoppen.getBoundingClientRect()
-      setRuimteRechts(k.bottom > b.top && k.top < b.bottom ? Math.max(0, Math.round(b.right - k.left + 12)) : 0)
-    }
-    meet()
-    const t = setTimeout(meet, 400)
-    window.addEventListener('resize', meet)
-    return () => { clearTimeout(t); window.removeEventListener('resize', meet) }
-  }, [metTopbalk, boom, toonBoom, groot])
   useEffect(() => {
     if (!groot) return
     const oud = document.body.style.overflow
@@ -469,14 +453,14 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
 
   // Niet onthouden: de agenda opent altijd op je eigen taken en meetings.
   const zetPersonen = (n: string[]) => setPersonen(n)
-  const hoogte = metTopbalk
-    ? 'h-[calc(100dvh-92px)] md:h-[calc(100dvh-72px)] md:-mt-16'
-    : 'h-[calc(100dvh-80px)] md:h-[calc(100dvh-60px)]'
+  // Sinds 9 dec 2026 neemt de bovenstrook op de computer geen plaats meer in (enkel als de timer loopt):
+  // de hoogte staat daarom in CSS (agenda-hoogte), die rekent met de strook als ze er is.
+  const hoogte = metTopbalk ? 'agenda-hoogte' : 'h-[calc(100dvh-80px)] md:h-[calc(100dvh-60px)]'
   const zetSpaces = (n: string[]) => { setSpaces(n); bewaarVoorkeur({ spaces: n }) }
   const naarGroot = (aan: boolean) => { setGroot(aan); if (aan && window.innerWidth < 1600) setToonBoom(false) }
 
   return (
-    <div className={groot ? 'fixed inset-0 z-[60] bg-[#ececec] p-2 md:p-4 flex gap-3' : `volle-breedte flex gap-3 ${hoogte} min-h-[520px]`}>
+    <div className={groot ? 'fixed inset-0 z-[60] bg-[var(--pagina)] p-2 md:p-4 flex gap-3' : `volle-breedte flex gap-3 ${hoogte} min-h-[520px]`}>
       {/* Boom: vast op de computer, als lade op de gsm */}
       {toonBoom && (
         <>
@@ -490,8 +474,8 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
       )}
 
       <section className="flex-1 min-w-0 flex flex-col gap-2 min-h-0">
-        {/* Bovenbalk (op de computer naast de zwevende knoppen rechtsboven) */}
-        <div ref={balkRef} className="flex flex-wrap items-center gap-2 md:min-h-[44px]" style={ruimteRechts ? { paddingRight: ruimteRechts } : undefined}>
+        {/* Bovenbalk */}
+        <div className="flex flex-wrap items-center gap-2 md:min-h-[44px]">
           <button type="button" onClick={() => { setToonBoom(!toonBoom); bewaarVoorkeur({ boom: !toonBoom }) }} aria-label={toonBoom ? 'Mappen verbergen' : 'Mappen tonen'} title={toonBoom ? 'Mappen verbergen' : 'Mappen tonen'} className={`order-1 h-9 w-9 shrink-0 rounded-lg border border-gray-200 bg-white flex items-center justify-center hover:border-gray-400 ${focusRing}`}><PanelLeft className="h-4 w-4" /></button>
           {/* Op de gsm enkel een titel als je een map of lijst koos (de knoppen hebben de plaats nodig). */}
           <div className={`min-w-0 md:flex-none md:mr-2 md:order-2 ${titelKeuze ? 'order-0 w-full md:w-auto' : 'hidden md:block'}`}>
@@ -510,10 +494,10 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
             <button type="button" onClick={() => setNieuw({ dag: modus === 'lijst' ? vandaag() : datum < vandaag() && weergave !== 'dag' ? vandaag() : datum, heelDag: true })} aria-label="Nieuwe taak" className={`order-4 md:order-6 btn-primary !py-2 !px-2.5 md:!px-3.5 !text-sm shrink-0 ${focusRing}`}><Plus className="h-4 w-4" /><span className="hidden xl:inline">Nieuwe taak</span></button>
           )}
           {keuze?.soort !== 'doc' && boom.rechten.aanpassen && (
-            <button type="button" onClick={() => setAfsluiten(true)} aria-label="Dag afsluiten" title="Alles wat nog open staat afgaan: gedaan, naar morgen of een andere dag" className={`order-4 md:order-6 h-9 shrink-0 rounded-lg border border-gray-200 bg-white px-2.5 md:px-3 text-sm font-semibold hidden md:inline-flex items-center gap-1.5 hover:border-gray-400 ${focusRing}`}><MoonStar className="h-4 w-4" /><span className="hidden 2xl:inline">Dag afsluiten</span></button>
+            <button type="button" onClick={() => setAfsluiten(true)} aria-label="Dag afsluiten" title="Alles wat nog open staat afgaan: gedaan, naar morgen of een andere dag" className={`order-4 md:order-6 h-9 shrink-0 rounded-lg border border-gray-200 bg-white px-2.5 md:px-3 text-sm font-semibold hidden md:inline-flex items-center gap-1.5 hover:border-gray-400 ${focusRing}`}><MoonStar className="h-4 w-4" /><span className="hidden min-[1800px]:inline">Dag afsluiten</span></button>
           )}
           {keuze?.soort !== 'doc' && boom.rechten.aanpassen && (
-            <button type="button" onClick={() => setWeekPlannen(true)} aria-label="Taken herschikken" title="Je open taken over de dagen van de week verdelen" className={`order-4 md:order-6 h-9 shrink-0 rounded-lg border border-gray-200 bg-white px-2.5 md:px-3 text-sm font-semibold hidden md:inline-flex items-center gap-1.5 hover:border-gray-400 ${focusRing}`}><CalendarRange className="h-4 w-4" /><span className="hidden 2xl:inline">Taken herschikken</span></button>
+            <button type="button" onClick={() => setWeekPlannen(true)} aria-label="Taken herschikken" title="Je open taken over de dagen van de week verdelen" className={`order-4 md:order-6 h-9 shrink-0 rounded-lg border border-gray-200 bg-white px-2.5 md:px-3 text-sm font-semibold hidden md:inline-flex items-center gap-1.5 hover:border-gray-400 ${focusRing}`}><CalendarRange className="h-4 w-4" /><span className="hidden min-[1800px]:inline">Taken herschikken</span></button>
           )}
           {keuze?.soort !== 'doc' && boom.rechten.toevoegen && (
             <button type="button" onClick={() => setInspreek(true)} aria-label="Taak inspreken" title="Taak inspreken" className={`order-4 md:order-6 h-9 w-9 shrink-0 rounded-lg border border-gray-200 bg-white hidden md:flex items-center justify-center hover:border-gray-400 ${focusRing}`}><Mic className="h-4 w-4" /></button>

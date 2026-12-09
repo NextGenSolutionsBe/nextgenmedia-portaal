@@ -679,4 +679,11 @@ html[data-weergave-laden] body::after {
    op zodat de pil rechtsboven geen knoppen bedekt. */
 @media (min-width: 768px) {
   .topstrook:has([data-zwevende-knoppen]:not(:empty)) { height: 4rem; }
+  main:has(.topstrook [data-zwevende-knoppen]:not(:empty)) { --topstrook-h: 4rem; }
+}
+
+/* De agenda vult het scherm onder de bovenstrook (die op de computer enkel plaats inneemt als de timer loopt). */
+.agenda-hoogte { height: calc(100dvh - 92px); }
+@media (min-width: 768px) {
+  .agenda-hoogte { height: calc(100dvh - 72px - var(--topstrook-h, 0px)); }
 }
