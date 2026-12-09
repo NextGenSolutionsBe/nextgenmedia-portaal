@@ -68,7 +68,7 @@ export function MailDialoog({ id, onSluit, onVerstuurd }: { id: string; onSluit:
               {(['ontvangers', 'voorbeeld'] as const).map((t) => <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`px-3 py-1.5 rounded-lg text-sm font-medium border ${tab === t ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200'}`}>{t === 'ontvangers' ? `Ontvangers (${gekozen.size})` : 'Voorbeeld van de mail'}</button>)}
             </div>
             {tab === 'voorbeeld' ? (
-              <iframe title="Voorbeeld van de mail" srcDoc={data.voorbeeld.html} sandbox="" className="w-full h-[60vh] rounded-xl border border-gray-200 bg-gray-50" />
+              <iframe title="Voorbeeld van de mail" srcDoc={data.voorbeeld.html} sandbox="" className="altijd-licht w-full h-[60vh] rounded-xl border border-gray-200 bg-gray-50" />
             ) : (
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2">

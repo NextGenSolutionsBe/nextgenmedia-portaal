@@ -126,7 +126,7 @@ export function Voorbeeld({ woId, api, bestand, onDicht }: { woId: string; api: 
           {fout ? <p className="p-6 text-sm text-gray-600">{fout}</p>
             : !url ? <div className="p-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
             : soort === 'video' ? null
-            : soort === 'pdf' ? <iframe src={url} title={bestand.naam} className="w-full h-[80dvh] bg-white" />
+            : soort === 'pdf' ? <iframe src={url} title={bestand.naam} className="altijd-licht w-full h-[80dvh] bg-white" />
             : soort === 'beeld' ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={url} alt={bestand.naam} className="mx-auto max-h-[80dvh] object-contain" />

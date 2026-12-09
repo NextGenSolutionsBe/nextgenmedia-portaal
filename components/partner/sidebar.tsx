@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { cn } from '@/lib/utils'
+import { ThemaSchakelaar } from '@/components/thema-schakelaar'
 import { useRefresh } from '@/lib/use-refresh'
 import { Logo } from '@/components/logo'
 import { LayoutDashboard, Briefcase, ArrowLeftRight, LogOut, Menu, X, RefreshCcw } from 'lucide-react'
@@ -101,7 +102,9 @@ export function PartnerSidebar({ partnerName }: { partnerName: string }) {
           })}
         </nav>
 
-        <div className="px-3 py-3 border-t border-black/[0.05]">
+        <div className="px-3 py-3 border-t border-black/[0.05] space-y-2">
+          {/* Dag of nacht (9 dec 2026), per browser onthouden. */}
+          <ThemaSchakelaar />
           <button onClick={handleLogout} className="sidebar-item w-full text-red-600 hover:text-red-700 hover:bg-red-50">
             <LogOut className="h-4 w-4" />
             Uitloggen

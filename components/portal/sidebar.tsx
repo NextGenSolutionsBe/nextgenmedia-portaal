@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { cn } from '@/lib/utils'
+import { ThemaSchakelaar } from '@/components/thema-schakelaar'
 import { useRefresh } from '@/lib/use-refresh'
 import { Logo } from '@/components/logo'
 import { LayoutDashboard, FileText, Calendar, Globe, LogOut, RefreshCcw, Menu, X, ListChecks, Newspaper, BarChart3, Database, FolderUp, ShieldCheck, Video, Sparkles, Lightbulb, Megaphone, Clapperboard, Handshake, Ticket, PackageCheck, FileSignature, Workflow } from 'lucide-react'
@@ -194,6 +195,8 @@ export function PortalSidebar({
             <span className="text-[11px] text-gray-400">{t(lang, 'common.language')}</span>
             <LangToggle current={lang} />
           </div>
+          {/* Dag of nacht (9 dec 2026), per browser onthouden. */}
+          <ThemaSchakelaar />
           <Link href="/portal/beveiliging" onClick={closeMobile} className={cn('sidebar-item', pathname.startsWith('/portal/beveiliging') && 'active')}>
             <ShieldCheck className="h-4 w-4" />
             {t(lang, 'nav.security')}

@@ -49,7 +49,7 @@ export function ContractPdfPreview({
         </div>
       </div>
       {url ? (
-        <iframe src={url} title="Contract" className="w-full bg-gray-50" style={{ height: 'min(70vh, 600px)' }} />
+        <iframe src={url} title="Contract" className="altijd-licht w-full bg-gray-50" style={{ height: 'min(70vh, 600px)' }} />
       ) : (
         <div className="flex items-center justify-center h-[400px] text-gray-400">
           <div className="text-center">

@@ -53,7 +53,7 @@ export function KijkVenster({ titel, soort, haalUrl, startTijd, onSluit, onDownl
             // eslint-disable-next-line @next/next/no-img-element
             <img src={url} alt={titel} className="max-h-full max-w-full object-contain rounded-lg bg-white" />
           ) : soort === 'pdf' ? (
-            <iframe src={url} title={titel} className="h-full w-full max-w-5xl rounded-lg bg-white" />
+            <iframe src={url} title={titel} className="altijd-licht h-full w-full max-w-5xl rounded-lg bg-white" />
           ) : (
             <a href={url} className="rounded-xl bg-white text-gray-900 px-5 py-3 font-semibold inline-flex items-center gap-2"><Download className="h-4 w-4" />Bestand openen</a>
           )}

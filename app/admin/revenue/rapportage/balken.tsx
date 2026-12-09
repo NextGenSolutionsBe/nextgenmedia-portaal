@@ -101,10 +101,10 @@ export function BalkPaneel({ titel, ondertitel, rijen, eenheidAantal = 'facturen
 /** Kerncijfer: bedrag nooit afgebroken (text-lg sm:text-2xl). */
 export function Tegel({ titel, waarde, sub }: { titel: string; waarde: string; sub?: ReactNode }) {
   return (
-    <div className="card-base p-3 min-w-0">
-      <div className="text-[11px] text-gray-500">{titel}</div>
-      <div className="text-lg sm:text-2xl font-semibold tabular-nums whitespace-nowrap mt-0.5">{waarde}</div>
-      {sub && <div className="text-[11px] text-gray-500 mt-0.5">{sub}</div>}
+    <div className="tegel !gap-2">
+      <div className="tegel-kop"><span className="tegel-titel !font-medium !text-gray-500">{titel}</span></div>
+      <div className="tegel-cijfer whitespace-nowrap !text-lg sm:!text-[26px]">{waarde}</div>
+      {sub && <div className="text-[11px] text-gray-500">{sub}</div>}
     </div>
   )
 }

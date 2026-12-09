@@ -2,13 +2,14 @@ export function Kpi({ label, value, sub, color, Icon }: {
   label: string; value: string; sub?: string; color?: string; Icon?: React.ElementType
 }) {
   return (
-    <div className="stat-card min-w-0">
-      <div className="flex items-center justify-between mb-3">
-        <span className="text-xs text-gray-500">{label}</span>
-        {Icon && <Icon className={`h-4 w-4 ${color ?? 'text-gray-400'}`} />}
+    // Tegel zoals het voorbeelddashboard (9 dec 2026): icoon in een vakje, titel, het cijfer groot.
+    <div className="tegel">
+      <div className="tegel-kop">
+        {Icon && <span className="icoon-chip"><Icon className={`h-4 w-4 ${color ?? ''}`} /></span>}
+        <span className="tegel-titel">{label}</span>
       </div>
-      <div className={`text-lg sm:text-2xl font-bold tabular-nums ${color ?? ''}`}>{value}</div>
-      {sub && <div className="text-xs text-gray-400 mt-1">{sub}</div>}
+      <div className={`tegel-cijfer whitespace-nowrap !text-lg sm:!text-[26px] ${color ?? ''}`}>{value}</div>
+      {sub && <div className="text-xs text-gray-500 -mt-1">{sub}</div>}
     </div>
   )
 }

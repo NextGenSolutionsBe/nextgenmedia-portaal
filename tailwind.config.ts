@@ -1,8 +1,11 @@
 import type { Config } from 'tailwindcss'
 import animate from 'tailwindcss-animate'
+import plugin from 'tailwindcss/plugin'
+import { themaKleuren, dagVariabelen, nachtVariabelen } from './lib/thema/kleuren'
 
 const config: Config = {
-  darkMode: ['class'],
+  // Nachtversie (9 dec 2026): html[data-thema="donker"], gezet door de schakelaar (lib/thema).
+  darkMode: ['selector', '[data-thema="donker"]'],
   content: [
     './pages/**/*.{js,ts,jsx,tsx,mdx}',
     './components/**/*.{js,ts,jsx,tsx,mdx}',
@@ -15,19 +18,18 @@ const config: Config = {
         // Huisstijl NextGen Agency (23 nov 2026): monochroom, neutraal grijs zonder
         // tint. Ankers uit de brand guideline: zwart #0F0F0F (900), antraciet
         // #272727 (800), grafiet #4B4B4B (600), lichtgrijs #E0E0E0 (200), wit.
-        // `gray` blijft het merkpalet, zodat elke bestaande gray-klasse meegaat.
-        gray: {
-          50: '#f7f7f7', 100: '#f0f0f0', 200: '#e0e0e0', 300: '#cccccc', 400: '#999999',
-          500: '#6e6e6e', 600: '#4b4b4b', 700: '#383838', 800: '#272727', 900: '#0f0f0f', 950: '#050505',
-        },
+        // Sinds 9 dec 2026 lezen alle kleuren (ook wit, zwart en de kleurpaletten) een
+        // CSS-variabele, zodat de nachtversie alles omdraait; overdag exact dezelfde kleuren.
+        // Waarden en uitleg: lib/thema/kleuren.ts.
+        ...(themaKleuren() as Record<string, string>),
         accent: {
-          DEFAULT: '#0f0f0f',
-          foreground: '#ffffff',
+          DEFAULT: 'rgb(var(--c-gray-900) / <alpha-value>)',
+          foreground: 'rgb(var(--wit) / <alpha-value>)',
         },
-        brand: '#0f0f0f',
+        brand: 'rgb(var(--c-gray-900) / <alpha-value>)',
         // Vroeger het geel van NextGenMedia. De klasse blijft (vandaag, Mijn werk,
         // tellers), maar volgt nu de monochrome huisstijl: lichtgrijs.
-        geel: { DEFAULT: '#e0e0e0', warm: '#cccccc', zacht: '#f0f0f0' },
+        geel: { DEFAULT: 'rgb(var(--c-gray-200) / <alpha-value>)', warm: 'rgb(var(--c-gray-300) / <alpha-value>)', zacht: 'rgb(var(--c-gray-100) / <alpha-value>)' },
         // Contentplanning — waarden in app/globals.css (--cp-*).
         cp: {
           ink: 'var(--cp-ink)', zacht: 'var(--cp-ink-zacht)', 'op-ink': 'var(--cp-op-ink)', vlak: 'var(--cp-vlak)',
@@ -102,7 +104,14 @@ const config: Config = {
       },
     },
   },
-  plugins: [animate],
+  plugins: [
+    animate,
+    // De kleurvariabelen: overdag (ook binnen .ngm, .ngs en .altijd-licht) en 's nachts.
+    plugin(({ addBase }) => {
+      addBase({ ':root, .ngm, .ngs, .altijd-licht': dagVariabelen() })
+      addBase({ '[data-thema="donker"]': nachtVariabelen() })
+    }),
+  ],
 }
 
 export default config

@@ -180,9 +180,9 @@ export function PipelineClient({ begin, vandaag, openDeal }: { begin: NgsData; v
 
 function Tegel({ label, waarde, sub, rood }: { label: string; waarde: string; sub: string; rood?: boolean }) {
   return (
-    <div className="card-base !p-3 sm:!p-4 min-w-0">
-      <div className="text-[11px] text-gray-500 truncate">{label}</div>
-      <div className={`text-lg sm:text-2xl font-semibold tabular-nums mt-0.5 ${rood ? 'text-red-600' : 'text-gray-900'}`}>{waarde}</div>
+    <div className="tegel !gap-1.5 !p-3 sm:!p-4">
+      <div className="text-[12px] font-medium text-gray-500 truncate">{label}</div>
+      <div className={`text-lg sm:text-[26px] font-bold tracking-tight tabular-nums leading-tight ${rood ? 'text-red-600' : 'text-gray-900'}`}>{waarde}</div>
       <div className={`text-[11px] truncate ${rood ? 'text-red-600' : 'text-gray-500'}`}>{sub}</div>
     </div>
   )

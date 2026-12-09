@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import { Archivo, JetBrains_Mono } from 'next/font/google'
 import './globals.css'
 import { VOORLAAD_SCRIPT } from '@/lib/snel-laden-regels'
+import { THEMA_SCRIPT } from '@/lib/thema/schakelaar'
 
 // Huisstijl NextGen Agency (23 nov 2026): Archivo voor alle tekst (titels in
 // Archivo Bold, zoals het logo), JetBrains Mono voor labels en ondertitels
@@ -27,9 +28,14 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="nl" className={`${archivo.variable} ${jetbrainsMono.variable}`}>
-      {/* Snel laden: de gegevens van de pagina vertrekken al terwijl de HTML binnenkomt (lib/snel-laden.ts). */}
-      <head><script dangerouslySetInnerHTML={{ __html: VOORLAAD_SCRIPT }} /></head>
+    // suppressHydrationWarning: het thema-script zet data-thema op <html> vóór React er is.
+    <html lang="nl" className={`${archivo.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
+      {/* Dag of nacht (lib/thema/schakelaar.ts) eerst, dan snel laden: de gegevens van de pagina
+          vertrekken al terwijl de HTML binnenkomt (lib/snel-laden.ts). */}
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEMA_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: VOORLAAD_SCRIPT }} />
+      </head>
       <body>{children}</body>
     </html>
   )

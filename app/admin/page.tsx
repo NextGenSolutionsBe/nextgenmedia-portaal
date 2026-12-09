@@ -78,7 +78,7 @@ export default async function CommandCenter({ searchParams }: { searchParams?: {
     <div className="space-y-6 animate-fade-in">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-semibold text-gray-900">Command Center</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-gray-900">Command Center</h1>
           <p className="text-sm text-gray-500 mt-0.5">
             {today.toLocaleDateString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Brussels' })}
           </p>
@@ -89,9 +89,9 @@ export default async function CommandCenter({ searchParams }: { searchParams?: {
 
       {/* Ritme (fase 7): scorecard, weekoverleg, doelen, beslissingen en beloftes als tabblad, enkel voor de zaakvoerders. */}
       {isAdmin && (
-        <div className="flex gap-1">
+        <div className="tab-strook">
           {([['', 'Vandaag'], ['ritme', 'Ritme']] as const).map(([k, l]) => (
-            <Link key={k} href={k ? `/admin?tab=${k}` : '/admin'} prefetch={false} className={`rounded-lg px-3 py-1.5 text-sm font-medium ${ritme === !!k ? 'bg-black text-white' : 'bg-white border border-gray-200 text-gray-700'}`}>{l}</Link>
+            <Link key={k} href={k ? `/admin?tab=${k}` : '/admin'} prefetch={false} className={`tab-pil ${ritme === !!k ? 'actief' : ''}`}>{l}</Link>
           ))}
         </div>
       )}
