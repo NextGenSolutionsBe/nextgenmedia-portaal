@@ -13,7 +13,7 @@ import {
 } from '@/lib/uitvoering/werk-server'
 import {
   laadTijd, mijnTimer, geldVoorTimer, startTimer, stopTimer, handUren, wijzigUren, haalUrenWeg, zetFacturatie, koppelFactuur,
-  syncUrenFacturen, minutenPerKaart, overzicht, mijnDag, urenExport, type Ik,
+  syncUrenFacturen, minutenPerKaart, overzicht, mijnDag, urenExport, contractKandidaten, koppelContract, type Ik,
 } from '@/lib/uitvoering/tijd-server'
 import { periodeVan, isPeriodeSoort } from '@/lib/uitvoering/uren-export'
 import { dagInBrussel } from '@/lib/uitvoering/tijd'
@@ -34,7 +34,8 @@ export const dynamic = 'force-dynamic'
  *  GET ?export=uren&periode=dag|week|maand&datum=<yyyy-mm-dd>[&wie=iedereen]  → de uren als Excel
  *      (je eigen uren; iedereen enkel voor zaakvoerders)
  *  POST tijd.start | tijd.stop | tijd.hand | tijd.wijzig | tijd.weg (wie op het project staat of zaakvoerder)
- *       project.facturatie | factuur.koppel | factuur.los | uren.sync (enkel zaakvoerders)
+ *       project.facturatie | project.contract | factuur.koppel | factuur.los | uren.sync (enkel zaakvoerders)
+ *  GET ?contracten=<kaart> → contracten om aan het project te koppelen (enkel zaakvoerders)
  *  De kost per uur komt uit het tarief in Personeel.
  * Werk geven (2 dec 2026): briefing, bestanden en links, taken in de agenda van wie ze krijgt
  * en een project zonder Pipeline (`nieuw`). Medewerkers zien standaard hun eigen projecten (`ik`).
@@ -96,6 +97,11 @@ export async function GET(req: NextRequest) {
       const { kaart: k } = await kaartDetail(admin, tijd)
       if (!t.mag(k.bedrijf)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
       return NextResponse.json(await laadTijd(admin, tijd, t.wie), { headers: { 'Cache-Control': 'no-store' } })
+    }
+    const contracten = sp.get('contracten')
+    if (contracten) {
+      if (!t.zaakvoerder) return NextResponse.json({ error: 'Enkel voor de zaakvoerders.' }, { status: 403 })
+      return NextResponse.json({ contracten: await contractKandidaten(admin, contracten) }, { headers: { 'Cache-Control': 'no-store' } })
     }
     const rend = sp.get('rendabiliteit')
     if (rend) {
@@ -168,9 +174,10 @@ export async function POST(req: NextRequest) {
     if (actie === 'taak.klaar') { await taakKlaar(admin, doel, b.taak_id, b.klaar !== false, t.door); return NextResponse.json({ ok: true }) }
     if (actie === 'tijd.start') return NextResponse.json({ ok: true, ...(await startTimer(admin, id, t.wie)) })
     if (actie === 'tijd.hand') return NextResponse.json({ ok: true, id: await handUren(admin, id, b, t.wie) })
-    if (['project.facturatie', 'factuur.koppel', 'factuur.los', 'uren.sync'].includes(actie)) {
+    if (['project.facturatie', 'project.contract', 'factuur.koppel', 'factuur.los', 'uren.sync'].includes(actie)) {
       if (!t.zaakvoerder) return NextResponse.json({ error: 'Enkel de zaakvoerders.' }, { status: 403 })
       if (actie === 'project.facturatie') { await zetFacturatie(admin, id, b, t.door); return NextResponse.json({ ok: true }) }
+      if (actie === 'project.contract') { await koppelContract(admin, id, b.contract_id ?? null, t.door); return NextResponse.json({ ok: true }) }
       if (actie === 'uren.sync') return NextResponse.json({ ...(await syncUrenFacturen(admin, id, t.door)), gelukt: true })
       await koppelFactuur(admin, id, b.invoice_id, actie === 'factuur.koppel', t.door)
       return NextResponse.json({ ok: true })

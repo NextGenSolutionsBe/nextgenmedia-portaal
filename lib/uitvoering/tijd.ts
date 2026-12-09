@@ -351,3 +351,75 @@ export function urenRegelTekst(project: string, itemMaand: string, bronMaand: st
 export function factuurDatumVoor(maand: string): string {
   return `${volgendeMaand(maand)}-01`
 }
+
+// ── Regels per werkdag op het maanditem (9 dec 2026) ────────────────────────
+
+/** De naam van het project op de factuur: de titel als de klant er al in staat, anders "Klant (titel)". */
+export function projectNaamVoorFactuur(klant: string | null | undefined, titel: string | null | undefined): string {
+  const k = (klant ?? '').trim(), t = (titel ?? '').trim()
+  if (!k) return t || 'Project'
+  if (!t || t === k) return k
+  return t.toLowerCase().includes(k.toLowerCase()) ? t : `${k} (${t})`
+}
+
+/** "2026-12-08" → "di 8 december 2026". */
+export function dagLang(datum: string): string {
+  const [j, m, d] = datum.split('-').map(Number)
+  if (!j || !m || !d) return datum
+  return new Date(Date.UTC(j, m - 1, d, 12)).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).replace('.', '')
+}
+
+export type UurDetail = { id: string; datum: string; minuten: number; wie: string; start_op?: string | null }
+export type UurDagRegel = {
+  datum: string; wie: string; minuten: number
+  /** De losse stukken van die dag (bv. 95 en 33 minuten), in de volgorde van het werk. */
+  delen: number[]
+  uren: number; bedrag: number; nagekomen: boolean
+  artikel: string; omschrijving: string
+}
+
+/**
+ * De regels op het maanditem: één per werkdag per persoon, in volgorde van de dag.
+ * Aantal = de uren van die dag (twee cijfers na de komma), bedrag = aantal × uurtarief,
+ * zodat elke regel en het totaal op de factuur kloppen. Uren uit een vorige maand die
+ * pas nu op een factuur komen, heten "Nagekomen uren". Wat iemand deed (de notitie)
+ * staat nooit op de factuur; dat staat in het urenverslag in de app.
+ */
+export function dagRegels(uren: UurDetail[], itemMaand: string, uurtarief: number, project: string): UurDagRegel[] {
+  const groepen = new Map<string, { datum: string; wie: string; stukken: { minuten: number; start: string }[] }>()
+  for (const u of uren) {
+    if (!(u.minuten > 0)) continue
+    const wie = (u.wie || 'Iemand van het team').trim()
+    const sleutel = `${u.datum}|${wie}`
+    const g = groepen.get(sleutel) ?? { datum: u.datum, wie, stukken: [] }
+    g.stukken.push({ minuten: u.minuten, start: u.start_op ?? '' })
+    groepen.set(sleutel, g)
+  }
+  return [...groepen.values()]
+    .sort((a, b) => a.datum.localeCompare(b.datum) || a.wie.localeCompare(b.wie))
+    .map((g) => {
+      const delen = g.stukken.sort((a, b) => a.start.localeCompare(b.start)).map((s) => Math.round(s.minuten))
+      const minuten = delen.reduce((s, x) => s + x, 0)
+      const urenDag = urenVan(minuten)
+      const nagekomen = g.datum.slice(0, 7) !== itemMaand
+      return {
+        datum: g.datum, wie: g.wie, minuten, delen, uren: urenDag, bedrag: rond2(urenDag * uurtarief), nagekomen,
+        artikel: `${nagekomen ? 'Nagekomen uren' : 'Uren'} ${dagLang(g.datum)} · ${g.wie}`,
+        omschrijving: `${project}: ${duurTekst(minuten)} gewerkt${delen.length > 1 ? ` (${delen.map(duurTekst).join(' + ')})` : ''}${nagekomen ? ', na de vorige factuur' : ''}`,
+      }
+    })
+}
+
+/** Samen: het bedrag van het maanditem en de uren, uit de regels zelf (zo klopt het totaal altijd). */
+export function dagTotaal(regels: UurDagRegel[]): { bedrag: number; minuten: number; uren: number } {
+  return {
+    bedrag: rond2(regels.reduce((s, r) => s + r.bedrag, 0)),
+    minuten: regels.reduce((s, r) => s + r.minuten, 0),
+    uren: rond2(regels.reduce((s, r) => s + r.uren, 0)),
+  }
+}
+
+/** Een vingerafdruk van de regels: zelfde regels = niets opnieuw schrijven. */
+export function regelsVingerafdruk(regels: { artikel: string | null; aantal: number | string | null; prijs_excl?: number | string | null }[]): string {
+  return regels.map((r) => `${r.artikel ?? ''}|${Number(r.aantal ?? 0).toFixed(2)}|${Number(r.prijs_excl ?? 0).toFixed(2)}`).sort().join('\n')
+}

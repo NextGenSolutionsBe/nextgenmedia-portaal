@@ -9,7 +9,8 @@ import { kostTotaal } from '@/lib/financieel/fase7'
 import { normaliseerTarief, uurOpbouw, rond2 } from '@/lib/personeel/kost'
 import {
   controleerHandUren, dagInBrussel, minutenBijStoppen, leesBedrag, staatOpProject, isFacturatieSoort, rendabiliteit, projectwaardeVan,
-  factuurStand, urenPlan, urenSleutel, urenRegelTekst, factuurDatumVoor, maandNaam, duurTekst, MAX_MINUTEN, kostOp, timerGeld, leesNotitie,
+  factuurStand, urenPlan, urenSleutel, factuurDatumVoor, maandNaam, duurTekst, MAX_MINUTEN, kostOp, timerGeld, leesNotitie,
+  dagRegels, dagTotaal, regelsVingerafdruk, projectNaamVoorFactuur,
   type Uurkost, type Rendabiliteit, type FacturatieSoort, type UurFactuur, type FactuurStand, type TimerGeld,
 } from './tijd'
 import { UitvoeringFout } from './server'
@@ -297,6 +298,21 @@ async function pipelineVan(admin: Admin, k: TijdKaart): Promise<Pipeline | null>
 }
 
 /**
+ * Klant en contract van een project (9 dec 2026): eerst de projectkaart, dan de
+ * Pipeline, en zonder klant de klant van het contract. Zo komen de uren ook bij
+ * Te factureren als enkel het contract de klant kent (bv. een onderaanneming).
+ */
+export async function klantEnContract(admin: Admin, k: Pick<TijdKaart, 'client_id' | 'contract_id'>, pipe: Pipeline | null): Promise<{ clientId: string | null; contractId: string | null }> {
+  const contractId = k.contract_id ?? pipe?.contract_id ?? null
+  let clientId = k.client_id ?? pipe?.client_id ?? null
+  if (!clientId && contractId) {
+    const { data } = await admin.from('contracts').select('client_id').eq('id', contractId).maybeSingle()
+    clientId = (data as { client_id?: string | null } | null)?.client_id ?? null
+  }
+  return { clientId, contractId }
+}
+
+/**
  * Alle facturen van een project: vanzelf via het contract (van de kaart of de
  * Pipeline), via de deal (audit, workflows), de maanditems met uren, plus wat met
  * de hand gekoppeld is; min wat met de hand losgemaakt werd.
@@ -369,16 +385,16 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
   if (k.facturatie_soort !== 'uren') return { ok: false, reden: 'Dit project heeft een vaste projectwaarde.', items: 0, zonderItem: 0 }
   if (!k.uurtarief || k.uurtarief <= 0) return { ok: false, reden: 'Geef eerst een uurtarief.', items: 0, zonderItem: 0 }
   const pipe = await pipelineVan(admin, k)
-  const clientId = k.client_id ?? pipe?.client_id ?? null
-  if (!clientId) return { ok: false, reden: 'Dit project heeft nog geen klant. Zet de klant op de kaart in de Pipeline.', items: 0, zonderItem: 0 }
+  const { clientId, contractId } = await klantEnContract(admin, k, pipe)
+  if (!clientId) return { ok: false, reden: 'Dit project heeft nog geen klant. Koppel het contract of zet de klant op de kaart in de Pipeline.', items: 0, zonderItem: 0 }
 
   const [urenR, itemsR, linksR] = await Promise.all([
-    admin.from('project_uren').select('id, datum, minuten, factuur_id, factureerbaar, eind_op, bron').eq('kaart_id', k.id).is('verwijderd_op', null).limit(5000),
-    admin.from('invoices').select('id, voorstel_sleutel, status, cancelled_at, amount_excl').like('voorstel_sleutel', `uren:${k.id}:%`).limit(200),
+    admin.from('project_uren').select('id, datum, minuten, factuur_id, factureerbaar, eind_op, start_op, bron, wie_naam').eq('kaart_id', k.id).is('verwijderd_op', null).limit(5000),
+    admin.from('invoices').select('id, voorstel_sleutel, status, cancelled_at, amount_excl, client_id, contract_id').like('voorstel_sleutel', `uren:${k.id}:%`).limit(200),
     admin.from('project_facturen').select('invoice_id, geschreven_bedrag').eq('kaart_id', k.id).eq('soort', 'uren'),
   ])
   const geschreven = new Map(((linksR.data ?? []) as { invoice_id: string; geschreven_bedrag: number | null }[]).map((l) => [l.invoice_id, l.geschreven_bedrag === null ? null : Number(l.geschreven_bedrag)]))
-  const bestaand = ((itemsR.data ?? []) as { id: string; voorstel_sleutel: string; status: string; cancelled_at: string | null; amount_excl: number | null }[])
+  const bestaand = ((itemsR.data ?? []) as { id: string; voorstel_sleutel: string; status: string; cancelled_at: string | null; amount_excl: number | null; client_id: string | null; contract_id: string | null }[])
     .filter((f) => !f.cancelled_at && f.status !== 'geannuleerd' && f.status !== 'gecrediteerd')
   const facturen: UurFactuur[] = bestaand.map((f) => {
     const maand = f.voorstel_sleutel.split(':')[2] ?? ''
@@ -387,45 +403,65 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
     const open = f.status === 'te_versturen' && g !== undefined && g !== null && Math.abs((Number(f.amount_excl) || 0) - g) < 0.005
     return { id: f.id, maand, open }
   })
-  type Rij = { id: string; datum: string; minuten: number | null; factuur_id: string | null; factureerbaar: boolean; eind_op: string | null; bron: string }
+  type Rij = { id: string; datum: string; minuten: number | null; factuur_id: string | null; factureerbaar: boolean; eind_op: string | null; start_op: string | null; bron: string; wie_naam: string }
   const alle = (urenR.data ?? []) as Rij[]
   const klaar = alle.filter((u) => u.factureerbaar && (u.minuten ?? 0) > 0 && (u.bron === 'hand' || !!u.eind_op))
   const plan = urenPlan({ uren: klaar.map((u) => ({ id: u.id, datum: u.datum, minuten: u.minuten ?? 0, factuur_id: u.factuur_id })), facturen, uurtarief: k.uurtarief, huidigeMaand: vandaag().slice(0, 7) })
 
   const inst = await leesInstellingen()
   const btw = inst.facturatie.standaard_btw_pct
-  const project = k.klant_naam && k.titel && k.klant_naam !== k.titel ? `${k.klant_naam} (${k.titel})` : (k.klant_naam || k.titel)
+  const project = projectNaamVoorFactuur(k.klant_naam, k.titel)
   const perMaand = new Map(facturen.map((f) => [f.maand, f]))
+  const perUur = new Map(klaar.map((u) => [u.id, u]))
+  // De regels die nu op de open items staan: zelfde regels en bedrag = niets opnieuw schrijven.
+  const openIds = facturen.filter((f) => f.open).map((f) => f.id)
+  const huidigeRegels = new Map<string, string>()
+  if (openIds.length) {
+    const { data } = await admin.from('invoice_lines').select('invoice_id, artikel, aantal, prijs_excl').in('invoice_id', openIds).limit(5000)
+    const per = new Map<string, { artikel: string | null; aantal: number | null; prijs_excl: number | null }[]>()
+    for (const r of (data ?? []) as { invoice_id: string; artikel: string | null; aantal: number | null; prijs_excl: number | null }[]) per.set(r.invoice_id, [...(per.get(r.invoice_id) ?? []), r])
+    for (const id of openIds) huidigeRegels.set(id, regelsVingerafdruk(per.get(id) ?? []))
+  }
   const factuurVanUren = new Map<string, string>()
   let nieuw = 0
   for (const it of plan.items) {
-    const regels = it.regels.map((r, i) => ({ ...urenRegelTekst(project, it.maand, r.bronMaand), volgnr: i + 1, aantal: r.uren, prijs: k.uurtarief!, bedrag: r.bedrag }))
+    // Eén regel per werkdag per persoon (datum, wie, duur × uurtarief); het bedrag van het item is hun som.
+    const dag = dagRegels(it.urenIds.map((id) => perUur.get(id)).filter((u): u is Rij => !!u)
+      .map((u) => ({ id: u.id, datum: u.datum, minuten: u.minuten ?? 0, wie: u.wie_naam, start_op: u.start_op })), it.maand, k.uurtarief!, project)
+    const tot = dagTotaal(dag)
+    const regels = dag.map((r, i) => ({ artikel: r.artikel, omschrijving: r.omschrijving, volgnr: i + 1, aantal: r.uren, prijs: k.uurtarief!, bedrag: r.bedrag }))
     const titel = `${project}: uren ${maandNaam(it.maand)}`
+    const notitieItem = `Uren van het project ${project} (${maandNaam(it.maand)}), vanzelf uit de tijdregistratie: ${duurTekst(tot.minuten)} aan ${eur(k.uurtarief!)} per uur. Het urenverslag per dag staat bij dit item in de app.`
     const bestaat = perMaand.get(it.maand)
     let id: string | null = bestaat?.id ?? null
     if (bestaat) {
       if (!bestaat.open) continue
-      // Niets veranderd: het item en zijn regels blijven zoals ze zijn.
-      if (Math.abs((geschreven.get(bestaat.id) ?? -1) - it.bedrag) < 0.005) { for (const u of it.urenIds) factuurVanUren.set(u, bestaat.id); continue }
+      // Niets veranderd (zelfde bedrag en regels): het item en zijn regels blijven zoals ze zijn.
+      if (Math.abs((geschreven.get(bestaat.id) ?? -1) - tot.bedrag) < 0.005 && huidigeRegels.get(bestaat.id) === regelsVingerafdruk(regels.map((r) => ({ artikel: r.artikel, aantal: r.aantal, prijs_excl: r.prijs })))) {
+        for (const u of it.urenIds) factuurVanUren.set(u, bestaat.id)
+        continue
+      }
       const { error } = await admin.from('invoices').update({
-        amount_excl: it.bedrag, amount_incl: inclFromExcl(it.bedrag, btw), contract_bedrag_excl: it.bedrag, description: titel, updated_at: nu(),
+        amount_excl: tot.bedrag, amount_incl: inclFromExcl(tot.bedrag, btw), contract_bedrag_excl: tot.bedrag, description: titel, updated_at: nu(),
       }).eq('id', bestaat.id).eq('status', 'te_versturen')
       if (error) throw new Error(error.message)
       // Enkel de regels van dit eigen item, dat nog niemand aanraakte: opnieuw opgebouwd.
       await admin.from('invoice_lines').delete().eq('invoice_id', bestaat.id)
-      await admin.from('invoice_wijzigingen').insert({ invoice_id: bestaat.id, actie: 'gewijzigd', veld: 'amount_excl', oud: String(geschreven.get(bestaat.id) ?? ''), nieuw: String(it.bedrag), actor_email: door }).then(() => null, () => null)
+      if (Math.abs((geschreven.get(bestaat.id) ?? -1) - tot.bedrag) >= 0.005) {
+        await admin.from('invoice_wijzigingen').insert({ invoice_id: bestaat.id, actie: 'gewijzigd', veld: 'amount_excl', oud: String(geschreven.get(bestaat.id) ?? ''), nieuw: String(tot.bedrag), actor_email: door }).then(() => null, () => null)
+      }
     } else {
-      if (it.bedrag <= 0) continue
+      if (tot.bedrag <= 0) continue
       const datum = factuurDatumVoor(it.maand)
       const termijn = await betaaltermijnVan(admin, 'nextgensolutions')
       const [j, m] = it.maand.split('-').map(Number)
       const rij: Record<string, unknown> = {
-        client_id: clientId, contract_id: k.contract_id ?? pipe?.contract_id ?? null, invoice_date: datum, invoice_month: datum.slice(0, 7), description: titel,
-        amount_excl: it.bedrag, vat_pct: btw, amount_incl: inclFromExcl(it.bedrag, btw), contract_bedrag_excl: it.bedrag,
+        client_id: clientId, contract_id: contractId, invoice_date: datum, invoice_month: datum.slice(0, 7), description: titel,
+        amount_excl: tot.bedrag, vat_pct: btw, amount_incl: inclFromExcl(tot.bedrag, btw), contract_bedrag_excl: tot.bedrag,
         status: 'te_versturen', source: 'uren', kind: 'client', factuur_type: 'eenmalig', currency: 'EUR',
         payment_term_days: termijn, due_date: vervaldag(datum, termijn), betaalstatus: 'niet_betaald', betaald_bedrag: 0,
         prestatie_van: `${it.maand}-01`, prestatie_tot: new Date(Date.UTC(j, m, 0)).toISOString().slice(0, 10),
-        note: `Uren van het project ${project} (${maandNaam(it.maand)}), vanzelf uit de tijdregistratie.`, voorstel_sleutel: urenSleutel(k.id, it.maand), bedrijf: k.bedrijf,
+        note: notitieItem, voorstel_sleutel: urenSleutel(k.id, it.maand), bedrijf: k.bedrijf,
       }
       const ins = await invoeg(admin, rij)
       if (ins === 'dubbel') {
@@ -437,7 +473,7 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
       }
       id = ins
       nieuw++
-      await admin.from('uitvoering_notities').insert({ kaart_id: k.id, tekst: `Uren van ${maandNaam(it.maand)} staan bij Te factureren (${duurTekst(it.minuten)}, ${eur(it.bedrag)}).`, soort: 'systeem', auteur_naam: door }).then(() => null, () => null)
+      await admin.from('uitvoering_notities').insert({ kaart_id: k.id, tekst: `Uren van ${maandNaam(it.maand)} staan bij Te factureren (${duurTekst(tot.minuten)}, ${eur(tot.bedrag)}).`, soort: 'systeem', auteur_naam: door }).then(() => null, () => null)
     }
     if (regels.length) {
       await admin.from('invoice_lines').insert(regels.map((r) => ({
@@ -445,8 +481,16 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
         prijs_excl: r.prijs, btw_pct: btw, korting_pct: 0, is_extra: false, classificatie: 'dienst', bedrijf: k.bedrijf,
       }))).then(() => null, () => null)
     }
-    await admin.from('project_facturen').upsert({ kaart_id: k.id, invoice_id: id, soort: 'uren', maand: it.maand, geschreven_bedrag: it.bedrag, door }, { onConflict: 'kaart_id,invoice_id' })
+    await admin.from('project_facturen').upsert({ kaart_id: k.id, invoice_id: id, soort: 'uren', maand: it.maand, geschreven_bedrag: tot.bedrag, door }, { onConflict: 'kaart_id,invoice_id' })
     for (const u of it.urenIds) factuurVanUren.set(u, id!)
+  }
+  // Eigen open items zonder contract of klant krijgen die erbij (bv. pas na het koppelen van het contract).
+  for (const f of bestaand) {
+    if (!facturen.find((x) => x.id === f.id)?.open) continue
+    const patch: Record<string, unknown> = {}
+    if (contractId && !f.contract_id) patch.contract_id = contractId
+    if (clientId && !f.client_id) patch.client_id = clientId
+    if (Object.keys(patch).length) await admin.from('invoices').update(patch).eq('id', f.id).eq('status', 'te_versturen')
   }
   // Welke uren op welk item staan. Uren op een verstuurd of aangepast item blijven zoals ze zijn.
   const open = new Set(facturen.filter((f) => f.open).map((f) => f.id))
@@ -495,6 +539,8 @@ export type TijdData = {
     klant: boolean
     /** Mensen met uren op dit project zonder kost per uur (om meteen in te stellen). */
     zonderKost: { personeel_id: string | null; naam: string }[]
+    /** Het contract van het project (eigen keuze op de kaart, of uit de Pipeline). */
+    contract: { id: string; titel: string; klant: string | null; waarde: number | null; vanKaart: boolean } | null
   }
 }
 
@@ -536,14 +582,16 @@ export async function laadTijd(admin: Admin, kaartId: string, ik: Ik): Promise<T
   if (!ik.zaakvoerder) return { ...basis, geld: null }
 
   const pipe = await pipelineVan(admin, k)
-  const contractId = k.contract_id ?? pipe?.contract_id ?? null
+  const { clientId, contractId } = await klantEnContract(admin, k, pipe)
   const [{ facturen }, kosten, extraKosten, contractR] = await Promise.all([
     facturenVan(admin, k, pipe),
     kostenVan(admin, [...new Set(rijen.map((r) => r.personeel_id).filter((x): x is string => !!x))]),
     extraKostenVan(admin, k.opdracht_id),
-    contractId ? admin.from('contracts').select('contract_waarde_excl').eq('id', contractId).maybeSingle() : Promise.resolve({ data: null }),
+    contractId ? admin.from('contracts').select('id, title, client_id, contract_waarde_excl, clients(company_name)').eq('id', contractId).maybeSingle() : Promise.resolve({ data: null }),
   ])
-  const waarde = projectwaardeVan(k, (contractR.data as { contract_waarde_excl?: number | null } | null)?.contract_waarde_excl ?? null, pipe?.ngs_waarde ?? pipe?.bedrag_excl ?? null)
+  const c = contractR.data as { id: string; title: string | null; contract_waarde_excl?: number | null; clients?: { company_name?: string | null } | { company_name?: string | null }[] | null } | null
+  const contractKlant = Array.isArray(c?.clients) ? c?.clients[0]?.company_name ?? null : c?.clients?.company_name ?? null
+  const waarde = projectwaardeVan(k, c?.contract_waarde_excl ?? null, pipe?.ngs_waarde ?? pipe?.bedrag_excl ?? null)
   const r = rendabiliteit({
     soort: k.facturatie_soort, projectwaarde: waarde.waarde, uurtarief: k.uurtarief,
     uren: rijen.map((u) => ({ personeel_id: u.personeel_id, wie_naam: u.wie_naam, datum: u.datum, minuten: u.minuten, factureerbaar: u.factureerbaar })),
@@ -555,8 +603,9 @@ export async function laadTijd(admin: Admin, kaartId: string, ik: Ik): Promise<T
     ...basis,
     geld: {
       uurtarief: k.uurtarief, projectwaarde: k.projectwaarde, waarde, rendabiliteit: r, facturen,
-      kandidaten: await kandidaten(admin, k.client_id ?? pipe?.client_id ?? null, new Set(facturen.map((f) => f.id))),
-      extraKosten, klant: !!(k.client_id ?? pipe?.client_id), zonderKost: [...zonderKost.values()],
+      kandidaten: await kandidaten(admin, clientId, new Set(facturen.map((f) => f.id))),
+      extraKosten, klant: !!clientId, zonderKost: [...zonderKost.values()],
+      contract: c ? { id: c.id, titel: c.title ?? 'Contract', klant: contractKlant, waarde: c.contract_waarde_excl === null || c.contract_waarde_excl === undefined ? null : Number(c.contract_waarde_excl), vanKaart: !!k.contract_id } : null,
     },
   }
 }
@@ -687,4 +736,132 @@ export async function urenExport(admin: Admin, ik: Ik, periode: Periode, iederee
     })
   }
   return urenWerkmap({ periode, regels, iedereen: team, wie: ik.naam || ik.email || 'Mijn uren' })
+}
+
+// ── Contract bij een project (9 dec 2026) ───────────────────────────────────
+
+export type ContractKeuze = { id: string; titel: string; klant: string | null; status: string; getekend: boolean; past: boolean }
+
+/** Contracten om aan een project te koppelen: eerst die van de klant of met de naam van het project, dan de rest van dat bedrijf. */
+export async function contractKandidaten(admin: Admin, kaartId: string): Promise<ContractKeuze[]> {
+  const k = await kaartVan(admin, kaartId)
+  const pipe = await pipelineVan(admin, k)
+  const klant = k.client_id ?? pipe?.client_id ?? null
+  const { data, error } = await admin.from('contracts').select('id, title, client_id, status, bedrijf, signed_at, created_at, clients(company_name)')
+    .or(`bedrijf.eq.${k.bedrijf},bedrijf.is.null${klant ? `,client_id.eq.${klant}` : ''}`).order('created_at', { ascending: false }).limit(120)
+  if (error) throw new Error(error.message)
+  const woorden = `${k.klant_naam ?? ''} ${k.titel ?? ''}`.toLowerCase().split(/[^a-z0-9à-ÿ]+/).filter((w) => w.length > 3)
+  type C = { id: string; title: string | null; client_id: string | null; status: string; signed_at: string | null; clients?: { company_name?: string | null } | { company_name?: string | null }[] | null }
+  return ((data ?? []) as C[]).map((c) => {
+    const naam = Array.isArray(c.clients) ? c.clients[0]?.company_name ?? null : c.clients?.company_name ?? null
+    const tekst = `${c.title ?? ''} ${naam ?? ''}`.toLowerCase()
+    return { id: c.id, titel: c.title ?? 'Contract', klant: naam, status: c.status, getekend: !!c.signed_at || c.status === 'signed', past: (!!klant && c.client_id === klant) || woorden.some((w) => tekst.includes(w)) }
+  }).sort((a, b) => Number(b.past) - Number(a.past))
+}
+
+/**
+ * Het contract van een project kiezen (of weghalen). Het project krijgt de klant van
+ * het contract als het er nog geen had. Heeft de kaart in de Pipeline nog geen contract
+ * en hangt dit contract aan geen enkele andere kaart, dan krijgt die kaart het ook, zodat
+ * het balkje in de Pipeline meteen meeloopt. Nooit iets weggehaald of verplaatst.
+ */
+export async function koppelContract(admin: Admin, kaartId: string, contractId: unknown, door: string | null): Promise<void> {
+  const k = await kaartVan(admin, kaartId)
+  if (contractId === null || contractId === '') {
+    if (!k.contract_id) return
+    const { error } = await admin.from('uitvoering_kaarten').update({ contract_id: null, updated_at: nu() }).eq('id', k.id)
+    if (error) throw new Error(error.message)
+    await admin.from('uitvoering_notities').insert({ kaart_id: k.id, tekst: 'Contract losgemaakt van het project (het contract zelf blijft).', soort: 'systeem', auteur_naam: door }).then(() => null, () => null)
+    return
+  }
+  if (typeof contractId !== 'string' || !UUID.test(contractId)) throw new UitvoeringFout('Onbekend contract.', 404)
+  const { data } = await admin.from('contracts').select('id, title, client_id').eq('id', contractId).maybeSingle()
+  const c = data as { id: string; title: string | null; client_id: string | null } | null
+  if (!c) throw new UitvoeringFout('Dat contract bestaat niet.', 404)
+  const patch: Record<string, unknown> = { contract_id: c.id, updated_at: nu() }
+  if (!k.client_id && c.client_id) patch.client_id = c.client_id
+  const { error } = await admin.from('uitvoering_kaarten').update(patch).eq('id', k.id)
+  if (error) throw new Error(error.message)
+  let pipelineMee = false
+  const pipe = await pipelineVan(admin, k)
+  if (k.opdracht_id && pipe && !pipe.contract_id) {
+    const { data: ander } = await admin.from('opdrachten').select('id').eq('contract_id', c.id).limit(1)
+    if (!(ander ?? []).length) {
+      const p2: Record<string, unknown> = { contract_id: c.id }
+      if (!pipe.client_id && c.client_id) p2.client_id = c.client_id
+      const r = await admin.from('opdrachten').update(p2).eq('id', k.opdracht_id).is('contract_id', null)
+      pipelineMee = !r.error
+      if (pipelineMee) await admin.from('opdracht_notities').insert({ opdracht_id: k.opdracht_id, tekst: `Contract gekoppeld vanuit Projecten: ${c.title ?? 'contract'}`, soort: 'systeem', auteur_naam: door }).then(() => null, () => null)
+    }
+  }
+  await admin.from('uitvoering_notities').insert({ kaart_id: k.id, tekst: `Contract gekoppeld: ${c.title ?? 'contract'}${pipelineMee ? ' (ook op de kaart in de Pipeline)' : ''}`, soort: 'systeem', auteur_naam: door }).then(() => null, () => null)
+  const nieuw = await kaartVan(admin, k.id)
+  if (nieuw.facturatie_soort === 'uren') await syncUrenFacturen(admin, k.id, door)
+}
+
+// ── Urenverslag bij een factuur (9 dec 2026) ─────────────────────────────────
+
+export type VerslagRegel = { id: string; datum: string; wie: string; van: string | null; tot: string | null; minuten: number; notitie: string | null; bron: 'timer' | 'hand' }
+export type UrenVerslag = {
+  invoice_id: string; project: string; kaart_id: string | null; bedrijf: string | null; uurtarief: number | null
+  minuten: number; regels: VerslagRegel[]
+  perPersoon: { wie: string; minuten: number }[]
+}
+export type UrenFactuurKort = { invoice_id: string; titel: string; datum: string | null; status: string; bedrag: number; nummer: string | null; minuten: number; dagen: number; project: string }
+
+/** Het urenverslag van één factuur: elke registratie met dag, wie, van-tot, duur en wat er gedaan werd. Null = geen uren. */
+export async function urenVerslag(admin: Admin, invoiceId: string): Promise<UrenVerslag | null> {
+  if (!UUID.test(invoiceId)) return null
+  const { data, error } = await admin.from('project_uren').select('id, kaart_id, wie_naam, datum, start_op, eind_op, minuten, notitie, bron, factureerbaar')
+    .eq('factuur_id', invoiceId).is('verwijderd_op', null).order('datum').order('start_op', { ascending: true, nullsFirst: true }).limit(3000)
+  if (error) return null
+  const rijen = (data ?? []) as { id: string; kaart_id: string; wie_naam: string; datum: string; start_op: string | null; eind_op: string | null; minuten: number | null; notitie: string | null; bron: 'timer' | 'hand'; factureerbaar: boolean }[]
+  if (!rijen.length) return null
+  const kaartId = rijen[0].kaart_id
+  const { data: kd } = await admin.from('uitvoering_kaarten').select('titel, klant_naam, bedrijf, uurtarief').eq('id', kaartId).maybeSingle()
+  const kaart = kd as { titel: string | null; klant_naam: string | null; bedrijf: string | null; uurtarief: number | null } | null
+  const regels: VerslagRegel[] = rijen.filter((r) => (r.minuten ?? 0) > 0).map((r) => ({
+    id: r.id, datum: r.datum, wie: r.wie_naam, van: r.start_op, tot: r.eind_op, minuten: r.minuten ?? 0, notitie: r.notitie, bron: r.bron,
+  }))
+  const per = new Map<string, number>()
+  for (const r of regels) per.set(r.wie, (per.get(r.wie) ?? 0) + r.minuten)
+  return {
+    invoice_id: invoiceId, project: projectNaamVoorFactuur(kaart?.klant_naam, kaart?.titel), kaart_id: kaartId, bedrijf: kaart?.bedrijf ?? null,
+    uurtarief: kaart?.uurtarief === null || kaart?.uurtarief === undefined ? null : Number(kaart.uurtarief),
+    minuten: regels.reduce((s, r) => s + r.minuten, 0), regels,
+    perPersoon: [...per.entries()].map(([wie, minuten]) => ({ wie, minuten })).sort((a, b) => b.minuten - a.minuten),
+  }
+}
+
+/** De facturen met uren van een contract of een klant, per maand (voor het contract en de klantfiche). */
+export async function urenFacturenVan(admin: Admin, w: { contractId?: string | null; clientId?: string | null }): Promise<UrenFactuurKort[]> {
+  if (!w.contractId && !w.clientId) return []
+  let q = admin.from('invoices').select('id, description, invoice_date, status, amount_excl, extern_factuurnummer, cancelled_at').not('voorstel_sleutel', 'is', null).like('voorstel_sleutel', 'uren:%')
+  q = w.contractId ? q.eq('contract_id', w.contractId) : q.eq('client_id', w.clientId!)
+  const { data, error } = await q.order('invoice_date', { ascending: false }).limit(60)
+  if (error) return []
+  const facturen = ((data ?? []) as { id: string; description: string | null; invoice_date: string | null; status: string; amount_excl: number | null; extern_factuurnummer: string | null; cancelled_at: string | null }[])
+    .filter((f) => !f.cancelled_at && f.status !== 'geannuleerd' && f.status !== 'gecrediteerd')
+  if (!facturen.length) return []
+  const { data: u } = await admin.from('project_uren').select('factuur_id, datum, minuten').in('factuur_id', facturen.map((f) => f.id)).is('verwijderd_op', null).limit(10000)
+  const per = new Map<string, { minuten: number; dagen: Set<string> }>()
+  for (const r of (u ?? []) as { factuur_id: string; datum: string; minuten: number | null }[]) {
+    const x = per.get(r.factuur_id) ?? { minuten: 0, dagen: new Set<string>() }
+    x.minuten += r.minuten ?? 0; x.dagen.add(r.datum); per.set(r.factuur_id, x)
+  }
+  return facturen.map((f) => ({
+    invoice_id: f.id, titel: f.description || 'Uren', datum: f.invoice_date, status: f.status, bedrag: Number(f.amount_excl) || 0, nummer: f.extern_factuurnummer,
+    minuten: per.get(f.id)?.minuten ?? 0, dagen: per.get(f.id)?.dagen.size ?? 0, project: (f.description ?? '').replace(/: uren .*$/, ''),
+  }))
+}
+
+/** Vangnet in de planner (één keer per uur): elk project per uur houdt zijn maanditem bij, ook als niemand op Nu bijwerken klikt. */
+export async function syncAlleUurprojecten(admin: Admin): Promise<{ projecten: number; items: number; fouten: number }> {
+  const { data, error } = await admin.from('uitvoering_kaarten').select('id').eq('facturatie_soort', 'uren').gt('uurtarief', 0).is('gearchiveerd_op', null).limit(200)
+  if (error) return { projecten: 0, items: 0, fouten: 1 }
+  let items = 0, fouten = 0
+  for (const k of (data ?? []) as { id: string }[]) {
+    try { items += (await syncUrenFacturen(admin, k.id, 'Planner')).items } catch (e) { fouten++; console.warn('[projecten-tijd] vangnet:', e instanceof Error ? e.message : e) }
+  }
+  return { projecten: (data ?? []).length, items, fouten }
 }

@@ -30,6 +30,7 @@ import { OffertesBij } from '@/components/admin/offertes-bij'
 import { SolutionsBlok } from '@/components/admin/solutions-blok'
 import { DoorgevenKnop } from '@/components/admin/doorgeven-knop'
 import { KlantWaarde } from '@/components/admin/klant-waarde'
+import { UrenFacturen } from '@/components/admin/uren-verslag'
 import { KlantTakKaart } from '@/components/admin/klant-tak-kaart'
 import { MediaKlantKaart } from '@/components/admin/media-klant-kaart'
 import { SparrapportenKaart } from '@/components/admin/sparrapport'
@@ -253,6 +254,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
           <SparrapportenKaart clientId={id} />
           <SolutionsBlok clientId={id} />
           <KlantWaarde clientId={id} />
+          <UrenFacturen clientId={id} titel="Uren per maand (projecten per uur)" />
           <KlantTakKaart clientId={id} />
 
           {/* Klanttaken */}

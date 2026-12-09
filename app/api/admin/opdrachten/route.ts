@@ -84,6 +84,29 @@ async function laadFacturatie(admin: Admin, rijen: Rij[], koppelingen: Map<strin
   return uit
 }
 
+/**
+ * Per uur (9 dec 2026): een kaart zonder eigen contract waarvan het project op Projecten wel
+ * een contract heeft (bv. een onderaanneming), toont het balkje van dat contract. Enkel om te
+ * tonen: de status van de kaart volgt dit niet, dus de werking van de Pipeline blijft dezelfde.
+ */
+async function facturatieViaProject(admin: Admin, rijen: Rij[]): Promise<Map<string, Facturatie>> {
+  const uit = new Map<string, Facturatie>()
+  const zonder = new Set(rijen.filter((r) => !r.contract_id).map((r) => r.id))
+  if (!zonder.size) return uit
+  try {
+    const { data, error } = await admin.from('uitvoering_kaarten').select('opdracht_id, contract_id').not('contract_id', 'is', null).not('opdracht_id', 'is', null).limit(2000)
+    if (error) return uit
+    const paren = ((data ?? []) as { opdracht_id: string; contract_id: string }[]).filter((p) => zonder.has(p.opdracht_id))
+    if (!paren.length) return uit
+    const m = await laadAflettering(admin, [...new Set(paren.map((p) => p.contract_id))])
+    for (const p of paren) {
+      const a = m.get(p.contract_id)
+      if (a && !uit.has(p.opdracht_id)) uit.set(p.opdracht_id, facturatieVan({ contractId: p.contract_id, aflettering: { effectiefCent: a.aflettering.effectiefCent, gefactureerdCent: a.aflettering.gefactureerdCent } }))
+    }
+  } catch (e) { console.warn('[opdrachten] balkje via project:', e instanceof Error ? e.message : e) }
+  return uit
+}
+
 /** Waarom schoof de kaart vanzelf? Voor de systeemnotitie. */
 const AUTO_REDEN: Record<string, string> = {
   interesse: 'offerte bevestigd door de klant', contract_verstuurd: 'contract verstuurd', getekend: 'contract ondertekend', afgerond: 'volledige waarde gefactureerd',
@@ -306,6 +329,7 @@ export async function GET() {
       beperking?.vast ? klantenVanBedrijf(beperking.vast as 'nextgensolutions') : Promise.resolve(null),
     ])
     const facturatie = nieuweKolommen ? await laadFacturatie(admin, rijen, koppelingen) : new Map<string, Facturatie>()
+    const viaProject = nieuweKolommen ? await facturatieViaProject(admin, rijen) : new Map<string, Facturatie>()
     const voorstelVan = new Map(((voorstelR.error ? [] : voorstelR.data ?? []) as { id: string; voorstel_door: string; voorstel_deadline: string | null; voorstel_klaar_op: string | null }[])
       .map((v) => [v.id, { door: v.voorstel_door, deadline: v.voorstel_deadline, klaar_op: v.voorstel_klaar_op }]))
     const leadbronVan = new Map(((leadRijen ?? []) as { id: string; leadbron: string | null }[]).map((l) => [l.id, l.leadbron]))
@@ -357,7 +381,8 @@ export async function GET() {
         // Eén regel voor het bedrijf (2 dec 2026): gekozen merk, dan het bedrijfsveld, dan de diensten.
         merk: bedrijfVanKaart({ merk: o.merk as string | null | undefined, bedrijf: (o as { bedrijf?: string | null }).bedrijf, diensten: Array.isArray(o.diensten) ? o.diensten as string[] : [] }),
         datum: (o.datum as string | null | undefined) || String(o.created_at ?? '').slice(0, 10),
-        facturatie: f,
+        // Zonder eigen contract of facturen: het balkje van het contract van het project (enkel tonen).
+        facturatie: f && f.bron ? f : (viaProject.get(o.id) ?? f),
         notities_aantal: notities.get(o.id)?.aantal ?? 0,
         laatste_notitie: notities.get(o.id)?.laatste ?? null,
         offerte: offerteVan.get(o.id) ?? null,
