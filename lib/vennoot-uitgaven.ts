@@ -232,9 +232,16 @@ export function perMaand(uitgaven: Uitgave[], vennoot: Vennoot | null = null): {
  * De periodes om uit te kiezen (nieuwste eerst): van de eerste uitgave (of de
  * start van het budget, als die vroeger ligt) tot en met deze maand.
  */
-export function periodeOpties(soort: PeriodeSoort, eersteMaand: string | null, huidigeMaand: string): Periode[] {
+export function periodeOpties(soort: PeriodeSoort, eersteMaand: string | null, huidigeMaand: string, laatsteMaand?: string): Periode[] {
   const start = eersteMaand && MAAND.test(eersteMaand) && eersteMaand < huidigeMaand ? eersteMaand : huidigeMaand
   const uit: Periode[] = []
+  // Latere periodes (vooruitblik), nieuwste eerst, tot en met de periode van laatsteMaand.
+  if (laatsteMaand && MAAND.test(laatsteMaand) && laatsteMaand > huidigeMaand) {
+    const later: Periode[] = []
+    let q = verschuif(periodeVan(soort, huidigeMaand), 1)
+    for (let i = 0; i < 240 && q.ref <= laatsteMaand; i++) { later.unshift(q); q = verschuif(q, 1) }
+    uit.push(...later)
+  }
   let p = periodeVan(soort, huidigeMaand)
   for (let i = 0; i < 240; i++) {
     uit.push(p)
@@ -549,22 +556,25 @@ const volgendeMaand = (ym: string) => { const [j, m] = ym.split('-').map(Number)
 const RANG: Record<RekeningSoort, number> = { budget: 0, extra: 1, uitgave: 2 }
 
 /** Alle bewegingen, nieuwste eerst, met de stand na elke regel. `wie` = null: de drie samen. */
-export function rekeningOverzicht(d: { uitgaven: Uitgave[]; budget: Budget; huidigeMaand: string; extras?: BudgetExtra[]; extraAkkoorden?: ExtraAkkoord[] }, wie: Vennoot | null): RekeningRegel[] {
+export function rekeningOverzicht(d: { uitgaven: Uitgave[]; budget: Budget; huidigeMaand: string; extras?: BudgetExtra[]; extraAkkoorden?: ExtraAkkoord[]; totMaand?: string }, wie: Vennoot | null): RekeningRegel[] {
   const wieLijst = wie ? [wie] : [...VENNOTEN]
+  // Tot welke maand het maandbudget en extra budget meetellen: standaard deze
+  // maand (het tegoed van vandaag), voor een vooruitblik een latere maand.
+  const totMaand = d.totMaand && MAAND.test(d.totMaand) && d.totMaand > d.huidigeMaand ? d.totMaand : d.huidigeMaand
   type Ruw = { r: Omit<RekeningRegel, 'bedrag' | 'saldo'>; c: number; volg: string }
   const ruw: Ruw[] = []
 
   // Het maandbudget, op de 1e van elke maand vanaf de start tot en met deze maand.
   const perMaandC = centen(d.budget.maandbudget) * wieLijst.length
   if (perMaandC > 0) {
-    for (let m = d.budget.start_maand, i = 0; m <= d.huidigeMaand && i < 1200; m = volgendeMaand(m), i++) {
+    for (let m = d.budget.start_maand, i = 0; m <= totMaand && i < 1200; m = volgendeMaand(m), i++) {
       ruw.push({ r: { sleutel: `budget:${m}`, soort: 'budget', datum: `${m}-01`, titel: `Maandbudget ${maandLabel(m)}`, uitleg: null, vennoten: wieLijst }, c: perMaandC, volg: '' })
     }
   }
 
   // Extra budget: enkel met het akkoord van alle drie, op de 1e van zijn maand (niet later dan deze maand).
   for (const e of d.extras ?? []) {
-    if (!extraTelt(e, d.extraAkkoorden ?? []) || e.maand > d.huidigeMaand) continue
+    if (!extraTelt(e, d.extraAkkoorden ?? []) || e.maand > totMaand) continue
     const voor = wieLijst.filter((v) => e.vennoten.includes(v))
     if (!voor.length) continue
     ruw.push({ r: { sleutel: `extra:${e.id}`, soort: 'extra', datum: `${e.maand}-01`, titel: 'Extra budget', uitleg: e.reden || null, vennoten: voor, extra: e }, c: centen(e.bedrag) * voor.length, volg: e.created_at ?? '' })

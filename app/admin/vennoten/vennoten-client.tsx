@@ -70,7 +70,15 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
   // Het tegoed van vandaag per vennoot (de periode doet hier niet ter zake).
   const stand = useMemo(() => standPerVennoot(alleUitgaven, budget, periodeVan('maand', huidigeMaand), huidigeMaand, data.extras, data.extraAkkoorden), [alleUitgaven, budget, huidigeMaand, data.extras, data.extraAkkoorden])
   const rekening = useMemo(() => rekeningOverzicht({ uitgaven: alleUitgaven, budget, huidigeMaand, extras: data.extras, extraAkkoorden: data.extraAkkoorden }, vennoot), [alleUitgaven, budget, huidigeMaand, data.extras, data.extraAkkoorden, vennoot])
-  const per = useMemo(() => rekeningIn(rekening, alles ? null : periode), [rekening, alles, periode])
+  // Een latere periode = vooruitblik: maandbudget, goedgekeurd extra budget en de
+  // betalingen van terugkerende uitgaven die gepland staan tot het einde ervan.
+  const vooruit = !alles && periode.van > vandaag
+  const rekeningVooruit = useMemo(() => {
+    if (!vooruit) return null
+    const uitgaven = [...data.uitgaven, ...terugkerendeUitgaven(data.terugkerend, periode.tot)]
+    return rekeningOverzicht({ uitgaven, budget, huidigeMaand, totMaand: periode.maanden[periode.maanden.length - 1], extras: data.extras, extraAkkoorden: data.extraAkkoorden }, vennoot)
+  }, [vooruit, data.uitgaven, data.terugkerend, periode, budget, huidigeMaand, data.extras, data.extraAkkoorden, vennoot])
+  const per = useMemo(() => rekeningIn(rekeningVooruit ?? rekening, alles ? null : periode), [rekeningVooruit, rekening, alles, periode])
   const zichtbaar = useMemo(() => (enkelWacht ? per.regels.filter((r) => r.uitgave && mijnWacht.has(r.uitgave.id)) : per.regels), [per.regels, enkelWacht, mijnWacht])
   const archiefLijst = useMemo(() => uitgavenIn(data.uitgaven, alles ? null : periode, vennoot, true), [data.uitgaven, alles, periode, vennoot])
   const regelsData: RegelsData = { versie: data.regels, handtekeningen: data.handtekeningen, namen: data.namen, ik: data.ik }
@@ -79,12 +87,17 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
 
   // De periodes om uit te kiezen: van de eerste uitgave (of de start van het budget) tot nu.
   const eersteMaand = useMemo(() => [budget.start_maand, ...alleUitgaven.map((u) => u.datum.slice(0, 7))].sort()[0] ?? null, [budget.start_maand, alleUitgaven])
+  // En vooruit: een jaar verder, of tot de laatste maand met extra budget als die later valt.
+  const laatsteMaand = useMemo(() => {
+    const jaarVerder = verschuif(periodeVan('maand', huidigeMaand), 12).ref
+    return [jaarVerder, ...data.extras.filter((e) => !e.gearchiveerd_op).map((e) => e.maand)].sort().pop() ?? jaarVerder
+  }, [huidigeMaand, data.extras])
   const opties = useMemo(() => {
     if (alles) return []
-    const l = periodeOpties(soort as PeriodeSoort, eersteMaand, huidigeMaand)
+    const l = periodeOpties(soort as PeriodeSoort, eersteMaand, huidigeMaand, laatsteMaand)
     return l.some((p) => p.ref === periode.ref) ? l : [...l, periode].sort((a, b) => b.ref.localeCompare(a.ref))
-  }, [alles, soort, eersteMaand, huidigeMaand, periode])
-  const kiesSoort = (s: PeriodeSoort | 'alles') => { setSoort(s); if (s !== 'alles') setPeriode(periodeVan(s, periode.ref > huidigeMaand ? huidigeMaand : periode.ref)) }
+  }, [alles, soort, eersteMaand, huidigeMaand, laatsteMaand, periode])
+  const kiesSoort = (s: PeriodeSoort | 'alles') => { setSoort(s); if (s !== 'alles') setPeriode(periodeVan(s, periode.ref)) }
   const kiesMaand = (m: string) => { setSoort('maand'); setPeriode(periodeVan('maand', m)) }
 
   const openRegel = (r: RekeningRegel) => {
@@ -175,12 +188,13 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
                 className="text-sm font-semibold capitalize bg-white border border-gray-200 rounded-lg pl-3 pr-8 py-1.5 min-w-[9.5rem]">
                 {opties.map((p) => <option key={p.ref} value={p.ref}>{p.label}</option>)}
               </select>
-              <button type="button" onClick={() => setPeriode((p) => verschuif(p, 1))} disabled={periode.maanden.includes(huidigeMaand) || periode.ref > huidigeMaand} className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-gray-100 disabled:opacity-30" aria-label="Volgende periode"><ChevronRight className="h-4 w-4" /></button>
+              <button type="button" onClick={() => setPeriode((p) => verschuif(p, 1))} disabled={!opties.length || periode.ref >= opties[0].ref} className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-gray-100 disabled:opacity-30" aria-label="Volgende periode"><ChevronRight className="h-4 w-4" /></button>
               {!periode.maanden.includes(huidigeMaand) && <button type="button" onClick={() => setPeriode(periodeVan(soort as PeriodeSoort, huidigeMaand))} className="text-xs text-gray-500 underline ml-1">Nu</button>}
             </div>
           )}
         </div>
-        {!archief && <PeriodeTegels per={per} alles={alles} van={alles ? vandaag : periode.van} tot={alles ? vandaag : periode.tot} loopt={loopt} />}
+        {!archief && <PeriodeTegels per={per} alles={alles} van={alles ? vandaag : periode.van} tot={alles ? vandaag : periode.tot} loopt={loopt} verwacht={vooruit} />}
+        {!archief && vooruit && <p className="text-xs text-gray-500">Vooruitblik: het maandbudget, goedgekeurd extra budget en de terugkerende uitgaven die gepland staan. Nieuwe uitgaven komen er pas bij als ze er zijn.</p>}
       </div>
 
       {/* Rekeningoverzicht */}

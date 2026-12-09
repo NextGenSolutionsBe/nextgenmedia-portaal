@@ -213,4 +213,28 @@ test('Willekeurige gegevens: het saldo is altijd het tegoed en elke maand sluit 
   }
 })
 
+test('vooruitblik: latere maanden in de keuze, budget en extra budget van later tellen enkel als je ernaar vraagt', () => {
+  const budget: Budget = { maandbudget: 250, start_maand: '2026-11' }
+  const huidigeMaand = '2026-12'
+  // Latere maanden staan bovenaan, de huidige blijft, het verleden ook.
+  const opties = periodeOpties('maand', '2026-11', huidigeMaand, '2027-02').map((p) => p.ref)
+  assert.deepEqual(opties, ['2027-02', '2027-01', '2026-12', '2026-11'])
+  assert.deepEqual(periodeOpties('kwartaal', '2026-11', huidigeMaand, '2027-02').map((p) => p.ref), ['2027-01', '2026-10'])
+  // Zonder laatsteMaand: zoals vroeger.
+  assert.deepEqual(periodeOpties('maand', '2026-11', huidigeMaand).map((p) => p.ref), ['2026-12', '2026-11'])
+  const e = ex({ maand: '2027-02', vennoten: ['bram'] })
+  const ak = alleDrie(e)
+  const uit = [u('bram', '2026-11-10', 100)]
+  // Het tegoed van vandaag verandert niet door extra budget van later.
+  const nu = rekeningOverzicht({ uitgaven: uit, budget, huidigeMaand, extras: [e], extraAkkoorden: ak }, 'bram')
+  assert.equal(nu[0].saldo, 400)
+  // Vooruitblik tot februari: 2 x 250 erbij en het extra budget.
+  const vooruit = rekeningOverzicht({ uitgaven: [...uit, ...terugkerendeUitgaven([tk({ vennoot: 'bram', start_datum: '2027-01-15' })], '2027-02-28')], budget, huidigeMaand, extras: [e], extraAkkoorden: ak, totMaand: '2027-02' }, 'bram')
+  const feb = rekeningIn(vooruit, periodeVan('maand', '2027-02'))
+  assert.equal(feb.begin, 400 + 250 - 89)
+  assert.equal(feb.bij, 250 + 200)
+  assert.equal(feb.af, 89)
+  assert.equal(feb.einde, 561 + 450 - 89)
+})
+
 console.log(`\n${n} tests geslaagd\n`)

@@ -3,9 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
-import { ListTodo, Plus, Loader2, Check, ExternalLink, X, RotateCcw, AlertTriangle, PenLine, ChevronDown, ChevronUp } from 'lucide-react'
+import { ListTodo, Plus, Loader2, X, PenLine, ChevronDown, ChevronUp } from 'lucide-react'
 import { isVoor, type TeTekenenItem } from '@/lib/te-tekenen'
-import { deadlineTekst } from '@/lib/sales/lead-taken'
 import { MERK_STIJL } from '@/lib/merk-mail'
 import { MailTaken } from '@/components/admin/mail-taken'
 import { MAIL_TAKEN_AAN } from '@/lib/mail-opvolging/taken'
@@ -62,7 +61,6 @@ export function TakenBlok() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [optiesKlaar, setOptiesKlaar] = useState(false)
   const [nieuw, setNieuw] = useState(false)
-  const [bezig, setBezig] = useState<string | null>(null)
 
   // Elke nieuwe lezing krijgt een nummer: een trager antwoord van de achtergrondronde
   // mag nooit over een nieuwere stand heen schrijven (bv. net afgevinkt).
@@ -105,29 +103,15 @@ export function TakenBlok() {
     return [...leden].sort((a, b) => {
       const ia = VOORAAN.indexOf(voornaam(a.naam).toLowerCase()), ib = VOORAAN.indexOf(voornaam(b.naam).toLowerCase())
       return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.naam.localeCompare(b.naam)
-    }).map((l) => ({ ...l, aantal: (taken ?? []).filter((t) => taakVan(t, l)).length + teTekenen.filter((t) => isVoor(t, l.naam)).length }))
+    }).map((l) => ({ ...l, aantal: teTekenen.filter((t) => isVoor(t, l.naam)).length }))
   }, [leden, taken, teTekenen])
   const anderen = menu.filter((l) => l.id !== ik)
   const filterLabel = filter === null ? 'Iedereen' : filter === ik ? 'Mijn taken' : (gekozen ? gekozen.naam : 'Iemand')
-  const totaal = zichtbaar.length + zichtbaarTekenen.length
+  // Enkel wat getekend of goedgekeurd moet worden (vesting, contracten, uitgaven …).
+  // Opvolgtaken staan al in de agenda; die tonen we hier niet nog eens (9 dec 2026).
+  const totaal = zichtbaarTekenen.length
+  void zichtbaar
   const vd = vandaag()
-
-  const af = async (t: Taak) => {
-    setBezig(t.id)
-    try {
-      await api({ method: 'PATCH', body: JSON.stringify({ taak_id: t.id, soort: t.soort, actie: 'af' }) })
-      setTaken((l) => (l ?? []).filter((x) => x.id !== t.id))
-      toast.success('Afgevinkt, ook in de agenda.')
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Afvinken mislukt') } finally { setBezig(null) }
-  }
-  const opnieuw = async (t: Taak) => {
-    setBezig(t.id)
-    try {
-      const j = await api<{ taak: Taak }>({ method: 'PATCH', body: JSON.stringify({ taak_id: t.id, soort: t.soort, actie: 'opnieuw' }) })
-      setTaken((l) => (l ?? []).map((x) => (x.id === t.id ? { ...x, ...j.taak } : x)))
-      if (j.taak.sync_status === 'ok') toast.success('Staat nu in de agenda.'); else toast.error(j.taak.sync_fout ?? 'Nog niet in de agenda')
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
-  }
 
   const chip = (aan: boolean) => `text-xs px-2.5 py-1 rounded-full border whitespace-nowrap ${aan ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 text-gray-600 hover:border-gray-400'}`
 
@@ -158,7 +142,7 @@ export function TakenBlok() {
                 </button></li>}
               <li><button type="button" role="option" aria-selected={filter === null} onClick={() => { setWie(null); setMenuOpen(false) }}
                   className={`w-full flex items-center gap-2 px-3 py-2 text-sm text-left hover:bg-gray-50 ${filter === null ? 'font-semibold text-gray-900' : 'text-gray-700'}`}>
-                  <span className="h-[22px] w-[22px] shrink-0 rounded-full bg-gray-100 inline-flex items-center justify-center"><ListTodo className="h-3 w-3 text-gray-500" /></span><span className="flex-1 truncate">Iedereen</span><span className="text-xs text-gray-400 tabular-nums">{(taken?.length ?? 0) + teTekenen.length}</span>
+                  <span className="h-[22px] w-[22px] shrink-0 rounded-full bg-gray-100 inline-flex items-center justify-center"><ListTodo className="h-3 w-3 text-gray-500" /></span><span className="flex-1 truncate">Iedereen</span><span className="text-xs text-gray-400 tabular-nums">{teTekenen.length}</span>
                 </button></li>
               {anderen.length > 0 && <li className="border-t border-gray-100 my-1" aria-hidden />}
               {anderen.map((l) => (
@@ -178,50 +162,13 @@ export function TakenBlok() {
       {/* Taken uit de mail: uitgezet (MAIL_TAKEN_AAN), code blijft bewaard. */}
       {MAIL_TAKEN_AAN && <MailTaken leden={(opties?.leden ?? []) as never} ik={null} onIngepland={laad} />}
 
-      {statusFout && <p className="text-[11px] text-amber-700 mb-2">{statusFout}</p>}
-
       {taken === null || wacht ? (
         <div className="py-6 flex justify-center"><Loader2 className="h-4 w-4 animate-spin text-gray-400" /></div>
-      ) : zichtbaar.length === 0 ? (
-        <p className="text-sm text-gray-400 py-2">{!taken.length ? 'Geen open taken. Wijs er een toe met de knop hierboven.' : filter !== null && filter === ik ? 'Jij hebt geen open taken. Kies Iedereen om de rest te zien.' : 'Geen open taken voor deze persoon.'}</p>
-      ) : (
-        <ul className="divide-y divide-gray-100 -mx-1">
-          {zichtbaar.slice(0, 12).map((t) => {
-            const dl = deadlineTekst(t.deadline, vd)
-            const merk = MERKEN.find((m) => m.key === t.merk) ?? MERKEN[0]
-            const context = t.project ? [t.project.klant, t.project.titel].filter(Boolean).join(' – ') : t.klant_naam
-            return (
-              <li key={`${t.soort}-${t.id}`} className="flex items-start gap-2.5 px-1 py-2">
-                <button type="button" onClick={() => af(t)} disabled={bezig === t.id || t.sync_status !== 'ok'} title={t.sync_status === 'ok' ? 'Afvinken (ook in de agenda)' : 'Staat nog niet in de agenda'}
-                  className="mt-0.5 h-5 w-5 rounded-full border-2 border-gray-300 hover:border-emerald-500 hover:bg-emerald-50 flex items-center justify-center shrink-0 disabled:opacity-40 group">
-                  {bezig === t.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3 text-emerald-600 opacity-0 group-hover:opacity-100" />}
-                </button>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm text-gray-900 leading-snug">{t.omschrijving}</p>
-                  <p className="text-xs text-gray-500 flex items-center gap-1.5 flex-wrap mt-0.5">
-                    <span className="h-2 w-2 rounded-full shrink-0 ring-1 ring-black/10" style={{ background: merk.kleur }} title={merk.label} />
-                    <span className="font-medium text-gray-700">{voornaam(t.clickup_assignee_naam)}</span>
-                    <span className={dl.telaat ? 'text-red-700 font-medium' : dl.vandaag ? 'text-amber-700 font-medium' : ''}>· {dl.tekst}</span>
-                    {context && (t.project
-                      ? <Link href={`/admin/opdrachten?opdracht=${t.project.id}`} className="truncate max-w-[14rem] hover:text-black underline decoration-gray-300">· {context}</Link>
-                      : <span className="truncate max-w-[14rem]">· {context}</span>)}
-                  </p>
-                  {t.sync_status === 'fout' && (
-                    <p className="text-[11px] text-red-700 mt-0.5 flex items-start gap-1"><AlertTriangle className="h-3 w-3 mt-px shrink-0" />{t.sync_fout ?? 'Niet in de agenda'}
-                      {t.soort === 'team' && <button type="button" onClick={() => opnieuw(t)} className="underline ml-1 inline-flex items-center gap-0.5"><RotateCcw className="h-3 w-3" />Opnieuw</button>}
-                    </p>
-                  )}
-                </div>
-                {/* Enkel de taak in de agenda van de app (link met /); een oude ClickUp-link tonen we niet meer. */}
-                {t.clickup_url?.startsWith('/') && <Link href={t.clickup_url} className="text-gray-400 hover:text-gray-800 p-1" title="Openen in de agenda" aria-label="Openen in de agenda"><ExternalLink className="h-3.5 w-3.5" /></Link>}
-              </li>
-            )
-          })}
-        </ul>
+      ) : zichtbaarTekenen.length === 0 && (
+        <p className="text-sm text-gray-400 py-2">{filter !== null && filter === ik ? 'Niets dat op jouw handtekening of akkoord wacht.' : 'Niets te tekenen of goed te keuren.'} Je andere taken staan in de agenda.</p>
       )}
-      {zichtbaar.length > 12 && <p className="text-xs text-gray-500 mt-1">+ {zichtbaar.length - 12} andere taken.</p>}
 
-      {nieuw && <TaakToewijzen opties={opties} onSluit={() => setNieuw(false)} onKlaar={(t) => { setNieuw(false); setTaken((l) => [t, ...(l ?? [])].sort((a, b) => String(a.deadline ?? '9999').localeCompare(String(b.deadline ?? '9999')))) }} />}
+      {nieuw && <TaakToewijzen opties={opties} onSluit={() => setNieuw(false)} onKlaar={(t) => { setNieuw(false); setTaken((l) => [t, ...(l ?? [])]); toast.success(`Taak staat in de agenda${t.clickup_assignee_naam ? ` van ${voornaam(t.clickup_assignee_naam)}` : ''}.`) }} />}
     </section>
   )
 }
