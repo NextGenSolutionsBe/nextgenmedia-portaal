@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { NaarBody } from '@/components/admin/naar-body'
 import { MessageSquare, Plus, MoreHorizontal, Check, FileSignature, AlertCircle, Send, Mail, ListPlus, X, Trash2, BellRing } from 'lucide-react'
 import { NieuweTaak } from '@/components/admin/clickup-taken'
 import { offerteBevestigdLabel } from '@/lib/opdrachten-offerte-model'
@@ -54,7 +55,14 @@ export function KanbanBord({ kaarten, laden, onOpen, onVerplaats, onNieuw, onVer
     if (!menuId) return
     const sluit = () => setMenuId(null)
     window.addEventListener('click', sluit)
-    return () => window.removeEventListener('click', sluit)
+    // Het menu zweeft boven de pagina: bij scrollen (bord of kolom) sluit het.
+    window.addEventListener('scroll', sluit, true)
+    window.addEventListener('resize', sluit)
+    return () => {
+      window.removeEventListener('click', sluit)
+      window.removeEventListener('scroll', sluit, true)
+      window.removeEventListener('resize', sluit)
+    }
   }, [menuId])
 
   const drop = (e: React.DragEvent, k: KolomKey) => {
@@ -188,6 +196,17 @@ function Kaart({ o, sleept, menuOpen, onOpen, onTaak, onMenu, onKolom, onVerwijd
   const bedrijf = bedrijfVan(o.merk, o.diensten)
   const rand = bedrijf === 'nextgensolutions' ? 'bg-[#9DBCF2]' : bedrijf === 'nextgenmedia' ? 'bg-[#E8CB62]' : 'bg-transparent'
   const stop = (e: React.SyntheticEvent) => e.stopPropagation()
+  // Het menu staat in <body> (anders knipt de kolom of het bord het af) en
+  // hangt onder de knop, of erboven als er onderaan geen plaats is.
+  const menuKnop = useRef<HTMLButtonElement>(null)
+  const [plek, setPlek] = useState<{ top: number; right: number } | null>(null)
+  useEffect(() => {
+    if (!menuOpen || !menuKnop.current) { setPlek(null); return }
+    const r = menuKnop.current.getBoundingClientRect()
+    const hoogte = 330
+    const top = r.bottom + 4 + hoogte > window.innerHeight ? Math.max(8, r.top - 4 - hoogte) : r.bottom + 4
+    setPlek({ top, right: Math.max(8, window.innerWidth - r.right) })
+  }, [menuOpen])
   // Een kaart uit de Pipeline van NextGenSolutions volgt de deal: daar staat hoe het voorstel ging.
   const waarschuwing = kolom === 'offerte' && !o.offerte_via && !o.ngs ? 'Hoe is de offerte gedeeld?' : kolom === 'contract' && !o.contract ? 'Nog geen contract gekoppeld' : null
   const taak = o.opvolgtaak ? opvolgRegel(o.opvolgtaak, new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })) : null
@@ -231,10 +250,10 @@ function Kaart({ o, sleept, menuOpen, onOpen, onTaak, onMenu, onKolom, onVerwijd
       onClick={onOpen}
       onKeyDown={(e) => { if (e.key === 'Enter') onOpen() }}
       tabIndex={0}
-      title={bedrijf === 'nextgensolutions' ? 'NextGenSolutions' : bedrijf === 'nextgenmedia' ? 'NextGenMedia' : undefined}
-      className={`group relative overflow-hidden rounded-xl border border-black/[0.07] hover:border-black/[0.16] bg-white pl-3.5 pr-3 py-2.5 cursor-pointer select-none shadow-[0_1px_2px_rgba(15,15,15,0.04)] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 ${sleept ? 'opacity-40' : ''}`}>
+      className={`group relative rounded-xl border border-black/[0.07] hover:border-black/[0.16] bg-white pl-3.5 pr-3 py-2.5 cursor-pointer select-none shadow-[0_1px_2px_rgba(15,15,15,0.04)] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 ${sleept ? 'opacity-40' : ''}`}>
       {/* Het bedrijf als streep links (blauw = Solutions, geel = Media), zoals vroeger het randje. */}
-      <span aria-hidden className={`absolute left-0 top-0 bottom-0 w-[3px] ${rand}`} />
+      <span aria-hidden title={bedrijf === 'nextgensolutions' ? 'NextGenSolutions' : bedrijf === 'nextgenmedia' ? 'NextGenMedia' : undefined}
+        className={`absolute -left-px -top-px -bottom-px w-[4px] rounded-l-xl ${rand}`} />
       <div className="min-w-0">
         <div className="flex items-start justify-between gap-2">
           <p className="text-[13.5px] font-semibold text-gray-900 leading-snug truncate" title={naamVolledig}>
@@ -289,17 +308,19 @@ function Kaart({ o, sleept, menuOpen, onOpen, onTaak, onMenu, onKolom, onVerwijd
           </span>
         </div>
       </div>
-      <div className="absolute right-1 bottom-1 sm:top-1 sm:bottom-auto flex items-center gap-0.5" onClick={stop}>
+      <div className={`absolute right-1 bottom-1 sm:top-1 sm:bottom-auto flex items-center gap-0.5 rounded-lg sm:group-hover:bg-white sm:group-hover:shadow-[-8px_0_8px_rgb(var(--wit))] ${menuOpen ? 'sm:bg-white' : ''}`} onClick={stop}>
         <button type="button" onClick={onTaak} aria-label="Taak toevoegen" title="Taak toevoegen"
           className="h-6 w-6 rounded-md flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-900 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100">
           <ListPlus className="h-4 w-4" />
         </button>
-        <button type="button" onClick={onMenu} aria-label="Verplaatsen of verwijderen" title="Verplaatsen of verwijderen"
+        <button ref={menuKnop} type="button" onClick={onMenu} aria-label="Verplaatsen of verwijderen" title="Verplaatsen of verwijderen"
           className={`h-6 w-6 rounded-md flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-900 ${menuOpen ? 'bg-gray-100 text-gray-900' : 'sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100'}`}>
           <MoreHorizontal className="h-4 w-4" />
         </button>
-        {menuOpen && (
-          <div className="absolute right-0 top-7 z-30 w-52 rounded-lg border border-gray-200 bg-white text-gray-900 shadow-lg p-1">
+        {menuOpen && plek && (
+          <NaarBody>
+          <div onClick={stop} style={{ top: plek.top, right: plek.right }}
+            className="fixed z-[60] w-52 rounded-xl border border-gray-200 bg-white text-gray-900 shadow-lg p-1">
             <p className="px-2 pt-1 pb-1 text-[11px] text-gray-500">Verplaats naar</p>
             {KOLOMMEN.map((k) => (
               <button key={k.key} type="button" onClick={() => onKolom(k.key)} disabled={k.key === kolom}
@@ -315,6 +336,7 @@ function Kaart({ o, sleept, menuOpen, onOpen, onTaak, onMenu, onKolom, onVerwijd
               </button>
             </>}
           </div>
+          </NaarBody>
         )}
       </div>
     </article>

@@ -301,29 +301,26 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
       {/* ── Bovenaan: het maandelijkse omzetdoel van de geselecteerde maand + acties ── */}
       <div className="flex items-stretch gap-3 flex-wrap">
         <section className="card-base p-4 flex-1 min-w-[280px]" aria-label="Maandelijks omzetdoel">
+          {/* Wat telt is wat effectief gefactureerd is: het doel is pas bereikt als die facturen vertrokken zijn. */}
           <div className="flex items-start justify-between gap-2 flex-wrap">
-            <div>
-              <h2 className="text-sm font-semibold text-gray-900 inline-flex items-center gap-1.5"><Target className="h-4 w-4" />Maandelijks omzetdoel</h2>
-              <div className="text-xs text-gray-500"><span className="capitalize">{maandNaam(ym)}</span> · Volledige maand · Excl. btw</div>
-            </div>
-            {meter.bereikt && <span className="inline-flex items-center gap-1 rounded-full bg-[#166534] text-white px-2.5 py-0.5 text-[11px] font-semibold"><CheckCircle2 className="h-3 w-3" />Maanddoel bereikt</span>}
+            <h2 className="text-sm font-semibold text-gray-900 inline-flex items-center gap-1.5"><Target className="h-4 w-4" />Omzetdoel <span className="capitalize">{maandNaam(ym)}</span> <span className="text-xs font-normal text-gray-500">excl. btw</span></h2>
+            {meter.gefactureerd >= MAAND_DOEL && MAAND_DOEL > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-[#166534] text-white px-2.5 py-0.5 text-[11px] font-semibold"><CheckCircle2 className="h-3 w-3" />Doel bereikt</span>}
           </div>
           <div className="flex items-baseline gap-2 flex-wrap mt-1">
-            <span className="text-2xl font-bold tabular-nums">{euro2(meter.verwacht)}</span>
-            <span className="text-sm text-gray-500 tabular-nums">/ {euro(MAAND_DOEL)}</span>
-            <span className="text-sm font-semibold tabular-nums">· {meter.pct.toLocaleString('nl-BE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%</span>
-            {!meter.bereikt && <span className="text-sm text-gray-600 tabular-nums">· Nog {euro2(meter.nodig)} tot het maanddoel</span>}
+            <span className="text-2xl font-bold tabular-nums">{euro2(meter.gefactureerd)}</span>
+            <span className="text-sm text-gray-500 tabular-nums">gefactureerd van {euro(MAAND_DOEL)}</span>
+            {MAAND_DOEL > 0 && <span className="text-sm font-semibold tabular-nums">· {Math.round((meter.gefactureerd / MAAND_DOEL) * 100)}%</span>}
           </div>
           <div className="mt-2 h-3 rounded-full bg-gray-200 overflow-hidden flex" role="img" aria-label={`${euro2(meter.gefactureerd)} gefactureerd en ${euro2(meter.open)} nog te factureren van ${euro(MAAND_DOEL)}`}>
             <div className="h-full bg-[#166534]" style={{ width: `${meter.vulGefactureerd}%` }} />
             <div className="h-full bg-gray-300" style={{ width: `${meter.vulOpen}%` }} />
           </div>
-          <div className="mt-1.5 flex gap-x-4 gap-y-1 flex-wrap text-xs text-gray-700">
-            <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-[#166534]" /><b className="tabular-nums">{euro2(meter.gefactureerd)}</b> gefactureerd</span>
-            <span className="text-gray-400">+</span>
-            <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-gray-300" /><b className="tabular-nums">{euro2(meter.open)}</b> nog te factureren</span>
-            {!meter.bereikt && <span className="inline-flex items-center gap-1.5 text-gray-500"><span className="h-2.5 w-2.5 rounded-sm bg-gray-200 border border-gray-300" />{euro2(meter.nodig)} resterend tot het doel</span>}
-          </div>
+          <p className="mt-1.5 text-xs text-gray-600 tabular-nums">
+            <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-gray-300" />Nog te factureren deze maand: <b className="text-gray-900">{euro2(meter.open)}</b></span>
+            {meter.gefactureerd < MAAND_DOEL && (
+              <span className="text-gray-500"> · {meter.verwacht >= MAAND_DOEL ? 'als alles vertrokken is, is het doel bereikt' : `ook dan nog ${euro2(MAAND_DOEL - meter.verwacht)} te kort`}</span>
+            )}
+          </p>
           <MaanddoelPerBedrijf rijen={perBedrijf} doelen={doelen.doelen} kanAanpassen={doelen.kanAanpassen} onDoelen={doelen.zet} />
           {eerderAchterstallig.length > 0 && (
             <button type="button" onClick={() => { setAnker(eerderAchterstallig[0].datum); setTab('te_factureren') }} className="mt-2 inline-flex items-center gap-1 rounded-full bg-orange-500 text-white px-2.5 py-0.5 text-[11px] font-medium hover:bg-orange-600">
@@ -331,11 +328,11 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
             </button>
           )}
         </section>
-        <div className="flex flex-col sm:flex-row gap-2 items-stretch">
-          <button type="button" onClick={() => setRonde(vandaagTe)} className="btn-secondary text-sm border-black justify-center" title="Alle items t.e.m. vandaag, achterstallige inbegrepen, één voor één afwerken">
+        <div className="flex flex-col gap-2 w-full sm:w-auto sm:min-w-[230px]">
+          <button type="button" onClick={() => setRonde(vandaagTe)} className="btn-secondary !rounded-2xl text-sm justify-start px-4 py-3 flex-1" title="Alle items t.e.m. vandaag, achterstallige inbegrepen, één voor één afwerken">
             <Play className="h-4 w-4" />Facturatieronde starten{vandaagTe.length ? ` (${vandaagTe.length})` : ''}
           </button>
-          <button type="button" onClick={() => setWizard({ datum: ym === ymVan(vandaag) ? vandaag : `${ym}-01` })} className="btn-primary text-sm justify-center"><Plus className="h-4 w-4" />Nieuw facturatie-item</button>
+          <button type="button" onClick={() => setWizard({ datum: ym === ymVan(vandaag) ? vandaag : `${ym}-01` })} className="btn-primary !rounded-2xl text-sm justify-start px-4 py-3 flex-1"><Plus className="h-4 w-4" />Nieuw facturatie-item</button>
         </div>
       </div>
 

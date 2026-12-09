@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
-  ChevronLeft, ChevronRight, ChevronDown, Loader2, Plus, Printer, PanelLeft, Search, Tag, Building2, Eye, EyeOff, Mail, X, Users, List as ListIcon, Maximize2, Minimize2, Layers, Check, Mic, MoonStar,
-  CalendarRange, Repeat, FolderOpen,
+  ChevronLeft, ChevronRight, ChevronDown, Loader2, Plus, Printer, PanelLeft, Search, Building2, Eye, EyeOff, Mail, X, Users, List as ListIcon, Maximize2, Minimize2, Check, Mic, MoonStar,
+  CalendarRange, FolderOpen, SlidersHorizontal,
 } from 'lucide-react'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { zoekVeld } from '@/lib/zoekveld'
@@ -106,7 +106,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
   // Een shoot uit de Shoot planner, geopend in de agenda (afvinken en wie erbij is).
   const [shootOpen, setShootOpen] = useState<Item | null>(null)
   const [opties, setOpties] = useState<Opties | null>(null)
-  const [pop, setPop] = useState<null | 'personen' | 'labels' | 'klant' | 'zoek' | 'spaces'>(null)
+  const [pop, setPop] = useState<null | 'personen' | 'labels' | 'klant' | 'zoek' | 'spaces' | 'filters'>(null)
   const [spaces, setSpaces] = useState<string[]>([])
   // Groot scherm: de kalender over het hele scherm, ook over de zijbalk van de app.
   const [groot, setGroot] = useState(false)
@@ -506,7 +506,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
             <button type="button" onClick={() => setAfsluiten(true)} aria-label="Dag afsluiten" title="Alles wat nog open staat afgaan: gedaan, naar morgen of een andere dag" className={`order-4 md:order-6 h-9 shrink-0 rounded-lg border border-gray-200 bg-white px-2.5 md:px-3 text-sm font-semibold hidden md:inline-flex items-center gap-1.5 hover:border-gray-400 ${focusRing}`}><MoonStar className="h-4 w-4" /><span className="hidden 2xl:inline">Dag afsluiten</span></button>
           )}
           {keuze?.soort !== 'doc' && boom.rechten.aanpassen && (
-            <button type="button" onClick={() => setWeekPlannen(true)} aria-label="Week plannen" title="Je open taken over de week verdelen" className={`order-4 md:order-6 h-9 shrink-0 rounded-lg border border-gray-200 bg-white px-2.5 md:px-3 text-sm font-semibold hidden md:inline-flex items-center gap-1.5 hover:border-gray-400 ${focusRing}`}><CalendarRange className="h-4 w-4" /><span className="hidden 2xl:inline">Week plannen</span></button>
+            <button type="button" onClick={() => setWeekPlannen(true)} aria-label="Taken herschikken" title="Je open taken over de dagen van de week verdelen" className={`order-4 md:order-6 h-9 shrink-0 rounded-lg border border-gray-200 bg-white px-2.5 md:px-3 text-sm font-semibold hidden md:inline-flex items-center gap-1.5 hover:border-gray-400 ${focusRing}`}><CalendarRange className="h-4 w-4" /><span className="hidden 2xl:inline">Taken herschikken</span></button>
           )}
           {keuze?.soort !== 'doc' && boom.rechten.toevoegen && (
             <button type="button" onClick={() => setInspreek(true)} aria-label="Taak inspreken" title="Taak inspreken" className={`order-4 md:order-6 h-9 w-9 shrink-0 rounded-lg border border-gray-200 bg-white hidden md:flex items-center justify-center hover:border-gray-400 ${focusRing}`}><Mic className="h-4 w-4" /></button>
@@ -570,62 +570,80 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
                 <PersonenLijst personen={boom.personen} eerst={boom.zaakvoerders} ik={boom.ik} gekozen={personen} onWissel={(p) => zetPersonen(personen.includes(p) ? personen.filter((x) => x !== p) : [...personen, p])} />
               </Popover>
             </div>
-            <Chip aan={team} onClick={() => { const nu = !team; setTeam(nu); if (nu && (modus === 'maand' || modus === 'lijst')) kiesModus('week') }}><Users className="h-3.5 w-3.5" />Team</Chip>
-            {boom.rechten.toevoegen && <Chip aan={false} onClick={() => setNieuweReeks({ dag: modus === 'dag' ? datum : vandaag() })}><Repeat className="h-3.5 w-3.5" />Vast blok</Chip>}
+            {/* Team en Vast blok staan niet meer in de balk (9 dec 2026): herhalend of vast blok zit bij Nieuwe taak. */}
+            {team && <Chip aan onClick={() => setTeam(false)}><Users className="h-3.5 w-3.5" />Team<X className="h-3 w-3" /></Chip>}
             {boom.rechten.aanpassen && <NaarVandaag boom={boom} onVernieuw={vernieuw} gsm />}
-            {boom.rechten.aanpassen && <button type="button" onClick={() => setWeekPlannen(true)} className={`md:hidden inline-flex items-center gap-1.5 rounded-full border h-8 px-3 bg-white border-gray-200 text-gray-700 text-xs ${focusRing}`}><CalendarRange className="h-3.5 w-3.5" />Week plannen</button>}
+            {boom.rechten.aanpassen && <button type="button" onClick={() => setWeekPlannen(true)} className={`md:hidden inline-flex items-center gap-1.5 rounded-full border h-8 px-3 bg-white border-gray-200 text-gray-700 text-xs ${focusRing}`}><CalendarRange className="h-3.5 w-3.5" />Taken herschikken</button>}
             {boom.rechten.aanpassen && <button type="button" onClick={() => setAfsluiten(true)} className={`md:hidden inline-flex items-center gap-1.5 rounded-full border h-8 px-3 bg-white border-gray-200 text-gray-700 text-xs ${focusRing}`}><MoonStar className="h-3.5 w-3.5" />Dag afsluiten</button>}
             {boom.rechten.toevoegen && <button type="button" onClick={() => setInspreek(true)} aria-label="Taak inspreken" className={`md:hidden inline-flex items-center gap-1.5 rounded-full border h-8 px-3 bg-white border-gray-200 text-gray-700 text-xs ${focusRing}`}><Mic className="h-3.5 w-3.5" />Inspreken</button>}
+            {/* Alle filters achter één knop: labels, klant, spaces, completed, bedrijf en kleur. */}
             <div className="relative">
-              <Chip aan={labels.length > 0} onClick={() => setPop(pop === 'labels' ? null : 'labels')}><Tag className="h-3.5 w-3.5" />{labels.length ? `${labels.length} label${labels.length > 1 ? 's' : ''}` : 'Labels'}<ChevronDown className="h-3.5 w-3.5 opacity-70" /></Chip>
-              <Popover open={pop === 'labels'} onSluit={sluitPop}>
-                <div className="w-full md:w-56 p-2 max-h-72 overflow-y-auto">
-                  {boom.labels.map((l) => (
-                    <button key={l.id} type="button" role="checkbox" aria-checked={labels.includes(l.id)} onClick={() => setLabels(labels.includes(l.id) ? labels.filter((x) => x !== l.id) : [...labels, l.id])} className="w-full flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-gray-50">
-                      <span className="h-3 w-3 rounded-full" style={{ background: l.kleur }} /><span className="flex-1 text-left">{l.naam}</span>{labels.includes(l.id) && <span className="text-xs">✓</span>}
-                    </button>
-                  ))}
+              <Chip aan={filterTeller - (personen.length ? 1 : 0) + (toonKlaar ? 1 : 0) + (bedrijfW !== 'alles' && !bedrijfVast ? 1 : 0) > 0} onClick={() => setPop(pop === 'filters' ? null : 'filters')}>
+                <SlidersHorizontal className="h-3.5 w-3.5" />Filter
+                {(() => { const n = filterTeller - (personen.length ? 1 : 0) + (toonKlaar ? 1 : 0) + (bedrijfW !== 'alles' && !bedrijfVast ? 1 : 0); return n > 0 ? <span className="tabular-nums">· {n}</span> : null })()}
+                <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+              </Chip>
+              <Popover open={pop === 'filters'} onSluit={sluitPop}>
+                <div className="w-full md:w-80 p-3 space-y-3 max-h-[70vh] overflow-y-auto">
+                  <div>
+                    <div className="label-mono text-[10px] uppercase text-gray-500 mb-1">Labels</div>
+                    <div className="flex flex-wrap gap-1">
+                      {boom.labels.map((l) => {
+                        const aan = labels.includes(l.id)
+                        return (
+                          <button key={l.id} type="button" role="checkbox" aria-checked={aan} onClick={() => setLabels(aan ? labels.filter((x) => x !== l.id) : [...labels, l.id])}
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${aan ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200 text-gray-700 hover:border-gray-400'}`}>
+                            <span className="h-2.5 w-2.5 rounded-full" style={{ background: l.kleur }} />{l.naam}
+                          </button>
+                        )
+                      })}
+                      {!boom.labels.length && <span className="text-xs text-gray-500">Nog geen labels.</span>}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="label-mono text-[10px] uppercase text-gray-500 mb-1">Klant</div>
+                    <div className="rounded-xl border border-gray-200 max-h-56 overflow-y-auto"><KlantLijst boom={boom} gekozen={klant} onKies={(k) => setKlant(k)} /></div>
+                  </div>
+                  <div>
+                    <div className="label-mono text-[10px] uppercase text-gray-500 mb-1">Spaces</div>
+                    <div className="flex flex-wrap gap-1">
+                      {boom.spaces.map((x) => {
+                        const aan = spaces.includes(x.id)
+                        return (
+                          <button key={x.id} type="button" role="checkbox" aria-checked={aan} onClick={() => zetSpaces(aan ? spaces.filter((y) => y !== x.id) : [...spaces, x.id])}
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${aan ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200 text-gray-700 hover:border-gray-400'}`}>
+                            <span className="h-3.5 w-3.5 shrink-0 rounded flex items-center justify-center text-[8px] font-bold text-white" style={{ background: x.kleur ?? '#272727' }}>{x.naam.slice(0, 1).toUpperCase()}</span>{x.naam}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                  <label className="flex items-center justify-between gap-2 text-sm">
+                    <span className="inline-flex items-center gap-1.5">{toonKlaar ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}Completed tonen</span>
+                    <input type="checkbox" checked={toonKlaar} onChange={() => { setToonKlaar(!toonKlaar); bewaarVoorkeur({ klaar: !toonKlaar }) }} className="h-4 w-4 accent-gray-900" />
+                  </label>
+                  {!bedrijfVast && (
+                    <label className="flex items-center justify-between gap-2 text-sm">
+                      <span>Bedrijf</span>
+                      <select value={bedrijfW} onChange={(e) => setBedrijfW(e.target.value as BedrijfFilter)} aria-label="Bedrijf" className="input-base !py-1 !px-2 !text-xs w-auto">
+                        {BEDRIJF_FILTERS.map((b) => <option key={b.key} value={b.key}>{b.key === 'alles' ? 'Alle bedrijven' : `Enkel ${b.label}`}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  <label className="flex items-center justify-between gap-2 text-sm">
+                    <span>Kleur volgens</span>
+                    <select value={kleurVolgens} onChange={(e) => { setKleurVolgens(e.target.value as KleurVolgens); bewaarVoorkeur({ kleurMap: e.target.value as KleurVolgens }) }} className="input-base !py-1 !px-2 !text-xs w-auto" aria-label="Kleur volgens">
+                      {KLEUR_VOLGENS.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}
+                    </select>
+                  </label>
+                  <div className="flex justify-between gap-2 pt-1 border-t border-gray-100">
+                    <button type="button" onClick={() => { setLabels([]); setKlant(null); zetSpaces([]); if (toonKlaar) { setToonKlaar(false); bewaarVoorkeur({ klaar: false }) } if (!bedrijfVast) setBedrijfW('alles') }} className="text-xs text-gray-600 hover:underline inline-flex items-center gap-1"><X className="h-3 w-3" />Wis filters</button>
+                    <button type="button" onClick={sluitPop} className="btn-primary !py-1 !px-3 !text-xs">Klaar</button>
+                  </div>
                 </div>
               </Popover>
             </div>
-            <div className="relative">
-              <Chip aan={!!klant} onClick={() => setPop(pop === 'klant' ? null : 'klant')}><Building2 className="h-3.5 w-3.5" /><span className="max-w-[10rem] truncate">{klant ? boom.klanten.find((k) => k.id === klant)?.naam ?? 'Klant' : 'Klant'}</span><ChevronDown className="h-3.5 w-3.5 opacity-70" /></Chip>
-              <Popover open={pop === 'klant'} onSluit={sluitPop}><KlantLijst boom={boom} gekozen={klant} onKies={(k) => { setKlant(k); sluitPop() }} /></Popover>
-            </div>
-            <div className="relative">
-              <Chip aan={spaces.length > 0} onClick={() => setPop(pop === 'spaces' ? null : 'spaces')}><Layers className="h-3.5 w-3.5" /><span className="max-w-[10rem] truncate">{spaces.length === 1 ? boom.spaces.find((x) => x.id === spaces[0])?.naam ?? 'Space' : spaces.length ? `${spaces.length} spaces` : 'Spaces'}</span><ChevronDown className="h-3.5 w-3.5 opacity-70" /></Chip>
-              <Popover open={pop === 'spaces'} onSluit={sluitPop}>
-                <div className="w-full md:w-64 p-2">
-                  <button type="button" onClick={() => zetSpaces([])} className={`w-full text-left rounded-lg px-2 py-1.5 text-sm hover:bg-gray-50 ${!spaces.length ? 'font-semibold' : 'text-gray-600'}`}>Alle spaces</button>
-                  {boom.spaces.map((x) => {
-                    const aan = spaces.includes(x.id)
-                    const v = x.verantwoordelijke_id ? personenMap.get(x.verantwoordelijke_id) : null
-                    return (
-                      <button key={x.id} type="button" role="checkbox" aria-checked={aan} onClick={() => zetSpaces(aan ? spaces.filter((y) => y !== x.id) : [...spaces, x.id])} className="w-full flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-gray-50">
-                        <span className="h-5 w-5 shrink-0 rounded-md flex items-center justify-center text-[10px] font-bold text-white" style={{ background: x.kleur ?? '#272727' }}>{x.naam.slice(0, 1).toUpperCase()}</span>
-                        <span className="flex-1 text-left truncate">{x.naam}</span>
-                        {v && <PersoonFoto naam={v.naam} maat={18} />}
-                        {aan && <Check className="h-4 w-4" />}
-                      </button>
-                    )
-                  })}
-                </div>
-              </Popover>
-            </div>
-            <Chip aan={toonKlaar} onClick={() => { setToonKlaar(!toonKlaar); bewaarVoorkeur({ klaar: !toonKlaar }) }}>{toonKlaar ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}Completed</Chip>
-            {filterTeller > 0 && <button type="button" onClick={() => { setLabels([]); setKlant(null); zetPersonen([]); zetSpaces([]) }} className="text-xs text-gray-500 hover:underline inline-flex items-center gap-0.5"><X className="h-3 w-3" />Wis filters</button>}
             <span className="flex-1 hidden md:block" />
-            {!bedrijfVast && (
-            <select value={bedrijfW} onChange={(e) => setBedrijfW(e.target.value as BedrijfFilter)} aria-label="Bedrijf" title="Enkel wat bij dit bedrijf hoort (uit de map of de klant); wat geen bedrijf heeft, staat altijd erbij"
-              className={`input-base !py-1 !px-2 !text-xs w-auto ${bedrijfW !== 'alles' ? '!border-gray-900 font-semibold' : ''}`}>
-              {BEDRIJF_FILTERS.map((b) => <option key={b.key} value={b.key}>{b.key === 'alles' ? 'Alle bedrijven' : `Enkel ${b.label}`}</option>)}
-            </select>
-            )}
-            <label className="text-xs text-gray-500 flex items-center gap-1.5">Kleur
-              <select value={kleurVolgens} onChange={(e) => { setKleurVolgens(e.target.value as KleurVolgens); bewaarVoorkeur({ kleurMap: e.target.value as KleurVolgens }) }} className="input-base !py-1 !px-2 !text-xs w-auto" aria-label="Kleur volgens">
-                {KLEUR_VOLGENS.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}
-              </select>
-            </label>
             {boom.rechten.aanpassen && <NaarVandaag boom={boom} onVernieuw={vernieuw} />}
             <a href={printUrl} target="_blank" rel="noopener noreferrer" className={`inline-flex items-center gap-1.5 rounded-full border h-8 px-3 bg-white border-gray-200 text-gray-700 hover:border-gray-400 text-xs ${focusRing}`} title="Takenlijst als pdf om af te drukken"><Printer className="h-3.5 w-3.5" />{modus === 'dag' && datum !== vandaag() ? 'Takenlijst' : 'Takenlijst vandaag'}</a>
             <Zoeken boom={boom} open={pop === 'zoek'} onOpen={() => setPop('zoek')} onSluit={sluitPop} onKies={(i) => { sluitPop(); open(i) }} />
@@ -683,7 +701,8 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
         <NieuwVenster m={nieuw} boom={boom} standaardLijst={standaardLijst} magMeeting={boom.meetings}
           onSluit={() => setNieuw(null)}
           onTaak={(id) => { setNieuw(null); vernieuw(); setOpenItem(id) }}
-          onMeeting={(wat) => { laadOpties(); setMv({ soort: 'plan', wat, m: nieuw }); setNieuw(null) }} />
+          onMeeting={(wat) => { laadOpties(); setMv({ soort: 'plan', wat, m: nieuw }); setNieuw(null) }}
+          onReeks={boom.rechten.toevoegen ? (st) => { setNieuw(null); setNieuweReeks(st) } : undefined} />
       )}
       {shootOpen && boom && (
         <ShootVenster boom={boom} item={items?.find((x) => x.bron === 'shoot' && x.id === shootOpen.id) ?? shootOpen}

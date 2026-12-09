@@ -28,7 +28,7 @@ export function MaanddoelPerBedrijf({ rijen, doelen, kanAanpassen, onDoelen }: {
   const [open, setOpen] = useState(false)
   const v = maandVoortgang(rijen, doelen)
   const totaal = v[0]
-  const ambitiePct = doelen.ambitie ? Math.round(((totaal.gefactureerd + totaal.gepland) / doelen.ambitie) * 100) : null
+  const ambitiePct = doelen.ambitie ? Math.round((totaal.gefactureerd / doelen.ambitie) * 100) : null
   return (
     <div className="mt-3 border-t border-gray-100 pt-2.5 space-y-1.5">
       {v.slice(1).map((r) => {
@@ -40,15 +40,15 @@ export function MaanddoelPerBedrijf({ rijen, doelen, kanAanpassen, onDoelen }: {
           <div key={r.sleutel} className="text-xs">
             <div className="flex items-baseline gap-2 flex-wrap">
               <span className="font-semibold text-gray-900 w-36 shrink-0">{NAAM[r.sleutel]}</span>
-              <span className="tabular-nums text-gray-700">{euro(verwacht)}{r.doel ? <span className="text-gray-500"> / {euro(r.doel)} · {Math.round((verwacht / r.doel) * 100)}%</span> : null}</span>
-              <span className="text-gray-500 tabular-nums">({euro(r.gefactureerd)} gefactureerd)</span>
+              <span className="tabular-nums text-gray-900">{euro(r.gefactureerd)} gefactureerd{r.doel ? <span className="text-gray-500"> van {euro(r.doel)} · {Math.round((r.gefactureerd / r.doel) * 100)}%</span> : null}</span>
+              {r.gepland > 0 && <span className="text-gray-500 tabular-nums">· nog {euro(r.gepland)} te factureren</span>}
             </div>
             {r.doel ? <div className="mt-1 h-1.5 rounded-full bg-gray-200 overflow-hidden flex"><div className="h-full bg-[#166534]" style={{ width: `${vulG}%` }} /><div className="h-full bg-gray-300" style={{ width: `${vulO}%` }} /></div> : null}
           </div>
         )
       })}
       <div className="flex items-center gap-2 text-xs text-gray-500">
-        {ambitiePct !== null && <span>Op weg naar {euro(doelen.ambitie)} per maand: <b className="text-gray-900 tabular-nums">{ambitiePct}%</b></span>}
+        {ambitiePct !== null && <span>Ambitie {euro(doelen.ambitie)} per maand: <b className="text-gray-900 tabular-nums">{ambitiePct}%</b> gefactureerd</span>}
         {kanAanpassen && <button type="button" onClick={() => setOpen(true)} className="ml-auto inline-flex items-center gap-1 hover:text-gray-900"><Pencil className="h-3.5 w-3.5" />Doelen</button>}
       </div>
       {open && <DoelenVenster doelen={doelen} onSluit={() => setOpen(false)} onBewaard={(d) => { onDoelen(d); setOpen(false) }} />}

@@ -363,9 +363,10 @@ function Lijst({ lijst, naamPad, klantNaam, toonPad = false, leeg, onArchiveer, 
         const k = klantNaam(c.client_id)
         const sleepbaar = !c.gearchiveerd_op
         return (
-          <li key={c.id} className={`group relative ${dnd.sleept?.soort === 'contract' && dnd.sleept.id === c.id ? 'opacity-50' : ''}`}
+          <li key={c.id} className={`group relative select-none ${dnd.sleept?.soort === 'contract' && dnd.sleept.id === c.id ? 'opacity-50' : ''}`}
             draggable={sleepbaar} onDragStart={sleepbaar ? dnd.start({ soort: 'contract', id: c.id }) : undefined} onDragEnd={dnd.eind}>
-            <Link href={`/admin/algemene-contracten/${c.id}`} draggable={false} className={`flex items-start gap-3 px-4 py-3 pr-24 hover:bg-gray-50 ${sleepbaar ? 'lg:cursor-grab lg:active:cursor-grabbing' : ''}`}>
+            {/* De link zelf blijft sleepbaar (Safari start anders geen sleep vanaf een link); de rij vangt het op en zet het contract erin. */}
+            <Link href={`/admin/algemene-contracten/${c.id}`} draggable={sleepbaar} className={`flex items-start gap-3 px-4 py-3 pr-24 hover:bg-gray-50 ${sleepbaar ? 'lg:cursor-grab lg:active:cursor-grabbing' : ''}`}>
               <FileText className="h-5 w-5 text-gray-400 mt-0.5 shrink-0" />
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-gray-900 truncate">{c.titel}</div>

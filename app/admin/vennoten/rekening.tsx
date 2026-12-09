@@ -21,15 +21,15 @@ export const metTeken = (n: number) => `${n < 0 ? '−' : '+'}\u00a0${eur(Math.a
 const dagVoor = (d: string) => new Date(Date.parse(`${d}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10)
 
 /** De tegels boven het overzicht: stand begin, bijgekomen, uitgegeven, stand einde (bij Alles: bijgekomen, uitgegeven, nu). */
-export function PeriodeTegels({ per, alles, van, tot, loopt }: { per: RekeningPeriode; alles: boolean; van: string; tot: string; loopt: boolean }) {
+export function PeriodeTegels({ per, alles, van, tot, loopt, verwacht = false }: { per: RekeningPeriode; alles: boolean; van: string; tot: string; loopt: boolean; verwacht?: boolean }) {
   const uitgaven = per.regels.filter((r) => r.soort === 'uitgave').length
   const tegels: { label: string; bedrag: string; sub: string; kleur?: string; breed?: boolean }[] = [
-    ...(alles ? [] : [{ label: 'Stand begin', bedrag: eur(per.begin), sub: `op ${dag(dagVoor(van))}`, kleur: per.begin < 0 ? 'text-red-600' : undefined }]),
+    ...(alles ? [] : [{ label: verwacht ? 'Verwacht begin' : 'Stand begin', bedrag: eur(per.begin), sub: `op ${dag(dagVoor(van))}`, kleur: per.begin < 0 ? 'text-red-600' : undefined }]),
     { label: 'Bijgekomen', bedrag: metTeken(per.bij), sub: 'budget en extra', kleur: per.bij > 0 ? 'text-green-700' : undefined },
     { label: 'Uitgegeven', bedrag: metTeken(-per.af), sub: `${uitgaven} ${uitgaven === 1 ? 'uitgave' : 'uitgaven'}` },
     alles
       ? { label: 'Nu beschikbaar', bedrag: eur(per.einde), sub: 'vandaag', kleur: per.einde < 0 ? 'text-red-600' : 'text-green-700', breed: true }
-      : { label: 'Stand einde', bedrag: eur(per.einde), sub: loopt ? 'vandaag' : `op ${dag(tot)}`, kleur: per.einde < 0 ? 'text-red-600' : undefined },
+      : { label: verwacht ? 'Verwacht einde' : 'Stand einde', bedrag: eur(per.einde), sub: loopt ? 'vandaag' : `op ${dag(tot)}`, kleur: per.einde < 0 ? 'text-red-600' : undefined },
   ]
   return (
     <div className={`grid gap-2 sm:gap-3 grid-cols-2 ${alles ? 'sm:grid-cols-3' : 'sm:grid-cols-4'}`}>

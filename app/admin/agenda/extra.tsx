@@ -5,7 +5,7 @@ import { HerhaalKeuze, langeDag } from './herhaal-keuze'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import {
-  Loader2, RotateCcw, Video, Aperture, Check, Trash2, Plus, Search, AlertTriangle, Users, Mail, Lock, ListTree, RefreshCw, Link2, X, ArrowLeft,
+  Loader2, RotateCcw, Video, Aperture, Check, Trash2, Plus, Search, AlertTriangle, Users, Mail, Lock, ListTree, RefreshCw, Link2, X, ArrowLeft, Repeat,
 } from 'lucide-react'
 import { AdresInvoer } from '@/components/admin/adres-invoer'
 import { KANTOOR } from '@/lib/meetings/model'
@@ -56,11 +56,13 @@ export function LijstKeuze({ boom, lijst, onKies, fout = false, leeg = 'Kies de 
 
 export type NieuwKeuze = { dag: string; vanMin?: number; totMin?: number; heelDag: boolean }
 
-export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeting, magMeeting }: {
+export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeting, magMeeting, onReeks }: {
   m: NieuwKeuze; boom: BoomData; standaardLijst: string | null
   onSluit: () => void; onTaak: (id: string) => void
   onMeeting: (soort: 'algemeen' | 'klant' | 'afspraak') => void
   magMeeting: boolean
+  /** Herhalend: een vast blok, een herhalende afspraak of taak (wat vroeger de knop Vast blok was). */
+  onReeks?: (standaard: { dag: string; van?: string; tot?: string }) => void
 }) {
   const [stap, setStap] = useState<'kies' | 'taak' | 'shoot'>(m.heelDag || (!magMeeting && !boom.shoots) ? 'taak' : 'kies')
   // De dag van de taak: start op de aangeklikte dag, met één klik een andere.
@@ -216,6 +218,11 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
       <div>
         <div className="flex flex-wrap gap-1.5">
           {WIJZEN.map((w) => <button key={w.key} type="button" onClick={() => setWijze(w.key)} aria-pressed={wijze === w.key} className={`rounded-full border px-3 py-1 text-xs ${wijze === w.key ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200 text-gray-700 hover:border-gray-400'} ${focusRing}`}>{w.label}</button>)}
+          {onReeks && (
+            <button type="button" onClick={() => onReeks({ dag: opDag, ...(metUur && !uurFout ? { van, tot: hhmm(Math.min(totMin, 1439)) } : {}) })}
+              title="Een vast blok (Sales, Focuswerk, Overleg …), een herhalende afspraak of taak, op vaste dagen"
+              className={`rounded-full border border-dashed border-gray-300 px-3 py-1 text-xs text-gray-700 hover:border-gray-500 inline-flex items-center gap-1 ${focusRing}`}><Repeat className="h-3 w-3" />Herhalend of vast blok</button>
+          )}
         </div>
         {metUur && (
           <div className="mt-2.5">

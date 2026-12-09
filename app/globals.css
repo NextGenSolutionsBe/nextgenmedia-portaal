@@ -673,3 +673,10 @@ html[data-weergave-laden] body::after {
 
 /* Nachtversie: een vlak in de huisstijl van NextGenMedia binnen de app (scripts) krijgt zijn kalk terug. */
 [data-thema='donker'] .ngm.ngm-vlak { background: var(--ngm-kalk); border-radius: 16px; }
+
+/* Bovenstrook van de admin (9 dec 2026): op de computer neemt ze geen plaats in,
+   behalve als de timer van een project loopt; dan schuift de pagina een beetje
+   op zodat de pil rechtsboven geen knoppen bedekt. */
+@media (min-width: 768px) {
+  .topstrook:has([data-zwevende-knoppen]:not(:empty)) { height: 4rem; }
+}
