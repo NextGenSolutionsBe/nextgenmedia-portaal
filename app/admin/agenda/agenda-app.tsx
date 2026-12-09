@@ -33,6 +33,9 @@ import { DagAfsluiten } from './dag-afsluiten'
 import { NaarVandaag } from './naar-vandaag'
 import { ControleBalk } from './controle-balk'
 import { ShootVenster } from './shoot-venster'
+import { markeerOmgezet } from './omzetten-client'
+import { omzetMoment, omzetLocatie, shootOmzetLink } from '@/lib/agenda/omzetten'
+import { datumKort } from '@/lib/meetings/model'
 import { PipelineBijNieuw, maakPipelineKaart } from './pipeline-keuze'
 import { BestandenVenster, bestandenVan, type Plek } from './bestanden'
 
@@ -40,8 +43,12 @@ type Modus = Weergave | 'lijst'
 type Paneel = null | 'klaar' | 'prullenbak' | 'instellingen' | 'mail'
 type MeetingVenster =
   | null
-  | { soort: 'plan'; wat: 'algemeen' | 'klant' | 'afspraak'; m: NieuwMoment }
-  | { soort: 'detail'; id: string }
+  | { soort: 'plan'; wat: 'algemeen' | 'klant' | 'afspraak'; m: NieuwMoment
+      /** Vooraf ingevuld vanuit Nieuwe taak of een taak die omgezet wordt (9 dec 2026). */
+      extra?: { titel?: string; agLijst?: string | null; wieVanOns?: string[]; vorm?: 'online' | 'locatie'; locatie?: string | null; clientId?: string | null }
+      /** De taak die omgezet wordt: na het inplannen afgevinkt met een notitie (nooit verwijderd). */
+      omzet?: { id: string; naar: 'meet' | 'locatie' } }
+  | { soort: 'detail'; id: string; mail?: boolean }
   | { soort: 'wijzig'; meeting: Meeting }
   | { soort: 'annuleer'; meeting: Meeting }
 
@@ -689,6 +696,20 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
       {/* Vensters */}
       {openItem && (
         <ItemVenster key={openItem} id={openItem} boom={boom} voorlopig={voorlopig?.id === openItem ? voorlopig : null} onSluit={() => setOpenItem(null)} onOpen={(id) => setOpenItem(id)}
+          magMeeting={boom.meetings}
+          onOmzetten={(naar, item) => {
+            // Contentshoot: naar de Shoot planner met dag, uur, lijst en wie; de taak wordt pas afgevinkt als de shoot er is.
+            if (naar === 'shoot') {
+              const emails = item.toegewezen.map((p) => boom.personen.find((x) => x.id === p)?.email).filter((e): e is string => !!e)
+              window.location.assign(shootOmzetLink(item, emails, vandaag()))
+              return
+            }
+            const mo = omzetMoment(item, vandaag())
+            laadOpties(); setOpenItem(null)
+            setMv({ soort: 'plan', wat: 'afspraak', m: { dag: mo.dag, vanMin: mo.vanMin, totMin: mo.totMin, heelDag: false },
+              extra: { titel: item.titel, agLijst: item.lijst_id, wieVanOns: item.toegewezen, vorm: naar === 'meet' ? 'online' : 'locatie', locatie: naar === 'locatie' ? omzetLocatie(item.locatie) : null, clientId: item.client_id },
+              omzet: { id: item.id, naar } })
+          }}
           onDoc={(id) => { setOpenItem(null); setKeuze({ soort: 'doc', id }) }}
           onGewijzigd={() => { if (modus === 'lijst') laadLijst(); else laadItems() }}
           onVerwijderd={(id) => { setOpenItem(null); setItems((l) => l?.filter((x) => x.id !== id) ?? null); setLijstItems((l) => l?.filter((x) => x.id !== id) ?? null) }} />
@@ -701,7 +722,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
         <NieuwVenster m={nieuw} boom={boom} standaardLijst={standaardLijst} magMeeting={boom.meetings}
           onSluit={() => setNieuw(null)}
           onTaak={(id) => { setNieuw(null); vernieuw(); setOpenItem(id) }}
-          onMeeting={(wat) => { laadOpties(); setMv({ soort: 'plan', wat, m: nieuw }); setNieuw(null) }}
+          onMeeting={(wat, moment, extra) => { laadOpties(); setMv({ soort: 'plan', wat, m: moment ?? nieuw, extra }); setNieuw(null) }}
           onReeks={boom.rechten.toevoegen ? (st) => { setNieuw(null); setNieuweReeks(st) } : undefined} />
       )}
       {shootOpen && boom && (
@@ -711,12 +732,23 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
       {mv && !opties && <Modal titel="Meeting Inplanner" onSluit={() => setMv(null)}><div className="py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div></Modal>}
       {mv?.soort === 'plan' && opties && (
         <PlanVenster opties={opties} bestaand={null} soort={mv.wat} controleerVrij agendaVelden={agendaVelden}
-          voorinvul={{ dag: mv.m.dag, uur: hhmm(mv.m.vanMin ?? 600), duur: Math.max(15, (mv.m.totMin ?? (mv.m.vanMin ?? 600) + 60) - (mv.m.vanMin ?? 600)) }}
+          voorinvul={{ dag: mv.m.dag, uur: hhmm(mv.m.vanMin ?? 600), duur: Math.max(15, (mv.m.totMin ?? (mv.m.vanMin ?? 600) + 60) - (mv.m.vanMin ?? 600)),
+            ...(mv.extra ? { titel: mv.extra.titel, agLijst: mv.extra.agLijst, wieVanOns: mv.extra.wieVanOns, vorm: mv.extra.vorm, locatie: mv.extra.locatie, clientId: mv.extra.clientId ?? null, klantGenodigde: !!mv.extra.clientId } : {}) }}
+          omzetTekst={mv.omzet ? `Omzetten: de taak "${mv.extra?.titel ?? ''}" wordt na het inplannen afgevinkt (ze blijft bewaard bij Afgevinkt).` : undefined}
           onSluit={() => setMv(null)} onOpen={(id) => setMv({ soort: 'detail', id })}
-          onKlaar={(m, melding) => { if (melding) toast.success(melding); laadItems(); setMv({ soort: 'detail', id: m.id }) }} />
+          onKlaar={(m, melding, extra) => {
+            if (melding) toast.success(melding)
+            const omzet = mv.omzet
+            if (omzet) {
+              markeerOmgezet(omzet.id, omzet.naar, `${m.titel}, ${datumKort(m.starts_at)}`)
+                .then(() => laadItems())
+                .catch((e) => toast.error(`De meeting staat erin, maar de oude taak is niet afgevinkt: ${e instanceof Error ? e.message : 'onbekende fout'}. Vink ze zelf af.`))
+            }
+            laadItems(); setMv({ soort: 'detail', id: m.id, mail: extra?.mail })
+          }} />
       )}
       {mv?.soort === 'detail' && opties && (
-        <DetailVenster id={mv.id} opties={opties} boom={boom} onSluit={() => setMv(null)} onVeranderd={laadItems}
+        <DetailVenster key={mv.id} id={mv.id} mailMeteen={!!mv.mail} opties={opties} boom={boom} onSluit={() => setMv(null)} onVeranderd={laadItems}
           onWijzig={(m) => setMv({ soort: 'wijzig', meeting: m })} onAnnuleer={(m) => setMv({ soort: 'annuleer', meeting: m })} />
       )}
       {mv?.soort === 'wijzig' && opties && (

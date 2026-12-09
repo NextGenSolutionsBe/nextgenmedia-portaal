@@ -59,12 +59,15 @@ export type NieuwKeuze = { dag: string; vanMin?: number; totMin?: number; heelDa
 export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeting, magMeeting, onReeks }: {
   m: NieuwKeuze; boom: BoomData; standaardLijst: string | null
   onSluit: () => void; onTaak: (id: string) => void
-  onMeeting: (soort: 'algemeen' | 'klant' | 'afspraak') => void
+  /** Een meeting via de Meeting Inplanner; vanuit Nieuwe taak met de gekozen dag, het uur, de titel, de lijst en wie (9 dec 2026). */
+  onMeeting: (soort: 'algemeen' | 'klant' | 'afspraak', moment?: NieuwKeuze, extra?: { titel?: string; agLijst?: string | null; wieVanOns?: string[] }) => void
   magMeeting: boolean
   /** Herhalend: een vast blok, een herhalende afspraak of taak (wat vroeger de knop Vast blok was). */
   onReeks?: (standaard: { dag: string; van?: string; tot?: string }) => void
 }) {
   const [stap, setStap] = useState<'kies' | 'taak' | 'shoot'>(m.heelDag || (!magMeeting && !boom.shoots) ? 'taak' : 'kies')
+  // Waar "Terug" bij de contentshoot naartoe gaat: de keuze of de taak waar je vandaan kwam.
+  const [shootVan, setShootVan] = useState<'kies' | 'taak'>('kies')
   // De dag van de taak: start op de aangeklikte dag, met één klik een andere.
   const [opDag, setOpDag] = useState(m.dag)
   const [titel, setTitel] = useState('')
@@ -176,7 +179,7 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
         <div className={`grid gap-2 ${aantal === 3 ? 'sm:grid-cols-3' : aantal === 2 ? 'sm:grid-cols-2' : ''}`}>
           {magMeeting && <Keuze groot icoon={<Video className="h-5 w-5" />} titel="Afspraak met iemand van buiten" tekst="Google Meet of op locatie. Zij krijgen een uitnodiging en een herinnering." onClick={() => onMeeting('afspraak')} />}
           <Keuze groot icoon={<Users className="h-5 w-5" />} titel="Interne meeting" tekst="Enkel ons team: wie erbij is, de lijst en een briefing. Geen uitnodiging." onClick={() => { setWijze('afspraak'); setStap('taak') }} />
-          {boom.shoots && <Keuze groot icoon={<Aperture className="h-5 w-5" />} titel="Contentshoot" tekst="Kies de lijst en wie erbij is, de rest vul je in de Shoot planner in." onClick={() => setStap('shoot')} />}
+          {boom.shoots && <Keuze groot icoon={<Aperture className="h-5 w-5" />} titel="Contentshoot" tekst="Kies de lijst en wie erbij is, de rest vul je in de Shoot planner in." onClick={() => { setShootVan('kies'); setStap('shoot') }} />}
         </div>
         <div className="text-center">
           <button type="button" onClick={() => { setWijze('uur'); setStap('taak') }} className={`text-sm text-gray-600 underline underline-offset-2 hover:text-black rounded ${focusRing}`}>Enkel een taak in de agenda</button>
@@ -193,7 +196,7 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
     }
     return (
       <Modal titel="Contentshoot" sub={wanneerTekst} onSluit={onSluit}
-        voet={<><button type="button" onClick={() => setStap('kies')} className="btn-secondary"><ArrowLeft className="h-4 w-4" />Terug</button><button type="button" onClick={naarShoot} className="btn-primary">Verder naar de Shoot planner</button></>}>
+        voet={<><button type="button" onClick={() => setStap(shootVan)} className="btn-secondary"><ArrowLeft className="h-4 w-4" />Terug</button><button type="button" onClick={naarShoot} className="btn-primary">Verder naar de Shoot planner</button></>}>
         <div>
           <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">Bij welke lijst hoort de shoot?</div>
           <LijstKeuze boom={boom} lijst={lijst} onKies={(l) => { setLijst(l); setMapNodig(false) }} fout={mapNodig} />
@@ -212,12 +215,21 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
       voet={<><button type="button" onClick={onSluit} className="btn-secondary">Annuleren</button><button type="button" disabled={!titel.trim() || bezig || uurFout || linkFout} onClick={maak} className="btn-primary">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}{bezig && wachtend.length ? 'Opladen…' : 'Toevoegen'}</button></>}>
 
       <input autoFocus value={titel} onChange={(e) => setTitel(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') maak() }} className="input-base text-base" placeholder={intern ? 'Waarover gaat de meeting?' : m.heelDag ? 'Wat moet er gebeuren?' : 'Waarover gaat het?'} aria-label="Titel" maxLength={500} />
-      {boom.shoots && <button type="button" onClick={() => setStap('shoot')} className="inline-flex items-center gap-1.5 text-xs text-gray-600 hover:text-black underline underline-offset-2 self-start"><Aperture className="h-3.5 w-3.5" />Is het een contentshoot? Plan ze in de Shoot planner</button>}
       <DagKeuze dag={opDag} onKies={setOpDag} />
       {/* Hoe: zonder uur, met uur (van–tot) of als afspraak; daaronder meteen de deadline. */}
       <div>
         <div className="flex flex-wrap gap-1.5">
           {WIJZEN.map((w) => <button key={w.key} type="button" onClick={() => setWijze(w.key)} aria-pressed={wijze === w.key} className={`rounded-full border px-3 py-1 text-xs ${wijze === w.key ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200 text-gray-700 hover:border-gray-400'} ${focusRing}`}>{w.label}</button>)}
+          {/* Ook vanuit Nieuwe taak (9 dec 2026): een meeting met iemand van buiten of een contentshoot, met de dag en het uur van hier. */}
+          {magMeeting && (
+            <button type="button" title="Google Meet of op locatie, met uitnodiging en herinnering voor wie van buiten komt"
+              onClick={() => onMeeting('afspraak', { dag: opDag, vanMin: metUur && !uurFout ? vanMin : 600, totMin: metUur && !uurFout ? Math.min(totMin, 1439) : 660, heelDag: false }, { titel: titel.trim() || undefined, agLijst: lijst, wieVanOns: wie })}
+              className={`rounded-full border border-gray-200 px-3 py-1 text-xs text-gray-700 hover:border-gray-400 inline-flex items-center gap-1 ${focusRing}`}><Video className="h-3 w-3" />Externe meeting</button>
+          )}
+          {boom.shoots && (
+            <button type="button" onClick={() => { setShootVan('taak'); setStap('shoot') }}
+              className={`rounded-full border border-gray-200 px-3 py-1 text-xs text-gray-700 hover:border-gray-400 inline-flex items-center gap-1 ${focusRing}`}><Aperture className="h-3 w-3" />Contentshoot</button>
+          )}
           {onReeks && (
             <button type="button" onClick={() => onReeks({ dag: opDag, ...(metUur && !uurFout ? { van, tot: hhmm(Math.min(totMin, 1439)) } : {}) })}
               title="Een vast blok (Sales, Focuswerk, Overleg …), een herhalende afspraak of taak, op vaste dagen"

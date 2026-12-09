@@ -1,5 +1,6 @@
 'use client'
 
+import { markeerOmgezet } from '@/app/admin/agenda/omzetten-client'
 import { AFSPRAKEN, LEGE_TIJD, controleerTijd, totaalMin, urenTekst, type ShootTijd } from '@/lib/shoots/tijd'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
@@ -44,8 +45,10 @@ const momentopname = (k: string, p: ShootPlan, b: Bestand | null, t: ShootTijd =
 const plakTekst = (oud: string, nieuw: string) => (oud.trim() ? `${oud.trimEnd()}\n\n${nieuw.trim()}` : nieuw.trim())
 
 /** Eén shoot: de briefing, het plan per uur en locatie, wie erbij is en versturen. */
-export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, terug, startLijst, startWie, versturen, magAanpassen, magVerwijderen }: {
+export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, terug, startLijst, startWie, versturen, magAanpassen, magVerwijderen, omzetItem, startTitel }: {
   id: string; startDatum?: string | null; startKlant?: string | null; magAanpassen: boolean; magVerwijderen: boolean
+  /** Omgezet uit een taak in de agenda (9 dec 2026): die taak wordt afgevinkt zodra de shoot er is. */
+  omzetItem?: string | null; startTitel?: string | null
   /** 8 dec 2026: het venster om het shootplan te versturen meteen openen (?versturen=1). */
   versturen?: boolean
   /** Vanuit de agenda: het uur dat je koos wordt het eerste tijdstip van het programma. */
@@ -58,7 +61,7 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
   const [laden, setLaden] = useState(!nieuw)
   const [fout, setFout] = useState<string | null>(null)
   const [klantId, setKlantId] = useState(startKlant ?? '')
-  const [plan, setPlan] = useState<ShootPlan>({ ...LEEG_PLAN, datum: startDatum ?? '', programma: startVan ? [{ ...leegPunt(startVan), tot: startTot && startTot > startVan ? startTot : '' }] : [] })
+  const [plan, setPlan] = useState<ShootPlan>({ ...LEEG_PLAN, titel: startTitel ?? LEEG_PLAN.titel, datum: startDatum ?? '', programma: startVan ? [{ ...leegPunt(startVan), tot: startTot && startTot > startVan ? startTot : '' }] : [] })
   const terugNaar = terug === 'agenda' ? { href: `/admin/agenda${plan.datum ? `?datum=${plan.datum}` : ''}`, label: 'Terug naar de agenda' } : { href: '/admin/shoots', label: 'Terug naar de planner' }
   const [bestand, setBestand] = useState<Bestand | null>(null)
   const [versie, setVersie] = useState<number | null>(null)
@@ -235,6 +238,11 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
       const teVersturen = moetVersturen(verstuurStand(plan, verzonden.map((v) => v.email), new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })))
       toast.success(nieuw ? (teVersturen ? 'Shoot aangemaakt. Verstuur nu het shootplan.' : 'Shoot aangemaakt.') : 'Bewaard.')
       if (nieuw) {
+        // De taak waaruit de shoot kwam: afvinken met een notitie (nooit verwijderd). Lukt het niet, dan zeggen we het.
+        if (omzetItem) {
+          await markeerOmgezet(omzetItem, 'shoot', `${plan.titel.trim() || 'shoot'}, ${plan.datum.split('-').reverse().join('/')}`)
+            .catch((e) => toast.error(`De shoot staat erin, maar de oude taak is niet afgevinkt: ${e instanceof Error ? e.message : 'onbekende fout'}. Vink ze zelf af in de agenda.`))
+        }
         const q = [terug === 'agenda' ? 'terug=agenda' : '', teVersturen ? 'versturen=1' : ''].filter(Boolean).join('&')
         router.replace(`/admin/shoots/${j.id}${q ? `?${q}` : ''}`)
         return
@@ -244,7 +252,7 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
       await laad()
       if (opts?.danVersturen || (teVersturen && !wasGepland)) setMailOpen(true)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
-  }, [bestand, id, klantId, laad, nieuw, plan, router, versie, tijd, startLijst, verzonden, terug])
+  }, [bestand, id, klantId, laad, nieuw, plan, router, versie, tijd, startLijst, verzonden, terug, omzetItem])
 
   useEffect(() => {
     const toets = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (magAanpassen && !bezig) void bewaar() } }

@@ -54,7 +54,7 @@ type Venster =
   | { soort: 'plan'; start: number; eind: number; wat?: 'algemeen' | 'klant' }
   | { soort: 'nieuw' }
   | { soort: 'lead'; start: number; eind: number }
-  | { soort: 'detail'; id: string }
+  | { soort: 'detail'; id: string; mail?: boolean }
   | { soort: 'wijzig'; meeting: Meeting }
   | { soort: 'annuleer'; meeting: Meeting }
   | { soort: 'afspraak'; appt: Record<string, unknown> }
@@ -361,7 +361,7 @@ export function Calendar({ client, pipelines, isAdmin, verkoop, initialLeadId, i
             : { dag: datum < vandaag() ? vandaag() : datum, uur: '10:00', duur, agendaId: agenda?.id ?? null }}
           controleerVrij
           onSluit={() => setVenster(null)} onOpen={(id) => setVenster({ soort: 'detail', id })}
-          onKlaar={(m, melding) => { if (melding) toast.success(melding); laad(); setVenster({ soort: 'detail', id: m.id }) }} />
+          onKlaar={(m, melding, extra) => { if (melding) toast.success(melding); laad(); setVenster({ soort: 'detail', id: m.id, mail: extra?.mail }) }} />
       )}
       {(venster?.soort === 'plan' || venster?.soort === 'nieuw') && !opties && (
         <Modal titel="Meeting plannen" onSluit={() => setVenster(null)}><div className="py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div></Modal>
@@ -374,7 +374,7 @@ export function Calendar({ client, pipelines, isAdmin, verkoop, initialLeadId, i
           onClose={() => setVenster(null)} onBooked={() => { setVenster(null); laad() }} />
       )}
       {venster?.soort === 'detail' && opties && (
-        <DetailVenster id={venster.id} opties={opties} onSluit={sluit} onVeranderd={laad}
+        <DetailVenster key={venster.id} id={venster.id} mailMeteen={!!venster.mail} opties={opties} onSluit={sluit} onVeranderd={laad}
           onWijzig={(m) => setVenster({ soort: 'wijzig', meeting: m })} onAnnuleer={(m) => setVenster({ soort: 'annuleer', meeting: m })} />
       )}
       {venster?.soort === 'wijzig' && opties && (
