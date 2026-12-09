@@ -1,7 +1,7 @@
 import 'server-only'
 import { createHash, randomBytes } from 'crypto'
 import { datumRegel, leesHandtekening, controleerNaam } from '@/lib/contracten/tegenhandtekening'
-import { baseUrl, sendEmail, sendEmailMetAfzenderTerugval, resendKeyFor } from '@/lib/email'
+import { baseUrl, sendEmail, sendEmailMetAfzenderTerugval, resendKeyFor, EMAIL_FROM } from '@/lib/email'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { MERK_STIJL } from '@/lib/merk-mail'
 import { INFO_ADRES } from '@/lib/meetings/meeting-mail'
@@ -314,8 +314,8 @@ export async function verstuurRapportMail(admin: Admin, dealId: unknown, b: Reco
     if (al?.status === 'sent') return { id: al.id, verstuurd_op: al.created_at, al_verstuurd: true }
   }
   const w = await werking(admin)
-  const merk = 'nextgensolutions' as const
-  const van = MERK_STIJL[merk].van
+  const merk = b.merk === 'nextgenmedia' ? 'nextgenmedia' as const : 'nextgensolutions' as const
+  const van = merk === 'nextgenmedia' ? EMAIL_FROM : MERK_STIJL[merk].van
   const knop = String(b.cta_text ?? '').trim() || 'Rapport bekijken en tekenen'
   const url = await maakRapportLink(admin, d.id, aan, door.naam ?? door.email, w.klantcontact.rapport_link_dagen)
   await laadMerkGegevens()

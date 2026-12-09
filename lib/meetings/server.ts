@@ -313,9 +313,10 @@ export function bouwHerinnering(m: MeetingRij, ontvangers: Persoon[]) {
   const mail = herinneringsMail({
     klant_naam: m.klant_naam, titel: m.titel, starts_at: m.starts_at, meet_url: wilMeet(m) ? m.meet_url : null,
     beschrijving: m.beschrijving, organisator_naam: m.organisator_naam, organisator_email: m.organisator_email, ontvangers, tijdzone: m.tijdzone,
-    locatie: m.vorm === 'locatie' ? m.locatie ?? null : null,
+    locatie: m.vorm === 'locatie' ? m.locatie ?? null : null, afzender: m.bedrijf === 'nextgensolutions' ? 'NextGenSolutions' : 'NextGenMedia',
   })
-  return { ...mail, html: buildEmailHtml({ bodyText: mail.tekst, ctaText: mail.ctaTekst, ctaLink: mail.ctaLink }) }
+  // Huisstijl van het bedrijf van de meeting, zoals de uitnodiging (9 dec 2026).
+  return { ...mail, html: buildEmailHtml({ bodyText: mail.tekst, ctaText: mail.ctaTekst, ctaLink: mail.ctaLink, merk: m.bedrijf === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia' }) }
 }
 
 /** Een 'bezig' die langer duurt, is een verzending die halverwege stopte. */
