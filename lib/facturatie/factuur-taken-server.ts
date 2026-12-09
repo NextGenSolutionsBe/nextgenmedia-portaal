@@ -1,0 +1,137 @@
+import 'server-only'
+import { waitUntil } from '@vercel/functions'
+import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { laadMomenten } from './planner'
+import { vandaagBrussel } from './planner-model'
+import { appPersonen, kiesPersoon, maakAppTaak, notitieBijAppTaak, deadlineVan } from '@/lib/agenda/app-taken-server'
+import { BRON_PREFIX, venster, groepeer, beslis, taakTitel, taakBeschrijving, afdrukVan, leesRef, type Bestaand, type Groep } from './factuur-taken'
+
+/**
+ * Facturen → Agenda: per dag waarop iets te factureren staat één taak voor wie
+ * de facturen verstuurt. Loopt na elke wijziging in Facturen (op de
+ * achtergrond) en als vangnet in de planner. Regels in factuur-taken.ts.
+ */
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Admin = { from: (t: string) => any }
+
+const nu = () => new Date().toISOString()
+const DOOR = 'De app'
+/** Hoogstens zoveel taken aanmaken of bijwerken per ronde (de rest volgt de volgende keer). */
+const MAX_PER_RONDE = 60
+
+type Rij = Bestaand & { bron_ref: string; titel: string; deadline_op: string | null }
+
+export async function syncFactuurTaken(admin: Admin): Promise<{ gemaakt: number; bijgewerkt: number; afgevinkt: number; heropend: number }> {
+  const telling = { gemaakt: 0, bijgewerkt: 0, afgevinkt: 0, heropend: 0 }
+  const vandaag = vandaagBrussel()
+
+  const { data: bestaandeRijen, error } = await admin.from('ag_items')
+    .select('id, bron_ref, status, afgerond_door, velden, titel, deadline_op')
+    .like('bron_ref', `${BRON_PREFIX}%`).is('verwijderd_op', null)
+  if (error) throw new Error(error.message)
+  const bestaand = new Map<string, Rij>()
+  let oudsteOpen: string | null = null
+  for (const r of (bestaandeRijen ?? []) as Rij[]) {
+    const ref = leesRef(r.bron_ref)
+    if (!ref) continue
+    bestaand.set(r.bron_ref, r)
+    if (r.status !== 'klaar' && (!oudsteOpen || ref.datum < oudsteOpen)) oudsteOpen = ref.datum
+  }
+
+  const { van, tot } = venster(vandaag, oudsteOpen)
+  const [{ momenten }, personen] = await Promise.all([laadMomenten(admin, van, tot, vandaag), appPersonen(admin)])
+  const perNaam = new Map<string, string | null>()
+  const persoonVan = (naam: string | null) => {
+    const k = (naam ?? '').trim()
+    if (!perNaam.has(k)) perNaam.set(k, k ? kiesPersoon(personen, { naam: k }) : null)
+    return perNaam.get(k) ?? null
+  }
+  const groepen = groepeer(momenten, persoonVan)
+
+  // Alle refs: elke groep, en elke bestaande taak binnen het venster (die kan leeg geworden zijn).
+  const refs = new Set<string>(groepen.keys())
+  for (const [ref] of bestaand) { const d = leesRef(ref)?.datum; if (d && d >= van && d <= tot) refs.add(ref) }
+
+  let werk = 0
+  for (const ref of [...refs].sort()) {
+    if (werk >= MAX_PER_RONDE) break
+    const g: Groep | null = groepen.get(ref) ?? null
+    const b = bestaand.get(ref) ?? null
+    const actie = beslis(g, b)
+    if (actie.soort === 'niets') continue
+    werk++
+    const velden = (extra: Record<string, unknown> | null) => ({ ...(extra ?? {}), facturen: { open: g?.open.map((m) => m.id) ?? [], afdruk: g ? afdrukVan(g) : '' } })
+
+    if (actie.soort === 'maak' && g) {
+      const id = await maakAppTaak(admin, {
+        bron_ref: ref, titel: taakTitel(g), beschrijving: taakBeschrijving(g), deadline: g.datum,
+        lijst: 'algemeen', toegewezen: g.persoonId ? [g.persoonId] : [], gemaakt_door: DOOR,
+      })
+      await admin.from('ag_items').update({ velden: velden(null) }).eq('id', id)
+      telling.gemaakt++
+      continue
+    }
+    if (!b) continue
+
+    if (actie.soort === 'sluit_leeg') {
+      await admin.from('ag_items').update({ status: 'klaar', afgerond_op: nu(), afgerond_door: DOOR, velden: velden(b.velden as Record<string, unknown> | null), in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', b.id).neq('status', 'klaar')
+      await notitieBijAppTaak(admin, b.id, 'Op deze dag staat niets meer te factureren (verzet of weggehaald in Facturen).')
+      telling.afgevinkt++
+      continue
+    }
+
+    if (actie.soort === 'werk_bij' && g) {
+      const patch: Record<string, unknown> = {
+        titel: actie.sluit ? b.titel : taakTitel(g),
+        beschrijving: taakBeschrijving(g), beschrijving_json: null,
+        velden: velden(b.velden as Record<string, unknown> | null),
+        in_app_gewijzigd_op: nu(), updated_at: nu(),
+      }
+      // De dag volgt de factuurdatum; enkel als de taak nog geen deadline had (iemand kan ze in de agenda verzet hebben).
+      if (!b.deadline_op) patch.deadline_op = deadlineVan(g.datum)
+      if (actie.sluit) { patch.status = 'klaar'; patch.afgerond_op = nu(); patch.afgerond_door = DOOR }
+      if (actie.heropen) { patch.status = 'open'; patch.afgerond_op = null; patch.afgerond_door = null }
+      await admin.from('ag_items').update(patch).eq('id', b.id)
+      if (actie.heropen && actie.reden) await notitieBijAppTaak(admin, b.id, actie.reden)
+      if (actie.sluit) telling.afgevinkt++
+      else if (actie.heropen) telling.heropend++
+      else telling.bijgewerkt++
+    }
+  }
+  return telling
+}
+
+// ── Na een wijziging in Facturen ─────────────────────────────────────────────
+// Eén ronde tegelijk per serverinstantie; komt er intussen nog een wijziging,
+// dan volgt er nog één ronde na de lopende (nooit tien na elkaar).
+let bezig: Promise<void> | null = null
+let nogEens = false
+
+function ronde(): Promise<void> {
+  if (bezig) { nogEens = true; return bezig }
+  bezig = (async () => {
+    try {
+      do {
+        nogEens = false
+        await syncFactuurTaken(createAdminSupabaseClient()).catch((e) => console.error('[factuur-taken]', e))
+      } while (nogEens)
+    } finally { bezig = null }
+  })()
+  return bezig
+}
+
+/** Op de achtergrond, na het antwoord: de taken in de agenda volgen Facturen. */
+export function naFactuurWijziging(): void {
+  try { waitUntil(ronde()) } catch { void ronde() }
+}
+
+/** Een route-handler die na een geslaagde schrijfactie de agenda laat volgen. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function metFactuurTaken<A extends any[]>(handler: (...args: A) => Promise<Response>): (...args: A) => Promise<Response> {
+  return async (...args: A) => {
+    const res = await handler(...args)
+    if (res.ok) naFactuurWijziging()
+    return res
+  }
+}

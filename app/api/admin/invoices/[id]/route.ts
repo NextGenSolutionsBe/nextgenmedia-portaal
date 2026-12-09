@@ -1,3 +1,4 @@
+import { metFactuurTaken } from '@/lib/facturatie/factuur-taken-server'
 import { leesGetal } from '@/lib/getal'
 import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
@@ -99,7 +100,7 @@ const ververs = (inv: { client_id?: string | null; contract_id?: string | null }
  * bedragen, btw) kan enkel zolang de factuur nog niet verstuurd is; datum,
  * vervaldatum, referentie en interne notitie mogen altijd.
  */
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const actor = await magIk('invoices', 'aanpassen')
     if (!actor) return NextResponse.json({ error: 'Je hebt geen recht om facturen aan te passen.' }, { status: 403 })
@@ -262,7 +263,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
  * WAM-termijn of een recurring-maand die naar deze factuur wees, wordt enkel
  * losgekoppeld. Het logboek houdt bij wie wat wanneer wiste.
  */
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function deleteHandler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
@@ -279,7 +280,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   }
 }
 
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function postHandler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
@@ -346,3 +347,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
 }
+
+// Na elke wijziging volgen de taken "Factuur sturen" in de agenda (op de achtergrond).
+export const PATCH = metFactuurTaken(patchHandler)
+export const DELETE = metFactuurTaken(deleteHandler)
+export const POST = metFactuurTaken(postHandler)

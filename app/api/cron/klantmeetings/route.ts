@@ -63,6 +63,10 @@ export async function POST(req: NextRequest) {
     const uurprojecten = new Date().getUTCMinutes() < 5
       ? await import('@/lib/uitvoering/tijd-server').then((m) => m.syncAlleUurprojecten(admin)).catch((e) => { console.error('[cron:klantmeetings:uren]', e); return { fout: 1 } })
       : null
+    // Facturen → Agenda: per factuurdatum een taak "Factuur sturen" (vangnet naast de ronde na elke wijziging), om het kwartier.
+    const factuurTaken = new Date().getUTCMinutes() % 15 < 5
+      ? await import('@/lib/facturatie/factuur-taken-server').then((m) => m.syncFactuurTaken(admin)).catch((e) => { console.error('[cron:klantmeetings:factuur-taken]', e); return { fout: 1 } })
+      : null
     // Projecten = één overzicht: elke deal van NextGenSolutions heeft een kaart die de fase volgt (vangnet).
     const dealKaarten = await zorgVoorDealKaarten(admin).catch((e) => { console.error('[cron:klantmeetings:deal-kaarten]', e); return { fout: 1 } })
     // Contentkalenders → Agenda (lijst "… CONTENTKALENDER" van de klant), vangnet naast de sync na elke wijziging.
@@ -70,7 +74,7 @@ export async function POST(req: NextRequest) {
       .then((m) => m.syncAlleContentkalenders(admin, 12_000))
       .then((r) => ({ klanten: r.klanten, zonderLijst: r.fouten.length }))
       .catch((e) => { console.error('[cron:klantmeetings:content-agenda]', e); return { fout: 1 } })
-    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, algemeneContracten, vergetenPdfs, uurprojecten, dealKaarten, contentAgenda })
+    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, algemeneContracten, vergetenPdfs, uurprojecten, factuurTaken, dealKaarten, contentAgenda })
   } catch (e) {
     console.error('[cron:klantmeetings]', e)
     return NextResponse.json({ ok: false, error: 'Herinneringen niet verwerkt' }, { status: 500 })

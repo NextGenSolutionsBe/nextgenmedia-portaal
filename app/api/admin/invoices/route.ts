@@ -1,3 +1,4 @@
+import { metFactuurTaken } from '@/lib/facturatie/factuur-taken-server'
 import { leesGetal } from '@/lib/getal'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { isFactuurType } from '@/lib/facturatie/item-model'
@@ -266,7 +267,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function postHandler(req: NextRequest) {
   try {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -441,7 +442,7 @@ export async function POST(req: NextRequest) {
 }
 
 // PATCH { kind, id, ...velden } — eenmalige factuur of recurring-definitie bewerken/koppelen
-export async function PATCH(req: NextRequest) {
+async function patchHandler(req: NextRequest) {
   try {
     if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const b = await req.json()
@@ -493,7 +494,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 // DELETE ?kind=&id=
-export async function DELETE(req: NextRequest) {
+async function deleteHandler(req: NextRequest) {
   try {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -515,3 +516,8 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
 }
+
+// Na elke wijziging volgen de taken "Factuur sturen" in de agenda (op de achtergrond).
+export const POST = metFactuurTaken(postHandler)
+export const PATCH = metFactuurTaken(patchHandler)
+export const DELETE = metFactuurTaken(deleteHandler)
