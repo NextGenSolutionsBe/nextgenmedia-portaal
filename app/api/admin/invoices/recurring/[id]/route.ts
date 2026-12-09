@@ -1,3 +1,4 @@
+import { metFactuurTaken } from '@/lib/facturatie/factuur-taken-server'
 import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { safeMessage } from '@/lib/api-error'
@@ -45,7 +46,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
  * verantwoordelijke en betaaltermijn. Verstuurde maanden behouden hun eigen
  * momentopname; de rest volgt de nieuwe waarden.
  */
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -116,7 +117,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
  * verstuurd, betaald of aan een factuur gekoppeld is. De bijhorende lijnen,
  * kosten en de automatisch aangemaakte prognose gaan mee.
  */
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function deleteHandler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -161,3 +162,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
 }
+
+// Na elke wijziging volgen de taken "Factuur sturen" in de agenda (op de achtergrond).
+export const PATCH = metFactuurTaken(patchHandler)
+export const DELETE = metFactuurTaken(deleteHandler)

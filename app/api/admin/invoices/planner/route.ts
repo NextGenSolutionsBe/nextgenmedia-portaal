@@ -1,3 +1,4 @@
+import { metFactuurTaken } from '@/lib/facturatie/factuur-taken-server'
 import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { safeMessage } from '@/lib/api-error'
@@ -90,7 +91,7 @@ const NIET_TE_ANNULEREN = 'Een verstuurde of betaalde factuur kan niet geannulee
  * Werkt op de bron achter het moment; een mislukte nevenstap blokkeert
  * de actie niet maar wordt wél teruggemeld en gelogd.
  */
-export async function POST(req: NextRequest) {
+async function postHandler(req: NextRequest) {
   try {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -319,3 +320,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
 }
+
+// Na elke wijziging volgen de taken "Factuur sturen" in de agenda (op de achtergrond).
+export const POST = metFactuurTaken(postHandler)
