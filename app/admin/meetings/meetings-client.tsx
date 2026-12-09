@@ -10,7 +10,7 @@ import {
 } from 'lucide-react'
 import { INP } from '@/app/admin/instellingen/ui'
 import { Modal, focusRing } from '@/app/admin/materiaal/dialogen'
-import { MailComposer } from '@/components/admin/mail-composer'
+import { MailDialog } from '@/components/admin/mail-composer'
 import { AdresInvoer, AdresLink } from '@/components/admin/adres-invoer'
 import { EIGEN_UITNODIGING, viaApp } from '@/lib/meetings/uitnodiging'
 import { zoekVeld } from '@/lib/zoekveld'
@@ -185,8 +185,10 @@ function Rijtje({ label, children }: { label: string; children: ReactNode }) {
 
 // ── Planvenster (nieuw of aanpassen) ─────────────────────────────────────────
 
-export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerVrij, onSluit, onKlaar, onOpen, soort, agendaVelden }: {
+export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerVrij, onSluit, onKlaar, onOpen, soort, agendaVelden, omzetTekst }: {
   opties: Opties; bestaand: Meeting | null; startDag?: string
+  /** Een taak uit de agenda wordt omgezet: een regel bovenaan dat de taak daarna afgevinkt wordt. */
+  omzetTekst?: string
   /** Vanuit de agenda: lijst en wie van ons erbij is (zie AgendaVelden). */
   agendaVelden?: AgendaVelden
   /**
@@ -195,10 +197,17 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
    */
   soort?: 'algemeen' | 'klant' | 'afspraak'
   /** Vanuit Calendar (gesleept of getikt): datum, uur, duur en agenda alvast ingevuld. */
-  voorinvul?: { dag?: string; uur?: string; duur?: number; agendaId?: string | null; clientId?: string | null; ngsDealId?: string | null; ngsWorkflowId?: string | null }
+  voorinvul?: {
+    dag?: string; uur?: string; duur?: number; agendaId?: string | null; clientId?: string | null; ngsDealId?: string | null; ngsWorkflowId?: string | null
+    /** Vanuit een taak in de agenda (omzetten, 9 dec 2026): wat er al op de taak stond. */
+    titel?: string; beschrijving?: string | null; vorm?: 'online' | 'locatie'; locatie?: string | null; agLijst?: string | null; wieVanOns?: string[]
+    /** Het e-mailadres van de klant (clientId) alvast als genodigde. */
+    klantGenodigde?: boolean
+  }
   /** Vlak vóór het opslaan opnieuw nagaan of het moment nog vrij is (Calendar). */
   controleerVrij?: boolean
-  onSluit: () => void; onKlaar: (m: Meeting, melding: string) => void; onOpen: (id: string) => void
+  /** `mail`: na het inplannen meteen de persoonlijke mail aan de genodigden openen (9 dec 2026). */
+  onSluit: () => void; onKlaar: (m: Meeting, melding: string, extra?: { mail: boolean }) => void; onOpen: (id: string) => void
 }) {
   const [sleutel] = useState(nieuweSleutel)
   const [stap, setStap] = useState<'invullen' | 'controle'>('invullen')
@@ -209,8 +218,10 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   const [projectId, setProjectId] = useState(bestaand?.project_id ?? '')
   // Het veld ClickUp-item is weg (werking v3): een bestaande koppeling gaat ongewijzigd mee en blokkeert nooit.
   const [clickupItem] = useState(bestaand?.clickup_item_id ? `https://app.clickup.com/t/${bestaand.clickup_item_id}` : '')
-  const [titel, setTitel] = useState(bestaand?.titel ?? '')
-  const [beschrijving, setBeschrijving] = useState(bestaand?.beschrijving ?? '')
+  const [titel, setTitel] = useState(bestaand?.titel ?? voorinvul?.titel ?? '')
+  const [beschrijving, setBeschrijving] = useState(bestaand?.beschrijving ?? voorinvul?.beschrijving ?? '')
+  // Na het inplannen meteen een persoonlijke mail (briefing, wat mee te brengen) aan de genodigden; versturen blijft een klik.
+  const [mailErna, setMailErna] = useState(true)
   const [tijdzone, setTijdzone] = useState(tzStart)
   const [datum, setDatum] = useState(bestaand ? dag(bestaand.starts_at, tzStart) : voorinvul?.dag ?? startDag ?? morgen())
   const [tijd, setTijd] = useState(bestaand ? uur(bestaand.starts_at, tzStart) : voorinvul?.uur ?? '10:00')
@@ -219,19 +230,28 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
     ?? opties.agendas.find((a) => a.id === voorinvul?.agendaId && a.gekoppeld)?.id
     ?? opties.agendas.find((a) => a.id === opties.standaardAgenda && a.gekoppeld)?.id ?? opties.agendas.find((a) => a.gekoppeld)?.id ?? '')
   const [organisator, setOrganisator] = useState(bestaand?.organisator_naam ?? '')
-  const [genodigden, setGenodigden] = useState<Rij[]>(bestaand ? bestaand.klant_ontvangers.map((p) => ({ naam: p.naam ?? '', email: p.email })) : [{ naam: '', email: '' }])
+  const [genodigden, setGenodigden] = useState<Rij[]>(() => {
+    if (bestaand) return bestaand.klant_ontvangers.map((p) => ({ naam: p.naam ?? '', email: p.email }))
+    // Omgezet uit een taak met een klant: het adres van de klant alvast als genodigde (aan te passen).
+    const id = voorinvul?.klantGenodigde ? voorinvul.clientId : null
+    const k = id ? opties.klanten.find((x) => x.id === id) : null
+    if (k?.email) return [{ naam: k.contact_name ?? '', email: k.email }]
+    const c = id ? opties.contacten.find((x) => x.client_id === id && x.email) : null
+    return c ? [{ naam: c.name ?? '', email: c.email as string }] : [{ naam: '', email: '' }]
+  })
   // Vanuit de agenda staan teamleden apart (Wie van ons); het vrije veld houdt de anderen.
   const [extra, setExtra] = useState<Rij[]>(() => {
     const rijen = (bestaand?.deelnemers ?? []).map((p) => ({ naam: p.naam ?? '', email: p.email }))
     return agendaVelden ? zonderTeam(rijen, agendaVelden.team) : rijen
   })
-  const [agLijst, setAgLijst] = useState<string | null>(bestaand ? bestaand.ag_lijst_id ?? null : agendaVelden?.standaardLijst ?? null)
+  const [agLijst, setAgLijst] = useState<string | null>(bestaand ? bestaand.ag_lijst_id ?? null : voorinvul?.agLijst ?? agendaVelden?.standaardLijst ?? null)
   // In de Meeting Inplanner: kan je een lijst kiezen (je ziet de agenda)? Dan is ze verplicht bij een nieuwe meeting.
   const [kanLijst, setKanLijst] = useState(false)
   const metLijst = !!agendaVelden || kanLijst
   const [wieVanOns, setWieVanOns] = useState<string[]>(() => {
     if (!agendaVelden) return []
     if (bestaand) return teamOpAfspraak(agendaVelden.team, bestaand.deelnemers, bestaand.organisator_email)
+    if (voorinvul?.wieVanOns?.length) return voorinvul.wieVanOns.filter((id) => agendaVelden.team.some((t) => t.id === id && t.email))
     const v = agendaVelden
     return v.ik && v.team.some((t) => t.id === v.ik && t.email) ? [v.ik] : []
   })
@@ -242,8 +262,8 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   const [pipelineFout, setPipelineFout] = useState(false)
   const [gemaakteKaart, setGemaakteKaart] = useState<string | null>(null)
   const [herinnering, setHerinnering] = useState(bestaand?.herinnering_aan ?? true)
-  const [vorm, setVorm] = useState<'online' | 'locatie'>(bestaand ? (bestaand.vorm === 'locatie' ? 'locatie' : 'online') : soort === 'algemeen' ? 'locatie' : 'online')
-  const [locatie, setLocatie] = useState(bestaand?.locatie ?? (soort === 'algemeen' ? KANTOOR.adres : ''))
+  const [vorm, setVorm] = useState<'online' | 'locatie'>(bestaand ? (bestaand.vorm === 'locatie' ? 'locatie' : 'online') : voorinvul?.vorm ?? (soort === 'algemeen' ? 'locatie' : 'online'))
+  const [locatie, setLocatie] = useState(bestaand?.locatie ?? voorinvul?.locatie ?? (soort === 'algemeen' ? KANTOOR.adres : ''))
   const [metMeet, setMetMeet] = useState(bestaand?.vorm === 'locatie' ? !!bestaand.met_meet : false)
   const [sparren, setSparren] = useState(bestaand?.meeting_soort === 'sparren')
   // Wie zien de genodigden als organisator van de Google-uitnodiging? (agenda en Google-account)
@@ -354,7 +374,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
         const j = await api<{ meeting: Meeting; herhaald?: boolean; herinneringFout?: string | null }>('/api/admin/meetings', {
           method: 'POST', body: JSON.stringify({ aanvraag_sleutel: sleutel, agenda_id: agendaId, organisator_naam: organisator, toch_inplannen: tochInplannen, controleer_vrij: !!controleerVrij, toch_conflict: tochConflict, ...invoer, ...koppel }),
         })
-        onKlaar(j.meeting, j.herhaald ? 'Deze meeting stond al ingepland.' : j.herinneringFout ? `Ingepland, maar de herinnering kon niet gepland worden: ${j.herinneringFout}` : j.meeting.uitnodiging_via === 'app' && j.meeting.uitnodiging_status === 'mislukt' ? `Ingepland, maar de uitnodiging is niet vertrokken: ${j.meeting.uitnodiging_fout ?? 'onbekende fout'}` : !(j.meeting.klant_ontvangers ?? []).length ? 'Meeting ingepland. Er staat niemand bij de genodigden, dus niemand kreeg een uitnodiging.' : j.meeting.uitnodiging_via === 'app' ? `Meeting ingepland. De uitnodiging ging per mail naar ${(j.meeting.uitnodiging_naar ?? []).join(', ') || 'de genodigden'}.` : 'Meeting ingepland. Google stuurt de uitnodiging.')
+        onKlaar(j.meeting, j.herhaald ? 'Deze meeting stond al ingepland.' : j.herinneringFout ? `Ingepland, maar de herinnering kon niet gepland worden: ${j.herinneringFout}` : j.meeting.uitnodiging_via === 'app' && j.meeting.uitnodiging_status === 'mislukt' ? `Ingepland, maar de uitnodiging is niet vertrokken: ${j.meeting.uitnodiging_fout ?? 'onbekende fout'}` : !(j.meeting.klant_ontvangers ?? []).length ? 'Meeting ingepland. Er staat niemand bij de genodigden, dus niemand kreeg een uitnodiging.' : j.meeting.uitnodiging_via === 'app' ? `Meeting ingepland. De uitnodiging ging per mail naar ${(j.meeting.uitnodiging_naar ?? []).join(', ') || 'de genodigden'}.` : 'Meeting ingepland. Google stuurt de uitnodiging.', { mail: mailErna && !j.herhaald })
       }
     } catch (e) {
       if (e instanceof ApiFout && e.status === 409 && e.data.bestaand) { setDubbel(e.data.bestaand as Meeting); return }
@@ -422,6 +442,18 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
           {project && <Rijtje label="Project">{project.titel}</Rijtje>}
           {w.beschrijving && <Rijtje label="Beschrijving"><span className="whitespace-pre-wrap">{w.beschrijving}</span></Rijtje>}
         </dl>
+        {/* Nooit een klant vergeten te verwittigen (9 dec 2026): na het inplannen meteen de mail, met een grote knop. */}
+        {!bestaand && (
+          <label className={`flex items-start gap-2.5 rounded-xl border p-3 cursor-pointer ${mailErna ? 'border-gray-900 bg-gray-50' : 'border-amber-300 bg-amber-50'}`}>
+            <input type="checkbox" checked={mailErna} onChange={(e) => setMailErna(e.target.checked)} className="mt-0.5 h-4 w-4" />
+            <span className="text-sm">
+              <span className="font-semibold text-gray-900 flex items-center gap-1.5"><Mail className="h-4 w-4" aria-hidden />Daarna meteen een mail sturen aan {w.klant_ontvangers.map((p) => p.naam || p.email).join(', ')}</span>
+              <span className="block text-xs text-gray-600 mt-0.5">{mailErna
+                ? 'Na het inplannen opent de mail vanzelf, met datum, ' + (w.vorm === 'locatie' ? 'adres' : 'Meet-link') + ' en ruimte voor een briefing. Versturen is één klik.'
+                : 'Zonder vinkje krijgen ze enkel de uitnodiging. Vergeet zeker geen mail te sturen als je ze iets wil laten weten.'}</span>
+            </span>
+          </label>
+        )}
         {dubbel && (
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 space-y-2" role="alert">
             <p>Deze meeting staat al ingepland: <strong>{dubbel.titel}</strong> op {wanneer(dubbel.starts_at, dubbel.tijdzone)}. Twee keer inplannen stuurt twee uitnodigingen.</p>
@@ -495,6 +527,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
           Nakijken<ChevronRight className="h-4 w-4" />
         </button>
       </>}>
+      {omzetTekst && <p className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700">{omzetTekst}</p>}
       <div>
         <label className={lbl} htmlFor="mt-titel">{soort === 'algemeen' || soort === 'afspraak' ? 'Waarover gaat de afspraak?' : 'Titel'}</label>
         <input id="mt-titel" autoFocus={!bestaand} className={INP} value={titel} maxLength={200} onChange={(e) => setTitel(e.target.value)} placeholder={soort === 'algemeen' ? 'Bv. Stagebespreking Semih, nieuwe verzekering' : 'Bv. Kennismaking'} />
@@ -817,12 +850,17 @@ function KoppelingenVenster({ opties, onSluit }: { opties: Opties; onSluit: () =
 
 const H_LABEL: Record<string, string> = { gepland: 'Gepland', bezig: 'Bezig', verzonden: 'Verzonden', mislukt: 'Mislukt', geannuleerd: 'Ingetrokken', overgeslagen: 'Te laat, niet verstuurd' }
 
-export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVeranderd, boom }: {
+export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVeranderd, boom, mailMeteen = false }: {
   id: string; opties: Opties; onSluit: () => void; onWijzig: (m: Meeting) => void; onAnnuleer: (m: Meeting) => void; onVeranderd: () => void
   /** Vanuit de agenda: de boom die er al is, zodat de lijstkiezer niets hoeft te laden. */
   boom?: BoomData | null
+  /** Net ingepland met "Daarna meteen een mail sturen": de mail opent vanzelf (9 dec 2026). */
+  mailMeteen?: boolean
 }) {
   const [d, setD] = useState<Detail | null>(null)
+  const [mailOpen, setMailOpen] = useState(mailMeteen)
+  // Sluiten terwijl de klant nog niets kreeg (of de beloofde mail nog niet vertrok): eerst even vragen.
+  const [vraagSluiten, setVraagSluiten] = useState(false)
   const [lijstOpen, setLijstOpen] = useState(false)
   const [bezig, setBezig] = useState<string | null>(null)
   const [rapportOpen, setRapportOpen] = useState(false)
@@ -848,7 +886,22 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
   const kan = opties.rechten.aanpassen
   const actief = m.status === 'ingepland'
   const komend = new Date(m.starts_at).getTime() > Date.now()
-  const mailStand = klantMailStand(m, (d.mails ?? []).filter((x) => x.status === 'sent').length)
+  const verstuurdeMails = (d.mails ?? []).filter((x) => x.status === 'sent').length
+  const mailStand = klantMailStand(m, verstuurdeMails)
+  // Moet er nog een mail vertrekken? De klant kreeg niets, of je koos bij het inplannen voor een mail en die vertrok nog niet.
+  const mailNodig = kan && actief && komend && (mailStand.soort === 'open' || (mailMeteen && !verstuurdeMails))
+  const sluit = () => { if (mailNodig) setVraagSluiten(true); else onSluit() }
+  const naWaarschuwing = mailStand.soort === 'open'
+    ? `${KLANT_MAIL_OPEN[mailStand.waarom]} Zonder mail weet de klant niet dat deze meeting gepland staat.`
+    : `Je koos bij het inplannen om ${m.klant_ontvangers.map((p) => p.naam || p.email).join(', ')} een mail te sturen. Die is nog niet vertrokken.`
+  const mailUitleg = m.uitnodiging_op && m.uitnodiging_via === 'app' && mailStand.soort !== 'open'
+    ? `De uitnodiging met het agendabestand ging al naar ${(m.uitnodiging_naar ?? []).join(', ')} om ${uur(m.uitnodiging_op)}. Deze mail komt erbij, bv. met een briefing of wat ze moeten meebrengen.`
+    : undefined
+  const mailVenster = mailOpen && kan && actief ? (
+    <MailDialog context={{ type: 'meeting', meetingId: m.id }} uitleg={mailUitleg}
+      waarschuwBijSluiten="Je sluit de mail zonder ze te versturen. De klant hoort dan niets van ons over deze meeting, buiten de uitnodiging."
+      onClose={() => setMailOpen(false)} onSent={() => { laad(); onVeranderd() }} />
+  ) : null
   const h = m.herinnering
   const antwoordVan = (email: string) => d.antwoorden?.find((a) => a.email.toLowerCase() === email.toLowerCase())?.antwoord
   const knop = (sleutel: string, tekst: string, body: Record<string, unknown>, ok: string) => kan && (
@@ -872,12 +925,38 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
 
   return (
     <Modal breed titel={<span className="flex items-center gap-2">{m.titel}{!actief && <span className="status-badge bg-gray-100 text-gray-600">Geannuleerd</span>}</span>}
-      sub={`${wanneer(m.starts_at, tz)} – ${uur(m.ends_at, tz)} (${tijdzoneLabel(tz)})`} onSluit={onSluit}
+      sub={`${wanneer(m.starts_at, tz)} – ${uur(m.ends_at, tz)} (${tijdzoneLabel(tz)})`} onSluit={sluit}
       voet={kan && actief && komend ? <>
         <button type="button" onClick={() => onAnnuleer(m)} className={`btn-danger ${focusRing}`}><Ban className="h-4 w-4" />Annuleren</button>
         <button type="button" onClick={() => onWijzig(m)} className={`btn-secondary ${focusRing}`}><Pencil className="h-4 w-4" />Aanpassen</button>
         <button type="button" onClick={() => setVerplaats(true)} className={`btn-primary ${focusRing}`}><CalendarDays className="h-4 w-4" />Meeting verplaatsen</button>
       </> : undefined}>
+      {mailVenster}
+      {vraagSluiten && (
+        <NaarBody>
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/40" role="alertdialog" aria-modal="true" aria-labelledby="meeting-vergeet">
+            <div className="w-full max-w-sm rounded-2xl bg-white shadow-xl border border-amber-300 p-5 space-y-3">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" aria-hidden />
+                <div>
+                  <p id="meeting-vergeet" className="font-semibold text-gray-900">Vergeet zeker geen mail te sturen</p>
+                  <p className="text-sm text-gray-700 mt-1">{naWaarschuwing}</p>
+                </div>
+              </div>
+              <button type="button" autoFocus onClick={() => { setVraagSluiten(false); setMailOpen(true) }} className={`btn-primary w-full justify-center !py-3 ${focusRing}`}><Mail className="h-4 w-4" />Mail versturen</button>
+              <button type="button" onClick={() => { setVraagSluiten(false); onSluit() }} className={`btn-secondary w-full justify-center ${focusRing}`}>Toch sluiten zonder mail</button>
+            </div>
+          </div>
+        </NaarBody>
+      )}
+      {/* Net ingepland met een mail erna, maar het venster van de mail is dicht: groot en duidelijk. */}
+      {mailNodig && mailStand.soort !== 'open' && !mailOpen && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-3 flex items-center gap-3 flex-wrap" role="alert">
+          <Mail className="h-5 w-5 text-amber-800 shrink-0" aria-hidden />
+          <span className="text-sm font-semibold text-amber-950 flex-1 min-w-[12rem]">De mail aan {m.klant_ontvangers.map((p) => p.naam || p.email).join(', ')} is nog niet verstuurd.</span>
+          <button type="button" onClick={() => setMailOpen(true)} className={`btn-primary !py-2.5 !px-5 ${focusRing}`}><Mail className="h-4 w-4" />Mail versturen</button>
+        </div>
+      )}
       {verplaats && <NaarBody><VerplaatsVenster m={m} onSluit={() => setVerplaats(false)} onKlaar={(n, melding) => { if (melding) toast.success(melding); setVerplaats(false); laad(); onVeranderd() }} /></NaarBody>}
       {m.google_status !== 'ok' && actief && (
         <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">Niet ingepland in Google Agenda. Er is (nog) geen uitnodiging verstuurd. Probeer de agenda-stap opnieuw of annuleer de meeting.</p>
@@ -887,7 +966,7 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
         <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 flex items-center gap-2.5 flex-wrap" role="alert">
           <Mail className="h-4 w-4 text-amber-800 shrink-0" aria-hidden />
           <span className="text-sm font-medium text-amber-950 flex-1 min-w-[12rem]">{KLANT_MAIL_OPEN[mailStand.waarom]}</span>
-          {kan && <MailComposer context={{ type: 'meeting', meetingId: m.id }} label="Mail opstellen" className={`btn-primary text-sm ${focusRing}`} onSent={() => { laad(); onVeranderd() }} />}
+          {kan && <button type="button" onClick={() => setMailOpen(true)} className={`btn-primary !py-2.5 !px-5 ${focusRing}`}><Mail className="h-4 w-4" />Mail versturen</button>}
         </div>
       )}
       {actief && komend && mailStand.soort === 'ok' && mailStand.via === 'uitnodiging' && m.uitnodiging_op && (
@@ -986,7 +1065,7 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
             ))}
             {!(d.mails ?? []).length && <p className="text-xs text-gray-500">{mailStand.soort === 'ok' ? 'De uitnodiging ging al naar de genodigden. Wil je nog een briefing of extra uitleg sturen, stel hier een mail op.' : `Stel een mail op met de datum, ${m.vorm === 'locatie' ? 'het adres' : 'de Meet-link'} en een korte briefing.`} Vertrekt vanuit info@nextgenmedia.be, pas na je klik op Versturen.</p>}
           </>,
-          kan && actief ? <MailComposer context={{ type: 'meeting', meetingId: m.id }} label="Mail opstellen" className={`btn-secondary !px-2.5 !py-1 text-xs ${focusRing}`} onSent={() => { laad() }} /> : null)}
+          kan && actief ? <button type="button" onClick={() => setMailOpen(true)} className={`btn-secondary !px-2.5 !py-1 text-xs ${focusRing}`}><Mail className="h-4 w-4" />Mail opstellen</button> : null)}
         {rij('Gsm-melding', stapGsm(m, d.gsmLive),
           <>
             {actief && m.google_status === 'ok' && <p className="text-xs text-gray-600">15 minuten vooraf, als melding van de Google Agenda-app op elk toestel waar deze agenda met meldingen aan staat.</p>}
@@ -1137,7 +1216,7 @@ function Bron({ x }: { x: Item }) {
 }
 
 type Tab = 'komend' | 'voorbij' | 'geannuleerd'
-type Venster = { soort: 'plan'; meeting: Meeting | null; dag?: string; klant?: string | null; deal?: string | null; workflow?: string | null } | { soort: 'detail'; id: string } | { soort: 'annuleer'; meeting: Meeting } | { soort: 'koppelingen' } | { soort: 'afspraak'; a: Afspraak } | null
+type Venster = { soort: 'plan'; meeting: Meeting | null; dag?: string; klant?: string | null; deal?: string | null; workflow?: string | null } | { soort: 'detail'; id: string; mail?: boolean } | { soort: 'annuleer'; meeting: Meeting } | { soort: 'koppelingen' } | { soort: 'afspraak'; a: Afspraak } | null
 
 export function MeetingsClient() {
   const router = useRouter()
@@ -1251,10 +1330,10 @@ export function MeetingsClient() {
       {venster?.soort === 'plan' && opties && (
         <PlanVenster opties={opties} bestaand={venster.meeting} startDag={venster.dag} voorinvul={venster.klant || venster.deal || venster.workflow ? { clientId: venster.klant ?? null, ngsDealId: venster.deal ?? null, ngsWorkflowId: venster.workflow ?? null } : undefined} onSluit={() => setVenster(venster.meeting ? { soort: 'detail', id: venster.meeting.id } : null)}
           onOpen={(id) => setVenster({ soort: 'detail', id })}
-          onKlaar={(m, melding) => { if (melding) toast.success(melding); laad(); setVenster({ soort: 'detail', id: m.id }) }} />
+          onKlaar={(m, melding, extra) => { if (melding) toast.success(melding); laad(); setVenster({ soort: 'detail', id: m.id, mail: extra?.mail }) }} />
       )}
       {venster?.soort === 'detail' && opties && (
-        <DetailVenster id={venster.id} opties={opties} onSluit={sluit} onVeranderd={laad}
+        <DetailVenster key={venster.id} id={venster.id} mailMeteen={!!venster.mail} opties={opties} onSluit={sluit} onVeranderd={laad}
           onWijzig={(m) => setVenster({ soort: 'plan', meeting: m })} onAnnuleer={(m) => setVenster({ soort: 'annuleer', meeting: m })} />
       )}
       {venster?.soort === 'afspraak' && opties && <AfspraakVenster a={venster.a} opties={opties} onSluit={() => setVenster(null)} onVeranderd={laad} />}

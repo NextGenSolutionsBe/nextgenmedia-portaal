@@ -6,6 +6,7 @@ import type { Editor } from '@tiptap/react'
 import { toast } from 'sonner'
 import {
   Check, Flag, Loader2, Trash2, Copy, Video, MapPin, Lock, Plus, Tag, Users, Building2, ListTree, Palette, CalendarClock, ChevronRight, Search, Paperclip, FileText, FilePlus2, Clock, Repeat, Link2, KanbanSquare,
+  ArrowRightLeft, Aperture, ListChecks,
 } from 'lucide-react'
 import { dag, uur, zoneNaarIso, plusDagen, vandaag, enkelDeadline, snelleDeadlines, type Item } from '@/lib/agenda/model'
 import { zoekVeld } from '@/lib/zoekveld'
@@ -22,6 +23,7 @@ import { isBeeld, linkNaam } from '@/lib/agenda/bijlagen'
 import type { DocNode } from '@/lib/agenda/doc-opmaak'
 import type { PipelineKaart } from '@/lib/agenda/pipeline'
 import { PipelineVeld } from './pipeline-keuze'
+import { kanOmzetten, type OmzetNaar } from '@/lib/agenda/omzetten'
 
 // De editor (TipTap) pas laden als een taak opengaat.
 const RijkeEditor = dynamic(() => import('./rijke-editor').then((m) => m.RijkeEditor), {
@@ -52,8 +54,12 @@ export function voorladen(id: string): Promise<Detail> {
 const vanVoorraad = (id: string) => { const p = voorladen(id); voorraad.delete(id); return p }
 const voorlopigeDetail = (i: Item): Detail => ({ item: i, subtaken: [], ouder: null, gemaakt_door: null, gemaakt_op: '', bijlagen: [], docs: [], voorlopig: true })
 
-export function ItemVenster({ id, boom, voorlopig, onSluit, onGewijzigd, onVerwijderd, onOpen, onDoc }: {
+export function ItemVenster({ id, boom, voorlopig, onSluit, onGewijzigd, onVerwijderd, onOpen, onDoc, onOmzetten, magMeeting = false }: {
   id: string; boom: BoomData
+  /** Omzetten naar een afspraak met iemand van buiten (Google Meet of op locatie) of een contentshoot (9 dec 2026). */
+  onOmzetten?: (naar: OmzetNaar, item: Item) => void
+  /** Mag deze persoon meetings met iemand van buiten plannen (Meeting Inplanner)? */
+  magMeeting?: boolean
   /** Wat de kalender al van de taak weet: meteen tonen, de rest komt erbij. */
   voorlopig?: Item | null
   onSluit: () => void
@@ -140,20 +146,22 @@ export function ItemVenster({ id, boom, voorlopig, onSluit, onGewijzigd, onVerwi
       )}>
       {fout && <div className="m-5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800 p-3">{fout}</div>}
       {!d && !fout && <div className="py-16 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>}
-      {d && <Inhoud d={d} boom={boom} mag={mag} personen={personen} bewaar={bewaar} bewaarBeschrijving={bewaarBeschrijving} onOpen={onOpen} herlaad={() => void laad()} onGewijzigd={onGewijzigd} onDoc={onDoc} />}
+      {d && <Inhoud d={d} boom={boom} mag={mag} personen={personen} bewaar={bewaar} bewaarBeschrijving={bewaarBeschrijving} onOpen={onOpen} herlaad={() => void laad()} onGewijzigd={onGewijzigd} onDoc={onDoc}
+        onOmzetten={onOmzetten && mag && !d.voorlopig && kanOmzetten(d.item) ? (naar) => onOmzetten(naar, d.item) : undefined} magMeeting={magMeeting} />}
     </Lade>
   )
 }
 
-function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, herlaad, onGewijzigd, onDoc }: {
+function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, herlaad, onGewijzigd, onDoc, onOmzetten, magMeeting }: {
   d: Detail; boom: BoomData; mag: boolean; personen: Map<string, BoomData['personen'][number]>
   bewaar: (v: Record<string, unknown>) => Promise<void>; bewaarBeschrijving: (json: DocNode) => Promise<void>; onOpen: (id: string) => void; herlaad: () => void; onGewijzigd: () => void; onDoc: (id: string) => void
+  onOmzetten?: (naar: OmzetNaar) => void; magMeeting: boolean
 }) {
   const i = d.item
   const [titel, setTitel] = useState(i.titel)
   useEffect(() => setTitel(i.titel), [i.titel])
   const klaar = i.status === 'klaar'
-  const [open, setOpen] = useState<null | 'mensen' | 'labels' | 'klant' | 'lijst' | 'kleur'>(null)
+  const [open, setOpen] = useState<null | 'mensen' | 'labels' | 'klant' | 'lijst' | 'kleur' | 'omzetten'>(null)
   const sluit = useCallback(() => setOpen(null), [])
   const lijst = i.lijst_id ? boom.lijsten.find((l) => l.id === i.lijst_id) : null
   const labelsPer = new Map(boom.labels.map((l) => [l.id, l]))
@@ -196,10 +204,33 @@ function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, he
           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs ${i.urgent ? 'bg-red-50 border-red-300 text-red-700' : 'border-gray-200 text-gray-600 hover:border-gray-400'} ${focusRing}`}>
           <Flag className={`h-3.5 w-3.5 ${i.urgent ? 'fill-red-600 text-red-600' : ''}`} />Dringend
         </button>
-        <button type="button" disabled={!mag} onClick={() => bewaar({ soort: i.soort === 'meeting' ? 'taak' : 'meeting' })}
-          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs border-gray-200 text-gray-600 hover:border-gray-400 ${focusRing}`}>
-          {i.soort === 'meeting' ? 'Maak er een taak van' : 'Maak er een meeting van'}
-        </button>
+        {/* Omzetten (9 dec 2026): taak of interne meeting, of meteen een afspraak met iemand van buiten (Meet of locatie) of een contentshoot. */}
+        <div className="relative">
+          <button type="button" disabled={!mag} onClick={() => setOpen(open === 'omzetten' ? null : 'omzetten')} aria-expanded={open === 'omzetten'}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs border-gray-200 text-gray-700 hover:border-gray-400 ${focusRing}`}>
+            <ArrowRightLeft className="h-3.5 w-3.5" />Omzetten naar
+          </button>
+          <Popover open={open === 'omzetten'} onSluit={sluit}>
+            <div className="w-full md:w-72 p-1.5">
+              <OmzetKnop icoon={i.soort === 'meeting' ? <ListChecks className="h-4 w-4" /> : <Users className="h-4 w-4" />}
+                titel={i.soort === 'meeting' ? 'Gewone taak' : 'Interne meeting'} tekst={i.soort === 'meeting' ? 'Blijft dezelfde taak, enkel geen meeting meer.' : 'Enkel ons team, geen uitnodiging. Blijft dezelfde taak.'}
+                onClick={() => { sluit(); bewaar({ soort: i.soort === 'meeting' ? 'taak' : 'meeting' }) }} />
+              {onOmzetten && magMeeting && <>
+                <OmzetKnop icoon={<Video className="h-4 w-4" />} titel="Afspraak met Google Meet" tekst="Met iemand van buiten: uitnodiging met de Meet-link en een herinnering."
+                  onClick={() => { sluit(); onOmzetten('meet') }} />
+                <OmzetKnop icoon={<MapPin className="h-4 w-4" />} titel="Afspraak op locatie" tekst={`Met iemand van buiten, op ${i.locatie ? 'het adres van de taak' : 'Corda Campus of een ander adres'}.`}
+                  onClick={() => { sluit(); onOmzetten('locatie') }} />
+              </>}
+              {onOmzetten && boom.shoots && (
+                <OmzetKnop icoon={<Aperture className="h-4 w-4" />} titel="Contentshoot" tekst="Naar de Shoot planner met de dag, het uur, de lijst en wie erbij is."
+                  onClick={() => { sluit(); onOmzetten('shoot') }} />
+              )}
+              {onOmzetten && (magMeeting || boom.shoots) && (
+                <p className="px-2 pt-1.5 pb-1 text-[11px] text-gray-500 border-t border-gray-100 mt-1">Bij een afspraak of shoot wordt deze taak afgevinkt zodra die ingepland is. Ze blijft bewaard bij Afgevinkt.</p>
+              )}
+            </div>
+          </Popover>
+        </div>
         <span className="flex-1" />
         <Schakel aan={i.prive} disabled={!mag} onWissel={() => bewaar({ prive: !i.prive })} label={<span className="flex items-center gap-1 text-xs text-gray-600"><Lock className="h-3 w-3" />Privé</span>} />
       </div>
@@ -723,5 +754,14 @@ function Bijlagen({ d, mag, magToevoegen, herlaad, onDoc }: { d: Detail; mag: bo
         </div>
       )}
     </div>
+  )
+}
+
+function OmzetKnop({ icoon, titel, tekst, onClick }: { icoon: React.ReactNode; titel: string; tekst: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className={`w-full flex items-start gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-gray-50 ${focusRing}`}>
+      <span className="h-8 w-8 rounded-lg bg-gray-100 flex items-center justify-center shrink-0 text-gray-800">{icoon}</span>
+      <span className="min-w-0"><span className="block text-sm font-medium text-gray-900">{titel}</span><span className="block text-xs text-gray-500">{tekst}</span></span>
+    </button>
   )
 }

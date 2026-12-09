@@ -1,7 +1,7 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { Mail, X, Loader2, Send, CheckCircle2 } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Mail, X, Loader2, Send, CheckCircle2, AlertTriangle } from 'lucide-react'
 import { renderTemplate, type MailVars } from '@/lib/email-render'
 import { DEFAULT_TEMPLATES } from '@/lib/email-templates-defaults'
 import { MERK_STIJL, MAIL_MERKEN, merkStijl, zetMerkGegevens, type MailMerk, type MerkGegevens } from '@/lib/merk-mail'
@@ -52,12 +52,12 @@ export type MailContext =
 /** Resultaat van een gelukte verzending (of van een eerder gelukte, bij dezelfde verzendpoging). */
 export type MailVerstuurd = { id: string | null; verstuurd_op: string | null; al_verstuurd?: boolean }
 
-export function MailComposer({ context, label = 'Verstuur mail', className = 'btn-secondary text-sm', onSent }: { context: MailContext; label?: string; className?: string; onSent?: (r: MailVerstuurd) => void }) {
+export function MailComposer({ context, label = 'Verstuur mail', className = 'btn-secondary text-sm', onSent, waarschuwBijSluiten, uitleg }: { context: MailContext; label?: string; className?: string; onSent?: (r: MailVerstuurd) => void; waarschuwBijSluiten?: string; uitleg?: ReactNode }) {
   const [open, setOpen] = useState(false)
   return (
     <>
       <button type="button" onClick={() => setOpen(true)} className={className}><Mail className="h-4 w-4" />{label}</button>
-      {open && <MailDialog context={context} onClose={() => setOpen(false)} onSent={onSent} />}
+      {open && <MailDialog context={context} onClose={() => setOpen(false)} onSent={onSent} waarschuwBijSluiten={waarschuwBijSluiten} uitleg={uitleg} />}
     </>
   )
 }
@@ -69,7 +69,17 @@ const ingebouwd = (kind?: string): Template | null => {
 }
 
 /** Dezelfde dialoog, rechtstreeks te openen vanuit een andere flow (bv. "Goedkeuring aanvragen"). */
-export function MailDialog({ context, onClose, onSent }: { context: MailContext; onClose: () => void; onSent?: (r: MailVerstuurd) => void }) {
+export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitleg }: {
+  context: MailContext; onClose: () => void; onSent?: (r: MailVerstuurd) => void
+  /**
+   * Sluiten zonder te versturen geeft eerst deze waarschuwing (9 dec 2026, op vraag:
+   * "vergeet zeker geen mail te sturen"). Leeg = gewoon sluiten zoals altijd.
+   */
+  waarschuwBijSluiten?: string
+  /** Een korte regel bovenaan, bv. dat de uitnodiging al vertrok. */
+  uitleg?: ReactNode
+}) {
+  const [vraagSluiten, setVraagSluiten] = useState(false)
   const [loadingCtx, setLoadingCtx] = useState(true)
   const [toEmail, setToEmail] = useState('')
   const [templates, setTemplates] = useState<Template[]>([])
@@ -473,16 +483,21 @@ export function MailDialog({ context, onClose, onSent }: { context: MailContext;
   }
 
   const inp = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg'
+  // Sluiten zonder versturen: eerst de waarschuwing (als die gevraagd is).
+  const sluit = () => { if (waarschuwBijSluiten && !done && !sending) setVraagSluiten(true); else onClose() }
+  // Naar wie de mail gaat, voor de grote knop onderaan.
+  const naar = meer ? aanLijst.map((o) => o.email) : toEmail.split(',').map((x) => x.trim()).filter(Boolean)
+  const kanVersturen = !sending && (meer ? !!aanLijst.length : !!toEmail) && !(context.type === 'meeting' && !afzender?.ok)
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90dvh] overflow-y-auto">
-        <div className="flex items-center justify-between p-5 border-b border-gray-100 sticky top-0 bg-white">
+      <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90dvh] flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between p-5 border-b border-gray-100 bg-white shrink-0">
           <h3 className="font-semibold flex items-center gap-2"><Mail className="h-4 w-4" />Mail versturen</h3>
-          <button onClick={onClose} className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-gray-100"><X className="h-4 w-4" /></button>
+          <button onClick={sluit} className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-gray-100" aria-label="Sluiten"><X className="h-4 w-4" /></button>
         </div>
 
         {done ? (
-          <div className="p-8 text-center space-y-3">
+          <div className="p-8 text-center space-y-3 overflow-y-auto">
             <CheckCircle2 className="h-10 w-10 text-green-500 mx-auto" />
             <p className="text-sm font-medium">{meer && verstuurdAan.length > 1 ? `Mail verstuurd naar ${verstuurdAan.length} personen` : `Mail verstuurd naar ${toEmail}`}</p>
             {meer && verstuurdAan.length > 1 && <p className="text-xs text-gray-600">{verstuurdAan.join(', ')}. Elk kreeg een eigen mail; ze staan in het E-mail Center.</p>}
@@ -492,7 +507,9 @@ export function MailDialog({ context, onClose, onSent }: { context: MailContext;
         ) : loadingCtx ? (
           <div className="p-8 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
         ) : (
-          <div className="p-5 space-y-3">
+          <>
+          <div className="p-5 space-y-3 overflow-y-auto flex-1 min-h-0">
+            {uitleg && <div className="text-xs text-gray-700 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">{uitleg}</div>}
             {context.type === 'meeting' && afzender && (
               afzender.ok
                 ? <div className="text-xs text-gray-600"><span className="font-medium text-gray-700">Van:</span> {afzender.van}</div>
@@ -572,9 +589,32 @@ export function MailDialog({ context, onClose, onSent }: { context: MailContext;
             {/* Preview */}
             <MailVoorbeeld ngm={stijl.naam === MERK_STIJL.nextgenmedia.naam} stijl={stijl} body={body} knop={ctaText && ctaLink ? ctaText : null} />
             {error && <div className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{error}</div>}
-            <div className="flex gap-2 pt-1">
-              <button onClick={send} disabled={sending || (meer ? !aanLijst.length : !toEmail) || (context.type === 'meeting' && !afzender?.ok)} className="btn-primary flex-1 justify-center">{sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}{context.type === 'meeting' ? 'Versturen' : meer && aanLijst.length > 1 ? `Verstuur naar ${aanLijst.length} personen` : 'Verstuur'}</button>
-              <button onClick={onClose} className="btn-secondary">Annuleer</button>
+          </div>
+          {/* De verzendknop staat altijd onderaan in beeld, groot en duidelijk (9 dec 2026). */}
+          <div className="shrink-0 border-t border-gray-100 bg-white px-5 pt-3 pb-4 space-y-2">
+            <button onClick={send} disabled={!kanVersturen} className="btn-primary w-full justify-center !py-3.5 !text-base !font-semibold">
+              {sending ? <Loader2 className="h-5 w-5 animate-spin" /> : <Send className="h-5 w-5" />}
+              {sending ? 'Bezig met versturen…' : naar.length > 1 ? `Mail versturen naar ${naar.length} personen` : 'Mail versturen'}
+            </button>
+            <div className="flex items-center gap-3 text-xs text-gray-500">
+              <span className="flex-1 min-w-0 truncate">{naar.length ? `Naar ${naar.join(', ')}` : 'Nog geen ontvanger'}</span>
+              <button type="button" onClick={sluit} className="shrink-0 underline underline-offset-2 hover:text-gray-900">Annuleren</button>
+            </div>
+          </div>
+          </>
+        )}
+        {vraagSluiten && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center p-5 bg-black/30" role="alertdialog" aria-modal="true" aria-labelledby="mail-vergeet">
+            <div className="w-full max-w-sm rounded-2xl bg-white shadow-xl border border-amber-300 p-5 space-y-3">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" aria-hidden />
+                <div>
+                  <p id="mail-vergeet" className="font-semibold text-gray-900">Vergeet zeker geen mail te sturen</p>
+                  <p className="text-sm text-gray-700 mt-1">{waarschuwBijSluiten}</p>
+                </div>
+              </div>
+              <button type="button" autoFocus onClick={() => setVraagSluiten(false)} className="btn-primary w-full justify-center !py-3"><Send className="h-4 w-4" />Terug naar de mail</button>
+              <button type="button" onClick={() => { setVraagSluiten(false); onClose() }} className="btn-secondary w-full justify-center">Toch sluiten zonder mail</button>
             </div>
           </div>
         )}
