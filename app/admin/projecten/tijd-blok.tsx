@@ -387,10 +387,11 @@ function Rendabiliteit({ kaartId, t, geld, doe }: { kaartId: string; t: TijdData
           </label>
         )}
       </div>
+      <ContractKeuze kaartId={kaartId} contract={geld.contract} doe={doe} />
       {t.soort === 'uren' && (
         <div className="rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-700 flex items-center gap-2 flex-wrap">
           <span className="flex-1 min-w-[200px]">{geld.uurtarief
-            ? (geld.klant ? 'De uren komen elke maand vanzelf bij Te factureren (gedateerd op de 1ste van de maand erna). Versturen blijft altijd een mens.' : 'Dit project heeft nog geen klant. Zet de klant op de kaart in de Pipeline, dan komen de uren bij Te factureren.')
+            ? (geld.klant ? 'Elke maand komt er één factuur bij Te factureren, gedateerd op de 1ste van de maand erna, met een regel per werkdag: wie, hoe lang, maal het uurtarief. Elke keer je de timer stopt, telt het mee. Versturen blijft altijd een mens.' : 'Dit project heeft nog geen klant. Kies hierboven het contract (de klant komt dan mee) of zet de klant op de kaart in de Pipeline, dan komen de uren bij Te factureren.')
             : 'Geef een uurtarief, dan komen de uren elke maand bij Te factureren.'}</span>
           {geld.uurtarief && geld.klant && <button type="button" onClick={() => void doe({ actie: 'uren.sync', id: kaartId }, 'Bijgewerkt.')} className="btn-secondary !py-1 text-xs"><RefreshCw className="h-3.5 w-3.5" />Nu bijwerken</button>}
         </div>
@@ -464,6 +465,48 @@ function Rendabiliteit({ kaartId, t, geld, doe }: { kaartId: string; t: TijdData
         )}
       </div>
       </>}
+    </div>
+  )
+}
+
+/** Het contract van het project: daaruit komen de klant en de koppeling met Klantovereenkomsten en de Pipeline. */
+function ContractKeuze({ kaartId, contract, doe }: { kaartId: string; contract: Geld['contract']; doe: (b: Record<string, unknown>, ok?: string) => Promise<boolean> }) {
+  const [kiezen, setKiezen] = useState(false)
+  const [lijst, setLijst] = useState<{ id: string; titel: string; klant: string | null; getekend: boolean; past: boolean }[] | null>(null)
+  const [keuze, setKeuze] = useState('')
+  useEffect(() => {
+    if (!kiezen || lijst) return
+    fetch(`/api/admin/projecten?contracten=${kaartId}`, { cache: 'no-store' }).then((r) => r.json()).then((j) => setLijst(j.contracten ?? [])).catch(() => setLijst([]))
+  }, [kiezen, lijst, kaartId])
+  const label = (c: { titel: string; klant: string | null; getekend: boolean }) => `${c.titel}${c.klant ? ` · ${c.klant}` : ''}${c.getekend ? '' : ' (nog niet getekend)'}`
+  return (
+    <div className="rounded-lg border border-gray-200 px-3 py-2 text-sm flex items-center gap-2 flex-wrap">
+      <span className="text-gray-600">Contract</span>
+      {contract && !kiezen ? (
+        <>
+          <Link href={`/admin/contracts/${contract.id}#facturatie`} className="flex-1 min-w-[180px] truncate font-medium text-gray-900 hover:underline">{contract.titel}{contract.klant ? <span className="font-normal text-gray-500"> · {contract.klant}</span> : null}</Link>
+          {!contract.vanKaart && <span className="text-[11px] text-gray-500">uit de Pipeline</span>}
+          <button type="button" onClick={() => setKiezen(true)} className="btn-secondary !py-1 text-xs">Ander contract</button>
+          {contract.vanKaart && <button type="button" onClick={() => { if (window.confirm('Het contract losmaken van dit project? Het contract en de facturen blijven gewoon staan.')) void doe({ actie: 'project.contract', id: kaartId, contract_id: null }, 'Contract losgemaakt.') }} className="text-xs text-gray-500 underline">Losmaken</button>}
+        </>
+      ) : !kiezen ? (
+        <>
+          <span className="flex-1 min-w-[180px] text-gray-500">Nog geen contract bij dit project.</span>
+          <button type="button" onClick={() => setKiezen(true)} className="btn-secondary !py-1 text-xs">Contract kiezen</button>
+        </>
+      ) : (
+        <>
+          {lijst === null ? <Loader2 className="h-4 w-4 animate-spin text-gray-400" /> : (
+            <select className="input-base !py-1 text-sm flex-1 min-w-[220px]" value={keuze} onChange={(e) => setKeuze(e.target.value)} aria-label="Contract van dit project">
+              <option value="">Kies het contract…</option>
+              {lijst.some((c) => c.past) && <optgroup label="Hoort er waarschijnlijk bij">{lijst.filter((c) => c.past).map((c) => <option key={c.id} value={c.id}>{label(c)}</option>)}</optgroup>}
+              <optgroup label="Andere contracten">{lijst.filter((c) => !c.past).map((c) => <option key={c.id} value={c.id}>{label(c)}</option>)}</optgroup>
+            </select>
+          )}
+          <button type="button" disabled={!keuze} onClick={async () => { if (await doe({ actie: 'project.contract', id: kaartId, contract_id: keuze }, 'Contract gekoppeld. De uren staan nu bij dat contract.')) { setKiezen(false); setKeuze('') } }} className="btn-primary !py-1 text-xs">Koppelen</button>
+          <button type="button" onClick={() => { setKiezen(false); setKeuze('') }} className="text-xs text-gray-500 underline">Annuleren</button>
+        </>
+      )}
     </div>
   )
 }

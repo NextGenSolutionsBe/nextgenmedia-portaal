@@ -22,6 +22,7 @@ import { SlimInvullen } from '@/app/admin/invoices/slim-invullen'
 /** Andere blokken op het contract (bv. "nog geen facturen") openen hiermee hetzelfde venster. */
 export const FACTUREN_GENEREREN = 'ngm-facturen-genereren'
 import { zoekVeld } from '@/lib/zoekveld'
+import { UrenFacturen } from '@/components/admin/uren-verslag'
 
 /**
  * Financieel overzicht van één contract — bovenaan het contract.
@@ -406,6 +407,9 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
           )}
         </div>
       )}
+
+      {/* Per uur: elke maand een factuur met het verslag van de uren (niets als er geen zijn). */}
+      <UrenFacturen contractId={contractId} />
 
       {genereren && clientId && (
         <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-6 bg-black/40 overflow-y-auto" role="dialog" aria-modal="true" aria-label="Facturen genereren uit het contract" onClick={(e) => { if (e.target === e.currentTarget) setGenereren(false) }}>

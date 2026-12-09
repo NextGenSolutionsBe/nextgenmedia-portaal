@@ -13,6 +13,7 @@ import { Lade, StatusBadge } from './planner/planner-detail'
 import { ReeksBewerken } from './planner/reeks-bewerken'
 import { ItemInhoud, KopieerKnop, factuurTekst, laadItem, type ItemData } from './item-inhoud'
 import { KostenEnWinstDialoog } from './kosten-en-winst'
+import { UrenVerslag } from '@/components/admin/uren-verslag'
 import { useVolgendNummer } from './volgend-nummer'
 import { KilometerCheck } from './kilometer-check'
 import { heeftKilometers } from '@/lib/facturen/regels'
@@ -181,6 +182,9 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
           )}
 
           <ItemInhoud data={data} metBijlagen={false} />
+
+          {/* Per uur gefactureerd: het verslag van de uren op deze factuur (niets als er geen uren zijn). */}
+          {isFactuur && <UrenVerslag invoiceId={data.invoice_id!} />}
 
           {/* Bijlagen */}
           {isFactuur && (
