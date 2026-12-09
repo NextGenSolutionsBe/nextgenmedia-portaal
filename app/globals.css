@@ -57,6 +57,79 @@
     --cp-tekst-basis: 1rem;
     --cp-tekst-klein: 0.8125rem;
     --cp-radius: 0.75rem;
+
+    /* Pagina, kaarten en randen (9 dec 2026): één plek, zodat de nachtversie meeschakelt. */
+    --pagina: #e9e9e9;
+    --kaart-rand: rgba(15, 15, 15, 0.06);
+    --kaart-schaduw: 0 1px 2px rgba(15, 15, 15, 0.03), 0 12px 28px -16px rgba(15, 15, 15, 0.14);
+    --licht-hoek: rgba(255, 255, 255, 0.9);
+    --licht-hoek-2: rgba(255, 255, 255, 0.6);
+    --schaduw-hoek: rgba(214, 214, 214, 0.9);
+    /* Agenda: hoeveel van de kleur in een blok zit (kalender.tsx, vlak en reisVlak). */
+    --blok-licht: 55%;
+    --blok-gewoon: 14%;
+    --reis-kleur: 10%;
+    --reis-arcering: rgba(255, 255, 255, 0.65);
+    --klaar-tekst: #2b4a36;
+    color-scheme: light;
+  }
+
+  /* ── Nachtversie (9 dec 2026), naar nextgenagency.be ─────────────────────────
+     Bijna zwart (#0A0A0A), vlakken in #141414, tekst #ECECEC, randen als wit op 9–13%.
+     De kleurklassen van Tailwind draaien mee via lib/thema/kleuren.ts. */
+  [data-thema='donker'] {
+    --background: 0 0% 4%;
+    --foreground: 0 0% 93%;
+    --card: 0 0% 8%;
+    --card-foreground: 0 0% 93%;
+    --popover: 0 0% 8%;
+    --popover-foreground: 0 0% 93%;
+    --primary: 0 0% 93%;
+    --primary-foreground: 0 0% 4%;
+    --secondary: 0 0% 13%;
+    --secondary-foreground: 0 0% 90%;
+    --muted: 0 0% 13%;
+    --muted-foreground: 0 0% 58%;
+    --accent: 0 0% 13%;
+    --accent-foreground: 0 0% 93%;
+    --border: 0 0% 18%;
+    --input: 0 0% 18%;
+    --ring: 0 0% 93%;
+    --glas: rgba(22, 22, 22, 0.72);
+    --glas-rand: rgba(255, 255, 255, 0.08);
+    --pagina: #0a0a0a;
+    --kaart-rand: rgba(255, 255, 255, 0.09);
+    --kaart-schaduw: 0 1px 0 rgba(255, 255, 255, 0.02) inset, 0 16px 40px -24px rgba(0, 0, 0, 0.9);
+    --licht-hoek: rgba(255, 255, 255, 0.06);
+    --licht-hoek-2: rgba(255, 255, 255, 0.035);
+    --schaduw-hoek: rgba(0, 0, 0, 0);
+    --cp-ink: #ececec;
+    --cp-ink-zacht: #8c8c8c;
+    --cp-op-ink: #0a0a0a;
+    --cp-vlak: #141414;
+    --cp-achtergrond: #1b1b1b;
+    --cp-rand: #2e2e2e;
+    --cp-klaar: #ececec;
+    --cp-vandaag: #ececec;
+    --cp-r1-zacht: #2a2612; --cp-r2-zacht: #23182f; --cp-r3-zacht: #12261a;
+    --blok-licht: 34%;
+    --blok-gewoon: 26%;
+    --reis-kleur: 16%;
+    --reis-arcering: rgba(255, 255, 255, 0.05);
+    --klaar-tekst: #9fd8b3;
+    color-scheme: dark;
+  }
+  /* Wat in naam van NextGenMedia of NextGenSolutions vertrekt, mailvoorbeelden en pdf's: altijd overdag. */
+  .ngm, .ngs, .altijd-licht {
+    color-scheme: light;
+    --pagina: #e9e9e9;
+    --kaart-rand: rgba(15, 15, 15, 0.06);
+    --kaart-schaduw: 0 1px 2px rgba(15, 15, 15, 0.03), 0 12px 28px -16px rgba(15, 15, 15, 0.14);
+    --glas: rgba(246, 246, 246, 0.74);
+    --glas-rand: rgba(255, 255, 255, 0.8);
+  }
+  .altijd-licht {
+    color: #0f0f0f;
   }
 
   * {
@@ -74,11 +147,11 @@
      en een fijne korrel, zoals de beeldstijl van NextGen Agency (grain). */
   body {
     @apply text-gray-900 font-sans antialiased;
-    background-color: #e9e9e9;
+    background-color: var(--pagina);
     background-image:
-      radial-gradient(1100px 620px at 8% -8%, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0) 62%),
-      radial-gradient(900px 560px at 100% 0%, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0) 58%),
-      radial-gradient(1000px 700px at 60% 110%, rgba(214, 214, 214, 0.9) 0%, rgba(214, 214, 214, 0) 60%);
+      radial-gradient(1100px 620px at 8% -8%, var(--licht-hoek) 0%, transparent 62%),
+      radial-gradient(900px 560px at 100% 0%, var(--licht-hoek-2) 0%, transparent 58%),
+      radial-gradient(1000px 700px at 60% 110%, var(--schaduw-hoek) 0%, transparent 60%);
     background-attachment: fixed;
     text-rendering: optimizeLegibility;
   }
@@ -92,15 +165,20 @@
     background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='k'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0'/></filter><rect width='100%' height='100%' filter='url(%23k)'/></svg>");
   }
 
+  [data-thema='donker'] body::before {
+    opacity: 0.07;
+    filter: invert(1);
+  }
+
   ::selection {
-    background: #0f0f0f;
-    color: #ffffff;
+    background: rgb(var(--c-gray-900));
+    color: rgb(var(--wit));
   }
 
   /* Zichtbare, consistente toetsenbordfocus. :where() houdt de specificiteit op
      nul, zodat elementen met een eigen focusstijl (ring-klassen) die behouden. */
   :where(a, button, [role='button'], summary, [tabindex]):focus-visible {
-    outline: 2px solid #0f0f0f;
+    outline: 2px solid rgb(var(--c-gray-900));
     outline-offset: 2px;
   }
 
@@ -145,9 +223,9 @@
 
 @layer components {
   /* Oude merkhulpjes. */
-  .brand-yellow { color: #0f0f0f; }
-  .bg-brand { background-color: #0f0f0f; }
-  .border-brand { border-color: #0f0f0f; }
+  .brand-yellow { color: rgb(var(--c-gray-900)); }
+  .bg-brand { background-color: rgb(var(--c-gray-900)); }
+  .border-brand { border-color: rgb(var(--c-gray-900)); }
 
   /* Labels en ondertitels in JetBrains Mono, zoals AGENCY in het logo. */
   .label-mono {
@@ -163,40 +241,88 @@
   }
 
   /* Navigatie: licht glaspaneel; de huidige pagina is een witte pil met een zachte schaduw. */
+  /* Navigatie (9 dec 2026, zoals nextgenagency.be): de huidige pagina is een gevulde pil,
+     zwart overdag en wit 's nachts. Een uitklapbaar item (knop) blijft rustig. */
   .sidebar-item {
-    @apply relative flex items-center gap-3 px-3.5 py-2 rounded-lg text-[13px] font-normal text-gray-600 hover:text-gray-900 hover:bg-white/70 transition-colors duration-150;
+    @apply relative flex items-center gap-3 px-3.5 py-2 rounded-full text-[13px] font-normal text-gray-600 hover:text-gray-900 hover:bg-black/[0.05] transition-colors duration-150;
   }
   .sidebar-item.active {
-    @apply text-gray-900 bg-white font-medium shadow-sm;
+    @apply text-white bg-gray-900 font-semibold hover:bg-gray-900 hover:text-white;
+  }
+  button.sidebar-item.active {
+    @apply text-gray-900 bg-black/[0.05] hover:bg-black/[0.07];
   }
 
+  /* Kaarten: wit vlak (#141414 's nachts), dunne rand, zachte schaduw, hoeken van 16px. */
   .card-base {
-    @apply bg-white border border-black/[0.05] rounded-[14px] shadow-md p-4 md:p-5;
+    @apply bg-white border rounded-2xl p-4 md:p-5;
+    border-color: var(--kaart-rand);
+    box-shadow: var(--kaart-schaduw);
   }
 
   .stat-card {
-    @apply bg-white border border-black/[0.05] rounded-[14px] shadow-md p-4;
+    @apply bg-white border rounded-2xl p-4;
+    border-color: var(--kaart-rand);
+    box-shadow: var(--kaart-schaduw);
   }
 
+  /* Knoppen als pil, zoals op nextgenagency.be: overdag zwart met witte tekst, 's nachts wit met zwarte. */
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-gray-900 text-white font-medium rounded-lg border border-gray-900 shadow-[0_8px_20px_-10px_rgba(15,15,15,0.55)] hover:bg-gray-800 hover:border-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-2 transition-colors duration-150 text-sm disabled:opacity-50 disabled:pointer-events-none;
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-gray-900 text-white font-semibold rounded-full border border-gray-900 shadow-[0_6px_16px_-10px_rgba(15,15,15,0.5)] hover:bg-gray-800 hover:border-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-2 focus-visible:ring-offset-white transition-colors duration-150 text-sm disabled:opacity-50 disabled:pointer-events-none;
   }
 
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-white text-gray-900 font-medium rounded-lg border border-black/[0.1] shadow-sm hover:bg-gray-50 hover:border-black/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-2 transition-colors duration-150 text-sm disabled:opacity-50 disabled:pointer-events-none;
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-white text-gray-900 font-medium rounded-full border border-black/[0.12] hover:bg-gray-50 hover:border-black/[0.2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-2 focus-visible:ring-offset-white transition-colors duration-150 text-sm disabled:opacity-50 disabled:pointer-events-none;
   }
 
   .btn-danger {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-white text-red-700 font-medium rounded-lg border border-red-200 shadow-sm hover:bg-red-50 hover:border-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2 transition-colors duration-150 text-sm disabled:opacity-50 disabled:pointer-events-none;
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-white text-red-700 font-medium rounded-full border border-red-200 hover:bg-red-50 hover:border-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white transition-colors duration-150 text-sm disabled:opacity-50 disabled:pointer-events-none;
   }
 
-  /* Klikbare kaarten: de schaduw wordt iets dieper, niets beweegt. */
+  /* Klikbare kaarten: de rand wordt iets duidelijker, niets beweegt. */
   a.card-base:hover {
-    @apply border-black/[0.08] shadow-lg;
+    @apply border-black/[0.14];
   }
 
   .input-base {
-    @apply w-full px-3.5 py-2 text-sm text-gray-900 border border-black/[0.1] rounded-lg bg-white/90 placeholder:text-gray-400 focus:outline-none focus:bg-white focus:border-gray-400 focus:ring-4 focus:ring-gray-900/[0.06] transition-colors;
+    @apply w-full px-3.5 py-2 text-sm text-gray-900 border border-black/[0.1] rounded-xl bg-white/90 placeholder:text-gray-400 focus:outline-none focus:bg-white focus:border-gray-400 focus:ring-4 focus:ring-gray-900/[0.06] transition-colors;
+  }
+
+  /* Tegel met een cijfer (zoals het voorbeelddashboard): icoon in een vakje, titel, een
+     kleine periode in mono en het cijfer groot. <div class="tegel"><div class="tegel-kop">
+     <span class="icoon-chip">…</span><span class="tegel-titel">…</span><span class="tegel-periode">…</span></div>
+     <div class="tegel-cijfer">…</div></div> */
+  .tegel {
+    @apply bg-white border rounded-2xl p-4 flex flex-col gap-3 min-w-0;
+    border-color: var(--kaart-rand);
+    box-shadow: var(--kaart-schaduw);
+  }
+  .tegel-kop {
+    @apply flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0;
+  }
+  .icoon-chip {
+    @apply h-8 w-8 shrink-0 rounded-xl bg-gray-100 text-gray-900 flex items-center justify-center;
+  }
+  .tegel-titel {
+    @apply text-[13px] font-semibold text-gray-900 min-w-0;
+  }
+  .tegel-periode {
+    @apply ml-auto shrink-0 font-mono text-[10.5px] uppercase tracking-[0.1em] text-gray-500;
+  }
+  .tegel-cijfer {
+    @apply text-2xl sm:text-[28px] font-bold tracking-tight text-gray-900 tabular-nums leading-none;
+  }
+
+  /* Tabbladen als pillen in één strook, zoals het menu van nextgenagency.be. */
+  .tab-strook {
+    @apply inline-flex items-center gap-1 rounded-full border bg-white/70 p-1;
+    border-color: var(--kaart-rand);
+  }
+  .tab-pil {
+    @apply inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium text-gray-600 hover:text-gray-900 hover:bg-black/[0.05] transition-colors whitespace-nowrap;
+  }
+  .tab-pil.actief, .tab-pil[aria-selected='true'] {
+    @apply bg-gray-900 text-white hover:bg-gray-900 hover:text-white;
   }
 
   .table-th {
@@ -275,15 +401,15 @@ html {
   }
   .kaart-tabel tbody tr,
   .kaart-tabel tfoot tr {
-    background: #fff;
-    border: 1px solid rgba(0, 0, 0, 0.05);
+    background: rgb(var(--wit));
+    border: 1px solid var(--kaart-rand);
     border-radius: 0.875rem;
     box-shadow: 0 1px 2px rgba(15, 15, 15, 0.03), 0 10px 24px -14px rgba(15, 15, 15, 0.12);
     padding: 0.625rem 0.875rem;
     margin-bottom: 0.625rem;
   }
   .kaart-tabel tfoot tr {
-    background: #f7f7f7;
+    background: rgb(var(--c-gray-50));
   }
   .kaart-tabel td {
     display: block;
@@ -307,7 +433,7 @@ html {
     font-size: 11px;
     font-weight: 500;
     line-height: 1.6;
-    color: #6e6e6e;
+    color: rgb(var(--c-gray-500));
     text-align: left;
   }
   .kaart-tabel td[data-label='']::before {
@@ -343,19 +469,19 @@ html {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cccccc;
+  background: rgb(var(--c-gray-300));
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #999999;
+  background: rgb(var(--c-gray-400));
 }
 
 /* Witte kaders met een grijze rand (overal in de app) krijgen dezelfde zachte
    uitstraling als de kaarten: een lichtere rand en een diffuse schaduw. Enkel
    als ze zelf geen schaduw kiezen, en nooit voor invoervelden. */
 :is(div, section, article, li, a, aside, form, details, header, ul).bg-white.border[class*='rounded-'][class*='border-gray-200']:not([class*='shadow']) {
-  border-color: rgba(15, 15, 15, 0.07);
-  box-shadow: 0 1px 2px rgba(15, 15, 15, 0.03), 0 10px 26px -16px rgba(15, 15, 15, 0.12);
+  border-color: var(--kaart-rand);
+  box-shadow: var(--kaart-schaduw);
 }
 
 /* Vensters: de pagina achter een venster wordt wazig, zoals matglas. Geldt voor
@@ -363,6 +489,27 @@ html {
 .fixed.inset-0[class*='bg-black/'] {
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
+}
+
+/* ── Nachtversie: vangnetten (9 dec 2026) ─────────────────────────────────────
+   - De achtergrond achter een venster blijft donker (zwart draait 's nachts om naar wit).
+   - Witte tekst op een vaste kleur (bg-[#…] of een kleur via style) blijft wit.
+   - Het woordmerk wisselt naar de witte versie. */
+[data-thema='donker'] .fixed.inset-0[class*='bg-black/'] {
+  background-color: rgb(0 0 0 / 0.62);
+}
+[data-thema='donker'] [class*='bg-[#'].text-white,
+[data-thema='donker'] [style*='background'].text-white {
+  color: #fff;
+}
+.thema-nacht { display: none; }
+[data-thema='donker'] .thema-dag { display: none; }
+[data-thema='donker'] .thema-nacht { display: inline-block; }
+[data-thema='donker'] :is(.ngm, .ngs, .altijd-licht) .thema-dag { display: inline-block; }
+[data-thema='donker'] :is(.ngm, .ngs, .altijd-licht) .thema-nacht { display: none; }
+/* Wisselen tussen dag en nacht: heel even geen overgangen, zodat niets nagloeit. */
+html[data-thema-wissel] *, html[data-thema-wissel] *::before, html[data-thema-wissel] *::after {
+  transition: none !important;
 }
 
 /* Calendar drag ghost */
@@ -398,7 +545,7 @@ input[type='search']::-webkit-search-results-button,
 input[type='search']::-webkit-search-results-decoration { -webkit-appearance: none; appearance: none; display: none; }
 
 /* Agenda: opgemaakte documenten (TipTap), zoals in ClickUp. */
-.ag-doc .ProseMirror { font-size: 15px; line-height: 1.65; color: #0f0f0f; min-height: 45vh; padding-bottom: 4rem; }
+.ag-doc .ProseMirror { font-size: 15px; line-height: 1.65; color: rgb(var(--c-gray-900)); min-height: 45vh; padding-bottom: 4rem; }
 .ag-doc .ProseMirror > * + * { margin-top: 0.55em; }
 .ag-doc .ProseMirror h1 { font-size: 1.85rem; font-weight: 700; line-height: 1.2; margin-top: 1.3em; letter-spacing: -0.01em; }
 .ag-doc .ProseMirror h2 { font-size: 1.4rem; font-weight: 700; line-height: 1.25; margin-top: 1.2em; }
@@ -409,42 +556,42 @@ input[type='search']::-webkit-search-results-decoration { -webkit-appearance: no
 .ag-doc .ProseMirror ul ul { list-style: circle; }
 .ag-doc .ProseMirror li { margin-top: 0.2em; }
 .ag-doc .ProseMirror li > p { margin: 0; }
-.ag-doc .ProseMirror li::marker { color: #4b4b4b; }
+.ag-doc .ProseMirror li::marker { color: rgb(var(--c-gray-600)); }
 .ag-doc .ProseMirror ul[data-type="taskList"] { list-style: none; padding-left: 0.15em; }
 .ag-doc .ProseMirror ul[data-type="taskList"] li { display: flex; align-items: flex-start; gap: 0.55em; }
 .ag-doc .ProseMirror ul[data-type="taskList"] li > label { flex: none; margin-top: 0.28em; user-select: none; }
-.ag-doc .ProseMirror ul[data-type="taskList"] li > label input { width: 1em; height: 1em; accent-color: #0f0f0f; cursor: pointer; }
+.ag-doc .ProseMirror ul[data-type="taskList"] li > label input { width: 1em; height: 1em; accent-color: rgb(var(--c-gray-900)); cursor: pointer; }
 .ag-doc .ProseMirror ul[data-type="taskList"] li > div { flex: 1; min-width: 0; }
-.ag-doc .ProseMirror li[data-checked="true"] > div { text-decoration: line-through; color: #8a8a8a; }
-.ag-doc .ProseMirror blockquote { border-left: 3px solid #0f0f0f; background: #f6f6f6; border-radius: 0 10px 10px 0; padding: 0.6em 1em; color: #272727; }
-.ag-doc .ProseMirror hr { border: 0; border-top: 1px solid #e0e0e0; margin: 1.4em 0; }
+.ag-doc .ProseMirror li[data-checked="true"] > div { text-decoration: line-through; color: rgb(var(--c-gray-400)); }
+.ag-doc .ProseMirror blockquote { border-left: 3px solid rgb(var(--c-gray-900)); background: rgb(var(--c-gray-50)); border-radius: 0 10px 10px 0; padding: 0.6em 1em; color: rgb(var(--c-gray-800)); }
+.ag-doc .ProseMirror hr { border: 0; border-top: 1px solid rgb(var(--c-gray-200)); margin: 1.4em 0; }
 .ag-doc .ProseMirror mark { border-radius: 3px; padding: 0 0.12em; color: inherit; }
 .ag-doc .ProseMirror a { text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
-.ag-doc .ProseMirror code { background: #f1f1f1; border-radius: 4px; padding: 0.1em 0.3em; font-family: var(--font-mono, ui-monospace), monospace; font-size: 0.88em; }
+.ag-doc .ProseMirror code { background: rgb(var(--c-gray-100)); border-radius: 4px; padding: 0.1em 0.3em; font-family: var(--font-mono, ui-monospace), monospace; font-size: 0.88em; }
 .ag-doc .ProseMirror pre { background: #0f0f0f; color: #f5f5f5; border-radius: 10px; padding: 0.8em 1em; overflow-x: auto; font-family: var(--font-mono, ui-monospace), monospace; font-size: 0.88em; }
 .ag-doc .ProseMirror pre code { background: none; padding: 0; color: inherit; }
 .ag-doc .ProseMirror .tableWrapper { overflow-x: auto; margin: 1em 0; }
 .ag-doc .ProseMirror table { border-collapse: collapse; table-layout: fixed; width: 100%; margin: 0; }
-.ag-doc .ProseMirror td, .ag-doc .ProseMirror th { border: 1px solid #e0e0e0; padding: 0.45em 0.65em; vertical-align: top; position: relative; min-width: 70px; box-sizing: border-box; }
-.ag-doc .ProseMirror th { background: #f5f5f5; font-weight: 600; text-align: left; }
+.ag-doc .ProseMirror td, .ag-doc .ProseMirror th { border: 1px solid rgb(var(--c-gray-200)); padding: 0.45em 0.65em; vertical-align: top; position: relative; min-width: 70px; box-sizing: border-box; }
+.ag-doc .ProseMirror th { background: rgb(var(--c-gray-50)); font-weight: 600; text-align: left; }
 .ag-doc .ProseMirror td > p, .ag-doc .ProseMirror th > p { margin: 0; }
 .ag-doc .ProseMirror .selectedCell::after { content: ''; position: absolute; inset: 0; background: rgba(15, 15, 15, 0.07); pointer-events: none; }
-.ag-doc .ProseMirror .column-resize-handle { position: absolute; right: -2px; top: 0; bottom: -2px; width: 4px; background: #0f0f0f; pointer-events: none; }
+.ag-doc .ProseMirror .column-resize-handle { position: absolute; right: -2px; top: 0; bottom: -2px; width: 4px; background: rgb(var(--c-gray-900)); pointer-events: none; }
 .ag-doc .ProseMirror.resize-cursor { cursor: col-resize; }
 .ag-doc .ProseMirror img { max-width: 100%; height: auto; border-radius: 10px; display: block; }
-.ag-doc .ProseMirror img.ProseMirror-selectednode { outline: 2px solid #0f0f0f; outline-offset: 2px; }
-.ag-doc .ProseMirror p.is-editor-empty:first-child::before { content: attr(data-placeholder); color: #a3a3a3; float: left; height: 0; pointer-events: none; }
+.ag-doc .ProseMirror img.ProseMirror-selectednode { outline: 2px solid rgb(var(--c-gray-900)); outline-offset: 2px; }
+.ag-doc .ProseMirror p.is-editor-empty:first-child::before { content: attr(data-placeholder); color: rgb(var(--c-gray-400)); float: left; height: 0; pointer-events: none; }
 /* Beschrijving van een taak: dezelfde opmaak, compacter, brede tabellen schuiven opzij. */
 .ag-doc-kort .ProseMirror { font-size: 14.5px; line-height: 1.6; min-height: 5.5rem; padding-bottom: 0.5rem; }
 .ag-doc-kort .ProseMirror h1 { font-size: 1.45rem; margin-top: 1em; }
 .ag-doc-kort .ProseMirror h2 { font-size: 1.2rem; margin-top: 1em; }
 .ag-doc-kort .ProseMirror h3 { font-size: 1.04rem; margin-top: 0.9em; }
-.ag-doc-kort .ProseMirror .tableWrapper { margin: 0.75em 0; border: 1px solid #e0e0e0; border-radius: 10px; }
+.ag-doc-kort .ProseMirror .tableWrapper { margin: 0.75em 0; border: 1px solid rgb(var(--c-gray-200)); border-radius: 10px; }
 .ag-doc-kort .ProseMirror table { table-layout: auto; width: max-content; min-width: 100%; font-size: 13px; line-height: 1.45; }
 .ag-doc-kort .ProseMirror td, .ag-doc-kort .ProseMirror th { min-width: 4.5rem; max-width: 18rem; border-top: 0; border-left: 0; }
 .ag-doc-kort .ProseMirror tr > *:last-child { border-right: 0; }
 .ag-doc-kort .ProseMirror tr:last-child > td { border-bottom: 0; }
-.ag-doc-kort .ProseMirror a { color: #0f0f0f; }
+.ag-doc-kort .ProseMirror a { color: rgb(var(--c-gray-900)); }
 .ag-doc-kort .sticky { top: -1px; }
 
 /* ── Huisstijl NextGenMedia (27 nov 2026, lib/ngm-merk.ts, components/ngm-merk.tsx) ──
@@ -520,6 +667,9 @@ input[type='search']::-webkit-search-results-decoration { -webkit-appearance: no
 html[data-weergave-laden] main { opacity: .55; transition: opacity .12s ease; pointer-events: none; }
 html[data-weergave-laden] body::after {
   content: ''; position: fixed; top: 0; left: 0; height: 2px; width: 40%; z-index: 9999;
-  background: #0F0F0F; animation: weergave-balk 1s ease-in-out infinite;
+  background: rgb(var(--c-gray-900)); animation: weergave-balk 1s ease-in-out infinite;
 }
 @keyframes weergave-balk { 0% { transform: translateX(-100%); } 100% { transform: translateX(260%); } }
+
+/* Nachtversie: een vlak in de huisstijl van NextGenMedia binnen de app (scripts) krijgt zijn kalk terug. */
+[data-thema='donker'] .ngm.ngm-vlak { background: var(--ngm-kalk); border-radius: 16px; }

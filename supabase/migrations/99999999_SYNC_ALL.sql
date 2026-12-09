@@ -10525,3 +10525,12 @@ BEGIN
     PERFORM cron.schedule('meta-leads', '*/5 * * * *', $job$ SELECT net.http_post( url := 'https://app.nextgenmedia.be/api/cron/meta-leads', headers := jsonb_build_object( 'Content-Type', 'application/json', 'x-sync-secret', (SELECT waarde FROM public.cron_geheimen WHERE sleutel = 'klantmeetings') ), body := '{}'::jsonb, timeout_milliseconds := 58000 ); $job$);
   END IF;
 END $$;
+
+-- Snelheid (9 dec 2026): enkel indexen bij, niets anders.
+CREATE INDEX IF NOT EXISTS ag_items_nodig_idx ON public.ag_items (updated_at) WHERE (velden -> 'nodig') IS NOT NULL AND verwijderd_op IS NULL;
+CREATE INDEX IF NOT EXISTS ag_items_meet_url_idx ON public.ag_items (eind_op) WHERE meet_url IS NOT NULL AND verwijderd_op IS NULL;
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'community_inbox' AND table_name = 'comments') THEN
+    CREATE INDEX IF NOT EXISTS comments_created_idx ON community_inbox.comments (created_at DESC);
+  END IF;
+END $$;

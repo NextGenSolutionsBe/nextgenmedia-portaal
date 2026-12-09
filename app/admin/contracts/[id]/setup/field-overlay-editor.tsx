@@ -214,7 +214,7 @@ export function FieldOverlayEditor({
         ) : !pdfUrl ? (
           <div className="flex items-center justify-center h-64 text-gray-400 text-sm">Geen PDF beschikbaar</div>
         ) : (
-          <div className="relative" style={{ width: pageDims.wPx, height: pageDims.hPx }}>
+          <div className="altijd-licht relative" style={{ width: pageDims.wPx, height: pageDims.hPx }}>
             <canvas ref={canvasRef} className="block" />
             {/* Overlay exact over het canvas */}
             <div

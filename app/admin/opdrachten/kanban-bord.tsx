@@ -77,7 +77,7 @@ export function KanbanBord({ kaarten, laden, onOpen, onVerplaats, onNieuw, onVer
         const isDoel = doel === kol.key && sleepId !== null
         return (
           <section key={kol.key}
-            className={`shrink-0 w-[85vw] max-w-[19rem] sm:w-[17.5rem] snap-start rounded-xl flex flex-col max-h-[calc(100dvh-14rem)] min-h-[14rem] transition-colors ${isDoel ? 'bg-gray-200/70 ring-1 ring-gray-300' : 'bg-gray-100/70'}`}
+            className={`shrink-0 w-[85vw] max-w-[19rem] sm:w-[17.5rem] snap-start rounded-2xl flex flex-col max-h-[calc(100dvh-14rem)] min-h-[14rem] transition-colors ${isDoel ? 'bg-gray-200/70 ring-1 ring-gray-300' : 'bg-gray-100/70'}`}
             onDragOver={(e) => { if (!sleepId) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (doel !== kol.key) setDoel(kol.key) }}
             onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDoel((d) => (d === kol.key ? null : d)) }}
             onDrop={(e) => drop(e, kol.key)}>
@@ -85,7 +85,7 @@ export function KanbanBord({ kaarten, laden, onOpen, onVerplaats, onNieuw, onVer
               <div className="flex items-center gap-2 min-w-0">
                 <span className={`h-2 w-2 rounded-full shrink-0 ${FASE_STIP[kol.key]}`} />
                 <span className="text-[13px] font-semibold text-gray-900 truncate">{kol.label}</span>
-                <span className="text-xs text-gray-500 tabular-nums">{lijst.length}</span>
+                <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-white text-[11px] font-semibold text-gray-700 inline-flex items-center justify-center tabular-nums">{lijst.length}</span>
               </div>
               <div className="flex items-center gap-0.5 shrink-0">
                 {!zonderBedragen && <span className={`text-xs tabular-nums ${waarde ? 'text-gray-600' : 'text-gray-300'}`} title="Waarde excl. btw">{formatEuro(waarde)}</span>}
@@ -97,7 +97,7 @@ export function KanbanBord({ kaarten, laden, onOpen, onVerplaats, onNieuw, onVer
                 )}
               </div>
             </header>
-            <div className="flex-1 overflow-y-auto px-2 pb-2 space-y-1.5">
+            <div className="flex-1 overflow-y-auto px-2 pb-2 space-y-2">
               {lijst.slice(0, max).map((o) => (
                 <Kaart key={o.id} o={o} sleept={sleepId === o.id} menuOpen={menuId === o.id} opvolging={opvolging?.[o.id]}
                   onOpen={() => onOpen(o)}
@@ -186,11 +186,41 @@ function Kaart({ o, sleept, menuOpen, onOpen, onTaak, onMenu, onKolom, onVerwijd
   const onderwerp = projectOnderwerp(o.diensten, o.titel)
   // Bedrijf als een zacht randje rond de kaart (30 nov 2026, in plaats van labels): blauw = Solutions, geel = Media.
   const bedrijf = bedrijfVan(o.merk, o.diensten)
-  const rand = bedrijf === 'nextgensolutions' ? 'border-[#BCD2F7] hover:border-[#9DBCF2]' : bedrijf === 'nextgenmedia' ? 'border-[#F1DB8A] hover:border-[#E8CB62]' : 'border-gray-200 hover:border-gray-300'
+  const rand = bedrijf === 'nextgensolutions' ? 'bg-[#9DBCF2]' : bedrijf === 'nextgenmedia' ? 'bg-[#E8CB62]' : 'bg-transparent'
   const stop = (e: React.SyntheticEvent) => e.stopPropagation()
   // Een kaart uit de Pipeline van NextGenSolutions volgt de deal: daar staat hoe het voorstel ging.
   const waarschuwing = kolom === 'offerte' && !o.offerte_via && !o.ngs ? 'Hoe is de offerte gedeeld?' : kolom === 'contract' && !o.contract ? 'Nog geen contract gekoppeld' : null
   const taak = o.opvolgtaak ? opvolgRegel(o.opvolgtaak, new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })) : null
+
+  // De kaart in drie lagen (9 dec 2026): wie en hoeveel, de volgende stap, en de rest rustig eronder.
+  // Dezelfde gegevens als vroeger; enkel de volgorde en de vorm zijn anders.
+  const naamVolledig = projectNaam(o.klant_naam, o.diensten, o.titel)
+  const titelExtra = o.titel && o.klant_naam && o.diensten.length > 0 && o.titel.trim().toLowerCase() !== (onderwerp ?? '').trim().toLowerCase() ? o.titel : null
+  const onderwerpRegel = [o.klant_naam && onderwerp ? onderwerp : null, titelExtra].filter(Boolean).join(' · ')
+  const signalen: { key: string; toon: 'rood' | 'geel' | 'groen' | 'grijs' | 'zacht'; icoon: React.ReactNode; tekst: string; titel?: string }[] = []
+  if (opvolging?.telt) signalen.push({ key: 'mail', toon: opvolging.dringend ? 'rood' : 'geel', icoon: <Mail className="h-3 w-3 shrink-0" />, tekst: opvolging.tekst, titel: opvolging.tekst })
+  if (waarschuwing) signalen.push({ key: 'let', toon: 'geel', icoon: <AlertCircle className="h-3 w-3 shrink-0" />, tekst: waarschuwing })
+  if (offerteBevestigdLabel(o.offerte?.status, kolom)) signalen.push({ key: 'bevestigd', toon: 'groen', icoon: <Check className="h-3 w-3 shrink-0" />, tekst: 'Offerte bevestigd · contract aanmaken of in gang zetten' })
+  if (o.voorstel) signalen.push({
+    key: 'voorstel', toon: o.voorstel.klaar_op ? 'groen' : 'grijs', icoon: <FileSignature className="h-3 w-3 shrink-0" />,
+    tekst: o.voorstel.klaar_op ? `Voorstel klaar (${o.voorstel.door.split(' ')[0]})` : `Voorstel: ${o.voorstel.door.split(' ')[0]}${o.voorstel.deadline ? ` · ${new Date(`${o.voorstel.deadline}T12:00:00`).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short' })}` : ''}`,
+  })
+  if (o.offerte && (kolom === 'potentieel' || kolom === 'offerte' || kolom === 'geaccepteerd')) signalen.push({
+    key: 'offerte', toon: o.offerte.status === 'geaccepteerd' ? 'groen' : o.offerte.klant_geopend_op ? 'grijs' : 'zacht', icoon: <Send className="h-3 w-3 shrink-0" />,
+    tekst: o.offerte.status === 'geaccepteerd' ? `Bevestigd${o.offerte.geaccepteerd_op ? ` op ${datumKort(o.offerte.geaccepteerd_op)}` : ''}` : geopendTekst(o.offerte.klant_geopend_op) ?? 'Offerte nog niet geopend door de klant',
+  })
+  else if (kolom === 'offerte' && o.offerte_via) signalen.push({ key: 'via', toon: 'grijs', icoon: <Send className="h-3 w-3 shrink-0" />, tekst: `Offerte ${offerteViaLabel(o.offerte_via)?.toLowerCase()}${o.offerte_op ? ` · ${datumKort(o.offerte_op)}` : ''}` })
+  if (o.contract && (kolom === 'contract' || kolom === 'getekend')) signalen.push({
+    key: 'contract', toon: 'grijs', icoon: <FileSignature className="h-3 w-3 shrink-0" />,
+    tekst: `${o.contract.label ?? o.contract.status}${kolom === 'contract' ? ` · ${geopendTekst(o.contract.klant_geopend_op) ?? 'nog niet geopend door de klant'}` : ''}`,
+  })
+  if (kolom === 'stopgezet' && o.stop_reden) signalen.push({ key: 'stop', toon: 'grijs', icoon: <X className="h-3 w-3 shrink-0" />, tekst: o.stop_reden })
+  if (notitie) signalen.push({ key: 'notitie', toon: 'zacht', icoon: <MessageSquare className="h-3 w-3 shrink-0" />, tekst: notitie, titel: notitie })
+  const zichtbaar = signalen.slice(0, 3)
+  const meer = signalen.slice(3)
+  const TOON: Record<string, string> = {
+    rood: 'text-red-700', geel: 'text-amber-700', groen: 'text-emerald-700 font-medium', grijs: 'text-gray-600', zacht: 'text-gray-400',
+  }
 
   return (
     <article
@@ -202,80 +232,61 @@ function Kaart({ o, sleept, menuOpen, onOpen, onTaak, onMenu, onKolom, onVerwijd
       onKeyDown={(e) => { if (e.key === 'Enter') onOpen() }}
       tabIndex={0}
       title={bedrijf === 'nextgensolutions' ? 'NextGenSolutions' : bedrijf === 'nextgenmedia' ? 'NextGenMedia' : undefined}
-      className={`group relative rounded-lg border ${rand} bg-white px-2.5 py-2 cursor-pointer select-none hover:shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 ${sleept ? 'opacity-40' : ''}`}>
-      <div className="flex items-start gap-2">
-        <span className="mt-[5px] h-2 w-2 rounded-full shrink-0 ring-1 ring-black/10" style={{ background: kleur.key ? kleur.rand : '#E5E7EB' }} title={kleur.label} />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-start justify-between gap-2">
-            <p className="text-[13px] font-medium text-gray-900 leading-snug truncate" title={projectNaam(o.klant_naam, o.diensten, o.titel)}>
-              {o.klant_naam || o.titel || 'Geen klant'}{onderwerp && o.klant_naam ? <span className="font-normal text-gray-500"> ({onderwerp})</span> : null}
-            </p>
-            <span className="text-xs tabular-nums text-gray-700 shrink-0">{o.waarde !== null && o.waarde !== undefined ? formatEuro(o.waarde) : ''}</span>
-          </div>
-          {o.titel && o.klant_naam && o.diensten.length > 0 && <p className="text-xs text-gray-500 leading-snug line-clamp-2">{o.titel}</p>}
-          {/* Geen label met de fase van Solutions meer (30 nov 2026): het randje zegt welk bedrijf, de kaart zelf de rest. */}
-          {/* De eerstvolgende opvolgtaak, groot genoeg om niet te missen. */}
-          {taak && (
-            <p className={`mt-1.5 flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-semibold ${taak.telaat ? 'bg-red-50 text-red-800 ring-1 ring-red-200' : taak.vandaag ? 'bg-amber-50 text-amber-900 ring-1 ring-amber-200' : 'bg-gray-100 text-gray-800'}`} title={o.opvolgtaak?.omschrijving}>
-              <BellRing className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{taak.tekst}</span>
-            </p>
+      className={`group relative overflow-hidden rounded-xl border border-black/[0.07] hover:border-black/[0.16] bg-white pl-3.5 pr-3 py-2.5 cursor-pointer select-none shadow-[0_1px_2px_rgba(15,15,15,0.04)] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 ${sleept ? 'opacity-40' : ''}`}>
+      {/* Het bedrijf als streep links (blauw = Solutions, geel = Media), zoals vroeger het randje. */}
+      <span aria-hidden className={`absolute left-0 top-0 bottom-0 w-[3px] ${rand}`} />
+      <div className="min-w-0">
+        <div className="flex items-start justify-between gap-2">
+          <p className="text-[13.5px] font-semibold text-gray-900 leading-snug truncate" title={naamVolledig}>
+            {o.klant_naam || o.titel || 'Geen klant'}
+          </p>
+          {o.waarde !== null && o.waarde !== undefined && (
+            <span className="text-[13px] font-semibold tabular-nums text-gray-900 shrink-0">{formatEuro(o.waarde)}</span>
           )}
-          {/* Voorstel voorbereiden: wie het maakt en tegen wanneer (2 dec 2026). */}
-          {o.voorstel && (
-            <p className={`mt-1 text-[11px] flex items-center gap-1 ${o.voorstel.klaar_op ? 'text-green-700' : 'text-gray-700'}`}>
-              <FileSignature className="h-3 w-3 shrink-0" />
-              <span className="truncate">{o.voorstel.klaar_op ? `Voorstel klaar (${o.voorstel.door.split(' ')[0]})` : `Voorstel: ${o.voorstel.door.split(' ')[0]}${o.voorstel.deadline ? ` · ${new Date(`${o.voorstel.deadline}T12:00:00`).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short' })}` : ''}`}</span>
-            </p>
-          )}
-          {opvolging?.telt && (
-            <p className={`mt-1 text-[11px] flex items-center gap-1 ${opvolging.dringend ? 'text-red-700' : 'text-amber-700'}`} title={opvolging.tekst}><Mail className="h-3 w-3 shrink-0" /><span className="truncate">{opvolging.tekst}</span></p>
-          )}
-          {waarschuwing && (
-            <p className="mt-1 text-[11px] text-amber-700 flex items-center gap-1"><AlertCircle className="h-3 w-3 shrink-0" />{waarschuwing}</p>
-          )}
-          {offerteBevestigdLabel(o.offerte?.status, kolom) && (
-            <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
-              <Check className="h-3 w-3" />Offerte bevestigd · contract aanmaken of in gang zetten
-            </p>
-          )}
-          {o.offerte && (kolom === 'potentieel' || kolom === 'offerte' || kolom === 'geaccepteerd') ? (
-            <p className={`mt-1 text-[11px] flex items-center gap-1 min-w-0 ${o.offerte.status === 'geaccepteerd' ? 'text-emerald-700 font-medium' : o.offerte.klant_geopend_op ? 'text-gray-700' : 'text-gray-400'}`}>
-              <Send className="h-3 w-3 shrink-0" />
-              <span className="truncate">{o.offerte.status === 'geaccepteerd' ? `Bevestigd${o.offerte.geaccepteerd_op ? ` op ${datumKort(o.offerte.geaccepteerd_op)}` : ''}` : geopendTekst(o.offerte.klant_geopend_op) ?? 'Offerte nog niet geopend door de klant'}</span>
-            </p>
-          ) : kolom === 'offerte' && o.offerte_via && (
-            <p className="mt-1 text-[11px] text-gray-500">Offerte {offerteViaLabel(o.offerte_via)?.toLowerCase()}{o.offerte_op ? ` · ${datumKort(o.offerte_op)}` : ''}</p>
-          )}
-          {o.contract && (kolom === 'contract' || kolom === 'getekend') && (
-            <p className="mt-1 text-[11px] text-gray-500 flex items-center gap-1 min-w-0"><FileSignature className="h-3 w-3 shrink-0" /><span className="truncate">{o.contract.label ?? o.contract.status}</span></p>
-          )}
-          {o.contract && kolom === 'contract' && (
-            <p className={`text-[11px] ${o.contract.klant_geopend_op ? 'text-gray-600' : 'text-gray-400'}`}>{geopendTekst(o.contract.klant_geopend_op) ?? 'Nog niet geopend door de klant'}</p>
-          )}
-          {facturatieZichtbaar && (
-            <div className="mt-1.5" title={f?.totaal ? `${formatEuro(f.gefactureerd)} van ${formatEuro(f.totaal)} gefactureerd` : undefined}>
-              <div className="flex items-center justify-between gap-2 text-[10px] tabular-nums text-gray-500">
-                <span>Gefactureerd <b className="font-semibold text-gray-800">{formatEuro(gefactureerd)}</b></span>
-                {contractwaarde !== null && <span>van {formatEuro(contractwaarde)}</span>}
-              </div>
-              {balk !== null && (
-                <div className="mt-0.5 h-1 rounded-full bg-gray-100 overflow-hidden"><div className={`h-full rounded-full ${balk >= 100 ? 'bg-emerald-500' : 'bg-gray-800'}`} style={{ width: `${balk}%` }} /></div>
-              )}
+        </div>
+        {(onderwerpRegel || kleur.key) && (
+          <p className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-gray-500 leading-snug min-w-0">
+            <span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ background: kleur.key ? kleur.rand : 'rgb(var(--c-gray-300))' }} title={kleur.label} />
+            <span className="truncate">{onderwerpRegel || kleur.label}</span>
+          </p>
+        )}
+        {/* De eerstvolgende opvolgtaak: de volgende stap, groot genoeg om niet te missen. */}
+        {taak && (
+          <p className={`mt-2 flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] font-semibold ${taak.telaat ? 'bg-red-50 text-red-800 ring-1 ring-red-200' : taak.vandaag ? 'bg-amber-50 text-amber-900 ring-1 ring-amber-200' : 'bg-gray-100 text-gray-800'}`} title={o.opvolgtaak?.omschrijving}>
+            <BellRing className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{taak.tekst}</span>
+          </p>
+        )}
+        {zichtbaar.length > 0 && (
+          <ul className="mt-1.5 space-y-0.5">
+            {zichtbaar.map((g) => (
+              <li key={g.key} className={`flex items-center gap-1.5 text-[11.5px] leading-snug min-w-0 ${TOON[g.toon]}`} title={g.titel}>
+                {g.icoon}<span className="truncate">{g.tekst}</span>
+              </li>
+            ))}
+            {meer.length > 0 && (
+              <li className="text-[11px] text-gray-400" title={meer.map((g) => g.tekst).join('\n')}>+{meer.length} meer in de kaart</li>
+            )}
+          </ul>
+        )}
+        {facturatieZichtbaar && (
+          <div className="mt-2" title={f?.totaal ? `${formatEuro(f.gefactureerd)} van ${formatEuro(f.totaal)} gefactureerd` : undefined}>
+            <div className="flex items-center justify-between gap-2 text-[10.5px] tabular-nums text-gray-500">
+              <span>Gefactureerd <b className="font-semibold text-gray-800">{formatEuro(gefactureerd)}</b></span>
+              {contractwaarde !== null && <span>van {formatEuro(contractwaarde)}</span>}
             </div>
-          )}
-          {kolom === 'stopgezet' && o.stop_reden && <p className="mt-1 text-[11px] text-gray-500 line-clamp-1">{o.stop_reden}</p>}
-          {notitie && (
-            <p className="mt-1 text-[11px] text-gray-500 truncate" title={notitie}><MessageSquare className="inline h-3 w-3 -mt-px mr-1 text-gray-400" />{notitie}</p>
-          )}
-          <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-gray-400 min-w-0">
-            {wie
-              ? <span className="truncate flex items-center gap-1 text-gray-600"><PersoonFoto naam={wie} maat={16} />{wie}</span>
-              : <span className="truncate text-amber-700">Geen verantwoordelijke</span>}
-            <span className="ml-auto flex items-center gap-2 shrink-0">
-              {!!o.notities_aantal && <span className="flex items-center gap-0.5"><MessageSquare className="h-3 w-3" />{o.notities_aantal}</span>}
-              {dagen !== null && <span title="Zo lang in deze fase">{dagen === 0 ? 'vandaag' : `${dagen} d`}</span>}
-            </span>
+            {balk !== null && (
+              <div className="mt-1 h-1 rounded-full bg-gray-100 overflow-hidden"><div className={`h-full rounded-full ${balk >= 100 ? 'bg-emerald-500' : 'bg-gray-800'}`} style={{ width: `${balk}%` }} /></div>
+            )}
           </div>
+        )}
+        <div className="mt-2 pt-2 border-t border-black/[0.05] flex items-center gap-1.5 text-[11px] text-gray-400 min-w-0">
+          {wie
+            ? <span className="truncate flex items-center gap-1.5 text-gray-600"><PersoonFoto naam={wie} maat={18} />{wie}</span>
+            : <span className="truncate text-amber-700">Geen verantwoordelijke</span>}
+          <span className="ml-auto flex items-center gap-2 shrink-0">
+            {!!o.notities_aantal && <span className="flex items-center gap-0.5"><MessageSquare className="h-3 w-3" />{o.notities_aantal}</span>}
+            {dagen !== null && <span title="Zo lang in deze fase">{dagen === 0 ? 'vandaag' : `${dagen} d`}</span>}
+          </span>
         </div>
       </div>
       <div className="absolute right-1 bottom-1 sm:top-1 sm:bottom-auto flex items-center gap-0.5" onClick={stop}>

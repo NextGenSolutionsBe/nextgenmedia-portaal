@@ -23,9 +23,14 @@ export function Logo({
   alt?: string
 }) {
   if (variant === 'plain') {
+    // Nachtversie (9 dec 2026): de witte ster, behalve binnen .ngm/.ngs/.altijd-licht (globals.css).
     return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img src={STER_ZWART} alt={alt} className={cn('object-contain', className)} />
+      <>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={STER_ZWART} alt={alt} className={cn('thema-dag object-contain', className)} />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={STER_WIT} alt="" aria-hidden className={cn('thema-nacht object-contain', className)} />
+      </>
     )
   }
 
@@ -39,8 +44,19 @@ export function Logo({
 
 /** Het woordmerk NEXTGEN AGENCY (zwart op licht, of wit op donker). Hoogte via className. */
 export function Woordmerk({ className, wit = false }: { className?: string; wit?: boolean }) {
+  if (wit) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img src="/merk/logo-wit.png" alt="NextGen Agency" className={cn('w-auto object-contain', className)} />
+    )
+  }
+  // Zwart overdag, wit in de nachtversie (9 dec 2026); binnen .ngm/.ngs/.altijd-licht altijd zwart.
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img src={wit ? '/merk/logo-wit.png' : '/merk/logo-zwart.png'} alt="NextGen Agency" className={cn('w-auto object-contain', className)} />
+    <>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/merk/logo-zwart.png" alt="NextGen Agency" className={cn('thema-dag w-auto object-contain', className)} />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/merk/logo-wit.png" alt="" aria-hidden className={cn('thema-nacht w-auto object-contain', className)} />
+    </>
   )
 }

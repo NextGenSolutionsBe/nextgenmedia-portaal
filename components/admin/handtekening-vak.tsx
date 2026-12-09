@@ -73,7 +73,7 @@ export function HandtekeningVak({ onChange, beginWaarde = null, hoogte = 160 }: 
 
   return (
     <div>
-      <div className={`relative rounded-xl border bg-white touch-none ${leeg ? 'border-dashed border-gray-300' : 'border-gray-900'}`}>
+      <div className={`altijd-licht relative rounded-xl border bg-white touch-none ${leeg ? 'border-dashed border-gray-300' : 'border-gray-900'}`}>
         <canvas ref={ref} width={700} height={Math.round(hoogte * (700 / 420))} className="w-full cursor-crosshair rounded-xl" style={{ touchAction: 'none', height: hoogte }}
           onPointerDown={start} onPointerMove={beweeg} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop} aria-label="Handtekening" />
         {leeg && <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-gray-400">Teken hier je handtekening</span>}

@@ -591,7 +591,7 @@ const CONTRACT_KNOP = 'Bekijken'
  */
 function MailVoorbeeld({ ngm, stijl, body, knop }: { ngm: boolean; stijl: (typeof MERK_STIJL)[MailMerk]; body: string; knop: string | null }) {
   if (ngm) return (
-    <div className="rounded-lg overflow-hidden border" style={{ borderColor: NGM.lijn, background: NGM.kalk }}>
+    <div className="altijd-licht rounded-lg overflow-hidden border" style={{ borderColor: NGM.lijn, background: NGM.kalk }}>
       <div className="px-4 py-3 flex items-center justify-between" style={{ background: NGM.woud }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/merk/ngm/logo-zonnegeel.png" alt="NextGenMedia" className="h-4 w-auto" />
@@ -610,7 +610,7 @@ function MailVoorbeeld({ ngm, stijl, body, knop }: { ngm: boolean; stijl: (typeo
   )
   // NextGenSolutions (brandkit 2026): logo in kleur op wit, kalk rond, blauwe knop met een pijl.
   if (stijl.naam === MERK_STIJL.nextgensolutions.naam) return (
-    <div className="rounded-xl overflow-hidden border" style={{ borderColor: NGS.lijn, background: NGS.kalk }}>
+    <div className="altijd-licht rounded-xl overflow-hidden border" style={{ borderColor: NGS.lijn, background: NGS.kalk }}>
       <div className="px-4 py-3 flex items-center justify-between bg-white border-b" style={{ borderColor: NGS.lijn }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/merk/ngs/logo-kleur.png" alt="NextGenSolutions" className="h-5 w-auto" />
@@ -628,7 +628,7 @@ function MailVoorbeeld({ ngm, stijl, body, knop }: { ngm: boolean; stijl: (typeo
     </div>
   )
   return (
-    <div className="rounded-lg border border-gray-100 bg-gray-50 overflow-hidden">
+    <div className="altijd-licht rounded-lg border border-gray-100 bg-gray-50 overflow-hidden">
       <div className="px-3 py-2 bg-white text-sm font-extrabold tracking-tight text-gray-900" style={{ borderBottom: `3px solid ${stijl.accent}` }}>
         {stijl.deel1}<span style={{ borderBottom: `3px solid ${stijl.accent}` }}>{stijl.deel2}</span>
         <span className="float-right text-[11px] font-normal text-gray-400 pt-0.5">Voorbeeld</span>

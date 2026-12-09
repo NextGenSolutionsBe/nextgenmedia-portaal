@@ -185,7 +185,7 @@ export function PdfVakken({ pdfUrl, vakken, velden = [], actief, onZone, onVeld,
         {fout ? <div className="flex items-center justify-center h-64 text-gray-500 text-sm px-4 text-center">{fout}</div> : !pdfUrl ? (
           <div className="flex items-center justify-center h-64 text-gray-500 text-sm">Geen PDF gevonden.</div>
         ) : (
-          <div className="relative" style={{ width: maten.wPx, height: maten.hPx }}>
+          <div className="altijd-licht relative" style={{ width: maten.wPx, height: maten.hPx }}>
             <canvas ref={canvas} className="block" />
             <div className="absolute inset-0" onPointerMove={beweeg} onPointerUp={los} onPointerLeave={los} style={{ touchAction: 'none' }}>
               {velden.filter((v) => v.page === pagina).map((v) => (

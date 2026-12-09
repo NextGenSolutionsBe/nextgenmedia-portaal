@@ -31,9 +31,9 @@ function rgb(hex: string): [number, number, number] {
 const mix = (a: [number, number, number], b: [number, number, number], t: number) => `rgb(${a.map((x, i) => Math.round(x + (b[i] - x) * t)).join(',')})`
 /** Completed: doorzichtig lichtgroen met fijne lichtgrijze streepjes, zodat je in één oogopslag ziet wat al gedaan is. */
 export const KLAAR_STIJL: React.CSSProperties = {
-  background: 'repeating-linear-gradient(135deg, rgba(134, 214, 160, 0.26) 0px, rgba(134, 214, 160, 0.26) 6px, rgba(150, 156, 152, 0.24) 6px, rgba(150, 156, 152, 0.24) 7.5px)',
+  backgroundImage: 'repeating-linear-gradient(135deg, rgba(134, 214, 160, 0.26) 0px, rgba(134, 214, 160, 0.26) 6px, rgba(150, 156, 152, 0.24) 6px, rgba(150, 156, 152, 0.24) 7.5px)',
   borderLeft: '3px solid #4caf73',
-  color: '#2b4a36',
+  color: 'var(--klaar-tekst)',
 }
 const isKlaar = (i: Item) => i.status === 'klaar'
 /** Afvinken kan bij taken en bij meetings (ook die uit de Meeting Inplanner). */
@@ -42,22 +42,32 @@ const kanAfvinken = (i: Item) => i.bron === 'ag' || i.bron === 'meeting' || i.br
 const stijlVan = (i: Item, kleur: string) => (isKlaar(i) ? KLAAR_STIJL : vlak(kleur))
 
 export function vlak(kleur: string): React.CSSProperties {
-  const c = rgb(/^#[0-9a-f]{6}$/i.test(kleur) ? kleur : '#e5e7eb')
+  const geldig = /^#[0-9a-f]{6}$/i.test(kleur) ? kleur : '#e5e7eb'
+  const c = rgb(geldig)
   const licht = (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255 > 0.6
   return {
-    background: mix(c, [255, 255, 255], licht ? 0.45 : 0.86),
+    // Overdag exact zoals vroeger; de mengkleur erover volgt dag of nacht (9 dec 2026):
+    // de kleur gemengd met het vlak (wit overdag, #141414 's nachts). Kent de browser
+    // color-mix niet, dan valt de laag weg en blijft de kleur van vroeger staan.
+    backgroundColor: mix(c, [255, 255, 255], licht ? 0.45 : 0.86),
+    backgroundImage: `linear-gradient(${mengVlak(geldig, licht ? 'licht' : 'gewoon')}, ${mengVlak(geldig, licht ? 'licht' : 'gewoon')})`,
     borderLeft: `3px solid ${licht ? mix(c, [0, 0, 0], 0.28) : `rgb(${c.join(',')})`}`,
-    color: '#1a1a1a',
+    color: 'rgb(var(--c-gray-900))',
   }
 }
+/** De kleur gemengd met het vlak; hoeveel kleur staat in globals.css (--blok-licht, --blok-gewoon), per thema. */
+const mengVlak = (hex: string, soort: 'licht' | 'gewoon') => `color-mix(in srgb, ${hex} var(--blok-${soort}), rgb(var(--wit)))`
 
 /** De reistijdzone: dezelfde kleur als het blok, maar vervaagd en fijn gearceerd, met een stippellijn. */
 function reisVlak(kleur: string): React.CSSProperties {
-  const c = rgb(/^#[0-9a-f]{6}$/i.test(kleur) ? kleur : '#e5e7eb')
+  const geldig = /^#[0-9a-f]{6}$/i.test(kleur) ? kleur : '#e5e7eb'
+  const c = rgb(geldig)
   const licht = (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255 > 0.6
+  // Overdag zoals vroeger; de gemengde laag volgt dag of nacht (globals.css: --reis-kleur, --reis-arcering).
+  const gemengd = `color-mix(in srgb, ${geldig} var(--reis-kleur), rgb(var(--wit)))`
   return {
     backgroundColor: mix(c, [255, 255, 255], licht ? 0.7 : 0.9),
-    backgroundImage: 'repeating-linear-gradient(135deg, rgba(255,255,255,0.65) 0 4px, transparent 4px 9px)',
+    backgroundImage: `repeating-linear-gradient(135deg, var(--reis-arcering) 0 4px, transparent 4px 9px), linear-gradient(${gemengd}, ${gemengd})`,
     borderLeft: `3px dashed ${licht ? mix(c, [0, 0, 0], 0.25) : mix(c, [255, 255, 255], 0.35)}`,
   }
 }
@@ -987,7 +997,7 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
                         </div>
                         {i.deadline_op && hoogte >= 50 && <div className="mt-0.5 overflow-hidden"><DeadlineLabel i={i} opDag={d} lang={weergave === 'dag'} klein /></div>}
                         {hoogte >= 34 && (
-                          <div className={`flex items-center gap-1 mt-0.5 tabular-nums text-[12px] ${klaar ? 'text-[#2b4a36]/80' : 'text-gray-600'}`}>
+                          <div className={`flex items-center gap-1 mt-0.5 tabular-nums text-[12px] ${klaar ? 'text-[color:var(--klaar-tekst)] opacity-80' : 'text-gray-600'}`}>
                             <span className={`shrink-0 ${h ? '[@container(max-width:200px)]:hidden' : ''}`}>{hhmm(b.vanMin)}–{hhmm(b.totMin)}</span>
                             {h && <span className="inline-flex min-w-0"><HerkomstLabel h={h} klein /></span>}
                             <span className="flex-1" />

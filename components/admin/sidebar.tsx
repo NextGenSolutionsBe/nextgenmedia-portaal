@@ -23,6 +23,7 @@ import { moduleBeschikbaar, MODULE_DASHBOARD_KEY, type AlleInstellingen, type Ro
 import { useEffect, useState } from 'react'
 import { useRefresh } from '@/lib/use-refresh'
 import { Woordmerk } from '@/components/logo'
+import { ThemaSchakelaar } from '@/components/thema-schakelaar'
 
 type NavChild = { label: string; href: string; icon: React.ElementType; exact?: boolean; nietIn?: 'nextgenmedia' | 'nextgensolutions' }
 type NavEntry = {
@@ -479,6 +480,8 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
 
         {/* Instellingen (centraal beheer) + eigen account + uitloggen */}
         <div className="px-3 py-3 border-t border-black/[0.05] space-y-0.5">
+          {/* Dag of nacht (9 dec 2026), per browser onthouden. */}
+          <ThemaSchakelaar className="mb-2" />
           {toonInstellingen && <OpslagMeter onNavigate={closeMobile} />}
           {toonInstellingen && (
             <Link href="/admin/instellingen" prefetch={false} onClick={closeMobile}

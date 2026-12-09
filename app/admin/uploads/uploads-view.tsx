@@ -515,7 +515,7 @@ export function UploadsView({
                   className="max-h-[50vh] w-auto object-contain" />
               )}
               {open.url && weergaveVan(open.mimetype) === 'pdf' && (
-                <iframe src={open.url} title={open.titel} className="w-full h-[50vh] bg-white" />
+                <iframe src={open.url} title={open.titel} className="altijd-licht w-full h-[50vh] bg-white" />
               )}
               {weergaveVan(open.mimetype) === 'bestand' && (
                 <div className="py-10 text-center text-gray-500">

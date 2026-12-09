@@ -91,7 +91,7 @@ export function ShootVenster({ item, boom, onSluit, onKlaar, onVeranderd }: {
       <div className="flex flex-wrap items-center gap-2">
         {klaar ? (
           <>
-            <span className="inline-flex items-center gap-1.5 h-10 rounded-xl px-3.5 text-sm font-semibold text-[#2b4a36] border-l-[3px] border-l-[#4caf73]" style={{ background: KLAAR_STIJL.background }}><Check className="h-4 w-4" />Completed</span>
+            <span className="inline-flex items-center gap-1.5 h-10 rounded-xl px-3.5 text-sm font-semibold text-[color:var(--klaar-tekst)] border-l-[3px] border-l-[#4caf73]" style={{ backgroundImage: KLAAR_STIJL.backgroundImage }}><Check className="h-4 w-4" />Completed</span>
             {mag && <button type="button" onClick={() => onKlaar(item)} className={`h-10 rounded-xl px-3 text-sm text-gray-600 hover:bg-gray-100 ${focusRing}`}>Terug open</button>}
           </>
         ) : (

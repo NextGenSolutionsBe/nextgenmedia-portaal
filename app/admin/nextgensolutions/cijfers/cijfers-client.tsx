@@ -141,9 +141,9 @@ export function CijfersClient({ deals, vandaag, gefactureerd = [], bespaard, doe
 
 function Tegel({ label, waarde, sub, nadruk }: { label: string; waarde: string; sub: string; nadruk?: boolean }) {
   return (
-    <div className="card-base !p-3 sm:!p-4 min-w-0">
-      <div className="text-[11px] text-gray-500 truncate">{label}</div>
-      <div className="text-lg sm:text-2xl font-semibold tabular-nums mt-0.5 text-gray-900 truncate" style={nadruk ? { color: NGS_BLAUW } : undefined}>{waarde}</div>
+    <div className="tegel !gap-1.5 !p-3 sm:!p-4">
+      <div className="text-[12px] font-medium text-gray-500 truncate">{label}</div>
+      <div className="text-lg sm:text-[26px] font-bold tracking-tight tabular-nums leading-tight text-gray-900 truncate" style={nadruk ? { color: NGS_BLAUW } : undefined}>{waarde}</div>
       <div className="text-[11px] text-gray-500 truncate">{sub}</div>
     </div>
   )
