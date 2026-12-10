@@ -14,6 +14,8 @@
 //  · aan info@: enkel een pdf die de AI als factuur aan ons herkent. Van de
 //    rest bewaren we niets. Mails van ons eigen domein slaan we daar over.
 
+import { isKostSoort } from './beroepskosten'
+
 export const FACTUUR_MAILBOXEN = ['info@nextgenmedia.be', 'invoices@nextgenmedia.be'] as const
 export const INVOICES_ADRES = 'invoices@nextgenmedia.be'
 export const EIGEN_DOMEINEN = ['nextgenmedia.be', 'nextgensolutions.be', 'nextgenagency.be']
@@ -56,7 +58,58 @@ export type AankoopFactuur = {
   verwerkt_door: string | null
   gedownload_op: string | null
   lees_fout: string | null
+  entiteit: Entiteit | null
+  entiteit_bron: EntiteitBron | null
+  klant_naam: string | null
+  klant_btw: string | null
+  opgeladen_door: string | null
+  kost_soort: string | null
+  kost_soort_bron: string | null
+  kost_uitleg: string | null
+  btw_verlegd: boolean
 }
+
+// ── Voor welk bedrijf ───────────────────────────────────────────────────────
+// Facturen gaan naar NextGen Agency BV of naar de eenmanszaak van Bram. Het
+// btw-nummer van de klant op de factuur beslist; staat er geen, dan de naam
+// (enkel als die zeker is). Anders kies je zelf.
+
+export type Entiteit = 'bv' | 'eenmanszaak'
+export type EntiteitBron = 'btw' | 'naam' | 'hand'
+export const ENTITEITEN: { key: Entiteit; label: string; kort: string; btw: string; cijfers: string }[] = [
+  { key: 'bv', label: 'NextGen Agency BV', kort: 'BV', btw: 'BE1044.961.303', cijfers: '1044961303' },
+  { key: 'eenmanszaak', label: 'Eenmanszaak Bram', kort: 'Eenmanszaak', btw: 'BE1016.637.895', cijfers: '1016637895' },
+]
+export const isEntiteit = (v: unknown): v is Entiteit => v === 'bv' || v === 'eenmanszaak'
+export const entiteitLabel = (e: Entiteit | null | undefined): string | null => ENTITEITEN.find((x) => x.key === e)?.label ?? null
+
+/** Welk van onze bedrijven hoort bij dit btw- of ondernemingsnummer? (BE1044.961.303, 1044 961 303, BE 0…) */
+export function entiteitVanBtw(v: unknown): Entiteit | null {
+  const d = String(v ?? '').replace(/\D/g, '')
+  if (!d) return null
+  const tien = d.length === 9 ? `0${d}` : d
+  for (const e of ENTITEITEN) if (tien === e.cijfers || (tien.length > 10 && tien.includes(e.cijfers))) return e.key
+  return null
+}
+
+/** Uit de naam van de klant, enkel als die zeker is. "NextGenMedia" alleen zegt niets: beide bedrijven gebruiken die naam. */
+export function entiteitVanNaam(v: unknown): Entiteit | null {
+  const n = String(v ?? '').toLowerCase()
+  if (/next\s?gen\s?agency/.test(n)) return 'bv'
+  if (/reinquin/.test(n) && !/\b(bv|bvba|nv|srl)\b/.test(n)) return 'eenmanszaak'
+  return null
+}
+
+export function bepaalEntiteit(l: { klant_btw?: string | null; klant_naam?: string | null } | null): { entiteit: Entiteit | null; bron: EntiteitBron | null } {
+  if (!l) return { entiteit: null, bron: null }
+  const uitBtw = entiteitVanBtw(l.klant_btw)
+  if (uitBtw) return { entiteit: uitBtw, bron: 'btw' }
+  const uitNaam = entiteitVanNaam(l.klant_naam)
+  return uitNaam ? { entiteit: uitNaam, bron: 'naam' } : { entiteit: null, bron: null }
+}
+
+export type EntiteitFilter = 'alle' | Entiteit | 'geen'
+export const isEntiteitFilter = (v: unknown): v is EntiteitFilter => v === 'alle' || v === 'geen' || isEntiteit(v)
 
 const normEmail = (v: unknown): string => String(v ?? '').trim().toLowerCase()
 
@@ -168,6 +221,12 @@ export type Lezing = {
   creditnota: boolean
   al_betaald: boolean
   zekerheid: number
+  klant_naam: string | null
+  klant_btw: string | null
+  leverancier_btw: string | null
+  kost_soort: string | null
+  kost_uitleg: string | null
+  btw_verlegd: boolean
 }
 
 const tekst = (v: unknown, max: number): string | null => {
@@ -194,8 +253,15 @@ export function leesLezing(text: string): Lezing | null {
   if (!j || typeof j !== 'object') return null
   let leverancier = tekst(j.leverancier, 120)
   const isFactuur = j.is_factuur === true
-  // Een factuur die wij zelf uitschreven, is geen aankoopfactuur.
-  const eigen = !!leverancier && /\bnext\s?gen\s?(media|solutions|agency)\b/i.test(leverancier)
+  const klantNaam = tekst(j.klant_naam, 120)
+  const klantBtw = tekst(j.klant_btw, 40)
+  const levBtw = tekst(j.leverancier_btw, 40)
+  // Een factuur die wij zelf uitschreven, is geen aankoopfactuur. Behalve een
+  // factuur tussen onze twee bedrijven onderling: die is een aankoop voor wie ze krijgt.
+  const levEnt = entiteitVanBtw(levBtw)
+  const klantEnt = entiteitVanBtw(klantBtw)
+  const onderling = !!levEnt && !!klantEnt && levEnt !== klantEnt
+  const eigen = !onderling && ((!!leverancier && /\bnext\s?gen\s?(media|solutions|agency)\b/i.test(leverancier)) || !!levEnt)
   if (eigen) leverancier = null
   const zekerheid = typeof j.zekerheid === 'number' && j.zekerheid >= 0 && j.zekerheid <= 1 ? j.zekerheid : 0.5
   const fd = datum(j.factuurdatum)
@@ -215,6 +281,12 @@ export function leesLezing(text: string): Lezing | null {
     creditnota: j.creditnota === true,
     al_betaald: j.al_betaald === true,
     zekerheid,
+    klant_naam: klantNaam,
+    klant_btw: klantBtw,
+    leverancier_btw: levBtw,
+    kost_soort: isKostSoort(j.kost_soort) ? j.kost_soort : null,
+    kost_uitleg: tekst(j.kost_uitleg, 240),
+    btw_verlegd: j.btw_verlegd === true,
   }
 }
 
@@ -242,4 +314,81 @@ export function downloadNaam(r: { bestandsnaam: string; leverancier: string | nu
   const schoon = (t: string) => t.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9 ._-]+/g, ' ').replace(/\s+/g, ' ').trim()
   const lev = schoon(r.leverancier ?? '').slice(0, 60), nr = schoon(r.factuurnummer ?? '').slice(0, 40)
   return lev && nr ? `${lev} - ${nr}.pdf` : veiligeNaam(r.bestandsnaam)
+}
+
+// ── Leveranciers met een facturenpagina (portaal) ───────────────────────────
+// Artlist, Metricool, Supabase … zetten hun factuur soms enkel op hun website.
+// De app kan daar niet inloggen. Wel: per leverancier onthouden hoe vaak er een
+// factuur komt, en zeggen wanneer de volgende ontbreekt (met een link naar hun
+// facturenpagina). Komt de factuur binnen via mail of opladen, dan is ze in orde.
+
+export type Ritme = 'maand' | 'kwartaal' | 'jaar'
+export const RITMES: { key: Ritme; label: string; maanden: number }[] = [
+  { key: 'maand', label: 'Elke maand', maanden: 1 },
+  { key: 'kwartaal', label: 'Elk kwartaal', maanden: 3 },
+  { key: 'jaar', label: 'Elk jaar', maanden: 12 },
+]
+export const isRitme = (v: unknown): v is Ritme => RITMES.some((r) => r.key === v)
+
+export type Portaal = { id: string; naam: string; link: string | null; ritme: Ritme; entiteit: Entiteit | null; actief: boolean }
+
+/** Enkel een https-link (of een kaal domein, dat wordt https). Anders null. */
+export function portaalLink(v: unknown): string | null {
+  let s = String(v ?? '').trim()
+  if (!s) return null
+  if (!/^[a-z]+:\/\//i.test(s)) s = `https://${s}`
+  try {
+    const u = new URL(s)
+    if (u.protocol !== 'https:' || !u.hostname.includes('.') || u.username || u.password) return null
+    return u.toString().slice(0, 500)
+  } catch { return null }
+}
+
+/** Dag optellen in maanden, met de laatste dag van de maand als die korter is (31 jan + 1 = 28 feb). */
+export function plusMaanden(iso: string, n: number): string {
+  const [j, m, d] = iso.slice(0, 10).split('-').map(Number)
+  const doel = new Date(Date.UTC(j, m - 1 + n, 1))
+  const laatste = new Date(Date.UTC(doel.getUTCFullYear(), doel.getUTCMonth() + 1, 0)).getUTCDate()
+  doel.setUTCDate(Math.min(d, laatste))
+  return doel.toISOString().slice(0, 10)
+}
+
+const naamKern = (v: unknown): string => String(v ?? '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/\b(bv|bvba|nv|srl|sprl|sa|ltd|limited|inc|llc|gmbh|pbc|sl|ab|oy|corp|corporation|company|co|ireland|europe|emea|bv\.)\b/g, ' ')
+  .replace(/[^a-z0-9]/g, '')
+
+/** Hoort deze leverancier bij dit portaal? "Anthropic" ↔ "Anthropic, PBC", "Supabase" ↔ "Supabase Inc." */
+export function leverancierPast(portaal: string, leverancier: string | null): boolean {
+  const a = naamKern(portaal), b = naamKern(leverancier)
+  if (a.length < 3 || b.length < 3) return false
+  return a === b || b.includes(a) || a.includes(b)
+}
+
+const MAANDEN_KORT = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec']
+export const kortDatum = (iso: string): string => `${Number(iso.slice(8, 10))} ${MAANDEN_KORT[Number(iso.slice(5, 7)) - 1] ?? ''}`
+
+export type PortaalStand = {
+  soort: 'geen' | 'ok' | 'binnenkort' | 'laat'
+  laatste: string | null
+  verwacht: string | null
+  dagenLaat: number
+  tekst: string
+  toon: 'groen' | 'grijs' | 'geel' | 'rood'
+}
+
+/**
+ * Stand van één portaal: de laatste factuur van die leverancier in de app
+ * (factuurdatum, anders ontvangen) plus het ritme = wanneer de volgende verwacht
+ * wordt. Een week na die dag nog niets = rood.
+ */
+export function portaalStand(p: { naam: string; ritme: Ritme }, facturen: { leverancier: string | null; factuurdatum: string | null; ontvangen_op: string }[], vandaag: string): PortaalStand {
+  const datums = facturen.filter((f) => leverancierPast(p.naam, f.leverancier)).map((f) => (f.factuurdatum ?? f.ontvangen_op).slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort()
+  const laatste = datums.length ? datums[datums.length - 1] : null
+  if (!laatste) return { soort: 'geen', laatste: null, verwacht: null, dagenLaat: 0, tekst: 'Nog geen factuur in de app', toon: 'geel' }
+  const maanden = RITMES.find((r) => r.key === p.ritme)?.maanden ?? 1
+  const verwacht = plusMaanden(laatste, maanden)
+  const dagen = Math.round((Date.parse(`${vandaag}T12:00:00Z`) - Date.parse(`${verwacht}T12:00:00Z`)) / 86_400_000)
+  if (dagen < 0) return { soort: 'ok', laatste, verwacht, dagenLaat: 0, tekst: `In orde · laatste ${kortDatum(laatste)}, volgende rond ${kortDatum(verwacht)}`, toon: 'groen' }
+  if (dagen < 7) return { soort: 'binnenkort', laatste, verwacht, dagenLaat: dagen, tekst: `Factuur van rond ${kortDatum(verwacht)} nog niet binnen`, toon: 'geel' }
+  return { soort: 'laat', laatste, verwacht, dagenLaat: dagen, tekst: `Factuur van rond ${kortDatum(verwacht)} ontbreekt al ${dagen} dagen`, toon: 'rood' }
 }
