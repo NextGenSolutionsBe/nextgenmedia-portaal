@@ -26,7 +26,7 @@ Vraag 2, enkel als het een factuur is:
 - bedrag_incl en bedrag_excl: het totaal incl. en excl. btw als getal (bv. 1234.5), negatief bij een creditnota
 - munt: drie letters (EUR, USD …)
 - creditnota: true of false
-- al_betaald: true als op de factuur staat dat ze al betaald is (kaart, domiciliëring, "paid", "betaald", saldo 0)
+- al_betaald: true als op de factuur staat dat ze al betaald is of vanzelf betaald wordt: "Paid", "Betaald", "Amount paid", "Payment received", betaald met kaart of PayPal, domiciliëring of automatische afschrijving, saldo 0, of een ontvangstbewijs (receipt)
 - zekerheid: 0 tot 1, hoe zeker je bent dat dit een factuur aan ons is
 
 Verzin niets: wat er niet staat of niet leesbaar is = null.

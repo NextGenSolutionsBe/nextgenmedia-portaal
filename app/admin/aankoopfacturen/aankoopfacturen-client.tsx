@@ -185,7 +185,7 @@ export function AankoopfacturenClient({ begin }: { begin: Data }) {
 }
 
 function FactuurRij({ f, dag, bezig, onZet, onGedownload }: { f: AankoopFactuur; dag: string; bezig: boolean; onZet: (s: AankoopStatus) => void; onGedownload: () => void }) {
-  const verval = f.status === 'te_verwerken' ? vervalLabel(f.vervaldatum, dag, f.al_betaald) : null
+  const verval = f.status === 'te_verwerken' ? vervalLabel(f.vervaldatum, dag, f.al_betaald, f.factuurdatum) : null
   const titel = f.leverancier ?? f.van_naam ?? f.van_email ?? f.bestandsnaam
   const bedrag = bedragTekst(f.bedrag_incl, f.munt)
   const via = f.mailbox.split('@')[0]

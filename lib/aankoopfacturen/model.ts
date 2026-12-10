@@ -132,9 +132,11 @@ export function factuurSleutel(leverancier: string | null, nummer: string | null
 }
 
 /** "Vervalt over 5 dagen", "3 dagen te laat" … met een toon voor de kleur. */
-export function vervalLabel(vervaldatum: string | null, vandaag: string, alBetaald = false): { tekst: string; toon: 'rood' | 'geel' | 'grijs' | 'groen' } | null {
+export function vervalLabel(vervaldatum: string | null, vandaag: string, alBetaald = false, factuurdatum: string | null = null): { tekst: string; toon: 'rood' | 'geel' | 'grijs' | 'groen' } | null {
   if (alBetaald) return { tekst: 'Al betaald', toon: 'groen' }
   if (!vervaldatum || !/^\d{4}-\d{2}-\d{2}$/.test(vervaldatum)) return null
+  // Vervalt op de factuurdatum zelf: meestal een abonnement dat met de kaart betaald is. Niet in het rood.
+  if (factuurdatum && vervaldatum <= factuurdatum) return { tekst: 'Te betalen bij ontvangst', toon: 'grijs' }
   const dagen = Math.round((Date.parse(`${vervaldatum}T12:00:00Z`) - Date.parse(`${vandaag}T12:00:00Z`)) / 86_400_000)
   if (dagen < 0) return { tekst: dagen === -1 ? '1 dag te laat' : `${-dagen} dagen te laat`, toon: 'rood' }
   if (dagen === 0) return { tekst: 'Vervalt vandaag', toon: 'rood' }

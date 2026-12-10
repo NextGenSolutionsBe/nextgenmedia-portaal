@@ -45,6 +45,9 @@ assert.deepEqual(vervalLabel('2026-12-14', '2026-12-10'), { tekst: 'Vervalt over
 assert.deepEqual(vervalLabel('2027-01-09', '2026-12-10'), { tekst: 'Vervalt over 30 dagen', toon: 'grijs' })
 assert.deepEqual(vervalLabel('2026-12-07', '2026-12-10', true), { tekst: 'Al betaald', toon: 'groen' })
 assert.equal(vervalLabel(null, '2026-12-10'), null)
+// Vervalt op de factuurdatum (abonnement met de kaart): grijs, niet "te laat".
+assert.deepEqual(vervalLabel('2026-11-15', '2026-12-10', false, '2026-11-15'), { tekst: 'Te betalen bij ontvangst', toon: 'grijs' })
+assert.deepEqual(vervalLabel('2026-12-01', '2026-12-10', false, '2026-11-16'), { tekst: '9 dagen te laat', toon: 'rood' })
 const sorteer = sorteerTeVerwerken([
   { id: 'a', vervaldatum: null, ontvangen_op: '2026-12-09T10:00:00Z' },
   { id: 'b', vervaldatum: '2026-12-20', ontvangen_op: '2026-12-01T10:00:00Z' },

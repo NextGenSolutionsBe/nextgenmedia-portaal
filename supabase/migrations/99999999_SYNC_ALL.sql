@@ -10601,3 +10601,10 @@ BEGIN
     PERFORM cron.schedule('aankoopfacturen', '*/10 * * * *', $job$ SELECT net.http_post( url := 'https://app.nextgenmedia.be/api/cron/aankoopfacturen', headers := jsonb_build_object( 'Content-Type', 'application/json', 'x-sync-secret', (SELECT waarde FROM public.cron_geheimen WHERE sleutel = 'klantmeetings') ), body := '{}'::jsonb, timeout_milliseconds := 115000 ); $job$);
   END IF;
 END $$;
+
+-- ============================================================
+-- Uitgaven vennoten: extra budget met een factuur of bonnetje (10 dec 2026).
+-- Enkel bijgevoegd; extra budget zonder document blijft exact hetzelfde.
+-- ============================================================
+ALTER TABLE public.vennoot_budget_extra ADD COLUMN IF NOT EXISTS bewijs_pad text;
+ALTER TABLE public.vennoot_budget_extra ADD COLUMN IF NOT EXISTS bewijs_naam text;
