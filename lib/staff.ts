@@ -52,6 +52,8 @@ export const ADMIN_MODULES: AdminModule[] = [
   { key: 'purchases',   label: 'Aankopen',             prefixes: ['/admin/purchases', '/api/admin/purchases'] },
   // Uitgaven vennoten: aankopen op de zaak met een persoonlijk voordeel (enkel admins = de drie vennoten).
   { key: 'vennoten',    label: 'Uitgaven vennoten',    prefixes: ['/admin/vennoten', '/api/admin/vennoten'] },
+  // Aankoopfacturen uit de mail, voor Clearfacts (10 dec 2026; enkel admins = de zaakvoerders).
+  { key: 'aankoopfacturen', label: 'Aankoopfacturen', prefixes: ['/admin/aankoopfacturen', '/api/admin/aankoopfacturen'] },
   { key: 'uploads',     label: 'Klantuploads',         prefixes: ['/admin/uploads', '/api/admin/uploads'] },
   { key: 'opdrachten',  label: 'Pipeline (klanten)',   prefixes: ['/admin/opdrachten', '/api/admin/opdrachten'] },
   // Projecten (30 nov 2026): het werk na de Pipeline, per bedrijf een bord met fases per dienst.

@@ -1,0 +1,62 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { safeMessage } from '@/lib/api-error'
+import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
+import { logAudit, requestMeta } from '@/lib/audit'
+import { isStatus } from '@/lib/aankoopfacturen/model'
+import { haalFacturenOp, laadAankoopFacturen, pdfLink, zetStatus } from '@/lib/aankoopfacturen/server'
+
+export const dynamic = 'force-dynamic'
+export const maxDuration = 120
+
+const UUID = /^[0-9a-f-]{36}$/i
+
+/**
+ * Aankoopfacturen (enkel zaakvoerders). GET = de lijst per status, of met
+ * ?bestand=<id> een korte link naar de pdf (&download=1 = downloaden).
+ * POST = afvinken / terugzetten / geen factuur, of "Nu ophalen" uit de mail.
+ */
+export async function GET(req: NextRequest) {
+  const ik = await requireAdmin()
+  if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+  const admin = createAdminSupabaseClient()
+  const sp = req.nextUrl.searchParams
+  const bestand = sp.get('bestand')
+  if (bestand) {
+    if (!UUID.test(bestand)) return NextResponse.json({ error: 'Onbekende factuur' }, { status: 400 })
+    const link = await pdfLink(admin, bestand, sp.get('download') === '1')
+    if (!link) return NextResponse.json({ error: 'Pdf niet gevonden' }, { status: 404 })
+    return NextResponse.redirect(link, { headers: { 'Cache-Control': 'no-store' } })
+  }
+  const status = sp.get('status') ?? 'te_verwerken'
+  if (!isStatus(status)) return NextResponse.json({ error: 'Onbekende status' }, { status: 400 })
+  try {
+    return NextResponse.json(await laadAankoopFacturen(admin, { status, zoek: sp.get('zoek') }), { headers: { 'Cache-Control': 'no-store' } })
+  } catch (e) {
+    return NextResponse.json({ error: safeMessage(e) }, { status: 500 })
+  }
+}
+
+export async function POST(req: NextRequest) {
+  const ik = await requireAdmin()
+  if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+  const admin = createAdminSupabaseClient()
+  const b = await req.json().catch(() => ({})) as { actie?: string; id?: string; status?: string }
+  try {
+    if (b.actie === 'ophalen') {
+      const rondes = await haalFacturenOp(admin, 60_000)
+      return NextResponse.json({ ok: true, rondes: rondes.map((r) => ({ mailbox: r.mailbox, nieuw: r.nieuw, fout: r.fout, klaar: r.klaar, overgeslagen: r.overgeslagen ?? null })) })
+    }
+    if (b.actie === 'status') {
+      if (!b.id || !UUID.test(b.id) || !isStatus(b.status)) return NextResponse.json({ error: 'Onvolledige vraag' }, { status: 400 })
+      const door = (ik.user_metadata?.first_name as string | undefined) || ik.email || null
+      const rij = await zetStatus(admin, b.id, b.status, door)
+      if (!rij) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
+      const meta = requestMeta(req)
+      await logAudit({ action: `aankoopfacturen.${b.status}`, entityType: 'aankoop_facturen', entityId: b.id, summary: `${rij.leverancier ?? rij.bestandsnaam}${rij.factuurnummer ? ` ${rij.factuurnummer}` : ''}: ${b.status}`.slice(0, 300), actorUserId: ik.id, actorEmail: ik.email ?? null, actorRole: 'admin', ip: meta.ip, userAgent: meta.userAgent })
+      return NextResponse.json({ ok: true, factuur: rij })
+    }
+    return NextResponse.json({ error: 'Onbekende actie' }, { status: 400 })
+  } catch (e) {
+    return NextResponse.json({ error: safeMessage(e) }, { status: 500 })
+  }
+}

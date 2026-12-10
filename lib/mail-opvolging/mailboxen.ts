@@ -40,3 +40,21 @@ export function mapPaden(lijst: { path: string; specialUse?: string }[]): { inbo
     ?? lijst.find((m) => /^(inbox[./])?(sent|sent items|sent messages|verzonden|verzonden items|verzonden berichten)$/i.test(m.path))?.path ?? null
   return { inbox, verzonden }
 }
+
+/**
+ * Mailboxen voor Aankoopfacturen (lib/aankoopfacturen): de gewone mailboxen
+ * hierboven die facturen ontvangen (info@nextgenmedia.be), plus een eigen
+ * factuurmailbox die enkel deze module leest:
+ *   IMAP_FACTUREN_USER=invoices@nextgenmedia.be  IMAP_FACTUREN_PASSWORD=…
+ * (IMAP_FACTUREN_HOST en _PORT optioneel, anders die van IMAP_HOST).
+ * Zo leest de mail-opvolging de facturenbus nooit.
+ */
+export function factuurMailboxen(isFactuurMailbox: (gebruiker: string) => boolean): Mailbox[] {
+  const uit = mailboxen().filter((m) => isFactuurMailbox(m.gebruiker))
+  const gebruiker = (process.env.IMAP_FACTUREN_USER ?? '').trim().toLowerCase()
+  const wachtwoord = process.env.IMAP_FACTUREN_PASSWORD ?? ''
+  const host = (process.env.IMAP_FACTUREN_HOST ?? '').trim() || (process.env.IMAP_HOST ?? '').trim()
+  const poort = Number(process.env.IMAP_FACTUREN_PORT ?? process.env.IMAP_PORT ?? 993) || 993
+  if (gebruiker && wachtwoord && host && !uit.some((m) => m.gebruiker === gebruiker)) uit.push({ gebruiker, host, poort, wachtwoord })
+  return uit
+}
