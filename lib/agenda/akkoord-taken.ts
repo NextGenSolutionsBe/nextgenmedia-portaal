@@ -74,10 +74,10 @@ export function lijstTekst(namen: string[]): string {
 /** Vandaag in Belgische tijd (JJJJ-MM-DD). */
 export const vandaagBrussel = (nu: Date = new Date()) => nu.toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
 
-/** Tegen wanneer: 17:00, of 23:00 als het pas na vijf uur binnenkomt (anders staat de taak meteen te laat). */
+/** Tegen wanneer: 17:00, of 23:59 als het pas na vijf uur binnenkomt (anders staat de taak meteen te laat). */
 export function deadlineUur(nu: Date = new Date()): string {
   const uur = Number(nu.toLocaleTimeString('en-GB', { timeZone: 'Europe/Brussels', hour: '2-digit', hour12: false }).slice(0, 2))
-  return uur >= 17 ? '23:00' : '17:00'
+  return uur >= 17 ? '23:59' : '17:00'
 }
 
 // ── Titel en beschrijving ───────────────────────────────────────────────────

@@ -126,5 +126,5 @@ test('vingerafdruk en deadline', () => {
   assert.equal(vingerafdruk('abc'), vingerafdruk('abc'))
   assert.notEqual(vingerafdruk('abc'), vingerafdruk('abd'))
   assert.equal(deadlineUur(new Date('2026-12-10T10:00:00Z')), '17:00') // 11u in Brussel
-  assert.equal(deadlineUur(new Date('2026-12-10T17:30:00Z')), '23:00') // 18u30 in Brussel
+  assert.equal(deadlineUur(new Date('2026-12-10T17:30:00Z')), '23:59') // 18u30 in Brussel
 })
