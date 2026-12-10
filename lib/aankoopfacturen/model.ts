@@ -166,7 +166,7 @@ export function viaInvoices(mailbox: string, ontvangers: unknown[], koppen: stri
 type ImapMap = { path: string; specialUse?: string; flags?: Set<string> | string[] }
 const OVERSLAAN_GEBRUIK = new Set(['\\Sent', '\\Drafts', '\\Trash', '\\All', '\\Flagged', '\\Important'])
 const OVERSLAAN_NAAM = /^(inbox[./])?(sent|sent items|sent messages|sent mail|verzonden|verzonden items|verzonden berichten|drafts|draft|concepten|trash|deleted|deleted items|deleted messages|prullenbak|verwijderd|verwijderde items|outbox|postvak uit|templates|sjablonen)$/i
-export const MAX_MAPPEN = 60
+export const MAX_MAPPEN = 150
 
 /** Volgorde na de Inbox: eerst Spam, dan mappen die naar facturen of boekhouding klinken, dan Archief, dan de rest alfabetisch. */
 function mapRang(m: ImapMap): number {
