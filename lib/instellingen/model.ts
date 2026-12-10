@@ -70,7 +70,7 @@ const SECTIE_VAN: Record<string, string> = {
   projecten: 'NextGenMedia',
   nextgensolutions: 'NextGenSolutions',
   ngs_levering: 'NextGenSolutions',
-  finance: 'Financieel', invoices: 'Financieel', vesting: 'Financieel', purchases: 'Financieel',
+  finance: 'Financieel', invoices: 'Financieel', vesting: 'Financieel', purchases: 'Financieel', aankoopfacturen: 'Financieel',
   founders: 'Klantapp', onze_partners: 'Klantapp', nieuwsbrieven: 'Klantapp', events: 'Klantapp',
   kantoor: 'Team & partners', werkopdrachten: 'Team & partners', partners: 'Team & partners', assignments: 'Team & partners', settlements: 'Team & partners',
   email: 'Overig', info: 'Overig',
@@ -90,7 +90,7 @@ const ESSENTIEEL = new Set(['invoices', 'contracts', 'purchases', 'werknemers', 
  * bevat dossiers, planning en beschikbaarheid van collega's: studenten en
  * werknemers werken in hun eigen omgeving (/team) en zien dit nooit.
  */
-const ENKEL_HOOFDBEHEERDERS = new Set(['personeel', 'algemene_contracten'])
+const ENKEL_HOOFDBEHEERDERS = new Set(['personeel', 'algemene_contracten', 'aankoopfacturen'])
 
 export const MODULE_INSTELLINGEN_KEY = 'instellingen'
 export const MODULE_WERKNEMERS_KEY = 'werknemers'

@@ -10534,3 +10534,70 @@ DO $$ BEGIN
     CREATE INDEX IF NOT EXISTS comments_created_idx ON community_inbox.comments (created_at DESC);
   END IF;
 END $$;
+
+-- ============================================================
+-- Aankoopfacturen (10 dec 2026): pdf's van leveranciers uit info@ en
+-- invoices@nextgenmedia.be, klaar om op te laden in Clearfacts.
+-- Enkel bijgevoegd. Terugdraaien: supabase/terugdraaien/aankoopfacturen.sql
+-- ============================================================
+CREATE TABLE IF NOT EXISTS public.aankoop_facturen (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  mailbox text NOT NULL,
+  message_id text NOT NULL,
+  bijlage_index int NOT NULL DEFAULT 0,
+  van_email text,
+  van_naam text,
+  onderwerp text,
+  ontvangen_op timestamptz NOT NULL,
+  pad text NOT NULL,
+  bestandsnaam text NOT NULL,
+  grootte int,
+  sha256 text NOT NULL,
+  sleutel text,
+  leverancier text,
+  omschrijving text,
+  factuurnummer text,
+  factuurdatum date,
+  vervaldatum date,
+  bedrag_incl numeric(12,2),
+  bedrag_excl numeric(12,2),
+  munt text DEFAULT 'EUR',
+  creditnota boolean NOT NULL DEFAULT false,
+  al_betaald boolean NOT NULL DEFAULT false,
+  zekerheid numeric,
+  via_invoices boolean NOT NULL DEFAULT false,
+  gelezen_op timestamptz,
+  lees_fout text,
+  status text NOT NULL DEFAULT 'te_verwerken' CHECK (status IN ('te_verwerken', 'verwerkt', 'geen_factuur')),
+  verwerkt_op timestamptz,
+  verwerkt_door text,
+  gedownload_op timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS aankoop_facturen_sha_uniek ON public.aankoop_facturen (sha256);
+CREATE UNIQUE INDEX IF NOT EXISTS aankoop_facturen_mail_uniek ON public.aankoop_facturen (message_id, bijlage_index);
+CREATE INDEX IF NOT EXISTS aankoop_facturen_status_idx ON public.aankoop_facturen (status, ontvangen_op DESC);
+CREATE INDEX IF NOT EXISTS aankoop_facturen_sleutel_idx ON public.aankoop_facturen (sleutel) WHERE sleutel IS NOT NULL;
+ALTER TABLE public.aankoop_facturen ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE IF NOT EXISTS public.aankoop_factuur_scan (
+  mailbox text PRIMARY KEY,
+  uidvalidity bigint,
+  laatste_uid bigint,
+  laatst_gelezen_op timestamptz,
+  fout text,
+  bezig_tot timestamptz
+);
+ALTER TABLE public.aankoop_factuur_scan ENABLE ROW LEVEL SECURITY;
+
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES ('aankoopfacturen', 'aankoopfacturen', false, 15728640, ARRAY['application/pdf'])
+ON CONFLICT (id) DO NOTHING;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron') AND NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'aankoopfacturen') THEN
+    PERFORM cron.schedule('aankoopfacturen', '*/10 * * * *', $job$ SELECT net.http_post( url := 'https://app.nextgenmedia.be/api/cron/aankoopfacturen', headers := jsonb_build_object( 'Content-Type', 'application/json', 'x-sync-secret', (SELECT waarde FROM public.cron_geheimen WHERE sleutel = 'klantmeetings') ), body := '{}'::jsonb, timeout_milliseconds := 115000 ); $job$);
+  END IF;
+END $$;
