@@ -567,6 +567,8 @@ export type RekeningRegel = {
   vennoten: Vennoot[]
   uitgave?: Uitgave
   extra?: BudgetExtra
+  /** Extra budget dat nog op het akkoord van alle drie wacht: staat in zijn maand, telt nog niet mee (bedrag erbij, saldo ongewijzigd). */
+  wacht?: boolean
 }
 
 const centen = (x: number) => Math.round(x * 100)
@@ -574,12 +576,12 @@ const volgendeMaand = (ym: string) => { const [j, m] = ym.split('-').map(Number)
 const RANG: Record<RekeningSoort, number> = { budget: 0, extra: 1, uitgave: 2 }
 
 /** Alle bewegingen, nieuwste eerst, met de stand na elke regel. `wie` = null: de drie samen. */
-export function rekeningOverzicht(d: { uitgaven: Uitgave[]; budget: Budget; huidigeMaand: string; extras?: BudgetExtra[]; extraAkkoorden?: ExtraAkkoord[]; totMaand?: string }, wie: Vennoot | null): RekeningRegel[] {
+export function rekeningOverzicht(d: { uitgaven: Uitgave[]; budget: Budget; huidigeMaand: string; extras?: BudgetExtra[]; extraAkkoorden?: ExtraAkkoord[]; totMaand?: string; metWachtend?: boolean }, wie: Vennoot | null): RekeningRegel[] {
   const wieLijst = wie ? [wie] : [...VENNOTEN]
   // Tot welke maand het maandbudget en extra budget meetellen: standaard deze
   // maand (het tegoed van vandaag), voor een vooruitblik een latere maand.
   const totMaand = d.totMaand && MAAND.test(d.totMaand) && d.totMaand > d.huidigeMaand ? d.totMaand : d.huidigeMaand
-  type Ruw = { r: Omit<RekeningRegel, 'bedrag' | 'saldo'>; c: number; volg: string }
+  type Ruw = { r: Omit<RekeningRegel, 'bedrag' | 'saldo'>; c: number; volg: string; telt?: boolean }
   const ruw: Ruw[] = []
 
   // Het maandbudget, op de 1e van elke maand vanaf de start tot en met deze maand.
@@ -591,11 +593,14 @@ export function rekeningOverzicht(d: { uitgaven: Uitgave[]; budget: Budget; huid
   }
 
   // Extra budget: enkel met het akkoord van alle drie, op de 1e van zijn maand (niet later dan deze maand).
+  // Met metWachtend ook wat nog op een akkoord wacht, als regel die (nog) niet meetelt.
   for (const e of d.extras ?? []) {
-    if (!extraTelt(e, d.extraAkkoorden ?? []) || e.maand > totMaand) continue
+    if (e.gearchiveerd_op || e.maand > totMaand) continue
+    const telt = extraTelt(e, d.extraAkkoorden ?? [])
+    if (!telt && !d.metWachtend) continue
     const voor = wieLijst.filter((v) => e.vennoten.includes(v))
     if (!voor.length) continue
-    ruw.push({ r: { sleutel: `extra:${e.id}`, soort: 'extra', datum: `${e.maand}-01`, titel: 'Extra budget', uitleg: e.reden || null, vennoten: voor, extra: e }, c: centen(e.bedrag) * voor.length, volg: e.created_at ?? '' })
+    ruw.push({ r: { sleutel: `extra:${e.id}`, soort: 'extra', datum: `${e.maand}-01`, titel: 'Extra budget', uitleg: e.reden || null, vennoten: voor, extra: e, ...(telt ? {} : { wacht: true }) }, c: centen(e.bedrag) * voor.length, volg: e.created_at ?? '', telt })
   }
 
   // Uitgaven (ook de betalingen van terugkerende uitgaven), gearchiveerd niet.
@@ -609,20 +614,58 @@ export function rekeningOverzicht(d: { uitgaven: Uitgave[]; budget: Budget; huid
 
   ruw.sort((a, b) => a.r.datum.localeCompare(b.r.datum) || RANG[a.r.soort] - RANG[b.r.soort] || a.volg.localeCompare(b.volg) || a.r.sleutel.localeCompare(b.r.sleutel))
   let saldo = 0
-  const uit: RekeningRegel[] = ruw.map(({ r, c }) => { saldo += c; return { ...r, bedrag: c / 100, saldo: saldo / 100 } })
+  const uit: RekeningRegel[] = ruw.map(({ r, c, telt }) => { if (telt !== false) saldo += c; return { ...r, bedrag: c / 100, saldo: saldo / 100 } })
   return uit.reverse()
 }
 
-export type RekeningPeriode = { regels: RekeningRegel[]; begin: number; bij: number; af: number; einde: number }
+export type RekeningPeriode = {
+  regels: RekeningRegel[]; begin: number; bij: number; af: number; einde: number
+  /** Extra budget in de periode dat nog op een akkoord wacht (telt niet in bij en einde). */
+  wacht: number
+}
 
 /** De regels van een periode (null = alles) met de stand bij het begin, wat erbij kwam, wat eraf ging en de stand op het einde. */
 export function rekeningIn(regels: RekeningRegel[], periode: Pick<Periode, 'van' | 'tot'> | null): RekeningPeriode {
   const van = periode?.van ?? '', tot = periode?.tot ?? '9999-12-31'
   const hier = regels.filter((r) => r.datum >= van && r.datum <= tot)
   const begin = regels.find((r) => r.datum < van)?.saldo ?? 0
-  const bijC = hier.reduce((s, r) => s + Math.max(0, centen(r.bedrag)), 0)
-  const afC = hier.reduce((s, r) => s - Math.min(0, centen(r.bedrag)), 0)
-  return { regels: hier, begin, bij: bijC / 100, af: afC / 100, einde: (centen(begin) + bijC - afC) / 100 }
+  const tellen = hier.filter((r) => !r.wacht)
+  const bijC = tellen.reduce((s, r) => s + Math.max(0, centen(r.bedrag)), 0)
+  const afC = tellen.reduce((s, r) => s - Math.min(0, centen(r.bedrag)), 0)
+  const wachtC = hier.filter((r) => r.wacht).reduce((s, r) => s + centen(r.bedrag), 0)
+  return { regels: hier, begin, bij: bijC / 100, af: afC / 100, einde: (centen(begin) + bijC - afC) / 100, wacht: wachtC / 100 }
+}
+
+/** De laatste dag van een maand (JJJJ-MM → JJJJ-MM-DD). */
+export function eindeVanMaand(ym: string): string {
+  const [j, m] = ym.split('-').map(Number)
+  return `${ym}-${String(laatsteDag(j, m)).padStart(2, '0')}`
+}
+
+/**
+ * Wat er in een maand vast afgaat aan terugkerende uitgaven (die niet geschrapt
+ * zijn), per vennoot of samen: het totaal en de omschrijvingen.
+ */
+export function vastInMaand(lijst: Terugkerend[], maand: string, wie: Vennoot | null): { totaal: number; namen: string[] } {
+  const van = `${maand}-01`, tot = eindeVanMaand(maand)
+  let c = 0
+  const namen: string[] = []
+  for (const t of lijst) {
+    if (t.gearchiveerd_op || (wie && t.vennoot !== wie)) continue
+    const n = betaaldata(t, tot).filter((d) => d >= van).length
+    if (!n) continue
+    c += centen(t.bedrag) * n
+    namen.push(t.omschrijving)
+  }
+  return { totaal: c / 100, namen }
+}
+
+/** Extra budget dat nog op een akkoord wacht voor een vennoot (of samen), tot en met een maand. */
+export function wachtendExtra(extras: BudgetExtra[], extraAkkoorden: ExtraAkkoord[], wie: Vennoot | null, totMaand: string): number {
+  const wieLijst = wie ? [wie] : [...VENNOTEN]
+  return extras
+    .filter((e) => !e.gearchiveerd_op && e.maand <= totMaand && !extraStand(e, extraAkkoorden).allen)
+    .reduce((s, e) => s + centen(e.bedrag) * wieLijst.filter((v) => e.vennoten.includes(v)).length, 0) / 100
 }
 
 export type VolgendeStorting = {
