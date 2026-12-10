@@ -10662,3 +10662,40 @@ CREATE TABLE IF NOT EXISTS public.aankoop_portalen (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE public.aankoop_portalen ENABLE ROW LEVEL SECURITY;
+
+-- Aankoopfacturen ronde 3 (10 dec 2026): alle mappen, twijfel, overgeslagen, doormailen naar Clearfacts.
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS leverancier_btw text;
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS map text;
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS twijfel boolean NOT NULL DEFAULT false;
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS clearfacts_status text;
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS clearfacts_op timestamptz;
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS clearfacts_adres text;
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS clearfacts_fout text;
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS clearfacts_pogingen integer NOT NULL DEFAULT 0;
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS clearfacts_bezig_tot timestamptz;
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS clearfacts_door text;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'aankoop_facturen_clearfacts_status_check') THEN
+    ALTER TABLE public.aankoop_facturen ADD CONSTRAINT aankoop_facturen_clearfacts_status_check CHECK (clearfacts_status IS NULL OR clearfacts_status IN ('bezig', 'verstuurd', 'fout'));
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS aankoop_facturen_clearfacts_idx ON public.aankoop_facturen (ontvangen_op) WHERE status = 'te_verwerken';
+
+CREATE TABLE IF NOT EXISTS public.aankoop_overgeslagen (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  mailbox text NOT NULL,
+  map text,
+  message_id text NOT NULL,
+  bestandsnaam text NOT NULL DEFAULT '',
+  van_email text,
+  van_naam text,
+  onderwerp text,
+  ontvangen_op timestamptz,
+  sha256 text,
+  reden text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS aankoop_overgeslagen_uniek ON public.aankoop_overgeslagen (mailbox, message_id, bestandsnaam);
+CREATE INDEX IF NOT EXISTS aankoop_overgeslagen_sha_idx ON public.aankoop_overgeslagen (sha256) WHERE sha256 IS NOT NULL;
+CREATE INDEX IF NOT EXISTS aankoop_overgeslagen_datum_idx ON public.aankoop_overgeslagen (ontvangen_op DESC);
+ALTER TABLE public.aankoop_overgeslagen ENABLE ROW LEVEL SECURITY;

@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { waitUntil } from '@vercel/functions'
 import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { isEntiteit, isEntiteitFilter, isRitme, isStatus } from '@/lib/aankoopfacturen/model'
 import { isBtwRegime } from '@/lib/aankoopfacturen/beroepskosten'
 import {
-  AankoopFout, bewaarPortaal, haalFacturenOp, laadAankoopFacturen, ontkoppelGmail, pdfLink, uploadLink, verbergPortaal, verwerkOpgeladen,
-  zetEntiteit, zetKostSoort, zetRegime, zetStatus,
+  AankoopFout, bewaarPortaal, haalFacturenOp, laadAankoopFacturen, laadOvergeslagen, ontkoppelGmail, pdfLink, stuurNaarClearfacts, uploadLink, verbergPortaal,
+  verwerkOpgeladen, zetClearfacts, zetEntiteit, zetKostSoort, zetRegime, zetStatus,
 } from '@/lib/aankoopfacturen/server'
 
 export const dynamic = 'force-dynamic'
@@ -15,10 +16,12 @@ export const maxDuration = 120
 const UUID = /^[0-9a-f-]{36}$/i
 
 /**
- * Aankoopfacturen (enkel zaakvoerders). GET = de lijst per status, of met
- * ?bestand=<id> een korte link naar de pdf (&download=1 = downloaden).
+ * Aankoopfacturen (enkel zaakvoerders). GET = de lijst per status, met
+ * ?bestand=<id> een korte link naar de pdf (&download=1 = downloaden), of met
+ * ?overgeslagen=1 de pdf's die gelezen en overgeslagen werden (30 dagen).
  * POST = afvinken / terugzetten / geen factuur, bedrijf of soort kiezen, opladen,
- * portalen, btw-regime, Gmail ontkoppelen, of "Nu ophalen" uit de mail.
+ * portalen, btw-regime, Gmail ontkoppelen, "Nu ophalen" uit de mail, een factuur
+ * naar Clearfacts mailen en de Clearfacts-instellingen.
  */
 export async function GET(req: NextRequest) {
   const ik = await requireAdmin()
@@ -31,6 +34,9 @@ export async function GET(req: NextRequest) {
     const link = await pdfLink(admin, bestand, sp.get('download') === '1')
     if (!link) return NextResponse.json({ error: 'Pdf niet gevonden' }, { status: 404 })
     return NextResponse.redirect(link, { headers: { 'Cache-Control': 'no-store' } })
+  }
+  if (sp.get('overgeslagen') === '1') {
+    return NextResponse.json({ overgeslagen: await laadOvergeslagen(admin) }, { headers: { 'Cache-Control': 'no-store' } })
   }
   const status = sp.get('status') ?? 'te_verwerken'
   const entiteit = sp.get('entiteit') ?? 'alle'
@@ -49,6 +55,8 @@ export async function POST(req: NextRequest) {
   const admin = createAdminSupabaseClient()
   const b = await req.json().catch(() => ({})) as Record<string, unknown>
   const door = (ik.user_metadata?.first_name as string | undefined) || ik.email || null
+  /** Mag deze factuur nu vanzelf naar Clearfacts (bedrijf gekozen, net opgeladen)? Na het antwoord, stil bij een fout. */
+  const misschienClearfacts = (fid: string) => waitUntil(stuurNaarClearfacts(admin, fid, { door: 'de app', auto: true }).catch(() => null))
   const id = typeof b.id === 'string' && UUID.test(b.id) ? b.id : null
   const log = async (action: string, entityId: string | null, summary: string) => {
     const meta = requestMeta(req)
@@ -71,6 +79,7 @@ export async function POST(req: NextRequest) {
       const rij = await zetEntiteit(admin, id, b.entiteit)
       if (!rij) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
       await log('entiteit', id, `${rij.leverancier ?? rij.bestandsnaam}: ${b.entiteit ?? 'nog te kiezen'}`)
+      if (b.entiteit) misschienClearfacts(id)
       return NextResponse.json({ ok: true, factuur: rij })
     }
     if (b.actie === 'soort') {
@@ -90,7 +99,10 @@ export async function POST(req: NextRequest) {
     }
     if (b.actie === 'opgeladen') {
       const uit = await verwerkOpgeladen(admin, String(b.pad ?? ''), String(b.naam ?? 'factuur.pdf').slice(0, 200), door)
-      if (uit.factuur) await log('opgeladen', uit.factuur.id, `${uit.factuur.leverancier ?? uit.factuur.bestandsnaam} opgeladen`)
+      if (uit.factuur) {
+        await log('opgeladen', uit.factuur.id, `${uit.factuur.leverancier ?? uit.factuur.bestandsnaam} opgeladen`)
+        misschienClearfacts(uit.factuur.id)
+      }
       return NextResponse.json({ ok: true, ...uit })
     }
     if (b.actie === 'portaal') {
@@ -104,6 +116,24 @@ export async function POST(req: NextRequest) {
       if (!id) return NextResponse.json({ error: 'Onvolledige vraag' }, { status: 400 })
       await verbergPortaal(admin, id)
       return NextResponse.json({ ok: true })
+    }
+    if (b.actie === 'clearfacts') {
+      if (!id) return NextResponse.json({ error: 'Onvolledige vraag' }, { status: 400 })
+      const r = await stuurNaarClearfacts(admin, id, { door: door ?? 'iemand', auto: false })
+      if (r.factuur) await log('clearfacts', id, `${r.factuur.leverancier ?? r.factuur.bestandsnaam}: ${r.ok ? 'doorgemaild naar Clearfacts' : `mislukt: ${r.fout ?? ''}`}`)
+      if (!r.ok) return NextResponse.json({ error: r.fout ?? 'Doorsturen mislukt', factuur: r.factuur ?? null }, { status: 409 })
+      return NextResponse.json({ ok: true, factuur: r.factuur })
+    }
+    if (b.actie === 'clearfacts-instelling') {
+      if (!isEntiteit(b.entiteit)) return NextResponse.json({ error: 'Onvolledige vraag' }, { status: 400 })
+      const clearfacts = await zetClearfacts(admin, b.entiteit, {
+        adres: b.adres === undefined ? undefined : (typeof b.adres === 'string' ? b.adres : null),
+        aan: typeof b.aan === 'boolean' ? b.aan : undefined,
+        belgisch: typeof b.belgisch === 'boolean' ? b.belgisch : undefined,
+      }, ik.email ?? null)
+      const c = clearfacts[b.entiteit]
+      await log('clearfacts_instelling', null, `${b.entiteit}: ${c.adres ?? 'geen adres'}, ${c.aan ? 'automatisch aan' : 'automatisch uit'}${c.belgisch ? ', ook Belgische leveranciers' : ''}`)
+      return NextResponse.json({ ok: true, clearfacts })
     }
     if (b.actie === 'gmail-ontkoppel') {
       const adres = String(b.adres ?? '').trim().toLowerCase()

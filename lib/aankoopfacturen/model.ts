@@ -3,9 +3,20 @@
 // Facturen van leveranciers komen binnen op info@nextgenmedia.be en
 // invoices@nextgenmedia.be. De app haalt de pdf uit de mail, laat de AI lezen
 // wat het is (leverancier, nummer, datum, vervaldatum, bedrag) en zet ze in
-// één lijst. Bram downloadt ze, laadt ze op in Clearfacts en vinkt ze af:
-// dan staan ze bij Verwerkt. De app stuurt nooit iets naar Clearfacts of naar
-// de leverancier.
+// één lijst. Facturen van de BV mailt de app door naar het aankoopadres van
+// Clearfacts (zie Clearfacts onderaan); de rest downloadt Bram en vinkt hij af.
+// De app stuurt nooit iets naar de leverancier.
+//
+// Gelezen: info@nextgenmedia.be en info@nextgensolutions.be (alle mappen
+// behalve Verzonden, Concepten en Prullenbak), invoices@, legal@ en gekoppelde
+// Gmails. Altijd alleen-lezen: de app opent een mailbox enkel om te kijken
+// (mails blijven ongelezen, niets wordt verplaatst of verwijderd) en toont
+// nooit een mail, enkel de pdf van een factuur.
+//
+// legal@ is gevoelig (contracten, juridische stukken): daar haalt de app een
+// mail enkel binnen als het onderwerp of de naam van de pdf op een factuur of
+// ereloonstaat lijkt. Al de rest wordt niet geopend, gaat niet naar de AI en
+// komt nergens in de app, ook niet bij Overgeslagen. Twijfel telt er niet.
 //
 // Twee soorten mail:
 //  · aan invoices@ (eigen mailbox, of een alias die in de inbox van info@
@@ -16,8 +27,12 @@
 
 import { isKostSoort } from './beroepskosten'
 
-export const FACTUUR_MAILBOXEN = ['info@nextgenmedia.be', 'invoices@nextgenmedia.be'] as const
+export const FACTUUR_MAILBOXEN = ['info@nextgenmedia.be', 'info@nextgensolutions.be', 'invoices@nextgenmedia.be', 'legal@nextgenmedia.be'] as const
+/** Mailboxen met gevoelige mail: enkel wat er duidelijk als factuur uitziet wordt geopend. */
+export const GEVOELIGE_MAILBOXEN = ['legal@nextgenmedia.be'] as const
 export const INVOICES_ADRES = 'invoices@nextgenmedia.be'
+/** Adressen die enkel voor facturen dienen (op elk eigen domein): elke pdf telt. */
+const FACTUURADRES = /^(invoices?|facturen|factuur|facturatie)@(nextgenmedia|nextgensolutions|nextgenagency)\.be$/
 export const EIGEN_DOMEINEN = ['nextgenmedia.be', 'nextgensolutions.be', 'nextgenagency.be']
 
 /** De eerste keer kijken we een maand terug. */
@@ -67,6 +82,16 @@ export type AankoopFactuur = {
   kost_soort_bron: string | null
   kost_uitleg: string | null
   btw_verlegd: boolean
+  leverancier_btw: string | null
+  /** Map in de mailbox waar de mail stond (leeg = Inbox). */
+  map: string | null
+  /** De AI twijfelde: nooit vanzelf naar Clearfacts. */
+  twijfel: boolean
+  clearfacts_status: ClearfactsStatus | null
+  clearfacts_op: string | null
+  clearfacts_adres: string | null
+  clearfacts_fout: string | null
+  clearfacts_pogingen: number
 }
 
 // ── Voor welk bedrijf ───────────────────────────────────────────────────────
@@ -115,6 +140,7 @@ const normEmail = (v: unknown): string => String(v ?? '').trim().toLowerCase()
 
 /** Leest deze mailbox facturen? */
 export const isFactuurMailbox = (gebruiker: string): boolean => (FACTUUR_MAILBOXEN as readonly string[]).includes(normEmail(gebruiker))
+export const isGevoeligeMailbox = (gebruiker: string): boolean => (GEVOELIGE_MAILBOXEN as readonly string[]).includes(normEmail(gebruiker))
 
 export const isEigenAdres = (email: unknown): boolean => {
   const e = normEmail(email)
@@ -127,9 +153,43 @@ export const isEigenAdres = (email: unknown): boolean => {
  * ontvangers of in Delivered-To / X-Original-To (een alias die in info@ landt).
  */
 export function viaInvoices(mailbox: string, ontvangers: unknown[], koppen: string): boolean {
-  if (normEmail(mailbox) === INVOICES_ADRES) return true
-  if (ontvangers.some((o) => normEmail(o) === INVOICES_ADRES)) return true
-  return /^(delivered-to|x-original-to|envelope-to|x-forwarded-to)\s*:.*invoices@nextgenmedia\.be/im.test(koppen)
+  if (FACTUURADRES.test(normEmail(mailbox))) return true
+  if (ontvangers.some((o) => FACTUURADRES.test(normEmail(o)))) return true
+  return /^(delivered-to|x-original-to|envelope-to|x-forwarded-to)\s*:.*\b(invoices?|facturen|factuur|facturatie)@(nextgenmedia|nextgensolutions|nextgenagency)\.be/im.test(koppen)
+}
+
+// ── Welke mappen ────────────────────────────────────────────────────────────
+// Niet enkel de Inbox: een regel of een collega kan een factuurmail naar een
+// map verplaatsen, en soms belandt hij in Spam. Verzonden, Concepten en de
+// Prullenbak lezen we niet.
+
+type ImapMap = { path: string; specialUse?: string; flags?: Set<string> | string[] }
+const OVERSLAAN_GEBRUIK = new Set(['\\Sent', '\\Drafts', '\\Trash', '\\All', '\\Flagged', '\\Important'])
+const OVERSLAAN_NAAM = /^(inbox[./])?(sent|sent items|sent messages|sent mail|verzonden|verzonden items|verzonden berichten|drafts|draft|concepten|trash|deleted|deleted items|deleted messages|prullenbak|verwijderd|verwijderde items|outbox|postvak uit|templates|sjablonen)$/i
+export const MAX_MAPPEN = 15
+
+/** De mappen om te lezen: eerst de Inbox, dan de rest (hoogstens MAX_MAPPEN). */
+export function leesMappen(lijst: ImapMap[]): { pad: string; inbox: boolean }[] {
+  const inbox = lijst.find((m) => m.specialUse === '\\Inbox')?.path ?? lijst.find((m) => m.path.toUpperCase() === 'INBOX')?.path ?? 'INBOX'
+  const vlaggen = (m: ImapMap) => (m.flags instanceof Set ? [...m.flags] : Array.isArray(m.flags) ? m.flags : []).map((f) => String(f).toLowerCase())
+  const rest = lijst
+    .filter((m) => m.path !== inbox)
+    .filter((m) => !(m.specialUse && OVERSLAAN_GEBRUIK.has(m.specialUse)))
+    .filter((m) => !OVERSLAAN_NAAM.test(m.path.trim()))
+    .filter((m) => !vlaggen(m).includes('\\noselect') && !vlaggen(m).includes('\\nonexistent'))
+    .map((m) => m.path)
+    .sort((a, b) => a.localeCompare(b))
+  return [{ pad: inbox, inbox: true }, ...rest.slice(0, MAX_MAPPEN - 1).map((pad) => ({ pad, inbox: false }))]
+}
+
+/** Sleutel van de bladwijzer: de Inbox houdt het adres zelf (zoals vroeger), een andere map "adres#map". */
+export const scanSleutel = (mailbox: string, pad: string, inbox: boolean): string => (inbox ? mailbox : `${mailbox}#${pad}`)
+
+/** Leesbare naam van een map: "INBOX.Facturen" wordt "Facturen", "Junk" wordt "Spam". */
+export function mapNaam(pad: string | null | undefined): string | null {
+  if (!pad) return null
+  const laatste = pad.split(/[./]/).filter(Boolean).pop() ?? pad
+  return /^(junk|spam|junk e-mail|ongewenste e-mail|bulk mail)$/i.test(laatste) ? 'Spam' : laatste
 }
 
 /** Nemen we deze mail mee? Info@ zonder eigen afzenders; invoices@ alles (ook een doorgestuurde mail van ons). */
@@ -158,6 +218,25 @@ export function heeftPdf(structuur: unknown): boolean {
   }
   return zoek(structuur as Deel, 0)
 }
+
+/** De bestandsnamen van de pdf's in een mail (uit de bodystructure, zonder de mail op te halen). */
+export function pdfNamen(structuur: unknown): string[] {
+  const uit: string[] = []
+  const zoek = (d: Deel | undefined, diepte: number) => {
+    if (!d || diepte > 8 || uit.length >= 10) return
+    const naam = d.dispositionParameters?.filename ?? d.parameters?.name ?? null
+    if (naam && isPdfDeel({ type: d.type, filename: naam })) uit.push(String(naam).slice(0, 200))
+    for (const c of d.childNodes ?? []) zoek(c, diepte + 1)
+  }
+  zoek(structuur as Deel, 0)
+  return uit
+}
+
+/**
+ * Mag de app een mail uit een gevoelige mailbox (legal@) openen? Enkel als het
+ * onderwerp of de naam van een pdf op een factuur of ereloonstaat lijkt.
+ */
+export const magGevoeligOpenen = (onderwerp: string | null | undefined, namen: string[]): boolean => lijktFactuurNaam(onderwerp, ...namen)
 
 /** Echt een pdf? (begint met %PDF, eventueel na een paar bytes rommel) */
 export function lijktPdf(buf: Uint8Array): boolean {
@@ -293,6 +372,22 @@ export function leesLezing(text: string): Lezing | null {
 /** Info@: enkel bewaren als de AI zeker genoeg is dat het een factuur aan ons is. */
 export const bewarenUitInfo = (l: Lezing | null): boolean => !!l && l.is_factuur && l.zekerheid >= 0.6
 
+/**
+ * Wat doen we met een pdf uit info@ of Gmail? Liever een twijfelgeval te veel
+ * dan een factuur te weinig: twijfel komt bij Te verwerken (met een zin), maar
+ * gaat nooit vanzelf naar Clearfacts. Al de rest komt bij Overgeslagen, zodat
+ * je kan nakijken dat er niets tussen de mazen viel.
+ */
+export function beslisPdf(l: Lezing | null, onderwerp: string | null, bestandsnaam: string | null): { soort: 'factuur' | 'twijfel' | 'overslaan'; reden: string } {
+  const naamLijkt = lijktFactuurNaam(onderwerp, bestandsnaam)
+  if (!l) return naamLijkt ? { soort: 'twijfel', reden: 'De pdf kon niet gelezen worden, maar lijkt een factuur. Kijk hem na.' } : { soort: 'overslaan', reden: 'Kon niet gelezen worden en lijkt geen factuur' }
+  const pct = `${Math.round(l.zekerheid * 100)}%`
+  if (l.is_factuur && l.zekerheid >= 0.6) return { soort: 'factuur', reden: '' }
+  if (l.is_factuur && l.zekerheid >= 0.3) return { soort: 'twijfel', reden: `De AI denkt dat dit een factuur is, maar is niet zeker (${pct}). Kijk hem na.` }
+  if (!l.is_factuur && l.zekerheid < 0.6 && naamLijkt) return { soort: 'twijfel', reden: `Lijkt een factuur, maar de AI twijfelt (${pct}). Kijk hem na.` }
+  return { soort: 'overslaan', reden: l.is_factuur ? `Factuur volgens de AI, maar te onzeker (${pct})` : `Geen factuur aan ons volgens de AI (${pct} zeker)` }
+}
+
 /** Bedrag zoals op het scherm: € 1.234,50 (of USD 20,00). */
 export function bedragTekst(n: number | null, munt: string | null): string | null {
   if (n === null || n === undefined) return null
@@ -306,7 +401,7 @@ export function bedragTekst(n: number | null, munt: string | null): string | nul
 
 /** Lijkt het op een factuur (onderwerp of bestandsnaam)? Enkel gebruikt als de AI de pdf niet kon openen. */
 export function lijktFactuurNaam(...teksten: (string | null | undefined)[]): boolean {
-  return teksten.some((t) => /factu|invoice|\binv[-_ ]?\d|rekening|facture|receipt|creditnota|credit[ -]?note|kwitantie|billing/i.test(String(t ?? '')))
+  return teksten.some((t) => /factu|invoice|\binv[-_ ]?\d|rekening|facture|receipt|creditnota|credit[ -]?note|kwitantie|billing|ereloon|erelonen|honorari|kostenstaat|staat van kosten|provisienota|debetnota|onkostennota|kostennota|fee note/i.test(String(t ?? '')))
 }
 
 /** Naam bij het downloaden: "Level27 - F2026-12345.pdf", anders de naam uit de mail. */
@@ -391,4 +486,88 @@ export function portaalStand(p: { naam: string; ritme: Ritme }, facturen: { leve
   if (dagen < 0) return { soort: 'ok', laatste, verwacht, dagenLaat: 0, tekst: `In orde · laatste ${kortDatum(laatste)}, volgende rond ${kortDatum(verwacht)}`, toon: 'groen' }
   if (dagen < 7) return { soort: 'binnenkort', laatste, verwacht, dagenLaat: dagen, tekst: `Factuur van rond ${kortDatum(verwacht)} nog niet binnen`, toon: 'geel' }
   return { soort: 'laat', laatste, verwacht, dagenLaat: dagen, tekst: `Factuur van rond ${kortDatum(verwacht)} ontbreekt al ${dagen} dagen`, toon: 'rood' }
+}
+
+// ── Clearfacts ──────────────────────────────────────────────────────────────
+// Clearfacts geeft elke administratie een eigen mailadres voor aankopen
+// (aankoop-<ondernemingsnummer>@<kantoor>.clearfacts.be). Een pdf die daar
+// binnenkomt, staat in de Inbox van die administratie. De app mailt een
+// factuur enkel door als zeker is voor welk bedrijf ze is, en nooit twee keer.
+//
+// Vanzelf enkel als:
+//  · het bedrijf zeker is (btw-nummer of naam op de factuur, of zelf gekozen);
+//  · er voor dat bedrijf een adres is en het doorsturen aan staat;
+//  · de mail binnenkwam nadat het doorsturen aanging (oudere facturen deed je zelf);
+//  · de AI niet twijfelde en de pdf leesbaar was;
+//  · de leverancier geen Belgisch btw-nummer heeft, tenzij je dat aanzet:
+//    Belgische leveranciers sturen sinds 2026 via Peppol, en de BV is op
+//    Peppol geregistreerd in Clearfacts. Zo'n factuur nog eens mailen = dubbel.
+// Met de hand ("Naar Clearfacts") kan elke factuur met een bedrijf en een adres.
+
+export type ClearfactsStatus = 'bezig' | 'verstuurd' | 'fout'
+export type ClearfactsInstelling = { adres: string | null; aan: boolean; vanaf: string | null; belgisch: boolean }
+export type ClearfactsInstellingen = Record<Entiteit, ClearfactsInstelling>
+export const CLEARFACTS_MAX_POGINGEN = 5
+const CLEARFACTS_LEEG: ClearfactsInstelling = { adres: null, aan: false, vanaf: null, belgisch: false }
+
+/** Enkel een adres van Clearfacts (…@….clearfacts.be): facturen gaan nooit naar een willekeurig adres. */
+export function clearfactsAdres(v: unknown): string | null {
+  const e = normEmail(v)
+  return /^[a-z0-9][a-z0-9._+-]{0,80}@([a-z0-9-]+\.){0,3}clearfacts\.be$/.test(e) ? e : null
+}
+
+export function leesClearfacts(v: unknown): ClearfactsInstellingen {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
+  const een = (x: unknown): ClearfactsInstelling => {
+    const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>
+    const adres = clearfactsAdres(r.adres)
+    const vanaf = typeof r.vanaf === 'string' && !isNaN(Date.parse(r.vanaf)) ? new Date(r.vanaf).toISOString() : null
+    return { adres, aan: !!adres && r.aan === true && !!vanaf, vanaf, belgisch: r.belgisch === true }
+  }
+  return { bv: o.bv ? een(o.bv) : { ...CLEARFACTS_LEEG }, eenmanszaak: o.eenmanszaak ? een(o.eenmanszaak) : { ...CLEARFACTS_LEEG } }
+}
+
+/** Belgisch btw-nummer van de leverancier (BE0…, BE1…)? */
+export function isBelgischeLeverancier(btw: unknown): boolean {
+  const s = String(btw ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+  return /^BE[01]\d{9}$/.test(s)
+}
+
+type ClearfactsRij = Pick<AankoopFactuur, 'status' | 'entiteit' | 'entiteit_bron' | 'ontvangen_op' | 'twijfel' | 'lees_fout' | 'leverancier_btw' | 'clearfacts_status' | 'clearfacts_pogingen'>
+
+/**
+ * Kan deze factuur naar Clearfacts (met de hand), en gaat ze vanzelf? Met een
+ * korte reden als ze niet vanzelf gaat (enkel als het iets zegt).
+ */
+export function clearfactsStand(f: ClearfactsRij, inst: ClearfactsInstellingen): { kan: boolean; auto: boolean; reden: string | null } {
+  if (f.status !== 'te_verwerken' || f.clearfacts_status === 'verstuurd') return { kan: false, auto: false, reden: null }
+  if (!f.entiteit) return { kan: false, auto: false, reden: 'Kies eerst het bedrijf' }
+  const i = inst[f.entiteit]
+  if (!i.adres) return { kan: false, auto: false, reden: f.entiteit === 'eenmanszaak' ? 'Nog geen Clearfacts-adres voor de eenmanszaak' : 'Nog geen Clearfacts-adres' }
+  const reden = ((): string | null => {
+    if (!i.aan || !i.vanaf) return null
+    if (f.ontvangen_op < i.vanaf) return null
+    if (f.twijfel || f.lees_fout) return 'Kijk eerst na of dit een factuur is'
+    if (isBelgischeLeverancier(f.leverancier_btw) && !i.belgisch) return 'Belgische leverancier: komt normaal via Peppol in Clearfacts'
+    if ((f.clearfacts_pogingen ?? 0) >= CLEARFACTS_MAX_POGINGEN) return 'Doorsturen lukte 5 keer niet'
+    return ''
+  })()
+  const auto = reden === '' && (f.entiteit_bron === 'btw' || f.entiteit_bron === 'naam' || f.entiteit_bron === 'hand')
+  return { kan: true, auto, reden: reden || null }
+}
+
+/** Onderwerp en tekst van de mail naar Clearfacts (de pdf zit als bijlage bij). */
+export function clearfactsMail(f: Pick<AankoopFactuur, 'leverancier' | 'factuurnummer' | 'factuurdatum' | 'bedrag_incl' | 'munt' | 'creditnota' | 'entiteit' | 'omschrijving'>): { onderwerp: string; tekst: string } {
+  const soort = f.creditnota ? 'Creditnota' : 'Aankoopfactuur'
+  const onderwerp = [soort, f.leverancier, f.factuurnummer].filter(Boolean).join(' ').slice(0, 200)
+  const regels = [
+    `${soort} voor ${entiteitLabel(f.entiteit) ?? 'ons bedrijf'}, doorgestuurd door de app van NextGen Agency.`,
+    '',
+    f.leverancier ? `Leverancier: ${f.leverancier}` : null,
+    f.factuurnummer ? `Nummer: ${f.factuurnummer}` : null,
+    f.factuurdatum ? `Datum: ${f.factuurdatum}` : null,
+    f.bedrag_incl !== null && f.bedrag_incl !== undefined ? `Bedrag: ${bedragTekst(f.bedrag_incl, f.munt)}` : null,
+    f.omschrijving ? `Omschrijving: ${f.omschrijving}` : null,
+  ].filter((r) => r !== null)
+  return { onderwerp, tekst: regels.join('\n') }
 }

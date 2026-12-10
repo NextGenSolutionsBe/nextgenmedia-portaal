@@ -43,18 +43,35 @@ export function mapPaden(lijst: { path: string; specialUse?: string }[]): { inbo
 
 /**
  * Mailboxen voor Aankoopfacturen (lib/aankoopfacturen): de gewone mailboxen
- * hierboven die facturen ontvangen (info@nextgenmedia.be), plus een eigen
- * factuurmailbox die enkel deze module leest:
+ * hierboven die facturen ontvangen (info@nextgenmedia.be, info@nextgensolutions.be),
+ * plus eigen mailboxen die enkel deze module leest, elk met een eigen
+ * wachtwoord in Vercel (nooit in code, databank of scherm):
  *   IMAP_FACTUREN_USER=invoices@nextgenmedia.be  IMAP_FACTUREN_PASSWORD=…
- * (IMAP_FACTUREN_HOST en _PORT optioneel, anders die van IMAP_HOST).
- * Zo leest de mail-opvolging de facturenbus nooit.
+ *   IMAP_LEGAL_USER=legal@nextgenmedia.be        IMAP_LEGAL_PASSWORD=…
+ * (_HOST en _PORT optioneel, anders die van IMAP_HOST).
+ * Zo leest de mail-opvolging de facturenbus en legal@ nooit.
  */
+export const EIGEN_FACTUUR_BRONNEN = ['IMAP_FACTUREN', 'IMAP_LEGAL'] as const
+
 export function factuurMailboxen(isFactuurMailbox: (gebruiker: string) => boolean): Mailbox[] {
   const uit = mailboxen().filter((m) => isFactuurMailbox(m.gebruiker))
-  const gebruiker = (process.env.IMAP_FACTUREN_USER ?? '').trim().toLowerCase()
-  const wachtwoord = process.env.IMAP_FACTUREN_PASSWORD ?? ''
-  const host = (process.env.IMAP_FACTUREN_HOST ?? '').trim() || (process.env.IMAP_HOST ?? '').trim()
-  const poort = Number(process.env.IMAP_FACTUREN_PORT ?? process.env.IMAP_PORT ?? 993) || 993
-  if (gebruiker && wachtwoord && host && !uit.some((m) => m.gebruiker === gebruiker)) uit.push({ gebruiker, host, poort, wachtwoord })
+  const hostBasis = (process.env.IMAP_HOST ?? '').trim()
+  const poortBasis = Number(process.env.IMAP_PORT ?? 993) || 993
+  for (const v of EIGEN_FACTUUR_BRONNEN) {
+    const gebruiker = (process.env[`${v}_USER`] ?? '').trim().toLowerCase()
+    const wachtwoord = process.env[`${v}_PASSWORD`] ?? ''
+    const host = (process.env[`${v}_HOST`] ?? '').trim() || hostBasis
+    const poort = Number(process.env[`${v}_PORT`] ?? poortBasis) || poortBasis
+    // Enkel een adres dat de module kent: een tikfout in Vercel opent nooit een andere mailbox.
+    if (gebruiker && wachtwoord && host && isFactuurMailbox(gebruiker) && !uit.some((m) => m.gebruiker === gebruiker)) uit.push({ gebruiker, host, poort, wachtwoord })
+  }
   return uit
+}
+
+/** Welke variabelen in Vercel een factuurmailbox koppelen (namen, nooit waarden). */
+export function koppelVariabelen(adres: string): string | null {
+  const a = adres.trim().toLowerCase()
+  if (a.startsWith('invoices@')) return 'IMAP_FACTUREN_USER en IMAP_FACTUREN_PASSWORD'
+  if (a.startsWith('legal@')) return 'IMAP_LEGAL_USER en IMAP_LEGAL_PASSWORD'
+  return null
 }

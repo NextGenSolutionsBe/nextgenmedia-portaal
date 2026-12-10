@@ -7,7 +7,9 @@ import {
 // Welke mailboxen en mails.
 assert.equal(isFactuurMailbox('INFO@nextgenmedia.be'), true)
 assert.equal(isFactuurMailbox('invoices@nextgenmedia.be'), true)
-assert.equal(isFactuurMailbox('info@nextgensolutions.be'), false)
+// Sinds 10 dec 2026 (op vraag) leest de app ook info@nextgensolutions.be voor facturen.
+assert.equal(isFactuurMailbox('info@nextgensolutions.be'), true)
+assert.equal(isFactuurMailbox('marco@nextgensolutions.be'), false)
 assert.equal(isEigenAdres('bram@nextgenmedia.be'), true)
 assert.equal(isEigenAdres('facturen@level27.be'), false)
 assert.equal(viaInvoices('invoices@nextgenmedia.be', [], ''), true)

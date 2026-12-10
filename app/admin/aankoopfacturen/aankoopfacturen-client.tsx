@@ -2,17 +2,18 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Ban, Check, Download, ExternalLink, Eye, FileText, Globe, Inbox, Loader2, Mail, Pencil, Plus, RefreshCw, RotateCcw, Search, Upload, X,
+  Ban, Check, ChevronDown, Download, ExternalLink, Eye, FileText, Globe, Inbox, Loader2, Mail, Pencil, Plus, RefreshCw, RotateCcw, Search, Send, Upload, X,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { zoekVeld } from '@/lib/zoekveld'
 import {
-  ENTITEITEN, RITMES, STATUSSEN, bedragTekst, vervalLabel,
-  type AankoopFactuur, type AankoopStatus, type Entiteit, type EntiteitFilter, type Portaal, type PortaalStand, type Ritme,
+  ENTITEITEN, RITMES, STATUSSEN, bedragTekst, clearfactsStand, mapNaam, vervalLabel,
+  type AankoopFactuur, type AankoopStatus, type ClearfactsInstellingen, type Entiteit, type EntiteitFilter, type Portaal, type PortaalStand, type Ritme,
 } from '@/lib/aankoopfacturen/model'
 import { BTW_REGIMES, KOST_SOORTEN, aftrekVoor, pctTekst, type BtwRegime, type Regimes } from '@/lib/aankoopfacturen/beroepskosten'
 
-type MailboxStand = { adres: string; gekoppeld: boolean; laatst_gelezen_op: string | null; fout: string | null }
+type MailboxStand = { adres: string; gekoppeld: boolean; laatst_gelezen_op: string | null; fout: string | null; mappen?: { naam: string; fout: string | null }[]; gevoelig?: boolean; koppelen?: string | null }
+type Overgeslagen = { id: string; mailbox: string; map: string | null; van_email: string | null; van_naam: string | null; onderwerp: string | null; bestandsnaam: string; ontvangen_op: string | null; reden: string }
 type GmailStand = { adres: string; laatst_gelezen_op: string | null; fout: string | null; gekoppeld_op: string | null }
 type PortaalMetStand = Portaal & { stand: PortaalStand }
 type Data = {
@@ -23,6 +24,8 @@ type Data = {
   gmails: GmailStand[]
   portalen: PortaalMetStand[]
   regimes: Regimes
+  clearfacts: ClearfactsInstellingen
+  overgeslagen: number
 }
 type Melding = { tekst: string; terug?: () => void; fout?: boolean }
 
@@ -149,6 +152,23 @@ export function AankoopfacturenClient({ begin, gmailMelding }: { begin: Data; gm
       const j = await post<{ factuur: AankoopFactuur }>({ actie: 'soort', id: f.id, soort })
       vervang(j.factuur)
     } catch (err) { vervang(f); meld({ tekst: err instanceof Error ? err.message : 'Niet gelukt.', fout: true }) }
+  }
+
+  const naarClearfacts = async (f: AankoopFactuur) => {
+    setBezig(f.id)
+    const naam = `${f.leverancier ?? f.van_naam ?? f.bestandsnaam}${f.factuurnummer ? ` ${f.factuurnummer}` : ''}`
+    try {
+      await post<{ factuur: AankoopFactuur }>({ actie: 'clearfacts', id: f.id })
+      setData((d) => ({
+        ...d,
+        facturen: d.facturen.filter((x) => x.id !== f.id),
+        tellers: { ...d.tellers, te_verwerken: Math.max(0, d.tellers.te_verwerken - 1), verwerkt: d.tellers.verwerkt + 1 },
+      }))
+      meld({ tekst: `${naam} is doorgemaild naar Clearfacts en staat bij Verwerkt.` })
+    } catch (e) {
+      meld({ tekst: `${naam}: ${e instanceof Error ? e.message : 'doorsturen lukte niet.'}`, fout: true })
+      void herlaad()
+    } finally { setBezig(null) }
   }
 
   const haalOp = async () => {
@@ -288,26 +308,28 @@ export function AankoopfacturenClient({ begin, gmailMelding }: { begin: Data; gm
       ) : (
         <ul className="space-y-2">
           {data.facturen.map((f) => (
-            <FactuurRij key={f.id} f={f} dag={dag} bezig={bezig === f.id} regimes={data.regimes}
+            <FactuurRij key={f.id} f={f} dag={dag} bezig={bezig === f.id} regimes={data.regimes} clearfacts={data.clearfacts}
               onZet={(s) => { void zet(f, s) }} onEntiteit={(e) => { void kiesEntiteit(f, e) }} onSoort={(s) => { void kiesSoort(f, s) }}
+              onClearfacts={() => { void naarClearfacts(f) }}
               onGedownload={() => setData((d) => ({ ...d, facturen: d.facturen.map((x) => (x.id === f.id ? { ...x, gedownload_op: new Date().toISOString() } : x)) }))} />
           ))}
         </ul>
       )}
 
-      <Bronnen data={data} onRegimes={(r) => setData((d) => ({ ...d, regimes: r }))} onKlaar={() => { void herlaad() }} meld={meld} />
+      <Bronnen data={data} onRegimes={(r) => setData((d) => ({ ...d, regimes: r }))} onClearfacts={(c) => setData((d) => ({ ...d, clearfacts: c }))} onKlaar={() => { void herlaad() }} meld={meld} />
     </div>
   )
 }
 
-function FactuurRij({ f, dag, bezig, regimes, onZet, onEntiteit, onSoort, onGedownload }: {
-  f: AankoopFactuur; dag: string; bezig: boolean; regimes: Regimes
-  onZet: (s: AankoopStatus) => void; onEntiteit: (e: Entiteit | null) => void; onSoort: (s: string) => void; onGedownload: () => void
+function FactuurRij({ f, dag, bezig, regimes, clearfacts, onZet, onEntiteit, onSoort, onClearfacts, onGedownload }: {
+  f: AankoopFactuur; dag: string; bezig: boolean; regimes: Regimes; clearfacts: ClearfactsInstellingen
+  onZet: (s: AankoopStatus) => void; onEntiteit: (e: Entiteit | null) => void; onSoort: (s: string) => void; onClearfacts: () => void; onGedownload: () => void
 }) {
+  const cf = clearfactsStand(f, clearfacts)
   const verval = f.status === 'te_verwerken' ? vervalLabel(f.vervaldatum, dag, f.al_betaald, f.factuurdatum) : null
   const titel = f.leverancier ?? f.van_naam ?? f.van_email ?? f.bestandsnaam
   const bedrag = bedragTekst(f.bedrag_incl, f.munt)
-  const herkomst = f.mailbox === 'opgeladen' ? `opgeladen${f.opgeladen_door ? ` door ${f.opgeladen_door}` : ''}` : `via ${f.mailbox.endsWith('@gmail.com') ? f.mailbox : `${f.mailbox.split('@')[0]}@`}`
+  const herkomst = f.mailbox === 'opgeladen' ? `opgeladen${f.opgeladen_door ? ` door ${f.opgeladen_door}` : ''}` : `via ${f.mailbox}${f.map ? ` (${mapNaam(f.map)})` : ''}`
   const aftrek = aftrekVoor(f.kost_soort, regimes[f.entiteit ?? 'bv'], { btwVerlegd: f.btw_verlegd })
   const bronEnt = f.entiteit_bron === 'btw' ? `Volgens het btw-nummer op de factuur${f.klant_btw ? ` (${f.klant_btw})` : ''}`
     : f.entiteit_bron === 'naam' ? `Volgens de naam op de factuur${f.klant_naam ? ` (${f.klant_naam})` : ''}`
@@ -354,7 +376,14 @@ function FactuurRij({ f, dag, bezig, regimes, onZet, onEntiteit, onSoort, onGedo
         )}
 
         {f.lees_fout && <p className="text-xs text-amber-700 mt-1">{f.lees_fout}</p>}
-        {f.status === 'verwerkt' && f.verwerkt_op && <p className="text-xs text-emerald-700 mt-1">In Clearfacts gezet {uur(f.verwerkt_op)}{f.verwerkt_door ? ` door ${f.verwerkt_door}` : ''}</p>}
+        {f.status === 'te_verwerken' && f.clearfacts_status === 'fout' && (
+          <p className="text-xs text-red-700 mt-1">Doormailen naar Clearfacts lukte niet{f.clearfacts_fout ? `: ${f.clearfacts_fout}` : ''}. Probeer opnieuw.</p>
+        )}
+        {f.status === 'te_verwerken' && f.clearfacts_status === 'bezig' && <p className="text-xs text-gray-500 mt-1">Wordt doorgemaild naar Clearfacts…</p>}
+        {f.status === 'te_verwerken' && cf.kan && cf.reden && !f.lees_fout && f.clearfacts_status !== 'fout' && <p className="text-xs text-gray-500 mt-1">Niet vanzelf doorgemaild. {cf.reden}.</p>}
+        {f.status === 'verwerkt' && f.clearfacts_status === 'verstuurd' && f.clearfacts_op
+          ? <p className="text-xs text-emerald-700 mt-1">Doorgemaild naar Clearfacts {uur(f.clearfacts_op)}{f.clearfacts_adres ? ` (${f.clearfacts_adres})` : ''}</p>
+          : f.status === 'verwerkt' && f.verwerkt_op && <p className="text-xs text-emerald-700 mt-1">In Clearfacts gezet {uur(f.verwerkt_op)}{f.verwerkt_door ? ` door ${f.verwerkt_door}` : ''}</p>}
       </div>
       <div className="flex flex-col items-end gap-2 shrink-0 w-full sm:w-auto">
         {bedrag && <span className="text-base font-semibold tabular-nums text-gray-900">{bedrag}</span>}
@@ -363,7 +392,13 @@ function FactuurRij({ f, dag, bezig, regimes, onZet, onEntiteit, onSoort, onGedo
           <a href={`${API}?bestand=${f.id}&download=1`} onClick={onGedownload} className="btn-secondary text-xs px-3 py-1.5" title={f.gedownload_op ? `Al gedownload op ${uur(f.gedownload_op)}` : 'Pdf downloaden'}>
             <Download className="h-3.5 w-3.5" />{f.gedownload_op ? 'Opnieuw' : 'Downloaden'}
           </a>
-          {f.status === 'te_verwerken' && (
+          {f.status === 'te_verwerken' && cf.kan && (
+            <button type="button" disabled={bezig || f.clearfacts_status === 'bezig'} onClick={onClearfacts} className="btn-primary text-xs px-3 py-1.5"
+              title={`De pdf mailen naar ${f.entiteit ? clearfacts[f.entiteit].adres ?? '' : ''}`}>
+              {bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}{f.clearfacts_status === 'fout' ? 'Opnieuw naar Clearfacts' : 'Naar Clearfacts'}
+            </button>
+          )}
+          {f.status === 'te_verwerken' && !cf.kan && (
             <button type="button" disabled={bezig} onClick={() => onZet('verwerkt')} className="btn-primary text-xs px-3 py-1.5" title="Afvinken: deze factuur zit in Clearfacts">
               {bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}In Clearfacts
             </button>
@@ -376,7 +411,14 @@ function FactuurRij({ f, dag, bezig, regimes, onZet, onEntiteit, onSoort, onGedo
           )}
         </div>
         {f.status === 'te_verwerken' && (
-          <button type="button" disabled={bezig} onClick={() => onZet('geen_factuur')} className="text-xs text-gray-400 hover:text-gray-700 inline-flex items-center gap-1"><Ban className="h-3 w-3" />Geen factuur</button>
+          <div className="flex items-center gap-3">
+            {cf.kan && (
+              <button type="button" disabled={bezig} onClick={() => onZet('verwerkt')} className="text-xs text-gray-400 hover:text-gray-700 inline-flex items-center gap-1" title="Afvinken zonder te mailen">
+                <Check className="h-3 w-3" />Staat er al in
+              </button>
+            )}
+            <button type="button" disabled={bezig} onClick={() => onZet('geen_factuur')} className="text-xs text-gray-400 hover:text-gray-700 inline-flex items-center gap-1"><Ban className="h-3 w-3" />Geen factuur</button>
+          </div>
         )}
       </div>
     </li>
@@ -462,7 +504,7 @@ function Portalen({ portalen, onOpladen, onKlaar, meld }: { portalen: PortaalMet
 }
 
 /** Onderaan: welke mailboxen en Gmails gelezen worden, en het btw-regime per bedrijf. */
-function Bronnen({ data, onRegimes, onKlaar, meld }: { data: Data; onRegimes: (r: Regimes) => void; onKlaar: () => void; meld: (m: Melding) => void }) {
+function Bronnen({ data, onRegimes, onClearfacts, onKlaar, meld }: { data: Data; onRegimes: (r: Regimes) => void; onClearfacts: (c: ClearfactsInstellingen) => void; onKlaar: () => void; meld: (m: Melding) => void }) {
   const zetRegime = async (e: Entiteit, regime: BtwRegime) => {
     try {
       const j = await post<{ regimes: Regimes }>({ actie: 'regime', entiteit: e, regime })
@@ -474,15 +516,29 @@ function Bronnen({ data, onRegimes, onKlaar, meld }: { data: Data; onRegimes: (r
     try { await post({ actie: 'gmail-ontkoppel', adres }); onKlaar() } catch (err) { meld({ tekst: err instanceof Error ? err.message : 'Niet gelukt.', fout: true }) }
   }
   return (
-    <div className="text-xs text-gray-500 space-y-3 pt-2">
+    <div className="text-xs text-gray-500 space-y-4 pt-2">
+      <ClearfactsBlok clearfacts={data.clearfacts} onClearfacts={onClearfacts} meld={meld} />
       <div className="space-y-0.5">
+        <p className="label-mono">Wat de app leest</p>
+        <p>Enkel lezen: mails blijven ongelezen, niets wordt verplaatst of verwijderd, en in de app open je nooit een mail, enkel de pdf van een factuur.</p>
         {data.mailboxen.map((m) => (
-          <p key={m.adres}>
-            <span className="label-mono">{m.adres}</span>{' '}
-            {!m.gekoppeld ? <>· geen eigen mailbox in de app; mails aan dit adres die in info@ binnenkomen tellen wel mee</>
-              : m.fout ? <span className="text-red-700">· {m.fout}</span>
-              : m.laatst_gelezen_op ? <>· gelezen {uur(m.laatst_gelezen_op)}</> : <>· wordt binnen 10 minuten voor het eerst gelezen</>}
-          </p>
+          <div key={m.adres}>
+            <p>
+              <span className="label-mono">{m.adres}</span>{' '}
+              {!m.gekoppeld ? <>· nog niet gekoppeld{m.koppelen ? <>: zet {m.koppelen} in Vercel</> : null}{m.adres.startsWith('invoices@') ? <>. Mails aan dit adres die in info@ binnenkomen tellen wel al mee</> : null}</>
+                : m.fout ? <span className="text-red-700">· {m.fout}</span>
+                : m.laatst_gelezen_op ? <>· gelezen {uur(m.laatst_gelezen_op)}</> : <>· wordt binnen 10 minuten voor het eerst gelezen</>}
+            </p>
+            {m.gekoppeld && (
+              <p className="pl-3 text-gray-400">
+                Inbox{(m.mappen ?? []).map((x) => (x.fout ? `, ${x.naam} (lukt niet)` : `, ${x.naam}`)).join('')}
+                {' '}· niet Verzonden, Concepten of Prullenbak
+              </p>
+            )}
+            {m.gevoelig && (
+              <p className="pl-3 text-gray-400">Gevoelige mailbox: enkel mails waarvan het onderwerp of de pdf op een factuur lijkt, worden geopend. Van de rest bewaart de app niets.</p>
+            )}
+          </div>
         ))}
         {data.gmails.map((g) => (
           <p key={g.adres} className="flex items-center gap-1.5 flex-wrap">
@@ -496,6 +552,7 @@ function Bronnen({ data, onRegimes, onKlaar, meld }: { data: Data; onRegimes: (r
           <Mail className="h-3.5 w-3.5" />{data.gmails.length ? 'Nog een Gmail koppelen' : 'Gmail koppelen (bv. nextgenmediabe@gmail.com)'}
         </a>
       </div>
+      <OvergeslagenLijst aantal={data.overgeslagen} />
       <div className="space-y-1">
         <p className="label-mono">Btw-regime</p>
         {ENTITEITEN.map((e) => (
@@ -508,6 +565,103 @@ function Bronnen({ data, onRegimes, onKlaar, meld }: { data: Data; onRegimes: (r
         ))}
         <p>Fiscaal en btw terug zijn een voorstel per soort kost, om aan de boekhouder door te geven. Die beslist.</p>
       </div>
+    </div>
+  )
+}
+
+/** Doormailen naar Clearfacts: per bedrijf het aankoopadres, automatisch aan of uit, en Belgische leveranciers ja of nee. */
+function ClearfactsBlok({ clearfacts, onClearfacts, meld }: { clearfacts: ClearfactsInstellingen; onClearfacts: (c: ClearfactsInstellingen) => void; meld: (m: Melding) => void }) {
+  const [adressen, setAdressen] = useState<Record<Entiteit, string>>({ bv: clearfacts.bv.adres ?? '', eenmanszaak: clearfacts.eenmanszaak.adres ?? '' })
+  const [bezig, setBezig] = useState<Entiteit | null>(null)
+  const zet = async (e: Entiteit, patch: { adres?: string; aan?: boolean; belgisch?: boolean }) => {
+    setBezig(e)
+    try {
+      const j = await post<{ clearfacts: ClearfactsInstellingen }>({ actie: 'clearfacts-instelling', entiteit: e, ...patch })
+      onClearfacts(j.clearfacts)
+      setAdressen((a) => ({ ...a, [e]: j.clearfacts[e].adres ?? '' }))
+    } catch (err) { meld({ tekst: err instanceof Error ? err.message : 'Niet gelukt.', fout: true }) } finally { setBezig(null) }
+  }
+  return (
+    <div className="space-y-2">
+      <p className="label-mono">Naar Clearfacts</p>
+      {ENTITEITEN.map((e) => {
+        const c = clearfacts[e.key]
+        const gewijzigd = adressen[e.key].trim().toLowerCase() !== (c.adres ?? '')
+        return (
+          <div key={e.key} className="rounded-xl border border-gray-200 bg-white px-3 py-2.5 space-y-2 text-gray-700">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-medium min-w-[150px]">{e.label}</span>
+              <input value={adressen[e.key]} onChange={(ev) => setAdressen((a) => ({ ...a, [e.key]: ev.target.value }))} placeholder={`aankoop-${e.cijfers}@kantoor.clearfacts.be`}
+                className="input-base text-xs py-1.5 flex-1 min-w-[240px]" inputMode="email" aria-label={`Clearfacts-adres voor aankopen van ${e.label}`} />
+              {gewijzigd && (
+                <button type="button" disabled={bezig === e.key} onClick={() => { void zet(e.key, { adres: adressen[e.key] }) }} className="btn-secondary text-xs px-3 py-1.5">
+                  {bezig === e.key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Bewaren
+                </button>
+              )}
+            </div>
+            {c.adres && (
+              <div className="flex items-center gap-4 flex-wrap">
+                <label className="inline-flex items-center gap-1.5">
+                  <input type="checkbox" checked={c.aan} disabled={bezig === e.key} onChange={(ev) => { void zet(e.key, { aan: ev.target.checked }) }} />
+                  Nieuwe facturen vanzelf doormailen{c.aan && c.vanaf ? ` (sinds ${datum(c.vanaf)})` : ''}
+                </label>
+                <label className="inline-flex items-center gap-1.5" title="Belgische leveranciers sturen sinds 2026 via Peppol. Staat jullie administratie op Peppol, dan komt hun factuur al vanzelf in Clearfacts.">
+                  <input type="checkbox" checked={c.belgisch} disabled={bezig === e.key || !c.aan} onChange={(ev) => { void zet(e.key, { belgisch: ev.target.checked }) }} />
+                  Ook Belgische leveranciers (komen normaal via Peppol)
+                </label>
+              </div>
+            )}
+          </div>
+        )
+      })}
+      <p>Enkel facturen waarvan zeker is voor welk bedrijf ze zijn. Twijfelgevallen en oudere facturen stuur je met de knop Naar Clearfacts. Een factuur gaat nooit twee keer.</p>
+    </div>
+  )
+}
+
+/** De pdf's die de app las maar niet bewaarde: om na te kijken dat er geen factuur tussen zat. */
+function OvergeslagenLijst({ aantal }: { aantal: number }) {
+  const [open, setOpen] = useState(false)
+  const [lijst, setLijst] = useState<Overgeslagen[] | null>(null)
+  const [fout, setFout] = useState<string | null>(null)
+  const openen = async () => {
+    const nieuw = !open
+    setOpen(nieuw)
+    if (!nieuw || lijst) return
+    try {
+      const r = await fetch(`${API}?overgeslagen=1`, { cache: 'no-store' })
+      const j = await r.json().catch(() => null)
+      if (!r.ok || !j) throw new Error(j?.error ?? 'Niet gelukt.')
+      setLijst(j.overgeslagen as Overgeslagen[])
+    } catch (e) { setFout(e instanceof Error ? e.message : 'Niet gelukt.') }
+  }
+  return (
+    <div className="space-y-1">
+      <button type="button" onClick={() => { void openen() }} className="inline-flex items-center gap-1.5 font-medium text-gray-700 hover:text-gray-900" aria-expanded={open}>
+        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? '' : '-rotate-90'}`} />
+        Overgeslagen pdf&apos;s<span className="tabular-nums text-gray-500">{aantal}</span><span className="font-normal text-gray-500">de voorbije 30 dagen</span>
+      </button>
+      {open && (
+        <div className="space-y-1.5 pl-5">
+          <p>Pdf&apos;s uit de mail die volgens de app geen factuur aan ons zijn. Zit er toch een factuur tussen, sleep de pdf dan op deze pagina.</p>
+          {fout && <p className="text-red-700">{fout}</p>}
+          {!lijst && !fout && <p className="flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" />Laden…</p>}
+          {lijst && lijst.length === 0 && <p>Niets overgeslagen.</p>}
+          {lijst && lijst.length > 0 && (
+            <ul className="divide-y divide-gray-100 rounded-xl border border-gray-200 bg-white">
+              {lijst.map((o) => (
+                <li key={o.id} className="px-3 py-2">
+                  <p className="text-gray-800"><span className="font-medium">{o.van_naam ?? o.van_email ?? 'Onbekende afzender'}</span>{o.onderwerp ? ` · ${o.onderwerp}` : ''}</p>
+                  <p className="text-gray-500">
+                    {[o.bestandsnaam || null, o.ontvangen_op ? datum(o.ontvangen_op) : null, `${o.mailbox}${o.map ? ` (${o.map})` : ''}`].filter(Boolean).join(' · ')}
+                    {' · '}<span className="text-gray-700">{o.reden}</span>
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </div>
   )
 }
