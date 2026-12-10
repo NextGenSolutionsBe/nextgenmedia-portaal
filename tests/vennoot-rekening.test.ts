@@ -3,7 +3,7 @@
 // Uitvoeren: npx tsx tests/vennoot-rekening.test.ts
 import assert from 'node:assert/strict'
 import {
-  VENNOTEN, budgetVan, extraTekst, periodeOpties, periodeVan, rekeningIn, rekeningOverzicht, standPerVennoot, terugkerendeUitgaven, volgendeStorting,
+  VENNOTEN, budgetVan, eindeVanMaand, extraTekst, periodeOpties, periodeVan, rekeningIn, rekeningOverzicht, standPerVennoot, terugkerendeUitgaven, vastInMaand, volgendeStorting, wachtendExtra,
   type Budget, type BudgetExtra, type ExtraAkkoord, type Terugkerend, type Uitgave, type Vennoot,
 } from '../lib/vennoot-uitgaven'
 
@@ -235,6 +235,53 @@ test('vooruitblik: latere maanden in de keuze, budget en extra budget van later 
   assert.equal(feb.bij, 250 + 200)
   assert.equal(feb.af, 89)
   assert.equal(feb.einde, 561 + 450 - 89)
+})
+
+test('Extra budget dat op akkoord wacht: staat in zijn maand, telt niet mee in bijgekomen of de stand', () => {
+  const budget = { maandbudget: 250, start_maand: '2026-11' }
+  const dec = ex({ id: 'dec', vennoten: ['bram'], maand: '2026-12', bedrag: 215.62 })
+  const jan = ex({ id: 'jan', vennoten: ['bram'], maand: '2027-01', bedrag: 350.9 })
+  const ok = ex({ id: 'ok', vennoten: ['bram'], maand: '2026-12', bedrag: 100 })
+  const ak = alleDrie(ok)
+  const zonder = rekeningOverzicht({ uitgaven: [], budget, huidigeMaand: '2026-12', extras: [dec, jan, ok], extraAkkoorden: ak }, 'bram')
+  const met = rekeningOverzicht({ uitgaven: [], budget, huidigeMaand: '2026-12', extras: [dec, jan, ok], extraAkkoorden: ak, metWachtend: true }, 'bram')
+  // Het saldo verandert niet door wat wacht.
+  assert.equal(zonder[0].saldo, 600); assert.equal(met[0].saldo, 600)
+  assert.equal(met.filter((r) => r.wacht).length, 1, 'januari valt nog buiten deze maand')
+  const d = rekeningIn(met, periodeVan('maand', '2026-12'))
+  assert.deepEqual({ bij: d.bij, wacht: d.wacht, einde: d.einde }, { bij: 350, wacht: 215.62, einde: 600 })
+  // Vooruit naar januari: het wachtende extra budget van januari staat er, telt niet.
+  const vooruit = rekeningOverzicht({ uitgaven: [], budget, huidigeMaand: '2026-12', extras: [dec, jan, ok], extraAkkoorden: ak, metWachtend: true, totMaand: '2027-01' }, 'bram')
+  const j = rekeningIn(vooruit, periodeVan('maand', '2027-01'))
+  assert.deepEqual({ begin: j.begin, bij: j.bij, wacht: j.wacht, einde: j.einde }, { begin: 600, bij: 250, wacht: 350.9, einde: 850 })
+  // Februari: niets van december of januari.
+  const feb = rekeningIn(rekeningOverzicht({ uitgaven: [], budget, huidigeMaand: '2026-12', extras: [dec, jan, ok], extraAkkoorden: ak, metWachtend: true, totMaand: '2027-02' }, 'bram'), periodeVan('maand', '2027-02'))
+  assert.equal(feb.wacht, 0); assert.equal(feb.regels.length, 1)
+  // Marco staat op geen enkel extra budget.
+  assert.equal(rekeningOverzicht({ uitgaven: [], budget, huidigeMaand: '2026-12', extras: [dec, jan], extraAkkoorden: [], metWachtend: true }, 'marco').some((r) => r.wacht), false)
+  // Geschrapt telt nooit, ook niet als wachtend.
+  assert.equal(rekeningOverzicht({ uitgaven: [], budget, huidigeMaand: '2026-12', extras: [{ ...dec, gearchiveerd_op: 'x' }], extraAkkoorden: [], metWachtend: true }, 'bram').some((r) => r.soort === 'extra'), false)
+  assert.equal(wachtendExtra([dec, jan, ok], ak, 'bram', '2026-12'), 215.62)
+  assert.equal(wachtendExtra([dec, jan, ok], ak, 'bram', '2027-01'), 566.52)
+  assert.equal(wachtendExtra([dec, jan, ok], ak, 'chiara', '2027-01'), 0)
+})
+
+test('Terugkerend: wat er in een maand vast afgaat, en de laatste dag van een maand', () => {
+  assert.equal(eindeVanMaand('2026-12'), '2026-12-31')
+  assert.equal(eindeVanMaand('2027-02'), '2027-02-28')
+  assert.equal(eindeVanMaand('2028-02'), '2028-02-29')
+  const lease = tk({ vennoot: 'bram', omschrijving: 'Lease fiets', bedrag: 89, start_datum: '2026-09-15' })
+  const jaar = tk({ id: 't2', vennoot: 'bram', omschrijving: 'Verzekering', bedrag: 120, frequentie: 'jaar', start_datum: '2026-03-01' })
+  const gestopt = tk({ id: 't3', vennoot: 'bram', bedrag: 10, start_datum: '2026-01-05', eind_datum: '2026-11-30' })
+  const weg = tk({ id: 't4', vennoot: 'bram', bedrag: 999, gearchiveerd_op: 'x' })
+  assert.deepEqual(vastInMaand([lease, jaar, gestopt, weg], '2026-12', 'bram'), { totaal: 89, namen: ['Lease fiets'] })
+  assert.deepEqual(vastInMaand([lease, jaar, gestopt, weg], '2027-03', 'bram'), { totaal: 209, namen: ['Lease fiets', 'Verzekering'] })
+  assert.equal(vastInMaand([lease], '2026-12', 'marco').totaal, 0)
+  assert.equal(vastInMaand([lease], '2026-08', null).totaal, 0, 'voor de start')
+  // De betaling van deze maand telt al mee in het tegoed van vandaag als je tot het einde van de maand rekent.
+  const budget = { maandbudget: 250, start_maand: '2026-12' }
+  const s = standPerVennoot(terugkerendeUitgaven([{ ...lease, start_datum: '2026-12-20' }], eindeVanMaand('2026-12')), budget, periodeVan('maand', '2026-12'), '2026-12').find((x) => x.vennoot === 'bram')!
+  assert.equal(s.tegoed, 161)
 })
 
 console.log(`\n${n} tests geslaagd\n`)

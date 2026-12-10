@@ -7,8 +7,8 @@ import { Archive, Check, ChevronLeft, ChevronRight, PiggyBank, Plus, RotateCcw, 
 import { RegelsKaart, RegelsKnop, RegelsVenster, type RegelsBegin } from '@/components/admin/regels-akkoord'
 import type { RegelsData } from '@/lib/regels-akkoord'
 import {
-  FREQ, STANDAARD_REGELS, VENNOTEN, budgetVan, namenLijst, wieBetrokken, openAkkoorden, openAkkoordenTekst, periodeOpties, periodeVan, rekeningIn, rekeningOverzicht,
-  standPerVennoot, terugkerendeUitgaven, uitgavenIn, verschuif, volgendeStorting,
+  FREQ, STANDAARD_REGELS, VENNOTEN, budgetVan, eindeVanMaand, maandLabel, namenLijst, wieBetrokken, openAkkoorden, openAkkoordenTekst, periodeOpties, periodeVan, rekeningIn, rekeningOverzicht,
+  standPerVennoot, terugkerendeUitgaven, uitgavenIn, vastInMaand, verschuif, volgendeStorting, wachtendExtra,
   type BudgetExtra, type Periode, type PeriodeSoort, type RekeningRegel, type Terugkerend, type Uitgave, type Vennoot,
 } from '@/lib/vennoot-uitgaven'
 import type { VennotenData } from '@/lib/vennoot-uitgaven-server'
@@ -16,7 +16,7 @@ import { SchrapVenster, dag, eur, eurKort, maand, post } from './gedeeld'
 import { ExtraBudgetKaart, ExtraVenster, extraTeTonen } from './extra-budget'
 import { TerugkerendKaart } from './terugkerend'
 import { UitgaveVenster, type Soort } from './uitgave-venster'
-import { PeriodeTegels, RekeningLijst } from './rekening'
+import { RICHTINGEN, RekeningLijst, Samenvatting, inRichting, type Richting } from './rekening'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 
 type Open =
@@ -32,13 +32,12 @@ const kortDag = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('nl
 
 /**
  * Uitgaven vennoten, als een rekening. Bovenaan per vennoot wat er nu
- * beschikbaar is en wat er de volgende 1e bijkomt. Daaronder het
- * rekeningoverzicht: elke storting (maandbudget, goedgekeurd extra budget) en
- * elke uitgave met de stand erna, voor één vennoot of de drie samen, met
- * Alles, Maand, Kwartaal of Jaar en voor die periode de stand bij het begin,
- * wat erbij kwam, wat eraf ging en de stand op het einde. "+ Uitgave" is
- * eenmalig (met bonnetje) of terugkerend; "Extra budget" telt pas als alle
- * drie akkoord gaven.
+ * beschikbaar is (de vaste uitgaven van deze maand al afgetrokken), wat er de
+ * volgende 1e bijkomt en wat er dan vast afgaat. Daaronder per periode één
+ * lijst met alles wat erbij kwam en eraf ging, door elkaar of gefilterd, met
+ * bovenaan enkel bijgekomen, uitgegeven en de stand op het einde. Een latere
+ * maand is een vooruitblik. Extra budget staat in zijn eigen maand; wat nog op
+ * een akkoord wacht staat er ook, maar telt pas als alle drie akkoord gaven.
  */
 export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoordFilter = false }: { data: VennotenData; vandaag: string; beginVennoot: Vennoot | null; regelsOpen: boolean; akkoordFilter?: boolean }) {
   const router = useRouter()
@@ -52,11 +51,13 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
   const [regels, setRegels] = useState<RegelsBegin | null>(regelsOpen ? 'bekijk' : null)
   const [enkelWacht, setEnkelWacht] = useState(akkoordFilter)
   const [akkoordBezig, setAkkoordBezig] = useState<string | null>(null)
+  const [richting, setRichting] = useState<Richting>('alles')
   const klaar = (melding: string) => { setOpen(null); toast.success(melding); router.refresh() }
 
-  // De betalingen van terugkerende uitgaven tot vandaag tellen als gewone uitgaven.
+  // De betalingen van terugkerende uitgaven tellen als gewone uitgaven, die van
+  // deze maand al vanaf de 1e (ook als ze later in de maand vallen): dat geld is al weg.
   const terugMap = useMemo(() => new Map(data.terugkerend.map((t) => [t.id, t])), [data.terugkerend])
-  const alleUitgaven = useMemo(() => [...data.uitgaven, ...terugkerendeUitgaven(data.terugkerend, vandaag)], [data.uitgaven, data.terugkerend, vandaag])
+  const alleUitgaven = useMemo(() => [...data.uitgaven, ...terugkerendeUitgaven(data.terugkerend, eindeVanMaand(huidigeMaand))], [data.uitgaven, data.terugkerend, huidigeMaand])
   const mijnOpen = useMemo(() => (data.ik ? openAkkoorden(data, data.ik) : null), [data])
   const mijnWacht = useMemo(() => new Set((mijnOpen?.uitgaven ?? []).map((u) => u.id)), [mijnOpen])
 
@@ -64,32 +65,35 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
     setAkkoordBezig(u.id)
     try { await post({ actie: 'akkoord', id: u.id }); klaar('Akkoord gegeven.') } catch (e) { toast.error(e instanceof Error ? e.message : 'Akkoord mislukt') } finally { setAkkoordBezig(null) }
   }
+  const geefExtraAkkoord = async (e: BudgetExtra) => {
+    setAkkoordBezig(e.id)
+    try { await post({ actie: 'extra.akkoord', id: e.id }); klaar('Akkoord gegeven.') } catch (x) { toast.error(x instanceof Error ? x.message : 'Akkoord mislukt') } finally { setAkkoordBezig(null) }
+  }
 
   const budget = useMemo(() => budgetVan(data.regels, data.uitgaven, huidigeMaand), [data.regels, data.uitgaven, huidigeMaand])
   const alles = soort === 'alles'
   // Het tegoed van vandaag per vennoot (de periode doet hier niet ter zake).
   const stand = useMemo(() => standPerVennoot(alleUitgaven, budget, periodeVan('maand', huidigeMaand), huidigeMaand, data.extras, data.extraAkkoorden), [alleUitgaven, budget, huidigeMaand, data.extras, data.extraAkkoorden])
-  const rekening = useMemo(() => rekeningOverzicht({ uitgaven: alleUitgaven, budget, huidigeMaand, extras: data.extras, extraAkkoorden: data.extraAkkoorden }, vennoot), [alleUitgaven, budget, huidigeMaand, data.extras, data.extraAkkoorden, vennoot])
+  const rekening = useMemo(() => rekeningOverzicht({ uitgaven: alleUitgaven, budget, huidigeMaand, extras: data.extras, extraAkkoorden: data.extraAkkoorden, metWachtend: true }, vennoot), [alleUitgaven, budget, huidigeMaand, data.extras, data.extraAkkoorden, vennoot])
   // Een latere periode = vooruitblik: maandbudget, goedgekeurd extra budget en de
   // betalingen van terugkerende uitgaven die gepland staan tot het einde ervan.
   const vooruit = !alles && periode.van > vandaag
   const rekeningVooruit = useMemo(() => {
     if (!vooruit) return null
     const uitgaven = [...data.uitgaven, ...terugkerendeUitgaven(data.terugkerend, periode.tot)]
-    return rekeningOverzicht({ uitgaven, budget, huidigeMaand, totMaand: periode.maanden[periode.maanden.length - 1], extras: data.extras, extraAkkoorden: data.extraAkkoorden }, vennoot)
+    return rekeningOverzicht({ uitgaven, budget, huidigeMaand, totMaand: periode.maanden[periode.maanden.length - 1], extras: data.extras, extraAkkoorden: data.extraAkkoorden, metWachtend: true }, vennoot)
   }, [vooruit, data.uitgaven, data.terugkerend, periode, budget, huidigeMaand, data.extras, data.extraAkkoorden, vennoot])
   const per = useMemo(() => rekeningIn(rekeningVooruit ?? rekening, alles ? null : periode), [rekeningVooruit, rekening, alles, periode])
-  const zichtbaar = useMemo(() => (enkelWacht ? per.regels.filter((r) => r.uitgave && mijnWacht.has(r.uitgave.id)) : per.regels), [per.regels, enkelWacht, mijnWacht])
+  const zichtbaar = useMemo(() => (enkelWacht ? per.regels.filter((r) => r.uitgave && mijnWacht.has(r.uitgave.id)) : per.regels.filter((r) => inRichting(r, richting))), [per.regels, enkelWacht, mijnWacht, richting])
   const archiefLijst = useMemo(() => uitgavenIn(data.uitgaven, alles ? null : periode, vennoot, true), [data.uitgaven, alles, periode, vennoot])
   const regelsData: RegelsData = { versie: data.regels, handtekeningen: data.handtekeningen, namen: data.namen, ik: data.ik }
   const label = alles ? 'alle periodes' : periode.label
-  const loopt = alles || periode.maanden.includes(huidigeMaand)
 
   // De periodes om uit te kiezen: van de eerste uitgave (of de start van het budget) tot nu.
   const eersteMaand = useMemo(() => [budget.start_maand, ...alleUitgaven.map((u) => u.datum.slice(0, 7))].sort()[0] ?? null, [budget.start_maand, alleUitgaven])
-  // En vooruit: een jaar verder, of tot de laatste maand met extra budget als die later valt.
+  // En vooruit: twee jaar verder, of tot de laatste maand met extra budget als die later valt.
   const laatsteMaand = useMemo(() => {
-    const jaarVerder = verschuif(periodeVan('maand', huidigeMaand), 12).ref
+    const jaarVerder = verschuif(periodeVan('maand', huidigeMaand), 24).ref
     return [jaarVerder, ...data.extras.filter((e) => !e.gearchiveerd_op).map((e) => e.maand)].sort().pop() ?? jaarVerder
   }, [huidigeMaand, data.extras])
   const opties = useMemo(() => {
@@ -134,10 +138,14 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
         <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 flex items-center gap-3 flex-wrap">
           <span className="flex-1 min-w-[200px]"><b className="font-semibold">{openAkkoordenTekst(mijnOpen)} {mijnOpen.totaal === 1 ? 'wacht' : 'wachten'} op jouw akkoord.</b> Kijk na en druk op Akkoord, zo is er achteraf geen discussie.</span>
           {mijnWacht.size > 0 && (
-            <button type="button" onClick={() => { const aan = !enkelWacht; setEnkelWacht(aan); setArchief(false); if (aan) { setSoort('alles'); setVennoot(null) } }} className="btn-secondary text-sm">
+            <button type="button" onClick={() => { const aan = !enkelWacht; setEnkelWacht(aan); setArchief(false); if (aan) { setSoort('alles'); setVennoot(null); setRichting('alles') } }} className="btn-secondary text-sm">
               {enkelWacht ? 'Alles tonen' : 'Toon enkel die uitgaven'}
             </button>
           )}
+          {mijnOpen.extras.length > 0 && (() => {
+            const m = [...mijnOpen.extras].sort((a, b) => a.maand.localeCompare(b.maand))[0].maand
+            return <button type="button" onClick={() => { kiesMaand(m); setVennoot(null); setEnkelWacht(false); setArchief(false); setRichting('alles') }} className="btn-secondary text-sm">Extra budget van {maandLabel(m)} bekijken</button>
+          })()}
         </div>
       )}
 
@@ -147,6 +155,8 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
           const aan = vennoot === s.vennoot
           const volgende = volgendeStorting(budget, huidigeMaand, data.extras, data.extraAkkoorden, s.vennoot)
           const erbij = volgende.budget + volgende.extra
+          const vast = vastInMaand(data.terugkerend, volgende.maand, s.vennoot)
+          const wacht = wachtendExtra(data.extras, data.extraAkkoorden, s.vennoot, huidigeMaand)
           return (
             <button key={s.vennoot} type="button" onClick={() => { setVennoot(aan ? null : s.vennoot); setEnkelWacht(false) }} aria-pressed={aan}
               className={`card-base !p-3 sm:!p-5 text-left space-y-1.5 sm:space-y-2 transition min-w-0 ${aan ? 'ring-2 ring-gray-900' : 'hover:border-gray-300'}`}>
@@ -165,9 +175,13 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
                 </div>
               )}
               {volgende.extra > 0 && <div className="hidden sm:block text-[11px] text-green-700 truncate">waarvan {eurKort(volgende.extra)} extra budget</div>}
-              {volgende.later.slice(0, 2).map((l) => (
-                <div key={l.maand} className="hidden sm:block text-[11px] text-green-700 truncate" title={l.reden}>Op {kortDag(`${l.maand}-01`)} +{eurKort(l.bedrag)} extra</div>
-              ))}
+              {vast.totaal > 0 && (
+                <div className="text-[10px] sm:text-[11px] text-gray-600 truncate" title={vast.namen.join(', ')}>
+                  <span className="sm:hidden">−{eurKort(vast.totaal)} vast</span>
+                  <span className="hidden sm:inline">In {maandLabel(volgende.maand).split(' ')[0]} gaat er {eurKort(vast.totaal)} vast af</span>
+                </div>
+              )}
+              {wacht > 0 && <div className="hidden sm:block text-[11px] text-amber-800 truncate">+{eurKort(wacht)} extra wacht op akkoord</div>}
             </button>
           )
         })}
@@ -193,21 +207,31 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
             </div>
           )}
         </div>
-        {!archief && <PeriodeTegels per={per} alles={alles} van={alles ? vandaag : periode.van} tot={alles ? vandaag : periode.tot} loopt={loopt} verwacht={vooruit} />}
-        {!archief && vooruit && <p className="text-xs text-gray-500">Vooruitblik: het maandbudget, goedgekeurd extra budget en de terugkerende uitgaven die gepland staan. Nieuwe uitgaven komen er pas bij als ze er zijn.</p>}
       </div>
 
       {/* Rekeningoverzicht */}
       <section className="card-base !p-0 overflow-hidden">
         <div className="flex items-center gap-2 flex-wrap px-4 py-3 border-b border-gray-100">
           <div className="w-full sm:w-auto sm:flex-1 min-w-0">
-            <h2 className="font-semibold text-gray-900">{archief ? 'Gearchiveerd' : 'Rekeningoverzicht'}</h2>
-            <p className="text-xs text-gray-500 truncate">{wieNaam} · {label}{enkelWacht && !archief ? ' · wacht op jouw akkoord' : ''}</p>
+            <h2 className="font-semibold text-gray-900 first-letter:uppercase">{archief ? 'Gearchiveerd' : alles ? 'Alles' : label}</h2>
+            <p className="text-xs text-gray-500 truncate">{wieNaam}{archief ? ` · ${label}` : ''}{enkelWacht && !archief ? ' · wacht op jouw akkoord' : ''}</p>
           </div>
           {vennoot && <button type="button" onClick={() => setVennoot(null)} className="text-xs px-2.5 py-1 rounded-full border border-gray-200 hover:bg-gray-50 inline-flex items-center gap-1"><X className="h-3 w-3" />Alle vennoten</button>}
           {enkelWacht && !archief && <button type="button" onClick={() => setEnkelWacht(false)} className="text-xs px-2.5 py-1 rounded-full border border-gray-200 hover:bg-gray-50 inline-flex items-center gap-1"><X className="h-3 w-3" />Enkel wachtend</button>}
           <button type="button" onClick={() => setArchief((a) => !a)} aria-pressed={archief} className={`text-xs px-2.5 py-1 rounded-full border inline-flex items-center gap-1 ${archief ? 'bg-black text-white border-black' : 'border-gray-200 hover:bg-gray-50'}`}><Archive className="h-3 w-3" />Archief ({archiefLijst.length})</button>
         </div>
+
+        {!archief && <Samenvatting per={per} alles={alles} tot={alles ? vandaag : periode.tot} verwacht={vooruit}
+          wachtTotaal={wachtendExtra(data.extras, data.extraAkkoorden, vennoot, alles ? huidigeMaand : periode.maanden[periode.maanden.length - 1])} />}
+        {!archief && !enkelWacht && (
+          <div className="px-4 py-2 border-b border-gray-100">
+            <div className="tab-strook" role="tablist" aria-label="Wat tonen">
+              {RICHTINGEN.map(([k, naam]) => (
+                <button key={k} type="button" role="tab" aria-selected={richting === k} onClick={() => setRichting(k)} className={`tab-pil text-xs ${richting === k ? 'actief' : ''}`}>{naam}</button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {archief ? (
           archiefLijst.length === 0 ? (
@@ -228,12 +252,12 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
           )
         ) : zichtbaar.length === 0 ? (
           <div className="px-4 py-8 text-sm text-gray-500 text-center space-y-2">
-            <p>{enkelWacht ? 'Niets meer dat op jouw akkoord wacht.' : `Geen bewegingen in ${label}.`}</p>
-            {!alles && soort !== 'jaar' && <button type="button" onClick={() => kiesSoort('jaar')} className="btn-secondary text-xs">Toon het hele jaar</button>}
+            <p>{enkelWacht ? 'Niets meer dat op jouw akkoord wacht.' : richting === 'bij' ? `Niets bijgekomen in ${label}.` : richting === 'af' ? `Niets uitgegeven in ${label}.` : `Geen bewegingen in ${label}.`}</p>
+            {!alles && soort !== 'jaar' && !enkelWacht && richting === 'alles' && <button type="button" onClick={() => kiesSoort('jaar')} className="btn-secondary text-xs">Toon het hele jaar</button>}
           </div>
         ) : (
-          <RekeningLijst key={`${vennoot}|${soort}|${periode.ref}|${enkelWacht}`} regels={zichtbaar} wie={vennoot} data={data} terugMap={terugMap}
-            akkoordBezig={akkoordBezig} onAkkoord={geefAkkoord} onOpen={openRegel} onMaand={soort === 'maand' ? null : kiesMaand} />
+          <RekeningLijst key={`${vennoot}|${soort}|${periode.ref}|${enkelWacht}|${richting}`} regels={zichtbaar} wie={vennoot} data={data} terugMap={terugMap} vandaag={vandaag}
+            akkoordBezig={akkoordBezig} onAkkoord={geefAkkoord} onAkkoordExtra={geefExtraAkkoord} onOpen={openRegel} onMaand={soort === 'maand' ? null : kiesMaand} koppen={soort !== 'maand'} />
         )}
       </section>
 

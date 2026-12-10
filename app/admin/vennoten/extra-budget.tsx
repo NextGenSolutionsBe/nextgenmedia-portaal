@@ -13,9 +13,9 @@ import { PersoonFoto } from '@/components/admin/persoon-foto'
 
 type Status = { tekst: string; klasse: string }
 
-/** Is er iets te tonen: wat op een akkoord wacht, of extra budget in de gekozen periode (bij "alles": alles, ook geschrapt). */
+/** Is er iets te tonen: extra budget in de gekozen periode, ook wat nog op een akkoord wacht (bij "alles": alles, ook geschrapt). */
 export function extraTeTonen(data: VennotenData, vennoot: Vennoot | null, periode: Periode | null): boolean {
-  return data.extras.some((e) => (!vennoot || e.vennoten.includes(vennoot)) && (!periode || (!e.gearchiveerd_op && (!extraStand(e, data.extraAkkoorden).allen || periode.maanden.includes(e.maand)))))
+  return data.extras.some((e) => (!vennoot || e.vennoten.includes(vennoot)) && (!periode || (!e.gearchiveerd_op && periode.maanden.includes(e.maand))))
 }
 
 function statusVan(e: BudgetExtra, data: VennotenData, huidigeMaand: string): Status {
@@ -30,8 +30,9 @@ const voorWie = (e: Pick<BudgetExtra, 'vennoten'>, namen: Record<Vennoot, string
 
 /**
  * Extra budget: wat een vennoot (of alle drie) in een maand meer mag uitgeven,
- * met de reden. Wat nog op een akkoord wacht staat altijd bovenaan; goedgekeurd
- * extra budget toont de kaart in de gekozen periode.
+ * met de reden. Enkel wat in de gekozen periode valt (een andere maand kiezen
+ * toont het extra budget van die maand); wat nog op een akkoord wacht staat
+ * daarin bovenaan.
  */
 export function ExtraBudgetKaart({ data, huidigeMaand, periode, label, vennoot, onNieuw, onBewerk, onKlaar }: {
   data: VennotenData; huidigeMaand: string; periode: Periode | null; label: string; vennoot: Vennoot | null
@@ -44,7 +45,7 @@ export function ExtraBudgetKaart({ data, huidigeMaand, periode, label, vennoot, 
   const actief = eigen.filter((e) => !e.gearchiveerd_op)
   const geschrapt = eigen.filter((e) => e.gearchiveerd_op)
   const wacht = (e: BudgetExtra) => !extraStand(e, data.extraAkkoorden).allen
-  const zichtbaar = (alle ? actief : actief.filter((e) => wacht(e) || !periode || periode.maanden.includes(e.maand)))
+  const zichtbaar = (alle ? actief : actief.filter((e) => !periode || periode.maanden.includes(e.maand)))
     .sort((a, b) => Number(wacht(b)) - Number(wacht(a)) || b.maand.localeCompare(a.maand))
   const verborgen = actief.length - zichtbaar.length
 
