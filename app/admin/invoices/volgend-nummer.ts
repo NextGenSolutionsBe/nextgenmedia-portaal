@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useState } from 'react'
 
 /**
- * Het volgende externe factuurnummer (2026-124 …, vanaf januari 2027-001).
- * Het voorstel komt van de server (hoogste nummer van dit jaar + 1, of het
+ * Het volgende externe factuurnummer (de reeks van de BV: 2027-0017, 2027-0018 …).
+ * Het voorstel komt van de server (hoogste nummer van de reeks + 1, of het
  * startnummer uit Instellingen → Facturatie); je kan het altijd aanpassen.
  */
 export function useVolgendNummer(): { volgend: string | null; opnieuw: () => Promise<void> } {

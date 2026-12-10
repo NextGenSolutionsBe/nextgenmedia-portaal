@@ -1,6 +1,6 @@
 import 'server-only'
 import { leesInstellingen } from '@/lib/instellingen/laden'
-import { leesFactuurnummer, volgendFactuurnummer, zelfdeFactuurnummer } from './factuurnummer'
+import { breedteVan, leesFactuurnummer, maakFactuurnummer, reeksJaar, volgendFactuurnummer, zelfdeFactuurnummer } from './factuurnummer'
 
 /**
  * Externe factuurnummers: het volgende voorstellen en dubbels tegenhouden.
@@ -32,13 +32,23 @@ async function nummersVan(admin: Admin, jaar: number): Promise<Gebruik[]> {
   return uit
 }
 
-/** Het volgende externe factuurnummer (dit jaar, Brusselse tijd). */
+/**
+ * Het volgende externe factuurnummer (dit jaar, Brusselse tijd; of de reeks
+ * van het startnummer in de instellingen als dat in een later jaar staat).
+ */
 export async function volgendNummer(admin: Admin): Promise<{ nummer: string; laatste: string | null }> {
-  const jaar = jaarBrussel()
-  const [gebruikt, inst] = await Promise.all([nummersVan(admin, jaar), leesInstellingen()])
-  const nummer = volgendFactuurnummer(gebruikt.map((g) => g.nummer), jaar, inst.facturatie.factuurnummer_vanaf || null)
-  const hoogste = gebruikt.map((g) => leesFactuurnummer(g.nummer)).filter((x): x is { jaar: number; volgnr: number } => !!x && x.jaar === jaar).sort((a, b) => b.volgnr - a.volgnr)[0]
-  return { nummer, laatste: hoogste ? `${hoogste.jaar}-${String(hoogste.volgnr).padStart(3, '0')}` : null }
+  // Alles tegelijk: dit jaar en volgend jaar (de reeks van de BV kan al een jaar vóór lopen).
+  const nu = jaarBrussel()
+  const [inst, ditJaar, volgendJaar] = await Promise.all([leesInstellingen(), nummersVan(admin, nu), nummersVan(admin, nu + 1)])
+  const vanaf = inst.facturatie.factuurnummer_vanaf || null
+  const jaar = reeksJaar(nu, vanaf)
+  const gebruikt = jaar === nu ? ditJaar : jaar === nu + 1 ? volgendJaar : await nummersVan(admin, jaar)
+  const nummer = volgendFactuurnummer(gebruikt.map((g) => g.nummer), jaar, vanaf)
+  const hoogste = gebruikt
+    .map((g) => ({ n: leesFactuurnummer(g.nummer), b: breedteVan(g.nummer) }))
+    .filter((x): x is { n: { jaar: number; volgnr: number }; b: number } => !!x.n && x.n.jaar === jaar)
+    .sort((a, b) => b.n.volgnr - a.n.volgnr)[0]
+  return { nummer, laatste: hoogste ? maakFactuurnummer(hoogste.n.jaar, hoogste.n.volgnr, hoogste.b) : null }
 }
 
 /**
