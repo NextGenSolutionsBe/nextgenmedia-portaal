@@ -111,11 +111,12 @@ export type GmailKop = { id: string; datum: number; grootte: number; van: string
 
 /** Id's van mails met een pdf als bijlage, na een tijdstip (ms). Hoogstens `max`. */
 export async function gmailZoek(token: string, naMs: number, max = 300): Promise<string[]> {
-  const q = `has:attachment filename:pdf after:${Math.floor(naMs / 1000)}`
+  // Ook Spam (een factuur belandt er soms), nooit de Prullenbak.
+  const q = `has:attachment filename:pdf after:${Math.floor(naMs / 1000)} -in:trash`
   const ids: string[] = []
   let pageToken: string | undefined
   do {
-    const p = new URLSearchParams({ q, maxResults: '100', includeSpamTrash: 'false' })
+    const p = new URLSearchParams({ q, maxResults: '100', includeSpamTrash: 'true' })
     if (pageToken) p.set('pageToken', pageToken)
     const r = await gmailGet<{ messages?: { id: string }[]; nextPageToken?: string }>(`/messages?${p.toString()}`, token)
     for (const m of r.messages ?? []) ids.push(m.id)
