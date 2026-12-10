@@ -12,7 +12,7 @@ import {
 } from '@/lib/aankoopfacturen/model'
 import { BTW_REGIMES, KOST_SOORTEN, aftrekVoor, pctTekst, type BtwRegime, type Regimes } from '@/lib/aankoopfacturen/beroepskosten'
 
-type MailboxStand = { adres: string; gekoppeld: boolean; laatst_gelezen_op: string | null; fout: string | null; mappen?: { naam: string; fout: string | null }[] }
+type MailboxStand = { adres: string; gekoppeld: boolean; laatst_gelezen_op: string | null; fout: string | null; mappen?: { naam: string; fout: string | null }[]; gevoelig?: boolean; koppelen?: string | null }
 type Overgeslagen = { id: string; mailbox: string; map: string | null; van_email: string | null; van_naam: string | null; onderwerp: string | null; bestandsnaam: string; ontvangen_op: string | null; reden: string }
 type GmailStand = { adres: string; laatst_gelezen_op: string | null; fout: string | null; gekoppeld_op: string | null }
 type PortaalMetStand = Portaal & { stand: PortaalStand }
@@ -520,11 +520,12 @@ function Bronnen({ data, onRegimes, onClearfacts, onKlaar, meld }: { data: Data;
       <ClearfactsBlok clearfacts={data.clearfacts} onClearfacts={onClearfacts} meld={meld} />
       <div className="space-y-0.5">
         <p className="label-mono">Wat de app leest</p>
+        <p>Enkel lezen: mails blijven ongelezen, niets wordt verplaatst of verwijderd, en in de app open je nooit een mail, enkel de pdf van een factuur.</p>
         {data.mailboxen.map((m) => (
           <div key={m.adres}>
             <p>
               <span className="label-mono">{m.adres}</span>{' '}
-              {!m.gekoppeld ? <>· geen eigen mailbox in de app; mails aan dit adres die in info@ binnenkomen tellen wel mee</>
+              {!m.gekoppeld ? <>· nog niet gekoppeld{m.koppelen ? <>: zet {m.koppelen} in Vercel</> : null}{m.adres.startsWith('invoices@') ? <>. Mails aan dit adres die in info@ binnenkomen tellen wel al mee</> : null}</>
                 : m.fout ? <span className="text-red-700">· {m.fout}</span>
                 : m.laatst_gelezen_op ? <>· gelezen {uur(m.laatst_gelezen_op)}</> : <>· wordt binnen 10 minuten voor het eerst gelezen</>}
             </p>
@@ -533,6 +534,9 @@ function Bronnen({ data, onRegimes, onClearfacts, onKlaar, meld }: { data: Data;
                 Inbox{(m.mappen ?? []).map((x) => (x.fout ? `, ${x.naam} (lukt niet)` : `, ${x.naam}`)).join('')}
                 {' '}· niet Verzonden, Concepten of Prullenbak
               </p>
+            )}
+            {m.gevoelig && (
+              <p className="pl-3 text-gray-400">Gevoelige mailbox: enkel mails waarvan het onderwerp of de pdf op een factuur lijkt, worden geopend. Van de rest bewaart de app niets.</p>
             )}
           </div>
         ))}

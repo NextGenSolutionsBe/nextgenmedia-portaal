@@ -8,7 +8,15 @@
 // De app stuurt nooit iets naar de leverancier.
 //
 // Gelezen: info@nextgenmedia.be en info@nextgensolutions.be (alle mappen
-// behalve Verzonden, Concepten en Prullenbak), invoices@ en gekoppelde Gmails.
+// behalve Verzonden, Concepten en Prullenbak), invoices@, legal@ en gekoppelde
+// Gmails. Altijd alleen-lezen: de app opent een mailbox enkel om te kijken
+// (mails blijven ongelezen, niets wordt verplaatst of verwijderd) en toont
+// nooit een mail, enkel de pdf van een factuur.
+//
+// legal@ is gevoelig (contracten, juridische stukken): daar haalt de app een
+// mail enkel binnen als het onderwerp of de naam van de pdf op een factuur of
+// ereloonstaat lijkt. Al de rest wordt niet geopend, gaat niet naar de AI en
+// komt nergens in de app, ook niet bij Overgeslagen. Twijfel telt er niet.
 //
 // Twee soorten mail:
 //  · aan invoices@ (eigen mailbox, of een alias die in de inbox van info@
@@ -19,7 +27,9 @@
 
 import { isKostSoort } from './beroepskosten'
 
-export const FACTUUR_MAILBOXEN = ['info@nextgenmedia.be', 'info@nextgensolutions.be', 'invoices@nextgenmedia.be'] as const
+export const FACTUUR_MAILBOXEN = ['info@nextgenmedia.be', 'info@nextgensolutions.be', 'invoices@nextgenmedia.be', 'legal@nextgenmedia.be'] as const
+/** Mailboxen met gevoelige mail: enkel wat er duidelijk als factuur uitziet wordt geopend. */
+export const GEVOELIGE_MAILBOXEN = ['legal@nextgenmedia.be'] as const
 export const INVOICES_ADRES = 'invoices@nextgenmedia.be'
 /** Adressen die enkel voor facturen dienen (op elk eigen domein): elke pdf telt. */
 const FACTUURADRES = /^(invoices?|facturen|factuur|facturatie)@(nextgenmedia|nextgensolutions|nextgenagency)\.be$/
@@ -130,6 +140,7 @@ const normEmail = (v: unknown): string => String(v ?? '').trim().toLowerCase()
 
 /** Leest deze mailbox facturen? */
 export const isFactuurMailbox = (gebruiker: string): boolean => (FACTUUR_MAILBOXEN as readonly string[]).includes(normEmail(gebruiker))
+export const isGevoeligeMailbox = (gebruiker: string): boolean => (GEVOELIGE_MAILBOXEN as readonly string[]).includes(normEmail(gebruiker))
 
 export const isEigenAdres = (email: unknown): boolean => {
   const e = normEmail(email)
@@ -207,6 +218,25 @@ export function heeftPdf(structuur: unknown): boolean {
   }
   return zoek(structuur as Deel, 0)
 }
+
+/** De bestandsnamen van de pdf's in een mail (uit de bodystructure, zonder de mail op te halen). */
+export function pdfNamen(structuur: unknown): string[] {
+  const uit: string[] = []
+  const zoek = (d: Deel | undefined, diepte: number) => {
+    if (!d || diepte > 8 || uit.length >= 10) return
+    const naam = d.dispositionParameters?.filename ?? d.parameters?.name ?? null
+    if (naam && isPdfDeel({ type: d.type, filename: naam })) uit.push(String(naam).slice(0, 200))
+    for (const c of d.childNodes ?? []) zoek(c, diepte + 1)
+  }
+  zoek(structuur as Deel, 0)
+  return uit
+}
+
+/**
+ * Mag de app een mail uit een gevoelige mailbox (legal@) openen? Enkel als het
+ * onderwerp of de naam van een pdf op een factuur of ereloonstaat lijkt.
+ */
+export const magGevoeligOpenen = (onderwerp: string | null | undefined, namen: string[]): boolean => lijktFactuurNaam(onderwerp, ...namen)
 
 /** Echt een pdf? (begint met %PDF, eventueel na een paar bytes rommel) */
 export function lijktPdf(buf: Uint8Array): boolean {
@@ -371,7 +401,7 @@ export function bedragTekst(n: number | null, munt: string | null): string | nul
 
 /** Lijkt het op een factuur (onderwerp of bestandsnaam)? Enkel gebruikt als de AI de pdf niet kon openen. */
 export function lijktFactuurNaam(...teksten: (string | null | undefined)[]): boolean {
-  return teksten.some((t) => /factu|invoice|\binv[-_ ]?\d|rekening|facture|receipt|creditnota|credit[ -]?note|kwitantie|billing/i.test(String(t ?? '')))
+  return teksten.some((t) => /factu|invoice|\binv[-_ ]?\d|rekening|facture|receipt|creditnota|credit[ -]?note|kwitantie|billing|ereloon|erelonen|honorari|kostenstaat|staat van kosten|provisienota|debetnota|onkostennota|kostennota|fee note/i.test(String(t ?? '')))
 }
 
 /** Naam bij het downloaden: "Level27 - F2026-12345.pdf", anders de naam uit de mail. */

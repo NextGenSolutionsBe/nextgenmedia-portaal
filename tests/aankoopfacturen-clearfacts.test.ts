@@ -3,7 +3,15 @@ import assert from 'node:assert/strict'
 import {
   CLEARFACTS_MAX_POGINGEN, beslisPdf, clearfactsAdres, clearfactsMail, clearfactsStand, isBelgischeLeverancier, leesClearfacts, leesLezing,
   leesMappen, mapNaam, scanSleutel, viaInvoices, type AankoopFactuur, type ClearfactsInstellingen,
+  isFactuurMailbox, isGevoeligeMailbox, magGevoeligOpenen, pdfNamen,
 } from '../lib/aankoopfacturen/model'
+import Module from 'module'
+
+const M = Module as unknown as { _load: (req: string, parent: unknown, isMain: boolean) => unknown }
+const oudLaden = M._load
+M._load = function (req: string, parent: unknown, isMain: boolean) { if (req === 'server-only') return {}; return oudLaden.call(this, req, parent, isMain) }
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { factuurMailboxen, koppelVariabelen } = require('../lib/mail-opvolging/mailboxen') as typeof import('../lib/mail-opvolging/mailboxen')
 
 // ── Mappen ──
 const mappen = leesMappen([
@@ -109,5 +117,49 @@ assert.equal(mail.onderwerp, 'Aankoopfactuur Framer INV-12')
 assert.match(mail.tekst, /NextGen Agency BV/)
 assert.match(mail.tekst, /Nummer: INV-12/)
 assert.equal(clearfactsMail({ leverancier: 'X', factuurnummer: null, factuurdatum: null, bedrag_incl: null, munt: null, creditnota: true, entiteit: 'bv', omschrijving: null }).onderwerp, 'Creditnota X')
+
+// ── invoices@ en legal@ ──
+assert.equal(isFactuurMailbox('invoices@nextgenmedia.be'), true)
+assert.equal(isFactuurMailbox('legal@nextgenmedia.be'), true)
+assert.equal(isFactuurMailbox('Legal@NextGenMedia.be '), true)
+assert.equal(isFactuurMailbox('bram@nextgenmedia.be'), false)
+assert.equal(isGevoeligeMailbox('legal@nextgenmedia.be'), true)
+assert.equal(isGevoeligeMailbox('invoices@nextgenmedia.be'), false)
+assert.equal(isGevoeligeMailbox('info@nextgenmedia.be'), false)
+// legal@: enkel openen als onderwerp of pdf-naam op een factuur lijkt
+assert.equal(magGevoeligOpenen('Ereloonstaat december 2026', []), true)
+assert.equal(magGevoeligOpenen('Uw dossier', ['Factuur 2026-118.pdf']), true)
+assert.equal(magGevoeligOpenen('Kostenstaat', []), true)
+assert.equal(magGevoeligOpenen('Provisienota dossier 12', []), true)
+assert.equal(magGevoeligOpenen('Ontwerp aandeelhoudersovereenkomst', ['Overeenkomst v3.pdf']), false)
+assert.equal(magGevoeligOpenen('Contract Falcomotive', ['contract.pdf']), false)
+assert.equal(magGevoeligOpenen(null, []), false)
+// pdf-namen uit de bodystructure, zonder de mail op te halen
+const structuur = { type: 'multipart/mixed', childNodes: [
+  { type: 'text/plain' },
+  { type: 'application/pdf', dispositionParameters: { filename: 'Factuur 12.pdf' } },
+  { type: 'application/octet-stream', parameters: { name: 'bijlage.PDF' } },
+  { type: 'image/png', dispositionParameters: { filename: 'logo.png' } },
+] }
+assert.deepEqual(pdfNamen(structuur), ['Factuur 12.pdf', 'bijlage.PDF'])
+assert.deepEqual(pdfNamen(null), [])
+// Koppelen in Vercel: enkel namen van variabelen, nooit waarden
+assert.equal(koppelVariabelen('invoices@nextgenmedia.be'), 'IMAP_FACTUREN_USER en IMAP_FACTUREN_PASSWORD')
+assert.equal(koppelVariabelen('legal@nextgenmedia.be'), 'IMAP_LEGAL_USER en IMAP_LEGAL_PASSWORD')
+assert.equal(koppelVariabelen('info@nextgenmedia.be'), null)
+// Een tikfout in Vercel opent nooit een andere mailbox
+{
+  const oud = { ...process.env }
+  process.env.IMAP_HOST = 'mail.voorbeeld.test'
+  process.env.IMAP_USER = ''; process.env.IMAP_PASSWORD = ''
+  process.env.IMAP_LEGAL_USER = 'legal@nextgenmedia.be'; process.env.IMAP_LEGAL_PASSWORD = 'x'
+  process.env.IMAP_FACTUREN_USER = 'marco@nextgenmedia.be'; process.env.IMAP_FACTUREN_PASSWORD = 'x'
+  const lijst = factuurMailboxen(isFactuurMailbox).map((m) => m.gebruiker)
+  assert.deepEqual(lijst, ['legal@nextgenmedia.be'])
+  process.env.IMAP_FACTUREN_USER = 'invoices@nextgenmedia.be'
+  assert.deepEqual(factuurMailboxen(isFactuurMailbox).map((m) => m.gebruiker).sort(), ['invoices@nextgenmedia.be', 'legal@nextgenmedia.be'])
+  for (const k of Object.keys(process.env)) if (!(k in oud)) delete process.env[k]
+  Object.assign(process.env, oud)
+}
 
 console.log('aankoopfacturen-clearfacts: alle tests geslaagd')

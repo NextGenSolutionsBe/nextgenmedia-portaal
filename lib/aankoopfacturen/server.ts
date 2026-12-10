@@ -2,7 +2,7 @@ import 'server-only'
 import { createHash, randomUUID } from 'node:crypto'
 import { ImapFlow } from 'imapflow'
 import { simpleParser } from 'mailparser'
-import { factuurMailboxen, mapPaden, veiligeFout, type Mailbox } from '@/lib/mail-opvolging/mailboxen'
+import { factuurMailboxen, koppelVariabelen, veiligeFout, type Mailbox } from '@/lib/mail-opvolging/mailboxen'
 import { vandaagBrussel } from '@/lib/facturatie/planner-model'
 import { AiFout, leesAankoopFactuur } from './ai'
 import { gmailKop, gmailRuw, gmailToken, gmailZoek, type GmailKop } from './gmail'
@@ -10,7 +10,8 @@ import { isKostSoort, leesRegimes, type BtwRegime, type Regimes } from './beroep
 import { sendEmail } from '@/lib/email'
 import {
   EERSTE_KEER_DAGEN, FACTUUR_MAILBOXEN, MAX_MAIL_BYTES, MAX_PDF_BYTES, MAX_PDFS_PER_MAIL, bepaalEntiteit, beslisPdf, clearfactsAdres, clearfactsMail, clearfactsStand,
-  factuurSleutel, heeftPdf, downloadNaam, isFactuurMailbox, isPdfDeel, leesClearfacts, leesMappen, lijktPdf, mailTelt, mapNaam, portaalLink, portaalStand, scanSleutel,
+  factuurSleutel, heeftPdf, downloadNaam, isFactuurMailbox, isGevoeligeMailbox, isPdfDeel, leesClearfacts, leesMappen, lijktPdf, magGevoeligOpenen, mailTelt, mapNaam, pdfNamen,
+  portaalLink, portaalStand, scanSleutel,
   sorteerTeVerwerken, veiligeNaam, viaInvoices,
   type AankoopFactuur, type AankoopStatus, type ClearfactsInstellingen, type Entiteit, type EntiteitFilter, type Lezing, type Portaal, type PortaalStand, type Ritme,
 } from './model'
@@ -31,7 +32,12 @@ export class AankoopFout extends Error {}
 export type ScanUitkomst = { mailbox: string; gelezen: number; pdfs: number; nieuw: number; fout: string | null; klaar: boolean; overgeslagen?: string }
 
 /** Waar een pdf vandaan komt: een mail (info@, invoices@, Gmail) of opgeladen. */
-type Herkomst = { mailbox: string; map?: string | null; message_id: string; van: string | null; vanNaam: string | null; onderwerp: string | null; ontvangen: string; via_invoices: boolean; opgeladen_door?: string | null }
+type Herkomst = {
+  mailbox: string; map?: string | null; message_id: string; van: string | null; vanNaam: string | null; onderwerp: string | null; ontvangen: string; via_invoices: boolean
+  opgeladen_door?: string | null
+  /** Gevoelige mailbox (legal@): enkel een zekere factuur wordt bewaard, nooit iets bij Overgeslagen. */
+  gevoelig?: boolean
+}
 type Kandidaat = Herkomst & { uid: number; grootte: number }
 
 const normEmail = (v: unknown) => String(v ?? '').trim().toLowerCase()
@@ -89,6 +95,7 @@ async function bewaar(admin: Admin, h: Herkomst, index: number, naam: string, pd
 
 /** Een pdf die we lazen maar niet bewaren (geen factuur, te groot …): enkel de gegevens van de mail, om na te kijken. */
 async function noteerOvergeslagen(admin: Admin, h: Herkomst, naam: string, sha: string | null, reden: string): Promise<void> {
+  if (h.gevoelig || isGevoeligeMailbox(h.mailbox)) return
   await admin.from('aankoop_overgeslagen').upsert({
     mailbox: h.mailbox, map: h.map ?? null, message_id: h.message_id, bestandsnaam: naam ? veiligeNaam(naam) : '', van_email: h.van, van_naam: h.vanNaam,
     onderwerp: h.onderwerp, ontvangen_op: h.ontvangen, sha256: sha, reden: reden.slice(0, 200),
@@ -134,6 +141,8 @@ async function verwerkMail(admin: Admin, h: Herkomst, bron: Buffer | Uint8Array,
       twijfel = !lezing || !lezing.is_factuur || lezing.zekerheid < 0.6
     } else {
       const b = beslisPdf(lezing, h.onderwerp, naam)
+      // Gevoelige mailbox: enkel een zekere factuur, nooit een twijfelgeval in de app.
+      if (b.soort === 'twijfel' && h.gevoelig) continue
       if (b.soort === 'overslaan') { await noteerOvergeslagen(admin, h, naam, sha, b.reden); continue }
       status = 'te_verwerken'
       if (b.soort === 'twijfel') { twijfel = true; leesFout = b.reden }
@@ -151,6 +160,7 @@ async function scanMap(admin: Admin, client: ImapFlow, mb: Mailbox, m: { pad: st
   const uit: MapScan = { gelezen: 0, pdfs: 0, nieuw: 0, fout: null, klaar: true, stop: false }
   const sleutel = scanSleutel(mb.gebruiker, m.pad, m.inbox)
   const mapVeld = m.inbox ? null : m.pad
+  const gevoelig = isGevoeligeMailbox(mb.gebruiker)
   const { data: st } = await admin.from('aankoop_factuur_scan').select('uidvalidity, laatste_uid').eq('mailbox', sleutel).maybeSingle()
   let lock: Awaited<ReturnType<ImapFlow['getMailboxLock']>>
   try {
@@ -178,13 +188,16 @@ async function scanMap(admin: Admin, client: ImapFlow, mb: Mailbox, m: { pad: st
         if (!env || !heeftPdf(msg.bodyStructure)) continue
         const van = normEmail(env.from?.[0]?.address) || null
         const ontvangers = [...(env.to ?? []), ...(env.cc ?? [])].map((a) => a?.address)
-        const via = viaInvoices(mb.gebruiker, ontvangers, msg.headers ? msg.headers.toString('utf8') : '')
+        // In legal@ telt nooit de ruime regel van invoices@ (elke pdf); stond invoices@ mee in de mail, dan leest die mailbox hem zelf.
+        const via = !gevoelig && viaInvoices(mb.gebruiker, ontvangers, msg.headers ? msg.headers.toString('utf8') : '')
         if (!mailTelt({ via_invoices: via, van })) continue
+        // legal@: een mail die niet op een factuur lijkt, wordt nooit geopend (geen inhoud, geen AI, niets bewaard).
+        if (gevoelig && !magGevoeligOpenen(env.subject ? String(env.subject) : null, pdfNamen(msg.bodyStructure))) continue
         const datum = env.date ? new Date(env.date) : new Date()
         kandidaten.set(msg.uid, {
           uid: msg.uid, mailbox: mb.gebruiker, map: mapVeld, message_id: (env.messageId ?? `${mb.gebruiker}:${m.pad}:${uidValidity}:${msg.uid}`).slice(0, 500), van,
           vanNaam: env.from?.[0]?.name ? String(env.from[0].name).slice(0, 120) : null, onderwerp: env.subject ? String(env.subject).slice(0, 300) : null,
-          ontvangen: (isNaN(datum.getTime()) ? new Date() : datum).toISOString(), via_invoices: via, grootte: Number(msg.size ?? 0),
+          ontvangen: (isNaN(datum.getTime()) ? new Date() : datum).toISOString(), via_invoices: via, grootte: Number(msg.size ?? 0), gevoelig,
         })
       }
 
@@ -514,7 +527,12 @@ export async function ontkoppelGmail(admin: Admin, account: string): Promise<voi
 
 // ── Lijst ───────────────────────────────────────────────────────────────────
 
-export type MailboxStand = { adres: string; gekoppeld: boolean; laatst_gelezen_op: string | null; fout: string | null; mappen: { naam: string; fout: string | null }[] }
+export type MailboxStand = {
+  adres: string; gekoppeld: boolean; laatst_gelezen_op: string | null; fout: string | null; mappen: { naam: string; fout: string | null }[]
+  gevoelig: boolean
+  /** Welke variabelen in Vercel deze mailbox koppelen (namen, nooit waarden). */
+  koppelen: string | null
+}
 export type Overzicht = {
   facturen: AankoopFactuur[]
   tellers: Record<AankoopStatus, number>
@@ -564,6 +582,7 @@ export async function laadAankoopFacturen(admin: Admin, o: { status: AankoopStat
     perEntiteit: { alle: bv + ez + geen, bv, eenmanszaak: ez, geen },
     mailboxen: (FACTUUR_MAILBOXEN as readonly string[]).map((adres) => ({
       adres, gekoppeld: gekoppeld.has(adres), laatst_gelezen_op: perScan.get(adres)?.laatst_gelezen_op ?? null, fout: perScan.get(adres)?.fout ?? null, mappen: mappenVan(adres),
+      gevoelig: isGevoeligeMailbox(adres), koppelen: koppelVariabelen(adres),
     })),
     gmails, portalen, regimes, clearfacts, overgeslagen: og.count ?? 0,
   }
