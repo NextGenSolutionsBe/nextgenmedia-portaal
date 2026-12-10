@@ -29,13 +29,13 @@ const mappen = leesMappen([
 assert.deepEqual(mappen.map((m) => m.pad), ['INBOX', 'INBOX.Junk', 'INBOX.Facturen', 'Archief'], 'Inbox, Spam, factuurmappen, Archief; geen Verzonden, Concepten, Prullenbak of niet te openen mappen')
 assert.equal(mappen[0].inbox, true)
 assert.equal(leesMappen([]).length, 1, 'zonder lijst toch de Inbox')
-assert.equal(leesMappen(Array.from({ length: 100 }, (_, i) => ({ path: `Map${i}` }))).length, 60, 'hoogstens 60 mappen')
+assert.equal(leesMappen(Array.from({ length: 200 }, (_, i) => ({ path: `Map${i}` }))).length, 150, 'hoogstens 150 mappen')
 {
   // Veel klantmappen die alfabetisch vóór Spam komen: Spam en Archive vallen nooit weg.
-  const veel = [{ path: 'INBOX' }, ...Array.from({ length: 80 }, (_, i) => ({ path: `Belangrijke klanten.Klant ${i}` })), { path: 'Spam' }, { path: 'Archive', specialUse: '\\Archive' }, { path: 'Abonnementen' }]
+  const veel = [{ path: 'INBOX' }, ...Array.from({ length: 180 }, (_, i) => ({ path: `Belangrijke klanten.Klant ${i}` })), { path: 'Spam' }, { path: 'Archive', specialUse: '\\Archive' }, { path: 'Abonnementen' }]
   const pad = leesMappen(veel).map((m) => m.pad)
   assert.deepEqual(pad.slice(0, 4), ['INBOX', 'Spam', 'Abonnementen', 'Archive'])
-  assert.equal(pad.length, 60)
+  assert.equal(pad.length, 150)
 }
 assert.equal(scanSleutel('info@nextgenmedia.be', 'INBOX', true), 'info@nextgenmedia.be', 'de Inbox houdt haar oude bladwijzer')
 assert.equal(scanSleutel('info@nextgenmedia.be', 'INBOX.Junk', false), 'info@nextgenmedia.be#INBOX.Junk')
