@@ -5,6 +5,7 @@ import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesProfiel } from '@/lib/account-server'
 import { RegelsFout, laadVestingRegels, nieuweVestingRegels, tekenVestingRegels, vestingRegelsGeschiedenis } from '@/lib/vesting-regels-server'
+import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,7 +22,7 @@ export async function GET(req: NextRequest) {
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'vesting.regels.GET') }, { status: 500 }) }
 }
 
-export async function POST(req: NextRequest) {
+async function postMetAkkoord(req: NextRequest) {
   const ik = await requireAdmin()
   if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
@@ -48,3 +49,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: safeMessage(e, 'vesting.regels.POST') }, { status: 500 })
   }
 }
+
+// Akkoorden en handtekeningen → Agenda: na een geslaagde wijziging volgt de taak in de agenda (lib/agenda/akkoord-taken-server.ts).
+export const POST = metAkkoordTaken(['regels'], postMetAkkoord)

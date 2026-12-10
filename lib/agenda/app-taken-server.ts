@@ -99,9 +99,15 @@ export type NieuweAppTaak = {
   gemaakt_door?: string | null
   locatie?: string | null
   meet_url?: string | null
+  /** Enkel voor wie erop staat (bv. akkoorden op uitgaven van de vennoten). */
+  prive?: boolean
+  /** Uur van de deadline (standaard 17:00). */
+  deadline_uur?: string
+  /** Extra velden die meteen mee bewaard worden (`ag_items.velden`). */
+  velden?: Record<string, unknown>
 }
 
-export const deadlineVan = (dag: string) => zoneNaarIso(dag, '17:00')
+export const deadlineVan = (dag: string, uur = '17:00') => zoneNaarIso(dag, /^\d{2}:\d{2}$/.test(uur) ? uur : '17:00')
 
 /** Bestaat er al een taak met deze ref? Dan die (niet verwijderd). */
 export async function appTaakMetRef(admin: Admin, ref: string): Promise<{ id: string; status: string; afgerond_op: string | null } | null> {
@@ -118,11 +124,13 @@ export async function maakAppTaak(admin: Admin, t: NieuweAppTaak): Promise<strin
   const rij: Record<string, unknown> = {
     titel: t.titel.trim().slice(0, 300) || 'Taak', beschrijving: t.beschrijving?.trim() || null,
     soort: t.soort ?? 'taak', status: 'open', lijst_id, client_id: t.client_id && UUID.test(t.client_id) ? t.client_id : null,
-    deadline_op: t.deadline ? deadlineVan(t.deadline) : null,
+    deadline_op: t.deadline ? deadlineVan(t.deadline, t.deadline_uur) : null,
     start_op: t.start_op ?? null, eind_op: t.eind_op ?? null, heel_dag: false, labels: [],
     locatie: t.locatie ?? null, meet_url: t.meet_url ?? null,
     eigenaar_id: t.toegewezen?.[0] ?? null, gemaakt_door: t.gemaakt_door ?? 'De app', in_app_gewijzigd_op: nu(),
     bron_ref: t.bron_ref,
+    ...(t.prive ? { prive: true } : {}),
+    ...(t.velden ? { velden: t.velden } : {}),
   }
   let { data, error } = await admin.from('ag_items').insert(rij).select('id').single()
   if (error && /duplicate|unique|23505/i.test(error.message ?? '')) {

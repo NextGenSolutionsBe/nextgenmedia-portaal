@@ -6,6 +6,7 @@ import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { volgendNr, wamSchema, planTermijnSync, contractSchema, stelKoppelingenVoor, factuurUitRij, DIENSTEN, FREQUENTIES, herkomstVan, type Frequentie, type BestaandeTermijn, type Contract, type GekoppeldeFactuur } from '@/lib/vesting'
 import { inclFromExcl } from '@/lib/invoices'
+import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -429,7 +430,7 @@ export async function GET() {
 }
 
 // POST — nieuw contract, WAM-klant, kost of termijn; of een factuur voor een termijn.
-export async function POST(req: NextRequest) {
+async function postMetAkkoord(req: NextRequest) {
   try {
     const actor = await requireAdmin()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -546,7 +547,7 @@ export async function POST(req: NextRequest) {
 }
 
 // PATCH — bestaande rij wijzigen, of de instellingen.
-export async function PATCH(req: NextRequest) {
+async function patchMetAkkoord(req: NextRequest) {
   try {
     const actor = await requireAdmin()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -654,7 +655,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 // DELETE ?resource=&id=
-export async function DELETE(req: NextRequest) {
+async function deleteMetAkkoord(req: NextRequest) {
   try {
     const actor = await requireAdmin()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -687,3 +688,8 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
 }
+
+// Akkoorden en handtekeningen → Agenda: na een geslaagde wijziging volgt de taak in de agenda (lib/agenda/akkoord-taken-server.ts).
+export const POST = metAkkoordTaken(['vesting'], postMetAkkoord)
+export const PATCH = metAkkoordTaken(['vesting'], patchMetAkkoord)
+export const DELETE = metAkkoordTaken(['vesting'], deleteMetAkkoord)

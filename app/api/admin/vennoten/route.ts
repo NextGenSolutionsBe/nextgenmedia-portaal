@@ -9,6 +9,7 @@ import {
   archiveerExtra, keurExtraGoed, maakExtra, wijzigExtra, zetExtraTerug,
   archiveerTerugkerend, keurTerugkerendGoed, maakTerugkerend, stopTerugkerend, wijzigTerugkerend, zetTerugkerendTerug,
 } from '@/lib/vennoot-uitgaven-server'
+import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,7 +26,7 @@ export async function GET(req: NextRequest) {
   catch (e) { return NextResponse.json({ error: safeMessage(e, 'vennoten.GET') }, { status: 500 }) }
 }
 
-export async function POST(req: NextRequest) {
+async function postMetAkkoord(req: NextRequest) {
   const ik = await requireAdmin()
   if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
@@ -69,3 +70,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: safeMessage(e, 'vennoten.POST') }, { status: 500 })
   }
 }
+
+// Akkoorden en handtekeningen → Agenda: na een geslaagde wijziging volgt de taak in de agenda (lib/agenda/akkoord-taken-server.ts).
+export const POST = metAkkoordTaken(['uitgaven', 'regels'], postMetAkkoord)

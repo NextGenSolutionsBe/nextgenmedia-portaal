@@ -8,6 +8,7 @@ import { safeMessage } from '@/lib/api-error'
 import { laadAankoopActor, rechtenVoor, BEVESTIGD } from '@/lib/aankopen/rechten'
 import { bevestigAankoop } from '@/lib/aankopen/bewijs'
 import { aankoopRegels, nodigGoedkeuring } from '@/lib/aankopen/goedkeuring-server'
+import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -32,7 +33,7 @@ async function laad(admin: ReturnType<typeof createAdminSupabaseClient>, id: str
   return data as Record<string, unknown> | null
 }
 
-export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
+async function patchMetAkkoord(req: NextRequest, { params }: { params: { id: string } }) {
   try {
     const actor = await laadAankoopActor()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -151,7 +152,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   }
 }
 
-export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
+async function deleteMetAkkoord(req: NextRequest, { params }: { params: { id: string } }) {
   try {
     const actor = await laadAankoopActor()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -182,7 +183,7 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   }
 }
 
-export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
+async function postMetAkkoord(req: NextRequest, { params }: { params: { id: string } }) {
   try {
     const actor = await laadAankoopActor()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -208,3 +209,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
 }
+
+// Akkoorden en handtekeningen → Agenda: na een geslaagde wijziging volgt de taak in de agenda (lib/agenda/akkoord-taken-server.ts).
+export const PATCH = metAkkoordTaken(['aankopen'], patchMetAkkoord)
+export const DELETE = metAkkoordTaken(['aankopen'], deleteMetAkkoord)
+export const POST = metAkkoordTaken(['aankopen'], postMetAkkoord)

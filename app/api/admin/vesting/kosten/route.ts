@@ -5,6 +5,7 @@ import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { controleerBewijsInvoer, controleerKostLijn, kostSoortLabel, somKosten } from '@/lib/vesting-akkoord'
 import { BewijsFout, bewijsKolommen, verwerkBewijs } from '@/lib/vesting-bewijs-server'
+import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,7 +25,7 @@ async function zetSom(admin: Admin, contractId: string) {
   return som
 }
 
-export async function POST(req: NextRequest) {
+async function postMetAkkoord(req: NextRequest) {
   const actor = await requireAdmin()
   if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
@@ -57,7 +58,7 @@ export async function POST(req: NextRequest) {
   }
 }
 
-export async function DELETE(req: NextRequest) {
+async function deleteMetAkkoord(req: NextRequest) {
   const actor = await requireAdmin()
   if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
@@ -84,7 +85,7 @@ export async function DELETE(req: NextRequest) {
 }
 
 /** PATCH { id, soort?, omschrijving?, bedrag?, verantwoording? } — een kost achteraf aanpassen (iedereen tekent daarna opnieuw). */
-export async function PATCH(req: NextRequest) {
+async function patchMetAkkoord(req: NextRequest) {
   const actor = await requireAdmin()
   if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
@@ -122,3 +123,8 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: safeMessage(e, 'Bewaren mislukt') }, { status: 500 })
   }
 }
+
+// Akkoorden en handtekeningen → Agenda: na een geslaagde wijziging volgt de taak in de agenda (lib/agenda/akkoord-taken-server.ts).
+export const POST = metAkkoordTaken(['vesting'], postMetAkkoord)
+export const PATCH = metAkkoordTaken(['vesting'], patchMetAkkoord)
+export const DELETE = metAkkoordTaken(['vesting'], deleteMetAkkoord)

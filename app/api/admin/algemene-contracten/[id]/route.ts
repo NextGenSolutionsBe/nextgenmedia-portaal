@@ -3,6 +3,7 @@ import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { AcFout, laadContract, tijdlijn, verwijderContract, wijzigContract } from '@/lib/algemene-contracten/server'
 import { leesProfiel } from '@/lib/account-server'
+import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 export const dynamic = 'force-dynamic'
 const UUID = /^[0-9a-f-]{36}$/i
@@ -26,7 +27,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 }
 
 /** PATCH — gegevens (ook wie van ons tekent: ons_tekenaars), de plaats van jouw handtekening (mijn_zone), die van de andere partij, archiveren. */
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function patchMetAkkoord(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const user = await requireAdmin()
   if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   const { id } = await params
@@ -42,9 +43,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 }
 
 /** DELETE — enkel zolang niemand tekende (een vergissing bij het opladen). */
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function deleteMetAkkoord(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   if (!(await requireAdmin())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   const { id } = await params
   if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
   try { await verwijderContract(createAdminSupabaseClient(), id); return NextResponse.json({ ok: true }) } catch (e) { return fout(e) }
 }
+
+// Akkoorden en handtekeningen → Agenda: na een geslaagde wijziging volgt de taak in de agenda (lib/agenda/akkoord-taken-server.ts).
+export const PATCH = metAkkoordTaken(['bibliotheek'], patchMetAkkoord)
+export const DELETE = metAkkoordTaken(['bibliotheek'], deleteMetAkkoord)

@@ -15,10 +15,11 @@ import { baseUrl } from '@/lib/email'
 import { waitUntil } from '@vercel/functions'
 import { planNaOndertekening } from '@/lib/facturatie/contract-plan-server'
 import { maakTegentekenTaak } from '@/lib/contracten/tegenhandtekening-server'
+import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 export const maxDuration = 120
 
-export async function POST(req: NextRequest) {
+async function postMetAkkoord(req: NextRequest) {
   try {
     const {
       token,
@@ -279,3 +280,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
 }
+
+// Akkoorden en handtekeningen → Agenda: na een geslaagde wijziging volgt de taak in de agenda (lib/agenda/akkoord-taken-server.ts).
+export const POST = metAkkoordTaken(['tegentekenen'], postMetAkkoord)

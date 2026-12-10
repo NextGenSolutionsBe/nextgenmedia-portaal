@@ -8,6 +8,7 @@ import { aankoopRegels, nodigGoedkeuring } from '@/lib/aankopen/goedkeuring-serv
 import { randomUUID } from 'crypto'
 import { bevestigAankoop, volgendNummer } from '@/lib/aankopen/bewijs'
 import { laadAankoopActor, rechtenVoor } from '@/lib/aankopen/rechten'
+import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -27,7 +28,7 @@ async function recomputeStatus(admin: ReturnType<typeof createAdminSupabaseClien
 }
 
 // POST (multipart) — nieuwe aankoopaanvraag
-export async function POST(req: NextRequest) {
+async function postMetAkkoord(req: NextRequest) {
   try {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -95,7 +96,7 @@ export async function POST(req: NextRequest) {
 }
 
 // PATCH (json) — action: decide | submit | add_cost
-export async function PATCH(req: NextRequest) {
+async function patchMetAkkoord(req: NextRequest) {
   try {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -191,7 +192,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 // DELETE ?id= — veilig verwijderen (soft-delete naar het archief; nooit definitief)
-export async function DELETE(req: NextRequest) {
+async function deleteMetAkkoord(req: NextRequest) {
   try {
     const actor = await laadAankoopActor()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -213,3 +214,8 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
 }
+
+// Akkoorden en handtekeningen → Agenda: na een geslaagde wijziging volgt de taak in de agenda (lib/agenda/akkoord-taken-server.ts).
+export const POST = metAkkoordTaken(['aankopen'], postMetAkkoord)
+export const PATCH = metAkkoordTaken(['aankopen'], patchMetAkkoord)
+export const DELETE = metAkkoordTaken(['aankopen'], deleteMetAkkoord)

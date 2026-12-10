@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { AcFout, laadOverzicht, maakContract } from '@/lib/algemene-contracten/server'
+import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,7 +17,7 @@ export async function GET() {
 }
 
 /** POST { pad, bestand_naam, titel, map_id, tegenpartij, … } — een opgeladen PDF als contract bewaren. */
-export async function POST(req: NextRequest) {
+async function postMetAkkoord(req: NextRequest) {
   const user = await requireAdmin()
   if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
@@ -25,3 +26,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, id })
   } catch (e) { return fout(e) }
 }
+
+// Akkoorden en handtekeningen → Agenda: na een geslaagde wijziging volgt de taak in de agenda (lib/agenda/akkoord-taken-server.ts).
+export const POST = metAkkoordTaken(['bibliotheek'], postMetAkkoord)

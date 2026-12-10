@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
 import { eisTeamLid } from '@/lib/personeel/server'
 import { MedewerkerFout, mijnVerlof, vraagVerlof, trekVerlofIn } from '@/lib/team/medewerkers-server'
+import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,7 +19,7 @@ export async function GET() {
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'team.verlof.GET') }, { status: 500 }) }
 }
 
-export async function POST(req: NextRequest) {
+async function postMetAkkoord(req: NextRequest) {
   try {
     const g = await eisTeamLid(); if (!g.ok) return g.response
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
@@ -29,3 +30,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: safeMessage(e, 'team.verlof.POST') }, { status: 500 })
   }
 }
+
+// Akkoorden en handtekeningen → Agenda: na een geslaagde wijziging volgt de taak in de agenda (lib/agenda/akkoord-taken-server.ts).
+export const POST = metAkkoordTaken(['verlof'], postMetAkkoord)

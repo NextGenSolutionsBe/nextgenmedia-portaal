@@ -6,6 +6,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { akkoordVan, laadVestingData } from '@/lib/vesting-data-server'
 import { zorgVoorCertificaat } from '@/lib/vesting-certificaat-server'
 import { VENNOOT_NAAM, beschrijfAkkoord, controleerHandtekening, isOnderwerp, vennootVan, type Akkoord } from '@/lib/vesting-akkoord'
+import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -19,7 +20,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  * zo hoort een handtekening altijd bij exact die cijfers. Handtekeningen worden
  * nooit gewijzigd of verwijderd (getekend is getekend).
  */
-export async function POST(req: NextRequest) {
+async function postMetAkkoord(req: NextRequest) {
   const actor = await requireAdmin()
   if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
@@ -115,3 +116,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: safeMessage(e, 'Laden mislukt') }, { status: 500 })
   }
 }
+
+// Akkoorden en handtekeningen → Agenda: na een geslaagde wijziging volgt de taak in de agenda (lib/agenda/akkoord-taken-server.ts).
+export const POST = metAkkoordTaken(['vesting'], postMetAkkoord)
