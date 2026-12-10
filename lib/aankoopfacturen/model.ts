@@ -166,9 +166,19 @@ export function viaInvoices(mailbox: string, ontvangers: unknown[], koppen: stri
 type ImapMap = { path: string; specialUse?: string; flags?: Set<string> | string[] }
 const OVERSLAAN_GEBRUIK = new Set(['\\Sent', '\\Drafts', '\\Trash', '\\All', '\\Flagged', '\\Important'])
 const OVERSLAAN_NAAM = /^(inbox[./])?(sent|sent items|sent messages|sent mail|verzonden|verzonden items|verzonden berichten|drafts|draft|concepten|trash|deleted|deleted items|deleted messages|prullenbak|verwijderd|verwijderde items|outbox|postvak uit|templates|sjablonen)$/i
-export const MAX_MAPPEN = 15
+export const MAX_MAPPEN = 60
 
-/** De mappen om te lezen: eerst de Inbox, dan de rest (hoogstens MAX_MAPPEN). */
+/** Volgorde na de Inbox: eerst Spam, dan mappen die naar facturen of boekhouding klinken, dan Archief, dan de rest alfabetisch. */
+function mapRang(m: ImapMap): number {
+  const naam = m.path.trim()
+  const laatste = naam.split(/[./]/).filter(Boolean).pop() ?? naam
+  if (m.specialUse === '\\Junk' || /^(junk|spam|junk e-mail|ongewenste e-mail|bulk mail)$/i.test(laatste)) return 0
+  if (/factu|invoice|boekhoud|rekening|betaling|aankoop|kosten|abonnement|bonnetje/i.test(naam)) return 1
+  if (m.specialUse === '\\Archive' || /^(archive|archief|gearchiveerd)$/i.test(laatste)) return 2
+  return 3
+}
+
+/** De mappen om te lezen: eerst de Inbox, dan Spam, factuurmappen en Archief, dan de rest (hoogstens MAX_MAPPEN). */
 export function leesMappen(lijst: ImapMap[]): { pad: string; inbox: boolean }[] {
   const inbox = lijst.find((m) => m.specialUse === '\\Inbox')?.path ?? lijst.find((m) => m.path.toUpperCase() === 'INBOX')?.path ?? 'INBOX'
   const vlaggen = (m: ImapMap) => (m.flags instanceof Set ? [...m.flags] : Array.isArray(m.flags) ? m.flags : []).map((f) => String(f).toLowerCase())
@@ -177,8 +187,8 @@ export function leesMappen(lijst: ImapMap[]): { pad: string; inbox: boolean }[] 
     .filter((m) => !(m.specialUse && OVERSLAAN_GEBRUIK.has(m.specialUse)))
     .filter((m) => !OVERSLAAN_NAAM.test(m.path.trim()))
     .filter((m) => !vlaggen(m).includes('\\noselect') && !vlaggen(m).includes('\\nonexistent'))
+    .sort((a, b) => mapRang(a) - mapRang(b) || a.path.localeCompare(b.path))
     .map((m) => m.path)
-    .sort((a, b) => a.localeCompare(b))
   return [{ pad: inbox, inbox: true }, ...rest.slice(0, MAX_MAPPEN - 1).map((pad) => ({ pad, inbox: false }))]
 }
 
