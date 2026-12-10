@@ -3,6 +3,7 @@ import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { NIET_MEETELLEN_SLEUTEL } from '@/lib/vesting-snel'
+import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,7 +14,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  * uit de lijst "Te beoordelen" halen, of terugzetten. Bewaard als lijst van
  * contract-id's in app_settings; het contract zelf verandert niet.
  */
-export async function POST(req: NextRequest) {
+async function postMetAkkoord(req: NextRequest) {
   const actor = await requireAdmin()
   if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
@@ -40,3 +41,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: safeMessage(e, 'Bewaren mislukt') }, { status: 500 })
   }
 }
+
+// Akkoorden en handtekeningen → Agenda: na een geslaagde wijziging volgt de taak in de agenda (lib/agenda/akkoord-taken-server.ts).
+export const POST = metAkkoordTaken(['vesting'], postMetAkkoord)

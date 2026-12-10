@@ -6,6 +6,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { waitUntil } from '@vercel/functions'
 import { leesProfiel } from '@/lib/account-server'
 import { TegentekenFout, naTegentekenen, tegenteken } from '@/lib/contracten/tegenhandtekening-server'
+import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -17,7 +18,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  * Een zaakvoerder (admin) tekent het contract namens NextGenMedia, na de klant.
  * Naam (uit het account) en datum en uur (het moment van tekenen) vult de server zelf in.
  */
-export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
+async function postMetAkkoord(req: NextRequest, { params }: { params: { id: string } }) {
   const ik = await requireAdmin()
   if (!ik) return NextResponse.json({ error: 'Enkel een zaakvoerder kan namens NextGenMedia tekenen.' }, { status: 403 })
   if (!UUID.test(params.id)) return NextResponse.json({ error: 'Ongeldig contract.' }, { status: 400 })
@@ -48,3 +49,6 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     return NextResponse.json({ error: safeMessage(e, 'Tekenen mislukt') }, { status: 500 })
   }
 }
+
+// Akkoorden en handtekeningen → Agenda: na een geslaagde wijziging volgt de taak in de agenda (lib/agenda/akkoord-taken-server.ts).
+export const POST = metAkkoordTaken(['tegentekenen'], postMetAkkoord)

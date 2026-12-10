@@ -5,6 +5,7 @@ import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { akkoordVan, laadVestingData } from '@/lib/vesting-data-server'
 import { beschrijfAkkoord, isOnderwerp, type Onderwerp } from '@/lib/vesting-akkoord'
+import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,7 +24,7 @@ const TABEL: Record<Onderwerp, string> = { contract: 'vesting_contracten', wam: 
  *   → { uitkomst: 'verwijderd' | 'geschrapt' | 'teruggezet' }
  * Enkel admins. Handtekeningen blijven altijd bewaard (het register).
  */
-export async function POST(req: NextRequest) {
+async function postMetAkkoord(req: NextRequest) {
   const actor = await requireAdmin()
   if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
@@ -90,3 +91,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: safeMessage(e, 'Verwijderen mislukt') }, { status: 500 })
   }
 }
+
+// Akkoorden en handtekeningen → Agenda: na een geslaagde wijziging volgt de taak in de agenda (lib/agenda/akkoord-taken-server.ts).
+export const POST = metAkkoordTaken(['vesting'], postMetAkkoord)

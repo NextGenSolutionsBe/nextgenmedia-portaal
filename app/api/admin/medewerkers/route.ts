@@ -5,6 +5,7 @@ import {
   MedewerkerFout, wieBenIk, dossierWerking, teBeslissen, gebrokenVennoten, zetDossier, zetVastGesprek, stopVastGesprek,
   zetZiekte, wijzigZiekte, beslisVerlof, beoordeel, zetTellerTerug, beslisGebroken, maakGebrokenOngedaan, zetStap, verschuifDeadline,
 } from '@/lib/team/medewerkers-server'
+import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,7 +44,7 @@ export async function GET(req: NextRequest) {
   } catch (e) { return fout(e, 'medewerkers.GET') }
 }
 
-export async function POST(req: NextRequest) {
+async function postMetAkkoord(req: NextRequest) {
   const c = await ik()
   if (!c) return NextResponse.json({ error: 'Enkel voor de zaakvoerders.' }, { status: 403 })
   try {
@@ -71,3 +72,6 @@ export async function POST(req: NextRequest) {
     }
   } catch (e) { return fout(e, 'medewerkers.POST') }
 }
+
+// Akkoorden en handtekeningen → Agenda: na een geslaagde wijziging volgt de taak in de agenda (lib/agenda/akkoord-taken-server.ts).
+export const POST = metAkkoordTaken(['verlof'], postMetAkkoord)

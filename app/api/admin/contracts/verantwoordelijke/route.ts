@@ -5,6 +5,7 @@ import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { VerantwoordelijkeFout, voorstelVerantwoordelijke, zetContractVerantwoordelijke } from '@/lib/contracten/verantwoordelijke-server'
+import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -32,7 +33,7 @@ export async function GET(req: NextRequest) {
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'contract-verantwoordelijke.GET') }, { status: 500 }) }
 }
 
-export async function PATCH(req: NextRequest) {
+async function patchMetAkkoord(req: NextRequest) {
   try {
     const user = await requireStaff()
     if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -55,3 +56,6 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: safeMessage(e, 'contract-verantwoordelijke.PATCH') }, { status: 500 })
   }
 }
+
+// Akkoorden en handtekeningen → Agenda: na een geslaagde wijziging volgt de taak in de agenda (lib/agenda/akkoord-taken-server.ts).
+export const PATCH = metAkkoordTaken(['tegentekenen'], patchMetAkkoord)
