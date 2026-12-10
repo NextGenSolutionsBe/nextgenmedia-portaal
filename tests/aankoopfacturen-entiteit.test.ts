@@ -105,6 +105,10 @@ assert.equal(aftrekVoor('software', 'vrijstelling')!.fiscaal.pct, 100, 'fiscaal 
 // Verlegd: zelfde percentage, met uitleg.
 assert.match(aftrekVoor('software', 'normaal', { btwVerlegd: true })!.btw.uitleg ?? '', /verlegd/)
 assert.equal(aftrekVoor(null, 'normaal'), null)
+assert.equal(aftrekVoor('taxi', 'normaal')!.fiscaal.pct, 75, 'taxi: tolerantie 75%')
+assert.equal(aftrekVoor('hotel', 'normaal')!.btw.pct, 0, 'logies: geen btw-aftrek')
+assert.match(aftrekVoor('software', 'vrijstelling', { btwVerlegd: true })!.btw.uitleg ?? '', /629/, 'vrijstelling + verlegd: bijzondere aangifte')
+assert.equal(aftrekVoor('software', 'vrijstelling', { btwVerlegd: true })!.btw.pct, 0)
 assert.equal(pctTekst({ pct: 69 }), '69%')
 assert.equal(pctTekst({ pct: null }), 'hangt af')
 assert.deepEqual(leesRegimes({ bv: 'normaal', eenmanszaak: 'vrijstelling' }), { bv: 'normaal', eenmanszaak: 'vrijstelling' })
