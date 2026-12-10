@@ -10608,3 +10608,57 @@ END $$;
 -- ============================================================
 ALTER TABLE public.vennoot_budget_extra ADD COLUMN IF NOT EXISTS bewijs_pad text;
 ALTER TABLE public.vennoot_budget_extra ADD COLUMN IF NOT EXISTS bewijs_naam text;
+
+-- ============================================================
+-- Aankoopfacturen ronde 2 (10 dec 2026): per bedrijf (BV of eenmanszaak,
+-- uit het btw-nummer van de klant op de factuur), soort beroepskost,
+-- opladen, Gmail-koppeling en leveranciers met een facturenpagina.
+-- Enkel bijgevoegd. Terugdraaien: supabase/terugdraaien/aankoopfacturen.sql
+-- ============================================================
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS entiteit text;
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS entiteit_bron text;
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS klant_naam text;
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS klant_btw text;
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS entiteit_gelezen_op timestamptz;
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS opgeladen_door text;
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS kost_soort text;
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS kost_soort_bron text;
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS kost_uitleg text;
+ALTER TABLE public.aankoop_facturen ADD COLUMN IF NOT EXISTS btw_verlegd boolean NOT NULL DEFAULT false;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'aankoop_facturen_entiteit_check') THEN
+    ALTER TABLE public.aankoop_facturen ADD CONSTRAINT aankoop_facturen_entiteit_check CHECK (entiteit IS NULL OR entiteit IN ('bv', 'eenmanszaak'));
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS aankoop_facturen_status_entiteit_idx ON public.aankoop_facturen (status, entiteit);
+CREATE INDEX IF NOT EXISTS aankoop_facturen_herlezen_idx ON public.aankoop_facturen (ontvangen_op) WHERE entiteit_gelezen_op IS NULL;
+
+-- Gmail met enkel leesrecht (tokens versleuteld, enkel de server).
+CREATE TABLE IF NOT EXISTS public.aankoop_gmail (
+  account_email text PRIMARY KEY,
+  access_token text,
+  refresh_token text,
+  token_verloopt_op timestamptz,
+  gekoppeld_op timestamptz,
+  gekoppeld_door text,
+  laatste_datum bigint,
+  laatst_gelezen_op timestamptz,
+  fout text,
+  bezig_tot timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.aankoop_gmail ENABLE ROW LEVEL SECURITY;
+
+-- Leveranciers waarvan de factuur op hun website staat.
+CREATE TABLE IF NOT EXISTS public.aankoop_portalen (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  naam text NOT NULL,
+  link text,
+  ritme text NOT NULL DEFAULT 'maand' CHECK (ritme IN ('maand', 'kwartaal', 'jaar')),
+  entiteit text CHECK (entiteit IS NULL OR entiteit IN ('bv', 'eenmanszaak')),
+  actief boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.aankoop_portalen ENABLE ROW LEVEL SECURITY;

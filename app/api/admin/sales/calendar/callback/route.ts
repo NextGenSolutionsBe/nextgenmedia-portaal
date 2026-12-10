@@ -9,6 +9,8 @@ import { requireAdmin, createAdminSupabaseClient } from '@/lib/supabase/server'
 import { waitUntil } from '@vercel/functions'
 import { SHEET_STATE, SHEET_COOKIE, sheetCodeOmruilen } from '@/lib/leads/google-sheets-server'
 import { laadBron, leesBron } from '@/lib/leads/meta-leads-server'
+import { GMAIL_COOKIE, GMAIL_STATE, gmailCodeOmruilen } from '@/lib/aankoopfacturen/gmail'
+import { bewaarGmail } from '@/lib/aankoopfacturen/server'
 
 export const dynamic = 'force-dynamic'
 
@@ -51,6 +53,34 @@ async function bladTerug(req: NextRequest, state: string): Promise<NextResponse>
   }
 }
 
+/**
+ * Terugkeer van de Gmail-koppeling voor aankoopfacturen (state "gmail:<code>",
+ * 10 dec 2026). Enkel zaakvoerders; de code in het cookie bewijst dat de
+ * koppeling in de app begon. De tokens worden versleuteld bewaard.
+ */
+async function gmailTerug(req: NextRequest, state: string): Promise<NextResponse> {
+  const terug = (msg: string) => {
+    const r = NextResponse.redirect(`${baseUrl()}/admin/aankoopfacturen?gmail=${msg}`)
+    r.cookies.delete(GMAIL_COOKIE)
+    return r
+  }
+  try {
+    const ik = await requireAdmin()
+    if (!ik) return NextResponse.redirect(`${baseUrl()}/login`)
+    const [, nonce = ''] = state.split(':')
+    if (!nonce || req.cookies.get(GMAIL_COOKIE)?.value !== nonce) return terug('mislukt')
+    if (req.nextUrl.searchParams.get('error')) return terug('geweigerd')
+    const code = req.nextUrl.searchParams.get('code') ?? ''
+    if (!code) return terug('mislukt')
+    const tokens = await gmailCodeOmruilen(code)
+    if (!tokens.account_email) return terug('mislukt')
+    await bewaarGmail(createAdminSupabaseClient(), { ...tokens, account_email: tokens.account_email }, ik.email ?? null)
+    return terug('gekoppeld')
+  } catch {
+    return terug('mislukt')
+  }
+}
+
 // Terugkeer vanaf Google. We sturen altijd terug naar de kalender met een
 // duidelijke melding — nooit een kale JSON-fout in het gezicht van de gebruiker.
 export async function GET(req: NextRequest) {
@@ -59,6 +89,7 @@ export async function GET(req: NextRequest) {
 
   const ruweState = req.nextUrl.searchParams.get('state') ?? ''
   if (ruweState.startsWith(`${SHEET_STATE}:`)) return bladTerug(req, ruweState)
+  if (ruweState.startsWith(`${GMAIL_STATE}:`)) return gmailTerug(req, ruweState)
 
   try {
     if (!(await requireStaff())) return NextResponse.redirect(`${baseUrl()}/login`)
