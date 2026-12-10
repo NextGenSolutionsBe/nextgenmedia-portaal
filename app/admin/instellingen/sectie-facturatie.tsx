@@ -50,9 +50,9 @@ export function SectieFacturatie({ ctx }: { ctx: Ctx }) {
           <p className="text-[11px] text-gray-500 mt-1">Voorgesteld bij “Kilometers toevoegen” in Facturen; per item aanpasbaar. Dit is jullie commerciële tarief, geen wettelijk vergoedingstarief. 0 = elke keer zelf invullen.</p>
         </Groep>
         <Groep titel="Factuurnummers">
-          <p className="text-sm text-gray-700">Het factuurnummer loopt vanzelf door: na <b>{nummer?.laatste ?? '…'}</b> stelt de app <b>{nummer?.nummer ?? '…'}</b> voor bij het markeren als gefactureerd. Op 1 januari begint het nieuwe jaar op 001 (bv. 2027-001). Een nummer dat al op een andere factuur staat, wordt geweigerd.</p>
+          <p className="text-sm text-gray-700">Het factuurnummer loopt vanzelf door: na <b>{nummer?.laatste ?? '…'}</b> stelt de app <b>{nummer?.nummer ?? '…'}</b> voor bij het markeren als gefactureerd. Op 1 januari begint het nieuwe jaar opnieuw bij 1, met evenveel cijfers als de reeks. Een nummer dat al op een andere factuur staat, wordt geweigerd.</p>
           <div className="grid sm:grid-cols-3 gap-3 mt-2">
-            <Tekst label="Verder vanaf (optioneel)" value={v.factuurnummer_vanaf} onChange={(w) => zet('factuurnummer_vanaf', w.trim())} placeholder="bv. 2026-130" hint="Enkel nodig als er facturen buiten de app gemaakt zijn. Leeg = hoogste nummer in de app + 1." />
+            <Tekst label="Verder vanaf (optioneel)" value={v.factuurnummer_vanaf} onChange={(w) => zet('factuurnummer_vanaf', w.trim())} placeholder="bv. 2027-0017" hint="Voor facturen buiten de app of een nieuwe reeks (de BV: 2027-0017). Staat het jaar verder dan nu, dan loopt de app in dat jaar verder. Leeg = hoogste nummer in de app + 1." />
           </div>
         </Groep>
         <Groep titel="Verantwoordelijke">

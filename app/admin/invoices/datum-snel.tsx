@@ -30,6 +30,37 @@ export function SnelleDatumKnoppen({ huidig, vandaag, onKies, bezig }: { huidig:
   )
 }
 
+/** Een datum die je wil bewaren: volledig ingevuld en een redelijk jaar (niet "0202" halverwege het typen). */
+const bruikbaar = (d: string): boolean => isDatum(d) && Number(d.slice(0, 4)) >= 2000 && Number(d.slice(0, 4)) <= 2100
+
+/**
+ * Enkel de datum (10 dec 2026, op vraag): één datumveld, aanpassen = meteen
+ * bewaard. Kiezen in de kalender bewaart na een halve seconde, typen zodra de
+ * datum volledig is; Enter of het veld verlaten bewaart meteen.
+ */
+export function DatumVeld({ huidig, onKies, bezig }: { huidig: string; onKies: (d: string) => void; bezig?: boolean }) {
+  const [waarde, setWaarde] = useState(huidig)
+  const wacht = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => setWaarde(huidig), [huidig])
+  useEffect(() => () => { if (wacht.current) clearTimeout(wacht.current) }, [])
+  const bewaar = (d: string) => {
+    if (wacht.current) { clearTimeout(wacht.current); wacht.current = null }
+    if (bruikbaar(d) && d !== huidig) onKies(d)
+  }
+  return (
+    <input type="date" value={waarde} disabled={bezig} aria-label="Factuurdatum"
+      onChange={(e) => {
+        const d = e.target.value
+        setWaarde(d)
+        if (wacht.current) clearTimeout(wacht.current)
+        if (bruikbaar(d) && d !== huidig) wacht.current = setTimeout(() => bewaar(d), 600)
+      }}
+      onBlur={() => bewaar(waarde)}
+      onKeyDown={(e) => { if (e.key === 'Enter') bewaar(waarde) }}
+      className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-base font-semibold text-gray-900 tabular-nums" />
+  )
+}
+
 /**
  * Klik op een datum in de lijst: een klein menu met de snelle keuzes. Staat in
  * <body> (NaarBody), want de tabel knipt alles af wat erbuiten valt.

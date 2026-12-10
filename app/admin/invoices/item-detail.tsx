@@ -7,7 +7,7 @@ import { Loader2, Pencil, CheckCircle2, RotateCcw, CalendarClock, Ban, Wallet, C
 import { Bevestig, INP } from '@/app/admin/instellingen/ui'
 import { datumLang, datumNl, euro2, tabVan, vandaagBrussel, type Moment } from '@/lib/facturatie/planner-model'
 import { naVerplaatsen } from '@/lib/facturatie/verplaatsen'
-import { SnelleDatumKnoppen } from './datum-snel'
+import { DatumVeld } from './datum-snel'
 import { DubbelMelding, type DubbelRegel } from './dubbel'
 import { Lade, StatusBadge } from './planner/planner-detail'
 import { ReeksBewerken } from './planner/reeks-bewerken'
@@ -107,7 +107,7 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
     <Lade breed onSluit={onSluit} titel={
       <>
         <h3 className="font-semibold text-gray-900 truncate">{moment.klant}</h3>
-        <div className="flex items-center gap-2 mt-1 flex-wrap"><StatusBadge status={status} /><span className="text-xs text-gray-500">{moment.type} · gepland {datumLang(moment.datum)}</span></div>
+        <div className="flex items-center gap-2 mt-1 flex-wrap"><StatusBadge status={status} /><span className="text-xs text-gray-500">{moment.type}{moment.acties.kanVerplaatsen ? '' : ` · gepland ${datumLang(moment.datum)}`}</span></div>
       </>
     }>
       {fout && <div className="text-sm text-red-700">{fout}</div>}
@@ -126,10 +126,10 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
           <DubbelMelding regels={dubbels} onBekijk={onBekijkDubbel} onGeenDubbel={onGeenDubbel} />
 
           {moment.acties.kanVerplaatsen && (
-            <div className="rounded-xl border border-gray-200 bg-white p-3 space-y-2">
-              <div className="text-xs text-gray-600 inline-flex items-center gap-1.5"><CalendarClock className="h-3.5 w-3.5" />Gepland op <b className="text-gray-900 font-semibold">{datumLang(moment.datum)}</b></div>
-              <SnelleDatumKnoppen huidig={moment.datum} vandaag={vandaag} onKies={(d) => { void zetDatum(d) }} />
-            </div>
+            <label className="rounded-xl border border-gray-200 bg-white p-3 flex items-center justify-between gap-3 flex-wrap">
+              <span className="text-xs text-gray-600 inline-flex items-center gap-1.5"><CalendarClock className="h-3.5 w-3.5" />Te factureren op</span>
+              <DatumVeld huidig={moment.datum} onKies={(d) => { void zetDatum(d) }} />
+            </label>
           )}
 
           {(status === 'wacht_op_contract' || status === 'contract_vervallen') && (
