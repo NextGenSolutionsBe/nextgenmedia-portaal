@@ -67,6 +67,7 @@ const tekstOfNull = (v: unknown) => (v as string | null) ?? null
 function naarExtra(r: Record<string, unknown>): BudgetExtra {
   return {
     id: String(r.id), vennoten: (Array.isArray(r.vennoten) ? r.vennoten : []).filter(isV), maand: String(r.maand ?? ''), bedrag: Number(r.bedrag), reden: String(r.reden ?? ''),
+    bewijs_pad: tekstOfNull(r.bewijs_pad), bewijs_naam: tekstOfNull(r.bewijs_naam),
     gearchiveerd_op: tekstOfNull(r.gearchiveerd_op), gearchiveerd_door: tekstOfNull(r.gearchiveerd_door), archief_reden: tekstOfNull(r.archief_reden),
     created_at: tekstOfNull(r.created_at), created_by: tekstOfNull(r.created_by),
   }
@@ -199,11 +200,12 @@ export async function leesOpgeladenBon(admin: Admin, pad: unknown): Promise<BonV
 export async function bonLink(admin: Admin, pad: string): Promise<string | null> {
   if (!BON_PAD.test(pad)) return null
   // Enkel een bon die echt bij een uitgave of een terugkerende uitgave hoort.
-  const [{ data: rij }, { data: tk }] = await Promise.all([
+  const [{ data: rij }, { data: tk }, { data: ex }] = await Promise.all([
     admin.from('vennoot_uitgaven').select('id').eq('bewijs_pad', pad).limit(1),
     admin.from('vennoot_terugkerend').select('id').eq('bewijs_pad', pad).limit(1),
+    admin.from('vennoot_budget_extra').select('id').eq('bewijs_pad', pad).limit(1).then((r: { data: unknown[] | null }) => r, () => ({ data: [] })),
   ])
-  if (!(rij ?? []).length && !(tk ?? []).length) return null
+  if (!(rij ?? []).length && !(tk ?? []).length && !(ex ?? []).length) return null
   const { data } = await admin.storage.from(BON_BUCKET).createSignedUrl(pad, 120)
   return data?.signedUrl ?? null
 }
@@ -292,7 +294,9 @@ async function leesExtra(admin: Admin, id: string): Promise<BudgetExtra> {
 export async function maakExtra(admin: Admin, b: Record<string, unknown>, inv: AkkoordInvoer): Promise<string> {
   const v = controleerExtra(b)
   if (!v.ok) throw new UitgaveFout(v.fout)
-  const { data, error } = await admin.from('vennoot_budget_extra').insert({ ...v.waarde, created_by: inv.naam }).select('*').single()
+  // Een factuur of bonnetje mag erbij (bv. privé betaald); zonder blijft alles zoals vroeger.
+  const bon = b.bon ? await leesBon(admin, b.bon) : null
+  const { data, error } = await admin.from('vennoot_budget_extra').insert({ ...v.waarde, ...(bon ?? {}), created_by: inv.naam }).select('*').single()
   if (error) throw new Error(error.message)
   const e = naarExtra(data as Record<string, unknown>)
   await voegAkkoordToe(admin, 'vennoot_budget_extra_akkoorden', 'extra_id', e.id, extraTekst(e), inv, true)
@@ -304,7 +308,9 @@ export async function wijzigExtra(admin: Admin, id: string, b: Record<string, un
   if (!v.ok) throw new UitgaveFout(v.fout)
   const oud = await leesExtra(admin, id)
   if (oud.gearchiveerd_op) throw new UitgaveFout('Dit extra budget is geschrapt. Zet het eerst terug.', 409)
-  const { data, error } = await admin.from('vennoot_budget_extra').update({ ...v.waarde, updated_at: new Date().toISOString() }).eq('id', id).select('*').single()
+  // Een nieuw document vervangt het oude; bon_weg haalt het eraf (het bestand blijft bewaard).
+  const bon = b.bon ? await leesBon(admin, b.bon) : b.bon_weg === true ? { bewijs_pad: null, bewijs_naam: null } : null
+  const { data, error } = await admin.from('vennoot_budget_extra').update({ ...v.waarde, ...(bon ?? {}), updated_at: new Date().toISOString() }).eq('id', id).select('*').single()
   if (error) throw new Error(error.message)
   const e = naarExtra(data as Record<string, unknown>)
   await voegAkkoordToe(admin, 'vennoot_budget_extra_akkoorden', 'extra_id', e.id, extraTekst(e), inv, true)

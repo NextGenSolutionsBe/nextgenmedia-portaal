@@ -1,12 +1,14 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Check, Loader2, PiggyBank, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { Camera, Check, Eye, Loader2, Paperclip, PiggyBank, Plus, RotateCcw, Sparkles, Trash2, Undo2 } from 'lucide-react'
+import { createClient } from '@/lib/supabase/client'
 import { leesGetal } from '@/lib/getal'
-import { VENNOTEN, extraStand, namenLijst, type BudgetExtra, type Periode, type Vennoot } from '@/lib/vennoot-uitgaven'
+import { alsJpeg } from '@/lib/foto-naar-jpeg'
+import { VENNOTEN, extraRedenUitBon, extraStand, namenLijst, type BonVoorstel, type BudgetExtra, type Periode, type Vennoot } from '@/lib/vennoot-uitgaven'
 import type { VennotenData } from '@/lib/vennoot-uitgaven-server'
-import { AkkoordChips, KleinKnopje, Venster, bedragTekst, dag, eurKort, inp, lbl, maand, post } from './gedeeld'
+import { AkkoordChips, KleinKnopje, Venster, bedragTekst, dag, eur, eurKort, inp, lbl, maand, post } from './gedeeld'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 
 type Status = { tekst: string; klasse: string }
@@ -76,6 +78,7 @@ export function ExtraBudgetKaart({ data, huidigeMaand, periode, label, vennoot, 
                       <span className="inline-flex text-[11px] font-semibold text-gray-800 rounded-full bg-gray-100 px-2 py-0.5">{voorWie(e, data.namen)}</span>
                     </span>
                     <span className="block text-sm text-gray-600 mt-1 line-clamp-2">{e.reden}</span>
+                    {e.bewijs_pad && <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-gray-500"><Paperclip className="h-3 w-3" />{e.bewijs_naam ?? 'Document'}</span>}
                   </span>
                   <span className="text-right shrink-0">
                     <span className="block text-sm font-semibold tabular-nums text-green-700">+{eurKort(e.bedrag)}</span>
@@ -136,6 +139,16 @@ export function ExtraVenster({ e, data, huidigeMaand, beginVennoot, onSchrap, on
   const [reden, setReden] = useState(e?.reden ?? '')
   const [bezig, setBezig] = useState(false)
   const [akBezig, setAkBezig] = useState(false)
+  // Factuur of bonnetje (bv. privé betaald): optioneel. De app leest bedrag en reden voor.
+  const [bon, setBon] = useState<{ pad: string; naam: string } | null>(null)
+  const [bonWeg, setBonWeg] = useState(false)
+  const [laden, setLaden] = useState(false)
+  const [lezing, setLezing] = useState<{ status: 'bezig' } | { status: 'fout'; fout: string } | { status: 'klaar'; voorstel: BonVoorstel; vorige: { bedrag: string; reden: string } } | null>(null)
+  const kiezer = useRef<HTMLInputElement>(null)
+  const camera = useRef<HTMLInputElement>(null)
+  const laatste = useRef({ bedrag, reden, aantal: wie.length })
+  laatste.current = { bedrag, reden, aantal: wie.length }
+  const huidigeBon = e?.bewijs_pad && !bonWeg && !bon ? e : null
   const opties = useMemo(() => maandOpties(huidigeMaand, e?.maand), [huidigeMaand, e?.maand])
   const alleDrie = wie.length === VENNOTEN.length
   const zet = (k: Vennoot) => setWie((l) => (l.includes(k) ? l.filter((x) => x !== k) : VENNOTEN.filter((x) => x === k || l.includes(x))))
@@ -145,10 +158,53 @@ export function ExtraVenster({ e, data, huidigeMaand, beginVennoot, onSchrap, on
   const stand = e ? extraStand(e, data.extraAkkoorden) : null
   const heeftAkkoord = !!e && data.extraAkkoorden.some((a) => a.extra_id === e.id)
 
+  const lees = async (pad: string) => {
+    setLezing({ status: 'bezig' })
+    try {
+      const r = await fetch('/api/admin/vennoten/bon/lezen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pad }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(j.error || 'Het document lezen lukte niet. Vul bedrag en reden zelf in.')
+      const p = j as BonVoorstel
+      if (!p.winkel && !p.omschrijving && p.bedrag === null) { setLezing({ status: 'fout', fout: p.opmerking || 'Niets leesbaars gevonden. Vul bedrag en reden zelf in.' }); return }
+      const cur = laatste.current
+      setLezing({ status: 'klaar', voorstel: p, vorige: { bedrag: cur.bedrag, reden: cur.reden } })
+      // Enkel lege velden; het bedrag enkel voor één vennoot (anders is het per persoon).
+      if (p.bedrag !== null && p.bedrag > 0 && !cur.bedrag.trim() && cur.aantal <= 1) setBedrag(bedragTekst(p.bedrag))
+      const voorstel = extraRedenUitBon(p)
+      if (voorstel && !cur.reden.trim()) setReden(voorstel)
+    } catch (x) { setLezing({ status: 'fout', fout: x instanceof Error ? x.message : 'Het document lezen lukte niet.' }) }
+  }
+  const laadBonOp = async (bestand?: File) => {
+    if (!bestand) return
+    setLaden(true)
+    try {
+      const f = await alsJpeg(bestand)
+      if (f.size > 25 * 1024 * 1024) throw new Error('Het bestand is groter dan 25 MB.')
+      const naam = f.name && /\.[a-z0-9]+$/i.test(f.name) ? f.name : `factuur.${(f.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg')}`
+      const r = await fetch('/api/admin/vennoten/bon', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ naam, grootte: f.size }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(j.error || 'Opladen mislukt')
+      const { error } = await createClient().storage.from(j.bucket).uploadToSignedUrl(j.pad, j.token, f, { contentType: j.contentType, upsert: false })
+      if (error) throw new Error(error.message)
+      setBon({ pad: j.pad, naam })
+      void lees(j.pad)
+    } catch (x) { toast.error(x instanceof Error ? x.message : 'Opladen mislukt') } finally {
+      setLaden(false)
+      if (kiezer.current) kiezer.current.value = ''
+      if (camera.current) camera.current.value = ''
+    }
+  }
+  const ongedaan = () => {
+    if (lezing?.status !== 'klaar') return
+    setBedrag(lezing.vorige.bedrag)
+    setReden(lezing.vorige.reden)
+    setLezing(null)
+  }
+
   const bewaar = async () => {
     setBezig(true)
     try {
-      await post({ actie: e ? 'extra.wijzig' : 'extra.nieuw', id: e?.id, vennoten: wie, maand: mnd, bedrag, reden })
+      await post({ actie: e ? 'extra.wijzig' : 'extra.nieuw', id: e?.id, vennoten: wie, maand: mnd, bedrag, reden, bon, bon_weg: !bon && bonWeg })
       onKlaar(e ? 'Extra budget aangepast.' : 'Extra budget voorgesteld. Het telt mee zodra alle drie akkoord gaven.')
     } catch (x) { toast.error(x instanceof Error ? x.message : 'Bewaren mislukt'); setBezig(false) }
   }
@@ -160,6 +216,42 @@ export function ExtraVenster({ e, data, huidigeMaand, beginVennoot, onSchrap, on
 
   return (
     <Venster titel={e ? 'Extra budget' : 'Extra budget toevoegen'} onSluit={onSluit}>
+      <div>
+        <span className={lbl}>Factuur of bonnetje (mag ook zonder)</span>
+        <input ref={kiezer} type="file" accept="image/*,application/pdf" className="hidden" onChange={(x) => laadBonOp(x.target.files?.[0])} />
+        <input ref={camera} type="file" accept="image/*" capture="environment" className="hidden" onChange={(x) => laadBonOp(x.target.files?.[0])} />
+        {huidigeBon && (
+          <div className="flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm mb-2">
+            <Paperclip className="h-4 w-4 text-gray-400 shrink-0" />
+            <span className="truncate flex-1 min-w-0">{huidigeBon.bewijs_naam ?? 'Document'}</span>
+            <a href={`/api/admin/vennoten/bon?pad=${encodeURIComponent(huidigeBon.bewijs_pad!)}`} target="_blank" rel="noreferrer" className="h-8 px-2 rounded-lg inline-flex items-center gap-1 text-xs hover:bg-gray-100"><Eye className="h-3.5 w-3.5" />Bekijken</a>
+            <button type="button" onClick={() => setBonWeg(true)} className="h-8 px-2 rounded-lg inline-flex items-center gap-1 text-xs text-red-600 hover:bg-red-50"><Trash2 className="h-3.5 w-3.5" />Weghalen</button>
+          </div>
+        )}
+        {bonWeg && !bon && <p className="text-xs text-amber-800 mb-2">Het document gaat weg bij het bewaren. <button type="button" onClick={() => setBonWeg(false)} className="underline">Ongedaan maken</button></p>}
+        {bon && (
+          <div className="flex items-center gap-2 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800 mb-2">
+            <Check className="h-4 w-4 shrink-0" /><span className="truncate flex-1 min-w-0">{bon.naam}</span>
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" onClick={() => camera.current?.click()} disabled={laden} className="btn-secondary text-sm justify-center">
+            {laden ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}{bon || huidigeBon ? 'Nieuwe foto' : 'Foto trekken'}
+          </button>
+          <button type="button" onClick={() => kiezer.current?.click()} disabled={laden} className="btn-secondary text-sm justify-center"><Paperclip className="h-4 w-4" />{bon || huidigeBon ? 'Ander bestand' : 'Pdf of foto kiezen'}</button>
+        </div>
+        {!lezing && !bon && !huidigeBon && <p className="text-[11px] text-gray-500 mt-1.5">Privé een factuur betaald? Voeg ze toe: de app leest het bedrag en schrijft de reden voor. Onderling afgesproken kan ook zonder document.</p>}
+        {lezing?.status === 'bezig' && <p className="mt-2 text-xs text-gray-600 inline-flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" />De factuur wordt gelezen…</p>}
+        {lezing?.status === 'fout' && <p className="mt-2 text-xs text-amber-800">{lezing.fout}</p>}
+        {lezing?.status === 'klaar' && (
+          <div className="mt-2 rounded-lg bg-gray-50 border border-gray-100 px-3 py-2 text-xs text-gray-700 space-y-1">
+            <p className="flex items-start gap-1.5"><Sparkles className="h-3.5 w-3.5 mt-0.5 shrink-0" /><span>Van de factuur: {[lezing.voorstel.winkel, lezing.voorstel.datum ? dag(lezing.voorstel.datum) : null, lezing.voorstel.bedrag !== null ? eur(lezing.voorstel.bedrag) : null].filter(Boolean).join(' · ') || 'weinig leesbaar'}. Kijk het na.</span></p>
+            {wie.length > 1 && lezing.voorstel.bedrag !== null && <p className="text-amber-800">Het bedrag is per vennoot: vul zelf in hoeveel elk krijgt.</p>}
+            {lezing.voorstel.zekerheid > 0 && lezing.voorstel.zekerheid < 0.6 && <p className="text-amber-800">De app is niet zeker van wat ze las.</p>}
+            <button type="button" onClick={ongedaan} className="inline-flex items-center gap-1 underline"><Undo2 className="h-3 w-3" />Ongedaan maken</button>
+          </div>
+        )}
+      </div>
       <div>
         <span className={lbl}>Voor wie</span>
         <div className="grid grid-cols-3 gap-2">
@@ -188,7 +280,7 @@ export function ExtraVenster({ e, data, huidigeMaand, beginVennoot, onSchrap, on
       </div>
       <label className="block"><span className={lbl}>Waarom</span>
         <textarea rows={3} className={inp} value={reden} onChange={(x) => setReden(x.target.value)} maxLength={1000}
-          placeholder="bv. Veel klantbezoeken in mei; we spraken af dat iedereen die maand € 500 extra mag." />
+          placeholder="bv. Factuur van de fotograaf privé betaald, of: we spraken af dat iedereen in mei € 500 extra mag." />
         {reden.trim().length > 0 && reden.trim().length < 10 && <span className="text-[11px] text-amber-700">Schrijf iets meer, zodat iedereen later nog weet waarom.</span>}
       </label>
 

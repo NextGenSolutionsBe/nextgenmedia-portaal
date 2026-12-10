@@ -369,6 +369,9 @@ export type BudgetExtra = {
   maand: string            // JJJJ-MM
   bedrag: number           // per vennoot
   reden: string
+  /** Factuur of bonnetje (bv. privé betaald), optioneel. */
+  bewijs_pad?: string | null
+  bewijs_naam?: string | null
   gearchiveerd_op: string | null
   gearchiveerd_door: string | null
   archief_reden: string | null
@@ -393,14 +396,29 @@ export function controleerExtra(b: Record<string, unknown>): { ok: true; waarde:
 }
 
 /** Wat er precies goedgekeurd wordt. */
-export function extraTekst(e: Pick<BudgetExtra, 'id' | 'vennoten' | 'maand' | 'bedrag' | 'reden'>): string {
+export function extraTekst(e: Pick<BudgetExtra, 'id' | 'vennoten' | 'maand' | 'bedrag' | 'reden' | 'bewijs_pad' | 'bewijs_naam'>): string {
   return [
     `Extra budget ${e.id}`,
     `Voor: ${VENNOTEN.filter((v) => e.vennoten.includes(v)).join(', ')}`,
     `Maand: ${e.maand}`,
     `Bedrag per vennoot: ${rond(e.bedrag).toFixed(2)}`,
     `Waarom: ${e.reden}`,
+    // Enkel met een document: zonder blijft de tekst (en elk akkoord van vroeger) exact dezelfde.
+    ...(e.bewijs_pad ? [`Document: ${e.bewijs_naam ?? 'document'} (${e.bewijs_pad})`] : []),
   ].join('\n')
+}
+
+/**
+ * Voorstel voor de reden uit een gelezen factuur of bonnetje (privé betaald),
+ * bv. "Factuur van Coolblue van 3 december 2026 (€ 215,62) privé betaald: laptoptas."
+ */
+export function extraRedenUitBon(p: Pick<BonVoorstel, 'winkel' | 'omschrijving' | 'datum' | 'bedrag'>): string | null {
+  const datum = p.datum && /^\d{4}-\d{2}-\d{2}$/.test(p.datum)
+    ? new Date(`${p.datum}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : null
+  const bedrag = p.bedrag !== null && p.bedrag !== undefined ? new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR' }).format(p.bedrag) : null
+  if (!p.winkel && !p.omschrijving && !bedrag) return null
+  const kop = `Factuur${p.winkel ? ` van ${p.winkel}` : ''}${datum ? ` van ${datum}` : ''}${bedrag ? ` (${bedrag})` : ''} privé betaald`
+  return p.omschrijving ? `${kop}: ${p.omschrijving.replace(/\.$/, '')}.` : `${kop}.`
 }
 
 export const extraStand = (e: Parameters<typeof extraTekst>[0], akkoorden: ExtraAkkoord[]): AkkoordStand =>
