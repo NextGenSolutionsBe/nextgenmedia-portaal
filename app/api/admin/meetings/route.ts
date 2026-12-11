@@ -9,7 +9,7 @@ import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { clickupTaakIdUit } from '@/lib/clickup'
 import { controleerAgenda } from '@/lib/sales/google-calendar'
-import { valideerMeeting, naamZonderKlant, lijktOp, klantAdres } from '@/lib/meetings/model'
+import { valideerMeeting, naamZonderKlant, lijktOp, klantAdres, eigenAgenda } from '@/lib/meetings/model'
 import { leesMeetingSoort } from '@/lib/sparrapport/model'
 import { EIGEN_UITNODIGING } from '@/lib/meetings/uitnodiging'
 import { organisatorVan } from '@/lib/meetings/uitnodiging-server'
@@ -77,7 +77,7 @@ export async function GET(req: NextRequest) {
         admin.from('clients').select('id, company_name, contact_name, email, adres_straat, adres_postcode, adres_gemeente, adres_land').is('archived_at', null).order('company_name').limit(2000),
         admin.from('client_users').select('client_id, name, email').eq('active', true).limit(5000),
         admin.from('opdrachten').select('id, titel, client_id, klant_vrij, status, bedrijf').order('created_at', { ascending: false }).limit(500),
-        admin.from('sales_calendar_connections').select('id, name, status, active, provider').eq('active', true).order('name'),
+        admin.from('sales_calendar_connections').select('id, name, status, active, provider, signature_email').eq('active', true).order('name'),
         admin.from('sales_pipelines').select('key, default_calendar_id'),
       ])
       const klanten = mijnKlanten ? (alleKlanten ?? []).filter((k) => mijnKlanten.has((k as { id: string }).id)) : alleKlanten
@@ -95,6 +95,8 @@ export async function GET(req: NextRequest) {
           .filter((a) => a.provider === 'google')
           .map((a) => ({ id: a.id, naam: a.name, gekoppeld: a.status === 'connected' })),
         standaardAgenda: ngm?.default_calendar_id ?? null,
+        // Eigen agenda van wie plant (handtekening = eigen adres) gaat voor: de meeting komt in de eigen agenda.
+        mijnAgenda: eigenAgenda((agendas ?? []) as { id: string; status: string; provider: string; signature_email: string | null }[], persoon.email),
         ik: { naam: persoon.naam, email: persoon.email },
         rechten: {
           toevoegen: r.meetings.toevoegen,

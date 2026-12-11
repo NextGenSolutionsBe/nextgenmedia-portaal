@@ -39,7 +39,6 @@ const ALGEMENE_STAPPEN = [
   'Inloggen en tweestapsverificatie instellen',
   'Mijn account: foto en naam nakijken',
   'Rondleiding in de app (Command Center, Agenda, je modules)',
-  'ClickUp koppelen (Agenda → Instellingen → ClickUp)',
   'Beschikbaarheid invullen (Agenda → Instellingen)',
   'Werkinstructies van je rol lezen (Informatief)',
   'Personeelsdossier aanvullen (contract, documenten)',

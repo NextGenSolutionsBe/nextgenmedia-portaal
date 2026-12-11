@@ -102,7 +102,7 @@ export type CpInstellingen = {
   reeks_detail: Record<string, string>
   /** Wie de reeks doet (rol of naam), sleutel '1' | '2' | '3' (fase 6, punt 68). Leeg = de planningspersoon. */
   reeks_rol: Record<string, string>
-  /** Vaste klant met een eigen workflow (INN · SLL · K · J): taken op vaste weekdagen (of één keer per week). */
+  /** Vaste klant met een eigen workflow (INN · K · J): taken op vaste weekdagen (of één keer per week). */
   vaste_naam: string
   vaste_sub: string
   vaste_taken: VasteTaak[]
@@ -110,15 +110,52 @@ export type CpInstellingen = {
   bord_verborgen: string[]
   /** Meetings inplannen (reeks 3): klanten die niet in de lijst horen (bv. de eigen merken). */
   meeting_verborgen: string[]
-  /** Meetings inplannen: extra rijen zonder eigen socialmediadienst (INN · SLL · K · J, samen één klant). client_id = link naar de klantfiche, of null. */
+  /** Meetings inplannen: extra rijen zonder eigen socialmediadienst (INN · K · J, samen één klant). client_id = link naar de klantfiche, of null. */
   meeting_extra: MeetingExtra[]
   /** Vervolgstappen bij elke klant in een reeks (bv. reeks 1: kalender naar Bram, shootbriefing), afvinken per maand. */
   reeks_vervolg: KlantTaak[]
 }
 export type MeetingExtra = { key: string; naam: string; client_id: string | null }
 
-/** Reeks 3, een eigen wekelijks actiepunt (los van de meetings): per rij af te vinken voor de volgende maand. */
+/** Reeks 3: samen met Meetings inplannen (zelfde klanten), per rij af te vinken voor de volgende maand. */
 export const shootHerinnering = (maandNaam: string) => `Contentshoots voor ${maandNaam} vastleggen`
+/**
+ * De klanten waarvoor we social media doen, één lijst voor de hele Media Planning
+ * (11 dec 2026): Meetings inplannen, Contentshoots, Feedback mondeling en Ideeën &
+ * concepten gebruiken exact dezelfde rijen. = klanten met de dienst social media,
+ * zonder wie niet op het klantenbord hoort of geen meeting krijgt (eigen merken),
+ * plus de extra rijen (INN · K · J, samen één klant). Alfabetisch, extra rijen achteraan.
+ */
+export type KlantRij = { sleutel: string; naam: string; clientId: string | null; extra: boolean }
+export function klantRijen(p: {
+  klanten: { id: string; company_name: string }[]; socialKlanten: string[]
+  bord_verborgen: string[]; meeting_verborgen: string[]; meeting_extra: MeetingExtra[]
+}): KlantRij[] {
+  const weg = new Set([...p.bord_verborgen, ...p.meeting_verborgen])
+  const viaExtra = new Set(p.meeting_extra.map((e) => e.client_id).filter(Boolean))
+  const social = new Set(p.socialKlanten)
+  const gewoon = p.klanten.filter((k) => social.has(k.id) && !weg.has(k.id) && !viaExtra.has(k.id))
+    .sort((a, b) => a.company_name.localeCompare(b.company_name, 'nl'))
+    .map((k) => ({ sleutel: k.id, naam: k.company_name, clientId: k.id, extra: false }))
+  return [...gewoon, ...p.meeting_extra.map((e) => ({ sleutel: e.key, naam: e.naam, clientId: e.client_id, extra: true }))]
+}
+
+/**
+ * Feedback mondeling (11 dec 2026): de klanten waarvoor we die maand content maken.
+ * Staat het klantenbord van die maand ingevuld (minstens één ✓), dan wie erop staat;
+ * anders iedereen. Extra rijen (INN · K · J, wekelijks werk) en wie die maand al
+ * feedback heeft, staan er altijd. Enkel rijen met een klant: feedback hoort bij een klant.
+ */
+export function feedbackRijen(rijen: KlantRij[], bord: { client_id: string; maand: string; actief: boolean }[], maand: string, metFeedback: Set<string>): KlantRij[] {
+  const aan = new Set(bord.filter((c) => c.maand === maand && c.actief).map((c) => c.client_id))
+  return rijen.filter((r) => !!r.clientId && (aan.size === 0 || r.extra || aan.has(r.clientId) || metFeedback.has(r.clientId)))
+}
+
+/** Ideeën & concepten: optioneel voor welke maand, vanaf deze maand tot een jaar verder. */
+export function ideeMaanden(vandaagMaand: string): string[] {
+  return Array.from({ length: 13 }, (_, i) => plusMaanden(vandaagMaand, i))
+}
+
 /** Afvinken van een contentshoot: per rij (klant-id of extra sleutel) en shootmaand, datum = eerste dag van deze maand. */
 export const shootSleutel = (rij: string) => `shoot:${rij}`
 
@@ -249,7 +286,7 @@ export const STANDAARD_CP: CpInstellingen = {
   goedkeuring_werkdagen: null,
   fase_reeks: { ideeen: 1, intakes: 1, scripts: 1, shoots: 2, edit: 2, feedback: 3, aanpassingen: 3, stats: 3 },
   routine_naam: 'Inner Stance',
-  // De dagelijkse Inner Stance-checks zijn vervangen door de weektaken van INN · SLL · K · J (vaste_taken).
+  // De dagelijkse Inner Stance-checks zijn vervangen door de weektaken van INN · K · J (vaste_taken).
   routine: [],
   routine_links: [
     { label: 'Notion', url: 'https://www.notion.so' },
@@ -269,7 +306,6 @@ export const STANDAARD_CP: CpInstellingen = {
 - Claude levert: concept per post, concept per story, scripts bij reels
 # Reelscripts doornemen met de verantwoordelijke van Media
 # Contentkalender nakijken in de app [portaal]
-- De posts staan in de contentkalender van de klant, niet meer in ClickUp
 - Nakijken of elke post een datum, kanaal en type heeft
 # Contentkalender doorgeven aan de verantwoordelijke van Media
 - Na elke klant: de kalender doorgeven aan de verantwoordelijke van Media
@@ -323,13 +359,12 @@ export const STANDAARD_CP: CpInstellingen = {
     3: `# Meetings inplannen voor begin volgende maand (eerste dag van reeks 3)
 - Per klant bekijken of er een meeting nodig is
 - Link en mail sturen
-# Contentshoots vastleggen voor volgende maand (elke week)
-- Elke maandag nakijken welke shoots nog vastgelegd moeten worden
+# Contentshoots vastleggen voor volgende maand (eerste dag van reeks 3)
 - Afvinken in de lijst zodra de datum vastligt
 # Aanpassingen + definitief inplannen
 - Feedback verwerken
 - Definitief inplannen in Metricool
-- Daarna afvinken in de Agenda
+- Afvinken in Content Calendar
 # Statistieken [Metricool]
 ## Nieuwe klant
 - Automatische stats aanvinken
@@ -338,10 +373,10 @@ export const STANDAARD_CP: CpInstellingen = {
 - Doorsturing checken`,
   },
   reeks_rol: {},
-  vaste_naam: 'INN · SLL · K · J',
-  vaste_sub: 'Inner Stance, Straight Line Leadership en de persoonlijke kanalen van Kristof en Johan',
+  vaste_naam: 'INN · K · J',
+  vaste_sub: 'Inner Stance en de persoonlijke kanalen van Kristof en Johan',
+  // Straight Line Leadership, community management en content inplannen horen niet meer in de planning (11 dec 2026).
   vaste_taken: [
-    { key: 'inn_community', titel: 'Community management controleren en opvolgen', detail: '', dagen: [1, 2, 3, 4, 5] },
     { key: 'inn_kristof', titel: 'Content van Kristof inplannen', detail: '', dagen: [2] },
     { key: 'inn_copy', titel: "Copy's aanpassen", dagen: [4], detail: `# In Notion controleren
 - Staat er voor de week erna ‘Copy changes needed’?
@@ -349,18 +384,11 @@ export const STANDAARD_CP: CpInstellingen = {
 - Claude inschakelen om de copy aan te passen
 - De wijzigingen controleren
 - Status op ‘Copy ready for review’ zetten` },
-    // Claude plant in via de gepinde chat; Chiara controleert en geeft groen licht voor Scheduled. Artikels blijven handwerk.
-    { key: 'inn_inplannen', titel: 'Content inplannen', dagen: [5], detail: `# Zeg tegen Claude in de gepinde chat
-- "Plan van [datum x] tot [datum y] alle posts in die op Ready staan"
-# Controleer of alles klopt
-# Zeg tegen Claude dat alles op Scheduled mag
-# Artikels post je zelf
-- Claude geeft aan wanneer er een artikel bij zit` },
   ],
   bord_verborgen: [],
   meeting_verborgen: [],
-  // INN, SLL, K en J zijn samen één klant: één rij.
-  meeting_extra: [{ key: 'inn_sll_k_j', naam: 'INN · SLL · K · J', client_id: null }],
+  // INN, K en J zijn samen één klant: één rij (de sleutel bleef, zodat wat al afgevinkt is blijft staan).
+  meeting_extra: [{ key: 'inn_sll_k_j', naam: 'INN · K · J', client_id: null }],
   reeks_vervolg: [
     { key: 'kalender_bram', titel: 'Contentkalender genereren', reeks: 1, soort: 'management' },
     { key: 'shootbriefing', titel: 'Shootbriefing opstellen & doorsturen', reeks: 1, soort: 'shoot' },

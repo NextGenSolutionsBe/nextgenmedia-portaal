@@ -3,6 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { plannerRechten } from '@/lib/meetings/rechten'
 import { kalenderData } from '@/lib/meetings/kalender-server'
 import { veiligeFout } from '@/lib/meetings/server'
+import { eigenAgenda } from '@/lib/meetings/model'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -25,8 +26,15 @@ export async function GET(req: NextRequest) {
   if (tot - van > 43 * 86400000) return NextResponse.json({ error: 'Venster te groot' }, { status: 400 })
   const agenda = sp.get('agenda')
   try {
-    const d = await kalenderData(createAdminSupabaseClient(), {
-      agendaId: agenda && UUID.test(agenda) ? agenda : null, van, tot,
+    const admin = createAdminSupabaseClient()
+    // Zonder keuze: de eigen agenda van wie kijkt (11 dec 2026), anders de standaardagenda zoals vroeger.
+    let agendaId = agenda && UUID.test(agenda) ? agenda : null
+    if (!agendaId) {
+      const { data } = await admin.from('sales_calendar_connections').select('id, status, provider, signature_email').eq('active', true)
+      agendaId = eigenAgenda((data ?? []) as { id: string; status: string; provider: string; signature_email: string | null }[], r.persoon.email)
+    }
+    const d = await kalenderData(admin, {
+      agendaId, van, tot,
       vrij: sp.get('vrij') !== '0', verkoopDetails: r.verkoop.bekijken,
     })
     return NextResponse.json(d)

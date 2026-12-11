@@ -4,7 +4,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk, leesInstellingen } from '@/lib/instellingen/laden'
 import { leesActorNamen } from '@/lib/actor-namen'
 import { planningEigenaars } from '@/lib/werking/uitvoering'
-import { kwartaalVoorMaand, mediaKlanten, zetShootVast } from '@/lib/contentplanning/kwartaal-server'
+import { zetShootVast } from '@/lib/contentplanning/kwartaal-server'
 import {
   leesCp, beurtenMetBord, bordVanKlant, teMakenTaken, isReeks, plusDagen, maandVan, plusMaanden, maandEind, werkdagenVanMaand, FASE_KEYS, STANDAARD_CP,
   batchNr, startmaandVoorBatch, leesKlantTaken, BORD_BATCHES, BORD_MAANDELIJKS, ritmeNaVerplaatsen, type BordKolom,
@@ -97,7 +97,7 @@ export async function GET(req: NextRequest) {
       admin.from('cp_meeting_planning').select('*').gte('maand', maandVanaf).lte('maand', maandTot),
       // Werkwijze 1: hoe ver staat de contentkalender per klant al gepland? (enkel klant + datum)
       admin.from('social_content_items').select('client_id, planned_date').gte('planned_date', `${maandVan(van)}-01`).limit(20000),
-      // Meetings inplannen: de extra rijen (INN, SLL, K, J). Zonder tabel: gewoon leeg.
+      // Meetings inplannen: de extra rijen (INN · K · J). Zonder tabel: gewoon leeg.
       admin.from('cp_meeting_planning_extra').select('*').gte('maand', maandVanaf).lte('maand', maandTot),
     ])
     const contentMaanden: Record<string, string[]> = {}
@@ -115,14 +115,10 @@ export async function GET(req: NextRequest) {
     } catch { /* lijst is een gemak, geen vereiste */ }
     // Versie 3 (fase 6b): shoots en de shootbriefing doet de uitvoerder van Media.
     const eigenaars = planningEigenaars((await leesInstellingen()).werking.planning)
-    // Kwartaalcyclus (nieuwe werking fase 7): per maand van de periode wat er per klant te doen is.
-    const kwMaanden = [...new Set([maandVan(van), maandVan(tot)])]
-    const [kwartaal, kwKlanten] = await Promise.all([
-      Promise.all(kwMaanden.map(async (m) => ({ maand: m, rijen: await kwartaalVoorMaand(admin, m).catch(() => []) }))),
-      mediaKlanten(admin).catch(() => []),
-    ])
+    // Het kader Kwartaalcyclus staat sinds 11 dec 2026 niet meer in de Media Planning: de shoots
+    // staan bij Contentshoots vastleggen, met dezelfde klanten als Meetings inplannen.
     return NextResponse.json({
-      eigenaars, kwartaal, kwartaalKlanten: kwKlanten.map((k) => k.id),
+      eigenaars,
       instellingen: inst, batches: batches ?? [], klanten: klanten ?? [], cpKlanten: cpKlanten ?? [], cycli: cycli ?? [], taken: taken ?? [],
       notities: notities ?? [], checks: checks ?? [],
       faseAanpassingen: Object.fromEntries(((fases ?? []) as { plan_date: string; categories: string[] }[]).map((f) => [String(f.plan_date).slice(0, 10), f.categories])),
@@ -193,7 +189,7 @@ export async function POST(req: NextRequest) {
     if (actie === 'notitie.maak' || actie === 'notitie.wijzig') {
       const v: Record<string, unknown> = {}
       if ('tekst' in b || actie === 'notitie.maak') { const t = tekst(b.tekst, 4000); if (!t) return NextResponse.json({ error: 'Schrijf een notitie.' }, { status: 400 }); v.tekst = t }
-      if ('soort' in b) v.soort = ['afspraak', 'cyclus', 'herinnering', 'kalender'].includes(String(b.soort)) ? b.soort : 'cyclus'
+      if ('soort' in b) v.soort = ['afspraak', 'cyclus', 'herinnering', 'kalender', 'feedback'].includes(String(b.soort)) ? b.soort : 'cyclus'
       if ('tot_maand' in b) v.tot_maand = typeof b.tot_maand === 'string' && YM.test(b.tot_maand) ? b.tot_maand : null
       for (const k of ['client_id', 'taak_id', 'cyclus_id', 'batch_id'] as const) if (k in b) v[k] = uuid(b[k])
       if ('reeks' in b) v.reeks = isReeks(Number(b.reeks)) ? Number(b.reeks) : null
@@ -202,7 +198,9 @@ export async function POST(req: NextRequest) {
       if ('vastgepind' in b) v.vastgepind = b.vastgepind === true
       if ('afgevinkt' in b) v.afgevinkt_op = b.afgevinkt === true ? nu : null
       if (v.soort === 'herinnering' && actie === 'notitie.maak' && !v.herinner_op) return NextResponse.json({ error: 'Kies de dag van de herinnering.' }, { status: 400 })
-      if (v.soort === 'kalender' && actie === 'notitie.maak' && !v.client_id) return NextResponse.json({ error: 'Een aandachtspunt hoort bij een klant.' }, { status: 400 })
+      if (v.soort === 'kalender' && actie === 'notitie.maak' && !v.client_id) return NextResponse.json({ error: 'Een idee hoort bij een klant.' }, { status: 400 })
+      // Feedback mondeling hoort altijd bij een klant én een maand.
+      if (v.soort === 'feedback' && actie === 'notitie.maak' && (!v.client_id || !v.maand)) return NextResponse.json({ error: 'Feedback hoort bij een klant en een maand.' }, { status: 400 })
       if (typeof v.maand === 'string' && typeof v.tot_maand === 'string' && v.tot_maand < v.maand) return NextResponse.json({ error: 'De laatste maand ligt vóór de eerste.' }, { status: 400 })
       if (actie === 'notitie.maak') {
         const { data, error } = await admin.from('cp_notities').insert({ ...v, auteur: ik }).select('*').single()

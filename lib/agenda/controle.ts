@@ -5,8 +5,8 @@
  * - Enkel de controleur (CONTROLE_DOOR, vaste afspraak: Bram) ziet en vinkt het.
  *   Wie gecontroleerd wordt (de planningspersoon uit Instellingen, standaard
  *   Chiara) en alle anderen zien het nergens: de server geeft niets terug.
- * - Per dag twee vinkjes: Dagelijkse planning bekeken, Alle geplande taken voor
- *   vandaag uitgevoerd. Elke dag begint leeg; niets schuift door naar de volgende.
+ * - Per dag één vinkje (CONTROLE_LABEL, zet beide velden): enkel voor de dag
+ *   zelf. Elke dag begint leeg; niets schuift door naar de volgende.
  * - Bewaard in planning_controles (RLS aan, geen policies: enkel de server).
  */
 
@@ -19,6 +19,19 @@ export const CONTROLE_VELDEN: { key: ControleVeld; label: string }[] = [
   { key: 'uitgevoerd', label: 'Alle geplande taken voor vandaag uitgevoerd' },
 ]
 export const isControleVeld = (v: unknown): v is ControleVeld => v === 'bekeken' || v === 'uitgevoerd'
+
+/**
+ * Sinds 11 dec 2026 één afvinkmoment per dag (bewaart beide velden samen) en
+ * enkel voor de dag zelf: in de dagweergave de getoonde dag, anders vandaag als
+ * die in beeld is. Nooit een dag in de toekomst, nooit een rij dagen boven de agenda.
+ */
+export const CONTROLE_LABEL = 'Takenlijst en Media Planning gecontroleerd'
+/** Afgevinkt zodra één van beide velden staat: wat vroeger apart afgevinkt was, blijft afgevinkt. */
+export const isGecontroleerd = (d: { bekeken: boolean; uitgevoerd: boolean }) => d.bekeken || d.uitgevoerd
+export function controleDag(dagen: string[], vandaag: string): string | null {
+  const dag = dagen.length === 1 ? dagen[0] : dagen.includes(vandaag) ? vandaag : null
+  return dag && dag <= vandaag ? dag : null
+}
 
 export type DagControle = { datum: string; bekeken: boolean; uitgevoerd: boolean; door: string | null }
 

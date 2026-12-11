@@ -61,9 +61,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const { data: w } = await g.admin.from('personeel_planning').select('id, status, bevestiging').eq('id', id).maybeSingle()
     if (!w) return NextResponse.json({ error: 'Werkblok niet gevonden' }, { status: 404 })
     if (w.status === 'geannuleerd') return NextResponse.json({ error: 'Dit werkblok is geannuleerd.' }, { status: 409 })
-    if (bevestigingVan(w) !== 'bevestigd') return NextResponse.json({ error: 'Pas na bevestiging door de medewerker gaat een werkblok naar ClickUp.' }, { status: 409 })
+    if (bevestigingVan(w) !== 'bevestigd') return NextResponse.json({ error: 'Pas na bevestiging door de medewerker gaat een werkblok naar de agenda.' }, { status: 409 })
     const r = await syncWerkblokNaarClickup(g.admin, id)
-    if (r.status === 'fout') return NextResponse.json({ error: `ClickUp: ${r.fout}` }, { status: 502 })
+    if (r.status === 'fout') return NextResponse.json({ error: `Agenda: ${r.fout}` }, { status: 502 })
     return NextResponse.json({ ok: true, ...r })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

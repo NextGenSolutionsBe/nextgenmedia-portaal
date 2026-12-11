@@ -185,7 +185,7 @@ export function KlantFiche({ clientId, maand, data, doe, vandaag, onSluit, onTaa
         {kanBeheren && ficheGewijzigd && <div className="flex justify-end"><button type="button" onClick={bewaarFiche} className="btn-primary text-sm">Bewaren</button></div>}
       </section>
 
-      {/* Aandachtspunten voor toekomstige contentkalenders: blijven bewaard en komen vanzelf mee bij het genereren en invullen. */}
+      {/* Ideeën & concepten voor toekomstige contentkalenders: blijven bewaard en komen vanzelf mee bij het genereren en invullen. */}
       <KalenderPunten clientId={clientId} punten={data.notities.filter((n) => n.client_id === clientId && n.soort === 'kalender')} doe={doe} kanSchrijven={data.kan.aanpassen || kanBeheren} />
 
       {/* Extra taken bij deze klant, per reeks (bv. meeting op het einde van de maand). */}
@@ -212,7 +212,7 @@ export function KlantFiche({ clientId, maand, data, doe, vandaag, onSluit, onTaa
         </div>
       </section>
 
-      <Notities titel="Notities en herinneringen" notities={data.notities.filter((n) => n.client_id === clientId && !n.taak_id && n.soort !== 'kalender' && (n.soort !== 'cyclus' || !n.maand || n.maand === maand))}
+      <Notities titel="Notities en herinneringen" notities={data.notities.filter((n) => n.client_id === clientId && !n.taak_id && n.soort !== 'kalender' && n.soort !== 'feedback' && (n.soort !== 'cyclus' || !n.maand || n.maand === maand))}
         standaard={{ client_id: clientId, cyclus_id: cyclus?.id ?? null, maand, soort: 'cyclus' }} doe={doe} kanSchrijven={data.kan.aanpassen || kanBeheren} />
 
       {eerder.length > 0 && (
@@ -429,7 +429,7 @@ function KlantTaken({ cp, kanBeheren, onBewaar }: { cp: CpData['cpKlanten'][numb
   )
 }
 
-// ── Voor de contentkalender: ideeën, feedback en aandachtspunten per klant ──
+// ── Ideeën & concepten voor de contentkalender, per klant ──
 const periodeTekst = (van: string | null | undefined, tot: string | null | undefined) => {
   const m = (ym: string) => `${MAANDEN[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`
   if (van && tot && tot !== van) return `${m(van)} t/m ${m(tot)}`
@@ -447,18 +447,17 @@ function KalenderPunten({ clientId, punten, doe, kanSchrijven }: { clientId: str
     setBezig(true)
     const velden = { tekst: v.tekst, maand: v.maand || null, tot_maand: v.tot_maand && v.tot_maand !== v.maand ? v.tot_maand : null }
     const r = open === 'nieuw'
-      ? await doe('notitie.maak', { client_id: clientId, soort: 'kalender', ...velden }, { melding: 'Aandachtspunt bewaard.' })
-      : await doe('notitie.wijzig', { id: open, ...velden }, { melding: 'Aandachtspunt aangepast.' })
+      ? await doe('notitie.maak', { client_id: clientId, soort: 'kalender', ...velden }, { melding: 'Idee bewaard.' })
+      : await doe('notitie.wijzig', { id: open, ...velden }, { melding: 'Idee aangepast.' })
     setBezig(false)
     if (r) setOpen(null)
   }
   return (
     <section className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <h4 className="text-xs font-semibold text-gray-500 flex items-center gap-1.5"><Lightbulb className="h-3.5 w-3.5" />Voor de contentkalender</h4>
-        {kanSchrijven && open === null && <button type="button" onClick={() => start()} className={`text-xs underline text-gray-700 ${focusRing}`}>+ aandachtspunt</button>}
+        <h4 className="text-xs font-semibold text-gray-500 flex items-center gap-1.5"><Lightbulb className="h-3.5 w-3.5" />Ideeën &amp; concepten</h4>
+        {kanSchrijven && open === null && <button type="button" onClick={() => start()} className={`text-xs underline text-gray-700 ${focusRing}`}>+ idee</button>}
       </div>
-      <p className="text-[11px] text-gray-500 -mt-1">Ideeën, feedback en wensen voor volgende kalenders. Ze blijven bewaard en komen vanzelf mee bij "Genereer planning" en wanneer Claude de content invult.</p>
       {open !== null && (
         <div className="rounded-xl border border-gray-200 p-3 space-y-2">
           <textarea rows={4} className={INP} value={v.tekst} onChange={(e) => setV({ ...v, tekst: e.target.value })} autoFocus
@@ -470,7 +469,7 @@ function KalenderPunten({ clientId, punten, doe, kanSchrijven }: { clientId: str
           <div className="flex justify-end gap-2"><button type="button" onClick={() => setOpen(null)} className="btn-secondary text-xs">Annuleren</button><button type="button" disabled={bezig || !v.tekst.trim()} onClick={bewaar} className="btn-primary text-xs">{bezig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Bewaren</button></div>
         </div>
       )}
-      {lijst.length === 0 && open === null && <p className="text-sm text-gray-400">Nog geen aandachtspunten.</p>}
+      {lijst.length === 0 && open === null && <p className="text-sm text-gray-400">Nog geen ideeën.</p>}
       <ul className="space-y-2">
         {lijst.map((n) => (
           <li key={n.id} className="rounded-xl border border-violet-200 bg-violet-50/50 p-2.5 text-sm">
@@ -483,7 +482,7 @@ function KalenderPunten({ clientId, punten, doe, kanSchrijven }: { clientId: str
               {kanSchrijven && open === null && (
                 <div className="flex items-center gap-0.5 shrink-0">
                   <button type="button" onClick={() => start(n)} className={`h-7 w-7 rounded-lg hover:bg-white flex items-center justify-center ${focusRing}`} aria-label="Aanpassen"><Pencil className="h-3.5 w-3.5" /></button>
-                  <button type="button" onClick={() => { if (confirm('Dit aandachtspunt verwijderen?')) doe('notitie.verwijder', { id: n.id }, { melding: 'Aandachtspunt verwijderd.' }) }} className={`h-7 w-7 rounded-lg hover:bg-red-50 text-red-600 flex items-center justify-center ${focusRing}`} aria-label="Verwijderen"><Trash2 className="h-3.5 w-3.5" /></button>
+                  <button type="button" onClick={() => { if (confirm('Dit idee verwijderen?')) doe('notitie.verwijder', { id: n.id }, { melding: 'Idee verwijderd.' }) }} className={`h-7 w-7 rounded-lg hover:bg-red-50 text-red-600 flex items-center justify-center ${focusRing}`} aria-label="Verwijderen"><Trash2 className="h-3.5 w-3.5" /></button>
                 </div>
               )}
             </div>

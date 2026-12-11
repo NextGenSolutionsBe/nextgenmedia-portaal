@@ -64,7 +64,7 @@ export function TaakKaart({ t, klant, statussen, vandaag, aantalNotities, onOpen
   )
 }
 
-const SOORT_LABEL: Record<Notitie['soort'], string> = { afspraak: 'Blijvende afspraak', cyclus: 'Notitie voor deze cyclus', herinnering: 'Herinnering', kalender: 'Voor de contentkalender' }
+const SOORT_LABEL: Record<Notitie['soort'], string> = { afspraak: 'Blijvende afspraak', cyclus: 'Notitie voor deze cyclus', herinnering: 'Herinnering', kalender: 'Ideeën & concepten', feedback: 'Feedback mondeling' }
 
 /**
  * Notities bij een klant, taak, batch, reeks of cyclus: blijvende afspraak,

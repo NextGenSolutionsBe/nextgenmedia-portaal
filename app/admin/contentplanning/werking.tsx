@@ -1,13 +1,13 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { BookOpen, Check, ChevronDown, ExternalLink, Flag, Layers, LayoutGrid, Pencil, Route, CalendarClock, AlertTriangle, Loader2 } from 'lucide-react'
+import { BookOpen, Check, ChevronDown, ExternalLink, Flag, Layers, LayoutGrid, MessageSquareText, Pencil, Route, CalendarClock, AlertTriangle, Loader2 } from 'lucide-react'
 import { INP } from '@/app/admin/instellingen/ui'
 import {
   REEKSEN, MAANDSTART, DAG_KORT, eersteWerkdag, faseplanVanMaand, reeksPeriodes, leesWerkwijze, maandag, maandVan, plusDagen, plusMaanden, weekdagNr, werkdagenVanMaand,
   werkwijze1Beurten, inReeks1, REEKS1_AANPASSINGEN, reeks1AanpassingenCheckDatum, type Reeks, type Werk1Beurt,
   vasteTakenVanDag, isDagtaak, leesKlantTaken, klantTaakSleutel, maandStart, type VasteTaak,
-  shootHerinnering, vervolgSleutel, wieDoet, REEKS_SOORT,
+  shootHerinnering, vervolgSleutel, wieDoet, REEKS_SOORT, klantRijen,
   SHOOT_STATUSSEN, shootStatusSleutel, shootStatusUit, shootBeslist, type ShootStatus,
 } from '@/lib/contentplanning/model'
 import { Paneel, focusRing } from './bouwstenen'
@@ -27,7 +27,8 @@ function WieChip({ naam }: { naam: string }) {
  * reeks(en) en ALLE klanten die deze maand in die reeks zitten (uit Batches),
  * om zelf te kiezen wie je vandaag doet en af te vinken. Vaste momenten
  * (maandstart, aanpassingen doorvoeren op de laatste dag van reeks 1, start
- * reeks 2, meetings plannen bij reeks 3) verschijnen vanzelf.
+ * reeks 2, meetings en contentshoots plannen vanaf de eerste dag van reeks 3)
+ * verschijnen vanzelf.
  * Het afvinken geldt per klant, maand en reeks; de dag van afvinken wordt bewaard.
  */
 
@@ -36,6 +37,8 @@ type Props = {
   data: CpData; anker: string; vandaag: string; doe: Doe; modus: WerkModus
   onDag: (d: string) => void; onKlant: (id: string) => void; onWeergave: (w: Weergave) => void
   reeksenOp: (d: string) => Reeks[]
+  /** Naar Feedback mondeling van die maand, eventueel meteen bij één klant. */
+  onFeedback: (maand: string, clientId?: string) => void
 }
 
 // Meetings en contentshoots: dezelfde drie keuzes met dezelfde namen (30 nov 2026).
@@ -80,21 +83,22 @@ function useWerk(data: CpData) {
       .sort((a, b) => (naam.get(a.client_id) ?? '').localeCompare(naam.get(b.client_id) ?? '', 'nl'))
   }
   /**
-   * Meetings inplannen (reeks 3): de socialmediaklanten zonder de verborgen rijen
-   * (eigen merken), plus de extra rijen INN, SLL, K en J. Status per rij en maand.
+   * Meetings inplannen (reeks 3): de klantenlijst van de hele Media Planning
+   * (klantRijen: socialmediaklanten zonder de eigen merken, plus INN · K · J). Status per rij en maand.
    */
   const meetingRijen = (volgende: string): MeetingRij[] => {
-    const weg = new Set(data.instellingen.meeting_verborgen)
-    const extra = data.instellingen.meeting_extra
-    const viaExtra = new Set(extra.map((e) => e.client_id).filter(Boolean))
     const st = new Map(data.meetings.filter((m) => m.maand === volgende).map((m) => [m.client_id, m.status]))
     const stx = new Map((data.meetingsExtra ?? []).filter((m) => m.maand === volgende).map((m) => [m.sleutel, m.status]))
-    const klanten = socialKlanten.filter((k) => !weg.has(k.id) && !viaExtra.has(k.id))
-      .sort((a, b) => a.company_name.localeCompare(b.company_name, 'nl'))
-      .map((k) => ({ sleutel: k.id, naam: k.company_name, clientId: k.id, extra: false, status: st.get(k.id) ?? null }))
-    return [...klanten, ...extra.map((e) => ({ sleutel: e.key, naam: e.naam, clientId: e.client_id, extra: true, status: stx.get(e.key) ?? null }))]
+    return klantRijen({ klanten: data.klanten, socialKlanten: data.socialKlanten, bord_verborgen: data.instellingen.bord_verborgen, meeting_verborgen: data.instellingen.meeting_verborgen, meeting_extra: data.instellingen.meeting_extra })
+      .map((r) => ({ ...r, status: (r.extra ? stx.get(r.sleutel) : st.get(r.sleutel)) ?? null }))
   }
-  return { verborgen, naam, periodes, cellen, socialKlanten, beurtenReeks1, meetingRijen }
+  /** Feedback mondeling per klant in een maand (aantal), om ze terug te vinden bij het doorvoeren. */
+  const feedback = (ym: string) => {
+    const m = new Map<string, number>()
+    for (const n of data.notities) if (n.soort === 'feedback' && n.maand === ym && n.client_id) m.set(n.client_id, (m.get(n.client_id) ?? 0) + 1)
+    return m
+  }
+  return { verborgen, naam, periodes, cellen, socialKlanten, beurtenReeks1, meetingRijen, feedback }
 }
 type MeetingRij = { sleutel: string; naam: string; clientId: string | null; extra: boolean; status: MeetingStatus | null }
 
@@ -146,7 +150,6 @@ export function Reeks1Voorstel({ data, doe, maand, kanSchrijven, onKlant }: { da
       <div className="flex items-start gap-3 flex-wrap">
         <div className="min-w-0 flex-1">
           <h3 className="text-cp-basis font-semibold">Aan de beurt: kalender voor {MAAND_KORT(volgende)}, meetings in {MAAND_KORT(maand)}</h3>
-          <p className="text-cp-klein text-cp-zacht">Automatisch bepaald uit het ritme per klant, de batch, de meetingplanning en wat er al gepland staat.</p>
         </div>
         {kanSchrijven && toeTeVoegen.length > 0 && (
           <button type="button" disabled={bezig} onClick={zet} className={KNOP_DONKER}>{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}In reeks 1 zetten ({toeTeVoegen.length})</button>
@@ -300,7 +303,8 @@ export function MaandstartBlok({ data, doe, anker, kanSchrijven, onWeergave }: {
 }
 
 // ── Laatste dag reeks 1: alle aanpassingen doorvoeren (één taak voor alle klanten) ──
-function AanpassingenTaak({ data, doe, anker, tot, kanSchrijven, onWerkwijze }: { data: CpData; doe: Doe; anker: string; tot: string; kanSchrijven: boolean; onWerkwijze: () => void }) {
+function AanpassingenTaak({ data, doe, anker, tot, kanSchrijven, onWerkwijze, onFeedback }: { data: CpData; doe: Doe; anker: string; tot: string; kanSchrijven: boolean; onWerkwijze: () => void; onFeedback: () => void }) {
+  const w = useWerk(data)
   const datum = reeks1AanpassingenCheckDatum(maandVan(anker))
   const check = data.checks.find((c) => c.routine_key === REEKS1_AANPASSINGEN.key && c.datum === datum)
   // Op de laatste dag van reeks 1, en daarna tot het afgevinkt is.
@@ -315,13 +319,26 @@ function AanpassingenTaak({ data, doe, anker, tot, kanSchrijven, onWerkwijze }: 
           <div className={`text-cp-basis font-semibold ${check ? 'line-through text-cp-zacht' : ''}`}>{REEKS1_AANPASSINGEN.titel}{check?.door && <span className="text-cp-klein font-normal text-cp-zacht"> · {check.door}</span>}</div>
           <div className="text-cp-klein text-cp-zacht">{anker === tot ? 'Laatste dag van reeks 1' : `Laatste dag van reeks 1 was ${datumNl(tot)}`}</div>
         </div>
-        <button type="button" onClick={onWerkwijze} className={KNOP}><BookOpen className="h-4 w-4" />Werkwijze reeks 1</button>
+        <div className="flex gap-2 flex-wrap">
+          <FeedbackKnop aantal={[...w.feedback(maandVan(anker)).values()].reduce((a, b) => a + b, 0)} onClick={onFeedback} />
+          <button type="button" onClick={onWerkwijze} className={KNOP}><BookOpen className="h-4 w-4" />Werkwijze reeks 1</button>
+        </div>
       </div>
     </section>
   )
 }
 
-// ── Vaste klant (INN · SLL · K · J): taken op vaste weekdagen ───────────────
+/** Naar Feedback mondeling: met het aantal, zodat je ziet dat er iets te verwerken is. */
+function FeedbackKnop({ aantal, onClick, klein }: { aantal: number; onClick: () => void; klein?: boolean }) {
+  if (klein) return (
+    <button type="button" onClick={onClick} className={`shrink-0 inline-flex items-center gap-1 rounded-md border border-cp-rand bg-cp-achtergrond px-1.5 py-0.5 text-[11px] font-semibold hover:border-cp-ink ${focusRing}`}>
+      <MessageSquareText className="h-3.5 w-3.5" />Feedback mondeling · {aantal}
+    </button>
+  )
+  return <button type="button" onClick={onClick} className={KNOP}><MessageSquareText className="h-4 w-4" />Feedback mondeling{aantal ? ` (${aantal})` : ''}</button>
+}
+
+// ── Vaste klant (INN · K · J): taken op vaste weekdagen ─────────────────────
 /** Dag(en) van een taak als duidelijk label: "ELKE DAG", "DI", "DO", "1× PER WEEK". */
 function DagLabel({ dagen }: { dagen?: number[] }) {
   const d = dagen ?? []
@@ -330,10 +347,9 @@ function DagLabel({ dagen }: { dagen?: number[] }) {
 }
 
 /**
- * Dagweergave: bovenaan wat je vandaag doet (elke dag community management,
- * dinsdag content van Kristof, donderdag copy's, vrijdag inplannen), daaronder
- * wat later in de week komt. Een dagtaak vink je per dag af: morgen staat ze
- * er gewoon weer. Weekweergave: per taak een vakje voor elke dag.
+ * Dagweergave: bovenaan wat je vandaag doet (dinsdag content van Kristof,
+ * donderdag copy's), daaronder wat later in de week komt. Een dagtaak vink je
+ * per dag af. Weekweergave: per taak een vakje voor elke dag.
  */
 export function VasteKlant({ data, doe, anker, kanSchrijven, modus = 'dag' }: { data: CpData; doe: Doe; anker: string; kanSchrijven: boolean; modus?: 'dag' | 'week' }) {
   const inst = data.instellingen
@@ -359,7 +375,7 @@ export function VasteKlant({ data, doe, anker, kanSchrijven, modus = 'dag' }: { 
           <DagLabel dagen={t.dagen} />
           <span className="flex-1 min-w-0">
             <span className="block text-cp-basis font-medium">{t.titel}<WieChip naam={wieDoet(t, eigenaarsVan(data))} /></span>
-            {c && <span className="block text-cp-klein text-cp-zacht"><Check className="inline h-3.5 w-3.5 -mt-0.5" /> Gedaan {wanneer}{c.door ? ` · ${c.door}` : ''}{isDagtaak(t) && (t.dagen?.length ?? 0) > 1 ? ' · morgen staat ze er weer' : ''}</span>}
+            {c && <span className="block text-cp-klein text-cp-zacht"><Check className="inline h-3.5 w-3.5 -mt-0.5" /> Gedaan {wanneer}{c.door ? ` · ${c.door}` : ''}</span>}
           </span>
           {detailKnop(t)}
         </div>
@@ -470,11 +486,13 @@ function Reeks1Seintje({ data, doe, maand, kanSchrijven, onWerkwijze }: { data: 
 }
 
 // ── Klanten van één reeks: zelf kiezen en afvinken ─────────────────────────
-function ReeksKaart({ r, maand, data, doe, datum, kanSchrijven, onWerkwijze, onKlant, klein }: {
-  r: Reeks; maand: string; data: CpData; doe: Doe; datum: string; kanSchrijven: boolean; onWerkwijze: () => void; onKlant: (id: string) => void; klein?: boolean
+function ReeksKaart({ r, maand, data, doe, datum, kanSchrijven, onWerkwijze, onKlant, onFeedback, klein }: {
+  r: Reeks; maand: string; data: CpData; doe: Doe; datum: string; kanSchrijven: boolean; onWerkwijze: () => void; onKlant: (id: string) => void
+  onFeedback: (maand: string, clientId?: string) => void; klein?: boolean
 }) {
   const w = useWerk(data)
   const lijst = w.cellen(maand, r)
+  const fb = w.feedback(maand)
   const open = lijst.filter((c) => !c.afgewerkt_op), klaar = lijst.filter((c) => c.afgewerkt_op)
   // Reeks 1: waarom staat een klant erin (kalender, meeting) — uit dezelfde berekening als het voorstel.
   const beurt = r === 1 ? new Map(w.beurtenReeks1(maand).map((b) => [b.client_id, b])) : null
@@ -531,6 +549,7 @@ function ReeksKaart({ r, maand, data, doe, datum, kanSchrijven, onWerkwijze, onK
                 aria-label={`${w.naam.get(c.client_id)}: ${info.label} ${c.afgewerkt_op ? 'weer open zetten' : 'afvinken'}`} onChange={(e) => vink(c, e.target.checked)} />
               <button type="button" onClick={() => onKlant(c.client_id)} className={`text-left min-w-0 flex-1 truncate ${klein ? 'text-cp-basis' : 'text-lg'} ${c.afgewerkt_op ? 'line-through text-cp-zacht' : 'font-semibold'} ${focusRing} rounded`}>{w.naam.get(c.client_id)}</button>
               {beurt?.get(c.client_id) && !klein && <span className="hidden sm:flex gap-1 shrink-0"><Badges b={beurt.get(c.client_id)!} /></span>}
+              {!!fb.get(c.client_id) && <FeedbackKnop klein aantal={fb.get(c.client_id)!} onClick={() => onFeedback(maand, c.client_id)} />}
               {c.afgewerkt_op && <span className="text-cp-klein text-cp-zacht shrink-0">{datumNl(c.afgewerkt_op)}{c.afgewerkt_door ? ` · ${c.afgewerkt_door}` : ''}</span>}
               {extra(c.client_id).length > 0 && (
                 <ul className="basis-full pl-10 space-y-1.5">
@@ -604,14 +623,11 @@ function shootStand(data: CpData, rijen: MeetingRij[], maand: string) {
   }
   return { volgende, status, door, klaar: rijen.filter((r) => shootBeslist(status(r))).length }
 }
-/** De maandelijkse shootlijst, zonder de klanten die al in de kwartaalcyclus zitten (nieuwe werking fase 7). */
-const shootRijenVan = (data: CpData, w: ReturnType<typeof useWerk>, volgende: string) => {
-  const kw = new Set(data.kwartaalKlanten ?? [])
-  return w.meetingRijen(volgende).filter((r) => !r.clientId || !kw.has(r.clientId))
-}
+/** De shootlijst = exact de klanten van Meetings inplannen (11 dec 2026: niemand valt weg). */
+const shootRijenVan = (w: ReturnType<typeof useWerk>, volgende: string) => w.meetingRijen(volgende)
 function ShootsVastleggen({ data, doe, maand, kanSchrijven, onKlant }: { data: CpData; doe: Doe; maand: string; kanSchrijven: boolean; onKlant: (id: string) => void }) {
   const w = useWerk(data)
-  const rijen = shootRijenVan(data, w, plusMaanden(maand, 1))
+  const rijen = shootRijenVan(w, plusMaanden(maand, 1))
   const { volgende, status, door, klaar } = shootStand(data, rijen, maand)
   if (!rijen.length) return null
   const zet = (r: MeetingRij, s: ShootStatus) => doe('shootplan.zet', { rij: r.sleutel, maand: volgende, datum: maandStart(maand), status: status(r) === s ? null : s }, { stil: true })
@@ -622,7 +638,6 @@ function ShootsVastleggen({ data, doe, maand, kanSchrijven, onKlant }: { data: C
         <Flag className="h-5 w-5" />
         <div className="flex-1 min-w-0">
           <h2 className="text-cp-kop">{shootHerinnering(MAAND_KORT(volgende))}</h2>
-          <p className="text-cp-klein text-cp-zacht">Elke week nakijken tot alles vastligt</p>
         </div>
         <span className="text-cp-klein text-cp-zacht">{klaar}/{rijen.length}</span>
       </div>
@@ -650,53 +665,6 @@ function ShootsVastleggen({ data, doe, maand, kanSchrijven, onKlant }: { data: C
   )
 }
 
-// ── Kwartaalcyclus per klant (nieuwe werking fase 7) ─────────────────────────
-const KW_SOORT = { strategie: 'Strategie, scripts en kalender', shoot: 'Shoot', montage: 'Montage en visuals', goedkeuring: 'Ter goedkeuring', vastleggen: 'Shoot vastleggen' } as const
-function KwartaalCyclus({ data, doe, maand, kanSchrijven, onKlant, enkelOpen = false }: { data: CpData; doe: Doe; maand: string; kanSchrijven: boolean; onKlant: (id: string) => void; enkelOpen?: boolean }) {
-  const rijen = (data.kwartaal ?? []).find((k) => k.maand === maand)?.rijen ?? []
-  const eig = eigenaarsVan(data)
-  const zicht = enkelOpen ? rijen.filter((r) => r.taken.some((t) => t.soort === 'vastleggen' && !t.vast)) : rijen
-  if (!zicht.length) return null
-  const open = rijen.filter((r) => r.taken.some((t) => t.soort === 'vastleggen' && !t.vast)).length
-  return (
-    <section className={`${KAART} overflow-hidden`}>
-      <div className="h-2 bg-cp-r1" />
-      <div className="px-5 py-4 flex items-center gap-3 flex-wrap">
-        <Layers className="h-5 w-5" />
-        <div className="flex-1 min-w-0">
-          <h2 className="text-cp-kop">Kwartaalcyclus {MAAND_KORT(maand)}</h2>
-          <p className="text-cp-klein text-cp-zacht">Per klant, vanaf de start van het contract{open > 0 ? ` · ${open} shoot${open === 1 ? '' : 's'} nog vast te leggen` : ''}</p>
-        </div>
-      </div>
-      <ul className="divide-y divide-cp-rand border-t border-cp-rand">
-        {zicht.map((r) => (
-          <li key={r.klant.id} className="px-5 py-3 space-y-2">
-            <button type="button" onClick={() => onKlant(r.klant.id)} className={`text-cp-basis font-semibold text-left ${focusRing} rounded`}>{r.klant.naam}</button>
-            <div className="flex flex-wrap gap-2">
-              {r.taken.map((t) => t.soort === 'vastleggen' ? (
-                <label key={`${t.soort}-${t.kwartaal}`} className={`w-full sm:w-auto flex flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl border px-3 py-1.5 text-cp-klein ${t.vast ? 'border-cp-rand text-cp-zacht' : 'border-amber-300 bg-amber-50 text-amber-900'}`}>
-                  <input type="checkbox" className={VINK} checked={!!t.vast} disabled={!kanSchrijven || t.vastBron === 'planner'}
-                    aria-label={`Shoot kwartaal ${t.kwartaal} van ${r.klant.naam} vastgelegd`}
-                    onChange={(e) => doe('kwartaal.shoot', { client_id: r.klant.id, maand: t.maand, vast: e.target.checked }, { stil: true })} />
-                  <span className={t.vast ? 'line-through' : 'font-semibold'}>{t.titel}</span>
-                  {t.vastBron === 'planner' ? <span className="whitespace-nowrap">in de planner</span>
-                    : !t.vast && <a href={`/admin/shoots/nieuw?klant=${r.klant.id}`} className="underline inline-flex items-center gap-0.5">Inplannen<ExternalLink className="h-3 w-3" /></a>}
-                  <WieChip naam={eig[t.wie]} />
-                </label>
-              ) : (
-                <span key={`${t.soort}-${t.kwartaal}-${t.titel}`} className="inline-flex items-center rounded-full border border-cp-rand px-3 py-1 text-cp-klein" title={t.titel}>
-                  {KW_SOORT[t.soort]}{t.soort === 'goedkeuring' ? `: ${t.titel.replace(/^Content van (.*) klaarzetten ter goedkeuring$/, '$1')}` : ''}
-                  <WieChip naam={eig[t.wie]} />
-                </span>
-              ))}
-            </div>
-          </li>
-        ))}
-      </ul>
-    </section>
-  )
-}
-
 // ── Het werkscherm ──────────────────────────────────────────────────────────
 export function DagelijkseWerking(p: Props) {
   const { data, anker, vandaag, doe, modus } = p
@@ -706,15 +674,22 @@ export function DagelijkseWerking(p: Props) {
   const maand = maandVan(anker)
   const open = (r: Reeks, m = maand) => setWerkwijze({ r, maand: m })
   const kaart = (r: Reeks, m: string, datum: string, klein?: boolean) => (
-    <ReeksKaart key={`${m}-${r}`} r={r} maand={m} data={data} doe={doe} datum={datum} kanSchrijven={kanSchrijven} onWerkwijze={() => open(r, m)} onKlant={p.onKlant} klein={klein} />
+    <ReeksKaart key={`${m}-${r}`} r={r} maand={m} data={data} doe={doe} datum={datum} kanSchrijven={kanSchrijven} onWerkwijze={() => open(r, m)} onKlant={p.onKlant} onFeedback={p.onFeedback} klein={klein} />
   )
-  /** Markeringen van een dag: maandstart, aanpassingen doorvoeren (laatste dag reeks 1), start reeks 2, meetings plannen (eerste dag reeks 3). */
+  /** Meetings inplannen en Contentshoots horen samen: dezelfde klanten, altijd na elkaar. */
+  const meetingsEnShoots = (m: string) => (
+    <>
+      <MeetingPlanning data={data} doe={doe} maand={m} kanSchrijven={kanSchrijven} onKlant={p.onKlant} />
+      <ShootsVastleggen data={data} doe={doe} maand={m} kanSchrijven={kanSchrijven} onKlant={p.onKlant} />
+    </>
+  )
+  /** Markeringen van een dag: maandstart, aanpassingen doorvoeren (laatste dag reeks 1), start reeks 2, meetings en shoots plannen (eerste dag reeks 3). */
   const markers = (d: string) => {
     const m = maandVan(d), per = w.periodes(m), uit: { label: string; kleur: string }[] = []
     if (d === eersteWerkdag(m)) uit.push({ label: 'Maandstart', kleur: 'bg-cp-ink text-cp-op-ink' })
     if (per[1]?.tot === d) uit.push({ label: 'Aanpassingen doorvoeren', kleur: 'bg-cp-r1 text-cp-ink' })
     if (per[2]?.van === d) uit.push({ label: 'Start reeks 2', kleur: 'bg-cp-r2 text-white' })
-    if (per[3]?.van === d) uit.push({ label: 'Meetings plannen', kleur: 'bg-cp-r3 text-white' })
+    if (per[3]?.van === d) uit.push({ label: 'Meetings en shoots plannen', kleur: 'bg-cp-r3 text-white' })
     return uit
   }
   const Markers = ({ d }: { d: string }) => <>{markers(d).map((x) => <span key={x.label} className={`rounded-md px-2 py-0.5 text-cp-klein font-semibold ${x.kleur}`}>{x.label}</span>)}</>
@@ -735,11 +710,11 @@ export function DagelijkseWerking(p: Props) {
     const datum = anker < vandaag ? anker : vandaag
     const r3van = per[3]?.van ?? null
     const meetingsOpen = w.meetingRijen(plusMaanden(maand, 1)).some((r) => r.status !== 'niet_nodig' && r.status !== 'ingepland')
-    const toonMeetings = !!r3van && anker >= r3van && (anker === r3van || meetingsOpen)
-    // Contentshoots: een eigen actiepunt, elke maandag (en op de eerste dag van reeks 3) tot alles vastligt.
-    const shootRijen = shootRijenVan(data, w, plusMaanden(maand, 1))
+    // Contentshoots verschijnen samen met Meetings inplannen: pas vanaf de eerste dag van reeks 3, tot alles beslist is.
+    const shootRijen = shootRijenVan(w, plusMaanden(maand, 1))
     const shootsOpen = shootStand(data, shootRijen, maand).klaar < shootRijen.length
-    const toonShoots = shootsOpen && (weekdagNr(anker) === 1 || anker === r3van)
+    const toonMeetings = !!r3van && anker >= r3van && (anker === r3van || meetingsOpen)
+    const toonShoots = !!r3van && anker >= r3van && (anker === r3van || shootsOpen)
     const overige = REEKSEN.map((r) => r.nr).filter((r) => !reeksen.includes(r) && w.cellen(maand, r).length > 0)
     return (
       <div className="space-y-4">
@@ -752,7 +727,7 @@ export function DagelijkseWerking(p: Props) {
         <div className="grid lg:grid-cols-[1fr_360px] gap-5 items-start">
           <div className="space-y-4 min-w-0">
             <MaandstartBlok data={data} doe={doe} anker={anker} kanSchrijven={kanSchrijven} onWeergave={p.onWeergave} />
-            {per[1] && <AanpassingenTaak data={data} doe={doe} anker={anker} tot={per[1].tot} kanSchrijven={kanSchrijven} onWerkwijze={() => open(1)} />}
+            {per[1] && <AanpassingenTaak data={data} doe={doe} anker={anker} tot={per[1].tot} kanSchrijven={kanSchrijven} onWerkwijze={() => open(1)} onFeedback={() => p.onFeedback(maand)} />}
             {per[2]?.van === anker && (
               <div className={`${KAART} overflow-hidden`}>
                 <div className="h-2 bg-cp-r2" />
@@ -763,12 +738,9 @@ export function DagelijkseWerking(p: Props) {
               </div>
             )}
             {toonMeetings && <MeetingPlanning data={data} doe={doe} maand={maand} kanSchrijven={kanSchrijven} onKlant={p.onKlant} />}
-            <KwartaalCyclus data={data} doe={doe} maand={maand} kanSchrijven={kanSchrijven} onKlant={p.onKlant} enkelOpen={!(weekdagNr(anker) === 1 || anker === eersteWerkdag(maand))} />
-            {/* Reeks 3: de twee actiepunten naast elkaar; op een gewone maandag staat de shootlijst onder het reekswerk. */}
-            {toonShoots && anker === r3van && <ShootsVastleggen data={data} doe={doe} maand={maand} kanSchrijven={kanSchrijven} onKlant={p.onKlant} />}
+            {toonShoots && <ShootsVastleggen data={data} doe={doe} maand={maand} kanSchrijven={kanSchrijven} onKlant={p.onKlant} />}
             {bordMelding}
             {reeksen.map((r) => kaart(r, maand, datum))}
-            {toonShoots && anker !== r3van && <ShootsVastleggen data={data} doe={doe} maand={maand} kanSchrijven={kanSchrijven} onKlant={p.onKlant} />}
             {overige.length > 0 && (
               <details className={`${KAART} p-5 group`}>
                 <summary className="text-cp-basis font-semibold cursor-pointer list-none flex items-center gap-2"><ChevronDown className="h-4 w-4 -rotate-90 group-open:rotate-0 transition-transform" />Andere reeksen van {MAAND_KORT(maand)}</summary>
@@ -788,6 +760,9 @@ export function DagelijkseWerking(p: Props) {
     const ma = maandag(anker)
     const dagen = Array.from({ length: 5 }, (_, i) => plusDagen(ma, i))
     const maanden = [...new Set(dagen.map(maandVan))]
+    // Meetings en shoots: pas vanaf de week waarin reeks 3 begint.
+    const r3 = w.periodes(maandVan(ma))[3]
+    const metReeks3 = !!r3 && dagen[4] >= r3.van
     return (
       <div className="space-y-5">
         <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
@@ -809,8 +784,7 @@ export function DagelijkseWerking(p: Props) {
             )
           })}
         </div>
-        <KwartaalCyclus data={data} doe={doe} maand={maandVan(ma)} kanSchrijven={kanSchrijven} onKlant={p.onKlant} />
-        <ShootsVastleggen data={data} doe={doe} maand={maandVan(ma)} kanSchrijven={kanSchrijven} onKlant={p.onKlant} />
+        {metReeks3 && meetingsEnShoots(maandVan(ma))}
         <div className="grid lg:grid-cols-[1fr_360px] gap-5 items-start">
           <div className="grid md:grid-cols-3 gap-3 items-start">{maanden.flatMap((m) => REEKSEN.map((r) => kaart(r.nr, m, vandaag, true)))}</div>
           <VasteKlant data={data} doe={doe} anker={anker} kanSchrijven={kanSchrijven} modus="week" />
@@ -895,9 +869,7 @@ export function DagelijkseWerking(p: Props) {
           </div>
         </>
       )}
-      {per[3] && <MeetingPlanning data={data} doe={doe} maand={maand} kanSchrijven={kanSchrijven} onKlant={p.onKlant} />}
-      <KwartaalCyclus data={data} doe={doe} maand={maand} kanSchrijven={kanSchrijven} onKlant={p.onKlant} />
-      <ShootsVastleggen data={data} doe={doe} maand={maand} kanSchrijven={kanSchrijven} onKlant={p.onKlant} />
+      {per[3] && meetingsEnShoots(maand)}
       {paneel}
     </div>
   )

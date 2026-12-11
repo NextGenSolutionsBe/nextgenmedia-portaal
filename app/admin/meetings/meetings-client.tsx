@@ -86,7 +86,7 @@ type Klant = { id: string; company_name: string | null; contact_name: string | n
 type Project = { id: string; titel: string; client_id: string | null; klant_vrij: string | null }
 export type Opties = {
   klanten: Klant[]; contacten: { client_id: string; name: string | null; email: string | null }[]; projecten: Project[]
-  agendas: { id: string; naam: string; gekoppeld: boolean }[]; standaardAgenda: string | null
+  agendas: { id: string; naam: string; gekoppeld: boolean }[]; standaardAgenda: string | null; mijnAgenda?: string | null
   ik: { naam: string | null; email: string }; rechten: { toevoegen: boolean; aanpassen: boolean; meetings?: boolean; verkoop?: boolean }
 }
 type Detail = {
@@ -228,6 +228,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   const [duur, setDuur] = useState(bestaand ? duurMinuten(bestaand.starts_at, bestaand.ends_at) : voorinvul?.duur ?? 30)
   const [agendaId, setAgendaId] = useState(bestaand?.agenda_id
     ?? opties.agendas.find((a) => a.id === voorinvul?.agendaId && a.gekoppeld)?.id
+    ?? opties.agendas.find((a) => a.id === opties.mijnAgenda && a.gekoppeld)?.id
     ?? opties.agendas.find((a) => a.id === opties.standaardAgenda && a.gekoppeld)?.id ?? opties.agendas.find((a) => a.gekoppeld)?.id ?? '')
   const [organisator, setOrganisator] = useState(bestaand?.organisator_naam ?? '')
   const [genodigden, setGenodigden] = useState<Rij[]>(() => {

@@ -62,7 +62,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     await meld(g.admin, {
       personeel_id: null, event: 'planning_bevestigd',
       titel: nieuw === 'bevestigd' ? `${naam} bevestigt: ${p.taak ?? p.project ?? 'werkblok'}` : `${naam} kan niet: ${p.taak ?? p.project ?? 'werkblok'}`,
-      tekst: `${wanneer}.${reden ? ` ${reden}` : ''}${clickup?.status === 'zonder_toegewezene' ? ' In ClickUp gezet zonder toegewezen persoon (niet gevonden in de werkruimte).' : clickup?.status === 'fout' ? ' Let op: ClickUp-taak niet aangemaakt.' : ''}`,
+      tekst: `${wanneer}.${reden ? ` ${reden}` : ''}${clickup?.status === 'zonder_toegewezene' ? ' In de agenda gezet zonder toegewezen persoon.' : clickup?.status === 'fout' ? ' Let op: niet in de agenda gezet.' : ''}`,
       link: '/admin/personeel?tab=planning',
     })
     return NextResponse.json({ ok: true, bevestiging: nieuw })

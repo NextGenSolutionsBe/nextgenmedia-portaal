@@ -2,21 +2,23 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { ChevronLeft, ChevronRight, Settings2, Loader2, LayoutGrid, Layers, Route, ListChecks } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Settings2, Loader2, LayoutGrid, Layers, Route, ListChecks, MessageSquareText, Lightbulb } from 'lucide-react'
 import { fasesVanMaand, reeksenVanDag, isKlaar, maandVan, maandag, plusDagen, plusMaanden, maandStart, maandEind, type Reeks } from '@/lib/contentplanning/model'
 import { Klantenbord } from './weergaven'
 import { Klantenbatches } from './klantenbatches'
 import { Reeksen } from './reeksen'
 import { DagelijkseWerking, type WerkModus } from './werking'
+import { FeedbackMondeling, IdeeenConcepten } from './klantnotities'
 import { TaakPaneel, KlantFiche, InstellingenPaneel } from './panelen'
 import { Notities, Paneel, focusRing } from './bouwstenen'
 import type { CpData, Doe, Notitie, Taak, Weergave } from './types'
 import { datumLang, maandNaam, vandaagBE } from './types'
 
 /**
- * Contentplanning — Chiara’s werkplanning. Vier weergaven op één set gegevens:
- * Dagelijkse werking · Reeksen · Batches · Klantenbord. Een wijziging is meteen
- * overal zichtbaar. Laatst gekozen weergave wordt onthouden.
+ * Contentplanning — Chiara’s werkplanning. Weergaven op één set gegevens:
+ * Dagelijkse werking · Reeksen · Batches · Klantenbord · Feedback mondeling ·
+ * Ideeën & concepten. Een wijziging is meteen overal zichtbaar. Laatst gekozen
+ * weergave wordt onthouden.
  */
 
 type PaneelStaat =
@@ -32,6 +34,8 @@ const WEERGAVEN: { key: Weergave; label: string; icon: typeof ListChecks }[] = [
   { key: 'reeksen', label: 'Reeksen', icon: Route },
   { key: 'batches', label: 'Batches', icon: Layers },
   { key: 'bord', label: 'Klantenbord', icon: LayoutGrid },
+  { key: 'feedback', label: 'Feedback mondeling', icon: MessageSquareText },
+  { key: 'ideeen', label: 'Ideeën & concepten', icon: Lightbulb },
 ]
 const isWeergave = (v: unknown): v is Weergave => WEERGAVEN.some((w) => w.key === v)
 const MODI: { key: WerkModus; label: string }[] = [{ key: 'dag', label: 'Dag' }, { key: 'week', label: 'Week' }, { key: 'maand', label: 'Maand' }]
@@ -46,6 +50,8 @@ export function ContentplanningClient() {
   const [fout, setFout] = useState<string | null>(null)
   const [paneel, setPaneel] = useState<PaneelStaat>(null)
   const [versie, setVersie] = useState(0)
+  // Vanuit een reeks naar Feedback mondeling: meteen bij die klant.
+  const [focus, setFocus] = useState<{ klant: string; n: number } | null>(null)
   const geladen = useRef(false)
 
   // Voorkeuren onthouden, per browser. Een oude weergave (dag/week/maand) valt terug op de dagelijkse werking.
@@ -139,6 +145,11 @@ export function ContentplanningClient() {
   const woord = periodeSoort === 'dag' ? 'dag' : periodeSoort === 'week' ? 'week' : 'maand'
 
   const kanSchrijven = !!data && (data.kan.aanpassen || data.kan.beheren)
+  const naarFeedback = (m: string, clientId?: string) => {
+    setAnker(m === maandVan(anker) ? anker : `${m}-01`)
+    setWeergave('feedback')
+    if (clientId) setFocus((f) => ({ klant: clientId, n: (f?.n ?? 0) + 1 }))
+  }
   const props = data ? {
     data, taken, vandaag, anker, doe, klantNaam, notitiesVan: (id: string) => notitieTelling.get(id) ?? 0, reeksenOp,
     onTaak: (t: Taak | null, standaard?: Partial<Taak>) => setPaneel({ soort: 'taak', taak: t, standaard }),
@@ -157,7 +168,7 @@ export function ContentplanningClient() {
       </div>
 
       {/* Weergaven */}
-      <div role="tablist" aria-label="Weergave" className="grid grid-cols-4 rounded-cp border border-cp-rand bg-cp-achtergrond p-1 gap-1 sm:inline-grid sm:w-auto">
+      <div role="tablist" aria-label="Weergave" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 rounded-cp border border-cp-rand bg-cp-achtergrond p-1 gap-1 lg:inline-grid lg:w-auto">
         {WEERGAVEN.map((w) => (
           <button key={w.key} role="tab" aria-selected={weergave === w.key} type="button" onClick={() => setWeergave(w.key)}
             className={`inline-flex items-center justify-center gap-2 h-10 px-2 sm:px-4 rounded-lg text-sm font-semibold transition-colors ${weergave === w.key ? 'bg-cp-ink text-cp-op-ink' : 'hover:bg-cp-vlak'} ${focusRing}`}>
@@ -166,8 +177,8 @@ export function ContentplanningClient() {
         ))}
       </div>
 
-      {/* Periode */}
-      <div className="flex items-center gap-2 flex-wrap">
+      {/* Periode (Ideeën & concepten hangen niet aan een periode) */}
+      {weergave !== 'ideeen' && <div className="flex items-center gap-2 flex-wrap">
         {weergave === 'werking' && (
           <div role="tablist" aria-label="Periode" className="inline-flex rounded-cp border border-cp-rand bg-cp-achtergrond p-1">
             {MODI.map((m) => (
@@ -183,22 +194,24 @@ export function ContentplanningClient() {
         <span className="text-cp-kop inline-block first-letter:uppercase">{periode}</span>
         {!opVandaag && <button type="button" onClick={() => setAnker(vandaag)} className={`h-9 px-3 rounded-lg border border-cp-rand text-cp-klein font-medium hover:border-cp-ink ${focusRing}`}>Vandaag</button>}
         {laden && <Loader2 className="h-5 w-5 animate-spin text-cp-zacht" />}
-      </div>
+      </div>}
 
       {fout && <div className="rounded-cp border border-red-200 bg-red-50 p-4 text-cp-basis text-red-700 flex items-center gap-2">Laden mislukt: {fout}<button type="button" onClick={ververs} className="btn-secondary text-sm ml-auto">Opnieuw</button></div>}
       {!data && !fout && <div className="rounded-cp border border-cp-rand bg-cp-vlak py-20 text-center text-cp-zacht"><Loader2 className="h-6 w-6 animate-spin mx-auto" /></div>}
 
-      {props && weergave === 'werking' && <DagelijkseWerking data={props.data} anker={anker} vandaag={vandaag} doe={doe} modus={werkModus} onDag={props.onDag} onKlant={props.onKlant} onWeergave={setWeergave} reeksenOp={reeksenOp} />}
+      {props && weergave === 'werking' && <DagelijkseWerking data={props.data} anker={anker} vandaag={vandaag} doe={doe} modus={werkModus} onDag={props.onDag} onKlant={props.onKlant} onWeergave={setWeergave} reeksenOp={reeksenOp} onFeedback={naarFeedback} />}
       {props && weergave === 'reeksen' && <Reeksen data={props.data} maand={ym} doe={doe} vandaag={vandaag} onDag={props.onDag} />}
       {props && weergave === 'batches' && <Klantenbatches data={props.data} maand={ym} doe={doe} onKlant={props.onKlant} onKlaarzetten={klaarzetten} />}
       {props && weergave === 'bord' && <Klantenbord {...props} />}
+      {props && weergave === 'feedback' && <FeedbackMondeling key={focus?.n ?? 0} data={props.data} doe={doe} maand={ym} focus={focus?.klant} onKlant={props.onKlant} />}
+      {props && weergave === 'ideeen' && <IdeeenConcepten data={props.data} doe={doe} vandaagMaand={maandVan(vandaag)} onKlant={props.onKlant} />}
 
       {data && paneel?.soort === 'taak' && <TaakPaneel key={paneel.taak?.id ?? 'nieuw'} taak={paneel.taak} standaard={paneel.standaard} data={data} doe={doe} onSluit={() => setPaneel(null)} />}
       {data && paneel?.soort === 'klant' && <KlantFiche key={paneel.id} clientId={paneel.id} maand={ym} data={data} doe={doe} vandaag={vandaag} onSluit={() => setPaneel(null)} onTaak={(t, s) => setPaneel({ soort: 'taak', taak: t, standaard: s })} />}
       {data && paneel?.soort === 'instellingen' && <InstellingenPaneel data={data} doe={doe} onSluit={() => setPaneel(null)} />}
       {data && paneel?.soort === 'notities' && (
         <Paneel titel={paneel.scope.titel} onSluit={() => setPaneel(null)}>
-          <Notities notities={data.notities.filter((n) => n.soort !== 'kalender' && (paneel.scope.batch_id ? n.batch_id === paneel.scope.batch_id : true) && (paneel.scope.reeks ? n.reeks === paneel.scope.reeks && n.maand === paneel.scope.maand : true))}
+          <Notities notities={data.notities.filter((n) => n.soort !== 'kalender' && n.soort !== 'feedback' && (paneel.scope.batch_id ? n.batch_id === paneel.scope.batch_id : true) && (paneel.scope.reeks ? n.reeks === paneel.scope.reeks && n.maand === paneel.scope.maand : true))}
             standaard={{ batch_id: paneel.scope.batch_id ?? null, reeks: paneel.scope.reeks ?? null, maand: paneel.scope.maand ?? null, soort: paneel.scope.soort ?? 'cyclus' }} doe={doe} kanSchrijven={kanSchrijven} />
         </Paneel>
       )}

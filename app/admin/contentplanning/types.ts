@@ -17,7 +17,7 @@ export type CpKlant = {
 }
 export type Cyclus = { id: string; client_id: string; maand: string; status: 'actief' | 'gepauzeerd' | 'gearchiveerd'; instellingen: { ritme?: Ritme | null; activiteiten?: Record<string, ActiviteitRitme>; batch_id?: string | null } }
 export type Notitie = {
-  id: string; soort: 'afspraak' | 'cyclus' | 'herinnering' | 'kalender'; client_id: string | null; taak_id: string | null; cyclus_id: string | null; batch_id: string | null
+  id: string; soort: 'afspraak' | 'cyclus' | 'herinnering' | 'kalender' | 'feedback'; client_id: string | null; taak_id: string | null; cyclus_id: string | null; batch_id: string | null
   reeks: Reeks | null; maand: string | null; tot_maand?: string | null; tekst: string; herinner_op: string | null; afgevinkt_op: string | null; vastgepind: boolean; auteur: string | null; created_at: string; updated_at: string
 }
 export type Batch = { id: string; name: string; color: string; start_month: number; sort_order: number }
@@ -32,7 +32,7 @@ export type CpData = {
   bord: BordCel[]
   /** Reeks 3: per klant en (volgende) maand of er een meeting komt. */
   meetings: MeetingPlan[]
-  /** Meetings inplannen: statussen van de extra rijen (INN, SLL, K, J), per sleutel en maand. */
+  /** Meetings inplannen: statussen van de extra rijen (INN · K · J), per sleutel en maand. */
   meetingsExtra?: { sleutel: string; maand: string; status: MeetingPlan['status'] }[]
   /** Klanten met de dienst social media (de rijen van het bord). */
   socialKlanten: string[]
@@ -47,7 +47,7 @@ export type KwartaalTaak = { soort: 'strategie' | 'shoot' | 'montage' | 'goedkeu
 export type KwartaalRij = { klant: { id: string; naam: string; media_start: string }; taken: KwartaalTaak[] }
 export type BordCel = { client_id: string; maand: string; reeks: Reeks; actief: boolean; door: string | null; updated_at: string; afgewerkt_op?: string | null; afgewerkt_door?: string | null }
 export type MeetingPlan = { client_id: string; maand: string; status: 'nodig' | 'niet_nodig' | 'ingepland'; door: string | null; updated_at: string }
-export type Weergave = 'werking' | 'reeksen' | 'batches' | 'bord'
+export type Weergave = 'werking' | 'reeksen' | 'batches' | 'bord' | 'feedback' | 'ideeen'
 export type Filters = { klant: string; verantwoordelijke: string; reeks: string; batch: string; nogOpen: boolean; zoek: string }
 export const LEGE_FILTERS: Filters = { klant: '', verantwoordelijke: '', reeks: '', batch: '', nogOpen: false, zoek: '' }
 

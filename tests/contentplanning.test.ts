@@ -161,20 +161,21 @@ test('Werkwijze per reeks: stappen, badges, deelblokken en let-op uit het tekstf
   assert.equal(w2.letOp[0], 'Pitch Please als eerste editen.')
   assert.deepEqual(w2.stappen.map((x) => x.titel), ['Materiaal zoeken', 'Volgorde bepalen', 'Posts & stories', 'Reels', 'Afronden per klant', 'Opvolgtaak zetten', 'Goedkeuringstermijn aanduiden'])
   assert.ok(!c.reeks_detail['2'].includes('in je notities'))
-  // INN · SLL · K · J (1 nov 2026): elke dag community management, di content van Kristof, do copy's, vr inplannen.
-  assert.deepEqual(c.vaste_taken.map((t) => [t.key, t.dagen]), [['inn_community', [1, 2, 3, 4, 5]], ['inn_kristof', [2]], ['inn_copy', [4]], ['inn_inplannen', [5]]])
-  assert.deepEqual(vasteTakenVanDag(c.vaste_taken, '2026-11-03').map((t) => t.titel), ['Community management controleren en opvolgen', 'Content van Kristof inplannen'], 'dinsdag')
-  assert.deepEqual(vasteTakenVanDag(c.vaste_taken, '2026-11-05').map((t) => t.titel), ['Community management controleren en opvolgen', "Copy's aanpassen"], 'donderdag')
-  assert.deepEqual(vasteTakenVanDag(c.vaste_taken, '2026-11-06').map((t) => t.titel), ['Community management controleren en opvolgen', 'Content inplannen'], 'vrijdag')
+  // INN · K · J (11 dec 2026, op vraag: geen SLL, community management of content inplannen meer): di content van Kristof, do copy's.
+  assert.deepEqual(c.vaste_taken.map((t) => [t.key, t.dagen]), [['inn_kristof', [2]], ['inn_copy', [4]]])
+  assert.equal(c.vaste_naam, 'INN · K · J')
+  assert.doesNotMatch(c.vaste_sub, /Straight Line/)
+  assert.deepEqual(vasteTakenVanDag(c.vaste_taken, '2026-11-03').map((t) => t.titel), ['Content van Kristof inplannen'], 'dinsdag')
+  assert.deepEqual(vasteTakenVanDag(c.vaste_taken, '2026-11-05').map((t) => t.titel), ["Copy's aanpassen"], 'donderdag')
+  assert.deepEqual(vasteTakenVanDag(c.vaste_taken, '2026-11-06'), [], 'vrijdag: niets meer')
   assert.deepEqual(vasteTakenVanDag(c.vaste_taken, '2026-11-07'), [], 'weekend')
   assert.equal(dagenLabel([1, 2, 3, 4, 5]), 'elke dag')
   assert.equal(dagenLabel([2, 5]), 'dinsdag en vrijdag')
   assert.equal(dagenLabel([]), 'één keer per week')
   assert.deepEqual(vasteTakenVanDag([{ key: 'w', titel: 'Week', detail: '' }], '2026-11-04').length, 1, 'zonder dagen: weektaak, elke dag zichtbaar')
-  // Inplannen: de vier stappen van Chiara (Claude plant in, zij controleert, Claude zet op Scheduled, artikels zelf).
-  const inplannen = c.vaste_taken[3]
-  assert.equal(inplannen.titel, 'Content inplannen')
-  assert.deepEqual(leesWerkwijze(inplannen.detail).stappen.map((x) => x.titel), ['Zeg tegen Claude in de gepinde chat', 'Controleer of alles klopt', 'Zeg tegen Claude dat alles op Scheduled mag', 'Artikels post je zelf'])
+  // Geen ClickUp meer in de werkwijzen; afvinken gebeurt in de Content Calendar.
+  for (const r of ['1', '2', '3']) assert.doesNotMatch(c.reeks_detail[r], /ClickUp/, `werkwijze ${r}`)
+  assert.match(c.reeks_detail['3'], /- Afvinken in Content Calendar/)
   assert.deepEqual(c.routine, [])
   assert.deepEqual(leesCp({ bord_verborgen: ['x', 3] }).bord_verborgen, ['x'])
 })
