@@ -4,6 +4,7 @@ import {
   CLEARFACTS_MAX_POGINGEN, beslisPdf, clearfactsAdres, clearfactsMail, clearfactsStand, isBelgischeLeverancier, leesClearfacts, leesLezing,
   leesMappen, mapNaam, scanSleutel, viaInvoices, type AankoopFactuur, type ClearfactsInstellingen,
   isFactuurMailbox, isGevoeligeMailbox, magGevoeligOpenen, pdfNamen,
+  WEIGERING_WACHT_MS, wachtNaWeigering,
 } from '../lib/aankoopfacturen/model'
 import Module from 'module'
 
@@ -167,6 +168,21 @@ assert.equal(koppelVariabelen('info@nextgenmedia.be'), null)
   assert.deepEqual(factuurMailboxen(isFactuurMailbox).map((m) => m.gebruiker).sort(), ['invoices@nextgenmedia.be', 'legal@nextgenmedia.be'])
   for (const k of Object.keys(process.env)) if (!(k in oud)) delete process.env[k]
   Object.assign(process.env, oud)
+}
+
+
+// ── Geweigerde aanmelding: niet elke 10 minuten opnieuw ──
+{
+  const nu = Date.parse('2026-12-11T12:00:00Z')
+  const geweigerd = { fout: 'Aanmelden geweigerd: kijk de gebruikersnaam en het wachtwoord na.', laatst_gelezen_op: '2026-12-11T11:50:00Z', geweigerd_versie: 'dpl_a' }
+  assert.equal(wachtNaWeigering(geweigerd, 'dpl_a', nu), true, 'zelfde versie, tien minuten later: wachten')
+  assert.equal(wachtNaWeigering(geweigerd, 'dpl_b', nu), false, 'nieuwe versie (nieuw wachtwoord): meteen opnieuw')
+  assert.equal(wachtNaWeigering(geweigerd, 'dpl_a', Date.parse('2026-12-11T11:50:00Z') + WEIGERING_WACHT_MS + 1), false, 'na zes uur: opnieuw proberen')
+  assert.equal(wachtNaWeigering({ ...geweigerd, fout: 'Verbinding verbroken' }, 'dpl_a', nu), false, 'een andere fout: gewoon opnieuw')
+  assert.equal(wachtNaWeigering({ ...geweigerd, fout: null }, 'dpl_a', nu), false, 'geen fout: lezen')
+  assert.equal(wachtNaWeigering({ ...geweigerd, geweigerd_versie: null }, 'dpl_a', nu), false, 'zonder kolom of versie: zoals vroeger')
+  assert.equal(wachtNaWeigering(geweigerd, '', nu), false, 'versie onbekend: zoals vroeger')
+  assert.equal(wachtNaWeigering(null, 'dpl_a', nu), false, 'nog nooit gelezen')
 }
 
 console.log('aankoopfacturen-clearfacts: alle tests geslaagd')

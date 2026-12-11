@@ -10590,6 +10590,8 @@ CREATE TABLE IF NOT EXISTS public.aankoop_factuur_scan (
   bezig_tot timestamptz
 );
 ALTER TABLE public.aankoop_factuur_scan ENABLE ROW LEVEL SECURITY;
+-- 11 dec 2026: na een geweigerde aanmelding niet elke 10 minuten opnieuw (versie van de app die geweigerd werd).
+ALTER TABLE public.aankoop_factuur_scan ADD COLUMN IF NOT EXISTS geweigerd_versie text;
 
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES ('aankoopfacturen', 'aankoopfacturen', false, 15728640, ARRAY['application/pdf'])

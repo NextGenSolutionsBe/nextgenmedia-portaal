@@ -12,7 +12,7 @@ import {
   EERSTE_KEER_DAGEN, FACTUUR_MAILBOXEN, MAX_MAIL_BYTES, MAX_PDF_BYTES, MAX_PDFS_PER_MAIL, bepaalEntiteit, beslisPdf, clearfactsAdres, clearfactsMail, clearfactsStand,
   factuurSleutel, heeftPdf, downloadNaam, isFactuurMailbox, isGevoeligeMailbox, isPdfDeel, leesClearfacts, leesMappen, lijktPdf, magGevoeligOpenen, mailTelt, mapNaam, pdfNamen,
   portaalLink, portaalStand, scanSleutel,
-  sorteerTeVerwerken, veiligeNaam, viaInvoices,
+  sorteerTeVerwerken, veiligeNaam, viaInvoices, wachtNaWeigering, WEIGERING,
   type AankoopFactuur, type AankoopStatus, type ClearfactsInstellingen, type Entiteit, type EntiteitFilter, type Lezing, type Portaal, type PortaalStand, type Ritme,
 } from './model'
 
@@ -240,6 +240,13 @@ async function scanMap(admin: Admin, client: ImapFlow, mb: Mailbox, m: { pad: st
 /** Eén IMAP-mailbox: de Inbox en de andere mappen (niet Verzonden, Concepten of Prullenbak). */
 async function scanMailbox(admin: Admin, mb: Mailbox, tot: number): Promise<ScanUitkomst> {
   const uit: ScanUitkomst = { mailbox: mb.gebruiker, gelezen: 0, pdfs: 0, nieuw: 0, fout: null, klaar: true }
+  // Aanmelden werd geweigerd: niet opnieuw tot een nieuwe versie of zes uur later (wachtNaWeigering).
+  const versie = appVersie()
+  const { data: vorige } = await admin.from('aankoop_factuur_scan').select('*').eq('mailbox', mb.gebruiker).maybeSingle()
+  const vorigeRij = vorige as { fout?: string | null; laatst_gelezen_op?: string | null; geweigerd_versie?: string | null } | null
+  if (wachtNaWeigering(vorigeRij, versie, Date.now())) {
+    return { ...uit, klaar: false, fout: vorigeRij?.fout ?? null, overgeslagen: 'Aanmelden werd geweigerd. Opnieuw na een nieuw wachtwoord in Vercel (nieuwe versie) of over enkele uren.' }
+  }
   // Eén ronde per mailbox tegelijk (planner en de knop Nu ophalen).
   await admin.from('aankoop_factuur_scan').upsert({ mailbox: mb.gebruiker }, { onConflict: 'mailbox', ignoreDuplicates: true }).then(() => null, () => null)
   const { data: claim } = await admin.from('aankoop_factuur_scan').update({ bezig_tot: new Date(Date.now() + 180_000).toISOString() })
@@ -269,8 +276,16 @@ async function scanMailbox(admin: Admin, mb: Mailbox, tot: number): Promise<Scan
     await client.logout().catch(() => client.close())
     await admin.from('aankoop_factuur_scan').update({ laatst_gelezen_op: nu(), fout: uit.fout, bezig_tot: null })
       .eq('mailbox', mb.gebruiker).then(() => null, () => null)
+    // Apart: zonder de kolom (vóór de migratie) blijft de stand hierboven bewaard.
+    await admin.from('aankoop_factuur_scan').update({ geweigerd_versie: uit.fout?.startsWith(WEIGERING) ? versie : null })
+      .eq('mailbox', mb.gebruiker).then(() => null, () => null)
   }
   return uit
+}
+
+/** Welke versie van de app draait: elke nieuwe versie in Vercel heeft een eigen id. */
+function appVersie(): string {
+  return (process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_URL || '').trim()
 }
 
 type GmailRij = { account_email: string; access_token: string | null; refresh_token: string | null; token_verloopt_op: string | null; laatste_datum: number | null }
