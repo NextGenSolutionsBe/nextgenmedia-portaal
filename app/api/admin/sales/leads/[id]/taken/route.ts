@@ -49,7 +49,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const admin = createAdminSupabaseClient()
     const { taak, herhaald } = await maakLeadTaak(admin, id, b, { userId: user.id, email: user.email ?? null })
     if (!herhaald) {
-      const regel = `Taak ${taak.sync_status === 'ok' ? 'in ClickUp' : 'aangemaakt (ClickUp mislukt)'}: ${taak.omschrijving}${taak.deadline ? `, deadline ${datumKort(taak.deadline)}` : ''}, voor ${taak.clickup_assignee_naam ?? '—'} (${merkNaam(taak.merk)})`
+      const regel = `Taak ${taak.sync_status === 'ok' ? 'in de agenda' : 'aangemaakt (niet in de agenda)'}: ${taak.omschrijving}${taak.deadline ? `, deadline ${datumKort(taak.deadline)}` : ''}, voor ${taak.clickup_assignee_naam ?? '—'} (${merkNaam(taak.merk)})`
       await logLeadEvent(id, { kind: 'system', body: regel, actorId: user.id, actorEmail: user.email ?? null, laatsteNotitie: false }).catch(() => undefined)
       const { ip, userAgent } = requestMeta(req)
       await logAudit({

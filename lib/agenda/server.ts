@@ -181,14 +181,14 @@ export async function metToegewezen(admin: Admin, ruw: RuwItem[], z: Zicht, opts
 
 /** Meetings uit de Meeting Inplanner in dezelfde vorm (enkel voor wie de module Meetings mag zien). */
 export async function meetingsInBereik(admin: Admin, van: string, tot: string, persoonVoorEmail: Map<string, string>): Promise<{ items: Item[]; clickupIds: Set<string>; perClickup: Map<string, string> }> {
-  const basis = 'id, titel, beschrijving, starts_at, ends_at, status, client_id, klant_naam, meet_url, locatie, vorm, organisator_email, clickup_task_id, bron, updated_at, deelnemers, afgevinkt_op, afgevinkt_door, bedrijf'
+  const basis = 'id, titel, beschrijving, starts_at, ends_at, status, client_id, klant_naam, meet_url, locatie, vorm, organisator_email, created_by_email, clickup_task_id, bron, updated_at, deelnemers, afgevinkt_op, afgevinkt_door, bedrijf'
   const lees = (velden: string) => admin.from('klant_meetings').select(velden).lt('starts_at', tot).gt('ends_at', van).neq('status', 'geannuleerd').limit(1000)
   // De lijst in de agenda (3 dec 2026); vóór de migratie bestaat die kolom nog niet: dan zonder.
   let { data, error } = await lees(`${basis}, ag_lijst_id`)
   if (error && /ag_lijst_id|column/i.test(error.message ?? '')) ({ data } = await lees(basis))
   const clickupIds = new Set<string>()
   const items: Item[] = []
-  type Rij = { id: string; titel: string | null; beschrijving: string | null; starts_at: string; ends_at: string; status: string; client_id: string | null; klant_naam: string | null; meet_url: string | null; locatie: string | null; vorm: string | null; organisator_email: string | null; clickup_task_id: string | null; bron: string | null; updated_at: string; deelnemers: unknown; afgevinkt_op?: string | null; afgevinkt_door?: string | null; bedrijf?: string | null; ag_lijst_id?: string | null }
+  type Rij = { id: string; titel: string | null; beschrijving: string | null; starts_at: string; ends_at: string; status: string; client_id: string | null; klant_naam: string | null; meet_url: string | null; locatie: string | null; vorm: string | null; organisator_email: string | null; created_by_email?: string | null; clickup_task_id: string | null; bron: string | null; updated_at: string; deelnemers: unknown; afgevinkt_op?: string | null; afgevinkt_door?: string | null; bedrijf?: string | null; ag_lijst_id?: string | null }
   const rijen = (data ?? []) as unknown as Rij[]
   for (const m of rijen) {
     if (m.clickup_task_id) clickupIds.add(m.clickup_task_id)
@@ -199,6 +199,9 @@ export async function meetingsInBereik(admin: Admin, van: string, tot: string, p
       const p = d?.email ? persoonVoorEmail.get(String(d.email).toLowerCase()) : null
       if (p && !toegewezen.includes(p)) toegewezen.push(p)
     }
+    // Wie de meeting inplande staat er ook op (11 dec 2026): zo staat ze in de eigen agenda, ook in die van een collega gepland.
+    const planner = m.created_by_email ? persoonVoorEmail.get(m.created_by_email.toLowerCase()) : null
+    if (planner && !toegewezen.includes(planner)) toegewezen.push(planner)
     items.push({
       id: m.id, bron: 'meeting', soort: 'meeting', titel: m.titel || (m.klant_naam ? `Meeting ${m.klant_naam}` : 'Meeting'), beschrijving: m.beschrijving,
       // Afgevinkt in de agenda (`afgevinkt_op`) of het dubbel in ClickUp is af (zie metMeetingStatus).

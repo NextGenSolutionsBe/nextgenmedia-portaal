@@ -352,7 +352,7 @@ export async function planReview(admin: Admin, idIn: unknown, b: Record<string, 
   const p = await leesProject(admin, idIn)
   if (p.review_reeks_id) throw new LeveringFout('De wekelijkse review staat al in de agenda.')
   const { data: persoon } = await admin.from('ag_personen').select('id').eq('user_id', userId).maybeSingle()
-  if (!persoon) throw new LeveringFout('Je hebt nog geen plaats in de agenda (koppel eerst ClickUp of open de agenda één keer).')
+  if (!persoon) throw new LeveringFout('Je hebt nog geen plaats in de agenda (open de agenda één keer).')
   const dag = Number(b.dag), uur = String(b.uur ?? '')
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(uur)) throw new LeveringFout('Kies een uur als 10:00.')
   const [h, m] = uur.split(':').map(Number)

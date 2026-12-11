@@ -288,6 +288,17 @@ export function herinneringsMail(m: MailMeeting): { onderwerp: string; tekst: st
 export const googleEventId = (meetingId: string): string => `ngm${meetingId.replace(/-/g, '').toLowerCase()}`
 
 /**
+ * De eigen agenda van wie plant (11 dec 2026): een gekoppelde Google-agenda met
+ * als handtekening het eigen adres van die persoon. Zonder zo'n agenda: null, en
+ * dan blijft de standaardagenda van NextGenMedia de keuze zoals vroeger.
+ */
+export function eigenAgenda(agendas: { id: string; status: string; provider: string; signature_email: string | null }[], email: string | null | undefined): string | null {
+  const ik = String(email ?? '').trim().toLowerCase()
+  if (!ik) return null
+  return agendas.find((a) => a.provider === 'google' && a.status === 'connected' && String(a.signature_email ?? '').trim().toLowerCase() === ik)?.id ?? null
+}
+
+/**
  * Waar de gast naartoe mailt voor vragen, verplaatsen of afzeggen: de organisator
  * op zijn eigen adres (bram@, chiara@, marco@nextgenmedia.be). Google toont bij de
  * gast het Gmail-account achter de agenda als organisator, en wie daarop antwoordt

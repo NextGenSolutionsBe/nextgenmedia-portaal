@@ -51,7 +51,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const admin = createAdminSupabaseClient()
     const { taak, herhaald } = await maakNgsTaak(admin, id, b, { userId: user.id, email: user.email ?? null })
     if (!herhaald) {
-      await regel(id, `Taak ${taak.sync_status === 'ok' ? 'in ClickUp' : 'aangemaakt (ClickUp mislukt)'}: ${taak.omschrijving}${taak.deadline ? `, ${datumKort(taak.deadline)}` : ''}, voor ${taak.clickup_assignee_naam ?? '—'} (${merkNaam(taak.merk)})`, user)
+      await regel(id, `Taak ${taak.sync_status === 'ok' ? 'in de agenda' : 'aangemaakt (niet in de agenda)'}: ${taak.omschrijving}${taak.deadline ? `, ${datumKort(taak.deadline)}` : ''}, voor ${taak.clickup_assignee_naam ?? '—'} (${merkNaam(taak.merk)})`, user)
       const { ip, userAgent } = requestMeta(req)
       await logAudit({ action: 'ngs.taak_toegevoegd', entityType: 'ngs_deal', entityId: id, actorUserId: user.id, actorEmail: user.email ?? null, summary: taak.omschrijving, ip, userAgent, metadata: { clickup: taak.sync_status, taak: taak.clickup_task_id } })
     }

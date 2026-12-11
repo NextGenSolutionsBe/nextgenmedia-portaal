@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { leesCp, kalenderPuntGeldt, leesMeetingExtra, shootHerinnering, STANDAARD_CP } from '../lib/contentplanning/model'
 
-// Standaard: INN · SLL · K · J als één rij bij Meetings inplannen (samen één klant); twee vervolgstappen in reeks 1.
+// Standaard: INN · K · J als één rij bij Meetings inplannen (samen één klant); twee vervolgstappen in reeks 1.
 const cp = leesCp({})
-assert.deepEqual(cp.meeting_extra.map((e) => [e.key, e.naam]), [['inn_sll_k_j', 'INN · SLL · K · J']])
+assert.deepEqual(cp.meeting_extra.map((e) => [e.key, e.naam]), [['inn_sll_k_j', 'INN · K · J']])
 assert.deepEqual(cp.reeks_vervolg.map((t) => [t.key, t.reeks]), [['kalender_bram', 1], ['shootbriefing', 1]])
 assert.deepEqual(cp.meeting_verborgen, [])
 // Wat in de databank staat, gaat voor; onzin valt weg.
@@ -16,9 +16,9 @@ assert.deepEqual(leesMeetingExtra([{ key: 'k', naam: 'K', client_id: 'geen-uuid'
 // De werkwijze van reeks 1 en 3 bevat de nieuwe stappen.
 assert.match(STANDAARD_CP.reeks_detail[1], /# Contentkalender doorgeven aan de verantwoordelijke van Media/)
 assert.match(STANDAARD_CP.reeks_detail[1], /# Shootbriefings opstellen en doorsturen/)
-// Reeks 3: meetings en contentshoots zijn twee aparte actiepunten (shoots elke week).
+// Reeks 3: meetings en contentshoots zijn twee actiepunten, allebei op de eerste dag van reeks 3.
 assert.match(STANDAARD_CP.reeks_detail[3], /# Meetings inplannen voor begin volgende maand/)
-assert.match(STANDAARD_CP.reeks_detail[3], /# Contentshoots vastleggen voor volgende maand \(elke week\)/)
+assert.match(STANDAARD_CP.reeks_detail[3], /# Contentshoots vastleggen voor volgende maand \(eerste dag van reeks 3\)/)
 assert.doesNotMatch(STANDAARD_CP.reeks_detail[3], /Bij elke klant de contentshoot/)
 assert.equal(shootHerinnering('december'), 'Contentshoots voor december vastleggen')
 
