@@ -7,7 +7,7 @@ import { isEntiteit, isEntiteitFilter, isRitme, isStatus } from '@/lib/aankoopfa
 import { isBtwRegime } from '@/lib/aankoopfacturen/beroepskosten'
 import {
   AankoopFout, bewaarPortaal, haalFacturenOp, laadAankoopFacturen, laadOvergeslagen, ontkoppelGmail, pdfLink, stuurNaarClearfacts, uploadLink, verbergPortaal,
-  verwerkOpgeladen, zetClearfacts, zetEntiteit, zetKostSoort, zetRegime, zetStatus,
+  verwerkOpgeladen, zetClearfacts, zetEntiteit, zetKostSoort, zetNagekeken, zetRegime, zetStatus,
 } from '@/lib/aankoopfacturen/server'
 
 export const dynamic = 'force-dynamic'
@@ -19,7 +19,7 @@ const UUID = /^[0-9a-f-]{36}$/i
  * Aankoopfacturen (enkel zaakvoerders). GET = de lijst per status, met
  * ?bestand=<id> een korte link naar de pdf (&download=1 = downloaden), of met
  * ?overgeslagen=1 de pdf's die gelezen en overgeslagen werden (30 dagen).
- * POST = afvinken / terugzetten / geen factuur, bedrijf of soort kiezen, opladen,
+ * POST = afvinken / terugzetten / geen factuur / nagekeken, bedrijf of soort kiezen, opladen,
  * portalen, btw-regime, Gmail ontkoppelen, "Nu ophalen" uit de mail, een factuur
  * naar Clearfacts mailen en de Clearfacts-instellingen.
  */
@@ -80,6 +80,13 @@ export async function POST(req: NextRequest) {
       if (!rij) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
       await log('entiteit', id, `${rij.leverancier ?? rij.bestandsnaam}: ${b.entiteit ?? 'nog te kiezen'}`)
       if (b.entiteit) misschienClearfacts(id)
+      return NextResponse.json({ ok: true, factuur: rij })
+    }
+    if (b.actie === 'nagekeken') {
+      if (!id) return NextResponse.json({ error: 'Onvolledige vraag' }, { status: 400 })
+      const rij = await zetNagekeken(admin, id)
+      if (!rij) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
+      await log('nagekeken', id, `${rij.leverancier ?? rij.bestandsnaam}: nagekeken, is een factuur`)
       return NextResponse.json({ ok: true, factuur: rij })
     }
     if (b.actie === 'soort') {

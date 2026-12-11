@@ -3,9 +3,10 @@
 // Facturen van leveranciers komen binnen op info@nextgenmedia.be en
 // invoices@nextgenmedia.be. De app haalt de pdf uit de mail, laat de AI lezen
 // wat het is (leverancier, nummer, datum, vervaldatum, bedrag) en zet ze in
-// één lijst. Facturen van de BV mailt de app door naar het aankoopadres van
-// Clearfacts (zie Clearfacts onderaan); de rest downloadt Bram en vinkt hij af.
-// De app stuurt nooit iets naar de leverancier.
+// één lijst. Met de knop Naar Clearfacts mailt de app de pdf naar het
+// aankoopadres van Clearfacts van dat bedrijf (zie Clearfacts onderaan); zonder
+// adres downloadt Bram en vinkt hij af. Vanzelf doormailen is een instelling en
+// staat standaard uit. De app stuurt nooit iets naar de leverancier.
 //
 // Gelezen: info@nextgenmedia.be en info@nextgensolutions.be (alle mappen
 // behalve Verzonden, Concepten en Prullenbak), invoices@, legal@ en gekoppelde
@@ -584,6 +585,50 @@ export function clearfactsStand(f: ClearfactsRij, inst: ClearfactsInstellingen):
   })()
   const auto = reden === '' && (f.entiteit_bron === 'btw' || f.entiteit_bron === 'naam' || f.entiteit_bron === 'hand')
   return { kan: true, auto, reden: reden || null }
+}
+
+// ── Wat moet er met deze factuur gebeuren? (11 dec 2026) ────────────────────
+// Het scherm deelt Te verwerken op in drie stappen, zodat meteen duidelijk is
+// wat te doen. Naar Clearfacts gaat altijd met een klik van iemand (de knop);
+// vanzelf doormailen is een aparte instelling en staat standaard uit.
+
+export type VerwerkStap = 'nakijken' | 'versturen' | 'zelf'
+export const VERWERK_STAPPEN: { key: VerwerkStap; titel: string; uitleg: string }[] = [
+  { key: 'nakijken', titel: 'Eerst nakijken', uitleg: 'Kies voor welk bedrijf, of kijk na of het echt een factuur is.' },
+  { key: 'versturen', titel: 'Klaar voor Clearfacts', uitleg: 'Kijk de pdf na en stuur hem met één klik naar Clearfacts.' },
+  { key: 'zelf', titel: 'Zelf in Clearfacts zetten', uitleg: 'Voor dit bedrijf is er nog geen Clearfacts-adres. Download de pdf en vink af als hij erin staat.' },
+]
+
+type StapRij = Pick<AankoopFactuur, 'entiteit' | 'twijfel' | 'lees_fout' | 'leverancier_btw' | 'clearfacts_status' | 'clearfacts_fout'>
+
+/**
+ * In welke stap staat een factuur bij Te verwerken, met één zin uitleg (of
+ * null). Twijfel en een onleesbare pdf eerst nakijken; zonder bedrijf eerst het
+ * bedrijf kiezen; zonder Clearfacts-adres voor dat bedrijf zelf doen.
+ */
+export function verwerkStap(f: StapRij, inst: ClearfactsInstellingen): { stap: VerwerkStap; reden: string | null } {
+  if (f.twijfel) return { stap: 'nakijken', reden: f.lees_fout || 'De app is niet zeker dat dit een factuur is. Kijk de pdf na.' }
+  if (!f.entiteit) return { stap: 'nakijken', reden: 'Voor welk bedrijf is deze factuur? Op de factuur staat geen btw-nummer van ons.' }
+  if (!inst[f.entiteit].adres) return { stap: 'zelf', reden: null }
+  if (f.clearfacts_status === 'fout') return { stap: 'versturen', reden: `Doorsturen lukte niet${f.clearfacts_fout ? `: ${f.clearfacts_fout}` : ''}. Probeer opnieuw.` }
+  if (isBelgischeLeverancier(f.leverancier_btw)) return { stap: 'versturen', reden: 'Belgische leverancier: die sturen meestal via Peppol, dus kijk eerst of ze al in Clearfacts staat.' }
+  return { stap: 'versturen', reden: null }
+}
+
+/** Facturen per stap, in de volgorde van VERWERK_STAPPEN (de volgorde binnen een stap blijft). */
+export function perStap<T extends StapRij>(lijst: T[], inst: ClearfactsInstellingen): { stap: VerwerkStap; facturen: T[] }[] {
+  const groep: Record<VerwerkStap, T[]> = { nakijken: [], versturen: [], zelf: [] }
+  for (const f of lijst) groep[verwerkStap(f, inst).stap].push(f)
+  return VERWERK_STAPPEN.map((s) => ({ stap: s.key, facturen: groep[s.key] }))
+}
+
+/** Hoe kwam een factuur in Verwerkt? Voor de regel op de kaart. */
+export function verwerktRegel(f: Pick<AankoopFactuur, 'clearfacts_status' | 'clearfacts_op' | 'clearfacts_adres' | 'verwerkt_op' | 'verwerkt_door'>): { soort: 'clearfacts' | 'zelf'; wanneer: string | null; door: string | null } {
+  if (f.clearfacts_status === 'verstuurd') {
+    const door = (f.verwerkt_door ?? '').replace(/\s*\(doorgemaild naar Clearfacts\)\s*$/, '').trim() || null
+    return { soort: 'clearfacts', wanneer: f.clearfacts_op ?? f.verwerkt_op, door }
+  }
+  return { soort: 'zelf', wanneer: f.verwerkt_op, door: f.verwerkt_door }
 }
 
 /** Onderwerp en tekst van de mail naar Clearfacts (de pdf zit als bijlage bij). */
