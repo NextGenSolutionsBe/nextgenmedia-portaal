@@ -621,6 +621,14 @@ export async function zetEntiteit(admin: Admin, id: string, entiteit: Entiteit |
   return (data as AankoopFactuur | null) ?? null
 }
 
+/** Nagekeken: het is wel degelijk een factuur. Enkel de twijfel gaat weg; de reden blijft bewaard. */
+export async function zetNagekeken(admin: Admin, id: string): Promise<AankoopFactuur | null> {
+  const { data, error } = await admin.from('aankoop_facturen').update({ twijfel: false, updated_at: nu() })
+    .eq('id', id).eq('status', 'te_verwerken').select(KOLOMMEN).maybeSingle()
+  if (error) throw new Error(error.message)
+  return (data as AankoopFactuur | null) ?? null
+}
+
 /** Soort beroepskost, met de hand gekozen. */
 export async function zetKostSoort(admin: Admin, id: string, soort: string): Promise<AankoopFactuur | null> {
   if (!isKostSoort(soort)) throw new AankoopFout('Onbekende soort.')
