@@ -514,6 +514,26 @@ export function portaalStand(p: { naam: string; ritme: Ritme }, facturen: { leve
 //    Peppol geregistreerd in Clearfacts. Zo'n factuur nog eens mailen = dubbel.
 // Met de hand ("Naar Clearfacts") kan elke factuur met een bedrijf en een adres.
 
+// ── Geweigerde aanmelding (11 dec 2026) ─────────────────────────────────────
+// Na "Aanmelden geweigerd" niet elke 10 minuten opnieuw inloggen: Level27 kan
+// het adres van de app dan blokkeren, ook voor info@. Opnieuw proberen pas met
+// een nieuwe versie van de app (een gewijzigd wachtwoord in Vercel vraagt altijd
+// een nieuwe versie) of na zes uur.
+
+export const WEIGERING = 'Aanmelden geweigerd'
+export const WEIGERING_WACHT_MS = 6 * 3_600_000
+
+export function wachtNaWeigering(
+  rij: { fout?: string | null; laatst_gelezen_op?: string | null; geweigerd_versie?: string | null } | null | undefined,
+  versie: string,
+  nuMs: number,
+): boolean {
+  if (!rij?.fout?.startsWith(WEIGERING) || !rij.laatst_gelezen_op) return false
+  if (!versie || rij.geweigerd_versie !== versie) return false
+  const sinds = nuMs - Date.parse(rij.laatst_gelezen_op)
+  return Number.isFinite(sinds) && sinds >= 0 && sinds < WEIGERING_WACHT_MS
+}
+
 export type ClearfactsStatus = 'bezig' | 'verstuurd' | 'fout'
 export type ClearfactsInstelling = { adres: string | null; aan: boolean; vanaf: string | null; belgisch: boolean }
 export type ClearfactsInstellingen = Record<Entiteit, ClearfactsInstelling>
