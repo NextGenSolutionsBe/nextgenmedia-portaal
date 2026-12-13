@@ -1,7 +1,7 @@
 {
   "name": "ngm-remote",
   "productName": "NGM Remote",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "NGM Remote: neem je eigen laptop over vanaf je gsm.",
   "author": "NextGen Agency BV",

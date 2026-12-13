@@ -26,15 +26,21 @@ export async function neemSchermOp(api: AgentApi): Promise<MediaStream> {
   }
 }
 
-/** Voorkeur H.264, dan VP9, dan VP8; hulpcodecs (rtx, red, fec) blijven erbij. */
+/**
+ * Voorkeur VP8, dan H.264, dan VP9; hulpcodecs (rtx, red, fec) blijven erbij.
+ * VP8 (libvpx) houdt zich strak aan de bitrate die WebRTC toelaat. De
+ * hardware-encoders voor H.264 (zeker op Windows) schieten bij schermbeeld vaak
+ * ver over die grens: pakketverlies, seconden vertraging en 3 beelden per seconde.
+ * Elke gsm (ook Safari op een iPhone) speelt VP8 af.
+ */
 export function zetCodecVoorkeur(transceiver: RTCRtpTransceiver): void {
   const caps = typeof RTCRtpSender.getCapabilities === 'function' ? RTCRtpSender.getCapabilities('video') : null
   if (!caps || typeof transceiver.setCodecPreferences !== 'function') return
   const rang = (c: RTCRtpCodec): number => {
     const t = c.mimeType.toLowerCase()
-    if (t === 'video/h264') return /packetization-mode=1/.test(c.sdpFmtpLine ?? '') ? 0 : 1
-    if (t === 'video/vp9') return 2
-    if (t === 'video/vp8') return 3
+    if (t === 'video/vp8') return 0
+    if (t === 'video/h264') return /packetization-mode=1/.test(c.sdpFmtpLine ?? '') ? 1 : 2
+    if (t === 'video/vp9') return 3
     if (t === 'video/av1') return 4
     return 5
   }
@@ -46,8 +52,18 @@ export function zetCodecVoorkeur(transceiver: RTCRtpTransceiver): void {
   }
 }
 
-const BITRATE: Record<Kwaliteit, number> = { auto: 6_000_000, scherp: 8_000_000, vloeiend: 5_000_000 }
-const MAX_BREEDTE: Record<Kwaliteit, number> = { auto: 1920, scherp: 2560, vloeiend: 1920 }
+/**
+ * Voor een gsm volstaat 1280 px breed ruim; minder pixels = kleinere sleutelbeelden
+ * en dus geen pieken die een trage verbinding verstoppen. Scherp is voor goed wifi.
+ */
+const BITRATE: Record<Kwaliteit, number> = { auto: 2_500_000, scherp: 8_000_000, vloeiend: 1_500_000 }
+const MAX_BREEDTE: Record<Kwaliteit, number> = { auto: 1280, scherp: 2560, vloeiend: 1280 }
+/**
+ * 'detail' laat Chrome bij een trage verbinding de beelden per seconde laten zakken
+ * (tot 1 à 3) om de resolutie te houden: onbruikbaar om te bedienen. Enkel Scherp
+ * doet dat; Auto en Vloeiend houden het beeld vlot en laten de resolutie zakken.
+ */
+const HINT: Record<Kwaliteit, string> = { auto: 'motion', scherp: 'detail', vloeiend: 'motion' }
 const DEGRADATIE: Record<Kwaliteit, RTCDegradationPreference> = {
   auto: 'balanced',
   scherp: 'maintain-resolution',
@@ -57,7 +73,7 @@ const DEGRADATIE: Record<Kwaliteit, RTCDegradationPreference> = {
 /** Past contentHint en de verzendparameters aan voor de gekozen modus. */
 export async function pasKwaliteitToe(sender: RTCRtpSender, track: MediaStreamTrack, modus: Kwaliteit): Promise<void> {
   try {
-    track.contentHint = modus === 'vloeiend' ? 'motion' : 'detail'
+    track.contentHint = HINT[modus]
   } catch {
     // niet elke track kent contentHint
   }
