@@ -299,6 +299,8 @@ export async function updateSession(request: NextRequest) {
   let vastgesteld: Wie | null | 'onbekend' = 'onbekend'
   /** De Supabase-sessie (session_id in de JWT) — daaraan hangt de tweede stap. */
   let sessionId: string | null = null
+  /** Het technische account van een laptop (Remote control) mag nooit in het portaal. */
+  let laptopAccount = false
   try {
     // getClaims kan gooien (bv. als de publieke sleutel niet opgehaald raakt).
     // Ongevangen zou dat de hele middleware laten klappen — een 500 op élke
@@ -311,6 +313,8 @@ export async function updateSession(request: NextRequest) {
     if (res) {
       const sub = res.data?.claims?.sub
       vastgesteld = sub ? { id: sub as string, email: res.data?.claims?.email as string | undefined } : null
+      const appMeta = (res.data?.claims as { app_metadata?: { rol?: unknown } } | undefined)?.app_metadata
+      laptopAccount = appMeta?.rol === 'remote_apparaat'
       const sid = (res.data?.claims as { session_id?: unknown } | undefined)?.session_id
       sessionId = typeof sid === 'string' ? sid : null
     }
@@ -328,6 +332,7 @@ export async function updateSession(request: NextRequest) {
         null as Awaited<ReturnType<typeof supabase.auth.getUser>> | null,
       )
       if (res) vastgesteld = res.data.user ? { id: res.data.user.id, email: res.data.user.email } : null
+      if (res?.data.user) laptopAccount = (res.data.user.app_metadata as { rol?: unknown } | undefined)?.rol === 'remote_apparaat'
       // getUser heeft de token net gecontroleerd; het session_id eruit lezen is veilig.
       if (vastgesteld) sessionId = sessieIdUitToken((await supabase.auth.getSession()).data.session?.access_token)
     } catch {
@@ -342,6 +347,20 @@ export async function updateSession(request: NextRequest) {
     return databankOnbereikbaar(path, 'inloggen')
   }
   // Vanaf hier vast (const), zodat het ook binnen de lezingen hieronder klopt.
+  /**
+   * Remote control (13 dec 2026): elke gekoppelde laptop heeft een eigen
+   * technisch account. De agent gebruikt het enkel met een Bearer-token naar
+   * /api/remote; wie er toch mee inlogt in de browser, krijgt nergens toegang
+   * en wordt meteen uitgelogd (de cookies van Supabase gaan weg).
+   */
+  if (laptopAccount) {
+    const weg = path.startsWith('/api/')
+      ? NextResponse.json({ error: 'Dit account is van een laptop en kan niet inloggen in het portaal.' }, { status: 403 })
+      : new NextResponse('Dit account is van een laptop (Remote control) en kan niet inloggen in het portaal.', { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+    for (const c of request.cookies.getAll()) if (c.name.startsWith('sb-')) weg.cookies.set(c.name, '', { maxAge: 0, path: '/' })
+    return weg
+  }
+
   const user: Wie | null = vastgesteld === 'onbekend' ? null : vastgesteld
 
   /** De 2FA-rij van deze sessie (twofa_sessies) — één opzoeking op de primaire sleutel. */
@@ -512,7 +531,7 @@ export async function updateSession(request: NextRequest) {
 
   // Interne accounts (admin + werknemer): tweestapsverificatie verplicht, ook
   // in het Kantoor. Klanten en partners loggen gewoon met wachtwoord in.
-  if ((role === 'admin' || role === 'employee') && (path.startsWith('/admin') || path.startsWith('/kantoor'))) {
+  if ((role === 'admin' || role === 'employee') && (path.startsWith('/admin') || path.startsWith('/kantoor') || path.startsWith('/remote/'))) {
     const stap = await leesTweedeStap(db)
     if (!stap.ok) return databankOnbereikbaar(path, '2fa')
     const status = sessieStatus(stap.data, user.id, Date.now())

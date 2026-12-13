@@ -14,7 +14,7 @@ import {
   LogOut, ChevronDown, Globe, Calendar, Briefcase, RefreshCcw, Menu, X,
   Info, Camera, ClipboardList, BookOpen, CalendarDays, ShoppingCart, FileInput, Mail, Receipt, Newspaper, Rocket, CalendarClock, BarChart3, KanbanSquare,
   FolderUp, Settings, ClipboardPen, Contact, Timer, Video, Building2, FileSignature, ScrollText, Wallet, PackageCheck,
-  CalendarRange,
+  CalendarRange, MonitorSmartphone,
 } from 'lucide-react'
 import { canSeeModule } from '@/lib/staff'
 import { DISABLED_MODULE_KEYS } from '@/lib/features'
@@ -155,6 +155,8 @@ const SECTIONS: NavSection[] = [
     title: 'Overig',
     items: [
       { label: 'E-mailcenter', href: '/admin/email', icon: Mail, module: 'email' },
+      // Remote control (13 dec 2026): je eigen laptop overnemen vanaf je gsm.
+      { label: 'Remote control', href: '/admin/remote', icon: MonitorSmartphone, module: 'remote' },
       {
         label: 'Informatief', href: '/admin/informatief', icon: Info, module: 'info',
         children: [

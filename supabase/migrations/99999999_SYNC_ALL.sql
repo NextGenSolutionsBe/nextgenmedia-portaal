@@ -10705,3 +10705,245 @@ ALTER TABLE public.aankoop_overgeslagen ENABLE ROW LEVEL SECURITY;
 -- Klant van NextGenSolutions (13 dec 2026): wat de klant afneemt (ai_software, opleiding).
 ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS ngs_diensten text[] NOT NULL DEFAULT '{}';
 COMMENT ON COLUMN public.clients.ngs_diensten IS 'Wat de klant bij NextGenSolutions afneemt: ai_software, opleiding (13 dec 2026).';
+
+-- ── Remote control (13 dec 2026) ────────────────────────────────────────────
+-- Laptops overnemen vanaf de gsm. Enkel nieuwe tabellen (prefix remote_),
+-- nieuwe functies en twee policies op realtime.messages, enkel voor kanalen
+-- die met 'remote:apparaat:' beginnen. Terugdraaien: supabase/terugdraaien/remote-control.sql
+
+create table if not exists public.remote_apparaten (
+  id uuid primary key default gen_random_uuid(),
+  eigenaar_id uuid not null references auth.users(id) on delete cascade,
+  apparaat_user_id uuid unique references auth.users(id) on delete set null,
+  -- sha256 van het machine-id: één computer kan maar bij één account tegelijk gekoppeld zijn.
+  machine_hash text,
+  naam text not null,
+  platform text not null check (platform in ('mac','windows')),
+  os_versie text,
+  agent_versie text,
+  schermen jsonb not null default '[]',
+  remote_aan boolean not null default true,
+  vergrendeld boolean not null default false,
+  rechten jsonb not null default '{}',
+  laatst_gezien timestamptz,
+  gekoppeld_op timestamptz not null default now(),
+  ingetrokken_op timestamptz,
+  ingetrokken_door uuid
+);
+create unique index if not exists remote_apparaten_machine_actief
+  on public.remote_apparaten(machine_hash) where ingetrokken_op is null and machine_hash is not null;
+create index if not exists remote_apparaten_eigenaar on public.remote_apparaten(eigenaar_id);
+
+create table if not exists public.remote_koppelcodes (
+  code_hash text primary key,
+  eigenaar_id uuid not null references auth.users(id) on delete cascade,
+  gemaakt_op timestamptz not null default now(),
+  verloopt_op timestamptz not null,
+  gebruikt_op timestamptz,
+  pogingen int not null default 0,
+  apparaat_id uuid references public.remote_apparaten(id) on delete set null
+);
+create index if not exists remote_koppelcodes_eigenaar on public.remote_koppelcodes(eigenaar_id, verloopt_op);
+
+create table if not exists public.remote_sessies (
+  id uuid primary key default gen_random_uuid(),
+  apparaat_id uuid not null references public.remote_apparaten(id) on delete cascade,
+  gebruiker_id uuid not null references auth.users(id) on delete cascade,
+  gebruiker_naam text,
+  status text not null check (status in ('aangevraagd','verbonden','beeindigd','geweigerd','mislukt')),
+  gestart_op timestamptz not null default now(),
+  verbonden_op timestamptz,
+  beeindigd_op timestamptz,
+  einde_reden text,
+  verbindingstype text check (verbindingstype in ('direct','relay')),
+  statistieken jsonb,
+  ip text
+);
+create index if not exists remote_sessies_apparaat on public.remote_sessies(apparaat_id, gestart_op desc);
+-- Hoogstens één lopende sessie per laptop.
+create unique index if not exists remote_sessies_een_lopend
+  on public.remote_sessies(apparaat_id) where status in ('aangevraagd','verbonden');
+
+create table if not exists public.remote_toegang (
+  apparaat_id uuid not null references public.remote_apparaten(id) on delete cascade,
+  gebruiker_id uuid not null references auth.users(id) on delete cascade,
+  toegekend_op timestamptz not null default now(),
+  toegekend_door uuid,
+  primary key (apparaat_id, gebruiker_id)
+);
+
+alter table public.remote_apparaten enable row level security;
+alter table public.remote_koppelcodes enable row level security;
+alter table public.remote_sessies enable row level security;
+alter table public.remote_toegang enable row level security;
+
+-- ── Hulpfuncties (security definer: geen recursie tussen de policies) ───────
+
+create or replace function public.remote_is_team(p_uid uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.user_roles r where r.user_id = p_uid and r.role = 'admin')
+      or exists (select 1 from public.staff_members s where s.auth_user_id = p_uid and coalesce(s.active, true))
+$$;
+
+create or replace function public.remote_is_eigenaar(p_apparaat uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.remote_apparaten a where a.id = p_apparaat and a.eigenaar_id = auth.uid())
+$$;
+
+create or replace function public.remote_mag_overnemen(p_apparaat uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.remote_apparaten a
+     where a.id = p_apparaat and a.ingetrokken_op is null
+       and (a.eigenaar_id = auth.uid()
+            or exists (select 1 from public.remote_toegang t where t.apparaat_id = a.id and t.gebruiker_id = auth.uid()))
+  ) and public.remote_is_team(auth.uid())
+$$;
+
+create or replace function public.remote_is_apparaat(p_apparaat uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.remote_apparaten a where a.id = p_apparaat and a.apparaat_user_id = auth.uid() and a.ingetrokken_op is null)
+$$;
+
+/** Mag deze gebruiker op het kanaal remote:apparaat:<id>? De laptop zelf, of de eigenaar / wie toegang kreeg, met de tweede stap in orde. */
+create or replace function public.remote_mag_kanaal(p_topic text)
+returns boolean language plpgsql stable security definer set search_path = public as $$
+declare
+  v_id uuid;
+begin
+  if auth.uid() is null or p_topic is null or left(p_topic, 16) <> 'remote:apparaat:' then
+    return false;
+  end if;
+  if substr(p_topic, 17) !~ '^[0-9a-fA-F-]{36}$' then
+    return false;
+  end if;
+  v_id := substr(p_topic, 17)::uuid;
+  if public.remote_is_apparaat(v_id) then
+    return true;
+  end if;
+  return public.remote_mag_overnemen(v_id) and public.sessie_2fa_ok();
+end
+$$;
+
+-- ── Policies op de eigen tabellen (de app schrijft via de server) ───────────
+
+drop policy if exists "remote apparaten lezen" on public.remote_apparaten;
+create policy "remote apparaten lezen" on public.remote_apparaten for select to authenticated
+  using (eigenaar_id = auth.uid() or apparaat_user_id = auth.uid() or public.remote_mag_overnemen(id)
+         or exists (select 1 from public.user_roles r where r.user_id = auth.uid() and r.role = 'admin'));
+
+drop policy if exists "remote sessies lezen" on public.remote_sessies;
+create policy "remote sessies lezen" on public.remote_sessies for select to authenticated
+  using (gebruiker_id = auth.uid() or public.remote_is_eigenaar(apparaat_id) or public.remote_is_apparaat(apparaat_id));
+
+drop policy if exists "remote toegang lezen" on public.remote_toegang;
+create policy "remote toegang lezen" on public.remote_toegang for select to authenticated
+  using (gebruiker_id = auth.uid() or public.remote_is_eigenaar(apparaat_id));
+-- remote_koppelcodes: geen enkele policy, enkel de server (service role).
+
+-- ── Wat de agent zelf mag schrijven ──────────────────────────────────────────
+
+/** Heartbeat van de laptop: enkel de eigen rij. Weet de agent van geen sessie, dan stopt een sessie die nog als verbonden openstaat. */
+create or replace function public.remote_heartbeat(p jsonb)
+returns jsonb language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_uid uuid := auth.uid();
+  v_id uuid;
+  v_naam text;
+begin
+  if v_uid is null or p is null or jsonb_typeof(p) <> 'object' then
+    return jsonb_build_object('ok', false);
+  end if;
+  update public.remote_apparaten set
+    laatst_gezien = now(),
+    agent_versie = coalesce(left(p->>'agent_versie', 20), agent_versie),
+    os_versie = coalesce(left(p->>'os_versie', 80), os_versie),
+    schermen = case when jsonb_typeof(p->'schermen') = 'array' and jsonb_array_length(p->'schermen') <= 8
+                         and length((p->'schermen')::text) < 4000 then p->'schermen' else schermen end,
+    remote_aan = case when jsonb_typeof(p->'remote_aan') = 'boolean' then (p->'remote_aan')::boolean else remote_aan end,
+    vergrendeld = case when jsonb_typeof(p->'vergrendeld') = 'boolean' then (p->'vergrendeld')::boolean else vergrendeld end,
+    rechten = case when jsonb_typeof(p->'rechten') = 'object' and length((p->'rechten')::text) < 400 then p->'rechten' else rechten end
+  where apparaat_user_id = v_uid and ingetrokken_op is null
+  returning id, naam into v_id, v_naam;
+  if v_id is null then
+    return jsonb_build_object('ok', false, 'ingetrokken', true);
+  end if;
+  if p ? 'sessie_id' and jsonb_typeof(p->'sessie_id') = 'null' then
+    update public.remote_sessies set status = 'beeindigd', beeindigd_op = now(), einde_reden = 'verbinding_weg'
+     where apparaat_id = v_id and status = 'verbonden';
+  end if;
+  return jsonb_build_object('ok', true, 'apparaat_id', v_id, 'naam', v_naam);
+end
+$$;
+
+/** De agent zet de status van een sessie van zijn eigen laptop. */
+create or replace function public.remote_sessie_update(
+  p_sessie_id uuid, p_status text, p_reden text default null,
+  p_verbindingstype text default null, p_statistieken jsonb default null)
+returns boolean language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_huidig text;
+  v_type text := case when p_verbindingstype in ('direct','relay') then p_verbindingstype end;
+  v_stats jsonb := case when jsonb_typeof(p_statistieken) = 'object' and length(p_statistieken::text) < 8000 then p_statistieken end;
+begin
+  if auth.uid() is null or p_sessie_id is null then return false; end if;
+  select s.status into v_huidig
+    from public.remote_sessies s join public.remote_apparaten a on a.id = s.apparaat_id
+   where s.id = p_sessie_id and a.apparaat_user_id = auth.uid() and a.ingetrokken_op is null
+   for update of s;
+  if v_huidig is null then return false; end if;
+
+  if p_status = 'verbonden' then
+    if v_huidig not in ('aangevraagd','verbonden') then return false; end if;
+    update public.remote_sessies set status = 'verbonden', verbonden_op = coalesce(verbonden_op, now()),
+           verbindingstype = coalesce(v_type, verbindingstype)
+     where id = p_sessie_id;
+    return true;
+  elsif p_status in ('beeindigd','geweigerd','mislukt') then
+    if v_huidig in ('aangevraagd','verbonden') then
+      update public.remote_sessies set status = p_status, beeindigd_op = now(),
+             einde_reden = coalesce(left(p_reden, 40), einde_reden),
+             verbindingstype = coalesce(v_type, verbindingstype),
+             statistieken = coalesce(v_stats, statistieken)
+       where id = p_sessie_id;
+    else
+      -- Al gestopt (bv. via de gsm): enkel de samenvatting aanvullen.
+      update public.remote_sessies set verbindingstype = coalesce(verbindingstype, v_type),
+             statistieken = coalesce(statistieken, v_stats)
+       where id = p_sessie_id;
+    end if;
+    return true;
+  end if;
+  return false;
+end
+$$;
+
+revoke all on function public.remote_is_team(uuid) from public, anon;
+revoke all on function public.remote_is_eigenaar(uuid) from public, anon;
+revoke all on function public.remote_mag_overnemen(uuid) from public, anon;
+revoke all on function public.remote_is_apparaat(uuid) from public, anon;
+revoke all on function public.remote_mag_kanaal(text) from public, anon;
+revoke all on function public.remote_heartbeat(jsonb) from public, anon;
+revoke all on function public.remote_sessie_update(uuid, text, text, text, jsonb) from public, anon;
+grant execute on function public.remote_is_team(uuid) to authenticated, service_role;
+grant execute on function public.remote_is_eigenaar(uuid) to authenticated, service_role;
+grant execute on function public.remote_mag_overnemen(uuid) to authenticated, service_role;
+grant execute on function public.remote_is_apparaat(uuid) to authenticated, service_role;
+grant execute on function public.remote_mag_kanaal(text) to authenticated, service_role;
+grant execute on function public.remote_heartbeat(jsonb) to authenticated;
+grant execute on function public.remote_sessie_update(uuid, text, text, text, jsonb) to authenticated;
+
+-- ── Realtime: enkel privékanalen remote:apparaat:<id> ────────────────────────
+
+drop policy if exists "remote kanaal lezen" on realtime.messages;
+create policy "remote kanaal lezen" on realtime.messages for select to authenticated
+  using (realtime.topic() like 'remote:apparaat:%' and public.remote_mag_kanaal(realtime.topic()));
+drop policy if exists "remote kanaal schrijven" on realtime.messages;
+create policy "remote kanaal schrijven" on realtime.messages for insert to authenticated
+  with check (realtime.topic() like 'remote:apparaat:%' and public.remote_mag_kanaal(realtime.topic()));
+
+-- ── Opslag voor de installers (privé) ────────────────────────────────────────
+
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('remote-agent-releases', 'remote-agent-releases', false, 524288000)
+on conflict (id) do nothing;
