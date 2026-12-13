@@ -263,6 +263,48 @@ export function naloopStap(v: Punt, dtMs: number, tau = NALOOP.tau): { v: Punt; 
   return { v: nv, d, klaar: Math.hypot(nv.x, nv.y) < NALOOP.stop }
 }
 
+// ── Scrollwiel ───────────────────────────────────────────────────────────────
+
+/**
+ * Het scrollwiel rechts op het scherm werkt als het wieltje van een muis: het
+ * scrollt waar de cursor op de laptop staat, in inkepingen. Vinger omlaag =
+ * naar beneden scrollen, zoals een wieltje naar je toe rollen.
+ */
+export const WIEL = {
+  /** Zoveel px vinger = één inkeping. */
+  stapPx: 14,
+  /** Ingedrukt houden op een pijltje: na zoveel ms herhalen … */
+  herhaalStartMs: 350,
+  /** … om de zoveel ms. */
+  herhaalMs: 80,
+}
+
+/**
+ * Eén inkeping in px (WheelEvent). Windows: de agent rekent px × 1,2 = 120, precies
+ * één inkeping van een echte muis, dus elke app scrollt mee. Mac: kleiner, want
+ * daar zijn het echte pixels.
+ */
+export function inkepingPx(platform: Platform): number {
+  return platform === 'windows' ? 100 : 40
+}
+
+/**
+ * Een vingerbeweging op het wiel (px, omlaag positief) naar hele inkepingen.
+ * De rest blijft voor de volgende beweging, zodat traag draaien ook telt.
+ */
+export function wielStappen(rest: number, delta: number, stapPx = WIEL.stapPx): { inkepingen: number; rest: number } {
+  const totaal = (Number.isFinite(rest) ? rest : 0) + (Number.isFinite(delta) ? delta : 0)
+  const inkepingen = Math.trunc(totaal / stapPx)
+  return { inkepingen, rest: totaal - inkepingen * stapPx }
+}
+
+/** Het scrollbericht voor een aantal inkepingen (positief = naar beneden). */
+export function wielBericht(inkepingen: number, platform: Platform): InputBericht | null {
+  if (!inkepingen || !Number.isFinite(inkepingen)) return null
+  const n = Math.max(-20, Math.min(20, Math.trunc(inkepingen)))
+  return { e: 'scr', dx: 0, dy: n * inkepingPx(platform) }
+}
+
 // ── Toetsenbord ──────────────────────────────────────────────────────────────
 
 /**
