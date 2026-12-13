@@ -321,7 +321,7 @@ function toetsTekst(s: Sneltoets, platform: Platform): string {
 
 const KWALITEITEN: { k: Kwaliteit; label: string; uitleg: string }[] = [
   { k: 'auto', label: 'Auto', uitleg: 'Past zich aan je verbinding aan' },
-  { k: 'scherp', label: 'Scherp', uitleg: 'Tekst leesbaar, iets trager' },
+  { k: 'scherp', label: 'Scherp', uitleg: 'Haarscherpe tekst, enkel op goed wifi' },
   { k: 'vloeiend', label: 'Vloeiend', uitleg: 'Meer beelden per seconde, minder scherp' },
 ]
 

@@ -69,6 +69,8 @@ class Sessie {
   sender: RTCRtpSender | null = null
   kanalen: RTCDataChannel[] = []
   controle: RTCDataChannel | null = null
+  /** Onbetrouwbaar en ongeordend: de cursor gaat hierover (een verloren positie is geen probleem). */
+  snel: RTCDataChannel | null = null
   keuze: SchermKeuze | null = null
   iceServers: IceServer[] = []
   /** Kandidaten van de gsm die binnenkwamen vóór het answer. */
@@ -383,6 +385,7 @@ export class SessieBeheer {
     const pc = s.pc
     s.pc = null
     s.controle = null
+    s.snel = null
     for (const k of s.kanalen) {
       k.onopen = null
       k.onclose = null
@@ -431,6 +434,7 @@ export class SessieBeheer {
     const controle = pc.createDataChannel(DATAKANAAL.controle, { ordered: true })
     s.kanalen = [snel, input, controle]
     s.controle = controle
+    s.snel = snel
     snel.onmessage = (ev) => this.opInput(s, ev)
     input.onmessage = (ev) => this.opInput(s, ev)
     controle.onmessage = (ev) => this.opControle(s, ev)
@@ -726,8 +730,8 @@ export class SessieBeheer {
   private zendControle(s: Sessie, b: ControleBericht): void {
     const k = s.controle
     if (!k || k.readyState !== 'open') return
-    // Cursor en statistieken mogen wegvallen als het kanaal verstopt zit.
-    if ((b.e === 'cur' || b.e === 'stats') && k.bufferedAmount > 256 * 1024) return
+    // Statistieken mogen wegvallen: nooit iets laten aanschuiven voor een pong.
+    if (b.e === 'stats' && k.bufferedAmount > 16 * 1024) return
     try {
       k.send(JSON.stringify(b))
     } catch {
@@ -743,7 +747,16 @@ export class SessieBeheer {
   private cursor(p: CursorPunt): void {
     const s = this.huidig
     if (!s || s.gestopt || s.fase !== 'verbonden') return
-    this.zendControle(s, { e: 'cur', x: p.x, y: p.y, z: p.z })
+    // Over het snelle kanaal, nooit over controle: anders schuiven pings en
+    // andere berichten aan achter honderden cursorposities. Zit het kanaal vol,
+    // dan valt deze positie weg; de volgende komt binnen 33 ms.
+    const k = s.snel
+    if (!k || k.readyState !== 'open' || k.bufferedAmount > 4 * 1024) return
+    try {
+      k.send(JSON.stringify({ e: 'cur', x: p.x, y: p.y, z: p.z }))
+    } catch {
+      // kanaal net dicht
+    }
   }
 
   /** Een ander scherm delen (of hetzelfde opnieuw na een onderbreking). */

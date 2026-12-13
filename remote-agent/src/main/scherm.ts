@@ -96,10 +96,14 @@ export function installeerOpname(agent: () => WebContents | null): void {
 
 let cursorTimer: NodeJS.Timeout | null = null
 let vorige = ''
+let vorigeOp = 0
+/** Ook zonder beweging af en toe opnieuw: de cursor gaat over een kanaal waar een bericht kan wegvallen. */
+const HERHAAL_MS = 500
 
 export function startCursor(stuur: (p: CursorPunt) => void): void {
   stopCursor()
   vorige = ''
+  vorigeOp = 0
   cursorTimer = setInterval(() => {
     try {
       const p = screen.getCursorScreenPoint()
@@ -108,8 +112,10 @@ export function startCursor(stuur: (p: CursorPunt) => void): void {
       const x = Math.round(((p.x - g.x) / g.width) * 10_000) / 10_000
       const y = Math.round(((p.y - g.y) / g.height) * 10_000) / 10_000
       const sleutel = `${x}|${y}|${z}`
-      if (sleutel === vorige) return
+      const nu = Date.now()
+      if (sleutel === vorige && nu - vorigeOp < HERHAAL_MS) return
       vorige = sleutel
+      vorigeOp = nu
       stuur({ x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)), z })
     } catch {
       // scherm net weg: volgende tik

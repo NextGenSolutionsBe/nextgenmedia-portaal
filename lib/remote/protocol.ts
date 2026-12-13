@@ -183,7 +183,7 @@ export type InputBericht =
 
 /** Berichten op `controle`. */
 export type ControleBericht =
-  /** agent → gsm: echte cursorpositie (30 keer per seconde). */
+  /** agent → gsm: echte cursorpositie (30 keer per seconde). Sinds agent 0.1.1 over `input-snel`, daarvoor over `controle`; de gsm leest beide. */
   | { e: 'cur'; x: number; y: number; z: boolean }
   /** gsm → agent: deel een ander scherm. */
   | { e: 'scherm'; id: string }

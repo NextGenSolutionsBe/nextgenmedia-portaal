@@ -355,7 +355,14 @@ export class Verbinding {
   // ── Datakanalen ─────────────────────────────────────────────────────────────
 
   private koppelKanaal(dc: RTCDataChannel) {
-    if (dc.label === DATAKANAAL.snel) this.dc.snel = dc
+    if (dc.label === DATAKANAAL.snel) {
+      this.dc.snel = dc
+      // Agent 0.1.1+ stuurt de cursor hierover (onbetrouwbaar: een verloren positie is geen probleem).
+      dc.onmessage = (e) => {
+        const b = leesBericht<ControleBericht>(e.data)
+        if (b?.e === 'cur') this.sig.controle(b)
+      }
+    }
     else if (dc.label === DATAKANAAL.input) this.dc.input = dc
     else if (dc.label === DATAKANAAL.controle) {
       this.dc.controle = dc
@@ -380,11 +387,15 @@ export class Verbinding {
     }
   }
 
-  /** Stuurt een bericht als het kanaal open is. Muisbewegingen worden overgeslagen als er nog te veel in de wachtrij staat. */
+  /**
+   * Stuurt een bericht als het kanaal open is. Muisbewegingen worden overgeslagen
+   * zodra er iets in de wachtrij staat: een oude positie is waardeloos en laat de
+   * cursor achterlopen (de volgende komt meteen).
+   */
   stuur(kanaal: 'snel' | 'input' | 'controle', b: InputBericht | ControleBericht): boolean {
     const dc = this.dc[kanaal]
     if (!dc || dc.readyState !== 'open') return false
-    if (kanaal === 'snel' && dc.bufferedAmount > 16_000) return false
+    if (kanaal === 'snel' && dc.bufferedAmount > 2_048) return false
     try { dc.send(JSON.stringify(b)); return true } catch { return false }
   }
 
