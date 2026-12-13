@@ -38,6 +38,8 @@ jobs:
           # Placeholders: de build mag geen echte secrets nodig hebben.
           NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
           NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder
+          # De standaardlimiet van Node is te krap geworden voor de build (heap out of memory).
+          NODE_OPTIONS: --max-old-space-size=4096
 
       - name: Bekende kwetsbaarheden in afhankelijkheden
         # Faalt alleen bij CRITICAL, zodat bestaande high-meldingen de pijplijn
