@@ -13,6 +13,7 @@ import { ordenMods, sneltoets, type Platform, type Sneltoets } from '@/lib/remot
 import { Bediening, type BedieningHandle, type CursorBericht, type Modus, type Zender } from './bediening'
 import { Toetsenbord, useZichtbaar, type ToetsenbordHandle } from './toetsenbord'
 import { ToetsenRij, Werkbalk, type Paneel } from './werkbalk'
+import { Scrollwiel } from './scrollwiel'
 import { DraaiJeGsm, EindeScherm, Herstellen, LaadFout, Laden, StartScherm, Verbinden } from './schermen'
 import { Verbinding, type Einde, type Fase, type Verbindingsmeting } from './verbinding'
 
@@ -461,6 +462,8 @@ export function SessieClient({ apparaatId }: { apparaatId: string }) {
               onInteractie={toonBalk}
             />
           )}
+          {/* Scrollwiel: werkt zoals het wieltje van een muis, waar de cursor staat. */}
+          {fase === 'actief' && !zichtbaar.toetsenbord && <Scrollwiel zender={zender} platform={platform} />}
           {fase === 'actief' && zichtbaar.toetsenbord && (
             <ToetsenRij
               boven={zichtbaar.boven + zichtbaar.hoogte}

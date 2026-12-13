@@ -7,6 +7,7 @@ import {
   versnelling, trackpadStap, isTik, klikTeller, tweeVingerSoort,
   scrollFactor, scrollDelta, heelDeel, beginSnelheid, naloopStart, naloopStap,
   ordenMods, modNamen, tekstVerschil, verschilNaarBerichten, toetsNaam, toetsNaarBericht, sneltoets, metModifiers, leesStats,
+  WIEL, inkepingPx, wielStappen, wielBericht,
 } from '../lib/remote/bediening'
 
 let n = 0
@@ -328,6 +329,34 @@ test('statistieken: beelden per seconde en direct of via relay', () => {
   assert.equal(m2.type, 'direct')
   // Niets bekend.
   assert.deepEqual(leesStats([], null, 5), { fps: null, type: null, frames: null, t: 5 })
+})
+
+test('scrollwiel: hele inkepingen, de rest telt bij de volgende beweging', () => {
+  const s = WIEL.stapPx
+  assert.deepEqual(wielStappen(0, s * 2 + 3), { inkepingen: 2, rest: 3 })
+  // Traag draaien: kleine stukjes tellen samen.
+  let r = { inkepingen: 0, rest: 0 }
+  let totaal = 0
+  for (let i = 0; i < 10; i++) { r = wielStappen(r.rest, s / 4); totaal += r.inkepingen }
+  assert.equal(totaal, 2)
+  // Omhoog = negatief, en van richting wisselen verbruikt eerst de rest.
+  assert.deepEqual(wielStappen(0, -s * 3), { inkepingen: -3, rest: 0 })
+  const terug = wielStappen(s - 1, -(s - 1))
+  assert.equal(terug.inkepingen, 0)
+  assert.equal(terug.rest, 0)
+  // Rommel telt niet.
+  assert.deepEqual(wielStappen(Number.NaN, Number.POSITIVE_INFINITY), { inkepingen: 0, rest: 0 })
+})
+
+test('scrollwiel: één inkeping op Windows is precies 120 wieleenheden bij de agent', () => {
+  // De agent rekent op Windows px × 1,2 (wieleenheden), 120 = één inkeping van een muis.
+  bijna(inkepingPx('windows') * 1.2, 120)
+  assert.ok(inkepingPx('mac') > 0 && inkepingPx('mac') < inkepingPx('windows'))
+  assert.deepEqual(wielBericht(1, 'windows'), { e: 'scr', dx: 0, dy: 100 })
+  assert.deepEqual(wielBericht(-2, 'mac'), { e: 'scr', dx: 0, dy: -80 })
+  assert.equal(wielBericht(0, 'windows'), null)
+  // Nooit een reuzensprong.
+  assert.deepEqual(wielBericht(500, 'windows'), { e: 'scr', dx: 0, dy: 2000 })
 })
 
 console.log(`\n${n} tests geslaagd`)
