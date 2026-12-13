@@ -123,6 +123,8 @@ export type Moment = {
   heeft_mededeling?: boolean
   /** Telt mee als terugkerende (recurring) omzet — reeks, maand van een reeks, of uitdrukkelijk zo aangeduid. */
   recurring_omzet?: boolean
+  /** Uren van een project per uur: de gewerkte maand (13 dec 2026). */
+  uren?: UrenMaand | null
   acties: {
     bekijkenUrl: string | null
     aanpassenUrl: string | null
@@ -174,6 +176,25 @@ export const maandNaam = (ym: string): string => `${MAANDEN[Number(ym.slice(5, 7
 export const datumKort = (d: string): string => `${d.slice(8, 10)}/${d.slice(5, 7)}`
 export const datumLang = (d: string): string => `${DAGEN_KORT[weekdag(d)]} ${Number(d.slice(8, 10))} ${MAANDEN[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`
 export const datumNl = (d: string | null | undefined): string => (d && isDatum(d) ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : '—')
+
+// ── Uren van een project per uur (13 dec 2026) ──────────────────────────────
+/**
+ * Een maanditem met uren (`voorstel_sleutel` uren:<kaart>:<yyyy-mm>): de uren van die
+ * maand tellen op tot de laatste dag, en de 1ste van de maand erna factureren we ze.
+ */
+export type UrenMaand = { maand: string; laatsteDag: string; loopt: boolean }
+export function urenMaandVan(sleutel: string | null | undefined, vandaag: string): UrenMaand | null {
+  const m = /^uren:[0-9a-f-]{36}:(\d{4})-(\d{2})$/i.exec(sleutel ?? '')
+  if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return null
+  const maand = `${m[1]}-${m[2]}`
+  const laatsteDag = maandEind(maand)
+  return { maand, laatsteDag, loopt: vandaag <= laatsteDag }
+}
+const dagMaand = (d: string): string => `${Number(d.slice(8, 10))} ${MAANDEN[Number(d.slice(5, 7)) - 1].slice(0, 3)}`
+/** "Uren december 2026 · telt op tot 31 dec · factureren op 1 jan", of na de maand "klaar om te factureren". */
+export function urenTekst(u: UrenMaand, factuurDatum: string): string {
+  return `Uren ${maandNaam(u.maand)} · ${u.loopt ? `telt op tot ${dagMaand(u.laatsteDag)} · factureren op ${dagMaand(factuurDatum)}` : 'maand voorbij, klaar om te factureren'}`
+}
 
 export const euro = (n: number): string => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: n % 1 === 0 ? 0 : 2 }).format(n)
 export const euro2 = (n: number): string => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n)

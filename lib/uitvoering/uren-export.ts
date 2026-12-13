@@ -55,12 +55,15 @@ export type ExportRegel = {
   datum: string; wie: string; klant: string | null; project: string; bedrijf: string
   start_op: string | null; eind_op: string | null; minuten: number
   notitie: string | null; factureerbaar: boolean; bron: 'timer' | 'hand'; lopend: boolean; opFactuur: boolean
+  /** Per uur of vaste prijs (projecten van Solutions, 13 dec 2026); leeg = niet van toepassing. */
+  facturatie?: 'uren' | 'vast' | null
 }
 
 const BEDRIJF: Record<string, string> = { nextgenmedia: 'NextGenMedia', nextgensolutions: 'NextGenSolutions' }
 const uren = (minuten: number) => Math.round((minuten / 60) * 100) / 100
 const klok = (isoTijd: string | null) => !isoTijd ? '' : new Date(isoTijd).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })
 const hoe = (r: ExportRegel) => (r.lopend ? 'Timer (loopt nog)' : r.bron === 'timer' ? 'Timer' : 'Met de hand')
+const FACTURATIE: Record<string, string> = { uren: 'Per uur', vast: 'Vaste prijs' }
 const projectNaam = (r: Pick<ExportRegel, 'klant' | 'project'>) => (r.klant && r.klant !== r.project ? `${r.klant} · ${r.project}` : r.project)
 
 /** Optellen per sleutel, in volgorde van de eerste keer. */
@@ -84,11 +87,13 @@ export function urenWerkmap(i: { periode: Periode; regels: ExportRegel[]; iedere
   const totaal = regels.reduce((s, r) => s + r.minuten, 0)
   const zonderNotitie = regels.filter((r) => !r.notitie?.trim()).length
   const filters = [{ label: 'Periode', waarde: i.periode.label }, { label: 'Uren van', waarde: i.iedereen ? 'Iedereen' : i.wie }]
+  const metFacturatie = regels.some((r) => !!r.facturatie)
 
   const kolommen = [
     { kop: 'Datum', stijl: 'datum' as const },
     ...(i.iedereen ? [{ kop: 'Wie' }] : []),
     { kop: 'Klant' }, { kop: 'Project' }, { kop: 'Bedrijf' },
+    ...(metFacturatie ? [{ kop: 'Per uur of vaste prijs' }] : []),
     { kop: 'Van' }, { kop: 'Tot' },
     { kop: 'Uren', stijl: 'uren' as const }, { kop: 'Duur' },
     { kop: 'Wat je deed', breedte: 60 },
@@ -99,6 +104,7 @@ export function urenWerkmap(i: { periode: Periode; regels: ExportRegel[]; iedere
     { v: r.datum, stijl: 'datum' },
     ...(i.iedereen ? [r.wie] : []),
     r.klant ?? '', r.project, BEDRIJF[r.bedrijf] ?? r.bedrijf,
+    ...(metFacturatie ? [r.facturatie ? FACTURATIE[r.facturatie] : ''] : []),
     klok(r.start_op), r.lopend ? '' : klok(r.eind_op),
     { v: uren(r.minuten), stijl: 'uren' }, duurTekst(r.minuten),
     r.notitie?.trim() ?? '',
@@ -130,6 +136,7 @@ export function urenWerkmap(i: { periode: Periode; regels: ExportRegel[]; iedere
         ],
       },
       groep('Per project', 'Project', perProject),
+      ...(metFacturatie ? [groep('Per uur of vaste prijs', 'Facturatie', perSleutel(regels.filter((r) => r.facturatie), (r) => FACTURATIE[r.facturatie!]))] : []),
       ...(i.periode.soort !== 'dag' ? [groep('Per dag', 'Datum', perSleutel(regels, (r) => r.datum), true)] : []),
       ...(i.iedereen ? [groep('Per persoon', 'Wie', perSleutel(regels, (r) => r.wie).sort((a, b) => b.minuten - a.minuten))] : []),
     ],

@@ -12,7 +12,7 @@ import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
 import { vastVoor, klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
 import { klantBedrijven, klantBedrijfLabel, MEDIA, SOLUTIONS } from '@/lib/bedrijven/model'
 
-/** Bij welk van onze bedrijven is elke klant klant? Uit de bedrijven van zijn projecten, contracten en facturen. */
+/** Bij welk van onze bedrijven is elke klant klant? Uit de bedrijven van zijn projecten, contracten en facturen, en wat hij bij NextGenSolutions afneemt. */
 async function klantBedrijvenMap(): Promise<Map<string, string[]>> {
   const admin = createAdminSupabaseClient()
   const lees = async (tabel: string) => {
@@ -21,7 +21,14 @@ async function klantBedrijvenMap(): Promise<Map<string, string[]>> {
       return (data ?? []) as { client_id: string; bedrijf: string }[]
     } catch { return [] }
   }
-  const rijen = (await Promise.all([lees('opdrachten'), lees('contracts'), lees('invoices')])).flat()
+  // Aangeduid als klant van NextGenSolutions (AI software op maat of Opleiding, 13 dec 2026).
+  const ngs = async () => {
+    try {
+      const { data } = await admin.from('clients').select('id, ngs_diensten').limit(5000)
+      return ((data ?? []) as { id: string; ngs_diensten: string[] | null }[]).filter((c) => (c.ngs_diensten ?? []).length > 0).map((c) => ({ client_id: c.id, bedrijf: 'nextgensolutions' }))
+    } catch { return [] }
+  }
+  const rijen = (await Promise.all([lees('opdrachten'), lees('contracts'), lees('invoices'), ngs()])).flat()
   const per = new Map<string, string[]>()
   for (const r of rijen) per.set(r.client_id, [...(per.get(r.client_id) ?? []), r.bedrijf])
   return new Map([...per.entries()].map(([k, v]) => [k, klantBedrijven(v)]))

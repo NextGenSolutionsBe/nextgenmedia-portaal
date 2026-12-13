@@ -285,6 +285,8 @@ export async function kostenVan(admin: Admin, personeelIds?: string[]): Promise<
 export type ProjectFactuurRij = {
   id: string; titel: string; datum: string | null; bedrag: number; stand: FactuurStand; nummer: string | null
   bron: 'contract' | 'deal' | 'uren' | 'hand'
+  /** voorstel_sleutel (uren:<kaart>:<maand> bij een maanditem met uren). */
+  sleutel?: string | null
 }
 type FactuurDb = { id: string; description: string | null; invoice_date: string | null; amount_excl: number | null; status: string; cancelled_at: string | null; credited_at: string | null; kind: string | null; extern_factuurnummer: string | null; voorstel_sleutel: string | null; client_id: string | null; contract_id: string | null }
 const FACTUUR = 'id, description, invoice_date, amount_excl, status, cancelled_at, credited_at, kind, extern_factuurnummer, voorstel_sleutel, client_id, contract_id'
@@ -344,7 +346,7 @@ export async function facturenVan(admin: Admin, k: TijdKaart, p?: Pipeline | nul
   for (const [id, b] of bron) {
     const f = alle.get(id)
     if (!f || !telt(f)) continue
-    facturen.push({ id, titel: f.description || 'Factuur', datum: f.invoice_date, bedrag: Number(f.amount_excl) || 0, stand: factuurStand(f.status)!, nummer: f.extern_factuurnummer, bron: b })
+    facturen.push({ id, titel: f.description || 'Factuur', datum: f.invoice_date, bedrag: Number(f.amount_excl) || 0, stand: factuurStand(f.status)!, nummer: f.extern_factuurnummer, bron: b, sleutel: f.voorstel_sleutel })
   }
   facturen.sort((a, b) => (a.datum ?? '').localeCompare(b.datum ?? ''))
   return { facturen, links }
@@ -620,6 +622,18 @@ export async function minutenPerKaart(admin: Admin, ids: string[]): Promise<Map<
   return m
 }
 
+/** Per uur of vaste prijs per projectkaart, met het uurtarief (voor het bord, 13 dec 2026). */
+export async function facturatiePerKaart(admin: Admin, ids: string[]): Promise<Map<string, { soort: FacturatieSoort; uurtarief: number | null }>> {
+  const m = new Map<string, { soort: FacturatieSoort; uurtarief: number | null }>()
+  if (!ids.length) return m
+  const { data, error } = await admin.from('uitvoering_kaarten').select('id, facturatie_soort, uurtarief').in('id', ids).limit(5000)
+  if (error) return m
+  for (const r of (data ?? []) as { id: string; facturatie_soort: string | null; uurtarief: number | string | null }[]) {
+    m.set(r.id, { soort: isFacturatieSoort(r.facturatie_soort) ? r.facturatie_soort : 'vast', uurtarief: r.uurtarief === null ? null : Number(r.uurtarief) })
+  }
+  return m
+}
+
 // ── Mijn dag (Dag afsluiten) ─────────────────────────────────────────────────
 
 export type DagRegel = {
@@ -715,12 +729,12 @@ export async function urenExport(admin: Admin, ik: Ik, periode: Periode, iederee
   }
   // De projecten erbij, per 150 tegelijk.
   const ids = [...new Set(rijen.map((r) => r.kaart_id))]
-  const kaarten = new Map<string, { titel: string; klant_naam: string | null; bedrijf: string }>()
+  const kaarten = new Map<string, { titel: string; klant_naam: string | null; bedrijf: string; facturatie_soort: string | null }>()
   const stukken: string[][] = []
   for (let i = 0; i < ids.length; i += 150) stukken.push(ids.slice(i, i + 150))
   await Promise.all(stukken.map(async (s) => {
-    const { data } = await admin.from('uitvoering_kaarten').select('id, titel, klant_naam, bedrijf').in('id', s)
-    for (const k of (data ?? []) as { id: string; titel: string; klant_naam: string | null; bedrijf: string }[]) kaarten.set(k.id, k)
+    const { data } = await admin.from('uitvoering_kaarten').select('id, titel, klant_naam, bedrijf, facturatie_soort').in('id', s)
+    for (const k of (data ?? []) as { id: string; titel: string; klant_naam: string | null; bedrijf: string; facturatie_soort: string | null }[]) kaarten.set(k.id, k)
   }))
   const nuMs = Date.now()
   const regels: ExportRegel[] = []
@@ -733,6 +747,8 @@ export async function urenExport(admin: Admin, ik: Ik, periode: Periode, iederee
       datum: r.datum, wie: r.wie_naam, klant: k?.klant_naam ?? null, project: k?.titel ?? 'Project', bedrijf,
       start_op: r.start_op, eind_op: r.eind_op, minuten: lopend ? lopendeMinuten(r.start_op!, nuMs) : Number(r.minuten ?? 0),
       notitie: r.notitie, factureerbaar: r.factureerbaar, bron: r.bron, lopend, opFactuur: !!r.factuur_id,
+      // Per uur of vaste prijs: enkel bij Solutions (Media kent dat onderscheid hier niet).
+      facturatie: bedrijf === 'nextgensolutions' && k ? (isFacturatieSoort(k.facturatie_soort) ? k.facturatie_soort : 'vast') : null,
     })
   }
   return urenWerkmap({ periode, regels, iedereen: team, wie: ik.naam || ik.email || 'Mijn uren' })

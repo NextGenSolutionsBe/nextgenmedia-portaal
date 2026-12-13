@@ -10,6 +10,7 @@ import { UrenExcel } from '@/components/admin/uren-excel'
 import { vraagLosmaken } from '@/components/admin/timer-pil'
 import { FACTURATIE_SOORTEN, NOTITIE_MAX, TIMER_NAKIJKEN_MIN, duurTekst, klokTekst, lopendeMinuten, type FacturatieSoort } from '@/lib/uitvoering/tijd'
 import { leesDuur } from '@/lib/duur'
+import { urenMaandVan, urenTekst } from '@/lib/facturatie/planner-model'
 import type { TijdData, UrenRegel, ProjectFactuurRij } from '@/lib/uitvoering/tijd-server'
 
 const leesMinuten = (v: string) => leesDuur(v)
@@ -87,10 +88,12 @@ export function TijdBlok({ kaartId, post, onGewijzigd }: { kaartId: string; post
 
   return (
     <div className="space-y-3">
+      {t.geld && <FacturatieBlok kaartId={kaartId} t={t} geld={t.geld} doe={doe} />}
       <div className="rounded-xl border border-gray-200 p-3 space-y-3">
         <div className="flex items-center gap-2 flex-wrap">
           <Clock className="h-4 w-4 text-gray-500" />
           <span className="text-sm font-semibold text-gray-900">Tijd</span>
+          {!t.geld && <span className={`status-badge ${t.soort === 'uren' ? 'bg-blue-50 text-blue-900' : 'bg-gray-100 text-gray-700'}`}>{t.soort === 'uren' ? 'Per uur' : 'Vaste prijs'}</span>}
           <span className="text-sm text-gray-500">{t.totaalMinuten ? `${duurTekst(t.totaalMinuten)} in totaal` : 'nog geen uren'}</span>
           <div className="ml-auto flex items-center gap-2 flex-wrap">
             <UrenExcel zaakvoerder={t.zaakvoerder} standaard="week" />
@@ -331,43 +334,29 @@ function NotitieInvoer({ start, onBewaar, onAnnuleer }: { start: string; onBewaa
   )
 }
 
-// ── Rendabiliteit (enkel zaakvoerders) ──────────────────────────────────────
+// ── Facturatie: per uur of vaste prijs (enkel zaakvoerders, altijd zichtbaar) ──
 
-type Geld = NonNullable<TijdData['geld']>
-const BRON: Record<ProjectFactuurRij['bron'], string> = { contract: 'uit het contract', deal: 'audit of workflow', uren: 'uren', hand: 'gekoppeld' }
-
-function Rendabiliteit({ kaartId, t, geld, doe }: { kaartId: string; t: TijdData; geld: Geld; doe: (b: Record<string, unknown>, ok?: string) => Promise<boolean> }) {
-  const r = geld.rendabiliteit
+/**
+ * Hoe het project gefactureerd wordt (13 dec 2026, vroeger verstopt onder Rendabiliteit):
+ * per uur met het uurtarief, of een vaste prijs. Per uur toont meteen het item van de
+ * lopende maand: het bedrag groeit met elke timer en de 1ste van de maand erna factureren we.
+ */
+function FacturatieBlok({ kaartId, t, geld, doe }: { kaartId: string; t: TijdData; geld: Geld; doe: (b: Record<string, unknown>, ok?: string) => Promise<boolean> }) {
   const [waarde, setWaarde] = useState(geld.projectwaarde ? String(geld.projectwaarde).replace('.', ',') : '')
   const [tarief, setTarief] = useState(geld.uurtarief ? String(geld.uurtarief).replace('.', ',') : '')
-  const [koppel, setKoppel] = useState('')
-  const [open, setOpen] = useState(false)
   const zet = (velden: Record<string, unknown>, ok?: string) => doe({ actie: 'project.facturatie', id: kaartId, ...velden }, ok)
-  const oordeel = r.oordeel === 'rendabel'
-    ? { tekst: 'Rendabel', klas: 'bg-emerald-50 text-emerald-900 ring-emerald-200' }
-    : r.oordeel === 'niet_rendabel'
-      ? { tekst: 'Niet rendabel', klas: 'bg-red-50 text-red-900 ring-red-200' }
-      : { tekst: 'Nog niet te zeggen', klas: 'bg-gray-100 text-gray-700 ring-gray-200' }
   const bronTekst = geld.waarde.bron === 'contract' ? 'uit het contract' : geld.waarde.bron === 'pipeline' ? 'uit de Pipeline' : null
-
+  const nu = vandaag()
+  const urenItems = t.soort === 'uren'
+    ? geld.facturen.filter((f) => f.bron === 'uren' && f.stand === 'te_factureren' && f.datum).map((f) => ({ f, u: urenMaandVan(f.sleutel, nu) })).filter((x) => x.u)
+    : []
   return (
-    <div className="rounded-xl border border-gray-200 p-3 space-y-3">
-      {/* Ingeklapt: het oordeel en de winst in één regel, de rest bij een klik. */}
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="w-full flex items-center gap-2 flex-wrap text-left">
-        <span className="text-sm font-semibold text-gray-900">Rendabiliteit</span>
-        <span className={`status-badge ring-1 ${oordeel.klas}`}>{oordeel.tekst}</span>
-        {r.winst !== null && <span className={`text-sm tabular-nums ${r.winst >= 0 ? 'text-emerald-800' : 'text-red-700'}`}>winst {eur(r.winst)}</span>}
-        <span className="text-[11px] text-gray-400 ml-auto">Enkel voor de zaakvoerders</span>
-        <ChevronDown className={`h-4 w-4 text-gray-400 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
-      {open && <>
-      {r.waarom && <p className="text-xs text-gray-600">{r.waarom}</p>}
-
-      {/* Hoe het project gefactureerd wordt */}
+    <div className={`rounded-xl border p-3 space-y-2.5 ${t.soort === 'uren' ? 'border-blue-200 bg-blue-50/40' : 'border-gray-200'}`}>
       <div className="flex items-center gap-2 flex-wrap">
+        <span className="text-sm font-semibold text-gray-900">Facturatie</span>
         <div className="inline-flex p-1 rounded-full bg-gray-100">
           {FACTURATIE_SOORTEN.map((s) => (
-            <button key={s.key} type="button" title={s.uitleg} onClick={() => { if (s.key !== t.soort) void zet({ soort: s.key }, s.key === 'uren' ? 'Dit project wordt per uur gefactureerd.' : 'Vaste projectwaarde.') }} aria-pressed={t.soort === s.key}
+            <button key={s.key} type="button" title={s.uitleg} onClick={() => { if (s.key !== t.soort) void zet({ soort: s.key }, s.key === 'uren' ? 'Dit project wordt per uur gefactureerd.' : 'Vaste prijs.') }} aria-pressed={t.soort === s.key}
               className={`px-3 py-1 rounded-full text-sm transition ${t.soort === s.key ? 'bg-white shadow-sm text-gray-900 font-semibold' : 'text-gray-600 hover:text-gray-900'}`}>{s.label}</button>
           ))}
         </div>
@@ -389,13 +378,54 @@ function Rendabiliteit({ kaartId, t, geld, doe }: { kaartId: string; t: TijdData
       </div>
       <ContractKeuze kaartId={kaartId} contract={geld.contract} doe={doe} />
       {t.soort === 'uren' && (
-        <div className="rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-700 flex items-center gap-2 flex-wrap">
-          <span className="flex-1 min-w-[200px]">{geld.uurtarief
-            ? (geld.klant ? 'Elke maand komt er één factuur bij Te factureren, gedateerd op de 1ste van de maand erna, met een regel per werkdag: wie, hoe lang, maal het uurtarief. Elke keer je de timer stopt, telt het mee. Versturen blijft altijd een mens.' : 'Dit project heeft nog geen klant. Kies hierboven het contract (de klant komt dan mee) of zet de klant op de kaart in de Pipeline, dan komen de uren bij Te factureren.')
-            : 'Geef een uurtarief, dan komen de uren elke maand bij Te factureren.'}</span>
-          {geld.uurtarief && geld.klant && <button type="button" onClick={() => void doe({ actie: 'uren.sync', id: kaartId }, 'Bijgewerkt.')} className="btn-secondary !py-1 text-xs"><RefreshCw className="h-3.5 w-3.5" />Nu bijwerken</button>}
-        </div>
+        !geld.uurtarief ? <p className="text-xs text-amber-900">Geef een uurtarief, dan komen de uren bij Te factureren.</p>
+          : !geld.klant ? <p className="text-xs text-amber-900">Dit project heeft nog geen klant. Kies het contract (de klant komt dan mee) of zet de klant op de kaart in de Pipeline.</p>
+            : (
+              <div className="space-y-1.5">
+                {urenItems.map(({ f, u }) => (
+                  <Link key={f.id} href={`/admin/invoices?factuur=${f.id}`} className="flex items-center gap-2 flex-wrap rounded-lg bg-white ring-1 ring-blue-200 px-2.5 py-1.5 text-sm hover:ring-blue-400">
+                    <span className="text-xs font-semibold text-blue-900">{urenTekst(u!, f.datum!)}</span>
+                    <span className="ml-auto font-bold tabular-nums">{eur(f.bedrag, true)}</span>
+                  </Link>
+                ))}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <p className="text-xs text-gray-600 flex-1 min-w-[200px]">{urenItems.length ? 'Elke timer telt meteen mee.' : 'Zodra er uren zijn, staan ze bij Te factureren.'} De uren van een maand factureren we de 1ste van de maand erna. Versturen blijft altijd een mens.</p>
+                  <button type="button" onClick={() => void doe({ actie: 'uren.sync', id: kaartId }, 'Bijgewerkt.')} className="btn-secondary !py-1 text-xs"><RefreshCw className="h-3.5 w-3.5" />Nu bijwerken</button>
+                </div>
+              </div>
+            )
       )}
+    </div>
+  )
+}
+
+// ── Rendabiliteit (enkel zaakvoerders) ──────────────────────────────────────
+
+type Geld = NonNullable<TijdData['geld']>
+const BRON: Record<ProjectFactuurRij['bron'], string> = { contract: 'uit het contract', deal: 'audit of workflow', uren: 'uren', hand: 'gekoppeld' }
+
+function Rendabiliteit({ kaartId, t, geld, doe }: { kaartId: string; t: TijdData; geld: Geld; doe: (b: Record<string, unknown>, ok?: string) => Promise<boolean> }) {
+  const r = geld.rendabiliteit
+  const [koppel, setKoppel] = useState('')
+  const [open, setOpen] = useState(false)
+  const oordeel = r.oordeel === 'rendabel'
+    ? { tekst: 'Rendabel', klas: 'bg-emerald-50 text-emerald-900 ring-emerald-200' }
+    : r.oordeel === 'niet_rendabel'
+      ? { tekst: 'Niet rendabel', klas: 'bg-red-50 text-red-900 ring-red-200' }
+      : { tekst: 'Nog niet te zeggen', klas: 'bg-gray-100 text-gray-700 ring-gray-200' }
+
+  return (
+    <div className="rounded-xl border border-gray-200 p-3 space-y-3">
+      {/* Ingeklapt: het oordeel en de winst in één regel, de rest bij een klik. */}
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="w-full flex items-center gap-2 flex-wrap text-left">
+        <span className="text-sm font-semibold text-gray-900">Rendabiliteit</span>
+        <span className={`status-badge ring-1 ${oordeel.klas}`}>{oordeel.tekst}</span>
+        {r.winst !== null && <span className={`text-sm tabular-nums ${r.winst >= 0 ? 'text-emerald-800' : 'text-red-700'}`}>winst {eur(r.winst)}</span>}
+        <span className="text-[11px] text-gray-400 ml-auto">Enkel voor de zaakvoerders</span>
+        <ChevronDown className={`h-4 w-4 text-gray-400 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && <>
+      {r.waarom && <p className="text-xs text-gray-600">{r.waarom}</p>}
 
       {/* De cijfers */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
