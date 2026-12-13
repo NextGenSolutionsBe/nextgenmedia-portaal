@@ -56,6 +56,8 @@ export const ADMIN_MODULES: AdminModule[] = [
   { key: 'aankoopfacturen', label: 'Aankoopfacturen', prefixes: ['/admin/aankoopfacturen', '/api/admin/aankoopfacturen'] },
   { key: 'uploads',     label: 'Klantuploads',         prefixes: ['/admin/uploads', '/api/admin/uploads'] },
   { key: 'opdrachten',  label: 'Pipeline (klanten)',   prefixes: ['/admin/opdrachten', '/api/admin/opdrachten'] },
+  // Remote control (13 dec 2026): je eigen laptop overnemen vanaf je gsm. De routes kijken zelf eigenaar en toegang na.
+  { key: 'remote',      label: 'Remote control',       prefixes: ['/admin/remote', '/api/admin/remote'] },
   // Projecten (30 nov 2026): het werk na de Pipeline, per bedrijf een bord met fases per dienst.
   // Het bord van Solutions mag ook met ngs_levering of nextgensolutions (zie SHARED_PAGES / SHARED_API).
   { key: 'projecten',   label: 'Projecten (uitvoering)', prefixes: ['/admin/projecten', '/api/admin/projecten'] },

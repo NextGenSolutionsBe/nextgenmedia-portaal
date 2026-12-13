@@ -1,0 +1,35 @@
+{
+  "name": "ngm-remote",
+  "productName": "NGM Remote",
+  "version": "0.1.0",
+  "private": true,
+  "description": "NGM Remote: neem je eigen laptop over vanaf je gsm.",
+  "author": "NextGen Agency BV",
+  "license": "UNLICENSED",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p .",
+    "start": "npm run build && electron .",
+    "pack": "npm run build && electron-builder --config electron-builder.config.cjs --dir",
+    "dist:mac": "npm run build && electron-builder --config electron-builder.config.cjs --mac --publish never",
+    "dist:win": "npm run build && electron-builder --config electron-builder.config.cjs --win --publish never",
+    "iconen": "python3 scripts/maak-iconen.py",
+    "release:upload": "node scripts/upload-release.mjs"
+  },
+  "dependencies": {
+    "@nut-tree-fork/libnut-darwin": "2.7.5",
+    "@nut-tree-fork/libnut-win32": "2.7.5",
+    "electron-log": "5.4.4",
+    "electron-updater": "6.8.11",
+    "koffi": "2.16.4"
+  },
+  "devDependencies": {
+    "@supabase/supabase-js": "2.120.0",
+    "@types/node": "24.10.1",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3"
+  }
+}
