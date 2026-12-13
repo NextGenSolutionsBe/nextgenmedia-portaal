@@ -13,10 +13,10 @@ import {
 } from '@/lib/uitvoering/werk-server'
 import {
   laadTijd, mijnTimer, geldVoorTimer, startTimer, stopTimer, handUren, wijzigUren, haalUrenWeg, zetFacturatie, koppelFactuur,
-  syncUrenFacturen, minutenPerKaart, overzicht, mijnDag, urenExport, contractKandidaten, koppelContract, type Ik,
+  syncUrenFacturen, minutenPerKaart, facturatiePerKaart, overzicht, mijnDag, urenExport, contractKandidaten, koppelContract, type Ik,
 } from '@/lib/uitvoering/tijd-server'
 import { periodeVan, isPeriodeSoort } from '@/lib/uitvoering/uren-export'
-import { dagInBrussel } from '@/lib/uitvoering/tijd'
+import { dagInBrussel, isFacturatieSoort, leesBedrag } from '@/lib/uitvoering/tijd'
 import { schrijfWerkmap } from '@/lib/excel/xlsx-schrijf'
 import { xlsxAntwoord } from '@/lib/excel/antwoord'
 
@@ -121,8 +121,16 @@ export async function GET(req: NextRequest) {
     if (!bedrijf) return NextResponse.json({ error: 'Kies Media of Solutions.' }, { status: 400 })
     if (!t.mag(bedrijf)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const [bord, taken] = await Promise.all([laadBord(admin, bedrijf, { archief: sp.get('archief') === '1' }), openTakenPerKaart(admin).catch(() => new Map<string, number>())])
-    const minuten = await minutenPerKaart(admin, bord.kaarten.map((k) => k.id)).catch(() => new Map<string, number>())
-    return NextResponse.json({ ...bord, kaarten: bord.kaarten.map((k) => ({ ...k, taken: taken.get(k.id) ?? 0, minuten: minuten.get(k.id) ?? 0 })), zaakvoerder: t.zaakvoerder, ik: t.ik }, { headers: { 'Cache-Control': 'no-store' } })
+    const ids = bord.kaarten.map((k) => k.id)
+    const [minuten, facturatie] = await Promise.all([
+      minutenPerKaart(admin, ids).catch(() => new Map<string, number>()),
+      // Per uur of vaste prijs (enkel Solutions); het uurtarief enkel voor de zaakvoerders.
+      bedrijf === 'nextgensolutions' ? facturatiePerKaart(admin, ids).catch(() => new Map()) : Promise.resolve(new Map()),
+    ])
+    return NextResponse.json({ ...bord, kaarten: bord.kaarten.map((k) => {
+      const f = facturatie.get(k.id) as { soort: string; uurtarief: number | null } | undefined
+      return { ...k, taken: taken.get(k.id) ?? 0, minuten: minuten.get(k.id) ?? 0, ...(f ? { facturatie: f.soort, uurtarief: t.zaakvoerder ? f.uurtarief : null } : {}) }
+    }), zaakvoerder: t.zaakvoerder, ik: t.ik }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (e) {
     return fout(e, 'projecten.GET')
   }
@@ -144,7 +152,15 @@ export async function POST(req: NextRequest) {
       // Een project zonder Pipeline: werk geven aan iemand, met of zonder klant.
       const bedrijf = BEDRIJF_VAN_PAD[String(b.bedrijf ?? '')] ?? (isUitvoeringBedrijf(b.bedrijf) ? b.bedrijf : null)
       if (!bedrijf || !t.mag(bedrijf)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-      return NextResponse.json({ ok: true, id: await nieuwProject(admin, { ...b, bedrijf }, t.door) })
+      // Per uur of vaste prijs meteen bij het maken (13 dec 2026): enkel Solutions en enkel de zaakvoerders.
+      const soortF = bedrijf === 'nextgensolutions' && t.zaakvoerder && isFacturatieSoort(b.facturatie_soort) ? b.facturatie_soort : null
+      const bedragF = soortF === 'uren' ? b.uurtarief : b.projectwaarde
+      if (soortF && leesBedrag(bedragF, soortF === 'uren' ? 10_000 : 1_000_000) === undefined) {
+        return NextResponse.json({ error: soortF === 'uren' ? 'Dat uurtarief klopt niet.' : 'Die projectwaarde klopt niet.' }, { status: 400 })
+      }
+      const id = await nieuwProject(admin, { ...b, bedrijf }, t.door)
+      if (soortF) await zetFacturatie(admin, id, { soort: soortF, [soortF === 'uren' ? 'uurtarief' : 'projectwaarde']: bedragF }, t.door)
+      return NextResponse.json({ ok: true, id })
     }
     // Tijd: de timer en eigen uren (de server kijkt per kaart na of je erop staat).
     if (actie === 'tijd.stop') return NextResponse.json({ ok: true, gestopt: await stopTimer(admin, t.wie, b.minuten, b.notitie) })

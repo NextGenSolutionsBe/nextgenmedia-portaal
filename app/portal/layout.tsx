@@ -57,13 +57,15 @@ export default async function PortalLayout({ children }: { children: React.React
     // Een klant met rol "Geen toegang" in de contentplanning ziet de kalender ook niet in het menu.
     leesKalenderRol(admin, id).catch(() => null),
     getLang(),
-    // Software en automatisatie: enkel in het menu als er een project of Care bij NextGenSolutions loopt.
+    // Software en automatisatie: in het menu als er een project of Care bij NextGenSolutions loopt,
+    // of als de klant AI software op maat afneemt (dan ziet hij er zijn uren, 13 dec 2026).
     (async () => {
-      const [p, c] = await Promise.all([
+      const [p, c, ai] = await Promise.all([
         veilig(() => admin.from('ngs_projecten').select('id').eq('client_id', id).is('gearchiveerd_op', null).limit(1), (r) => (r.data ?? []).length > 0, false),
         veilig(() => admin.from('ngs_care').select('id').eq('client_id', id).is('gearchiveerd_op', null).limit(1), (r) => (r.data ?? []).length > 0, false),
+        veilig(() => admin.from('clients').select('ngs_diensten').eq('id', id).maybeSingle(), (r) => Array.isArray(r.data?.ngs_diensten) && r.data.ngs_diensten.includes('ai_software'), false),
       ])
-      return p || c
+      return p || c || ai
     })(),
   ])
 

@@ -19,7 +19,8 @@ import { Briefing } from '@/components/werkopdrachten/briefing'
 import { KlantKiezer, type KlantOptie } from '@/components/admin/klant-kiezer'
 import { WerkBijlagen, WerkTaken, type Bijlage, type Taak } from './werk-blok'
 import { TijdBlok, RendabiliteitOverzicht } from './tijd-blok'
-import { duurTekst } from '@/lib/uitvoering/tijd'
+import { duurTekst, isFacturatieSoort, type FacturatieSoort } from '@/lib/uitvoering/tijd'
+import { UrenExcel } from '@/components/admin/uren-excel'
 
 /**
  * Projecten (30 nov 2026): het werk na de Pipeline, per bedrijf. Bovenaan "Alles"
@@ -28,7 +29,7 @@ import { duurTekst } from '@/lib/uitvoering/tijd'
  * In uitvoering gaat; lopende projecten zet je er met één klik bij.
  */
 
-type Bord = Omit<BordData, 'kaarten'> & { kaarten: (BordData['kaarten'][number] & { taken?: number; minuten?: number })[]; zaakvoerder?: boolean; ik?: string | null }
+type Bord = Omit<BordData, 'kaarten'> & { kaarten: (BordData['kaarten'][number] & { taken?: number; minuten?: number; facturatie?: FacturatieSoort; uurtarief?: number | null })[]; zaakvoerder?: boolean; ik?: string | null }
 type Kaart = Bord['kaarten'][number]
 
 const vandaag = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
@@ -98,6 +99,8 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
           <Link href="/admin/nextgensolutions/levering?tab=audits" className="btn-secondary !py-1.5 text-sm">Auditrapporten</Link>
           <Link href="/admin/nextgensolutions/levering?tab=care" className="btn-secondary !py-1.5 text-sm">Care</Link>
           {data?.zaakvoerder && <button type="button" onClick={() => setRendabel(true)} className="btn-secondary !py-1.5 text-sm"><Timer className="h-4 w-4" />Uren en winst</button>}
+          {/* Uren als Excel: dag, week of maand (eigen uren; zaakvoerders ook iedereen). */}
+          {data && <UrenExcel zaakvoerder={!!data.zaakvoerder} standaard="maand" />}
         </>} />
     : (
       <div className="flex items-end justify-between gap-3 flex-wrap">
@@ -194,7 +197,7 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
         <RendabiliteitOverzicht bedrijf={pad === 'solutions' ? 'solutions' : 'media'} onOpen={(id) => { setRendabel(false); setOpen(id) }} />
       </Venster>}
       {open && <KaartVenster id={open} fasesPer={fasesPer} team={data.team} onSluit={() => setOpen(null)} onGewijzigd={laad} />}
-      {nieuw && <NieuwProjectVenster bedrijf={bedrijf} team={data.team} ik={data.ik ?? null} standaardSoort={soortTab?.key ?? null}
+      {nieuw && <NieuwProjectVenster bedrijf={bedrijf} team={data.team} ik={data.ik ?? null} standaardSoort={soortTab?.key ?? null} zaakvoerder={!!data.zaakvoerder}
         soorten={bedrijf === 'nextgensolutions' ? [{ key: KIEZEN, label: WACHTRIJ_LABEL }, ...data.soorten] : data.soorten}
         onSluit={() => setNieuw(false)} onKlaar={(id) => { setNieuw(false); void laad(); setOpen(id) }} />}
       {toevoegen && <ToevoegenVenster bedrijf={bedrijf} lopend={data.lopend} onSluit={() => setToevoegen(false)} onKlaar={() => { setToevoegen(false); void laad() }} />}
@@ -224,7 +227,12 @@ function KaartBlok({ k, fases, sleept, archief, onOpen, onDrag, onVolgende, onIm
       className={`group relative rounded-lg border border-gray-200 bg-white px-2.5 py-2 cursor-pointer hover:border-gray-300 hover:shadow-sm transition ${sleept ? 'opacity-40' : ''}`}>
       <p className="text-[13px] font-medium text-gray-900 leading-snug truncate pr-6">{k.klant_naam || k.titel}</p>
       {k.klant_naam && k.titel && k.titel !== k.klant_naam && <p className="text-xs text-gray-500 leading-snug line-clamp-2">{k.titel}</p>}
-      {k.deadline && <p className="mt-1"><DeadlineChip deadline={k.deadline} /></p>}
+      {(k.deadline || k.facturatie) && (
+        <p className="mt-1 flex items-center gap-1.5 flex-wrap">
+          {k.deadline && <DeadlineChip deadline={k.deadline} />}
+          {k.facturatie && <FacturatieChip soort={k.facturatie} uurtarief={k.uurtarief ?? null} />}
+        </p>
+      )}
       <div className="mt-1.5 flex items-center gap-2 min-w-0">
         <Wie namen={k.wie ?? []} />
         <span className="ml-auto flex items-center gap-2 shrink-0 text-[11px] text-gray-400">
@@ -249,6 +257,13 @@ function KaartBlok({ k, fases, sleept, archief, onOpen, onDrag, onVolgende, onIm
       )}
     </article>
   )
+}
+
+/** Per uur of vaste prijs (Solutions, 13 dec 2026); het uurtarief zien enkel de zaakvoerders. */
+function FacturatieChip({ soort, uurtarief }: { soort: FacturatieSoort; uurtarief: number | null }) {
+  return soort === 'uren'
+    ? <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 text-blue-900 ring-1 ring-blue-200 px-1.5 py-0.5 text-[10.5px] font-semibold"><Timer className="h-3 w-3" />Per uur{uurtarief ? ` · € ${uurtarief.toLocaleString('nl-BE')}` : ''}</span>
+    : <span className="inline-flex items-center rounded-full bg-gray-100 text-gray-700 px-1.5 py-0.5 text-[10.5px] font-medium">Vaste prijs</span>
 }
 
 /** Alles: één lijst, te laat en eerstvolgende deadlines bovenaan. */
@@ -553,10 +568,14 @@ function FasesVenster({ soort, label, fases, onSluit, onKlaar }: { soort: string
  * soort, eventueel een klant, wie eraan werkt en een deadline. De briefing,
  * bestanden en taken voeg je daarna toe in de kaart die meteen opengaat.
  */
-function NieuwProjectVenster({ bedrijf, soorten, team, ik, standaardSoort, onSluit, onKlaar }: {
-  bedrijf: UitvoeringBedrijf; soorten: { key: string; label: string }[]; team: string[]; ik: string | null; standaardSoort: string | null
+function NieuwProjectVenster({ bedrijf, soorten, team, ik, standaardSoort, zaakvoerder, onSluit, onKlaar }: {
+  bedrijf: UitvoeringBedrijf; soorten: { key: string; label: string }[]; team: string[]; ik: string | null; standaardSoort: string | null; zaakvoerder: boolean
   onSluit: () => void; onKlaar: (id: string) => void
 }) {
+  // Per uur of vaste prijs: meteen kiezen bij Solutions (enkel de zaakvoerders, 13 dec 2026).
+  const metFacturatie = bedrijf === 'nextgensolutions' && zaakvoerder
+  const [facturatie, setFacturatie] = useState<FacturatieSoort>('uren')
+  const [bedrag, setBedrag] = useState('')
   const [titel, setTitel] = useState('')
   const [soort, setSoort] = useState(standaardSoort ?? soorten[0]?.key ?? '')
   const [klanten, setKlanten] = useState<KlantOptie[] | null>(null)
@@ -572,7 +591,8 @@ function NieuwProjectVenster({ bedrijf, soorten, team, ik, standaardSoort, onSlu
   const maak = async () => {
     setBezig(true)
     try {
-      const j = await post({ actie: 'nieuw', bedrijf, soort, titel, client_id: klant?.id ?? null, wie, deadline: deadline || null, omschrijving })
+      const j = await post({ actie: 'nieuw', bedrijf, soort, titel, client_id: klant?.id ?? null, wie, deadline: deadline || null, omschrijving,
+        ...(metFacturatie && isFacturatieSoort(facturatie) ? { facturatie_soort: facturatie, ...(facturatie === 'uren' ? { uurtarief: bedrag } : { projectwaarde: bedrag }) } : {}) })
       toast.success('Project gemaakt. Voeg de briefing, bestanden en taken toe.')
       onKlaar(String(j.id))
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
@@ -594,6 +614,25 @@ function NieuwProjectVenster({ bedrijf, soorten, team, ik, standaardSoort, onSlu
             ))}
           </div>
         </div>
+        {metFacturatie && (
+          <div>
+            <span className="block text-xs font-medium text-gray-600 mb-1">Hoe factureren we?</span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="inline-flex p-1 rounded-full bg-gray-100">
+                {([['uren', 'Per uur'], ['vast', 'Vaste prijs']] as const).map(([key, label]) => (
+                  <button key={key} type="button" onClick={() => { setFacturatie(key); setBedrag('') }} aria-pressed={facturatie === key}
+                    className={`px-3 py-1 rounded-full text-sm transition ${facturatie === key ? 'bg-white shadow-sm text-gray-900 font-semibold' : 'text-gray-600 hover:text-gray-900'}`}>{label}</button>
+                ))}
+              </div>
+              <label className="flex items-center gap-2 text-sm">
+                <span className="text-gray-600">{facturatie === 'uren' ? 'Uurtarief' : 'Projectwaarde'}</span>
+                <input className="input-base !py-1 text-sm w-28" inputMode="decimal" value={bedrag} onChange={(e) => setBedrag(e.target.value)} placeholder={facturatie === 'uren' ? '€ per uur' : 'mag leeg'} />
+                <span className="text-xs text-gray-500">excl. btw</span>
+              </label>
+            </div>
+            {facturatie === 'uren' && <p className="mt-1 text-xs text-gray-500">De uren van een maand komen bij Te factureren en worden de 1ste van de maand erna gefactureerd.</p>}
+          </div>
+        )}
         <div>
           <span className="block text-xs font-medium text-gray-600 mb-1">Klant (mag leeg)</span>
           <KlantKiezer klanten={klanten} waarde={klant?.id ?? ''} onKies={setKlant} onNieuw={(k) => setKlanten((l) => [...(l ?? []), k])} leegLabel="Geen klant (intern)" bron="project" id="project-klant" />

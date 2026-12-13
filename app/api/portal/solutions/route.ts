@@ -3,6 +3,27 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalPermission, logPortalAction } from '@/lib/portal-auth'
 import { rateLimit } from '@/lib/rate-limit'
 import { klantKeurtStoryGoed, LeveringFout } from '@/lib/ngs/levering-server'
+import { ngsDienstenVan, klantUrenVoorApp } from '@/lib/klanten/solutions-server'
+import { heeftAiSoftware } from '@/lib/klanten/solutions'
+
+/**
+ * GET ?uren=yyyy-mm — de uren van een maand (13 dec 2026): enkel als de klant AI
+ * software op maat afneemt, altijd op de geresolveerde klant, recht `solutions`/`view`.
+ */
+export async function GET(req: NextRequest) {
+  const g = await requirePortalPermission('solutions', 'view')
+  if (!g.ok) return g.response
+  try {
+    const admin = createAdminSupabaseClient()
+    if (!heeftAiSoftware(await ngsDienstenVan(admin, g.session.clientId))) return NextResponse.json({ error: 'Niet gevonden' }, { status: 404 })
+    const maand = req.nextUrl.searchParams.get('uren')
+    const uren = await klantUrenVoorApp(admin, g.session.clientId, maand && /^\d{4}-\d{2}$/.test(maand) ? maand : null)
+    if (!uren) return NextResponse.json({ error: 'Laden mislukt. Probeer het opnieuw.' }, { status: 500 })
+    return NextResponse.json({ uren }, { headers: { 'Cache-Control': 'no-store' } })
+  } catch {
+    return NextResponse.json({ error: 'Laden mislukt. Probeer het opnieuw.' }, { status: 500 })
+  }
+}
 
 /**
  * Klantapp — Software en automatisatie (verbeterplan K88): een user story goedkeuren.

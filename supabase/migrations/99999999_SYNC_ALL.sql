@@ -10701,3 +10701,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS aankoop_overgeslagen_uniek ON public.aankoop_o
 CREATE INDEX IF NOT EXISTS aankoop_overgeslagen_sha_idx ON public.aankoop_overgeslagen (sha256) WHERE sha256 IS NOT NULL;
 CREATE INDEX IF NOT EXISTS aankoop_overgeslagen_datum_idx ON public.aankoop_overgeslagen (ontvangen_op DESC);
 ALTER TABLE public.aankoop_overgeslagen ENABLE ROW LEVEL SECURITY;
+
+-- Klant van NextGenSolutions (13 dec 2026): wat de klant afneemt (ai_software, opleiding).
+ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS ngs_diensten text[] NOT NULL DEFAULT '{}';
+COMMENT ON COLUMN public.clients.ngs_diensten IS 'Wat de klant bij NextGenSolutions afneemt: ai_software, opleiding (13 dec 2026).';

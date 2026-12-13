@@ -4,7 +4,7 @@ import { recurringActiveInMonth, billingDateFor, inclFromExcl, normalizeInvoiceS
 import { SERVICE_LABELS } from '@/lib/utils'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { WACHT_LABEL, type WachtOp } from '@/lib/branding/model'
-import { bepaalStatus, ymVan, momentSleutel, magVerplaatsen, verwachtOp, OPEN_STATUSSEN, type Moment, type Herkomst } from './planner-model'
+import { bepaalStatus, ymVan, momentSleutel, magVerplaatsen, verwachtOp, urenMaandVan, OPEN_STATUSSEN, type Moment, type Herkomst } from './planner-model'
 
 /**
  * De ENIGE plek die facturatiemomenten samenstelt. Kalender, lijst en de
@@ -113,12 +113,14 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
     const herkomst: Herkomst = i.contract_id ? 'contract' : kind === 'wam' ? 'wam' : maandLink ? 'recurring' : 'eenmalig'
     const actief = OPEN_STATUSSEN.includes(status)
     const maand = ymVan(datum)
+    // Uren van een project per uur: de gewerkte maand (factureren op de 1ste van de maand erna).
+    const uren = urenMaandVan((i.voorstel_sleutel as string | null) ?? null, vandaag)
     uit.push({
-      id: momentSleutel('invoice', String(i.id)), bron: 'invoice', bronId: String(i.id), maand, datum,
+      id: momentSleutel('invoice', String(i.id)), bron: 'invoice', bronId: String(i.id), maand, datum, uren,
       client_id: (i.client_id as string | null) ?? null, klant: naam((i.client_id as string | null) ?? null),
       project: i.contract_id ? (contractTitel.get(String(i.contract_id)) || null) : svc((i.service_slug as string | null) ?? null),
       omschrijving: (i.description as string | null) ?? null,
-      type: kind === 'wam' ? 'WAM-factuur' : maandLink ? 'Maandfactuur' : (TYPE_LABEL[String(i.factuur_type ?? '')] ?? 'Eenmalig'),
+      type: kind === 'wam' ? 'WAM-factuur' : maandLink ? 'Maandfactuur' : uren ? 'Uren per maand' : (TYPE_LABEL[String(i.factuur_type ?? '')] ?? 'Eenmalig'),
       bedrag_excl: bedrag, btw_pct: Number(i.vat_pct) || 0, bedrag_incl: Number(i.amount_incl) || inclFromExcl(bedrag, Number(i.vat_pct) || 0),
       status, ruweStatus: ruwe, herkomst, terugkerend: !!maandLink, verantwoordelijke: (i.verantwoordelijke as string | null) || verantwoordelijke,
       volledig: ontbrekend.length === 0, ontbrekend,

@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { toast } from 'sonner'
 import { Loader2, Pencil, CheckCircle2, RotateCcw, CalendarClock, Ban, Wallet, ChevronDown, ChevronRight, Paperclip, Trash2, Repeat, History, ExternalLink, Copy } from 'lucide-react'
 import { Bevestig, INP } from '@/app/admin/instellingen/ui'
-import { datumLang, datumNl, euro2, tabVan, vandaagBrussel, type Moment } from '@/lib/facturatie/planner-model'
+import { datumLang, datumNl, euro2, tabVan, urenTekst, vandaagBrussel, type Moment } from '@/lib/facturatie/planner-model'
 import { naVerplaatsen } from '@/lib/facturatie/verplaatsen'
 import { DatumVeld } from './datum-snel'
 import { DubbelMelding, type DubbelRegel } from './dubbel'
@@ -108,6 +108,8 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
       <>
         <h3 className="font-semibold text-gray-900 truncate">{moment.klant}</h3>
         <div className="flex items-center gap-2 mt-1 flex-wrap"><StatusBadge status={status} /><span className="text-xs text-gray-500">{moment.type}{moment.acties.kanVerplaatsen ? '' : ` · gepland ${datumLang(moment.datum)}`}</span></div>
+        {/* Per uur: tot wanneer de uren optellen en wanneer we factureren (13 dec 2026). */}
+        {moment.uren && <p className="mt-1 text-xs font-semibold text-blue-900">{urenTekst(moment.uren, moment.datum)}</p>}
       </>
     }>
       {fout && <div className="text-sm text-red-700">{fout}</div>}

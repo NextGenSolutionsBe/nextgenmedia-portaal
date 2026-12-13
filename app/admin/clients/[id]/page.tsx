@@ -28,6 +28,7 @@ import { ClientCms } from './client-cms'
 import { ClientFormulieren } from './client-formulieren'
 import { OffertesBij } from '@/components/admin/offertes-bij'
 import { SolutionsBlok } from '@/components/admin/solutions-blok'
+import { KlantSolutionsKaart } from '@/components/admin/klant-solutions-kaart'
 import { DoorgevenKnop } from '@/components/admin/doorgeven-knop'
 import { KlantWaarde } from '@/components/admin/klant-waarde'
 import { UrenFacturen } from '@/components/admin/uren-verslag'
@@ -236,7 +237,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
           </details>
           </>)}
 
-          {vast === 'nextgensolutions' && <SolutionsBlok clientId={id} />}
+          {vast === 'nextgensolutions' && <><KlantSolutionsKaart clientId={id} /><SolutionsBlok clientId={id} /></>}
 
           {volledig && (<>
           {/* Klant Lifecycle (batch, contract, reviews) */}
@@ -252,6 +253,8 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
           <MediaKlantKaart clientId={id} />
           {/* Sparsessies: na elke sessie Rapport opmaken (enkel als er sparsessies zijn) */}
           <SparrapportenKaart clientId={id} />
+          {/* Klant van NextGenSolutions: AI software op maat en/of Opleiding (13 dec 2026) */}
+          <KlantSolutionsKaart clientId={id} />
           <SolutionsBlok clientId={id} />
           <KlantWaarde clientId={id} />
           <UrenFacturen clientId={id} titel="Uren per maand (projecten per uur)" />

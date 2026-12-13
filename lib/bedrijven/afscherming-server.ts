@@ -27,7 +27,7 @@ export function vanVast(vast: string | null | undefined, bedrijf: string | null 
 
 /**
  * Klanten van een bedrijf: een kaart in de Pipeline, een contract, offerte of
- * factuur van dat bedrijf; bij Solutions ook een deal; bij Media ook lopende
+ * factuur van dat bedrijf; bij Solutions ook een deal of de aanduiding op de klant; bij Media ook lopende
  * diensten (social media, website …). Per verzoek één keer gelezen.
  */
 export const klantenVanBedrijf = cache(async (bedrijf: Vast): Promise<Set<string>> => {
@@ -41,8 +41,15 @@ export const klantenVanBedrijf = cache(async (bedrijf: Vast): Promise<Set<string
   const extra = async (): Promise<string[]> => {
     try {
       if (bedrijf === SOLUTIONS) {
-        const { data } = await admin.from('ngs_deals').select('client_id').not('client_id', 'is', null).is('verwijderd_op', null).limit(5000)
-        return ((data ?? []) as { client_id: string }[]).map((r) => r.client_id)
+        const [{ data }, { data: aangeduid }] = await Promise.all([
+          admin.from('ngs_deals').select('client_id').not('client_id', 'is', null).is('verwijderd_op', null).limit(5000),
+          // Aangeduid als klant van NextGenSolutions (13 dec 2026).
+          admin.from('clients').select('id, ngs_diensten').limit(5000).then((r: { data: unknown }) => r, () => ({ data: [] })),
+        ])
+        return [
+          ...((data ?? []) as { client_id: string }[]).map((r) => r.client_id),
+          ...((aangeduid ?? []) as { id: string; ngs_diensten: string[] | null }[]).filter((c) => (c.ngs_diensten ?? []).length > 0).map((c) => c.id),
+        ]
       }
       const { data } = await admin.from('client_services').select('client_id, active').limit(10000)
       return ((data ?? []) as { client_id: string; active: boolean | null }[]).filter((r) => r.active !== false).map((r) => r.client_id)

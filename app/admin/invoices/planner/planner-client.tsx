@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { ChevronLeft, ChevronRight, CalendarDays, CalendarRange, CalendarClock, List, Loader2, X, ArrowUpDown, Eye, AlertTriangle, Filter, Search, StickyNote, Plus, Play, ChevronDown, Wallet, Send, CheckCircle2, Repeat, Trash2, Target, Car } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CalendarDays, CalendarRange, CalendarClock, List, Loader2, X, ArrowUpDown, Eye, AlertTriangle, Filter, Search, StickyNote, Plus, Play, ChevronDown, Wallet, Send, CheckCircle2, Repeat, Trash2, Target, Car, Clock } from 'lucide-react'
 import {
   vandaagBrussel, isDatum, ymVan, plusDagen, maandStart, maandEind, maandRooster, roosterBereik, weekBereik, shiftYM,
   maandNaam, datumKort, datumLang, DAGEN_KORT, euro, euro2, kort, pasFiltersToe, dagTotalen, sorteer, filtersActief,
   LEEG_FILTERS, PLANNER_STATUSSEN, STATUS_INFO, isMaandloos, FASEN, FASE_INFO, faseKpi, resultaat, maandKpi,
-  TABS, tabVan, inTab, sorteerWerklijst, tabTellingen, rondeItems, maandOverzicht, omzetMeter, maandPerBedrijf,
+  TABS, tabVan, inTab, sorteerWerklijst, tabTellingen, rondeItems, maandOverzicht, omzetMeter, maandPerBedrijf, urenTekst,
   type Moment, type Filters, type Sortering, type Tab,
 } from '@/lib/facturatie/planner-model'
 import { PlannerDetail, DagPaneel, StatusBadge, type Actie } from './planner-detail'
@@ -142,6 +142,9 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
     const l = enkelDubbels ? inTabLijst.filter((m) => dubbels.has(m.id)) : inTabLijst
     return sortering ? sorteer(l, sortering) : tab === 'te_factureren' ? sorteerWerklijst(l) : sorteer(l, { veld: 'datum', richting: 'asc' })
   }, [inTabLijst, enkelDubbels, dubbels, tab, sortering])
+  // Uren van projecten per uur die deze maand nog oplopen: het item staat op de 1ste van de maand erna,
+  // maar hier zie je het bedrag groeien tijdens de maand zelf (13 dec 2026).
+  const lopendeUren = useMemo(() => alle.filter((m) => m.uren?.loopt && m.uren.maand === ym && tabVan(m) === 'te_factureren').sort((a, b) => b.bedrag_excl - a.bedrag_excl), [alle, ym])
   // Totaalbalk: exact de zichtbare lijst (met zoeken en filters).
   const zichtbaarOpen = lijst.filter((m) => tabVan(m) === 'te_factureren')
   const zichtbaarOpenTotaal = Math.round(zichtbaarOpen.reduce((s, m) => s + m.bedrag_excl, 0) * 100) / 100
@@ -397,6 +400,31 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
         </div>
       )}
 
+      {/* ── Uren per uur die deze maand nog oplopen (factureren op de 1ste van de maand erna) ── */}
+      {weergave === 'lijst' && (tab === 'te_factureren' || tab === 'alles') && lopendeUren.length > 0 && (
+        <section className="card-base p-0 overflow-hidden" aria-label="Uren die deze maand oplopen">
+          <div className="px-3 py-2 bg-blue-50 border-b border-blue-100 flex items-center gap-2 flex-wrap">
+            <Clock className="h-4 w-4 text-blue-800" />
+            <span className="text-sm font-semibold text-blue-950">Uren die nu oplopen</span>
+            <span className="text-xs text-blue-900">Elke timer telt mee tot de laatste dag van de maand. De 1ste van de maand erna factureren we ze.</span>
+          </div>
+          <ul className="divide-y divide-gray-100">
+            {lopendeUren.map((m) => (
+              <li key={m.id}>
+                <button type="button" onClick={() => bekijk(m)} className="w-full text-left px-3 py-2.5 flex items-center gap-3 flex-wrap hover:bg-gray-50">
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium truncate"><BedrijfStip bedrijf={m.bedrijf} />{m.klant}</span>
+                    <span className="block text-xs text-gray-600 truncate">{m.omschrijving ?? m.project ?? ''}</span>
+                  </span>
+                  <span className="text-xs font-semibold text-blue-900">{urenTekst(m.uren!, m.datum)}</span>
+                  <span className="text-sm font-bold tabular-nums w-28 text-right">{euro2(m.bedrag_excl)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {/* ── Lijst ── */}
       {weergave === 'lijst' && (
         <div className="card-base p-0 overflow-hidden">
@@ -407,7 +435,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
               <div key={m.id} className={`flex items-stretch ${gef ? 'bg-[#f1f7f3] text-gray-900 shadow-[inset_3px_0_0_#166534]' : grijs ? 'bg-gray-50 text-gray-500' : 'bg-white'}`}>
                 <button type="button" onClick={() => bekijk(m)} className="flex-1 min-w-0 text-left px-3 py-3 space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0"><div className="font-semibold text-sm truncate"><BedrijfStip bedrijf={m.bedrijf} />{m.klant}<DubbelBadge matches={dubbels.get(m.id)} /></div><div className="text-xs truncate text-gray-600">{m.project ?? m.dienst ?? m.omschrijving ?? '—'}</div>{m.klant_referentie && <div className="text-[10.5px] font-semibold text-amber-800">Bestelbon {m.klant_referentie}</div>}</div>
+                    <div className="min-w-0"><div className="font-semibold text-sm truncate"><BedrijfStip bedrijf={m.bedrijf} />{m.klant}<DubbelBadge matches={dubbels.get(m.id)} /></div><div className="text-xs truncate text-gray-600">{m.project ?? m.dienst ?? m.omschrijving ?? '—'}</div>{m.uren && <div className="text-[10.5px] font-semibold text-blue-900">{urenTekst(m.uren, m.datum)}</div>}{m.klant_referentie && <div className="text-[10.5px] font-semibold text-amber-800">Bestelbon {m.klant_referentie}</div>}</div>
                     <div className="font-bold tabular-nums text-sm shrink-0">{euro2(m.bedrag_excl)}</div>
                   </div>
                   <div className="flex items-center gap-2 flex-wrap text-[11px]"><StatusBadge status={m.status} klein /><span>{datumNlKort(m.datum)}</span>{m.terugkerend && <Repeat className="h-3 w-3" aria-label="terugkerend" />}{!m.volledig && !gef && <span className="text-amber-700">gegevens ontbreken</span>}</div>
@@ -444,7 +472,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
                   </td>
                   <td className="px-3 py-2.5 font-medium truncate" title={m.klant}><BedrijfStip bedrijf={m.bedrijf} />{m.klant}<DubbelBadge matches={dubbels.get(m.id)} /></td>
                   <td className="px-3 py-2.5 truncate" title={m.project ?? m.dienst ?? ''}><span className="text-gray-600">{m.project ?? m.dienst ?? '—'}</span>{m.terugkerend && <Repeat className={`h-3 w-3 inline ml-1 -mt-0.5 ${gef ? 'text-gray-500' : 'text-purple-700'}`} aria-label="terugkerend" />}</td>
-                  <td className="px-3 py-2.5 truncate" title={m.omschrijving ?? ''}><span className="text-gray-600">{m.omschrijving ?? '—'}</span>{m.opmerking && <StickyNote className="h-3 w-3 inline ml-1 -mt-0.5 text-amber-500" aria-label="interne notitie" />}{m.extern_nr && <span className="ml-1 text-[11px] text-gray-500">· nr {m.extern_nr}</span>}{m.klant_referentie && <span className="ml-1.5 inline-flex rounded-full bg-amber-100 text-amber-900 px-1.5 py-0.5 text-[10.5px] font-semibold" title="Bestelbonnummer">Bestelbon {m.klant_referentie}</span>}</td>
+                  <td className="px-3 py-2.5 truncate" title={m.omschrijving ?? ''}>{m.uren && <span className="block truncate text-[10.5px] font-semibold text-blue-900">{urenTekst(m.uren, m.datum)}</span>}<span className="text-gray-600">{m.omschrijving ?? '—'}</span>{m.opmerking && <StickyNote className="h-3 w-3 inline ml-1 -mt-0.5 text-amber-500" aria-label="interne notitie" />}{m.extern_nr && <span className="ml-1 text-[11px] text-gray-500">· nr {m.extern_nr}</span>}{m.klant_referentie && <span className="ml-1.5 inline-flex rounded-full bg-amber-100 text-amber-900 px-1.5 py-0.5 text-[10.5px] font-semibold" title="Bestelbonnummer">Bestelbon {m.klant_referentie}</span>}</td>
                   <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{euro2(m.bedrag_excl)}</td>
                   <td className="px-3 py-2.5"><StatusBadge status={m.status} /></td>
                   <td className="px-3 py-2.5 text-right whitespace-nowrap">
