@@ -111,8 +111,9 @@ export type GmailKop = { id: string; datum: number; grootte: number; van: string
 
 /** Id's van mails met een pdf als bijlage, na een tijdstip (ms). Hoogstens `max`. */
 export async function gmailZoek(token: string, naMs: number, max = 300): Promise<string[]> {
-  // Ook Spam (een factuur belandt er soms), nooit de Prullenbak.
-  const q = `has:attachment filename:pdf after:${Math.floor(naMs / 1000)} -in:trash`
+  // Ook Spam (een factuur belandt er soms), nooit de Prullenbak. Mails met een pdf,
+  // en mails waarvan het onderwerp op een factuur lijkt (de mail zelf kan de factuur zijn).
+  const q = `after:${Math.floor(naMs / 1000)} -in:trash {filename:pdf subject:factuur subject:invoice subject:receipt subject:ontvangstbewijs subject:facture subject:rekening subject:kwitantie subject:billing}`
   const ids: string[] = []
   let pageToken: string | undefined
   do {

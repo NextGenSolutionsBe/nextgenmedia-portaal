@@ -1,0 +1,119 @@
+import 'server-only'
+import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
+import { merkFonts, MERK_ZWART } from '@/lib/pdf-merk'
+
+// Een factuur die enkel in de tekst van een mail staat (Apple, App Store …) als
+// pdf, zodat ze dezelfde weg volgt als een pdf-bijlage (lezen, Clearfacts,
+// downloaden). Enkel de tekst: geen afbeeldingen of links van buiten ophalen.
+// Bewust zonder ons logo: het is de factuur van de leverancier, niet de onze.
+
+const A4 = { b: 595.28, h: 841.89 }
+const MARGE = 56
+const GRIJS = rgb(0.42, 0.42, 0.42)
+const LIJN = rgb(0.85, 0.85, 0.85)
+
+export type MailVoorPdf = {
+  onderwerp: string | null
+  van: string | null
+  vanNaam: string | null
+  aan: string[]
+  datum: string
+  tekst: string
+}
+
+/** Tekens die het lettertype kan tonen; de rest valt weg (emoji, vreemde symbolen). */
+function toonbaar(s: string, eigen: boolean): string {
+  return eigen
+    ? s.replace(/[^\x20-\x7E -ɏḀ-ỿ‐-⁄₠-⃏℀-™]/g, '')
+    : s.replace(/[^\x20-\x7E -ÿ€–—‘’‚“”„…•™]/g, '')
+}
+
+/** Eén regel in stukken die op de breedte passen (lange woorden, zoals links, worden geknipt). */
+function wikkel(regel: string, font: PDFFont, grootte: number, breedte: number): string[] {
+  if (!regel) return ['']
+  const past = (t: string) => font.widthOfTextAtSize(t, grootte) <= breedte
+  if (past(regel)) return [regel]
+  const uit: string[] = []
+  let huidig = ''
+  for (const woord of regel.split(/(\s+)/)) {
+    if (!woord) continue
+    const poging = huidig + woord
+    if (past(poging)) { huidig = poging; continue }
+    if (huidig.trim()) uit.push(huidig.trimEnd())
+    huidig = /^\s+$/.test(woord) ? '' : woord
+    while (huidig && !past(huidig)) {
+      let n = huidig.length - 1
+      while (n > 1 && !past(huidig.slice(0, n))) n--
+      uit.push(huidig.slice(0, n))
+      huidig = huidig.slice(n)
+    }
+  }
+  if (huidig.trim()) uit.push(huidig.trimEnd())
+  return uit.length ? uit : ['']
+}
+
+function datumTekst(iso: string): string {
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return iso
+  return new Intl.DateTimeFormat('nl-BE', { timeZone: 'Europe/Brussels', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(d)
+}
+
+export async function maakMailPdf(m: MailVoorPdf): Promise<Uint8Array> {
+  const pdf = await PDFDocument.create()
+  const f = await merkFonts(pdf)
+  const t = (s: string) => toonbaar(s, f.eigen)
+  const datum = new Date(m.datum)
+  const wanneer = isNaN(datum.getTime()) ? new Date(0) : datum
+  pdf.setTitle(t(m.onderwerp ?? 'Factuur uit e-mail'))
+  pdf.setProducer('NextGen Agency')
+  pdf.setCreator('NextGen Agency (aankoopfacturen)')
+  pdf.setCreationDate(wanneer)
+  pdf.setModificationDate(wanneer)
+
+  const breedte = A4.b - 2 * MARGE
+  const paginas: PDFPage[] = []
+  let page = pdf.addPage([A4.b, A4.h])
+  paginas.push(page)
+  let y = A4.h - MARGE
+
+  const nieuwePagina = () => {
+    page = pdf.addPage([A4.b, A4.h])
+    paginas.push(page)
+    y = A4.h - MARGE
+  }
+  const schrijf = (tekst: string, o: { font: PDFFont; grootte: number; kleur?: ReturnType<typeof rgb>; x?: number; leading?: number; max?: number }) => {
+    const x = o.x ?? MARGE
+    const leading = o.leading ?? o.grootte * 1.4
+    for (const r of wikkel(t(tekst), o.font, o.grootte, o.max ?? breedte - (x - MARGE))) {
+      if (y - leading < MARGE + 20) nieuwePagina()
+      y -= leading
+      if (r) page.drawText(r, { x, y, size: o.grootte, font: o.font, color: o.kleur ?? MERK_ZWART })
+    }
+  }
+
+  schrijf('E-MAIL ALS PDF', { font: f.mono, grootte: 8, kleur: GRIJS, leading: 10 })
+  y -= 6
+  schrijf(m.onderwerp?.trim() || '(zonder onderwerp)', { font: f.vet, grootte: 16, leading: 21 })
+  y -= 8
+
+  const van = [m.vanNaam?.trim(), m.van ? `<${m.van}>` : null].filter(Boolean).join(' ') || 'onbekend'
+  const meta: [string, string][] = [['Van', van], ['Aan', m.aan.filter(Boolean).join(', ') || 'onbekend'], ['Datum', datumTekst(m.datum)]]
+  for (const [label, waarde] of meta) {
+    const voor = y
+    schrijf(label.toUpperCase(), { font: f.mono, grootte: 8, kleur: GRIJS, leading: 14 })
+    y = voor
+    schrijf(waarde, { font: f.font, grootte: 9.5, x: MARGE + 52, leading: 14 })
+  }
+  y -= 10
+  page.drawLine({ start: { x: MARGE, y }, end: { x: A4.b - MARGE, y }, thickness: 0.6, color: LIJN })
+  y -= 6
+
+  for (const regel of m.tekst.split('\n')) schrijf(regel, { font: f.font, grootte: 10, leading: 14 })
+
+  const totaal = paginas.length
+  paginas.forEach((p, i) => {
+    const voet = t(`Gemaakt uit de mail van ${datumTekst(m.datum)}. Het origineel staat in de mailbox. Pagina ${i + 1} van ${totaal}`)
+    p.drawText(voet, { x: MARGE, y: MARGE - 24, size: 7.5, font: f.font, color: GRIJS })
+  })
+  return pdf.save()
+}
