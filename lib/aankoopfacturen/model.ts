@@ -399,6 +399,68 @@ export function beslisPdf(l: Lezing | null, onderwerp: string | null, bestandsna
   return { soort: 'overslaan', reden: l.is_factuur ? `Factuur volgens de AI, maar te onzeker (${pct})` : `Geen factuur aan ons volgens de AI (${pct} zeker)` }
 }
 
+// ── Factuur in de tekst van de mail (14 dec 2026) ───────────────────────────
+// Sommige leveranciers (Apple, App Store …) sturen geen pdf: de mail zelf is de
+// factuur. Zo'n mail wordt een pdf (de tekst van de mail) en volgt dezelfde weg
+// als een pdf-bijlage. Het origineel blijft in de mailbox.
+
+/** bijlage_index van de pdf die we van de mailtekst maken (bijlagen zijn 0 tot 3). */
+export const MAILTEKST_INDEX = 99
+/** Zoveel tekens van de mail komen hoogstens in de pdf. */
+export const MAILTEKST_MAX = 40_000
+
+/** Bestandsnaam van de pdf uit de mailtekst: "Mail-Je-factuur-van-Apple.pdf". */
+export function mailtekstNaam(onderwerp: string | null | undefined): string {
+  return veiligeNaam(`Mail ${String(onderwerp ?? '').trim() || 'factuur'}`)
+}
+
+/**
+ * Lezen we de tekst van een mail zonder pdf? Een Peppol-melding nooit: die factuur
+ * komt via Peppol zelf in de boekhouding. Via invoices@ elke andere mail; elders
+ * (info@, Gmail, legal@) enkel als het onderwerp op een factuur lijkt.
+ */
+export function tekstKandidaat(o: { via_invoices: boolean; onderwerp: string | null | undefined }): boolean {
+  if (/peppol/i.test(String(o.onderwerp ?? ''))) return false
+  return o.via_invoices || lijktFactuurNaam(o.onderwerp)
+}
+
+/**
+ * Een mailtekst bewaren we enkel als de AI zegt dat de mail zelf een factuur aan ons is.
+ * Twijfel (40 tot 60%) komt bij Te verwerken met een zin; de rest bij Overgeslagen.
+ */
+export function beslisMailtekst(l: Lezing | null): { soort: 'factuur' | 'twijfel' | 'overslaan'; reden: string } {
+  if (!l) return { soort: 'overslaan', reden: 'De mailtekst kon niet gelezen worden' }
+  const pct = `${Math.round(l.zekerheid * 100)}%`
+  if (l.is_factuur && l.zekerheid >= 0.6) return { soort: 'factuur', reden: '' }
+  if (l.is_factuur && l.zekerheid >= 0.4) return { soort: 'twijfel', reden: `De AI denkt dat deze mail een factuur is, maar is niet zeker (${pct}). Kijk ze na.` }
+  return { soort: 'overslaan', reden: l.is_factuur ? `Mailtekst: factuur volgens de AI, maar te onzeker (${pct})` : `Mailtekst: geen factuur aan ons volgens de AI (${pct} zeker)` }
+}
+
+/**
+ * De tekst van de mail netjes voor de pdf: regeleinden gelijk, geen onzichtbare
+ * tekens, hoogstens één lege regel na elkaar, hoogstens vier spaties na elkaar,
+ * en nooit langer dan MAILTEKST_MAX.
+ */
+export function mailtekstVoorPdf(tekst: string | null | undefined): string {
+  const regels = String(tekst ?? '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u200B-\u200F\u2028\u2029\u2060\uFEFF\u00AD]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\t/g, '    ')
+    .split('\n')
+    .map((r) => r.replace(/[\x00-\x1F\x7F]/g, '').replace(/\s+$/, '').replace(/^ {5,}/, '    ').replace(/ {5,}/g, '    '))
+  const uit: string[] = []
+  let leeg = 0
+  for (const r of regels) {
+    if (!r.trim()) { leeg++; if (leeg <= 1 && uit.length) uit.push(''); continue }
+    leeg = 0
+    uit.push(r)
+  }
+  while (uit.length && !uit[uit.length - 1].trim()) uit.pop()
+  const s = uit.join('\n')
+  return s.length > MAILTEKST_MAX ? `${s.slice(0, MAILTEKST_MAX)}\n…` : s
+}
+
 /** Bedrag zoals op het scherm: € 1.234,50 (of USD 20,00). */
 export function bedragTekst(n: number | null, munt: string | null): string | null {
   if (n === null || n === undefined) return null

@@ -10,12 +10,14 @@ const MODEL = () => process.env.BLOG_AI_MODEL || 'claude-sonnet-4-6'
 
 export class AiFout extends Error {}
 
-export async function leesAankoopFactuur(pdf: Uint8Array, o: { onderwerp: string | null; van: string | null; bestandsnaam: string; vandaag: string; opgeladen?: boolean }): Promise<Lezing | null> {
+export async function leesAankoopFactuur(pdf: Uint8Array, o: { onderwerp: string | null; van: string | null; bestandsnaam: string; vandaag: string; opgeladen?: boolean; uitMail?: boolean }): Promise<Lezing | null> {
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new AiFout('AI niet geconfigureerd: ANTHROPIC_API_KEY ontbreekt in deze omgeving.')
   const herkomst = o.opgeladen
     ? `We laadden deze pdf zelf op ("${o.bestandsnaam.slice(0, 120)}").`
-    : `Mail: onderwerp "${(o.onderwerp ?? '').slice(0, 200)}", van ${o.van ?? 'onbekend'}, bestand "${o.bestandsnaam.slice(0, 120)}".`
+    : o.uitMail
+      ? `Deze pdf is de tekst van een mail zonder bijlage (onderwerp "${(o.onderwerp ?? '').slice(0, 200)}", van ${o.van ?? 'onbekend'}). Het telt enkel als factuur als de mail ZELF de factuur of het ontvangstbewijs is: met een bedrag, een datum en van wie (bv. "Je factuur van Apple", een receipt van een abonnement). Nee als de mail enkel meldt dat er ergens anders een factuur klaarstaat (Peppol, een portaal, "bekijk of download je factuur via de link"), een bevestiging van een bestelling of abonnement zonder bedrag, een betalingsherinnering of een nieuwsbrief.`
+      : `Mail: onderwerp "${(o.onderwerp ?? '').slice(0, 200)}", van ${o.van ?? 'onbekend'}, bestand "${o.bestandsnaam.slice(0, 120)}".`
   const prompt = `Wij zijn twee bedrijven, samen een marketingbureau in Hasselt:
 - NextGen Agency BV, btw BE1044.961.303 (handelsnamen NextGenMedia en NextGenSolutions)
 - de eenmanszaak van Bram Reinquin (NextGenMedia), btw BE1016.637.895

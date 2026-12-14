@@ -1,15 +1,16 @@
 import 'server-only'
 import { createHash, randomUUID } from 'node:crypto'
 import { ImapFlow } from 'imapflow'
-import { simpleParser } from 'mailparser'
+import { simpleParser, type AddressObject, type ParsedMail } from 'mailparser'
 import { factuurMailboxen, koppelVariabelen, veiligeFout, type Mailbox } from '@/lib/mail-opvolging/mailboxen'
 import { vandaagBrussel } from '@/lib/facturatie/planner-model'
 import { AiFout, leesAankoopFactuur } from './ai'
+import { maakMailPdf } from './mail-pdf'
 import { gmailKop, gmailRuw, gmailToken, gmailZoek, type GmailKop } from './gmail'
 import { isKostSoort, leesRegimes, type BtwRegime, type Regimes } from './beroepskosten'
 import { sendEmail } from '@/lib/email'
 import {
-  EERSTE_KEER_DAGEN, FACTUUR_MAILBOXEN, MAX_MAIL_BYTES, MAX_PDF_BYTES, MAX_PDFS_PER_MAIL, bepaalEntiteit, beslisPdf, clearfactsAdres, clearfactsMail, clearfactsStand,
+  EERSTE_KEER_DAGEN, FACTUUR_MAILBOXEN, MAILTEKST_INDEX, beslisMailtekst, mailtekstNaam, mailtekstVoorPdf, tekstKandidaat, MAX_MAIL_BYTES, MAX_PDF_BYTES, MAX_PDFS_PER_MAIL, bepaalEntiteit, beslisPdf, clearfactsAdres, clearfactsMail, clearfactsStand,
   factuurSleutel, heeftPdf, downloadNaam, isFactuurMailbox, isGevoeligeMailbox, isPdfDeel, leesClearfacts, leesMappen, lijktPdf, magGevoeligOpenen, mailTelt, mapNaam, pdfNamen,
   portaalLink, portaalStand, scanSleutel,
   sorteerTeVerwerken, veiligeNaam, viaInvoices, wachtNaWeigering, WEIGERING,
@@ -118,6 +119,8 @@ async function verwerkMail(admin: Admin, h: Herkomst, bron: Buffer | Uint8Array,
     else if (!lijktPdf(a.content)) await noteerOvergeslagen(admin, h, a.filename ?? '', null, 'Geen geldige pdf')
   }
   const pdfs = alle.filter((a) => a.size <= MAX_PDF_BYTES && lijktPdf(a.content)).slice(0, MAX_PDFS_PER_MAIL)
+  // Geen pdf in de mail: misschien is de mail zelf de factuur (Apple, App Store …).
+  if (!alle.length && tekstKandidaat({ via_invoices: h.via_invoices, onderwerp: h.onderwerp })) return verwerkMailtekst(admin, h, p, vandaag)
   for (let i = 0; i < pdfs.length; i++) {
     const a = pdfs[i]
     uit.pdfs++
@@ -153,6 +156,40 @@ async function verwerkMail(admin: Admin, h: Herkomst, bron: Buffer | Uint8Array,
   return uit
 }
 
+const adressenVan = (a: AddressObject | AddressObject[] | undefined): string[] =>
+  (Array.isArray(a) ? a : a ? [a] : []).flatMap((x) => (x.value ?? []).map((v) => normEmail(v.address))).filter(Boolean).slice(0, 10)
+
+/**
+ * Een mail zonder pdf waarvan de tekst misschien de factuur is: de tekst wordt een
+ * pdf, de AI leest die, en enkel een factuur aan ons (of een twijfelgeval) wordt
+ * bewaard, met dezelfde regels als een pdf-bijlage. Elke mail één keer: daarna
+ * staat ze bij de facturen of bij Overgeslagen.
+ */
+async function verwerkMailtekst(admin: Admin, h: Herkomst, p: ParsedMail, vandaag: string): Promise<{ pdfs: number; nieuw: number }> {
+  const uit = { pdfs: 0, nieuw: 0 }
+  const naam = mailtekstNaam(h.onderwerp)
+  const { data: al } = await admin.from('aankoop_facturen').select('id').eq('message_id', h.message_id).eq('bijlage_index', MAILTEKST_INDEX).limit(1)
+  if ((al ?? []).length) return uit
+  const { data: gezien } = await admin.from('aankoop_overgeslagen').select('id').eq('mailbox', h.mailbox).eq('message_id', h.message_id).eq('bestandsnaam', naam).limit(1)
+  if ((gezien ?? []).length) return uit
+  const tekst = mailtekstVoorPdf(p.text ?? '')
+  if (tekst.replace(/\s/g, '').length < 20) { await noteerOvergeslagen(admin, h, naam, null, 'Mail zonder pdf en zonder leesbare tekst'); return uit }
+  uit.pdfs++
+  const pdf = await maakMailPdf({
+    onderwerp: h.onderwerp, van: h.van, vanNaam: h.vanNaam, aan: [...adressenVan(p.to), ...adressenVan(p.cc)], datum: h.ontvangen, tekst,
+  })
+  const sha = createHash('sha256').update(pdf).digest('hex')
+  const lezing = await leesAankoopFactuur(pdf, { onderwerp: h.onderwerp, van: h.van, bestandsnaam: naam, vandaag, uitMail: true })
+  const b = beslisMailtekst(lezing)
+  // Gevoelige mailbox: enkel een zekere factuur, nooit een twijfelgeval in de app.
+  if (b.soort === 'twijfel' && h.gevoelig) return uit
+  if (b.soort === 'overslaan') { await noteerOvergeslagen(admin, h, naam, null, b.reden); return uit }
+  if (await alBekend(admin, sha, lezing)) return uit
+  const twijfel = b.soort === 'twijfel'
+  if (await bewaar(admin, h, MAILTEKST_INDEX, naam, pdf, sha, lezing, 'te_verwerken', twijfel ? b.reden : null, { twijfel })) uit.nieuw++
+  return uit
+}
+
 type MapScan = { gelezen: number; pdfs: number; nieuw: number; fout: string | null; klaar: boolean; stop: boolean }
 
 /** Eén map van een IMAP-mailbox: nieuwe mails sinds de bladwijzer van die map, pdf's eruit, lezen en bewaren zolang er tijd is. */
@@ -185,11 +222,13 @@ async function scanMap(admin: Admin, client: ImapFlow, mb: Mailbox, m: { pad: st
       for await (const msg of client.fetch(uids, { uid: true, envelope: true, bodyStructure: true, size: true, headers: KOPPEN }, { uid: true })) {
         uit.gelezen++
         const env = msg.envelope
-        if (!env || !heeftPdf(msg.bodyStructure)) continue
+        if (!env) continue
         const van = normEmail(env.from?.[0]?.address) || null
         const ontvangers = [...(env.to ?? []), ...(env.cc ?? [])].map((a) => a?.address)
         // In legal@ telt nooit de ruime regel van invoices@ (elke pdf); stond invoices@ mee in de mail, dan leest die mailbox hem zelf.
         const via = !gevoelig && viaInvoices(mb.gebruiker, ontvangers, msg.headers ? msg.headers.toString('utf8') : '')
+        // Een pdf, of een mail die zelf de factuur kan zijn (via invoices@, of een onderwerp dat op een factuur lijkt).
+        if (!heeftPdf(msg.bodyStructure) && !tekstKandidaat({ via_invoices: via, onderwerp: env.subject ? String(env.subject) : null })) continue
         if (!mailTelt({ via_invoices: via, van })) continue
         // legal@: een mail die niet op een factuur lijkt, wordt nooit geopend (geen inhoud, geen AI, niets bewaard).
         if (gevoelig && !magGevoeligOpenen(env.subject ? String(env.subject) : null, pdfNamen(msg.bodyStructure))) continue
