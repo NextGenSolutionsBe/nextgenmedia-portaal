@@ -20,7 +20,7 @@ import { zoekVeld } from '@/lib/zoekveld'
 import { teBeoordelen, type KandidaatContract } from '@/lib/vesting-snel'
 import { PrijsToevoegen, TeBeoordelen } from './prijs-toevoegen'
 import {
-  berekenVesting, leesInstellingen, pct, totaalwaarde, duurUitData, toerekeningsfactor, wamSchema,
+  berekenVesting, leesInstellingen, leesVerdeling, pct, totaalwaarde, duurUitData, toerekeningsfactor, wamSchema,
   STATUS_LABEL, ERKENNING_LABEL, JAAR_LABEL, DIENSTEN, FREQUENTIES, TERMIJN_LABEL,
   type Contract, type WamRij, type WamKost, type WamTermijn, type WamRijBerekend, type TermijnStatus, type Frequentie,
   type ContractBerekend, type ContractStatus, type Erkenning, type VestingInstellingen,
@@ -84,6 +84,7 @@ function naarContract(r: Record<string, unknown>): Contract {
     notitie: (r.notitie as string | null) ?? null,
     contract_id: (r.contract_id as string | null) ?? null,
     toerekening_pct: n(r.toerekening_pct),
+    verdeling: leesVerdeling(r.verdeling),
     client_id: (r.client_id as string | null) ?? null,
     directe_kosten_facturen: n(r.directe_kosten_facturen),
     kostenstatus_facturen: (r.kostenstatus_facturen as Contract['kostenstatus_facturen']) ?? null,
@@ -465,7 +466,7 @@ export function VestingClient({ instellingenRij, contractRijen, wamRijen, kostRi
                             <div className="text-[11px] text-amber-700 whitespace-normal max-w-[180px]" title={c.kostenWaarschuwing}>⚠ {c.kostenWaarschuwing}</div>
                           )}
                         </td>
-                        <td className="table-td text-right tabular">{Math.round(c.factor * 100)}%{c.toerekening_pct !== null && c.toerekening_pct !== undefined && <div className="text-[10px] text-gray-400">eigen %</div>}</td>
+                        <td className="table-td text-right tabular">{Math.round(c.factor * 100)}%{c.verdeling?.length ? <div className="text-[10px] text-gray-400">per dienst</div> : c.toerekening_pct !== null && c.toerekening_pct !== undefined && <div className="text-[10px] text-gray-400">eigen %</div>}</td>
                         <td className="table-td text-right tabular font-semibold whitespace-nowrap"
                           title={`Goedkope schijf ${formatEuro(c.goedkopeSchijf)} · jaarschijf ${formatEuro(c.jaarschijf)} · cumulatief vóór dit contract ${formatEuro(c.cumulatiefVoor)}`}>
                           {formatEuro(c.meetellend)}
@@ -1536,6 +1537,7 @@ function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; m
         {/* Toerekening */}
         <div className="rounded-lg border border-gray-200 bg-white p-2.5 space-y-1.5">
           <div className="text-[11px] font-medium text-gray-500 flex items-center justify-between">Toerekening Marco <b className="text-gray-900 text-sm">{Math.round(c.factor * 100)}%</b></div>
+          {!!c.verdeling?.length && <div className="text-[11px] text-amber-800">Opgesplitst per dienst ({c.verdeling.map((d) => d.dienst).join(', ')}). Dat gaat voor; aanpassen doe je in het contract op Vesting.</div>}
           <div className="flex items-center gap-1.5 flex-wrap">
             <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden">
               {[0, 25, 50, 75, 100].map((v) => (

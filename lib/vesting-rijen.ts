@@ -1,5 +1,5 @@
 import {
-  FREQUENTIES, herkomstVan, leadSoortVan, type Contract, type WamRij, type WamKost, type WamTermijn, type ContractStatus, type TermijnStatus,
+  FREQUENTIES, herkomstVan, leadSoortVan, leesVerdeling, type Contract, type WamRij, type WamKost, type WamTermijn, type ContractStatus, type TermijnStatus,
 } from '@/lib/vesting'
 
 /**
@@ -29,6 +29,7 @@ export function naarContract(r: Record<string, unknown>): Contract {
     toerekening_pct: n(r.toerekening_pct),
     lead_soort: leadSoortVan(r.lead_soort),
     herkomst: herkomstVan(r.lead_soort),
+    verdeling: leesVerdeling(r.verdeling),
     meetellend_vast: n(r.meetellend_vast),
     meetellend_uitleg: (r.meetellend_uitleg as string | null) ?? null,
     client_id: (r.client_id as string | null) ?? null,

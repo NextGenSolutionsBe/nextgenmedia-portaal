@@ -138,6 +138,11 @@ export type Contract = {
    */
   meetellend_vast?: number | null
   meetellend_uitleg?: string | null
+  /**
+   * Opgesplitst per dienst: elk deel van het contract met een eigen rol van
+   * Marco. Leeg = niet opgesplitst. Gaat voor op de rest van de verdeling.
+   */
+  verdeling?: DienstDeel[] | null
   /** Gekoppelde klant uit het klantenbestand (optioneel; `klant` blijft de naam). */
   client_id?: string | null
   /**
@@ -539,11 +544,92 @@ export function standaardToerekening(c: Pick<Contract, 'appointment_door_marco' 
   return Math.min(1, (c.appointment_door_marco ? 0.5 : 0) + (c.closed_door_marco ? 0.5 : 0))
 }
 /**
- * De toerekening van één contract: het eigen percentage als dat ingevuld is,
- * anders de soort lead (inbound NextGenSolutions: Marco 50%, Bram 25%;
- * inbound NextGenMedia 0%), anders outbound: 50% afspraak + 50% closing.
+ * Eén contract, meerdere diensten (14 dec 2026): per dienst het bedrag en wat
+ * Marco deed (afspraak 50% + closing 50%) of een eigen percentage. Bv. sociale
+ * media € 11.748 met enkel de afspraak (50%) en advertenties € 8.400 met
+ * afspraak en closing (100%).
  */
-export function toerekeningsfactor(c: Pick<Contract, 'appointment_door_marco' | 'closed_door_marco'> & { toerekening_pct?: number | null; lead_soort?: LeadSoort | string | null }): number {
+export type DienstDeel = {
+  dienst: string
+  /** Het deel van de contractwaarde voor deze dienst, excl. btw. */
+  bedrag: number
+  afspraak: boolean
+  closing: boolean
+  /** Eigen percentage (0–100) voor deze dienst; leeg = afspraak + closing. */
+  pct: number | null
+}
+export const MAX_DIENST_DELEN = 12
+/** Voorstellen voor de naam van een dienst (vrij te typen). */
+export const DIENST_VOORSTELLEN = [
+  'Social media management', 'Advertising', 'Webdesign', 'Websiteverhuur', 'Hosting en onderhoud', 'Grafisch ontwerp',
+  'Foto en video', 'E-mailmarketing', 'SEO', 'Consultancy', 'AI-automatisatie', 'AI-project NextGenSolutions',
+] as const
+
+/** Het deel van Marco voor één dienst, als fractie. */
+export function dienstFactor(d: Pick<DienstDeel, 'afspraak' | 'closing' | 'pct'>): number {
+  if (d.pct !== null && d.pct !== undefined && Number.isFinite(Number(d.pct))) return Math.max(0, Math.min(1, Number(d.pct) / 100))
+  return standaardToerekening({ appointment_door_marco: d.afspraak, closed_door_marco: d.closing })
+}
+
+/**
+ * Het deel van Marco voor het hele contract als het opgesplitst is: het
+ * gewogen gemiddelde (Σ bedrag × deel ÷ Σ bedrag). Kosten gaan dus naar rato
+ * van de diensten af. null = niet opgesplitst (of samen € 0).
+ */
+export function verdelingFactor(verdeling: DienstDeel[] | null | undefined): number | null {
+  if (!verdeling?.length) return null
+  const som = verdeling.reduce((s, d) => s + Math.max(0, n(d.bedrag)), 0)
+  if (!(som > 0)) return null
+  return verdeling.reduce((s, d) => s + Math.max(0, n(d.bedrag)) * dienstFactor(d), 0) / som
+}
+
+/** Wat Marco van de diensten samen krijgt, in euro (voor de contractwaarde, vóór kosten). */
+export const verdelingVoorMarco = (verdeling: DienstDeel[]): number =>
+  verdeling.reduce((s, d) => s + Math.max(0, n(d.bedrag)) * dienstFactor(d), 0)
+
+/**
+ * Een opsplitsing nakijken (uit de databank of uit een verzoek). Lege rijen
+ * vallen weg; leeg of samen € 0 = niet opgesplitst (null). Een fout geeft een
+ * zin terug die het scherm kan tonen.
+ */
+export function controleerVerdeling(v: unknown): { verdeling: DienstDeel[] | null; fout?: string } {
+  if (v === null || v === undefined || v === '') return { verdeling: null }
+  if (!Array.isArray(v)) return { verdeling: null, fout: 'Ongeldige opsplitsing.' }
+  const uit: DienstDeel[] = []
+  for (const r of v) {
+    if (!r || typeof r !== 'object') return { verdeling: null, fout: 'Ongeldige opsplitsing.' }
+    const o = r as Record<string, unknown>
+    const dienst = String(o.dienst ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)
+    const bedragRuw = o.bedrag === null || o.bedrag === undefined || o.bedrag === '' ? null : Number(String(o.bedrag).replace(',', '.'))
+    if (!dienst && (bedragRuw === null || bedragRuw === 0)) continue
+    if (!dienst) return { verdeling: null, fout: 'Geef elke dienst een naam.' }
+    if (bedragRuw === null || !Number.isFinite(bedragRuw) || bedragRuw < 0) return { verdeling: null, fout: `Geef een bedrag voor ${dienst}.` }
+    if (bedragRuw > 10_000_000) return { verdeling: null, fout: `Het bedrag voor ${dienst} is te groot.` }
+    const pctRuw = o.pct === null || o.pct === undefined || o.pct === '' ? null : Number(String(o.pct).replace(',', '.'))
+    if (pctRuw !== null && (!Number.isFinite(pctRuw) || pctRuw < 0 || pctRuw > 100)) return { verdeling: null, fout: `Het percentage voor ${dienst} ligt tussen 0 en 100.` }
+    uit.push({
+      dienst, bedrag: Math.round(bedragRuw * 100) / 100,
+      afspraak: o.afspraak === true, closing: o.closing === true,
+      pct: pctRuw === null ? null : Math.round(pctRuw * 100) / 100,
+    })
+  }
+  if (uit.length > MAX_DIENST_DELEN) return { verdeling: null, fout: `Hoogstens ${MAX_DIENST_DELEN} diensten.` }
+  if (!uit.length || !(uit.reduce((s, d) => s + d.bedrag, 0) > 0)) return { verdeling: null }
+  return { verdeling: uit }
+}
+
+/** Uit de databank: wat niet klopt, telt als niet opgesplitst. */
+export const leesVerdeling = (v: unknown): DienstDeel[] | null => { const r = controleerVerdeling(v); return r.fout ? null : r.verdeling }
+
+/**
+ * De toerekening van één contract: opgesplitst per dienst als dat zo is,
+ * anders het eigen percentage als dat ingevuld is, anders de soort lead
+ * (inbound NextGenSolutions: Marco 50%, Bram 25%; inbound NextGenMedia 0%),
+ * anders outbound: 50% afspraak + 50% closing.
+ */
+export function toerekeningsfactor(c: Pick<Contract, 'appointment_door_marco' | 'closed_door_marco'> & { toerekening_pct?: number | null; lead_soort?: LeadSoort | string | null; verdeling?: DienstDeel[] | null }): number {
+  const perDienst = verdelingFactor(c.verdeling)
+  if (perDienst !== null) return perDienst
   const eigen = c.toerekening_pct
   if (eigen !== null && eigen !== undefined && Number.isFinite(Number(eigen))) return Math.max(0, Math.min(1, Number(eigen) / 100))
   const lead = leadInfo(c.lead_soort)
