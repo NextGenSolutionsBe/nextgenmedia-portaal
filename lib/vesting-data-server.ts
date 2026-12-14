@@ -348,7 +348,7 @@ export function naarWeergave(data: VestingData, userId: string | null): VestingW
       facturatiemodel: c.facturatiemodel, maandbedrag: c.maandbedrag, duur: c.duur, totaal: c.totaal,
       kostLijnen: data.kostLijnen.filter((l) => l.vesting_contract_id === c.id).map(({ id, soort, omschrijving, bedrag, verantwoording, bewijs }) => ({ id, soort, omschrijving, bedrag, verantwoording: verantwoording ?? null, bewijs: bewijs ? { pad: bewijs.pad, naam: bewijs.naam } : null })),
       kostenFacturen: c.directe_kosten_facturen ?? null, kostenAftrek: c.kostenAftrek, netto: c.netto,
-      afspraak: c.appointment_door_marco, closing: c.closed_door_marco, toerekening_pct: c.toerekening_pct ?? null, lead_soort: leadSoortVan(c.lead_soort), herkomst: c.herkomst ?? null, factor: c.factor,
+      afspraak: c.appointment_door_marco, closing: c.closed_door_marco, toerekening_pct: c.toerekening_pct ?? null, lead_soort: leadSoortVan(c.lead_soort), herkomst: c.herkomst ?? null, verdeling: c.verdeling ?? null, factor: c.factor,
       vast: c.opVastBedrag ? Number(c.meetellend_vast) : null, vastUitleg: c.opVastBedrag ? c.meetellend_uitleg ?? null : null,
       betaaldBijStop: c.status === 'stopgezet' && c.betaald_bij_stop !== null && c.betaald_bij_stop !== undefined ? Number(c.betaald_bij_stop) : null,
       teltMee: akkoord.inhoud.soort === 'contract' ? akkoord.inhoud.telt_mee : 0,

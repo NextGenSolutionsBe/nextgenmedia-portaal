@@ -307,7 +307,7 @@ function Lijn({ label, waarde, sterk }: { label: string; waarde: string; sterk?:
 function rekensomTekst(c: ContractWeergave): string {
   const rol = c.lead_soort ? leadInfo(c.lead_soort)?.kort ?? 'inbound'
     : c.afspraak && c.closing ? 'afspraak gezet en geclosed' : c.afspraak ? 'afspraak gezet' : c.closing ? 'geclosed' : 'geen rol'
-  const deel = `${Math.round(c.factor * 100)}% (${c.toerekening_pct !== null ? 'eigen verdeling' : rol})`
+  const deel = `${Math.round(c.factor * 100)}% (${c.verdeling?.length ? `per dienst: ${c.verdeling.map((d) => d.dienst).join(', ')}` : c.toerekening_pct !== null ? 'eigen verdeling' : rol})`
   const procent = c.telt && !c.wachtOpKlant ? ` = ${pct(c.ruweVesting, 2)}` : ''
   if (c.status === 'niet_betaler') return 'Niet-betaler: telt voor € 0'
   if (c.vast !== null) return `Vroeger gestopt: vastgelegd bedrag ${eur(c.vast)} telt mee${procent}`

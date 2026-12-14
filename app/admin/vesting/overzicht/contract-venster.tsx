@@ -7,6 +7,7 @@ import { ExternalLink, Loader2, Pencil, Plus, Trash2 } from 'lucide-react'
 import { leesGetal } from '@/lib/getal'
 import { leadInfo } from '@/lib/vesting'
 import { GestoptBlok } from './gestopt'
+import { PerDienst } from './per-dienst'
 import { KOST_SOORTEN, kostSoortLabel, type KostSoort, type Vennoot } from '@/lib/vesting-akkoord'
 import type { ContractWeergave } from '@/lib/vesting-weergave'
 import { Akkoord, LeadKiezer, Paneel, Rekensom, RolKnop, api, datumKort, eur, pct, procentUitleg, VerwijderBlok } from './delen'
@@ -43,6 +44,7 @@ export function ContractVenster({ c, vennoten, ik, laatste, onLaatste, onClose, 
   }
 
   const eigenVerdeling = c.toerekening_pct !== null
+  const perDienst = !!c.verdeling?.length
   const regels = c.vast !== null ? [
     ...(c.totaal !== null ? [{ label: 'Contractwaarde', waarde: eur(c.totaal, true) }] : []),
     { label: 'Klant vroeger gestopt: vastgelegd bedrag', waarde: eur(c.vast, true) },
@@ -55,7 +57,7 @@ export function ContractVenster({ c, vennoten, ik, laatste, onLaatste, onClose, 
     { label: 'Netto', waarde: eur(c.netto, true) },
     ...(c.status === 'stopgezet' ? [{ label: 'Vroegtijdig stopgezet: wat de klant betaalde', waarde: c.akkoord.inhoud.soort === 'contract' && c.akkoord.inhoud.betaald_bij_stop !== null ? eur(c.akkoord.inhoud.betaald_bij_stop, true) : 'nog in te vullen' }] : []),
     ...(c.status === 'niet_betaler' ? [{ label: 'Niet-betaler', waarde: '€ 0' }] : []),
-    { label: `Deel van Marco${eigenVerdeling ? ' (eigen verdeling)' : c.lead_soort ? ` (${leadInfo(c.lead_soort)?.kort})` : ''}`, waarde: `× ${Math.round(c.factor * 100)}%` },
+    { label: `Deel van Marco${perDienst ? ' (gewogen over de diensten)' : eigenVerdeling ? ' (eigen verdeling)' : c.lead_soort ? ` (${leadInfo(c.lead_soort)?.kort})` : ''}`, waarde: `× ${perDienst ? pct(c.factor, 2) : `${Math.round(c.factor * 100)}%`}` },
     // De kosten tellen tegen hetzelfde percentage als het contract: (waarde − kosten) × deel.
     ...(c.kostenAftrek > 0 && c.status !== 'stopgezet' && c.status !== 'niet_betaler' ? [{ label: `Kosten voor Marco (${Math.round(c.factor * 100)}% van ${eur(c.kostenAftrek)})`, waarde: `− ${eur(Math.round(c.kostenAftrek * c.factor * 100) / 100, true)}`, zacht: true }] : []),
     { label: 'Telt mee voor Marco', waarde: eur(c.teltMee, true), sterk: true },
@@ -95,7 +97,10 @@ export function ContractVenster({ c, vennoten, ik, laatste, onLaatste, onClose, 
           </p>
         )}
         <LeadKiezer waarde={c.herkomst} bezig={bezig === 'lead'} contractId={c.contract_id} onChange={(v) => patch({ lead_soort: v }, 'lead')} />
-        {eigenVerdeling && (
+        {perDienst && (
+          <p className="mt-2 text-xs text-gray-600">Dit contract is opgesplitst per dienst: wat Marco per dienst deed, staat hieronder en gaat voor.</p>
+        )}
+        {eigenVerdeling && !perDienst && (
           <p className="mt-2 text-xs text-amber-800">
             Voor dit contract geldt een eigen verdeling van {c.toerekening_pct}%. Die gaat voor op de regels.{' '}
             <button type="button" className="underline" onClick={() => patch({ toerekening_pct: null }, 'verdeling')}>Terug naar de regels</button>
@@ -103,12 +108,16 @@ export function ContractVenster({ c, vennoten, ik, laatste, onLaatste, onClose, 
         )}
       </section>}
 
-      {c.vast === null && !c.lead_soort && <section>
-        <h3 className="text-sm font-semibold text-gray-900 mb-2">Wat deed Marco?</h3>
-        <div className="flex flex-wrap gap-2">
-          <RolKnop aan={c.afspraak} label="Afspraak gezet" bezig={bezig === 'afspraak'} onClick={() => patch({ appointment_door_marco: !c.afspraak }, 'afspraak')} />
-          <RolKnop aan={c.closing} label="Klant geclosed" bezig={bezig === 'closing'} onClick={() => patch({ closed_door_marco: !c.closing }, 'closing')} />
-        </div>
+      {c.vast === null && <section>
+        <h3 className="text-sm font-semibold text-gray-900 mb-2">{perDienst ? 'Wat deed Marco, per dienst?' : 'Wat deed Marco?'}</h3>
+        {!perDienst && !c.lead_soort && (
+          <div className="flex flex-wrap gap-2">
+            <RolKnop aan={c.afspraak} label="Afspraak gezet" bezig={bezig === 'afspraak'} onClick={() => patch({ appointment_door_marco: !c.afspraak }, 'afspraak')} />
+            <RolKnop aan={c.closing} label="Klant geclosed" bezig={bezig === 'closing'} onClick={() => patch({ closed_door_marco: !c.closing }, 'closing')} />
+          </div>
+        )}
+        {!perDienst && c.lead_soort && <p className="text-sm text-gray-600">{leadInfo(c.lead_soort)?.label}: {Math.round(c.factor * 100)}%.</p>}
+        <PerDienst c={c} bezig={bezig === 'dienst'} onBewaar={(verdeling) => patch({ verdeling }, 'dienst')} />
       </section>}
 
       <section>
@@ -147,7 +156,7 @@ export function ContractVenster({ c, vennoten, ik, laatste, onLaatste, onClose, 
         onGetekend={onVernieuw}
         uitleg={c.geschrapt ? `Je tekent dat ${c.klant} geschrapt is en niet meer meetelt voor de vesting van Marco.` : c.vast !== null
           ? `Je tekent dat ${eur(c.teltMee, true)} van dit contract meetelt voor de vesting van Marco. De klant stopte vroeger; dit bedrag werd vastgelegd met de beschrijving hierboven.`
-          : `Je tekent dat ${eur(c.teltMee, true)} van dit contract meetelt voor de vesting van Marco: ${eur(c.totaal)} min ${eur(c.kostenAftrek)} kosten, ${Math.round(c.factor * 100)}% voor Marco.`} />
+          : `Je tekent dat ${eur(c.teltMee, true)} van dit contract meetelt voor de vesting van Marco: ${eur(c.totaal)} min ${eur(c.kostenAftrek)} kosten, ${perDienst ? `${pct(c.factor, 2)} voor Marco, gewogen over de diensten (${(c.verdeling ?? []).map((d) => d.dienst).join(', ')})` : `${Math.round(c.factor * 100)}% voor Marco`}.`} />
 
       <VerwijderBlok onderwerp="contract" id={c.id} naam={c.klant} akkoord={c.akkoord} geschrapt={c.geschrapt}
         extra={c.contract_id ? 'Het contract staat daarna weer bij Te beoordelen.' : undefined}

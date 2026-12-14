@@ -13,7 +13,7 @@
  */
 
 import type { ContractBerekend, WamKost, WamRij, WamRijBerekend } from './vesting'
-import { leadInfo, leadSoortVan, type LeadSoort } from './vesting'
+import { dienstFactor, leadInfo, leadSoortVan, type DienstDeel, type LeadSoort } from './vesting'
 import { leesGetal } from './getal'
 
 export const VENNOTEN = ['marco', 'bram', 'chiara'] as const
@@ -182,7 +182,13 @@ export type ContractAkkoord = {
   closing: boolean
   /** Hoe de klant binnenkwam (enkel als het geen outbound door Marco is: zo blijven oudere handtekeningen geldig). */
   lead?: LeadSoort
-  /** Marco's deel in procent (50 + 50, de soort lead, of een eigen percentage). */
+  /**
+   * Opgesplitst per dienst: per dienst het bedrag, wat Marco deed (of een eigen
+   * percentage) en zijn deel. Enkel aanwezig als het contract opgesplitst is:
+   * zo blijven oudere handtekeningen geldig.
+   */
+  diensten?: { dienst: string; bedrag: number; afspraak: boolean; closing: boolean; eigen_pct?: number; deel_pct: number }[]
+  /** Marco's deel in procent (50 + 50, de soort lead, een eigen percentage of het gewogen deel van de diensten). */
   deel_pct: number
   /** Loopt, vroegtijdig stopgezet of niet-betaler. */
   verloop: 'loopt' | 'stopgezet' | 'niet_betaler'
@@ -232,6 +238,7 @@ export type Akkoord = ContractAkkoord | RegistratieAkkoord | WamAkkoord
 type ContractVoorAkkoord = Pick<ContractBerekend,
   'klant' | 'nr' | 'totaal' | 'kostenAftrek' | 'netto' | 'appointment_door_marco' | 'closed_door_marco' | 'factor' | 'status' | 'betaald_bij_stop' | 'opBetaaldBedrag'> & {
   lead_soort?: LeadSoort | string | null; opVastBedrag?: boolean; meetellend_vast?: number | null; meetellend_uitleg?: string | null
+  verdeling?: DienstDeel[] | null
 }
 
 export function contractAkkoord(c: ContractVoorAkkoord, lijnen: KostLijn[], titel: string | null = null, geschrapt = false): ContractAkkoord {
@@ -254,6 +261,13 @@ export function contractAkkoord(c: ContractVoorAkkoord, lijnen: KostLijn[], tite
     netto: c.netto === null ? null : rond(c.netto),
     afspraak: c.appointment_door_marco, closing: c.closed_door_marco,
     ...(leadSoortVan(c.lead_soort) ? { lead: leadSoortVan(c.lead_soort) as LeadSoort } : {}),
+    ...(c.verdeling?.length ? {
+      diensten: c.verdeling.map((d) => ({
+        dienst: d.dienst, bedrag: rond(d.bedrag), afspraak: d.afspraak, closing: d.closing,
+        ...(d.pct !== null && d.pct !== undefined ? { eigen_pct: rond(Number(d.pct)) } : {}),
+        deel_pct: rond(dienstFactor(d) * 100),
+      })),
+    } : {}),
     deel_pct: rond(c.factor * 100),
     verloop, betaald_bij_stop: betaald,
     telt_mee: geschrapt ? 0 : vast !== null ? vast : rond(basis * c.factor),
@@ -371,6 +385,12 @@ const MAANDEN = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 
 export const maandTekst = (p: string) => (/^\d{4}-\d{2}$/.test(p) ? `${MAANDEN[Number(p.slice(5, 7)) - 1]} ${p.slice(0, 4)}` : p)
 const betaaldTekst = (a: WamAkkoord) => { const n = a.termijnen.filter((t) => !t.geannuleerd); return `${n.filter((t) => t.betaald).length} van ${n.length} termijnen betaald` }
 
+/** Wat Marco deed bij één dienst, kort: "afspraak + closing", "eigen 25%". */
+const dienstRol = (d: { afspraak: boolean; closing: boolean; eigen_pct?: number }) =>
+  d.eigen_pct !== undefined ? `eigen ${d.eigen_pct}%` : ([d.afspraak && 'afspraak', d.closing && 'closing'].filter(Boolean).join(' + ') || 'geen rol')
+/** "Social media management € 11.748 × 50% (afspraak)" per dienst, voor register en certificaat. */
+const dienstenTekst = (a: ContractAkkoord) => (a.diensten ?? []).map((d) => `${d.dienst} ${eur(d.bedrag)} × ${d.deel_pct}% (${dienstRol(d)})`).join('; ')
+
 /** Wat is er veranderd sinds de vorige handtekening? In gewone woorden. */
 export function wijzigingen(vorigeTekst: string | null, huidig: Akkoord): string[] {
   if (!vorigeTekst) return []
@@ -420,6 +440,12 @@ export function wijzigingen(vorigeTekst: string | null, huidig: Akkoord): string
     if (oud.afspraak !== huidig.afspraak) uit.push(`Afspraak door Marco: ${jaNee(oud.afspraak)} → ${jaNee(huidig.afspraak)}`)
     if (oud.closing !== huidig.closing) uit.push(`Closing door Marco: ${jaNee(oud.closing)} → ${jaNee(huidig.closing)}`)
     if ((oud.lead ?? null) !== (huidig.lead ?? null)) uit.push(`Soort lead: ${leadInfo(oud.lead)?.label ?? 'outbound'} → ${leadInfo(huidig.lead)?.label ?? 'outbound'}`)
+    const dienstenOud = JSON.stringify(oud.diensten ?? null), dienstenNu = JSON.stringify(huidig.diensten ?? null)
+    if (dienstenOud !== dienstenNu) {
+      uit.push(!oud.diensten?.length ? `Opgesplitst per dienst: ${dienstenTekst(huidig)}`
+        : !huidig.diensten?.length ? 'Niet meer opgesplitst per dienst'
+        : `Opsplitsing per dienst aangepast: ${dienstenTekst(huidig)}`)
+    }
     if (oud.deel_pct !== huidig.deel_pct && oud.afspraak === huidig.afspraak && oud.closing === huidig.closing) uit.push(`Deel van Marco ${oud.deel_pct}% → ${huidig.deel_pct}%`)
     if (oud.verloop !== huidig.verloop) uit.push(huidig.verloop === 'stopgezet' ? 'Vroegtijdig stopgezet' : huidig.verloop === 'niet_betaler' ? 'Niet-betaler' : 'Loopt weer')
     if (oud.betaald_bij_stop !== huidig.betaald_bij_stop && huidig.verloop === 'stopgezet') uit.push(`Betaald bij stop ${eur(oud.betaald_bij_stop)} → ${eur(huidig.betaald_bij_stop)}`)
@@ -447,7 +473,7 @@ export function beschrijfAkkoord(a: Akkoord): string {
   if (a.soort === 'contract' && a.geschrapt) return `Geschrapt: ${a.klant} telt niet meer mee`
   if (a.soort === 'contract') {
     const kosten = a.kosten_totaal ? ` − ${eur(a.kosten_totaal)} kosten` : ''
-    const rol = leadInfo(a.lead)?.kort ?? ([a.afspraak && 'afspraak', a.closing && 'closing'].filter(Boolean).join(' + ') || 'geen rol')
+    const rol = a.diensten?.length ? `per dienst: ${dienstenTekst(a)}` : leadInfo(a.lead)?.kort ?? ([a.afspraak && 'afspraak', a.closing && 'closing'].filter(Boolean).join(' + ') || 'geen rol')
     if (a.verloop === 'niet_betaler') return `${a.klant}: niet-betaler, telt voor €0`
     if (a.vast !== undefined) return `${a.klant}: vroeger gestopt, vastgelegd bedrag ${eur(a.vast)} telt mee${a.uitleg ? ` (${a.uitleg.length > 120 ? `${a.uitleg.slice(0, 117)}…` : a.uitleg})` : ''}`
     if (a.verloop === 'stopgezet') return `${a.klant}: gestopt, ${eur(a.betaald_bij_stop)} betaald × ${a.deel_pct}% (${rol}) = ${eur(a.telt_mee)} telt mee`
@@ -493,7 +519,7 @@ export function certificaatRegels(g: CertificaatGegevens): [string, string][] {
     return [['Klant', a.klant], ['Contract', `${a.contract ?? '—'} (${a.nr})`], ['Verloop', 'geschrapt uit de vesting'], ['Telt mee voor Marco', eur(0)]]
   }
   if (a.soort === 'contract') {
-    const rol = leadInfo(a.lead)?.label ?? ([a.afspraak && 'afspraak gezet', a.closing && 'klant geclosed'].filter(Boolean).join(' en ') || 'geen rol')
+    const rol = a.diensten?.length ? 'gewogen over de diensten' : leadInfo(a.lead)?.label ?? ([a.afspraak && 'afspraak gezet', a.closing && 'klant geclosed'].filter(Boolean).join(' en ') || 'geen rol')
     if (a.vast !== undefined) {
       return [
         ['Klant', a.klant],
@@ -512,6 +538,7 @@ export function certificaatRegels(g: CertificaatGegevens): [string, string][] {
       ['Contractwaarde', eur(a.contractwaarde)],
       ['Kosten', a.kosten_totaal ? `${eur(a.kosten_totaal)}${a.kosten.length ? ` (${a.kosten.map((k) => `${kostSoortLabel(k.soort)} ${eur(k.bedrag)}`).join(', ')})` : ''}` : 'geen'],
       ['Netto', eur(a.netto)],
+      ...(a.diensten ?? []).map((d) => [`Dienst: ${d.dienst}`, `${eur(d.bedrag)} × ${d.deel_pct}% (${dienstRol(d)})`] as [string, string]),
       ['Marco', `${rol}: ${a.deel_pct}%`],
       ...(a.verloop === 'stopgezet' ? [['Verloop', `vroegtijdig stopgezet, ${eur(a.betaald_bij_stop)} betaald`] as [string, string]] : []),
       ...(a.verloop === 'niet_betaler' ? [['Verloop', 'niet-betaler'] as [string, string]] : []),

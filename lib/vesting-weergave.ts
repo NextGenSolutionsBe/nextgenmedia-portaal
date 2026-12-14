@@ -5,7 +5,7 @@
  */
 
 import type { Akkoord, AkkoordStand, KostSoort, Registratie, Vennoot } from './vesting-akkoord'
-import type { Herkomst, LeadSoort } from './vesting'
+import type { DienstDeel, Herkomst, LeadSoort } from './vesting'
 import type { KandidaatContract } from './vesting-snel'
 
 export type AkkoordWeergave = { inhoud: Akkoord; tekst: string; stand: AkkoordStand; wijzigingen: string[] }
@@ -40,6 +40,8 @@ export type ContractWeergave = {
   lead_soort: LeadSoort | null
   /** Wat aangeduid is: outbound of een soort inbound; null = nog niet aangeduid (rekent als outbound). */
   herkomst: Herkomst | null
+  /** Opgesplitst per dienst (bedrag en rol van Marco per dienst); null = niet opgesplitst. */
+  verdeling: DienstDeel[] | null
   /** Klant vroeger gestopt: het vastgelegde bedrag dat meetelt en de beschrijving. */
   vast: number | null
   vastUitleg: string | null

@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { volgendNr, wamSchema, planTermijnSync, contractSchema, stelKoppelingenVoor, factuurUitRij, DIENSTEN, FREQUENTIES, herkomstVan, type Frequentie, type BestaandeTermijn, type Contract, type GekoppeldeFactuur } from '@/lib/vesting'
+import { volgendNr, wamSchema, planTermijnSync, contractSchema, stelKoppelingenVoor, factuurUitRij, DIENSTEN, FREQUENTIES, herkomstVan, controleerVerdeling, type Frequentie, type BestaandeTermijn, type Contract, type GekoppeldeFactuur } from '@/lib/vesting'
 import { inclFromExcl } from '@/lib/invoices'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
@@ -85,6 +85,12 @@ function velden(resource: Resource, b: Record<string, unknown>, bijAanmaak: bool
       const l = b.lead_soort === null || b.lead_soort === '' ? null : herkomstVan(b.lead_soort)
       if (b.lead_soort && !l) return { rij, fout: 'Onbekende soort lead.' }
       rij.lead_soort = l
+    }
+    if (heeft('verdeling')) {
+      // Opgesplitst per dienst: bedrag en rol van Marco per dienst. Leeg = niet opgesplitst.
+      const v = controleerVerdeling(b.verdeling)
+      if (v.fout) return { rij, fout: v.fout }
+      rij.verdeling = v.verdeling
     }
     if (heeft('meetellend_vast')) {
       // Klant vroeger gestopt: het bedrag dat effectief meetelt, altijd met een beschrijving.
@@ -632,7 +638,7 @@ async function patchMetAkkoord(req: NextRequest) {
         if ((count ?? 0) > 0) delete rij.uitgesloten_kosten
       }
       ;({ error } = await admin.from(TABEL[resource]).update(rij).eq('id', id))
-      if (error && /toerekening_pct|contract_id|betaald_bij_stop|lead_soort|meetellend_vast|meetellend_uitleg/.test(error.message)) throw new Error('De databank is nog niet bijgewerkt voor deze velden.')
+      if (error && /toerekening_pct|contract_id|betaald_bij_stop|lead_soort|meetellend_vast|meetellend_uitleg|verdeling/.test(error.message)) throw new Error('De databank is nog niet bijgewerkt voor deze velden.')
       if (!error && resource === 'wam') await synchroniseerTermijnen(admin, id, oudeWam)
       if (!error && resource === 'contract') await synchroniseerContractTermijnen(admin, id, oudContract)
     }

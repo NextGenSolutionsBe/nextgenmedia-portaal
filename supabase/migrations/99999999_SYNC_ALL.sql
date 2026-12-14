@@ -10947,3 +10947,8 @@ create policy "remote kanaal schrijven" on realtime.messages for insert to authe
 insert into storage.buckets (id, name, public, file_size_limit)
 values ('remote-agent-releases', 'remote-agent-releases', false, 524288000)
 on conflict (id) do nothing;
+
+-- ── Vesting: contract opsplitsen per dienst (14 dec 2026) ───────────────────
+-- Per dienst het bedrag en wat Marco deed (afspraak, closing of een eigen %).
+-- Leeg = niet opgesplitst; alles rekent dan zoals vroeger.
+alter table public.vesting_contracten add column if not exists verdeling jsonb;
