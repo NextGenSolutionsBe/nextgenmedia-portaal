@@ -131,11 +131,11 @@ export function BelLinks({ telefoon, groot = false, onBel }: { telefoon: string 
   const nummers = telefoonNummers(telefoon)
   if (!nummers.length) return telefoon ? <span className="text-sm text-gray-700">{telefoon}</span> : <span className="text-sm text-gray-400">Geen nummer</span>
   return (
-    <span className={cn('flex flex-wrap', groot ? 'gap-2' : 'gap-1')}>
+    <span className={cn('flex', groot ? 'flex-col sm:flex-row sm:flex-wrap gap-2' : 'flex-wrap gap-1')}>
       {nummers.map((n) => (
         <a key={n.tel} href={`tel:${n.tel}`} onClick={(e) => { e.stopPropagation(); onBel?.() }}
-          className={cn(groot ? 'btn-primary text-base px-5 py-2.5' : 'inline-flex items-center gap-1 text-sm text-gray-900 underline-offset-2 hover:underline whitespace-nowrap', focusRing)}>
-          <Phone className={groot ? 'h-4 w-4' : 'h-3.5 w-3.5 text-gray-500'} />{n.weergave}
+          className={cn(groot ? 'btn-primary w-full sm:w-auto justify-center text-lg sm:text-base px-5 py-4 sm:py-2.5 tabular-nums' : 'inline-flex items-center gap-1 text-sm text-gray-900 underline-offset-2 hover:underline whitespace-nowrap', focusRing)}>
+          <Phone className={groot ? 'h-5 w-5 sm:h-4 sm:w-4' : 'h-3.5 w-3.5 text-gray-500'} />{n.weergave}
         </a>
       ))}
     </span>
