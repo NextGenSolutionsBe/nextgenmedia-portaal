@@ -208,11 +208,13 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
     belLeadId?: string
     /** Altijd gekozen bij een afspraak uit een bellijst: de Pipeline van dit bedrijf. */
     belBedrijf?: 'nextgenmedia' | 'nextgensolutions'
+    /** Naam van de lead, voor de keuze "Kaart in de Pipeline". */
+    belNaam?: string
   }
   /** Vlak vóór het opslaan opnieuw nagaan of het moment nog vrij is (Calendar). */
   controleerVrij?: boolean
   /** `mail`: na het inplannen meteen de persoonlijke mail aan de genodigden openen (9 dec 2026). */
-  onSluit: () => void; onKlaar: (m: Meeting, melding: string, extra?: { mail: boolean }) => void; onOpen: (id: string) => void
+  onSluit: () => void; onKlaar: (m: Meeting, melding: string, extra?: { mail: boolean; belKaart?: boolean }) => void; onOpen: (id: string) => void
 }) {
   const [sleutel] = useState(nieuweSleutel)
   const [stap, setStap] = useState<'invullen' | 'controle'>('invullen')
@@ -268,6 +270,9 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   const [pipeline, setPipeline] = useState<{ keuze: PipelineKeuze | null; fout: string | null }>({ keuze: null, fout: null })
   const [pipelineFout, setPipelineFout] = useState(false)
   const [gemaakteKaart, setGemaakteKaart] = useState<string | null>(null)
+  // Vanuit een bellijst (Verkoop): na het inplannen een kaart in de Pipeline van het gekozen bedrijf (standaard aan).
+  const metBelKaart = !bestaand && !!voorinvul?.belLeadId
+  const [belKaart, setBelKaart] = useState(true)
   const [herinnering, setHerinnering] = useState(bestaand?.herinnering_aan ?? true)
   const [vorm, setVorm] = useState<'online' | 'locatie'>(bestaand ? (bestaand.vorm === 'locatie' ? 'locatie' : 'online') : voorinvul?.vorm ?? (soort === 'algemeen' ? 'locatie' : 'online'))
   const [locatie, setLocatie] = useState(bestaand?.locatie ?? voorinvul?.locatie ?? (soort === 'algemeen' ? KANTOOR.adres : ''))
@@ -371,7 +376,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
         setBezig(false); return
       }
     }
-    const koppel = { client_id: clientId || null, project_id: kaartId ?? (projectId || null), clickup_item: clickupItem.trim(), meeting_soort: clientId && sparren ? 'sparren' : null, ...(!bestaand && voorinvul?.ngsDealId ? { ngs_deal_id: voorinvul.ngsDealId } : {}), ...(!bestaand && voorinvul?.ngsWorkflowId ? { ngs_workflow_id: voorinvul.ngsWorkflowId } : {}), ...(!bestaand && voorinvul?.belLeadId ? { bel_lead_id: voorinvul.belLeadId, bel_bedrijf: voorinvul.belBedrijf ?? null } : {}), ...(metLijst ? { ag_lijst_id: agLijst } : {}) }
+    const koppel = { client_id: clientId || null, project_id: kaartId ?? (projectId || null), clickup_item: clickupItem.trim(), meeting_soort: clientId && sparren ? 'sparren' : null, ...(!bestaand && voorinvul?.ngsDealId ? { ngs_deal_id: voorinvul.ngsDealId } : {}), ...(!bestaand && voorinvul?.ngsWorkflowId ? { ngs_workflow_id: voorinvul.ngsWorkflowId } : {}), ...(!bestaand && voorinvul?.belLeadId ? { bel_lead_id: voorinvul.belLeadId, bel_bedrijf: voorinvul.belBedrijf ?? null, bel_kaart: belKaart } : {}), ...(metLijst ? { ag_lijst_id: agLijst } : {}) }
     try {
       if (bestaand) {
         const j = await api<{ meeting: Meeting; ongewijzigd?: boolean; herinneringFout?: string | null; googleFout?: string | null }>(`/api/admin/meetings/${bestaand.id}`, { method: 'PATCH', body: JSON.stringify({ actie: 'wijzig', ...invoer, ...koppel, controleer_vrij: !!controleerVrij, toch_conflict: tochConflict }) })
@@ -381,7 +386,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
         const j = await api<{ meeting: Meeting; herhaald?: boolean; herinneringFout?: string | null }>('/api/admin/meetings', {
           method: 'POST', body: JSON.stringify({ aanvraag_sleutel: sleutel, agenda_id: agendaId, organisator_naam: organisator, toch_inplannen: tochInplannen, controleer_vrij: !!controleerVrij, toch_conflict: tochConflict, ...invoer, ...koppel }),
         })
-        onKlaar(j.meeting, j.herhaald ? 'Deze meeting stond al ingepland.' : j.herinneringFout ? `Ingepland, maar de herinnering kon niet gepland worden: ${j.herinneringFout}` : j.meeting.uitnodiging_via === 'app' && j.meeting.uitnodiging_status === 'mislukt' ? `Ingepland, maar de uitnodiging is niet vertrokken: ${j.meeting.uitnodiging_fout ?? 'onbekende fout'}` : !(j.meeting.klant_ontvangers ?? []).length ? 'Meeting ingepland. Er staat niemand bij de genodigden, dus niemand kreeg een uitnodiging.' : j.meeting.uitnodiging_via === 'app' ? `Meeting ingepland. De uitnodiging ging per mail naar ${(j.meeting.uitnodiging_naar ?? []).join(', ') || 'de genodigden'}.` : 'Meeting ingepland. Google stuurt de uitnodiging.', { mail: mailErna && !j.herhaald })
+        onKlaar(j.meeting, j.herhaald ? 'Deze meeting stond al ingepland.' : j.herinneringFout ? `Ingepland, maar de herinnering kon niet gepland worden: ${j.herinneringFout}` : j.meeting.uitnodiging_via === 'app' && j.meeting.uitnodiging_status === 'mislukt' ? `Ingepland, maar de uitnodiging is niet vertrokken: ${j.meeting.uitnodiging_fout ?? 'onbekende fout'}` : !(j.meeting.klant_ontvangers ?? []).length ? 'Meeting ingepland. Er staat niemand bij de genodigden, dus niemand kreeg een uitnodiging.' : j.meeting.uitnodiging_via === 'app' ? `Meeting ingepland. De uitnodiging ging per mail naar ${(j.meeting.uitnodiging_naar ?? []).join(', ') || 'de genodigden'}.` : 'Meeting ingepland. Google stuurt de uitnodiging.', { mail: mailErna && !j.herhaald, belKaart })
       }
     } catch (e) {
       if (e instanceof ApiFout && e.status === 409 && e.data.bestaand) { setDubbel(e.data.bestaand as Meeting); return }
@@ -568,6 +573,16 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
             onAan: (a) => { setPipelineAan(a); if (!a) setPipelineFout(false) },
           })}
         </>
+      )}
+
+      {metBelKaart && (
+        <label className="flex items-start gap-2.5 rounded-xl border border-gray-200 p-3 cursor-pointer">
+          <input type="checkbox" className="mt-0.5 h-4 w-4" checked={belKaart} onChange={(e) => setBelKaart(e.target.checked)} />
+          <span className="text-sm">
+            <span className="font-medium">Kaart in de Pipeline{voorinvul?.belBedrijf ? ` van ${voorinvul.belBedrijf === 'nextgensolutions' ? 'NextGenSolutions' : 'NextGenMedia'}` : ''}</span>
+            <span className="block text-xs text-gray-500">{voorinvul?.belNaam ?? 'De lead'} komt in Afspraak, met de meeting eraan. Zo telt een getekend contract als geclosed.</span>
+          </span>
+        </label>
       )}
 
       <Personen label={soort === 'algemeen' || soort === 'afspraak' ? 'Met wie?' : 'Genodigden'} rijen={genodigden} zet={setGenodigden}

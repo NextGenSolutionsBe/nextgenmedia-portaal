@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { CalendarCheck, Clock, Loader2, Phone, PhoneOff, Trophy } from 'lucide-react'
-import { MAANDEN, urenTekst } from '@/lib/bellijsten/model'
+import { duurTekst } from '@/lib/bellijsten/model'
 import type { StatsAntwoord } from '@/lib/bellijsten/server'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { cn } from '@/lib/utils'
@@ -40,8 +40,7 @@ export function StatistiekenClient() {
   useEffect(() => { laad() }, [laad])
 
   const t = data?.totaal
-  const periode = data ? (data.maand ? `${MAANDEN[data.maand - 1]} ${data.jaar}` : String(data.jaar)) : ''
-  const nogNiet = data ? new Date().toISOString().slice(0, 10) < data.start : false
+  const periode = data?.periode ?? ''
   const metGeld = data?.waardePerPersoon !== null && data?.waardePerPersoon !== undefined
 
   return (
@@ -49,7 +48,7 @@ export function StatistiekenClient() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-semibold">Verkoopstatistieken</h1>
-          <p className="text-sm text-gray-500">Cold calling, telt vanaf 1 januari 2027.</p>
+          <p className="text-sm text-gray-500">Cold calling per jaar. December 2026 telt mee bij 2027.</p>
         </div>
         <Link href="/admin/bellijsten" className="btn-secondary"><Phone className="h-4 w-4" />Bellijsten</Link>
       </div>
@@ -57,12 +56,12 @@ export function StatistiekenClient() {
       <div className="flex flex-wrap items-center gap-2">
         <div className="tab-strook" role="tablist" aria-label="Jaar">
           {(data?.jaren ?? (jaar ? [jaar] : [])).map((j) => (
-            <button key={j} type="button" role="tab" aria-selected={jaar === j} onClick={() => setJaar(j)} className="tab-pil">{j}</button>
+            <button key={j} type="button" role="tab" aria-selected={jaar === j} onClick={() => { setJaar(j); setMaand(0) }} className="tab-pil">{j}</button>
           ))}
         </div>
         <select className="input-base w-auto py-2 text-sm" value={maand} onChange={(e) => setMaand(Number(e.target.value))} aria-label="Maand">
           <option value={0}>Heel het jaar</option>
-          {MAANDEN.map((m, i) => <option key={m} value={i + 1}>{m.charAt(0).toUpperCase() + m.slice(1)}</option>)}
+          {(data?.maanden ?? []).map((m) => <option key={m.waarde} value={m.waarde}>{m.label}</option>)}
         </select>
         <select className="input-base w-auto py-2 text-sm" value={persoon} onChange={(e) => setPersoon(e.target.value)} aria-label="Wie">
           <option value="">Iedereen</option>
@@ -75,14 +74,12 @@ export function StatistiekenClient() {
       {!data && !fout && <div className="py-16 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>}
       {data && t && (
         <>
-          {nogNiet && <div className="card-base text-sm text-gray-600">De cijfers beginnen op 1 januari 2027. Tot dan blijft alles op nul.</div>}
-
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-            <Tegel icoon={Clock} titel="Uren gebeld" periode={periode} cijfer={urenTekst(t.seconden)} sub="met de belklok" />
-            <Tegel icoon={Phone} titel="Cold calls" periode={periode} cijfer={String(t.belletjes)} sub={`${t.gebeld} bedrijven`} />
-            <Tegel icoon={CalendarCheck} titel="Afspraken gezet" periode={periode} cijfer={String(t.afspraken)} />
-            <Tegel icoon={PhoneOff} titel="Geen hit" periode={periode} cijfer={String(t.geenHit)} sub={`${t.nietOpgenomen} niet opgenomen · ${t.geenInteresse} geen interesse · ${t.terugbellen} terugbellen`} />
-            <Tegel icoon={Trophy} titel="Geclosed" periode={periode} cijfer={String(t.gewonnen)} sub={`${t.lopend} lopen nog · ${t.verloren} verloren`} />
+            <Tegel icoon={Clock} titel="Uren gebeld" periode={periode} cijfer={duurTekst(t.seconden)} sub="met de belklok" />
+            <Tegel icoon={Phone} titel="Cold calls" periode={periode} cijfer={String(t.belletjes)} sub={`${t.terugbellen} later terugbellen · ${t.nietOpgenomen} niet opgenomen (telt niet)`} />
+            <Tegel icoon={CalendarCheck} titel="Afspraken gezet" periode={periode} cijfer={String(t.afspraken)} sub="ingepland in de agenda" />
+            <Tegel icoon={PhoneOff} titel="Geen hit" periode={periode} cijfer={String(t.geenHit)} sub={`${t.geenInteresse} geen interesse · ${t.verloren} afspraak zonder resultaat`} />
+            <Tegel icoon={Trophy} titel="Geclosed" periode={periode} cijfer={String(t.gewonnen)} sub={`contract getekend · ${t.lopend} lopen nog`} />
           </div>
 
           <div className="card-base grid grid-cols-2 sm:grid-cols-3 gap-4">
@@ -108,7 +105,7 @@ export function StatistiekenClient() {
                     {data.perPersoon.map((p) => (
                       <tr key={p.sleutel}>
                         <td className="table-td"><span className="inline-flex items-center gap-2"><PersoonFoto naam={p.naam} maat={26} />{p.naam}</span></td>
-                        <td className="table-td text-right tabular-nums">{urenTekst(p.seconden)}</td>
+                        <td className="table-td text-right tabular-nums whitespace-nowrap">{duurTekst(p.seconden)}</td>
                         <td className="table-td text-right tabular-nums">{p.belletjes}</td>
                         <td className="table-td text-right tabular-nums font-semibold">{p.afspraken}</td>
                         <td className="table-td text-right tabular-nums">{p.geenHit}</td>

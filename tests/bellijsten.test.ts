@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import {
   koppelKolommen, leadsUitTabel, leadUitRij, sleutelsVan, webSleutel, telSleutel, naamSleutel, telefoonNummers, SleutelIndex, statusVan, nuTeBellen,
-  pastInFilter, sorteer, terugbelLabel, leesUur, statVenster, statJaren, leesJaar, leesMaand, klokSeconden, urenTekst, zonderNagekeken, isDubbelRef, controleerLijstNaam, standTekst, alGebeld, sorteerDubbels, leesCsv,
+  pastInFilter, sorteer, terugbelLabel, leesUur, statVenster, statJaren, leesJaar, leesMaand, klokSeconden, urenTekst, duurTekst, statMaanden, periodeNaam, leesUitkomst, leesDatum, voorbeeldBestand, zonderNagekeken, isDubbelRef, controleerLijstNaam, standTekst, alGebeld, sorteerDubbels, leesCsv,
   type BelLead,
 } from '../lib/bellijsten/model'
 import { verkoopStats, cijfersVan, kaartUitkomst, persoonSleutel, lifetimeWaarden, geclosedeKlanten, type StatLead, type StatNotitie } from '../lib/bellijsten/stats'
@@ -133,7 +133,7 @@ test('lijstnaam', () => {
   assert.equal(controleerLijstNaam('x').ok, false)
 })
 
-test('per jaar en maand, vanaf 1 januari 2027', () => {
+test('per jaar en maand, 2027 telt vanaf december 2026', () => {
   assert.deepEqual(statJaren('2026-12-15'), [2027])
   assert.deepEqual(statJaren('2028-03-01'), [2028, 2027])
   assert.equal(leesJaar('2026', '2026-12-15'), 2027)
@@ -141,7 +141,16 @@ test('per jaar en maand, vanaf 1 januari 2027', () => {
   assert.equal(leesJaar('abc', '2028-03-01'), 2028)
   assert.equal(leesMaand('3'), 3)
   assert.equal(leesMaand('13'), 0)
-  assert.deepEqual(statVenster(2027, 0), { van: '2027-01-01', tot: '2028-01-01' })
+  // December 2026 telt mee bij 2027 (op vraag, 15 dec 2026).
+  assert.deepEqual(statVenster(2027, 0), { van: '2026-12-01', tot: '2028-01-01' })
+  assert.deepEqual(statVenster(2027, -1), { van: '2026-12-01', tot: '2027-01-01' })
+  assert.deepEqual(statVenster(2028, 0), { van: '2028-01-01', tot: '2029-01-01' })
+  assert.equal(leesMaand('-1', 2027), -1)
+  assert.equal(leesMaand('-1', 2028), 0)
+  assert.equal(statMaanden(2027)[0].label, 'December 2026')
+  assert.equal(statMaanden(2028).length, 12)
+  assert.equal(periodeNaam(2027, -1), 'december 2026')
+  assert.equal(periodeNaam(2027, 3), 'maart 2027')
   assert.deepEqual(statVenster(2027, 2), { van: '2027-02-01', tot: '2027-03-01' })
   assert.deepEqual(statVenster(2027, 12), { van: '2027-12-01', tot: '2028-01-01' })
 })
@@ -157,6 +166,11 @@ test('belklok: geknipt tot de periode, een lopende klok telt tot nu, met de hand
   assert.equal(urenTekst(3 * 3600 + 25 * 60), '3u 25')
   assert.equal(urenTekst(45 * 60), '45 min')
   assert.equal(urenTekst(7200), '2u')
+  // Uren, minuten en seconden.
+  assert.equal(duurTekst(2 * 3600 + 5 * 60 + 9), '2u 05m 09s')
+  assert.equal(duurTekst(5 * 60 + 9), '5m 09s')
+  assert.equal(duurTekst(9), '9s')
+  assert.equal(duurTekst(0), '0s')
 })
 
 test('dubbels: nagekeken als geen duplicaat valt weg', () => {
@@ -167,16 +181,61 @@ test('dubbels: nagekeken als geen duplicaat valt weg', () => {
   assert.equal(isDubbelRef('lead:; drop table'), false)
 })
 
+test('import: status uit een bestaande lijst', () => {
+  assert.equal(leesUitkomst('Niet opgenomen'), 'niet_opgenomen')
+  assert.equal(leesUitkomst('voicemail ingesproken'), 'niet_opgenomen')
+  assert.equal(leesUitkomst('Geen interesse'), 'geen_interesse')
+  assert.equal(leesUitkomst('Niet geïnteresseerd'), 'geen_interesse')
+  assert.equal(leesUitkomst('geen afspraak'), 'geen_interesse')
+  assert.equal(leesUitkomst('Later terugbellen'), 'terugbellen')
+  assert.equal(leesUitkomst('Terugbellen'), 'terugbellen')
+  assert.equal(leesUitkomst('Callback'), 'terugbellen')
+  assert.equal(leesUitkomst('Afspraak vastgelegd'), 'afspraak')
+  assert.equal(leesUitkomst('Meeting ingepland'), 'afspraak')
+  assert.equal(leesUitkomst(''), null)
+  assert.equal(leesUitkomst('Te bellen'), null)
+  assert.equal(leesUitkomst('Mail gestuurd'), 'onbekend')
+})
+
+test('import: datums zoals ze in Excel of een csv staan', () => {
+  assert.equal(leesDatum('2026-12-10'), '2026-12-10')
+  assert.equal(leesDatum('10/12/2026'), '2026-12-10')
+  assert.equal(leesDatum('10-12-2026'), '2026-12-10')
+  assert.equal(leesDatum('10.12.26'), '2026-12-10')
+  assert.equal(leesDatum('5 januari 2027'), '2027-01-05')
+  assert.equal(leesDatum('di 5 jan 2027'), '2027-01-05')
+  assert.equal(leesDatum('46366'), '2026-12-10')
+  assert.equal(leesDatum('31/02/2027'), null)
+  assert.equal(leesDatum('morgen'), null)
+  assert.equal(leesDatum(''), null)
+})
+
+test('import: status, gebeld op, terugbellen op en gebeld door; onbekende status blijft bewaard', () => {
+  const t = leesCsv(voorbeeldBestand())
+  const keuze = koppelKolommen(t[0])
+  assert.deepEqual(keuze.slice(11), ['status', 'gebeld_op', 'terugbellen_op', 'door'])
+  const r = leadsUitTabel(t)
+  assert.equal(r.leads[0].uitkomst, undefined)
+  assert.equal(r.leads[1].uitkomst, 'terugbellen')
+  assert.equal(r.leads[1].gebeld_op, '2026-12-10')
+  assert.equal(r.leads[1].terugbellen_op, '2027-01-05')
+  assert.equal(r.leads[1].door, 'Marco')
+  const onbekend = leadUitRij(['Firma X', 'Mail gestuurd'], ['Bedrijf', 'Status'], ['naam', 'status'])!
+  assert.equal(onbekend.uitkomst, null)
+  assert.deepEqual(onbekend.extra, { Status: 'Mail gestuurd' })
+})
+
 console.log('\nVerkoop — statistieken\n')
 
 const not = (abm_id: string, uitkomst: string, door = 'Marco', door_id: string | null = 'u-marco'): StatNotitie => ({ abm_id, uitkomst, door, door_id, created_at: '2026-12-15T09:00:00Z' })
 const sl = (over: Partial<StatLead> & { id: string }): StatLead => ({ lijst_id: 'L', opdracht_id: null, geen_interesse_op: null, afspraak_op: null, meeting_id: null, opvolgen_op: null, opvolgen_door: null, opvolgen_door_id: null, ...over })
 
-test('belletjes, gesprekken, afspraakratio en closing rate', () => {
+test('cold calls: niet opgenomen telt niet; geen interesse, terugbellen en afspraak wel', () => {
   const leads = new Map([['a', sl({ id: 'a', opdracht_id: 'k1' })], ['b', sl({ id: 'b', opdracht_id: 'k2' })], ['c', sl({ id: 'c' })], ['d', sl({ id: 'd' })]])
   const kaarten = new Map([['k1', 'getekend'], ['k2', 'geen_interesse']])
   const c = cijfersVan([not('a', 'niet_opgenomen'), not('a', 'afspraak'), not('b', 'afspraak'), not('c', 'geen_interesse'), not('d', 'terugbellen')], leads, kaarten)
-  assert.equal(c.belletjes, 5)
+  // Niet opgenomen is geen cold call (definitie van 15 dec 2026, ronde 2).
+  assert.equal(c.belletjes, 4)
   assert.equal(c.gebeld, 4)
   assert.equal(c.nietOpgenomen, 1)
   assert.equal(c.gesprekken, 4)
@@ -221,7 +280,8 @@ test('geen hit en uren gebeld per persoon', () => {
     leads, kaarten: new Map(), lijsten: [], vandaag: VANDAAG,
     klok: [{ user_id: 'u-marco', naam: 'Marco', seconden: 3600 }, { user_id: 'u-marco', naam: 'Marco', seconden: 1800 }, { user_id: 'u-bram', naam: 'Bram', seconden: 600 }],
   })
-  assert.equal(s.totaal.geenHit, 3)
+  // Geen hit = geen interesse + afspraak zonder resultaat; terugbellen en niet opgenomen niet.
+  assert.equal(s.totaal.geenHit, 1)
   assert.equal(s.totaal.seconden, 6000)
   assert.equal(s.perPersoon.find((p) => p.naam === 'Marco')!.seconden, 5400)
   assert.equal(s.perPersoon.find((p) => p.naam === 'Bram')!.belletjes, 0)

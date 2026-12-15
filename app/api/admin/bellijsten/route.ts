@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { waitUntil } from '@vercel/functions'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { vastVoor } from '@/lib/bedrijven/afscherming-server'
@@ -38,6 +39,16 @@ export async function GET(req: NextRequest) {
     const vast = await vastVoor(p.userId)
     const sp = req.nextUrl.searchParams
     if (sp.get('klok') === '1') return NextResponse.json({ klok: await klokStand(admin, p.userId) })
+    // Eén lead, voor een afspraak vanuit de agenda (Afspraak vastleggen → agenda → vrij moment).
+    const leadId = sp.get('lead')
+    if (leadId) {
+      if (!UUID.test(leadId)) return NextResponse.json({ error: 'Ongeldige lead.' }, { status: 400 })
+      const l = await laadLead(admin, leadId, vast)
+      return NextResponse.json({
+        lead: { id: l.id, naam: l.naam, contactpersoon: l.contactpersoon, email: l.email, telefoon: l.telefoon, adres: l.adres, gemeente: l.gemeente, website: l.website },
+        lijst: l.lijst ? { id: l.lijst.id, naam: l.lijst.naam, bedrijf: l.lijst.bedrijf } : null,
+      })
+    }
     const notities = sp.get('notities')
     if (notities) {
       if (!UUID.test(notities)) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
@@ -47,8 +58,8 @@ export async function GET(req: NextRequest) {
     const lijst = sp.get('lijst')
     if (lijst) {
       if (!UUID.test(lijst)) return NextResponse.json({ error: 'Ongeldige lijst.' }, { status: 400 })
-      const [data, aanpassen, toevoegen] = await Promise.all([laadLijst(admin, lijst, vast), magIk('sales', 'aanpassen'), magIk('sales', 'toevoegen')])
-      return NextResponse.json({ ...data, vast, vandaag: brusselDag(), rechten: { aanpassen: !!aanpassen, toevoegen: !!toevoegen } })
+      const [data, aanpassen, toevoegen, agenda] = await Promise.all([laadLijst(admin, lijst, vast), magIk('sales', 'aanpassen'), magIk('sales', 'toevoegen'), magIk('agenda', 'bekijken')])
+      return NextResponse.json({ ...data, vast, vandaag: brusselDag(), rechten: { aanpassen: !!aanpassen, toevoegen: !!toevoegen, agenda: !!agenda } })
     }
     const [lijsten, toevoegen, aanpassen, verwijderen] = await Promise.all([laadLijsten(admin, vast), magIk('sales', 'toevoegen'), magIk('sales', 'aanpassen'), magIk('sales', 'verwijderen')])
     return NextResponse.json({ lijsten, vast, rechten: { toevoegen: !!toevoegen, aanpassen: !!aanpassen, verwijderen: !!verwijderen } })
@@ -125,8 +136,9 @@ export async function POST(req: NextRequest) {
       }
       if (ruw.length > MAX_RIJEN) return NextResponse.json({ error: `Hoogstens ${MAX_RIJEN} rijen per keer.` }, { status: 400 })
       const leads = ruw.map((r) => (r && typeof r === 'object' ? controleerLead(r as Record<string, unknown>) : null)).filter((l): l is NieuweLead => !!l)
-      const r = await importeer(admin, lijst, leads, ik, b.zonder_dubbels === true)
-      await logAudit({ action: 'bellijst.import', entityType: 'bellijst', entityId: lijstId, summary: `Bellijst "${lijst.naam}": ${r.toegevoegd} leads toegevoegd${r.overgeslagen ? `, ${r.overgeslagen} al in de lijst` : ''}`, actorUserId: p.userId, actorEmail: p.email, ...meta })
+      const r = await importeer(admin, lijst, leads, ik, b.zonder_dubbels === true, (w) => waitUntil(w))
+      const metStatus = Object.values(r.uitkomsten).reduce((x, y) => x + y, 0)
+      await logAudit({ action: 'bellijst.import', entityType: 'bellijst', entityId: lijstId, summary: `Bellijst "${lijst.naam}": ${r.toegevoegd} leads toegevoegd${metStatus ? ` (${metStatus} met een uitkomst)` : ''}${r.overgeslagen ? `, ${r.overgeslagen} al in de lijst` : ''}`, actorUserId: p.userId, actorEmail: p.email, ...meta })
       return NextResponse.json({ ok: true, ...r, ongeldig: ruw.length - leads.length })
     }
 
@@ -163,7 +175,7 @@ export async function POST(req: NextRequest) {
       const gekozen = isBelBedrijf(b.bedrijf) ? b.bedrijf : null
       if (!gekozen) return NextResponse.json({ error: 'Kies of de afspraak voor NextGenMedia of NextGenSolutions is.' }, { status: 400 })
       if (vast && gekozen !== vast) return NextResponse.json({ error: 'Kies je eigen bedrijf.' }, { status: 403 })
-      const r = await naAfspraak(admin, lead.id, meetingId, ik, vast, gekozen)
+      const r = await naAfspraak(admin, lead.id, meetingId, ik, vast, gekozen, b.kaart !== false)
       if (!r.al) await logAudit({ action: 'bellijst.afspraak', entityType: 'bellijst', entityId: lead.id, summary: `Afspraak gezet met ${lead.naam}${r.nieuweKaart ? ' (nieuwe kaart in de Pipeline)' : ''}`, actorUserId: p.userId, actorEmail: p.email, metadata: { meeting_id: meetingId, opdracht_id: r.opdrachtId }, ...meta })
       return NextResponse.json({ ok: true, ...r })
     }

@@ -154,7 +154,7 @@ export const isGesprek = (u: string | null | undefined) => !!u && u !== 'niet_op
 
 // ── Importeren (csv of Excel) ───────────────────────────────────────────────
 
-export type BelVeld = AbmVeld | 'adres' | 'postcode'
+export type BelVeld = AbmVeld | 'adres' | 'postcode' | 'status' | 'gebeld_op' | 'terugbellen_op' | 'door'
 /** Kolom van het bestand → veld, "extra" (bewaard bij de lead) of "negeer". */
 export type KolomKeuze = BelVeld | 'extra' | 'negeer'
 
@@ -169,6 +169,11 @@ export const BEL_KOLOMMEN: { veld: BelVeld; kop: string; namen: string[] }[] = [
   })),
   { veld: 'adres', kop: 'Adres', namen: ['adres', 'straat', 'straatnaam', 'straat en nummer', 'address', 'street', 'vestigingsadres'] },
   { veld: 'postcode', kop: 'Postcode', namen: ['postcode', 'post', 'zip', 'zipcode', 'postnummer'] },
+  // Wat er al gebeurde (bestaande lijsten importeren): de uitkomst, wanneer en door wie.
+  { veld: 'status', kop: 'Status (geen interesse, terugbellen, afspraak …)', namen: ['status', 'uitkomst', 'resultaat', 'stand', 'fase', 'result', 'outcome', 'callstatus', 'belstatus', 'stage'] },
+  { veld: 'gebeld_op', kop: 'Gebeld op', namen: ['gebeld op', 'datum gebeld', 'laatst gebeld', 'belddatum', 'datum', 'date', 'call date', 'gebeld', 'datum contact', 'laatste contact', 'afspraak op', 'datum afspraak'] },
+  { veld: 'terugbellen_op', kop: 'Terugbellen op', namen: ['terugbellen op', 'terugbeldatum', 'datum terugbellen', 'terugbellen', 'opvolgdatum', 'opvolgen op', 'callback', 'callback date', 'herbellen op', 'volgende actie'] },
+  { veld: 'door', kop: 'Gebeld door', namen: ['gebeld door', 'door', 'wie', 'setter', 'beller', 'caller', 'sales', 'medewerker', 'eigenaar lead', 'owner'] },
 ]
 
 const kopSleutel = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '')
@@ -192,6 +197,13 @@ export type NieuweLead = {
   notitie: string | null; extra: Record<string, string> | null
   /** Bij het importeren als "geen duplicaat" nagekeken. */
   geen_dubbel?: string[]
+  /** Bij het importeren van een bestaande lijst: wat er al gebeurde. */
+  uitkomst?: BelUitkomst | null
+  /** De status zoals hij in het bestand stond. */
+  status?: string | null
+  gebeld_op?: string | null
+  terugbellen_op?: string | null
+  door?: string | null
 }
 
 const netjes = (v: unknown, max: number): string | null => {
@@ -219,6 +231,10 @@ export function leadUitRij(rij: string[], koppen: string[], keuze: KolomKeuze[])
   const email = geldigeMail(netjes(v.email, 200)?.toLowerCase() ?? null)
   const btw = netjes(v.btw_nummer, 40)
   const gemeente = netjes([v.postcode, v.gemeente].filter(Boolean).join(' '), 120)
+  // Een status die we niet kennen gaat niet verloren: die blijft bij de overige gegevens.
+  const statusTekst = netjes(v.status, 120)
+  const uitkomst = statusTekst ? leesUitkomst(statusTekst) : null
+  if (statusTekst && uitkomst === 'onbekend' && Object.keys(extra).length < 30) extra.Status = statusTekst
   return {
     naam,
     contactpersoon: netjes(v.contactpersoon, 120),
@@ -232,6 +248,10 @@ export function leadUitRij(rij: string[], koppen: string[], keuze: KolomKeuze[])
     btw_nummer: btw ? (normalizeBtw(btw) || btw) : null,
     notitie: netjes(v.notitie, 2000),
     extra: Object.keys(extra).length ? extra : null,
+    ...(statusTekst || v.gebeld_op || v.terugbellen_op || v.door ? {
+      uitkomst: uitkomst === 'onbekend' ? null : uitkomst, status: statusTekst,
+      gebeld_op: leesDatum(v.gebeld_op), terugbellen_op: leesDatum(v.terugbellen_op), door: netjes(v.door, 120),
+    } : {}),
   }
 }
 
@@ -265,14 +285,72 @@ export function controleerLead(b: Record<string, unknown>): NieuweLead | null {
     btw_nummer: btw ? (normalizeBtw(btw) || btw) : null, notitie: netjes(b.notitie, 2000),
     extra: extra && Object.keys(extra).length ? extra : null,
     ...(Array.isArray(b.geen_dubbel) ? { geen_dubbel: b.geen_dubbel.filter(isDubbelRef).slice(0, 20) } : {}),
+    ...(b.uitkomst !== undefined || b.gebeld_op || b.terugbellen_op || b.door ? {
+      uitkomst: isBelUitkomst(b.uitkomst) ? b.uitkomst : null, status: netjes(b.status, 120),
+      gebeld_op: isDag(b.gebeld_op) ? b.gebeld_op : null,
+      terugbellen_op: isDag(b.terugbellen_op) ? b.terugbellen_op : null,
+      door: netjes(b.door, 120),
+    } : {}),
   }
+}
+
+// ── Status en datums uit een bestaande lijst ────────────────────────────────
+
+export const isBelUitkomst = (v: unknown): v is BelUitkomst => v === 'niet_opgenomen' || v === 'geen_interesse' || v === 'terugbellen' || v === 'afspraak'
+
+const zonderAccent = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim()
+
+/**
+ * De status uit een bestaande lijst: niet opgenomen, geen interesse, later
+ * terugbellen of afspraak; leeg of "te bellen" = nog te bellen (null);
+ * iets anders = onbekend (blijft te bellen, de tekst blijft bewaard).
+ */
+export function leesUitkomst(tekst: string | null | undefined): BelUitkomst | null | 'onbekend' {
+  const t = zonderAccent(String(tekst ?? ''))
+  if (!t || /^(-|x|nvt|n\/a|nieuw|new|open|todo|to do|te bellen|nog te bellen|nog niet gebeld|niet gebeld|bellen|to call)$/.test(t)) return null
+  if (/niet (op)?genomen|geen gehoor|geen antwoord|neemt niet op|nam niet op|no answer|not reached|onbereikbaar|voicemail|antwoordapparaat|ingesproken|bezet/.test(t)) return 'niet_opgenomen'
+  if (/geen interesse|geen intresse|niet geinteresseerd|niet interessant|geen afspraak|geen meeting|geen budget|geen nood|geen behoefte|not interested|afgewezen|weigert|verloren|lost|\bnee\b|\bneen\b|\bno\b|niet meer bellen|niet bellen|al een bureau|heeft al/.test(t)) return 'geen_interesse'
+  if (/afspraak|meeting|appointment|ingepland|demo|kennismaking|booked|gepland/.test(t)) return 'afspraak'
+  if (/terug ?bel|call ?back|later|opvolg|follow ?up|herbel|nog eens bellen|opnieuw bellen|interesse|geinteresseerd|interested|offerte|mail sturen|info sturen|stuur info/.test(t)) return 'terugbellen'
+  return 'onbekend'
+}
+
+const MAAND_NAMEN: Record<string, number> = {
+  jan: 1, januari: 1, january: 1, feb: 2, februari: 2, february: 2, mrt: 3, maa: 3, maart: 3, mar: 3, march: 3, apr: 4, april: 4,
+  mei: 5, may: 5, jun: 6, juni: 6, june: 6, jul: 7, juli: 7, july: 7, aug: 8, augustus: 8, august: 8, sep: 9, sept: 9, september: 9,
+  okt: 10, oct: 10, oktober: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
+}
+
+/** Een datum zoals hij in Excel of een csv staat, als JJJJ-MM-DD (of null). */
+export function leesDatum(v: unknown): string | null {
+  const t = zonderAccent(String(v ?? '')).replace(/[,]/g, ' ')
+  if (!t) return null
+  const geldig = (j: number, m: number, d: number) => {
+    if (j < 100) j += 2000
+    if (j < 2000 || j > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null
+    const x = new Date(Date.UTC(j, m - 1, d))
+    return x.getUTCMonth() === m - 1 ? `${j}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` : null
+  }
+  let m = t.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/)
+  if (m) return geldig(+m[1], +m[2], +m[3])
+  m = t.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/)
+  if (m) return geldig(+m[3], +m[2], +m[1])
+  m = t.match(/^(?:[a-z]+ )?(\d{1,2})\.? ([a-z]+)\.? (\d{2,4})/)
+  if (m && MAAND_NAMEN[m[2]]) return geldig(+m[3], MAAND_NAMEN[m[2]], +m[1])
+  // Een datum als getal uit Excel (dagen sinds 30 dec 1899).
+  if (/^\d{5}(\.\d+)?$/.test(t)) {
+    const n = Math.floor(Number(t))
+    if (n > 36000 && n < 73000) return new Date(Date.UTC(1899, 11, 30) + n * 86_400_000).toISOString().slice(0, 10)
+  }
+  return null
 }
 
 /** Het voorbeeldbestand (csv met puntkomma, opent zo in Excel). */
 export function voorbeeldBestand(): string {
-  const kop = ['Bedrijfsnaam', 'Verantwoordelijke', 'Functie', 'Telefoon', 'E-mail', 'Website', 'Adres', 'Postcode', 'Gemeente', 'Sector', 'Notitie']
-  const rij = ['Verzekeringen Peeters BV', 'Jan Peeters', 'Zaakvoerder', '011 22 33 44', 'info@peetersverzekeringen.be', 'peetersverzekeringen.be', 'Kempische Steenweg 10', '3500', 'Hasselt', 'Verzekeringen', '']
-  return `﻿${kop.join(';')}\n${rij.join(';')}\n`
+  const kop = ['Bedrijfsnaam', 'Verantwoordelijke', 'Functie', 'Telefoon', 'E-mail', 'Website', 'Adres', 'Postcode', 'Gemeente', 'Sector', 'Notitie', 'Status', 'Gebeld op', 'Terugbellen op', 'Gebeld door']
+  const rij = ['Verzekeringen Peeters BV', 'Jan Peeters', 'Zaakvoerder', '011 22 33 44', 'info@peetersverzekeringen.be', 'peetersverzekeringen.be', 'Kempische Steenweg 10', '3500', 'Hasselt', 'Verzekeringen', '', '', '', '', '']
+  const gebeld = ['Bakkerij Janssens', 'An Janssens', 'Zaakvoerder', '011 55 66 77', '', 'bakkerijjanssens.be', 'Markt 3', '3500', 'Hasselt', 'Bakkerij', 'Wil een voorstel na de zomer', 'Later terugbellen', '10/12/2026', '05/01/2027', 'Marco']
+  return `﻿${kop.join(';')}\n${rij.join(';')}\n${gebeld.join(';')}\n`
 }
 
 // ── Dubbels ─────────────────────────────────────────────────────────────────
@@ -386,16 +464,19 @@ export const alGebeld = (l: { geen_interesse_op?: string | null; afspraak_op?: s
 
 // ── Periode: jaar en maand, vanaf 1 januari 2027 ────────────────────────────
 
-/** De verkoopstatistieken tellen vanaf deze dag (Belgische tijd). */
-export const STAT_START = '2027-01-01'
+/**
+ * De verkoopstatistieken tellen vanaf deze dag (Belgische tijd). December 2026
+ * telt mee bij 2027 (we bellen nu al), daarna gewoon per kalenderjaar.
+ */
+export const STAT_START = '2026-12-01'
+export const EERSTE_JAAR = 2027
 export const MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december']
 
 /** Welke jaren te kiezen zijn: van 2027 tot dit jaar (en minstens 2027). */
 export function statJaren(vandaag: string): number[] {
-  const begin = Number(STAT_START.slice(0, 4))
-  const nu = Math.max(begin, Number(vandaag.slice(0, 4)))
+  const nu = Math.max(EERSTE_JAAR, Number(vandaag.slice(0, 4)))
   const uit: number[] = []
-  for (let j = nu; j >= begin; j--) uit.push(j)
+  for (let j = nu; j >= EERSTE_JAAR; j--) uit.push(j)
   return uit
 }
 
@@ -406,16 +487,31 @@ export function leesJaar(v: unknown, vandaag: string): number {
   return jaren.includes(n) ? n : jaren[0]
 }
 
-/** 0 = het hele jaar, 1–12 = die maand. */
-export function leesMaand(v: unknown): number {
+/** 0 = het hele jaar, 1–12 = die maand, -1 = december 2026 (enkel bij 2027). */
+export function leesMaand(v: unknown, jaar = EERSTE_JAAR): number {
   const n = Number(v)
+  if (n === -1) return jaar === EERSTE_JAAR ? -1 : 0
   return Number.isInteger(n) && n >= 0 && n <= 12 ? n : 0
+}
+
+/** De maanden van een jaar om te kiezen (bij 2027 ook december 2026). */
+export function statMaanden(jaar: number): { waarde: number; label: string }[] {
+  const uit = MAANDEN.map((m, i) => ({ waarde: i + 1, label: `${m.charAt(0).toUpperCase()}${m.slice(1)}` }))
+  return jaar === EERSTE_JAAR ? [{ waarde: -1, label: `December ${EERSTE_JAAR - 1}` }, ...uit] : uit
+}
+
+/** De naam van de periode: "2027 (vanaf december 2026)", "maart 2027", "december 2026". */
+export function periodeNaam(jaar: number, maand: number): string {
+  if (maand === -1) return `december ${EERSTE_JAAR - 1}`
+  if (maand) return `${MAANDEN[maand - 1]} ${jaar}`
+  return jaar === EERSTE_JAAR ? `${jaar} (vanaf december ${jaar - 1})` : String(jaar)
 }
 
 /** Van (inclusief) en tot (exclusief) als dagen; nooit vóór de start. */
 export function statVenster(jaar: number, maand: number): { van: string; tot: string } {
   const p2 = (n: number) => String(n).padStart(2, '0')
-  let van = maand ? `${jaar}-${p2(maand)}-01` : `${jaar}-01-01`
+  if (maand === -1) return { van: STAT_START, tot: `${EERSTE_JAAR}-01-01` }
+  let van = maand ? `${jaar}-${p2(maand)}-01` : (jaar === EERSTE_JAAR ? STAT_START : `${jaar}-01-01`)
   const tot = maand ? (maand === 12 ? `${jaar + 1}-01-01` : `${jaar}-${p2(maand + 1)}-01`) : `${jaar + 1}-01-01`
   if (van < STAT_START) van = STAT_START
   return { van, tot: tot < van ? van : tot }
@@ -430,6 +526,16 @@ export function klokSeconden(k: { start_op: string; eind_op: string | null; seco
   const echtEind = k.eind_op && k.seconden !== null && k.seconden !== undefined ? Math.min(eind, start + k.seconden * 1000) : eind
   const a = Math.max(start, vanMs), b = Math.min(echtEind, totMs)
   return b > a ? Math.round((b - a) / 1000) : 0
+}
+
+/** Uren, minuten en seconden: 2u 05m 09s, 5m 09s, 9s. */
+export function duurTekst(seconden: number): string {
+  const t = Math.max(0, Math.round(seconden))
+  const u = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60
+  const p2 = (n: number) => String(n).padStart(2, '0')
+  if (u) return `${u}u ${p2(m)}m ${p2(s)}s`
+  if (m) return `${m}m ${p2(s)}s`
+  return `${s}s`
 }
 
 /** 3u 25, 45 min, 0 min. */

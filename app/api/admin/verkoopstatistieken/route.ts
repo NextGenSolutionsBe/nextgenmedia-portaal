@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic'
 
 /**
  * Verkoopstatistieken (module verkoop_statistieken), enkel lezen.
- *  GET ?jaar=2027&maand=0..12&persoon=<sleutel>  (maand 0 = het hele jaar; telt vanaf 1 januari 2027)
+ *  GET ?jaar=2027&maand=-1..12&persoon=<sleutel>  (maand 0 = het hele jaar, -1 = december 2026; telt vanaf 1 december 2026, bij 2027)
  * Klantwaarde enkel voor wie de financiën mag zien.
  */
 export async function GET(req: NextRequest) {
@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
     if (!p) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const sp = req.nextUrl.searchParams
     const jaar = leesJaar(sp.get('jaar'), brusselDag())
-    const maand = leesMaand(sp.get('maand'))
+    const maand = leesMaand(sp.get('maand'), jaar)
     const persoon = (sp.get('persoon') ?? '').slice(0, 200) || null
     const [vast, geld] = await Promise.all([vastVoor(p.userId), magIk('finance', 'bekijken')])
     return NextResponse.json(await statistieken(createAdminSupabaseClient(), { jaar, maand, persoon, vast, metGeld: !!geld }))

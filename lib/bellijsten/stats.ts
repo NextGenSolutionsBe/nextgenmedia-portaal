@@ -17,26 +17,29 @@ export type StatLijst = { id: string; naam: string }
 export type Cijfers = {
   /** Uren gebeld volgens de belklok, in seconden. */
   seconden: number
+  /** Cold calls: geen interesse, later terugbellen of afspraak (wie opnam). Niet opgenomen telt niet. */
   belletjes: number
-  /** Belletjes zonder afspraak (niet opgenomen, geen interesse, terugbellen). */
+  /** Geen hit: geen interesse, plus afspraken die niets werden (kaart verloren). */
   geenHit: number
-  /** Verschillende bedrijven die gebeld werden. */
+  /** Verschillende bedrijven met een cold call. */
   gebeld: number
+  /** Niet opgenomen of voicemail (telt niet als cold call). */
   nietOpgenomen: number
-  /** Belletjes waarbij iemand opnam. */
+  /** Zelfde als belletjes (wie opnam). */
   gesprekken: number
   geenInteresse: number
   terugbellen: number
+  /** Afspraken: een meeting ingepland in de agenda. */
   afspraken: number
-  /** Afspraken ÷ gesprekken, in %. */
+  /** Afspraken ÷ cold calls, in %. */
   afspraakRatio: number | null
-  /** Afspraken ÷ belletjes, in %. */
+  /** Afspraken ÷ cold calls, in % (appointment setting rate). */
   afspraakPerBelletje: number | null
-  /** Van de afspraken: hoeveel kaarten in de Pipeline getekend of verder, verloren of nog lopend. */
+  /** Van de afspraken: geclosed (contract getekend), verloren of nog lopend. */
   gewonnen: number
   verloren: number
   lopend: number
-  /** Gewonnen ÷ afspraken, in %. */
+  /** Geclosed ÷ afspraken, in %. */
   closingRate: number | null
 }
 
@@ -64,28 +67,26 @@ export function cijfersVan(notities: StatNotitie[], leads: Map<string, StatLead>
   c.seconden = seconden
   const bedrijven = new Set<string>()
   const metAfspraak = new Set<string>()
-  let afspraakBelletjes = 0
   for (const n of notities) {
     if (!n.uitkomst) continue
+    if (!isGesprek(n.uitkomst)) { c.nietOpgenomen++; continue }
     c.belletjes++
-    if (n.uitkomst === 'afspraak') afspraakBelletjes++
+    c.gesprekken++
     bedrijven.add(n.abm_id)
-    if (n.uitkomst === 'niet_opgenomen' || n.uitkomst === 'voicemail') c.nietOpgenomen++
-    if (isGesprek(n.uitkomst)) c.gesprekken++
     if (n.uitkomst === 'geen_interesse') c.geenInteresse++
     if (n.uitkomst === 'terugbellen') c.terugbellen++
     if (n.uitkomst === 'afspraak') metAfspraak.add(n.abm_id)
   }
   c.gebeld = bedrijven.size
   c.afspraken = metAfspraak.size
-  c.geenHit = c.belletjes - afspraakBelletjes
   for (const id of metAfspraak) {
     const kaart = leads.get(id)?.opdracht_id
     const u = kaart ? kaartUitkomst(kaarten.get(kaart)) : 'lopend'
     c[u]++
   }
-  c.afspraakRatio = pct(c.afspraken, c.gesprekken)
-  c.afspraakPerBelletje = pct(c.afspraken, c.belletjes)
+  c.geenHit = c.geenInteresse + c.verloren
+  c.afspraakRatio = pct(c.afspraken, c.belletjes)
+  c.afspraakPerBelletje = c.afspraakRatio
   c.closingRate = pct(c.gewonnen, c.afspraken)
   return c
 }
