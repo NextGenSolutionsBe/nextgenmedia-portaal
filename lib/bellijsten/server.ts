@@ -39,7 +39,7 @@ export const LEAD_VELDEN = [
   'notitie', 'extra', 'bedrijf', 'geen_interesse_op', 'geen_interesse_door', 'geen_interesse_reden',
   'opvolgen_op', 'opvolgen_uur', 'opvolgen_notitie', 'opvolgen_door', 'opvolgen_door_id', 'terugbel_taak_id',
   'afspraak_op', 'afspraak_door', 'meeting_id', 'opdracht_id', 'client_id',
-  'gebeld_aantal', 'laatst_gebeld_op', 'laatst_gebeld_door', 'volgorde', 'created_at', 'geen_dubbel',
+  'gebeld_aantal', 'laatst_gebeld_op', 'laatst_gebeld_door', 'volgorde', 'created_at', 'geen_dubbel', 'gearchiveerd_op', 'gearchiveerd_door',
 ].join(', ')
 
 export class BelFout extends Error {
@@ -70,10 +70,10 @@ export async function wieBenIk(admin: Admin, p: { userId: string; email: string;
 
 // ── Lijsten ─────────────────────────────────────────────────────────────────
 
-export type Tellingen = { leads: number; teBellen: number; nuTeBellen: number; terugbellen: number; afspraak: number; prullenmand: number; gebeld: number }
+export type Tellingen = { leads: number; teBellen: number; nuTeBellen: number; terugbellen: number; afspraak: number; prullenmand: number; gebeld: number; archief: number }
 export type LijstMetTellingen = BelLijst & { tellingen: Tellingen }
 
-const LEEG: Tellingen = { leads: 0, teBellen: 0, nuTeBellen: 0, terugbellen: 0, afspraak: 0, prullenmand: 0, gebeld: 0 }
+const LEEG: Tellingen = { leads: 0, teBellen: 0, nuTeBellen: 0, terugbellen: 0, afspraak: 0, prullenmand: 0, gebeld: 0, archief: 0 }
 
 async function tellingen(admin: Admin, vandaag: string): Promise<Map<string, Tellingen>> {
   const { data, error } = await admin.rpc('abm_lijst_tellingen', { p_vandaag: vandaag })
@@ -83,7 +83,7 @@ async function tellingen(admin: Admin, vandaag: string): Promise<Map<string, Tel
     if (!r.lijst_id) continue
     m.set(String(r.lijst_id), {
       leads: Number(r.leads), teBellen: Number(r.te_bellen), nuTeBellen: Number(r.nu_te_bellen), terugbellen: Number(r.terugbellen),
-      afspraak: Number(r.afspraak), prullenmand: Number(r.prullenmand), gebeld: Number(r.gebeld),
+      afspraak: Number(r.afspraak), prullenmand: Number(r.prullenmand), gebeld: Number(r.gebeld), archief: Number(r.archief ?? 0),
     })
   }
   return m
@@ -199,7 +199,7 @@ async function oudeRefs(admin: Admin): Promise<Ref[]> {
   }
 }
 
-type AndereLead = Pick<BelLead, 'id' | 'lijst_id' | 'naam' | 'geen_interesse_op' | 'afspraak_op' | 'opvolgen_op' | 'opdracht_id' | 'gebeld_aantal'>
+type AndereLead = Pick<BelLead, 'id' | 'lijst_id' | 'naam' | 'geen_interesse_op' | 'afspraak_op' | 'opvolgen_op' | 'opdracht_id' | 'gebeld_aantal' | 'gearchiveerd_op'>
 
 /** Leads uit andere lijsten (of alle lijsten) met dezelfde sleutels, via de index in de databank. */
 async function andereLeads(admin: Admin, sleutels: Sleutels[], nietLijst: string | null): Promise<(AndereLead & { s: Sleutels })[]> {
@@ -212,6 +212,7 @@ async function andereLeads(admin: Admin, sleutels: Sleutels[], nietLijst: string
     id: String(r.id), lijst_id: (r.lijst_id as string | null) ?? null, naam: String(r.naam ?? ''),
     geen_interesse_op: (r.geen_interesse_op as string | null) ?? null, afspraak_op: (r.afspraak_op as string | null) ?? null,
     opvolgen_op: (r.opvolgen_op as string | null) ?? null, opdracht_id: (r.opdracht_id as string | null) ?? null, gebeld_aantal: Number(r.gebeld_aantal ?? 0),
+    gearchiveerd_op: (r.gearchiveerd_op as string | null) ?? null,
     s: { naam: (r.naam_sleutel as string | null) ?? null, web: (r.web_sleutel as string | null) ?? null, tel: (r.tel_sleutel as string | null) ?? null, mail: (r.mail_sleutel as string | null) ?? null, btw: (r.btw_sleutel as string | null) ?? null },
   }))
 }
@@ -648,6 +649,28 @@ export async function wijzigLead(admin: Admin, lead: BelLead, v: NieuweLead): Pr
   })
 }
 
+/**
+ * Archiveren (of terug uit het archief): de lead staat enkel nog bij Archief,
+ * blijft bestaan (geschiedenis, statistieken) en telt als duplicaat. Een open
+ * terugbeltaak in de agenda blijft staan. Enkel leads uit lijsten die je ziet.
+ */
+export async function archiveer(admin: Admin, ids: string[], ik: Ik, terug: boolean, vast: string | null): Promise<{ aantal: number }> {
+  const uniek = [...new Set(ids)].slice(0, 1000)
+  if (!uniek.length) return { aantal: 0 }
+  const { data, error } = await admin.from('abm_bedrijven').select('id, lijst_id').in('id', uniek).is('verwijderd_op', null)
+  if (error) throw new Error(error.message)
+  const rijen = (data ?? []) as { id: string; lijst_id: string | null }[]
+  if (rijen.some((r) => !r.lijst_id)) throw new BelFout('Enkel leads uit een bellijst.', 400)
+  // Elke lijst nakijken: wie aan één bedrijf vastzit, enkel lijsten van dat bedrijf.
+  for (const lijstId of new Set(rijen.map((r) => r.lijst_id as string))) await laadLijstRij(admin, lijstId, vast)
+  const velden = terug ? { gearchiveerd_op: null, gearchiveerd_door: null } : { gearchiveerd_op: nu(), gearchiveerd_door: ik.naam }
+  let q = admin.from('abm_bedrijven').update({ ...velden, updated_at: nu() }).in('id', rijen.map((r) => r.id))
+  q = terug ? q.not('gearchiveerd_op', 'is', null) : q.is('gearchiveerd_op', null)
+  const { error: e2 } = await q
+  if (e2) throw new Error(e2.message)
+  return { aantal: rijen.length }
+}
+
 /** Uit de lijst halen (bv. een dubbel). Blijft bewaard; terugzetten kan. */
 export async function weghalen(admin: Admin, lead: BelLead, terug: boolean): Promise<void> {
   await update(admin, lead.id, { verwijderd_op: terug ? null : nu(), verwijderd_reden: null })
@@ -771,7 +794,7 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
       ? alle<StatNotitie>((a, b) => admin.from('abm_notities').select('abm_id, uitkomst, door, door_id, created_at').not('uitkomst', 'is', null)
         .gte('created_at', vanTs).lt('created_at', totTs).order('created_at').order('id').range(a, b))
       : Promise.resolve([] as StatNotitie[]),
-    alle<StatLead>((a, b) => admin.from('abm_bedrijven').select('id, lijst_id, opdracht_id, geen_interesse_op, afspraak_op, meeting_id, opvolgen_op, opvolgen_door, opvolgen_door_id, bedrijf')
+    alle<StatLead>((a, b) => admin.from('abm_bedrijven').select('id, lijst_id, opdracht_id, geen_interesse_op, afspraak_op, meeting_id, opvolgen_op, opvolgen_door, opvolgen_door_id, bedrijf, gearchiveerd_op')
       .is('verwijderd_op', null).or('gebeld_aantal.gt.0,geen_interesse_op.not.is.null,afspraak_op.not.is.null,opvolgen_op.not.is.null,opdracht_id.not.is.null')
       .order('id').range(a, b)),
     admin.from('abm_lijsten').select('id, naam, bedrijf').is('verwijderd_op', null),

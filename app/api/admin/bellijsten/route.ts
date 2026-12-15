@@ -9,7 +9,7 @@ import { controleerLijstNaam, controleerLead, isBelBedrijf, isDag, leesUur, brus
 import {
   BelFout, wieBenIk, laadLijsten, laadLijst, laadLijstRij, laadLead, notitiesVan, maakLijst, wijzigLijst, verwijderLijst,
   controleerImport, importeer, nietOpgenomen, geenInteresse, terugInLijst, terugbellen, naAfspraak, notitie, wijzigLead, weghalen, ongedaan,
-  geenDubbel, welDubbel, klokStand, klokStart, klokStop,
+  geenDubbel, welDubbel, klokStand, klokStart, klokStop, archiveer,
 } from '@/lib/bellijsten/server'
 
 export const dynamic = 'force-dynamic'
@@ -29,6 +29,7 @@ const MAX_RIJEN = 1000
  *  POST { actie: 'lijst.nieuw' | 'lijst.wijzig' | 'lijst.weg', ... }
  *  POST { actie: 'controle', lijst_id, leads }  → mogelijke dubbels vóór het importeren (niets bewaard)
  *  POST { actie: 'import', lijst_id, leads, zonder_dubbels }
+ *  POST { actie: 'archiveer' | 'uit_archief', ids }  → blijft bestaan en telt als duplicaat
  *  POST { actie: 'niet_opgenomen' | 'geen_interesse' | 'terugbellen' | 'afspraak' | 'terug' | 'notitie' | 'wijzig' | 'weghalen' | 'herstel' | 'ongedaan', id, ... }
  */
 export async function GET(req: NextRequest) {
@@ -140,6 +141,17 @@ export async function POST(req: NextRequest) {
       const metStatus = Object.values(r.uitkomsten).reduce((x, y) => x + y, 0)
       await logAudit({ action: 'bellijst.import', entityType: 'bellijst', entityId: lijstId, summary: `Bellijst "${lijst.naam}": ${r.toegevoegd} leads toegevoegd${metStatus ? ` (${metStatus} met een uitkomst)` : ''}${r.overgeslagen ? `, ${r.overgeslagen} al in de lijst` : ''}`, actorUserId: p.userId, actorEmail: p.email, ...meta })
       return NextResponse.json({ ok: true, ...r, ongeldig: ruw.length - leads.length })
+    }
+
+    // ── Archiveren (één of meer leads) ──
+    if (actie === 'archiveer' || actie === 'uit_archief') {
+      const ids = Array.isArray(b.ids) ? b.ids.map(String).filter((x) => UUID.test(x)) : []
+      if (!ids.length) return NextResponse.json({ error: 'Kies minstens één lead.' }, { status: 400 })
+      if (ids.length > MAX_RIJEN) return NextResponse.json({ error: `Hoogstens ${MAX_RIJEN} leads per keer.` }, { status: 400 })
+      const terug = actie === 'uit_archief'
+      const r = await archiveer(admin, ids, ik, terug, vast)
+      await logAudit({ action: terug ? 'bellijst.uit_archief' : 'bellijst.archief', entityType: 'bellijst', entityId: ids[0], summary: `${r.aantal} ${r.aantal === 1 ? 'lead' : 'leads'} ${terug ? 'uit het archief gehaald' : 'gearchiveerd'}`, actorUserId: p.userId, actorEmail: p.email, ...meta })
+      return NextResponse.json({ ok: true, ...r })
     }
 
     // ── Acties op een lead ──

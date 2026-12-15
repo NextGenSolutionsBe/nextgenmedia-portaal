@@ -11,6 +11,7 @@ export type StatLead = {
   id: string; lijst_id: string | null; opdracht_id: string | null
   geen_interesse_op: string | null; afspraak_op: string | null; meeting_id: string | null; opvolgen_op: string | null
   opvolgen_door: string | null; opvolgen_door_id: string | null
+  gearchiveerd_op?: string | null
 }
 export type StatLijst = { id: string; naam: string }
 
@@ -135,7 +136,7 @@ export function verkoopStats(input: {
   }
   const open = new Map<string, { naam: string; aantal: number; teLaat: number }>()
   for (const l of input.leads) {
-    if (l.geen_interesse_op || l.afspraak_op || l.meeting_id || l.opdracht_id || !l.opvolgen_op) continue
+    if (l.gearchiveerd_op || l.geen_interesse_op || l.afspraak_op || l.meeting_id || l.opdracht_id || !l.opvolgen_op) continue
     const k = persoonSleutel(l.opvolgen_door_id, l.opvolgen_door)
     const o = open.get(k) ?? { naam: (l.opvolgen_door ?? '').trim() || 'Onbekend', aantal: 0, teLaat: 0 }
     o.aantal++
@@ -153,7 +154,7 @@ export function verkoopStats(input: {
   // Per lijst.
   const perLijst: LijstCijfers[] = input.lijsten.map((lijst) => {
     const ids = new Set(input.leads.filter((l) => l.lijst_id === lijst.id).map((l) => l.id))
-    const leadsHier = input.leads.filter((l) => l.lijst_id === lijst.id)
+    const leadsHier = input.leads.filter((l) => l.lijst_id === lijst.id && !l.gearchiveerd_op)
     const c = cijfersVan(notities.filter((n) => ids.has(n.abm_id)), leadMap, input.kaarten)
     const t = input.tellingen?.get(lijst.id)
     if (t) return { ...c, id: lijst.id, naam: lijst.naam, leads: t.leads, prullenmand: t.prullenmand, openTerugbellen: t.terugbellen, teBellen: t.teBellen }

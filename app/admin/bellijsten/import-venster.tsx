@@ -62,7 +62,7 @@ export function ImportVenster({ lijst, onSluit, onKlaar }: { lijst: Lijst; onSlu
       const naam = f.name.toLowerCase()
       let t: string[][]
       if (naam.endsWith('.xlsx')) { const { leesXlsx } = await import('@/lib/xlsx-lezen'); t = await leesXlsx(f) }
-      else if (naam.endsWith('.xls')) throw new Error('Dit is een oud Excel-bestand (.xls). Bewaar het in Excel als .xlsx of .csv.')
+      else if (naam.endsWith('.xls')) { const { leesXls } = await import('@/lib/xls-lezen'); t = await leesXls(f) }
       else t = leesCsv(await leesTekst(f))
       t = t.filter((r) => r.some((c) => String(c ?? '').trim()))
       if (t.length < 2) throw new Error('Er staan geen rijen in dit bestand (de eerste rij zijn de kolomnamen).')
@@ -123,7 +123,7 @@ export function ImportVenster({ lijst, onSluit, onKlaar }: { lijst: Lijst; onSlu
 
   return (
     <NaarBody>
-      <Modal breed titel={`Leads importeren in "${lijst.naam}"`} sub={bestand ?? 'Een csv- of Excel-bestand, één bedrijf per rij'} onSluit={stap === 'bezig' ? () => undefined : onSluit}
+      <Modal breed titel={`Leads importeren in "${lijst.naam}"`} sub={bestand ?? 'Een csv- of Excel-bestand (.xlsx of .xls), één bedrijf per rij'} onSluit={stap === 'bezig' ? () => undefined : onSluit}
         voet={
           stap === 'kolommen' ? <>
             <button type="button" onClick={() => setStap('kies')} className="btn-secondary">Ander bestand</button>
@@ -139,8 +139,8 @@ export function ImportVenster({ lijst, onSluit, onKlaar }: { lijst: Lijst; onSlu
               onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void kies(e.dataTransfer.files?.[0]) }}>
               {leest ? <Loader2 className="h-6 w-6 animate-spin text-gray-400" /> : <FileSpreadsheet className="h-8 w-8 text-gray-400" />}
               <span className="font-medium">Kies een bestand of sleep het hierheen</span>
-              <span className="text-xs text-gray-500">.csv of .xlsx · eerste rij = kolomnamen</span>
-              <input type="file" accept=".csv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="sr-only" onChange={(e) => void kies(e.target.files?.[0])} />
+              <span className="text-xs text-gray-500">.csv, .xlsx of .xls · eerste rij = kolomnamen</span>
+              <input type="file" accept=".csv,.txt,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" className="sr-only" onChange={(e) => void kies(e.target.files?.[0])} />
             </label>
             <p className="text-sm text-gray-600">Kolommen zoals bedrijfsnaam, verantwoordelijke, telefoon, e-mail, website, adres en gemeente worden vanzelf herkend. Andere kolommen bewaren we bij de lead.</p>
             <p className="text-sm text-gray-600">Al gebeld? Een kolom Status (niet opgenomen, geen interesse, later terugbellen, afspraak), Gebeld op, Terugbellen op en Gebeld door zet elke lead meteen goed.</p>

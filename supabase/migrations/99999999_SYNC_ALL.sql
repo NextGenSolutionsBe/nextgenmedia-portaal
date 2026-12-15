@@ -11055,3 +11055,47 @@ create table if not exists public.bel_klok (
 create unique index if not exists bel_klok_een_lopend on public.bel_klok(user_id) where eind_op is null;
 create index if not exists bel_klok_start_idx on public.bel_klok(start_op);
 alter table public.bel_klok enable row level security;
+
+-- Verkoop: leads archiveren (15 dec 2026). Een gearchiveerde lead blijft bestaan
+-- en telt als duplicaat, maar staat niet meer bij te bellen, terugbellen of afspraak.
+alter table public.abm_bedrijven add column if not exists gearchiveerd_op timestamptz;
+alter table public.abm_bedrijven add column if not exists gearchiveerd_door text;
+
+drop function if exists public.abm_lijst_tellingen(date);
+create function public.abm_lijst_tellingen(p_vandaag date)
+returns table(lijst_id uuid, leads bigint, te_bellen bigint, nu_te_bellen bigint, terugbellen bigint, afspraak bigint, prullenmand bigint, gebeld bigint, archief bigint)
+language sql stable set search_path = public as $$
+  select b.lijst_id,
+    count(*) filter (where b.gearchiveerd_op is null),
+    count(*) filter (where b.gearchiveerd_op is null and b.geen_interesse_op is null and b.afspraak_op is null and b.meeting_id is null and b.opdracht_id is null and b.opvolgen_op is null),
+    count(*) filter (where b.gearchiveerd_op is null and b.geen_interesse_op is null and b.afspraak_op is null and b.meeting_id is null and b.opdracht_id is null and (b.opvolgen_op is null or b.opvolgen_op <= p_vandaag)),
+    count(*) filter (where b.gearchiveerd_op is null and b.geen_interesse_op is null and b.afspraak_op is null and b.meeting_id is null and b.opdracht_id is null and b.opvolgen_op is not null),
+    count(*) filter (where b.gearchiveerd_op is null and b.geen_interesse_op is null and (b.afspraak_op is not null or b.meeting_id is not null or b.opdracht_id is not null)),
+    count(*) filter (where b.gearchiveerd_op is null and b.geen_interesse_op is not null),
+    count(*) filter (where b.gearchiveerd_op is null and (b.gebeld_aantal > 0 or b.geen_interesse_op is not null or b.afspraak_op is not null)),
+    count(*) filter (where b.gearchiveerd_op is not null)
+  from public.abm_bedrijven b where b.verwijderd_op is null group by b.lijst_id
+$$;
+revoke all on function public.abm_lijst_tellingen(date) from public, anon, authenticated;
+grant execute on function public.abm_lijst_tellingen(date) to service_role;
+
+-- Dubbels: gearchiveerde leads tellen mee (met hun datum, zodat de app "gearchiveerd" kan zeggen).
+drop function if exists public.abm_zoek_sleutels(text[], text[], text[], text[], text[], uuid);
+create function public.abm_zoek_sleutels(
+  p_naam text[], p_web text[], p_tel text[], p_mail text[], p_btw text[], p_niet_lijst uuid default null
+) returns table (
+  id uuid, lijst_id uuid, naam text, geen_interesse_op timestamptz, afspraak_op timestamptz, opvolgen_op date,
+  opdracht_id uuid, gebeld_aantal integer, laatst_gebeld_op timestamptz,
+  naam_sleutel text, web_sleutel text, tel_sleutel text, mail_sleutel text, btw_sleutel text, gearchiveerd_op timestamptz
+) language sql stable set search_path = public as $$
+  select b.id, b.lijst_id, b.naam, b.geen_interesse_op, b.afspraak_op, b.opvolgen_op, b.opdracht_id, b.gebeld_aantal, b.laatst_gebeld_op,
+         b.naam_sleutel, b.web_sleutel, b.tel_sleutel, b.mail_sleutel, b.btw_sleutel, b.gearchiveerd_op
+  from public.abm_bedrijven b
+  where b.verwijderd_op is null
+    and (p_niet_lijst is null or b.lijst_id is distinct from p_niet_lijst)
+    and (b.naam_sleutel = any(p_naam) or b.web_sleutel = any(p_web) or b.tel_sleutel = any(p_tel)
+         or b.mail_sleutel = any(p_mail) or b.btw_sleutel = any(p_btw))
+  limit 20000
+$$;
+revoke all on function public.abm_zoek_sleutels(text[], text[], text[], text[], text[], uuid) from public, anon, authenticated;
+grant execute on function public.abm_zoek_sleutels(text[], text[], text[], text[], text[], uuid) to service_role;
