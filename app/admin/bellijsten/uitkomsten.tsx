@@ -1,0 +1,159 @@
+'use client'
+
+import { useEffect, useMemo, useState } from 'react'
+import dynamic from 'next/dynamic'
+import { toast } from 'sonner'
+import { Loader2 } from 'lucide-react'
+import { INP } from '@/app/admin/instellingen/ui'
+import { Modal } from '@/app/admin/materiaal/dialogen'
+import { DicteerKnop } from '@/components/admin/dicteer-knop'
+import { snelleDatums } from '@/lib/sales/lead-taken'
+import { leesUur } from '@/lib/bellijsten/model'
+import type { Opties, Meeting } from '@/app/admin/meetings/meetings-client'
+import { api, post, ApiFout, focusRing, type Lead } from './gedeeld'
+import { cn } from '@/lib/utils'
+
+const PlanVenster = dynamic(() => import('@/app/admin/meetings/meetings-client').then((m) => m.PlanVenster), { ssr: false, loading: () => null })
+const DetailVenster = dynamic(() => import('@/app/admin/meetings/meetings-client').then((m) => m.DetailVenster), { ssr: false, loading: () => null })
+
+const lbl = 'block text-xs font-medium text-gray-700 mb-1'
+
+/** Niet opgenomen en geen interesse, met Ongedaan maken. */
+export function useUitkomsten(onVeranderd: () => void) {
+  const ongedaan = (lead: Lead, notitieId: string | null) => {
+    if (!notitieId) return
+    post({ actie: 'ongedaan', id: lead.id, notitie_id: notitieId })
+      .then(() => { toast.success('Ongedaan gemaakt.'); onVeranderd() })
+      .catch((e) => toast.error(e instanceof Error ? e.message : 'Ongedaan maken lukte niet.'))
+  }
+  return {
+    async nietOpgenomen(lead: Lead): Promise<boolean> {
+      try {
+        const r = await post<{ notitieId: string | null }>({ actie: 'niet_opgenomen', id: lead.id })
+        toast.success(`${lead.naam}: niet opgenomen. Blijft in de lijst.`, { action: { label: 'Ongedaan maken', onClick: () => ongedaan(lead, r.notitieId) } })
+        onVeranderd(); return true
+      } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren lukte niet.'); return false }
+    },
+    async geenInteresse(lead: Lead, reden: string): Promise<boolean> {
+      try {
+        const r = await post<{ notitieId: string | null }>({ actie: 'geen_interesse', id: lead.id, reden })
+        toast.success(`${lead.naam} staat in de prullenmand.`, { action: { label: 'Ongedaan maken', onClick: () => ongedaan(lead, r.notitieId) } })
+        onVeranderd(); return true
+      } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren lukte niet.'); return false }
+    },
+    async terugzetten(lead: Lead): Promise<boolean> {
+      try {
+        await post({ actie: 'terug', id: lead.id })
+        toast.success(`${lead.naam} staat terug in de lijst.`)
+        onVeranderd(); return true
+      } catch (e) { toast.error(e instanceof Error ? e.message : 'Terugzetten lukte niet.'); return false }
+    },
+  }
+}
+
+/** Geen interesse: de reden mag, hoeft niet. */
+export function GeenInteresseForm({ lead, onBevestig, onAnnuleer, compact = false }: { lead: Lead; onBevestig: (reden: string) => Promise<unknown>; onAnnuleer: () => void; compact?: boolean }) {
+  const [reden, setReden] = useState('')
+  const [bezig, setBezig] = useState(false)
+  const klaar = async () => { setBezig(true); await onBevestig(reden.trim()); setBezig(false) }
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); void klaar() }} className={cn('space-y-2', !compact && 'rounded-xl border border-red-100 bg-red-50/40 p-3')}>
+      <label className={lbl} htmlFor={`gi-${lead.id}`}>Waarom geen interesse? <span className="font-normal text-gray-500">(mag leeg)</span></label>
+      <input id={`gi-${lead.id}`} autoFocus className={INP} value={reden} maxLength={500} onChange={(e) => setReden(e.target.value)} placeholder="Bv. heeft al een bureau, te klein, geen budget"
+        onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onAnnuleer() } }} />
+      <div className="flex gap-2 justify-end">
+        <button type="button" onClick={onAnnuleer} className="btn-secondary">Annuleren</button>
+        <button type="submit" disabled={bezig} className="btn-danger">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Naar de prullenmand</button>
+      </div>
+    </form>
+  )
+}
+
+/** Later terugbellen: wanneer (snel te kiezen), eventueel een uur, en waarom. Er komt een taak in je agenda. */
+export function TerugbellenForm({ lead, vandaag, onKlaar, onAnnuleer, compact = false }: { lead: Lead; vandaag: string; onKlaar: () => void; onAnnuleer: () => void; compact?: boolean }) {
+  const keuzes = useMemo(() => [{ label: 'Vandaag', dag: vandaag }, ...snelleDatums(vandaag)], [vandaag])
+  const [datum, setDatum] = useState(keuzes[1]?.dag ?? vandaag)
+  const [uur, setUur] = useState('')
+  const [notitie, setNotitie] = useState('')
+  const [bezig, setBezig] = useState(false)
+  const uurOk = leesUur(uur) !== false
+  const bewaar = async () => {
+    if (!uurOk) { toast.error('Geen geldig uur (bv. 14:30).'); return }
+    setBezig(true)
+    try {
+      const r = await post<{ taakFout: string | null }>({ actie: 'terugbellen', id: lead.id, datum, uur, notitie })
+      if (r.taakFout) toast.error(`Bewaard, maar de taak in de agenda lukte niet: ${r.taakFout}`)
+      else toast.success(`Terugbellen staat in je agenda.`)
+      onKlaar()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren lukte niet.') }
+    setBezig(false)
+  }
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); void bewaar() }} className={cn('space-y-3', !compact && 'rounded-xl border border-blue-100 bg-blue-50/40 p-3')}
+      onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onAnnuleer() } }}>
+      <div>
+        <div className={lbl}>Wanneer terugbellen?</div>
+        <div className="flex flex-wrap gap-1.5">
+          {keuzes.map((k) => (
+            <button key={k.dag + k.label} type="button" onClick={() => setDatum(k.dag)}
+              className={cn('px-3 py-1.5 rounded-full text-xs border', datum === k.dag ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 hover:bg-gray-50', focusRing)}>{k.label}</button>
+          ))}
+          <input type="date" className={cn(INP, 'w-auto py-1 text-xs')} value={datum} min={vandaag} onChange={(e) => e.target.value && setDatum(e.target.value)} aria-label="Zelf een dag kiezen" />
+          <input className={cn(INP, 'w-24 py-1 text-xs', !uurOk && 'border-red-300')} value={uur} onChange={(e) => setUur(e.target.value)} placeholder="Uur (mag)" aria-label="Uur" />
+        </div>
+      </div>
+      <div>
+        <div className="flex items-center justify-between"><label className={lbl} htmlFor={`tb-${lead.id}`}>Waarom en wat moet er gebeuren?</label>
+          <DicteerKnop klein zet={(f) => setNotitie((n) => f(n))} context={lead.naam} /></div>
+        <textarea id={`tb-${lead.id}`} autoFocus className={cn(INP, 'min-h-[72px]')} value={notitie} maxLength={2000} onChange={(e) => setNotitie(e.target.value)}
+          placeholder="Bv. zaakvoerder is pas maandag terug, vragen naar de website" />
+      </div>
+      <div className="flex gap-2 justify-end">
+        <button type="button" onClick={onAnnuleer} className="btn-secondary">Annuleren</button>
+        <button type="submit" disabled={bezig} className="btn-primary">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Terugbellen in mijn agenda</button>
+      </div>
+    </form>
+  )
+}
+
+let optiesCache: Opties | null = null
+
+/**
+ * Afspraak vastleggen: het planvenster van de Meeting Inplanner, met het
+ * e-mailadres en de gegevens van de lead al ingevuld. Na het inplannen staat
+ * de lead op Afspraak en in de Pipeline (de server doet dat bij het inplannen;
+ * dit scherm vraagt het nog eens na, twee keer = één keer).
+ */
+export function AfspraakPlanner({ lead, agendaLijst, onSluit, onKlaar }: { lead: Lead; agendaLijst: string | null; onSluit: () => void; onKlaar: () => void }) {
+  const [opties, setOpties] = useState<Opties | null>(optiesCache)
+  const [detail, setDetail] = useState<{ id: string; mail: boolean } | null>(null)
+  useEffect(() => {
+    if (opties) return
+    api<Opties>('/api/admin/meetings?opties=1').then((o) => { optiesCache = o; setOpties(o) }).catch((e) => { toast.error(e instanceof Error ? e.message : 'De Meeting Inplanner kon niet laden.'); onSluit() })
+  }, [opties, onSluit])
+  if (!opties) return <Modal titel="Afspraak vastleggen" onSluit={onSluit}><div className="py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div></Modal>
+  const magMeetings = opties.rechten.meetings !== false
+  if (detail && magMeetings) {
+    return <DetailVenster id={detail.id} mailMeteen={detail.mail} opties={opties} onSluit={onKlaar} onVeranderd={() => undefined} onWijzig={() => onKlaar()} onAnnuleer={() => onKlaar()} />
+  }
+  const adres = [lead.adres, lead.gemeente].filter(Boolean).join(', ')
+  return (
+    <PlanVenster opties={opties} bestaand={null} soort="afspraak" controleerVrij
+      voorinvul={{
+        titel: `Kennismaking ${lead.naam}`, agLijst: agendaLijst, locatie: adres || null, belLeadId: lead.id,
+        genodigden: lead.email ? [{ naam: lead.contactpersoon ?? '', email: lead.email }] : undefined,
+      }}
+      onSluit={onSluit}
+      onOpen={(id) => (magMeetings ? setDetail({ id, mail: false }) : onSluit())}
+      onKlaar={async (m: Meeting, melding: string, extra?: { mail: boolean }) => {
+        try {
+          const r = await post<{ nieuweKaart: boolean }>({ actie: 'afspraak', id: lead.id, meeting_id: m.id })
+          toast.success(`${melding ? `${melding} ` : ''}${lead.naam} staat in de Pipeline in Afspraak${r.nieuweKaart ? ' (nieuwe kaart)' : ''}.`)
+        } catch (e) {
+          toast.error(`De afspraak staat in de agenda, maar de lead werd niet bijgewerkt: ${e instanceof ApiFout ? e.message : 'onbekende fout'}.`)
+        }
+        if (extra?.mail && magMeetings) setDetail({ id: m.id, mail: true })
+        else onKlaar()
+      }} />
+  )
+}

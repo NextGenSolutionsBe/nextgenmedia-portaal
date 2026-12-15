@@ -1,0 +1,247 @@
+'use client'
+
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
+import { AlertTriangle, CalendarCheck, CalendarClock, ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, MapPin, PhoneOff, RotateCcw, ThumbsDown, X } from 'lucide-react'
+import { NaarBody } from '@/components/admin/naar-body'
+import { statusVan, telefoonNummers, UITKOMST_LABEL } from '@/lib/bellijsten/model'
+import { api, BelLinks, DubbelControle, DubbelLijst, StandChip, datumUur, focusRing, hostVan, type Lead, type Lijst, type Rechten } from './gedeeld'
+import { useUitkomsten, GeenInteresseForm, TerugbellenForm, AfspraakPlanner } from './uitkomsten'
+import { BelKlok } from './belklok'
+import { cn } from '@/lib/utils'
+
+type Notitie = { id: string; soort: string; uitkomst: string | null; tekst: string | null; door: string | null; created_at: string }
+type Modus = null | 'geen' | 'terug' | 'afspraak' | 'dubbel'
+
+const isTypen = (t: EventTarget | null) => {
+  const el = t as HTMLElement | null
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)
+}
+
+/**
+ * Focus mode: één bedrijf tegelijk, alles erop en eraan, met sneltoetsen.
+ * De rij is een vaste momentopname van de lijst, zodat een gebelde lead op
+ * zijn plek blijft en ← terug kan.
+ */
+export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijst, rechten, onVeranderd, onSluit }: {
+  lijst: Lijst; leads: Lead[]; ids: string[]; start: number; vandaag: string; agendaLijst: string | null; rechten: Rechten
+  onVeranderd: () => void; onSluit: () => void
+}) {
+  const [i, setI] = useState(Math.min(Math.max(0, start), Math.max(0, ids.length - 1)))
+  const [modus, setModus] = useState<Modus>(null)
+  const [klaar, setKlaar] = useState(false)
+  const [notities, setNotities] = useState<Notitie[] | null>(null)
+  const perId = useMemo(() => new Map(leads.map((l) => [l.id, l])), [leads])
+  const lead = perId.get(ids[i]) ?? null
+  const u = useUitkomsten(onVeranderd)
+
+  const volgende = useCallback(() => {
+    setModus(null)
+    if (i >= ids.length - 1) setKlaar(true)
+    else setI(i + 1)
+  }, [i, ids.length])
+  const vorige = useCallback(() => { setModus(null); setKlaar(false); setI((x) => Math.max(0, x - 1)) }, [])
+
+  useEffect(() => {
+    if (!lead) return
+    setNotities(null)
+    let weg = false
+    api<{ notities: Notitie[] }>(`/api/admin/bellijsten?notities=${lead.id}`).then((r) => { if (!weg) setNotities(r.notities) }).catch(() => { if (!weg) setNotities([]) })
+    return () => { weg = true }
+  }, [lead?.id, lead?.gebeld_aantal, lead?.opvolgen_op]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Scrollen van de pagina eronder uit zolang focus mode open is.
+  useEffect(() => {
+    const oud = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { document.body.style.overflow = oud }
+  }, [])
+
+  const status = lead ? statusVan(lead) : null
+  const kan = rechten.aanpassen && (status === 'te_bellen' || status === 'terugbellen')
+
+  const nietOpgenomen = useCallback(async () => { if (lead && await u.nietOpgenomen(lead)) volgende() }, [lead, u, volgende])
+
+  useEffect(() => {
+    const toets = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || isTypen(e.target)) return
+      if (modus === 'afspraak' || modus === 'dubbel') return
+      const k = e.key.toLowerCase()
+      if (k === 'escape') { e.preventDefault(); if (modus) setModus(null); else onSluit(); return }
+      if (modus) return
+      if (k === 'arrowright' || k === 'j') { e.preventDefault(); volgende(); return }
+      if (k === 'arrowleft' || k === 'k') { e.preventDefault(); vorige(); return }
+      if (!lead || klaar) return
+      if (k === 'b') {
+        const n = telefoonNummers(lead.telefoon)[0]
+        if (n) { e.preventDefault(); window.location.href = `tel:${n.tel}` }
+        return
+      }
+      if (!kan) return
+      if (k === 'n') { e.preventDefault(); void nietOpgenomen() }
+      else if (k === 'g') { e.preventDefault(); setModus('geen') }
+      else if (k === 't') { e.preventDefault(); setModus('terug') }
+      else if (k === 'a') { e.preventDefault(); setModus('afspraak') }
+    }
+    window.addEventListener('keydown', toets)
+    return () => window.removeEventListener('keydown', toets)
+  }, [modus, lead, klaar, kan, volgende, vorige, onSluit, nietOpgenomen])
+
+  const extra = lead?.extra ? Object.entries(lead.extra).filter(([, v]) => v) : []
+  const adres = lead ? [lead.adres, lead.gemeente].filter(Boolean).join(', ') : ''
+
+  return (
+    <NaarBody>
+      <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto" role="dialog" aria-modal="true" aria-label={`Focus mode: ${lijst.naam}`}>
+        <div className="sticky top-0 z-10 border-b border-gray-200 bg-white/90 backdrop-blur">
+          <div className="max-w-4xl mx-auto px-4 py-3 flex flex-wrap items-center gap-3">
+            <div className="min-w-[10rem] flex-1">
+              <div className="label-mono">Focus mode</div>
+              <div className="font-semibold truncate">{lijst.naam}</div>
+            </div>
+            <BelKlok lijstId={lijst.id} klein />
+            <span className="text-sm tabular-nums text-gray-600">{Math.min(i + 1, ids.length)} / {ids.length}</span>
+            <button type="button" onClick={onSluit} className={cn('h-9 w-9 rounded-full hover:bg-gray-100 inline-flex items-center justify-center', focusRing)} aria-label="Focus mode sluiten (Esc)"><X className="h-5 w-5" /></button>
+          </div>
+          <div className="h-1 bg-gray-100"><div className="h-full bg-gray-900 transition-all" style={{ width: `${ids.length ? ((klaar ? ids.length : i) / ids.length) * 100 : 0}%` }} /></div>
+        </div>
+
+        <div className="max-w-4xl mx-auto px-4 py-6 space-y-4">
+          {klaar || !lead ? (
+            <div className="card-base text-center py-12 space-y-3">
+              <div className="text-xl font-semibold">{klaar ? 'Klaar met deze rij' : 'Deze lead staat niet meer in de lijst'}</div>
+              <p className="text-sm text-gray-500">{klaar ? 'Iedereen in deze rij is aan de beurt geweest.' : 'Ga verder met de volgende.'}</p>
+              <div className="flex justify-center gap-2">
+                <button type="button" onClick={vorige} className="btn-secondary"><ChevronLeft className="h-4 w-4" />Vorige</button>
+                {klaar ? <button type="button" onClick={onSluit} className="btn-primary">Terug naar de lijst</button> : <button type="button" onClick={volgende} className="btn-primary">Volgende<ChevronRight className="h-4 w-4" /></button>}
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="card-base space-y-4">
+                <div className="flex flex-wrap items-start gap-3">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-2xl sm:text-3xl font-bold leading-tight break-words">{lead.naam}</h2>
+                    <div className="text-sm text-gray-500 mt-1">{[lead.sector, lead.gemeente].filter(Boolean).join(' · ') || ' '}</div>
+                  </div>
+                  <StandChip lead={lead} vandaag={vandaag} />
+                </div>
+
+                {lead.dubbels.length > 0 && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 flex flex-wrap items-start gap-3">
+                    <AlertTriangle className="h-5 w-5 text-amber-500 shrink-0" fill="currentColor" stroke="white" strokeWidth={1.5} />
+                    <div className="flex-1 min-w-0"><div className="text-sm font-semibold text-amber-900 mb-1">Mogelijke duplicaat</div><DubbelLijst dubbels={lead.dubbels} /></div>
+                    {rechten.aanpassen && <button type="button" onClick={() => setModus('dubbel')} className="btn-secondary px-3 py-1.5 text-xs">Controleren</button>}
+                  </div>
+                )}
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <div className="label-mono">Verantwoordelijke</div>
+                    <div className="text-lg font-semibold">{lead.contactpersoon ?? <span className="text-gray-400 font-normal">Niet gekend</span>}</div>
+                    {lead.functie && <div className="text-sm text-gray-500">{lead.functie}</div>}
+                  </div>
+                  <div className="space-y-2">
+                    <div className="label-mono">Bellen <span className="normal-case tracking-normal text-gray-400">(B)</span></div>
+                    <BelLinks telefoon={lead.telefoon} groot />
+                  </div>
+                </div>
+
+                <div className="grid sm:grid-cols-3 gap-3 text-sm">
+                  <Gegeven icoon={<Mail className="h-4 w-4" />} label="E-mail">{lead.email ? <a href={`mailto:${lead.email}`} className="hover:underline break-all">{lead.email}</a> : null}</Gegeven>
+                  <Gegeven icoon={<ExternalLink className="h-4 w-4" />} label="Website">{lead.website ? <a href={lead.website} target="_blank" rel="noopener noreferrer" className="hover:underline break-all">{hostVan(lead.website)}</a> : null}</Gegeven>
+                  <Gegeven icoon={<MapPin className="h-4 w-4" />} label="Adres">{adres || null}</Gegeven>
+                </div>
+
+                {(lead.notitie || extra.length > 0 || lead.btw_nummer) && (
+                  <div className="rounded-xl bg-gray-50 p-3 space-y-1.5 text-sm">
+                    {lead.notitie && <p className="whitespace-pre-line">{lead.notitie}</p>}
+                    {lead.btw_nummer && <div><span className="text-gray-500">Btw-nummer:</span> {lead.btw_nummer}</div>}
+                    {extra.map(([k, v]) => <div key={k}><span className="text-gray-500">{k}:</span> {v}</div>)}
+                  </div>
+                )}
+              </div>
+
+              {/* Uitkomst */}
+              {kan && !modus && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <Knop toets="N" icoon={<PhoneOff className="h-5 w-5" />} label="Niet opgenomen" onClick={() => void nietOpgenomen()} />
+                  <Knop toets="G" icoon={<ThumbsDown className="h-5 w-5 text-red-600" />} label="Geen interesse" onClick={() => setModus('geen')} />
+                  <Knop toets="T" icoon={<CalendarClock className="h-5 w-5 text-blue-700" />} label="Later terugbellen" onClick={() => setModus('terug')} />
+                  <Knop toets="A" icoon={<CalendarCheck className="h-5 w-5 text-green-700" />} label="Afspraak vastleggen" onClick={() => setModus('afspraak')} hoofd />
+                </div>
+              )}
+              {modus === 'geen' && (
+                <GeenInteresseForm lead={lead} onAnnuleer={() => setModus(null)} onBevestig={async (reden) => { if (await u.geenInteresse(lead, reden)) volgende() }} />
+              )}
+              {modus === 'terug' && (
+                <TerugbellenForm lead={lead} vandaag={vandaag} onAnnuleer={() => setModus(null)} onKlaar={() => { onVeranderd(); volgende() }} />
+              )}
+              {status === 'geen_interesse' && rechten.aanpassen && (
+                <div className="card-base flex flex-wrap items-center gap-3">
+                  <div className="flex-1 text-sm">In de prullenmand{lead.geen_interesse_reden ? `: ${lead.geen_interesse_reden}` : ''}.</div>
+                  <button type="button" onClick={() => void u.terugzetten(lead)} className="btn-secondary"><RotateCcw className="h-4 w-4" />Terugzetten</button>
+                </div>
+              )}
+              {status === 'afspraak' && (
+                <div className="card-base flex flex-wrap items-center gap-3">
+                  <div className="flex-1 text-sm">Afspraak vastgelegd{lead.afspraak_door ? ` door ${lead.afspraak_door}` : ''}.</div>
+                  {lead.opdracht_id && <Link href={`/admin/opdrachten?opdracht=${lead.opdracht_id}`} className="btn-secondary">In de Pipeline</Link>}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2">
+                <button type="button" onClick={vorige} disabled={i === 0} className="btn-secondary"><ChevronLeft className="h-4 w-4" />Vorige</button>
+                <span className="hidden sm:block text-[11px] text-gray-400 text-center">← → bladeren · B bellen · N niet opgenomen · G geen interesse · T terugbellen · A afspraak · Esc sluiten</span>
+                <button type="button" onClick={volgende} className="btn-secondary">Volgende<ChevronRight className="h-4 w-4" /></button>
+              </div>
+
+              <div className="card-base">
+                <div className="label-mono mb-2">Geschiedenis</div>
+                {notities === null ? <Loader2 className="h-4 w-4 animate-spin text-gray-400" />
+                  : notities.length === 0 ? <p className="text-sm text-gray-500">Nog niet gebeld.</p>
+                  : (
+                    <ul className="space-y-2">
+                      {notities.map((n) => (
+                        <li key={n.id} className="text-sm">
+                          <span className="text-gray-500">{datumUur(n.created_at)}{n.door ? ` · ${n.door}` : ''}</span>
+                          {n.uitkomst && <span className="ml-2 status-badge bg-gray-100 text-gray-700">{UITKOMST_LABEL[n.uitkomst] ?? n.uitkomst}</span>}
+                          {n.tekst && <p className="whitespace-pre-line text-gray-800 mt-0.5">{n.tekst}</p>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+      {lead && modus === 'afspraak' && (
+        <AfspraakPlanner lead={lead} agendaLijst={agendaLijst} onSluit={() => setModus(null)} onKlaar={() => { onVeranderd(); volgende() }} />
+      )}
+      {lead && modus === 'dubbel' && (
+        <DubbelControle dubbels={lead.dubbels} lead={lead} onSluit={() => setModus(null)} onVeranderd={onVeranderd} />
+      )}
+    </NaarBody>
+  )
+}
+
+function Gegeven({ icoon, label, children }: { icoon: React.ReactNode; label: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-xl border border-gray-100 p-3 min-w-0">
+      <div className="flex items-center gap-1.5 text-xs text-gray-500 mb-0.5">{icoon}{label}</div>
+      <div className="font-medium text-gray-900 min-w-0">{children ?? <span className="text-gray-400 font-normal">—</span>}</div>
+    </div>
+  )
+}
+
+function Knop({ toets, icoon, label, onClick, hoofd = false }: { toets: string; icoon: React.ReactNode; label: string; onClick: () => void; hoofd?: boolean }) {
+  return (
+    <button type="button" onClick={onClick}
+      className={cn('rounded-2xl border p-3 sm:p-4 flex flex-col items-center gap-1.5 text-sm font-medium transition-colors', hoofd ? 'border-green-300 bg-green-50 hover:bg-green-100 text-green-900' : 'border-gray-200 bg-white hover:bg-gray-50', focusRing)}>
+      {icoon}
+      <span>{label}</span>
+      <kbd className="text-[10px] font-mono text-gray-500 border border-gray-200 rounded px-1.5">{toets}</kbd>
+    </button>
+  )
+}

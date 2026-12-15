@@ -46,7 +46,10 @@ export const ADMIN_MODULES: AdminModule[] = [
   { key: 'nextgensolutions', label: 'NextGenSolutions', prefixes: ['/admin/nextgensolutions', '/api/admin/nextgensolutions'] },
   // Levering van NextGenSolutions apart (28 nov 2026): wie bouwt (Uitvoerder Solutions) ziet geen pipeline, dealwaarden of omzet.
   { key: 'ngs_levering', label: 'NextGenSolutions: levering', prefixes: ['/admin/nextgensolutions/levering', '/api/admin/nextgensolutions/levering'] },
-  { key: 'sales',       label: 'Verkoop',              prefixes: ['/admin/sales', '/api/admin/sales'] },
+  // Verkoop (15 dec 2026): de bellijsten (koud bellen, focus mode, afspraken en terugbellen). De oude /admin/sales-routes horen er ook nog bij.
+  { key: 'sales',       label: 'Verkoop',              prefixes: ['/admin/sales', '/api/admin/sales', '/admin/bellijsten', '/api/admin/bellijsten'] },
+  // Verkoopstatistieken: belletjes, afspraken, terugbellen, appointment- en closing rate per persoon en per lijst.
+  { key: 'verkoop_statistieken', label: 'Verkoopstatistieken', prefixes: ['/admin/verkoopstatistieken', '/api/admin/verkoopstatistieken'] },
   { key: 'invoices',    label: 'Facturen',             prefixes: ['/admin/invoices', '/api/admin/invoices'] },
   { key: 'vesting',     label: 'Vesting',              prefixes: ['/admin/vesting', '/api/admin/vesting'] },
   { key: 'purchases',   label: 'Aankopen',             prefixes: ['/admin/purchases', '/api/admin/purchases'] },

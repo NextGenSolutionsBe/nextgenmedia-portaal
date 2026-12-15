@@ -15,6 +15,7 @@ import {
   Info, Camera, ClipboardList, BookOpen, CalendarDays, ShoppingCart, FileInput, Mail, Receipt, Newspaper, Rocket, CalendarClock, BarChart3, KanbanSquare,
   FolderUp, Settings, ClipboardPen, Contact, Timer, Video, Building2, FileSignature, ScrollText, Wallet, PackageCheck,
   CalendarRange, MonitorSmartphone,
+  PhoneCall,
 } from 'lucide-react'
 import { canSeeModule } from '@/lib/staff'
 import { DISABLED_MODULE_KEYS } from '@/lib/features'
@@ -75,6 +76,15 @@ const SECTIONS: NavSection[] = [
       { label: 'Klantovereenkomsten',  href: '/admin/contracts',  icon: FileText, module: 'contracts', ookPerBedrijf: true },
       // Eigen contracten van NextGenMedia (huur, verzekeringen, NDA's …) met e-sign; enkel zaakvoerders.
       { label: 'Contractbibliotheek', href: '/admin/algemene-contracten', icon: ScrollText, module: 'algemene_contracten', adminOnly: true },
+    ],
+  },
+  {
+    // Verkoop (15 dec 2026): cold calling vanuit bellijsten en de cijfers ervan.
+    title: 'Verkoop',
+    open: true,
+    items: [
+      { label: 'Bellijsten', href: '/admin/bellijsten', icon: PhoneCall, module: 'sales' },
+      { label: 'Statistieken', href: '/admin/verkoopstatistieken', icon: BarChart3, module: 'verkoop_statistieken' },
     ],
   },
   {

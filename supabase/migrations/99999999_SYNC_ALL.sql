@@ -10952,3 +10952,106 @@ on conflict (id) do nothing;
 -- Per dienst het bedrag en wat Marco deed (afspraak, closing of een eigen %).
 -- Leeg = niet opgesplitst; alles rekent dan zoals vroeger.
 alter table public.vesting_contracten add column if not exists verdeling jsonb;
+
+-- ── Verkoop: bellijsten (15 dec 2026) ───────────────────────────────────────
+-- Bouwt verder op Account-based marketing (abm_bedrijven, abm_notities): een
+-- bedrijf hoort voortaan bij een bellijst. Enkel bij, niets gewijzigd.
+create table if not exists public.abm_lijsten (
+  id uuid primary key default gen_random_uuid(),
+  naam text not null check (char_length(naam) between 1 and 120),
+  bedrijf text check (bedrijf is null or bedrijf in ('nextgenmedia', 'nextgensolutions')),
+  created_by text,
+  created_by_id uuid,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  verwijderd_op timestamptz
+);
+alter table public.abm_lijsten enable row level security;
+
+alter table public.abm_bedrijven add column if not exists lijst_id uuid references public.abm_lijsten(id) on delete set null;
+alter table public.abm_bedrijven add column if not exists adres text;
+alter table public.abm_bedrijven add column if not exists extra jsonb;
+alter table public.abm_bedrijven add column if not exists volgorde integer;
+alter table public.abm_bedrijven add column if not exists geen_interesse_reden text;
+alter table public.abm_bedrijven add column if not exists opvolgen_uur text;
+alter table public.abm_bedrijven add column if not exists opvolgen_notitie text;
+alter table public.abm_bedrijven add column if not exists opvolgen_door text;
+alter table public.abm_bedrijven add column if not exists opvolgen_door_id uuid;
+alter table public.abm_bedrijven add column if not exists terugbel_taak_id uuid;
+alter table public.abm_bedrijven add column if not exists meeting_id uuid;
+alter table public.abm_bedrijven add column if not exists afspraak_op timestamptz;
+alter table public.abm_bedrijven add column if not exists afspraak_door text;
+alter table public.abm_bedrijven add column if not exists afspraak_door_id uuid;
+alter table public.abm_bedrijven add column if not exists gebeld_aantal integer not null default 0;
+alter table public.abm_bedrijven add column if not exists laatst_gebeld_op timestamptz;
+alter table public.abm_bedrijven add column if not exists laatst_gebeld_door text;
+alter table public.abm_bedrijven add column if not exists verwijderd_op timestamptz;
+alter table public.abm_bedrijven add column if not exists naam_sleutel text;
+alter table public.abm_bedrijven add column if not exists web_sleutel text;
+alter table public.abm_bedrijven add column if not exists tel_sleutel text;
+alter table public.abm_bedrijven add column if not exists mail_sleutel text;
+alter table public.abm_bedrijven add column if not exists btw_sleutel text;
+alter table public.abm_notities add column if not exists door_id uuid;
+
+create index if not exists abm_bedrijven_lijst_idx on public.abm_bedrijven (lijst_id);
+create index if not exists abm_bedrijven_naam_sleutel_idx on public.abm_bedrijven (naam_sleutel);
+create index if not exists abm_bedrijven_web_sleutel_idx on public.abm_bedrijven (web_sleutel);
+create index if not exists abm_bedrijven_tel_sleutel_idx on public.abm_bedrijven (tel_sleutel);
+create index if not exists abm_bedrijven_mail_sleutel_idx on public.abm_bedrijven (mail_sleutel);
+create index if not exists abm_bedrijven_btw_sleutel_idx on public.abm_bedrijven (btw_sleutel);
+create index if not exists abm_notities_abm_idx on public.abm_notities (abm_id, created_at desc);
+create index if not exists abm_notities_created_idx on public.abm_notities (created_at);
+
+-- Mogelijke dubbels: bedrijven met dezelfde naam, website, telefoon, e-mail of btw
+-- (enkel de server; wat in p_niet_lijst staat telt de app zelf).
+create or replace function public.abm_zoek_sleutels(
+  p_naam text[], p_web text[], p_tel text[], p_mail text[], p_btw text[], p_niet_lijst uuid default null
+) returns table (
+  id uuid, lijst_id uuid, naam text, geen_interesse_op timestamptz, afspraak_op timestamptz, opvolgen_op date,
+  opdracht_id uuid, gebeld_aantal integer, laatst_gebeld_op timestamptz,
+  naam_sleutel text, web_sleutel text, tel_sleutel text, mail_sleutel text, btw_sleutel text
+) language sql stable set search_path = public as $$
+  select b.id, b.lijst_id, b.naam, b.geen_interesse_op, b.afspraak_op, b.opvolgen_op, b.opdracht_id, b.gebeld_aantal, b.laatst_gebeld_op,
+         b.naam_sleutel, b.web_sleutel, b.tel_sleutel, b.mail_sleutel, b.btw_sleutel
+  from public.abm_bedrijven b
+  where b.verwijderd_op is null
+    and (p_niet_lijst is null or b.lijst_id is distinct from p_niet_lijst)
+    and (b.naam_sleutel = any(p_naam) or b.web_sleutel = any(p_web) or b.tel_sleutel = any(p_tel)
+         or b.mail_sleutel = any(p_mail) or b.btw_sleutel = any(p_btw))
+  limit 20000
+$$;
+revoke all on function public.abm_zoek_sleutels(text[], text[], text[], text[], text[], uuid) from public, anon, authenticated;
+grant execute on function public.abm_zoek_sleutels(text[], text[], text[], text[], text[], uuid) to service_role;
+
+-- Tellingen per bellijst (overzicht van de lijsten in één vraag).
+create or replace function public.abm_lijst_tellingen(p_vandaag date)
+returns table(lijst_id uuid, leads bigint, te_bellen bigint, nu_te_bellen bigint, terugbellen bigint, afspraak bigint, prullenmand bigint, gebeld bigint)
+language sql stable set search_path = public as $$
+  select b.lijst_id, count(*),
+    count(*) filter (where b.geen_interesse_op is null and b.afspraak_op is null and b.meeting_id is null and b.opdracht_id is null and b.opvolgen_op is null),
+    count(*) filter (where b.geen_interesse_op is null and b.afspraak_op is null and b.meeting_id is null and b.opdracht_id is null and (b.opvolgen_op is null or b.opvolgen_op <= p_vandaag)),
+    count(*) filter (where b.geen_interesse_op is null and b.afspraak_op is null and b.meeting_id is null and b.opdracht_id is null and b.opvolgen_op is not null),
+    count(*) filter (where b.geen_interesse_op is null and (b.afspraak_op is not null or b.meeting_id is not null or b.opdracht_id is not null)),
+    count(*) filter (where b.geen_interesse_op is not null),
+    count(*) filter (where b.gebeld_aantal > 0 or b.geen_interesse_op is not null or b.afspraak_op is not null)
+  from public.abm_bedrijven b where b.verwijderd_op is null group by b.lijst_id
+$$;
+revoke all on function public.abm_lijst_tellingen(date) from public, anon, authenticated;
+grant execute on function public.abm_lijst_tellingen(date) to service_role;
+
+-- Verkoop: belklok (uren gebeld) en dubbels nakijken (15 dec 2026)
+alter table public.abm_bedrijven add column if not exists geen_dubbel text[] not null default '{}';
+alter table public.abm_bedrijven add column if not exists verwijderd_reden text;
+create table if not exists public.bel_klok (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null,
+  naam text not null,
+  lijst_id uuid references public.abm_lijsten(id) on delete set null,
+  start_op timestamptz not null default now(),
+  eind_op timestamptz,
+  seconden integer check (seconden is null or seconden >= 0),
+  created_at timestamptz not null default now()
+);
+create unique index if not exists bel_klok_een_lopend on public.bel_klok(user_id) where eind_op is null;
+create index if not exists bel_klok_start_idx on public.bel_klok(start_op);
+alter table public.bel_klok enable row level security;

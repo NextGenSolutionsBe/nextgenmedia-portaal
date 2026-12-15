@@ -1,0 +1,255 @@
+// Verkoopstatistieken — pure regels (client-safe), getest in tests/bellijsten.test.ts.
+//
+// Alles komt uit de belnotities (abm_notities met een uitkomst) en de kaarten
+// in de Pipeline waar een afspraak op landde. Niets wordt apart bijgehouden.
+
+import { kolomVan } from '@/lib/opdrachten-kanban'
+import { isGesprek } from './model'
+
+export type StatNotitie = { abm_id: string; uitkomst: string | null; door: string | null; door_id: string | null; created_at: string }
+export type StatLead = {
+  id: string; lijst_id: string | null; opdracht_id: string | null
+  geen_interesse_op: string | null; afspraak_op: string | null; meeting_id: string | null; opvolgen_op: string | null
+  opvolgen_door: string | null; opvolgen_door_id: string | null
+}
+export type StatLijst = { id: string; naam: string }
+
+export type Cijfers = {
+  /** Uren gebeld volgens de belklok, in seconden. */
+  seconden: number
+  belletjes: number
+  /** Belletjes zonder afspraak (niet opgenomen, geen interesse, terugbellen). */
+  geenHit: number
+  /** Verschillende bedrijven die gebeld werden. */
+  gebeld: number
+  nietOpgenomen: number
+  /** Belletjes waarbij iemand opnam. */
+  gesprekken: number
+  geenInteresse: number
+  terugbellen: number
+  afspraken: number
+  /** Afspraken ÷ gesprekken, in %. */
+  afspraakRatio: number | null
+  /** Afspraken ÷ belletjes, in %. */
+  afspraakPerBelletje: number | null
+  /** Van de afspraken: hoeveel kaarten in de Pipeline getekend of verder, verloren of nog lopend. */
+  gewonnen: number
+  verloren: number
+  lopend: number
+  /** Gewonnen ÷ afspraken, in %. */
+  closingRate: number | null
+}
+
+export type PersoonCijfers = Cijfers & { sleutel: string; naam: string; openTerugbellen: number; teLaat: number }
+export type LijstCijfers = Cijfers & { id: string; naam: string; leads: number; teBellen: number; openTerugbellen: number; prullenmand: number }
+
+const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 1000) / 10 : null)
+
+/** Gewonnen = getekend, in uitvoering of afgerond; verloren = Verloren; de rest loopt nog. */
+export function kaartUitkomst(status: string | null | undefined): 'gewonnen' | 'verloren' | 'lopend' {
+  if (!status) return 'lopend'
+  const k = kolomVan(status)
+  if (k === 'getekend' || k === 'uitvoering' || k === 'afgerond') return 'gewonnen'
+  if (k === 'stopgezet') return 'verloren'
+  return 'lopend'
+}
+
+function leeg(): Cijfers {
+  return { seconden: 0, belletjes: 0, geenHit: 0, gebeld: 0, nietOpgenomen: 0, gesprekken: 0, geenInteresse: 0, terugbellen: 0, afspraken: 0, afspraakRatio: null, afspraakPerBelletje: null, gewonnen: 0, verloren: 0, lopend: 0, closingRate: null }
+}
+
+/** De cijfers van een groep belnotities. */
+export function cijfersVan(notities: StatNotitie[], leads: Map<string, StatLead>, kaarten: Map<string, string>, seconden = 0): Cijfers {
+  const c = leeg()
+  c.seconden = seconden
+  const bedrijven = new Set<string>()
+  const metAfspraak = new Set<string>()
+  let afspraakBelletjes = 0
+  for (const n of notities) {
+    if (!n.uitkomst) continue
+    c.belletjes++
+    if (n.uitkomst === 'afspraak') afspraakBelletjes++
+    bedrijven.add(n.abm_id)
+    if (n.uitkomst === 'niet_opgenomen' || n.uitkomst === 'voicemail') c.nietOpgenomen++
+    if (isGesprek(n.uitkomst)) c.gesprekken++
+    if (n.uitkomst === 'geen_interesse') c.geenInteresse++
+    if (n.uitkomst === 'terugbellen') c.terugbellen++
+    if (n.uitkomst === 'afspraak') metAfspraak.add(n.abm_id)
+  }
+  c.gebeld = bedrijven.size
+  c.afspraken = metAfspraak.size
+  c.geenHit = c.belletjes - afspraakBelletjes
+  for (const id of metAfspraak) {
+    const kaart = leads.get(id)?.opdracht_id
+    const u = kaart ? kaartUitkomst(kaarten.get(kaart)) : 'lopend'
+    c[u]++
+  }
+  c.afspraakRatio = pct(c.afspraken, c.gesprekken)
+  c.afspraakPerBelletje = pct(c.afspraken, c.belletjes)
+  c.closingRate = pct(c.gewonnen, c.afspraken)
+  return c
+}
+
+/** Wie: het account als dat er is, anders de naam. */
+export const persoonSleutel = (id: string | null | undefined, naam: string | null | undefined) => (id ? `id:${id}` : `naam:${String(naam ?? 'Onbekend').trim().toLowerCase() || 'onbekend'}`)
+
+export type Stats = { totaal: Cijfers; perPersoon: PersoonCijfers[]; perLijst: LijstCijfers[] }
+
+/** Een stuk belklok, al geknipt tot de periode. */
+export type StatKlok = { user_id: string; naam: string; seconden: number }
+
+/**
+ * Alle cijfers voor een periode. `notities` = de belnotities van de periode,
+ * `leads` = alle leads (voor de lijst, de kaart en wat nog openstaat).
+ */
+export function verkoopStats(input: {
+  notities: StatNotitie[]; leads: StatLead[]; kaarten: Map<string, string>; lijsten: StatLijst[]; vandaag: string
+  /** Enkel deze persoon (sleutel uit persoonSleutel). */
+  persoon?: string | null
+  /** Hoeveel leads elke lijst heeft (uit de databank); zonder = geteld uit `leads`. */
+  tellingen?: Map<string, { leads: number; teBellen: number; terugbellen: number; prullenmand: number }>
+  /** De belklok in de periode. */
+  klok?: StatKlok[]
+}): Stats {
+  const leadMap = new Map(input.leads.map((l) => [l.id, l]))
+  const notities = input.persoon ? input.notities.filter((n) => persoonSleutel(n.door_id, n.door) === input.persoon) : input.notities
+  const klokPer = new Map<string, { naam: string; seconden: number }>()
+  for (const k of input.klok ?? []) {
+    const sl = persoonSleutel(k.user_id, k.naam)
+    const g = klokPer.get(sl) ?? { naam: k.naam, seconden: 0 }
+    g.seconden += k.seconden
+    klokPer.set(sl, g)
+  }
+  const secVan = (sl: string | null | undefined) => (sl ? klokPer.get(sl)?.seconden ?? 0 : [...klokPer.values()].reduce((t, g) => t + g.seconden, 0))
+  const totaal = cijfersVan(notities, leadMap, input.kaarten, secVan(input.persoon))
+
+  // Per persoon (salesprofielen): ook wie nog moet terugbellen zonder belletje in de periode.
+  const perPersoonNot = new Map<string, { naam: string; lijst: StatNotitie[] }>()
+  for (const n of input.notities) {
+    if (!n.uitkomst) continue
+    const k = persoonSleutel(n.door_id, n.door)
+    const g = perPersoonNot.get(k) ?? { naam: (n.door ?? '').trim() || 'Onbekend', lijst: [] }
+    g.lijst.push(n)
+    perPersoonNot.set(k, g)
+  }
+  const open = new Map<string, { naam: string; aantal: number; teLaat: number }>()
+  for (const l of input.leads) {
+    if (l.geen_interesse_op || l.afspraak_op || l.meeting_id || l.opdracht_id || !l.opvolgen_op) continue
+    const k = persoonSleutel(l.opvolgen_door_id, l.opvolgen_door)
+    const o = open.get(k) ?? { naam: (l.opvolgen_door ?? '').trim() || 'Onbekend', aantal: 0, teLaat: 0 }
+    o.aantal++
+    if (l.opvolgen_op < input.vandaag) o.teLaat++
+    open.set(k, o)
+  }
+  const sleutels = new Set([...perPersoonNot.keys(), ...open.keys(), ...klokPer.keys()])
+  const perPersoon: PersoonCijfers[] = [...sleutels].map((k) => {
+    const g = perPersoonNot.get(k)
+    const o = open.get(k)
+    return { ...cijfersVan(g?.lijst ?? [], leadMap, input.kaarten, secVan(k)), sleutel: k, naam: g?.naam ?? klokPer.get(k)?.naam ?? o?.naam ?? 'Onbekend', openTerugbellen: o?.aantal ?? 0, teLaat: o?.teLaat ?? 0 }
+  }).filter((p) => !input.persoon || p.sleutel === input.persoon)
+    .sort((a, b) => b.afspraken - a.afspraken || b.belletjes - a.belletjes || b.seconden - a.seconden || a.naam.localeCompare(b.naam))
+
+  // Per lijst.
+  const perLijst: LijstCijfers[] = input.lijsten.map((lijst) => {
+    const ids = new Set(input.leads.filter((l) => l.lijst_id === lijst.id).map((l) => l.id))
+    const leadsHier = input.leads.filter((l) => l.lijst_id === lijst.id)
+    const c = cijfersVan(notities.filter((n) => ids.has(n.abm_id)), leadMap, input.kaarten)
+    const t = input.tellingen?.get(lijst.id)
+    if (t) return { ...c, id: lijst.id, naam: lijst.naam, leads: t.leads, prullenmand: t.prullenmand, openTerugbellen: t.terugbellen, teBellen: t.teBellen }
+    const prullenmand = leadsHier.filter((l) => l.geen_interesse_op).length
+    const afspraak = leadsHier.filter((l) => !l.geen_interesse_op && (l.afspraak_op || l.meeting_id || l.opdracht_id)).length
+    const terug = leadsHier.filter((l) => !l.geen_interesse_op && !(l.afspraak_op || l.meeting_id || l.opdracht_id) && l.opvolgen_op).length
+    return { ...c, id: lijst.id, naam: lijst.naam, leads: leadsHier.length, prullenmand, openTerugbellen: terug, teBellen: leadsHier.length - prullenmand - afspraak - terug }
+  }).sort((a, b) => b.belletjes - a.belletjes || a.naam.localeCompare(b.naam))
+
+  return { totaal, perPersoon, perLijst }
+}
+
+// ── Klantwaarde over de hele looptijd ───────────────────────────────────────
+
+export type LtvFactuur = { client_id: string | null; amount_excl: number | null; status: string | null; kind: string | null }
+export type LtvReeks = { id: string; client_id: string | null; start_month: string | null; end_month: string | null; amount_excl: number | null; active: boolean | null; deleted_at: string | null }
+export type LtvMaand = { recurring_id: string; month: string; status: string | null; amount_excl: number | null; invoice_id: string | null; verwijderd_op: string | null }
+export type Ltv = { gefactureerd: number; teFactureren: number; totaal: number }
+
+const UITGEREIKT = new Set(['verstuurd', 'gefactureerd', 'betaald'])
+const rond2 = (n: number) => Math.round(n * 100) / 100
+const volgendeMaand = (m: string) => {
+  const [j, mm] = m.split('-').map(Number)
+  return mm === 12 ? `${j + 1}-01` : `${j}-${String(mm + 1).padStart(2, '0')}`
+}
+
+/**
+ * Alles wat een klant bij ons afnam en nog afneemt, excl. btw: elke factuur
+ * (gefactureerd of nog te factureren) en elke maand van een maandreeks (met
+ * einde: tot het einde; zonder einde: tot deze maand). Geen WAM of setter,
+ * niets geannuleerd of weggehaald. Zelfde bronnen als Facturen.
+ */
+export function lifetimeWaarden(input: { facturen: LtvFactuur[]; reeksen: LtvReeks[]; maanden: LtvMaand[]; huidigeMaand: string }): Map<string, Ltv> {
+  const uit = new Map<string, Ltv>()
+  const tel = (klant: string | null, bedrag: number, gefactureerd: boolean) => {
+    if (!klant || !Number.isFinite(bedrag) || bedrag === 0) return
+    const w = uit.get(klant) ?? { gefactureerd: 0, teFactureren: 0, totaal: 0 }
+    if (gefactureerd) w.gefactureerd += bedrag; else w.teFactureren += bedrag
+    w.totaal += bedrag
+    uit.set(klant, w)
+  }
+  for (const f of input.facturen) {
+    const kind = String(f.kind ?? 'client')
+    if (kind === 'wam' || kind.startsWith('setter')) continue
+    if (UITGEREIKT.has(String(f.status))) tel(f.client_id, Number(f.amount_excl) || 0, true)
+    else if (f.status === 'te_versturen') tel(f.client_id, Number(f.amount_excl) || 0, false)
+  }
+  const perReeks = new Map<string, Map<string, LtvMaand>>()
+  for (const m of input.maanden) {
+    const k = perReeks.get(m.recurring_id) ?? new Map<string, LtvMaand>()
+    k.set(String(m.month).slice(0, 7), m)
+    perReeks.set(m.recurring_id, k)
+  }
+  for (const r of input.reeksen) {
+    if (r.deleted_at || !r.start_month || !/^\d{4}-\d{2}/.test(r.start_month)) continue
+    const einde = r.end_month && /^\d{4}-\d{2}/.test(r.end_month) ? r.end_month.slice(0, 7) : (r.active === false ? null : input.huidigeMaand)
+    const maanden = perReeks.get(r.id) ?? new Map<string, LtvMaand>()
+    // Zonder einde en niet meer actief: enkel de maanden die er al zijn.
+    const laatste = einde ?? [...maanden.keys()].sort().pop() ?? null
+    if (!laatste) continue
+    let m = r.start_month.slice(0, 7)
+    for (let i = 0; i < 240 && m <= laatste; i++, m = volgendeMaand(m)) {
+      const rij = maanden.get(m)
+      if (rij && (rij.verwijderd_op || rij.invoice_id)) continue // weggehaald, of een eigen factuur (die telt hierboven)
+      const bedrag = rij && rij.amount_excl !== null ? Number(rij.amount_excl) : Number(r.amount_excl) || 0
+      tel(r.client_id, bedrag, rij?.status === 'verstuurd')
+    }
+  }
+  for (const w of uit.values()) { w.gefactureerd = rond2(w.gefactureerd); w.teFactureren = rond2(w.teFactureren); w.totaal = rond2(w.totaal) }
+  return uit
+}
+
+export type GeclosedKlant = {
+  kaartId: string; clientId: string | null; klant: string
+  /** Wie de afspraak zette (het belletje met uitkomst afspraak). */
+  setter: string; setterSleutel: string
+  /** De verantwoordelijke van de kaart in de Pipeline. */
+  closer: string | null
+  afspraakOp: string
+  waarde: Ltv | null
+}
+
+/** Van de afspraken in de periode: welke kaarten werden klant, door wie gezet en geclosed. */
+export function geclosedeKlanten(
+  notities: StatNotitie[], leads: Map<string, StatLead>,
+  kaarten: Map<string, { status: string; client_id: string | null; klant: string; verantwoordelijke: string | null }>,
+  persoon?: string | null,
+): Omit<GeclosedKlant, 'waarde'>[] {
+  const gezien = new Map<string, Omit<GeclosedKlant, 'waarde'>>()
+  for (const n of notities) {
+    if (n.uitkomst !== 'afspraak') continue
+    const sleutel = persoonSleutel(n.door_id, n.door)
+    if (persoon && sleutel !== persoon) continue
+    const kaartId = leads.get(n.abm_id)?.opdracht_id
+    const k = kaartId ? kaarten.get(kaartId) : null
+    if (!kaartId || !k || kaartUitkomst(k.status) !== 'gewonnen' || gezien.has(kaartId)) continue
+    gezien.set(kaartId, { kaartId, clientId: k.client_id, klant: k.klant, setter: (n.door ?? '').trim() || 'Onbekend', setterSleutel: sleutel, closer: k.verantwoordelijke, afspraakOp: n.created_at })
+  }
+  return [...gezien.values()].sort((a, b) => b.afspraakOp.localeCompare(a.afspraakOp))
+}

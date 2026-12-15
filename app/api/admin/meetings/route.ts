@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { wieBenIk, naAfspraak } from '@/lib/bellijsten/server'
 import { controleerConflicten } from '@/lib/meetings/kalender-server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { plannerRechten } from '@/lib/meetings/rechten'
@@ -140,8 +141,10 @@ export async function POST(req: NextRequest) {
     if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const rechten = await plannerRechten()
     const persoon = rechten.persoon
-    if (!persoon || !rechten.meetings.toevoegen) return NextResponse.json({ error: 'Je mag geen meetings inplannen. Leads boek je via Calendar.' }, { status: 403 })
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
+    // Een afspraak vanuit een bellijst (Verkoop, 15 dec 2026): wie mag bellen, mag die afspraak ook inplannen.
+    const belLeadId = UUID.test(String(b.bel_lead_id ?? '')) ? String(b.bel_lead_id) : null
+    if (!persoon || !(rechten.meetings.toevoegen || (belLeadId && rechten.verkoop.toevoegen))) return NextResponse.json({ error: 'Je mag geen meetings inplannen.' }, { status: 403 })
     const admin = createAdminSupabaseClient()
 
     const sleutel = String(b.aanvraag_sleutel ?? '')
@@ -224,6 +227,19 @@ export async function POST(req: NextRequest) {
     }
 
     const organisator = String(b.organisator_naam ?? '').trim().slice(0, 120) || String(agenda.name ?? '').split(/\s+[—-]\s+/)[0] || null
+    // Vanuit een bellijst: de lead moet bestaan; de meeting krijgt het bedrijf van de lead (huisstijl van de uitnodiging).
+    let belBedrijf: string | null = null
+    if (belLeadId) {
+      const { data: lead } = await admin.from('abm_bedrijven').select('id, bedrijf, lijst_id').eq('id', belLeadId).is('verwijderd_op', null).maybeSingle()
+      if (!lead) return NextResponse.json({ error: 'Deze lead bestaat niet (meer).' }, { status: 404 })
+      const l = lead as { bedrijf: string | null; lijst_id: string | null }
+      let bedrijf = l.bedrijf
+      if (!bedrijf && l.lijst_id) bedrijf = ((await admin.from('abm_lijsten').select('bedrijf').eq('id', l.lijst_id).maybeSingle()).data as { bedrijf: string | null } | null)?.bedrijf ?? null
+      belBedrijf = bedrijf === 'nextgenmedia' || bedrijf === 'nextgensolutions' ? bedrijf : null
+      // Wie aan één bedrijf vastzit, plant enkel afspraken met leads van dat bedrijf.
+      const vastBel = await vastVoor(user.id)
+      if (vastBel && belBedrijf !== vastBel) return NextResponse.json({ error: 'Deze lead hoort niet bij jouw bedrijf.' }, { status: 403 })
+    }
     const rij: Record<string, unknown> = {
       aanvraag_sleutel: sleutel, client_id: clientId, klant_naam: klantNaam, project_id: projectId, clickup_item_id: clickupItemId,
       titel: w.titel, beschrijving: w.beschrijving, starts_at: w.startsAt, ends_at: w.endsAt, tijdzone: w.tijdzone,
@@ -234,6 +250,7 @@ export async function POST(req: NextRequest) {
       ...(ngsDealId ? { ngs_deal_id: ngsDealId } : {}),
       ...(ngsWorkflowId ? { ngs_workflow_id: ngsWorkflowId } : {}),
       ...(lijst.id ? { ag_lijst_id: lijst.id } : {}),
+      ...(belBedrijf ? { bedrijf: belBedrijf } : {}),
       // Maandelijks sparren hoort bij een klant (werking versie 3, fase 6b).
       ...(clientId && leesMeetingSoort(b.meeting_soort) ? { meeting_soort: leesMeetingSoort(b.meeting_soort) } : {}),
     }
@@ -278,6 +295,14 @@ export async function POST(req: NextRequest) {
         const wanneer = new Date(m.starts_at).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
         await admin.from('ngs_deal_notities').insert({ deal_id: ngsDealId, tekst: `Vervolgafspraak ingepland: ${wanneer}`, soort: 'systeem', door: persoon.naam ?? persoon.email })
       } catch { /* de meeting staat er; de deal toont ze ook via de koppeling */ }
+    }
+    if (belLeadId && !projectId) {
+      // Bellijst → Pipeline (15 dec 2026): de lead staat op Afspraak en de meeting hangt aan een kaart in de Pipeline.
+      // Lukt het niet, dan probeert het scherm het meteen opnieuw (twee keer = één keer).
+      try {
+        const ik = await wieBenIk(admin, { userId: user.id, email: persoon.email, naam: persoon.naam })
+        await naAfspraak(admin, belLeadId, m.id, ik)
+      } catch (e) { console.warn('[meetings] bellijst koppelen mislukt:', e instanceof Error ? e.message : e) }
     }
     if (projectId) {
       // Agenda → Pipeline (4 dec 2026): de kaart toont dat er een meeting ingepland staat.

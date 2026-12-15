@@ -100,8 +100,10 @@ export function salesActiviteit(notities: AbmNotitie[]): Activiteit[] {
     a.gesprekken++
     if (n.bedrijf === 'nextgenmedia') a.media = (a.media ?? 0) + 1
     else if (n.bedrijf === 'nextgensolutions') a.solutions = (a.solutions ?? 0) + 1
-    const u = n.uitkomst.toLowerCase()
-    if (u.includes('interesse')) { a.interesse++; a.gesproken++ }
+    // Sleutels uit de bellijsten (15 dec 2026) met een liggend streepje: "geen_interesse", "niet_opgenomen", "afspraak".
+    const u = n.uitkomst.toLowerCase().replace(/_/g, ' ')
+    if (u.includes('geen interesse')) a.gesproken++
+    else if (u.includes('interesse') || u.includes('afspraak')) { a.interesse++; a.gesproken++ }
     else if (u.includes('gesproken')) a.gesproken++
     else if (u.includes('terugbellen')) { a.terugbellen++; a.gesproken++ }
     else if (u.includes('niet opgenomen') || u.includes('voicemail')) a.nietOpgenomen++

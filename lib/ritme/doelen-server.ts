@@ -44,7 +44,16 @@ async function afsprakenMedia(admin: Admin, vanTs: string): Promise<string[]> {
     veilig<{ created_at: string; status: string | null; pipeline_id: string | null }>(admin.from('sales_appointments').select('created_at, status, pipeline_id').gte('created_at', vanTs).limit(20000)),
   ])
   const media = new Set(pipes.filter((p) => p.key === 'nextgenmedia').map((p) => p.id))
-  return afspraken.filter((a) => a.pipeline_id && media.has(a.pipeline_id) && a.status !== 'cancelled').map((a) => a.created_at)
+  // Sinds 15 dec 2026 ook de afspraken uit de bellijsten (Verkoop) voor NextGenMedia.
+  const [bedrijven, bel] = await Promise.all([
+    veilig<{ id: string }>(admin.from('abm_bedrijven').select('id').eq('bedrijf', 'nextgenmedia').not('afspraak_op', 'is', null).limit(10000)),
+    veilig<{ abm_id: string; created_at: string }>(admin.from('abm_notities').select('abm_id, created_at').eq('uitkomst', 'afspraak').gte('created_at', vanTs).limit(20000)),
+  ])
+  const mediaLeads = new Set(bedrijven.map((b) => b.id))
+  return [
+    ...afspraken.filter((a) => a.pipeline_id && media.has(a.pipeline_id) && a.status !== 'cancelled').map((a) => a.created_at),
+    ...bel.filter((n) => mediaLeads.has(n.abm_id)).map((n) => n.created_at),
+  ]
 }
 
 export type NieuweCijfers = Partial<Record<CijferKey, (number | null)[]>>
