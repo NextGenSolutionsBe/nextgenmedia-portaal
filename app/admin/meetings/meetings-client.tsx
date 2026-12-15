@@ -203,6 +203,9 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
     titel?: string; beschrijving?: string | null; vorm?: 'online' | 'locatie'; locatie?: string | null; agLijst?: string | null; wieVanOns?: string[]
     /** Het e-mailadres van de klant (clientId) alvast als genodigde. */
     klantGenodigde?: boolean
+    /** Vanuit een bellijst (Verkoop, 15 dec 2026): de genodigden en de lead; na het inplannen staat de lead in de Pipeline. */
+    genodigden?: { naam: string; email: string }[]
+    belLeadId?: string
   }
   /** Vlak vóór het opslaan opnieuw nagaan of het moment nog vrij is (Calendar). */
   controleerVrij?: boolean
@@ -233,6 +236,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   const [organisator, setOrganisator] = useState(bestaand?.organisator_naam ?? '')
   const [genodigden, setGenodigden] = useState<Rij[]>(() => {
     if (bestaand) return bestaand.klant_ontvangers.map((p) => ({ naam: p.naam ?? '', email: p.email }))
+    if (voorinvul?.genodigden?.length) return voorinvul.genodigden.map((p) => ({ naam: p.naam, email: p.email }))
     // Omgezet uit een taak met een klant: het adres van de klant alvast als genodigde (aan te passen).
     const id = voorinvul?.klantGenodigde ? voorinvul.clientId : null
     const k = id ? opties.klanten.find((x) => x.id === id) : null
@@ -365,7 +369,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
         setBezig(false); return
       }
     }
-    const koppel = { client_id: clientId || null, project_id: kaartId ?? (projectId || null), clickup_item: clickupItem.trim(), meeting_soort: clientId && sparren ? 'sparren' : null, ...(!bestaand && voorinvul?.ngsDealId ? { ngs_deal_id: voorinvul.ngsDealId } : {}), ...(!bestaand && voorinvul?.ngsWorkflowId ? { ngs_workflow_id: voorinvul.ngsWorkflowId } : {}), ...(metLijst ? { ag_lijst_id: agLijst } : {}) }
+    const koppel = { client_id: clientId || null, project_id: kaartId ?? (projectId || null), clickup_item: clickupItem.trim(), meeting_soort: clientId && sparren ? 'sparren' : null, ...(!bestaand && voorinvul?.ngsDealId ? { ngs_deal_id: voorinvul.ngsDealId } : {}), ...(!bestaand && voorinvul?.ngsWorkflowId ? { ngs_workflow_id: voorinvul.ngsWorkflowId } : {}), ...(!bestaand && voorinvul?.belLeadId ? { bel_lead_id: voorinvul.belLeadId } : {}), ...(metLijst ? { ag_lijst_id: agLijst } : {}) }
     try {
       if (bestaand) {
         const j = await api<{ meeting: Meeting; ongewijzigd?: boolean; herinneringFout?: string | null; googleFout?: string | null }>(`/api/admin/meetings/${bestaand.id}`, { method: 'PATCH', body: JSON.stringify({ actie: 'wijzig', ...invoer, ...koppel, controleer_vrij: !!controleerVrij, toch_conflict: tochConflict }) })

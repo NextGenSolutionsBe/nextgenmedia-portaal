@@ -65,7 +65,7 @@ export type ModuleInfo = {
 // Zelfde groepen als de zijbalk (components/admin/sidebar.tsx).
 const SECTIE_VAN: Record<string, string> = {
   agenda: 'Start', meetings: 'Start',
-  clients: 'Klanten & legal', opdrachten: 'Klanten & legal', aanvragen: 'Klanten & legal', offertes: 'Klanten & legal', contracts: 'Klanten & legal', algemene_contracten: 'Klanten & legal', sales: 'Klanten & legal', harrie_api: 'Klanten & legal',
+  clients: 'Klanten & legal', opdrachten: 'Klanten & legal', aanvragen: 'Klanten & legal', offertes: 'Klanten & legal', contracts: 'Klanten & legal', algemene_contracten: 'Klanten & legal', sales: 'Verkoop', verkoop_statistieken: 'Verkoop', harrie_api: 'Klanten & legal',
   content: 'NextGenMedia', shoots: 'NextGenMedia', opleveringen: 'NextGenMedia', metricool: 'NextGenMedia', blogs: 'NextGenMedia', uploads: 'NextGenMedia', formulieren: 'NextGenMedia', materiaal: 'NextGenMedia',
   projecten: 'NextGenMedia',
   nextgensolutions: 'NextGenSolutions',
@@ -79,7 +79,7 @@ const SECTIE_VAN: Record<string, string> = {
 const HREF_VAN: Record<string, string> = {
   clients: '/admin/clients', projecten: '/admin/projecten/media', contracts: '/admin/contracts', offertes: '/admin/offertes', content: '/admin/services', metricool: '/admin/metricool', blogs: '/admin/blog-calendar', uploads: '/admin/uploads', opdrachten: '/admin/opdrachten', formulieren: '/admin/formulieren', meetings: '/admin/meetings', shoots: '/admin/shoots',
   kantoor: '/admin/kantoor', algemene_contracten: '/admin/algemene-contracten', partners: '/admin/partners', assignments: '/admin/assignments', settlements: '/admin/settlements',
-  sales: '/admin/opdrachten', harrie_api: '/admin/sales/koppeling', nextgensolutions: '/admin/projecten/solutions', ngs_levering: '/admin/nextgensolutions/levering',
+  sales: '/admin/bellijsten', verkoop_statistieken: '/admin/verkoopstatistieken', harrie_api: '/admin/sales/koppeling', nextgensolutions: '/admin/projecten/solutions', ngs_levering: '/admin/nextgensolutions/levering',
   finance: '/admin/revenue/omzet', invoices: '/admin/invoices', vesting: '/admin/vesting', purchases: '/admin/purchases',
   email: '/admin/email', info: '/admin/informatief', materiaal: '/admin/materiaal',
   personeel: '/admin/personeel', agenda: '/admin/agenda', werkopdrachten: '/admin/werkopdrachten',
