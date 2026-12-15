@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { CalendarCheck, Clock, Loader2, Phone, PhoneOff, Trophy } from 'lucide-react'
+import { CalendarCheck, Clock, Euro, Loader2, Percent, Phone, PhoneOff, Trophy } from 'lucide-react'
 import { duurTekst } from '@/lib/bellijsten/model'
 import type { StatsAntwoord } from '@/lib/bellijsten/server'
+import type { Ranglijst, RanglijstSoort, OmzetCollega, OmzetRij } from '@/lib/bellijsten/stats'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { cn } from '@/lib/utils'
 
@@ -22,6 +23,7 @@ export function StatistiekenClient() {
   const [jaar, setJaar] = useState<number | null>(null)
   const [maand, setMaand] = useState(0)
   const [persoon, setPersoon] = useState('')
+  const [tab, setTab] = useState<'overzicht' | 'omzet'>('overzicht')
   const [data, setData] = useState<StatsAntwoord | null>(null)
   const [laden, setLaden] = useState(true)
   const [fout, setFout] = useState<string | null>(null)
@@ -42,6 +44,10 @@ export function StatistiekenClient() {
   const t = data?.totaal
   const periode = data?.periode ?? ''
   const metGeld = data?.waardePerPersoon !== null && data?.waardePerPersoon !== undefined
+  // De gekozen persoon: zijn sleutel (ranglijsten) en voornaam (contracten staan op Marco, Bram of Chiara).
+  const gekozenNaam = persoon ? data?.personen.find((p) => p.sleutel === persoon)?.naam ?? '' : ''
+  const voornaam = gekozenNaam.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
+  const isGekozen = (r: { sleutel: string; naam: string }) => !!persoon && (r.sleutel === persoon || (!!voornaam && r.naam.trim().split(/\s+/)[0]?.toLowerCase() === voornaam))
 
   return (
     <div className="space-y-5 animate-fade-in">
@@ -63,16 +69,23 @@ export function StatistiekenClient() {
           <option value={0}>Heel het jaar</option>
           {(data?.maanden ?? []).map((m) => <option key={m.waarde} value={m.waarde}>{m.label}</option>)}
         </select>
-        <select className="input-base w-auto py-2 text-sm" value={persoon} onChange={(e) => setPersoon(e.target.value)} aria-label="Wie">
+        <select className="input-base w-auto py-2 text-sm" value={persoon} onChange={(e) => setPersoon(e.target.value)} aria-label="Werknemer">
           <option value="">Iedereen</option>
           {(data?.personen ?? []).map((p) => <option key={p.sleutel} value={p.sleutel}>{p.naam}</option>)}
         </select>
         {laden && <Loader2 className="h-4 w-4 animate-spin text-gray-400" />}
+        {data?.omzet && (
+          <div className="tab-strook ml-auto" role="tablist" aria-label="Weergave">
+            <button type="button" role="tab" aria-selected={tab === 'overzicht'} onClick={() => setTab('overzicht')} className="tab-pil">Overzicht</button>
+            <button type="button" role="tab" aria-selected={tab === 'omzet'} onClick={() => setTab('omzet')} className="tab-pil">Omzet per collega</button>
+          </div>
+        )}
       </div>
 
       {fout && <div className="card-base text-sm text-red-700">{fout}</div>}
       {!data && !fout && <div className="py-16 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>}
-      {data && t && (
+      {data && data.omzet && tab === 'omzet' && <OmzetTab omzet={data.omzet} periode={periode} isGekozen={isGekozen} persoon={gekozenNaam} />}
+      {data && t && (tab === 'overzicht' || !data.omzet) && (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
             <Tegel icoon={Clock} titel="Uren gebeld" periode={periode} cijfer={duurTekst(t.seconden)} sub="met de belklok" />
@@ -87,6 +100,13 @@ export function StatistiekenClient() {
             <Ratio titel="Appointment setting rate" waarde={pct(t.afspraakPerBelletje)} uitleg="afspraken van de cold calls" />
             {metGeld && <Ratio titel="Klantwaarde geclosed" waarde={euro(data.waardeTotaal ?? 0)} uitleg="over de hele looptijd" />}
           </div>
+
+          <section className="space-y-2">
+            <h2 className="label-mono">Ranglijst · {periode}</h2>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
+              {data.ranglijst.map((r) => <RanglijstKaart key={r.soort} lijst={r} isGekozen={isGekozen} />)}
+            </div>
+          </section>
 
           <section className="space-y-2">
             <h2 className="label-mono">Per persoon</h2>
@@ -179,6 +199,125 @@ function Ratio({ titel, waarde, uitleg }: { titel: string; waarde: string; uitle
       <div className="text-xs font-medium text-gray-500">{titel}</div>
       <div className="text-xl sm:text-2xl font-bold tabular-nums mt-0.5">{waarde}</div>
       <div className="text-[11px] text-gray-500">{uitleg}</div>
+    </div>
+  )
+}
+
+const RANG_ICOON: Record<RanglijstSoort, React.ElementType> = { closer: Trophy, setter: CalendarCheck, calls: Phone, uren: Clock, rate: Percent }
+const rangWaarde = (soort: RanglijstSoort, w: number) => (soort === 'uren' ? duurTekst(w) : soort === 'rate' ? pct(w) : String(w))
+
+/** Goud, zilver en brons. */
+function Plaats({ n, groot = false }: { n: number; groot?: boolean }) {
+  return (
+    <span className={cn('inline-flex items-center justify-center rounded-full font-bold tabular-nums shrink-0', groot ? 'h-7 w-7 text-sm' : 'h-5 w-5 text-[11px]',
+      n === 1 ? 'bg-amber-300 text-amber-950' : n === 2 ? 'bg-gray-200 text-gray-800' : n === 3 ? 'bg-orange-200 text-orange-900' : 'bg-gray-100 text-gray-600')}>{n}</span>
+  )
+}
+
+/** Eén ranglijst: de winnaar groot, daaronder plaats 2 en 3. */
+function RanglijstKaart({ lijst, isGekozen }: { lijst: Ranglijst; isGekozen: (r: { sleutel: string; naam: string }) => boolean }) {
+  const Icoon = RANG_ICOON[lijst.soort]
+  const [eerste, ...rest] = lijst.rij
+  return (
+    <div className="card-base !p-4 flex flex-col gap-3 min-w-0">
+      <div className="flex items-start gap-2">
+        <span className="icoon-chip shrink-0"><Icoon className="h-4 w-4" /></span>
+        <div className="min-w-0"><div className="text-sm font-semibold leading-tight">{lijst.titel}</div><div className="text-[11px] text-gray-500 leading-snug">{lijst.uitleg}</div></div>
+      </div>
+      {!eerste ? <div className="text-sm text-gray-400 py-3">Nog niemand.</div> : (
+        <>
+          <div className={cn('flex items-center gap-3 rounded-xl bg-amber-50/70 p-2.5', isGekozen(eerste) && 'ring-2 ring-gray-900')}>
+            <div className="relative shrink-0"><PersoonFoto naam={eerste.naam} maat={40} /><span className="absolute -bottom-1 -right-1"><Plaats n={1} /></span></div>
+            <div className="min-w-0 flex-1"><div className="font-semibold truncate">{eerste.naam}</div><div className="text-lg font-bold tabular-nums leading-tight">{rangWaarde(lijst.soort, eerste.waarde)}</div></div>
+          </div>
+          {rest.length > 0 && (
+            <ol className="space-y-1.5">
+              {rest.slice(0, 4).map((r, i) => (
+                <li key={r.sleutel} className={cn('flex items-center gap-2 text-sm rounded-lg px-1', isGekozen(r) && 'bg-gray-100')}>
+                  <Plaats n={i + 2} /><PersoonFoto naam={r.naam} maat={20} /><span className="truncate flex-1">{r.naam}</span><span className="tabular-nums text-gray-700">{rangWaarde(lijst.soort, r.waarde)}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+/** Omzet per collega: getekende contracten, wie ze binnenhaalde, als competitie. */
+function OmzetTab({ omzet, periode, isGekozen, persoon }: { omzet: { perCollega: OmzetCollega[]; rijen: OmzetRij[]; totaal: number }; periode: string; isGekozen: (r: { sleutel: string; naam: string }) => boolean; persoon: string }) {
+  const ranking = omzet.perCollega
+  const max = Math.max(1, ...ranking.map((r) => r.omzet))
+  const voornaam = persoon.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
+  const rijen = voornaam ? omzet.rijen.filter((r) => r.wie.some((w) => w.toLowerCase() === voornaam)) : omzet.rijen
+  const zonderWaarde = omzet.rijen.filter((r) => r.waarde === null).length
+  const podium = ranking.slice(0, 3)
+  return (
+    <div className="space-y-5">
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+        <Tegel icoon={Euro} titel="Omzet binnengehaald" periode={periode} cijfer={euro(omzet.totaal)} sub="getekende contracten, excl. btw" />
+        <Tegel icoon={Trophy} titel="Getekende contracten" periode={periode} cijfer={String(omzet.rijen.length)} sub={zonderWaarde ? `${zonderWaarde} zonder contractwaarde` : 'enkel echte projecten'} />
+      </div>
+
+      {ranking.length === 0 ? <div className="card-base empty-state">Nog geen getekende contracten in {periode}.</div> : (
+        <>
+          <section className="space-y-2">
+            <h2 className="label-mono">Podium · {periode}</h2>
+            <div className="grid sm:grid-cols-3 gap-3 sm:items-end">
+              {podium.map((r, i) => (
+                <div key={r.naam} className={cn('card-base flex flex-col items-center text-center gap-2', i === 0 ? 'sm:order-2 !py-7 bg-amber-50/60' : i === 1 ? 'sm:order-1' : 'sm:order-3', isGekozen({ sleutel: '', naam: r.naam }) && 'ring-2 ring-gray-900')}>
+                  <div className="relative"><PersoonFoto naam={r.naam} maat={i === 0 ? 64 : 48} /><span className="absolute -bottom-1 -right-1"><Plaats n={i + 1} groot /></span></div>
+                  <div className="font-semibold">{r.naam}</div>
+                  <div className={cn('font-bold tabular-nums', i === 0 ? 'text-2xl' : 'text-xl')}>{euro(r.omzet)}</div>
+                  <div className="text-xs text-gray-500">{r.aantal} {r.aantal === 1 ? 'contract' : 'contracten'}{r.zonderWaarde ? ` · ${r.zonderWaarde} zonder waarde` : ''}</div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="space-y-2">
+            <h2 className="label-mono">Ranglijst omzet</h2>
+            <ol className="card-base space-y-3">
+              {ranking.map((r, i) => (
+                <li key={r.naam} className={cn('flex items-center gap-3 rounded-lg', isGekozen({ sleutel: '', naam: r.naam }) && 'bg-gray-50 -mx-2 px-2 py-1')}>
+                  <Plaats n={i + 1} /><PersoonFoto naam={r.naam} maat={28} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline justify-between gap-2"><span className="font-medium truncate">{r.naam}</span><span className="font-semibold tabular-nums whitespace-nowrap">{euro(r.omzet)}</span></div>
+                    <div className="mt-1 h-1.5 rounded-full bg-gray-100 overflow-hidden"><div className="h-full rounded-full bg-gray-900" style={{ width: `${Math.max(2, (r.omzet / max) * 100)}%` }} /></div>
+                    <div className="text-[11px] text-gray-500 mt-0.5">{r.aantal} {r.aantal === 1 ? 'contract' : 'contracten'}</div>
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <p className="text-[11px] text-gray-500">Telt bij de verantwoordelijke van het project. Een gezamenlijke lead telt bij Marco en Bram, de waarde half-half. Enkel getekende contracten van echte projecten.</p>
+          </section>
+
+          <section className="space-y-2">
+            <h2 className="label-mono">Getekende contracten{persoon ? ` · ${persoon}` : ''}</h2>
+            {rijen.length === 0 ? <div className="card-base empty-state">Geen getekende contracten van {persoon} in {periode}.</div> : (
+              <div className="card-base p-0 overflow-hidden"><div className="overflow-x-auto">
+                <table className="w-full min-w-[680px]">
+                  <thead className="border-b border-gray-100 bg-gray-50/60">
+                    <tr><th className="table-th">Getekend</th><th className="table-th">Klant</th><th className="table-th">Contract</th><th className="table-th">Binnengehaald door</th><th className="table-th text-right">Waarde</th></tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {rijen.map((r) => (
+                      <tr key={r.id}>
+                        <td className="table-td whitespace-nowrap">{dag(r.getekendOp)}</td>
+                        <td className="table-td font-medium">{r.clientId ? <Link href={`/admin/clients/${r.clientId}`} className="hover:underline">{r.klant}</Link> : r.klant}</td>
+                        <td className="table-td max-w-[260px]"><Link href={`/admin/contracts/${r.id}`} className="hover:underline truncate block">{r.titel}</Link></td>
+                        <td className="table-td">{r.wie.length ? r.wie.join(' en ') : <span className="text-gray-400">–</span>}</td>
+                        <td className="table-td text-right tabular-nums font-semibold whitespace-nowrap">{r.waarde !== null ? euro(r.waarde) : <Link href={`/admin/contracts/${r.id}`} className="text-xs font-normal text-amber-700 hover:underline">Waarde ontbreekt</Link>}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div></div>
+            )}
+          </section>
+        </>
+      )}
     </div>
   )
 }

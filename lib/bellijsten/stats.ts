@@ -255,3 +255,71 @@ export function geclosedeKlanten(
   }
   return [...gezien.values()].sort((a, b) => b.afspraakOp.localeCompare(a.afspraakOp))
 }
+
+// ── Omzet per collega (getekende contracten) ───────────────────────────────
+
+/** Een getekend contract met de verantwoordelijke van zijn projectkaart (Marco, Bram, Chiara of Gezamenlijke lead). */
+export type OmzetContract = { id: string; titel: string; klant: string; clientId: string | null; getekendOp: string; waarde: number | null; verantwoordelijke: string | null }
+export type OmzetCollega = { naam: string; aantal: number; omzet: number; zonderWaarde: number }
+export type OmzetRij = OmzetContract & { wie: string[] }
+
+/** Wie het contract binnenhaalde: een gezamenlijke lead is van Marco en Bram samen. */
+export function collegasVan(v: string | null | undefined): string[] {
+  const t = String(v ?? '').trim()
+  if (!t) return []
+  if (/^gezamenlijk/i.test(t)) return ['Marco', 'Bram']
+  return [t]
+}
+
+/**
+ * Omzet per collega: elk getekend contract telt bij wie het binnenhaalde,
+ * met zijn contractwaarde (excl. btw). Een gezamenlijke lead telt bij Marco én
+ * Bram als contract, de waarde half-half. Zonder waarde telt het contract wel,
+ * de omzet niet (`zonderWaarde`). Meeste omzet eerst.
+ */
+export function omzetPerCollega(contracten: OmzetContract[]): { perCollega: OmzetCollega[]; rijen: OmzetRij[]; totaal: number } {
+  const per = new Map<string, OmzetCollega>()
+  const rijen: OmzetRij[] = []
+  let totaal = 0
+  for (const c of contracten) {
+    const wie = collegasVan(c.verantwoordelijke)
+    rijen.push({ ...c, wie })
+    if (c.waarde) totaal += c.waarde
+    for (const naam of wie) {
+      const g = per.get(naam) ?? { naam, aantal: 0, omzet: 0, zonderWaarde: 0 }
+      g.aantal++
+      if (c.waarde) g.omzet = Math.round((g.omzet + c.waarde / wie.length) * 100) / 100
+      else g.zonderWaarde++
+      per.set(naam, g)
+    }
+  }
+  rijen.sort((a, b) => b.getekendOp.localeCompare(a.getekendOp))
+  const perCollega = [...per.values()].sort((a, b) => b.omzet - a.omzet || b.aantal - a.aantal || a.naam.localeCompare(b.naam))
+  return { perCollega, rijen, totaal: Math.round(totaal * 100) / 100 }
+}
+
+// ── Ranglijsten (gamification) ───────────────────────────────────────────────
+
+export type Rang = { sleutel: string; naam: string; waarde: number }
+export type RanglijstSoort = 'closer' | 'setter' | 'calls' | 'uren' | 'rate'
+export type Ranglijst = { soort: RanglijstSoort; titel: string; uitleg: string; rij: Rang[] }
+/** Vanaf hoeveel cold calls iemand meedoet voor de beste appointment setting rate. */
+export const MIN_CALLS_RATE = 10
+
+/**
+ * De ranglijsten van een periode, telkens het hoogste eerst en enkel wie iets
+ * deed: top closer (getekende contracten), beste appointment setter
+ * (afspraken), meeste cold calls, meeste uren gebeld en de beste appointment
+ * setting rate (vanaf MIN_CALLS_RATE cold calls).
+ */
+export function ranglijsten(perPersoon: PersoonCijfers[], closers: { naam: string; aantal: number }[]): Ranglijst[] {
+  const sorteer = (r: Rang[]) => r.filter((x) => x.waarde > 0).sort((a, b) => b.waarde - a.waarde || a.naam.localeCompare(b.naam))
+  const uit = (soort: RanglijstSoort, titel: string, uitleg: string, rij: Rang[]): Ranglijst => ({ soort, titel, uitleg, rij: sorteer(rij) })
+  return [
+    uit('closer', 'Top closer', 'meeste getekende contracten', closers.map((c) => ({ sleutel: `naam:${c.naam.toLowerCase()}`, naam: c.naam, waarde: c.aantal }))),
+    uit('setter', 'Beste appointment setter', 'meeste afspraken gezet', perPersoon.map((p) => ({ sleutel: p.sleutel, naam: p.naam, waarde: p.afspraken }))),
+    uit('calls', 'Meeste cold calls', 'niet opgenomen telt niet', perPersoon.map((p) => ({ sleutel: p.sleutel, naam: p.naam, waarde: p.belletjes }))),
+    uit('uren', 'Meeste uren gebeld', 'met de belklok', perPersoon.map((p) => ({ sleutel: p.sleutel, naam: p.naam, waarde: p.seconden }))),
+    uit('rate', 'Beste appointment setting rate', `afspraken van de cold calls, vanaf ${MIN_CALLS_RATE} calls`, perPersoon.filter((p) => p.belletjes >= MIN_CALLS_RATE).map((p) => ({ sleutel: p.sleutel, naam: p.naam, waarde: p.afspraakPerBelletje ?? 0 }))),
+  ]
+}
