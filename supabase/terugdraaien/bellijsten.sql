@@ -1,3 +1,6 @@
+-- Archief van leads (15 dec 2026): eerst de twee functies weg (onderaan), dan deze kolommen.
+alter table public.abm_bedrijven drop column if exists gearchiveerd_op, drop column if exists gearchiveerd_door;
+
 -- Belklok en dubbels nakijken (15 dec 2026)
 drop table if exists public.bel_klok;
 alter table public.abm_bedrijven drop column if exists geen_dubbel;

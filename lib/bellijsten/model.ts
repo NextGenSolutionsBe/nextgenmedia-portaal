@@ -62,12 +62,14 @@ export type BelLead = {
   volgorde: number | null; created_at: string
   /** Mogelijke dubbels die iemand nakeek en "geen duplicaat" vond. */
   geen_dubbel?: string[] | null
+  /** Gearchiveerd: staat enkel nog bij Archief, blijft bestaan en telt als duplicaat. */
+  gearchiveerd_op?: string | null; gearchiveerd_door?: string | null
 }
 
 /** Te bellen, terugbellen, afspraak (of al in de Pipeline) of geen interesse (prullenmand). */
 export type BelStatus = 'te_bellen' | 'terugbellen' | 'afspraak' | 'geen_interesse'
 
-export function statusVan(l: Pick<BelLead, 'geen_interesse_op' | 'afspraak_op' | 'meeting_id' | 'opdracht_id' | 'opvolgen_op'>): BelStatus {
+export function statusVan(l: Pick<BelLead, 'geen_interesse_op' | 'afspraak_op' | 'meeting_id' | 'opdracht_id' | 'opvolgen_op' | 'gearchiveerd_op'>): BelStatus {
   if (l.geen_interesse_op) return 'geen_interesse'
   if (l.afspraak_op || l.meeting_id || l.opdracht_id) return 'afspraak'
   if (l.opvolgen_op) return 'terugbellen'
@@ -76,21 +78,26 @@ export function statusVan(l: Pick<BelLead, 'geen_interesse_op' | 'afspraak_op' |
 
 /** Moet deze lead nu gebeld worden? Nog niet gebeld, of terugbellen tegen vandaag of eerder. */
 export function nuTeBellen(l: Parameters<typeof statusVan>[0], vandaag: string): boolean {
+  if (l.gearchiveerd_op) return false
   const s = statusVan(l)
   if (s === 'te_bellen') return true
   return s === 'terugbellen' && !!l.opvolgen_op && l.opvolgen_op <= vandaag
 }
 
-export type BelFilter = 'te_bellen' | 'terugbellen' | 'afspraak' | 'alles' | 'prullenmand'
+export type BelFilter = 'te_bellen' | 'terugbellen' | 'afspraak' | 'alles' | 'prullenmand' | 'archief'
 export const FILTERS: { key: BelFilter; label: string }[] = [
   { key: 'te_bellen', label: 'Te bellen' },
   { key: 'terugbellen', label: 'Terugbellen' },
   { key: 'afspraak', label: 'Afspraak' },
   { key: 'alles', label: 'Alles' },
   { key: 'prullenmand', label: 'Prullenmand' },
+  { key: 'archief', label: 'Archief' },
 ]
 
 export function pastInFilter(l: Parameters<typeof statusVan>[0], f: BelFilter, vandaag: string): boolean {
+  // Gearchiveerd staat enkel bij Archief.
+  if (f === 'archief') return !!l.gearchiveerd_op
+  if (l.gearchiveerd_op) return false
   const s = statusVan(l)
   if (f === 'prullenmand') return s === 'geen_interesse'
   if (f === 'alles') return s !== 'geen_interesse'
@@ -448,8 +455,9 @@ const GEWICHT: Record<DubbelSoort, number> = { klant: 0, pipeline: 1, andere_lij
 export const sorteerDubbels = (d: Dubbel[]) => [...d].sort((a, b) => GEWICHT[a.soort] - GEWICHT[b.soort])
 
 /** Korte stand van een andere lead: "geen interesse op 3 dec", "afspraak", "2× gebeld", "nog niet gebeld". */
-export function standTekst(l: { geen_interesse_op?: string | null; afspraak_op?: string | null; opdracht_id?: string | null; opvolgen_op?: string | null; gebeld_aantal?: number | null }): string {
+export function standTekst(l: { geen_interesse_op?: string | null; afspraak_op?: string | null; opdracht_id?: string | null; opvolgen_op?: string | null; gebeld_aantal?: number | null; gearchiveerd_op?: string | null }): string {
   const dag = (ts: string) => new Date(ts).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' }).replace('.', '')
+  if (l.gearchiveerd_op) return `${standTekst({ ...l, gearchiveerd_op: null })}, gearchiveerd (${dag(l.gearchiveerd_op)})`
   if (l.geen_interesse_op) return `geen interesse (${dag(l.geen_interesse_op)})`
   if (l.afspraak_op) return `afspraak gezet (${dag(l.afspraak_op)})`
   if (l.opdracht_id) return 'staat in de Pipeline'

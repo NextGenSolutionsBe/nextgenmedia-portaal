@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { AlertTriangle, CalendarCheck, CalendarClock, ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, MapPin, PhoneOff, RotateCcw, ThumbsDown, X } from 'lucide-react'
+import { AlertTriangle, Archive, ArchiveRestore, CalendarCheck, CalendarClock, ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, MapPin, PhoneOff, RotateCcw, ThumbsDown, X } from 'lucide-react'
 import { NaarBody } from '@/components/admin/naar-body'
 import { statusVan, telefoonNummers, UITKOMST_LABEL, type BelBedrijf } from '@/lib/bellijsten/model'
-import { api, BelLinks, DubbelControle, DubbelLijst, StandChip, datumUur, focusRing, hostVan, type Lead, type Lijst, type Rechten, type AgendaLijsten } from './gedeeld'
+import { api, post, BelLinks, DubbelControle, DubbelLijst, StandChip, datumUur, focusRing, hostVan, type Lead, type Lijst, type Rechten, type AgendaLijsten } from './gedeeld'
+import { toast } from 'sonner'
 import { useUitkomsten, GeenInteresseForm, TerugbellenForm, AfspraakPlanner } from './uitkomsten'
 import { BelKlok } from './belklok'
 import { cn } from '@/lib/utils'
@@ -71,7 +72,20 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
   }, [])
 
   const status = lead ? statusVan(lead) : null
-  const kan = rechten.aanpassen && (status === 'te_bellen' || status === 'terugbellen')
+  const kan = rechten.aanpassen && !lead?.gearchiveerd_op && (status === 'te_bellen' || status === 'terugbellen')
+
+  /** Archiveren (blijft bestaan en telt als duplicaat) of terug in de lijst, met Ongedaan maken. */
+  const archiveer = useCallback(async (terug: boolean) => {
+    if (!lead) return
+    try {
+      await post({ actie: terug ? 'uit_archief' : 'archiveer', ids: [lead.id] })
+      toast.success(terug ? `${lead.naam} staat terug in de lijst.` : `${lead.naam} gearchiveerd. Telt nog als duplicaat.`, {
+        action: { label: 'Ongedaan maken', onClick: () => { post({ actie: terug ? 'archiveer' : 'uit_archief', ids: [lead.id] }).then(() => onVeranderd()).catch((e) => toast.error(e instanceof Error ? e.message : 'Ongedaan maken lukte niet.')) } },
+      })
+      onVeranderd()
+      if (!terug) volgende()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Archiveren lukte niet.') }
+  }, [lead, onVeranderd, volgende])
 
   const nietOpgenomen = useCallback(async () => { if (lead && await u.nietOpgenomen(lead)) volgende() }, [lead, u, volgende])
 
@@ -203,6 +217,12 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
                   <button type="button" onClick={() => void u.terugzetten(lead)} className="btn-secondary"><RotateCcw className="h-4 w-4" />Terugzetten</button>
                 </div>
               )}
+              {lead.gearchiveerd_op && rechten.aanpassen && (
+                <div className="card-base flex flex-wrap items-center gap-3">
+                  <div className="flex-1 text-sm">Gearchiveerd{lead.gearchiveerd_door ? ` door ${lead.gearchiveerd_door}` : ''}. Telt nog als duplicaat.</div>
+                  <button type="button" onClick={() => void archiveer(true)} className="btn-secondary"><ArchiveRestore className="h-4 w-4" />Terug in de lijst</button>
+                </div>
+              )}
               {status === 'afspraak' && (
                 <div className="card-base flex flex-wrap items-center gap-3">
                   <div className="flex-1 text-sm">Afspraak vastgelegd{lead.afspraak_door ? ` door ${lead.afspraak_door}` : ''}.</div>
@@ -213,7 +233,10 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
               <div className="flex items-center justify-between gap-2">
                 <button type="button" onClick={vorige} disabled={i === 0} className="btn-secondary"><ChevronLeft className="h-4 w-4" />Vorige</button>
                 <span className="hidden sm:block text-[11px] text-gray-400 text-center">← → bladeren · B bellen · N niet opgenomen · G geen interesse · T terugbellen · A afspraak · Esc sluiten</span>
-                <button type="button" onClick={volgende} className="btn-secondary">Volgende<ChevronRight className="h-4 w-4" /></button>
+                <div className="flex items-center gap-2">
+                  {rechten.aanpassen && !lead.gearchiveerd_op && <button type="button" onClick={() => void archiveer(false)} className="btn-secondary" title="Archiveren (blijft een duplicaat)"><Archive className="h-4 w-4" /><span className="hidden sm:inline">Archiveren</span></button>}
+                  <button type="button" onClick={volgende} className="btn-secondary">Volgende<ChevronRight className="h-4 w-4" /></button>
+                </div>
               </div>
 
               <div className="card-base">

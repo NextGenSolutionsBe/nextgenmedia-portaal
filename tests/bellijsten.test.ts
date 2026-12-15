@@ -225,6 +225,17 @@ test('import: status, gebeld op, terugbellen op en gebeld door; onbekende status
   assert.deepEqual(onbekend.extra, { Status: 'Mail gestuurd' })
 })
 
+test('archief: enkel bij Archief, niet te bellen, telt als duplicaat met "gearchiveerd"', () => {
+  const l = lead({ gearchiveerd_op: '2026-12-15T10:00:00Z', opvolgen_op: '2026-12-10' })
+  assert.equal(pastInFilter(l, 'archief', VANDAAG), true)
+  assert.equal(pastInFilter(l, 'te_bellen', VANDAAG), false)
+  assert.equal(pastInFilter(l, 'terugbellen', VANDAAG), false)
+  assert.equal(pastInFilter(l, 'alles', VANDAAG), false)
+  assert.equal(nuTeBellen(l, VANDAAG), false)
+  assert.equal(pastInFilter(lead(), 'archief', VANDAAG), false)
+  assert.equal(standTekst({ gebeld_aantal: 2, gearchiveerd_op: '2026-12-15T10:00:00Z' }), 'al 2× gebeld, gearchiveerd (15 dec)')
+})
+
 console.log('\nVerkoop — statistieken\n')
 
 const not = (abm_id: string, uitkomst: string, door = 'Marco', door_id: string | null = 'u-marco'): StatNotitie => ({ abm_id, uitkomst, door, door_id, created_at: '2026-12-15T09:00:00Z' })
@@ -264,6 +275,11 @@ test('per persoon, met wie nog moet terugbellen (ook zonder belletje in de perio
   assert.equal(s.perPersoon[0].naam, 'Marco')
   assert.equal(s.perLijst[0].leads, 3)
   assert.equal(s.perLijst[0].openTerugbellen, 2)
+})
+
+test('open terugbellen: een gearchiveerde lead telt niet', () => {
+  const s = verkoopStats({ notities: [], leads: [sl({ id: 'a', opvolgen_op: '2026-12-10', opvolgen_door: 'Bram', opvolgen_door_id: 'u-bram', gearchiveerd_op: '2026-12-15T10:00:00Z' })], kaarten: new Map(), lijsten: [], vandaag: VANDAAG })
+  assert.equal(s.perPersoon.length, 0)
 })
 
 test('filter op één persoon', () => {
