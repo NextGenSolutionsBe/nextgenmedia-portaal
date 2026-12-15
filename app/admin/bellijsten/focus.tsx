@@ -4,8 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { AlertTriangle, CalendarCheck, CalendarClock, ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, MapPin, PhoneOff, RotateCcw, ThumbsDown, X } from 'lucide-react'
 import { NaarBody } from '@/components/admin/naar-body'
-import { statusVan, telefoonNummers, UITKOMST_LABEL } from '@/lib/bellijsten/model'
-import { api, BelLinks, DubbelControle, DubbelLijst, StandChip, datumUur, focusRing, hostVan, type Lead, type Lijst, type Rechten } from './gedeeld'
+import { statusVan, telefoonNummers, UITKOMST_LABEL, type BelBedrijf } from '@/lib/bellijsten/model'
+import { api, BelLinks, DubbelControle, DubbelLijst, StandChip, datumUur, focusRing, hostVan, type Lead, type Lijst, type Rechten, type AgendaLijsten } from './gedeeld'
 import { useUitkomsten, GeenInteresseForm, TerugbellenForm, AfspraakPlanner } from './uitkomsten'
 import { BelKlok } from './belklok'
 import { cn } from '@/lib/utils'
@@ -23,8 +23,8 @@ const isTypen = (t: EventTarget | null) => {
  * De rij is een vaste momentopname van de lijst, zodat een gebelde lead op
  * zijn plek blijft en ← terug kan.
  */
-export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijst, rechten, onVeranderd, onSluit }: {
-  lijst: Lijst; leads: Lead[]; ids: string[]; start: number; vandaag: string; agendaLijst: string | null; rechten: Rechten
+export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, vast, rechten, onVeranderd, onSluit }: {
+  lijst: Lijst; leads: Lead[]; ids: string[]; start: number; vandaag: string; agendaLijsten: AgendaLijsten; vast: BelBedrijf | null; rechten: Rechten
   onVeranderd: () => void; onSluit: () => void
 }) {
   const [i, setI] = useState(Math.min(Math.max(0, start), Math.max(0, ids.length - 1)))
@@ -217,7 +217,7 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijst, rech
         </div>
       </div>
       {lead && modus === 'afspraak' && (
-        <AfspraakPlanner lead={lead} agendaLijst={agendaLijst} onSluit={() => setModus(null)} onKlaar={() => { onVeranderd(); volgende() }} />
+        <AfspraakPlanner lead={lead} agendaLijsten={agendaLijsten} lijstBedrijf={lijst.bedrijf} vast={vast} onSluit={() => setModus(null)} onKlaar={() => { onVeranderd(); volgende() }} />
       )}
       {lead && modus === 'dubbel' && (
         <DubbelControle dubbels={lead.dubbels} lead={lead} onSluit={() => setModus(null)} onVeranderd={onVeranderd} />

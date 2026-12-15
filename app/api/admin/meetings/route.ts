@@ -227,18 +227,21 @@ export async function POST(req: NextRequest) {
     }
 
     const organisator = String(b.organisator_naam ?? '').trim().slice(0, 120) || String(agenda.name ?? '').split(/\s+[—-]\s+/)[0] || null
-    // Vanuit een bellijst: de lead moet bestaan; de meeting krijgt het bedrijf van de lead (huisstijl van de uitnodiging).
-    let belBedrijf: string | null = null
+    // Vanuit een bellijst: de lead moet bestaan en er is altijd gekozen voor NextGenMedia of NextGenSolutions
+    // (huisstijl van de uitnodiging en de Pipeline waar de kaart komt).
+    let belBedrijf: 'nextgenmedia' | 'nextgensolutions' | null = null
     if (belLeadId) {
-      const { data: lead } = await admin.from('abm_bedrijven').select('id, bedrijf, lijst_id').eq('id', belLeadId).is('verwijderd_op', null).maybeSingle()
+      belBedrijf = b.bel_bedrijf === 'nextgenmedia' || b.bel_bedrijf === 'nextgensolutions' ? b.bel_bedrijf : null
+      if (!belBedrijf) return NextResponse.json({ error: 'Kies of de afspraak voor NextGenMedia of NextGenSolutions is.' }, { status: 400 })
+      const { data: lead } = await admin.from('abm_bedrijven').select('id, lijst_id').eq('id', belLeadId).is('verwijderd_op', null).maybeSingle()
       if (!lead) return NextResponse.json({ error: 'Deze lead bestaat niet (meer).' }, { status: 404 })
-      const l = lead as { bedrijf: string | null; lijst_id: string | null }
-      let bedrijf = l.bedrijf
-      if (!bedrijf && l.lijst_id) bedrijf = ((await admin.from('abm_lijsten').select('bedrijf').eq('id', l.lijst_id).maybeSingle()).data as { bedrijf: string | null } | null)?.bedrijf ?? null
-      belBedrijf = bedrijf === 'nextgenmedia' || bedrijf === 'nextgensolutions' ? bedrijf : null
-      // Wie aan één bedrijf vastzit, plant enkel afspraken met leads van dat bedrijf.
+      // Wie aan één bedrijf vastzit, plant enkel afspraken voor dat bedrijf, met leads uit zijn lijsten.
       const vastBel = await vastVoor(user.id)
-      if (vastBel && belBedrijf !== vastBel) return NextResponse.json({ error: 'Deze lead hoort niet bij jouw bedrijf.' }, { status: 403 })
+      if (vastBel) {
+        const lijstId = (lead as { lijst_id: string | null }).lijst_id
+        const lijstBedrijf = lijstId ? ((await admin.from('abm_lijsten').select('bedrijf').eq('id', lijstId).maybeSingle()).data as { bedrijf: string | null } | null)?.bedrijf ?? null : null
+        if (belBedrijf !== vastBel || lijstBedrijf !== vastBel) return NextResponse.json({ error: 'Deze lead hoort niet bij jouw bedrijf.' }, { status: 403 })
+      }
     }
     const rij: Record<string, unknown> = {
       aanvraag_sleutel: sleutel, client_id: clientId, klant_naam: klantNaam, project_id: projectId, clickup_item_id: clickupItemId,
@@ -301,7 +304,7 @@ export async function POST(req: NextRequest) {
       // Lukt het niet, dan probeert het scherm het meteen opnieuw (twee keer = één keer).
       try {
         const ik = await wieBenIk(admin, { userId: user.id, email: persoon.email, naam: persoon.naam })
-        await naAfspraak(admin, belLeadId, m.id, ik)
+        await naAfspraak(admin, belLeadId, m.id, ik, null, belBedrijf)
       } catch (e) { console.warn('[meetings] bellijst koppelen mislukt:', e instanceof Error ? e.message : e) }
     }
     if (projectId) {

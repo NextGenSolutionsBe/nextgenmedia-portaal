@@ -3,7 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { persoonVanGebruiker } from '@/lib/agenda/personen-server'
 import { maakAppTaak, sluitAppTaak, lijstVoor, type LijstSoort } from '@/lib/agenda/app-taken-server'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
-import { kolomInfo, kolomVan, projectVerantwoordelijke } from '@/lib/opdrachten-kanban'
+import { bedrijfVanKaart, kolomInfo, kolomVan, projectVerantwoordelijke } from '@/lib/opdrachten-kanban'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { eigenaarVanDomein } from '@/lib/werking/instellingen'
 import { zoneNaarIso } from '@/lib/meetings/model'
@@ -130,7 +130,7 @@ export async function verwijderLijst(admin: Admin, id: string): Promise<void> {
 
 // ── Dubbels: wat we al kennen ───────────────────────────────────────────────
 
-type Ref = { id: string; naam: string; s: Sleutels; status?: string | null; stage?: string | null }
+type Ref = { id: string; naam: string; s: Sleutels; status?: string | null; stage?: string | null; bedrijf?: string | null }
 
 let klantCache: { tot: number; data: Ref[] } | null = null
 let kaartCache: { tot: number; data: Ref[] } | null = null
@@ -154,7 +154,7 @@ const TEL_RE = /\+?\d[\d\s./-]{7,}\d/
 async function kaartRefs(admin: Admin): Promise<Ref[]> {
   if (kaartCache && kaartCache.tot > Date.now()) return kaartCache.data
   const [{ data }, klanten] = await Promise.all([
-    admin.from('opdrachten').select('id, client_id, klant_vrij, status, omschrijving').order('created_at', { ascending: false }).limit(3000),
+    admin.from('opdrachten').select('id, client_id, klant_vrij, status, omschrijving, merk, bedrijf, diensten').order('created_at', { ascending: false }).limit(3000),
     klantRefs(admin),
   ])
   const perKlant = new Map(klanten.map((k) => [k.id, k]))
@@ -164,6 +164,7 @@ async function kaartRefs(admin: Admin): Promise<Ref[]> {
     const naam = klant?.naam || o.klant_vrij || 'Kaart'
     return {
       id: String(o.id), naam, status: o.status,
+      bedrijf: bedrijfVanKaart({ merk: o.merk, bedrijf: o.bedrijf, diensten: (o.diensten as unknown as string[] | null) ?? null }),
       s: {
         naam: naamSleutel(naam), web: webSleutel(t.match(URL_RE)?.[0]) ?? klant?.s.web ?? null, tel: telSleutel(t.match(TEL_RE)?.[0]) ?? klant?.s.tel ?? null,
         mail: mailSleutel(t.match(MAIL_RE)?.[0]) ?? klant?.s.mail ?? null, btw: klant?.s.btw ?? null,
@@ -271,7 +272,10 @@ const sleutelsVanRij = (r: Record<string, unknown>): Sleutels => ({
 
 export type LeadMetDubbels = BelLead & { dubbels: Dubbel[] }
 
-export async function laadLijst(admin: Admin, id: string, vast: string | null): Promise<{ lijst: BelLijst; leads: LeadMetDubbels[]; agendaLijst: string | null }> {
+/** De takenlijst van elk bedrijf in de agenda (kleur van de afspraak). */
+export type AgendaLijsten = Record<BelBedrijf, string | null>
+
+export async function laadLijst(admin: Admin, id: string, vast: string | null): Promise<{ lijst: BelLijst; leads: LeadMetDubbels[]; agendaLijsten: AgendaLijsten }> {
   const lijst = await laadLijstRij(admin, id, vast)
   const rijen = await alle<Record<string, unknown>>((a, b) => admin.from('abm_bedrijven')
     .select(`${LEAD_VELDEN}, naam_sleutel, web_sleutel, tel_sleutel, mail_sleutel, btw_sleutel`)
@@ -285,17 +289,19 @@ export async function laadLijst(admin: Admin, id: string, vast: string | null): 
   if (zonder.length) {
     void Promise.all(zonder.slice(0, 2000).map((r) => admin.from('abm_bedrijven').update(sleutelKolommen(sleutelsVan(r as never))).eq('id', String(r.id)))).catch(() => undefined)
   }
-  const [ctx, agendaLijst] = await Promise.all([
+  const [ctx, media, solutions] = await Promise.all([
     maakContext(admin, eigen, id, eigen.map((e) => e.s), id),
-    lijstVoor(admin as never, (lijst.bedrijf ?? 'algemeen') as LijstSoort).catch(() => null),
+    lijstVoor(admin as never, 'nextgenmedia' as LijstSoort).catch(() => null),
+    lijstVoor(admin as never, 'nextgensolutions' as LijstSoort).catch(() => null),
   ])
+
   const leads = rijen.map((r, i) => {
     const { naam_sleutel: _a, web_sleutel: _b, tel_sleutel: _c, mail_sleutel: _d, btw_sleutel: _e, ...rest } = r
     void _a; void _b; void _c; void _d; void _e
     const lead = rest as unknown as BelLead
     return { ...lead, gebeld_aantal: Number(lead.gebeld_aantal ?? 0), dubbels: dubbelsVan(ctx, { id: lead.id, s: eigen[i].s, client_id: lead.client_id, opdracht_id: lead.opdracht_id, geen_dubbel: lead.geen_dubbel }) }
   })
-  return { lijst, leads, agendaLijst }
+  return { lijst, leads, agendaLijsten: { nextgenmedia: media, nextgensolutions: solutions } }
 }
 
 export async function laadLead(admin: Admin, id: string, vast: string | null): Promise<BelLead & { lijst: BelLijst | null }> {
@@ -462,11 +468,13 @@ const LOPEND = new Set(['potentieel', 'offerte', 'geaccepteerd', 'contract'])
 
 /**
  * Na het inplannen van de afspraak (Meeting Inplanner): de lead staat op
- * Afspraak, de meeting hangt aan een kaart in de Pipeline (de lopende kaart van
- * dit bedrijf, anders een nieuwe in Afspraak). Twee keer = één keer.
+ * Afspraak, de meeting hangt aan een kaart in de Pipeline van het gekozen
+ * bedrijf (een lopende kaart van dit bedrijf bij NextGenMedia of
+ * NextGenSolutions, anders een nieuwe in Afspraak). Twee keer = één keer.
  */
-export async function naAfspraak(admin: Admin, leadId: string, meetingId: string, ik: Ik, vast: string | null = null): Promise<{ opdrachtId: string; nieuweKaart: boolean; al: boolean }> {
+export async function naAfspraak(admin: Admin, leadId: string, meetingId: string, ik: Ik, vast: string | null = null, gekozen: BelBedrijf | null = null): Promise<{ opdrachtId: string; nieuweKaart: boolean; al: boolean }> {
   const lead = await laadLead(admin, leadId, vast)
+  const bedrijf: BelBedrijf | null = gekozen ?? (isBelBedrijf(lead.bedrijf) ? lead.bedrijf : null) ?? (isBelBedrijf(lead.lijst?.bedrijf) ? lead.lijst!.bedrijf : null)
   if (lead.meeting_id === meetingId && lead.opdracht_id) return { opdrachtId: lead.opdracht_id, nieuweKaart: false, al: true }
   const { data: m } = await admin.from('klant_meetings').select('id, titel, starts_at, project_id, client_id').eq('id', meetingId).maybeSingle()
   const meeting = m as { id: string; titel: string; starts_at: string; project_id: string | null; client_id: string | null } | null
@@ -477,17 +485,18 @@ export async function naAfspraak(admin: Admin, leadId: string, meetingId: string
   // Klant: wat de lead al had of de meeting, anders een klant met hetzelfde btw-nummer, dezelfde website of e-mail.
   const kIdx = new SleutelIndex<Ref>(); for (const k of klanten) kIdx.voeg(k, k.s)
   const klantId = lead.client_id ?? meeting.client_id ?? kIdx.zoek(s).find((x) => x.reden === 'btw' || x.reden === 'web' || x.reden === 'mail')?.item.id ?? null
-  // Kaart: wat de lead of de meeting al had, anders een lopende kaart van hetzelfde bedrijf.
-  let opdrachtId = lead.opdracht_id ?? meeting.project_id ?? null
+  // Kaart: wat de lead of de meeting al had, anders een lopende kaart van dit bedrijf bij hetzelfde bedrijf
+  // (een kaart van Media krijgt nooit een afspraak voor Solutions en omgekeerd).
+  let opdrachtId = (lead.opdracht_id && lead.meeting_id === meetingId ? lead.opdracht_id : null) ?? meeting.project_id ?? null
   if (!opdrachtId) {
-    const oIdx = new SleutelIndex<Ref>(); for (const k of kaarten) if (LOPEND.has(kolomVan(k.status))) oIdx.voeg(k, k.s)
+    const oIdx = new SleutelIndex<Ref>()
+    for (const k of kaarten) if (LOPEND.has(kolomVan(k.status)) && (!bedrijf || k.bedrijf === bedrijf)) oIdx.voeg(k, k.s)
     opdrachtId = oIdx.zoek(s)[0]?.item.id ?? null
   }
   const wanneer = new Date(meeting.starts_at).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
   const auteur = { id: ik.userId, email: ik.email, naam: ik.naam }
   let nieuweKaart = false
   if (!opdrachtId) {
-    const bedrijf = isBelBedrijf(lead.bedrijf) ? lead.bedrijf : lead.lijst?.bedrijf ?? null
     const inst = await leesInstellingen().catch(() => null)
     const domeinEigenaar = inst && bedrijf ? eigenaarVanDomein(inst.werking, bedrijf === 'nextgensolutions' ? 'solutions' : 'media') : null
     const verantwoordelijke = projectVerantwoordelijke(ik.naam) ?? projectVerantwoordelijke(domeinEigenaar) ?? 'Gezamenlijke lead'
@@ -519,6 +528,7 @@ export async function naAfspraak(admin: Admin, leadId: string, meetingId: string
   await sluitTerugbelTaak(admin, lead, ik)
   await update(admin, lead.id, {
     ...gebeldVelden(lead, ik), afspraak_op: nu(), afspraak_door: ik.naam, afspraak_door_id: ik.userId, meeting_id: meeting.id, opdracht_id: opdrachtId,
+    ...(bedrijf ? { bedrijf } : {}),
     client_id: klantId, opvolgen_op: null, opvolgen_uur: null, opvolgen_notitie: null, opvolgen_door: null, opvolgen_door_id: null, terugbel_taak_id: null,
   })
   return { opdrachtId, nieuweKaart, al: false }
