@@ -13,6 +13,18 @@ import { cn } from '@/lib/utils'
 type Notitie = { id: string; soort: string; uitkomst: string | null; tekst: string | null; door: string | null; created_at: string }
 type Modus = null | 'geen' | 'terug' | 'afspraak' | 'dubbel'
 
+/** Een smal scherm (gsm): de uitkomsten vast onderaan, binnen bereik van je duim. */
+function useGsm() {
+  const [gsm, setGsm] = useState(false)
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 639px)')
+    const zet = () => setGsm(mq.matches)
+    zet(); mq.addEventListener('change', zet)
+    return () => mq.removeEventListener('change', zet)
+  }, [])
+  return gsm
+}
+
 const isTypen = (t: EventTarget | null) => {
   const el = t as HTMLElement | null
   return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)
@@ -34,6 +46,7 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
   const perId = useMemo(() => new Map(leads.map((l) => [l.id, l])), [leads])
   const lead = perId.get(ids[i]) ?? null
   const u = useUitkomsten(onVeranderd)
+  const gsm = useGsm()
 
   const volgende = useCallback(() => {
     setModus(null)
@@ -94,19 +107,20 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
     <NaarBody>
       <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto" role="dialog" aria-modal="true" aria-label={`Focus mode: ${lijst.naam}`}>
         <div className="sticky top-0 z-10 border-b border-gray-200 bg-white/90 backdrop-blur">
-          <div className="max-w-4xl mx-auto px-4 py-3 flex flex-wrap items-center gap-3">
-            <div className="min-w-[10rem] flex-1">
-              <div className="label-mono">Focus mode</div>
+          <div className="max-w-4xl mx-auto px-3 sm:px-4 py-2.5 sm:py-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <div className="min-w-0 flex-1">
+              <div className="label-mono hidden sm:block">Focus mode</div>
               <div className="font-semibold truncate">{lijst.naam}</div>
             </div>
-            <BelKlok lijstId={lijst.id} klein />
+            {/* Op de gsm de belklok op een eigen regel, zodat de naam van de lijst leesbaar blijft. */}
+            <div className="order-last basis-full sm:order-none sm:basis-auto"><BelKlok lijstId={lijst.id} klein /></div>
             <span className="text-sm tabular-nums text-gray-600">{Math.min(i + 1, ids.length)} / {ids.length}</span>
             <button type="button" onClick={onSluit} className={cn('h-9 w-9 rounded-full hover:bg-gray-100 inline-flex items-center justify-center', focusRing)} aria-label="Focus mode sluiten (Esc)"><X className="h-5 w-5" /></button>
           </div>
           <div className="h-1 bg-gray-100"><div className="h-full bg-gray-900 transition-all" style={{ width: `${ids.length ? ((klaar ? ids.length : i) / ids.length) * 100 : 0}%` }} /></div>
         </div>
 
-        <div className="max-w-4xl mx-auto px-4 py-6 space-y-4">
+        <div className={cn('max-w-4xl mx-auto px-3 sm:px-4 py-4 sm:py-6 space-y-4', gsm && lead && !klaar && (kan || modus === 'geen' || modus === 'terug') && 'pb-56')}>
           {klaar || !lead ? (
             <div className="card-base text-center py-12 space-y-3">
               <div className="text-xl font-semibold">{klaar ? 'Klaar met deze rij' : 'Deze lead staat niet meer in de lijst'}</div>
@@ -118,7 +132,7 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
             </div>
           ) : (
             <>
-              <div className="card-base space-y-4">
+              <div className="card-base space-y-4 !p-4 sm:!p-6">
                 <div className="flex flex-wrap items-start gap-3">
                   <div className="min-w-0 flex-1">
                     <h2 className="text-2xl sm:text-3xl font-bold leading-tight break-words">{lead.naam}</h2>
@@ -142,12 +156,12 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
                     {lead.functie && <div className="text-sm text-gray-500">{lead.functie}</div>}
                   </div>
                   <div className="space-y-2">
-                    <div className="label-mono">Bellen <span className="normal-case tracking-normal text-gray-400">(B)</span></div>
+                    <div className="label-mono">Bellen <span className="hidden sm:inline normal-case tracking-normal text-gray-400">(B)</span></div>
                     <BelLinks telefoon={lead.telefoon} groot />
                   </div>
                 </div>
 
-                <div className="grid sm:grid-cols-3 gap-3 text-sm">
+                <div className="grid sm:grid-cols-3 gap-2 sm:gap-3 text-sm">
                   <Gegeven icoon={<Mail className="h-4 w-4" />} label="E-mail">{lead.email ? <a href={`mailto:${lead.email}`} className="hover:underline break-all">{lead.email}</a> : null}</Gegeven>
                   <Gegeven icoon={<ExternalLink className="h-4 w-4" />} label="Website">{lead.website ? <a href={lead.website} target="_blank" rel="noopener noreferrer" className="hover:underline break-all">{hostVan(lead.website)}</a> : null}</Gegeven>
                   <Gegeven icoon={<MapPin className="h-4 w-4" />} label="Adres">{adres || null}</Gegeven>
@@ -162,20 +176,26 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
                 )}
               </div>
 
-              {/* Uitkomst */}
+              {/* Uitkomst: op de gsm vast onderaan, binnen bereik van je duim. */}
               {kan && !modus && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <Knop toets="N" icoon={<PhoneOff className="h-5 w-5" />} label="Niet opgenomen" onClick={() => void nietOpgenomen()} />
-                  <Knop toets="G" icoon={<ThumbsDown className="h-5 w-5 text-red-600" />} label="Geen interesse" onClick={() => setModus('geen')} />
-                  <Knop toets="T" icoon={<CalendarClock className="h-5 w-5 text-blue-700" />} label="Later terugbellen" onClick={() => setModus('terug')} />
-                  <Knop toets="A" icoon={<CalendarCheck className="h-5 w-5 text-green-700" />} label="Afspraak vastleggen" onClick={() => setModus('afspraak')} hoofd />
-                </div>
+                <OnderaanOpGsm gsm={gsm}>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <Knop toets="N" icoon={<PhoneOff className="h-5 w-5" />} label="Niet opgenomen" onClick={() => void nietOpgenomen()} />
+                    <Knop toets="G" icoon={<ThumbsDown className="h-5 w-5 text-red-600" />} label="Geen interesse" onClick={() => setModus('geen')} />
+                    <Knop toets="T" icoon={<CalendarClock className="h-5 w-5 text-blue-700" />} label="Later terugbellen" onClick={() => setModus('terug')} />
+                    <Knop toets="A" icoon={<CalendarCheck className="h-5 w-5 text-green-700" />} label="Afspraak vastleggen" onClick={() => setModus('afspraak')} hoofd />
+                  </div>
+                </OnderaanOpGsm>
               )}
               {modus === 'geen' && (
-                <GeenInteresseForm lead={lead} onAnnuleer={() => setModus(null)} onBevestig={async (reden) => { if (await u.geenInteresse(lead, reden)) volgende() }} />
+                <OnderaanOpGsm gsm={gsm} blad>
+                  <GeenInteresseForm lead={lead} gsm={gsm} compact={gsm} onAnnuleer={() => setModus(null)} onBevestig={async (reden) => { if (await u.geenInteresse(lead, reden)) volgende() }} />
+                </OnderaanOpGsm>
               )}
               {modus === 'terug' && (
-                <TerugbellenForm lead={lead} vandaag={vandaag} onAnnuleer={() => setModus(null)} onKlaar={() => { onVeranderd(); volgende() }} />
+                <OnderaanOpGsm gsm={gsm} blad>
+                  <TerugbellenForm lead={lead} vandaag={vandaag} gsm={gsm} compact={gsm} onAnnuleer={() => setModus(null)} onKlaar={() => { onVeranderd(); volgende() }} />
+                </OnderaanOpGsm>
               )}
               {status === 'geen_interesse' && rechten.aanpassen && (
                 <div className="card-base flex flex-wrap items-center gap-3">
@@ -238,10 +258,21 @@ function Gegeven({ icoon, label, children }: { icoon: React.ReactNode; label: st
 function Knop({ toets, icoon, label, onClick, hoofd = false }: { toets: string; icoon: React.ReactNode; label: string; onClick: () => void; hoofd?: boolean }) {
   return (
     <button type="button" onClick={onClick}
-      className={cn('rounded-2xl border p-3 sm:p-4 flex flex-col items-center gap-1.5 text-sm font-medium transition-colors', hoofd ? 'border-green-300 bg-green-50 hover:bg-green-100 text-green-900' : 'border-gray-200 bg-white hover:bg-gray-50', focusRing)}>
+      className={cn('min-h-[68px] rounded-2xl border p-3 sm:p-4 flex flex-col items-center justify-center gap-1.5 text-sm font-medium transition-colors touch-manipulation', hoofd ? 'border-green-300 bg-green-50 hover:bg-green-100 text-green-900' : 'border-gray-200 bg-white hover:bg-gray-50', focusRing)}>
       {icoon}
       <span>{label}</span>
-      <kbd className="text-[10px] font-mono text-gray-500 border border-gray-200 rounded px-1.5">{toets}</kbd>
+      <kbd className="hidden sm:inline text-[10px] font-mono text-gray-500 border border-gray-200 rounded px-1.5">{toets}</kbd>
     </button>
+  )
+}
+
+/** Op de gsm vast onderaan het scherm (de uitkomsten, of een formulier als blad); op een groter scherm gewoon op zijn plek. */
+function OnderaanOpGsm({ gsm, blad = false, children }: { gsm: boolean; blad?: boolean; children: React.ReactNode }) {
+  if (!gsm) return <>{children}</>
+  return (
+    <div className={cn('fixed inset-x-0 bottom-0 z-20 border-t border-gray-200 bg-white/95 backdrop-blur px-3 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgba(0,0,0,0.06)]',
+      blad && 'rounded-t-2xl max-h-[85dvh] overflow-y-auto')}>
+      {children}
+    </div>
   )
 }

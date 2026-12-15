@@ -53,25 +53,25 @@ export function useUitkomsten(onVeranderd: () => void) {
 }
 
 /** Geen interesse: de reden mag, hoeft niet. */
-export function GeenInteresseForm({ lead, onBevestig, onAnnuleer, compact = false }: { lead: Lead; onBevestig: (reden: string) => Promise<unknown>; onAnnuleer: () => void; compact?: boolean }) {
+export function GeenInteresseForm({ lead, onBevestig, onAnnuleer, compact = false, gsm = false }: { lead: Lead; onBevestig: (reden: string) => Promise<unknown>; onAnnuleer: () => void; compact?: boolean; gsm?: boolean }) {
   const [reden, setReden] = useState('')
   const [bezig, setBezig] = useState(false)
   const klaar = async () => { setBezig(true); await onBevestig(reden.trim()); setBezig(false) }
   return (
     <form onSubmit={(e) => { e.preventDefault(); void klaar() }} className={cn('space-y-2', !compact && 'rounded-xl border border-red-100 bg-red-50/40 p-3')}>
       <label className={lbl} htmlFor={`gi-${lead.id}`}>Waarom geen interesse? <span className="font-normal text-gray-500">(mag leeg)</span></label>
-      <input id={`gi-${lead.id}`} autoFocus className={INP} value={reden} maxLength={500} onChange={(e) => setReden(e.target.value)} placeholder="Bv. heeft al een bureau, te klein, geen budget"
+      <input id={`gi-${lead.id}`} autoFocus={!gsm} className={INP} value={reden} maxLength={500} onChange={(e) => setReden(e.target.value)} placeholder="Bv. heeft al een bureau, te klein, geen budget"
         onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onAnnuleer() } }} />
-      <div className="flex gap-2 justify-end">
-        <button type="button" onClick={onAnnuleer} className="btn-secondary">Annuleren</button>
-        <button type="submit" disabled={bezig} className="btn-danger">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Naar de prullenmand</button>
+      <div className={cn('flex gap-2', gsm ? 'flex-col-reverse' : 'justify-end')}>
+        <button type="button" onClick={onAnnuleer} className={cn('btn-secondary', gsm && 'justify-center py-3.5')}>Annuleren</button>
+        <button type="submit" disabled={bezig} className={cn('btn-danger', gsm && 'justify-center py-3.5 text-base')}>{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Naar de prullenmand</button>
       </div>
     </form>
   )
 }
 
 /** Later terugbellen: wanneer (snel te kiezen), eventueel een uur, en waarom. Er komt een taak in je agenda. */
-export function TerugbellenForm({ lead, vandaag, onKlaar, onAnnuleer, compact = false }: { lead: Lead; vandaag: string; onKlaar: () => void; onAnnuleer: () => void; compact?: boolean }) {
+export function TerugbellenForm({ lead, vandaag, onKlaar, onAnnuleer, compact = false, gsm = false }: { lead: Lead; vandaag: string; onKlaar: () => void; onAnnuleer: () => void; compact?: boolean; gsm?: boolean }) {
   const keuzes = useMemo(() => [{ label: 'Vandaag', dag: vandaag }, ...snelleDatums(vandaag)], [vandaag])
   const [datum, setDatum] = useState(keuzes[1]?.dag ?? vandaag)
   const [uur, setUur] = useState('')
@@ -97,21 +97,21 @@ export function TerugbellenForm({ lead, vandaag, onKlaar, onAnnuleer, compact = 
         <div className="flex flex-wrap gap-1.5">
           {keuzes.map((k) => (
             <button key={k.dag + k.label} type="button" onClick={() => setDatum(k.dag)}
-              className={cn('px-3 py-1.5 rounded-full text-xs border', datum === k.dag ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 hover:bg-gray-50', focusRing)}>{k.label}</button>
+              className={cn('rounded-full border', gsm ? 'px-4 py-2.5 text-sm' : 'px-3 py-1.5 text-xs', datum === k.dag ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 hover:bg-gray-50', focusRing)}>{k.label}</button>
           ))}
-          <input type="date" className={cn(INP, 'w-auto py-1 text-xs')} value={datum} min={vandaag} onChange={(e) => e.target.value && setDatum(e.target.value)} aria-label="Zelf een dag kiezen" />
-          <input className={cn(INP, 'w-24 py-1 text-xs', !uurOk && 'border-red-300')} value={uur} onChange={(e) => setUur(e.target.value)} placeholder="Uur (mag)" aria-label="Uur" />
+          <input type="date" className={cn(INP, 'w-auto', gsm ? 'py-2 text-sm' : 'py-1 text-xs')} value={datum} min={vandaag} onChange={(e) => e.target.value && setDatum(e.target.value)} aria-label="Zelf een dag kiezen" />
+          <input inputMode="numeric" className={cn(INP, 'w-24', gsm ? 'py-2 text-sm' : 'py-1 text-xs', !uurOk && 'border-red-300')} value={uur} onChange={(e) => setUur(e.target.value)} placeholder="Uur (mag)" aria-label="Uur" />
         </div>
       </div>
       <div>
         <div className="flex items-center justify-between"><label className={lbl} htmlFor={`tb-${lead.id}`}>Waarom en wat moet er gebeuren?</label>
           <DicteerKnop klein zet={(f) => setNotitie((n) => f(n))} context={lead.naam} /></div>
-        <textarea id={`tb-${lead.id}`} autoFocus className={cn(INP, 'min-h-[72px]')} value={notitie} maxLength={2000} onChange={(e) => setNotitie(e.target.value)}
+        <textarea id={`tb-${lead.id}`} autoFocus={!gsm} className={cn(INP, 'min-h-[72px]')} value={notitie} maxLength={2000} onChange={(e) => setNotitie(e.target.value)}
           placeholder="Bv. zaakvoerder is pas maandag terug, vragen naar de website" />
       </div>
-      <div className="flex gap-2 justify-end">
-        <button type="button" onClick={onAnnuleer} className="btn-secondary">Annuleren</button>
-        <button type="submit" disabled={bezig} className="btn-primary">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Terugbellen in mijn agenda</button>
+      <div className={cn('flex gap-2', gsm ? 'flex-col-reverse' : 'justify-end')}>
+        <button type="button" onClick={onAnnuleer} className={cn('btn-secondary', gsm && 'justify-center py-3.5')}>Annuleren</button>
+        <button type="submit" disabled={bezig} className={cn('btn-primary', gsm && 'justify-center py-3.5 text-base')}>{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Terugbellen in mijn agenda</button>
       </div>
     </form>
   )
@@ -180,10 +180,10 @@ export function AfspraakPlanner({ lead, agendaLijsten, lijstBedrijf, vast, terug
       }}
       onSluit={onSluit}
       onOpen={(id) => (magMeetings ? setDetail({ id, mail: false }) : onSluit())}
-      onKlaar={async (m: Meeting, melding: string, extra?: { mail: boolean }) => {
+      onKlaar={async (m: Meeting, melding: string, extra?: { mail: boolean; belKaart?: boolean }) => {
         try {
-          const r = await post<{ nieuweKaart: boolean }>({ actie: 'afspraak', id: lead.id, meeting_id: m.id, bedrijf })
-          toast.success(`${melding ? `${melding} ` : ''}${lead.naam} staat in de Pipeline van ${naam} in Afspraak${r.nieuweKaart ? ' (nieuwe kaart)' : ''}.`)
+          const r = await post<{ nieuweKaart: boolean }>({ actie: 'afspraak', id: lead.id, meeting_id: m.id, bedrijf, kaart: extra?.belKaart !== false })
+          toast.success(extra?.belKaart === false ? `${melding ? `${melding} ` : ''}Afspraak met ${lead.naam} vastgelegd, zonder kaart in de Pipeline.` : `${melding ? `${melding} ` : ''}${lead.naam} staat in de Pipeline van ${naam} in Afspraak${r.nieuweKaart ? ' (nieuwe kaart)' : ''}.`)
         } catch (e) {
           toast.error(`De afspraak staat in de agenda, maar de lead werd niet bijgewerkt: ${e instanceof ApiFout ? e.message : 'onbekende fout'}.`)
         }
