@@ -7,7 +7,7 @@ import { Modal } from '@/app/admin/materiaal/dialogen'
 import { INP } from '@/app/admin/instellingen/ui'
 import { NaarBody } from '@/components/admin/naar-body'
 import { leesDuur } from '@/lib/duur'
-import { urenTekst } from '@/lib/bellijsten/model'
+import { duurTekst, urenTekst } from '@/lib/bellijsten/model'
 import { api, post } from './gedeeld'
 import { cn } from '@/lib/utils'
 
@@ -58,7 +58,7 @@ export function BelKlok({ lijstId, klein = false }: { lijstId?: string | null; k
     try {
       const r = await post<{ seconden: number }>({ actie: 'klok.stop', seconden })
       zet(null); setVraag(null)
-      toast.success(`Gestopt. ${urenTekst(r.seconden)} gebeld.`)
+      toast.success(`Gestopt. ${duurTekst(r.seconden)} gebeld.`)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Stoppen lukte niet.'); void laadKlok() }
     setBezig(false)
   }

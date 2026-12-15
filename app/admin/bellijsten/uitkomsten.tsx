@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import { toast } from 'sonner'
 import { Loader2 } from 'lucide-react'
@@ -126,26 +127,33 @@ let optiesCache: Opties | null = null
  * dat bedrijf (de server doet dat bij het inplannen; dit scherm vraagt het
  * nog eens na, twee keer = één keer).
  */
-export function AfspraakPlanner({ lead, agendaLijsten, lijstBedrijf, vast, onSluit, onKlaar }: {
-  lead: Lead; agendaLijsten: AgendaLijsten; lijstBedrijf: string | null; vast: BelBedrijf | null; onSluit: () => void; onKlaar: () => void
+export function AfspraakPlanner({ lead, agendaLijsten, lijstBedrijf, vast, terug, onSluit, onKlaar }: {
+  lead: Lead; agendaLijsten: AgendaLijsten; lijstBedrijf: string | null; vast: BelBedrijf | null
+  /** Met de agenda: na de keuze naar de agenda (vrij moment kiezen), daarna terug naar dit adres. Zonder: het planvenster hier. */
+  terug?: string | null
+  onSluit: () => void; onKlaar: () => void
 }) {
+  const router = useRouter()
   const [opties, setOpties] = useState<Opties | null>(optiesCache)
   const [detail, setDetail] = useState<{ id: string; mail: boolean } | null>(null)
   const [bedrijf, setBedrijf] = useState<BelBedrijf | null>(null)
   useEffect(() => {
-    if (opties) return
+    if (opties || terug) return
     api<Opties>('/api/admin/meetings?opties=1').then((o) => { optiesCache = o; setOpties(o) }).catch((e) => { toast.error(e instanceof Error ? e.message : 'De Meeting Inplanner kon niet laden.'); onSluit() })
-  }, [opties, onSluit])
+  }, [opties, onSluit, terug])
   if (!bedrijf) {
     return (
       <Modal titel="Afspraak voor welk bedrijf?" sub={lead.naam} onSluit={onSluit}>
-        <p className="text-sm text-gray-600">De afspraak komt in de Pipeline van het bedrijf dat je kiest.</p>
+        <p className="text-sm text-gray-600">De afspraak komt in de Pipeline van het bedrijf dat je kiest.{terug ? ' Daarna kies je een vrij moment in je agenda.' : ''}</p>
         <div className="grid grid-cols-2 gap-3">
           {BEL_BEDRIJVEN.map((b) => {
             const uit = !!vast && vast !== b.key
             return (
               <button key={b.key} type="button" disabled={uit} autoFocus={!uit && (lijstBedrijf === b.key || (!lijstBedrijf && b.key === 'nextgenmedia'))}
-                onClick={() => setBedrijf(b.key)}
+                onClick={() => {
+                  if (terug) router.push(`/admin/agenda?bel=${lead.id}&belbedrijf=${b.key}&terug=${encodeURIComponent(terug)}`)
+                  else setBedrijf(b.key)
+                }}
                 style={{ borderLeftColor: b.key === 'nextgensolutions' ? '#BCD2F7' : '#F1DB8A' }}
                 className={cn('rounded-2xl border border-gray-200 border-l-4 p-4 text-left hover:bg-gray-50 disabled:opacity-40 disabled:hover:bg-white', focusRing)}>
                 <div className="font-semibold">{b.naam}</div>

@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { AlertTriangle, Download, FileSpreadsheet, Loader2 } from 'lucide-react'
 import { Modal } from '@/app/admin/materiaal/dialogen'
 import { NaarBody } from '@/components/admin/naar-body'
-import { BEL_KOLOMMEN, leadsUitTabel, leesCsv, voorbeeldBestand, type KolomKeuze, type NieuweLead } from '@/lib/bellijsten/model'
+import { BEL_KOLOMMEN, leadsUitTabel, leesCsv, leesUitkomst, voorbeeldBestand, type BelUitkomst, type KolomKeuze, type NieuweLead } from '@/lib/bellijsten/model'
 import { post, focusRing, type Lijst } from './gedeeld'
 import { cn } from '@/lib/utils'
 
@@ -40,6 +40,20 @@ export function ImportVenster({ lijst, onSluit, onKlaar }: { lijst: Lijst; onSlu
 
   const uitkomst = useMemo(() => (tabel.length ? leadsUitTabel(tabel, keuze) : null), [tabel, keuze])
   const metNaam = keuze.includes('naam')
+  const metStatus = keuze.includes('status')
+  /** Wat de kolom Status zegt: per uitkomst, zonder datum of beller, en wat we niet herkennen. */
+  const stand = useMemo(() => {
+    if (!uitkomst || !metStatus) return null
+    const per: Record<BelUitkomst, number> = { geen_interesse: 0, terugbellen: 0, afspraak: 0, niet_opgenomen: 0 }
+    const onbekend = new Map<string, number>()
+    let zonderDatum = 0, zonderDoor = 0
+    for (const l of uitkomst.leads) {
+      if (l.uitkomst) { per[l.uitkomst]++; if (!l.gebeld_op) zonderDatum++; if (!l.door) zonderDoor++ }
+      else if (l.status && leesUitkomst(l.status) === 'onbekend') onbekend.set(l.status, (onbekend.get(l.status) ?? 0) + 1)
+    }
+    const totaal = Object.values(per).reduce((a, b) => a + b, 0)
+    return { per, totaal, onbekend: [...onbekend].sort((a, b) => b[1] - a[1]), zonderDatum, zonderDoor }
+  }, [uitkomst, metStatus])
 
   const kies = async (f: File | undefined) => {
     if (!f) return
@@ -80,14 +94,15 @@ export function ImportVenster({ lijst, onSluit, onKlaar }: { lijst: Lijst; onSlu
     })
     if (!mee.length) { toast.message('Niets om te importeren.'); return }
     setStap('bezig'); setVoortgang(0)
-    let toegevoegd = 0
+    let toegevoegd = 0, aanKaart = 0
     try {
       for (let i = 0; i < mee.length; i += PER_KEER) {
-        const r = await post<{ toegevoegd: number }>({ actie: 'import', lijst_id: lijst.id, leads: mee.slice(i, i + PER_KEER), zonder_dubbels: false })
+        const r = await post<{ toegevoegd: number; aanKaart?: number }>({ actie: 'import', lijst_id: lijst.id, leads: mee.slice(i, i + PER_KEER), zonder_dubbels: false })
         toegevoegd += r.toegevoegd
+        aanKaart += r.aanKaart ?? 0
         setVoortgang(Math.min(mee.length, i + PER_KEER))
       }
-      toast.success(`${toegevoegd} ${toegevoegd === 1 ? 'bedrijf' : 'bedrijven'} toegevoegd aan "${lijst.naam}".${aantalWel ? ` ${aantalWel} ${aantalWel === 1 ? 'duplicaat' : 'duplicaten'} niet geïmporteerd.` : ''}`)
+      toast.success(`${toegevoegd} ${toegevoegd === 1 ? 'bedrijf' : 'bedrijven'} toegevoegd aan "${lijst.naam}".${aantalWel ? ` ${aantalWel} ${aantalWel === 1 ? 'duplicaat' : 'duplicaten'} niet geïmporteerd.` : ''}${aanKaart ? ` ${aanKaart} ${aanKaart === 1 ? 'afspraak hangt' : 'afspraken hangen'} aan een kaart in de Pipeline.` : ''}`)
       onKlaar()
     } catch (e) {
       toast.error(`${toegevoegd ? `${toegevoegd} toegevoegd, daarna ging het mis: ` : ''}${e instanceof Error ? e.message : 'Importeren lukte niet.'}`)
@@ -128,6 +143,7 @@ export function ImportVenster({ lijst, onSluit, onKlaar }: { lijst: Lijst; onSlu
               <input type="file" accept=".csv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="sr-only" onChange={(e) => void kies(e.target.files?.[0])} />
             </label>
             <p className="text-sm text-gray-600">Kolommen zoals bedrijfsnaam, verantwoordelijke, telefoon, e-mail, website, adres en gemeente worden vanzelf herkend. Andere kolommen bewaren we bij de lead.</p>
+            <p className="text-sm text-gray-600">Al gebeld? Een kolom Status (niet opgenomen, geen interesse, later terugbellen, afspraak), Gebeld op, Terugbellen op en Gebeld door zet elke lead meteen goed.</p>
             <button type="button" onClick={downloadVoorbeeld} className="text-sm underline inline-flex items-center gap-1"><Download className="h-3.5 w-3.5" />Voorbeeldbestand</button>
           </div>
         )}
@@ -157,11 +173,13 @@ export function ImportVenster({ lijst, onSluit, onKlaar }: { lijst: Lijst; onSlu
                 </div>
               ))}
             </div>
+            {stand && <StatusStand stand={stand} />}
           </div>
         )}
 
         {stap === 'controle' && uitkomst && controle && (
           <div className="space-y-3">
+            {stand && <StatusStand stand={stand} />}
             {dubbelRijen.length === 0 ? (
               <p className="text-sm text-gray-700">Geen mogelijke duplicaten gevonden. {uitkomst.leads.length} bedrijven klaar om te importeren.</p>
             ) : (
@@ -215,5 +233,31 @@ export function ImportVenster({ lijst, onSluit, onKlaar }: { lijst: Lijst; onSlu
         )}
       </Modal>
     </NaarBody>
+  )
+}
+
+type Stand = { per: Record<BelUitkomst, number>; totaal: number; onbekend: [string, number][]; zonderDatum: number; zonderDoor: number }
+
+const STAND_LABEL: Record<BelUitkomst, string> = {
+  geen_interesse: 'geen interesse (prullenmand)', terugbellen: 'later terugbellen', afspraak: 'afspraak', niet_opgenomen: 'niet opgenomen',
+}
+
+/** Wat de kolom Status doet met de leads. */
+function StatusStand({ stand }: { stand: Stand }) {
+  const delen = (Object.keys(STAND_LABEL) as BelUitkomst[]).filter((u) => stand.per[u]).map((u) => `${stand.per[u]} ${STAND_LABEL[u]}`)
+  return (
+    <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-sm space-y-1">
+      {stand.totaal ? <>
+        <div><span className="font-medium">Uit de kolom Status:</span> {delen.join(' · ')}.</div>
+        <div className="text-xs text-gray-600">Ze staan meteen zo in de lijst en tellen mee in de statistieken op de dag van Gebeld op. Terugbellen vandaag of later komt als taak in de agenda van wie belde. Een afspraak hangt aan de kaart in de Pipeline als die er al is.</div>
+        {stand.zonderDatum > 0 && <div className="text-xs text-gray-600">{stand.zonderDatum} zonder datum: die tellen op vandaag.</div>}
+        {stand.zonderDoor > 0 && <div className="text-xs text-gray-600">{stand.zonderDoor} zonder Gebeld door: die tellen als gebeld door jou.</div>}
+      </> : <div>Geen status herkend in de kolom Status.</div>}
+      {stand.onbekend.length > 0 && (
+        <div className="text-xs text-amber-800">
+          Niet herkend, blijft te bellen (de status bewaren we bij de lead): {stand.onbekend.slice(0, 8).map(([t, n]) => `"${t}" (${n})`).join(', ')}{stand.onbekend.length > 8 ? ` en ${stand.onbekend.length - 8} andere` : ''}.
+        </div>
+      )}
+    </div>
   )
 }

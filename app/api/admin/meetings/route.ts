@@ -304,7 +304,7 @@ export async function POST(req: NextRequest) {
       // Lukt het niet, dan probeert het scherm het meteen opnieuw (twee keer = één keer).
       try {
         const ik = await wieBenIk(admin, { userId: user.id, email: persoon.email, naam: persoon.naam })
-        await naAfspraak(admin, belLeadId, m.id, ik, null, belBedrijf)
+        await naAfspraak(admin, belLeadId, m.id, ik, null, belBedrijf, b.bel_kaart !== false)
       } catch (e) { console.warn('[meetings] bellijst koppelen mislukt:', e instanceof Error ? e.message : e) }
     }
     if (projectId) {

@@ -1,7 +1,8 @@
 import 'server-only'
+import { randomUUID } from 'crypto'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { persoonVanGebruiker } from '@/lib/agenda/personen-server'
-import { maakAppTaak, sluitAppTaak, lijstVoor, type LijstSoort } from '@/lib/agenda/app-taken-server'
+import { maakAppTaak, sluitAppTaak, lijstVoor, appPersonen, kiesPersoon, type LijstSoort, type AppPersoon } from '@/lib/agenda/app-taken-server'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { bedrijfVanKaart, kolomInfo, kolomVan, projectVerantwoordelijke } from '@/lib/opdrachten-kanban'
 import { leesInstellingen } from '@/lib/instellingen/laden'
@@ -9,11 +10,11 @@ import { eigenaarVanDomein } from '@/lib/werking/instellingen'
 import { zoneNaarIso } from '@/lib/meetings/model'
 import {
   SleutelIndex, sleutelsVan, sleutelKolommen, standTekst, alGebeld, sorteerDubbels, telefoonNummers, mailSleutel, telSleutel, webSleutel, naamSleutel,
-  isBelBedrijf, brusselDag, UITKOMST_LABEL, zonderNagekeken, statVenster, statJaren, klokSeconden, STAT_START,
-  type BelLead, type BelLijst, type BelBedrijf, type Dubbel, type NieuweLead, type Sleutels,
+  isBelBedrijf, brusselDag, UITKOMST_LABEL, zonderNagekeken, statVenster, statJaren, statMaanden, periodeNaam, klokSeconden, STAT_START,
+  type BelLead, type BelLijst, type BelBedrijf, type BelUitkomst, type Dubbel, type NieuweLead, type Sleutels,
 } from './model'
 import {
-  verkoopStats, persoonSleutel, lifetimeWaarden, geclosedeKlanten,
+  verkoopStats, persoonSleutel, lifetimeWaarden, geclosedeKlanten, kaartUitkomst,
   type StatLead, type StatNotitie, type Stats, type StatKlok, type GeclosedKlant, type Ltv, type LtvFactuur, type LtvReeks, type LtvMaand,
 } from './stats'
 
@@ -343,34 +344,123 @@ export async function controleerImport(admin: Admin, lijstId: string, leads: Pic
 }
 
 /** Leads toevoegen aan een lijst. Met `zonderDubbels` blijven bedrijven die al in deze lijst staan weg. */
-export async function importeer(admin: Admin, lijst: BelLijst, leads: NieuweLead[], ik: Ik, zonderDubbels: boolean): Promise<{ toegevoegd: number; overgeslagen: number }> {
-  const [{ data: laatste }, bestaand] = await Promise.all([
+export type ImportResultaat = {
+  toegevoegd: number; overgeslagen: number
+  /** Hoeveel leads met een uitkomst uit het bestand (niet opgenomen, geen interesse, terugbellen, afspraak). */
+  uitkomsten: Record<BelUitkomst, number>
+  /** Terugbellen vandaag of later: een taak in de agenda van wie belde. */
+  terugbelTaken: number
+  /** Afspraken die aan een bestaande kaart in de Pipeline hangen. */
+  aanKaart: number
+}
+
+/**
+ * Leads importeren. Een bestaande lijst mag zeggen wat er al gebeurde
+ * (status, gebeld op, terugbellen op, gebeld door): dan staat de lead meteen
+ * zo (prullenmand, terugbellen of afspraak) en telt het belletje op die datum
+ * mee bij wie belde. Een afspraak hangt aan een kaart in de Pipeline als die
+ * er al is (zelfde bedrijf); er komt nooit vanzelf een nieuwe kaart.
+ */
+export async function importeer(
+  admin: Admin, lijst: BelLijst, leads: NieuweLead[], ik: Ik, zonderDubbels: boolean,
+  achtergrond?: (p: Promise<unknown>) => void,
+): Promise<ImportResultaat> {
+  const metDoor = leads.some((l) => l.uitkomst && l.door)
+  const metAfspraak = leads.some((l) => l.uitkomst === 'afspraak')
+  const [{ data: laatste }, bestaand, personen, kaarten, klanten] = await Promise.all([
     admin.from('abm_bedrijven').select('volgorde').eq('lijst_id', lijst.id).not('volgorde', 'is', null).order('volgorde', { ascending: false }).limit(1),
     zonderDubbels
       ? alle<Record<string, unknown>>((a, b) => admin.from('abm_bedrijven').select('id, naam_sleutel, web_sleutel, tel_sleutel, mail_sleutel, btw_sleutel').eq('lijst_id', lijst.id).is('verwijderd_op', null).order('id').range(a, b))
       : Promise.resolve([]),
+    metDoor ? appPersonen(admin as never).catch(() => [] as AppPersoon[]) : Promise.resolve([] as AppPersoon[]),
+    metAfspraak ? kaartRefs(admin) : Promise.resolve([] as Ref[]),
+    metAfspraak ? klantRefs(admin) : Promise.resolve([] as Ref[]),
   ])
   const idx = new SleutelIndex<string>()
   for (const r of bestaand) idx.voeg(String(r.id), sleutelsVanRij(r))
+  // Een afspraak uit het bestand: enkel een kaart van hetzelfde bedrijf (of elk bedrijf bij een lijst voor beide).
+  const oIdx = new SleutelIndex<Ref>(); for (const k of kaarten) if (!lijst.bedrijf || k.bedrijf === lijst.bedrijf) oIdx.voeg(k, k.s)
+  const kIdx = new SleutelIndex<Ref>(); for (const k of klanten) kIdx.voeg(k, k.s)
+
+  const vandaag = brusselDag()
+  // Een datum uit het bestand telt om de middag; zonder datum (of in de toekomst) = nu.
+  const tijdVan = (dag: string | null | undefined) => (dag && dag <= vandaag ? zoneNaarIso(dag, '12:00') : nu())
+  const wieCache = new Map<string, { naam: string; userId: string | null; persoonId: string | null }>()
+  const wieVan = (door: string | null | undefined) => {
+    const naam = (door ?? '').trim()
+    if (!naam) return { naam: ik.naam, userId: ik.userId as string | null, persoonId: ik.persoonId }
+    const al = wieCache.get(naam.toLowerCase()); if (al) return al
+    const id = kiesPersoon(personen, { naam })
+    const p = id ? personen.find((x) => x.id === id) : null
+    const w = p ? { naam: p.naam, userId: p.user_id, persoonId: p.id } : { naam, userId: null, persoonId: null }
+    wieCache.set(naam.toLowerCase(), w)
+    return w
+  }
+
   let volgorde = Number((laatste as { volgorde: number }[] | null)?.[0]?.volgorde ?? 0)
   const rijen: Record<string, unknown>[] = []
+  const notities: Record<string, unknown>[] = []
+  const taken: { rij: Record<string, unknown>; datum: string; notitie: string | null; notitieId: string; wie: { naam: string; persoonId: string | null } }[] = []
+  const uitkomsten: Record<BelUitkomst, number> = { niet_opgenomen: 0, geen_interesse: 0, terugbellen: 0, afspraak: 0 }
   let overgeslagen = 0
+  let aanKaart = 0
   for (const l of leads) {
     const s = sleutelsVan(l)
     if (zonderDubbels && idx.zoek(s).length) { overgeslagen++; continue }
     idx.voeg(`nieuw-${rijen.length}`, s)
-    rijen.push({
-      lijst_id: lijst.id, naam: l.naam, contactpersoon: l.contactpersoon, functie: l.functie, telefoon: l.telefoon, email: l.email,
+    const id = randomUUID()
+    const rij: Record<string, unknown> = {
+      id, lijst_id: lijst.id, naam: l.naam, contactpersoon: l.contactpersoon, functie: l.functie, telefoon: l.telefoon, email: l.email,
       website: l.website, adres: l.adres, gemeente: l.gemeente, sector: l.sector, btw_nummer: l.btw_nummer, notitie: l.notitie, extra: l.extra,
       bedrijf: lijst.bedrijf, volgorde: ++volgorde, created_by: ik.naam, ...sleutelKolommen(s),
       ...(l.geen_dubbel?.length ? { geen_dubbel: l.geen_dubbel } : {}),
-    })
+    }
+    if (l.uitkomst) {
+      const u = l.uitkomst
+      const w = wieVan(l.door)
+      const op = tijdVan(l.gebeld_op)
+      uitkomsten[u]++
+      Object.assign(rij, { gebeld_aantal: 1, laatst_gebeld_op: op, laatst_gebeld_door: w.naam })
+      if (u === 'geen_interesse') Object.assign(rij, { geen_interesse_op: op, geen_interesse_door: w.naam })
+      if (u === 'terugbellen') {
+        const datum = l.terugbellen_op ?? vandaag
+        Object.assign(rij, { opvolgen_op: datum, opvolgen_notitie: l.notitie, opvolgen_door: w.naam, opvolgen_door_id: w.userId })
+        if (datum >= vandaag) taken.push({ rij, datum, notitie: l.notitie, notitieId: '', wie: { naam: w.naam, persoonId: w.persoonId } })
+      }
+      if (u === 'afspraak') {
+        const kaart = oIdx.zoek(s)[0]?.item ?? null
+        const klant = kIdx.zoek(s).find((x) => x.reden === 'btw' || x.reden === 'web' || x.reden === 'mail')?.item ?? null
+        Object.assign(rij, { afspraak_op: op, afspraak_door: w.naam, afspraak_door_id: w.userId, ...(kaart ? { opdracht_id: kaart.id } : {}), ...(klant ? { client_id: klant.id } : {}) })
+        if (kaart) aanKaart++
+      }
+      const notitieId = randomUUID()
+      const laatsteTaak = taken[taken.length - 1]
+      if (laatsteTaak?.rij === rij) laatsteTaak.notitieId = notitieId
+      notities.push({
+        id: notitieId, abm_id: id, soort: 'gesprek', uitkomst: u, door: w.naam, door_id: w.userId, created_at: op,
+        tekst: `Uit de import${l.status ? `: ${l.status}` : ''}`,
+      })
+    }
+    rijen.push(rij)
   }
   for (let i = 0; i < rijen.length; i += 500) {
     const { error } = await admin.from('abm_bedrijven').insert(rijen.slice(i, i + 500))
     if (error) throw new Error(error.message)
   }
-  return { toegevoegd: rijen.length, overgeslagen }
+  for (let i = 0; i < notities.length; i += 500) {
+    const { error } = await admin.from('abm_notities').insert(notities.slice(i, i + 500))
+    if (error) throw new Error(error.message)
+  }
+  // Terugbellen vandaag of later: zoals in de app een taak in de agenda van wie belde (na het antwoord).
+  if (taken.length) {
+    const werk = (async () => {
+      for (const t of taken) {
+        await maakTerugbelTaak(admin, { ...(t.rij as unknown as BelLead), lijst }, { datum: t.datum, uur: null, notitie: t.notitie, notitieId: t.notitieId }, t.wie).catch(() => undefined)
+      }
+    })()
+    if (achtergrond) achtergrond(werk); else await werk
+  }
+  return { toegevoegd: rijen.length, overgeslagen, uitkomsten, terugbelTaken: taken.length, aanKaart }
 }
 
 // ── Acties op een lead ──────────────────────────────────────────────────────
@@ -444,17 +534,26 @@ export async function terugbellen(admin: Admin, lead: BelLead & { lijst: BelLijs
   await update(admin, lead.id, {
     ...gebeldVelden(lead, ik), opvolgen_op: v.datum, opvolgen_uur: v.uur, opvolgen_notitie: v.notitie, opvolgen_door: ik.naam, opvolgen_door_id: ik.userId, terugbel_taak_id: null,
   })
-  const wie = lead.contactpersoon ? `${lead.contactpersoon} terugbellen (${lead.naam})` : `${lead.naam} terugbellen`
+  return maakTerugbelTaak(admin, lead, { ...v, notitieId }, { naam: ik.naam, persoonId: ik.persoonId })
+}
+
+/** De taak "… terugbellen" in de agenda van wie belde, met de notitie en de gegevens. */
+async function maakTerugbelTaak(
+  admin: Admin, lead: BelLead & { lijst: BelLijst | null },
+  v: { datum: string; uur: string | null; notitie: string | null; notitieId: string | null },
+  wie: { naam: string; persoonId: string | null },
+): Promise<{ taakId: string | null; taakFout: string | null }> {
+  const titel = lead.contactpersoon ? `${lead.contactpersoon} terugbellen (${lead.naam})` : `${lead.naam} terugbellen`
   const link = `${APP_URL}/admin/bellijsten?lijst=${lead.lijst_id ?? ''}&lead=${lead.id}`
   const beschrijving = [v.notitie ? `Waarom: ${v.notitie}` : null, contactRegels(lead, lead.lijst).join('\n'), `Openen in de bellijst: ${link}`].filter(Boolean).join('\n\n')
   const bedrijf = isBelBedrijf(lead.bedrijf) ? lead.bedrijf : lead.lijst?.bedrijf ?? null
   try {
     const start = v.uur ? zoneNaarIso(v.datum, v.uur) : null
     const taakId = await maakAppTaak(admin as never, {
-      bron_ref: `bellijst:${lead.id}:${notitieId ?? Date.now()}`, titel: wie, beschrijving,
+      bron_ref: `bellijst:${lead.id}:${v.notitieId ?? Date.now()}`, titel, beschrijving,
       deadline: v.datum, deadline_uur: v.uur ?? '17:00',
       start_op: start, eind_op: start ? new Date(Date.parse(start) + 15 * 60_000).toISOString() : null,
-      lijst: (bedrijf ?? 'algemeen') as LijstSoort, toegewezen: ik.persoonId ? [ik.persoonId] : [], gemaakt_door: ik.naam,
+      lijst: (isBelBedrijf(bedrijf) ? bedrijf : 'algemeen') as LijstSoort, toegewezen: wie.persoonId ? [wie.persoonId] : [], gemaakt_door: wie.naam,
       velden: { bellijst: { lead_id: lead.id, lijst_id: lead.lijst_id } },
     })
     await update(admin, lead.id, { terugbel_taak_id: taakId })
@@ -472,10 +571,11 @@ const LOPEND = new Set(['potentieel', 'offerte', 'geaccepteerd', 'contract'])
  * bedrijf (een lopende kaart van dit bedrijf bij NextGenMedia of
  * NextGenSolutions, anders een nieuwe in Afspraak). Twee keer = één keer.
  */
-export async function naAfspraak(admin: Admin, leadId: string, meetingId: string, ik: Ik, vast: string | null = null, gekozen: BelBedrijf | null = null): Promise<{ opdrachtId: string; nieuweKaart: boolean; al: boolean }> {
+export async function naAfspraak(admin: Admin, leadId: string, meetingId: string, ik: Ik, vast: string | null = null, gekozen: BelBedrijf | null = null, metKaart = true): Promise<{ opdrachtId: string | null; nieuweKaart: boolean; al: boolean }> {
   const lead = await laadLead(admin, leadId, vast)
   const bedrijf: BelBedrijf | null = gekozen ?? (isBelBedrijf(lead.bedrijf) ? lead.bedrijf : null) ?? (isBelBedrijf(lead.lijst?.bedrijf) ? lead.lijst!.bedrijf : null)
-  if (lead.meeting_id === meetingId && lead.opdracht_id) return { opdrachtId: lead.opdracht_id, nieuweKaart: false, al: true }
+  // De lead staat pas op deze meeting na de laatste stap hieronder: dan is alles al gebeurd.
+  if (lead.meeting_id === meetingId) return { opdrachtId: lead.opdracht_id, nieuweKaart: false, al: true }
   const { data: m } = await admin.from('klant_meetings').select('id, titel, starts_at, project_id, client_id').eq('id', meetingId).maybeSingle()
   const meeting = m as { id: string; titel: string; starts_at: string; project_id: string | null; client_id: string | null } | null
   if (!meeting) throw new BelFout('De meeting werd niet gevonden.', 404)
@@ -487,8 +587,8 @@ export async function naAfspraak(admin: Admin, leadId: string, meetingId: string
   const klantId = lead.client_id ?? meeting.client_id ?? kIdx.zoek(s).find((x) => x.reden === 'btw' || x.reden === 'web' || x.reden === 'mail')?.item.id ?? null
   // Kaart: wat de lead of de meeting al had, anders een lopende kaart van dit bedrijf bij hetzelfde bedrijf
   // (een kaart van Media krijgt nooit een afspraak voor Solutions en omgekeerd).
-  let opdrachtId = (lead.opdracht_id && lead.meeting_id === meetingId ? lead.opdracht_id : null) ?? meeting.project_id ?? null
-  if (!opdrachtId) {
+  let opdrachtId: string | null = metKaart ? meeting.project_id ?? null : null
+  if (!opdrachtId && metKaart) {
     const oIdx = new SleutelIndex<Ref>()
     for (const k of kaarten) if (LOPEND.has(kolomVan(k.status)) && (!bedrijf || k.bedrijf === bedrijf)) oIdx.voeg(k, k.s)
     opdrachtId = oIdx.zoek(s)[0]?.item.id ?? null
@@ -496,7 +596,7 @@ export async function naAfspraak(admin: Admin, leadId: string, meetingId: string
   const wanneer = new Date(meeting.starts_at).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
   const auteur = { id: ik.userId, email: ik.email, naam: ik.naam }
   let nieuweKaart = false
-  if (!opdrachtId) {
+  if (!opdrachtId && metKaart) {
     const inst = await leesInstellingen().catch(() => null)
     const domeinEigenaar = inst && bedrijf ? eigenaarVanDomein(inst.werking, bedrijf === 'nextgensolutions' ? 'solutions' : 'media') : null
     const verantwoordelijke = projectVerantwoordelijke(ik.naam) ?? projectVerantwoordelijke(domeinEigenaar) ?? 'Gezamenlijke lead'
@@ -518,16 +618,18 @@ export async function naAfspraak(admin: Admin, leadId: string, meetingId: string
     nieuweKaart = true
     kaartCache = null
   }
-  const vroeger = [lead.notitie ? `Notitie uit de lijst: ${lead.notitie}` : null, lead.opvolgen_notitie ? `Terugbellen: ${lead.opvolgen_notitie}` : null].filter(Boolean).join('\n')
-  await voegNotitieToe(admin as never, opdrachtId, `Afspraak gezet door ${ik.naam} vanuit de bellijst${lead.lijst ? ` "${lead.lijst.naam}"` : ''}.${vroeger ? `\n${vroeger}` : ''}`, 'systeem', auteur)
-  if (!meeting.project_id) {
-    await admin.from('klant_meetings').update({ project_id: opdrachtId }).eq('id', meeting.id).is('project_id', null)
-    await voegNotitieToe(admin as never, opdrachtId, `Meeting ingepland: ${meeting.titel}, ${wanneer}`, 'systeem', auteur)
+  if (opdrachtId) {
+    const vroeger = [lead.notitie ? `Notitie uit de lijst: ${lead.notitie}` : null, lead.opvolgen_notitie ? `Terugbellen: ${lead.opvolgen_notitie}` : null].filter(Boolean).join('\n')
+    await voegNotitieToe(admin as never, opdrachtId, `Afspraak gezet door ${ik.naam} vanuit de bellijst${lead.lijst ? ` "${lead.lijst.naam}"` : ''}.${vroeger ? `\n${vroeger}` : ''}`, 'systeem', auteur)
+    if (!meeting.project_id) {
+      await admin.from('klant_meetings').update({ project_id: opdrachtId }).eq('id', meeting.id).is('project_id', null)
+      await voegNotitieToe(admin as never, opdrachtId, `Meeting ingepland: ${meeting.titel}, ${wanneer}`, 'systeem', auteur)
+    }
   }
   await noteer(admin, lead.id, ik, { uitkomst: 'afspraak', tekst: `${meeting.titel}, ${wanneer}` })
   await sluitTerugbelTaak(admin, lead, ik)
   await update(admin, lead.id, {
-    ...gebeldVelden(lead, ik), afspraak_op: nu(), afspraak_door: ik.naam, afspraak_door_id: ik.userId, meeting_id: meeting.id, opdracht_id: opdrachtId,
+    ...gebeldVelden(lead, ik), afspraak_op: nu(), afspraak_door: ik.naam, afspraak_door_id: ik.userId, meeting_id: meeting.id, opdracht_id: opdrachtId ?? lead.opdracht_id,
     ...(bedrijf ? { bedrijf } : {}),
     client_id: klantId, opvolgen_op: null, opvolgen_uur: null, opvolgen_notitie: null, opvolgen_door: null, opvolgen_door_id: null, terugbel_taak_id: null,
   })
@@ -626,6 +728,7 @@ export async function ongedaan(admin: Admin, lead: BelLead, notitieId: string, i
 export type StatsAntwoord = Stats & {
   personen: { sleutel: string; naam: string }[]
   jaren: number[]; jaar: number; maand: number; van: string; tot: string; start: string
+  maanden: { waarde: number; label: string }[]; periode: string
   geclosed: GeclosedKlant[]
   /** Klantwaarde per persoon (afspraken die klant werden), enkel met recht op de financiën. */
   waardePerPersoon: Record<string, number> | null
@@ -695,9 +798,9 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
   const kaartStatus = new Map<string, string>()
   const kaartInfo = new Map<string, { status: string; client_id: string | null; klant: string; verantwoordelijke: string | null }>()
   const klantIds = new Set<string>()
-  const kaartRijen: { id: string; status: string; client_id: string | null; klant_vrij: string | null; titel: string | null; verantwoordelijke: string | null }[] = []
+  const kaartRijen: { id: string; status: string; client_id: string | null; klant_vrij: string | null; titel: string | null; verantwoordelijke: string | null; created_at: string; merk: string | null; bedrijf: string | null; diensten: string[] | null }[] = []
   for (let i = 0; i < kaartIds.length; i += 200) {
-    const { data } = await admin.from('opdrachten').select('id, status, client_id, klant_vrij, titel, verantwoordelijke').in('id', kaartIds.slice(i, i + 200))
+    const { data } = await admin.from('opdrachten').select('id, status, client_id, klant_vrij, titel, verantwoordelijke, created_at, merk, bedrijf, diensten').in('id', kaartIds.slice(i, i + 200))
     kaartRijen.push(...((data ?? []) as typeof kaartRijen))
   }
   for (const k of kaartRijen) if (k.client_id) klantIds.add(k.client_id)
@@ -707,11 +810,23 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
     const { data } = await admin.from('clients').select('id, company_name, contact_name').in('id', kl.slice(i, i + 200))
     for (const c of (data ?? []) as { id: string; company_name: string | null; contact_name: string | null }[]) klantNaam.set(c.id, c.company_name || c.contact_name || 'Klant')
   }
+  // Geclosed = het contract is getekend. Meestal zet de Pipeline de kaart dan zelf op Contract getekend; hing het
+  // contract niet aan deze kaart, dan telt een getekend contract van dezelfde klant en hetzelfde bedrijf na de afspraak ook.
+  const getekend = new Set<string>()
+  const open = kaartRijen.filter((k) => k.client_id && kaartUitkomst(k.status) !== 'gewonnen')
+  const openKlanten = [...new Set(open.map((k) => k.client_id!))]
+  for (let i = 0; i < openKlanten.length; i += 200) {
+    const { data } = await admin.from('contracts').select('client_id, signed_at, bedrijf').eq('status', 'signed').in('client_id', openKlanten.slice(i, i + 200))
+    for (const k of open) {
+      const kb = bedrijfVanKaart({ merk: k.merk, bedrijf: k.bedrijf, diensten: k.diensten })
+      if (((data ?? []) as { client_id: string; signed_at: string | null; bedrijf: string | null }[]).some((c) => c.client_id === k.client_id && !!c.signed_at && c.signed_at >= k.created_at && (!c.bedrijf || c.bedrijf === kb))) getekend.add(k.id)
+    }
+  }
   for (const k of kaartRijen) {
-    kaartStatus.set(k.id, k.status)
+    kaartStatus.set(k.id, getekend.has(k.id) ? 'getekend' : k.status)
     const verantw = projectVerantwoordelijke(k.verantwoordelijke)
     kaartInfo.set(k.id, {
-      status: k.status, client_id: k.client_id,
+      status: getekend.has(k.id) ? 'getekend' : k.status, client_id: k.client_id,
       klant: (k.client_id ? klantNaam.get(k.client_id) : null) || k.klant_vrij || k.titel || 'Klant',
       verantwoordelijke: verantw ?? (k.verantwoordelijke || null),
     })
@@ -744,6 +859,7 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
   }
   return {
     ...stats, personen, jaren: statJaren(vandaag), jaar: o.jaar, maand: o.maand, van, tot, start: STAT_START,
+    maanden: statMaanden(o.jaar), periode: periodeNaam(o.jaar, o.maand),
     geclosed, waardePerPersoon, waardeTotaal, uitkomstLabel: UITKOMST_LABEL,
   }
 }

@@ -182,10 +182,10 @@ export function LijstScherm({ id, startLead, startFocus, startImport }: { id: st
         </Modal>
       )}
       {dialoog?.soort === 'afspraak' && (
-        <AfspraakPlanner lead={dialoog.lead} agendaLijsten={data.agendaLijsten} lijstBedrijf={lijst.bedrijf} vast={data.vast} onSluit={() => setDialoog(null)} onKlaar={() => { setDialoog(null); void laad() }} />
+        <AfspraakPlanner lead={dialoog.lead} agendaLijsten={data.agendaLijsten} lijstBedrijf={lijst.bedrijf} vast={data.vast} terug={rechten.agenda ? `${pad}?lijst=${id}` : null} onSluit={() => setDialoog(null)} onKlaar={() => { setDialoog(null); void laad() }} />
       )}
       {focus && (
-        <FocusMode lijst={lijst} leads={data.leads} ids={focus.ids} start={focus.start} vandaag={vandaag} agendaLijsten={data.agendaLijsten} vast={data.vast} rechten={rechten}
+        <FocusMode lijst={lijst} leads={data.leads} ids={focus.ids} start={focus.start} vandaag={vandaag} agendaLijsten={data.agendaLijsten} vast={data.vast} terug={rechten.agenda ? `${pad}?lijst=${id}&focus=1` : null} rechten={rechten}
           onVeranderd={() => { void laad() }} onSluit={() => setFocus(null)} />
       )}
       {importOpen && (

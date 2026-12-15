@@ -1,10 +1,11 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import {
   ChevronLeft, ChevronRight, ChevronDown, Loader2, Plus, Printer, PanelLeft, Search, Building2, Eye, EyeOff, Mail, X, Users, List as ListIcon, Maximize2, Minimize2, Check, Mic, MoonStar,
-  CalendarRange, FolderOpen, SlidersHorizontal,
+  CalendarRange, FolderOpen, SlidersHorizontal, PhoneCall,
 } from 'lucide-react'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { zoekVeld } from '@/lib/zoekveld'
@@ -35,7 +36,7 @@ import { ControleBalk } from './controle-balk'
 import { ShootVenster } from './shoot-venster'
 import { markeerOmgezet } from './omzetten-client'
 import { omzetMoment, omzetLocatie, shootOmzetLink } from '@/lib/agenda/omzetten'
-import { datumKort } from '@/lib/meetings/model'
+import { datumKort, zoneNaarIso } from '@/lib/meetings/model'
 import { PipelineBijNieuw, maakPipelineKaart } from './pipeline-keuze'
 import { BestandenVenster, bestandenVan, type Plek } from './bestanden'
 
@@ -47,10 +48,24 @@ type MeetingVenster =
       /** Vooraf ingevuld vanuit Nieuwe taak of een taak die omgezet wordt (9 dec 2026). */
       extra?: { titel?: string; agLijst?: string | null; wieVanOns?: string[]; vorm?: 'online' | 'locatie'; locatie?: string | null; clientId?: string | null }
       /** De taak die omgezet wordt: na het inplannen afgevinkt met een notitie (nooit verwijderd). */
-      omzet?: { id: string; naar: 'meet' | 'locatie' } }
+      omzet?: { id: string; naar: 'meet' | 'locatie' }
+      /** Afspraak vanuit een bellijst (Verkoop): de lead als genodigde, daarna terug naar de bellijst. */
+      bel?: boolean }
   | { soort: 'detail'; id: string; mail?: boolean }
   | { soort: 'wijzig'; meeting: Meeting }
   | { soort: 'annuleer'; meeting: Meeting }
+
+/**
+ * Afspraak vastleggen vanuit een bellijst (Verkoop, 15 dec 2026): de agenda opent met de lead, je kiest
+ * een vrij moment in de week of de maand en plant de afspraak; daarna terug naar de bellijst.
+ */
+type BelAfspraak = {
+  lead: { id: string; naam: string; contactpersoon: string | null; email: string | null; adres: string | null; gemeente: string | null }
+  bedrijf: 'nextgenmedia' | 'nextgensolutions'
+  terug: string
+}
+/** Enkel terug naar een pagina van de app zelf (nooit een ander adres). */
+const veiligTerug = (v: string | null) => (v && v.startsWith('/') && !v.startsWith('//') && !v.includes('\\') ? v : '/admin/bellijsten')
 
 const VOORKEUR = 'ngm-agenda-voorkeur'
 // `kleurMap`: de kleurkeuze sinds de mapkleuren (de oude `kleur` stond standaard op klant).
@@ -110,6 +125,10 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
   const [instellingenTab, setInstellingenTab] = useState<'beschikbaarheid' | 'abonnement' | 'verschillen' | undefined>(undefined)
   const [paneel, setPaneel] = useState<Paneel>(null)
   const [mv, setMv] = useState<MeetingVenster>(null)
+  const router = useRouter()
+  const [bel, setBel] = useState<BelAfspraak | null>(null)
+  // Na het inplannen (en eventueel de mail): terug naar de bellijst.
+  const belKlaar = useRef(false)
   // Een shoot uit de Shoot planner, geopend in de agenda (afvinken en wie erbij is).
   const [shootOpen, setShootOpen] = useState<Item | null>(null)
   const [opties, setOpties] = useState<Opties | null>(null)
@@ -178,6 +197,14 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
     if (q.get('datum') && /^\d{4}-\d{2}-\d{2}$/.test(q.get('datum')!)) setDatum(q.get('datum')!)
     if (q.get('paneel') === 'mail') setPaneel('mail')
     if (q.get('afsluiten')) setAfsluiten(true)
+    const belId = q.get('bel'), belBedrijf = q.get('belbedrijf')
+    if (belId && /^[0-9a-f-]{36}$/i.test(belId) && (belBedrijf === 'nextgenmedia' || belBedrijf === 'nextgensolutions')) {
+      const terug = veiligTerug(q.get('terug'))
+      if (!v.modus || v.modus === 'planning' || v.modus === 'lijst') setModus(smal ? 'dag' : 'week')
+      meetingApi<{ lead: BelAfspraak['lead'] }>(`/api/admin/bellijsten?lead=${belId}`)
+        .then((r) => setBel({ lead: r.lead, bedrijf: belBedrijf, terug }))
+        .catch((e) => toast.error(e instanceof Error ? e.message : 'De lead kon niet geladen worden.'))
+    }
     geladen.current = true
   }, [])
   const bewaarVoorkeur = (v: Voorkeur) => { try { localStorage.setItem(VOORKEUR, JSON.stringify({ ...leesVoorkeur(), ...v })) } catch { /* */ } }
@@ -412,6 +439,20 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
     return () => document.removeEventListener('keydown', t)
   }) // eslint-disable-line react-hooks/exhaustive-deps
   const kiesModus = (m: Modus) => { setModus(m); if (m !== 'lijst') bewaarVoorkeur({ modus: m }) }
+
+  // Afspraak vanuit een bellijst: een leeg moment kiezen = meteen de afspraak met de lead plannen, enkel als het vrij is.
+  const nieuwMoment = (m: NieuwMoment) => {
+    if (!bel) { setNieuw(m); return }
+    if (!m.heelDag && m.vanMin !== undefined) {
+      const van = Date.parse(zoneNaarIso(m.dag, hhmm(m.vanMin)))
+      const tot = Date.parse(zoneNaarIso(m.dag, hhmm(m.totMin ?? m.vanMin + 60)))
+      const bezet = zichtbaar.find((i) => !i.heel_dag && i.start_op && i.eind_op && Date.parse(i.start_op) < tot && Date.parse(i.eind_op) > van)
+      if (bezet) { toast.error(`Dan staat er al iets in je agenda (${bezet.titel}). Kies een vrij moment.`); return }
+    }
+    laadOpties()
+    setMv({ soort: 'plan', wat: 'afspraak', m: m.heelDag ? { ...m, heelDag: false, vanMin: 600, totMin: 660 } : m, bel: true })
+  }
+  const terugNaarBellijst = () => { if (bel) router.push(bel.terug) }
 
   // Afspraken vanuit de agenda (3 dec 2026): een lijst (kleur) en wie van ons erbij is, zoals bij een taak.
   const standaardLijst = !boom ? null : keuze?.soort === 'lijst' ? keuze.id : keuze?.soort === 'map' ? boom.lijsten.find((l) => l.map_id === keuze.id)?.id ?? null : (bedrijfW !== 'alles' ? boom.bedrijfLijsten?.[bedrijfW] ?? null : null)
@@ -669,13 +710,25 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
             // Carrousel: de vorige en volgende periode staan ernaast, zodat vegen meeschuift.
             <VeegSpoor weergave={weergave} datum={datum} render={(d, huidig, kant) => (
               <Kalender weergave={weergave} datum={d} kant={kant} zicht={zicht} onZicht={(k) => { setZicht(k); bewaarVoorkeur({ zicht: k }) }} items={huidig && itemsVan === sleutelVan(bereik) ? zichtbaar : filter(burenItems(d))} kleur={kleur} herkomst={herkomst} personen={personenMap}
-                magAanpassen={!!boom.rechten.aanpassen} magToevoegen={!!boom.rechten.toevoegen} laatst={laatstVerplaatst.current}
-                onOpen={open} onKlaar={wisselKlaar} onVerplaats={verplaats} onNieuw={setNieuw}
+                magAanpassen={!!boom.rechten.aanpassen} magToevoegen={!!boom.rechten.toevoegen || !!bel} laatst={laatstVerplaatst.current}
+                onOpen={open} onKlaar={wisselKlaar} onVerplaats={verplaats} onNieuw={nieuwMoment}
                 onDag={(x) => { setDatum(x); kiesModus('dag') }} />
             )} />
           )}
         </div>
       </section>
+
+      {/* Afspraak vanuit een bellijst: kies een vrij moment. */}
+      {bel && !mv && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[45] w-[calc(100%-24px)] max-w-2xl glas rounded-2xl shadow-lg px-4 py-3 flex flex-wrap items-center gap-3" role="status">
+          <span className="h-8 w-8 rounded-xl bg-gray-900 text-white flex items-center justify-center shrink-0"><PhoneCall className="h-4 w-4" /></span>
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold truncate">Afspraak met {bel.lead.naam} · {bel.bedrijf === 'nextgensolutions' ? 'NextGenSolutions' : 'NextGenMedia'}</div>
+            <div className="text-xs text-gray-600">Klik of sleep op een vrij moment in de agenda. Week of maand kies je bovenaan.</div>
+          </div>
+          <button type="button" onClick={terugNaarBellijst} className={`btn-secondary !py-1.5 !px-3 text-xs ${focusRing}`}>Terug naar de bellijst</button>
+        </div>
+      )}
 
       {/* Vensters */}
       {openItem && (
@@ -715,12 +768,30 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
       )}
       {mv && !opties && <Modal titel="Meeting Inplanner" onSluit={() => setMv(null)}><div className="py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div></Modal>}
       {mv?.soort === 'plan' && opties && (
-        <PlanVenster opties={opties} bestaand={null} soort={mv.wat} controleerVrij agendaVelden={agendaVelden}
+        <PlanVenster opties={opties} bestaand={null} soort={mv.wat} controleerVrij agendaVelden={mv.bel && agendaVelden ? { ...agendaVelden, pipelineVeld: undefined, maakKaart: undefined } : agendaVelden}
           voorinvul={{ dag: mv.m.dag, uur: hhmm(mv.m.vanMin ?? 600), duur: Math.max(15, (mv.m.totMin ?? (mv.m.vanMin ?? 600) + 60) - (mv.m.vanMin ?? 600)),
-            ...(mv.extra ? { titel: mv.extra.titel, agLijst: mv.extra.agLijst, wieVanOns: mv.extra.wieVanOns, vorm: mv.extra.vorm, locatie: mv.extra.locatie, clientId: mv.extra.clientId ?? null, klantGenodigde: !!mv.extra.clientId } : {}) }}
+            ...(mv.extra ? { titel: mv.extra.titel, agLijst: mv.extra.agLijst, wieVanOns: mv.extra.wieVanOns, vorm: mv.extra.vorm, locatie: mv.extra.locatie, clientId: mv.extra.clientId ?? null, klantGenodigde: !!mv.extra.clientId } : {}),
+            ...(mv.bel && bel ? {
+              titel: `Kennismaking ${bel.lead.naam}`, agLijst: boom.bedrijfLijsten?.[bel.bedrijf] ?? null,
+              locatie: [bel.lead.adres, bel.lead.gemeente].filter(Boolean).join(', ') || null,
+              genodigden: bel.lead.email ? [{ naam: bel.lead.contactpersoon ?? '', email: bel.lead.email }] : undefined,
+              belLeadId: bel.lead.id, belBedrijf: bel.bedrijf, belNaam: bel.lead.naam,
+            } : {}) }}
           omzetTekst={mv.omzet ? `Omzetten: de taak "${mv.extra?.titel ?? ''}" wordt na het inplannen afgevinkt (ze blijft bewaard bij Afgevinkt).` : undefined}
           onSluit={() => setMv(null)} onOpen={(id) => setMv({ soort: 'detail', id })}
           onKlaar={(m, melding, extra) => {
+            if (mv.bel && bel) {
+              // De lead op Afspraak en (als gekozen) de kaart in de Pipeline; de server deed het al, twee keer = één keer.
+              const kaart = extra?.belKaart !== false
+              meetingApi('/api/admin/bellijsten', { method: 'POST', body: JSON.stringify({ actie: 'afspraak', id: bel.lead.id, meeting_id: m.id, bedrijf: bel.bedrijf, kaart }) })
+                .then(() => toast.success(`${melding ? `${melding} ` : ''}${bel.lead.naam} staat op Afspraak${kaart ? ` in de Pipeline van ${bel.bedrijf === 'nextgensolutions' ? 'NextGenSolutions' : 'NextGenMedia'}` : ''}.`))
+                .catch((e) => toast.error(`De afspraak staat in de agenda, maar de lead werd niet bijgewerkt: ${e instanceof Error ? e.message : 'onbekende fout'}.`))
+                .finally(() => {
+                  belKlaar.current = true
+                  if (extra?.mail) { laadItems(); setMv({ soort: 'detail', id: m.id, mail: true }) } else terugNaarBellijst()
+                })
+              return
+            }
             if (melding) toast.success(melding)
             const omzet = mv.omzet
             if (omzet) {
@@ -732,7 +803,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
           }} />
       )}
       {mv?.soort === 'detail' && opties && (
-        <DetailVenster key={mv.id} id={mv.id} mailMeteen={!!mv.mail} opties={opties} boom={boom} onSluit={() => setMv(null)} onVeranderd={laadItems}
+        <DetailVenster key={mv.id} id={mv.id} mailMeteen={!!mv.mail} opties={opties} boom={boom} onSluit={() => { setMv(null); if (belKlaar.current) terugNaarBellijst() }} onVeranderd={laadItems}
           onWijzig={(m) => setMv({ soort: 'wijzig', meeting: m })} onAnnuleer={(m) => setMv({ soort: 'annuleer', meeting: m })} />
       )}
       {mv?.soort === 'wijzig' && opties && (

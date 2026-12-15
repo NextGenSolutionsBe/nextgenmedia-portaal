@@ -23,8 +23,8 @@ const isTypen = (t: EventTarget | null) => {
  * De rij is een vaste momentopname van de lijst, zodat een gebelde lead op
  * zijn plek blijft en ← terug kan.
  */
-export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, vast, rechten, onVeranderd, onSluit }: {
-  lijst: Lijst; leads: Lead[]; ids: string[]; start: number; vandaag: string; agendaLijsten: AgendaLijsten; vast: BelBedrijf | null; rechten: Rechten
+export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, vast, terug, rechten, onVeranderd, onSluit }: {
+  lijst: Lijst; leads: Lead[]; ids: string[]; start: number; vandaag: string; agendaLijsten: AgendaLijsten; vast: BelBedrijf | null; terug: string | null; rechten: Rechten
   onVeranderd: () => void; onSluit: () => void
 }) {
   const [i, setI] = useState(Math.min(Math.max(0, start), Math.max(0, ids.length - 1)))
@@ -217,7 +217,7 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
         </div>
       </div>
       {lead && modus === 'afspraak' && (
-        <AfspraakPlanner lead={lead} agendaLijsten={agendaLijsten} lijstBedrijf={lijst.bedrijf} vast={vast} onSluit={() => setModus(null)} onKlaar={() => { onVeranderd(); volgende() }} />
+        <AfspraakPlanner lead={lead} agendaLijsten={agendaLijsten} lijstBedrijf={lijst.bedrijf} vast={vast} terug={terug} onSluit={() => setModus(null)} onKlaar={() => { onVeranderd(); volgende() }} />
       )}
       {lead && modus === 'dubbel' && (
         <DubbelControle dubbels={lead.dubbels} lead={lead} onSluit={() => setModus(null)} onVeranderd={onVeranderd} />
