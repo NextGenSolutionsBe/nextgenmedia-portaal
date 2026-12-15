@@ -6,7 +6,7 @@ import {
   pastInFilter, sorteer, terugbelLabel, leesUur, statVenster, statJaren, leesJaar, leesMaand, klokSeconden, urenTekst, duurTekst, statMaanden, periodeNaam, leesUitkomst, leesDatum, voorbeeldBestand, zonderNagekeken, isDubbelRef, controleerLijstNaam, standTekst, alGebeld, sorteerDubbels, leesCsv,
   type BelLead,
 } from '../lib/bellijsten/model'
-import { verkoopStats, cijfersVan, kaartUitkomst, persoonSleutel, lifetimeWaarden, geclosedeKlanten, type StatLead, type StatNotitie } from '../lib/bellijsten/stats'
+import { verkoopStats, cijfersVan, kaartUitkomst, persoonSleutel, lifetimeWaarden, geclosedeKlanten, collegasVan, omzetPerCollega, ranglijsten, MIN_CALLS_RATE, type StatLead, type StatNotitie, type OmzetContract, type PersoonCijfers } from '../lib/bellijsten/stats'
 import { salesActiviteit } from '../lib/sales/verkoopcijfers'
 
 let n = 0
@@ -349,6 +349,32 @@ test('verkoopcijfers: geen interesse telt niet als interesse, afspraak wel als g
   assert.equal(a.interesse, 1)
   assert.equal(a.gesproken, 2)
   assert.equal(a.nietOpgenomen, 1)
+})
+
+test('omzet per collega: gezamenlijke lead telt bij Marco en Bram, de waarde half-half', () => {
+  assert.deepEqual(collegasVan('Gezamenlijke lead'), ['Marco', 'Bram'])
+  assert.deepEqual(collegasVan('Chiara'), ['Chiara'])
+  assert.deepEqual(collegasVan(null), [])
+  const c = (id: string, verantwoordelijke: string | null, waarde: number | null, getekendOp: string): OmzetContract => ({ id, titel: id, klant: id, clientId: null, getekendOp, waarde, verantwoordelijke })
+  const o = omzetPerCollega([c('a', 'Bram', 10000, '2027-01-05'), c('b', 'Gezamenlijke lead', 6000, '2027-02-01'), c('c', 'Marco', null, '2027-01-20'), c('d', 'Chiara', 2000, '2027-01-02')])
+  assert.equal(o.totaal, 18000)
+  assert.deepEqual(o.perCollega.map((p) => [p.naam, p.omzet, p.aantal, p.zonderWaarde]), [['Bram', 13000, 2, 0], ['Marco', 3000, 2, 1], ['Chiara', 2000, 1, 0]])
+  assert.deepEqual(o.rijen.map((r) => r.id), ['b', 'c', 'a', 'd'])
+  assert.deepEqual(o.rijen[0].wie, ['Marco', 'Bram'])
+})
+
+test('ranglijsten: hoogste eerst, enkel wie iets deed, rate pas vanaf genoeg calls', () => {
+  const p = (naam: string, x: Partial<PersoonCijfers>): PersoonCijfers => ({ ...cijfersVan([], new Map(), new Map()), sleutel: `naam:${naam.toLowerCase()}`, naam, openTerugbellen: 0, teLaat: 0, ...x })
+  const r = ranglijsten(
+    [p('Marco', { belletjes: 40, afspraken: 4, seconden: 7200, afspraakPerBelletje: 10 }), p('Jonathan', { belletjes: MIN_CALLS_RATE - 1, afspraken: 5, seconden: 9000, afspraakPerBelletje: 55.6 }), p('Chiara', {})],
+    [{ naam: 'Bram', aantal: 3 }, { naam: 'Marco', aantal: 1 }],
+  )
+  const van = (s: string) => r.find((x) => x.soort === s)!.rij.map((x) => [x.naam, x.waarde])
+  assert.deepEqual(van('closer'), [['Bram', 3], ['Marco', 1]])
+  assert.deepEqual(van('setter'), [['Jonathan', 5], ['Marco', 4]])
+  assert.deepEqual(van('calls'), [['Marco', 40], ['Jonathan', 9]])
+  assert.deepEqual(van('uren'), [['Jonathan', 9000], ['Marco', 7200]])
+  assert.deepEqual(van('rate'), [['Marco', 10]])
 })
 
 console.log(`\n${n} tests geslaagd\n`)

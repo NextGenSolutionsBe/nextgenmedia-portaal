@@ -14,7 +14,8 @@ import {
   type BelLead, type BelLijst, type BelBedrijf, type BelUitkomst, type Dubbel, type NieuweLead, type Sleutels,
 } from './model'
 import {
-  verkoopStats, persoonSleutel, lifetimeWaarden, geclosedeKlanten, kaartUitkomst,
+  verkoopStats, persoonSleutel, lifetimeWaarden, geclosedeKlanten, kaartUitkomst, omzetPerCollega, ranglijsten,
+  type Ranglijst, type OmzetCollega, type OmzetRij,
   type StatLead, type StatNotitie, type Stats, type StatKlok, type GeclosedKlant, type Ltv, type LtvFactuur, type LtvReeks, type LtvMaand,
 } from './stats'
 
@@ -757,6 +758,10 @@ export type StatsAntwoord = Stats & {
   waardePerPersoon: Record<string, number> | null
   waardeTotaal: number | null
   uitkomstLabel: Record<string, string>
+  /** Ranglijsten over iedereen (ook met een filter op één persoon). */
+  ranglijst: Ranglijst[]
+  /** Omzet per collega uit getekende contracten; enkel met recht op de financiën. */
+  omzet: { perCollega: OmzetCollega[]; rijen: OmzetRij[]; totaal: number } | null
 }
 
 /** Klantwaarde over de hele looptijd van deze klanten (zelfde bronnen als Facturen). */
@@ -789,7 +794,7 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
   const vandaag = brusselDag()
   const { van, tot } = statVenster(o.jaar, o.maand)
   const vanTs = zoneNaarIso(van, '00:00'), totTs = zoneNaarIso(tot, '00:00')
-  const [notRuw, leadsRuw, { data: lijstData }, t, { data: klokData }] = await Promise.all([
+  const [notRuw, leadsRuw, { data: lijstData }, t, { data: klokData }, contractRuw, appMensen] = await Promise.all([
     van < tot
       ? alle<StatNotitie>((a, b) => admin.from('abm_notities').select('abm_id, uitkomst, door, door_id, created_at').not('uitkomst', 'is', null)
         .gte('created_at', vanTs).lt('created_at', totTs).order('created_at').order('id').range(a, b))
@@ -802,6 +807,13 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
     van < tot
       ? admin.from('bel_klok').select('user_id, naam, lijst_id, start_op, eind_op, seconden').lt('start_op', totTs).or(`eind_op.is.null,eind_op.gt.${new Date(vanTs).toISOString()}`).limit(20_000)
       : Promise.resolve({ data: [] }),
+    // Getekende contracten in de periode (top closer en omzet per collega).
+    van < tot
+      ? alle<{ id: string; title: string | null; client_id: string | null; signed_at: string; contract_waarde_excl: number | null; bedrijf: string | null }>((a, b) => admin.from('contracts')
+        .select('id, title, client_id, signed_at, contract_waarde_excl, bedrijf').eq('status', 'signed').gte('signed_at', vanTs).lt('signed_at', totTs).order('signed_at').order('id').range(a, b))
+      : Promise.resolve([]),
+    // Iedereen met een account (filter per persoon), ook wie nog niets deed.
+    appPersonen(admin as never).catch(() => [] as AppPersoon[]),
   ])
   const lijsten = ((lijstData ?? []) as { id: string; naam: string; bedrijf: string | null }[]).filter((l) => magLijst(l, o.vast))
   const zichtbaar = new Set(lijsten.map((l) => l.id))
@@ -858,7 +870,34 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
   const telMap = new Map([...t].map(([id, x]) => [id, { leads: x.leads, teBellen: x.teBellen, terugbellen: x.terugbellen, prullenmand: x.prullenmand }]))
   const basis = { notities, leads, kaarten: kaartStatus, lijsten, vandaag, tellingen: telMap, klok }
   const alleStats = verkoopStats(basis)
-  const personen = alleStats.perPersoon.map((p) => ({ sleutel: p.sleutel, naam: p.naam }))
+  // Iedereen met een account, plus wie belde zonder account in de agenda (enkel een naam).
+  const personenMap = new Map<string, string>()
+  for (const m of appMensen) if (m.user_id) personenMap.set(persoonSleutel(m.user_id, m.naam), m.naam)
+  for (const pp of alleStats.perPersoon) if (!personenMap.has(pp.sleutel)) personenMap.set(pp.sleutel, pp.naam)
+  const personen = [...personenMap].map(([sleutel, naam]) => ({ sleutel, naam })).sort((a, b) => a.naam.localeCompare(b.naam))
+
+  // Getekende contracten: wie haalde ze binnen (de verantwoordelijke van de projectkaart). Enkel echte projecten:
+  // een contract zonder projectkaart (de testklant) telt niet. Wie aan één bedrijf vastzit: enkel dat bedrijf.
+  const cIds = contractRuw.map((c) => c.id)
+  const kaartVanContract = new Map<string, { verantwoordelijke: string | null; bedrijf: string | null }>()
+  for (let i = 0; i < cIds.length; i += 200) {
+    const { data } = await admin.from('opdrachten').select('contract_id, verantwoordelijke, merk, bedrijf, diensten').in('contract_id', cIds.slice(i, i + 200))
+    for (const k of (data ?? []) as { contract_id: string; verantwoordelijke: string | null; merk: string | null; bedrijf: string | null; diensten: string[] | null }[]) {
+      kaartVanContract.set(k.contract_id, { verantwoordelijke: projectVerantwoordelijke(k.verantwoordelijke) ?? (k.verantwoordelijke || null), bedrijf: bedrijfVanKaart({ merk: k.merk, bedrijf: k.bedrijf, diensten: k.diensten }) })
+    }
+  }
+  const echte = contractRuw.filter((c) => kaartVanContract.has(c.id) && (!o.vast || (c.bedrijf ?? kaartVanContract.get(c.id)?.bedrijf) === o.vast))
+  const cKlanten = [...new Set(echte.map((c) => c.client_id).filter((x): x is string => !!x && !klantNaam.has(x)))]
+  for (let i = 0; i < cKlanten.length; i += 200) {
+    const { data } = await admin.from('clients').select('id, company_name, contact_name').in('id', cKlanten.slice(i, i + 200))
+    for (const c of (data ?? []) as { id: string; company_name: string | null; contact_name: string | null }[]) klantNaam.set(c.id, c.company_name || c.contact_name || 'Klant')
+  }
+  const omzet = omzetPerCollega(echte.map((c) => ({
+    id: c.id, titel: c.title || 'Contract', klant: (c.client_id ? klantNaam.get(c.client_id) : null) || 'Klant', clientId: c.client_id,
+    getekendOp: c.signed_at, waarde: o.metGeld && c.contract_waarde_excl && Number(c.contract_waarde_excl) > 0 ? Number(c.contract_waarde_excl) : null,
+    verantwoordelijke: kaartVanContract.get(c.id)?.verantwoordelijke ?? null,
+  })))
+  const ranglijst = ranglijsten(alleStats.perPersoon, omzet.perCollega)
   const stats = o.persoon ? verkoopStats({ ...basis, persoon: o.persoon }) : alleStats
 
   // Geclosed via cold calling, met de klantwaarde over de hele looptijd.
@@ -884,6 +923,9 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
     ...stats, personen, jaren: statJaren(vandaag), jaar: o.jaar, maand: o.maand, van, tot, start: STAT_START,
     maanden: statMaanden(o.jaar), periode: periodeNaam(o.jaar, o.maand),
     geclosed, waardePerPersoon, waardeTotaal, uitkomstLabel: UITKOMST_LABEL,
+    ranglijst,
+    // Bedragen enkel voor wie de financiën mag zien; het aantal contracten (top closer) voor iedereen hier.
+    omzet: o.metGeld ? omzet : null,
   }
 }
 
