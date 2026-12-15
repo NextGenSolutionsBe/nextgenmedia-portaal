@@ -7,8 +7,8 @@ import { toast } from 'sonner'
 import { AlertTriangle, CalendarCheck, CalendarClock, ChevronLeft, ExternalLink, Loader2, Pencil, PhoneOff, RotateCcw, Search, Target, ThumbsDown, Upload } from 'lucide-react'
 import { Modal } from '@/app/admin/materiaal/dialogen'
 import { zoekVeld } from '@/lib/zoekveld'
-import { FILTERS, pastInFilter, sorteer, statusVan, type BelFilter } from '@/lib/bellijsten/model'
-import { api, bedrijfLabel, BelLinks, DubbelDriehoek, StandChip, hostVan, focusRing, korteDatum, type Lead, type Lijst, type Rechten } from './gedeeld'
+import { FILTERS, pastInFilter, sorteer, statusVan, type BelFilter, type BelBedrijf } from '@/lib/bellijsten/model'
+import { api, bedrijfLabel, BelLinks, DubbelDriehoek, StandChip, hostVan, focusRing, korteDatum, type Lead, type Lijst, type Rechten, type AgendaLijsten } from './gedeeld'
 import { useUitkomsten, GeenInteresseForm, TerugbellenForm, AfspraakPlanner } from './uitkomsten'
 import { FocusMode } from './focus'
 import { BelKlok } from './belklok'
@@ -16,7 +16,7 @@ import { ImportVenster } from './import-venster'
 import { LijstVenster } from './lijst-venster'
 import { cn } from '@/lib/utils'
 
-type LijstData = { lijst: Lijst; leads: Lead[]; agendaLijst: string | null; vandaag: string; rechten: Rechten }
+type LijstData = { lijst: Lijst; leads: Lead[]; agendaLijsten: AgendaLijsten; vast: BelBedrijf | null; vandaag: string; rechten: Rechten }
 type Dialoog = { soort: 'geen' | 'terug' | 'afspraak'; lead: Lead } | null
 
 const STAP = 300
@@ -182,10 +182,10 @@ export function LijstScherm({ id, startLead, startFocus, startImport }: { id: st
         </Modal>
       )}
       {dialoog?.soort === 'afspraak' && (
-        <AfspraakPlanner lead={dialoog.lead} agendaLijst={data.agendaLijst} onSluit={() => setDialoog(null)} onKlaar={() => { setDialoog(null); void laad() }} />
+        <AfspraakPlanner lead={dialoog.lead} agendaLijsten={data.agendaLijsten} lijstBedrijf={lijst.bedrijf} vast={data.vast} onSluit={() => setDialoog(null)} onKlaar={() => { setDialoog(null); void laad() }} />
       )}
       {focus && (
-        <FocusMode lijst={lijst} leads={data.leads} ids={focus.ids} start={focus.start} vandaag={vandaag} agendaLijst={data.agendaLijst} rechten={rechten}
+        <FocusMode lijst={lijst} leads={data.leads} ids={focus.ids} start={focus.start} vandaag={vandaag} agendaLijsten={data.agendaLijsten} vast={data.vast} rechten={rechten}
           onVeranderd={() => { void laad() }} onSluit={() => setFocus(null)} />
       )}
       {importOpen && (

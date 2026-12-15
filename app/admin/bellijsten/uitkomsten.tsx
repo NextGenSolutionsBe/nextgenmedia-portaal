@@ -8,9 +8,9 @@ import { INP } from '@/app/admin/instellingen/ui'
 import { Modal } from '@/app/admin/materiaal/dialogen'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { snelleDatums } from '@/lib/sales/lead-taken'
-import { leesUur } from '@/lib/bellijsten/model'
+import { leesUur, BEL_BEDRIJVEN, type BelBedrijf } from '@/lib/bellijsten/model'
 import type { Opties, Meeting } from '@/app/admin/meetings/meetings-client'
-import { api, post, ApiFout, focusRing, type Lead } from './gedeeld'
+import { api, post, ApiFout, focusRing, type Lead, type AgendaLijsten } from './gedeeld'
 import { cn } from '@/lib/utils'
 
 const PlanVenster = dynamic(() => import('@/app/admin/meetings/meetings-client').then((m) => m.PlanVenster), { ssr: false, loading: () => null })
@@ -119,36 +119,63 @@ export function TerugbellenForm({ lead, vandaag, onKlaar, onAnnuleer, compact = 
 let optiesCache: Opties | null = null
 
 /**
- * Afspraak vastleggen: het planvenster van de Meeting Inplanner, met het
- * e-mailadres en de gegevens van de lead al ingevuld. Na het inplannen staat
- * de lead op Afspraak en in de Pipeline (de server doet dat bij het inplannen;
- * dit scherm vraagt het nog eens na, twee keer = één keer).
+ * Afspraak vastleggen: eerst altijd kiezen voor NextGenMedia of
+ * NextGenSolutions (de Pipeline waar de kaart komt), dan het planvenster van
+ * de Meeting Inplanner met het e-mailadres en de gegevens van de lead al
+ * ingevuld. Na het inplannen staat de lead op Afspraak en in de Pipeline van
+ * dat bedrijf (de server doet dat bij het inplannen; dit scherm vraagt het
+ * nog eens na, twee keer = één keer).
  */
-export function AfspraakPlanner({ lead, agendaLijst, onSluit, onKlaar }: { lead: Lead; agendaLijst: string | null; onSluit: () => void; onKlaar: () => void }) {
+export function AfspraakPlanner({ lead, agendaLijsten, lijstBedrijf, vast, onSluit, onKlaar }: {
+  lead: Lead; agendaLijsten: AgendaLijsten; lijstBedrijf: string | null; vast: BelBedrijf | null; onSluit: () => void; onKlaar: () => void
+}) {
   const [opties, setOpties] = useState<Opties | null>(optiesCache)
   const [detail, setDetail] = useState<{ id: string; mail: boolean } | null>(null)
+  const [bedrijf, setBedrijf] = useState<BelBedrijf | null>(null)
   useEffect(() => {
     if (opties) return
     api<Opties>('/api/admin/meetings?opties=1').then((o) => { optiesCache = o; setOpties(o) }).catch((e) => { toast.error(e instanceof Error ? e.message : 'De Meeting Inplanner kon niet laden.'); onSluit() })
   }, [opties, onSluit])
+  if (!bedrijf) {
+    return (
+      <Modal titel="Afspraak voor welk bedrijf?" sub={lead.naam} onSluit={onSluit}>
+        <p className="text-sm text-gray-600">De afspraak komt in de Pipeline van het bedrijf dat je kiest.</p>
+        <div className="grid grid-cols-2 gap-3">
+          {BEL_BEDRIJVEN.map((b) => {
+            const uit = !!vast && vast !== b.key
+            return (
+              <button key={b.key} type="button" disabled={uit} autoFocus={!uit && (lijstBedrijf === b.key || (!lijstBedrijf && b.key === 'nextgenmedia'))}
+                onClick={() => setBedrijf(b.key)}
+                style={{ borderLeftColor: b.key === 'nextgensolutions' ? '#BCD2F7' : '#F1DB8A' }}
+                className={cn('rounded-2xl border border-gray-200 border-l-4 p-4 text-left hover:bg-gray-50 disabled:opacity-40 disabled:hover:bg-white', focusRing)}>
+                <div className="font-semibold">{b.naam}</div>
+                <div className="text-xs text-gray-500 mt-0.5">{lijstBedrijf === b.key ? 'Bedrijf van deze lijst' : 'Pipeline van ' + (b.key === 'nextgensolutions' ? 'Solutions' : 'Media')}</div>
+              </button>
+            )
+          })}
+        </div>
+      </Modal>
+    )
+  }
   if (!opties) return <Modal titel="Afspraak vastleggen" onSluit={onSluit}><div className="py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div></Modal>
   const magMeetings = opties.rechten.meetings !== false
   if (detail && magMeetings) {
     return <DetailVenster id={detail.id} mailMeteen={detail.mail} opties={opties} onSluit={onKlaar} onVeranderd={() => undefined} onWijzig={() => onKlaar()} onAnnuleer={() => onKlaar()} />
   }
   const adres = [lead.adres, lead.gemeente].filter(Boolean).join(', ')
+  const naam = BEL_BEDRIJVEN.find((b) => b.key === bedrijf)?.naam ?? ''
   return (
     <PlanVenster opties={opties} bestaand={null} soort="afspraak" controleerVrij
       voorinvul={{
-        titel: `Kennismaking ${lead.naam}`, agLijst: agendaLijst, locatie: adres || null, belLeadId: lead.id,
+        titel: `Kennismaking ${lead.naam}`, agLijst: agendaLijsten[bedrijf], locatie: adres || null, belLeadId: lead.id, belBedrijf: bedrijf,
         genodigden: lead.email ? [{ naam: lead.contactpersoon ?? '', email: lead.email }] : undefined,
       }}
       onSluit={onSluit}
       onOpen={(id) => (magMeetings ? setDetail({ id, mail: false }) : onSluit())}
       onKlaar={async (m: Meeting, melding: string, extra?: { mail: boolean }) => {
         try {
-          const r = await post<{ nieuweKaart: boolean }>({ actie: 'afspraak', id: lead.id, meeting_id: m.id })
-          toast.success(`${melding ? `${melding} ` : ''}${lead.naam} staat in de Pipeline in Afspraak${r.nieuweKaart ? ' (nieuwe kaart)' : ''}.`)
+          const r = await post<{ nieuweKaart: boolean }>({ actie: 'afspraak', id: lead.id, meeting_id: m.id, bedrijf })
+          toast.success(`${melding ? `${melding} ` : ''}${lead.naam} staat in de Pipeline van ${naam} in Afspraak${r.nieuweKaart ? ' (nieuwe kaart)' : ''}.`)
         } catch (e) {
           toast.error(`De afspraak staat in de agenda, maar de lead werd niet bijgewerkt: ${e instanceof ApiFout ? e.message : 'onbekende fout'}.`)
         }

@@ -14,6 +14,8 @@ import { cn } from '@/lib/utils'
 export type Lead = BelLead & { dubbels: Dubbel[] }
 export type Lijst = BelLijst & { tellingen?: { leads: number; teBellen: number; nuTeBellen: number; terugbellen: number; afspraak: number; prullenmand: number; gebeld: number } }
 export type Rechten = { toevoegen: boolean; aanpassen: boolean; verwijderen?: boolean }
+/** De takenlijst van elk bedrijf in de agenda (kleur van de afspraak). */
+export type AgendaLijsten = { nextgenmedia: string | null; nextgensolutions: string | null }
 
 export class ApiFout extends Error {
   constructor(message: string, public status: number) { super(message) }

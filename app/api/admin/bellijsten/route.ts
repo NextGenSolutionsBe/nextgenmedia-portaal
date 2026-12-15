@@ -48,7 +48,7 @@ export async function GET(req: NextRequest) {
     if (lijst) {
       if (!UUID.test(lijst)) return NextResponse.json({ error: 'Ongeldige lijst.' }, { status: 400 })
       const [data, aanpassen, toevoegen] = await Promise.all([laadLijst(admin, lijst, vast), magIk('sales', 'aanpassen'), magIk('sales', 'toevoegen')])
-      return NextResponse.json({ ...data, vandaag: brusselDag(), rechten: { aanpassen: !!aanpassen, toevoegen: !!toevoegen } })
+      return NextResponse.json({ ...data, vast, vandaag: brusselDag(), rechten: { aanpassen: !!aanpassen, toevoegen: !!toevoegen } })
     }
     const [lijsten, toevoegen, aanpassen, verwijderen] = await Promise.all([laadLijsten(admin, vast), magIk('sales', 'toevoegen'), magIk('sales', 'aanpassen'), magIk('sales', 'verwijderen')])
     return NextResponse.json({ lijsten, vast, rechten: { toevoegen: !!toevoegen, aanpassen: !!aanpassen, verwijderen: !!verwijderen } })
@@ -160,7 +160,10 @@ export async function POST(req: NextRequest) {
     if (actie === 'afspraak') {
       const meetingId = String(b.meeting_id ?? '')
       if (!UUID.test(meetingId)) return NextResponse.json({ error: 'Ongeldige meeting.' }, { status: 400 })
-      const r = await naAfspraak(admin, lead.id, meetingId, ik, vast)
+      const gekozen = isBelBedrijf(b.bedrijf) ? b.bedrijf : null
+      if (!gekozen) return NextResponse.json({ error: 'Kies of de afspraak voor NextGenMedia of NextGenSolutions is.' }, { status: 400 })
+      if (vast && gekozen !== vast) return NextResponse.json({ error: 'Kies je eigen bedrijf.' }, { status: 403 })
+      const r = await naAfspraak(admin, lead.id, meetingId, ik, vast, gekozen)
       if (!r.al) await logAudit({ action: 'bellijst.afspraak', entityType: 'bellijst', entityId: lead.id, summary: `Afspraak gezet met ${lead.naam}${r.nieuweKaart ? ' (nieuwe kaart in de Pipeline)' : ''}`, actorUserId: p.userId, actorEmail: p.email, metadata: { meeting_id: meetingId, opdracht_id: r.opdrachtId }, ...meta })
       return NextResponse.json({ ok: true, ...r })
     }
