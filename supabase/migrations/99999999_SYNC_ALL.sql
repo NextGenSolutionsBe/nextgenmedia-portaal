@@ -11149,3 +11149,28 @@ create unique index if not exists bel_afspraak_aanvragen_open on public.bel_afsp
 create index if not exists bel_afspraak_aanvragen_status on public.bel_afspraak_aanvragen(status, starts_at);
 create index if not exists bel_afspraak_aanvragen_lead on public.bel_afspraak_aanvragen(lead_id);
 alter table public.bel_afspraak_aanvragen enable row level security;
+
+-- Verkoopfacturen via Peppol (Recommand), 16 dec 2026. Enkel bijhouden wat verstuurd werd; geen enkele factuur wordt aangepast.
+create table if not exists public.factuur_peppol (
+  id uuid primary key default gen_random_uuid(),
+  item_id text not null,
+  invoice_id uuid null references public.invoices(id) on delete set null,
+  recurring_id uuid null,
+  maand text null,
+  nummer text not null,
+  merk text null,
+  ontvanger text not null,
+  totaal_incl numeric null,
+  status text not null default 'bezig' check (status in ('bezig','verstuurd','mislukt')),
+  levering text null check (levering is null or levering in ('pending','delivered','failed')),
+  recommand_id text null,
+  fout text null,
+  verstuurd_door text null,
+  verstuurd_op timestamptz null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists factuur_peppol_item_actief on public.factuur_peppol (item_id) where status in ('bezig','verstuurd');
+create unique index if not exists factuur_peppol_nummer_actief on public.factuur_peppol (nummer) where status in ('bezig','verstuurd');
+create index if not exists factuur_peppol_item_idx on public.factuur_peppol (item_id, created_at desc);
+alter table public.factuur_peppol enable row level security;

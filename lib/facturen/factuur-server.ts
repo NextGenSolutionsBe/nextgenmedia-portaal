@@ -1,0 +1,71 @@
+// Een verkoopfactuur voorbereiden (server-only): het item laden zoals het
+// detailvenster, het nummer en de datum bepalen en alle controles draaien.
+// Eén plek voor de pdf en voor Peppol, zodat beide exact dezelfde factuur zijn.
+// Leest enkel.
+
+import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { laadFactuurItem } from '@/lib/facturatie/item-server'
+import { nummerAlGebruikt } from '@/lib/facturatie/factuurnummer-server'
+import { tabVan, vandaagBrussel, type PlannerStatus } from '@/lib/facturatie/planner-model'
+import type { ItemDetail } from '@/lib/facturatie/item-model'
+import { bouwFactuur, isFactuurMerk, merkVanBedrijf, type FactuurDocument, type FactuurMerk } from '@/lib/facturen/factuur-document'
+
+type Admin = ReturnType<typeof createAdminSupabaseClient>
+
+export type FactuurItem = {
+  id: string; status: PlannerStatus; detail: ItemDetail; invoice_id: string | null; recurring_id: string | null; maand: string | null
+  verzonden_op: string | null; bedrijf: string | null
+}
+
+const GEBLOKKEERD: Partial<Record<PlannerStatus, string>> = {
+  geannuleerd: 'Dit item is geannuleerd. Daar maak je geen factuur van.',
+  gecrediteerd: 'Dit item is gecrediteerd. Daar maak je geen factuur van.',
+  contract_vervallen: 'Het contract is geannuleerd of niet geaccepteerd. Deze factuur wordt niet verstuurd.',
+}
+
+export type Voorbereid = {
+  item: FactuurItem
+  gefactureerd: boolean
+  nummer: string
+  datum: string
+  /** Het merk uit het bedrijf van de factuur (null = nog te kiezen). */
+  standaard: FactuurMerk | null
+  /** Het gekozen merk, anders het standaardmerk. */
+  merk: FactuurMerk | null
+  fouten: string[]
+  waarschuwingen: string[]
+  doc: FactuurDocument | null
+}
+
+/**
+ * `veld` = het nummer uit het veld (Te factureren); bij Gefactureerd telt het
+ * bewaarde nummer. De factuurdatum is vandaag, of de dag van factureren.
+ */
+export async function bereidFactuur(admin: Admin, o: { id: string; veld?: string | null; merk?: string | null }): Promise<{ status: number; body: Record<string, unknown> } | Voorbereid> {
+  let r = await laadFactuurItem(admin, o.id)
+  if (r.status === 200 && r.body.doorverwijzen) r = await laadFactuurItem(admin, String(r.body.doorverwijzen))
+  if (r.status !== 200) return r
+  const item = r.body as unknown as FactuurItem
+
+  const fouten: string[] = []
+  const blok = GEBLOKKEERD[item.status]
+  if (blok) fouten.push(blok)
+
+  const gefactureerd = tabVan({ status: item.status }) === 'gefactureerd'
+  const veld = String(o.veld ?? '').trim().slice(0, 60)
+  const bewaard = (item.detail.extern_factuurnummer ?? '').trim()
+  const nummer = gefactureerd ? (bewaard || veld) : (veld || bewaard)
+  if (nummer) {
+    const zelf = item.invoice_id ? { invoice_id: item.invoice_id } : { recurring_id: item.recurring_id ?? undefined, maand: item.maand ?? undefined }
+    const waar = await nummerAlGebruikt(admin, nummer, zelf)
+    if (waar) fouten.push(`Factuurnummer ${nummer} staat al op ${waar}. Kies het volgende nummer.`)
+  }
+
+  const datum = gefactureerd ? (item.verzonden_op ?? item.detail.datum) : vandaagBrussel()
+  const standaard = merkVanBedrijf(item.bedrijf)
+  const merk = isFactuurMerk(o.merk) ? o.merk : standaard
+  const u = bouwFactuur(item.detail, { merk: merk ?? 'nextgenmedia', nummer, datum })
+  return { item, gefactureerd, nummer, datum, standaard, merk, fouten: [...fouten, ...u.fouten], waarschuwingen: u.waarschuwingen, doc: merk && u.doc ? { ...u.doc, merk } : null }
+}
+
+export const isVoorbereid = (v: unknown): v is Voorbereid => !!v && typeof v === 'object' && 'item' in v && 'fouten' in v

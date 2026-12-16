@@ -17,6 +17,7 @@ import { UrenVerslag } from '@/components/admin/uren-verslag'
 import { useVolgendNummer } from './volgend-nummer'
 import { KilometerCheck } from './kilometer-check'
 import { heeftKilometers } from '@/lib/facturen/regels'
+import { FactuurMaken } from './factuur-maken'
 
 /**
  * “Bekijken”: alles van één facturatie-item op één plek. Bovenaan wat je
@@ -169,6 +170,8 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
               <KilometerCheck klein aan={kmVoor === data.id} heeftKm={heeftKilometers(data.detail.regels)} onChange={(aan) => setKmVoor(aan ? data.id : null)}
                 momentId={data.id} titel={data.detail.titel} onKm={(nieuw) => { onGewijzigd(); if (nieuw) onSluit(); else void laad() }} />
               {ontbreekt && <label className="flex items-start gap-2 text-xs text-amber-900"><input type="checkbox" checked={bevestigOntbrekend} onChange={(e) => setBevestigOntbrekend(e.target.checked)} className="mt-0.5" />Er ontbreken gegevens (zie hieronder). Ik heb de factuur toch volledig opgemaakt.</label>}
+              <FactuurMaken itemId={data.id} klantId={data.client_id} nummer={extern} kmOk={kmVoor === data.id}
+                onVerstuurd={(nr) => { void actie('verstuurd', { extern_nummer: nr }, 'Via Peppol verstuurd en gemarkeerd als gefactureerd.') }} />
               <p className="text-[11px] text-gray-500">Gefactureerd = extern aangemaakt en verstuurd.</p>
             </div>
           )}
@@ -180,6 +183,7 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
                 <button type="button" disabled={bezig || extern === (data.detail.extern_factuurnummer ?? '')} onClick={() => actie('extern_nummer', { extern_nummer: extern }, 'Factuurnummer bewaard.')} className="btn-secondary text-sm">Bewaren</button>
                 <button type="button" disabled={bezig} onClick={() => setVraag('heropen')} className="btn-secondary text-sm"><RotateCcw className="h-4 w-4" />Terugzetten</button>
               </div>
+              <div className="text-gray-900"><FactuurMaken itemId={data.id} klantId={data.client_id} nummer={data.detail.extern_factuurnummer ?? ''} /></div>
             </div>
           )}
 

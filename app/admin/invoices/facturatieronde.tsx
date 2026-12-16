@@ -12,6 +12,7 @@ import { useVolgendNummer } from './volgend-nummer'
 import { hoogsteFactuurnummer, naFactuurnummer } from '@/lib/facturatie/factuurnummer'
 import { heeftKilometers } from '@/lib/facturen/regels'
 import { KilometerCheck } from './kilometer-check'
+import { FactuurMaken } from './factuur-maken'
 
 /**
  * Facturatieronde: Bram werkt alles af wat t.e.m. vandaag gefactureerd moet
@@ -160,7 +161,11 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
               {!data && !fout && <div className="py-10 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>}
               {data && (
                 <div className={isKlaar ? 'bg-white rounded-xl p-3' : ''}>
-                  <div className="mb-3"><KopieerKnop tekst={factuurTekst(data)} label="Kopieer factuurgegevens" melding="Factuurgegevens gekopieerd (zonder interne notities)." /></div>
+                  <div className="mb-3 space-y-2">
+                    <KopieerKnop tekst={factuurTekst(data)} label="Kopieer factuurgegevens" melding="Factuurgegevens gekopieerd (zonder interne notities)." />
+                    <FactuurMaken key={huidig.id} itemId={data.id} klantId={data.client_id} nummer={isKlaar ? (data.detail.extern_factuurnummer ?? extern[huidig.id] ?? '') : (huidig.id in extern ? extern[huidig.id] : voorstelNr ?? '')}
+                      kmOk={kmOk.has(huidig.id)} onVerstuurd={isKlaar ? undefined : () => { void markeer() }} />
+                  </div>
                   <ItemInhoud data={data} />
                 </div>
               )}
