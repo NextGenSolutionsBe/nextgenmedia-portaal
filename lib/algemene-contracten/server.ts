@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'crypto'
 import { datumRegel, leesHandtekening, controleerNaam } from '@/lib/contracten/tegenhandtekening'
 import { baseUrl, sendEmail, sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor } from '@/lib/email'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
+import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { mailMerkVan, MERK_STIJL } from '@/lib/merk-mail'
 import { INFO_ADRES } from '@/lib/meetings/meeting-mail'
 import { pdfInfo, stempelBlok, type Invulling } from './pdf'
@@ -447,9 +448,10 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
   const knop = String(b.cta_text ?? '').trim() || 'Document bekijken'
   const url = await maakLink(admin, id, aan, door.email)
   await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven
-  const html = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: url, merk })
-  const text = buildEmailText({ bodyText: tekst, ctaText: knop, ctaLink: url, merk })
-  const htmlLog = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: `${basis()}/document/(persoonlijke link)`, merk })
+  const handtekening = handtekeningVoor(door.email, merk)
+  const html = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: url, merk, handtekening })
+  const text = buildEmailText({ bodyText: tekst, ctaText: knop, ctaLink: url, merk, handtekening })
+  const htmlLog = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: `${basis()}/document/(persoonlijke link)`, merk, handtekening })
 
   // Bijlage: de huidige versie (met alle handtekeningen), als ze klein genoeg is.
   let bijlage: { filename: string; content: string; contentType: string } | null = null

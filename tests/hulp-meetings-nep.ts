@@ -62,6 +62,11 @@ const RELATIES: Record<string, Record<string, { tabel: string; via: string }>> =
   ag_toegewezen: { ag_personen: { tabel: 'ag_personen', via: 'persoon_id' } },
 }
 
+/** Filter op een ingebedde tabel zoals PostgREST: select('*, ag_toegewezen!inner(persoon_id)').eq('ag_toegewezen.persoon_id', x). */
+const KINDEREN: Record<string, Record<string, string>> = {
+  ag_items: { ag_toegewezen: 'item_id' },
+}
+
 /**
  * Storingen in de databank: een tabel in `tabellen` geeft een fout op elke
  * vraag; een tabel in `verliesAntwoord` voert de volgende insert wél uit, maar
@@ -116,6 +121,8 @@ function vergelijk(a: any, op: string, b: any): boolean {
 class Vraag {
   private soort: 'select' | 'insert' | 'update' | 'delete' = 'select'
   private filters: ((r: Rij) => boolean)[] = []
+  // Ingebedde tabellen in deze vraag (join): een storing daarin laat de hele vraag falen, zoals bij PostgREST.
+  private ingebed = new Set<string>()
   private data: any = null
   private terug = false
   private enkel: 'single' | 'maybe' | null = null
@@ -127,7 +134,12 @@ class Vraag {
   insert(d: any) { this.soort = 'insert'; this.data = d; return this }
   update(d: any) { this.soort = 'update'; this.data = d; return this }
   delete() { this.soort = 'delete'; return this }
-  eq(k: string, v: any) { this.filters.push((r) => r[k] === v || String(r[k]) === String(v)); return this }
+  eq(k: string, v: any) {
+    const [rel, kol] = k.split('.')
+    const via = kol ? KINDEREN[this.tabel]?.[rel] : undefined
+    if (via) { this.ingebed.add(rel); this.filters.push((r) => (tabellen[rel] ?? []).some((x) => x[via] === r.id && String(x[kol]) === String(v))); return this }
+    this.filters.push((r) => r[k] === v || String(r[k]) === String(v)); return this
+  }
   neq(k: string, v: any) { this.filters.push((r) => r[k] !== v); return this }
   is(k: string, v: any) { this.filters.push((r) => (v === null ? r[k] == null : r[k] === v)); return this }
   in(k: string, v: any[]) { this.filters.push((r) => v.includes(r[k])); return this }
@@ -151,6 +163,7 @@ class Vraag {
 
   private voerUit(): { data: any; error: any } {
     if (dbStoring.tabellen.has(this.tabel)) return { data: null, error: { message: `storing in ${this.tabel}` } }
+    for (const t of this.ingebed) if (dbStoring.tabellen.has(t)) return { data: null, error: { message: `storing in ${t}` } }
     const t = tabellen[this.tabel]
     const kopie = (r: Rij) => JSON.parse(JSON.stringify(r))
     const past = (r: Rij) => this.filters.every((f) => f(r))

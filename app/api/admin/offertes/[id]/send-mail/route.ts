@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor } from '@/lib/email'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
+import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { mailMerkVan, MERK_STIJL } from '@/lib/merk-mail'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
@@ -48,8 +49,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const link = publiekeLink(o)
     const knop = String(b.cta_text ?? '').trim() || 'Offerte bekijken'
     await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven
-    const html = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: link, merk })
-    const text = buildEmailText({ bodyText: tekst, ctaText: knop, ctaLink: link, merk })
+    const handtekening = handtekeningVoor(user.email, merk)
+    const html = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: link, merk, handtekening })
+    const text = buildEmailText({ bodyText: tekst, ctaText: knop, ctaLink: link, merk, handtekening })
     const t = () => new Date().toISOString()
 
     // 1. Eerst loggen.
