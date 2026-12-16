@@ -16,6 +16,11 @@ import {
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { leesMeetingSoort } from '@/lib/sparrapport/model'
 import { agLijstUit, lijstPad } from '@/lib/agenda/lijst-koppeling'
+import { kaartVanId, meldMeetingOpKaart } from '@/lib/agenda/pipeline-server'
+import type { PipelineKaart } from '@/lib/agenda/pipeline'
+import { magIk } from '@/lib/instellingen/laden'
+import { magKaartZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { leadVoorMeeting, type MeetingLead } from '@/lib/bellijsten/server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -60,7 +65,12 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
         gsmLive = ev ? ev.gsmMelding : undefined
       } catch (e) { antwoordenFout = veiligeFout(e) }
     }
-    const [{ data: klant }, { data: project }, { data: mails }, agLijst] = await Promise.all([
+    // De lead uit de bellijst (enkel voor wie de bellijsten mag zien; wie vastzit: enkel zijn bedrijf).
+    const leadVanBellijst = async () => {
+      if (!(await magIk('sales', 'bekijken'))) return null
+      return leadVoorMeeting(admin, m.id, await vastVoor(user.id))
+    }
+    const [{ data: klant }, { data: project }, { data: mails }, agLijst, kaart, belLead] = await Promise.all([
       m.client_id ? admin.from('clients').select('id, company_name').eq('id', m.client_id).maybeSingle() : Promise.resolve({ data: null }),
       m.project_id ? admin.from('opdrachten').select('id, titel').eq('id', m.project_id).maybeSingle() : Promise.resolve({ data: null }),
       // Mails aan de deelnemers (vanuit info@), zoals ze in het E-mail Center staan.
@@ -68,11 +78,14 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
         .eq('related_id', m.id).eq('kind', 'meeting_mail').order('created_at', { ascending: false }).limit(20),
       // De lijst in de agenda als pad ("Metaalwerken Bartels › Taken"), voor in het detail.
       lijstPad(admin, m.ag_lijst_id ?? null).catch(() => null),
-    ]) as [{ data: { id: string; company_name: string | null } | null }, { data: { id: string; titel: string } | null }, { data: unknown[] | null }, { id: string; pad: string[] } | null]
+      // De kaart in de Pipeline (naam en fase), als de meeting eraan hangt.
+      kaartVanId(admin, m.project_id ?? null).catch(() => null),
+      leadVanBellijst().catch(() => null),
+    ]) as [{ data: { id: string; company_name: string | null } | null }, { data: { id: string; titel: string } | null }, { data: unknown[] | null }, { id: string; pad: string[] } | null, PipelineKaart | null, MeetingLead | null]
 
     return NextResponse.json({
       meeting: { ...m, herinnering: laatste }, herinneringen: lijst, mail: { onderwerp: mail.onderwerp, tekst: mail.tekst },
-      antwoorden, antwoordenFout, klant, project, agLijst, mails: mails ?? [], ...(gsmLive !== undefined ? { gsmLive } : {}),
+      antwoorden, antwoordenFout, klant, project, kaart, belLead, agLijst, mails: mails ?? [], ...(gsmLive !== undefined ? { gsmLive } : {}),
     })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err, 'meetings.id.GET') }, { status: 500 })
@@ -118,6 +131,25 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       m = await bewaarMeeting(admin, m.id, { ag_lijst_id: l.id })
       await audit('meeting.lijst', { lijst: l.id })
       return antwoord()
+    }
+
+    // In de Pipeline (16 dec 2026): de meeting aan een kaart hangen (nieuw of bestaand), vanuit de agenda.
+    // Enkel project_id; Google, de genodigden, de klant en de herinnering veranderen er niet van.
+    if (actie === 'pipeline') {
+      const [nieuw, mag] = await Promise.all([magIk('opdrachten', 'toevoegen'), magIk('opdrachten', 'aanpassen')])
+      if (!nieuw && !mag) return NextResponse.json({ error: 'Je hebt geen toegang tot de Pipeline.' }, { status: 403 })
+      const opdrachtId = typeof b.opdracht_id === 'string' && UUID.test(b.opdracht_id) ? b.opdracht_id : null
+      if (!opdrachtId) return NextResponse.json({ error: 'Kies een kaart in de Pipeline.' }, { status: 400 })
+      if (!(await magKaartZien(user.id, opdrachtId))) return NextResponse.json({ error: 'Die kaart bestaat niet (meer) in de Pipeline.' }, { status: 404 })
+      const vorige = m.project_id ?? null
+      if (vorige !== opdrachtId) {
+        m = await bewaarMeeting(admin, m.id, { project_id: opdrachtId })
+        try {
+          await meldMeetingOpKaart(admin, { kaartId: opdrachtId, vorige, titel: m.titel, startsAt: m.starts_at, door: { id: user.id, email: persoon.email ?? null, naam: persoon.naam ?? null } })
+        } catch { /* de meeting hangt eraan; de regel op de kaart is bijzaak */ }
+        await audit('meeting.pipeline', { opdracht_id: opdrachtId, vorige })
+      }
+      return antwoord({ kaart: await kaartVanId(admin, opdrachtId) })
     }
 
     if (actie === 'wijzig') {

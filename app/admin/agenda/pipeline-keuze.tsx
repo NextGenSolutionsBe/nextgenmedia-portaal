@@ -52,8 +52,12 @@ export type PipelineStand = { keuze: PipelineKeuze | null; fout: string | null }
  * Het formulier: Nieuwe kaart (klant of prospect, waarover, bedrijf, wie) of
  * Bestaande kaart (zoeken). Geeft telkens de keuze en wat er nog ontbreekt door.
  */
-export function PipelineVelden({ boom, titel, lijstId, clientId = null, enkelBestaand = false, toonFout, onStand }: {
+export function PipelineVelden({ boom, titel, lijstId, clientId = null, enkelBestaand = false, toonFout, onStand, klantNaam = null, merkVoorstel = null }: {
   boom: BoomData
+  /** Een meeting met een prospect: de naam staat al klaar als klant (16 dec 2026). */
+  klantNaam?: string | null
+  /** Het bedrijf van de meeting, als voorstel. */
+  merkVoorstel?: string | null
   /** De titel van de taak: het voorstel voor "Waarover", tot je zelf iets typt. */
   titel: string
   lijstId: string | null
@@ -74,15 +78,15 @@ export function PipelineVelden({ boom, titel, lijstId, clientId = null, enkelBes
     return k ? { id: k.id, naam: k.naam } : null
   }, [clientId, lijstId, ctx, klanten])
   const standaardMerk = useMemo((): PipelineBedrijf | null => {
-    const b = boom.bedrijfVast ?? bedrijfVanItem({ client_id: clientId, lijst_id: lijstId }, ctx)
+    const b = boom.bedrijfVast ?? (merkVoorstel === 'nextgenmedia' || merkVoorstel === 'nextgensolutions' ? merkVoorstel : null) ?? bedrijfVanItem({ client_id: clientId, lijst_id: lijstId }, ctx)
     return b === 'nextgenmedia' || b === 'nextgensolutions' ? b : null
-  }, [boom.bedrijfVast, clientId, lijstId, ctx])
+  }, [boom.bedrijfVast, merkVoorstel, clientId, lijstId, ctx])
   const mijnNaam = boom.personen.find((p) => p.id === boom.ik)?.naam ?? null
 
   const [eigenTitel, setEigenTitel] = useState<string | null>(null)
   // De klant: zelf gekozen, anders wat je typt (een klant met exact die naam, anders een nieuwe prospect), anders die van de map.
   const [klant, setKlant] = useState<{ id: string | null; naam: string } | null>(null)
-  const [klantTekst, setKlantTekst] = useState('')
+  const [klantTekst, setKlantTekst] = useState(klantNaam?.trim() ?? '')
   const [invoer, setInvoer] = useState<boolean | null>(null)
   const [merk, setMerk] = useState<PipelineBedrijf | null>(null)
   const [wie, setWie] = useState<ProjectVerantwoordelijke | null>(() => standaardVerantwoordelijke(mijnNaam))
@@ -247,9 +251,13 @@ export function PipelineBijNieuw({ boom, titel, lijstId, aan, onAan, toonFout, o
 }
 
 /** In het taakvenster: de kaart waar de taak bij hoort, of de knop om ze in de Pipeline te zetten. */
-export function PipelineVeld({ boom, itemId, titel, lijstId, clientId, kaart, onGekoppeld }: {
+export function PipelineVeld({ boom, itemId, titel, lijstId, clientId, kaart, onGekoppeld, koppel, wat = 'taak', klantNaam = null, merkVoorstel = null }: {
+  klantNaam?: string | null; merkVoorstel?: string | null
   boom: BoomData; itemId: string; titel: string; lijstId: string | null; clientId: string | null
   kaart: PipelineKaart | null; onGekoppeld: (k: PipelineKaart) => void
+  /** Een meeting uit de Meeting Inplanner (16 dec 2026): zelf koppelen (project_id) in plaats van een agendataak. */
+  koppel?: (opdrachtId: string) => Promise<PipelineKaart>
+  wat?: 'taak' | 'meeting'
 }) {
   const magKoppelen = !!boom.pipeline?.koppelen || !!boom.pipeline?.nieuw
   // Net gekoppeld: meteen tonen, ook voor de taak opnieuw geladen is.
@@ -267,9 +275,13 @@ export function PipelineVeld({ boom, itemId, titel, lijstId, clientId, kaart, on
     if (!keuze) { setToonFout(true); if (stand.fout) toast.error(stand.fout); return }
     setBezig(true)
     try {
-      const k = await zetInPipeline(itemId, keuze)
+      let k: PipelineKaart
+      if (koppel) {
+        const opdrachtId = keuze.soort === 'nieuw' ? await maakPipelineKaart(keuze) : keuze.id
+        try { k = await koppel(opdrachtId) } catch (e) { throw new KoppelFout(e instanceof Error ? e.message : 'Koppelen mislukt', opdrachtId) }
+      } else k = await zetInPipeline(itemId, keuze)
       setGemaakt(null); setOpen(false); setLokaal({ item: itemId, kaart: k })
-      toast.success(keuze.soort === 'nieuw' ? 'Kaart in de Pipeline gemaakt, de taak hangt eraan.' : 'Taak aan de kaart gehangen.')
+      toast.success(keuze.soort === 'nieuw' ? `Kaart in de Pipeline gemaakt, de ${wat} hangt eraan.` : `${wat === 'meeting' ? 'Meeting' : 'Taak'} aan de kaart gehangen.`)
       onGekoppeld(k)
     } catch (e) {
       if (e instanceof KoppelFout && e.kaartId) setGemaakt(e.kaartId)
@@ -299,8 +311,8 @@ export function PipelineVeld({ boom, itemId, titel, lijstId, clientId, kaart, on
   return (
     <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-3">
       {gemaakt
-        ? <p className="text-xs text-gray-700">De kaart staat al in de Pipeline. Probeer de taak er opnieuw aan te hangen.</p>
-        : <PipelineVelden boom={boom} titel={titel} lijstId={lijstId} clientId={clientId} enkelBestaand={!!kaartNu} toonFout={toonFout} onStand={setStand} />}
+        ? <p className="text-xs text-gray-700">De kaart staat al in de Pipeline. Probeer de {wat} er opnieuw aan te hangen.</p>
+        : <PipelineVelden boom={boom} titel={titel} lijstId={lijstId} clientId={clientId} enkelBestaand={!!kaartNu} toonFout={toonFout} onStand={setStand} klantNaam={klantNaam} merkVoorstel={merkVoorstel} />}
       <div className="flex flex-wrap justify-end gap-2">
         <button type="button" onClick={() => { setOpen(false); setToonFout(false); setGemaakt(null) }} className="btn-secondary !py-1 !px-3 !text-xs">Annuleren</button>
         <button type="button" onClick={bewaar} disabled={bezig} className="btn-primary !py-1 !px-3 !text-xs">{bezig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{gemaakt ? 'Opnieuw koppelen' : kaartNu ? 'Verhuizen' : 'Toevoegen'}</button>

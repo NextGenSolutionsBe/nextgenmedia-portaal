@@ -1028,6 +1028,42 @@ async function laadDetail(admin: Admin, v: { van: string; tot: string; vanTs: st
   return statDetail({ notities, leads: terug, kaarten: v.kaarten, vandaag: v.vandaag, persoon: v.persoon })
 }
 
+/** De lead uit de bellijst achter een meeting: alles wat in de lijst stond, plus de notities. */
+export type MeetingLead = {
+  id: string; lijstId: string | null; lijst: string | null
+  naam: string; contactpersoon: string | null; functie: string | null; telefoon: string | null; email: string | null; website: string | null
+  adres: string | null; gemeente: string | null; sector: string | null; btw: string | null; notitie: string | null
+  extra: { kop: string; waarde: string }[]
+  afspraakDoor: string | null
+  notities: { tekst: string | null; uitkomst: string | null; door: string | null; op: string }[]
+}
+
+/**
+ * Een meeting die vanuit de bellijst gepland werd (16 dec 2026): de lead met
+ * zijn gegevens, zodat het meetingvenster in de agenda toont wat er in de lijst
+ * stond (website, telefoon, e-mail, contact, notities). Wie aan één bedrijf
+ * vastzit: enkel een lead van een lijst van dat bedrijf. Niets wordt gekopieerd
+ * of naar Google gestuurd; het blijft in de bellijst.
+ */
+export async function leadVoorMeeting(admin: Admin, meetingId: string, vast: string | null): Promise<MeetingLead | null> {
+  const { data } = await admin.from('abm_bedrijven').select(LEAD_VELDEN).eq('meeting_id', meetingId).is('verwijderd_op', null).order('afspraak_op', { ascending: false }).limit(1)
+  const lead = ((data ?? []) as unknown as BelLead[])[0]
+  if (!lead) return null
+  const lijst = lead.lijst_id ? await laadLijstRij(admin, lead.lijst_id, vast).catch(() => null) : null
+  if (vast && !lijst) return null
+  const { data: n } = await admin.from('abm_notities').select('tekst, uitkomst, door, created_at').eq('abm_id', lead.id).order('created_at', { ascending: false }).limit(10)
+  const leeg = (v: string | null | undefined) => (v && v.trim() ? v.trim() : null)
+  return {
+    id: lead.id, lijstId: lead.lijst_id, lijst: lijst?.naam ?? null,
+    naam: lead.naam, contactpersoon: leeg(lead.contactpersoon), functie: leeg(lead.functie), telefoon: leeg(lead.telefoon), email: leeg(lead.email), website: leeg(lead.website),
+    adres: leeg(lead.adres), gemeente: leeg(lead.gemeente), sector: leeg(lead.sector), btw: leeg(lead.btw_nummer), notitie: leeg(lead.notitie),
+    extra: Object.entries(lead.extra ?? {}).filter(([k, v]) => k.trim() && String(v ?? '').trim()).slice(0, 30).map(([kop, waarde]) => ({ kop: kop.slice(0, 80), waarde: String(waarde).slice(0, 500) })),
+    afspraakDoor: leeg(lead.afspraak_door),
+    notities: ((n ?? []) as { tekst: string | null; uitkomst: string | null; door: string | null; created_at: string }[])
+      .filter((x) => leeg(x.tekst) || x.uitkomst).map((x) => ({ tekst: leeg(x.tekst), uitkomst: x.uitkomst, door: x.door, op: x.created_at })),
+  }
+}
+
 /**
  * Vangnet: elke lead die nog teruggebeld moet worden, staat als taak in de
  * agenda van wie moet terugbellen, op de dag van terugbellen (ook een dag die
