@@ -127,10 +127,12 @@ let optiesCache: Opties | null = null
  * dat bedrijf (de server doet dat bij het inplannen; dit scherm vraagt het
  * nog eens na, twee keer = één keer).
  */
-export function AfspraakPlanner({ lead, agendaLijsten, lijstBedrijf, vast, terug, onSluit, onKlaar }: {
+export function AfspraakPlanner({ lead, agendaLijsten, lijstBedrijf, vast, terug, onAgenda, onSluit, onKlaar }: {
   lead: Lead; agendaLijsten: AgendaLijsten; lijstBedrijf: string | null; vast: BelBedrijf | null
   /** Met de agenda: na de keuze naar de agenda (vrij moment kiezen), daarna terug naar dit adres. Zonder: het planvenster hier. */
   terug?: string | null
+  /** Al in de agenda (terugbeltaak): na de keuze meteen daar een vrij moment kiezen. */
+  onAgenda?: (bedrijf: BelBedrijf) => void
   onSluit: () => void; onKlaar: () => void
 }) {
   const router = useRouter()
@@ -138,20 +140,21 @@ export function AfspraakPlanner({ lead, agendaLijsten, lijstBedrijf, vast, terug
   const [detail, setDetail] = useState<{ id: string; mail: boolean } | null>(null)
   const [bedrijf, setBedrijf] = useState<BelBedrijf | null>(null)
   useEffect(() => {
-    if (opties || terug) return
+    if (opties || terug || onAgenda) return
     api<Opties>('/api/admin/meetings?opties=1').then((o) => { optiesCache = o; setOpties(o) }).catch((e) => { toast.error(e instanceof Error ? e.message : 'De Meeting Inplanner kon niet laden.'); onSluit() })
-  }, [opties, onSluit, terug])
+  }, [opties, onSluit, terug, onAgenda])
   if (!bedrijf) {
     return (
       <Modal titel="Afspraak voor welk bedrijf?" sub={lead.naam} onSluit={onSluit}>
-        <p className="text-sm text-gray-600">De afspraak komt in de Pipeline van het bedrijf dat je kiest.{terug ? ' Daarna kies je een vrij moment in je agenda.' : ''}</p>
+        <p className="text-sm text-gray-600">De afspraak komt in de Pipeline van het bedrijf dat je kiest.{terug || onAgenda ? ' Daarna kies je een vrij moment in je agenda.' : ''}</p>
         <div className="grid grid-cols-2 gap-3">
           {BEL_BEDRIJVEN.map((b) => {
             const uit = !!vast && vast !== b.key
             return (
               <button key={b.key} type="button" disabled={uit} autoFocus={!uit && (lijstBedrijf === b.key || (!lijstBedrijf && b.key === 'nextgenmedia'))}
                 onClick={() => {
-                  if (terug) router.push(`/admin/agenda?bel=${lead.id}&belbedrijf=${b.key}&terug=${encodeURIComponent(terug)}`)
+                  if (onAgenda) onAgenda(b.key)
+                  else if (terug) router.push(`/admin/agenda?bel=${lead.id}&belbedrijf=${b.key}&terug=${encodeURIComponent(terug)}`)
                   else setBedrijf(b.key)
                 }}
                 style={{ borderLeftColor: b.key === 'nextgensolutions' ? '#BCD2F7' : '#F1DB8A' }}

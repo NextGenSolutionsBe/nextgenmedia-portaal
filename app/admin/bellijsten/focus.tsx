@@ -41,9 +41,13 @@ const isTypen = (t: EventTarget | null) => {
  * De rij is een vaste momentopname van de lijst, zodat een gebelde lead op
  * zijn plek blijft en ← terug kan.
  */
-export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, vast, terug, rechten, onVeranderd, onSluit }: {
+export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, vast, terug, rechten, onVeranderd, onSluit, eenmalig = false, onAgenda }: {
   lijst: Lijst; leads: Lead[]; ids: string[]; start: number; vandaag: string; agendaLijsten: AgendaLijsten; vast: BelBedrijf | null; terug: string | null; rechten: Rechten
   onVeranderd: () => void; onSluit: () => void
+  /** Eén lead, vanuit een terugbeltaak in de agenda: na de uitkomst sluit focus mode (geen volgende). */
+  eenmalig?: boolean
+  /** Al in de agenda: na de keuze van het bedrijf meteen daar een vrij moment kiezen. */
+  onAgenda?: (bedrijf: BelBedrijf) => void
 }) {
   const [i, setI] = useState(Math.min(Math.max(0, start), Math.max(0, ids.length - 1)))
   const [modus, setModus] = useState<Modus>(null)
@@ -64,9 +68,10 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
 
   const volgende = useCallback(() => {
     setModus(null)
+    if (eenmalig) { onSluit(); return }
     if (i >= ids.length - 1) setKlaar(true)
     else setI(i + 1)
-  }, [i, ids.length])
+  }, [i, ids.length, eenmalig, onSluit])
   const vorige = useCallback(() => { setModus(null); setKlaar(false); setI((x) => Math.max(0, x - 1)) }, [])
 
   useEffect(() => {
@@ -109,6 +114,7 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
       const k = e.key.toLowerCase()
       if (k === 'escape') { e.preventDefault(); if (modus) setModus(null); else onSluit(); return }
       if (modus) return
+      if (eenmalig && (k === 'arrowright' || k === 'j' || k === 'arrowleft' || k === 'k')) return
       if (k === 'arrowright' || k === 'j') { e.preventDefault(); volgende(); return }
       if (k === 'arrowleft' || k === 'k') { e.preventDefault(); vorige(); return }
       if (!lead || klaar) return
@@ -126,7 +132,7 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
     }
     window.addEventListener('keydown', toets)
     return () => window.removeEventListener('keydown', toets)
-  }, [modus, lead, klaar, kan, volgende, vorige, onSluit, nietOpgenomen, mailen])
+  }, [modus, lead, klaar, kan, volgende, vorige, onSluit, nietOpgenomen, mailen, eenmalig])
 
   const extra = lead?.extra ? Object.entries(lead.extra).filter(([, v]) => v) : []
   const adres = lead ? [lead.adres, lead.gemeente].filter(Boolean).join(', ') : ''
@@ -137,12 +143,12 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
         <div className="sticky top-0 z-10 border-b border-gray-200 bg-white/90 backdrop-blur">
           <div className="max-w-4xl mx-auto px-3 sm:px-4 py-2.5 sm:py-3 flex flex-wrap items-center gap-x-3 gap-y-2">
             <div className="min-w-0 flex-1">
-              <div className="label-mono hidden sm:block">Focus mode</div>
+              <div className="label-mono hidden sm:block">{eenmalig ? 'Terugbellen' : 'Focus mode'}</div>
               <div className="font-semibold truncate">{lijst.naam}</div>
             </div>
             {/* Op de gsm de belklok op een eigen regel, zodat de naam van de lijst leesbaar blijft. */}
             <div className="order-last basis-full sm:order-none sm:basis-auto"><BelKlok lijstId={lijst.id} klein /></div>
-            <span className="text-sm tabular-nums text-gray-600">{Math.min(i + 1, ids.length)} / {ids.length}</span>
+            {!eenmalig && <span className="text-sm tabular-nums text-gray-600">{Math.min(i + 1, ids.length)} / {ids.length}</span>}
             <button type="button" onClick={onSluit} className={cn('h-9 w-9 rounded-full hover:bg-gray-100 inline-flex items-center justify-center', focusRing)} aria-label="Focus mode sluiten (Esc)"><X className="h-5 w-5" /></button>
           </div>
           <div className="h-1 bg-gray-100"><div className="h-full bg-gray-900 transition-all" style={{ width: `${ids.length ? ((klaar ? ids.length : i) / ids.length) * 100 : 0}%` }} /></div>
@@ -232,7 +238,7 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
                     <div className="flex items-center gap-2 text-sm font-medium"><MailCheck className="h-4 w-4 text-green-700" />Mail verstuurd. Later nog eens bellen?</div>
                     <div className={cn('flex gap-2', gsm ? 'flex-col' : 'flex-wrap')}>
                       <button type="button" autoFocus={!gsm} onClick={() => setModus('terug')} className={cn('btn-primary', gsm && 'justify-center py-3.5 text-base')}><CalendarClock className="h-4 w-4" />Later terugbellen</button>
-                      <button type="button" onClick={() => { setGemaild(false); volgende() }} className={cn('btn-secondary', gsm && 'justify-center py-3.5')}>Volgende lead<ChevronRight className="h-4 w-4" /></button>
+                      <button type="button" onClick={() => { setGemaild(false); volgende() }} className={cn('btn-secondary', gsm && 'justify-center py-3.5')}>{eenmalig ? 'Sluiten' : <>Volgende lead<ChevronRight className="h-4 w-4" /></>}</button>
                       <button type="button" onClick={() => { setGemaild(false); setModus(null) }} className={cn('btn-secondary', gsm && 'justify-center py-3.5')}>Hier blijven</button>
                     </div>
                   </div>
@@ -258,11 +264,11 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
               )}
 
               <div className="flex items-center justify-between gap-2">
-                <button type="button" onClick={vorige} disabled={i === 0} className="btn-secondary"><ChevronLeft className="h-4 w-4" />Vorige</button>
-                <span className="hidden sm:block text-[11px] text-gray-400 text-center">← → bladeren · B bellen · N niet opgenomen · G geen interesse · T terugbellen · E mail · A afspraak · Esc sluiten</span>
+                {eenmalig ? <span /> : <button type="button" onClick={vorige} disabled={i === 0} className="btn-secondary"><ChevronLeft className="h-4 w-4" />Vorige</button>}
+                <span className="hidden sm:block text-[11px] text-gray-400 text-center">{eenmalig ? '' : '← → bladeren · '}B bellen · N niet opgenomen · G geen interesse · T terugbellen · E mail · A afspraak · Esc sluiten</span>
                 <div className="flex items-center gap-2">
                   {rechten.aanpassen && !lead.gearchiveerd_op && <button type="button" onClick={() => void archiveer(false)} className="btn-secondary" title="Archiveren (blijft een duplicaat)"><Archive className="h-4 w-4" /><span className="hidden sm:inline">Archiveren</span></button>}
-                  <button type="button" onClick={volgende} className="btn-secondary">Volgende<ChevronRight className="h-4 w-4" /></button>
+                  {!eenmalig && <button type="button" onClick={volgende} className="btn-secondary">Volgende<ChevronRight className="h-4 w-4" /></button>}
                 </div>
               </div>
 
@@ -287,7 +293,7 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
         </div>
       </div>
       {lead && modus === 'afspraak' && (
-        <AfspraakPlanner lead={lead} agendaLijsten={agendaLijsten} lijstBedrijf={lijst.bedrijf} vast={vast} terug={terug} onSluit={() => setModus(null)} onKlaar={() => { onVeranderd(); volgende() }} />
+        <AfspraakPlanner lead={lead} agendaLijsten={agendaLijsten} lijstBedrijf={lijst.bedrijf} vast={vast} terug={terug} onAgenda={onAgenda} onSluit={() => setModus(null)} onKlaar={() => { onVeranderd(); volgende() }} />
       )}
       {lead && modus === 'mailKies' && (
         <Modal titel="Mail namens welk bedrijf?" sub={lead.naam} onSluit={() => setModus(null)}>

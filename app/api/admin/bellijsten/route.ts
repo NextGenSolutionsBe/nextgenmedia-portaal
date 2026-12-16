@@ -7,7 +7,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import { controleerLijstNaam, controleerLead, isBelBedrijf, isDag, leesUur, brusselDag, isDubbelRef, type NieuweLead } from '@/lib/bellijsten/model'
 import {
-  BelFout, wieBenIk, laadLijsten, laadLijst, laadLijstRij, laadLead, notitiesVan, maakLijst, wijzigLijst, verwijderLijst,
+  BelFout, wieBenIk, laadLijsten, laadLijst, laadLijstRij, laadLead, laadLeadVoorFocus, notitiesVan, maakLijst, wijzigLijst, verwijderLijst,
   controleerImport, importeer, nietOpgenomen, geenInteresse, terugInLijst, terugbellen, naAfspraak, notitie, wijzigLead, weghalen, ongedaan,
   geenDubbel, welDubbel, klokStand, klokStart, klokStop, archiveer,
 } from '@/lib/bellijsten/server'
@@ -24,6 +24,7 @@ const MAX_RIJEN = 1000
  * Verkoop: bellijsten (module sales). Bouwt verder op Account-based marketing.
  *  GET                    → de lijsten met tellingen
  *  GET ?lijst=<id>        → de leads van één lijst, met mogelijke dubbels
+ *  GET ?lead=<id>[&focus=1] → één lead (met focus=1 zoals focus mode hem toont, voor een terugbeltaak in de agenda)
  *  GET ?notities=<lead>   → de geschiedenis van één lead
  *  GET ?klok=1            → loopt mijn belklok?
  *  GET ?mail=<lead>&merk= → het mailvenster: adres (met voorstellen), de mails per bedrijf, afzender
@@ -62,6 +63,11 @@ export async function GET(req: NextRequest) {
     const leadId = sp.get('lead')
     if (leadId) {
       if (!UUID.test(leadId)) return NextResponse.json({ error: 'Ongeldige lead.' }, { status: 400 })
+      // Vanuit een terugbeltaak in de agenda: de lead zoals focus mode hem toont.
+      if (sp.get('focus') === '1') {
+        const [data, aanpassen, toevoegen, agenda] = await Promise.all([laadLeadVoorFocus(admin, leadId, vast), magIk('sales', 'aanpassen'), magIk('sales', 'toevoegen'), magIk('agenda', 'bekijken')])
+        return NextResponse.json({ ...data, vast, vandaag: brusselDag(), rechten: { aanpassen: !!aanpassen, toevoegen: !!toevoegen, agenda: !!agenda } })
+      }
       const l = await laadLead(admin, leadId, vast)
       return NextResponse.json({
         lead: { id: l.id, naam: l.naam, contactpersoon: l.contactpersoon, email: l.email, telefoon: l.telefoon, adres: l.adres, gemeente: l.gemeente, website: l.website },

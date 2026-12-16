@@ -6,7 +6,7 @@ import type { Editor } from '@tiptap/react'
 import { toast } from 'sonner'
 import {
   Check, Flag, Loader2, Trash2, Copy, Video, MapPin, Lock, Plus, Tag, Users, Building2, ListTree, Palette, CalendarClock, ChevronRight, Search, Paperclip, FileText, FilePlus2, Clock, Repeat, Link2, KanbanSquare,
-  ArrowRightLeft, Aperture, ListChecks,
+  ArrowRightLeft, Aperture, ListChecks, PhoneCall,
 } from 'lucide-react'
 import { dag, uur, zoneNaarIso, plusDagen, vandaag, enkelDeadline, snelleDeadlines, type Item } from '@/lib/agenda/model'
 import { zoekVeld } from '@/lib/zoekveld'
@@ -54,8 +54,19 @@ export function voorladen(id: string): Promise<Detail> {
 const vanVoorraad = (id: string) => { const p = voorladen(id); voorraad.delete(id); return p }
 const voorlopigeDetail = (i: Item): Detail => ({ item: i, subtaken: [], ouder: null, gemaakt_door: null, gemaakt_op: '', bijlagen: [], docs: [], voorlopig: true })
 
-export function ItemVenster({ id, boom, voorlopig, onSluit, onGewijzigd, onVerwijderd, onOpen, onDoc, onOmzetten, magMeeting = false }: {
+/** Velden die de app zelf bijhoudt (bv. bij welke lead een terugbeltaak hoort): niet tonen bij Velden. */
+const INTERNE_VELDEN = new Set(['bellijst'])
+
+/** De lead van een terugbeltaak uit een bellijst. */
+function belLead(velden: Item['velden']): string | null {
+  const b = (velden as Record<string, unknown> | null | undefined)?.bellijst as { lead_id?: unknown } | undefined
+  return typeof b?.lead_id === 'string' && /^[0-9a-f-]{36}$/i.test(b.lead_id) ? b.lead_id : null
+}
+
+export function ItemVenster({ id, boom, voorlopig, onSluit, onGewijzigd, onVerwijderd, onOpen, onDoc, onOmzetten, onBellijst, magMeeting = false }: {
   id: string; boom: BoomData
+  /** Terugbeltaak uit een bellijst: de uitkomst loggen zoals in focus mode (16 dec 2026). */
+  onBellijst?: (leadId: string) => void
   /** Omzetten naar een afspraak met iemand van buiten (Google Meet of op locatie) of een contentshoot (9 dec 2026). */
   onOmzetten?: (naar: OmzetNaar, item: Item) => void
   /** Mag deze persoon meetings met iemand van buiten plannen (Meeting Inplanner)? */
@@ -147,15 +158,16 @@ export function ItemVenster({ id, boom, voorlopig, onSluit, onGewijzigd, onVerwi
       {fout && <div className="m-5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800 p-3">{fout}</div>}
       {!d && !fout && <div className="py-16 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>}
       {d && <Inhoud d={d} boom={boom} mag={mag} personen={personen} bewaar={bewaar} bewaarBeschrijving={bewaarBeschrijving} onOpen={onOpen} herlaad={() => void laad()} onGewijzigd={onGewijzigd} onDoc={onDoc}
-        onOmzetten={onOmzetten && mag && !d.voorlopig && kanOmzetten(d.item) ? (naar) => onOmzetten(naar, d.item) : undefined} magMeeting={magMeeting} />}
+        onOmzetten={onOmzetten && mag && !d.voorlopig && kanOmzetten(d.item) ? (naar) => onOmzetten(naar, d.item) : undefined} magMeeting={magMeeting} onBellijst={onBellijst} />}
     </Lade>
   )
 }
 
-function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, herlaad, onGewijzigd, onDoc, onOmzetten, magMeeting }: {
+function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, herlaad, onGewijzigd, onDoc, onOmzetten, magMeeting, onBellijst }: {
   d: Detail; boom: BoomData; mag: boolean; personen: Map<string, BoomData['personen'][number]>
   bewaar: (v: Record<string, unknown>) => Promise<void>; bewaarBeschrijving: (json: DocNode) => Promise<void>; onOpen: (id: string) => void; herlaad: () => void; onGewijzigd: () => void; onDoc: (id: string) => void
   onOmzetten?: (naar: OmzetNaar) => void; magMeeting: boolean
+  onBellijst?: (leadId: string) => void
 }) {
   const i = d.item
   const [titel, setTitel] = useState(i.titel)
@@ -333,6 +345,17 @@ function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, he
       </aside>
 
       <div className="lg:order-1 space-y-6 min-w-0">
+      {/* Terugbeltaak uit een bellijst: verder zoals in focus mode (niet opgenomen, geen interesse, terugbellen, mail, afspraak). */}
+      {onBellijst && belLead(i.velden) && (
+        <div className="rounded-2xl border border-gray-200 bg-white p-4 flex flex-wrap items-center gap-3">
+          <span className="h-9 w-9 rounded-xl bg-gray-900 text-white flex items-center justify-center shrink-0"><PhoneCall className="h-4 w-4" /></span>
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold">Uit de bellijst</div>
+            <div className="text-xs text-gray-600">Gebeld? Zet hier wat het werd, zoals in focus mode.</div>
+          </div>
+          <button type="button" onClick={() => onBellijst(belLead(i.velden)!)} className={`btn-primary ${focusRing}`}>Uitkomst invullen</button>
+        </div>
+      )}
       {d.voorlopig ? (
         // De beschrijving, bijlagen en subtaken komen er zo bij (de rest staat er al).
         <div className="space-y-3" aria-busy="true">
@@ -352,11 +375,11 @@ function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, he
       </>}
 
       {/* Velden uit ClickUp */}
-      {i.velden && Object.keys(i.velden).length > 0 && (
+      {i.velden && Object.keys(i.velden).some((k) => !INTERNE_VELDEN.has(k)) && (
         <div>
           <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5">Velden</div>
           <dl className="grid grid-cols-[140px_1fr] gap-x-3 gap-y-1 text-sm">
-            {Object.entries(i.velden).map(([k, v]) => (
+            {Object.entries(i.velden).filter(([k]) => !INTERNE_VELDEN.has(k)).map(([k, v]) => (
               <div key={k} className="contents"><dt className="text-gray-500 truncate">{k}</dt><dd className="text-gray-900 break-words">{Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'Ja' : 'Nee') : String(v)}</dd></div>
             ))}
           </dl>
