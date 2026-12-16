@@ -35,19 +35,18 @@ export async function persoonVanKoppeling(admin: Admin, k: { clickup_assignee_id
 /** Items van die persoon met een begin- en einduur in [van, tot), als "taken" voor Calendar. */
 export async function agendaBezetVoor(admin: Admin, persoonId: string | null, vanMs: number, totMs: number): Promise<SyncTaak[]> {
   if (!persoonId) return []
-  const { data: toeg, error: e1 } = await admin.from('ag_toegewezen').select('item_id').eq('persoon_id', persoonId)
-  if (e1) throw new Error(e1.message)
-  const ids = ((toeg ?? []) as { item_id: string }[]).map((r) => r.item_id)
-  if (!ids.length) return []
+  // Eén vraag met een join op de toewijzing, eerst op het venster gefilterd. Vroeger eerst alle
+  // toegewezen ids (16 dec 2026): de databank geeft er hoogstens 1000 terug, en wie meer taken
+  // had (Marco, Bram, Chiara) verloor zo zijn recentste afspraken als bezet.
   const uit: SyncTaak[] = []
-  // In stukken: een persoon kan veel taken hebben.
-  for (let i = 0; i < ids.length; i += 400) {
+  {
     const { data, error } = await admin.from('ag_items')
-      .select('*')
-      .in('id', ids.slice(i, i + 400))
+      .select('*, ag_toegewezen!inner(persoon_id)')
+      .eq('ag_toegewezen.persoon_id', persoonId)
       .is('verwijderd_op', null).eq('heel_dag', false).neq('status', 'klaar')
       .not('start_op', 'is', null).not('eind_op', 'is', null)
       .lt('start_op', new Date(totMs).toISOString()).gt('eind_op', new Date(vanMs).toISOString())
+      .limit(1000)
     if (error) throw new Error(error.message)
     for (const r of (data ?? []) as { id: string; titel: string; start_op: string; eind_op: string; clickup_id?: string | null; bron_ref?: string | null }[]) {
       // Een verkoopafspraak staat al als afspraak in Calendar: haar kopie in de agenda telt niet nog eens.

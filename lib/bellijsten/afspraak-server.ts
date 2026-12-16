@@ -163,18 +163,13 @@ export async function vrijeMomenten(admin: Admin, l: LinkRij, opts: { van?: numb
 
 /** Items in de agenda van de app met een plaats, voor deze persoon (de items zelf staan al bij bezet). */
 async function appItemsMetPlaats(admin: Admin, persoon: string, vanIso: string, totIso: string): Promise<Item[]> {
-  const { data: toeg } = await admin.from('ag_toegewezen').select('item_id').eq('persoon_id', persoon)
-  const ids = ((toeg ?? []) as { item_id: string }[]).map((r) => r.item_id)
-  const uit: Item[] = []
-  for (let i = 0; i < ids.length; i += 400) {
-    const { data } = await admin.from('ag_items').select('id, start_op, eind_op, locatie, client_id')
-      .in('id', ids.slice(i, i + 400)).is('verwijderd_op', null).eq('heel_dag', false).neq('status', 'klaar')
-      .not('locatie', 'is', null).not('start_op', 'is', null).lt('start_op', totIso).gt('eind_op', vanIso)
-    for (const r of (data ?? []) as { id: string; start_op: string; eind_op: string | null; locatie: string; client_id: string | null }[]) {
-      uit.push({ id: r.id, heel_dag: false, start_op: r.start_op, eind_op: r.eind_op ?? r.start_op, locatie: r.locatie, client_id: r.client_id } as unknown as Item)
-    }
-  }
-  return uit
+  // Eén vraag met een join (nooit eerst alle toegewezen ids: hoogstens 1000 per antwoord).
+  const { data, error } = await admin.from('ag_items').select('id, start_op, eind_op, locatie, client_id, ag_toegewezen!inner(persoon_id)')
+    .eq('ag_toegewezen.persoon_id', persoon).is('verwijderd_op', null).eq('heel_dag', false).neq('status', 'klaar')
+    .not('locatie', 'is', null).not('start_op', 'is', null).lt('start_op', totIso).gt('eind_op', vanIso).limit(1000)
+  if (error) throw new Error(error.message)
+  return ((data ?? []) as { id: string; start_op: string; eind_op: string | null; locatie: string; client_id: string | null }[])
+    .map((r) => ({ id: r.id, heel_dag: false, start_op: r.start_op, eind_op: r.eind_op ?? r.start_op, locatie: r.locatie, client_id: r.client_id } as unknown as Item))
 }
 
 /** Shoots waar deze persoon bij is (op e-mail, of als maker zolang er niemand gekozen is). */
