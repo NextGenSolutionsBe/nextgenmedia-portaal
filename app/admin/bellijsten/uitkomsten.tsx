@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import { toast } from 'sonner'
-import { Loader2 } from 'lucide-react'
+import { Loader2, MessageCircle } from 'lucide-react'
 import { INP } from '@/app/admin/instellingen/ui'
 import { Modal } from '@/app/admin/materiaal/dialogen'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
@@ -139,10 +139,19 @@ export function AfspraakPlanner({ lead, agendaLijsten, lijstBedrijf, vast, terug
   const [opties, setOpties] = useState<Opties | null>(optiesCache)
   const [detail, setDetail] = useState<{ id: string; mail: boolean } | null>(null)
   const [bedrijf, setBedrijf] = useState<BelBedrijf | null>(null)
+  // Al ingepland via een andere weg (later teruggebeld, WhatsApp …): op Afspraak zonder meeting.
+  const [andereWeg, setAndereWeg] = useState(false)
   useEffect(() => {
     if (opties || terug || onAgenda) return
     api<Opties>('/api/admin/meetings?opties=1').then((o) => { optiesCache = o; setOpties(o) }).catch((e) => { toast.error(e instanceof Error ? e.message : 'De Meeting Inplanner kon niet laden.'); onSluit() })
   }, [opties, onSluit, terug, onAgenda])
+  if (andereWeg) {
+    return (
+      <Modal titel="Afspraak via een andere weg" sub={lead.naam} onSluit={onSluit}>
+        <AndereWegForm lead={lead} lijstBedrijf={lijstBedrijf} vast={vast} onTerug={() => setAndereWeg(false)} onKlaar={onKlaar} />
+      </Modal>
+    )
+  }
   if (!bedrijf) {
     return (
       <Modal titel="Afspraak voor welk bedrijf?" sub={lead.naam} onSluit={onSluit}>
@@ -165,6 +174,14 @@ export function AfspraakPlanner({ lead, agendaLijsten, lijstBedrijf, vast, terug
             )
           })}
         </div>
+        <button type="button" onClick={() => setAndereWeg(true)}
+          className={cn('w-full rounded-2xl border border-dashed border-gray-300 px-4 py-3 text-left hover:bg-gray-50 flex items-center gap-3', focusRing)}>
+          <MessageCircle className="h-5 w-5 text-gray-500 shrink-0" />
+          <span className="min-w-0">
+            <span className="block text-sm font-semibold">Al ingepland via een andere weg</span>
+            <span className="block text-xs text-gray-500">Later teruggebeld, via WhatsApp of zelf in je agenda gezet. Telt als afspraak gezet.</span>
+          </span>
+        </button>
       </Modal>
     )
   }
@@ -193,5 +210,66 @@ export function AfspraakPlanner({ lead, agendaLijsten, lijstBedrijf, vast, terug
         if (extra?.mail && magMeetings) setDetail({ id: m.id, mail: true })
         else onKlaar()
       }} />
+  )
+}
+
+/**
+ * Afspraak ingepland via een andere weg: voor welk bedrijf, wat er afgesproken is (mag leeg) en of de
+ * lead in de Pipeline van dat bedrijf komt. De lead staat daarna op Afspraak en telt als afspraak gezet.
+ */
+function AndereWegForm({ lead, lijstBedrijf, vast, onTerug, onKlaar }: {
+  lead: Lead; lijstBedrijf: string | null; vast: BelBedrijf | null; onTerug: () => void; onKlaar: () => void
+}) {
+  const start: BelBedrijf | null = vast ?? (lijstBedrijf === 'nextgenmedia' || lijstBedrijf === 'nextgensolutions' ? lijstBedrijf : null)
+  const [bedrijf, setBedrijf] = useState<BelBedrijf | null>(start)
+  const [uitleg, setUitleg] = useState('')
+  const [kaart, setKaart] = useState(true)
+  const [bezig, setBezig] = useState(false)
+  const naam = BEL_BEDRIJVEN.find((b) => b.key === bedrijf)?.naam ?? ''
+  const bewaar = async () => {
+    if (!bedrijf) { toast.error('Kies voor welk bedrijf de afspraak is.'); return }
+    setBezig(true)
+    try {
+      const r = await post<{ al: boolean; nieuweKaart: boolean }>({ actie: 'afspraak_andere_weg', id: lead.id, bedrijf, uitleg, kaart })
+      toast.success(r.al ? `${lead.naam} stond al op Afspraak.` : kaart ? `${lead.naam} staat op Afspraak en in de Pipeline van ${naam}${r.nieuweKaart ? ' (nieuwe kaart)' : ''}.` : `${lead.naam} staat op Afspraak.`)
+      onKlaar()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren lukte niet.') }
+    setBezig(false)
+  }
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); void bewaar() }} className="space-y-4">
+      <div>
+        <div className={lbl}>Voor welk bedrijf?</div>
+        <div className="grid grid-cols-2 gap-2">
+          {BEL_BEDRIJVEN.map((b) => {
+            const uit = !!vast && vast !== b.key
+            return (
+              <button key={b.key} type="button" disabled={uit} onClick={() => setBedrijf(b.key)} aria-pressed={bedrijf === b.key}
+                style={{ borderLeftColor: b.key === 'nextgensolutions' ? '#BCD2F7' : '#F1DB8A' }}
+                className={cn('rounded-xl border border-l-4 px-3 py-2.5 text-left text-sm font-semibold disabled:opacity-40', bedrijf === b.key ? 'border-gray-900 bg-gray-50' : 'border-gray-200 hover:bg-gray-50', focusRing)}>
+                {b.naam}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+      <div>
+        <div className="flex items-center justify-between"><label className={lbl} htmlFor={`aw-${lead.id}`}>Wat is er afgesproken? <span className="font-normal text-gray-500">(mag leeg)</span></label>
+          <DicteerKnop klein zet={(f) => setUitleg((n) => f(n))} context={lead.naam} /></div>
+        <textarea id={`aw-${lead.id}`} autoFocus className={cn(INP, 'min-h-[72px]')} value={uitleg} maxLength={2000} onChange={(e) => setUitleg(e.target.value)}
+          placeholder="Bv. later teruggebeld, afspraak op do 18 dec om 10u bij hen" />
+      </div>
+      <label className="flex items-start gap-2.5 rounded-xl border border-gray-200 p-3 cursor-pointer">
+        <input type="checkbox" className="mt-0.5 h-4 w-4" checked={kaart} onChange={(e) => setKaart(e.target.checked)} />
+        <span className="text-sm">
+          <span className="font-medium">Kaart in de Pipeline{naam ? ` van ${naam}` : ''}</span>
+          <span className="block text-xs text-gray-500">{lead.naam} komt in Afspraak. Zo telt een getekend contract als geclosed.</span>
+        </span>
+      </label>
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={onTerug} className="btn-secondary">Terug</button>
+        <button type="submit" disabled={bezig || !bedrijf} className="btn-primary">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Op Afspraak zetten</button>
+      </div>
+    </form>
   )
 }

@@ -603,23 +603,51 @@ export async function naAfspraak(admin: Admin, leadId: string, meetingId: string
   const meeting = m as { id: string; titel: string; starts_at: string; project_id: string | null; client_id: string | null } | null
   if (!meeting) throw new BelFout('De meeting werd niet gevonden.', 404)
 
+  const wanneer = new Date(meeting.starts_at).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  const auteur = { id: ik.userId, email: ik.email, naam: ik.naam }
+  const vroeger = [lead.notitie ? `Notitie uit de lijst: ${lead.notitie}` : null, lead.opvolgen_notitie ? `Terugbellen: ${lead.opvolgen_notitie}` : null].filter(Boolean).join('\n')
+  const { opdrachtId, nieuweKaart, klantId } = await kaartVoorAfspraak(admin, lead, bedrijf, ik, {
+    metKaart, kaartId: meeting.project_id, klantId: meeting.client_id,
+    regel: `Afspraak gezet door ${ik.naam} vanuit de bellijst${lead.lijst ? ` "${lead.lijst.naam}"` : ''}.${vroeger ? `\n${vroeger}` : ''}`,
+  })
+  if (opdrachtId && !meeting.project_id) {
+    await admin.from('klant_meetings').update({ project_id: opdrachtId }).eq('id', meeting.id).is('project_id', null)
+    await voegNotitieToe(admin as never, opdrachtId, `Meeting ingepland: ${meeting.titel}, ${wanneer}`, 'systeem', auteur)
+  }
+  await noteer(admin, lead.id, ik, { uitkomst: 'afspraak', tekst: `${meeting.titel}, ${wanneer}` })
+  await sluitTerugbelTaak(admin, lead, ik)
+  await update(admin, lead.id, {
+    ...gebeldVelden(lead, ik), afspraak_op: nu(), afspraak_door: ik.naam, afspraak_door_id: ik.userId, meeting_id: meeting.id, opdracht_id: opdrachtId ?? lead.opdracht_id,
+    ...(bedrijf ? { bedrijf } : {}),
+    client_id: klantId, opvolgen_op: null, opvolgen_uur: null, opvolgen_notitie: null, opvolgen_door: null, opvolgen_door_id: null, terugbel_taak_id: null,
+  })
+  await bevestigAanvragen(admin, lead.id, meeting.id, ik)
+  return { opdrachtId, nieuweKaart, al: false }
+}
+
+/**
+ * De kaart in de Pipeline voor een afspraak uit de bellijst: de klant (wat de lead of de meeting al had,
+ * anders een klant met hetzelfde btw-nummer, dezelfde website of e-mail) en de kaart (wat de meeting al had,
+ * anders een lopende kaart van dit bedrijf, anders een nieuwe in Afspraak). Een kaart van Media krijgt nooit
+ * een afspraak voor Solutions en omgekeerd. Op de kaart komt de regel die de afspraak uitlegt.
+ */
+async function kaartVoorAfspraak(
+  admin: Admin, lead: BelLead & { lijst: BelLijst | null }, bedrijf: BelBedrijf | null, ik: Ik,
+  v: { metKaart: boolean; kaartId: string | null; klantId: string | null; regel: string },
+): Promise<{ opdrachtId: string | null; nieuweKaart: boolean; klantId: string | null }> {
   const s = sleutelsVan(lead)
   const [klanten, kaarten] = await Promise.all([klantRefs(admin), kaartRefs(admin)])
-  // Klant: wat de lead al had of de meeting, anders een klant met hetzelfde btw-nummer, dezelfde website of e-mail.
   const kIdx = new SleutelIndex<Ref>(); for (const k of klanten) kIdx.voeg(k, k.s)
-  const klantId = lead.client_id ?? meeting.client_id ?? kIdx.zoek(s).find((x) => x.reden === 'btw' || x.reden === 'web' || x.reden === 'mail')?.item.id ?? null
-  // Kaart: wat de lead of de meeting al had, anders een lopende kaart van dit bedrijf bij hetzelfde bedrijf
-  // (een kaart van Media krijgt nooit een afspraak voor Solutions en omgekeerd).
-  let opdrachtId: string | null = metKaart ? meeting.project_id ?? null : null
-  if (!opdrachtId && metKaart) {
+  const klantId = lead.client_id ?? v.klantId ?? kIdx.zoek(s).find((x) => x.reden === 'btw' || x.reden === 'web' || x.reden === 'mail')?.item.id ?? null
+  let opdrachtId: string | null = v.metKaart ? v.kaartId ?? null : null
+  if (!opdrachtId && v.metKaart) {
     const oIdx = new SleutelIndex<Ref>()
     for (const k of kaarten) if (LOPEND.has(kolomVan(k.status)) && (!bedrijf || k.bedrijf === bedrijf)) oIdx.voeg(k, k.s)
     opdrachtId = oIdx.zoek(s)[0]?.item.id ?? null
   }
-  const wanneer = new Date(meeting.starts_at).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
   const auteur = { id: ik.userId, email: ik.email, naam: ik.naam }
   let nieuweKaart = false
-  if (!opdrachtId && metKaart) {
+  if (!opdrachtId && v.metKaart) {
     const inst = await leesInstellingen().catch(() => null)
     const domeinEigenaar = inst && bedrijf ? eigenaarVanDomein(inst.werking, bedrijf === 'nextgensolutions' ? 'solutions' : 'media') : null
     const verantwoordelijke = projectVerantwoordelijke(ik.naam) ?? projectVerantwoordelijke(domeinEigenaar) ?? 'Gezamenlijke lead'
@@ -641,22 +669,32 @@ export async function naAfspraak(admin: Admin, leadId: string, meetingId: string
     nieuweKaart = true
     kaartCache = null
   }
-  if (opdrachtId) {
-    const vroeger = [lead.notitie ? `Notitie uit de lijst: ${lead.notitie}` : null, lead.opvolgen_notitie ? `Terugbellen: ${lead.opvolgen_notitie}` : null].filter(Boolean).join('\n')
-    await voegNotitieToe(admin as never, opdrachtId, `Afspraak gezet door ${ik.naam} vanuit de bellijst${lead.lijst ? ` "${lead.lijst.naam}"` : ''}.${vroeger ? `\n${vroeger}` : ''}`, 'systeem', auteur)
-    if (!meeting.project_id) {
-      await admin.from('klant_meetings').update({ project_id: opdrachtId }).eq('id', meeting.id).is('project_id', null)
-      await voegNotitieToe(admin as never, opdrachtId, `Meeting ingepland: ${meeting.titel}, ${wanneer}`, 'systeem', auteur)
-    }
-  }
-  await noteer(admin, lead.id, ik, { uitkomst: 'afspraak', tekst: `${meeting.titel}, ${wanneer}` })
+  if (opdrachtId) await voegNotitieToe(admin as never, opdrachtId, v.regel, 'systeem', auteur)
+  return { opdrachtId, nieuweKaart, klantId }
+}
+
+/**
+ * Afspraak ingepland via een andere weg (later teruggebeld, WhatsApp, zelf in de agenda gezet):
+ * de lead staat op Afspraak en telt als afspraak gezet in de statistieken, met wat je erbij schrijft.
+ * Zelfde bedrijfskeuze en kaart in de Pipeline als een afspraak via de agenda, maar zonder meeting.
+ * Een open terugbeltaak wordt afgevinkt. Stond de lead al op Afspraak, dan gebeurt er niets (twee keer = één keer).
+ */
+export async function afspraakAndereWeg(admin: Admin, leadId: string, ik: Ik, vast: string | null, gekozen: BelBedrijf, metKaart: boolean, uitleg: string | null): Promise<{ opdrachtId: string | null; nieuweKaart: boolean; al: boolean }> {
+  const lead = await laadLead(admin, leadId, vast)
+  if (lead.afspraak_op || lead.meeting_id) return { opdrachtId: lead.opdracht_id, nieuweKaart: false, al: true }
+  if (lead.geen_interesse_op) throw new BelFout('Deze lead staat in de prullenmand. Zet hem eerst terug in de lijst.', 409)
+  if (lead.gearchiveerd_op) throw new BelFout('Deze lead is gearchiveerd. Zet hem eerst terug in de lijst.', 409)
+  const tekst = `Ingepland via een andere weg${uitleg ? `: ${uitleg}` : ''}`
+  const { opdrachtId, nieuweKaart, klantId } = await kaartVoorAfspraak(admin, lead, gekozen, ik, {
+    metKaart, kaartId: null, klantId: null,
+    regel: `Afspraak gezet door ${ik.naam} via een andere weg (bellijst${lead.lijst ? ` "${lead.lijst.naam}"` : ''}).${uitleg ? `\n${uitleg}` : ''}`,
+  })
+  await noteer(admin, lead.id, ik, { uitkomst: 'afspraak', tekst })
   await sluitTerugbelTaak(admin, lead, ik)
   await update(admin, lead.id, {
-    ...gebeldVelden(lead, ik), afspraak_op: nu(), afspraak_door: ik.naam, afspraak_door_id: ik.userId, meeting_id: meeting.id, opdracht_id: opdrachtId ?? lead.opdracht_id,
-    ...(bedrijf ? { bedrijf } : {}),
-    client_id: klantId, opvolgen_op: null, opvolgen_uur: null, opvolgen_notitie: null, opvolgen_door: null, opvolgen_door_id: null, terugbel_taak_id: null,
+    ...gebeldVelden(lead, ik), afspraak_op: nu(), afspraak_door: ik.naam, afspraak_door_id: ik.userId, opdracht_id: opdrachtId ?? lead.opdracht_id,
+    bedrijf: gekozen, client_id: klantId, opvolgen_op: null, opvolgen_uur: null, opvolgen_notitie: null, opvolgen_door: null, opvolgen_door_id: null, terugbel_taak_id: null,
   })
-  await bevestigAanvragen(admin, lead.id, meeting.id, ik)
   return { opdrachtId, nieuweKaart, al: false }
 }
 
