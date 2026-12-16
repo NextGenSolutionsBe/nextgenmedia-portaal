@@ -4,6 +4,7 @@ import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/s
 import { sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor } from '@/lib/email'
 import { mailMerkVan, MERK_STIJL } from '@/lib/merk-mail'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
+import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { workflowControle } from '@/lib/team/nakijken-server'
 
@@ -98,7 +99,8 @@ export async function POST(req: NextRequest) {
     const merk = mailMerkVan(b.merk)
     const van = merk === 'nextgenmedia' ? EMAIL_FROM : MERK_STIJL[merk].van
     await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven
-    const htmlOpts = { bodyText: body, ctaText, ctaLink, merk }
+    // De handtekening van wie verstuurt, in de gekozen huisstijl (enkel wie er een heeft).
+    const htmlOpts = { bodyText: body, ctaText, ctaLink, merk, handtekening: handtekeningVoor(user.email, merk) }
     const html = buildEmailHtml(htmlOpts)
     const text = buildEmailText(htmlOpts)
     const nu = () => new Date().toISOString()

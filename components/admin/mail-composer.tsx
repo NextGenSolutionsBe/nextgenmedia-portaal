@@ -14,6 +14,8 @@ import { mailVoorstel } from '@/lib/algemene-contracten/model'
 import { aanhefVoor, adresSleutel, alleGebruikers, extraAdressen, metAanhef, standaardKeuze, type Ontvanger } from '@/lib/opleveringen-ontvangers'
 import { standaardShootKeuze } from '@/lib/shoots/model'
 import { naControle } from '@/components/admin/ter-controle'
+import { createClient } from '@/lib/supabase/client'
+import { handtekeningVoor, handtekeningHtml, splitsAfsluiter, type Handtekening } from '@/lib/mail-handtekening'
 
 // Eén gedeelde mailcomponent voor ALLE handmatige mails (klant/contract/taak/
 // toegang/algemeen). Altijd preview + handmatige bevestiging; nooit automatisch.
@@ -137,6 +139,14 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
     return () => { weg = true }
   }, [])
   const stijl = merkStijl(merk)
+  // Wie de mail verstuurt: met een eigen handtekening (nu Bram) toont het voorbeeld ze in de gekozen huisstijl, zoals de server ze toevoegt.
+  const [ikEmail, setIkEmail] = useState<string | null>(null)
+  useEffect(() => {
+    let weg = false
+    createClient().auth.getUser().then(({ data }) => { if (!weg) setIkEmail(data.user?.email ?? null) }).catch(() => null)
+    return () => { weg = true }
+  }, [])
+  const handtekening = handtekeningVoor(ikEmail, merk)
   // Wisselen van merk past ook de merknaam, het algemene adres en de website in onderwerp, tekst en knop aan
   // ("Met vriendelijke groet, Bram, NextGenSolutions"); persoonlijke adressen blijven staan.
   const kiesMerk = (m: MailMerk) => {
@@ -669,7 +679,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
             </div>
             )}
             {/* Preview */}
-            <MailVoorbeeld ngm={stijl.naam === MERK_STIJL.nextgenmedia.naam} stijl={stijl} body={body}
+            <MailVoorbeeld ngm={stijl.naam === MERK_STIJL.nextgenmedia.naam} stijl={stijl} body={body} handtekening={handtekening}
               knop={isBel ? (belAgenda && ctaText ? ctaText : knop2 || null) : ctaText && ctaLink ? ctaText : null}
               knop2={isBel && belAgenda && ctaText && knop2 ? knop2 : null} />
             {error && <div className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{error}</div>}
@@ -713,7 +723,14 @@ const CONTRACT_KNOP = 'Bekijken'
  * Voorbeeld zoals de mail vertrekt (lib/email-html.ts). NextGenMedia: kop in woud met het
  * logo, tekst in woud, knop in zonnegeel en voet in woud met de baseline. NextGenSolutions: blauw.
  */
-function MailVoorbeeld({ ngm, stijl, body, knop, knop2 = null }: { ngm: boolean; stijl: (typeof MERK_STIJL)[MailMerk]; body: string; knop: string | null; knop2?: string | null }) {
+function MailVoorbeeld({ ngm, stijl, body: tekst, knop, knop2 = null, handtekening = null }: { ngm: boolean; stijl: (typeof MERK_STIJL)[MailMerk]; body: string; knop: string | null; knop2?: string | null; handtekening?: Handtekening | null }) {
+  // Met een handtekening: de afsluiter uit de tekst, de groet opent de handtekening onder de knoppen (zoals lib/email-html.ts).
+  const split = handtekening ? splitsAfsluiter(tekst) : null
+  const body = split ? split.tekst : tekst
+  const onder = handtekening && split ? (
+    // Eigen HTML uit lib/mail-handtekening.ts: vaste gegevens, de groet is ge-escaped.
+    <div className="mt-3 overflow-x-auto" style={{ zoom: 0.8 }} dangerouslySetInnerHTML={{ __html: handtekeningHtml(handtekening, split.groet) }} />
+  ) : null
   if (ngm) return (
     <div className="altijd-licht rounded-lg overflow-hidden border" style={{ borderColor: NGM.lijn, background: NGM.kalk }}>
       <div className="px-4 py-3 flex items-center justify-between" style={{ background: NGM.woud }}>
@@ -725,6 +742,7 @@ function MailVoorbeeld({ ngm, stijl, body, knop, knop2 = null }: { ngm: boolean;
         <div className="text-xs whitespace-pre-wrap" style={{ color: NGM.woud }}>{body || '—'}</div>
         {knop && <span className="inline-block mt-2 rounded-full px-4 py-1.5 text-xs font-bold" style={{ background: NGM.zonnegeel, color: NGM.woud }}>{knop}</span>}
         {knop2 && <><br /><span className="inline-block mt-1.5 rounded-full px-4 py-1 text-xs font-bold border-2" style={{ borderColor: NGM.woud, color: NGM.woud }}>{knop2}</span></>}
+        {onder}
       </div>
       <div className="px-3 py-2 text-[10px] leading-relaxed" style={{ background: NGM.woud, color: NGM.mos }}>
         {stijl.naam} · {stijl.adres} · {stijl.website}<br />
@@ -745,6 +763,7 @@ function MailVoorbeeld({ ngm, stijl, body, knop, knop2 = null }: { ngm: boolean;
         <div className="text-xs whitespace-pre-wrap" style={{ color: NGS.inkt }}>{body || '—'}</div>
         {knop && <span className="inline-block mt-2 rounded-full px-4 py-1.5 text-xs font-semibold text-white" style={{ background: NGS.blauw }}>{knop} →</span>}
         {knop2 && <><br /><span className="inline-block mt-1.5 rounded-full px-4 py-1.5 text-xs font-semibold border bg-white" style={{ borderColor: NGS.lijn, color: NGS.inkt }}>{knop2}</span></>}
+        {onder}
       </div>
       <div className="px-3 py-2 text-[10px] leading-relaxed border-t" style={{ color: NGS.tekst, borderColor: NGS.lijn }}>
         {stijl.naam} · {stijl.adres} · {stijl.website}<br />
@@ -762,6 +781,7 @@ function MailVoorbeeld({ ngm, stijl, body, knop, knop2 = null }: { ngm: boolean;
       <div className="p-3">
         <div className="text-xs text-gray-700 whitespace-pre-wrap">{body || '—'}</div>
         {knop && <span className="inline-block mt-2 rounded-lg bg-gray-900 px-4 py-1.5 text-xs font-semibold text-white" style={{ borderBottom: `3px solid ${stijl.accent}` }}>{knop}</span>}
+        {onder}
         <div className="mt-3 text-[10px] text-gray-400">{stijl.naam} · {stijl.adres}</div>
       </div>
     </div>

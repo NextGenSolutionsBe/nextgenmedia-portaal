@@ -2,6 +2,7 @@ import 'server-only'
 import { sendEmail, sendEmailMetAfzenderTerugval, resendKeyFor, EMAIL_FROM } from '@/lib/email'
 import { MERK_STIJL, isMailMerk, mailMerkVan } from '@/lib/merk-mail'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
+import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { isEmail, MAX_PERSONEN } from '@/lib/meetings/model'
 import { veiligeFout, type MeetingRij } from '@/lib/meetings/server'
 import { splitsAdressen, INFO_ADRES } from '@/lib/meetings/meeting-mail'
@@ -59,8 +60,9 @@ export async function verstuurMeetingMail(admin: Admin, m: MeetingRij, b: Meetin
   await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven
   const merk = isMailMerk(b.merk) ? b.merk : mailMerkVan(m.bedrijf)
   const van = merk === 'nextgenmedia' ? afzender.van : MERK_STIJL[merk].van
-  const html = buildEmailHtml({ bodyText: tekst, ctaText: ctaTekst, ctaLink, merk })
-  const text = buildEmailText({ bodyText: tekst, ctaText: ctaTekst, ctaLink, merk })
+  const handtekening = handtekeningVoor(door.email, merk)
+  const html = buildEmailHtml({ bodyText: tekst, ctaText: ctaTekst, ctaLink, merk, handtekening })
+  const text = buildEmailText({ bodyText: tekst, ctaText: ctaTekst, ctaLink, merk, handtekening })
   const nu = () => new Date().toISOString()
   const rij = {
     to_email: aan.join(', '), to_client_id: m.client_id, subject: onderwerp, body: tekst, html, from_email: van,

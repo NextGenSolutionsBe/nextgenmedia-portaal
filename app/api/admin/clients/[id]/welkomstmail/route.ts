@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor, baseUrl } from '@/lib/email'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
+import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { mailMerkVan, MERK_STIJL } from '@/lib/merk-mail'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
@@ -45,11 +46,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const knop = String(b.cta_text ?? '').trim() || 'Wachtwoord kiezen'
     const { url } = await maakActivatie(admin, { clientId: id, userId: acc.userId, email: acc.email, door: user.email ?? null })
     await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven
-    const html = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: url, merk })
-    const text = buildEmailText({ bodyText: tekst, ctaText: knop, ctaLink: url, merk })
+    const handtekening = handtekeningVoor(user.email, merk)
+    const html = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: url, merk, handtekening })
+    const text = buildEmailText({ bodyText: tekst, ctaText: knop, ctaLink: url, merk, handtekening })
     // Voor het logboek: dezelfde mail, maar zonder de persoonlijke link.
     const verborgen = `${baseUrl().replace(/\/$/, '')}/welkom/(persoonlijke link)`
-    const htmlLog = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: verborgen, merk })
+    const htmlLog = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: verborgen, merk, handtekening })
     const t = () => new Date().toISOString()
 
     let logId: string | null = null

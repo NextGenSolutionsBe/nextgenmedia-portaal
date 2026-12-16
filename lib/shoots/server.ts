@@ -3,6 +3,7 @@ import { controleerTijd } from './tijd'
 import { createHash, randomBytes, randomUUID } from 'crypto'
 import { baseUrl, sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor } from '@/lib/email'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
+import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { mailMerkVan, MERK_STIJL } from '@/lib/merk-mail'
 import {
   afgeleid, controleerBewaren, isEmail, linkVerlooptOp, nogAanTeVullen, normaliseerPlan, shootMail, shootOntvangers, statusNaVinken, statusVan, teamOpShoot,
@@ -508,9 +509,10 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
   await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven
   // Adressen in de tekst worden een link naar de kaart.
   const adressen = s.locaties.map((l) => l.adres).filter(Boolean)
-  const html = adresLinksInHtml(buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: url, merk }), adressen)
-  const text = buildEmailText({ bodyText: tekst, ctaText: knop, ctaLink: url, merk })
-  const htmlLog = adresLinksInHtml(buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: `${basis()}/shoot/(persoonlijke link)`, merk }), adressen)
+  const handtekening = handtekeningVoor(door.email, merk)
+  const html = adresLinksInHtml(buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: url, merk, handtekening }), adressen)
+  const text = buildEmailText({ bodyText: tekst, ctaText: knop, ctaLink: url, merk, handtekening })
+  const htmlLog = adresLinksInHtml(buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: `${basis()}/shoot/(persoonlijke link)`, merk, handtekening }), adressen)
   const bijlagen: { filename: string; content: string; contentType: string }[] = []
   if (b.bijlage !== false) {
     try { bijlagen.push({ filename: shootplanBestandsnaam(s), content: Buffer.from(await maakShootplanPdf(s)).toString('base64'), contentType: 'application/pdf' }) } catch { /* zonder pdf */ }

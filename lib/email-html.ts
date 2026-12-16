@@ -4,6 +4,7 @@
 import { merkStijl, mailMerkVan, type MailMerk } from './merk-mail'
 import { NGM } from './ngm-merk'
 import { NGS } from './ngs-merk'
+import { splitsAfsluiter, handtekeningHtml, handtekeningTekst, type Handtekening } from './mail-handtekening'
 
 function escapeHtml(s: string): string {
   return (s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -13,6 +14,16 @@ function escapeHtml(s: string): string {
 function tweedeKnop(opts: { cta2Text?: string | null; cta2Link?: string | null }): { tekst: string; link: string } | null {
   const tekst = (opts.cta2Text ?? '').trim(), link = (opts.cta2Link ?? '').trim()
   return tekst && /^https:\/\//i.test(link) ? { tekst, link } : null
+}
+
+/**
+ * Met een handtekening: de afsluiter onderaan de tekst ("Groetjes,\nBram Reinquin") gaat eruit,
+ * de groet opent de handtekening onder de knoppen. Zonder handtekening blijft de tekst zoals ze is.
+ */
+function metHandtekening(opts: EmailHtmlOpts): { tekst: string; onder: string } {
+  if (!opts.handtekening) return { tekst: opts.bodyText, onder: '' }
+  const s = splitsAfsluiter(opts.bodyText)
+  return { tekst: s.tekst, onder: `<div style="margin-top:8px">${handtekeningHtml(opts.handtekening, s.groet)}</div>` }
 }
 
 /** Tekst → HTML-alinea's: lege regel = nieuwe alinea, enkele newline = <br>. */
@@ -28,6 +39,7 @@ function paragraphs(text: string, kleur = '#272727'): string {
 /** NextGenMedia: kop in woud met het logo in zonnegeel, tekst in woud op wit, knop in zonnegeel, voet in woud met de baseline. */
 function ngmHtml(opts: EmailHtmlOpts): string {
   const m = merkStijl('nextgenmedia')
+  const inh = metHandtekening(opts)
   const hasCta = !!(opts.ctaText && opts.ctaLink)
   const twee = tweedeKnop(opts)
   const cta = hasCta
@@ -62,8 +74,8 @@ function ngmHtml(opts: EmailHtmlOpts): string {
         </td></tr>
         <!-- Tekst -->
         <tr><td style="padding:34px 32px 26px">
-          ${paragraphs(opts.bodyText, NGM.woud)}
-          ${cta}${cta2}
+          ${paragraphs(inh.tekst, NGM.woud)}
+          ${cta}${cta2}${inh.onder}
         </td></tr>
         <!-- Voet -->
         <tr><td style="padding:18px 32px 20px;background:${NGM.woud}">
@@ -85,6 +97,7 @@ function ngmHtml(opts: EmailHtmlOpts): string {
  */
 function ngsHtml(opts: EmailHtmlOpts): string {
   const m = merkStijl('nextgensolutions')
+  const inh = metHandtekening(opts)
   const hasCta = !!(opts.ctaText && opts.ctaLink)
   const twee = tweedeKnop(opts)
   const cta2 = twee
@@ -119,8 +132,8 @@ function ngsHtml(opts: EmailHtmlOpts): string {
         </td></tr>
         <!-- Tekst -->
         <tr><td style="padding:30px 32px 24px">
-          ${paragraphs(opts.bodyText, NGS.inkt)}
-          ${cta}${cta2}
+          ${paragraphs(inh.tekst, NGS.inkt)}
+          ${cta}${cta2}${inh.onder}
         </td></tr>
         <!-- Voet -->
         <tr><td style="padding:18px 32px 20px;background:${NGS.kalk};border-top:1px solid ${NGS.lijn}">
@@ -145,6 +158,8 @@ export type EmailHtmlOpts = {
   cta2Link?: string | null
   /** Huisstijl; zonder = NextGenMedia. */
   merk?: MailMerk | null
+  /** E-mailhandtekening van wie verstuurt (lib/mail-handtekening.ts), in dezelfde huisstijl. */
+  handtekening?: Handtekening | null
 }
 
 /** Branded HTML-mail. Tabellen + inline styles voor maximale mailclient-support. */
@@ -152,6 +167,7 @@ export function buildEmailHtml(opts: EmailHtmlOpts): string {
   if (mailMerkVan(opts.merk) === 'nextgenmedia') return ngmHtml(opts)
   if (mailMerkVan(opts.merk) === 'nextgensolutions') return ngsHtml(opts)
   const m = merkStijl(opts.merk)
+  const inh = metHandtekening(opts)
   const ACCENT = m.accent
   const hasCta = !!(opts.ctaText && opts.ctaLink)
   const cta = hasCta
@@ -181,8 +197,8 @@ export function buildEmailHtml(opts: EmailHtmlOpts): string {
         </td></tr>`}
         <!-- Body -->
         <tr><td style="padding:32px 32px 28px">
-          ${paragraphs(opts.bodyText)}
-          ${cta}
+          ${paragraphs(inh.tekst)}
+          ${cta}${inh.onder}
         </td></tr>
         <!-- Footer -->
         <tr><td style="padding:18px 28px;background:#f7f7f7;border-top:1px solid #f0f0f0">
@@ -215,10 +231,12 @@ export function zonderLosseLink(tekst: string, link: string | null | undefined):
 
 /** Platte-tekstversie (fallback voor mailclients zonder HTML). */
 export function buildEmailText(opts: EmailHtmlOpts): string {
-  let t = opts.bodyText ?? ''
+  const s = opts.handtekening ? splitsAfsluiter(opts.bodyText ?? '') : null
+  let t = s ? s.tekst : opts.bodyText ?? ''
   if (opts.ctaText && opts.ctaLink) t += `\n\n${opts.ctaText}: ${opts.ctaLink}`
   const twee = tweedeKnop(opts)
   if (twee) t += `\n${twee.tekst}: ${twee.link}`
+  if (s && opts.handtekening) t += `\n\n${handtekeningTekst(opts.handtekening, s.groet)}`
   const m = merkStijl(opts.merk)
   t += `\n\n— ${m.naam} · ${m.adres}`
   if (m.voettekst) t += `\n${m.voettekst}`

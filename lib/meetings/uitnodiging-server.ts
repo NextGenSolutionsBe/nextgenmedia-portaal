@@ -1,6 +1,7 @@
 import 'server-only'
 import { sendEmail, EMAIL_FROM } from '@/lib/email'
 import { buildEmailHtml } from '@/lib/email-html'
+import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { adresUit } from '@/lib/meetings/meeting-mail'
 import { googleEventId, type Persoon } from '@/lib/meetings/model'
@@ -56,7 +57,8 @@ export async function stuurUitnodiging(admin: Admin, m: UitnodigingMeetingRij, s
     const mail = uitnodigingMail(m, { soort, organisator: org, bedrijf: bedrijfNaam(m.bedrijf), ontvangers, verplaatstVan: extra.verplaatstVan ?? null })
     await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven
     const merk = m.bedrijf === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia'
-    const html = buildEmailHtml({ bodyText: mail.tekst, ctaText: mail.ctaTekst, ctaLink: mail.ctaLink, merk })
+    // Vanaf het adres van de organisator, dus met diens handtekening (als die er een heeft).
+    const html = buildEmailHtml({ bodyText: mail.tekst, ctaText: mail.ctaTekst, ctaLink: mail.ctaLink, merk, handtekening: handtekeningVoor(org.email, merk) })
     const { from, replyTo } = afzenderVoor(org, adresUit(EMAIL_FROM))
     const methode = soort === 'annulering' ? 'CANCEL' : 'REQUEST'
     const res = await sendEmail({

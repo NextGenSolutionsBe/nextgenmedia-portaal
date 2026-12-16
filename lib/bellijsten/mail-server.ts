@@ -3,6 +3,7 @@ import { createHash, createHmac } from 'crypto'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { sendEmail, sendEmailMetAfzenderTerugval, baseUrl } from '@/lib/email'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
+import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { eigenAgenda, isEmail } from '@/lib/meetings/model'
 import { BelFout, type Ik } from './server'
@@ -155,6 +156,7 @@ export async function verstuurBelMail(admin: Admin, lead: BelLead & { lijst: Bel
     bodyText: tekst, merk,
     ctaText: agenda && knop ? knop : (knop2 || null), ctaLink: agenda && knop ? afspraakUrl(token) : (knop2 ? BEL_MAIL_WEBSITE[merk] : null),
     cta2Text: agenda && knop ? knop2 || null : null, cta2Link: agenda && knop && knop2 ? BEL_MAIL_WEBSITE[merk] : null,
+    handtekening: handtekeningVoor(ik.email, merk),
   }
   const html = buildEmailHtml(opties)
   const text = buildEmailText(opties)

@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'crypto'
 import { datumRegel, leesHandtekening, controleerNaam } from '@/lib/contracten/tegenhandtekening'
 import { baseUrl, sendEmail, sendEmailMetAfzenderTerugval, resendKeyFor, EMAIL_FROM } from '@/lib/email'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
+import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { MERK_STIJL } from '@/lib/merk-mail'
 import { INFO_ADRES } from '@/lib/meetings/meeting-mail'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
@@ -319,9 +320,10 @@ export async function verstuurRapportMail(admin: Admin, dealId: unknown, b: Reco
   const knop = String(b.cta_text ?? '').trim() || 'Rapport bekijken en tekenen'
   const url = await maakRapportLink(admin, d.id, aan, door.naam ?? door.email, w.klantcontact.rapport_link_dagen)
   await laadMerkGegevens()
-  const html = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: url, merk })
-  const text = buildEmailText({ bodyText: tekst, ctaText: knop, ctaLink: url, merk })
-  const htmlLog = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: `${basis()}/rapport/(persoonlijke link)`, merk })
+  const handtekening = handtekeningVoor(door.email, merk)
+  const html = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: url, merk, handtekening })
+  const text = buildEmailText({ bodyText: tekst, ctaText: knop, ctaLink: url, merk, handtekening })
+  const htmlLog = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: `${basis()}/rapport/(persoonlijke link)`, merk, handtekening })
   const t = () => new Date().toISOString()
   let logId: string | null = null
   try {
