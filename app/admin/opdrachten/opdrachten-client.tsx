@@ -21,6 +21,7 @@ import { ReminderSettings } from '@/components/admin/projecten/instellingen-per-
 import { MetaLeadsVenster } from '@/components/admin/projecten/meta-leads'
 import { haalJson, uitGeheugen } from '@/lib/snel-laden'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
+import { MailProjecten } from '@/components/admin/mail-projecten'
 
 const MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december']
 
@@ -263,6 +264,9 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
           <button type="button" onClick={() => setVenster({ id: null, kolom: 'potentieel' })} className="btn-primary text-sm"><Plus className="h-4 w-4" />Nieuw project</button>
         </div>
       </div>
+
+      {/* Potentiële nieuwe opdrachten uit de mail (zelfde blok als op het Command Center): bevestigen = een kaart in Afspraak. */}
+      <MailProjecten opPipeline onKaart={() => laad({ stil: true })} />
 
       {hint && <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">{hint}</p>}
 
