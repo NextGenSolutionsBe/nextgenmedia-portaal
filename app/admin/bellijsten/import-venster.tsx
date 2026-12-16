@@ -249,9 +249,9 @@ function StatusStand({ stand }: { stand: Stand }) {
     <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-sm space-y-1">
       {stand.totaal ? <>
         <div><span className="font-medium">Uit de kolom Status:</span> {delen.join(' · ')}.</div>
-        <div className="text-xs text-gray-600">Ze staan meteen zo in de lijst en tellen mee in de statistieken op de dag van Gebeld op. Terugbellen vandaag of later komt als taak in de agenda van wie belde. Een afspraak hangt aan de kaart in de Pipeline als die er al is.</div>
-        {stand.zonderDatum > 0 && <div className="text-xs text-gray-600">{stand.zonderDatum} zonder datum: die tellen op vandaag.</div>}
-        {stand.zonderDoor > 0 && <div className="text-xs text-gray-600">{stand.zonderDoor} zonder Gebeld door: die tellen als gebeld door jou.</div>}
+        <div className="text-xs text-gray-600">Ze staan meteen zo in de lijst. Wat uit een bestand komt, telt niet mee in de statistieken: die tellen enkel belletjes in de app. Terugbellen vandaag of later komt als taak in de agenda van wie belde. Een afspraak hangt aan de kaart in de Pipeline als die er al is.</div>
+        {stand.zonderDatum > 0 && <div className="text-xs text-gray-600">{stand.zonderDatum} zonder datum: die staan op vandaag.</div>}
+        {stand.zonderDoor > 0 && <div className="text-xs text-gray-600">{stand.zonderDoor} zonder Gebeld door: die staan op jouw naam.</div>}
       </> : <div>Geen status herkend in de kolom Status.</div>}
       {stand.onbekend.length > 0 && (
         <div className="text-xs text-amber-800">

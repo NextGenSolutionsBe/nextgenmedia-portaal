@@ -438,8 +438,10 @@ export async function importeer(
       const notitieId = randomUUID()
       const laatsteTaak = taken[taken.length - 1]
       if (laatsteTaak?.rij === rij) laatsteTaak.notitieId = notitieId
+      // Wat uit een bestand komt, is geen belletje in de app: een gewone notitie zonder uitkomst,
+      // dus het telt nergens mee in de statistieken (die beginnen bij het eerste belletje in de app).
       notities.push({
-        id: notitieId, abm_id: id, soort: 'gesprek', uitkomst: u, door: w.naam, door_id: w.userId, created_at: op,
+        id: notitieId, abm_id: id, soort: 'notitie', uitkomst: null, door: w.naam, door_id: w.userId, created_at: op,
         tekst: `Uit de import${l.status ? `: ${l.status}` : ''}`,
       })
     }
