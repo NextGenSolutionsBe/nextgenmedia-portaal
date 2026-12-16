@@ -86,10 +86,10 @@ JA, enkel als de afzender duidelijk iets nieuws van ons wil:
 - een prijs, offerte, voorstel of kennismakingsgesprek vraagt voor een dienst die wij aanbieden;
 - een aanvraag via een website- of contactformulier met een concrete vraag;
 - een potentiële klant die duidelijk wil samenwerken of iets wil laten maken;
-- een bestaande klant die iets vraagt dat buiten zijn lopende projecten valt (een nieuwe dienst, een nieuwe campagne, een extra opdracht) en daar een prijs of voorstel voor wil.
+- een bestaande klant die iets nieuws van ons vraagt, ook zonder naar een prijs te vragen: of we iets kunnen maken of doen (een nieuwe video, een extra shoot, een nieuw ontwerp, een nieuwe pagina, een nieuwe campagne, een nieuwe dienst). Dat is een potentiële nieuwe opdracht, ook als we al ander werk voor die klant doen.
 
 NEE bij:
-- opvolging, feedback, planning, vragen of aanpassingen binnen een lopend project;
+- opvolging, feedback, planning, vragen of aanpassingen over werk dat al afgesproken is of al loopt (een video die we al maken, een ontwerp in revisie, een geplande shoot);
 - facturen, betalingen, administratie, contracten die al lopen, toegang of wachtwoorden;
 - iemand die ONS iets wil verkopen of aanbieden (bureaus, freelancers, SEO, leadgeneratie, software, sponsoring, advertentieruimte, samenwerkingsvoorstellen van leveranciers), sollicitaties, stages, studenten, enquêtes;
 - nieuwsbrieven, meldingen, automatische mails, uitnodigingen voor events of webinars, spam;
@@ -117,7 +117,7 @@ Geef UITSLUITEND geldige JSON:
   "contact": { "bedrijf": "", "naam": "", "email": "", "telefoon": "", "website": "", "btw": "" }
 }
 zekerheid: hoe zeker je bent dat het een nieuw project is (0 = zeker niet, 1 = zeker wel).
-hoort_bij_lopend_project: true als de vraag over een van de lopende projecten hierboven gaat.
+hoort_bij_lopend_project: true enkel als de mail over werk gaat dat al afgesproken is of al loopt in een van de lopende projecten hierboven (feedback, planning, aanpassingen). Een nieuwe vraag van dezelfde klant (iets nieuws maken) is false, ook als het dezelfde soort dienst is.
 contact: enkel wat letterlijk in de mail of de handtekening staat, anders leeg. Bij een formulier: de gegevens van wie het invulde.`
   // Niet bereikbaar of te druk: gooien, zodat de mail de volgende ronde opnieuw beoordeeld wordt.
   const res = await fetch('https://api.anthropic.com/v1/messages', {

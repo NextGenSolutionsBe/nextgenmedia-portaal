@@ -24,7 +24,7 @@ async function post(body: Record<string, unknown>) {
  * Opvolging, met de gegevens uit de mail) of Nee. Niets gebeurt zonder klik.
  * Enkel zichtbaar als er iets te beslissen valt.
  */
-export function MailProjecten() {
+export function MailProjecten({ opPipeline = false, onKaart }: { opPipeline?: boolean; onKaart?: () => void } = {}) {
   const router = useRouter()
   const [lijst, setLijst] = useState<MailProject[] | null>(null)
   const [open, setOpen] = useState<string | null>(null)
@@ -61,9 +61,9 @@ export function MailProjecten() {
     <section className="card-base !p-4 border-l-4 !border-l-geel" aria-labelledby="mail-projecten-kop">
       <div className="flex items-center gap-2 flex-wrap mb-1">
         <Sparkles className="h-4 w-4 text-gray-700" />
-        <h2 id="mail-projecten-kop" className="text-sm font-semibold text-gray-900">Nieuw project?</h2>
+        <h2 id="mail-projecten-kop" className="text-sm font-semibold text-gray-900">{voorstellen.length === 1 ? 'Potentiële nieuwe opdracht' : 'Potentiële nieuwe opdrachten'}</h2>
         <span className="min-w-[1.75rem] text-center rounded-full px-2 py-0.5 text-xs font-bold bg-geel text-gray-900">{voorstellen.length}</span>
-        <span className="text-[11px] text-gray-500">Uit de mail. Kies zelf of er een projectkaart komt.</span>
+        <span className="text-[11px] text-gray-500">Uit de mail. Bevestig en er komt een kaart in de Pipeline.</span>
       </div>
       <ul className="divide-y divide-gray-100">
         {voorstellen.map((p) => {
@@ -98,7 +98,7 @@ export function MailProjecten() {
                 </div>
                 {open !== p.id && (
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <button type="button" onClick={() => setOpen(p.id)} className="btn-primary text-xs h-8"><Check className="h-3.5 w-3.5" />Ja, kaart maken</button>
+                    <button type="button" onClick={() => setOpen(p.id)} className="btn-primary text-xs h-8"><Check className="h-3.5 w-3.5" />Bevestigen</button>
                     <button type="button" onClick={() => nee(p)} disabled={bezig === p.id} className="btn-secondary text-xs h-8">{bezig === p.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <X className="h-3.5 w-3.5" />}Nee</button>
                   </div>
                 )}
@@ -108,7 +108,8 @@ export function MailProjecten() {
                   setOpen(null)
                   setLijst((l) => (l ?? []).map((x) => (x.id === p.id ? { ...x, status: 'ja', kaart: id ? { id, titel: x.titel ?? '' } : x.kaart } : x)))
                   // De kaart van de deal verschijnt in de gewone Pipeline (de oude dealpagina is enkel voor wie NextGenSolutions mag, 3 dec 2026).
-                  if (dealId) toast.success('De deal staat in de Pipeline bij NextGenSolutions (Afspraak).', { action: { label: 'Openen', onClick: () => router.push('/admin/opdrachten') } })
+                  onKaart?.()
+                  if (dealId) toast.success('De deal staat in de Pipeline bij NextGenSolutions (Afspraak).', opPipeline ? undefined : { action: { label: 'Openen', onClick: () => router.push('/admin/opdrachten') } })
                   else toast.success('De kaart staat in Afspraak.', { action: { label: 'Openen', onClick: () => router.push(`/admin/opdrachten?opdracht=${id}`) } })
                 }} />
               )}
@@ -123,7 +124,7 @@ export function MailProjecten() {
             <ul className="mt-1 space-y-1">
               {eerder.map((p) => (
                 <li key={p.id} className="text-xs text-gray-600 flex items-center gap-2 flex-wrap">
-                  <span className={`px-1.5 py-0.5 rounded-full ${p.status === 'ja' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-500'}`}>{p.status === 'ja' ? 'Ja' : 'Nee'}</span>
+                  <span className={`px-1.5 py-0.5 rounded-full ${p.status === 'ja' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-500'}`}>{p.status === 'ja' ? 'Bevestigd' : 'Nee'}</span>
                   <span className="text-gray-900">{projectNaam(p.klant ?? p.contact.bedrijf ?? p.contact.naam ?? p.van, [], p.titel)}</span>
                   <span className="text-gray-400">{dagKort(p.ontvangen_op)}{p.beslist_door ? ` · ${p.beslist_door}` : ''}</span>
                   {p.status === 'ja' && p.kaart && <Link href={`/admin/opdrachten?opdracht=${p.kaart.id}`} className="inline-flex items-center gap-0.5 hover:text-black underline decoration-gray-300">Kaart<ArrowRight className="h-3 w-3" /></Link>}
