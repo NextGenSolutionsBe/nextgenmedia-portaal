@@ -415,7 +415,9 @@ export async function importeer(
       id, lijst_id: lijst.id, naam: l.naam, contactpersoon: l.contactpersoon, functie: l.functie, telefoon: l.telefoon, email: l.email,
       website: l.website, adres: l.adres, gemeente: l.gemeente, sector: l.sector, btw_nummer: l.btw_nummer, notitie: l.notitie, extra: l.extra,
       bedrijf: lijst.bedrijf, volgorde: ++volgorde, created_by: ik.naam, ...sleutelKolommen(s),
-      ...(l.geen_dubbel?.length ? { geen_dubbel: l.geen_dubbel } : {}),
+      // Elke rij dezelfde kolommen met een waarde: bij een bestand met en zonder status zet de
+      // databank een ontbrekende kolom anders op null (en gebeld_aantal mag niet leeg zijn).
+      gebeld_aantal: 0, geen_dubbel: l.geen_dubbel?.length ? l.geen_dubbel : [],
     }
     if (l.uitkomst) {
       const u = l.uitkomst
