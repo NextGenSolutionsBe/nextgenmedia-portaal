@@ -11099,3 +11099,53 @@ create function public.abm_zoek_sleutels(
 $$;
 revoke all on function public.abm_zoek_sleutels(text[], text[], text[], text[], text[], uuid) from public, anon, authenticated;
 grant execute on function public.abm_zoek_sleutels(text[], text[], text[], text[], text[], uuid) to service_role;
+
+-- ── Bellijst: mail en afspraak aanvragen (16 dec 2026) ──────────────────────
+-- Een mail uit focus mode krijgt een persoonlijke link (enkel de SHA-256) waar de prospect
+-- zelf een vrij moment kiest; wij bevestigen. Enkel bij, RLS aan zonder policies (service-role).
+create table if not exists public.bel_afspraak_links (
+  id uuid primary key default gen_random_uuid(),
+  token_hash text not null unique,
+  verzend_sleutel text unique,
+  lead_id uuid not null references public.abm_bedrijven(id) on delete cascade,
+  bedrijf text not null check (bedrijf in ('nextgenmedia','nextgensolutions')),
+  agenda_id uuid references public.sales_calendar_connections(id) on delete set null,
+  afzender_id uuid,
+  afzender_naam text,
+  afzender_email text,
+  ontvanger_email text not null,
+  ontvanger_naam text,
+  soort text,
+  onderwerp text,
+  email_id uuid,
+  verstuurd_op timestamptz,
+  verloopt_op timestamptz not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists bel_afspraak_links_lead on public.bel_afspraak_links(lead_id);
+create index if not exists bel_afspraak_links_afzender on public.bel_afspraak_links(afzender_id, verstuurd_op);
+alter table public.bel_afspraak_links enable row level security;
+
+create table if not exists public.bel_afspraak_aanvragen (
+  id uuid primary key default gen_random_uuid(),
+  link_id uuid not null references public.bel_afspraak_links(id) on delete cascade,
+  lead_id uuid not null references public.abm_bedrijven(id) on delete cascade,
+  agenda_id uuid references public.sales_calendar_connections(id) on delete set null,
+  bedrijf text not null check (bedrijf in ('nextgenmedia','nextgensolutions')),
+  starts_at timestamptz not null,
+  ends_at timestamptz not null,
+  naam text not null,
+  email text not null,
+  telefoon text,
+  bericht text,
+  status text not null default 'aangevraagd' check (status in ('aangevraagd','bevestigd','afgewezen')),
+  meeting_id uuid references public.klant_meetings(id) on delete set null,
+  beslist_door text,
+  beslist_op timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists bel_afspraak_aanvragen_open on public.bel_afspraak_aanvragen(link_id) where status = 'aangevraagd';
+create index if not exists bel_afspraak_aanvragen_status on public.bel_afspraak_aanvragen(status, starts_at);
+create index if not exists bel_afspraak_aanvragen_lead on public.bel_afspraak_aanvragen(lead_id);
+alter table public.bel_afspraak_aanvragen enable row level security;

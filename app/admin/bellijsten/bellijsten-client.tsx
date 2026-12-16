@@ -11,6 +11,7 @@ import { api, post, bedrijfLabel, focusRing, type Lijst, type Rechten } from './
 import { LijstScherm } from './lijst-scherm'
 import { LijstVenster } from './lijst-venster'
 import { BelKlok } from './belklok'
+import { AanvragenBlok } from './aanvragen'
 import { cn } from '@/lib/utils'
 
 type Overzicht = { lijsten: (Lijst & { tellingen: NonNullable<Lijst['tellingen']> })[]; vast: BelBedrijf | null; rechten: Rechten }
@@ -24,6 +25,7 @@ export function BellijstenClient() {
 
 function LijstOverzicht() {
   const router = useRouter()
+  const sp = useSearchParams()
   const [data, setData] = useState<Overzicht | null>(null)
   const [fout, setFout] = useState<string | null>(null)
   const [venster, setVenster] = useState<{ soort: 'nieuw' } | { soort: 'wijzig'; lijst: Lijst } | null>(null)
@@ -61,6 +63,8 @@ function LijstOverzicht() {
           {data?.rechten.toevoegen && <button type="button" onClick={() => setVenster({ soort: 'nieuw' })} className="btn-primary"><Plus className="h-4 w-4" />Nieuwe lijst</button>}
         </div>
       </div>
+
+      <AanvragenBlok open={sp.get('aanvraag')} />
 
       {fout && <div className="card-base text-sm text-red-700">{fout}</div>}
       {!data && !fout && <div className="py-16 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>}

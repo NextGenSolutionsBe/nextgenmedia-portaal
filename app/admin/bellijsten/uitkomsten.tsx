@@ -71,11 +71,11 @@ export function GeenInteresseForm({ lead, onBevestig, onAnnuleer, compact = fals
 }
 
 /** Later terugbellen: wanneer (snel te kiezen), eventueel een uur, en waarom. Er komt een taak in je agenda. */
-export function TerugbellenForm({ lead, vandaag, onKlaar, onAnnuleer, compact = false, gsm = false }: { lead: Lead; vandaag: string; onKlaar: () => void; onAnnuleer: () => void; compact?: boolean; gsm?: boolean }) {
+export function TerugbellenForm({ lead, vandaag, onKlaar, onAnnuleer, compact = false, gsm = false, startNotitie = '' }: { lead: Lead; vandaag: string; onKlaar: () => void; onAnnuleer: () => void; compact?: boolean; gsm?: boolean; startNotitie?: string }) {
   const keuzes = useMemo(() => [{ label: 'Vandaag', dag: vandaag }, ...snelleDatums(vandaag)], [vandaag])
   const [datum, setDatum] = useState(keuzes[1]?.dag ?? vandaag)
   const [uur, setUur] = useState('')
-  const [notitie, setNotitie] = useState('')
+  const [notitie, setNotitie] = useState(startNotitie)
   const [bezig, setBezig] = useState(false)
   const uurOk = leesUur(uur) !== false
   const bewaar = async () => {
