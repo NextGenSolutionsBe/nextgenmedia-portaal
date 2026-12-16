@@ -9,6 +9,12 @@ function escapeHtml(s: string): string {
   return (s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
+/** De tweede knop, enkel met tekst én een https-link. */
+function tweedeKnop(opts: { cta2Text?: string | null; cta2Link?: string | null }): { tekst: string; link: string } | null {
+  const tekst = (opts.cta2Text ?? '').trim(), link = (opts.cta2Link ?? '').trim()
+  return tekst && /^https:\/\//i.test(link) ? { tekst, link } : null
+}
+
 /** Tekst → HTML-alinea's: lege regel = nieuwe alinea, enkele newline = <br>. */
 function paragraphs(text: string, kleur = '#272727'): string {
   return (text ?? '')
@@ -23,12 +29,23 @@ function paragraphs(text: string, kleur = '#272727'): string {
 function ngmHtml(opts: EmailHtmlOpts): string {
   const m = merkStijl('nextgenmedia')
   const hasCta = !!(opts.ctaText && opts.ctaLink)
+  const twee = tweedeKnop(opts)
   const cta = hasCta
-    ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px">
+    ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 ${twee ? 10 : 24}px">
          <tr><td style="border-radius:999px;background:${NGM.zonnegeel}">
            <a href="${escapeHtml(opts.ctaLink!)}" target="_blank"
               style="display:inline-block;padding:13px 28px;font-size:15px;font-weight:700;color:${NGM.woud};text-decoration:none;border-radius:999px">
              ${escapeHtml(opts.ctaText!)}
+           </a>
+         </td></tr>
+       </table>`
+    : ''
+  const cta2 = twee
+    ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:${hasCta ? 0 : 8}px 0 24px">
+         <tr><td style="border-radius:999px;border:2px solid ${NGM.woud}">
+           <a href="${escapeHtml(twee.link)}" target="_blank"
+              style="display:inline-block;padding:11px 26px;font-size:15px;font-weight:700;color:${NGM.woud};text-decoration:none;border-radius:999px">
+             ${escapeHtml(twee.tekst)}
            </a>
          </td></tr>
        </table>`
@@ -46,7 +63,7 @@ function ngmHtml(opts: EmailHtmlOpts): string {
         <!-- Tekst -->
         <tr><td style="padding:34px 32px 26px">
           ${paragraphs(opts.bodyText, NGM.woud)}
-          ${cta}
+          ${cta}${cta2}
         </td></tr>
         <!-- Voet -->
         <tr><td style="padding:18px 32px 20px;background:${NGM.woud}">
@@ -69,8 +86,19 @@ function ngmHtml(opts: EmailHtmlOpts): string {
 function ngsHtml(opts: EmailHtmlOpts): string {
   const m = merkStijl('nextgensolutions')
   const hasCta = !!(opts.ctaText && opts.ctaLink)
+  const twee = tweedeKnop(opts)
+  const cta2 = twee
+    ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:${hasCta ? 0 : 8}px 0 24px">
+         <tr><td style="border-radius:999px;border:1px solid ${NGS.lijn};background:#ffffff">
+           <a href="${escapeHtml(twee.link)}" target="_blank"
+              style="display:inline-block;padding:13px 26px;font-size:15px;font-weight:600;color:${NGS.inkt};text-decoration:none;border-radius:999px;font-family:Inter,Arial,Helvetica,sans-serif">
+             ${escapeHtml(twee.tekst)}
+           </a>
+         </td></tr>
+       </table>`
+    : ''
   const cta = hasCta
-    ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px">
+    ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 ${twee ? 10 : 24}px">
          <tr><td style="border-radius:999px;background:${NGS.blauw}">
            <a href="${escapeHtml(opts.ctaLink!)}" target="_blank"
               style="display:inline-block;padding:14px 26px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:999px;font-family:Inter,Arial,Helvetica,sans-serif">
@@ -92,7 +120,7 @@ function ngsHtml(opts: EmailHtmlOpts): string {
         <!-- Tekst -->
         <tr><td style="padding:30px 32px 24px">
           ${paragraphs(opts.bodyText, NGS.inkt)}
-          ${cta}
+          ${cta}${cta2}
         </td></tr>
         <!-- Voet -->
         <tr><td style="padding:18px 32px 20px;background:${NGS.kalk};border-top:1px solid ${NGS.lijn}">
@@ -112,6 +140,9 @@ export type EmailHtmlOpts = {
   bodyText: string
   ctaText?: string | null
   ctaLink?: string | null
+  /** Een tweede, omlijnde knop onder de eerste (bv. Website bekijken in een mail uit de bellijst). */
+  cta2Text?: string | null
+  cta2Link?: string | null
   /** Huisstijl; zonder = NextGenMedia. */
   merk?: MailMerk | null
 }
@@ -186,6 +217,8 @@ export function zonderLosseLink(tekst: string, link: string | null | undefined):
 export function buildEmailText(opts: EmailHtmlOpts): string {
   let t = opts.bodyText ?? ''
   if (opts.ctaText && opts.ctaLink) t += `\n\n${opts.ctaText}: ${opts.ctaLink}`
+  const twee = tweedeKnop(opts)
+  if (twee) t += `\n${twee.tekst}: ${twee.link}`
   const m = merkStijl(opts.merk)
   t += `\n\n— ${m.naam} · ${m.adres}`
   if (m.voettekst) t += `\n${m.voettekst}`

@@ -33,5 +33,6 @@ export const config = {
     '/welkom/:path*',
     '/f/:path*',
     '/boeken/:path*',
+    '/afspraak/:path*',
   ],
 }

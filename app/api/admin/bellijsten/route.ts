@@ -11,6 +11,8 @@ import {
   controleerImport, importeer, nietOpgenomen, geenInteresse, terugInLijst, terugbellen, naAfspraak, notitie, wijzigLead, weghalen, ongedaan,
   geenDubbel, welDubbel, klokStand, klokStart, klokStop, archiveer,
 } from '@/lib/bellijsten/server'
+import { belMailContext, verstuurBelMail } from '@/lib/bellijsten/mail-server'
+import { openAanvragen, wijsAf, AfspraakFout } from '@/lib/bellijsten/afspraak-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -24,6 +26,10 @@ const MAX_RIJEN = 1000
  *  GET ?lijst=<id>        → de leads van één lijst, met mogelijke dubbels
  *  GET ?notities=<lead>   → de geschiedenis van één lead
  *  GET ?klok=1            → loopt mijn belklok?
+ *  GET ?mail=<lead>&merk= → het mailvenster: adres (met voorstellen), de mails per bedrijf, afzender
+ *  GET ?aanvragen=1       → aangevraagde afspraken (via de link in de mail) die op ons wachten
+ *  POST { actie: 'mail.verstuur', id, aan, onderwerp, tekst, knop, knop2, merk, soort, verzend_sleutel }
+ *  POST { actie: 'aanvraag.afwijzen', aanvraag_id }  → geen mail naar de prospect
  *  POST { actie: 'klok.start' | 'klok.stop', lijst_id?, seconden? }
  *  POST { actie: 'dubbel.geen', id, refs } | { actie: 'dubbel.wel', id }
  *  POST { actie: 'lijst.nieuw' | 'lijst.wijzig' | 'lijst.weg', ... }
@@ -40,6 +46,18 @@ export async function GET(req: NextRequest) {
     const vast = await vastVoor(p.userId)
     const sp = req.nextUrl.searchParams
     if (sp.get('klok') === '1') return NextResponse.json({ klok: await klokStand(admin, p.userId) })
+    // Aangevraagde afspraken (16 dec 2026): wachten op onze bevestiging.
+    if (sp.get('aanvragen') === '1') return NextResponse.json(await openAanvragen(admin, vast))
+    // Mail vanuit de bellijst (16 dec 2026): alles voor het mailvenster.
+    const mailLead = sp.get('mail')
+    if (mailLead) {
+      if (!UUID.test(mailLead)) return NextResponse.json({ error: 'Ongeldige lead.' }, { status: 400 })
+      const l = await laadLead(admin, mailLead, vast)
+      const ik = await wieBenIk(admin, { userId: p.userId, email: p.email, naam: p.naam })
+      const m = sp.get('merk')
+      const ctx = await belMailContext(admin, l, ik, vast ? vast as 'nextgenmedia' | 'nextgensolutions' : isBelBedrijf(m) ? m : null)
+      return NextResponse.json({ ...ctx, vast: !!vast })
+    }
     // Eén lead, voor een afspraak vanuit de agenda (Afspraak vastleggen → agenda → vrij moment).
     const leadId = sp.get('lead')
     if (leadId) {
@@ -154,6 +172,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, ...r })
     }
 
+    // ── Aangevraagde afspraak afwijzen (geen mail naar de prospect) ──
+    if (actie === 'aanvraag.afwijzen') {
+      const aid = String(b.aanvraag_id ?? '')
+      if (!UUID.test(aid)) return NextResponse.json({ error: 'Ongeldige aanvraag.' }, { status: 400 })
+      await wijsAf(admin, aid, { naam: ik.naam, userId: ik.userId }, vast)
+      await logAudit({ action: 'bellijst.aanvraag_afgewezen', entityType: 'bellijst', entityId: aid, summary: 'Aangevraagde afspraak niet bevestigd', actorUserId: p.userId, actorEmail: p.email, ...meta })
+      return NextResponse.json({ ok: true })
+    }
+
     // ── Acties op een lead ──
     const id = String(b.id ?? '')
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldige lead.' }, { status: 400 })
@@ -166,6 +193,13 @@ export async function POST(req: NextRequest) {
     }
     const lead = await laadLead(admin, id, vast)
 
+    if (actie === 'mail.verstuur') {
+      const r = await verstuurBelMail(admin, lead, ik, {
+        aan: b.aan, onderwerp: b.onderwerp, tekst: b.tekst, knop: b.knop, knop2: b.knop2, merk: b.merk, soort: b.soort, verzend_sleutel: b.verzend_sleutel,
+      }, vast as 'nextgenmedia' | 'nextgensolutions' | null)
+      if (!r.al_verstuurd) await logAudit({ action: 'bellijst.mail', entityType: 'bellijst', entityId: lead.id, summary: `Mail gestuurd aan ${lead.naam}`, actorUserId: p.userId, actorEmail: p.email, metadata: { email_id: r.id, merk: b.merk, soort: b.soort }, ...meta })
+      return NextResponse.json({ ok: true, ...r })
+    }
     if (actie === 'niet_opgenomen') return NextResponse.json({ ok: true, ...(await nietOpgenomen(admin, lead, ik)) })
     if (actie === 'geen_interesse') {
       const reden = String(b.reden ?? '').replace(/\s+/g, ' ').trim().slice(0, 500) || null
@@ -228,6 +262,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Onbekende actie.' }, { status: 400 })
   } catch (e) {
     if (e instanceof BelFout) return NextResponse.json({ error: e.message }, { status: e.status })
+    if (e instanceof AfspraakFout) return NextResponse.json({ error: e.publiek }, { status: e.status })
     return NextResponse.json({ error: safeMessage(e, 'bellijsten.post') }, { status: 500 })
   }
 }

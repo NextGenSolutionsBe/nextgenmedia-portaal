@@ -486,6 +486,7 @@ export async function updateSession(request: NextRequest) {
     path.startsWith('/welkom/') ||   // klantaccount activeren: zelf een wachtwoord kiezen (token in de link, eigen controle in de API)
     path.startsWith('/f/') ||     // publieke formulieren (token in de link, eigen controle in de pagina)
     path === '/boeken' || path.startsWith('/boeken/') ||   // klanten boeken zelf een meeting (eigen controles in de API)
+    path.startsWith('/afspraak/') ||   // afspraak aanvragen via de mail uit de bellijst (persoonlijke link, eigen controle in de API)
     path === '/nieuwsbrief/afmelden' ||   // afmelden voor de nieuwsbrief (ondertekende link per e-mailadres)
     path.startsWith('/_next') ||
     path.startsWith('/api') ||

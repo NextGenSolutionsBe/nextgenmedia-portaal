@@ -539,7 +539,7 @@ export type OpvolgItem = {
   /** Een knop bij de regel (POST naar `url` met `body`), bv. Doorgeven aan Solutions. */
   actie?: { label: string; url: string; body: Record<string, unknown>; klaar: string } | null
 }
-export type OpvolgGroep = { key: 'aanvragen' | 'contracten' | 'tegentekenen' | 'facturen' | 'mails' | 'meetings' | 'projecten' | 'content' | 'onderhoud' | 'opleveringen' | 'offertes' | 'verlengen' | 'levering' | 'shoots' | 'shootplan' | 'sparren' | 'medewerkers' | 'klantcall' | 'werkopdrachten'; titel: string; totaal: number; items: OpvolgItem[]; alles: string; leeg: string }
+export type OpvolgGroep = { key: 'aanvragen' | 'contracten' | 'tegentekenen' | 'facturen' | 'mails' | 'meetings' | 'projecten' | 'content' | 'onderhoud' | 'opleveringen' | 'offertes' | 'verlengen' | 'levering' | 'shoots' | 'shootplan' | 'sparren' | 'medewerkers' | 'klantcall' | 'werkopdrachten' | 'afspraakaanvragen'; titel: string; totaal: number; items: OpvolgItem[]; alles: string; leeg: string }
 
 const OPVOLG_MAX = 5
 const dagKort = (d: string) => new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
@@ -587,6 +587,7 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
     mag('content') || mag('shoots') ? opvolgKwartaalShoots() : null,
     mag('shoots') ? opvolgShootplan() : null,
     mag('meetings') ? opvolgSparren() : null,
+    mag('sales') ? opvolgAfspraakAanvragen() : null,
   ])
   const lijst = groepen.filter((g): g is OpvolgGroep => !!g)
   await koppelTaken(lijst).catch(() => null)
@@ -998,6 +999,36 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
           label: teDoen(verstuurDeadline(brusselDag(r.aangemaakt), r.datum), vandaag),
           nieuweTaak: teamTaak('shootplan', r.id, ['Shootplan versturen'], r.klant, r.client_id),
         })),
+      }
+    } catch { return null }
+  }
+
+  /**
+   * Afspraak aangevraagd (Verkoop, 16 dec 2026): een prospect koos een moment
+   * via de link in een mail uit de bellijst. Wij bevestigen altijd zelf (in
+   * Bellijsten); tegen de dag na de aanvraag, of de dag van het moment zelf.
+   */
+  async function opvolgAfspraakAanvragen(): Promise<OpvolgGroep | null> {
+    try {
+      const { data } = await admin.from('bel_afspraak_aanvragen').select('id, lead_id, bedrijf, starts_at, naam, created_at')
+        .eq('status', 'aangevraagd').order('starts_at', { ascending: true }).limit(50)
+      const rijen = ((data ?? []) as { id: string; lead_id: string; bedrijf: string; starts_at: string; naam: string; created_at: string }[]).filter((r) => past(r.bedrijf))
+      if (!rijen.length) return null
+      const { data: leads } = await admin.from('abm_bedrijven').select('id, naam').in('id', [...new Set(rijen.map((r) => r.lead_id))])
+      const naam = new Map(((leads ?? []) as { id: string; naam: string }[]).map((l) => [l.id, l.naam]))
+      const uur = (iso: string) => new Date(iso).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })
+      return {
+        key: 'afspraakaanvragen', titel: 'Afspraak aangevraagd', totaal: rijen.length, alles: '/admin/bellijsten', leeg: 'Geen aanvragen.',
+        items: rijen.slice(0, OPVOLG_MAX).map((r) => {
+          const dag = brusselDag(r.starts_at)
+          const binnen = plusWerkdagen(brusselDag(r.created_at), 1)
+          return {
+            id: r.id, titel: naam.get(r.lead_id) ?? r.naam,
+            sub: `${r.naam} vraagt ${dagKort(dag)} om ${uur(r.starts_at)}`.slice(0, 90),
+            href: `/admin/bellijsten?aanvraag=${r.id}`, dringend: dag <= plusDagen(vandaag, 2),
+            label: teDoen(dag < binnen ? dag : binnen, vandaag),
+          }
+        }),
       }
     } catch { return null }
   }

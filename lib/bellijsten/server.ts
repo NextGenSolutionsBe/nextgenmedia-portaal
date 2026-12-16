@@ -581,7 +581,7 @@ export async function naAfspraak(admin: Admin, leadId: string, meetingId: string
   const lead = await laadLead(admin, leadId, vast)
   const bedrijf: BelBedrijf | null = gekozen ?? (isBelBedrijf(lead.bedrijf) ? lead.bedrijf : null) ?? (isBelBedrijf(lead.lijst?.bedrijf) ? lead.lijst!.bedrijf : null)
   // De lead staat pas op deze meeting na de laatste stap hieronder: dan is alles al gebeurd.
-  if (lead.meeting_id === meetingId) return { opdrachtId: lead.opdracht_id, nieuweKaart: false, al: true }
+  if (lead.meeting_id === meetingId) { await bevestigAanvragen(admin, lead.id, meetingId, ik); return { opdrachtId: lead.opdracht_id, nieuweKaart: false, al: true } }
   const { data: m } = await admin.from('klant_meetings').select('id, titel, starts_at, project_id, client_id').eq('id', meetingId).maybeSingle()
   const meeting = m as { id: string; titel: string; starts_at: string; project_id: string | null; client_id: string | null } | null
   if (!meeting) throw new BelFout('De meeting werd niet gevonden.', 404)
@@ -639,7 +639,19 @@ export async function naAfspraak(admin: Admin, leadId: string, meetingId: string
     ...(bedrijf ? { bedrijf } : {}),
     client_id: klantId, opvolgen_op: null, opvolgen_uur: null, opvolgen_notitie: null, opvolgen_door: null, opvolgen_door_id: null, terugbel_taak_id: null,
   })
+  await bevestigAanvragen(admin, lead.id, meeting.id, ik)
   return { opdrachtId, nieuweKaart, al: false }
+}
+
+/**
+ * Een aangevraagde afspraak (via de mail uit de bellijst) is bevestigd zodra de lead een meeting
+ * heeft: hoe die ook ingepland werd. Mislukt het, dan blijft de aanvraag gewoon open staan.
+ */
+async function bevestigAanvragen(admin: Admin, leadId: string, meetingId: string, ik: Ik): Promise<void> {
+  try {
+    await admin.from('bel_afspraak_aanvragen').update({ status: 'bevestigd', meeting_id: meetingId, beslist_door: ik.naam, beslist_op: nu(), updated_at: nu() })
+      .eq('lead_id', leadId).eq('status', 'aangevraagd')
+  } catch { /* de afspraak zelf staat er */ }
 }
 
 export async function notitie(admin: Admin, lead: BelLead, tekst: string, ik: Ik): Promise<void> {

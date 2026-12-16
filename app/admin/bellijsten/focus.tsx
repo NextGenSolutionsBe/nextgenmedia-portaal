@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { AlertTriangle, Archive, ArchiveRestore, CalendarCheck, CalendarClock, ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, MapPin, PhoneOff, RotateCcw, ThumbsDown, X } from 'lucide-react'
+import dynamic from 'next/dynamic'
+import { AlertTriangle, Archive, ArchiveRestore, CalendarCheck, CalendarClock, ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, MailCheck, MapPin, PhoneOff, RotateCcw, Send, ThumbsDown, X } from 'lucide-react'
 import { NaarBody } from '@/components/admin/naar-body'
-import { statusVan, telefoonNummers, UITKOMST_LABEL, type BelBedrijf } from '@/lib/bellijsten/model'
+import { Modal } from '@/app/admin/materiaal/dialogen'
+import { statusVan, telefoonNummers, UITKOMST_LABEL, BEL_BEDRIJVEN, type BelBedrijf } from '@/lib/bellijsten/model'
 import { api, post, BelLinks, DubbelControle, DubbelLijst, StandChip, datumUur, focusRing, hostVan, type Lead, type Lijst, type Rechten, type AgendaLijsten } from './gedeeld'
 import { toast } from 'sonner'
 import { useUitkomsten, GeenInteresseForm, TerugbellenForm, AfspraakPlanner } from './uitkomsten'
@@ -12,7 +14,10 @@ import { BelKlok } from './belklok'
 import { cn } from '@/lib/utils'
 
 type Notitie = { id: string; soort: string; uitkomst: string | null; tekst: string | null; door: string | null; created_at: string }
-type Modus = null | 'geen' | 'terug' | 'afspraak' | 'dubbel'
+type Modus = null | 'geen' | 'terug' | 'afspraak' | 'dubbel' | 'mailKies' | 'mail' | 'naMail'
+
+// Het mailvenster pas laden als je het opent.
+const MailDialog = dynamic(() => import('@/components/admin/mail-composer').then((m) => m.MailDialog), { ssr: false, loading: () => null })
 
 /** Een smal scherm (gsm): de uitkomsten vast onderaan, binnen bereik van je duim. */
 function useGsm() {
@@ -48,6 +53,14 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
   const lead = perId.get(ids[i]) ?? null
   const u = useUitkomsten(onVeranderd)
   const gsm = useGsm()
+  // Mail vanuit de bellijst: voor welk bedrijf (de lijst zegt het, anders kiezen) en of hij vertrok.
+  const [mailMerk, setMailMerk] = useState<BelBedrijf | null>(null)
+  const [gemaild, setGemaild] = useState(false)
+  const mailen = useCallback(() => {
+    setGemaild(false)
+    const vastMerk = vast ?? (lijst.bedrijf === 'nextgenmedia' || lijst.bedrijf === 'nextgensolutions' ? lijst.bedrijf : null)
+    if (vastMerk) { setMailMerk(vastMerk); setModus('mail') } else setModus('mailKies')
+  }, [vast, lijst.bedrijf])
 
   const volgende = useCallback(() => {
     setModus(null)
@@ -92,7 +105,7 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
   useEffect(() => {
     const toets = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || isTypen(e.target)) return
-      if (modus === 'afspraak' || modus === 'dubbel') return
+      if (modus === 'afspraak' || modus === 'dubbel' || modus === 'mail' || modus === 'mailKies') return
       const k = e.key.toLowerCase()
       if (k === 'escape') { e.preventDefault(); if (modus) setModus(null); else onSluit(); return }
       if (modus) return
@@ -109,10 +122,11 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
       else if (k === 'g') { e.preventDefault(); setModus('geen') }
       else if (k === 't') { e.preventDefault(); setModus('terug') }
       else if (k === 'a') { e.preventDefault(); setModus('afspraak') }
+      else if (k === 'e') { e.preventDefault(); mailen() }
     }
     window.addEventListener('keydown', toets)
     return () => window.removeEventListener('keydown', toets)
-  }, [modus, lead, klaar, kan, volgende, vorige, onSluit, nietOpgenomen])
+  }, [modus, lead, klaar, kan, volgende, vorige, onSluit, nietOpgenomen, mailen])
 
   const extra = lead?.extra ? Object.entries(lead.extra).filter(([, v]) => v) : []
   const adres = lead ? [lead.adres, lead.gemeente].filter(Boolean).join(', ') : ''
@@ -134,7 +148,7 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
           <div className="h-1 bg-gray-100"><div className="h-full bg-gray-900 transition-all" style={{ width: `${ids.length ? ((klaar ? ids.length : i) / ids.length) * 100 : 0}%` }} /></div>
         </div>
 
-        <div className={cn('max-w-4xl mx-auto px-3 sm:px-4 py-4 sm:py-6 space-y-4', gsm && lead && !klaar && (kan || modus === 'geen' || modus === 'terug') && 'pb-56')}>
+        <div className={cn('max-w-4xl mx-auto px-3 sm:px-4 py-4 sm:py-6 space-y-4', gsm && lead && !klaar && (kan || modus === 'geen' || modus === 'terug' || modus === 'naMail') && 'pb-72')}>
           {klaar || !lead ? (
             <div className="card-base text-center py-12 space-y-3">
               <div className="text-xl font-semibold">{klaar ? 'Klaar met deze rij' : 'Deze lead staat niet meer in de lijst'}</div>
@@ -193,11 +207,12 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
               {/* Uitkomst: op de gsm vast onderaan, binnen bereik van je duim. */}
               {kan && !modus && (
                 <OnderaanOpGsm gsm={gsm}>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                     <Knop toets="N" icoon={<PhoneOff className="h-5 w-5" />} label="Niet opgenomen" onClick={() => void nietOpgenomen()} />
                     <Knop toets="G" icoon={<ThumbsDown className="h-5 w-5 text-red-600" />} label="Geen interesse" onClick={() => setModus('geen')} />
                     <Knop toets="T" icoon={<CalendarClock className="h-5 w-5 text-blue-700" />} label="Later terugbellen" onClick={() => setModus('terug')} />
-                    <Knop toets="A" icoon={<CalendarCheck className="h-5 w-5 text-green-700" />} label="Afspraak vastleggen" onClick={() => setModus('afspraak')} hoofd />
+                    <Knop toets="E" icoon={<Send className="h-5 w-5 text-gray-700" />} label="E-mail sturen" onClick={mailen} />
+                    <div className="col-span-2 sm:col-span-1 grid"><Knop toets="A" icoon={<CalendarCheck className="h-5 w-5 text-green-700" />} label="Afspraak vastleggen" onClick={() => setModus('afspraak')} hoofd /></div>
                   </div>
                 </OnderaanOpGsm>
               )}
@@ -208,7 +223,19 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
               )}
               {modus === 'terug' && (
                 <OnderaanOpGsm gsm={gsm} blad>
-                  <TerugbellenForm lead={lead} vandaag={vandaag} gsm={gsm} compact={gsm} onAnnuleer={() => setModus(null)} onKlaar={() => { onVeranderd(); volgende() }} />
+                  <TerugbellenForm lead={lead} vandaag={vandaag} gsm={gsm} compact={gsm} startNotitie={gemaild ? 'Mail gestuurd, nog eens bellen.' : ''} onAnnuleer={() => setModus(null)} onKlaar={() => { setGemaild(false); onVeranderd(); volgende() }} />
+                </OnderaanOpGsm>
+              )}
+              {modus === 'naMail' && (
+                <OnderaanOpGsm gsm={gsm} blad>
+                  <div className={cn('space-y-3', !gsm && 'rounded-xl border border-green-100 bg-green-50/50 p-3')}>
+                    <div className="flex items-center gap-2 text-sm font-medium"><MailCheck className="h-4 w-4 text-green-700" />Mail verstuurd. Later nog eens bellen?</div>
+                    <div className={cn('flex gap-2', gsm ? 'flex-col' : 'flex-wrap')}>
+                      <button type="button" autoFocus={!gsm} onClick={() => setModus('terug')} className={cn('btn-primary', gsm && 'justify-center py-3.5 text-base')}><CalendarClock className="h-4 w-4" />Later terugbellen</button>
+                      <button type="button" onClick={() => { setGemaild(false); volgende() }} className={cn('btn-secondary', gsm && 'justify-center py-3.5')}>Volgende lead<ChevronRight className="h-4 w-4" /></button>
+                      <button type="button" onClick={() => { setGemaild(false); setModus(null) }} className={cn('btn-secondary', gsm && 'justify-center py-3.5')}>Hier blijven</button>
+                    </div>
+                  </div>
                 </OnderaanOpGsm>
               )}
               {status === 'geen_interesse' && rechten.aanpassen && (
@@ -232,7 +259,7 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
 
               <div className="flex items-center justify-between gap-2">
                 <button type="button" onClick={vorige} disabled={i === 0} className="btn-secondary"><ChevronLeft className="h-4 w-4" />Vorige</button>
-                <span className="hidden sm:block text-[11px] text-gray-400 text-center">← → bladeren · B bellen · N niet opgenomen · G geen interesse · T terugbellen · A afspraak · Esc sluiten</span>
+                <span className="hidden sm:block text-[11px] text-gray-400 text-center">← → bladeren · B bellen · N niet opgenomen · G geen interesse · T terugbellen · E mail · A afspraak · Esc sluiten</span>
                 <div className="flex items-center gap-2">
                   {rechten.aanpassen && !lead.gearchiveerd_op && <button type="button" onClick={() => void archiveer(false)} className="btn-secondary" title="Archiveren (blijft een duplicaat)"><Archive className="h-4 w-4" /><span className="hidden sm:inline">Archiveren</span></button>}
                   <button type="button" onClick={volgende} className="btn-secondary">Volgende<ChevronRight className="h-4 w-4" /></button>
@@ -261,6 +288,25 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
       </div>
       {lead && modus === 'afspraak' && (
         <AfspraakPlanner lead={lead} agendaLijsten={agendaLijsten} lijstBedrijf={lijst.bedrijf} vast={vast} terug={terug} onSluit={() => setModus(null)} onKlaar={() => { onVeranderd(); volgende() }} />
+      )}
+      {lead && modus === 'mailKies' && (
+        <Modal titel="Mail namens welk bedrijf?" sub={lead.naam} onSluit={() => setModus(null)}>
+          <div className="grid grid-cols-2 gap-3">
+            {BEL_BEDRIJVEN.map((b) => (
+              <button key={b.key} type="button" autoFocus={b.key === 'nextgenmedia'} onClick={() => { setMailMerk(b.key); setModus('mail') }}
+                style={{ borderLeftColor: b.key === 'nextgensolutions' ? '#BCD2F7' : '#F1DB8A' }}
+                className="rounded-2xl border border-gray-200 border-l-4 p-4 text-left hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900">
+                <div className="font-semibold">{b.naam}</div>
+                <div className="text-xs text-gray-500 mt-0.5">Huisstijl, mail en website van {b.key === 'nextgensolutions' ? 'Solutions' : 'Media'}</div>
+              </button>
+            ))}
+          </div>
+        </Modal>
+      )}
+      {lead && modus === 'mail' && (
+        <MailDialog context={{ type: 'bellijst', leadId: lead.id, merk: mailMerk }}
+          onSent={() => { setGemaild(true); onVeranderd() }}
+          onClose={() => setModus(gemaild ? 'naMail' : null)} />
       )}
       {lead && modus === 'dubbel' && (
         <DubbelControle dubbels={lead.dubbels} lead={lead} onSluit={() => setModus(null)} onVeranderd={onVeranderd} />
