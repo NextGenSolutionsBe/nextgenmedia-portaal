@@ -59,6 +59,30 @@ export async function kaartVanItem(admin: Admin, itemId: string): Promise<Pipeli
   return naarKaart(kaart, await klantNamen(admin, [kaart.client_id ?? '']))
 }
 
+/** Eén kaart op id, met naam en fase (voor een meeting die aan een kaart hangt). */
+export async function kaartVanId(admin: Admin, opdrachtId: string | null | undefined): Promise<PipelineKaart | null> {
+  if (!opdrachtId) return null
+  const [kaart] = await leesKaarten(admin, (q) => q.eq('id', opdrachtId), 1).catch(() => [] as KaartRij[])
+  if (!kaart) return null
+  return naarKaart(kaart, await klantNamen(admin, [kaart.client_id ?? '']))
+}
+
+/**
+ * Een meeting uit de Meeting Inplanner aan een kaart hangen (16 dec 2026): de
+ * route zet `klant_meetings.project_id`, hier enkel de regels op de kaart(en).
+ * Hing ze al aan een andere kaart, dan staat dat ook op die kaart. Nooit iets verwijderd.
+ */
+export async function meldMeetingOpKaart(admin: Admin, p: { kaartId: string; vorige: string | null; titel: string; startsAt: string; door: Auteur }): Promise<void> {
+  const wanneer = new Date(p.startsAt).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  const titel = p.titel.trim().slice(0, 200) || 'Meeting'
+  const naar = await kaartVanId(admin, p.kaartId)
+  await Promise.all([
+    voegNotitieToe(admin, p.kaartId, `Meeting uit de agenda: ${titel}, ${wanneer}`, 'systeem', p.door),
+    admin.from('opdrachten').update({ updated_at: nu() }).eq('id', p.kaartId),
+    p.vorige && p.vorige !== p.kaartId ? voegNotitieToe(admin, p.vorige, `Meeting verhuisd naar ${naar?.naam ?? 'een andere kaart'}: ${titel}, ${wanneer}`, 'systeem', p.door) : Promise.resolve(null),
+  ])
+}
+
 /** Lopende kaarten om aan te koppelen (wie aan één bedrijf vastzit: enkel dat bedrijf). */
 export async function kaartenOmTeKoppelen(admin: Admin, zoek: string, vast: string | null): Promise<PipelineKaart[]> {
   const rijen = await leesKaarten(admin, (q) => q.order('updated_at', { ascending: false }), 600)

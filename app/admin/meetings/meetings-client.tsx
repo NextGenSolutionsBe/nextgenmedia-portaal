@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
 import {
   Plus, Loader2, Video, Check, AlertTriangle, Clock, Minus, Copy, RotateCcw, Pencil, Ban, X, Users,
-  ChevronRight, CalendarDays, ShieldCheck, ArrowLeft, MapPin, Mail,
+  ChevronRight, CalendarDays, ShieldCheck, ArrowLeft, MapPin, Mail, Phone, Globe, UserRound, ArrowUpRight,
 } from 'lucide-react'
 import { INP } from '@/app/admin/instellingen/ui'
 import { Modal, focusRing } from '@/app/admin/materiaal/dialogen'
@@ -23,7 +23,9 @@ import {
   stapAgenda, stapMeet, stapUitnodiging, stapHerinnering, momentLabel, isEmail, klantMailStand, KLANT_MAIL_OPEN, type Persoon, type StapWeergave, type Toon,
 } from '@/lib/meetings/model'
 import { deelnemersMetTeam, teamOpAfspraak, zonderTeam, type TeamLid } from '@/lib/agenda/afspraak-team'
-import type { PipelineKeuze } from '@/lib/agenda/pipeline'
+import type { PipelineKeuze, PipelineKaart } from '@/lib/agenda/pipeline'
+import { PipelineVeld, kaartLink } from '@/app/admin/agenda/pipeline-keuze'
+import type { MeetingLead } from '@/lib/bellijsten/server'
 import type { BoomData } from '@/app/admin/agenda/gedeeld'
 
 // De lijst in de agenda kiezen (6 dec 2026), ook in de Meeting Inplanner: pas geladen als het venster opengaat.
@@ -72,6 +74,8 @@ export type Meeting = {
   /** 1 dec 2026: 'app' = de app stuurde de uitnodiging vanaf het adres van de organisator. */
   uitnodiging_via?: string | null; uitnodiging_fout?: string | null; organisator_email?: string | null
   bron?: 'intern' | 'klantboeking'; boeker_bedrijf?: string | null; boeker_reden?: string | null
+  /** Het bedrijf van de meeting (nextgenmedia, nextgensolutions of algemeen). */
+  bedrijf?: string | null
   bevestiging_status?: string | null; bevestiging_op?: string | null; bevestiging_fout?: string | null
   gsm_melding_status?: string | null; gsm_melding_fout?: string | null; google_event_id?: string | null
   vorm?: 'online' | 'locatie' | null; locatie?: string | null; met_meet?: boolean | null
@@ -99,6 +103,10 @@ type Detail = {
   mails?: { id: string; created_at: string; to_email: string; subject: string; status: string; error: string | null; from_email: string | null; sent_by_email: string | null }[]
   /** De lijst in de agenda als pad (6 dec 2026). */
   agLijst?: { id: string; pad: string[] } | null
+  /** De kaart in de Pipeline waar de meeting aan hangt (16 dec 2026). */
+  kaart?: PipelineKaart | null
+  /** Gepland vanuit de bellijst: de lead met alles wat in de lijst stond (16 dec 2026). */
+  belLead?: MeetingLead | null
 }
 
 const lbl = 'block text-xs font-medium text-gray-700 mb-1'
@@ -140,6 +148,61 @@ function stapGsm(m: Meeting, live?: number | null): StapWeergave {
   return { label: 'Gsm-melding wordt ingesteld', toon: 'bezig' }
 }
 const persoonTekst = (p: Persoon) => (p.naam ? `${p.naam} <${p.email}>` : p.email)
+
+const websiteLink = (w: string) => (/^https?:\/\//i.test(w) ? w : `https://${w.replace(/^\/+/, '')}`)
+const BEL_UITKOMST: Record<string, string> = { niet_opgenomen: 'Niet opgenomen', geen_interesse: 'Geen interesse', terugbellen: 'Later terugbellen', afspraak: 'Afspraak', voicemail: 'Voicemail' }
+
+/** Wat er in de bellijst stond over deze prospect (16 dec 2026): contact, telefoon, e-mail, website, notities. Enkel tonen. */
+function BelLeadBlok({ lead }: { lead: MeetingLead }) {
+  const rij = (icoon: ReactNode, inhoud: ReactNode, kopie?: string | null) => (
+    <div className="flex items-center gap-2 min-w-0">
+      <span className="text-gray-400 shrink-0">{icoon}</span>
+      <span className="min-w-0 flex-1 break-words">{inhoud}</span>
+      {kopie && <Kopieer tekst={kopie} />}
+    </div>
+  )
+  const adres = [lead.adres, lead.gemeente].filter(Boolean).join(', ')
+  return (
+    <section className="rounded-xl border border-gray-200 bg-gray-50/60 p-3 space-y-2.5 text-sm" aria-label="Uit de bellijst">
+      <div className="flex items-start justify-between gap-2 flex-wrap">
+        <div className="min-w-0">
+          <div className="text-[11px] font-medium uppercase tracking-wide text-gray-500">Uit de bellijst{lead.lijst ? ` · ${lead.lijst}` : ''}</div>
+          <div className="font-semibold text-gray-900 break-words">{lead.naam}</div>
+          {lead.afspraakDoor && <div className="text-xs text-gray-500">Afspraak gezet door {lead.afspraakDoor}</div>}
+        </div>
+        <a href={`/admin/bellijsten?lijst=${lead.lijstId ?? ''}&lead=${lead.id}`} className={`btn-secondary !px-2.5 !py-1 text-xs ${focusRing}`}>In de bellijst<ArrowUpRight className="h-3.5 w-3.5" /></a>
+      </div>
+      <div className="grid sm:grid-cols-2 gap-x-4 gap-y-1.5">
+        {lead.contactpersoon && rij(<UserRound className="h-4 w-4" />, <>{lead.contactpersoon}{lead.functie ? <span className="text-gray-500"> · {lead.functie}</span> : null}</>)}
+        {lead.telefoon && rij(<Phone className="h-4 w-4" />, <a href={`tel:${lead.telefoon.replace(/[^\d+]/g, '')}`} className="underline underline-offset-2 tabular-nums">{lead.telefoon}</a>, lead.telefoon)}
+        {lead.email && rij(<Mail className="h-4 w-4" />, <a href={`mailto:${lead.email}`} className="underline underline-offset-2">{lead.email}</a>, lead.email)}
+        {lead.website && rij(<Globe className="h-4 w-4" />, <a href={websiteLink(lead.website)} target="_blank" rel="noreferrer" className="underline underline-offset-2">{lead.website}</a>)}
+        {adres && rij(<MapPin className="h-4 w-4" />, <AdresLink adres={adres} />)}
+      </div>
+      {(lead.sector || lead.btw || lead.extra.length > 0) && (
+        <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-0.5 text-xs">
+          {lead.sector && <><dt className="text-gray-500">Sector</dt><dd className="break-words">{lead.sector}</dd></>}
+          {lead.btw && <><dt className="text-gray-500">Btw-nummer</dt><dd className="tabular-nums">{lead.btw}</dd></>}
+          {lead.extra.map((x) => <span key={x.kop} className="contents"><dt className="text-gray-500 break-words">{x.kop}</dt><dd className="break-words">{x.waarde}</dd></span>)}
+        </dl>
+      )}
+      {lead.notitie && <p className="text-xs text-gray-700 whitespace-pre-wrap"><span className="text-gray-500">Notitie: </span>{lead.notitie}</p>}
+      {lead.notities.length > 0 && (
+        <details className="text-xs">
+          <summary className={`cursor-pointer text-gray-600 hover:text-black rounded ${focusRing}`}>Wat er in de bellijst gebeurde ({lead.notities.length})</summary>
+          <ul className="mt-1.5 space-y-1.5">
+            {lead.notities.map((n, i) => (
+              <li key={i} className="border-l-2 border-gray-200 pl-2">
+                <div className="text-gray-500">{datumKort(n.op)}{n.door ? ` · ${n.door}` : ''}{n.uitkomst ? ` · ${BEL_UITKOMST[n.uitkomst] ?? n.uitkomst}` : ''}</div>
+                {n.tekst && <div className="text-gray-800 whitespace-pre-wrap">{n.tekst}</div>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  )
+}
 
 function Kopieer({ tekst }: { tekst: string }) {
   return (
@@ -1011,13 +1074,33 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
           <Kopieer tekst={m.meet_url} />
         </div>
       )}
+      {d.belLead && <BelLeadBlok lead={d.belLead} />}
       <div className="grid sm:grid-cols-2 gap-3 text-sm">
         <div><div className={lbl}>Genodigden</div>{m.klant_ontvangers.map((p) => persoonMetAntwoord(p))}{m.deelnemers.map((p) => persoonMetAntwoord(p, true))}</div>
         <div>
           <div className={lbl}>Koppelingen</div>
           <div>{d.klant ? <a className="underline underline-offset-2" href={`/admin/clients/${d.klant.id}`}>{d.klant.company_name}</a> : <span className="text-gray-500">Geen klant</span>}</div>
-          {d.project && <div>Project: {d.project.titel}</div>}
+          {d.project && !d.kaart && <div>Project: {d.project.titel}</div>}
         </div>
+        {/* In de Pipeline (16 dec 2026): vanuit de agenda de meeting aan een kaart hangen, een nieuwe (mogelijk project) of een bestaande. */}
+        {(d.kaart || (boom && kan && (boom.pipeline?.nieuw || boom.pipeline?.koppelen))) && (
+          <div className="sm:col-span-2">
+            <div className={lbl}>Pipeline</div>
+            {boom && kan ? (
+              <PipelineVeld boom={boom} itemId={m.id} titel={m.titel} lijstId={m.ag_lijst_id ?? null} clientId={m.client_id ?? null} kaart={d.kaart ?? null} wat="meeting"
+                klantNaam={d.klant?.company_name ?? d.belLead?.naam ?? m.klant_naam ?? null} merkVoorstel={m.bedrijf ?? null}
+                koppel={async (opdrachtId) => {
+                  const r = await api<{ kaart: PipelineKaart | null }>(`/api/admin/meetings/${m.id}`, { method: 'PATCH', body: JSON.stringify({ actie: 'pipeline', opdracht_id: opdrachtId }) })
+                  if (!r.kaart) throw new Error('De kaart werd niet gevonden.')
+                  return r.kaart
+                }}
+                onGekoppeld={() => { laad(); onVeranderd() }} />
+            ) : d.kaart ? (
+              <a href={kaartLink(d.kaart.id)} className="underline underline-offset-2">{d.kaart.naam}</a>
+            ) : null}
+            {d.kaart && <div className="text-[11px] text-gray-500">{d.kaart.fase}{d.kaart.verantwoordelijke ? ` · ${d.kaart.verantwoordelijke}` : ''}</div>}
+          </div>
+        )}
         <div><div className={lbl}>Agenda</div>{agenda?.naam ?? '—'}{m.organisator_naam ? ` · organisator ${m.organisator_naam}` : ''}</div>
         <div><div className={lbl}>{m.bron === 'klantboeking' ? 'Geboekt' : 'Ingepland door'}</div>{m.bron === 'klantboeking' ? 'door de klant via de boekingslink' : (m.created_by_email ?? '—')} · {datumKort(m.created_at)}</div>
         {/* Lijst in de agenda (6 dec 2026): de meeting krijgt de kleur en de klant van die lijst. */}
