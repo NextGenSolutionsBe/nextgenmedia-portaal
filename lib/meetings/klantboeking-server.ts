@@ -2,6 +2,7 @@ import 'server-only'
 import { randomBytes, createHash } from 'crypto'
 import { sendEmail, baseUrl, EMAIL_FROM } from '@/lib/email'
 import { buildEmailHtml } from '@/lib/email-html'
+import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { haalBezetStrikt } from '@/lib/sales/google-calendar'
 import { persoonVanKoppeling, agendaBezetVoor } from '@/lib/agenda/bezet-server'
 import { zelfdePersoon } from '@/lib/meetings/kalender'
@@ -271,7 +272,8 @@ export async function stuurBevestiging(admin: Admin, m: MeetingRij, beheer: Behe
     viaKlantapp: beheer.soort === 'klantapp', metAgendabestand: !!bijlage,
   })
   await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven
-  const html = buildEmailHtml({ bodyText: mail.tekst, ctaText: mail.ctaTekst, ctaLink: mail.ctaLink })
+  // Met de handtekening van de organisator (zelfde huisstijl als altijd: NextGenMedia).
+  const html = buildEmailHtml({ bodyText: mail.tekst, ctaText: mail.ctaTekst, ctaLink: mail.ctaLink, handtekening: handtekeningVoor(m.organisator_email, 'nextgenmedia') })
   const merk = beheer.soort === 'link' ? hashToken(beheer.token).slice(0, 12) : 'klantapp'
   const sleutel = `kb-${m.id}-${merk}-${new Date(m.starts_at).getTime()}${opnieuw ? `-r${Date.now()}` : ''}`
   const res = await sendEmail({

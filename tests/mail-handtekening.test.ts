@@ -25,11 +25,34 @@ test('Bram: Media bij NextGenMedia, Solutions bij NextGenSolutions, Agency apart
   assert.equal(handtekeningVoor('bram@nextgenmedia.be', null)!.naam, 'NextGenMedia')
 })
 
-test('Marco, Chiara en onbekenden: geen handtekening (nog niet aangeleverd)', () => {
-  assert.equal(handtekeningVoor('marco@nextgenmedia.be', 'nextgenmedia'), null)
-  assert.equal(handtekeningVoor('chiara@nextgenmedia.be', 'nextgensolutions'), null)
+test('Marco en Chiara: hun eigen gegevens per merk, de eigen afbeeldingen', () => {
+  const marcoMedia = handtekeningVoor('marco@nextgenmedia.be', 'nextgenmedia')!
+  assert.equal(`${marcoMedia.voornaam} ${marcoMedia.achternaam}`, 'Marco Castermans')
+  assert.equal(marcoMedia.functie, 'Zaakvoerder · Websites & verkoop')
+  assert.equal(marcoMedia.telefoonLink, '+32468493376')
+  assert.equal(marcoMedia.email, 'marco@nextgenmedia.be')
+  assert.ok(marcoMedia.foto.endsWith('/handtekeningen/marco/media/foto.png'))
+  assert.ok(marcoMedia.linkedin!.includes('marco-castermans'))
+  assert.equal(handtekeningVoor('marco@nextgenmedia.be', 'nextgensolutions')!.email, 'info@nextgensolutions.be')
+  const chiaraSol = handtekeningVoor('chiara@nextgenmedia.be', 'nextgensolutions')!
+  assert.equal(chiaraSol.functie, 'Zaakvoerder · Content & planning')
+  assert.equal(chiaraSol.telefoon, '+32 493 47 42 63')
+  assert.equal(chiaraSol.linkedin, null)
+  assert.ok(chiaraSol.logo.endsWith('/handtekeningen/chiara/solutions/logo.gif'))
+  assert.equal(handtekeningVoor('chiara@nextgenmedia.be', 'nextgenmedia')!.email, 'chiara@nextgenmedia.be')
+  assert.equal(handtekeningVoor('chiara@nextgenmedia.be', 'agency')!.email, null)
+  // Chiara heeft geen LinkedIn: geen icoon in de handtekening
+  assert.ok(!handtekeningHtml(chiaraSol).includes('LinkedIn'))
+})
+
+test('Onbekenden en geen login: geen handtekening, de mail blijft zoals ze was', () => {
+  assert.equal(handtekeningVoor('jonathan@nextgensolutions.be', 'nextgensolutions'), null)
   assert.equal(handtekeningVoor(null, 'nextgenmedia'), null)
   assert.equal(handtekeningVoor('', 'nextgenmedia'), null)
+})
+
+test('Automatische meetingmails eindigen op "Tot dan," met naam en bedrijf: de groet blijft, de naam zit in de handtekening', () => {
+  assert.deepEqual(splitsAfsluiter('Beste Wim,\n\nTot morgen om 10:00.\n\nTot dan,\nChiara Walmagh\nNextGenMedia'), { tekst: 'Beste Wim,\n\nTot morgen om 10:00.', groet: 'Tot dan,' })
 })
 
 test('afsluiter: groet blijft, naam en bedrijf eronder gaan weg', () => {
