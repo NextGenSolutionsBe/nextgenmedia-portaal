@@ -1,9 +1,11 @@
 // E-mailhandtekening per persoon en per huisstijl (16 dec 2026, op vraag).
 // Wie een mail verstuurt vanuit de app krijgt zijn eigen handtekening onder de mail,
 // in de huisstijl die gekozen is: NextGenMedia = die van Media, NextGenSolutions =
-// die van Solutions. Enkel wie hier staat krijgt een handtekening (nu Bram); voor
-// de anderen blijft de mail zoals ze was. De afbeeldingen staan in
-// public/handtekeningen/<persoon>/<merk>/ (uit de aangeleverde handtekeningen, nooit natekenen).
+// die van Solutions. Enkel wie hier staat krijgt een handtekening (Bram, Marco en
+// Chiara); voor de anderen blijft de mail zoals ze was. De afbeeldingen staan in
+// public/handtekeningen/<persoon>/<merk>/ (uit de aangeleverde handtekeningen, nooit
+// natekenen). Het logo is een geanimeerde GIF die blijft herhalen; het eerste beeld is
+// het volledige logo, dus wie geen animatie toont (Outlook op Windows) ziet gewoon het logo.
 import type { MailMerk } from './merk-mail'
 
 export type HandtekeningMerk = MailMerk | 'agency'
@@ -31,41 +33,52 @@ export type Handtekening = {
 const BASIS = 'https://app.nextgenmedia.be/handtekeningen'
 const map = (m: HandtekeningMerk) => (m === 'nextgenmedia' ? 'media' : m === 'nextgensolutions' ? 'solutions' : 'agency')
 
-type Persoon = Pick<Handtekening, 'voornaam' | 'achternaam' | 'functie' | 'telefoon' | 'telefoonLink' | 'linkedin' | 'adresRegels'> & { map: string }
-type MerkDeel = Pick<Handtekening, 'naam' | 'website' | 'websiteLabel' | 'email' | 'kleur' | 'websiteKleur'>
+type Persoon = Pick<Handtekening, 'voornaam' | 'achternaam' | 'functie' | 'telefoon' | 'telefoonLink' | 'linkedin'> & {
+  map: string
+  /** Het e-mailadres onder de telefoon, per merk (Agency heeft er geen). */
+  email: Record<HandtekeningMerk, string | null>
+}
+type MerkDeel = Pick<Handtekening, 'naam' | 'website' | 'websiteLabel' | 'kleur' | 'websiteKleur'>
 
-const BRAM: Persoon = {
-  map: 'bram',
-  voornaam: 'Bram',
-  achternaam: 'Reinquin',
-  functie: 'Zaakvoerder · Strategie & marketing',
-  telefoon: '+32 469 66 99 19',
-  telefoonLink: '+32469669919',
-  linkedin: 'https://www.linkedin.com/in/bram-reinquin-279849275/',
-  adresRegels: ['Corda Campus, Hal A', 'Kempische Steenweg 303', '3500 Hasselt - België'],
+const ADRES = ['Corda Campus, Hal A', 'Kempische Steenweg 303', '3500 Hasselt - België']
+
+/** Wat per merk hetzelfde is voor iedereen (kleuren, website, naam). */
+const MERKEN: Record<HandtekeningMerk, MerkDeel> = {
+  nextgenmedia: { naam: 'NextGenMedia', website: 'https://nextgenmedia.be', websiteLabel: 'NEXTGENMEDIA.BE', kleur: '#0c2b1e', websiteKleur: '#0c2b1e' },
+  nextgensolutions: { naam: 'NextGenSolutions', website: 'https://www.nextgensolutions.be', websiteLabel: 'NEXTGENSOLUTIONS.BE', kleur: '#0a0a0a', websiteKleur: '#2350f5' },
+  agency: { naam: 'NextGen Agency', website: 'https://www.nextgenagency.be', websiteLabel: 'NEXTGENAGENCY.BE', kleur: '#0f0f0f', websiteKleur: '#0f0f0f' },
 }
 
-/** Per persoon (op het e-mailadres van de login) en per merk. Marco en Chiara volgen later. */
-const PERSONEN: Record<string, { persoon: Persoon; merken: Partial<Record<HandtekeningMerk, MerkDeel>> }> = {
+/** Per persoon, op het e-mailadres van de login. */
+const PERSONEN: Record<string, Persoon> = {
   'bram@nextgenmedia.be': {
-    persoon: BRAM,
-    merken: {
-      nextgenmedia: { naam: 'NextGenMedia', website: 'https://nextgenmedia.be', websiteLabel: 'NEXTGENMEDIA.BE', email: 'info@nextgenmedia.be', kleur: '#0c2b1e', websiteKleur: '#0c2b1e' },
-      nextgensolutions: { naam: 'NextGenSolutions', website: 'https://www.nextgensolutions.be', websiteLabel: 'NEXTGENSOLUTIONS.BE', email: 'info@nextgensolutions.be', kleur: '#0a0a0a', websiteKleur: '#2350f5' },
-      agency: { naam: 'NextGen Agency', website: 'https://www.nextgenagency.be', websiteLabel: 'NEXTGENAGENCY.BE', email: null, kleur: '#0f0f0f', websiteKleur: '#0f0f0f' },
-    },
+    map: 'bram', voornaam: 'Bram', achternaam: 'Reinquin', functie: 'Zaakvoerder · Strategie & marketing',
+    telefoon: '+32 469 66 99 19', telefoonLink: '+32469669919',
+    linkedin: 'https://www.linkedin.com/in/bram-reinquin-279849275/',
+    email: { nextgenmedia: 'info@nextgenmedia.be', nextgensolutions: 'info@nextgensolutions.be', agency: null },
+  },
+  'marco@nextgenmedia.be': {
+    map: 'marco', voornaam: 'Marco', achternaam: 'Castermans', functie: 'Zaakvoerder · Websites & verkoop',
+    telefoon: '+32 468 49 33 76', telefoonLink: '+32468493376',
+    linkedin: 'https://www.linkedin.com/in/marco-castermans/',
+    email: { nextgenmedia: 'marco@nextgenmedia.be', nextgensolutions: 'info@nextgensolutions.be', agency: null },
+  },
+  'chiara@nextgenmedia.be': {
+    map: 'chiara', voornaam: 'Chiara', achternaam: 'Walmagh', functie: 'Zaakvoerder · Content & planning',
+    telefoon: '+32 493 47 42 63', telefoonLink: '+32493474263',
+    linkedin: null,
+    email: { nextgenmedia: 'chiara@nextgenmedia.be', nextgensolutions: 'info@nextgensolutions.be', agency: null },
   },
 }
 
 /** De handtekening van wie verstuurt (e-mailadres van de login) in deze huisstijl, of null. */
 export function handtekeningVoor(email: string | null | undefined, merk: HandtekeningMerk | null | undefined): Handtekening | null {
   const p = PERSONEN[(email ?? '').trim().toLowerCase()]
+  if (!p) return null
   const m: HandtekeningMerk = merk === 'nextgensolutions' || merk === 'agency' ? merk : 'nextgenmedia'
-  const d = p?.merken[m]
-  if (!p || !d) return null
-  const { map: persoonMap, ...persoon } = p.persoon
+  const { map: persoonMap, email: adressen, ...persoon } = p
   const pad = `${BASIS}/${persoonMap}/${map(m)}`
-  return { ...persoon, ...d, logo: `${pad}/logo.gif`, foto: `${pad}/foto.png`, linkedinIcoon: `${pad}/li.png` }
+  return { ...persoon, ...MERKEN[m], adresRegels: ADRES, email: adressen[m], logo: `${pad}/logo.gif`, foto: `${pad}/foto.png`, linkedinIcoon: `${pad}/li.png` }
 }
 
 /** De groet die de handtekening opent als de tekst er zelf geen heeft. */

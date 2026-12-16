@@ -6,6 +6,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { sendEmail, sendEmailMetAfzenderTerugval, baseUrl, EMAIL_FROM, resendKeyFor } from '@/lib/email'
 import { defaultFromFor } from '@/lib/sales/pipelines'
 import { buildEmailHtml } from '@/lib/email-html'
+import { handtekeningVoor } from '@/lib/mail-handtekening'
 import {
   maakMeetingEvent, haalMeetingEvent, werkMeetingEventBij, annuleerMeetingEvent, controleerAgenda, AgendaNietGekoppeld, type MeetingEvent,
 } from '@/lib/sales/google-calendar'
@@ -315,8 +316,9 @@ export function bouwHerinnering(m: MeetingRij, ontvangers: Persoon[]) {
     beschrijving: m.beschrijving, organisator_naam: m.organisator_naam, organisator_email: m.organisator_email, ontvangers, tijdzone: m.tijdzone,
     locatie: m.vorm === 'locatie' ? m.locatie ?? null : null, afzender: m.bedrijf === 'nextgensolutions' ? 'NextGenSolutions' : 'NextGenMedia',
   })
-  // Huisstijl van het bedrijf van de meeting, zoals de uitnodiging (9 dec 2026).
-  return { ...mail, html: buildEmailHtml({ bodyText: mail.tekst, ctaText: mail.ctaTekst, ctaLink: mail.ctaLink, merk: m.bedrijf === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia' }) }
+  // Huisstijl van het bedrijf van de meeting, zoals de uitnodiging (9 dec 2026), met de handtekening van de organisator.
+  const merk = m.bedrijf === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia'
+  return { ...mail, html: buildEmailHtml({ bodyText: mail.tekst, ctaText: mail.ctaTekst, ctaLink: mail.ctaLink, merk, handtekening: handtekeningVoor(m.organisator_email, merk) }) }
 }
 
 /** Een 'bezig' die langer duurt, is een verzending die halverwege stopte. */
@@ -485,7 +487,8 @@ async function verstuurAfspraakHerinnering(admin: Admin, r: HerinneringRij, zet:
     ontvangers, afzender: merkNaam, locatie: a.meet_url ? null : a.adres,
   })
   await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven
-  const html = buildEmailHtml({ bodyText: mail.tekst, ctaText: mail.ctaTekst, ctaLink: mail.ctaLink, merk: mailMerkVan(merk?.key) })
+  // Met de handtekening van wie de afspraak heeft (de handtekening van de agenda).
+  const html = buildEmailHtml({ bodyText: mail.tekst, ctaText: mail.ctaTekst, ctaLink: mail.ctaLink, merk: mailMerkVan(merk?.key), handtekening: handtekeningVoor((agenda as { signature_email?: string | null } | null)?.signature_email, mailMerkVan(merk?.key)) })
   const from = merk?.reminder_from || defaultFromFor(merk?.key) || EMAIL_FROM
   // NextGenSolutions: zolang dat domein niet geverifieerd is bij Resend, vertrekt
   // de mail van het hoofdadres met de merknaam en het merkadres als antwoordadres.
