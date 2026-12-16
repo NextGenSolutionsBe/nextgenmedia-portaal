@@ -8,7 +8,7 @@ import { safeMessage } from '@/lib/api-error'
 import { controleerLijstNaam, controleerLead, isBelBedrijf, isDag, leesUur, brusselDag, isDubbelRef, type NieuweLead } from '@/lib/bellijsten/model'
 import {
   BelFout, wieBenIk, laadLijsten, laadLijst, laadLijstRij, laadLead, laadLeadVoorFocus, notitiesVan, maakLijst, wijzigLijst, verwijderLijst,
-  controleerImport, importeer, nietOpgenomen, geenInteresse, terugInLijst, terugbellen, naAfspraak, notitie, wijzigLead, weghalen, ongedaan,
+  controleerImport, importeer, nietOpgenomen, geenInteresse, terugInLijst, terugbellen, naAfspraak, afspraakAndereWeg, notitie, wijzigLead, weghalen, ongedaan,
   geenDubbel, welDubbel, klokStand, klokStart, klokStop, archiveer,
 } from '@/lib/bellijsten/server'
 import { belMailContext, verstuurBelMail } from '@/lib/bellijsten/mail-server'
@@ -37,6 +37,7 @@ const MAX_RIJEN = 1000
  *  POST { actie: 'controle', lijst_id, leads }  → mogelijke dubbels vóór het importeren (niets bewaard)
  *  POST { actie: 'import', lijst_id, leads, zonder_dubbels }
  *  POST { actie: 'archiveer' | 'uit_archief', ids }  → blijft bestaan en telt als duplicaat
+ *  POST { actie: 'afspraak_andere_weg', id, bedrijf, uitleg?, kaart? }  → op Afspraak zonder meeting, telt als afspraak gezet
  *  POST { actie: 'niet_opgenomen' | 'geen_interesse' | 'terugbellen' | 'afspraak' | 'terug' | 'notitie' | 'wijzig' | 'weghalen' | 'herstel' | 'ongedaan', id, ... }
  */
 export async function GET(req: NextRequest) {
@@ -229,6 +230,16 @@ export async function POST(req: NextRequest) {
       if (vast && gekozen !== vast) return NextResponse.json({ error: 'Kies je eigen bedrijf.' }, { status: 403 })
       const r = await naAfspraak(admin, lead.id, meetingId, ik, vast, gekozen, b.kaart !== false)
       if (!r.al) await logAudit({ action: 'bellijst.afspraak', entityType: 'bellijst', entityId: lead.id, summary: `Afspraak gezet met ${lead.naam}${r.nieuweKaart ? ' (nieuwe kaart in de Pipeline)' : ''}`, actorUserId: p.userId, actorEmail: p.email, metadata: { meeting_id: meetingId, opdracht_id: r.opdrachtId }, ...meta })
+      return NextResponse.json({ ok: true, ...r })
+    }
+    // Afspraak ingepland via een andere weg (later teruggebeld, WhatsApp …): telt als afspraak gezet, zonder meeting.
+    if (actie === 'afspraak_andere_weg') {
+      const gekozen = isBelBedrijf(b.bedrijf) ? b.bedrijf : null
+      if (!gekozen) return NextResponse.json({ error: 'Kies of de afspraak voor NextGenMedia of NextGenSolutions is.' }, { status: 400 })
+      if (vast && gekozen !== vast) return NextResponse.json({ error: 'Kies je eigen bedrijf.' }, { status: 403 })
+      const uitleg = String(b.uitleg ?? '').trim().slice(0, 2000) || null
+      const r = await afspraakAndereWeg(admin, lead.id, ik, vast, gekozen, b.kaart !== false, uitleg)
+      if (!r.al) await logAudit({ action: 'bellijst.afspraak', entityType: 'bellijst', entityId: lead.id, summary: `Afspraak via een andere weg met ${lead.naam}${r.nieuweKaart ? ' (nieuwe kaart in de Pipeline)' : ''}`, actorUserId: p.userId, actorEmail: p.email, metadata: { via: 'andere_weg', opdracht_id: r.opdrachtId }, ...meta })
       return NextResponse.json({ ok: true, ...r })
     }
     if (actie === 'notitie') {
