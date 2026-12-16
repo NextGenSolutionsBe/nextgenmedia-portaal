@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import dynamic from 'next/dynamic'
 import { toast } from 'sonner'
 import {
   ChevronLeft, ChevronRight, ChevronDown, Loader2, Plus, Printer, PanelLeft, Search, Building2, Eye, EyeOff, Mail, X, Users, List as ListIcon, Maximize2, Minimize2, Check, Mic, MoonStar,
@@ -28,6 +29,9 @@ import { ItemVenster, KlantLijst, voorladen } from './item-venster'
 import { LijstWeergave, wanneer } from './lijst'
 import { DocWeergave } from './doc'
 import { NieuwVenster, AfgevinktPaneel, PrullenbakPaneel, MailPaneel, InstellingenPaneel } from './extra'
+
+// Terugbeltaak uit een bellijst: focus mode pas laden als je hem opent.
+const BelTaakFocus = dynamic(() => import('@/app/admin/bellijsten/taak-focus').then((m) => m.BelTaakFocus), { ssr: false, loading: () => null })
 import { LijstKiezer } from './lijst-kiezer'
 import { InspreekVenster } from './inspreken'
 import { DagAfsluiten } from './dag-afsluiten'
@@ -62,7 +66,8 @@ type MeetingVenster =
 type BelAfspraak = {
   lead: { id: string; naam: string; contactpersoon: string | null; email: string | null; adres: string | null; gemeente: string | null }
   bedrijf: 'nextgenmedia' | 'nextgensolutions'
-  terug: string
+  /** Waar je daarna naartoe gaat; null = vanuit een terugbeltaak in de agenda zelf: je blijft hier. */
+  terug: string | null
 }
 /** Enkel terug naar een pagina van de app zelf (nooit een ander adres). */
 const veiligTerug = (v: string | null) => (v && v.startsWith('/') && !v.startsWith('//') && !v.includes('\\') ? v : '/admin/bellijsten')
@@ -129,6 +134,8 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
   const [bel, setBel] = useState<BelAfspraak | null>(null)
   // Na het inplannen (en eventueel de mail): terug naar de bellijst.
   const belKlaar = useRef(false)
+  // Terugbeltaak uit een bellijst: focus mode voor die lead (16 dec 2026).
+  const [belTaak, setBelTaak] = useState<string | null>(null)
   // Een shoot uit de Shoot planner, geopend in de agenda (afvinken en wie erbij is).
   const [shootOpen, setShootOpen] = useState<Item | null>(null)
   const [opties, setOpties] = useState<Opties | null>(null)
@@ -452,7 +459,12 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
     laadOpties()
     setMv({ soort: 'plan', wat: 'afspraak', m: m.heelDag ? { ...m, heelDag: false, vanMin: 600, totMin: 660 } : m, bel: true })
   }
-  const terugNaarBellijst = () => { if (bel) router.push(bel.terug) }
+  const terugNaarBellijst = () => {
+    if (!bel) return
+    if (bel.terug) { router.push(bel.terug); return }
+    // Vanuit een terugbeltaak: hier blijven, de agenda toont de nieuwe afspraak.
+    setBel(null); belKlaar.current = false; laadItems()
+  }
 
   // Afspraken vanuit de agenda (3 dec 2026): een lijst (kleur) en wie van ons erbij is, zoals bij een taak.
   const standaardLijst = !boom ? null : keuze?.soort === 'lijst' ? keuze.id : keuze?.soort === 'map' ? boom.lijsten.find((l) => l.map_id === keuze.id)?.id ?? null : (bedrijfW !== 'alles' ? boom.bedrijfLijsten?.[bedrijfW] ?? null : null)
@@ -726,7 +738,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
             <div className="text-sm font-semibold truncate">Afspraak met {bel.lead.naam} · {bel.bedrijf === 'nextgensolutions' ? 'NextGenSolutions' : 'NextGenMedia'}</div>
             <div className="text-xs text-gray-600">Klik of sleep op een vrij moment in de agenda. Week of maand kies je bovenaan.</div>
           </div>
-          <button type="button" onClick={terugNaarBellijst} className={`btn-secondary !py-1.5 !px-3 text-xs ${focusRing}`}>Terug naar de bellijst</button>
+          <button type="button" onClick={terugNaarBellijst} className={`btn-secondary !py-1.5 !px-3 text-xs ${focusRing}`}>{bel.terug ? 'Terug naar de bellijst' : 'Annuleren'}</button>
         </div>
       )}
 
@@ -734,6 +746,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
       {openItem && (
         <ItemVenster key={openItem} id={openItem} boom={boom} voorlopig={voorlopig?.id === openItem ? voorlopig : null} onSluit={() => setOpenItem(null)} onOpen={(id) => setOpenItem(id)}
           magMeeting={boom.meetings}
+          onBellijst={(leadId) => { setOpenItem(null); setBelTaak(leadId) }}
           onOmzetten={(naar, item) => {
             // Contentshoot: naar de Shoot planner met dag, uur, lijst en wie; de taak wordt pas afgevinkt als de shoot er is.
             if (naar === 'shoot') {
@@ -750,6 +763,16 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
           onDoc={(id) => { setOpenItem(null); setKeuze({ soort: 'doc', id }) }}
           onGewijzigd={() => { if (modus === 'lijst') laadLijst(); else laadItems() }}
           onVerwijderd={(id) => { setOpenItem(null); setItems((l) => l?.filter((x) => x.id !== id) ?? null); setLijstItems((l) => l?.filter((x) => x.id !== id) ?? null) }} />
+      )}
+      {belTaak && (
+        <BelTaakFocus leadId={belTaak}
+          onSluit={(veranderd) => { setBelTaak(null); if (veranderd) { if (modus === 'lijst') laadLijst(); else laadItems() } }}
+          onAgenda={(lead, bedrijf) => {
+            // Afspraak vastleggen: hier in de agenda een vrij moment kiezen, zoals vanuit de bellijst.
+            setBelTaak(null)
+            if (modus === 'planning' || modus === 'lijst') setModus(window.innerWidth < 768 ? 'dag' : 'week')
+            setBel({ lead: { id: lead.id, naam: lead.naam, contactpersoon: lead.contactpersoon, email: lead.email, adres: lead.adres, gemeente: lead.gemeente }, bedrijf, terug: null })
+          }} />
       )}
       {bestandenOpen && plek && titelKeuze && (
         <BestandenVenster plek={plek} naam={titelKeuze[titelKeuze.length - 1]} boom={boom} onSluit={() => setBestandenOpen(false)} onVernieuw={laadBoom} />

@@ -316,6 +316,23 @@ export async function laadLead(admin: Admin, id: string, vast: string | null): P
   return { ...lead, gebeld_aantal: Number(lead.gebeld_aantal ?? 0), lijst }
 }
 
+/**
+ * Eén lead zoals focus mode hem toont (met mogelijke dubbels), voor een
+ * terugbeltaak in de agenda: daar log je de uitkomst zoals in de bellijst.
+ */
+export async function laadLeadVoorFocus(admin: Admin, id: string, vast: string | null): Promise<{ lijst: BelLijst; lead: LeadMetDubbels; agendaLijsten: AgendaLijsten }> {
+  const { lijst, ...lead } = await laadLead(admin, id, vast)
+  if (!lijst) throw new BelFout('Deze lead hoort bij geen bellijst.', 404)
+  const s = sleutelsVan(lead as never)
+  const [ctx, media, solutions] = await Promise.all([
+    maakContext(admin, [{ id: lead.id, naam: lead.naam, s }], lijst.id, [s], null),
+    lijstVoor(admin as never, 'nextgenmedia' as LijstSoort).catch(() => null),
+    lijstVoor(admin as never, 'nextgensolutions' as LijstSoort).catch(() => null),
+  ])
+  const dubbels = dubbelsVan(ctx, { id: lead.id, s, client_id: lead.client_id, opdracht_id: lead.opdracht_id, geen_dubbel: lead.geen_dubbel })
+  return { lijst, lead: { ...lead, dubbels }, agendaLijsten: { nextgenmedia: media, nextgensolutions: solutions } }
+}
+
 export async function notitiesVan(admin: Admin, leadId: string) {
   const { data } = await admin.from('abm_notities').select('id, soort, uitkomst, tekst, door, created_at').eq('abm_id', leadId).order('created_at', { ascending: false }).limit(200)
   return (data ?? []) as { id: string; soort: string; uitkomst: string | null; tekst: string | null; door: string | null; created_at: string }[]
