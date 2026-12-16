@@ -2,10 +2,10 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { CalendarCheck, Clock, Euro, Loader2, Percent, Phone, PhoneOff, Trophy } from 'lucide-react'
+import { CalendarCheck, CalendarDays, Clock, Euro, Loader2, Percent, Phone, PhoneCall, PhoneOff, Trophy, X } from 'lucide-react'
 import { duurTekst } from '@/lib/bellijsten/model'
 import type { StatsAntwoord } from '@/lib/bellijsten/server'
-import type { Ranglijst, RanglijstSoort, OmzetCollega, OmzetRij } from '@/lib/bellijsten/stats'
+import type { Ranglijst, RanglijstSoort, OmzetCollega, OmzetRij, StatDetail, DetailRij, PersoonCijfers, GeclosedKlant } from '@/lib/bellijsten/stats'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { cn } from '@/lib/utils'
 
@@ -27,6 +27,11 @@ export function StatistiekenClient() {
   const [data, setData] = useState<StatsAntwoord | null>(null)
   const [laden, setLaden] = useState(true)
   const [fout, setFout] = useState<string | null>(null)
+  // Welke tegel open staat, en de rijen erachter (pas geladen bij de eerste klik, per periode en persoon).
+  const [open, setOpen] = useState<TegelSoort | null>(null)
+  const [detail, setDetail] = useState<{ sleutel: string; d: StatDetail } | null>(null)
+  const [detailLaden, setDetailLaden] = useState(false)
+  const detailSleutel = `${jaar ?? ''}|${maand}|${persoon}`
 
   const laad = useCallback(() => {
     setLaden(true)
@@ -41,6 +46,21 @@ export function StatistiekenClient() {
   }, [jaar, maand, persoon])
   useEffect(() => { laad() }, [laad])
 
+  const nodigDetail = open === 'afspraken' || open === 'geenhit' || open === 'terugbellen'
+  useEffect(() => {
+    if (!nodigDetail || !jaar || detail?.sleutel === detailSleutel) return
+    let weg = false
+    setDetailLaden(true)
+    const q = new URLSearchParams({ maand: String(maand), jaar: String(jaar), detail: '1' })
+    if (persoon) q.set('persoon', persoon)
+    fetch(`/api/admin/verkoopstatistieken?${q}`, { cache: 'no-store' })
+      .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Laden lukte niet.'); return j as StatsAntwoord })
+      .then((d) => { if (!weg && d.detail) setDetail({ sleutel: detailSleutel, d: d.detail }) })
+      .catch(() => { /* het paneel zegt dat het niet lukte */ })
+      .finally(() => { if (!weg) setDetailLaden(false) })
+    return () => { weg = true }
+  }, [nodigDetail, jaar, maand, persoon, detailSleutel, detail?.sleutel])
+
   const t = data?.totaal
   const periode = data?.periode ?? ''
   const metGeld = data?.waardePerPersoon !== null && data?.waardePerPersoon !== undefined
@@ -48,6 +68,8 @@ export function StatistiekenClient() {
   const gekozenNaam = persoon ? data?.personen.find((p) => p.sleutel === persoon)?.naam ?? '' : ''
   const voornaam = gekozenNaam.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
   const isGekozen = (r: { sleutel: string; naam: string }) => !!persoon && (r.sleutel === persoon || (!!voornaam && r.naam.trim().split(/\s+/)[0]?.toLowerCase() === voornaam))
+  // Wie nu nog teruggebeld moet worden (los van de periode): de som per persoon.
+  const terug = (data?.perPersoon ?? []).reduce((a, p) => ({ aantal: a.aantal + p.openTerugbellen, teLaat: a.teLaat + p.teLaat }), { aantal: 0, teLaat: 0 })
 
   return (
     <div className="space-y-5 animate-fade-in">
@@ -87,13 +109,19 @@ export function StatistiekenClient() {
       {data && data.omzet && tab === 'omzet' && <OmzetTab omzet={data.omzet} periode={periode} isGekozen={isGekozen} persoon={gekozenNaam} />}
       {data && t && (tab === 'overzicht' || !data.omzet) && (
         <>
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-            <Tegel icoon={Clock} titel="Uren gebeld" periode={periode} cijfer={duurTekst(t.seconden)} sub="met de belklok" />
-            <Tegel icoon={Phone} titel="Cold calls" periode={periode} cijfer={String(t.belletjes)} sub={`${t.terugbellen} later terugbellen · ${t.nietOpgenomen} niet opgenomen (telt niet)`} />
-            <Tegel icoon={CalendarCheck} titel="Afspraken gezet" periode={periode} cijfer={String(t.afspraken)} sub="ingepland in de agenda" />
-            <Tegel icoon={PhoneOff} titel="Geen hit" periode={periode} cijfer={String(t.geenHit)} sub={`${t.geenInteresse} geen interesse · ${t.verloren} afspraak zonder resultaat`} />
-            <Tegel icoon={Trophy} titel="Geclosed" periode={periode} cijfer={String(t.gewonnen)} sub={`contract getekend · ${t.lopend} lopen nog`} />
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
+            <Tegel icoon={Clock} titel="Uren gebeld" periode={periode} cijfer={duurTekst(t.seconden)} sub="met de belklok" actief={open === 'uren'} onKlik={() => setOpen(open === 'uren' ? null : 'uren')} />
+            <Tegel icoon={Phone} titel="Cold calls" periode={periode} cijfer={String(t.belletjes)} sub={`${t.terugbellen} later terugbellen · ${t.nietOpgenomen} niet opgenomen (telt niet)`} actief={open === 'calls'} onKlik={() => setOpen(open === 'calls' ? null : 'calls')} />
+            <Tegel icoon={CalendarCheck} titel="Afspraken gezet" periode={periode} cijfer={String(t.afspraken)} sub="ingepland in de agenda" actief={open === 'afspraken'} onKlik={() => setOpen(open === 'afspraken' ? null : 'afspraken')} />
+            <Tegel icoon={PhoneOff} titel="Geen hit" periode={periode} cijfer={String(t.geenHit)} sub={`${t.geenInteresse} geen interesse · ${t.verloren} afspraak zonder resultaat`} actief={open === 'geenhit'} onKlik={() => setOpen(open === 'geenhit' ? null : 'geenhit')} />
+            <Tegel icoon={Trophy} titel="Geclosed" periode={periode} cijfer={String(t.gewonnen)} sub={`contract getekend · ${t.lopend} lopen nog`} actief={open === 'geclosed'} onKlik={() => setOpen(open === 'geclosed' ? null : 'geclosed')} />
+            <Tegel icoon={PhoneCall} titel="Terugbellen" periode="nu" cijfer={String(terug.aantal)} sub={terug.teLaat ? `${terug.teLaat} te laat · nog terug te bellen` : 'nog terug te bellen'} actief={open === 'terugbellen'} onKlik={() => setOpen(open === 'terugbellen' ? null : 'terugbellen')} />
           </div>
+
+          {open && (
+            <DetailPaneel soort={open} periode={periode} perPersoon={data.perPersoon} geclosed={data.geclosed}
+              detail={detail?.sleutel === detailSleutel ? detail.d : null} laden={detailLaden} onSluit={() => setOpen(null)} />
+          )}
 
           <div className="card-base grid grid-cols-2 sm:grid-cols-3 gap-4">
             <Ratio titel="Closing rate" waarde={pct(t.closingRate)} uitleg="geclosed van de afspraken" />
@@ -179,17 +207,170 @@ export function StatistiekenClient() {
   )
 }
 
-function Tegel({ icoon: Icoon, titel, periode, cijfer, sub }: { icoon: React.ElementType; titel: string; periode: string; cijfer: string; sub?: string }) {
-  return (
-    <div className="tegel">
+function Tegel({ icoon: Icoon, titel, periode, cijfer, sub, actief, onKlik }: { icoon: React.ElementType; titel: string; periode: string; cijfer: string; sub?: string; actief?: boolean; onKlik?: () => void }) {
+  const inhoud = (
+    <>
       <div className="tegel-kop">
         <span className="icoon-chip"><Icoon className="h-4 w-4" /></span>
         <span className="tegel-titel">{titel}</span>
-        <span className="tegel-periode hidden xl:inline">{periode}</span>
+        <span className="tegel-periode hidden 2xl:inline">{periode}</span>
       </div>
       <div className="tegel-cijfer whitespace-nowrap !text-lg sm:!text-[26px]">{cijfer}</div>
       {sub && <div className={cn('text-xs text-gray-500 -mt-1 leading-snug')}>{sub}</div>}
+    </>
+  )
+  if (!onKlik) return <div className="tegel">{inhoud}</div>
+  return (
+    <button type="button" onClick={onKlik} aria-expanded={!!actief} title="Klik voor wie en wat"
+      className={cn('tegel text-left w-full transition-shadow hover:shadow-md', actief && 'ring-2 ring-gray-900')}>{inhoud}</button>
+  )
+}
+
+type TegelSoort = 'uren' | 'calls' | 'afspraken' | 'geenhit' | 'geclosed' | 'terugbellen'
+
+const TITELS: Record<TegelSoort, string> = {
+  uren: 'Uren gebeld per persoon', calls: 'Cold calls per persoon', afspraken: 'Afspraken gezet', geenhit: 'Geen hit', geclosed: 'Geclosed', terugbellen: 'Nog terug te bellen',
+}
+const leadLink = (r: Pick<DetailRij, 'leadId' | 'lijstId'>) => `/admin/bellijsten?lijst=${r.lijstId ?? ''}&lead=${r.leadId}`
+const dagUur = (d: string, uur: string | null) => `${new Date(`${d}T12:00:00Z`).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' }).replace('.', '')}${uur ? ` ${uur.slice(0, 5)}` : ''}`
+
+/** Hoeveel per persoon, meeste eerst. */
+function PerWie({ rijen, extra }: { rijen: { wie: string }[]; extra?: (wie: string) => string | null }) {
+  const per = new Map<string, number>()
+  for (const r of rijen) per.set(r.wie, (per.get(r.wie) ?? 0) + 1)
+  const lijst = [...per].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  if (!lijst.length) return null
+  return (
+    <div className="flex flex-wrap gap-2">
+      {lijst.map(([wie, n]) => (
+        <span key={wie} className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white pl-1 pr-2.5 py-0.5 text-sm">
+          <PersoonFoto naam={wie} maat={20} />{wie}<b className="tabular-nums">{n}</b>{extra?.(wie) && <span className="text-xs text-red-600">{extra(wie)}</span>}
+        </span>
+      ))}
     </div>
+  )
+}
+
+/** Wat achter een tegel zit: per persoon, en de leads zelf met een link naar de bellijst. */
+function DetailPaneel({ soort, periode, perPersoon, geclosed, detail, laden, onSluit }: {
+  soort: TegelSoort; periode: string; perPersoon: PersoonCijfers[]; geclosed: GeclosedKlant[]; detail: StatDetail | null; laden: boolean; onSluit: () => void
+}) {
+  const leeg = (t: string) => <div className="text-sm text-gray-500 py-3">{t}</div>
+  let inhoud: React.ReactNode
+  if (soort === 'uren' || soort === 'calls') {
+    const rij = perPersoon.filter((p) => (soort === 'uren' ? p.seconden : p.belletjes + p.nietOpgenomen) > 0)
+      .sort((a, b) => (soort === 'uren' ? b.seconden - a.seconden : b.belletjes - a.belletjes) || a.naam.localeCompare(b.naam))
+    const max = Math.max(1, ...rij.map((p) => (soort === 'uren' ? p.seconden : p.belletjes)))
+    inhoud = !rij.length ? leeg(`Nog niets in ${periode}.`) : (
+      <ol className="space-y-3">
+        {rij.map((p, i) => {
+          const w = soort === 'uren' ? p.seconden : p.belletjes
+          return (
+            <li key={p.sleutel} className="flex items-center gap-3">
+              <span className="w-5 text-right text-xs text-gray-400 tabular-nums">{i + 1}</span><PersoonFoto naam={p.naam} maat={28} />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-medium truncate">{p.naam}</span>
+                  <span className="font-semibold tabular-nums whitespace-nowrap">{soort === 'uren' ? duurTekst(p.seconden) : `${p.belletjes} cold calls`}</span>
+                </div>
+                <div className="mt-1 h-1.5 rounded-full bg-gray-100 overflow-hidden"><div className="h-full rounded-full bg-gray-900" style={{ width: `${Math.max(2, (w / max) * 100)}%` }} /></div>
+                {soort === 'calls' && <div className="text-[11px] text-gray-500 mt-0.5">{p.afspraken} afspraak · {p.terugbellen} later terugbellen · {p.geenInteresse} geen interesse · {p.nietOpgenomen} niet opgenomen (telt niet)</div>}
+              </div>
+            </li>
+          )
+        })}
+      </ol>
+    )
+  } else if (soort === 'geclosed') {
+    inhoud = !geclosed.length ? leeg(`Nog geen klanten uit afspraken van ${periode}.`) : (
+      <div className="space-y-3">
+        <PerWie rijen={geclosed.map((g) => ({ wie: g.closer ?? 'Onbekend' }))} />
+        <ul className="divide-y divide-gray-100">
+          {geclosed.map((g) => (
+            <li key={g.kaartId} className="py-2 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm">
+              <Link href={g.clientId ? `/admin/clients/${g.clientId}` : `/admin/opdrachten?opdracht=${g.kaartId}`} className="font-medium hover:underline">{g.klant}</Link>
+              <span className="text-gray-600">geclosed door <b className="font-medium text-gray-900">{g.closer ?? 'onbekend'}</b></span>
+              <span className="text-gray-500">afspraak gezet door {g.setter} op {dag(g.afspraakOp)}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    )
+  } else if (!detail) {
+    inhoud = laden ? <div className="py-6 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div> : leeg('Laden lukte niet. Klik nog eens op de tegel.')
+  } else if (soort === 'afspraken') {
+    inhoud = !detail.afspraken.length ? leeg(`Geen afspraken in ${periode}.`) : (
+      <div className="space-y-3">
+        <PerWie rijen={detail.afspraken} />
+        <ul className="divide-y divide-gray-100">
+          {detail.afspraken.map((r) => (
+            <li key={r.leadId} className="py-2 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm">
+              <Link href={leadLink(r)} className="font-medium hover:underline">{r.naam}</Link>
+              <span className="text-gray-600">gezet door <b className="font-medium text-gray-900">{r.wie}</b> op {dag(r.op)}</span>
+              {r.andereWeg && <span className="text-[11px] rounded-full bg-gray-100 px-2 py-0.5 text-gray-600">via een andere weg</span>}
+              <span className={cn('text-[11px] rounded-full px-2 py-0.5', r.uitkomst === 'gewonnen' ? 'bg-emerald-50 text-emerald-700' : r.uitkomst === 'verloren' ? 'bg-red-50 text-red-700' : 'bg-gray-100 text-gray-600')}>
+                {r.uitkomst === 'gewonnen' ? 'Geclosed' : r.uitkomst === 'verloren' ? 'Verloren' : 'Loopt nog'}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    )
+  } else if (soort === 'geenhit') {
+    inhoud = !detail.geenHit.length ? leeg(`Geen enkele geen hit in ${periode}.`) : (
+      <div className="space-y-3">
+        <PerWie rijen={detail.geenHit} />
+        <ul className="divide-y divide-gray-100">
+          {detail.geenHit.map((r, i) => (
+            <li key={`${r.leadId}-${i}`} className="py-2 text-sm">
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                <Link href={leadLink(r)} className="font-medium hover:underline">{r.naam}</Link>
+                <span className="text-gray-600"><b className="font-medium text-gray-900">{r.wie}</b> · {dag(r.op)}</span>
+                <span className={cn('text-[11px] rounded-full px-2 py-0.5', r.soort === 'verloren' ? 'bg-red-50 text-red-700' : 'bg-gray-100 text-gray-600')}>{r.soort === 'verloren' ? 'Afspraak, maar verloren' : 'Geen interesse'}</span>
+              </div>
+              {r.soort === 'geen_interesse' && r.tekst && <div className="text-xs text-gray-500 mt-0.5">{r.tekst}</div>}
+            </li>
+          ))}
+        </ul>
+      </div>
+    )
+  } else {
+    const teLaat = new Map<string, number>()
+    for (const r of detail.terugbellen) if (r.teLaat) teLaat.set(r.wie, (teLaat.get(r.wie) ?? 0) + 1)
+    inhoud = !detail.terugbellen.length ? leeg('Niemand meer om terug te bellen.') : (
+      <div className="space-y-3">
+        <PerWie rijen={detail.terugbellen} extra={(w) => (teLaat.get(w) ? `${teLaat.get(w)} te laat` : null)} />
+        <ul className="divide-y divide-gray-100">
+          {detail.terugbellen.map((r) => (
+            <li key={r.leadId} className="py-2.5 flex flex-col sm:flex-row sm:items-center gap-2">
+              <div className="min-w-0 flex-1 text-sm">
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                  <span className={cn('text-xs font-semibold tabular-nums whitespace-nowrap', r.teLaat ? 'text-red-600' : 'text-gray-700')}>{dagUur(r.op, r.uur)}{r.teLaat ? ' · te laat' : ''}</span>
+                  <span className="font-medium">{r.naam}</span>
+                  {r.contact && <span className="text-gray-600">{r.contact}</span>}
+                  {r.telefoon && <a href={`tel:${r.telefoon.replace(/[^\d+]/g, '')}`} className="text-gray-600 hover:text-black tabular-nums">{r.telefoon}</a>}
+                  <span className="text-gray-500 inline-flex items-center gap-1"><PersoonFoto naam={r.wie} maat={16} />{r.wie}</span>
+                </div>
+                {r.tekst && <div className="text-xs text-gray-500 mt-0.5">{r.tekst}</div>}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {r.taakId && <Link href={`/admin/agenda?item=${r.taakId}`} className="btn-secondary text-xs h-8"><CalendarDays className="h-3.5 w-3.5" />In de agenda</Link>}
+                <Link href={leadLink(r)} className="btn-primary text-xs h-8"><Phone className="h-3.5 w-3.5" />Bellen</Link>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+    )
+  }
+  return (
+    <section className="card-base !p-4 space-y-3" aria-label={TITELS[soort]}>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">{TITELS[soort]} <span className="font-normal text-gray-500">· {soort === 'terugbellen' ? 'nu' : periode}</span></h2>
+        <button type="button" onClick={onSluit} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-black" aria-label="Sluiten"><X className="h-4 w-4" /></button>
+      </div>
+      {inhoud}
+    </section>
   )
 }
 

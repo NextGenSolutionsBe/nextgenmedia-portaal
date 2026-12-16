@@ -14,8 +14,8 @@ import {
   type BelLead, type BelLijst, type BelBedrijf, type BelUitkomst, type Dubbel, type NieuweLead, type Sleutels,
 } from './model'
 import {
-  verkoopStats, persoonSleutel, lifetimeWaarden, geclosedeKlanten, kaartUitkomst, omzetPerCollega, ranglijsten,
-  type Ranglijst, type OmzetCollega, type OmzetRij,
+  verkoopStats, persoonSleutel, lifetimeWaarden, geclosedeKlanten, kaartUitkomst, omzetPerCollega, ranglijsten, statDetail, moetTerugbellen,
+  type Ranglijst, type OmzetCollega, type OmzetRij, type StatDetail, type DetailNotitie, type DetailLead,
   type StatLead, type StatNotitie, type Stats, type StatKlok, type GeclosedKlant, type Ltv, type LtvFactuur, type LtvReeks, type LtvMaand,
 } from './stats'
 
@@ -833,6 +833,8 @@ export type StatsAntwoord = Stats & {
   ranglijst: Ranglijst[]
   /** Omzet per collega uit getekende contracten; enkel met recht op de financiën. */
   omzet: { perCollega: OmzetCollega[]; rijen: OmzetRij[]; totaal: number } | null
+  /** Wat achter de tegels zit (afspraken, geen hit, terugbellen); enkel met `detail`. */
+  detail?: StatDetail
 }
 
 /** Klantwaarde over de hele looptijd van deze klanten (zelfde bronnen als Facturen). */
@@ -861,7 +863,7 @@ async function lifetimeVan(admin: Admin, klanten: string[]): Promise<Map<string,
  * uit de belnotities, uren uit de belklok, afspraken en closes uit de
  * Pipeline, klantwaarde uit Facturen (enkel met `metGeld`).
  */
-export async function statistieken(admin: Admin, o: { jaar: number; maand: number; persoon: string | null; vast: string | null; metGeld: boolean }): Promise<StatsAntwoord> {
+export async function statistieken(admin: Admin, o: { jaar: number; maand: number; persoon: string | null; vast: string | null; metGeld: boolean; detail?: boolean }): Promise<StatsAntwoord> {
   const vandaag = brusselDag()
   const { van, tot } = statVenster(o.jaar, o.maand)
   const vanTs = zoneNaarIso(van, '00:00'), totTs = zoneNaarIso(tot, '00:00')
@@ -990,14 +992,69 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
     }
     waardeTotaal = Math.round(waardeTotaal * 100) / 100
   }
+  const detail = o.detail ? await laadDetail(admin, { van, tot, vanTs, totTs, leads, vast: o.vast, kaarten: kaartStatus, vandaag, persoon: o.persoon }) : undefined
   return {
-    ...stats, personen, jaren: statJaren(vandaag), jaar: o.jaar, maand: o.maand, van, tot, start: STAT_START,
+    ...stats, personen, jaren: statJaren(vandaag), jaar: o.jaar, maand: o.maand, van, tot, start: STAT_START, detail,
     maanden: statMaanden(o.jaar), periode: periodeNaam(o.jaar, o.maand),
     geclosed, waardePerPersoon, waardeTotaal, uitkomstLabel: UITKOMST_LABEL,
     ranglijst,
     // Bedragen enkel voor wie de financiën mag zien; het aantal contracten (top closer) voor iedereen hier.
     omzet: o.metGeld ? omzet : null,
   }
+}
+
+/**
+ * De rijen achter de tegels (op vraag, bij een klik): de belletjes met afspraak
+ * of geen interesse van de periode (met hun tekst) en wie nog teruggebeld moet
+ * worden, met naam, contact en telefoon van de lead.
+ */
+async function laadDetail(admin: Admin, v: { van: string; tot: string; vanTs: string; totTs: string; leads: StatLead[]; vast: string | null; kaarten: Map<string, string>; vandaag: string; persoon: string | null }): Promise<StatDetail> {
+  const zichtbaar = new Set(v.leads.map((l) => l.id))
+  const notRuw = v.van < v.tot
+    ? await alle<DetailNotitie>((a, b) => admin.from('abm_notities').select('abm_id, uitkomst, door, door_id, created_at, tekst').in('uitkomst', ['afspraak', 'geen_interesse'])
+      .gte('created_at', v.vanTs).lt('created_at', v.totTs).order('created_at').order('id').range(a, b))
+    : []
+  const notities = v.vast ? notRuw.filter((n) => zichtbaar.has(n.abm_id)) : notRuw
+  const ids = [...new Set([...notities.map((n) => n.abm_id), ...v.leads.filter(moetTerugbellen).map((l) => l.id)])]
+  const leads = new Map<string, DetailLead & { verwijderd_op: string | null }>()
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data } = await admin.from('abm_bedrijven')
+      .select('id, lijst_id, opdracht_id, geen_interesse_op, afspraak_op, meeting_id, opvolgen_op, opvolgen_door, opvolgen_door_id, gearchiveerd_op, verwijderd_op, naam, contactpersoon, telefoon, opvolgen_uur, opvolgen_notitie, terugbel_taak_id')
+      .in('id', ids.slice(i, i + 200))
+    for (const l of (data ?? []) as (DetailLead & { verwijderd_op: string | null })[]) leads.set(l.id, l)
+  }
+  // Een lead die uit de lijst ging (wel een duplicaat) moet niet meer teruggebeld worden; zijn belletjes blijven wel staan.
+  const terug = new Map([...leads].map(([id, l]) => [id, l.verwijderd_op ? { ...l, opvolgen_op: null } : l]))
+  return statDetail({ notities, leads: terug, kaarten: v.kaarten, vandaag: v.vandaag, persoon: v.persoon })
+}
+
+/**
+ * Vangnet: elke lead die nog teruggebeld moet worden, staat als taak in de
+ * agenda van wie moet terugbellen, op de dag van terugbellen (ook een dag die
+ * al voorbij is, bv. uit een import). Een vaste sleutel per lead en dag, dus
+ * nooit dubbel; niets wordt verwijderd, verplaatst of heropend (een taak die
+ * iemand afvinkte, blijft af).
+ */
+export async function zorgVoorTerugbelTaken(admin: Admin, max = 25): Promise<{ gemaakt: number; mislukt: number }> {
+  const { data } = await admin.from('abm_bedrijven').select('id')
+    .is('verwijderd_op', null).is('gearchiveerd_op', null).is('geen_interesse_op', null).is('afspraak_op', null).is('meeting_id', null).is('opdracht_id', null)
+    .not('opvolgen_op', 'is', null).is('terugbel_taak_id', null)
+    .order('opvolgen_op').limit(max)
+  const rijen = (data ?? []) as { id: string }[]
+  if (!rijen.length) return { gemaakt: 0, mislukt: 0 }
+  const personen = await appPersonen(admin as never).catch(() => [] as AppPersoon[])
+  let gemaakt = 0, mislukt = 0
+  for (const { id } of rijen) {
+    try {
+      const lead = await laadLead(admin, id, null)
+      if (!lead.opvolgen_op) continue
+      const persoonId = kiesPersoon(personen, { userId: lead.opvolgen_door_id ?? null, naam: lead.opvolgen_door })
+      const p = persoonId ? personen.find((x) => x.id === persoonId) : null
+      const r = await maakTerugbelTaak(admin, lead, { datum: lead.opvolgen_op, uur: lead.opvolgen_uur, notitie: lead.opvolgen_notitie, notitieId: `sync-${lead.opvolgen_op}` }, { naam: p?.naam ?? (lead.opvolgen_door || 'Bellijst'), persoonId })
+      if (r.taakId) gemaakt++; else mislukt++
+    } catch { mislukt++ }
+  }
+  return { gemaakt, mislukt }
 }
 
 export { persoonSleutel }

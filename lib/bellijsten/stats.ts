@@ -323,3 +323,77 @@ export function ranglijsten(perPersoon: PersoonCijfers[], closers: { naam: strin
     uit('rate', 'Beste appointment setting rate', `afspraken van de cold calls, vanaf ${MIN_CALLS_RATE} calls`, perPersoon.filter((p) => p.belletjes >= MIN_CALLS_RATE).map((p) => ({ sleutel: p.sleutel, naam: p.naam, waarde: p.afspraakPerBelletje ?? 0 }))),
   ]
 }
+
+// ── Wat achter een tegel zit (detail, enkel op vraag geladen) ────────────────
+
+export type DetailNotitie = StatNotitie & { tekst: string | null }
+export type DetailLead = StatLead & {
+  naam: string; contactpersoon: string | null; telefoon: string | null
+  opvolgen_uur: string | null; opvolgen_notitie: string | null; terugbel_taak_id: string | null
+}
+export type DetailRij = {
+  leadId: string; lijstId: string | null; naam: string; contact: string | null; telefoon: string | null
+  /** Wie het belletje deed (of wie moet terugbellen). */
+  wie: string; sleutel: string
+  /** Wanneer: het belletje, of de dag van terugbellen. */
+  op: string; uur: string | null
+  tekst: string | null
+  /** Afspraken: wat er van de kaart werd. Geen hit: geen interesse of een afspraak die niets werd. */
+  uitkomst: 'gewonnen' | 'verloren' | 'lopend' | null
+  soort: 'geen_interesse' | 'verloren' | null
+  /** De afspraak werd via een andere weg ingepland (niet met de agenda van de bellijst). */
+  andereWeg: boolean
+  taakId: string | null
+  teLaat: boolean
+}
+export type StatDetail = { afspraken: DetailRij[]; geenHit: DetailRij[]; terugbellen: DetailRij[] }
+
+/** Een lead die nog teruggebeld moet worden (zelfde regel als de tellingen per persoon). */
+export const moetTerugbellen = (l: StatLead) => !l.gearchiveerd_op && !l.geen_interesse_op && !l.afspraak_op && !l.meeting_id && !l.opdracht_id && !!l.opvolgen_op
+
+/**
+ * De rijen achter de tegels Afspraken gezet, Geen hit en Terugbellen, met
+ * dezelfde regels als de cijfers: een afspraak telt één keer per lead (het
+ * laatste belletje met afspraak), geen hit = elk belletje met geen interesse
+ * plus elke afspraak waarvan de kaart verloren ging, terugbellen = wie nu nog
+ * teruggebeld moet worden (wat het eerst moest, bovenaan).
+ */
+export function statDetail(input: { notities: DetailNotitie[]; leads: Map<string, DetailLead>; kaarten: Map<string, string>; vandaag: string; persoon?: string | null }): StatDetail {
+  const notities = input.persoon ? input.notities.filter((n) => persoonSleutel(n.door_id, n.door) === input.persoon) : input.notities
+  const basis = (n: { abm_id: string }, l: DetailLead | undefined) => ({
+    leadId: n.abm_id, lijstId: l?.lijst_id ?? null, naam: l?.naam || 'Onbekend', contact: l?.contactpersoon ?? null, telefoon: l?.telefoon ?? null,
+  })
+  const afspraakPer = new Map<string, DetailNotitie>()
+  const geenHit: DetailRij[] = []
+  for (const n of notities) {
+    if (n.uitkomst === 'afspraak') {
+      const al = afspraakPer.get(n.abm_id)
+      if (!al || n.created_at > al.created_at) afspraakPer.set(n.abm_id, n)
+    } else if (n.uitkomst === 'geen_interesse') {
+      const l = input.leads.get(n.abm_id)
+      geenHit.push({ ...basis(n, l), wie: (n.door ?? '').trim() || 'Onbekend', sleutel: persoonSleutel(n.door_id, n.door), op: n.created_at, uur: null, tekst: n.tekst?.trim() || null, uitkomst: null, soort: 'geen_interesse', andereWeg: false, taakId: null, teLaat: false })
+    }
+  }
+  const afspraken: DetailRij[] = [...afspraakPer.values()].map((n) => {
+    const l = input.leads.get(n.abm_id)
+    const uitkomst = l?.opdracht_id ? kaartUitkomst(input.kaarten.get(l.opdracht_id)) : 'lopend'
+    const tekst = n.tekst?.trim() || null
+    return { ...basis(n, l), wie: (n.door ?? '').trim() || 'Onbekend', sleutel: persoonSleutel(n.door_id, n.door), op: n.created_at, uur: null, tekst, uitkomst, soort: null, andereWeg: !!tekst && /^ingepland via een andere weg/i.test(tekst), taakId: null, teLaat: false }
+  })
+  for (const a of afspraken) if (a.uitkomst === 'verloren') geenHit.push({ ...a, soort: 'verloren' })
+  afspraken.sort((a, b) => b.op.localeCompare(a.op))
+  geenHit.sort((a, b) => b.op.localeCompare(a.op))
+
+  const terugbellen: DetailRij[] = []
+  for (const l of input.leads.values()) {
+    if (!moetTerugbellen(l)) continue
+    const sleutel = persoonSleutel(l.opvolgen_door_id, l.opvolgen_door)
+    if (input.persoon && sleutel !== input.persoon) continue
+    terugbellen.push({
+      ...basis({ abm_id: l.id }, l), wie: (l.opvolgen_door ?? '').trim() || 'Onbekend', sleutel, op: l.opvolgen_op!, uur: l.opvolgen_uur ?? null,
+      tekst: l.opvolgen_notitie?.trim() || null, uitkomst: null, soort: null, andereWeg: false, taakId: l.terugbel_taak_id ?? null, teLaat: l.opvolgen_op! < input.vandaag,
+    })
+  }
+  terugbellen.sort((a, b) => `${a.op} ${a.uur ?? '99:99'}`.localeCompare(`${b.op} ${b.uur ?? '99:99'}`) || a.naam.localeCompare(b.naam))
+  return { afspraken, geenHit, terugbellen }
+}

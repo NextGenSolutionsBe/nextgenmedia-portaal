@@ -6,7 +6,7 @@ import {
   pastInFilter, sorteer, terugbelLabel, leesUur, statVenster, statJaren, leesJaar, leesMaand, klokSeconden, urenTekst, duurTekst, statMaanden, periodeNaam, leesUitkomst, leesDatum, voorbeeldBestand, zonderNagekeken, isDubbelRef, controleerLijstNaam, standTekst, alGebeld, sorteerDubbels, leesCsv,
   type BelLead,
 } from '../lib/bellijsten/model'
-import { verkoopStats, cijfersVan, kaartUitkomst, persoonSleutel, lifetimeWaarden, geclosedeKlanten, collegasVan, omzetPerCollega, ranglijsten, MIN_CALLS_RATE, type StatLead, type StatNotitie, type OmzetContract, type PersoonCijfers } from '../lib/bellijsten/stats'
+import { verkoopStats, cijfersVan, kaartUitkomst, persoonSleutel, lifetimeWaarden, geclosedeKlanten, collegasVan, omzetPerCollega, ranglijsten, MIN_CALLS_RATE, statDetail, type DetailLead, type DetailNotitie, type StatLead, type StatNotitie, type OmzetContract, type PersoonCijfers } from '../lib/bellijsten/stats'
 import { salesActiviteit } from '../lib/sales/verkoopcijfers'
 
 let n = 0
@@ -375,6 +375,45 @@ test('ranglijsten: hoogste eerst, enkel wie iets deed, rate pas vanaf genoeg cal
   assert.deepEqual(van('calls'), [['Marco', 40], ['Jonathan', 9]])
   assert.deepEqual(van('uren'), [['Jonathan', 9000], ['Marco', 7200]])
   assert.deepEqual(van('rate'), [['Marco', 10]])
+})
+
+test('detail achter de tegels: zelfde regels als de cijfers', () => {
+  const dl = (id: string, x: Partial<DetailLead> = {}): DetailLead => ({
+    id, lijst_id: 'L', opdracht_id: null, geen_interesse_op: null, afspraak_op: null, meeting_id: null, opvolgen_op: null, opvolgen_door: null, opvolgen_door_id: null,
+    naam: `Lead ${id}`, contactpersoon: null, telefoon: null, opvolgen_uur: null, opvolgen_notitie: null, terugbel_taak_id: null, ...x,
+  })
+  const nt = (abm_id: string, uitkomst: string, door: string, created_at: string, tekst: string | null = null): DetailNotitie => ({ abm_id, uitkomst, door, door_id: null, created_at, tekst })
+  const leads = new Map<string, DetailLead>([
+    ['a', dl('a', { afspraak_op: 'x', opdracht_id: 'k1' })],
+    ['b', dl('b', { afspraak_op: 'x', opdracht_id: 'k2' })],
+    ['c', dl('c', { geen_interesse_op: 'x' })],
+    ['d', dl('d', { opvolgen_op: '2026-12-10', opvolgen_door: 'Bram', terugbel_taak_id: 't1', opvolgen_notitie: 'na de feestdagen' })],
+    ['e', dl('e', { opvolgen_op: '2026-12-20', opvolgen_uur: '10:00', opvolgen_door: 'Marco' })],
+    ['f', dl('f', { opvolgen_op: '2026-12-01', opvolgen_door: 'Bram', gearchiveerd_op: 'x' })],
+  ])
+  const kaarten = new Map([['k1', 'getekend'], ['k2', 'geannuleerd']])
+  const notities = [
+    nt('a', 'afspraak', 'Bram', '2026-12-02T10:00:00Z'), nt('a', 'afspraak', 'Bram', '2026-12-03T10:00:00Z', 'Ingepland via een andere weg: via WhatsApp'),
+    nt('b', 'afspraak', 'Marco', '2026-12-04T10:00:00Z'),
+    nt('c', 'geen_interesse', 'Bram', '2026-12-05T10:00:00Z', 'Doen het zelf'),
+    nt('d', 'terugbellen', 'Bram', '2026-12-06T10:00:00Z'),
+  ]
+  const d = statDetail({ notities, leads, kaarten, vandaag: VANDAAG })
+  // Afspraken: één per lead, het laatste belletje, met wat er van de kaart werd.
+  assert.deepEqual(d.afspraken.map((r) => [r.leadId, r.wie, r.uitkomst, r.andereWeg]), [['b', 'Marco', 'verloren', false], ['a', 'Bram', 'gewonnen', true]])
+  // Geen hit: geen interesse plus de afspraak die niets werd; telt zoals de tegel.
+  assert.deepEqual(d.geenHit.map((r) => [r.leadId, r.soort, r.tekst]), [['c', 'geen_interesse', 'Doen het zelf'], ['b', 'verloren', null]])
+  const c = cijfersVan(notities, leads, kaarten)
+  assert.equal(d.geenHit.length, c.geenHit)
+  assert.equal(d.afspraken.length, c.afspraken)
+  // Terugbellen: wie nu nog moet, wat het eerst moest bovenaan; gearchiveerd niet.
+  assert.deepEqual(d.terugbellen.map((r) => [r.leadId, r.wie, r.teLaat, r.taakId, r.uur]), [['d', 'Bram', true, 't1', null], ['e', 'Marco', false, null, '10:00']])
+  assert.equal(d.terugbellen[0].tekst, 'na de feestdagen')
+  // Filter op één persoon: zijn belletjes en zijn terugbellers.
+  const bram = statDetail({ notities, leads, kaarten, vandaag: VANDAAG, persoon: persoonSleutel(null, 'Bram') })
+  assert.deepEqual(bram.afspraken.map((r) => r.leadId), ['a'])
+  assert.deepEqual(bram.geenHit.map((r) => r.leadId), ['c'])
+  assert.deepEqual(bram.terugbellen.map((r) => r.leadId), ['d'])
 })
 
 console.log(`\n${n} tests geslaagd\n`)
