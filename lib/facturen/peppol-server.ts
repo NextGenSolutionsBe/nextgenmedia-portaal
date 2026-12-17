@@ -1,0 +1,166 @@
+// Peppol via Recommand — server-only. De sleutel staat ENKEL in de omgeving van
+// Vercel (RECOMMAND_API_KEY en RECOMMAND_API_SECRET), nooit in de code, de
+// databank of het scherm. Basic-authenticatie volgens https://docs.recommand.eu.
+//
+// Elke verzending krijgt een rij in `factuur_peppol` (wie, wanneer, nummer,
+// status). Eén actieve verzending per item en per factuurnummer (unieke
+// indexen), en een vaste Idempotency-Key per item + nummer: dezelfde factuur
+// vertrekt nooit twee keer, ook niet na een time-out of dubbele klik.
+// Geen enkele factuur in de app wordt hier aangepast.
+
+import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { FACTUUR_AFZENDER } from '@/lib/facturen/factuur-document'
+import { isLeverStatus, recommandFouten, type LeverStatus } from '@/lib/facturen/peppol'
+
+type Admin = ReturnType<typeof createAdminSupabaseClient>
+const BASIS = 'https://app.recommand.eu/api'
+
+function sleutel(): string | null {
+  const key = (process.env.RECOMMAND_API_KEY ?? '').trim()
+  const secret = (process.env.RECOMMAND_API_SECRET ?? '').trim()
+  if (!key || !secret) return null
+  return 'Basic ' + Buffer.from(`${key}:${secret}`).toString('base64')
+}
+export const isGekoppeld = () => !!sleutel()
+
+async function rc(pad: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}, ms = 8000): Promise<{ status: number; json: unknown; headers: Headers }> {
+  const auth = sleutel()
+  if (!auth) throw new Error('niet_gekoppeld')
+  const ctrl = new AbortController()
+  const t = setTimeout(() => ctrl.abort(), ms)
+  try {
+    const r = await fetch(`${BASIS}${pad}`, {
+      method: init.method ?? 'GET',
+      headers: { Authorization: auth, Accept: 'application/json', ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...(init.headers ?? {}) },
+      body: init.body ? JSON.stringify(init.body) : undefined,
+      signal: ctrl.signal,
+      cache: 'no-store',
+    })
+    const json = await r.json().catch(() => null)
+    return { status: r.status, json, headers: r.headers }
+  } finally { clearTimeout(t) }
+}
+
+/** Het bedrijf NextGen Agency in Recommand (id en verificatie), per serverinstantie 10 minuten onthouden. */
+let bedrijfCache: { id: string; naam: string; geverifieerd: boolean; tot: number } | null = null
+export async function recommandBedrijf(): Promise<{ id: string; naam: string; geverifieerd: boolean } | { fout: string }> {
+  if (bedrijfCache && bedrijfCache.tot > Date.now()) return bedrijfCache
+  const vast = (process.env.RECOMMAND_COMPANY_ID ?? '').trim()
+  const nr = FACTUUR_AFZENDER.btwRuw.slice(2)
+  let r
+  try { r = await rc(vast ? `/v1/companies/${encodeURIComponent(vast)}` : `/v1/companies?enterpriseNumber=${nr}`) }
+  catch (e) { return { fout: e instanceof Error && e.message === 'niet_gekoppeld' ? 'Peppol is nog niet gekoppeld.' : 'Recommand antwoordt niet. Probeer zo opnieuw.' } }
+  if (r.status === 401) return { fout: 'De API-sleutel van Recommand klopt niet. Kijk RECOMMAND_API_KEY en RECOMMAND_API_SECRET na in Vercel.' }
+  if (r.status === 403) return { fout: 'De API-sleutel van Recommand mag de bedrijven niet lezen. Maak een sleutel met alle rechten.' }
+  if (r.status >= 400) return { fout: `Recommand gaf een fout (${r.status}).` }
+  const j = r.json as { companies?: Record<string, unknown>[]; company?: Record<string, unknown> } & Record<string, unknown>
+  const lijst = vast ? [j.company ?? j] : (j.companies ?? [])
+  const b = lijst.find((c) => String(c?.enterpriseNumber ?? '') === nr || String(c?.vatNumber ?? '').replace(/\W/g, '') === FACTUUR_AFZENDER.btwRuw) ?? (vast ? lijst[0] : null)
+  if (!b || !b.id) return { fout: `NextGen Agency BV (${FACTUUR_AFZENDER.btw}) staat niet als bedrijf in Recommand.` }
+  bedrijfCache = { id: String(b.id), naam: String(b.name ?? FACTUUR_AFZENDER.vennootschap), geverifieerd: b.isVerified === true, tot: Date.now() + 10 * 60_000 }
+  return bedrijfCache
+}
+
+/** Staat de klant op het Peppol-netwerk? null = onbekend (Recommand antwoordde niet). */
+export async function opPeppol(adres: string): Promise<boolean | null> {
+  try {
+    const r = await rc('/v1/verify', { method: 'POST', body: { peppolAddress: adres } }, 6000)
+    if (r.status >= 400) return null
+    return (r.json as { isValid?: boolean } | null)?.isValid === true
+  } catch { return null }
+}
+
+export type PeppolVerzending = {
+  id: string; item_id: string; nummer: string; merk: string | null; ontvanger: string; status: 'bezig' | 'verstuurd' | 'mislukt'
+  levering: LeverStatus | null; fout: string | null; recommand_id: string | null; verstuurd_door: string | null; verstuurd_op: string | null; created_at: string
+}
+const VELDEN = 'id, item_id, nummer, merk, ontvanger, status, levering, fout, recommand_id, verstuurd_door, verstuurd_op, created_at'
+
+/** De laatste verzending van dit item; een verstuurde die nog onderweg is, krijgt de stand van Recommand. */
+export async function laatsteVerzending(admin: Admin, itemIds: string[]): Promise<PeppolVerzending | null> {
+  const ids = itemIds.filter(Boolean)
+  if (ids.length === 0) return null
+  const { data, error } = await admin.from('factuur_peppol').select(VELDEN).in('item_id', ids).order('created_at', { ascending: false }).limit(1)
+  if (error || !data?.[0]) return null
+  const v = data[0] as PeppolVerzending
+  if (v.status === 'verstuurd' && v.levering === 'pending' && v.recommand_id && isGekoppeld()) {
+    try {
+      const r = await rc(`/v1/documents/${encodeURIComponent(v.recommand_id)}`, {}, 5000)
+      const d = (r.json as { document?: { deliveryStatus?: unknown } } | null)?.document
+      if (r.status === 200 && isLeverStatus(d?.deliveryStatus) && d.deliveryStatus !== v.levering) {
+        await admin.from('factuur_peppol').update({ levering: d.deliveryStatus, updated_at: new Date().toISOString() }).eq('id', v.id)
+        v.levering = d.deliveryStatus
+      }
+    } catch { /* de laatste gekende stand volstaat */ }
+  }
+  return v
+}
+
+export type VerstuurUitkomst =
+  | { ok: true; verzending: PeppolVerzending }
+  | { ok: false; status: number; fout: string; fouten?: string[]; verzending?: PeppolVerzending | null }
+
+/**
+ * Verstuurt de factuur via Recommand. `body` komt uit recommandFactuur(). Eerst
+ * een rij claimen (unieke indexen: één actieve verzending per item en per
+ * nummer), dan versturen met een vaste Idempotency-Key, dan de uitkomst bewaren.
+ */
+export async function verstuurViaPeppol(admin: Admin, o: {
+  itemId: string; invoiceId: string | null; recurringId: string | null; maand: string | null
+  nummer: string; merk: string; ontvanger: string; totaalIncl: number; door: string | null; sleutel: string; body: unknown
+}): Promise<VerstuurUitkomst> {
+  const bedrijf = await recommandBedrijf()
+  if ('fout' in bedrijf) return { ok: false, status: 409, fout: bedrijf.fout }
+  if (!bedrijf.geverifieerd) return { ok: false, status: 409, fout: 'NextGen Agency is in Recommand nog niet geverifieerd. Rond de verificatie af in Recommand (Bedrijven).' }
+
+  // Claimen.
+  const nu = new Date().toISOString()
+  const rij = { item_id: o.itemId, invoice_id: o.invoiceId, recurring_id: o.recurringId, maand: o.maand, nummer: o.nummer, merk: o.merk, ontvanger: o.ontvanger, totaal_incl: o.totaalIncl, status: 'bezig', verstuurd_door: o.door, created_at: nu, updated_at: nu }
+  let { data: claim, error } = await admin.from('factuur_peppol').insert(rij).select(VELDEN).maybeSingle()
+  if (error) {
+    if (error.code !== '23505') return { ok: false, status: 500, fout: 'De verzending kon niet bewaard worden. Er is niets verstuurd.' }
+    const [{ data: opItem }, { data: opNummer }] = await Promise.all([
+      admin.from('factuur_peppol').select(VELDEN).in('status', ['bezig', 'verstuurd']).eq('item_id', o.itemId).limit(1),
+      admin.from('factuur_peppol').select(VELDEN).in('status', ['bezig', 'verstuurd']).eq('nummer', o.nummer).limit(1),
+    ])
+    const b = (opItem?.[0] ?? opNummer?.[0]) as PeppolVerzending | undefined
+    if (!b) return { ok: false, status: 409, fout: 'Deze factuur wordt al verstuurd. Probeer zo opnieuw.' }
+    if (b.status === 'verstuurd') return { ok: false, status: 409, fout: b.item_id === o.itemId ? 'Deze factuur is al via Peppol verstuurd.' : `Factuurnummer ${o.nummer} is al via Peppol verstuurd voor een ander item.`, verzending: b }
+    // Een verzending die nog "bezig" staat: enkel overnemen als het hetzelfde item is en ze vastzit (ouder dan 3 minuten).
+    if (b.item_id !== o.itemId || Date.now() - new Date(b.created_at).getTime() < 3 * 60_000) return { ok: false, status: 409, fout: 'Deze factuur wordt al verstuurd. Wacht even en kijk opnieuw.', verzending: b }
+    const over = await admin.from('factuur_peppol').update({ created_at: nu, updated_at: nu, verstuurd_door: o.door }).eq('id', b.id).eq('status', 'bezig').select(VELDEN).maybeSingle()
+    claim = over.data
+    if (!claim) return { ok: false, status: 409, fout: 'Deze factuur wordt al verstuurd. Probeer zo opnieuw.' }
+  }
+  const id = (claim as PeppolVerzending).id
+  const bewaar = async (patch: Record<string, unknown>) => {
+    const { data } = await admin.from('factuur_peppol').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id).select(VELDEN).maybeSingle()
+    return (data as PeppolVerzending | null) ?? null
+  }
+
+  // Versturen (zelfde sleutel bij elke nieuwe poging: Recommand stuurt nooit twee keer).
+  let r
+  try {
+    r = await rc(`/v1/${encodeURIComponent(bedrijf.id)}/send`, { method: 'POST', body: o.body, headers: { 'Idempotency-Key': `"${o.sleutel}"` } }, 40_000)
+  } catch {
+    const v = await bewaar({ status: 'mislukt', fout: 'Geen antwoord van Recommand. Opnieuw proberen is veilig: dezelfde factuur vertrekt nooit twee keer.' })
+    return { ok: false, status: 504, fout: 'Geen antwoord van Recommand. Opnieuw proberen is veilig: dezelfde factuur vertrekt nooit twee keer.', verzending: v }
+  }
+  const j = (r.json ?? {}) as { success?: boolean; id?: string; deliveryStatus?: unknown; code?: string }
+  if (r.status < 300 && j.success) {
+    const v = await bewaar({ status: 'verstuurd', recommand_id: j.id ?? null, levering: isLeverStatus(j.deliveryStatus) ? j.deliveryStatus : 'pending', fout: null, verstuurd_op: new Date().toISOString() })
+    return { ok: true, verzending: v ?? (claim as PeppolVerzending) }
+  }
+  if (r.status === 409 && j.code === 'idempotency_in_progress') {
+    return { ok: false, status: 409, fout: 'Recommand is deze factuur nog aan het versturen. Kijk zo opnieuw.' }
+  }
+  let fout: string
+  const fouten = recommandFouten(j)
+  if (r.status === 401) fout = 'De API-sleutel van Recommand klopt niet. Er is niets verstuurd.'
+  else if (r.status === 403) fout = 'De API-sleutel van Recommand mag niet versturen. Er is niets verstuurd.'
+  else if (r.status === 409 && j.code === 'idempotency_outcome_unknown') fout = 'Recommand weet niet zeker of de factuur vertrok. Kijk in Recommand bij Documenten voor je iets anders doet.'
+  else if (r.status === 422 && j.code === 'idempotency_conflict') fout = 'Deze factuur werd eerder met andere gegevens verstuurd. Kijk in Recommand bij Documenten.'
+  else fout = fouten.length ? 'Recommand heeft de factuur niet verstuurd.' : `Recommand heeft de factuur niet verstuurd (${r.status}).`
+  const v = await bewaar({ status: 'mislukt', fout: [fout, ...fouten].join('\n').slice(0, 2000) })
+  return { ok: false, status: r.status === 401 || r.status === 403 ? 409 : 422, fout, fouten, verzending: v }
+}

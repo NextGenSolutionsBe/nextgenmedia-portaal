@@ -1,0 +1,5 @@
+-- Terugdraaien versie 3, fase 8: de nieuwe tabellen blijven bestaan (ze bevatten beslissingen van het team).
+-- Wil je ze toch weg, maak dan eerst een kopie:
+--   CREATE TABLE backup_klant_gunsten AS SELECT * FROM klant_gunsten;
+--   CREATE TABLE backup_klant_stops AS SELECT * FROM klant_stops;
+--   CREATE TABLE backup_factuur_opvolging AS SELECT * FROM factuur_opvolging;

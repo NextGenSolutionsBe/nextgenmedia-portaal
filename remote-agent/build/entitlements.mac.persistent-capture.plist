@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  NIET IN GEBRUIK. Enkel voor later, als Apple ons de entitlement
+  "Persistent Content Capture" toekent (dan vraagt macOS 15+ niet meer elke maand
+  opnieuw toestemming voor schermopname).
+
+  Zo zet je het aan:
+  1. Vraag de entitlement aan bij Apple (developer.apple.com, Contact > Request
+     Persistent Content Capture) voor de bundel-ID be.nextgenmedia.remote.
+  2. Maak een provisioning profile (Developer ID) met die entitlement en zet het als
+     build/embedded.provisionprofile (nooit committen als het geheim moet blijven:
+     zet het dan in een GitHub-secret en schrijf het in de workflow weg).
+  3. Eén regel in electron-builder.config.cjs: zet ENTITLEMENTS_PERSISTENT = true.
+     Die gebruikt dan dit bestand en het provisioning profile.
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+  <key>com.apple.developer.persistent-content-capture</key>
+  <true/>
+</dict>
+</plist>

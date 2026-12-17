@@ -1,5 +1,7 @@
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { WebsiteAdmin } from './website-admin'
+import { MaintenanceOverview } from './maintenance-overview'
+import { bedrijfBlok } from '@/lib/bedrijven/pagina-blok'
 
 export const dynamic = 'force-dynamic'
 
@@ -73,14 +75,18 @@ async function getData() {
 }
 
 export default async function WebsitePage() {
+  // Hoort enkel bij NextGenMedia: in de weergave van het andere bedrijf niet tonen.
+  const blok = await bedrijfBlok('nextgenmedia')
+  if (blok) return blok
   const { requests, clients } = await getData()
 
   return (
     <div className="space-y-6 animate-fade-in">
       <div>
-        <h1 className="text-2xl font-bold">Website</h1>
-        <p className="text-sm text-gray-500 mt-0.5">Onderhoudsvragen en websiteklanten beheren</p>
+        <h1 className="text-xl sm:text-2xl font-semibold">Website-onderhoud</h1>
+        <p className="text-sm text-gray-500 mt-0.5">Hoe lang elk onderhoudscontract nog loopt, en de onderhoudsvragen van klanten.</p>
       </div>
+      <MaintenanceOverview />
       <WebsiteAdmin
         initialRequests={requests as Array<{
           id: string; title: string; description: string | null; kind: string;

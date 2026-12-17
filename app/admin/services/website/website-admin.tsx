@@ -1,8 +1,9 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Globe, Clock, CheckCircle2, X, Loader2, XCircle, Archive, Trash2, AlertTriangle, Inbox } from 'lucide-react'
+import { toast } from 'sonner'
+import { Globe, Clock, CheckCircle2, X, Loader2, XCircle, Archive, Trash2, AlertTriangle, Inbox, Save } from 'lucide-react'
 import {
   formatDate,
   WEBDESIGN_STATUS_STYLE as STATUS_STYLE,
@@ -11,6 +12,7 @@ import {
   resolveFriendlyKind,
   cleanDescription,
 } from '@/lib/utils'
+import { minutenUit, urenTekst } from '@/lib/website-onderhoud'
 
 type Request = {
   id: string; title: string; description: string | null; kind: string;
@@ -18,6 +20,8 @@ type Request = {
   status: string; image_urls: string[]; admin_notes: string | null;
   created_at: string; updated_at: string;
   clients: { id: string; company_name: string } | null;
+  /** Website-onderhoud met uren (werking versie 3, fase 6b). */
+  besteed_minuten?: number | null; afgerond_op?: string | null;
 }
 type Client = { id: string; company_name: string; active: boolean }
 
@@ -56,23 +60,54 @@ export function WebsiteAdmin({
     return { counts, filtered }
   }, [requests, filter])
 
-  const updateStatus = async (id: string, status: string) => {
+  // Afronden vraagt de bestede tijd (telt bij de onderhoudsuren van de klant deze maand).
+  const [afronden, setAfronden] = useState<string | null>(null)
+  const updateStatus = async (id: string, status: string, besteed?: string) => {
     setBusy(true)
     try {
       const res = await fetch('/api/admin/webdesign', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, status }),
+        body: JSON.stringify({ id, status, ...(besteed !== undefined ? { besteed } : {}) }),
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error)
-      setRequests(prev => prev.map(r => r.id === id ? { ...r, status } : r))
-      if (selected?.id === id) setSelected(s => s ? { ...s, status } : s)
+      const extra = status === 'done' ? { besteed_minuten: minutenUit(besteed), afgerond_op: new Date().toISOString() } : status === 'new' || status === 'in_progress' ? { afgerond_op: null } : {}
+      setRequests(prev => prev.map(r => r.id === id ? { ...r, status, ...extra } : r))
+      if (selected?.id === id) setSelected(s => s ? { ...s, status, ...extra } : s)
+      setAfronden(null)
       router.refresh()
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Fout')
+      toast.error(err instanceof Error ? err.message : 'Fout')
     } finally {
       setBusy(false)
+    }
+  }
+
+  const [notes, setNotes] = useState('')
+  const [notesBusy, setNotesBusy] = useState(false)
+  const selectedId = selected?.id
+  useEffect(() => { setNotes(selected?.admin_notes ?? ''); setAfronden(null) }, [selectedId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const saveNotes = async () => {
+    if (!selected) return
+    setNotesBusy(true)
+    try {
+      const res = await fetch('/api/admin/webdesign', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: selected.id, admin_notes: notes }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error || 'Opslaan mislukt')
+      const val = notes.trim() || null
+      setRequests(prev => prev.map(r => r.id === selected.id ? { ...r, admin_notes: val } : r))
+      setSelected(s => s ? { ...s, admin_notes: val } : s)
+      toast.success('Notitie opgeslagen')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Opslaan mislukt')
+    } finally {
+      setNotesBusy(false)
     }
   }
 
@@ -118,7 +153,7 @@ export function WebsiteAdmin({
                   <Globe className="h-4 w-4 text-gray-400 shrink-0" />
                   <div className="font-medium text-sm truncate">{c.company_name}</div>
                 </div>
-                <span className={`status-badge text-xs shrink-0 ${c.active ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-500'}`}>
+                <span className={`status-badge text-xs shrink-0 ${c.active ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-700'}`}>
                   {c.active ? 'Actief' : 'Wacht op toegang'}
                 </span>
               </div>
@@ -135,7 +170,7 @@ export function WebsiteAdmin({
         <FilterBtn value="archived" label="Gearchiveerd" count={counts.archived} />
       </div>
 
-      <div className="flex gap-4">
+      <div className="flex flex-col lg:flex-row gap-4">
         {/* List */}
         <div className="flex-1 bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
           {filtered.length === 0 ? (
@@ -151,7 +186,7 @@ export function WebsiteAdmin({
                   <button
                     key={r.id}
                     onClick={() => setSelected(r)}
-                    className={`w-full text-left px-4 py-3 hover:bg-gray-50 transition-colors ${selected?.id === r.id ? 'bg-yellow-50' : ''}`}
+                    className={`w-full text-left px-4 py-3 hover:bg-gray-50 transition-colors ${selected?.id === r.id ? 'bg-gray-100' : ''}`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -160,7 +195,7 @@ export function WebsiteAdmin({
                           {r.clients?.company_name ?? '—'} · {KIND_LABEL[friendlyKind] ?? friendlyKind} · {formatDate(r.created_at)}
                         </div>
                       </div>
-                      <span className={`status-badge shrink-0 ${STATUS_STYLE[r.status] ?? 'bg-gray-100 text-gray-500'}`}>
+                      <span className={`status-badge shrink-0 ${STATUS_STYLE[r.status] ?? 'bg-gray-100 text-gray-600'}`}>
                         {STATUS_LABEL[r.status] ?? r.status}
                       </span>
                     </div>
@@ -171,12 +206,12 @@ export function WebsiteAdmin({
           )}
         </div>
 
-        {/* Detail panel */}
+        {/* Detail panel — mobile: full-screen overlay; desktop: sidebar */}
         {selected && (() => {
           const selectedKind = resolveFriendlyKind(selected)
           const selectedDescription = cleanDescription(selected.description)
           return (
-          <div className="w-80 bg-white border border-gray-200 rounded-xl shadow-sm h-fit sticky top-6">
+          <div className="lg:w-80 w-full bg-white border border-gray-200 rounded-xl shadow-sm h-fit lg:sticky lg:top-6">
             <div className="flex items-center justify-between p-4 border-b border-gray-100">
               <h3 className="font-semibold text-sm">Detail</h3>
               <button onClick={() => setSelected(null)} className="h-6 w-6 flex items-center justify-center rounded hover:bg-gray-100">
@@ -196,6 +231,12 @@ export function WebsiteAdmin({
                 <div className="text-xs text-gray-500 mb-1">Titel</div>
                 <div className="text-sm font-medium">{selected.title}</div>
               </div>
+              {selected.status !== 'new' && selected.status !== 'in_progress' && typeof selected.besteed_minuten === 'number' && (
+                <div>
+                  <div className="text-xs text-gray-500 mb-1">Bestede tijd</div>
+                  <div className="text-sm">{urenTekst(selected.besteed_minuten)}{selected.afgerond_op ? ` · afgerond ${formatDate(selected.afgerond_op)}` : ''}</div>
+                </div>
+              )}
               {selectedDescription && (
                 <div>
                   <div className="text-xs text-gray-500 mb-1">Omschrijving</div>
@@ -215,6 +256,26 @@ export function WebsiteAdmin({
                   </div>
                 </div>
               )}
+
+              <div className="border-t border-gray-100 pt-3 space-y-2">
+                <label className="block text-xs text-gray-500">Interne notitie (klant ziet dit niet)</label>
+                <textarea
+                  rows={3}
+                  value={notes}
+                  maxLength={4000}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg"
+                  placeholder="Bv. afspraken, wat er aangepast is…"
+                />
+                <button
+                  disabled={notesBusy || notes.trim() === (selected.admin_notes ?? '').trim()}
+                  onClick={saveNotes}
+                  className="btn-secondary w-full text-xs"
+                >
+                  {notesBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                  Notitie opslaan
+                </button>
+              </div>
 
               <div className="border-t border-gray-100 pt-3 space-y-2">
                 {/* Status actions — depending on current status */}
@@ -240,14 +301,28 @@ export function WebsiteAdmin({
                 )}
                 {selected.status === 'in_progress' && (
                   <>
-                    <button
-                      disabled={busy}
-                      onClick={() => updateStatus(selected.id, 'done')}
-                      className="btn-primary w-full text-xs"
-                    >
-                      {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-                      Markeer als afgerond
-                    </button>
+                    {afronden === null ? (
+                      <button
+                        disabled={busy}
+                        onClick={() => setAfronden('')}
+                        className="btn-primary w-full text-xs"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Markeer als afgerond
+                      </button>
+                    ) : (
+                      <form className="rounded-lg border border-gray-200 p-2.5 space-y-2" onSubmit={(e) => { e.preventDefault(); if (minutenUit(afronden) !== null) updateStatus(selected.id, 'done', afronden) }}>
+                        <label className="block text-xs text-gray-600" htmlFor="besteed">Bestede tijd</label>
+                        <input id="besteed" autoFocus inputMode="text" className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg" placeholder="Bv. 45 of 1u30" value={afronden} onChange={(e) => setAfronden(e.target.value)} />
+                        <p className="text-[11px] text-gray-500">{minutenUit(afronden) !== null ? `${urenTekst(minutenUit(afronden) as number)}, telt bij de onderhoudsuren van deze maand.` : 'Minuten of uren, bv. 45, 1u30 of 2u.'}</p>
+                        <div className="flex gap-2">
+                          <button type="submit" disabled={busy || minutenUit(afronden) === null} className="btn-primary flex-1 text-xs">
+                            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}Afronden
+                          </button>
+                          <button type="button" onClick={() => setAfronden(null)} className="btn-secondary text-xs">Annuleer</button>
+                        </div>
+                      </form>
+                    )}
                     <button
                       disabled={busy}
                       onClick={() => updateStatus(selected.id, 'rejected')}
@@ -296,8 +371,8 @@ export function WebsiteAdmin({
 
       {/* Delete confirmation modal */}
       {deleteOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center gap-2 p-5 border-b border-gray-100">
               <AlertTriangle className="h-5 w-5 text-red-500 shrink-0" />
               <h3 className="font-semibold text-gray-900">Aanvraag verwijderen</h3>
