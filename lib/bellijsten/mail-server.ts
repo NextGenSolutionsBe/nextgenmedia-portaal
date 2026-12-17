@@ -187,3 +187,30 @@ export async function verstuurBelMail(admin: Admin, lead: BelLead & { lijst: Bel
   await admin.from('abm_notities').insert({ abm_id: lead.id, soort: 'mail', uitkomst: null, tekst: `Mail gestuurd naar ${aan}: ${onderwerp}`, door: ik.naam, door_id: ik.userId })
   return { id: emailId, verstuurd_op: op, al_verstuurd: false }
 }
+
+export type VerstuurdeMail = {
+  id: string; op: string; door: string | null; aan: string; aan_naam: string | null
+  onderwerp: string | null; bedrijf: BelBedrijf | null; tekst: string | null
+}
+
+/**
+ * De mails die vanuit de bellijst naar een lead vertrokken (17 dec 2026), recentste eerst:
+ * wanneer, door wie, naar welk adres, het onderwerp en de tekst zoals in het E-mail Center
+ * (zonder de persoonlijke link). Enkel lezen.
+ */
+export async function mailsVan(admin: Admin, leadId: string): Promise<VerstuurdeMail[]> {
+  const { data } = await admin.from('bel_afspraak_links')
+    .select('id, verstuurd_op, afzender_naam, ontvanger_email, ontvanger_naam, onderwerp, bedrijf, email_id')
+    .eq('lead_id', leadId).not('verstuurd_op', 'is', null).order('verstuurd_op', { ascending: false }).limit(20)
+  const rijen = (data ?? []) as { id: string; verstuurd_op: string; afzender_naam: string | null; ontvanger_email: string; ontvanger_naam: string | null; onderwerp: string | null; bedrijf: string | null; email_id: string | null }[]
+  const ids = rijen.map((r) => r.email_id).filter((x): x is string => !!x)
+  const tekst = new Map<string, string>()
+  if (ids.length) {
+    const { data: m } = await admin.from('email_messages').select('id, body').in('id', ids)
+    for (const r of (m ?? []) as { id: string; body: string | null }[]) if (r.body) tekst.set(r.id, r.body)
+  }
+  return rijen.map((r) => ({
+    id: r.id, op: r.verstuurd_op, door: r.afzender_naam, aan: r.ontvanger_email, aan_naam: r.ontvanger_naam,
+    onderwerp: r.onderwerp, bedrijf: isBelBedrijf(r.bedrijf) ? r.bedrijf : null, tekst: r.email_id ? tekst.get(r.email_id) ?? null : null,
+  }))
+}

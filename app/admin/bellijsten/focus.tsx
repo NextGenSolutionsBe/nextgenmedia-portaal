@@ -11,6 +11,7 @@ import { api, post, BelLinks, DubbelControle, DubbelLijst, StandChip, datumUur, 
 import { toast } from 'sonner'
 import { useUitkomsten, GeenInteresseForm, TerugbellenForm, AfspraakPlanner } from './uitkomsten'
 import { BelKlok } from './belklok'
+import { VerstuurdeMails } from './verstuurde-mails'
 import { cn } from '@/lib/utils'
 
 type Notitie = { id: string; soort: string; uitkomst: string | null; tekst: string | null; door: string | null; created_at: string }
@@ -60,6 +61,7 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
   // Mail vanuit de bellijst: voor welk bedrijf (de lijst zegt het, anders kiezen) en of hij vertrok.
   const [mailMerk, setMailMerk] = useState<BelBedrijf | null>(null)
   const [gemaild, setGemaild] = useState(false)
+  const [mailTeller, setMailTeller] = useState(0)
   const mailen = useCallback(() => {
     setGemaild(false)
     const vastMerk = vast ?? (lijst.bedrijf === 'nextgenmedia' || lijst.bedrijf === 'nextgensolutions' ? lijst.bedrijf : null)
@@ -272,6 +274,9 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
                 </div>
               </div>
 
+              {/* Welke mail ging er naar deze lead en naar wie (17 dec 2026). */}
+              <div className="card-base empty:hidden"><VerstuurdeMails leadId={lead.id} ververs={mailTeller} kader={false} /></div>
+
               <div className="card-base">
                 <div className="label-mono mb-2">Geschiedenis</div>
                 {notities === null ? <Loader2 className="h-4 w-4 animate-spin text-gray-400" />
@@ -311,7 +316,7 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
       )}
       {lead && modus === 'mail' && (
         <MailDialog context={{ type: 'bellijst', leadId: lead.id, merk: mailMerk }}
-          onSent={() => { setGemaild(true); onVeranderd() }}
+          onSent={() => { setGemaild(true); setMailTeller((x) => x + 1); onVeranderd() }}
           onClose={() => setModus(gemaild ? 'naMail' : null)} />
       )}
       {lead && modus === 'dubbel' && (

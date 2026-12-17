@@ -11,7 +11,7 @@ import {
   controleerImport, importeer, nietOpgenomen, geenInteresse, terugInLijst, terugbellen, naAfspraak, afspraakAndereWeg, notitie, wijzigLead, weghalen, ongedaan,
   geenDubbel, welDubbel, klokStand, klokStart, klokStop, archiveer,
 } from '@/lib/bellijsten/server'
-import { belMailContext, verstuurBelMail } from '@/lib/bellijsten/mail-server'
+import { belMailContext, mailsVan, verstuurBelMail } from '@/lib/bellijsten/mail-server'
 import { openAanvragen, wijsAf, AfspraakFout } from '@/lib/bellijsten/afspraak-server'
 
 export const dynamic = 'force-dynamic'
@@ -26,6 +26,7 @@ const MAX_RIJEN = 1000
  *  GET ?lijst=<id>        → de leads van één lijst, met mogelijke dubbels
  *  GET ?lead=<id>[&focus=1] → één lead (met focus=1 zoals focus mode hem toont, voor een terugbeltaak in de agenda)
  *  GET ?notities=<lead>   → de geschiedenis van één lead
+ *  GET ?mails=<lead>      → de mails die vanuit de bellijst naar die lead vertrokken
  *  GET ?klok=1            → loopt mijn belklok?
  *  GET ?mail=<lead>&merk= → het mailvenster: adres (met voorstellen), de mails per bedrijf, afzender
  *  GET ?aanvragen=1       → aangevraagde afspraken (via de link in de mail) die op ons wachten
@@ -74,6 +75,13 @@ export async function GET(req: NextRequest) {
         lead: { id: l.id, naam: l.naam, contactpersoon: l.contactpersoon, email: l.email, telefoon: l.telefoon, adres: l.adres, gemeente: l.gemeente, website: l.website },
         lijst: l.lijst ? { id: l.lijst.id, naam: l.lijst.naam, bedrijf: l.lijst.bedrijf } : null,
       })
+    }
+    // Welke mail ging er naar die lead en naar welk adres (17 dec 2026).
+    const mails = sp.get('mails')
+    if (mails) {
+      if (!UUID.test(mails)) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
+      await laadLead(admin, mails, vast)
+      return NextResponse.json({ mails: await mailsVan(admin, mails) })
     }
     const notities = sp.get('notities')
     if (notities) {
