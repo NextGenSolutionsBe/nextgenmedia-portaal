@@ -23,6 +23,7 @@ import { isBeeld, linkNaam } from '@/lib/agenda/bijlagen'
 import type { DocNode } from '@/lib/agenda/doc-opmaak'
 import type { PipelineKaart } from '@/lib/agenda/pipeline'
 import { PipelineVeld } from './pipeline-keuze'
+import { VerstuurdeMails } from '@/app/admin/bellijsten/verstuurde-mails'
 import { kanOmzetten, type OmzetNaar } from '@/lib/agenda/omzetten'
 
 // De editor (TipTap) pas laden als een taak opengaat.
@@ -356,6 +357,8 @@ function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, he
           <button type="button" onClick={() => onBellijst(belLead(i.velden)!)} className={`btn-primary ${focusRing}`}>Uitkomst invullen</button>
         </div>
       )}
+      {/* Welke mail ging er naar die lead en naar wie (17 dec 2026). */}
+      {onBellijst && belLead(i.velden) && <VerstuurdeMails leadId={belLead(i.velden)!} />}
       {d.voorlopig ? (
         // De beschrijving, bijlagen en subtaken komen er zo bij (de rest staat er al).
         <div className="space-y-3" aria-busy="true">
