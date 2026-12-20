@@ -1,0 +1,399 @@
+import 'server-only'
+import { zoneNaarIso } from '@/lib/meetings/model'
+import { appPersonen, deadlineVan, kiesPersoon, notitieBijAppTaak } from '@/lib/agenda/app-taken-server'
+import { leesWerking, verantwoordelijkeVanDomein } from '@/lib/werking/instellingen'
+import {
+  MODULE_START, afdrukVan, bijwerking, controleerWijziging, dimona, dividend, eindstatus, factuurOpvolging, genereer, isAfgewerkt,
+  isVervallen, leesInstellingen, nieuweRij, spiegelVan, uboWijziging, isDatum, UBO_WIJZIGINGEN,
+  type FiscaleTaak, type Instellingen, type Onderneming, type Sjabloon, type Status,
+} from '@/lib/fiscaal/model'
+
+/**
+ * Boekhouding & Fiscaal (20 dec 2026). De bron is `fiscale_taken`; elke actieve
+ * taak staat ook als taak in de agenda, in de space "Boekhouding & Fiscaal"
+ * (lijst per onderneming, privé voor de zaakvoerders). Afvinken in de agenda
+ * zet de fiscale status; een wijziging in Boekhouding & Fiscaal zet de taak in
+ * de agenda mee. Er wordt nooit iets verwijderd.
+ */
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Admin = { from: (t: string) => any }
+
+const nu = () => new Date().toISOString()
+export const vandaagBrussel = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
+const DOOR = 'Boekhouding & Fiscaal'
+const SPACE_NAAM = 'Boekhouding & Fiscaal'
+const LIJST_NAMEN: Record<Onderneming, string> = { eenmanszaak: 'Eenmanszaak', bv: 'NextGen Agency BV', beide: 'Beide' }
+
+// ── Instellingen ─────────────────────────────────────────────────────────────
+
+export async function leesFiscaal(admin: Admin): Promise<Instellingen> {
+  const { data } = await admin.from('app_settings').select('value').eq('key', 'fiscaal').maybeSingle()
+  return leesInstellingen(data?.value)
+}
+
+async function bewaarSetting(admin: Admin, key: string, value: unknown) {
+  const { error } = await admin.from('app_settings').upsert({ key, value, updated_at: nu() }, { onConflict: 'key' })
+  if (error) throw new Error(error.message)
+}
+
+// ── De space in de agenda ────────────────────────────────────────────────────
+
+type AgendaPlek = { space_id: string; lijsten: Record<Onderneming, string> }
+
+/** Space "Boekhouding & Fiscaal" met een lijst per onderneming, privé voor de zaakvoerders. Bestaat ze, dan die. */
+export async function zorgVoorSpace(admin: Admin): Promise<AgendaPlek | null> {
+  const { data: opgeslagen } = await admin.from('app_settings').select('value').eq('key', 'fiscaal_agenda').maybeSingle()
+  const plek = opgeslagen?.value as AgendaPlek | undefined
+  if (plek?.space_id) {
+    const ids = Object.values(plek.lijsten ?? {})
+    const [{ data: sp }, { data: lj }] = await Promise.all([
+      admin.from('ag_spaces').select('id').eq('id', plek.space_id).maybeSingle(),
+      ids.length ? admin.from('ag_lijsten').select('id').in('id', ids) : Promise.resolve({ data: [] }),
+    ])
+    // Nog allemaal daar (ook in de prullenbak: dan respecteren we dat en maken we niets nieuws).
+    if (sp && (lj ?? []).length === 3) return plek
+  }
+  // Leden: de zaakvoerders (beheerders) met een persoon in de agenda.
+  const { data: rollen } = await admin.from('user_roles').select('user_id').eq('role', 'admin')
+  const userIds = ((rollen ?? []) as { user_id: string }[]).map((r) => r.user_id)
+  const { data: pers } = userIds.length ? await admin.from('ag_personen').select('id').in('user_id', userIds).eq('actief', true) : { data: [] }
+  const leden = ((pers ?? []) as { id: string }[]).map((p) => p.id)
+  if (!leden.length) return null
+
+  let spaceId = plek?.space_id ?? null
+  if (spaceId) { const { data } = await admin.from('ag_spaces').select('id').eq('id', spaceId).maybeSingle(); if (!data) spaceId = null }
+  if (!spaceId) {
+    const { data: zelfde } = await admin.from('ag_spaces').select('id').eq('naam', SPACE_NAAM).is('verwijderd_op', null).limit(1)
+    spaceId = (zelfde as { id: string }[] | null)?.[0]?.id ?? null
+  }
+  if (!spaceId) {
+    const { data, error } = await admin.from('ag_spaces').insert({ naam: SPACE_NAAM, kleur: '#0F766E', prive: true, leden_vast: true, volgorde: Date.now() / 1e10 + 1000 }).select('id').single()
+    if (error || !data) throw new Error(error?.message ?? 'De space kon niet gemaakt worden.')
+    spaceId = (data as { id: string }).id
+    await admin.from('ag_leden').insert(leden.map((p) => ({ soort: 'space', doel_id: spaceId, persoon_id: p })))
+  }
+  const lijsten = {} as Record<Onderneming, string>
+  const { data: bestaand } = await admin.from('ag_lijsten').select('id, naam').eq('space_id', spaceId).is('map_id', null).is('verwijderd_op', null)
+  let volgorde = 1
+  for (const ond of ['eenmanszaak', 'bv', 'beide'] as const) {
+    const al = ((bestaand ?? []) as { id: string; naam: string }[]).find((l) => l.naam === LIJST_NAMEN[ond])
+    if (al && (!plek?.lijsten?.[ond] || plek.lijsten[ond] === al.id)) { lijsten[ond] = al.id; volgorde++; continue }
+    if (plek?.lijsten?.[ond]) { const { data } = await admin.from('ag_lijsten').select('id').eq('id', plek.lijsten[ond]).maybeSingle(); if (data) { lijsten[ond] = plek.lijsten[ond]; volgorde++; continue } }
+    const { data, error } = await admin.from('ag_lijsten').insert({ space_id: spaceId, naam: LIJST_NAMEN[ond], prive: true, leden_vast: true, plaats_vast: true, volgorde: volgorde++ }).select('id').single()
+    if (error || !data) throw new Error(error?.message ?? 'De lijst kon niet gemaakt worden.')
+    lijsten[ond] = (data as { id: string }).id
+    await admin.from('ag_leden').insert(leden.map((p) => ({ soort: 'lijst', doel_id: lijsten[ond], persoon_id: p })))
+  }
+  const nieuw = { space_id: spaceId, lijsten }
+  await bewaarSetting(admin, 'fiscaal_agenda', nieuw)
+  return nieuw
+}
+
+// ── Lezen ────────────────────────────────────────────────────────────────────
+
+const TAAK_VELDEN = '*'
+
+function naarTaak(r: Record<string, unknown>): FiscaleTaak {
+  const n = (v: unknown) => (v == null ? null : Number(v))
+  return {
+    ...(r as unknown as FiscaleTaak),
+    bedrag_te_betalen: n(r.bedrag_te_betalen), bedrag_terug: n(r.bedrag_terug),
+    checklist: Array.isArray(r.checklist) ? (r.checklist as { tekst: string; af: boolean }[]) : [],
+    herinneringen: Array.isArray(r.herinneringen) ? (r.herinneringen as number[]) : [],
+    labels: Array.isArray(r.labels) ? (r.labels as string[]) : [],
+    aangepast: Array.isArray(r.aangepast) ? (r.aangepast as string[]) : [],
+  }
+}
+
+export async function alleTaken(admin: Admin): Promise<FiscaleTaak[]> {
+  const uit: FiscaleTaak[] = []
+  for (let van = 0; van < 20000; van += 1000) {
+    const { data, error } = await admin.from('fiscale_taken').select(TAAK_VELDEN).order('created_at').range(van, van + 999)
+    if (error) throw new Error(error.message)
+    const rijen = (data ?? []) as Record<string, unknown>[]
+    uit.push(...rijen.map(naarTaak))
+    if (rijen.length < 1000) break
+  }
+  return uit
+}
+
+// ── Synchroniseren ───────────────────────────────────────────────────────────
+
+/** Wie standaard verantwoordelijk is: Bram voor de eenmanszaak, de verantwoordelijke van Financiën & legal voor de BV. */
+async function standaardWie(admin: Admin): Promise<Record<Onderneming, string | null>> {
+  const [personen, { data: w }] = await Promise.all([appPersonen(admin), admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()])
+  const volledig = (naam: string | null) => {
+    if (!naam) return null
+    const id = kiesPersoon(personen, { naam })
+    return personen.find((p) => p.id === id)?.naam ?? naam
+  }
+  const bv = volledig(verantwoordelijkeVanDomein(leesWerking(w?.value), 'financien_legal') ?? 'Bram')
+  return { eenmanszaak: volledig('Bram'), bv, beide: bv }
+}
+
+/** Verkoopfacturen die vervielen sinds de module bestaat (verstuurd, met een vervaldag). Facturen zelf worden nooit aangeraakt. */
+async function vervallenFacturen(admin: Admin, vandaag: string) {
+  const { data } = await admin.from('invoices').select('id, extern_factuurnummer, due_date, invoice_date, amount_incl, client_id, status')
+    .eq('status', 'verstuurd').gte('due_date', MODULE_START).lte('due_date', vandaag).limit(500)
+  const rijen = (data ?? []) as { id: string; extern_factuurnummer: string | null; due_date: string; invoice_date: string | null; amount_incl: number | null; client_id: string | null }[]
+  const ids = [...new Set(rijen.map((r) => r.client_id).filter((x): x is string => !!x))]
+  const { data: kl } = ids.length ? await admin.from('clients').select('id, company_name').in('id', ids) : { data: [] }
+  const naam = new Map(((kl ?? []) as { id: string; company_name: string }[]).map((c) => [c.id, c.company_name]))
+  return rijen.map((r) => ({ id: r.id, nummer: r.extern_factuurnummer, klant: r.client_id ? naam.get(r.client_id) ?? null : null, vervaldag: r.due_date.slice(0, 10), factuurdatum: r.invoice_date?.slice(0, 10) ?? null, bedrag_incl: r.amount_incl == null ? null : Number(r.amount_incl) }))
+}
+
+export type SyncResultaat = { nieuw: number; bijgewerkt: number; vervallen: number; agenda: number; fouten: string[] }
+
+/**
+ * Maakt wat ontbreekt, werkt toekomstige taken bij volgens de instellingen en zet
+ * de agenda gelijk. Afgewerkte taken en wat iemand zelf aanpaste blijven zoals ze zijn.
+ */
+export async function synchroniseer(admin: Admin): Promise<SyncResultaat> {
+  const vandaag = vandaagBrussel()
+  const res: SyncResultaat = { nieuw: 0, bijgewerkt: 0, vervallen: 0, agenda: 0, fouten: [] }
+  const [inst, bestaande, wie, facturen] = await Promise.all([leesFiscaal(admin), alleTaken(admin), standaardWie(admin), vervallenFacturen(admin, vandaag).catch(() => [])])
+  const opSleutel = new Map(bestaande.map((t) => [t.sleutel, t]))
+  const goedkeuring: Record<string, string> = {}
+  for (const t of bestaande) {
+    const m = /^jr:bv:(\d{4}-\d{2}-\d{2}):goedkeuren$/.exec(t.sleutel)
+    if (m && t.indieningsdatum) goedkeuring[m[1]] = t.indieningsdatum
+  }
+  const sjablonen: Sjabloon[] = [...genereer(inst, { vandaag, goedkeuring }), ...facturen.map((f) => factuurOpvolging(f, vandaag, inst))]
+  const gemaakt = new Set(sjablonen.map((s) => s.sleutel))
+
+  // Nieuw (in stukken van 200).
+  const nieuw = sjablonen.filter((s) => !opSleutel.has(s.sleutel)).map((s) => nieuweRij(s, wie[s.onderneming]))
+  for (let i = 0; i < nieuw.length; i += 200) {
+    const { error } = await admin.from('fiscale_taken').upsert(nieuw.slice(i, i + 200), { onConflict: 'sleutel', ignoreDuplicates: true })
+    if (error) res.fouten.push(error.message); else res.nieuw += nieuw.slice(i, i + 200).length
+  }
+  // Bijwerken en vervallen.
+  const updates: { id: string; patch: Record<string, unknown> }[] = []
+  for (const s of sjablonen) {
+    const t = opSleutel.get(s.sleutel)
+    if (!t) continue
+    const p = bijwerking(t, s)
+    if (p) updates.push({ id: t.id, patch: { ...p, updated_at: nu() } })
+  }
+  for (const t of bestaande) if (isVervallen(t, gemaakt, vandaag)) { updates.push({ id: t.id, patch: { actief: false, updated_at: nu() } }); res.vervallen++ }
+  for (let i = 0; i < updates.length; i += 10) {
+    const r = await Promise.all(updates.slice(i, i + 10).map((u) => admin.from('fiscale_taken').update(u.patch).eq('id', u.id)))
+    for (const x of r) if (x.error) res.fouten.push(x.error.message)
+  }
+  res.bijgewerkt = updates.length - res.vervallen
+
+  // De agenda gelijkzetten.
+  try { res.agenda = await zetAgenda(admin, await alleTaken(admin)) } catch (e) { res.fouten.push(e instanceof Error ? e.message : 'agenda') }
+  await bewaarSetting(admin, 'fiscaal_sync', { laatste: nu(), ...res }).catch(() => null)
+  return res
+}
+
+/** Synchroniseren als het langer dan `minuten` geleden is (of nooit). */
+export async function synchroniseerAlsNodig(admin: Admin, minuten = 60): Promise<SyncResultaat | null> {
+  const { data } = await admin.from('app_settings').select('value').eq('key', 'fiscaal_sync').maybeSingle()
+  const laatste = (data?.value as { laatste?: string } | undefined)?.laatste
+  if (laatste && Date.now() - Date.parse(laatste) < minuten * 60_000) return null
+  return synchroniseer(admin)
+}
+
+// ── De agenda ────────────────────────────────────────────────────────────────
+
+type ItemPatch = Record<string, unknown>
+/** De spiegel zoals ze in de agenda hoort: afgewerkt of niet actief = afgevinkt. */
+const spiegelVoor = (t: FiscaleTaak) => ({ ...spiegelVan(t), klaar: isAfgewerkt(t) || !t.actief })
+const datumVelden = (sp: ReturnType<typeof spiegelVan>): ItemPatch =>
+  sp.deadline ? { deadline_op: deadlineVan(sp.deadline), heel_dag: false, start_op: null, eind_op: null }
+    : sp.dag ? { deadline_op: null, heel_dag: true, start_op: null, eind_op: zoneNaarIso(sp.dag, '04:00') }
+      : { deadline_op: null, heel_dag: false, start_op: null, eind_op: null }
+
+/**
+ * Elke actieve taak die nog niet af is, staat in de agenda. Een taak in de agenda
+ * verandert enkel als de fiscale taak veranderde (afdruk), zodat wat iemand in de
+ * agenda verschoof blijft staan tot de taak zelf weer verandert.
+ */
+export async function zetAgenda(admin: Admin, taken: FiscaleTaak[]): Promise<number> {
+  const plek = await zorgVoorSpace(admin)
+  if (!plek) return 0
+  const personen = await appPersonen(admin)
+  const persoonVan = (naam: string | null) => (naam ? kiesPersoon(personen, { naam }) : null)
+  let gedaan = 0
+
+  // 1. Nieuwe spiegels: actief, nog niet af, nog geen taak in de agenda.
+  const teMaken = taken.filter((t) => t.actief && !t.ag_item_id && !isAfgewerkt(t))
+  if (teMaken.length) {
+    const refs = teMaken.map((t) => `fiscaal:${t.sleutel}`)
+    const al = new Map<string, string>()
+    for (let i = 0; i < refs.length; i += 200) {
+      const { data } = await admin.from('ag_items').select('id, bron_ref').in('bron_ref', refs.slice(i, i + 200)).is('verwijderd_op', null)
+      for (const r of (data ?? []) as { id: string; bron_ref: string }[]) al.set(r.bron_ref, r.id)
+    }
+    const rijen = teMaken.filter((t) => !al.has(`fiscaal:${t.sleutel}`)).map((t) => {
+      const sp = spiegelVoor(t)
+      const wie = persoonVan(sp.wie)
+      return {
+        taak: t, wie, afdruk: afdrukVan(sp),
+        rij: {
+          titel: sp.titel, beschrijving: sp.beschrijving, soort: 'taak', status: 'open', lijst_id: plek.lijsten[t.onderneming], ...datumVelden(sp),
+          labels: [], eigenaar_id: wie, gemaakt_door: DOOR, in_app_gewijzigd_op: nu(), bron_ref: `fiscaal:${t.sleutel}`, velden: { fiscaal: { taak_id: t.id } },
+        },
+      }
+    })
+    for (let i = 0; i < rijen.length; i += 100) {
+      const stuk = rijen.slice(i, i + 100)
+      const { data, error } = await admin.from('ag_items').insert(stuk.map((x) => x.rij)).select('id, bron_ref')
+      if (error) throw new Error(error.message)
+      for (const r of (data ?? []) as { id: string; bron_ref: string }[]) al.set(r.bron_ref, r.id)
+      const toeg = stuk.flatMap((x) => (x.wie ? [{ item_id: al.get(`fiscaal:${x.taak.sleutel}`), persoon_id: x.wie }] : [])).filter((x) => x.item_id)
+      if (toeg.length) await admin.from('ag_toegewezen').insert(toeg)
+      gedaan += stuk.length
+    }
+    // Koppelen (ook wat al bestond) en de afdruk bewaren.
+    const koppel = teMaken.filter((t) => al.has(`fiscaal:${t.sleutel}`))
+    for (let i = 0; i < koppel.length; i += 10) {
+      await Promise.all(koppel.slice(i, i + 10).map((t) => admin.from('fiscale_taken').update({ ag_item_id: al.get(`fiscaal:${t.sleutel}`), agenda_afdruk: afdrukVan(spiegelVoor(t)) }).eq('id', t.id)))
+    }
+  }
+
+  // 2. Bestaande spiegels bijwerken als de taak veranderde.
+  const teWerken = taken.filter((t) => t.ag_item_id && t.agenda_afdruk !== afdrukVan(spiegelVoor(t)))
+  for (let i = 0; i < teWerken.length; i += 10) {
+    await Promise.all(teWerken.slice(i, i + 10).map(async (t) => {
+      await werkSpiegelBij(admin, t, persoonVan, plek)
+      gedaan++
+    }))
+  }
+  return gedaan
+}
+
+async function werkSpiegelBij(admin: Admin, t: FiscaleTaak, persoonVan: (n: string | null) => string | null, plek: AgendaPlek) {
+  const sp = spiegelVoor(t)
+  let oud: { klaar?: boolean; wie?: string | null } = {}
+  try { oud = t.agenda_afdruk ? JSON.parse(t.agenda_afdruk) : {} } catch { /* oude afdruk */ }
+  const { data: item } = await admin.from('ag_items').select('id, status, verwijderd_op').eq('id', t.ag_item_id).maybeSingle()
+  if (!item || (item as { verwijderd_op: string | null }).verwijderd_op) {
+    // Iemand gooide de taak in de agenda weg: niets terugzetten, enkel de afdruk bewaren.
+    await admin.from('fiscale_taken').update({ agenda_afdruk: afdrukVan(sp) }).eq('id', t.id)
+    return
+  }
+  const patch: ItemPatch = { titel: sp.titel, beschrijving: sp.beschrijving, beschrijving_json: null, lijst_id: plek.lijsten[t.onderneming], ...datumVelden(sp), in_app_gewijzigd_op: nu(), updated_at: nu() }
+  if (sp.klaar !== !!oud.klaar) {
+    const klaar = (item as { status: string }).status === 'klaar'
+    if (sp.klaar && !klaar) Object.assign(patch, { status: 'klaar', afgerond_op: nu(), afgerond_door: DOOR })
+    if (!sp.klaar && klaar) Object.assign(patch, { status: 'open', afgerond_op: null, afgerond_door: null })
+  }
+  await admin.from('ag_items').update(patch).eq('id', t.ag_item_id)
+  if (sp.wie !== (oud.wie ?? null)) {
+    const p = persoonVan(sp.wie)
+    await admin.from('ag_toegewezen').delete().eq('item_id', t.ag_item_id)
+    if (p) await admin.from('ag_toegewezen').insert({ item_id: t.ag_item_id, persoon_id: p })
+    await admin.from('ag_items').update({ eigenaar_id: p }).eq('id', t.ag_item_id)
+  }
+  if (!t.actief && !oud.klaar) await notitieBijAppTaak(admin, t.ag_item_id!, 'Niet meer actief in Boekhouding & Fiscaal (instelling aangepast).').catch(() => null)
+  await admin.from('fiscale_taken').update({ agenda_afdruk: afdrukVan(sp) }).eq('id', t.id)
+}
+
+/**
+ * Afgevinkt of terug open in de agenda: de status van de fiscale taak volgt.
+ * Aangeroepen vanuit de agenda (item.wijzig); niets als het geen fiscale taak is.
+ */
+export async function naAgendaStatus(admin: Admin, itemId: string, klaar: boolean, door: string | null): Promise<void> {
+  const { data } = await admin.from('fiscale_taken').select(TAAK_VELDEN).eq('ag_item_id', itemId).maybeSingle()
+  if (!data) return
+  const t = naarTaak(data as Record<string, unknown>)
+  let status: Status | null = null
+  if (klaar && !isAfgewerkt(t)) status = t.soort !== 'betaling' && t.soort !== 'opvolging' && (t.bedrag_te_betalen ?? 0) > 0 ? 'betaald' : eindstatus(t.soort)
+  if (!klaar && isAfgewerkt(t) && t.status !== 'niet_van_toepassing') status = t.soort === 'opvolging' ? 'openstaand' : 'nog_te_doen'
+  if (!status) return
+  const nieuw: FiscaleTaak = { ...t, status }
+  await admin.from('fiscale_taken').update({
+    status, bijgewerkt_door: door ?? 'Agenda', updated_at: nu(),
+    agenda_afdruk: afdrukVan(spiegelVoor(nieuw)),
+  }).eq('id', t.id)
+}
+
+// ── Acties vanuit Boekhouding & Fiscaal ──────────────────────────────────────
+
+export class FiscaalFout extends Error {}
+
+export async function wijzigTaak(admin: Admin, id: string, b: Record<string, unknown>, door: string): Promise<FiscaleTaak> {
+  const { data } = await admin.from('fiscale_taken').select(TAAK_VELDEN).eq('id', id).maybeSingle()
+  if (!data) throw new FiscaalFout('Deze taak bestaat niet.')
+  const t = naarTaak(data as Record<string, unknown>)
+  if (typeof b.versie === 'string' && Date.parse(b.versie) !== Date.parse(t.updated_at)) throw new FiscaalFout('Iemand anders paste deze taak intussen aan. Herlaad en probeer opnieuw.')
+  const { patch, fout } = controleerWijziging(t, b)
+  if (fout) throw new FiscaalFout(fout)
+  if (!Object.keys(patch).length) return t
+  const { data: na, error } = await admin.from('fiscale_taken').update({ ...patch, bijgewerkt_door: door, updated_at: nu() }).eq('id', id).select(TAAK_VELDEN).single()
+  if (error || !na) throw new FiscaalFout(error?.message ?? 'Bewaren mislukt.')
+  const taak = naarTaak(na as Record<string, unknown>)
+  // UBO: een ingediende jaarlijkse bevestiging wordt de nieuwe "laatste bevestiging" (de volgende komt vanzelf).
+  if (taak.serie === 'ubo:bv' && taak.status === 'ingediend' && t.status !== 'ingediend') {
+    const dag = taak.indieningsdatum ?? vandaagBrussel()
+    const inst = await leesFiscaal(admin)
+    if (!inst.bv.ubo_laatste || dag > inst.bv.ubo_laatste) await bewaarSetting(admin, 'fiscaal', { ...inst, bv: { ...inst.bv, ubo_laatste: dag } })
+  }
+  if (taak.sleutel === 'ubow:bv:oprichting' && taak.status === 'ingediend' && t.status !== 'ingediend') {
+    const inst = await leesFiscaal(admin)
+    if (!inst.bv.ubo_laatste) await bewaarSetting(admin, 'fiscaal', { ...inst, bv: { ...inst.bv, ubo_laatste: taak.indieningsdatum ?? vandaagBrussel() } })
+  }
+  // Wat er van de generator afhangt (UBO, neerlegging na goedkeuring) en de agenda zelf.
+  const afhankelijk = taak.serie === 'ubo:bv' || taak.sleutel === 'ubow:bv:oprichting' || /^jr:bv:.*:goedkeuren$/.test(taak.sleutel)
+  if (afhankelijk) await synchroniseer(admin)
+  else await zetAgenda(admin, [taak]).catch(() => null)
+  const { data: vers } = await admin.from('fiscale_taken').select(TAAK_VELDEN).eq('id', id).single()
+  return naarTaak((vers ?? na) as Record<string, unknown>)
+}
+
+/** Herhaling van een serie stoppen of hervatten. Wat er al staat blijft; enkel wat nog moet komen en niemand aanraakte, valt weg. */
+export async function zetHerhaling(admin: Admin, serie: string, aan: boolean): Promise<void> {
+  if (!/^[a-z0-9]+:(ez|bv|beide)$/.test(serie)) throw new FiscaalFout('Onbekende reeks.')
+  const inst = await leesFiscaal(admin)
+  const uit = new Set(inst.series_uit)
+  if (aan) uit.delete(serie); else uit.add(serie)
+  await bewaarSetting(admin, 'fiscaal', { ...inst, series_uit: [...uit] })
+  await synchroniseer(admin)
+}
+
+export async function bewaarInstellingen(admin: Admin, ruw: unknown): Promise<Instellingen> {
+  const inst = leesInstellingen(ruw)
+  await bewaarSetting(admin, 'fiscaal', inst)
+  await synchroniseer(admin)
+  return leesFiscaal(admin)
+}
+
+/** Een gebeurtenis registreren (UBO-wijziging, Dimona, dividend): de taken komen er meteen bij. */
+export async function registreerGebeurtenis(admin: Admin, b: Record<string, unknown>, door: string): Promise<number> {
+  const inst = await leesFiscaal(admin)
+  const id = crypto.randomUUID()
+  const datum = b.datum
+  if (!isDatum(datum)) throw new FiscaalFout('Kies een datum.')
+  let sjablonen: Sjabloon[]
+  if (b.soort === 'ubo') {
+    const wat = typeof b.wat === 'string' && (UBO_WIJZIGINGEN as readonly string[]).includes(b.wat) ? b.wat : null
+    if (!wat) throw new FiscaalFout('Kies wat er wijzigde.')
+    sjablonen = [uboWijziging(id, datum, wat, inst)]
+  } else if (b.soort === 'dimona_in' || b.soort === 'dimona_uit') {
+    sjablonen = [dimona(id, b.soort === 'dimona_in' ? 'in' : 'uit', datum, typeof b.wie === 'string' ? b.wie : '', inst)]
+  } else if (b.soort === 'dividend') {
+    sjablonen = dividend(id, datum, Array.isArray(b.labels) ? (b.labels as unknown[]).filter((x): x is string => typeof x === 'string') : [], inst)
+  } else throw new FiscaalFout('Onbekende gebeurtenis.')
+  const wie = await standaardWie(admin)
+  const rijen = sjablonen.map((s) => ({ ...nieuweRij(s, wie[s.onderneming]), bijgewerkt_door: door }))
+  const { error } = await admin.from('fiscale_taken').insert(rijen)
+  if (error) throw new FiscaalFout(error.message)
+  const { data } = await admin.from('fiscale_taken').select(TAAK_VELDEN).in('sleutel', sjablonen.map((s) => s.sleutel))
+  await zetAgenda(admin, ((data ?? []) as Record<string, unknown>[]).map(naarTaak)).catch(() => null)
+  return sjablonen.length
+}
+
+/** Wat de generator nu maakt (om plaatshouders te verbergen waarvan de instelling intussen aan staat). */
+export async function actueleSleutels(admin: Admin): Promise<string[]> {
+  const inst = await leesFiscaal(admin)
+  return genereer(inst, { vandaag: vandaagBrussel() }).filter((s) => s.sleutel.startsWith('plh:')).map((s) => s.sleutel)
+}
+
+export async function personenNamen(admin: Admin): Promise<string[]> {
+  const p = await appPersonen(admin)
+  return p.map((x) => x.naam)
+}

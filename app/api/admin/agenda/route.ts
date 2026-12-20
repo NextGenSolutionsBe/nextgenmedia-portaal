@@ -1,3 +1,4 @@
+import { naAgendaStatus } from '@/lib/fiscaal/server'
 import { waitUntil } from '@vercel/functions'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
@@ -520,6 +521,8 @@ async function itemActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     if (error && /beschrijving_json/.test(error.message)) { delete (wijziging as Record<string, unknown>).beschrijving_json; ({ data: upd, error } = await admin.from('ag_items').update(wijziging).eq('id', bestaand.id).select('updated_at').single()) }
     if (error) throw new Error(error.message)
     if (toegewezen) await zetToegewezen(admin, bestaand.id, toegewezen)
+    // Boekhouding & Fiscaal (20 dec 2026): afgevinkt of terug open in de agenda = de fiscale status volgt.
+    if ('status' in velden && velden.status !== bestaand.status) await naAgendaStatus(admin, bestaand.id, velden.status === 'klaar', k.naam).catch((e) => console.error('[agenda:fiscaal]', e))
     return { ok: true, id: bestaand.id, versie: upd?.updated_at ?? null }
   }
   if (actie === 'item.dupliceer') {

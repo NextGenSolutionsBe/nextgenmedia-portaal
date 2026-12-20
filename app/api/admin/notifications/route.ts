@@ -13,6 +13,7 @@ import { aanwervenMeldingVoor } from '@/lib/werk/capaciteit-v3-server'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { medewerkersMeldingenVoor } from '@/lib/team/medewerkers-server'
 import { vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { fiscaalMeldingen } from '@/lib/fiscaal/opvolging-server'
 
 // Wie aan één bedrijf vastzit (2 dec 2026) krijgt enkel meldingen die zeker van dat bedrijf zijn.
 const EIGEN_SOORTEN: Record<string, Set<string>> = {
@@ -36,7 +37,7 @@ export async function GET() {
     // Uitgaven vennoten: één keer laden voor beide meldingen.
     const vennoten = actor.isAdmin ? laadVennotenData(admin, actor.userId) : null
     vennoten?.catch(() => null)
-    const [all, vesting, regels, uitgaven, vestingRegels, deadlines, algemeen, aanwerven, medewerkers, vast, taken] = await Promise.all([
+    const [all, vesting, regels, uitgaven, vestingRegels, deadlines, algemeen, aanwerven, medewerkers, vast, taken, fiscaal] = await Promise.all([
       buildNotifications(),
       // Vesting: enkel voor Marco, Bram en Chiara, en enkel wat zij zelf nog moeten tekenen.
       actor.isAdmin ? extra(() => vestingMeldingVoor(actor.userId)) : [],
@@ -57,6 +58,8 @@ export async function GET() {
       actor.isAdmin ? null : vastVoor(actor.userId),
       // Taken (2 dec 2026): een nieuwe taak die iemand je gaf, en wat iemand nog nodig heeft voor een taak die jij maakte.
       actorCanSee(actor, 'agenda') ? extra(() => takenMeldingenVoor(admin, actor.userId)) : [],
+      // Boekhouding & Fiscaal: een melding per bereikte herinnering (enkel zaakvoerders).
+      actor.isAdmin ? extra(() => fiscaalMeldingen(admin)) : [],
     ])
     const KIND_MODULE: Record<string, string> = {
       invoice: 'invoices', contract: 'contracts', blog: 'blogs', website: 'content', client: 'clients', formulier: 'formulieren', personeel: 'personeel', content: 'content', meeting: 'meetings', aanvraag: 'aanvragen', offerte: 'offertes', oplevering: 'opleveringen', shoot: 'shoots', project: 'opdrachten', ngs: 'nextgensolutions', werkopdracht: 'werkopdrachten',
@@ -73,7 +76,7 @@ export async function GET() {
       return !mod || actorCanSee(actor, mod)
     })
     // Zelfde volgorde als vroeger: de persoonlijke meldingen bovenaan.
-    const notifications = [...aanwerven, ...taken, ...deadlines, ...medewerkers, ...algemeen, ...vestingRegels, ...uitgaven, ...regels, ...vesting, ...gefilterd]
+    const notifications = [...aanwerven, ...taken, ...fiscaal, ...deadlines, ...medewerkers, ...algemeen, ...vestingRegels, ...uitgaven, ...regels, ...vesting, ...gefilterd]
     return NextResponse.json({ notifications })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

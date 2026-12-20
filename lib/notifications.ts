@@ -18,6 +18,7 @@ import { taakIsAf } from '@/lib/sales/lead-taken'
 import { tegentekenSleutel } from '@/lib/contracten/tegenhandtekening-server'
 import { verlengingNodig, verlengingDeadline, verlengingVoorstel } from '@/lib/financieel/fase7'
 import { pastBijFilter, MEDIA, SOLUTIONS, type BedrijfFilter } from '@/lib/bedrijven/model'
+import { fiscaleHerinneringen, fiscaleRegel } from '@/lib/fiscaal/opvolging-server'
 
 // Eén bron voor meldingen + "Vandaag": alles live afgeleid uit bestaande data
 // (geen nieuwe tabel). Gelezen/niet-gelezen wordt client-side in localStorage
@@ -539,7 +540,7 @@ export type OpvolgItem = {
   /** Een knop bij de regel (POST naar `url` met `body`), bv. Doorgeven aan Solutions. */
   actie?: { label: string; url: string; body: Record<string, unknown>; klaar: string } | null
 }
-export type OpvolgGroep = { key: 'aanvragen' | 'contracten' | 'tegentekenen' | 'facturen' | 'mails' | 'meetings' | 'projecten' | 'content' | 'onderhoud' | 'opleveringen' | 'offertes' | 'verlengen' | 'levering' | 'shoots' | 'shootplan' | 'sparren' | 'medewerkers' | 'klantcall' | 'werkopdrachten' | 'afspraakaanvragen'; titel: string; totaal: number; items: OpvolgItem[]; alles: string; leeg: string }
+export type OpvolgGroep = { key: 'aanvragen' | 'contracten' | 'tegentekenen' | 'facturen' | 'mails' | 'meetings' | 'projecten' | 'content' | 'onderhoud' | 'opleveringen' | 'offertes' | 'verlengen' | 'levering' | 'shoots' | 'shootplan' | 'sparren' | 'medewerkers' | 'klantcall' | 'werkopdrachten' | 'afspraakaanvragen' | 'fiscaal'; titel: string; totaal: number; items: OpvolgItem[]; alles: string; leeg: string }
 
 const OPVOLG_MAX = 5
 const dagKort = (d: string) => new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
@@ -588,6 +589,8 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
     mag('shoots') ? opvolgShootplan() : null,
     mag('meetings') ? opvolgSparren() : null,
     mag('sales') ? opvolgAfspraakAanvragen() : null,
+    // Boekhouding & Fiscaal: enkel zaakvoerders (de module staat nooit open voor medewerkers).
+    modules === null ? opvolgFiscaal() : null,
   ])
   const lijst = groepen.filter((g): g is OpvolgGroep => !!g)
   await koppelTaken(lijst).catch(() => null)
@@ -1028,6 +1031,25 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
             href: `/admin/bellijsten?aanvraag=${r.id}`, dringend: dag <= plusDagen(vandaag, 2),
             label: teDoen(dag < binnen ? dag : binnen, vandaag),
           }
+        }),
+      }
+    } catch { return null }
+  }
+
+  /**
+   * Boekhouding & Fiscaal (20 dec 2026): fiscale taken waarvan een herinnering loopt
+   * (30, 14, 7, 3, 1 dagen vooraf, op de dag zelf of te laat). Dringend = wettelijke
+   * deadline binnen zeven dagen, nog niet ingediend of betaald.
+   */
+  async function opvolgFiscaal(): Promise<OpvolgGroep | null> {
+    try {
+      const rijen = await fiscaleHerinneringen(admin)
+      if (!rijen.length) return null
+      return {
+        key: 'fiscaal', titel: 'Boekhouding & Fiscaal', totaal: rijen.length, alles: '/admin/fiscaal', leeg: 'Geen fiscale deadlines.',
+        items: rijen.slice(0, OPVOLG_MAX).map(({ taak, deadline }) => {
+          const r = fiscaleRegel(taak, vandaag)
+          return { id: taak.id, titel: taak.titel, sub: r.sub, href: `/admin/fiscaal?taak=${taak.id}`, dringend: r.dringend, label: teDoen(deadline, vandaag) }
         }),
       }
     } catch { return null }

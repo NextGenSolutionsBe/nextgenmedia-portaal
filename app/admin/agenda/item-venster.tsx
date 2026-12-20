@@ -6,7 +6,7 @@ import type { Editor } from '@tiptap/react'
 import { toast } from 'sonner'
 import {
   Check, Flag, Loader2, Trash2, Copy, Video, MapPin, Lock, Plus, Tag, Users, Building2, ListTree, Palette, CalendarClock, ChevronRight, Search, Paperclip, FileText, FilePlus2, Clock, Repeat, Link2, KanbanSquare,
-  ArrowRightLeft, Aperture, ListChecks, PhoneCall,
+  ArrowRightLeft, Aperture, ListChecks, PhoneCall, Landmark,
 } from 'lucide-react'
 import { dag, uur, zoneNaarIso, plusDagen, vandaag, enkelDeadline, snelleDeadlines, type Item } from '@/lib/agenda/model'
 import { zoekVeld } from '@/lib/zoekveld'
@@ -56,7 +56,13 @@ const vanVoorraad = (id: string) => { const p = voorladen(id); voorraad.delete(i
 const voorlopigeDetail = (i: Item): Detail => ({ item: i, subtaken: [], ouder: null, gemaakt_door: null, gemaakt_op: '', bijlagen: [], docs: [], voorlopig: true })
 
 /** Velden die de app zelf bijhoudt (bv. bij welke lead een terugbeltaak hoort): niet tonen bij Velden. */
-const INTERNE_VELDEN = new Set(['bellijst'])
+const INTERNE_VELDEN = new Set(['bellijst', 'fiscaal'])
+
+/** De fiscale taak achter een taak in de space Boekhouding & Fiscaal. */
+function fiscaleTaak(velden: Item['velden']): string | null {
+  const f = (velden as Record<string, unknown> | null | undefined)?.fiscaal as { taak_id?: unknown } | undefined
+  return typeof f?.taak_id === 'string' ? f.taak_id : null
+}
 
 /** De lead van een terugbeltaak uit een bellijst. */
 function belLead(velden: Item['velden']): string | null {
@@ -355,6 +361,17 @@ function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, he
             <div className="text-xs text-gray-600">Gebeld? Zet hier wat het werd, zoals in focus mode.</div>
           </div>
           <button type="button" onClick={() => onBellijst(belLead(i.velden)!)} className={`btn-primary ${focusRing}`}>Uitkomst invullen</button>
+        </div>
+      )}
+      {/* Boekhouding & Fiscaal (20 dec 2026): status, bedragen, checklist en documenten staan bij de fiscale taak. */}
+      {fiscaleTaak(i.velden) && (
+        <div className="rounded-2xl border border-gray-200 bg-white p-4 flex flex-wrap items-center gap-3">
+          <span className="h-9 w-9 rounded-xl bg-gray-900 text-white flex items-center justify-center shrink-0"><Landmark className="h-4 w-4" /></span>
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold">Boekhouding & Fiscaal</div>
+            <div className="text-xs text-gray-600">Status, bedragen, checklist en documenten vind je bij de fiscale taak.</div>
+          </div>
+          <a href={`/admin/fiscaal?taak=${fiscaleTaak(i.velden)}`} className={`btn-primary ${focusRing}`}>Openen</a>
         </div>
       )}
       {/* Welke mail ging er naar die lead en naar wie (17 dec 2026). */}

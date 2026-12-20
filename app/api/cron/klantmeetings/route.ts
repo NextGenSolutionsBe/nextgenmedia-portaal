@@ -63,6 +63,10 @@ export async function POST(req: NextRequest) {
     const uurprojecten = new Date().getUTCMinutes() < 5
       ? await import('@/lib/uitvoering/tijd-server').then((m) => m.syncAlleUurprojecten(admin)).catch((e) => { console.error('[cron:klantmeetings:uren]', e); return { fout: 1 } })
       : null
+    // Boekhouding & Fiscaal: nieuwe periodes, de opvolging van vervallen verkoopfacturen en de agenda, één keer per uur.
+    const fiscaal = new Date().getUTCMinutes() < 5
+      ? await import('@/lib/fiscaal/server').then((m) => m.synchroniseer(admin)).then((r) => ({ nieuw: r.nieuw, bijgewerkt: r.bijgewerkt, fouten: r.fouten.length })).catch((e) => { console.error('[cron:klantmeetings:fiscaal]', e); return { fout: 1 } })
+      : null
     // Facturen → Agenda: per factuurdatum een taak "Factuur sturen" (vangnet naast de ronde na elke wijziging), om het kwartier.
     const factuurTaken = new Date().getUTCMinutes() % 15 < 5
       ? await import('@/lib/facturatie/factuur-taken-server').then((m) => m.syncFactuurTaken(admin)).catch((e) => { console.error('[cron:klantmeetings:factuur-taken]', e); return { fout: 1 } })
@@ -83,7 +87,7 @@ export async function POST(req: NextRequest) {
       .then((m) => m.syncAlleContentkalenders(admin, 12_000))
       .then((r) => ({ klanten: r.klanten, zonderLijst: r.fouten.length }))
       .catch((e) => { console.error('[cron:klantmeetings:content-agenda]', e); return { fout: 1 } })
-    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, algemeneContracten, vergetenPdfs, uurprojecten, factuurTaken, akkoordTaken, terugbelTaken, dealKaarten, contentAgenda })
+    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, algemeneContracten, vergetenPdfs, uurprojecten, fiscaal, factuurTaken, akkoordTaken, terugbelTaken, dealKaarten, contentAgenda })
   } catch (e) {
     console.error('[cron:klantmeetings]', e)
     return NextResponse.json({ ok: false, error: 'Herinneringen niet verwerkt' }, { status: 500 })

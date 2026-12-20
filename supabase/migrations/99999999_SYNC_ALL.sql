@@ -11174,3 +11174,52 @@ create unique index if not exists factuur_peppol_item_actief on public.factuur_p
 create unique index if not exists factuur_peppol_nummer_actief on public.factuur_peppol (nummer) where status in ('bezig','verstuurd');
 create index if not exists factuur_peppol_item_idx on public.factuur_peppol (item_id, created_at desc);
 alter table public.factuur_peppol enable row level security;
+
+-- Boekhouding & Fiscaal (20 dec 2026). Fiscale taken van de eenmanszaak en NextGen Agency BV.
+-- Elke taak heeft een eigen sleutel (nooit dubbel); de app verwijdert nooit een taak.
+create table if not exists public.fiscale_taken (
+  id uuid primary key default gen_random_uuid(),
+  sleutel text not null unique,
+  serie text not null,
+  soort text not null default 'intern' check (soort in ('aangifte','betaling','intern','controle','opvolging')),
+  onderneming text not null check (onderneming in ('eenmanszaak','bv','beide')),
+  categorie text not null,
+  titel text not null,
+  aangifteperiode text null,
+  herhaling text not null default 'eenmalig',
+  startdatum date null,
+  wettelijke_deadline date null,
+  interne_deadline date null,
+  deadline_te_bevestigen boolean not null default false,
+  deadline_varianten jsonb null,
+  status text not null default 'nog_te_doen' check (status in ('nog_te_doen','in_voorbereiding','wachten_op_documenten','klaar_voor_controle','ingediend','betaald','niet_van_toepassing','openstaand','eerste_herinnering','tweede_herinnering','ingebrekestelling','betwist','oninbaar')),
+  actief boolean not null default true,
+  verantwoordelijke text null,
+  boekhouder text null,
+  bedrag_te_betalen numeric(12,2) null,
+  bedrag_terug numeric(12,2) null,
+  betaaldatum date null,
+  indieningsdatum date null,
+  notities text null,
+  uitleg text null,
+  platform_link text null,
+  terugbetaling_aangevraagd boolean not null default false,
+  bevestigd_door_boekhouder boolean not null default false,
+  betaling_uitgevoerd boolean not null default false,
+  checklist jsonb not null default '[]'::jsonb,
+  herinneringen integer[] not null default '{30,14,7,3,1,0}',
+  labels text[] not null default '{}',
+  aangepast text[] not null default '{}',
+  bron text not null default 'generator' check (bron in ('generator','gebeurtenis','factuur')),
+  factuur_id uuid null,
+  ag_item_id uuid null,
+  agenda_afdruk text null,
+  bijgewerkt_door text null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists fiscale_taken_deadline_idx on public.fiscale_taken (wettelijke_deadline);
+create index if not exists fiscale_taken_serie_idx on public.fiscale_taken (serie);
+create unique index if not exists fiscale_taken_factuur_uniek on public.fiscale_taken (factuur_id) where factuur_id is not null;
+create index if not exists fiscale_taken_item_idx on public.fiscale_taken (ag_item_id) where ag_item_id is not null;
+alter table public.fiscale_taken enable row level security;

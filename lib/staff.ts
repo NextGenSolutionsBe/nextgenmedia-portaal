@@ -57,6 +57,8 @@ export const ADMIN_MODULES: AdminModule[] = [
   { key: 'vennoten',    label: 'Uitgaven vennoten',    prefixes: ['/admin/vennoten', '/api/admin/vennoten'] },
   // Aankoopfacturen uit de mail, voor Clearfacts (10 dec 2026; enkel admins = de zaakvoerders).
   { key: 'aankoopfacturen', label: 'Aankoopfacturen', prefixes: ['/admin/aankoopfacturen', '/api/admin/aankoopfacturen'] },
+  // Boekhouding & Fiscaal (20 dec 2026; enkel admins = de zaakvoerders).
+  { key: 'fiscaal', label: 'Boekhouding & Fiscaal', prefixes: ['/admin/fiscaal', '/api/admin/fiscaal'] },
   { key: 'uploads',     label: 'Klantuploads',         prefixes: ['/admin/uploads', '/api/admin/uploads'] },
   { key: 'opdrachten',  label: 'Pipeline (klanten)',   prefixes: ['/admin/opdrachten', '/api/admin/opdrachten'] },
   // Remote control (13 dec 2026): je eigen laptop overnemen vanaf je gsm. De routes kijken zelf eigenaar en toegang na.
