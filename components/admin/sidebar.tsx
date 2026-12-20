@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils'
 import {
   LayoutDashboard, Users, FileText, UserSquare2, ArrowLeftRight, TrendingUp,
   LogOut, ChevronDown, Globe, Calendar, Briefcase, RefreshCcw, Menu, X,
-  Info, Camera, ClipboardList, BookOpen, CalendarDays, ShoppingCart, FileInput, Mail, Receipt, Newspaper, Rocket, CalendarClock, BarChart3, KanbanSquare,
+  Info, Camera, ClipboardList, BookOpen, CalendarDays, ShoppingCart, FileInput, Landmark, Mail, Receipt, Newspaper, Rocket, CalendarClock, BarChart3, KanbanSquare,
   FolderUp, Settings, ClipboardPen, Contact, Timer, Video, Building2, FileSignature, ScrollText, Wallet, PackageCheck,
   CalendarRange, MonitorSmartphone,
   PhoneCall,
@@ -141,6 +141,8 @@ const SECTIONS: NavSection[] = [
       // Aankopen, Vesting en Uitgaven vennoten horen bij Agency: niet in de weergave Media of Solutions (30 nov 2026).
       { label: 'Aankopen', href: '/admin/purchases',     icon: ShoppingCart, module: 'purchases', alleenAgency: true },
       { label: 'Aankoopfacturen', href: '/admin/aankoopfacturen', icon: FileInput, module: 'aankoopfacturen', adminOnly: true, alleenAgency: true },
+      // Boekhouding & Fiscaal (20 dec 2026): fiscale deadlines van de eenmanszaak en de BV, enkel zaakvoerders.
+      { label: 'Boekhouding & Fiscaal', href: '/admin/fiscaal', icon: Landmark, module: 'fiscaal', adminOnly: true, alleenAgency: true },
       { label: 'Vesting',  href: '/admin/vesting',       icon: Rocket, module: 'vesting', alleenAgency: true },
       { label: 'Uitgaven vennoten', href: '/admin/vennoten', icon: Wallet, module: 'vennoten', adminOnly: true, alleenAgency: true },
     ],
