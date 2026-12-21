@@ -7,6 +7,7 @@ import { maakReeks, valideerReeks, isDoorlopend, plusMaanden, factuurdagVan, ree
 import { berekenRegel, berekenTotalen, nieuweRegel, normaliseerRegels, verplaatsRegel, dupliceerRegel, verwijderRegel, verschillen } from '../lib/facturen/regels'
 import { VERZENDSTATUS, normaliseerVerzendstatus, afgeleideBetaalstatus, magNaar, magInhoudBewerken, isAfgesloten, redenVerplicht } from '../lib/facturen/status'
 import { STATUS_INFO, magVerplaatsen, maandKpi, verwachtOp, type Moment } from '../lib/facturatie/planner-model'
+import { billingDateFor } from '../lib/invoices'
 
 let n = 0
 const test = (naam: string, f: () => void) => { f(); n++; console.log(`  ✓ ${naam}`) }
@@ -49,8 +50,10 @@ test('validatie: ontbrekend bedrag, ongeldige datum, te veel facturen → fouten
   assert.deepEqual(maakReeks(basis({ bedrag_excl: 0 })), [])
 })
 test('factuurdag voor doorlopende facturatie volgt uit de startdatum', () => {
-  // Sinds 21 dec 2026: een start op de 1ste factureert op de laatste dag van de maand.
-  assert.equal(factuurdagVan('2026-10-01'), 'last'); assert.equal(factuurdagVan('2026-10-15'), 'mid'); assert.equal(factuurdagVan('2026-10-28'), 'last')
+  // Sinds 21 dec 2026: een start op de 1ste factureert op de laatste dag van de maand ervoor.
+  assert.equal(factuurdagVan('2026-10-01'), 'prev_last'); assert.equal(factuurdagVan('2026-10-15'), 'mid'); assert.equal(factuurdagVan('2026-10-28'), 'last')
+  assert.equal(billingDateFor('2027-01', 'prev_last'), '2026-12-31'); assert.equal(billingDateFor('2027-03', 'prev_last'), '2027-02-28')
+  assert.equal(billingDateFor('2027-01', 'last'), '2027-01-31')
 })
 
 console.log('Factuurregels')

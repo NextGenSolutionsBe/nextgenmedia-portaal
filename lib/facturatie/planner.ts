@@ -31,7 +31,9 @@ const dagVan = (v: unknown): string | null => (v ? String(v).slice(0, 10) : null
 function maandenTussen(van: string, tot: string): string[] {
   const uit: string[] = []
   let m = ymVan(van)
-  const eind = ymVan(tot)
+  // Eén maand verder: een reeks op "laatste dag van de maand ervoor" factureert de maand
+  // januari op 31 december, die maand moet in een venster tot eind december dus mee.
+  const eind = shiftYM(ymVan(tot), 1)
   for (let i = 0; i < 40 && m <= eind; i++) { uit.push(m); m = shiftYM(m, 1) }
   return uit
 }
@@ -169,7 +171,7 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
       const status = bepaalStatus({ ruweStatus: ruwe, datum, ontbrekend, vandaag, contractStatus: statusVan(r.contract_id) })
       const actief = OPEN_STATUSSEN.includes(status)
       const start = (r.start_month ?? '').slice(0, 7), eind = r.end_month ? r.end_month.slice(0, 7) : null
-      const dagLabel = r.invoice_day === 'first' ? 'dag 1' : r.invoice_day === 'mid' ? 'dag 15' : 'laatste dag'
+      const dagLabel = r.invoice_day === 'first' ? 'dag 1' : r.invoice_day === 'mid' ? 'dag 15' : r.invoice_day === 'prev_last' ? 'laatste dag van de maand ervoor' : 'laatste dag'
       uit.push({
         id: momentSleutel('recurring', r.id, m), bron: 'recurring', bronId: r.id, maand: m, datum,
         client_id: r.client_id, klant: naam(r.client_id), project: r.contract_id ? (contractTitel.get(r.contract_id) || svc(r.service_slug)) : svc(r.service_slug), omschrijving: r.description ? verschuifMaanden(r.description, maandAfstand((r.start_month ?? m).slice(0, 7), m)) : r.description,

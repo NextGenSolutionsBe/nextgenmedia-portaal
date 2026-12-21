@@ -28,16 +28,18 @@ test('Titels zoals op de factuur', () => {
   assert.equal(factuurTitel('Hosting', '2027-02', 3), 'Hosting (februari – april 2027)')
 })
 
-test('Maandelijks: 6 facturen juli – december, laatste dag van de maand, € 5.874', () => {
+test('Maandelijks: 6 facturen juli – december, laatste dag van de maand ervoor, € 5.874', () => {
   const p = plan([post({ inbegrepen: ['12 posts per maand', 'Community management'] })])
   assert.deepEqual(p.ontbreekt, [])
   assert.equal(p.facturen.length, 6)
   assert.equal(p.totaal, 5874)
   assert.equal(p.facturen[0].titel, 'Sociale media management (juli 2026)')
   assert.equal(p.facturen[5].titel, 'Sociale media management (december 2026)')
-  // Sinds 21 dec 2026 (op vraag): factuurdatum altijd de laatste dag van de maand, nooit de 1ste.
-  assert.equal(p.facturen[0].datum, '2026-07-31')
-  assert.ok(p.facturen.every((f) => f.datum === f.tot), 'elke maand op haar laatste dag')
+  // Sinds 21 dec 2026 (op vraag): nooit de 1ste; wat op de 1ste stond, staat op de laatste
+  // dag van de maand ervoor (juli op 30 juni, december op 30 november).
+  assert.equal(p.facturen[0].datum, '2026-06-30')
+  assert.equal(p.facturen[5].datum, '2026-11-30')
+  assert.ok(p.facturen.every((f) => f.datum.slice(8, 10) !== '01'), 'nooit op de 1ste')
   assert.equal(p.facturen[0].tot, '2026-07-31')
   assert.equal(p.facturen[0].sleutel, '2026-07')
   assert.equal(p.facturen[0].eenheid, 'maand')
@@ -157,7 +159,8 @@ test('Voorschot en saldo: elk een aparte factuur; eenmalig zonder periode in de 
     post({ naam: 'Saldo website (50%)', soort: 'eenmalig', frequentie: 'eenmalig', bedrag: 1500, perioden: 1, start: '2027-02-01' }),
     post({ naam: 'Hosting', frequentie: 'jaarlijks', bedrag: 240, perioden: 1, start: '2027-02-01' }),
   ])
-  assert.deepEqual(p.facturen.map((f) => [f.titel, f.datum, f.bedrag]), [['Voorschot website (50%)', '2026-11-30', 1500], ['Saldo website (50%)', '2027-02-28', 1500], ['Hosting (februari 2027 – januari 2028)', '2027-02-28', 240]])
+  // Een start op de 1ste (1 februari) = de laatste dag van de maand ervoor (31 januari).
+  assert.deepEqual(p.facturen.map((f) => [f.titel, f.datum, f.bedrag]), [['Voorschot website (50%)', '2026-11-30', 1500], ['Saldo website (50%)', '2027-01-31', 1500], ['Hosting (februari 2027 – januari 2028)', '2027-01-31', 240]])
   assert.equal(p.facturen[0].omschrijving, 'Voorschot van 50% op het ontwerp en de bouw van de website conform overeenkomst.')
   assert.equal(new Set(p.facturen.map((f) => f.sleutel)).size, 3)
 })
