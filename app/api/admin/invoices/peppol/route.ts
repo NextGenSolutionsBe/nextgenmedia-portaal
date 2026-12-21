@@ -114,7 +114,7 @@ export async function POST(req: NextRequest) {
     const doc = v.doc
     waitUntil(naarClearfacts(admin, {
       nummer: v.nummer, itemId: v.item.id, invoiceId: v.item.invoice_id, klant: doc.klant.naam, kanaal: 'peppol',
-      peppolId: u.verzending.recommand_id, pdf, bestandsnaam, door: actor.email ?? 'de app',
+      peppolId: u.verzending.id, pdf, bestandsnaam, door: actor.email ?? 'de app',
     }).then((r) => { if (!r.ok) console.error('[peppol:clearfacts]', v.nummer, r.fout) }).catch((e) => console.error('[peppol:clearfacts]', e)))
     return NextResponse.json({ ok: true, verzending: u.verzending, nummer: v.nummer })
   } catch (e) {

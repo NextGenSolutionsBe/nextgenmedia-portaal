@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
     const pdf = await maakFactuurPdf(v.doc)
     const u = await naarClearfacts(admin, {
       nummer: v.nummer, itemId: v.item.id, invoiceId: v.item.invoice_id, klant: v.doc.klant.naam,
-      kanaal: viaPeppol ? 'peppol' : 'pdf', peppolId: viaPeppol ? peppol?.recommand_id ?? null : null,
+      kanaal: viaPeppol ? 'peppol' : 'pdf', peppolId: viaPeppol ? peppol?.id ?? null : null,
       pdf, bestandsnaam: factuurBestandsnaam(v.doc), door: actor.email ?? 'onbekend',
     })
     await logAudit({
