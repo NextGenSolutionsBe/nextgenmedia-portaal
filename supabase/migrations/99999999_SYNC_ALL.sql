@@ -11392,3 +11392,9 @@ create table if not exists public.factuur_links (
 );
 alter table public.factuur_links enable row level security;
 create index if not exists factuur_links_item on public.factuur_links (item_id, created_at desc);
+
+-- ═══ Aankoopfacturen: tijd per ronde (21 dec 2026) ═══
+-- Voortgang binnen één mail (welke pdf's al af zijn, hoeveel rondes erop vastliepen),
+-- zodat een afgebroken ronde nooit opnieuw begint bij de eerste pdf. Enkel bij; de app werkt ook zonder.
+ALTER TABLE public.aankoop_factuur_scan ADD COLUMN IF NOT EXISTS halverwege jsonb;
+ALTER TABLE public.aankoop_gmail ADD COLUMN IF NOT EXISTS halverwege jsonb;

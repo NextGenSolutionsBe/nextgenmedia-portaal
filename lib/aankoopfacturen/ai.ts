@@ -1,5 +1,5 @@
 import 'server-only'
-import { leesLezing, type Lezing } from './model'
+import { AI_MAX_MS, TijdOp, leesLezing, type Lezing } from './model'
 import { soortenVoorAi } from './beroepskosten'
 
 // Een pdf uit de mail (of opgeladen) lezen: is het een factuur aan een van onze
@@ -10,7 +10,12 @@ const MODEL = () => process.env.BLOG_AI_MODEL || 'claude-sonnet-4-6'
 
 export class AiFout extends Error {}
 
-export async function leesAankoopFactuur(pdf: Uint8Array, o: { onderwerp: string | null; van: string | null; bestandsnaam: string; vandaag: string; opgeladen?: boolean; uitMail?: boolean }): Promise<Lezing | null> {
+/**
+ * `signal`: de ronde (afgebroken = TijdOp, de volgende ronde leest opnieuw).
+ * `limietMs`: hoelang deze vraag mag duren (hoogstens AI_MAX_MS). Kreeg de pdf
+ * de volle minuut en was hij nog niet gelezen, dan TijdOp met `zwaar`.
+ */
+export async function leesAankoopFactuur(pdf: Uint8Array, o: { onderwerp: string | null; van: string | null; bestandsnaam: string; vandaag: string; opgeladen?: boolean; uitMail?: boolean; signal?: AbortSignal; limietMs?: number }): Promise<Lezing | null> {
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new AiFout('AI niet geconfigureerd: ANTHROPIC_API_KEY ontbreekt in deze omgeving.')
   const herkomst = o.opgeladen
@@ -51,6 +56,11 @@ Geef UITSLUITEND geldige JSON:
 {"is_factuur": true, "leverancier": "Level27", "leverancier_btw": "BE0123456789", "klant_naam": "NextGen Agency BV", "klant_btw": "BE1044.961.303", "omschrijving": "Hosting en domeinen, december 2026", "factuurnummer": "F2026-12345", "factuurdatum": "2026-12-01", "vervaldatum": "2026-12-15", "bedrag_incl": 121.0, "bedrag_excl": 100.0, "munt": "EUR", "creditnota": false, "al_betaald": false, "btw_verlegd": false, "kost_soort": "software", "kost_uitleg": "Hosting van websites", "zekerheid": 0.95}
 Geen factuur: {"is_factuur": false, "zekerheid": 0.9}`
   const data = Buffer.from(pdf).toString('base64')
+  const limiet = Math.max(1_000, Math.min(AI_MAX_MS, o.limietMs ?? AI_MAX_MS))
+  const eigen = AbortSignal.timeout(limiet)
+  const signal = o.signal ? AbortSignal.any([o.signal, eigen]) : eigen
+  // Afgebroken door de ronde of door de eigen limiet: geen storing van de AI, maar tijd op.
+  const tijdOp = () => (o.signal?.aborted ? new TijdOp(false) : eigen.aborted ? new TijdOp(limiet >= AI_MAX_MS) : null)
   let res: Response
   try {
     res = await fetch('https://api.anthropic.com/v1/messages', {
@@ -60,10 +70,15 @@ Geen factuur: {"is_factuur": false, "zekerheid": 0.9}`
         model: MODEL(), max_tokens: 1000,
         messages: [{ role: 'user', content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } }, { type: 'text', text: prompt }] }],
       }),
-      signal: AbortSignal.timeout(60_000),
+      signal,
     })
-  } catch (e) { throw new AiFout(`Kan de AI-dienst niet bereiken: ${e instanceof Error ? e.message : 'netwerkfout'}`) }
+  } catch (e) {
+    throw tijdOp() ?? new AiFout(`Kan de AI-dienst niet bereiken: ${e instanceof Error ? e.message : 'netwerkfout'}`)
+  }
   const json = await res.json().catch(() => null)
+  // Afgebroken tijdens het lezen van het antwoord: nooit als "onleesbaar" tellen.
+  const op = tijdOp()
+  if (op) throw op
   if (!res.ok) {
     // Een pdf die de AI niet kan openen (beveiligd, te groot, kapot) is geen storing: die factuur bewaren we zonder lezing.
     const msg: string = json?.error?.message || `HTTP ${res.status}`

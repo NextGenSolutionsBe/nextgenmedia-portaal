@@ -19,3 +19,7 @@ SELECT cron.unschedule('aankoopfacturen') WHERE EXISTS (SELECT 1 FROM cron.job W
 --   drop column if exists clearfacts_status, drop column if exists clearfacts_op, drop column if exists clearfacts_adres, drop column if exists clearfacts_fout,
 --   drop column if exists clearfacts_pogingen, drop column if exists clearfacts_bezig_tot, drop column if exists clearfacts_door;
 -- Bladwijzers van de andere mappen: delete from public.aankoop_factuur_scan where mailbox like '%#%';
+
+-- Tijd per ronde (21 dec 2026): de kolom mag blijven staan (de app werkt ook zonder). Weghalen:
+-- alter table public.aankoop_factuur_scan drop column if exists halverwege;
+-- alter table public.aankoop_gmail drop column if exists halverwege;
