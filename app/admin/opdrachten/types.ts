@@ -32,6 +32,10 @@ export type KaartOpdracht = Opdracht & {
   opvolgtaak?: OpvolgTaak | null
   /** Voorstel voorbereiden (2 dec 2026): wie het maakt, tegen wanneer, of het klaar is. */
   voorstel?: { door: string; deadline: string | null; klaar_op: string | null } | null
+  /** De contactpersoon van de klant (onder de bedrijfsnaam op de kaart, 21 dec 2026). */
+  klant_contact?: string | null
+  /** Wat er bij de klant nog ontbreekt: 'klant' (nog geen klant), 'btw-nummer', 'adres' … */
+  klant_ontbreekt?: string[]
 }
 
 export type Klant = { id: string; naam: string; contact_name?: string | null; email?: string | null; verantwoordelijke?: string | null; btw?: string | null }

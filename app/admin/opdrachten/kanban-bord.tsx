@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { NaarBody } from '@/components/admin/naar-body'
-import { MessageSquare, Plus, MoreHorizontal, Check, FileSignature, AlertCircle, Send, Mail, ListPlus, X, Trash2, BellRing } from 'lucide-react'
+import { MessageSquare, Plus, MoreHorizontal, Check, FileSignature, AlertCircle, Send, Mail, ListPlus, X, Trash2, BellRing, User } from 'lucide-react'
+import { ontbreektTekst } from '@/lib/opdrachten-keuze'
 import { NieuweTaak } from '@/components/admin/clickup-taken'
 import { offerteBevestigdLabel } from '@/lib/opdrachten-offerte-model'
 import {
@@ -219,6 +220,9 @@ function Kaart({ o, sleept, menuOpen, onOpen, onTaak, onMenu, onKolom, onVerwijd
   const signalen: { key: string; toon: 'rood' | 'geel' | 'groen' | 'grijs' | 'zacht'; icoon: React.ReactNode; tekst: string; titel?: string }[] = []
   if (opvolging?.telt) signalen.push({ key: 'mail', toon: opvolging.dringend ? 'rood' : 'geel', icoon: <Mail className="h-3 w-3 shrink-0" />, tekst: opvolging.tekst, titel: opvolging.tekst })
   if (waarschuwing) signalen.push({ key: 'let', toon: 'geel', icoon: <AlertCircle className="h-3 w-3 shrink-0" />, tekst: waarschuwing })
+  // Een kaart hoort altijd een klant met bedrijfsnaam, btw-nummer en adres te hebben (21 dec 2026).
+  const ontbreekt = o.klant_ontbreekt ?? []
+  if (ontbreekt.length) signalen.push({ key: 'klant', toon: 'geel', icoon: <AlertCircle className="h-3 w-3 shrink-0" />, tekst: ontbreekt.includes('klant') ? 'Nog geen klant gekoppeld' : `Klant: ${ontbreektTekst(ontbreekt)} ontbreekt` })
   if (offerteBevestigdLabel(o.offerte?.status, kolom)) signalen.push({ key: 'bevestigd', toon: 'groen', icoon: <Check className="h-3 w-3 shrink-0" />, tekst: 'Offerte bevestigd · contract aanmaken of in gang zetten' })
   if (o.voorstel) signalen.push({
     key: 'voorstel', toon: o.voorstel.klaar_op ? 'groen' : 'grijs', icoon: <FileSignature className="h-3 w-3 shrink-0" />,
@@ -263,6 +267,12 @@ function Kaart({ o, sleept, menuOpen, onOpen, onTaak, onMenu, onKolom, onVerwijd
             <span className="text-[13px] font-semibold tabular-nums text-gray-900 shrink-0">{formatEuro(o.waarde)}</span>
           )}
         </div>
+        {/* De klant (contactpersoon) duidelijk onder de bedrijfsnaam. */}
+        {o.klant_contact && (
+          <p className="mt-0.5 flex items-center gap-1.5 text-[12px] text-gray-700 leading-snug min-w-0" title={`Klant: ${o.klant_contact}`}>
+            <User className="h-3 w-3 shrink-0 text-gray-500" /><span className="truncate">{o.klant_contact}</span>
+          </p>
+        )}
         {(onderwerpRegel || kleur.key) && (
           <p className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-gray-500 leading-snug min-w-0">
             <span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ background: kleur.key ? kleur.rand : 'rgb(var(--c-gray-300))' }} title={kleur.label} />

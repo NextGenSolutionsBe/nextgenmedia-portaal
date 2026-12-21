@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto'
 import { MERK_STIJL, mailMerkVan, type MailMerk } from '@/lib/merk-mail'
 import { OFFERTE_BUCKET, type Offerte } from '@/lib/offertes'
 import { OfferteFout, maakOfferte, leesOfferte, verwijderOfferte } from '@/lib/offertes-server'
+import { leesPipelineKeuze } from '@/lib/opdrachten-keuze'
+import { controleerPipelineKeuze } from '@/lib/opdrachten-keuze-server'
 import {
   leesInhoud, controleerOpmaak, berekenPrijs, volgendOffertenummer, isVerantwoordelijke, verantwoordelijkeNaam, FICHE_NAAR_DIENST,
   type OfferteInhoud, type Verantwoordelijke,
@@ -219,6 +221,12 @@ async function logMinimum(admin: Admin, offerteId: string, m: { reden: string; r
 /** Nieuwe opgemaakte offerte (concept). Daarna versturen via de MailComposer, zoals elke offerte. */
 export async function maakOpgemaakteOfferte(admin: Admin, b: Record<string, unknown>, door: { userId: string | null; email: string | null }): Promise<Offerte> {
   const v = await leesInvoer(admin, b, null)
+  // Pipeline (21 dec 2026): eerst nakijken, vóór er een pdf gemaakt wordt.
+  const keuze = leesPipelineKeuze(b.pipeline_soort, v.opdrachtId)
+  if (keuze) {
+    const fout = await controleerPipelineKeuze(admin, keuze, { clientId: v.clientId, voor: 'offerte' })
+    if (fout) throw new OfferteFout(fout, 422)
+  }
   const klant = await klantVoorPdf(admin, v.clientId, v.klantNaam)
   if (!klant) throw new OfferteFout('Die klant bestaat niet.')
   const prijs = berekenPrijs(v.inhoud.prijs, v.inhoud.extra)
@@ -228,6 +236,7 @@ export async function maakOpgemaakteOfferte(admin: Admin, b: Record<string, unkn
   const o = await maakOfferte(admin, {
     titel: String(v.inhoud.algemeen.projectnaam), bedrag_excl: prijs.excl || null, geldig_tot: v.inhoud.algemeen.geldig_tot, merk: v.merk,
     eigen_pad: pdf.pad, eigen_naam: pdf.naam, client_id: v.clientId, klant_naam: v.clientId ? null : v.klantNaam, opdracht_id: v.opdrachtId,
+    ...(keuze ? { pipeline_soort: keuze.soort } : {}),
   }, door)
   const extra = velden(v)
   let { data, error } = await admin.from('offertes').update({ ...extra, updated_at: nu() }).eq('id', o.id).select('*').single()

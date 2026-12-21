@@ -11,6 +11,7 @@ import { laadContractPdfOp } from '@/lib/contracten/pdf-opladen'
 import { Dialoog, Bevestig, INP } from '@/app/admin/instellingen/ui'
 import { ContracttypesBeheer } from '../contracttypes-beheer'
 import { KlantKiezer, vulOndertekenaar, type KlantOptie } from '@/components/admin/klant-kiezer'
+import { PipelineKeuze, pipelineKlaar, pipelineVelden, type PipelineWaarde } from '@/components/admin/pipeline-keuze'
 import { VerantwoordelijkeKiezer } from '@/components/admin/verantwoordelijke-kiezer'
 import { BedrijfKiezer, BedrijfLabel } from '@/components/admin/bedrijf-kiezer'
 import { NgsSoortKiezer } from '@/components/admin/ngs-soort-kiezer'
@@ -318,6 +319,10 @@ function FromTemplateDialog({ template, clients, onClose }: { template: Template
   const [bedrijfZelf, setBedrijfZelf] = useState(false)
   // Solutions (30 nov 2026): audit, implementatie of anders. Bepaalt de kaart op Projecten.
   const [ngsSoort, setNgsSoort] = useState<NgsSoort | null>(null)
+  // Pipeline (21 dec 2026): nieuwe of bestaande kaart. Vanaf een kaart of een deal hangt het contract daar al aan.
+  const vanKaart = !!opdrachtId || !!dealId
+  const [pipeline, setPipeline] = useState<PipelineWaarde>({ soort: 'nieuw', opdrachtId: null })
+  const [klantOk, setKlantOk] = useState(false)
   useEffect(() => {
     if (zelfGekozen) return
     const q = new URLSearchParams({ ...(clientId ? { client: clientId } : {}), ...(opdrachtId ? { opdracht: opdrachtId } : {}) })
@@ -330,6 +335,9 @@ function FromTemplateDialog({ template, clients, onClose }: { template: Template
     if (!verantwoordelijke) { setError('Kies wie verantwoordelijk is voor dit contract.'); return }
     if (!bedrijf) { setError('Kies voor welk bedrijf dit contract is: NextGenMedia of NextGenSolutions.'); return }
     if (bedrijf === 'nextgensolutions' && !ngsSoort) { setError('Kies of dit contract voor een audit, een implementatie of iets anders is.'); return }
+    if (!vanKaart && !clientId) { setError('Kies de klant: elk contract krijgt een kaart in de Pipeline.'); return }
+    if (!vanKaart && !klantOk) { setError('Vul eerst de bedrijfsnaam, het btw-nummer en het adres van de klant aan (Pipeline).'); return }
+    if (!vanKaart && !pipelineKlaar(pipeline, klantOk)) { setError('Kies de kaart in de Pipeline waar dit contract bij hoort.'); return }
     setLoading(true); setError(null)
     try {
       const res = await fetch('/api/admin/contracts/from-template', {
@@ -343,6 +351,7 @@ function FromTemplateDialog({ template, clients, onClose }: { template: Template
           title: title || null,
           expires_at: expiresAt || null,
           ...(opdrachtId ? { opdracht_id: opdrachtId } : {}),
+          ...(!vanKaart ? pipelineVelden(pipeline) : {}),
           ...(dealId ? { ngs_deal_id: dealId } : {}),
           ...(looptijd ? { start_date: looptijd.van, end_date: looptijd.tot } : {}),
           verantwoordelijke,
@@ -366,7 +375,7 @@ function FromTemplateDialog({ template, clients, onClose }: { template: Template
           <input className={inp} value={title} onChange={(e) => setTitle(e.target.value)} />
         </div>
         <div>
-          <label className={lbl} htmlFor="tpl-klant">Klant (optioneel)</label>
+          <label className={lbl} htmlFor="tpl-klant">Klant {vanKaart ? '(optioneel)' : '*'}</label>
           <KlantKiezer id="tpl-klant" klanten={klanten} waarde={clientId} leegLabel="Geen klant (los/intern contract)" bron="contract-template"
             onNieuw={(k) => setKlanten((l) => [...l, k])}
             onKies={(k) => {
@@ -374,6 +383,7 @@ function FromTemplateDialog({ template, clients, onClose }: { template: Template
               setClientId(k?.id ?? ''); setSignerName(o.naam); setSignerEmail(o.email)
             }} />
         </div>
+        {!vanKaart && <PipelineKeuze clientId={clientId || null} voor="contract" waarde={pipeline} onWaarde={setPipeline} onKlantOk={setKlantOk} />}
         <div>
           <span className={lbl} id="tpl-bedrijf-label">Bedrijf *</span>
           <BedrijfKiezer id="tpl-bedrijf" waarde={bedrijf} onChange={(v) => { setBedrijf(v); setBedrijfZelf(true) }} />

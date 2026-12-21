@@ -19,6 +19,7 @@ import type { OpdrachtStatus } from '@/lib/opdrachten'
 import { formatEuro } from '@/lib/utils'
 import { geopendTekst } from '@/lib/klant-geopend'
 import { KlantKiezer, type KlantOptie } from '@/components/admin/klant-kiezer'
+import { KlantKoppelen } from './klant-koppelen'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { MailOpvolging } from './mail-opvolging'
 import { KaartActiviteit, KaartTaken, useKaartTaken } from './kaart-activiteit'
@@ -271,6 +272,9 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
               {o && gewijzigd.includes('verantwoordelijke') && <p className="text-[11px] text-amber-700 mt-1">Nog niet bewaard. Klik onderaan op Bewaren.</p>}
             </div>
           </section>
+
+          {/* Klant koppelen (21 dec 2026): een kaart heeft altijd een klant met bedrijfsnaam, btw-nummer en adres. */}
+          {o && <KlantKoppelen o={o} klantOpties={klantOpties} prospect={o.client_id ? null : (o.klant_vrij ?? null)} onKlantNieuw={onKlantNieuw} onGekoppeld={() => onVernieuw?.()} />}
 
           {/* Offerte bevestigd: zelf beslissen of er een contract nodig is of de offerte volstaat. */}
           {o && toonVolgendeStapNaOfferte(o.offerte?.status, kolom) && (
