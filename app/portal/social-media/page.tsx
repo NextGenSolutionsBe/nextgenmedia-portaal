@@ -60,7 +60,8 @@ export default async function PortalSocialMediaPage({ searchParams }: { searchPa
   const KOLOMMEN = 'id, client_id, planned_date, planned_time, platform, platforms, content_type, title, caption, script, media_notes, status, client_feedback, reviewed_at, created_at, klant_aangemaakt_op, published_at, published_url, published_platform'
   const GOEDKEURING = 'goedkeuring_deadline, stil_goedgekeurd_op, rondes, extra_ronde_bevestigd_op'
   const leesItems = (kolommen: string) => admin.from('social_content_items').select(kolommen).eq('client_id', clientId).order('planned_date', { ascending: true })
-  let res = await leesItems(`${KOLOMMEN}, labels, ${GOEDKEURING}`)
+  let res = await leesItems(`${KOLOMMEN}, labels, ${GOEDKEURING}, ingepland_op`)
+  if (res.error) res = await leesItems(`${KOLOMMEN}, labels, ${GOEDKEURING}`)
   if (res.error) res = await leesItems(`${KOLOMMEN}, labels`)
   if (res.error && /labels/i.test(res.error.message)) res = await leesItems(KOLOMMEN)
   const items = (res.data ?? []) as unknown as Array<{ status: string; platform: string; platforms: unknown } & Record<string, unknown>>

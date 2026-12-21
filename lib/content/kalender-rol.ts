@@ -162,6 +162,13 @@ export const magBeoordelen = (r: KalenderRechten, van: string, besluit: 'approve
 /** Kan de klant ergens goedkeuren? (aftelklok en "wacht op jouw goedkeuring" enkel dan tonen) */
 export const kanGoedkeuren = (r: KalenderRechten) => r.goedkeuren.length > 0
 
+/**
+ * De knop Ingepland (een vinkje los van de status): wie in de kalender zelf mag inplannen
+ * (een overgang naar "Ingepland" heeft, dus Beheren of het oude kalenderbeheer). Meewerken niet:
+ * daar plant NextGenMedia in.
+ */
+export const magIngeplandMarkeren = (r: KalenderRechten) => Object.values(r.overgangen).some((naar) => !!naar?.includes('scheduled'))
+
 /** Knoptekst voor een planningsovergang in het portaal. */
 export function overgangLabel(van: string, naar: Status): string {
   if (naar === 'ready_for_review') return 'Ter goedkeuring voorleggen'

@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { logPortalAction } from '@/lib/portal-auth'
 import { klantPatch, gewijzigdeVelden, klantNieuw } from '@/lib/content/klant-bewerking'
 import { publicatie, STATUS_LABEL, type Status } from '@/lib/content/kalender-beheer'
-import { magBewerken, magOvergang, magVerwijderen } from '@/lib/content/kalender-rol'
+import { magBewerken, magIngeplandMarkeren, magOvergang, magVerwijderen } from '@/lib/content/kalender-rol'
 import { kalenderPoort, geenRecht, logContentActiviteit, leesContentActiviteit } from '@/lib/content/kalender-beheer-server'
 import { clickupConfigured, deleteTask } from '@/lib/clickup'
 
@@ -19,11 +19,12 @@ export const dynamic = 'force-dynamic'
  *  · GET ?activiteit=<id>  → activiteit en opmerkingen van een eigen item (wie de kalender mag openen)
  *  · POST                  → item aanmaken (Meewerken, Beheren)
  *  · PATCH {id, …velden}   → inhoud aanpassen; PATCH {id, actie:'status', status, …publicatie} → status
+ *  · PATCH {id, actie:'ingepland', aan} → knop Ingepland (wie zelf mag inplannen; los van de status)
  *  · DELETE ?id=           → verwijderen (Beheren; Meewerken enkel een eigen concept)
  * Publiceren = enkel de status in de kalender; er wordt niets op sociale media gezet.
  */
 
-const VELDEN = 'id, client_id, planned_date, planned_time, platform, platforms, content_type, title, caption, script, media_notes, status, client_feedback, reviewed_at, created_at, published_at, published_url, published_platform, klant_gewijzigd_op, klant_gewijzigd_door, klant_aangemaakt_op'
+const VELDEN = 'id, client_id, planned_date, planned_time, platform, platforms, content_type, title, caption, script, media_notes, status, client_feedback, reviewed_at, created_at, published_at, published_url, published_platform, klant_gewijzigd_op, klant_gewijzigd_door, klant_aangemaakt_op, ingepland_op'
 const vandaagBE = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 
 export async function GET(req: NextRequest) {
@@ -73,6 +74,21 @@ export async function PATCH(req: NextRequest) {
     const { data: oud } = await admin.from('social_content_items').select(VELDEN).eq('id', id).eq('client_id', session.clientId).maybeSingle()
     if (!oud) return NextResponse.json({ error: 'Item niet gevonden.' }, { status: 404 })
     const nu = new Date().toISOString()
+
+    // ── Knop Ingepland (los van de status) ──
+    if (body.actie === 'ingepland') {
+      if (!magIngeplandMarkeren(rechten)) return geenRecht('Inplannen doet NextGenMedia.')
+      const aan = body.aan === true
+      const { data: rij, error } = await admin.from('social_content_items')
+        .update({ ingepland_op: aan ? nu : null, ingepland_door: aan ? door : null })
+        .eq('id', id).eq('client_id', session.clientId).select(VELDEN).maybeSingle()
+      if (error) throw new Error(error.message)
+      if (!rij) return NextResponse.json({ error: 'Item niet gevonden.' }, { status: 404 })
+      await logContentActiviteit(admin, { item_id: id, client_id: session.clientId, door, rol: 'klant', actie: aan ? 'als ingepland aangeduid' : 'ingepland ongedaan gemaakt', details: null })
+      await logPortalAction(session, 'portal.content.ingepland_knop', { type: 'social_content_item', id }, { req, meta: { aan } })
+      try { revalidatePath('/portal/social-media'); revalidatePath('/admin/services/social-media') } catch { }
+      return NextResponse.json({ ok: true, item: rij })
+    }
 
     // ── Status ──
     if (body.actie === 'status') {

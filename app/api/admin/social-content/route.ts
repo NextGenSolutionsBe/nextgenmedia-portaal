@@ -108,8 +108,19 @@ export async function PATCH(req: NextRequest) {
     const user = await assertAdmin()
     const admin = createAdminSupabaseClient()
     const body = await req.json()
-    const { id, platforms: rawPlatforms, platform: rawPlatform, interne_notitie, klant_gewijzigd_op: _a, klant_gewijzigd_door: _b, ...rest } = body
-    void _a; void _b
+    const { id, platforms: rawPlatforms, platform: rawPlatform, interne_notitie, ingepland, ingepland_op: _c, ingepland_door: _d, klant_gewijzigd_op: _a, klant_gewijzigd_door: _b, ...rest } = body
+    void _a; void _b; void _c; void _d
+    // Knop Ingepland: een vinkje los van de status (verandert niets aan goedkeuring, Metricool of de agenda).
+    if (typeof ingepland === 'boolean') {
+      const nu = new Date().toISOString()
+      const { data: rij, error } = await admin.from('social_content_items')
+        .update({ ingepland_op: ingepland ? nu : null, ingepland_door: ingepland ? (user.email ?? null) : null })
+        .eq('id', id).select('id, client_id, ingepland_op, ingepland_door').maybeSingle()
+      if (error) throw new Error(/ingepland/.test(error.message) ? 'De databank is nog niet bijgewerkt.' : error.message)
+      if (!rij) return NextResponse.json({ error: 'Item niet gevonden.' }, { status: 404 })
+      await logContentActiviteit(admin, { item_id: rij.id, client_id: rij.client_id, door: user.email ?? null, rol: 'nextgenmedia', actie: ingepland ? 'als ingepland aangeduid' : 'ingepland ongedaan gemaakt', details: null })
+      return NextResponse.json({ ok: true, item: { ingepland_op: rij.ingepland_op, ingepland_door: rij.ingepland_door } })
+    }
     // Interne notitie → aparte tabel, nooit op het item zelf (de klant kan zijn items lezen).
     if (interne_notitie !== undefined) {
       const tekst = typeof interne_notitie === 'string' && interne_notitie.trim() ? interne_notitie.slice(0, 20000) : null

@@ -31,7 +31,7 @@ export type KalenderStijl = {
   typeNamen: TypeNamen
   kanaalKleuren: KanaalKleuren
   kanaalNamen: KanaalNamen
-  /** null = nog niet gekozen: Type als er eigen typekleuren zijn, anders Status. */
+  /** null = nog niet gekozen: Type (elk vakje in de kleur van zijn type). */
   blokKleur: BlokKleur | null
   /** De kleur bij "Eén kleur". */
   eenKleur: string | null
@@ -142,8 +142,8 @@ export function blokKleurHex(
   }
 }
 
-/** Waarop kleurt deze kalender als niemand iets koos? */
-export const standaardBlokKleur = (st: KalenderStijl): BlokKleur => st.blokKleur ?? (Object.keys(st.typeKleuren ?? {}).length ? 'type' : 'status')
+/** Waarop kleurt deze kalender als niemand iets koos? Sinds 21 dec 2026 altijd Type (vroeger Status zonder eigen typekleuren). */
+export const standaardBlokKleur = (st: KalenderStijl): BlokKleur => st.blokKleur ?? 'type'
 
 /** Naam en kleur van een label uit een verzoek. */
 export function controleerLabel(b: { naam?: unknown; kleur?: unknown }): { label: { naam: string; kleur: string } } | { fout: string } {

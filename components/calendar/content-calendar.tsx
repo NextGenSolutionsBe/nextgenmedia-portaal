@@ -3,16 +3,17 @@
 import { useMemo, useState, useCallback, useEffect, useRef } from 'react'
 import {
   ChevronLeft, ChevronRight, X, Check, RefreshCw,
-  Send, Pencil, Save, Image, Video, FileText, Plus, MessageSquare, Palette, Trash2,
+  Send, Pencil, Save, Image, Video, FileText, Plus, MessageSquare, Palette, Trash2, CalendarCheck,
 } from 'lucide-react'
 import { ymd } from '@/lib/utils'
 import { STIL_LABEL, deadlineZin, effectieveDeadline, extraRondeOpen } from '@/lib/contentplanning/kwartaal'
 import { MetricoolBlok } from './metricool-blok'
-import { planningkleur, nuInBrussel, PLANNING_STIJL, type Planningkleur } from '@/lib/content/planning-kleur'
+import { isIngepland, planningkleur, nuInBrussel, PLANNING_STIJL, type Planningkleur } from '@/lib/content/planning-kleur'
+import { TypeKeuze } from './kalender-keuzes'
 import { KANAAL_SLUGS, KANALEN, kanaalLabel, normaliseerKanalen, publicatieKanalen } from '@/lib/social-platforms'
 import { KanaalLabels } from './kanaal-labels'
 import {
-  magBewerken, magVerwijderen, statusOvergangen, magBeoordelen, overgangLabel, type KalenderRechten,
+  magBewerken, magVerwijderen, statusOvergangen, magBeoordelen, overgangLabel, magIngeplandMarkeren, type KalenderRechten,
 } from '@/lib/content/kalender-rol'
 import {
   BLOK_KLEUREN, FASES, KANAAL_STANDAARD, KLEUREN, TYPES, blokKleurHex, kanaalKleur, kanaalNaam, leegStijl, meng, standaardBlokKleur,
@@ -53,6 +54,9 @@ export type SocialContentItem = {
   published_platform?: string | null
   /** Eigen labels van deze klantkalender (ids uit content_labels). */
   labels?: string[] | null
+  /** Knop Ingepland: wanneer (en in de admin door wie) de post als ingepland aangeduid werd. Los van de status. */
+  ingepland_op?: string | null
+  ingepland_door?: string | null
   /** Tegen wanneer de klant goedkeurt (dag van ter goedkeuring + de termijn; een open termijn voor die maand gaat voor). */
   goedkeuring_deadline?: string | null
   /** Goedgekeurd zonder reactie van de klant (stil akkoord). */
@@ -94,6 +98,18 @@ function kleurBlok(k: string): React.CSSProperties {
   const rand = meng(k, 0.45)
   // Elke zijde apart: React mengt geen borderColor met borderLeftColor.
   return { backgroundColor: meng(k, 0.76), color: meng(k, -0.62), borderTopColor: rand, borderRightColor: rand, borderBottomColor: rand, borderLeftColor: k, borderLeftWidth: 3 }
+}
+
+/**
+ * Ingepland (knop of status): lichtgroen en gearceerd, zoals Completed in de agenda, zodat je in één
+ * oogopslag ziet wat al ingepland is. Gaat voor op de kleur van type, kanaal, label of status.
+ */
+const INGEPLAND_STIJL: React.CSSProperties = {
+  backgroundColor: 'rgba(134, 214, 160, 0.22)',
+  backgroundImage: 'repeating-linear-gradient(135deg, rgba(76, 175, 115, 0.30) 0px, rgba(76, 175, 115, 0.30) 5px, transparent 5px, transparent 10px)',
+  borderTopColor: 'rgba(76, 175, 115, 0.45)', borderRightColor: 'rgba(76, 175, 115, 0.45)', borderBottomColor: 'rgba(76, 175, 115, 0.45)',
+  borderLeftColor: '#4caf73', borderLeftWidth: 3,
+  color: 'var(--klaar-tekst)',
 }
 
 /** Waarop de vakjes kleuren: de keuze van de kalender, of "Planning" (enkel voor jou, in deze browser). */
@@ -146,6 +162,8 @@ export type CalendarActions = {
   onOpmerking?: (id: string, tekst: string) => Promise<ContentActiviteit[]>
   /** Admin: een aanpassingsronde boven het aantal inbegrepen rondes bevestigen. */
   onRondeBevestigen?: (id: string) => Promise<void>
+  /** Knop Ingepland aan of uit (los van de status; verandert niets aan goedkeuring of Metricool). */
+  onIngepland?: (id: string, aan: boolean) => Promise<void>
 }
 
 /** Zonder rechten (zou niet mogen gebeuren in het portaal): enkel kijken. */
@@ -221,6 +239,11 @@ export function ContentCalendar({
   }
   const nu = useMemo(() => nuInBrussel(), [])
   const selectMode = !!selection?.enabled
+  // Slepen van dag naar dag: welk item, en boven welke dag het nu hangt (die dag licht op).
+  const [sleept, setSleept] = useState<string | null>(null)
+  const [sleepDag, setSleepDag] = useState<string | null>(null)
+  // Admin: alles. Klant: enkel wat zijn rol hem laat aanpassen (dezelfde regel als de server).
+  const magSlepen = (it: SocialContentItem) => !!actions.onMove && !selectMode && (mode === 'admin' || magBewerken(rechten ?? ALLEEN_KIJKEN, it))
 
   const selected = alleItems.find((i) => i.id === selectedId) ?? null
   const today = ymd(new Date())
@@ -275,10 +298,13 @@ export function ContentCalendar({
   }
 
   const onDrop = async (e: React.DragEvent, dayStr: string) => {
-    if (mode !== 'admin') return
+    if (!sleept) return
     e.preventDefault()
-    const id = e.dataTransfer.getData('text/plain')
-    if (id && actions.onMove) { try { await actions.onMove(id, dayStr) } catch { /* melding komt van de handler */ } }
+    const id = sleept
+    setSleept(null); setSleepDag(null)
+    const it = alleItems.find((i) => i.id === id)
+    if (!it || it.planned_date === dayStr || !actions.onMove) return
+    try { await actions.onMove(id, dayStr) } catch { /* melding komt van de handler */ }
   }
 
   const itemKnop = (it: SocialContentItem, lijst = false) => {
@@ -288,34 +314,48 @@ export function ContentCalendar({
     const fase = faseBadge(it.status, stijl.faseKleuren)
     // Status: de fasekleur · Planning: de planningkleur · anders de eigen kleur (type, kanaal, label, één kleur); geen kleur = wit.
     const eigenKleur = kleurOp === 'status' || kleurOp === 'planning' ? null : blokKleurHex({ ...it, labels: labelIds(it) }, stijl, kleurOp)
-    const badge = kleurOp === 'planning' ? PLANNING_STIJL[plan].badge : kleurOp === 'status' ? fase.className : eigenKleur ? '' : 'bg-white border-gray-200 text-gray-700'
-    const blokStijl = kleurOp === 'planning' ? undefined : kleurOp === 'status' ? fase.style : eigenKleur ? kleurBlok(eigenKleur) : undefined
+    // Ingepland (knop of status) gaat voor: lichtgroen en gearceerd. "Planning" heeft zijn eigen kleuren.
+    const ingepland = kleurOp !== 'planning' && isIngepland(it)
+    const badge = ingepland ? '' : kleurOp === 'planning' ? PLANNING_STIJL[plan].badge : kleurOp === 'status' ? fase.className : eigenKleur ? '' : 'bg-white border-gray-200 text-gray-700'
+    const blokStijl = ingepland ? INGEPLAND_STIJL : kleurOp === 'planning' ? undefined : kleurOp === 'status' ? fase.style : eigenKleur ? kleurBlok(eigenKleur) : undefined
+    const sleepbaar = !lijst && magSlepen(it)
+    const kies = () => {
+      if (selectMode) {
+        selection?.onToggle(it.id)
+      } else {
+        setSelectedId(it.id === selectedId ? null : it.id)
+        // Gsm: het scriptpaneel staat boven de kalender, dus daarheen scrollen.
+        if (lijst && it.id !== selectedId) wortel.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+    }
     const stip = faseStip(it.status, stijl.faseKleuren)
     const lbls = labelIds(it).map((id) => labelMap.get(id)!)
     const isChecked = selection?.selectedIds.has(it.id) ?? false
     // Op welke kanalen dit item verschijnt, als kleine labels (met de eigen namen en kleuren van de kalender).
     const kanalen = it.platforms?.length ? it.platforms : [it.platform]
     const kanaalTekst = publicatieKanalen(kanalen).map((k) => kanaalNaam(k.slug, stijl)).filter((x, i, a) => a.indexOf(x) === i).join(', ')
+    // Een div (geen button): Firefox start geen sleepactie op een knop.
     return (
-      <button
+      <div
         key={it.id}
-        type="button"
-        draggable={!lijst && !!actions.onMove && !selectMode}
-        onDragStart={(e) => e.dataTransfer.setData('text/plain', it.id)}
-        onClick={() => {
-          if (selectMode) {
-            selection?.onToggle(it.id)
-          } else {
-            setSelectedId(it.id === selectedId ? null : it.id)
-            // Gsm: het scriptpaneel staat boven de kalender, dus daarheen scrollen.
-            if (lijst && it.id !== selectedId) wortel.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-          }
+        role="button"
+        tabIndex={0}
+        draggable={sleepbaar}
+        onDragStart={(e) => {
+          e.dataTransfer.setData('text/plain', it.id)
+          e.dataTransfer.effectAllowed = 'move'
+          setSleept(it.id)
         }}
+        onDragEnd={() => { setSleept(null); setSleepDag(null) }}
+        onClick={() => kies()}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); kies() } }}
         style={blokStijl}
         className={`text-left ${lijst ? 'text-sm px-2.5 py-2' : 'text-[11px] px-1.5 py-1'} rounded border ${badge}
-          hover:opacity-80 transition flex flex-col gap-0.5 w-full min-w-0
+          hover:opacity-80 transition flex flex-col gap-0.5 w-full min-w-0 select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/30
+          ${sleepbaar ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}
+          ${sleept === it.id ? 'opacity-40' : ''}
           ${isChecked ? 'ring-2 ring-red-400 bg-red-50' : ''}`}
-        title={[it.title, kleurOp === 'planning' ? PLANNING_STIJL[plan].label : null, typeNaam(it.content_type, stijl), style.label, kanaalTekst || null, lbls.length ? lbls.map((l) => l.naam).join(', ') : null].filter(Boolean).join(' · ')}
+        title={[it.title, ingepland ? 'Ingepland' : null, kleurOp === 'planning' ? PLANNING_STIJL[plan].label : null, typeNaam(it.content_type, stijl), style.label, kanaalTekst || null, lbls.length ? lbls.map((l) => l.naam).join(', ') : null, sleepbaar ? 'Sleep naar een andere dag om te verplaatsen' : null].filter(Boolean).join(' · ')}
       >
         <span className="flex items-center gap-1 w-full min-w-0">
         {selectMode && (
@@ -336,7 +376,7 @@ export function ContentCalendar({
           </span>
         )}
         <KanaalLabels platforms={kanalen} compact stijl={stijl} />
-      </button>
+      </div>
     )
   }
 
@@ -456,13 +496,20 @@ export function ContentCalendar({
             return (
               <div
                 key={idx}
-                onDragOver={(e) => { if (actions.onMove) e.preventDefault() }}
+                onDragOver={(e) => {
+                  if (!sleept) return
+                  e.preventDefault()
+                  e.dataTransfer.dropEffect = 'move'
+                  if (sleepDag !== dayStr) setSleepDag(dayStr)
+                }}
+                onDragLeave={(e) => { if (sleepDag === dayStr && !e.currentTarget.contains(e.relatedTarget as Node | null)) setSleepDag(null) }}
                 onDrop={(e) => onDrop(e, dayStr)}
                 onClick={() => setDag(dayStr)}
-                className={`group relative border-r border-b border-gray-100 p-1 sm:p-1.5 flex flex-col gap-1
+                className={`group relative border-r border-b border-gray-100 p-1 sm:p-1.5 flex flex-col gap-1 transition-colors
                   ${view === 'month' ? 'min-h-[52px] sm:min-h-[100px]' : 'min-h-[64px] sm:min-h-[200px]'}
                   ${!inMonth ? 'bg-gray-50/50' : ''}
                   ${dag === dayStr ? 'max-sm:bg-gray-100' : ''}
+                  ${sleepDag === dayStr ? '!bg-gray-100 ring-2 ring-inset ring-gray-900/25' : ''}
                   ${canAdd ? 'hover:bg-gray-50 cursor-pointer' : ''}`}
               >
                 <div className="flex items-center justify-between">
@@ -487,6 +534,7 @@ export function ContentCalendar({
                     {dayItems.slice(0, 6).map((it) => {
                       const eigen = kleurOp === 'planning' || kleurOp === 'status' ? null : blokKleurHex({ ...it, labels: labelIds(it) }, stijl, kleurOp)
                       const st = kleurOp === 'planning' ? { className: PLANNING_STIJL[planningkleur(it, nu)].dot }
+                        : isIngepland(it) ? { className: 'bg-green-500' }
                         : kleurOp === 'status' ? faseStip(it.status, stijl.faseKleuren)
                         : eigen ? { className: '', style: { backgroundColor: eigen } } : { className: 'bg-gray-300' }
                       return <span key={it.id} className={`h-1.5 w-1.5 rounded-full ${st.className}`} style={st.style} />
@@ -562,6 +610,12 @@ export function ContentCalendar({
               </span>
             )
           })}
+          {kleurOp !== 'planning' && (
+            <span className="flex items-center gap-1.5 text-[11px] text-gray-600">
+              <span className="h-3 w-5 rounded border" style={INGEPLAND_STIJL} />
+              Ingepland (vakje gearceerd)
+            </span>
+          )}
           {actieveFilter.length > 0 && <span className="text-[11px] text-gray-500 ml-auto">Gefilterd op {actieveFilter.map((id) => labelMap.get(id)?.naam).join(', ')} · {items.length} van {alleItems.length}</span>}
         </div>
       </div>
@@ -606,6 +660,8 @@ function ScriptPanel({
   const [opmerking, setOpmerking] = useState('')
   const [busy, setBusy] = useState(false)
   const [publiceer, setPubliceer] = useState<{ datum: string; kanaal: string; link: string } | null>(null)
+  // Type dat net gekozen werd en nog bewaard wordt (meteen zichtbaar in de knoppen).
+  const [typeNu, setTypeNu] = useState<string | null>(null)
   const [activiteit, setActiviteit] = useState<ContentActiviteit[] | null>(null)
   const laadActiviteit = actions.onLaadActiviteit
   useEffect(() => {
@@ -621,6 +677,9 @@ function ScriptPanel({
     setEditing(false)
     setFeedback(item.client_feedback ?? '')
     setOpmerking('')
+  } else if (item && form && !editing && form !== item) {
+    // Buiten de bewerkmodus volgt het paneel het item (verslepen, type, Ingepland), zodat Opslaan nooit iets terugzet.
+    setForm(item)
   }
 
   if (!item) {
@@ -684,6 +743,22 @@ function ScriptPanel({
 
   // Portaal: wat mag deze gebruiker bij DIT item (zelfde regels als de server).
   const r = rechten ?? ALLEEN_KIJKEN
+  // Type in één klik: buiten de bewerkmodus meteen bewaard (het vakje krijgt meteen zijn kleur),
+  // in de bewerkmodus gaat het mee met Opslaan.
+  const typeAanpasbaar = !!actions.onUpdate && (isAdmin || magBewerken(r, item))
+  const kiesType = async (t: string) => {
+    if (editing) { setForm({ ...f, content_type: t }); return }
+    if (t === item.content_type || busy) return
+    setTypeNu(t)
+    setBusy(true)
+    try { await actions.onUpdate!(item.id, { content_type: t }) } catch { /* melding komt van de handler; het oude type blijft */ } finally { setTypeNu(null); setBusy(false) }
+  }
+  // Knop Ingepland (los van de status). Met de status "Ingepland" is hij niet nodig.
+  const ingeplandKnop = !!actions.onIngepland && item.status !== 'scheduled' && (isAdmin || magIngeplandMarkeren(r))
+  const wisselIngepland = async () => {
+    setBusy(true)
+    try { await actions.onIngepland!(item.id, !item.ingepland_op) } catch { /* melding komt van de handler */ } finally { setBusy(false) }
+  }
   const klantMagBewerken = !isAdmin && !!actions.onUpdate && magBewerken(r, item)
   const klantVergrendeld = !isAdmin && !!actions.onUpdate && !klantMagBewerken
   const klantGoedkeuren = !isAdmin && !!actions.onApprove && magBeoordelen(r, item.status, 'approved')
@@ -709,6 +784,9 @@ function ScriptPanel({
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-2">
             <span className={`status-badge border ${fase.className}`} style={fase.style}>{statusLabel}</span>
+            {item.ingepland_op && item.status !== 'scheduled' && (
+              <span className="status-badge border inline-flex items-center gap-1" style={INGEPLAND_STIJL}><CalendarCheck className="h-3 w-3" />Ingepland</span>
+            )}
             <span className="text-xs text-gray-400">{f.planned_date}{f.planned_time ? ` · ${f.planned_time.slice(0, 5)}` : ''}</span>
           </div>
           {statusDoor && (
@@ -736,6 +814,31 @@ function ScriptPanel({
 
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {typeAanpasbaar && (
+          <div>
+            <div className="text-[10px] text-gray-500 mb-1">Type <span className="text-gray-400">· het vakje krijgt de kleur van het type</span></div>
+            <TypeKeuze waarde={editing ? f.content_type : typeNu ?? item.content_type} onKies={(t) => void kiesType(t)} stijl={stijl} />
+          </div>
+        )}
+        {ingeplandKnop && (
+          <div>
+            {item.ingepland_op ? (
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold" style={INGEPLAND_STIJL}>
+                  <CalendarCheck className="h-3.5 w-3.5" />Ingepland
+                </span>
+                <button type="button" disabled={busy} onClick={() => void wisselIngepland()} className="text-xs text-gray-500 underline underline-offset-2 hover:text-gray-800">Ongedaan maken</button>
+              </div>
+            ) : (
+              <button type="button" disabled={busy} onClick={() => void wisselIngepland()} className="btn-secondary text-xs w-full">
+                <CalendarCheck className="h-3.5 w-3.5" />Ingepland
+              </button>
+            )}
+            {item.ingepland_op && (
+              <p className="text-[11px] text-gray-400 mt-1">Op ingepland gezet {tijdstip(item.ingepland_op)}{item.ingepland_door ? ` door ${item.ingepland_door}` : ''}</p>
+            )}
+          </div>
+        )}
         {(itemLabels.length > 0 || (magLabels && onLabels)) && (
           <div>
             <div className="text-[10px] text-gray-500 mb-1">Labels</div>
@@ -775,14 +878,6 @@ function ScriptPanel({
               <label>
                 <span className="block text-[10px] text-gray-500 mb-1">Tijdstip <span className="normal-case text-gray-400">(optioneel)</span></span>
                 <input type="time" className={inp} value={(f.planned_time ?? '').slice(0, 5)} onChange={(e) => setForm({ ...f, planned_time: e.target.value || null })} />
-              </label>
-              <label>
-                <span className="block text-[10px] text-gray-500 mb-1">Type</span>
-                <select className={inp} value={f.content_type} onChange={(e) => setForm({ ...f, content_type: e.target.value })}>
-                  {TYPES.map((t) => (
-                    <option key={t.key} value={t.key}>{typeNaam(t.key, stijl)}</option>
-                  ))}
-                </select>
               </label>
             </div>
             <div>
