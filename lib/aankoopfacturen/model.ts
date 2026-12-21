@@ -203,6 +203,14 @@ export function mapNaam(pad: string | null | undefined): string | null {
   return /^(junk|spam|junk e-mail|ongewenste e-mail|bulk mail)$/i.test(laatste) ? 'Spam' : laatste
 }
 
+/**
+ * Een verkoopfactuur die de app zelf mailde (met invoices@ in bcc): van ons eigen
+ * adres en met de kop X-NGM-Verkoopfactuur. Die is geen aankoop: overslaan, zonder AI.
+ */
+export function isEigenVerkoopfactuur(van: string | null, koppen: string): boolean {
+  return isEigenAdres(van) && /^x-ngm-verkoopfactuur\s*:/im.test(koppen)
+}
+
 /** Nemen we deze mail mee? Info@ zonder eigen afzenders; invoices@ alles (ook een doorgestuurde mail van ons). */
 export function mailTelt(o: { via_invoices: boolean; van: string | null }): boolean {
   if (!o.van) return o.via_invoices

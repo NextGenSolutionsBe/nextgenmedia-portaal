@@ -1,9 +1,11 @@
 // Verkoopfacturen naar Clearfacts (server-only, 21 dec 2026).
 //
-// Elke factuur die via Peppol (Recommand) vertrekt, gaat als pdf naar het
-// verkoopadres van het Clearfacts-dossier (Instellingen → Facturatie →
-// Clearfacts), zodat de boekhouding ze heeft. Een factuur die niet via Peppol
-// ging, stuur je met de hand door (knop in Factuur maken).
+// Een factuur die per mail vertrekt en niet via Peppol (bv. een buitenlandse
+// klant) gaat als pdf naar het verkoopadres van het Clearfacts-dossier
+// (Instellingen → Facturatie → Clearfacts), zodat de boekhouding ze heeft. Een
+// factuur via Peppol komt daar al vanzelf: van ons gaat er dan niets (sinds
+// 21 dec 2026; vroeger stuurden we ook dan een kopie en stond ze er dubbel).
+// Een gefactureerde factuur buiten de app stuur je met de hand (knop in Factuur maken).
 //
 // - Eén keer per factuurnummer: rij in `factuur_clearfacts` (uniek op nummer),
 //   claimen vóór het versturen, vaste sleutel bij Resend.
@@ -84,8 +86,10 @@ export async function naarClearfacts(admin: Admin, o: {
   if (!nummer) return { ok: false, fout: 'De factuur heeft geen nummer.' }
   const adres = await clearfactsVerkoopAdres(admin)
   if (!adres) return { ok: true, rij: null, overgeslagen: 'Geen verkoopadres van Clearfacts ingesteld.' }
-  const al = await recommandStuurtAl(adres)
-  if (al === true) return { ok: true, rij: null, overgeslagen: 'Recommand stuurt zelf al een kopie naar Clearfacts.' }
+  if (o.kanaal === 'peppol') {
+    const al = await recommandStuurtAl(adres)
+    if (al === true) return { ok: true, rij: null, overgeslagen: 'Recommand stuurt zelf al een kopie naar Clearfacts.' }
+  }
 
   const pad = `verkoopfacturen/${veiligeNaam(nummer)}.pdf`
   const nu = new Date().toISOString()
@@ -157,6 +161,7 @@ export async function clearfactsVerkoopRonde(admin: Admin): Promise<{ gestuurd: 
   const grens = new Date(Date.now() - 10 * 60_000).toISOString()
   const { data } = await admin.from('factuur_clearfacts').select('id, nummer, item_id, invoice_id, kanaal, pdf_pad, status, pogingen, updated_at')
     .or(`status.eq.mislukt,and(status.eq.bezig,updated_at.lt."${grens}")`).lt('pogingen', MAX_POGINGEN)
+    .eq('kanaal', 'pdf') // via Peppol staat de factuur al in Clearfacts: nooit opnieuw proberen
     .order('created_at', { ascending: true }).limit(10)
   let gestuurd = 0, mislukt = 0
   for (const r of (data ?? []) as { nummer: string; item_id: string | null; invoice_id: string | null; kanaal: 'peppol' | 'pdf'; pdf_pad: string | null }[]) {
