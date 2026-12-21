@@ -259,7 +259,7 @@ function KaartBlok({ k, fases, sleept, archief, onOpen, onDrag, onVolgende, onIm
   )
 }
 
-/** Per uur of vaste prijs (Solutions, 13 dec 2026); het uurtarief zien enkel de zaakvoerders. */
+/** Per uur of vaste prijs (Solutions 13 dec 2026, Media 21 dec 2026); het uurtarief zien enkel de zaakvoerders. */
 function FacturatieChip({ soort, uurtarief }: { soort: FacturatieSoort; uurtarief: number | null }) {
   return soort === 'uren'
     ? <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 text-blue-900 ring-1 ring-blue-200 px-1.5 py-0.5 text-[10.5px] font-semibold"><Timer className="h-3 w-3" />Per uur{uurtarief ? ` · € ${uurtarief.toLocaleString('nl-BE')}` : ''}</span>
@@ -425,8 +425,9 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
         </div>
       </div>
 
-      {/* Tijd en rendabiliteit (4 dec 2026, meteen onder wie en deadline): timer en uren voor wie erop staat; geld enkel voor de zaakvoerders. */}
-      {k.bedrijf === 'nextgensolutions' && <TijdBlok kaartId={k.id} post={post} onGewijzigd={onGewijzigd} />}
+      {/* Tijd en rendabiliteit (4 dec 2026, meteen onder wie en deadline): timer en uren voor wie erop staat; geld enkel voor de zaakvoerders.
+          Sinds 21 dec 2026 ook op de projecten van Media (uren loggen met wat je deed, per uur factureren zoals bij Solutions). */}
+      <TijdBlok kaartId={k.id} bedrijf={k.bedrijf} post={post} onGewijzigd={onGewijzigd} />
       <label className="block">
         <span className="block text-xs font-medium text-gray-600 mb-1">Wat moet er gebeuren (kort)</span>
         <textarea className="input-base text-sm min-h-[60px]" value={omschrijving} onChange={(e) => setOmschrijving(e.target.value)} placeholder="In een paar zinnen: het doel en de volgende stap."
@@ -572,9 +573,10 @@ function NieuwProjectVenster({ bedrijf, soorten, team, ik, standaardSoort, zaakv
   bedrijf: UitvoeringBedrijf; soorten: { key: string; label: string }[]; team: string[]; ik: string | null; standaardSoort: string | null; zaakvoerder: boolean
   onSluit: () => void; onKlaar: (id: string) => void
 }) {
-  // Per uur of vaste prijs: meteen kiezen bij Solutions (enkel de zaakvoerders, 13 dec 2026).
-  const metFacturatie = bedrijf === 'nextgensolutions' && zaakvoerder
-  const [facturatie, setFacturatie] = useState<FacturatieSoort>('uren')
+  // Per uur of vaste prijs: meteen kiezen (enkel de zaakvoerders; Solutions 13 dec 2026, Media 21 dec 2026).
+  // Solutions start op Per uur, Media op Vaste prijs (zoals de meeste projecten van Media).
+  const metFacturatie = zaakvoerder
+  const [facturatie, setFacturatie] = useState<FacturatieSoort>(bedrijf === 'nextgensolutions' ? 'uren' : 'vast')
   const [bedrag, setBedrag] = useState('')
   const [titel, setTitel] = useState('')
   const [soort, setSoort] = useState(standaardSoort ?? soorten[0]?.key ?? '')
