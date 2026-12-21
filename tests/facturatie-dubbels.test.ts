@@ -5,7 +5,7 @@ import {
   vindDubbels, dubbelsVoorNieuw, lijktDubbel, normNummer, normKlant, gelijkenis, anderePeriode, maandRitme,
   bijnaZelfdeBedrag, paarVan, kantVan, isPaar, kandidaatVan, type DubbelKandidaat,
 } from '../lib/facturatie/dubbels'
-import { snelleDatums, naVerplaatsen } from '../lib/facturatie/verplaatsen'
+import { snelleDatums, naVerplaatsen, maandRaster } from '../lib/facturatie/verplaatsen'
 import { momentSleutel, type Moment } from '../lib/facturatie/planner-model'
 
 let n = 0
@@ -186,6 +186,17 @@ test('kandidaatVan neemt project als titel', () => {
   const c = kandidaatVan(moment())
   assert.equal(c.titel, 'Sociale media')
   assert.equal(c.invoice_id, 'f1')
+})
+
+test('kalendertje: 6 weken van maandag tot zondag rond de maand', () => {
+  const dec = maandRaster('2026-12')
+  assert.equal(dec.length, 42)
+  assert.equal(dec[0], '2026-11-30') // 1 december 2026 is een dinsdag
+  assert.ok(dec.includes('2026-12-01') && dec.includes('2026-12-31'))
+  assert.equal(dec[41], '2027-01-10')
+  const feb = maandRaster('2027-02') // 1 februari 2027 is een maandag
+  assert.equal(feb[0], '2027-02-01')
+  assert.ok(feb.includes('2027-02-28') && !feb.includes('2027-02-29'))
 })
 
 console.log(`\n${n} tests geslaagd`)

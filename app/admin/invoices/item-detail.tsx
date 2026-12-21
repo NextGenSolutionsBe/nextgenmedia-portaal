@@ -133,10 +133,10 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
           {isFactuur && <Bundelen invoiceId={data.invoice_id!} klant={moment.klant} onGewijzigd={() => { onGewijzigd(); void laad() }} onOpen={onBekijkDubbel} />}
 
           {moment.acties.kanVerplaatsen && (
-            <label className="rounded-xl border border-gray-200 bg-white p-3 flex items-center justify-between gap-3 flex-wrap">
+            <div className="rounded-xl border border-gray-200 bg-white p-3 flex items-center justify-between gap-3 flex-wrap">
               <span className="text-xs text-gray-600 inline-flex items-center gap-1.5"><CalendarClock className="h-3.5 w-3.5" />Te factureren op</span>
               <DatumVeld huidig={moment.datum} onKies={(d) => { void zetDatum(d) }} />
-            </label>
+            </div>
           )}
 
           {(status === 'wacht_op_contract' || status === 'contract_vervallen') && (
