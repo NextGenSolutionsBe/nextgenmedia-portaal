@@ -75,7 +75,7 @@ function ngmHtml(opts: EmailHtmlOpts): string {
         <!-- Tekst -->
         <tr><td style="padding:34px 32px 26px">
           ${paragraphs(inh.tekst, NGM.woud)}
-          ${cta}${cta2}${inh.onder}
+          ${opts.blokHtml ?? ''}${cta}${cta2}${opts.naKnopHtml ?? ''}${inh.onder}
         </td></tr>
         <!-- Voet -->
         <tr><td style="padding:18px 32px 20px;background:${NGM.woud}">
@@ -133,7 +133,7 @@ function ngsHtml(opts: EmailHtmlOpts): string {
         <!-- Tekst -->
         <tr><td style="padding:30px 32px 24px">
           ${paragraphs(inh.tekst, NGS.inkt)}
-          ${cta}${cta2}${inh.onder}
+          ${opts.blokHtml ?? ''}${cta}${cta2}${opts.naKnopHtml ?? ''}${inh.onder}
         </td></tr>
         <!-- Voet -->
         <tr><td style="padding:18px 32px 20px;background:${NGS.kalk};border-top:1px solid ${NGS.lijn}">
@@ -160,6 +160,14 @@ export type EmailHtmlOpts = {
   merk?: MailMerk | null
   /** E-mailhandtekening van wie verstuurt (lib/mail-handtekening.ts), in dezelfde huisstijl. */
   handtekening?: Handtekening | null
+  /**
+   * Eigen opgemaakt blok (enkel door de app zelf gebouwd en ge-escaped, nooit invoer van iemand):
+   * `blokHtml` tussen de tekst en de knop, `naKnopHtml` onder de knoppen (bv. de factuurmail).
+   */
+  blokHtml?: string | null
+  naKnopHtml?: string | null
+  /** Hetzelfde voor de tekstversie, onder de knop. */
+  naKnopTekst?: string | null
 }
 
 /** Branded HTML-mail. Tabellen + inline styles voor maximale mailclient-support. */
@@ -198,7 +206,7 @@ export function buildEmailHtml(opts: EmailHtmlOpts): string {
         <!-- Body -->
         <tr><td style="padding:32px 32px 28px">
           ${paragraphs(inh.tekst)}
-          ${cta}${inh.onder}
+          ${opts.blokHtml ?? ''}${cta}${opts.naKnopHtml ?? ''}${inh.onder}
         </td></tr>
         <!-- Footer -->
         <tr><td style="padding:18px 28px;background:#f7f7f7;border-top:1px solid #f0f0f0">
@@ -236,6 +244,7 @@ export function buildEmailText(opts: EmailHtmlOpts): string {
   if (opts.ctaText && opts.ctaLink) t += `\n\n${opts.ctaText}: ${opts.ctaLink}`
   const twee = tweedeKnop(opts)
   if (twee) t += `\n${twee.tekst}: ${twee.link}`
+  if (opts.naKnopTekst) t += `\n\n${opts.naKnopTekst}`
   if (s && opts.handtekening) t += `\n\n${handtekeningTekst(opts.handtekening, s.groet)}`
   const m = merkStijl(opts.merk)
   t += `\n\n— ${m.naam} · ${m.adres}`

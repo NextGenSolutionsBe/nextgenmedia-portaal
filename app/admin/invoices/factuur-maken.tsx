@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { AlertTriangle, Download, Eye, FileText, Loader2, Send, CheckCircle2, XCircle } from 'lucide-react'
+import { AlertTriangle, Download, Eye, FileText, Loader2, Mail, Send, CheckCircle2, XCircle } from 'lucide-react'
 import { datumBe, MERK_INFO, type FactuurMerk } from '@/lib/facturen/factuur-document'
 import { LEVER_LABEL, isLeverStatus } from '@/lib/facturen/peppol'
 import { KlantAanvullenVenster } from './klant-gegevens'
+import { MailDialog } from '@/components/admin/mail-composer'
 
 /**
  * "Factuur maken": de verkoopfactuur als pdf in de huisstijl van NextGenMedia of
@@ -22,6 +23,8 @@ type PeppolStand = {
   reden: string | null; ontvanger: string | null; bereikbaar: boolean | null; verzending: Verzending | null
   clearfacts?: { adres: boolean; viaRecommand: boolean; kopie: Kopie | null }
   bijlagen?: { mee: string[]; niet: { naam: string; reden: string }[] }
+  /** Factuurmails die al vertrokken (factuur_links). */
+  mails?: { nummer: string; aan: string; verstuurd_door: string | null; created_at: string }[]
 }
 
 const tijd = (iso: string | null) => {
@@ -53,6 +56,7 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
   const [peppolFouten, setPeppolFouten] = useState<string[]>([])
   const [klantOpen, setKlantOpen] = useState(false)
   const [cfBezig, setCfBezig] = useState(false)
+  const [mailOpen, setMailOpen] = useState(false)
   // Na het aanvullen van de klant opnieuw nakijken.
   const [ronde, setRonde] = useState(0)
 
@@ -212,6 +216,27 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
         )}
         {(!peppol?.gekoppeld || peppol?.reden) && onVerstuurd && !gefactureerd && <button type="button" disabled className="btn-secondary text-sm opacity-50"><Send className="h-4 w-4" />Versturen via Peppol</button>}
       </div>
+
+      {/* Per mail: kant-en-klare mail in de huisstijl, met pdf (en xml na Peppol), QR-code en de voorwaarden. Nooit vanzelf. */}
+      <div className="border-t border-gray-100 pt-3 space-y-1.5">
+        <div className="text-[11px] text-gray-500">Per mail</div>
+        {(peppol?.mails ?? []).map((m) => (
+          <p key={m.created_at} className="text-xs text-green-800 inline-flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5" />Factuur {m.nummer} gemaild naar {m.aan} op {tijd(m.created_at)}{m.verstuurd_door ? ` door ${m.verstuurd_door.split('@')[0]}` : ''}</p>
+        ))}
+        {!kmOk && !gefactureerd && <p className="text-[11px] text-amber-800">Vink eerst aan dat de kilometervergoeding nagekeken is.</p>}
+        <button type="button" onClick={() => setMailOpen(true)} disabled={!kanPdf || !controle?.nummer || (!kmOk && !gefactureerd)} className="btn-secondary text-sm">
+          <Mail className="h-4 w-4" />{(peppol?.mails?.length ?? 0) > 0 ? 'Nog eens per mail sturen' : 'Per mail sturen'}
+        </button>
+        {onVerstuurd && !gefactureerd && !alVerstuurd && (peppol?.mails?.length ?? 0) > 0 && controle?.nummer && (
+          <button type="button" onClick={() => onVerstuurd(controle.nummer)} className="btn-secondary text-xs">Markeren als gefactureerd met nummer {controle.nummer}</button>
+        )}
+      </div>
+      {mailOpen && merk && controle && (
+        <MailDialog context={{ type: 'factuur', itemId, nummer: controle.nummer, merk }}
+          uitleg="Met de pdf (en de xml als de factuur via Peppol ging), de QR-code om te betalen en een linkje naar de algemene voorwaarden."
+          onClose={() => setMailOpen(false)}
+          onSent={() => { setMailOpen(false); void laadPeppol() }} />
+      )}
 
       {/* Clearfacts: een kopie van elke verkoopfactuur (via Peppol vanzelf, anders met de hand). */}
       {cf && (

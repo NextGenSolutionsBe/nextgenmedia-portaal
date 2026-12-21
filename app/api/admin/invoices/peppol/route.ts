@@ -11,6 +11,9 @@ import { isGekoppeld, laatsteVerzending, opPeppol, recommandBedrijf, verstuurVia
 import { normalizeBtw } from '@/lib/btw'
 import { waitUntil } from '@vercel/functions'
 import { clearfactsStand, clearfactsVerkoopAdres, naarClearfacts, recommandStuurtAl } from '@/lib/facturen/clearfacts-verkoop-server'
+import { VOORWAARDEN_BESTAND } from '@/lib/facturen/voorwaarden'
+import { voorwaardenPdf } from '@/lib/facturen/voorwaarden-server'
+import { factuurMails } from '@/lib/facturen/factuur-mail-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -48,13 +51,14 @@ export async function GET(req: NextRequest) {
     const reden = !k ? 'Er is geen klant gekoppeld.' : waaromGeenPeppol({ klant: { landCode: land, btwRuw: normalizeBtw(k.btw) || null }, regime: land === 'BE' ? 'binnenland' : land ? 'buiten_eu' : 'onbekend' })
     const ontvanger = k ? peppolAdres(k.btw) : null
     const gekoppeld = isGekoppeld()
-    const [bedrijf, bereikbaar, verzending, cfAdres, cf, bij] = await Promise.all([
+    const [bedrijf, bereikbaar, verzending, cfAdres, cf, bij, mails] = await Promise.all([
       gekoppeld ? recommandBedrijf() : Promise.resolve(null),
       gekoppeld && !reden && ontvanger ? opPeppol(ontvanger) : Promise.resolve(null),
       laatsteVerzending(admin, [id, v.item.id]),
       clearfactsVerkoopAdres(admin),
       clearfactsStand(admin, { nummer: v.gefactureerd ? v.nummer : null, itemIds: [id, v.item.id] }),
       bijlagenVan(admin, v.item.invoice_id),
+      factuurMails(admin, [id, v.item.id]),
     ])
     const viaRecommand = cfAdres ? await recommandStuurtAl(cfAdres) : false
     return NextResponse.json({
@@ -62,7 +66,8 @@ export async function GET(req: NextRequest) {
       koppeling: bedrijf ? ('fout' in bedrijf ? { fout: bedrijf.fout } : { naam: bedrijf.naam, geverifieerd: bedrijf.geverifieerd }) : null,
       reden, ontvanger, bereikbaar, verzending,
       clearfacts: { adres: !!cfAdres, viaRecommand: viaRecommand === true, kopie: cf },
-      bijlagen: { mee: bij.keuze.mee.map((b) => b.naam), niet: bij.keuze.niet },
+      bijlagen: { mee: [...bij.keuze.mee.map((b) => b.naam), VOORWAARDEN_BESTAND], niet: bij.keuze.niet },
+      mails,
     })
   } catch (e) {
     return NextResponse.json({ error: safeMessage(e, 'invoices.peppol.GET') }, { status: 500 })
@@ -98,6 +103,10 @@ export async function POST(req: NextRequest) {
         bijlagen.push({ naam: b.naam, mime: b.mime, base64: Buffer.from(await dl.data.arrayBuffer()).toString('base64') })
       }
     }
+    // De algemene voorwaarden gaan altijd mee (nooit een factuur zonder).
+    const av = await voorwaardenPdf()
+    if (!av) return NextResponse.json({ error: 'De algemene voorwaarden konden niet gelezen worden. Er is niets verstuurd; probeer zo opnieuw.' }, { status: 409 })
+    bijlagen.push({ naam: VOORWAARDEN_BESTAND, mime: 'application/pdf', base64: Buffer.from(av).toString('base64') })
     const body = recommandFactuur(v.doc, { base64: Buffer.from(pdf).toString('base64'), bestandsnaam }, bijlagen)
     const u = await verstuurViaPeppol(admin, {
       itemId: v.item.id, invoiceId: v.item.invoice_id, recurringId: v.item.invoice_id ? null : v.item.recurring_id, maand: v.item.invoice_id ? null : v.item.maand,

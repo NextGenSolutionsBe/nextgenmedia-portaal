@@ -8,13 +8,14 @@
 // opmerkingen en wettelijke vermeldingen. Alles uit `FactuurDocument`
 // (lib/facturen/factuur-document.ts); hier wordt enkel getekend.
 
-import { PDFDocument, degrees, rgb, type PDFFont, type PDFImage, type PDFPage, type RGB } from 'pdf-lib'
+import { PDFDocument, PDFString, degrees, rgb, type PDFFont, type PDFImage, type PDFPage, type RGB } from 'pdf-lib'
 import QRCode from 'qrcode'
 import { ngmFonts, ngmLogo, ngsFonts, ngsLogo, NGM_PDF, NGS_PDF, type NgmFonts } from '@/lib/pdf-merk'
 import { eenheidTekst } from '@/lib/facturen/regels'
 import {
   FACTUUR_AFZENDER, MERK_INFO, datumBe, euroBe, getalBe, onderaanTeksten, regelBedrag, type FactuurDocument,
 } from '@/lib/facturen/factuur-document'
+import { VOORWAARDEN_URL } from '@/lib/facturen/voorwaarden'
 
 const A4 = { w: 595.28, h: 841.89 }
 const KOLOM = 132
@@ -234,7 +235,7 @@ export async function maakFactuurPdf(doc: FactuurDocument): Promise<Uint8Array> 
   const opmRegels = opm.map((o) => ({ font: o.font, regels: wikkel(o.font, veilig(o.t, o.font), 8, BREED) }))
   const bedrijfRegels = wikkel(regular, veilig(vast.bedrijf, regular), 8, BREED)
   const QR = 64
-  const blokHoogte = (QR + 26) + 16 + 12 + bedrijfRegels.length * 10 + 14 + 12 + opmRegels.reduce((n, o) => n + o.regels.length * 10 + 5, 0) + 10
+  const blokHoogte = (QR + 26) + 16 + 12 + bedrijfRegels.length * 10 + 14 + 12 + opmRegels.reduce((n, o) => n + o.regels.length * 10 + 5, 0) + 10 + 12
   const onderTop = VOET + 22 + blokHoogte
   if (y < onderTop) { p = nieuwePagina() }
   let yb = onderTop
@@ -271,6 +272,16 @@ export async function maakFactuurPdf(doc: FactuurDocument): Promise<Uint8Array> 
     for (const r of o.regels) { tekst(p, r, L, yb, { size: 8, font: o.font, kleur: o.font === sterk ? S.tekst : S.zacht }); yb -= 10 }
     yb -= 5
   }
+  // Klein linkje naar de algemene voorwaarden (klikbaar in de pdf).
+  const avTekst = 'Algemene voorwaarden'
+  const avBreed = regular.widthOfTextAtSize(avTekst, 8)
+  tekst(p, avTekst, L, yb, { size: 8, kleur: S.zacht })
+  p.drawLine({ start: { x: L, y: yb - 1.2 }, end: { x: L + avBreed, y: yb - 1.2 }, thickness: 0.4, color: S.zacht })
+  p.node.addAnnot(pdf.context.register(pdf.context.obj({
+    Type: 'Annot', Subtype: 'Link', Rect: [L, yb - 3, L + avBreed, yb + 8], Border: [0, 0, 0],
+    A: { Type: 'Action', S: 'URI', URI: PDFString.of(VOORWAARDEN_URL) },
+  })))
+  yb -= 12
 
   // Voet op elke pagina: contact en paginanummer.
   const totaal = paginas.length

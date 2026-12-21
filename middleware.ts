@@ -28,6 +28,7 @@ export const config = {
     '/sign/:path*',
     '/document/:path*',
     '/offerte/:path*',
+    '/factuur/:path*',
     '/rapport/:path*',
     '/shoot/:path*',
     '/welkom/:path*',

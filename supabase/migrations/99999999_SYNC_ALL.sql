@@ -11367,3 +11367,28 @@ grant execute on function public.factuur_ontbundel(uuid, uuid[], numeric, numeri
 -- ingepland is. Het vakje wordt dan lichtgroen en gearceerd. Verandert niets aan status, Metricool of goedkeuring.
 alter table public.social_content_items add column if not exists ingepland_op timestamptz;
 alter table public.social_content_items add column if not exists ingepland_door text;
+
+-- ── Factuur per mail: persoonlijke link "Bekijk factuur" (21 dec 2026) ──
+-- Enkel de SHA-256 van de token; wat de mail en de pagina tonen ligt vast in `info` bij het versturen.
+-- De pdf (en de xml van Peppol) staan in de privébucket documenten onder verkoopfacturen/mail/.
+create table if not exists public.factuur_links (
+  id uuid primary key default gen_random_uuid(),
+  token_hash text not null unique,
+  item_id text not null,
+  invoice_id uuid,
+  nummer text not null,
+  merk text not null,
+  info jsonb not null,
+  pdf_pad text not null,
+  pdf_naam text not null,
+  xml_pad text,
+  aan text not null,
+  email_id uuid,
+  verzend_sleutel text unique,
+  status text not null default 'bezig',
+  verloopt_op timestamptz not null,
+  verstuurd_door text,
+  created_at timestamptz not null default now()
+);
+alter table public.factuur_links enable row level security;
+create index if not exists factuur_links_item on public.factuur_links (item_id, created_at desc);
