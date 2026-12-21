@@ -113,7 +113,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(await maakWaardeVoorstel(admin as never, cw, true))
     }
     if (req.nextUrl.searchParams.get('peppol') === '1') {
-      const { isGekoppeld, recommandBedrijf, opPeppol, recommandMeldadressen } = await import('@/lib/facturen/peppol-server')
+      const { isGekoppeld, recommandBedrijf, opPeppol, recommandMeldadressen, recommandDiagnose } = await import('@/lib/facturen/peppol-server')
+      // ?peppol=1&uitgebreid=1[&doc=doc_…]: ook alle bedrijven met hun meldadressen en wat Recommand over één verzending bewaart.
+      if (req.nextUrl.searchParams.get('uitgebreid') === '1' && isGekoppeld()) return NextResponse.json(await recommandDiagnose(req.nextUrl.searchParams.get('doc')))
       const { clearfactsVerkoopAdres } = await import('@/lib/facturen/clearfacts-verkoop-server')
       const { FACTUUR_AFZENDER } = await import('@/lib/facturen/factuur-document')
       if (!isGekoppeld()) return NextResponse.json({ gekoppeld: false })
