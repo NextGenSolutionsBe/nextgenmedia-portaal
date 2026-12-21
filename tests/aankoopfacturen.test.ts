@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  isEigenVerkoopfactuur,
   isFactuurMailbox, isEigenAdres, viaInvoices, mailTelt, isPdfDeel, heeftPdf, lijktPdf, veiligeNaam, factuurSleutel, vervalLabel,
   sorteerTeVerwerken, leesLezing, bewarenUitInfo, bedragTekst, lijktFactuurNaam, downloadNaam,
 } from '../lib/aankoopfacturen/model'
@@ -86,4 +87,10 @@ assert.equal(bedragTekst(null, 'EUR'), null)
 assert.equal(lijktFactuurNaam('Uw factuur van december', null), true)
 assert.equal(lijktFactuurNaam(null, 'INV-00123.pdf'), true)
 assert.equal(lijktFactuurNaam('Offerte website', 'voorstel.pdf'), false)
+// Onze eigen verkoopfactuur in bcc naar invoices@: overslaan (eigen adres én onze kop), al de rest niet.
+assert.equal(isEigenVerkoopfactuur('info@nextgenmedia.be', 'Delivered-To: invoices@nextgenmedia.be\r\nX-NGM-Verkoopfactuur: 2027-0019\r\n'), true)
+assert.equal(isEigenVerkoopfactuur('info@nextgensolutions.be', 'x-ngm-verkoopfactuur: 2027-0020'), true)
+assert.equal(isEigenVerkoopfactuur('factuur@leverancier.be', 'X-NGM-Verkoopfactuur: 2027-0019'), false)
+assert.equal(isEigenVerkoopfactuur('info@nextgenmedia.be', 'Delivered-To: invoices@nextgenmedia.be'), false)
+assert.equal(isEigenVerkoopfactuur(null, 'X-NGM-Verkoopfactuur: 1'), false)
 console.log('aankoopfacturen: ok')

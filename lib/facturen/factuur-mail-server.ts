@@ -1,6 +1,9 @@
 // De factuur per mail (server-only, 21 dec 2026).
 //
-// Voorstel (GET) en versturen (POST) vanuit de MailComposer, nooit vanzelf.
+// Voorstel (GET) en versturen (POST) vanuit de MailComposer; na een Peppol-verzending
+// vertrekt dezelfde mail vanzelf als bevestiging (peppolBevestiging). Altijd met
+// invoices@ in bcc. Ging de factuur niet via Peppol, dan gaat de pdf ook naar
+// Clearfacts (één keer per nummer); via Peppol nooit (staat er al).
 // Bij het versturen: dezelfde factuur als de pdf en Peppol (bereidFactuur),
 // de pdf (en de xml van Peppol als de factuur zo vertrok) bewaard bij een
 // persoonlijke link /factuur/<token> (enkel de SHA-256, 365 dagen), en een mail
@@ -21,7 +24,9 @@ import { bereidFactuur, isVoorbereid, type Voorbereid } from './factuur-server'
 import { factuurBestandsnaam } from './factuur-document'
 import { maakFactuurPdf } from './factuur-pdf'
 import { laatsteVerzending, recommandXml } from './peppol-server'
-import { LINK_DAGEN, betaalBlokHtml, betaalTekst, factuurBlokHtml, factuurMailVoorstel, mailInfo, type FactuurMailInfo } from './factuur-mail'
+import { FACTUUR_BCC, LINK_DAGEN, VERKOOPFACTUUR_KOP, betaalBlokHtml, betaalTekst, clearfactsNaMail, factuurBlokHtml, factuurMailVoorstel, mailInfo, type FactuurMailInfo } from './factuur-mail'
+import { naarClearfacts } from './clearfacts-verkoop-server'
+import { waitUntil } from '@vercel/functions'
 import { VOORWAARDEN_URL } from './voorwaarden'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
@@ -82,6 +87,8 @@ export async function factuurMails(admin: Admin, itemIds: string[]) {
   return data ?? []
 }
 
+type Door = { id: string | null; email: string | null }
+
 export async function verstuurFactuurMail(admin: Admin, o: {
   id: string; nummer?: string | null; merk?: string | null
   aan: string; onderwerp: string; tekst: string; knop: string; sleutel: string | null
@@ -93,18 +100,59 @@ export async function verstuurFactuurMail(admin: Admin, o: {
   if (!onderwerp) return { status: 400, body: { error: 'Het onderwerp is verplicht.' } }
   if (/\{\{\s*[a-z_]+\s*\}\}/i.test(`${onderwerp}\n${o.tekst}`)) return { status: 400, body: { error: 'De mail bevat nog een niet ingevulde code tussen {{ }}.' } }
 
-  // Zelfde sleutel = één mail (dubbelklik, opnieuw proberen).
-  if (o.sleutel) {
-    const { data: al } = await admin.from('factuur_links').select('id, status, created_at').eq('verzend_sleutel', o.sleutel).maybeSingle()
-    if (al && (al as { status: string }).status === 'verstuurd') return { status: 200, body: { ok: true, al_verstuurd: true, verstuurd_op: (al as { created_at: string }).created_at } }
-    if (al) return { status: 409, body: { error: 'Deze mail wordt al verstuurd. Wacht even en vernieuw.' } }
-  }
+  const al = await alVerstuurd(admin, o.sleutel)
+  if (al) return al
 
   const r = await voorbereiden(admin, o)
   if ('status' in r) return r
   const { v } = r
-  const doc = v.doc
   const peppol = await peppolVan(admin, v)
+  return verstuur(admin, v, peppol, { aan, onderwerp, tekst: () => o.tekst, knop: o.knop, sleutel: o.sleutel, door: o.door, vanzelf: false })
+}
+
+/**
+ * De bevestigingsmail na een Peppol-verzending (vanzelf, op vraag 21 dec 2026):
+ * dezelfde mail als Per mail sturen, naar het facturatieadres van de klant, met
+ * invoices@ in bcc. Gaat nooit naar Clearfacts (de factuur staat er via Peppol).
+ * Eén keer per Peppol-verzending (sleutel peppol-<verzending>).
+ */
+export async function peppolBevestiging(admin: Admin, o: {
+  id: string; nummer: string; merk: string | null; verzendingId: string
+  door: Door; naam: string | null
+}): Promise<{ ok: true; aan: string } | { ok: false; reden: string }> {
+  const sleutel = `peppol-${o.verzendingId}`.slice(0, 64)
+  const al = await alVerstuurd(admin, sleutel)
+  if (al) return al.status === 200 ? { ok: true, aan: '' } : { ok: false, reden: String(al.body.error ?? 'Al bezig.') }
+  const r = await voorbereiden(admin, { id: o.id, nummer: o.nummer, merk: o.merk })
+  if ('status' in r) return { ok: false, reden: String(r.body.error ?? 'De factuur kon niet gemaakt worden.') }
+  const { v } = r
+  const aan = (v.doc.klant.email ?? '').trim()
+  if (!EMAIL.test(aan)) return { ok: false, reden: 'Er staat geen e-mailadres bij de klant.' }
+  const peppol = await peppolVan(admin, v)
+  if (!peppol) return { ok: false, reden: 'De Peppol-verzending is niet gevonden.' }
+  const info = mailInfo(v.doc, true)
+  const basis = factuurMailVoorstel(info, { contact: v.doc.klant.contact, afzender: o.naam })
+  const u = await verstuur(admin, v, peppol, {
+    aan, onderwerp: basis.onderwerp, knop: basis.knop, sleutel, door: o.door, vanzelf: true,
+    tekst: (xml) => factuurMailVoorstel(info, { contact: v.doc.klant.contact, afzender: o.naam, xml }).tekst,
+  })
+  return u.status === 200 ? { ok: true, aan } : { ok: false, reden: String(u.body.error ?? 'Versturen mislukt') }
+}
+
+/** Zelfde sleutel = één mail (dubbelklik, opnieuw proberen). */
+async function alVerstuurd(admin: Admin, sleutel: string | null): Promise<Fout | null> {
+  if (!sleutel) return null
+  const { data: al } = await admin.from('factuur_links').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
+  if (al && (al as { status: string }).status === 'verstuurd') return { status: 200, body: { ok: true, al_verstuurd: true, verstuurd_op: (al as { created_at: string }).created_at } }
+  if (al) return { status: 409, body: { error: 'Deze mail wordt al verstuurd. Wacht even en vernieuw.' } }
+  return null
+}
+
+async function verstuur(admin: Admin, v: Voorbereid & { doc: NonNullable<Voorbereid['doc']> }, peppol: Awaited<ReturnType<typeof peppolVan>>, o: {
+  aan: string; onderwerp: string; tekst: (xml: boolean) => string; knop: string; sleutel: string | null; door: Door; vanzelf: boolean
+}): Promise<Fout> {
+  const { aan, onderwerp } = o
+  const doc = v.doc
   const info = mailInfo(doc, !!peppol)
 
   // De bestanden zoals ze bij deze mail horen.
@@ -124,6 +172,7 @@ export async function verstuurFactuurMail(admin: Admin, o: {
       if (!ux.error) xmlPad = p
     }
   }
+  const tekst = o.tekst(!!xmlPad)
 
   const nu = new Date()
   const { error: le } = await admin.from('factuur_links').insert({
@@ -144,7 +193,7 @@ export async function verstuurFactuurMail(admin: Admin, o: {
   const handtekening = handtekeningVoor(o.door.email, merk)
   const knop = o.knop.trim() || 'Bekijk factuur'
   const opts = {
-    bodyText: o.tekst, ctaText: knop, ctaLink: link, merk, handtekening,
+    bodyText: tekst, ctaText: knop, ctaLink: link, merk, handtekening,
     blokHtml: factuurBlokHtml(info), naKnopHtml: betaalBlokHtml(info, { qrUrl, voorwaarden: VOORWAARDEN_URL }), naKnopTekst: betaalTekst(info, VOORWAARDEN_URL),
   }
   const html = buildEmailHtml(opts)
@@ -166,8 +215,9 @@ export async function verstuurFactuurMail(admin: Admin, o: {
   let logId: string | null = null
   try {
     const { data: rij } = await admin.from('email_messages').insert({
-      to_email: aan, to_client_id: v.item.detail.klant?.id ?? null, subject: onderwerp, body: zonderLink(o.tekst), html: zonderLink(html), from_email: van,
-      kind: 'factuur', audience: 'client', related_id: v.item.invoice_id ?? null, verzend_sleutel: o.sleutel, status: 'bezig',
+      to_email: aan, to_client_id: v.item.detail.klant?.id ?? null, subject: onderwerp, body: zonderLink(tekst), html: zonderLink(html), from_email: van,
+      bcc: FACTUUR_BCC, kind: 'factuur', audience: 'client', trigger_type: o.vanzelf ? 'event' : 'manual',
+      related_id: v.item.invoice_id ?? null, verzend_sleutel: o.sleutel, status: 'bezig',
       sent_by: o.door.id, sent_by_email: o.door.email, updated_at: t(),
     }).select('id').single()
     logId = (rij as { id: string } | null)?.id ?? null
@@ -175,12 +225,24 @@ export async function verstuurFactuurMail(admin: Admin, o: {
 
   const res = await sendEmailMetAfzenderTerugval({
     to: aan, subject: onderwerp, text, html, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk),
+    // invoices@ in bcc (de verstuurde factuur staat daar ook); de kop laat de aankoopfacturen deze mail overslaan.
+    bcc: aan.toLowerCase() === FACTUUR_BCC ? null : [FACTUUR_BCC], headers: { [VERKOOPFACTUUR_KOP]: v.nummer },
     attachments: bijlagen, idempotencyKey: o.sleutel ? `factuurmail-${o.sleutel}` : `factuurmail-${linkId}`,
   })
   if (logId) await admin.from('email_messages').update({ status: res.ok ? 'sent' : 'error', error: res.ok ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
   await admin.from('factuur_links').update({ status: res.ok ? 'verstuurd' : 'mislukt', email_id: logId }).eq('id', linkId)
   if (!res.ok) return { status: 400, body: { error: res.error || 'Verzenden mislukt' } }
-  return { status: 200, body: { ok: true, id: logId, nummer: v.nummer, xml: !!xmlPad, verstuurd_op: t() } }
+
+  // Zonder Peppol (bv. een buitenlandse klant): dezelfde pdf ook naar Clearfacts, één keer per factuurnummer.
+  // Via Peppol staat ze er al; een tweede kopie gaf een dubbel (2027-0018).
+  const naarCf = clearfactsNaMail({ viaPeppol: !!peppol, gefactureerd: v.gefactureerd })
+  if (naarCf) {
+    waitUntil(naarClearfacts(admin, {
+      nummer: v.nummer, itemId: v.item.id, invoiceId: v.item.invoice_id, klant: doc.klant.naam, kanaal: 'pdf',
+      pdf, bestandsnaam: pdfNaam, door: o.door.email ?? 'de app',
+    }).then((u) => { if (!u.ok) console.error('[factuurmail:clearfacts]', v.nummer, u.fout) }).catch((e) => console.error('[factuurmail:clearfacts]', e)))
+  }
+  return { status: 200, body: { ok: true, id: logId, nummer: v.nummer, xml: !!xmlPad, clearfacts: naarCf, verstuurd_op: t() } }
 }
 
 /** De link van de klant (publieke pagina en downloads). null = onbekend of verlopen. */

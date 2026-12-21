@@ -45,6 +45,8 @@ export async function sendEmail(opts: {
   /** Zichtbare kopie (cc) en verborgen kopie (bcc), bv. een kopie naar het eigen adres. */
   cc?: string[] | null
   bcc?: string[] | null
+  /** Eigen koppen in de mail (bv. om onze eigen verkoopfacturen te herkennen). */
+  headers?: Record<string, string> | null
   /** Zelfde sleutel = Resend verstuurt maar één keer (24 uur geldig). Voor
    *  automatische verzendingen die opnieuw geprobeerd kunnen worden. */
   idempotencyKey?: string | null
@@ -70,6 +72,7 @@ export async function sendEmail(opts: {
         ...(opts.replyTo ? { reply_to: opts.replyTo } : {}),
         ...(opts.cc?.length ? { cc: opts.cc } : {}),
         ...(opts.bcc?.length ? { bcc: opts.bcc } : {}),
+        ...(opts.headers && Object.keys(opts.headers).length ? { headers: opts.headers } : {}),
         ...(opts.attachments?.length ? { attachments: opts.attachments.map((a) => ('content' in a ? { filename: a.filename, content: a.content, ...(a.contentType ? { content_type: a.contentType } : {}) } : a)) } : {}),
         ...(opts.scheduledAt ? { scheduled_at: opts.scheduledAt } : {}),
       }),

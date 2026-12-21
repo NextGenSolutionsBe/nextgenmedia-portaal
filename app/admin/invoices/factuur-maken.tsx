@@ -21,7 +21,9 @@ type Kopie = { status: 'bezig' | 'verstuurd' | 'mislukt'; kanaal: 'peppol' | 'pd
 type PeppolStand = {
   gekoppeld: boolean; koppeling: { fout?: string; naam?: string; geverifieerd?: boolean } | null
   reden: string | null; ontvanger: string | null; bereikbaar: boolean | null; verzending: Verzending | null
-  clearfacts?: { adres: boolean; viaRecommand: boolean; kopie: Kopie | null }
+  clearfacts?: { adres: boolean; kopie: Kopie | null }
+  /** Naar dit adres gaat de bevestigingsmail na Peppol (leeg = geen mail). */
+  bevestigingAan?: string | null
   bijlagen?: { mee: string[]; niet: { naam: string; reden: string }[] }
   /** Factuurmails die al vertrokken (factuur_links). */
   mails?: { nummer: string; aan: string; verstuurd_door: string | null; created_at: string }[]
@@ -93,16 +95,22 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
   const verzending = peppol?.verzending ?? null
   const alVerstuurd = verzending?.status === 'verstuurd'
   const gefactureerd = controle?.gefactureerd ?? false
+  const cf = peppol?.clearfacts ?? null
+  const kopie = cf?.kopie ?? null
 
   const verstuur = async () => {
     if (!controle || !merk) return
-    if (!confirm(`Factuur ${controle.nummer} via Peppol versturen naar de klant? Een verstuurde factuur haal je niet terug.`)) return
+    const aan = peppol?.bevestigingAan
+    const mailRegel = aan ? `\n\nDe klant krijgt daarna vanzelf een bevestigingsmail met de factuur op ${aan} (invoices@ in bcc).` : '\n\nEr staat geen e-mailadres bij de klant, dus er vertrekt geen bevestigingsmail.'
+    const cfRegel = kopie?.status === 'verstuurd' && kopie.kanaal === 'pdf' ? `\n\nLet op: deze factuur ging al per mail naar Clearfacts. Via Peppol komt ze er nog eens in.` : ''
+    if (!confirm(`Factuur ${controle.nummer} via Peppol versturen naar de klant? Een verstuurde factuur haal je niet terug.${mailRegel}${cfRegel}`)) return
     setBezig(true); setPeppolFouten([])
     try {
       const r = await fetch('/api/admin/invoices/peppol', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: itemId, nummer, merk }) })
       const j = await r.json()
       if (!r.ok) { setPeppolFouten(j.fouten ?? []); throw new Error(j.error || 'Versturen mislukt') }
-      toast.success(`Factuur ${j.nummer} via Peppol verstuurd.`)
+      toast.success(`Factuur ${j.nummer} via Peppol verstuurd.${j.bevestiging?.ok && j.bevestiging.aan ? ` Bevestigingsmail naar ${j.bevestiging.aan}.` : ''}`)
+      if (j.bevestiging && !j.bevestiging.ok) toast.error(`De bevestigingsmail vertrok niet: ${j.bevestiging.reden} Stuur ze met Per mail sturen.`)
       await laadPeppol()
       onVerstuurd?.(j.nummer)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Versturen mislukt'); await laadPeppol() } finally { setBezig(false) }
@@ -120,8 +128,6 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
       await laadPeppol()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Naar Clearfacts sturen mislukt'); await laadPeppol() } finally { setCfBezig(false) }
   }
-  const cf = peppol?.clearfacts ?? null
-  const kopie = cf?.kopie ?? null
 
   if (!open) {
     return (
@@ -217,7 +223,8 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
         {(!peppol?.gekoppeld || peppol?.reden) && onVerstuurd && !gefactureerd && <button type="button" disabled className="btn-secondary text-sm opacity-50"><Send className="h-4 w-4" />Versturen via Peppol</button>}
       </div>
 
-      {/* Per mail: kant-en-klare mail in de huisstijl, met pdf (en xml na Peppol), QR-code en de voorwaarden. Nooit vanzelf. */}
+      {/* Per mail: kant-en-klare mail in de huisstijl, met pdf (en xml na Peppol), QR-code en de voorwaarden, invoices@ in bcc.
+          Met de hand via de knop; na Peppol vertrekt ze vanzelf als bevestiging. Zonder Peppol gaat de pdf ook naar Clearfacts. */}
       <div className="border-t border-gray-100 pt-3 space-y-1.5">
         <div className="text-[11px] text-gray-500">Per mail</div>
         {(peppol?.mails ?? []).map((m) => (
@@ -233,22 +240,23 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
       </div>
       {mailOpen && merk && controle && (
         <MailDialog context={{ type: 'factuur', itemId, nummer: controle.nummer, merk }}
-          uitleg="Met de pdf (en de xml als de factuur via Peppol ging), de QR-code om te betalen en een linkje naar de algemene voorwaarden."
+          uitleg={`Met de pdf (en de xml als de factuur via Peppol ging), de QR-code om te betalen en een linkje naar de algemene voorwaarden. invoices@ krijgt een kopie (bcc).${alVerstuurd || gefactureerd || !cf?.adres ? '' : ' Niet via Peppol, dus de pdf gaat ook naar Clearfacts.'}`}
           onClose={() => setMailOpen(false)}
           onSent={() => { setMailOpen(false); void laadPeppol() }} />
       )}
 
-      {/* Clearfacts: een kopie van elke verkoopfactuur (via Peppol vanzelf, anders met de hand). */}
+      {/* Clearfacts: via Peppol komt de factuur er vanzelf; per mail (zonder Peppol) stuurt de app de pdf. */}
       {cf && (
         <div className="border-t border-gray-100 pt-3 space-y-1.5">
           <div className="text-[11px] text-gray-500">Clearfacts (boekhouding)</div>
           {!cf.adres && <p className="text-xs text-gray-600">Geen verkoopadres van Clearfacts ingesteld (Instellingen → Facturatie).</p>}
-          {cf.adres && cf.viaRecommand && <p className="text-xs text-gray-600">Recommand stuurt zelf een kopie van elke Peppol-factuur naar Clearfacts.</p>}
           {kopie?.status === 'verstuurd' && <p className="text-xs text-green-800 inline-flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5" />Factuur {kopie.nummer} naar Clearfacts gestuurd op {tijd(kopie.verstuurd_op)}{kopie.kanaal === 'peppol' ? ' (na Peppol)' : ''}</p>}
           {kopie?.status === 'bezig' && <p className="text-xs text-gray-600">Wordt naar Clearfacts gestuurd…</p>}
           {kopie?.status === 'mislukt' && <p className="text-xs text-red-800 inline-flex items-start gap-1"><XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />Naar Clearfacts mislukt ({kopie.fout}).{kopie.pogingen < 5 ? ' De app probeert het elk uur opnieuw.' : ''}</p>}
-          {!kopie && cf.adres && !gefactureerd && <p className="text-xs text-gray-600">Na Versturen via Peppol gaat de pdf vanzelf naar Clearfacts.</p>}
-          {cf.adres && gefactureerd && kopie?.status !== 'verstuurd' && kopie?.status !== 'bezig' && !(cf.viaRecommand && alVerstuurd) && (
+          {!kopie && cf.adres && (alVerstuurd
+            ? <p className="text-xs text-gray-600">Via Peppol verstuurd: de factuur staat daardoor al in Clearfacts.</p>
+            : !gefactureerd && <p className="text-xs text-gray-600">Via Peppol komt de factuur vanzelf in Clearfacts. Per mail verstuurd (zonder Peppol), dan stuurt de app de pdf naar Clearfacts.</p>)}
+          {cf.adres && gefactureerd && kopie?.status !== 'verstuurd' && kopie?.status !== 'bezig' && !alVerstuurd && (
             <button type="button" onClick={naarClearfacts} disabled={cfBezig || !kanPdf} className="btn-secondary text-xs">{cfBezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}Naar Clearfacts sturen</button>
           )}
         </div>

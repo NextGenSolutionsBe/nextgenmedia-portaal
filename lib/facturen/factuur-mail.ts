@@ -5,7 +5,9 @@
 // "Bekijk factuur" (persoonlijke link /factuur/<token>), de QR-code om meteen
 // te betalen met de betaalgegevens en een klein linkje naar de algemene
 // voorwaarden. De pdf (en de xml als de factuur via Peppol ging) zit erbij.
-// Versturen blijft altijd een klik in de MailComposer.
+// Per mail sturen is een klik in de MailComposer; na een Peppol-verzending
+// vertrekt dezelfde mail vanzelf als bevestiging (op vraag, 21 dec 2026).
+// Altijd met invoices@ in bcc; enkel zonder Peppol gaat de pdf ook naar Clearfacts.
 
 import { FACTUUR_AFZENDER, MERK_INFO, datumBe, euroBe, type FactuurDocument, type FactuurMerk } from './factuur-document'
 import { NGM } from '@/lib/ngm-merk'
@@ -13,6 +15,20 @@ import { NGS } from '@/lib/ngs-merk'
 
 /** Hoe lang de link "Bekijk factuur" werkt. */
 export const LINK_DAGEN = 365
+
+/** Elke factuurmail gaat in bcc naar invoices@, zodat de verstuurde factuur daar ook staat. */
+export const FACTUUR_BCC = 'invoices@nextgenmedia.be'
+/** Kop op elke verkoopfactuur die de app mailt: de aankoopfacturen laten die mails links liggen. */
+export const VERKOOPFACTUUR_KOP = 'X-NGM-Verkoopfactuur'
+
+/**
+ * Gaat een factuurmail ook naar Clearfacts (verkoopadres)? Enkel als de factuur
+ * niet via Peppol vertrok (via Peppol staat ze er al, een tweede kopie = dubbel)
+ * en het item nog niet op Gefactureerd stond (dan is de mail het versturen zelf;
+ * een al gefactureerde factuur nog eens mailen is een herinnering, die factuur
+ * staat al in de boekhouding). De bevestigingsmail na Peppol gaat er nooit heen.
+ */
+export const clearfactsNaMail = (o: { viaPeppol: boolean; gefactureerd: boolean }): boolean => !o.viaPeppol && !o.gefactureerd
 
 /** Wat de mail en de pagina van een verstuurde factuur tonen: vastgelegd bij het versturen. */
 export type FactuurMailInfo = {
@@ -37,7 +53,7 @@ export function voornaamVan(contact: string | null | undefined): string {
 }
 
 /** Het voorstel: onderwerp, tekst en knop. Alles blijft aan te passen in de MailComposer. */
-export function factuurMailVoorstel(i: FactuurMailInfo, o: { contact?: string | null; afzender?: string | null }): { onderwerp: string; tekst: string; knop: string } {
+export function factuurMailVoorstel(i: FactuurMailInfo, o: { contact?: string | null; afzender?: string | null; xml?: boolean }): { onderwerp: string; tekst: string; knop: string } {
   const merk = MERK_INFO[i.merk].naam
   const naam = voornaamVan(o.contact)
   const over = i.titel ? ` voor ${i.titel.replace(/\s+/g, ' ').trim()}` : ''
@@ -47,7 +63,7 @@ export function factuurMailVoorstel(i: FactuurMailInfo, o: { contact?: string | 
     `Hierbij factuur ${i.nummer}${over}. Het bedrag is ${euroBe(i.bedrag)}, te betalen tegen ${datumBe(i.vervaldatum)}.`,
     '',
     i.viaPeppol
-      ? 'De factuur ging ook via Peppol, dus ze staat normaal al in je boekhouding. De pdf en de xml zitten voor de volledigheid in de bijlage.'
+      ? `De factuur ging ook via Peppol, dus ze staat normaal al in je boekhouding. ${o.xml === false ? 'De pdf zit' : 'De pdf en de xml zitten'} voor de volledigheid in de bijlage.`
       : 'De factuur zit als pdf in de bijlage.',
     '',
     `${i.qr ? 'Betalen kan meteen met de QR-code hieronder.' : 'De betaalgegevens staan hieronder.'} Vragen over de factuur? Antwoord gewoon op deze mail.`,

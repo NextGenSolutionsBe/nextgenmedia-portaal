@@ -15,8 +15,9 @@ export const maxDuration = 60
 /**
  * POST { id, merk }: een gefactureerde verkoopfactuur met de hand naar
  * Clearfacts (verkoopadres uit Instellingen → Facturatie). Voor facturen die
- * niet via Peppol gingen; via Peppol gaat de kopie vanzelf. Eén keer per
- * factuurnummer. Geen enkele factuur wordt hier aangepast.
+ * niet via Peppol gingen en niet met Per mail sturen vertrokken (die gaan
+ * vanzelf). Via Peppol staat de factuur al in Clearfacts: dan niets (geen dubbel).
+ * Eén keer per factuurnummer. Geen enkele factuur wordt hier aangepast.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -32,10 +33,11 @@ export async function POST(req: NextRequest) {
 
     const peppol = await laatsteVerzending(admin, [v.item.id])
     const viaPeppol = peppol?.status === 'verstuurd' && peppol.nummer === v.nummer
+    if (viaPeppol) return NextResponse.json({ error: 'Deze factuur ging via Peppol en staat daardoor al in Clearfacts. Een kopie erbij geeft een dubbel.' }, { status: 409 })
     const pdf = await maakFactuurPdf(v.doc)
     const u = await naarClearfacts(admin, {
       nummer: v.nummer, itemId: v.item.id, invoiceId: v.item.invoice_id, klant: v.doc.klant.naam,
-      kanaal: viaPeppol ? 'peppol' : 'pdf', peppolId: viaPeppol ? peppol?.id ?? null : null,
+      kanaal: 'pdf', peppolId: null,
       pdf, bestandsnaam: factuurBestandsnaam(v.doc), door: actor.email ?? 'onbekend',
     })
     await logAudit({

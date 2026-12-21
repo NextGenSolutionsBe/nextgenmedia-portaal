@@ -9,11 +9,11 @@ import { maakFactuurPdf } from '@/lib/facturen/factuur-pdf'
 import { kiesPeppolBijlagen, peppolAdres, recommandFactuur, verzendSleutel, waaromGeenPeppol } from '@/lib/facturen/peppol'
 import { isGekoppeld, laatsteVerzending, opPeppol, recommandBedrijf, verstuurViaPeppol } from '@/lib/facturen/peppol-server'
 import { normalizeBtw } from '@/lib/btw'
-import { waitUntil } from '@vercel/functions'
-import { clearfactsStand, clearfactsVerkoopAdres, naarClearfacts, recommandStuurtAl } from '@/lib/facturen/clearfacts-verkoop-server'
+import { clearfactsStand, clearfactsVerkoopAdres } from '@/lib/facturen/clearfacts-verkoop-server'
+import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { VOORWAARDEN_BESTAND } from '@/lib/facturen/voorwaarden'
 import { voorwaardenPdf } from '@/lib/facturen/voorwaarden-server'
-import { factuurMails } from '@/lib/facturen/factuur-mail-server'
+import { factuurMails, peppolBevestiging } from '@/lib/facturen/factuur-mail-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -26,9 +26,10 @@ export const maxDuration = 60
  * POST { id, nummer, merk }: verstuurt de factuur (dezelfde als de pdf, met de
  * pdf als bijlage). Enkel op een klik, enkel bij Te factureren. Markeren als
  * gefactureerd blijft de gewone knop. Geen enkele factuur wordt hier aangepast.
- * Na een geslaagde verzending gaat de pdf ook naar Clearfacts (verkoopadres uit
- * Instellingen → Facturatie, lib/facturen/clearfacts-verkoop-server.ts); GET
- * zegt ook of die kopie al vertrok.
+ * Na een geslaagde verzending vertrekt vanzelf de bevestigingsmail met de factuur
+ * naar de klant, met invoices@ in bcc (peppolBevestiging, op vraag 21 dec 2026).
+ * Die gaat niet naar Clearfacts: via Peppol staat de factuur daar al (een kopie
+ * van ons erbij gaf een dubbel). GET zegt naar welk adres die mail zou gaan.
  */
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 /** De bijlagen van de factuur (Facturen → Bijlagen) en welke mee kunnen via Peppol. */
@@ -60,12 +61,12 @@ export async function GET(req: NextRequest) {
       bijlagenVan(admin, v.item.invoice_id),
       factuurMails(admin, [id, v.item.id]),
     ])
-    const viaRecommand = cfAdres ? await recommandStuurtAl(cfAdres) : false
     return NextResponse.json({
       gekoppeld,
       koppeling: bedrijf ? ('fout' in bedrijf ? { fout: bedrijf.fout } : { naam: bedrijf.naam, geverifieerd: bedrijf.geverifieerd }) : null,
       reden, ontvanger, bereikbaar, verzending,
-      clearfacts: { adres: !!cfAdres, viaRecommand: viaRecommand === true, kopie: cf },
+      clearfacts: { adres: !!cfAdres, kopie: cf },
+      bevestigingAan: v.doc?.klant.email ?? null,
       bijlagen: { mee: [...bij.keuze.mee.map((b) => b.naam), VOORWAARDEN_BESTAND], niet: bij.keuze.niet },
       mails,
     })
@@ -119,13 +120,14 @@ export async function POST(req: NextRequest) {
       actorUserId: actor.userId, actorEmail: actor.email, metadata: { item: v.item.id, nummer: v.nummer, ontvanger: body.recipient, totaal_incl: v.doc.totalen.incl }, ...requestMeta(req),
     }).catch(() => {})
     if (!u.ok) return NextResponse.json({ error: u.fout, fouten: u.fouten ?? [], verzending: u.verzending ?? null }, { status: u.status })
-    // Een kopie naar Clearfacts (na het antwoord; mislukt = de planner probeert opnieuw).
-    const doc = v.doc
-    waitUntil(naarClearfacts(admin, {
-      nummer: v.nummer, itemId: v.item.id, invoiceId: v.item.invoice_id, klant: doc.klant.naam, kanaal: 'peppol',
-      peppolId: u.verzending.id, pdf, bestandsnaam, door: actor.email ?? 'de app',
-    }).then((r) => { if (!r.ok) console.error('[peppol:clearfacts]', v.nummer, r.fout) }).catch((e) => console.error('[peppol:clearfacts]', e)))
-    return NextResponse.json({ ok: true, verzending: u.verzending, nummer: v.nummer })
+    // De bevestigingsmail naar de klant (invoices@ in bcc, niet naar Clearfacts). Mislukt die, dan blijft Peppol gewoon verstuurd.
+    const ident = await leesAdminIdentiteit().catch(() => null)
+    const bevestiging = await peppolBevestiging(admin, {
+      id: v.item.id, nummer: v.nummer, merk: v.doc.merk, verzendingId: u.verzending.id,
+      door: { id: actor.userId, email: actor.email ?? null }, naam: ident?.naam ?? null,
+    }).catch((e) => { console.error('[peppol:bevestiging]', e); return { ok: false as const, reden: 'De bevestigingsmail kon niet vertrekken.' } })
+    if (!bevestiging.ok) console.error('[peppol:bevestiging]', v.nummer, bevestiging.reden)
+    return NextResponse.json({ ok: true, verzending: u.verzending, nummer: v.nummer, bevestiging })
   } catch (e) {
     return NextResponse.json({ error: safeMessage(e, 'invoices.peppol.POST') }, { status: 500 })
   }

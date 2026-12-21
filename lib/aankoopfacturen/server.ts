@@ -11,7 +11,7 @@ import { isKostSoort, leesRegimes, type BtwRegime, type Regimes } from './beroep
 import { sendEmail } from '@/lib/email'
 import {
   EERSTE_KEER_DAGEN, FACTUUR_MAILBOXEN, MAILTEKST_INDEX, beslisMailtekst, mailtekstNaam, mailtekstVoorPdf, tekstKandidaat, MAX_MAIL_BYTES, MAX_PDF_BYTES, MAX_PDFS_PER_MAIL, bepaalEntiteit, beslisPdf, clearfactsAdres, clearfactsMail, clearfactsStand,
-  factuurSleutel, heeftPdf, downloadNaam, isFactuurMailbox, isGevoeligeMailbox, isPdfDeel, leesClearfacts, leesMappen, lijktPdf, magGevoeligOpenen, mailTelt, mapNaam, pdfNamen,
+  factuurSleutel, heeftPdf, downloadNaam, isEigenVerkoopfactuur, isFactuurMailbox, isGevoeligeMailbox, isPdfDeel, leesClearfacts, leesMappen, lijktPdf, magGevoeligOpenen, mailTelt, mapNaam, pdfNamen,
   portaalLink, portaalStand, scanSleutel,
   sorteerTeVerwerken, veiligeNaam, viaInvoices, wachtNaWeigering, WEIGERING,
   type AankoopFactuur, type AankoopStatus, type ClearfactsInstellingen, type Entiteit, type EntiteitFilter, type Lezing, type Portaal, type PortaalStand, type Ritme,
@@ -23,7 +23,7 @@ type Admin = { from: (t: string) => any; storage: { from: (b: string) => any } }
 export const BUCKET = 'aankoopfacturen'
 export const OPGELADEN = 'opgeladen'
 const INSTELLINGEN = 'aankoopfacturen'
-const KOPPEN = ['delivered-to', 'x-original-to', 'envelope-to', 'x-forwarded-to']
+const KOPPEN = ['delivered-to', 'x-original-to', 'envelope-to', 'x-forwarded-to', 'x-ngm-verkoopfactuur']
 const KOLOMMEN = 'id, mailbox, van_email, van_naam, onderwerp, ontvangen_op, bestandsnaam, grootte, leverancier, omschrijving, factuurnummer, factuurdatum, vervaldatum, bedrag_incl, bedrag_excl, munt, creditnota, al_betaald, status, verwerkt_op, verwerkt_door, gedownload_op, lees_fout, entiteit, entiteit_bron, klant_naam, klant_btw, opgeladen_door, kost_soort, kost_soort_bron, kost_uitleg, btw_verlegd, leverancier_btw, map, twijfel, clearfacts_status, clearfacts_op, clearfacts_adres, clearfacts_fout, clearfacts_pogingen'
 const ONLEESBAAR = 'De pdf kon niet gelezen worden. Open hem om na te kijken.'
 
@@ -226,7 +226,10 @@ async function scanMap(admin: Admin, client: ImapFlow, mb: Mailbox, m: { pad: st
         const van = normEmail(env.from?.[0]?.address) || null
         const ontvangers = [...(env.to ?? []), ...(env.cc ?? [])].map((a) => a?.address)
         // In legal@ telt nooit de ruime regel van invoices@ (elke pdf); stond invoices@ mee in de mail, dan leest die mailbox hem zelf.
-        const via = !gevoelig && viaInvoices(mb.gebruiker, ontvangers, msg.headers ? msg.headers.toString('utf8') : '')
+        const koppenTekst = msg.headers ? msg.headers.toString('utf8') : ''
+        // Onze eigen verkoopfactuur (bcc naar invoices@): geen aankoop, niet lezen.
+        if (isEigenVerkoopfactuur(van, koppenTekst)) continue
+        const via = !gevoelig && viaInvoices(mb.gebruiker, ontvangers, koppenTekst)
         // Een pdf, of een mail die zelf de factuur kan zijn (via invoices@, of een onderwerp dat op een factuur lijkt).
         if (!heeftPdf(msg.bodyStructure) && !tekstKandidaat({ via_invoices: via, onderwerp: env.subject ? String(env.subject) : null })) continue
         if (!mailTelt({ via_invoices: via, van })) continue
