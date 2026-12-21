@@ -8,7 +8,7 @@ import { DEFAULT_VAT } from '@/lib/invoices'
 import { regelUitBedrag } from '@/lib/facturen/regels'
 import { laadFactuurItem } from '@/lib/facturatie/item-server'
 import { tabVan, type PlannerStatus } from '@/lib/facturatie/planner-model'
-import { bundelFout, bundelTitel, bundelTotalen, isOpen, regelsUitRijen, standaardMee, waaromNietBundelen, type BundelFactuur } from '@/lib/facturen/bundel'
+import { bundelFout, bundelTitel, bundelTotalen, isOpen, kiesHoofd, regelsUitRijen, samenvoegTitel, standaardMee, waaromNietBundelen, waaromNietSamen, type BundelFactuur } from '@/lib/facturen/bundel'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 const KOL = 'id, client_id, contract_id, bedrijf, status, gebundeld_in, wacht_op, invoice_date, description, amount_excl, vat_pct'
@@ -18,13 +18,13 @@ export class BundelFout extends Error {
   constructor(bericht: string, public status = 409) { super(bericht) }
 }
 
-export type BundelKandidaat = { id: string; titel: string; datum: string; bedrag_excl: number; mee: boolean }
+export type BundelKandidaat = { id: string; titel: string; datum: string; bedrag_excl: number; mee: boolean; /** Titel van het contract als het een ander contract is dan dat van deze factuur. */ contract: string | null }
 export type BundelStand = {
   /** Kan er iets bij (de factuur staat bij Te factureren en is zelf niet gebundeld)? */
   kan: boolean
   titel: string
   kandidaten: BundelKandidaat[]
-  /** Open facturen van dezelfde klant die er niet bij kunnen (ander contract of bedrijf). */
+  /** Open facturen van dezelfde klant die er niet bij kunnen (ander bedrijf, of zonder contract). */
   anders: number
   /** Facturen die al in deze factuur zitten. */
   gebundeld: { id: string; titel: string; datum: string; bedrag_excl: number }[]
@@ -61,16 +61,27 @@ export async function bundelStand(admin: Admin, invoiceId: string): Promise<Bund
   const ids = rijen.map((r) => r.id)
   const { data: met } = ids.length ? await admin.from('invoices').select('gebundeld_in').in('gebundeld_in', ids) : { data: [] }
   const metBundel = new Set(((met ?? []) as { gebundeld_in: string }[]).map((r) => r.gebundeld_in))
-  const kandidaten: BundelKandidaat[] = []
+  const mogelijk: Rij[] = []
   let anders = 0
   for (const r of rijen) {
     const reden = waaromNietBundelen(hoofd, { ...r, heeft_bundel: metBundel.has(r.id) })
     if (reden) { if (!r.wacht_op) anders++; continue }
-    kandidaten.push({ id: r.id, titel: titelVan(r), datum: datumVan(r), bedrag_excl: Number(r.amount_excl) || 0, mee: standaardMee(hoofd, r) })
+    mogelijk.push(r)
   }
-  let contractTitel: string | null = null
-  if (hoofd.contract_id) contractTitel = ((await admin.from('contracts').select('title').eq('id', hoofd.contract_id).maybeSingle()).data as { title?: string | null } | null)?.title ?? null
+  const titels = await contractTitels(admin, [hoofd.contract_id, ...mogelijk.map((r) => r.contract_id)])
+  const kandidaten: BundelKandidaat[] = mogelijk.map((r) => ({
+    id: r.id, titel: titelVan(r), datum: datumVan(r), bedrag_excl: Number(r.amount_excl) || 0, mee: standaardMee(hoofd, r),
+    contract: r.contract_id && r.contract_id !== hoofd.contract_id ? titels.get(r.contract_id) ?? 'Ander contract' : null,
+  }))
+  const contractTitel = hoofd.contract_id ? titels.get(hoofd.contract_id) ?? null : null
   return { ...leeg, kan: true, kandidaten, anders, titel: gebundeld.length ? titelVan(hoofd) : bundelTitel(contractTitel, hoofd.description) }
+}
+
+async function contractTitels(admin: Admin, ids: (string | null)[]): Promise<Map<string, string>> {
+  const uniek = [...new Set(ids.filter((x): x is string => !!x))]
+  if (!uniek.length) return new Map()
+  const { data } = await admin.from('contracts').select('id, title').in('id', uniek)
+  return new Map(((data ?? []) as { id: string; title: string | null }[]).map((c) => [c.id, (c.title ?? '').trim() || 'Contract']))
 }
 
 /** Een factuur van vóór de regels krijgt één regel met haar bedrag (verandert niets aan het bedrag). */
@@ -140,4 +151,31 @@ export async function ontbundel(admin: Admin, o: { hoofd: string; door: string |
   })
   if (error) throw new BundelFout(bundelFout(error.message))
   return { facturen: Number(data) || 0 }
+}
+
+/**
+ * Samenvoegen vanuit de lijst Te factureren: de gekozen facturen van één klant en
+ * één bedrijf komen op één factuur (de vroegste, een factuur zonder contract eerst).
+ * Zelfde werk als bundelen: regels gekopieerd met hun eigen contract, de andere
+ * facturen op geannuleerd met een verwijzing, terug apart kan.
+ */
+export async function samenvoegen(admin: Admin, o: { ids: string[]; titel: string | null; door: string | null }): Promise<{ hoofd: string; regels: number; totaal: number; facturen: number }> {
+  const ids = [...new Set(o.ids)]
+  if (ids.length < 2) throw new BundelFout('Duid minstens twee facturen aan.', 400)
+  if (ids.length > 40) throw new BundelFout('Hoogstens 40 facturen tegelijk.', 400)
+  const { data } = await admin.from('invoices').select(KOL).in('id', ids)
+  const rijen = (data ?? []) as Rij[]
+  if (rijen.length !== ids.length) throw new BundelFout('Een van de facturen bestaat niet meer.', 404)
+  const reden = waaromNietSamen(rijen)
+  if (reden) throw new BundelFout(reden, 400)
+  const volgorde = ids.map((id) => rijen.find((r) => r.id === id)!)
+  const hoofd = kiesHoofd(volgorde)!
+  const andere = volgorde.filter((r) => r.id !== hoofd.id).map((r) => r.id)
+  let titel = (o.titel ?? '').trim()
+  if (!titel) {
+    const titels = await contractTitels(admin, volgorde.map((r) => r.contract_id))
+    titel = samenvoegTitel(volgorde.map((r) => (r.contract_id ? titels.get(r.contract_id) ?? r.contract_id : null)), hoofd)
+  }
+  const u = await bundel(admin, { hoofd: hoofd.id, andere, titel, door: o.door })
+  return { hoofd: hoofd.id, ...u, facturen: ids.length }
 }

@@ -9,8 +9,9 @@ import type { BundelStand } from '@/lib/facturen/bundel-server'
 
 /**
  * Bundelen in het itemdetail: andere facturen van dezelfde klant (zelfde
- * contract en bedrijf) samen op deze factuur zetten, of terug apart. Toont ook
- * in welke factuur een gebundelde factuur nu zit. Niets wordt verwijderd.
+ * bedrijf, ook van een ander contract) samen op deze factuur zetten, of terug
+ * apart. Elke regel houdt zijn contract. Toont ook in welke factuur een
+ * gebundelde factuur nu zit. Niets wordt verwijderd.
  */
 export function Bundelen({ invoiceId, klant, onGewijzigd, onOpen }: {
   invoiceId: string
@@ -99,7 +100,7 @@ export function Bundelen({ invoiceId, klant, onGewijzigd, onOpen }: {
                   <li key={k.id}>
                     <label className="flex items-center gap-2 px-2.5 py-2 text-sm cursor-pointer hover:bg-gray-50">
                       <input type="checkbox" checked={mee.has(k.id)} onChange={(e) => setMee((s) => { const n = new Set(s); if (e.target.checked) n.add(k.id); else n.delete(k.id); return n })} />
-                      <span className="flex-1 min-w-0 truncate">{k.titel}</span>
+                      <span className="flex-1 min-w-0 truncate">{k.titel}{k.contract && <span className="block text-[11px] text-gray-500 truncate">Contract: {k.contract}</span>}</span>
                       <span className="text-xs text-gray-500 shrink-0">{datumNl(k.datum)}</span>
                       <span className="text-xs tabular-nums shrink-0 w-24 text-right">{euro2(k.bedrag_excl)}</span>
                     </label>
@@ -110,14 +111,14 @@ export function Bundelen({ invoiceId, klant, onGewijzigd, onOpen }: {
                 <label className="block text-xs font-medium text-gray-700 mb-1">Titel van de factuur</label>
                 <input className={INP} value={titel} onChange={(e) => setTitel(e.target.value)} placeholder="bv. Nieuwe website" />
               </div>
-              <p className="text-[11px] text-gray-500">De regels van de aangevinkte facturen komen op deze factuur (+ {euro2(som)} excl. btw). Die facturen zelf gaan op geannuleerd met een verwijzing hierheen; er wordt niets verwijderd. Terug apart kan zolang deze factuur bij Te factureren staat.</p>
+              <p className="text-[11px] text-gray-500">De regels van de aangevinkte facturen komen op deze factuur (+ {euro2(som)} excl. btw). Elke regel blijft bij zijn eigen contract, dus elk contract toont juist wat gefactureerd is. Die facturen zelf gaan op geannuleerd met een verwijzing hierheen; er wordt niets verwijderd. Terug apart kan zolang deze factuur bij Te factureren staat.</p>
               <div className="flex gap-2 justify-end">
                 <button type="button" onClick={() => setOpen(false)} className="btn-secondary text-sm">Annuleren</button>
                 <button type="button" disabled={bezig || !mee.size} onClick={bundel} className="btn-primary text-sm">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Layers className="h-4 w-4" />}Samen op één factuur ({mee.size + 1})</button>
               </div>
             </>
           )}
-          {stand.anders > 0 && <p className="text-[11px] text-gray-500">{stand.anders} andere open {stand.anders === 1 ? 'factuur hoort' : 'facturen horen'} bij een ander contract of bedrijf en {stand.anders === 1 ? 'kan' : 'kunnen'} er niet bij.</p>}
+          {stand.anders > 0 && <p className="text-[11px] text-gray-500">{stand.anders} andere open {stand.anders === 1 ? 'factuur hoort' : 'facturen horen'} bij een ander bedrijf of aan geen contract en {stand.anders === 1 ? 'kan' : 'kunnen'} er niet bij.</p>}
         </div>
       )}
     </>

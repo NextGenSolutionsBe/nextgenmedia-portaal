@@ -2,6 +2,12 @@
 // regels (client-safe, testbaar). De databank doet het in één transactie
 // (functies factuur_bundel en factuur_ontbundel); hier staat wat mag en hoe
 // de totalen gerekend worden (dezelfde rekenregel als de editor).
+//
+// Sinds 21 dec 2026 ook over contracten heen (zelfde klant en bedrijf): elke
+// gekopieerde regel draagt het contract van de factuur waar ze vandaan komt
+// (invoice_lines.contract_id), dus de aflettering per contract blijft juist.
+// Een factuur zonder contract kan nooit op een factuur met een contract (haar
+// regels zouden dan bij dat contract tellen); omgekeerd kan het wel.
 
 import { berekenTotalen, normaliseerRegels, type FactuurRegel } from '@/lib/facturen/regels'
 
@@ -30,12 +36,35 @@ export const isOpen = (f: Pick<BundelFactuur, 'status' | 'gebundeld_in' | 'wacht
 export function waaromNietBundelen(h: BundelFactuur, o: BundelFactuur): string | null {
   if (o.id === h.id) return 'Dat is de factuur zelf.'
   if ((o.client_id ?? null) !== (h.client_id ?? null)) return 'Andere klant.'
-  if ((o.contract_id ?? null) !== (h.contract_id ?? null)) return 'Ander contract.'
+  if (h.contract_id && !o.contract_id) return 'Hangt aan geen contract.'
   if ((o.bedrijf ?? '') !== (h.bedrijf ?? '')) return 'Ander bedrijf.'
   if (o.gebundeld_in) return 'Zit al in een andere factuur.'
   if (o.wacht_op) return 'Wacht nog op een oplevering.'
   if (!isOpen(o)) return 'Al gefactureerd of geannuleerd.'
   if (o.heeft_bundel) return 'Daar zitten zelf al andere facturen in.'
+  return null
+}
+
+/**
+ * Welke factuur wordt de factuur waarop de rest komt? Een factuur zonder contract
+ * eerst (anders telden haar regels bij het contract van de hoofdfactuur), dan de
+ * vroegste datum, dan de volgorde van de keuze.
+ */
+export function kiesHoofd<T extends Pick<BundelFactuur, 'contract_id' | 'invoice_date'>>(lijst: T[]): T | null {
+  if (!lijst.length) return null
+  const geenContract = lijst.some((f) => !f.contract_id) && lijst.some((f) => !!f.contract_id)
+  return lijst.map((f, i) => ({ f, i })).sort((a, b) =>
+    (geenContract ? Number(!!a.f.contract_id) - Number(!!b.f.contract_id) : 0)
+    || String(a.f.invoice_date ?? '9999').localeCompare(String(b.f.invoice_date ?? '9999'))
+    || a.i - b.i)[0].f
+}
+
+/** Waarom deze keuze niet samen kan (null = kan wel). Enkel open facturen van één klant en één bedrijf. */
+export function waaromNietSamen(lijst: Pick<BundelFactuur, 'client_id' | 'bedrijf'>[]): string | null {
+  if (lijst.length < 2) return 'Duid minstens twee facturen aan.'
+  if (lijst.length > 40) return 'Hoogstens 40 facturen tegelijk.'
+  if (new Set(lijst.map((f) => f.client_id ?? '')).size > 1 || !lijst[0].client_id) return 'Enkel facturen van dezelfde klant.'
+  if (new Set(lijst.map((f) => f.bedrijf ?? '')).size > 1) return 'Enkel facturen van hetzelfde bedrijf.'
   return null
 }
 
@@ -57,6 +86,22 @@ export function bundelTotalen(regels: FactuurRegel[]): { excl: number; incl: num
 /** Voorstel voor de titel: de titel van het contract, anders die van de hoofdfactuur. */
 export function bundelTitel(contractTitel: string | null | undefined, hoofdTitel: string | null | undefined): string {
   return (contractTitel ?? '').trim() || (hoofdTitel ?? '').trim()
+}
+
+const MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december']
+
+/**
+ * Titel bij samenvoegen uit de lijst: één contract = de titel van dat contract;
+ * meerdere contracten = "Facturatie <maand jaar>" van de hoofdfactuur. Altijd aan te passen.
+ */
+export function samenvoegTitel(contractTitels: (string | null | undefined)[], hoofd: { invoice_date: string | null; description: string | null }): string {
+  const titels = [...new Set(contractTitels.map((t) => (t ?? '').trim()).filter(Boolean))]
+  const contracten = new Set(contractTitels.map((t) => (t ?? '').trim()))
+  if (titels.length === 1 && contracten.size === 1) return titels[0]
+  const d = String(hoofd.invoice_date ?? '')
+  const m = /^(\d{4})-(\d{2})/.exec(d)
+  if (m) return `Facturatie ${MAANDEN[Number(m[2]) - 1]} ${m[1]}`
+  return (hoofd.description ?? '').trim() || 'Facturatie'
 }
 
 /** Leesbare fout uit de databankfunctie. */

@@ -27,6 +27,7 @@ import { naVerplaatsen } from '@/lib/facturatie/verplaatsen'
 import { vindDubbels, kandidaatVan } from '@/lib/facturatie/dubbels'
 import { useGeenDubbel, DubbelBadge, type DubbelRegel } from '../dubbel'
 import { DatumMenu } from '../datum-snel'
+import { SamenvoegBalk, SamenvoegVenster } from './samenvoegen'
 
 /**
  * Facturen = interne facturatieplanner en communicatietool. Het team geeft aan
@@ -70,6 +71,11 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
   const kanKm = (m: Moment) => (m.bron === 'invoice' || m.bron === 'recurring') && tabVan(m) === 'te_factureren'
   // Datum snel aanpassen in de lijst: enkel wat nog te factureren is (een verkeerde datum van een gefactureerd item zet je recht in het item zelf).
   const kanDatum = (m: Moment) => (m.bron === 'invoice' || m.bron === 'recurring') && m.acties.kanVerplaatsen && tabVan(m) === 'te_factureren'
+  // Samenvoegen: facturen in Te factureren aanvinken en samen op één factuur zetten (ook over contracten heen).
+  const kanKiezen = (m: Moment) => m.bron === 'invoice' && !!m.invoice_id && tabVan(m) === 'te_factureren'
+  const [gekozenIds, setGekozenIds] = useState<string[]>([])
+  const [samenvoegen, setSamenvoegen] = useState(false)
+  const kies = (m: Moment, aan: boolean) => setGekozenIds((l) => (aan ? (l.includes(m.id) ? l : [...l, m.id]) : l.filter((x) => x !== m.id)))
   const cache = useRef(new Map<string, Data>())
   const [versie, setVersie] = useState(0)
   // Mogelijke dubbels: "Geen dubbel" onthouden, en de lijst desgewenst enkel daarop.
@@ -142,6 +148,8 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
     const l = enkelDubbels ? inTabLijst.filter((m) => dubbels.has(m.id)) : inTabLijst
     return sortering ? sorteer(l, sortering) : tab === 'te_factureren' ? sorteerWerklijst(l) : sorteer(l, { veld: 'datum', richting: 'asc' })
   }, [inTabLijst, enkelDubbels, dubbels, tab, sortering])
+  const gekozen = useMemo(() => gekozenIds.map((id) => perId.get(id)).filter((m): m is Moment => !!m && kanKiezen(m)), [gekozenIds, perId]) // eslint-disable-line react-hooks/exhaustive-deps
+  const vanKlant = useMemo(() => (gekozen.length ? lijst.filter((m) => kanKiezen(m) && m.client_id === gekozen[0].client_id && (m.bedrijf ?? null) === (gekozen[0].bedrijf ?? null) && !gekozenIds.includes(m.id)) : []), [gekozen, lijst, gekozenIds]) // eslint-disable-line react-hooks/exhaustive-deps
   // Uren van projecten per uur die deze maand nog oplopen: het item staat op de laatste dag van die maand,
   // maar hier zie je het bedrag groeien tijdens de maand zelf (13 dec 2026).
   const lopendeUren = useMemo(() => alle.filter((m) => m.uren?.loopt && m.uren.maand === ym && tabVan(m) === 'te_factureren').sort((a, b) => b.bedrag_excl - a.bedrag_excl), [alle, ym])
@@ -432,7 +440,8 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
           <div className="md:hidden divide-y divide-gray-100">
             {lijst.length === 0 && <LeegLijst tab={tab} onNieuw={() => setWizard({ datum: vandaag })} />}
             {lijst.map((m) => { const gef = tabVan(m) === 'gefactureerd'; const grijs = !tabVan(m); return (
-              <div key={m.id} className={`flex items-stretch ${gef ? 'bg-[#f1f7f3] text-gray-900 shadow-[inset_3px_0_0_#166534]' : grijs ? 'bg-gray-50 text-gray-500' : 'bg-white'}`}>
+              <div key={m.id} className={`flex items-stretch ${gef ? 'bg-[#f1f7f3] text-gray-900 shadow-[inset_3px_0_0_#166534]' : grijs ? 'bg-gray-50 text-gray-500' : gekozenIds.includes(m.id) ? 'bg-gray-100' : 'bg-white'}`}>
+                {kanKiezen(m) && <label className="pl-3 flex items-center cursor-pointer"><input type="checkbox" className="h-4 w-4" checked={gekozenIds.includes(m.id)} onChange={(e) => kies(m, e.target.checked)} aria-label={`${m.klant} aanduiden om samen te voegen`} /></label>}
                 <button type="button" onClick={() => bekijk(m)} className="flex-1 min-w-0 text-left px-3 py-3 space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0"><div className="font-semibold text-sm truncate"><BedrijfStip bedrijf={m.bedrijf} />{m.klant}<DubbelBadge matches={dubbels.get(m.id)} /></div><div className="text-xs truncate text-gray-600">{m.project ?? m.dienst ?? m.omschrijving ?? '—'}</div>{m.uren && <div className="text-[10.5px] font-semibold text-blue-900">{urenTekst(m.uren, m.datum)}</div>}{m.klant_referentie && <div className="text-[10.5px] font-semibold text-amber-800">Bestelbon {m.klant_referentie}</div>}</div>
@@ -448,9 +457,10 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
           </div>
           {/* Desktop: compacte tabel, geen horizontaal scrollen */}
           <table className="hidden md:table w-full text-sm table-fixed">
-            <colgroup><col className="w-[118px]" /><col className="w-[20%]" /><col className="w-[18%]" /><col /><col className="w-[118px]" /><col className="w-[178px]" /><col className="w-[176px]" /></colgroup>
+            <colgroup><col className="w-[36px]" /><col className="w-[118px]" /><col className="w-[20%]" /><col className="w-[18%]" /><col /><col className="w-[118px]" /><col className="w-[178px]" /><col className="w-[176px]" /></colgroup>
             <thead>
               <tr className="text-left text-[11px] text-gray-500 bg-gray-50 border-b border-gray-100">
+                <th className="pl-3 py-2 font-medium"><span className="sr-only">Aanduiden om samen te voegen</span></th>
                 <Kop veld="datum" sortering={sortering} onClick={sorteerOp}>Gepland</Kop>
                 <Kop veld="klant" sortering={sortering} onClick={sorteerOp}>Klant</Kop>
                 <th className="px-3 py-2 font-medium">Project / dienst</th>
@@ -461,9 +471,12 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
               </tr>
             </thead>
             <tbody>
-              {lijst.length === 0 && <tr><td colSpan={7}><LeegLijst tab={tab} onNieuw={() => setWizard({ datum: vandaag })} /></td></tr>}
+              {lijst.length === 0 && <tr><td colSpan={8}><LeegLijst tab={tab} onNieuw={() => setWizard({ datum: vandaag })} /></td></tr>}
               {lijst.map((m) => { const gef = tabVan(m) === 'gefactureerd'; const grijs = !tabVan(m); return (
-                <tr key={m.id} onClick={() => bekijk(m)} className={`cursor-pointer border-b ${gef ? 'bg-[#f1f7f3] text-gray-900 border-gray-100 shadow-[inset_3px_0_0_#166534] hover:bg-[#e7f1ea]' : grijs ? 'bg-gray-50 text-gray-500 border-gray-100 hover:bg-gray-100' : 'bg-white border-gray-100 hover:bg-gray-100'}`}>
+                <tr key={m.id} onClick={() => bekijk(m)} className={`cursor-pointer border-b ${gef ? 'bg-[#f1f7f3] text-gray-900 border-gray-100 shadow-[inset_3px_0_0_#166534] hover:bg-[#e7f1ea]' : grijs ? 'bg-gray-50 text-gray-500 border-gray-100 hover:bg-gray-100' : gekozenIds.includes(m.id) ? 'bg-gray-100 border-gray-100 hover:bg-gray-100' : 'bg-white border-gray-100 hover:bg-gray-100'}`}>
+                  <td className="pl-3 py-2.5" onClick={(e) => e.stopPropagation()}>
+                    {kanKiezen(m) && <input type="checkbox" className="h-4 w-4 cursor-pointer align-middle" checked={gekozenIds.includes(m.id)} onChange={(e) => kies(m, e.target.checked)} aria-label={`${m.klant} aanduiden om samen te voegen`} title="Aanduiden om samen te voegen" />}
+                  </td>
                   <td className="px-3 py-2.5 whitespace-nowrap tabular-nums">
                     {kanDatum(m)
                       ? <DatumMenu datum={m.datum} vandaag={vandaag} onKies={(d) => { void verplaatsSnel(m, d) }} label={`Datum aanpassen voor ${m.klant}`}
@@ -617,6 +630,13 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
       {geavanceerd && <FactuurEditor invoiceId={geavanceerd} onClose={() => setGeavanceerd(null)} onSaved={() => ververs()} />}
       {teVerwijderen && <VerwijderDialoog m={teVerwijderen} onAnnuleer={() => setTeVerwijderen(null)} onBevestig={(bereik) => verwijder(teVerwijderen, bereik)} />}
       {ronde && <Facturatieronde items={ronde} onSluit={() => { setRonde(null); ververs() }} onGewijzigd={ververs} dubbels={dubbelRegels} />}
+      {weergave === 'lijst' && !samenvoegen && (
+        <SamenvoegBalk gekozen={gekozen} vanKlant={vanKlant} onAlleVanKlant={() => setGekozenIds((l) => [...l, ...vanKlant.map((m) => m.id)])} onWis={() => setGekozenIds([])} onSamenvoegen={() => setSamenvoegen(true)} />
+      )}
+      {samenvoegen && gekozen.length >= 2 && (
+        <SamenvoegVenster gekozen={gekozen} onSluit={() => setSamenvoegen(false)}
+          onKlaar={(hoofd) => { setSamenvoegen(false); setGekozenIds([]); ververs(); setGeselecteerd(`inv:${hoofd}`) }} />
+      )}
     </div>
   )
 }

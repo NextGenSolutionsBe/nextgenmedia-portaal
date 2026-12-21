@@ -49,6 +49,14 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
       contractId ? admin.from('contracts').select('title, status, bedrijf, bestelbon_nummer').eq('id', contractId).maybeSingle() : Promise.resolve({ data: null }),
     ])
     const contractStatus = (contract as { status?: string | null } | null)?.status ?? null
+    // Samengevoegd over contracten heen: ook de bestelbonnen van de andere contracten op de regels (eigen contract eerst).
+    const andereContracten = [...new Set(((lijnen ?? []) as { contract_id?: string | null }[]).map((l) => l.contract_id).filter((x): x is string => !!x && x !== contractId))]
+    const bonnen = [(contract as { bestelbon_nummer?: string | null } | null)?.bestelbon_nummer?.trim() || null]
+    if (andereContracten.length) {
+      const { data: ac } = await admin.from('contracts').select('id, bestelbon_nummer').in('id', andereContracten)
+      for (const c of (ac ?? []) as { bestelbon_nummer?: string | null }[]) bonnen.push(c.bestelbon_nummer?.trim() || null)
+    }
+    const bestelbon = [...new Set(bonnen.filter((x): x is string => !!x))].join(', ') || null
     const btw = Number(inv.vat_pct) || DEFAULT_VAT
     let regels: FactuurRegel[] = normaliseerRegels((lijnen ?? []).map(lijnNaarRegel), btw)
     if (regels.length === 0 && Number(inv.amount_excl) > 0) regels = [regelUitBedrag(String(inv.description ?? 'Factuur'), Number(inv.amount_excl) || 0, btw)]
@@ -58,7 +66,7 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
       titel: inv.description ?? null, type: inv.factuur_type ?? null, datum: String(inv.invoice_date).slice(0, 10),
       prestatie_van: dag(inv.prestatie_van), prestatie_tot: dag(inv.prestatie_tot), periode: inv.periode ?? null,
       betaaltermijn: Number.isFinite(Number(inv.payment_term_days)) && inv.payment_term_days !== null ? Number(inv.payment_term_days) : 30,
-      klant_referentie: inv.klant_referentie ?? null, bestelbon: (contract as { bestelbon_nummer?: string | null } | null)?.bestelbon_nummer?.trim() || null,
+      klant_referentie: inv.klant_referentie ?? null, bestelbon,
       regels, mededeling: inv.mededeling ?? null, notitie: inv.note ?? null,
       extern_factuurnummer: inv.extern_factuurnummer ?? null,
     }
