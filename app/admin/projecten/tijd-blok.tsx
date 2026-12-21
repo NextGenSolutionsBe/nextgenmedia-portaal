@@ -339,7 +339,7 @@ function NotitieInvoer({ start, onBewaar, onAnnuleer }: { start: string; onBewaa
 /**
  * Hoe het project gefactureerd wordt (13 dec 2026, vroeger verstopt onder Rendabiliteit):
  * per uur met het uurtarief, of een vaste prijs. Per uur toont meteen het item van de
- * lopende maand: het bedrag groeit met elke timer en de 1ste van de maand erna factureren we.
+ * lopende maand: het bedrag groeit met elke timer en de laatste dag van de maand factureren we.
  */
 function FacturatieBlok({ kaartId, t, geld, doe }: { kaartId: string; t: TijdData; geld: Geld; doe: (b: Record<string, unknown>, ok?: string) => Promise<boolean> }) {
   const [waarde, setWaarde] = useState(geld.projectwaarde ? String(geld.projectwaarde).replace('.', ',') : '')
@@ -389,7 +389,7 @@ function FacturatieBlok({ kaartId, t, geld, doe }: { kaartId: string; t: TijdDat
                   </Link>
                 ))}
                 <div className="flex items-center gap-2 flex-wrap">
-                  <p className="text-xs text-gray-600 flex-1 min-w-[200px]">{urenItems.length ? 'Elke timer telt meteen mee.' : 'Zodra er uren zijn, staan ze bij Te factureren.'} De uren van een maand factureren we de 1ste van de maand erna. Versturen blijft altijd een mens.</p>
+                  <p className="text-xs text-gray-600 flex-1 min-w-[200px]">{urenItems.length ? 'Elke timer telt meteen mee.' : 'Zodra er uren zijn, staan ze bij Te factureren.'} De uren van een maand factureren we op de laatste dag van die maand. Versturen blijft altijd een mens.</p>
                   <button type="button" onClick={() => void doe({ actie: 'uren.sync', id: kaartId }, 'Bijgewerkt.')} className="btn-secondary !py-1 text-xs"><RefreshCw className="h-3.5 w-3.5" />Nu bijwerken</button>
                 </div>
               </div>

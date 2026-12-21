@@ -180,7 +180,7 @@ export const datumNl = (d: string | null | undefined): string => (d && isDatum(d
 // ── Uren van een project per uur (13 dec 2026) ──────────────────────────────
 /**
  * Een maanditem met uren (`voorstel_sleutel` uren:<kaart>:<yyyy-mm>): de uren van die
- * maand tellen op tot de laatste dag, en de 1ste van de maand erna factureren we ze.
+ * maand tellen op tot de laatste dag, en die laatste dag factureren we ze (vroeger de 1ste van de maand erna).
  */
 export type UrenMaand = { maand: string; laatsteDag: string; loopt: boolean }
 export function urenMaandVan(sleutel: string | null | undefined, vandaag: string): UrenMaand | null {
@@ -191,7 +191,7 @@ export function urenMaandVan(sleutel: string | null | undefined, vandaag: string
   return { maand, laatsteDag, loopt: vandaag <= laatsteDag }
 }
 const dagMaand = (d: string): string => `${Number(d.slice(8, 10))} ${MAANDEN[Number(d.slice(5, 7)) - 1].slice(0, 3)}`
-/** "Uren december 2026 · telt op tot 31 dec · factureren op 1 jan", of na de maand "klaar om te factureren". */
+/** "Uren december 2026 · telt op tot 31 dec · factureren op 31 dec", of na de maand "klaar om te factureren". */
 export function urenTekst(u: UrenMaand, factuurDatum: string): string {
   return `Uren ${maandNaam(u.maand)} · ${u.loopt ? `telt op tot ${dagMaand(u.laatsteDag)} · factureren op ${dagMaand(factuurDatum)}` : 'maand voorbij, klaar om te factureren'}`
 }

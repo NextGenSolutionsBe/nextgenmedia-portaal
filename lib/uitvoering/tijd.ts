@@ -347,9 +347,10 @@ export function urenRegelTekst(project: string, itemMaand: string, bronMaand: st
   }
 }
 
-/** Het maanditem wordt gefactureerd op de eerste dag van de maand erna. */
+/** Het maanditem wordt gefactureerd op de laatste dag van die maand (21 dec 2026; vroeger de 1ste van de maand erna). */
 export function factuurDatumVoor(maand: string): string {
-  return `${volgendeMaand(maand)}-01`
+  const [j, m] = maand.split('-').map(Number)
+  return new Date(Date.UTC(j, m, 0)).toISOString().slice(0, 10)
 }
 
 // ── Regels per werkdag op het maanditem (9 dec 2026) ────────────────────────

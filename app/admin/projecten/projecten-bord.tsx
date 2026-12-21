@@ -630,7 +630,7 @@ function NieuwProjectVenster({ bedrijf, soorten, team, ik, standaardSoort, zaakv
                 <span className="text-xs text-gray-500">excl. btw</span>
               </label>
             </div>
-            {facturatie === 'uren' && <p className="mt-1 text-xs text-gray-500">De uren van een maand komen bij Te factureren en worden de 1ste van de maand erna gefactureerd.</p>}
+            {facturatie === 'uren' && <p className="mt-1 text-xs text-gray-500">De uren van een maand komen bij Te factureren en worden op de laatste dag van die maand gefactureerd.</p>}
           </div>
         )}
         <div>

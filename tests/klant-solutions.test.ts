@@ -18,10 +18,10 @@ test('wat de klant afneemt: enkel AI software op maat en Opleiding, elk één ke
   assert.equal(heeftAiSoftware(null), false)
 })
 
-test('maanditem met uren: telt op tot de laatste dag, factureren op de 1ste van de maand erna', () => {
+test('maanditem met uren: telt op tot de laatste dag en wordt dan gefactureerd', () => {
   const u = urenMaandVan(`uren:${KAART}:2026-12`, '2026-12-13')!
   assert.deepEqual(u, { maand: '2026-12', laatsteDag: '2026-12-31', loopt: true })
-  assert.equal(urenTekst(u, '2027-01-01'), 'Uren december 2026 · telt op tot 31 dec · factureren op 1 jan')
+  assert.equal(urenTekst(u, '2026-12-31'), 'Uren december 2026 · telt op tot 31 dec · factureren op 31 dec')
   // Op de laatste dag telt het nog op; de dag erna is de maand voorbij.
   assert.equal(urenMaandVan(`uren:${KAART}:2026-12`, '2026-12-31')!.loopt, true)
   const klaar = urenMaandVan(`uren:${KAART}:2026-12`, '2027-01-01')!
@@ -58,7 +58,7 @@ test('klantapp: uren per maand, het bedrag zoals de factuur, elke dag wat we ded
   assert.deepEqual(r.maanden.map((m) => m.maand), ['2026-12', '2026-11'])
   assert.equal(r.maand.maand, '2026-12')
   assert.equal(r.maand.stand, 'loopt')
-  assert.equal(r.maand.factuurDatum, '2027-01-01')
+  assert.equal(r.maand.factuurDatum, '2026-12-31') // sinds 21 dec 2026 de laatste dag van de maand
   // 128 + 60 + 30 minuten; een project van een andere klant telt nooit mee.
   assert.equal(r.maand.minuten, 218)
   // Zoals de factuur: per dag per persoon 2,13 u + 1 u, maal 95 = 202,35 + 95. Zonder tarief: niet in het bedrag.
