@@ -72,13 +72,14 @@ export function ItemInhoud({ data, metBijlagen = true }: { data: ItemData; metBi
         <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-xs text-gray-700 flex gap-2"><Info className="h-4 w-4 shrink-0 mt-0.5" /><div>{data.aandacht.join(' ')}</div></div>
       )}
 
-      {/* Bestelbon: groot bovenaan, want het nummer moet op de factuur. */}
-      {d.klant_referentie && (
+      {/* Bestelbon: groot bovenaan, want het nummer moet op de factuur (die van het contract gaat voor). */}
+      {(d.bestelbon || d.klant_referentie) && (
         <section className="rounded-xl border border-amber-300 bg-amber-50 p-3 flex items-center gap-3 flex-wrap">
           <Receipt className="h-5 w-5 text-amber-700 shrink-0" />
           <div className="flex-1 min-w-0">
             <div className="text-[11px] text-amber-800">Bestelbon · zet dit nummer op de factuur</div>
-            <div className="font-semibold text-amber-950 text-base flex items-center gap-2">{d.klant_referentie}<KopieerKnop klein tekst={d.klant_referentie} label="Kopieer" melding="Bestelbonnummer gekopieerd." /></div>
+            <div className="font-semibold text-amber-950 text-base flex items-center gap-2">{d.bestelbon || d.klant_referentie}<KopieerKnop klein tekst={(d.bestelbon || d.klant_referentie)!} label="Kopieer" melding="Bestelbonnummer gekopieerd." /></div>
+            {d.bestelbon && d.klant_referentie && d.klant_referentie.trim() !== d.bestelbon && <div className="text-xs text-amber-900">Uw referentie: {d.klant_referentie}</div>}
           </div>
           {data.contract_id && <a href={`/admin/contracts/${data.contract_id}#bijlagen`} target="_blank" rel="noreferrer" className="text-xs font-medium text-amber-900 underline underline-offset-2">Bestelbon bekijken</a>}
         </section>
@@ -103,7 +104,7 @@ export function ItemInhoud({ data, metBijlagen = true }: { data: ItemData; metBi
         <Veld label="Geplande facturatiedatum">{datumNl(d.datum)}</Veld>
         <Veld label="Type">{type ?? '—'}</Veld>
         <Veld label="Project">{d.project ?? '—'}</Veld>
-        <Veld label="Bestelbonnummer">{d.klant_referentie ? <span className="inline-flex items-center gap-1">{d.klant_referentie}<KopieerKnop klein tekst={d.klant_referentie} label="Kopieer" melding="Bestelbonnummer gekopieerd." /></span> : '—'}</Veld>
+        <Veld label="Bestelbonnummer">{(d.bestelbon || d.klant_referentie) ? <span className="inline-flex items-center gap-1">{d.bestelbon || d.klant_referentie}<KopieerKnop klein tekst={(d.bestelbon || d.klant_referentie)!} label="Kopieer" melding="Bestelbonnummer gekopieerd." /></span> : '—'}</Veld>
         <Veld label="Prestatieperiode">{prestatieTekst(d) || '—'}</Veld>
         <Veld label="Betaaltermijn">{d.betaaltermijn} dagen</Veld>
         {d.titel && <div className="col-span-2"><Veld label="Titel"><span className="inline-flex items-start gap-2"><span>{d.titel}</span><KopieerKnop klein tekst={d.titel} label="Kopieer" melding="Titel gekopieerd." /></span></Veld></div>}

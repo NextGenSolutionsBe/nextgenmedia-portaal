@@ -2,9 +2,10 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Loader2, Edit2, Save, X } from 'lucide-react'
+import { Loader2, Edit2, Save, X, BadgeCheck } from 'lucide-react'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { BtwOpzoeken } from '@/components/admin/btw-opzoeken'
+import type { BtwGegevens } from '@/lib/btw-register'
 
 const ALL_SERVICES = [
   { slug: 'social-media', label: 'Social Media Management' },
@@ -40,7 +41,16 @@ type Client = {
   sales_verantwoordelijke?: string | null
   appointment_setter?: string | null
   btw_nummer?: string | null
+  adres_straat?: string | null
+  adres_postcode?: string | null
+  adres_gemeente?: string | null
+  adres_land?: string | null
+  facturatie_email?: string | null
 }
+
+// Officiële naam en adres uit het btw-register (zelfde werking als in Facturen).
+const OFFICIEEL = [['company_name', 'naam', 'Naam'], ['adres_straat', 'straat', 'Straat en nummer'], ['adres_postcode', 'postcode', 'Postcode'], ['adres_gemeente', 'gemeente', 'Gemeente'], ['adres_land', 'land', 'Land']] as const
+const zelfde = (a: string, b: string) => a.trim().toLowerCase().replace(/\s+/g, ' ') === b.trim().toLowerCase().replace(/\s+/g, ' ')
 
 export function ClientEditForm({
   client,
@@ -61,7 +71,7 @@ export function ClientEditForm({
 }) {
   const router = useRouter()
   const [editing, setEditing] = useState(false)
-  const [officieleNaam, setOfficieleNaam] = useState<string | null>(null)
+  const [gevonden, setGevonden] = useState<BtwGegevens | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -72,6 +82,11 @@ export function ClientEditForm({
     website_url: client.website_url ?? '',
     customer_since: client.customer_since ? client.customer_since.slice(0, 10) : '',
     btw_nummer: client.btw_nummer ?? '',
+    adres_straat: client.adres_straat ?? '',
+    adres_postcode: client.adres_postcode ?? '',
+    adres_gemeente: client.adres_gemeente ?? '',
+    adres_land: client.adres_land ?? '',
+    facturatie_email: client.facturatie_email ?? '',
     sales_verantwoordelijke: client.sales_verantwoordelijke ?? '',
     appointment_setter: client.appointment_setter ?? '',
   })
@@ -150,6 +165,9 @@ export function ClientEditForm({
     }
   }
 
+  // Wat het btw-register anders zegt dan wat er nu staat (lege velden zijn al ingevuld).
+  const verschil = gevonden ? OFFICIEEL.filter(([k, g]) => !!gevonden[g] && !!form[k].trim() && !zelfde(form[k], String(gevonden[g]))) : []
+
   const inp = 'input-base'
   const lbl = 'block text-xs font-medium text-gray-500 mb-1'
 
@@ -194,12 +212,49 @@ export function ClientEditForm({
           <div>
             <label className={lbl}>BTW-nummer</label>
             <input className={inp} value={form.btw_nummer} onChange={e => setForm(p => ({ ...p, btw_nummer: e.target.value }))} placeholder="BE0123456789" />
-            <p className="text-[11px] text-gray-400 mt-1">Optioneel. Belgisch formaat wordt gevalideerd; hergebruikt in contracten/facturen.</p>
-            {/* Bij een bestaande klant enkel tonen, niets stil overschrijven. */}
-            <BtwOpzoeken btw={form.btw_nummer} onNetjes={(x) => setForm((p) => ({ ...p, btw_nummer: x }))} onGevonden={(g) => setOfficieleNaam(g.naam)} />
-            {officieleNaam && officieleNaam !== form.company_name && (
-              <button type="button" onClick={() => setForm((p) => ({ ...p, company_name: officieleNaam }))} className="mt-1 text-xs underline underline-offset-2 text-gray-700">Officiële naam overnemen: {officieleNaam}</button>
-            )}
+            <p className="text-[11px] text-gray-400 mt-1">Het btw-register vult naam en adres in. Komt op contracten en facturen.</p>
+            {/* Lege adresvelden vult het meteen; wat al anders staat, neem je over met één klik. */}
+            <BtwOpzoeken btw={form.btw_nummer} opstart onNetjes={(x) => setForm((p) => ({ ...p, btw_nummer: x }))} onGevonden={(g) => {
+              setGevonden(g)
+              setForm((p) => ({
+                ...p,
+                adres_straat: p.adres_straat.trim() ? p.adres_straat : g.straat ?? '',
+                adres_postcode: p.adres_postcode.trim() ? p.adres_postcode : g.postcode ?? '',
+                adres_gemeente: p.adres_gemeente.trim() ? p.adres_gemeente : g.gemeente ?? '',
+                adres_land: p.adres_land.trim() ? p.adres_land : g.land ?? '',
+              }))
+            }} />
+          </div>
+          {verschil.length > 0 && gevonden && (
+            <div className="sm:col-span-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-950 space-y-1.5">
+              <div className="font-medium inline-flex items-center gap-1.5"><BadgeCheck className="h-3.5 w-3.5" />Het btw-register zegt iets anders</div>
+              <ul className="space-y-0.5">{verschil.map(([k, g, label]) => <li key={k}>{label}: <s className="text-amber-800">{form[k]}</s> → <b>{gevonden[g]}</b></li>)}</ul>
+              <button type="button" onClick={() => setForm((p) => {
+                const n = { ...p }
+                for (const [k, g] of OFFICIEEL) if (gevonden[g]) n[k] = String(gevonden[g])
+                return n
+              })} className="btn-primary text-xs">Officiële gegevens overnemen</button>
+            </div>
+          )}
+          <div className="sm:col-span-2">
+            <label className={lbl}>Straat en nummer</label>
+            <input className={inp} value={form.adres_straat} autoComplete="street-address" onChange={e => setForm(p => ({ ...p, adres_straat: e.target.value }))} />
+          </div>
+          <div>
+            <label className={lbl}>Postcode</label>
+            <input className={inp} value={form.adres_postcode} autoComplete="postal-code" onChange={e => setForm(p => ({ ...p, adres_postcode: e.target.value }))} />
+          </div>
+          <div>
+            <label className={lbl}>Gemeente</label>
+            <input className={inp} value={form.adres_gemeente} autoComplete="address-level2" onChange={e => setForm(p => ({ ...p, adres_gemeente: e.target.value }))} />
+          </div>
+          <div>
+            <label className={lbl}>Land</label>
+            <input className={inp} value={form.adres_land} placeholder="België" onChange={e => setForm(p => ({ ...p, adres_land: e.target.value }))} />
+          </div>
+          <div>
+            <label className={lbl}>E-mailadres voor facturen</label>
+            <input type="email" className={inp} value={form.facturatie_email} placeholder="als het anders is" onChange={e => setForm(p => ({ ...p, facturatie_email: e.target.value }))} />
           </div>
           <div>
             <label className={lbl}>Klant sinds</label>

@@ -42,6 +42,8 @@ export type ItemDetail = {
   periode: string | null
   betaaltermijn: number
   klant_referentie: string | null
+  /** Het bestelbonnummer van het contract: staat altijd op de factuur (ook als de referentie hierboven leeg of anders is). */
+  bestelbon?: string | null
   regels: FactuurRegel[]
   mededeling: string | null
   /** Interne notitie voor Bram — komt NOOIT in de kopieertekst. */
@@ -92,6 +94,7 @@ export function kopieerTekst(d: ItemDetail): string {
     if (d.klant.contact) kop.push(`T.a.v.: ${d.klant.contact}`)
   }
   if (d.klant_referentie) kop.push(`Uw referentie / bestelbon: ${d.klant_referentie}`)
+  if (d.bestelbon && !(d.klant_referentie ?? '').toLowerCase().replace(/[\s.\-_/]/g, '').includes(d.bestelbon.toLowerCase().replace(/[\s.\-_/]/g, ''))) kop.push(`Bestelbon: ${d.bestelbon}`)
   if (d.project) kop.push(`Project: ${d.project}`)
   const prest = prestatieTekst(d)
   if (prest) kop.push(`Prestatieperiode: ${prest}`)

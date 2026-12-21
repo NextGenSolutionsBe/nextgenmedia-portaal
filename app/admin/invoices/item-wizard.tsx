@@ -1,9 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { DIENST_LABELS } from '@/lib/omzet/diensten'
 import { toast } from 'sonner'
-import { BtwOpzoeken } from '@/components/admin/btw-opzoeken'
 import {
   X, Plus, Trash2, Copy, ArrowUp, ArrowDown, Loader2, Check, ChevronLeft, ChevronRight, Search, UserPlus, Pencil, Car,
   Bookmark, Paperclip, AlertTriangle, Building2, Settings2,
@@ -11,12 +9,14 @@ import {
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { INP } from '@/app/admin/instellingen/ui'
 import { formatEuro } from '@/lib/utils'
-import { berekenRegel, berekenTotalen, hernummer, kmRegel, nieuweRegel, verplaatsRegel, dupliceerRegel, verwijderRegel, EENHEDEN, EENHEID_LABEL, type FactuurRegel } from '@/lib/facturen/regels'
+import { berekenRegel, berekenTotalen, hernummer, kmRegel, nieuweRegel, verplaatsRegel, dupliceerRegel, verwijderRegel, EENHEDEN, type FactuurRegel } from '@/lib/facturen/regels'
 import { FACTUUR_TYPES, adresRegels, ontbrekendeGegevens, type FactuurType, type KlantInfo } from '@/lib/facturatie/item-model'
 import { factuurdagVan } from '@/lib/facturatie/reeks'
 import { MaandKiezer } from '@/components/ui/maand-kiezer'
 import { dubbelsVoorNieuw, type DubbelKandidaat } from '@/lib/facturatie/dubbels'
 import { DubbelMelding } from './dubbel'
+import { KlantAanpassen, KlantFormulier, type KlantVelden } from './klant-gegevens'
+import { ArtikelVenster } from './artikel-venster'
 
 /**
  * Een facturatie-item toevoegen of aanpassen, in vier duidelijke stappen:
@@ -30,7 +30,7 @@ import { DubbelMelding } from './dubbel'
  */
 
 type KlantOptie = { id: string; naam: string; btw: string | null }
-type ContractOptie = { id: string; titel: string; label: string; client_id: string | null }
+type ContractOptie = { id: string; titel: string; label: string; client_id: string | null; bestelbon?: string | null }
 type Instellingen = { standaard_btw_pct: number; betalingstermijn_dagen: number; km_tarief_excl: number; km_btw_pct: number }
 type Artikel = { id: string; naam: string; beschrijving: string | null; eenheid: string; prijs_excl: number | null; btw_pct: number; soort: 'dienst' | 'doorgerekende_kost' }
 type InterneKost = { omschrijving: string; bedrag: number | null; leverancier: string }
@@ -333,40 +333,6 @@ function StapKlant({ klant, klanten, onKies, onKlant, vastgezet }: { klant: Klan
   )
 }
 
-type KlantVelden = { naam: string; btw: string; contact: string; email: string; facturatie_email: string; telefoon: string; straat: string; postcode: string; gemeente: string; land: string }
-function KlantFormulier({ v, set, metNaam }: { v: KlantVelden; set: (k: keyof KlantVelden, w: string) => void; metNaam: boolean }) {
-  const veld = (k: keyof KlantVelden, label: string, extra?: { verplicht?: boolean; type?: string; ph?: string; breed?: boolean }) => (
-    <div className={extra?.breed ? 'sm:col-span-2' : ''}>
-      <label className={lbl}>{label}{extra?.verplicht ? ' *' : <span className="text-gray-400 font-normal"> — optioneel</span>}</label>
-      <input className={INP} type={extra?.type ?? 'text'} value={v[k]} placeholder={extra?.ph} onChange={(e) => set(k, e.target.value)} />
-    </div>
-  )
-  return (
-    <div className="grid sm:grid-cols-2 gap-3">
-      {metNaam && veld('naam', 'Naam of bedrijfsnaam', { verplicht: true, breed: true })}
-      <div>
-        {veld('btw', 'Btw-nummer', { verplicht: metNaam, ph: 'BE0123456789' })}
-        {/* Naam en adres uit het btw-register: vult enkel wat nog leeg is. */}
-        <BtwOpzoeken btw={v.btw} auto={metNaam} onNetjes={(x) => set('btw', x)} onGevonden={(g) => {
-          if (metNaam && !v.naam.trim() && g.naam) set('naam', g.naam)
-          if (!v.straat && g.straat) set('straat', g.straat)
-          if (!v.postcode && g.postcode) set('postcode', g.postcode)
-          if (!v.gemeente && g.gemeente) set('gemeente', g.gemeente)
-          if (!v.land && g.land) set('land', g.land)
-        }} />
-      </div>
-      {veld('contact', 'Contactpersoon')}
-      {veld('email', 'E-mailadres', { type: 'email' })}
-      {veld('facturatie_email', 'E-mailadres voor facturen', { type: 'email', ph: 'als het anders is' })}
-      {veld('telefoon', 'Telefoonnummer')}
-      {veld('straat', 'Straat en nummer')}
-      {veld('postcode', 'Postcode')}
-      {veld('gemeente', 'Gemeente')}
-      {veld('land', 'Land', { ph: 'België' })}
-    </div>
-  )
-}
-
 /** Nieuwe klant binnen de huidige opdracht: enkel naam + btw-nummer verplicht; dubbels via het btw-nummer. */
 function NieuweKlant({ voorstel, onKlaar, onKiesBestaand, onAnnuleer }: { voorstel: string; onKlaar: (k: KlantInfo) => void; onKiesBestaand: (id: string) => void; onAnnuleer: () => void }) {
   const [v, setV] = useState<KlantVelden>({ naam: /\d{6,}/.test(voorstel) ? '' : voorstel, btw: /\d{6,}/.test(voorstel) ? voorstel : '', contact: '', email: '', facturatie_email: '', telefoon: '', straat: '', postcode: '', gemeente: '', land: '' })
@@ -409,35 +375,10 @@ function NieuweKlant({ voorstel, onKlaar, onKiesBestaand, onAnnuleer }: { voorst
           <button type="button" onClick={() => onKiesBestaand(bestaand.id)} className="btn-primary text-xs ml-auto">Deze klant gebruiken</button>
         </div>
       )}
-      <KlantFormulier v={v} set={set} metNaam />
+      <KlantFormulier v={v} set={set} metNaam naamVerplicht />
       <div className="flex gap-2 justify-end">
         <button type="button" onClick={onAnnuleer} className="btn-secondary text-sm">Annuleren</button>
         <button type="button" onClick={opslaan} disabled={bezig || !!bestaand} className="btn-primary text-sm">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Klant opslaan en gebruiken</button>
-      </div>
-    </div>
-  )
-}
-
-/** Facturatiegegevens van een bestaande klant aanvullen — rechtstreeks in de centrale klantenlijst. */
-function KlantAanpassen({ klant, onKlaar, onAnnuleer }: { klant: KlantInfo; onKlaar: (k: KlantInfo) => void; onAnnuleer: () => void }) {
-  const [v, setV] = useState<KlantVelden>({ naam: klant.naam, btw: klant.btw ?? '', contact: klant.contact ?? '', email: klant.email ?? '', facturatie_email: klant.facturatie_email ?? '', telefoon: klant.telefoon ?? '', straat: klant.straat ?? '', postcode: klant.postcode ?? '', gemeente: klant.gemeente ?? '', land: klant.land ?? '' })
-  const [bezig, setBezig] = useState(false)
-  const opslaan = async () => {
-    setBezig(true)
-    try {
-      const { naam: _n, ...rest } = v; void _n
-      const r = await fetch('/api/admin/invoices/klant', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: klant.id, ...rest }) })
-      const j = await r.json(); if (!r.ok) throw new Error(j.error)
-      toast.success('Klantgegevens bijgewerkt in de klantenlijst.'); onKlaar(j.klant)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt') } finally { setBezig(false) }
-  }
-  return (
-    <div className="rounded-xl border border-gray-200 p-4 space-y-3">
-      <div className="text-sm"><b>{klant.naam}</b> <span className="text-gray-500">— wijzigingen gelden voor de klant zelf (klanthub), niet enkel voor dit item.</span></div>
-      <KlantFormulier v={v} set={(k, w) => setV((p) => ({ ...p, [k]: w }))} metNaam={false} />
-      <div className="flex gap-2 justify-end">
-        <button type="button" onClick={onAnnuleer} className="btn-secondary text-sm">Annuleren</button>
-        <button type="button" onClick={opslaan} disabled={bezig} className="btn-primary text-sm">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Gegevens opslaan</button>
       </div>
     </div>
   )
@@ -509,7 +450,10 @@ function StapBasis({ basis, setBasis, contracten, nieuw }: { basis: Basis; setBa
         <div className="sm:col-span-2">
           <label className={lbl}>Bestelbonnummer of klantreferentie <span className="text-gray-400 font-normal">— optioneel</span></label>
           <input className={INP} value={basis.klant_referentie} onChange={(e) => zet('klant_referentie', e.target.value)} placeholder="bv. PO-2026-0815" />
-          <p className={hint}>Er wordt geen officieel factuurnummer aangemaakt; het externe factuurnummer kan je achteraf registreren.</p>
+          {(() => {
+            const bb = contracten.find((c) => c.id === basis.contract_id)?.bestelbon?.trim()
+            return bb ? <p className="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-950">Bestelbon van het contract: <b>{bb}</b>. Die staat altijd op de factuur, ook als je hierboven iets anders invult.</p> : null
+          })()}
         </div>
       </div>
     </div>
@@ -524,12 +468,13 @@ function StapArtikelen({ regels, setRegels, btw, inst, artikelen, setArtikelen, 
   const [km, setKm] = useState(false)
   const [kiezer, setKiezer] = useState(false)
   const [beheer, setBeheer] = useState(false)
+  // Het venster van één artikel: een bestaande regel (index) of een nieuwe (met eventueel een opgeslagen artikel als start).
+  const [venster, setVenster] = useState<{ i: number | null; start?: Partial<FactuurRegel> } | null>(null)
   const t = berekenTotalen(regels)
-  const zet = (i: number, deel: Partial<FactuurRegel>) => setRegels(regels.map((r, j) => (j === i ? { ...r, ...deel } : r)))
+  const zonderLeeg = () => regels.filter((r) => r.artikel || r.omschrijving || r.prijs_excl)
   const uitArtikel = (a: Artikel) => {
-    setRegels(hernummer([...regels.filter((r) => r.artikel || r.omschrijving || r.prijs_excl), nieuweRegel({ artikel: a.naam, omschrijving: a.beschrijving ?? '', eenheid: a.eenheid, prijs_excl: a.prijs_excl ?? 0, btw_pct: a.btw_pct, is_extra: a.soort === 'doorgerekende_kost', classificatie: a.soort === 'doorgerekende_kost' ? 'doorgerekende_kost' : 'dienst' }, btw)]))
     setKiezer(false)
-    if (!a.prijs_excl) toast.info(`Vul de afgesproken prijs voor “${a.naam}” in.`)
+    setVenster({ i: null, start: { artikel: a.naam, omschrijving: a.beschrijving ?? '', eenheid: a.eenheid, prijs_excl: a.prijs_excl ?? 0, btw_pct: a.btw_pct, is_extra: a.soort === 'doorgerekende_kost', classificatie: a.soort === 'doorgerekende_kost' ? 'doorgerekende_kost' : 'dienst' } })
   }
   const bewaarAlsArtikel = async (r: FactuurRegel) => {
     if (!r.artikel.trim()) { toast.error('Geef het artikel eerst een naam.'); return }
@@ -543,10 +488,10 @@ function StapArtikelen({ regels, setRegels, btw, inst, artikelen, setArtikelen, 
     <div className="space-y-4">
       <div>
         <h4 className="font-semibold text-gray-900">Artikelen</h4>
-        <p className="text-sm text-gray-500">Alles wat aan de klant wordt aangerekend: diensten, kilometers, parking, extra uren, materiaal… Elke regel komt zo op de factuur.</p>
+        <p className="text-sm text-gray-500">Alles wat de klant betaalt: diensten, kilometers, parking, extra uren, materiaal. Elke regel komt zo op de factuur.</p>
       </div>
       <div className="flex gap-2 flex-wrap">
-        <button type="button" onClick={() => setRegels(hernummer([...regels, nieuweRegel({}, btw)]))} className="btn-secondary text-sm"><Plus className="h-4 w-4" />Artikel toevoegen</button>
+        <button type="button" onClick={() => setVenster({ i: null })} className="btn-primary text-sm"><Plus className="h-4 w-4" />Artikel toevoegen</button>
         <div className="relative">
           <button type="button" onClick={() => setKiezer((x) => !x)} className="btn-secondary text-sm"><Bookmark className="h-4 w-4" />Opgeslagen artikel</button>
           {kiezer && (
@@ -561,71 +506,46 @@ function StapArtikelen({ regels, setRegels, btw, inst, artikelen, setArtikelen, 
             </div>
           )}
         </div>
-        <button type="button" onClick={() => setKm(true)} className="btn-secondary text-sm border-black"><Car className="h-4 w-4" />Kilometers toevoegen</button>
+        <button type="button" onClick={() => setKm(true)} className="btn-secondary text-sm"><Car className="h-4 w-4" />Kilometers toevoegen</button>
       </div>
 
-      <div className="space-y-3">
-        {regels.length === 0 && <div className="rounded-xl border border-dashed border-gray-300 p-6 text-center text-sm text-gray-500">Nog geen artikelen. Voeg er een toe.</div>}
-        {regels.map((r, i) => {
-          const b = berekenRegel(r)
-          const vrijeEenheid = !(EENHEDEN as readonly string[]).includes(r.eenheid)
-          return (
-            <div key={`${r.id ?? 'n'}-${i}`} className="rounded-xl border border-gray-200 p-3 sm:p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-gray-500 flex items-center gap-2 flex-wrap">Artikel {i + 1}
-                  {/* Voor de contractaflettering: telt dit artikel binnen de contractwaarde of is het extra (km, meerwerk)? */}
-                  <span className="inline-flex rounded-lg border border-gray-200 overflow-hidden font-medium" role="group" aria-label={`Soort van artikel ${i + 1}`}>
-                    {[false, true].map((x) => (
-                      <button key={String(x)} type="button" aria-pressed={r.is_extra === x} onClick={() => zet(i, { is_extra: x, classificatie: x ? 'doorgerekende_kost' : 'dienst' })}
-                        className={`whitespace-nowrap px-2 py-0.5 text-[10px] border-l first:border-l-0 border-gray-200 ${r.is_extra === x ? 'bg-black text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}>{x ? 'Extra kosten / meerwerk' : 'Binnen contractwaarde'}</button>
-                    ))}
-                  </span>
-                </span>
-                <div className="flex items-center gap-0.5 ml-auto">
+      <div className="rounded-xl border border-gray-200 overflow-hidden">
+        {regels.length === 0 && <div className="p-6 text-center text-sm text-gray-500">Nog geen artikelen. Klik op Artikel toevoegen.</div>}
+        {regels.length > 0 && (
+          <div className="hidden sm:grid grid-cols-[1fr_7rem_5rem_7rem_auto] gap-3 px-3 py-2 bg-gray-50 text-[11px] text-gray-500 border-b border-gray-200">
+            <span>Artikel</span><span className="text-right">Aantal × prijs</span><span className="text-right">Btw</span><span className="text-right">Totaal excl.</span><span className="w-[8.5rem]" />
+          </div>
+        )}
+        <ul className="divide-y divide-gray-100">
+          {regels.map((r, i) => {
+            const b = berekenRegel(r)
+            const korting = (r.korting_eur ?? 0) > 0 ? `korting ${formatEuro(r.korting_eur ?? 0)}` : r.korting_pct > 0 ? `korting ${r.korting_pct.toLocaleString('nl-BE')} %` : null
+            return (
+              <li key={`${r.id ?? 'n'}-${i}`} className="grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_7rem_5rem_7rem_auto] gap-x-3 gap-y-1 px-3 py-2.5 items-center hover:bg-gray-50">
+                <button type="button" onClick={() => setVenster({ i })} className="text-left min-w-0">
+                  <div className="text-sm font-medium text-gray-900 truncate">{r.artikel || r.omschrijving || <span className="text-gray-400">Zonder naam</span>}</div>
+                  {r.omschrijving && r.artikel && <div className="text-xs text-gray-500 line-clamp-2">{r.omschrijving}</div>}
+                  <div className="flex flex-wrap gap-1.5 mt-0.5">
+                    {r.is_extra && <span className="text-[10px] rounded bg-amber-50 text-amber-900 px-1.5 py-0.5">Extra / meerwerk</span>}
+                    {korting && <span className="text-[10px] rounded bg-gray-100 text-gray-700 px-1.5 py-0.5">{korting}</span>}
+                    {!(r.prijs_excl > 0) && <span className="text-[10px] rounded bg-red-50 text-red-800 px-1.5 py-0.5">Nog geen prijs</span>}
+                  </div>
+                </button>
+                <span className="hidden sm:block text-right text-sm tabular-nums text-gray-700">{r.aantal.toLocaleString('nl-BE')} × {formatEuro(r.prijs_excl)}</span>
+                <span className="hidden sm:block text-right text-sm tabular-nums text-gray-500">{r.btw_pct.toLocaleString('nl-BE')} %</span>
+                <span className="text-right text-sm font-semibold tabular-nums">{formatEuro(b.excl)}<span className="sm:hidden block text-[11px] font-normal text-gray-500">{r.aantal.toLocaleString('nl-BE')} × {formatEuro(r.prijs_excl)} · {r.btw_pct.toLocaleString('nl-BE')} %</span></span>
+                <div className="col-span-2 sm:col-span-1 flex items-center justify-end gap-0.5">
+                  <IconKnop titel="Aanpassen" onClick={() => setVenster({ i })}><Pencil className="h-3.5 w-3.5" /></IconKnop>
                   <IconKnop titel="Omhoog" disabled={i === 0} onClick={() => setRegels(verplaatsRegel(regels, i, i - 1))}><ArrowUp className="h-3.5 w-3.5" /></IconKnop>
                   <IconKnop titel="Omlaag" disabled={i === regels.length - 1} onClick={() => setRegels(verplaatsRegel(regels, i, i + 1))}><ArrowDown className="h-3.5 w-3.5" /></IconKnop>
                   <IconKnop titel="Bewaren als herbruikbaar artikel" onClick={() => bewaarAlsArtikel(r)}><Bookmark className="h-3.5 w-3.5" /></IconKnop>
                   <IconKnop titel="Dupliceren" onClick={() => setRegels(dupliceerRegel(regels, i))}><Copy className="h-3.5 w-3.5" /></IconKnop>
                   <IconKnop titel="Verwijderen" rood onClick={() => setRegels(verwijderRegel(regels, i))}><Trash2 className="h-3.5 w-3.5" /></IconKnop>
                 </div>
-              </div>
-              <div className="grid sm:grid-cols-2 gap-3">
-                <div><label className={lbl}>Naam</label><input className={INP} value={r.artikel} onChange={(e) => zet(i, { artikel: e.target.value })} placeholder="bv. Shoot" />
-                  {!r.is_extra && (
-                    <div className="mt-2"><label className={lbl}>Dienst <span className="text-gray-400 font-normal">— voor de omzetrapportage</span></label>
-                      <select className={INP} value={r.dienst ?? ''} onChange={(e) => zet(i, { dienst: e.target.value || null })}>
-                        <option value="">— Niet gekozen —</option>
-                        {Object.entries(DIENST_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-                      </select>
-                    </div>
-                  )}
-                </div>
-                <div className="sm:row-span-2"><label className={lbl}>Beschrijving <span className="text-gray-400 font-normal">— zo komt ze over op de factuur</span></label><textarea rows={3} className={INP} value={r.omschrijving} onChange={(e) => zet(i, { omschrijving: e.target.value })} placeholder="bv. Productshoot op locatie, 4 uur, inclusief nabewerking" /></div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div><label className={lbl}>Aantal</label><GetalInvoer className={INP} waarde={r.aantal} min={0} onWaarde={(n) => zet(i, { aantal: n ?? 0 })} /></div>
-                  <div>
-                    <label className={lbl}>Eenheid</label>
-                    <select className={INP} value={vrijeEenheid ? '__vrij' : r.eenheid} onChange={(e) => zet(i, { eenheid: e.target.value === '__vrij' ? '' : e.target.value })}>
-                      {EENHEDEN.map((u) => <option key={u} value={u}>{EENHEID_LABEL[u]?.meer ?? u}</option>)}
-                      <option value="__vrij">Andere…</option>
-                    </select>
-                    {vrijeEenheid && <input className={`${INP} mt-1`} value={r.eenheid} onChange={(e) => zet(i, { eenheid: e.target.value.slice(0, 20) })} placeholder="bv. pagina" />}
-                  </div>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-end">
-                <div><label className={lbl}>Eenheidsprijs excl. btw</label><GetalInvoer className={INP} waarde={r.prijs_excl} min={0} onWaarde={(n) => zet(i, { prijs_excl: n ?? 0 })} /></div>
-                <div><label className={lbl}>Btw %</label><GetalInvoer className={INP} waarde={r.btw_pct} leeg={btw} min={0} max={100} onWaarde={(n) => zet(i, { btw_pct: n ?? btw })} /></div>
-                <Korting r={r} onZet={(deel) => zet(i, deel)} />
-                <div className="text-right">
-                  <div className="text-[11px] text-gray-500">Regeltotaal</div>
-                  <div className="font-semibold tabular-nums">{formatEuro(b.excl)} <span className="text-xs font-normal text-gray-500">excl.</span></div>
-                  <div className="text-[11px] text-gray-500 tabular-nums">{formatEuro(b.incl)} incl.</div>
-                </div>
-              </div>
-            </div>
-          )
-        })}
+              </li>
+            )
+          })}
+        </ul>
       </div>
 
       <div className="rounded-xl bg-gray-50 border border-gray-200 p-4 text-sm tabular-nums space-y-1 ml-auto max-w-sm">
@@ -654,23 +574,13 @@ function StapArtikelen({ regels, setRegels, btw, inst, artikelen, setArtikelen, 
         ))}
       </div>
 
+      {venster && (
+        <ArtikelVenster regel={venster.i === null ? null : regels[venster.i] ?? null} start={venster.start} btw={btw} artikelen={artikelen}
+          onArtikel={(a) => setArtikelen([...artikelen, a])} onSluit={() => setVenster(null)}
+          onBewaar={(r) => { setRegels(venster.i === null ? hernummer([...zonderLeeg(), r]) : regels.map((x, j) => (j === venster.i ? r : x))); setVenster(null) }} />
+      )}
       {km && <KilometerDialoog inst={inst} datum={datum} onClose={() => setKm(false)} onToevoegen={(r) => { setRegels(hernummer([...regels.filter((x) => x.artikel || x.omschrijving || x.prijs_excl), r])); setKm(false) }} />}
       {beheer && <ArtikelBeheer artikelen={artikelen} setArtikelen={setArtikelen} onClose={() => setBeheer(false)} />}
-    </div>
-  )
-}
-
-/** Korting per regel: in euro of in procent. */
-function Korting({ r, onZet }: { r: FactuurRegel; onZet: (d: Partial<FactuurRegel>) => void }) {
-  const [euro, setEuro] = useState<boolean>((r.korting_eur ?? 0) > 0)
-  return (
-    <div>
-      <label className={lbl}>Korting <span className="text-gray-400 font-normal">— optioneel</span></label>
-      <div className="flex">
-        <GetalInvoer className={`${INP} rounded-r-none`} waarde={euro ? (r.korting_eur ?? 0) : r.korting_pct} min={0} max={euro ? undefined : 100}
-          onWaarde={(n) => onZet(euro ? { korting_eur: n ?? 0, korting_pct: 0 } : { korting_pct: n ?? 0, korting_eur: 0 })} />
-        <button type="button" onClick={() => { setEuro((x) => !x); onZet({ korting_pct: 0, korting_eur: 0 }) }} className="px-2 border border-l-0 border-gray-200 rounded-r-lg text-xs font-medium bg-gray-50 hover:bg-gray-100" title="Wisselen tussen euro en procent">{euro ? '€' : '%'}</button>
-      </div>
     </div>
   )
 }

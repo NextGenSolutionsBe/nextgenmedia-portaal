@@ -136,6 +136,8 @@ export type FacturatieInstellingen = {
   km_btw_pct: number
   /** Extern factuurnummer: van hier verder als de reeks buiten de app hoger staat (bv. "2026-130"); leeg = gewoon het hoogste in de app + 1. */
   factuurnummer_vanaf: string
+  /** Verkoopadres van het Clearfacts-dossier: een kopie (pdf) van elke verkoopfactuur gaat hierheen. Leeg = niet doorsturen. */
+  clearfacts_verkoop: string
 }
 export type DocumentenInstellingen = {
   logo_path: string; primaire_kleur: string; secundaire_kleur: string; voettekst: string; contactregel: string; bestandsnaam_patroon: string
@@ -158,6 +160,7 @@ export const STANDAARD_FACTURATIE: FacturatieInstellingen = {
   verantwoordelijke_naam: 'Bram Reinquin',
   km_tarief_excl: 0.43, km_btw_pct: 21,
   factuurnummer_vanaf: '',
+  clearfacts_verkoop: 'verkoop-1044961303@carmansaccountants.clearfacts.be',
 }
 export const STANDAARD_DOCUMENTEN: DocumentenInstellingen = {
   logo_path: '', primaire_kleur: '#0f0f0f', secundaire_kleur: '#272727',

@@ -46,7 +46,7 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
     const contractId = (inv.contract_id as string | null) ?? reeksContract
     const [{ data: klant }, { data: contract }] = await Promise.all([
       inv.client_id ? admin.from('clients').select(KLANT).eq('id', inv.client_id).maybeSingle() : Promise.resolve({ data: null }),
-      contractId ? admin.from('contracts').select('title, status, bedrijf').eq('id', contractId).maybeSingle() : Promise.resolve({ data: null }),
+      contractId ? admin.from('contracts').select('title, status, bedrijf, bestelbon_nummer').eq('id', contractId).maybeSingle() : Promise.resolve({ data: null }),
     ])
     const contractStatus = (contract as { status?: string | null } | null)?.status ?? null
     const btw = Number(inv.vat_pct) || DEFAULT_VAT
@@ -58,7 +58,8 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
       titel: inv.description ?? null, type: inv.factuur_type ?? null, datum: String(inv.invoice_date).slice(0, 10),
       prestatie_van: dag(inv.prestatie_van), prestatie_tot: dag(inv.prestatie_tot), periode: inv.periode ?? null,
       betaaltermijn: Number.isFinite(Number(inv.payment_term_days)) && inv.payment_term_days !== null ? Number(inv.payment_term_days) : 30,
-      klant_referentie: inv.klant_referentie ?? null, regels, mededeling: inv.mededeling ?? null, notitie: inv.note ?? null,
+      klant_referentie: inv.klant_referentie ?? null, bestelbon: (contract as { bestelbon_nummer?: string | null } | null)?.bestelbon_nummer?.trim() || null,
+      regels, mededeling: inv.mededeling ?? null, notitie: inv.note ?? null,
       extern_factuurnummer: inv.extern_factuurnummer ?? null,
     }
     let ruwe: string = normalizeInvoiceStatus(inv.status)
@@ -90,7 +91,7 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
   if (rij?.invoice_id) return json({ doorverwijzen: `inv:${rij.invoice_id}` })
   const [{ data: klant }, { data: contract }] = await Promise.all([
     rec.client_id ? admin.from('clients').select(KLANT).eq('id', rec.client_id).maybeSingle() : Promise.resolve({ data: null }),
-    rec.contract_id ? admin.from('contracts').select('title, status, bedrijf').eq('id', rec.contract_id).maybeSingle() : Promise.resolve({ data: null }),
+    rec.contract_id ? admin.from('contracts').select('title, status, bedrijf, bestelbon_nummer').eq('id', rec.contract_id).maybeSingle() : Promise.resolve({ data: null }),
   ])
   const contractStatus = (contract as { status?: string | null } | null)?.status ?? null
   const btw = rij?.vat_pct != null ? Number(rij.vat_pct) : Number(rec.vat_pct) || DEFAULT_VAT
@@ -109,7 +110,7 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
     project: (contract as { title?: string } | null)?.title ?? svc(rec.service_slug), titel: schuif(rec.description), type: 'terugkerend', datum,
     prestatie_van: null, prestatie_tot: null, periode: maand,
     betaaltermijn: Number.isFinite(Number(rec.payment_term_days)) && rec.payment_term_days !== null ? Number(rec.payment_term_days) : 30,
-    klant_referentie: rec.klant_referentie ?? null, regels, mededeling: schuif(rec.mededeling), notitie: rij?.note ?? null, extern_factuurnummer: rij?.extern_factuurnummer ?? null,
+    klant_referentie: rec.klant_referentie ?? null, bestelbon: (contract as { bestelbon_nummer?: string | null } | null)?.bestelbon_nummer?.trim() || null, regels, mededeling: schuif(rec.mededeling), notitie: rij?.note ?? null, extern_factuurnummer: rij?.extern_factuurnummer ?? null,
   }
   let ruwe: string = rij?.status ? normalizeInvoiceStatus(rij.status) : 'te_versturen'
   if (ruwe === 'verstuurd' && (rij?.betaald_op || rij?.status === 'betaald')) ruwe = 'betaald'

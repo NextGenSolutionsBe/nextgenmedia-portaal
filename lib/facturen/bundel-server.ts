@@ -1,0 +1,143 @@
+// Bundelen (server-only): welke facturen er bij kunnen, samen op één factuur
+// zetten en terug apart. Het werk zelf doet de databank in één transactie
+// (factuur_bundel, factuur_ontbundel). Er wordt nooit een factuur verwijderd:
+// de andere facturen gaan op geannuleerd met een verwijzing naar de hoofdfactuur.
+
+import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { DEFAULT_VAT } from '@/lib/invoices'
+import { regelUitBedrag } from '@/lib/facturen/regels'
+import { laadFactuurItem } from '@/lib/facturatie/item-server'
+import { tabVan, type PlannerStatus } from '@/lib/facturatie/planner-model'
+import { bundelFout, bundelTitel, bundelTotalen, isOpen, regelsUitRijen, standaardMee, waaromNietBundelen, type BundelFactuur } from '@/lib/facturen/bundel'
+
+type Admin = ReturnType<typeof createAdminSupabaseClient>
+const KOL = 'id, client_id, contract_id, bedrijf, status, gebundeld_in, wacht_op, invoice_date, description, amount_excl, vat_pct'
+type Rij = BundelFactuur & { vat_pct: number | string | null }
+
+export class BundelFout extends Error {
+  constructor(bericht: string, public status = 409) { super(bericht) }
+}
+
+export type BundelKandidaat = { id: string; titel: string; datum: string; bedrag_excl: number; mee: boolean }
+export type BundelStand = {
+  /** Kan er iets bij (de factuur staat bij Te factureren en is zelf niet gebundeld)? */
+  kan: boolean
+  titel: string
+  kandidaten: BundelKandidaat[]
+  /** Open facturen van dezelfde klant die er niet bij kunnen (ander contract of bedrijf). */
+  anders: number
+  /** Facturen die al in deze factuur zitten. */
+  gebundeld: { id: string; titel: string; datum: string; bedrag_excl: number }[]
+  /** Deze factuur zit zelf in een andere factuur. */
+  in: { id: string; titel: string; datum: string } | null
+}
+
+const titelVan = (r: Pick<Rij, 'description'>) => (r.description ?? '').trim() || 'Factuur'
+const datumVan = (r: Pick<Rij, 'invoice_date'>) => String(r.invoice_date ?? '').slice(0, 10)
+
+async function teFactureren(admin: Admin, id: string): Promise<boolean> {
+  const r = await laadFactuurItem(admin, `inv:${id}`)
+  if (r.status !== 200) return false
+  return tabVan({ status: (r.body as { status: PlannerStatus }).status }) === 'te_factureren'
+}
+
+export async function bundelStand(admin: Admin, invoiceId: string): Promise<BundelStand | null> {
+  const { data: h } = await admin.from('invoices').select(KOL).eq('id', invoiceId).maybeSingle()
+  if (!h) return null
+  const hoofd = h as Rij
+  const [{ data: kinderen }, { data: ouder }] = await Promise.all([
+    admin.from('invoices').select(KOL).eq('gebundeld_in', invoiceId).order('invoice_date'),
+    hoofd.gebundeld_in ? admin.from('invoices').select(KOL).eq('id', hoofd.gebundeld_in).maybeSingle() : Promise.resolve({ data: null }),
+  ])
+  const gebundeld = ((kinderen ?? []) as Rij[]).map((r) => ({ id: r.id, titel: titelVan(r), datum: datumVan(r), bedrag_excl: Number(r.amount_excl) || 0 }))
+  const leeg: BundelStand = { kan: false, titel: titelVan(hoofd), kandidaten: [], anders: 0, gebundeld, in: ouder ? { id: (ouder as Rij).id, titel: titelVan(ouder as Rij), datum: datumVan(ouder as Rij) } : null }
+  if (!hoofd.client_id || !isOpen(hoofd) || !(await teFactureren(admin, invoiceId))) return leeg
+
+  const { data: open } = await admin.from('invoices').select(KOL)
+    .eq('client_id', hoofd.client_id).neq('id', invoiceId).is('gebundeld_in', null)
+    .not('status', 'in', '("verstuurd","gefactureerd","betaald","geannuleerd","gecrediteerd")')
+    .order('invoice_date').limit(60)
+  const rijen = (open ?? []) as Rij[]
+  const ids = rijen.map((r) => r.id)
+  const { data: met } = ids.length ? await admin.from('invoices').select('gebundeld_in').in('gebundeld_in', ids) : { data: [] }
+  const metBundel = new Set(((met ?? []) as { gebundeld_in: string }[]).map((r) => r.gebundeld_in))
+  const kandidaten: BundelKandidaat[] = []
+  let anders = 0
+  for (const r of rijen) {
+    const reden = waaromNietBundelen(hoofd, { ...r, heeft_bundel: metBundel.has(r.id) })
+    if (reden) { if (!r.wacht_op) anders++; continue }
+    kandidaten.push({ id: r.id, titel: titelVan(r), datum: datumVan(r), bedrag_excl: Number(r.amount_excl) || 0, mee: standaardMee(hoofd, r) })
+  }
+  let contractTitel: string | null = null
+  if (hoofd.contract_id) contractTitel = ((await admin.from('contracts').select('title').eq('id', hoofd.contract_id).maybeSingle()).data as { title?: string | null } | null)?.title ?? null
+  return { ...leeg, kan: true, kandidaten, anders, titel: gebundeld.length ? titelVan(hoofd) : bundelTitel(contractTitel, hoofd.description) }
+}
+
+/** Een factuur van vóór de regels krijgt één regel met haar bedrag (verandert niets aan het bedrag). */
+async function zorgVoorRegel(admin: Admin, f: Rij) {
+  const bedrag = Number(f.amount_excl) || 0
+  if (!(bedrag > 0)) return
+  const { count } = await admin.from('invoice_lines').select('id', { count: 'exact', head: true }).eq('invoice_id', f.id)
+  if ((count ?? 0) > 0) return
+  const r = regelUitBedrag(titelVan(f), bedrag, Number(f.vat_pct) || DEFAULT_VAT)
+  const { error } = await admin.from('invoice_lines').insert({
+    invoice_id: f.id, volgnr: 1, omschrijving: r.omschrijving, artikel: r.artikel, aantal: r.aantal, eenheid: r.eenheid, prijs_excl: r.prijs_excl,
+    btw_pct: r.btw_pct, korting_pct: 0, korting_eur: 0, is_extra: false, classificatie: 'dienst',
+  })
+  if (error) throw new Error(error.message)
+}
+
+export async function bundel(admin: Admin, o: { hoofd: string; andere: string[]; titel: string | null; door: string | null }): Promise<{ regels: number; totaal: number }> {
+  const andere = [...new Set(o.andere)].filter((x) => x !== o.hoofd)
+  if (!andere.length) throw new BundelFout('Kies minstens één andere factuur.', 400)
+  if (andere.length > 40) throw new BundelFout('Hoogstens 40 facturen tegelijk.', 400)
+  const [{ data: h }, { data: rest }, { data: kinderVan }] = await Promise.all([
+    admin.from('invoices').select(KOL).eq('id', o.hoofd).maybeSingle(),
+    admin.from('invoices').select(KOL).in('id', andere),
+    admin.from('invoices').select('gebundeld_in').in('gebundeld_in', andere),
+  ])
+  if (!h) throw new BundelFout('Factuur niet gevonden.', 404)
+  const hoofd = h as Rij
+  if (!isOpen(hoofd) || !(await teFactureren(admin, hoofd.id))) throw new BundelFout('Deze factuur staat niet bij Te factureren.')
+  const rijen = (rest ?? []) as Rij[]
+  if (rijen.length !== andere.length) throw new BundelFout('Een van de facturen bestaat niet meer.', 404)
+  const metBundel = new Set(((kinderVan ?? []) as { gebundeld_in: string }[]).map((r) => r.gebundeld_in))
+  for (const r of rijen) {
+    const reden = waaromNietBundelen(hoofd, { ...r, heeft_bundel: metBundel.has(r.id) })
+    if (reden) throw new BundelFout(`${titelVan(r)}: ${reden}`)
+  }
+  const volgorde = andere.map((id) => rijen.find((r) => r.id === id)!)
+  for (const f of [hoofd, ...volgorde]) await zorgVoorRegel(admin, f)
+
+  const { data: lijnen, error: le } = await admin.from('invoice_lines').select('*').in('invoice_id', [hoofd.id, ...andere]).order('volgnr')
+  if (le) throw new Error(le.message)
+  const alle = (lijnen ?? []) as Record<string, unknown>[]
+  const vanHoofd = alle.filter((l) => l.invoice_id === hoofd.id)
+  const vanAndere = volgorde.flatMap((f) => alle.filter((l) => l.invoice_id === f.id))
+  const totalen = bundelTotalen(regelsUitRijen([...vanHoofd, ...vanAndere], Number(hoofd.vat_pct) || DEFAULT_VAT))
+  const { data, error } = await admin.rpc('factuur_bundel', {
+    p_hoofd: hoofd.id, p_andere: andere, p_hoofd_lijnen: vanHoofd.map((l) => l.id), p_andere_lijnen: vanAndere.map((l) => l.id),
+    p_excl: totalen.excl, p_incl: totalen.incl, p_contract: totalen.contract, p_vat: totalen.vat, p_titel: (o.titel ?? '').trim().slice(0, 300) || null, p_door: o.door,
+  })
+  if (error) throw new BundelFout(bundelFout(error.message))
+  return { regels: Number(data) || 0, totaal: totalen.excl }
+}
+
+export async function ontbundel(admin: Admin, o: { hoofd: string; door: string | null }): Promise<{ facturen: number }> {
+  const [{ data: h }, { count }] = await Promise.all([
+    admin.from('invoices').select(KOL).eq('id', o.hoofd).maybeSingle(),
+    admin.from('invoices').select('id', { count: 'exact', head: true }).eq('gebundeld_in', o.hoofd),
+  ])
+  if (!h) throw new BundelFout('Factuur niet gevonden.', 404)
+  if (!count) throw new BundelFout('Er zitten geen andere facturen in deze factuur.')
+  if (!isOpen(h as Rij)) throw new BundelFout('Deze factuur is al gefactureerd. Terug apart kan dan niet meer.')
+  const { data: lijnen, error: le } = await admin.from('invoice_lines').select('*').eq('invoice_id', o.hoofd).is('gebundeld_uit', null).order('volgnr')
+  if (le) throw new Error(le.message)
+  const blijven = (lijnen ?? []) as Record<string, unknown>[]
+  const totalen = bundelTotalen(regelsUitRijen(blijven, Number((h as Rij).vat_pct) || DEFAULT_VAT))
+  const { data, error } = await admin.rpc('factuur_ontbundel', {
+    p_hoofd: o.hoofd, p_blijven: blijven.map((l) => l.id), p_excl: totalen.excl, p_incl: totalen.incl, p_contract: totalen.contract, p_vat: totalen.vat, p_door: o.door,
+  })
+  if (error) throw new BundelFout(bundelFout(error.message))
+  return { facturen: Number(data) || 0 }
+}
