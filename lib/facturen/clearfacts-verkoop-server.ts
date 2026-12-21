@@ -91,11 +91,16 @@ export async function naarClearfacts(admin: Admin, o: {
   const nu = new Date().toISOString()
 
   // Claimen: één rij per factuurnummer.
-  const nieuw = { nummer, item_id: o.itemId, invoice_id: o.invoiceId, kanaal: o.kanaal, peppol_id: o.peppolId ?? null, pdf_pad: pad, adres, status: 'bezig', pogingen: 0, verstuurd_door: o.door, created_at: nu, updated_at: nu }
+  // peppol_id = de rij in factuur_peppol (uuid), nooit het documentnummer van Recommand.
+  const peppolRij = o.peppolId && /^[0-9a-f-]{36}$/i.test(o.peppolId) ? o.peppolId : null
+  const nieuw = { nummer, item_id: o.itemId, invoice_id: o.invoiceId, kanaal: o.kanaal, peppol_id: peppolRij, pdf_pad: pad, adres, status: 'bezig', pogingen: 0, verstuurd_door: o.door, created_at: nu, updated_at: nu }
   let rij: ClearfactsVerkoop | null = null
   const ins = await admin.from('factuur_clearfacts').insert(nieuw).select(VELDEN).maybeSingle()
   if (ins.error) {
-    if (ins.error.code !== '23505') return { ok: false, fout: 'De kopie naar Clearfacts kon niet bewaard worden. Er is niets verstuurd.' }
+    if (ins.error.code !== '23505') {
+      console.error('[clearfacts-verkoop] claimen mislukt', ins.error.code, ins.error.message)
+      return { ok: false, fout: 'De kopie naar Clearfacts kon niet bewaard worden. Er is niets verstuurd.' }
+    }
     const { data: bestaand } = await admin.from('factuur_clearfacts').select(`${VELDEN}, updated_at`).eq('nummer', nummer).maybeSingle()
     const b = bestaand as (ClearfactsVerkoop & { updated_at: string }) | null
     if (!b) return { ok: false, fout: 'Deze factuur wordt al naar Clearfacts gestuurd.' }
