@@ -455,7 +455,7 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
     } else {
       if (tot.bedrag <= 0) continue
       const datum = factuurDatumVoor(it.maand)
-      const termijn = await betaaltermijnVan(admin, 'nextgensolutions')
+      const termijn = await betaaltermijnVan(admin, k.bedrijf)
       const [j, m] = it.maand.split('-').map(Number)
       const rij: Record<string, unknown> = {
         client_id: clientId, contract_id: contractId, invoice_date: datum, invoice_month: datum.slice(0, 7), description: titel,
@@ -678,8 +678,8 @@ export async function mijnDag(admin: Admin, ik: Ik, mag: (bedrijf: string) => bo
   const recent = new Map<string, number>()
   regels.forEach((r, i) => recent.set(r.kaart_id, i))
   const projecten = kaarten
-    // Uren schrijf je (voorlopig) enkel op projecten van Solutions, zoals in de projectkaart.
-    .filter((k) => k.bedrijf === 'nextgensolutions' && mag(k.bedrijf) && magLoggen(k, ik))
+    // Uren schrijf je op projecten van Solutions en (sinds 21 dec 2026) Media, zoals in de projectkaart.
+    .filter((k) => mag(k.bedrijf) && magLoggen(k, ik))
     .map((k) => ({ id: k.id, naam: naamVan(k), bedrijf: k.bedrijf }))
     // Waar je de voorbije week aan werkte eerst, dan de rest op naam.
     .sort((a, b) => (recent.get(b.id) ?? -1) - (recent.get(a.id) ?? -1) || a.naam.localeCompare(b.naam, 'nl'))
@@ -747,8 +747,8 @@ export async function urenExport(admin: Admin, ik: Ik, periode: Periode, iederee
       datum: r.datum, wie: r.wie_naam, klant: k?.klant_naam ?? null, project: k?.titel ?? 'Project', bedrijf,
       start_op: r.start_op, eind_op: r.eind_op, minuten: lopend ? lopendeMinuten(r.start_op!, nuMs) : Number(r.minuten ?? 0),
       notitie: r.notitie, factureerbaar: r.factureerbaar, bron: r.bron, lopend, opFactuur: !!r.factuur_id,
-      // Per uur of vaste prijs: enkel bij Solutions (Media kent dat onderscheid hier niet).
-      facturatie: bedrijf === 'nextgensolutions' && k ? (isFacturatieSoort(k.facturatie_soort) ? k.facturatie_soort : 'vast') : null,
+      // Per uur of vaste prijs: Solutions en (sinds 21 dec 2026) Media.
+      facturatie: k ? (isFacturatieSoort(k.facturatie_soort) ? k.facturatie_soort : 'vast') : null,
     })
   }
   return urenWerkmap({ periode, regels, iedereen: team, wie: ik.naam || ik.email || 'Mijn uren' })

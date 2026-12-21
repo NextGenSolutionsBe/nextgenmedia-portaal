@@ -124,8 +124,8 @@ export async function GET(req: NextRequest) {
     const ids = bord.kaarten.map((k) => k.id)
     const [minuten, facturatie] = await Promise.all([
       minutenPerKaart(admin, ids).catch(() => new Map<string, number>()),
-      // Per uur of vaste prijs (enkel Solutions); het uurtarief enkel voor de zaakvoerders.
-      bedrijf === 'nextgensolutions' ? facturatiePerKaart(admin, ids).catch(() => new Map()) : Promise.resolve(new Map()),
+      // Per uur of vaste prijs (Solutions en sinds 21 dec 2026 ook Media); het uurtarief enkel voor de zaakvoerders.
+      facturatiePerKaart(admin, ids).catch(() => new Map()),
     ])
     return NextResponse.json({ ...bord, kaarten: bord.kaarten.map((k) => {
       const f = facturatie.get(k.id) as { soort: string; uurtarief: number | null } | undefined
@@ -152,8 +152,8 @@ export async function POST(req: NextRequest) {
       // Een project zonder Pipeline: werk geven aan iemand, met of zonder klant.
       const bedrijf = BEDRIJF_VAN_PAD[String(b.bedrijf ?? '')] ?? (isUitvoeringBedrijf(b.bedrijf) ? b.bedrijf : null)
       if (!bedrijf || !t.mag(bedrijf)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-      // Per uur of vaste prijs meteen bij het maken (13 dec 2026): enkel Solutions en enkel de zaakvoerders.
-      const soortF = bedrijf === 'nextgensolutions' && t.zaakvoerder && isFacturatieSoort(b.facturatie_soort) ? b.facturatie_soort : null
+      // Per uur of vaste prijs meteen bij het maken (13 dec 2026, Media sinds 21 dec 2026): enkel de zaakvoerders.
+      const soortF = t.zaakvoerder && isFacturatieSoort(b.facturatie_soort) ? b.facturatie_soort : null
       const bedragF = soortF === 'uren' ? b.uurtarief : b.projectwaarde
       if (soortF && leesBedrag(bedragF, soortF === 'uren' ? 10_000 : 1_000_000) === undefined) {
         return NextResponse.json({ error: soortF === 'uren' ? 'Dat uurtarief klopt niet.' : 'Die projectwaarde klopt niet.' }, { status: 400 })

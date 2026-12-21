@@ -27,7 +27,7 @@ const datumKort = (d: string | null) => d ? new Date(`${d}T12:00:00`).toLocaleDa
 /** Laat de timer bovenaan (en andere vensters) weten dat er iets veranderde. */
 export const meldTimer = () => { try { window.dispatchEvent(new Event('ngm-timer')) } catch { /* buiten de browser */ } }
 
-export function TijdBlok({ kaartId, post, onGewijzigd }: { kaartId: string; post: Post; onGewijzigd?: () => void }) {
+export function TijdBlok({ kaartId, bedrijf = 'nextgensolutions', post, onGewijzigd }: { kaartId: string; bedrijf?: string; post: Post; onGewijzigd?: () => void }) {
   const [t, setT] = useState<TijdData | null>(null)
   const [fout, setFout] = useState<string | null>(null)
   const [bezig, setBezig] = useState(false)
@@ -108,7 +108,7 @@ export function TijdBlok({ kaartId, post, onGewijzigd }: { kaartId: string; post
         {!t.magLoggen && <p className="text-xs text-gray-500">Wie bij "Wie werkt eraan" staat, kan hier zijn uren bijhouden.</p>}
         {t.lopend && !hier && t.magLoggen && <p className="text-xs text-gray-500">Je timer loopt nu op {t.lopend.titel}. Start je hier, dan stopt die eerst.</p>}
         {hier && <LopendeTimer key={hier.id} regelId={hier.id} startOp={hier.start_op} notitie={hier.notitie} project={hier.titel} bezig={bezig} post={post}
-          onLos={() => vraagLosmaken({ lopend: { ...hier, bedrijf: 'nextgensolutions' }, metGeld: t.zaakvoerder })}
+          onLos={() => vraagLosmaken({ lopend: { ...hier, bedrijf }, metGeld: t.zaakvoerder })}
           onStop={(minuten, notitie) => doe({ actie: 'tijd.stop', ...(minuten ? { minuten } : {}), ...(notitie ? { notitie } : {}) }, 'Uren bewaard.')} />}
         {hand && <HandUren soort={t.soort} bezig={bezig} project={hier?.titel ?? null} onAnnuleer={() => setHand(false)} onBewaar={async (v) => { if (await doe({ actie: 'tijd.hand', id: kaartId, ...v }, 'Uren bewaard.')) setHand(false) }} />}
         {zonderNotitie > 0 && (
