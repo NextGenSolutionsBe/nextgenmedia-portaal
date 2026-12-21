@@ -29,3 +29,18 @@ from backup_voor_verbeterplan.recurring_months_factuurdag_20261221 b
 where m.id = b.id;
 
 commit;
+
+-- Bijsturing van dezelfde dag (op vraag): wat op de 1ste stond, hoort op de laatste dag van
+-- de maand ervoor (1 januari -> 31 december), niet op het einde van dezelfde maand.
+--  · 99 facturen bij Te factureren een maand vroeger (o.a. de januarifactuur van Bartels op 31 dec 2026)
+--  · 3 maandrijen (TM Technics 2027-01, Apex Fuel 2026-11 en 2026-12) billing_date mee
+--  · 6 maandreeksen invoice_day 'last' -> 'prev_last' (code: laatste dag van de maand ervoor)
+-- Enkel deze bijsturing terugdraaien (terug naar het einde van dezelfde maand):
+begin;
+update invoices i set invoice_date = b.invoice_date, due_date = b.due_date, invoice_month = b.invoice_month, updated_at = now()
+from backup_voor_verbeterplan.invoices_vorigemaand_20261221 b where i.id = b.id and i.status = 'te_versturen';
+update recurring_invoice_months m set billing_date = b.billing_date, updated_at = now()
+from backup_voor_verbeterplan.recurring_months_vorigemaand_20261221 b where m.id = b.id;
+update recurring_invoices r set invoice_day = b.invoice_day, updated_at = now()
+from backup_voor_verbeterplan.recurring_invoices_vorigemaand_20261221 b where r.id = b.id;
+commit;

@@ -60,17 +60,20 @@ export function lastDayOfMonth(ym: string): string {
   return `${y}-${String(m).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-// Factuurdag voor recurring facturen: dag 1, dag 15 of laatste dag van de maand.
-export const INVOICE_DAYS = ['first', 'mid', 'last'] as const
+// Factuurdag voor recurring facturen: dag 1, dag 15, laatste dag van de maand, of de
+// laatste dag van de maand ervoor (21 dec 2026, op vraag: wat op de 1ste stond, staat op
+// de laatste dag van de maand ervoor; de maand van januari wordt zo op 31 december gefactureerd).
+export const INVOICE_DAYS = ['first', 'mid', 'last', 'prev_last'] as const
 export type InvoiceDay = (typeof INVOICE_DAYS)[number]
 export const INVOICE_DAY_LABEL: Record<string, string> = {
-  first: 'Dag 1', mid: 'Dag 15', last: 'Laatste dag van de maand',
+  first: 'Dag 1', mid: 'Dag 15', last: 'Laatste dag van de maand', prev_last: 'Laatste dag van de maand ervoor',
 }
 
 /** Facturatiedatum 'YYYY-MM-DD' voor een maand op basis van de gekozen factuurdag. */
 export function billingDateFor(ym: string, day: string | null | undefined): string {
   if (day === 'first') return `${ym}-01`
   if (day === 'mid') return `${ym}-15`
+  if (day === 'prev_last') return lastDayOfMonth(shiftYM(ym, -1))
   return lastDayOfMonth(ym)
 }
 
