@@ -480,6 +480,7 @@ export async function updateSession(request: NextRequest) {
     path === '/' ||
     path.startsWith('/sign/') ||
     path.startsWith('/offerte/') ||   // publieke offertes (token in de link, eigen controle in de pagina)
+    path.startsWith('/factuur/') ||   // factuur uit de factuurmail: bekijken, downloaden, betalen (persoonlijke link, eigen controle)
     path.startsWith('/rapport/') ||   // auditrapport van NextGenSolutions: kiezen en tekenen (persoonlijke link, eigen controle)
     path.startsWith('/shoot/') ||   // shootplan: bekijken door wie de mail kreeg (persoonlijke link, eigen controle)
     path.startsWith('/document/') ||   // algemene contracten: bekijken en tekenen door de andere partij (persoonlijke link, eigen controle)

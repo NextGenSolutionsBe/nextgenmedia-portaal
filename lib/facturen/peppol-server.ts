@@ -247,3 +247,17 @@ export async function recommandDiagnose(docId?: string | null): Promise<Record<s
   }
   return uit
 }
+
+/** De UBL-xml van een verstuurd document zoals Recommand het via Peppol stuurde. null = niet beschikbaar. */
+export async function recommandXml(docId: string): Promise<string | null> {
+  if (!/^doc_[A-Za-z0-9]{10,40}$/.test(docId) || !isGekoppeld()) return null
+  try {
+    const r = await rc(`/v1/documents/${encodeURIComponent(docId)}`, {}, 10_000)
+    const d = (r.json as { document?: Record<string, unknown> } | null)?.document
+    if (r.status !== 200 || !d) return null
+    const isXml = (v: unknown): v is string => typeof v === 'string' && /^\s*(<\?xml|<([A-Za-z]+:)?(Invoice|CreditNote)\b)/.test(v)
+    if (isXml(d.xml)) return d.xml
+    for (const w of Object.values(d)) if (isXml(w)) return w
+    return null
+  } catch { return null }
+}

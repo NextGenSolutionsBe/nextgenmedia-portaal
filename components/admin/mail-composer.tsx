@@ -53,6 +53,9 @@ export type MailContext =
   // Bellijst (16 dec 2026): een kant-en-klare mail na een gesprek, vanaf het eigen adres. Knop 1 opent een
   // persoonlijke link om een afspraak aan te vragen (aangemaakt bij het versturen), knop 2 de website.
   | { type: 'bellijst'; leadId: string; merk?: 'nextgenmedia' | 'nextgensolutions' | null; soort?: 'terugbellen' | 'afspraak' | 'voorstellen' }
+  // Factuur (21 dec 2026): kant-en-klare mail in de huisstijl van de factuur, met de pdf (en xml van Peppol),
+  // de knop "Bekijk factuur" (persoonlijke link, aangemaakt bij het versturen), de QR-code en de voorwaarden.
+  | { type: 'factuur'; itemId: string; nummer: string; merk: 'nextgenmedia' | 'nextgensolutions' }
 
 /** Resultaat van een gelukte verzending (of van een eerder gelukte, bij dezelfde verzendpoging). */
 export type MailVerstuurd = { id: string | null; verstuurd_op: string | null; al_verstuurd?: boolean }
@@ -124,6 +127,8 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
   const [bel, setBel] = useState<BelCtx | null>(null)
   const [knop2, setKnop2] = useState('')
   const isBel = context.type === 'bellijst'
+  // Factuur: het blok met bedrag en vervaldatum en het betaalblok (QR, IBAN, voorwaarden), opgemaakt door de server.
+  const [factuurBlok, setFactuurBlok] = useState<{ blok: string; naKnop: string } | null>(null)
   // Zonder agenda voor afspraken valt de knop Afspraak aanvragen weg (de server doet hetzelfde).
   const belAgenda = !!bel?.agenda[merk]
   // Contactadres, website en voettekst uit Instellingen → Bedrijven, zodat het voorbeeld de voet toont zoals ze vertrekt.
@@ -191,7 +196,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
     (async () => {
       try {
         // Een meetingmail vertrekt uit de meeting zelf, niet uit een template.
-        const tpl = context.type === 'meeting' || context.type === 'offerte' || context.type === 'algemeen_contract' || context.type === 'shoot' || context.type === 'project' || context.type === 'ngs_workflow' || context.type === 'sparrapport' || context.type === 'ngs_rapport' || context.type === 'bellijst' ? { templates: [] } : await (await fetch('/api/admin/email/templates')).json()
+        const tpl = context.type === 'meeting' || context.type === 'offerte' || context.type === 'algemeen_contract' || context.type === 'shoot' || context.type === 'project' || context.type === 'ngs_workflow' || context.type === 'sparrapport' || context.type === 'ngs_rapport' || context.type === 'bellijst' || context.type === 'factuur' ? { templates: [] } : await (await fetch('/api/admin/email/templates')).json()
         const eigen = (tpl.templates ?? []) as Template[]
         // De ingebouwde template van deze soort tonen zolang er geen eigen versie van bestaat.
         const extra = context.type === 'client' && !eigen.some((t) => t.kind === context.kind) ? ingebouwd(context.kind) : null
@@ -311,6 +316,13 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
           if (!r.ok) throw new Error(j.error || 'Laden mislukt')
           setToEmail(j.aan ?? ''); setSubject(j.onderwerp); setBody(j.tekst); setCtaText(j.knop)
           setCtaLink(`${window.location.origin}/rapport/(persoonlijke link, aangemaakt bij het versturen)`); setMerk('nextgensolutions')
+        } else if (context.type === 'factuur') {
+          const r = await fetch(`/api/admin/invoices/mail?id=${encodeURIComponent(context.itemId)}&nummer=${encodeURIComponent(context.nummer)}&merk=${context.merk}`, { cache: 'no-store' })
+          const j = await r.json()
+          if (!r.ok) throw new Error(j.error || 'Laden mislukt')
+          setToEmail(j.aan ?? ''); setSubject(j.onderwerp); setBody(j.tekst); setCtaText(j.knop)
+          setCtaLink(`${window.location.origin}/factuur/(persoonlijke link, aangemaakt bij het versturen)`); setMerk(context.merk)
+          setFactuurBlok({ blok: j.blokHtml ?? '', naKnop: j.naKnopHtml ?? '' })
         } else if (context.type === 'bellijst') {
           const r = await fetch(`/api/admin/bellijsten?mail=${context.leadId}${context.merk ? `&merk=${context.merk}` : ''}`, { cache: 'no-store' })
           const j = await r.json()
@@ -351,7 +363,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
         } else {
           setToEmail(context.toEmail ?? '')
         }
-      } catch (e) { setError(e instanceof Error && (context.type === 'meeting' || context.type === 'klantaccount' || context.type === 'shoot' || context.type === 'project' || context.type === 'ngs_workflow' || context.type === 'sparrapport' || context.type === 'ngs_rapport' || context.type === 'bellijst') ? e.message : 'Laden mislukt') } finally { setLoadingCtx(false) }
+      } catch (e) { setError(e instanceof Error && (context.type === 'meeting' || context.type === 'klantaccount' || context.type === 'shoot' || context.type === 'project' || context.type === 'ngs_workflow' || context.type === 'sparrapport' || context.type === 'ngs_rapport' || context.type === 'bellijst' || context.type === 'factuur') ? e.message : 'Laden mislukt') } finally { setLoadingCtx(false) }
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -432,7 +444,12 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
     try {
       const tpl = templates.find((t) => t.id === templateId)
       let res: Response
-      if (context.type === 'bellijst') {
+      if (context.type === 'factuur') {
+        res = await fetch('/api/admin/invoices/mail', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: context.itemId, nummer: context.nummer, merk: context.merk, to_email: toEmail, subject, body, cta_text: ctaText || null, verzend_sleutel: sleutel }),
+        })
+      } else if (context.type === 'bellijst') {
         res = await fetch('/api/admin/bellijsten', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -644,7 +661,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
             <div>
               <span className="block text-xs font-medium text-gray-600 mb-1">Huisstijl</span>
               <div className="inline-flex rounded-lg border border-gray-200 p-0.5">
-                {MAIL_MERKEN.filter((m) => !(isBel && bel?.vast) || m === merk).map((m) => (
+                {MAIL_MERKEN.filter((m) => (!(isBel && bel?.vast) || m === merk) && (context.type !== 'factuur' || m === merk)).map((m) => (
                   <button key={m} type="button" onClick={() => kiesMerk(m)}
                     className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs transition-colors ${merk === m ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-50'}`}>
                     <span className="h-2.5 w-2.5 rounded-full border border-black/10" style={{ background: MERK_STIJL[m].kleur }} />{MERK_STIJL[m].naam}
@@ -675,13 +692,14 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
             ) : (
             <div className="grid grid-cols-2 gap-2">
               <div><label className="block text-xs font-medium text-gray-600 mb-1">Knop-tekst</label><input className={inp} value={ctaText} onChange={(e) => setCtaText(e.target.value)} placeholder="Bv. Bekijken" /></div>
-              <div><label className="block text-xs font-medium text-gray-600 mb-1">Knop-link</label><input className={`${inp} ${context.type === 'offerte' || context.type === 'algemeen_contract' || isShoot ? 'bg-gray-50 text-gray-500' : ''}`} value={ctaLink} onChange={(e) => setCtaLink(e.target.value)} readOnly={context.type === 'offerte' || context.type === 'algemeen_contract' || isShoot} title={context.type === 'offerte' ? 'De knop opent altijd de offerte' : context.type === 'algemeen_contract' ? 'Elke ontvanger krijgt een eigen link (30 dagen geldig)' : isShoot ? 'Elke ontvanger krijgt een eigen link naar het shootplan (geldig tot twee weken na de shoot)' : undefined} placeholder="https://…" /></div>
+              <div><label className="block text-xs font-medium text-gray-600 mb-1">Knop-link</label><input className={`${inp} ${context.type === 'offerte' || context.type === 'algemeen_contract' || context.type === 'factuur' || isShoot ? 'bg-gray-50 text-gray-500' : ''}`} value={ctaLink} onChange={(e) => setCtaLink(e.target.value)} readOnly={context.type === 'offerte' || context.type === 'algemeen_contract' || context.type === 'factuur' || isShoot} title={context.type === 'offerte' ? 'De knop opent altijd de offerte' : context.type === 'algemeen_contract' ? 'Elke ontvanger krijgt een eigen link (30 dagen geldig)' : isShoot ? 'Elke ontvanger krijgt een eigen link naar het shootplan (geldig tot twee weken na de shoot)' : undefined} placeholder="https://…" /></div>
             </div>
             )}
             {/* Preview */}
             <MailVoorbeeld ngm={stijl.naam === MERK_STIJL.nextgenmedia.naam} stijl={stijl} body={body} handtekening={handtekening}
               knop={isBel ? (belAgenda && ctaText ? ctaText : knop2 || null) : ctaText && ctaLink ? ctaText : null}
-              knop2={isBel && belAgenda && ctaText && knop2 ? knop2 : null} />
+              knop2={isBel && belAgenda && ctaText && knop2 ? knop2 : null}
+              blok={context.type === 'factuur' ? factuurBlok?.blok ?? null : null} naKnop={context.type === 'factuur' ? factuurBlok?.naKnop ?? null : null} />
             {error && <div className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{error}</div>}
           </div>
           {/* De verzendknop staat altijd onderaan in beeld, groot en duidelijk (9 dec 2026). */}
@@ -723,7 +741,14 @@ const CONTRACT_KNOP = 'Bekijken'
  * Voorbeeld zoals de mail vertrekt (lib/email-html.ts). NextGenMedia: kop in woud met het
  * logo, tekst in woud, knop in zonnegeel en voet in woud met de baseline. NextGenSolutions: blauw.
  */
-function MailVoorbeeld({ ngm, stijl, body: tekst, knop, knop2 = null, handtekening = null }: { ngm: boolean; stijl: (typeof MERK_STIJL)[MailMerk]; body: string; knop: string | null; knop2?: string | null; handtekening?: Handtekening | null }) {
+function MailVoorbeeld({ ngm, stijl, body: tekst, knop, knop2 = null, handtekening = null, blok = null, naKnop = null }: {
+  ngm: boolean; stijl: (typeof MERK_STIJL)[MailMerk]; body: string; knop: string | null; knop2?: string | null; handtekening?: Handtekening | null
+  /** Eigen HTML van de server (factuurmail: bedrag en vervaldatum boven de knop, betalen en voorwaarden eronder). */
+  blok?: string | null; naKnop?: string | null
+}) {
+  // Vaste opmaak uit lib/facturen/factuur-mail.ts, alle waarden ge-escaped door de server.
+  const blokEl = blok ? <div className="mt-2" style={{ zoom: 0.85 }} dangerouslySetInnerHTML={{ __html: blok }} /> : null
+  const naKnopEl = naKnop ? <div className="mt-2" style={{ zoom: 0.85 }} dangerouslySetInnerHTML={{ __html: naKnop }} /> : null
   // Met een handtekening: de afsluiter uit de tekst, de groet opent de handtekening onder de knoppen (zoals lib/email-html.ts).
   const split = handtekening ? splitsAfsluiter(tekst) : null
   const body = split ? split.tekst : tekst
@@ -740,8 +765,10 @@ function MailVoorbeeld({ ngm, stijl, body: tekst, knop, knop2 = null, handtekeni
       </div>
       <div className="p-3 bg-white">
         <div className="text-xs whitespace-pre-wrap" style={{ color: NGM.woud }}>{body || '—'}</div>
+        {blokEl}
         {knop && <span className="inline-block mt-2 rounded-full px-4 py-1.5 text-xs font-bold" style={{ background: NGM.zonnegeel, color: NGM.woud }}>{knop}</span>}
         {knop2 && <><br /><span className="inline-block mt-1.5 rounded-full px-4 py-1 text-xs font-bold border-2" style={{ borderColor: NGM.woud, color: NGM.woud }}>{knop2}</span></>}
+        {naKnopEl}
         {onder}
       </div>
       <div className="px-3 py-2 text-[10px] leading-relaxed" style={{ background: NGM.woud, color: NGM.mos }}>
@@ -761,8 +788,10 @@ function MailVoorbeeld({ ngm, stijl, body: tekst, knop, knop2 = null, handtekeni
       </div>
       <div className="p-3 bg-white">
         <div className="text-xs whitespace-pre-wrap" style={{ color: NGS.inkt }}>{body || '—'}</div>
+        {blokEl}
         {knop && <span className="inline-block mt-2 rounded-full px-4 py-1.5 text-xs font-semibold text-white" style={{ background: NGS.blauw }}>{knop} →</span>}
         {knop2 && <><br /><span className="inline-block mt-1.5 rounded-full px-4 py-1.5 text-xs font-semibold border bg-white" style={{ borderColor: NGS.lijn, color: NGS.inkt }}>{knop2}</span></>}
+        {naKnopEl}
         {onder}
       </div>
       <div className="px-3 py-2 text-[10px] leading-relaxed border-t" style={{ color: NGS.tekst, borderColor: NGS.lijn }}>
