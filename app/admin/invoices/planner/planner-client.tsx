@@ -28,6 +28,7 @@ import { vindDubbels, kandidaatVan } from '@/lib/facturatie/dubbels'
 import { useGeenDubbel, DubbelBadge, type DubbelRegel } from '../dubbel'
 import { DatumMenu } from '../datum-snel'
 import { SamenvoegBalk, SamenvoegVenster } from './samenvoegen'
+import { PeppolTellerKaart } from './peppol-teller'
 
 /**
  * Facturen = interne facturatieplanner en communicatietool. Het team geeft aan
@@ -340,6 +341,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
           )}
         </section>
         <div className="flex flex-col gap-2 w-full sm:w-auto sm:min-w-[230px]">
+          <PeppolTellerKaart maand={ym} versie={versie} />
           <button type="button" onClick={() => setRonde(vandaagTe)} className="btn-secondary !rounded-2xl text-sm justify-start px-4 py-3 flex-1" title="Alle items t.e.m. vandaag, achterstallige inbegrepen, één voor één afwerken">
             <Play className="h-4 w-4" />Facturatieronde starten{vandaagTe.length ? ` (${vandaagTe.length})` : ''}
           </button>
