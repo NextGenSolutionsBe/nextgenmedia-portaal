@@ -1,10 +1,10 @@
 'use client'
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { CalendarClock } from 'lucide-react'
+import { CalendarClock, ChevronLeft, ChevronRight } from 'lucide-react'
 import { NaarBody } from '@/components/admin/naar-body'
-import { datumLang, isDatum } from '@/lib/facturatie/planner-model'
-import { snelleDatums } from '@/lib/facturatie/verplaatsen'
+import { DAGEN_KORT, datumLang, isDatum, maandNaam, shiftYM, vandaagBrussel, ymVan } from '@/lib/facturatie/planner-model'
+import { maandRaster, snelleDatums } from '@/lib/facturatie/verplaatsen'
 
 /**
  * De geplande facturatiedatum snel aanpassen: vandaag, morgen, volgende week,
@@ -30,34 +30,91 @@ export function SnelleDatumKnoppen({ huidig, vandaag, onKies, bezig }: { huidig:
   )
 }
 
-/** Een datum die je wil bewaren: volledig ingevuld en een redelijk jaar (niet "0202" halverwege het typen). */
-const bruikbaar = (d: string): boolean => isDatum(d) && Number(d.slice(0, 4)) >= 2000 && Number(d.slice(0, 4)) <= 2100
-
 /**
- * Enkel de datum (10 dec 2026, op vraag): één datumveld, aanpassen = meteen
- * bewaard. Kiezen in de kalender bewaart na een halve seconde, typen zodra de
- * datum volledig is; Enter of het veld verlaten bewaart meteen.
+ * Enkel de datum (10 dec 2026, op vraag): één veld, een dag kiezen = meteen
+ * bewaard. Sinds 21 dec 2026 een eigen kalendertje in plaats van dat van de
+ * browser: dat viel in het smalle detailvenster over het factuurnummer en
+ * rechts buiten beeld. Dit staat in <body> (NaarBody) en blijft altijd binnen
+ * het scherm (rechts uitgelijnd met het veld, boven als er onderaan geen plaats is).
  */
 export function DatumVeld({ huidig, onKies, bezig }: { huidig: string; onKies: (d: string) => void; bezig?: boolean }) {
-  const [waarde, setWaarde] = useState(huidig)
-  const wacht = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => setWaarde(huidig), [huidig])
-  useEffect(() => () => { if (wacht.current) clearTimeout(wacht.current) }, [])
-  const bewaar = (d: string) => {
-    if (wacht.current) { clearTimeout(wacht.current); wacht.current = null }
-    if (bruikbaar(d) && d !== huidig) onKies(d)
+  const [open, setOpen] = useState(false)
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
+  const [maand, setMaand] = useState(() => ymVan(isDatum(huidig) ? huidig : vandaagBrussel()))
+  const knop = useRef<HTMLButtonElement>(null)
+  const vandaag = vandaagBrussel()
+
+  useEffect(() => {
+    if (!open) return
+    const toets = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); knop.current?.focus() } }
+    const weg = () => setOpen(false)
+    window.addEventListener('keydown', toets)
+    window.addEventListener('resize', weg)
+    // Scrollt het venster eronder, dan klopt de plek niet meer: dicht.
+    const scroll = (e: Event) => { if (!(e.target instanceof Node && document.getElementById('datumveld-kalender')?.contains(e.target))) setOpen(false) }
+    window.addEventListener('scroll', scroll, true)
+    return () => { window.removeEventListener('keydown', toets); window.removeEventListener('resize', weg); window.removeEventListener('scroll', scroll, true) }
+  }, [open])
+
+  const openen = () => {
+    const r = knop.current?.getBoundingClientRect()
+    if (!r) return
+    const breed = Math.min(296, window.innerWidth - 16)
+    const hoog = 330
+    const top = r.bottom + 6 + hoog > window.innerHeight ? Math.max(8, r.top - hoog - 6) : r.bottom + 6
+    // Rechts uitgelijnd met het veld, nooit buiten het scherm.
+    const left = Math.max(8, Math.min(r.right - breed, window.innerWidth - breed - 8))
+    setMaand(ymVan(isDatum(huidig) ? huidig : vandaag))
+    setPos({ top, left })
+    setOpen(true)
   }
+  const kies = (d: string) => {
+    setOpen(false)
+    if (isDatum(d) && d !== huidig) onKies(d)
+  }
+
   return (
-    <input type="date" value={waarde} disabled={bezig} aria-label="Factuurdatum"
-      onChange={(e) => {
-        const d = e.target.value
-        setWaarde(d)
-        if (wacht.current) clearTimeout(wacht.current)
-        if (bruikbaar(d) && d !== huidig) wacht.current = setTimeout(() => bewaar(d), 600)
-      }}
-      onBlur={() => bewaar(waarde)}
-      onKeyDown={(e) => { if (e.key === 'Enter') bewaar(waarde) }}
-      className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-base font-semibold text-gray-900 tabular-nums" />
+    <>
+      <button ref={knop} type="button" disabled={bezig} onClick={() => (open ? setOpen(false) : openen())}
+        aria-haspopup="dialog" aria-expanded={open} aria-label={`Factuurdatum: ${isDatum(huidig) ? datumLang(huidig) : 'geen'}. Klik om te wijzigen.`}
+        className="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-semibold text-gray-900 tabular-nums hover:border-gray-900 disabled:opacity-50">
+        <CalendarClock className="h-4 w-4 text-gray-500" />
+        {isDatum(huidig) ? datumLang(huidig) : 'Kies een datum'}
+      </button>
+      {open && pos && (
+        <NaarBody>
+          <div onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>
+            <div className="fixed inset-0 z-[70]" onClick={() => setOpen(false)} aria-hidden />
+            <div id="datumveld-kalender" role="dialog" aria-label="Factuurdatum kiezen"
+              className="fixed z-[71] w-[min(296px,calc(100vw-16px))] rounded-xl border border-gray-200 bg-white p-3 shadow-xl"
+              style={{ top: pos.top, left: pos.left }}>
+              <div className="flex items-center justify-between mb-2">
+                <button type="button" onClick={() => setMaand((m) => shiftYM(m, -1))} className="rounded-lg p-1.5 text-gray-600 hover:bg-gray-100" aria-label="Vorige maand"><ChevronLeft className="h-4 w-4" /></button>
+                <span className="text-sm font-semibold text-gray-900 capitalize">{maandNaam(maand)}</span>
+                <button type="button" onClick={() => setMaand((m) => shiftYM(m, 1))} className="rounded-lg p-1.5 text-gray-600 hover:bg-gray-100" aria-label="Volgende maand"><ChevronRight className="h-4 w-4" /></button>
+              </div>
+              <div className="grid grid-cols-7 gap-0.5 text-center">
+                {DAGEN_KORT.map((d) => <div key={d} className="label-mono text-[10px] text-gray-400 py-1">{d}</div>)}
+                {maandRaster(maand).map((d) => {
+                  const gekozen = d === huidig
+                  const deze = ymVan(d) === maand
+                  return (
+                    <button key={d} type="button" onClick={() => kies(d)} aria-label={datumLang(d)} aria-pressed={gekozen}
+                      className={`h-9 rounded-lg text-sm tabular-nums ${gekozen ? 'bg-gray-900 text-white font-semibold' : d === vandaag ? 'ring-1 ring-gray-900 text-gray-900 font-semibold hover:bg-gray-100' : deze ? 'text-gray-900 hover:bg-gray-100' : 'text-gray-300 hover:bg-gray-50'}`}>
+                      {Number(d.slice(8, 10))}
+                    </button>
+                  )
+                })}
+              </div>
+              <div className="mt-2 flex items-center justify-between border-t border-gray-100 pt-2 text-xs">
+                <button type="button" onClick={() => setMaand(ymVan(vandaag))} className="text-gray-600 underline">Naar deze maand</button>
+                <button type="button" onClick={() => setOpen(false)} className="text-gray-600 underline">Sluiten</button>
+              </div>
+            </div>
+          </div>
+        </NaarBody>
+      )}
+    </>
   )
 }
 

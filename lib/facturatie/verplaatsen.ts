@@ -19,6 +19,16 @@ export function snelleDatums(vandaag: string): SnelleDatum[] {
   ]
 }
 
+/**
+ * De dagen van een maand als raster voor een kalendertje: 6 weken van maandag
+ * tot zondag (42 dagen), dus met de laatste dagen van de vorige maand ervoor en
+ * de eerste van de volgende erna. Altijd even hoog, zodat het niet verspringt.
+ */
+export function maandRaster(ym: string): string[] {
+  const start = weekStart(maandStart(ym))
+  return Array.from({ length: 42 }, (_, i) => plusDagen(start, i))
+}
+
 /** Korte uitleg bij een snelle keuze: "ma 7 december 2026". */
 export const snelleUitleg = (d: string): string => datumLang(d)
 
