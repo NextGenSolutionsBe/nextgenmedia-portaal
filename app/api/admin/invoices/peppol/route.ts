@@ -1,3 +1,4 @@
+import { peppolTeller, type PeppolTelRij } from '@/lib/facturen/peppol-teller'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
@@ -44,6 +45,19 @@ export async function GET(req: NextRequest) {
   try {
     if (!(await magIk('invoices', 'bekijken'))) return NextResponse.json({ error: 'Je mag facturen niet bekijken.' }, { status: 403 })
     const admin = createAdminSupabaseClient()
+    // Teller: hoeveel facturen deze maand via Peppol vertrokken (Recommand laat er 25 per maand toe).
+    const teller = req.nextUrl.searchParams.get('teller')
+    if (teller !== null) {
+      if (!/^\d{4}-\d{2}$/.test(teller)) return NextResponse.json({ error: 'Ongeldige maand' }, { status: 400 })
+      const [y, m] = teller.split('-').map(Number)
+      // Ruim rond de maand lezen (tijdzone), de maand zelf telt peppolTeller in Belgische tijd.
+      const van = new Date(Date.UTC(y, m - 1, 1) - 2 * 86_400_000).toISOString()
+      const tot = new Date(Date.UTC(y, m, 1) + 2 * 86_400_000).toISOString()
+      const { data, error } = await admin.from('factuur_peppol').select('status, verstuurd_op, created_at')
+        .in('status', ['bezig', 'verstuurd']).gte('created_at', van).lt('created_at', tot)
+      if (error) throw new Error(error.message)
+      return NextResponse.json(peppolTeller((data ?? []) as PeppolTelRij[], teller))
+    }
     const id = req.nextUrl.searchParams.get('id') ?? ''
     const v = await bereidFactuur(admin, { id })
     if (!isVoorbereid(v)) return NextResponse.json(v.body, { status: v.status })
