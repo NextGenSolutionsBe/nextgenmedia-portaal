@@ -11284,7 +11284,8 @@ begin
   select count(*) into n from public.invoices i
    where i.id = any(p_andere)
      and i.client_id is not distinct from h.client_id
-     and i.contract_id is not distinct from h.contract_id
+     -- Over contracten heen mag (21 dec 2026); een factuur zonder contract nooit op een factuur met een contract.
+     and (h.contract_id is null or i.contract_id is not null)
      and coalesce(i.bedrijf, '') = coalesce(h.bedrijf, '')
      and coalesce(i.status, '') not in ('verstuurd', 'gefactureerd', 'betaald', 'geannuleerd', 'gecrediteerd')
      and i.gebundeld_in is null and i.wacht_op is null
@@ -11304,8 +11305,8 @@ begin
     artikel, eenheid, korting_pct, is_extra, korting_eur, contract_id, service_slug, bedrijf, dienst, gebundeld_uit)
   select p_hoofd, null, volg + row_number() over (order by array_position(p_andere, l.invoice_id), l.volgnr, l.created_at),
     l.omschrijving, l.aantal, l.prijs_excl, l.btw_pct, l.classificatie, l.opmerking,
-    l.artikel, l.eenheid, l.korting_pct, l.is_extra, l.korting_eur, l.contract_id, l.service_slug, l.bedrijf, l.dienst, l.invoice_id
-  from public.invoice_lines l where l.invoice_id = any(p_andere);
+    l.artikel, l.eenheid, l.korting_pct, l.is_extra, l.korting_eur, coalesce(l.contract_id, src.contract_id), l.service_slug, l.bedrijf, l.dienst, l.invoice_id
+  from public.invoice_lines l join public.invoices src on src.id = l.invoice_id where l.invoice_id = any(p_andere);
   get diagnostics toegevoegd = row_count;
 
   update public.invoices set

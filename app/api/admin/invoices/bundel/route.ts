@@ -5,18 +5,20 @@ import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { BundelFout, bundel, bundelStand, ontbundel } from '@/lib/facturen/bundel-server'
+import { BundelFout, bundel, bundelStand, ontbundel, samenvoegen } from '@/lib/facturen/bundel-server'
 
 export const dynamic = 'force-dynamic'
 
 /**
- * Facturen bundelen: meerdere facturen van dezelfde klant (zelfde contract en
- * bedrijf) samen op één factuur. De andere facturen gaan op geannuleerd met een
- * verwijzing; er wordt nooit een factuur verwijderd en terug apart kan zolang de
- * hoofdfactuur bij Te factureren staat.
- *  GET ?id=<invoice>                       → wat er bij kan en wat er al in zit
- *  POST { hoofd, andere[], titel }         → bundelen
- *  POST { actie: 'ontbundel', hoofd }      → terug apart
+ * Facturen bundelen: meerdere facturen van dezelfde klant (en hetzelfde bedrijf,
+ * ook over contracten heen) samen op één factuur. Elke regel houdt zijn contract,
+ * dus de aflettering per contract blijft juist. De andere facturen gaan op
+ * geannuleerd met een verwijzing; er wordt nooit een factuur verwijderd en terug
+ * apart kan zolang de hoofdfactuur bij Te factureren staat.
+ *  GET ?id=<invoice>                          → wat er bij kan en wat er al in zit
+ *  POST { hoofd, andere[], titel }            → bundelen
+ *  POST { actie: 'ontbundel', hoofd }         → terug apart
+ *  POST { actie: 'samenvoegen', ids[], titel } → de gekozen facturen uit de lijst samen
  */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -37,7 +39,17 @@ async function postHandler(req: NextRequest) {
   try {
     const actor = await magIk('invoices', 'aanpassen')
     if (!actor) return NextResponse.json({ error: 'Je mag facturen niet aanpassen.' }, { status: 403 })
-    const b = (await req.json().catch(() => ({}))) as { actie?: unknown; hoofd?: unknown; andere?: unknown; titel?: unknown }
+    const b = (await req.json().catch(() => ({}))) as { actie?: unknown; hoofd?: unknown; andere?: unknown; titel?: unknown; ids?: unknown }
+    if (b.actie === 'samenvoegen') {
+      const ids = Array.isArray(b.ids) ? b.ids.map(String).filter((x) => UUID.test(x)) : []
+      const admin = createAdminSupabaseClient()
+      const u = await samenvoegen(admin, { ids, titel: typeof b.titel === 'string' ? b.titel : null, door: actor.email ?? null })
+      const meta = requestMeta(req)
+      await logAudit({ action: 'invoice.gebundeld', entityType: 'invoice', entityId: u.hoofd, summary: `${u.facturen} facturen samengevoegd tot één factuur (${u.regels} regels erbij, € ${u.totaal.toFixed(2)} excl. btw)`, actorUserId: actor.userId, actorEmail: actor.email, actorRole: 'staff', metadata: { ids }, ip: meta.ip, userAgent: meta.userAgent }).catch(() => {})
+      const { data: inv } = await admin.from('invoices').select('client_id, contract_id').eq('id', u.hoofd).maybeSingle()
+      ververs(inv)
+      return NextResponse.json({ ok: true, ...u })
+    }
     const hoofd = String(b.hoofd ?? '')
     if (!UUID.test(hoofd)) return NextResponse.json({ error: 'Ongeldige factuur' }, { status: 400 })
     const admin = createAdminSupabaseClient()

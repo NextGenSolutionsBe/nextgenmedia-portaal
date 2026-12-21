@@ -142,9 +142,13 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
   const telling = useMemo(() => {
     const t: Partial<Record<AflStatus, number>> = {}
     // Een oude status betaald telt gewoon bij gefactureerd (één teller).
-    for (const i of afl?.items ?? []) { const k: AflStatus = i.status === 'betaald' ? 'verstuurd' : i.status; t[k] = (t[k] ?? 0) + 1 }
+    for (const i of afl?.items ?? []) { if (i.samengevoegdIn) continue; const k: AflStatus = i.status === 'betaald' ? 'verstuurd' : i.status; t[k] = (t[k] ?? 0) + 1 }
     return t
   }, [afl])
+  // Samengevoegde facturen: ze tellen via de factuur waar ze in zitten (die toont welke er in zitten).
+  const samengevoegd = (afl?.items ?? []).filter((i) => i.samengevoegdIn)
+  const bevat = (invoiceId: string | null) => (invoiceId ? samengevoegd.filter((x) => x.samengevoegdIn === invoiceId) : [])
+  const zitIn = (id: string | null | undefined) => (id ? (afl?.items ?? []).find((x) => x.invoice_id === id) ?? null : null)
   const actieveWijzigingen = (afl?.wijzigingen ?? []).filter((x) => !x.verwijderd_op)
   const verwijderdeWijzigingen = (afl?.wijzigingen ?? []).filter((x) => x.verwijderd_op)
   const regelsVan = (invoiceId: string | null) => (data?.regels ?? []).filter((r) => r.invoice_id === invoiceId)
@@ -320,7 +324,8 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
             {(['te_factureren', 'verstuurd', 'gecrediteerd', 'geannuleerd'] as AflStatus[]).filter((s) => telling[s]).map((s) => (
               <span key={s} className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-medium ${STATUS_CLS[s]}`}>{telling[s]} {AFL_STATUS_LABEL[s].toLowerCase()}</span>
             ))}
-            {verborgen > 0 && <label className="flex items-center gap-1.5 cursor-pointer text-gray-500 ml-auto"><input type="checkbox" checked={toonAfgesloten} onChange={(e) => setToonAfgesloten(e.target.checked)} />Toon geannuleerd en gecrediteerd ({verborgen})</label>}
+            {samengevoegd.length > 0 && <span className="inline-flex rounded-full border border-blue-200 bg-blue-50 text-blue-900 px-2 py-0.5 text-[10px] font-medium">{samengevoegd.length} samengevoegd</span>}
+            {verborgen > 0 && <label className="flex items-center gap-1.5 cursor-pointer text-gray-500 ml-auto"><input type="checkbox" checked={toonAfgesloten} onChange={(e) => setToonAfgesloten(e.target.checked)} />Toon {samengevoegd.length ? 'samengevoegd, ' : ''}geannuleerd en gecrediteerd ({verborgen})</label>}
           </div>
           {items.length === 0 ? (
             <p className="text-sm text-gray-400">{afl.items.length === 0 ? 'Nog geen facturen gekoppeld.' : 'Alle gekoppelde facturen zijn geannuleerd of gecrediteerd.'}</p>
@@ -347,7 +352,14 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
                               {i.creditnota && <span className="rounded-full border border-red-300 bg-red-50 text-red-800 px-1.5 text-[10px]">Creditnota</span>}
                               {i.verdelingOnbekend && <span className="rounded-full border border-red-300 bg-red-50 text-red-800 px-1.5 text-[10px]">Verdeling controleren</span>}
                               {i.gedeeld && <span className="rounded-full border border-gray-300 bg-gray-50 text-gray-700 px-1.5 text-[10px]">Verdeeld over contracten</span>}
+                              {bevat(i.invoice_id).length > 0 && <span className="rounded-full border border-blue-200 bg-blue-50 text-blue-900 px-1.5 text-[10px]">Samengevoegde factuur</span>}
                             </div>
+                            {bevat(i.invoice_id).length > 0 && (
+                              <div className="text-[10.5px] text-gray-500 mt-0.5 whitespace-normal">Bevat: {bevat(i.invoice_id).map((x) => x.omschrijving ?? 'factuur').join(', ')}</div>
+                            )}
+                            {i.samengevoegdIn && (() => { const b = zitIn(i.samengevoegdIn); return (
+                              <div className="text-[10.5px] text-blue-900 mt-0.5 whitespace-normal">Zit in {b ? <>“{b.omschrijving ?? 'factuur'}” ({d(b.datum)}, {AFL_STATUS_LABEL[b.status].toLowerCase()})</> : 'een andere factuur'} en telt via die factuur.</div>
+                            ) })()}
                           </td>
                           <td className="px-2 py-2 whitespace-nowrap">{d(i.datum)}</td>
                           <td className="px-2 py-2 whitespace-nowrap text-gray-600">{i.referentie ?? '—'}</td>
@@ -356,7 +368,9 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
                             {i.extraCent !== 0 && <div className="text-[10px] text-gray-500">waarvan extra {eur(i.extraCent)}</div>}
                           </td>
                           <td className="px-2 py-2 text-right tabular-nums text-gray-600">{k && k.aantal ? <>{eur(k.kostenCent)}{k.zonderPrijs ? <div className="text-[10px] text-amber-700">{k.zonderPrijs} zonder prijs</div> : null}</> : '—'}</td>
-                          <td className="px-2 py-2"><span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-medium whitespace-nowrap ${STATUS_CLS[i.status]}`}>{AFL_STATUS_LABEL[i.status]}</span></td>
+                          <td className="px-2 py-2">{i.samengevoegdIn
+                            ? <span className="inline-flex rounded-full border px-2 py-0.5 text-[10px] font-medium whitespace-nowrap bg-blue-50 text-blue-900 border-blue-200">Samengevoegd</span>
+                            : <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-medium whitespace-nowrap ${STATUS_CLS[i.status]}`}>{AFL_STATUS_LABEL[i.status]}</span>}</td>
                           <td className="px-2 py-2 text-right whitespace-nowrap">
                             {i.invoice_id
                               ? <button type="button" className={`${knop} bg-white border-gray-200`} onClick={() => setFactuurId(i.invoice_id)}><Pencil className="h-3 w-3" />Bekijken</button>

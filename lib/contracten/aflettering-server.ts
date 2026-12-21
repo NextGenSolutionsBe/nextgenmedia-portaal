@@ -23,7 +23,7 @@ export type ContractAflettering = {
   winst: ContractWinst
 }
 
-const FACTUUR_VELDEN = 'id, contract_id, invoice_date, description, status, amount_excl, amount_incl, contract_bedrag_excl, betaalstatus, betaald_bedrag, extern_factuurnummer, reference, kind'
+const FACTUUR_VELDEN = 'id, contract_id, invoice_date, description, status, amount_excl, amount_incl, contract_bedrag_excl, betaalstatus, betaald_bedrag, extern_factuurnummer, reference, kind, gebundeld_in'
 const brusselsMaand = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7)
 
 const stukken = <T,>(a: T[], n = 150): T[][] => { const uit: T[][] = []; for (let i = 0; i < a.length; i += n) uit.push(a.slice(i, i + n)); return uit }

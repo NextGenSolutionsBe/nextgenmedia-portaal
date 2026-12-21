@@ -5,7 +5,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { bundelFout, bundelTitel, bundelTotalen, isOpen, standaardMee, waaromNietBundelen, type BundelFactuur } from '../lib/facturen/bundel'
+import { bundelFout, bundelTitel, bundelTotalen, isOpen, kiesHoofd, samenvoegTitel, standaardMee, waaromNietBundelen, waaromNietSamen, type BundelFactuur } from '../lib/facturen/bundel'
+import { berekenAflettering, itemUitFactuur, type RuweRegel } from '../lib/contracten/aflettering'
 import { nieuweRegel } from '../lib/facturen/regels'
 import { bouwFactuur, referenties } from '../lib/facturen/factuur-document'
 import { kiesPeppolBijlagen, peppolMime, recommandFactuur, PEPPOL_BIJLAGEN_MAX } from '../lib/facturen/peppol'
@@ -18,13 +19,17 @@ const f = (deel: Partial<BundelFactuur> = {}): BundelFactuur => ({
   invoice_date: '2026-12-31', description: 'Pagina’s', amount_excl: 700, ...deel,
 })
 
-test('bundelen: enkel dezelfde klant, hetzelfde contract en bedrijf, en open', () => {
+test('bundelen: enkel dezelfde klant en hetzelfde bedrijf, en open (contract mag verschillen sinds 21 dec 2026)', () => {
   const h = f({ id: 'h' })
   assert.equal(waaromNietBundelen(h, f({ id: 'x' })), null)
   assert.equal(waaromNietBundelen(h, f({ id: 'h' })), 'Dat is de factuur zelf.')
   assert.equal(waaromNietBundelen(h, f({ id: 'x', client_id: 'k2' })), 'Andere klant.')
-  assert.equal(waaromNietBundelen(h, f({ id: 'x', contract_id: 'c2' })), 'Ander contract.')
-  assert.equal(waaromNietBundelen(h, f({ id: 'x', contract_id: null })), 'Ander contract.')
+  // Op vraag (21 dec 2026): een ander contract mag erbij, elke regel houdt zijn contract.
+  assert.equal(waaromNietBundelen(h, f({ id: 'x', contract_id: 'c2' })), null)
+  // Een factuur zonder contract nooit op een factuur met een contract (ze zou bij dat contract tellen).
+  assert.equal(waaromNietBundelen(h, f({ id: 'x', contract_id: null })), 'Hangt aan geen contract.')
+  // Omgekeerd wel: de regels met een contract dragen dat contract mee.
+  assert.equal(waaromNietBundelen(f({ id: 'h', contract_id: null }), f({ id: 'x', contract_id: 'c2' })), null)
   assert.equal(waaromNietBundelen(h, f({ id: 'x', bedrijf: 'nextgensolutions' })), 'Ander bedrijf.')
   assert.equal(waaromNietBundelen(h, f({ id: 'x', gebundeld_in: 'z' })), 'Zit al in een andere factuur.')
   assert.equal(waaromNietBundelen(h, f({ id: 'x', wacht_op: 'branding_oplevering' })), 'Wacht nog op een oplevering.')
@@ -126,4 +131,42 @@ test('verkoopadres van Clearfacts: standaard dat van de BV, leeg = uit, enkel cl
   const hoofd = valideerFacturatie({ ...basis, clearfacts_verkoop: ' Verkoop-1@Kantoor.ClearFacts.be ' })
   assert.ok(hoofd.ok && hoofd.waarde.clearfacts_verkoop === 'verkoop-1@kantoor.clearfacts.be')
   assert.equal(valideerFacturatie({ ...basis, clearfacts_verkoop: 'boekhouding@gmail.com' }).ok, false)
+})
+
+test('samenvoegen uit de lijst: één klant en één bedrijf, de juiste hoofdfactuur en een titel', () => {
+  assert.equal(waaromNietSamen([f()]), 'Duid minstens twee facturen aan.')
+  assert.equal(waaromNietSamen([f({ id: 'a' }), f({ id: 'b', client_id: 'k2' })]), 'Enkel facturen van dezelfde klant.')
+  assert.equal(waaromNietSamen([f({ id: 'a' }), f({ id: 'b', bedrijf: 'nextgensolutions' })]), 'Enkel facturen van hetzelfde bedrijf.')
+  assert.equal(waaromNietSamen([f({ id: 'a', client_id: null }), f({ id: 'b', client_id: null })]), 'Enkel facturen van dezelfde klant.')
+  assert.equal(waaromNietSamen([f({ id: 'a', contract_id: 'c1' }), f({ id: 'b', contract_id: 'c2' }), f({ id: 'c', contract_id: 'c3' })]), null)
+  assert.equal(waaromNietSamen(Array.from({ length: 41 }, (_, i) => f({ id: `x${i}` }))), 'Hoogstens 40 facturen tegelijk.')
+  // Vroegste datum wordt de hoofdfactuur; bij gelijke datum de eerste in de keuze.
+  assert.equal(kiesHoofd([f({ id: 'a', invoice_date: '2027-01-31' }), f({ id: 'b', invoice_date: '2026-12-31' })])!.id, 'b')
+  assert.equal(kiesHoofd([f({ id: 'a' }), f({ id: 'b' })])!.id, 'a')
+  // Gemengd met en zonder contract: de factuur zonder contract wordt de hoofdfactuur.
+  assert.equal(kiesHoofd([f({ id: 'a', invoice_date: '2026-12-01' }), f({ id: 'b', contract_id: null, invoice_date: '2026-12-31' })])!.id, 'b')
+  // Titel: één contract = de titel van het contract, meerdere = Facturatie <maand>.
+  assert.equal(samenvoegTitel(['Social media', 'Social media'], { invoice_date: '2026-12-31', description: 'x' }), 'Social media')
+  assert.equal(samenvoegTitel(['Social media', 'Advertising'], { invoice_date: '2026-12-31', description: 'x' }), 'Facturatie december 2026')
+  assert.equal(samenvoegTitel(['Social media', null], { invoice_date: '2027-01-31', description: 'x' }), 'Facturatie januari 2027')
+})
+
+test('samenvoegen over contracten: elk contract telt enkel zijn eigen regels, nooit dubbel', () => {
+  const regel = (id: string, invoice_id: string, contract_id: string | null, prijs: number): RuweRegel => ({ id, invoice_id, recurring_id: null, contract_id, aantal: 1, prijs_excl: prijs, btw_pct: 21, korting_pct: 0, korting_eur: 0, is_extra: false })
+  // Hoofdfactuur van contract A (eigen regel zonder contract_id = van A) met de gekopieerde regel van contract B.
+  const bundel = { id: 'H', contract_id: 'A', invoice_date: '2026-12-31', description: 'Facturatie december 2026', status: 'verstuurd', amount_excl: 1679, contract_bedrag_excl: 1679, gebundeld_in: null }
+  // De oorspronkelijke factuur van B: geannuleerd met een verwijzing.
+  const bron = { id: 'B1', contract_id: 'B', invoice_date: '2026-12-31', description: 'Beheer Meta-advertenties', status: 'geannuleerd', amount_excl: 700, contract_bedrag_excl: null, gebundeld_in: 'H' }
+  const regels = [regel('r1', 'H', null, 979), regel('r2', 'H', 'B', 700), regel('r3', 'B1', null, 700)]
+  const a = itemUitFactuur(bundel, regels, 'A')!
+  const b = itemUitFactuur(bundel, regels, 'B')!
+  assert.equal(a.contractCent, 97900); assert.equal(a.gedeeld, true); assert.equal(a.status, 'verstuurd')
+  assert.equal(b.contractCent, 70000); assert.equal(b.gedeeld, true); assert.equal(b.status, 'verstuurd')
+  const oud = itemUitFactuur(bron, regels, 'B')!
+  assert.equal(oud.status, 'geannuleerd'); assert.equal(oud.samengevoegdIn, 'H')
+  // Aflettering van B: 700 gefactureerd via de samengevoegde factuur, de oorspronkelijke telt niet mee.
+  const afl = berekenAflettering(700, [b, oud])
+  assert.equal(afl.gefactureerdCent, 70000); assert.equal(afl.hoofd, 'volledig_gefactureerd'); assert.equal(afl.afwijking, false)
+  // Contract A ziet de 700 van B nooit.
+  assert.equal(berekenAflettering(979, [a]).gefactureerdCent, 97900)
 })
