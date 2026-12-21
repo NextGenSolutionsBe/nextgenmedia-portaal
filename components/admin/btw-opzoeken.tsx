@@ -18,15 +18,17 @@ type Resultaat = { voor: string; gegevens?: BtwGegevens; fout?: string }
  * Met onNetjes zet het veld na het vinden het nummer netjes (BE1016637895).
  * Een nummer dat er bij het openen al stond, zoekt het niet vanzelf op.
  */
-export function BtwOpzoeken({ btw, onGevonden, onNetjes, auto = true }: {
+export function BtwOpzoeken({ btw, onGevonden, onNetjes, auto = true, opstart = false }: {
   btw: string
   onGevonden: (g: BtwGegevens) => void
   onNetjes?: (netjes: string) => void
   auto?: boolean
+  /** Ook het nummer dat er bij het openen al stond meteen opzoeken (klantgegevens nakijken). */
+  opstart?: boolean
 }) {
   const [bezig, setBezig] = useState<string | null>(null)
   const [resultaat, setResultaat] = useState<Resultaat | null>(null)
-  const begin = useRef(normalizeBtw(btw))
+  const begin = useRef(opstart ? '' : normalizeBtw(btw))
   const geprobeerd = useRef('')
   const lopend = useRef<AbortController | null>(null)
   const terug = useRef(onGevonden)

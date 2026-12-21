@@ -3,7 +3,7 @@
 // invoer omzet in een correcte waarde of een leesbare Nederlandse fout geeft.
 
 import {
-  ACTIES, ROLLEN, MODULES, moduleInfo, samenvoegen, MODULE_INSTELLINGEN_KEY,
+  ACTIES, ROLLEN, MODULES, moduleInfo, samenvoegen, MODULE_INSTELLINGEN_KEY, STANDAARD_FACTURATIE,
   type Organisatie, type FacturatieInstellingen, type DocumentenInstellingen, type ModulesInstellingen, type RechtenInstellingen, type Actie, type Rol, type VerkoopInstellingen } from './model'
 
 export type Validatie<T> = { ok: true; waarde: T } | { ok: false; fout: string }
@@ -97,7 +97,10 @@ export function valideerFacturatie(ruw: unknown): Validatie<FacturatieInstelling
     km_tarief_excl: Math.round(getal(r.km_tarief_excl, 0.43) * 10000) / 10000,
     km_btw_pct: getal(r.km_btw_pct, 21),
     factuurnummer_vanaf: tekst(r.factuurnummer_vanaf, 20),
+    // Nog nooit bewaard = het adres van het dossier van de BV; bewust leeg = niet doorsturen.
+    clearfacts_verkoop: r.clearfacts_verkoop === undefined ? STANDAARD_FACTURATIE.clearfacts_verkoop : tekst(r.clearfacts_verkoop, 120).toLowerCase(),
   }
+  if (w.clearfacts_verkoop && !/^[a-z0-9][a-z0-9._+-]{0,80}@([a-z0-9-]+\.){0,3}clearfacts\.be$/.test(w.clearfacts_verkoop)) return { ok: false, fout: 'Het verkoopadres van Clearfacts eindigt op clearfacts.be (bv. verkoop-…@….clearfacts.be).' }
   if (w.factuurnummer_vanaf && !/^\d{4}-\d{1,6}$/.test(w.factuurnummer_vanaf)) return { ok: false, fout: 'Schrijf het factuurnummer als jaar-volgnummer, bv. 2026-124.' }
   if (w.km_tarief_excl < 0 || w.km_tarief_excl > 100) return { ok: false, fout: 'Het kilometertarief moet tussen €0 en €100 per km liggen.' }
   if (w.km_btw_pct < 0 || w.km_btw_pct > 100) return { ok: false, fout: 'De btw op kilometers moet tussen 0 en 100 % liggen.' }

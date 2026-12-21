@@ -18,6 +18,7 @@ import { useVolgendNummer } from './volgend-nummer'
 import { KilometerCheck } from './kilometer-check'
 import { heeftKilometers } from '@/lib/facturen/regels'
 import { FactuurMaken } from './factuur-maken'
+import { Bundelen } from './bundelen'
 
 /**
  * “Bekijken”: alles van één facturatie-item op één plek. Bovenaan wat je
@@ -121,12 +122,15 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
           <div className="flex flex-wrap gap-2">
             <KopieerKnop tekst={factuurTekst(data)} label="Kopieer factuurgegevens" melding="Factuurgegevens gekopieerd (zonder interne notities)." />
             {data.contract_id && <a href={`/admin/contracts/${data.contract_id}`} target="_blank" rel="noreferrer" className="btn-secondary text-sm"><ExternalLink className="h-4 w-4" />Contract bekijken</a>}
-            {isFactuur && <button type="button" onClick={() => onBewerk(data.invoice_id!)} className="btn-secondary text-sm"><Pencil className="h-4 w-4" />Aanpassen</button>}
-            {isReeksMaand && tab === 'te_factureren' && <button type="button" onClick={() => onEigenArtikelen(moment)} className="btn-secondary text-sm" title="Extra kilometers of kosten enkel voor deze maand"><Pencil className="h-4 w-4" />Artikelen voor deze maand aanpassen</button>}
+            {isFactuur && <button type="button" onClick={() => onBewerk(data.invoice_id!)} className={`${tab === 'te_factureren' ? 'btn-primary' : 'btn-secondary'} text-sm`} title="Klant, bestelbon, artikelen, mededeling en bijlagen"><Pencil className="h-4 w-4" />Factuur bewerken</button>}
+            {isReeksMaand && tab === 'te_factureren' && <button type="button" onClick={() => onEigenArtikelen(moment)} className="btn-primary text-sm" title="Enkel deze maand: ze wordt een eigen factuur, de reeks blijft zoals ze is"><Pencil className="h-4 w-4" />Factuur bewerken</button>}
             <button type="button" onClick={() => onVerwijder(moment)} className="btn-secondary text-sm text-red-600 hover:border-red-300"><Trash2 className="h-4 w-4" />Verwijderen</button>
           </div>
 
           <DubbelMelding regels={dubbels} onBekijk={onBekijkDubbel} onGeenDubbel={onGeenDubbel} />
+
+          {/* Bundelen: andere facturen van deze klant samen op deze factuur (21 dec 2026). */}
+          {isFactuur && <Bundelen invoiceId={data.invoice_id!} klant={moment.klant} onGewijzigd={() => { onGewijzigd(); void laad() }} onOpen={onBekijkDubbel} />}
 
           {moment.acties.kanVerplaatsen && (
             <label className="rounded-xl border border-gray-200 bg-white p-3 flex items-center justify-between gap-3 flex-wrap">
@@ -171,6 +175,7 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
                 momentId={data.id} titel={data.detail.titel} onKm={(nieuw) => { onGewijzigd(); if (nieuw) onSluit(); else void laad() }} />
               {ontbreekt && <label className="flex items-start gap-2 text-xs text-amber-900"><input type="checkbox" checked={bevestigOntbrekend} onChange={(e) => setBevestigOntbrekend(e.target.checked)} className="mt-0.5" />Er ontbreken gegevens (zie hieronder). Ik heb de factuur toch volledig opgemaakt.</label>}
               <FactuurMaken itemId={data.id} klantId={data.client_id} nummer={extern} kmOk={kmVoor === data.id}
+                onKlantGewijzigd={() => { onGewijzigd(); void laadItem(moment.id).then(setData).catch(() => {}) }}
                 onVerstuurd={(nr) => { void actie('verstuurd', { extern_nummer: nr }, 'Via Peppol verstuurd en gemarkeerd als gefactureerd.') }} />
               <p className="text-[11px] text-gray-500">Gefactureerd = extern aangemaakt en verstuurd.</p>
             </div>

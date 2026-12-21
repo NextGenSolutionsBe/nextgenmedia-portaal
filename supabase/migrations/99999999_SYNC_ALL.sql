@@ -11223,3 +11223,141 @@ create index if not exists fiscale_taken_serie_idx on public.fiscale_taken (seri
 create unique index if not exists fiscale_taken_factuur_uniek on public.fiscale_taken (factuur_id) where factuur_id is not null;
 create index if not exists fiscale_taken_item_idx on public.fiscale_taken (ag_item_id) where ag_item_id is not null;
 alter table public.fiscale_taken enable row level security;
+
+-- ── Facturen: bundelen en verkoopfacturen naar Clearfacts (21 dec 2026) ──
+-- Facturen: bundelen in één factuur en verkoopfacturen naar Clearfacts (21 dec 2026).
+-- Enkel bij: kolommen, een tabel en twee functies. Geen bestaande factuur verandert.
+
+alter table public.invoices add column if not exists gebundeld_in uuid references public.invoices(id) on delete set null;
+alter table public.invoices add column if not exists gebundeld_vorige_status text;
+alter table public.invoices add column if not exists gebundeld_vorige_titel text;
+alter table public.invoice_lines add column if not exists gebundeld_uit uuid references public.invoices(id) on delete set null;
+create index if not exists invoices_gebundeld_in_idx on public.invoices(gebundeld_in) where gebundeld_in is not null;
+create index if not exists invoice_lines_gebundeld_uit_idx on public.invoice_lines(gebundeld_uit) where gebundeld_uit is not null;
+
+-- Verkoopfacturen naar Clearfacts: één rij per factuurnummer (nooit twee keer).
+create table if not exists public.factuur_clearfacts (
+  id uuid primary key default gen_random_uuid(),
+  nummer text not null,
+  item_id text not null,
+  invoice_id uuid references public.invoices(id) on delete set null,
+  kanaal text not null default 'pdf' check (kanaal in ('peppol', 'pdf')),
+  peppol_id uuid,
+  pdf_pad text,
+  adres text,
+  status text not null default 'bezig' check (status in ('bezig', 'verstuurd', 'mislukt')),
+  pogingen integer not null default 0,
+  fout text,
+  provider_id text,
+  verstuurd_door text,
+  verstuurd_op timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists factuur_clearfacts_nummer_uniek on public.factuur_clearfacts(nummer);
+create index if not exists factuur_clearfacts_open_idx on public.factuur_clearfacts(status) where status <> 'verstuurd';
+alter table public.factuur_clearfacts enable row level security;
+
+-- Bundelen: de regels van de andere facturen komen als kopie op de hoofdfactuur,
+-- de andere facturen gaan op geannuleerd met een verwijzing (niets verwijderd).
+-- Alles in één transactie. De totalen rekent de app (zelfde rekenregel als de
+-- editor); de functie kijkt na dat de regels sindsdien niet veranderden.
+create or replace function public.factuur_bundel(
+  p_hoofd uuid, p_andere uuid[], p_hoofd_lijnen uuid[], p_andere_lijnen uuid[],
+  p_excl numeric, p_incl numeric, p_contract numeric, p_vat numeric, p_titel text, p_door text
+) returns integer
+language plpgsql security definer set search_path = public as $$
+declare
+  h public.invoices%rowtype;
+  n integer;
+  volg integer;
+  toegevoegd integer;
+begin
+  if p_andere is null or coalesce(array_length(p_andere, 1), 0) = 0 then raise exception 'niets_te_bundelen'; end if;
+  if p_hoofd = any(p_andere) then raise exception 'hoofd_in_andere'; end if;
+  select * into h from public.invoices where id = p_hoofd for update;
+  if not found then raise exception 'hoofd_niet_gevonden'; end if;
+  if coalesce(h.status, '') in ('verstuurd', 'gefactureerd', 'betaald', 'geannuleerd', 'gecrediteerd') or h.gebundeld_in is not null or h.wacht_op is not null then
+    raise exception 'hoofd_niet_open';
+  end if;
+  perform 1 from public.invoices where id = any(p_andere) order by id for update;
+  select count(*) into n from public.invoices i
+   where i.id = any(p_andere)
+     and i.client_id is not distinct from h.client_id
+     and i.contract_id is not distinct from h.contract_id
+     and coalesce(i.bedrijf, '') = coalesce(h.bedrijf, '')
+     and coalesce(i.status, '') not in ('verstuurd', 'gefactureerd', 'betaald', 'geannuleerd', 'gecrediteerd')
+     and i.gebundeld_in is null and i.wacht_op is null
+     and not exists (select 1 from public.invoices c where c.gebundeld_in = i.id);
+  if n <> array_length(p_andere, 1) then raise exception 'andere_niet_open'; end if;
+  if (select coalesce(array_agg(id order by id), '{}'::uuid[]) from public.invoice_lines where invoice_id = p_hoofd)
+     <> (select coalesce(array_agg(x order by x), '{}'::uuid[]) from unnest(coalesce(p_hoofd_lijnen, '{}'::uuid[])) x) then
+    raise exception 'regels_gewijzigd';
+  end if;
+  if (select coalesce(array_agg(id order by id), '{}'::uuid[]) from public.invoice_lines where invoice_id = any(p_andere))
+     <> (select coalesce(array_agg(x order by x), '{}'::uuid[]) from unnest(coalesce(p_andere_lijnen, '{}'::uuid[])) x) then
+    raise exception 'regels_gewijzigd';
+  end if;
+
+  select coalesce(max(volgnr), 0) into volg from public.invoice_lines where invoice_id = p_hoofd;
+  insert into public.invoice_lines (invoice_id, recurring_id, volgnr, omschrijving, aantal, prijs_excl, btw_pct, classificatie, opmerking,
+    artikel, eenheid, korting_pct, is_extra, korting_eur, contract_id, service_slug, bedrijf, dienst, gebundeld_uit)
+  select p_hoofd, null, volg + row_number() over (order by array_position(p_andere, l.invoice_id), l.volgnr, l.created_at),
+    l.omschrijving, l.aantal, l.prijs_excl, l.btw_pct, l.classificatie, l.opmerking,
+    l.artikel, l.eenheid, l.korting_pct, l.is_extra, l.korting_eur, l.contract_id, l.service_slug, l.bedrijf, l.dienst, l.invoice_id
+  from public.invoice_lines l where l.invoice_id = any(p_andere);
+  get diagnostics toegevoegd = row_count;
+
+  update public.invoices set
+    amount_excl = p_excl, amount_incl = p_incl, contract_bedrag_excl = p_contract,
+    vat_pct = coalesce(p_vat, vat_pct),
+    gebundeld_vorige_titel = case when not exists (select 1 from public.invoices c where c.gebundeld_in = p_hoofd) then description else gebundeld_vorige_titel end,
+    description = coalesce(nullif(btrim(p_titel), ''), description),
+    updated_at = now()
+  where id = p_hoofd;
+  update public.invoices set gebundeld_vorige_status = status, status = 'geannuleerd', gebundeld_in = p_hoofd, updated_at = now()
+  where id = any(p_andere);
+
+  insert into public.invoice_wijzigingen (invoice_id, actie, veld, oud, nieuw, reden, actor_email)
+  values (p_hoofd, 'aangepast', 'gebundeld', null, array_length(p_andere, 1) || ' factuur/facturen erbij, ' || toegevoegd || ' regel(s), ' || p_excl::text || ' excl. btw', null, p_door);
+  insert into public.invoice_wijzigingen (invoice_id, actie, veld, oud, nieuw, reden, actor_email)
+  select i.id, 'aangepast', 'gebundeld_in', null, p_hoofd::text, 'Samen op één factuur gezet', p_door from public.invoices i where i.id = any(p_andere);
+  return toegevoegd;
+end;
+$$;
+
+-- Terug apart: de gekopieerde regels gaan van de hoofdfactuur, de andere
+-- facturen krijgen hun vorige status terug. Enkel zolang de hoofdfactuur open is.
+create or replace function public.factuur_ontbundel(
+  p_hoofd uuid, p_blijven uuid[], p_excl numeric, p_incl numeric, p_contract numeric, p_vat numeric, p_door text
+) returns integer
+language plpgsql security definer set search_path = public as $$
+declare
+  h public.invoices%rowtype;
+  n integer;
+begin
+  select * into h from public.invoices where id = p_hoofd for update;
+  if not found then raise exception 'hoofd_niet_gevonden'; end if;
+  if coalesce(h.status, '') in ('verstuurd', 'gefactureerd', 'betaald', 'geannuleerd', 'gecrediteerd') then raise exception 'hoofd_niet_open'; end if;
+  perform 1 from public.invoices where gebundeld_in = p_hoofd order by id for update;
+  if (select coalesce(array_agg(id order by id), '{}'::uuid[]) from public.invoice_lines where invoice_id = p_hoofd and gebundeld_uit is null)
+     <> (select coalesce(array_agg(x order by x), '{}'::uuid[]) from unnest(coalesce(p_blijven, '{}'::uuid[])) x) then
+    raise exception 'regels_gewijzigd';
+  end if;
+  delete from public.invoice_lines where invoice_id = p_hoofd and gebundeld_uit is not null;
+  update public.invoices set status = coalesce(gebundeld_vorige_status, 'te_versturen'), gebundeld_in = null, gebundeld_vorige_status = null, updated_at = now()
+  where gebundeld_in = p_hoofd;
+  get diagnostics n = row_count;
+  update public.invoices set amount_excl = p_excl, amount_incl = p_incl, contract_bedrag_excl = p_contract, vat_pct = coalesce(p_vat, vat_pct),
+    description = coalesce(gebundeld_vorige_titel, description), gebundeld_vorige_titel = null, updated_at = now()
+  where id = p_hoofd;
+  insert into public.invoice_wijzigingen (invoice_id, actie, veld, oud, nieuw, reden, actor_email)
+  values (p_hoofd, 'aangepast', 'gebundeld', null, 'terug apart: ' || n || ' factuur/facturen', null, p_door);
+  return n;
+end;
+$$;
+
+revoke all on function public.factuur_bundel(uuid, uuid[], uuid[], uuid[], numeric, numeric, numeric, numeric, text, text) from public, anon, authenticated;
+revoke all on function public.factuur_ontbundel(uuid, uuid[], numeric, numeric, numeric, numeric, text) from public, anon, authenticated;
+grant execute on function public.factuur_bundel(uuid, uuid[], uuid[], uuid[], numeric, numeric, numeric, numeric, text, text) to service_role;
+grant execute on function public.factuur_ontbundel(uuid, uuid[], numeric, numeric, numeric, numeric, text) to service_role;

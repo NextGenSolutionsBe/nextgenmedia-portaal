@@ -172,7 +172,10 @@ export type FactuurDocument = {
   vervaldatum: string
   betaaltermijn: number
   klant: FactuurKlant
+  /** Uw referentie (enkel als ze iets anders zegt dan de bestelbon). */
   referentie: string | null
+  /** Het bestelbonnummer: van het contract, anders de referentie van het item. Komt altijd op de factuur. */
+  bestelbon: string | null
   periode: string | null
   /** De periode als datums (voor Peppol), enkel als ze vaststaat. */
   periodeVan: string | null
@@ -192,6 +195,21 @@ export type FactuurDocument = {
 export type FactuurUitkomst = { fouten: string[]; waarschuwingen: string[]; doc: FactuurDocument | null }
 
 const leeg = (v: string | null | undefined) => !String(v ?? '').trim()
+
+const zonderOpmaak = (s: string) => s.toLowerCase().replace(/[\s.\-_/:]/g, '')
+
+/**
+ * Bestelbon en referentie op de factuur. De bestelbon van het contract staat er
+ * altijd op, ook als de referentie van het item leeg is of iets anders zegt.
+ * Zegt de referentie hetzelfde als de bestelbon, dan staat ze er één keer.
+ */
+export function referenties(klantReferentie: string | null | undefined, bestelbon: string | null | undefined): { bestelbon: string | null; referentie: string | null } {
+  const kr = String(klantReferentie ?? '').trim()
+  const bb = String(bestelbon ?? '').trim()
+  if (!bb) return { bestelbon: null, referentie: kr || null }
+  if (!kr || zonderOpmaak(kr) === zonderOpmaak(bb) || zonderOpmaak(kr) === zonderOpmaak(`bestelbon${bb}`)) return { bestelbon: bb, referentie: null }
+  return { bestelbon: bb, referentie: kr }
+}
 
 /** De periode op de factuur: van–tot, of een maand ("december 2026"). */
 export function periodeOpFactuur(d: Pick<ItemDetail, 'prestatie_van' | 'prestatie_tot' | 'periode'>): string | null {
@@ -284,7 +302,7 @@ export function bouwFactuur(d: ItemDetail, o: { merk: FactuurMerk; nummer: strin
       gemeente: k.gemeente?.trim() || null, land: landNaam(landCode, k.land), landCode, btw: btwNorm ? btwOpFactuur(btwNorm) : null,
       email: (k.facturatie_email || k.email)?.trim() || null, btwRuw: btwNorm || null,
     },
-    referentie: d.klant_referentie?.trim() || null,
+    ...referenties(d.klant_referentie, d.bestelbon),
     periode: periodeOpFactuur(d),
     ...periodeDatums(d),
     titel: d.titel?.trim() || null,

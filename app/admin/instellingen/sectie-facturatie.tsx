@@ -55,6 +55,11 @@ export function SectieFacturatie({ ctx }: { ctx: Ctx }) {
             <Tekst label="Verder vanaf (optioneel)" value={v.factuurnummer_vanaf} onChange={(w) => zet('factuurnummer_vanaf', w.trim())} placeholder="bv. 2027-0017" hint="Voor facturen buiten de app of een nieuwe reeks (de BV: 2027-0017). Staat het jaar verder dan nu, dan loopt de app in dat jaar verder. Leeg = hoogste nummer in de app + 1." />
           </div>
         </Groep>
+        <Groep titel="Clearfacts">
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Tekst label="Verkoopadres van Clearfacts" value={v.clearfacts_verkoop} onChange={(w) => zet('clearfacts_verkoop', w.trim())} placeholder="verkoop-1044961303@….clearfacts.be" hint="Elke factuur die via Peppol vertrekt, gaat als pdf naar dit adres, zodat ze in Clearfacts staat. Leeg = niet doorsturen." />
+          </div>
+        </Groep>
         <Groep titel="Verantwoordelijke">
           <div className="grid sm:grid-cols-2 gap-3">
             <Tekst label="Wie maakt de facturen op en verstuurt ze?" value={v.verantwoordelijke_naam} onChange={(w) => zet('verantwoordelijke_naam', w)} placeholder="Bram Reinquin" hint="Wordt getoond in de facturatieplanner en op factuurvoorstellen." />

@@ -89,7 +89,9 @@ export const maxDuration = 60
  *  · ?volgendnummer=1: leest enkel. Het volgende externe factuurnummer.
  *  · ?peppol=1: leest enkel. Of de sleutel van Recommand werkt, of NextGen
  *    Agency BV er staat en geverifieerd is, en of ons eigen Peppol-adres
- *    gevonden wordt. Verstuurt niets.
+ *    gevonden wordt, en welke notificatieadressen Recommand heeft (stuurt
+ *    Recommand zelf al een kopie naar het verkoopadres van Clearfacts?).
+ *    Verstuurt niets.
  *  · ?kalender=1: leest enkel. Per agenda de werkuren, bezette blokken (per
  *    Google-agenda, zonder titels) en vrije segmenten voor twee weken, plus
  *    hoe de ClickUp-taken binnenkomen (pagina's, tijdvelden).
@@ -111,11 +113,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(await maakWaardeVoorstel(admin as never, cw, true))
     }
     if (req.nextUrl.searchParams.get('peppol') === '1') {
-      const { isGekoppeld, recommandBedrijf, opPeppol } = await import('@/lib/facturen/peppol-server')
+      const { isGekoppeld, recommandBedrijf, opPeppol, recommandMeldadressen } = await import('@/lib/facturen/peppol-server')
+      const { clearfactsVerkoopAdres } = await import('@/lib/facturen/clearfacts-verkoop-server')
       const { FACTUUR_AFZENDER } = await import('@/lib/facturen/factuur-document')
       if (!isGekoppeld()) return NextResponse.json({ gekoppeld: false })
-      const [bedrijf, onsOpPeppol] = await Promise.all([recommandBedrijf(), opPeppol(`0208:${FACTUUR_AFZENDER.btwRuw.slice(2)}`)])
-      return NextResponse.json({ gekoppeld: true, koppeling: 'fout' in bedrijf ? { fout: bedrijf.fout } : { naam: bedrijf.naam, geverifieerd: bedrijf.geverifieerd }, onsOpPeppol })
+      const [bedrijf, onsOpPeppol, meld, cf] = await Promise.all([recommandBedrijf(), opPeppol(`0208:${FACTUUR_AFZENDER.btwRuw.slice(2)}`), recommandMeldadressen(), clearfactsVerkoopAdres(admin)])
+      return NextResponse.json({
+        gekoppeld: true, koppeling: 'fout' in bedrijf ? { fout: bedrijf.fout } : { naam: bedrijf.naam, geverifieerd: bedrijf.geverifieerd }, onsOpPeppol,
+        clearfactsVerkoop: cf,
+        meldadressen: meld === null ? null : meld.map((m) => ({ domein: m.email.split('@')[1] ?? '', clearfacts: m.email === cf, uitgaand: m.uitgaand, inkomend: m.inkomend, pdf: m.pdf })),
+      })
     }
     if (req.nextUrl.searchParams.get('volgendnummer') === '1') {
       const { volgendNummer } = await import('@/lib/facturatie/factuurnummer-server')

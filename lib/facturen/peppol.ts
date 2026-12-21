@@ -55,12 +55,43 @@ export function peppolRegel(r: FactuurRegel, i: number) {
   }
 }
 
+/**
+ * Bijlagen die Peppol toelaat (BIS Billing 3.0): pdf, png, jpeg, csv, xlsx en ods.
+ * Andere bestanden (Word, zip …) gaan niet mee via Peppol.
+ */
+const PEPPOL_MIME: Record<string, string> = {
+  pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', csv: 'text/csv',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ods: 'application/vnd.oasis.opendocument.spreadsheet',
+}
+/** Samen hoogstens 15 MB aan bijlagen naast de factuur zelf. */
+export const PEPPOL_BIJLAGEN_MAX = 15 * 1024 * 1024
+export function peppolMime(naam: string): string | null {
+  const ext = (naam.split('.').pop() ?? '').toLowerCase()
+  return PEPPOL_MIME[ext] ?? null
+}
+export type PeppolBijlageKeuze = { mee: { id: string; naam: string; mime: string; grootte: number }[]; niet: { naam: string; reden: string }[] }
+/** Welke bijlagen van de factuur mee gaan via Peppol (in volgorde, tot het maximum). */
+export function kiesPeppolBijlagen(rijen: { id: string; naam: string; grootte: number | null }[]): PeppolBijlageKeuze {
+  const uit: PeppolBijlageKeuze = { mee: [], niet: [] }
+  let totaal = 0
+  for (const r of rijen) {
+    const mime = peppolMime(r.naam)
+    const grootte = Number(r.grootte) || 0
+    if (!mime) { uit.niet.push({ naam: r.naam, reden: 'Peppol neemt enkel pdf, png, jpg, csv, xlsx en ods mee.' }); continue }
+    if (totaal + grootte > PEPPOL_BIJLAGEN_MAX) { uit.niet.push({ naam: r.naam, reden: 'Samen meer dan 15 MB.' }); continue }
+    totaal += grootte
+    uit.mee.push({ id: r.id, naam: r.naam, mime, grootte })
+  }
+  return uit
+}
+
 /** De body voor POST /api/v1/{companyId}/send. De verkoper vult Recommand in uit het geregistreerde bedrijf. */
-export function recommandFactuur(doc: FactuurDocument, pdf: { base64: string; bestandsnaam: string }) {
+export function recommandFactuur(doc: FactuurDocument, pdf: { base64: string; bestandsnaam: string }, bijlagen: { naam: string; mime: string; base64: string }[] = []) {
   const adres = peppolAdres(doc.klant.btwRuw)
   if (!adres) throw new Error('Geen Peppol-adres voor deze klant.')
   const btw = normalizeBtw(doc.klant.btwRuw)
-  const note = [doc.opmerking, ...doc.vermeldingen].filter(Boolean).join('\n').slice(0, 1000)
+  const bestelling = doc.bestelbon ?? doc.referentie
+  const note = [doc.bestelbon && doc.referentie ? `Uw referentie: ${doc.referentie}` : null, doc.opmerking, ...doc.vermeldingen].filter(Boolean).join('\n').slice(0, 1000)
   return {
     recipient: adres,
     documentType: 'invoice' as const,
@@ -70,7 +101,7 @@ export function recommandFactuur(doc: FactuurDocument, pdf: { base64: string; be
       dueDate: doc.vervaldatum,
       currency: 'EUR',
       ...(note ? { note } : {}),
-      ...(doc.referentie ? { purchaseOrderReference: doc.referentie.slice(0, 200) } : {}),
+      ...(bestelling ? { purchaseOrderReference: bestelling.slice(0, 200) } : {}),
       ...(doc.periodeVan && doc.periodeTot ? { billingPeriod: { startDate: doc.periodeVan, endDate: doc.periodeTot } } : {}),
       buyer: {
         name: doc.klant.naam,
@@ -91,7 +122,13 @@ export function recommandFactuur(doc: FactuurDocument, pdf: { base64: string; be
         filename: pdf.bestandsnaam.replace(/[^\x20-\x7E]/g, '_'),
         description: `Factuur ${doc.nummer}`,
         embeddedDocument: pdf.base64,
-      }],
+      }, ...bijlagen.map((b, i) => ({
+        id: `BIJLAGE-${i + 1}`,
+        mimeCode: b.mime,
+        filename: b.naam.replace(/[^\x20-\x7E]/g, '_').slice(0, 200),
+        description: b.naam.replace(/[^\x20-\x7E]/g, '_').slice(0, 100),
+        embeddedDocument: b.base64,
+      }))],
     },
   }
 }

@@ -14,7 +14,7 @@ export const dynamic = 'force-dynamic'
  *  GET ?id=        → facturatiegegevens van één klant
  *  GET ?btw=       → bestaat er al een klant met dit btw-nummer?
  *  POST            → nieuwe klant (enkel naam + btw-nummer verplicht)
- *  PATCH { id, … } → facturatiegegevens aanvullen (contact, e-mail, telefoon, btw, adres)
+ *  PATCH { id, … } → facturatiegegevens aanvullen (naam, contact, e-mail, telefoon, btw, adres)
  */
 
 const UUID = /^[0-9a-f-]{36}$/i
@@ -107,6 +107,11 @@ export async function PATCH(req: NextRequest) {
     const o = optioneel(b)
     if (o.fout) return NextResponse.json({ error: o.fout }, { status: 400 })
     const patch: Record<string, unknown> = { ...o.velden }
+    if ('naam' in b) {
+      const naam = tekst(b.naam, 200)
+      if (!naam) return NextResponse.json({ error: 'De naam van de klant mag niet leeg zijn.' }, { status: 400 })
+      patch.company_name = naam
+    }
     if ('btw' in b) {
       const btw = validateBtw(String(b.btw ?? ''))
       if (!btw.ok) return NextResponse.json({ error: btw.error ?? 'Ongeldig btw-nummer.' }, { status: 400 })

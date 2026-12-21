@@ -135,7 +135,7 @@ export function KilometerVenster({ momentId, titel, onSluit, onKlaar }: { moment
         // Een maand van een terugkerende reeks: eerst een eigen item voor die maand, met de kilometers erbij.
         const d = item.detail
         const clientId = d.klant?.id ?? item.client_id
-        if (!clientId || !item.recurring_id || !item.maand) throw new Error('Deze maand kan ik niet openen. Kies "Artikelen voor deze maand aanpassen".')
+        if (!clientId || !item.recurring_id || !item.maand) throw new Error('Deze maand kan ik niet openen. Kies "Factuur bewerken".')
         const regels = hernummer(nieuweRegels.map((r) => ({ ...r, id: null })))
         const j = await json<{ id: string }>('/api/admin/invoices', { method: 'POST', body: JSON.stringify({
           action: 'aanmaken', aanmaak_sleutel: aanmaak.current, client_id: clientId, contract_id: item.contract_id ?? null, description: d.titel || null,

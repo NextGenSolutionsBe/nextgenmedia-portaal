@@ -156,6 +156,7 @@ export async function maakFactuurPdf(doc: FactuurDocument): Promise<Uint8Array> 
   const meta: [string, string][] = [
     ['Factuurnummer', doc.nummer], ['Factuurdatum', datumBe(doc.datum)], ['Vervaldatum', datumBe(doc.vervaldatum)],
   ]
+  if (doc.bestelbon) meta.push(['Bestelbon', doc.bestelbon])
   if (doc.referentie) meta.push(['Uw referentie', doc.referentie])
   if (doc.periode) meta.push(['Periode', doc.periode])
   const waardeBreed = Math.max(78, ...meta.map(([, w]) => regular.widthOfTextAtSize(veilig(w, regular), 9)))

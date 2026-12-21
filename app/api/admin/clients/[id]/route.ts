@@ -20,6 +20,26 @@ function addMonthsIso(iso: string, months: number): string {
   return d.toISOString().slice(0, 10)
 }
 
+/**
+ * Schrijven dat tegen ontbrekende kolommen kan: service_contracts heeft in de
+ * databank enkel start_date, end_date en duration_months (geen model, status,
+ * config of renewal_reminder_at). Een kolom die niet bestaat valt weg in plaats
+ * van het hele bewaren te laten mislukken (21 dec 2026: "Er ging iets mis").
+ */
+async function schrijfVeerkrachtig(doe: (p: Record<string, unknown>) => PromiseLike<{ error: { message?: string } | null }>, patch: Record<string, unknown>) {
+  const p = { ...patch }
+  for (let i = 0; i < 10; i++) {
+    const { error } = await doe(p)
+    if (!error) return null
+    const m = String(error.message ?? '').match(/'([^']+)' column|column "([^"]+)"|column [a-z_]+\.([a-z_]+) does not exist/)
+    const kolom = m?.[1] ?? m?.[2] ?? m?.[3]
+    if (!kolom || !(kolom in p)) return error
+    delete p[kolom]
+    if (Object.keys(p).length === 0) return null
+  }
+  return null
+}
+
 function monthsBetween(a: string | null, b: string | null): number | null {
   if (!a || !b) return null
   const x = new Date(a.slice(0, 10) + 'T00:00:00Z'), y = new Date(b.slice(0, 10) + 'T00:00:00Z')
@@ -57,13 +77,25 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const admin = createAdminSupabaseClient()
 
     const patch: Record<string, unknown> = {}
-    if (body.company_name !== undefined) patch.company_name = body.company_name
+    if (body.company_name !== undefined) patch.company_name = String(body.company_name ?? '').trim()
     if (body.contact_name !== undefined) patch.contact_name = body.contact_name || null
     if (body.niche !== undefined) patch.niche = body.niche || null
     if (body.website_url !== undefined) patch.website_url = body.website_url || null
     if (body.customer_since !== undefined) patch.customer_since = body.customer_since || null
     if (body.sales_verantwoordelijke !== undefined) patch.sales_verantwoordelijke = naamOfNull(body.sales_verantwoordelijke)
     if (body.appointment_setter !== undefined) patch.appointment_setter = naamOfNull(body.appointment_setter)
+    // Adres en facturatie (21 dec 2026): dezelfde kolommen als in Facturen.
+    const tekstOfNull = (v: unknown, max: number) => { const t = String(v ?? '').trim(); return t ? t.slice(0, max) : null }
+    if (body.adres_straat !== undefined) patch.adres_straat = tekstOfNull(body.adres_straat, 200)
+    if (body.adres_postcode !== undefined) patch.adres_postcode = tekstOfNull(body.adres_postcode, 20)
+    if (body.adres_gemeente !== undefined) patch.adres_gemeente = tekstOfNull(body.adres_gemeente, 120)
+    if (body.adres_land !== undefined) patch.adres_land = tekstOfNull(body.adres_land, 80)
+    if (body.facturatie_email !== undefined) {
+      const e = tekstOfNull(body.facturatie_email, 200)?.toLowerCase() ?? null
+      if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return NextResponse.json({ error: 'Het e-mailadres voor facturen is niet geldig.' }, { status: 400 })
+      patch.facturatie_email = e
+    }
+    if (body.company_name !== undefined && !String(body.company_name ?? '').trim()) return NextResponse.json({ error: 'De bedrijfsnaam mag niet leeg zijn.' }, { status: 400 })
     if (body.btw_nummer !== undefined) {
       const v = validateBtw(body.btw_nummer)
       if (!v.ok) return NextResponse.json({ error: v.error }, { status: 400 })
@@ -148,7 +180,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       //    geen rij (dienst later toegevoegd), dan maken we er een aan zoals bij POST.
       const { data: scRows, error: scErr } = await admin
         .from('service_contracts')
-        .select('id, service_slug, model, start_date, end_date, config')
+        .select('*')
         .eq('client_id', id)
       // Kunnen we de bestaande contracten niet lezen, dan niets aanmaken (anders dubbels).
       if (scErr) throw new Error(scErr.message)
@@ -188,11 +220,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
             const end = addMonthsIso(start, months)
             upd.start_date = start
             upd.end_date = end
+            upd.duration_months = months
             upd.renewal_reminder_at = addMonthsIso(end, -1)
             cfg.contract_months = months
           }
           upd.config = cfg
-          const { error: e } = await admin.from('service_contracts').update(upd).eq('id', main.id)
+          const e = await schrijfVeerkrachtig((p) => admin.from('service_contracts').update(p).eq('id', main.id), upd)
           if (e) throw new Error(e.message)
         } else {
           const start = `${startMonth ?? defaultMonth}-01`
@@ -210,9 +243,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
             ? { ...socialCfg, contract_months: months }
             : slug === 'ads' ? { budget: body.ads_budget ?? null, contract_months: months }
             : { contract_months: months }
-          const { error: e } = await admin.from('service_contracts').insert({
+          const e = await schrijfVeerkrachtig((p) => admin.from('service_contracts').insert(p), {
             client_id: id, service_slug: slug, model: modelMap[slug] ?? 'design_project',
-            status: 'pending', start_date: start, end_date: end,
+            status: 'pending', start_date: start, end_date: end, duration_months: months,
             renewal_reminder_at: addMonthsIso(end, -1), config,
           })
           if (e) throw new Error(e.message)
