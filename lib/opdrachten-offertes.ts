@@ -59,7 +59,7 @@ async function naarOfferte(admin: Admin, kaartId: string, o: OfferteRij, auteur:
  * Zorg dat de offerte aan een kaart in Offerte gestuurd hangt. Veilig om
  * herhaald te draaien: een gekoppelde offerte wordt enkel nog vooruit gezet.
  */
-export async function kaartVoorOfferte(admin: Admin, offerteId: string, auteur: Auteur = null): Promise<{ opdrachtId: string | null; actie: 'bestaat' | 'verplaatst' | 'gekoppeld' | 'aangemaakt' | 'overgeslagen' }> {
+export async function kaartVoorOfferte(admin: Admin, offerteId: string, auteur: Auteur = null, opties: { /** Gekozen bij het aanmaken: altijd een nieuwe kaart (21 dec 2026). */ nieuweKaart?: boolean } = {}): Promise<{ opdrachtId: string | null; actie: 'bestaat' | 'verplaatst' | 'gekoppeld' | 'aangemaakt' | 'overgeslagen' }> {
   const o = await leesOfferte(admin, offerteId)
   if (!o || o.status === 'ingetrokken') return { opdrachtId: o?.opdracht_id ?? null, actie: 'overgeslagen' }
   // Projecten = één overzicht (29 nov 2026): ook een offerte van NextGenSolutions hangt aan een kaart.
@@ -80,8 +80,8 @@ export async function kaartVoorOfferte(admin: Admin, offerteId: string, auteur: 
     if (k) return { opdrachtId: o.opdracht_id, actie: (await naarOfferte(admin, o.opdracht_id, o, auteur)) ? 'verplaatst' : 'bestaat' }
   }
 
-  // 2. De lopende kaart van deze klant.
-  if (o.client_id) {
+  // 2. De lopende kaart van deze klant (niet als er uitdrukkelijk een nieuwe kaart gekozen werd).
+  if (o.client_id && !opties.nieuweKaart) {
     const { data: kaarten } = await admin.from('opdrachten').select('id, status, contract_id, created_at').eq('client_id', o.client_id).limit(50)
     const id = kiesKaartVoorOfferte((kaarten ?? []) as KaartKandidaat[])
     if (id) {

@@ -6,6 +6,7 @@ import { FileText, Upload, Loader2, X, Send, Check } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { MailDialog } from '@/components/admin/mail-composer'
 import { KlantKiezer, useDocKlant, type KlantOptie } from '@/components/admin/klant-kiezer'
+import { PipelineKeuze, pipelineKlaar, pipelineVelden, type PipelineWaarde } from '@/components/admin/pipeline-keuze'
 import { MERK_STIJL, type MailMerk } from '@/lib/merk-mail'
 import { GELDIG_DAGEN, MAX_PDF, type Sjabloon, type Offerte } from '@/lib/offertes'
 
@@ -55,6 +56,11 @@ function OfferteVenster({ clientId, opdrachtId, klantNaam, merkStandaard, onSlui
   const [offerte, setOfferte] = useState<(Offerte & { link: string }) | null>(null)
   const [contact, setContact] = useState<{ naam: string | null; email: string | null }>({ naam: null, email: null })
   const kiezer = useRef<HTMLInputElement>(null)
+  // Pipeline (21 dec 2026): nieuwe of bestaande kaart, met een klant met bedrijfsnaam, btw-nummer en adres.
+  // Vanaf een kaart hangt de offerte al aan die kaart.
+  const vanKaart = !!opdrachtId
+  const [pipeline, setPipeline] = useState<PipelineWaarde>({ soort: 'nieuw', opdrachtId: null })
+  const [klantOk, setKlantOk] = useState(false)
 
   useEffect(() => {
     if (clientId) return
@@ -92,7 +98,7 @@ function OfferteVenster({ clientId, opdrachtId, klantNaam, merkStandaard, onSlui
     try {
       const r = await fetch('/api/admin/offertes', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ titel, bedrag_excl: bedrag, geldig_tot: geldig, merk, sjabloon_id: keuze, eigen_pad: eigen?.pad ?? null, eigen_naam: eigen?.naam ?? null, client_id: klantId, opdracht_id: opdrachtId, klant_naam: klantId ? null : vrijeKlant }),
+        body: JSON.stringify({ titel, bedrag_excl: bedrag, geldig_tot: geldig, merk, sjabloon_id: keuze, eigen_pad: eigen?.pad ?? null, eigen_naam: eigen?.naam ?? null, client_id: klantId, opdracht_id: opdrachtId, klant_naam: klantId ? null : vrijeKlant, ...(!vanKaart ? pipelineVelden(pipeline) : {}) }),
       })
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Aanmaken mislukt')
       setContact({ naam: j.offerte.ontvanger_naam ?? null, email: j.offerte.ontvanger_email ?? null })
@@ -111,7 +117,7 @@ function OfferteVenster({ clientId, opdrachtId, klantNaam, merkStandaard, onSlui
     )
   }
 
-  const klaar = (keuze || eigen) && titel.trim().length >= 2 && (klantId || vrijeKlant.trim())
+  const klaar = (keuze || eigen) && titel.trim().length >= 2 && (vanKaart ? (klantId || vrijeKlant.trim()) : (klantId && pipelineKlaar(pipeline, klantOk)))
   const groepen = (['nextgenmedia', 'nextgensolutions'] as MailMerk[]).map((m) => ({ m, lijst: (sjablonen ?? []).filter((s) => s.merk === m) })).filter((g) => g.lijst.length)
 
   return (
@@ -173,7 +179,7 @@ function OfferteVenster({ clientId, opdrachtId, klantNaam, merkStandaard, onSlui
                     onNieuw={(k) => setKlanten((l) => [...(l ?? []), k])}
                     onKies={(k) => setKlantId(k?.id ?? null)} />
                 </div>
-                {!klantId && (
+                {!klantId && vanKaart && (
                   <div>
                     <label className="block text-xs text-gray-500 mb-1" htmlFor="off-klant">Of enkel een naam</label>
                     <input id="off-klant" className="input-base" value={vrijeKlant} onChange={(e) => setVrijeKlant(e.target.value)} placeholder="Naam van het bedrijf" maxLength={160} />
@@ -181,6 +187,7 @@ function OfferteVenster({ clientId, opdrachtId, klantNaam, merkStandaard, onSlui
                 )}
               </div>
             )}
+            {!vanKaart && <PipelineKeuze clientId={klantId} voor="offerte" waarde={pipeline} onWaarde={setPipeline} onKlantOk={setKlantOk} />}
             <div>
               <label className="block text-xs text-gray-500 mb-1" htmlFor="off-titel">Titel</label>
               <input id="off-titel" className="input-base" value={titel} onChange={(e) => setTitel(e.target.value)} placeholder="Bv. Offerte website" maxLength={160} />

@@ -4,6 +4,8 @@ import { baseUrl, sendEmail } from '@/lib/email'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { kaartVoorOfferte, ruimKaartVanConceptOp, sluitTakenVanOfferte } from '@/lib/opdrachten-offertes'
+import { leesPipelineKeuze } from '@/lib/opdrachten-keuze'
+import { controleerPipelineKeuze } from '@/lib/opdrachten-keuze-server'
 import { toestelVan } from '@/lib/klant-geopend'
 import { controleerAkkoord, VOORWAARDEN_URL, PRIVACY_PAD, PRIVACY_VERSIE, eigenVoorwaardenVoor, zelfdeVersie, type EigenVoorwaarden } from '@/lib/voorwaarden'
 import { leesWerking } from '@/lib/werking/instellingen'
@@ -134,6 +136,12 @@ export async function maakOfferte(admin: Admin, b: Record<string, unknown>, door
     const { data: o } = await admin.from('opdrachten').select('id').eq('id', w.opdracht_id).maybeSingle()
     if (!o) throw new OfferteFout('Dat project bestaat niet.')
   }
+  // Pipeline (21 dec 2026): gekozen nieuwe of bestaande kaart, altijd met een volledige klant.
+  const keuze = leesPipelineKeuze(b.pipeline_soort, w.opdracht_id)
+  if (keuze) {
+    const fout = await controleerPipelineKeuze(admin, keuze, { clientId: w.client_id, voor: 'offerte' })
+    if (fout) throw new OfferteFout(fout, 422)
+  }
   const id = randomUUID()
   let pdfPad: string, pdfNaam: string | null
   if (w.sjabloon_id) {
@@ -159,7 +167,7 @@ export async function maakOfferte(admin: Admin, b: Record<string, unknown>, door
   await log(admin, id, 'aangemaakt', { meta: { door: door.email, sjabloon: w.sjabloon_id } })
   // Projecten: elke offerte hangt aan een kaart in Offerte gestuurd (die van het project, van de klant, of een nieuwe).
   try {
-    const { opdrachtId } = await kaartVoorOfferte(admin, id, { id: door.userId, email: door.email, naam: null })
+    const { opdrachtId } = await kaartVoorOfferte(admin, id, { id: door.userId, email: door.email, naam: null }, { nieuweKaart: b.pipeline_soort === 'nieuw' })
     if (opdrachtId && opdrachtId !== (data as Offerte).opdracht_id) return { ...(data as Offerte), opdracht_id: opdrachtId }
   } catch (e) { console.warn('[offertes] kaart voor offerte mislukt:', e instanceof Error ? e.message : e) }
   return data as Offerte

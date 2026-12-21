@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { toast } from 'sonner'
 import { ArrowLeft, Check, Eye, Loader2, Plus, Save, Send, Trash2, X } from 'lucide-react'
 import { KlantKiezer, type KlantOptie, type KlantUitDocument } from '@/components/admin/klant-kiezer'
+import { PipelineKeuze, pipelineKlaar, pipelineVelden, type PipelineWaarde } from '@/components/admin/pipeline-keuze'
 import { MailDialog } from '@/components/admin/mail-composer'
 import { MERK_STIJL, type MailMerk } from '@/lib/merk-mail'
 import { GELDIG_DAGEN, type Offerte } from '@/lib/offertes'
@@ -133,6 +134,10 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
   const [toonFouten, setToonFouten] = useState(false)
   const [project, setProject] = useState<string | null>(opdrachtId)
   const [status, setStatus] = useState<string | null>(null)
+  // Pipeline (21 dec 2026): een nieuwe offerte zonder kaart kiest een nieuwe of bestaande kaart.
+  const toonPipeline = !offerteId && !opdrachtId
+  const [pipeline, setPipeline] = useState<PipelineWaarde>({ soort: 'nieuw', opdrachtId: null })
+  const [klantOk, setKlantOk] = useState(false)
 
   // Klanten, volgend nummer en de contacten per verantwoordelijke.
   useEffect(() => {
@@ -206,7 +211,10 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
   const fouten = controleerOpmaak(inhoud, { klant: !!klant, verantwoordelijke: wie, vandaag: vandaag() })
   // Een verstuurde offerte verandert niet meer: bewaren maakt dan een kopie met een nieuw nummer.
   const verstuurd = !!offerteId && status !== null && status !== 'concept'
-  const body = () => ({ client_id: klant?.id ?? null, opdracht_id: project, merk, verantwoordelijke: wie, inhoud, ...(minimum.onder ? { minimum_reden: minReden } : {}) })
+  const body = () => ({
+    client_id: klant?.id ?? null, opdracht_id: project, merk, verantwoordelijke: wie, inhoud, ...(minimum.onder ? { minimum_reden: minReden } : {}),
+    ...(toonPipeline ? { ...pipelineVelden(pipeline), opdracht_id: pipeline.soort === 'bestaand' ? pipeline.opdrachtId : null } : {}),
+  })
 
   const voorbeeld = async () => {
     const venster = window.open('', '_blank')
@@ -222,6 +230,8 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
   const bewaar = async (versturen: boolean) => {
     if (fouten.length) { setToonFouten(true); toast.error(fouten[0].fout); return }
     if (minimum.onder && !controleerReden(minReden)) { toast.error('Onder het minimum: geef eerst een reden om toch door te gaan.'); document.getElementById('minimum-reden')?.focus(); return }
+    if (toonPipeline && !klantOk) { toast.error('Vul eerst de bedrijfsnaam, het btw-nummer en het adres van de klant aan (Pipeline).'); return }
+    if (toonPipeline && !pipelineKlaar(pipeline, klantOk)) { toast.error('Kies de kaart in de Pipeline waar deze offerte bij hoort.'); return }
     setBezig(versturen ? 'verstuur' : 'bewaar')
     try {
       const { offerte } = offerteId && !verstuurd
@@ -252,6 +262,7 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
                 voorstel={gehoord ? gehoordeKlant(gehoord, inhoud.algemeen) : null} voorstelBron="wat je insprak" />
               {fout('klant') && <p className="text-[11px] text-red-700 mt-0.5">{fout('klant')}</p>}
             </div>
+            {toonPipeline && <div className="sm:col-span-2"><PipelineKeuze clientId={klant?.id ?? null} voor="offerte" waarde={pipeline} onWaarde={setPipeline} onKlantOk={setKlantOk} /></div>}
             <div>
               <span className={LBL}>Van</span>
               <div className="grid grid-cols-2 gap-1.5">

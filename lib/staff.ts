@@ -161,6 +161,10 @@ const SHARED_API: Array<{ test: (p: string) => boolean; modules: string[] }> = [
   // De klant uit een contract of offerte lezen (voorstel in de klantkiezer): de route kijkt zelf
   // het recht van het document na (Klantovereenkomsten of Offertes).
   { test: (p) => p === '/api/admin/clients/uit-document', modules: ['contracts', 'offertes', 'opdrachten', 'clients'] },
+  // Pipeline bij een contract of voorstel (21 dec 2026): klantgegevens en kaarten om te kiezen (de route kijkt zelf na).
+  { test: (p) => p === '/api/admin/opdrachten/keuze' || p.startsWith('/api/admin/opdrachten/keuze?'), modules: ['contracts', 'offertes', 'opdrachten'] },
+  // Klantgegevens aanvullen (btw-nummer, adres) vóór een kaart: ook vanuit een contract of voorstel.
+  { test: (p) => p === '/api/admin/invoices/klant' || p.startsWith('/api/admin/invoices/klant?'), modules: ['invoices', 'clients', 'contracts', 'offertes', 'opdrachten'] },
   // Offertes versturen kan ook vanuit een projectkaart of de klantdetail.
   { test: (p) => p === '/api/admin/offertes' || p.startsWith('/api/admin/offertes/') || p.startsWith('/api/admin/offertes?'), modules: ['offertes', 'opdrachten', 'clients'] },
   // Mail-composer: content (scripts/shoot), klanten (hub), contracten, blogs, partners.

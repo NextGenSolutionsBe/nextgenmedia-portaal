@@ -9,6 +9,7 @@ import { DURATION_TYPES } from '@/lib/contract-status'
 import { ContracttypeKiezer } from '../contracttype-kiezer'
 import { KlantKiezer, useDocKlant, vulOndertekenaar, type KlantOptie } from '@/components/admin/klant-kiezer'
 import { VerantwoordelijkeKiezer } from '@/components/admin/verantwoordelijke-kiezer'
+import { PipelineKeuze, pipelineKlaar, pipelineVelden, type PipelineWaarde } from '@/components/admin/pipeline-keuze'
 import { BedrijfKiezer } from '@/components/admin/bedrijf-kiezer'
 import { NgsSoortKiezer } from '@/components/admin/ngs-soort-kiezer'
 import type { NgsSoort } from '@/lib/uitvoering/model'
@@ -33,6 +34,10 @@ export default function NewContractPage() {
   const [ngsSoort, setNgsSoort] = useState<NgsSoort | null>(null)
   // Contract van de klant of een andere partij (3 dec 2026): enkel wij tekenen in de app, geen tekenlink.
   const [enkelOns, setEnkelOns] = useState(false)
+  // Pipeline (21 dec 2026): nieuwe of bestaande kaart. Vanaf een kaart (?opdracht=) hangt het contract al aan die kaart.
+  const [vanKaart, setVanKaart] = useState(false)
+  const [pipeline, setPipeline] = useState<PipelineWaarde>({ soort: 'nieuw', opdrachtId: null })
+  const [klantOk, setKlantOk] = useState(false)
   const now = new Date()
   const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
   const [form, setForm] = useState({
@@ -66,6 +71,7 @@ export default function NewContractPage() {
       const vooraf = sp.get('client') || sp.get('client_id') || ''
       if (/^[0-9a-f-]{36}$/i.test(vooraf)) setForm((p) => (p.client_id ? p : { ...p, client_id: vooraf }))
       if (sp.get('enkel_ons') === '1') setEnkelOns(true)
+      if (/^[0-9a-f-]{36}$/i.test(sp.get('opdracht') ?? '')) setVanKaart(true)
     } catch { /* geen querystring */ }
   }, [])
 
@@ -86,6 +92,9 @@ export default function NewContractPage() {
     if (!bedrijf) { setError('Kies voor welk bedrijf dit contract is: NextGenMedia of NextGenSolutions.'); return }
     if (bedrijf === 'nextgensolutions' && !ngsSoort) { setError('Kies of dit contract voor een audit, een implementatie of iets anders is.'); return }
     if (!form.contract_type) { setError('Contracttype is verplicht'); return }
+    if (!vanKaart && !form.client_id) { setError('Kies de klant: elk contract krijgt een kaart in de Pipeline.'); return }
+    if (!vanKaart && !klantOk) { setError('Vul eerst de bedrijfsnaam, het btw-nummer en het adres van de klant aan (Pipeline).'); return }
+    if (!vanKaart && !pipelineKlaar(pipeline, klantOk)) { setError('Kies de kaart in de Pipeline waar dit contract bij hoort.'); return }
     if (pdfTeGroot(file)) { setError(`PDF te groot — max ${MAX_PDF_MB} MB. Comprimeer het bestand en probeer opnieuw.`); return }
     setLoading(true)
     setError(null)
@@ -109,6 +118,7 @@ export default function NewContractPage() {
       if (bedrijf === 'nextgensolutions' && ngsSoort) fd.append('ngs_soort', ngsSoort)
       // Vanaf een projectkaart (?opdracht=<id>): het contract hangt aan die kaart.
       try { const op = new URLSearchParams(window.location.search).get('opdracht'); if (op && /^[0-9a-f-]{36}$/i.test(op)) fd.append('opdracht_id', op) } catch { /* geen querystring */ }
+      if (!vanKaart) for (const [k, v] of Object.entries(pipelineVelden(pipeline))) if (v) fd.set(k, v)
       fd.append('duration_months', form.duration_months)
       if (form.already_signed) fd.append('signed_at', form.signed_at)
       if (enkelOns) fd.append('enkel_ons', 'true')
@@ -191,7 +201,7 @@ export default function NewContractPage() {
         </div>
 
         <div>
-          <label className={lbl} htmlFor="contract-klant">Klant (optioneel)</label>
+          <label className={lbl} htmlFor="contract-klant">Klant {vanKaart ? '(optioneel)' : '*'}</label>
           <KlantKiezer id="contract-klant" klanten={clients} waarde={form.client_id} leegLabel="Geen klant (los/intern contract)" bron="contract"
             voorstel={doc.voorstel} voorstelBron="het contract" voorstelBezig={doc.bezig}
             onVoorstelLezen={file && !pdfTeGroot(file) ? () => void (opgeladen?.file === file ? doc.lees({ soort: 'contract_upload', pad: opgeladen.pad }) : kiesPdf(file)) : undefined}
@@ -200,8 +210,9 @@ export default function NewContractPage() {
               const o = vulOndertekenaar({ naam: p.signer_name, email: p.signer_email }, clients?.find((c) => c.id === p.client_id), k)
               return { ...p, client_id: k?.id ?? '', signer_name: o.naam, signer_email: o.email }
             })} />
-          <p className="text-xs text-gray-400 mt-1">Zonder klant verschijnt het contract niet in een klantportaal — enkel intern + via de publieke tekenlink.</p>
+          {vanKaart && <p className="text-xs text-gray-400 mt-1">Zonder klant verschijnt het contract niet in een klantportaal — enkel intern + via de publieke tekenlink.</p>}
         </div>
+        {!vanKaart && <PipelineKeuze clientId={form.client_id || null} voor="contract" waarde={pipeline} onWaarde={setPipeline} onKlantOk={setKlantOk} />}
         <div>
           <span className={lbl} id="nieuw-bedrijf-label">Bedrijf *</span>
           <BedrijfKiezer id="nieuw-bedrijf" waarde={bedrijf} onChange={(v) => { setBedrijf(v); setBedrijfZelf(true) }} />

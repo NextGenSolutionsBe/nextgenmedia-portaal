@@ -33,7 +33,7 @@ async function neemBestelbonOver(admin: Admin, opdrachtId: string, contractId: s
  * Gezamenlijke lead). Die komt op de kaart: de verantwoordelijke van de kaart is
  * die van het contract.
  */
-export async function kaartVoorContract(admin: Admin, contractId: string, opties: { opdrachtId?: string | null; verantwoordelijke?: string | null } = {}): Promise<'bestaat' | 'gekoppeld' | 'aangemaakt' | 'overgeslagen'> {
+export async function kaartVoorContract(admin: Admin, contractId: string, opties: { opdrachtId?: string | null; verantwoordelijke?: string | null; /** Gekozen bij het aanmaken: altijd een nieuwe kaart (21 dec 2026). */ nieuweKaart?: boolean } = {}): Promise<'bestaat' | 'gekoppeld' | 'aangemaakt' | 'overgeslagen'> {
   const gekozen = projectVerantwoordelijke(opties.verantwoordelijke)
   const { data: al } = await admin.from('opdrachten').select('id').eq('contract_id', contractId).limit(1)
   if ((al ?? []).length) {
@@ -69,12 +69,12 @@ export async function kaartVoorContract(admin: Admin, contractId: string, opties
     if (g && !g.contract_id && kolomVan(g.status) !== 'stopgezet') kandidaat = { id: g.id, zonderKlant: !g.client_id }
   }
   // Een contract bij een deal van NextGenSolutions: de kaart van die deal (zolang ze nog geen contract heeft).
-  if (!kandidaat && contract.ngs_deal_id) {
+  if (!kandidaat && contract.ngs_deal_id && !opties.nieuweKaart) {
     const { data: dk } = await admin.from('opdrachten').select('id, status, contract_id, client_id').eq('ngs_deal_id', contract.ngs_deal_id).maybeSingle()
     const d = dk as { id: string; status: OpdrachtStatus; contract_id: string | null; client_id: string | null } | null
     if (d && !d.contract_id && kolomVan(d.status) !== 'stopgezet') kandidaat = { id: d.id, zonderKlant: !d.client_id }
   }
-  if (!kandidaat && contract.client_id) {
+  if (!kandidaat && contract.client_id && !opties.nieuweKaart) {
     let q = await admin.from('opdrachten').select('id, status, titel, merk, bedrijf, diensten')
       .eq('client_id', contract.client_id).is('contract_id', null).order('created_at', { ascending: false }).limit(20)
     if (q.error) q = await admin.from('opdrachten').select('id, status, titel')
