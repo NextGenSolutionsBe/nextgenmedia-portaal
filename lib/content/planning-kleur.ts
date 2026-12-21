@@ -8,6 +8,12 @@
 
 export type Planningkleur = 'geplaatst' | 'ingepland' | 'niet_ingepland'
 
+/**
+ * Is deze post ingepland? De status "Ingepland", of de knop Ingepland (ingepland_op, 21 dec 2026):
+ * een vinkje los van de goedkeuring. In de kalender wordt zo'n vakje lichtgroen en gearceerd.
+ */
+export const isIngepland = (item: { status: string; ingepland_op?: string | null }): boolean => item.status === 'scheduled' || !!item.ingepland_op
+
 export const PLANNING_STIJL: Record<Planningkleur, { badge: string; dot: string; label: string }> = {
   geplaatst: { badge: 'bg-orange-200 text-orange-950 border-orange-400', dot: 'bg-orange-500', label: 'Geplaatst' },
   ingepland: { badge: 'bg-green-200 text-green-950 border-green-500', dot: 'bg-green-600', label: 'Ingepland (Meta)' },
@@ -17,9 +23,9 @@ export const PLANNING_STIJL: Record<Planningkleur, { badge: string; dot: string;
 /**
  * @param nu  huidig moment in Brussel: { dag: 'JJJJ-MM-DD', tijd: 'UU:MM' }
  */
-export function planningkleur(item: { status: string; planned_date: string; planned_time?: string | null }, nu: { dag: string; tijd: string }): Planningkleur {
+export function planningkleur(item: { status: string; planned_date: string; planned_time?: string | null; ingepland_op?: string | null }, nu: { dag: string; tijd: string }): Planningkleur {
   if (item.status === 'published') return 'geplaatst'
-  if (item.status !== 'scheduled') return 'niet_ingepland'
+  if (!isIngepland(item)) return 'niet_ingepland'
   const dag = String(item.planned_date ?? '').slice(0, 10)
   if (!dag) return 'ingepland'
   if (dag < nu.dag) return 'geplaatst'

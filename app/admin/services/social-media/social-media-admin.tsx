@@ -112,9 +112,6 @@ function CreateDialog({
               <label className={lbl}>Datum</label>
               <input type="date" className={inp} value={form.planned_date} onChange={(e) => setForm((p) => ({ ...p, planned_date: e.target.value }))} />
             </div>
-            <div>
-              <label className={lbl}>Type</label>
-            </div>
           </div>
           <div>
             <label className={lbl}>Type</label>
@@ -374,6 +371,22 @@ export function SocialMediaAdmin({
     await handleUpdate(id, { planned_date })
   }
 
+  // Knop Ingepland: meteen zichtbaar (lichtgroen, gearceerd), terug bij een fout.
+  const handleIngepland = async (id: string, aan: boolean) => {
+    const vorige = items.find((it) => it.id === id)
+    setItems((prev) => prev.map((it) => it.id === id ? { ...it, ingepland_op: aan ? new Date().toISOString() : null, ingepland_door: null } : it))
+    try {
+      const res = await fetch('/api/admin/social-content', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, ingepland: aan }) })
+      if (!res.ok) await mislukt(res, 'Bewaren mislukt')
+      const j = await res.json().catch(() => ({}))
+      if (j.item) setItems((prev) => prev.map((it) => it.id === id ? { ...it, ...j.item } : it))
+    } catch (err) {
+      if (vorige) setItems((prev) => prev.map((it) => it.id === id ? vorige : it))
+      toast.error(err instanceof Error ? err.message : 'Bewaren mislukt')
+      throw err
+    }
+  }
+
   const handleSetStatus = async (id: string, status: SocialContentStatus) => {
     const vorige = items.find((it) => it.id === id)
     setItems((prev) => prev.map((it) => it.id === id ? { ...it, status } : it))
@@ -561,6 +574,7 @@ export function SocialMediaAdmin({
               onRondeBevestigen: handleRondeBevestigen,
               onUpdate: handleUpdate,
               onMove: handleMove,
+              onIngepland: handleIngepland,
               onSetStatus: handleSetStatus,
               onDelete: handleDelete,
               onCreateOnDay: (date) => setCreateDialog({ open: true, date }),

@@ -6,7 +6,7 @@ import { Plus, X, Loader2 } from 'lucide-react'
 import { ContentCalendar, type SocialContentItem, type SocialContentStatus, type ContentActiviteit, type GoedkeuringInfo } from '@/components/calendar/content-calendar'
 import type { KalenderStijl } from '@/lib/content/kalender-stijl'
 import { KanaalKeuze, TypeKeuze } from '@/components/calendar/kalender-keuzes'
-import type { KalenderRechten } from '@/lib/content/kalender-rol'
+import { magIngeplandMarkeren, type KalenderRechten } from '@/lib/content/kalender-rol'
 import type { Status } from '@/lib/content/kalender-beheer'
 import { GoedkeuringOverzicht, type Goedkeuring } from '@/components/portal/goedkeuring-overzicht'
 import type { Lang } from '@/lib/i18n'
@@ -86,7 +86,37 @@ export function PortalCalendar({
     if (j.item) setItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...j.item } : it)))
     toast.success(j.ongewijzigd ? 'Niets gewijzigd.' : 'Aanpassing bewaard.')
   }
-  const handleMove = async (id: string, planned_date: string) => handleUpdate(id, { planned_date })
+  // Slepen van dag naar dag: meteen op de nieuwe dag, terug als de server weigert.
+  const handleMove = async (id: string, planned_date: string) => {
+    const vorige = items.find((it) => it.id === id)
+    if (!vorige || vorige.planned_date === planned_date) return
+    setItems((prev) => prev.map((it) => (it.id === id ? { ...it, planned_date } : it)))
+    try {
+      const r = await fetch('/api/portal/social-content/item', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, planned_date }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(j.error || 'Verplaatsen mislukt')
+      if (j.item) setItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...j.item } : it)))
+    } catch (e) {
+      setItems((prev) => prev.map((it) => (it.id === id ? vorige : it)))
+      toast.error(e instanceof Error ? e.message : 'Verplaatsen mislukt')
+      throw e
+    }
+  }
+  // Knop Ingepland (wie zelf mag inplannen): meteen zichtbaar, terug bij een fout.
+  const handleIngepland = async (id: string, aan: boolean) => {
+    const vorige = items.find((it) => it.id === id)
+    setItems((prev) => prev.map((it) => (it.id === id ? { ...it, ingepland_op: aan ? new Date().toISOString() : null } : it)))
+    try {
+      const r = await fetch('/api/portal/social-content/item', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, actie: 'ingepland', aan }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(j.error || 'Bewaren mislukt')
+      if (j.item) setItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...j.item } : it)))
+    } catch (e) {
+      if (vorige) setItems((prev) => prev.map((it) => (it.id === id ? vorige : it)))
+      toast.error(e instanceof Error ? e.message : 'Bewaren mislukt')
+      throw e
+    }
+  }
   // Zelf inplannen en een eigen concept weer verwijderen.
   const [nieuwOp, setNieuwOp] = useState<string | null>(null)
   const handleStatus = async (id: string, status: SocialContentStatus, extra?: Record<string, unknown>) => {
@@ -138,6 +168,7 @@ export function PortalCalendar({
         onRequestChanges: rechten.afkeuren.length ? handleRequestChanges : undefined,
         onUpdate: rechten.bewerkbaar.length ? handleUpdate : undefined,
         onMove: rechten.bewerkbaar.length ? handleMove : undefined,
+        onIngepland: magIngeplandMarkeren(rechten) ? handleIngepland : undefined,
         onCreateOnDay: rechten.aanmaken ? (d: string) => setNieuwOp(d) : undefined,
         onDelete: rechten.verwijderen !== 'nooit' ? handleDelete : undefined,
         onSetStatus: Object.keys(rechten.overgangen).length ? handleStatus : undefined,

@@ -79,7 +79,7 @@ t('kleur van een vakje volgens de keuze', () => {
 })
 
 t('standaard kleur van de vakjes en de weergave uit de databank', () => {
-  assert.equal(standaardBlokKleur(leegStijl), 'status')
+  assert.equal(standaardBlokKleur(leegStijl), 'type') // sinds 21 dec 2026: standaard elk vakje in de kleur van zijn type
   assert.equal(standaardBlokKleur({ ...leegStijl, typeKleuren: { reel: '#a855f7' } }), 'type')
   assert.equal(standaardBlokKleur({ ...leegStijl, typeKleuren: { reel: '#a855f7' }, blokKleur: 'label' }), 'label')
   const r = stijlUitRij({ fase_kleuren: { approved: '#22c55e' }, blok_kleur: 'onzin', een_kleur: 'rood', kanaal_namen: { meta: 'Meta' } })

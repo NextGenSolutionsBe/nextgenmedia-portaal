@@ -11361,3 +11361,9 @@ revoke all on function public.factuur_bundel(uuid, uuid[], uuid[], uuid[], numer
 revoke all on function public.factuur_ontbundel(uuid, uuid[], numeric, numeric, numeric, numeric, text) from public, anon, authenticated;
 grant execute on function public.factuur_bundel(uuid, uuid[], uuid[], uuid[], numeric, numeric, numeric, numeric, text, text) to service_role;
 grant execute on function public.factuur_ontbundel(uuid, uuid[], numeric, numeric, numeric, numeric, text) to service_role;
+
+-- ── Contentkalender: knop Ingepland (21 dec 2026) ──
+-- Een vinkje los van de goedkeuringsstatus: het team (of een klant die zelf inplant) duidt aan dat de post
+-- ingepland is. Het vakje wordt dan lichtgroen en gearceerd. Verandert niets aan status, Metricool of goedkeuring.
+alter table public.social_content_items add column if not exists ingepland_op timestamptz;
+alter table public.social_content_items add column if not exists ingepland_door text;
