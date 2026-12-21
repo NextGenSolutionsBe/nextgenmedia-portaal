@@ -113,7 +113,7 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
     const herkomst: Herkomst = i.contract_id ? 'contract' : kind === 'wam' ? 'wam' : maandLink ? 'recurring' : 'eenmalig'
     const actief = OPEN_STATUSSEN.includes(status)
     const maand = ymVan(datum)
-    // Uren van een project per uur: de gewerkte maand (factureren op de 1ste van de maand erna).
+    // Uren van een project per uur: de gewerkte maand (factureren op de laatste dag van die maand).
     const uren = urenMaandVan((i.voorstel_sleutel as string | null) ?? null, vandaag)
     uit.push({
       id: momentSleutel('invoice', String(i.id)), bron: 'invoice', bronId: String(i.id), maand, datum, uren,

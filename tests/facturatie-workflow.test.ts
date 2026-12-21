@@ -49,7 +49,8 @@ test('validatie: ontbrekend bedrag, ongeldige datum, te veel facturen → fouten
   assert.deepEqual(maakReeks(basis({ bedrag_excl: 0 })), [])
 })
 test('factuurdag voor doorlopende facturatie volgt uit de startdatum', () => {
-  assert.equal(factuurdagVan('2026-10-01'), 'first'); assert.equal(factuurdagVan('2026-10-15'), 'mid'); assert.equal(factuurdagVan('2026-10-28'), 'last')
+  // Sinds 21 dec 2026: een start op de 1ste factureert op de laatste dag van de maand.
+  assert.equal(factuurdagVan('2026-10-01'), 'last'); assert.equal(factuurdagVan('2026-10-15'), 'mid'); assert.equal(factuurdagVan('2026-10-28'), 'last')
 })
 
 console.log('Factuurregels')

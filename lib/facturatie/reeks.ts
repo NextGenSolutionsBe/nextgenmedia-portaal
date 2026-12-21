@@ -85,10 +85,13 @@ export function maakReeks(r: ReeksInvoer): ReeksMoment[] {
   return uit
 }
 
-/** Factuurdag voor een doorlopende maandfacturatie, afgeleid van de startdatum. */
+/**
+ * Factuurdag voor een doorlopende maandfacturatie, afgeleid van de startdatum.
+ * Sinds 21 dec 2026 standaard de laatste dag van de maand (ook bij een start op de 1ste);
+ * enkel een start rond het midden van de maand blijft de 15de. Aanpassen kan in de reeks.
+ */
 export function factuurdagVan(startDatum: string): 'first' | 'mid' | 'last' {
   const d = Number(startDatum.slice(8, 10))
-  if (d <= 5) return 'first'
   if (d >= 12 && d <= 18) return 'mid'
   return 'last'
 }

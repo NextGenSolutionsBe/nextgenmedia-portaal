@@ -23,7 +23,9 @@ test('tekst: duur, uren, maand', () => {
   assert.equal(maandNaam('2026-11'), 'november 2026')
   assert.equal(volgendeMaand('2026-11'), '2026-12')
   assert.equal(volgendeMaand('2026-12'), '2027-01')
-  assert.equal(factuurDatumVoor('2026-12'), '2027-01-01')
+  // Sinds 21 dec 2026: de laatste dag van die maand (was de 1ste van de maand erna).
+  assert.equal(factuurDatumVoor('2026-12'), '2026-12-31')
+  assert.equal(factuurDatumVoor('2027-02'), '2027-02-28')
   assert.equal(dagInBrussel('2026-12-04T23:30:00Z'), '2026-12-05')
 })
 

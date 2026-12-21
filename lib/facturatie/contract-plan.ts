@@ -65,6 +65,12 @@ const MAX_PERIODEN = 60
 const MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december']
 const ISO = /^\d{4}-\d{2}-\d{2}$/
 const laatsteDag = (m: string) => { const [y, mm] = m.split('-').map(Number); return new Date(Date.UTC(y, mm, 0)).getUTCDate() }
+/**
+ * Factuurdatum = altijd de laatste dag van een maand (21 dec 2026, op vraag: "nooit op de
+ * eerste dag van de maand"). Een dienst van december factureren we op 31 december.
+ * Een uitzondering zet je met de hand via "Te factureren op".
+ */
+export const eindeVanMaand = (iso: string): string => `${iso.slice(0, 7)}-${String(laatsteDag(iso.slice(0, 7))).padStart(2, '0')}`
 const maandNaam = (m: string) => `${MAANDEN[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`
 const rond = (n: number) => Math.round(n * 100) / 100
 const euro = (n: number) => `€ ${n.toLocaleString('nl-BE', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`
@@ -140,7 +146,7 @@ export function maakPlan(invoer: PlanInvoer): Plan {
 
     if (post.soort === 'eenmalig' || post.frequentie === 'eenmalig') {
       facturen.push({
-        sleutel: `${voor}eenmalig:${start}`, periode: start.slice(0, 7), van: start, tot: start, datum: start,
+        sleutel: `${voor}eenmalig:${start}`, periode: start.slice(0, 7), van: start, tot: start, datum: eindeVanMaand(start),
         titel: naam, omschrijving: omschrijvingVoor({ naam, periode: null, inbegrepen: post.inbegrepen, tekst: post.omschrijving }),
         bedrag, btw, eenheid: 'forfait', post: i,
       })
@@ -159,7 +165,8 @@ export function maakPlan(invoer: PlanInvoer): Plan {
       const totM = maandPlus(vanM, f.maanden - 1)
       const van = `${vanM}-01`, tot = `${totM}-${String(laatsteDag(totM)).padStart(2, '0')}`
       facturen.push({
-        sleutel: `${voor}${vanM}`, periode: vanM, van, tot, datum: invoer.moment === 'laatste' ? tot : van,
+        // Achteraf (contract zegt "laatste"): einde van de periode; anders het einde van de eerste maand ervan.
+        sleutel: `${voor}${vanM}`, periode: vanM, van, tot, datum: invoer.moment === 'laatste' ? tot : eindeVanMaand(van),
         titel: factuurTitel(naam, vanM, f.maanden),
         omschrijving: omschrijvingVoor({ naam, periode: periodeNaam(vanM, f.maanden), inbegrepen: post.inbegrepen, tekst: post.omschrijving }),
         bedrag, btw, eenheid: f.maanden === 1 ? 'maand' : 'forfait', post: i,

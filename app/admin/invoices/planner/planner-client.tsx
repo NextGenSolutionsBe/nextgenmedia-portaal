@@ -142,7 +142,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
     const l = enkelDubbels ? inTabLijst.filter((m) => dubbels.has(m.id)) : inTabLijst
     return sortering ? sorteer(l, sortering) : tab === 'te_factureren' ? sorteerWerklijst(l) : sorteer(l, { veld: 'datum', richting: 'asc' })
   }, [inTabLijst, enkelDubbels, dubbels, tab, sortering])
-  // Uren van projecten per uur die deze maand nog oplopen: het item staat op de 1ste van de maand erna,
+  // Uren van projecten per uur die deze maand nog oplopen: het item staat op de laatste dag van die maand,
   // maar hier zie je het bedrag groeien tijdens de maand zelf (13 dec 2026).
   const lopendeUren = useMemo(() => alle.filter((m) => m.uren?.loopt && m.uren.maand === ym && tabVan(m) === 'te_factureren').sort((a, b) => b.bedrag_excl - a.bedrag_excl), [alle, ym])
   // Totaalbalk: exact de zichtbare lijst (met zoeken en filters).
@@ -400,13 +400,13 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
         </div>
       )}
 
-      {/* ── Uren per uur die deze maand nog oplopen (factureren op de 1ste van de maand erna) ── */}
+      {/* ── Uren per uur die deze maand nog oplopen (factureren op de laatste dag van die maand) ── */}
       {weergave === 'lijst' && (tab === 'te_factureren' || tab === 'alles') && lopendeUren.length > 0 && (
         <section className="card-base p-0 overflow-hidden" aria-label="Uren die deze maand oplopen">
           <div className="px-3 py-2 bg-blue-50 border-b border-blue-100 flex items-center gap-2 flex-wrap">
             <Clock className="h-4 w-4 text-blue-800" />
             <span className="text-sm font-semibold text-blue-950">Uren die nu oplopen</span>
-            <span className="text-xs text-blue-900">Elke timer telt mee tot de laatste dag van de maand. De 1ste van de maand erna factureren we ze.</span>
+            <span className="text-xs text-blue-900">Elke timer telt mee tot de laatste dag van de maand. Die laatste dag factureren we ze.</span>
           </div>
           <ul className="divide-y divide-gray-100">
             {lopendeUren.map((m) => (
