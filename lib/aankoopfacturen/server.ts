@@ -14,7 +14,8 @@ import {
   factuurSleutel, heeftPdf, downloadNaam, isFactuurMailbox, isGevoeligeMailbox, isPdfDeel, leesClearfacts, leesMappen, lijktPdf, magGevoeligOpenen, mailTelt, mapNaam, pdfNamen,
   portaalLink, portaalStand, scanSleutel,
   sorteerTeVerwerken, veiligeNaam, viaInvoices, wachtNaWeigering, WEIGERING,
-  type AankoopFactuur, type AankoopStatus, type ClearfactsInstellingen, type Entiteit, type EntiteitFilter, type Lezing, type Portaal, type PortaalStand, type Ritme,
+  RONDE_PLANNER_MS, TE_ZWAAR, TijdOp, aiLimiet, beslisTeZwaar, leesHalverwege, mappenVolgorde, naBijlage, pogingModus, pogingTerug, rondeTijden, startPoging, teltAlsPoging,
+  type AankoopFactuur, type AankoopStatus, type ClearfactsInstellingen, type Entiteit, type EntiteitFilter, type Halverwege, type Lezing, type Portaal, type PortaalStand, type Ritme, type RondeTijden,
 } from './model'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -30,7 +31,15 @@ const ONLEESBAAR = 'De pdf kon niet gelezen worden. Open hem om na te kijken.'
 /** Een fout die de gebruiker mag lezen (400). */
 export class AankoopFout extends Error {}
 
-export type ScanUitkomst = { mailbox: string; gelezen: number; pdfs: number; nieuw: number; fout: string | null; klaar: boolean; overgeslagen?: string }
+export type ScanUitkomst = {
+  mailbox: string; gelezen: number; pdfs: number; nieuw: number; fout: string | null; klaar: boolean; overgeslagen?: string
+  /** Hoe lang de ronde voor deze mailbox duurde. */
+  ms?: number
+  /** De ronde was op voor alles gelezen was; de rest volgt de volgende ronde (geen fout). */
+  tijdOp?: boolean
+  /** Pdf's of mails die zonder AI afgehandeld of overgeslagen werden omdat ze rondes lieten vastlopen. */
+  teZwaar?: number
+}
 
 /** Waar een pdf vandaan komt: een mail (info@, invoices@, Gmail) of opgeladen. */
 type Herkomst = {
@@ -103,57 +112,117 @@ async function noteerOvergeslagen(admin: Admin, h: Herkomst, naam: string, sha: 
   }, { onConflict: 'mailbox,message_id,bestandsnaam', ignoreDuplicates: true }).then(() => null, () => null)
 }
 
+// ── Een ronde: tijd en voortgang (21 dec 2026, zie "Tijd per ronde" in model.ts) ──
+
+/** Een ronde: haar grenzen en het signaal dat op `hardTot` alles afbreekt. */
+type Ronde = RondeTijden & { signal: AbortSignal }
+
+/** Wacht op `p`, maar nooit voorbij het einde van de ronde: dan een TijdOp (wat nog loopt, wordt genegeerd). */
+function binnenRonde<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    p.catch(() => null)
+    return Promise.reject(new TijdOp())
+  }
+  return new Promise<T>((resolve, reject) => {
+    const af = () => reject(new TijdOp())
+    signal.addEventListener('abort', af, { once: true })
+    p.then(
+      (v) => { signal.removeEventListener('abort', af); resolve(v) },
+      (e) => { signal.removeEventListener('abort', af); reject(e) },
+    )
+  })
+}
+
+/** Wacht hoogstens `ms` op `p` (dan undefined). Voor opruimwerk dat een ronde nooit mag laten hangen. */
+async function hoogstens<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  let wekker: ReturnType<typeof setTimeout> | undefined
+  const op = new Promise<undefined>((r) => { wekker = setTimeout(() => r(undefined), Math.max(0, ms)) })
+  try {
+    return await Promise.race([p.catch(() => undefined), op])
+  } finally {
+    clearTimeout(wekker)
+  }
+}
+
+/** Hoe een mail in deze poging gelezen wordt. */
+type Poging = {
+  ronde: Ronde
+  /** De pdf's vóór deze index handelde een vorige ronde al af. */
+  vanaf: number
+  /** De pdf op index `vanaf` zonder AI afhandelen: daarop liepen al drie rondes vast. */
+  zonderAi: boolean
+  /** Na elke afgehandelde pdf: de voortgang bewaren (een afgebroken ronde begint niet opnieuw bij de eerste). */
+  naBijlage: (klaar: number) => Promise<void>
+}
+
+/** Een AI-lezing binnen de ronde: begint enkel met genoeg tijd over, en duurt nooit langer dan wat er over is. */
+async function leesBinnenRonde(pdf: Uint8Array, o: { onderwerp: string | null; van: string | null; bestandsnaam: string; vandaag: string; uitMail?: boolean }, ronde: Ronde): Promise<Lezing | null> {
+  const limiet = aiLimiet(Date.now(), ronde.hardTot)
+  if (limiet === null) throw new TijdOp()
+  return leesAankoopFactuur(pdf, { ...o, signal: ronde.signal, limietMs: limiet })
+}
+
 /**
  * De pdf's uit één mail: lezen en bewaren volgens de regel van de mailbox.
  * Via invoices@ telt elke pdf; anders (info@, Gmail) wat de AI als factuur aan
  * ons herkent, plus de twijfelgevallen (die gaan nooit vanzelf naar Clearfacts).
  * Wat overblijft komt bij Overgeslagen. Gooit een fout als de AI of de opslag
- * even weg is, zodat de mail de volgende ronde opnieuw komt.
+ * even weg is, en een TijdOp als de ronde op is, zodat de mail de volgende
+ * ronde verder gaat (vanaf de eerste pdf die nog niet afgehandeld was).
  */
-async function verwerkMail(admin: Admin, h: Herkomst, bron: Buffer | Uint8Array, vandaag: string): Promise<{ pdfs: number; nieuw: number }> {
+async function verwerkMail(admin: Admin, h: Herkomst, bron: Buffer | Uint8Array, vandaag: string, poging: Poging): Promise<{ pdfs: number; nieuw: number }> {
   const uit = { pdfs: 0, nieuw: 0 }
   const p = await simpleParser(Buffer.from(bron), { skipImageLinks: true, skipTextToHtml: true })
   const alle = (p.attachments ?? []).filter((a) => isPdfDeel({ type: a.contentType, filename: a.filename }))
-  for (const a of alle) {
-    if (a.size > MAX_PDF_BYTES) await noteerOvergeslagen(admin, h, a.filename ?? '', null, 'Pdf te groot om te lezen (meer dan 15 MB)')
-    else if (!lijktPdf(a.content)) await noteerOvergeslagen(admin, h, a.filename ?? '', null, 'Geen geldige pdf')
+  if (poging.vanaf === 0) {
+    for (const a of alle) {
+      if (a.size > MAX_PDF_BYTES) await noteerOvergeslagen(admin, h, a.filename ?? '', null, 'Pdf te groot om te lezen (meer dan 15 MB)')
+      else if (!lijktPdf(a.content)) await noteerOvergeslagen(admin, h, a.filename ?? '', null, 'Geen geldige pdf')
+    }
   }
   const pdfs = alle.filter((a) => a.size <= MAX_PDF_BYTES && lijktPdf(a.content)).slice(0, MAX_PDFS_PER_MAIL)
   // Geen pdf in de mail: misschien is de mail zelf de factuur (Apple, App Store …).
-  if (!alle.length && tekstKandidaat({ via_invoices: h.via_invoices, onderwerp: h.onderwerp })) return verwerkMailtekst(admin, h, p, vandaag)
-  for (let i = 0; i < pdfs.length; i++) {
-    const a = pdfs[i]
+  if (!alle.length && tekstKandidaat({ via_invoices: h.via_invoices, onderwerp: h.onderwerp })) return verwerkMailtekst(admin, h, p, vandaag, poging)
+  for (let i = poging.vanaf; i < pdfs.length; i++) {
     uit.pdfs++
-    const pdf = new Uint8Array(a.content)
-    const sha = createHash('sha256').update(pdf).digest('hex')
-    const { data: zelfde } = await admin.from('aankoop_facturen').select('id').eq('sha256', sha).limit(1)
-    if ((zelfde ?? []).length) continue
-    const naam = a.filename || `${h.onderwerp ?? 'factuur'}.pdf`
-    if (!h.via_invoices) {
-      // Al eens gelezen en overgeslagen (bv. dezelfde mail in een andere map): niet opnieuw laten lezen.
-      const { data: gezien } = await admin.from('aankoop_overgeslagen').select('id').eq('sha256', sha).limit(1)
-      if ((gezien ?? []).length) { await noteerOvergeslagen(admin, h, naam, sha, 'Zelfde pdf al eerder overgeslagen'); continue }
-    }
-    const lezing = await leesAankoopFactuur(pdf, { onderwerp: h.onderwerp, van: h.van, bestandsnaam: naam, vandaag })
-    let status: AankoopStatus
-    let leesFout: string | null = null
-    let twijfel = false
-    if (h.via_invoices) {
-      status = lezing && !lezing.is_factuur && lezing.zekerheid >= 0.7 ? 'geen_factuur' : 'te_verwerken'
-      if (!lezing) leesFout = ONLEESBAAR
-      twijfel = !lezing || !lezing.is_factuur || lezing.zekerheid < 0.6
-    } else {
-      const b = beslisPdf(lezing, h.onderwerp, naam)
-      // Gevoelige mailbox: enkel een zekere factuur, nooit een twijfelgeval in de app.
-      if (b.soort === 'twijfel' && h.gevoelig) continue
-      if (b.soort === 'overslaan') { await noteerOvergeslagen(admin, h, naam, sha, b.reden); continue }
-      status = 'te_verwerken'
-      if (b.soort === 'twijfel') { twijfel = true; leesFout = b.reden }
-    }
-    if (await alBekend(admin, sha, lezing)) continue
-    if (await bewaar(admin, h, i, naam, pdf, sha, lezing, status, leesFout, { twijfel })) uit.nieuw++
+    if (await verwerkBijlage(admin, h, pdfs[i], i, vandaag, poging.ronde, poging.zonderAi && i === poging.vanaf)) uit.nieuw++
+    await poging.naBijlage(i + 1)
   }
   return uit
+}
+
+/** Eén pdf uit een mail. Geeft true als hij als nieuwe factuur bewaard werd. */
+async function verwerkBijlage(admin: Admin, h: Herkomst, a: { content: Buffer; filename?: string }, i: number, vandaag: string, ronde: Ronde, zonderAi: boolean): Promise<boolean> {
+  const pdf = new Uint8Array(a.content)
+  const sha = createHash('sha256').update(pdf).digest('hex')
+  const { data: zelfde } = await admin.from('aankoop_facturen').select('id').eq('sha256', sha).limit(1)
+  if ((zelfde ?? []).length) return false
+  const naam = a.filename || `${h.onderwerp ?? 'factuur'}.pdf`
+  if (!h.via_invoices) {
+    // Al eens gelezen en overgeslagen (bv. dezelfde mail in een andere map): niet opnieuw laten lezen.
+    const { data: gezien } = await admin.from('aankoop_overgeslagen').select('id').eq('sha256', sha).limit(1)
+    if ((gezien ?? []).length) { await noteerOvergeslagen(admin, h, naam, sha, 'Zelfde pdf al eerder overgeslagen'); return false }
+  }
+  // Drie rondes liepen op deze pdf vast: zonder AI afhandelen, zoals een pdf die niet te lezen is.
+  const lezing = zonderAi ? null : await leesBinnenRonde(pdf, { onderwerp: h.onderwerp, van: h.van, bestandsnaam: naam, vandaag }, ronde)
+  if (zonderAi) console.warn('[aankoopfacturen] pdf zonder AI afgehandeld (te zwaar)', { mailbox: h.mailbox, map: h.map ?? 'INBOX', bijlage: i })
+  let status: AankoopStatus
+  let leesFout: string | null = null
+  let twijfel = false
+  if (h.via_invoices) {
+    status = lezing && !lezing.is_factuur && lezing.zekerheid >= 0.7 ? 'geen_factuur' : 'te_verwerken'
+    if (!lezing) leesFout = zonderAi ? TE_ZWAAR : ONLEESBAAR
+    twijfel = !lezing || !lezing.is_factuur || lezing.zekerheid < 0.6
+  } else {
+    const b = zonderAi ? beslisTeZwaar(h.onderwerp, naam) : beslisPdf(lezing, h.onderwerp, naam)
+    // Gevoelige mailbox: enkel een zekere factuur, nooit een twijfelgeval in de app.
+    if (b.soort === 'twijfel' && h.gevoelig) return false
+    if (b.soort === 'overslaan') { await noteerOvergeslagen(admin, h, naam, sha, b.reden); return false }
+    status = 'te_verwerken'
+    if (b.soort === 'twijfel') { twijfel = true; leesFout = b.reden }
+  }
+  if (await alBekend(admin, sha, lezing)) return false
+  return !!(await bewaar(admin, h, i, naam, pdf, sha, lezing, status, leesFout, { twijfel }))
 }
 
 const adressenVan = (a: AddressObject | AddressObject[] | undefined): string[] =>
@@ -165,8 +234,9 @@ const adressenVan = (a: AddressObject | AddressObject[] | undefined): string[] =
  * bewaard, met dezelfde regels als een pdf-bijlage. Elke mail één keer: daarna
  * staat ze bij de facturen of bij Overgeslagen.
  */
-async function verwerkMailtekst(admin: Admin, h: Herkomst, p: ParsedMail, vandaag: string): Promise<{ pdfs: number; nieuw: number }> {
+async function verwerkMailtekst(admin: Admin, h: Herkomst, p: ParsedMail, vandaag: string, poging: Poging): Promise<{ pdfs: number; nieuw: number }> {
   const uit = { pdfs: 0, nieuw: 0 }
+  if (poging.vanaf > 0) return uit
   const naam = mailtekstNaam(h.onderwerp)
   const { data: al } = await admin.from('aankoop_facturen').select('id').eq('message_id', h.message_id).eq('bijlage_index', MAILTEKST_INDEX).limit(1)
   if ((al ?? []).length) return uit
@@ -179,105 +249,169 @@ async function verwerkMailtekst(admin: Admin, h: Herkomst, p: ParsedMail, vandaa
     onderwerp: h.onderwerp, van: h.van, vanNaam: h.vanNaam, aan: [...adressenVan(p.to), ...adressenVan(p.cc)], datum: h.ontvangen, tekst,
   })
   const sha = createHash('sha256').update(pdf).digest('hex')
-  const lezing = await leesAankoopFactuur(pdf, { onderwerp: h.onderwerp, van: h.van, bestandsnaam: naam, vandaag, uitMail: true })
+  const lezing = poging.zonderAi ? null : await leesBinnenRonde(pdf, { onderwerp: h.onderwerp, van: h.van, bestandsnaam: naam, vandaag, uitMail: true }, poging.ronde)
   const b = beslisMailtekst(lezing)
   // Gevoelige mailbox: enkel een zekere factuur, nooit een twijfelgeval in de app.
   if (b.soort === 'twijfel' && h.gevoelig) return uit
-  if (b.soort === 'overslaan') { await noteerOvergeslagen(admin, h, naam, null, b.reden); return uit }
+  if (b.soort === 'overslaan') { await noteerOvergeslagen(admin, h, naam, null, poging.zonderAi ? 'Mailtekst te zwaar om vanzelf te lezen' : b.reden); return uit }
   if (await alBekend(admin, sha, lezing)) return uit
   const twijfel = b.soort === 'twijfel'
   if (await bewaar(admin, h, MAILTEKST_INDEX, naam, pdf, sha, lezing, 'te_verwerken', twijfel ? b.reden : null, { twijfel })) uit.nieuw++
   return uit
 }
 
-type MapScan = { gelezen: number; pdfs: number; nieuw: number; fout: string | null; klaar: boolean; stop: boolean }
+type MapScan = { gelezen: number; pdfs: number; nieuw: number; fout: string | null; klaar: boolean; stop: boolean; tijdOp: boolean; teZwaar: number }
 
-/** Eén map van een IMAP-mailbox: nieuwe mails sinds de bladwijzer van die map, pdf's eruit, lezen en bewaren zolang er tijd is. */
-async function scanMap(admin: Admin, client: ImapFlow, mb: Mailbox, m: { pad: string; inbox: boolean }, tot: number, vandaag: string): Promise<MapScan> {
-  const uit: MapScan = { gelezen: 0, pdfs: 0, nieuw: 0, fout: null, klaar: true, stop: false }
+/** De stand van een map zoals bewaard (bladwijzer en voortgang binnen een mail). */
+type MapStand = { uidvalidity: number | null; laatste_uid: number | null; laatst_gelezen_op: string | null; halverwege: Halverwege | null }
+
+/** De standen van alle mappen van één mailbox in één keer (sleutel = scanSleutel). Zonder kolom `halverwege` (vóór de migratie) gewoon null. */
+async function laadMapStanden(admin: Admin, adres: string): Promise<Map<string, MapStand>> {
+  const [{ data: inbox }, { data: mappen }] = await Promise.all([
+    admin.from('aankoop_factuur_scan').select('*').eq('mailbox', adres),
+    admin.from('aankoop_factuur_scan').select('*').like('mailbox', `${adres}#%`),
+  ])
+  const uit = new Map<string, MapStand>()
+  for (const r of [...(inbox ?? []), ...(mappen ?? [])] as Record<string, unknown>[]) {
+    uit.set(String(r.mailbox), {
+      uidvalidity: r.uidvalidity === null || r.uidvalidity === undefined ? null : Number(r.uidvalidity),
+      laatste_uid: r.laatste_uid === null || r.laatste_uid === undefined ? null : Number(r.laatste_uid),
+      laatst_gelezen_op: (r.laatst_gelezen_op as string | null) ?? null,
+      halverwege: leesHalverwege(r.halverwege),
+    })
+  }
+  return uit
+}
+
+/**
+ * Eén map van een IMAP-mailbox: nieuwe mails sinds de bladwijzer van die map, pdf's eruit, lezen en bewaren
+ * zolang de ronde loopt. De bladwijzer staat na elke mail al bewaard, de voortgang binnen een mail na elke pdf.
+ */
+async function scanMap(admin: Admin, client: ImapFlow, mb: Mailbox, m: { pad: string; inbox: boolean }, st: MapStand | null, ronde: Ronde, vandaag: string): Promise<MapScan> {
+  const uit: MapScan = { gelezen: 0, pdfs: 0, nieuw: 0, fout: null, klaar: true, stop: false, tijdOp: false, teZwaar: 0 }
   const sleutel = scanSleutel(mb.gebruiker, m.pad, m.inbox)
   const mapVeld = m.inbox ? null : m.pad
   const gevoelig = isGevoeligeMailbox(mb.gebruiker)
-  const { data: st } = await admin.from('aankoop_factuur_scan').select('uidvalidity, laatste_uid').eq('mailbox', sleutel).maybeSingle()
   let lock: Awaited<ReturnType<ImapFlow['getMailboxLock']>>
   try {
-    lock = await client.getMailboxLock(m.pad, { readOnly: true })
+    lock = await binnenRonde(client.getMailboxLock(m.pad, { readOnly: true }), ronde.signal)
   } catch (e) {
+    if (e instanceof TijdOp) return { ...uit, klaar: false, stop: true, tijdOp: true }
     return { ...uit, fout: `Map ${m.pad}: ${veiligeFout(e, mb)}`, klaar: false }
   }
   let uidValidity = 0
   let laatste: number | null = null
+  let half: Halverwege | null = st?.halverwege ?? null
+  /** De bladwijzer van de map; op het einde ook wanneer gelezen en de fout (voor de andere mappen dan de Inbox). */
+  const bewaarStand = async (einde: boolean) => {
+    const rij: Record<string, unknown> = { mailbox: sleutel, uidvalidity: uidValidity || null, laatste_uid: laatste }
+    if (einde && !m.inbox) { rij.laatst_gelezen_op = nu(); rij.fout = uit.fout }
+    await admin.from('aankoop_factuur_scan').upsert(rij, { onConflict: 'mailbox' }).then(() => null, () => null)
+  }
+  /** Apart van de bladwijzer: zonder de kolom (vóór de migratie) blijft de bladwijzer gewoon bewaard. */
+  const bewaarHalverwege = async (h: Halverwege | null) => {
+    half = h
+    await admin.from('aankoop_factuur_scan').upsert({ mailbox: sleutel, halverwege: h }, { onConflict: 'mailbox' }).then(() => null, () => null)
+  }
   try {
     const box = client.mailbox
     uidValidity = box && typeof box === 'object' ? Number(box.uidValidity ?? 0) : 0
     const vorige = st && Number(st.uidvalidity) === uidValidity && st.laatste_uid ? Number(st.laatste_uid) : null
     laatste = vorige
-    const gevonden = vorige
-      ? await client.search({ uid: `${vorige + 1}:*` }, { uid: true })
-      : await client.search({ since: new Date(Date.now() - EERSTE_KEER_DAGEN * 86_400_000) }, { uid: true })
+    const gevonden = await binnenRonde(vorige
+      ? client.search({ uid: `${vorige + 1}:*` }, { uid: true })
+      : client.search({ since: new Date(Date.now() - EERSTE_KEER_DAGEN * 86_400_000) }, { uid: true }), ronde.signal)
     const uids = (Array.isArray(gevonden) ? gevonden : []).filter((u) => !vorige || u > vorige).sort((a, b) => a - b).slice(0, 600)
     if (uids.length) {
       // Goedkoop: envelop, structuur en een paar koppen. Enkel mails met een pdf blijven over.
       const kandidaten = new Map<number, Kandidaat>()
-      for await (const msg of client.fetch(uids, { uid: true, envelope: true, bodyStructure: true, size: true, headers: KOPPEN }, { uid: true })) {
-        uit.gelezen++
-        const env = msg.envelope
-        if (!env) continue
-        const van = normEmail(env.from?.[0]?.address) || null
-        const ontvangers = [...(env.to ?? []), ...(env.cc ?? [])].map((a) => a?.address)
-        // In legal@ telt nooit de ruime regel van invoices@ (elke pdf); stond invoices@ mee in de mail, dan leest die mailbox hem zelf.
-        const via = !gevoelig && viaInvoices(mb.gebruiker, ontvangers, msg.headers ? msg.headers.toString('utf8') : '')
-        // Een pdf, of een mail die zelf de factuur kan zijn (via invoices@, of een onderwerp dat op een factuur lijkt).
-        if (!heeftPdf(msg.bodyStructure) && !tekstKandidaat({ via_invoices: via, onderwerp: env.subject ? String(env.subject) : null })) continue
-        if (!mailTelt({ via_invoices: via, van })) continue
-        // legal@: een mail die niet op een factuur lijkt, wordt nooit geopend (geen inhoud, geen AI, niets bewaard).
-        if (gevoelig && !magGevoeligOpenen(env.subject ? String(env.subject) : null, pdfNamen(msg.bodyStructure))) continue
-        const datum = env.date ? new Date(env.date) : new Date()
-        kandidaten.set(msg.uid, {
-          uid: msg.uid, mailbox: mb.gebruiker, map: mapVeld, message_id: (env.messageId ?? `${mb.gebruiker}:${m.pad}:${uidValidity}:${msg.uid}`).slice(0, 500), van,
-          vanNaam: env.from?.[0]?.name ? String(env.from[0].name).slice(0, 120) : null, onderwerp: env.subject ? String(env.subject).slice(0, 300) : null,
-          ontvangen: (isNaN(datum.getTime()) ? new Date() : datum).toISOString(), via_invoices: via, grootte: Number(msg.size ?? 0), gevoelig,
-        })
-      }
+      await binnenRonde((async () => {
+        for await (const msg of client.fetch(uids, { uid: true, envelope: true, bodyStructure: true, size: true, headers: KOPPEN }, { uid: true })) {
+          uit.gelezen++
+          const env = msg.envelope
+          if (!env) continue
+          const van = normEmail(env.from?.[0]?.address) || null
+          const ontvangers = [...(env.to ?? []), ...(env.cc ?? [])].map((a) => a?.address)
+          // In legal@ telt nooit de ruime regel van invoices@ (elke pdf); stond invoices@ mee in de mail, dan leest die mailbox hem zelf.
+          const via = !gevoelig && viaInvoices(mb.gebruiker, ontvangers, msg.headers ? msg.headers.toString('utf8') : '')
+          // Een pdf, of een mail die zelf de factuur kan zijn (via invoices@, of een onderwerp dat op een factuur lijkt).
+          if (!heeftPdf(msg.bodyStructure) && !tekstKandidaat({ via_invoices: via, onderwerp: env.subject ? String(env.subject) : null })) continue
+          if (!mailTelt({ via_invoices: via, van })) continue
+          // legal@: een mail die niet op een factuur lijkt, wordt nooit geopend (geen inhoud, geen AI, niets bewaard).
+          if (gevoelig && !magGevoeligOpenen(env.subject ? String(env.subject) : null, pdfNamen(msg.bodyStructure))) continue
+          const datum = env.date ? new Date(env.date) : new Date()
+          kandidaten.set(msg.uid, {
+            uid: msg.uid, mailbox: mb.gebruiker, map: mapVeld, message_id: (env.messageId ?? `${mb.gebruiker}:${m.pad}:${uidValidity}:${msg.uid}`).slice(0, 500), van,
+            vanNaam: env.from?.[0]?.name ? String(env.from[0].name).slice(0, 120) : null, onderwerp: env.subject ? String(env.subject).slice(0, 300) : null,
+            ontvangen: (isNaN(datum.getTime()) ? new Date() : datum).toISOString(), via_invoices: via, grootte: Number(msg.size ?? 0), gevoelig,
+          })
+        }
+      })(), ronde.signal)
 
       for (const uid of uids) {
         const c = kandidaten.get(uid)
         if (c && c.grootte > MAX_MAIL_BYTES) {
           await noteerOvergeslagen(admin, c, '', null, 'Mail te groot om te lezen (meer dan 30 MB)')
         } else if (c) {
-          if (Date.now() > tot) { uit.klaar = false; break }
-          try {
-            const msg = await client.fetchOne(String(uid), { source: true }, { uid: true })
-            if (msg && msg.source) {
-              const r = await verwerkMail(admin, c, msg.source, vandaag)
-              uit.pdfs += r.pdfs
-              uit.nieuw += r.nieuw
+          // Geen nieuwe mail meer aan het einde van de ronde: de volgende ronde begint hier.
+          if (Date.now() > ronde.nieuwTot) { uit.klaar = false; uit.tijdOp = true; uit.stop = true; break }
+          const mailSleutel = `${uidValidity}:${uid}`
+          const start = startPoging(half, mailSleutel)
+          const modus = pogingModus(start)
+          if (modus === 'overslaan') {
+            // Vijf rondes kwamen er niet door, ook niet zonder AI: nooit eeuwig vast op één mail.
+            await noteerOvergeslagen(admin, c, '', null, 'Mail na vijf pogingen niet gelezen (te zwaar of te traag). Open ze zelf.')
+            console.warn('[aankoopfacturen] mail overgeslagen na vijf pogingen', { mailbox: mb.gebruiker, map: m.pad, uid })
+            uit.teZwaar++
+          } else {
+            await bewaarHalverwege(start)
+            const begonnen = Date.now()
+            try {
+              const msg = await binnenRonde(client.fetchOne(String(uid), { source: true }, { uid: true }), ronde.signal)
+              if (msg && msg.source) {
+                const r = await binnenRonde(verwerkMail(admin, c, msg.source, vandaag, {
+                  ronde, vanaf: start.klaar, zonderAi: modus === 'zonder_ai',
+                  // Na het einde van de ronde niets meer schrijven: wat dan nog afloopt, doet de volgende ronde opnieuw (zelfde pdf = overgeslagen).
+                  naBijlage: async (klaar) => { if (!ronde.signal.aborted) await bewaarHalverwege(naBijlage(mailSleutel, klaar)) },
+                }), ronde.signal)
+                uit.pdfs += r.pdfs
+                uit.nieuw += r.nieuw
+              }
+              if (modus === 'zonder_ai') uit.teZwaar++
+            } catch (e) {
+              // Niet gelukt: deze mail de volgende ronde opnieuw, vanaf de eerste pdf die nog niet af was.
+              // Een poging telt enkel als de mail zelf te zwaar was, niet bij een storing of een late start.
+              const telt = e instanceof TijdOp && (e.zwaar || teltAlsPoging(begonnen, ronde.hardTot))
+              if (!telt && half && half.sleutel === start.sleutel && half.klaar === start.klaar && half.pogingen === start.pogingen) await bewaarHalverwege(pogingTerug(half))
+              if (e instanceof TijdOp) uit.tijdOp = true
+              else uit.fout = e instanceof AiFout ? e.message.slice(0, 200) : veiligeFout(e, mb)
+              uit.klaar = false
+              uit.stop = true
+              break
             }
-          } catch (e) {
-            // Lukte het niet (AI of opslag even weg), dan deze mail de volgende ronde opnieuw.
-            uit.fout = e instanceof AiFout ? e.message.slice(0, 200) : veiligeFout(e, mb)
-            uit.klaar = false
-            uit.stop = true
-            break
           }
         }
         laatste = uid
+        if (c) {
+          // Na elke mail al bewaren: een ronde die toch afgebroken wordt, verliest zo nooit voortgang.
+          await bewaarStand(false)
+          if (half) await bewaarHalverwege(null)
+        }
       }
     }
   } catch (e) {
-    uit.fout = veiligeFout(e, mb)
+    if (e instanceof TijdOp) { uit.tijdOp = true; uit.stop = true } else uit.fout = veiligeFout(e, mb)
     uit.klaar = false
   } finally {
-    lock.release()
-    const rij: Record<string, unknown> = { mailbox: sleutel, uidvalidity: uidValidity || null, laatste_uid: laatste }
-    if (!m.inbox) { rij.laatst_gelezen_op = nu(); rij.fout = uit.fout }
-    await admin.from('aankoop_factuur_scan').upsert(rij, { onConflict: 'mailbox' }).then(() => null, () => null)
+    try { lock.release() } catch { /* verbinding al dicht */ }
+    await bewaarStand(true)
   }
   return uit
 }
 
-/** Eén IMAP-mailbox: de Inbox en de andere mappen (niet Verzonden, Concepten of Prullenbak). */
-async function scanMailbox(admin: Admin, mb: Mailbox, tot: number): Promise<ScanUitkomst> {
+/** Eén IMAP-mailbox: de Inbox en de andere mappen (niet Verzonden, Concepten of Prullenbak), binnen de ronde. */
+async function scanMailbox(admin: Admin, mb: Mailbox, ronde: Ronde): Promise<ScanUitkomst> {
+  const begin = Date.now()
   const uit: ScanUitkomst = { mailbox: mb.gebruiker, gelezen: 0, pdfs: 0, nieuw: 0, fout: null, klaar: true }
   // Aanmelden werd geweigerd: niet opnieuw tot een nieuwe versie of zes uur later (wachtNaWeigering).
   const versie = appVersie()
@@ -286,39 +420,55 @@ async function scanMailbox(admin: Admin, mb: Mailbox, tot: number): Promise<Scan
   if (wachtNaWeigering(vorigeRij, versie, Date.now())) {
     return { ...uit, klaar: false, fout: vorigeRij?.fout ?? null, overgeslagen: 'Aanmelden werd geweigerd. Opnieuw na een nieuw wachtwoord in Vercel (nieuwe versie) of over enkele uren.' }
   }
-  // Eén ronde per mailbox tegelijk (planner en de knop Nu ophalen).
+  // Eén ronde per mailbox tegelijk (planner en de knop Nu ophalen). Loopt vanzelf af kort na het einde van de ronde.
   await admin.from('aankoop_factuur_scan').upsert({ mailbox: mb.gebruiker }, { onConflict: 'mailbox', ignoreDuplicates: true }).then(() => null, () => null)
-  const { data: claim } = await admin.from('aankoop_factuur_scan').update({ bezig_tot: new Date(Date.now() + 180_000).toISOString() })
+  const { data: claim } = await admin.from('aankoop_factuur_scan').update({ bezig_tot: new Date(ronde.hardTot + 30_000).toISOString() })
     .eq('mailbox', mb.gebruiker).or(`bezig_tot.is.null,bezig_tot.lt."${nu()}"`).select('mailbox')
   if (!claim || !claim.length) return { ...uit, klaar: false, overgeslagen: 'Er loopt al een ronde voor deze mailbox.' }
 
   const vandaag = vandaagBrussel()
-  const client = new ImapFlow({ host: mb.host, port: mb.poort, secure: mb.poort === 993, auth: { user: mb.gebruiker, pass: mb.wachtwoord }, logger: false, socketTimeout: 90_000 })
+  const client = new ImapFlow({
+    host: mb.host, port: mb.poort, secure: mb.poort === 993, auth: { user: mb.gebruiker, pass: mb.wachtwoord }, logger: false,
+    socketTimeout: 45_000, connectionTimeout: 20_000, greetingTimeout: 15_000,
+  })
+  // Fouten van de verbinding komen ook als afgewezen opdracht; zonder luisteraar zou een 'error' de hele functie laten crashen.
+  client.on('error', () => null)
+  // Einde van de ronde: de verbinding dicht, zodat een opdracht die hangt meteen stopt.
+  const sluit = () => { try { client.close() } catch { /* al dicht */ } }
+  ronde.signal.addEventListener('abort', sluit, { once: true })
   try {
-    await client.connect()
-    const mappen = leesMappen(await client.list())
-    for (const m of mappen) {
-      if (Date.now() > tot) { uit.klaar = false; break }
-      const r = await scanMap(admin, client, mb, m, tot, vandaag)
+    await binnenRonde(client.connect(), ronde.signal)
+    const [lijst, standen] = await Promise.all([binnenRonde(client.list(), ronde.signal), laadMapStanden(admin, mb.gebruiker)])
+    const alle = leesMappen(lijst)
+    const gelezenOp = new Map(alle.map((m) => [m.pad, standen.get(scanSleutel(mb.gebruiker, m.pad, m.inbox))?.laatst_gelezen_op ?? null]))
+    for (const m of mappenVolgorde(alle, gelezenOp)) {
+      if (Date.now() > ronde.nieuwTot) { uit.klaar = false; uit.tijdOp = true; break }
+      const r = await scanMap(admin, client, mb, m, standen.get(scanSleutel(mb.gebruiker, m.pad, m.inbox)) ?? null, ronde, vandaag)
       uit.gelezen += r.gelezen
       uit.pdfs += r.pdfs
       uit.nieuw += r.nieuw
+      if (r.teZwaar) uit.teZwaar = (uit.teZwaar ?? 0) + r.teZwaar
+      if (r.tijdOp) uit.tijdOp = true
       if (!r.klaar) uit.klaar = false
       // Een fout in de Inbox of van de AI telt voor de hele mailbox; een map die niet open wil, staat bij die map.
       if (r.fout && (m.inbox || r.stop)) uit.fout = r.fout
       if (r.stop) break
     }
   } catch (e) {
-    uit.fout = veiligeFout(e, mb)
+    if (e instanceof TijdOp) uit.tijdOp = true
+    else uit.fout = veiligeFout(e, mb)
     uit.klaar = false
   } finally {
-    await client.logout().catch(() => client.close())
+    ronde.signal.removeEventListener('abort', sluit)
+    if (client.usable) await hoogstens(client.logout(), 3_000)
+    sluit()
     await admin.from('aankoop_factuur_scan').update({ laatst_gelezen_op: nu(), fout: uit.fout, bezig_tot: null })
       .eq('mailbox', mb.gebruiker).then(() => null, () => null)
     // Apart: zonder de kolom (vóór de migratie) blijft de stand hierboven bewaard.
     await admin.from('aankoop_factuur_scan').update({ geweigerd_versie: uit.fout?.startsWith(WEIGERING) ? versie : null })
       .eq('mailbox', mb.gebruiker).then(() => null, () => null)
   }
+  uit.ms = Date.now() - begin
   return uit
 }
 
@@ -329,59 +479,91 @@ function appVersie(): string {
 
 type GmailRij = { account_email: string; access_token: string | null; refresh_token: string | null; token_verloopt_op: string | null; laatste_datum: number | null }
 
-/** Eén gekoppelde Gmail: mails met een pdf sinds de bladwijzer, oudste eerst. Zelfde regel als info@. */
-async function scanGmail(admin: Admin, account: string, tot: number): Promise<ScanUitkomst> {
+/** Eén gekoppelde Gmail: mails met een pdf sinds de bladwijzer, oudste eerst. Zelfde regel als info@, zelfde tijd per ronde. */
+async function scanGmail(admin: Admin, account: string, ronde: Ronde): Promise<ScanUitkomst> {
+  const begin = Date.now()
   const uit: ScanUitkomst = { mailbox: account, gelezen: 0, pdfs: 0, nieuw: 0, fout: null, klaar: true }
-  const { data: claim } = await admin.from('aankoop_gmail').update({ bezig_tot: new Date(Date.now() + 180_000).toISOString() })
+  const { data: claim } = await admin.from('aankoop_gmail').update({ bezig_tot: new Date(ronde.hardTot + 30_000).toISOString() })
     .eq('account_email', account).not('refresh_token', 'is', null).or(`bezig_tot.is.null,bezig_tot.lt."${nu()}"`)
     .select('account_email, access_token, refresh_token, token_verloopt_op, laatste_datum')
   if (!claim || !claim.length) return { ...uit, klaar: false, overgeslagen: 'Er loopt al een ronde voor deze mailbox.' }
   const st = claim[0] as GmailRij
   let laatste: number | null = st.laatste_datum === null ? null : Number(st.laatste_datum)
+  // Voortgang binnen een mail; apart gelezen, zodat het zonder de kolom (vóór de migratie) ook werkt.
+  const { data: extra } = await admin.from('aankoop_gmail').select('*').eq('account_email', account).maybeSingle()
+  let half: Halverwege | null = leesHalverwege((extra as { halverwege?: unknown } | null)?.halverwege)
+  const bewaarHalverwege = async (h: Halverwege | null) => {
+    half = h
+    await admin.from('aankoop_gmail').update({ halverwege: h }).eq('account_email', account).then(() => null, () => null)
+  }
   let tokens: { access_token: string; token_verloopt_op: string } | undefined
   const vandaag = vandaagBrussel()
   try {
-    const t = await gmailToken(st)
+    const t = await binnenRonde(gmailToken(st), ronde.signal)
     tokens = t.nieuw
     const na = laatste ?? Date.now() - EERSTE_KEER_DAGEN * 86_400_000
-    const ids = await gmailZoek(t.token, na, 500)
+    const ids = await binnenRonde(gmailZoek(t.token, na, 500), ronde.signal)
     // Enveloppen in kleine groepjes; pas als ze er allemaal zijn, oudste eerst verwerken
     // (Gmail geeft de nieuwste eerst, en de bladwijzer mag nooit iets overslaan).
     const koppen: GmailKop[] = []
     for (let i = 0; i < ids.length; i += 8) {
-      if (Date.now() > tot) { uit.klaar = false; return uit }
-      koppen.push(...await Promise.all(ids.slice(i, i + 8).map((id) => gmailKop(t.token, id))))
+      if (Date.now() > ronde.nieuwTot) { uit.klaar = false; uit.tijdOp = true; return uit }
+      koppen.push(...await binnenRonde(Promise.all(ids.slice(i, i + 8).map((id) => gmailKop(t.token, id))), ronde.signal))
     }
     const lijst = koppen.filter((k) => laatste === null || k.datum > laatste).sort((a, b) => a.datum - b.datum)
     for (const k of lijst) {
+      if (Date.now() > ronde.nieuwTot) { uit.klaar = false; uit.tijdOp = true; break }
       uit.gelezen++
-      if (Date.now() > tot) { uit.klaar = false; break }
       const via = viaInvoices(account, k.ontvangers, k.koppen)
       if (k.grootte <= MAX_MAIL_BYTES && mailTelt({ via_invoices: via, van: k.van })) {
-        try {
-          const ruw = await gmailRuw(t.token, k.id)
-          const r = await verwerkMail(admin, {
-            mailbox: account, message_id: k.messageId ?? `gmail:${account}:${k.id}`, van: k.van, vanNaam: k.vanNaam, onderwerp: k.onderwerp,
-            ontvangen: new Date(k.datum || Date.now()).toISOString(), via_invoices: via,
-          }, ruw, vandaag)
-          uit.pdfs += r.pdfs
-          uit.nieuw += r.nieuw
-        } catch (e) {
-          uit.fout = e instanceof Error ? e.message.slice(0, 200) : 'Lezen lukte niet.'
-          uit.klaar = false
-          break
+        const herkomst: Herkomst = {
+          mailbox: account, message_id: k.messageId ?? `gmail:${account}:${k.id}`, van: k.van, vanNaam: k.vanNaam, onderwerp: k.onderwerp,
+          ontvangen: new Date(k.datum || Date.now()).toISOString(), via_invoices: via,
         }
+        const start = startPoging(half, k.id)
+        const modus = pogingModus(start)
+        if (modus === 'overslaan') {
+          await noteerOvergeslagen(admin, herkomst, '', null, 'Mail na vijf pogingen niet gelezen (te zwaar of te traag). Open ze zelf.')
+          uit.teZwaar = (uit.teZwaar ?? 0) + 1
+        } else {
+          await bewaarHalverwege(start)
+          const begonnen = Date.now()
+          try {
+            const ruw = await binnenRonde(gmailRuw(t.token, k.id), ronde.signal)
+            const r = await binnenRonde(verwerkMail(admin, herkomst, ruw, vandaag, {
+              ronde, vanaf: start.klaar, zonderAi: modus === 'zonder_ai',
+              naBijlage: async (klaar) => { if (!ronde.signal.aborted) await bewaarHalverwege(naBijlage(k.id, klaar)) },
+            }), ronde.signal)
+            uit.pdfs += r.pdfs
+            uit.nieuw += r.nieuw
+            if (modus === 'zonder_ai') uit.teZwaar = (uit.teZwaar ?? 0) + 1
+          } catch (e) {
+            const telt = e instanceof TijdOp && (e.zwaar || teltAlsPoging(begonnen, ronde.hardTot))
+            if (!telt && half && half.sleutel === start.sleutel && half.klaar === start.klaar && half.pogingen === start.pogingen) await bewaarHalverwege(pogingTerug(half))
+            if (e instanceof TijdOp) uit.tijdOp = true
+            else uit.fout = e instanceof Error ? e.message.slice(0, 200) : 'Lezen lukte niet.'
+            uit.klaar = false
+            break
+          }
+        }
+        laatste = k.datum
+        // Na elke mail al bewaren: een afgebroken ronde verliest nooit voortgang.
+        await admin.from('aankoop_gmail').update({ laatste_datum: laatste }).eq('account_email', account).then(() => null, () => null)
+        if (half) await bewaarHalverwege(null)
+      } else {
+        laatste = k.datum
       }
-      laatste = k.datum
     }
   } catch (e) {
-    uit.fout = e instanceof Error ? e.message.slice(0, 200) : 'Gmail lezen lukte niet.'
+    if (e instanceof TijdOp) uit.tijdOp = true
+    else uit.fout = e instanceof Error ? e.message.slice(0, 200) : 'Gmail lezen lukte niet.'
     uit.klaar = false
   } finally {
     await admin.from('aankoop_gmail').update({
       ...(tokens ?? {}), laatste_datum: laatste, laatst_gelezen_op: nu(), fout: uit.fout, bezig_tot: null, updated_at: nu(),
     }).eq('account_email', account).then(() => null, () => null)
   }
+  uit.ms = Date.now() - begin
   return uit
 }
 
@@ -389,22 +571,23 @@ async function scanGmail(admin: Admin, account: string, tot: number): Promise<Sc
  * Facturen van vóór 10 dec 2026 (ronde 2) één keer opnieuw lezen voor het
  * bedrijf, de soort beroepskost en verlegde btw. Raakt enkel die nieuwe velden
  * (en al betaald van nee naar ja); wat met de hand gekozen is blijft.
+ * Enkel met tijd over in de ronde; een lezing die niet meer past, volgt later.
  */
-async function herleesOud(admin: Admin, tot: number, max = 6): Promise<number> {
+async function herleesOud(admin: Admin, ronde: Ronde, max = 6): Promise<number> {
   const { data } = await admin.from('aankoop_facturen').select('id, pad, bestandsnaam, onderwerp, van_email, entiteit, kost_soort, al_betaald')
     .is('entiteit_gelezen_op', null).order('ontvangen_op', { ascending: false }).limit(max)
   let gedaan = 0
   const vandaag = vandaagBrussel()
   for (const r of (data ?? []) as { id: string; pad: string; bestandsnaam: string; onderwerp: string | null; van_email: string | null; entiteit: Entiteit | null; kost_soort: string | null; al_betaald: boolean }[]) {
-    if (Date.now() > tot) break
+    if (Date.now() > ronde.nieuwTot) break
     const patch: Record<string, unknown> = { entiteit_gelezen_op: nu() }
     const { data: blob } = await admin.storage.from(BUCKET).download(r.pad)
     if (blob) {
       let l: Lezing | null
       try {
-        l = await leesAankoopFactuur(new Uint8Array(await blob.arrayBuffer()), { onderwerp: r.onderwerp, van: r.van_email, bestandsnaam: r.bestandsnaam, vandaag })
+        l = await leesBinnenRonde(new Uint8Array(await blob.arrayBuffer()), { onderwerp: r.onderwerp, van: r.van_email, bestandsnaam: r.bestandsnaam, vandaag }, ronde)
       } catch (e) {
-        if (e instanceof AiFout) break
+        if (e instanceof AiFout || e instanceof TijdOp) break
         l = null
       }
       if (l) {
@@ -435,26 +618,51 @@ async function ruimOpgeladenOp(admin: Admin): Promise<void> {
   if (weg.length) await admin.storage.from(BUCKET).remove(weg).then(() => null, () => null)
 }
 
-/** Alle factuurmailboxen en gekoppelde Gmails, tegelijk, tot `msBudget` milliseconden. Daarna oude facturen herlezen. */
-export async function haalFacturenOp(admin: Admin, msBudget = 90_000): Promise<ScanUitkomst[]> {
-  const tot = Date.now() + msBudget
-  const lijst = factuurMailboxen(isFactuurMailbox)
-  const { data: gmails } = await admin.from('aankoop_gmail').select('account_email').not('refresh_token', 'is', null)
-  const accounts = ((gmails ?? []) as { account_email: string }[]).map((g) => g.account_email)
-  const taken: { naam: string; werk: () => Promise<ScanUitkomst> }[] = [
-    ...lijst.map((mb) => ({ naam: mb.gebruiker, werk: () => scanMailbox(admin, mb, tot) })),
-    ...accounts.map((a) => ({ naam: a, werk: () => scanGmail(admin, a, tot) })),
-  ]
-  const uit = await Promise.allSettled(taken.map((t) => t.werk()))
-  const rondes = uit.map((r, i) => (r.status === 'fulfilled' ? r.value : { mailbox: taken[i].naam, gelezen: 0, pdfs: 0, nieuw: 0, fout: r.reason instanceof Error ? r.reason.message.slice(0, 200) : 'Lezen lukte niet.', klaar: false }))
-  // Nieuwe facturen van een bedrijf met een Clearfacts-adres meteen doormailen.
-  // (tot 10 s na het leesbudget: de planner heeft 120 s, het leesbudget is 95 s)
-  await clearfactsRonde(admin, tot + 10_000).catch(() => 0)
-  if (Date.now() < tot - 15_000) await herleesOud(admin, tot - 5_000).catch(() => 0)
-  await ruimOpgeladenOp(admin).catch(() => null)
-  // Overgeslagen pdf's: enkel de laatste vier maanden bijhouden.
-  await admin.from('aankoop_overgeslagen').delete().lt('created_at', new Date(Date.now() - 120 * 86_400_000).toISOString()).then(() => null, () => null)
-  return rondes
+/**
+ * Alle factuurmailboxen en gekoppelde Gmails, tegelijk, binnen `msBudget`
+ * milliseconden (zie "Tijd per ronde" in model.ts). Daarna, kort en begrensd:
+ * Clearfacts, oude facturen herlezen (enkel met tijd over) en opruimen.
+ * De ronde eindigt altijd ruim voor de limiet van de route (120 s).
+ */
+export async function haalFacturenOp(admin: Admin, msBudget = RONDE_PLANNER_MS): Promise<ScanUitkomst[]> {
+  const t = rondeTijden(Date.now(), msBudget)
+  const stop = new AbortController()
+  const wekker = setTimeout(() => stop.abort(), Math.max(0, t.hardTot - Date.now()))
+  const ronde: Ronde = { ...t, signal: stop.signal }
+  try {
+    const lijst = factuurMailboxen(isFactuurMailbox)
+    const { data: gmails } = await admin.from('aankoop_gmail').select('account_email').not('refresh_token', 'is', null)
+    const accounts = ((gmails ?? []) as { account_email: string }[]).map((g) => g.account_email)
+    const taken: { naam: string; werk: () => Promise<ScanUitkomst> }[] = [
+      ...lijst.map((mb) => ({ naam: mb.gebruiker, werk: () => scanMailbox(admin, mb, ronde) })),
+      ...accounts.map((a) => ({ naam: a, werk: () => scanGmail(admin, a, ronde) })),
+    ]
+    // Elke mailbox ruimt na het einde van de ronde zelf op (bladwijzer, bezig_tot); wie daar te lang over doet, wachten we niet af.
+    const uit = await Promise.all(taken.map(async (tk) => {
+      try {
+        const r = await hoogstens(tk.werk(), t.hardTot + 8_000 - Date.now())
+        return r ?? { mailbox: tk.naam, gelezen: 0, pdfs: 0, nieuw: 0, fout: null, klaar: false, tijdOp: true }
+      } catch (e) {
+        return { mailbox: tk.naam, gelezen: 0, pdfs: 0, nieuw: 0, fout: e instanceof Error ? e.message.slice(0, 200) : 'Lezen lukte niet.', klaar: false }
+      }
+    }))
+    // Nieuwe facturen van een bedrijf met een Clearfacts-adres meteen doormailen (enkel als vanzelf doormailen aan staat).
+    await hoogstens(clearfactsRonde(admin, t.hardTot + 4_000), t.hardTot + 12_000 - Date.now())
+    if (Date.now() < t.nieuwTot - 10_000) await herleesOud(admin, ronde).catch(() => 0)
+    await hoogstens(Promise.all([
+      ruimOpgeladenOp(admin),
+      // Overgeslagen pdf's: enkel de laatste vier maanden bijhouden.
+      admin.from('aankoop_overgeslagen').delete().lt('created_at', new Date(Date.now() - 120 * 86_400_000).toISOString()).then(() => null, () => null),
+    ]), 4_000)
+    // Eén regel per ronde in de logboeken van Vercel: hoe lang, en per mailbox wat er gebeurde (geen inhoud van mails).
+    console.log('[aankoopfacturen] ronde', JSON.stringify({
+      ms: Date.now() - t.start,
+      rondes: uit.map((r) => ({ mailbox: r.mailbox, ms: r.ms ?? null, gelezen: r.gelezen, pdfs: r.pdfs, nieuw: r.nieuw, klaar: r.klaar, tijdOp: !!r.tijdOp, teZwaar: r.teZwaar ?? 0, fout: !!r.fout, overgeslagen: !!r.overgeslagen })),
+    }))
+    return uit
+  } finally {
+    clearTimeout(wekker)
+  }
 }
 
 // ── Opladen ─────────────────────────────────────────────────────────────────

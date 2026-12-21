@@ -597,6 +597,122 @@ export function wachtNaWeigering(
   return Number.isFinite(sinds) && sinds >= 0 && sinds < WEIGERING_WACHT_MS
 }
 
+// ── Tijd per ronde (21 dec 2026) ────────────────────────────────────────────
+// De planner geeft een ronde 120 seconden (maxDuration van de route; pg_net
+// wacht 115 s). Van 19 tot 21 dec 2026 liep elke ronde daarover: één mail deed
+// er langer over dan een ronde, Vercel kapte de functie af en de bladwijzer van
+// die map werd nooit bewaard, dus de volgende ronde begon opnieuw aan dezelfde
+// mail. Nu:
+//  · na `nieuwTot` begint er geen nieuwe mail meer, op `hardTot` wordt alles
+//    afgebroken (IMAP dicht, AI-vraag afgebroken); de ronde eindigt altijd ruim
+//    voor de limiet en de rest volgt de volgende ronde;
+//  · een AI-lezing begint enkel als er nog genoeg tijd is, en mag nooit langer
+//    duren dan wat er over is;
+//  · de bladwijzer staat na elke mail al bewaard, en binnen een mail na elke
+//    pdf (`halverwege`), zodat een afgebroken ronde nooit voortgang verliest;
+//  · een pdf waarop drie rondes vastliepen, wordt zonder AI afgehandeld (zoals
+//    een onleesbare pdf), en na vijf pogingen wordt de rest van de mail
+//    overgeslagen: één zware mail houdt de mailbox nooit meer tegen.
+
+/** Zoveel tijd krijgt een ronde van de planner (het werk; opruimen komt erna, het antwoord vertrekt binnen 100 s). */
+export const RONDE_PLANNER_MS = 80_000
+/** Zoveel tijd krijgt "Nu lezen" in de app. */
+export const RONDE_KNOP_MS = 55_000
+/** In de laatste 25 seconden begint er geen nieuwe mail meer. */
+export const NIEUW_MARGE_MS = 25_000
+/** Een AI-lezing duurt hoogstens een minuut, en begint enkel met minstens 15 seconden over. */
+export const AI_MAX_MS = 60_000
+export const AI_MIN_MS = 15_000
+/** Een poging aan een mail telt pas als ze begon met minstens 45 seconden over (anders lag het aan de drukte van de ronde). */
+export const POGING_TELT_MS = 45_000
+/** Na zoveel getelde pogingen op dezelfde pdf: zonder AI afhandelen. */
+export const ZONDER_AI_NA = 3
+/** Na zoveel getelde pogingen: de rest van de mail overslaan. */
+export const OVERSLAAN_NA = 5
+
+export type RondeTijden = { start: number; nieuwTot: number; hardTot: number }
+
+/** De grenzen van een ronde die nu begint en `budgetMs` mag duren. */
+export function rondeTijden(start: number, budgetMs: number): RondeTijden {
+  const budget = Math.max(10_000, Number.isFinite(budgetMs) ? budgetMs : RONDE_PLANNER_MS)
+  return { start, nieuwTot: start + Math.max(5_000, budget - NIEUW_MARGE_MS), hardTot: start + budget }
+}
+
+/** Hoe lang een AI-lezing mag duren als ze nu begint; null = niet meer beginnen, de volgende ronde doet het. */
+export function aiLimiet(nu: number, hardTot: number): number | null {
+  const over = hardTot - nu - 2_000
+  if (over < AI_MIN_MS) return null
+  return Math.min(AI_MAX_MS, over)
+}
+
+/** Telt een poging die liep van `begonnen` tot ze op tijd botste? Enkel als ze vroeg genoeg in de ronde begon. */
+export const teltAlsPoging = (begonnen: number, hardTot: number): boolean => hardTot - begonnen >= POGING_TELT_MS
+
+/** De ronde is op (deadline): niets mis, de volgende ronde gaat verder. `zwaar` = de pdf kreeg de volle minuut en was nog niet klaar. */
+export class TijdOp extends Error {
+  constructor(public zwaar = false) { super('Tijd van de ronde is op') }
+}
+
+/** Voortgang binnen één mail: welke mail (`sleutel`, de uid of het Gmail-id), hoeveel pdf's al afgehandeld, hoeveel getelde pogingen op de volgende. */
+export type Halverwege = { sleutel: string; klaar: number; pogingen: number }
+
+export function leesHalverwege(v: unknown): Halverwege | null {
+  if (!v || typeof v !== 'object') return null
+  const o = v as Record<string, unknown>
+  const sleutel = typeof o.sleutel === 'string' || typeof o.sleutel === 'number' ? String(o.sleutel) : ''
+  const klaar = Number(o.klaar)
+  const pogingen = Number(o.pogingen)
+  if (!sleutel || !Number.isInteger(klaar) || klaar < 0 || !Number.isInteger(pogingen) || pogingen < 0) return null
+  return { sleutel, klaar, pogingen }
+}
+
+/** Een nieuwe poging aan deze mail: zelfde mail = een poging meer op dezelfde plek, andere mail = van voor af aan. */
+export function startPoging(h: Halverwege | null, sleutel: string): Halverwege {
+  return h && h.sleutel === sleutel ? { ...h, pogingen: h.pogingen + 1 } : { sleutel, klaar: 0, pogingen: 1 }
+}
+
+/** Een pdf is afgehandeld: de volgende begint zonder getelde pogingen. */
+export const naBijlage = (sleutel: string, klaar: number): Halverwege => ({ sleutel, klaar, pogingen: 0 })
+
+/** De poging telde niet (storing, of te laat in de ronde begonnen): de teller terug. */
+export const pogingTerug = (h: Halverwege): Halverwege => ({ ...h, pogingen: Math.max(0, h.pogingen - 1) })
+
+export type PogingModus = 'normaal' | 'zonder_ai' | 'overslaan'
+
+/** Hoe de volgende pdf van deze mail gelezen wordt. */
+export function pogingModus(h: Halverwege): PogingModus {
+  if (h.pogingen > OVERSLAAN_NA) return 'overslaan'
+  if (h.pogingen > ZONDER_AI_NA) return 'zonder_ai'
+  return 'normaal'
+}
+
+export const TE_ZWAAR = 'De pdf was te zwaar om vanzelf te lezen. Open hem om na te kijken.'
+
+/** Een pdf die drie rondes liet vastlopen, zonder AI: lijkt hij een factuur, dan twijfel (nakijken), anders overslaan. */
+export function beslisTeZwaar(onderwerp: string | null, bestandsnaam: string | null): { soort: 'twijfel' | 'overslaan'; reden: string } {
+  return lijktFactuurNaam(onderwerp, bestandsnaam)
+    ? { soort: 'twijfel', reden: 'De pdf was te zwaar om vanzelf te lezen, maar lijkt een factuur. Kijk hem na.' }
+    : { soort: 'overslaan', reden: 'Te zwaar om vanzelf te lezen en lijkt geen factuur' }
+}
+
+/**
+ * Volgorde van de mappen na de Inbox: wat de vorige ronde niet meer haalde
+ * (of nog nooit gelezen werd) eerst, daarna de gewone volgorde. Zo komt elke
+ * map aan de beurt, ook als een ronde niet tot het einde geraakt.
+ * `gelezen` = laatst_gelezen_op per map; tijden binnen 5 minuten tellen als één ronde.
+ */
+export function mappenVolgorde<M extends { pad: string; inbox: boolean }>(mappen: M[], gelezen: Map<string, string | null>): M[] {
+  const BLOK = 5 * 60_000
+  const tijd = (m: M) => {
+    const t = Date.parse(gelezen.get(m.pad) ?? '')
+    return Number.isFinite(t) ? Math.floor(t / BLOK) : -1
+  }
+  const inbox = mappen.filter((m) => m.inbox)
+  const rest = mappen.filter((m) => !m.inbox).map((m, i) => ({ m, i, t: tijd(m) }))
+  rest.sort((a, b) => a.t - b.t || a.i - b.i)
+  return [...inbox, ...rest.map((r) => r.m)]
+}
+
 export type ClearfactsStatus = 'bezig' | 'verstuurd' | 'fout'
 export type ClearfactsInstelling = { adres: string | null; aan: boolean; vanaf: string | null; belgisch: boolean }
 export type ClearfactsInstellingen = Record<Entiteit, ClearfactsInstelling>

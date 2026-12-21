@@ -3,7 +3,7 @@ import { waitUntil } from '@vercel/functions'
 import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { isEntiteit, isEntiteitFilter, isRitme, isStatus } from '@/lib/aankoopfacturen/model'
+import { RONDE_KNOP_MS, isEntiteit, isEntiteitFilter, isRitme, isStatus } from '@/lib/aankoopfacturen/model'
 import { isBtwRegime } from '@/lib/aankoopfacturen/beroepskosten'
 import {
   AankoopFout, bewaarPortaal, haalFacturenOp, laadAankoopFacturen, laadOvergeslagen, ontkoppelGmail, pdfLink, stuurNaarClearfacts, uploadLink, verbergPortaal,
@@ -64,7 +64,7 @@ export async function POST(req: NextRequest) {
   }
   try {
     if (b.actie === 'ophalen') {
-      const rondes = await haalFacturenOp(admin, 60_000)
+      const rondes = await haalFacturenOp(admin, RONDE_KNOP_MS)
       return NextResponse.json({ ok: true, rondes: rondes.map((r) => ({ mailbox: r.mailbox, nieuw: r.nieuw, fout: r.fout, klaar: r.klaar, overgeslagen: r.overgeslagen ?? null })) })
     }
     if (b.actie === 'status') {
