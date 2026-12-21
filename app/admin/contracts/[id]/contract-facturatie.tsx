@@ -345,7 +345,7 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
                     const k = w?.perItem[i.sleutel]
                     return (
                       <Fragment key={i.sleutel}>
-                        <tr className={!isActiefItem(i.status) ? 'opacity-60' : (i.status === 'verstuurd' || i.status === 'betaald') && !i.samengevoegdIn ? 'bg-green-50/60' : ''}>
+                        <tr className={!isActiefItem(i.status) ? 'opacity-60' : (i.status === 'verstuurd' || i.status === 'betaald') && !i.samengevoegdIn ? 'bg-green-100/70' : ''}>
                           <td className="px-2 py-2 max-w-[280px]">
                             <div className="truncate font-medium text-gray-900" title={i.omschrijving ?? ''}>{i.bron === 'recurring_maand' && <Repeat className="h-3 w-3 inline mr-1 text-purple-600" />}{i.omschrijving ?? '—'}{i.bron === 'recurring_maand' && i.maand && <span className="text-gray-400 font-normal"> · {i.maand}</span>}</div>
                             <div className="flex gap-1 mt-0.5 flex-wrap">
