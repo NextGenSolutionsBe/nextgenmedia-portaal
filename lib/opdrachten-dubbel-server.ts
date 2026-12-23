@@ -162,6 +162,10 @@ export async function voegKaartenSamen(admin: Admin, aId: string, bId: string, a
     if (e) throw new Error(e.message)
   }
 
+  // De agendataken van de kaart die weggaat linken in hun beschrijving naar die kaart: eerst onthouden welke.
+  const { data: takenW } = await admin.from('opdracht_taken').select('ag_item_id').eq('opdracht_id', weg.id)
+  const agItems = ((takenW ?? []) as { ag_item_id: string | null }[]).map((t) => t.ag_item_id).filter((x): x is string => !!x)
+
   // Alles van de kaart die weggaat naar de blijvende kaart.
   for (const v of VERWIJZINGEN) {
     const { error: e } = await admin.from(v.tabel).update({ [v.kolom]: blijft.id }).eq(v.kolom, weg.id)
@@ -175,6 +179,20 @@ export async function voegKaartenSamen(admin: Admin, aId: string, bId: string, a
     if (al.length) q = q.not('sleutel', 'in', `(${al.map((s) => `"${s.replace(/"/g, '')}"`).join(',')})`)
     const { error: e } = await q
     if (e && !GEEN_TABEL.test(String(e.message))) throw new Error(`mail_opvolging_afgehandeld: ${e.message}`)
+  }
+
+  // De link in die agendataken wijst voortaan naar de blijvende kaart (enkel het id, de rest blijft).
+  if (agItems.length) {
+    const { data: items } = await admin.from('ag_items').select('id, beschrijving, beschrijving_json').in('id', agItems)
+    for (const it of (items ?? []) as { id: string; beschrijving: string | null; beschrijving_json: unknown }[]) {
+      const tekst = it.beschrijving ?? ''
+      const json = it.beschrijving_json == null ? null : JSON.stringify(it.beschrijving_json)
+      if (!tekst.includes(weg.id) && !(json ?? '').includes(weg.id)) continue
+      const upd: Record<string, unknown> = {}
+      if (tekst.includes(weg.id)) upd.beschrijving = tekst.split(weg.id).join(blijft.id)
+      if (json && json.includes(weg.id)) upd.beschrijving_json = JSON.parse(json.split(weg.id).join(blijft.id))
+      await admin.from('ag_items').update(upd).eq('id', it.id)
+    }
   }
 
   const { error: pe } = await admin.from('opdrachten').update({ ...patch, updated_at: nu }).eq('id', blijft.id)

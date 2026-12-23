@@ -248,7 +248,16 @@ export function samenvoegPatch(blijft: SamenKaart, weg: SamenKaart): Record<stri
   const rang = (s: string) => (kolomVan(s) === 'stopgezet' ? -1 : kolomRang(kolomVan(s)))
   if (!blijft.contract_id && !p.contract_id && rang(weg.status) > rang(blijft.status)) p.status = weg.status
   const cb = blijft.contract_bedrijf
-  if ((cb === 'nextgenmedia' || cb === 'nextgensolutions') && blijft.merk !== cb) p.merk = cb
+  if (cb === 'nextgenmedia' || cb === 'nextgensolutions') {
+    if (blijft.merk !== cb) p.merk = cb
+    if (blijft.bedrijf && blijft.bedrijf !== cb) p.bedrijf = cb
+    // Een kaart van Media met het contract van Media draagt geen dienst van Solutions.
+    const nu = normaliseerDiensten((p.diensten as string[] | undefined) ?? blijft.diensten ?? [])
+    if (cb === 'nextgenmedia' && nu.some((d) => dienstInfo(d).key === 'ngs')) {
+      const zonder = nu.filter((d) => dienstInfo(d).key !== 'ngs')
+      p.diensten = zonder.length ? zonder : raadDiensten(blijft.titel).filter((d) => d !== 'ngs')
+    }
+  }
   return p
 }
 
