@@ -27,6 +27,7 @@ import type { Gebeurtenis } from '@/lib/mail-opvolging/regels'
 import { OffertesBij } from '@/components/admin/offertes-bij'
 import { WerkopdrachtenBijProject } from '@/components/werkopdrachten/bij-project'
 import { VoorstelVoorbereiden } from './voorstel-voorbereiden'
+import { DubbelBlok } from './dubbel-blok'
 import { BtwOpzoeken } from '@/components/admin/btw-opzoeken'
 import { toonVolgendeStapNaOfferte } from '@/lib/opdrachten-offerte-model'
 import {
@@ -109,6 +110,8 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
   const [bezig, setBezig] = useState(false)
   const [eigenDienst, setEigenDienst] = useState('')
   const [eersteNotitie, setEersteNotitie] = useState('')
+  // Een nieuwe kaart die dubbel zou zijn (23 dec 2026): de server weigert en noemt de bestaande kaart.
+  const [dubbelNieuw, setDubbelNieuw] = useState<{ id: string; titel: string; melding: string } | null>(null)
 
   // Na een verplaatsing of herladen: velden die je niet aanraakte volgen de
   // nieuwe gegevens (bv. het offertekanaal uit de verplaatsvraag).
@@ -189,7 +192,12 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
       if (body.client_id) delete body.klant_vrij
       if (!o && eersteNotitie.trim()) body.notitie = eersteNotitie.trim()
       const res = await fetch('/api/admin/opdrachten', { method: o ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      const j = await res.json(); if (!res.ok) throw new Error(j.error)
+      const j = await res.json()
+      if (!res.ok) {
+        if (res.status === 409 && j.dubbel?.id) { setDubbelNieuw({ id: j.dubbel.id, titel: j.dubbel.titel ?? '', melding: j.error }); return }
+        throw new Error(j.error)
+      }
+      setDubbelNieuw(null)
       aangeraakt.current.clear()
       toast.success(o ? 'Bewaard.' : 'Kaart toegevoegd.')
       onOpgeslagen(o?.id ?? j.id)
@@ -272,6 +280,9 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
               {o && gewijzigd.includes('verantwoordelijke') && <p className="text-[11px] text-amber-700 mt-1">Nog niet bewaard. Klik onderaan op Bewaren.</p>}
             </div>
           </section>
+
+          {/* Dubbele kaart (23 dec 2026): openen of samenvoegen. */}
+          {o && !!o.dubbel?.length && <DubbelBlok kaartId={o.id} dubbel={o.dubbel} onOpen={(id) => onOpgeslagen(id)} onSamengevoegd={(id) => onOpgeslagen(id)} />}
 
           {/* Klant koppelen (21 dec 2026): een kaart heeft altijd een klant met bedrijfsnaam, btw-nummer en adres. */}
           {o && <KlantKoppelen o={o} klantOpties={klantOpties} prospect={o.client_id ? null : (o.klant_vrij ?? null)} onKlantNieuw={onKlantNieuw} onGekoppeld={() => onVernieuw?.()} />}
@@ -484,6 +495,12 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
           )}
         </div>
 
+        {dubbelNieuw && (
+          <div role="alert" className="px-4 py-3 border-t border-amber-200 bg-amber-50 text-sm text-amber-950 flex flex-wrap items-center gap-2">
+            <span className="flex-1 min-w-[14rem]">{dubbelNieuw.melding}</span>
+            <button type="button" onClick={() => onOpgeslagen(dubbelNieuw.id)} className="btn-secondary text-xs h-8 px-3">Die kaart openen</button>
+          </div>
+        )}
         <footer className="p-3 sm:p-4 border-t border-gray-200 flex items-center gap-2 bg-white">
           <button type="button" onClick={bewaar} disabled={bezig || (!!o && !vuil)} className="btn-primary flex-1 sm:flex-none sm:min-w-[10rem]">
             {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}{o ? 'Bewaren' : 'Kaart toevoegen'}

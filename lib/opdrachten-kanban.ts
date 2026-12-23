@@ -202,7 +202,7 @@ export function raadDiensten(titel: string | null | undefined): DienstKey[] {
   const als = (re: RegExp, k: DienstKey) => { if (re.test(t) && !uit.includes(k)) uit.push(k) }
   als(/founders/, 'founders')
   als(/google ads|google advert|adwords|\bsea\b|meta ads|facebook ads|instagram ads|meta advert|advertising|advertenties|campagne|\bads\b/, 'advertising')
-  als(/social|instagram(?! ads)|linkedin|facebook(?! ads)|tiktok|community|content(?!shoot)/, 'social_media')
+  als(/social|\bsmm\b|instagram(?! ads)|linkedin|facebook(?! ads)|tiktok|community|content(?!shoot)/, 'social_media')
   als(/website|webshop|webdesign|landingspagina|wordpress|\bsite\b|\bweb\b/, 'webdesign')
   als(/huisstijl|branding|logo|merk|identiteit|grafisch|flyer|drukwerk|bestickering|sticker|belettering|brochure|affiche|visitekaart|ontwerp/, 'grafisch')
   als(/foto|video|reel|shoot|film|opname|drone/, 'foto_video')

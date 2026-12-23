@@ -2,7 +2,8 @@ import 'server-only'
 import { bedrijfVan, kolomVan, projectVerantwoordelijke, raadDiensten, statusVoorKolom, ontbreektVoorFase } from '@/lib/opdrachten-kanban'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { magAutomatischNaar, vandaagISO, type OpdrachtStatus } from '@/lib/opdrachten'
-import { contractTaak, kiesKaartVoorOfferte, moetNaarOfferte, taakVoorWie, werkdagenLater, type KaartKandidaat } from '@/lib/opdrachten-offerte-model'
+import { contractTaak, moetNaarOfferte, taakVoorWie, werkdagenLater } from '@/lib/opdrachten-offerte-model'
+import { zoekKaartVoorDocument } from '@/lib/opdrachten-dubbel-server'
 import { leadTaakOpties, maakOpdrachtTaak, taakAfvinken } from '@/lib/sales/lead-taken-server'
 
 /**
@@ -80,15 +81,15 @@ export async function kaartVoorOfferte(admin: Admin, offerteId: string, auteur: 
     if (k) return { opdrachtId: o.opdracht_id, actie: (await naarOfferte(admin, o.opdracht_id, o, auteur)) ? 'verplaatst' : 'bestaat' }
   }
 
-  // 2. De lopende kaart van deze klant (niet als er uitdrukkelijk een nieuwe kaart gekozen werd).
-  if (o.client_id && !opties.nieuweKaart) {
-    const { data: kaarten } = await admin.from('opdrachten').select('id, status, contract_id, created_at').eq('client_id', o.client_id).limit(50)
-    const id = kiesKaartVoorOfferte((kaarten ?? []) as KaartKandidaat[])
+  // 2. De lopende kaart van deze klant voor hetzelfde bedrijf en dezelfde dienst (of zonder dienst), in
+  // Afspraak of Voorstel gestuurd. Ook als "Kaart aanmaken" gekozen werd: geen dubbele kaarten (23 dec 2026).
+  if (o.client_id) {
+    const id = await zoekKaartVoorDocument(admin, { client_id: o.client_id, klant_naam: klantNaam ?? null, bedrijf: o.merk ?? null, diensten: raadDiensten(o.titel) }, 'offerte')
     if (id) {
       const { data: gekoppeld } = await admin.from('offertes').update({ opdracht_id: id, updated_at: nu() }).eq('id', o.id).is('opdracht_id', null).select('id')
       if ((gekoppeld ?? []).length) {
         const verplaatst = await naarOfferte(admin, id, o, auteur)
-        if (!verplaatst) await voegNotitieToe(admin, id, `Offerte "${o.titel}" hangt aan deze kaart.`, 'systeem', auteur).catch(() => null)
+        if (!verplaatst || opties.nieuweKaart) await voegNotitieToe(admin, id, `Offerte "${o.titel}" hangt aan deze kaart.${opties.nieuweKaart ? ' Er stond al een kaart voor deze klant en dienst, dus de offerte kwam op deze kaart in plaats van op een nieuwe.' : ''}`, 'systeem', auteur).catch(() => null)
         return { opdrachtId: id, actie: 'gekoppeld' }
       }
     }
