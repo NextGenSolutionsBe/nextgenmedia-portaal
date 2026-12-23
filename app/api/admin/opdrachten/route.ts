@@ -23,6 +23,8 @@ import {
 import { laadAflettering } from '@/lib/contracten/aflettering-server'
 import { voegNotitieToe, notitieSamenvatting, type Auteur } from '@/lib/opdrachten-notities'
 import { verwijderKaart } from '@/lib/opdrachten-verwijderen-server'
+import { zoekDubbelVoorNieuw } from '@/lib/opdrachten-dubbel-server'
+import { dubbelMelding, dubbelePerKaart } from '@/lib/opdrachten-dubbel'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import type { OfferteOpKaart } from '@/lib/offertes'
 import { dealLabel } from '@/lib/sales/deal-kaarten'
@@ -39,9 +41,9 @@ const HINT = 'De tabel voor opdrachten bestaat nog niet. Draai supabase/migratio
 
 const KOLOMMEN_BASIS = 'id, client_id, klant_vrij, titel, omschrijving, status, afgerond_op, created_at'
 const KOLOMMEN_FLOW = `${KOLOMMEN_BASIS}, contract_id, invoice_id, lead_id, status_bron, auto_status, status_gewijzigd_op, bedrag_excl, verantwoordelijke`
-const KOLOMMEN = `${KOLOMMEN_FLOW}, bron, diensten, offerte_via, offerte_op, stop_reden, btw_nummer, merk, datum, bedrijf`
+const KOLOMMEN = `${KOLOMMEN_FLOW}, bron, diensten, offerte_via, offerte_op, stop_reden, btw_nummer, merk, datum, bedrijf, ngs_deal_id`
 /** Kolommen die pas na latere migraties bestaan. */
-const NIEUWE_KOLOMMEN = /contract_id|invoice_id|lead_id|status_bron|auto_status|status_gewijzigd_op|bedrag_excl|verantwoordelijke|bron|diensten|offerte_via|offerte_op|stop_reden|btw_nummer|merk|datum|bedrijf/i
+const NIEUWE_KOLOMMEN = /contract_id|invoice_id|lead_id|status_bron|auto_status|status_gewijzigd_op|bedrag_excl|verantwoordelijke|bron|diensten|offerte_via|offerte_op|stop_reden|btw_nummer|merk|datum|bedrijf|ngs_deal_id/i
 const KANBAN_VELDEN = ['bron', 'diensten', 'offerte_via', 'offerte_op', 'stop_reden', 'btw_nummer', 'merk', 'datum']
 const FLOW_VELDEN = ['contract_id', 'invoice_id', 'lead_id', 'status_bron', 'auto_status', 'status_gewijzigd_op', 'bedrag_excl', 'verantwoordelijke']
 
@@ -317,7 +319,7 @@ export async function GET() {
     const [{ data: klantRijen }, { data: contractRijen }, { data: factuurRijen }, koppelingen, notities, { data: leadRijen }, offerteVan, extra, ident, voorstelR, mijnKlanten] = await Promise.all([
       admin.from('clients').select('id, company_name, contact_name, email, sales_verantwoordelijke, btw_nummer, adres_straat, adres_postcode, adres_gemeente').is('archived_at', null).order('company_name'),
       // Keuzelijsten voor het koppelen: recente contracten en facturen.
-      admin.from('contracts').select('id, title, status, client_id, created_at').neq('status', 'template').order('created_at', { ascending: false }).limit(400),
+      admin.from('contracts').select('id, title, status, client_id, created_at, bedrijf, ngs_deal_id').neq('status', 'template').order('created_at', { ascending: false }).limit(400),
       admin.from('invoices').select('id, description, status, invoice_date, client_id, contract_id, amount_incl').order('invoice_date', { ascending: false }).limit(400),
       nieuweKolommen ? laadKoppelingen(admin, rijen) : Promise.resolve(new Map<string, Koppelingen>()),
       notitieSamenvatting(admin, rijen.map((r) => r.id)).catch(() => new Map()),
@@ -404,6 +406,26 @@ export async function GET() {
         voorstel: voorstelVan.get(o.id) ?? null,
       }
     }))
+
+    // Dubbele kaarten (23 dec 2026): per kaart met welke andere kaart ze dubbel lijkt (zelfde klant, bedrijf en dienst).
+    const contractBedrijf = new Map(((contractRijen ?? []) as { id: string; bedrijf?: string | null; ngs_deal_id?: string | null }[])
+      .map((c) => [c.id, c.ngs_deal_id ? 'nextgensolutions' : c.bedrijf ?? null]))
+    const tekstOf = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
+    const dubbelVan = dubbelePerKaart(opdrachten.map((o) => {
+      const r = o as unknown as Record<string, unknown>
+      const contractId = tekstOf(r.contract_id)
+      return {
+        id: o.id, client_id: tekstOf(r.client_id), klant_naam: tekstOf(r.klant_naam), klant_vrij: tekstOf(r.klant_vrij),
+        titel: tekstOf(r.titel), status: String(o.status), merk: o.merk, diensten: o.diensten,
+        contract_id: contractId, contract_bedrijf: contractId ? contractBedrijf.get(contractId) ?? null : null,
+        ngs_deal_id: tekstOf(r.ngs_deal_id), created_at: String(r.created_at ?? ''),
+      }
+    }))
+    const titelVanKaart = new Map(opdrachten.map((o) => [o.id, String((o as unknown as Record<string, unknown>).titel ?? '')]))
+    for (const o of opdrachten) {
+      const ids = dubbelVan.get(o.id)
+      if (ids?.length) (o as { dubbel?: { id: string; titel: string }[] }).dubbel = ids.map((id) => ({ id, titel: titelVanKaart.get(id) ?? '' }))
+    }
 
     const contracten = ((contractRijen ?? []) as { id: string; title: string | null; status: string | null; client_id: string | null }[])
       .map((c) => ({ id: c.id, titel: c.title ?? '(zonder titel)', status: canonicalStatus(c.status), label: contractStatusInfo(c.status).label, client_id: c.client_id }))
@@ -586,6 +608,19 @@ export async function POST(req: NextRequest) {
     if (clientId) rij.btw_nummer = null
     // Verplicht: Marco, Bram, Chiara of een gezamenlijke lead.
     if (!rij.verantwoordelijke) return NextResponse.json({ error: 'Kies een verantwoordelijke: Marco, Bram, Chiara of gezamenlijke lead.', verplicht: true }, { status: 400 })
+    // Geen dubbele kaart (23 dec 2026): per klant en bedrijf één lopende kaart per dienst.
+    if (kolomVan(status) !== 'afgerond' && kolomVan(status) !== 'stopgezet') {
+      const { data: kl } = clientId ? await admin.from('clients').select('company_name').eq('id', clientId).maybeSingle() : { data: null }
+      const nieuw = {
+        client_id: clientId, klant_naam: (kl as { company_name?: string | null } | null)?.company_name ?? null, klant_vrij: (rij.klant_vrij as string | null) ?? null,
+        titel, merk: (rij.merk as string | null) ?? null, diensten: (rij.diensten as string[] | undefined) ?? [],
+      }
+      const dubbel = await zoekDubbelVoorNieuw(admin, nieuw).catch((e) => { console.warn('[opdrachten] dubbel nakijken:', e instanceof Error ? e.message : e); return [] })
+      if (dubbel.length) {
+        const d = dubbel[0]
+        return NextResponse.json({ error: dubbelMelding(nieuw, d), dubbel: { id: d.id, titel: d.titel ?? '', kolom: kolomVan(d.status) } }, { status: 409 })
+      }
+    }
 
     const { data, error } = await schrijf((p) => admin.from('opdrachten').insert(p).select('id').single(), rij)
     if (error) {

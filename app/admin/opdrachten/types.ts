@@ -36,6 +36,8 @@ export type KaartOpdracht = Opdracht & {
   klant_contact?: string | null
   /** Wat er bij de klant nog ontbreekt: 'klant' (nog geen klant), 'btw-nummer', 'adres' … */
   klant_ontbreekt?: string[]
+  /** Kaarten waarmee deze kaart dubbel lijkt: zelfde klant, bedrijf en dienst (23 dec 2026). */
+  dubbel?: { id: string; titel: string }[]
 }
 
 export type Klant = { id: string; naam: string; contact_name?: string | null; email?: string | null; verantwoordelijke?: string | null; btw?: string | null }

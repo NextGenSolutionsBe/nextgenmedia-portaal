@@ -218,6 +218,8 @@ function Kaart({ o, sleept, menuOpen, onOpen, onTaak, onMenu, onKolom, onVerwijd
   const titelExtra = o.titel && o.klant_naam && o.diensten.length > 0 && o.titel.trim().toLowerCase() !== (onderwerp ?? '').trim().toLowerCase() ? o.titel : null
   const onderwerpRegel = [o.klant_naam && onderwerp ? onderwerp : null, titelExtra].filter(Boolean).join(' · ')
   const signalen: { key: string; toon: 'rood' | 'geel' | 'groen' | 'grijs' | 'zacht'; icoon: React.ReactNode; tekst: string; titel?: string }[] = []
+  // Dubbele kaart (23 dec 2026): zelfde klant, bedrijf en dienst. Samenvoegen in het kaartvenster.
+  if (o.dubbel?.length) signalen.push({ key: 'dubbel', toon: 'geel', icoon: <AlertCircle className="h-3 w-3 shrink-0" />, tekst: `Lijkt dubbel met "${o.dubbel[0].titel || 'een andere kaart'}"${o.dubbel.length > 1 ? ` en ${o.dubbel.length - 1} andere` : ''}`, titel: 'Zelfde klant, bedrijf en dienst. Open de kaart om ze samen te voegen.' })
   if (opvolging?.telt) signalen.push({ key: 'mail', toon: opvolging.dringend ? 'rood' : 'geel', icoon: <Mail className="h-3 w-3 shrink-0" />, tekst: opvolging.tekst, titel: opvolging.tekst })
   if (waarschuwing) signalen.push({ key: 'let', toon: 'geel', icoon: <AlertCircle className="h-3 w-3 shrink-0" />, tekst: waarschuwing })
   // Een kaart hoort altijd een klant met bedrijfsnaam, btw-nummer en adres te hebben (21 dec 2026).

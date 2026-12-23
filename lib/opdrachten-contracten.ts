@@ -1,5 +1,6 @@
 import 'server-only'
-import { raadDiensten, bedrijfVan, kolomVan, statusUitContract, projectVerantwoordelijke, kaartPastBijContract } from '@/lib/opdrachten-kanban'
+import { raadDiensten, bedrijfVan, kolomVan, statusUitContract, projectVerantwoordelijke } from '@/lib/opdrachten-kanban'
+import { zoekKaartVoorDocument } from '@/lib/opdrachten-dubbel-server'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { vandaagISO, type OpdrachtStatus } from '@/lib/opdrachten'
 import { sluitContractTaak } from '@/lib/opdrachten-offertes'
@@ -74,24 +75,24 @@ export async function kaartVoorContract(admin: Admin, contractId: string, opties
     const d = dk as { id: string; status: OpdrachtStatus; contract_id: string | null; client_id: string | null } | null
     if (d && !d.contract_id && kolomVan(d.status) !== 'stopgezet') kandidaat = { id: d.id, zonderKlant: !d.client_id }
   }
-  if (!kandidaat && contract.client_id && !opties.nieuweKaart) {
-    let q = await admin.from('opdrachten').select('id, status, titel, merk, bedrijf, diensten')
-      .eq('client_id', contract.client_id).is('contract_id', null).order('created_at', { ascending: false }).limit(20)
-    if (q.error) q = await admin.from('opdrachten').select('id, status, titel')
-      .eq('client_id', contract.client_id).is('contract_id', null).order('created_at', { ascending: false }).limit(20)
-    type Open = { id: string; status: OpdrachtStatus; titel: string; merk?: string | null; bedrijf?: string | null; diensten?: string[] | null }
-    // Enkel een kaart van hetzelfde bedrijf: een Media-contract hoort niet op de Solutions-kaart van de klant.
-    const lopend = ((q.data ?? []) as Open[])
-      .filter((o) => kolomVan(o.status) === 'potentieel' || kolomVan(o.status) === 'offerte' || kolomVan(o.status) === 'geaccepteerd')
-      .filter((o) => kaartPastBijContract(o, contract))
-    // Een kaart in Offerte geaccepteerd (of met een bevestigde offerte) gaat voor.
-    const geaccepteerd = lopend.find((o) => kolomVan(o.status) === 'geaccepteerd')
-    if (geaccepteerd) kandidaat = geaccepteerd
-    else if (lopend.length > 1) {
-      const { data: akkoord } = await admin.from('offertes').select('opdracht_id').in('opdracht_id', lopend.map((o) => o.id)).eq('status', 'geaccepteerd').limit(1)
-      const metAkkoord = ((akkoord ?? []) as { opdracht_id: string }[])[0]?.opdracht_id
-      kandidaat = lopend.find((o) => o.id === metAkkoord) ?? lopend[0]
-    } else kandidaat = lopend[0]
+  // Dubbele kaarten vermijden (23 dec 2026, ook als "Kaart aanmaken" gekozen werd): een lopende kaart van
+  // dezelfde klant, hetzelfde bedrijf en dezelfde dienst (of zonder dienst), nog zonder contract en nog niet in
+  // uitvoering, krijgt dit contract. Een kaart met precies die dienst gaat voor, dan die het verst staat.
+  let dubbelVermeden = false
+  let dienstenErbij: string[] | null = null
+  if (!kandidaat && contract.client_id) {
+    const geraden = raadDiensten(`${titel} ${contract.contract_type ?? ''}`)
+    const id = await zoekKaartVoorDocument(admin, { client_id: contract.client_id, klant_naam: klant?.company_name ?? null, bedrijf: solutions ? 'nextgensolutions' : contract.bedrijf ?? null, diensten: geraden }, 'contract')
+    if (id) {
+      const { data: kk } = await admin.from('opdrachten').select('id, client_id, diensten').eq('id', id).maybeSingle()
+      const k = kk as { id: string; client_id: string | null; diensten?: string[] | null } | null
+      if (k) {
+        kandidaat = { id: k.id, zonderKlant: !k.client_id }
+        dubbelVermeden = !!opties.nieuweKaart
+        // Een kaart zonder dienst krijgt de dienst van het contract.
+        if (!(k.diensten ?? []).length && geraden.length && !solutions) dienstenErbij = geraden
+      }
+    }
   }
   {
     if (kandidaat) {
@@ -101,9 +102,10 @@ export async function kaartVoorContract(admin: Admin, contractId: string, opties
         // Een prospect-kaart krijgt de klant van het contract.
         ...(kandidaat.zonderKlant && contract.client_id ? { client_id: contract.client_id, klant_vrij: null } : {}),
         ...(gekozen ? { verantwoordelijke: gekozen } : {}),
+        ...(dienstenErbij ? { diensten: dienstenErbij } : {}),
       }).eq('id', kandidaat.id).is('contract_id', null)
       if (!error) {
-        await voegNotitieToe(admin, kandidaat.id, `Contract "${titel}" opgemaakt: de kaart staat nu in ${status === 'getekend' ? 'Contract getekend' : status === 'geen_interesse' ? 'Verloren' : 'Contract verstuurd'}.`, 'systeem', null)
+        await voegNotitieToe(admin, kandidaat.id, `Contract "${titel}" opgemaakt: de kaart staat nu in ${status === 'getekend' ? 'Contract getekend' : status === 'geen_interesse' ? 'Verloren' : 'Contract verstuurd'}.${dubbelVermeden ? ' Er stond al een kaart voor deze klant en dienst, dus het contract kwam op deze kaart in plaats van op een nieuwe.' : ''}`, 'systeem', null)
         // De taak "contract opmaken of in gang zetten" is daarmee gedaan.
         await sluitContractTaak(admin, kandidaat.id).catch(() => {})
         // Aanvaard met een bestelbon? Dan krijgt het contract dat nummer (voor de facturen).

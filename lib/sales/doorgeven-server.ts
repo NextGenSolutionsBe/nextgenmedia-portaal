@@ -58,6 +58,13 @@ export async function doorgeven(admin: Admin, b: Record<string, unknown>, door: 
     return { naar, id }
   }
   if (!verantwoordelijke) throw new DoorgevenFout('Kies wie het opvolgt.')
+  // Geen dubbele kaart (23 dec 2026): heeft de klant al een lopende kaart bij NextGenMedia, dan komt het daarop.
+  const { zoekDubbelVoorNieuw } = await import('@/lib/opdrachten-dubbel-server')
+  const dubbel = await zoekDubbelVoorNieuw(admin, { client_id: klant?.id ?? null, klant_naam: klant?.company_name ?? null, klant_vrij: klant ? null : naam, titel: wat.split('\n')[0], merk: 'nextgenmedia', diensten: [] }).catch(() => [])
+  if (dubbel[0]) {
+    await voegNotitieToe(admin, dubbel[0].id, `Doorgegeven door ${wie} vanuit NextGenSolutions: ${wat}`, 'systeem', { id: null, naam: wie, email: door.email })
+    return { naar, id: dubbel[0].id }
+  }
   const { data, error } = await admin.from('opdrachten').insert({
     client_id: klant?.id ?? null, klant_vrij: klant ? null : naam, titel: wat.split('\n')[0].slice(0, 160), omschrijving: wat, status: 'open',
     merk: 'nextgenmedia', bron: 'bestaande_klant', verantwoordelijke, aangemaakt_door_email: door.email,
