@@ -126,6 +126,17 @@ test('Samenvoegen zonder contract: de fase die het verst staat, de diensten same
   assert.equal(samenvoegPatch(yes, k('z', {})).merk, 'nextgenmedia')
 })
 
+test('YES!talents: de kaart met het Media-contract wordt helemaal Media, de dienst van Solutions gaat eraf', () => {
+  const yes: SamenKaart = k('y', { titel: 'Yes! Talents - Sociale media management 2027', merk: 'nextgensolutions', bedrijf: 'nextgensolutions', diensten: ['ngs'], contract_id: 'c', contract_bedrijf: 'nextgenmedia', status: 'contract_verstuurd' })
+  const p = samenvoegPatch(yes, k('z', { titel: 'Yes! Contract smm 2027' }))
+  assert.equal(p.merk, 'nextgenmedia')
+  assert.equal(p.bedrijf, 'nextgenmedia')
+  assert.deepEqual(p.diensten, ['social_media'])
+  // Een Media-kaart met een eigen dienst houdt die dienst.
+  const media: SamenKaart = k('m', { merk: 'nextgenmedia', bedrijf: 'nextgenmedia', diensten: ['webdesign'], contract_id: 'c', contract_bedrijf: 'nextgenmedia', status: 'getekend' })
+  assert.deepEqual(samenvoegPatch(media, k('z', {})), {})
+})
+
 test('Niet samen: twee contracten, andere klant, ander bedrijf', () => {
   assert.match(String(waaromNietSamen(contractKaart, lopend2026)), /eigen contract/)
   assert.match(String(waaromNietSamen(handKaart, k('x', { client_id: 'ander', klant_naam: 'Ander' }))), /andere klant/)
