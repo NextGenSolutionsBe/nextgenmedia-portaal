@@ -67,6 +67,7 @@ const tekstOfNull = (v: unknown) => (v as string | null) ?? null
 function naarExtra(r: Record<string, unknown>): BudgetExtra {
   return {
     id: String(r.id), vennoten: (Array.isArray(r.vennoten) ? r.vennoten : []).filter(isV), maand: String(r.maand ?? ''), bedrag: Number(r.bedrag), reden: String(r.reden ?? ''),
+    soort: r.soort === 'vanaf' ? 'vanaf' : 'eenmalig',
     bewijs_pad: tekstOfNull(r.bewijs_pad), bewijs_naam: tekstOfNull(r.bewijs_naam),
     gearchiveerd_op: tekstOfNull(r.gearchiveerd_op), gearchiveerd_door: tekstOfNull(r.gearchiveerd_door), archief_reden: tekstOfNull(r.archief_reden),
     created_at: tekstOfNull(r.created_at), created_by: tekstOfNull(r.created_by),

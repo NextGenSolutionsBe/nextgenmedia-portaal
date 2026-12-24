@@ -62,7 +62,9 @@ async function uitgaven(c: Ctx): Promise<AkkoordItem[]> {
       uit.push({ sleutel: `uitgave:${u.id}:${vingerafdruk(uitgaveTekst(u))}`, soort: 'uitgaven', persoonId, href: VERWIJZING.uitgaven, label: `${u.omschrijving}, ${euro(u.bedrag)} voor ${lijstTekst(voor.map((v) => voornaam(c, v)))}` })
     }
     for (const e of open.extras) {
-      uit.push({ sleutel: `extra:${e.id}:${vingerafdruk(extraTekst(e))}`, soort: 'uitgaven', persoonId, href: VERWIJZING.uitgaven, label: `extra budget ${maandNaam(e.maand)}, ${euro(e.bedrag)} voor ${lijstTekst(e.vennoten.map((v) => voornaam(c, v)))}` })
+      uit.push({ sleutel: `extra:${e.id}:${vingerafdruk(extraTekst(e))}`, soort: 'uitgaven', persoonId, href: VERWIJZING.uitgaven, label: e.soort === 'vanaf'
+        ? `budget vanaf ${maandNaam(e.maand)}, ${euro(e.bedrag)} per maand voor ${lijstTekst(e.vennoten.map((v) => voornaam(c, v)))}`
+        : `extra budget ${maandNaam(e.maand)}, ${euro(e.bedrag)} voor ${lijstTekst(e.vennoten.map((v) => voornaam(c, v)))}` })
     }
     for (const t of open.terugkerend) {
       uit.push({ sleutel: `terugkerend:${t.id}:${vingerafdruk(terugkerendTekst(t))}`, soort: 'uitgaven', persoonId, href: VERWIJZING.uitgaven, label: `${t.omschrijving}, ${euro(t.bedrag)} ${PER[t.frequentie] ?? ''} voor ${voornaam(c, t.vennoot)}`.trim() })

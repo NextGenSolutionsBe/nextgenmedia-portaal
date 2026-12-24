@@ -3,17 +3,17 @@
 import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Archive, Check, ChevronLeft, ChevronRight, PiggyBank, Plus, RotateCcw, X } from 'lucide-react'
+import { Archive, CalendarClock, Check, ChevronLeft, ChevronRight, PiggyBank, Plus, RotateCcw, X } from 'lucide-react'
 import { RegelsKaart, RegelsKnop, RegelsVenster, type RegelsBegin } from '@/components/admin/regels-akkoord'
 import type { RegelsData } from '@/lib/regels-akkoord'
 import {
-  FREQ, STANDAARD_REGELS, VENNOTEN, budgetVan, eindeVanMaand, maandLabel, namenLijst, wieBetrokken, openAkkoorden, openAkkoordenTekst, periodeOpties, periodeVan, rekeningIn, rekeningOverzicht,
+  FREQ, STANDAARD_REGELS, VENNOTEN, budgetVan, budgetVoor, eindeVanMaand, isVanaf, vanafStappen, maandLabel, namenLijst, wieBetrokken, openAkkoorden, openAkkoordenTekst, periodeOpties, periodeVan, rekeningIn, rekeningOverzicht,
   standPerVennoot, terugkerendeUitgaven, uitgavenIn, vastInMaand, verschuif, volgendeStorting, wachtendExtra,
   type BudgetExtra, type Periode, type PeriodeSoort, type RekeningRegel, type Terugkerend, type Uitgave, type Vennoot,
 } from '@/lib/vennoot-uitgaven'
 import type { VennotenData } from '@/lib/vennoot-uitgaven-server'
 import { SchrapVenster, dag, eur, eurKort, maand, post } from './gedeeld'
-import { ExtraBudgetKaart, ExtraVenster, extraTeTonen } from './extra-budget'
+import { ExtraBudgetKaart, ExtraVenster, VastBudgetKaart, extraTeTonen, vastTeTonen } from './extra-budget'
 import { TerugkerendKaart } from './terugkerend'
 import { UitgaveVenster, type Soort } from './uitgave-venster'
 import { RICHTINGEN, RekeningLijst, Samenvatting, inRichting, type Richting } from './rekening'
@@ -22,7 +22,7 @@ import { PersoonFoto } from '@/components/admin/persoon-foto'
 type Open =
   | { soort: 'uitgave'; u: Uitgave | null; begin?: Soort }
   | { soort: 'terugkerend'; t: Terugkerend }
-  | { soort: 'extra'; e: BudgetExtra | null }
+  | { soort: 'extra'; e: BudgetExtra | null; vanaf?: boolean }
   | { soort: 'archiveer'; u: Uitgave }
   | { soort: 'schrapExtra'; e: BudgetExtra }
   | { soort: 'schrapTerugkerend'; t: Terugkerend }
@@ -117,6 +117,12 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
   // De kaarten voor extra budget en terugkerende uitgaven verschijnen zodra er iets in staat.
   const toonExtra = extraTeTonen(data, vennoot, alles ? null : periode)
   const toonTerug = data.terugkerend.some((t) => !vennoot || t.vennoot === vennoot)
+  const toonVast = vastTeTonen(data, vennoot)
+  // Het maandbudget van nu (uit de regels of een budget vanaf een maand) en de volgende goedgekeurde wijziging.
+  const stappen = useMemo(() => vanafStappen(data.extras, data.extraAkkoorden), [data.extras, data.extraAkkoorden])
+  const nuPer = VENNOTEN.map((k) => budgetVoor(budget, stappen, k, huidigeMaand))
+  const zelfde = nuPer.every((x) => x === nuPer[0])
+  const later = stappen.find((x) => x.maand > huidigeMaand && x.vennoten.length === VENNOTEN.length)
   const wieNaam = vennoot ? data.namen[vennoot] : `${namenLijst(VENNOTEN.map((k) => data.namen[k]))} samen`
 
   return (
@@ -124,10 +130,11 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div className="min-w-0">
           <h1 className="text-xl sm:text-2xl font-semibold">Uitgaven vennoten</h1>
-          <p className="text-sm text-gray-500 mt-0.5 max-w-2xl">Elke 1e van de maand komt er {eurKort(budget.maandbudget)} bij per vennoot; wat je niet gebruikt, blijft staan.</p>
+          <p className="text-sm text-gray-500 mt-0.5 max-w-2xl">{zelfde ? <>Elke 1e van de maand komt er {eurKort(nuPer[0])} bij per vennoot</> : <>Elke 1e van de maand komt het maandbudget erbij</>}{later ? <>, vanaf {maandLabel(later.maand)} {eurKort(later.bedrag)}</> : null}; wat je niet gebruikt, blijft staan.</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <RegelsKnop set="vennoten" data={regelsData} onOpen={setRegels} />
+          <button type="button" onClick={() => setOpen({ soort: 'extra', e: null, vanaf: true })} className="btn-secondary text-sm"><CalendarClock className="h-4 w-4" />Budget vanaf</button>
           <button type="button" onClick={() => setOpen({ soort: 'extra', e: null })} className="btn-secondary text-sm"><PiggyBank className="h-4 w-4" />Extra budget</button>
           <button type="button" onClick={() => setOpen({ soort: 'uitgave', u: null })} className="btn-primary text-sm"><Plus className="h-4 w-4" />Uitgave</button>
         </div>
@@ -142,9 +149,13 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
               {enkelWacht ? 'Alles tonen' : 'Toon enkel die uitgaven'}
             </button>
           )}
-          {mijnOpen.extras.length > 0 && (() => {
-            const m = [...mijnOpen.extras].sort((a, b) => a.maand.localeCompare(b.maand))[0].maand
+          {mijnOpen.extras.some((e) => !isVanaf(e)) && (() => {
+            const m = mijnOpen.extras.filter((e) => !isVanaf(e)).sort((a, b) => a.maand.localeCompare(b.maand))[0].maand
             return <button type="button" onClick={() => { kiesMaand(m); setVennoot(null); setEnkelWacht(false); setArchief(false); setRichting('alles') }} className="btn-secondary text-sm">Extra budget van {maandLabel(m)} bekijken</button>
+          })()}
+          {mijnOpen.extras.some(isVanaf) && (() => {
+            const e = mijnOpen.extras.filter(isVanaf).sort((a, b) => a.maand.localeCompare(b.maand))[0]
+            return <button type="button" onClick={() => setOpen({ soort: 'extra', e })} className="btn-secondary text-sm">Budget vanaf {maandLabel(e.maand)} bekijken</button>
           })()}
         </div>
       )}
@@ -262,8 +273,10 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
       </section>
 
       {/* Extra budget en terugkerende uitgaven */}
-      {(toonExtra || toonTerug) && (
-        <div className={`grid gap-3 sm:gap-4 items-start ${toonExtra && toonTerug ? 'lg:grid-cols-2' : ''}`}>
+      {(toonExtra || toonTerug || toonVast) && (
+        <div className={`grid gap-3 sm:gap-4 items-start ${[toonExtra, toonTerug, toonVast].filter(Boolean).length > 1 ? 'lg:grid-cols-2' : ''}`}>
+          {toonVast && <VastBudgetKaart data={data} huidigeMaand={huidigeMaand} vennoot={vennoot}
+            onNieuw={() => setOpen({ soort: 'extra', e: null, vanaf: true })} onBewerk={(e) => setOpen({ soort: 'extra', e })} onKlaar={klaar} />}
           {toonExtra && <ExtraBudgetKaart data={data} huidigeMaand={huidigeMaand} periode={alles ? null : periode} label={label} vennoot={vennoot}
             onNieuw={() => setOpen({ soort: 'extra', e: null })} onBewerk={(e) => setOpen({ soort: 'extra', e })} onKlaar={klaar} />}
           {toonTerug && <TerugkerendKaart data={data} vandaag={vandaag} vennoot={vennoot}
@@ -284,7 +297,7 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
           onSluit={() => setOpen(null)} onKlaar={klaar} />
       )}
       {open?.soort === 'extra' && (
-        <ExtraVenster e={open.e} data={data} huidigeMaand={huidigeMaand} beginVennoot={vennoot}
+        <ExtraVenster e={open.e} data={data} huidigeMaand={huidigeMaand} beginVennoot={vennoot} beginSoort={open.vanaf ? 'vanaf' : undefined}
           onSchrap={open.e && !open.e.gearchiveerd_op ? () => setOpen({ soort: 'schrapExtra', e: open.e! }) : undefined}
           onSluit={() => setOpen(null)} onKlaar={klaar} />
       )}
@@ -295,9 +308,11 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
           onSluit={() => setOpen(null)} onKlaar={() => klaar('Gearchiveerd. Telt niet meer mee.')} />
       )}
       {open?.soort === 'schrapExtra' && (
-        <SchrapVenster titel="Extra budget schrappen" actie="extra.archiveer" id={open.e.id} knop="Schrappen" voorstel="Niet doorgegaan."
-          regel={<><b className="font-semibold capitalize">{maand(open.e.maand)}</b> · +{eurKort(open.e.bedrag)}{open.e.vennoten.length > 1 ? ' per vennoot' : ''}</>}
-          uitleg="Geschrapt extra budget telt niet mee. Het blijft zichtbaar onder Geschrapt, met de reden erbij, en kan teruggezet worden."
+        <SchrapVenster titel={isVanaf(open.e) ? 'Budget vanaf schrappen' : 'Extra budget schrappen'} actie="extra.archiveer" id={open.e.id} knop="Schrappen" voorstel="Niet doorgegaan."
+          regel={isVanaf(open.e)
+            ? <>Vanaf <b className="font-semibold">{maand(open.e.maand)}</b> · {eurKort(open.e.bedrag)} per maand{open.e.vennoten.length > 1 ? ' per vennoot' : ''}</>
+            : <><b className="font-semibold capitalize">{maand(open.e.maand)}</b> · +{eurKort(open.e.bedrag)}{open.e.vennoten.length > 1 ? ' per vennoot' : ''}</>}
+          uitleg={isVanaf(open.e) ? 'Geschrapt telt niet mee: dan geldt weer het budget van daarvoor. Het blijft zichtbaar onder Geschrapt en kan teruggezet worden.' : 'Geschrapt extra budget telt niet mee. Het blijft zichtbaar onder Geschrapt, met de reden erbij, en kan teruggezet worden.'}
           onSluit={() => setOpen(null)} onKlaar={() => klaar('Geschrapt. Telt niet meer mee.')} />
       )}
       {open?.soort === 'schrapTerugkerend' && (

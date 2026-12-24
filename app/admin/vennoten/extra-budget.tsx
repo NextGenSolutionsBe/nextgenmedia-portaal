@@ -2,11 +2,11 @@
 
 import { useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Camera, Check, Eye, Loader2, Paperclip, PiggyBank, Plus, RotateCcw, Sparkles, Trash2, Undo2 } from 'lucide-react'
+import { CalendarClock, Camera, Check, Eye, Loader2, Paperclip, PiggyBank, Plus, RotateCcw, Sparkles, Trash2, Undo2 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { leesGetal } from '@/lib/getal'
 import { alsJpeg } from '@/lib/foto-naar-jpeg'
-import { VENNOTEN, extraRedenUitBon, extraStand, namenLijst, type BonVoorstel, type BudgetExtra, type Periode, type Vennoot } from '@/lib/vennoot-uitgaven'
+import { VENNOTEN, budgetVan, budgetVoor, extraRedenUitBon, extraStand, isVanaf, namenLijst, vanafStappen, type BonVoorstel, type BudgetExtra, type ExtraSoort, type Periode, type Vennoot } from '@/lib/vennoot-uitgaven'
 import type { VennotenData } from '@/lib/vennoot-uitgaven-server'
 import { AkkoordChips, KleinKnopje, Venster, bedragTekst, dag, eur, eurKort, inp, lbl, maand, post } from './gedeeld'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
@@ -15,7 +15,12 @@ type Status = { tekst: string; klasse: string }
 
 /** Is er iets te tonen: extra budget in de gekozen periode, ook wat nog op een akkoord wacht (bij "alles": alles, ook geschrapt). */
 export function extraTeTonen(data: VennotenData, vennoot: Vennoot | null, periode: Periode | null): boolean {
-  return data.extras.some((e) => (!vennoot || e.vennoten.includes(vennoot)) && (!periode || (!e.gearchiveerd_op && periode.maanden.includes(e.maand))))
+  return data.extras.some((e) => !isVanaf(e) && (!vennoot || e.vennoten.includes(vennoot)) && (!periode || (!e.gearchiveerd_op && periode.maanden.includes(e.maand))))
+}
+
+/** Is er een budget vanaf een maand (ook geschrapt) voor deze vennoot of iemand. */
+export function vastTeTonen(data: VennotenData, vennoot: Vennoot | null): boolean {
+  return data.extras.some((e) => isVanaf(e) && (!vennoot || e.vennoten.includes(vennoot)))
 }
 
 function statusVan(e: BudgetExtra, data: VennotenData, huidigeMaand: string): Status {
@@ -41,7 +46,7 @@ export function ExtraBudgetKaart({ data, huidigeMaand, periode, label, vennoot, 
   const [alle, setAlle] = useState(false)
   const [geschraptOpen, setGeschraptOpen] = useState(false)
   const [bezig, setBezig] = useState<string | null>(null)
-  const eigen = useMemo(() => data.extras.filter((e) => !vennoot || e.vennoten.includes(vennoot)), [data.extras, vennoot])
+  const eigen = useMemo(() => data.extras.filter((e) => !isVanaf(e) && (!vennoot || e.vennoten.includes(vennoot))), [data.extras, vennoot])
   const actief = eigen.filter((e) => !e.gearchiveerd_op)
   const geschrapt = eigen.filter((e) => e.gearchiveerd_op)
   const wacht = (e: BudgetExtra) => !extraStand(e, data.extraAkkoorden).allen
@@ -118,6 +123,94 @@ export function ExtraBudgetKaart({ data, huidigeMaand, periode, label, vennoot, 
   )
 }
 
+/**
+ * Budget vanaf een maand: het vaste maandbudget per vennoot vanaf die maand,
+ * elke maand tot een volgende wijziging. Oudste eerst, met wat nu geldt.
+ */
+export function VastBudgetKaart({ data, huidigeMaand, vennoot, onNieuw, onBewerk, onKlaar }: {
+  data: VennotenData; huidigeMaand: string; vennoot: Vennoot | null
+  onNieuw: () => void; onBewerk: (e: BudgetExtra) => void; onKlaar: (m: string) => void
+}) {
+  const [geschraptOpen, setGeschraptOpen] = useState(false)
+  const [bezig, setBezig] = useState<string | null>(null)
+  const eigen = useMemo(() => data.extras.filter((e) => isVanaf(e) && (!vennoot || e.vennoten.includes(vennoot))), [data.extras, vennoot])
+  const actief = eigen.filter((e) => !e.gearchiveerd_op).sort((a, b) => a.maand.localeCompare(b.maand) || String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')))
+  const geschrapt = eigen.filter((e) => e.gearchiveerd_op)
+  const basis = budgetVan(data.regels, data.uitgaven, huidigeMaand)
+  const stappen = vanafStappen(data.extras, data.extraAkkoorden)
+  const status = (e: BudgetExtra): Status => {
+    if (!extraStand(e, data.extraAkkoorden).allen) return { tekst: 'Wacht op akkoord', klasse: 'bg-amber-50 text-amber-800 border-amber-200' }
+    if (e.maand > huidigeMaand) return { tekst: 'Goedgekeurd', klasse: 'bg-gray-50 text-gray-700 border-gray-200' }
+    // Geldt nu voor minstens één van zijn vennoten.
+    if (e.vennoten.some((v) => stappen.filter((s) => s.maand <= huidigeMaand && s.vennoten.includes(v)).pop()?.id === e.id)) return { tekst: 'Geldt nu', klasse: 'bg-green-50 text-green-800 border-green-200' }
+    return { tekst: 'Vervangen', klasse: 'bg-gray-50 text-gray-500 border-gray-200' }
+  }
+  const akkoord = async (e: BudgetExtra) => {
+    setBezig(e.id)
+    try { await post({ actie: 'extra.akkoord', id: e.id }); onKlaar('Akkoord gegeven.') } catch (x) { toast.error(x instanceof Error ? x.message : 'Akkoord mislukt') } finally { setBezig(null) }
+  }
+  const terug = async (e: BudgetExtra) => {
+    try { await post({ actie: 'extra.terugzetten', id: e.id }); onKlaar('Teruggezet. Het telt weer mee zodra alle drie akkoord gaven.') } catch (x) { toast.error(x instanceof Error ? x.message : 'Mislukt') }
+  }
+  return (
+    <section className="card-base !p-0 overflow-hidden">
+      <div className="flex items-center gap-2 px-4 py-3 border-b border-gray-100">
+        <CalendarClock className="h-4 w-4 text-gray-500 shrink-0" />
+        <h2 className="font-semibold text-gray-900 flex-1 min-w-0">Budget per maand</h2>
+        <button type="button" onClick={onNieuw} className="text-xs px-2.5 py-1 rounded-full border border-gray-200 hover:bg-gray-50 inline-flex items-center gap-1"><Plus className="h-3 w-3" />Budget vanaf</button>
+      </div>
+      <ul className="divide-y divide-gray-100">
+        <li className="px-4 py-2.5 flex items-center gap-3 text-sm text-gray-500">
+          <span className="flex-1 min-w-0">Uit de regels, vanaf {maand(basis.start_maand)}</span>
+          <span className="tabular-nums">{eurKort(basis.maandbudget)} / maand</span>
+        </li>
+        {actief.map((e) => {
+          const st = status(e)
+          return (
+            <li key={e.id} className="px-4 py-3 space-y-2">
+              <button type="button" onClick={() => onBewerk(e)} className="w-full text-left flex items-start gap-3 rounded-lg -m-1 p-1 hover:bg-gray-50">
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2 flex-wrap text-xs">
+                    <span className="font-semibold text-gray-900 text-sm">Vanaf {maand(e.maand)}</span>
+                    <span className="inline-flex text-[11px] font-semibold text-gray-800 rounded-full bg-gray-100 px-2 py-0.5">{voorWie(e, data.namen)}</span>
+                  </span>
+                  {e.reden && <span className="block text-sm text-gray-600 mt-1 line-clamp-2">{e.reden}</span>}
+                </span>
+                <span className="text-right shrink-0">
+                  <span className="block text-sm font-semibold tabular-nums text-gray-900">{eurKort(e.bedrag)}</span>
+                  <span className="block text-[11px] text-gray-500">per maand{e.vennoten.length > 1 ? ', elk' : ''}</span>
+                </span>
+              </button>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium ${st.klasse}`}>{st.tekst}</span>
+                <AkkoordChips stand={extraStand(e, data.extraAkkoorden)} namen={data.namen} ik={data.ik} bezig={bezig === e.id} onAkkoord={() => akkoord(e)} klaarTekst="" />
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+      {geschrapt.length > 0 && (
+        <div className="px-4 py-2.5 border-t border-gray-100 flex gap-2 flex-wrap">
+          <KleinKnopje aan={geschraptOpen} onClick={() => setGeschraptOpen((x) => !x)}><Trash2 className="h-3 w-3" />Geschrapt ({geschrapt.length})</KleinKnopje>
+        </div>
+      )}
+      {geschraptOpen && geschrapt.length > 0 && (
+        <ul className="divide-y divide-gray-100 border-t border-gray-100 bg-gray-50/60">
+          {geschrapt.map((e) => (
+            <li key={e.id} className="px-4 py-3 flex items-start gap-2">
+              <div className="min-w-0 flex-1 text-sm">
+                <div className="text-gray-700">Vanaf {maand(e.maand)} · {voorWie(e, data.namen)} · {eurKort(e.bedrag)} per maand</div>
+                <div className="text-xs text-amber-800 mt-0.5">Geschrapt{e.gearchiveerd_door ? ` door ${e.gearchiveerd_door}` : ''}: {e.archief_reden}</div>
+              </div>
+              <button type="button" onClick={() => terug(e)} className="h-9 w-9 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100 shrink-0" title="Terugzetten" aria-label="Terugzetten"><RotateCcw className="h-4 w-4" /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
 /** Maanden om uit te kiezen: een jaar terug tot een jaar vooruit (en de maand die er al staat). */
 function maandOpties(huidigeMaand: string, extra?: string): string[] {
   const [j, m] = huidigeMaand.split('-').map(Number)
@@ -130,12 +223,17 @@ function maandOpties(huidigeMaand: string, extra?: string): string[] {
   return uit.sort((a, b) => b.localeCompare(a))
 }
 
-export function ExtraVenster({ e, data, huidigeMaand, beginVennoot, onSchrap, onSluit, onKlaar }: {
-  e: BudgetExtra | null; data: VennotenData; huidigeMaand: string; beginVennoot: Vennoot | null
+export function ExtraVenster({ e, data, huidigeMaand, beginVennoot, beginSoort, onSchrap, onSluit, onKlaar }: {
+  e: BudgetExtra | null; data: VennotenData; huidigeMaand: string; beginVennoot: Vennoot | null; beginSoort?: ExtraSoort
   onSchrap?: () => void; onSluit: () => void; onKlaar: (m: string) => void
 }) {
-  const [wie, setWie] = useState<Vennoot[]>(e?.vennoten ?? (beginVennoot ? [beginVennoot] : []))
-  const [mnd, setMnd] = useState(e?.maand ?? huidigeMaand)
+  // eenmalig = extra in één maand; vanaf = het maandbudget vanaf die maand, tot een volgende wijziging.
+  const [soort, setSoort] = useState<ExtraSoort>(e ? (isVanaf(e) ? 'vanaf' : 'eenmalig') : (beginSoort ?? 'eenmalig'))
+  const vanaf = soort === 'vanaf'
+  // Een nieuw budget vanaf: standaard voor alle drie en vanaf volgende maand.
+  const volgende = (() => { const [j, m] = huidigeMaand.split('-').map(Number); return m === 12 ? `${j + 1}-01` : `${j}-${String(m + 1).padStart(2, '0')}` })()
+  const [wie, setWie] = useState<Vennoot[]>(e?.vennoten ?? (beginVennoot ? [beginVennoot] : beginSoort === 'vanaf' ? [...VENNOTEN] : []))
+  const [mnd, setMnd] = useState(e?.maand ?? (beginSoort === 'vanaf' ? volgende : huidigeMaand))
   const [bedrag, setBedrag] = useState(e ? bedragTekst(e.bedrag) : '')
   const [reden, setReden] = useState(e?.reden ?? '')
   const [bezig, setBezig] = useState(false)
@@ -154,7 +252,14 @@ export function ExtraVenster({ e, data, huidigeMaand, beginVennoot, onSchrap, on
   const alleDrie = wie.length === VENNOTEN.length
   const zet = (k: Vennoot) => setWie((l) => (l.includes(k) ? l.filter((x) => x !== k) : VENNOTEN.filter((x) => x === k || l.includes(x))))
   const b = leesGetal(bedrag)
-  const geldig = wie.length > 0 && b !== null && b > 0 && reden.trim().length >= 10
+  const geldig = wie.length > 0 && b !== null && (vanaf ? b >= 0 : b > 0 && reden.trim().length >= 10)
+  // Wat er nu per maand binnenkomt (zonder dit voorstel), om te vergelijken.
+  const nuBudget = useMemo(() => {
+    const basis = budgetVan(data.regels, data.uitgaven, huidigeMaand)
+    const stappen = vanafStappen(data.extras.filter((x) => x.id !== e?.id), data.extraAkkoorden)
+    const v = wie[0] ?? beginVennoot ?? VENNOTEN[0]
+    return budgetVoor(basis, stappen, v, mnd > huidigeMaand ? mnd : huidigeMaand)
+  }, [data.regels, data.uitgaven, data.extras, data.extraAkkoorden, e?.id, wie, beginVennoot, mnd, huidigeMaand])
   const namen = VENNOTEN.filter((k) => wie.includes(k)).map((k) => data.namen[k])
   const stand = e ? extraStand(e, data.extraAkkoorden) : null
   const heeftAkkoord = !!e && data.extraAkkoorden.some((a) => a.extra_id === e.id)
@@ -205,8 +310,8 @@ export function ExtraVenster({ e, data, huidigeMaand, beginVennoot, onSchrap, on
   const bewaar = async () => {
     setBezig(true)
     try {
-      await post({ actie: e ? 'extra.wijzig' : 'extra.nieuw', id: e?.id, vennoten: wie, maand: mnd, bedrag, reden, bon, bon_weg: !bon && bonWeg })
-      onKlaar(e ? 'Extra budget aangepast.' : 'Extra budget voorgesteld. Het telt mee zodra alle drie akkoord gaven.')
+      await post({ actie: e ? 'extra.wijzig' : 'extra.nieuw', id: e?.id, soort, vennoten: wie, maand: mnd, bedrag, reden, bon: vanaf ? null : bon, bon_weg: !bon && bonWeg })
+      onKlaar(e ? (vanaf ? 'Budget aangepast.' : 'Extra budget aangepast.') : vanaf ? 'Budget voorgesteld. Het geldt zodra alle drie akkoord gaven.' : 'Extra budget voorgesteld. Het telt mee zodra alle drie akkoord gaven.')
     } catch (x) { toast.error(x instanceof Error ? x.message : 'Bewaren mislukt'); setBezig(false) }
   }
   const akkoord = async () => {
@@ -216,8 +321,15 @@ export function ExtraVenster({ e, data, huidigeMaand, beginVennoot, onSchrap, on
   }
 
   return (
-    <Venster titel={e ? 'Extra budget' : 'Extra budget toevoegen'} onSluit={onSluit}>
-      <div>
+    <Venster titel={vanaf ? 'Budget vanaf een maand' : e ? 'Extra budget' : 'Extra budget toevoegen'} onSluit={onSluit}>
+      {!e && (
+        <div className="grid grid-cols-2 gap-2" role="group" aria-label="Soort">
+          {([['eenmalig', 'Extra in één maand'], ['vanaf', 'Vast vanaf een maand']] as const).map(([k, naam]) => (
+            <button key={k} type="button" onClick={() => setSoort(k)} aria-pressed={soort === k} className={`h-10 rounded-lg border text-sm font-medium ${soort === k ? 'bg-black text-white border-black' : 'border-gray-200 hover:bg-gray-50'}`}>{naam}</button>
+          ))}
+        </div>
+      )}
+      {!vanaf && <div>
         <span className={lbl}>Factuur of bonnetje (mag ook zonder)</span>
         <input ref={kiezer} type="file" accept="image/*,application/pdf" className="hidden" onChange={(x) => laadBonOp(x.target.files?.[0])} />
         <input ref={camera} type="file" accept="image/*" capture="environment" className="hidden" onChange={(x) => laadBonOp(x.target.files?.[0])} />
@@ -252,7 +364,7 @@ export function ExtraVenster({ e, data, huidigeMaand, beginVennoot, onSchrap, on
             <button type="button" onClick={ongedaan} className="inline-flex items-center gap-1 underline"><Undo2 className="h-3 w-3" />Ongedaan maken</button>
           </div>
         )}
-      </div>
+      </div>}
       <div>
         <span className={lbl}>Voor wie</span>
         <div className="grid grid-cols-3 gap-2">
@@ -265,27 +377,34 @@ export function ExtraVenster({ e, data, huidigeMaand, beginVennoot, onSchrap, on
         <button type="button" onClick={() => setWie(alleDrie ? [] : [...VENNOTEN])} className="mt-2 text-xs underline text-gray-600">{alleDrie ? 'Niemand' : 'Alle drie'}</button>
       </div>
       <div className="grid grid-cols-2 gap-3">
-        <label className="block"><span className={lbl}>Welke maand</span>
+        <label className="block"><span className={lbl}>{vanaf ? 'Vanaf welke maand' : 'Welke maand'}</span>
           <select className={`${inp} capitalize`} value={mnd} onChange={(x) => setMnd(x.target.value)}>
             {opties.map((m) => <option key={m} value={m}>{maand(m)}</option>)}
           </select>
         </label>
-        <label className="block"><span className={lbl}>{wie.length > 1 ? 'Extra per vennoot (€)' : 'Extra (€)'}</span>
-          <input inputMode="decimal" className={inp} value={bedrag} onChange={(x) => setBedrag(x.target.value)} placeholder="200" />
+        <label className="block"><span className={lbl}>{vanaf ? (wie.length > 1 ? 'Per vennoot per maand (€)' : 'Per maand (€)') : wie.length > 1 ? 'Extra per vennoot (€)' : 'Extra (€)'}</span>
+          <input inputMode="decimal" className={inp} value={bedrag} onChange={(x) => setBedrag(x.target.value)} placeholder={vanaf ? '1000' : '200'} />
         </label>
       </div>
       <div className="flex gap-1.5 flex-wrap -mt-2">
-        {[100, 200, 250, 500].map((n) => (
-          <button key={n} type="button" onClick={() => setBedrag(String(n))} className={`text-xs px-2.5 py-1 rounded-full border ${b === n ? 'bg-black text-white border-black' : 'border-gray-200 hover:bg-gray-50'}`}>+{eurKort(n)}</button>
+        {(vanaf ? [250, 500, 750, 1000] : [100, 200, 250, 500]).map((n) => (
+          <button key={n} type="button" onClick={() => setBedrag(String(n))} className={`text-xs px-2.5 py-1 rounded-full border ${b === n ? 'bg-black text-white border-black' : 'border-gray-200 hover:bg-gray-50'}`}>{vanaf ? '' : '+'}{eurKort(n)}</button>
         ))}
       </div>
-      <label className="block"><span className={lbl}>Waarom</span>
-        <textarea rows={3} className={inp} value={reden} onChange={(x) => setReden(x.target.value)} maxLength={1000}
-          placeholder="bv. Factuur van de fotograaf privé betaald, of: we spraken af dat iedereen in mei € 500 extra mag." />
-        {reden.trim().length > 0 && reden.trim().length < 10 && <span className="text-[11px] text-amber-700">Schrijf iets meer, zodat iedereen later nog weet waarom.</span>}
+      <label className="block"><span className={lbl}>{vanaf ? 'Waarom (mag leeg)' : 'Waarom'}</span>
+        <textarea rows={vanaf ? 2 : 3} className={inp} value={reden} onChange={(x) => setReden(x.target.value)} maxLength={1000}
+          placeholder={vanaf ? 'bv. Afgesproken op het weekoverleg.' : 'bv. Factuur van de fotograaf privé betaald, of: we spraken af dat iedereen in mei € 500 extra mag.'} />
+        {!vanaf && reden.trim().length > 0 && reden.trim().length < 10 && <span className="text-[11px] text-amber-700">Schrijf iets meer, zodat iedereen later nog weet waarom.</span>}
       </label>
 
-      {wie.length > 0 && b !== null && b > 0 && (
+      {vanaf && wie.length > 0 && b !== null && b >= 0 && (
+        <div className="rounded-xl bg-gray-50 border border-gray-100 px-3.5 py-3 text-sm text-gray-800 space-y-1">
+          <p><b className="font-semibold">Vanaf {maand(mnd)} {wie.length === 1 ? `krijgt ${namen[0]}` : alleDrie ? 'krijgen Marco, Bram en Chiara elk' : `krijgen ${namenLijst(namen)} elk`} {eurKort(b)} per maand</b>, tot jullie het opnieuw aanpassen.</p>
+          <p className="text-xs text-gray-500">Nu {eurKort(nuBudget)} per maand. Geldt zodra alle drie akkoord gaven.{data.ik ? ' Door te bewaren ga jij al akkoord.' : ''}</p>
+        </div>
+      )}
+
+      {!vanaf && wie.length > 0 && b !== null && b > 0 && (
         <div className="rounded-xl bg-gray-50 border border-gray-100 px-3.5 py-3 text-sm text-gray-800 space-y-1">
           <p><b className="font-semibold">{alleDrie ? 'Marco, Bram en Chiara krijgen' : `${namenLijst(namen)} ${wie.length === 1 ? 'krijgt' : 'krijgen'}`}{wie.length > 1 ? ' elk' : ''} {eurKort(b)} extra</b> in {maand(mnd)}{wie.length > 1 ? `, samen ${eurKort(b * wie.length)}` : ''}.</p>
           <p className="text-xs text-gray-500">Telt mee in het tegoed zodra alle drie akkoord gaven.{data.ik ? ' Door te bewaren ga jij al akkoord.' : ''}</p>
