@@ -118,16 +118,17 @@ function OmzetOpbouw({ c }: { c: Ctx }) {
   const alle = sorteerFacturen(c.data.facturen.filter((r) => set.has(r.maand)))
   const gefactureerd = alle.filter((r) => r.gefactureerd), verwacht = alle.filter((r) => !r.gefactureerd)
   const kantoor = ms.filter((m) => (c.data.kantoorOmzet[m.maand] ?? 0) > 0)
-  const omzet = som(ms, (m) => m.omzet), open = som(ms, (m) => m.omzetTeFactureren)
-  const [toonVerwacht, setToonVerwacht] = useState(false)
+  const gef = som(ms, (m) => m.omzetGefactureerd), open = som(ms, (m) => m.omzetTeFactureren)
+  // Eén maand of nog niets gefactureerd: de verwachte omzet staat meteen open.
+  const [toonVerwacht, setToonVerwacht] = useState(!!c.maand || gefactureerd.length === 0)
   return (
     <div>
       <div className="flex items-end justify-between gap-3 flex-wrap mb-3">
         <div>
           <div className="text-[11px] text-gray-500">Omzet, gefactureerd</div>
-          <div className="text-2xl sm:text-3xl font-bold tabular-nums">{e0(omzet)}</div>
+          <div className={`text-2xl sm:text-3xl font-bold tabular-nums ${gef > 0 ? 'text-green-700' : ''}`}>{e0(gef)}</div>
         </div>
-        {open > 0 && <div className="text-right text-xs text-gray-500">Verwachte omzet<br /><span className="tabular-nums text-gray-700">nog {e0(open)} te factureren</span></div>}
+        {open > 0 && <div className="text-right text-xs text-gray-500">Verwachte omzet<br /><span className="tabular-nums text-gray-700">+ {e0(open)} nog te factureren</span></div>}
       </div>
       {c.data.uitgesloten.aantal > 0 && (
         <p className="text-xs text-gray-500 mb-2">
@@ -143,12 +144,12 @@ function OmzetOpbouw({ c }: { c: Ctx }) {
           {kantoor.map((m) => <Rij key={m.maand} label={`Samenwerkingen in het Kantoor, ${maandLabel(m.maand)}`} bedrag={e0(c.data.kantoorOmzet[m.maand])} />)}
         </>
       )}
-      <Totaal label="Omzet, excl. btw" bedrag={omzet} />
+      <div className="flex justify-between gap-3 border-t border-gray-200 mt-2 pt-2 text-sm font-semibold text-green-700"><span>Gefactureerd</span><span className="tabular-nums">{e0(gef)}</span></div>
       {verwacht.length > 0 && (
         <div className="mt-3">
           <button type="button" onClick={() => setToonVerwacht((x) => !x)} className="text-xs text-gray-500 hover:text-gray-900 inline-flex items-center gap-1">
             {toonVerwacht ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-            Verwachte omzet: {verwacht.length} {verwacht.length === 1 ? 'factuur' : 'facturen'} nog te factureren ({e0(open)}), telt niet mee
+            Verwachte omzet: {verwacht.length} {verwacht.length === 1 ? 'factuur' : 'facturen'} nog te factureren ({e0(open)})
           </button>
           {toonVerwacht && (
             <div className="mt-1 opacity-75">
@@ -158,6 +159,7 @@ function OmzetOpbouw({ c }: { c: Ctx }) {
           )}
         </div>
       )}
+      <Totaal label={open > 0 ? 'Omzet met de verwachte omzet, excl. btw' : 'Omzet, excl. btw'} bedrag={gef + open} />
     </div>
   )
 }
@@ -268,11 +270,12 @@ function LonenOpbouw({ c }: { c: Ctx }) {
 
 function WinstOpbouw({ c }: { c: Ctx }) {
   const ms = periodeMaanden(c)
-  const omzet = som(ms, (m) => m.omzet), winst = som(ms, (m) => m.winst)
+  const gef = som(ms, (m) => m.omzetGefactureerd), open = som(ms, (m) => m.omzetTeFactureren), winst = som(ms, (m) => m.winst)
   const doel = c.inst.doel_winst_maand * ms.length
   return (
     <div className="max-w-xl">
-      <Rij label="Omzet" bedrag={e0(omzet)} />
+      <Rij label={<span className="text-green-700">Gefactureerd</span>} bedrag={e0(gef)} />
+      {open > 0 && <Rij label="Verwachte omzet (nog te factureren)" bedrag={e0(open)} />}
       {som(ms, (m) => m.interneKosten) > 0 && <Rij label="Kosten bij facturen" bedrag={e0(som(ms, (m) => m.interneKosten))} min />}
       <Rij label="Vaste kosten" bedrag={e0(som(ms, (m) => m.vasteKosten))} min />
       <Rij label="Eenmalige kosten" bedrag={e0(som(ms, (m) => m.eenmaligeKosten))} min />

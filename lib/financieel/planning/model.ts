@@ -1,8 +1,9 @@
 // Financiële planning per maand (24 dec 2026). Puur, zoals belgie.ts: het
 // scherm rekent hiermee meteen opnieuw als je een loon of een doel verschuift.
 //
-// Omzet = wat effectief gefactureerd is (excl. btw); wat nog te factureren is,
-// telt niet mee en staat apart als verwachte omzet (24 dec 2026, op vraag).
+// Omzet = wat gefactureerd is plus de verwachte omzet (wat nog te factureren
+// is), excl. btw. Het scherm toont beide apart: gefactureerd in het groen, de
+// verwachte omzet ernaast; de winst rekent met beide (24 dec 2026, op vraag).
 // kosten uit Kosten (terugkerend en eenmalig), de interne kosten bij facturen,
 // het Kantoor en de appointment setters, zoals in Financiën. Daarbovenop de
 // lonen van de vennoten: een nettoloon per maand, omgerekend naar wat het de BV
@@ -133,10 +134,8 @@ export type Vbijdrage = { jaar: number; dag: string; bedrag: number; vrijAangevr
 export type VbijdrageInPlan = Vbijdrage & { telt: boolean; /** Telt niet vanzelf: de betaalde bijdrage staat bij de kosten. */ viaKosten?: boolean }
 
 export type PlanMaand = MaandBasis & {
-  /** Wat effectief gefactureerd is (nog te factureren telt niet mee). */
+  /** Gefactureerd + verwacht (nog te factureren). */
   omzet: number
-  /** De winst als ook wat nog te factureren is, gefactureerd wordt (indicatie). */
-  verwachteWinst: number
   /** Vennootschapsbijdrage die in deze maand betaald moet zijn (zit in kosten). */
   vbijdrage: number
   kosten: number
@@ -162,8 +161,6 @@ export type JaarPlan = {
   vbijdrage: number; vbijdragen: VbijdrageInPlan[]
   kosten: number; loonkost: number
   winst: number
-  /** Indicatie: de winst met wat nog te factureren is erbij. */
-  verwachteWinst: number
   venb: VenbUitkomst
   vennoten: VennootJaar[]
   kwartalen: Kwartaal[]
@@ -207,7 +204,7 @@ export function planJaar(jaar: number, basis: MaandBasis[], inst: PlanInstelling
     .map((v) => ({ ...v, telt: opts.vbijdrageInKosten !== false && !(inst.vbijdrage_vrij && v.vrijAangevraagd), viaKosten: opts.vbijdrageInKosten === false }))
   let cumul = 0
   const maanden: PlanMaand[] = basis.map((b) => {
-    const omzet = b.omzetGefactureerd
+    const omzet = b.omzetGefactureerd + b.omzetTeFactureren
     const vbijdrage = som(vbijdragen.filter((v) => v.telt && v.dag.slice(0, 7) === b.maand), (v) => v.bedrag)
     const kosten = b.interneKosten + b.vasteKosten + b.eenmaligeKosten + b.andereKosten + (b.budgetVennoten ?? 0) + vbijdrage
     const lonen: LoonMaand[] = VENNOTEN.map((v) => {
@@ -217,7 +214,7 @@ export function planJaar(jaar: number, basis: MaandBasis[], inst: PlanInstelling
     const loonkost = som(lonen, (l) => l.kost)
     const winst = omzet - kosten - loonkost
     cumul += winst
-    return { ...b, omzet, vbijdrage, kosten, lonen, loonkost, winst, verwachteWinst: winst + b.omzetTeFactureren, doelGehaald: winst >= inst.doel_winst_maand, cumulatief: cumul, voorbij: b.maand <= lopend }
+    return { ...b, omzet, vbijdrage, kosten, lonen, loonkost, winst, doelGehaald: winst >= inst.doel_winst_maand, cumulatief: cumul, voorbij: b.maand <= lopend }
   })
 
   const eerste = maanden[0]?.maand ?? `${jaar}-01`
@@ -272,7 +269,7 @@ export function planJaar(jaar: number, basis: MaandBasis[], inst: PlanInstelling
     interneKosten: som(maanden, (m) => m.interneKosten), vasteKosten: som(maanden, (m) => m.vasteKosten), eenmaligeKosten: som(maanden, (m) => m.eenmaligeKosten), andereKosten: som(maanden, (m) => m.andereKosten),
     vbijdrage: som(maanden, (m) => m.vbijdrage), vbijdragen,
     kosten: som(maanden, (m) => m.kosten), loonkost: som(maanden, (m) => m.loonkost),
-    winst, verwachteWinst: som(maanden, (m) => m.verwachteWinst), venb, vennoten, kwartalen, doel, uitkeren: uit,
+    winst, venb, vennoten, kwartalen, doel, uitkeren: uit,
   }
 }
 
