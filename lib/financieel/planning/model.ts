@@ -120,6 +120,8 @@ export type MaandBasis = {
   eenmaligeKosten: number
   /** Kantoor en appointment setters. */
   andereKosten: number
+  /** Budget van de vennoten (Uitgaven vennoten): voorbij = wat uitgegeven werd, lopend en later = het hele budget. */
+  budgetVennoten?: number
   /** Btw die we terugkrijgen op de kosten uit Kosten (raming uit hun btw-%). */
   btwAftrekbaar: number
 }
@@ -128,7 +130,7 @@ export type LoonMaand = { key: VennootKey; netto: number; kost: number }
 
 /** Vennootschapsbijdrage van een bijdragejaar, met de maand waarin ze betaald moet zijn. */
 export type Vbijdrage = { jaar: number; dag: string; bedrag: number; vrijAangevraagd: boolean }
-export type VbijdrageInPlan = Vbijdrage & { telt: boolean }
+export type VbijdrageInPlan = Vbijdrage & { telt: boolean; /** Telt niet vanzelf: de betaalde bijdrage staat bij de kosten. */ viaKosten?: boolean }
 
 export type PlanMaand = MaandBasis & {
   /** Wat effectief gefactureerd is (nog te factureren telt niet mee). */
@@ -156,7 +158,7 @@ export type JaarPlan = {
   jaar: number
   maanden: PlanMaand[]
   omzet: number; omzetGefactureerd: number; omzetTeFactureren: number
-  interneKosten: number; vasteKosten: number; eenmaligeKosten: number; andereKosten: number
+  interneKosten: number; vasteKosten: number; eenmaligeKosten: number; andereKosten: number; budgetVennoten: number
   vbijdrage: number; vbijdragen: VbijdrageInPlan[]
   kosten: number; loonkost: number
   winst: number
@@ -182,6 +184,8 @@ export type PlanOpties = {
   pVenb?: FiscaleParams
   /** Vennootschapsbijdragen die in het boekjaar vallen. */
   vbijdragen?: Vbijdrage[]
+  /** false = de bijdrage telt niet vanzelf: ze staat bij de kosten zodra ze betaald is. */
+  vbijdrageInKosten?: boolean
 }
 
 /**
@@ -200,12 +204,12 @@ export function planJaar(jaar: number, basis: MaandBasis[], inst: PlanInstelling
   const lopend = opts.vandaag.slice(0, 7)
   const vbijdragen: VbijdrageInPlan[] = (opts.vbijdragen ?? [])
     .filter((v) => basis.some((b) => b.maand === v.dag.slice(0, 7)))
-    .map((v) => ({ ...v, telt: !(inst.vbijdrage_vrij && v.vrijAangevraagd) }))
+    .map((v) => ({ ...v, telt: opts.vbijdrageInKosten !== false && !(inst.vbijdrage_vrij && v.vrijAangevraagd), viaKosten: opts.vbijdrageInKosten === false }))
   let cumul = 0
   const maanden: PlanMaand[] = basis.map((b) => {
     const omzet = b.omzetGefactureerd
     const vbijdrage = som(vbijdragen.filter((v) => v.telt && v.dag.slice(0, 7) === b.maand), (v) => v.bedrag)
-    const kosten = b.interneKosten + b.vasteKosten + b.eenmaligeKosten + b.andereKosten + vbijdrage
+    const kosten = b.interneKosten + b.vasteKosten + b.eenmaligeKosten + b.andereKosten + (b.budgetVennoten ?? 0) + vbijdrage
     const lonen: LoonMaand[] = VENNOTEN.map((v) => {
       const netto = nettoIn(inst.vennoten[v.key].lonen, b.maand)
       return { key: v.key, netto, kost: netto > 0 ? loonVoor(v.key, netto).brutoMaand : 0 }
@@ -264,6 +268,7 @@ export function planJaar(jaar: number, basis: MaandBasis[], inst: PlanInstelling
   return {
     jaar, maanden,
     omzet: som(maanden, (m) => m.omzet), omzetGefactureerd: som(maanden, (m) => m.omzetGefactureerd), omzetTeFactureren: som(maanden, (m) => m.omzetTeFactureren),
+    budgetVennoten: som(maanden, (m) => m.budgetVennoten ?? 0),
     interneKosten: som(maanden, (m) => m.interneKosten), vasteKosten: som(maanden, (m) => m.vasteKosten), eenmaligeKosten: som(maanden, (m) => m.eenmaligeKosten), andereKosten: som(maanden, (m) => m.andereKosten),
     vbijdrage: som(maanden, (m) => m.vbijdrage), vbijdragen,
     kosten: som(maanden, (m) => m.kosten), loonkost: som(maanden, (m) => m.loonkost),

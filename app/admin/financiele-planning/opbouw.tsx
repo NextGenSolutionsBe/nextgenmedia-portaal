@@ -174,8 +174,9 @@ function KostenOpbouw({ c }: { c: Ctx }) {
   const kantoor = ms.filter((m) => (c.data.kantoorKost[m.maand] ?? 0) > 0)
   const setters = ms.filter((m) => (c.data.setters[m.maand] ?? 0) > 0)
   const vb = c.plan.vbijdragen.filter((v) => set.has(v.dag.slice(0, 7)))
+  const budget = c.data.vennootBudget.filter((r) => set.has(r.maand) && (r.kost > 0 || r.besteed > 0))
   const totaal = som(ms, (m) => m.kosten)
-  const leeg = !posten.length && !bijFacturen.length && !kantoor.length && !setters.length && !vb.some((v) => v.telt)
+  const leeg = !posten.length && !bijFacturen.length && !kantoor.length && !setters.length && !vb.some((v) => v.telt) && !budget.length
   return (
     <div>
       {leeg && (
@@ -201,12 +202,28 @@ function KostenOpbouw({ c }: { c: Ctx }) {
               <span className="tabular-nums font-semibold shrink-0">{e2(r.bedrag)}</span>
             </div>
           )} /></>}
+      {budget.length > 0 && <><Kop>Budget vennoten</Kop>
+        <PerMaand c={c} rijen={budget} maandVan={(r) => r.maand} bedragVan={(r) => r.kost} leeg=""
+          render={(r, i) => (
+            <div key={`${r.maand}-${r.vennoot}-${i}`} className="flex items-start gap-3 py-2 text-sm">
+              <div className="min-w-0 flex-1">
+                <div className="font-medium">{c.data.vennootNamen[r.vennoot] || r.vennoot}</div>
+                <div className="text-xs text-gray-500">
+                  {r.soort === 'besteed'
+                    ? `${e2(r.besteed)} uitgegeven van ${e2(r.over + r.budget + r.extra)}${r.over + r.budget + r.extra - r.besteed > 0.005 ? `, ${e2(r.over + r.budget + r.extra - r.besteed)} schuift door` : r.over + r.budget + r.extra - r.besteed < -0.005 ? `, ${e2(r.besteed - r.over - r.budget - r.extra)} te veel` : ''}`
+                    : `heel het budget: ${e2(r.budget)}${r.over ? ` ${r.over > 0 ? '+' : '−'} ${e2(Math.abs(r.over))} van vorige maanden` : ''}${r.extra ? ` + ${e2(r.extra)} extra` : ''}${r.besteed ? ` · al ${e2(r.besteed)} uitgegeven` : ''}`}
+                  {r.inKosten > 0 && ` · ${e2(r.inKosten)} staat al bij de kosten`}
+                </div>
+              </div>
+              <span className="tabular-nums font-semibold shrink-0">{e2(r.kost)}</span>
+            </div>
+          )} /></>}
       {kantoor.length > 0 && <><Kop>Kantoor</Kop>{kantoor.map((m) => <Rij key={m.maand} label={maandLabel(m.maand)} bedrag={e0(c.data.kantoorKost[m.maand])} />)}</>}
       {setters.length > 0 && <><Kop>Appointment setters</Kop>{setters.map((m) => <Rij key={m.maand} label={maandLabel(m.maand)} bedrag={e0(c.data.setters[m.maand])} />)}</>}
       {vb.length > 0 && <><Kop>Vennootschapsbijdrage</Kop>
-        {vb.map((v) => <Rij key={v.jaar} label={`Bijdragejaar ${v.jaar}`} sub={v.telt ? `uiterlijk ${datumKort(v.dag)} aan het sociaal verzekeringsfonds` : 'vrijstelling bevestigd (Instellingen): telt niet mee'} bedrag={v.telt ? e2(v.bedrag) : '—'} />)}</>}
+        {vb.map((v) => <Rij key={v.jaar} label={`Bijdragejaar ${v.jaar}`} sub={v.viaKosten ? `uiterlijk ${datumKort(v.dag)}; telt niet apart, betaald staat ze bij de kosten` : v.telt ? `uiterlijk ${datumKort(v.dag)} aan het sociaal verzekeringsfonds` : 'vrijstelling bevestigd (Instellingen): telt niet mee'} bedrag={v.telt ? e2(v.bedrag) : '—'} />)}</>}
       <Totaal label="Kosten, excl. btw" bedrag={totaal} />
-      <p className="text-[11px] text-gray-500 mt-2">De lonen van de vennoten staan apart (blokje Lonen). Vaste kosten tellen in elke maand waarin ze lopen; een kost per kwartaal of per jaar wordt over de maanden verdeeld.</p>
+      <p className="text-[11px] text-gray-500 mt-2">De lonen van de vennoten staan apart (blokje Lonen). Budget vennoten: een maand die voorbij is telt wat uitgegeven werd en wat overblijft schuift door; deze maand en later telt het hele budget. Vaste kosten tellen in elke maand waarin ze lopen; een kost per kwartaal of per jaar wordt over de maanden verdeeld.</p>
     </div>
   )
 }
@@ -256,11 +273,12 @@ function WinstOpbouw({ c }: { c: Ctx }) {
   return (
     <div className="max-w-xl">
       <Rij label="Omzet" bedrag={e0(omzet)} />
-      <Rij label="Kosten bij facturen" bedrag={e0(som(ms, (m) => m.interneKosten))} min />
+      {som(ms, (m) => m.interneKosten) > 0 && <Rij label="Kosten bij facturen" bedrag={e0(som(ms, (m) => m.interneKosten))} min />}
       <Rij label="Vaste kosten" bedrag={e0(som(ms, (m) => m.vasteKosten))} min />
       <Rij label="Eenmalige kosten" bedrag={e0(som(ms, (m) => m.eenmaligeKosten))} min />
       {som(ms, (m) => m.andereKosten) > 0 && <Rij label="Kantoor en appointment setters" bedrag={e0(som(ms, (m) => m.andereKosten))} min />}
       {som(ms, (m) => m.vbijdrage) > 0 && <Rij label="Vennootschapsbijdrage" bedrag={e0(som(ms, (m) => m.vbijdrage))} min />}
+      {som(ms, (m) => m.budgetVennoten ?? 0) > 0 && <Rij label="Budget vennoten" bedrag={e0(som(ms, (m) => m.budgetVennoten ?? 0))} min />}
       <Rij label="Lonen vennoten (kost BV)" bedrag={e0(som(ms, (m) => m.loonkost))} min />
       <Rij label="Winst vóór vennootschapsbelasting" bedrag={e0(winst)} sterk />
       <div className={`mt-3 rounded-lg px-3 py-2 text-sm ${winst >= doel ? 'bg-green-50 text-green-800' : 'bg-gray-50 text-gray-700'}`}>
