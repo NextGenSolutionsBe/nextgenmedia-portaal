@@ -30,27 +30,33 @@ const CATEGORIES = [
  * gegarandeerd uit elkaar gaan lopen, en dan valideert de ene wel wat de andere
  * doorlaat.
  */
-export function CostDialog({ cost, onClose }: { cost?: Cost | null; onClose: () => void }) {
+/** Een nieuwe kost met velden al ingevuld (bv. een voorstel uit de financiële planning). */
+export type KostVoorstel = {
+  name: string; category?: string | null; type?: CostType; amount_excl?: number | null; vat_pct?: number
+  billing_frequency?: Freq; start_date?: string; cost_date?: string; notes?: string
+}
+
+export function CostDialog({ cost, onClose, voorstel, zonderVideo }: { cost?: Cost | null; onClose: () => void; voorstel?: KostVoorstel | null; zonderVideo?: boolean }) {
   const router = useRouter()
   const isEdit = !!cost
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [type, setType] = useState<CostType>(cost?.type ?? 'one_time')
+  const [type, setType] = useState<CostType>(cost?.type ?? voorstel?.type ?? 'one_time')
   // Video editing door een student: eigen venster met berekening uit Personeel.
   const [video, setVideo] = useState(cost?.bron === 'video_editing')
 
   const today = new Date().toISOString().slice(0, 10)
   const dag = (v: string | null | undefined) => (v ? String(v).slice(0, 10) : '')
   const [form, setForm] = useState({
-    name: cost?.name ?? '',
-    category: cost?.category ?? '',
-    amount_excl: cost ? String(cost.amount_excl) : '',
-    vat_pct: cost ? String(cost.vat_pct) : '21',
-    cost_date: dag(cost?.cost_date) || today,
-    start_date: dag(cost?.start_date) || today,
+    name: cost?.name ?? voorstel?.name ?? '',
+    category: cost?.category ?? voorstel?.category ?? '',
+    amount_excl: cost ? String(cost.amount_excl) : voorstel?.amount_excl ? String(voorstel.amount_excl).replace('.', ',') : '',
+    vat_pct: cost ? String(cost.vat_pct) : voorstel?.vat_pct !== undefined ? String(voorstel.vat_pct) : '21',
+    cost_date: dag(cost?.cost_date) || voorstel?.cost_date || today,
+    start_date: dag(cost?.start_date) || voorstel?.start_date || today,
     end_date: dag(cost?.end_date),
-    billing_frequency: (cost?.billing_frequency as Freq) || 'monthly',
-    notes: cost?.notes ?? '',
+    billing_frequency: (cost?.billing_frequency as Freq) || voorstel?.billing_frequency || 'monthly',
+    notes: cost?.notes ?? voorstel?.notes ?? '',
   })
   // Klant en project (fase 7): optioneel, zodat de kost meetelt in de marge.
   const [koppeling, setKoppeling] = useState<{ client_id: string | null; opdracht_id: string | null }>({ client_id: (cost as { client_id?: string | null } | null | undefined)?.client_id ?? null, opdracht_id: (cost as { opdracht_id?: string | null } | null | undefined)?.opdracht_id ?? null })
@@ -112,7 +118,7 @@ export function CostDialog({ cost, onClose }: { cost?: Cost | null; onClose: () 
               </button>
             ))}
           </div>
-          {!isEdit && (
+          {!isEdit && !zonderVideo && (
             <button type="button" onClick={() => setVideo(true)} className="w-full flex items-center justify-center gap-2 py-2 rounded-lg border border-dashed border-gray-300 text-sm font-medium text-gray-700 hover:border-gray-500 -mt-2">
               <Clapperboard className="h-4 w-4" />Video editing student — uren × tarief uit Personeel
             </button>
@@ -140,7 +146,7 @@ export function CostDialog({ cost, onClose }: { cost?: Cost | null; onClose: () 
           {type === 'one_time' ? (
             <div>
               <label className={lbl}>Datum *</label>
-              <input required type="date" className={inp} value={form.cost_date} onChange={e => setForm(p => ({ ...p, cost_date: e.target.value }))} />
+              <input required type="date" className={`${inp} min-w-0 appearance-none`} value={form.cost_date} onChange={e => setForm(p => ({ ...p, cost_date: e.target.value }))} />
             </div>
           ) : (
             <>
@@ -158,11 +164,11 @@ export function CostDialog({ cost, onClose }: { cost?: Cost | null; onClose: () 
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className={lbl}>Startdatum *</label>
-                  <input required type="date" className={inp} value={form.start_date} onChange={e => setForm(p => ({ ...p, start_date: e.target.value }))} />
+                  <input required type="date" className={`${inp} min-w-0 appearance-none`} value={form.start_date} onChange={e => setForm(p => ({ ...p, start_date: e.target.value }))} />
                 </div>
                 <div>
                   <label className={lbl}>Einddatum (optioneel)</label>
-                  <input type="date" className={inp} value={form.end_date} onChange={e => setForm(p => ({ ...p, end_date: e.target.value }))} />
+                  <input type="date" className={`${inp} min-w-0 appearance-none`} value={form.end_date} onChange={e => setForm(p => ({ ...p, end_date: e.target.value }))} />
                   <p className="text-[11px] text-gray-400 mt-1">Leeg = loopt door tot je het stopzet.</p>
                 </div>
               </div>
@@ -210,7 +216,7 @@ export function CostDialog({ cost, onClose }: { cost?: Cost | null; onClose: () 
 }
 
 /** De knop op het kostenscherm; opent hetzelfde venster in 'nieuw'-stand. */
-export function CostForm() {
+export function CostForm({ zonderVideo }: { zonderVideo?: boolean } = {}) {
   const [open, setOpen] = useState(false)
   if (!open) {
     return (
@@ -220,5 +226,5 @@ export function CostForm() {
       </button>
     )
   }
-  return <CostDialog onClose={() => setOpen(false)} />
+  return <CostDialog onClose={() => setOpen(false)} zonderVideo={zonderVideo} />
 }

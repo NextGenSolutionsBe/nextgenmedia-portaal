@@ -59,7 +59,8 @@ const basisBj = (omzet: number): MaandBasis[] => boekjaren(NGA, 2028)[0].maanden
 test('planJaar over een boekjaar van oktober tot september: kwartalen per kalenderkwartaal, doel × 12, vennootschapsbijdrage als kost', () => {
   const p = paramsVoor(2027)
   const vb = [2026, 2027].map((j) => ({ jaar: j, dag: vennootschapsbijdrageDag(j), bedrag: 409.3, vrijAangevraagd: true }))
-  const plan = planJaar(2027, basisBj(20000), STANDAARD_PLAN, p, { boekjaarNr: 1, vandaag: '2026-12-24', vvprNaInbreng: 0, pVenb: paramsVoorAanslagjaar(2027), vbijdragen: vb })
+  // Zonder eigen jaardoel: doel per maand × 12 (het jaardoel heeft een eigen test in financiele-planning-doel).
+  const plan = planJaar(2027, basisBj(20000), { ...STANDAARD_PLAN, doel_winst_jaar: {} }, p, { boekjaarNr: 1, vandaag: '2026-12-24', vvprNaInbreng: 0, pVenb: paramsVoorAanslagjaar(2027), vbijdragen: vb })
   assert.deepEqual(plan.kwartalen.map((k) => `Q${k.q} ${k.jaar}`), ['Q4 2026', 'Q1 2027', 'Q2 2027', 'Q3 2027'])
   assert.equal(plan.kwartalen[0].betalenOp, '2027-01-25')
   assert.equal(plan.kwartalen[3].betalenOp, '2027-10-25')

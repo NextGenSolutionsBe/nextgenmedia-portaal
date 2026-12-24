@@ -25,8 +25,10 @@ export type LoonRegel = { vanaf: string; netto: number }
 export type VennootInst = { lonen: LoonRegel[]; gemeente_pct: number; aandeel_pct: number }
 
 export type PlanInstellingen = {
-  /** Winst per maand na alle kosten en lonen (vóór vennootschapsbelasting). */
+  /** Winst per maand na alle kosten en lonen (vóór vennootschapsbelasting), voor een boekjaar zonder eigen jaardoel. */
   doel_winst_maand: number
+  /** Winstdoel per boekjaar (sleutel = het boekjaar, bv. "2027"), vóór vennootschapsbelasting. Per maand = doel ÷ aantal maanden. */
+  doel_winst_jaar: Record<string, number>
   /** Het nettoloon per vennoot per maand waar we naartoe willen. */
   doel_netto_vennoot: number
   vennoten: Record<VennootKey, VennootInst>
@@ -40,6 +42,7 @@ export type PlanInstellingen = {
 
 export const STANDAARD_PLAN: PlanInstellingen = {
   doel_winst_maand: 10000,
+  doel_winst_jaar: { '2027': 300000 },
   doel_netto_vennoot: 2500,
   vennoten: {
     bram: { lonen: [{ vanaf: '2027-01', netto: 1000 }], gemeente_pct: 0.07, aandeel_pct: 1 / 3 },
@@ -63,6 +66,12 @@ export function leesPlan(ruw: unknown): PlanInstellingen {
   const r = (ruw && typeof ruw === 'object' ? ruw : {}) as Record<string, unknown>
   const uit: PlanInstellingen = JSON.parse(JSON.stringify(STANDAARD_PLAN))
   uit.doel_winst_maand = getal(r.doel_winst_maand, 0, 10_000_000) ?? uit.doel_winst_maand
+  if (r.doel_winst_jaar && typeof r.doel_winst_jaar === 'object') {
+    for (const [j, v] of Object.entries(r.doel_winst_jaar as Record<string, unknown>)) {
+      const n = /^\d{4}$/.test(j) ? getal(v, 0, 1_000_000_000) : null
+      if (n !== null) uit.doel_winst_jaar[j] = n
+    }
+  }
   uit.doel_netto_vennoot = getal(r.doel_netto_vennoot, 0, 1_000_000) ?? uit.doel_netto_vennoot
   uit.beheerskost_pct = getal(r.beheerskost_pct, 0, 0.1) ?? uit.beheerskost_pct
   uit.vvpr_bis = typeof r.vvpr_bis === 'boolean' ? r.vvpr_bis : null
@@ -164,7 +173,9 @@ export type JaarPlan = {
   venb: VenbUitkomst
   vennoten: VennootJaar[]
   kwartalen: Kwartaal[]
-  doel: { perMaand: number; jaar: number; maandenGehaald: number; gemiddeldTotNu: number; nodigPerMaandRest: number | null; restMaanden: number; verschilJaar: number }
+  /** De stand als het boekjaar vandaag zou sluiten (maanden tot en met deze maand). */
+  nu: StandNu
+  doel: { perMaand: number; jaar: number; eigen: boolean; totNu: number; maandenGehaald: number; gemiddeldTotNu: number; nodigPerMaandRest: number | null; restMaanden: number; verschilJaar: number }
   uitkeren: Record<UitkeerRoute, UitkeerUitkomst>
 }
 
@@ -172,6 +183,28 @@ const som = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((t, x) => t + f(x), 
 
 /** De btw van een kwartaal betaal je ten laatste de 25ste van de maand na het kwartaal. */
 const btwDag = (jaar: number, q: number) => (q === 4 ? `${jaar + 1}-01-25` : `${jaar}-${String(q * 3 + 1).padStart(2, '0')}-25`)
+
+/** Het winstdoel van een boekjaar: een eigen jaardoel, anders het doel per maand × het aantal maanden. */
+export function doelVanBoekjaar(inst: PlanInstellingen, jaar: number, aantalMaanden: number): { jaar: number; perMaand: number; eigen: boolean } {
+  const n = Math.max(1, aantalMaanden)
+  const eigen = inst.doel_winst_jaar?.[String(jaar)]
+  if (typeof eigen === 'number' && eigen > 0) return { jaar: eigen, perMaand: eigen / n, eigen: true }
+  return { jaar: inst.doel_winst_maand * n, perMaand: inst.doel_winst_maand, eigen: false }
+}
+
+/** De maanden tot en met deze maand, opgeteld, met de vennootschapsbelasting daarop. */
+export type StandNu = {
+  maanden: number
+  /** De laatste maand die meetelt (null = het boekjaar begint later). */
+  tot: string | null
+  omzetGefactureerd: number
+  omzetTeFactureren: number
+  omzet: number
+  kosten: number
+  loonkost: number
+  winst: number
+  venb: VenbUitkomst
+}
 
 export type PlanOpties = {
   boekjaarNr: number
@@ -202,8 +235,12 @@ export function planJaar(jaar: number, basis: MaandBasis[], inst: PlanInstelling
   const vbijdragen: VbijdrageInPlan[] = (opts.vbijdragen ?? [])
     .filter((v) => basis.some((b) => b.maand === v.dag.slice(0, 7)))
     .map((v) => ({ ...v, telt: opts.vbijdrageInKosten !== false && !(inst.vbijdrage_vrij && v.vrijAangevraagd), viaKosten: opts.vbijdrageInKosten === false }))
+  const doelBj = doelVanBoekjaar(inst, jaar, basis.length)
   let cumul = 0
-  const maanden: PlanMaand[] = basis.map((b) => {
+  const maanden: PlanMaand[] = basis.map((ruw) => {
+    // Een maand die voorbij is, telt enkel wat gefactureerd is; verwacht is
+    // enkel voor deze maand en later (24 dec 2026, op vraag).
+    const b = ruw.maand < lopend ? { ...ruw, omzetTeFactureren: 0, btwTeFactureren: 0 } : ruw
     const omzet = b.omzetGefactureerd + b.omzetTeFactureren
     const vbijdrage = som(vbijdragen.filter((v) => v.telt && v.dag.slice(0, 7) === b.maand), (v) => v.bedrag)
     const kosten = b.interneKosten + b.vasteKosten + b.eenmaligeKosten + b.andereKosten + (b.budgetVennoten ?? 0) + vbijdrage
@@ -214,7 +251,7 @@ export function planJaar(jaar: number, basis: MaandBasis[], inst: PlanInstelling
     const loonkost = som(lonen, (l) => l.kost)
     const winst = omzet - kosten - loonkost
     cumul += winst
-    return { ...b, omzet, vbijdrage, kosten, lonen, loonkost, winst, doelGehaald: winst >= inst.doel_winst_maand, cumulatief: cumul, voorbij: b.maand <= lopend }
+    return { ...b, omzet, vbijdrage, kosten, lonen, loonkost, winst, doelGehaald: winst >= doelBj.perMaand, cumulatief: cumul, voorbij: b.maand <= lopend }
   })
 
   const eerste = maanden[0]?.maand ?? `${jaar}-01`
@@ -243,16 +280,30 @@ export function planJaar(jaar: number, basis: MaandBasis[], inst: PlanInstelling
 
   const voorbij = maanden.filter((m) => m.voorbij)
   const rest = maanden.filter((m) => !m.voorbij)
-  const doelJaar = inst.doel_winst_maand * maanden.length
-  const nogNodig = doelJaar - som(voorbij, (m) => m.winst)
+  const doelJaar = doelBj.jaar
+  const winstTotNu = som(voorbij, (m) => m.winst)
+  const nogNodig = doelJaar - winstTotNu
   const doel = {
-    perMaand: inst.doel_winst_maand,
+    perMaand: doelBj.perMaand,
     jaar: doelJaar,
+    eigen: doelBj.eigen,
+    totNu: winstTotNu,
     maandenGehaald: maanden.filter((m) => m.doelGehaald).length,
     gemiddeldTotNu: voorbij.length ? som(voorbij, (m) => m.winst) / voorbij.length : 0,
     nodigPerMaandRest: rest.length ? nogNodig / rest.length : null,
     restMaanden: rest.length,
     verschilJaar: winst - doelJaar,
+  }
+
+  // Als het boekjaar vandaag zou sluiten: de maanden tot en met deze maand.
+  const brutoTotNu = (k: VennootKey) => som(voorbij, (m) => m.lonen.find((l) => l.key === k)?.kost ?? 0)
+  const nu: StandNu = {
+    maanden: voorbij.length,
+    tot: voorbij.length ? voorbij[voorbij.length - 1].maand : null,
+    omzetGefactureerd: som(voorbij, (m) => m.omzetGefactureerd), omzetTeFactureren: som(voorbij, (m) => m.omzetTeFactureren),
+    omzet: som(voorbij, (m) => m.omzet), kosten: som(voorbij, (m) => m.kosten), loonkost: som(voorbij, (m) => m.loonkost),
+    winst: winstTotNu,
+    venb: vennootschapsbelasting({ boekjaarNr: opts.boekjaarNr, hoogsteBezoldiging: Math.max(0, ...VENNOTEN.map((v) => brutoTotNu(v.key))), winst: winstTotNu }, opts.pVenb ?? p),
   }
 
   const naVenb = Math.max(0, venb.naBelasting)
@@ -269,7 +320,7 @@ export function planJaar(jaar: number, basis: MaandBasis[], inst: PlanInstelling
     interneKosten: som(maanden, (m) => m.interneKosten), vasteKosten: som(maanden, (m) => m.vasteKosten), eenmaligeKosten: som(maanden, (m) => m.eenmaligeKosten), andereKosten: som(maanden, (m) => m.andereKosten),
     vbijdrage: som(maanden, (m) => m.vbijdrage), vbijdragen,
     kosten: som(maanden, (m) => m.kosten), loonkost: som(maanden, (m) => m.loonkost),
-    winst, venb, vennoten, kwartalen, doel, uitkeren: uit,
+    winst, venb, vennoten, kwartalen, doel, nu, uitkeren: uit,
   }
 }
 

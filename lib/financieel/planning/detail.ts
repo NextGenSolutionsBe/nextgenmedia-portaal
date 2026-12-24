@@ -102,6 +102,8 @@ export type PlanFactuur = {
   client_id: string | null
   /** Klantnaam zoals ingevuld (zelf ingevoerd); anders via client_id. */
   klant: string | null
+  /** Het contract waar de factuur bij hoort (titel), als dat gekend is. */
+  contract?: string | null
   omschrijving: string
   nummer: string | null
   bedrag: number
@@ -173,4 +175,32 @@ export function handNaarFactuur(h: HandFactuurRij): PlanFactuur {
 export function sorteerFacturen(xs: PlanFactuur[]): PlanFactuur[] {
   const dag = (f: PlanFactuur) => f.datum ?? `${f.maand}-99`
   return [...xs].sort((a, b) => dag(a).localeCompare(dag(b)) || (a.nummer ?? '~').localeCompare(b.nummer ?? '~', 'nl', { numeric: true }) || b.bedrag - a.bedrag)
+}
+
+// ── Potentiële opdrachten: verstuurde contracten die nog niet getekend zijn ──
+
+export type PotentieelFactuur = { datum: string; titel: string; bedrag: number }
+export type PotentieelContract = {
+  id: string
+  titel: string
+  client_id: string | null
+  klant: string
+  /** Verstuurd op (JJJJ-MM-DD). */
+  verstuurd: string | null
+  /** Door de klant geopend op (JJJJ-MM-DD). */
+  geopend: string | null
+  /** Contractwaarde excl. btw (of het voorstel uit het contract). */
+  waarde: number | null
+  waardeIsVoorstel: boolean
+  /** De facturen als het vandaag getekend wordt (uit de contractgegevens); leeg = nog niet te verdelen. */
+  facturen: PotentieelFactuur[]
+}
+
+/** Een verstuurd contract telt als potentieel zolang het niet getekend, geannuleerd of verlopen is. */
+export function isPotentieel(c: { status: string | null; expires_at?: string | null; enkel_ons?: boolean | null }, vandaag: string): boolean {
+  const s = String(c.status ?? '').toLowerCase()
+  if (!['sent', 'viewed', 'verstuurd', 'bekeken'].includes(s)) return false
+  if (c.enkel_ons) return false
+  if (c.expires_at && String(c.expires_at).slice(0, 10) < vandaag) return false
+  return true
 }

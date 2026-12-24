@@ -119,7 +119,8 @@ const basis = (omzet: number, kosten = 0): MaandBasis[] => Array.from({ length: 
 }))
 
 test('maandplan: winst = omzet − kosten − lonen, doel per maand, btw per kwartaal', () => {
-  const plan = planJaar(2027, basis(20000, 1200), STANDAARD_PLAN, p27, { boekjaarNr: 2, vandaag: '2027-06-15', vvprNaInbreng: 1 })
+  // Zonder eigen jaardoel: het doel per maand (het jaardoel heeft een eigen test in financiele-planning-doel).
+  const plan = planJaar(2027, basis(20000, 1200), { ...STANDAARD_PLAN, doel_winst_jaar: {} }, p27, { boekjaarNr: 2, vandaag: '2027-06-15', vvprNaInbreng: 1 })
   const loon = brutoVoorNetto(12000, p27, o).brutoMaand
   bijna(plan.maanden[0].loonkost, loon * 3, 0.05)
   bijna(plan.maanden[0].winst, 20000 - 1000 - 1200 - loon * 3, 0.05)

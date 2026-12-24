@@ -10,7 +10,8 @@ import { leesPlan, bewaarbaar, type MaandBasis, type PlanInstellingen, type Vbij
 import { laadVennotenData } from '@/lib/vennoot-uitgaven-server'
 import { budgetVan } from '@/lib/vennoot-uitgaven'
 import { vennootBudgetKosten, uitgavenInKosten, type VennootBudgetMaand } from './vennoten'
-import { kostenVanMaand, teltVoorBv, handNaarFactuur, leesHandFactuur, sorteerFacturen, type PlanFactuur, type HandFactuurRij } from './detail'
+import { kostenVanMaand, teltVoorBv, handNaarFactuur, leesHandFactuur, sorteerFacturen, isPotentieel, type PlanFactuur, type HandFactuurRij, type PotentieelContract } from './detail'
+import { maakPlan, postenVoorContract, type ContractVelden } from '@/lib/facturatie/contract-plan'
 
 /**
  * Databanklaag van de financiële planning. Alles komt uit wat er al is: de
@@ -51,6 +52,8 @@ export type PlanBasis = {
   peppolStart: string | null
   /** Gefactureerd vóór die eerste Peppol-factuur: telt niet vanzelf. */
   uitgesloten: { aantal: number; bedrag: number }
+  /** Verstuurde contracten die nog niet getekend zijn, met de facturen als ze getekend worden. Telt niet mee in de winst. */
+  potentieel: PotentieelContract[]
   /** Budget van de vennoten per maand en per vennoot (telt als kost). */
   vennootBudget: VennootBudgetMaand[]
   vennootNamen: Record<string, string>
@@ -85,9 +88,10 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
     ?? lijst.find((b) => b.start > vandaag)
     ?? lijst[0]
   const jaren = Array.from(new Set(boekjaar.maanden.map((m) => Number(m.slice(0, 4)))))
-  const [cores, bv, vennoten] = await Promise.all([
+  const [cores, bv, potentieel, vennoten] = await Promise.all([
     Promise.all(jaren.map((j) => loadCore(j))),
     laadBvBronnen(boekjaar),
+    laadPotentieel(vandaag),
     laadVennotenData(admin, null).catch(() => null),
   ])
   const coreVan = (maand: string): FinanceCore => cores[jaren.indexOf(Number(maand.slice(0, 4)))]
@@ -111,7 +115,7 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
     }
     uitApp.push({
       bron: r.bron, via: !r.gefactureerd ? 'open' : peppol ? 'peppol' : 'app', id: r.id, maand: r.maand,
-      datum: extra?.datum ?? null, client_id: r.client_id, klant: null, omschrijving: r.omschrijving,
+      datum: extra?.datum ?? null, client_id: r.client_id, klant: null, contract: bv.contractVan.get(r.id) ?? null, omschrijving: r.omschrijving,
       nummer: r.nummer ?? extra?.nummer ?? null, bedrag: r.bedrag, btw: r.btw, gefactureerd: r.gefactureerd,
     })
   }
@@ -155,7 +159,7 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
 
   const factuurKosten: FactuurKostRegel[] = []
   const klanten: Record<string, string> = {}
-  for (const r of [...facturen, ...factuurKosten]) {
+  for (const r of [...facturen, ...factuurKosten, ...potentieel]) {
     if (r.client_id && !klanten[r.client_id]) klanten[r.client_id] = cores[0].clientMap.get(r.client_id) ?? ''
   }
 
@@ -177,7 +181,7 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
     aanslagjaar: aanslagjaarVan(boekjaar.einde),
     basis, instellingen, boekjaarNr: boekjaar.nr, vvprNaInbreng: Math.max(0, boekjaar.nr - 1),
     costs, door, vandaag,
-    facturen, peppolStart: bv.start, uitgesloten: { aantal: uitgesloten.aantal, bedrag: Math.round(uitgesloten.bedrag * 100) / 100 },
+    facturen, potentieel: potentieel.map((x) => ({ ...x, klant: x.klant || (x.client_id ? cores[0].clientMap.get(x.client_id) ?? '' : '') })), peppolStart: bv.start, uitgesloten: { aantal: uitgesloten.aantal, bedrag: Math.round(uitgesloten.bedrag * 100) / 100 },
     factuurKosten, kantoorOmzet, kantoorKost: {}, setters: {}, klanten, vbijdragen,
     vennootBudget, vennootNamen: vennoten?.namen ?? {},
   }
@@ -190,6 +194,8 @@ type BvBronnen = {
   facturen: Map<string, { sent_at: string | null; datum: string | null; nummer: string | null }>
   maanden: Map<string, { sent_at: string | null; datum: string | null; nummer: string | null }>
   hand: HandFactuurRij[]
+  /** Titel van het contract per factuur-id of reeks-id. */
+  contractVan: Map<string, string>
 }
 
 /**
@@ -201,11 +207,23 @@ async function laadBvBronnen(boekjaar: Boekjaar): Promise<BvBronnen> {
   const admin = createAdminSupabaseClient()
   const [peppol, inv, rec, hand] = await Promise.all([
     admin.from('factuur_peppol').select('invoice_id, recurring_id, maand, verstuurd_op').eq('status', 'verstuurd'),
-    admin.from('invoices').select('id, sent_at, invoice_date, extern_factuurnummer').in('invoice_month', boekjaar.maanden),
+    admin.from('invoices').select('id, sent_at, invoice_date, extern_factuurnummer, contract_id').in('invoice_month', boekjaar.maanden),
     admin.from('recurring_invoice_months').select('recurring_id, month, sent_at, billing_date, extern_factuurnummer').in('month', boekjaar.maanden),
     admin.from('financiele_planning_facturen').select('id, factuurnummer, factuurdatum, klant, omschrijving, bedrag_excl, btw_pct')
       .is('verwijderd_op', null).gte('factuurdatum', boekjaar.start).lte('factuurdatum', boekjaar.einde),
   ])
+  // Bij welk contract hoort elke factuur en reeks (enkel om de titel te tonen).
+  const invRijen = (inv.data ?? []) as { id: string; contract_id?: string | null }[]
+  const reeksIds = Array.from(new Set(((rec.data ?? []) as { recurring_id: string }[]).map((r) => r.recurring_id)))
+  const { data: reeksen } = reeksIds.length ? await admin.from('recurring_invoices').select('id, contract_id').in('id', reeksIds) : { data: [] }
+  const contractVanItem = new Map<string, string>()
+  for (const r of invRijen) if (r.contract_id) contractVanItem.set(r.id, r.contract_id)
+  for (const r of (reeksen ?? []) as { id: string; contract_id: string | null }[]) if (r.contract_id) contractVanItem.set(r.id, r.contract_id)
+  const cIds = Array.from(new Set(contractVanItem.values()))
+  const { data: cRijen } = cIds.length ? await admin.from('contracts').select('id, title').in('id', cIds) : { data: [] }
+  const titel = new Map(((cRijen ?? []) as { id: string; title: string | null }[]).map((c) => [c.id, c.title ?? '']))
+  const contractVan = new Map(Array.from(contractVanItem.entries()).map(([k, v]) => [k, titel.get(v) ?? '']).filter(([, t]) => !!t) as [string, string][])
+
   const pRijen = (peppol.data ?? []) as { invoice_id: string | null; recurring_id: string | null; maand: string | null; verstuurd_op: string | null }[]
   const momenten = pRijen.map((r) => r.verstuurd_op).filter((v): v is string => !!v).sort((a, b) => Date.parse(a) - Date.parse(b))
   return {
@@ -218,7 +236,40 @@ async function laadBvBronnen(boekjaar: Boekjaar): Promise<BvBronnen> {
       .map((r) => [`${r.recurring_id}|${r.month}`, { sent_at: r.sent_at, datum: r.billing_date, nummer: r.extern_factuurnummer }])),
     // Bestaat de tabel nog niet (vóór de migratie), dan gewoon geen zelf ingevoerde facturen.
     hand: hand.error ? [] : ((hand.data ?? []) as HandFactuurRij[]).map((h) => ({ ...h, bedrag_excl: Number(h.bedrag_excl), btw_pct: Number(h.btw_pct) })),
+    contractVan,
   }
+}
+
+/**
+ * Potentiële opdrachten: contracten die verstuurd zijn maar nog niet getekend,
+ * met de facturen zoals ze uit de contractgegevens zouden volgen als de klant
+ * vandaag tekent (zelfde regels als na ondertekening, zonder de pdf te lezen).
+ * Enkel lezen; telt nergens mee in de winst.
+ */
+async function laadPotentieel(vandaag: string): Promise<PotentieelContract[]> {
+  const admin = createAdminSupabaseClient()
+  const { data, error } = await admin.from('contracts')
+    .select('id, title, client_id, status, sent_at, created_at, expires_at, enkel_ons, klant_geopend_op, contract_waarde_excl, contract_waarde_voorstel, start_date, end_date, duration_type, invoice_frequency, expected_invoice_count, expected_invoice_amount_excl, service_slug, contract_type')
+    .in('status', ['sent', 'viewed', 'verstuurd', 'bekeken']).limit(200)
+  if (error) return []
+  const getal = (v: unknown) => { const n = Number(v); return v !== null && v !== undefined && v !== '' && Number.isFinite(n) ? n : null }
+  return ((data ?? []) as (ContractVelden & { id: string; title: string | null; client_id: string | null; status: string | null; sent_at: string | null; created_at: string | null; expires_at: string | null; enkel_ons: boolean | null; klant_geopend_op: string | null; contract_waarde_voorstel: unknown })[])
+    .filter((c) => isPotentieel(c, vandaag))
+    .map((c) => {
+      const eigen = getal(c.contract_waarde_excl)
+      const voorstel = getal(c.contract_waarde_voorstel)
+      const waarde = eigen ?? voorstel
+      const { posten, btwPct, moment } = postenVoorContract({ ...c, contract_waarde_excl: waarde }, null)
+      const plan = maakPlan({ contractTitel: c.title ?? '', getekendOp: vandaag, terugvalLabel: 'vandaag', posten, btwPct, moment })
+      return {
+        id: c.id, titel: c.title ?? 'Contract', client_id: c.client_id, klant: '',
+        verstuurd: (c.sent_at ?? c.created_at ?? '').slice(0, 10) || null,
+        geopend: c.klant_geopend_op ? String(c.klant_geopend_op).slice(0, 10) : null,
+        waarde, waardeIsVoorstel: eigen === null && voorstel !== null,
+        facturen: plan.facturen.map((f) => ({ datum: f.datum, titel: f.titel, bedrag: f.bedrag })),
+      }
+    })
+    .sort((a, b) => (b.verstuurd ?? '').localeCompare(a.verstuurd ?? ''))
 }
 
 /**
