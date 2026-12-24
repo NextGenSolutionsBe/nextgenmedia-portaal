@@ -415,10 +415,11 @@ export async function updateSession(request: NextRequest) {
       // Centrale instellingen: een globaal verborgen tabblad is ook voor een
       // hoofdbeheerder dicht (de weg terug loopt via Instellingen, dat zelf
       // nooit verborgen kan zijn). Mislukt de lezing → standaard = alles open.
-      const apiModule = pathToModule(path)
-      if (apiModule && !path.startsWith('/api/admin/instellingen')) {
+      // Een gedeeld endpoint (SHARED_API) blijft werken zolang één van zijn modules aan staat.
+      const apiModules = modulesForApiPath(path)
+      if (apiModules && !path.startsWith('/api/admin/instellingen')) {
         const inst = await leesInstellingenEdge(db)
-        if (!moduleBeschikbaar(inst, { rol: 'hoofdbeheerder', modules: null }, apiModule)) {
+        if (!apiModules.some((m) => moduleBeschikbaar(inst, { rol: 'hoofdbeheerder', modules: null }, m))) {
           return NextResponse.json({ error: 'Deze module is verborgen. Zet ze weer aan via Instellingen → Tabbladen en modules.', code: 'module_verborgen' }, { status: 403 })
         }
       }
