@@ -169,6 +169,8 @@ const SHARED_API: Array<{ test: (p: string) => boolean; modules: string[] }> = [
   { test: (p) => p === '/api/admin/invoices/klant' || p.startsWith('/api/admin/invoices/klant?'), modules: ['invoices', 'clients', 'contracts', 'offertes', 'opdrachten'] },
   // Offertes versturen kan ook vanuit een projectkaart of de klantdetail.
   { test: (p) => p === '/api/admin/offertes' || p.startsWith('/api/admin/offertes/') || p.startsWith('/api/admin/offertes?'), modules: ['offertes', 'opdrachten', 'clients'] },
+  // Kosten (cost_entries): in Financiën én in Financiële planning → Kosten (24 dec 2026).
+  { test: (p) => p === '/api/admin/costs' || p.startsWith('/api/admin/costs/') || p.startsWith('/api/admin/costs?'), modules: ['finance', 'financiele_planning'] },
   // Mail-composer: content (scripts/shoot), klanten (hub), contracten, blogs, partners.
   {
     test: (p) => p.startsWith('/api/admin/email/send') || p.startsWith('/api/admin/email/context') || p.startsWith('/api/admin/email/templates'),
