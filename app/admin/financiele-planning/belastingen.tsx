@@ -76,7 +76,7 @@ export function Belastingen({ c }: { c: Ctx }) {
 
       <Kaart titel="Vennootschapsbijdrage" sub="Jaarlijks aan het sociaal verzekeringsfonds, telt als kost in de maand waarin ze betaald moet zijn">
         {plan.vbijdragen.length === 0 ? <p className="text-sm text-gray-500">Geen vervaldag in dit boekjaar.</p> : plan.vbijdragen.map((x) => (
-          <Rij key={x.jaar} label={`Bijdragejaar ${x.jaar}`} sub={`uiterlijk ${datumLang(x.dag)}${!x.telt ? ' · vrijstelling bevestigd, telt niet mee' : x.vrijAangevraagd ? ' · vrijstelling aangevraagd, telt mee tot ze bevestigd is (Instellingen)' : ''}`} bedrag={x.telt ? e2(x.bedrag) : '—'} />
+          <Rij key={x.jaar} label={`Bijdragejaar ${x.jaar}`} sub={`uiterlijk ${datumLang(x.dag)}${x.viaKosten ? ' · telt niet apart: betaald staat ze bij de kosten' : !x.telt ? ' · vrijstelling bevestigd, telt niet mee' : x.vrijAangevraagd ? ' · vrijstelling aangevraagd, telt mee tot ze bevestigd is (Instellingen)' : ''}`} bedrag={x.telt ? e2(x.bedrag) : '—'} />
         ))}
         <p className="text-[11px] text-gray-500 mt-2">{e2(p.vennootschapsbijdrage)} voor een kleine vennootschap. De datum volgt Boekhouding & Fiscaal; kijk hem na op het vervaldagbericht van het fonds.</p>
       </Kaart>

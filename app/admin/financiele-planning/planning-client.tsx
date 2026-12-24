@@ -43,7 +43,7 @@ export function PlanningClient({ data, beginTab, beginMaand }: { data: PlanBasis
   // vennootschapsbelasting met die van het aanslagjaar.
   const p = useMemo(() => paramsVoor(data.jaar), [data.jaar])
   const pVenb = useMemo(() => paramsVoorAanslagjaar(data.aanslagjaar), [data.aanslagjaar])
-  const opts = { boekjaarNr: data.boekjaarNr, vandaag: data.vandaag, vvprNaInbreng: data.vvprNaInbreng, pVenb, vbijdragen: data.vbijdragen }
+  const opts = { boekjaarNr: data.boekjaarNr, vandaag: data.vandaag, vvprNaInbreng: data.vvprNaInbreng, pVenb, vbijdragen: data.vbijdragen, vbijdrageInKosten: false }
   const plan = useMemo(() => planJaar(data.jaar, data.basis, inst, p, opts), [data, inst, p, pVenb]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const zetUrl = (t: PlanTab, m: string | null) => {

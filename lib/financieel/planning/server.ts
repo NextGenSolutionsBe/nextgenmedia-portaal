@@ -7,6 +7,9 @@ import { boekjaren, leesInstellingen, aanslagjaarVan, vennootschapsbijdrageDag, 
 import { leesActorNamen } from '@/lib/actor-namen'
 import { paramsVoor } from './belgie'
 import { leesPlan, bewaarbaar, type MaandBasis, type PlanInstellingen, type Vbijdrage } from './model'
+import { laadVennotenData } from '@/lib/vennoot-uitgaven-server'
+import { budgetVan } from '@/lib/vennoot-uitgaven'
+import { vennootBudgetKosten, uitgavenInKosten, type VennootBudgetMaand } from './vennoten'
 import { kostenVanMaand, teltVoorBv, handNaarFactuur, leesHandFactuur, sorteerFacturen, type PlanFactuur, type HandFactuurRij } from './detail'
 
 /**
@@ -48,6 +51,9 @@ export type PlanBasis = {
   peppolStart: string | null
   /** Gefactureerd vóór die eerste Peppol-factuur: telt niet vanzelf. */
   uitgesloten: { aantal: number; bedrag: number }
+  /** Budget van de vennoten per maand en per vennoot (telt als kost). */
+  vennootBudget: VennootBudgetMaand[]
+  vennootNamen: Record<string, string>
   factuurKosten: FactuurKostRegel[]
   kantoorOmzet: Record<string, number>
   kantoorKost: Record<string, number>
@@ -79,7 +85,11 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
     ?? lijst.find((b) => b.start > vandaag)
     ?? lijst[0]
   const jaren = Array.from(new Set(boekjaar.maanden.map((m) => Number(m.slice(0, 4)))))
-  const [cores, bv] = await Promise.all([Promise.all(jaren.map((j) => loadCore(j))), laadBvBronnen(boekjaar)])
+  const [cores, bv, vennoten] = await Promise.all([
+    Promise.all(jaren.map((j) => loadCore(j))),
+    laadBvBronnen(boekjaar),
+    laadVennotenData(admin, null).catch(() => null),
+  ])
   const coreVan = (maand: string): FinanceCore => cores[jaren.indexOf(Number(maand.slice(0, 4)))]
 
   const instellingen = leesPlan(rij?.value)
@@ -108,6 +118,18 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
   const zelf = bv.hand.map(handNaarFactuur).filter((f) => inMaanden(f.maand))
   const facturen = sorteerFacturen([...uitApp, ...zelf])
 
+  // Kosten = enkel wat in Kosten staat (de kosten uit het grootboek, 24 dec 2026)
+  // en het budget van de vennoten. Kosten bij facturen, Kantoor, setters en de
+  // automatische vennootschapsbijdrage tellen hier niet (op vraag): ze zitten
+  // in het grootboek zodra ze geboekt zijn. Financiën rekent zoals vroeger.
+  const lopend = vandaag.slice(0, 7)
+  const vennootBudget = vennoten ? vennootBudgetKosten({
+    maanden: boekjaar.maanden, lopend,
+    budget: budgetVan(vennoten.regels, vennoten.uitgaven, lopend),
+    uitgaven: vennoten.uitgaven, terugkerend: vennoten.terugkerend, extras: vennoten.extras, extraAkkoorden: vennoten.extraAkkoorden,
+    inKosten: uitgavenInKosten(vennoten.uitgaven.filter((u) => !u.gearchiveerd_op), costs.filter((x) => x.type === 'one_time').map((x) => ({ datum: (x as { cost_date?: string | null }).cost_date ?? null, bedrag: Number(x.amount_excl) }))),
+  }) : []
+
   const kantoorOmzet: Record<string, number> = {}, kantoorKost: Record<string, number> = {}, setters: Record<string, number> = {}
   const basis: MaandBasis[] = boekjaar.maanden.map((maand) => {
     const core = coreVan(maand)
@@ -123,14 +145,15 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
       maand,
       omzetGefactureerd: som(gef, (f) => f.bedrag) + kantoorOmzet[maand], omzetTeFactureren: som(open, (f) => f.bedrag),
       btwGefactureerd: som(gef, (f) => f.btw), btwTeFactureren: som(open, (f) => f.btw),
-      interneKosten: core.factuurKostPerMonth[mi] ?? 0,
+      interneKosten: 0,
       vasteKosten: k.vast, eenmaligeKosten: k.eenmalig,
-      andereKosten: kantoorKost[maand] + setters[maand],
+      andereKosten: 0,
+      budgetVennoten: Math.round(vennootBudget.filter((x) => x.maand === maand).reduce((t, x) => t + x.kost, 0) * 100) / 100,
       btwAftrekbaar: k.btw,
     }
   })
 
-  const factuurKosten = cores.flatMap((c) => c.factuurKostRegels).filter((r) => inMaanden(r.maand))
+  const factuurKosten: FactuurKostRegel[] = []
   const klanten: Record<string, string> = {}
   for (const r of [...facturen, ...factuurKosten]) {
     if (r.client_id && !klanten[r.client_id]) klanten[r.client_id] = cores[0].clientMap.get(r.client_id) ?? ''
@@ -155,7 +178,8 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
     basis, instellingen, boekjaarNr: boekjaar.nr, vvprNaInbreng: Math.max(0, boekjaar.nr - 1),
     costs, door, vandaag,
     facturen, peppolStart: bv.start, uitgesloten: { aantal: uitgesloten.aantal, bedrag: Math.round(uitgesloten.bedrag * 100) / 100 },
-    factuurKosten, kantoorOmzet, kantoorKost, setters, klanten, vbijdragen,
+    factuurKosten, kantoorOmzet, kantoorKost: {}, setters: {}, klanten, vbijdragen,
+    vennootBudget, vennootNamen: vennoten?.namen ?? {},
   }
 }
 
