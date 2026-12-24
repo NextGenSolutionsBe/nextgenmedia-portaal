@@ -8,6 +8,7 @@ import Link from 'next/link'
 import { toast } from 'sonner'
 import { X, Plus, Trash2, Copy, ArrowUp, ArrowDown, Loader2, Save, Send, Ban, RotateCcw, Wallet, History, AlertTriangle, ExternalLink, Sparkles, CheckCircle2 } from 'lucide-react'
 import { KilometerCheck } from './kilometer-check'
+import { InterneKostCheck } from './interne-kost'
 import { SlimInvullen } from './slim-invullen'
 import { formatEuro } from '@/lib/utils'
 import { DEFAULT_VAT } from '@/lib/invoices'
@@ -137,6 +138,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
   const [bezig, setBezig] = useState<string | null>(null)
   const [vraag, setVraag] = useState<{ naar: Verzendstatus } | null>(null)
   const [kmOk, setKmOk] = useState(false)
+  const [kostOk, setKostOk] = useState(false)
   const [reden, setReden] = useState('')
   const [vraagVerwijder, setVraagVerwijder] = useState(false)
   // Interne kosten (onderaanneming, materiaal, …): enkel voor ons, nooit voor de klant.
@@ -440,9 +442,10 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-5 space-y-3">
             <h4 className="font-semibold">Markeren als verstuurd</h4>
             <KilometerCheck aan={kmOk} onChange={setKmOk} heeftKm={heeftKilometers(regels)} />
+            {id ? <InterneKostCheck momentId={`inv:${id}`} onStatus={setKostOk} /> : null}
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setVraag(null)} className="btn-secondary text-sm">Terug</button>
-              <button type="button" disabled={!!bezig || !kmOk} onClick={() => zetStatus('verstuurd')} className="btn-primary text-sm bg-[#166534] hover:bg-[#14532d] text-white border-[#166534]">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}Markeren als verstuurd</button>
+              <button type="button" disabled={!!bezig || !kmOk || (!!id && !kostOk)} onClick={() => zetStatus('verstuurd')} className="btn-primary text-sm bg-[#166534] hover:bg-[#14532d] text-white border-[#166534]">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}Markeren als verstuurd</button>
             </div>
           </div>
         </div>

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   X, Plus, Trash2, Copy, ArrowUp, ArrowDown, Loader2, Check, ChevronLeft, ChevronRight, Search, UserPlus, Pencil, Car,
-  Bookmark, Paperclip, AlertTriangle, Building2, Settings2,
+  Bookmark, Paperclip, AlertTriangle, Building2, Settings2, Wallet,
 } from 'lucide-react'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { INP } from '@/app/admin/instellingen/ui'
@@ -77,6 +77,8 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
   })
   const [regels, setRegels] = useState<FactuurRegel[]>([])
   const [kosten, setKosten] = useState<InterneKost[]>([])
+  // Interne kost is een verplichte keuze bij een nieuw item: een kost met bedrag, of uitdrukkelijk geen.
+  const [geenKost, setGeenKost] = useState(false)
   const [mededeling, setMededeling] = useState('')
   const [notitie, setNotitie] = useState('')
   const [bijlagen, setBijlagen] = useState<File[]>([])
@@ -153,6 +155,11 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
     if (i === 1 && !basis.datum) return 'Vul de geplande facturatiedatum in.'
     if (i === 1 && basis.prestatie_van && basis.prestatie_tot && basis.prestatie_tot < basis.prestatie_van) return 'De prestatieperiode eindigt vóór ze begint.'
     if (i === 2 && regels.length === 0) return 'Voeg minstens één artikel toe.'
+    if (i === 2 && !bewerken) {
+      const echte = kosten.filter((k) => k.omschrijving.trim())
+      if (echte.some((k) => !((k.bedrag ?? 0) > 0))) return 'Vul het bedrag in van elke interne kost.'
+      if (!geenKost && echte.length === 0) return 'Interne kost: vul in wat deze factuur ons kost, of kies Geen interne kost.'
+    }
     return null
   }
   const volgende = () => { const f = stapFout(stap); if (f) { toast.error(f); return } setStap((s) => Math.min(STAPPEN.length - 1, s + 1)) }
@@ -187,7 +194,24 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
           lines: regels.map((x) => ({ artikel: x.artikel, omschrijving: x.omschrijving || x.artikel, aantal: x.aantal, eenheid: x.eenheid, prijs_excl: x.prijs_excl, btw_pct: x.btw_pct, korting_pct: x.korting_pct, korting_eur: x.korting_eur, is_extra: x.is_extra, classificatie: x.classificatie, dienst: x.dienst ?? null })),
         }) })
         const j = await r.json(); if (!r.ok) throw new Error(j.error)
-        toast.success('Terugkerende facturatie opgeslagen — elke maand verschijnt apart in “Te factureren”.')
+        // Interne kost van de reeks: geen = voor de hele reeks bevestigd; anders dezelfde kost bij elke maand.
+        const reeksFouten: string[] = []
+        const reeksId = String(j.id ?? '')
+        if (reeksId) {
+          if (geenKost && !kosten.some((k) => k.omschrijving.trim())) {
+            const rr = await fetch('/api/admin/invoices/kosten', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'geen_directe_kosten', recurring_id: reeksId, maand: basis.datum.slice(0, 7), bevestigd: true }) })
+            if (!rr.ok) reeksFouten.push('geen interne kost')
+          } else {
+            for (const maand of reeksMaanden(basis.datum.slice(0, 7), basis.eind_maand || null)) {
+              for (const k of kosten.filter((x) => x.omschrijving.trim())) {
+                const rr = await fetch('/api/admin/invoices/kosten', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'kost_toevoegen', recurring_id: reeksId, maand, omschrijving: k.omschrijving, kostprijs_excl: k.bedrag, leverancier: k.leverancier || null }) })
+                if (!rr.ok && !reeksFouten.includes(`kost “${k.omschrijving}”`)) reeksFouten.push(`kost “${k.omschrijving}”`)
+              }
+            }
+          }
+        }
+        if (reeksFouten.length) toast.warning(`Reeks opgeslagen, maar niet gelukt: ${reeksFouten.join(', ')}.`)
+        else toast.success('Terugkerende facturatie opgeslagen — elke maand verschijnt apart in “Te factureren”.')
         onSaved?.(null); onClose(); return
       } else {
         const r = await fetch('/api/admin/invoices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'aanmaken', aanmaak_sleutel: aanmaakSleutel.current, ...kop, ...(recurringMaand ? { recurring_maand: { recurring_id: recurringMaand.recurring_id, maand: recurringMaand.maand } } : {}) }) })
@@ -199,6 +223,10 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
       for (const k of kosten.filter((x) => x.omschrijving.trim())) {
         const r = await fetch('/api/admin/invoices/kosten', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'kost_toevoegen', invoice_id: id, omschrijving: k.omschrijving, kostprijs_excl: k.bedrag, leverancier: k.leverancier || null, datum: basis.datum }) })
         if (!r.ok) fouten.push(`kost “${k.omschrijving}”`)
+      }
+      if (!bewerken && geenKost && !kosten.some((k) => k.omschrijving.trim()) && id) {
+        const r = await fetch('/api/admin/invoices/kosten', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'geen_directe_kosten', invoice_id: id, bevestigd: true }) })
+        if (!r.ok) fouten.push('geen interne kost')
       }
       for (const f of bijlagen) {
         const fd = new FormData(); fd.append('file', f); fd.append('invoice_id', id!)
@@ -246,7 +274,8 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
             <div className="bg-white rounded-2xl border border-gray-200 p-4 sm:p-6 space-y-5">
               {stap === 0 && <StapKlant klant={klant} klanten={klanten} onKies={kiesKlant} onKlant={(k) => { setKlant(k); setKlanten((l) => (l.some((x) => x.id === k.id) ? l.map((x) => (x.id === k.id ? { id: k.id, naam: k.naam, btw: k.btw } : x)) : [...l, { id: k.id, naam: k.naam, btw: k.btw }].sort((a, b) => a.naam.localeCompare(b.naam, 'nl')))) }} vastgezet={!!recurringMaand} />}
               {stap === 1 && <StapBasis basis={basis} setBasis={setBasis} contracten={contracten.filter((c) => !klant || !c.client_id || c.client_id === klant.id)} nieuw={!bewerken && !recurringMaand} />}
-              {stap === 2 && <StapArtikelen regels={regels} setRegels={setRegels} btw={btw} inst={inst} artikelen={artikelen} setArtikelen={setArtikelen} kosten={kosten} setKosten={setKosten} datum={basis.datum} />}
+              {stap === 2 && <StapArtikelen regels={regels} setRegels={setRegels} btw={btw} inst={inst} artikelen={artikelen} setArtikelen={setArtikelen} kosten={kosten} setKosten={setKosten} datum={basis.datum}
+                kostVerplicht={!bewerken} geenKost={geenKost} setGeenKost={setGeenKost} reeks={basis.type === 'terugkerend' && !recurringMaand ? { maanden: reeksMaanden(basis.datum.slice(0, 7), basis.eind_maand || null).length, open: !basis.eind_maand } : null} />}
               {stap === 3 && (
                 <StapControle klant={klant} basis={basis} regels={regels} totalen={totalen} kosten={kosten} ontbrekend={ontbrekend}
                   mededeling={mededeling} setMededeling={setMededeling} notitie={notitie} setNotitie={setNotitie} bijlagen={bijlagen} setBijlagen={setBijlagen} gaNaar={setStap} />
@@ -461,9 +490,13 @@ function StapBasis({ basis, setBasis, contracten, nieuw }: { basis: Basis; setBa
 }
 
 // ── Stap 3: artikelen ───────────────────────────────────────────────────────
-function StapArtikelen({ regels, setRegels, btw, inst, artikelen, setArtikelen, kosten, setKosten, datum }: {
+function StapArtikelen({ regels, setRegels, btw, inst, artikelen, setArtikelen, kosten, setKosten, datum, kostVerplicht, geenKost, setGeenKost, reeks }: {
   regels: FactuurRegel[]; setRegels: (r: FactuurRegel[]) => void; btw: number; inst: Instellingen; artikelen: Artikel[]; setArtikelen: (a: Artikel[]) => void
   kosten: InterneKost[]; setKosten: (k: InterneKost[]) => void; datum: string
+  /** Nieuw item: kost of uitdrukkelijk "geen interne kost" is verplicht. */
+  kostVerplicht: boolean; geenKost: boolean; setGeenKost: (v: boolean) => void
+  /** Nieuwe reeks: bij hoeveel maanden de kost komt (null = geen reeks). */
+  reeks: { maanden: number; open: boolean } | null
 }) {
   const [km, setKm] = useState(false)
   const [kiezer, setKiezer] = useState(false)
@@ -555,24 +588,41 @@ function StapArtikelen({ regels, setRegels, btw, inst, artikelen, setArtikelen, 
         <div className="flex justify-between border-t border-gray-200 pt-1 text-base"><span>Totaal incl. btw</span><b>{formatEuro(t.incl)}</b></div>
       </div>
 
-      {/* Interne kosten: NIET op de factuur */}
-      <div className="rounded-xl border border-dashed border-gray-300 p-4 space-y-2">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div>
-            <div className="text-sm font-semibold text-gray-900">Interne bedrijfskosten <span className="text-gray-500 font-normal">— niet op de factuur</span></div>
-            <p className="text-[11px] text-gray-500">Wat het ons kost (freelancer, huur, parking die we zelf dragen…). Verhoogt het factuurtotaal niet; komt in Kosten en winst.</p>
+      {/* Interne kost: NIET op de factuur, wel in Kosten en winst en in Financiële planning. Verplicht bij een nieuw item (24 dec 2026). */}
+      {(() => {
+        const echte = kosten.filter((k) => k.omschrijving.trim())
+        const ingevuld = echte.length > 0 && echte.every((k) => (k.bedrag ?? 0) > 0)
+        const ok = !kostVerplicht || ingevuld || (geenKost && echte.length === 0)
+        const kostTotaal = echte.reduce((t, k) => t + (k.bedrag ?? 0), 0)
+        const omzet = berekenTotalen(regels).excl
+        return (
+          <div className={`rounded-xl border-2 p-4 space-y-3 ${ok ? 'border-green-200 bg-green-50/50' : 'border-amber-400 bg-amber-50'}`}>
+            <div className="flex items-start justify-between gap-2 flex-wrap">
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-gray-900 inline-flex items-center gap-1.5"><Wallet className="h-4 w-4" />Interne kost{kostVerplicht && <span className="text-[10px] font-semibold uppercase tracking-wide rounded-full bg-gray-900 text-white px-1.5 py-0.5">verplicht</span>}</div>
+                <p className="text-[12px] text-gray-600 mt-0.5">Wat kost deze factuur ons? Bv. een contract van € 2.000 waarvoor de onderaannemer filmt en monteert voor € 1.000. Staat niet op de factuur, telt mee als kost in de maand van de factuur.</p>
+                {reeks !== null && <p className="text-[11px] text-gray-500 mt-0.5">Terugkerend: de kost komt bij elke maand van de reeks ({reeks.open ? 'zonder eindmaand: de eerste 12 maanden' : `${reeks.maanden} maanden`}). Per maand aan te passen bij het factureren.</p>}
+              </div>
+            </div>
+            {kosten.map((k, i) => (
+              <div key={i} className="grid grid-cols-1 sm:grid-cols-[1fr_140px_1fr_auto] gap-2 items-end">
+                <div><label className={lbl}>Waarvoor</label><input className={INP} value={k.omschrijving} placeholder="bv. videograaf en montage" onChange={(e) => setKosten(kosten.map((x, j) => (j === i ? { ...x, omschrijving: e.target.value } : x)))} /></div>
+                <div><label className={lbl}>Bedrag excl. btw{reeks !== null ? ' per maand' : ''}</label><GetalInvoer className={INP} waarde={k.bedrag} min={0} onWaarde={(n) => setKosten(kosten.map((x, j) => (j === i ? { ...x, bedrag: n } : x)))} /></div>
+                <div><label className={lbl}>Leverancier <span className="text-gray-400 font-normal">— optioneel</span></label><input className={INP} value={k.leverancier} onChange={(e) => setKosten(kosten.map((x, j) => (j === i ? { ...x, leverancier: e.target.value } : x)))} /></div>
+                <IconKnop titel="Verwijderen" rood onClick={() => setKosten(kosten.filter((_, j) => j !== i))}><Trash2 className="h-3.5 w-3.5" /></IconKnop>
+              </div>
+            ))}
+            <div className="flex items-center gap-2 flex-wrap">
+              <button type="button" onClick={() => { setGeenKost(false); setKosten([...kosten, { omschrijving: '', bedrag: null, leverancier: '' }]) }} className={`${kosten.length === 0 ? 'btn-primary' : 'btn-secondary'} text-xs`}><Plus className="h-3.5 w-3.5" />{kosten.length === 0 ? 'Interne kost toevoegen' : 'Nog een kost'}</button>
+              {kostVerplicht && echte.length === 0 && (
+                <button type="button" onClick={() => { setKosten([]); setGeenKost(!geenKost) }} aria-pressed={geenKost}
+                  className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${geenKost ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-300 hover:border-gray-500'}`}>{geenKost ? <span className="inline-flex items-center gap-1"><Check className="h-3.5 w-3.5" />Geen interne kost</span> : 'Geen interne kost'}</button>
+              )}
+              {ingevuld && omzet > 0 && <span className="text-xs text-gray-700 ml-auto">Kost {formatEuro(kostTotaal)} · winst <b>{formatEuro(omzet - kostTotaal)}</b> ({Math.round(((omzet - kostTotaal) / omzet) * 100)}%)</span>}
+            </div>
           </div>
-          <button type="button" onClick={() => setKosten([...kosten, { omschrijving: '', bedrag: null, leverancier: '' }])} className="btn-secondary text-xs"><Plus className="h-3.5 w-3.5" />Interne kost</button>
-        </div>
-        {kosten.map((k, i) => (
-          <div key={i} className="grid grid-cols-1 sm:grid-cols-[1fr_140px_1fr_auto] gap-2 items-end">
-            <div><label className={lbl}>Omschrijving</label><input className={INP} value={k.omschrijving} onChange={(e) => setKosten(kosten.map((x, j) => (j === i ? { ...x, omschrijving: e.target.value } : x)))} /></div>
-            <div><label className={lbl}>Bedrag excl. btw</label><GetalInvoer className={INP} waarde={k.bedrag} min={0} onWaarde={(n) => setKosten(kosten.map((x, j) => (j === i ? { ...x, bedrag: n } : x)))} /></div>
-            <div><label className={lbl}>Leverancier <span className="text-gray-400 font-normal">— optioneel</span></label><input className={INP} value={k.leverancier} onChange={(e) => setKosten(kosten.map((x, j) => (j === i ? { ...x, leverancier: e.target.value } : x)))} /></div>
-            <IconKnop titel="Verwijderen" rood onClick={() => setKosten(kosten.filter((_, j) => j !== i))}><Trash2 className="h-3.5 w-3.5" /></IconKnop>
-          </div>
-        ))}
-      </div>
+        )
+      })()}
 
       {venster && (
         <ArtikelVenster regel={venster.i === null ? null : regels[venster.i] ?? null} start={venster.start} btw={btw} artikelen={artikelen}
@@ -738,4 +788,18 @@ function Rij({ label, children, onWijzig }: { label: string; children: React.Rea
       <button type="button" onClick={onWijzig} className="text-xs underline text-gray-600">wijzigen</button>
     </div>
   )
+}
+
+/** Maanden van een nieuwe reeks voor de interne kost: t.e.m. de eindmaand (hoogstens 36), zonder eindmaand de eerste 12. */
+function reeksMaanden(start: string, eind: string | null): string[] {
+  const uit: string[] = []
+  let [j, m] = start.split('-').map(Number)
+  const max = eind ? 36 : 12
+  while (uit.length < max) {
+    const k = `${j}-${String(m).padStart(2, '0')}`
+    if (eind && k > eind) break
+    uit.push(k)
+    m += 1; if (m > 12) { m = 1; j += 1 }
+  }
+  return uit
 }

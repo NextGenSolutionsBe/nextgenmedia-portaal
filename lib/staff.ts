@@ -59,6 +59,8 @@ export const ADMIN_MODULES: AdminModule[] = [
   { key: 'aankoopfacturen', label: 'Aankoopfacturen', prefixes: ['/admin/aankoopfacturen', '/api/admin/aankoopfacturen'] },
   // Boekhouding & Fiscaal (20 dec 2026; enkel admins = de zaakvoerders).
   { key: 'fiscaal', label: 'Boekhouding & Fiscaal', prefixes: ['/admin/fiscaal', '/api/admin/fiscaal'] },
+  // Financiële planning (24 dec 2026; enkel admins = de zaakvoerders): omzet, kosten, lonen, belastingen en advies.
+  { key: 'financiele_planning', label: 'Financiële planning', prefixes: ['/admin/financiele-planning', '/api/admin/financiele-planning'] },
   { key: 'uploads',     label: 'Klantuploads',         prefixes: ['/admin/uploads', '/api/admin/uploads'] },
   { key: 'opdrachten',  label: 'Pipeline (klanten)',   prefixes: ['/admin/opdrachten', '/api/admin/opdrachten'] },
   // Remote control (13 dec 2026): je eigen laptop overnemen vanaf je gsm. De routes kijken zelf eigenaar en toegang na.
