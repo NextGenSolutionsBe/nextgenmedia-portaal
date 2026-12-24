@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, X } from 'lucide-react'
 import { NaarBody } from '@/components/admin/naar-body'
 
 const BREEDTE = 288
@@ -11,11 +11,14 @@ const BREEDTE = 288
  * staat in <body> en blijft altijd binnen het scherm; klik ernaast, Esc of
  * scrollen sluit het.
  */
-export function FilterKnop({ label, waarde, actief, children }: {
+export function FilterKnop({ label, waarde, actief, wis, wisLabel, children }: {
   label: string
   waarde: string
   /** Er staat een filter op (bv. een maand gekozen): de knop is dan zwart. */
   actief?: boolean
+  /** Met een filter erop: een kruisje op de knop haalt het weg. */
+  wis?: () => void
+  wisLabel?: string
   children: (sluit: () => void) => ReactNode
 }) {
   const knop = useRef<HTMLButtonElement>(null)
@@ -54,12 +57,20 @@ export function FilterKnop({ label, waarde, actief, children }: {
 
   return (
     <>
-      <button ref={knop} type="button" onClick={() => (plek ? sluit() : open())} aria-haspopup="menu" aria-expanded={!!plek}
-        className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-sm transition whitespace-nowrap ${actief ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-900 border-gray-200 hover:border-gray-400'}`}>
-        <span className={`text-[11px] uppercase tracking-wide font-mono ${actief ? 'text-white/70' : 'text-gray-500'}`}>{label}</span>
-        <span className="font-semibold">{waarde}</span>
-        <ChevronDown className={`h-4 w-4 transition ${plek ? 'rotate-180' : ''}`} />
-      </button>
+      <span className={`inline-flex items-center rounded-full border text-sm transition whitespace-nowrap ${actief ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-900 border-gray-200 hover:border-gray-400'}`}>
+        <button ref={knop} type="button" onClick={() => (plek ? sluit() : open())} aria-haspopup="menu" aria-expanded={!!plek}
+          className={`inline-flex items-center gap-2 py-2 pl-3.5 ${actief && wis ? 'pr-1.5' : 'pr-3.5'}`}>
+          <span className={`text-[11px] uppercase tracking-wide font-mono ${actief ? 'text-white/70' : 'text-gray-500'}`}>{label}</span>
+          <span className="font-semibold">{waarde}</span>
+          <ChevronDown className={`h-4 w-4 transition ${plek ? 'rotate-180' : ''}`} />
+        </button>
+        {actief && wis && (
+          <button type="button" onClick={() => { sluit(); wis() }} aria-label={wisLabel ?? 'Filter weghalen'} title={wisLabel ?? 'Filter weghalen'}
+            className="mr-1.5 h-6 w-6 inline-flex items-center justify-center rounded-full bg-white/15 hover:bg-white/30">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </span>
       {plek && (
         <NaarBody>
           <div ref={menu} role="menu" style={{ left: plek.left, top: plek.top, width: Math.min(BREEDTE, window.innerWidth - 16) }}

@@ -16,7 +16,7 @@ import { Belastingen } from './belastingen'
 import { Advies } from './advies'
 import { Instellingen } from './instellingen'
 import { vvprVanafLabel, type Ctx } from './opbouw'
-import { datumKort, datumLang, maandKort, maandLabel } from './gedeeld'
+import { datumKort, maandKort, maandLabel } from './gedeeld'
 import { FilterKnop, Keuze } from './filter'
 
 const TABS: { key: PlanTab; label: string }[] = [
@@ -78,9 +78,9 @@ export function PlanningClient({ data, beginTab, beginMaand }: { data: PlanBasis
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div className="min-w-0">
           <h1 className="text-xl sm:text-2xl font-semibold">Financiële planning</h1>
-          <p className="text-sm text-gray-500 mt-0.5 inline-flex items-center gap-1.5 flex-wrap">
-            <CalendarRange className="h-4 w-4" />
-            <span><b className="text-gray-900">Boekjaar {data.jaar}</b>: {datumLang(bj.start)} tot {datumLang(bj.einde)}{bj.nr === 1 ? ' · eerste boekjaar van de BV' : ` · boekjaar ${bj.nr} van de BV`}</span>
+          <p className="label-mono mt-1.5 inline-flex items-center gap-1.5">
+            <CalendarRange className="h-3.5 w-3.5" />
+            {datumKort(bj.start)} tot {datumKort(bj.einde)}
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -96,10 +96,13 @@ export function PlanningClient({ data, beginTab, beginMaand }: { data: PlanBasis
               </div>
             )}
           </FilterKnop>
-          <FilterKnop label="Maand" waarde={maand ? maandLabel(maand) : 'Heel het boekjaar'} actief={!!maand}>
+          <FilterKnop label="Maand" waarde={maand ? maandLabel(maand) : 'Heel het boekjaar'} actief={!!maand} wis={() => kiesMaand(null)} wisLabel="Terug naar heel het boekjaar">
             {(sluit) => (
               <div className="space-y-2">
-                <Keuze gekozen={maand === null} onClick={() => { sluit(); kiesMaand(null) }}>Heel het boekjaar</Keuze>
+                <button type="button" role="menuitemradio" aria-checked={maand === null} onClick={() => { sluit(); kiesMaand(null) }}
+                  className={`w-full rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${maand === null ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-300 text-gray-900 hover:border-gray-900 hover:bg-gray-50'}`}>
+                  Heel het boekjaar
+                </button>
                 <div className="grid grid-cols-3 gap-1">
                   {bj.maanden.map((m, i) => (
                     <button key={m} type="button" role="menuitemradio" aria-checked={maand === m} onClick={() => { sluit(); kiesMaand(m) }} title={maandLabel(m)}
@@ -132,7 +135,7 @@ export function PlanningClient({ data, beginTab, beginMaand }: { data: PlanBasis
       {gewijzigd && (
         <div className="sticky bottom-3 z-20">
           <div className="mx-auto max-w-xl rounded-2xl bg-gray-900 text-white px-4 py-3 shadow-xl flex items-center gap-3 flex-wrap">
-            <span className="text-sm flex-1 min-w-0">Nog niet bewaard. De cijfers hierboven rekenen al met je wijziging.</span>
+            <span className="text-sm flex-1 min-w-0">Nog niet bewaard</span>
             <button type="button" onClick={() => setInst(data.instellingen)} disabled={bezig} className="text-sm underline inline-flex items-center gap-1"><RotateCcw className="h-3.5 w-3.5" />Terugzetten</button>
             <button type="button" onClick={bewaar} disabled={bezig} className="rounded-full bg-white text-gray-900 px-4 py-1.5 text-sm font-semibold inline-flex items-center gap-1.5">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Bewaren</button>
           </div>

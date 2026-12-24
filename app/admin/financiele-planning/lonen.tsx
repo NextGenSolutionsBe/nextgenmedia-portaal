@@ -8,6 +8,7 @@ import { brutoVoorNetto, type FiscaleParams, type LoonUitkomst } from '@/lib/fin
 import { VENNOTEN, nettoIn, type PlanInstellingen, type VennootKey } from '@/lib/financieel/planning/model'
 import { Kaart, Rij, e0, e2, maandLabel, maandKort } from './gedeeld'
 import { OpbouwPaneel, type Ctx } from './opbouw'
+import { DubbelLoon } from './kosten'
 
 const INP = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/15'
 
@@ -15,6 +16,7 @@ export function Lonen({ c, setInst }: { c: Ctx; setInst: (i: PlanInstellingen) =
   const { inst, p } = c
   return (
     <div className="space-y-5">
+      <DubbelLoon c={c} />
       <Rekenmachine p={p} gemeente={inst.vennoten.bram.gemeente_pct} beheer={inst.beheerskost_pct} standaard={inst.doel_netto_vennoot} />
       <div className="grid lg:grid-cols-3 gap-4">
         {VENNOTEN.map((v) => (
@@ -22,10 +24,6 @@ export function Lonen({ c, setInst }: { c: Ctx; setInst: (i: PlanInstellingen) =
         ))}
       </div>
       <OpbouwPaneel soort="lonen" c={c} />
-      <p className="text-[11px] text-gray-500">
-        Vennoten zijn bedrijfsleider: geen werkgeversbijdrage, wel sociale bijdragen als zelfstandige en personenbelasting.
-        Netto = wat op je privérekening overblijft na beide. Werknemers en studenten zet je bij Kosten (categorie Lonen).
-      </p>
     </div>
   )
 }
@@ -35,7 +33,12 @@ function Rekenmachine({ p, gemeente, beheer, standaard }: { p: FiscaleParams; ge
   const [netto, setNetto] = useState<number>(standaard || 1000)
   const l = useMemo(() => brutoVoorNetto(netto * 12, p, { gemeentePct: gemeente, beheerskostPct: beheer }), [netto, p, gemeente, beheer])
   return (
-    <Kaart titel="Netto naar bruto" sub={`Wat kost een nettoloon de BV? Inkomstenjaar ${p.jaar}, gemeentebelasting ${Math.round(gemeente * 1000) / 10}%.`}>
+    <Kaart titel="Netto naar bruto" sub={`inkomstenjaar ${p.jaar}`}
+      info={<>
+        <p>Wat kost een nettoloon de BV? Gemeentebelasting {Math.round(gemeente * 1000) / 10}%.</p>
+        <p>Vennoten zijn bedrijfsleider: geen werkgeversbijdrage, wel sociale bijdragen als zelfstandige en personenbelasting. Netto = wat op je privérekening overblijft na beide.</p>
+        <p>Werknemers en studenten zet je bij Kosten (categorie Lonen).</p>
+      </>}>
       <div className="grid md:grid-cols-[260px_1fr] gap-5 items-start">
         <div>
           <label className="block text-xs font-medium text-gray-600 mb-1 inline-flex items-center gap-1"><Calculator className="h-3.5 w-3.5" />Netto per maand</label>
@@ -57,12 +60,12 @@ export function Opbouw({ l }: { l: LoonUitkomst }) {
     <div>
       <div className="flex items-baseline gap-2 flex-wrap">
         <span className="text-3xl font-bold tabular-nums">{e0(l.brutoMaand)}</span>
-        <span className="text-sm text-gray-500">bruto per maand = de kost voor de BV</span>
+        <span className="text-sm text-gray-500">bruto per maand, kost voor de BV</span>
       </div>
       <div className="mt-3 max-w-md">
         <Rij label="Bruto bezoldiging per jaar" bedrag={e2(l.bruto)} />
-        <Rij label="Sociale bijdragen" sub={`${e2(l.sociaal.perKwartaal)} per kwartaal, beheerskost fonds inbegrepen${l.sociaal.minimum ? ' (minimumbijdrage)' : ''}`} bedrag={e2(l.sociaal.totaal)} min />
-        <Rij label="Personenbelasting" sub={`federaal ${e2(l.pb.federaal)} + gemeente ${e2(l.pb.gemeente)}; forfaitaire beroepskosten ${e2(l.beroepskosten)}`} bedrag={e2(l.pb.totaal)} min />
+        <Rij label="Sociale bijdragen" uitleg={`${e2(l.sociaal.perKwartaal)} per kwartaal, beheerskost van het fonds inbegrepen${l.sociaal.minimum ? ' (minimumbijdrage)' : ''}.`} bedrag={e2(l.sociaal.totaal)} min />
+        <Rij label="Personenbelasting" uitleg={`Federaal ${e2(l.pb.federaal)} + gemeente ${e2(l.pb.gemeente)}; forfaitaire beroepskosten ${e2(l.beroepskosten)}.`} bedrag={e2(l.pb.totaal)} min />
         <Rij label="Netto per jaar" bedrag={e2(l.netto)} sterk />
         <Rij label="Netto per maand" bedrag={e2(l.nettoMaand)} />
       </div>
@@ -84,7 +87,7 @@ function VennootKaart({ k, naam, c, setInst }: { k: VennootKey; naam: string; c:
         <PersoonFoto naam={naam} maat={36} />
         <div className="min-w-0">
           <div className="font-semibold">{naam}</div>
-          <div className="text-xs text-gray-500">{huidig ? `${e0(huidig)} netto per maand in ${maandKort(laatste)}` : 'Nog geen loon'}</div>
+          <div className="text-xs text-gray-500">{huidig ? `${e0(huidig)} netto · ${maandKort(laatste)}` : 'Nog geen loon'}</div>
         </div>
       </div>
       <div className="space-y-2">
@@ -105,19 +108,18 @@ function VennootKaart({ k, naam, c, setInst }: { k: VennootKey; naam: string; c:
       </div>
       {inMaand && (
         <div className="mt-4 border-t border-gray-100 pt-3">
-          <div className="text-[11px] font-medium text-gray-500 mb-1">In {maandLabel(c.maand!)}</div>
+          <div className="label-mono mb-1">{maandLabel(c.maand!)}</div>
           <Rij label="Netto" bedrag={e0(inMaand.netto)} />
           <Rij label="Kost voor de BV (bruto)" bedrag={e0(inMaand.kost)} sterk />
         </div>
       )}
       <div className="mt-4 border-t border-gray-100 pt-3">
-        <div className="text-[11px] font-medium text-gray-500 mb-1">In boekjaar {plan.jaar}</div>
+        <div className="label-mono mb-1">Boekjaar {plan.jaar}</div>
         <Rij label="Kost voor de BV" bedrag={e0(jaar.brutoJaar)} />
-        <Rij label="Sociale bijdragen" sub={`${e0(jaar.loon.sociaal.perKwartaal)} per kwartaal`} bedrag={e0(jaar.loon.sociaal.totaal)} min />
+        <Rij label="Sociale bijdragen" uitleg={`${e0(jaar.loon.sociaal.perKwartaal)} per kwartaal.`} bedrag={e0(jaar.loon.sociaal.totaal)} min />
         <Rij label="Personenbelasting" bedrag={e0(jaar.loon.pb.totaal)} min />
         <Rij label="Netto privé" bedrag={e0(jaar.loon.netto)} sterk />
       </div>
-      {v.lonen.length > 0 && <p className="text-[11px] text-gray-400 mt-2">{v.lonen.map((l) => `${maandLabel(l.vanaf)}: ${e0(l.netto)}`).join(' · ')}</p>}
     </section>
   )
 }
