@@ -18,13 +18,29 @@ export const KLEUR = {
   groen: 'rgb(var(--c-green-600))',
 }
 
-export function Tegel({ titel, cijfer, sub, periode, toon }: { titel: string; cijfer: string; sub?: React.ReactNode; periode?: string; toon?: 'goed' | 'slecht' }) {
-  return (
-    <div className="tegel">
+export const maandKort = (m: string) => `${MAANDEN[Number(m.slice(5, 7)) - 1]} ${m.slice(2, 4)}`
+export const datumLang = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+export const datumKort = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+
+/**
+ * Een blokje met een cijfer. Met onClick is het een knop: klikken toont de opbouw
+ * van dat bedrag (actief = de opbouw staat open).
+ */
+export function Tegel({ titel, cijfer, sub, periode, toon, onClick, actief }: { titel: string; cijfer: string; sub?: React.ReactNode; periode?: string; toon?: 'goed' | 'slecht'; onClick?: () => void; actief?: boolean }) {
+  const inhoud = (
+    <>
       <div className="tegel-kop"><span className="tegel-titel">{titel}</span>{periode && <span className="tegel-periode">{periode}</span>}</div>
       <div className={`tegel-cijfer whitespace-nowrap !text-lg sm:!text-2xl ${toon === 'goed' ? 'text-green-700' : toon === 'slecht' ? 'text-red-600' : ''}`}>{cijfer}</div>
       {sub && <div className="text-xs text-gray-500 -mt-1">{sub}</div>}
-    </div>
+      {onClick && <div className={`text-[11px] font-medium mt-0.5 ${actief ? 'text-gray-900' : 'text-gray-400'}`}>{actief ? 'Opbouw verbergen' : 'Hoe kom je hieraan?'}</div>}
+    </>
+  )
+  if (!onClick) return <div className="tegel">{inhoud}</div>
+  return (
+    <button type="button" onClick={onClick} aria-expanded={actief}
+      className={`tegel text-left w-full transition hover:ring-2 hover:ring-gray-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 ${actief ? 'ring-2 ring-gray-900' : ''}`}>
+      {inhoud}
+    </button>
   )
 }
 

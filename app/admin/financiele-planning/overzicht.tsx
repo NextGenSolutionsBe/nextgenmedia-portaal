@@ -4,27 +4,80 @@ import { useState } from 'react'
 import { ComposedChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ResponsiveContainer } from 'recharts'
 import { Target, Table2, BarChart3 } from 'lucide-react'
 import type { JaarPlan } from '@/lib/financieel/planning/model'
-import { KLEUR, Kaart, MAANDEN, Tegel, e0, maandLabel, pct } from './gedeeld'
+import { KLEUR, Kaart, MAANDEN, Tegel, e0, maandLabel, maandKort, datumKort, pct } from './gedeeld'
+import { OpbouwPaneel, type Ctx, type Soort } from './opbouw'
 
-export function Overzicht({ plan }: { plan: JaarPlan }) {
+export function Overzicht({ c }: { c: Ctx }) {
+  return c.maand ? <MaandOverzicht c={c} /> : <JaarOverzicht c={c} />
+}
+
+function JaarOverzicht({ c }: { c: Ctx }) {
+  const { plan } = c
   const d = plan.doel
   const naBelasting = plan.venb.naBelasting
+  const [open, setOpen] = useState<Soort | null>(null)
+  const kies = (s: Soort) => setOpen((x) => (x === s ? null : s))
+  const bj = `${maandKort(c.data.boekjaar.maanden[0])} tot ${maandKort(c.data.boekjaar.maanden[c.data.boekjaar.maanden.length - 1])}`
   return (
     <div className="space-y-5">
       <DoelMeter plan={plan} />
 
       <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
-        <Tegel titel="Omzet" periode={String(plan.jaar)} cijfer={e0(plan.omzet)} sub={`${e0(plan.omzetGefactureerd)} gefactureerd · ${e0(plan.omzetTeFactureren)} nog te factureren`} />
-        <Tegel titel="Kosten" periode="excl. btw" cijfer={e0(plan.kosten)} sub={`${e0(plan.vasteKosten)} vast · ${e0(plan.interneKosten)} bij facturen`} />
-        <Tegel titel="Lonen vennoten" periode="kost BV" cijfer={e0(plan.loonkost)} sub="bruto, wat het de BV kost" />
-        <Tegel titel="Winst vóór belasting" periode={String(plan.jaar)} cijfer={e0(plan.winst)} toon={plan.winst >= 0 ? undefined : 'slecht'} sub={`doel ${e0(d.jaar)}`} />
-        <Tegel titel="Vennootschapsbelasting" periode="raming" cijfer={e0(plan.venb.belasting)} sub={plan.venb.tariefTekst} />
-        <Tegel titel="Winst na belasting" periode="in de BV" cijfer={e0(naBelasting)} toon={naBelasting >= 0 ? undefined : 'slecht'} sub="om te sparen of uit te keren" />
+        <Tegel titel="Omzet" periode={bj} cijfer={e0(plan.omzet)} sub={`${e0(plan.omzetGefactureerd)} gefactureerd · ${e0(plan.omzetTeFactureren)} nog te factureren`} onClick={() => kies('omzet')} actief={open === 'omzet'} />
+        <Tegel titel="Kosten" periode="excl. btw" cijfer={e0(plan.kosten)} sub={`${e0(plan.vasteKosten)} vast · ${e0(plan.interneKosten)} bij facturen`} onClick={() => kies('kosten')} actief={open === 'kosten'} />
+        <Tegel titel="Lonen vennoten" periode="kost BV" cijfer={e0(plan.loonkost)} sub="bruto, wat het de BV kost" onClick={() => kies('lonen')} actief={open === 'lonen'} />
+        <Tegel titel="Winst vóór belasting" periode={`boekjaar ${plan.jaar}`} cijfer={e0(plan.winst)} toon={plan.winst >= 0 ? undefined : 'slecht'} sub={`doel ${e0(d.jaar)}`} onClick={() => kies('winst')} actief={open === 'winst'} />
+        <Tegel titel="Vennootschapsbelasting" periode="raming" cijfer={e0(plan.venb.belasting)} sub={plan.venb.tariefTekst} onClick={() => kies('venb')} actief={open === 'venb'} />
+        <Tegel titel="Winst na belasting" periode="in de BV" cijfer={e0(naBelasting)} toon={naBelasting >= 0 ? undefined : 'slecht'} sub="om te sparen of uit te keren" onClick={() => kies('na')} actief={open === 'na'} />
+      </div>
+      {open && <OpbouwPaneel soort={open} c={c} sluit={() => setOpen(null)} />}
+
+      <WinstGrafiek plan={plan} kiesMaand={c.kiesMaand} />
+      <Verdeling plan={plan} titel={`Waar de omzet van boekjaar ${plan.jaar} naartoe gaat`} />
+      <MaandTabel plan={plan} kiesMaand={c.kiesMaand} />
+    </div>
+  )
+}
+
+/** Eén maand: alles van die maand meteen open onder de blokjes. */
+function MaandOverzicht({ c }: { c: Ctx }) {
+  const m = c.plan.maanden.find((x) => x.maand === c.maand)!
+  const doel = c.inst.doel_winst_maand
+  const deel = doel > 0 ? Math.max(0, Math.min(1, m.winst / doel)) : 1
+  const btw = m.btwGefactureerd + m.btwTeFactureren - m.btwAftrekbaar
+  const naar = (s: Soort) => document.getElementById(`opbouw-${s}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  return (
+    <div className="space-y-5">
+      <section className="card-base">
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div className="min-w-0">
+            <div className="label-mono inline-flex items-center gap-1.5"><Target className="h-3.5 w-3.5" />Doel: {e0(doel)} winst</div>
+            <div className="mt-2 flex items-baseline gap-2 flex-wrap">
+              <span className={`text-3xl sm:text-4xl font-bold tabular-nums ${m.winst < 0 ? 'text-red-600' : 'text-gray-900'}`}>{e0(m.winst)}</span>
+              <span className="text-sm text-gray-500">winst in {maandLabel(m.maand)}{m.voorbij ? '' : ' (gepland)'}</span>
+            </div>
+            <p className="text-sm text-gray-600 mt-1">{m.doelGehaald ? `Doel gehaald, ${e0(m.winst - doel)} erboven.` : `Nog ${e0(doel - m.winst)} te kort voor het doel.`}</p>
+          </div>
+          <div className="text-right">
+            <div className="text-[11px] text-gray-500">In de pot sinds {datumKort(c.data.boekjaar.start)}</div>
+            <div className="text-2xl font-bold tabular-nums">{e0(m.cumulatief)}</div>
+          </div>
+        </div>
+        <div className="mt-4"><Balk label={maandLabel(m.maand)} deel={deel} tekst={`${pct(deel)} van ${e0(doel)}`} goed={m.doelGehaald} /></div>
+      </section>
+
+      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+        <Tegel titel="Omzet" periode={maandKort(m.maand)} cijfer={e0(m.omzet)} sub={`${e0(m.omzetGefactureerd)} gefactureerd`} onClick={() => naar('omzet')} />
+        <Tegel titel="Kosten" periode="excl. btw" cijfer={e0(m.kosten)} sub={`${e0(m.vasteKosten)} vast · ${e0(m.interneKosten)} bij facturen`} onClick={() => naar('kosten')} />
+        <Tegel titel="Lonen vennoten" periode="kost BV" cijfer={e0(m.loonkost)} sub={`${e0(m.lonen.reduce((t, l) => t + l.netto, 0))} netto samen`} onClick={() => naar('lonen')} />
+        <Tegel titel="Winst" periode="vóór belasting" cijfer={e0(m.winst)} toon={m.winst < 0 ? 'slecht' : m.doelGehaald ? 'goed' : undefined} sub={`doel ${e0(doel)}`} onClick={() => naar('winst')} />
+        <Tegel titel="Btw" periode={`Q${Math.ceil(Number(m.maand.slice(5, 7)) / 3)}`} cijfer={e0(Math.abs(btw))} sub={btw < 0 ? 'terug te krijgen' : 'door te storten'} onClick={() => naar('btw')} />
+        <Tegel titel="In de pot" periode="sinds de start" cijfer={e0(m.cumulatief)} toon={m.cumulatief < 0 ? 'slecht' : undefined} sub={`boekjaar ${c.data.jaar}`} onClick={() => naar('pot')} />
       </div>
 
-      <WinstGrafiek plan={plan} />
-      <Verdeling plan={plan} />
-      <MaandTabel plan={plan} />
+      <Verdeling plan={{ ...c.plan, interneKosten: m.interneKosten, vasteKosten: m.vasteKosten + m.vbijdrage, eenmaligeKosten: m.eenmaligeKosten, andereKosten: m.andereKosten, loonkost: m.loonkost, omzet: m.omzet, winst: m.winst, venb: { ...c.plan.venb, belasting: 0, naBelasting: m.winst } }} titel={`Waar de omzet van ${maandLabel(m.maand)} naartoe gaat`} zonderVenb />
+
+      {(['winst', 'omzet', 'kosten', 'lonen', 'btw'] as Soort[]).map((s) => <OpbouwPaneel key={s} id={`opbouw-${s}`} soort={s} c={c} />)}
     </div>
   )
 }
@@ -32,7 +85,7 @@ export function Overzicht({ plan }: { plan: JaarPlan }) {
 function DoelMeter({ plan }: { plan: JaarPlan }) {
   const d = plan.doel
   const voorbij = plan.maanden.filter((m) => m.voorbij)
-  const gem = voorbij.length ? d.gemiddeldTotNu : plan.winst / 12
+  const gem = voorbij.length ? d.gemiddeldTotNu : plan.winst / Math.max(1, plan.maanden.length)
   const deel = d.perMaand > 0 ? Math.max(0, Math.min(1, gem / d.perMaand)) : 1
   const gehaald = gem >= d.perMaand
   const jaarDeel = d.jaar > 0 ? Math.max(0, Math.min(1, plan.winst / d.jaar)) : 1
@@ -43,7 +96,7 @@ function DoelMeter({ plan }: { plan: JaarPlan }) {
           <div className="label-mono inline-flex items-center gap-1.5"><Target className="h-3.5 w-3.5" />Doel: {e0(d.perMaand)} winst per maand</div>
           <div className="mt-2 flex items-baseline gap-2 flex-wrap">
             <span className={`text-3xl sm:text-4xl font-bold tabular-nums ${gem < 0 ? 'text-red-600' : 'text-gray-900'}`}>{e0(gem)}</span>
-            <span className="text-sm text-gray-500">{voorbij.length ? `gemiddeld per maand, ${voorbij.length === 1 ? 'deze maand' : `${voorbij.length} maanden`} tot nu` : `gemiddeld per maand in ${plan.jaar} (gepland)`}</span>
+            <span className="text-sm text-gray-500">{voorbij.length ? `gemiddeld per maand, ${voorbij.length === 1 ? 'deze maand' : `${voorbij.length} maanden`} tot nu` : `gemiddeld per maand in boekjaar ${plan.jaar} (gepland)`}</span>
           </div>
           <p className="text-sm text-gray-600 mt-1">
             {gehaald
@@ -54,12 +107,12 @@ function DoelMeter({ plan }: { plan: JaarPlan }) {
         </div>
         <div className="text-right">
           <div className="text-[11px] text-gray-500">Maanden boven het doel</div>
-          <div className="text-2xl font-bold tabular-nums">{d.maandenGehaald}<span className="text-gray-400 text-base font-semibold"> / 12</span></div>
+          <div className="text-2xl font-bold tabular-nums">{d.maandenGehaald}<span className="text-gray-400 text-base font-semibold"> / {plan.maanden.length}</span></div>
         </div>
       </div>
       <div className="mt-4 space-y-2">
         <Balk label="Gemiddeld per maand" deel={deel} tekst={`${pct(deel)} van ${e0(d.perMaand)}`} goed={gehaald} />
-        <Balk label={`Jaar ${plan.jaar}`} deel={jaarDeel} tekst={`${e0(plan.winst)} van ${e0(d.jaar)}`} goed={plan.winst >= d.jaar} />
+        <Balk label={`Boekjaar ${plan.jaar}`} deel={jaarDeel} tekst={`${e0(plan.winst)} van ${e0(d.jaar)}`} goed={plan.winst >= d.jaar} />
       </div>
       <p className="text-[11px] text-gray-500 mt-3">Winst = omzet (gefactureerd en nog te factureren, excl. btw) min alle kosten en de lonen van de vennoten, vóór vennootschapsbelasting.</p>
     </section>
@@ -77,9 +130,9 @@ function Balk({ label, deel, tekst, goed }: { label: string; deel: number; tekst
   )
 }
 
-function WinstGrafiek({ plan }: { plan: JaarPlan }) {
+function WinstGrafiek({ plan, kiesMaand }: { plan: JaarPlan; kiesMaand: (m: string) => void }) {
   const [tabel, setTabel] = useState(false)
-  const data = plan.maanden.map((m, i) => ({ label: MAANDEN[i], maand: m.maand, winst: Math.round(m.winst), omzet: m.omzet, kosten: m.kosten, lonen: m.loonkost, gehaald: m.doelGehaald, voorbij: m.voorbij }))
+  const data = plan.maanden.map((m) => ({ label: MAANDEN[Number(m.maand.slice(5, 7)) - 1], maand: m.maand, winst: Math.round(m.winst), omzet: m.omzet, kosten: m.kosten, lonen: m.loonkost, gehaald: m.doelGehaald, voorbij: m.voorbij }))
   return (
     <Kaart titel="Winst per maand tegenover het doel" sub="Donker: doel gehaald · grijs: eronder · rood: verlies"
       rechts={<button type="button" onClick={() => setTabel((x) => !x)} className="btn-secondary text-xs">{tabel ? <><BarChart3 className="h-3.5 w-3.5" />Grafiek</> : <><Table2 className="h-3.5 w-3.5" />Tabel</>}</button>}>
@@ -107,34 +160,34 @@ function WinstGrafiek({ plan }: { plan: JaarPlan }) {
             }} />
             <ReferenceLine y={plan.doel.perMaand} stroke={KLEUR.ink} strokeDasharray="5 4" strokeWidth={1.5} label={{ value: `Doel ${e0(plan.doel.perMaand)}`, position: 'insideTopRight', fill: KLEUR.tekst, fontSize: 11 }} />
             <ReferenceLine y={0} stroke={KLEUR.grijs} />
-            <Bar dataKey="winst" radius={[4, 4, 0, 0]} maxBarSize={34}>
+            <Bar dataKey="winst" radius={[4, 4, 0, 0]} maxBarSize={34} cursor="pointer" onClick={(x: { payload?: { maand?: string } }) => { if (x?.payload?.maand) kiesMaand(x.payload.maand) }}>
               {data.map((r) => <Cell key={r.maand} fill={r.winst < 0 ? KLEUR.rood : r.gehaald ? KLEUR.ink : KLEUR.grijs} fillOpacity={r.voorbij ? 1 : 0.55} />)}
             </Bar>
           </ComposedChart>
         </ResponsiveContainer>
       )}
-      <p className="text-[11px] text-gray-500 mt-2">Lichtere balken liggen nog in de toekomst: daar tellen de facturen die al klaarstaan bij Te factureren.</p>
+      <p className="text-[11px] text-gray-500 mt-2">Lichtere balken liggen nog in de toekomst: daar tellen de facturen die al klaarstaan bij Te factureren. Klik op een maand voor alles van die maand.</p>
     </Kaart>
   )
 }
 
 /** Waar de omzet van het jaar naartoe gaat, in één balk. */
-function Verdeling({ plan }: { plan: JaarPlan }) {
+function Verdeling({ plan, titel, zonderVenb }: { plan: JaarPlan; titel: string; zonderVenb?: boolean }) {
   const stukken = [
     { label: 'Kosten bij facturen', v: plan.interneKosten, k: 'bg-gray-300' },
     { label: 'Vaste en eenmalige kosten', v: plan.vasteKosten + plan.eenmaligeKosten + plan.andereKosten, k: 'bg-gray-400' },
     { label: 'Lonen vennoten', v: plan.loonkost, k: 'bg-gray-600' },
-    { label: 'Vennootschapsbelasting', v: Math.max(0, plan.venb.belasting), k: 'bg-gray-800' },
-    { label: 'Over in de BV', v: Math.max(0, plan.venb.naBelasting), k: 'bg-green-600' },
+    ...(zonderVenb ? [] : [{ label: 'Vennootschapsbelasting', v: Math.max(0, plan.venb.belasting), k: 'bg-gray-800' }]),
+    { label: zonderVenb ? 'Winst (vóór belasting)' : 'Over in de BV', v: Math.max(0, plan.venb.naBelasting), k: 'bg-green-600' },
   ]
   const totaal = stukken.reduce((t, s) => t + s.v, 0)
   if (!(totaal > 0)) return null
   return (
-    <Kaart titel={`Waar de omzet van ${plan.jaar} naartoe gaat`} sub={`${e0(plan.omzet)} omzet, excl. btw`}>
+    <Kaart titel={titel} sub={`${e0(plan.omzet)} omzet, excl. btw`}>
       <div className="flex h-4 rounded-full overflow-hidden gap-[2px] bg-white">
         {stukken.filter((s) => s.v > 0).map((s) => <div key={s.label} className={s.k} style={{ width: `${(s.v / totaal) * 100}%` }} title={`${s.label}: ${e0(s.v)}`} />)}
       </div>
-      <div className="mt-3 grid sm:grid-cols-2 lg:grid-cols-5 gap-2">
+      <div className={`mt-3 grid sm:grid-cols-2 ${zonderVenb ? 'lg:grid-cols-4' : 'lg:grid-cols-5'} gap-2`}>
         {stukken.map((s) => (
           <div key={s.label} className="flex items-start gap-2 text-sm">
             <span className={`mt-1 h-2.5 w-2.5 rounded-sm shrink-0 ${s.k}`} />
@@ -142,14 +195,14 @@ function Verdeling({ plan }: { plan: JaarPlan }) {
           </div>
         ))}
       </div>
-      {plan.winst < 0 && <p className="text-xs text-red-700 mt-2">De kosten en lonen zijn dit jaar hoger dan de omzet: {e0(-plan.winst)} verlies.</p>}
+      {plan.winst < 0 && <p className="text-xs text-red-700 mt-2">De kosten en lonen zijn hoger dan de omzet: {e0(-plan.winst)} verlies.</p>}
     </Kaart>
   )
 }
 
-function MaandTabel({ plan }: { plan: JaarPlan }) {
+function MaandTabel({ plan, kiesMaand }: { plan: JaarPlan; kiesMaand: (m: string) => void }) {
   return (
-    <Kaart titel="Per maand" sub="Omzet volgt de facturen. In de pot = de winst opgeteld sinds januari, vóór vennootschapsbelasting.">
+    <Kaart titel="Per maand" sub="Omzet volgt de facturen. In de pot = de winst opgeteld sinds het begin van het boekjaar, vóór vennootschapsbelasting. Klik op een maand voor alles van die maand.">
       <div className="overflow-x-auto -mx-1">
         <table className="w-full text-sm min-w-[760px]">
           <thead><tr>
@@ -160,11 +213,11 @@ function MaandTabel({ plan }: { plan: JaarPlan }) {
           <tbody>
             {plan.maanden.map((m) => (
               <tr key={m.maand} className={`border-t border-gray-100 ${m.voorbij ? '' : 'text-gray-500'}`}>
-                <td className="table-td whitespace-nowrap">{maandLabel(m.maand)}</td>
+                <td className="table-td whitespace-nowrap"><button type="button" onClick={() => kiesMaand(m.maand)} className="underline decoration-gray-300 underline-offset-2 hover:decoration-gray-900">{maandLabel(m.maand)}</button></td>
                 <td className="table-td text-right tabular-nums">{e0(m.omzetGefactureerd)}</td>
                 <td className="table-td text-right tabular-nums">{m.omzetTeFactureren ? e0(m.omzetTeFactureren) : '—'}</td>
                 <td className="table-td text-right tabular-nums">{m.interneKosten ? e0(m.interneKosten) : '—'}</td>
-                <td className="table-td text-right tabular-nums">{e0(m.vasteKosten + m.eenmaligeKosten + m.andereKosten)}</td>
+                <td className="table-td text-right tabular-nums">{e0(m.vasteKosten + m.eenmaligeKosten + m.andereKosten + m.vbijdrage)}</td>
                 <td className="table-td text-right tabular-nums">{e0(m.loonkost)}</td>
                 <td className={`table-td text-right tabular-nums font-semibold ${m.winst < 0 ? 'text-red-600' : m.doelGehaald ? 'text-green-700' : ''}`}>{e0(m.winst)}</td>
                 <td className="table-td text-right tabular-nums">{e0(m.cumulatief)}</td>
@@ -175,7 +228,7 @@ function MaandTabel({ plan }: { plan: JaarPlan }) {
               <td className="table-td text-right tabular-nums">{e0(plan.omzetGefactureerd)}</td>
               <td className="table-td text-right tabular-nums">{e0(plan.omzetTeFactureren)}</td>
               <td className="table-td text-right tabular-nums">{e0(plan.interneKosten)}</td>
-              <td className="table-td text-right tabular-nums">{e0(plan.vasteKosten + plan.eenmaligeKosten + plan.andereKosten)}</td>
+              <td className="table-td text-right tabular-nums">{e0(plan.vasteKosten + plan.eenmaligeKosten + plan.andereKosten + plan.vbijdrage)}</td>
               <td className="table-td text-right tabular-nums">{e0(plan.loonkost)}</td>
               <td className={`table-td text-right tabular-nums ${plan.winst < 0 ? 'text-red-600' : ''}`}>{e0(plan.winst)}</td>
               <td className="table-td text-right tabular-nums">—</td>

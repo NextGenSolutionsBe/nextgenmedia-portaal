@@ -18,11 +18,9 @@ export default async function FinancielePlanningPagina({ searchParams }: { searc
   const ik = await requireAdmin()
   if (!ik) redirect('/admin')
   const sp = await searchParams
-  const ditJaar = Number(new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' }).slice(0, 4))
-  const jaren = Array.from({ length: Math.max(4, ditJaar + 3 - 2026 + 1) }, (_, i) => 2026 + i)
-  const gevraagd = Number(sp.jaar)
-  const jaar = jaren.includes(gevraagd) ? gevraagd : Math.max(2027, ditJaar)
+  const gevraagd = Number(sp.jaar) || null
   const tab = (TABS as readonly string[]).includes(sp.tab ?? '') ? (sp.tab as PlanTab) : 'overzicht'
-  const data = await laadPlanning(jaar)
-  return <PlanningClient key={jaar} data={data} jaren={jaren} beginTab={tab} />
+  const data = await laadPlanning(gevraagd)
+  const maand = /^\d{4}-(0[1-9]|1[0-2])$/.test(sp.maand ?? '') && data.boekjaar.maanden.includes(sp.maand!) ? sp.maand! : null
+  return <PlanningClient key={data.jaar} data={data} beginTab={tab} beginMaand={maand} />
 }

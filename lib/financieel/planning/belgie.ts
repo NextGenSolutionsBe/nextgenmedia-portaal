@@ -17,6 +17,15 @@ export function paramsVoor(jaar: number): FiscaleParams & { gevraagd: number; ei
   return { ...PARAMS[kies], gevraagd: jaar, eigenJaar: kies === jaar }
 }
 
+/**
+ * De parameters voor de vennootschapsbelasting van een aanslagjaar (minimumbezoldiging,
+ * tarieven): een boekjaar dat op 30 september 2027 afsluit, valt in aanslagjaar 2027.
+ */
+export function paramsVoorAanslagjaar(aj: number): FiscaleParams & { gevraagd: number; eigenJaar: boolean } {
+  const passend = Object.values(PARAMS).find((x) => x.aanslagjaar === aj)
+  return passend ? { ...passend, gevraagd: passend.jaar, eigenJaar: true } : paramsVoor(aj - 1)
+}
+
 const pos = (x: number) => (Number.isFinite(x) && x > 0 ? x : 0)
 export const rond = (x: number) => Math.round(x * 100) / 100
 
@@ -201,6 +210,8 @@ export type UitkeerUitkomst = {
   netto: number
   tarief: number
   uitleg: string
+  /** VVPR-bis die nog het gewone tarief heeft: wat het oplevert zodra het verlaagde tarief geldt. */
+  later?: { naInbreng: number; tarief: number; belasting: number; netto: number }
 }
 
 /**
@@ -223,11 +234,12 @@ export function uitkeren(bedrag: number, route: UitkeerRoute, p: FiscaleParams, 
     const rv = d.vvpr_bis.find((x) => na >= x.na_inbreng_vanaf && (x.na_inbreng_tot === null || na <= x.na_inbreng_tot))?.rv ?? d.rv
     const vanaf = d.vvpr_bis.find((x) => x.rv < d.rv)
     const belasting = b * rv
+    const later = rv >= d.rv && vanaf ? { naInbreng: vanaf.na_inbreng_vanaf, tarief: vanaf.rv, belasting: b * vanaf.rv, netto: b - b * vanaf.rv } : undefined
     return {
-      route, bedrag: b, belasting, netto: b - belasting, tarief: rv,
+      route, bedrag: b, belasting, netto: b - belasting, tarief: rv, later,
       uitleg: rv < d.rv
         ? `${pct(rv)} roerende voorheffing: winst van het ${na}e boekjaar na dat van de inbreng. Enkel voor aandelen uitgegeven tegen een inbreng in geld.`
-        : `Nog ${pct(rv)}: winst van de eerste twee boekjaren na de inbreng krijgt het gewone tarief.${vanaf ? ` Vanaf het ${vanaf.na_inbreng_vanaf}e boekjaar na de inbreng ${pct(vanaf.rv)}.` : ''}`,
+        : `Nu nog ${pct(rv)}.${vanaf ? ` Vanaf de winstverdeling van het ${vanaf.na_inbreng_vanaf}e boekjaar na dat van de inbreng ${pct(vanaf.rv)}, ook voor winst die je tot dan in de BV spaart.` : ''} Enkel voor aandelen uitgegeven tegen een inbreng in geld.`,
     }
   }
   const l = p.liquidatiereserve

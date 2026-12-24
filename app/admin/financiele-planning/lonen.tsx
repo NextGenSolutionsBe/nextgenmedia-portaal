@@ -5,20 +5,23 @@ import { Plus, Trash2, Calculator } from 'lucide-react'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { brutoVoorNetto, type FiscaleParams, type LoonUitkomst } from '@/lib/financieel/planning/belgie'
-import { VENNOTEN, nettoIn, type JaarPlan, type PlanInstellingen, type VennootKey } from '@/lib/financieel/planning/model'
-import { Kaart, Rij, e0, e2, maandLabel } from './gedeeld'
+import { VENNOTEN, nettoIn, type PlanInstellingen, type VennootKey } from '@/lib/financieel/planning/model'
+import { Kaart, Rij, e0, e2, maandLabel, maandKort } from './gedeeld'
+import { OpbouwPaneel, type Ctx } from './opbouw'
 
 const INP = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/15'
 
-export function Lonen({ plan, inst, setInst, p }: { plan: JaarPlan; inst: PlanInstellingen; setInst: (i: PlanInstellingen) => void; p: FiscaleParams }) {
+export function Lonen({ c, setInst }: { c: Ctx; setInst: (i: PlanInstellingen) => void }) {
+  const { inst, p } = c
   return (
     <div className="space-y-5">
       <Rekenmachine p={p} gemeente={inst.vennoten.bram.gemeente_pct} beheer={inst.beheerskost_pct} standaard={inst.doel_netto_vennoot} />
       <div className="grid lg:grid-cols-3 gap-4">
         {VENNOTEN.map((v) => (
-          <VennootKaart key={v.key} k={v.key} naam={v.naam} plan={plan} inst={inst} setInst={setInst} />
+          <VennootKaart key={v.key} k={v.key} naam={v.naam} c={c} setInst={setInst} />
         ))}
       </div>
+      <OpbouwPaneel soort="lonen" c={c} />
       <p className="text-[11px] text-gray-500">
         Vennoten zijn bedrijfsleider: geen werkgeversbijdrage, wel sociale bijdragen als zelfstandige en personenbelasting.
         Netto = wat op je privérekening overblijft na beide. Werknemers en studenten zet je bij Kosten (categorie Lonen).
@@ -67,18 +70,21 @@ export function Opbouw({ l }: { l: LoonUitkomst }) {
   )
 }
 
-function VennootKaart({ k, naam, plan, inst, setInst }: { k: VennootKey; naam: string; plan: JaarPlan; inst: PlanInstellingen; setInst: (i: PlanInstellingen) => void }) {
+function VennootKaart({ k, naam, c, setInst }: { k: VennootKey; naam: string; c: Ctx; setInst: (i: PlanInstellingen) => void }) {
+  const { plan, inst } = c
   const v = inst.vennoten[k]
   const jaar = plan.vennoten.find((x) => x.key === k)!
   const zet = (lonen: typeof v.lonen) => setInst({ ...inst, vennoten: { ...inst.vennoten, [k]: { ...v, lonen } } })
-  const huidig = nettoIn(v.lonen, `${plan.jaar}-12`)
+  const laatste = plan.maanden[plan.maanden.length - 1]?.maand ?? `${plan.jaar}-12`
+  const huidig = nettoIn(v.lonen, laatste)
+  const inMaand = c.maand ? plan.maanden.find((m) => m.maand === c.maand)?.lonen.find((l) => l.key === k) : null
   return (
     <section className="card-base">
       <div className="flex items-center gap-2.5 mb-3">
         <PersoonFoto naam={naam} maat={36} />
         <div className="min-w-0">
           <div className="font-semibold">{naam}</div>
-          <div className="text-xs text-gray-500">{huidig ? `${e0(huidig)} netto per maand eind ${plan.jaar}` : 'Nog geen loon'}</div>
+          <div className="text-xs text-gray-500">{huidig ? `${e0(huidig)} netto per maand in ${maandKort(laatste)}` : 'Nog geen loon'}</div>
         </div>
       </div>
       <div className="space-y-2">
@@ -93,12 +99,19 @@ function VennootKaart({ k, naam, plan, inst, setInst }: { k: VennootKey; naam: s
         ))}
         <button type="button" onClick={() => {
           const laatste = v.lonen[v.lonen.length - 1]
-          const vanaf = laatste ? volgendeMaand(laatste.vanaf) : `${plan.jaar}-01`
+          const vanaf = laatste ? volgendeMaand(laatste.vanaf) : plan.maanden[0]?.maand ?? `${plan.jaar}-01`
           zet([...v.lonen, { vanaf, netto: laatste?.netto ?? 1000 }])
         }} className="btn-secondary text-xs"><Plus className="h-3.5 w-3.5" />Ander loon vanaf een maand</button>
       </div>
+      {inMaand && (
+        <div className="mt-4 border-t border-gray-100 pt-3">
+          <div className="text-[11px] font-medium text-gray-500 mb-1">In {maandLabel(c.maand!)}</div>
+          <Rij label="Netto" bedrag={e0(inMaand.netto)} />
+          <Rij label="Kost voor de BV (bruto)" bedrag={e0(inMaand.kost)} sterk />
+        </div>
+      )}
       <div className="mt-4 border-t border-gray-100 pt-3">
-        <div className="text-[11px] font-medium text-gray-500 mb-1">In {plan.jaar}</div>
+        <div className="text-[11px] font-medium text-gray-500 mb-1">In boekjaar {plan.jaar}</div>
         <Rij label="Kost voor de BV" bedrag={e0(jaar.brutoJaar)} />
         <Rij label="Sociale bijdragen" sub={`${e0(jaar.loon.sociaal.perKwartaal)} per kwartaal`} bedrag={e0(jaar.loon.sociaal.totaal)} min />
         <Rij label="Personenbelasting" bedrag={e0(jaar.loon.pb.totaal)} min />

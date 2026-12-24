@@ -104,6 +104,8 @@ export type Instellingen = {
     boekjaar_einde: string
     /** Datum waarop het eerste boekjaar afsluit (JJJJ-MM-DD); leeg = de eerste afsluitdatum na de oprichting. */
     eerste_boekjaar_einde: string | null
+    /** Datum waarop het eerste boekjaar begint (JJJJ-MM-DD); leeg = de oprichting. */
+    eerste_boekjaar_start: string | null
     /** Datum van de jaarlijkse algemene vergadering volgens de statuten (MM-DD); leeg = zes maanden na afsluiting. */
     av_datum: string | null
     personeel: boolean
@@ -119,7 +121,7 @@ export type Instellingen = {
 const leegOnd = (): OndInstellingen => ({ btw_regime: 'kwartaal', boekhouder: '', ic: false, oss: false, intrastat: false, bankrekening: '' })
 export const STANDAARD_INSTELLINGEN: Instellingen = {
   eenmanszaak: { ...leegOnd(), sociaal_fonds: '' },
-  bv: { ...leegOnd(), boekjaar_einde: '12-31', eerste_boekjaar_einde: null, av_datum: null, personeel: false, bv_regime: 'geen', ubo_laatste: null },
+  bv: { ...leegOnd(), boekjaar_einde: '12-31', eerste_boekjaar_einde: null, eerste_boekjaar_start: null, av_datum: null, personeel: false, bv_regime: 'geen', ubo_laatste: null },
   herinneringen: STANDAARD_HERINNERINGEN,
   series_uit: [],
 }
@@ -159,6 +161,7 @@ export function leesInstellingen(ruw: unknown): Instellingen {
       ...leesOnd(bv),
       boekjaar_einde: isMaandDag(bv.boekjaar_einde) ? bv.boekjaar_einde : '12-31',
       eerste_boekjaar_einde: isDag(bv.eerste_boekjaar_einde) && bv.eerste_boekjaar_einde > BV_OPRICHTING ? bv.eerste_boekjaar_einde : null,
+      eerste_boekjaar_start: isDag(bv.eerste_boekjaar_start) ? bv.eerste_boekjaar_start : null,
       av_datum: isMaandDag(bv.av_datum) ? bv.av_datum : null,
       personeel: bv.personeel === true,
       bv_regime: bv.bv_regime === 'maand' || bv.bv_regime === 'kwartaal' ? bv.bv_regime : 'geen',
@@ -400,6 +403,48 @@ export function afsluitdata(inst: Instellingen, totJaar: number): string[] {
   return uit
 }
 
+export type Boekjaar = {
+  /** Volgnummer (1 = het eerste boekjaar). */
+  nr: number
+  /** Het boekjaar heet naar het jaar waarin het afsluit: 1 okt 2026 tot 30 sep 2027 = boekjaar 2027. */
+  label: number
+  start: string
+  einde: string
+  /** De maanden die erin vallen, als JJJJ-MM. */
+  maanden: string[]
+}
+
+/**
+ * De boekjaren van de BV: het eerste begint op eerste_boekjaar_start (anders de
+ * oprichting) en sluit op de eerste afsluitdatum, elk volgend begint de dag erna.
+ */
+export function boekjaren(inst: Instellingen, totJaar: number): Boekjaar[] {
+  const afs = afsluitdata(inst, totJaar)
+  let start = inst.bv.eerste_boekjaar_start && inst.bv.eerste_boekjaar_start < afs[0] ? inst.bv.eerste_boekjaar_start : BV_OPRICHTING
+  return afs.map((einde, i) => {
+    const maanden: string[] = []
+    for (let m = start.slice(0, 7); m <= einde.slice(0, 7); m = volgendeMaandVan(m)) maanden.push(m)
+    const b = { nr: i + 1, label: Number(einde.slice(0, 4)), start, einde, maanden }
+    start = dagNa(einde)
+    return b
+  })
+}
+const volgendeMaandVan = (m: string) => { const j = Number(m.slice(0, 4)), mm = Number(m.slice(5, 7)); return mm === 12 ? `${j + 1}-01` : `${j}-${pad(mm + 1)}` }
+const dagNa = (d: string) => new Date(Date.parse(`${d}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
+
+/**
+ * Uiterste betaaldag van de vennootschapsbijdrage voor bijdragejaar j. Bij een
+ * oprichting in oktober, november of december: de laatste dag van de derde
+ * maand na de oprichtingsmaand; anders 30 juni (na te kijken op het vervaldagbericht).
+ */
+export function vennootschapsbijdrageDag(j: number): string {
+  const oprJaar = Number(BV_OPRICHTING.slice(0, 4))
+  const opr = Number(BV_OPRICHTING.slice(5, 7))
+  return j === oprJaar && opr >= 10 ? naPeriode(j, opr, 3, 'laatste') : dagVan(j, 6, 30)
+}
+/** De eerste drie bijdragejaren: vrijstelling als startende vennootschap aangevraagd. */
+export const vennootschapsbijdrageVrijAangevraagd = (j: number) => j <= Number(BV_OPRICHTING.slice(0, 4)) + 2
+
 /** Aanslagjaar van een boekjaar dat afsluit op C: afgesloten t.e.m. 30/12 = dat jaar, op 31/12 = het jaar erna. */
 export const aanslagjaarVan = (c: string) => (c.slice(5) === '12-31' ? Number(c.slice(0, 4)) + 1 : Number(c.slice(0, 4)))
 
@@ -618,8 +663,8 @@ export function genereer(inst: Instellingen, o: GeneratorOpties): Sjabloon[] {
   for (let j = oprJaar; j <= totJaar; j++) {
     const opr = Number(BV_OPRICHTING.slice(5, 7))
     const eerste = j === oprJaar && opr >= 10
-    const wet = eerste ? naPeriode(j, opr, 3, 'laatste') : dagVan(j, 6, 30)
-    const vrij = j <= oprJaar + 2
+    const wet = vennootschapsbijdrageDag(j)
+    const vrij = vennootschapsbijdrageVrijAangevraagd(j)
     groepen.push([sj({
       sleutel: `vbijdr:bv:${j}`, serie: 'vbijdr:bv', soort: vrij ? 'controle' : 'betaling', onderneming: 'bv', categorie: 'Vennootschapsbijdrage',
       titel: vrij ? 'Vrijstelling vennootschapsbijdrage controleren en bevestiging bewaren' : `Jaarlijkse vennootschapsbijdrage ${j}`,
