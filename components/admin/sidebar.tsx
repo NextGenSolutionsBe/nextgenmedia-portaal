@@ -16,6 +16,7 @@ import {
   FolderUp, Settings, ClipboardPen, Contact, Timer, Video, Building2, FileSignature, ScrollText, Wallet, PackageCheck,
   CalendarRange, MonitorSmartphone,
   PhoneCall,
+  Target,
 } from 'lucide-react'
 import { canSeeModule } from '@/lib/staff'
 import { DISABLED_MODULE_KEYS } from '@/lib/features'
@@ -138,6 +139,8 @@ const SECTIONS: NavSection[] = [
       { label: 'Facturen', href: '/admin/invoices',      icon: Receipt, module: 'invoices', ookPerBedrijf: true },
       { label: 'Financiën', href: '/admin/revenue/omzet', icon: TrendingUp, module: 'finance' },
       { label: 'Omzetrapportage', href: '/admin/revenue/rapportage', icon: BarChart3, module: 'finance' },
+      // Financiële planning (24 dec 2026): cashflow, winst, lonen, belastingen en advies, enkel zaakvoerders.
+      { label: 'Financiële planning', href: '/admin/financiele-planning', icon: Target, module: 'financiele_planning', adminOnly: true, alleenAgency: true },
       // Aankopen, Vesting en Uitgaven vennoten horen bij Agency: niet in de weergave Media of Solutions (30 nov 2026).
       { label: 'Aankopen', href: '/admin/purchases',     icon: ShoppingCart, module: 'purchases', alleenAgency: true },
       { label: 'Aankoopfacturen', href: '/admin/aankoopfacturen', icon: FileInput, module: 'aankoopfacturen', adminOnly: true, alleenAgency: true },

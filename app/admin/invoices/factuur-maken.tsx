@@ -211,7 +211,7 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
         {peppolFouten.length > 0 && <ul className="list-disc pl-4 text-xs text-red-800 space-y-0.5">{peppolFouten.map((f) => <li key={f}>{f}</li>)}</ul>}
         {onVerstuurd && !gefactureerd && !alVerstuurd && peppol?.gekoppeld && !peppol.reden && (
           <>
-            {!kmOk && <p className="text-[11px] text-amber-800">Vink eerst aan dat de kilometervergoeding nagekeken is.</p>}
+            {!kmOk && <p className="text-[11px] text-amber-800">Vink eerst de kilometervergoeding aan en vul de interne kost in.</p>}
             <button type="button" onClick={verstuur}
               disabled={bezig || !kanPdf || !kmOk || peppol.bereikbaar === false || !!peppol.koppeling?.fout || peppol.koppeling?.geverifieerd === false || verzending?.status === 'bezig'}
               className="btn-primary text-sm">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}Versturen via Peppol</button>
@@ -230,7 +230,7 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
         {(peppol?.mails ?? []).map((m) => (
           <p key={m.created_at} className="text-xs text-green-800 inline-flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5" />Factuur {m.nummer} gemaild naar {m.aan} op {tijd(m.created_at)}{m.verstuurd_door ? ` door ${m.verstuurd_door.split('@')[0]}` : ''}</p>
         ))}
-        {!kmOk && !gefactureerd && <p className="text-[11px] text-amber-800">Vink eerst aan dat de kilometervergoeding nagekeken is.</p>}
+        {!kmOk && !gefactureerd && <p className="text-[11px] text-amber-800">Vink eerst de kilometervergoeding aan en vul de interne kost in.</p>}
         <button type="button" onClick={() => setMailOpen(true)} disabled={!kanPdf || !controle?.nummer || (!kmOk && !gefactureerd)} className="btn-secondary text-sm">
           <Mail className="h-4 w-4" />{(peppol?.mails?.length ?? 0) > 0 ? 'Nog eens per mail sturen' : 'Per mail sturen'}
         </button>

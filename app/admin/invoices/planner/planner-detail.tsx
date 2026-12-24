@@ -7,6 +7,7 @@ import { Bevestig, INP } from '@/app/admin/instellingen/ui'
 import { STATUS_INFO, HERKOMST_LABEL, datumLang, datumNl, euro2, isDatum, type Moment } from '@/lib/facturatie/planner-model'
 import { ReeksBewerken, MaandBedrag } from './reeks-bewerken'
 import { KilometerCheck } from '../kilometer-check'
+import { InterneKostCheck } from '../interne-kost'
 
 export type Actie = 'verstuurd' | 'verplaats' | 'annuleer' | 'heropen'
 export type ActieUitvoerder = (actie: Actie, moment: Moment, extra?: { datum?: string }) => Promise<boolean>
@@ -52,6 +53,7 @@ export function PlannerDetail({ moment: m, onSluit, onActie, bezig, onOpenFactuu
   const [maandBedrag, setMaandBedrag] = useState(false)
   // Kilometervergoeding nagekeken, per moment (een ander moment = opnieuw vinken).
   const [kmVoor, setKmVoor] = useState<string | null>(null)
+  const [kostVoor, setKostVoor] = useState<string | null>(null)
   const isReeks = m.bron === 'recurring' && !!m.recurring_id
   const maandOpen = isReeks && !['verstuurd', 'betaald', 'geannuleerd', 'gecrediteerd'].includes(m.status) && !m.invoice_id
   const a = m.acties
@@ -94,6 +96,7 @@ export function PlannerDetail({ moment: m, onSluit, onActie, bezig, onOpenFactuu
       <div className="mt-4 space-y-2">
         <div className="text-[11px] font-medium text-gray-400">Acties</div>
         {a.kanVerstuurd && <KilometerCheck klein aan={kmVoor === m.id} onChange={(aan) => setKmVoor(aan ? m.id : null)} />}
+        {a.kanVerstuurd && (m.bron === 'invoice' || m.bron === 'recurring') && <InterneKostCheck klein momentId={m.id} onStatus={(ok) => setKostVoor(ok ? m.id : null)} />}
         <div className="flex flex-wrap gap-2">
           {isFactuur && <button type="button" onClick={() => onOpenFactuur!(m.invoice_id!)} className="btn-primary text-xs"><Pencil className="h-3.5 w-3.5" />{m.status === 'te_versturen' || m.status === 'gepland' ? 'Factuur openen en bewerken' : 'Factuur openen'}</button>}
           {!isFactuur && a.bekijkenUrl && <Link href={a.bekijkenUrl} prefetch={false} className="btn-secondary text-xs"><Eye className="h-3.5 w-3.5" />Bekijken</Link>}
@@ -101,7 +104,7 @@ export function PlannerDetail({ moment: m, onSluit, onActie, bezig, onOpenFactuu
           {maandOpen && <button type="button" onClick={() => setMaandBedrag((x) => !x)} className="btn-secondary text-xs"><Pencil className="h-3.5 w-3.5" />Bedrag deze maand</button>}
           {!isFactuur && !isReeks && a.aanpassenUrl && <Link href={a.aanpassenUrl} prefetch={false} className="btn-secondary text-xs"><Pencil className="h-3.5 w-3.5" />Aanpassen</Link>}
           {a.voorbereidenUrl && <Link href={a.voorbereidenUrl} prefetch={false} className="btn-secondary text-xs"><FilePlus2 className="h-3.5 w-3.5" />Factuur voorbereiden</Link>}
-          {a.kanVerstuurd && <button type="button" disabled={bezig || kmVoor !== m.id} title={kmVoor !== m.id ? 'Vink eerst de kilometervergoeding aan' : undefined} onClick={() => onActie('verstuurd', m)} className="btn-primary text-xs">{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}Markeren als verstuurd</button>}
+          {a.kanVerstuurd && <button type="button" disabled={bezig || kmVoor !== m.id || ((m.bron === 'invoice' || m.bron === 'recurring') && kostVoor !== m.id)} title={kmVoor !== m.id ? 'Vink eerst de kilometervergoeding aan' : (m.bron === 'invoice' || m.bron === 'recurring') && kostVoor !== m.id ? 'Vul eerst de interne kost in' : undefined} onClick={() => onActie('verstuurd', m)} className="btn-primary text-xs">{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}Markeren als verstuurd</button>}
           {a.kanVerplaatsen && <button type="button" disabled={bezig} onClick={() => setVerplaatsen((v) => !v)} className="btn-secondary text-xs"><CalendarClock className="h-3.5 w-3.5" />Facturatiedatum verplaatsen</button>}
           {(m.bron === 'invoice' || m.bron === 'recurring') && ['verstuurd', 'betaald', 'geannuleerd', 'gecrediteerd'].includes(m.status) && <button type="button" disabled={bezig} onClick={() => onActie('heropen', m)} className="btn-secondary text-xs"><RotateCcw className="h-3.5 w-3.5" />Terug naar te factureren</button>}
           {a.kanAnnuleren && <button type="button" disabled={bezig} onClick={() => setVraagAnnuleer(true)} className="btn-secondary text-xs text-red-600"><Ban className="h-3.5 w-3.5" />Annuleren</button>}

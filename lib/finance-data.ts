@@ -36,6 +36,16 @@ export type InvoiceRow = {
   service_slug: string | null
   /** client = onze omzet; setter_hours/setter_commission = onze kost. */
   kind?: string | null
+  /** Voor de btw per maand (Financiële planning). */
+  vat_pct?: number | null
+  amount_incl?: number | null
+}
+
+/** Btw op een factuur: incl. − excl. als het incl.-bedrag gekend is, anders excl. × btw-%. */
+export const btwVan = (excl: number, incl: number | null | undefined, pct: number | null | undefined): number => {
+  const e = Number(excl) || 0
+  if (incl !== null && incl !== undefined && Number.isFinite(Number(incl)) && Number(incl) !== 0) return Number(incl) - e
+  return e * (Number(pct) || 0) / 100
 }
 
 export type FinanceCore = {
@@ -47,7 +57,7 @@ export type FinanceCore = {
   year: number
   // omzet = FEITELIJKE omzet uit facturen (excl. btw, geannuleerde niet meegeteld).
   // omzetRec/omzetOne blijven de oude prognose-uitsplitsing (legacy-pagina's).
-  monthly: { mi: number; omzet: number; omzetInvoiced: number; omzetOpen: number; omzetRec: number; omzetOne: number; kostenManual: number }[]
+  monthly: { mi: number; omzet: number; omzetInvoiced: number; omzetOpen: number; omzetRec: number; omzetOne: number; kostenManual: number; btwInvoiced: number; btwOpen: number }[]
   omzetFY: number; omzetInvoicedFY: number; omzetOpenFY: number; omzetRecFY: number; omzetOneFY: number
   kostenManualFY: number; ebitdaFY: number
   /** Kost van de appointment setters (uren + commissie), per maand en per jaar. */
@@ -86,27 +96,27 @@ export function computeCore(
   // Geannuleerde tellen niet mee; bedragen excl. btw (= omzet).
   const invMonth = (mi: number) => {
     const key = `${year}-${String(mi + 1).padStart(2, '0')}`
-    let invoiced = 0, open = 0
-    const add = (amount: number, rawStatus: string | null | undefined) => {
+    let invoiced = 0, open = 0, btwInvoiced = 0, btwOpen = 0
+    const add = (amount: number, rawStatus: string | null | undefined, btw = 0) => {
       const s = normalizeInvoiceStatus(rawStatus)
       if (s === 'geannuleerd') return
-      if (s === 'verstuurd') invoiced += amount
-      else open += amount
+      if (s === 'verstuurd') { invoiced += amount; btwInvoiced += btw }
+      else { open += amount; btwOpen += btw }
     }
     for (const i of invoices) {
       if ((i.invoice_month ?? '') !== key) continue
       // ALLEEN klantfacturen zijn omzet. Een setter factureert ONS; die staat
       // in dezelfde tabel en zou hier anders als inkomsten meetellen.
       if ((i.kind ?? 'client') !== 'client') continue
-      add(Number(i.amount_excl ?? 0), i.status)
+      add(Number(i.amount_excl ?? 0), i.status, btwVan(Number(i.amount_excl ?? 0), i.amount_incl, i.vat_pct))
     }
     for (const r of recurring) {
       if (!recurringActiveInMonth(r, key)) continue
       const st = recurringStatus.get(`${r.id}|${key}`) ?? 'te_versturen'
       if (st === 'eigen_item') continue   // telt al via de factuur van die maand
-      add(Number(r.amount_excl ?? 0), st)
+      add(Number(r.amount_excl ?? 0), st, btwVan(Number(r.amount_excl ?? 0), r.amount_incl, r.vat_pct))
     }
-    return { invoiced, open, total: invoiced + open }
+    return { invoiced, open, total: invoiced + open, btwInvoiced, btwOpen }
   }
 
   const monthly = Array.from({ length: 12 }, (_, mi) => {
@@ -127,6 +137,7 @@ export function computeCore(
       // Ingevoerde kosten + Kantoor + kosten gelogd bij facturen: samen de
       // bedrijfskosten van die maand (winst = omzet − kosten).
       kostenManual: costForMonth(costs, year, mi) + kKost + factuurKostPerMonth[mi],
+      btwInvoiced: inv.btwInvoiced, btwOpen: inv.btwOpen,
     }
   })
   const omzetFY = monthly.reduce((s, m) => s + m.omzet, 0)
@@ -185,7 +196,7 @@ export async function loadCore(year: number): Promise<FinanceCore> {
     admin.from('cost_entries').select('*').order('created_at', { ascending: false }),
     admin.from('fiscal_settings').select('*').eq('year', year).maybeSingle(),
     // Omzetbron: losse facturen van dit boekjaar…
-    admin.from('invoices').select('invoice_month, amount_excl, status, client_id, service_slug, kind').like('invoice_month', `${year}-%`),
+    admin.from('invoices').select('invoice_month, amount_excl, vat_pct, amount_incl, status, client_id, service_slug, kind').like('invoice_month', `${year}-%`),
     // …plus terugkerende facturen (met hun per-maand status).
     admin.from('recurring_invoices').select('*'),
     admin.from('recurring_invoice_months').select('recurring_id, month, status, invoice_id, verwijderd_op').like('month', `${year}-%`),

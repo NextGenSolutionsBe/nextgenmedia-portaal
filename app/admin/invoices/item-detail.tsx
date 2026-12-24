@@ -16,6 +16,7 @@ import { KostenEnWinstDialoog } from './kosten-en-winst'
 import { UrenVerslag } from '@/components/admin/uren-verslag'
 import { useVolgendNummer } from './volgend-nummer'
 import { KilometerCheck } from './kilometer-check'
+import { InterneKostCheck } from './interne-kost'
 import { heeftKilometers } from '@/lib/facturen/regels'
 import { FactuurMaken } from './factuur-maken'
 import { Bundelen } from './bundelen'
@@ -48,6 +49,8 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
   const [bevestigOntbrekend, setBevestigOntbrekend] = useState(false)
   // Kilometervergoeding nagekeken (per item: wisselt het item, dan opnieuw vinken).
   const [kmVoor, setKmVoor] = useState<string | null>(null)
+  // Interne kost ingevuld (of uitdrukkelijk geen): per item, zoals de kilometers.
+  const [kostVoor, setKostVoor] = useState<string | null>(null)
   const [vraag, setVraag] = useState<'heropen' | 'annuleer' | null>(null)
   const [meer, setMeer] = useState(false)
   const [kosten, setKosten] = useState(false)
@@ -168,13 +171,14 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
                   <input className={INP} value={extern} onChange={(e) => { setAangeraakt(true); setExtern(e.target.value) }} placeholder="bv. 2026-124" />
                   {autoNummer && extern === volgend && <p className="text-[11px] text-gray-500 mt-0.5">Volgend nummer, vanzelf ingevuld. Pas aan als het anders moet.</p>}
                 </div>
-                <button type="button" disabled={bezig || (ontbreekt && !bevestigOntbrekend) || kmVoor !== data.id} onClick={() => actie('verstuurd', { extern_nummer: extern }, 'Gemarkeerd als gefactureerd.')}
+                <button type="button" disabled={bezig || (ontbreekt && !bevestigOntbrekend) || kmVoor !== data.id || kostVoor !== data.id} onClick={() => actie('verstuurd', { extern_nummer: extern }, 'Gemarkeerd als gefactureerd.')}
                   className="btn-primary text-sm bg-[#166534] hover:bg-[#14532d] text-white border-[#166534]">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}Markeren als gefactureerd</button>
               </div>
               <KilometerCheck klein aan={kmVoor === data.id} heeftKm={heeftKilometers(data.detail.regels)} onChange={(aan) => setKmVoor(aan ? data.id : null)}
                 momentId={data.id} titel={data.detail.titel} onKm={(nieuw) => { onGewijzigd(); if (nieuw) onSluit(); else void laad() }} />
+              <InterneKostCheck klein momentId={data.id} onStatus={(ok) => setKostVoor(ok ? data.id : null)} />
               {ontbreekt && <label className="flex items-start gap-2 text-xs text-amber-900"><input type="checkbox" checked={bevestigOntbrekend} onChange={(e) => setBevestigOntbrekend(e.target.checked)} className="mt-0.5" />Er ontbreken gegevens (zie hieronder). Ik heb de factuur toch volledig opgemaakt.</label>}
-              <FactuurMaken itemId={data.id} klantId={data.client_id} nummer={extern} kmOk={kmVoor === data.id}
+              <FactuurMaken itemId={data.id} klantId={data.client_id} nummer={extern} kmOk={kmVoor === data.id && kostVoor === data.id}
                 onKlantGewijzigd={() => { onGewijzigd(); void laadItem(moment.id).then(setData).catch(() => {}) }}
                 onVerstuurd={(nr) => { void actie('verstuurd', { extern_nummer: nr }, 'Via Peppol verstuurd en gemarkeerd als gefactureerd.') }} />
               <p className="text-[11px] text-gray-500">Gefactureerd = extern aangemaakt en verstuurd.</p>
