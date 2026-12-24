@@ -149,11 +149,13 @@ export function Facturen({ c }: { c: Ctx }) {
         </p>
       )}
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 mb-3">
-        <Kader label="Zelf ingevoerd" bedrag={zelf} />
-        <Kader label="Uit de app" bedrag={app} />
-        <Kader label="Nog te factureren" bedrag={open} />
-        <Kader label="Omzet" bedrag={zelf + app + open + kantoor} sterk />
+      <div className="flex items-end justify-between gap-4 flex-wrap mb-3">
+        <div>
+          <div className="text-[11px] text-gray-500">Omzet, gefactureerd</div>
+          <div className="text-3xl sm:text-4xl font-bold tabular-nums">{e0(zelf + app + kantoor)}</div>
+          <div className="text-xs text-gray-500 mt-0.5 tabular-nums">{e0(zelf)} zelf ingevoerd · {e0(app)} uit de app{kantoor > 0 ? ` · ${e0(kantoor)} Kantoor` : ''}</div>
+        </div>
+        {open > 0 && <div className="text-right text-xs text-gray-500">Verwachte omzet<br /><span className="tabular-nums text-gray-700">nog {e0(open)} te factureren</span></div>}
       </div>
 
       {nieuw && <div className="mb-3"><Formulier id={null} begin={c.maand ? { ...LEEG, factuurdatum: '' } : LEEG} klanten={klanten} onKlaar={() => setNieuw(false)} /></div>}
@@ -163,7 +165,7 @@ export function Facturen({ c }: { c: Ctx }) {
       ) : (
         <div className="divide-y divide-gray-100">
           {lijst.map((f) => {
-            totaal += f.bedrag
+            if (f.gefactureerd) totaal += f.bedrag
             if (bewerk === f.id && f.bron === 'hand') {
               return (
                 <div key={f.id} className="py-2">
@@ -174,14 +176,14 @@ export function Facturen({ c }: { c: Ctx }) {
             }
             const hier = totaal
             return (
-              <div key={`${f.bron}-${f.id}-${f.maand}`}>
+              <div key={`${f.bron}-${f.id}-${f.maand}`} className={f.gefactureerd ? '' : 'opacity-60'}>
                 <FactuurRegel c={c} f={f} rechts={f.bron === 'hand' ? (
                   <span className="shrink-0 flex items-center gap-1 mt-0.5">
                     <button type="button" onClick={() => { setBewerk(f.id); setNieuw(false) }} className="text-gray-400 hover:text-gray-900" aria-label="Aanpassen"><Pencil className="h-4 w-4" /></button>
                     <button type="button" onClick={() => weg(f)} className="text-gray-400 hover:text-red-600" aria-label="Weghalen"><Trash2 className="h-4 w-4" /></button>
                   </span>
                 ) : undefined} />
-                <div className="-mt-1.5 pb-1.5 text-right text-[11px] text-gray-400 tabular-nums">Samen {e0(hier)}</div>
+                <div className="-mt-1.5 pb-1.5 text-right text-[11px] text-gray-400 tabular-nums">{f.gefactureerd ? `Samen ${e0(hier)}` : 'Verwacht, telt nog niet mee'}</div>
               </div>
             )
           })}
@@ -189,14 +191,5 @@ export function Facturen({ c }: { c: Ctx }) {
       )}
       {kantoor > 0 && <p className="text-xs text-gray-500 mt-2">Plus {e0(kantoor)} uit samenwerkingen in het Kantoor.</p>}
     </Kaart>
-  )
-}
-
-function Kader({ label, bedrag, sterk }: { label: string; bedrag: number; sterk?: boolean }) {
-  return (
-    <div className={`rounded-xl border px-3 py-2 ${sterk ? 'border-gray-900' : 'border-gray-200'}`}>
-      <div className="text-[11px] text-gray-500">{label}</div>
-      <div className="text-lg font-bold tabular-nums whitespace-nowrap">{e0(bedrag)}</div>
-    </div>
   )
 }

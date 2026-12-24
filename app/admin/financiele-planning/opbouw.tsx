@@ -115,15 +115,19 @@ function Kop({ children }: { children: React.ReactNode }) {
 function OmzetOpbouw({ c }: { c: Ctx }) {
   const ms = periodeMaanden(c)
   const set = new Set(ms.map((m) => m.maand))
-  const regels = sorteerFacturen(c.data.facturen.filter((r) => set.has(r.maand)))
+  const alle = sorteerFacturen(c.data.facturen.filter((r) => set.has(r.maand)))
+  const gefactureerd = alle.filter((r) => r.gefactureerd), verwacht = alle.filter((r) => !r.gefactureerd)
   const kantoor = ms.filter((m) => (c.data.kantoorOmzet[m.maand] ?? 0) > 0)
-  const gef = som(ms, (m) => m.omzetGefactureerd), open = som(ms, (m) => m.omzetTeFactureren)
+  const omzet = som(ms, (m) => m.omzet), open = som(ms, (m) => m.omzetTeFactureren)
+  const [toonVerwacht, setToonVerwacht] = useState(false)
   return (
     <div>
-      <div className="grid sm:grid-cols-3 gap-2 mb-3">
-        <Kader label="Gefactureerd" bedrag={gef} />
-        <Kader label="Nog te factureren" bedrag={open} />
-        <Kader label="Omzet" bedrag={gef + open} sterk />
+      <div className="flex items-end justify-between gap-3 flex-wrap mb-3">
+        <div>
+          <div className="text-[11px] text-gray-500">Omzet, gefactureerd</div>
+          <div className="text-2xl sm:text-3xl font-bold tabular-nums">{e0(omzet)}</div>
+        </div>
+        {open > 0 && <div className="text-right text-xs text-gray-500">Verwachte omzet<br /><span className="tabular-nums text-gray-700">nog {e0(open)} te factureren</span></div>}
       </div>
       {c.data.uitgesloten.aantal > 0 && (
         <p className="text-xs text-gray-500 mb-2">
@@ -131,7 +135,7 @@ function OmzetOpbouw({ c }: { c: Ctx }) {
           <button type="button" onClick={() => c.kiesTab('facturen')} className="underline text-gray-900">Naar Facturen</button>
         </p>
       )}
-      <PerMaand c={c} rijen={regels} maandVan={(r) => r.maand} bedragVan={(r) => r.bedrag} leeg="Geen facturen in deze periode."
+      <PerMaand c={c} rijen={gefactureerd} maandVan={(r) => r.maand} bedragVan={(r) => r.bedrag} leeg="Nog niets gefactureerd in deze periode."
         render={(r, i) => <FactuurRegel key={`${r.bron}-${r.id}-${r.maand}-${i}`} c={c} f={r} />} />
       {kantoor.length > 0 && (
         <>
@@ -139,16 +143,21 @@ function OmzetOpbouw({ c }: { c: Ctx }) {
           {kantoor.map((m) => <Rij key={m.maand} label={`Samenwerkingen in het Kantoor, ${maandLabel(m.maand)}`} bedrag={e0(c.data.kantoorOmzet[m.maand])} />)}
         </>
       )}
-      <Totaal label="Omzet, excl. btw" bedrag={gef + open} />
-    </div>
-  )
-}
-
-function Kader({ label, bedrag, sterk }: { label: string; bedrag: number; sterk?: boolean }) {
-  return (
-    <div className={`rounded-xl border px-3 py-2 ${sterk ? 'border-gray-900' : 'border-gray-200'}`}>
-      <div className="text-[11px] text-gray-500">{label}</div>
-      <div className="text-lg font-bold tabular-nums">{e0(bedrag)}</div>
+      <Totaal label="Omzet, excl. btw" bedrag={omzet} />
+      {verwacht.length > 0 && (
+        <div className="mt-3">
+          <button type="button" onClick={() => setToonVerwacht((x) => !x)} className="text-xs text-gray-500 hover:text-gray-900 inline-flex items-center gap-1">
+            {toonVerwacht ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            Verwachte omzet: {verwacht.length} {verwacht.length === 1 ? 'factuur' : 'facturen'} nog te factureren ({e0(open)}), telt niet mee
+          </button>
+          {toonVerwacht && (
+            <div className="mt-1 opacity-75">
+              <PerMaand c={c} rijen={verwacht} maandVan={(r) => r.maand} bedragVan={(r) => r.bedrag} leeg=""
+                render={(r, i) => <FactuurRegel key={`v-${r.bron}-${r.id}-${r.maand}-${i}`} c={c} f={r} />} />
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }
