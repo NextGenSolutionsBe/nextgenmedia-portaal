@@ -82,6 +82,21 @@ export function perCategorie(posten: KostPost[]): { categorie: string; terugkere
   return Array.from(m.values()).sort((a, b) => (b.terugkerend + b.eenmalig) - (a.terugkerend + a.eenmalig))
 }
 
+/**
+ * Lijkt een kost uit Kosten het loon van de vennoten? Dat loon rekent de
+ * planning al via het tabblad Lonen, dus dan telt het twee keer. Enkel een
+ * waarschuwing: de app haalt nooit zelf een kost weg.
+ */
+export function lijktVennootLoon(c: Pick<CostEntry, 'name' | 'category'> & { notes?: string | null }, namen: string[] = []): boolean {
+  const cat = (c.category ?? '').toLowerCase()
+  if (!/loon|lonen|bezoldig|personeel/.test(cat)) return false
+  const tekst = `${c.name ?? ''} ${c.notes ?? ''}`.toLowerCase()
+  if (/student|werknemer|bediende|arbeider|freelanc|interim|stagiair/.test(tekst)) return false
+  if (/bezoldig|zaakvoerder|bedrijfsleider|vennoot|vennoten|bestuurder/.test(tekst)) return true
+  const woorden = tekst.split(/[^a-zà-ÿ]+/)
+  return namen.some((n) => !!n && woorden.includes(n.toLowerCase()))
+}
+
 // ── Omzet van de BV, factuur per factuur (24 dec 2026) ───────────────────────
 // Vóór de eerste factuur via Peppol (21 dec 2026) vertrok alles uit de oude
 // boekhouding: die facturen tellen niet vanzelf, de zaakvoerders voeren ze zelf

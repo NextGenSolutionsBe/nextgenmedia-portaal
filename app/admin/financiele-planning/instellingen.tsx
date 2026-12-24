@@ -8,7 +8,7 @@ import { Loader2 } from 'lucide-react'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { VENNOTEN, type PlanInstellingen } from '@/lib/financieel/planning/model'
 import type { PlanBasis } from '@/lib/financieel/planning/server'
-import { Kaart, datumLang } from './gedeeld'
+import { Info, Kaart, datumLang } from './gedeeld'
 
 const INP = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/15'
 const LBL = 'block text-xs font-medium text-gray-600 mb-1'
@@ -41,15 +41,15 @@ export function Instellingen({ inst, setInst, data }: { inst: PlanInstellingen; 
                   className={`rounded-full border px-3 py-1.5 text-xs font-medium ${inst.vvpr_bis === w ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 hover:border-gray-400'}`}>{l}</button>
               ))}
             </div>
-            <p className="text-[11px] text-gray-500 mt-1">VVPR-bis kan enkel dan. Vraag het na bij de boekhouder.</p></div>
+            <p className="text-[11px] text-gray-500 mt-1">VVPR-bis kan enkel dan.</p></div>
           <div className="sm:col-span-2"><label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-0.5" checked={inst.vbijdrage_vrij} onChange={(e) => setInst({ ...inst, vbijdrage_vrij: e.target.checked })} />
-            <span>Vrijstelling vennootschapsbijdrage voor de eerste drie jaar is bevestigd door het fonds<span className="block text-[11px] text-gray-500">Zolang dit uit staat, telt de vennootschapsbijdrage als kost.</span></span>
+            <span className="inline-flex items-center gap-1.5 flex-wrap">Vrijstelling vennootschapsbijdrage (eerste drie jaar) bevestigd door het fonds<Info><p>Zolang dit uit staat, telt de vennootschapsbijdrage als kost.</p></Info></span>
           </label></div>
         </div>
       </Kaart>
 
-      <Kaart titel="Per vennoot" sub="Gemeentebelasting van de woonplaats (Hasselt 7%) en het deel van de aandelen voor het dividend">
+      <Kaart titel="Per vennoot" info={<p>Gemeentebelasting van de woonplaats (Hasselt 7%) en het deel van de aandelen voor het dividend.</p>}>
         <div className="space-y-2">
           {VENNOTEN.map((v) => (
             <div key={v.key} className="grid grid-cols-[80px_1fr_1fr] gap-2 items-end">
@@ -88,7 +88,10 @@ function Boekjaar({ data }: { data: PlanBasis }) {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
   }
   return (
-    <Kaart titel="Boekjaar" sub="Het boekjaar heet naar het jaar waarin het afsluit. Alles telt vanaf de eerste dag van het boekjaar.">
+    <Kaart titel="Boekjaar" info={<>
+      <p>Het boekjaar heet naar het jaar waarin het afsluit. Alles telt vanaf de eerste dag van het boekjaar. Elk volgend boekjaar loopt twaalf maanden verder.</p>
+      <p>Zelfde instelling als in <Link href="/admin/fiscaal?tab=instellingen">Boekhouding & Fiscaal</Link>: de fiscale taken volgen mee.</p>
+    </>}>
       <div className="grid sm:grid-cols-2 gap-3">
         <div><label className={LBL}>Eerste boekjaar begint op</label><input type="date" className={INP} value={start} onChange={(e) => setStart(e.target.value)} /></div>
         <div><label className={LBL}>Eerste boekjaar sluit af op</label><input type="date" className={INP} value={einde} onChange={(e) => setEinde(e.target.value)} /></div>
@@ -100,7 +103,6 @@ function Boekjaar({ data }: { data: PlanBasis }) {
       </ul>
       <div className="mt-3 flex items-center gap-3 flex-wrap">
         <button type="button" onClick={bewaar} disabled={!gewijzigd || bezig} className="btn-primary text-sm disabled:opacity-40">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Boekjaar bewaren</button>
-        <span className="text-[11px] text-gray-500">Zelfde instelling als in <Link href="/admin/fiscaal?tab=instellingen" className="underline">Boekhouding & Fiscaal</Link>. Elk volgend boekjaar loopt twaalf maanden verder.</span>
       </div>
     </Kaart>
   )

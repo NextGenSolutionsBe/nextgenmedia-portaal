@@ -8,7 +8,7 @@ import { ExternalLink, FileSignature, Loader2, Pencil, Plus, Trash2, X } from 'l
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { BTW_KEUZES, VIA_LABEL, sorteerFacturen, type PlanFactuur, type PotentieelContract } from '@/lib/financieel/planning/detail'
 import { periodeNaam, type Ctx } from './opbouw'
-import { Kaart, e0, e2, datumKort, maandLabel } from './gedeeld'
+import { Info, Kaart, e0, e2, datumKort, maandLabel } from './gedeeld'
 
 const BADGE: Record<PlanFactuur['via'], string> = {
   peppol: 'bg-green-100 text-green-800',
@@ -160,12 +160,9 @@ function TeFactureren({ c, open }: { c: Ctx; open: PlanFactuur[] }) {
   const totaal = open.reduce((t, f) => t + f.bedrag, 0)
   const achter = c.data.facturen.filter((f) => !f.gefactureerd && f.maand < lopend && (!c.maand || f.maand === c.maand))
   return (
-    <Kaart titel="Nog te factureren" sub={`Facturen bij Te factureren, deze maand en later: vooral uit lopende contracten en maandreeksen. ${periodeNaam(c)}.`}>
-      <div className="mb-3">
-        <div className="text-[11px] text-gray-500">Verwachte omzet</div>
-        <div className="text-3xl sm:text-4xl font-bold tabular-nums">{e0(totaal)}</div>
-        <div className="text-xs text-gray-500 mt-0.5">{open.length} {open.length === 1 ? 'factuur' : 'facturen'} bij {rijen.length} {rijen.length === 1 ? 'klant' : 'klanten'}, excl. btw</div>
-      </div>
+    <Kaart titel="Nog te factureren" sub={periodeNaam(c)}
+      info={<p>Facturen bij Te factureren, deze maand en later: vooral uit lopende contracten en maandreeksen. Excl. btw.</p>}>
+      <Groot label="Verwachte omzet" cijfer={e0(totaal)} voet={`${open.length} ${open.length === 1 ? 'factuur' : 'facturen'} · ${rijen.length} ${rijen.length === 1 ? 'klant' : 'klanten'}`} />
       {rijen.length === 0 ? <p className="text-sm text-gray-500 py-4">Niets meer te factureren in deze periode.</p> : (
         <div className="space-y-3">
           {rijen.map(([klant, fs]) => (
@@ -180,10 +177,10 @@ function TeFactureren({ c, open }: { c: Ctx; open: PlanFactuur[] }) {
         </div>
       )}
       {achter.length > 0 && (
-        <p className="text-xs text-gray-500 mt-3">
-          Van maanden die voorbij zijn staan nog {achter.length} {achter.length === 1 ? 'factuur' : 'facturen'} ({e0(achter.reduce((t, f) => t + f.bedrag, 0))}) bij Te factureren. Die tellen niet mee: een voorbije maand telt enkel wat gefactureerd is.{' '}
-          <Link href="/admin/invoices" className="underline text-gray-900">Naar Facturen</Link>
-        </p>
+        <div className="mt-3 flex items-center gap-2 text-xs text-gray-500">
+          <span>{achter.length} {achter.length === 1 ? 'factuur' : 'facturen'} van voorbije maanden ({e0(achter.reduce((t, f) => t + f.bedrag, 0))}) tellen niet mee</span>
+          <Info><p>Ze staan nog bij Te factureren, maar een maand die voorbij is telt enkel wat gefactureerd is.</p><p><Link href="/admin/invoices">Naar Facturen</Link></p></Info>
+        </div>
       )}
     </Kaart>
   )
@@ -193,13 +190,14 @@ function TeFactureren({ c, open }: { c: Ctx; open: PlanFactuur[] }) {
 function Potentieel({ c, lijst, totaal }: { c: Ctx; lijst: PotentieelContract[]; totaal: number }) {
   const klantVan = (p: PotentieelContract) => p.klant || c.data.klanten[p.client_id ?? ''] || 'Zonder klant'
   return (
-    <Kaart titel="Potentiële opdrachten" sub="Contracten die verstuurd zijn maar nog niet getekend. Zo veel kunnen we factureren als ze getekend worden; het telt niet mee in de omzet of de winst. Na het tekenen komen de facturen vanzelf bij Nog te factureren.">
-      <div className="mb-3">
-        <div className="text-[11px] text-gray-500">Als alles getekend wordt</div>
-        <div className="text-3xl sm:text-4xl font-bold tabular-nums">{e0(totaal)}</div>
-        <div className="text-xs text-gray-500 mt-0.5">{lijst.length} {lijst.length === 1 ? 'contract' : 'contracten'}, excl. btw</div>
-      </div>
-      {lijst.length === 0 ? <p className="text-sm text-gray-500 py-4">Geen verstuurde contracten die nog op een handtekening wachten{c.maand ? ' met een factuur in deze maand' : ''}.</p> : (
+    <Kaart titel="Potentiële opdrachten" sub={periodeNaam(c)}
+      info={<>
+        <p>Contracten die verstuurd zijn maar nog niet getekend: zo veel kunnen we factureren als ze getekend worden. Het telt niet mee in de omzet of de winst.</p>
+        <p>De facturen zijn gerekend alsof het contract vandaag getekend wordt, uit de gegevens van het contract (start, frequentie, aantal, bedrag). Na het tekenen komen ze vanzelf bij Nog te factureren.</p>
+        <p>Verlopen tekenlinks en contracten die we zelf tekenen staan er niet bij.</p>
+      </>}>
+      <Groot label="Als alles getekend wordt" cijfer={e0(totaal)} voet={`${lijst.length} ${lijst.length === 1 ? 'contract' : 'contracten'}, excl. btw`} />
+      {lijst.length === 0 ? <p className="text-sm text-gray-500 py-4">Geen contracten die op een handtekening wachten{c.maand ? ' met een factuur in deze maand' : ''}.</p> : (
         <div className="space-y-3">
           {lijst.map((p) => {
             const bedrag = p.facturen.length ? p.facturen.reduce((t, f) => t + f.bedrag, 0) : p.waarde
@@ -208,12 +206,16 @@ function Potentieel({ c, lijst, totaal }: { c: Ctx; lijst: PotentieelContract[];
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="font-medium text-sm truncate">{klantVan(p)}</div>
-                    <div className="text-xs text-gray-500 truncate">{p.titel}{p.verstuurd ? ` · verstuurd ${datumKort(p.verstuurd)}` : ''}{p.geopend ? ` · door klant geopend ${datumKort(p.geopend)}` : ' · nog niet geopend'}</div>
+                    <div className="text-xs text-gray-500 truncate">{p.titel}</div>
+                    <div className="mt-1 flex flex-wrap gap-1.5">
+                      {p.verstuurd && <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-600">Verstuurd {datumKort(p.verstuurd)}</span>}
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${p.geopend ? 'bg-blue-100 text-blue-800' : 'bg-gray-100 text-gray-500'}`}>{p.geopend ? `Geopend ${datumKort(p.geopend)}` : 'Nog niet geopend'}</span>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <div className="text-right">
                       <div className="tabular-nums font-semibold">{bedrag !== null ? e2(bedrag) : '—'}</div>
-                      <div className="text-[11px] text-gray-400">{bedrag === null ? 'waarde ontbreekt' : p.waardeIsVoorstel ? 'waarde volgens het contract (voorstel)' : 'excl. btw'}</div>
+                      <div className="text-[11px] text-gray-400">{bedrag === null ? 'waarde ontbreekt' : p.waardeIsVoorstel ? 'voorstel' : 'excl. btw'}</div>
                     </div>
                     <Link href={`/admin/contracts/${p.id}`} className="text-gray-400 hover:text-gray-900" aria-label="Contract openen"><FileSignature className="h-4 w-4" /></Link>
                   </div>
@@ -229,14 +231,13 @@ function Potentieel({ c, lijst, totaal }: { c: Ctx; lijst: PotentieelContract[];
                     ))}
                   </div>
                 ) : (
-                  <p className="text-[11px] text-gray-500 mt-1.5">Nog niet over facturen te verdelen: in het contract staan geen frequentie of looptijd. Na het tekenen leest de app het contract en plant de facturen.</p>
+                  <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-gray-500">Nog geen facturen te plannen<Info><p>In het contract staan geen frequentie of looptijd. Na het tekenen leest de app het contract en plant ze de facturen.</p></Info></div>
                 )}
               </div>
             )
           })}
         </div>
       )}
-      <p className="text-[11px] text-gray-500 mt-3">De facturen zijn gerekend alsof het contract vandaag getekend wordt, uit de gegevens van het contract (start, frequentie, aantal, bedrag). Verlopen tekenlinks en contracten die we zelf tekenen staan er niet bij.</p>
     </Kaart>
   )
 }
@@ -272,22 +273,15 @@ function Gefactureerd({ c }: { c: Ctx }) {
 
   let totaal = 0
   return (
-    <Kaart titel="Gefactureerd, factuur per factuur" sub={periodeNaam(c)}
+    <Kaart titel="Gefactureerd" sub={periodeNaam(c)}
+      info={start ? <>
+        <p>Vanaf {start} (de eerste factuur via Peppol) telt wat uit de app vertrok. Wat daarvoor uit de oude boekhouding kwam, voer je hier zelf in.</p>
+        {c.data.uitgesloten.aantal > 0 && <p>In de app staan daarvan nog {c.data.uitgesloten.aantal} facturen ({e0(c.data.uitgesloten.bedrag)}); die tellen niet mee.</p>}
+        <p>Excl. btw. Onder elke factuur staat wat het samen al is.</p>
+      </> : <p>Excl. btw. Onder elke factuur staat wat het samen al is.</p>}
       rechts={!nieuw && <button type="button" onClick={() => { setNieuw(true); setBewerk(null) }} className="btn-primary inline-flex items-center gap-1.5"><Plus className="h-4 w-4" />Factuur toevoegen</button>}>
-      {start && (
-        <p className="text-sm text-gray-600 mb-3">
-          Vanaf {start} (de eerste factuur via Peppol) telt wat uit de app vertrok. Wat daarvoor uit de oude boekhouding kwam, voer je hier zelf in.
-          {c.data.uitgesloten.aantal > 0 && <span className="text-gray-500"> In de app staan daarvan nog {c.data.uitgesloten.aantal} facturen ({e0(c.data.uitgesloten.bedrag)}); die tellen niet mee.</span>}
-        </p>
-      )}
-
-      <div className="flex items-end justify-between gap-4 flex-wrap mb-3">
-        <div>
-          <div className="text-[11px] text-gray-500">Omzet, gefactureerd</div>
-          <div className={`text-3xl sm:text-4xl font-bold tabular-nums ${zelf + app + kantoor > 0 ? 'text-green-700' : ''}`}>{e0(zelf + app + kantoor)}</div>
-          <div className="text-xs text-gray-500 mt-0.5 tabular-nums">{e0(zelf)} zelf ingevoerd · {e0(app)} uit de app{kantoor > 0 ? ` · ${e0(kantoor)} Kantoor` : ''}</div>
-        </div>
-      </div>
+      <Groot label="Omzet, gefactureerd" cijfer={e0(zelf + app + kantoor)} groen={zelf + app + kantoor > 0}
+        voet={`${e0(zelf)} zelf ingevoerd · ${e0(app)} uit de app${kantoor > 0 ? ` · ${e0(kantoor)} Kantoor` : ''}`} />
 
       {nieuw && <div className="mb-3"><Formulier id={null} begin={c.maand ? { ...LEEG, factuurdatum: '' } : LEEG} klanten={klanten} onKlaar={() => setNieuw(false)} /></div>}
 
@@ -322,5 +316,16 @@ function Gefactureerd({ c }: { c: Ctx }) {
       )}
       {kantoor > 0 && <p className="text-xs text-gray-500 mt-2">Plus {e0(kantoor)} uit samenwerkingen in het Kantoor.</p>}
     </Kaart>
+  )
+}
+
+/** Het grote cijfer bovenaan een lijst. */
+function Groot({ label, cijfer, voet, groen }: { label: string; cijfer: string; voet?: string; groen?: boolean }) {
+  return (
+    <div className="mb-4">
+      <div className="label-mono">{label}</div>
+      <div className={`text-3xl sm:text-[36px] leading-none font-bold tracking-tight tabular-nums mt-2 ${groen ? 'text-green-700' : 'text-gray-900'}`}>{cijfer}</div>
+      {voet && <div className="text-xs text-gray-500 mt-1.5 tabular-nums">{voet}</div>}
+    </div>
   )
 }

@@ -6,7 +6,7 @@ import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { ROUTE_LABEL, uitkeren, type UitkeerRoute } from '@/lib/financieel/planning/belgie'
 import { VENNOTEN, simuleer, besteSimulatie, type Advies as AdviesData, type SimRoute, type SimUitkomst, type VennootKey } from '@/lib/financieel/planning/model'
-import { Kaart, Rij, e0, pct } from './gedeeld'
+import { Info, Kaart, Rij, e0, pct } from './gedeeld'
 import { vvprVanafLabel, type Ctx } from './opbouw'
 
 const INP = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/15'
@@ -30,7 +30,7 @@ export function Advies({ adv, c }: { adv: AdviesData; c: Ctx }) {
         <div className="flex items-start gap-2.5">
           <span className="icoon-chip"><Lightbulb className="h-4 w-4" /></span>
           <div className="min-w-0 space-y-2">
-            <h2 className="font-semibold">Wat levert het meest op?</h2>
+            <div className="flex items-center gap-2"><h2 className="font-semibold">Wat levert het meest op?</h2><Info titel="Advies"><p>Een berekening op de cijfers in de app en de Belgische regels, geen fiscaal advies. Leg een beslissing over loon en dividend altijd eerst voor aan de boekhouder.</p></Info></div>
             <ul className="space-y-2 text-sm text-gray-800">{adv.zinnen.map((z) => <li key={z} className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 rounded-full bg-gray-900 shrink-0" />{z}</li>)}</ul>
           </div>
         </div>
@@ -38,24 +38,31 @@ export function Advies({ adv, c }: { adv: AdviesData; c: Ctx }) {
 
       <Rekenmodule c={c} beginRoute={adv.besteRoute} />
 
-      <Kaart titel="Van € 100 winst blijft privé over" sub={`Rond het loon dat jullie nu krijgen, ${plan.venb.kmo.kmo ? 'met het verlaagd tarief' : 'met het normale tarief'} in de vennootschapsbelasting`}>
+      <Kaart titel="Van € 100 winst blijft privé over"
+        info={<>
+          <p>Rond het loon dat jullie nu krijgen, {plan.venb.kmo.kmo ? 'met het verlaagd tarief' : 'met het normale tarief'} in de vennootschapsbelasting.</p>
+          <p>Loon: wat een extra euro bruto oplevert na sociale bijdragen en personenbelasting. Dividend: na vennootschapsbelasting en de belasting bij het uitkeren. Een liquidatiereserve keer je pas na 3 jaar voordelig uit.</p>
+        </>}>
         <div className="space-y-2.5">
           {balken.map((b) => (
             <div key={b.label}>
               <div className="flex justify-between text-sm mb-1"><span>{b.label}</span><span className="font-semibold tabular-nums">{e0(b.v * 100)}</span></div>
-              <div className="h-2.5 rounded-full bg-gray-100 overflow-hidden"><div className="h-full rounded-full bg-gray-900" style={{ width: `${(b.v / max) * 100}%` }} /></div>
+              <div className="h-2.5 rounded-full bg-gray-100 overflow-hidden"><div className={`h-full rounded-full ${b.v === max ? 'bg-green-600' : 'bg-gray-900'}`} style={{ width: `${(b.v / max) * 100}%` }} /></div>
             </div>
           ))}
         </div>
-        <p className="text-[11px] text-gray-500 mt-3">Loon: wat een extra euro bruto oplevert na sociale bijdragen en personenbelasting. Dividend: na vennootschapsbelasting en de belasting bij het uitkeren. Een liquidatiereserve keer je pas na 3 jaar voordelig uit.</p>
       </Kaart>
 
-      <Kaart titel="Scenario's: meer loon of meer dividend" sub={`Met de winst vóór lonen van boekjaar ${plan.jaar} (${e0(plan.winst + plan.loonkost)}): elk nettoloon voor de drie vennoten, de rest na belasting uitgekeerd`}>
+      <Kaart titel="Meer loon of meer dividend" sub={`${e0(plan.winst + plan.loonkost)} winst vóór lonen`}
+        info={<>
+          <p>Met de winst vóór lonen van boekjaar {plan.jaar}: elk nettoloon voor de drie vennoten, de rest na belasting uitgekeerd.</p>
+          <p>Privé = netto loon over het jaar plus een derde van de winst na belasting, uitgekeerd als {ROUTE_LABEL[adv.besteRoute].toLowerCase()} (tarief van dit boekjaar). Wie liever spaart in de BV, laat de winst staan: dan betaal je enkel de vennootschapsbelasting tot je uitkeert.</p>
+        </>}>
         <div className="overflow-x-auto">
           <table className="w-full text-sm min-w-[720px]">
             <thead><tr>
-              <th className="table-th">Netto per maand</th><th className="table-th text-right">Kost BV per jaar</th><th className="table-th text-right">Winst vóór belasting</th><th className="table-th text-right">Vennootschapsbelasting</th>
-              <th className="table-th text-right">Privé per vennoot per jaar</th><th className="table-th text-right">Naar de staat</th>
+              <th className="table-th">Netto per maand</th><th className="table-th text-right">Kost BV</th><th className="table-th text-right">Winst vóór bel.</th><th className="table-th text-right">Venn.belasting</th>
+              <th className="table-th text-right">Privé per vennoot</th><th className="table-th text-right">Naar de staat</th>
             </tr></thead>
             <tbody>
               {adv.scenarios.map((s, i) => {
@@ -74,10 +81,8 @@ export function Advies({ adv, c }: { adv: AdviesData; c: Ctx }) {
             </tbody>
           </table>
         </div>
-        <p className="text-[11px] text-gray-500 mt-2">Privé = netto loon over het jaar plus een derde van de winst na belasting, uitgekeerd als {ROUTE_LABEL[adv.besteRoute].toLowerCase()} (tarief van dit boekjaar). Wie liever spaart in de BV, laat de winst staan: dan betaal je enkel de vennootschapsbelasting tot je uitkeert.</p>
       </Kaart>
 
-      <p className="text-[11px] text-gray-500">Een berekening op de cijfers in de app en de Belgische regels, geen fiscaal advies. Leg een beslissing over loon en dividend altijd eerst voor aan de boekhouder.</p>
     </div>
   )
 }
@@ -121,9 +126,9 @@ function Rekenmodule({ c, beginRoute }: { c: Ctx; beginRoute: UitkeerRoute }) {
     <section className="card-base">
       <div className="flex items-start gap-2.5 mb-4">
         <span className="icoon-chip"><Calculator className="h-4 w-4" /></span>
-        <div className="min-w-0">
-          <h2 className="font-semibold">Rekenmodule: loon of winst uitkeren?</h2>
-          <p className="text-xs text-gray-500 mt-0.5">Vul in wat jullie verwachten. Alles rekent meteen opnieuw; er wordt niets bewaard.</p>
+        <div className="min-w-0 flex items-center gap-2 pt-1.5">
+          <h2 className="font-semibold">Rekenmodule</h2>
+          <Info titel="Rekenmodule"><p>Loon of winst uitkeren? Vul in wat jullie verwachten. Alles rekent meteen opnieuw; er wordt niets bewaard.</p><p>Zonder loon betaal je als zelfstandige toch de minimumbijdrage. Vanaf boekjaar 5 moet minstens één vennoot het minimumloon krijgen, anders 25% vennootschapsbelasting; dat zit in de berekening.</p></Info>
         </div>
       </div>
 
@@ -131,9 +136,8 @@ function Rekenmodule({ c, beginRoute }: { c: Ctx; beginRoute: UitkeerRoute }) {
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-2">
             <div><label className="block text-xs font-medium text-gray-600 mb-1">Omzet per jaar</label><GetalInvoer className={INP} waarde={omzet} min={0} onWaarde={(n) => { setOmzet(n) }} /></div>
-            <div><label className="block text-xs font-medium text-gray-600 mb-1">Winst vóór lonen</label><GetalInvoer className={INP} waarde={winst} min={0} onWaarde={setWinst} /></div>
+            <div><label className="text-xs font-medium text-gray-600 mb-1 flex items-center gap-1.5">Winst vóór lonen<Info><p>Omzet min alle kosten, zonder de lonen van de vennoten{omzet > 0 ? ` (dus ${e0(Math.max(0, omzet - winst))} kosten)` : ''}.</p></Info></label><GetalInvoer className={INP} waarde={winst} min={0} onWaarde={setWinst} /></div>
           </div>
-          <p className="text-[11px] text-gray-500 -mt-1">Winst vóór lonen = omzet min alle kosten, zonder de lonen van de vennoten{omzet > 0 ? ` (dus ${e0(Math.max(0, omzet - winst))} kosten)` : ''}.</p>
 
           <div>
             <label className="block text-xs font-medium text-gray-600 mb-1">Netto loon per maand, per vennoot</label>
@@ -172,14 +176,13 @@ function Rekenmodule({ c, beginRoute }: { c: Ctx; beginRoute: UitkeerRoute }) {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Rekenen voor boekjaar</label>
+            <label className="text-xs font-medium text-gray-600 mb-1 flex items-center gap-1.5">Rekenen voor boekjaar<Info><p>Bepaalt het tarief van VVPR-bis (18% vanaf het 3e boekjaar na de inbreng) en of het minimumloon voor 20% al geldt (vanaf boekjaar 5).</p></Info></label>
             <select className={INP} value={bjNr} onChange={(e) => setBjNr(Number(e.target.value))}>
               {Array.from({ length: Math.max(6, data.boekjaren.length) }, (_, i) => i + 1).map((nr) => {
                 const b = data.boekjaren.find((x) => x.nr === nr)
                 return <option key={nr} value={nr}>Boekjaar {b?.label ?? data.boekjaren[0].label + nr - 1} ({nr === 1 ? 'eerste' : `${nr}e`} van de BV)</option>
               })}
             </select>
-            <p className="text-[11px] text-gray-500 mt-1">Bepaalt het tarief van VVPR-bis (18% vanaf het 3e boekjaar na de inbreng) en of het minimumloon voor 20% al geldt (vanaf boekjaar 5).</p>
           </div>
         </div>
 
@@ -206,7 +209,7 @@ function Rekenmodule({ c, beginRoute }: { c: Ctx; beginRoute: UitkeerRoute }) {
 
           <div className="overflow-x-auto">
             <table className="w-full text-sm min-w-[520px]">
-              <thead><tr><th className="table-th">Met {e0(netto)} netto loon, de rest via</th><th className="table-th text-right">Privé per vennoot</th><th className="table-th text-right">Belastingen en bijdragen</th><th className="table-th text-right">In de BV</th></tr></thead>
+              <thead><tr><th className="table-th">{e0(netto)} loon, de rest via</th><th className="table-th text-right">Privé per vennoot</th><th className="table-th text-right">Belastingen</th><th className="table-th text-right">In de BV</th></tr></thead>
               <tbody>
                 {vergelijk.map((r) => (
                   <tr key={r.key} className={`border-t border-gray-100 ${r.key === route ? 'bg-gray-50 font-semibold' : ''}`}>
@@ -245,20 +248,19 @@ function Uitkomst({ u, mensen, bj }: { u: SimUitkomst; mensen: number; bj: numbe
           <Rij label="Winst vóór lonen" bedrag={e0(winstVoorLonen)} />
           <Rij label={`Lonen (${mensen} × ${e0(u.loon.brutoMaand)} bruto per maand)`} bedrag={e0(u.loonkost)} min />
           <Rij label="Winst vóór vennootschapsbelasting" bedrag={e0(u.winstVoorBelasting)} sterk />
-          <Rij label="Vennootschapsbelasting" sub={u.venb.tariefTekst} bedrag={e0(u.belasting.venb)} min />
+          <Rij label="Vennootschapsbelasting" uitleg={`${u.venb.tariefTekst}.`} bedrag={e0(u.belasting.venb)} min />
           <Rij label="Winst na belasting" bedrag={e0(u.naVenb)} sterk />
-          {u.uitkering ? <Rij label={`Belasting bij uitkeren (${pct(u.uitkering.tarief, 1)})`} sub={u.uitkering.uitleg} bedrag={e0(u.uitkering.belasting)} min /> : <Rij label={`Blijft in de BV (boekjaar ${bj})`} bedrag={e0(u.inBv)} />}
+          {u.uitkering ? <Rij label={`Belasting bij uitkeren (${pct(u.uitkering.tarief, 1)})`} uitleg={u.uitkering.uitleg} bedrag={e0(u.uitkering.belasting)} min /> : <Rij label={`Blijft in de BV (boekjaar ${bj})`} bedrag={e0(u.inBv)} />}
         </div>
         <div>
           {u.perVennoot.map((v) => (
             <Rij key={v.key} label={v.naam} bedrag={e0(v.totaal)}
               sub={[v.loon ? `${e0(v.loon)} netto loon` : null, v.uitkering ? `${e0(v.uitkering)} uit de winst` : null, v.minSociaal ? `− ${e0(v.minSociaal)} minimumbijdrage (zonder loon)` : null].filter(Boolean).join(' · ') || 'niets'} />
           ))}
-          <Rij label="Sociale bijdragen" bedrag={e0(u.belasting.sociaal)} sub="samen, op de lonen" />
-          <Rij label="Personenbelasting" bedrag={e0(u.belasting.pb)} sub="samen, op de lonen" />
+          <Rij label="Sociale bijdragen" bedrag={e0(u.belasting.sociaal)} uitleg="Samen, op de lonen." />
+          <Rij label="Personenbelasting" bedrag={e0(u.belasting.pb)} uitleg="Samen, op de lonen." />
         </div>
       </div>
-      <p className="text-[11px] text-gray-500">Zonder loon betaal je als zelfstandige toch de minimumbijdrage. Vanaf boekjaar 5 moet minstens één vennoot het minimumloon krijgen, anders 25% vennootschapsbelasting; dat zit in de berekening.</p>
     </div>
   )
 }

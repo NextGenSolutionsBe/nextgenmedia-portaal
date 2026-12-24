@@ -93,3 +93,15 @@ test('kostensuggesties: geldige bedragen, en herkennen wat er al staat', () => {
   assert.equal(alToegevoegd(huur, [{ name: 'Huur Corda', category: 'Kantoor & Huur' }]), true)    // woord + categorie
   assert.equal(alToegevoegd(huur, [{ name: 'Huur camera', category: 'Materiaal & Apparatuur' }]), false)
 })
+
+test('lijktVennootLoon: bezoldiging van de vennoten herkend, studenten en andere kosten niet', async () => {
+  const { lijktVennootLoon } = await import('../lib/financieel/planning/detail')
+  const namen = ['Bram', 'Marco', 'Chiara']
+  assert.equal(lijktVennootLoon({ name: 'Bezoldigingen', category: 'Lonen' }, namen), true)
+  assert.equal(lijktVennootLoon({ name: 'Loon Bram', category: 'Lonen' }, namen), true)
+  assert.equal(lijktVennootLoon({ name: 'Zaakvoerdersloon', category: 'Personeel' }, namen), true)
+  assert.equal(lijktVennootLoon({ name: 'Studenten lonen', category: 'Lonen' }, namen), false)
+  assert.equal(lijktVennootLoon({ name: 'Bezoldigingen', category: 'Software & Tools' }, namen), false)
+  assert.equal(lijktVennootLoon({ name: 'Huur kantoor', category: 'Kantoor & Huur' }, namen), false)
+  assert.equal(lijktVennootLoon({ name: 'Werknemer Jonathan', category: 'Lonen' }, namen), false)
+})
