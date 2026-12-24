@@ -69,6 +69,9 @@ export function InstellingenScherm({ data, onBewaard }: { data: Data; onBewaard:
           <h2 className="text-base font-semibold">NextGen Agency BV</h2>
           {regime(inst.bv.btw_regime, (v) => bv('btw_regime', v))}
           <div><span className={veld}>Afsluitdatum boekjaar</span><MaandDag waarde={inst.bv.boekjaar_einde} zet={(v) => bv('boekjaar_einde', v ?? '12-31')} /></div>
+          <label className="block"><span className={veld}>Eerste boekjaar begint op (leeg = de oprichting)</span>
+            <input type="date" value={inst.bv.eerste_boekjaar_start ?? ''} onChange={(e) => bv('eerste_boekjaar_start', e.target.value || null)} className="input-base" />
+          </label>
           <label className="block"><span className={veld}>Eerste boekjaar sluit af op (leeg = de eerste afsluitdatum na de oprichting)</span>
             <input type="date" value={inst.bv.eerste_boekjaar_einde ?? ''} onChange={(e) => bv('eerste_boekjaar_einde', e.target.value || null)} className="input-base" />
           </label>

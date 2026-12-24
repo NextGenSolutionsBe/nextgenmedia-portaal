@@ -1,18 +1,26 @@
 'use client'
 
+import { useState } from 'react'
+import { useRouter } from 'next/navigation'
+import Link from 'next/link'
+import { toast } from 'sonner'
+import { Loader2 } from 'lucide-react'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { VENNOTEN, type PlanInstellingen } from '@/lib/financieel/planning/model'
-import { Kaart } from './gedeeld'
+import type { PlanBasis } from '@/lib/financieel/planning/server'
+import { Kaart, datumLang } from './gedeeld'
 
 const INP = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/15'
 const LBL = 'block text-xs font-medium text-gray-600 mb-1'
 
-export function Instellingen({ inst, setInst }: { inst: PlanInstellingen; setInst: (i: PlanInstellingen) => void }) {
+export function Instellingen({ inst, setInst, data }: { inst: PlanInstellingen; setInst: (i: PlanInstellingen) => void; data: PlanBasis }) {
   const vZet = (k: (typeof VENNOTEN)[number]['key'], veld: 'gemeente_pct' | 'aandeel_pct', v: number) =>
     setInst({ ...inst, vennoten: { ...inst.vennoten, [k]: { ...inst.vennoten[k], [veld]: v } } })
   const aandelen = VENNOTEN.reduce((t, v) => t + inst.vennoten[v.key].aandeel_pct, 0)
   return (
     <div className="grid lg:grid-cols-2 gap-4">
+      <Boekjaar data={data} />
+
       <Kaart titel="Doelen">
         <div className="grid sm:grid-cols-2 gap-3">
           <div><label className={LBL}>Winst per maand na kosten en lonen</label><GetalInvoer className={INP} waarde={inst.doel_winst_maand} min={0} onWaarde={(n) => setInst({ ...inst, doel_winst_maand: n })} /></div>
@@ -32,6 +40,10 @@ export function Instellingen({ inst, setInst }: { inst: PlanInstellingen; setIns
               ))}
             </div>
             <p className="text-[11px] text-gray-500 mt-1">VVPR-bis kan enkel dan. Vraag het na bij de boekhouder.</p></div>
+          <div className="sm:col-span-2"><label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-0.5" checked={inst.vbijdrage_vrij} onChange={(e) => setInst({ ...inst, vbijdrage_vrij: e.target.checked })} />
+            <span>Vrijstelling vennootschapsbijdrage voor de eerste drie jaar is bevestigd door het fonds<span className="block text-[11px] text-gray-500">Zolang dit uit staat, telt de vennootschapsbijdrage als kost.</span></span>
+          </label></div>
         </div>
       </Kaart>
 
@@ -48,5 +60,46 @@ export function Instellingen({ inst, setInst }: { inst: PlanInstellingen; setIns
         </div>
       </Kaart>
     </div>
+  )
+}
+
+/**
+ * Het boekjaar staat in Boekhouding & Fiscaal (één plek): wat je hier bewaart,
+ * zet daar het boekjaar en de fiscale deadlines volgen mee.
+ */
+function Boekjaar({ data }: { data: PlanBasis }) {
+  const router = useRouter()
+  const eerste = data.boekjaren[0]
+  const [start, setStart] = useState(eerste?.start ?? '')
+  const [einde, setEinde] = useState(eerste?.einde ?? '')
+  const [bezig, setBezig] = useState(false)
+  const gewijzigd = start !== eerste?.start || einde !== eerste?.einde
+  const bewaar = async () => {
+    if (!start || !einde || start >= einde) { toast.error('Kies een begin vóór het einde.'); return }
+    setBezig(true)
+    try {
+      const r = await fetch('/api/admin/financiele-planning', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'boekjaar', eerste_start: start, eerste_einde: einde, einde: einde.slice(5) }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(j.error || 'Bewaren mislukt')
+      toast.success('Boekjaar bewaard. Ook de fiscale taken volgen het nieuwe boekjaar.')
+      router.push(`/admin/financiele-planning?tab=instellingen`); router.refresh()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
+  }
+  return (
+    <Kaart titel="Boekjaar" sub="Het boekjaar heet naar het jaar waarin het afsluit. Alles telt vanaf de eerste dag van het boekjaar.">
+      <div className="grid sm:grid-cols-2 gap-3">
+        <div><label className={LBL}>Eerste boekjaar begint op</label><input type="date" className={INP} value={start} onChange={(e) => setStart(e.target.value)} /></div>
+        <div><label className={LBL}>Eerste boekjaar sluit af op</label><input type="date" className={INP} value={einde} onChange={(e) => setEinde(e.target.value)} /></div>
+      </div>
+      <ul className="mt-3 space-y-1 text-sm">
+        {data.boekjaren.slice(0, 4).map((b) => (
+          <li key={b.label} className="flex justify-between gap-3"><span className="font-medium">Boekjaar {b.label}{b.nr === 1 ? ' (eerste)' : ''}</span><span className="text-gray-600 tabular-nums">{datumLang(b.start)} tot {datumLang(b.einde)}</span></li>
+        ))}
+      </ul>
+      <div className="mt-3 flex items-center gap-3 flex-wrap">
+        <button type="button" onClick={bewaar} disabled={!gewijzigd || bezig} className="btn-primary text-sm disabled:opacity-40">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Boekjaar bewaren</button>
+        <span className="text-[11px] text-gray-500">Zelfde instelling als in <Link href="/admin/fiscaal?tab=instellingen" className="underline">Boekhouding & Fiscaal</Link>. Elk volgend boekjaar loopt twaalf maanden verder.</span>
+      </div>
+    </Kaart>
   )
 }

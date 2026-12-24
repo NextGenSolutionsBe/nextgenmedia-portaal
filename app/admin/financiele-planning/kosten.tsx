@@ -1,42 +1,55 @@
 'use client'
 
+import { useState } from 'react'
 import { CostForm } from '@/app/admin/revenue/cost-form'
 import { CostTable, type Cost } from '@/app/admin/revenue/cost-table'
-import type { CostEntry } from '@/lib/finance'
-import type { JaarPlan } from '@/lib/financieel/planning/model'
-import type { KostCategorie } from '@/lib/financieel/planning/server'
-import { Kaart, Tegel, e0, pct } from './gedeeld'
+import { kostenPosten, perCategorie } from '@/lib/financieel/planning/detail'
+import { Kaart, Tegel, e0, pct, maandKort } from './gedeeld'
+import { OpbouwPaneel, periodeMaanden, periodeNaam, type Ctx } from './opbouw'
 
 /**
  * Kosten: dezelfde kosten als Financiën → Kosten (cost_entries), hier om de
  * vaste maandkosten bij te houden. Met de lonen van de vennoten erbij, zodat je
- * ziet wat een maand echt kost.
+ * ziet wat een maand echt kost. Met een maand gekozen: enkel die maand.
  */
-export function Kosten({ plan, costs, door, perCategorie, lopend }: {
-  plan: JaarPlan; costs: CostEntry[]; door: Record<string, string>; perCategorie: KostCategorie[]
-  /** De maand waarin we nu zitten (of de laatste/eerste van het jaar). */
-  lopend: string
-}) {
+export function Kosten({ c }: { c: Ctx }) {
+  const { plan, data } = c
+  const ms = periodeMaanden(c)
+  const lopend = c.maand ?? (data.boekjaar.maanden.includes(data.vandaag.slice(0, 7)) ? data.vandaag.slice(0, 7) : data.boekjaar.maanden[0])
   const m = plan.maanden.find((x) => x.maand === lopend) ?? plan.maanden[0]
   const vastNu = m.vasteKosten + m.andereKosten
   const maandTotaal = vastNu + m.loonkost
+  const [open, setOpen] = useState(false)
+
+  const posten = kostenPosten(data.costs, ms.map((x) => x.maand))
+  const set = new Set(ms.map((x) => x.maand))
+  const bijFacturen = data.factuurKosten.filter((r) => set.has(r.maand)).reduce((t, r) => t + r.bedrag, 0)
+  const kantoor = ms.reduce((t, x) => t + (data.kantoorKost[x.maand] ?? 0), 0)
+  const setters = ms.reduce((t, x) => t + (data.setters[x.maand] ?? 0), 0)
+  const vbijdrage = ms.reduce((t, x) => t + x.vbijdrage, 0)
+  const loonkost = ms.reduce((t, x) => t + x.loonkost, 0)
   const rijen = [
-    ...perCategorie.map((c) => ({ label: c.categorie, terugkerend: c.terugkerend, eenmalig: c.eenmalig })),
-    { label: 'Lonen vennoten (kost BV)', terugkerend: plan.loonkost, eenmalig: 0 },
+    ...perCategorie(posten).map((k) => ({ label: k.categorie, terugkerend: k.terugkerend, eenmalig: k.eenmalig })),
+    { label: 'Interne kosten bij facturen', terugkerend: 0, eenmalig: bijFacturen },
+    { label: 'Kantoor', terugkerend: kantoor, eenmalig: 0 },
+    { label: 'Appointment setters', terugkerend: 0, eenmalig: setters },
+    { label: 'Vennootschapsbijdrage', terugkerend: 0, eenmalig: vbijdrage },
+    { label: 'Lonen vennoten (kost BV)', terugkerend: loonkost, eenmalig: 0 },
   ].filter((r) => r.terugkerend + r.eenmalig > 0).sort((a, b) => (b.terugkerend + b.eenmalig) - (a.terugkerend + a.eenmalig))
   const totaal = rijen.reduce((t, r) => t + r.terugkerend + r.eenmalig, 0)
 
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Tegel titel="Vaste kosten per maand" periode={lopend} cijfer={e0(vastNu)} sub="abonnementen, huur, software, verzekering …" />
-        <Tegel titel="Lonen vennoten per maand" periode={lopend} cijfer={e0(m.loonkost)} sub="wat de nettolonen de BV kosten" />
-        <Tegel titel="Wat een maand kost" periode={lopend} cijfer={e0(maandTotaal)} sub="vaste kosten + lonen, zonder kosten per factuur" />
-        <Tegel titel="Kosten in het jaar" periode={String(plan.jaar)} cijfer={e0(plan.kosten + plan.loonkost)} sub={`${e0(plan.interneKosten)} daarvan bij facturen`} />
+        <Tegel titel="Vaste kosten per maand" periode={maandKort(lopend)} cijfer={e0(vastNu)} sub="abonnementen, huur, software, verzekering …" />
+        <Tegel titel="Lonen vennoten per maand" periode={maandKort(lopend)} cijfer={e0(m.loonkost)} sub="wat de nettolonen de BV kosten" />
+        <Tegel titel="Wat een maand kost" periode={maandKort(lopend)} cijfer={e0(maandTotaal)} sub="vaste kosten + lonen, zonder kosten per factuur" />
+        <Tegel titel={c.maand ? 'Kosten in de maand' : 'Kosten in het boekjaar'} periode={c.maand ? maandKort(c.maand) : String(plan.jaar)} cijfer={e0(totaal)} sub="met de lonen, klik voor de opbouw" onClick={() => setOpen((x) => !x)} actief={open} />
       </div>
+      {(open || c.maand) && <OpbouwPaneel soort="kosten" c={c} sluit={c.maand ? undefined : () => setOpen(false)} />}
 
-      <Kaart titel={`Kosten per soort in ${plan.jaar}`} sub="Terugkerend en eenmalig, excl. btw">
-        {rijen.length === 0 ? <p className="text-sm text-gray-500">Nog geen kosten voor dit jaar.</p> : (
+      <Kaart titel={`Kosten per soort, ${periodeNaam(c)}`} sub="Terugkerend en eenmalig, excl. btw">
+        {rijen.length === 0 ? <p className="text-sm text-gray-500">Nog geen kosten in deze periode.</p> : (
           <div className="space-y-2.5">
             {rijen.map((r) => {
               const v = r.terugkerend + r.eenmalig
@@ -57,7 +70,7 @@ export function Kosten({ plan, costs, door, perCategorie, lopend }: {
 
       <Kaart titel="Vaste en eenmalige kosten" sub="Werknemers, software en licenties, boekhouder, verzekeringen, kantoor, brandstof … Dezelfde lijst als Financiën → Kosten. De lonen van de vennoten zet je bij Lonen."
         rechts={<CostForm />}>
-        <CostTable costs={costs as unknown as Cost[]} year={plan.jaar} door={door} />
+        <CostTable costs={data.costs as unknown as Cost[]} year={Number(lopend.slice(0, 4))} door={data.door} />
       </Kaart>
     </div>
   )

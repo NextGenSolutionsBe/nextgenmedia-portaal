@@ -32,6 +32,8 @@ export type PlanInstellingen = {
   beheerskost_pct: number
   /** Aandelen uitgegeven tegen inbreng in geld (voorwaarde voor VVPR-bis)? null = nog na te vragen. */
   vvpr_bis: boolean | null
+  /** Vrijstelling vennootschapsbijdrage voor de eerste drie jaar bevestigd door het fonds? Zolang niet: ze telt als kost. */
+  vbijdrage_vrij: boolean
 }
 
 export const STANDAARD_PLAN: PlanInstellingen = {
@@ -44,6 +46,7 @@ export const STANDAARD_PLAN: PlanInstellingen = {
   },
   beheerskost_pct: 0.0305,
   vvpr_bis: null,
+  vbijdrage_vrij: false,
 }
 
 const isMaand = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v)
@@ -61,6 +64,7 @@ export function leesPlan(ruw: unknown): PlanInstellingen {
   uit.doel_netto_vennoot = getal(r.doel_netto_vennoot, 0, 1_000_000) ?? uit.doel_netto_vennoot
   uit.beheerskost_pct = getal(r.beheerskost_pct, 0, 0.1) ?? uit.beheerskost_pct
   uit.vvpr_bis = typeof r.vvpr_bis === 'boolean' ? r.vvpr_bis : null
+  uit.vbijdrage_vrij = r.vbijdrage_vrij === true
   const vs = (r.vennoten && typeof r.vennoten === 'object' ? r.vennoten : {}) as Record<string, Record<string, unknown>>
   for (const v of VENNOTEN) {
     const x = vs[v.key]
@@ -121,8 +125,14 @@ export type MaandBasis = {
 
 export type LoonMaand = { key: VennootKey; netto: number; kost: number }
 
+/** Vennootschapsbijdrage van een bijdragejaar, met de maand waarin ze betaald moet zijn. */
+export type Vbijdrage = { jaar: number; dag: string; bedrag: number; vrijAangevraagd: boolean }
+export type VbijdrageInPlan = Vbijdrage & { telt: boolean }
+
 export type PlanMaand = MaandBasis & {
   omzet: number
+  /** Vennootschapsbijdrage die in deze maand betaald moet zijn (zit in kosten). */
+  vbijdrage: number
   kosten: number
   lonen: LoonMaand[]
   loonkost: number
@@ -134,7 +144,7 @@ export type PlanMaand = MaandBasis & {
   voorbij: boolean
 }
 
-export type Kwartaal = { q: number; verkoop: number; verkoopTeFactureren: number; aftrekbaar: number; teBetalen: number; betalenOp: string }
+export type Kwartaal = { q: number; jaar: number; verkoop: number; verkoopTeFactureren: number; aftrekbaar: number; teBetalen: number; betalenOp: string }
 
 export type VennootJaar = { key: VennootKey; naam: string; brutoJaar: number; loon: LoonUitkomst; nettoMaandNu: number }
 
@@ -143,6 +153,7 @@ export type JaarPlan = {
   maanden: PlanMaand[]
   omzet: number; omzetGefactureerd: number; omzetTeFactureren: number
   interneKosten: number; vasteKosten: number; eenmaligeKosten: number; andereKosten: number
+  vbijdrage: number; vbijdragen: VbijdrageInPlan[]
   kosten: number; loonkost: number
   winst: number
   venb: VenbUitkomst
@@ -157,7 +168,21 @@ const som = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((t, x) => t + f(x), 
 /** De btw van een kwartaal betaal je ten laatste de 25ste van de maand na het kwartaal. */
 const btwDag = (jaar: number, q: number) => (q === 4 ? `${jaar + 1}-01-25` : `${jaar}-${String(q * 3 + 1).padStart(2, '0')}-25`)
 
-export function planJaar(jaar: number, basis: MaandBasis[], inst: PlanInstellingen, p: FiscaleParams, opts: { boekjaarNr: number; vandaag: string; vvprNaInbreng?: number }): JaarPlan {
+export type PlanOpties = {
+  boekjaarNr: number
+  vandaag: string
+  vvprNaInbreng?: number
+  /** Parameters van het aanslagjaar voor de vennootschapsbelasting (anders p). */
+  pVenb?: FiscaleParams
+  /** Vennootschapsbijdragen die in het boekjaar vallen. */
+  vbijdragen?: Vbijdrage[]
+}
+
+/**
+ * Het plan van één boekjaar: `jaar` is het boekjaar (genoemd naar het jaar
+ * waarin het afsluit), `basis` de maanden die erin vallen, in volgorde.
+ */
+export function planJaar(jaar: number, basis: MaandBasis[], inst: PlanInstellingen, p: FiscaleParams, opts: PlanOpties): JaarPlan {
   const loonOpts = (k: VennootKey) => ({ gemeentePct: inst.vennoten[k].gemeente_pct, beheerskostPct: inst.beheerskost_pct })
   // Kost per maand van een nettoloon: het jaarloon dat bij dat netto hoort, gedeeld door 12.
   const cache = new Map<string, LoonUitkomst>()
@@ -167,10 +192,14 @@ export function planJaar(jaar: number, basis: MaandBasis[], inst: PlanInstelling
     return cache.get(sleutel)!
   }
   const lopend = opts.vandaag.slice(0, 7)
+  const vbijdragen: VbijdrageInPlan[] = (opts.vbijdragen ?? [])
+    .filter((v) => basis.some((b) => b.maand === v.dag.slice(0, 7)))
+    .map((v) => ({ ...v, telt: !(inst.vbijdrage_vrij && v.vrijAangevraagd) }))
   let cumul = 0
   const maanden: PlanMaand[] = basis.map((b) => {
     const omzet = b.omzetGefactureerd + b.omzetTeFactureren
-    const kosten = b.interneKosten + b.vasteKosten + b.eenmaligeKosten + b.andereKosten
+    const vbijdrage = som(vbijdragen.filter((v) => v.telt && v.dag.slice(0, 7) === b.maand), (v) => v.bedrag)
+    const kosten = b.interneKosten + b.vasteKosten + b.eenmaligeKosten + b.andereKosten + vbijdrage
     const lonen: LoonMaand[] = VENNOTEN.map((v) => {
       const netto = nettoIn(inst.vennoten[v.key].lonen, b.maand)
       return { key: v.key, netto, kost: netto > 0 ? loonVoor(v.key, netto).brutoMaand : 0 }
@@ -178,28 +207,36 @@ export function planJaar(jaar: number, basis: MaandBasis[], inst: PlanInstelling
     const loonkost = som(lonen, (l) => l.kost)
     const winst = omzet - kosten - loonkost
     cumul += winst
-    return { ...b, omzet, kosten, lonen, loonkost, winst, doelGehaald: winst >= inst.doel_winst_maand, cumulatief: cumul, voorbij: b.maand <= lopend }
+    return { ...b, omzet, vbijdrage, kosten, lonen, loonkost, winst, doelGehaald: winst >= inst.doel_winst_maand, cumulatief: cumul, voorbij: b.maand <= lopend }
   })
 
+  const eerste = maanden[0]?.maand ?? `${jaar}-01`
+  const laatste = maanden[maanden.length - 1]?.maand ?? `${jaar}-12`
   const vennoten: VennootJaar[] = VENNOTEN.map((v) => {
     const brutoJaar = som(maanden, (m) => m.lonen.find((l) => l.key === v.key)?.kost ?? 0)
-    return { key: v.key, naam: v.naam, brutoJaar, loon: vanBruto(brutoJaar, p, loonOpts(v.key)), nettoMaandNu: nettoIn(inst.vennoten[v.key].lonen, lopend < `${jaar}-01` ? `${jaar}-01` : lopend > `${jaar}-12` ? `${jaar}-12` : lopend) }
+    return { key: v.key, naam: v.naam, brutoJaar, loon: vanBruto(brutoJaar, p, loonOpts(v.key)), nettoMaandNu: nettoIn(inst.vennoten[v.key].lonen, lopend < eerste ? eerste : lopend > laatste ? laatste : lopend) }
   })
 
   const winst = som(maanden, (m) => m.winst)
-  const venb = vennootschapsbelasting({ boekjaarNr: opts.boekjaarNr, hoogsteBezoldiging: Math.max(0, ...vennoten.map((v) => v.brutoJaar)), winst }, p)
+  const venb = vennootschapsbelasting({ boekjaarNr: opts.boekjaarNr, hoogsteBezoldiging: Math.max(0, ...vennoten.map((v) => v.brutoJaar)), winst }, opts.pVenb ?? p)
 
-  const kwartalen: Kwartaal[] = [1, 2, 3, 4].map((q) => {
-    const ms = maanden.slice((q - 1) * 3, q * 3)
+  // Btw per kalenderkwartaal, ook als het boekjaar niet in januari begint.
+  const perQ = new Map<string, PlanMaand[]>()
+  for (const m of maanden) {
+    const k = `${m.maand.slice(0, 4)}-${Math.ceil(Number(m.maand.slice(5, 7)) / 3)}`
+    perQ.set(k, [...(perQ.get(k) ?? []), m])
+  }
+  const kwartalen: Kwartaal[] = Array.from(perQ.entries()).map(([k, ms]) => {
+    const [qj, q] = k.split('-').map(Number)
     const verkoop = som(ms, (m) => m.btwGefactureerd)
     const verkoopTeFactureren = som(ms, (m) => m.btwTeFactureren)
     const aftrekbaar = som(ms, (m) => m.btwAftrekbaar)
-    return { q, verkoop, verkoopTeFactureren, aftrekbaar, teBetalen: verkoop + verkoopTeFactureren - aftrekbaar, betalenOp: btwDag(jaar, q) }
+    return { q, jaar: qj, verkoop, verkoopTeFactureren, aftrekbaar, teBetalen: verkoop + verkoopTeFactureren - aftrekbaar, betalenOp: btwDag(qj, q) }
   })
 
   const voorbij = maanden.filter((m) => m.voorbij)
   const rest = maanden.filter((m) => !m.voorbij)
-  const doelJaar = inst.doel_winst_maand * 12
+  const doelJaar = inst.doel_winst_maand * maanden.length
   const nogNodig = doelJaar - som(voorbij, (m) => m.winst)
   const doel = {
     perMaand: inst.doel_winst_maand,
@@ -222,6 +259,7 @@ export function planJaar(jaar: number, basis: MaandBasis[], inst: PlanInstelling
     jaar, maanden,
     omzet: som(maanden, (m) => m.omzet), omzetGefactureerd: som(maanden, (m) => m.omzetGefactureerd), omzetTeFactureren: som(maanden, (m) => m.omzetTeFactureren),
     interneKosten: som(maanden, (m) => m.interneKosten), vasteKosten: som(maanden, (m) => m.vasteKosten), eenmaligeKosten: som(maanden, (m) => m.eenmaligeKosten), andereKosten: som(maanden, (m) => m.andereKosten),
+    vbijdrage: som(maanden, (m) => m.vbijdrage), vbijdragen,
     kosten: som(maanden, (m) => m.kosten), loonkost: som(maanden, (m) => m.loonkost),
     winst, venb, vennoten, kwartalen, doel, uitkeren: uit,
   }
@@ -244,12 +282,13 @@ export type Advies = {
   zinnen: string[]
 }
 
-export function advies(plan: JaarPlan, inst: PlanInstellingen, p: FiscaleParams, opts: { boekjaarNr: number; vvprNaInbreng?: number }): Advies {
+export function advies(plan: JaarPlan, inst: PlanInstellingen, p: FiscaleParams, opts: { boekjaarNr: number; vvprNaInbreng?: number; pVenb?: FiscaleParams; vvprVanafLabel?: number | null }): Advies {
   const n = VENNOTEN.length
+  const pv = opts.pVenb ?? p
   const winstVoorLonen = plan.winst + plan.loonkost
   const gem = (k: VennootKey) => ({ gemeentePct: inst.vennoten[k].gemeente_pct, beheerskostPct: inst.beheerskost_pct })
   const o = gem('bram')
-  const venbPct = plan.venb.kmo.kmo ? p.venb.kmo_pct : p.venb.normaal_pct
+  const venbPct = plan.venb.kmo.kmo ? pv.venb.kmo_pct : pv.venb.normaal_pct
   const perEuro = {
     loon: marginaalLoon(Math.max(...plan.vennoten.map((v) => v.brutoJaar), 0), p, o),
     dividend: nettoPerEuroDividend('dividend', venbPct, p),
@@ -285,12 +324,161 @@ export function advies(plan: JaarPlan, inst: PlanInstellingen, p: FiscaleParams,
   zinnen.push(doelLoon.draagbaar
     ? `${e(inst.doel_netto_vennoot)} netto per maand voor elk van jullie kost de BV ${e(doelLoonUit.bruto / 12)} per persoon per maand, samen ${e(kostDrieJaar)} per jaar. De winst van dit jaar draagt dat.`
     : `${e(inst.doel_netto_vennoot)} netto per maand voor elk van jullie kost de BV ${e(doelLoonUit.bruto / 12)} per persoon per maand, samen ${e(kostDrieJaar)} per jaar. Daarvoor is de winst vóór lonen van dit jaar (${e(winstVoorLonen)}) nog te klein.`)
-  if (!plan.venb.kmo.kmo || opts.boekjaarNr >= p.venb.start_vrijstelling_boekjaren) {
-    zinnen.push(`Vanaf boekjaar ${p.venb.start_vrijstelling_boekjaren + 1} moet minstens één vennoot ${e(p.venb.min_bezoldiging)} bruto per jaar krijgen (of minstens de winst), anders betaalt de BV ${Math.round(p.venb.normaal_pct * 100)}% in plaats van ${Math.round(p.venb.kmo_pct * 100)}%.`)
+  if (!plan.venb.kmo.kmo || opts.boekjaarNr >= pv.venb.start_vrijstelling_boekjaren) {
+    zinnen.push(`Vanaf boekjaar ${pv.venb.start_vrijstelling_boekjaren + 1} van de BV moet minstens één vennoot ${e(pv.venb.min_bezoldiging)} bruto per jaar krijgen (of minstens de winst), anders betaalt de BV ${Math.round(pv.venb.normaal_pct * 100)}% in plaats van ${Math.round(pv.venb.kmo_pct * 100)}%.`)
   } else {
-    zinnen.push(`De BV zit in boekjaar ${opts.boekjaarNr}: tot en met boekjaar ${p.venb.start_vrijstelling_boekjaren} geldt het verlaagde tarief zonder minimumloon. Daarna moet minstens één vennoot ${e(p.venb.min_bezoldiging)} bruto per jaar krijgen.`)
+    zinnen.push(`Dit is boekjaar ${opts.boekjaarNr} van de BV: tot en met boekjaar ${pv.venb.start_vrijstelling_boekjaren} geldt het verlaagde tarief zonder minimumloon. Daarna moet minstens één vennoot ${e(pv.venb.min_bezoldiging)} bruto per jaar krijgen.`)
+  }
+  const vv = plan.uitkeren.vvpr_bis.later
+  if (vv && inst.vvpr_bis !== false) {
+    zinnen.push(`Met VVPR-bis gaat de belasting op dividend van 30% naar ${Math.round(vv.tarief * 100)}%${opts.vvprVanafLabel ? ` vanaf de winstverdeling van boekjaar ${opts.vvprVanafLabel}` : ''}, ook voor winst die je tot dan in de BV laat staan. Een liquidatiereserve komt ook op ongeveer ${Math.round(plan.uitkeren.liquidatiereserve.tarief * 100)}%, maar je betaalt 10% meteen en wacht 3 jaar per reserve.`)
   }
   zinnen.push(`Een aftrekbare kost van € 1.000 kost de BV netto ${e(1000 * (1 - venbPct))}: je bespaart ${Math.round(venbPct * 100)}% vennootschapsbelasting, maar het geld is wel uitgegeven. Enkel zinvol voor wat je echt nodig hebt.`)
   if (inst.vvpr_bis === null) zinnen.push('VVPR-bis kan enkel als de aandelen uitgegeven zijn tegen een inbreng in geld. Vraag de boekhouder of dat bij de oprichting zo was, en zet het in de instellingen.')
   return { perEuro, besteRoute, omslagBruto, omslagNettoMaand, scenarios, besteScenario, doelLoon, zinnen }
+}
+
+// ── Voorwaarden voor het verlaagde tarief (20%) ──────────────────────────────
+
+export type Voorwaarde = { key: string; titel: string; uitleg: string; stand: 'ok' | 'let_op' | 'niet' }
+
+/** Kleine vennootschap (art. 1:24 WVV): hoogstens één van deze drie overschreden. */
+export const KLEIN = { omzet: 11_250_000, balans: 6_000_000, werknemers: 50 }
+
+/**
+ * De voorwaarden om 20% te betalen op de eerste € 100.000 (art. 215 WIB 92, vanaf
+ * aanslagjaar 2027). Wat de app kent rekent ze na (omzet, loon, aandelen); de
+ * rest staat er met de grens erbij.
+ */
+export function voorwaardenKmo(plan: JaarPlan, inst: PlanInstellingen, pv: FiscaleParams, boekjaarNr: number): Voorwaarde[] {
+  const e = (x: number) => `€ ${Math.round(x).toLocaleString('nl-BE')}`
+  const n = Math.max(1, plan.maanden.length)
+  const omzetJaar = (plan.omzet / n) * 12
+  const hoogste = Math.max(0, ...plan.vennoten.map((v) => v.brutoJaar))
+  const samenBruto = plan.vennoten.reduce((t, v) => t + v.brutoJaar, 0)
+  const aandelen = VENNOTEN.reduce((t, v) => t + inst.vennoten[v.key].aandeel_pct, 0)
+  const start = pv.venb.start_vrijstelling_boekjaren
+  const uit: Voorwaarde[] = []
+  uit.push({
+    key: 'klein', titel: 'Kleine vennootschap',
+    stand: omzetJaar <= KLEIN.omzet ? 'ok' : 'let_op',
+    uitleg: `Hoogstens één van drie grenzen overschrijden: ${e(KLEIN.omzet)} omzet (nu ${e(plan.omzet)} in dit boekjaar), ${e(KLEIN.balans)} balanstotaal en ${KLEIN.werknemers} werknemers gemiddeld.`,
+  })
+  if (boekjaarNr >= 1 && boekjaarNr <= start) {
+    uit.push({
+      key: 'loon', titel: 'Minimumbezoldiging bedrijfsleider',
+      stand: 'let_op',
+      uitleg: `Boekjaar ${boekjaarNr} van de BV: de eerste ${start} belastbare tijdperken geldt het minimum nog niet. Vanaf boekjaar ${start + 1} moet minstens één vennoot ${e(pv.venb.min_bezoldiging)} bruto per jaar krijgen (of minstens de winst). Let op: liep dezelfde activiteit al als eenmanszaak, dan kan die termijn al vanaf dat begin tellen. Vraag het na bij de boekhouder.`,
+    })
+  } else {
+    const ok = hoogste >= pv.venb.min_bezoldiging || (plan.winst > 0 && hoogste >= plan.winst)
+    uit.push({
+      key: 'loon', titel: 'Minimumbezoldiging bedrijfsleider',
+      stand: ok ? 'ok' : 'niet',
+      uitleg: ok
+        ? `Minstens één vennoot krijgt ${e(hoogste)} bruto (minimum ${e(pv.venb.min_bezoldiging)}, of minstens de winst).`
+        : `Minstens één vennoot moet ${e(pv.venb.min_bezoldiging)} bruto per jaar krijgen, of minstens de winst (${e(Math.max(0, plan.winst))}). Nu is het hoogste ${e(hoogste)}. Zonder: 25% in plaats van 20%.`,
+    })
+  }
+  uit.push({
+    key: 'aandelen', titel: 'Aandelen voor minstens de helft bij natuurlijke personen',
+    stand: aandelen >= 0.5 ? 'ok' : 'niet',
+    uitleg: `Hoogstens de helft van de aandelen mag van een andere vennootschap zijn. Bram, Marco en Chiara hebben samen ${Math.round(aandelen * 100)}% (Instellingen).`,
+  })
+  uit.push({
+    key: 'financieel', titel: 'Geen financiële vennootschap',
+    stand: 'ok',
+    uitleg: 'In orde zolang de BV geen aandelen van andere vennootschappen heeft die meer waard zijn dan de helft van het kapitaal plus de belaste reserves (deelnemingen van meer dan 75% tellen niet mee).',
+  })
+  uit.push({
+    key: 'voordelen', titel: 'Voordelen van alle aard hoogstens 20% van de bezoldiging',
+    stand: samenBruto > 0 ? 'ok' : 'let_op',
+    uitleg: samenBruto > 0
+      ? `Bedrijfswagen, gsm, laptop of woning van de BV tellen als voordeel. Voor alle bedrijfsleiders samen hoogstens 20% van de bruto bezoldiging: met ${e(samenBruto)} bruto is dat ${e(samenBruto * 0.2)} per jaar. Daarboven verlies je het verlaagde tarief op de hele winst. Ook voor starters.`
+      : 'Bedrijfswagen, gsm, laptop of woning van de BV tellen als voordeel, en mogen samen hoogstens 20% van de bruto bezoldiging zijn. Zonder loon is elk voordeel te veel. Ook voor starters.',
+  })
+  return uit
+}
+
+// ── Rekenmodule: zoveel winst, zoveel loon, wat blijft er privé over? ───────
+
+export type SimRoute = UitkeerRoute | 'sparen'
+export type SimInvoer = {
+  /** Winst na alle kosten, vóór de lonen van de vennoten. */
+  winstVoorLonen: number
+  /** Nettoloon per maand, voor elke vennoot met loon hetzelfde. */
+  nettoMaand: number
+  /** Wie loon krijgt (standaard alle drie). */
+  metLoon?: VennootKey[]
+  route: SimRoute
+  boekjaarNr: number
+  /** Aantal boekjaren na dat van de inbreng (VVPR-bis). */
+  vvprNaInbreng: number
+}
+export type SimVennoot = { key: VennootKey; naam: string; loon: number; uitkering: number; minSociaal: number; totaal: number }
+export type SimUitkomst = {
+  invoer: SimInvoer
+  loon: LoonUitkomst
+  /** Kost van de lonen voor de BV, voor alle vennoten samen. */
+  loonkost: number
+  winstVoorBelasting: number
+  venb: VenbUitkomst
+  naVenb: number
+  uitkering: UitkeerUitkomst | null
+  /** Wat in de BV blijft (enkel bij sparen). */
+  inBv: number
+  perVennoot: SimVennoot[]
+  prive: number
+  belasting: { venb: number; sociaal: number; pb: number; uitkering: number; totaal: number }
+  haalbaar: boolean
+}
+
+/**
+ * Zoveel winst vóór lonen, zoveel nettoloon voor elke vennoot, de rest via één
+ * route: wat houden jullie privé over en wat gaat naar de staat. Zonder loon
+ * betaal je als zelfstandige toch de minimumbijdrage (privé).
+ */
+export function simuleer(inv: SimInvoer, inst: PlanInstellingen, p: FiscaleParams, pVenb: FiscaleParams = p): SimUitkomst {
+  const o = { gemeentePct: inst.vennoten.bram.gemeente_pct, beheerskostPct: inst.beheerskost_pct }
+  const loon = brutoVoorNetto(Math.max(0, inv.nettoMaand) * 12, p, o)
+  const met = new Set(inv.metLoon ?? VENNOTEN.map((v) => v.key))
+  const n = VENNOTEN.filter((v) => met.has(v.key)).length
+  const loonkost = loon.bruto * n
+  const winstVoorBelasting = inv.winstVoorLonen - loonkost
+  const venb = vennootschapsbelasting({ boekjaarNr: inv.boekjaarNr, hoogsteBezoldiging: n ? loon.bruto : 0, winst: winstVoorBelasting }, pVenb)
+  const naVenb = Math.max(0, venb.naBelasting)
+  const uitkering = inv.route === 'sparen' ? null : uitkeren(naVenb, inv.route, p, { vvprNaInbreng: inv.vvprNaInbreng })
+  const minimum = p.sociaal.min_kwartaal * 4 * (1 + inst.beheerskost_pct)
+  const perVennoot: SimVennoot[] = VENNOTEN.map((v) => {
+    const heeft = met.has(v.key) && loon.bruto > 0
+    const deel = uitkering ? uitkering.netto * inst.vennoten[v.key].aandeel_pct : 0
+    const minSociaal = heeft ? 0 : minimum
+    const netto = heeft ? loon.netto : 0
+    return { key: v.key, naam: v.naam, loon: netto, uitkering: deel, minSociaal, totaal: netto + deel - minSociaal }
+  })
+  const sociaal = loon.sociaal.totaal * n + som(perVennoot, (v) => v.minSociaal)
+  const pb = loon.pb.totaal * n
+  const venbB = Math.max(0, venb.belasting)
+  const uitB = uitkering?.belasting ?? 0
+  return {
+    invoer: inv, loon, loonkost, winstVoorBelasting, venb, naVenb, uitkering,
+    inBv: uitkering ? 0 : naVenb,
+    perVennoot, prive: som(perVennoot, (v) => v.totaal),
+    belasting: { venb: venbB, sociaal, pb, uitkering: uitB, totaal: venbB + sociaal + pb + uitB },
+    haalbaar: winstVoorBelasting >= 0,
+  }
+}
+
+/** Het nettoloon en de route die samen het meest privé opleveren (in stappen van € 50). */
+export function besteSimulatie(inv: Omit<SimInvoer, 'nettoMaand' | 'route'>, routes: UitkeerRoute[], inst: PlanInstellingen, p: FiscaleParams, pVenb: FiscaleParams = p, stap = 50): SimUitkomst | null {
+  let beste: SimUitkomst | null = null
+  for (let netto = 0; netto <= 20_000; netto += stap) {
+    const eerste = simuleer({ ...inv, nettoMaand: netto, route: routes[0] }, inst, p, pVenb)
+    if (!eerste.haalbaar) break
+    for (const r of routes) {
+      const u = r === routes[0] ? eerste : simuleer({ ...inv, nettoMaand: netto, route: r }, inst, p, pVenb)
+      if (!beste || u.prive > beste.prive + 0.5) beste = u
+    }
+  }
+  return beste
 }
