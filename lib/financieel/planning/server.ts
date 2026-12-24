@@ -1,13 +1,13 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { loadCore, type FactuurKostRegel, type OmzetRegel, type FinanceCore } from '@/lib/finance-data'
+import { loadCore, type FactuurKostRegel, type FinanceCore } from '@/lib/finance-data'
 import type { CostEntry } from '@/lib/finance'
 import { leesFiscaal, bewaarInstellingen } from '@/lib/fiscaal/server'
 import { boekjaren, leesInstellingen, aanslagjaarVan, vennootschapsbijdrageDag, vennootschapsbijdrageVrijAangevraagd, BV_OPRICHTING, type Boekjaar, type Instellingen } from '@/lib/fiscaal/model'
 import { leesActorNamen } from '@/lib/actor-namen'
 import { paramsVoor } from './belgie'
 import { leesPlan, bewaarbaar, type MaandBasis, type PlanInstellingen, type Vbijdrage } from './model'
-import { kostenVanMaand } from './detail'
+import { kostenVanMaand, teltVoorBv, handNaarFactuur, leesHandFactuur, sorteerFacturen, type PlanFactuur, type HandFactuurRij } from './detail'
 
 /**
  * Databanklaag van de financiële planning. Alles komt uit wat er al is: de
@@ -38,8 +38,16 @@ export type PlanBasis = {
   costs: CostEntry[]
   door: Record<string, string>
   vandaag: string
-  /** De opbouw: elke factuur, kost bij een factuur, Kantoor en setters per maand. */
-  omzetRegels: OmzetRegel[]
+  /**
+   * De omzet van de BV factuur per factuur: wat vanaf de eerste factuur via
+   * Peppol uit de app vertrok, wat nog te factureren is en wat zelf ingevoerd
+   * werd. Telt op tot de omzet van elke maand (zonder het Kantoor).
+   */
+  facturen: PlanFactuur[]
+  /** Moment van de eerste factuur via Peppol (ISO), of null. */
+  peppolStart: string | null
+  /** Gefactureerd vóór die eerste Peppol-factuur: telt niet vanzelf. */
+  uitgesloten: { aantal: number; bedrag: number }
   factuurKosten: FactuurKostRegel[]
   kantoorOmzet: Record<string, number>
   kantoorKost: Record<string, number>
@@ -71,26 +79,50 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
     ?? lijst.find((b) => b.start > vandaag)
     ?? lijst[0]
   const jaren = Array.from(new Set(boekjaar.maanden.map((m) => Number(m.slice(0, 4)))))
-  const cores = await Promise.all(jaren.map((j) => loadCore(j)))
+  const [cores, bv] = await Promise.all([Promise.all(jaren.map((j) => loadCore(j))), laadBvBronnen(boekjaar)])
   const coreVan = (maand: string): FinanceCore => cores[jaren.indexOf(Number(maand.slice(0, 4)))]
 
   const instellingen = leesPlan(rij?.value)
   const costs = cores[0].costs
   const inMaanden = (m: string) => boekjaar.maanden.includes(m)
 
+  // Elke regel uit Facturen, met waar ze vandaan kwam. Gefactureerd vóór de
+  // eerste factuur via Peppol telt niet: dat voeren de zaakvoerders zelf in.
+  const uitgesloten = { aantal: 0, bedrag: 0 }
+  const uitApp: PlanFactuur[] = []
+  for (const r of cores.flatMap((c) => c.omzetRegels)) {
+    if (!inMaanden(r.maand)) continue
+    const sleutel = r.bron === 'invoice' ? r.id : `${r.id}|${r.maand}`
+    const extra = r.bron === 'invoice' ? bv.facturen.get(r.id) : bv.maanden.get(sleutel)
+    const peppol = r.bron === 'invoice' ? bv.peppolFactuur.has(r.id) : bv.peppolMaand.has(sleutel)
+    if (!teltVoorBv({ gefactureerd: r.gefactureerd, peppol, verstuurd_op: extra?.sent_at ?? null }, bv.start)) {
+      uitgesloten.aantal += 1; uitgesloten.bedrag += r.bedrag
+      continue
+    }
+    uitApp.push({
+      bron: r.bron, via: !r.gefactureerd ? 'open' : peppol ? 'peppol' : 'app', id: r.id, maand: r.maand,
+      datum: extra?.datum ?? null, client_id: r.client_id, klant: null, omschrijving: r.omschrijving,
+      nummer: r.nummer ?? extra?.nummer ?? null, bedrag: r.bedrag, btw: r.btw, gefactureerd: r.gefactureerd,
+    })
+  }
+  const zelf = bv.hand.map(handNaarFactuur).filter((f) => inMaanden(f.maand))
+  const facturen = sorteerFacturen([...uitApp, ...zelf])
+
   const kantoorOmzet: Record<string, number> = {}, kantoorKost: Record<string, number> = {}, setters: Record<string, number> = {}
   const basis: MaandBasis[] = boekjaar.maanden.map((maand) => {
     const core = coreVan(maand)
     const mi = Number(maand.slice(5, 7)) - 1
-    const m = core.monthly[mi]
     const k = kostenVanMaand(costs, maand)
     kantoorOmzet[maand] = core.kantoorOmzetPerMonth[mi] ?? 0
     kantoorKost[maand] = core.kantoorKostPerMonth[mi] ?? 0
     setters[maand] = core.setterPerMonth[mi] ?? 0
+    const vanMaand = facturen.filter((f) => f.maand === maand)
+    const gef = vanMaand.filter((f) => f.gefactureerd), open = vanMaand.filter((f) => !f.gefactureerd)
+    const som = (xs: PlanFactuur[], v: (f: PlanFactuur) => number) => xs.reduce((t, f) => t + v(f), 0)
     return {
       maand,
-      omzetGefactureerd: m.omzetInvoiced, omzetTeFactureren: m.omzetOpen,
-      btwGefactureerd: m.btwInvoiced, btwTeFactureren: m.btwOpen,
+      omzetGefactureerd: som(gef, (f) => f.bedrag) + kantoorOmzet[maand], omzetTeFactureren: som(open, (f) => f.bedrag),
+      btwGefactureerd: som(gef, (f) => f.btw), btwTeFactureren: som(open, (f) => f.btw),
       interneKosten: core.factuurKostPerMonth[mi] ?? 0,
       vasteKosten: k.vast, eenmaligeKosten: k.eenmalig,
       andereKosten: kantoorKost[maand] + setters[maand],
@@ -98,10 +130,9 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
     }
   })
 
-  const omzetRegels = cores.flatMap((c) => c.omzetRegels).filter((r) => inMaanden(r.maand))
   const factuurKosten = cores.flatMap((c) => c.factuurKostRegels).filter((r) => inMaanden(r.maand))
   const klanten: Record<string, string> = {}
-  for (const r of [...omzetRegels, ...factuurKosten]) {
+  for (const r of [...facturen, ...factuurKosten]) {
     if (r.client_id && !klanten[r.client_id]) klanten[r.client_id] = cores[0].clientMap.get(r.client_id) ?? ''
   }
 
@@ -123,8 +154,101 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
     aanslagjaar: aanslagjaarVan(boekjaar.einde),
     basis, instellingen, boekjaarNr: boekjaar.nr, vvprNaInbreng: Math.max(0, boekjaar.nr - 1),
     costs, door, vandaag,
-    omzetRegels, factuurKosten, kantoorOmzet, kantoorKost, setters, klanten, vbijdragen,
+    facturen, peppolStart: bv.start, uitgesloten: { aantal: uitgesloten.aantal, bedrag: Math.round(uitgesloten.bedrag * 100) / 100 },
+    factuurKosten, kantoorOmzet, kantoorKost, setters, klanten, vbijdragen,
   }
+}
+
+type BvBronnen = {
+  start: string | null
+  peppolFactuur: Set<string>
+  peppolMaand: Set<string>
+  facturen: Map<string, { sent_at: string | null; datum: string | null; nummer: string | null }>
+  maanden: Map<string, { sent_at: string | null; datum: string | null; nummer: string | null }>
+  hand: HandFactuurRij[]
+}
+
+/**
+ * Wat de planning naast loadCore nodig heeft: wanneer de eerste factuur via
+ * Peppol vertrok, welke facturen en maanden via Peppol gingen, wanneer elk item
+ * gefactureerd werd en de zelf ingevoerde facturen. Enkel lezen.
+ */
+async function laadBvBronnen(boekjaar: Boekjaar): Promise<BvBronnen> {
+  const admin = createAdminSupabaseClient()
+  const [peppol, inv, rec, hand] = await Promise.all([
+    admin.from('factuur_peppol').select('invoice_id, recurring_id, maand, verstuurd_op').eq('status', 'verstuurd'),
+    admin.from('invoices').select('id, sent_at, invoice_date, extern_factuurnummer').in('invoice_month', boekjaar.maanden),
+    admin.from('recurring_invoice_months').select('recurring_id, month, sent_at, billing_date, extern_factuurnummer').in('month', boekjaar.maanden),
+    admin.from('financiele_planning_facturen').select('id, factuurnummer, factuurdatum, klant, omschrijving, bedrag_excl, btw_pct')
+      .is('verwijderd_op', null).gte('factuurdatum', boekjaar.start).lte('factuurdatum', boekjaar.einde),
+  ])
+  const pRijen = (peppol.data ?? []) as { invoice_id: string | null; recurring_id: string | null; maand: string | null; verstuurd_op: string | null }[]
+  const momenten = pRijen.map((r) => r.verstuurd_op).filter((v): v is string => !!v).sort((a, b) => Date.parse(a) - Date.parse(b))
+  return {
+    start: momenten[0] ?? null,
+    peppolFactuur: new Set(pRijen.filter((r) => r.invoice_id).map((r) => r.invoice_id!)),
+    peppolMaand: new Set(pRijen.filter((r) => r.recurring_id && r.maand).map((r) => `${r.recurring_id}|${r.maand}`)),
+    facturen: new Map(((inv.data ?? []) as { id: string; sent_at: string | null; invoice_date: string | null; extern_factuurnummer: string | null }[])
+      .map((r) => [r.id, { sent_at: r.sent_at, datum: r.invoice_date, nummer: r.extern_factuurnummer }])),
+    maanden: new Map(((rec.data ?? []) as { recurring_id: string; month: string; sent_at: string | null; billing_date: string | null; extern_factuurnummer: string | null }[])
+      .map((r) => [`${r.recurring_id}|${r.month}`, { sent_at: r.sent_at, datum: r.billing_date, nummer: r.extern_factuurnummer }])),
+    // Bestaat de tabel nog niet (vóór de migratie), dan gewoon geen zelf ingevoerde facturen.
+    hand: hand.error ? [] : ((hand.data ?? []) as HandFactuurRij[]).map((h) => ({ ...h, bedrag_excl: Number(h.bedrag_excl), btw_pct: Number(h.btw_pct) })),
+  }
+}
+
+/**
+ * Een factuur van vóór de app zelf invoeren of aanpassen. Weigert een nummer
+ * dat al in de lijst staat of dat al via de app meetelt (nooit dubbel).
+ */
+export async function bewaarHandFactuur(id: string | null, ruw: unknown, door: { id: string; email: string | null }): Promise<HandFactuurRij> {
+  const r = leesHandFactuur(ruw)
+  if (!r.ok) throw new Error(r.fout)
+  const admin = createAdminSupabaseClient()
+  const nr = r.waarde.factuurnummer
+  // ilike zonder jokers: exact hetzelfde nummer, hoofdletters maken niet uit.
+  const exact = nr.replace(/[\\%_]/g, (t) => `\\${t}`)
+  const [{ data: peppol }, { data: inv }, { data: maand }, { data: zelf }] = await Promise.all([
+    admin.from('factuur_peppol').select('invoice_id, recurring_id, maand, verstuurd_op').eq('status', 'verstuurd'),
+    admin.from('invoices').select('id, sent_at, status').ilike('extern_factuurnummer', exact),
+    admin.from('recurring_invoice_months').select('recurring_id, month, sent_at, status').ilike('extern_factuurnummer', exact).is('verwijderd_op', null),
+    admin.from('financiele_planning_facturen').select('id').ilike('factuurnummer', exact).is('verwijderd_op', null),
+  ])
+  if ((zelf ?? []).some((z) => z.id !== id)) throw new Error(`${nr} staat al in de lijst.`)
+  const pRijen = (peppol ?? []) as { invoice_id: string | null; recurring_id: string | null; maand: string | null; verstuurd_op: string | null }[]
+  const start = pRijen.map((x) => x.verstuurd_op).filter((v): v is string => !!v).sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null
+  const gef = (s: string | null) => s === 'verstuurd' || s === 'gefactureerd' || s === 'betaald'
+  const telt = [
+    ...((inv ?? []) as { id: string; sent_at: string | null; status: string | null }[])
+      .map((x) => gef(x.status) && teltVoorBv({ gefactureerd: true, peppol: pRijen.some((p) => p.invoice_id === x.id), verstuurd_op: x.sent_at }, start)),
+    ...((maand ?? []) as { recurring_id: string; month: string; sent_at: string | null; status: string | null }[])
+      .map((x) => gef(x.status) && teltVoorBv({ gefactureerd: true, peppol: pRijen.some((p) => p.recurring_id === x.recurring_id && p.maand === x.month), verstuurd_op: x.sent_at }, start)),
+  ].some(Boolean)
+  if (telt) throw new Error(`${nr} vertrok al uit de app en telt vanzelf mee.`)
+
+  const rij = { ...r.waarde, updated_at: new Date().toISOString() }
+  const q = id
+    ? admin.from('financiele_planning_facturen').update(rij).eq('id', id).is('verwijderd_op', null)
+    : admin.from('financiele_planning_facturen').insert({ ...rij, created_by: door.id, created_by_email: door.email })
+  const { data, error } = await q.select('id, factuurnummer, factuurdatum, klant, omschrijving, bedrag_excl, btw_pct').single()
+  if (error) throw new Error(error.code === '23505' ? `${nr} staat al in de lijst.` : error.message)
+  return { ...(data as HandFactuurRij), bedrag_excl: Number(data.bedrag_excl), btw_pct: Number(data.btw_pct) }
+}
+
+/** Weghalen (of terugzetten) van een zelf ingevoerde factuur. De rij blijft bewaard. */
+export async function zetHandFactuurWeg(id: string, weg: boolean, door: string | null): Promise<void> {
+  const admin = createAdminSupabaseClient()
+  if (!weg) {
+    const { data: rij } = await admin.from('financiele_planning_facturen').select('factuurnummer').eq('id', id).maybeSingle()
+    if (rij) {
+      const { data: bezet } = await admin.from('financiele_planning_facturen').select('id').ilike('factuurnummer', rij.factuurnummer.replace(/[\\%_]/g, (t: string) => `\\${t}`)).is('verwijderd_op', null).neq('id', id)
+      if ((bezet ?? []).length) throw new Error(`${rij.factuurnummer} staat intussen opnieuw in de lijst.`)
+    }
+  }
+  const { error } = await admin.from('financiele_planning_facturen')
+    .update(weg ? { verwijderd_op: new Date().toISOString(), verwijderd_door: door } : { verwijderd_op: null, verwijderd_door: null })
+    .eq('id', id)
+  if (error) throw new Error(error.message)
 }
 
 export async function bewaarPlanning(ruw: unknown): Promise<PlanInstellingen> {

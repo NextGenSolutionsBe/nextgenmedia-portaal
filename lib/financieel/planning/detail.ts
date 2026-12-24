@@ -81,3 +81,96 @@ export function perCategorie(posten: KostPost[]): { categorie: string; terugkere
   }
   return Array.from(m.values()).sort((a, b) => (b.terugkerend + b.eenmalig) - (a.terugkerend + a.eenmalig))
 }
+
+// ── Omzet van de BV, factuur per factuur (24 dec 2026) ───────────────────────
+// Vóór de eerste factuur via Peppol (21 dec 2026) vertrok alles uit de oude
+// boekhouding: die facturen tellen niet vanzelf, de zaakvoerders voeren ze zelf
+// in (financiele_planning_facturen). Vanaf die eerste Peppol-factuur telt wat
+// uit de app vertrok, en altijd wat nog te factureren is.
+
+export type PlanFactuurVia = 'peppol' | 'app' | 'open' | 'hand'
+
+export type PlanFactuur = {
+  bron: 'invoice' | 'recurring' | 'hand'
+  /** peppol = via Peppol uit de app, app = uit de app (bv. per mail), open = nog te factureren, hand = zelf ingevoerd. */
+  via: PlanFactuurVia
+  id: string
+  /** JJJJ-MM waarin het meetelt. */
+  maand: string
+  /** Factuurdatum (JJJJ-MM-DD), als die gekend is. */
+  datum: string | null
+  client_id: string | null
+  /** Klantnaam zoals ingevuld (zelf ingevoerd); anders via client_id. */
+  klant: string | null
+  omschrijving: string
+  nummer: string | null
+  bedrag: number
+  btw: number
+  /** Enkel bij zelf ingevoerd: het gekozen btw-tarief. */
+  btwPct?: number
+  gefactureerd: boolean
+}
+
+export const VIA_LABEL: Record<PlanFactuurVia, string> = { peppol: 'Via Peppol', app: 'Uit de app', open: 'Te factureren', hand: 'Zelf ingevoerd' }
+
+/**
+ * Telt een regel uit Facturen mee in de omzet van de BV? Nog te factureren:
+ * altijd. Gefactureerd: als het via Peppol vertrok, of vanaf de eerste factuur
+ * via Peppol uit de app vertrok. Nog geen enkele Peppol-factuur = alles telt
+ * zoals in Financiën.
+ */
+export function teltVoorBv(r: { gefactureerd: boolean; peppol: boolean; verstuurd_op: string | null }, start: string | null): boolean {
+  if (!r.gefactureerd || r.peppol || !start) return true
+  const t = r.verstuurd_op ? Date.parse(r.verstuurd_op) : NaN
+  return Number.isFinite(t) && t >= Date.parse(start)
+}
+
+export const BTW_KEUZES = [21, 12, 6, 0] as const
+
+export type HandFactuurInvoer = {
+  factuurnummer: string
+  factuurdatum: string
+  klant: string | null
+  omschrijving: string | null
+  bedrag_excl: number
+  btw_pct: number
+}
+
+const rond2 = (x: number) => Math.round(x * 100) / 100
+const tekst = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, max) : '')
+const isDatum = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T12:00:00Z`)) && new Date(`${v}T12:00:00Z`).toISOString().slice(0, 10) === v
+
+/** Een zelf ingevoerde factuur nakijken. Een creditnota mag (negatief bedrag). */
+export function leesHandFactuur(ruw: unknown): { ok: true; waarde: HandFactuurInvoer } | { ok: false; fout: string } {
+  const r = (ruw && typeof ruw === 'object' ? ruw : {}) as Record<string, unknown>
+  const factuurnummer = tekst(r.factuurnummer, 40)
+  if (!factuurnummer) return { ok: false, fout: 'Vul het factuurnummer in.' }
+  const factuurdatum = tekst(r.factuurdatum, 10)
+  if (!isDatum(factuurdatum)) return { ok: false, fout: 'Kies de factuurdatum.' }
+  const bedrag = typeof r.bedrag_excl === 'number' ? r.bedrag_excl : Number(String(r.bedrag_excl ?? '').replace(/\s/g, '').replace(/\./g, '').replace(',', '.'))
+  if (!Number.isFinite(bedrag) || bedrag === 0) return { ok: false, fout: 'Vul het bedrag excl. btw in.' }
+  if (Math.abs(bedrag) > 10_000_000) return { ok: false, fout: 'Dat bedrag lijkt niet te kloppen.' }
+  const pct = Number(r.btw_pct ?? 21)
+  if (!(BTW_KEUZES as readonly number[]).includes(pct)) return { ok: false, fout: 'Kies het btw-tarief: 21, 12, 6 of 0%.' }
+  return {
+    ok: true,
+    waarde: { factuurnummer, factuurdatum, klant: tekst(r.klant, 200) || null, omschrijving: tekst(r.omschrijving, 500) || null, bedrag_excl: rond2(bedrag), btw_pct: pct },
+  }
+}
+
+export type HandFactuurRij = HandFactuurInvoer & { id: string }
+
+export function handNaarFactuur(h: HandFactuurRij): PlanFactuur {
+  const bedrag = Number(h.bedrag_excl)
+  return {
+    bron: 'hand', via: 'hand', id: h.id, maand: h.factuurdatum.slice(0, 7), datum: h.factuurdatum,
+    client_id: null, klant: h.klant, omschrijving: h.omschrijving ?? '', nummer: h.factuurnummer,
+    bedrag, btw: rond2(bedrag * Number(h.btw_pct) / 100), btwPct: Number(h.btw_pct), gefactureerd: true,
+  }
+}
+
+/** Volgorde van de lijst: op datum (zonder datum: de maand), dan op nummer. */
+export function sorteerFacturen(xs: PlanFactuur[]): PlanFactuur[] {
+  const dag = (f: PlanFactuur) => f.datum ?? `${f.maand}-99`
+  return [...xs].sort((a, b) => dag(a).localeCompare(dag(b)) || (a.nummer ?? '~').localeCompare(b.nummer ?? '~', 'nl', { numeric: true }) || b.bedrag - a.bedrag)
+}

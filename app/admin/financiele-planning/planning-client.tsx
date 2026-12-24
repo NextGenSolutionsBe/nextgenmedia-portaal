@@ -10,6 +10,7 @@ import type { PlanBasis } from '@/lib/financieel/planning/server'
 import type { PlanTab } from './page'
 import { Overzicht } from './overzicht'
 import { Kosten } from './kosten'
+import { Facturen } from './facturen'
 import { Lonen } from './lonen'
 import { Belastingen } from './belastingen'
 import { Advies } from './advies'
@@ -20,6 +21,7 @@ import { FilterKnop, Keuze } from './filter'
 
 const TABS: { key: PlanTab; label: string }[] = [
   { key: 'overzicht', label: 'Overzicht' },
+  { key: 'facturen', label: 'Facturen' },
   { key: 'kosten', label: 'Kosten' },
   { key: 'lonen', label: 'Lonen' },
   { key: 'belastingen', label: 'Belastingen' },
@@ -27,7 +29,7 @@ const TABS: { key: PlanTab; label: string }[] = [
   { key: 'instellingen', label: 'Instellingen' },
 ]
 /** Op deze tabbladen telt de maandfilter; advies en instellingen gaan over het hele boekjaar. */
-const MET_MAAND: PlanTab[] = ['overzicht', 'kosten', 'lonen', 'belastingen']
+const MET_MAAND: PlanTab[] = ['overzicht', 'facturen', 'kosten', 'lonen', 'belastingen']
 
 export function PlanningClient({ data, beginTab, beginMaand }: { data: PlanBasis; beginTab: PlanTab; beginMaand: string | null }) {
   const router = useRouter()
@@ -120,6 +122,7 @@ export function PlanningClient({ data, beginTab, beginMaand }: { data: PlanBasis
       </div>
 
       {tab === 'overzicht' && <Overzicht c={ctx} />}
+      {tab === 'facturen' && <Facturen c={ctx} />}
       {tab === 'kosten' && <Kosten c={ctx} />}
       {tab === 'lonen' && <Lonen c={ctx} setInst={setInst} />}
       {tab === 'belastingen' && <Belastingen c={ctx} />}
