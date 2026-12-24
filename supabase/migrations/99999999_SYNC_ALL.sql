@@ -11399,3 +11399,25 @@ create index if not exists factuur_links_item on public.factuur_links (item_id, 
 -- zodat een afgebroken ronde nooit opnieuw begint bij de eerste pdf. Enkel bij; de app werkt ook zonder.
 ALTER TABLE public.aankoop_factuur_scan ADD COLUMN IF NOT EXISTS halverwege jsonb;
 ALTER TABLE public.aankoop_gmail ADD COLUMN IF NOT EXISTS halverwege jsonb;
+
+-- ── financiele_planning_facturen: facturen van vóór de app, zelf ingevoerd (24 dec 2026) ──
+-- Wat vóór de eerste factuur via Peppol uit de oude boekhouding vertrok, telt
+-- in de financiële planning niet vanzelf; de zaakvoerders voeren die hier in.
+CREATE TABLE IF NOT EXISTS public.financiele_planning_facturen (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  factuurnummer text NOT NULL,
+  factuurdatum date NOT NULL,
+  klant text,
+  omschrijving text,
+  bedrag_excl numeric(12,2) NOT NULL,
+  btw_pct numeric(5,2) NOT NULL DEFAULT 21,
+  created_by uuid,
+  created_by_email text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  verwijderd_op timestamptz,
+  verwijderd_door text
+);
+CREATE UNIQUE INDEX IF NOT EXISTS financiele_planning_facturen_nummer_uniek ON public.financiele_planning_facturen (lower(factuurnummer)) WHERE verwijderd_op IS NULL;
+CREATE INDEX IF NOT EXISTS financiele_planning_facturen_datum ON public.financiele_planning_facturen (factuurdatum) WHERE verwijderd_op IS NULL;
+ALTER TABLE public.financiele_planning_facturen ENABLE ROW LEVEL SECURITY;

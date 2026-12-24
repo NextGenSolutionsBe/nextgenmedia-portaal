@@ -3,7 +3,7 @@ import { revalidatePath } from 'next/cache'
 import { safeMessage } from '@/lib/api-error'
 import { requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { bewaarPlanning, bewaarBoekjaar } from '@/lib/financieel/planning/server'
+import { bewaarPlanning, bewaarBoekjaar, bewaarHandFactuur, zetHandFactuurWeg } from '@/lib/financieel/planning/server'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,6 +23,23 @@ export async function POST(req: NextRequest) {
       await bewaarBoekjaar({ eerste_start: b.eerste_start, eerste_einde: b.eerste_einde, einde: b.einde })
       await logAudit({ action: 'fiscaal.boekjaar', entityType: 'app_settings', entityId: 'fiscaal', actorUserId: ik.id, actorEmail: ik.email ?? null, actorRole: 'admin', ...requestMeta(req), metadata: { eerste_start: b.eerste_start, eerste_einde: b.eerste_einde, einde: b.einde } }).catch(() => null)
       try { revalidatePath('/admin/financiele-planning'); revalidatePath('/admin/fiscaal') } catch { }
+      return NextResponse.json({ ok: true })
+    }
+    if (b.actie === 'factuur.bewaar') {
+      // Een factuur van vóór de app (oude boekhouding) zelf invoeren. Raakt geen factuur in Facturen.
+      const id = typeof b.id === 'string' && /^[0-9a-f-]{36}$/i.test(b.id) ? b.id : null
+      const rij = await bewaarHandFactuur(id, b.factuur, { id: ik.id, email: ik.email ?? null })
+      await logAudit({ action: id ? 'financiele_planning.factuur_aangepast' : 'financiele_planning.factuur_ingevoerd', entityType: 'financiele_planning_facturen', entityId: rij.id, actorUserId: ik.id, actorEmail: ik.email ?? null, actorRole: 'admin', ...requestMeta(req), metadata: { factuurnummer: rij.factuurnummer, factuurdatum: rij.factuurdatum, bedrag_excl: rij.bedrag_excl } }).catch(() => null)
+      try { revalidatePath('/admin/financiele-planning') } catch { }
+      return NextResponse.json({ ok: true, factuur: rij })
+    }
+    if (b.actie === 'factuur.weg' || b.actie === 'factuur.terug') {
+      const id = typeof b.id === 'string' && /^[0-9a-f-]{36}$/i.test(b.id) ? b.id : null
+      if (!id) return NextResponse.json({ error: 'Onbekende factuur' }, { status: 400 })
+      const weg = b.actie === 'factuur.weg'
+      await zetHandFactuurWeg(id, weg, ik.email ?? null)
+      await logAudit({ action: weg ? 'financiele_planning.factuur_weg' : 'financiele_planning.factuur_terug', entityType: 'financiele_planning_facturen', entityId: id, actorUserId: ik.id, actorEmail: ik.email ?? null, actorRole: 'admin', ...requestMeta(req) }).catch(() => null)
+      try { revalidatePath('/admin/financiele-planning') } catch { }
       return NextResponse.json({ ok: true })
     }
     if (b.actie !== 'instellingen') return NextResponse.json({ error: 'Onbekende actie' }, { status: 400 })

@@ -1,12 +1,12 @@
 'use client'
 
 import { useState } from 'react'
-import Link from 'next/link'
-import { ChevronDown, ChevronRight, ExternalLink, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, X } from 'lucide-react'
 import type { FiscaleParams } from '@/lib/financieel/planning/belgie'
 import { VENNOTEN, type JaarPlan, type PlanInstellingen, type PlanMaand } from '@/lib/financieel/planning/model'
 import type { PlanBasis } from '@/lib/financieel/planning/server'
-import { kostenPosten, FREQUENTIE_LABEL } from '@/lib/financieel/planning/detail'
+import { kostenPosten, sorteerFacturen, FREQUENTIE_LABEL } from '@/lib/financieel/planning/detail'
+import { FactuurRegel } from './facturen'
 import type { PlanTab } from './page'
 import { Rij, e0, e2, pct, maandLabel, maandKort, datumKort } from './gedeeld'
 
@@ -115,7 +115,7 @@ function Kop({ children }: { children: React.ReactNode }) {
 function OmzetOpbouw({ c }: { c: Ctx }) {
   const ms = periodeMaanden(c)
   const set = new Set(ms.map((m) => m.maand))
-  const regels = c.data.omzetRegels.filter((r) => set.has(r.maand)).sort((a, b) => a.maand.localeCompare(b.maand) || b.bedrag - a.bedrag)
+  const regels = sorteerFacturen(c.data.facturen.filter((r) => set.has(r.maand)))
   const kantoor = ms.filter((m) => (c.data.kantoorOmzet[m.maand] ?? 0) > 0)
   const gef = som(ms, (m) => m.omzetGefactureerd), open = som(ms, (m) => m.omzetTeFactureren)
   return (
@@ -125,21 +125,14 @@ function OmzetOpbouw({ c }: { c: Ctx }) {
         <Kader label="Nog te factureren" bedrag={open} />
         <Kader label="Omzet" bedrag={gef + open} sterk />
       </div>
+      {c.data.uitgesloten.aantal > 0 && (
+        <p className="text-xs text-gray-500 mb-2">
+          Facturen uit de oude boekhouding (vóór de eerste factuur via Peppol) tellen enkel als je ze zelf invoert.{' '}
+          <button type="button" onClick={() => c.kiesTab('facturen')} className="underline text-gray-900">Naar Facturen</button>
+        </p>
+      )}
       <PerMaand c={c} rijen={regels} maandVan={(r) => r.maand} bedragVan={(r) => r.bedrag} leeg="Geen facturen in deze periode."
-        render={(r, i) => (
-          <div key={`${r.id}-${r.maand}-${i}`} className="flex items-start gap-3 py-2 text-sm">
-            <div className="min-w-0 flex-1">
-              <div className="font-medium truncate">{c.data.klanten[r.client_id ?? ''] || 'Zonder klant'}</div>
-              <div className="text-xs text-gray-500 truncate">{r.omschrijving || (r.bron === 'recurring' ? 'Maand van een reeks' : 'Factuur')}{r.nummer ? ` · ${r.nummer}` : ''}{r.bron === 'recurring' ? ' · maandreeks' : ''}</div>
-            </div>
-            <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${r.gefactureerd ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'}`}>{r.gefactureerd ? 'Gefactureerd' : 'Te factureren'}</span>
-            <div className="text-right shrink-0">
-              <div className="tabular-nums font-semibold">{e2(r.bedrag)}</div>
-              {r.btw ? <div className="text-[11px] text-gray-400 tabular-nums">+ {e2(r.btw)} btw</div> : null}
-            </div>
-            <Link href={r.bron === 'invoice' ? `/admin/invoices?factuur=${r.id}` : `/admin/invoices?maand=${r.maand}`} className="shrink-0 text-gray-400 hover:text-gray-900 mt-0.5" aria-label="Openen in Facturen"><ExternalLink className="h-4 w-4" /></Link>
-          </div>
-        )} />
+        render={(r, i) => <FactuurRegel key={`${r.bron}-${r.id}-${r.maand}-${i}`} c={c} f={r} />} />
       {kantoor.length > 0 && (
         <>
           <Kop>Kantoor</Kop>

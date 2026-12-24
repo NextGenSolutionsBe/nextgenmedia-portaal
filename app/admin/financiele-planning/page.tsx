@@ -5,7 +5,7 @@ import { requireAdmin } from '@/lib/supabase/server'
 import { laadPlanning } from '@/lib/financieel/planning/server'
 import { PlanningClient } from './planning-client'
 
-const TABS = ['overzicht', 'kosten', 'lonen', 'belastingen', 'advies', 'instellingen'] as const
+const TABS = ['overzicht', 'facturen', 'kosten', 'lonen', 'belastingen', 'advies', 'instellingen'] as const
 export type PlanTab = (typeof TABS)[number]
 
 /**
