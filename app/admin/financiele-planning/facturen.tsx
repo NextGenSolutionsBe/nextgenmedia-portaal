@@ -4,9 +4,9 @@ import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { ExternalLink, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { ExternalLink, FileSignature, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
-import { BTW_KEUZES, VIA_LABEL, sorteerFacturen, type PlanFactuur } from '@/lib/financieel/planning/detail'
+import { BTW_KEUZES, VIA_LABEL, sorteerFacturen, type PlanFactuur, type PotentieelContract } from '@/lib/financieel/planning/detail'
 import { periodeNaam, type Ctx } from './opbouw'
 import { Kaart, e0, e2, datumKort, maandLabel } from './gedeeld'
 
@@ -26,7 +26,7 @@ export function FactuurRegel({ c, f, rechts }: { c: Ctx; f: PlanFactuur; rechts?
       <div className="min-w-0 flex-1">
         <div className="font-medium truncate">{klant}</div>
         <div className="text-xs text-gray-500 truncate">
-          {f.omschrijving || (f.bron === 'recurring' ? 'Maand van een reeks' : 'Factuur')}{f.nummer ? ` · ${f.nummer}` : ''}{f.bron === 'recurring' ? ' · maandreeks' : ''}
+          {f.omschrijving || (f.bron === 'recurring' ? 'Maand van een reeks' : 'Factuur')}{f.nummer ? ` · ${f.nummer}` : ''}{f.bron === 'recurring' ? ' · maandreeks' : ''}{f.contract ? ` · ${f.contract}` : ''}
         </div>
       </div>
       <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${BADGE[f.via]}`}>{VIA_LABEL[f.via]}</span>
@@ -114,16 +114,148 @@ function Formulier({ id, begin, klanten, onKlaar }: { id: string | null; begin: 
  * (vanaf de eerste factuur via Peppol), wat zelf ingevoerd werd en wat nog te
  * factureren is, met wat het samen al is.
  */
+type Deel = 'gefactureerd' | 'te_factureren' | 'potentieel'
+
 export function Facturen({ c }: { c: Ctx }) {
+  const [deel, setDeel] = useState<Deel>('gefactureerd')
+  const lopend = c.data.vandaag.slice(0, 7)
+  const inPeriode = (m: string) => !c.maand || m === c.maand
+  const som = (xs: { bedrag: number }[]) => xs.reduce((t, f) => t + f.bedrag, 0)
+  const alle = c.data.facturen.filter((f) => inPeriode(f.maand))
+  const gef = alle.filter((f) => f.gefactureerd)
+  const kantoor = Object.entries(c.data.kantoorOmzet).filter(([m, b]) => b > 0 && inPeriode(m)).reduce((t, [, b]) => t + b, 0)
+  const open = alle.filter((f) => !f.gefactureerd && f.maand >= lopend)
+  const potentieel = c.data.potentieel
+    .map((p) => ({ ...p, facturen: c.maand ? p.facturen.filter((f) => f.datum.slice(0, 7) === c.maand) : p.facturen }))
+    .filter((p) => !c.maand || p.facturen.length > 0)
+  const potSom = potentieel.reduce((t, p) => t + (p.facturen.length ? som(p.facturen) : p.waarde ?? 0), 0)
+  const tabs: { key: Deel; label: string; bedrag: number }[] = [
+    { key: 'gefactureerd', label: 'Gefactureerd', bedrag: som(gef) + kantoor },
+    { key: 'te_factureren', label: 'Nog te factureren', bedrag: som(open) },
+    { key: 'potentieel', label: 'Potentiële opdrachten', bedrag: potSom },
+  ]
+  return (
+    <div className="space-y-4">
+      <div className="tab-strook" role="tablist">
+        {tabs.map((t) => (
+          <button key={t.key} type="button" role="tab" aria-selected={deel === t.key} onClick={() => setDeel(t.key)} className={`tab-pil ${deel === t.key ? 'actief' : ''}`}>
+            {t.label} <span className="tabular-nums opacity-70">{e0(t.bedrag)}</span>
+          </button>
+        ))}
+      </div>
+      {deel === 'gefactureerd' && <Gefactureerd c={c} />}
+      {deel === 'te_factureren' && <TeFactureren c={c} open={open} />}
+      {deel === 'potentieel' && <Potentieel c={c} lijst={potentieel} totaal={potSom} />}
+    </div>
+  )
+}
+
+/** Wat nog gefactureerd wordt, deze maand en later, per klant (met het contract erbij). */
+function TeFactureren({ c, open }: { c: Ctx; open: PlanFactuur[] }) {
+  const lopend = c.data.vandaag.slice(0, 7)
+  const klantVan = (f: PlanFactuur) => f.klant || c.data.klanten[f.client_id ?? ''] || 'Zonder klant'
+  const groepen = new Map<string, PlanFactuur[]>()
+  for (const f of sorteerFacturen(open)) groepen.set(klantVan(f), [...(groepen.get(klantVan(f)) ?? []), f])
+  const rijen = Array.from(groepen.entries()).sort((a, b) => b[1].reduce((t, f) => t + f.bedrag, 0) - a[1].reduce((t, f) => t + f.bedrag, 0))
+  const totaal = open.reduce((t, f) => t + f.bedrag, 0)
+  const achter = c.data.facturen.filter((f) => !f.gefactureerd && f.maand < lopend && (!c.maand || f.maand === c.maand))
+  return (
+    <Kaart titel="Nog te factureren" sub={`Facturen bij Te factureren, deze maand en later: vooral uit lopende contracten en maandreeksen. ${periodeNaam(c)}.`}>
+      <div className="mb-3">
+        <div className="text-[11px] text-gray-500">Verwachte omzet</div>
+        <div className="text-3xl sm:text-4xl font-bold tabular-nums">{e0(totaal)}</div>
+        <div className="text-xs text-gray-500 mt-0.5">{open.length} {open.length === 1 ? 'factuur' : 'facturen'} bij {rijen.length} {rijen.length === 1 ? 'klant' : 'klanten'}, excl. btw</div>
+      </div>
+      {rijen.length === 0 ? <p className="text-sm text-gray-500 py-4">Niets meer te factureren in deze periode.</p> : (
+        <div className="space-y-3">
+          {rijen.map(([klant, fs]) => (
+            <details key={klant} className="rounded-xl border border-gray-200 px-3 py-2" open={rijen.length <= 3}>
+              <summary className="flex items-center justify-between gap-3 cursor-pointer text-sm">
+                <span className="font-medium min-w-0 truncate">{klant}</span>
+                <span className="tabular-nums whitespace-nowrap"><b>{e0(fs.reduce((t, f) => t + f.bedrag, 0))}</b> <span className="text-xs text-gray-500">{fs.length} {fs.length === 1 ? 'factuur' : 'facturen'}</span></span>
+              </summary>
+              <div className="divide-y divide-gray-100 mt-1">{fs.map((f) => <FactuurRegel key={`${f.bron}-${f.id}-${f.maand}`} c={c} f={f} />)}</div>
+            </details>
+          ))}
+        </div>
+      )}
+      {achter.length > 0 && (
+        <p className="text-xs text-gray-500 mt-3">
+          Van maanden die voorbij zijn staan nog {achter.length} {achter.length === 1 ? 'factuur' : 'facturen'} ({e0(achter.reduce((t, f) => t + f.bedrag, 0))}) bij Te factureren. Die tellen niet mee: een voorbije maand telt enkel wat gefactureerd is.{' '}
+          <Link href="/admin/invoices" className="underline text-gray-900">Naar Facturen</Link>
+        </p>
+      )}
+    </Kaart>
+  )
+}
+
+/** Verstuurde contracten die nog niet getekend zijn: wat we zouden factureren als ze getekend worden. */
+function Potentieel({ c, lijst, totaal }: { c: Ctx; lijst: PotentieelContract[]; totaal: number }) {
+  const klantVan = (p: PotentieelContract) => p.klant || c.data.klanten[p.client_id ?? ''] || 'Zonder klant'
+  return (
+    <Kaart titel="Potentiële opdrachten" sub="Contracten die verstuurd zijn maar nog niet getekend. Zo veel kunnen we factureren als ze getekend worden; het telt niet mee in de omzet of de winst. Na het tekenen komen de facturen vanzelf bij Nog te factureren.">
+      <div className="mb-3">
+        <div className="text-[11px] text-gray-500">Als alles getekend wordt</div>
+        <div className="text-3xl sm:text-4xl font-bold tabular-nums">{e0(totaal)}</div>
+        <div className="text-xs text-gray-500 mt-0.5">{lijst.length} {lijst.length === 1 ? 'contract' : 'contracten'}, excl. btw</div>
+      </div>
+      {lijst.length === 0 ? <p className="text-sm text-gray-500 py-4">Geen verstuurde contracten die nog op een handtekening wachten{c.maand ? ' met een factuur in deze maand' : ''}.</p> : (
+        <div className="space-y-3">
+          {lijst.map((p) => {
+            const bedrag = p.facturen.length ? p.facturen.reduce((t, f) => t + f.bedrag, 0) : p.waarde
+            return (
+              <div key={p.id} className="rounded-xl border border-gray-200 px-3 py-2.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-medium text-sm truncate">{klantVan(p)}</div>
+                    <div className="text-xs text-gray-500 truncate">{p.titel}{p.verstuurd ? ` · verstuurd ${datumKort(p.verstuurd)}` : ''}{p.geopend ? ` · door klant geopend ${datumKort(p.geopend)}` : ' · nog niet geopend'}</div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="text-right">
+                      <div className="tabular-nums font-semibold">{bedrag !== null ? e2(bedrag) : '—'}</div>
+                      <div className="text-[11px] text-gray-400">{bedrag === null ? 'waarde ontbreekt' : p.waardeIsVoorstel ? 'waarde volgens het contract (voorstel)' : 'excl. btw'}</div>
+                    </div>
+                    <Link href={`/admin/contracts/${p.id}`} className="text-gray-400 hover:text-gray-900" aria-label="Contract openen"><FileSignature className="h-4 w-4" /></Link>
+                  </div>
+                </div>
+                {p.facturen.length > 0 ? (
+                  <div className="mt-2 divide-y divide-gray-100 border-t border-gray-100">
+                    {p.facturen.map((f, i) => (
+                      <div key={`${p.id}-${i}`} className="flex items-center justify-between gap-3 py-1.5 text-xs">
+                        <span className="w-16 shrink-0 text-gray-500 tabular-nums">{datumKort(f.datum)}</span>
+                        <span className="min-w-0 flex-1 truncate">{f.titel}</span>
+                        <span className="tabular-nums">{e2(f.bedrag)}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-gray-500 mt-1.5">Nog niet over facturen te verdelen: in het contract staan geen frequentie of looptijd. Na het tekenen leest de app het contract en plant de facturen.</p>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+      <p className="text-[11px] text-gray-500 mt-3">De facturen zijn gerekend alsof het contract vandaag getekend wordt, uit de gegevens van het contract (start, frequentie, aantal, bedrag). Verlopen tekenlinks en contracten die we zelf tekenen staan er niet bij.</p>
+    </Kaart>
+  )
+}
+
+/**
+ * De omzet van de BV factuur per factuur, in volgorde: wat uit de app vertrok
+ * (vanaf de eerste factuur via Peppol) en wat zelf ingevoerd werd, met wat het
+ * samen al is.
+ */
+function Gefactureerd({ c }: { c: Ctx }) {
+
   const router = useRouter()
   const [nieuw, setNieuw] = useState(false)
   const [bewerk, setBewerk] = useState<string | null>(null)
 
-  const lijst = useMemo(() => sorteerFacturen(c.data.facturen.filter((f) => !c.maand || f.maand === c.maand)), [c.data.facturen, c.maand])
+  const lijst = useMemo(() => sorteerFacturen(c.data.facturen.filter((f) => f.gefactureerd && (!c.maand || f.maand === c.maand))), [c.data.facturen, c.maand])
   const som = (xs: PlanFactuur[]) => xs.reduce((t, f) => t + f.bedrag, 0)
   const zelf = som(lijst.filter((f) => f.via === 'hand'))
   const app = som(lijst.filter((f) => f.via === 'peppol' || f.via === 'app'))
-  const open = som(lijst.filter((f) => f.via === 'open'))
   const kantoor = Object.entries(c.data.kantoorOmzet).filter(([m, b]) => b > 0 && (!c.maand || m === c.maand)).reduce((t, [, b]) => t + b, 0)
   const klanten = useMemo(() => Array.from(new Set([...Object.values(c.data.klanten), ...c.data.facturen.map((f) => f.klant ?? '')].filter(Boolean))).sort((a, b) => a.localeCompare(b, 'nl')), [c.data])
   const start = c.data.peppolStart ? datumKort(c.data.peppolStart.slice(0, 10)) : null
@@ -140,7 +272,7 @@ export function Facturen({ c }: { c: Ctx }) {
 
   let totaal = 0
   return (
-    <Kaart titel="Omzet van de BV, factuur per factuur" sub={periodeNaam(c)}
+    <Kaart titel="Gefactureerd, factuur per factuur" sub={periodeNaam(c)}
       rechts={!nieuw && <button type="button" onClick={() => { setNieuw(true); setBewerk(null) }} className="btn-primary inline-flex items-center gap-1.5"><Plus className="h-4 w-4" />Factuur toevoegen</button>}>
       {start && (
         <p className="text-sm text-gray-600 mb-3">
@@ -155,17 +287,16 @@ export function Facturen({ c }: { c: Ctx }) {
           <div className={`text-3xl sm:text-4xl font-bold tabular-nums ${zelf + app + kantoor > 0 ? 'text-green-700' : ''}`}>{e0(zelf + app + kantoor)}</div>
           <div className="text-xs text-gray-500 mt-0.5 tabular-nums">{e0(zelf)} zelf ingevoerd · {e0(app)} uit de app{kantoor > 0 ? ` · ${e0(kantoor)} Kantoor` : ''}</div>
         </div>
-        {open > 0 && <div className="text-right text-xs text-gray-500">Verwachte omzet<br /><span className="tabular-nums text-gray-700">nog {e0(open)} te factureren</span></div>}
       </div>
 
       {nieuw && <div className="mb-3"><Formulier id={null} begin={c.maand ? { ...LEEG, factuurdatum: '' } : LEEG} klanten={klanten} onKlaar={() => setNieuw(false)} /></div>}
 
       {lijst.length === 0 ? (
-        <p className="text-sm text-gray-500 py-4">Geen facturen in deze periode.</p>
+        <p className="text-sm text-gray-500 py-4">Nog niets gefactureerd in deze periode.</p>
       ) : (
         <div className="divide-y divide-gray-100">
           {lijst.map((f) => {
-            if (f.gefactureerd) totaal += f.bedrag
+            totaal += f.bedrag
             if (bewerk === f.id && f.bron === 'hand') {
               return (
                 <div key={f.id} className="py-2">
@@ -176,14 +307,14 @@ export function Facturen({ c }: { c: Ctx }) {
             }
             const hier = totaal
             return (
-              <div key={`${f.bron}-${f.id}-${f.maand}`} className={f.gefactureerd ? '' : 'opacity-60'}>
+              <div key={`${f.bron}-${f.id}-${f.maand}`}>
                 <FactuurRegel c={c} f={f} rechts={f.bron === 'hand' ? (
                   <span className="shrink-0 flex items-center gap-1 mt-0.5">
                     <button type="button" onClick={() => { setBewerk(f.id); setNieuw(false) }} className="text-gray-400 hover:text-gray-900" aria-label="Aanpassen"><Pencil className="h-4 w-4" /></button>
                     <button type="button" onClick={() => weg(f)} className="text-gray-400 hover:text-red-600" aria-label="Weghalen"><Trash2 className="h-4 w-4" /></button>
                   </span>
                 ) : undefined} />
-                <div className="-mt-1.5 pb-1.5 text-right text-[11px] text-gray-400 tabular-nums">{f.gefactureerd ? `Samen ${e0(hier)}` : 'Verwacht'}</div>
+                <div className="-mt-1.5 pb-1.5 text-right text-[11px] text-gray-400 tabular-nums">Samen {e0(hier)}</div>
               </div>
             )
           })}

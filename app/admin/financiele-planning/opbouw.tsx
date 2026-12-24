@@ -116,7 +116,9 @@ function OmzetOpbouw({ c }: { c: Ctx }) {
   const ms = periodeMaanden(c)
   const set = new Set(ms.map((m) => m.maand))
   const alle = sorteerFacturen(c.data.facturen.filter((r) => set.has(r.maand)))
-  const gefactureerd = alle.filter((r) => r.gefactureerd), verwacht = alle.filter((r) => !r.gefactureerd)
+  // Een voorbije maand telt enkel wat gefactureerd is: verwacht is deze maand en later.
+  const lopend = c.data.vandaag.slice(0, 7)
+  const gefactureerd = alle.filter((r) => r.gefactureerd), verwacht = alle.filter((r) => !r.gefactureerd && r.maand >= lopend)
   const kantoor = ms.filter((m) => (c.data.kantoorOmzet[m.maand] ?? 0) > 0)
   const gef = som(ms, (m) => m.omzetGefactureerd), open = som(ms, (m) => m.omzetTeFactureren)
   // Eén maand of nog niets gefactureerd: de verwachte omzet staat meteen open.
@@ -271,7 +273,7 @@ function LonenOpbouw({ c }: { c: Ctx }) {
 function WinstOpbouw({ c }: { c: Ctx }) {
   const ms = periodeMaanden(c)
   const gef = som(ms, (m) => m.omzetGefactureerd), open = som(ms, (m) => m.omzetTeFactureren), winst = som(ms, (m) => m.winst)
-  const doel = c.inst.doel_winst_maand * ms.length
+  const doel = c.plan.doel.perMaand * ms.length
   return (
     <div className="max-w-xl">
       <Rij label={<span className="text-green-700">Gefactureerd</span>} bedrag={e0(gef)} />
@@ -285,7 +287,7 @@ function WinstOpbouw({ c }: { c: Ctx }) {
       <Rij label="Lonen vennoten (kost BV)" bedrag={e0(som(ms, (m) => m.loonkost))} min />
       <Rij label="Winst vóór vennootschapsbelasting" bedrag={e0(winst)} sterk />
       <div className={`mt-3 rounded-lg px-3 py-2 text-sm ${winst >= doel ? 'bg-green-50 text-green-800' : 'bg-gray-50 text-gray-700'}`}>
-        Doel: {e0(c.inst.doel_winst_maand)} per maand{ms.length > 1 ? ` × ${ms.length} maanden = ${e0(doel)}` : ''}. {winst >= doel ? `Gehaald, ${e0(winst - doel)} erboven.` : `Nog ${e0(doel - winst)} te kort.`}
+        Doel: {e0(c.plan.doel.perMaand)} per maand{ms.length > 1 ? ` × ${ms.length} maanden = ${e0(doel)}` : ''}. {winst >= doel ? `Gehaald, ${e0(winst - doel)} erboven.` : `Nog ${e0(doel - winst)} te kort.`}
         {!c.maand && ` ${c.plan.doel.maandenGehaald} van de ${ms.length} maanden halen het doel.`}
       </div>
     </div>

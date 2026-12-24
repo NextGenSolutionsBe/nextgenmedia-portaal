@@ -1,7 +1,9 @@
 'use client'
 
 import { useState } from 'react'
-import { CostForm } from '@/app/admin/revenue/cost-form'
+import { Plus, Check } from 'lucide-react'
+import { CostForm, CostDialog, type KostVoorstel } from '@/app/admin/revenue/cost-form'
+import { KOST_SUGGESTIES, alToegevoegd, type KostSuggestie } from '@/lib/financieel/planning/kost-suggesties'
 import { CostTable, type Cost } from '@/app/admin/revenue/cost-table'
 import { kostenPosten, perCategorie } from '@/lib/financieel/planning/detail'
 import { Kaart, Tegel, e0, pct, maandKort } from './gedeeld'
@@ -72,10 +74,51 @@ export function Kosten({ c }: { c: Ctx }) {
         )}
       </Kaart>
 
-      <Kaart titel="Vaste en eenmalige kosten" sub="De kosten uit het grootboek en wat je zelf toevoegt; dezelfde lijst als Financiën → Kosten. De lonen van de vennoten zet je bij Lonen, hun budget komt uit Uitgaven vennoten."
-        rechts={<CostForm />}>
+      <Suggesties c={c} />
+
+      <Kaart titel="Vaste en eenmalige kosten" sub="Jullie ramingen; dezelfde lijst als Financiën → Kosten. De lonen van de vennoten zet je bij Lonen, hun budget komt uit Uitgaven vennoten."
+        rechts={<CostForm zonderVideo />}>
         <CostTable costs={data.costs as unknown as Cost[]} year={Number(lopend.slice(0, 4))} door={data.door} />
       </Kaart>
     </div>
+  )
+}
+
+const FREQ_TEKST: Record<KostSuggestie['freq'], string> = { monthly: 'per maand', quarterly: 'per kwartaal', annual: 'per jaar' }
+
+/** Kosten die een BV meestal heeft, met een raming. Toevoegen opent het gewone formulier, ingevuld. */
+function Suggesties({ c }: { c: Ctx }) {
+  const [voorstel, setVoorstel] = useState<KostVoorstel | null>(null)
+  const kosten = c.data.costs as unknown as { name?: string | null; category?: string | null }[]
+  const start = c.data.boekjaar.start
+  const open = (s: KostSuggestie) => setVoorstel({
+    name: s.naam, category: s.categorie, type: s.type, amount_excl: s.bedrag, vat_pct: s.btw, billing_frequency: s.freq,
+    start_date: start, cost_date: c.data.vandaag, notes: s.uitleg,
+  })
+  const nogNiet = KOST_SUGGESTIES.filter((s) => !alToegevoegd(s, kosten)).length
+  return (
+    <Kaart titel="Kosten van een BV" sub={`Wat een vennootschap meestal heeft, met een raming aan de ruime kant (excl. btw). Toevoegen opent het formulier al ingevuld, vanaf het begin van het boekjaar; pas aan wat niet klopt.${nogNiet ? ` Nog ${nogNiet} niet toegevoegd.` : ''}`}>
+      <div className="divide-y divide-gray-100">
+        {KOST_SUGGESTIES.map((s) => {
+          const er = alToegevoegd(s, kosten)
+          return (
+            <div key={s.key} className="py-2.5 flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-medium">{s.naam}</div>
+                <div className="text-xs text-gray-500 mt-0.5">{s.uitleg}</div>
+              </div>
+              <div className="flex items-center gap-3 shrink-0">
+                <span className="text-sm tabular-nums text-right whitespace-nowrap">{s.bedrag !== null ? <><b>{e0(s.bedrag)}</b> <span className="text-xs text-gray-500">{s.type === 'one_time' ? 'eenmalig' : FREQ_TEKST[s.freq]}</span></> : <span className="text-xs text-gray-500">zelf invullen</span>}</span>
+                {er
+                  ? <span className="inline-flex items-center gap-1 text-xs text-green-700 w-24 justify-end"><Check className="h-3.5 w-3.5" />Staat erbij</span>
+                  : <button type="button" onClick={() => open(s)} className="btn-secondary !py-1.5 !px-3 text-xs w-24 justify-center"><Plus className="h-3.5 w-3.5" />Toevoegen</button>}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      <p className="text-[11px] text-gray-500 mt-3">De vennootschapsbelasting is geen kost die je toevoegt: de planning rekent ze zelf (zie Belastingen en de winst na belasting op het Overzicht). Bronnen voor de ramingen: Bobex en Billy (boekhouder), tarieven 2026 van de Nationale Bank (neerlegging), Bobex en HelloSafe (verzekering).</p>
+      {voorstel && <CostDialog voorstel={voorstel} zonderVideo onClose={() => setVoorstel(null)} />}
+    </Kaart>
   )
 }

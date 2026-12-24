@@ -13,23 +13,12 @@ export function Overzicht({ c }: { c: Ctx }) {
 
 function JaarOverzicht({ c }: { c: Ctx }) {
   const { plan } = c
-  const d = plan.doel
-  const naBelasting = plan.venb.naBelasting
   const [open, setOpen] = useState<Soort | null>(null)
   const kies = (s: Soort) => setOpen((x) => (x === s ? null : s))
-  const bj = `${maandKort(c.data.boekjaar.maanden[0])} tot ${maandKort(c.data.boekjaar.maanden[c.data.boekjaar.maanden.length - 1])}`
   return (
     <div className="space-y-5">
       <DoelMeter plan={plan} />
-
-      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
-        <Tegel titel="Omzet" periode="gefactureerd" cijfer={e0(plan.omzetGefactureerd)} toon={plan.omzetGefactureerd > 0 ? 'goed' : undefined} sub={plan.omzetTeFactureren ? `+ ${e0(plan.omzetTeFactureren)} verwacht · samen ${e0(plan.omzet)}` : bj} onClick={() => kies('omzet')} actief={open === 'omzet'} />
-        <Tegel titel="Kosten" periode="excl. btw" cijfer={e0(plan.kosten)} sub={`${e0(plan.vasteKosten + plan.eenmaligeKosten)} kosten · ${e0(plan.budgetVennoten)} budget vennoten`} onClick={() => kies('kosten')} actief={open === 'kosten'} />
-        <Tegel titel="Lonen vennoten" periode="kost BV" cijfer={e0(plan.loonkost)} sub="bruto, wat het de BV kost" onClick={() => kies('lonen')} actief={open === 'lonen'} />
-        <Tegel titel="Winst vóór belasting" periode={`boekjaar ${plan.jaar}`} cijfer={e0(plan.winst)} toon={plan.winst >= 0 ? undefined : 'slecht'} sub={plan.omzetTeFactureren ? `met de verwachte omzet · doel ${e0(d.jaar)}` : `doel ${e0(d.jaar)}`} onClick={() => kies('winst')} actief={open === 'winst'} />
-        <Tegel titel="Vennootschapsbelasting" periode="raming" cijfer={e0(plan.venb.belasting)} sub={plan.venb.tariefTekst} onClick={() => kies('venb')} actief={open === 'venb'} />
-        <Tegel titel="Winst na belasting" periode="in de BV" cijfer={e0(naBelasting)} toon={naBelasting >= 0 ? undefined : 'slecht'} sub="om te sparen of uit te keren" onClick={() => kies('na')} actief={open === 'na'} />
-      </div>
+      <Stand c={c} open={open} kies={kies} />
       {open && <OpbouwPaneel soort={open} c={c} sluit={() => setOpen(null)} />}
 
       <WinstGrafiek plan={plan} kiesMaand={c.kiesMaand} />
@@ -39,10 +28,58 @@ function JaarOverzicht({ c }: { c: Ctx }) {
   )
 }
 
+/**
+ * De stand van het boekjaar: als het vandaag zou sluiten (de maanden tot en met
+ * deze maand) en de raming voor heel het boekjaar. Klik op een rij = de opbouw.
+ */
+function Stand({ c, open, kies }: { c: Ctx; open: Soort | null; kies: (s: Soort) => void }) {
+  const { plan } = c
+  const nu = plan.nu
+  const tot = nu.tot ? maandLabel(nu.tot) : null
+  const rijen: { label: string; soort: Soort; nu: number; jaar: number; teken?: '−'; groen?: boolean; vet?: boolean }[] = [
+    { label: 'Gefactureerd', soort: 'omzet', nu: nu.omzetGefactureerd, jaar: plan.omzetGefactureerd, groen: true },
+    { label: 'Verwachte omzet (nog te factureren)', soort: 'omzet', nu: nu.omzetTeFactureren, jaar: plan.omzetTeFactureren },
+    { label: 'Kosten (met budget vennoten)', soort: 'kosten', nu: nu.kosten, jaar: plan.kosten, teken: '−' },
+    { label: 'Lonen vennoten (kost BV)', soort: 'lonen', nu: nu.loonkost, jaar: plan.loonkost, teken: '−' },
+    { label: 'Winst vóór belasting', soort: 'winst', nu: nu.winst, jaar: plan.winst, vet: true },
+    { label: 'Vennootschapsbelasting (raming)', soort: 'venb', nu: nu.venb.belasting, jaar: plan.venb.belasting, teken: '−' },
+    { label: 'Winst na belasting', soort: 'na', nu: nu.venb.naBelasting, jaar: plan.venb.naBelasting, vet: true },
+  ]
+  const bedrag = (v: number, r: (typeof rijen)[number]) => (r.teken && v ? `− ${e0(v)}` : e0(v))
+  return (
+    <Kaart titel={`Boekjaar ${plan.jaar}: waar staan we?`} sub="Als het boekjaar vandaag zou sluiten, en de raming voor heel het boekjaar met wat nog gepland staat. Klik op een rij voor de opbouw.">
+      <div className="overflow-x-auto -mx-1">
+        <table className="w-full text-sm min-w-[520px]">
+          <thead><tr>
+            <th className="table-th"> </th>
+            <th className="table-th text-right">{tot ? <>Vandaag<span className="block font-normal normal-case tracking-normal text-gray-400">t.e.m. {tot}</span></> : 'Vandaag'}</th>
+            <th className="table-th text-right">Heel het boekjaar<span className="block font-normal normal-case tracking-normal text-gray-400">raming</span></th>
+          </tr></thead>
+          <tbody>
+            {rijen.map((r) => (
+              <tr key={r.label} className={`border-t border-gray-100 ${r.vet ? 'font-semibold' : ''}`}>
+                <td className="table-td">
+                  <button type="button" onClick={() => kies(r.soort)} aria-expanded={open === r.soort}
+                    className={`text-left underline decoration-gray-300 underline-offset-2 hover:decoration-gray-900 ${r.groen ? 'text-green-700' : ''}`}>{r.label}</button>
+                </td>
+                <td className={`table-td text-right tabular-nums ${r.groen && r.nu ? 'text-green-700' : ''} ${r.vet && r.nu < 0 ? 'text-red-600' : ''}`}>{bedrag(r.nu, r)}</td>
+                <td className={`table-td text-right tabular-nums ${r.groen && r.jaar ? 'text-green-700' : ''} ${r.vet && r.jaar < 0 ? 'text-red-600' : ''}`}>{bedrag(r.jaar, r)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-[11px] text-gray-500 mt-2">
+        Een maand die voorbij is, telt enkel wat gefactureerd is. Verwacht is wat deze maand en later nog gefactureerd wordt. {plan.venb.tariefTekst}.
+      </p>
+    </Kaart>
+  )
+}
+
 /** Eén maand: alles van die maand meteen open onder de blokjes. */
 function MaandOverzicht({ c }: { c: Ctx }) {
   const m = c.plan.maanden.find((x) => x.maand === c.maand)!
-  const doel = c.inst.doel_winst_maand
+  const doel = c.plan.doel.perMaand
   const deel = doel > 0 ? Math.max(0, Math.min(1, m.winst / doel)) : 1
   const btw = m.btwGefactureerd + m.btwTeFactureren - m.btwAftrekbaar
   const naar = (s: Soort) => document.getElementById(`opbouw-${s}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -51,7 +88,7 @@ function MaandOverzicht({ c }: { c: Ctx }) {
       <section className="card-base">
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div className="min-w-0">
-            <div className="label-mono inline-flex items-center gap-1.5"><Target className="h-3.5 w-3.5" />Doel: {e0(doel)} winst</div>
+            <div className="label-mono inline-flex items-center gap-1.5"><Target className="h-3.5 w-3.5" />Doel: {e0(doel)} winst{c.plan.doel.eigen ? ` (${e0(c.plan.doel.jaar)} ÷ ${c.plan.maanden.length} maanden)` : ''}</div>
             <div className="mt-2 flex items-baseline gap-2 flex-wrap">
               <span className={`text-3xl sm:text-4xl font-bold tabular-nums ${m.winst < 0 ? 'text-red-600' : 'text-gray-900'}`}>{e0(m.winst)}</span>
               <span className="text-sm text-gray-500">winst in {maandLabel(m.maand)}</span>
@@ -62,9 +99,13 @@ function MaandOverzicht({ c }: { c: Ctx }) {
           <div className="text-right">
             <div className="text-[11px] text-gray-500">In de pot sinds {datumKort(c.data.boekjaar.start)}</div>
             <div className="text-2xl font-bold tabular-nums">{e0(m.cumulatief)}</div>
+            <div className="text-[11px] text-gray-500">van {e0(c.plan.doel.jaar)} voor het boekjaar</div>
           </div>
         </div>
-        <div className="mt-4"><Balk label={maandLabel(m.maand)} deel={deel} tekst={`${pct(deel)} van ${e0(doel)}`} goed={m.doelGehaald} /></div>
+        <div className="mt-4 space-y-2">
+          <Balk label={maandLabel(m.maand)} deel={deel} tekst={`${pct(deel)} van ${e0(doel)}`} goed={m.doelGehaald} />
+          <Balk label={`Boekjaar ${c.plan.jaar}, tot en met ${maandLabel(m.maand)}`} deel={c.plan.doel.jaar > 0 ? Math.max(0, Math.min(1, m.cumulatief / c.plan.doel.jaar)) : 1} tekst={`${e0(m.cumulatief)} van ${e0(c.plan.doel.jaar)}`} goed={m.cumulatief >= c.plan.doel.jaar} />
+        </div>
       </section>
 
       <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
@@ -83,39 +124,47 @@ function MaandOverzicht({ c }: { c: Ctx }) {
   )
 }
 
+/** Het winstdoel van het boekjaar: de winst van de maanden tot nu opgeteld, tegenover het doel. */
 function DoelMeter({ plan }: { plan: JaarPlan }) {
   const d = plan.doel
-  const voorbij = plan.maanden.filter((m) => m.voorbij)
-  const gem = voorbij.length ? d.gemiddeldTotNu : plan.winst / Math.max(1, plan.maanden.length)
-  const deel = d.perMaand > 0 ? Math.max(0, Math.min(1, gem / d.perMaand)) : 1
-  const gehaald = gem >= d.perMaand
-  const jaarDeel = d.jaar > 0 ? Math.max(0, Math.min(1, plan.winst / d.jaar)) : 1
+  const nu = plan.nu
+  const deel = d.jaar > 0 ? Math.max(0, Math.min(1, d.totNu / d.jaar)) : 1
+  const raming = d.jaar > 0 ? Math.max(0, Math.min(1, plan.winst / d.jaar)) : 1
+  const gehaald = d.totNu >= d.jaar
   return (
     <section className="card-base">
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div className="min-w-0">
-          <div className="label-mono inline-flex items-center gap-1.5"><Target className="h-3.5 w-3.5" />Doel: {e0(d.perMaand)} winst per maand</div>
+          <div className="label-mono inline-flex items-center gap-1.5"><Target className="h-3.5 w-3.5" />Doel boekjaar {plan.jaar}: {e0(d.jaar)} winst</div>
           <div className="mt-2 flex items-baseline gap-2 flex-wrap">
-            <span className={`text-3xl sm:text-4xl font-bold tabular-nums ${gem < 0 ? 'text-red-600' : 'text-gray-900'}`}>{e0(gem)}</span>
-            <span className="text-sm text-gray-500">{voorbij.length ? `gemiddeld per maand, ${voorbij.length === 1 ? 'deze maand' : `${voorbij.length} maanden`} tot nu` : `gemiddeld per maand in boekjaar ${plan.jaar} (gepland)`}</span>
+            <span className={`text-3xl sm:text-4xl font-bold tabular-nums ${d.totNu < 0 ? 'text-red-600' : gehaald ? 'text-green-700' : 'text-gray-900'}`}>{e0(d.totNu)}</span>
+            <span className="text-sm text-gray-500">{nu.tot ? `winst tot en met ${maandLabel(nu.tot)}` : 'het boekjaar is nog niet begonnen'}</span>
           </div>
           <p className="text-sm text-gray-600 mt-1">
             {gehaald
-              ? 'Op schema: na kosten en lonen blijft er gemiddeld meer over dan het doel.'
-              : `Nog ${e0(d.perMaand - gem)} per maand te kort.`}
-            {d.nodigPerMaandRest !== null && voorbij.length > 0 && d.restMaanden > 0 && ` Voor het jaardoel is de komende ${d.restMaanden} maanden ${e0(Math.max(0, d.nodigPerMaandRest))} per maand nodig.`}
+              ? `Doel gehaald, ${e0(d.totNu - d.jaar)} erboven.`
+              : `Nog ${e0(d.jaar - d.totNu)} te gaan${d.restMaanden > 0 && d.nodigPerMaandRest !== null ? `: ${e0(Math.max(0, d.nodigPerMaandRest))} per maand de komende ${d.restMaanden} ${d.restMaanden === 1 ? 'maand' : 'maanden'}` : ''}.`}
+            {' '}Met wat nu gepland staat, eindigt het boekjaar op {e0(plan.winst)} ({pct(raming)} van het doel).
           </p>
         </div>
         <div className="text-right">
-          <div className="text-[11px] text-gray-500">Maanden boven het doel</div>
-          <div className="text-2xl font-bold tabular-nums">{d.maandenGehaald}<span className="text-gray-400 text-base font-semibold"> / {plan.maanden.length}</span></div>
+          <div className="text-[11px] text-gray-500">Na vennootschapsbelasting</div>
+          <div className="text-2xl font-bold tabular-nums">{e0(nu.venb.naBelasting)}</div>
+          <div className="text-[11px] text-gray-500">tot nu · {e0(plan.venb.naBelasting)} voor heel het boekjaar</div>
         </div>
       </div>
-      <div className="mt-4 space-y-2">
-        <Balk label="Gemiddeld per maand" deel={deel} tekst={`${pct(deel)} van ${e0(d.perMaand)}`} goed={gehaald} />
-        <Balk label={`Boekjaar ${plan.jaar}`} deel={jaarDeel} tekst={`${e0(plan.winst)} van ${e0(d.jaar)}`} goed={plan.winst >= d.jaar} />
+      <div className="mt-4">
+        <div className="flex justify-between text-xs text-gray-600 mb-1"><span>Tot nu</span><span className="tabular-nums">{e0(d.totNu)} van {e0(d.jaar)} · {pct(deel)}</span></div>
+        <div className="relative h-3 rounded-full bg-gray-100 overflow-hidden" role="progressbar" aria-valuenow={Math.round(deel * 100)} aria-valuemin={0} aria-valuemax={100} aria-label="Winst tot nu tegenover het doel">
+          <div className="absolute inset-y-0 left-0 rounded-full bg-gray-300" style={{ width: `${raming * 100}%` }} title={`Raming heel het boekjaar: ${e0(plan.winst)}`} />
+          <div className={`absolute inset-y-0 left-0 rounded-full ${gehaald ? 'bg-green-600' : 'bg-gray-900'}`} style={{ width: `${deel * 100}%` }} />
+        </div>
+        <div className="flex gap-4 text-[11px] text-gray-500 mt-1.5">
+          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-sm bg-gray-900" />tot nu</span>
+          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-sm bg-gray-300" />raming heel het boekjaar</span>
+        </div>
       </div>
-      <p className="text-[11px] text-gray-500 mt-3">Winst = wat gefactureerd is plus de verwachte omzet (nog te factureren), excl. btw, min alle kosten en de lonen van de vennoten, vóór vennootschapsbelasting.</p>
+      <p className="text-[11px] text-gray-500 mt-3">Winst = omzet (excl. btw) min alle kosten, het budget van de vennoten en hun lonen, vóór vennootschapsbelasting. Een maand die voorbij is, telt enkel wat gefactureerd is.</p>
     </section>
   )
 }

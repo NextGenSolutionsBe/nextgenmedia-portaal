@@ -23,7 +23,9 @@ export function Instellingen({ inst, setInst, data }: { inst: PlanInstellingen; 
 
       <Kaart titel="Doelen">
         <div className="grid sm:grid-cols-2 gap-3">
-          <div><label className={LBL}>Winst per maand na kosten en lonen</label><GetalInvoer className={INP} waarde={inst.doel_winst_maand} min={0} onWaarde={(n) => setInst({ ...inst, doel_winst_maand: n })} /></div>
+          <div><label className={LBL}>Winst in boekjaar {data.jaar} (vóór vennootschapsbelasting)</label><GetalInvoer className={INP} waarde={inst.doel_winst_jaar[String(data.jaar)] ?? null} min={0} onWaarde={(n) => setInst({ ...inst, doel_winst_jaar: { ...inst.doel_winst_jaar, [String(data.jaar)]: n } })} />
+            <p className="text-[11px] text-gray-500 mt-1">{(inst.doel_winst_jaar[String(data.jaar)] ?? 0) > 0 ? `= € ${Math.round((inst.doel_winst_jaar[String(data.jaar)] ?? 0) / Math.max(1, data.boekjaar.maanden.length)).toLocaleString('nl-BE')} per maand.` : 'Leeg: het doel per maand hieronder × het aantal maanden.'}</p></div>
+          <div><label className={LBL}>Winst per maand (boekjaar zonder eigen doel)</label><GetalInvoer className={INP} waarde={inst.doel_winst_maand} min={0} onWaarde={(n) => setInst({ ...inst, doel_winst_maand: n })} /></div>
           <div><label className={LBL}>Netto per vennoot per maand (doel)</label><GetalInvoer className={INP} waarde={inst.doel_netto_vennoot} min={0} onWaarde={(n) => setInst({ ...inst, doel_netto_vennoot: n })} /></div>
         </div>
       </Kaart>
