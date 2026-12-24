@@ -219,18 +219,30 @@ function stap(bereik: number) {
 const PIXEL = { backgroundImage: 'repeating-linear-gradient(to top, currentColor 0 5px, transparent 5px 7px)' }
 
 function stukken(m: PlanMaand, modus: Modus): Stuk[] {
-  if (modus === 'omzet') return [{ v: m.omzetGefactureerd, klasse: 'text-green-600' }, { v: m.omzetTeFactureren, klasse: 'text-gray-300' }]
+  if (modus === 'omzet') return [{ v: m.omzetGefactureerd, klasse: 'text-green-600' }, { v: m.omzetTeFactureren, klasse: 'text-green-300' }]
   if (modus === 'kosten') return [{ v: m.kosten + m.loonkost, klasse: 'text-gray-900' }]
   return [{ v: m.winst, klasse: m.winst < 0 ? 'text-red-500' : 'text-green-600' }]
+}
+
+/** "46k", "−9,5k", "800": kort genoeg om boven een staaf te passen. */
+function kortBedrag(v: number, heel = false): string {
+  const a = Math.abs(v)
+  const s = a >= 1000 ? `${(a / 1000).toLocaleString('nl-BE', { maximumFractionDigits: a >= 10_000 || heel ? 0 : 1 })}k` : `${Math.round(a)}`
+  return v < 0 ? `−${s}` : s
 }
 
 function MaandGrafiek({ plan, kiesMaand, lopend }: { plan: JaarPlan; kiesMaand: (m: string) => void; lopend: string | null }) {
   const [modus, setModus] = useState<Modus>('winst')
   const [actief, setActief] = useState<number | null>(null)
   const ms = plan.maanden
+  const winstModus = modus === 'winst'
   const data = ms.map((m) => stukken(m, modus))
-  const hoog = Math.max(1, ...data.map((s) => som(s.filter((x) => x.v > 0), (x) => x.v)), modus === 'winst' ? plan.doel.perMaand : 0)
-  const laag = modus === 'winst' ? Math.min(0, ...ms.map((m) => m.winst)) : 0
+  // In Winst staat naast de winst ook wat binnenkomt (gefactureerd en nog te factureren).
+  const omzetVan = (m: PlanMaand) => m.omzetGefactureerd + m.omzetTeFactureren
+  const hoogRuw = Math.max(1, ...data.map((s) => som(s.filter((x) => x.v > 0), (x) => x.v)), ...(winstModus ? [plan.doel.perMaand, ...ms.map(omzetVan)] : []))
+  // Wat ruimte bovenaan voor de bedragen boven de staven.
+  const hoog = winstModus ? hoogRuw * 1.12 : hoogRuw
+  const laag = winstModus ? Math.min(0, ...ms.map((m) => m.winst)) : 0
   const st = stap(hoog - laag)
   const top = Math.ceil(hoog / st) * st
   const bodem = laag < 0 ? Math.floor(laag / st) * st : 0
@@ -244,20 +256,22 @@ function MaandGrafiek({ plan, kiesMaand, lopend }: { plan: JaarPlan; kiesMaand: 
   return (
     <Kaart titel="Per maand"
       info={<>
-        <p>{modus === 'winst' ? `Winst per maand (verlies in het rood), vóór vennootschapsbelasting. De stippellijn is het doel: ${e0(plan.doel.perMaand)} per maand.` : modus === 'omzet' ? 'Gefactureerd (groen) en wat nog te factureren is (grijs), excl. btw.' : 'Alles wat de BV kost: kosten, budget vennoten en lonen.'}</p>
-        <p>Lichter = een maand die nog moet komen. Klik op een maand voor alles van die maand.</p>
+        <p>{winstModus
+          ? `Per maand wat binnenkomt (gefactureerd en nog te factureren, excl. btw) en de winst die overblijft na kosten, budget vennoten en lonen, vóór vennootschapsbelasting. Het bedrag boven de staven is de winst (verlies in het rood). De stippellijn is het doel: ${e0(plan.doel.perMaand)} winst per maand.`
+          : modus === 'omzet' ? 'Gefactureerd (groen) en wat nog te factureren is (lichtgroen), excl. btw.' : 'Alles wat de BV kost: kosten, budget vennoten en lonen.'}</p>
+        <p>Klik op een maand voor alles van die maand.</p>
       </>}
       rechts={<Schakelaar label="Wat tonen" waarde={modus} onKies={(k) => { setModus(k); setActief(null) }} opties={[{ key: 'winst', label: 'Winst' }, { key: 'omzet', label: 'Omzet' }, { key: 'kosten', label: 'Kosten' }]} />}>
       <div className="flex" onMouseLeave={() => setActief(null)}>
-        <div className="relative w-14 shrink-0 h-56 sm:h-64" aria-hidden>
+        <div className="relative w-14 shrink-0 h-60 sm:h-72" aria-hidden>
           {lijnen.map((v) => (
              <span key={v} className="absolute right-2 translate-y-1/2 whitespace-nowrap font-mono text-[10px] text-gray-400 tabular-nums" style={{ bottom: `${y(v)}%` }}>{eKort(v)}</span>
           ))}
         </div>
         <div className="relative flex-1 min-w-0">
-          <div className="relative h-56 sm:h-64">
+          <div className="relative h-60 sm:h-72">
             {lijnen.map((v) => <div key={v} aria-hidden className={`absolute inset-x-0 border-t ${v === 0 ? 'border-gray-300' : 'border-gray-100'}`} style={{ bottom: `${y(v)}%` }} />)}
-            {modus === 'winst' && plan.doel.perMaand > 0 && (
+            {winstModus && plan.doel.perMaand > 0 && (
               <div aria-hidden className="absolute inset-x-0 border-t-2 border-dashed border-gray-900/50 z-[1] pointer-events-none" style={{ bottom: `${y(plan.doel.perMaand)}%` }}>
                 <span className="absolute right-0 -top-5 font-mono text-[10px] uppercase tracking-wide text-gray-500 bg-white/80 px-1 rounded">Doel {eKort(plan.doel.perMaand)}</span>
               </div>
@@ -268,24 +282,41 @@ function MaandGrafiek({ plan, kiesMaand, lopend }: { plan: JaarPlan; kiesMaand: 
                 const plus = s.filter((x) => x.v > 0)
                 const totPlus = som(plus, (x) => x.v)
                 const min = s.find((x) => x.v < 0)
-                const barTop = totPlus > 0 ? y(totPlus) : nul
+                const omzet = omzetVan(m)
+                const barTop = Math.max(totPlus > 0 ? y(totPlus) : nul, winstModus && omzet > 0 ? y(omzet) : nul)
                 const isActief = actief === i
+                // In Winst: links wat binnenkomt, rechts de winst. Anders één staaf in het midden.
+                const plek = winstModus ? 'left-[52%] w-[38%]' : 'left-1/2 -translate-x-1/2 w-[64%] max-w-[30px]'
                 return (
                   <button key={m.maand} type="button"
                     onMouseEnter={() => setActief(i)} onFocus={() => setActief(i)}
                     onClick={() => (actief === i ? kiesMaand(m.maand) : setActief(i))}
-                    aria-label={`${maandLabel(m.maand)}: winst ${e0(m.winst)}, gefactureerd ${e0(m.omzetGefactureerd)}`}
+                    aria-label={`${maandLabel(m.maand)}: winst ${e0(m.winst)}, gefactureerd ${e0(m.omzetGefactureerd)}, nog te factureren ${e0(m.omzetTeFactureren)}`}
                     className="relative flex-1 h-full min-w-0 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900" style={{ zIndex: isActief ? 5 : undefined }}>
                     {isActief && <span aria-hidden className="absolute inset-0 rounded-lg bg-gray-100/80" />}
+                    {winstModus && omzet > 0 && (
+                      <span aria-hidden className="absolute left-[10%] w-[38%] flex flex-col-reverse overflow-hidden rounded-[5px]"
+                        style={{ bottom: `${nul}%`, height: `${(omzet / bereik) * 100}%` }}>
+                        {m.omzetGefactureerd > 0 && <span className="block w-full shrink-0 text-gray-500" style={{ height: `${(m.omzetGefactureerd / omzet) * 100}%`, ...PIXEL }} />}
+                        {m.omzetTeFactureren > 0 && <span className="block w-full shrink-0 text-gray-300" style={{ height: `${(m.omzetTeFactureren / omzet) * 100}%`, ...PIXEL }} />}
+                      </span>
+                    )}
                     {totPlus > 0 && (
-                      <span aria-hidden className={`absolute left-1/2 -translate-x-1/2 w-[64%] max-w-[30px] flex flex-col-reverse overflow-hidden rounded-[5px] ${later(m) ? 'opacity-40' : ''}`}
+                      <span aria-hidden className={`absolute ${plek} flex flex-col-reverse overflow-hidden rounded-[5px]`}
                         style={{ bottom: `${nul}%`, height: `${((totPlus) / bereik) * 100}%` }}>
                         {plus.map((x, j) => <span key={j} className={`block w-full shrink-0 ${x.klasse}`} style={{ height: `${(x.v / totPlus) * 100}%`, ...PIXEL }} />)}
                       </span>
                     )}
                     {min && (
-                      <span aria-hidden className={`absolute left-1/2 -translate-x-1/2 w-[64%] max-w-[30px] overflow-hidden rounded-[5px] ${min.klasse} ${later(m) ? 'opacity-40' : ''}`}
+                      <span aria-hidden className={`absolute ${plek} overflow-hidden rounded-[5px] ${min.klasse}`}
                         style={{ bottom: `${y(min.v)}%`, height: `${(-min.v / bereik) * 100}%`, ...PIXEL }} />
+                    )}
+                    {winstModus && (m.winst !== 0 || omzet > 0) && (
+                      <span aria-hidden className={`absolute inset-x-0 text-center font-mono text-[9px] sm:text-[11px] font-semibold tabular-nums leading-none whitespace-nowrap ${m.winst < 0 ? 'text-red-600' : 'text-green-700'} ${later(m) ? 'opacity-80' : ''}`}
+                        style={{ bottom: `calc(${barTop}% + 5px)` }}>
+                        <span className="sm:hidden">{kortBedrag(m.winst, true)}</span>
+                        <span className="hidden sm:inline">{m.winst < 0 ? '− ' : ''}€ {kortBedrag(Math.abs(m.winst))}</span>
+                      </span>
                     )}
                     {isActief && (
                       <span className={`absolute z-10 w-44 rounded-xl border border-gray-200 bg-white px-3 py-2 text-left text-xs shadow-lg pointer-events-none ${barTop > 58 ? 'bottom-1' : 'top-1'} ${i <= 1 ? 'left-0' : i >= ms.length - 2 ? 'right-0' : 'left-1/2 -translate-x-1/2'}`}>
@@ -309,10 +340,10 @@ function MaandGrafiek({ plan, kiesMaand, lopend }: { plan: JaarPlan; kiesMaand: 
         </div>
       </div>
       <div className="mt-3 pl-14">
-        <Legende items={modus === 'winst'
-          ? [{ label: 'Winst', klasse: 'bg-green-600' }, { label: 'Verlies', klasse: 'bg-red-500' }, { label: 'Doel', klasse: 'border-gray-900/50', streep: true }]
+        <Legende items={winstModus
+          ? [{ label: 'Gefactureerd', klasse: 'bg-gray-500' }, { label: 'Nog te factureren', klasse: 'bg-gray-300' }, { label: 'Winst', klasse: 'bg-green-600' }, { label: 'Verlies', klasse: 'bg-red-500' }, { label: 'Doel', klasse: 'border-gray-900/50', streep: true }]
           : modus === 'omzet'
-            ? [{ label: 'Gefactureerd', klasse: 'bg-green-600' }, { label: 'Verwacht', klasse: 'bg-gray-300' }]
+            ? [{ label: 'Gefactureerd', klasse: 'bg-green-600' }, { label: 'Nog te factureren', klasse: 'bg-green-300' }]
             : [{ label: 'Kosten, budget vennoten en lonen', klasse: 'bg-gray-900' }]} />
       </div>
     </Kaart>
