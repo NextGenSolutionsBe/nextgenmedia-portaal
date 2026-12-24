@@ -184,11 +184,14 @@ export type VennootStand = {
  * vanaf de start en tot en met deze maand geven budget.
  */
 export function standPerVennoot(uitgaven: Uitgave[], budget: Budget, periode: Periode, huidigeMaand: string, extras: BudgetExtra[] = [], extraAkkoorden: ExtraAkkoord[] = []): VennootStand[] {
-  const maandenMetBudget = periode.maanden.filter((m) => m >= budget.start_maand && m <= huidigeMaand).length
-  const basisTotaal = rond(budget.maandbudget * maandenTussen(budget.start_maand, huidigeMaand))
+  const maandenMetBudget = periode.maanden.filter((m) => m >= budget.start_maand && m <= huidigeMaand)
+  const sindsStart = maandenVanTot(budget.start_maand, huidigeMaand)
+  const stappen = vanafStappen(extras, extraAkkoorden)
   // Extra budget telt pas als alle drie akkoord gaven, en pas vanaf zijn maand (zoals het gewone budget).
-  const geldig = extras.filter((e) => extraTelt(e, extraAkkoorden) && e.maand <= huidigeMaand)
+  const geldig = extras.filter((e) => !isVanaf(e) && extraTelt(e, extraAkkoorden) && e.maand <= huidigeMaand)
   return VENNOTEN.map((v) => {
+    // Het maandbudget van elke maand: uit de regels, of het vaste budget vanaf die maand.
+    const basisTotaal = rond(sindsStart.reduce((t, m) => t + budgetVoor(budget, stappen, v, m), 0))
     // Een verdeelde uitgave telt bij elke vennoot voor zijn deel.
     const eigen = uitgaven.filter((u) => telt(u) && deelVan(u, v) > 0).map((u) => ({ ...u, bedrag: deelVan(u, v) }))
     const inPeriode = eigen.filter((u) => u.datum >= periode.van && u.datum <= periode.tot)
@@ -199,7 +202,7 @@ export function standPerVennoot(uitgaven: Uitgave[], budget: Budget, periode: Pe
     return {
       vennoot: v,
       besteedPeriode: rond(inPeriode.reduce((s, u) => s + u.bedrag, 0)),
-      budgetPeriode: rond(budget.maandbudget * maandenMetBudget + extraPeriode),
+      budgetPeriode: rond(maandenMetBudget.reduce((t, m) => t + budgetVoor(budget, stappen, v, m), 0) + extraPeriode),
       extraPeriode,
       extraTotaal,
       aantalPeriode: inPeriode.length,
@@ -369,6 +372,12 @@ export type BudgetExtra = {
   maand: string            // JJJJ-MM
   bedrag: number           // per vennoot
   reden: string
+  /**
+   * eenmalig (standaard) = extra bovenop het maandbudget, enkel in die maand.
+   * vanaf = het vaste maandbudget vanaf die maand, elke maand tot een volgende
+   * wijziging (vervangt het budget uit de regels, telt er niet bij).
+   */
+  soort?: ExtraSoort
   /** Factuur of bonnetje (bv. privé betaald), optioneel. */
   bewijs_pad?: string | null
   bewijs_naam?: string | null
@@ -379,7 +388,9 @@ export type BudgetExtra = {
   created_by: string | null
 }
 export type ExtraAkkoord = Akkoord & { extra_id: string }
-export type ExtraInvoer = { vennoten: Vennoot[]; maand: string; bedrag: number; reden: string }
+export type ExtraSoort = 'eenmalig' | 'vanaf'
+export type ExtraInvoer = { vennoten: Vennoot[]; maand: string; bedrag: number; reden: string; soort?: 'vanaf' }
+export const isVanaf = (e: Pick<BudgetExtra, 'soort'>) => e.soort === 'vanaf'
 
 export function controleerExtra(b: Record<string, unknown>): { ok: true; waarde: ExtraInvoer } | { ok: false; fout: string } {
   const lijst = Array.isArray(b.vennoten) ? b.vennoten : []
@@ -387,16 +398,30 @@ export function controleerExtra(b: Record<string, unknown>): { ok: true; waarde:
   if (!vennoten.length) return { ok: false, fout: 'Kies voor welke vennoot of vennoten.' }
   const maand = String(b.maand ?? '').trim()
   if (!MAAND.test(maand)) return { ok: false, fout: 'Kies de maand.' }
+  const soort: ExtraSoort = b.soort === 'vanaf' ? 'vanaf' : 'eenmalig'
   const bedrag = leesGetal(b.bedrag)
-  if (bedrag === null || bedrag <= 0) return { ok: false, fout: 'Vul het bedrag per vennoot in.' }
+  // Een vast budget mag ook naar € 0 (vanaf die maand niets meer); extra budget is altijd meer dan 0.
+  if (bedrag === null || bedrag < 0 || (soort === 'eenmalig' && bedrag === 0)) return { ok: false, fout: soort === 'vanaf' ? 'Vul het budget per vennoot per maand in.' : 'Vul het bedrag per vennoot in.' }
   if (bedrag > 100_000) return { ok: false, fout: 'Dat bedrag is te hoog.' }
   const reden = String(b.reden ?? '').replace(/\s+/g, ' ').trim()
-  if (reden.length < 10) return { ok: false, fout: 'Schrijf kort waarom (minstens een zin).' }
-  return { ok: true, waarde: { vennoten, maand, bedrag: rond(bedrag), reden: reden.slice(0, 1000) } }
+  if (soort === 'eenmalig' && reden.length < 10) return { ok: false, fout: 'Schrijf kort waarom (minstens een zin).' }
+  // Een gewoon extra budget blijft exact zoals vroeger (de databank zet 'eenmalig').
+  return { ok: true, waarde: { vennoten, maand, bedrag: rond(bedrag), reden: reden.slice(0, 1000), ...(soort === 'vanaf' ? { soort } : {}) } }
 }
 
 /** Wat er precies goedgekeurd wordt. */
-export function extraTekst(e: Pick<BudgetExtra, 'id' | 'vennoten' | 'maand' | 'bedrag' | 'reden' | 'bewijs_pad' | 'bewijs_naam'>): string {
+export function extraTekst(e: Pick<BudgetExtra, 'id' | 'vennoten' | 'maand' | 'bedrag' | 'reden' | 'bewijs_pad' | 'bewijs_naam' | 'soort'>): string {
+  // Een vast budget vanaf een maand heeft een eigen tekst; die van extra budget bleef exact dezelfde (akkoorden van vroeger blijven geldig).
+  if (isVanaf(e)) {
+    return [
+      `Vast budget vanaf ${e.id}`,
+      `Voor: ${VENNOTEN.filter((v) => e.vennoten.includes(v)).join(', ')}`,
+      `Vanaf maand: ${e.maand}`,
+      `Budget per vennoot per maand: ${rond(e.bedrag).toFixed(2)}`,
+      ...(e.reden ? [`Waarom: ${e.reden}`] : []),
+      ...(e.bewijs_pad ? [`Document: ${e.bewijs_naam ?? 'document'} (${e.bewijs_pad})`] : []),
+    ].join('\n')
+  }
   return [
     `Extra budget ${e.id}`,
     `Voor: ${VENNOTEN.filter((v) => e.vennoten.includes(v)).join(', ')}`,
@@ -427,9 +452,41 @@ export const extraStand = (e: Parameters<typeof extraTekst>[0], akkoorden: Extra
 /** Telt mee: niet geschrapt en alle drie akkoord. */
 export const extraTelt = (e: BudgetExtra, akkoorden: ExtraAkkoord[]) => !e.gearchiveerd_op && extraStand(e, akkoorden).allen
 
-/** Het extra budget van één vennoot, eventueel enkel in bepaalde maanden. */
+/** Het extra budget van één vennoot, eventueel enkel in bepaalde maanden (een vast budget vanaf telt hier niet: dat is het maandbudget). */
 export function extraVoor(extras: BudgetExtra[], v: Vennoot, maanden?: string[]): number {
-  return rond(extras.filter((e) => e.vennoten.includes(v) && (!maanden || maanden.includes(e.maand))).reduce((s, e) => s + e.bedrag, 0))
+  return rond(extras.filter((e) => !isVanaf(e) && e.vennoten.includes(v) && (!maanden || maanden.includes(e.maand))).reduce((s, e) => s + e.bedrag, 0))
+}
+
+// ── Vast budget vanaf een maand ─────────────────────────────────────────────
+// "Vanaf januari € 1.000 per vennoot, vanaf maart € 750": het maandbudget
+// verandert vanaf die maand en blijft zo tot een volgende wijziging. Telt pas
+// met het akkoord van alle drie (zoals extra budget). Zonder wijziging geldt
+// het budget uit de regels.
+
+/** De goedgekeurde vaste budgetten, oudste maand eerst (bij dezelfde maand: de nieuwste wint). */
+export function vanafStappen(extras: BudgetExtra[], akkoorden: ExtraAkkoord[]): BudgetExtra[] {
+  return extras
+    .filter((e) => isVanaf(e) && extraTelt(e, akkoorden))
+    .sort((a, b) => a.maand.localeCompare(b.maand) || String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')))
+}
+
+/** Het maandbudget van een vennoot in een maand: 0 vóór de start, anders het laatste vaste budget van vóór of in die maand, anders dat uit de regels. */
+export function budgetVoor(budget: Budget, stappen: BudgetExtra[], v: Vennoot, maand: string): number {
+  if (maand < budget.start_maand) return 0
+  let b = budget.maandbudget
+  for (const s of stappen) if (s.maand <= maand && s.vennoten.includes(v)) b = s.bedrag
+  return b
+}
+
+/** De maanden van van tot en met tot (JJJJ-MM). */
+function maandenVanTot(van: string, tot: string): string[] {
+  const uit: string[] = []
+  for (let m = van, i = 0; m <= tot && i < 1200; i++) {
+    uit.push(m)
+    const [j, mm] = m.split('-').map(Number)
+    m = mm === 12 ? maandStr(j + 1, 1) : maandStr(j, mm + 1)
+  }
+  return uit
 }
 
 // ── Terugkerende uitgaven ───────────────────────────────────────────────────
@@ -584,18 +641,18 @@ export function rekeningOverzicht(d: { uitgaven: Uitgave[]; budget: Budget; huid
   type Ruw = { r: Omit<RekeningRegel, 'bedrag' | 'saldo'>; c: number; volg: string; telt?: boolean }
   const ruw: Ruw[] = []
 
-  // Het maandbudget, op de 1e van elke maand vanaf de start tot en met deze maand.
-  const perMaandC = centen(d.budget.maandbudget) * wieLijst.length
-  if (perMaandC > 0) {
-    for (let m = d.budget.start_maand, i = 0; m <= totMaand && i < 1200; m = volgendeMaand(m), i++) {
-      ruw.push({ r: { sleutel: `budget:${m}`, soort: 'budget', datum: `${m}-01`, titel: `Maandbudget ${maandLabel(m)}`, uitleg: null, vennoten: wieLijst }, c: perMaandC, volg: '' })
-    }
+  // Het maandbudget, op de 1e van elke maand vanaf de start tot en met deze maand
+  // (uit de regels, of het vaste budget vanaf die maand).
+  const stappen = vanafStappen(d.extras ?? [], d.extraAkkoorden ?? [])
+  for (let m = d.budget.start_maand, i = 0; m <= totMaand && i < 1200; m = volgendeMaand(m), i++) {
+    const c = wieLijst.reduce((t, v) => t + centen(budgetVoor(d.budget, stappen, v, m)), 0)
+    if (c > 0) ruw.push({ r: { sleutel: `budget:${m}`, soort: 'budget', datum: `${m}-01`, titel: `Maandbudget ${maandLabel(m)}`, uitleg: null, vennoten: wieLijst }, c, volg: '' })
   }
 
   // Extra budget: enkel met het akkoord van alle drie, op de 1e van zijn maand (niet later dan deze maand).
   // Met metWachtend ook wat nog op een akkoord wacht, als regel die (nog) niet meetelt.
   for (const e of d.extras ?? []) {
-    if (e.gearchiveerd_op || e.maand > totMaand) continue
+    if (isVanaf(e) || e.gearchiveerd_op || e.maand > totMaand) continue
     const telt = extraTelt(e, d.extraAkkoorden ?? [])
     if (!telt && !d.metWachtend) continue
     const voor = wieLijst.filter((v) => e.vennoten.includes(v))
@@ -664,7 +721,7 @@ export function vastInMaand(lijst: Terugkerend[], maand: string, wie: Vennoot | 
 export function wachtendExtra(extras: BudgetExtra[], extraAkkoorden: ExtraAkkoord[], wie: Vennoot | null, totMaand: string): number {
   const wieLijst = wie ? [wie] : [...VENNOTEN]
   return extras
-    .filter((e) => !e.gearchiveerd_op && e.maand <= totMaand && !extraStand(e, extraAkkoorden).allen)
+    .filter((e) => !isVanaf(e) && !e.gearchiveerd_op && e.maand <= totMaand && !extraStand(e, extraAkkoorden).allen)
     .reduce((s, e) => s + centen(e.bedrag) * wieLijst.filter((v) => e.vennoten.includes(v)).length, 0) / 100
 }
 
@@ -685,14 +742,15 @@ export function volgendeStorting(budget: Budget, huidigeMaand: string, extras: B
   const wieLijst = wie ? [wie] : [...VENNOTEN]
   const na = volgendeMaand(huidigeMaand)
   const maand = budget.start_maand > na ? budget.start_maand : na
+  const stappen = vanafStappen(extras, extraAkkoorden)
   const toekomst = extras
-    .filter((e) => extraTelt(e, extraAkkoorden) && e.maand > huidigeMaand)
+    .filter((e) => !isVanaf(e) && extraTelt(e, extraAkkoorden) && e.maand > huidigeMaand)
     .map((e) => ({ e, aantal: wieLijst.filter((v) => e.vennoten.includes(v)).length }))
     .filter((x) => x.aantal > 0)
   const som = (l: typeof toekomst) => l.reduce((s, x) => s + centen(x.e.bedrag) * x.aantal, 0) / 100
   return {
     maand, datum: `${maand}-01`,
-    budget: (centen(budget.maandbudget) * wieLijst.length) / 100,
+    budget: wieLijst.reduce((t, v) => t + centen(budgetVoor(budget, stappen, v, maand)), 0) / 100,
     extra: som(toekomst.filter((x) => x.e.maand === maand)),
     later: toekomst.filter((x) => x.e.maand !== maand).sort((a, b) => a.e.maand.localeCompare(b.e.maand))
       .map((x) => ({ maand: x.e.maand, bedrag: (centen(x.e.bedrag) * x.aantal) / 100, reden: x.e.reden })),
@@ -718,7 +776,8 @@ export function openAkkoorden(d: {
 export function openAkkoordenTekst(o: OpenAkkoorden): string {
   const delen = [
     o.uitgaven.length ? `${o.uitgaven.length} ${o.uitgaven.length === 1 ? 'uitgave' : 'uitgaven'}` : null,
-    o.extras.length ? `${o.extras.length} keer extra budget` : null,
+    o.extras.filter((e) => !isVanaf(e)).length ? `${o.extras.filter((e) => !isVanaf(e)).length} keer extra budget` : null,
+    o.extras.filter(isVanaf).length ? `${o.extras.filter(isVanaf).length === 1 ? 'een budget' : `${o.extras.filter(isVanaf).length} budgetten`} vanaf een maand` : null,
     o.terugkerend.length ? `${o.terugkerend.length} ${o.terugkerend.length === 1 ? 'terugkerende uitgave' : 'terugkerende uitgaven'}` : null,
   ].filter((x): x is string => !!x)
   return namenLijst(delen)

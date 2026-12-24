@@ -13,7 +13,7 @@
 // één keer: haar deel gaat van de budgetkost af.
 
 import {
-  VENNOTEN, delenVan, extraTelt, terugkerendeUitgaven, eindeVanMaand,
+  VENNOTEN, delenVan, extraTelt, terugkerendeUitgaven, eindeVanMaand, isVanaf, vanafStappen, budgetVoor,
   type Vennoot, type Uitgave, type BudgetExtra, type ExtraAkkoord, type Terugkerend, type Budget,
 } from '@/lib/vennoot-uitgaven'
 
@@ -71,7 +71,9 @@ export function vennootBudgetKosten(d: {
   const budget = d.budget
   const laatste = d.maanden[d.maanden.length - 1]
   const alle = [...d.uitgaven.filter((u) => !u.gearchiveerd_op), ...terugkerendeUitgaven(d.terugkerend, eindeVanMaand(laatste))]
-  const extras = d.extras.filter((e) => extraTelt(e, d.extraAkkoorden))
+  const extras = d.extras.filter((e) => !isVanaf(e) && extraTelt(e, d.extraAkkoorden))
+  // Een vast budget vanaf een maand vervangt het maandbudget uit de regels.
+  const stappen = vanafStappen(d.extras, d.extraAkkoorden)
   const uit: VennootBudgetMaand[] = []
   for (const v of VENNOTEN) {
     const besteedIn = (m: string) => rond(alle.filter((u) => u.datum.slice(0, 7) === m).reduce((t, u) => t + (delenVan(u).find((x) => x.vennoot === v)?.bedrag ?? 0), 0))
@@ -83,10 +85,10 @@ export function vennootBudgetKosten(d: {
     if (budget.start_maand < eerste) {
       const ervoor: string[] = []
       for (let m = budget.start_maand; m < eerste; m = volgende(m)) ervoor.push(m)
-      over = rond(ervoor.reduce((t, m) => t + budget.maandbudget + extraIn(m) - besteedIn(m), 0))
+      over = rond(ervoor.reduce((t, m) => t + budgetVoor(budget, stappen, v, m) + extraIn(m) - besteedIn(m), 0))
     }
     for (const m of d.maanden) {
-      const b = m >= budget.start_maand ? budget.maandbudget : 0
+      const b = budgetVoor(budget, stappen, v, m)
       const extra = extraIn(m)
       const besteed = besteedIn(m)
       const dubbel = inKostenIn(m)

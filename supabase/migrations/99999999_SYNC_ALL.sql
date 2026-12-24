@@ -11421,3 +11421,11 @@ CREATE TABLE IF NOT EXISTS public.financiele_planning_facturen (
 CREATE UNIQUE INDEX IF NOT EXISTS financiele_planning_facturen_nummer_uniek ON public.financiele_planning_facturen (lower(factuurnummer)) WHERE verwijderd_op IS NULL;
 CREATE INDEX IF NOT EXISTS financiele_planning_facturen_datum ON public.financiele_planning_facturen (factuurdatum) WHERE verwijderd_op IS NULL;
 ALTER TABLE public.financiele_planning_facturen ENABLE ROW LEVEL SECURITY;
+
+-- Uitgaven vennoten: budget vanaf een maand (24 dec 2026). eenmalig = extra in één maand (zoals vroeger), vanaf = het maandbudget vanaf die maand tot een volgende wijziging.
+alter table public.vennoot_budget_extra add column if not exists soort text not null default 'eenmalig';
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'vennoot_budget_extra_soort_check') then
+    alter table public.vennoot_budget_extra add constraint vennoot_budget_extra_soort_check check (soort in ('eenmalig', 'vanaf'));
+  end if;
+end $$;
