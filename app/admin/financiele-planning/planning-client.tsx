@@ -15,7 +15,8 @@ import { Belastingen } from './belastingen'
 import { Advies } from './advies'
 import { Instellingen } from './instellingen'
 import { vvprVanafLabel, type Ctx } from './opbouw'
-import { datumLang, maandKort, maandLabel } from './gedeeld'
+import { datumKort, datumLang, maandKort, maandLabel } from './gedeeld'
+import { FilterKnop, Keuze } from './filter'
 
 const TABS: { key: PlanTab; label: string }[] = [
   { key: 'overzicht', label: 'Overzicht' },
@@ -80,8 +81,35 @@ export function PlanningClient({ data, beginTab, beginMaand }: { data: PlanBasis
             <span><b className="text-gray-900">Boekjaar {data.jaar}</b>: {datumLang(bj.start)} tot {datumLang(bj.einde)}{bj.nr === 1 ? ' · eerste boekjaar van de BV' : ` · boekjaar ${bj.nr} van de BV`}</span>
           </p>
         </div>
-        <div className="tab-strook" role="tablist" aria-label="Boekjaar">
-          {data.boekjaren.map((b) => <button key={b.label} type="button" role="tab" aria-selected={b.label === data.jaar} onClick={() => naarJaar(b.label)} className="tab-pil" title={`${datumLang(b.start)} tot ${datumLang(b.einde)}`}>{b.label}</button>)}
+        <div className="flex items-center gap-2 flex-wrap">
+          <FilterKnop label="Jaar" waarde={`Boekjaar ${data.jaar}`}>
+            {(sluit) => (
+              <div className="space-y-0.5">
+                {data.boekjaren.map((b) => (
+                  <Keuze key={b.label} gekozen={b.label === data.jaar} onClick={() => { sluit(); if (b.label !== data.jaar) naarJaar(b.label) }}
+                    sub={`${datumKort(b.start)} tot ${datumKort(b.einde)}${b.nr === 1 ? ' · eerste boekjaar' : ''}`}>
+                    Boekjaar {b.label}
+                  </Keuze>
+                ))}
+              </div>
+            )}
+          </FilterKnop>
+          <FilterKnop label="Maand" waarde={maand ? maandLabel(maand) : 'Heel het boekjaar'} actief={!!maand}>
+            {(sluit) => (
+              <div className="space-y-2">
+                <Keuze gekozen={maand === null} onClick={() => { sluit(); kiesMaand(null) }}>Heel het boekjaar</Keuze>
+                <div className="grid grid-cols-3 gap-1">
+                  {bj.maanden.map((m, i) => (
+                    <button key={m} type="button" role="menuitemradio" aria-checked={maand === m} onClick={() => { sluit(); kiesMaand(m) }} title={maandLabel(m)}
+                      className={`flex flex-col items-center justify-center rounded-xl px-2 py-2 text-sm transition ${maand === m ? 'bg-gray-900 text-white font-semibold' : 'hover:bg-gray-100 text-gray-900'}`}>
+                      {maandKort(m)}
+                      {i === 0 && <span className={`block text-[10px] ${maand === m ? 'text-white/70' : 'text-gray-500'}`}>start</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </FilterKnop>
         </div>
       </div>
 
@@ -90,19 +118,6 @@ export function PlanningClient({ data, beginTab, beginMaand }: { data: PlanBasis
           {TABS.map((t) => <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => kiesTab(t.key)} className="tab-pil">{t.label}</button>)}
         </div>
       </div>
-
-      {MET_MAAND.includes(tab) && (
-        <div className="overflow-x-auto -mx-1 px-1">
-          <div className="tab-strook" role="tablist" aria-label="Maand">
-            <button type="button" role="tab" aria-selected={maand === null} onClick={() => kiesMaand(null)} className="tab-pil whitespace-nowrap">Heel het boekjaar</button>
-            {bj.maanden.map((m, i) => (
-              <button key={m} type="button" role="tab" aria-selected={maand === m} onClick={() => kiesMaand(m)} className="tab-pil whitespace-nowrap" title={maandLabel(m)}>
-                {maandKort(m)}{i === 0 ? ' · start' : ''}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
 
       {tab === 'overzicht' && <Overzicht c={ctx} />}
       {tab === 'kosten' && <Kosten c={ctx} />}
