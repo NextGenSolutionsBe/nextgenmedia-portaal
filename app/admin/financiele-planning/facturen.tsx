@@ -152,7 +152,7 @@ export function Facturen({ c }: { c: Ctx }) {
       <div className="flex items-end justify-between gap-4 flex-wrap mb-3">
         <div>
           <div className="text-[11px] text-gray-500">Omzet, gefactureerd</div>
-          <div className="text-3xl sm:text-4xl font-bold tabular-nums">{e0(zelf + app + kantoor)}</div>
+          <div className={`text-3xl sm:text-4xl font-bold tabular-nums ${zelf + app + kantoor > 0 ? 'text-green-700' : ''}`}>{e0(zelf + app + kantoor)}</div>
           <div className="text-xs text-gray-500 mt-0.5 tabular-nums">{e0(zelf)} zelf ingevoerd · {e0(app)} uit de app{kantoor > 0 ? ` · ${e0(kantoor)} Kantoor` : ''}</div>
         </div>
         {open > 0 && <div className="text-right text-xs text-gray-500">Verwachte omzet<br /><span className="tabular-nums text-gray-700">nog {e0(open)} te factureren</span></div>}
@@ -183,7 +183,7 @@ export function Facturen({ c }: { c: Ctx }) {
                     <button type="button" onClick={() => weg(f)} className="text-gray-400 hover:text-red-600" aria-label="Weghalen"><Trash2 className="h-4 w-4" /></button>
                   </span>
                 ) : undefined} />
-                <div className="-mt-1.5 pb-1.5 text-right text-[11px] text-gray-400 tabular-nums">{f.gefactureerd ? `Samen ${e0(hier)}` : 'Verwacht, telt nog niet mee'}</div>
+                <div className="-mt-1.5 pb-1.5 text-right text-[11px] text-gray-400 tabular-nums">{f.gefactureerd ? `Samen ${e0(hier)}` : 'Verwacht'}</div>
               </div>
             )
           })}
