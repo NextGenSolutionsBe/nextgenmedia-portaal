@@ -146,3 +146,33 @@ test('route: kan het voorstel of zijn taak niet gelezen of bijgewerkt worden, da
   assert.equal(db.tabellen.ag_items.length, 1)
   assert.match(db.tabellen.ag_items[0].beschrijving, /^Nieuwe briefing\n\nPipelinekaart:/)
 })
+
+test('route: een voorstel dat klaar was en aangepast wordt, staat weer open, ook in de agenda', async () => {
+  const db = metVoorstel()
+  const [t] = db.tabellen.ag_items, [kaart] = db.tabellen.opdrachten
+  db.tabellen.opdracht_taken = [{ id: U(82), opdracht_id: U(80), ag_item_id: U(81), afgerond_op: '2026-12-26T10:00:00Z', clickup_status: 'klaar', clickup_status_type: 'closed' }]
+  assert.equal(await zet({ actie: 'klaar' }), 200)
+  assert.deepEqual([t.status, !!kaart.voorstel_klaar_op], ['klaar', true])
+  assert.equal(await zet({ door: 'Marco Castermans', briefing: 'Ook een video', deadline: '2026-12-30' }), 200)
+  assert.deepEqual([t.status, t.afgerond_op, t.afgerond_door, kaart.voorstel_klaar_op], ['open', null, null, null])
+  assert.deepEqual([db.tabellen.opdracht_taken[0].afgerond_op, db.tabellen.opdracht_taken[0].clickup_status_type], [null, 'open'])
+  // Stond de taak al open, dan verandert er enkel wat aangepast werd.
+  const schreef = db.schrijf.length
+  assert.equal(await zet({ door: 'Marco Castermans', briefing: 'Ook een video', deadline: '2026-12-31' }), 200)
+  assert.ok(!db.schrijf.slice(schreef).includes('opdracht_taken.update'))
+})
+
+test('route: zijn de personen even niet te lezen, dan houdt wie het voorstel maakt zijn taak', async () => {
+  const db = metVoorstel()
+  const vooraf = structuredClone(db.tabellen)
+  db.fout = (t, s) => (['ag_personen', 'user_roles', 'staff_members'].includes(t) && s === 'select' ? STORING : undefined)
+  const r = await stil(() => route.POST(new NextRequest('http://x/api', { method: 'POST', body: JSON.stringify({ actie: 'zet', opdracht_id: U(80), door: 'Marco Castermans', briefing: 'Eerste briefing', deadline: '2026-12-31' }) })))
+  assert.deepEqual([r.status, (await r.json()).error], [500, 'De personen konden niet gelezen worden. Probeer het opnieuw.'])
+  assert.deepEqual([db.tabellen, db.schrijf], [vooraf, []])
+  db.fout = null
+  assert.equal(await zet({ door: 'Marco Castermans', briefing: 'Eerste briefing', deadline: '2026-12-31' }), 200)
+  assert.deepEqual(db.tabellen.ag_toegewezen.map((x) => x.persoon_id), [MARCO])
+  // Iemand zonder account kiezen kan nog altijd: dan staat er niemand op de taak.
+  assert.equal(await zet({ door: 'Jan zonder account', briefing: 'Eerste briefing', deadline: '2026-12-31' }), 200)
+  assert.deepEqual(db.tabellen.ag_toegewezen, [])
+})

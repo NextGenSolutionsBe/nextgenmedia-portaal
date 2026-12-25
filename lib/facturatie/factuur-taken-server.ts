@@ -21,14 +21,14 @@ const DOOR = 'De app'
 /** Hoogstens zoveel taken aanmaken of bijwerken per ronde (de rest volgt de volgende keer). */
 const MAX_PER_RONDE = 60
 
-type Rij = Bestaand & { bron_ref: string; titel: string; beschrijving: string | null; deadline_op: string | null }
+type Rij = Bestaand & { bron_ref: string; titel: string; beschrijving: string | null; deadline_op: string | null; updated_at: string }
 
 export async function syncFactuurTaken(admin: Admin): Promise<{ gemaakt: number; bijgewerkt: number; afgevinkt: number; heropend: number }> {
   const telling = { gemaakt: 0, bijgewerkt: 0, afgevinkt: 0, heropend: 0 }
   const vandaag = vandaagBrussel()
 
   const { data: bestaandeRijen, error } = await admin.from('ag_items')
-    .select('id, bron_ref, status, afgerond_door, velden, titel, beschrijving, deadline_op')
+    .select('id, bron_ref, status, afgerond_door, velden, titel, beschrijving, deadline_op, updated_at')
     .like('bron_ref', `${BRON_PREFIX}%`).is('verwijderd_op', null)
   if (error) throw new Error(error.message)
   const bestaand = new Map<string, Rij>()
@@ -41,7 +41,7 @@ export async function syncFactuurTaken(admin: Admin): Promise<{ gemaakt: number;
   }
 
   const { van, tot } = venster(vandaag, oudsteOpen)
-  const [{ momenten }, personen] = await Promise.all([laadMomenten(admin, van, tot, vandaag), appPersonen(admin)])
+  const [{ momenten }, personen] = await Promise.all([laadMomenten(admin, van, tot, vandaag, { streng: true }), appPersonen(admin)])
   // Zonder personen hoort elke factuur bij niemand, en dan zou de app de taken van nu afvinken. De volgende ronde leest opnieuw.
   if (!personen.length) return telling
   const perNaam = new Map<string, string | null>()
@@ -78,9 +78,15 @@ export async function syncFactuurTaken(admin: Admin): Promise<{ gemaakt: number;
       continue
     }
     if (!b) continue
+    // Enkel als de taak nog is zoals ze gelezen werd: typte iemand er intussen iets bij (Dag afsluiten,
+    // Nog nodig), dan volgt ze de volgende ronde, met die tekst erbij.
+    const bewaar = async (patch: Record<string, unknown>) => {
+      const { data } = await admin.from('ag_items').update({ ...patch, in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', b.id).eq('updated_at', b.updated_at).select('id')
+      return !!data?.length
+    }
 
     if (actie.soort === 'sluit_leeg') {
-      await admin.from('ag_items').update({ status: 'klaar', afgerond_op: nu(), afgerond_door: DOOR, velden: velden(b.velden as Record<string, unknown> | null), in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', b.id).neq('status', 'klaar')
+      if (!(await bewaar({ status: 'klaar', afgerond_op: nu(), afgerond_door: DOOR, velden: velden(b.velden as Record<string, unknown> | null) }))) continue
       await notitieBijAppTaak(admin, b.id, 'Op deze dag staat niets meer te factureren (verzet of weggehaald in Facturen).')
       telling.afgevinkt++
       continue
@@ -91,13 +97,12 @@ export async function syncFactuurTaken(admin: Admin): Promise<{ gemaakt: number;
         titel: actie.sluit ? b.titel : taakTitel(g),
         ...nieuweBeschrijving(tekst, b.beschrijving, SLOT, vorige),
         velden: velden(b.velden as Record<string, unknown> | null),
-        in_app_gewijzigd_op: nu(), updated_at: nu(),
       }
       // De dag volgt de factuurdatum; enkel als de taak nog geen deadline had (iemand kan ze in de agenda verzet hebben).
       if (!b.deadline_op) patch.deadline_op = deadlineVan(g.datum)
       if (actie.sluit) { patch.status = 'klaar'; patch.afgerond_op = nu(); patch.afgerond_door = DOOR }
       if (actie.heropen) { patch.status = 'open'; patch.afgerond_op = null; patch.afgerond_door = null }
-      await admin.from('ag_items').update(patch).eq('id', b.id)
+      if (!(await bewaar(patch))) continue
       if (actie.heropen && actie.reden) await notitieBijAppTaak(admin, b.id, actie.reden)
       if (actie.sluit) telling.afgevinkt++
       else if (actie.heropen) telling.heropend++

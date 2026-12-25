@@ -6,17 +6,31 @@
 import { BRAM, CHIARA, KLANT, MARCO, U, dag, wereld, wieOp, type Db, type Rij } from './hulp-taken'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import Module from 'module'
+import { FOUNDER_EMAILS } from '../lib/founders'
 import { stopBijLeesfout } from '../lib/leesfout'
 import { vestingRegelsTekst } from '../lib/regels-akkoord'
 import { extraTekst, regelsTekst, terugkerendTekst, uitgaveTekst } from '../lib/vennoot-uitgaven'
-/* eslint-disable @typescript-eslint/no-require-imports */
+import { factuurOpvolging, leesInstellingen, nieuweRij, type FiscaleTaak } from '../lib/fiscaal/model'
+import { STANDAARD_WERKING } from '../lib/werking/instellingen'
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
+// Wie een aankoop goedkeurt, leest ook de instellingen van Werking.
+const M = Module as any
+const vorige = M._load
+M._load = function (req: string, parent: unknown, isMain: boolean) {
+  const m = vorige.call(this, req, parent, isMain)
+  return /instellingen\/laden(\.ts)?$/.test(req) ? { ...m, leesInstellingen: async () => ({ ...(await m.leesInstellingen()), werking: STANDAARD_WERKING }) } : m
+}
 const { syncAkkoordTaken } = require('../lib/agenda/akkoord-taken-server') as typeof import('../lib/agenda/akkoord-taken-server')
 const { syncFactuurTaken } = require('../lib/facturatie/factuur-taken-server') as typeof import('../lib/facturatie/factuur-taken-server')
 const { laadVestingData } = require('../lib/vesting-data-server') as typeof import('../lib/vesting-data-server')
 const { laadVestingRegels } = require('../lib/vesting-regels-server') as typeof import('../lib/vesting-regels-server')
 const { laadVennotenData } = require('../lib/vennoot-uitgaven-server') as typeof import('../lib/vennoot-uitgaven-server')
 const { teTekenenOverzicht } = require('../lib/te-tekenen-server') as typeof import('../lib/te-tekenen-server')
-/* eslint-enable @typescript-eslint/no-require-imports */
+const { aankoopRegels } = require('../lib/aankopen/goedkeuring-server') as typeof import('../lib/aankopen/goedkeuring-server')
+const { laadMomenten } = require('../lib/facturatie/planner') as typeof import('../lib/facturatie/planner')
+const { zetAgenda } = require('../lib/fiscaal/server') as typeof import('../lib/fiscaal/server')
+/* eslint-enable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
 
 // Traag onder drukte, of de API die haar tabellen even niet kent: geen van beide is "er is niets".
 const FOUTEN = ['canceling statement due to statement timeout', 'Could not query the database for the schema cache. Retrying.']
@@ -152,4 +166,93 @@ test('facturen: niemand uit het team of geen facturen gelezen, dan blijven de ta
   db.fout = null
   assert.deepEqual(await syncFactuurTaken(db as never), nul)
   assert.deepEqual([BRAM, MARCO, CHIARA].map((p) => db.tabellen.ag_toegewezen.filter((r) => r.persoon_id === p).length), [2, 0, 0])
+})
+
+test('aankopen: kon de app even niet lezen wie goedkeurt, dan krijgt niemand een taak die hem niet gevraagd is', async () => {
+  // Marco keurt goed voor deze medewerker. Lukt een lezing niet, dan vraagt het scherm het aan de zaakvoerders.
+  const MEDEWERKER = U(14), van = (naam: string) => [naam, 'voorbeeld.test'].join('@')
+  const nieuw = () => {
+    const db = wereld({
+      purchases: [{ id: U(180), title: 'Laptop', amount_excl: 900, vat_pct: 21, status: 'pending', deleted_at: null, requester_user_id: MEDEWERKER, requester_email: van('medewerker'), version: 1 }], purchase_approvals: [],
+      personeel: [{ id: U(181), auth_user_id: MEDEWERKER, een_op_een_door: U(12), verlof_goedkeurder: null }],
+    })
+    db.tabellen.ag_personen.forEach((p) => { p.email = p.id === MARCO ? van('marco') : FOUNDER_EMAILS[p.id === BRAM ? 0 : 1] })
+    const auth = { antwoord: (): unknown => ({ data: { user: { email: van('marco') } }, error: null }) }
+    return { db, auth, admin: Object.assign(db, { auth: { admin: { getUserById: async () => auth.antwoord() } } }) as never }
+  }
+  const sync = (w: ReturnType<typeof nieuw>) => stil(() => syncAkkoordTaken(w.admin, ['aankopen']))
+  const wie = (db: Db) => db.tabellen.ag_items.map((t) => wieOp(db, t.id).join()).sort()
+  const goed = nieuw()
+  assert.deepEqual((await sync(goed)).mislukt, [])
+  assert.deepEqual(wie(goed.db), ['Marco'])
+
+  const storing = { data: { user: null }, error: { message: 'fetch failed', status: 0 } }
+  const breek: [string, (w: ReturnType<typeof nieuw>) => void][] = [
+    ...['user_roles', 'personeel'].map((tabel): (typeof breek)[number] => [tabel, (w) => { w.db.fout = (t, s) => (t === tabel && s === 'select' ? FOUTEN[0] : undefined) }]),
+    ['account', (w) => { w.auth.antwoord = () => storing }],
+    ['account niet bereikbaar', (w) => { w.auth.antwoord = () => { throw new Error('fetch failed') } }],
+  ]
+  for (const [wat, stuk] of breek) {
+    for (const w of [nieuw(), goed]) {
+      const vooraf = foto(w.db), heel = w.auth.antwoord
+      stuk(w)
+      assert.deepEqual((await sync(w)).mislukt, ['aankopen'], wat)
+      assert.deepEqual(foto(w.db), vooraf, wat)
+      // Het scherm van Aankopen werkt gewoon verder.
+      assert.ok((await aankoopRegels(w.admin, { userId: MEDEWERKER, email: null })).goedkeurders.length, wat)
+      Object.assign(w.db, { fout: null }); w.auth.antwoord = heel
+    }
+  }
+  // Een account dat niet meer bestaat is een antwoord, geen storing: dan de zaakvoerders, zoals in Aankopen.
+  const weg = nieuw()
+  weg.auth.antwoord = () => ({ data: { user: null }, error: { message: 'User not found', status: 404 } })
+  assert.deepEqual((await sync(weg)).mislukt, [])
+  assert.deepEqual(wie(weg.db), ['Bram', 'Chiara'])
+})
+
+test('facturen: kan de stand van een contract niet gelezen worden, dan komt er geen taak voor wat nog niet getekend is', async () => {
+  const db = wereld({
+    invoices: [{ id: U(30), client_id: KLANT, contract_id: U(190), invoice_date: dag(5), status: 'te_versturen', amount_excl: 100, vat_pct: 21, amount_incl: 121, description: 'Dienst', kind: 'client' }],
+    recurring_invoices: [], recurring_invoice_months: [], contracts: [{ id: U(190), title: 'Nog niet getekend', status: 'sent' }],
+  })
+  const nul = { gemaakt: 0, bijgewerkt: 0, afgevinkt: 0, heropend: 0 }
+  assert.deepEqual(await syncFactuurTaken(db as never), nul)
+  db.fout = (t, s) => (t === 'contracts' && s === 'select' ? FOUTEN[0] : undefined)
+  await assert.rejects(syncFactuurTaken(db as never), { message: FOUTEN[0] })
+  assert.deepEqual(db.tabellen.ag_items, [])
+  // Het scherm van Facturen toont de factuur ook dan, enkel zonder de titel van het contract.
+  const { momenten } = await laadMomenten(db as never, dag(0), dag(30), dag(0))
+  assert.deepEqual(momenten.map((m) => [m.invoice_id, m.contract_titel]), [[U(30), null]])
+  // Getekend: dan komt de taak er wel.
+  db.fout = null
+  db.tabellen.contracts[0].status = 'signed'
+  assert.deepEqual(await syncFactuurTaken(db as never), { ...nul, gemaakt: 1 })
+})
+
+test('Boekhouding & Fiscaal: niemand uit het team gelezen, dan komt er geen taak zonder iemand en verliest er geen haar persoon', async () => {
+  const db = wereld({
+    app_settings: [{ key: 'fiscaal_agenda', value: { space_id: U(40), lijsten: { eenmanszaak: U(41), bv: U(42), beide: U(43) } } }],
+    ag_spaces: [{ id: U(40), naam: 'Boekhouding & Fiscaal', verwijderd_op: null }],
+    ag_lijsten: [41, 42, 43].map((n) => ({ id: U(n), space_id: U(40), naam: String(n), map_id: null, verwijderd_op: null })),
+    fiscale_taken: [],
+  })
+  const opvolging = (n: number): Rij => ({
+    id: U(n + 1), aangepast: [], ag_item_id: null, agenda_afdruk: null,
+    ...nieuweRij(factuurOpvolging({ id: U(n), nummer: `2027-0${n}`, klant: 'Klant A', vervaldag: '2027-01-20', factuurdatum: '2026-12-21', bedrag_incl: 121 }, '2027-01-20', leesInstellingen({})), 'Bram Reinquin'),
+  })
+  const ronde = () => zetAgenda(db as never, db.tabellen.fiscale_taken.map((t) => ({ ...t })) as unknown as FiscaleTaak[])
+  db.tabellen.fiscale_taken.push(opvolging(200))
+  await ronde()
+  assert.deepEqual(db.tabellen.ag_items.map((t) => wieOp(db, t.id)), [['Bram']])
+  // Een andere verantwoordelijke en een nieuwe taak, net als de personen twee keer na elkaar niet te lezen zijn.
+  db.tabellen.fiscale_taken[0].verantwoordelijke = 'Marco Castermans'
+  db.tabellen.fiscale_taken.push(opvolging(210))
+  const vooraf = structuredClone(db.tabellen)
+  db.fout = (t, s) => (t === 'ag_personen' && s === 'select' ? FOUTEN[0] : undefined)
+  await assert.rejects(ronde(), { message: 'De personen konden niet gelezen worden.' })
+  assert.deepEqual(db.tabellen, vooraf)
+  // De volgende ronde zet het recht.
+  db.fout = null
+  assert.equal(await ronde(), 2)
+  assert.deepEqual(db.tabellen.ag_items.map((t) => wieOp(db, t.id)), [['Marco'], ['Bram']])
 })

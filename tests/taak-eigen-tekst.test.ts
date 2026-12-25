@@ -1,6 +1,6 @@
 /**
- * Taken die de app zelf bijwerkt (facturen, Boekhouding & Fiscaal, akkoorden, voorstellen):
- * wat iemand in de beschrijving typte, blijft staan bij elke automatische wijziging.
+ * Taken die de app zelf bijwerkt (facturen, Boekhouding & Fiscaal, akkoorden, voorstellen, werkblokken,
+ * verkoopafspraken): wat iemand in de beschrijving typte, blijft staan bij elke automatische wijziging.
  * Uitvoeren: npx tsx --test tests/taak-eigen-tekst.test.ts
  */
 import { BRAM, CHIARA, KLANT, KLANT2, MARCO, U, dag, opmaak, wereld, type Db, type Rij } from './hulp-taken'
@@ -14,8 +14,10 @@ import { factuurOpvolging, bijwerking, leesInstellingen, nieuweRij, spiegelSlot,
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { syncFactuurTaken } = require('../lib/facturatie/factuur-taken-server') as typeof import('../lib/facturatie/factuur-taken-server')
 const { syncAkkoordTaken } = require('../lib/agenda/akkoord-taken-server') as typeof import('../lib/agenda/akkoord-taken-server')
-const { zetAgenda } = require('../lib/fiscaal/server') as typeof import('../lib/fiscaal/server')
+const { synchroniseer, wijzigTaak, zetAgenda, zetHerhaling } = require('../lib/fiscaal/server') as typeof import('../lib/fiscaal/server')
 const { zetVoorstel } = require('../lib/uitvoering/werk-server') as typeof import('../lib/uitvoering/werk-server')
+const { syncWerkblokNaarClickup } = require('../lib/personeel/planning-clickup') as typeof import('../lib/personeel/planning-clickup')
+const { maakClickupTaak, taakOmschrijving, werkClickupTaakBij } = require('../lib/sales/afspraak-sync') as typeof import('../lib/sales/afspraak-sync')
 /* eslint-enable @typescript-eslint/no-require-imports */
 
 const NOTITIE = '26 dec: klant B wil eerst een bestelbon.'
@@ -38,6 +40,24 @@ test('regels: onder en boven de vaste regel blijft staan, de tekst van de app ko
   // Dezelfde tekst van de app = de beschrijving niet aanraken.
   assert.deepEqual(nieuweBeschrijving(v1, 'iets anders', slot, v1), {})
   assert.deepEqual(nieuweBeschrijving(v2, v1, slot, v1), { beschrijving: v2, beschrijving_json: null })
+})
+
+test('regels: een lijn, een los streepje of een emoji van de app komt nooit als eigen tekst terug', () => {
+  const slot = 'Vaste regel.', app = (t: string) => `${t}\n\n---\n\n--\n\n\u{1F44D}\n\n${slot}`
+  let tekst = `${app('Een')}\n\nEigen regel`
+  for (const [van, naar] of [['Een', 'Twee'], ['Twee', 'Drie'], ['Drie', 'Vier']]) tekst = metEigenTekst(app(naar), tekst, slot, app(van))
+  assert.equal(tekst, `${app('Vier')}\n\nEigen regel`)
+  // Typte iemand zelf een regel zonder letters, dan blijft die wel staan.
+  assert.equal(metEigenTekst(app('Twee'), boven(app('Een'), slot, '\u{1F389}'), slot, app('Een')), `${app('Twee')}\n\n\u{1F389}`)
+})
+
+test('regels: een tekst zonder vaste laatste regel houdt alles wat niet van de app was', () => {
+  const v1 = 'Dinsdag 10:00\n\nIn de app: https://x.test/a_b?c=1', v2 = 'Woensdag 10:00\n\nIn de app: https://x.test/a_b?c=1'
+  assert.equal(metEigenTekst(v2, v1, null, v1), v2)
+  assert.equal(metEigenTekst(v2, 'Dinsdag 10:00\n\nBel vooraf.\n\nIn de app: [https://x.test/a\\_b?c=1](https://x.test/a_b?c=1)\n\nEn onder', null, v1), `${v2}\n\nBel vooraf.\n\nEn onder`)
+  // Een taak van vroeger (zonder bewaarde tekst): wat al in de nieuwe tekst staat, komt niet nog eens.
+  assert.equal(metEigenTekst(v1, `${v1}\n\nEigen regel`, null), `${v1}\n\nEigen regel`)
+  assert.equal(metEigenTekst(v2, `${v1}\n\nEigen regel`, null), `${v2}\n\nDinsdag 10:00\n\nEigen regel`)
 })
 
 const factuur = (id: number, klant: string, bedrag: number, omschrijving: string): Rij => ({
@@ -99,6 +119,42 @@ test('Factuur sturen: bleef de tekst dezelfde, dan blijft de beschrijving met ha
   await syncFactuurTaken(db as never)
   assert.equal(t.beschrijving, 'Zelf herschreven')
   assert.deepEqual(t.beschrijving_json, opmaak('Zelf herschreven'))
+})
+
+/** Net voor de app de taak bijwerkt, bewaart iemand er een notitie en "Nog nodig" bij. */
+const tussendoor = (db: Db, t: Rij) => {
+  db.voor = (tabel, soort) => {
+    if (tabel !== 'ag_items' || soort !== 'update') return
+    db.voor = null
+    Object.assign(t, { beschrijving: `${t.beschrijving}\n\n${NOTITIE}`, velden: { ...t.velden, nodig: { tekst: 'De login' } }, updated_at: db.tijd() })
+  }
+}
+
+test('Factuur sturen: wat iemand typt terwijl de app bezig is, wordt nooit overschreven', async () => {
+  const db = metFacturen()
+  await syncFactuurTaken(db as never)
+  const [t] = db.tabellen.ag_items
+  const eerst = t.beschrijving
+  db.tabellen.invoices[0].status = 'verstuurd'
+  tussendoor(db, t)
+  assert.equal((await syncFactuurTaken(db as never)).bijgewerkt, 0)
+  assert.deepEqual([t.beschrijving, t.velden.nodig], [`${eerst}\n\n${NOTITIE}`, { tekst: 'De login' }])
+  // De volgende ronde werkt de taak bij, met de notitie erbij.
+  assert.equal((await syncFactuurTaken(db as never)).bijgewerkt, 1)
+  assert.equal(t.titel, 'Factuur sturen: Klant B')
+  assert.ok(t.beschrijving.endsWith(`${FACTUUR_SLOT}\n\n${NOTITIE}`), t.beschrijving)
+  assert.deepEqual(t.velden.nodig, { tekst: 'De login' })
+  // Ook als er op die dag niets meer te factureren staat: afvinken met de reden, één keer.
+  for (const f of db.tabellen.invoices) f.invoice_date = dag(6)
+  db.tabellen.invoices[0].status = 'te_versturen'
+  tussendoor(db, t)
+  await syncFactuurTaken(db as never)
+  assert.equal(t.status, 'open')
+  assert.ok(!t.beschrijving.includes('niets meer te factureren'))
+  await syncFactuurTaken(db as never)
+  assert.equal(t.status, 'klaar')
+  assert.equal(t.beschrijving.split(NOTITIE).length, 3)
+  assert.equal(t.beschrijving.split('niets meer te factureren').length, 2)
 })
 
 const INST = leesInstellingen({})
@@ -165,6 +221,77 @@ test('Boekhouding & Fiscaal: kon de taak even niet gelezen of bewaard worden, da
   }
 })
 
+/** Wat de app onderaan over aan en uit zette, zonder de datum ervoor. */
+const AANUIT = /(Niet meer|Weer) actief in Boekhouding & Fiscaal/
+const aanUit = (t: Rij) => (t.beschrijving as string).split('\n').filter((r) => AANUIT.test(r)).map((r) => r.replace(/^.*?: /, ''))
+const UIT = 'Niet meer actief in Boekhouding & Fiscaal (instelling aangepast).', AAN = 'Weer actief in Boekhouding & Fiscaal.'
+
+test('Boekhouding & Fiscaal: een reeks stoppen en weer aanzetten, dan leest een lopende deadline niet als niet actief', async () => {
+  const db = fiscaal()
+  await synchroniseer(db as never)
+  const rij = db.tabellen.fiscale_taken.find((t) => t.serie === 'btw:bv')!
+  const item = db.tabellen.ag_items.find((t) => t.id === rij.ag_item_id)!
+  item.beschrijving += `\n\n${NOTITIE}`
+  await zetHerhaling(db as never, 'btw:bv', false)
+  assert.deepEqual([rij.actief, item.status, aanUit(item)], [false, 'klaar', [UIT]])
+  await zetHerhaling(db as never, 'btw:bv', true)
+  assert.deepEqual([rij.actief, item.status, aanUit(item)], [true, 'open', [UIT, AAN]])
+  // De uursync laat het zo; nog eens uit en aan geeft weer één regel van elk.
+  const na = item.beschrijving
+  await synchroniseer(db as never)
+  assert.equal(item.beschrijving, na)
+  await zetHerhaling(db as never, 'btw:bv', false)
+  await zetHerhaling(db as never, 'btw:bv', true)
+  assert.deepEqual(aanUit(item), [UIT, AAN, UIT, AAN])
+  assert.equal(item.beschrijving.split(NOTITIE).length, 2)
+})
+
+test('Boekhouding & Fiscaal: één taak uit en weer aan, ook als de regel de eerste keer niet bewaard raakt', async () => {
+  const { db, rij, item } = await metOpvolging()
+  const zet = (actief: boolean) => wijzigTaak(db as never, rij.id, { actief }, 'Bram')
+  await zet(false)
+  assert.deepEqual([item.status, aanUit(item)], ['klaar', [UIT]])
+  let n = 0
+  db.fout = (t, s) => (t === 'ag_items' && s === 'select' && ++n === 2 ? 'canceling statement due to statement timeout' : undefined)
+  const melding = console.error
+  console.error = () => {}
+  try { await zet(true) } finally { console.error = melding }
+  db.fout = null
+  assert.deepEqual([n, item.status, aanUit(item)], [2, 'open', [UIT]])
+  await synchroniseer(db as never)
+  assert.deepEqual([item.status, aanUit(item)], ['open', [UIT, AAN]])
+  // Haalde iemand de regel zelf weg, dan hoeft er ook niets bij.
+  await zet(false)
+  item.beschrijving = item.beschrijving.split('\n').filter((r: string) => !AANUIT.test(r)).join('\n')
+  await zet(true)
+  assert.deepEqual([item.status, aanUit(item)], ['open', []])
+})
+
+const metContracten = () => {
+  const contract = (id: number, titel: string) => ({ id: U(id), title: titel, client_id: KLANT, signed_at: '2026-12-20', status: 'signed', tegengetekend_op: null, enkel_ons: false })
+  return wereld({
+    contracts: [contract(60, 'Contract een'), contract(61, 'Contract twee')], opdracht_taken: [],
+    opdrachten: [60, 61].map((n) => ({ id: U(n + 10), contract_id: U(n), verantwoordelijke: 'Chiara' })),
+  })
+}
+
+test('akkoorden: wat iemand typt terwijl de app bezig is, wordt nooit overschreven', async () => {
+  const db = metContracten()
+  await syncAkkoordTaken(db as never, ['tegentekenen'])
+  const [t] = db.tabellen.ag_items
+  for (const [i, status] of [[0, 'open'], [1, 'klaar']] as const) {
+    db.tabellen.contracts[i].tegengetekend_op = '2026-12-26'
+    const eerst = t.beschrijving
+    tussendoor(db, t)
+    const mis = await syncAkkoordTaken(db as never, ['tegentekenen'])
+    assert.deepEqual([mis.bijgewerkt, mis.afgevinkt, t.status, t.beschrijving], [0, 0, 'open', `${eerst}\n\n${NOTITIE}`])
+    await syncAkkoordTaken(db as never, ['tegentekenen'])
+    assert.equal(t.status, status)
+    assert.equal(t.beschrijving.split(NOTITIE).length, i + 2)
+    assert.deepEqual(t.velden.nodig, { tekst: 'De login' })
+  }
+})
+
 test('akkoorden: ook wat boven de vaste regel getypt werd, blijft staan', async () => {
   const contract = (id: number, titel: string) => ({ id: U(id), title: titel, client_id: KLANT, signed_at: '2026-12-20', status: 'signed', tegengetekend_op: null, enkel_ons: false })
   const db = wereld({
@@ -203,4 +330,71 @@ test('Voorstel maken: enkel een andere dag of persoon laat de beschrijving met r
   await zet({ door: 'Bram', briefing: 'Enkel video, geen website.', deadline: '2026-12-30' })
   assert.equal(t.beschrijving, `Enkel video, geen website.\n\n${slot}\n\nRichtprijs besproken.\n\nNodig (Marco, 26 dec): de login.`)
   assert.equal(t.beschrijving_json, null)
+})
+
+test('Voorstel maken: een notitie die enkel in het taakvenster staat, overleeft een nieuwe briefing', async () => {
+  const slot = `Pipelinekaart: /admin/opdrachten?opdracht=${U(80)}`
+  const db = wereld({
+    opdrachten: [{ id: U(80), status: 'open', voorstel_door: 'Marco', voorstel_briefing: 'Tweede briefing.', voorstel_deadline: null, voorstel_klaar_op: null, voorstel_taak_id: U(81) }], opdracht_notities: [],
+    // Een taak van vroeger: de app paste enkel de tekst aan, de notitie staat in de opmaak.
+    ag_items: [{ id: U(81), titel: 'Voorstel maken voor Klant A', status: 'open', verwijderd_op: null, beschrijving: `Tweede briefing.\n\n${slot}`, beschrijving_json: opmaak('Eerste briefing.', slot, 'Klant wil ook een app.') }],
+  })
+  const [t] = db.tabellen.ag_items
+  await zetVoorstel(db as never, U(80), { door: 'Marco', briefing: 'Derde briefing.', deadline: null }, { bedrijf: 'nextgensolutions', klant: 'Klant A', client_id: null, door: 'Bram' })
+  assert.ok(t.beschrijving.startsWith(`Derde briefing.\n\n${slot}\n\n`), t.beschrijving)
+  assert.ok(t.beschrijving.endsWith('Klant wil ook een app.'), t.beschrijving)
+  assert.ok(!t.beschrijving.includes('Tweede briefing.'))
+  assert.equal(t.beschrijving_json, null)
+})
+
+/** De tekst zoals de editor ze na het typen bewaart: van een webadres maakt hij een link. */
+const uitDeEditor = (tekst: string) => {
+  const json = { type: 'doc', content: tekst.split('\n').filter(Boolean).map((r) => ({ type: 'paragraph', content: r.split(/(https?:\/\/\S+)/).filter(Boolean).map((t) => ({ type: 'text', text: t, ...(t.startsWith('http') ? { marks: [{ type: 'link', attrs: { href: t } }] } : {}) })) })) }
+  return { beschrijving: markdownVanDoc(json as never), beschrijving_json: json as unknown }
+}
+
+test('werkblok: verzet en opnieuw bevestigd, dan staat de notitie van de medewerker er nog', async () => {
+  const db = wereld({
+    personeel_planning: [{ id: U(90), personeel_id: U(91), datum: '2027-01-12', start_tijd: '09:00', eind_tijd: '12:00', taak: 'Montage', briefing: 'Drie reels\n---\nMuziek zelf kiezen', client_id: KLANT }],
+    personeel: [{ id: U(91), voornaam: 'Marco', achternaam: 'Castermans', email: null, auth_user_id: U(12) }],
+  })
+  const blok = db.tabellen.personeel_planning[0]
+  assert.equal((await syncWerkblokNaarClickup(db as never, blok.id)).fout, null)
+  const [t] = db.tabellen.ag_items
+  const eerst = t.beschrijving as string
+  Object.assign(t, uitDeEditor(`${eerst}\n\n${NOTITIE}`), { velden: { ...t.velden, nodig: { tekst: 'De login' } } })
+  const [getypt, opgemaakt] = [t.beschrijving, t.beschrijving_json]
+  // Niets veranderd aan het blok: de beschrijving met haar opmaak blijft zoals ze is.
+  await syncWerkblokNaarClickup(db as never, blok.id)
+  assert.deepEqual([t.beschrijving, t.beschrijving_json], [getypt, opgemaakt])
+  for (const [datum, nl] of [['2027-01-13', '13/01/2027'], ['2027-01-14', '14/01/2027']]) {
+    blok.datum = datum
+    assert.equal((await syncWerkblokNaarClickup(db as never, blok.id)).fout, null)
+    assert.equal(t.beschrijving, `${eerst.replace('12/01/2027', nl)}\n\n${NOTITIE}`)
+    assert.deepEqual([t.beschrijving_json, t.velden.nodig, t.start_op.slice(0, 10)], [null, { tekst: 'De login' }, datum])
+  }
+  // Kan de taak even niet gelezen worden, dan zegt het werkblok dat en blijft alles staan.
+  const vooraf = structuredClone(t)
+  blok.datum = '2027-01-15'
+  let n = 0
+  db.fout = (tabel, soort) => (tabel === 'ag_items' && soort === 'select' && ++n === 2 ? 'canceling statement due to statement timeout' : undefined)
+  assert.equal((await syncWerkblokNaarClickup(db as never, blok.id)).status, 'fout')
+  assert.deepEqual(t, vooraf)
+})
+
+test('verkoopafspraak: verzet, dan staat wat de closer erbij typte er nog', async () => {
+  const db = wereld()
+  const lijst = { key: 'nextgenmedia', name: 'NextGenMedia' } as never
+  const uur = 3_600_000, start = Date.parse('2027-01-12T09:00:00Z')
+  const g = (dagen: number) => ({ apptId: U(95), startMs: start + dagen * 24 * uur, endMs: start + dagen * 24 * uur + uur, bedrijf: 'Klant A', contact: 'Jan', telefoon: '0400 00 00 00', email: ['jan', 'voorbeeld.test'].join('@'), adres: null, meetUrl: 'https://meet.google.com/abc-defg-hij', notities: 'Wil een nieuwe site.', agendaNaam: null, setterEmail: null })
+  assert.equal(await maakClickupTaak(lijst, null, g(0)), null)
+  const [t] = db.tabellen.ag_items
+  assert.equal(t.beschrijving, taakOmschrijving(g(0), 'NextGenMedia'))
+  Object.assign(t, uitDeEditor(`${t.beschrijving}\n\nBudget is 5000.`))
+  for (const n of [1, 2]) {
+    assert.equal(await werkClickupTaakBij(null, lijst, g(n)), null)
+    assert.equal(t.beschrijving, `${taakOmschrijving(g(n), 'NextGenMedia')}\n\nBudget is 5000.`)
+    assert.equal(t.beschrijving_json, null)
+  }
+  assert.equal(db.tabellen.ag_items.length, 1)
 })

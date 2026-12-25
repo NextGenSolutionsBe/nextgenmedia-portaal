@@ -57,7 +57,7 @@ const vanVoorraad = (id: string) => { const p = voorladen(id); voorraad.delete(i
 const voorlopigeDetail = (i: Item): Detail => ({ item: i, subtaken: [], ouder: null, gemaakt_door: null, gemaakt_op: '', bijlagen: [], docs: [], voorlopig: true })
 
 /** Velden die de app zelf bijhoudt (bv. bij welke lead een terugbeltaak hoort): niet tonen bij Velden. */
-const INTERNE_VELDEN = new Set(['bellijst', 'fiscaal', 'herhaal_dag'])
+const INTERNE_VELDEN = new Set(['bellijst', 'fiscaal', 'herhaal_dag', 'app_tekst', 'akkoord', 'facturen', 'content_sync', 'nodig'])
 
 /** De fiscale taak achter een taak in de space Boekhouding & Fiscaal. */
 function fiscaleTaak(velden: Item['velden']): string | null {

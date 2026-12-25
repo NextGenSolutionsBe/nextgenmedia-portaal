@@ -3,6 +3,7 @@ import { zoneNaarIso } from '@/lib/meetings/model'
 import { zorgVoorPersonen } from '@/lib/agenda/personen-server'
 import { naamSleutel } from '@/lib/agenda/model'
 import { vulDocAan, type DocNode } from '@/lib/agenda/doc-opmaak'
+import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
 
 /**
  * Taken die de app zelf maakt (versie 3, 28 nov 2026: ClickUp is weg). Elke
@@ -183,25 +184,37 @@ export async function heropenKoppeling(admin: Admin, itemId: string): Promise<vo
   for (const { error } of uit) if (error) console.error('[agenda:heropenen]', error.message)
 }
 
-/** Een regel onderaan de beschrijving (bv. een statuswijziging van een aanvraag). */
-export async function notitieBijAppTaak(admin: Admin, itemId: string, tekst: string): Promise<void> {
+/** Een regel onderaan de beschrijving (bv. een statuswijziging van een aanvraag). Geeft terug of ze er staat. */
+export async function notitieBijAppTaak(admin: Admin, itemId: string, tekst: string): Promise<boolean> {
   const { data, error } = await admin.from('ag_items').select('beschrijving, beschrijving_json').eq('id', itemId).maybeSingle()
   // Lukt het lezen niet, dan niets schrijven: anders zou de hele beschrijving één regel worden.
-  if (error || !data) return
+  if (error || !data) return false
   const rij = data as { beschrijving?: string | null; beschrijving_json?: unknown }
   const oud = (rij.beschrijving ?? '').trimEnd()
   const datum = new Date().toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
   const nieuw = `${oud ? `${oud}\n\n` : ''}${datum}: ${tekst.trim()}`.slice(0, 20000)
   // De opmaak blijft: de nieuwe regel komt onderaan (zoals bij Dag afsluiten).
   const json = vulDocAan(rij.beschrijving_json as DocNode | null, oud, nieuw)
-  await admin.from('ag_items').update({ beschrijving: nieuw, beschrijving_json: json, in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', itemId)
+  const { error: fout } = await admin.from('ag_items').update({ beschrijving: nieuw, beschrijving_json: json, in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', itemId)
+  return !fout
 }
 
-/** Datums, titel of beschrijving van een bestaande taak bijwerken (bv. een verplaatste afspraak). */
+/**
+ * Datums, titel of beschrijving van een bestaande taak bijwerken (bv. een verplaatste afspraak).
+ * Wat iemand zelf in de beschrijving typte, blijft eronder staan: `velden.app_tekst` is de laatste
+ * tekst van de app (geef ze ook mee aan maakAppTaak). Lukt het lezen niet, dan een fout en verandert er niets.
+ */
 export async function werkAppTaakBij(admin: Admin, itemId: string, v: Partial<Pick<NieuweAppTaak, 'titel' | 'beschrijving' | 'start_op' | 'eind_op' | 'deadline' | 'locatie' | 'meet_url'>>): Promise<void> {
   const patch: Record<string, unknown> = { in_app_gewijzigd_op: nu(), updated_at: nu() }
   if (v.titel !== undefined) patch.titel = v.titel.trim().slice(0, 300) || 'Taak'
-  if (v.beschrijving !== undefined) { patch.beschrijving = v.beschrijving?.trim() || null; patch.beschrijving_json = null }
+  if (v.beschrijving !== undefined) {
+    const { data, error } = await admin.from('ag_items').select('beschrijving, velden').eq('id', itemId).maybeSingle()
+    if (error) throw new Error(error.message)
+    const oud = data as { beschrijving: string | null; velden: Record<string, unknown> | null } | null
+    const app_tekst = v.beschrijving?.trim() ?? ''
+    // Geen vaste laatste regel hier: die eindigt op een webadres, en daar maakt de editor een link van.
+    Object.assign(patch, nieuweBeschrijving(app_tekst, oud?.beschrijving, null, oud?.velden?.app_tekst as string | undefined), { velden: { ...(oud?.velden ?? {}), app_tekst } })
+  }
   if (v.start_op !== undefined) patch.start_op = v.start_op
   if (v.eind_op !== undefined) patch.eind_op = v.eind_op
   if (v.deadline !== undefined) patch.deadline_op = v.deadline ? deadlineVan(v.deadline) : null

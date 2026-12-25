@@ -252,6 +252,8 @@ export async function zetAgenda(admin: Admin, taken: FiscaleTaak[]): Promise<num
   const plek = await zorgVoorSpace(admin)
   if (!plek) return 0
   const personen = await appPersonen(admin)
+  // Zonder personen zou elke taak bij niemand komen te staan. Dan verandert er niets, de volgende ronde leest opnieuw.
+  if (!personen.length) throw new Error('De personen konden niet gelezen worden.')
   const persoonVan = (naam: string | null) => (naam ? kiesPersoon(personen, { naam }) : null)
   let gedaan = 0
 
@@ -303,6 +305,9 @@ export async function zetAgenda(admin: Admin, taken: FiscaleTaak[]): Promise<num
   return gedaan
 }
 
+/** Onderaan de taak in de agenda: uitgezet of weer aangezet. */
+const UIT_REGEL = 'Niet meer actief in Boekhouding & Fiscaal', AAN_REGEL = 'Weer actief in Boekhouding & Fiscaal'
+
 async function werkSpiegelBij(admin: Admin, t: FiscaleTaak, persoonVan: (n: string | null) => string | null, plek: AgendaPlek) {
   const sp = spiegelVoor(t)
   let oud: { klaar?: boolean; wie?: string | null; beschrijving?: string } = {}
@@ -314,8 +319,9 @@ async function werkSpiegelBij(admin: Admin, t: FiscaleTaak, persoonVan: (n: stri
     await admin.from('fiscale_taken').update({ agenda_afdruk: afdrukVan(sp) }).eq('id', t.id)
     return
   }
+  const inTaak = (item as { beschrijving: string | null }).beschrijving ?? ''
   const patch: ItemPatch = {
-    titel: sp.titel, ...nieuweBeschrijving(sp.beschrijving, (item as { beschrijving: string | null }).beschrijving, spiegelSlot(t.id), oud.beschrijving),
+    titel: sp.titel, ...nieuweBeschrijving(sp.beschrijving, inTaak, spiegelSlot(t.id), oud.beschrijving),
     lijst_id: plek.lijsten[t.onderneming], ...datumVelden(sp), in_app_gewijzigd_op: nu(), updated_at: nu(),
   }
   if (sp.klaar !== !!oud.klaar) {
@@ -337,7 +343,10 @@ async function werkSpiegelBij(admin: Admin, t: FiscaleTaak, persoonVan: (n: stri
     const { error: ee } = await admin.from('ag_items').update({ eigenaar_id: p }).eq('id', t.ag_item_id)
     if (ee) throw new Error(ee.message)
   }
-  if (!t.actief && !oud.klaar) await notitieBijAppTaak(admin, t.ag_item_id!, 'Niet meer actief in Boekhouding & Fiscaal (instelling aangepast).').catch(() => null)
+  if (!t.actief && !oud.klaar) await notitieBijAppTaak(admin, t.ag_item_id!, `${UIT_REGEL} (instelling aangepast).`).catch(() => null)
+  // Weer aangezet: anders blijft bij een lopende deadline staan dat ze niet meer actief is.
+  const stondUit = inTaak.lastIndexOf(UIT_REGEL) > inTaak.lastIndexOf(AAN_REGEL)
+  if (t.actief && oud.klaar && !sp.klaar && stondUit && !(await notitieBijAppTaak(admin, t.ag_item_id!, `${AAN_REGEL}.`))) throw new Error('De regel onderaan de taak is niet bewaard.')
   await admin.from('fiscale_taken').update({ agenda_afdruk: afdrukVan(sp) }).eq('id', t.id)
 }
 

@@ -58,7 +58,7 @@ export async function syncWerkblokNaarClickup(admin: Admin, planningId: string):
       await werkAppTaakBij(admin, al.id, velden)
       if (persoon) await zetAppToegewezen(admin, al.id, [persoon])
     } else {
-      await maakAppTaak(admin, { bron_ref: ref, lijst: 'algemeen', ...velden, toegewezen: persoon ? [persoon] : [], client_id: w.client_id ?? null, gemaakt_door: 'Planning medewerkers' })
+      await maakAppTaak(admin, { bron_ref: ref, lijst: 'algemeen', ...velden, velden: { app_tekst: omschrijving }, toegewezen: persoon ? [persoon] : [], client_id: w.client_id ?? null, gemaakt_door: 'Planning medewerkers' })
     }
     return bewaar({ status, toegewezen, fout: null })
   } catch (e) {

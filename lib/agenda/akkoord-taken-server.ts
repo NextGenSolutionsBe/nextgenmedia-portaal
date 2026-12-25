@@ -166,7 +166,7 @@ async function aankopen(c: Ctx): Promise<AkkoordItem[]> {
     .filter((b) => b.decision).map((b) => `${b.purchase_id}|${(b.approver_email ?? '').toLowerCase()}`))
   const uit: AkkoordItem[] = []
   for (const p of rijen) {
-    const r = await aankoopRegels(c.admin, { userId: p.requester_user_id, email: p.requester_email })
+    const r = await aankoopRegels(c.admin, { userId: p.requester_user_id, email: p.requester_email }, { streng: true })
     const incl = Math.round((Number(p.amount_excl) || 0) * (1 + (Number(p.vat_pct) || 0) / 100) * 100) / 100
     for (const email of r.goedkeurders) {
       if (beslist.has(`${p.id}|${email}`)) continue
@@ -234,16 +234,16 @@ export async function syncAkkoordTaken(admin: Admin, soorten: readonly AkkoordSo
   const vandaag = vandaagBrussel()
   const sinds = new Date(Date.now() - TERUG_DAGEN * 86_400_000).toISOString()
 
-  type Rij = { id: string; bron_ref: string; status: string; afgerond_door: string | null; velden: BestaandeTaak['velden']; verwijderd_op: string | null; beschrijving: string | null }
+  type Rij = Gelezen & { id: string; bron_ref: string; status: string; afgerond_door: string | null; velden: BestaandeTaak['velden']; verwijderd_op: string | null }
   // Alle taken of een fout: met een half antwoord zou de app denken dat er nog geen taak is.
   const [alle, verzameld] = await Promise.all([
-    alleRijen<Rij>((a, b) => admin.from('ag_items').select('id, bron_ref, status, afgerond_door, velden, verwijderd_op, beschrijving')
+    alleRijen<Rij>((a, b) => admin.from('ag_items').select('id, bron_ref, status, afgerond_door, velden, verwijderd_op, beschrijving, updated_at')
       .like('bron_ref', `${BRON_PREFIX}%`).gte('created_at', sinds).order('id').range(a, b)),
     verzamelAkkoorden(admin, soorten),
   ])
   telling.mislukt = verzameld.mislukt
   const taken: BestaandeTaak[] = alle.map((r) => ({ id: r.id, bron_ref: r.bron_ref, status: r.status, afgerond_door: r.afgerond_door, verwijderd: !!r.verwijderd_op, velden: r.velden }))
-  const beschrijvingVan = new Map(alle.map((r) => [r.id, r.beschrijving]))
+  const gelezen = new Map<string, Gelezen>(alle.map((r) => [r.id, r]))
 
   const plannen = planAkkoordTaken(verzameld.items, taken, vandaag, verzameld.gelukt)
   if (opties.proef) {
@@ -254,12 +254,15 @@ export async function syncAkkoordTaken(admin: Admin, soorten: readonly AkkoordSo
   for (const p of plannen) {
     if (p.actie.soort === 'niets') continue
     if (werk++ >= MAX_PER_RONDE) break
-    try { await voerUit(admin, p, beschrijvingVan, telling) } catch (e) { console.warn('[akkoord-taken]', p.ref, e instanceof Error ? e.message : e) }
+    try { await voerUit(admin, p, gelezen, telling) } catch (e) { console.warn('[akkoord-taken]', p.ref, e instanceof Error ? e.message : e) }
   }
   return telling
 }
 
-async function voerUit(admin: Admin, p: Plan, beschrijvingVan: Map<string, string | null>, telling: AkkoordTelling): Promise<void> {
+/** De taak zoals ze bij het begin van de ronde stond. */
+type Gelezen = { beschrijving: string | null; updated_at: string }
+
+async function voerUit(admin: Admin, p: Plan, gelezen: Map<string, Gelezen>, telling: AkkoordTelling): Promise<void> {
   const titel = taakTitel(p.soort, p.stand.items, p.stand.open)
   const tekst = taakBeschrijving(p.soort, p.stand.items, p.stand.open)
   if (p.actie.soort === 'maak') {
@@ -271,19 +274,21 @@ async function voerUit(admin: Admin, p: Plan, beschrijvingVan: Map<string, strin
     telling.gemaakt++
     return
   }
-  const b = p.bestaand
-  if (!b || p.actie.soort !== 'werk_bij') return
+  const b = p.bestaand, zoals = b && gelezen.get(b.id)
+  if (!zoals || p.actie.soort !== 'werk_bij') return
   const was = b.velden?.akkoord
   const vorige = was?.items && was.open ? taakBeschrijving(p.soort, was.items, was.open) : null
   const patch: Record<string, unknown> = {
-    titel, ...nieuweBeschrijving(tekst, beschrijvingVan.get(b.id), SLOT, vorige),
+    titel, ...nieuweBeschrijving(tekst, zoals.beschrijving, SLOT, vorige),
     velden: { ...(b.velden ?? {}), akkoord: p.stand },
     in_app_gewijzigd_op: nu(), updated_at: nu(),
   }
   if (p.actie.sluit) { patch.status = 'klaar'; patch.afgerond_op = nu(); patch.afgerond_door = DOOR_APP }
   if (p.actie.heropen) { patch.status = 'open'; patch.afgerond_op = null; patch.afgerond_door = null }
-  const q = admin.from('ag_items').update(patch).eq('id', b.id).is('verwijderd_op', null)
-  await (p.actie.sluit ? q.neq('status', 'klaar') : q)
+  // Enkel als de taak nog is zoals ze gelezen werd: typte iemand er intussen iets bij (Dag afsluiten,
+  // Nog nodig), dan volgt ze de volgende ronde, met die tekst erbij.
+  const { data } = await admin.from('ag_items').update(patch).eq('id', b.id).eq('updated_at', zoals.updated_at).is('verwijderd_op', null).select('id')
+  if (!data?.length) return
   if (p.actie.reden && (p.actie.sluit || p.actie.heropen)) await notitieBijAppTaak(admin, b.id, p.actie.reden)
   if (p.actie.sluit) telling.afgevinkt++
   else if (p.actie.heropen) telling.heropend++

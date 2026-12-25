@@ -1,12 +1,15 @@
 /**
  * De echte route van de agenda: een taak weer openzetten geldt ook op de kaart in de Pipeline,
- * bij de deal en in Taken, en "Nog nodig" schrijft niets als de taak niet gelezen kon worden.
+ * bij de deal en in Taken, en "Nog nodig" of een notitie bij Dag afsluiten schrijft niets als de
+ * taak niet gelezen kon worden.
  * Uitvoeren: npx tsx --test tests/taak-heropenen.test.ts
  */
 import { BRAM, U, opmaak, wereld, type Db, type Rij } from './hulp-taken'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import Module from 'module'
+import { notitieErbij } from '../lib/agenda/dag-afsluiten'
+import { markdownVanDoc } from '../lib/agenda/doc-opmaak'
 import { taakIsAf } from '../lib/sales/lead-taken'
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
@@ -94,4 +97,25 @@ test('Nog nodig: komt onder de beschrijving, en een mislukte lezing laat alles s
   assert.match(t.beschrijving, /^Lange uitleg\.\n\n[\s\S]*Nodig \(Bram[\s\S]*De login$/)
   assert.deepEqual(Object.keys(t.velden).sort(), ['akkoord', 'nodig'])
   assert.equal(t.beschrijving_json.content.length, 2)
+})
+
+test('notitie bij Dag afsluiten: komt ook in de opmaak, en een mislukte lezing laat alles staan', async () => {
+  const db = metTaak({ beschrijving_json: opmaak('Lange uitleg.') })
+  const [t] = db.tabellen.ag_items
+  const vooraf = structuredClone(t)
+  const notitie = { actie: 'item.wijzig', id: TAAK, beschrijving: notitieErbij(t.beschrijving, 'Morgen verder.', '2026-12-26'), toegewezen: [BRAM] }
+  const tweede = (tekst: string) => { let n = 0; db.fout = (tabel, soort) => (tabel === 'ag_items' && soort === 'select' && ++n === 2 ? tekst : undefined) }
+  tweede('canceling statement due to statement timeout')
+  const mis = await stuur(notitie)
+  assert.deepEqual([mis.status, mis.error], [400, 'De taak kon niet gelezen worden. Probeer het opnieuw.'])
+  assert.deepEqual([t, db.schrijf], [vooraf, []])
+  db.fout = null
+  assert.equal((await stuur(notitie)).status, 200)
+  assert.equal(t.beschrijving, notitie.beschrijving)
+  // Het taakvenster toont de opmaak: daar staat de notitie dus ook.
+  assert.equal(markdownVanDoc(t.beschrijving_json), notitie.beschrijving)
+  // Vóór de kolom met de opmaak bestaat, wordt de tekst gewoon bewaard.
+  tweede('column ag_items.beschrijving_json does not exist')
+  assert.equal((await stuur({ ...notitie, beschrijving: 'Kort.' })).status, 200)
+  assert.equal(t.beschrijving, 'Kort.')
 })
