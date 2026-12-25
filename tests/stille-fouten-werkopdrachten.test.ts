@@ -122,6 +122,26 @@ test('accepteren terwijl de databank hapert: het antwoord telt, en bij het opene
   assert.deepEqual(bank.schrijf, [])
 })
 
+test('weigeren of iemand vervangen terwijl de databank hapert: ook dan volgt de opdracht bij het openen', async () => {
+  const hapert = async (doe: () => Promise<unknown>, was: string, hoort: string) => {
+    mislukt('werkopdrachten', 'update')
+    await doe()
+    assert.equal(t('werkopdrachten')[0].status, was)
+    goed()
+    assert.equal((await W.detail(bank, WO)).wo.status, hoort)
+    assert.equal(t('werkopdrachten')[0].status, hoort)
+  }
+  zet({ werkopdrachten: [opdracht({ status: 'aangeboden' })], werkopdracht_mensen: [opJan('aangeboden')] })
+  await hapert(() => W.beslis(bank, WO, 'weigeren', 'Geen tijd deze week', jan), 'aangeboden', 'geweigerd')
+  zet({})
+  await hapert(() => W.zetMensen(bank, WO, [AN], team), 'bezig', 'aangeboden')
+  // Teruggestuurd werk blijft bezig, ook als wie het overneemt nog moet accepteren.
+  zet({ werkopdrachten: [opdracht({ status: 'opgeleverd' })] })
+  await W.zetMensen(bank, WO, [AN], team)
+  await W.terugsturen(bank, WO, 'Intro korter maken', team)
+  assert.equal((await W.detail(bank, WO)).wo.status, 'bezig')
+})
+
 test('wat de databank weigert, is een fout en komt niet als gedaan in de tijdlijn', async () => {
   const gevallen: [string, string, () => Promise<unknown>][] = [
     ['werkopdrachten', 'update', () => W.archiveer(bank, WO, true, team)],

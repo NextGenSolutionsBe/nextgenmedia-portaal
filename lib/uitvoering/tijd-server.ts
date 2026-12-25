@@ -574,10 +574,10 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
     if (bestaat && Math.abs((geschreven.get(bestaat.id) ?? -1) - tot.bedrag) >= 0.005) {
       await admin.from('invoice_wijzigingen').insert({ invoice_id: bestaat.id, actie: 'gewijzigd', veld: 'amount_excl', oud: String(geschreven.get(bestaat.id) ?? ''), nieuw: String(tot.bedrag), actor_email: door }).then(() => null, () => null)
     }
-    await vervangRegels(admin, id!, regels.map((r) => ({
+    if (!(await vervangRegels(admin, id!, regels.map((r) => ({
       invoice_id: id, volgnr: r.volgnr, artikel: r.artikel, omschrijving: r.omschrijving, aantal: r.aantal, eenheid: 'uur',
       prijs_excl: r.prijs, btw_pct: btwItem, korting_pct: 0, is_extra: false, classificatie: 'dienst', bedrijf: k.bedrijf,
-    })))
+    }))))) gemist = true
     for (const u of it.urenIds) factuurVanUren.set(u, id!)
   }
   // Eigen open items zonder contract of klant krijgen die erbij (bv. pas na het koppelen van het contract).
@@ -594,7 +594,9 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
     const doel = factuurVanUren.get(u.id) ?? null
     const vast = u.factuur_id && !open.has(u.factuur_id) && facturen.some((f) => f.id === u.factuur_id)
     if (vast || doel === u.factuur_id) continue
-    await admin.from('project_uren').update({ factuur_id: doel }).eq('id', u.id)
+    const { error } = await admin.from('project_uren').update({ factuur_id: doel }).eq('id', u.id)
+    // Een uur dat niet aan zijn item hangt, lijkt na het versturen nog niet gefactureerd: meteen nog een ronde.
+    if (error) { gemist = true; console.warn('[projecten-tijd] uur aan het maanditem hangen:', error.message) }
   }
   if (nieuw) { try { revalidatePath('/admin/invoices'); revalidatePath('/admin') } catch { /* buiten een request */ } }
   if (gemist && !opnieuw) return opnieuwNaEven(admin, kaartId, door)
@@ -623,20 +625,22 @@ async function opnieuwNaEven(admin: Admin, kaartId: string, door: string | null)
 
 /**
  * De regels van een eigen maanditem vervangen: eerst de nieuwe erop, dan pas de vorige eraf,
- * zodat een fout nooit een factuur zonder regels geeft. Lukt het niet, dan zet de volgende
+ * zodat een fout nooit een factuur zonder regels geeft. Lukt het niet (false), dan zet de volgende
  * ronde ze recht (de regels verschillen dan nog van wat erop hoort).
  */
-async function vervangRegels(admin: Admin, invoiceId: string, rijen: Record<string, unknown>[]): Promise<void> {
+async function vervangRegels(admin: Admin, invoiceId: string, rijen: Record<string, unknown>[]): Promise<boolean> {
   const { data: vorige, error: leesFout } = await admin.from('invoice_lines').select('id').eq('invoice_id', invoiceId)
-  if (leesFout) { console.warn('[projecten-tijd] regels van het maanditem lezen:', leesFout.message); return }
+  if (leesFout) { console.warn('[projecten-tijd] regels van het maanditem lezen:', leesFout.message); return false }
   if (rijen.length) {
     const { error } = await admin.from('invoice_lines').insert(rijen)
-    if (error) { console.warn('[projecten-tijd] regels van het maanditem:', error.message); return }
+    if (error) { console.warn('[projecten-tijd] regels van het maanditem:', error.message); return false }
   }
+  let gelukt = true
   for (const blok of inBlokken(((vorige ?? []) as { id: string }[]).map((r) => r.id))) {
     const { error } = await admin.from('invoice_lines').delete().in('id', blok)
-    if (error) console.warn('[projecten-tijd] vorige regels van het maanditem:', error.message)
+    if (error) { gelukt = false; console.warn('[projecten-tijd] vorige regels van het maanditem:', error.message) }
   }
+  return gelukt
 }
 
 async function invoeg(admin: Admin, rij: Record<string, unknown>): Promise<string | 'dubbel'> {

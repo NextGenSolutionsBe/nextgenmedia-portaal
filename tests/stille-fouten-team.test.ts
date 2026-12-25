@@ -14,9 +14,10 @@ const R = require('../lib/team/rollen-server') as typeof import('../lib/team/rol
 const rollenRoute = require('../app/api/admin/instellingen/rollen/route')
 const vertrekRoute = require('../app/api/admin/instellingen/medewerkers/[id]/offboarding/route')
 const medewerkersRoute = require('../app/api/admin/medewerkers/route')
+const leveringRoute = require('../app/api/admin/nextgensolutions/levering/route')
 /* eslint-enable @typescript-eslint/no-require-imports */
 
-const [JAN, LOGIN, CHIARA, STAFF, KLANT, AANVRAAG, REEKS, TAAK, PUNT, POST] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(U)
+const [JAN, LOGIN, CHIARA, STAFF, KLANT, AANVRAAG, REEKS, TAAK, PUNT, POST, WORKFLOW, PROJECT, VERSTUURD] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(U)
 const ik = { userId: BAAS.userId, isAdmin: true, naam: BAAS.naam, email: BAAS.email }
 const dag = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString()
 const persoon = (n: number, user_id: string, naam: string): Rij => ({ id: U(n), user_id, naam, email: null, actief: true })
@@ -91,6 +92,26 @@ test('eerst ter controle: niet kunnen nakijken laat niets naar de klant vertrekk
   assert.equal((await naarKlant())?.body.controle?.ref, `content:${KLANT}:2027-01`)
   t('nakijk_terugzettingen').length = 0
   assert.equal(await naarKlant(), null)
+})
+
+test('video van een workflow: de mail is al weg, dus niet kunnen nakijken houdt "bij de klant" niet tegen, een echte controle wel', async () => {
+  const solutions = () => {
+    wereld({ ngs_workflows: [{ id: WORKFLOW, project_id: PROJECT, deal_id: null, naam: 'Offertes', fase: 'oplevering', verwijderd_op: null }], ngs_projecten: [{ id: PROJECT, client_id: KLANT }], email_messages: [{ id: VERSTUURD, status: 'sent', kind: 'ngs_workflow', to_client_id: KLANT }] })
+    staat.gebruiker = { id: LOGIN, email: null }
+  }
+  const naMail = async (email_id = VERSTUURD) => [(await vraag(leveringRoute, 'POST', { actie: 'wf.video_gestuurd', workflow: WORKFLOW, email_id })).status, !!t('ngs_workflows')[0].video_gestuurd_op]
+  for (const tabel of ['user_roles', 'personeel', 'nakijk_aanvragen']) {
+    solutions(); mislukt(tabel)
+    assert.deepEqual(await naMail(POST), [400, false], `${tabel}: enkel na een mail die echt vertrok`)
+    assert.deepEqual(await naMail(), [200, true], tabel)
+  }
+  // Wel te lezen: Jan wordt nog nagekeken, en staat het al ter controle, dan wacht het daarop.
+  solutions()
+  assert.deepEqual(await naMail(), [409, false])
+  t('nakijk_aanvragen').push({ id: AANVRAAG, soort: 'solutions_oplevering', ref: `workflow:${WORKFLOW}`, status: 'wacht', aanvrager_user_id: LOGIN, created_at: dag(-1) })
+  assert.deepEqual(await naMail(), [409, false])
+  t('nakijk_aanvragen')[0].status = 'goedgekeurd'
+  assert.deepEqual(await naMail(), [200, true])
 })
 
 test('verlof: geen tweede aanvraag voor dezelfde dagen en nooit een aanvraag zonder haar goedkeurder', async () => {

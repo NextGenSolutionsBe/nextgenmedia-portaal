@@ -153,6 +153,23 @@ test('werkblok annuleren of verwijderen: weigert de databank, dan blijft het in 
   }
 })
 
+test('werkblok annuleren of verwijderen: raakt het niet uit de agenda, dan zegt het antwoord dat', async () => {
+  for (const zoek of ['', '?definitief=1']) {
+    const wereld = () => zet({ personeel: [jan()], personeel_planning: [blok()], ag_items: [{ id: U(40), bron_ref: `werkblok:${BLOK}`, status: 'open', verwijderd_op: null }] })
+    const weg = () => vraag(planningRoute, 'DELETE', undefined, { id: BLOK, zoek })
+    for (const soort of ['select', 'update']) {
+      wereld(); mislukt('ag_items', soort)
+      const r = await weg()
+      assert.equal(r.status, 200, `${zoek} ${soort}`)
+      assert.match(String(r.waarschuwing), /niet uit de agenda/, `${zoek} ${soort}`)
+      assert.equal(t('ag_items')[0].verwijderd_op, null)
+    }
+    wereld()
+    assert.equal('waarschuwing' in await weg(), false, zoek)
+    assert.ok(t('ag_items')[0].verwijderd_op)
+  }
+})
+
 test('mijn werk: voortgang of bevestiging die niet bewaard is, geeft een fout en geen melding', async () => {
   const wereld = () => zet({ personeel: [jan({ auth_user_id: LOGIN, account_status: 'actief' })], personeel_planning: [blok()], staff_members: [], user_roles: [], ag_items: [] }, { gebruiker: { id: LOGIN, email: mail('jan') } })
   for (const [methode, body] of [['PATCH', { werkstatus: 'geblokkeerd', voortgang: 'Bestand ontbreekt' }], ['POST', { actie: 'bevestigen' }]] as const) {

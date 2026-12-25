@@ -214,9 +214,9 @@ export async function detail(admin: Admin, id: string): Promise<WoDetail> {
     kiesbareMedewerkers(admin),
     admin.from('werkopdracht_updates').select(UPDATE_KOLOMMEN).eq('werkopdracht_id', id).is('verwijderd_op', null).order('created_at', { ascending: false }).limit(300),
   ])
-  // Haperde de databank net na een antwoord, dan volgt de opdracht nu alsnog: anders kan de medewerker niet antwoorden of opleveren.
-  const hoort = statusUitMensen(wo.status, mensen)
-  if (mensen.length && hoort !== wo.status && (hoort === 'bezig' || wo.status === 'geweigerd')) { await herbereken(admin, id); wo = await leesWo(admin, id) }
+  // Haperde de databank net na een antwoord of toen iemand vervangen werd, dan volgt de opdracht nu alsnog. Teruggestuurd werk blijft bezig.
+  const teruggestuurd = wo.status === 'bezig' && ((events.data ?? []) as EventRij[]).some((e) => e.soort === 'terug')
+  if (mensen.length && !teruggestuurd && statusUitMensen(wo.status, mensen) !== wo.status) { await herbereken(admin, id); wo = await leesWo(admin, id) }
   const info = await mensenInfo(admin, mensen.map((m) => m.personeel_id))
   const c = contract.data as { id: string; title: string | null; status: string; signed_at: string | null } | null
   return {

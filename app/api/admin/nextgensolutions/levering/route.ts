@@ -131,9 +131,10 @@ export async function POST(req: NextRequest) {
       case 'wf.fase': case 'wf.wacht': case 'wf.wacht_stop': case 'wf.links': case 'wf.wijzig': case 'wf.call': case 'wf.call_weg': case 'wf.weg':
         antwoord = await workflowActie(admin, b, door); break
       case 'wf.video_gestuurd': {
-        // De controle van de eerste opleveringen hoort bij deze workflow, niet bij wat de mail zegt.
+        // De controle van de eerste opleveringen hoort bij deze workflow, niet bij wat de mail zegt. De mail is al weg en
+        // toen nagekeken: lukt het lezen nu niet, dan komt de video toch op de workflow (of ze echt vertrok, kijkt workflowActie na).
         const controle = await workflowControle(admin, user.id, b.workflow)
-        if (controle) return NextResponse.json(controle.body, { status: controle.status })
+        if (controle?.body.controle || controle?.body.wacht) return NextResponse.json(controle.body, { status: controle.status })
         antwoord = await workflowActie(admin, b, door); break
       }
       default: throw new LeveringFout('Onbekende actie.')

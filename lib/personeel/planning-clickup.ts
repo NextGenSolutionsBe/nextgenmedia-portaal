@@ -69,11 +69,16 @@ export async function syncWerkblokNaarClickup(admin: Admin, planningId: string):
   }
 }
 
-/** Werkblok geannuleerd of verwijderd: het blok naar de prullenbak van de agenda (terug te zetten). Best-effort. */
-export async function annuleerWerkblokInClickup(admin: Admin, w: { id: string; clickup_task_id?: string | null }, bewaren = true): Promise<void> {
+/**
+ * Werkblok geannuleerd of verwijderd: het blok naar de prullenbak van de agenda (terug te zetten). Geeft terug of het
+ * daar echt weg is: anders blijft het bij de medewerker staan als bezet en moet iemand het zelf weghalen.
+ */
+export async function annuleerWerkblokInClickup(admin: Admin, w: { id: string; clickup_task_id?: string | null }, bewaren = true): Promise<boolean> {
+  const ref = `werkblok:${w.id}`
   try {
-    const al = await appTaakMetRef(admin, `werkblok:${w.id}`)
+    const al = await appTaakMetRef(admin, ref)
     if (al) await verwijderAppTaak(admin, al.id, 'Planning medewerkers (werkblok geannuleerd)')
     if (bewaren) await admin.from('personeel_planning').update({ clickup_fout: null }).eq('id', w.id)
-  } catch { /* best-effort */ }
+    return !rijOfFout(await admin.from('ag_items').select('id').eq('bron_ref', ref).is('verwijderd_op', null).maybeSingle())
+  } catch { return false }
 }

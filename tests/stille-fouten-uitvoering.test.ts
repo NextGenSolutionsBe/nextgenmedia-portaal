@@ -93,6 +93,29 @@ test('maanditem dat er staat zonder koppeling: dezelfde uren komen nooit op een 
   }
 })
 
+test('een uur of de regels van het maanditem niet bewaard: meteen nog een ronde, en geen uur twee keer gefactureerd', async () => {
+  const sync = () => T.syncUrenFacturen(bank, KAART, 'Test')
+  const eenKeer = (tabel: string, soort: string) => { let keer = 0; bank.fout = (t: string, s: string) => (t === tabel && s === soort && ++keer === 1 ? STORING : undefined) }
+  zet({ uitvoering_kaarten: [uurproject()], project_uren: [uur('a', { minuten: 120 }), uur('b')], invoices: [], project_facturen: [], invoice_lines: [] })
+  eenKeer('project_uren', 'update')
+  await sync()
+  const [item] = t('invoices')
+  assert.deepEqual(t('project_uren').map((r) => r.factuur_id), [item.id, item.id])
+  // Verstuurd: wat erop stond, komt nergens anders meer bij.
+  Object.assign(item, { status: 'verstuurd' })
+  await sync()
+  assert.deepEqual(t('invoices').map((f) => f.amount_excl), [300])
+  // Nieuwe regels bewaard of vorige regels weg, maar niet allebei: het item krijgt ze toch één keer.
+  for (const soort of ['insert', 'delete']) {
+    zet({ uitvoering_kaarten: [uurproject()], project_uren: [uur('a')], invoices: [], project_facturen: [], invoice_lines: [] })
+    await sync()
+    t('project_uren').push(uur('b'))
+    eenKeer('invoice_lines', soort)
+    await sync()
+    assert.deepEqual([t('invoices').map((f) => f.amount_excl), t('invoice_lines').map((r) => [r.aantal, r.prijs_excl])], [[200], [[2, 100]]], soort)
+  }
+})
+
 test('contract koppelen zonder de pipelinekaart te lezen: niets half gekoppeld', async () => {
   zet({ uitvoering_kaarten: [kaart({ opdracht_id: OPDRACHT })], opdrachten: [pipelinekaart()], contracts: [{ id: CONTRACT, title: 'Software', client_id: KLANT }] })
   mislukt('opdrachten')
@@ -121,6 +144,30 @@ test('naar In uitvoering: geen tweede kaart en geen kaart zonder klant als het l
   goed()
   await S.maakUitvoeringKaarten(bank, OPDRACHT, 'Test')
   assert.deepEqual(t('uitvoering_kaarten').map((k) => [k.soort, k.klant_naam]), [['kiezen', 'Bakkerij Voorbeeld']])
+})
+
+test('naar In uitvoering terwijl er een kaart niet gemaakt raakt: de Pipelinekaart zegt het, en opnieuw geeft niets dubbel', async () => {
+  const regels = () => t('opdracht_notities').map((n) => String(n.tekst))
+  const naar = () => S.maakUitvoeringKaarten(bank, OPDRACHT, 'Test').catch(() => null)
+  const wereld = () => zet({ opdrachten: [pipelinekaart({ merk: 'nextgenmedia', bedrijf: 'nextgenmedia', diensten: ['social_media', 'webdesign'] })], uitvoering_kaarten: [], uitvoering_notities: [], opdracht_notities: [] })
+  for (const [tabel, soort, keer] of [['opdrachten', 'select', 0], ['clients', 'select', 0], ['uitvoering_kaarten', 'select', 0], ['uitvoering_kaarten', 'insert', 0], ['uitvoering_kaarten', 'insert', 2]] as const) {
+    let n = 0
+    wereld()
+    bank.fout = (x: string, s: string) => (x === tabel && s === soort && (!keer || ++n === keer) ? STORING : undefined)
+    await naar()
+    assert.equal(t('uitvoering_kaarten').length, keer ? 1 : 0, `${tabel} ${soort} ${keer}`)
+    assert.equal(regels().filter((r) => /kon niet gemaakt worden/.test(r)).length, 1, `${tabel} ${soort} ${keer}`)
+    goed(); await naar()
+    assert.deepEqual(t('uitvoering_kaarten').map((k) => k.soort).sort(), ['social_media', 'webdesign'])
+  }
+  wereld(); await naar()
+  assert.equal(regels().length, 1)
+  assert.match(regels()[0], /^Staat nu ook op Projecten/)
+  // Het bord van Solutions maakt wat ontbreekt bij elk openen: daar komt geen regel van op de kaart.
+  zet({ opdrachten: [pipelinekaart()], uitvoering_kaarten: [], opdracht_notities: [] })
+  mislukt('clients')
+  await S.laadBord(bank, 'nextgensolutions', {})
+  assert.deepEqual(regels(), [])
 })
 
 test('taak voor een collega: lukt het lezen van de personen niet, dan geen taak voor niemand', async () => {
