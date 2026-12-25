@@ -11,6 +11,9 @@ export async function isOpdrachtGeboekt(admin: SupabaseClient, opdrachtId: strin
   return !!error || (data ?? []).length > 0
 }
 
+/** Afgerond, maar de post kon niet gelezen of bijgewerkt worden. */
+export const BOEKING_NAKIJKEN = 'De opdracht is afgerond, maar de post in de partnerboekhouding kon niet bijgewerkt worden. Kijk ze na bij de partner.'
+
 export type Boeking = { freelancer_id: string; kind: string; direction: string; amount: number; client_id: string | null; description: string }
 
 /**
@@ -19,7 +22,7 @@ export type Boeking = { freelancer_id: string; kind: string; direction: string; 
  * als het team iets moet nakijken, anders null.
  */
 export async function werkBoekingBij(admin: SupabaseClient, opdrachtId: string, b: Boeking): Promise<string | null> {
-  const nakijken = 'De opdracht is afgerond, maar de post in de partnerboekhouding kon niet bijgewerkt worden. Kijk ze na bij de partner.'
+  const nakijken = BOEKING_NAKIJKEN
   const { data, error } = await admin.from('partner_ledger_entries').select('id, status, amount, freelancer_id').eq('assignment_id', opdrachtId).order('id')
   const posten = (data ?? []) as { id: string; status: string; amount: number; freelancer_id: string }[]
   // Een afgerekende post gaat voor: dan komt er geen tweede bedrag bij.

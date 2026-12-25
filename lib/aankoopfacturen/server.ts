@@ -10,6 +10,7 @@ import { gmailKop, gmailRuw, gmailToken, gmailZoek, type GmailKop } from './gmai
 import { isKostSoort, leesRegimes, type BtwRegime, type Regimes } from './beroepskosten'
 import { sendEmail, type SendResult } from '@/lib/email'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { isWeigering } from '@/lib/rij-per-rij'
 import {
   EERSTE_KEER_DAGEN, FACTUUR_MAILBOXEN, MAILTEKST_INDEX, beslisMailtekst, mailtekstNaam, mailtekstVoorPdf, tekstKandidaat, MAX_MAIL_BYTES, MAX_PDF_BYTES, MAX_PDFS_PER_MAIL, bepaalEntiteit, beslisPdf, clearfactsAdres, clearfactsMail, clearfactsStand,
@@ -77,8 +78,10 @@ async function alBekend(admin: Admin, sha: string, l: Lezing | null): Promise<{ 
   if ((data ?? []).length) return data[0]
   const sleutel = factuurSleutel(l?.leverancier ?? null, l?.factuurnummer ?? null)
   if (!sleutel) return null
-  const { data: zelfde } = await admin.from('aankoop_facturen').select(kol).eq('sleutel', sleutel).limit(1)
-  return (zelfde ?? [])[0] ?? null
+  const zelfde = await admin.from('aankoop_facturen').select(kol).eq('sleutel', sleutel).limit(1)
+  // Dezelfde pdf houdt de databank zelf tegen, hetzelfde nummer niet: niet te lezen is dus nooit "nieuw".
+  stopBijLeesfout(zelfde)
+  return (zelfde.data ?? [])[0] ?? null
 }
 
 /** De rij erbij (en de pdf in de opslag, tenzij hij er al staat). Twee rondes tegelijk = één rij (unieke index op sha256). */
@@ -98,7 +101,8 @@ async function bewaar(admin: Admin, h: Herkomst, index: number, naam: string, pd
   }
   const { data, error } = await admin.from('aankoop_facturen').insert(rij).select(KOLOMMEN).maybeSingle()
   if (error) {
-    if (!bestaandPad) await admin.storage.from(BUCKET).remove([pad]).then(() => null, () => null)
+    // Enkel als de databank zelf nee zei: ging het antwoord verloren, dan kan de rij er al staan en hoort deze pdf erbij.
+    if (!bestaandPad && error.code) await admin.storage.from(BUCKET).remove([pad]).then(() => null, () => null)
     if (/duplicate|unique/i.test(error.message)) return null
     // Met de code erbij: een ronde ziet zo of de databank deze rij weigert, of gewoon even weg is.
     throw Object.assign(new Error(error.message), { code: error.code })
@@ -109,10 +113,12 @@ async function bewaar(admin: Admin, h: Herkomst, index: number, naam: string, pd
 /** Een pdf die we lazen maar niet bewaren (geen factuur, te groot …): enkel de gegevens van de mail, om na te kijken. */
 async function noteerOvergeslagen(admin: Admin, h: Herkomst, naam: string, sha: string | null, reden: string): Promise<void> {
   if (h.gevoelig || isGevoeligeMailbox(h.mailbox)) return
-  await admin.from('aankoop_overgeslagen').upsert({
+  const r = await admin.from('aankoop_overgeslagen').upsert({
     mailbox: h.mailbox, map: h.map ?? null, message_id: h.message_id, bestandsnaam: naam ? veiligeNaam(naam) : '', van_email: h.van, van_naam: h.vanNaam,
     onderwerp: h.onderwerp, ontvangen_op: h.ontvangen, sha256: sha, reden: reden.slice(0, 200),
-  }, { onConflict: 'mailbox,message_id,bestandsnaam', ignoreDuplicates: true }).then(() => null, () => null)
+  }, { onConflict: 'mailbox,message_id,bestandsnaam', ignoreDuplicates: true })
+  // Even geen databank: de mail blijft voor de volgende ronde, anders verdwijnt ze spoorloos. Weigert ze enkel deze regel, dan lezen we verder.
+  if (!isWeigering(r.error)) stopBijLeesfout(r)
 }
 
 // ── Een ronde: tijd en voortgang (21 dec 2026, zie "Tijd per ronde" in model.ts) ──
@@ -278,12 +284,14 @@ type MapStand = { uidvalidity: number | null; laatste_uid: number | null; laatst
 
 /** De standen van alle mappen van één mailbox in één keer (sleutel = scanSleutel). Zonder kolom `halverwege` (vóór de migratie) gewoon null. */
 async function laadMapStanden(admin: Admin, adres: string): Promise<Map<string, MapStand>> {
-  const [{ data: inbox }, { data: mappen }] = await Promise.all([
+  const [inbox, mappen] = await Promise.all([
     admin.from('aankoop_factuur_scan').select('*').eq('mailbox', adres),
     admin.from('aankoop_factuur_scan').select('*').like('mailbox', `${adres}#%`),
   ])
+  // Zonder de standen lezen we niets: anders springt elke bladwijzer terug naar het begin.
+  stopBijLeesfout(inbox, mappen)
   const uit = new Map<string, MapStand>()
-  for (const r of [...(inbox ?? []), ...(mappen ?? [])] as Record<string, unknown>[]) {
+  for (const r of [...(inbox.data ?? []), ...(mappen.data ?? [])] as Record<string, unknown>[]) {
     uit.set(String(r.mailbox), {
       uidvalidity: r.uidvalidity === null || r.uidvalidity === undefined ? null : Number(r.uidvalidity),
       laatste_uid: r.laatste_uid === null || r.laatste_uid === undefined ? null : Number(r.laatste_uid),
@@ -428,8 +436,10 @@ async function scanMailbox(admin: Admin, mb: Mailbox, ronde: Ronde): Promise<Sca
   const uit: ScanUitkomst = { mailbox: mb.gebruiker, gelezen: 0, pdfs: 0, nieuw: 0, fout: null, klaar: true }
   // Aanmelden werd geweigerd: niet opnieuw tot een nieuwe versie of zes uur later (wachtNaWeigering).
   const versie = appVersie()
-  const { data: vorige } = await admin.from('aankoop_factuur_scan').select('*').eq('mailbox', mb.gebruiker).maybeSingle()
-  const vorigeRij = vorige as { fout?: string | null; laatst_gelezen_op?: string | null; geweigerd_versie?: string | null } | null
+  const vorige = await admin.from('aankoop_factuur_scan').select('*').eq('mailbox', mb.gebruiker).maybeSingle()
+  // Weten we niet of het geweigerd werd, dan melden we deze ronde niet aan.
+  stopBijLeesfout(vorige)
+  const vorigeRij = vorige.data as { fout?: string | null; laatst_gelezen_op?: string | null; geweigerd_versie?: string | null } | null
   if (wachtNaWeigering(vorigeRij, versie, Date.now())) {
     return { ...uit, klaar: false, fout: vorigeRij?.fout ?? null, overgeslagen: 'Aanmelden werd geweigerd. Opnieuw na een nieuw wachtwoord in Vercel (nieuwe versie) of over enkele uren.' }
   }
@@ -789,9 +799,11 @@ export async function laadGmails(admin: Admin): Promise<GmailStand[]> {
 
 /** Koppeling bewaren na de terugkeer van Google. Een nieuwe koppeling start 31 dagen terug. */
 export async function bewaarGmail(admin: Admin, t: { account_email: string; access_token: string; refresh_token: string | null; token_verloopt_op: string }, door: string | null): Promise<void> {
-  const { data: oud } = await admin.from('aankoop_gmail').select('refresh_token').eq('account_email', t.account_email).maybeSingle()
+  const oud = await admin.from('aankoop_gmail').select('refresh_token').eq('account_email', t.account_email).maybeSingle()
+  // Gaf Google geen nieuwe sleutel, dan blijft de bewaarde gelden: die moeten we dus kunnen lezen.
+  if (!t.refresh_token) stopBijLeesfout(oud)
   const { error } = await admin.from('aankoop_gmail').upsert({
-    account_email: t.account_email, access_token: t.access_token, refresh_token: t.refresh_token ?? oud?.refresh_token ?? null,
+    account_email: t.account_email, access_token: t.access_token, refresh_token: t.refresh_token ?? oud.data?.refresh_token ?? null,
     token_verloopt_op: t.token_verloopt_op, gekoppeld_op: nu(), gekoppeld_door: door, fout: null, updated_at: nu(),
   }, { onConflict: 'account_email' })
   if (error) throw new Error(error.message)
@@ -967,11 +979,12 @@ export async function stuurNaarClearfacts(admin: Admin, id: string, o: { door: s
   if (o.auto && !stand.auto) return { ok: false, fout: stand.reden ?? 'Niet vanzelf.' }
   const adres = inst[f.entiteit as Entiteit].adres as string
   const nuIso = nu()
-  const { data: claim } = await admin.from('aankoop_facturen')
+  const { data: claim, error: claimFout } = await admin.from('aankoop_facturen')
     .update({ clearfacts_status: 'bezig', clearfacts_bezig_tot: new Date(Date.now() + 180_000).toISOString() })
     .eq('id', id).eq('status', 'te_verwerken')
     .or(`clearfacts_status.is.null,clearfacts_status.eq.fout,and(clearfacts_status.eq.bezig,clearfacts_bezig_tot.lt."${nuIso}")`)
     .select('id')
+  if (claimFout) return { ok: false, fout: 'Doorsturen lukte niet. Probeer het opnieuw.' }
   if (!claim || !claim.length) return { ok: false, fout: 'Deze factuur wordt al doorgestuurd.' }
 
   // De pdf zelf meesturen, geen tijdelijke link: die is elke keer anders, en dan herkent Resend een tweede poging niet als dezelfde mail.
@@ -994,13 +1007,15 @@ export async function stuurNaarClearfacts(admin: Admin, id: string, o: { door: s
       status: 'verwerkt', verwerkt_op: klaar, verwerkt_door: o.auto ? 'de app (doorgemaild naar Clearfacts)' : `${o.door} (doorgemaild naar Clearfacts)`, updated_at: klaar,
     }
     : { clearfacts_status: 'fout', clearfacts_fout: (res.error ?? 'Versturen mislukt').slice(0, 300), clearfacts_pogingen: (f.clearfacts_pogingen ?? 0) + 1, clearfacts_bezig_tot: null, updated_at: klaar }
-  const { data: na } = await admin.from('aankoop_facturen').update(patch).eq('id', id).select(KOLOMMEN).maybeSingle()
+  const { data: na, error: naFout } = await admin.from('aankoop_facturen').update(patch).eq('id', id).select(KOLOMMEN).maybeSingle()
   try {
     await admin.from('email_messages').insert({
       to_email: adres, subject: onderwerp, body: tekst, kind: 'aankoopfactuur_clearfacts', audience: 'admin', trigger_type: o.auto ? 'event' : 'manual',
       item_count: 1, related_id: id, status: res.ok ? 'sent' : 'error', error: res.ok ? null : (res.error ?? null), provider_id: res.ok ? res.id ?? null : null,
     })
   } catch { /* logboek is een extra */ }
+  // De mail is weg, maar de factuur staat nog bij Te verwerken: dat zeggen we, zodat niemand ze een tweede keer stuurt.
+  if (res.ok && naFout) return { ok: false, fout: 'De factuur is naar Clearfacts gemaild, maar dat kon niet bewaard worden. Stuur ze niet opnieuw: open ze en klik op "Staat al in Clearfacts".' }
   return res.ok ? { ok: true, factuur: (na as AankoopFactuur | null) ?? null } : { ok: false, fout: res.error ?? 'Versturen mislukt', factuur: (na as AankoopFactuur | null) ?? null }
 }
 

@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff, insertResilient } from '@/lib/supabase/server'
 import { commissionForSale } from '@/lib/utils'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { revalidatePath } from 'next/cache'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
@@ -125,8 +126,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       )
       if (ledgerErr) throw new Error(ledgerErr.message)
 
-      // 2) Record the sale (best effort — table may not be migrated yet)
-      await insertResilient(
+      // 2) De verkoop zelf (bestaat de tabel nog niet, dan telt enkel de post)
+      const { error: saleErr } = await insertResilient(
         admin,
         'partner_commission_sales',
         {
@@ -143,6 +144,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         },
         { required: ['deal_id', 'freelancer_id', 'sale_amount'] },
       )
+      // Een commissie zonder haar verkoop kan niemand nog weghalen: is de verkoop niet bewaard, dan gaat ook de post eraf.
+      if (saleErr && !/does not exist|could not find/i.test(saleErr.message)) {
+        const { error: terugErr } = (saleErr as { code?: string }).code
+          ? await admin.from('partner_ledger_entries').delete().eq('id', String(ledger?.id)).eq('status', 'pending')
+          : { error: saleErr } // geen antwoord: niet zeker of ze er staat
+        if (terugErr) return NextResponse.json({ error: 'De verkoop is misschien maar half bewaard. Vernieuw de pagina en kijk na voor je ze opnieuw toevoegt.' }, { status: 500 })
+        throw new Error(saleErr.message)
+      }
 
       try { revalidatePath(`/admin/partners/${freelancerId}`) } catch { }
       return NextResponse.json({ ok: true, year, pct, amount })
@@ -175,8 +184,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       // Ledgerpost moet nog open staan.
       let ledgerRow: { id: string; status: string } | null = null
       if (sale.ledger_id) {
-        const { data: l } = await admin.from('partner_ledger_entries')
-          .select('id, status').eq('id', sale.ledger_id).eq('freelancer_id', freelancerId).maybeSingle()
+        const l = rijOfFout(await admin.from('partner_ledger_entries')
+          .select('id, status').eq('id', sale.ledger_id).eq('freelancer_id', freelancerId).maybeSingle())
         ledgerRow = (l ?? null) as { id: string; status: string } | null
         if (ledgerRow && ledgerRow.status !== 'pending') {
           return NextResponse.json({
@@ -251,17 +260,16 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
 
     // Delete a single sale (and its ledger entry if still pending)
     if (saleId) {
-      const { data: sale } = await admin
+      const sale = rijOfFout(await admin
         .from('partner_commission_sales')
         .select('*')
         .eq('id', saleId)
         .eq('freelancer_id', freelancerId)
-        .maybeSingle()
+        .maybeSingle())
       if (sale?.ledger_id) {
         // Only remove the ledger entry if it hasn't been settled yet.
-        try {
-          await admin.from('partner_ledger_entries').delete().eq('id', sale.ledger_id).eq('status', 'pending')
-        } catch { }
+        // Lukt dat niet, dan blijft ook de verkoop staan.
+        stopBijLeesfout(await admin.from('partner_ledger_entries').delete().eq('id', sale.ledger_id).eq('status', 'pending'))
       }
       const { error } = await admin.from('partner_commission_sales').delete().eq('id', saleId).eq('freelancer_id', freelancerId)
       if (error) throw new Error(error.message)
@@ -278,9 +286,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (!deal) return NextResponse.json({ error: 'Doorverwijzing niet gevonden' }, { status: 404 })
 
     // Delete the referral. Its sales cascade; also clean up pending ledger entries.
-    try {
-      await admin.from('partner_ledger_entries').delete().eq('commission_deal_id', dealId).eq('freelancer_id', freelancerId).eq('status', 'pending')
-    } catch { }
+    // Lukt dat laatste niet, dan blijft ook de doorverwijzing staan.
+    stopBijLeesfout(await admin.from('partner_ledger_entries').delete().eq('commission_deal_id', dealId).eq('freelancer_id', freelancerId).eq('status', 'pending'))
     const { error } = await admin
       .from('partner_commission_deals')
       .delete()

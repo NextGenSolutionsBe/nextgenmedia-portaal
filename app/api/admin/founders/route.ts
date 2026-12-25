@@ -50,11 +50,11 @@ export async function POST(req: NextRequest) {
         result.push({ email: f.email, status: 'bestond al' })
       }
       // Adminrol garanderen (geen aanname over unieke constraint)
-      try {
-        const { data: existingRole } = await admin.from('user_roles').select('user_id').eq('user_id', userId).maybeSingle()
-        if (existingRole) await admin.from('user_roles').update({ role: 'admin' }).eq('user_id', userId)
-        else await admin.from('user_roles').insert({ user_id: userId, role: 'admin' })
-      } catch { }
+      const { data: existingRole } = await admin.from('user_roles').select('user_id').eq('user_id', userId).maybeSingle()
+      const { error: rolFout } = existingRole
+        ? await admin.from('user_roles').update({ role: 'admin' }).eq('user_id', userId)
+        : await admin.from('user_roles').insert({ user_id: userId, role: 'admin' })
+      if (rolFout) result[result.length - 1].status = 'mislukt: geen adminrol'
     }
 
     const meta = requestMeta(req)
@@ -65,6 +65,8 @@ export async function POST(req: NextRequest) {
       metadata: { result }, ip: meta.ip, userAgent: meta.userAgent,
     })
 
+    const mislukt = result.filter((r) => r.status.startsWith('mislukt'))
+    if (mislukt.length) return NextResponse.json({ error: `Niet gelukt voor ${mislukt.map((r) => r.email).join(', ')}. Probeer opnieuw.` }, { status: 500 })
     return NextResponse.json({ ok: true, result })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

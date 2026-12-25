@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -40,8 +41,13 @@ export async function DELETE(req: NextRequest) {
     const id = req.nextUrl.searchParams.get('item_id') ?? ''
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: item } = await admin.from('materiaal_items').select('foto_pad').eq('id', id).maybeSingle()
-    if (item?.foto_pad) { await admin.storage.from(BUCKET).remove([item.foto_pad]); await admin.from('materiaal_items').update({ foto_pad: null }).eq('id', id) }
+    const item = rijOfFout(await admin.from('materiaal_items').select('foto_pad').eq('id', id).maybeSingle())
+    if (item?.foto_pad) {
+      // Eerst de rij, dan pas het bestand: een item wijst nooit naar een foto die weg is.
+      const { error } = await admin.from('materiaal_items').update({ foto_pad: null }).eq('id', id)
+      if (error) throw new Error(error.message)
+      await admin.storage.from(BUCKET).remove([item.foto_pad])
+    }
     return NextResponse.json({ ok: true })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -94,7 +95,8 @@ export async function POST(
     // Niet alle posten meegekregen (iemand rekende tegelijk af): het totaal klopt niet, dus alles terug zoals het was.
     if (updateErr || (geclaimd ?? []).length !== entryIds.length) {
       const { error: losErr } = await admin.from('partner_ledger_entries').update({ status: 'pending', settlement_id: null }).eq('settlement_id', settlement.id)
-      if (!losErr) await admin.from('partner_settlements').delete().eq('id', settlement.id).eq('status', 'draft')
+      const { error: wegErr } = losErr ? { error: losErr } : await admin.from('partner_settlements').delete().eq('id', settlement.id).eq('status', 'draft')
+      if (wegErr) return NextResponse.json({ error: 'Het afrekenen is niet gelukt en er kan een afrekening staan die niet klopt. Vernieuw de pagina en kijk ze na voor je opnieuw afrekent.' }, { status: 500 })
       if (updateErr) throw updateErr
       return NextResponse.json({ error: 'Deze items werden net afgerekend. Vernieuw de pagina.' }, { status: 409 })
     }
@@ -194,7 +196,8 @@ export async function DELETE(
 
     // Remove the ledger entries that belonged to this paid settlement, then the
     // settlement itself.
-    try { await admin.from('partner_ledger_entries').delete().eq('settlement_id', settlementId) } catch { }
+    // Lukt het eerste niet, dan blijft ook de afrekening staan.
+    stopBijLeesfout(await admin.from('partner_ledger_entries').delete().eq('settlement_id', settlementId))
     const { error } = await admin.from('partner_settlements').delete().eq('id', settlementId)
     if (error) throw error
 

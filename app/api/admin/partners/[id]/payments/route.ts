@@ -43,7 +43,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const ext = (file.name.split('.').pop() ?? 'pdf').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'pdf'
       const path = `partner-payments/${id}/${randomUUID()}.${ext}`
       const { error: upErr } = await admin.storage.from(BUCKET).upload(path, Buffer.from(await file.arrayBuffer()), { contentType: file.type || 'application/octet-stream', upsert: false })
-      if (!upErr) proofPath = path
+      if (upErr) return NextResponse.json({ error: 'Het bewijs kon niet opgeladen worden. Er is niets bewaard: probeer opnieuw.' }, { status: 400 })
+      proofPath = path
     }
 
     const nowIso = new Date().toISOString()
