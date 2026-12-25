@@ -21,7 +21,8 @@ function JaarOverzicht({ c }: { c: Ctx }) {
   const kies = (s: Soort) => setOpen((x) => (x === s ? null : s))
   const ms = plan.maanden
   const tot = nu.tot
-  const isNu = stand === 'nu'
+  // Een boekjaar dat nog moet beginnen, heeft geen "tot nu".
+  const isNu = stand === 'nu' && !!tot
   const reeks = isNu ? ms.filter((m) => !!tot && m.maand <= tot) : ms
   const later = ms.map((m) => !tot || m.maand > tot)
   const budget = som(reeks, (m) => m.budgetVennoten ?? 0)
@@ -48,7 +49,7 @@ function JaarOverzicht({ c }: { c: Ctx }) {
               <p>Gefactureerd + nog te factureren − kosten = winst of verlies, vóór vennootschapsbelasting. Klik op een blokje voor de opbouw.</p>
             </Info>
           </div>
-          <Schakelaar label="Periode" waarde={stand} onKies={(k) => { setStand(k); setOpen(null) }} opties={[{ key: 'nu', label: tot ? `Tot ${maandKort(tot)}` : 'Tot nu' }, { key: 'jaar', label: 'Heel het boekjaar' }]} />
+          {tot && <Schakelaar label="Periode" waarde={stand} onKies={(k) => { setStand(k); setOpen(null) }} opties={[{ key: 'nu', label: `Tot ${maandKort(tot)}` }, { key: 'jaar', label: 'Heel het boekjaar' }]} />}
         </div>
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
           <Tegel titel="Gefactureerd" cijfer={e0(s.gef)} toon={s.gef > 0 ? 'goed' : undefined} voet="excl. btw"
@@ -107,7 +108,7 @@ function DoelMeter({ plan, kiesMaand, openNa, naOpen }: { plan: JaarPlan; kiesMa
           <div className="text-xs text-gray-500 mt-1.5">winst {nu.tot ? `t.e.m. ${maandKort(nu.tot)}` : 'tot nu'}</div>
         </div>
         <div className="flex items-start gap-5 sm:gap-8">
-          <Stat label="Raming" waarde={e0(plan.winst)} sub={`${pct(raming)} van het doel`} />
+          <Stat label="Raming" waarde={e0(plan.winst)} sub={d.jaar > 0 ? `${pct(Math.max(0, plan.winst / d.jaar))} van het doel` : undefined} />
           {gehaald ? <Stat label="Erboven" waarde={e0(d.totNu - d.jaar)} goed /> : <Stat label="Nodig per maand" waarde={nodig !== null ? e0(nodig) : '—'} sub={nodig !== null ? `nog ${d.restMaanden} mnd` : undefined} />}
           <Stat label="Na belasting" waarde={e0(nu.venb.naBelasting)} sub="tot nu" onClick={openNa} actief={naOpen} />
         </div>
@@ -149,6 +150,8 @@ function MaandOverzicht({ c }: { c: Ctx }) {
   const deel = doel > 0 ? Math.max(0, Math.min(1, m.winst / doel)) : 1
   const deelJaar = c.plan.doel.jaar > 0 ? Math.max(0, Math.min(1, m.cumulatief / c.plan.doel.jaar)) : 1
   const btw = m.btwGefactureerd + m.btwTeFactureren - m.btwAftrekbaar
+  // Een maand die voorbij is telt enkel wat gefactureerd is, maar er kan nog iets openstaan.
+  const nogOpen = c.data.facturen.filter((f) => !f.gefactureerd && f.maand === m.maand).length
   const naar = (s: Soort) => document.getElementById(`opbouw-${s}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   const q = Math.ceil(Number(m.maand.slice(5, 7)) / 3)
   return (
@@ -182,12 +185,12 @@ function MaandOverzicht({ c }: { c: Ctx }) {
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
         <Tegel titel="Gefactureerd" cijfer={e0(m.omzetGefactureerd)} toon={m.omzetGefactureerd > 0 ? 'goed' : undefined} voet="excl. btw" onClick={() => naar('omzet')}
           info={<p>Wat effectief gefactureerd is, excl. btw.</p>} />
-        <Tegel titel="Nog te factureren" teken="+" cijfer={e0(m.omzetTeFactureren)} voet={m.omzetTeFactureren ? 'excl. btw' : 'alles gefactureerd'} onClick={() => naar('omzet')}
+        <Tegel titel="Nog te factureren" teken="+" cijfer={e0(m.omzetTeFactureren)} voet={m.omzetTeFactureren ? 'excl. btw' : nogOpen ? `${nogOpen} nog open, telt niet mee` : 'alles gefactureerd'} onClick={() => naar('omzet')}
           info={<p>Wat deze maand nog bij Te factureren staat. Een maand die voorbij is telt enkel wat gefactureerd is: daar staat hier € 0.</p>} />
         <Tegel titel="Kosten" teken="−" cijfer={e0(m.kosten + m.loonkost)} voet={`${e0(m.loonkost)} lonen · ${e0(m.budgetVennoten ?? 0)} budget vennoten`} onClick={() => naar('kosten')}
           info={<p>Alles wat de BV deze maand kost, excl. btw: {e0(m.vasteKosten + m.eenmaligeKosten + m.andereKosten)} kosten{m.vbijdrage ? `, ${e0(m.vbijdrage)} vennootschapsbijdrage` : ''}, {e0(m.budgetVennoten ?? 0)} budget vennoten en {e0(m.loonkost)} lonen ({e0(m.lonen.reduce((t, l) => t + l.netto, 0))} netto).</p>} />
         <Tegel titel="Btw" periode={`Q${q}`} cijfer={e0(Math.abs(btw))} voet={btw < 0 ? 'terug te krijgen' : 'door te storten'} onClick={() => naar('btw')}
-          info={<p>Btw op de facturen van deze maand min de btw op de kosten. Telt mee in de aangifte van Q{q}.</p>} />
+          info={<p>Btw op de facturen die deze maand vertrokken en op wat nog te factureren is, min de btw op de kosten. Telt mee in de aangifte van Q{q}.</p>} />
       </div>
 
       <Verdeling titel={`Waar de omzet van ${MAANDEN[Number(m.maand.slice(5, 7)) - 1]} naartoe gaat`} omzet={m.omzet} kosten={m.kosten - (m.budgetVennoten ?? 0)} budget={m.budgetVennoten ?? 0} lonen={m.loonkost} rest={m.winst} winst={m.winst} />

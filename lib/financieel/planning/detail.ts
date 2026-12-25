@@ -114,6 +114,8 @@ export type PlanFactuur = {
   maand: string
   /** Factuurdatum (JJJJ-MM-DD), als die gekend is. */
   datum: string | null
+  /** Maand van een reeks (JJJJ-MM). Twee maanden van één reeks kunnen in dezelfde kalendermaand vallen. */
+  reeksMaand?: string
   /** JJJJ-MM waarin de btw hoort: de maand van de datum op de factuur zelf. Leeg = `maand`. */
   btwMaand?: string
   client_id: string | null
@@ -129,6 +131,9 @@ export type PlanFactuur = {
   btwPct?: number
   gefactureerd: boolean
 }
+
+/** Unieke sleutel voor een lijst. */
+export const factuurSleutel = (f: PlanFactuur) => `${f.bron}-${f.id}-${f.reeksMaand ?? f.maand}`
 
 export const VIA_LABEL: Record<PlanFactuurVia, string> = { peppol: 'Via Peppol', app: 'Uit de app', open: 'Te factureren', hand: 'Zelf ingevoerd' }
 

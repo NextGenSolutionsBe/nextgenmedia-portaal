@@ -3,11 +3,14 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { loadCore, type FactuurKostRegel, type FinanceCore } from '@/lib/finance-data'
 import type { CostEntry } from '@/lib/finance'
 import { leesFiscaal, bewaarInstellingen } from '@/lib/fiscaal/server'
-import { boekjaren, leesInstellingen, aanslagjaarVan, vennootschapsbijdrageDag, vennootschapsbijdrageVrijAangevraagd, BV_OPRICHTING, type Boekjaar, type Instellingen } from '@/lib/fiscaal/model'
+import { boekjaren, aanslagjaarVan, vennootschapsbijdrageDag, vennootschapsbijdrageVrijAangevraagd, BV_OPRICHTING, type Boekjaar, type Instellingen } from '@/lib/fiscaal/model'
 import { leesActorNamen } from '@/lib/actor-namen'
 import { stopBijLeesfout } from '@/lib/leesfout'
-import { alleRijen } from '@/lib/alle-rijen'
-import { shiftYM } from '@/lib/invoices'
+import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
+import { normalizeInvoiceStatus, shiftYM } from '@/lib/invoices'
+import { plusDagen, zoneNaarIso } from '@/lib/meetings/model'
+import { gefactureerdeMaanden, openMaanden, type Reeks } from '@/lib/ritme/maandreeksen'
+import type { RuweMaand } from '@/lib/omzet/analyse'
 import { paramsVoor } from './belgie'
 import { leesPlan, bewaarbaar, type MaandBasis, type PlanInstellingen, type Vbijdrage } from './model'
 import { laadVennotenData } from '@/lib/vennoot-uitgaven-server'
@@ -17,6 +20,7 @@ import { kostenVanMaand, teltVoorBv, handNaarFactuur, leesHandFactuur, sorteerFa
 import { maakPlan, postenVoorContract, type ContractVelden } from '@/lib/facturatie/contract-plan'
 import { contractStand } from '@/lib/facturen/contract-stand'
 import { factuurDag } from '@/lib/facturen/export'
+import { metReeksContract } from '@/lib/facturen/wacht-op-contract'
 
 /**
  * Databanklaag van de financiële planning. Alles komt uit wat er al is: de
@@ -57,6 +61,8 @@ export type PlanBasis = {
   peppolStart: string | null
   /** Gefactureerd vóór die eerste Peppol-factuur: telt niet vanzelf. */
   uitgesloten: { aantal: number; bedrag: number }
+  /** Facturen van vóór dit boekjaar die erin vertrokken: enkel hun btw telt hier. */
+  btwVanVroeger: PlanFactuur[]
   /** Verstuurde contracten die nog niet getekend zijn, met de facturen als ze getekend worden. Telt niet mee in de winst. */
   potentieel: PotentieelContract[]
   /** Budget van de vennoten per maand en per vennoot (telt als kost). */
@@ -85,7 +91,7 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
   const vandaag = vandaagBrussel()
   const [{ data: rij, error }, fiscaal] = await Promise.all([
     admin.from('app_settings').select('value').eq('key', SLEUTEL).maybeSingle(),
-    leesFiscaal(admin).catch(() => leesInstellingen({})),
+    leesFiscaal(admin), // niet te lezen = een fout: met de beginwaarden klopt het boekjaar niet
   ])
   // Nooit de beginwaarden tonen bij een leesfout: wie dan bewaart, zou de eigen doelen en lonen overschrijven.
   if (error) throw new Error(error.message)
@@ -94,7 +100,8 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
     ?? lijst.find((b) => b.start <= vandaag && vandaag <= b.einde)
     ?? lijst.find((b) => b.start > vandaag)
     ?? lijst[0]
-  const jaren = Array.from(new Set(boekjaar.maanden.map((m) => Number(m.slice(0, 4)))))
+  // Ook de maand ervoor: een factuur van toen die in dit boekjaar vertrok, telt hier met haar btw.
+  const jaren = Array.from(new Set([shiftYM(boekjaar.maanden[0], -1), ...boekjaar.maanden].map((m) => Number(m.slice(0, 4)))))
   const [cores, bv, potentieel, vennoten] = await Promise.all([
     Promise.all(jaren.map((j) => loadCore(j))),
     laadBvBronnen(boekjaar),
@@ -111,23 +118,26 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
   // eerste factuur via Peppol telt niet: dat voeren de zaakvoerders zelf in.
   const uitgesloten = { aantal: 0, bedrag: 0 }
   const uitApp: PlanFactuur[] = []
+  /** Van vóór dit boekjaar, vertrokken in dit boekjaar: enkel de btw telt hier. */
+  const btwVanVroeger: PlanFactuur[] = []
   for (const r of cores.flatMap((c) => c.omzetRegels)) {
-    if (!inMaanden(r.maand)) continue
     const sleutel = r.bron === 'invoice' ? r.id : `${r.id}|${r.reeksMaand ?? r.maand}`
     const extra = r.bron === 'invoice' ? bv.facturen.get(r.id) : bv.maanden.get(sleutel)
     const peppol = r.bron === 'invoice' ? bv.peppolFactuur.has(r.id) : bv.peppolMaand.has(sleutel)
+    // De datum op de factuur zelf: de dag waarop ze vertrok. In die maand hoort ook haar btw.
+    const datum = r.gefactureerd && extra?.datum ? factuurDag(extra.sent_at, extra.datum) : extra?.datum ?? null
+    const btwMaand = r.gefactureerd && datum ? datum.slice(0, 7) : r.maand
+    const binnen = inMaanden(r.maand)
+    if (!binnen && !inMaanden(btwMaand)) continue
     // Zoals in Facturen: van een contract dat nog niet getekend is (of niet doorging), is er nog niets te factureren. Wat
     // verstuurd is, staat al bij Potentiële opdrachten.
     if (!r.gefactureerd && bv.wachtOpContract.has(r.id)) continue
     if (!teltVoorBv({ gefactureerd: r.gefactureerd, peppol, verstuurd_op: extra?.sent_at ?? null }, bv.start)) {
-      uitgesloten.aantal += 1; uitgesloten.bedrag += r.bedrag
+      if (binnen) { uitgesloten.aantal += 1; uitgesloten.bedrag += r.bedrag }
       continue
     }
-    // De datum op de factuur zelf: de dag waarop ze vertrok. In dat kwartaal hoort ook haar btw.
-    const datum = r.gefactureerd && extra?.datum ? factuurDag(extra.sent_at, extra.datum) : extra?.datum ?? null
-    const btwMaand = r.gefactureerd && datum && inMaanden(datum.slice(0, 7)) ? datum.slice(0, 7) : r.maand
-    uitApp.push({
-      bron: r.bron, via: !r.gefactureerd ? 'open' : peppol ? 'peppol' : 'app', id: r.id, maand: r.maand,
+    ;(binnen ? uitApp : btwVanVroeger).push({
+      bron: r.bron, via: !r.gefactureerd ? 'open' : peppol ? 'peppol' : 'app', id: r.id, maand: r.maand, reeksMaand: r.reeksMaand,
       datum, btwMaand, client_id: r.client_id, klant: null, contract: bv.contractVan.get(r.id) ?? null, omschrijving: r.omschrijving,
       nummer: r.nummer ?? extra?.nummer ?? null, bedrag: r.bedrag, btw: r.btw, gefactureerd: r.gefactureerd,
     })
@@ -161,7 +171,7 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
     return {
       maand,
       omzetGefactureerd: som(gef, (f) => f.bedrag) + kantoorOmzet[maand], omzetTeFactureren: som(open, (f) => f.bedrag),
-      btwGefactureerd: som(facturen.filter((f) => f.gefactureerd && (f.btwMaand ?? f.maand) === maand), (f) => f.btw), btwTeFactureren: som(open, (f) => f.btw),
+      btwGefactureerd: som([...facturen, ...btwVanVroeger].filter((f) => f.gefactureerd && (f.btwMaand ?? f.maand) === maand), (f) => f.btw), btwTeFactureren: som(open, (f) => f.btw),
       interneKosten: 0,
       vasteKosten: k.vast, eenmaligeKosten: k.eenmalig,
       andereKosten: 0,
@@ -172,7 +182,7 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
 
   const factuurKosten: FactuurKostRegel[] = []
   const klanten: Record<string, string> = {}
-  for (const r of [...facturen, ...factuurKosten, ...potentieel]) {
+  for (const r of [...facturen, ...btwVanVroeger, ...factuurKosten, ...potentieel]) {
     if (r.client_id && !klanten[r.client_id]) klanten[r.client_id] = cores[0].clientMap.get(r.client_id) ?? ''
   }
 
@@ -194,7 +204,7 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
     aanslagjaar: aanslagjaarVan(boekjaar.einde),
     basis, instellingen, boekjaarNr: boekjaar.nr, vvprNaInbreng: Math.max(0, boekjaar.nr - 1),
     costs, door, vandaag,
-    facturen, potentieel: potentieel.map((x) => ({ ...x, klant: x.klant || (x.client_id ? cores[0].clientMap.get(x.client_id) ?? '' : '') })), peppolStart: bv.start, uitgesloten: { aantal: uitgesloten.aantal, bedrag: Math.round(uitgesloten.bedrag * 100) / 100 },
+    facturen, btwVanVroeger, potentieel: potentieel.map((x) => ({ ...x, klant: x.klant || (x.client_id ? cores[0].clientMap.get(x.client_id) ?? '' : '') })), peppolStart: bv.start, uitgesloten: { aantal: uitgesloten.aantal, bedrag: Math.round(uitgesloten.bedrag * 100) / 100 },
     factuurKosten, kantoorOmzet, kantoorKost: {}, setters: {}, klanten, vbijdragen,
     vennootBudget, vennootNamen: vennoten.namen,
   }
@@ -221,15 +231,17 @@ type BvBronnen = {
 async function laadBvBronnen(boekjaar: Boekjaar): Promise<BvBronnen> {
   const admin = createAdminSupabaseClient()
   type Verstuurd = { sent_at: string | null; extern_factuurnummer: string | null }
+  const vertrokken = `sent_at.gte.${zoneNaarIso(boekjaar.start, '00:00')},sent_at.lt.${zoneNaarIso(plusDagen(boekjaar.einde, 1), '00:00')}`
   // Zonder deze lezingen staan er verkeerde cijfers: dan liever "Deze pagina kon niet laden".
   const [pRijen, inv, rec, reeksen, contracten, hand] = await Promise.all([
     alleRijen<{ invoice_id: string | null; recurring_id: string | null; maand: string | null; verstuurd_op: string | null }>((a, b) => admin.from('factuur_peppol')
       .select('id, invoice_id, recurring_id, maand, verstuurd_op').eq('status', 'verstuurd').order('id').range(a, b)),
+    // Ook wat van een andere maand is maar in dit boekjaar vertrok (30 september, verstuurd in oktober).
     alleRijen<Verstuurd & { id: string; invoice_date: string | null; contract_id: string | null; voorstel_sleutel: string | null }>((a, b) => admin.from('invoices')
-      .select('id, sent_at, invoice_date, extern_factuurnummer, contract_id, voorstel_sleutel').in('invoice_month', boekjaar.maanden).order('id').range(a, b)),
-    // Ook wat uit een andere maand komt maar in dit boekjaar gefactureerd wordt (de maand van oktober op 30 september).
-    alleRijen<Verstuurd & { recurring_id: string; month: string; billing_date: string | null }>((a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, sent_at, billing_date, extern_factuurnummer')
-      .or(`and(month.gte.${boekjaar.maanden[0]},month.lte.${shiftYM(boekjaar.maanden[boekjaar.maanden.length - 1], 1)}),and(billing_date.gte.${boekjaar.start},billing_date.lte.${boekjaar.einde})`).order('id').range(a, b)),
+      .select('id, sent_at, invoice_date, extern_factuurnummer, contract_id, voorstel_sleutel').or(`invoice_month.in.(${boekjaar.maanden.join(',')}),and(${vertrokken})`).order('id').range(a, b)),
+    // En wat uit een andere maand komt maar in dit boekjaar gefactureerd wordt (de maand van oktober op 30 september).
+    alleRijen<Verstuurd & { recurring_id: string; month: string; billing_date: string | null; invoice_id: string | null }>((a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, sent_at, billing_date, extern_factuurnummer, invoice_id')
+      .or(`and(month.gte.${boekjaar.maanden[0]},month.lte.${shiftYM(boekjaar.maanden[boekjaar.maanden.length - 1], 1)}),and(billing_date.gte.${boekjaar.start},billing_date.lte.${boekjaar.einde}),and(${vertrokken})`).order('id').range(a, b)),
     alleRijen<{ id: string; contract_id: string }>((a, b) => admin.from('recurring_invoices').select('id, contract_id').not('contract_id', 'is', null).order('id').range(a, b)),
     alleRijen<{ id: string; title: string | null; status: string | null }>((a, b) => admin.from('contracts').select('id, title, status').order('id').range(a, b)),
     admin.from('financiele_planning_facturen').select('id, factuurnummer, factuurdatum, klant, omschrijving, bedrag_excl, btw_pct')
@@ -240,7 +252,7 @@ async function laadBvBronnen(boekjaar: Boekjaar): Promise<BvBronnen> {
   const contract = new Map(contracten.map((c) => [c.id, c]))
   const contractVan = new Map<string, string>()
   const wachtOpContract = new Set<string>()
-  for (const r of [...inv, ...reeksen.map((x) => ({ ...x, voorstel_sleutel: null }))]) {
+  for (const r of [...metReeksContract(inv, reeksen, rec), ...reeksen.map((x) => ({ ...x, voorstel_sleutel: null }))]) {
     const c = r.contract_id ? contract.get(r.contract_id) : undefined
     if (!c) continue
     if (c.title) contractVan.set(r.id, c.title)
@@ -263,9 +275,9 @@ async function laadBvBronnen(boekjaar: Boekjaar): Promise<BvBronnen> {
 
 /**
  * Potentiële opdrachten: contracten die verstuurd zijn maar nog niet getekend,
- * met de facturen zoals ze uit de contractgegevens zouden volgen als de klant
- * vandaag tekent (zelfde regels als na ondertekening, zonder de pdf te lezen).
- * Enkel lezen; telt nergens mee in de winst.
+ * met de facturen die er al klaarstaan. Staan er geen, dan zoals ze uit de
+ * contractgegevens zouden volgen als de klant vandaag tekent (zelfde regels als
+ * na ondertekening, zonder de pdf te lezen). Enkel lezen; telt nergens mee in de winst.
  */
 async function laadPotentieel(vandaag: string): Promise<PotentieelContract[]> {
   const admin = createAdminSupabaseClient()
@@ -274,23 +286,53 @@ async function laadPotentieel(vandaag: string): Promise<PotentieelContract[]> {
     .in('status', ['sent', 'viewed', 'verstuurd', 'bekeken']).limit(200)
   stopBijLeesfout({ error })
   const getal = (v: unknown) => { const n = Number(v); return v !== null && v !== undefined && v !== '' && Number.isFinite(n) ? n : null }
-  return ((data ?? []) as (ContractVelden & { id: string; title: string | null; client_id: string | null; status: string | null; sent_at: string | null; created_at: string | null; expires_at: string | null; enkel_ons: boolean | null; klant_geopend_op: string | null; contract_waarde_voorstel: unknown })[])
+  const contracten = ((data ?? []) as (ContractVelden & { id: string; title: string | null; client_id: string | null; status: string | null; sent_at: string | null; created_at: string | null; expires_at: string | null; enkel_ons: boolean | null; klant_geopend_op: string | null; contract_waarde_voorstel: unknown })[])
     .filter((c) => isPotentieel(c, vandaag))
+  const klaar = await klaargezet(admin, contracten.map((c) => c.id), vandaag)
+  return contracten
     .map((c) => {
+      const { open, gefactureerd } = klaar(c.id)
       const eigen = getal(c.contract_waarde_excl)
       const voorstel = getal(c.contract_waarde_voorstel)
       const waarde = eigen ?? voorstel
+      const rest = waarde === null ? null : Math.max(0, waarde - gefactureerd)
       const { posten, btwPct, moment } = postenVoorContract({ ...c, contract_waarde_excl: waarde }, null)
       const plan = maakPlan({ contractTitel: c.title ?? '', getekendOp: vandaag, terugvalLabel: 'vandaag', posten, btwPct, moment })
       return {
         id: c.id, titel: c.title ?? 'Contract', client_id: c.client_id, klant: '',
         verstuurd: (c.sent_at ?? c.created_at ?? '').slice(0, 10) || null,
         geopend: c.klant_geopend_op ? String(c.klant_geopend_op).slice(0, 10) : null,
-        waarde, waardeIsVoorstel: eigen === null && voorstel !== null,
-        facturen: plan.facturen.map((f) => ({ datum: f.datum, titel: f.titel, bedrag: f.bedrag })),
+        waarde: rest, waardeIsVoorstel: eigen === null && voorstel !== null,
+        // Is er al een deel gefactureerd, dan klopt het berekende plan niet meer: dan enkel wat er nog rest.
+        facturen: open.length || gefactureerd > 0 ? open : plan.facturen.map((f) => ({ datum: f.datum, titel: f.titel, bedrag: f.bedrag })),
       }
     })
     .sort((a, b) => (b.verstuurd ?? '').localeCompare(a.verstuurd ?? ''))
+}
+
+/** Wat er van deze contracten al klaarstaat (facturen en maanden van een reeks) en wat al gefactureerd is. Gewerkte uren tellen al bij Nog te factureren. */
+async function klaargezet(admin: ReturnType<typeof createAdminSupabaseClient>, contracten: string[], vandaag: string) {
+  type Factuur = { id: string; contract_id: string | null; invoice_date: string | null; amount_excl: number | null; status: string | null; description: string | null; voorstel_sleutel: string | null }
+  const velden = 'id, contract_id, invoice_date, amount_excl, status, description, voorstel_sleutel'
+  const [eigen, reeksen] = await Promise.all([
+    rijenBijIds<Factuur>(contracten, (ids, a, b) => admin.from('invoices').select(velden).in('contract_id', ids).order('id').range(a, b)),
+    rijenBijIds<Reeks>(contracten, (ids, a, b) => admin.from('recurring_invoices').select('id, client_id, contract_id, description, service_slug, amount_excl, start_month, end_month, invoice_day, active, deleted_at').in('contract_id', ids).order('id').range(a, b)),
+  ])
+  const maanden = await rijenBijIds<RuweMaand>(reeksen.map((r) => r.id), (ids, a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, status, amount_excl, billing_date, invoice_id, verwijderd_op').in('recurring_id', ids).order('id').range(a, b))
+  const vanMaand = await rijenBijIds<Factuur>(maanden.map((m) => m.invoice_id), (ids, a, b) => admin.from('invoices').select(velden).in('id', ids).is('contract_id', null).order('id').range(a, b))
+  const facturen = metReeksContract([...eigen, ...vanMaand], reeksen, maanden).filter((f) => !f.voorstel_sleutel?.startsWith('uren:'))
+  const som = (xs: { amount_excl: number | null }[]) => xs.reduce((t, x) => t + (Number(x.amount_excl) || 0), 0)
+  return (contract: string) => {
+    const zijn = facturen.filter((f) => f.contract_id === contract), reeks = reeksen.filter((r) => r.contract_id === contract)
+    const heeft = (status: string) => zijn.filter((f) => normalizeInvoiceStatus(f.status) === status)
+    return {
+      open: [
+        ...heeft('te_versturen').map((f) => ({ datum: f.invoice_date?.slice(0, 10) ?? vandaag, titel: f.description ?? 'Factuur', bedrag: Number(f.amount_excl) || 0 })),
+        ...reeks.flatMap((r) => openMaanden([r], maanden, vandaag.slice(0, 7)).map((m) => ({ datum: m.invoice_date, titel: r.description ?? 'Maandfactuur', bedrag: m.amount_excl }))),
+      ].sort((a, b) => a.datum.localeCompare(b.datum)),
+      gefactureerd: som(heeft('verstuurd')) + som(gefactureerdeMaanden(reeks, maanden.filter((m) => reeks.some((r) => r.id === m.recurring_id)))),
+    }
+  }
 }
 
 /**

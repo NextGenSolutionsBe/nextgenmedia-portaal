@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { ExternalLink, FileSignature, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
-import { BTW_KEUZES, VIA_LABEL, sorteerFacturen, type PlanFactuur, type PotentieelContract } from '@/lib/financieel/planning/detail'
+import { BTW_KEUZES, VIA_LABEL, factuurSleutel, sorteerFacturen, type PlanFactuur, type PotentieelContract } from '@/lib/financieel/planning/detail'
 import { periodeNaam, type Ctx } from './opbouw'
 import { Info, Kaart, e0, e2, datumKort, maandLabel } from './gedeeld'
 
@@ -125,9 +125,11 @@ export function Facturen({ c }: { c: Ctx }) {
   const gef = alle.filter((f) => f.gefactureerd)
   const kantoor = Object.entries(c.data.kantoorOmzet).filter(([m, b]) => b > 0 && inPeriode(m)).reduce((t, [, b]) => t + b, 0)
   const open = alle.filter((f) => !f.gefactureerd && f.maand >= lopend)
+  // Enkel wat in dit boekjaar (of deze maand) valt, zoals bij de andere tabbladen. Zonder facturen telt de waarde.
+  const maanden = c.maand ? [c.maand] : c.data.boekjaar.maanden
   const potentieel = c.data.potentieel
-    .map((p) => ({ ...p, facturen: c.maand ? p.facturen.filter((f) => f.datum.slice(0, 7) === c.maand) : p.facturen }))
-    .filter((p) => !c.maand || p.facturen.length > 0)
+    .map((p) => ({ ...p, zonder: !p.facturen.length, facturen: p.facturen.filter((f) => maanden.includes(f.datum.slice(0, 7))) }))
+    .filter((p) => p.facturen.length > 0 || (!c.maand && p.zonder))
   const potSom = potentieel.reduce((t, p) => t + (p.facturen.length ? som(p.facturen) : p.waarde ?? 0), 0)
   const tabs: { key: Deel; label: string; bedrag: number }[] = [
     { key: 'gefactureerd', label: 'Gefactureerd', bedrag: som(gef) + kantoor },
@@ -171,7 +173,7 @@ function TeFactureren({ c, open }: { c: Ctx; open: PlanFactuur[] }) {
                 <span className="font-medium min-w-0 truncate">{klant}</span>
                 <span className="tabular-nums whitespace-nowrap"><b>{e0(fs.reduce((t, f) => t + f.bedrag, 0))}</b> <span className="text-xs text-gray-500">{fs.length} {fs.length === 1 ? 'factuur' : 'facturen'}</span></span>
               </summary>
-              <div className="divide-y divide-gray-100 mt-1">{fs.map((f) => <FactuurRegel key={`${f.bron}-${f.id}-${f.maand}`} c={c} f={f} />)}</div>
+              <div className="divide-y divide-gray-100 mt-1">{fs.map((f) => <FactuurRegel key={factuurSleutel(f)} c={c} f={f} />)}</div>
             </details>
           ))}
         </div>
@@ -193,7 +195,7 @@ function Potentieel({ c, lijst, totaal }: { c: Ctx; lijst: PotentieelContract[];
     <Kaart titel="Potentiële opdrachten" sub={periodeNaam(c)}
       info={<>
         <p>Contracten die verstuurd zijn maar nog niet getekend: zo veel kunnen we factureren als ze getekend worden. Het telt niet mee in de omzet of de winst.</p>
-        <p>De facturen zijn gerekend alsof het contract vandaag getekend wordt, uit de gegevens van het contract (start, frequentie, aantal, bedrag). Na het tekenen komen ze vanzelf bij Nog te factureren.</p>
+        <p>Staan de facturen al klaar, dan zie je die. Anders rekent de app ze uit het contract alsof het vandaag getekend wordt. Na het tekenen komen ze bij Nog te factureren.</p>
         <p>Verlopen tekenlinks en contracten die we zelf tekenen staan er niet bij.</p>
       </>}>
       <Groot label="Als alles getekend wordt" cijfer={e0(totaal)} voet={`${lijst.length} ${lijst.length === 1 ? 'contract' : 'contracten'}, excl. btw`} />
@@ -301,7 +303,7 @@ function Gefactureerd({ c }: { c: Ctx }) {
             }
             const hier = totaal
             return (
-              <div key={`${f.bron}-${f.id}-${f.maand}`}>
+              <div key={factuurSleutel(f)}>
                 <FactuurRegel c={c} f={f} rechts={f.bron === 'hand' ? (
                   <span className="shrink-0 flex items-center gap-1 mt-0.5">
                     <button type="button" onClick={() => { setBewerk(f.id); setNieuw(false) }} className="text-gray-400 hover:text-gray-900" aria-label="Aanpassen"><Pencil className="h-4 w-4" /></button>

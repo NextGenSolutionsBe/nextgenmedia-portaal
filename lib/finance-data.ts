@@ -138,7 +138,7 @@ export function computeCore(
     let invoiced = 0, open = 0, btwInvoiced = 0, btwOpen = 0
     const add = (amount: number, rawStatus: string | null | undefined, btw = 0, regel?: Omit<OmzetRegel, 'maand' | 'bedrag' | 'btw' | 'gefactureerd'>) => {
       const s = normalizeInvoiceStatus(rawStatus)
-      if (s === 'geannuleerd') return
+      if (s === 'geannuleerd' || s === 'gecrediteerd') return
       if (s === 'verstuurd') { invoiced += amount; btwInvoiced += btw }
       else { open += amount; btwOpen += btw }
       if (regel) omzetRegels.push({ ...regel, maand: key, bedrag: amount, btw, gefactureerd: s === 'verstuurd' })

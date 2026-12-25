@@ -17,7 +17,7 @@ export const db = {
   /** Krijgt elke rij die geschreven wordt (en hoeveel er in dat pakket zitten). */
   weiger: null as ((tabel: string, rij: Rij, aantal: number) => Weiger) | null,
   /** Een lezing die mislukt, per tabel. */
-  leesfout: null as ((tabel: string) => Exclude<Weiger, 'weg'>) | null,
+  leesfout: null as ((tabel: string, vraag: string) => Exclude<Weiger, 'weg'>) | null,
   /** Elke schrijfactie: tabel en aantal rijen. */
   geschreven: [] as { tabel: string; aantal: number }[],
   /** Alles wat niet naar de databank gaat (AI …). Standaard gaat er niets naar buiten. */
@@ -57,6 +57,12 @@ function filter(kol: string, expr: string): (r: Rij) => boolean {
   if (op === 'lte') return (r) => !leeg(r[kol]) && vergelijk(r[kol], w) <= 0
   throw new Error(`filter niet gekend: ${kol}=${expr}`)
 }
+/** Een voorwaarde uit .or(): `kolom.op.waarde`, of een groep `and(…)`. */
+function voorwaarde(d: string): (r: Rij) => boolean {
+  const groep = /^and\((.*)\)$/.exec(d)
+  if (groep) { const alle = delen(groep[1]).map(voorwaarde); return (r) => alle.every((f) => f(r)) }
+  return filter(d.split('.')[0], d.slice(d.indexOf('.') + 1))
+}
 const NIET_ALS_FILTER = new Set(['select', 'order', 'limit', 'offset', 'on_conflict', 'columns'])
 
 /** Wat Postgres zelf weigert: een nulteken, een halve emoji of een tijdstip met een jaar van meer dan vier cijfers, waar ook in de rij. */
@@ -81,12 +87,12 @@ async function databank(url: URL, init: RequestInit): Promise<Response> {
   const tabel = url.pathname.split('/').pop()!, methode = init.method ?? 'GET'
   const koppen = new Headers(init.headers), prefer = koppen.get('prefer') ?? ''
   const eisen = [...url.searchParams].filter(([k]) => !NIET_ALS_FILTER.has(k))
-    .map(([k, v]) => (k === 'or' ? ((mag) => (r: Rij) => mag.some((f) => f(r)))(delen(v.slice(1, -1)).map((d) => filter(d.split('.')[0], d.slice(d.indexOf('.') + 1)))) : filter(k, v)))
+    .map(([k, v]) => (k === 'or' ? ((mag) => (r: Rij) => mag.some((f) => f(r)))(delen(v.slice(1, -1)).map(voorwaarde)) : filter(k, v)))
   const past = (r: Rij) => eisen.every((e) => e(r))
   let geraakt: Rij[] = []
 
   if (methode === 'GET') {
-    const f = db.leesfout?.(tabel)
+    const f = db.leesfout?.(tabel, decodeURIComponent(url.search))
     if (f) return fout(f, 500)
     // Zoals Postgres: wat gelijk staat, heeft geen vaste volgorde. Hier wisselt ze bij elke vraag.
     const alle = rijen(tabel).filter(past)

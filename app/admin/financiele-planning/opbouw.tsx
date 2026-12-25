@@ -5,7 +5,7 @@ import { ChevronDown, ChevronRight, X } from 'lucide-react'
 import type { FiscaleParams } from '@/lib/financieel/planning/belgie'
 import { VENNOTEN, type JaarPlan, type PlanInstellingen, type PlanMaand } from '@/lib/financieel/planning/model'
 import type { PlanBasis } from '@/lib/financieel/planning/server'
-import { kostenPosten, sorteerFacturen, FREQUENTIE_LABEL } from '@/lib/financieel/planning/detail'
+import { kostenPosten, factuurSleutel, sorteerFacturen, FREQUENTIE_LABEL, type PlanFactuur } from '@/lib/financieel/planning/detail'
 import { FactuurRegel } from './facturen'
 import type { PlanTab } from './page'
 import { Info, Rij, e0, e2, pct, maandLabel, maandKort, datumKort } from './gedeeld'
@@ -318,7 +318,7 @@ function WinstOpbouw({ c }: { c: Ctx }) {
       <Rij label="Doel" bedrag={e0(doel)} uitleg={`${e0(c.plan.doel.perMaand)} per maand${ms.length > 1 ? ` × ${ms.length} maanden` : ''}.`} />
       <div className="mt-2 flex flex-wrap gap-2">
         <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${winst >= doel ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-700'}`}>{winst >= doel ? `Gehaald, + ${e0(winst - doel)}` : `Nog ${e0(doel - winst)} te kort`}</span>
-        {!c.maand && <span className="rounded-full px-2.5 py-0.5 text-xs font-medium bg-gray-100 text-gray-700">{c.plan.doel.maandenGehaald} van {ms.length} maanden gehaald</span>}
+        {!c.maand && <span className="rounded-full px-2.5 py-0.5 text-xs font-medium bg-gray-100 text-gray-700">{ms.filter((m) => m.doelGehaald).length} van {ms.length} maanden gehaald</span>}
       </div>
     </div>
   )
@@ -380,10 +380,17 @@ function BtwOpbouw({ c }: { c: Ctx }) {
   const ms = periodeMaanden(c)
   const posten = kostenPosten(c.data.costs, ms.map((m) => m.maand)).filter((p) => p.btw > 0)
   const gef = som(ms, (m) => m.btwGefactureerd), open = som(ms, (m) => m.btwTeFactureren), terug = som(ms, (m) => m.btwAftrekbaar)
+  // Vertrok een factuur in een andere maand dan die van haar omzet, dan staat ze hier met naam.
+  const elders = [...c.data.facturen, ...c.data.btwVanVroeger].filter((f) => f.gefactureerd && f.btw && f.btwMaand && f.btwMaand !== f.maand)
+  const inPeriode = (m: string | undefined) => ms.some((x) => x.maand === m)
+  const wie = (f: PlanFactuur) => [f.nummer, f.klant || c.data.klanten[f.client_id ?? '']].filter(Boolean).join(' · ') || 'Factuur'
+  const erbij = elders.filter((f) => inPeriode(f.btwMaand) && !inPeriode(f.maand)), later = elders.filter((f) => inPeriode(f.maand) && !inPeriode(f.btwMaand))
   const kw = c.maand ? c.plan.kwartalen.find((k) => k.jaar === Number(c.maand!.slice(0, 4)) && k.q === Math.ceil(Number(c.maand!.slice(5, 7)) / 3)) : null
   return (
     <div className="max-w-xl">
-      <Rij label="Btw op gefactureerde facturen" bedrag={e0(gef)} />
+      <Rij label="Btw op gefactureerde facturen" bedrag={e0(gef)} uitleg="De btw hoort in de maand waarin de factuur vertrok." />
+      {erbij.map((f) => <Rij key={factuurSleutel(f)} label={<span className="text-gray-500 pl-3">{wie(f)}</span>} sub={<span className="pl-3">omzet van {maandLabel(f.maand)}</span>} bedrag={e0(f.btw)} />)}
+      {later.map((f) => <Rij key={factuurSleutel(f)} label={<span className="text-gray-500 pl-3">{wie(f)}</span>} sub={<span className="pl-3">btw telt in {maandLabel(f.btwMaand!)}</span>} bedrag="–" />)}
       <Rij label="Btw op nog te factureren" bedrag={e0(open)} />
       <Rij label="Btw terug op kosten" bedrag={e0(terug)} min />
       {posten.map((p) => <Rij key={p.id} label={<span className="text-gray-500 pl-3">{p.naam}</span>} uitleg={`${p.btwPct}% op ${e0(p.totaal)}.`} bedrag={e0(p.btw)} />)}
