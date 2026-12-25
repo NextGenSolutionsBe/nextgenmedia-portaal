@@ -12,6 +12,7 @@ import { magPersonaliseren } from '@/lib/content/kalender-rol'
 import { KalenderCta } from '@/components/portal/kalender-cta'
 import { kalenderRechtenVoorSessie } from '@/lib/content/kalender-beheer-server'
 import { ROL_INFO, kanGoedkeuren } from '@/lib/content/kalender-rol'
+import { klantZietShoot } from '@/lib/shoots/klant'
 import { ShootDocumentKnop } from '@/components/shoot-document-knop'
 import { getLang } from '@/lib/i18n-server'
 import { goedkeuringenVoorKlant } from '@/lib/content/goedkeuring-deadlines'
@@ -75,7 +76,7 @@ export default async function PortalSocialMediaPage({ searchParams }: { searchPa
     .select('*')
     .eq('client_id', clientId)
     .order('shoot_date', { ascending: false, nullsFirst: false })
-  const shoots = (shootRows ?? []) as Shoot[]
+  const shoots = ((shootRows ?? []) as (Shoot & { laatst_verstuurd_op?: string | null })[]).filter(klantZietShoot)
 
   const feedbackByShoot: Record<string, FeedbackRow[]> = {}
   if (shoots.length > 0) {
@@ -89,17 +90,18 @@ export default async function PortalSocialMediaPage({ searchParams }: { searchPa
     }
   }
 
-  // Shoot-ideeën van de klant (+ signed urls voor bijlagen)
+  // Shoot-ideeën van de klant (+ signed urls voor bijlagen). Veld per veld: de rij gaat naar
+  // de browser en heeft ook onze interne notitie.
   const ideasByShoot: Record<string, Idea[]> = {}
   if (shoots.length > 0) {
     const { data: ideaRows } = await admin
       .from('shoot_ideas')
-      .select('*')
+      .select('id, shoot_id, title, description, status, created_at, attachment_path')
       .in('shoot_id', shoots.map((s) => s.id))
       .order('created_at', { ascending: false })
     for (const r of (ideaRows ?? []) as IdeaRow[]) {
       const attachment_url = r.attachment_path ? await trySignedUrl(admin, 'contracts', r.attachment_path) : null
-      ;(ideasByShoot[r.shoot_id] ??= []).push({ ...r, attachment_url })
+      ;(ideasByShoot[r.shoot_id] ??= []).push({ id: r.id, title: r.title, description: r.description, status: r.status, created_at: r.created_at, attachment_url })
     }
   }
 

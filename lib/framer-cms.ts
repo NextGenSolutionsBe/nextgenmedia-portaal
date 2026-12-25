@@ -6,9 +6,11 @@
 
 import 'server-only'
 import { decryptSecret } from '@/lib/crypto'
+import { buildFieldDataInput, displayValue, type FramerEnumCase, type FramerField } from '@/lib/framer-velden'
+import { beschrijfVelden, schrijfUpdates, type PushItem } from '@/lib/framer-publiceren'
 
-export type FramerEnumCase = { id: string; name: string }
-export type FramerField = { id: string; name: string; type: string; editable: boolean; options?: FramerEnumCase[] }
+export type { FramerEnumCase, FramerField } from '@/lib/framer-velden'
+export type { PushItem } from '@/lib/framer-publiceren'
 export type FramerCollection = {
   id: string
   name: string
@@ -82,18 +84,6 @@ function fieldsFrom(raw: any[]): FramerField[] {
     })
 }
 
-/** Ruwe Framer-fieldData-entry → leesbare weergavewaarde (string). */
-function displayValue(entry: unknown): string {
-  if (entry == null) return ''
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const e = entry as any
-  const v = e.value ?? e
-  if (v == null) return ''
-  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v)
-  if (typeof v === 'object') return String(v.url ?? v.value?.url ?? v.name ?? v.id ?? '')
-  return ''
-}
-
 /** Zoekt het collectie-OBJECT (met .getFields/.getItems/.addItems/.removeItems). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function findCollection(framer: any, collectionId: string): Promise<any | null> {
@@ -143,72 +133,15 @@ export async function getCollectionItems(projectUrl: string, apiKey: string, col
 // Framer-veld-input per veldtype op. Beeld/bestand = URL-string; enum = case-id;
 // referenties = item-id('s). Bevestigen via /diag met echte data.
 
-/** 'YYYY-MM-DD' of ISO → volledige ISO-datum (zoals Framer die bewaart), of null. */
-function toIsoDate(v: string): string | null {
-  const d = new Date(v.length <= 10 ? `${v}T00:00:00.000Z` : v)
-  return Number.isNaN(d.getTime()) ? null : d.toISOString()
-}
-
-// Bouwt de Framer-fieldData-input. LEGE niet-tekstvelden (datum/enum/image/file/
-// referenties/getal) worden BEWUST overgeslagen: Framer valideert elke entry strikt
-// (typia) en wijst een heel item af bij één ongeldige/lege waarde. Tekstvelden mogen
-// wél leeg zijn (geldige lege string). Datum wordt naar volledige ISO genormaliseerd.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function buildFieldDataInput(fields: FramerField[], values: Record<string, string>): Record<string, any> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const out: Record<string, any> = {}
-  for (const f of fields) {
-    if (!(f.id in values)) continue
-    // Waarde kan een kale string zijn OF (bij oudere/ruwe data) een Framer-entry-
-    // object zoals { type:'enum', value:'Overig' }. displayValue herleidt beide
-    // naar de onderliggende scalar (case-naam / url / tekst), anders wordt een
-    // object ".toString()"'d tot "[object Object]" → Framer wijst het item af.
-    const v = displayValue(values[f.id])
-    // Vangrail: een kapotte waarde die eerder als object werd opgeslagen kan als
-    // de letterlijke tekst "[object Object]" in de DB staan → behandel als leeg
-    // zodat Framer het item niet afwijst.
-    const empty = v.trim() === '' || v === '[object Object]'
-    switch (f.type) {
-      case 'number': { if (empty) break; const n = Number(v); if (!Number.isNaN(n)) out[f.id] = { type: 'number', value: n }; break }
-      case 'boolean': out[f.id] = { type: 'boolean', value: v === 'true' || v === '1' || v === 'on' }; break
-      case 'formattedText': out[f.id] = { type: 'formattedText', value: v, contentType: 'html' }; break
-      // LET OP — lees- en schrijfvorm verschillen bij image/file:
-      // lezen geeft een object (ImageFieldDataEntry.value = { id, url, … }),
-      // maar schrijven verwacht de kale URL (…EntryInput.value = string | null).
-      case 'image': if (!empty) out[f.id] = { type: 'image', value: v }; break
-      case 'file': if (!empty) out[f.id] = { type: 'file', value: v }; break
-      case 'date': { if (empty) break; const iso = toIsoDate(v); if (iso) out[f.id] = { type: 'date', value: iso }; break }
-      case 'enum': {
-        if (empty) break
-        const opts = f.options ?? []
-        if (opts.length === 0) { out[f.id] = { type: 'enum', value: v }; break } // cases onbekend → best effort
-        const match = opts.find((o) => o.id === v || o.name === v)
-          ?? opts.find((o) => o.id.toLowerCase() === v.toLowerCase() || o.name.toLowerCase() === v.toLowerCase())
-        // Geldige case → stuur de case-id. Ongeldige categorie → OVERSLAAN zodat
-        // Framer het hele item niet afwijst (categorie blijft dan gewoon leeg).
-        if (match) out[f.id] = { type: 'enum', value: match.id }
-        break
-      }
-      case 'color': if (!empty) out[f.id] = { type: 'color', value: v }; break
-      case 'link': if (!empty) out[f.id] = { type: 'link', value: v }; break
-      case 'collectionReference': if (!empty) out[f.id] = { type: 'collectionReference', value: v }; break
-      case 'multiCollectionReference': { const ids = empty ? [] : v.split(',').map((s) => s.trim()).filter(Boolean); out[f.id] = { type: 'multiCollectionReference', value: ids }; break }
-      default: out[f.id] = { type: 'string', value: v }
-    }
-  }
-  return out
-}
-
-export type PushItem = { framerItemId: string | null; slug: string; values: Record<string, string> }
-
 /** Voegt nieuwe items toe / werkt bestaande bij op het collectie-object.
  *  `addItems` met een `id` = bijwerken, zonder = nieuw. Geeft de nieuw
- *  aangemaakte Framer-item-id's terug (gekeyd op slug) door na te lezen. */
-export async function pushItems(projectUrl: string, apiKey: string, collectionId: string, fields: FramerField[], items: PushItem[]): Promise<Record<string, string>> {
+ *  aangemaakte Framer-item-id's terug (gekeyd op slug) door na te lezen, en per
+ *  bestaand item de velden die Framer niet leeg wilde maken. */
+export async function pushItems(projectUrl: string, apiKey: string, collectionId: string, fields: FramerField[], items: PushItem[]): Promise<{ newIds: Record<string, string>; nietLeeg: Record<string, string[]> }> {
   return withFramer(projectUrl, apiKey, async (framer) => {
     const col = await findCollection(framer, collectionId)
     if (!col) throw new Error('Collectie niet gevonden in Framer')
-    if (items.length === 0) return {}
+    if (items.length === 0) return { newIds: {}, nietLeeg: {} }
 
     // Serialiseer met de LIVE veldtypes uit Framer: de opgeslagen fields
     // (cms_collections.fields) kunnen stale/fout zijn, waardoor een veld met een
@@ -217,39 +150,10 @@ export async function pushItems(projectUrl: string, apiKey: string, collectionId
     let liveFields = fields
     try { const lf = fieldsFrom(await col.getFields?.()); if (lf.length) liveFields = lf } catch { /* val terug op opgeslagen fields */ }
 
-    // Bij een schrijffout ook tonen WAT er verstuurd werd (per veld type+waarde),
-    // zodat een resterend probleemveld meteen zichtbaar is in de foutmelding.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const describe = (fd: Record<string, any>) => Object.entries(fd)
-      .map(([k, val]) => { const f = liveFields.find((x) => x.id === k); return `${f?.name ?? k}(${val?.type})=${typeof val?.value === 'object' ? JSON.stringify(val.value) : String(val?.value)}` })
-      .join(', ')
-
     const updates = items.filter((i) => i.framerItemId)
     const adds = items.filter((i) => !i.framerItemId)
 
-    // Bestaande items bijwerken via addItems MÉT id (bewezen schrijfweg — probe
-    // toont dat addItems met de {type,value}-vorm persistent + niet-draft is).
-    // Fallback per item via item.setAttributes() als addItems-met-id faalt.
-    if (updates.length) {
-      const payload = updates.map((u) => ({
-        id: u.framerItemId as string,
-        slug: u.slug || undefined,
-        fieldData: buildFieldDataInput(liveFields, u.values),
-      }))
-      try {
-        await col.addItems?.(payload)
-      } catch (addErr) {
-        const existing = (await col.getItems?.()) ?? []
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const byId = new Map((existing as any[]).map((it) => [String(it.id ?? it.nodeId), it]))
-        for (const u of updates) {
-          const obj = byId.get(String(u.framerItemId))
-          const fieldData = buildFieldDataInput(liveFields, u.values)
-          if (obj?.setAttributes) await obj.setAttributes({ slug: u.slug || undefined, fieldData })
-          else throw new Error(`${addErr instanceof Error ? addErr.message : 'schrijffout'} — verstuurd: ${describe(fieldData)}`)
-        }
-      }
-    }
+    const nietLeeg = updates.length ? await schrijfUpdates(col, liveFields, updates) : {}
 
     // Nieuwe items toevoegen + hun Framer-item-id opzoeken via de slug.
     const newIds: Record<string, string> = {}
@@ -258,14 +162,15 @@ export async function pushItems(projectUrl: string, apiKey: string, collectionId
       try {
         await col.addItems?.(payload)
       } catch (e) {
-        throw new Error(`${e instanceof Error ? e.message : 'schrijffout'} — verstuurd: ${payload.map((p) => describe(p.fieldData)).join(' | ')}`)
+        // Ook tonen WAT er verstuurd werd, zodat een resterend probleemveld meteen zichtbaar is.
+        throw new Error(`${e instanceof Error ? e.message : 'schrijffout'} — verstuurd: ${payload.map((p) => beschrijfVelden(liveFields, p.fieldData)).join(' | ')}`)
       }
       const after = (await col.getItems?.()) ?? []
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const bySlug = new Map((after as any[]).map((it) => [String(it.slug), String(it.id ?? it.nodeId ?? '')]))
       for (const a of adds) { const nid = bySlug.get(a.slug); if (nid) newIds[a.slug] = nid }
     }
-    return newIds
+    return { newIds, nietLeeg }
   })
 }
 

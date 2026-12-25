@@ -2,19 +2,20 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalPermission, logPortalAction } from '@/lib/portal-auth'
+import { metLeeggemaakt, type FramerField } from '@/lib/framer-velden'
 
 export const dynamic = 'force-dynamic'
 
 // Verifieert dat een collectie van de ingelogde klant is én bewerkbaar.
-async function ownsCollection(admin: ReturnType<typeof createAdminSupabaseClient>, clientId: string, collectionId: string) {
+async function eigenCollectie(admin: ReturnType<typeof createAdminSupabaseClient>, clientId: string, collectionId: string) {
   const { data } = await admin
     .from('cms_collections')
-    .select('id')
+    .select('id, fields')
     .eq('id', collectionId)
     .eq('client_id', clientId)
     .eq('client_editable', true)
     .maybeSingle()
-  return !!data
+  return data
 }
 
 // POST — item aanmaken of bijwerken in de werkkopie (nog niet naar Framer).
@@ -26,17 +27,22 @@ export async function POST(req: NextRequest) {
     const { id, collectionId, slug, values } = await req.json()
     if (!collectionId) return NextResponse.json({ error: 'collectionId vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    if (!(await ownsCollection(admin, g.session.clientId, collectionId))) {
+    const collectie = await eigenCollectie(admin, g.session.clientId, collectionId)
+    if (!collectie) {
       return NextResponse.json({ error: 'Geen toegang tot deze collectie' }, { status: 403 })
     }
 
     const fieldData = (values && typeof values === 'object') ? values : {}
     if (id) {
-      const { data: existing } = await admin.from('cms_items').select('id, status, framer_item_id').eq('id', id).eq('collection_id', collectionId).maybeSingle()
+      const { data: existing } = await admin.from('cms_items').select('id, status, framer_item_id, field_data').eq('id', id).eq('collection_id', collectionId).maybeSingle()
       if (!existing) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
       // 'new' blijft 'new' tot publiceren; anders wordt het 'dirty'.
       const nextStatus = existing.status === 'new' ? 'new' : 'dirty'
-      const { error } = await admin.from('cms_items').update({ slug: slug ?? null, field_data: fieldData, status: nextStatus }).eq('id', id)
+      // Staat het item al op de website, dan onthouden we welk veld de klant leegmaakte:
+      // enkel dat gaat bij het publiceren ook echt leeg door.
+      const velden = (Array.isArray(collectie.fields) ? collectie.fields : []) as FramerField[]
+      const waarden = existing.framer_item_id ? metLeeggemaakt(velden, (existing.field_data ?? {}) as Record<string, unknown>, fieldData) : fieldData
+      const { error } = await admin.from('cms_items').update({ slug: slug ?? null, field_data: waarden, status: nextStatus }).eq('id', id)
       if (error) throw new Error(error.message)
       await logPortalAction(g.session, 'cms.item.update', { type: 'cms_item', id }, { req })
       return NextResponse.json({ ok: true, id })
@@ -66,7 +72,7 @@ export async function DELETE(req: NextRequest) {
     // Bevestig eigenaarschap via de collectie.
     const { data: item } = await admin.from('cms_items').select('id, collection_id, status').eq('id', id).maybeSingle()
     if (!item) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
-    if (!(await ownsCollection(admin, g.session.clientId, item.collection_id))) {
+    if (!(await eigenCollectie(admin, g.session.clientId, item.collection_id))) {
       return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     }
 

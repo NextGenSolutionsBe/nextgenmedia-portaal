@@ -60,6 +60,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Onderhoud is niet inbegrepen voor dit account.' }, { status: 403 })
     }
 
+    // Wat we niet kunnen aannemen of bewaren, melden we terug: de aanvraag zelf gaat wel door.
+    const nietOpgeladen: string[] = []
     // Upload all images in parallel; preserve order in the returned arrays.
     const uploadResults = await Promise.all(
       imageFiles
@@ -70,6 +72,7 @@ export async function POST(req: NextRequest) {
           const checked = await checkUpload(img, { maxBytes: 10 * 1024 * 1024, allow: ['image'] })
           if (!checked.ok) {
             console.error('[website-requests] geweigerde upload:', checked.error)
+            nietOpgeladen.push(img.name)
             return null
           }
           const storagePath = `${IMAGE_PATH_PREFIX}/${client_id}/${randomUUID()}.${checked.ext}`
@@ -81,6 +84,7 @@ export async function POST(req: NextRequest) {
             })
           if (uploadErr) {
             console.error('[website-requests] image upload error:', uploadErr.message)
+            nietOpgeladen.push(img.name)
             return null
           }
           const { data: urlData } = await admin.storage
@@ -148,7 +152,7 @@ export async function POST(req: NextRequest) {
     // Directe interne adminmail (best-effort, breekt de flow nooit).
     await notifyMaintenanceRequest(inserted.id)
 
-    return NextResponse.json({ id: inserted.id })
+    return NextResponse.json({ id: inserted.id, nietOpgeladen })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

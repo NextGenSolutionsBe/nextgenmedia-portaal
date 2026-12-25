@@ -8,10 +8,11 @@ export const dynamic = 'force-dynamic'
 /**
  * Klantapp — de pdf van een verstuurd sparrapport (werking versie 3, fase 6b).
  * GET ?pdf=<id> → doorsturen naar een link van 5 minuten. Enkel rapporten van
- * de geresolveerde klant die verstuurd zijn (module consultancy, bekijken).
+ * de geresolveerde klant die verstuurd zijn (module consultancy, bekijken). Ook nu
+ * consultancy aanvragen uit staat: de mail met het rapport verwijst hiernaar.
  */
 export async function GET(req: NextRequest) {
-  const g = await requirePortalPermission('consultancy', 'view')
+  const g = await requirePortalPermission('consultancy', 'view', { ookVerborgen: true })
   if (!g.ok) return g.response
   const id = req.nextUrl.searchParams.get('pdf')
   const url = await portaalPdf(createAdminSupabaseClient(), g.session.clientId, id).catch(() => null)

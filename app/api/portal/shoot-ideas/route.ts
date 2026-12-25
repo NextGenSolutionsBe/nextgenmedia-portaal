@@ -34,7 +34,11 @@ export async function POST(req: NextRequest) {
       const ext = (file.name.split('.').pop() ?? 'jpg').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'jpg'
       const path = `shoot-ideas/${session.clientId}/${randomUUID()}.${ext}`
       const { error: upErr } = await admin.storage.from(BUCKET).upload(path, Buffer.from(await file.arrayBuffer()), { contentType: file.type || 'image/jpeg', upsert: false })
-      if (!upErr) attachmentPath = path
+      if (upErr) {
+        console.error('[shoot-ideas] bijlage niet opgeladen:', upErr.message)
+        return NextResponse.json({ error: 'De bijlage kon niet opgeladen worden. Probeer het opnieuw.' }, { status: 400 })
+      }
+      attachmentPath = path
     }
 
     const { error } = await admin.from('shoot_ideas').insert({

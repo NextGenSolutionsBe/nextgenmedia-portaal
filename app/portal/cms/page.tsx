@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic'
 
 import { redirect } from 'next/navigation'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { requirePortalView } from '@/lib/portal-auth'
+import { requirePortalView, sessionCan } from '@/lib/portal-auth'
 import { PortalCms } from './portal-cms'
 
 export default async function PortalCmsPage() {
@@ -23,7 +23,7 @@ export default async function PortalCmsPage() {
         <h1 className="text-xl sm:text-2xl font-semibold">Website-CMS</h1>
         <p className="text-sm text-gray-500 mt-0.5">Bewerk de inhoud van je website. Klik op “Opslaan & publiceren” om je wijzigingen live te zetten.</p>
       </div>
-      <PortalCms />
+      <PortalCms magVeldVerwijderen={sessionCan(session, 'cms', 'publish')} />
     </div>
   )
 }

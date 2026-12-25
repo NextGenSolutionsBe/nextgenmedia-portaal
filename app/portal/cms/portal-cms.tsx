@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 
 type Field = { id: string; name: string; type: string; editable?: boolean; options?: { id: string; name: string }[] }
 type Collection = { id: string; framer_collection_id: string; name: string; slug: string | null; fields: Field[]; item_count: number }
-type Item = { id: string; collection_id: string; framer_item_id: string | null; slug: string | null; field_data: Record<string, string>; status: string }
+type Item = { id: string; collection_id: string; framer_item_id: string | null; slug: string | null; field_data: Record<string, string | null>; status: string }
 
 const STATUS_STYLE: Record<string, string> = {
   synced: 'bg-green-50 text-green-700 border-green-200',
@@ -15,7 +15,7 @@ const STATUS_STYLE: Record<string, string> = {
 }
 const STATUS_LABEL: Record<string, string> = { synced: 'Live', new: 'Nieuw', dirty: 'Gewijzigd' }
 
-export function PortalCms() {
+export function PortalCms({ magVeldVerwijderen = true }: { magVeldVerwijderen?: boolean }) {
   const [collections, setCollections] = useState<Collection[]>([])
   const [items, setItems] = useState<Item[]>([])
   const [active, setActive] = useState<string>('')
@@ -154,7 +154,7 @@ export function PortalCms() {
       <p className="text-[11px] text-gray-400">Wijzigingen worden bewaard als concept tot je op <b>Opslaan &amp; publiceren</b> klikt — dan gaan ze live op je website.</p>
 
       {manageFields && activeCol && (
-        <FieldManager collection={activeCol} onClose={() => setManageFields(false)} onChanged={load} />
+        <FieldManager collection={activeCol} magVerwijderen={magVeldVerwijderen} onClose={() => setManageFields(false)} onChanged={load} />
       )}
 
       {editItem && activeCol && (
@@ -186,8 +186,9 @@ const typeLabel = (t: string) => FIELD_TYPES.find((f) => f.type === t)?.label ??
 
 /** Veldbeheer: velden bekijken, hernoemen, verwijderen en toevoegen.
  *  Velden zijn structuur — die gaan direct naar de website (geen concept). */
-function FieldManager({ collection, onClose, onChanged }: {
+function FieldManager({ collection, magVerwijderen, onClose, onChanged }: {
   collection: Collection
+  magVerwijderen: boolean
   onClose: () => void
   onChanged: () => void | Promise<void>
 }) {
@@ -281,8 +282,8 @@ function FieldManager({ collection, onClose, onChanged }: {
                   </div>
                   <button onClick={() => { setRenaming(f.id); setRenameValue(f.name) }} disabled={busy}
                     className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-gray-100 text-gray-600" title="Hernoemen"><Pencil className="h-3.5 w-3.5" /></button>
-                  <button onClick={() => deleteField(f)} disabled={busy}
-                    className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-600" title="Verwijderen"><Trash2 className="h-3.5 w-3.5" /></button>
+                  {magVerwijderen && <button onClick={() => deleteField(f)} disabled={busy}
+                    className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-600" title="Verwijderen"><Trash2 className="h-3.5 w-3.5" /></button>}
                 </>
               )}
             </div>
@@ -333,7 +334,7 @@ function ItemEditor({ collection, item, onClose, onSaved }: {
   onSaved: () => void
 }) {
   const [slug, setSlug] = useState(item?.slug ?? '')
-  const [values, setValues] = useState<Record<string, string>>(item?.field_data ?? {})
+  const [values, setValues] = useState<Record<string, string | null>>(item?.field_data ?? {})
   const [saving, setSaving] = useState(false)
 
   const set = (id: string, v: string) => setValues((p) => ({ ...p, [id]: v }))
@@ -369,6 +370,10 @@ function ItemEditor({ collection, item, onClose, onSaved }: {
             <div key={f.id}>
               <label className="block text-xs font-medium text-gray-600 mb-1">{f.name} <span className="text-gray-400">· {f.type}</span></label>
               <FieldInput field={f} value={values[f.id] ?? ''} onChange={(v) => set(f.id, v)} inpClass={inp} />
+              {/* Framer kent geen leeg getal of lege keuze: de website houdt dan de vorige waarde. */}
+              {item?.framer_item_id && (f.type === 'number' || f.type === 'enum') && item.field_data[f.id] && !values[f.id] && (
+                <p className="text-[11px] text-amber-700 mt-1">Dit veld kan niet leeg zijn op je website: daar blijft de vorige waarde staan.</p>
+              )}
             </div>
           ))}
           {editable.length === 0 && <p className="text-sm text-gray-400">Deze collectie heeft geen bewerkbare velden.</p>}

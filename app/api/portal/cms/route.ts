@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalPermission } from '@/lib/portal-auth'
+import { alleRijen } from '@/lib/alle-rijen'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,12 +29,14 @@ export async function GET() {
       // Ook 'deleted'-items teruggeven: de client verbergt ze uit de lijst, maar
       // telt ze mee als openstaande wijziging zodat de publiceer-knop actief wordt
       // en de verwijdering naar Framer wordt doorgezet.
-      const { data } = await admin
+      items = await alleRijen((van, tot) => admin
         .from('cms_items')
         .select('id, collection_id, framer_item_id, slug, field_data, status, position')
         .in('collection_id', collectionIds)
         .order('position', { ascending: true })
-      items = data ?? []
+        .order('created_at', { ascending: true })
+        .order('id')
+        .range(van, tot))
     }
 
     return NextResponse.json({ enabled: true, collections: cols ?? [], items })
