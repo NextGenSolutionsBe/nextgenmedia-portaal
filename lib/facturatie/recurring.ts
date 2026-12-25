@@ -2,7 +2,7 @@ import 'server-only'
 import { billingDateFor, recurringActiveInMonth, inclFromExcl, normalizeInvoiceStatus, shiftYM, type RecurringInvoice } from '@/lib/invoices'
 import { logAudit } from '@/lib/audit'
 import { reeksMaandVertrokken } from '@/lib/facturen/nummer-vertrokken'
-import { moetGezien } from '@/lib/facturen/verwijder'
+import { moetGezien, VerwijderFout } from '@/lib/facturen/verwijder'
 import { stopBijLeesfout } from '@/lib/leesfout'
 import { vandaagBrussel, ymVan } from './planner-model'
 
@@ -23,14 +23,24 @@ async function klantNaam(admin: Admin, clientId: string | null): Promise<string>
   try { const { data } = await admin.from('clients').select('company_name').eq('id', clientId).maybeSingle(); return data?.company_name ?? 'Onbekende klant' } catch { return 'Onbekende klant' }
 }
 
-/** Veerkrachtige upsert (kolommen die nog niet gemigreerd zijn vallen weg). */
-async function upsertMaand(admin: Admin, rij: Record<string, unknown>): Promise<void> {
-  const r = { ...rij }
+/**
+ * Veerkrachtige upsert (kolommen die nog niet gemigreerd zijn vallen weg). Met `enkelOpen` enkel zolang de maand open
+ * staat: factureert een collega ze net nu, dan blijft ze staan.
+ */
+async function upsertMaand(admin: Admin, rij: Record<string, unknown>, enkelOpen = false): Promise<void> {
+  const r = { ...rij }, tabel = () => admin.from('recurring_invoice_months')
+  const zet = async () => {
+    if (!enkelOpen) return tabel().upsert(r, { onConflict: 'recurring_id,month' })
+    const open = await tabel().update(r).eq('recurring_id', r.recurring_id).eq('month', r.month).not('status', 'in', '(verstuurd,gefactureerd,betaald)').select('id')
+    // Geen open rij: de maand heeft er nog geen, of ze is net gefactureerd (een tweede rij weigert de databank).
+    return open.error || open.data?.length ? open : tabel().insert(r)
+  }
   for (let i = 0; i < 8; i++) {
-    const { error } = await admin.from('recurring_invoice_months').upsert(r, { onConflict: 'recurring_id,month' })
+    const { error } = await zet()
     if (!error) return
     const col = String(error.message || '').match(/Could not find the '([^']+)' column/)?.[1]
     if (col && col in r) { delete r[col]; continue }
+    if (enkelOpen && error.code === '23505') throw new VerwijderFout('Dit item is intussen aangepast. Herlaad de pagina.')
     throw new Error(error.message)
   }
 }
@@ -166,10 +176,11 @@ export async function verwijderMaand(admin: Admin, recurringId: string, maand: s
   moetGezien(gezien, rij?.status)
   const vertrokken = await reeksMaandVertrokken(admin, recurringId, (m) => m === maand)
   if (vertrokken) throw new Error(vertrokken)
+  // Wat nog open stond, gaat enkel weg zolang het open staat.
   await upsertMaand(admin, {
     recurring_id: recurringId, month: maand, status: 'geannuleerd', verwijderd_op: new Date().toISOString(), verwijderd_door: actor.email ?? null,
     billing_date: rij?.billing_date ?? billingDateFor(maand, r.invoice_day),
-  })
+  }, normalizeInvoiceStatus(rij?.status) !== 'verstuurd')
   await logAudit({
     action: 'invoice.recurring.maand_verwijderd', entityType: 'recurring_invoice', entityId: recurringId,
     summary: `Maand ${maand} van terugkerende facturatie verwijderd (${await klantNaam(admin, r.client_id)})`,
@@ -204,7 +215,7 @@ export async function stopVanaf(admin: Admin, recurringId: string, maand: string
     if (uitgevoerdNa.includes(m)) continue
     if (!recurringActiveInMonth(r, m)) continue
     const rij = maanden.find((x) => x.month === m)
-    await upsertMaand(admin, { recurring_id: recurringId, month: m, status: 'geannuleerd', verwijderd_op: new Date().toISOString(), verwijderd_door: actor.email ?? null, billing_date: rij?.billing_date ?? billingDateFor(m, r.invoice_day) })
+    await upsertMaand(admin, { recurring_id: recurringId, month: m, status: 'geannuleerd', verwijderd_op: new Date().toISOString(), verwijderd_door: actor.email ?? null, billing_date: rij?.billing_date ?? billingDateFor(m, r.invoice_day) }, true)
     verwijderd.push(m)
   }
   const start = (r.start_month ?? '').slice(0, 7)
