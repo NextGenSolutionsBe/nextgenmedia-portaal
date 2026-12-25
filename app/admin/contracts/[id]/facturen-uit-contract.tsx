@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { Loader2, Receipt, AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react'
 import { FACTUREN_GENEREREN } from './contract-facturatie'
 
-type Laatste = { sync_status: 'ok' | 'onvolledig' | 'fout'; fout: string | null; details: { samenvatting?: string; opmerkingen?: string[]; ontbreekt?: string[] } | null; created_at: string } | null
+type Laatste = { sync_status: 'ok' | 'onvolledig' | 'fout' | 'bezig'; fout: string | null; details: { samenvatting?: string; opmerkingen?: string[]; ontbreekt?: string[] } | null; created_at: string } | null
 
 /**
  * Facturen uit het getekende contract: wat de app automatisch plande bij het

@@ -20,6 +20,7 @@
 import { berekenRegel } from '@/lib/facturen/regels'
 import { normaliseerVerzendstatus } from '@/lib/facturen/status'
 import { billingDateFor, maandIsGefactureerd } from '@/lib/invoices'
+import { maandInhoud } from '@/lib/facturatie/reeks'
 
 export type AflStatus = 'te_factureren' | 'verstuurd' | 'betaald' | 'geannuleerd' | 'gecrediteerd'
 // Zelfde benamingen als in Facturen: verstuurd = "Gefactureerd"; een oude status betaald leest ook zo
@@ -141,7 +142,7 @@ export type RuweRegel = {
   prijs_excl: number | string | null; btw_pct: number | string | null; korting_pct: number | string | null; korting_eur?: number | string | null; is_extra: boolean | null
 }
 
-const regelCent = (r: RuweRegel) => cent(berekenRegel({ aantal: Number(r.aantal) || 0, prijs_excl: Number(r.prijs_excl) || 0, btw_pct: Number(r.btw_pct) || 0, korting_pct: Number(r.korting_pct) || 0, korting_eur: Number(r.korting_eur) || 0 }).excl)
+const regelCent = (r: Pick<RuweRegel, 'aantal' | 'prijs_excl' | 'btw_pct' | 'korting_pct' | 'korting_eur'>) => cent(berekenRegel({ aantal: Number(r.aantal) || 0, prijs_excl: Number(r.prijs_excl) || 0, btw_pct: Number(r.btw_pct) || 0, korting_pct: Number(r.korting_pct) || 0, korting_eur: Number(r.korting_eur) || 0 }).excl)
 
 export function factuurStatus(f: Pick<RuweFactuur, 'status' | 'betaalstatus' | 'betaald_bedrag' | 'amount_incl'>): AflStatus {
   const s = normaliseerVerzendstatus(f.status)
@@ -180,7 +181,7 @@ export function itemUitFactuur(f: RuweFactuur, regels: RuweRegel[], contractId: 
 }
 
 export type RuweReeks = { id: string; contract_id: string | null; description: string | null; start_month: string; end_month: string | null; amount_excl: number | string | null; invoice_day?: string | null; deleted_at?: string | null }
-export type RuweMaand = { recurring_id: string; month: string; status: string | null; amount_excl?: number | string | null; billing_date?: string | null; invoice_id?: string | null; betaald_op?: string | null; verwijderd_op?: string | null; cancelled_at?: string | null; extern_factuurnummer?: string | null }
+export type RuweMaand = { recurring_id: string; month: string; status: string | null; amount_excl?: number | string | null; billing_date?: string | null; invoice_id?: string | null; betaald_op?: string | null; verwijderd_op?: string | null; cancelled_at?: string | null; extern_factuurnummer?: string | null; factuur_inhoud?: unknown }
 
 const maandPlus = (ym: string, n: number) => { const [y, m] = ym.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7) }
 
@@ -196,12 +197,11 @@ export function itemsUitReeks(r: RuweReeks, maanden: RuweMaand[], regels: RuweRe
   const eind = r.end_month ? String(r.end_month).slice(0, 7) : contractEindMaand
   // Op de laatste dag van de maand ervoor vertrekt deze maand al de factuur van de volgende.
   const tot = eind ?? (r.invoice_day === 'prev_last' ? maandPlus(totMaand, 1) : totMaand)
-  const eigenRegels = regels.filter((x) => x.recurring_id === r.id)
-  const extraRegels = eigenRegels.filter((x) => x.is_extra).reduce((t, x) => t + regelCent(x), 0)
-  const alleRegels = eigenRegels.reduce((t, x) => t + regelCent(x), 0)
-  // Het bedrag van de maand telt; de regels van de reeks zeggen enkel welk deel extra is. Een maand die al
-  // gefactureerd is, verandert dus niet als de reeks daarna een andere prijs of een interne lijn krijgt.
-  const perMaand = (bedrag: number | null) => {
+  const verdeling = (lijst: (Parameters<typeof regelCent>[0] & { is_extra: boolean | null })[]) => ({ extraRegels: lijst.filter((x) => x.is_extra).reduce((t, x) => t + regelCent(x), 0), alleRegels: lijst.reduce((t, x) => t + regelCent(x), 0) })
+  const vanReeks = verdeling(regels.filter((x) => x.recurring_id === r.id))
+  // Het bedrag van de maand telt; de regels zeggen enkel welk deel extra is. Een maand die al gefactureerd is, verandert
+  // dus niet als de reeks daarna een andere prijs of een interne lijn krijgt: ze heeft haar eigen kopie (maandInhoud).
+  const perMaand = (bedrag: number | null, { extraRegels, alleRegels }: typeof vanReeks) => {
     const totaal = bedrag === null ? alleRegels : cent(bedrag)
     const extraCent = alleRegels === totaal ? extraRegels : alleRegels ? Math.round((totaal * extraRegels) / alleRegels) : 0
     return { contractCent: totaal - extraCent, extraCent }
@@ -222,9 +222,10 @@ export function itemsUitReeks(r: RuweReeks, maanden: RuweMaand[], regels: RuweRe
       : ruw === 'verstuurd' ? (rij?.betaald_op || rij?.status === 'betaald' ? 'betaald' : 'verstuurd') : 'te_factureren'
     const ruwBedrag = rij?.amount_excl ?? r.amount_excl
     const bedrag = ruwBedrag === null || ruwBedrag === undefined ? null : Number(ruwBedrag) || 0
+    const vast = maandInhoud(rij)
     items.push({
       sleutel: `rec:${r.id}:${m}`, bron: 'recurring_maand', invoice_id: null, recurring_id: r.id, maand: m, datum: String(rij?.billing_date ?? billingDateFor(m, r.invoice_day)).slice(0, 10),
-      referentie: rij?.extern_factuurnummer ?? null, omschrijving: r.description, status, ...perMaand(bedrag), verdelingOnbekend: false, gedeeld: false, creditnota: (bedrag ?? 0) < 0,
+      referentie: rij?.extern_factuurnummer ?? null, omschrijving: vast?.titel ?? r.description, status, ...perMaand(bedrag, vast ? verdeling(vast.regels) : vanReeks), verdelingOnbekend: false, gedeeld: false, creditnota: (bedrag ?? 0) < 0,
     })
   }
   return { items, doorlopend: !eind }

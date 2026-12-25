@@ -56,8 +56,8 @@ export async function laadAflettering(admin: Admin, contractIds?: string[]): Pro
   ])
   const reeksIds = reeksen.map((r) => r.id)
   const [maanden, wijzigingen, regelsVanReeksen, kostenVanReeksen] = await Promise.all([
-    inLijst<RuweMaand>(admin, 'recurring_invoice_months', 'recurring_id, month, status, amount_excl, billing_date, invoice_id, betaald_op, verwijderd_op, cancelled_at, extern_factuurnummer', 'recurring_id', reeksIds).catch(bestaatNog(() =>
-      inLijst<RuweMaand>(admin, 'recurring_invoice_months', 'recurring_id, month, status, amount_excl, billing_date, invoice_id, cancelled_at', 'recurring_id', reeksIds))),
+    // Alles: ook de eigen kopie van een gefactureerde maand (factuur_inhoud), en een databank zonder een nieuwe kolom geeft gewoon minder.
+    inLijst<RuweMaand>(admin, 'recurring_invoice_months', '*', 'recurring_id', reeksIds),
     inLijst<Wijziging & { contract_id: string }>(admin, 'contract_waarde_wijzigingen', '*', 'contract_id', ids).catch(bestaatNog(() => [] as (Wijziging & { contract_id: string })[])),
     inLijst<RuweRegel>(admin, 'invoice_lines', '*', 'recurring_id', reeksIds),
     // Interne kosten van de reeksmaanden (Kosten en winst).

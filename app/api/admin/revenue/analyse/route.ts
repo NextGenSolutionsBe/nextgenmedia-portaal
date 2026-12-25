@@ -41,7 +41,7 @@ export async function GET() {
     const [facturen, reeksen, maanden, klanten] = await Promise.all([
       alles<RuweFactuur>(() => admin.from('invoices').select('id, client_id, invoice_date, description, status, amount_excl, amount_incl, service_slug, kind, source, factuur_type, terugkerende_omzet, betaalstatus, betaald_bedrag, betaald_op, credited_at, extern_factuurnummer, reference, bedrijf').order('invoice_date').order('id')),
       alles<RuweReeks>(() => admin.from('recurring_invoices').select('id, client_id, description, amount_excl, service_slug, start_month, end_month, active, deleted_at, bedrijf').order('id')),
-      alles<RuweMaand>(() => admin.from('recurring_invoice_months').select('recurring_id, month, status, amount_excl, billing_date, invoice_id, betaald_op, verwijderd_op, extern_factuurnummer').order('id')),
+      alles<RuweMaand>(() => admin.from('recurring_invoice_months').select('*').order('id')),
       alles<{ id: string; company_name: string }>(() => admin.from('clients').select('id, company_name').order('id')),
     ])
     const regels: RuweRegel[] = []

@@ -19,6 +19,7 @@
 //  · WAM- en setterfacturen zijn geen NextGenMedia-omzet.
 
 import { berekenRegel } from '@/lib/facturen/regels'
+import { maandInhoud } from '@/lib/facturatie/reeks'
 import { DOORGEREKEND, NIET_GECATEGORISEERD, isDienst } from './diensten'
 
 export type FeitStatus = 'betaald' | 'gedeeltelijk' | 'open' | 'gecrediteerd'
@@ -70,7 +71,7 @@ export type RuweRegel = {
   service_slug?: string | null; artikel?: string | null; omschrijving?: string | null; bedrijf?: string | null
 }
 export type RuweReeks = { id: string; client_id: string | null; description: string | null; amount_excl: number | string | null; service_slug: string | null; start_month?: string; end_month?: string | null; active?: boolean | null; deleted_at?: string | null; bedrijf?: string | null }
-export type RuweMaand = { recurring_id: string; month: string; status: string | null; amount_excl?: number | string | null; billing_date?: string | null; invoice_id?: string | null; betaald_op?: string | null; verwijderd_op?: string | null; extern_factuurnummer?: string | null }
+export type RuweMaand = { recurring_id: string; month: string; status: string | null; amount_excl?: number | string | null; billing_date?: string | null; invoice_id?: string | null; betaald_op?: string | null; verwijderd_op?: string | null; extern_factuurnummer?: string | null; factuur_inhoud?: unknown }
 
 const regelCent = (r: RuweRegel) => c(berekenRegel({ aantal: Number(r.aantal) || 0, prijs_excl: Number(r.prijs_excl) || 0, btw_pct: Number(r.btw_pct) || 0, korting_pct: Number(r.korting_pct) || 0, korting_eur: Number(r.korting_eur) || 0 }).excl)
 const dienstVan = (r: Pick<RuweRegel, 'is_extra' | 'service_slug'> | null, fallback: string | null) =>
@@ -122,7 +123,13 @@ export function bouwFeiten(facturen: RuweFactuur[], regels: RuweRegel[], reeksen
     const r = reeksMap.get(m.recurring_id); if (!r) continue
     const maand = m.month.slice(0, 7)
     const bedrag = m.amount_excl !== null && m.amount_excl !== undefined ? c(m.amount_excl) : c(r.amount_excl)
-    const eigen = perReeks.get(r.id) ?? []
+    const vanReeks = perReeks.get(r.id) ?? []
+    // Veranderde de reeks na het factureren, dan heeft de maand haar eigen artikelen. De dienst van een artikel is die van nu
+    // (een dienst koppelen geldt dus ook hier), of die van toen als het artikel intussen weg is.
+    const eigen: RuweRegel[] = maandInhoud(m)?.regels.map((x) => {
+      const nu = vanReeks.find((l) => l.id === x.id)
+      return { ...x, id: x.id ?? '0', invoice_id: null, recurring_id: r.id, service_slug: nu ? nu.service_slug : x.dienst ?? null }
+    }) ?? vanReeks
     const somRegels = eigen.reduce((t, x) => t + regelCent(x), 0)
     // Regels van de reeks enkel als ze het maandbedrag dragen; anders één regel met de dienst van de reeks.
     const delen = eigen.length && somRegels === bedrag

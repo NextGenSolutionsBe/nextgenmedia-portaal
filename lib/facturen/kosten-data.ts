@@ -1,6 +1,7 @@
 import 'server-only'
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { maandIsGefactureerd, normalizeInvoiceStatus, recurringActiveInMonth, type RecurringInvoice } from '@/lib/invoices'
+import { maandInhoud } from '@/lib/facturatie/reeks'
 import { isAfgesloten, normaliseerVerzendstatus } from './status'
 import {
   berekenKostenWinst, rond2, telSamen, vermoedelijkeKostenlijn,
@@ -46,7 +47,7 @@ export type FactuurKop = {
 export type FactuurMetKosten = { kop: FactuurKop; lijnen: Lijn[]; kosten: Kost[]; berekend: FactuurKostenWinst }
 
 type Rij = Record<string, unknown>
-type MaandRij = { recurring_id: string; month: string; status: string | null; amount_excl?: unknown; vat_pct?: unknown; amount_incl?: unknown }
+type MaandRij = { recurring_id: string; month: string; status: string | null; amount_excl?: unknown; vat_pct?: unknown; amount_incl?: unknown; factuur_inhoud?: unknown }
 type Samengevoegd = { id: string; contract_id: string | null; gebundeld_in: string }
 
 /** De facturen die in deze facturen samengevoegd zijn. Zonder de kolom (vóór de migratie): geen. */
@@ -156,8 +157,10 @@ export async function kostenPerFactuur(admin: Admin, invoiceIds: string[], recur
       factuurstatus: normalizeInvoiceStatus(m?.status ?? 'te_versturen'), client_id: (r.client_id as string | null) ?? null, contract_id: null,
       kind: 'client', bevestigd: !!r.geen_directe_kosten_bevestigd_op, invoice_month: ref.maand,
     }
-    const l = lijnenPerRec.get(ref.recurring_id) ?? []; const k = kostenPerRecMaand.get(`${ref.recurring_id}:${ref.maand}`) ?? []
-    uit.set(rijSleutel(kop.ref), { kop, lijnen: l, kosten: k, berekend: berekenKostenWinst({ omzet_excl: kop.omzet_excl, btw_pct: kop.btw_pct, omzet_incl: kop.omzet_incl, omschrijving: kop.omschrijving, factuurstatus: kop.factuurstatus, lijnen: l, kosten: k, geenDirecteKostenBevestigd: kop.bevestigd, lijnen_bedrag: n(r.amount_excl) }) })
+    // Veranderde de reeks na het factureren, dan heeft de maand haar eigen lijnen.
+    const vast = maandInhoud(m)
+    const l = vast ? vast.regels.map((x) => naarLijn({ ...x })) : lijnenPerRec.get(ref.recurring_id) ?? []; const k = kostenPerRecMaand.get(`${ref.recurring_id}:${ref.maand}`) ?? []
+    uit.set(rijSleutel(kop.ref), { kop, lijnen: l, kosten: k, berekend: berekenKostenWinst({ omzet_excl: kop.omzet_excl, btw_pct: kop.btw_pct, omzet_incl: kop.omzet_incl, omschrijving: kop.omschrijving, factuurstatus: kop.factuurstatus, lijnen: l, kosten: k, geenDirecteKostenBevestigd: kop.bevestigd, lijnen_bedrag: vast ? kop.omzet_excl : n(r.amount_excl) }) })
   }
   return uit
 }

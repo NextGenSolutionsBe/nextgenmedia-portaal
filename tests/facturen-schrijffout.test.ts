@@ -117,6 +117,35 @@ test('een maand als gefactureerd markeren of terugzetten is één schrijfactie: 
   }
 })
 
+test('een maand verzetten terwijl een collega ze factureert: ze blijft gefactureerd, en haar bedrag verandert niet meer', async () => {
+  const id = `rec:${R}:2026-12`
+  const intussen = (db: Db) => { let keer = 0; db.voor = (t: string, s: string) => { if (t === MAAND && s === 'update' && ++keer === 1) Object.assign(db.tabellen[MAAND][0], { status: 'verstuurd', extern_factuurnummer: '2027-0030', amount_excl: 65 }) } }
+  const stand = (db: Db) => { const m = db.tabellen[MAAND][0]; return [m.status, m.extern_factuurnummer, m.amount_excl] }
+  let db = wereld({ [MAAND]: [maand('2026-12')] }); intussen(db)
+  assert.equal((await planner(db, { actie: 'verplaats', id, datum: '2026-12-15' })).status, 200)
+  assert.deepEqual([...stand(db), db.tabellen[MAAND][0].billing_date], ['verstuurd', '2027-0030', 65, '2026-12-15'])
+  db = wereld({ [MAAND]: [maand('2026-12')] }); intussen(db)
+  assert.equal((await planner(db, { actie: 'bedrag', id, bedrag_excl: '80' })).status, 409)
+  assert.deepEqual(stand(db), ['verstuurd', '2027-0030', 65])
+  // Een maand die nog geen rij heeft: ze komt er te factureren bij.
+  db = wereld({ [MAAND]: [] })
+  assert.equal((await planner(db, { actie: 'verplaats', id, datum: '2026-12-15' })).status, 200)
+  assert.deepEqual(db.tabellen[MAAND].map((m) => [m.month, m.status, m.billing_date]), [['2026-12', 'te_versturen', '2026-12-15']])
+})
+
+test('het nummerveld leeggemaakt en dan gemarkeerd: er komt geen oud nummer terug op de factuur', async () => {
+  let db = wereld({ invoices: [{ ...factuur(F), extern_factuurnummer: '2027-0011' }] })
+  assert.equal((await planner(db, { actie: 'verstuurd', id: `inv:${F}`, extern_nummer: '' })).status, 200)
+  assert.deepEqual([db.tabellen.invoices[0].status, db.tabellen.invoices[0].extern_factuurnummer], ['verstuurd', null])
+  // Zonder nummerveld in de vraag blijft het nummer staan.
+  db = wereld({ invoices: [{ ...factuur(F), extern_factuurnummer: '2027-0011' }] })
+  await planner(db, { actie: 'verstuurd', id: `inv:${F}` })
+  assert.equal(db.tabellen.invoices[0].extern_factuurnummer, '2027-0011')
+  db = wereld({ [MAAND]: [maand('2026-12', { extern_factuurnummer: '2027-0011' })] })
+  assert.equal((await planner(db, { actie: 'verstuurd', id: `rec:${R}:2026-12`, extern_nummer: ' ' })).status, 200)
+  assert.deepEqual([db.tabellen[MAAND][0].status, db.tabellen[MAAND][0].extern_factuurnummer], ['verstuurd', null])
+})
+
 test('een maand met een eigen factuur verzetten: gaat de factuur niet mee, dan is het niet gelukt', async () => {
   for (const soort of ['select', 'update']) {
     const db = wereld({ invoices: [factuur(F)], [MAAND]: [maand('2027-01', { invoice_id: F })] }), verzet = () => planner(db, { actie: 'verplaats', id: `rec:${R}:2027-01`, datum: '2027-01-15' })
