@@ -71,7 +71,7 @@ function ProjectKaart({ p, magGoedkeuren }: { p: KlantProject; magGoedkeuren: bo
         {stappen.map((f, i) => (
           <li key={f.key} className={`rounded-full border px-2.5 py-1 text-xs ${i === huidig ? 'text-white' : i < huidig ? 'border-gray-200 text-gray-500' : 'border-gray-200 text-gray-400'}`}
             style={i === huidig ? { background: BLAUW, borderColor: BLAUW } : undefined} aria-current={i === huidig ? 'step' : undefined}>
-            {i < huidig && <CheckCircle2 className="inline h-3 w-3 mr-1 -mt-0.5" />}{f.label}
+            {i < huidig && <CheckCircle2 className="inline h-3 w-3 mr-1 -mt-0.5" />}<span>{f.label}</span>
           </li>
         ))}
       </ol>
@@ -102,7 +102,7 @@ function ProjectKaart({ p, magGoedkeuren }: { p: KlantProject; magGoedkeuren: bo
         <p className="text-sm text-gray-500">Nog geen user stories.</p>
       ) : (
         <div className="space-y-2">
-          <h3 className="text-sm font-semibold">Wat we bouwen{open > 0 && <span className="ml-2 text-xs font-normal rounded-full px-2 py-0.5 text-white" style={{ background: BLAUW }}>{open} wacht{open === 1 ? '' : 'en'} op jouw akkoord</span>}</h3>
+          <h3 className="text-sm font-semibold"><span>Wat we bouwen</span>{open > 0 && <span className="ml-2 text-xs font-normal rounded-full px-2 py-0.5 text-white" style={{ background: BLAUW }}>{open} wacht{open === 1 ? '' : 'en'} op jouw akkoord</span>}</h3>
           <ul className="space-y-2">{p.stories.map((s) => <StoryRij key={s.id} s={s} magGoedkeuren={magGoedkeuren} />)}</ul>
         </div>
       )}
@@ -137,7 +137,7 @@ function StoryRij({ s, magGoedkeuren }: { s: NonNullable<KlantProject['stories']
         {s.klant_akkoord_op ? (
           <p className="text-xs text-gray-600 flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5 text-green-700" />Goedgekeurd op {datum(s.klant_akkoord_op)}{s.klant_akkoord_door ? ` door ${s.klant_akkoord_door}` : ''}</p>
         ) : s.magGoedkeuren && magGoedkeuren ? (
-          <button type="button" onClick={keurGoed} disabled={bezig} className="btn-primary !text-xs !py-1.5" style={{ background: BLAUW }}>{bezig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Goedkeuren</button>
+          <button type="button" onClick={keurGoed} disabled={bezig} className="btn-primary !text-xs !py-1.5" style={{ background: BLAUW }}>{bezig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}<span>Goedkeuren</span></button>
         ) : s.magGoedkeuren ? <p className="text-xs text-gray-500">Wacht op een akkoord van iemand die mag goedkeuren.</p> : null}
       </div>
     </li>

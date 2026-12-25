@@ -75,7 +75,7 @@ export function EventDetail({ e, ik, magInschrijven, appLink }: { e: PortaalEven
                     <span className="min-w-0 truncate"><b className="font-medium">{m.naam}</b> <span className="text-green-800/70">· {m.email}</span></span>
                     {magInschrijven && !begonnen && (
                       <button type="button" onClick={() => schrijfUit(m.id, m.naam)} disabled={uit === m.id} className="shrink-0 inline-flex items-center gap-1 text-xs text-green-900/70 hover:text-red-700">
-                        {uit === m.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <X className="h-3.5 w-3.5" />}Uitschrijven
+                        {uit === m.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <X className="h-3.5 w-3.5" />}<span>Uitschrijven</span>
                       </button>
                     )}
                   </li>
@@ -278,7 +278,7 @@ function InschrijfDialoog({ e, ik, zelf: zelfStart, onSluit, onKlaar }: { e: Por
 
               {fout && <p role="alert" className="text-sm text-red-600">{fout}</p>}
               <button type="button" onClick={verstuur} disabled={bezig || aantal === 0 || (betalend && !akkoord)} className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gray-900 text-white font-semibold px-4 py-3.5 hover:bg-gray-800 disabled:opacity-40">
-                {bezig && <Loader2 className="h-4 w-4 animate-spin" />}{aantal > 1 ? `${aantal} mensen inschrijven` : 'Inschrijven'}
+                {bezig && <Loader2 className="h-4 w-4 animate-spin" />}<span>{aantal > 1 ? `${aantal} mensen inschrijven` : 'Inschrijven'}</span>
               </button>
             </div>
           </>

@@ -146,6 +146,12 @@ test('schermen: één kleine lezing die mislukt, haalt de pagina niet onderuit',
   const alles = (await teTekenenOverzicht(db as never)).map((t) => t.soort)
   assert.ok(alles.includes('tegentekenen'))
   assert.deepEqual((await met('opdrachten', () => teTekenenOverzicht(db as never))).map((t) => t.soort), alles.filter((s) => s !== 'tegentekenen'))
+  // En het scherm krijgt te horen dat er iets ontbreekt, zodat er nooit "Niets te tekenen" staat.
+  const nietGelezen: string[] = []
+  await met('opdrachten', () => teTekenenOverzicht(db as never, nietGelezen))
+  assert.deepEqual(nietGelezen, ['tegentekenen'])
+  nietGelezen.length = 0; await teTekenenOverzicht(db as never, nietGelezen)
+  assert.deepEqual(nietGelezen, [])
 })
 
 test('facturen: niemand uit het team of geen facturen gelezen, dan blijven de taken van nu staan', async () => {

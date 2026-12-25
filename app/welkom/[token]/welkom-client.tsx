@@ -79,7 +79,7 @@ export function Welkom({ token }: { token: string }) {
             </label>
             <p className="text-[11px] text-gray-400">Minstens 10 tekens. Een zin die je makkelijk onthoudt, werkt prima.</p>
             {fout && <p className="text-sm text-red-700" role="alert">{fout}</p>}
-            <button type="submit" disabled={bezig} className="btn-primary w-full justify-center">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Wachtwoord bewaren</button>
+            <button type="submit" disabled={bezig} className="btn-primary w-full justify-center">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}<span>Wachtwoord bewaren</span></button>
           </form>
         )}
 

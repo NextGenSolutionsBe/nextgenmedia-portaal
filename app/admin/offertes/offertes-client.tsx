@@ -60,16 +60,25 @@ function OffertesLijst({ focus, alleBedrijven }: { focus: string | null; alleBed
   const [klanten, setKlanten] = useState<KlantOptie[] | null>(null)
   const [klant, setKlant] = useState<KlantOptie | null>(null)
 
+  const beurt = useRef(0)
+  const geladen = useRef<string | null>(null)
   const laad = useCallback(async () => {
+    const nr = ++beurt.current
     // Snel laden: meteen wat dit tabblad de vorige keer zag, daarna vers.
     const url = alleBedrijven ? '/api/admin/offertes?bedrijf=alle' : '/api/admin/offertes'
     const eerder = uitGeheugen<{ offertes: Rij[] }>(url)
-    if (eerder) setRijen(eerder.offertes)
+    if (eerder) { geladen.current = url; setRijen(eerder.offertes) }
     try {
       const { ok, data } = await haalJson<{ offertes: Rij[]; error?: string }>(url)
+      if (nr !== beurt.current) return
       if (!ok) throw new Error(data.error || 'Er ging iets mis')
-      setRijen(data.offertes); setMislukt(false)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
+      geladen.current = url; setRijen(data.offertes); setMislukt(false)
+    } catch (e) {
+      if (nr !== beurt.current) return
+      toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true)
+      // De andere lijst (alle bedrijven of één) laden lukte niet: dan niet de vorige laten staan alsof ze het is.
+      if (geladen.current !== url) setRijen(null)
+    }
   }, [alleBedrijven])
   useEffect(() => { void laad() }, [laad])
   useEffect(() => {

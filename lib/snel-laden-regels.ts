@@ -41,6 +41,15 @@ export function isHerkansbaar(status: number, header: string | null | undefined)
   return status === 503 && header === '1'
 }
 
+/**
+ * Voor wie dit tabblad geopend werd (25 dec 2026). Logt iemand in een ander tabblad van dezelfde browser in
+ * met een ander account, dan reist ook dit tabblad voortaan met diens sessie: een handtekening, akkoord of
+ * mail kwam dan op de verkeerde naam. Elke schrijfactie zegt daarom wie de pagina opende, en de middleware
+ * weigert als dat iemand anders is dan wie er nu ingelogd is.
+ */
+export const WIE_HEADER = 'x-ngm-wie'
+export const WIE_FOUT = 'Je bent intussen ingelogd als iemand anders. Herlaad de pagina.'
+
 /** Kan deze vraag nog eens verstuurd worden? Niet met een stroom als inhoud (die is op). */
 export function kanOpnieuw(methode: string, inhoud: unknown, isRequestObject: boolean): boolean {
   if (isRequestObject && methode !== 'GET' && methode !== 'HEAD') return false

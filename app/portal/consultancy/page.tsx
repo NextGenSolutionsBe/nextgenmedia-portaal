@@ -41,7 +41,7 @@ export default async function PortalConsultancyPage({ searchParams }: { searchPa
           {tabs.map(([k, label, href]) => (
             <Link key={k} href={href} prefetch={false}
               className={`px-3 py-2 text-sm -mb-px border-b-2 ${tab === k ? 'border-gray-900 text-gray-900 font-medium' : 'border-transparent text-gray-500 hover:text-gray-800'}`}>
-              {label}{k === 'sparrapporten' && rapporten.length > 0 ? <span className="ml-1.5 text-xs text-gray-400">{rapporten.length}</span> : null}
+              <span>{label}</span>{k === 'sparrapporten' && rapporten.length > 0 ? <span className="ml-1.5 text-xs text-gray-400">{rapporten.length}</span> : null}
             </Link>
           ))}
         </div>

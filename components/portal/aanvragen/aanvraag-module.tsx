@@ -280,7 +280,7 @@ function NieuweAanvraag({ soort, onVerstuurd }: { soort: AanvraagSoort; onVerstu
           <div><label className={LBL} htmlFor="av-deadline">Gewenste deadline <span className="font-normal text-gray-500">(optioneel)</span></label><input id="av-deadline" type="date" min={vandaag()} className={`${INP} sm:max-w-[14rem]`} value={deadline} onChange={(e) => setDeadline(e.target.value)} /></div>
           {soort === 'consultancy' && velden.filter((v) => v.key === 'vorm').map((v) => <VeldInvoer key={v.key} v={v} waarde={antwoorden[v.key]} zet={(w) => setAntwoorden({ ...antwoorden, [v.key]: w })} />)}
           {locatieRegel !== 'geen' && (
-            <div><label className={LBL} htmlFor="av-locatie">{soort === 'consultancy' ? 'Adres' : 'Locatie'} {locatieRegel === 'verplicht' ? '*' : <span className="font-normal text-gray-500">(indien relevant)</span>}</label>
+            <div><label className={LBL} htmlFor="av-locatie"><span>{soort === 'consultancy' ? 'Adres' : 'Locatie'}</span> {locatieRegel === 'verplicht' ? '*' : <span className="font-normal text-gray-500">(indien relevant)</span>}</label>
               <input id="av-locatie" className={INP} value={locatie} maxLength={300} onChange={(e) => setLocatie(e.target.value)} placeholder="Straat en nummer, gemeente" /></div>
           )}
         </div>
@@ -338,7 +338,7 @@ function NieuweAanvraag({ soort, onVerstuurd }: { soort: AanvraagSoort; onVerstu
         {stap > 0 && <button type="button" onClick={terug} className={`btn-secondary ${knop}`}><ArrowLeft className="h-4 w-4" />Terug</button>}
         {stap < 4
           ? <button type="button" onClick={verder} className={`btn-primary ${knop}`}>{stap === 3 ? 'Nakijken' : 'Verder'}<ArrowRight className="h-4 w-4" /></button>
-          : <button type="button" onClick={verstuur} disabled={bezig || uploaden.length > 0} className={`btn-primary ${knop}`}>{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}Aanvraag versturen</button>}
+          : <button type="button" onClick={verstuur} disabled={bezig || uploaden.length > 0} className={`btn-primary ${knop}`}>{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}<span>Aanvraag versturen</span></button>}
       </div>
     </section>
   )
@@ -442,7 +442,7 @@ function AanvraagKaart({ a, onVeranderd }: { a: Aanvraag; onVeranderd: () => voi
               <a href={`/api/portal/aanvragen/${a.id}/bestand?soort=${a.soort}&offerte=1`} target="_blank" rel="noreferrer" className={`btn-secondary !py-1.5 text-xs w-fit ${knop}`}><ExternalLink className="h-3.5 w-3.5" />Offerte openen</a>
               {a.offerte.status === 'open' && !weiger && (
                 <div className="flex gap-2 flex-wrap">
-                  <button type="button" disabled={bezig} onClick={() => actie({ actie: 'offerte', besluit: 'aanvaard', offerte_verstuurd_op: a.offerte?.verstuurd_op },'Offerte aanvaard. We plannen dit in en houden je op de hoogte.')} className={`btn-primary !py-1.5 text-xs ${knop}`}>{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Offerte aanvaarden</button>
+                  <button type="button" disabled={bezig} onClick={() => actie({ actie: 'offerte', besluit: 'aanvaard', offerte_verstuurd_op: a.offerte?.verstuurd_op },'Offerte aanvaard. We plannen dit in en houden je op de hoogte.')} className={`btn-primary !py-1.5 text-xs ${knop}`}>{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}<span>Offerte aanvaarden</span></button>
                   <button type="button" disabled={bezig} onClick={() => setWeiger(true)} className={`btn-secondary !py-1.5 text-xs ${knop}`}>Weigeren</button>
                 </div>
               )}

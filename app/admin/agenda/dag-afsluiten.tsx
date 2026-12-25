@@ -100,7 +100,7 @@ export function DagAfsluiten({ boom, onSluit, onVernieuw }: { boom: BoomData; on
   return (
     <Modal titel="Dag afsluiten" breed onSluit={sluit}
       sub={items ? `${kortDag(d)} · ${nogTeDoen.length ? `nog ${nogTeDoen.length} open` : 'niets meer open'}${meetings.length ? ` · ${meetings.length} meeting${meetings.length > 1 ? 's' : ''}` : ''}` : kortDag(d)}
-      voet={<button type="button" onClick={sluit} className="btn-primary">{nogTeDoen.length ? 'Sluiten' : 'Dag afgesloten'}</button>}>
+      voet={<button type="button" onClick={sluit} className="btn-primary">{!items || nogTeDoen.length ? 'Sluiten' : 'Dag afgesloten'}</button>}>
       {!items && (mislukt ? <LaadFout klein tekst="Je dag kon even niet geladen worden." opnieuw={laad} /> : <div className="py-12 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>)}
       {items && (
         <>

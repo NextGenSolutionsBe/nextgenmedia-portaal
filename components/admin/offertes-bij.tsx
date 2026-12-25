@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Eye, Send, Loader2, Trash2, FilePlus2 } from 'lucide-react'
@@ -28,14 +28,19 @@ export function OffertesBij({ opdrachtId = null, clientId = null, klantNaam = nu
   const [mail, setMail] = useState<Rij | null>(null)
   const filter = opdrachtId ? `opdracht_id=${opdrachtId}` : clientId ? `client_id=${clientId}` : null
 
+  const geladen = useRef(false)
   const laad = useCallback(async () => {
     if (!filter) { setRijen([]); return }
     try {
       const r = await fetch(`/api/admin/offertes?${filter}`)
       const j = await r.json().catch(() => ({}))
-      setMislukt(!r.ok)
-      if (r.ok) setRijen(j.offertes ?? [])
-    } catch { setMislukt(true) }
+      if (!r.ok) throw new Error(j.error)
+      geladen.current = true; setRijen(j.offertes ?? []); setMislukt(false)
+    } catch {
+      setMislukt(true)
+      // Er staat al een lijst: zeg dat ze oud is, anders lijkt een verwijderde of verstuurde offerte onveranderd.
+      if (geladen.current) toast.error('De lijst kon niet vernieuwd worden. Herlaad de pagina.')
+    }
   }, [filter])
   useEffect(() => { void laad() }, [laad])
 

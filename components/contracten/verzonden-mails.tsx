@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Mail, Search, Loader2, X, RefreshCw, AlertTriangle } from 'lucide-react'
@@ -35,13 +35,22 @@ export function VerzondenMails({ contractId, compact }: { contractId?: string; c
   const [mislukt, setMislukt] = useState(false)
   const [q, setQ] = useState('')
   const [open, setOpen] = useState<string | null>(null)
+  // Lukt een andere zoekopdracht niet, dan blijven de mails van de vorige niet staan alsof ze erbij horen.
+  const gevraagd = useRef('')
+  const geladen = useRef<string | null>(null)
   const laad = useCallback(async (zoek = '') => {
+    gevraagd.current = zoek
     try {
       const qs = new URLSearchParams(); if (contractId) qs.set('contract_id', contractId); if (zoek) qs.set('q', zoek)
       const r = await fetch(`/api/admin/contracts/mails?${qs}`, { cache: 'no-store' })
-      const j = await r.json(); if (!r.ok) throw new Error(j.error)
-      setMails(j.mails); setMislukt(false)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
+      const j = await r.json(); if (zoek !== gevraagd.current) return
+      if (!r.ok) throw new Error(j.error)
+      geladen.current = zoek; setMails(j.mails); setMislukt(false)
+    } catch (e) {
+      if (zoek !== gevraagd.current) return
+      toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true)
+      if (geladen.current !== zoek) setMails(null)
+    }
   }, [contractId])
   useEffect(() => { laad() }, [laad])
   useEffect(() => { if (contractId) return; const t = setTimeout(() => laad(q.trim()), 300); return () => clearTimeout(t) }, [q, contractId, laad])

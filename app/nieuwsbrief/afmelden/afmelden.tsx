@@ -26,7 +26,7 @@ export function Afmelden({ email, token }: { email: string; token: string }) {
       <h1 className="text-xl font-semibold">Afmelden voor de nieuwsbrief?</h1>
       <p className="text-sm text-gray-600">We sturen geen nieuwsbrief meer naar <b>{email}</b>. Andere mails over je projecten blijven gewoon komen.</p>
       {fout && <p className="text-sm text-red-700" role="alert">{fout}</p>}
-      <button type="button" onClick={meldAf} disabled={stand === 'bezig'} className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gray-900 text-white font-semibold py-3">{stand === 'bezig' && <Loader2 className="h-4 w-4 animate-spin" />}Afmelden</button>
+      <button type="button" onClick={meldAf} disabled={stand === 'bezig'} className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gray-900 text-white font-semibold py-3">{stand === 'bezig' && <Loader2 className="h-4 w-4 animate-spin" />}<span>Afmelden</span></button>
     </>
   )
 }

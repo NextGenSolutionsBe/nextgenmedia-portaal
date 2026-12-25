@@ -15,6 +15,7 @@ import { klantWorkflow, type KlantWorkflow } from './audit'
 import { laadRapport } from './audit-server'
 import { controleerBuitenApp, controleerKeuze, gekozenTotaal, rapportMail, rapportStand, viaLabel, type RapportStand } from './verkoop-v3'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { haalBestand } from '@/lib/opslag-lezen'
 
 /**
  * Het auditrapport naar de klant (werking versie 3, fase 5): een persoonlijke
@@ -145,16 +146,24 @@ export async function registreerRapportGeopend(admin: Admin, linkId: string, dea
 // ── Tekenen ─────────────────────────────────────────────────────────────────
 
 /**
+ * Er staat al een handtekening. Wie zelf tekende (nog eens geklikt), krijgt zijn bedankje; een ander leest dat het
+ * niet zijn naam en niet zijn keuze van workflows is die vaststaat.
+ */
+function alGetekend(g: NonNullable<RapportVoorKlant['getekend']>, naam: unknown): { op: string; aantal: number; totaal: number } {
+  const gelijk = (x: unknown) => String(x ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+  if (g.via !== 'app') throw new RapportLinkFout('Dit rapport staat al als getekend. Herlaad de pagina.', 409)
+  if (gelijk(g.door) !== gelijk(naam)) throw new RapportLinkFout(`Dit rapport werd net al getekend door ${g.door ?? 'iemand anders'}. Herlaad de pagina.`, 409)
+  return { op: g.op, aantal: g.workflows.length, totaal: g.totaal }
+}
+
+/**
  * De klant tekent via de link: naam, de gekozen workflows, beide vinkjes en een
  * handtekening. Voorwaardelijk: twee keer tekenen = één handtekening.
  */
 export async function tekenRapport(admin: Admin, token: string, b: Record<string, unknown>, meta: { ip: string | null; ua: string | null }): Promise<{ op: string; aantal: number; totaal: number }> {
   const r = await rapportVanToken(admin, token)
   if (!r) throw new RapportLinkFout('Deze link werkt niet meer. Vraag een nieuwe aan.', 404)
-  if (r.deal.rapport_getekend_op) {
-    const g = r.rapport.getekend!
-    return { op: g.op, aantal: g.workflows.length, totaal: g.totaal }
-  }
+  if (r.deal.rapport_getekend_op) return alGetekend(r.rapport.getekend!, b.naam)
   const naam = controleerNaam(b.naam)
   if (!naam) throw new RapportLinkFout('Vul je voornaam en naam in.')
   const keuze = controleerKeuze(b.workflows, r.rapport.workflows.map((w) => w.id))
@@ -189,7 +198,7 @@ export async function tekenRapport(admin: Admin, token: string, b: Record<string
     const nog = await rapportVanToken(admin, token)
     const g = nog?.rapport.getekend
     if (!g) throw new RapportLinkFout(RAPPORT_AANGEPAST, 409)
-    return { op: g.op, aantal: g.workflows.length, totaal: g.totaal }
+    return alGetekend(g, b.naam)
   }
   await zetKeuze(admin, r.deal.id, keuze.workflows, r.rapport.workflows.map((w) => w.id))
   await systeem(admin, r.deal.id, `Auditrapport getekend door ${naam} in de app: ${gekozen.length} ${gekozen.length === 1 ? 'workflow' : 'workflows'} (${gekozen.map((w) => w.naam).join(', ')}), samen € ${details.totaal.toLocaleString('nl-BE')}`, naam)
@@ -275,10 +284,10 @@ export async function rapportAkkoord(admin: Admin, dealId: unknown): Promise<Rap
   }
 }
 
-/** De handtekening (png) voor de pdf met het akkoord. */
+/** De handtekening (png) voor de pdf met het akkoord. Hapert de opslag, dan een fout: geen getekend rapport zonder handtekening. */
 export async function handtekeningVan(admin: Admin, pad: string | null): Promise<Uint8Array | null> {
   if (!pad) return null
-  const { data } = await admin.storage.from(RAPPORT_BUCKET).download(pad)
+  const data = await haalBestand(admin.storage.from(RAPPORT_BUCKET).download(pad))
   return data ? new Uint8Array(await data.arrayBuffer()) : null
 }
 

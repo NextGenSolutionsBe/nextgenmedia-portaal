@@ -5,7 +5,6 @@
 import { nepDatabank } from './hulp-nepdatabank'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import Module from 'module'
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
 const C = '11111111-1111-4111-8111-111111111111'
@@ -29,6 +28,15 @@ test('in het voorbeeld gewone tekst, bij een download zoals altijd een fout voor
   assert.deepEqual([status, soort, /niet gevonden|timeout|\{/.test(String(tekst))], [400, 'text/plain; charset=utf-8', false], String(tekst))
 })
 
-test('ook op de pagina’s voor klanten geen kale "Fout"', () => {
-  for (const p of ['sign', 'offerte', 'factuur', 'rapport']) assert.match(readFileSync(`app/${p}/[token]/document/route.ts`, 'utf8'), /kon even niet geladen worden/)
+test('ook op de pagina’s voor klanten geen kale "Fout"', async () => {
+  db.fout = () => 'canceling statement due to statement timeout'
+  const stil = console.error; console.error = () => {}
+  try {
+    for (const p of ['sign', 'offerte', 'factuur', 'rapport']) {
+      const { GET: open } = require(`../app/${p}/[token]/document/route`)
+      const r: Response = await open(new NextRequest('http://x/y'), { params: { token: 't'.repeat(43) } })
+      assert.equal(r.headers.get('content-type'), 'text/plain; charset=utf-8', p)
+      assert.match(await r.text(), /kon even niet geladen worden/, p)
+    }
+  } finally { console.error = stil }
 })

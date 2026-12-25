@@ -372,7 +372,7 @@ export function ContentCalendar({
         )}
         <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${stip.className}`} style={stip.style} />
         <Icon className={`${lijst ? 'h-3.5 w-3.5' : 'h-2.5 w-2.5'} shrink-0 opacity-70`} />
-        <span className="truncate">{it.planned_time ? <span className="tabular-nums opacity-70">{it.planned_time.slice(0, 5)} </span> : null}{it.title}</span>
+        <span className="truncate">{it.planned_time ? <span className="tabular-nums opacity-70">{it.planned_time.slice(0, 5)} </span> : null}<span>{it.title}</span></span>
         </span>
         {lbls.length > 0 && (
           <span className="flex flex-wrap gap-0.5 min-w-0">
@@ -865,7 +865,7 @@ function ScriptPanel({
                         style={aan ? { backgroundColor: l.kleur, borderColor: l.kleur, color: tekstOp(l.kleur) } : undefined}
                         className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border transition-colors ${aan ? 'font-medium' : 'border-gray-200 text-gray-600 hover:border-gray-400'}`}>
                         {aan ? <Check className="h-3 w-3" /> : <span className="h-2 w-2 rounded-full" style={{ backgroundColor: l.kleur }} />}
-                        {l.naam}
+                        <span>{l.naam}</span>
                       </button>
                     )
                   })}
@@ -1063,7 +1063,7 @@ function ScriptPanel({
                 <>
                   <button disabled={busy} onClick={save} className="btn-primary flex-1">
                     {busy ? <span className="h-4 w-4 border-2 border-black/20 border-t-black rounded-full animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-                    Opslaan
+                    <span>Opslaan</span>
                   </button>
                   <button onClick={() => { setForm(item); setEditing(false) }} className="btn-secondary">
                     Annuleer
@@ -1139,7 +1139,7 @@ function ScriptPanel({
                 <div className="flex gap-2">
                   <button disabled={busy} onClick={save} className="btn-primary flex-1">
                     {busy ? <span className="h-4 w-4 border-2 border-black/20 border-t-black rounded-full animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-                    Opslaan
+                    <span>Opslaan</span>
                   </button>
                   <button onClick={() => { setForm(item); setEditing(false) }} className="btn-secondary">Annuleer</button>
                 </div>
@@ -1204,7 +1204,7 @@ function ScriptPanel({
                       }}
                       className={naar === 'published' || naar === 'ready_for_review' ? 'btn-primary text-xs flex-1' : 'btn-secondary text-xs flex-1'}>
                       {naar === 'ready_for_review' && <Send className="h-3 w-3" />}
-                      {overgangLabel(item.status, naar)}
+                      <span>{overgangLabel(item.status, naar)}</span>
                     </button>
                   ))}
                 </div>

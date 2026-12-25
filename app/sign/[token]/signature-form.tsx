@@ -127,9 +127,11 @@ export function SignatureForm({
           voorwaarden_versie: eigen?.versie ?? null,
           document_versie: documentVersie,
         }),
-      })
-      const json = await res.json()
-      if (!res.ok) throw new Error(json.error)
+      }).catch(() => null)
+      // Geen leesbaar antwoord: de handtekening kan er al staan (de server is daarna nog even bezig).
+      const json = await res?.json().catch(() => null)
+      if (!res || !json) throw new Error('We weten niet zeker of uw handtekening aankwam. Herlaad de pagina: staat er dat het contract ondertekend is, dan is alles in orde.')
+      if (!res.ok) throw new Error(json.error || 'Er is iets misgegaan. Probeer het opnieuw.')
       setSignedPdfUrl(json.signed_pdf_url ?? null)
       setDone(true)
     } catch (err) {

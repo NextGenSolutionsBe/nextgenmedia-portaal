@@ -20,7 +20,7 @@ export async function POST(req: NextRequest, { params }: { params: { token: stri
     const o = await accepteer(admin, params.token, { naam: b.naam, akkoord_voorwaarden: b.akkoord_voorwaarden, akkoord_privacy: b.akkoord_privacy, handtekening: b.handtekening, voorwaarden_versie: b.voorwaarden_versie, ip: meta.ip, ua: meta.userAgent })
     // Projecten: kaart met de groene label en de taak "contract opmaken of in gang zetten" (na het antwoord).
     if (o.status === 'geaccepteerd') waitUntil(naOfferteAkkoord(admin, o.id).catch((e) => console.warn('[offertes] na akkoord mislukt:', e instanceof Error ? e.message : e)))
-    return NextResponse.json({ ok: true, geaccepteerd_op: o.geaccepteerd_op, geaccepteerd_door: o.geaccepteerd_door })
+    return NextResponse.json({ ok: true, geaccepteerd_op: o.geaccepteerd_op, geaccepteerd_door: o.geaccepteerd_door, handtekening_op_pdf: o.handtekening_op_pdf === true })
   } catch (e) {
     if (e instanceof OfferteFout) return NextResponse.json({ error: e.publiek }, { status: e.status })
     return NextResponse.json({ error: 'Er ging iets mis. Probeer het zo opnieuw.' }, { status: 500 })

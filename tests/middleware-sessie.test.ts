@@ -69,7 +69,7 @@ async function vraag(pad: string, o: { rol?: string; staff?: object; over?: numb
 }
 const lukt = (sub: () => string) => async () => json(await sessie(sub(), 3600, 'nieuw'))
 /** De gebruiker van het volgende verzoek (voor de token die Auth teruggeeft). */
-const volgende = () => `00000000-0000-4000-8000-${String(nr).padStart(12, '0')}`
+const volgende = (over = 0) => `00000000-0000-4000-8000-${String(nr + over).padStart(12, '0')}`
 
 test('geldige sessie: rol mee, meegestuurde x-ngm-headers weg', async () => {
   const r = await vraag('/api/admin/clients', { rol: 'admin', headers: { 'x-ngm-user': 'iemand-anders', 'x-ngm-modules': '["alles"]' } })
@@ -154,6 +154,19 @@ test('schrijven mag enkel vanaf de app zelf', async () => {
   }
   assert.equal((await post({ 'sec-fetch-site': 'cross-site' }, '/api/leads/website')).status, 200, 'webhooks en formulieren van buiten blijven werken')
   assert.equal((await vraag('/api/admin/clients', { rol: 'admin', headers: { 'sec-fetch-site': 'same-site' } })).status, 200, 'lezen mag')
+})
+
+test('een tabblad dat iemand anders opende, schrijft niet onder de naam van wie er nu ingelogd is', async () => {
+  const ander = { 'x-ngm-wie': '00000000-0000-4000-8000-999999999999' }
+  for (const [pad, methode] of [['/api/admin/contracts/x/tegentekenen', 'POST'], ['/api/admin/vennoten', 'POST'], ['/api/admin/invoices/x', 'PATCH'], ['/api/admin/invoices/x', 'DELETE']] as const) {
+    const r = await vraag(pad, { rol: 'admin', methode, headers: ander })
+    assert.equal(r.status, 403, pad); assert.equal(r.tekst, 'Je bent intussen ingelogd als iemand anders. Herlaad de pagina.')
+  }
+  assert.equal((await vraag('/api/portal/tasks', { rol: 'client', methode: 'POST', headers: ander })).status, 403)
+  // Wie de pagina zelf opende, een ouder tabblad zonder de header, en gewoon lezen: zoals altijd.
+  assert.equal((await vraag('/api/admin/vennoten', { rol: 'admin', methode: 'POST', headers: { 'x-ngm-wie': volgende(1) } })).status, 200)
+  assert.equal((await vraag('/api/admin/vennoten', { rol: 'admin', methode: 'POST' })).status, 200)
+  assert.equal((await vraag('/api/admin/vennoten', { rol: 'admin', headers: ander })).status, 200)
 })
 
 test('een pad met gewone letters in procenttekens bestaat niet', async () => {

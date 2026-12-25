@@ -235,7 +235,7 @@ function NieuwItem({ datum, startStatussen, onSluit, onAangemaakt, stijl }: { da
             </fieldset>
           )}
         </div>
-        <div className="px-5 py-3 border-t border-gray-100 flex justify-end gap-2"><button type="button" onClick={onSluit} className="btn-secondary text-sm">Annuleren</button><button type="button" onClick={bewaar} disabled={bezig} className="btn-primary text-sm">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button></div>
+        <div className="px-5 py-3 border-t border-gray-100 flex justify-end gap-2"><button type="button" onClick={onSluit} className="btn-secondary text-sm">Annuleren</button><button type="button" onClick={bewaar} disabled={bezig} className="btn-primary text-sm">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}<span>Bewaren</span></button></div>
       </div>
     </div>
   )

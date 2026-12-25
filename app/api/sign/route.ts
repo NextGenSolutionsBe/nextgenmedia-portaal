@@ -1,4 +1,5 @@
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import { isOnsVeld } from '@/lib/contracten/ons-velden'
 import { randomUUID } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
@@ -52,12 +53,13 @@ async function postMetAkkoord(req: NextRequest) {
 
     // Verify token and contract status
     // Use select('*') so sign works even before field-detection migration has run
-    const { data: contract } = await admin
+    // Lukt het lezen niet, dan "probeer het opnieuw" en geen "niet gevonden": de link klopt dan gewoon.
+    const contract = rijOfFout(await admin
       .from('contracts')
       .select('*')
       .eq('id', contract_id)
       .eq('access_token', token)
-      .maybeSingle()
+      .maybeSingle())
 
     if (!contract) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     if (contract.status === 'signed' || contract.status === 'getekend') return NextResponse.json({ error: 'Contract is al ondertekend' }, { status: 400 })

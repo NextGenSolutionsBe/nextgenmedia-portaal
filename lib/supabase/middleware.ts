@@ -9,6 +9,7 @@ import { sessieStatus, sessieIdUitToken, tweedeStapActie, klantStapActie, vreemd
 import { isAuthStoring, isTijdelijkeAuthFout, verdoktPad, volgVernieuwing } from '@/lib/supabase/auth-fout'
 import { padVanAnderBedrijf } from '@/lib/bedrijven/api-bedrijf'
 import { vastBedrijf } from '@/lib/team/rollen'
+import { WIE_FOUT, WIE_HEADER } from '@/lib/snel-laden-regels'
 // Bewust uit admin-client.ts en NIET uit server.ts: die laatste gebruikt
 // React's cache(), en dat bestaat niet in de edge-runtime waar deze middleware
 // draait. Zie de toelichting in lib/supabase/admin-client.ts.
@@ -446,6 +447,12 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
     // Naar de startpagina: die kiest per rol het juiste portaal (admin, portaal,
     // Kantoor). Rechtstreeks naar /admin sturen zette niet-admins in een lus.
     return NextResponse.redirect(new URL(user ? '/' : '/login', request.url))
+  }
+
+  // Een tabblad dat iemand anders opende, schrijft nooit onder de naam van wie er nu ingelogd is (WIE_HEADER).
+  if (user && (path.startsWith('/api/admin/') || path.startsWith('/api/portal/')) && request.method !== 'GET' && request.method !== 'HEAD') {
+    const geopendVoor = request.headers.get(WIE_HEADER)
+    if (geopendVoor && geopendVoor !== user.id) return NextResponse.json({ error: WIE_FOUT, code: 'andere_gebruiker' }, { status: 403 })
   }
 
   // Admin-API's: werknemers centraal per module afschermen (de route-guards

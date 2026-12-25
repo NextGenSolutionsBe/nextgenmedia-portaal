@@ -113,7 +113,7 @@ export function PortalCms({ magVeldVerwijderen = true }: { magVeldVerwijderen?: 
             className="btn-primary text-sm disabled:opacity-40 disabled:cursor-not-allowed"
             title={pendingCount === 0 ? 'Geen wijzigingen om te publiceren' : 'Wijzigingen live zetten'}>
             {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Rocket className="h-4 w-4" />}
-            Opslaan &amp; publiceren{pendingCount > 0 ? ` (${pendingCount})` : ''}
+            <span>Opslaan &amp; publiceren{pendingCount > 0 ? ` (${pendingCount})` : ''}</span>
           </button>
         </div>
       </div>
@@ -130,7 +130,7 @@ export function PortalCms({ magVeldVerwijderen = true }: { magVeldVerwijderen?: 
       <div className="card-base p-0 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-gray-100">
           <span className="text-sm font-medium">
-            {colItems.length} item(s)
+            <span>{colItems.length} item(s)</span>
             {pendingDeletes > 0 && <span className="ml-2 text-xs font-normal text-red-500">· {pendingDeletes} verwijderd (wacht op publiceren)</span>}
           </span>
           <button onClick={() => setEditItem('new')} className="btn-secondary text-sm"><Plus className="h-4 w-4" />Nieuw item</button>
@@ -314,7 +314,7 @@ function FieldManager({ collection, magVerwijderen, onClose, onChanged }: {
               )}
               <div className="flex gap-2">
                 <button onClick={addField} disabled={busy} className="btn-primary text-sm flex-1">
-                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}Veld toevoegen
+                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}<span>Veld toevoegen</span>
                 </button>
                 <button onClick={() => setAdding(false)} className="btn-secondary text-sm">Annuleer</button>
               </div>
@@ -387,7 +387,7 @@ function ItemEditor({ collection, item, onClose, onSaved }: {
         </div>
         <div className="p-4 border-t border-gray-100 flex gap-2">
           <button onClick={save} disabled={saving || uploads > 0} className="btn-primary flex-1">
-            {saving || uploads > 0 ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Opslaan
+            {saving || uploads > 0 ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}<span>Opslaan</span>
           </button>
           <button onClick={onClose} className="btn-secondary">Annuleer</button>
         </div>
@@ -460,7 +460,7 @@ function MediaField({ field, value, onChange, inpClass, onUpload }: FieldInputPr
       <div className="flex items-center gap-2 flex-wrap">
         <label className="btn-secondary text-sm cursor-pointer">
           {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-          {value ? 'Vervangen' : (isImage ? 'Afbeelding uploaden' : 'Bestand uploaden')}
+          <span>{value ? 'Vervangen' : (isImage ? 'Afbeelding uploaden' : 'Bestand uploaden')}</span>
           <input type="file" accept={isImage ? 'image/*' : undefined} className="hidden"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f) }} />
         </label>

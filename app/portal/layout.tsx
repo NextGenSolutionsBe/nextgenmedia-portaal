@@ -81,7 +81,7 @@ export default async function PortalLayout({ children }: { children: React.React
 
   return (
     <div className="flex min-h-screen">
-      <SnelLaden />
+      <SnelLaden wie={session.userId} />
       <PortalSidebar
         companyName={client?.company_name ?? 'Klantenportaal'}
         activeServices={activeServices}

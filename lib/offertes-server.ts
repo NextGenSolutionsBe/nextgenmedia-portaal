@@ -15,6 +15,7 @@ import {
   type Offerte, type Sjabloon,
 } from '@/lib/offertes'
 import { rijOfFout } from '@/lib/leesfout'
+import { haalBestand } from '@/lib/opslag-lezen'
 
 /**
  * Offertes — serverkant. Altijd service-role, altijd na de toegangscontrole
@@ -291,7 +292,7 @@ export async function offerteVoorwaarden(admin: Admin, merk: string | null | und
   return eigenVoorwaardenVoor(merk, leesWerking(data?.value).juridisch)
 }
 
-export async function accepteer(admin: Admin, token: string, b: { naam: unknown; akkoord_voorwaarden?: unknown; akkoord_privacy?: unknown; handtekening?: unknown; voorwaarden_versie?: unknown; ip: string | null; ua: string | null }): Promise<Offerte> {
+export async function accepteer(admin: Admin, token: string, b: { naam: unknown; akkoord_voorwaarden?: unknown; akkoord_privacy?: unknown; handtekening?: unknown; voorwaarden_versie?: unknown; ip: string | null; ua: string | null }): Promise<Offerte & { handtekening_op_pdf?: boolean }> {
   const o = await offerteVanToken(admin, token)
   if (!o) throw new OfferteFout('Deze offerte bestaat niet.', 404)
   if (o.status === 'geaccepteerd') return o
@@ -337,7 +338,8 @@ export async function accepteer(admin: Admin, token: string, b: { naam: unknown;
     const tekst = `${o.klant_naam ?? 'Een klant'} accepteerde de offerte ${o.offertenummer ? `${o.offertenummer} ` : ''}"${o.titel}"${bedrag}.\n\nGeaccepteerd door: ${naam}${handtekening ? ' (met handtekening)' : ''}\nOp: ${new Date(t).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels' })}\nAkkoord met de algemene voorwaarden en de privacyverklaring.\n\nVolgende stap: het contract opmaken.`
     await sendEmail({ to: INFO, subject: `Offerte geaccepteerd: ${o.klant_naam ?? ''} – ${o.titel}`.slice(0, 180), text: buildEmailText({ bodyText: tekst, ctaText: 'Offerte openen', ctaLink: link }), html: buildEmailHtml({ bodyText: tekst, ctaText: 'Offerte openen', ctaLink: link, merk: o.merk }), idempotencyKey: `offerte-geaccepteerd-${o.id}` })
   } catch { /* melding is een extra; de acceptatie staat vast */ }
-  return na
+  // Enkel deze oproep aanvaardde, en enkel als de pdf er is: anders zegt het bedankje iets wat niet klopt.
+  return { ...na, handtekening_op_pdf: !!handtekening && !!na.getekend_pdf_pad }
 }
 
 /**
@@ -391,7 +393,7 @@ async function bewaarAkkoordPdf(admin: Admin, o: Offerte, a: { naam: string; op:
     await admin.from('offertes').update({ handtekening_pad: handtekeningPad, getekend_op: a.op }).eq('id', o.id)
   }
   const { voegAkkoordPaginaToe, zetAkkoordInBlok } = await import('@/lib/offerte-pdf')
-  const bron = await pdfVan(admin, o, true)
+  const bron = await pdfVan(admin, o, true).catch(() => null)
   // Een beschadigde pdf houdt de volgende stap niet tegen: anders komt er geen enkel document met het akkoord.
   const probeer = (p: Promise<Uint8Array | null>) => p.catch((e) => { console.warn('[offertes] akkoord op de verstuurde pdf mislukt:', o.id, e instanceof Error ? e.message : e); return null })
   let bytes = bron && o.bron === 'opgemaakt' ? await probeer(zetAkkoordInBlok(new Uint8Array(bron), { merk: o.merk, naam: a.naam, op: a.op, handtekening: a.handtekening })) : null
@@ -422,12 +424,15 @@ async function bewaarAkkoordPdf(admin: Admin, o: Offerte, a: { naam: string; op:
   return ((data ?? [])[0] ?? null) as Offerte | null
 }
 
-/** De pdf voor de publieke pagina of het team (stream, geen verlopende link). Na het akkoord: de versie met het akkoord. */
+/**
+ * De pdf voor de publieke pagina of het team (stream, geen verlopende link). Na het akkoord: de versie met het akkoord.
+ * Hapert de opslag, dan een fout: nooit stil de versie zonder akkoord aan wie al aanvaardde.
+ */
 export async function pdfVan(admin: Admin, o: Pick<Offerte, 'pdf_pad' | 'getekend_pdf_pad'>, origineel = false): Promise<Buffer | null> {
   for (const pad of [!origineel ? o.getekend_pdf_pad : null, o.pdf_pad]) {
     if (!pad) continue
-    const { data, error } = await admin.storage.from(OFFERTE_BUCKET).download(pad)
-    if (!error && data) return Buffer.from(await data.arrayBuffer())
+    const data = await haalBestand(admin.storage.from(OFFERTE_BUCKET).download(pad))
+    if (data) return Buffer.from(await data.arrayBuffer())
   }
   return null
 }

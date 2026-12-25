@@ -55,6 +55,7 @@ export function TakenBlok() {
   const [taken, setTaken] = useState<Taak[] | null>(null)
   // Nog te tekenen (regels, vesting, uitgaven, tegentekenen): afgeleid, verdwijnt vanzelf na het tekenen.
   const [teTekenen, setTeTekenen] = useState<TeTekenenItem[]>([])
+  const [tekenFout, setTekenFout] = useState(false)
   const [statusFout, setStatusFout] = useState<string | null>(null)
   const [opties, setOpties] = useState<Opties | null>(null)
   // Standaard enkel jouw taken; Iedereen of een collega via het uitklapmenu.
@@ -67,7 +68,7 @@ export function TakenBlok() {
   // Elke nieuwe lezing krijgt een nummer: een trager antwoord van de achtergrondronde
   // mag nooit over een nieuwere stand heen schrijven (bv. net afgevinkt).
   const lezing = useRef(0)
-  type Antwoord = { taken: Taak[]; statusFout: string | null; teTekenen?: TeTekenenItem[]; teVerversen?: number }
+  type Antwoord = { taken: Taak[]; statusFout: string | null; teTekenen?: TeTekenenItem[]; teTekenenFout?: boolean; teVerversen?: number }
   // Eerst meteen de laatst gekende stand, daarna op de achtergrond de taken
   // waarvan de stand al wat ouder is opnieuw in ClickUp nakijken.
   const vernieuw = useCallback(async (nr: number) => {
@@ -75,7 +76,7 @@ export function TakenBlok() {
       let j: Antwoord
       try { j = await api<Antwoord>(undefined, '?vernieuw=1') } catch { return }
       if (lezing.current !== nr) return
-      setTaken(j.taken); setStatusFout(j.statusFout); setTeTekenen(j.teTekenen ?? [])
+      setTaken(j.taken); setStatusFout(j.statusFout); setTeTekenen(j.teTekenen ?? []); setTekenFout(!!j.teTekenenFout)
       if (!j.teVerversen) return
     }
   }, [])
@@ -84,7 +85,7 @@ export function TakenBlok() {
     try {
       const j = await api<Antwoord>()
       if (lezing.current !== nr) return
-      setTaken(j.taken); setStatusFout(j.statusFout); setTeTekenen(j.teTekenen ?? []); setMislukt(false)
+      setTaken(j.taken); setStatusFout(j.statusFout); setTeTekenen(j.teTekenen ?? []); setTekenFout(!!j.teTekenenFout); setMislukt(false)
       if (j.teVerversen) void vernieuw(nr)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Taken laden mislukt'); setMislukt(true) }
   }, [vernieuw])
@@ -166,6 +167,8 @@ export function TakenBlok() {
 
       {mislukt ? <LaadFout klein opnieuw={laad} /> : taken === null || wacht ? (
         <div className="py-6 flex justify-center"><Loader2 className="h-4 w-4 animate-spin text-gray-400" /></div>
+      ) : tekenFout ? (
+        <LaadFout klein tekst="Nog niet alles wat er te tekenen is, kon geladen worden." opnieuw={laad} />
       ) : zichtbaarTekenen.length === 0 && (
         <p className="text-sm text-gray-400 py-2">{filter !== null && filter === ik ? 'Niets dat op jouw handtekening of akkoord wacht.' : 'Niets te tekenen of goed te keuren.'} Je andere taken staan in de agenda.</p>
       )}

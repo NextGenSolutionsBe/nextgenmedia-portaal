@@ -231,7 +231,8 @@ async function zichtbaarVoor(admin: Admin, woId: string, personeelId: string): P
 
 /** Wat een medewerker ziet: zijn opdrachten, zonder bedragen, zonder interne bestanden of notities. */
 export async function voorMedewerkerLijst(admin: Admin, personeelId: string) {
-  const { data: mijn } = await admin.from('werkopdracht_mensen').select('werkopdracht_id, status').eq('personeel_id', personeelId)
+  const { data: mijn, error } = await admin.from('werkopdracht_mensen').select('werkopdracht_id, status').eq('personeel_id', personeelId)
+  if (error) throw new Error(error.message) // niet te lezen is geen "geen opdrachten"
   const ids = ((mijn ?? []) as { werkopdracht_id: string; status: string }[]).map((m) => m.werkopdracht_id)
   if (!ids.length) return { opdrachten: [] }
   const { werkopdrachten } = await overzicht(admin, { ids })

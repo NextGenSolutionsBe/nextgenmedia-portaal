@@ -88,7 +88,9 @@ test('een haperende databank toont nooit een concept; vóór de migratie werkt l
   begin({ concept: true }, eerste('timeout'))
   assert.equal(await post({ actie: 'gelezen', id: ID }), 400)
   begin({ concept: true }, eerste('timeout'))
-  assert.deepEqual((await get('')).body.instructies, [])
+  // Een fout met een knop om opnieuw te proberen, geen lege lijst die op "nog geen werkinstructies" lijkt.
+  const lijst = await get('')
+  assert.deepEqual([lijst.status, lijst.body.instructies, !!lijst.body.error], [400, undefined, true])
   begin({ concept: undefined }, eerste('column werkinstructies.concept does not exist'))
   assert.equal((await get(`versies=${ID}`)).body.versies.length, 1)
   begin({ concept: undefined }, eerste('column werkinstructies.concept does not exist'))

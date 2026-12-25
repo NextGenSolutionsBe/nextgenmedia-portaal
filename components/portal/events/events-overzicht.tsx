@@ -88,7 +88,7 @@ export function EventsOverzicht({ events }: { events: PortaalEvent[] }) {
             {uitgelicht.samenvatting && <p className="text-sm sm:text-base text-white/80 max-w-xl line-clamp-2">{uitgelicht.samenvatting}</p>}
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-white/80">
               <span className="inline-flex items-center gap-1.5"><CalendarDays className="h-4 w-4" />{hoofdletter(dagLang(uitgelicht.start_op))} · {uurKort(uitgelicht.start_op)}</span>
-              <span className="inline-flex items-center gap-1.5">{uitgelicht.vorm === 'online' ? <Monitor className="h-4 w-4" /> : <MapPin className="h-4 w-4" />}{plaatsKort(uitgelicht)}</span>
+              <span className="inline-flex items-center gap-1.5">{uitgelicht.vorm === 'online' ? <Monitor className="h-4 w-4" /> : <MapPin className="h-4 w-4" />}<span>{plaatsKort(uitgelicht)}</span></span>
             </div>
             <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
               <AftelBlokken start={uitgelicht.start_op} einde={uitgelicht.einde_op} licht />

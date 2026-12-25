@@ -60,9 +60,10 @@ export async function GET(req: NextRequest) {
     const live = req.nextUrl.searchParams.get('vernieuw') === '1'
     // Nog te tekenen (regels, vesting, uitgaven, tegentekenen): enkel voor de zaakvoerders.
     const isAdmin = !!(await requireAdmin())
+    const nietGelezen: string[] = []
     const [{ taken: alleTaken, statusFout, teVerversen }, teTekenen, weergave, vast, magKaarten] = await Promise.all([
       takenOverzicht(admin, { live }),
-      isAdmin ? teTekenenOverzicht(admin) : Promise.resolve([]),
+      isAdmin ? teTekenenOverzicht(admin, nietGelezen) : Promise.resolve([]),
       leesBedrijfFilter(user.id).catch(() => 'alles' as const),
       isAdmin ? null : vastVoor(user.id),
       isAdmin ? true : magIk('opdrachten', 'bekijken').then((p) => !!p),
@@ -77,7 +78,7 @@ export async function GET(req: NextRequest) {
     })
     // Een tegenteken-taak staat al in "Nog te tekenen": niet dubbel tonen.
     const tegenSleutels = new Set(teTekenen.flatMap((t) => (t.soort === 'tegentekenen' ? (t.lijst ?? []).map((c) => tegentekenSleutel(c.id)) : [])))
-    return NextResponse.json({ taken: taken.filter((t) => !t.aanvraag_sleutel || !tegenSleutels.has(t.aanvraag_sleutel)), statusFout, teTekenen, teVerversen })
+    return NextResponse.json({ taken: taken.filter((t) => !t.aanvraag_sleutel || !tegenSleutels.has(t.aanvraag_sleutel)), statusFout, teTekenen, teTekenenFout: nietGelezen.length > 0, teVerversen })
   } catch (e) { return fout(e, 'taken.GET') }
 }
 

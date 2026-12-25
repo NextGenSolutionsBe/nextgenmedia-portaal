@@ -64,8 +64,8 @@ export function DocumentTekenen({ token, titel, moetTekenen, velden = [], zone, 
       <div>
         <h1 className="text-xl sm:text-2xl font-semibold break-words">{titel}</h1>
         <p className="text-sm text-gray-500 mt-1">
-          {onsGetekend ? `Ondertekend door ${onsGetekend.door ?? 'NextGenMedia'} namens NextGenMedia op ${dag(onsGetekend.op)}.` : 'Van NextGenMedia.'}
-          {getekend ? ` Door jou ondertekend${getekend.naam ? ` als ${getekend.naam}` : ''} op ${dag(getekend.op)}.` : ''}
+          {(onsGetekend ? `Ondertekend door ${onsGetekend.door ?? 'NextGenMedia'} namens NextGenMedia op ${dag(onsGetekend.op)}.` : 'Van NextGenMedia.')
+            + (getekend ? ` Door jou ondertekend${getekend.naam ? ` als ${getekend.naam}` : ''} op ${dag(getekend.op)}.` : '')}
         </p>
       </div>
 

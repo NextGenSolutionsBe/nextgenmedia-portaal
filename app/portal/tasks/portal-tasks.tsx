@@ -76,7 +76,7 @@ export function PortalTasks({ initialTasks, canComplete = true }: { initialTasks
               <div className="mt-3 flex items-center gap-2 flex-wrap">
                 {canComplete && (
                   <button onClick={() => complete(t.id)} disabled={busy === t.id} className="btn-primary text-xs">
-                    {busy === t.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}Markeer als voltooid
+                    {busy === t.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}<span>Markeer als voltooid</span>
                   </button>
                 )}
                 {noteFor === t.id ? null : (

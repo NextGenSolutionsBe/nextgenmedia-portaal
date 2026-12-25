@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react'
 import { usePathname } from 'next/navigation'
-import { installeer, begin, voorladenVoorLink } from '@/lib/snel-laden'
+import { installeer, begin, voorladenVoorLink, zetGeopendVoor } from '@/lib/snel-laden'
 
 // Zo vroeg mogelijk: zodra dit stukje JavaScript geladen is, nog vóór React de
 // pagina tot leven wekt. Zo vangt het ook de allereerste vragen van de pagina op.
@@ -11,10 +11,13 @@ if (typeof window !== 'undefined') installeer()
 /**
  * Snel laden (zie lib/snel-laden.ts): leert per pagina welke gegevens ze vraagt
  * en haalt die al op bij een klik of als de muis even op een link blijft.
+ * `wie` = voor wie de pagina geopend werd: gaat mee met elke schrijfactie (WIE_HEADER).
  * Toont niets.
  */
-export function SnelLaden() {
+export function SnelLaden({ wie }: { wie: string }) {
   const pad = usePathname()
+
+  useEffect(() => { zetGeopendVoor(wie); return () => zetGeopendVoor(null) }, [wie])
 
   useEffect(() => { begin(pad + window.location.search) }, [pad])
 

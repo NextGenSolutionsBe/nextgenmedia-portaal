@@ -15,15 +15,15 @@ type Admin = ReturnType<typeof createAdminSupabaseClient>
 
 const meervoud = (n: number, een: string, meer: string) => `${n} ${n === 1 ? een : meer}`
 
-async function veilig<T>(naam: string, f: () => Promise<T>, leeg: T): Promise<T> {
-  try { return await f() } catch (e) { console.warn(`[te-tekenen] ${naam}:`, e instanceof Error ? e.message : e); return leeg }
-}
-
 /**
  * Alles wat nog op een handtekening (of akkoord) van iemand van ons wacht, als
- * taken voor het Command Center. Elk deel apart: lukt er één niet, dan tonen we de rest.
+ * taken voor het Command Center. Elk deel apart: lukt er één niet, dan tonen we de rest
+ * en komt dat deel in `nietGelezen`. Zo staat er nooit "niets te tekenen" terwijl er een contract wacht.
  */
-export async function teTekenenOverzicht(admin: Admin): Promise<TeTekenenItem[]> {
+export async function teTekenenOverzicht(admin: Admin, nietGelezen: string[] = []): Promise<TeTekenenItem[]> {
+  async function veilig<T>(naam: string, f: () => Promise<T>, leeg: T): Promise<T> {
+    try { return await f() } catch (e) { console.warn(`[te-tekenen] ${naam}:`, e instanceof Error ? e.message : e); nietGelezen.push(naam); return leeg }
+  }
   const { data: rij } = await admin.from('app_settings').select('value').eq('key', VENNOTEN_SLEUTEL).maybeSingle()
   const inst = leesVennoten((rij as { value?: unknown } | null)?.value)
   const wie = (k: Vennoot) => voornaam(inst[k].naam) || k.charAt(0).toUpperCase() + k.slice(1)

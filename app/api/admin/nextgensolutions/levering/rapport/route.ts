@@ -14,6 +14,7 @@ import { maakRapportPdf } from '@/lib/ngs/rapport-pdf'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { auditControle } from '@/lib/team/nakijken-server'
 import { akkoordVoorPdf } from '@/lib/ngs/rapport-link-server'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -41,7 +42,7 @@ export async function GET(req: NextRequest) {
     if (sp.get('audits')) return NextResponse.json({ audits: await auditLijst(admin) }, { headers: { 'Cache-Control': 'no-store' } })
     const pdfVan = sp.get('pdf')
     if (pdfVan) {
-      const [r, { data: b }, inst, { data: g }] = await Promise.all([
+      const [r, { data: b }, inst, deal] = await Promise.all([
         laadRapport(admin, pdfVan),
         admin.from('bedrijven').select('handelsnaam, naam').eq('slug', 'nextgensolutions').maybeSingle(),
         leesInstellingen(),
@@ -49,7 +50,8 @@ export async function GET(req: NextRequest) {
       ])
       // Getekend (werking versie 3): het akkoord met de gekozen workflows en de handtekening achteraan.
       const kv = r.workflows.map((w) => ({ ...klantWorkflow(w, r.processen, r.prijzen), id: w.id, gekozen: null }))
-      const akkoord = g ? await akkoordVoorPdf(admin, g as never, kv).catch(() => null) : null
+      const g = rijOfFout(deal)
+      const akkoord = g ? await akkoordVoorPdf(admin, g as never, kv) : null
       const handels = (b as { handelsnaam?: string | null; naam?: string | null } | null)?.handelsnaam || 'NextGenSolutions'
       const bytes = await maakRapportPdf({
         klant: r.deal.bedrijf,

@@ -45,7 +45,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   return (
     <div className="flex min-h-screen">
       {/* Eerst: zo vangt het de eerste vragen van de pagina op (zie lib/snel-laden.ts). */}
-      <SnelLaden />
+      <SnelLaden wie={ik.userId} />
       <Toaster richColors position="top-right" />
       <AdminSidebar
         allowedModules={allowedModules}

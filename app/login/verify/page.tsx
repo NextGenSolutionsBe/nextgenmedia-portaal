@@ -155,7 +155,7 @@ function VerifyForm() {
           {codes.map((c) => <li key={c} className="font-mono text-xs sm:text-sm tracking-wider bg-gray-50 border border-gray-200 rounded-lg px-2 py-1.5 text-center">{c}</li>)}
         </ul>
         <div className="flex gap-2">
-          <button type="button" className="btn-secondary flex-1 justify-center" onClick={() => navigator.clipboard.writeText(tekst).then(() => setGekopieerd(true))}>{gekopieerd ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}{gekopieerd ? 'Gekopieerd' : 'Kopiëren'}</button>
+          <button type="button" className="btn-secondary flex-1 justify-center" onClick={() => navigator.clipboard.writeText(tekst).then(() => setGekopieerd(true))}>{gekopieerd ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}<span>{gekopieerd ? 'Gekopieerd' : 'Kopiëren'}</span></button>
           <button type="button" className="btn-secondary flex-1 justify-center" onClick={() => {
             const url = URL.createObjectURL(new Blob([tekst], { type: 'text/plain' }))
             const a = document.createElement('a'); a.href = url; a.download = 'nextgen-herstelcodes.txt'; a.click(); URL.revokeObjectURL(url)
@@ -194,7 +194,7 @@ function VerifyForm() {
         {foutBlok}
         <button type="submit" disabled={bezig || code.length !== 6 || !qr}
           className="w-full flex items-center justify-center gap-2 py-2.5 bg-gray-900 text-white font-medium rounded-md hover:bg-gray-800 transition-colors disabled:opacity-60 text-sm">
-          {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : null}Bevestigen
+          {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : null}<span>Bevestigen</span>
         </button>
         <div className="flex items-center justify-between text-xs">
           <button type="button" onClick={() => { setCode(''); startKoppelen() }} disabled={bezig} className="text-gray-500 hover:text-black">Nieuwe QR-code</button>
@@ -227,12 +227,12 @@ function VerifyForm() {
       {foutBlok}
       <button type="submit" disabled={bezig || (herstel ? herstelcode.replace(/[\s-]/g, '').length < 12 : code.length !== 6)}
         className="w-full flex items-center justify-center gap-2 py-2.5 bg-gray-900 text-white font-medium rounded-md hover:bg-gray-800 transition-colors disabled:opacity-60 text-sm">
-        {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : null}Bevestigen
+        {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : null}<span>Bevestigen</span>
       </button>
       <div className="flex items-center justify-between gap-2 text-xs">
         <button type="button" onClick={() => { setHerstel((h) => !h); setError(null); setCode(''); setHerstelcode('') }} className="text-gray-500 hover:text-black flex items-center gap-1">
           {herstel ? <Smartphone className="h-3 w-3" /> : <KeyRound className="h-3 w-3" />}
-          {herstel ? 'Code uit de app gebruiken' : 'Telefoon niet bij de hand? Herstelcode'}
+          <span>{herstel ? 'Code uit de app gebruiken' : 'Telefoon niet bij de hand? Herstelcode'}</span>
         </button>
         {annuleren}
       </div>

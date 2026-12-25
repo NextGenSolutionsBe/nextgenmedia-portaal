@@ -86,7 +86,8 @@ export function RapportAkkoord({ token, contact, klant, workflows, voorwaarden: 
           </li>
         ))}
       </ul>
-      <p className="text-sm font-semibold">Samen {euro(totaal)} excl. btw</p>
+      {/* Eén tekst per element: op een vertaalde pagina werkt React losse stukken tekst niet meer bij, en dan stond er een oud bedrag. */}
+      <p className="text-sm font-semibold">{`Samen ${euro(totaal)} excl. btw`}</p>
 
       <div>
         <label className="block text-xs font-medium text-[#5E5E5E] mb-1" htmlFor="rapport-naam">Voornaam en naam</label>
@@ -120,7 +121,7 @@ export function RapportAkkoord({ token, contact, klant, workflows, voorwaarden: 
       </div>
       {fout && <p className="text-sm text-red-700" role="alert">{fout}</p>}
       <button type="button" onClick={teken} disabled={bezig} className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3.5 text-base font-semibold text-white disabled:opacity-60" style={{ background: NGS.blauw }}>
-        {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}<span>Ja, ik teken voor {kies.size === 1 ? 'deze workflow' : `deze ${kies.size} workflows`}</span>
+        {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}<span>{`Ja, ik teken voor ${kies.size === 1 ? 'deze workflow' : `deze ${kies.size} workflows`}`}</span>
       </button>
     </section>
   )

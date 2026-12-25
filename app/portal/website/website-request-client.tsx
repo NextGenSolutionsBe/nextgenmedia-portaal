@@ -252,7 +252,7 @@ export function WebsiteRequestClient({
               <div className="flex gap-2 pt-1">
                 <button type="submit" disabled={loading} className="btn-primary flex-1">
                   {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-                  Aanvraag versturen
+                  <span>Aanvraag versturen</span>
                 </button>
                 <button type="button" onClick={() => setShowForm(false)} className="btn-secondary">Annuleer</button>
               </div>
@@ -302,7 +302,7 @@ export function WebsiteRequestClient({
               <div className="flex gap-2 pt-1">
                 <button type="submit" disabled={editLoading} className="btn-primary flex-1">
                   {editLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}
-                  Opslaan
+                  <span>Opslaan</span>
                 </button>
                 <button type="button" onClick={() => setEditing(null)} className="btn-secondary">Annuleer</button>
               </div>

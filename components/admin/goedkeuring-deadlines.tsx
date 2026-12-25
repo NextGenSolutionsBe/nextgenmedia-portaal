@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Hourglass, Plus, Loader2, Pencil, Trash2, X, Check, CheckCheck } from 'lucide-react'
 import { MailComposer } from '@/components/admin/mail-composer'
@@ -53,14 +53,20 @@ export function GoedkeuringDeadlines({ clientId, onKiesKlant, vernieuw = 0, clie
   const [keurt, setKeurt] = useState<string | null>(null)
   const vandaag = vandaagBrussel()
 
+  // Een andere klant is een andere lijst: die begint leeg, en een trager antwoord van de vorige klant telt niet meer.
+  // Anders keur je hier de deadlines van een andere klant goed, of haal je ze weg.
+  const lijstVan = tab === 'klant' && clientId ? clientId : ''
+  const beurt = useRef(0)
   const laad = useCallback(async () => {
+    const nr = ++beurt.current
     try {
-      const q = tab === 'klant' && clientId ? `?client_id=${clientId}` : ''
-      const r = await fetch(`/api/admin/social-content/deadlines${q}`, { cache: 'no-store' })
-      const j = await r.json(); if (!r.ok) throw new Error(j.error)
+      const r = await fetch(`/api/admin/social-content/deadlines${lijstVan ? `?client_id=${lijstVan}` : ''}`, { cache: 'no-store' })
+      const j = await r.json(); if (nr !== beurt.current) return
+      if (!r.ok) throw new Error(j.error)
       setRijen(j.deadlines ?? []); setMislukt(false)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
-  }, [tab, clientId])
+    } catch (e) { if (nr !== beurt.current) return; toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
+  }, [lijstVan])
+  useEffect(() => { setRijen(null); setMislukt(false) }, [lijstVan])
   useEffect(() => { laad() }, [laad, vernieuw])
   useEffect(() => { if (!clientId && tab === 'klant') setTab('alle') }, [clientId, tab])
 

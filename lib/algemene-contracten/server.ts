@@ -19,6 +19,7 @@ import {
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { inBlokken } from '@/lib/alle-rijen'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { haalBestand } from '@/lib/opslag-lezen'
 
 /**
  * Algemene contracten, de serverkant (regels in ./model.ts). Enkel de
@@ -494,11 +495,11 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
   // Bijlage: de huidige versie (met alle handtekeningen), als ze klein genoeg is.
   let bijlage: { filename: string; content: string; contentType: string } | null = null
   if (b.bijlage !== false) {
-    const { data: f } = await admin.storage.from(AC_BUCKET).download(c.huidig_pad ?? c.bestand_pad)
-    if (f) {
-      const buf = Buffer.from(await f.arrayBuffer())
-      if (buf.length <= MAX_BIJLAGE) bijlage = { filename: downloadNaam(c), content: buf.toString('base64'), contentType: 'application/pdf' }
-    }
+    // Hapert de opslag, dan een fout: geen mail over een bijlage die er niet bij zit.
+    const f = await haalBestand(admin.storage.from(AC_BUCKET).download(c.huidig_pad ?? c.bestand_pad))
+    if (!f) throw new AcFout('De PDF werd niet gevonden in de opslag. Er is niets verstuurd.', 500)
+    const buf = Buffer.from(await f.arrayBuffer())
+    if (buf.length <= MAX_BIJLAGE) bijlage = { filename: downloadNaam(c), content: buf.toString('base64'), contentType: 'application/pdf' }
   }
   const t = () => new Date().toISOString()
   const log = await logPoging(admin, mislukt, {

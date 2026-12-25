@@ -10,6 +10,7 @@ import { klantenVanBedrijf, magKaartZien, magKlantKoppelen, magMeetingZien } fro
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { eigenaarVanDomein } from '@/lib/werking/instellingen'
 import { zoneNaarIso } from '@/lib/meetings/model'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import {
   SleutelIndex, sleutelsVan, sleutelKolommen, dubbelTekst, standTekst, alGebeld, sorteerDubbels, telefoonNummers, mailSleutel, telSleutel, webSleutel, naamSleutel,
   isBelBedrijf, brusselDag, UITKOMST_LABEL, zonderNagekeken, statVenster, statJaren, statMaanden, periodeNaam, klokSeconden, STAT_START,
@@ -343,7 +344,8 @@ export async function laadLeadVoorFocus(admin: Admin, id: string, vast: string |
 }
 
 export async function notitiesVan(admin: Admin, leadId: string) {
-  const { data } = await admin.from('abm_notities').select('id, soort, uitkomst, tekst, door, created_at').eq('abm_id', leadId).order('created_at', { ascending: false }).limit(200)
+  const { data, error } = await admin.from('abm_notities').select('id, soort, uitkomst, tekst, door, created_at').eq('abm_id', leadId).order('created_at', { ascending: false }).limit(200)
+  stopBijLeesfout({ error }) // anders staat er "nog niet gebeld" en belt iemand opnieuw
   return (data ?? []) as { id: string; soort: string; uitkomst: string | null; tekst: string | null; door: string | null; created_at: string }[]
 }
 

@@ -121,7 +121,7 @@ export function PubliekFormulier({ token, titel, beschrijving, velden, instellin
           <div className="mt-6 flex flex-col sm:flex-row sm:items-center gap-3">
             <button type="submit" disabled={bezig || uploads > 0} className="btn-primary w-full sm:w-auto px-6 py-3 text-base">
               {bezig || uploads > 0 ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-              {uploads > 0 ? 'Bestanden uploaden…' : instellingen.knop_tekst}
+              <span>{uploads > 0 ? 'Bestanden uploaden…' : instellingen.knop_tekst}</span>
             </button>
             <p className="text-xs text-gray-400">Je gegevens worden enkel gebruikt om je aanvraag op te volgen.</p>
           </div>

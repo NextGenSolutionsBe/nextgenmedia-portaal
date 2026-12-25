@@ -133,11 +133,12 @@ export default async function SignContractPage({ params }: { params: { token: st
   let contactEmail: string | null = null
 
   if (contract.client_id) {
-    const { data: clientRow } = await admin
+    // Lukt dit niet, dan zegt de pagina dat ze even niet laadt: anders vraagt ze "Wie tekent?" terwijl de naam op het contract al vastligt.
+    const clientRow = rijOfFout(await admin
       .from('clients')
       .select('company_name, contact_name, email')
       .eq('id', contract.client_id)
-      .maybeSingle()
+      .maybeSingle())
     companyName = clientRow?.company_name ?? null
     contactName = clientRow?.contact_name ?? null
     contactEmail = clientRow?.email ?? null

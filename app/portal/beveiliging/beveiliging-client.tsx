@@ -156,7 +156,7 @@ function Instellen({ setup, email, onAnnuleer, onKlaar }: { setup: Setup; email:
       </div>
       {fout && <div role="alert" className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{fout}</div>}
       <div className="flex gap-2 flex-wrap">
-        <button type="submit" disabled={bezig || code.length !== 6} className="btn-primary">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bevestigen</button>
+        <button type="submit" disabled={bezig || code.length !== 6} className="btn-primary">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}<span>Bevestigen</span></button>
         <button type="button" onClick={onAnnuleer} disabled={bezig} className="btn-secondary">Annuleren</button>
       </div>
       <p className="text-[11px] text-gray-400">{setup.opnieuw ? 'De nieuwe app' : 'Tweestapsverificatie'} wordt pas actief nadat deze code klopt. De QR-code is 15 minuten geldig.</p>
@@ -257,7 +257,7 @@ function Herbevestig({ soort, onSluit, onKlaar }: { soort: Actie; onSluit: () =>
         <div className="flex gap-2 justify-end flex-wrap">
           <button type="button" onClick={onSluit} disabled={bezig} className="btn-secondary">Annuleren</button>
           <button type="submit" disabled={bezig || !klaar} className={soort === 'uit' ? 'btn-danger' : 'btn-primary'}>
-            {bezig && <Loader2 className="h-4 w-4 animate-spin" />}{soort === 'aan' ? 'Verder' : soort === 'uit' ? 'Uitschakelen' : soort === 'herstel' ? 'Nieuwe codes maken' : 'Verder'}
+            {bezig && <Loader2 className="h-4 w-4 animate-spin" />}<span>{soort === 'aan' ? 'Verder' : soort === 'uit' ? 'Uitschakelen' : soort === 'herstel' ? 'Nieuwe codes maken' : 'Verder'}</span>
           </button>
         </div>
       </form>
@@ -297,7 +297,7 @@ function WachtwoordKaart() {
             <div><label htmlFor="ww-nieuw2" className="block text-xs font-medium text-gray-600 mb-1">Nieuw wachtwoord, nog een keer</label><input id="ww-nieuw2" type="password" autoComplete="new-password" className={INP} value={n2} onChange={(e) => setN2(e.target.value)} /></div>
             <p className="text-[11px] text-gray-400">Minstens 10 tekens.</p>
             {fout && <div role="alert" className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{fout}</div>}
-            <div className="flex gap-2 justify-end"><button type="button" onClick={sluit} disabled={bezig} className="btn-secondary">Annuleren</button><button type="submit" disabled={bezig || !huidig || !n1} className="btn-primary">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button></div>
+            <div className="flex gap-2 justify-end"><button type="button" onClick={sluit} disabled={bezig} className="btn-secondary">Annuleren</button><button type="submit" disabled={bezig || !huidig || !n1} className="btn-primary">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}<span>Bewaren</span></button></div>
           </form>
         </Dialoog>
       )}
