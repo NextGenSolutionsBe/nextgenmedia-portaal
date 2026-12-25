@@ -3,7 +3,8 @@ import { revalidatePath } from 'next/cache'
 import { requireStaff, createAdminSupabaseClient } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { leesProfiel, controleerWachtwoord, geldigEmail, wachtwoordFout } from '@/lib/account-server'
+import { leesProfiel, geldigEmail, wachtwoordFout } from '@/lib/account-server'
+import { wachtwoordMetLimiet } from '@/lib/twofa/server'
 
 export const dynamic = 'force-dynamic'
 
@@ -40,7 +41,9 @@ export async function PATCH(req: NextRequest) {
     if (actie === 'email' || actie === 'wachtwoord') {
       const huidig = String(b.huidigWachtwoord ?? '')
       if (!huidig) return NextResponse.json({ error: 'Vul je huidige wachtwoord in.' }, { status: 400 })
-      if (!(await controleerWachtwoord(user.email ?? '', huidig))) return NextResponse.json({ error: 'Je huidige wachtwoord klopt niet.' }, { status: 400 })
+      const ww = await wachtwoordMetLimiet(user.id, user.email, huidig)
+      if (ww === 'te_veel') return NextResponse.json({ error: 'Te veel pogingen. Probeer het over een kwartier opnieuw.' }, { status: 429 })
+      if (ww === 'fout') return NextResponse.json({ error: 'Je huidige wachtwoord klopt niet.' }, { status: 400 })
 
       if (actie === 'email') {
         const nieuw = String(b.email ?? '').trim().toLowerCase()

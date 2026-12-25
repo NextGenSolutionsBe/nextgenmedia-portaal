@@ -118,6 +118,8 @@ export function WebsiteRequestClient({
       setForm({ title: '', description: '', kind: 'text' })
       setImages([])
       setShowForm(false)
+      const niet = Array.isArray(json.nietOpgeladen) ? json.nietOpgeladen as string[] : []
+      if (niet.length > 0) alert(`Je aanvraag is verstuurd, maar deze bestanden konden niet mee: ${niet.join(', ')}. Toegestaan: jpg, png, gif en webp.`)
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Fout')
     } finally {
@@ -237,7 +239,7 @@ export function WebsiteRequestClient({
                   <label className={lbl}>Afbeeldingen uploaden</label>
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/jpeg,image/png,image/gif,image/webp"
                     multiple
                     onChange={(e) => setImages(Array.from(e.target.files ?? []))}
                     className="block text-sm text-gray-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-sm file:font-medium file:bg-gray-900 file:text-white hover:file:bg-gray-800"

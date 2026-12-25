@@ -3,7 +3,7 @@ import { createAdminSupabaseClient, insertResilient, signedUrlMap } from '@/lib/
 import { requirePortalPermission, logPortalAction } from '@/lib/portal-auth'
 import { safeMessage } from '@/lib/api-error'
 import {
-  BUCKET, MAX_BYTES, mimeToegestaan, padHoortBij, schooneNaam, typeVanBestand,
+  BUCKET, MAX_BYTES, mimeToegestaan, isUploadPad, schooneNaam, typeVanBestand,
 } from '@/lib/client-uploads'
 
 export const dynamic = 'force-dynamic'
@@ -102,7 +102,7 @@ export async function POST(req: NextRequest) {
     if (!titel) return NextResponse.json({ error: 'Geef een titel op.' }, { status: 400 })
     // Het pad moet met het eigen client_id beginnen — anders wijst het naar het
     // materiaal van een andere klant.
-    if (!padHoortBij(pad, g.session.clientId)) {
+    if (!isUploadPad(pad, g.session.clientId)) {
       return NextResponse.json({ error: 'Dit bestandspad hoort niet bij deze klant.' }, { status: 400 })
     }
     if (!mimeToegestaan(mime)) {
@@ -111,12 +111,22 @@ export async function POST(req: NextRequest) {
 
     const admin = createAdminSupabaseClient()
 
+    // Eén bestand = één rij. Staat dit pad er al (bij welke klant ook: een upload kan verhuisd
+    // zijn), dan stoppen we vóór er iets in de opslag gebeurt. Anders kan een herhaalde
+    // bevestiging een bestand weggooien dat al verwerkt is.
+    const { data: bekend, error: bekendFout } = await admin.from('client_uploads').select('id').eq('bestandspad', pad).limit(1)
+    if (bekendFout) {
+      if (MIST.test(bekendFout.message)) return NextResponse.json({ error: HINT }, { status: 503 })
+      throw new Error(bekendFout.message)
+    }
+    if (bekend?.length) return NextResponse.json({ error: 'Dit bestand is al toegevoegd.' }, { status: 409 })
+
     // Staat het bestand er echt, en hoe groot is het? Op de opgegeven grootte
     // vertrouwen zou betekenen dat iemand een rij kan aanmaken zonder bestand.
     const map = pad.slice(0, pad.lastIndexOf('/'))
     const naam = pad.slice(pad.lastIndexOf('/') + 1)
-    const { data: gevonden } = await admin.storage.from(BUCKET).list(map, { search: naam, limit: 1 })
-    const bestand = (gevonden ?? [])[0]
+    const { data: gevonden } = await admin.storage.from(BUCKET).list(map, { search: naam, limit: 5 })
+    const bestand = (gevonden ?? []).find((f) => f.name === naam)
     if (!bestand) {
       return NextResponse.json({ error: 'Het bestand is niet aangekomen. Probeer de upload opnieuw.' }, { status: 400 })
     }

@@ -24,7 +24,7 @@ export async function GET(req: NextRequest) {
     const shootParam = req.nextUrl.searchParams.get('shoot')
     if (shootParam && !UUID.test(shootParam)) return NextResponse.json({ error: 'Ongeldig shoot-id' }, { status: 400 })
 
-    const data = await laadShootDocumentData(admin, clientId, shootParam)
+    const data = await laadShootDocumentData(admin, clientId, shootParam, true)
     if (data.leeg) {
       if (data.reden === 'geen_klant' || data.reden === 'geen_shoot') return NextResponse.json({ error: 'Shoot niet gevonden' }, { status: 404 })
       return NextResponse.json({ error: LEEG_MELDING }, { status: 409 })

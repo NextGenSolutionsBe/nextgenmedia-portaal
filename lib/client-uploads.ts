@@ -179,6 +179,13 @@ export function padHoortBij(pad: unknown, clientId: string): boolean {
   return padOnder(pad, `${clientId}/`)
 }
 
+const UPLOAD_NAAM = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]{1,5}$/
+
+/** Een pad zoals bouwPad het maakt: de map van de klant en een uuid. Enkel zo'n pad kan een verse upload zijn. */
+export function isUploadPad(pad: unknown, clientId: string): pad is string {
+  return padHoortBij(pad, clientId) && UPLOAD_NAAM.test((pad as string).slice(clientId.length + 1))
+}
+
 /** Hoe een map heet die er (nog) niet is. Eén plek, zodat portaal en admin
  *  hetzelfde woord gebruiken. */
 export const LOSSE_BESTANDEN = 'Losse bestanden'

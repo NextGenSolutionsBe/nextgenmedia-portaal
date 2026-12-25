@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { Lightbulb } from 'lucide-react'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalView } from '@/lib/portal-auth'
+import { MODULE_IMPLEMENTED } from '@/lib/portal-permissions'
 import { AanvraagModule } from '@/components/portal/aanvragen/aanvraag-module'
 import { Sparrapporten } from '@/components/portal/sparrapporten'
 import { portaalRapporten } from '@/lib/sparrapport/server'
@@ -16,11 +17,12 @@ import { portaalRapporten } from '@/lib/sparrapport/server'
  * uurtarief in de app.
  */
 export default async function PortalConsultancyPage({ searchParams }: { searchParams?: { tab?: string; rapport?: string } }) {
-  const session = await requirePortalView('consultancy')
-  const rapporten = await portaalRapporten(createAdminSupabaseClient(), session.clientId).catch(() => [])
   const tab = searchParams?.tab === 'sparrapporten' ? 'sparrapporten' : 'aanvragen'
+  // Aanvragen staat uit, maar de link uit de mail met een sparrapport moet blijven werken.
+  const session = await requirePortalView('consultancy', { ookVerborgen: tab === 'sparrapporten' })
+  const rapporten = await portaalRapporten(createAdminSupabaseClient(), session.clientId).catch(() => [])
   // De tab verschijnt zodra er een rapport is (of als de link uit de mail ernaar wijst).
-  const metTabs = rapporten.length > 0 || tab === 'sparrapporten'
+  const metTabs = MODULE_IMPLEMENTED.consultancy && (rapporten.length > 0 || tab === 'sparrapporten')
   const tabs: [typeof tab, string, string][] = [['aanvragen', 'Aanvragen', '/portal/consultancy'], ['sparrapporten', 'Sparrapporten', '/portal/consultancy?tab=sparrapporten']]
   return (
     <div className="space-y-6 animate-fade-in">
