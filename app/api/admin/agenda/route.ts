@@ -959,7 +959,8 @@ async function mailActie(c: Ctx, actie: string, b: Record<string, unknown>) {
   const { velden, toegewezen, fout: f } = controleerItem({ ...invoer, toegewezen: b.toegewezen }, true)
   if (f) throw new Error(f)
   if (typeof velden.lijst_id === 'string' && !z.zichtbaar.lijsten.has(velden.lijst_id)) throw new Error('Die lijst bestaat niet of je kan ze niet zien.')
-  const { data: claim } = await admin.from('ag_mail_voorstellen').update({ status: 'ingepland', beslist_door: k.naam, beslist_op: nu() }).eq('id', v.id).eq('status', 'voorstel').select('id')
+  const { data: claim, error: claimFout } = await admin.from('ag_mail_voorstellen').update({ status: 'ingepland', beslist_door: k.naam, beslist_op: nu() }).eq('id', v.id).eq('status', 'voorstel').select('id')
+  if (claimFout) throw new Error('Inplannen lukte niet. Probeer het opnieuw.')
   if (!claim?.length) throw new Error('Dit voorstel werd al behandeld.')
   // Lukt het niet, dan staat het voorstel weer open: je kan gewoon opnieuw klikken.
   const terug = async (e: unknown) => {

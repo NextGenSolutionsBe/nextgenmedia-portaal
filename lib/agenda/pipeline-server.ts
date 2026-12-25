@@ -59,10 +59,10 @@ export async function kaartVanItem(admin: Admin, itemId: string): Promise<Pipeli
   return naarKaart(kaart, await klantNamen(admin, [kaart.client_id ?? '']))
 }
 
-/** Eén kaart op id, met naam en fase (voor een meeting die aan een kaart hangt). */
+/** Eén kaart op id, met naam en fase (voor een meeting die aan een kaart hangt). Ook hier: niet gelezen is een fout, niet "geen kaart". */
 export async function kaartVanId(admin: Admin, opdrachtId: string | null | undefined): Promise<PipelineKaart | null> {
   if (!opdrachtId) return null
-  const [kaart] = await leesKaarten(admin, (q) => q.eq('id', opdrachtId), 1).catch(() => [] as KaartRij[])
+  const [kaart] = await leesKaarten(admin, (q) => q.eq('id', opdrachtId), 1)
   if (!kaart) return null
   return naarKaart(kaart, await klantNamen(admin, [kaart.client_id ?? '']))
 }
@@ -75,7 +75,7 @@ export async function kaartVanId(admin: Admin, opdrachtId: string | null | undef
 export async function meldMeetingOpKaart(admin: Admin, p: { kaartId: string; vorige: string | null; titel: string; startsAt: string; door: Auteur }): Promise<void> {
   const wanneer = new Date(p.startsAt).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
   const titel = p.titel.trim().slice(0, 200) || 'Meeting'
-  const naar = await kaartVanId(admin, p.kaartId)
+  const naar = await kaartVanId(admin, p.kaartId).catch(() => null)
   await Promise.all([
     voegNotitieToe(admin, p.kaartId, `Meeting uit de agenda: ${titel}, ${wanneer}`, 'systeem', p.door),
     admin.from('opdrachten').update({ updated_at: nu() }).eq('id', p.kaartId),

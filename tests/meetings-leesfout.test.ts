@@ -47,6 +47,7 @@ const s = require('../lib/meetings/server') as typeof import('../lib/meetings/se
 const { valideerMeeting, dag, uur } = require('../lib/meetings/model') as typeof import('../lib/meetings/model')
 const lijst = require('../app/api/admin/meetings/route') as typeof import('../app/api/admin/meetings/route')
 const afspraak = require('../app/api/admin/meetings/afspraak/[id]/route') as typeof import('../app/api/admin/meetings/afspraak/[id]/route')
+const detail = require('../app/api/admin/meetings/[id]/route') as typeof import('../app/api/admin/meetings/[id]/route')
 
 const AGENDA = 'a0000000-0000-4000-8000-000000000001', T = tabellen as Record<string, any[]>
 T.sales_calendar_connections.push({ id: AGENDA, name: 'Test', calendar_id: 'test-agenda', access_token: 'plain:tok', refresh_token: 'plain:ref', token_expires_at: new Date(Date.now() + 3600e3).toISOString(), status: 'connected', active: true, pipeline_id: null, clickup_assignee_id: null, signature_email: adres('organisator') })
@@ -132,4 +133,37 @@ test('verkoopafspraak: raakt de herinnering niet gepland, dan zegt de knop dat o
   T.sales_appointments[0].starts_at = overUren(96)
   assert.equal((await mislukt('klant_meeting_herinneringen', 'update', 0, knop))[0], 500)
   assert.deepEqual([(await knop())[0], van()], [200, ['geannuleerd', 'gepland']])
+})
+
+test('verkoopafspraak met een andere genodigde: lukte het bijwerken niet, dan gaat de herinnering toch enkel naar wie er nu op staat', async () => {
+  const jan = { naam: 'Jan', email: adres('jan') }
+  // De nagebootste databank laat maar één geplande herinnering zonder meeting toe: die van de vorige test eerst weg.
+  T.klant_meeting_herinneringen = T.klant_meeting_herinneringen.filter((h) => h.meeting_id)
+  for (const [nieuw, uitkomst] of [[adres('nieuw'), 'verzonden'], [null, 'geannuleerd'], [jan.email, 'verzonden']] as const) {
+    const a = { id: crypto.randomUUID(), starts_at: START, status: 'booked', titel: 'Kennismaking', attendee_email: jan.email as string | null, meet_url: 'https://meet.google.com/a-b-c', adres: null, pipeline_id: null, calendar_id: null, sales_leads: { sales_contacts: { name: 'Jan' } } }
+    T.sales_appointments = [a]
+    assert.equal(await s.afspraakHerinneringBijwerken(db, a.id), true)
+    const h = T.klant_meeting_herinneringen.find((x) => x.afspraak_id === a.id)
+    a.attendee_email = nieuw
+    if (nieuw !== jan.email) assert.equal(await mislukt('klant_meeting_herinneringen', 'update', 0, () => s.afspraakHerinneringBijwerken(db, a.id)), false)
+    assert.deepEqual([h.status, h.ontvangers], ['gepland', [jan]])
+    h.gepland_voor = overUren(-1)
+    const mails = resend.verstuurd.length
+    await s.verwerkHerinneringen(db)
+    const naar = uitkomst === 'verzonden' ? [nieuw] : []
+    assert.deepEqual([h.status, resend.verstuurd.slice(mails).flatMap((m) => m.to)], [uitkomst, naar])
+    if (nieuw) assert.deepEqual(h.ontvangers, [{ naam: 'Jan', email: nieuw }])
+  }
+})
+
+test('meeting openen: niet te lezen aan welke kaart ze hangt = het veld blijft weg, "geen kaart" is null', async () => {
+  const kaart = { id: crypto.randomUUID(), titel: 'Website', client_id: null, klant_vrij: 'Bakkerij', diensten: [], status: 'open', merk: 'nextgenmedia', bedrijf: 'nextgenmedia', verantwoordelijke: 'Bram' }
+  T.opdrachten = [kaart]
+  const m = await meeting({ project_id: kaart.id }), los = await meeting()
+  const haal = async (id: string) => { const r = await detail.GET(new NextRequest('http://x/api'), { params: { id } }); return [r.status, await r.json()] as const }
+  assert.equal((await haal(m.id))[1].kaart.id, kaart.id)
+  assert.equal((await haal(los.id))[1].kaart, null)
+  // De tweede vraag aan de Pipeline is die van de kaart (de eerste haalt enkel de titel).
+  const [st, j] = await mislukt('opdrachten', 'select', 2, () => haal(m.id))
+  assert.deepEqual([st, 'kaart' in j, j.project.id, j.meeting.id], [200, false, kaart.id, m.id])
 })

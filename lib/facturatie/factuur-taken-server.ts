@@ -41,7 +41,7 @@ export async function syncFactuurTaken(admin: Admin): Promise<{ gemaakt: number;
   }
 
   const { van, tot } = venster(vandaag, oudsteOpen)
-  const [{ momenten }, personen] = await Promise.all([laadMomenten(admin, van, tot, vandaag, { streng: true }), appPersonen(admin)])
+  const [{ momenten }, personen] = await Promise.all([laadMomenten(admin, van, tot, vandaag, { streng: true }), appPersonen(admin).catch(() => [])])
   // Zonder personen hoort elke factuur bij niemand, en dan zou de app de taken van nu afvinken. De volgende ronde leest opnieuw.
   if (!personen.length) return telling
   const perNaam = new Map<string, string | null>()

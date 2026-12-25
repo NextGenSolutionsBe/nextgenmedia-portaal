@@ -78,10 +78,11 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
         .eq('related_id', m.id).eq('kind', 'meeting_mail').order('created_at', { ascending: false }).limit(20),
       // De lijst in de agenda als pad ("Metaalwerken Bartels › Taken"), voor in het detail.
       lijstPad(admin, m.ag_lijst_id ?? null).catch(() => null),
-      // De kaart in de Pipeline (naam en fase), als de meeting eraan hangt.
-      kaartVanId(admin, m.project_id ?? null).catch(() => null),
+      // De kaart in de Pipeline (naam en fase), als de meeting eraan hangt. Niet gelezen = het veld blijft weg:
+      // anders biedt het venster een nieuwe kaart aan voor een meeting die er al een heeft.
+      kaartVanId(admin, m.project_id ?? null).catch(() => undefined),
       leadVanBellijst().catch(() => null),
-    ]) as [{ data: { id: string; company_name: string | null } | null }, { data: { id: string; titel: string } | null }, { data: unknown[] | null }, { id: string; pad: string[] } | null, PipelineKaart | null, MeetingLead | null]
+    ]) as [{ data: { id: string; company_name: string | null } | null }, { data: { id: string; titel: string } | null }, { data: unknown[] | null }, { id: string; pad: string[] } | null, PipelineKaart | null | undefined, MeetingLead | null]
 
     return NextResponse.json({
       meeting: { ...m, herinnering: laatste }, herinneringen: lijst, mail: { onderwerp: mail.onderwerp, tekst: mail.tekst },
@@ -149,7 +150,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         } catch { /* de meeting hangt eraan; de regel op de kaart is bijzaak */ }
         await audit('meeting.pipeline', { opdracht_id: opdrachtId, vorige })
       }
-      return antwoord({ kaart: await kaartVanId(admin, opdrachtId) })
+      return antwoord({ kaart: await kaartVanId(admin, opdrachtId).catch(() => null) })
     }
 
     if (actie === 'wijzig') {

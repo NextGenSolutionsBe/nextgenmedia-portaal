@@ -31,10 +31,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export type AppPersoon = { id: string; naam: string; email: string | null; user_id: string | null }
 
-/** Alle actieve personen van de agenda (zaakvoerders en medewerkers met een account). */
+/**
+ * Alle actieve personen van de agenda (zaakvoerders en medewerkers met een account). Lukt het lezen niet, dan een fout:
+ * met "er is niemand" kwam een nieuwe taak bij niemand te staan.
+ */
 export async function appPersonen(admin: Admin): Promise<AppPersoon[]> {
-  const { data } = await admin.from('ag_personen').select('id, naam, email, user_id, actief').eq('actief', true)
-  let rijen = (data ?? []) as (AppPersoon & { actief: boolean })[]
+  const r = await admin.from('ag_personen').select('id, naam, email, user_id, actief').eq('actief', true)
+  try { stopBijLeesfout(r) } catch { throw new Error('De personen konden niet gelezen worden. Probeer het opnieuw.') }
+  let rijen = (r.data ?? []) as (AppPersoon & { actief: boolean })[]
   if (!rijen.some((p) => p.user_id)) {
     // Nog niemand gekoppeld aan een account (eerste keer): de personen aanvullen.
     try { rijen = (await zorgVoorPersonen(admin as never)).filter((p) => p.actief) as typeof rijen } catch { /* laat zoals het is */ }
@@ -149,8 +153,17 @@ export async function maakAppTaak(admin: Admin, t: NieuweAppTaak): Promise<strin
   }
   if (error || !data) throw new Error(error?.message ?? 'De taak kon niet in de agenda gezet worden.')
   const id = (data as { id: string }).id
-  // De taak staat er: een fout bij het toewijzen mag ze niet als mislukt melden.
-  if (t.toegewezen?.length) await zetAppToegewezen(admin, id, t.toegewezen).catch((e) => console.error('[agenda:toewijzen]', e instanceof Error ? e.message : e))
+  if (t.toegewezen?.length) {
+    const zet = () => zetAppToegewezen(admin, id, t.toegewezen!)
+    try { await zet().catch(zet) } catch (e) {
+      // Met niemand erop staat ze in niemands agenda, en dezelfde ref geeft ze altijd zo terug. Ze gaat dus weer weg (prullenbak)
+      // en wie ze vroeg, krijgt de fout. Zonder haar ref, want een weggehaalde taak met die ref maakt de app niet opnieuw.
+      const { error: blijft } = await admin.from('ag_items').update({ bron_ref: null, verwijderd_op: nu(), verwijderd_door: 'De app (toewijzen mislukt)', in_app_gewijzigd_op: nu() }).eq('id', id)
+      if (!blijft) throw e
+      // Ook dat lukte niet: de taak staat er dus, en een fout zou een tweede geven.
+      console.error('[agenda:toewijzen]', e instanceof Error ? e.message : e)
+    }
+  }
   return id
 }
 

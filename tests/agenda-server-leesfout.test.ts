@@ -2,7 +2,7 @@
 // databank een wijziging, dan is dat een fout en geen "gelukt".
 // Uitvoeren: npx tsx --test tests/agenda-server-leesfout.test.ts
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
-import { BRAM, KLANT, LIJST, MARCO, U, wereld, wieOp, type Db, type Rij } from './hulp-taken'
+import { BRAM, KLANT, LIJST, MARCO, U, dag, wereld, wieOp, type Db, type Rij } from './hulp-taken'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
@@ -10,9 +10,10 @@ console.error = () => {}
 const taken = require('../lib/agenda/app-taken-server') as typeof import('../lib/agenda/app-taken-server')
 const { zorgVoorPersonen } = require('../lib/agenda/personen-server') as typeof import('../lib/agenda/personen-server')
 const { labelAlleTaken } = require('../lib/agenda/labels-server') as typeof import('../lib/agenda/labels-server')
-const { koppelItemAanKaart } = require('../lib/agenda/pipeline-server') as typeof import('../lib/agenda/pipeline-server')
+const { koppelItemAanKaart, kaartVanId, meldMeetingOpKaart } = require('../lib/agenda/pipeline-server') as typeof import('../lib/agenda/pipeline-server')
 const { metToegewezen } = require('../lib/agenda/server') as typeof import('../lib/agenda/server')
 const team = require('../lib/agenda/team-server') as typeof import('../lib/agenda/team-server')
+const { zorgVoorTerugbelTaken } = require('../lib/bellijsten/server') as typeof import('../lib/bellijsten/server')
 
 const STORING = 'canceling statement due to statement timeout', FOUT = /statement timeout/
 const TAAK = U(70), ANDERE = U(71), KAART = U(90), KAART2 = U(91), REEKS = U(95)
@@ -64,6 +65,45 @@ test('een taak van de app: niet te lezen in welke lijst ze hoort = niet in een a
   const d = bank()
   stuk(d, 'ag_lijsten', 'select', 1)
   await assert.rejects(taken.lijstVoor(d, 'aanvragen'), FOUT)
+})
+
+test('een taak van de app: wie erop staat niet bewaard = een fout, en de volgende keer komt ze er volledig', async () => {
+  // Eén hapering: de tweede poging lukt en er is niets te merken.
+  const db = bank()
+  stuk(db, 'ag_toegewezen', 'insert', 1)
+  assert.deepEqual(wieOp(db, await taken.maakAppTaak(db, nieuw)), ['Bram'])
+  assert.ok(!db.tabellen.ag_items[0].verwijderd_op)
+
+  const d = bank()
+  stuk(d, 'ag_toegewezen', 'insert')
+  await assert.rejects(taken.maakAppTaak(d, nieuw), FOUT)
+  // Niets weg: ze staat in de prullenbak, zonder de ref die een nieuwe zou tegenhouden.
+  assert.deepEqual(d.tabellen.ag_items.map((i: Rij) => [!!i.verwijderd_op, i.bron_ref]), [[true, null]])
+  d.fout = null
+  const id = await taken.maakAppTaak(d, nieuw)
+  assert.deepEqual([wieOp(d, id), d.tabellen.ag_items.filter((i: Rij) => !i.verwijderd_op).map((i: Rij) => i.id)], [['Bram'], [id]])
+  assert.equal(await taken.maakAppTaak(d, nieuw), id)
+
+  // Kan ze ook niet weg, dan staat ze er: geen fout, want dan vraagt iemand er nog een.
+  const e = bank()
+  e.fout = ((t: string, s: string) => ((t === 'ag_toegewezen' && s === 'insert') || (t === 'ag_items' && s === 'update') ? STORING : undefined)) as never
+  assert.equal(await taken.maakAppTaak(e, nieuw), e.tabellen.ag_items[0].id)
+  assert.equal(e.tabellen.ag_items.length, 1)
+})
+
+test('de personen van de agenda: niet te lezen is niet "er is niemand", dus geen taak die bij niemand staat', async () => {
+  const lead = { id: U(50), naam: 'Bakkerij', contactpersoon: 'Ann', bedrijf: 'nextgenmedia', opvolgen_op: dag(0), opvolgen_door: 'Marco Castermans', opvolgen_door_id: U(12), terugbel_taak_id: null }
+  const db = bank({ abm_bedrijven: [lead] })
+  stuk(db, 'ag_personen', 'select')
+  await assert.rejects(taken.appPersonen(db), /personen konden niet gelezen worden/)
+  await assert.rejects(zorgVoorTerugbelTaken(db))
+  assert.deepEqual([db.tabellen.ag_items, db.tabellen.abm_bedrijven[0].terugbel_taak_id], [[], null])
+  db.fout = null
+  assert.deepEqual(await zorgVoorTerugbelTaken(db), { gemaakt: 1, mislukt: 0 })
+  assert.deepEqual(wieOp(db, db.tabellen.abm_bedrijven[0].terugbel_taak_id), ['Marco'])
+  // Een tabel die er nog niet is (vóór een migratie), blijft "niemand".
+  stuk(db, 'ag_personen', 'select', 0, 'relation "ag_personen" does not exist')
+  assert.deepEqual(await taken.appPersonen(db), [])
 })
 
 test('afvinken, heropenen, bijwerken, weghalen en toewijzen: geweigerd = een fout voor wie het vroeg', async () => {
@@ -129,6 +169,17 @@ test('taak in de Pipeline: niet te lezen of ze al aan een kaart hangt = niets ko
   db.fout = null
   assert.equal((await koppelItemAanKaart(db, p)).verhuisd, true)
   assert.deepEqual(db.tabellen.opdracht_taken.map((t: Rij) => t.opdracht_id), [KAART2])
+})
+
+test('de kaart van een meeting: niet te lezen is een fout en niet "geen kaart"; de regel op de kaarten komt er toch', async () => {
+  const kaart = (id: string, titel: string) => ({ id, titel, client_id: null, diensten: [], status: 'open', merk: 'nextgenmedia', bedrijf: 'nextgenmedia', verantwoordelijke: 'Bram' })
+  const db = bank({ opdrachten: [kaart(KAART, 'Website'), kaart(KAART2, 'Reels')], opdracht_notities: [] })
+  assert.equal((await kaartVanId(db, KAART))?.id, KAART)
+  assert.deepEqual([await kaartVanId(db, null), await kaartVanId(db, U(99))], [null, null])
+  stuk(db, 'opdrachten', 'select')
+  await assert.rejects(kaartVanId(db, KAART), FOUT)
+  await meldMeetingOpKaart(db, { kaartId: KAART2, vorige: KAART, titel: 'Kennismaking', startsAt: '2026-12-28T10:00:00Z', door: { id: null, email: null, naam: 'Bram' } as never })
+  assert.deepEqual(db.tabellen.opdracht_notities.map((n: Rij) => n.opdracht_id).sort(), [KAART, KAART2])
 })
 
 test('agenda-abonnement: weigert het intrekken, dan is er geen nieuwe link en hoor je dat de oude nog werkt', async () => {

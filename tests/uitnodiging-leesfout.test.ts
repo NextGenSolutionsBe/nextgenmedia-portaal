@@ -115,6 +115,22 @@ test('verplaatst of geannuleerd: een mislukte lezing van het vorige voorstel is 
   }
 })
 
+test('een oudere mail (opnieuw gelezen, of ook in een andere mailbox toegekomen) zet een nieuwere nooit terug', async () => {
+  const kom = (id: string, urenGeleden: number, dagen: number, uur: number, o = {}) => bewaar(createAdminSupabaseClient() as never, 'm',
+    { message_id: id, van: adres('iemand', 'vreemd.test'), vanNaam: null, onderwerp: 'Overleg', ontvangen: new Date(Date.now() - urenGeleden * 3600e3).toISOString() },
+    { uid: 'uid-1', herhaling_van: null, titel: 'Overleg', start_op: over(dagen, uur), eind_op: over(dagen, uur + 1), heel_dag: false, locatie: null, meet_url: null, platform: null, organisator: null, deelnemers: [], beschrijving: null, geannuleerd: false, bron: 'ics', ...o } as never,
+    { eigenUids: new Set<string>(), eigenLinks: new Set<string>() } as never)
+  const staat = () => rijen('ag_mail_voorstellen').map((v) => [v.message_id, v.start_op.slice(11, 13), v.geannuleerd, v.vervangt_item_id ?? null])
+  await kom('mail-1', 5, 5, 9)
+  assert.equal(await kom('mail-2', 1, 5, 14), true)
+  assert.deepEqual([await kom('mail-1', 5, 5, 9), await kom('weg', 3, 5, 9, { geannuleerd: true }), staat()], [false, false, [['mail-2', '14', false, null]]])
+  // Ook niet als ze intussen ingepland is; een nieuwere mail wijzigt ze gewoon.
+  Object.assign(rijen('ag_mail_voorstellen')[0], { status: 'ingepland', item_id: 'agenda-1' })
+  assert.deepEqual([await kom('mail-1', 5, 5, 9), staat().length], [false, 1])
+  assert.equal(await kom('mail-3', 0, 6, 11), true)
+  assert.deepEqual(staat()[1], ['mail-3', '11', false, 'agenda-1'])
+})
+
 test('een geannuleerde reeks: een keer die niet bewaard werd, volgt in de volgende ronde en verdwijnt niet stil', async () => {
   const keer = (n: number, o = {}) => ({ id: `k${n}`, mailbox: 'm', message_id: `keer-${n}`, ics_uid: `reeks#${n}`, titel: 'Overleg', start_op: over(n, 9), eind_op: over(n, 10), geannuleerd: false, ontvangen_op: over(-1, 9), item_id: null, status: 'voorstel', ...o })
   rijen('ag_mail_voorstellen').push(keer(3), keer(4, { status: 'ingepland', item_id: 'agenda-4' }))

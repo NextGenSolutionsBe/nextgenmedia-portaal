@@ -121,6 +121,17 @@ test('uitnodiging niet ingepland: het voorstel staat weer open, of je hoort dat 
   }
 })
 
+test('uitnodiging inplannen: weigert de databank al de eerste stap, dan is dat "lukte niet" en niet "al behandeld"', async () => {
+  const db = maak()
+  db.fout = ((t: string, s: string) => (t === 'ag_mail_voorstellen' && s === 'update' ? STORING : undefined)) as never
+  const [st, j] = await doe({ actie: 'mail.plan', id: VOORSTEL })
+  assert.ok(st >= 400 && /lukte niet/.test(j.error), `${st} ${j.error}`)
+  assert.deepEqual([db.tabellen.ag_mail_voorstellen[0].status, db.tabellen.ag_items.length], ['voorstel', 2])
+  db.fout = null
+  assert.equal((await doe({ actie: 'mail.plan', id: VOORSTEL }))[0], 200)
+  assert.match((await doe({ actie: 'mail.plan', id: VOORSTEL }))[1].error, /al behandeld/)
+})
+
 test('dupliceren: een subtaak die niet bewaard raakt, geeft een fout en geen kopie waar iets aan ontbreekt', async () => {
   for (const [tabel, welke] of [['ag_items', 2], ['ag_toegewezen', 2]] as const) {
     const db = maak()

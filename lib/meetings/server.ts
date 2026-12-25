@@ -521,11 +521,14 @@ async function verstuurAfspraakHerinnering(admin: Admin, r: HerinneringRij, zet:
     await zet({ status: 'mislukt', fout: 'De afspraak heeft geen Meet-link en geen adres; de herinnering zou nergens naar verwijzen.', bezig_sinds: null })
     return 'mislukt'
   }
-  const ontvangers = (Array.isArray(r.ontvangers) && r.ontvangers.length ? r.ontvangers : a.attendee_email ? [{ naam: null, email: a.attendee_email }] : [])
-  if (!ontvangers.length) {
-    await zet({ status: 'mislukt', fout: 'Geen e-mailadres van de prospect.', bezig_sinds: null })
-    return 'mislukt'
+  // Naar wie nu op de afspraak staat: lukte het bijwerken na een andere genodigde niet, dan staat op de herinnering nog de vorige.
+  const adres = a.attendee_email?.toLowerCase()
+  if (!adres) {
+    await zet({ status: 'geannuleerd', geannuleerd_op: nu(), bezig_sinds: null })
+    return 'overgeslagen'
   }
+  const gepland = (Array.isArray(r.ontvangers) ? r.ontvangers : []).filter((p) => p.email?.toLowerCase() === adres)
+  const ontvangers: Persoon[] = gepland.length ? gepland : [{ naam: a.sales_leads?.sales_contacts?.name ?? null, email: adres }]
   const { data: pipe, error: pipeFout } = a.pipeline_id
     ? await admin.from('sales_pipelines').select('key, name, reminder_from, reminder_reply_to').eq('id', a.pipeline_id).maybeSingle()
     : { data: null, error: null }
@@ -560,7 +563,7 @@ async function verstuurAfspraakHerinnering(admin: Admin, r: HerinneringRij, zet:
       }).select('id').single()
       logId = (log as { id: string } | null)?.id ?? null
     } catch { /* logboek is een extra */ }
-    await zet({ status: 'verzonden', verzonden_op: nu(), provider_id: res.id ?? null, email_message_id: logId, fout: null, bezig_sinds: null })
+    await zet({ status: 'verzonden', ontvangers, verzonden_op: nu(), provider_id: res.id ?? null, email_message_id: logId, fout: null, bezig_sinds: null })
     return 'verzonden'
   }
   if (res.onzeker) { await zet({ fout: `Onduidelijke afloop, wordt opnieuw geprobeerd: ${veiligeFout(res.error)}` }); return 'onzeker' }

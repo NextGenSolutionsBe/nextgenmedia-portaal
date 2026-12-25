@@ -103,7 +103,7 @@ type Detail = {
   mails?: { id: string; created_at: string; to_email: string; subject: string; status: string; error: string | null; from_email: string | null; sent_by_email: string | null }[]
   /** De lijst in de agenda als pad (6 dec 2026). */
   agLijst?: { id: string; pad: string[] } | null
-  /** De kaart in de Pipeline waar de meeting aan hangt (16 dec 2026). */
+  /** De kaart in de Pipeline waar de meeting aan hangt (16 dec 2026). Ontbreekt het veld, dan kon ze niet gelezen worden. */
   kaart?: PipelineKaart | null
   /** Gepland vanuit de bellijst: de lead met alles wat in de lijst stond (16 dec 2026). */
   belLead?: MeetingLead | null
@@ -1083,7 +1083,7 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
           {d.project && !d.kaart && <div>Project: {d.project.titel}</div>}
         </div>
         {/* In de Pipeline (16 dec 2026): vanuit de agenda de meeting aan een kaart hangen, een nieuwe (mogelijk project) of een bestaande. */}
-        {(d.kaart || (boom && kan && (boom.pipeline?.nieuw || boom.pipeline?.koppelen))) && (
+        {d.kaart !== undefined && (d.kaart || (boom && kan && (boom.pipeline?.nieuw || boom.pipeline?.koppelen))) && (
           <div className="sm:col-span-2">
             <div className={lbl}>Pipeline</div>
             {boom && kan ? (

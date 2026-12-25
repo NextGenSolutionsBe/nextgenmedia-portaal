@@ -206,7 +206,7 @@ const LEZERS: Record<AkkoordSoort, (c: Ctx) => Promise<AkkoordItem[]>> = { uitga
 export async function verzamelAkkoorden(admin: Admin, soorten: readonly AkkoordSoort[]): Promise<{ items: AkkoordItem[]; gelukt: AkkoordSoort[]; mislukt: AkkoordSoort[] }> {
   const [{ data: inst, error }, personen] = await Promise.all([
     admin.from('app_settings').select('value').eq('key', VENNOTEN_SLEUTEL).maybeSingle(),
-    appPersonen(admin),
+    appPersonen(admin).catch(() => []),
   ])
   // Zonder de personen of de koppeling van de vennoten zou er voor niemand iets wachten: dan blijft alles zoals het is.
   if (error || !personen.length) return { items: [], gelukt: [], mislukt: [...soorten] }
