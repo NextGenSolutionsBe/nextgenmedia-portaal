@@ -19,7 +19,7 @@ import { schoonDocJson, vulDocAan, BEELD_PAD, BEELD_TYPES, MAX_BEELD, type DocNo
 import { MAX_BIJLAGE_MB, VERBODEN_BESTAND, leesLink, linkTitel } from '@/lib/agenda/bijlagen'
 import { klantenVoor } from '@/lib/bedrijven/afscherming-server'
 import { lijstVoor } from '@/lib/agenda/app-taken-server'
-import { mappenOnder, nieuweLeden, redenContainerNiet } from '@/lib/agenda/container-recht'
+import { gaatNaarPrive, mappenOnder, nieuweLeden, redenContainerNiet } from '@/lib/agenda/container-recht'
 import { vinkShootAf, zetShootTeam, zetShootLijst, ShootFout } from '@/lib/shoots/server'
 import { kaartVanItem, kaartenOmTeKoppelen, koppelItemAanKaart } from '@/lib/agenda/pipeline-server'
 import { magKaartZien } from '@/lib/bedrijven/afscherming-server'
@@ -683,7 +683,10 @@ async function containerActie(c: Ctx, actie: string, b: Record<string, unknown>)
   const wat = actie === 'container.wijzig' ? 'wijzig' as const : actie === 'container.verwijder' ? 'verwijder' as const : 'herstel' as const
   const wie = wat === 'wijzig' && 'prive' in b ? nieuweLeden(z, soort, id, b.prive === true, leden) : undefined
   const sluitAf = soort !== 'space' && !k.isAdmin && !!wie?.leden.length && !z.leden.get(`${soort}:${id}`)?.length
-  const reden = redenContainerNiet(z, k, soort, id, { wat, leden: wie, werkVanAnderen: sluitAf && await werkVanAnderen(admin, z, soort, id), verantwoordelijke, verplaatst: wat === 'wijzig' && soort !== 'space' && ('map_id' in b || 'space_id' in b || 'parent_id' in b) })
+  const verplaatst = wat === 'wijzig' && soort !== 'space' && ('map_id' in b || 'space_id' in b || 'parent_id' in b)
+  const doelMap = soort === 'map' ? b.parent_id : b.map_id
+  const naarPrive = verplaatst && !k.isAdmin && gaatNaarPrive(z, soort, id, isUuid(doelMap) ? { map_id: doelMap } : { space_id: isUuid(b.space_id) ? b.space_id : null })
+  const reden = redenContainerNiet(z, k, soort, id, { wat, leden: wie, werkVanAnderen: (sluitAf || naarPrive) && await werkVanAnderen(admin, z, soort, id), verantwoordelijke, verplaatst, naarPrive })
   if (reden) throw new Error(reden)
   if (actie === 'container.wijzig') {
     const upd: Record<string, unknown> = { updated_at: nu() }

@@ -2,6 +2,7 @@ import 'server-only'
 import { zoneNaarIso } from '@/lib/meetings/model'
 import { appPersonen, deadlineVan, kiesPersoon, notitieBijAppTaak } from '@/lib/agenda/app-taken-server'
 import { leesWerking, verantwoordelijkeVanDomein } from '@/lib/werking/instellingen'
+import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import {
   MODULE_START, afdrukVan, bijwerking, controleerWijziging, dimona, dividend, eindstatus, factuurOpvolging, genereer, isAfgewerkt,
   isUboBevestiging, isVervallen, leesInstellingen, nieuweRij, spiegelVan, uboNaHeropenen, uboNaIndienen, uboWijziging, isDatum, UBO_WIJZIGINGEN,
@@ -45,14 +46,15 @@ type AgendaPlek = { space_id: string; lijsten: Record<Onderneming, string> }
 
 /** Space "Boekhouding & Fiscaal" met een lijst per onderneming, privé voor de zaakvoerders. Bestaat ze, dan die. */
 export async function zorgVoorSpace(admin: Admin): Promise<AgendaPlek | null> {
-  const { data: opgeslagen } = await admin.from('app_settings').select('value').eq('key', 'fiscaal_agenda').maybeSingle()
-  const plek = opgeslagen?.value as AgendaPlek | undefined
+  // Een leesfout is geen "bestaat nog niet": anders stond er na een storing een tweede space.
+  const plek = (await leesOmTeWijzigen(admin, 'fiscaal_agenda')) as AgendaPlek | null
   if (plek?.space_id) {
     const ids = Object.values(plek.lijsten ?? {})
-    const [{ data: sp }, { data: lj }] = await Promise.all([
+    const [{ data: sp, error: se }, { data: lj, error: le }] = await Promise.all([
       admin.from('ag_spaces').select('id').eq('id', plek.space_id).maybeSingle(),
-      ids.length ? admin.from('ag_lijsten').select('id').in('id', ids) : Promise.resolve({ data: [] }),
+      ids.length ? admin.from('ag_lijsten').select('id').in('id', ids) : Promise.resolve({ data: [], error: null }),
     ])
+    if (se || le) throw new Error((se ?? le)!.message)
     // Nog allemaal daar (ook in de prullenbak: dan respecteren we dat en maken we niets nieuws).
     if (sp && (lj ?? []).length === 3) return plek
   }
@@ -64,9 +66,10 @@ export async function zorgVoorSpace(admin: Admin): Promise<AgendaPlek | null> {
   if (!leden.length) return null
 
   let spaceId = plek?.space_id ?? null
-  if (spaceId) { const { data } = await admin.from('ag_spaces').select('id').eq('id', spaceId).maybeSingle(); if (!data) spaceId = null }
+  if (spaceId) { const { data, error } = await admin.from('ag_spaces').select('id').eq('id', spaceId).maybeSingle(); if (error) throw new Error(error.message); if (!data) spaceId = null }
   if (!spaceId) {
-    const { data: zelfde } = await admin.from('ag_spaces').select('id').eq('naam', SPACE_NAAM).is('verwijderd_op', null).limit(1)
+    const { data: zelfde, error } = await admin.from('ag_spaces').select('id').eq('naam', SPACE_NAAM).is('verwijderd_op', null).limit(1)
+    if (error) throw new Error(error.message)
     spaceId = (zelfde as { id: string }[] | null)?.[0]?.id ?? null
   }
   if (!spaceId) {
@@ -76,12 +79,13 @@ export async function zorgVoorSpace(admin: Admin): Promise<AgendaPlek | null> {
     await admin.from('ag_leden').insert(leden.map((p) => ({ soort: 'space', doel_id: spaceId, persoon_id: p })))
   }
   const lijsten = {} as Record<Onderneming, string>
-  const { data: bestaand } = await admin.from('ag_lijsten').select('id, naam').eq('space_id', spaceId).is('map_id', null).is('verwijderd_op', null)
+  const { data: bestaand, error: be } = await admin.from('ag_lijsten').select('id, naam').eq('space_id', spaceId).is('map_id', null).is('verwijderd_op', null)
+  if (be) throw new Error(be.message)
   let volgorde = 1
   for (const ond of ['eenmanszaak', 'bv', 'beide'] as const) {
     const al = ((bestaand ?? []) as { id: string; naam: string }[]).find((l) => l.naam === LIJST_NAMEN[ond])
     if (al && (!plek?.lijsten?.[ond] || plek.lijsten[ond] === al.id)) { lijsten[ond] = al.id; volgorde++; continue }
-    if (plek?.lijsten?.[ond]) { const { data } = await admin.from('ag_lijsten').select('id').eq('id', plek.lijsten[ond]).maybeSingle(); if (data) { lijsten[ond] = plek.lijsten[ond]; volgorde++; continue } }
+    if (plek?.lijsten?.[ond]) { const { data, error } = await admin.from('ag_lijsten').select('id').eq('id', plek.lijsten[ond]).maybeSingle(); if (error) throw new Error(error.message); if (data) { lijsten[ond] = plek.lijsten[ond]; volgorde++; continue } }
     const { data, error } = await admin.from('ag_lijsten').insert({ space_id: spaceId, naam: LIJST_NAMEN[ond], prive: true, leden_vast: true, plaats_vast: true, volgorde: volgorde++ }).select('id').single()
     if (error || !data) throw new Error(error?.message ?? 'De lijst kon niet gemaakt worden.')
     lijsten[ond] = (data as { id: string }).id
@@ -241,19 +245,20 @@ export async function zetAgenda(admin: Admin, taken: FiscaleTaak[]): Promise<num
         },
       }
     })
+    const zonderWie = new Set<string | undefined>()
     for (let i = 0; i < rijen.length; i += 100) {
       const stuk = rijen.slice(i, i + 100)
       const { data, error } = await admin.from('ag_items').insert(stuk.map((x) => x.rij)).select('id, bron_ref')
       if (error) throw new Error(error.message)
       for (const r of (data ?? []) as { id: string; bron_ref: string }[]) al.set(r.bron_ref, r.id)
       const toeg = stuk.flatMap((x) => (x.wie ? [{ item_id: al.get(`fiscaal:${x.taak.sleutel}`), persoon_id: x.wie }] : [])).filter((x) => x.item_id)
-      if (toeg.length) await admin.from('ag_toegewezen').insert(toeg)
+      if (toeg.length && (await admin.from('ag_toegewezen').insert(toeg)).error) for (const x of toeg) zonderWie.add(x.item_id)
       gedaan += stuk.length
     }
-    // Koppelen (ook wat al bestond) en de afdruk bewaren.
+    // Koppelen (ook wat al bestond) en de afdruk bewaren; kwam er niemand op te staan, dan zonder afdruk: de volgende ronde zet de persoon er alsnog op.
     const koppel = teMaken.filter((t) => al.has(`fiscaal:${t.sleutel}`))
     for (let i = 0; i < koppel.length; i += 10) {
-      await Promise.all(koppel.slice(i, i + 10).map((t) => admin.from('fiscale_taken').update({ ag_item_id: al.get(`fiscaal:${t.sleutel}`), agenda_afdruk: afdrukVan(spiegelVoor(t)) }).eq('id', t.id)))
+      await Promise.all(koppel.slice(i, i + 10).map((t) => admin.from('fiscale_taken').update({ ag_item_id: al.get(`fiscaal:${t.sleutel}`), agenda_afdruk: zonderWie.has(al.get(`fiscaal:${t.sleutel}`)) ? null : afdrukVan(spiegelVoor(t)) }).eq('id', t.id)))
     }
   }
 
@@ -261,8 +266,8 @@ export async function zetAgenda(admin: Admin, taken: FiscaleTaak[]): Promise<num
   const teWerken = taken.filter((t) => t.ag_item_id && t.agenda_afdruk !== afdrukVan(spiegelVoor(t)))
   for (let i = 0; i < teWerken.length; i += 10) {
     await Promise.all(teWerken.slice(i, i + 10).map(async (t) => {
-      await werkSpiegelBij(admin, t, persoonVan, plek)
-      gedaan++
+      // Eén taak die niet lukt, houdt de andere niet tegen; ze komt de volgende ronde opnieuw.
+      try { await werkSpiegelBij(admin, t, persoonVan, plek); gedaan++ } catch (e) { console.error('[fiscaal] agenda', t.id, e instanceof Error ? e.message : e) }
     }))
   }
   return gedaan
@@ -272,7 +277,8 @@ async function werkSpiegelBij(admin: Admin, t: FiscaleTaak, persoonVan: (n: stri
   const sp = spiegelVoor(t)
   let oud: { klaar?: boolean; wie?: string | null } = {}
   try { oud = t.agenda_afdruk ? JSON.parse(t.agenda_afdruk) : {} } catch { /* oude afdruk */ }
-  const { data: item } = await admin.from('ag_items').select('id, status, verwijderd_op').eq('id', t.ag_item_id).maybeSingle()
+  const { data: item, error: le } = await admin.from('ag_items').select('id, status, verwijderd_op').eq('id', t.ag_item_id).maybeSingle()
+  if (le) throw new Error(le.message)
   if (!item || (item as { verwijderd_op: string | null }).verwijderd_op) {
     // Iemand gooide de taak in de agenda weg: niets terugzetten, enkel de afdruk bewaren.
     await admin.from('fiscale_taken').update({ agenda_afdruk: afdrukVan(sp) }).eq('id', t.id)
@@ -284,12 +290,19 @@ async function werkSpiegelBij(admin: Admin, t: FiscaleTaak, persoonVan: (n: stri
     if (sp.klaar && !klaar) Object.assign(patch, { status: 'klaar', afgerond_op: nu(), afgerond_door: DOOR })
     if (!sp.klaar && klaar) Object.assign(patch, { status: 'open', afgerond_op: null, afgerond_door: null })
   }
-  await admin.from('ag_items').update(patch).eq('id', t.ag_item_id)
+  // Lukt iets niet, dan bewaren we de afdruk niet: de volgende ronde probeert het opnieuw.
+  const { error } = await admin.from('ag_items').update(patch).eq('id', t.ag_item_id)
+  if (error) throw new Error(error.message)
   if (sp.wie !== (oud.wie ?? null)) {
+    // Eerst de nieuwe persoon erbij, dan pas de vorige eraf: nooit een taak zonder iemand.
     const p = persoonVan(sp.wie)
-    await admin.from('ag_toegewezen').delete().eq('item_id', t.ag_item_id)
-    if (p) await admin.from('ag_toegewezen').insert({ item_id: t.ag_item_id, persoon_id: p })
-    await admin.from('ag_items').update({ eigenaar_id: p }).eq('id', t.ag_item_id)
+    const bij = p ? (await admin.from('ag_toegewezen').upsert({ item_id: t.ag_item_id, persoon_id: p }, { onConflict: 'item_id,persoon_id', ignoreDuplicates: true })).error : null
+    if (bij) throw new Error(bij.message)
+    const weg = admin.from('ag_toegewezen').delete().eq('item_id', t.ag_item_id)
+    const { error: we } = await (p ? weg.neq('persoon_id', p) : weg)
+    if (we) throw new Error(we.message)
+    const { error: ee } = await admin.from('ag_items').update({ eigenaar_id: p }).eq('id', t.ag_item_id)
+    if (ee) throw new Error(ee.message)
   }
   if (!t.actief && !oud.klaar) await notitieBijAppTaak(admin, t.ag_item_id!, 'Niet meer actief in Boekhouding & Fiscaal (instelling aangepast).').catch(() => null)
   await admin.from('fiscale_taken').update({ agenda_afdruk: afdrukVan(sp) }).eq('id', t.id)

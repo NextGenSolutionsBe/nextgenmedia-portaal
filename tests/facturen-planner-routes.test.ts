@@ -72,6 +72,24 @@ test('een samengevoegde factuur komt nergens apart terug op te factureren', asyn
   assert.equal(bank.rijen.invoices.find((f) => f.id === SAMEN)!.status, 'geannuleerd')
 })
 
+test('de datum van een factuur verzetten schuift de vervaldatum echt mee', async () => {
+  vast = false
+  const { NextRequest } = await import('next/server')
+  const wijzig = async (body: unknown) => ((await route('invoices/[id]')).PATCH(new NextRequest('http://app.test/x', { method: 'PATCH', body: JSON.stringify(body) }), { params: Promise.resolve({ id: EIGEN }) }) as Promise<Response>)
+  const f = bank.rijen.invoices.find((x) => x.id === EIGEN)!
+  Object.assign(f, { payment_term_days: 14, due_date: '2027-01-14' })
+  assert.equal((await wijzig({ invoice_date: '2027-01-31' })).status, 200)
+  assert.deepEqual([f.invoice_date, f.due_date, f.payment_term_days], ['2027-01-31', '2027-02-14', 14])
+  await wijzig({ payment_term_days: 0 })
+  assert.equal(f.due_date, '2027-01-31')
+  await wijzig({ payment_term_days: null })
+  assert.equal(f.due_date, '2027-03-02') // zonder eigen termijn: 30 dagen
+  await wijzig({ invoice_date: '2027-02-28', due_date: '2027-03-15' })
+  assert.equal(f.due_date, '2027-03-15')
+  await wijzig({ note: 'even nakijken' })
+  assert.equal(f.due_date, '2027-03-15')
+})
+
 test('factuur mailen: zonder goedkeuren weet de verzending dat ze een open factuur moet weigeren', async () => {
   vast = false
   rechten.delete('goedkeuren')

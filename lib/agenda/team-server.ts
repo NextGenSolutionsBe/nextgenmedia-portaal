@@ -91,7 +91,8 @@ export async function keerAlsItem(admin: Admin, k: Kijker, r: Reeks, datum: stri
   const id = (data as { id: string }).id
   const { data: geldig } = r.personen.length ? await admin.from('ag_personen').select('id').in('id', r.personen) : { data: [] }
   const ids = ((geldig ?? []) as { id: string }[]).map((p) => p.id)
-  if (ids.length) await admin.from('ag_toegewezen').insert(ids.map((p) => ({ item_id: id, persoon_id: p })))
+  const zet = () => admin.from('ag_toegewezen').upsert(ids.map((p) => ({ item_id: id, persoon_id: p })), { onConflict: 'item_id,persoon_id', ignoreDuplicates: true })
+  if (ids.length && (await zet()).error && (await zet()).error) throw new Error('De taak is bewaard, maar wie erop staat niet. Zet de mensen er nog eens op.')
   return id
 }
 

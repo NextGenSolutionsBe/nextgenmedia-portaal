@@ -3,7 +3,7 @@ import { revalidatePath } from 'next/cache'
 import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { leesInstellingen, leesInstellingenStrikt, bewaarInstelling } from '@/lib/instellingen/laden'
+import { leesInstellingenStrikt, bewaarInstelling } from '@/lib/instellingen/laden'
 import { eisBeheer } from '@/lib/instellingen/api'
 import { vergeetInstellingenCache } from '@/lib/instellingen/edge'
 import { leesWerking } from '@/lib/werking/instellingen'
@@ -11,6 +11,8 @@ import { INSTELLINGEN_SLEUTELS, MODULES, type InstellingenSleutel, type AlleInst
 import { valideerOrganisatie, valideerFacturatie, valideerDocumenten, valideerModules, valideerRechten, valideerVerkoop, redenNietVoorBeheerder, verschillen, uittreksel } from '@/lib/instellingen/valideer'
 
 export const dynamic = 'force-dynamic'
+
+const NIET_GELEZEN = () => NextResponse.json({ error: 'De instellingen konden niet gelezen worden. Probeer het zo opnieuw.' }, { status: 503 })
 
 const LABEL: Record<InstellingenSleutel, string> = {
   organisatie: 'Bedrijfsgegevens', modules: 'Tabbladen en modules', rechten: 'Gebruikersrechten', facturatie: 'Facturatie-instellingen', documenten: 'Documenten en branding', verkoop: 'Verkoop', werking: 'Werking',
@@ -20,7 +22,8 @@ const LABEL: Record<InstellingenSleutel, string> = {
 export async function GET() {
   try {
     const g = await eisBeheer(); if (!g.ok) return g.response
-    const inst = await leesInstellingen()
+    const inst = await leesInstellingenStrikt()
+    if (!inst) return NIET_GELEZEN()
     const admin = createAdminSupabaseClient()
     const { data: rijen } = await admin.from('app_settings').select('key, updated_at, updated_by_email')
     return NextResponse.json({
@@ -43,7 +46,9 @@ export async function PUT(req: NextRequest) {
     const sleutel = b?.sleutel as InstellingenSleutel
     if (!b || !INSTELLINGEN_SLEUTELS.includes(sleutel)) return NextResponse.json({ error: 'Onbekende instelling.' }, { status: 400 })
     const bevestigingen = Array.isArray(b.bevestigingen) ? b.bevestigingen.filter((x): x is string => typeof x === 'string') : []
-    const huidig = await leesInstellingen()
+    // Nooit bewaren op basis van de beginwaarden: na een leesfout zou dat het logo, de modules … wissen.
+    const huidig = await leesInstellingenStrikt()
+    if (!huidig) return NIET_GELEZEN()
 
     let nieuw: AlleInstellingen[InstellingenSleutel]
     let extra: Record<string, unknown> = {}
@@ -71,12 +76,9 @@ export async function PUT(req: NextRequest) {
       default: return NextResponse.json({ error: 'Onbekende instelling.' }, { status: 400 })
     }
 
-    // Een beheerder werkt binnen zijn eigen modules en rechten. Vergelijken kan enkel met wat er echt
-    // bewaard staat: met de standaardwaarden na een leesfout zou hij alles mogen.
+    // Een beheerder werkt binnen zijn eigen modules en rechten, vergeleken met wat er echt bewaard staat.
     if (!g.persoon.isAdmin) {
-      const bewaard = await leesInstellingenStrikt()
-      if (!bewaard) return NextResponse.json({ error: 'De instellingen konden niet gelezen worden. Probeer het zo opnieuw.' }, { status: 503 })
-      const reden = redenNietVoorBeheerder(g.persoon, bewaard, sleutel, nieuw)
+      const reden = redenNietVoorBeheerder(g.persoon, huidig, sleutel, nieuw)
       if (reden) return NextResponse.json({ error: reden }, { status: 403 })
     }
 

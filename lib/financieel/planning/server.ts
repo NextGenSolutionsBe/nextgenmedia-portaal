@@ -78,10 +78,12 @@ export function planningBoekjaren(inst: Instellingen, vandaag: string): Boekjaar
 export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> {
   const admin = createAdminSupabaseClient()
   const vandaag = vandaagBrussel()
-  const [{ data: rij }, fiscaal] = await Promise.all([
+  const [{ data: rij, error }, fiscaal] = await Promise.all([
     admin.from('app_settings').select('value').eq('key', SLEUTEL).maybeSingle(),
     leesFiscaal(admin).catch(() => leesInstellingen({})),
   ])
+  // Nooit de beginwaarden tonen bij een leesfout: wie dan bewaart, zou de eigen doelen en lonen overschrijven.
+  if (error) throw new Error(error.message)
   const lijst = planningBoekjaren(fiscaal, vandaag)
   const boekjaar = lijst.find((b) => b.label === gevraagd)
     ?? lijst.find((b) => b.start <= vandaag && vandaag <= b.einde)

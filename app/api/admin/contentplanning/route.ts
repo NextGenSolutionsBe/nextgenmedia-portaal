@@ -6,6 +6,7 @@ import { leesActorNamen } from '@/lib/actor-namen'
 import { alleRijen } from '@/lib/alle-rijen'
 import { planningEigenaars } from '@/lib/werking/uitvoering'
 import { zetShootVast } from '@/lib/contentplanning/kwartaal-server'
+import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import {
   leesCp, beurtenMetBord, bordVanKlant, teMakenTaken, isReeks, plusDagen, maandVan, plusMaanden, maandEind, werkdagenVanMaand, FASE_KEYS, STANDAARD_CP,
   batchNr, startmaandVoorBatch, leesKlantTaken, BORD_BATCHES, BORD_MAANDELIJKS, ritmeNaVerplaatsen, type BordKolom,
@@ -55,8 +56,7 @@ async function batchVoorNr(admin: Admin, n: number): Promise<string> {
 const bordBatch = (v: unknown): number | null | undefined => (v === null ? null : (BORD_BATCHES as readonly number[]).includes(Number(v)) ? Number(v) : undefined)
 
 async function leesInstellingenCp(admin: Admin): Promise<CpInstellingen> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', SLEUTEL).maybeSingle()
-  return leesCp(data?.value)
+  return leesCp(await leesOmTeWijzigen(admin, SLEUTEL))
 }
 
 /** Wie mag wat? Hoofdbeheerder altijd; anders via de rechtenmatrix van module "info". */

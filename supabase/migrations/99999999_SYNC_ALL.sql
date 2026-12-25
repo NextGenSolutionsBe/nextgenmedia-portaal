@@ -11506,3 +11506,23 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public' AS $function$
 $function$;
 REVOKE ALL ON FUNCTION public.remote_mag_overnemen(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.remote_mag_overnemen(uuid) TO authenticated, service_role;
+
+-- ── Security review (25 dec 2026): bijlagen bij een factuur en unieke factuurnummers ──
+-- Terugdraaien: supabase/terugdraaien/security-facturen-20261225.sql.
+-- Dezelfde types als de server aanvaardt bij een factuur, zodat ook heic, ods, xls en doc lukken.
+UPDATE storage.buckets b SET allowed_mime_types = (
+  SELECT array_agg(DISTINCT m) FROM unnest(b.allowed_mime_types || ARRAY['image/heic','image/heif','application/vnd.oasis.opendocument.spreadsheet','application/vnd.ms-excel','application/msword']::text[]) AS m
+) WHERE b.id = 'documenten' AND b.allowed_mime_types IS NOT NULL;
+-- Laatste slot op een factuurnummer: twee facturen (of twee maanden van reeksen) krijgen nooit hetzelfde,
+-- ook niet als twee mensen op hetzelfde moment markeren. 2027-17 en 2027-0017 tellen als hetzelfde nummer.
+DO $$
+BEGIN
+  CREATE UNIQUE INDEX IF NOT EXISTS invoices_extern_factuurnummer_uniek ON public.invoices
+    ((split_part(extern_factuurnummer, '-', 1) || '-' || ltrim(split_part(extern_factuurnummer, '-', 2), '0')))
+    WHERE extern_factuurnummer ~ '^\d{4}-\d{1,6}$' AND status <> 'geannuleerd';
+  CREATE UNIQUE INDEX IF NOT EXISTS recurring_invoice_months_extern_factuurnummer_uniek ON public.recurring_invoice_months
+    ((split_part(extern_factuurnummer, '-', 1) || '-' || ltrim(split_part(extern_factuurnummer, '-', 2), '0')))
+    WHERE extern_factuurnummer ~ '^\d{4}-\d{1,6}$' AND status <> 'geannuleerd';
+EXCEPTION WHEN unique_violation THEN
+  RAISE WARNING 'Er staan al dubbele factuurnummers: het unieke slot is niet gezet.';
+END $$;

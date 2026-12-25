@@ -143,7 +143,7 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     if ('sent_at' in b && status === 'verstuurd') { const d = datum(b.sent_at); if (d === undefined || d === null) return NextResponse.json({ error: 'Ongeldige verzenddatum.' }, { status: 400 }); patch.sent_at = `${d}T12:00:00Z` }
     // Koppeling aan een contract mag altijd (ook achteraf, ook na versturen): het verandert de factuur zelf niet.
     if ('contract_id' in b) { const c = b.contract_id ? String(b.contract_id) : null; if (c) { const { data } = await admin.from('contracts').select('id').eq('id', c).maybeSingle(); if (!data) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 400 }) } patch.contract_id = c }
-    if ('payment_term_days' in b) { const n = num(b.payment_term_days); patch.payment_term_days = n === null ? null : Math.max(0, Math.round(n)); if (n !== null && patch.due_date === undefined && !('due_date' in b)) { const basis = (patch.invoice_date as string | undefined) ?? String(inv.invoice_date).slice(0, 10); const d = new Date(basis + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + Math.round(n)); patch.due_date = d.toISOString().slice(0, 10) } }
+    if ('payment_term_days' in b) { const n = num(b.payment_term_days); patch.payment_term_days = n === null ? null : Math.max(0, Math.round(n)) }
     // Enkel vóór versturen.
     const inhoudVelden = ['client_id', 'description', 'currency', 'vat_pct', 'service_slug', 'regels', 'amount_excl']
     void inhoudVelden; void inhoudOk
@@ -182,6 +182,13 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     }
     const koppel = await koppelFout(actor.userId, { client_id: patch.client_id !== inv.client_id ? patch.client_id : null, contract_id: patch.contract_id !== inv.contract_id ? patch.contract_id : null })
     if (koppel) return koppel
+    // Vervaldatum = geplande datum + betaaltermijn (standaard 30 dagen), tenzij
+    // ze uitdrukkelijk meegegeven wordt. Zo klopt "verwacht binnen" altijd.
+    if (!('due_date' in b) && ('invoice_date' in b || 'payment_term_days' in b)) {
+      const dagen = termijnOfStandaard('payment_term_days' in patch ? patch.payment_term_days : inv.payment_term_days)
+      const d = new Date(((patch.invoice_date as string | undefined) ?? String(inv.invoice_date).slice(0, 10)) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + dagen)
+      patch.due_date = d.toISOString().slice(0, 10)
+    }
     patch.updated_at = new Date().toISOString()
 
     let { error } = await admin.from('invoices').update(patch).eq('id', id)
@@ -234,17 +241,6 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
         const { error: le } = await admin.from('invoice_lines').insert(nieuw.map((r) => ({ invoice_id: id, ...r })))
         if (le) throw new Error(le.message)
       }
-    }
-
-    // Vervaldatum = geplande datum + betaaltermijn (standaard 30 dagen), tenzij
-    // ze uitdrukkelijk meegegeven wordt. Zo klopt "verwacht binnen" altijd.
-    if (!('due_date' in b) && ('invoice_date' in b || 'payment_term_days' in b)) {
-      const basis = (patch.invoice_date as string | undefined) ?? String(inv.invoice_date).slice(0, 10)
-      const termijn = patch.payment_term_days !== undefined ? Number(patch.payment_term_days) : Number(inv.payment_term_days)
-      const dagen = Number.isFinite(termijn) && termijn !== null ? Math.max(0, Math.round(termijn)) : 30
-      const d = new Date(basis + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + dagen)
-      patch.due_date = d.toISOString().slice(0, 10)
-      if (patch.payment_term_days === undefined && (inv.payment_term_days === null || inv.payment_term_days === undefined)) patch.payment_term_days = dagen
     }
 
     const velden = ['invoice_date', 'due_date', 'periode', 'reference', 'note', 'payment_term_days', 'client_id', 'contract_id', 'description', 'currency', 'vat_pct', 'amount_excl', 'amount_incl', 'contract_bedrag_excl', 'verantwoordelijke', 'sent_at', 'factuur_type', 'mededeling', 'klant_referentie', 'extern_factuurnummer', 'prestatie_van', 'prestatie_tot', 'terugkerende_omzet']

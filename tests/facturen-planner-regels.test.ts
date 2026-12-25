@@ -80,6 +80,16 @@ test('financiën: een gefactureerde maand na het einde van de reeks blijft omzet
   assert.equal(core([['r|2026-12', 'eigen_item']]).monthly[11].omzet, 0)
 })
 
+test('financiën: wordt de reeks later duurder, dan houdt een gefactureerde maand haar eigen bedrag', async () => {
+  const { computeCore, mergeFiscalSettings } = { ...(await import('../lib/finance-data')), ...(await import('../lib/finance')) } as any
+  const reeks = { id: 'r', client_id: 'k', service_slug: null, start_month: '2026-10', end_month: null, description: 'Beheer', amount_excl: 900, vat_pct: 21, amount_incl: 1089, active: true, revenue_id: null }
+  const bedrag = new Map([['r|2026-10', { amount_excl: 700, amount_incl: 847, vat_pct: 21 }], ['r|2026-11', { amount_excl: 700, amount_incl: 847, vat_pct: 21 }], ['r|2026-12', { amount_excl: null, amount_incl: null, vat_pct: null }]])
+  const m = computeCore([], [], mergeFiscalSettings(2026, null), 2026, new Map(), [], [reeks], new Map([['r|2026-10', 'verstuurd'], ['r|2026-12', 'verstuurd']]), [], undefined, [], bedrag).monthly
+  assert.deepEqual([m[9].omzetInvoiced, Math.round(m[9].btwInvoiced)], [700, 147])
+  assert.equal(m[10].omzetOpen, 900, 'nog niet gefactureerd: het bedrag van de reeks')
+  assert.equal(m[11].omzetInvoiced, 900, 'geen eigen bedrag bewaard: dat van de reeks')
+})
+
 test('eigen bedrag van een maand: de momentopname van het gewone reeksbedrag telt niet', () => {
   const reeks = { amount_excl: '700.00', vat_pct: '21' }
   assert.equal(heeftEigenBedrag({ amount_excl: 700, vat_pct: 21 }, reeks), false)

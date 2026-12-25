@@ -4,7 +4,7 @@ import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { eisBeheer } from '@/lib/instellingen/api'
-import { leesInstellingen, bewaarInstelling } from '@/lib/instellingen/laden'
+import { leesInstellingen, leesInstellingenStrikt, bewaarInstelling } from '@/lib/instellingen/laden'
 import { vergeetInstellingenCache } from '@/lib/instellingen/edge'
 
 export const dynamic = 'force-dynamic'
@@ -49,12 +49,14 @@ export async function POST(req: NextRequest) {
     const t = typeVan(bytes)
     if (!t) return NextResponse.json({ error: 'Enkel PNG- of JPG-bestanden zijn toegestaan.' }, { status: 400 })
 
+    // Nooit bewaren op basis van de beginwaarden: na een leesfout zou dat de rest van de huisstijl wissen.
+    const inst = await leesInstellingenStrikt()
+    if (!inst) return NextResponse.json({ error: 'De instellingen konden niet gelezen worden. Probeer het zo opnieuw.' }, { status: 503 })
     const pad = `${MAP}/logo-${randomUUID()}.${t.ext}`
     const admin = createAdminSupabaseClient()
     const { error: upErr } = await admin.storage.from(BUCKET).upload(pad, bytes, { contentType: t.mime, upsert: false })
     if (upErr) throw new Error(upErr.message)
 
-    const inst = await leesInstellingen()
     const vorig = inst.documenten.logo_path
     await bewaarInstelling(admin, 'documenten', { ...inst.documenten, logo_path: pad }, g.persoon.email)
     vergeetInstellingenCache()
@@ -76,7 +78,8 @@ export async function DELETE(req: NextRequest) {
   try {
     const g = await eisBeheer(); if (!g.ok) return g.response
     const admin = createAdminSupabaseClient()
-    const inst = await leesInstellingen()
+    const inst = await leesInstellingenStrikt()
+    if (!inst) return NextResponse.json({ error: 'De instellingen konden niet gelezen worden. Probeer het zo opnieuw.' }, { status: 503 })
     if (!inst.documenten.logo_path) return NextResponse.json({ ok: true })
     const vorig = inst.documenten.logo_path
     await bewaarInstelling(admin, 'documenten', { ...inst.documenten, logo_path: '' }, g.persoon.email)

@@ -31,6 +31,27 @@ export function enkelGedeeld(z: Z, soort: ContainerSoort, id: string): boolean {
   return !!space && vreemd('space', space)
 }
 
+/** Is deze plek afgesloten: staan er leden op die map, een map erboven of de space? */
+function afgesloten(z: Z, plek: { map_id?: string | null; space_id?: string | null }): boolean {
+  let map = plek.map_id ? z.mappen.find((m) => m.id === plek.map_id) : undefined
+  const space = map?.space_id ?? plek.space_id
+  for (let i = 0; map && i < 8; i++) {
+    if (ledenVan(z, 'map', map.id).length) return true
+    const ouder: string | null = map.parent_id
+    map = ouder ? z.mappen.find((m) => m.id === ouder) : undefined
+  }
+  return !!space && ledenVan(z, 'space', space).length > 0
+}
+
+/** Gaat een map of lijst die iedereen ziet naar een plek die niet iedereen ziet? Dan is ze voor de anderen weg, net als bij privé maken. */
+export function gaatNaarPrive(z: Z, soort: 'map' | 'lijst', id: string, doel: { map_id?: string | null; space_id?: string | null }): boolean {
+  if (ledenVan(z, soort, id).length) return false
+  const map = soort === 'map' ? z.mappen.find((m) => m.id === id) : null
+  const lijst = soort === 'lijst' ? z.lijsten.find((l) => l.id === id) : null
+  const nu = map ? { map_id: map.parent_id, space_id: map.space_id } : { map_id: lijst?.map_id, space_id: lijst?.space_id }
+  return !afgesloten(z, nu) && afgesloten(z, doel)
+}
+
 /** Deze map en alles eronder. */
 export function mappenOnder(z: Pick<Z, 'mappen'>, id: string): Set<string> {
   const onder = new Set([id])
@@ -49,7 +70,7 @@ export function nieuweLeden(z: Z, soort: ContainerSoort, id: string, prive: bool
   return { leden, anders: leden.length !== nu.length || leden.some((x) => !nu.includes(x)) }
 }
 
-export type ContainerVraag = { wat: 'wijzig' | 'verwijder' | 'herstel'; verplaatst?: boolean; leden?: { leden: string[]; anders: boolean }; verantwoordelijke?: string | null; werkVanAnderen?: boolean }
+export type ContainerVraag = { wat: 'wijzig' | 'verwijder' | 'herstel'; verplaatst?: boolean; leden?: { leden: string[]; anders: boolean }; verantwoordelijke?: string | null; werkVanAnderen?: boolean; naarPrive?: boolean }
 
 /** Waarom mag dit niet (null = mag)? Gaat ervan uit dat je hem ziet. */
 export function redenContainerNiet(z: Z, k: { isAdmin: boolean }, soort: ContainerSoort, id: string, v: ContainerVraag): string | null {
@@ -69,6 +90,7 @@ export function redenContainerNiet(z: Z, k: { isAdmin: boolean }, soort: Contain
     if (v.verantwoordelijke && v.verantwoordelijke === z.ik && nu !== z.ik) return 'Enkel een zaakvoerder kan jou verantwoordelijk maken voor deze space.'
     if (ledenAnders && !ledenVan(z, 'space', id).length && nu !== z.ik) return 'Enkel een zaakvoerder of de verantwoordelijke kan deze space privé maken.'
   }
+  if (soort !== 'space' && !k.isAdmin && v.werkVanAnderen && v.naarPrive) return `Hier zit ook werk van collega's in. Enkel een zaakvoerder kan deze ${soort} naar een privéplek verplaatsen.`
   if (soort !== 'space' && !k.isAdmin && v.werkVanAnderen && ledenAnders && !ledenVan(z, soort, id).length) return `Hier zit ook werk van collega's in. Enkel een zaakvoerder kan deze ${soort} privé maken.`
   return null
 }

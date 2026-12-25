@@ -9,6 +9,7 @@ import { maakMailPdf } from './mail-pdf'
 import { gmailKop, gmailRuw, gmailToken, gmailZoek, type GmailKop } from './gmail'
 import { isKostSoort, leesRegimes, type BtwRegime, type Regimes } from './beroepskosten'
 import { sendEmail, type SendResult } from '@/lib/email'
+import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import {
   EERSTE_KEER_DAGEN, FACTUUR_MAILBOXEN, MAILTEKST_INDEX, beslisMailtekst, mailtekstNaam, mailtekstVoorPdf, tekstKandidaat, MAX_MAIL_BYTES, MAX_PDF_BYTES, MAX_PDFS_PER_MAIL, bepaalEntiteit, beslisPdf, clearfactsAdres, clearfactsMail, clearfactsStand,
   factuurSleutel, heeftPdf, downloadNaam, isEigenVerkoopfactuur, isFactuurMailbox, isGevoeligeMailbox, isPdfDeel, leesClearfacts, leesMappen, lijktPdf, magGevoeligOpenen, mailTelt, mapNaam, pdfNamen,
@@ -726,8 +727,8 @@ export async function laadRegimes(admin: Admin): Promise<Regimes> {
 }
 
 export async function zetRegime(admin: Admin, entiteit: Entiteit, regime: BtwRegime, door: string | null): Promise<Regimes> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', INSTELLINGEN).maybeSingle()
-  const waarde = (data?.value && typeof data.value === 'object' ? data.value : {}) as Record<string, unknown>
+  const ruw = await leesOmTeWijzigen(admin, INSTELLINGEN)
+  const waarde = (ruw && typeof ruw === 'object' ? ruw : {}) as Record<string, unknown>
   const regimes = { ...leesRegimes(waarde.regimes), [entiteit]: regime }
   const { error } = await admin.from('app_settings').upsert({ key: INSTELLINGEN, value: { ...waarde, regimes }, updated_at: nu(), updated_by_email: door }, { onConflict: 'key' })
   if (error) throw new Error(error.message)
@@ -922,15 +923,15 @@ export async function laadClearfacts(admin: Admin): Promise<ClearfactsInstelling
 
 /** Adres, aan/uit en "Belgische leveranciers ook" per bedrijf. Aanzetten = vanaf nu (oudere facturen niet). */
 export async function zetClearfacts(admin: Admin, entiteit: Entiteit, p: { adres?: string | null; aan?: boolean; belgisch?: boolean }, door: string | null): Promise<ClearfactsInstellingen> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', INSTELLINGEN).maybeSingle()
-  const waarde = (data?.value && typeof data.value === 'object' ? data.value : {}) as Record<string, unknown>
+  const ruw = await leesOmTeWijzigen(admin, INSTELLINGEN)
+  const waarde = (ruw && typeof ruw === 'object' ? ruw : {}) as Record<string, unknown>
   const huidig = leesClearfacts(waarde.clearfacts)
   const oud = huidig[entiteit]
   let adres = oud.adres
   if (p.adres !== undefined) {
-    const ruw = String(p.adres ?? '').trim()
-    adres = ruw ? clearfactsAdres(ruw) : null
-    if (ruw && !adres) throw new AankoopFout('Dat is geen adres van Clearfacts. Het eindigt op clearfacts.be, bv. aankoop-1044961303@kantoor.clearfacts.be.')
+    const tekst = String(p.adres ?? '').trim()
+    adres = tekst ? clearfactsAdres(tekst) : null
+    if (tekst && !adres) throw new AankoopFout('Dat is geen adres van Clearfacts. Het eindigt op clearfacts.be, bv. aankoop-1044961303@kantoor.clearfacts.be.')
   }
   const aan = !!adres && (p.aan ?? oud.aan)
   const vanaf = aan ? (oud.aan && oud.vanaf ? oud.vanaf : nu()) : null

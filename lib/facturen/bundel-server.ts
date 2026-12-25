@@ -105,7 +105,7 @@ async function zorgVoorRegel(admin: Admin, f: Rij) {
 async function bedragVolgtRegels(admin: Admin, id: string, vatPct: Rij['vat_pct'], gerekend: ReturnType<typeof bundelTotalen>): Promise<ReturnType<typeof bundelTotalen>> {
   const { data, error } = await admin.from('invoice_lines').select('*').eq('invoice_id', id).order('volgnr')
   if (error || !data?.length) return gerekend
-  const nu = bundelTotalen(regelsUitRijen(data as Record<string, unknown>[], Number(vatPct) || DEFAULT_VAT))
+  const nu = bundelTotalen(regelsUitRijen(data as Record<string, unknown>[], btwOfStandaard(vatPct)))
   if (nu.excl === gerekend.excl && nu.incl === gerekend.incl) return gerekend
   const { error: fout } = await admin.from('invoices')
     .update({ amount_excl: nu.excl, amount_incl: nu.incl, contract_bedrag_excl: nu.contract, ...(nu.vat !== null ? { vat_pct: nu.vat } : {}), updated_at: new Date().toISOString() })

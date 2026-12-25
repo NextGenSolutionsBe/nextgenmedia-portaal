@@ -623,7 +623,7 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
       const url = request.nextUrl.clone()
       url.pathname = '/login/verify'
       url.search = ''
-      url.searchParams.set('redirect', path)
+      url.searchParams.set('redirect', path + request.nextUrl.search)
       // BELANGRIJK: een verse NextResponse.redirect() gooit de cookies weg die
       // Supabase op supabaseResponse zette bij een tokenvernieuwing. Zonder die
       // cookies raakt de sessie verlopen en beland je in een inlog-lus. Daarom

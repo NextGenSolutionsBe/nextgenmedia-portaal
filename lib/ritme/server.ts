@@ -9,6 +9,7 @@ import { controleerReeks } from '@/lib/agenda/reeksen'
 import { nieuweCijfers, leesWerkingUit, type NieuweCijfers } from './doelen-server'
 import { isDomein, eigenaarVanDomein, isEigenaar, domeinLabel, eindUur } from '@/lib/werking/instellingen'
 import { klantcallScorecard } from '@/lib/klantcall-server'
+import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import {
   CIJFERS, EIGENAAR_DOMEIN, leesScorecard, weken, perWeek, maandagVan, leesActies, leesNotities, notitiesSamen, controleerActie, controleerDoel, isStem, uitslag, werkvoorraad, beslisWijze, startStatus, grootteVan, statusLabel,
   type CijferKey, type ScorecardInstellingen, type Week, type Actiepunt, type Belofte, type Stem,
@@ -47,7 +48,7 @@ export async function scorecard(admin: Admin): Promise<{ weken: Week[]; rijen: S
   const [nieuw, werking, inst, inv, opd, ofv, ofa, con, ngs, mt, abm, opl, aan, calls] = await Promise.all([
     nieuweCijfers(admin, w).catch(() => ({} as NieuweCijfers)),
     leesWerkingUit(admin).catch(() => null),
-    admin.from('app_settings').select('value').eq('key', SCORECARD).maybeSingle().then((r: { data: { value: unknown } | null }) => r.data?.value ?? null, () => null),
+    leesOmTeWijzigen(admin, SCORECARD),
     veilig<{ invoice_date: string; amount_excl: number | null; kind: string | null }>(admin.from('invoices').select('invoice_date, amount_excl, kind').in('status', UITGEREIKT).gte('invoice_date', van).limit(5000)),
     veilig<{ created_at: string }>(admin.from('opdrachten').select('created_at').gte('created_at', vanTs).limit(5000)),
     veilig<{ verstuurd_op: string }>(admin.from('offertes').select('verstuurd_op').gte('verstuurd_op', vanTs).limit(5000)),

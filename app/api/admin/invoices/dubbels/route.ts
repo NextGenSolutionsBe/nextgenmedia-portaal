@@ -3,6 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
+import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import { isPaar } from '@/lib/facturatie/dubbels'
 import { magItemZien } from '@/lib/facturatie/afscherming-server'
 
@@ -39,8 +40,7 @@ export async function POST(req: NextRequest) {
     const paar = b!.paar as string
     if (!(await Promise.all(paar.split('|').map((id) => magItemZien(p.userId, id)))).every(Boolean)) return NextResponse.json({ error: 'Onbekend paar.' }, { status: 404 })
     const admin = createAdminSupabaseClient()
-    const { data } = await admin.from('app_settings').select('value').eq('key', SLEUTEL).maybeSingle()
-    let rijen = leesRijen(data?.value).filter((r) => r.p !== paar)
+    let rijen = leesRijen(await leesOmTeWijzigen(admin, SLEUTEL)).filter((r) => r.p !== paar)
     if (b?.terug !== true) rijen = [{ p: paar, door: p.email ?? null, op: new Date().toISOString() }, ...rijen].slice(0, MAX)
     const { error } = await admin.from('app_settings').upsert({ key: SLEUTEL, value: { paren: rijen }, updated_at: new Date().toISOString(), updated_by_email: p.email ?? null }, { onConflict: 'key' })
     if (error) throw new Error(error.message)

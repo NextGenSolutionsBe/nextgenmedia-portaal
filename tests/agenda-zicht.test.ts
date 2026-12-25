@@ -149,6 +149,18 @@ test('space, map of lijst: wie beslist wie hem ziet', async () => {
   const vanMij = z({ 'map:m': [IK, COL] })
   assert.equal(redenContainerNiet(vanMij, gewoon, 'map', 'm', { ...prive(vanMij, 'map', 'm', true), werkVanAnderen: true }), null)
 
+  // Naar een privéplek slepen is hetzelfde als privé maken: met werk van collega's enkel een zaakvoerder.
+  const { gaatNaarPrive } = await import('../lib/agenda/container-recht')
+  const eigen = z({ 'map:p': [IK] }, { mappen: [map('m'), map('sub', { parent_id: 'm' }), map('p'), map('p-sub', { parent_id: 'p' })] })
+  assert.equal(gaatNaarPrive(eigen, 'map', 'm', { map_id: 'p' }), true)
+  assert.equal(gaatNaarPrive(eigen, 'lijst', 'l', { map_id: 'p-sub' }), true)
+  assert.equal(gaatNaarPrive(eigen, 'map', 'm', { space_id: 's-ik' }), false)
+  assert.equal(gaatNaarPrive(eigen, 'map', 'p-sub', { map_id: 'p' }), false, 'stond al in een privémap')
+  assert.equal(gaatNaarPrive(eigen, 'map', 'p', { space_id: 's' }), false, 'is zelf al privé')
+  assert.ok(redenContainerNiet(eigen, gewoon, 'map', 'm', { wat: 'wijzig', verplaatst: true, naarPrive: true, werkVanAnderen: true }))
+  assert.equal(redenContainerNiet(eigen, gewoon, 'map', 'm', { wat: 'wijzig', verplaatst: true, naarPrive: true, werkVanAnderen: false }), null)
+  assert.equal(redenContainerNiet(eigen, admin, 'map', 'm', { wat: 'wijzig', verplaatst: true, naarPrive: true, werkVanAnderen: true }), null)
+
   // Vast aan één bedrijf: niet aan een mapje erboven of een space, wel aan de eigen map; alles eronder moet mee zichtbaar zijn.
   const vast = (x: Rij) => z({}, { vast: 'nextgensolutions', ...x })
   const mapje = vast({ volledig: new Set(['sub']) })
