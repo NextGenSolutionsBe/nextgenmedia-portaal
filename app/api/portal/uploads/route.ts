@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, insertResilient, signedUrlMap } from '@/lib/supabase/server'
 import { requirePortalPermission, logPortalAction } from '@/lib/portal-auth'
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import {
   BUCKET, MAX_BYTES, mimeToegestaan, isUploadPad, schooneNaam, typeVanBestand,
 } from '@/lib/client-uploads'
@@ -20,14 +21,14 @@ const KOLOMMEN = 'id, titel, beschrijving, bestandspad, bestandsnaam, mimetype, 
 const KOLOMMEN_ZONDER_MAP = KOLOMMEN.replace(', map_id', '')
 
 /** Hoort deze map bij deze klant? Een meegestuurd id van een andere klant zou
- *  anders bestanden in andermans map laten belanden. */
+ *  anders bestanden in andermans map laten belanden. Niet te lezen is een fout,
+ *  nooit "bestaat niet": dan zou het net opgeladen bestand weggaan. */
 async function mapVanKlant(
   admin: ReturnType<typeof createAdminSupabaseClient>, mapId: string, clientId: string,
 ): Promise<boolean> {
-  const { data } = await admin
+  return !!rijOfFout(await admin
     .from('client_upload_folders').select('id')
-    .eq('id', mapId).eq('client_id', clientId).maybeSingle()
-  return !!data
+    .eq('id', mapId).eq('client_id', clientId).maybeSingle())
 }
 
 /** Eigen uploads bekijken. Optioneel gefilterd op map (?map=<id> of ?map=los). */
@@ -277,7 +278,12 @@ export async function DELETE(req: NextRequest) {
       )
     }
 
-    await admin.storage.from(BUCKET).remove([rij.bestandspad])
+    // De opslag gooit zelf geen fout. Bleef het bestand staan, dan blijft de rij ook: anders vindt niemand het nog terug.
+    const { error: opslagFout } = await admin.storage.from(BUCKET).remove([rij.bestandspad])
+    if (opslagFout) {
+      console.error('[portal.uploads.DELETE] opslag', opslagFout.message)
+      return NextResponse.json({ error: 'Het bestand kon even niet verwijderd worden. Probeer het zo opnieuw.' }, { status: 500 })
+    }
     const { error } = await admin.from('client_uploads').delete().eq('id', id)
     if (error) throw new Error(error.message)
 

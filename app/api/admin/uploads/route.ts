@@ -3,6 +3,7 @@ import { vastVoor, klantenVoor, magKlantZien } from '@/lib/bedrijven/afscherming
 import { createAdminSupabaseClient, insertResilient, requireStaff, signedUrlMap } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import {
   BUCKET, LOSSE_BESTANDEN, MAX_BYTES, STATUSSEN, mimeToegestaan, isUploadPad, schooneNaam, typeVanBestand, type Status,
 } from '@/lib/client-uploads'
@@ -161,10 +162,11 @@ export async function POST(req: NextRequest) {
     }
 
     // Submap: moet van déze klant zijn, anders weigeren i.p.v. stil negeren.
+    // Even niet te lezen is een fout, en dan gaat het bestand ook niet weg.
     const mapId = String(b.map_id ?? '').trim()
     if (mapId) {
-      const { data: mapRij } = await admin
-        .from('client_upload_folders').select('id').eq('id', mapId).eq('client_id', clientId).maybeSingle()
+      const mapRij = rijOfFout(await admin
+        .from('client_upload_folders').select('id').eq('id', mapId).eq('client_id', clientId).maybeSingle())
       if (!mapRij) {
         await admin.storage.from(BUCKET).remove([pad])
         return NextResponse.json({ error: 'Die map bestaat niet bij deze klant.' }, { status: 400 })
@@ -325,7 +327,12 @@ export async function DELETE(req: NextRequest) {
     if (rij && !(await magKlantZien(actor.id, (rij as { client_id?: string }).client_id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     if (!rij) return NextResponse.json({ error: 'Upload niet gevonden' }, { status: 404 })
 
-    await admin.storage.from(BUCKET).remove([rij.bestandspad])
+    // De opslag gooit zelf geen fout. Bleef het bestand staan, dan blijft de rij ook: anders vindt niemand het nog terug.
+    const { error: opslagFout } = await admin.storage.from(BUCKET).remove([rij.bestandspad])
+    if (opslagFout) {
+      console.error('[uploads.DELETE] opslag', opslagFout.message)
+      return NextResponse.json({ error: 'Het bestand kon even niet verwijderd worden. Probeer het zo opnieuw.' }, { status: 500 })
+    }
     const { error } = await admin.from('client_uploads').delete().eq('id', id)
     if (error) throw new Error(error.message)
 

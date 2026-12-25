@@ -1,6 +1,7 @@
 import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { factuurBestaat } from '@/lib/invoices'
 import { bundelTotalen, regelsUitRijen } from '@/lib/facturen/bundel'
 import { dagInBrussel, urenPlan, urenSleutel } from '@/lib/uitvoering/tijd'
@@ -17,12 +18,11 @@ import { klantUren, leesNgsDiensten, type KlantUren, type KlantUurFactuur, type 
 type Admin = ReturnType<typeof createAdminSupabaseClient> | { from: (t: string) => any }
 const UUID = /^[0-9a-f-]{36}$/i
 
-/** Wat de klant bij NextGenSolutions afneemt. Zonder de kolom (vóór de migratie): niets. */
+/** Wat de klant bij NextGenSolutions afneemt. Zonder de kolom (vóór de migratie): niets. Niet te lezen: een fout, want de klantfiche bewaart de keuze in haar geheel. */
 export async function ngsDienstenVan(admin: Admin, clientId: string): Promise<NgsDienst[]> {
   if (!UUID.test(clientId)) return []
-  const { data, error } = await admin.from('clients').select('ngs_diensten').eq('id', clientId).maybeSingle()
-  if (error) return []
-  return leesNgsDiensten((data as { ngs_diensten?: unknown } | null)?.ngs_diensten)
+  const r = rijOfFout(await admin.from('clients').select('ngs_diensten').eq('id', clientId).maybeSingle()) as { ngs_diensten?: unknown } | null
+  return leesNgsDiensten(r?.ngs_diensten)
 }
 
 /** Bewaren wat de klant afneemt; geeft terug wat er nu staat. */
@@ -39,27 +39,30 @@ type Kaart = { id: string; titel: string; klant_naam: string | null; client_id: 
 /**
  * De projecten per uur van één klant. Welke klant bij een project hoort, gaat zoals
  * bij de facturen (klantEnContract): eerst de projectkaart, dan de Pipeline, en zonder
- * klant de klant van het contract.
+ * klant de klant van het contract. Lukt een lezing niet: een fout, anders kan een project
+ * bij de verkeerde klant terechtkomen.
  */
 export async function urenProjectenVan(admin: Admin, clientId: string): Promise<KlantUurProject[]> {
   if (!UUID.test(clientId)) return []
-  const { data, error } = await admin.from('uitvoering_kaarten').select('id, titel, klant_naam, client_id, opdracht_id, contract_id, uurtarief')
+  const gelezen = await admin.from('uitvoering_kaarten').select('id, titel, klant_naam, client_id, opdracht_id, contract_id, uurtarief')
     .eq('bedrijf', 'nextgensolutions').eq('facturatie_soort', 'uren').limit(1000)
-  if (error) return []
-  const kaarten = (data ?? []) as Kaart[]
+  stopBijLeesfout(gelezen)
+  const kaarten = (gelezen.data ?? []) as Kaart[]
   const opdrachtIds = [...new Set(kaarten.filter((k) => !k.client_id && k.opdracht_id).map((k) => k.opdracht_id!))]
   const pipe = new Map<string, { client_id: string | null; contract_id: string | null }>()
   if (opdrachtIds.length) {
-    const { data: o } = await admin.from('opdrachten').select('id, client_id, contract_id').in('id', opdrachtIds)
-    for (const r of (o ?? []) as { id: string; client_id: string | null; contract_id: string | null }[]) pipe.set(r.id, r)
+    const o = await admin.from('opdrachten').select('id, client_id, contract_id').in('id', opdrachtIds)
+    stopBijLeesfout(o)
+    for (const r of (o.data ?? []) as { id: string; client_id: string | null; contract_id: string | null }[]) pipe.set(r.id, r)
   }
   const contractVan = (k: Kaart) => k.contract_id ?? (k.opdracht_id ? pipe.get(k.opdracht_id)?.contract_id ?? null : null)
   const directeKlant = (k: Kaart) => k.client_id ?? (k.opdracht_id ? pipe.get(k.opdracht_id)?.client_id ?? null : null)
   const contractIds = [...new Set(kaarten.filter((k) => !directeKlant(k) && contractVan(k)).map((k) => contractVan(k)!))]
   const contractKlant = new Map<string, string | null>()
   if (contractIds.length) {
-    const { data: c } = await admin.from('contracts').select('id, client_id').in('id', contractIds)
-    for (const r of (c ?? []) as { id: string; client_id: string | null }[]) contractKlant.set(r.id, r.client_id)
+    const c = await admin.from('contracts').select('id, client_id').in('id', contractIds)
+    stopBijLeesfout(c)
+    for (const r of (c.data ?? []) as { id: string; client_id: string | null }[]) contractKlant.set(r.id, r.client_id)
   }
   return kaarten
     .filter((k) => (directeKlant(k) ?? (contractVan(k) ? contractKlant.get(contractVan(k)!) ?? null : null)) === clientId)

@@ -3,6 +3,7 @@ import { baseUrl } from '@/lib/email'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { vandaagBrussel } from '@/lib/content/deadline-model'
 import { appPersonen, kiesPersoon, maakAppTaak } from '@/lib/agenda/app-taken-server'
+import { rijOfFout } from '@/lib/leesfout'
 import { maakSparrapportPdf } from './pdf'
 import { voorstelSparrapport } from './ai'
 import {
@@ -55,8 +56,9 @@ async function leesSparMeeting(admin: Admin, id: string): Promise<SparMeeting> {
   if (!data) throw new SparFout('Meeting niet gevonden.', 404)
   return data as SparMeeting
 }
+/** Niet te lezen is een fout, nooit "nog geen rapport": een leeg scherm zou over het bestaande rapport heen bewaren. */
 async function rapportVanMeeting(admin: Admin, meetingId: string): Promise<Sparrapport | null> {
-  const { data } = await admin.from('sparrapporten').select('*').eq('meeting_id', meetingId).maybeSingle()
+  const data = rijOfFout<Record<string, unknown> | null>(await admin.from('sparrapporten').select('*').eq('meeting_id', meetingId).maybeSingle())
   return data ? naarRapport(data) : null
 }
 export async function leesRapport(admin: Admin, id: unknown): Promise<Sparrapport> {
@@ -233,6 +235,8 @@ export async function naarAgenda(admin: Admin, id: unknown, wie: { userId: strin
   for (let i = 0; i < stappen.length; i++) {
     const s = stappen[i]
     if (s.wie !== 'wij' || s.agenda_id) continue
+    // Zonder de mensen van de agenda zou de taak bij niemand staan, en er komt geen tweede.
+    if (!personen.length) throw new SparFout('De agenda is even niet te lezen. Probeer het zo opnieuw.', 503)
     const persoon = s.persoon_id && personen.some((p) => p.id === s.persoon_id) ? s.persoon_id : ik
     const itemId = await maakAppTaak(admin, {
       bron_ref: stapRef(r.id, s.id), titel: `${klant ? `${klant}: ` : ''}${s.wat}`,

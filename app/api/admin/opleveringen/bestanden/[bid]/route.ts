@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import { magOpleveringZien } from '@/lib/opleveringen-toegang'
 import { BUCKET, tekenBestand, wisBestanden } from '@/lib/opleveringen-server'
 
@@ -71,7 +72,8 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
     const { bid } = await params
     if (!isUuid(bid)) return NextResponse.json({ error: 'Onbekend bestand.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data } = await admin.from('oplevering_bestanden').select('oplevering_id').eq('id', bid).maybeSingle()
+    // Niet te lezen: dan weten we ook niet van wie het is, en gaat er niets weg.
+    const data = rijOfFout(await admin.from('oplevering_bestanden').select('oplevering_id').eq('id', bid).maybeSingle())
     if (data && !(await magOpleveringZien(persoon.userId, data.oplevering_id))) return NextResponse.json({ error: 'Bestand niet gevonden.' }, { status: 404 })
     await wisBestanden(admin, { id: bid })
     const { error } = await admin.from('oplevering_bestanden').delete().eq('id', bid)

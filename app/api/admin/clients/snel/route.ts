@@ -3,6 +3,7 @@ import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient, insertResilient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
 import { valideerSnelleKlant, zoekDubbel, magTochNieuw, type BestaandeKlant } from '@/lib/clients/snel'
@@ -26,8 +27,10 @@ export async function POST(req: NextRequest) {
     const k = v.waarde
     const admin = createAdminSupabaseClient()
 
-    const { data: bestaande } = await admin.from('clients').select('id, company_name, email, btw_nummer, archived_at').limit(5000)
-    const dubbel = zoekDubbel(k, (bestaande ?? []) as BestaandeKlant[])
+    const bestaande = await admin.from('clients').select('id, company_name, email, btw_nummer, archived_at').limit(5000)
+    // Niet te lezen is geen "bestaat nog niet": dan niets aanmaken.
+    stopBijLeesfout(bestaande)
+    const dubbel = zoekDubbel(k, (bestaande.data ?? []) as BestaandeKlant[])
     if (dubbel && !(b.toch_nieuw === true && magTochNieuw(dubbel))) {
       // Wie aan één bedrijf vastzit, krijgt van een klant van het andere bedrijf geen naam of id.
       if (!(await magKlantKoppelen(persoon.userId, dubbel.id))) {

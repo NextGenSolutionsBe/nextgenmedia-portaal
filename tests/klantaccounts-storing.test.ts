@@ -1,0 +1,139 @@
+// Klanten en hun accounts aanmaken terwijl de databank hapert: nooit een half account, nooit een dubbele klant en nooit
+// "gelukt" als er iets niet bewaard is. Uitvoeren: npx tsx --test tests/klantaccounts-storing.test.ts
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
+import { nepDatabank } from './hulp-nepdatabank'
+import Module from 'module'
+import { test, beforeEach } from 'node:test'
+import assert from 'node:assert/strict'
+
+const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const TEAM = ID(1), KLANT = ID(2), LOGIN = ID(3)
+const adres = (naam: string) => [naam, 'voorbeeld.test'].join('@')
+const STORING = 'canceling statement due to statement timeout'
+
+let bank: any, accounts: string[] = [], uitgelogd = true, gewist: string[] = []
+const M = Module as any, vorige = M._load
+const NEP: Record<string, any> = {
+  '@/lib/supabase/server': {
+    createAdminSupabaseClient: () => bank, isActiveStaff: async () => true, requireAdmin: async () => ({ id: TEAM, email: null }),
+    createClient: async () => ({ auth: { getUser: async () => ({ data: { user: { id: TEAM } } }) }, from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { role: 'admin' }, error: null }) }) }) }) }),
+    insertResilient: (admin: any, tabel: string, rij: any, o: any) => admin.from(tabel).insert(rij).select(o.select).single(),
+  },
+  '@/lib/instellingen/laden': { magIk: async () => ({ userId: TEAM, naam: 'Team', email: null, isAdmin: true }) },
+  '@/lib/bedrijven/afscherming-server': { magKlantKoppelen: async () => true },
+  '@/lib/audit': { logAudit: async () => undefined, requestMeta: () => ({ ip: null, userAgent: null }) },
+  '@/lib/twofa/kern': { herbevestigAdmin: async () => ({ ok: true }) },
+  '@/lib/twofa/server': { interneRol: async () => null, wachtwoordKlopt: async () => true, trekAlleSessiesIn: async () => uitgelogd },
+  '@/lib/twofa/meldingen': { stuurBeveiligingsmelding: async () => undefined },
+  '@/lib/twofa/route': { csrfFout: () => null, eigenAccount: async () => ({ ok: true, sessie: { user: { email: null } }, kern: { opslag: { lees: async () => ({ actief: true }), verwijder: async (id: string) => { gewist.push(id) }, vervangHerstelcodes: async () => undefined } } }) },
+}
+M._load = function (req: string, parent: unknown, isMain: boolean) {
+  return req in NEP ? NEP[req] : vorige.call(this, req, parent, isMain)
+}
+const { NextRequest } = require('next/server') as typeof import('next/server')
+const { maakKlantAccount, rondActivatieAf, maakActivatie } = require('../lib/klant-account-server') as typeof import('../lib/klant-account-server')
+const nieuweKlant = require('../app/api/admin/clients/route') as typeof import('../app/api/admin/clients/route')
+const snel = require('../app/api/admin/clients/snel/route') as typeof import('../app/api/admin/clients/snel/route')
+const gebruikers = require('../app/api/admin/clients/[id]/users/route') as typeof import('../app/api/admin/clients/[id]/users/route')
+const tweestap = require('../app/api/admin/clients/[id]/tweestap/route') as typeof import('../app/api/admin/clients/[id]/tweestap/route')
+const wegInfo = require('../app/api/admin/clients/[id]/verwijder-info/route') as typeof import('../app/api/admin/clients/[id]/verwijder-info/route')
+
+/** Een databank met één klant; `mis` = welke vragen mislukken (tabel.soort). */
+function zet(mis: string[] = [], extra: Record<string, any[]> = {}) {
+  accounts = []; gewist = []
+  bank = nepDatabank({ user_roles: [], client_users: [], client_services: [], service_contracts: [], client_upload_folders: [], klant_activaties: [], contracts: [], invoices: [], clients: [{ id: KLANT, company_name: 'Bakkerij Voorbeeld', contact_name: 'An', email: null, owner_user_id: null, btw_nummer: null }], ...extra })
+  if (mis.length) bank.fout = (t: string, s: string) => (mis.includes(`${t}.${s}`) ? STORING : undefined)
+  bank.auth = { admin: {
+    createUser: async (o: { email: string }) => { const user = { id: LOGIN, email: o.email }; accounts.push(user.id); return { data: { user }, error: null } },
+    deleteUser: async (id: string) => { accounts = accounts.filter((x) => x !== id); return { error: null } },
+    getUserById: async (id: string) => ({ data: { user: { id, email: adres('an') } } }),
+  } }
+}
+const post = (body: unknown) => new NextRequest('http://app.test/api', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+const bij = (id: string) => ({ params: Promise.resolve({ id }) })
+const antwoord = async (r: Response) => ({ status: r.status, ...(await r.json()) as any })
+beforeEach(() => { uitgelogd = true; console.error = () => {}; console.warn = () => {} })
+
+test('account bij een klant: wordt de rol of de koppeling geweigerd, dan blijft er geen half account staan', async () => {
+  for (const mis of ['user_roles.insert', 'clients.update']) {
+    zet([mis])
+    await assert.rejects(maakKlantAccount(bank, KLANT, adres('an')), /timeout/, mis)
+    assert.deepEqual([accounts, bank.tabellen.clients[0].owner_user_id], [[], null], mis)
+  }
+  zet()
+  assert.equal((await maakKlantAccount(bank, KLANT, adres('an'))).userId, LOGIN)
+  assert.deepEqual([accounts, bank.tabellen.clients[0].owner_user_id, bank.tabellen.user_roles[0].role], [[LOGIN], LOGIN, 'client'])
+})
+
+test('wachtwoord gekozen: kon de link niet afgesloten worden, dan is dat een fout en nooit stil "gebruikt"', async () => {
+  for (const mis of ['klant_activaties.select', 'klant_activaties.update']) {
+    zet()
+    const token = (await maakActivatie(bank, { clientId: KLANT, userId: LOGIN, email: adres('an'), door: null })).url.split('/').pop()!
+    bank.fout = (t: string, s: string) => (`${t}.${s}` === mis ? STORING : undefined)
+    await assert.rejects(rondActivatieAf(bank, token, LOGIN), /timeout/, mis)
+    bank.fout = null
+    assert.equal(await rondActivatieAf(bank, token, LOGIN), true)
+    assert.ok(bank.tabellen.klant_activaties[0].gebruikt_op)
+  }
+})
+
+const NIEUW = { company_name: 'Slagerij Voorbeeld', contact_name: 'Jan', email: adres('jan'), password: 'tijdelijk-123', services: ['social-media'], btw_nummer: 'BE0123456749' }
+test('nieuwe klant: zonder rol komt er niets, en diensten of btw-nummer verdwijnen nooit stil', async () => {
+  zet(['user_roles.insert'])
+  let r = await antwoord(await nieuweKlant.POST(post(NIEUW)))
+  assert.deepEqual([r.status, r.ok, accounts, bank.tabellen.clients.length], [400, undefined, [], 1])
+  assert.match(r.error, /Account aanmaken mislukt/)
+
+  zet(['client_services.insert'])
+  r = await antwoord(await nieuweKlant.POST(post(NIEUW)))
+  assert.deepEqual([r.status, r.ok, accounts], [200, true, [LOGIN]])
+  assert.match(r.waarschuwing, /De diensten zijn niet bewaard/)
+
+  // Het btw-nummer hoort bij de klant zelf: één keer bewaren, niet achteraf.
+  zet(['clients.update'])
+  r = await antwoord(await nieuweKlant.POST(post(NIEUW)))
+  assert.deepEqual([r.status, r.waarschuwing, bank.tabellen.clients[1].btw_nummer, bank.tabellen.client_services.length], [200, undefined, 'BE0123456749', 1])
+})
+
+test('snelle klant: is niet te lezen wie er al is, dan komt er geen tweede bij', async () => {
+  const al = { id: ID(9), company_name: 'Slagerij Voorbeeld', email: null, btw_nummer: 'BE0123456749', archived_at: null }
+  zet(['clients.select'], { clients: [al] })
+  const zelfde = { company_name: 'Slagerij Voorbeeld', btw_nummer: 'BE 0123.456.749' }
+  assert.equal((await antwoord(await snel.POST(post(zelfde)))).status, 500)
+  assert.equal(bank.tabellen.clients.length, 1)
+  bank.fout = null
+  assert.equal((await antwoord(await snel.POST(post(zelfde)))).status, 409)
+  assert.equal((await antwoord(await snel.POST(post({ company_name: 'Kapper Voorbeeld' })))).status, 200)
+  assert.equal(bank.tabellen.clients.length, 2)
+})
+
+test('gebruiker van een klant: zonder rol geen login die nergens binnen kan', async () => {
+  const ann = { name: 'Ann', email: adres('ann'), password: 'tijdelijk-123', preset: 'eigenaar' }
+  zet(['user_roles.insert'])
+  const r = await antwoord(await gebruikers.POST(post(ann), bij(KLANT)))
+  assert.deepEqual([r.status, accounts, bank.tabellen.client_users.length], [400, [], 0])
+  zet()
+  assert.equal((await antwoord(await gebruikers.POST(post(ann), bij(KLANT)))).status, 200)
+  assert.deepEqual([accounts, bank.tabellen.client_users.length, bank.tabellen.user_roles.length], [[LOGIN], 1, 1])
+})
+
+test('tweestap resetten: wie nog ingelogd bleef, staat in het antwoord', async () => {
+  const reset = () => tweestap.POST(post({ authUserId: LOGIN, reden: 'Telefoon kwijt', wachtwoord: 'x' }), bij(KLANT))
+  zet([], { clients: [{ id: KLANT, owner_user_id: LOGIN, email: null, contact_name: 'An' }] })
+  assert.deepEqual(await antwoord(await reset()), { status: 200, ok: true })
+  uitgelogd = false
+  const r = await antwoord(await reset())
+  assert.deepEqual([r.status, r.ok, gewist], [200, true, [LOGIN, LOGIN]])
+  assert.match(r.waarschuwing, /kon niet uitgelogd worden/)
+})
+
+test('klant verwijderen: het venster zegt nooit "geen contracten" als ze niet te lezen zijn', async () => {
+  const rijen = { contracts: [{ id: ID(20), client_id: KLANT, title: 'Social media', status: 'signed', signed_at: '2026-12-01', created_at: '2026-11-01' }] }
+  for (const mis of ['contracts.select', 'invoices.select']) {
+    zet([mis], rijen)
+    const r = await antwoord(await wegInfo.GET(post({}), bij(KLANT)))
+    assert.deepEqual([r.status, r.contracten], [400, undefined], mis)
+  }
+  zet([], rijen)
+  assert.deepEqual((await antwoord(await wegInfo.GET(post({}), bij(KLANT)))).contracten.map((c: any) => c.titel), ['Social media'])
+})

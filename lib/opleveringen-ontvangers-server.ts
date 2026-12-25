@@ -1,5 +1,6 @@
 import 'server-only'
 import { ontvangersVan, type Ontvanger } from './opleveringen-ontvangers'
+import { stopBijLeesfout } from './leesfout'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any; auth: { admin: { getUserById: (id: string) => Promise<{ data: { user: any } | null }> } } }
@@ -19,10 +20,8 @@ export async function laadOntvangers(admin: Admin, clientId: string): Promise<{ 
       if (u?.email) eigenaar = { email: u.email, naam: (u.user_metadata?.full_name as string | undefined) || klant.contact_name || null }
     } catch { /* zonder hoofdaccount */ }
   }
-  let gebruikers: { email: string | null; name: string | null; active: boolean | null; permissions: unknown }[] = []
-  try {
-    const { data } = await admin.from('client_users').select('email, name, active, permissions').eq('client_id', clientId).order('created_at')
-    gebruikers = data ?? []
-  } catch { /* tabel nog niet gemigreerd */ }
-  return { klant: klant.company_name ?? null, ontvangers: ontvangersVan({ klantEmail: klant.email, eigenaar, gebruikers }) }
+  // Niet te lezen is geen lege lijst: anders lijkt "Alle gebruikers" volledig en krijgt een deel de mail niet.
+  const gebruikers = await admin.from('client_users').select('email, name, active, permissions').eq('client_id', clientId).order('created_at')
+  stopBijLeesfout(gebruikers)
+  return { klant: klant.company_name ?? null, ontvangers: ontvangersVan({ klantEmail: klant.email, eigenaar, gebruikers: gebruikers.data ?? [] }) }
 }

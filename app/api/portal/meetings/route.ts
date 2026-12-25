@@ -2,16 +2,16 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalPermission, sessionCan, logPortalAction } from '@/lib/portal-auth'
 import { rateLimit } from '@/lib/rate-limit'
+import { rijOfFout } from '@/lib/leesfout'
 import { KB_DUUR_MIN, KB_MIN_VOORAF_TEKST, KB_VENSTER } from '@/lib/meetings/klantboeking'
 import { boekKlantmeeting, klantappMeetings, klantappMeeting, klantappWeergave, meetingTeam, controleerTeamlidKeuze, BoekingFout } from '@/lib/meetings/klantboeking-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
-/** De bedrijfsnaam uit het klantdossier: dat is wat in de agenda en bij ons verschijnt. */
+/** De bedrijfsnaam uit het klantdossier: dat is wat in de agenda en bij ons verschijnt. Niet te lezen = een fout, nooit "Klant". */
 async function bedrijfVan(clientId: string): Promise<string> {
-  const { data } = await createAdminSupabaseClient().from('clients').select('company_name, contact_name').eq('id', clientId).maybeSingle()
-  const c = data as { company_name: string | null; contact_name: string | null } | null
+  const c = rijOfFout(await createAdminSupabaseClient().from('clients').select('company_name, contact_name').eq('id', clientId).maybeSingle()) as { company_name: string | null; contact_name: string | null } | null
   return c?.company_name || c?.contact_name || 'Klant'
 }
 
@@ -35,7 +35,7 @@ export async function GET() {
       meetings: lijst.map((m) => klantappWeergave(m)),
       // Met wie kan de klant boeken (naam, rol, grote foto); leeg = geen keuze tonen.
       team,
-      profiel: { naam: g.session.name, email: g.session.email, bedrijf: await bedrijfVan(g.session.clientId) },
+      profiel: { naam: g.session.name, email: g.session.email, bedrijf: await bedrijfVan(g.session.clientId).catch(() => 'Klant') },
       magBoeken: sessionCan(g.session, 'meetings', 'book'),
       regels: { duurMinuten: KB_DUUR_MIN, minVooraf: KB_MIN_VOORAF_TEKST, venster: `${KB_VENSTER.van} en ${KB_VENSTER.tot}`, tijdzone: 'Europe/Brussels' },
     }, { headers: { 'Cache-Control': 'no-store' } })
