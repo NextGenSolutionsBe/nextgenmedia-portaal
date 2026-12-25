@@ -8,6 +8,9 @@ import type { Actie } from '@/lib/instellingen/model'
 import { normaliseerTarief, periodeKost, type Tarief, type Werkstuk } from './kost'
 import { besluitBoeking, bronSleutel, boekdatum, kostNaam, type ActuelePost } from './kostenposten'
 import { dagBrussel, gewerkteMinuten, type Pauze } from './tijd'
+import { ilikeExact } from '@/lib/ilike'
+import { tweedeStapVoltooid } from '@/lib/twofa/server'
+import { enigeOpEmail, magOpEmailKoppelen } from './koppel-regels'
 import { normaliseerMeldingInstellingen, type MeldingEvent, type MeldingInstellingen } from './model'
 
 /**
@@ -56,34 +59,78 @@ export async function eisFinancieel(): Promise<Guard> {
 
 export type TeamLid = { id: string; voornaam: string; achternaam: string | null; email: string | null; type: string; functie: string | null; profielfoto_pad: string | null; auth_user_id: string }
 
+type LoginStand = { ok: boolean; rol: string | null; staffActief: boolean | null }
+
+/** Rol en werknemersrij van deze login. ok = false: niet kunnen lezen. */
+async function loginStand(userId: string): Promise<LoginStand> {
+  const admin = createAdminSupabaseClient()
+  const [r, s] = await Promise.all([
+    admin.from('user_roles').select('role').eq('user_id', userId).limit(1).maybeSingle(),
+    admin.from('staff_members').select('active').eq('auth_user_id', userId).limit(1).maybeSingle(),
+  ])
+  const staff = s.data as { active?: boolean | null } | null
+  return { ok: !r.error && !s.error, rol: (r.data as { role?: string } | null)?.role ?? null, staffActief: staff ? staff.active !== false : null }
+}
+
 /**
  * De medewerker achter de sessie. Enkel actieve medewerkers met een niet-
  * geblokkeerde login. Staat de koppeling nog op e-mailadres (uitnodiging net
  * aanvaard), dan leggen we ze hier bij het eerste bezoek.
  */
 export async function leesTeamLid(): Promise<TeamLid | null> {
+  return (await leesLidEnLogin())?.lid ?? null
+}
+
+/** De medewerker samen met de stand van de login, zodat eisTeamLid die niet nog eens moet lezen (Mijn werk vraagt elke minuut naar meldingen). */
+async function leesLidEnLogin(): Promise<{ lid: TeamLid; login: LoginStand } | null> {
   const user = await getSessionUser()
   if (!user) return null
   const admin = createAdminSupabaseClient()
   const kol = 'id, voornaam, achternaam, email, type, functie, profielfoto_pad, auth_user_id, actief, account_status'
-  let { data } = await admin.from('personeel').select(kol).eq('auth_user_id', user.id).maybeSingle()
-  if (!data && user.email) {
-    const { data: opEmail } = await admin.from('personeel').select(kol).ilike('email', user.email).is('auth_user_id', null).maybeSingle()
+  const eigen = () => admin.from('personeel').select(kol).eq('auth_user_id', user.id).maybeSingle()
+  const [eerste, login] = await Promise.all([eigen(), loginStand(user.id)])
+  // Wie als werknemer op non-actief staat (of vertrokken is), komt ook hier niet meer binnen.
+  if (login.staffActief === false && login.rol !== 'admin') return null
+  let data = eerste.data
+  if (!data && !eerste.error && user.email && login.ok && magOpEmailKoppelen(login.rol)) {
+    const { data: rijen } = await admin.from('personeel').select(kol).ilike('email', ilikeExact(user.email)).is('auth_user_id', null).limit(20)
+    const opEmail = enigeOpEmail(rijen, user.email)
     if (opEmail && opEmail.account_status !== 'geblokkeerd') {
-      await admin.from('personeel').update({ auth_user_id: user.id, account_status: 'actief', updated_at: new Date().toISOString() }).eq('id', opEmail.id)
-      data = { ...opEmail, auth_user_id: user.id, account_status: 'actief' }
+      const { data: gekoppeld } = await admin.from('personeel').update({ auth_user_id: user.id, account_status: 'actief', updated_at: new Date().toISOString() })
+        .eq('id', opEmail.id).is('auth_user_id', null).select(kol).maybeSingle()
+      // Niets aangepast: een ander verzoek was net voor (het eerste bezoek stuurt er meerdere tegelijk).
+      data = gekoppeld ?? (await eigen()).data
     }
   }
   if (!data || data.actief === false || data.account_status === 'geblokkeerd') return null
   if (data.account_status === 'uitgenodigd') await admin.from('personeel').update({ account_status: 'actief' }).eq('id', data.id)
-  return data as TeamLid
+  return { lid: data as TeamLid, login }
 }
 
 type TeamGuard = { ok: true; lid: TeamLid; admin: Admin } | { ok: false; response: NextResponse }
 export async function eisTeamLid(): Promise<TeamGuard> {
-  const lid = await leesTeamLid()
-  if (!lid) return { ok: false, response: NextResponse.json({ error: 'Geen toegang.' }, { status: 403 }) }
+  const gelezen = await leesLidEnLogin()
+  if (!gelezen) return { ok: false, response: NextResponse.json({ error: 'Geen toegang.' }, { status: 403 }) }
+  const { lid, login } = gelezen
+  // Beheerders en werknemers doen overal de tweede stap, dus ook hier. Wie enkel een dossier heeft, niet.
+  if (!login.ok) return { ok: false, response: NextResponse.json({ error: 'De databank reageert even niet. Probeer het zo opnieuw.' }, { status: 503 }) }
+  if (login.rol === 'admin' || login.staffActief) {
+    if (!(await tweedeStapVoltooid(lid.auth_user_id))) return { ok: false, response: NextResponse.json({ error: 'Verificatie vereist', code: '2fa_required' }, { status: 401 }) }
+  }
   return { ok: true, lid, admin: createAdminSupabaseClient() }
+}
+
+// ── Bestanden ────────────────────────────────────────────────────────────────
+
+/**
+ * Een net opgeladen bestand weer weghalen omdat de rij niet aangepast kon worden. Enkel als de
+ * rij er zeker niet naar wijst: na een time-out kan de wijziging toch gelukt zijn. Niet kunnen
+ * nakijken = laten staan (een los bestand is minder erg dan een verdwenen document).
+ */
+export async function ruimNieuwOp(admin: Admin, tabel: 'personeel' | 'personeel_documenten', kolom: string, id: string, pad: string): Promise<void> {
+  const { data, error } = await admin.from(tabel).select('*').eq('id', id).maybeSingle()
+  if (error || (data as Record<string, unknown> | null)?.[kolom] === pad) return
+  await admin.storage.from(BUCKET).remove([pad])
 }
 
 // ── Audit ────────────────────────────────────────────────────────────────────
@@ -105,6 +152,64 @@ export async function audit(admin: Admin, r: {
 export async function laadTarieven(admin: Admin, personeelId: string): Promise<Tarief[]> {
   const { data } = await admin.from('personeel_tarieven').select('*').eq('personeel_id', personeelId).order('geldig_vanaf', { ascending: true })
   return ((data ?? []) as Record<string, unknown>[]).map(normaliseerTarief)
+}
+
+/** Zoals laadTarieven, maar een leesfout is een fout: wie tarieven wijzigt, mag nooit van een lege lijst vertrekken. */
+export async function laadTarievenStrikt(admin: Admin, personeelId: string): Promise<Tarief[]> {
+  const { data, error } = await admin.from('personeel_tarieven').select('*').eq('personeel_id', personeelId).order('geldig_vanaf', { ascending: true })
+  if (error) throw new Error(error.message)
+  return ((data ?? []) as Record<string, unknown>[]).map(normaliseerTarief)
+}
+
+/**
+ * Een nieuwe tariefversie: de lopende afsluiten, dan de nieuwe toevoegen. Lukt een stap niet, dan
+ * lopen de afgesloten versies weer zoals ervoor; anders heeft de medewerker vanaf dan geen tarief.
+ */
+export async function voegTariefToe(admin: Admin, bestaand: Tarief[], afsluiten: { id: string; geldig_tot: string }[], rij: Record<string, unknown>): Promise<Record<string, unknown> & { id: string }> {
+  const zetTot = async (id: string, geldig_tot: string | null) => (await admin.from('personeel_tarieven').update({ geldig_tot }).eq('id', id)).error
+  const geprobeerd: string[] = []
+  const zetTerug = async () => {
+    for (const id of geprobeerd) {
+      const fout = await zetTot(id, bestaand.find((t) => t.id === id)?.geldig_tot ?? null)
+      if (fout) console.error('[personeel-tarief] terugzetten', id, fout.message)
+    }
+  }
+  for (const a of afsluiten) {
+    geprobeerd.push(a.id)
+    const fout = await zetTot(a.id, a.geldig_tot)
+    if (fout) { await zetTerug(); throw new Error(fout.message) }
+  }
+  const { data, error } = await admin.from('personeel_tarieven').insert(rij).select('*').single()
+  if (error || !data) { await zetTerug(); throw new Error(error?.message ?? 'Tarief bewaren mislukt') }
+  return data
+}
+
+/**
+ * De laatste versie weghalen, enkel als er zeker geen goedgekeurde uren mee berekend zijn. De vorige
+ * loopt dan weer door, en gaat daarom eerst open: lukt dat niet, dan is er nog niets weg. Even twee
+ * open versies kan geen kwaad, want de meest recente telt.
+ */
+export async function verwijderTarief(admin: Admin, id: string, vorigeId: string | null): Promise<'ok' | 'in_gebruik'> {
+  const { count, error } = await admin.from('personeel_sessies').select('id', { count: 'exact', head: true }).eq('tarief_id', id)
+  if (error || typeof count !== 'number') throw new Error(error?.message || 'Kon niet nakijken of dit tarief gebruikt is. Probeer het opnieuw.')
+  if (count > 0) return 'in_gebruik'
+  let vorigTot: string | null = null
+  if (vorigeId) {
+    const { data: vorige, error: leesFout } = await admin.from('personeel_tarieven').select('geldig_tot').eq('id', vorigeId).single()
+    if (leesFout) throw new Error(leesFout.message)
+    vorigTot = (vorige as { geldig_tot: string | null }).geldig_tot
+    const { error: openFout } = await admin.from('personeel_tarieven').update({ geldig_tot: null }).eq('id', vorigeId)
+    if (openFout) throw new Error(openFout.message)
+  }
+  const { error: wisFout } = await admin.from('personeel_tarieven').delete().eq('id', id)
+  if (wisFout) {
+    if (vorigeId) {
+      const { error: terugFout } = await admin.from('personeel_tarieven').update({ geldig_tot: vorigTot }).eq('id', vorigeId)
+      if (terugFout) console.error('[personeel-tarief] terugzetten', vorigeId, terugFout.message)
+    }
+    throw new Error(wisFout.message)
+  }
+  return 'ok'
 }
 
 type SessieRij = { id: string; start_at: string; eind_at: string | null; pauzes: Pauze[] | null; status: string; kost_bedrag: number | null; client_id: string | null; project: string | null }
@@ -226,14 +331,28 @@ export async function meld(admin: Admin, m: { personeel_id: string | null; event
       naar = ((data?.value as { email?: string } | null)?.email) || process.env.ADMIN_NOTIFY_EMAIL || null
     }
     if (!naar) return
+    // Staat de melding in de app uit, dan bewaakt de sleutel in het maillogboek dat dezelfde herinnering maar één keer vertrekt.
+    let logId: string | null = null
+    if (!inst.inapp && m.sleutel) {
+      const { data: log, error } = await admin.from('email_messages').insert({
+        to_email: naar, subject: m.titel, body: m.mail?.tekst ?? m.tekst ?? m.titel, kind: 'personeel_melding', audience: 'medewerker', trigger_type: 'auto',
+        status: 'bezig', verzend_sleutel: `personeel-${m.sleutel}`,
+      }).select('id').single()
+      if (error && /duplicate|unique/i.test(error.message)) return // al gemaild
+      logId = (log as { id: string } | null)?.id ?? null
+    }
+    const verstuur = async (mail: Parameters<typeof sendEmail>[0]) => {
+      const r = await sendEmail(mail)
+      if (logId) await admin.from('email_messages').update({ status: r.ok ? 'sent' : 'error', error: r.ok ? null : String(r.error ?? '').slice(0, 300) }).eq('id', logId)
+    }
     const link = m.link ? `${baseUrl()}${m.link}` : null
     // Uitgebreide mail (bv. een inboeking met alle details en een knop), of de korte tekst.
     if (m.mail) {
       const opts = { bodyText: m.mail.tekst, ctaText: link ? m.mail.knop ?? 'Openen in de app' : undefined, ctaLink: link ?? undefined }
-      await sendEmail({ to: naar, subject: m.titel, text: buildEmailText(opts), html: buildEmailHtml(opts) })
+      await verstuur({ to: naar, subject: m.titel, text: buildEmailText(opts), html: buildEmailHtml(opts) })
       return
     }
-    await sendEmail({ to: naar, subject: m.titel, text: [m.tekst ?? m.titel, link ? `\n${link}` : ''].join('\n') })
+    await verstuur({ to: naar, subject: m.titel, text: [m.tekst ?? m.titel, link ? `\n${link}` : ''].join('\n') })
   } catch (e) { console.error('[personeel-melding]', e instanceof Error ? e.message : e) }
 }
 

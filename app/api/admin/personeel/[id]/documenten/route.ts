@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
-import { eisPersoneel, magGevoelig, audit, BUCKET } from '@/lib/personeel/server'
+import { eisPersoneel, magGevoelig, audit, ruimNieuwOp, BUCKET } from '@/lib/personeel/server'
 import { isDocumentMap, mapLabel } from '@/lib/personeel/model'
 import { tekst, dagOf, isUuid, veiligeBestandsnaam, MAX_DOCUMENT_BYTES } from '@/lib/personeel/invoer'
 
@@ -35,17 +35,26 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const { data: p } = await g.admin.from('personeel').select('id').eq('id', id).maybeSingle()
     if (!p) return NextResponse.json({ error: 'Medewerker niet gevonden' }, { status: 404 })
 
+    // Eerst nakijken wat er vervangen wordt, dan pas opladen: een geweigerde vraag laat zo geen los bestand achter.
+    let oud: Record<string, unknown> | null = null
+    if (vervang) {
+      if (!isUuid(vervang)) return NextResponse.json({ error: 'Ongeldig document' }, { status: 400 })
+      oud = (await g.admin.from('personeel_documenten').select('*').eq('id', vervang).eq('personeel_id', id).maybeSingle()).data
+      if (!oud) return NextResponse.json({ error: 'Document niet gevonden' }, { status: 404 })
+      if (!(await magMap(String(oud.map), g.persoon))) return NextResponse.json({ error: 'Deze map is enkel voor bevoegde admins.' }, { status: 403 })
+    }
+
     const pad = `${id}/${map}/${crypto.randomUUID()}-${veiligeBestandsnaam(file.name)}`
     const { error: upFout } = await g.admin.storage.from(BUCKET).upload(pad, Buffer.from(await file.arrayBuffer()), { contentType: file.type || 'application/octet-stream', upsert: false })
     if (upFout) throw new Error(`Uploaden mislukt: ${upFout.message}`)
     const vervaltOp = dagOf(fd.get('vervalt_op')), verplicht = String(fd.get('verplicht') ?? '') === 'true'
 
-    if (vervang) {
-      if (!isUuid(vervang)) return NextResponse.json({ error: 'Ongeldig document' }, { status: 400 })
-      const { data: oud } = await g.admin.from('personeel_documenten').select('*').eq('id', vervang).eq('personeel_id', id).maybeSingle()
-      if (!oud) return NextResponse.json({ error: 'Document niet gevonden' }, { status: 404 })
-      if (!(await magMap(String(oud.map), g.persoon))) return NextResponse.json({ error: 'Deze map is enkel voor bevoegde admins.' }, { status: 403 })
-      await g.admin.from('personeel_documenten').update({ naam: file.name.slice(0, 200), pad, mime: file.type || null, grootte: file.size, map, vervalt_op: vervaltOp ?? oud.vervalt_op, gewijzigd_door: g.persoon.email, updated_at: new Date().toISOString() }).eq('id', vervang)
+    if (vervang && oud) {
+      const { data: rij, error } = await g.admin.from('personeel_documenten').update({ naam: file.name.slice(0, 200), pad, mime: file.type || null, grootte: file.size, map, vervalt_op: vervaltOp ?? oud.vervalt_op, gewijzigd_door: g.persoon.email, updated_at: new Date().toISOString() }).eq('id', vervang).eq('personeel_id', id).select('id').maybeSingle()
+      if (error || !rij) {
+        await ruimNieuwOp(g.admin, 'personeel_documenten', 'pad', vervang, pad)
+        throw new Error(error?.message ?? 'Vervangen mislukt. Probeer het opnieuw.')
+      }
       await g.admin.storage.from(BUCKET).remove([String(oud.pad)])
       await audit(g.admin, { personeel_id: id, entiteit: 'document', entiteit_id: vervang, actie: 'document_vervangen', oud: { naam: oud.naam, map: oud.map }, nieuw: { naam: file.name, map }, actor_email: g.persoon.email, actor_id: g.persoon.userId })
       return NextResponse.json({ ok: true, id: vervang })
@@ -97,7 +106,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const { data: oud } = await g.admin.from('personeel_documenten').select('*').eq('id', doc).eq('personeel_id', id).maybeSingle()
     if (!oud) return NextResponse.json({ error: 'Document niet gevonden' }, { status: 404 })
     if (!(await magMap(String(oud.map), g.persoon))) return NextResponse.json({ error: 'Deze map is enkel voor bevoegde admins.' }, { status: 403 })
-    await g.admin.from('personeel_documenten').delete().eq('id', doc)
+    const { error } = await g.admin.from('personeel_documenten').delete().eq('id', doc)
+    if (error) throw new Error(error.message)
     await g.admin.storage.from(BUCKET).remove([String(oud.pad)])
     await audit(g.admin, { personeel_id: id, entiteit: 'document', entiteit_id: doc, actie: 'document_verwijderd', oud: { naam: oud.naam, map: oud.map }, actor_email: g.persoon.email, actor_id: g.persoon.userId })
     return NextResponse.json({ ok: true })

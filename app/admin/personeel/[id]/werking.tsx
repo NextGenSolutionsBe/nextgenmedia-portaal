@@ -34,9 +34,12 @@ const vandaag = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe
 async function post(body: Record<string, unknown>) {
   const r = await fetch('/api/admin/medewerkers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const j = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(j.error || 'Mislukt')
+  if (!r.ok) throw Object.assign(new Error(j.error || 'Mislukt'), { status: r.status })
   return j as Record<string, unknown>
 }
+
+/** Iemand was voor (409) of het bestaat niet meer (404): de lijst op het scherm klopt niet meer. */
+const verouderd = (e: unknown) => [404, 409].includes((e as { status?: number }).status ?? 0)
 
 export function WerkingTab({ id }: { id: string }) {
   const [d, setD] = useState<Data | null>(null)
@@ -48,7 +51,7 @@ export function WerkingTab({ id }: { id: string }) {
   useEffect(() => { laad() }, [laad])
   const doe = async (sleutel: string, body: Record<string, unknown>, ok?: string) => {
     setBezig(sleutel)
-    try { await post(body); if (ok) toast.success(ok); laad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
+    try { await post(body); if (ok) toast.success(ok); laad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); if (verouderd(e)) laad() } finally { setBezig(null) }
   }
   if (fout) return <div className="card-base text-sm text-gray-600">{fout}</div>
   if (!d) return <div className="card-base py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
@@ -141,7 +144,7 @@ function Afwezigheid({ d, id, bezig, doe }: { d: Data; id: string; bezig: string
             <label className="block"><span className="text-xs text-gray-600">Van</span><input type="date" className="input-base" value={ziek.van} onChange={(e) => setZiek({ ...ziek, van: e.target.value, tot: ziek.tot < e.target.value ? e.target.value : ziek.tot })} /></label>
             <label className="block"><span className="text-xs text-gray-600">Tot en met</span><input type="date" className="input-base" value={ziek.tot} min={ziek.van} onChange={(e) => setZiek({ ...ziek, tot: e.target.value })} /></label>
           </div>
-          <input className="input-base" value={ziek.notitie} onChange={(e) => setZiek({ ...ziek, notitie: e.target.value })} placeholder="Notitie (optioneel)" aria-label="Notitie" />
+          <input className="input-base" value={ziek.notitie} onChange={(e) => setZiek({ ...ziek, notitie: e.target.value })} placeholder="Notitie (optioneel, de medewerker ziet dit)" aria-label="Notitie, de medewerker ziet dit" />
           <div className="flex justify-end gap-2"><button type="button" onClick={() => setOpen(false)} className="btn-secondary text-sm">Annuleren</button><button type="button" disabled={!!bezig || !ziek.van || ziek.tot < ziek.van} onClick={async () => { await doe('ziek', { actie: 'ziekte', personeel: id, ...ziek }, 'Ziekte gezet.'); setOpen(false) }} className="btn-primary text-sm">Bewaren</button></div>
         </div>
       )}

@@ -1,9 +1,10 @@
-import { ilikeExact, zelfdeTekst } from '@/lib/ilike'
 import { redirect } from 'next/navigation'
 import { createClient, createAdminSupabaseClient } from '@/lib/supabase/server'
 import { FEATURES } from '@/lib/features'
 import { pathToModule } from '@/lib/staff'
 import { netteStartpagina } from '@/lib/team/rollen'
+import { ilikeExact } from '@/lib/ilike'
+import { enigeOpEmail, magOpEmailKoppelen } from '@/lib/personeel/koppel-regels'
 
 /**
  * Startpagina van een werknemer volgens zijn rolsjabloon (fase 4), enkel als hij
@@ -76,13 +77,22 @@ export default async function Home() {
    * eigen omgeving: inklokken, planning, beschikbaarheid. Geen rol in
    * user_roles; toegang volgt uit een actieve rij in `personeel`.
    */
-  // Eerst op account, anders op exact het e-mailadres (een uitnodiging die nog niet gekoppeld is).
-  type TeamLid = { actief: boolean | null; account_status: string | null; email: string | null }
-  const { data: opAccount } = await admin.from('personeel').select('actief, account_status, email').eq('auth_user_id', user.id).limit(1).maybeSingle()
-  let teamLid = (opAccount as TeamLid | null) ?? null
-  if (!teamLid && user.email) {
-    const { data: opMail } = await admin.from('personeel').select('actief, account_status, email').ilike('email', ilikeExact(user.email)).limit(5)
-    teamLid = ((opMail ?? []) as TeamLid[]).find((r) => zelfdeTekst(r.email, user.email)) ?? null
+  const { data: opLogin } = await admin
+    .from('personeel')
+    .select('id, email, actief, account_status')
+    .eq('auth_user_id', user.id)
+    .limit(1)
+    .maybeSingle()
+  let teamLid = opLogin
+  // Nog niet gekoppeld: dezelfde regel als de middleware en leesTeamLid.
+  if (!teamLid && user.email && magOpEmailKoppelen(role)) {
+    const { data: rijen } = await admin
+      .from('personeel')
+      .select('id, email, actief, account_status')
+      .ilike('email', ilikeExact(user.email))
+      .is('auth_user_id', null)
+      .limit(20)
+    teamLid = enigeOpEmail(rijen, user.email)
   }
   if (teamLid && teamLid.actief !== false && teamLid.account_status !== 'geblokkeerd' && teamLid.account_status !== 'geen') redirect('/team')
 

@@ -27,9 +27,12 @@ const stapTitel = (s: number, vennoot: boolean) => (s === 2 && vennoot ? STAP2_V
 async function post(body: Record<string, unknown>) {
   const r = await fetch('/api/admin/medewerkers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const j = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(j.error || 'Mislukt')
+  if (!r.ok) throw Object.assign(new Error(j.error || 'Mislukt'), { status: r.status })
   return j as Record<string, unknown>
 }
+
+/** Iemand was voor (409) of het bestaat niet meer (404): de lijst op het scherm klopt niet meer. */
+const verouderd = (e: unknown) => [404, 409].includes((e as { status?: number }).status ?? 0)
 
 export function TeBeslissenTab() {
   const [d, setD] = useState<Data | null>(null)
@@ -40,7 +43,7 @@ export function TeBeslissenTab() {
   useEffect(() => { laad() }, [laad])
   const doe = async (sleutel: string, body: Record<string, unknown>, ok?: string) => {
     setBezig(sleutel)
-    try { const j = await post(body); if (ok) toast.success(typeof j.tekst === 'string' ? j.tekst : ok); laad(); return true } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setBezig(null) }
+    try { const j = await post(body); if (ok) toast.success(typeof j.tekst === 'string' ? j.tekst : ok); laad(); return true } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); if (verouderd(e)) laad(); return false } finally { setBezig(null) }
   }
   if (!d) return <div className="card-base py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
   const niets = !d.verlof.length && !d.controles.length && !d.voorstellen.length && !d.stappen.length

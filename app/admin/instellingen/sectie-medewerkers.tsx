@@ -59,6 +59,8 @@ export function SectieMedewerkers({ isAdmin }: { isAdmin: boolean }) {
       else if (soort === 'herstel') r = await fetch(`${API}/${m.id}`, { method: 'POST' })
       else r = await fetch(`${API}/${m.id}/uitnodiging`, { method: 'POST' })
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Mislukt')
+      // Het account is aangepast, maar de login zelf niet: dat zeggen we in plaats van "gelukt".
+      if (j.waarschuwing) { toast.error(j.waarschuwing, { duration: 15000 }); setVraag(null); setBevestigTekst(''); laad(); return }
       if (soort === 'definitief') { toast.success(j.loginVerwijderd ? `${volledigeNaam(m)} en het login-account zijn definitief verwijderd.` : j.ookAnders?.length ? `Werknemerstoegang verwijderd. Het login-account blijft bestaan omdat het ook gebruikt wordt als ${j.ookAnders.join(', ')}.` : `${volledigeNaam(m)} is definitief verwijderd.`); setVraag(null); setBevestigTekst(''); laad(); return }
       toast.success({ deactiveer: 'Account gedeactiveerd. Inloggen is niet meer mogelijk.', activeer: 'Account weer actief.', archiveer: 'De medewerker werd gearchiveerd. Niets is definitief verwijderd.', herstel: 'Medewerker hersteld.', uitnodiging: `Uitnodiging verstuurd naar ${m.email}.` }[soort as Exclude<Vraag['soort'], 'definitief'>])
       setVraag(null); laad()

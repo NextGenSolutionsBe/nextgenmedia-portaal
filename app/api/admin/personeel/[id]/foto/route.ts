@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
-import { eisPersoneel, audit, BUCKET } from '@/lib/personeel/server'
+import { eisPersoneel, audit, ruimNieuwOp, BUCKET } from '@/lib/personeel/server'
 import { isUuid, MAX_FOTO_BYTES } from '@/lib/personeel/invoer'
 
 export const dynamic = 'force-dynamic'
@@ -45,7 +45,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const pad = `${id}/foto/${crypto.randomUUID()}.${file.type.split('/')[1]}`
     const { error } = await g.admin.storage.from(BUCKET).upload(pad, Buffer.from(await file.arrayBuffer()), { contentType: file.type })
     if (error) throw new Error(error.message)
-    await g.admin.from('personeel').update({ profielfoto_pad: pad, updated_at: new Date().toISOString() }).eq('id', id)
+    const { error: updFout } = await g.admin.from('personeel').update({ profielfoto_pad: pad, updated_at: new Date().toISOString() }).eq('id', id)
+    if (updFout) { await ruimNieuwOp(g.admin, 'personeel', 'profielfoto_pad', id, pad); throw new Error(updFout.message) }
     if (p.profielfoto_pad) await g.admin.storage.from(BUCKET).remove([String(p.profielfoto_pad)])
     await audit(g.admin, { personeel_id: id, entiteit: 'medewerker', entiteit_id: id, actie: 'profielfoto_gewijzigd', actor_email: g.persoon.email, actor_id: g.persoon.userId })
     return NextResponse.json({ ok: true })
@@ -92,8 +93,9 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
     if (!isUuid(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const g = await eisPersoneel('aanpassen'); if (!g.ok) return g.response
     const { data: p } = await g.admin.from('personeel').select('profielfoto_pad').eq('id', id).maybeSingle()
+    const { error } = await g.admin.from('personeel').update({ profielfoto_pad: null }).eq('id', id)
+    if (error) throw new Error(error.message)
     if (p?.profielfoto_pad) await g.admin.storage.from(BUCKET).remove([String(p.profielfoto_pad)])
-    await g.admin.from('personeel').update({ profielfoto_pad: null }).eq('id', id)
     await audit(g.admin, { personeel_id: id, entiteit: 'medewerker', entiteit_id: id, actie: 'profielfoto_verwijderd', actor_email: g.persoon.email, actor_id: g.persoon.userId })
     return NextResponse.json({ ok: true })
   } catch (err) {
