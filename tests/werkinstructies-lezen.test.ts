@@ -79,3 +79,17 @@ test('bewaart iemand anders net ervoor, dan zegt de app dat', async () => {
   assert.equal(t.werkinstructies[0].inhoud, 'van een ander')
   assert.equal(t.werkinstructie_versies.length, 1)
 })
+
+test('een haperende databank toont nooit een concept; vóór de migratie werkt lezen nog', async () => {
+  const eerste = (melding: string) => { let keer = 0; return { fout: (tabel: string, soort: string, k: string) => tabel === 'werkinstructies' && soort === 'select' && /concept/.test(k) && ++keer === 1 && melding } }
+  begin({ concept: true }, eerste('canceling statement due to statement timeout')); persoon('medewerker', ['bekijken'])
+  assert.equal((await get(`versies=${ID}`)).status, 400)
+  begin({ concept: true }, eerste('timeout'))
+  assert.equal(await post({ actie: 'gelezen', id: ID }), 400)
+  begin({ concept: true }, eerste('timeout'))
+  assert.deepEqual((await get('')).body.instructies, [])
+  begin({ concept: undefined }, eerste('column werkinstructies.concept does not exist'))
+  assert.equal((await get(`versies=${ID}`)).body.versies.length, 1)
+  begin({ concept: undefined }, eerste('column werkinstructies.concept does not exist'))
+  assert.equal((await get('')).body.instructies.length, 1)
+})

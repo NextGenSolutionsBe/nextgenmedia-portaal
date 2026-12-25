@@ -604,17 +604,23 @@ export async function verschuifDeadline(admin: Admin, ik: Ik, b: Record<string, 
     if (!ik.isAdmin) throw new MedewerkerFout('Beloftes uit het weekoverleg verschuift een vennoot.', 403)
     const week = String(b.week ?? ''), actieId = String(b.id ?? '')
     if (!DATUM.test(week) || !actieId) throw new MedewerkerFout('Onbekende belofte.')
-    const { data } = await admin.from('ritme_weekoverleg').select('id, acties').eq('week', week).maybeSingle()
-    const o = data as { id: string; acties: { id: string; tekst?: string; tegen?: string | null }[] } | null
-    const a = o?.acties?.find((x) => x.id === actieId)
-    if (!o || !a?.tegen) throw new MedewerkerFout('Deze belofte heeft geen deadline.')
-    const oud = zoneNaarIso(a.tegen, '23:59')
-    const c = controleerVerschuiving(b, oud, nuD)
-    if (!c.ok) throw new MedewerkerFout(c.fout)
-    const nieuweDag = brusselDag(c.nieuwe)
-    await admin.from('ritme_weekoverleg').update({ acties: o.acties.map((x) => (x.id === actieId ? { ...x, tegen: nieuweDag } : x)), updated_at: nu() }).eq('id', o.id)
-    await bewaar({ overleg_week: week, actie_id: actieId, titel: a.tekst ?? null, oude_deadline: oud, nieuwe_deadline: zoneNaarIso(nieuweDag, '23:59'), reden: c.reden, oplossing: c.oplossing, door: ik.naam, door_user_id: ik.userId })
-    return { deadline: nieuweDag }
+    // De actiepunten staan samen in één kolom: enkel schrijven als niemand er tussen kwam, anders opnieuw lezen (zoals in lib/ritme/server.ts).
+    for (let poging = 0; poging < 5; poging++) {
+      const { data } = await admin.from('ritme_weekoverleg').select('id, acties, updated_at').eq('week', week).maybeSingle()
+      const o = data as { id: string; acties: { id: string; tekst?: string; tegen?: string | null }[]; updated_at: string } | null
+      const a = o?.acties?.find((x) => x.id === actieId)
+      if (!o || !a?.tegen) throw new MedewerkerFout('Deze belofte heeft geen deadline.')
+      const oud = zoneNaarIso(a.tegen, '23:59')
+      const c = controleerVerschuiving(b, oud, nuD)
+      if (!c.ok) throw new MedewerkerFout(c.fout)
+      const nieuweDag = brusselDag(c.nieuwe)
+      const { data: gezet, error } = await admin.from('ritme_weekoverleg').update({ acties: o.acties.map((x) => (x.id === actieId ? { ...x, tegen: nieuweDag } : x)), updated_at: nu() }).eq('id', o.id).eq('updated_at', o.updated_at).select('id')
+      if (error) throw new Error(error.message)
+      if (!gezet?.length) continue
+      await bewaar({ overleg_week: week, actie_id: actieId, titel: a.tekst ?? null, oude_deadline: oud, nieuwe_deadline: zoneNaarIso(nieuweDag, '23:59'), reden: c.reden, oplossing: c.oplossing, door: ik.naam, door_user_id: ik.userId })
+      return { deadline: nieuweDag }
+    }
+    throw new MedewerkerFout('Iemand anders bewaarde net ook iets. Probeer opnieuw.', 409)
   }
   // Een teamtaak (belofte) wijst naar haar taak in de agenda.
   let itemId = typeof b.id === 'string' && UUID.test(b.id) ? b.id : null

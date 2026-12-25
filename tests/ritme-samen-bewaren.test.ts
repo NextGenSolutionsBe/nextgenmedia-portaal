@@ -84,3 +84,33 @@ test('de naam van een zaakvoerder komt uit de agenda, zodat hij een kleine besli
   wie = { ...wie, isAdmin: false }
   assert.equal((await route.GET({ nextUrl: new URL('http://x.test/?deel=beslissingen') } as any)).status, 403)
 })
+
+test('aanwezig: elk tikt zichzelf aan vanop een scherm dat al open stond', async () => {
+  const t: Record<string, any[]> = { ritme_weekoverleg: [rij()] }
+  const db = nepDatabank(t)
+  const tik = (naam: string, aan: boolean) => server.overlegActie(db, { actie: 'overleg.bewaar', week: WEEK, aanwezig_wijzig: { naam, aan } }, ik)
+  await tik('An', true); await tik('Jan', true); await tik('Jan', true)
+  assert.deepEqual(t.ritme_weekoverleg[0].aanwezig, ['An', 'Jan'])
+  assert.deepEqual((await tik('An', false)).aanwezig, ['Jan'])
+  assert.deepEqual((await tik('', true)).aanwezig, ['Jan'])
+})
+
+test('een belofte verschuiven terwijl een collega een actiepunt toevoegt: beide blijven', async () => {
+  M._load = ((vorige) => function (this: unknown, req: string, parent: unknown, isMain: boolean) {
+    if (req === '@/lib/agenda/app-taken-server') return {}
+    return vorige.call(this, req, parent, isMain)
+  })(M._load)
+  const { verschuifDeadline } = require('../lib/team/medewerkers-server') as typeof import('../lib/team/medewerkers-server')
+  const punt = (id: string) => ({ id, tekst: `Punt ${id}`, wie: 'An', aan_wie: null, tegen: '2099-01-10', klaar: false, taak_id: null })
+  let ertussen = 1
+  const t: Record<string, any[]> = { ritme_weekoverleg: [rij({ acties: [punt('p')] })], deadline_verschuivingen: [] }
+  const db = nepDatabank(t, { ervoor: (tabel) => { if (tabel === 'ritme_weekoverleg' && ertussen-- > 0) { const r = t.ritme_weekoverleg[0]; Object.assign(r, { acties: [...r.acties, punt(`q${ertussen}`)], updated_at: `2026-12-21T10:00:0${ertussen + 1}+00:00` }) } } })
+  const vraag = { soort: 'overleg', week: WEEK, id: 'p', reden: 'Ziek geweest', oplossing: 'Later afwerken', nieuwe_deadline: '2099-01-20T12:00:00Z' }
+  await verschuifDeadline(db as any, { ...ik, naam: 'Jan' } as any, vraag)
+  assert.deepEqual(t.ritme_weekoverleg[0].acties.map((a: any) => [a.id, a.tegen]), [['p', '2099-01-20'], ['q0', '2099-01-10']])
+  assert.equal(t.deadline_verschuivingen.length, 1)
+  // Lukt het niet, dan zegt de app dat en wordt er niets genoteerd.
+  t.ritme_weekoverleg[0].acties = [punt('p')]
+  await assert.rejects(verschuifDeadline(nepDatabank(t, { fout: (tabel, soort) => tabel === 'ritme_weekoverleg' && soort === 'update' && 'timeout' }) as any, { ...ik, naam: 'Jan' } as any, vraag), /timeout/)
+  assert.equal(t.deadline_verschuivingen.length, 1)
+})

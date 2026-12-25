@@ -186,9 +186,13 @@ async function wijzigOverleg(admin: Admin, week: string, ik: Ik, pas: (o: Overle
 export async function overlegActie(admin: Admin, b: Record<string, unknown>, ik: Ik): Promise<Overleg> {
   const week = maandagVan(String(b.week ?? vandaagBrussel()))
   if (b.actie === 'overleg.bewaar') {
+    // Eén naam aan of uit, op de lijst van nu: jullie tikken elk jezelf aan. De hele lijst komt enkel nog van een scherm dat al open stond.
+    const w = b.aanwezig_wijzig as { naam?: unknown; aan?: unknown } | undefined
+    const naam = typeof w?.naam === 'string' ? w.naam.trim().slice(0, 40) : ''
     return wijzigOverleg(admin, week, ik, (o) => ({
       ...(b.notities !== undefined ? { notities: notitiesSamen(o.notities, b.notities) } : {}),
       ...(Array.isArray(b.aanwezig) ? { aanwezig: (b.aanwezig as unknown[]).filter((x): x is string => typeof x === 'string').map((x) => x.slice(0, 40)).slice(0, 10) } : {}),
+      ...(naam ? { aanwezig: [...o.aanwezig.filter((x) => x !== naam), ...(w?.aan === true ? [naam] : [])].slice(0, 10) } : {}),
       ...(b.afsluiten === true ? { afgesloten_op: nu() } : b.afsluiten === false ? { afgesloten_op: null } : {}),
     }))
   }

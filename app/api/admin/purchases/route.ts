@@ -163,9 +163,10 @@ async function patchMetAkkoord(req: NextRequest) {
       const ik = await laadAankoopActor()
       if (!ik || !rechtenVoor(ik, p).bewerken) return NextResponse.json({ error: 'Je mag deze aanvraag niet indienen.' }, { status: 403 })
       const newStatus = p.needs_approval ? 'pending' : 'approved_under_threshold'
-      const { data: gezet, error } = await admin.from('purchases').update({ status: newStatus }).eq('id', purchase_id).eq('status', 'concept').select('id')
+      // Ook op needs_approval: een aanpassing die er net tussen kwam kan ze boven de drempel gezet hebben.
+      const { data: gezet, error } = await admin.from('purchases').update({ status: newStatus }).eq('id', purchase_id).eq('status', 'concept').eq('needs_approval', p.needs_approval).select('id')
       if (error) throw new Error(error.message)
-      if (!gezet?.length) return NextResponse.json({ error: 'Deze aanvraag is al ingediend.' }, { status: 409 })
+      if (!gezet?.length) return NextResponse.json({ error: 'Deze aanvraag is intussen ingediend of aangepast. Herlaad de pagina.' }, { status: 409 })
       if (newStatus === 'approved_under_threshold') { try { await bevestigAankoop(admin, purchase_id, actor.email ?? null) } catch (e) { console.error('[purchases] bewijs:', e instanceof Error ? e.message : e) } }
       return NextResponse.json({ ok: true, status: newStatus })
     }

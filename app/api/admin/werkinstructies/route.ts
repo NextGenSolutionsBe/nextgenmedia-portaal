@@ -28,10 +28,14 @@ async function lezerVan(admin: ReturnType<typeof createAdminSupabaseClient>, p: 
   return { isAdmin: false, bedrijven: netteBedrijven(staff?.bedrijven ?? []), sjabloon: (sj as { rol_sjabloon: string | null } | null)?.rol_sjabloon ?? null }
 }
 
+/** Kent de databank de kolommen van een concept nog niet? Bij een andere fout nooit zonder die kolommen lezen: dan lijkt een concept gepubliceerd. */
+const zonderConcept = (fout: { message?: string } | null) => /\b(concept|gepubliceerd_)/i.test(fout?.message ?? '')
+
 /** Eén instructie; vóór de migratie zonder de kolommen van een concept. */
 async function leesInstructie(admin: ReturnType<typeof createAdminSupabaseClient>, id: string): Promise<Werkinstructie | null> {
-  let r = await admin.from('werkinstructies').select(VELDEN).eq('id', id).maybeSingle() as { data: unknown; error: unknown }
-  if (r.error) r = await admin.from('werkinstructies').select(VELDEN_OUD).eq('id', id).maybeSingle()
+  let r = await admin.from('werkinstructies').select(VELDEN).eq('id', id).maybeSingle() as { data: unknown; error: { message: string } | null }
+  if (zonderConcept(r.error)) r = await admin.from('werkinstructies').select(VELDEN_OUD).eq('id', id).maybeSingle()
+  if (r.error) throw new Error(r.error.message)
   return (r.data as Werkinstructie | null) ?? null
 }
 
@@ -68,7 +72,7 @@ export async function GET(req: NextRequest) {
     }
     const instructies = (async () => {
       const r = await lees(VELDEN, true)
-      return r.error ? lees(VELDEN_OUD, false) : r
+      return zonderConcept(r.error) ? lees(VELDEN_OUD, false) : r
     })()
     const [{ data: rijen, error }, { data: mijn }, { data: diensten }, sjablonen] = await Promise.all([
       instructies,

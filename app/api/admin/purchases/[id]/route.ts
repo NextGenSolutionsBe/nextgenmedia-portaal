@@ -7,6 +7,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import { laadAankoopActor, rechtenVoor, BEVESTIGD } from '@/lib/aankopen/rechten'
 import { bevestigAankoop } from '@/lib/aankopen/bewijs'
+import { GOEDKEUR_VELDEN } from '@/lib/aankopen/gezien'
 import { aankoopRegels, nodigGoedkeuring } from '@/lib/aankopen/goedkeuring-server'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
@@ -101,14 +102,10 @@ async function patchMetAkkoord(req: NextRequest, { params }: { params: { id: str
     if (wasBevestigd) {
       // Nieuwe versie: de oude staat blijft bewaard, het oude bewijs wordt 'vervangen'.
       nieuweVersie += 1
-      await admin.from('purchase_versions').insert({ purchase_id: params.id, version: Number(p.version ?? 1), snapshot: p, reden: 'gewijzigd na bevestiging', created_by_email: actor.email })
-      await admin.from('purchase_certificates').update({ status: 'vervangen' }).eq('purchase_id', params.id).eq('status', 'actueel')
       update.version = nieuweVersie
       update.confirmed_at = null; update.confirmed_by_email = null
       if (needsApproval) {
         // Opnieuw ter goedkeuring: de eerdere goedkeuringen golden voor de vorige versie.
-        await admin.from('purchase_approvals').delete().eq('purchase_id', params.id)
-        goedkeuringenVervallen = true
         nieuweStatus = 'pending'
       } else {
         nieuweStatus = 'approved_under_threshold'
@@ -129,10 +126,25 @@ async function patchMetAkkoord(req: NextRequest, { params }: { params: { id: str
     if (error) throw new Error(error.message)
     if (!bewaard?.length) return NextResponse.json({ error: 'De status van deze aanvraag is intussen gewijzigd. Herlaad de pagina en probeer opnieuw.' }, { status: 409 })
     // Pas na het aanpassen: zo vervalt ook een goedkeuring die er net tussen kwam.
-    if (materieel && String(p.status) === 'pending') {
-      const { data: weg, error: wegFout } = await admin.from('purchase_approvals').delete().eq('purchase_id', params.id).select('id')
-      if (wegFout) throw new Error(wegFout.message)
-      goedkeuringenVervallen = !!weg?.length
+    const opnieuwGoedkeuren = wasBevestigd && needsApproval
+    if (opnieuwGoedkeuren || (materieel && String(p.status) === 'pending')) {
+      const wis = () => admin.from('purchase_approvals').delete().eq('purchase_id', params.id).select('id')
+      let { data: weg, error: wegFout } = await wis()
+      if (wegFout) ({ data: weg, error: wegFout } = await wis())
+      if (wegFout) {
+        // Nieuwe cijfers mogen nooit naast oude goedkeuringen staan: terug zoals het was, tenzij iemand er intussen aan kwam.
+        const vorige = Object.fromEntries(Object.keys(update).map((k) => [k, p[k] ?? null]))
+        let terug = admin.from('purchases').update(vorige).eq('id', params.id).eq('status', nieuweStatus)
+        for (const k of GOEDKEUR_VELDEN) { const w = k in update ? update[k] : p[k]; terug = w === null || w === undefined ? terug.is(k, null) : terug.eq(k, w as string | number) }
+        const { data: hersteld, error: terugFout } = await terug.select('id')
+        if (terugFout || !hersteld?.length) console.error('[purchases] terugzetten na mislukt wissen van goedkeuringen:', params.id, terugFout?.message ?? 'intussen gewijzigd')
+        throw new Error(wegFout.message)
+      }
+      goedkeuringenVervallen = opnieuwGoedkeuren || !!weg?.length
+    }
+    if (wasBevestigd) {
+      await admin.from('purchase_versions').insert({ purchase_id: params.id, version: Number(p.version ?? 1), snapshot: p, reden: 'gewijzigd na bevestiging', created_by_email: actor.email })
+      await admin.from('purchase_certificates').update({ status: 'vervangen' }).eq('purchase_id', params.id).eq('status', 'actueel')
     }
     if (linkGewijzigd && link?.ok) { oud.bestel_link = linkWas; wijzigingen.bestel_link = link.link }
 

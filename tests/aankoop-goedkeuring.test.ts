@@ -20,7 +20,7 @@ M._load = function (req: string, parent: unknown, isMain: boolean) {
   if (req === 'server-only') return {}
   if (req === 'next/cache') return { revalidatePath: () => {} }
   if (req === '@/lib/audit') return { logAudit: async () => {}, requestMeta: () => ({}) }
-  if (req === '@/lib/supabase/server') return { createAdminSupabaseClient: () => db, requireStaff: async () => ik, getSessionUser: async () => ik, getUserRole: async () => (baas ? 'admin' : 'staff'), getStaffRow: async () => ({ active: true, permissions: ['purchases'] }) }
+  if (req === '@/lib/supabase/server') return { createAdminSupabaseClient: () => db, requireStaff: async () => ik, getSessionUser: async () => ik, getUserRole: async () => (baas ? 'admin' : 'staff'), isActiveStaff: async () => true, createClient: async () => ({ auth: { getUser: async () => ({ data: { user: ik } }) }, from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { role: baas ? 'admin' : 'staff' } }) }) }) }) }), getStaffRow: async () => ({ active: true, permissions: ['purchases'] }) }
   if (req === '@/lib/aankopen/goedkeuring-server') return { aankoopRegels: async () => ({ goedkeurders: goedkeurders, isZaakvoerder: baas, drempel: 500 }), nodigGoedkeuring: (incl: number) => !baas || incl > 500 }
   if (req === '@/lib/aankopen/bewijs') return { bevestigAankoop: async (_a: any, id: string) => { bewijzen.push(id); return null }, volgendNummer: async () => 'AA-1' }
   if (req === '@/lib/agenda/akkoord-taken-server') return { metAkkoordTaken: (_s: any, h: any) => h }
@@ -168,4 +168,60 @@ test('koppelen en projecten: wie vastzit enkel zijn bedrijf', async () => {
   assert.deepEqual(await lees(), ['s'])
   klantMag = false
   assert.deepEqual(await lees(), [])
+})
+
+test('indienen terwijl een aanpassing het bedrag boven de drempel zet: geen bevestiging', async () => {
+  const t = begin({ status: 'concept', needs_approval: false }, { ervoor: (tabel, soort) => { if (tabel === 'purchases' && soort === 'update') Object.assign(t.purchases[0], { amount_excl: 50000, needs_approval: true }) } }); als('aanvrager')
+  assert.equal((await patch({ action: 'submit' })).status, 409)
+  assert.deepEqual([t.purchases[0].status, bewijzen.length], ['concept', 0])
+})
+
+test('goedkeuringen wissen mislukt: één keer opnieuw, anders staat alles terug zoals het was', async () => {
+  const akkoord = () => ({ id: 'a', purchase_id: ID, approver_email: mail('vennoot'), decision: 'approved' })
+  for (const status of ['pending', 'approved']) {
+    let keer = 0
+    const o = (hoeveel: number) => ({ fout: (tabel: string, soort: string) => tabel === 'purchase_approvals' && soort === 'delete' && ++keer <= hoeveel && 'timeout' })
+    let t = begin({ status, confirmed_at: null, confirmed_by_email: null }, o(1)); als('aanvrager', true); t.purchase_approvals.push(akkoord())
+    assert.equal((await pas({ ...aankoop(), amount_excl: 9000 })).status, 200, status)
+    assert.deepEqual([t.purchases[0].amount_excl, t.purchases[0].status, t.purchase_approvals.length], [9000, 'pending', 0])
+    keer = 0
+    t = begin({ status, confirmed_at: null, confirmed_by_email: null }, o(9)); t.purchase_approvals.push(akkoord())
+    const voor = { ...t.purchases[0] }
+    assert.equal((await pas({ ...aankoop(), amount_excl: 9000 })).status, 400, status)
+    assert.deepEqual(t.purchases[0], voor)
+    assert.deepEqual([t.purchase_approvals.length, t.purchase_edits.length, (t.purchase_versions ?? []).length], [1, 0, 0])
+  }
+})
+
+test('een bevestigde aanvraag aanpassen: eerst de aanvraag, dan pas de vorige versie en het bewijs', async () => {
+  let t = begin({ status: 'approved' }); als('aanvrager', true); t.purchase_certificates = [{ id: 'c', purchase_id: ID, status: 'actueel' }]
+  t.purchase_approvals.push({ id: 'a', purchase_id: ID, approver_email: mail('vennoot'), decision: 'approved' })
+  const r = await pas({ ...aankoop(), amount_excl: 9000 })
+  assert.deepEqual([r.status, r.body.versie, r.body.goedkeuringenVervallen, t.purchases[0].status], [200, 2, true, 'pending'])
+  assert.deepEqual([t.purchase_versions[0].version, t.purchase_versions[0].snapshot.amount_excl, t.purchase_certificates[0].status, t.purchase_approvals.length], [1, 80, 'vervangen', 0])
+  // Iemand ging net voor: niets aangeraakt.
+  t = begin({ status: 'approved' }, { ervoor: (tabel, soort) => { if (tabel === 'purchases' && soort === 'update') t.purchases[0].status = 'pending' } }); t.purchase_certificates = [{ id: 'c', purchase_id: ID, status: 'actueel' }]
+  t.purchase_approvals.push({ id: 'a', purchase_id: ID, approver_email: mail('vennoot'), decision: 'approved' })
+  assert.equal((await pas({ ...aankoop(), amount_excl: 9000 })).status, 409)
+  assert.deepEqual([(t.purchase_versions ?? []).length, t.purchase_certificates[0].status, t.purchase_approvals.length], [0, 'actueel', 1])
+})
+
+test('een kost koppelen volgt dezelfde regels als een aankoop', async () => {
+  const kosten = require('../app/api/admin/costs/route') as typeof import('../app/api/admin/costs/route')
+  const doe = async (m: 'POST' | 'PATCH', b: object) => (await kosten[m](new Request('http://x.test', { method: m, body: JSON.stringify(b) }) as any)).status
+  const NIEUW = { name: 'Hosting', type: 'one_time', cost_date: '2026-12-01', amount_excl: 50 }
+  let t = begin(); als('vennoot', true); t.opdrachten.push({ id: KAART, client_id: KLANT }, { id: ID, client_id: 'ander' })
+  assert.equal(await doe('POST', { ...NIEUW, client_id: KLANT, opdracht_id: KAART }), 200)
+  assert.equal(await doe('POST', { ...NIEUW, client_id: KLANT, opdracht_id: ID }), 400)
+  assert.equal(await doe('POST', NIEUW), 200)
+  assert.equal(t.cost_entries.length, 2)
+  t = begin(); t.opdrachten.push({ id: KAART, client_id: KLANT }); t.cost_entries.push({ id: 'k', type: 'one_time', client_id: KLANT, opdracht_id: KAART })
+  klantMag = kaartMag = false
+  assert.equal(await doe('POST', { ...NIEUW, client_id: KLANT }), 403)
+  assert.equal(await doe('PATCH', { id: 'k', name: 'Hosting', client_id: KLANT, opdracht_id: KAART }), 200) // stond er al
+  assert.equal(await doe('PATCH', { id: 'k', client_id: null, opdracht_id: null }), 200) // losmaken mag
+  assert.equal(await doe('PATCH', { id: 'k', client_id: KLANT }), 403)
+  klantMag = true
+  assert.equal(await doe('PATCH', { id: 'k', client_id: KLANT, opdracht_id: KAART }), 403)
+  assert.equal(t.cost_entries[0].client_id, null)
 })

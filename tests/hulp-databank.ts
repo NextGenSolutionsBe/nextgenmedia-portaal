@@ -8,6 +8,8 @@ type Opties = {
   uniek?: Record<string, (r: Rij) => string | null>
   /** Loopt net voor een schrijfactie: hier kruipt een collega ertussen. */
   ervoor?: (tabel: string, soort: 'insert' | 'update' | 'delete', rij: Rij | null) => void
+  /** Geeft een foutmelding terug als deze vraag moet mislukken. */
+  fout?: (tabel: string, soort: 'select' | 'insert' | 'update' | 'delete', kolommen: string) => string | null | undefined | false
 }
 export const MAX_RIJEN = 1000
 
@@ -22,8 +24,11 @@ export function nepDatabank(t: Record<string, Rij[]>, o: Opties = {}) {
       const volgorde: { k: string; op: boolean }[] = []
       let bereik: [number, number] | null = null
       let actie: { soort: 'insert' | 'update' | 'delete'; rij: Rij | null } | null = null
+      let kolommen = ''
       const doe = () => {
         if (actie) o.ervoor?.(tabel, actie.soort, actie.rij)
+        const mis = o.fout?.(tabel, actie?.soort ?? 'select', kolommen)
+        if (mis) return { data: null, error: { message: mis } }
         if (actie?.soort === 'insert') {
           const nieuw = { id: `id-${++volg}`, ...actie.rij }
           const s = o.uniek?.[tabel]
@@ -42,7 +47,7 @@ export function nepDatabank(t: Record<string, Rij[]>, o: Opties = {}) {
       const een = async () => { const r = doe(); return { data: r.data?.[0] ?? null, error: r.error } }
       const f = (test: (r: Rij) => boolean) => { filters.push(test); return q }
       const q: any = {
-        select: () => q,
+        select: (k?: string) => { kolommen = k ?? '*'; return q },
         eq: (k: string, w: any) => f((r) => veld(r, k) === w), neq: (k: string, w: any) => f((r) => veld(r, k) !== w),
         is: (k: string, w: any) => f((r) => veld(r, k) === w), in: (k: string, w: any[]) => f((r) => w.includes(veld(r, k))),
         not: (k: string, _op: string, w: any) => f((r) => veld(r, k) !== w),
