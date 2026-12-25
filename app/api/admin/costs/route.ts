@@ -2,6 +2,7 @@ import { leesGetal } from '@/lib/getal'
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
+import { magKaartZien, magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -11,6 +12,19 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 function koppelingVan(b: Record<string, unknown>): { client_id: string | null; opdracht_id: string | null } {
   const c = typeof b.client_id === 'string' && UUID.test(b.client_id) ? b.client_id : null
   return { client_id: c, opdracht_id: c && typeof b.opdracht_id === 'string' && UUID.test(b.opdracht_id) ? b.opdracht_id : null }
+}
+
+type Koppeling = ReturnType<typeof koppelingVan>
+/** Zelfde regels als bij een aankoop koppelen: wie vastzit enkel zijn bedrijf, een project enkel bij zijn klant. Wat er al stond, mag blijven staan. */
+async function koppelFout(userId: string, k: Koppeling, was: Partial<Koppeling> = {}): Promise<NextResponse | null> {
+  const andereKlant = k.client_id !== (was.client_id ?? null), anderProject = k.opdracht_id !== (was.opdracht_id ?? null)
+  if (k.opdracht_id && (andereKlant || anderProject)) {
+    const { data: o } = await createAdminSupabaseClient().from('opdrachten').select('client_id').eq('id', k.opdracht_id).maybeSingle()
+    if (!o || o.client_id !== k.client_id) return NextResponse.json({ error: 'Dat project hoort niet bij die klant.' }, { status: 400 })
+  }
+  if (k.client_id && andereKlant && !(await magKlantKoppelen(userId, k.client_id))) return NextResponse.json({ error: 'Deze klant hoort niet bij jouw bedrijf.' }, { status: 403 })
+  if (k.opdracht_id && anderProject && !(await magKaartZien(userId, k.opdracht_id))) return NextResponse.json({ error: 'Dit project hoort niet bij jouw bedrijf.' }, { status: 403 })
+  return null
 }
 
 async function requireAdmin() {
@@ -50,6 +64,9 @@ export async function POST(req: NextRequest) {
 
     const freq = VALID_FREQ.includes(billing_frequency) ? billing_frequency : 'monthly'
     const admin = createAdminSupabaseClient()
+    const koppeling = koppelingVan(body)
+    const fout = await koppelFout(actor.id, koppeling)
+    if (fout) return fout
 
     const { data, error } = await admin
       .from('cost_entries')
@@ -65,7 +82,7 @@ export async function POST(req: NextRequest) {
         vat_pct: vat_pct != null && vat_pct !== '' ? (leesGetal(vat_pct) ?? 21) : 21,
         notes: notes?.trim() || null,
         created_by: actor.id,
-        ...koppelingVan(body),
+        ...koppeling,
       })
       .select('*')
       .single()
@@ -88,7 +105,8 @@ export async function POST(req: NextRequest) {
  */
 export async function PATCH(req: NextRequest) {
   try {
-    if (!(await requireAdmin())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireAdmin()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const body = await req.json()
     const { id } = body
     if (!id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
@@ -126,7 +144,12 @@ export async function PATCH(req: NextRequest) {
     if (heeft('category')) patch.category = String(body.category ?? '').trim() || null
     if (heeft('notes')) patch.notes = String(body.notes ?? '').trim() || null
     // Klant en project (fase 7): optioneel, voor de marge per klant en project.
-    if (heeft('client_id') || heeft('opdracht_id')) Object.assign(patch, koppelingVan(body))
+    if (heeft('client_id') || heeft('opdracht_id')) {
+      const koppeling = koppelingVan(body)
+      const fout = await koppelFout(actor.id, koppeling, rij as Partial<Koppeling>)
+      if (fout) return fout
+      Object.assign(patch, koppeling)
+    }
 
     if (heeft('amount_excl')) {
       const bedrag = (leesGetal(body.amount_excl) ?? NaN)

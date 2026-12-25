@@ -275,6 +275,8 @@ export function actieVoorMethode(method: string, path: string): Actie {
   if (path.startsWith('/api/admin/export')) return 'exporteren'
   const m = method.toUpperCase()
   if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return 'bekijken'
+  // Een werkinstructie als gelezen bevestigen mag elke lezer; de route vraagt zelf 'toevoegen' voor al wat schrijft.
+  if (m === 'POST' && path === '/api/admin/werkinstructies') return 'bekijken'
   if (m === 'POST') return 'toevoegen'
   if (m === 'DELETE') return 'verwijderen'
   return 'aanpassen'

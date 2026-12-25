@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
+import { alleRijen } from '@/lib/alle-rijen'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { akkoordVan, laadVestingData } from '@/lib/vesting-data-server'
 import { zorgVoorCertificaat } from '@/lib/vesting-certificaat-server'
-import { VENNOOT_NAAM, beschrijfAkkoord, controleerHandtekening, isOnderwerp, vennootVan, type Akkoord } from '@/lib/vesting-akkoord'
+import { VENNOOT_NAAM, beschrijfAkkoord, controleerHandtekening, isLaatsteTekenaar, isOnderwerp, vennootVan, type Akkoord } from '@/lib/vesting-akkoord'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 export const dynamic = 'force-dynamic'
@@ -58,15 +59,17 @@ async function postMetAkkoord(req: NextRequest) {
       metadata: { vennoot, inhoud: info.inhoud },
     })
     // Was dit de derde handtekening? Dan het certificaat maken en één keer naar legal@ mailen.
+    // Pas na het bewaren gekeken, want twee vennoten kunnen tegelijk tekenen; enkel wie het laatst tekende, maakt het.
     let certificaat: { nummer: string; mail_status: string } | null = null
-    if (info.stand.getekend === 2) {
-      try {
+    try {
+      const { data: nu } = await admin.from('vesting_handtekeningen').select('vennoot, getekend_op').eq('onderwerp', onderwerp).eq('onderwerp_id', id).eq('inhoud_tekst', info.tekst)
+      if (isLaatsteTekenaar((nu ?? []) as { vennoot: string; getekend_op: string }[], vennoot)) {
         const na = await laadVestingData(admin)
         const rij = await zorgVoorCertificaat(admin, na, onderwerp, id, { mail: true })
         if (rij) certificaat = { nummer: rij.nummer, mail_status: rij.mail_status }
-      } catch (e) {
-        console.error('[vesting] certificaat na ondertekening mislukt', e instanceof Error ? e.message : e)
       }
+    } catch (e) {
+      console.error('[vesting] certificaat na ondertekening mislukt', e instanceof Error ? e.message : e)
     }
     revalidatePath('/admin/vesting')
     return NextResponse.json({ ok: true, certificaat })
@@ -87,11 +90,10 @@ export async function GET(req: NextRequest) {
     const admin = createAdminSupabaseClient()
 
     if (sp.get('register') === '1') {
-      const { data, error } = await admin.from('vesting_handtekeningen')
+      const data = await alleRijen<{ inhoud: Akkoord }>((a, b) => admin.from('vesting_handtekeningen')
         .select('id, onderwerp, onderwerp_id, vennoot, naam, email, getekend_op, inhoud, ip')
-        .order('getekend_op', { ascending: false }).limit(2000)
-      if (error) throw new Error(error.message)
-      const rijen = ((data ?? []) as { inhoud: Akkoord }[]).map((h) => ({ ...h, beschrijving: beschrijfAkkoord(h.inhoud) }))
+        .order('getekend_op', { ascending: false }).order('id').range(a, b))
+      const rijen = data.map((h) => ({ ...h, beschrijving: beschrijfAkkoord(h.inhoud) }))
       return NextResponse.json({ handtekeningen: rijen })
     }
 
