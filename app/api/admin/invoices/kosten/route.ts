@@ -7,6 +7,7 @@ import { magKlantZien, magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { magIk } from '@/lib/instellingen/laden'
 import { stelClassificatieVoor, type Classificatie } from '@/lib/facturen/kosten-winst'
 import { laadFactuurMetKosten, kostprijsSuggestie, logKost, raaktVesting, type FactuurRef } from '@/lib/facturen/kosten-data'
+import { urenItemZelfAangepast } from '@/lib/facturatie/uren-item-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -108,6 +109,7 @@ export async function POST(req: NextRequest) {
       if (actie === 'lijn_toevoegen') {
         if (!velden.omschrijving) return NextResponse.json({ error: 'Omschrijving is verplicht.' }, { status: 400 })
         const volgnr = Math.max(0, ...voor.lijnen.map((l) => l.volgnr)) + 1
+        await urenItemZelfAangepast(admin, ref.invoice_id)
         const { data, error } = await admin.from('invoice_lines').insert({ invoice_id: ref.invoice_id ?? null, recurring_id: ref.recurring_id ?? null, volgnr, ...velden }).select('id').single()
         if (error) throw new Error(error.message)
         lineId = data.id as string; nieuw = { ...velden, volgnr }
@@ -125,6 +127,8 @@ export async function POST(req: NextRequest) {
         const bestaand = voor.lijnen.find((l) => l.id === lineId)
         if (!lineId || !bestaand) return NextResponse.json({ error: 'Lijn niet gevonden bij deze factuur.' }, { status: 404 })
         oud = bestaand; nieuw = velden
+        // Het venster stuurt altijd elk veld mee: enkel wat echt anders is, telt als zelf aangepast.
+        if (Object.entries(velden).some(([k, v]) => v !== bestaand[k as keyof typeof bestaand])) await urenItemZelfAangepast(admin, ref.invoice_id)
         const { error } = await admin.from('invoice_lines').update({ ...velden, updated_at: nu }).eq('id', lineId)
         if (error) throw new Error(error.message)
       }
@@ -134,6 +138,7 @@ export async function POST(req: NextRequest) {
       if (!lineId || !bestaand) return NextResponse.json({ error: 'Lijn niet gevonden bij deze factuur.' }, { status: 404 })
       if (voor.kosten.some((k) => k.line_id === lineId && k.status === 'actief')) return NextResponse.json({ error: 'Er hangen nog kosten aan deze lijn. Koppel ze los of annuleer ze eerst.' }, { status: 409 })
       oud = bestaand
+      await urenItemZelfAangepast(admin, ref.invoice_id)
       const { error } = await admin.from('invoice_lines').delete().eq('id', lineId)
       if (error) throw new Error(error.message)
     } else if (actie === 'kost_toevoegen' || actie === 'kost_wijzigen') {

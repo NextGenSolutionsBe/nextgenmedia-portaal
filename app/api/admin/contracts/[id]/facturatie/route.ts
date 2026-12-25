@@ -11,6 +11,7 @@ import { normaliseerVerzendstatus, afgeleideBetaalstatus, isAfgesloten } from '@
 import { normaliseerRegels, berekenTotalen, nieuweRegel } from '@/lib/facturen/regels'
 import { maakReeks, valideerReeks, isDoorlopend, factuurdagVan, type ReeksInvoer } from '@/lib/facturatie/reeks'
 import { berekenRegel } from '@/lib/facturen/regels'
+import { urenItemZelfAangepast } from '@/lib/facturatie/uren-item-server'
 import { laadAflettering } from '@/lib/contracten/aflettering-server'
 import { isWijzigingSoort, WIJZIGING_LABEL } from '@/lib/contracten/aflettering'
 import { logContractEvent } from '@/lib/contract-audit'
@@ -304,6 +305,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           // Gelijk aan het contract van de factuur = gewoon erven (NULL).
           patch.contract_id = doel === inv.contract_id ? null : doel
         }
+        // Een maanditem met uren: vanaf nu blijven zijn regels zoals ze zijn, anders gaat deze keuze bij het volgende uur verloren.
+        const was = l as Record<string, unknown>
+        if (['is_extra', 'classificatie', 'contract_id'].some((k) => k in patch && patch[k] !== (was[k] ?? null))) await urenItemZelfAangepast(admin, inv.id)
         const { error } = await admin.from('invoice_lines').update(patch).eq('id', lineId)
         if (error) throw new Error(/contract_id/.test(error.message) ? 'De databank is nog niet bijgewerkt voor verdeling per regel.' : error.message)
         // Contractueel deel van de factuur = alle niet-extra regels (zelfde regel als bij bewaren in Facturen).

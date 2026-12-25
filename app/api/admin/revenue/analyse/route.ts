@@ -5,6 +5,7 @@ import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
 import { bouwFeiten, verwachteMrr, type RuweFactuur, type RuweMaand, type RuweReeks, type RuweRegel } from '@/lib/omzet/analyse'
 import { isDienst } from '@/lib/omzet/diensten'
+import { urenItemZelfAangepast } from '@/lib/facturatie/uren-item-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -83,9 +84,11 @@ export async function POST(req: NextRequest) {
       const { error } = await admin.from('recurring_invoices').update({ service_slug: dienst, updated_at: new Date().toISOString() }).eq('id', reeks[1])
       if (error) throw new Error(error.message)
     } else if (regel) {
-      const { data: l } = await admin.from('invoice_lines').select('id, invoice_id, is_extra').eq('id', regel[1]).maybeSingle()
+      const { data: l } = await admin.from('invoice_lines').select('id, invoice_id, is_extra, service_slug').eq('id', regel[1]).maybeSingle()
       if (!l) return NextResponse.json({ error: 'Factuurregel niet gevonden.' }, { status: 404 })
       if (l.is_extra) return NextResponse.json({ error: 'Dit is een doorgerekende kost (bv. kilometers); die telt bewust apart.' }, { status: 400 })
+      // Een maanditem met uren: vanaf nu blijven zijn regels zoals ze zijn, anders gaat de dienst bij het volgende uur verloren.
+      if (dienst !== (l.service_slug ?? null)) await urenItemZelfAangepast(admin, l.invoice_id)
       const { error } = await admin.from('invoice_lines').update({ service_slug: dienst, updated_at: new Date().toISOString() }).eq('id', l.id)
       if (error) throw new Error(error.message)
       factuurId = l.invoice_id
