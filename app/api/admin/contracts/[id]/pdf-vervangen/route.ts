@@ -73,20 +73,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     // Veerkrachtig: ontbrekende kolommen vallen weg (vóór een migratie).
+    // Voorwaardelijk: tekende de klant intussen de vorige pdf, dan verandert er niets meer aan het contract.
     const p: Record<string, unknown> = { ...patch }
-    let bewaard = false
     for (let i = 0; i < 14; i++) {
-      // Voorwaardelijk: tekende de klant intussen, dan blijft het contract bij de pdf die hij tekende.
-      const { data: rijen, error } = await admin.from('contracts').update(p).eq('id', id).not('status', 'in', '(signed,getekend)').select('id')
-      if (!error) { bewaard = !!rijen?.length; break }
+      const { data: gelukt, error } = await admin.from('contracts').update(p).eq('id', id).not('status', 'in', '(signed,getekend)').select('id')
+      if (!error && !(gelukt ?? []).length) {
+        await admin.storage.from('contracts').remove([nieuwPad]).catch(() => null)
+        return NextResponse.json({ error: 'Dit contract werd net getekend. Een getekend contract vervang je niet; maak een nieuw contract.' }, { status: 409 })
+      }
+      if (!error) break
       const col = String(error.message || '').match(/Could not find the '([^']+)' column/)?.[1]
       if (col && col in p && col !== 'pdf_path') { delete p[col]; continue }
       await admin.storage.from('contracts').remove([nieuwPad]).catch(() => null)
       throw new Error(error.message)
-    }
-    if (!bewaard) {
-      await admin.storage.from('contracts').remove([nieuwPad]).catch(() => null)
-      return NextResponse.json({ error: 'De klant tekende dit contract net. Herlaad de pagina.' }, { status: 409 })
     }
     await ruimOpgeladenOp(admin, b.pdf_pad)
 
