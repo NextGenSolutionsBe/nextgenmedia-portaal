@@ -16,6 +16,7 @@ import { EditAppointment } from '@/app/admin/sales/appointments/edit-appointment
 import { AgendaDialog } from '@/app/admin/sales/appointments/agenda-dialog'
 import { BusyCalendarsPanel } from '@/app/admin/sales/appointments/busy-calendars'
 import { AvailabilityPanel } from '@/app/admin/sales/appointments/availability-panel'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 // Items met bron 'clickup' komen sinds werking v3 uit de agenda van de app.
 const BRON_LABEL: Record<KalenderBron, string> = { ...BRON_LABEL_LIB, clickup: 'Agenda' }
@@ -175,16 +176,19 @@ export function Calendar({ client, pipelines, isAdmin, verkoop, initialLeadId, i
     return { van: Math.max(Date.now() - 3600_000, Date.parse(zoneNaarIso(start, '00:00'))), tot: Date.parse(zoneNaarIso(plusDagen(start, 42), '00:00')), vrij: false }
   }, [weergave, datum, maandag])
 
+  const vraag = useLaatsteVraag()
   const laad = useCallback(async () => {
+    const geldt = vraag()
     setLaden(true)
     try {
       const p = new URLSearchParams({ van: String(venstr.van), tot: String(venstr.tot), vrij: venstr.vrij ? '1' : '0' })
       if (agendaId) p.set('agenda', agendaId)
       const j = await api<Data>(`/api/admin/meetings/kalender?${p}`)
+      if (!geldt()) return
       setData(j); setFout(null)
       if (j.agendaId && j.agendaId !== agendaId) setAgendaId(j.agendaId)
-    } catch (e) { setFout(e instanceof Error ? e.message : 'Calendar laden mislukt') } finally { setLaden(false) }
-  }, [venstr, agendaId])
+    } catch (e) { if (geldt()) setFout(e instanceof Error ? e.message : 'Calendar laden mislukt') } finally { if (geldt()) setLaden(false) }
+  }, [venstr, agendaId, vraag])
   useEffect(() => { laad() }, [laad])
 
   const agenda = data?.agendas.find((a) => a.id === (data?.agendaId ?? agendaId)) ?? null

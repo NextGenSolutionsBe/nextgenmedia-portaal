@@ -6,6 +6,7 @@ import { Check, Clock, Loader2, Pencil, Play, Plus, Square, Trash2, X } from 'lu
 import {
   beltijdSeconden, brusselNaarUtc, sessieSeconden, toonTimer, toonUren, type BeltijdSessie,
 } from '@/lib/sales/beltijd'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 /**
  * Beltijd loggen — de compacte start/stop-knop (pipeline) en de volledige kaart
@@ -31,15 +32,17 @@ const tijdVan = (iso: string) => new Intl.DateTimeFormat('en-GB', { timeZone: 'E
 function useBeltijd(medewerkerId?: string) {
   const [data, setData] = useState<Antwoord | null>(null)
   const [bezig, setBezig] = useState(false)
+  const vraag = useLaatsteVraag()
   const laad = useCallback(async () => {
+    const geldt = vraag()
     try {
       const q = medewerkerId ? `?medewerker=${encodeURIComponent(medewerkerId)}` : ''
       const r = await fetch(`/api/admin/sales/beltijd${q}`, { cache: 'no-store' })
       const j = await r.json()
       if (!r.ok) throw new Error(j.error ?? 'Laden mislukt')
-      setData(j as Antwoord)
-    } catch { setData(null) }
-  }, [medewerkerId])
+      if (geldt()) setData(j as Antwoord)
+    } catch { if (geldt()) setData(null) }
+  }, [medewerkerId, vraag])
   useEffect(() => { laad() }, [laad])
 
   const actie = useCallback(async (body: Record<string, unknown>, ok?: string): Promise<boolean> => {

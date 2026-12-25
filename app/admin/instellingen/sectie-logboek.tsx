@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { Search, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react'
 import { Kop, INP, datumTijd } from './ui'
 import { zoekVeld } from '@/lib/zoekveld'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 type Rij = { id: string; action: string; entity_type: string | null; entity_id: string | null; summary: string | null; actor_email: string | null; actor_role: string | null; metadata: unknown; ip: string | null; created_at: string }
 
@@ -17,16 +18,18 @@ export function SectieLogboek() {
   const [laden, setLaden] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
 
+  const vraag = useLaatsteVraag()
   const laad = useCallback(async (p = pagina) => {
+    const geldt = vraag()
     setLaden(true)
     try {
       const sp = new URLSearchParams({ pagina: String(p) })
       if (q) sp.set('q', q); if (actie) sp.set('actie', actie); if (actor) sp.set('actor', actor); if (van) sp.set('van', van); if (tot) sp.set('tot', tot)
       const r = await fetch(`/api/admin/instellingen/logboek?${sp}`, { cache: 'no-store' })
-      const j = await r.json(); if (!r.ok) throw new Error(j.error)
+      const j = await r.json(); if (!geldt()) return; if (!r.ok) throw new Error(j.error)
       setData(j); setPagina(p)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLaden(false) }
-  }, [q, actie, actor, van, tot, pagina])
+    } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { if (geldt()) setLaden(false) }
+  }, [q, actie, actor, van, tot, pagina, vraag])
   useEffect(() => { laad(1) }, [actie]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const paginas = data ? Math.max(1, Math.ceil(data.totaal / data.perPagina)) : 1

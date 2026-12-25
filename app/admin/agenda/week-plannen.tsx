@@ -9,6 +9,7 @@ import { naarDag, vanVorigeDagen, laatsteDag, hoeLangOpen, DAGEN_TERUG, type Naa
 import { geplandMinuten, urenTekst } from '@/lib/agenda/team'
 import { actie, api, MapLabel, focusRing, type BoomData } from './gedeeld'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 type Rij = { i: Item; soort: 'zonder' | 'blijven' | 'week' }
 
@@ -28,13 +29,16 @@ export function WeekPlannen({ boom, onSluit, onVernieuw }: { boom: BoomData; onS
   const [mislukt, setMislukt] = useState(false)
   const [bezig, setBezig] = useState<string | null>(null)
 
+  const vraag = useLaatsteVraag()
   const laad = useCallback(async () => {
+    const geldt = vraag()
     setRijen(null)
     try {
       const [bereik, alles] = await Promise.all([
         api<{ items: Item[] }>(`/api/admin/agenda?van=${encodeURIComponent(zoneNaarIso(plusDagen(v, -DAGEN_TERUG - 1), '00:00'))}&tot=${encodeURIComponent(zoneNaarIso(plusDagen(maandag, 7), '00:00'))}`),
         api<{ items: Item[] }>('/api/admin/agenda?container=alles'),
       ])
+      if (!geldt()) return
       const mijn = (i: Item) => i.bron === 'ag' && i.toegewezen.includes(boom.ik) && i.status !== 'klaar'
       const inWeek = bereik.items.filter((i) => { const d = laatsteDag(i); return !!d && d >= maandag && d <= plusDagen(maandag, 6) })
       setWeekItems(inWeek)
@@ -45,8 +49,8 @@ export function WeekPlannen({ boom, onSluit, onVernieuw }: { boom: BoomData; onS
       const uit: Rij[] = []
       for (const [soort, l] of [['blijven', blijven], ['zonder', zonder], ['week', week]] as const) for (const i of l) if (!gezien.has(i.id)) { gezien.add(i.id); uit.push({ i, soort }) }
       setRijen(uit); setMislukt(false)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
-  }, [boom.ik, maandag, v, volgende])
+    } catch (e) { if (!geldt()) return; toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
+  }, [boom.ik, maandag, v, volgende, vraag])
   useEffect(() => { void laad() }, [laad])
 
   const perDag = useMemo(() => dagen.map((d) => geplandMinuten(weekItems ?? [], boom.ik, [d])), [dagen, weekItems, boom.ik])

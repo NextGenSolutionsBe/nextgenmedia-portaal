@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Loader2, Trash2, Clock, Plus, X, Pencil, Check } from 'lucide-react'
 import { secondsOf, hoursText, euro, earnedCents } from '@/lib/sales/earnings'
 import { uitFormulier, valideerPeriode } from '@/lib/sales/tijd-invoer'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 type Entry = {
   id: string
@@ -53,17 +54,19 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
   // Een bestaande periode rechtzetten (begin, einde, notitie).
   const [bewerk, setBewerk] = useState<Bewerk | null>(null)
 
+  const vraag = useLaatsteVraag()
   const load = useCallback(async () => {
+    const geldt = vraag()
     setLoading(true)
     try {
       const p = new URLSearchParams({ month })
       if (setterId) p.set('setter', setterId)
       const r = await fetch(`/api/admin/sales/time?${p}`, { cache: 'no-store' })
-      const j = await r.json(); if (!r.ok) throw new Error(j.error)
+      const j = await r.json(); if (!geldt()) return; if (!r.ok) throw new Error(j.error)
       setEntries(j.entries ?? [])
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
-    finally { setLoading(false) }
-  }, [month, setterId])
+    } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+    finally { if (geldt()) setLoading(false) }
+  }, [month, setterId, vraag])
   useEffect(() => { load() }, [load])
 
   const remove = async (e: Entry) => {

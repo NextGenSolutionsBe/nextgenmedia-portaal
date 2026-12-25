@@ -2,7 +2,7 @@
 
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import {
   Loader2, ChevronLeft, ChevronRight, Trophy, CalendarCheck, Clock, Euro, Check, Receipt, TrendingUp,
@@ -13,6 +13,7 @@ import { TimeEntries } from './time-entries'
 import { ExportKnop } from '@/components/admin/export-knop'
 import { resultatenWerkmap } from '@/lib/excel/rapporten/resultaten'
 import { vandaagAlsDatum } from '@/lib/personeel/tijd'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 type Stat = {
   setter: { id: string; name: string; hourly_rate_cents: number; commission_pct: number }
@@ -57,35 +58,34 @@ export function ResultsClient() {
   const [focus, setFocus] = useState('')          // admin: één setter uitlichten
   const [loading, setLoading] = useState(true)
 
-  /** De laatste vraag telt: wie snel van maand wisselt, krijgt nooit het tragere antwoord van een andere maand te zien. */
-  const beurt = useRef(0)
+  const vraag = useLaatsteVraag()
   const load = useCallback(async () => {
-    const mijn = ++beurt.current
+    const geldt = vraag()
     setLoading(true)
     let cijfers = false
     try {
       const p = new URLSearchParams({ month: monthParam(month) })
       if (focus) p.set('setter', focus)
       const r = await fetch(`/api/admin/sales/stats?${p}`, { cache: 'no-store' })
-      const j = await r.json(); if (mijn !== beurt.current) return; if (!r.ok) throw new Error(j.error)
+      const j = await r.json(); if (!geldt()) return; if (!r.ok) throw new Error(j.error)
       setStats(j.stats ?? []); cijfers = true
       setIsAdmin(!!j.isAdmin)
       setMeId(j.meId ?? null)
 
       if (j.isAdmin) {
         const rp = await fetch(`/api/admin/sales/payouts?month=${monthParam(month)}`, { cache: 'no-store' })
-        const jp = await rp.json(); if (mijn !== beurt.current) return; if (!rp.ok) throw new Error(jp.error)
+        const jp = await rp.json(); if (!geldt()) return; if (!rp.ok) throw new Error(jp.error)
         setPayouts(jp.payouts ?? [])
       }
     } catch (e) {
-      if (mijn !== beurt.current) return
+      if (!geldt()) return
       // Wat niet te lezen was, is leeg: bleef een andere maand staan, dan sloot "Op betaald zetten" de verkeerde maand af.
       if (!cijfers) setStats([])
       setPayouts([])
       toast.error(e instanceof Error ? e.message : 'Laden mislukt')
     }
-    finally { if (mijn === beurt.current) setLoading(false) }
-  }, [month, focus])
+    finally { if (geldt()) setLoading(false) }
+  }, [month, focus, vraag])
   useEffect(() => { load() }, [load])
 
   const mine = meId ? stats.find((s) => s.setter.id === meId) : stats[0]

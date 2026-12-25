@@ -7,6 +7,7 @@ import { Bevestig } from '@/app/admin/instellingen/ui'
 import { standaardFases } from '@/lib/contentplanning/model'
 import { LaadFout } from '@/components/ui/laad-fout'
 import { vandaagAlsDatum } from '@/lib/personeel/tijd'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 async function fout(res: Response, standaard: string): Promise<never> {
   const j = await res.json().catch(() => ({}))
@@ -94,10 +95,13 @@ export function MaandplanningCalendar() {
 
   // Lukt het lezen niet, dan toont de kalender enkel de standaard: dat staat er dan bij.
   const [mislukt, setMislukt] = useState(false)
+  const vraag = useLaatsteVraag()
   const loadOverrides = useCallback(async () => {
+    const geldt = vraag()
     try {
       const res = await fetch(`/api/admin/month-planning?from=${monthFrom}&to=${monthTo}`)
       const json = await res.json()
+      if (!geldt()) return
       setMislukt(!res.ok)
       if (res.ok) {
         const map: Record<string, CatKey[]> = {}
@@ -106,8 +110,8 @@ export function MaandplanningCalendar() {
         }
         setOverrides(map)
       }
-    } catch { setMislukt(true) }
-  }, [monthFrom, monthTo])
+    } catch { if (geldt()) setMislukt(true) }
+  }, [monthFrom, monthTo, vraag])
 
   useEffect(() => { setOverrides({}); setEditing(null); loadOverrides() }, [loadOverrides])
 

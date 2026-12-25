@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, X, Plus, Trash2, Save, Settings2, CalendarOff, BellRing } from 'lucide-react'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 type Rule = { weekday: number; start_time: string; end_time: string }
 type Exception = { date: string; closed: boolean; start_time?: string | null; end_time?: string | null; note?: string | null }
@@ -44,11 +45,13 @@ export function AvailabilityPanel({ initialOwnerId, onClose, onSaved }: {
     reminder_days_before: [], reminder_sender_name: null,
   })
 
+  const vraag = useLaatsteVraag()
   const load = useCallback(async () => {
+    const geldt = vraag()
     setLoading(true); setGeladen(false)
     try {
       const res = await fetch('/api/admin/sales/availability')
-      const j = await res.json(); if (!res.ok) throw new Error(j.error)
+      const j = await res.json(); if (!geldt()) return; if (!res.ok) throw new Error(j.error)
       setOwners(j.owners ?? [])
       // Alleen de regels van het gekozen bereik tonen — anders lijkt het alsof
       // iemand uren heeft die eigenlijk van een ander zijn.
@@ -62,8 +65,8 @@ export function AvailabilityPanel({ initialOwnerId, onClose, onSaved }: {
       })))
       if (j.client) setS((p) => ({ ...p, ...j.client, reminder_days_before: j.client.reminder_days_before ?? [] }))
       setGeladen(true)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLoading(false) }
-  }, [scope])
+    } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { if (geldt()) setLoading(false) }
+  }, [scope, vraag])
   useEffect(() => { load() }, [load])
 
   const save = async () => {

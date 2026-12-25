@@ -27,6 +27,7 @@ import type { PipelineKeuze, PipelineKaart } from '@/lib/agenda/pipeline'
 import { PipelineVeld, kaartLink } from '@/app/admin/agenda/pipeline-keuze'
 import type { MeetingLead } from '@/lib/bellijsten/server'
 import type { BoomData } from '@/app/admin/agenda/gedeeld'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 // De lijst in de agenda kiezen (6 dec 2026), ook in de Meeting Inplanner: pas geladen als het venster opengaat.
 const LijstKiezer = dynamic(() => import('@/app/admin/agenda/lijst-kiezer').then((m) => m.LijstKiezer), { ssr: false, loading: () => null })
@@ -902,10 +903,15 @@ function KoppelingenVenster({ opties, onSluit }: { opties: Opties; onSluit: () =
   const [agendaId, setAgendaId] = useState(opties.standaardAgenda ?? opties.agendas[0]?.id ?? '')
   const [checks, setChecks] = useState<{ onderdeel: string; ok: boolean; melding: string }[] | null>(null)
   const [bezig, setBezig] = useState(false)
+  const vraag = useLaatsteVraag()
   const doe = useCallback(async () => {
+    const geldt = vraag()
     setBezig(true); setChecks(null)
-    try { setChecks((await api<{ checks: { onderdeel: string; ok: boolean; melding: string }[] }>(`/api/admin/meetings?koppelingen=${agendaId}`)).checks) } catch (e) { toast.error(e instanceof Error ? e.message : 'Controle mislukt') } finally { setBezig(false) }
-  }, [agendaId])
+    try {
+      const { checks } = await api<{ checks: { onderdeel: string; ok: boolean; melding: string }[] }>(`/api/admin/meetings?koppelingen=${agendaId}`)
+      if (geldt()) setChecks(checks)
+    } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Controle mislukt') } finally { if (geldt()) setBezig(false) }
+  }, [agendaId, vraag])
   useEffect(() => { doe() }, [doe])
   return (
     <Modal titel="Koppelingen controleren" sub="Leest enkel: er wordt niets aangemaakt of verstuurd." onSluit={onSluit}

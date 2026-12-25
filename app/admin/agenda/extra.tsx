@@ -20,6 +20,7 @@ import { NieuweBijlagen, bewaarWachtend, type Wachtend } from './bijlagen'
 import { BeschikbaarheidTab, AbonnementTab } from './team-instellingen'
 import { PipelineBijNieuw, zetInPipeline, KoppelFout, type PipelineStand } from './pipeline-keuze'
 import { useEenTegelijk } from '@/lib/een-tegelijk'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 const hhmm = (min: number) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
 const isUur = (t: string) => /^\d{2}:\d{2}$/.test(t)
@@ -379,7 +380,9 @@ export function AfgevinktPaneel({ boom, onSluit, onOpen, onVernieuw }: { boom: B
   // Zoeken wacht even tot je stopt met typen.
   useEffect(() => { const t = setTimeout(() => setQ(zoek.trim().length >= 2 ? zoek.trim() : ''), 300); return () => clearTimeout(t) }, [zoek])
   const personen = useMemo(() => new Map(boom.personen.map((p) => [p.id, p])), [boom.personen])
+  const vraag = useLaatsteVraag()
   const laad = useCallback(async (na: string | null) => {
+    const geldt = vraag()
     setLaden(true)
     try {
       const p = new URLSearchParams({ klaar: '1' })
@@ -387,9 +390,10 @@ export function AfgevinktPaneel({ boom, onSluit, onOpen, onVernieuw }: { boom: B
       if (q) p.set('q', q)
       if (na) p.set('na', na)
       const j = await api<{ items: Item[]; volgende: string | null }>(`/api/admin/agenda?${p}`)
+      if (!geldt()) return
       setItems((x) => (na ? [...(x ?? []), ...j.items] : j.items)); setVolgende(j.volgende)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLaden(false) }
-  }, [persoon, q])
+    } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { if (geldt()) setLaden(false) }
+  }, [persoon, q, vraag])
   useEffect(() => { setItems(null); laad(null) }, [laad])
   const heropen = async (i: Item) => {
     try { await actie({ actie: 'item.wijzig', id: i.id, status: 'open' }); setItems((x) => x?.filter((y) => y.id !== i.id) ?? null); onVernieuw(); toast.success('Terug open gezet.') } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }

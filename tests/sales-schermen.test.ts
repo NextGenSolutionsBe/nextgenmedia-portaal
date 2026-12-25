@@ -33,6 +33,7 @@ const { BelKlok } = require('../app/admin/bellijsten/belklok') as typeof import(
 const { ImportVenster } = require('../app/admin/bellijsten/import-venster') as typeof import('../app/admin/bellijsten/import-venster')
 const { Modal } = require('../app/admin/materiaal/dialogen') as typeof import('../app/admin/materiaal/dialogen')
 const { ResultsClient } = require('../app/admin/sales/resultaten/results-client') as typeof import('../app/admin/sales/resultaten/results-client')
+const { StatistiekenClient } = require('../app/admin/verkoopstatistieken/statistieken-client') as typeof import('../app/admin/verkoopstatistieken/statistieken-client')
 const { default: MeetingsPage } = require('../app/admin/meetings/page') as typeof import('../app/admin/meetings/page')
 
 /** Het antwoord van de server; null = een storing. */
@@ -133,6 +134,21 @@ test('resultaten: wie snel van maand wisselt, krijgt nooit het tragere antwoord 
     await s.klik('Op betaald zetten')
     assert.ok(eerste && betaald < eerste, `${route}: ${betaald} is de maand die er staat, niet ${eerste}`)
   }
+})
+
+test('verkoopstatistieken: wie snel van maand wisselt, ziet nooit de cijfers van de vorige keuze', async () => {
+  let laatLos = () => {}
+  antwoord = async (url) => {
+    const m = new URL(url, 'https://app.test').searchParams.get('maand')
+    if (m === '1') await new Promise<void>((r) => { laatLos = r })
+    return { jaar: 2027, jaren: [2027], periode: `periode ${m}`, maanden: [], personen: [], perPersoon: [], geclosed: [], ranglijst: [], omzet: null, waardePerPersoon: null, totaal: { seconden: 0 } }
+  }
+  const s = await open(StatistiekenClient)
+  const kies = async (m: string) => { s.teken().find((e) => e.type === 'select' && e.props['aria-label'] === 'Maand')!.props.onChange({ target: { value: m } }); s.teken(); await s.rust() }
+  await kies('1'); await kies('2')
+  laatLos(); await s.rust()
+  assert.match(s.tekst(), /periode 2/)
+  assert.doesNotMatch(s.tekst(), /periode 1/)
 })
 
 test('Meeting Inplanner: zonder de merken geen Calendar (een afspraak kwam dan op het verkeerde merk), de rest blijft werken', async () => {

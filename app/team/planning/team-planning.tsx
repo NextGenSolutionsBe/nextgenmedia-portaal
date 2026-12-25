@@ -8,6 +8,7 @@ import { Kalender, kalenderBereik, sessieSoort, beschikbaarheidSoort, type KalIt
 import { api, Chip, datumNl, kortUur, uurNl, dagVanIso, vandaagBE, INP, LBL, LinksLijst, type LinkItem } from '@/components/personeel/ui'
 import { WERKSTATUS, type Werkstatus } from '@/lib/personeel/model'
 import { bevestigingVan, BEVESTIGING_INFO } from '@/lib/personeel/planning'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 type Blok = {
   id: string; datum: string; start_tijd: string; eind_tijd: string; project: string | null; taak: string | null; klant: string | null; opdracht: string | null
@@ -29,9 +30,11 @@ export function TeamPlanning() {
   const [open, setOpen] = useState<string | null>(zoek.get('blok'))
 
   const bereik = kalenderBereik(weergave, anker)
+  const vraag = useLaatsteVraag()
   const laad = useCallback(async () => {
-    try { setData(await api<Data>(`/api/team/planning?van=${bereik.van}&tot=${bereik.tot}`)) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
-  }, [bereik.van, bereik.tot])
+    const geldt = vraag()
+    try { const j = await api<Data>(`/api/team/planning?van=${bereik.van}&tot=${bereik.tot}`); if (geldt()) setData(j) } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+  }, [bereik.van, bereik.tot, vraag])
   useEffect(() => { laad() }, [laad])
 
   const items = useMemo<KalItem[]>(() => {
