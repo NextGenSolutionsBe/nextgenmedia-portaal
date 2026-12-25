@@ -11,6 +11,7 @@ import { DATUM_HOOGTE, datumRegel } from '@/lib/contracten/tegenhandtekening'
 import { FIELD_FONT_PT } from '@/lib/contract-render'
 import { ONS_SNELLE_VELDEN, onsLabels, voorstelOnsWaarde } from '@/lib/contracten/ons-velden'
 import type { ContractField } from '@/lib/contract-field'
+import { bewaarVorigeHandtekening, leesVorigeHandtekening } from '@/lib/contracten/vorige-handtekening'
 
 const rond = (v: number) => Math.round(v * 10) / 10
 
@@ -51,8 +52,8 @@ export function TegentekenScherm({ contractId, pdfUrl, documentVersie, beginZone
   // Datum en uur lopen mee tot je tekent; de server zet het echte moment van tekenen.
   useEffect(() => { const t = setInterval(() => setDatum(datumRegel(new Date())), 15_000); return () => clearInterval(t) }, [])
   // Je handtekening van het vorige contract staat klaar (enkel in dit tabblad); opnieuw tekenen kan altijd.
-  useEffect(() => { try { setVorige(sessionStorage.getItem(BEWAAR)) } catch { setVorige(null) } }, [])
-  const kies = (v: string | null) => { setPng(v); try { if (v) sessionStorage.setItem(BEWAAR, v); else sessionStorage.removeItem(BEWAAR) } catch { /* geen opslag */ } }
+  useEffect(() => { setVorige(leesVorigeHandtekening(email)) }, [email])
+  const kies = (v: string | null) => { setPng(v); bewaarVorigeHandtekening(email, v) }
 
   // Onze velden: wat we invullen komt op dezelfde kopie als onze handtekening.
   const [velden, setVelden] = useState<ContractField[]>(beginVelden)
@@ -177,8 +178,6 @@ export function TegentekenScherm({ contractId, pdfUrl, documentVersie, beginZone
     </div>
   )
 }
-
-const BEWAAR = 'ngm.tegenteken.handtekening'
 
 /** Eén PDF-pagina met het verplaatsbare vak voor onze handtekening. */
 function PdfMetVak({ pdfUrl, zone, setZone, png, datum, velden, waarden, zetVeld }: {

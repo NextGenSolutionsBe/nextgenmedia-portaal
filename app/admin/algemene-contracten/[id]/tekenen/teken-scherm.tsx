@@ -11,9 +11,9 @@ import { datumRegel } from '@/lib/contracten/tegenhandtekening'
 import { ONS_SNELLE_VELDEN, isOnsVeld, onsLabels, voorstelOnsWaarde } from '@/lib/contracten/ons-velden'
 import { PARTIJ_SNELLE_VELDEN, type AcVeld, type VeldWaarden } from '@/lib/algemene-contracten/velden'
 import { namenLijst, type Zone } from '@/lib/algemene-contracten/model'
+import { bewaarVorigeHandtekening, leesVorigeHandtekening } from '@/lib/contracten/vorige-handtekening'
 
 /** Zelfde sleutel als het tegentekenen: je handtekening van daarnet staat klaar (enkel in dit tabblad). */
-const BEWAAR = 'ngm.tegenteken.handtekening'
 const VENNOOTSCHAP = 'NextGen Agency BV'
 
 /** Staat dit veld al op de PDF (een collega of de andere partij vulde het in)? */
@@ -62,8 +62,8 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
   const [bezig, setBezig] = useState(false)
   const [datum, setDatum] = useState(() => datumRegel(new Date()))
   useEffect(() => { const t = setInterval(() => setDatum(datumRegel(new Date())), 15_000); return () => clearInterval(t) }, [])
-  useEffect(() => { try { setVorige(sessionStorage.getItem(BEWAAR)) } catch { setVorige(null) } }, [])
-  const kies = (v: string | null) => { setPng(v); try { if (v) sessionStorage.setItem(BEWAAR, v); else sessionStorage.removeItem(BEWAAR) } catch { /* geen opslag */ } }
+  useEffect(() => { setVorige(leesVorigeHandtekening(email)) }, [email])
+  const kies = (v: string | null) => { setPng(v); bewaarVorigeHandtekening(email, v) }
 
   // ── Invulvelden ─────────────────────────────────────────────────────────────
   const bewerkbaar = onsKan || partijPlaatsen
