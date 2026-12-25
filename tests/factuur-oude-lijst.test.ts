@@ -11,6 +11,7 @@ import { beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as React from 'react'
 import { vandaagBrussel, ymVan } from '../lib/facturatie/planner-model'
+import { billingDateFor, shiftYM } from '../lib/invoices'
 
 const leeg = () => null
 Object.assign((nep.sonner as any).toast, { info: (t: string) => meldingen.push(t), warning: (t: string) => meldingen.push(t) })
@@ -58,6 +59,25 @@ test('een collega die net tussen het nakijken en het weghalen factureert, houdt 
   assert.equal(db.tabellen.invoices.length, 1)
   assert.equal((await wegUitVenster()).status, 409)
   assert.equal(db.tabellen.invoices.length, 1)
+})
+
+test('ook een maand van een reeks die een collega net dan factureert, blijft staan', async () => {
+  const VOLGENDE = shiftYM(YM, 1), GEFACTUREERDE = { recurring_id: R, month: shiftYM(YM, 2), status: 'verstuurd' }
+  const vind = (month: string) => db.tabellen[MAANDEN].find((m) => m.month === month)
+  // Is er al een latere maand gefactureerd, dan gaan met de toekomstige herhalingen alle open maanden tot daar weg.
+  // Een maand waar nog niets mee gebeurde, heeft nog geen rij.
+  for (const [bereik, welke] of [['dit', YM], ['toekomst', YM], ['toekomst', VOLGENDE]]) for (const metRij of [true, false]) {
+    const rij: Rij = { recurring_id: R, month: welke, status: 'te_versturen', verwijderd_op: null }
+    db.tabellen[MAANDEN] = [...(metRij ? [rij] : []), ...(bereik === 'toekomst' ? [{ ...GEFACTUREERDE }] : [])]
+    db.voor = (tabel, soort) => { if (tabel === MAANDEN && soort !== 'select') { db.voor = null; if (!metRij) db.tabellen[MAANDEN].push(rij); factureer(rij) } }
+    const r = await weg(`rec:${R}:${YM}`, { bereik, gezien: 'gepland' })
+    assert.deepEqual([r.status, r.body.error], [409, 'Dit item is intussen aangepast. Herlaad de pagina.'], `${bereik} ${welke} ${metRij}`)
+    assert.deepEqual([vind(welke)!.status, vind(welke)!.extern_factuurnummer, vind(welke)!.verwijderd_op], ['verstuurd', '2027-0017', null])
+  }
+  // Zonder collega gaat ze weg zoals altijd, ook als ze nog geen rij had.
+  db.tabellen[MAANDEN] = []
+  assert.equal((await weg(`rec:${R}:${YM}`, { gezien: 'gepland' })).status, 200)
+  assert.deepEqual([vind(YM)!.status, !!vind(YM)!.verwijderd_op, vind(YM)!.billing_date], ['geannuleerd', true, billingDateFor(YM, 'last')])
 })
 
 test('verwijderen met de waarschuwing in beeld, en wat nog open staat, gaat zoals altijd', async () => {
