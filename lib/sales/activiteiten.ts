@@ -111,7 +111,7 @@ export async function registreerActiviteit(
       gesprek_eind: a.gesprekEind ?? null,
     }, { required: ['lead_id', 'type'] })
     if (error) {
-      if (!/sales_activiteiten|does not exist|schema cache|relation/i.test(error.message)) {
+      if (!/sales_activiteiten|does not exist|could not find|relation/i.test(error.message)) {
         console.error('[sales] activiteit registreren mislukt:', error.message)
       }
     } else {

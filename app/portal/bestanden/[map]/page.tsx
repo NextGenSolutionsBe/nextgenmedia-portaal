@@ -48,7 +48,7 @@ export default async function PortalMapPage({ params }: { params: Promise<{ map:
   vraag = isLos ? vraag.is('map_id', null) : vraag.eq('map_id', map)
 
   const { data, error } = await vraag
-  if (error && !/map_id|does not exist|schema cache/i.test(error.message)) throw new Error(error.message)
+  if (error && !/map_id|does not exist|could not find/i.test(error.message)) throw new Error(error.message)
 
   const rijen = (data ?? []) as Record<string, unknown>[]
   // Eén oproep voor alle links; per foto tekenen betekende één HTTP-verzoek per

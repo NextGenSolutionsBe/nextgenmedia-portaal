@@ -16,7 +16,7 @@ type Admin = SupabaseClient<any>
 
 const KOLOMMEN = 'id, client_id, titel, beschrijving, bestandspad, bestandsnaam, mimetype, grootte, status, admin_notitie, door_naam, door_email, created_at, map_id'
 
-export const MIST_TABEL = /client_uploads|does not exist|schema cache/i
+export const MIST_TABEL = /client_uploads|does not exist|could not find/i
 
 export type Klant = { id: string; naam: string; archived_at: string | null }
 

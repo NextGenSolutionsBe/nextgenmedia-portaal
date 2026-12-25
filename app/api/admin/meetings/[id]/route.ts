@@ -241,12 +241,11 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       }
       if (naarGoogle || koppeling) m = m.google_status === 'ok' ? await stapClickup(admin, m) : m
       let herinneringFout: string | null = null
-      // Al verstuurd en enkel ontvangers gewijzigd of terug aangezet: geen tweede herinnering.
-      const vorige = await laatsteHerinnering(admin, m.id)
-      const alVerstuurd = vorige?.status === 'verzonden' || vorige?.status === 'bezig'
-      if (w.tijd || ((w.ontvangers || w.herinnering) && (!alVerstuurd || !m.herinnering_aan))) {
-        try { await planHerinnering(admin, m) } catch (e) { herinneringFout = safeMessage(e, 'meetings.herinnering') }
-      }
+      try {
+        // Al verstuurd en enkel ontvangers gewijzigd of terug aangezet: geen tweede herinnering.
+        const opnieuw = w.tijd || ((w.ontvangers || w.herinnering) && (!m.herinnering_aan || !['verzonden', 'bezig'].includes((await laatsteHerinnering(admin, m.id))?.status ?? '')))
+        if (opnieuw) await planHerinnering(admin, m)
+      } catch (e) { herinneringFout = safeMessage(e, 'meetings.herinnering') }
       await audit('meeting.gewijzigd', { tijd: w.tijd, inhoud: w.inhoud, genodigden: w.genodigden, herinnering: w.herinnering, plaats: w.plaats, koppeling, google: m.google_status, clickup: m.clickup_status })
       const googleFout = naarGoogle && m.google_status !== 'ok'
         ? `Bewaard in de app, maar Google Agenda is NIET bijgewerkt: ${m.google_fout ?? 'onbekende fout'}. Probeer de agenda-stap opnieuw.` : null

@@ -21,7 +21,7 @@ export class RegelsFout extends Error {
   constructor(message: string, public status = 400) { super(message) }
 }
 
-const MIST = /vesting_regels|does not exist|schema cache/i
+const MIST = /vesting_regels|does not exist|could not find/i
 
 function naarVersie(r: Record<string, unknown>): AlgemeneRegelsVersie {
   return {

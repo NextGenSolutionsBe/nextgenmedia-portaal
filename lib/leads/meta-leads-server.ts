@@ -38,8 +38,9 @@ const MAX_POGINGEN = 5
 type Lopend = { id: string; email: string; tel: string[] }
 
 async function lopendeKaarten(admin: Admin): Promise<Lopend[]> {
-  const { data } = await admin.from('opdrachten').select('id, omschrijving')
+  const { data, error } = await admin.from('opdrachten').select('id, omschrijving')
     .in('status', LOPEND).order('created_at', { ascending: false }).limit(800)
+  if (error) throw new Error(error.message) // anders krijgt iemand met een lopende kaart er een tweede
   return ((data ?? []) as { id: string; omschrijving: string | null }[]).map((o) => {
     const t = String(o.omschrijving ?? '')
     return {
@@ -56,11 +57,14 @@ export function zoekLopend(lopend: Lopend[], l: Pick<MetaLead, 'email' | 'telefo
   return lopend.find((o) => bevatAdres(o.email, l.email) || (tel && o.tel.includes(tel)))?.id ?? null
 }
 
+const NOTITIE_NIET_BEWAARD = 'De notitie bij de lead kon niet bewaard worden.'
+
 /** Eén lead op de Pipeline zetten. Geeft de kaart en of het een nieuwe kaart was. */
 async function zetOpPipeline(admin: Admin, l: MetaLead, bron: LeadBron, lopend: Lopend[], verantwoordelijke: string | null): Promise<{ opdrachtId: string; nieuw: boolean }> {
   const bestaand = zoekLopend(lopend, l)
   if (bestaand) {
-    await voegNotitieToe(admin, bestaand, leadNotitie(l, true), 'systeem', null)
+    // De antwoorden van de lead staan enkel in deze notitie: niet bewaard = de volgende ronde opnieuw.
+    if (!(await voegNotitieToe(admin, bestaand, leadNotitie(l, true), 'systeem', null))) throw new Error(NOTITIE_NIET_BEWAARD)
     return { opdrachtId: bestaand, nieuw: false }
   }
   const clientId = await klantVoorLead(admin, l)
@@ -79,14 +83,16 @@ async function zetOpPipeline(admin: Admin, l: MetaLead, bron: LeadBron, lopend: 
     rij.bron = 'inbound_website'
     ;({ data, error } = await admin.from('opdrachten').insert(rij).select('id').single())
   }
-  if (error && /merk|datum|bedrijf|schema cache|column/i.test(error.message)) {
+  if (error && /merk|datum|bedrijf|could not find|column/i.test(error.message)) {
     delete rij.merk; delete rij.datum; delete rij.bedrijf
     ;({ data, error } = await admin.from('opdrachten').insert(rij).select('id').single())
   }
   if (error) throw new Error(error.message)
   const id = String((data as { id: string }).id)
-  await voegNotitieToe(admin, id, leadNotitie(l), 'systeem', null)
   lopend.unshift({ id, email: String(rij.omschrijving ?? '').toLowerCase(), tel: l.telefoon ? [telSleutel(l.telefoon)] : [] })
+  const bewaard = await voegNotitieToe(admin, id, leadNotitie(l), 'systeem', null)
+  // Enkel opnieuw als de volgende ronde deze kaart terugvindt (e-mail of telefoon): anders kwam er telkens een kaart bij.
+  if (!bewaard && zoekLopend(lopend, l) === id) throw new Error(NOTITIE_NIET_BEWAARD)
   return { opdrachtId: id, nieuw: true }
 }
 
@@ -183,7 +189,7 @@ const BRON_VELDEN = 'id, naam, sheet_id, tab_gid, bedrijf, vanaf, actief, accoun
 export async function leesAlleBronnen(admin: Admin, budgetMs = 50_000): Promise<LeesUitkomst[]> {
   const { data, error } = await admin.from('lead_bronnen').select(BRON_VELDEN).eq('actief', true).not('refresh_token', 'is', null)
   if (error) {
-    if (/does not exist|schema cache/i.test(error.message)) return []
+    if (/does not exist|could not find/i.test(error.message)) return []
     throw new Error(error.message)
   }
   const deadline = Date.now() + budgetMs
@@ -212,7 +218,7 @@ export type BronOverzicht = {
 export async function bronnenOverzicht(admin: Admin): Promise<BronOverzicht[]> {
   const { data, error } = await admin.from('lead_bronnen').select(BRON_VELDEN).order('created_at')
   if (error) {
-    if (/does not exist|schema cache/i.test(error.message)) return []
+    if (/does not exist|could not find/i.test(error.message)) return []
     throw new Error(error.message)
   }
   const bronnen = (data ?? []) as LeadBron[]

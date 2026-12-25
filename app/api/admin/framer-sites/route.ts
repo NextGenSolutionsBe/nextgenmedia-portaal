@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic'
  * `client_id` de optionele koppeling.
  */
 
-const MIST_TABEL = /framer_sites|does not exist|schema cache/i
+const MIST_TABEL = /framer_sites|does not exist|could not find/i
 const HINT = 'De tabel voor Framer-sites bestaat nog niet. Draai supabase/migrations/99999999_SYNC_ALL.sql.'
 
 function velden(b: Record<string, unknown>, bijAanmaak: boolean) {

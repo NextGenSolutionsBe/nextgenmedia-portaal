@@ -77,7 +77,7 @@ export async function kalenderData(admin: Admin, opts: {
 
   // Ook inactieve agenda's van dezelfde persoon: wat daar nog in staat (meetings,
   // verkoopafspraken van vóór een overstap) blijft bezet en zichtbaar.
-  const { data: alleKoppelingen } = await admin.from('sales_calendar_connections').select('id, name, account_email, clickup_assignee_id')
+  const { data: alleKoppelingen, error: koppelFout } = await admin.from('sales_calendar_connections').select('id, name, account_email, clickup_assignee_id')
   const persoon = [...new Set([...owners, ...((alleKoppelingen ?? []) as typeof owners)]
     .filter((o) => zelfdePersoon(agenda, o)).map((o) => o.id))]
   const assignee = clickupPersoon(agenda, owners)
@@ -103,7 +103,9 @@ export async function kalenderData(admin: Admin, opts: {
   // De sync van ClickUp naar Google staat uit (versie 3): niets meer na te kijken.
   const syncP: Promise<Set<string> | undefined> = Promise.resolve(undefined)
   // Vaste blokken uit de teamagenda (Sales, Focuswerk …): klantboekingen nooit daarin, intern een waarschuwing.
-  const blokkenP = vasteBlokkenVoor(admin, assignee, ruimVan, ruimTot, agenda.name)
+  let blokkenFout: string | null = null
+  const blokkenP = vasteBlokkenVoor(admin, assignee, ruimVan, ruimTot, agenda.name, { streng: true })
+    .catch((e) => { blokkenFout = `De vaste blokken konden niet gelezen worden (${veiligeFout(e)}).`; return [] })
   const zichtP = opts.kijker ? kalenderZicht(admin, opts.kijker, clickupP) : Promise.resolve(null)
   const [cu, gg, mtRes, clickupMetMelding, blokken, zicht] = await Promise.all([clickupP, googleP, meetingsP, syncP, blokkenP, zichtP])
   const meetings = ((mtRes as { data: (MeetingBron & { agenda_id: string })[] | null }).data ?? [])
@@ -129,7 +131,7 @@ export async function kalenderData(admin: Admin, opts: {
     segmenten = mergeIntervals([...segmenten, { start: Date.parse(negeerAfspraak.starts_at), end: Date.parse(negeerAfspraak.ends_at) }])
   }
 
-  const fouten = [cal?.beschikbaarheidFout, cu.fout, meetingsFout ? `Meetings niet gelezen (${meetingsFout}).` : null].filter(Boolean) as string[]
+  const fouten = [cal?.beschikbaarheidFout, cu.fout, meetingsFout ? `Meetings niet gelezen (${meetingsFout}).` : null, blokkenFout, koppelFout ? `Agenda's niet gelezen (${koppelFout.message}).` : null].filter(Boolean) as string[]
   const betrouwbaar = fouten.length === 0 && !!cal
   const syncWaarschuwing: string | null = null
 

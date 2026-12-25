@@ -76,7 +76,7 @@ export async function POST(req: NextRequest) {
     const max = decision === 'changes_requested' ? (await leesMedia(admin)).rondes : 0
     const ronde = Number((rij as { rondes?: number }).rondes ?? 0)
     // Goedgekeurd of net niet meer: Metricool volgt na het antwoord (fase 7, versie 3). Nooit een mail.
-    waitUntil(planRonde(admin, { itemIds: [oud.id] }).catch((e) => console.error('[metricool:plannen]', e)))
+    waitUntil(planRonde(admin, { itemIds: [oud.id], vanzelf: true }).catch((e) => console.error('[metricool:plannen]', e)))
     return NextResponse.json({ ok: true, ronde, extraRonde: decision === 'changes_requested' && ronde > max, rondesInbegrepen: max })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

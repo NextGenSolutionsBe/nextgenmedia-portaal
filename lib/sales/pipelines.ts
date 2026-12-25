@@ -98,7 +98,7 @@ export async function listPipelines(): Promise<SalesPipeline[]> {
     // Kolom notify_email nog niet gemigreerd? Dan zonder — de pipelines zelf
     // mogen daar nooit op stuklopen.
     const { error: zaaiErr } = await zaai(true)
-    if (zaaiErr && /notify_email|PGRST204|schema cache/i.test(zaaiErr.message)) await zaai(false)
+    if (zaaiErr && /notify_email|PGRST204|could not find/i.test(zaaiErr.message)) await zaai(false)
     const { data: again } = await admin.from('sales_pipelines')
       .select('*').eq('sales_client_id', org.id).order('position')
     rows = (again ?? []) as SalesPipeline[]

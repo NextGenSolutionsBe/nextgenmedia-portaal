@@ -79,7 +79,7 @@ export async function PATCH(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     let { error } = await admin.from('sales_setters').update(patch).eq('id', id)
     // Kolom onbezoldigd nog niet gemigreerd? Dan de rest wél bewaren.
-    if (error && /onbezoldigd|PGRST204|schema cache/i.test(error.message)) {
+    if (error && /onbezoldigd|PGRST204|could not find/i.test(error.message)) {
       delete patch.onbezoldigd
       ;({ error } = await admin.from('sales_setters').update(patch).eq('id', id))
       if (!error) {

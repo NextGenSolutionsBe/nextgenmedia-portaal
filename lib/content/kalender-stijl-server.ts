@@ -14,7 +14,7 @@ export class StijlFout extends Error {
   constructor(message: string, public status = 400) { super(message) }
 }
 
-const MIST = /content_labels|content_kalender_stijl|labels|does not exist|schema cache/i
+const MIST = /content_labels|content_kalender_stijl|labels|does not exist|could not find/i
 
 /** De weergave van deze kalender. select('*'): kolommen die nog ontbreken (vóór de migratie) zijn gewoon leeg. */
 async function leesKleuren(admin: Admin, clientId: string): Promise<Record<string, unknown> | null> {

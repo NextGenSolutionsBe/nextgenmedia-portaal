@@ -368,7 +368,7 @@ export async function maakKaartUitMail(
     bron: 'inbound', diensten, merk, datum: vandaagISO(),
   }
   let { data: nieuw, error } = await admin.from('opdrachten').insert(rij).select('id').single()
-  if (error && /merk|datum|bron|diensten|schema cache|column/i.test(error.message)) {
+  if (error && /merk|datum|bron|diensten|could not find|column/i.test(error.message)) {
     delete rij.merk; delete rij.datum
     ;({ data: nieuw, error } = await admin.from('opdrachten').insert(rij).select('id').single())
   }

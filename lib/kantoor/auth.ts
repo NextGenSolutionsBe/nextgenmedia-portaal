@@ -30,7 +30,9 @@ export type KantoorSessie = {
   bedrijven: Bedrijf[]
 }
 
-export const resolveKantoorSessie = cache(async (): Promise<KantoorSessie | null> => {
+/** Met `twijfel` weet de aanroeper of null zeker "geen lid" is, of dat een lezing mislukte. De toegang blijft in beide gevallen dicht. */
+export const resolveKantoorSessie = cache(async (twijfel?: { ja: boolean }): Promise<KantoorSessie | null> => {
+  const onzeker = () => { if (twijfel) twijfel.ja = true; return null }
   const user = await getSessionUser()
   if (!user) return null
 
@@ -41,7 +43,7 @@ export const resolveKantoorSessie = cache(async (): Promise<KantoorSessie | null
     admin.from('user_roles').select('role').eq('user_id', user.id).maybeSingle(),
     admin.from('staff_members').select('active').eq('auth_user_id', user.id).maybeSingle(),
   ])
-  if (rol.error || staf.error) return null
+  if (rol.error || staf.error) return onzeker()
   const isAdmin = rol.data?.role === 'admin'
   const isTeam = isAdmin || (!!staf.data && staf.data.active !== false)
   // Ons eigen team pas na de tweede stap: de middleware vraagt die op /kantoor, maar niet op
@@ -51,19 +53,21 @@ export const resolveKantoorSessie = cache(async (): Promise<KantoorSessie | null
   try {
     if (isAdmin) {
       // Ons team handelt namens de eigen bedrijven.
-      const { data } = await admin.from('kantoor_bedrijven')
+      const { data, error } = await admin.from('kantoor_bedrijven')
         .select('id, naam, is_eigen, email, actief')
         .eq('is_eigen', true).eq('actief', true).order('naam')
+      if (error) return onzeker()
       return { userId: user.id, email: user.email ?? null, isAdmin: true, bedrijven: (data ?? []) as Bedrijf[] }
     }
 
     // Partner: lidmaatschappen ophalen. Koppelen gebeurt op auth_user_id, en
     // anders op e-mailadres — dan is de uitnodiging aanvaard maar de rij nog
     // niet gekoppeld. Die koppeling zetten we hieronder meteen recht.
-    const { data: leden } = await admin.from('kantoor_leden')
+    const { data: leden, error: ledenFout } = await admin.from('kantoor_leden')
       .select('id, bedrijf_id, auth_user_id, actief, kantoor_bedrijven ( id, naam, is_eigen, email, actief )')
       .or(`auth_user_id.eq.${user.id},email.eq.${user.email ?? ''}`)
       .eq('actief', true)
+    if (ledenFout) return onzeker()
 
     type Rij = {
       id: string; bedrijf_id: string; auth_user_id: string | null

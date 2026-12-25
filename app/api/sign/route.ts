@@ -218,7 +218,7 @@ async function postMetAkkoord(req: NextRequest) {
     }
     let { data: gelukt, error: updateErr } = await zetGetekend({ ...getekend, ...(signedPdfPath ? { signed_pdf_path: signedPdfPath } : {}) })
     // Fallback: if signed_pdf_path column is missing, retry the critical fields only
-    if (updateErr && signedPdfPath && /signed_pdf_path|schema cache|column/i.test(updateErr.message)) {
+    if (updateErr && signedPdfPath && /signed_pdf_path|could not find|column/i.test(updateErr.message)) {
       ({ data: gelukt, error: updateErr } = await zetGetekend(getekend))
     }
     if (updateErr) {
@@ -249,7 +249,7 @@ async function postMetAkkoord(req: NextRequest) {
       }
       const akkoord = { voorwaarden_akkoord_op: signedAt, privacy_akkoord_op: signedAt, akkoord_details: akkoordDetails(signedAt, baseUrl(), eigenVoorwaarden) }
       let { error: sigErr } = await admin.from('contract_signatures').insert({ ...sigRij, ...akkoord })
-      if (sigErr && /voorwaarden_akkoord_op|privacy_akkoord_op|akkoord_details|schema cache|column/i.test(sigErr.message)) {
+      if (sigErr && /voorwaarden_akkoord_op|privacy_akkoord_op|akkoord_details|could not find|column/i.test(sigErr.message)) {
         ({ error: sigErr } = await admin.from('contract_signatures').insert(sigRij))
       }
       // Het contract staat al op getekend: het bewijs hoort er altijd bij, desnoods zonder de contactgegevens uit

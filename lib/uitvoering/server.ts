@@ -18,7 +18,7 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = ReturnType<typeof createAdminSupabaseClient> | { from: (t: string) => any }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const MIST = /uitvoering_|ngs_soort|does not exist|schema cache/i
+const MIST = /uitvoering_|ngs_soort|does not exist|could not find/i
 
 export class UitvoeringFout extends Error {
   constructor(message: string, public status = 400) { super(message) }

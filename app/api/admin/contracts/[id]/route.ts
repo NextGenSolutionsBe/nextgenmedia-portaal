@@ -357,12 +357,12 @@ async function koppelLos(admin: ReturnType<typeof createAdminSupabaseClient>, ta
     const { data, error } = await admin.from(tabel).update({ contract_id: null }).eq('contract_id', contractId).select('id')
     if (error) {
       // Kolom/tabel bestaat (nog) niet vóór migratie: niets te ontkoppelen.
-      if (/does not exist|schema cache|Could not find/i.test(error.message)) return 0
+      if (/does not exist|Could not find/i.test(error.message)) return 0
       throw new Error(error.message)
     }
     return (data ?? []).length
   } catch (e) {
-    if (e instanceof Error && /does not exist|schema cache|Could not find/i.test(e.message)) return 0
+    if (e instanceof Error && /does not exist|Could not find/i.test(e.message)) return 0
     throw e
   }
 }

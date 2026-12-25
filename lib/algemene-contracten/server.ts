@@ -79,7 +79,7 @@ export async function laadOverzicht(admin: Admin): Promise<{ mappen: Map[]; cont
     admin.from('algemene_contract_mappen').select('*').order('volgorde').order('naam'),
     lees(KOLOMMEN),
   ])
-  if (m.error) throw new AcFout(/does not exist|schema cache/i.test(m.error.message) ? 'De tabellen voor algemene contracten bestaan nog niet. Draai supabase/migrations/99999999_SYNC_ALL.sql.' : m.error.message, 500)
+  if (m.error) throw new AcFout(/does not exist|could not find/i.test(m.error.message) ? 'De tabellen voor algemene contracten bestaan nog niet. Draai supabase/migrations/99999999_SYNC_ALL.sql.' : m.error.message, 500)
   const c = zonderKlantKolom(c0.error) ? await lees(KOLOMMEN_BASIS) : c0
   stopBijLeesfout(c)
   const mappen = ((m.data ?? []) as Map[]).map((x) => ({ id: x.id, naam: x.naam, volgorde: x.volgorde, parent_id: x.parent_id ?? null }))

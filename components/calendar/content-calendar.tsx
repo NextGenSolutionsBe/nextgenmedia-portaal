@@ -13,6 +13,7 @@ import { TypeKeuze } from './kalender-keuzes'
 import { KANAAL_SLUGS, KANALEN, kanaalLabel, normaliseerKanalen, publicatieKanalen } from '@/lib/social-platforms'
 import { KanaalLabels } from './kanaal-labels'
 import { maandVerder } from '@/lib/maand-verder'
+import { itemVerschil } from '@/lib/content/item-verschil'
 import {
   magBewerken, magVerwijderen, statusOvergangen, magBeoordelen, overgangLabel, magIngeplandMarkeren, type KalenderRechten,
 } from '@/lib/content/kalender-rol'
@@ -153,7 +154,8 @@ function startOfMonthGrid(d: Date): Date {
 }
 
 export type CalendarActions = {
-  onUpdate?: (id: string, patch: Partial<SocialContentItem>) => Promise<void>
+  /** `gezien`: wat er in die velden stond toen je begon (zie lib/content/item-verschil.ts). */
+  onUpdate?: (id: string, patch: Partial<SocialContentItem>, gezien?: Record<string, unknown>) => Promise<void>
   onMove?: (id: string, planned_date: string) => Promise<void>
   onSetStatus?: (id: string, status: SocialContentStatus, extra?: Record<string, unknown>) => Promise<void>
   /** Activiteit van een item (wie, wanneer, wat) voor het detailpaneel. */
@@ -658,6 +660,8 @@ function ScriptPanel({
 }) {
   const [editing, setEditing] = useState(false)
   const [form, setForm] = useState<SocialContentItem | null>(null)
+  // Het item zoals het was toen je begon te bewerken: enkel wat daarvan verschilt, wordt bewaard.
+  const [basis, setBasis] = useState<SocialContentItem | null>(null)
   const [feedback, setFeedback] = useState('')
   const [opmerking, setOpmerking] = useState('')
   const [busy, setBusy] = useState(false)
@@ -676,12 +680,14 @@ function ScriptPanel({
 
   if (item && form?.id !== item.id) {
     setForm(item)
+    setBasis(item)
     setEditing(false)
     setFeedback(item.client_feedback ?? '')
     setOpmerking('')
   } else if (item && form && !editing && form !== item) {
     // Buiten de bewerkmodus volgt het paneel het item (verslepen, type, Ingepland), zodat Opslaan nooit iets terugzet.
     setForm(item)
+    setBasis(item)
   }
 
   if (!item) {
@@ -712,15 +718,16 @@ function ScriptPanel({
       const resolvedPlatforms = normaliseerKanalen(
         form.platforms?.length > 0 ? form.platforms : [form.platform],
       )
-      await actions.onUpdate(item.id, {
+      const { patch, gezien } = itemVerschil((basis ?? item) as unknown as Record<string, unknown>, {
         title: form.title,
         platforms: resolvedPlatforms,
-        platform: resolvedPlatforms[0],
         content_type: form.content_type, planned_date: form.planned_date, planned_time: form.planned_time ? form.planned_time.slice(0, 5) : null,
         caption: form.caption, script: form.script, media_notes: form.media_notes,
         // De interne notitie bestaat enkel in de admin; de klant ziet of verstuurt ze nooit.
         ...(isAdmin ? { interne_notitie: form.interne_notitie ?? null } : {}),
       })
+      if (patch.platforms) patch.platform = resolvedPlatforms[0]
+      await actions.onUpdate(item.id, patch as Partial<SocialContentItem>, gezien)
       setEditing(false)
     } catch {
       /* melding komt van de handler; bewerkmodus blijft open */

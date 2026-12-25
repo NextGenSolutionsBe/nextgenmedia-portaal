@@ -126,7 +126,7 @@ export async function kaartVoorContract(admin: Admin, contractId: string, opties
   }
   let { data: nieuw, error } = await admin.from('opdrachten').insert(rij).select('id').single()
   // Vóór de migratie (merk, datum): zonder die kolommen.
-  if (error && /merk|datum|schema cache|column/i.test(error.message) && !/duplicate|unique|23505/i.test(error.message)) {
+  if (error && /merk|datum|could not find|column/i.test(error.message) && !/duplicate|unique|23505/i.test(error.message)) {
     delete rij.merk; delete rij.datum
     ;({ data: nieuw, error } = await admin.from('opdrachten').insert(rij).select('id').single())
   }

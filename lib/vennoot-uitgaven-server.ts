@@ -30,7 +30,7 @@ export class UitgaveFout extends Error {
   constructor(message: string, public status = 400) { super(message) }
 }
 
-const MIST = /vennoot_|does not exist|schema cache/i
+const MIST = /vennoot_|does not exist|could not find/i
 const veiligeNaam = (naam: string) => naam.normalize('NFKD').replace(/[^\w.\-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 120) || 'bon'
 const vandaagBrussel = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 

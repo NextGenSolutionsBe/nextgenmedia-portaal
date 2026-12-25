@@ -318,7 +318,7 @@ export async function meetingsInBereik(admin: Admin, van: string, tot: string, p
 }
 
 /** Shoots uit de Shoot planner in dezelfde vorm (enkel voor wie de Shoot planner mag zien). Openen gaat naar de planner. */
-export async function shootsInBereik(admin: Admin, van: string, tot: string, perEmail: Map<string, string>, perGebruiker: Map<string, string>): Promise<Item[]> {
+export async function shootsInBereik(admin: Admin, van: string, tot: string, perEmail: Map<string, string>, perGebruiker: Map<string, string>, opties: { streng?: boolean } = {}): Promise<Item[]> {
   const basis = 'id, client_id, titel, shoot_date, start_time, end_time, location, locaties, programma, status, betrokkenen, created_by, updated_at'
   const lees = (velden: string) => admin.from('shoot_briefings').select(velden)
     .gte('shoot_date', dag(van, 'Europe/Brussels')).lte('shoot_date', dag(tot, 'Europe/Brussels')).limit(500)
@@ -326,6 +326,7 @@ export async function shootsInBereik(admin: Admin, van: string, tot: string, per
   let { data, error } = await lees(`${basis}, afgerond_op, afgerond_door, wie_gekozen_op, ag_lijst_id`)
   if (error && /column|afgerond_|wie_gekozen|ag_lijst/i.test(error.message ?? '')) ({ data, error } = await lees(`${basis}, afgerond_op, afgerond_door, wie_gekozen_op`))
   if (error && /column|afgerond_|wie_gekozen/i.test(error.message ?? '')) ({ data, error } = await lees(basis))
+  if (error && opties.streng) throw new Error(error.message)
   if (error || !data?.length) return []
   const rijen = (data as unknown as ShootRij[]).filter((r) => r.status !== 'geannuleerd' && /^\d{4}-\d{2}-\d{2}$/.test(r.shoot_date ?? ''))
   const klantIds = [...new Set(rijen.map((r) => r.client_id).filter((x): x is string => !!x))]

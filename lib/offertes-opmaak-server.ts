@@ -252,7 +252,7 @@ export async function maakOpgemaakteOfferte(admin: Admin, b: Record<string, unkn
     await verwijderOfferte(admin, o.id, null).catch(() => null)
     throw new OfferteFout(`Offertenummer ${v.nummer} werd net gebruikt. Bewaar opnieuw: je krijgt het volgende nummer.`, 409)
   }
-  if (error && /column|schema cache/i.test(error.message)) ({ data, error } = await admin.from('offertes').update({ updated_at: nu() }).eq('id', o.id).select('*').single())
+  if (error && /column|could not find/i.test(error.message)) ({ data, error } = await admin.from('offertes').update({ updated_at: nu() }).eq('id', o.id).select('*').single())
   if (error) throw new Error(error.message)
   await vulKaartAan(admin, (data as Offerte).opdracht_id, v, o.id).catch(() => null)
   await logMinimum(admin, o.id, minimum, door.email)

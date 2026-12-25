@@ -109,9 +109,14 @@ function teDoen(r: Rij, minuten: number, nuMs: number, dag: string, opVraag: boo
 
 export type RondeUitkomst = { bekeken: number; ingepland: number; bijgewerkt: number; teruggezet: number; problemen: number; overgeslagen?: string }
 
-export async function planRonde(admin: Admin, opties: { itemIds?: string[]; maxKlanten?: number } = {}): Promise<RondeUitkomst> {
+/**
+ * Zonder `itemIds`: de vaste ronde. Met: één post, na een goedkeuring of andere status (`vanzelf`) of met de knop.
+ * Staat vanzelf inplannen uit, dan plant enkel de knop nog in; terug naar concept of verschuiven gebeurt altijd.
+ */
+export async function planRonde(admin: Admin, opties: { itemIds?: string[]; maxKlanten?: number; vanzelf?: boolean } = {}): Promise<RondeUitkomst> {
   const uit: RondeUitkomst = { bekeken: 0, ingepland: 0, bijgewerkt: 0, teruggezet: 0, problemen: 0 }
-  const { data: ws } = await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()
+  const { data: ws, error: wsFout } = await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()
+  if (wsFout) throw new Error(wsFout.message) // niet te lezen is geen "inplannen staat aan"
   const inst = leesWerking(ws?.value).metricool
   if (!inst.inplannen && !opties.itemIds) return { ...uit, overgeslagen: 'Inplannen in Metricool staat uit (Instellingen → Werking).' }
   if (!metricoolConfigured()) return { ...uit, overgeslagen: 'Geen Metricool-sleutel op de server.' }
@@ -131,7 +136,7 @@ export async function planRonde(admin: Admin, opties: { itemIds?: string[]; maxK
   const wanneer = (r: Rij) => (dagVoorbij(r, dag) ? oudeDag(r, dag) : datumVan(r))
   const rijen = gelezen.filter((r) => !!wanneer(r) && (!dagVoorbij(r, dag) || vanOns(r))).sort((a, b) => wanneer(a)!.localeCompare(wanneer(b)!))
   const werk = rijen.map((r) => ({ r, wat: teDoen(r, 30, nuMs, dag, !!opties.itemIds) }))
-    .filter((x): x is { r: Rij; wat: 'plannen' | 'bijwerken' | 'terug' } => !!x.wat)
+    .filter((x): x is { r: Rij; wat: 'plannen' | 'bijwerken' | 'terug' } => !!x.wat && (inst.inplannen || !opties.vanzelf || x.wat !== 'plannen'))
   uit.bekeken = werk.length
   if (!werk.length) return uit
 
@@ -164,7 +169,8 @@ export async function planRonde(admin: Admin, opties: { itemIds?: string[]; maxK
     let ruim: McPost[] | null = null
     const zoekRuim = async () => (ruim ??= (await ruweGeplandePosts(blog, dag, plusDagen(data[data.length - 1], 90))) as McPost[])
     // Een concept dat al aan een andere post van de app hangt, kiest de app nooit opnieuw.
-    const { data: gekoppeld } = await admin.from('social_content_items').select('id, metricool_uuid').eq('client_id', klant).not('metricool_uuid', 'is', null)
+    const { data: gekoppeld, error: gkFout } = await admin.from('social_content_items').select('id, metricool_uuid').eq('client_id', klant).not('metricool_uuid', 'is', null)
+    if (gkFout) { uit.problemen++; continue } // deze klant volgt de volgende ronde
     const eigenIds = new Set(lijst.map((x) => x.r.id))
     const gebruikt = new Set<string>(((gekoppeld ?? []) as { id: string; metricool_uuid: string }[]).filter((g) => !eigenIds.has(g.id)).flatMap((g) => uuidsVan(g.metricool_uuid)))
     for (const { r, wat } of lijst) {

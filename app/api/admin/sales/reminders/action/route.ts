@@ -96,7 +96,7 @@ export async function POST(req: NextRequest) {
         const { error } = await admin.from('sales_appointments')
           .update({ mail_hidden_at: hide ? new Date().toISOString() : null }).in('id', target)
         if (error) {
-          if (/mail_hidden_at|PGRST204|schema cache/i.test(error.message)) {
+          if (/mail_hidden_at|PGRST204|could not find/i.test(error.message)) {
             return NextResponse.json({
               error: 'Opschonen kan pas na de migratie (kolom mail_hidden_at ontbreekt nog).',
             }, { status: 503 })

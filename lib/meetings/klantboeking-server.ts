@@ -7,6 +7,7 @@ import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { haalBezetStrikt } from '@/lib/sales/google-calendar'
 import { persoonVanKoppeling, agendaBezetVoor } from '@/lib/agenda/bezet-server'
 import { zelfdePersoon } from '@/lib/meetings/kalender'
+import { rijOfFout } from '@/lib/leesfout'
 import { getOrCreateSalesOrg, loadCalendar } from '@/lib/sales/service'
 import {
   kandidaatSlots, vrijeSlots, clickupBezet, valideerBoeking, redenNietBoekbaar, bevestigingsMail, kbTitel, teamVoorKlant, linkInNaam, voorGenodigde,
@@ -50,12 +51,15 @@ const NIET_BETROUWBAAR = 'Online boeken is even niet mogelijk: we kunnen de agen
 export type KlantboekingInstellingen = { actief: boolean; agenda_id: string | null }
 
 export async function leesKbInstellingen(admin: Admin): Promise<KlantboekingInstellingen> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', 'klantboeking').maybeSingle()
+  const { data, error } = await admin.from('app_settings').select('value').eq('key', 'klantboeking').maybeSingle()
+  // Niet te lezen is geen "staat aan met de standaardagenda".
+  if (error) throw new BoekingFout(NIET_BETROUWBAAR, 503, error.message)
   const v = (data?.value ?? {}) as Partial<KlantboekingInstellingen>
   let agenda = typeof v.agenda_id === 'string' ? v.agenda_id : null
   if (!agenda) {
     // Standaard: de vaste agenda van het merk NextGenMedia (zelfde als het boekscherm).
-    const { data: p } = await admin.from('sales_pipelines').select('default_calendar_id').eq('key', 'nextgenmedia').maybeSingle()
+    const { data: p, error: pFout } = await admin.from('sales_pipelines').select('default_calendar_id').eq('key', 'nextgenmedia').maybeSingle()
+    if (pFout) throw new BoekingFout(NIET_BETROUWBAAR, 503, pFout.message)
     agenda = (p?.default_calendar_id as string | null) ?? null
   }
   return { actief: v.actief !== false, agenda_id: agenda }
@@ -88,7 +92,8 @@ async function boekbareAgenda(admin: Admin, teamlid?: Teamlid | null): Promise<A
  * Google-account) blijven zo bezet tellen.
  */
 async function zusterIds(admin: Admin, a: Agenda): Promise<string[]> {
-  const { data } = await admin.from('sales_calendar_connections').select('id, name, account_email, clickup_assignee_id')
+  const { data, error } = await admin.from('sales_calendar_connections').select('id, name, account_email, clickup_assignee_id')
+  if (error) throw new BoekingFout(NIET_BETROUWBAAR, 503, error.message)
   const ids = ((data ?? []) as { id: string; name: string | null; account_email: string | null; clickup_assignee_id: number | null }[])
     .filter((o) => zelfdePersoon(a, o)).map((x) => x.id)
   return ids.includes(a.id) ? ids : [a.id, ...ids]
@@ -109,7 +114,8 @@ const PERSONEEL_FOTOS = 'personeel'
 async function leesTeamlid(admin: Admin, id: unknown): Promise<Teamlid | null> {
   if (!id) return null
   if (!UUID.test(String(id))) throw new BoekingFout('Kies een teamlid uit de lijst.')
-  const { data } = await admin.from('personeel').select('id, voornaam, achternaam, clickup_user_id, meeting_agenda_id, actief, meeting_zichtbaar').eq('id', String(id)).maybeSingle()
+  const { data, error } = await admin.from('personeel').select('id, voornaam, achternaam, clickup_user_id, meeting_agenda_id, actief, meeting_zichtbaar').eq('id', String(id)).maybeSingle()
+  if (error) throw new BoekingFout(NIET_BETROUWBAAR, 503, error.message)
   const t = data as (Teamlid & { actief: boolean; meeting_zichtbaar: boolean }) | null
   if (!t || !t.actief || !t.meeting_zichtbaar) throw new BoekingFout('Dit teamlid kan je nu niet kiezen. Kies iemand anders.', 409)
   return { id: t.id, voornaam: t.voornaam, achternaam: t.achternaam, clickup_user_id: t.clickup_user_id ? Number(t.clickup_user_id) : null, meeting_agenda_id: t.meeting_agenda_id }
@@ -230,7 +236,8 @@ export async function berekenVrijeSlots(admin: Admin, opts: { nu?: Date; van?: n
 
   // Vaste blokken uit de teamagenda (Sales, Focuswerk …) van de agenda-eigenaar en het gekozen teamlid: nooit boekbaar.
   const blokken = (await Promise.all([{ id: agenda.clickup_assignee_id, naam: agenda.name }, ...(teamlid ? [{ id: teamlid.clickup_user_id, naam: teamlid.voornaam }] : [])]
-    .map((p) => vasteBlokkenVoor(admin, p.id, van, tot, p.naam)))).flat().map((b) => ({ start: b.start, end: b.end }))
+    .map((p) => vasteBlokkenVoor(admin, p.id, van, tot, p.naam, { streng: true })))
+    .catch((e) => { throw new BoekingFout(NIET_BETROUWBAAR, 503, veiligeFout(e)) })).flat().map((b) => ({ start: b.start, end: b.end }))
   const slots = vrijeSlots(kandidaten, { werkuren, bezet: [...zonderEigen(google), ...clickup, ...meetings, ...blokken] })
   const waarde = { agendaId: agenda.id, slots }
   cache.set(sleutel, { tot: Date.now() + CACHE_MS, waarde })
@@ -244,9 +251,12 @@ async function nogVrij(admin: Admin, startsAt: string, negeerMeetingId?: string,
   return { ...b, vrij: b.slots.includes(new Date(startsAt).toISOString()) }
 }
 
-/** Nacontrole na het reserveren: overlapt er intussen iets op dezelfde persoon? */
+/**
+ * Nacontrole na het reserveren: overlapt er intussen iets op dezelfde persoon? De strikte controle ging
+ * net vooraf. Hapert een lezing hier, dan gaan we verder: de rij is al bewaard en mag niet half blijven staan.
+ */
 async function botstNaReservering(admin: Admin, m: MeetingRij, agenda: Agenda): Promise<boolean> {
-  const zusters = await zusterIds(admin, agenda)
+  const zusters = await zusterIds(admin, agenda).catch(() => [agenda.id])
   const [{ data: mt }, { data: ap }] = await Promise.all([
     admin.from('klant_meetings').select('id').in('agenda_id', zusters).eq('status', 'ingepland').neq('id', m.id)
       .lt('starts_at', m.ends_at).gt('ends_at', m.starts_at).limit(1),
@@ -425,7 +435,8 @@ export async function boekKlantmeeting(admin: Admin, invoer: BoekingInvoer & { a
   if (!klantapp && linkInNaam(w.naam)) throw new BoekingFout('Vul je naam in, zonder link.')
 
   // Geen spam: hoogstens drie komende boekingen per e-mailadres (of per klant in de klantapp).
-  const { data: eigen } = await admin.from('klant_meetings').select('id, klant_ontvangers, client_id').eq('bron', 'klantboeking').eq('status', 'ingepland').gt('starts_at', nu.toISOString())
+  const { data: eigen, error: eigenFout } = await admin.from('klant_meetings').select('id, klant_ontvangers, client_id').eq('bron', 'klantboeking').eq('status', 'ingepland').gt('starts_at', nu.toISOString())
+  if (eigenFout) throw new BoekingFout(NIET_BETROUWBAAR, 503, eigenFout.message)
   const lopend = (eigen ?? []) as { klant_ontvangers: { email: string }[]; client_id: string | null }[]
   if (klantapp) {
     if (lopend.filter((x) => x.client_id === klantapp.clientId).length >= 3) {
@@ -466,7 +477,9 @@ export async function boekKlantmeeting(admin: Admin, invoer: BoekingInvoer & { a
   }).select('*').single()
   if (error) {
     if (/klant_meetings_klantslot|duplicate|unique|23505/i.test(error.message)) {
-      const { data: dubbel } = await admin.from('klant_meetings').select('*').eq('aanvraag_sleutel', sleutel).maybeSingle()
+      const { data: dubbel, error: dubbelFout } = await admin.from('klant_meetings').select('*').eq('aanvraag_sleutel', sleutel).maybeSingle()
+      // Misschien staat deze boeking er al: dan geen ander moment laten kiezen, maar opnieuw laten proberen.
+      if (dubbelFout) throw new BoekingFout('Boeken lukt nu niet. Probeer het later opnieuw.', 503, dubbelFout.message)
       if (dubbel) return herhaalBoeking(admin, dubbel as MeetingRij, invoer, klantapp)
       throw new BoekingFout('Dit tijdstip is net niet meer beschikbaar. Kies een ander moment.', 409)
     }
@@ -498,8 +511,7 @@ export async function boekKlantmeeting(admin: Admin, invoer: BoekingInvoer & { a
 
 export async function meetingVoorToken(admin: Admin, token: unknown): Promise<MeetingRij | null> {
   if (!isTokenVorm(token)) return null
-  const { data } = await admin.from('klant_meetings').select('*').eq('beheer_token_hash', hashToken(token)).eq('bron', 'klantboeking').maybeSingle()
-  return (data as MeetingRij | null) ?? null
+  return rijOfFout<MeetingRij | null>(await admin.from('klant_meetings').select('*').eq('beheer_token_hash', hashToken(token)).eq('bron', 'klantboeking').maybeSingle())
 }
 
 /** Wat de klant over de eigen boeking te zien krijgt — niets meer. */
@@ -537,7 +549,8 @@ export async function verplaatsKlantboeking(admin: Admin, m: MeetingRij, beheer:
   if (reden) throw new BoekingFout(reden)
   const startsAt = new Date(start).toISOString()
   if (startsAt === new Date(m.starts_at).toISOString()) return m
-  const teamlid = m.teamlid_id ? await leesTeamlid(admin, m.teamlid_id).catch(() => null) : null
+  // Een teamlid dat je intussen niet meer kan kiezen: verplaatsen mag nog. Niet te lezen: later opnieuw.
+  const teamlid = m.teamlid_id ? await leesTeamlid(admin, m.teamlid_id).catch((e) => { if (e instanceof BoekingFout && e.status !== 503) return null; throw e }) : null
   const agenda = await boekbareAgenda(admin, teamlid)
   if (m.agenda_id !== agenda.id) throw new BoekingFout('Verplaatsen lukt niet via de link. Mail ons op info@nextgenmedia.be.', 409)
   const vrij = await nogVrij(admin, startsAt, m.id, teamlid?.id)
@@ -559,7 +572,7 @@ export async function verplaatsKlantboeking(admin: Admin, m: MeetingRij, beheer:
   }
   m = await stapGoogle(admin, m, { bijwerken: true })
   // Intussen geannuleerd? Dan kan de Google-stap de afspraak terug tot leven gewekt hebben: weer weg, en geen mail.
-  const actueel = await leesMeeting(admin, m.id)
+  const actueel = await leesMeeting(admin, m.id).catch(() => null) // de meeting is al verplaatst: een hapering hier mag dat niet meer tegenhouden
   if (actueel?.status === 'geannuleerd') {
     await annuleerGoogle(admin, { ...actueel, google_status: 'ok' }, false)
     throw new BoekingFout(GEANNULEERD)
@@ -590,8 +603,7 @@ export async function klantappMeetings(admin: Admin, clientId: string, nu: Date 
 /** Eén boeking van deze klant, of null — nooit die van een andere klant. */
 export async function klantappMeeting(admin: Admin, clientId: string, id: unknown): Promise<MeetingRij | null> {
   if (!UUID.test(String(id ?? ''))) return null
-  const { data } = await admin.from('klant_meetings').select('*').eq('id', String(id)).eq('client_id', clientId).eq('bron', 'klantboeking').maybeSingle()
-  return (data as MeetingRij | null) ?? null
+  return rijOfFout<MeetingRij | null>(await admin.from('klant_meetings').select('*').eq('id', String(id)).eq('client_id', clientId).eq('bron', 'klantboeking').maybeSingle())
 }
 
 /** Wat de klant in de klantapp over de eigen boeking ziet. Geen interne statussen of agenda-info. */

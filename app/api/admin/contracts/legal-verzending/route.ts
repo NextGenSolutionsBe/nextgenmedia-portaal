@@ -69,7 +69,7 @@ async function laadVerzendingen(admin: ReturnType<typeof createAdminSupabaseClie
   const { data, error } = await admin.from(TABEL).select('contract_id, status, certificaat, fout, verstuurd_op, pogingen').eq('ontvanger', ontvanger)
   if (error) {
     // Vóór de migratie bestaat de tabel nog niet; dan is er simpelweg nog niets verstuurd.
-    if (/does not exist|schema cache/i.test(error.message)) return []
+    if (/does not exist|could not find/i.test(error.message)) return []
     throw new Error(error.message)
   }
   return (data ?? []) as VerzendRij[]

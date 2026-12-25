@@ -80,7 +80,8 @@ export default async function PortalDashboard() {
 
   // Contentkalender: enkel tonen als de rol van de klant hem opent ("Geen toegang" = nergens),
   // en de vraag om goed te keuren enkel aan wie mag goedkeuren.
-  const kalender = services.some((s) => s.service_slug === 'social-media') ? await kalenderRechtenVoorSessie(admin, session) : null
+  // Even niet te lezen: dan deze keer geen kalender op het dashboard, de rest staat er gewoon.
+  const kalender = services.some((s) => s.service_slug === 'social-media') ? await kalenderRechtenVoorSessie(admin, session).catch(() => null) : null
   const hasSocial = !!kalender?.bekijken
   const magGoedkeuren = !!kalender && kanGoedkeuren(kalender)
   const pendingScripts = magGoedkeuren ? (pendingScriptsCount ?? 0) : 0

@@ -31,10 +31,11 @@ export const naarReeks = (r: Record<string, unknown>): Reeks => ({
   uitzonderingen: ((r.uitzonderingen as string[] | null) ?? []).map(String), interval_weken: Number(r.interval_weken) || 1,
 })
 
-/** Alle lopende reeksen die een periode raken (ruw, zonder te filteren op zicht). Leeg als de tabel nog niet bestaat. */
-export async function laadReeksen(admin: Admin, vanDag: string, totDag: string): Promise<Reeks[]> {
+/** Alle lopende reeksen die een periode raken (ruw, zonder te filteren op zicht). Niet te lezen = leeg, of een fout met `streng`. */
+export async function laadReeksen(admin: Admin, vanDag: string, totDag: string, opties: { streng?: boolean } = {}): Promise<Reeks[]> {
   const { data, error } = await admin.from('ag_reeksen').select(REEKS_VELDEN).is('verwijderd_op', null)
     .lte('start_datum', totDag).or(`eind_datum.is.null,eind_datum.gte.${vanDag}`).limit(500)
+  if (error && opties.streng) throw new Error(error.message)
   if (error) return []
   return ((data ?? []) as Record<string, unknown>[]).map(naarReeks)
 }
@@ -147,14 +148,15 @@ export const icalPeriode = (nu = new Date()) => {
  * Vaste blokken en herhalende afspraken van de persoon achter een agenda (via de ClickUp-persoon van
  * die agenda, anders op naam) voor de Meeting Inplanner: klantboekingen kunnen er niet in, intern
  * geeft het een waarschuwing.
- * Lukt het lezen niet, dan geen blokken (de rest van de planner blijft werken).
+ * Lukt het lezen niet, dan geen blokken (de rest van de planner blijft werken); wie er vrije momenten uit
+ * afleidt, vraagt het `streng` en krijgt dan een fout.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function vasteBlokkenVoor(admin: any, clickupId: string | number | null | undefined, vanMs: number, totMs: number, naam?: string | null): Promise<Blok[]> {
+export async function vasteBlokkenVoor(admin: any, clickupId: string | number | null | undefined, vanMs: number, totMs: number, naam?: string | null, opties: { streng?: boolean } = {}): Promise<Blok[]> {
   try {
     const persoonId = await persoonVanKoppeling(admin, { clickup_assignee_id: clickupId, name: naam })
     if (!persoonId) return []
     const van = new Date(vanMs - 86_400_000).toISOString().slice(0, 10), tot = new Date(totMs + 86_400_000).toISOString().slice(0, 10)
-    return blokIntervallen(await laadReeksen(admin as Admin, van, tot), persoonId, vanMs, totMs)
-  } catch { return [] }
+    return blokIntervallen(await laadReeksen(admin as Admin, van, tot, opties), persoonId, vanMs, totMs)
+  } catch (e) { if (opties.streng) throw e; return [] }
 }

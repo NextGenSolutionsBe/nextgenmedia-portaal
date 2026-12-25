@@ -31,7 +31,7 @@ async function geautoriseerd(req: NextRequest): Promise<'ja' | 'nee' | 'onbereik
       const admin = createAdminSupabaseClient()
       const { data, error } = await metHerkansing<{ waarde: string }>(() =>
         admin.from('cron_geheimen').select('waarde').eq('sleutel', 'clickup_agenda').maybeSingle())
-      if (error && !/does not exist|schema cache/i.test(error.message)) onbereikbaar = true
+      if (error && !/does not exist|could not find/i.test(error.message)) onbereikbaar = true
       const echt = data?.waarde
       if (echt && gelijk(meegegeven, echt)) return 'ja'
     } catch { onbereikbaar = true }

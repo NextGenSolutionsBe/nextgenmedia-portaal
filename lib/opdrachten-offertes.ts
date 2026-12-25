@@ -109,7 +109,7 @@ export async function kaartVoorOfferte(admin: Admin, offerteId: string, auteur: 
   }
   let { data: nieuw, error } = await admin.from('opdrachten').insert(rij).select('id').single()
   // Vóór een migratie: zonder de nieuwere kolommen.
-  if (error && /aangemaakt_door_offerte|merk|datum|schema cache|column/i.test(error.message)) {
+  if (error && /aangemaakt_door_offerte|merk|datum|could not find|column/i.test(error.message)) {
     delete rij.aangemaakt_door_offerte; delete rij.merk; delete rij.datum
     ;({ data: nieuw, error } = await admin.from('opdrachten').insert(rij).select('id').single())
   }

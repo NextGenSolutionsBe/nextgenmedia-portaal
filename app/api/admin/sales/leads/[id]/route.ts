@@ -260,7 +260,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       let { error } = await admin.from('sales_leads').update(patch).eq('id', id)
       // Kolommen uit een migratie die nog niet gedraaid is: laten vallen en de
       // rest van de wijziging gewoon doorzetten.
-      if (error && /callback_note|reden_code|warm|harrie|geen_gehoor|leadbron|positie|dienst|opvolgdatum|deal_waarde|gesloten_op|verlies_reden|schema cache|PGRST204/i.test(error.message)) {
+      if (error && /callback_note|reden_code|warm|harrie|geen_gehoor|leadbron|positie|dienst|opvolgdatum|deal_waarde|gesloten_op|verlies_reden|could not find|PGRST204/i.test(error.message)) {
         for (const k of ['callback_note', 'reden_code', 'warm', 'warm_op', 'geen_gehoor_count', ...KANBAN_KOLOMMEN]) delete patch[k]
         if (Object.keys(patch).length > 0) { ({ error } = await admin.from('sales_leads').update(patch).eq('id', id)) }
         else error = null
@@ -291,7 +291,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           c.dedupe_key = companyDedupeKey(String(c.name ?? huidig.name), (c.website as string | null | undefined) ?? huidig.website)
         }
         let { error: cErr } = await admin.from('sales_companies').update(c).eq('id', current.company_id)
-        if (cErr && /gatekeeper_naam|dmu_naam|dmu_functie|email|werkklasse|schema cache|PGRST204/i.test(cErr.message)) {
+        if (cErr && /gatekeeper_naam|dmu_naam|dmu_functie|email|werkklasse|could not find|PGRST204/i.test(cErr.message)) {
           delete c.gatekeeper_naam; delete c.dmu_naam; delete c.dmu_functie; delete c.email; delete c.werkklasse
           if (Object.keys(c).length) { ({ error: cErr } = await admin.from('sales_companies').update(c).eq('id', current.company_id)) }
           else cErr = null

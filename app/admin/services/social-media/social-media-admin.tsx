@@ -363,14 +363,14 @@ export function SocialMediaAdmin({
     throw new Error((j as { error?: string }).error || standaard)
   }
 
-  const handleUpdate = async (id: string, patch: Partial<SocialContentItem>) => {
+  const handleUpdate = async (id: string, patch: Partial<SocialContentItem>, gezien?: Record<string, unknown>) => {
     const vorige = items.find((it) => it.id === id)
     setItems((prev) => prev.map((it) => it.id === id ? { ...it, ...patch } : it))
     try {
       const res = await fetch('/api/admin/social-content', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, ...patch }),
+        body: JSON.stringify({ id, ...patch, ...(gezien ? { gezien } : {}) }),
       })
       if (!res.ok) await mislukt(res, 'Opslaan mislukt')
     } catch (err) {

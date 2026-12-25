@@ -15,7 +15,7 @@ import {
   type AanvraagInvoer, type Interval,
 } from './mail'
 import type { BelBedrijf } from './model'
-import { rijOfFout } from '@/lib/leesfout'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Afspraak aanvragen (16 dec 2026). De prospect opent de persoonlijke link uit de mail
@@ -58,12 +58,14 @@ type AanvraagRij = { id: string; status: 'aangevraagd' | 'bevestigd' | 'afgeweze
 
 /** Wat de prospect over zijn eigen aanvraag ziet: het moment en de stand, nooit iets uit onze agenda. */
 export async function publiekeStand(admin: Admin, l: LinkRij) {
-  const { data } = await admin.from('bel_afspraak_aanvragen').select('id, status, starts_at, ends_at, naam, email, telefoon, bericht, meeting_id')
+  const { data, error } = await admin.from('bel_afspraak_aanvragen').select('id, status, starts_at, ends_at, naam, email, telefoon, bericht, meeting_id')
     .eq('link_id', l.id).order('created_at', { ascending: false }).limit(1)
+  stopBijLeesfout({ error })
   const a = ((data ?? []) as AanvraagRij[])[0] ?? null
   let meeting: { starts_at: string; ends_at: string; meet_url: string | null } | null = null
   if (a?.status === 'bevestigd' && a.meeting_id) {
-    const { data: m } = await admin.from('klant_meetings').select('starts_at, ends_at, meet_url, status').eq('id', a.meeting_id).maybeSingle()
+    const { data: m, error: mFout } = await admin.from('klant_meetings').select('starts_at, ends_at, meet_url, status').eq('id', a.meeting_id).maybeSingle()
+    stopBijLeesfout({ error: mFout }) // anders lijkt een bevestigde afspraak geannuleerd
     const r = m as { starts_at: string; ends_at: string; meet_url: string | null; status: string } | null
     if (r && r.status === 'ingepland') meeting = { starts_at: r.starts_at, ends_at: r.ends_at, meet_url: r.meet_url }
   }
@@ -116,7 +118,9 @@ export async function vrijeMomenten(admin: Admin, l: LinkRij, opts: { van?: numb
       persoonVanKoppeling(admin, agenda),
     ])
     if (d.agendaId !== agenda.id) throw new Error('Agenda niet gevonden')
-    if (d.bronnen.google.fout || d.bronnen.clickup.fout) throw new Error([d.bronnen.google.fout, d.bronnen.clickup.fout].filter(Boolean).join(' '))
+    // Strikt: ook als enkel de meetings of de vaste blokken niet te lezen waren, tonen we geen momenten.
+    const fouten = [d.beschikbaarheid.ok ? null : d.beschikbaarheid.fout ?? 'niet betrouwbaar', d.bronnen.google.fout, d.bronnen.clickup.fout].filter(Boolean)
+    if (fouten.length) throw new Error(fouten.join(' '))
     // Alles in de agenda (Google, agenda van de app, meetings, verkoopafspraken) en de vaste blokken.
     bezet = d.items.map((i) => ({ start: Date.parse(i.start), end: Date.parse(i.eind) }))
     for (const b of d.blokken ?? []) bezet.push({ start: Date.parse(b.start), end: Date.parse(b.eind) })
@@ -127,10 +131,11 @@ export async function vrijeMomenten(admin: Admin, l: LinkRij, opts: { van?: numb
     const [appItems, shoots, afwezig, open, besch] = await Promise.all([
       persoon ? appItemsMetPlaats(admin, persoon, vanIso, totIso) : Promise.resolve([] as Item[]),
       persoon ? shootsVan(admin, persoon, email, vanIso, totIso) : Promise.resolve([] as Item[]),
-      persoon ? afwezigheidInBereik(admin, vanIso, totIso).then((l2) => l2.filter((a) => a.personen.includes(persoon))) : Promise.resolve([]),
+      persoon ? afwezigheidInBereik(admin, vanIso, totIso, { streng: true }).then((l2) => l2.filter((a) => a.personen.includes(persoon))) : Promise.resolve([]),
       admin.from('bel_afspraak_aanvragen').select('starts_at, ends_at, link_id').eq('agenda_id', agenda.id).eq('status', 'aangevraagd').lt('starts_at', totIso).gt('ends_at', vanIso),
       persoon ? admin.from('ag_beschikbaarheid').select('weekdag, van, tot').eq('persoon_id', persoon) : Promise.resolve({ data: [] }),
     ])
+    stopBijLeesfout(open as { error?: { message: string } | null }, besch as { error?: { message: string } | null })
     ritten.push(...appItems)
     for (const s of shoots) {
       if (s.heel_dag || !s.start_op) bezet.push({ start: Date.parse(s.eind_op ?? ''), end: Date.parse(s.eind_op ?? '') + 86400_000 })
@@ -174,12 +179,13 @@ async function appItemsMetPlaats(admin: Admin, persoon: string, vanIso: string, 
 
 /** Shoots waar deze persoon bij is (op e-mail, of als maker zolang er niemand gekozen is). */
 async function shootsVan(admin: Admin, persoon: string, email: string, vanIso: string, totIso: string): Promise<Item[]> {
-  const { data: p } = await admin.from('ag_personen').select('user_id, email').eq('id', persoon).maybeSingle()
+  const { data: p, error } = await admin.from('ag_personen').select('user_id, email').eq('id', persoon).maybeSingle()
+  stopBijLeesfout({ error })
   const rij = p as { user_id: string | null; email: string | null } | null
   const perEmail = new Map<string, string>()
   for (const e of [email, rij?.email].filter(Boolean) as string[]) perEmail.set(e.toLowerCase(), persoon)
   const perGebruiker = new Map<string, string>(rij?.user_id ? [[rij.user_id, persoon]] : [])
-  const items = await shootsInBereik(admin as never, vanIso, totIso, perEmail, perGebruiker)
+  const items = await shootsInBereik(admin as never, vanIso, totIso, perEmail, perGebruiker, { streng: true })
   return items.filter((s) => s.toegewezen.includes(persoon))
 }
 

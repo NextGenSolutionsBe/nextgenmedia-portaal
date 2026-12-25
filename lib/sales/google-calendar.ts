@@ -133,7 +133,7 @@ export async function exchangeCode(
     const { data, error } = await q.maybeSingle()
     // Kolom pipeline_id bestaat nog niet (oude databank)? Dan op de oude
     // sleutel zoeken — er kán dan maar één rij per account bestaan.
-    if (error && /pipeline_id|PGRST204|schema cache|column/i.test(error.message)) {
+    if (error && /pipeline_id|PGRST204|could not find|column/i.test(error.message)) {
       const { data: oud } = await admin.from('sales_calendar_connections').select('id')
         .eq('sales_client_id', salesClientId).eq('provider', 'google').eq('calendar_id', calendarId)
         .maybeSingle()
@@ -191,7 +191,7 @@ export async function exchangeCode(
     // Bestaan de handtekening- of merkkolommen nog niet, dan mag de koppeling
     // daar niet op stuklopen — die is het belangrijkste. De rest kan nadien.
     const msg = e instanceof Error ? e.message : ''
-    if (/signature_|pipeline_id|clickup_|PGRST204|schema cache|column/i.test(msg)) {
+    if (/signature_|pipeline_id|clickup_|PGRST204|could not find|column/i.test(msg)) {
       saved = await opslaan({})
     } else {
       throw e
@@ -215,7 +215,7 @@ export async function setBusyCalendars(connectionId: string, ids: string[]): Pro
   const admin = createAdminSupabaseClient()
   const { error } = await admin.from('sales_calendar_connections')
     .update({ busy_calendar_ids: ids }).eq('id', connectionId)
-  if (error && !/busy_calendar_ids|PGRST204|schema cache/i.test(error.message)) throw new Error(error.message)
+  if (error && !/busy_calendar_ids|PGRST204|could not find/i.test(error.message)) throw new Error(error.message)
 }
 
 /** Handtekeningvelden op de koppeling; los gehouden zodat een oudere database

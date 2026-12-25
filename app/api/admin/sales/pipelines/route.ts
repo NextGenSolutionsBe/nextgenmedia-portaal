@@ -79,7 +79,7 @@ export async function PATCH(req: NextRequest) {
 
     let { error } = await admin.from('sales_pipelines').update(patch).eq('id', target.id)
     // Nieuwe kolommen nog niet gemigreerd → zonder die velden opnieuw.
-    if (error && /ag_lijst_id|notify_email|PGRST204|schema cache/i.test(error.message)) {
+    if (error && /ag_lijst_id|notify_email|PGRST204|could not find/i.test(error.message)) {
       delete patch.ag_lijst_id
       delete patch.notify_email
       ;({ error } = await admin.from('sales_pipelines').update(patch).eq('id', target.id))

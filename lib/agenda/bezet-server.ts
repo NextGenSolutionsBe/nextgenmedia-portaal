@@ -1,5 +1,6 @@
 import 'server-only'
 import type { SyncTaak } from '@/lib/clickup'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Wat tijd inneemt in de Agenda van de app (versie 3, 28 nov 2026: vroeger las
@@ -8,7 +9,8 @@ import type { SyncTaak } from '@/lib/clickup'
  *
  * De persoon van een Google-agenda: eerst via het ClickUp-id dat aan de
  * koppeling hangt (de brug die al bestaat, `ag_personen.clickup_id`), anders
- * op naam. Niemand gevonden = niets extra bezet (geen fout).
+ * op naam. Niemand gevonden = niets extra bezet (geen fout). Lukt het lezen niet, dan wel een fout:
+ * anders lijkt een bezet moment vrij.
  *
  * Het resultaat heeft de vorm van de oude ClickUp-taken, zodat Calendar, de
  * klantboeking en de conflictcontrole hetzelfde blijven rekenen.
@@ -25,12 +27,14 @@ export type BezetTaak = SyncTaak & { ag: { id: string; lijst_id: string | null; 
 /** De agendapersoon achter een Google-agendakoppeling. */
 export async function persoonVanKoppeling(admin: Admin, k: { clickup_assignee_id?: string | number | null; name?: string | null }): Promise<string | null> {
   if (k.clickup_assignee_id) {
-    const { data } = await admin.from('ag_personen').select('id').eq('clickup_id', String(k.clickup_assignee_id)).maybeSingle()
+    const { data, error } = await admin.from('ag_personen').select('id').eq('clickup_id', String(k.clickup_assignee_id)).maybeSingle()
+    stopBijLeesfout({ error })
     if (data?.id) return data.id as string
   }
   const naam = kort(k.name)
   if (!naam) return null
-  const { data } = await admin.from('ag_personen').select('id, naam').eq('actief', true)
+  const { data, error } = await admin.from('ag_personen').select('id, naam').eq('actief', true)
+  stopBijLeesfout({ error })
   const zelfde = ((data ?? []) as { id: string; naam: string }[]).filter((p) => kort(p.naam) === naam)
   return zelfde.length === 1 ? zelfde[0].id : null
 }

@@ -11,7 +11,7 @@ import { brandingKoppeling } from '@/lib/branding/server'
 
 export const dynamic = 'force-dynamic'
 
-const MIST = /oplevering|does not exist|schema cache/i
+const MIST = /oplevering|does not exist|could not find/i
 const HINT = 'De tabellen voor opleveringen bestaan nog niet. Draai supabase/migrations/99999999_SYNC_ALL.sql.'
 
 /** GET — alle opleveringen (?archief=1 ook de gearchiveerde), plus klanten en opdrachten om te koppelen. */

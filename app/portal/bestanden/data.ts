@@ -15,7 +15,7 @@ import type { MapRij } from './mappen-overzicht'
  * de pagina te laten crashen.
  */
 
-const MIST_TABEL = /client_uploads|client_upload_folders|does not exist|schema cache/i
+const MIST_TABEL = /client_uploads|client_upload_folders|does not exist|could not find/i
 const MIST_MAP = /map_id/i
 
 type UploadRij = {

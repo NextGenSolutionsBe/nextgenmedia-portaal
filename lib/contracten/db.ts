@@ -14,7 +14,7 @@ export type ContracttypeRij = { id: string | null; naam: string; actief: boolean
 
 /** Herkent "tabel/kolom bestaat nog niet" zodat we stil kunnen terugvallen. */
 export function ontbreekt(message: unknown): boolean {
-  return /does not exist|schema cache|Could not find/i.test(String(message ?? ''))
+  return /does not exist|Could not find/i.test(String(message ?? ''))
 }
 
 async function leesTabel(admin: Admin): Promise<Array<{ id: string; naam: string; actief: boolean; volgorde: number }> | null> {

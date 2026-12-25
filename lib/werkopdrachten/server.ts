@@ -65,11 +65,14 @@ export async function kiesbareMedewerkers(admin: Admin): Promise<MensInfo[]> {
   return Object.values(info).sort((a, b) => a.voornaam.localeCompare(b.voornaam))
 }
 
-async function event(admin: Admin, woId: string, soort: string, tekst: string, door: Door | null) {
-  await admin.from('werkopdracht_events').insert({
+/** Een regel in de tijdlijn. Geeft terug of het lukte: een bericht bestaat enkel hier. */
+async function event(admin: Admin, woId: string, soort: string, tekst: string, door: Door | null): Promise<boolean> {
+  const { error } = await admin.from('werkopdracht_events').insert({
     werkopdracht_id: woId, soort, tekst: tekst.slice(0, 4000),
     van: door ? door.soort : 'systeem', door_naam: door?.naam ?? null, personeel_id: door?.soort === 'medewerker' ? door.personeelId : null,
   })
+  if (error) console.error('[werkopdracht_events]', error.message)
+  return !error
 }
 
 async function leesWo(admin: Admin, id: string): Promise<WoRij> {
@@ -820,7 +823,7 @@ export async function bericht(admin: Admin, woId: string, tekst: unknown, door: 
   let wo: WoRij
   if (door.soort === 'medewerker') wo = (await zichtbaarVoor(admin, woId, door.personeelId)).wo
   else wo = await leesWo(admin, woId)
-  await event(admin, woId, intern && door.soort === 'team' ? 'intern' : 'bericht', t, door)
+  if (!(await event(admin, woId, intern && door.soort === 'team' ? 'intern' : 'bericht', t, door))) throw new Error('Je bericht kon niet bewaard worden. Probeer het opnieuw.')
   if (intern) return
   if (door.soort === 'team') {
     if (WO_STATUS[wo.status].medewerkerZiet) await meldMedewerkers(admin, wo, (await leesMensen(admin, woId)).filter((m) => m.status !== 'geweigerd').map((m) => m.personeel_id), `Bericht over ${wo.titel}`, t.slice(0, 300))

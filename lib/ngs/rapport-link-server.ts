@@ -74,7 +74,7 @@ const DEAL_KOL = 'id, bedrijf, contactpersoon, email, client_id, fase, verantwoo
 async function leesDeal(admin: Admin, id: unknown): Promise<DealRij> {
   if (typeof id !== 'string' || !UUID.test(id)) throw new RapportLinkFout('Deal niet gevonden.', 404)
   const { data, error } = await admin.from('ngs_deals').select(DEAL_KOL).eq('id', id).is('verwijderd_op', null).maybeSingle()
-  if (error && /rapport_getekend|schema cache/i.test(error.message)) throw new RapportLinkFout('Het rapport laten tekenen kan pas na de update van de databank.', 503)
+  if (error && /rapport_getekend|could not find/i.test(error.message)) throw new RapportLinkFout('Het rapport laten tekenen kan pas na de update van de databank.', 503)
   stopBijLeesfout({ error })
   if (!data) throw new RapportLinkFout('Deal niet gevonden.', 404)
   return data as DealRij
@@ -117,7 +117,7 @@ export async function maakRapportLink(admin: Admin, dealId: string, email: strin
   const token = randomBytes(32).toString('base64url')
   const verloopt = new Date(Date.now() + dagen * 86_400_000).toISOString()
   const { error } = await admin.from('ngs_rapport_links').insert({ deal_id: dealId, token_hash: tokenHash(token), email, verloopt_op: verloopt, created_by: door })
-  if (error) throw new RapportLinkFout(/ngs_rapport_links|schema cache/.test(error.message) ? 'De persoonlijke link kan pas na de update van de databank.' : error.message, 500)
+  if (error) throw new RapportLinkFout(/ngs_rapport_links|Could not find/.test(error.message) ? 'De persoonlijke link kan pas na de update van de databank.' : error.message, 500)
   return `${basis()}/rapport/${token}`
 }
 

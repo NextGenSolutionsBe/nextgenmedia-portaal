@@ -9,6 +9,7 @@ import { leesIcs, reeksSleutel, vergaderLink, kuisBeschrijving, type IcsEvent } 
 import { zoneNaarIso } from '@/lib/meetings/model'
 import { ilikeExact } from '@/lib/ilike'
 import { schoneJson } from '@/lib/schone-json'
+import { isWeigering } from '@/lib/rij-per-rij'
 
 type Admin = SupabaseClient
 
@@ -70,7 +71,9 @@ Enkel als de mail duidelijk zegt wanneer de meeting is (reken "morgen", "donderd
     const text: string = (json?.content ?? []).map((b: { text?: string }) => b.text ?? '').join('')
     const a = text.indexOf('{'), z = text.lastIndexOf('}')
     if (a < 0 || z < 0) return null
-    const r = JSON.parse(text.slice(a, z + 1)) as { titel?: unknown; datum?: unknown; van?: unknown; tot?: unknown; zeker?: unknown }
+    let r: { titel?: unknown; datum?: unknown; van?: unknown; tot?: unknown; zeker?: unknown }
+    // Een antwoord dat geen geldige JSON is, is geen storing: de mail telt als "geen duidelijk moment" en het lezen gaat verder.
+    try { r = JSON.parse(text.slice(a, z + 1)) } catch { return null }
     const datum = typeof r.datum === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.datum) ? r.datum : null
     const van = typeof r.van === 'string' && /^\d{2}:\d{2}$/.test(r.van) ? r.van : null
     if (!datum || !van || Number(r.zeker ?? 0) < 0.7) return null
@@ -85,10 +88,11 @@ type Context = { eigenLinks: Set<string>; eigenUids: Set<string> }
 /** Wat al in de app staat (eigen meetings met hun Meet-link of Google-id) komt nooit als voorstel. */
 async function laadContext(admin: Admin): Promise<Context> {
   const vanaf = new Date(Date.now() - 30 * 86_400_000).toISOString()
-  const [{ data: km }, { data: items }] = await Promise.all([
+  const [{ data: km, error: kmFout }, { data: items, error: itemsFout }] = await Promise.all([
     admin.from('klant_meetings').select('meet_url, google_event_id').gte('starts_at', vanaf).limit(2000),
     admin.from('ag_items').select('meet_url').not('meet_url', 'is', null).gte('eind_op', vanaf).is('verwijderd_op', null).limit(2000),
   ])
+  if (kmFout || itemsFout) throw new Error((kmFout ?? itemsFout)!.message) // anders stelt de app onze eigen meetings voor
   const eigenLinks = new Set<string>(), eigenUids = new Set<string>()
   for (const r of (km ?? []) as { meet_url: string | null; google_event_id: string | null }[]) {
     if (r.meet_url) eigenLinks.add(r.meet_url.split('?')[0].toLowerCase())
@@ -103,9 +107,10 @@ async function laadContext(admin: Admin): Promise<Context> {
  * Nog niet beslist = het voorstel wordt een annulering, al ingepland = een voorstel om ze uit de agenda te halen.
  */
 export async function annuleerKeren(admin: Admin, mb: string, mail: { message_id: string; van: string; vanNaam: string | null; onderwerp: string | null; ontvangen: string }, uid: string): Promise<number> {
-  const { data } = await admin.from('ag_mail_voorstellen')
+  const { data, error: leesFout } = await admin.from('ag_mail_voorstellen')
     .select('id, ics_uid, status, item_id, geannuleerd, titel, start_op, eind_op, locatie, meet_url, platform, deelnemers, organisator, beschrijving, bron')
     .like('ics_uid', `${ilikeExact(`${uid}#`)}%`).order('ontvangen_op', { ascending: false }).limit(200)
+  if (leesFout) throw new Error(leesFout.message)
   const gezien = new Set<string>()
   let aantal = 0
   for (const v of data ?? []) {
@@ -115,6 +120,7 @@ export async function annuleerKeren(admin: Admin, mb: string, mail: { message_id
     if (v.geannuleerd || !(Date.parse(v.eind_op ?? v.start_op) >= Date.now())) continue
     if (v.status === 'voorstel') {
       const { error } = await admin.from('ag_mail_voorstellen').update({ geannuleerd: true, onderwerp: mail.onderwerp, ontvangen_op: mail.ontvangen }).eq('id', v.id).eq('status', 'voorstel')
+      if (error && !isWeigering(error)) throw new Error(error.message)
       if (!error) aantal++
     } else if (v.status === 'ingepland' && v.item_id) {
       const { error } = await admin.from('ag_mail_voorstellen').insert({
@@ -124,6 +130,7 @@ export async function annuleerKeren(admin: Admin, mb: string, mail: { message_id
         deelnemers: v.deelnemers, organisator: v.organisator, beschrijving: v.beschrijving, bron: v.bron, status: 'voorstel',
         ics_uid: v.ics_uid, geannuleerd: true, vervangt_item_id: v.item_id,
       })
+      if (error && !isWeigering(error)) throw new Error(error.message)
       if (!error) aantal++
     }
   }
@@ -141,11 +148,13 @@ export async function bewaar(admin: Admin, mb: string, mail: { message_id: strin
   let vervangt: string | null = null
   let uid = ev.uid
   if (uid && ev.herhaling_van) {
-    const { data: eerder } = await admin.from('ag_mail_voorstellen').select('start_op').eq('ics_uid', uid).order('ontvangen_op', { ascending: false }).limit(20)
+    const { data: eerder, error } = await admin.from('ag_mail_voorstellen').select('start_op').eq('ics_uid', uid).order('ontvangen_op', { ascending: false }).limit(20)
+    if (error) throw new Error(error.message)
     uid = reeksSleutel(ev, ((eerder ?? []) as { start_op: string | null }[]).map((r) => r.start_op))
   }
   if (uid) {
-    const { data: vorige } = await admin.from('ag_mail_voorstellen').select('id, status, item_id, start_op, eind_op, geannuleerd').eq('ics_uid', uid).order('ontvangen_op', { ascending: false }).limit(1)
+    const { data: vorige, error: leesFout } = await admin.from('ag_mail_voorstellen').select('id, status, item_id, start_op, eind_op, geannuleerd').eq('ics_uid', uid).order('ontvangen_op', { ascending: false }).limit(1)
+    if (leesFout) throw new Error(leesFout.message) // anders lijkt een verplaatste of geannuleerde meeting nieuw
     const v = (vorige ?? [])[0] as { id: string; status: string; item_id: string | null; start_op: string | null; eind_op: string | null; geannuleerd: boolean } | undefined
     if (v) {
       const ms = (x: string | null) => (x ? Date.parse(x) : null)
@@ -153,11 +162,12 @@ export async function bewaar(admin: Admin, mb: string, mail: { message_id: strin
       if (zelfde) return false
       if (v.status === 'voorstel') {
         // Nog niet beslist: het voorstel gewoon bijwerken naar de laatste versie.
-        await admin.from('ag_mail_voorstellen').update({
+        const { error } = await admin.from('ag_mail_voorstellen').update({
           message_id: mail.message_id, onderwerp: mail.onderwerp, ontvangen_op: mail.ontvangen, titel: ev.titel, start_op: ev.start_op, eind_op: ev.eind_op,
           locatie: ev.locatie, meet_url: ev.meet_url, platform: ev.platform, deelnemers: ev.deelnemers, beschrijving: ev.beschrijving, geannuleerd: ev.geannuleerd,
         }).eq('id', v.id)
-        return true
+        if (error && !isWeigering(error)) throw new Error(error.message)
+        return !error
       }
       if (v.status === 'ingepland' && v.item_id) vervangt = v.item_id
       else if (ev.geannuleerd) return false // nooit ingepland en nu geannuleerd: niets te doen
@@ -169,6 +179,8 @@ export async function bewaar(admin: Admin, mb: string, mail: { message_id: strin
     deelnemers: ev.deelnemers, organisator: ev.organisator, beschrijving: ev.beschrijving, bron: ev.bron, status: 'voorstel',
     ics_uid: uid, geannuleerd: ev.geannuleerd, vervangt_item_id: vervangt,
   })
+  // Een rij die de databank weigert, houdt het lezen nooit tegen. Een storing wel: dan leest de volgende ronde deze mail opnieuw.
+  if (error && !isWeigering(error)) throw new Error(error.message)
   return !error
 }
 
@@ -186,7 +198,8 @@ async function scanMailbox(admin: Admin, mb: Mailbox, ctx: Context, tot: number,
     try {
       const box = client.mailbox
       uidValidity = box && typeof box === 'object' ? Number(box.uidValidity ?? 0) : 0
-      const { data: st } = await admin.from('ag_mail_scan').select('uidvalidity, laatste_uid').eq('mailbox', mb.gebruiker).maybeSingle()
+      const { data: st, error: stFout } = await admin.from('ag_mail_scan').select('uidvalidity, laatste_uid').eq('mailbox', mb.gebruiker).maybeSingle()
+      if (stFout) { uidValidity = 0; throw new Error(stFout.message) } // zonder bladwijzer niets lezen en hem ook niet overschrijven
       const vorige = st && Number(st.uidvalidity) === uidValidity && st.laatste_uid ? Number(st.laatste_uid) : null
       laatste = vorige
       const gevonden = vorige
@@ -216,7 +229,8 @@ async function scanMailbox(admin: Admin, mb: Mailbox, ctx: Context, tot: number,
           ontvangen: (isNaN(datum.getTime()) ? new Date() : datum).toISOString(),
         })
       }
-      const { data: al } = kandidaten.length ? await admin.from('ag_mail_voorstellen').select('message_id').in('message_id', kandidaten.map((k) => k.message_id)) : { data: [] }
+      const { data: al, error: alFout } = kandidaten.length ? await admin.from('ag_mail_voorstellen').select('message_id').in('message_id', kandidaten.map((k) => k.message_id)) : { data: [], error: null }
+      if (alFout) throw new Error(alFout.message)
       const bekend = new Set(((al ?? []) as { message_id: string }[]).map((x) => x.message_id))
 
       let klaar = true
@@ -279,6 +293,7 @@ async function scanMailbox(admin: Admin, mb: Mailbox, ctx: Context, tot: number,
           }
         }
         tot_uid = uid
+        laatste = uid // loopt een latere mail mis, dan begint de volgende ronde daar: een oudere uitnodiging zet een nieuwere nooit terug
       }
       laatste = klaar ? uids[uids.length - 1] : tot_uid
     } finally { lock.release() }

@@ -48,7 +48,7 @@ export default async function KlantMapPage({ params }: { params: { clientId: str
   }
 
   const { uploads, error } = await laadUploads(admin, filter, naamVan)
-  const mistTabel = !!error && /client_uploads|does not exist|schema cache/i.test(error.message)
+  const mistTabel = !!error && /client_uploads|does not exist|could not find/i.test(error.message)
 
   return (
     <div className="space-y-6 animate-fade-in">

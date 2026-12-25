@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { AlertTriangle, Check, FileText, Layers, Loader2, Plus, Sparkles, Trash2, Unlink, Lock, Unlock } from 'lucide-react'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
@@ -28,12 +28,18 @@ async function doe(body: Record<string, unknown>) {
   return j as Record<string, unknown>
 }
 
-/** Wat je typte blijft staan tot het bewaard is: na elke stap laadt het rapport opnieuw, en dat wist nooit een ander veld. */
-function useConcept<T extends Record<string, unknown>>(bron: T) {
+/**
+ * Wat je typte blijft staan tot het bewaard is: na elke stap laadt het rapport opnieuw, en dat wist nooit een ander veld.
+ * Is het rapport afgerond (`vast`), dan zie je enkel wat er echt in staat; na Opnieuw openen staat je concept er weer.
+ */
+function useConcept<T extends Record<string, unknown>>(bron: T, vast = false) {
   const [typte, setTypte] = useState<Partial<T>>({})
+  // Inspreken loopt door terwijl er al bewaard en herladen werd: altijd verder op wat er nu staat.
+  const nu = useRef(bron)
+  nu.current = bron
   return {
-    v: { ...bron, ...typte } as T,
-    zet: (x: Partial<T> | ((nu: T) => Partial<T>)) => setTypte((n) => ({ ...n, ...(typeof x === 'function' ? x({ ...bron, ...n } as T) : x) })),
+    v: (vast ? bron : { ...bron, ...typte }) as T,
+    zet: (x: Partial<T> | ((nu: T) => Partial<T>)) => setTypte((n) => ({ ...n, ...(typeof x === 'function' ? x({ ...nu.current, ...n } as T) : x) })),
     /** Bewaard: wat je verstuurde is geen concept meer, wat je intussen verder typte wel. */
     bewaard: (verstuurd: Partial<T>) => setTypte((n) => Object.fromEntries(Object.entries(n).filter(([k, x]) => x !== verstuurd[k])) as Partial<T>),
   }
@@ -50,7 +56,7 @@ export function RapportVenster({ dealId, onSluit }: { dealId: string; onSluit: (
   const [bezig, setBezig] = useState<string | null>(null)
   const [kies, setKies] = useState<Set<string>>(new Set())
   const [voorstel, setVoorstel] = useState<ProcesVoorstel[] | null>(null)
-  const { v: notities, zet: setNotities, bewaard: notitiesBewaard } = useConcept({ audit: d?.deal.audit_notities ?? '', briefing: d?.deal.briefing_notities ?? '' })
+  const { v: notities, zet: setNotities, bewaard: notitiesBewaard } = useConcept({ audit: d?.deal.audit_notities ?? '', briefing: d?.deal.briefing_notities ?? '' }, !!d?.deal.rapport_afgerond_op)
   const laad = useCallback(async () => {
     const r = await fetch(`${API}?deal=${dealId}`, { cache: 'no-store' })
     const j = await r.json().catch(() => null)
@@ -164,7 +170,7 @@ function Betrokkenen({ lijst, zet, vast }: { lijst: Betrokkene[]; zet: (l: Betro
 function ProcesRij({ p, prijzen, gekozen, onKies, onBewaar, onWeg, onLos, bezig, vast }: {
   p: Proces; prijzen: Prijzen; gekozen: boolean; onKies: (aan: boolean) => void; onBewaar: (b: Record<string, unknown>) => Promise<boolean>; onWeg: () => void; onLos: () => void; bezig: boolean; vast: boolean
 }) {
-  const { v, zet, bewaard } = useConcept({ naam: p.naam, lijst: p.betrokkenen })
+  const { v, zet, bewaard } = useConcept({ naam: p.naam, lijst: p.betrokkenen }, vast)
   const { naam, lijst } = v
   const uren = urenPerWeek(lijst.filter((b) => b.naam.trim()))
   const gewijzigd = naam !== p.naam || JSON.stringify(lijst) !== JSON.stringify(p.betrokkenen)
@@ -209,7 +215,7 @@ function NieuwProces({ prijzen, onVoegToe }: { prijzen: Prijzen; onVoegToe: (b: 
 function WorkflowRij({ w, processen, prijzen, vast, bezig, onBewaar, onWeg }: {
   w: Workflow; processen: Proces[]; prijzen: Prijzen; vast: boolean; bezig: boolean; onBewaar: (b: Record<string, unknown>) => Promise<boolean>; onWeg: () => void
 }) {
-  const { v, zet: setV, bewaard } = useConcept({ naam: w.naam, oplossing: w.oplossing ?? '', prijs: w.prijs ? String(w.prijs) : '', reden: w.prijs_reden ?? '', interface: w.interface_of_logboek, geschat: w.geschatte_uren ? getalAlsInvoer(w.geschatte_uren) : '', markt: w.marktcheck ?? '' })
+  const { v, zet: setV, bewaard } = useConcept({ naam: w.naam, oplossing: w.oplossing ?? '', prijs: w.prijs ? String(w.prijs) : '', reden: w.prijs_reden ?? '', interface: w.interface_of_logboek, geschat: w.geschatte_uren ? getalAlsInvoer(w.geschatte_uren) : '', markt: w.marktcheck ?? '' }, vast)
   const delen = useMemo(() => processen.filter((x) => x.workflow_id === w.id), [processen, w.id])
   const uren = workflowUren(w, processen)
   const andere = w.soort === 'andere_waarde'

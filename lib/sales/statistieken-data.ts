@@ -67,7 +67,7 @@ const PAGINA = 1000
 const MAX_RIJEN = 50_000
 
 function isTabelFout(msg: string): boolean {
-  return /sales_activiteiten|does not exist|schema cache|relation/i.test(msg)
+  return /sales_activiteiten|does not exist|could not find|relation/i.test(msg)
 }
 
 export async function laadStatistieken(filter: Filter): Promise<Uitkomst> {

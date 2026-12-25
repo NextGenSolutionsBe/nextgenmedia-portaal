@@ -138,7 +138,7 @@ async function clientOfFout(p: Params) {
     .eq('client_id', p.client_id)
     .maybeSingle()
 
-  if (error && /mcp_oauth_clients|does not exist|schema cache/i.test(error.message)) {
+  if (error && /mcp_oauth_clients|does not exist|could not find/i.test(error.message)) {
     return { fout: foutPagina('De OAuth-tabellen bestaan nog niet. Draai eerst de migratie in Supabase.', 503) }
   }
   if (!data) {

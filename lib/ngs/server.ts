@@ -22,7 +22,7 @@ export class NgsFout extends Error {
   constructor(message: string, public status = 400) { super(message) }
 }
 
-const MIST = /ngs_|does not exist|schema cache/i
+const MIST = /ngs_|does not exist|could not find/i
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const vandaagBrussel = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 const eur = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
@@ -133,7 +133,7 @@ export async function maakDeal(admin: Admin, b: Record<string, unknown>, door: s
   }
   let { data, error } = await admin.from('ngs_deals').insert({ ...v.waarde, ...p.patch, ...extra, created_by: door }).select('*').single()
   // Vóór de migratie: zonder de nieuwe kolommen (gezet_door, beslisser, rapport).
-  if (error && /column|schema cache/i.test(error.message) && !Object.keys(extra).length) {
+  if (error && /column|could not find/i.test(error.message) && !Object.keys(extra).length) {
     const { gezet_door: _g, ...zonder } = v.waarde
     void _g
     ;({ data, error } = await admin.from('ngs_deals').insert({ ...zonder, ...p.patch, created_by: door }).select('*').single())
@@ -151,7 +151,7 @@ export async function wijzigDeal(admin: Admin, id: string, b: Record<string, unk
   const v = controleerDeal(b)
   if (!v.ok) throw new NgsFout(v.fout)
   let { error } = await admin.from('ngs_deals').update({ ...v.waarde, updated_at: new Date().toISOString() }).eq('id', id)
-  if (error && /gezet_door|schema cache/i.test(error.message)) {
+  if (error && /gezet_door|could not find/i.test(error.message)) {
     const { gezet_door: _g, ...zonder } = v.waarde
     void _g
     ;({ error } = await admin.from('ngs_deals').update({ ...zonder, updated_at: new Date().toISOString() }).eq('id', id))
@@ -206,7 +206,7 @@ export async function verplaatsDeal(admin: Admin, id: string, b: Record<string, 
   }
   let r = await admin.from('ngs_deals').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id).select('*').single()
   // Vóór de migratie: zonder de nieuwe kolommen (enkel als er geen audit nodig is).
-  if (r.error && /column|schema cache/i.test(r.error.message) && v.patch.fase !== 'audit') r = await admin.from('ngs_deals').update({ ...v.patch, updated_at: new Date().toISOString() }).eq('id', id).select('*').single()
+  if (r.error && /column|could not find/i.test(r.error.message) && v.patch.fase !== 'audit') r = await admin.from('ngs_deals').update({ ...v.patch, updated_at: new Date().toISOString() }).eq('id', id).select('*').single()
   if (r.error) throw new Error(r.error.message)
   const nieuw = naarDeal(r.data as Record<string, unknown>)
   if (nieuw.fase === 'won') extra = ` (${eur(dealWaarde(nieuw))})`
@@ -234,7 +234,7 @@ export async function zetBeslisser(admin: Admin, id: string, b: Record<string, u
   const c = controleerBeslisser(b)
   if (!c.ok) throw new NgsFout(c.fout)
   const { error } = await admin.from('ngs_deals').update({ ...c.waarde, updated_at: new Date().toISOString() }).eq('id', id)
-  if (error) throw new Error(/beslist|schema cache/i.test(error.message) ? 'Wie beslist bewaren kan pas na de update van de databank.' : error.message)
+  if (error) throw new Error(/beslist|could not find/i.test(error.message) ? 'Wie beslist bewaren kan pas na de update van de databank.' : error.message)
   const nu = c.waarde.beslist_alleen ? 'beslist alleen' : `beslist mee: ${c.waarde.beslisser_naam} (${c.waarde.beslisser_functie})`
   const was = oud.beslist_alleen === null || oud.beslist_alleen === undefined ? null : oud.beslist_alleen ? 'beslist alleen' : `beslist mee: ${oud.beslisser_naam} (${oud.beslisser_functie})`
   if (nu !== was) await systeem(admin, id, `Wie beslist: ${oud.contactpersoon ? `${oud.contactpersoon} ` : ''}${nu}`, door)

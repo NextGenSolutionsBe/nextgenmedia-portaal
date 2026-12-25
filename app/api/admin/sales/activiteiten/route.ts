@@ -35,7 +35,7 @@ export async function GET(req: NextRequest) {
     if (error) {
       // Tabel nog niet aangemaakt: lege lijst, geen fout — de tijdlijn toont
       // intussen alles wat er is.
-      if (/sales_activiteiten|does not exist|schema cache|relation/i.test(error.message)) {
+      if (/sales_activiteiten|does not exist|could not find|relation/i.test(error.message)) {
         return NextResponse.json({ activiteiten: [] })
       }
       throw new Error(error.message)
@@ -150,9 +150,9 @@ export async function POST(req: NextRequest) {
     if (naarFase) patch.stage_key = naarFase
     if (Object.keys(patch).length) {
       let { error } = await admin.from('sales_leads').update(patch).eq('id', leadId)
-      if (error && /opvolgdatum|schema cache|PGRST204/i.test(error.message) && patch.stage_key) {
+      if (error && /opvolgdatum|could not find|PGRST204/i.test(error.message) && patch.stage_key) {
         ;({ error } = await admin.from('sales_leads').update({ stage_key: patch.stage_key }).eq('id', leadId))
-      } else if (error && /opvolgdatum|schema cache|PGRST204/i.test(error.message)) {
+      } else if (error && /opvolgdatum|could not find|PGRST204/i.test(error.message)) {
         error = null
       }
       if (error) throw new Error(error.message)

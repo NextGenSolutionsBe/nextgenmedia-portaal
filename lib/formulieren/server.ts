@@ -16,7 +16,7 @@ import { rijOfFout } from '@/lib/leesfout'
 export const BUCKET = 'formulier-bestanden'
 export const MODULE = 'formulieren'
 
-export const TABEL_MIST = /formulier[a-z_]* .*does not exist|relation .*formulier|schema cache/i
+export const TABEL_MIST = /formulier[a-z_]* .*does not exist|relation .*formulier|could not find/i
 export const MIGRATIE_HINT = 'De tabellen voor Formulieren bestaan nog niet. Draai supabase/migrations/99999999_SYNC_ALL.sql.'
 
 /** Fout naar een antwoord: ontbrekende tabel → duidelijke hint, anders null (aanroeper beslist). */

@@ -404,7 +404,7 @@ export async function beslissingActie(admin: Admin, b: Record<string, unknown>, 
     const tekst = String(b.tekst ?? '').trim().slice(0, 2000)
     if (tekst.length < 2) throw new RitmeFout('Wat wil je zeggen?')
     const { error } = await admin.from('ritme_beslissing_reacties').insert({ beslissing_id: id, auth_user_id: ik.userId, naam: ik.naam ?? ik.email, tekst })
-    if (error) throw new RitmeFout(/does not exist|schema cache/.test(error.message) ? 'Reageren werkt pas na de update van de databank.' : error.message, /does not exist|schema cache/.test(error.message) ? 503 : 500)
+    if (error) throw new RitmeFout(/does not exist|Could not find/.test(error.message) ? 'Reageren werkt pas na de update van de databank.' : error.message, /does not exist|Could not find/.test(error.message) ? 503 : 500)
     await logAudit({ action: 'beslissing.reactie', entityType: 'beslissing', entityId: id, summary: `Reactie op "${bes.titel}"`, actorUserId: ik.userId, actorEmail: ik.email })
     return
   }

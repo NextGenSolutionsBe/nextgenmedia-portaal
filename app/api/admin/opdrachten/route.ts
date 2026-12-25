@@ -38,7 +38,7 @@ import { maakUitvoeringKaarten } from '@/lib/uitvoering/server'
 
 export const dynamic = 'force-dynamic'
 
-const MIST = /relation .*opdrachten|does not exist|schema cache/i
+const MIST = /relation .*opdrachten|does not exist|could not find/i
 const HINT = 'De tabel voor opdrachten bestaat nog niet. Draai supabase/migrations/99999999_SYNC_ALL.sql.'
 
 const KOLOMMEN_BASIS = 'id, client_id, klant_vrij, titel, omschrijving, status, afgerond_op, created_at'

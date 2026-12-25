@@ -244,7 +244,7 @@ export async function DELETE(req: NextRequest) {
     } catch (e) {
       // Tabel of kolom ontbreekt (oude databank) → niets los te maken. Een echte fout: niet verwijderen.
       const msg = String((e as { message?: string })?.message ?? e)
-      if (!/does not exist|schema cache|Could not find/i.test(msg)) throw e
+      if (!/does not exist|Could not find/i.test(msg)) throw e
     }
     const { error } = await admin.from('cost_entries').delete().eq('id', id)
     if (error) throw error

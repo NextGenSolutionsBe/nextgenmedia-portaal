@@ -39,7 +39,7 @@ const FACTUUR_PAD = /^materiaal\/facturen\/[0-9a-f-]{36}\/[^/]{1,200}$/i
 // Kolommen van 22 nov 2026: ontbreken ze nog (vóór de migratie), dan bewaren we zonder.
 const NIEUWE_KOLOMMEN = ['omschrijving', 'inhoud', 'kenmerken', 'leverancier', 'factuurnummer', 'garantie_tot', 'factuur_pad', 'factuur_naam']
 const zonderNieuw = <T extends Record<string, unknown>>(v: T) => Object.fromEntries(Object.entries(v).filter(([k]) => !NIEUWE_KOLOMMEN.includes(k))) as T
-const kolomOntbreekt = (e: { message?: string } | null) => !!e && /column|schema cache/i.test(e.message ?? '') && NIEUWE_KOLOMMEN.some((k) => (e.message ?? '').includes(k))
+const kolomOntbreekt = (e: { message?: string } | null) => !!e && /column|could not find/i.test(e.message ?? '') && NIEUWE_KOLOMMEN.some((k) => (e.message ?? '').includes(k))
 const tijdstip = (v: unknown): string | null => { if (!v) return null; const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? null : d.toISOString() }
 
 async function rechten() {

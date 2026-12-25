@@ -32,7 +32,7 @@ export default async function AdminUploadsPage({
   const admin = createAdminSupabaseClient()
   const [klanten, telling] = await Promise.all([laadKlanten(admin), laadTelling(admin)])
 
-  const mistTabel = !!telling.error && /client_uploads|does not exist|schema cache/i.test(telling.error.message)
+  const mistTabel = !!telling.error && /client_uploads|does not exist|could not find/i.test(telling.error.message)
 
   const mappen: KlantMap[] = klanten
     .filter((k) => !k.archived_at)

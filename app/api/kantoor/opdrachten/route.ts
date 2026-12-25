@@ -11,7 +11,7 @@ import { leesGetal } from '@/lib/getal'
 
 export const dynamic = 'force-dynamic'
 
-const MIST = /kantoor_|does not exist|schema cache/i
+const MIST = /kantoor_|does not exist|could not find/i
 const HINT = 'De tabellen voor het Kantoor bestaan nog niet. Draai supabase/migrations/99999999_SYNC_ALL.sql.'
 
 const KOLOMMEN = `id, soort, factureert_id, ontvangt_id, titel, omschrijving, klant_naam,

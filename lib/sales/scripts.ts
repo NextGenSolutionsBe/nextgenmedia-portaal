@@ -13,7 +13,7 @@ import {
  * specifieke script dat past — zie kiesScript.
  */
 
-const MIST = /sales_scripts|does not exist|schema cache/i
+const MIST = /sales_scripts|does not exist|could not find/i
 export const SCRIPTS_HINT = 'De tabel voor belscripts bestaat nog niet. Draai supabase/migrations/99999999_SYNC_ALL.sql.'
 
 export type ScriptRij = {

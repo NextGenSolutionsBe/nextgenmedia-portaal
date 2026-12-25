@@ -8,6 +8,7 @@ import * as React from 'react'
 import { STANDAARD_WERKING } from '../lib/werking/instellingen'
 
 nep['@/components/admin/ter-controle'] = { naControleJson: async () => false }
+Object.assign(globalThis, { confirm: () => true })
 const { RapportVenster } = require('../app/admin/nextgensolutions/rapport') as typeof import('../app/admin/nextgensolutions/rapport')
 
 let deal: any, processen: any[], workflows: any[]
@@ -21,6 +22,7 @@ server.antwoord = ({ url, body: b }) => {
   if (url.includes('?deal=')) return structuredClone({ deal, processen, workflows, prijzen: STANDAARD_WERKING.prijzen })
   if (b.actie === 'notities') Object.assign(deal, { audit_notities: b.audit_notities, briefing_notities: b.briefing_notities })
   if (b.actie === 'proces.wijzig') { Object.assign(processen.find((p) => p.id === b.id), { naam: b.naam, betrokkenen: b.betrokkenen }); workflows[0].prijs = 3600 }
+  if (b.actie === 'afronden') deal.rapport_afgerond_op = '2026-12-25T10:00:00Z'
   if (b.actie === 'workflow.wijzig') Object.assign(workflows[0], 'oplossing' in b ? { oplossing: b.oplossing, prijs: Number(b.prijs) } : { prijs: 3000 })
   return { ok: true }
 }
@@ -39,4 +41,14 @@ test('een rij bewaren laat staan wat je in de notities en een andere rij typte',
   assert.deepEqual([processen[0].naam, s.waarde('Naam van het proces'), s.waarde('Oplossing')], ['Offertes en bestekken', 'Offertes en bestekken', 'Een generator'])
   // De prijs die de app intussen opnieuw uitrekende staat er wel: enkel wat je zelf typte blijft.
   assert.equal(s.waarde('Vaste prijs (excl. btw)'), '3600')
+})
+
+test('na Rapport afronden toont het scherm wat er echt in het rapport staat, niet wat je nog niet bewaarde', async () => {
+  workflows[0].interface_of_logboek = true; workflows[0].oplossing = 'Koppeling'; processen = processen.slice(0, 1)
+  const s = await scherm()
+  await s.typ('Vaste prijs (excl. btw)', '3.500')
+  await s.typ('Oplossing', 'Portaal met logboek')
+  await s.klik('Rapport afronden')
+  assert.ok(deal.rapport_afgerond_op)
+  assert.deepEqual([s.waarde('Vaste prijs (excl. btw)'), s.waarde('Oplossing')], ['3000', 'Koppeling'])
 })

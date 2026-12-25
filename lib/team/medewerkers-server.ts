@@ -2,6 +2,7 @@ import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { logAudit } from '@/lib/audit'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { zoneNaarIso } from '@/lib/meetings/model'
 import { maakAppTaak } from '@/lib/agenda/app-taken-server'
 import { controleerReeks } from '@/lib/agenda/reeksen'
@@ -317,17 +318,19 @@ export type AfwezigBezet = { start_op: string; eind_op: string; personen: string
  * iemand werkt (zijn beschikbaarheid, anders maandag tot vrijdag) en op zijn uren
  * (anders de werkuren uit Werking). Nooit wat het is of waarom.
  */
-export async function afwezigheidInBereik(admin: Admin, vanIso: string, totIso: string): Promise<AfwezigBezet[]> {
+export async function afwezigheidInBereik(admin: Admin, vanIso: string, totIso: string, opties: { streng?: boolean } = {}): Promise<AfwezigBezet[]> {
+  /** Wie er vrije momenten uit afleidt, wil een fout in plaats van "niemand afwezig". */
+  const lees = <T,>(p: Parameters<typeof veilig>[0]) => (opties.streng ? Promise.resolve(p).then((r) => { stopBijLeesfout({ error: r.error?.message ? { message: r.error.message } : null }); return (r.data ?? []) as T[] }) : veilig<T>(p))
   const vanDag = brusselDag(vanIso), totDag = brusselDag(new Date(Date.parse(totIso) - 1))
-  const rijen = await veilig<{ personeel_id: string; soort: string; van: string; tot: string }>(admin.from('personeel_afwezigheid').select('personeel_id, soort, van, tot').eq('status', 'goedgekeurd').lte('van', totDag).gte('tot', vanDag).limit(300))
+  const rijen = await lees<{ personeel_id: string; soort: string; van: string; tot: string }>(admin.from('personeel_afwezigheid').select('personeel_id, soort, van, tot').eq('status', 'goedgekeurd').lte('van', totDag).gte('tot', vanDag).limit(300))
   if (!rijen.length) return []
   const pids = [...new Set(rijen.map((r) => r.personeel_id))]
-  const [pers, { w }] = await Promise.all([veilig<{ id: string; auth_user_id: string | null }>(admin.from('personeel').select('id, auth_user_id').in('id', pids)), instellingen()])
+  const [pers, { w }] = await Promise.all([lees<{ id: string; auth_user_id: string | null }>(admin.from('personeel').select('id, auth_user_id').in('id', pids)), instellingen()])
   const users = pers.filter((p) => p.auth_user_id).map((p) => p.auth_user_id!)
-  const ag = users.length ? await veilig<{ id: string; user_id: string }>(admin.from('ag_personen').select('id, user_id').in('user_id', users)) : []
+  const ag = users.length ? await lees<{ id: string; user_id: string }>(admin.from('ag_personen').select('id, user_id').in('user_id', users)) : []
   const agVan = new Map(pers.map((p) => [p.id, ag.find((a) => a.user_id === p.auth_user_id)?.id ?? null]))
   const agIds = [...new Set([...agVan.values()].filter((x): x is string => !!x))]
-  const besch = agIds.length ? await veilig<{ persoon_id: string; weekdag: number; van: string; tot: string }>(admin.from('ag_beschikbaarheid').select('persoon_id, weekdag, van, tot').in('persoon_id', agIds)) : []
+  const besch = agIds.length ? await lees<{ persoon_id: string; weekdag: number; van: string; tot: string }>(admin.from('ag_beschikbaarheid').select('persoon_id, weekdag, van, tot').in('persoon_id', agIds)) : []
   const uit: AfwezigBezet[] = []
   for (const r of rijen) {
     const persoon = agVan.get(r.personeel_id)

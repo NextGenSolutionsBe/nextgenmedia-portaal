@@ -19,7 +19,7 @@ export const maxDuration = 120
  * de AI-analyse (secties + bezwaren) wordt bij het opslaan meteen gemaakt.
  */
 
-const MIST = /sales_scripts|does not exist|schema cache/i
+const MIST = /sales_scripts|does not exist|could not find/i
 const MAX_BESTAND = 10 * 1024 * 1024
 
 export async function GET() {

@@ -50,7 +50,7 @@ export async function zetDoorverwijzing(admin: Admin, w: Waarbij, b: Record<stri
   const r = al
     ? await admin.from('doorverwijzingen').update({ ...c.waarde, updated_at: nu }).eq('id', (al as { id: string }).id)
     : await admin.from('doorverwijzingen').insert({ ...w, ...c.waarde, created_by: door })
-  if (r.error) throw new Error(/doorverwijzingen|schema cache/.test(r.error.message) ? 'Doorverwijzingen bewaren kan pas na de update van de databank.' : r.error.message)
+  if (r.error) throw new Error(/doorverwijzingen|Could not find/.test(r.error.message) ? 'Doorverwijzingen bewaren kan pas na de update van de databank.' : r.error.message)
 }
 
 type Doel = { rij: { id: string; door_client_id: string | null; door_naam: string | null; cadeau_taak_id: string | null }; bron: string | null; verantwoordelijke: string | null; nieuweKlant: string; lijst: LijstSoort; clientId: string | null }

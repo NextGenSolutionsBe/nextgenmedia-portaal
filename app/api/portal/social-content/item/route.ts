@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { logPortalAction } from '@/lib/portal-auth'
 import { klantPatch, gewijzigdeVelden, klantNieuw } from '@/lib/content/klant-bewerking'
+import { intussenGewijzigd, INTUSSEN_GEWIJZIGD } from '@/lib/content/item-verschil'
 import { publicatie, STATUS_LABEL, type Status } from '@/lib/content/kalender-beheer'
 import { magBewerken, magIngeplandMarkeren, magOvergang, magVerwijderen } from '@/lib/content/kalender-rol'
 import { kalenderPoort, geenRecht, logContentActiviteit, leesContentActiviteit } from '@/lib/content/kalender-beheer-server'
@@ -73,7 +74,8 @@ export async function PATCH(req: NextRequest) {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>
     const id = String(body.id ?? '')
     if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: 'Onbekend item.' }, { status: 400 })
-    const { data: oud } = await admin.from('social_content_items').select(VELDEN).eq('id', id).eq('client_id', session.clientId).maybeSingle()
+    const { data: oud, error: leesFout } = await admin.from('social_content_items').select(VELDEN).eq('id', id).eq('client_id', session.clientId).maybeSingle()
+    if (leesFout) throw new Error(leesFout.message)
     if (!oud) return NextResponse.json({ error: 'Item niet gevonden.' }, { status: 404 })
     const nu = new Date().toISOString()
 
@@ -120,10 +122,14 @@ export async function PATCH(req: NextRequest) {
     try { patch = klantPatch(body) } catch (e) { return NextResponse.json({ error: e instanceof Error ? e.message : 'Ongeldige invoer.' }, { status: 400 }) }
     const velden = gewijzigdeVelden(oud as Record<string, unknown>, patch)
     if (!velden.length) return NextResponse.json({ ok: true, ongewijzigd: true, item: oud })
+    // Paste ons team of een collega intussen hetzelfde veld aan, dan niets overschrijven.
+    if (intussenGewijzigd(oud as Record<string, unknown>, body.gezien, patch as Record<string, unknown>).length) return NextResponse.json({ error: INTUSSEN_GEWIJZIGD }, { status: 409 })
+    // Voorwaardelijk op de status: keurde het team hem net goed, dan mag deze klant hem misschien niet meer aanpassen.
     const { data: rij, error } = await admin.from('social_content_items')
       .update({ ...patch, klant_gewijzigd_op: nu, klant_gewijzigd_door: door, updated_at: nu })
-      .eq('id', id).eq('client_id', session.clientId).select(VELDEN).single()
+      .eq('id', id).eq('client_id', session.clientId).eq('status', oud.status).select(VELDEN).maybeSingle()
     if (error) throw new Error(error.message)
+    if (!rij) return NextResponse.json({ error: 'Dit item werd intussen gewijzigd. Vernieuw de pagina.' }, { status: 409 })
     const verplaatst = velden.includes('planned_date') || velden.includes('planned_time')
     await logContentActiviteit(admin, { item_id: id, client_id: session.clientId, door, rol: 'klant', actie: verplaatst && velden.every((v) => v === 'planned_date' || v === 'planned_time') ? 'verplaatst' : 'aangepast', details: { velden, ...(verplaatst ? { datum: rij.planned_date, tijd: rij.planned_time } : {}) } })
     await logPortalAction(session, 'portal.content.gewijzigd', { type: 'social_content_item', id }, {

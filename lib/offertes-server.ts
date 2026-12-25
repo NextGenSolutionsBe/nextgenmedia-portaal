@@ -322,7 +322,7 @@ export async function accepteer(admin: Admin, token: string, b: { naam: unknown;
   const basis = { status: 'geaccepteerd', geaccepteerd_op: t, geaccepteerd_door: naam, geaccepteerd_ip: b.ip, geaccepteerd_ua: b.ua?.slice(0, 400) ?? null, updated_at: t }
   let { data, error } = await admin.from('offertes').update({ ...basis, voorwaarden_akkoord_op: t, privacy_akkoord_op: t, akkoord_details: details }).eq('id', o.id).eq('status', 'verstuurd').select('*')
   // Vóór de migratie: zonder de nieuwe kolommen (het akkoord staat dan in het logboek).
-  if (error && /column|schema cache/i.test(error.message)) ({ data, error } = await admin.from('offertes').update(basis).eq('id', o.id).eq('status', 'verstuurd').select('*'))
+  if (error && /column|could not find/i.test(error.message)) ({ data, error } = await admin.from('offertes').update(basis).eq('id', o.id).eq('status', 'verstuurd').select('*'))
   if (error) throw new Error(error.message)
   let na = ((data ?? [])[0] ?? null) as Offerte | null
   if (!na) return (await offerteVanToken(admin, token)) ?? o
@@ -360,7 +360,7 @@ export async function markeerAanvaard(admin: Admin, id: string, b: { via: unknow
   const wie = door.naam ?? door.email ?? 'het team'
   const basis: Record<string, unknown> = { status: 'geaccepteerd', geaccepteerd_op: t, geaccepteerd_door: `${o.klant_naam ?? 'De klant'} (${label}, gezet door ${wie})`, updated_at: t, aanvaard_via: via, bestelbon_nummer: bestelbon }
   let { data, error } = await admin.from('offertes').update(basis).eq('id', id).in('status', ['verstuurd', 'concept']).select('*')
-  if (error && /aanvaard_via|bestelbon_nummer|schema cache/i.test(error.message)) {
+  if (error && /aanvaard_via|bestelbon_nummer|could not find/i.test(error.message)) {
     if (via === 'bestelbon') throw new Error('Het bestelbonnummer bewaren vereist een database-migratie (offertes.bestelbon_nummer).')
     delete basis.aanvaard_via; delete basis.bestelbon_nummer
     ;({ data, error } = await admin.from('offertes').update(basis).eq('id', id).in('status', ['verstuurd', 'concept']).select('*'))

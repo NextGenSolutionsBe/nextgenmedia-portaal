@@ -79,8 +79,8 @@ export function PortalCalendar({
   }
 
   // Zelf aanpassen: titel, caption, script, media-notities, datum, type, kanalen.
-  const handleUpdate = async (id: string, patch: Partial<SocialContentItem>) => {
-    const r = await fetch('/api/portal/social-content/item', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, ...patch }) })
+  const handleUpdate = async (id: string, patch: Partial<SocialContentItem>, gezien?: Record<string, unknown>) => {
+    const r = await fetch('/api/portal/social-content/item', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, ...patch, ...(gezien ? { gezien } : {}) }) })
     const j = await r.json().catch(() => ({}))
     if (!r.ok) { toast.error(j.error || 'Opslaan mislukt'); throw new Error(j.error || 'Opslaan mislukt') }
     if (j.item) setItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...j.item } : it)))
