@@ -1,4 +1,5 @@
 import 'server-only'
+import { PDFDocument } from 'pdf-lib'
 import { MAX_PDF_MB } from '@/lib/upload'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -16,6 +17,21 @@ export async function haalOpgeladenPdf(admin: Admin, pad: string): Promise<Uint8
   if (bytes.length > MAX_PDF_MB * 1024 * 1024) throw new Error(`PDF te groot — max ${MAX_PDF_MB} MB.`)
   if (Buffer.from(bytes.slice(0, 1024)).toString('latin1').indexOf('%PDF') === -1) throw new Error('Dit is geen PDF.')
   return bytes
+}
+
+export const PDF_BEVEILIGD = 'Deze PDF is beveiligd, daardoor kan er geen handtekening op. Bewaar ze zonder beveiliging en laad ze opnieuw op.'
+
+/** pdf-lib weigert een beveiligde pdf, ook een die zonder wachtwoord opent. */
+export const isBeveiligdePdf = (e: unknown): boolean => /is encrypted/i.test(e instanceof Error ? e.message : '')
+
+/** Waarom er via de tekenlink nooit een handtekening op deze pdf kan; null = het kan. */
+export async function waaromNietTeTekenen(bytes: Uint8Array): Promise<string | null> {
+  try {
+    if ((await PDFDocument.load(bytes)).getPageCount()) return null
+  } catch (e) {
+    if (isBeveiligdePdf(e)) return PDF_BEVEILIGD
+  }
+  return 'Deze PDF kunnen we niet openen. Sla hem opnieuw op als PDF en probeer nog eens.'
 }
 
 /** Het tijdelijke bestand weg, zodra de pdf op zijn vaste plaats staat. */

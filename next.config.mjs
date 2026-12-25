@@ -106,6 +106,11 @@ const nextConfig = {
         source: '/:path*',
         headers: securityHeaders,
       },
+      {
+        // Pagina's en pdf's achter een persoonlijke link horen nooit in een zoekmachine.
+        source: '/:soort(sign|document|offerte|factuur|rapport|shoot|welkom|f|afspraak)/:pad*',
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+      },
     ]
   },
   // OAuth-ontdekking voor de MCP-connector. Deze documenten MOETEN op

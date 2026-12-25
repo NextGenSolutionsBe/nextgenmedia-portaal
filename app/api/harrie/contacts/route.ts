@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { safeMessage } from '@/lib/api-error'
 import { herkenToken, geenToegang } from '@/lib/harrie/auth'
 import { haalContacten } from '@/lib/harrie/contacts'
 
@@ -33,8 +34,9 @@ export async function GET(req: NextRequest) {
     })
     return NextResponse.json(pagina)
   } catch (err) {
-    // De melding van de databank blijft hier: ze noemt kolommen en filters.
-    console.error('[harrie:contacts]', err)
-    return NextResponse.json({ error: 'Ophalen mislukt' }, { status: 500 })
+    return NextResponse.json(
+      { error: safeMessage(err, 'harrie.contacts') },
+      { status: 500 },
+    )
   }
 }

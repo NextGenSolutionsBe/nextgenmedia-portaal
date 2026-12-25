@@ -400,7 +400,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (error) return NextResponse.json({ error: verwijderFoutTekst(error.message) }, { status: 409 })
 
     // 4. Bestanden in de contracts-bucket — best-effort. Het archief blijft.
-    const paths = [contract.pdf_path, contract.signed_pdf_path, `signed/${id}.pdf`, ...bijlagePaden].filter((p, i, a): p is string => !!p && a.indexOf(p) === i)
+    const paths = [contract.pdf_path, contract.signed_pdf_path, contract.klant_getekend_pdf_path, `signed/${id}.pdf`, ...bijlagePaden].filter((p, i, a): p is string => !!p && a.indexOf(p) === i)
     if (paths.length > 0) {
       try { await admin.storage.from('contracts').remove(paths) } catch { }
     }

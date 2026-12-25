@@ -1,6 +1,7 @@
 import 'server-only'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { zorgVoorPdfjsInNode } from '@/lib/pdfjs-server'
 import { lijnVeldenUit, lijnZoneUit, onsZoneUit, splitsInvulTekst, type PaginaVormen, type Tekst, type VeldIn, type Vorm, type ZoneIn } from './velden-uitlijnen'
 
 /**
@@ -24,6 +25,7 @@ const punt = (m: M, x: number, y: number) => ({ x: m[0] * x + m[2] * y + m[4], y
 let pdfjsBelofte: Promise<any> | null = null
 function laadPdfjs() {
   if (!pdfjsBelofte) {
+    zorgVoorPdfjsInNode()
     pdfjsBelofte = import('pdfjs-dist/legacy/build/pdf.mjs').then((pdfjs) => {
       // In Node draait pdf.js zonder echte worker; de "nepworker" laadt dit bestand.
       if (!pdfjs.GlobalWorkerOptions.workerSrc) {

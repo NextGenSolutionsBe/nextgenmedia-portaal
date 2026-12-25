@@ -249,6 +249,8 @@ export async function registreerGeopend(admin: Admin, o: Offerte, ua: string | n
   // Eerste keer voorwaardelijk: twee keer tegelijk openen geeft nooit twee "eerste keren".
   const { data: eerste } = await admin.from('offertes').update({ klant_geopend_op: t }).eq('id', o.id).is('klant_geopend_op', null).select('id')
   const isEerste = (eerste ?? []).length > 0
+  // Meteen herladen is hetzelfde bezoek: niet opnieuw tellen, geen extra regel in de tijdlijn.
+  if (!isEerste && o.laatst_geopend_op && Date.now() - new Date(o.laatst_geopend_op).getTime() < 60_000) return
   await admin.from('offertes').update({ laatst_geopend_op: t, aantal_keer_geopend: (o.aantal_keer_geopend ?? 0) + 1 }).eq('id', o.id)
   await log(admin, o.id, 'geopend', { ua, ip, meta: { toestel: toestelVan(ua), eerste: isEerste } })
   if (isEerste && o.opdracht_id) {

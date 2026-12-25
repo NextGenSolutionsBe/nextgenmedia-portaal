@@ -15,6 +15,7 @@ import {
   type AcKlant, type AcVoorstel, type AlgemeenContract, type Map, type OnsHandtekening, type Zone,
 } from './model'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
+import { inBlokken } from '@/lib/alle-rijen'
 
 /**
  * Algemene contracten, de serverkant (regels in ./model.ts). Enkel de
@@ -511,12 +512,32 @@ export async function ruimAlgemeneContractenOp(admin: Admin, max = 100): Promise
       if (g.id && g.created_at && new Date(g.created_at).getTime() < dag) weg.push(`origineel/${f.name}/${g.name}`)
     }
   }
-  const deel = weg.slice(0, max)
+  const deel = (await zonderContract(admin, weg)).slice(0, max)
   if (deel.length) {
     const { error: e } = await admin.storage.from(AC_BUCKET).remove(deel)
     if (e) throw new Error(e.message)
   }
   return { verwijderd: deel.length }
+}
+
+/**
+ * Wissen kan niet ongedaan: per bestand nog eens vragen of er echt geen contract bij hoort.
+ * De lijst met alle contracten kan afgekapt zijn (de databank geeft hoogstens 1000 rijen)
+ * of net een nieuw contract missen. Een fout stopt de ronde, dan verdwijnt er niets.
+ */
+async function zonderContract(admin: Admin, paden: string[]): Promise<string[]> {
+  const idVan = (p: string) => (p.startsWith('origineel/') ? null : p.split('/')[1].slice(0, 36).toLowerCase())
+  const bestaat = new Set<string>()
+  const vraag = async (kolom: 'id' | 'bestand_pad', waarden: string[]) => {
+    for (const blok of inBlokken([...new Set(waarden)], 50)) {
+      const { data, error } = await admin.from('algemene_contracten').select(kolom).in(kolom, blok)
+      if (error) throw new Error(error.message)
+      for (const r of (data ?? []) as Record<string, string>[]) bestaat.add(r[kolom])
+    }
+  }
+  await vraag('id', paden.map(idVan).filter((x): x is string => !!x))
+  await vraag('bestand_pad', paden.filter((p) => !idVan(p)))
+  return paden.filter((p) => !bestaat.has(idVan(p) ?? p))
 }
 
 // ── Gegevens uit de PDF lezen (voorstel bij het opladen) ────────────────────

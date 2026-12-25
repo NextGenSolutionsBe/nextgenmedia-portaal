@@ -266,9 +266,10 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
 
     // 1. Fetch contracts before deleting (need paths for storage cleanup)
     //    en de logins van de subaccounts (die rijen verdwijnen samen met de klant).
+    //    Alle kolommen: een kolom die nog ontbreekt mag deze lijst nooit leeg maken.
     //    Lukt het lezen niet, dan stopt het hier: er is nog niets verwijderd.
     const [{ data: clientContracts, error: contractFout }, { data: subs, error: subFout }] = await Promise.all([
-      admin.from('contracts').select('id, pdf_path, signed_pdf_path').eq('client_id', id),
+      admin.from('contracts').select('*').eq('client_id', id),
       admin.from('client_users').select('auth_user_id').eq('client_id', id).not('auth_user_id', 'is', null),
     ])
     if (contractFout || subFout) throw new Error((contractFout ?? subFout)!.message)
@@ -290,7 +291,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
 
       // Clean up storage files — best effort
       const paths = clientContracts.flatMap(c =>
-        [c.pdf_path, c.signed_pdf_path].filter((p): p is string => !!p)
+        [c.pdf_path, c.signed_pdf_path, c.klant_getekend_pdf_path].filter((p, i, a): p is string => !!p && a.indexOf(p) === i)
       )
       if (paths.length > 0) {
         try { await admin.storage.from('contracts').remove(paths) } catch { }

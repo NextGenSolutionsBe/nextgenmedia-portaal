@@ -5,7 +5,7 @@ import { createClient, createAdminSupabaseClient, isActiveStaff } from '@/lib/su
 import { safeMessage } from '@/lib/api-error'
 import { canonicalStatus } from '@/lib/contract-status'
 import { logContractEvent } from '@/lib/contract-audit'
-import { isOpgeladenPad, haalOpgeladenPdf, ruimOpgeladenOp } from '@/lib/contracten/pdf-opgeladen-server'
+import { isOpgeladenPad, haalOpgeladenPdf, ruimOpgeladenOp, PDF_BEVEILIGD } from '@/lib/contracten/pdf-opgeladen-server'
 import { lijnAnalyseUit } from '@/lib/contracten/velden-uitlijnen-server'
 import type { VeldIn, ZoneIn } from '@/lib/contracten/velden-uitlijnen'
 import { isVeldenKeuze, nieuwPdfPad, veldenPassen, vervangRegel, waaromNietVervangen } from '@/lib/contracten/pdf-vervangen'
@@ -45,8 +45,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     const bytes = await haalOpgeladenPdf(admin, b.pdf_pad)
     let paginas = 0
-    try { paginas = (await PDFDocument.load(bytes, { ignoreEncryption: true })).getPageCount() } catch { /* hieronder */ }
+    let beveiligd = false
+    try { const doc = await PDFDocument.load(bytes, { ignoreEncryption: true }); paginas = doc.getPageCount(); beveiligd = doc.isEncrypted } catch { /* hieronder */ }
     if (!paginas) return NextResponse.json({ error: 'Deze PDF kunnen we niet openen. Sla hem opnieuw op als PDF en probeer nog eens.' }, { status: 400 })
+    // Tekenen enkel wij, dan mag de pdf beveiligd zijn; via de tekenlink kan er dan geen handtekening op.
+    if (beveiligd && contract.enkel_ons !== true) return NextResponse.json({ error: PDF_BEVEILIGD }, { status: 400 })
 
     // De nieuwe versie op een eigen pad: de vorige pdf blijft bewaard.
     const nieuwPad = nieuwPdfPad(contract.client_id, id, new Date())
@@ -71,9 +74,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     // Veerkrachtig: ontbrekende kolommen vallen weg (vóór een migratie).
+    // Voorwaardelijk: tekende de klant intussen de vorige pdf, dan verandert er niets meer aan het contract.
     const p: Record<string, unknown> = { ...patch }
     for (let i = 0; i < 14; i++) {
-      const { error } = await admin.from('contracts').update(p).eq('id', id)
+      const { data: gelukt, error } = await admin.from('contracts').update(p).eq('id', id).not('status', 'in', '(signed,getekend)').select('id')
+      if (!error && !(gelukt ?? []).length) {
+        await admin.storage.from('contracts').remove([nieuwPad]).catch(() => null)
+        return NextResponse.json({ error: 'Dit contract werd net getekend. Een getekend contract vervang je niet; maak een nieuw contract.' }, { status: 409 })
+      }
       if (!error) break
       const col = String(error.message || '').match(/Could not find the '([^']+)' column/)?.[1]
       if (col && col in p && col !== 'pdf_path') { delete p[col]; continue }

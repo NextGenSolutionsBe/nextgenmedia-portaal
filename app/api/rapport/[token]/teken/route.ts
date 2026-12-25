@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requestMeta } from '@/lib/audit'
+import { safeMessage } from '@/lib/api-error'
 import { rateLimit } from '@/lib/rate-limit'
 import { tekenRapport, RapportLinkFout } from '@/lib/ngs/rapport-link-server'
 
@@ -20,7 +21,7 @@ export async function POST(req: NextRequest, { params }: { params: { token: stri
     const r = await tekenRapport(createAdminSupabaseClient(), params.token, b, { ip: meta.ip, ua: meta.userAgent })
     return NextResponse.json({ ok: true, ...r })
   } catch (e) {
-    if (e instanceof RapportLinkFout) return NextResponse.json({ error: e.message }, { status: e.status })
+    if (e instanceof RapportLinkFout) return NextResponse.json({ error: e.status < 500 ? e.message : safeMessage(e, 'rapport.teken') }, { status: e.status })
     return NextResponse.json({ error: 'Er ging iets mis. Probeer het zo opnieuw.' }, { status: 500 })
   }
 }
