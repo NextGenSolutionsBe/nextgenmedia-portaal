@@ -76,11 +76,10 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     }
 
-    if (item.status === 'new') {
-      await admin.from('cms_items').delete().eq('id', id)
-    } else {
-      await admin.from('cms_items').update({ status: 'deleted' }).eq('id', id)
-    }
+    const { error } = item.status === 'new'
+      ? await admin.from('cms_items').delete().eq('id', id)
+      : await admin.from('cms_items').update({ status: 'deleted' }).eq('id', id)
+    if (error) throw new Error(error.message)
     await logPortalAction(g.session, 'cms.item.delete', { type: 'cms_item', id }, { req })
     return NextResponse.json({ ok: true })
   } catch (err) {

@@ -51,10 +51,11 @@ export async function GET(req: NextRequest) {
     if (clientId && sp.get('voorbereiding') === '1') {
       const n = new Date()
       const maanden = Array.from({ length: 8 }, (_, i) => { const d = new Date(Date.UTC(n.getFullYear(), n.getMonth() + i - 1, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}` })
-      const [{ data: k }, tellingen] = await Promise.all([
+      const [{ data: k, error: kFout }, tellingen] = await Promise.all([
         admin.from('clients').select('company_name, contact_name, email').eq('id', clientId).maybeSingle(),
         maandTellingen(admin, clientId, maanden),
       ])
+      if (kFout) throw new Error(kFout.message) // anders zegt het venster dat de klant geen e-mailadres heeft
       return NextResponse.json({
         deadlines, maanden: tellingen, vandaag: vandaagBrussel(),
         klant: k ? { naam: k.company_name ?? '', voornaam: voornaam(k.contact_name, k.company_name), email: k.email ?? '' } : null,
@@ -94,7 +95,8 @@ export async function POST(req: NextRequest) {
 
     const nu = new Date().toISOString()
     // Zelfde maanden al open? Dan die termijn bijwerken (één aftelklok per aanvraag).
-    const { data: open } = await admin.from('content_goedkeuring_deadlines').select('id, maanden, deadline').eq('client_id', clientId).eq('status', 'open')
+    const { data: open, error: openFout } = await admin.from('content_goedkeuring_deadlines').select('id, maanden, deadline').eq('client_id', clientId).eq('status', 'open')
+    if (openFout) throw new Error(openFout.message)
     const zelfde = ((open ?? []) as { id: string; maanden: string[]; deadline: string }[]).find((d) => [...d.maanden].sort().join(',') === v.maanden.join(','))
     let id: string
     if (zelfde) {

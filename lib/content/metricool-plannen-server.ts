@@ -47,6 +47,17 @@ async function bewaar(admin: Admin, id: string, velden: Record<string, unknown>,
   if (fout) console.error('[metricool:bewaren]', fout.message)
 }
 
+/**
+ * Vooraf opschrijven dat de app deze post zelf inplant: raakt de uitkomst straks niet bewaard, dan weet ze nog dat hij van
+ * haar is en haalt ze hem bij feedback terug. Lukt dat niet, of begon een andere ronde er intussen aan: false, en dan niets doen.
+ */
+async function schrijfVooraf(admin: Admin, r: Rij, velden: Record<string, unknown>): Promise<boolean> {
+  const q = admin.from('social_content_items').update({ ...velden, metricool_status: 'fout', metricool_poging_op: nu() }).eq('id', r.id)
+  const { data, error } = await (r.metricool_poging_op ? q.eq('metricool_poging_op', r.metricool_poging_op) : q.is('metricool_poging_op', null)).select('id')
+  if (error) console.error('[metricool:bewaren]', error.message)
+  return !error && !!data?.length
+}
+
 /** Een post in Metricool aanpassen. Geen antwoord (te traag, netwerk) is status 0: hij kan dan toch aangepast zijn. */
 const pasAan = (blog: string, p: McPost, body: McPost) => mcSchrijf('PUT', `/v2/scheduler/posts/${p.id}`, { blogId: blog }, body)
   .catch(() => ({ ok: false, status: 0, json: null as unknown, tekst: 'geen antwoord' }))
@@ -217,11 +228,13 @@ export async function planRonde(admin: Admin, opties: { itemIds?: string[]; maxK
       })
       if (zelfde) {
         // Opnieuw lezen: een andere ronde (net goedgekeurd) kan de post intussen zelf ingepland hebben.
-        const { data: vers } = await admin.from('social_content_items').select('metricool_status, metricool_gepland_voor, metricool_netwerken').eq('id', r.id).maybeSingle()
+        const { data: vers, error: versFout } = await admin.from('social_content_items').select('metricool_status, metricool_gepland_voor, metricool_netwerken').eq('id', r.id).maybeSingle()
+        if (versFout) { uit.problemen++; continue } // niet te lezen is niet "van het team": de volgende ronde kijkt opnieuw
         await bewaar(admin, r.id, { metricool_status: vanOns(r) || (vers && vanOns(vers)) ? 'ingepland' : 'al_ingepland', metricool_post_id: String(set[0].id), metricool_uuid: uuids, metricool_gepland_voor: moment, metricool_fout: null })
         if (r.status === 'approved') await bewaar(admin, r.id, { status: 'scheduled' }, 'approved')
         continue
       }
+      if (wat === 'plannen' && !(await schrijfVooraf(admin, r, { metricool_uuid: uuids, metricool_gepland_voor: moment, metricool_netwerken: verdeling.flatMap((n) => n ?? []) }))) { uit.problemen++; continue }
       let fout: string | null = null
       const gelukt: string[] = []
       const netwerkenAlles: string[] = []
@@ -240,7 +253,8 @@ export async function planRonde(admin: Admin, opties: { itemIds?: string[]; maxK
         gelukt.push(nieuwId(res.json) ?? String(p.id)); netwerkenAlles.push(...plan.netwerken)
       }
       // Zonder duidelijk antwoord kan de post toch ingepland staan. De app onthoudt dan dat zij het probeerde, zodat ze hem later nog terugzet.
-      const poging = wat === 'plannen' && misschien.length ? { metricool_gepland_voor: moment, metricool_netwerken: misschien } : {}
+      const poging = wat !== 'plannen' ? {} : misschien.length ? { metricool_gepland_voor: moment, metricool_netwerken: misschien }
+        : { metricool_gepland_voor: r.metricool_gepland_voor, metricool_netwerken: r.metricool_netwerken } // geweigerd: wat vooraf opgeschreven werd, gaat eraf
       if (!gelukt.length) { uit.problemen++; await bewaar(admin, r.id, { ...(wat === 'plannen' ? { metricool_status: 'fout' } : {}), ...poging, metricool_fout: fout ?? 'Niets om in te plannen.', metricool_uuid: uuids, metricool_post_id: String(set[0].id) }); continue }
       if (wat === 'bijwerken') uit.bijgewerkt++; else uit.ingepland++
       await bewaar(admin, r.id, {

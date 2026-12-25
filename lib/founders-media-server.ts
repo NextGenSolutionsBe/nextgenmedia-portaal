@@ -81,10 +81,11 @@ export async function kopieerInstagramMedia(admin: Admin, id: string, o: { force
     }
     if (!posterPad && !videoPad) return await mislukt('Het beeld van Instagram kon niet opgehaald worden.')
 
-    await admin.from('founders_videos').update({
+    const { error } = await admin.from('founders_videos').update({
       media_poster_pad: posterPad ?? rij.media_poster_pad, media_video_pad: videoPad ?? rij.media_video_pad,
       media_status: 'ok', media_fout: videoPad ? null : 'Enkel de miniatuur: dit lijkt geen video.', media_opgehaald_op: new Date().toISOString(), media_bezig_sinds: null,
     }).eq('id', id)
+    if (error) throw new Error('De video kon niet bewaard worden. Probeer het opnieuw.') // de oude bestanden blijven dan staan
     // Oude bestanden opruimen (enkel als er een nieuwe in de plaats kwam).
     const weg = [posterPad && rij.media_poster_pad, videoPad && rij.media_video_pad].filter((x): x is string => typeof x === 'string' && x.length > 0)
     if (weg.length) await admin.storage.from(FOUNDERS_MEDIA_BUCKET).remove(weg)

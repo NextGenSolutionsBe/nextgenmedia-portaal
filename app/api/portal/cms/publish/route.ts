@@ -67,15 +67,29 @@ export async function POST(req: NextRequest) {
             slug,
             values: (row.field_data && typeof row.field_data === 'object') ? (row.field_data as PushItem['values']) : {},
           }))
-          const { newIds, nietLeeg } = await pushItems(projectUrl, apiKey, col.framer_collection_id, fields, items)
+          const { newIds, nietLeeg, erbij } = await pushItems(projectUrl, apiKey, col.framer_collection_id, fields, items)
           const intussenWeg: string[] = []
+          const nietBewaard: string[] = []
+          const bewaard = new Set<string>()
           for (const { row, slug } of withSlug) {
             // Een veld dat niet leeg wilde, is niet live: de rij blijft openstaan.
             const velden = row.framer_item_id ? nietLeeg[row.framer_item_id] : undefined
             if (velden) errors.push({ collection: col.framer_collection_id, error: `${velden.map((v) => `"${v}"`).join(', ')} van "${slug}" kan op je website niet leeg zijn. Kies een andere waarde.` })
-            else if (await rondRijAf(admin, row, slug, newIds[slug])) intussenWeg.push(newIds[slug])
+            else {
+              try {
+                if (await rondRijAf(admin, row, slug, newIds[slug])) intussenWeg.push(newIds[slug])
+                else if (newIds[slug]) bewaard.add(newIds[slug])
+              } catch (e) { console.error('[portal.cms.publish]', e); nietBewaard.push(slug) }
+            }
           }
-          summary.pushed += toPush.length - intussenWeg.length
+          summary.pushed += toPush.length - intussenWeg.length - nietBewaard.length
+          // Onthield de app een nieuw item niet, dan gaat het weer uit Framer: anders kwam het er de volgende keer nog eens bij.
+          // Enkel wat er nu bij kwam en bij geen andere rij hoort (zelfde slug).
+          if (nietBewaard.length) {
+            errors.push({ collection: col.framer_collection_id, error: `${nietBewaard.map((s) => `"${s}"`).join(', ')} kon niet bewaard worden. Publiceer opnieuw, of kies een andere slug als dit blijft.` })
+            const weg = [...new Set(nietBewaard.map((s) => newIds[s]))].filter((id) => erbij.includes(id) && !bewaard.has(id))
+            if (weg.length) await removeItems(projectUrl, apiKey, col.framer_collection_id, weg)
+          }
           // Verwijderde de klant een nieuw item tijdens het publiceren, dan mag het niet live komen.
           if (intussenWeg.length) {
             // Hoort dat id toch bij een andere rij (zelfde slug), dan blijven we eraf.

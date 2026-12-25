@@ -13,13 +13,14 @@ import { logContentActiviteit } from './kalender-beheer-server'
 
 export type DeadlineMet = Deadline & { klant: string | null; tellingen: Tellingen; laatsteMail: string | null }
 
-/** Statussen van de content in de maanden van een deadline. */
+/** Statussen van de content in de maanden van een deadline. Op deze aantallen kiest het team wat er naar de klant gaat: niet te lezen is een fout, geen nul. */
 async function statussenVoor(admin: SupabaseClient, d: Pick<Deadline, 'client_id' | 'maanden'>): Promise<string[]> {
   const uit: string[] = []
   for (const m of d.maanden) {
     const b = maandBereik(m)
-    const { data } = await admin.from('social_content_items').select('status')
+    const { data, error } = await admin.from('social_content_items').select('status')
       .eq('client_id', d.client_id).gte('planned_date', b.van).lt('planned_date', b.tot)
+    if (error) throw new Error(error.message)
     for (const r of (data ?? []) as { status: string }[]) uit.push(r.status)
   }
   return uit
@@ -34,18 +35,24 @@ async function statussenVoor(admin: SupabaseClient, d: Pick<Deadline, 'client_id
  */
 export async function keurAllesGoed(admin: SupabaseClient, id: string, actor: { id: string; email: string | null }): Promise<{ ok: true; aantal: number; client_id: string } | { ok: false; fout: string }> {
   const nu = new Date().toISOString()
-  const { data: geclaimd } = await admin.from('content_goedkeuring_deadlines')
+  const { data: geclaimd, error: claimFout } = await admin.from('content_goedkeuring_deadlines')
     .update({ status: 'afgerond', afgerond_op: nu, updated_at: nu }).eq('id', id).eq('status', 'open')
     .select('id, client_id, maanden, deadline')
+  if (claimFout) throw new Error(claimFout.message)
   const d = (geclaimd ?? [])[0] as Pick<Deadline, 'id' | 'client_id' | 'maanden' | 'deadline'> | undefined
   if (!d) return { ok: false, fout: 'Deze deadline is al afgerond.' }
   let aantal = 0
   for (const m of d.maanden) {
     const b = maandBereik(m)
-    const { data: rijen } = await admin.from('social_content_items')
+    const { data: rijen, error } = await admin.from('social_content_items')
       .update({ status: 'approved', reviewed_at: nu, client_feedback: null })
       .eq('client_id', d.client_id).eq('status', 'ready_for_review').gte('planned_date', b.van).lt('planned_date', b.tot)
       .select('id')
+    if (error) {
+      // Niet alles kon goedgekeurd worden: de deadline weer open, zodat de knop het opnieuw kan doen.
+      await admin.from('content_goedkeuring_deadlines').update({ status: 'open', afgerond_op: null }).eq('id', d.id)
+      throw new Error(error.message)
+    }
     aantal += rijen?.length ?? 0
   }
   await admin.from('content_goedkeuring_deadlines').update({ auto_goedgekeurd: aantal }).eq('id', d.id)
@@ -96,8 +103,9 @@ export async function conceptenNaarKlant(admin: SupabaseClient, clientId: string
   let aantal = 0
   for (const m of maanden) {
     const b = maandBereik(m)
-    const { data } = await admin.from('social_content_items').update({ status: 'ready_for_review', updated_at: new Date().toISOString() })
+    const { data, error } = await admin.from('social_content_items').update({ status: 'ready_for_review', updated_at: new Date().toISOString() })
       .eq('client_id', clientId).eq('status', 'draft').gte('planned_date', b.van).lt('planned_date', b.tot).select('id')
+    if (error) throw new Error(error.message)
     for (const r of (data ?? []) as { id: string }[]) {
       aantal++
       await logContentActiviteit(admin, { item_id: r.id, client_id: clientId, door, rol: 'nextgenmedia', actie: 'naar de klant gestuurd', details: { van: 'draft', naar: 'ready_for_review' } })

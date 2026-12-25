@@ -2,6 +2,7 @@ import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { framerConfigured, framerApiKey, listCollectionsWithSchema, getCollectionItems } from '@/lib/framer-cms'
 import { mirrorSyncedItems } from '@/lib/cms-mirror'
+import { rijOfFout } from '@/lib/leesfout'
 
 export type ImportSummary = { collections: number; items: number; editableCollections: number }
 
@@ -25,12 +26,13 @@ export async function importFramerCms(clientId: string): Promise<ImportSummary> 
 
   const collections = await listCollectionsWithSchema(projectUrl, apiKey)
 
-  // Eerder gemaakte keuzes per collectie bewaren.
-  const { data: existing } = await admin
-    .from('cms_collections').select('framer_collection_id, client_editable').eq('client_id', clientId)
+  // Eerder gemaakte keuzes per collectie bewaren (niet te lezen is een fout: anders ging elke collectie weer open voor de klant).
+  const existing = rijOfFout(await admin
+    .from('cms_collections').select('framer_collection_id, client_editable').eq('client_id', clientId))
   const editableMap = new Map((existing ?? []).map((r) => [r.framer_collection_id, r.client_editable]))
 
   const summary: ImportSummary = { collections: collections.length, items: 0, editableCollections: 0 }
+  const mislukt: string[] = []
 
   for (const col of collections) {
     const items = col.editable ? await getCollectionItems(projectUrl, apiKey, col.id) : []
@@ -50,14 +52,17 @@ export async function importFramerCms(clientId: string): Promise<ImportSummary> 
       }, { onConflict: 'client_id,framer_collection_id' })
       .select('id')
       .single()
-    if (colErr || !colRow) continue
+    if (colErr || !colRow) { console.error('[cms-import]', colErr?.message); mislukt.push(col.name); continue }
     if (clientEditable) summary.editableCollections++
 
     if (col.editable && items.length > 0) {
-      await mirrorSyncedItems(admin, colRow.id, items)
-      summary.items += items.length
+      try {
+        await mirrorSyncedItems(admin, colRow.id, items)
+        summary.items += items.length
+      } catch (e) { console.error('[cms-import]', e); mislukt.push(col.name) }
     }
   }
 
+  if (mislukt.length) throw new Error(`Niet alles is opgehaald (${mislukt.join(', ')}). Probeer het opnieuw.`)
   return summary
 }

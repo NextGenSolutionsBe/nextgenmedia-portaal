@@ -4,6 +4,7 @@ import { magIk } from '@/lib/instellingen/laden'
 import { magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import { leesMedia, zetStilAkkoord } from '@/lib/content/stil-akkoord-server'
 import { MEDIA_PAKKET_KEYS } from '@/lib/werking/instellingen'
 
@@ -69,7 +70,7 @@ export async function POST(req: NextRequest) {
       const opties = Array.isArray(b.media_opties) ? [...new Set((b.media_opties as unknown[]).map(String).filter((o) => (OPTIES as readonly string[]).includes(o)))] : []
       const start = b.media_start == null || b.media_start === '' ? null : String(b.media_start)
       if (start && (!/^\d{4}-\d{2}-\d{2}$/.test(start) || Number.isNaN(Date.parse(`${start}T12:00:00Z`)))) return NextResponse.json({ error: 'Kies een geldige startdatum.' }, { status: 400 })
-      const { data: oud } = await admin.from('clients').select('media_start, media_start_bron').eq('id', id).maybeSingle()
+      const oud = rijOfFout(await admin.from('clients').select('media_start, media_start_bron').eq('id', id).maybeSingle())
       const bron = start === (oud?.media_start ?? null) ? oud?.media_start_bron ?? null : start ? 'hand' : null
       const { error } = await admin.from('clients').update({ media_pakket: pakket, media_opties: opties, media_start: start, media_start_bron: bron }).eq('id', id)
       if (error) throw new Error(error.message)

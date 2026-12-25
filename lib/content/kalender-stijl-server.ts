@@ -1,4 +1,5 @@
 import 'server-only'
+import { rijOfFout } from '@/lib/leesfout'
 import { controleerFaseKleuren, controleerLabel, controleerTypeKleuren, controleerWeergave, geldigeLabelIds, leegStijl, stijlUitRij, type ContentLabel, type KalenderStijl } from './kalender-stijl'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -110,7 +111,8 @@ export async function zetWeergave(admin: Admin, clientId: string, b: Record<stri
 export async function zetItemLabels(admin: Admin, clientId: string, itemId: string, ids: unknown): Promise<string[]> {
   const { data: item } = await admin.from('social_content_items').select('id').eq('id', itemId).eq('client_id', clientId).maybeSingle()
   if (!item) throw new StijlFout('Post niet gevonden.', 404)
-  const { data: l } = await admin.from('content_labels').select('id').eq('client_id', clientId)
+  // Labels niet te lezen is een fout: anders gingen alle labels van de post eraf.
+  const l = rijOfFout(await admin.from('content_labels').select('id').eq('client_id', clientId))
   const geldig = geldigeLabelIds(ids, new Set(((l ?? []) as { id: string }[]).map((x) => x.id)))
   const { error } = await admin.from('social_content_items').update({ labels: geldig }).eq('id', itemId).eq('client_id', clientId)
   if (error) throw new Error(error.message)

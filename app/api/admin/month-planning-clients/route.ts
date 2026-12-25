@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { MONTH_CLIENT_TYPE_KEYS } from '@/lib/month-phases'
+import { rijOfFout } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -40,8 +41,8 @@ export async function POST(req: NextRequest) {
     const admin = createAdminSupabaseClient()
 
     // Geen dubbele koppeling van dezelfde klant in dezelfde maand.
-    const { data: existing } = await admin.from('month_planning_clients')
-      .select('id').eq('plan_month', String(b.plan_month).slice(0, 7)).eq('client_id', b.client_id).maybeSingle()
+    const existing = rijOfFout(await admin.from('month_planning_clients')
+      .select('id').eq('plan_month', String(b.plan_month).slice(0, 7)).eq('client_id', b.client_id).maybeSingle())
     if (existing) return NextResponse.json({ error: 'Klant staat al in deze maand' }, { status: 400 })
 
     const { data, error } = await admin.from('month_planning_clients').insert({

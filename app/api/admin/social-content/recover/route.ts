@@ -18,13 +18,15 @@ export async function GET() {
     const mijn = vast ? await klantenVoor(ik.id, vast) : null
     const admin = createAdminSupabaseClient()
 
-    const [{ data: itemsRaw }, { data: clients }] = await Promise.all([
+    const [{ data: itemsRaw }, { data: clients, error: klantFout }] = await Promise.all([
       admin.from('social_content_items')
         .select('id, client_id, title, planned_date, status, platforms, created_at')
         .order('created_at', { ascending: false })
         .limit(1000),
       admin.from('clients').select('id, company_name'),
     ])
+    // Zonder klanten leek alles een wees-item, ook content die gewoon bij een klant hoort.
+    if (klantFout) throw new Error(klantFout.message)
     const items = itemsRaw ?? []
     const clientMap = new Map((clients ?? []).map((c) => [c.id, c.company_name]))
 

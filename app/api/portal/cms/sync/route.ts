@@ -4,6 +4,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalPermission } from '@/lib/portal-auth'
 import { framerConfigured, framerApiKey, listCollectionsWithSchema, getCollectionItems } from '@/lib/framer-cms'
 import { mirrorSyncedItems } from '@/lib/cms-mirror'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -25,8 +26,8 @@ export async function POST() {
     const apiKey = framerApiKey(client)
 
     // Enkel de door de klant bewerkbare collecties.
-    const { data: editableCols } = await admin
-      .from('cms_collections').select('id, framer_collection_id').eq('client_id', g.session.clientId).eq('client_editable', true)
+    const editableCols = rijOfFout(await admin
+      .from('cms_collections').select('id, framer_collection_id').eq('client_id', g.session.clientId).eq('client_editable', true))
     const editableIds = new Set((editableCols ?? []).map((c) => c.framer_collection_id))
     if (editableIds.size === 0) return NextResponse.json({ ok: true, synced: 0 })
 
@@ -35,12 +36,12 @@ export async function POST() {
 
     for (const col of collections) {
       if (!editableIds.has(col.id)) continue
-      const { data: colRow } = await admin
+      const colRow = rijOfFout(await admin
         .from('cms_collections')
         .select('id')
         .eq('client_id', g.session.clientId)
         .eq('framer_collection_id', col.id)
-        .maybeSingle()
+        .maybeSingle())
       if (!colRow) continue
 
       // Velden + item-aantal bijwerken.
