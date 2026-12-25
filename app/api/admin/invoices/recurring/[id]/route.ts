@@ -33,7 +33,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (!(await magRijZien(actor.id, 'recurring_invoices', id))) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const vast = await vastVoor(actor.id)
-    const [{ data: rec }, { data: maanden }, { data: alleKlanten }, { data: alleContracten }, mijnKlanten] = await Promise.all([
+    const [{ data: rec }, { data: maanden, error: maandFout }, { data: alleKlanten }, { data: alleContracten }, mijnKlanten] = await Promise.all([
       admin.from('recurring_invoices').select('*').eq('id', id).maybeSingle(),
       admin.from('recurring_invoice_months').select('month, status, invoice_id').eq('recurring_id', id),
       admin.from('clients').select('id, company_name').order('company_name').limit(2000),
@@ -41,6 +41,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       vast ? klantenVoor(actor.id, vast) : null,
     ])
     if (!rec) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
+    // Zonder de maanden zou het scherm "nog niets verstuurd" tonen.
+    if (maandFout) throw new Error(maandFout.message)
     const uitgevoerd = (maanden ?? []).filter((m) => m.status === 'verstuurd' || m.status === 'betaald' || m.invoice_id).length
     const klanten = (alleKlanten ?? []).filter((k) => !mijnKlanten || mijnKlanten.has(k.id))
     const contracten = (alleContracten ?? []).filter((c) => rijVanVast(vast, actor.id, c)).map((c) => ({ id: c.id, title: c.title, client_id: c.client_id }))
@@ -152,14 +154,14 @@ async function deleteHandler(req: NextRequest, { params }: { params: Promise<{ i
       return NextResponse.json(r)
     }
 
-    const { data: maanden } = await admin.from('recurring_invoice_months').select('month, status, invoice_id').eq('recurring_id', id)
+    // Enkel verwijderen als zeker is dat er niets verstuurd werd: lukt het lezen niet, dan stopt het hier.
+    const { data: maanden, error: maandFout } = await admin.from('recurring_invoice_months').select('month, status, invoice_id').eq('recurring_id', id)
+    if (maandFout) throw new Error(maandFout.message)
     const uitgevoerd = (maanden ?? []).filter((m) => m.status === 'verstuurd' || m.status === 'betaald' || m.invoice_id)
     if (uitgevoerd.length) {
       return NextResponse.json({ error: `Er zijn al ${uitgevoerd.length} maand(en) verstuurd of gefactureerd. Die horen in de historiek: zet de reeks stop in plaats van ze te verwijderen.` }, { status: 409 })
     }
-    await admin.from('invoice_costs').delete().eq('recurring_id', id)
-    await admin.from('invoice_lines').delete().eq('recurring_id', id)
-    await admin.from('recurring_invoice_months').delete().eq('recurring_id', id)
+    // De maanden, lijnen en kosten gaan in de databank mee weg met de reeks: alles of niets.
     const { error } = await admin.from('recurring_invoices').delete().eq('id', id)
     if (error) throw new Error(error.message)
     // De prognose die er automatisch bij aangemaakt werd, enkel als niets anders ze gebruikt.
