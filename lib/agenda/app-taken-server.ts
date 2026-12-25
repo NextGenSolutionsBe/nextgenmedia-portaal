@@ -4,6 +4,7 @@ import { zorgVoorPersonen } from '@/lib/agenda/personen-server'
 import { naamSleutel } from '@/lib/agenda/model'
 import { vulDocAan, type DocNode } from '@/lib/agenda/doc-opmaak'
 import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Taken die de app zelf maakt (versie 3, 28 nov 2026: ClickUp is weg). Elke
@@ -24,6 +25,8 @@ import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
 type Admin = { from: (t: string) => any; auth?: any }
 
 const nu = () => new Date().toISOString()
+/** Weigert de databank een wijziging, dan een fout: wie ze vroeg, meldt anders dat het gelukt is. */
+const gelukt = ({ error }: { error?: { message: string } | null }) => { if (error) throw new Error(error.message) }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export type AppPersoon = { id: string; naam: string; email: string | null; user_id: string | null }
@@ -58,27 +61,29 @@ export function kiesPersoon(personen: AppPersoon[], wie: { userId?: string | nul
 
 export type LijstSoort = 'nextgenmedia' | 'nextgensolutions' | 'algemeen' | 'aanvragen'
 
-/** De lijst in de agenda waar taken van dit soort komen; null = niets gevonden. */
+/**
+ * De lijst in de agenda waar taken van dit soort komen; null = niets gevonden. Lukt het lezen niet, dan een fout:
+ * anders komt de taak in een andere lijst, of zonder lijst en dan ziet iedereen ze.
+ */
 export async function lijstVoor(admin: Admin, soort: LijstSoort): Promise<string | null> {
   if (soort === 'aanvragen') {
-    const { data } = await admin.from('ag_lijsten').select('id').ilike('naam', 'aanvragen').is('verwijderd_op', null).limit(1)
-    if (data?.[0]?.id) return data[0].id as string
+    const data = rijOfFout<{ id: string }[] | null>(await admin.from('ag_lijsten').select('id').ilike('naam', 'aanvragen').is('verwijderd_op', null).limit(1))
+    if (data?.[0]?.id) return data[0].id
     return lijstVoor(admin, 'nextgenmedia')
   }
   const merk = soort === 'algemeen' ? 'nextgenmedia' : soort
-  const { data: pipe, error } = await admin.from('sales_pipelines').select('ag_lijst_id').eq('key', merk).maybeSingle()
-  const ingesteld = !error ? ((pipe as { ag_lijst_id?: string | null } | null)?.ag_lijst_id ?? null) : null
+  const pipe = rijOfFout<{ ag_lijst_id?: string | null } | null>(await admin.from('sales_pipelines').select('ag_lijst_id').eq('key', merk).maybeSingle())
+  const ingesteld = pipe?.ag_lijst_id ?? null
   if (ingesteld) {
-    const { data: l } = await admin.from('ag_lijsten').select('id').eq('id', ingesteld).is('verwijderd_op', null).maybeSingle()
-    if (l?.id) return l.id as string
+    const l = rijOfFout<{ id: string } | null>(await admin.from('ag_lijsten').select('id').eq('id', ingesteld).is('verwijderd_op', null).maybeSingle())
+    if (l?.id) return l.id
   }
   // Terugval: de lijst met de naam van het bedrijf in de map van dat bedrijf, anders de eerste lijst daar.
   const naam = merk === 'nextgensolutions' ? 'NextGenSolutions' : 'NextGenMedia'
-  const { data: mappen } = await admin.from('ag_mappen').select('id').ilike('naam', naam).is('verwijderd_op', null).limit(1)
-  const mapId = mappen?.[0]?.id as string | undefined
+  const mappen = rijOfFout<{ id: string }[] | null>(await admin.from('ag_mappen').select('id').ilike('naam', naam).is('verwijderd_op', null).limit(1))
+  const mapId = mappen?.[0]?.id
   if (!mapId) return null
-  const { data: lijsten } = await admin.from('ag_lijsten').select('id, naam').eq('map_id', mapId).is('verwijderd_op', null).order('volgorde')
-  const l = (lijsten ?? []) as { id: string; naam: string }[]
+  const l = rijOfFout<{ id: string; naam: string }[] | null>(await admin.from('ag_lijsten').select('id, naam').eq('map_id', mapId).is('verwijderd_op', null).order('volgorde')) ?? []
   return (l.find((x) => x.naam.toLowerCase() === naam.toLowerCase()) ?? l.find((x) => !/contentkalender/i.test(x.naam)) ?? l[0])?.id ?? null
 }
 
@@ -110,11 +115,10 @@ export type NieuweAppTaak = {
 
 export const deadlineVan = (dag: string, uur = '17:00') => zoneNaarIso(dag, /^\d{2}:\d{2}$/.test(uur) ? uur : '17:00')
 
-/** Bestaat er al een taak met deze ref? Dan die (niet verwijderd). */
+/** Bestaat er al een taak met deze ref? Dan die (niet verwijderd). Lukt het lezen niet, dan een fout: "er is er geen" gaf een tweede. */
 export async function appTaakMetRef(admin: Admin, ref: string): Promise<{ id: string; status: string; afgerond_op: string | null } | null> {
-  const { data, error } = await admin.from('ag_items').select('id, status, afgerond_op').eq('bron_ref', ref).is('verwijderd_op', null).maybeSingle()
-  if (error) return null
-  return (data as { id: string; status: string; afgerond_op: string | null } | null) ?? null
+  return rijOfFout<{ id: string; status: string; afgerond_op: string | null } | null>(
+    await admin.from('ag_items').select('id, status, afgerond_op').eq('bron_ref', ref).is('verwijderd_op', null).maybeSingle()) ?? null
 }
 
 /** Een nieuwe taak in de agenda (of de bestaande met dezelfde ref). Geeft het id terug. */
@@ -137,9 +141,8 @@ export async function maakAppTaak(admin: Admin, t: NieuweAppTaak): Promise<strin
   if (error && /duplicate|unique|23505/i.test(error.message ?? '')) {
     const dubbel = await appTaakMetRef(admin, t.bron_ref)
     if (dubbel) return dubbel.id
-  }
-  // Vóór de migratie (zonder bron_ref): toch maken, dan zonder terugverwijzing.
-  if (error && /bron_ref/.test(error.message ?? '')) {
+  } else if (error && /bron_ref/.test(error.message ?? '')) {
+    // Vóór de migratie (zonder bron_ref): toch maken, dan zonder terugverwijzing. Niet na een dubbel: ook die melding noemt bron_ref.
     const { bron_ref: _r, ...zonder } = rij
     void _r
     ;({ data, error } = await admin.from('ag_items').insert(zonder).select('id').single())
@@ -162,18 +165,18 @@ export async function zetAppToegewezen(admin: Admin, itemId: string, personen: s
     const r = await admin.from('ag_toegewezen').insert(bij.map((p) => ({ item_id: itemId, persoon_id: p })))
     if (r.error) throw new Error(r.error.message)
   }
-  if (af.length) await admin.from('ag_toegewezen').delete().eq('item_id', itemId).in('persoon_id', af)
-  await admin.from('ag_items').update({ eigenaar_id: ids[0] ?? null, in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', itemId)
+  if (af.length) gelukt(await admin.from('ag_toegewezen').delete().eq('item_id', itemId).in('persoon_id', af))
+  gelukt(await admin.from('ag_items').update({ eigenaar_id: ids[0] ?? null, in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', itemId))
 }
 
 /** Afvinken (status klaar). Al klaar = niets. */
 export async function sluitAppTaak(admin: Admin, itemId: string, door?: string | null): Promise<void> {
-  await admin.from('ag_items').update({ status: 'klaar', afgerond_op: nu(), afgerond_door: door ?? 'De app', in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', itemId).neq('status', 'klaar')
+  gelukt(await admin.from('ag_items').update({ status: 'klaar', afgerond_op: nu(), afgerond_door: door ?? 'De app', in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', itemId).neq('status', 'klaar'))
 }
 
 /** Terug open, ook waar de taak bij hoort. */
 export async function heropenAppTaak(admin: Admin, itemId: string): Promise<void> {
-  await admin.from('ag_items').update({ status: 'open', afgerond_op: null, afgerond_door: null, in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', itemId)
+  gelukt(await admin.from('ag_items').update({ status: 'open', afgerond_op: null, afgerond_door: null, in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', itemId))
   await heropenKoppeling(admin, itemId)
 }
 
@@ -220,12 +223,12 @@ export async function werkAppTaakBij(admin: Admin, itemId: string, v: Partial<Pi
   if (v.deadline !== undefined) patch.deadline_op = v.deadline ? deadlineVan(v.deadline) : null
   if (v.locatie !== undefined) patch.locatie = v.locatie
   if (v.meet_url !== undefined) patch.meet_url = v.meet_url
-  await admin.from('ag_items').update(patch).eq('id', itemId)
+  gelukt(await admin.from('ag_items').update(patch).eq('id', itemId))
 }
 
 /** Naar de prullenbak van de agenda (terug te zetten). */
 export async function verwijderAppTaak(admin: Admin, itemId: string, door?: string | null): Promise<void> {
-  await admin.from('ag_items').update({ verwijderd_op: nu(), verwijderd_door: door ?? 'De app', in_app_gewijzigd_op: nu() }).eq('id', itemId).is('verwijderd_op', null)
+  gelukt(await admin.from('ag_items').update({ verwijderd_op: nu(), verwijderd_door: door ?? 'De app', in_app_gewijzigd_op: nu() }).eq('id', itemId).is('verwijderd_op', null))
 }
 
 export type AppTaakStand = { id: string; klaar: boolean; weg: boolean; deadline: string | null; wie: { id: string; naam: string }[]; url: string }
@@ -239,6 +242,8 @@ export async function appTaakStanden(admin: Admin, ids: string[]): Promise<Map<s
     admin.from('ag_items').select('id, status, afgerond_op, verwijderd_op, deadline_op').in('id', uniek),
     admin.from('ag_toegewezen').select('item_id, ag_personen ( id, naam )').in('item_id', uniek),
   ])
+  // De stand komt ook op de rij bij het project: niet gelezen is niet "niemand staat erop".
+  stopBijLeesfout(items, toeg)
   const wie = new Map<string, { id: string; naam: string }[]>()
   for (const r of (toeg.data ?? []) as { item_id: string; ag_personen: { id: string; naam: string } | { id: string; naam: string }[] | null }[]) {
     const p = Array.isArray(r.ag_personen) ? r.ag_personen[0] : r.ag_personen

@@ -251,7 +251,9 @@ export async function meldWijzigingKlantboeking(admin: Admin, m: MeetingRij, ver
 export async function bestaatGoogleAfspraak(admin: Admin, m: MeetingRij): Promise<'ja' | 'nee' | 'onbekend'> {
   if (!m.agenda_id) return 'nee'
   try {
-    const { data } = await admin.from('sales_calendar_connections').select('calendar_id').eq('id', m.agenda_id).maybeSingle()
+    const { data, error } = await admin.from('sales_calendar_connections').select('calendar_id').eq('id', m.agenda_id).maybeSingle()
+    // Niet gelezen in welke agenda ze staat: 'onbekend', want in een andere kijken gaf 'nee' en dan gaat de meeting weg.
+    if (!m.google_calendar_id) stopBijLeesfout({ error })
     const ev = await haalMeetingEvent(m.agenda_id, m.google_calendar_id || (data?.calendar_id as string | null) || 'primary', googleEventId(m.id))
     return ev && !ev.geannuleerd ? 'ja' : 'nee'
   } catch (e) {
@@ -293,11 +295,15 @@ async function voegHerinneringToe(admin: Admin, rij: Record<string, unknown>): P
   return r
 }
 
-/** Lopende herinnering(en) intrekken: gepland of mislukt. Een verzending die net bezig is, laten we afwerken. */
+/**
+ * Lopende herinnering(en) intrekken: gepland of mislukt. Een verzending die net bezig is, laten we afwerken.
+ * Weigert de databank, dan een fout: de oude (met de vorige ontvangers) staat dan nog gepland.
+ */
 export async function trekHerinneringIn(admin: Admin, meetingId: string): Promise<void> {
-  await admin.from('klant_meeting_herinneringen')
+  const { error } = await admin.from('klant_meeting_herinneringen')
     .update({ status: 'geannuleerd', geannuleerd_op: nu(), updated_at: nu() })
     .eq('meeting_id', meetingId).in('status', ['gepland', 'mislukt'])
+  if (error) throw new Error(error.message)
 }
 
 /**
@@ -386,7 +392,8 @@ export async function verstuurHerinnering(admin: Admin, h: HerinneringRij): Prom
   if (r.afspraak_id) return verstuurAfspraakHerinnering(admin, r, zet)
   let m: MeetingRij | null = null
   try { if (r.meeting_id) m = await leesMeeting(admin, r.meeting_id) } catch (e) { return nietGelezen(zet, e) }
-  if (!m || m.status !== 'ingepland') {
+  // Geannuleerd, of de herinnering intussen uitgezet (intrekken kan toen mislukt zijn): niets versturen.
+  if (!m || m.status !== 'ingepland' || m.herinnering_aan === false) {
     await zet({ status: 'geannuleerd', geannuleerd_op: nu(), bezig_sinds: null })
     return 'overgeslagen'
   }
@@ -458,9 +465,9 @@ const MOMENT_MIN: Record<string, number> = { '24u': 24 * 60, '2u': 2 * 60 }
 /**
  * Herinnering van een verkoopafspraak (opnieuw) plannen na boeken, verplaatsen
  * of annuleren. Best-effort: werpt nooit, zodat een boeking hier nooit op
- * stukloopt. Al verstuurd voor dit startuur → niets opnieuw.
+ * stukloopt. Al verstuurd voor dit startuur → niets opnieuw. False = het lukte niet.
  */
-export async function afspraakHerinneringBijwerken(admin: Admin, afspraakId: string): Promise<void> {
+export async function afspraakHerinneringBijwerken(admin: Admin, afspraakId: string): Promise<boolean> {
   try {
     const a = await leesAfspraak(admin, afspraakId)
     const { data: lijst, error: lijstFout } = await admin.from('klant_meeting_herinneringen').select('*').eq('afspraak_id', afspraakId).order('created_at', { ascending: true })
@@ -469,29 +476,32 @@ export async function afspraakHerinneringBijwerken(admin: Admin, afspraakId: str
     const actief = rijen.filter((x) => ['gepland', 'mislukt'].includes(x.status))
     const intrekken = async () => {
       if (!actief.length) return
-      await admin.from('klant_meeting_herinneringen').update({ status: 'geannuleerd', geannuleerd_op: nu(), updated_at: nu() })
+      const { error } = await admin.from('klant_meeting_herinneringen').update({ status: 'geannuleerd', geannuleerd_op: nu(), updated_at: nu() })
         .eq('afspraak_id', afspraakId).in('status', ['gepland', 'mislukt'])
+      if (error) throw new Error(error.message)
     }
-    if (!a || a.status === 'cancelled' || !a.attendee_email) { await intrekken(); return }
+    if (!a || a.status === 'cancelled' || !a.attendee_email) { await intrekken(); return true }
     const start = new Date(a.starts_at).getTime()
     const voorDitUur = (x: HerinneringRij) => x.voor_start
       ? new Date(x.voor_start).getTime() === start
       : new Date(x.gepland_voor).getTime() + (MOMENT_MIN[x.moment] ?? 0) * 60000 === start
-    if (rijen.some((x) => (x.status === 'verzonden' || x.status === 'bezig') && voorDitUur(x))) { await intrekken(); return }
+    if (rijen.some((x) => (x.status === 'verzonden' || x.status === 'bezig') && voorDitUur(x))) { await intrekken(); return true }
     const ontvanger: Persoon = { naam: a.sales_leads?.sales_contacts?.name ?? null, email: a.attendee_email.toLowerCase() }
     const keuze = kiesHerinnering(a.starts_at)
     // Staat er al precies deze herinnering? Dan laten we ze ongemoeid.
     if (keuze && actief.length === 1 && actief[0].status === 'gepland' && new Date(actief[0].gepland_voor).getTime() === new Date(keuze.geplandVoor).getTime()
-      && actief[0].ontvangers?.[0]?.email === ontvanger.email) return
+      && actief[0].ontvangers?.[0]?.email === ontvanger.email) return true
     await intrekken()
-    if (!keuze) return
+    if (!keuze) return true
     const { error } = await voegHerinneringToe(admin, {
       afspraak_id: afspraakId, moment: keuze.moment, gepland_voor: keuze.geplandVoor, voor_start: new Date(a.starts_at).toISOString(),
       ontvangers: [ontvanger], status: 'gepland', verzend_sleutel: `ka-${randomUUID()}`,
     })
-    if (error && !/duplicate|unique|23505/i.test(error.message)) console.error('[meetings:afspraak-herinnering]', error.message)
+    if (error && !/duplicate|unique|23505/i.test(error.message)) throw new Error(error.message)
+    return true
   } catch (e) {
     console.error('[meetings:afspraak-herinnering]', e)
+    return false
   }
 }
 
@@ -611,7 +621,8 @@ export async function annuleer(admin: Admin, m: MeetingRij, door: string, genodi
   if (m.status !== 'geannuleerd') {
     m = await bewaar(admin, m.id, { status: 'geannuleerd', geannuleerd_op: nu(), geannuleerd_door: door })
   }
-  await trekHerinneringIn(admin, m.id)
+  // Lukt dit niet, dan gaat het annuleren gewoon door: een geannuleerde meeting krijgt bij het versturen geen herinnering meer.
+  await trekHerinneringIn(admin, m.id).catch((e) => console.error('[meetings:herinnering intrekken]', veiligeFout(e)))
   m = await annuleerGoogle(admin, m, genodigdenVerwittigen)
   return annuleerClickup(admin, m)
 }
@@ -624,7 +635,9 @@ export async function annuleerGoogle(admin: Admin, m: MeetingRij, genodigdenVerw
     // Ook zonder bewaarde agenda-id proberen: een onduidelijk afgelopen aanmaak kan er toch staan.
     let calendarId = m.google_calendar_id
     if (!calendarId) {
-      const { data } = await admin.from('sales_calendar_connections').select('calendar_id').eq('id', m.agenda_id).maybeSingle()
+      const { data, error } = await admin.from('sales_calendar_connections').select('calendar_id').eq('id', m.agenda_id).maybeSingle()
+      // Niet gelezen in welke agenda ze staat: niet in een andere zoeken en dan "geannuleerd" zeggen. Opnieuw proberen kan.
+      if (error) return bewaar(admin, m.id, { google_status: 'fout', google_fout: veiligeFout(error.message) })
       calendarId = (data?.calendar_id as string | null) || 'primary'
     }
     const eigen = viaApp(m)

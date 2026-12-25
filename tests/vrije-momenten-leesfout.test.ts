@@ -10,6 +10,7 @@ const laad = (Module as any)._load
 ;(Module as any)._load = function (naam: string, ...r: unknown[]) { const x = laad.call(this, naam, ...r); return naam === 'react' && !x.cache ? { ...x, cache: (f: unknown) => f } : x }
 const { berekenVrijeSlots, boekKlantmeeting, verplaatsKlantboeking, klantappMeeting, BoekingFout } = require('../lib/meetings/klantboeking-server') as typeof import('../lib/meetings/klantboeking-server')
 const { leesMeeting } = require('../lib/meetings/server') as typeof import('../lib/meetings/server')
+const { controleerConflicten } = require('../lib/meetings/kalender-server') as typeof import('../lib/meetings/kalender-server')
 const { afwezigheidInBereik } = require('../lib/team/medewerkers-server') as typeof import('../lib/team/medewerkers-server')
 const { shootsInBereik } = require('../lib/agenda/server') as typeof import('../lib/agenda/server')
 
@@ -80,6 +81,26 @@ test('hapert de nacontrole, dan blijft er geen boeking half staan: ze gaat gewoo
   const r = await mislukt('sales_calendar_connections', 1, () => boek(slots[2]), true)
   const m = (await leesMeeting(db, r.id))!
   assert.deepEqual([m.status, m.google_status, m.bevestiging_status], ['ingepland', 'ok', 'verzonden'])
+})
+
+test('dezelfde boeking nog eens (dubbele klik, time-out) terwijl de databank hapert: niet "moment niet meer vrij", de klant boekte anders een tweede', async () => {
+  const { slots } = await berekenVrijeSlots(db, { vers: true }), voor = tabellen.klant_meetings.length
+  const invoer = { aanvraag_sleutel: crypto.randomUUID(), naam: 'Ann', email: adres('ann'), start: slots[1] }
+  const zelfde = () => boekKlantmeeting(db, { ...invoer }, new Date(), klantapp)
+  const r = await zelfde()
+  await assert.rejects(mislukt('klant_meetings', 1, zelfde), is503)
+  assert.equal((await zelfde()).id, r.id)
+  assert.equal(tabellen.klant_meetings.length, voor + 1)
+})
+
+test('inplannen vanuit de kalender: een meeting of vast blok dat niet gelezen kon worden = overlap niet nagekeken, geen "niets in de weg"', async () => {
+  const { slots } = await berekenVrijeSlots(db, { vers: true })
+  const kijk = () => controleerConflicten(db, { agendaId: AGENDA, start: Date.parse(slots[6]), eind: Date.parse(slots[6]) + 1800e3 })
+  assert.deepEqual(await kijk(), { betrouwbaar: true, fout: null, lijst: [] })
+  for (const tabel of ['klant_meetings', 'ag_reeksen']) {
+    const c = await mislukt(tabel, 1, kijk)
+    assert.deepEqual([c.betrouwbaar, !!c.fout], [false, true], tabel)
+  }
 })
 
 test('verplaatsen met een gekozen teamlid: niet te lezen = later opnieuw, niet meer te kiezen = mag nog', async () => {

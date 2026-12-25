@@ -70,7 +70,9 @@ async function magMeetings(): Promise<boolean> {
 
 /** Personen op e-mail en op account (voor wie op een shoot staat of ze maakte). */
 async function personenKaart(admin: Admin): Promise<{ email: Map<string, string>; gebruiker: Map<string, string> }> {
-  const { data } = await admin.from('ag_personen').select('id, email, user_id')
+  const { data, error } = await admin.from('ag_personen').select('id, email, user_id')
+  // Zonder die lijst lijkt er niemand op een shoot te staan, en het shootvenster bewaart de hele lijst mensen.
+  if (error) throw new Error(error.message)
   const r = (data ?? []) as { id: string; email: string | null; user_id: string | null }[]
   return { email: new Map(r.filter((p) => p.email).map((p) => [p.email!.toLowerCase(), p.id])), gebruiker: new Map(r.filter((p) => p.user_id).map((p) => [p.user_id!, p.id])) }
 }
@@ -154,7 +156,8 @@ async function boom(c: Ctx) {
     },
     klantKleuren: vanMij(Object.fromEntries(((kleuren.data ?? []) as { client_id: string; kleur: string }[]).map((x) => [x.client_id, x.kleur]))),
     klantBedrijf: vanMij(klantBedrijf),
-    deelIkMet: ((delen.data ?? []) as { eigenaar_id: string; kijker_id: string }[]).filter((d) => d.eigenaar_id === k.persoonId).map((d) => d.kijker_id),
+    // Niet gelezen = null: het scherm bewaart telkens de hele lijst, dus dan valt er niets aan te passen.
+    deelIkMet: delen.error ? null : ((delen.data ?? []) as { eigenaar_id: string; kijker_id: string }[]).filter((d) => d.eigenaar_id === k.persoonId).map((d) => d.kijker_id),
     zieIkVan: ((delen.data ?? []) as { eigenaar_id: string; kijker_id: string }[]).filter((d) => d.kijker_id === k.persoonId).map((d) => d.eigenaar_id),
     // Nooit een token naar het scherm: enkel wie, welke fase en hoe ver.
     clickup: ((bronnen.data ?? []) as { id: string; sleutel: string; persoon_id: string | null; clickup_naam: string | null; actief: boolean; fase: string; volledig_op: string | null; laatste_sync_op: string | null; bezig_sinds: string | null; tellers: Record<string, number>; fout: string | null }[])
@@ -261,9 +264,10 @@ async function eenItem(admin: Admin, k: Kijker, id: string) {
     // Bij welke kaart in de Pipeline de taak hoort (enkel voor wie de Pipeline ziet en die kaart mag zien).
     magIk('opdrachten', 'bekijken').then(async (ja) => {
       if (!ja) return null
-      const kaart = await kaartVanItem(admin, id).catch(() => null)
+      const kaart = await kaartVanItem(admin, id)
       return kaart && (await magKaartZien(k.userId, kaart.id)) ? kaart : null
-    }).catch(() => null),
+      // Niet gelezen = het veld blijft weg: anders biedt het venster een nieuwe kaart aan voor een taak die er al een heeft.
+    }).catch(() => undefined),
   ])
   if (!data) throw new Error('Dit item bestaat niet meer.')
   const ouderId = (data as unknown as { parent_id?: string | null }).parent_id ?? null
@@ -606,9 +610,12 @@ async function itemActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     ])
     stopBijLeesfout(...gelezen)
     const [{ data: tw }, { data: subs }, bijl, { data: docs }] = gelezen
+    // Enkel wat je zelf mag zien: een privé subtaak of doc van een collega gaat niet mee in jouw kopie.
+    const mijnSubs = new Map((await metToegewezen(admin, (subs ?? []) as unknown as RuwItem[], z)).map((s) => [s.id, s.toegewezen]))
     const nieuwId = await voeg(kopieVan(o, { parent_id: o.parent_id ?? null }))
-    // Loopt het kopiëren halfweg mis, dan gaat de halve kopie naar de prullenbak en hoor je het.
-    const halveKopieWeg = (e: unknown) => admin.from('ag_items').update({ verwijderd_op: nu(), verwijderd_door: k.naam }).eq('id', nieuwId).then(() => { throw e })
+    // Loopt het kopiëren halfweg mis, dan gaat de halve kopie (met haar subtaken) naar de prullenbak en hoor je het.
+    const halveKopieWeg = (e: unknown): Promise<never> => Promise.all(['parent_id', 'id'].map((kol) =>
+      admin.from('ag_items').update({ verwijderd_op: nu(), verwijderd_door: k.naam }).eq(kol, nieuwId))).then(() => { throw e })
     const wie = ((tw ?? []) as { persoon_id: string }[]).map((x) => x.persoon_id)
     if (wie.length) await bewaard(admin.from('ag_toegewezen').insert(wie.map((p) => ({ item_id: nieuwId, persoon_id: p })))).catch(halveKopieWeg)
     // Bestanden en links: dezelfde bestanden in de opslag (weghalen haalt enkel de rij weg, nooit het bestand).
@@ -618,15 +625,11 @@ async function itemActie(c: Ctx, actie: string, b: Record<string, unknown>) {
       .map(({ clickup_parent_id: _p, ...d }) => ({ ...d, item_id: nieuwId, eigenaar_id: k.persoonId, bijgewerkt_door: k.naam }))
     if (nieuweDocs.length) await bewaard(admin.from('ag_docs').insert(nieuweDocs)).catch(halveKopieWeg)
     let subtaken = 0
-    // Enkel wat je zelf mag zien: een privé subtaak of doc van een collega gaat niet mee in jouw kopie.
-    const mijnSubs = new Set((await metToegewezen(admin, (subs ?? []) as unknown as RuwItem[], z)).map((s) => s.id))
     for (const sub of ((subs ?? []) as Record<string, unknown>[]).filter((s) => mijnSubs.has(s.id as string))) {
-      const id = await voeg(kopieVan(sub, { parent_id: nieuwId })).catch(() => null)
-      if (!id) continue
+      const id = await voeg(kopieVan(sub, { parent_id: nieuwId })).catch(halveKopieWeg)
       subtaken++
-      const { data: stw } = await admin.from('ag_toegewezen').select('persoon_id').eq('item_id', sub.id as string)
-      const sw = ((stw ?? []) as { persoon_id: string }[]).map((x) => x.persoon_id)
-      if (sw.length) await admin.from('ag_toegewezen').insert(sw.map((p) => ({ item_id: id, persoon_id: p })))
+      const sw = mijnSubs.get(sub.id as string) ?? []
+      if (sw.length) await bewaard(admin.from('ag_toegewezen').insert(sw.map((p) => ({ item_id: id, persoon_id: p })))).catch(halveKopieWeg)
     }
     return { ok: true, id: nieuwId, subtaken, bijlagen: bijlagen.length + nieuweDocs.length }
   }
@@ -832,10 +835,7 @@ async function docActie(c: Ctx, actie: string, b: Record<string, unknown>) {
       if (prive && !eigenaar) { eigenaar = k.persoonId; upd.eigenaar_id = eigenaar }
       let kijkers = 'kijkers' in b && Array.isArray(b.kijkers) ? [...new Set((b.kijkers as unknown[]).filter(isUuid))].slice(0, 50) : ((d.kijkers ?? []) as string[])
       if (prive && eigenaar !== k.persoonId && !kijkers.includes(k.persoonId)) kijkers = [...kijkers, k.persoonId]
-      if (kijkers.length) {
-        const { data: geldig } = await admin.from('ag_personen').select('id').in('id', kijkers)
-        kijkers = ((geldig ?? []) as { id: string }[]).map((x) => x.id)
-      }
+      kijkers = await geldigePersonen(admin, kijkers)
       upd.kijkers = kijkers.filter((x) => x !== eigenaar)
     }
     const { data, error } = await admin.from('ag_docs').update(upd).eq('id', d.id).select('updated_at').single()
@@ -963,7 +963,9 @@ async function mailActie(c: Ctx, actie: string, b: Record<string, unknown>) {
   if (!claim?.length) throw new Error('Dit voorstel werd al behandeld.')
   // Lukt het niet, dan staat het voorstel weer open: je kan gewoon opnieuw klikken.
   const terug = async (e: unknown) => {
-    await admin.from('ag_mail_voorstellen').update({ status: 'voorstel', beslist_door: null, beslist_op: null }).eq('id', v.id)
+    const { error } = await admin.from('ag_mail_voorstellen').update({ status: 'voorstel', beslist_door: null, beslist_op: null }).eq('id', v.id)
+    // Lukt dat ook niet, dan staat het op ingepland zonder meeting: opnieuw klikken kan dan niet meer.
+    if (error) throw new Error('De agenda is niet aangepast en de uitnodiging staat niet meer open. Zet de meeting zelf juist in de agenda.')
     throw e
   }
   let itemId: string | null = null
@@ -986,7 +988,9 @@ async function mailActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     itemId = data.id
     extra = await wijsNieuweToe(admin, data.id, toegewezen ?? [k.persoonId])
   }
-  await admin.from('ag_mail_voorstellen').update({ item_id: itemId }).eq('id', v.id)
+  // Zonder die verwijzing hoort een latere wijziging of annulering per mail voor de app niet bij deze meeting.
+  const { error: zonder } = await admin.from('ag_mail_voorstellen').update({ item_id: itemId }).eq('id', v.id)
+  if (zonder) extra = { waarschuwing: [extra.waarschuwing, 'De meeting staat in de agenda, maar een latere wijziging of annulering per mail herkent de app niet. Volg ze zelf op.'].filter(Boolean).join(' ') }
   return { ok: true, id: itemId, ...extra }
 }
 

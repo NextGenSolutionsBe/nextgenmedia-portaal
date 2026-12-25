@@ -6,6 +6,7 @@ import { keren, reeksItems, reeksItemId, blokIntervallen, type Reeks, type Blok 
 import type { Beschikbaarheid, Bezet } from './team'
 import type { Kijker, Zicht } from './server'
 import { persoonVanKoppeling } from './bezet-server'
+import { rijOfFout } from '@/lib/leesfout'
 
 type Admin = SupabaseClient
 
@@ -71,10 +72,11 @@ export async function eigenReeks(admin: Admin, k: Kijker, id: unknown, opts: { o
 /** Een keer van een herhalende taak wordt een gewoon item (afvinken of openen). Twee klikken = één item. */
 export async function keerAlsItem(admin: Admin, k: Kijker, r: Reeks, datum: string, klaar: boolean): Promise<string> {
   if (!keren(r, datum, datum).length) throw new Error('Op die dag valt de reeks niet.')
-  const { data: al } = await admin.from('ag_items').select('id').eq('reeks_id', r.id).eq('reeks_datum', datum).maybeSingle()
+  const al = rijOfFout<{ id: string } | null>(await admin.from('ag_items').select('id').eq('reeks_id', r.id).eq('reeks_datum', datum).maybeSingle())
   if (al) {
-    if (klaar) await admin.from('ag_items').update({ status: 'klaar', afgerond_op: new Date().toISOString(), afgerond_door: k.naam, in_app_gewijzigd_op: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', (al as { id: string }).id)
-    return (al as { id: string }).id
+    const { error } = klaar ? await admin.from('ag_items').update({ status: 'klaar', afgerond_op: new Date().toISOString(), afgerond_door: k.naam, in_app_gewijzigd_op: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', al.id) : { error: null }
+    if (error) throw new Error(error.message)
+    return al.id
   }
   const [i] = reeksItems(r, datum, datum)
   const nu = new Date().toISOString()
@@ -90,17 +92,19 @@ export async function keerAlsItem(admin: Admin, k: Kijker, r: Reeks, datum: stri
     throw new Error(error?.message ?? 'Bewaren mislukt')
   }
   const id = (data as { id: string }).id
-  const { data: geldig } = r.personen.length ? await admin.from('ag_personen').select('id').in('id', r.personen) : { data: [] }
+  const { data: geldig, error: leesFout } = r.personen.length ? await admin.from('ag_personen').select('id').in('id', r.personen) : { data: [], error: null }
   const ids = ((geldig ?? []) as { id: string }[]).map((p) => p.id)
   const zet = () => admin.from('ag_toegewezen').upsert(ids.map((p) => ({ item_id: id, persoon_id: p })), { onConflict: 'item_id,persoon_id', ignoreDuplicates: true })
-  if (ids.length && (await zet()).error && (await zet()).error) throw new Error('De taak is bewaard, maar wie erop staat niet. Zet de mensen er nog eens op.')
+  if (leesFout || (ids.length && (await zet()).error && (await zet()).error)) throw new Error('De taak is bewaard, maar wie erop staat niet. Zet de mensen er nog eens op.')
   return id
 }
 
 export { reeksItemId }
 
-export async function laadBeschikbaarheid(admin: Admin): Promise<Beschikbaarheid[]> {
+/** Niet te lezen = leeg (een achtergrond in de kalender), of een fout met `streng`: het formulier bewaart de hele week. */
+export async function laadBeschikbaarheid(admin: Admin, opties: { streng?: boolean } = {}): Promise<Beschikbaarheid[]> {
   const { data, error } = await admin.from('ag_beschikbaarheid').select('persoon_id, weekdag, van, tot')
+  if (error && opties.streng) throw new Error('De beschikbaarheid kon niet gelezen worden. Probeer het opnieuw.')
   if (error) return []
   return (data ?? []) as Beschikbaarheid[]
 }
@@ -109,21 +113,25 @@ export async function laadBeschikbaarheid(admin: Admin): Promise<Beschikbaarheid
 
 export const icalHash = (token: string) => createHash('sha256').update(token).digest('hex')
 
-/** Een nieuwe link (de oude van dezelfde soort wordt ingetrokken). Het token zelf bewaren we nooit. */
+/** Een nieuwe link (de oude van dezelfde soort wordt eerst ingetrokken; lukt dat niet, dan komt er geen nieuwe). Het token zelf bewaren we nooit. */
 export async function nieuweIcalLink(admin: Admin, persoonId: string, team: boolean): Promise<string> {
   const token = randomBytes(24).toString('base64url')
-  await admin.from('ag_ical_links').update({ ingetrokken_op: new Date().toISOString() }).eq('persoon_id', persoonId).eq('team', team).is('ingetrokken_op', null)
+  await trekIcalIn(admin, persoonId, team)
   const { error } = await admin.from('ag_ical_links').insert({ persoon_id: persoonId, team, token_hash: icalHash(token) })
   if (error) throw new Error(error.message)
   return token
 }
 
+/** De link werkt niet meer. Weigert de databank, dan een fout: ze werkt dan nog. */
 export async function trekIcalIn(admin: Admin, persoonId: string, team: boolean): Promise<void> {
-  await admin.from('ag_ical_links').update({ ingetrokken_op: new Date().toISOString() }).eq('persoon_id', persoonId).eq('team', team).is('ingetrokken_op', null)
+  const { error } = await admin.from('ag_ical_links').update({ ingetrokken_op: new Date().toISOString() }).eq('persoon_id', persoonId).eq('team', team).is('ingetrokken_op', null)
+  if (error) throw new Error(error.message)
 }
 
+/** De links die nu werken. Niet gelezen = een fout: wie er geen ziet, maakt een nieuwe, en dan werkt de vorige niet meer. */
 export async function icalLinksVan(admin: Admin, persoonId: string): Promise<{ team: boolean; created_at: string; laatst_gebruikt_op: string | null }[]> {
-  const { data } = await admin.from('ag_ical_links').select('team, created_at, laatst_gebruikt_op').eq('persoon_id', persoonId).is('ingetrokken_op', null)
+  const { data, error } = await admin.from('ag_ical_links').select('team, created_at, laatst_gebruikt_op').eq('persoon_id', persoonId).is('ingetrokken_op', null)
+  if (error) throw new Error('Je links konden niet gelezen worden. Probeer het opnieuw.')
   return (data ?? []) as { team: boolean; created_at: string; laatst_gebruikt_op: string | null }[]
 }
 

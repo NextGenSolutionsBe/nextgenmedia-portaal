@@ -244,6 +244,7 @@ export async function controleerConflicten(admin: Admin, opts: { agendaId: strin
     .map((i) => ({ titel: i.titel, start: i.start, eind: i.eind, bron: i.bron as string }))
   // Een vast blok (Sales, Focuswerk …) of herhalende afspraak is geen verbod intern, wel een waarschuwing met de reden.
   for (const b of d.blokken ?? []) if (Date.parse(b.start) < opts.eind && opts.start < Date.parse(b.eind)) lijst.push({ titel: b.titel, start: b.start, eind: b.eind, bron: 'blok' })
-  const fouten = [d.bronnen.google.fout, d.bronnen.clickup.fout].filter(Boolean) as string[]
-  return { betrouwbaar: fouten.length === 0, fout: fouten.length ? fouten.join(' ') : null, lijst }
+  // Ook een meeting of vast blok dat niet gelezen kon worden: dan weten we niet of er iets overlapt.
+  const fout = [d.bronnen.google.fout, d.bronnen.clickup.fout].filter(Boolean).join(' ') || d.beschikbaarheid.fout
+  return { betrouwbaar: !fout, fout, lijst }
 }

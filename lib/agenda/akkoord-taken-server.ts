@@ -228,7 +228,9 @@ export async function syncAkkoordTaken(admin: Admin, soorten: readonly AkkoordSo
   const telling: AkkoordTelling = { gemaakt: 0, bijgewerkt: 0, afgevinkt: 0, heropend: 0, mislukt: [] }
   // Uit te zetten zonder nieuwe versie: app_settings `akkoord_taken` = { "aan": false }. Zonder rij staat het aan.
   if (!opties.proef) {
-    const { data: inst } = await admin.from('app_settings').select('value').eq('key', 'akkoord_taken').maybeSingle()
+    const { data: inst, error } = await admin.from('app_settings').select('value').eq('key', 'akkoord_taken').maybeSingle()
+    // Kan de schakelaar niet gelezen worden, dan deze ronde niets: ze kan uit staan.
+    if (error) return { ...telling, mislukt: [...soorten] }
     if ((inst as { value?: { aan?: unknown } } | null)?.value?.aan === false) return telling
   }
   const vandaag = vandaagBrussel()

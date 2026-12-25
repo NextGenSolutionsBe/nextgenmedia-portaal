@@ -127,6 +127,19 @@ test('akkoorden: enkel de contracten waar alleen wij tekenen niet gelezen, of ni
   assert.equal(t.status, 'klaar')
 })
 
+test('akkoorden: kan de schakelaar niet gelezen worden, dan gebeurt er deze ronde niets (ze kan uit staan)', async () => {
+  const db = await volleWereld()
+  db.tabellen.app_settings.push({ key: 'akkoord_taken', value: { aan: false } })
+  let n = 0
+  db.fout = (t, s) => (t === 'app_settings' && s === 'select' && ++n === 1 ? FOUTEN[0] : undefined)
+  assert.deepEqual((await syncAkkoordTaken(db as never, ['bibliotheek'])).mislukt, ['bibliotheek'])
+  assert.deepEqual([n, db.tabellen.ag_items], [1, []])
+  db.fout = null
+  assert.deepEqual([(await syncAkkoordTaken(db as never, ['bibliotheek'])).mislukt, db.tabellen.ag_items], [[], []])
+  db.tabellen.app_settings.pop()
+  assert.equal((await syncAkkoordTaken(db as never, ['bibliotheek'])).gemaakt, 1)
+})
+
 test('een tabel die nog niet bestaat (vóór een migratie) telt als leeg, een andere fout nooit', async () => {
   assert.doesNotThrow(() => stopBijLeesfout({ error: null }, {}, { error: { message: 'relation "public.x" does not exist' } }, { error: { message: "Could not find the table 'public.x' in the schema cache" } }, { error: { message: "Could not find the 'y' column of 'x' in the schema cache" } }))
   for (const message of FOUTEN) assert.throws(() => stopBijLeesfout({ error: null }, { error: { message } }), { message })

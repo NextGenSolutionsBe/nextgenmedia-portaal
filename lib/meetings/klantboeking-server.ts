@@ -426,7 +426,9 @@ async function herhaalBoeking(admin: Admin, m: MeetingRij, invoer: BoekingInvoer
 export async function boekKlantmeeting(admin: Admin, invoer: BoekingInvoer & { aanvraag_sleutel?: unknown }, nu: Date = new Date(), klantapp?: Klantapp): Promise<BoekResultaat> {
   const sleutel = String(invoer.aanvraag_sleutel ?? '')
   if (!UUID.test(sleutel)) throw new BoekingFout('Ververs de pagina en probeer opnieuw.')
-  const { data: al } = await admin.from('klant_meetings').select('*').eq('aanvraag_sleutel', sleutel).maybeSingle()
+  const { data: al, error: alFout } = await admin.from('klant_meetings').select('*').eq('aanvraag_sleutel', sleutel).maybeSingle()
+  // Staat deze boeking er misschien al, dan is haar eigen moment "niet meer vrij" en boekt de klant een tweede.
+  if (alFout) throw new BoekingFout(NIET_BETROUWBAAR, 503, alFout.message)
   if (al) return herhaalBoeking(admin, al as MeetingRij, invoer, klantapp)
 
   const v = valideerBoeking(invoer, nu)
