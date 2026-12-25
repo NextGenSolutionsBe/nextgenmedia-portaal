@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { Bevestig } from '@/app/admin/instellingen/ui'
 import { createClient } from '@/lib/supabase/client'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import {
   STATUS, SCOPE_LABEL, OFFERTE_LABEL, antwoordRegels, timingTekst, vindType, SOORTEN, isSoort, soortLabel,
   type AanvraagSoort, type AanvraagStatus, type Scope, type OfferteStatus,
@@ -172,7 +173,7 @@ function DetailPaneel({ id, magAanpassen, magVerwijderen, onSluit, onVeranderd, 
     if (body.actie === 'scope' && 'scope' in body) v.scope = (body.scope as Scope | null) ?? null
     if (body.actie === 'scope' && 'notitie' in body) v.scope_notitie = String(body.notitie ?? '').trim() || null
     if (body.actie === 'toewijzen') { v.toegewezen_id = (body.personeel_id as string | null) || null; v.toegewezen_naam = d.team.find((t) => t.id === body.personeel_id)?.naam ?? null }
-    if (body.actie === 'planning') { v.planning_datum = (body.datum as string | null) || null; if (body.datum) v.status = 'ingepland' }
+    if (body.actie === 'planning' && 'datum' in body) { v.planning_datum = (body.datum as string | null) || null; if (body.datum) v.status = 'ingepland' }
     if (body.actie === 'notitie') v.interne_notitie = String(body.tekst ?? '').trim() || null
     if (Object.keys(v).length) setD({ ...d, aanvraag: { ...d.aanvraag, ...v } })
     setBezig(sleutel)
@@ -379,6 +380,10 @@ function Opvolging({ d, bezig, actie }: { d: Detail; bezig: string | null; actie
   const [planNotitie, setPlanNotitie] = useState(a.planning_notitie ?? '')
   const [notitie, setNotitie] = useState(a.interne_notitie ?? '')
   const kanPlannen = ['aanvaard', 'ingepland'].includes(a.status)
+  // De datum en de notitie van de planning gaan enkel mee als je ze hier zelf veranderde.
+  const plan = { datum: planDatum || null, notitie: planNotitie }
+  const begin = useRef(plan)
+  const planIn = async () => { if (await actie('p', { actie: 'planning', ...enkelGewijzigd(plan, begin.current) }, planDatum ? 'Ingepland.' : 'Planning gewist.')) begin.current = plan }
   return (
     <section className="space-y-3">
       <h3 className="text-[11px] font-bold text-gray-400">Opvolging (intern)</h3>
@@ -395,7 +400,7 @@ function Opvolging({ d, bezig, actie }: { d: Detail; bezig: string | null; actie
           <label className="block"><span className={LBL}>Datum</span><input type="date" className={INP} value={planDatum} disabled={!kanPlannen} onChange={(e) => setPlanDatum(e.target.value)} /></label>
           <label className="block"><span className={LBL}>Notitie</span><input className={INP} value={planNotitie} disabled={!kanPlannen} onChange={(e) => setPlanNotitie(e.target.value)} placeholder="Bv. shoot met Arthur, 2 uur" /></label>
         </div>
-        <button type="button" disabled={!!bezig || !kanPlannen} onClick={() => actie('p', { actie: 'planning', datum: planDatum || null, notitie: planNotitie }, planDatum ? 'Ingepland.' : 'Planning gewist.')} className="btn-secondary !py-1.5 text-xs"><CalendarDays className="h-3.5 w-3.5" />{planDatum ? 'Inplannen' : 'Planning wissen'}</button>
+        <button type="button" disabled={!!bezig || !kanPlannen} onClick={planIn} className="btn-secondary !py-1.5 text-xs"><CalendarDays className="h-3.5 w-3.5" />{planDatum ? 'Inplannen' : 'Planning wissen'}</button>
       </div>
       <label className="block"><span className={LBL}>Interne notitie (nooit zichtbaar voor de klant)</span><textarea rows={3} className={INP} value={notitie} onChange={(e) => setNotitie(e.target.value)} /></label>
       <button type="button" disabled={!!bezig || notitie === (a.interne_notitie ?? '')} onClick={() => actie('n', { actie: 'notitie', tekst: notitie }, 'Notitie bewaard.')} className="btn-secondary !py-1.5 text-xs"><Save className="h-3.5 w-3.5" />Notitie bewaren</button>

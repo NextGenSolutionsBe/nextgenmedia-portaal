@@ -393,10 +393,10 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
     deelnemers: agendaVelden ? deelnemersMetTeam(vrij, agendaVelden.team, wieVanOns, orgEmail, ontvangers) : vrij,
   }
   // Een bestaande meeting: enkel wat je hier veranderde gaat mee, anders verplaatst een nieuwe titel de meeting ook terug naar het
-  // uur van toen dit venster openging. Het moment (dag, uur, duur) en de plaats zijn telkens één geheel.
+  // uur van toen dit venster openging. Dag en uur horen samen, de plaats ook; de duur staat apart: langer maken verplaatst niets.
   const velden = {
-    titel, beschrijving, herinnering_aan: herinnering, klant_ontvangers: ontvangers, deelnemers: invoer.deelnemers,
-    moment: { dag: datum, uur: tijd, duur_minuten: duur, tijdzone }, plaats: { vorm, locatie: invoer.locatie, met_meet: invoer.met_meet },
+    titel, beschrijving, herinnering_aan: herinnering, klant_ontvangers: ontvangers, deelnemers: invoer.deelnemers, duur_minuten: duur,
+    moment: { dag: datum, uur: tijd, tijdzone }, plaats: { vorm, locatie: invoer.locatie, met_meet: invoer.met_meet },
     client_id: clientId || null, project_id: projectId || null, meeting_soort: clientId && sparren ? 'sparren' : null, ag_lijst_id: agLijst,
   }
   const begin = useRef(velden)

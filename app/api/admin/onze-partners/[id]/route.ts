@@ -3,10 +3,10 @@ import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import { valideerPartner } from '@/lib/partners'
 import { publiekeUrl } from '@/lib/marketing-media'
 import { verwijderMarketingBestand } from '@/lib/marketing-server'
-import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,15 +16,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!(await magIk('onze_partners', 'aanpassen'))) return NextResponse.json({ error: 'Je mag partners niet aanpassen.' }, { status: 403 })
     const { id } = await params
     const admin = createAdminSupabaseClient()
-    const { data: oud, error: oudFout } = await admin.from('onze_partners').select('*').eq('id', id).maybeSingle()
-    nietTeLezen(oudFout)
+    const oud = rijOfFout(await admin.from('onze_partners').select('*').eq('id', id).maybeSingle())
     if (!oud) return NextResponse.json({ error: 'Partner niet gevonden.' }, { status: 404 })
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
     let patch: Record<string, unknown>
-    if ('naam' in b) {
-      const v = valideerPartner(b)
+    if (Object.keys(b).some((k) => k !== 'zichtbaar' && k !== 'volgorde')) {
+      // Nagekeken samen met wat er bewaard is; enkel wat meekomt verandert (het logo en Verborgen van een collega blijven).
+      const v = valideerPartner({ ...oud, ...b })
       if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 })
-      patch = v.waarde
+      patch = Object.fromEntries(Object.entries(v.waarde).filter(([k]) => k in b))
     } else {
       patch = {}
       if (typeof b.zichtbaar === 'boolean') patch.zichtbaar = b.zichtbaar

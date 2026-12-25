@@ -50,9 +50,9 @@ export function Reeksen({ data, maand, doe, vandaag, onDag }: { data: CpData; ma
 
   const bewaar = async (nieuw: FasePlan, vorig: FasePlan, melding: string) => {
     setPlan(nieuw)
-    // Enkel de dagen die veranderen: een dag die een collega intussen aanpaste, blijft zo.
-    const dagen = enkelGewijzigd(planNaarDagen(maand, nieuw), planNaarDagen(maand, vorig))
-    const r = Object.keys(dagen).length ? await doe('reeksen.opslaan', { maand, dagen }, { stil: true }) : true
+    // Enkel de dagen die veranderen, met wat er stond: een dag of een fase die een collega intussen aanpaste, blijft zo.
+    const gezien = planNaarDagen(maand, vorig), dagen = enkelGewijzigd(planNaarDagen(maand, nieuw), gezien)
+    const r = Object.keys(dagen).length ? await doe('reeksen.opslaan', { maand, dagen, gezien }, { stil: true }) : true
     if (!r) { setPlan(vorig); return }
     toast.success(melding, { action: { label: 'Ongedaan maken', onClick: () => { bewaar(vorig, nieuw, 'Teruggezet.') } } })
   }

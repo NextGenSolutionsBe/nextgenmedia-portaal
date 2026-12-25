@@ -15,7 +15,7 @@ import { samenIds, samenLijst, samenObject } from '../lib/samen-wijzigen'
 
 const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const adres = (naam: string) => [naam, 'voorbeeld.test'].join('@')
-const [IK, COLLEGA, DERDE, KLANT, FORM, LINK, MEETING] = [1, 2, 3, 20, 30, 31, 40].map(U), h = React.createElement as any
+const [IK, COLLEGA, DERDE, KLANT, FORM, LINK, MEETING, AANVRAAG, PARTNER] = [1, 2, 3, 20, 30, 31, 40, 70, 80].map(U), h = React.createElement as any
 const ik = { id: IK, email: adres('ik'), naam: 'Ik', isAdmin: true, persoonId: IK }
 const leeg = () => null, niets = () => {}
 let db: ReturnType<typeof nepDatabank>
@@ -30,6 +30,10 @@ Object.assign(globalThis, {
   window: { ...luister, matchMedia: () => ({ matches: false, ...luister }), location: { origin: 'https://app.test', href: 'https://app.test/x' }, history: { replaceState: niets } },
 })
 const meeting = () => ({ ...db.tabellen.klant_meetings[0] })
+/** De knop Ongedaan maken in de laatste melding. */
+let ongedaan: () => void = niets
+const { toast } = nep.sonner as any, meld = toast.success
+toast.success = (t: string, o?: any) => { meld(t); ongedaan = o?.action?.onClick ?? niets }
 Object.assign(nep, {
   'server-only': {}, 'next/dynamic': { __esModule: true, default: () => leeg }, '@vercel/functions': { waitUntil: niets },
   '@/lib/supabase/server': { createAdminSupabaseClient: () => db, requireStaff: async () => ik, requireAdmin: async () => ik, getSessionUser: async () => ik },
@@ -84,15 +88,29 @@ const { ReeksFormulier } = require('../app/admin/agenda/reeks') as typeof import
 const { ShootVenster } = require('../app/admin/agenda/shoot-venster') as typeof import('../app/admin/agenda/shoot-venster')
 const { zetShootTeam } = require('../lib/shoots/server') as typeof import('../lib/shoots/server')
 const templates = require('../app/api/admin/email/templates/route') as typeof import('../app/api/admin/email/templates/route')
+const { FASE_LABEL } = require('../lib/contentplanning/model') as typeof import('../lib/contentplanning/model')
+const { Reeksen } = require('../app/admin/contentplanning/reeksen') as typeof import('../app/admin/contentplanning/reeksen')
+const { ShootBriefings } = require('../components/admin/shoot-briefings') as typeof import('../components/admin/shoot-briefings')
+const { AanvragenAdmin } = require('../app/admin/aanvragen/aanvragen-admin') as typeof import('../app/admin/aanvragen/aanvragen-admin')
+const { teamActie } = require('../lib/aanvragen/server') as typeof import('../lib/aanvragen/server')
+const { PartnersAdmin } = require('../app/admin/onze-partners/partners-admin') as typeof import('../app/admin/onze-partners/partners-admin')
+const partners = require('../app/api/admin/onze-partners/route') as typeof import('../app/api/admin/onze-partners/route')
+const partner = require('../app/api/admin/onze-partners/[id]/route') as typeof import('../app/api/admin/onze-partners/[id]/route')
 
 /** De echte route achter een adres: zonder gegevens lezen, anders bewaren. */
 const ROUTES: Record<string, { lees?: any; bewaar: any; id?: string }> = {
   '/api/admin/blogs': { bewaar: blogsTeam.PATCH }, '/api/portal/blogs': { bewaar: blogsKlant.PATCH }, '/api/admin/blog-accounts': { lees: blogprojecten.GET, bewaar: blogprojecten.PATCH }, '/api/admin/contentplanning': { bewaar: planning.POST },
   [`/api/admin/formulieren/${FORM}`]: { lees: formulier.GET, bewaar: formulier.PATCH, id: FORM }, [`/api/admin/formulieren/${FORM}/links`]: { bewaar: formulierLinks.PATCH, id: FORM },
   [`/api/admin/meetings/${MEETING}`]: { bewaar: meetingen.PATCH, id: MEETING }, '/api/admin/agenda/team': { lees: team.GET, bewaar: team.POST },
-  '/api/admin/sales/availability': { lees: werkuren.GET, bewaar: werkuren.POST }, '/api/admin/social-content/klant': { lees: socialKlant.GET, bewaar: socialKlant.POST }, '/api/admin/month-planning': { lees: maandplanning.GET, bewaar: maandplanning.PUT },
+  '/api/admin/sales/availability': { lees: werkuren.GET, bewaar: werkuren.POST }, '/api/admin/social-content/klant': { lees: socialKlant.GET, bewaar: socialKlant.POST }, '/api/admin/month-planning': { lees: async () => Response.json({ overrides: db.tabellen.month_planning_overrides }), bewaar: maandplanning.PUT }, // lezen zonder periode: gte en lte kent de nagebootste databank niet
   '/api/admin/email/templates': { lees: templates.GET, bewaar: async (r: NextRequest) => ((await r.clone().json()).id ? templates.PATCH(r) : templates.POST(r)) },
   '/api/admin/agenda': { bewaar: async (r: NextRequest) => { const b = await r.json(); return Response.json(await zetShootTeam(db as never, b.id, b.toegewezen, 'Ik', b.gezien)) } },
+  '/api/admin/aanvragen': { lees: async () => Response.json({ aanvragen: db.tabellen.klant_aanvragen }), bewaar: niets },
+  [`/api/admin/aanvragen/${AANVRAAG}`]: {
+    lees: async () => Response.json({ aanvraag: { ...db.tabellen.klant_aanvragen[0], klant: 'Klant A' }, bestanden: [], offerte_link: null, context: { diensten: [], contracten: [], binnen_scope_deze_maand: 0 }, team: [] }),
+    bewaar: async (r: NextRequest) => Response.json({ aanvraag: await teamActie(db as never, { ...db.tabellen.klant_aanvragen[0] } as never, await r.json(), 'Ik') }),
+  },
+  '/api/admin/onze-partners': { lees: partners.GET, bewaar: partners.POST }, [`/api/admin/onze-partners/${PARTNER}`]: { bewaar: partner.PATCH, id: PARTNER },
 }
 async function stuur(url: string, body?: unknown) {
   const route = ROUTES[url.split('?')[0]], doe = body ? route?.bewaar : route?.lees, id = { id: route?.id }
@@ -101,7 +119,7 @@ async function stuur(url: string, body?: unknown) {
   const j = await r.json()
   return r.ok ? j : new Error(j.error)
 }
-beforeEach(() => { meldingen.length = vragen.length = website.length = google.length = datums.length = 0; siteStuk = false; server.antwoord = ({ url, body }) => stuur(url, body) })
+beforeEach(() => { meldingen.length = vragen.length = website.length = google.length = datums.length = 0; siteStuk = false; server.zoek = ''; server.antwoord = ({ url, body }) => stuur(url, body) })
 
 test('samenvoegen: enkel wat jij toevoegde, aanpaste of weghaalde komt bovenop wat er nu staat', () => {
   assert.deepEqual(samenIds(['a', 'c'], ['a', 'b'], ['b', 'd']), ['c', 'd'])
@@ -221,6 +239,49 @@ test('Planning Media: fiche, extra taken en instellingen van een klant door twee
   assert.deepEqual([inst().aanpassing_werkdagen, inst().vaste_naam, inst().onderdelen.at(-1)?.label, inst().onderdelen.length], [4, 'Nieuwe naam', 'Podcast', nu.onderdelen.length + 1])
 })
 
+test('Planning Media, Instellingen: een link van een collega blijft als je zelf een link aanpast of weghaalt', async () => {
+  const link = (label: string, url = 'https://n.test') => ({ label, url }), inst = () => leesCp(db.tabellen.app_settings[0].value), labels = () => inst().routine_links.map((l) => l.label)
+  db = nepDatabank({ app_settings: [{ key: 'contentplanning', value: { ...leesCp({}), routine_links: [link('Notion'), link('Notion team'), link('Metricool', 'https://m.test')] } }] })
+  const doe = async (actie: string, body: object = {}) => { const r = await stuur('/api/admin/contentplanning', { actie, ...body }); assert.ok(!(r instanceof Error), String(r)); return r }
+  const paneel = await open(h(InstellingenPaneel, { data: { instellingen: inst(), batches: [], mensen: [] }, doe, onSluit: niets }))
+  db.tabellen.app_settings[0].value = { ...inst(), routine_links: [...inst().routine_links, link('Drive', 'https://d.test')] }
+  await paneel.klik(inst().vaste_naam); await paneel.typ('Links', 'Notities'); await paneel.klik('Bewaren')
+  assert.deepEqual(labels(), ['Notities', 'Notion team', 'Metricool', 'Drive'])
+  await paneel.klik('Link verwijderen'); await paneel.klik('Bewaren')
+  assert.deepEqual(labels(), ['Notion team', 'Metricool', 'Drive'])
+})
+
+test('Reeksen: een fase die een collega intussen op dezelfde dag zette of weghaalde, blijft zo, ook bij Ongedaan maken', async () => {
+  const dag = '2027-02-05', knop = `${FASE_LABEL.shoots}: begin een dag vroeger`
+  const zet = (...fases: string[]) => { db.tabellen.month_planning_overrides = fases.length ? [{ plan_date: dag, categories: fases }] : [] }, nu = () => db.tabellen.month_planning_overrides[0]?.categories
+  const doe = async (actie: string, body: object = {}) => { const r = await stuur('/api/admin/contentplanning', { actie, ...body }); return r instanceof Error ? null : r }
+  const scherm = (...fases: string[]) => open(h(Reeksen, { data: { kan: { beheren: true }, instellingen: leesCp({}), faseAanpassingen: fases.length ? { [dag]: fases } : {} }, maand: '2027-02', doe, vandaag: '2027-02-01', onDag: niets }))
+  db = nepDatabank({ month_planning_overrides: [] })
+  const wij = await scherm()
+  zet('intakes', 'edit')
+  await wij.klik(knop)
+  assert.deepEqual(nu(), ['intakes', 'shoots', 'edit'])
+  ongedaan(); await wij.rust()
+  assert.deepEqual(nu(), ['intakes', 'edit'])
+  zet('edit')
+  await wij.klik(knop)
+  assert.deepEqual(nu(), ['shoots', 'edit'])
+  // Zette een collega de maand intussen terug naar de standaard, dan komt de oude aanpassing niet terug.
+  const opnieuw = await scherm('intakes', 'edit')
+  zet()
+  await opnieuw.klik(knop)
+  assert.deepEqual(nu(), ['intakes', 'shoots'])
+  // Is niet te lezen wat er nu staat, dan bewaart de app niets.
+  db.schrijf.length = 0; db.fout = (t, soort) => (t === 'month_planning_overrides' && soort === 'select' ? 'storing' : undefined)
+  const storing = await scherm()
+  await storing.klik(knop)
+  assert.deepEqual([nu(), db.schrijf, storing.tekst().includes('vr 5 \u2013')], [['intakes', 'shoots'], [], false])
+  // Een pagina die nog van vroeger openstaat zegt niet wat ze toonde: dan geldt wat ze stuurt.
+  db.fout = null
+  await stuur('/api/admin/contentplanning', { actie: 'reeksen.opslaan', maand: '2027-02', dagen: { [dag]: ['edit'] } })
+  assert.deepEqual(nu(), ['edit'])
+})
+
 test('Maandplanning: een fase die een collega op dezelfde dag zette of weghaalde, blijft zo', async () => {
   const dag = vandaagBE(), cel = () => scherm.velden().find((v) => v.props.draggable && v.tekst.startsWith(String(Number(dag.slice(8)))) && v.props.onClick)!
   db = nepDatabank({ month_planning_overrides: [{ plan_date: dag, categories: ['intakes', 'edit'] }] })
@@ -297,10 +358,15 @@ test('meeting: een nieuwe titel zet het uur van een collega niet terug en haalt 
   Object.assign(m, { starts_at: '2099-01-05T13:00:00.000Z', ends_at: '2099-01-05T13:45:00.000Z', klant_ontvangers: [gast('An'), gast('Piet')] })
   await venster.typ('Titel', 'Kwartaaloverleg'); await venster.klik('Nakijken'); await venster.klik('Bevestigen en bijwerken')
   assert.deepEqual([m.titel, m.starts_at, m.ends_at, m.klant_ontvangers.map((p: Rij) => p.naam), google], ['Kwartaaloverleg', '2099-01-05T13:00:00.000Z', '2099-01-05T13:45:00.000Z', ['An', 'Piet'], ['gewijzigd']])
-  // Zelf een ander uur kiezen verplaatst wel: dag, uur en duur gaan samen mee.
+  // Zelf een ander uur kiezen verplaatst wel, met de duur die er nu staat.
   const opnieuw = await open(h(PlanVenster, { opties, bestaand: meeting(), onSluit: niets, onKlaar: niets }))
   await opnieuw.typ('Starttijd', '16:00'); await opnieuw.klik('Nakijken'); await opnieuw.klik('Bevestigen en bijwerken')
   assert.deepEqual([m.starts_at, m.ends_at, google], ['2099-01-05T15:00:00.000Z', '2099-01-05T15:45:00.000Z', ['gewijzigd', 'verplaatst']])
+  // Enkel langer maken: de meeting blijft op de dag en het uur waar een collega ze intussen zette.
+  const langer = await open(h(PlanVenster, { opties, bestaand: meeting(), onSluit: niets, onKlaar: niets }))
+  Object.assign(m, { starts_at: '2099-01-06T13:00:00.000Z', ends_at: '2099-01-06T13:45:00.000Z' })
+  await langer.typ('Duur', '60'); await langer.klik('Nakijken'); await langer.klik('Bevestigen en bijwerken')
+  assert.deepEqual([m.starts_at, m.ends_at], ['2099-01-06T13:00:00.000Z', '2099-01-06T14:00:00.000Z'])
 })
 
 test('beschikbaarheid in Calendar: een vrije dag en de uren van een collega blijven als je enkel een regel aanpast', async () => {
@@ -311,6 +377,27 @@ test('beschikbaarheid in Calendar: een vrije dag en de uren van een collega blij
   t.sales_availability_exceptions.push({ id: 'e1', ...van, date: '2027-01-04', closed: true })
   await paneel.typ('Buffer ná (min)', '15'); await paneel.klik('Opslaan')
   assert.deepEqual([t.sales_clients[0].buffer_after_min, t.sales_clients[0].max_per_day, t.sales_availability_rules.map((r) => r.end_time), t.sales_availability_exceptions.length], [15, 4, ['12:00:00'], 1])
+})
+
+test('beschikbaarheid in Calendar: een eigen blok en een eigen vrije dag laten die van een collega staan', async () => {
+  const van = { sales_client_id: U(9), calendar_id: null }, vrij = (date: string) => ({ id: date, ...van, date, closed: true, start_time: null, end_time: null, note: null })
+  const blok = (id: string, weekday: number, start_time: string, end_time: string) => ({ id, ...van, weekday, start_time, end_time }), t = () => db.tabellen
+  const uren = () => t().sales_availability_rules.map((r) => `${r.weekday} ${r.start_time.slice(0, 5)}-${r.end_time.slice(0, 5)}`).sort(), dagen = () => t().sales_availability_exceptions.map((e) => e.date).sort()
+  db = nepDatabank({ sales_clients: [{ id: U(9) }], sales_availability_rules: [blok('r1', 0, '08:00:00', '08:30:00'), blok('r2', 1, '09:00:00', '17:00:00')], sales_availability_exceptions: [vrij('2099-01-05')], sales_calendar_connections: [] })
+  const paneel = await open(h(AvailabilityPanel, { onClose: niets, onSaved: niets }))
+  // Een collega kort dinsdag in, haalt een vrije dag weg en zet er een andere bij; jij zet een blok op maandag en vandaag dicht.
+  t().sales_availability_rules[1].end_time = '12:00:00'; t().sales_availability_exceptions = [vrij('2099-01-12')]
+  await paneel.klik('blok toevoegen'); await paneel.klik('uitzondering toevoegen')
+  // Hapert de databank bij het bewaren, dan raakt niemand een dag kwijt en bewaart een nieuwe klik alsnog alles.
+  db.fout = (tabel, soort) => (tabel === 'sales_availability_exceptions' && soort === 'insert' ? 'storing' : undefined)
+  await paneel.klik('Opslaan')
+  assert.deepEqual([dagen(), meldingen.splice(0)], [['2099-01-12'], ['fout: Uitzonderingen opslaan mislukt. Probeer het opnieuw.']])
+  db.fout = null
+  await paneel.klik('Opslaan')
+  assert.deepEqual([uren(), dagen(), meldingen], [['0 08:00-08:30', '0 09:00-17:00', '1 09:00-12:00'], [vandaagBE(), '2099-01-12'], ['Beschikbaarheid opgeslagen.']])
+  // Een venster dat nog van vroeger openstaat zegt niet wat het toonde: dan geldt wat het stuurt.
+  await stuur('/api/admin/sales/availability', { calendarId: null, rules: [], exceptions: [] })
+  assert.deepEqual([uren(), dagen()], [[], []])
 })
 
 const boom = { ik: IK, isAdmin: true, shootAanpassen: true, personen: [[IK, 'Ik'], [COLLEGA, 'Collega'], [DERDE, 'Derde']].map(([id, naam]) => ({ id, naam, email: adres(naam.toLowerCase()), actief: true })), zaakvoerders: [IK, COLLEGA, DERDE], klanten: [], lijsten: [], mappen: [], spaces: [] }
@@ -335,12 +422,77 @@ test('agenda: werkuren per dag, en een reeks houdt haar kleur en wat een collega
   assert.deepEqual([reeks.titel, reeks.van, reeks.tot, reeks.kleur, reeks.uitzonderingen], ['Focus in stilte', '09:00', '12:00', '#123456', ['2027-01-11']])
 })
 
+const op = (naam: string) => ({ id: naam, naam, rol: '', email: adres(naam.toLowerCase()), telefoon: '' })
+
 test('shoot: wie een collega er intussen bij zette, blijft erop', async () => {
-  const op = (naam: string) => ({ id: naam, naam, rol: '', email: adres(naam.toLowerCase()), telefoon: '' })
   db = nepDatabank({ shoot_briefings: [{ id: U(50), status: 'gepland', versie: 1, betrokkenen: [op('Klant'), op('Ik')], wie_gekozen_op: '2026-12-01T10:00:00Z' }], ag_personen: boom.personen, personeel: [] })
   const shoot = db.tabellen.shoot_briefings[0]
   const venster = await open(h(ShootVenster, { boom, item: { id: U(50), titel: 'Shoot', toegewezen: [IK], lijst_id: null, status: 'open', heel_dag: true, eind_op: null }, onSluit: niets, onKlaar: niets, onVeranderd: niets }))
   shoot.betrokkenen = [...shoot.betrokkenen, op('Collega')]
   await venster.klik('Derde')
   assert.deepEqual([shoot.betrokkenen.map((b: Rij) => b.naam), shoot.versie], [['Klant', 'Ik', 'Collega', 'Derde'], 2])
+})
+
+test('shoot waar nog niemand gekozen werd: de maker telt mee, en wie een collega weghaalde komt niet terug', async () => {
+  db = nepDatabank({ shoot_briefings: [{ id: U(50), status: 'gepland', versie: 1, betrokkenen: [op('Klant'), op('Collega')], wie_gekozen_op: null, created_by: U(91) }], ag_personen: boom.personen.map((p, i) => ({ ...p, user_id: U(91 + i) })), personeel: [] })
+  const shoot = db.tabellen.shoot_briefings[0]
+  const venster = await open(h(ShootVenster, { boom, item: { id: U(50), titel: 'Shoot', toegewezen: [COLLEGA, IK], lijst_id: null, status: 'open', heel_dag: true, eind_op: null }, onSluit: niets, onKlaar: niets, onVeranderd: niets }))
+  shoot.betrokkenen = [op('Klant')]
+  await venster.klik('Derde')
+  assert.deepEqual(shoot.betrokkenen.map((b: Rij) => b.naam), ['Klant', 'Ik', 'Derde'])
+})
+
+test('idee bij een shoot: weigert de server een notitie, dan blijft het veld staan met wat je typte', async () => {
+  const idee = { id: U(52), title: 'Idee', description: null, attachment_url: null, status: 'new', admin_note: 'Oude notitie', created_at: '2026-12-01T10:00:00Z' }
+  server.antwoord = ({ url, body }) => (body ? new Error('Opslaan mislukt') : { shoots: [{ id: U(50), shoot_date: null, start_time: null, end_time: null, location: null, briefing: null }], feedback: [], ideas: url.includes('shoot-ideas') ? [idee] : [] })
+  const scherm = await open(h(ShootBriefings, { clientId: KLANT })), notitie = () => scherm.velden().find((v) => v.props.placeholder?.startsWith('Interne notitie'))!
+  notitie().props.onBlur({ target: { value: 'Een lange zin' } }); await scherm.rust()
+  // Het veld houdt zelf wat er getypt staat. Een sleutel die mee verandert met de notitie zou het opnieuw opbouwen, met de oude tekst.
+  assert.deepEqual([vragen.at(-1)?.body.admin_note, meldingen, 'key' in notitie().props], ['Een lange zin', ['fout: Opslaan mislukt'], false])
+})
+
+test('aanvraag: een andere notitie of datum bij Intern inplannen laat staan wat een collega intussen koos', async (t) => {
+  // Hier hertekent telkens alles; in de browser enkel het paneel zelf. Met een nieuwe onSluit laadt het paneel opnieuw, dus krijgt het hier een vaste.
+  const R = require('react'), maak = R.createElement
+  R.createElement = (soort: any, props: any, ...rest: any[]) => maak(soort, soort?.name === 'DetailPaneel' ? { ...props, onSluit: niets } : props, ...rest)
+  t.after(() => { R.createElement = maak })
+  db = nepDatabank({ klant_aanvragen: [{ id: AANVRAAG, client_id: KLANT, soort: 'dienst', type: 'shoot', type_label: 'Contentshoot', wat: 'Een shoot', status: 'ingepland', planning_datum: '2099-01-10', planning_notitie: 'Oud', antwoorden: {}, voorkeursdagen: [], tijdstippen: [], created_at: '2026-12-01T10:00:00Z' }] })
+  const a = db.tabellen.klant_aanvragen[0], nu = () => [a.planning_datum, a.planning_notitie, a.status], paneel = () => open(h(AanvragenAdmin, { magAanpassen: true }))
+  server.zoek = `aanvraag=${AANVRAAG}`
+  const scherm = await paneel()
+  a.planning_datum = '2099-01-12'
+  await scherm.typ('Notitie', 'Met Arthur'); await scherm.klik('Inplannen')
+  assert.deepEqual(nu(), ['2099-01-12', 'Met Arthur', 'ingepland'])
+  a.planning_notitie = 'Van een collega'
+  await scherm.typ('Datum', '2099-02-01'); await scherm.klik('Inplannen')
+  assert.deepEqual(nu(), ['2099-02-01', 'Van een collega', 'ingepland'])
+  // Lukte het bewaren niet, dan gaat dezelfde wijziging bij een nieuwe klik gewoon weer mee.
+  db.fout = (_, soort) => (soort === 'update' ? 'storing' : undefined)
+  await scherm.typ('Datum', ''); await scherm.klik('Planning wissen')
+  db.fout = null
+  await scherm.klik('Planning wissen')
+  assert.deepEqual([nu(), meldingen], [[null, 'Van een collega', 'aanvaard'], ['Ingepland.', 'Ingepland.', 'fout: storing', 'Planning gewist.']])
+  // Staat er nog een datum van vroeger, dan plant Inplannen die in, ook als je zelf niets veranderde.
+  a.planning_datum = '2099-03-01'
+  await (await paneel()).klik('Inplannen')
+  assert.deepEqual([nu(), meldingen.at(-1)], [['2099-03-01', 'Van een collega', 'ingepland'], 'Ingepland.'])
+})
+
+test('onze partners: een andere tekst laat het nieuwe logo en Verborgen van een collega staan', async () => {
+  const logo = (n: number) => `partners/2026-12/${U(n)}.png`, weg: string[] = []
+  db = Object.assign(nepDatabank({ onze_partners: [{ id: PARTNER, naam: 'Partner A', korte_uitleg: 'Oud', logo_pad: logo(1), website: 'https://a.test/', volgorde: 1, zichtbaar: true }] }), { storage: { from: () => ({ remove: async (p: string[]) => { weg.push(...p) } }) } })
+  const p = db.tabellen.onze_partners[0], scherm = await open(h(PartnersAdmin, { magAanpassen: true }))
+  await scherm.klik('Bewerken')
+  Object.assign(p, { logo_pad: logo(2), zichtbaar: false })
+  await scherm.typ('Korte uitleg', 'Nieuw'); await scherm.klik('Bewaren')
+  assert.deepEqual([p.naam, p.korte_uitleg, p.website, p.logo_pad, p.zichtbaar, weg], ['Partner A', 'Nieuw', 'https://a.test/', logo(2), false, []])
+  // Zelf het logo weghalen haalt ook het bestand weg; niets veranderd geeft geen fout.
+  await scherm.klik('Bewerken'); await scherm.klik('Logo weghalen'); await scherm.klik('Bewaren')
+  assert.deepEqual([p.logo_pad, p.korte_uitleg, weg], [null, 'Nieuw', [logo(2)]])
+  await scherm.klik('Bewerken'); await scherm.klik('Bewaren')
+  await scherm.klik('Bewerken'); await scherm.typ('Naam *', ''); await scherm.klik('Bewaren')
+  assert.deepEqual([p.naam, meldingen], ['Partner A', [...Array(3).fill('Partner bijgewerkt.'), 'fout: Vul de naam van het bedrijf in.']])
+  // Een nieuwe partner stuurt alles mee en staat meteen op zichtbaar.
+  await scherm.klik('Annuleren'); await scherm.klik('Partner toevoegen'); await scherm.typ('Naam *', 'Partner B'); await scherm.klik('Bewaren')
+  assert.deepEqual(db.tabellen.onze_partners.map((x) => [x.naam, x.zichtbaar]), [['Partner A', false], ['Partner B', true]])
 })

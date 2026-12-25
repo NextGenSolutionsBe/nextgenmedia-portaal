@@ -9,9 +9,9 @@ import { zetShootVast } from '@/lib/contentplanning/kwartaal-server'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
-import { samenLijst, samenObject } from '@/lib/samen-wijzigen'
+import { samenIds, samenLijst, samenObject } from '@/lib/samen-wijzigen'
 import {
-  leesCp, beurtenMetBord, bordVanKlant, teMakenTaken, isReeks, plusDagen, maandVan, plusMaanden, maandEind, werkdagenVanMaand, FASE_KEYS, STANDAARD_CP,
+  leesCp, beurtenMetBord, bordVanKlant, teMakenTaken, isReeks, plusDagen, maandVan, plusMaanden, maandEind, werkdagenVanMaand, fasesVanMaand, FASE_KEYS, STANDAARD_CP,
   batchNr, startmaandVoorBatch, leesKlantTaken, BORD_BATCHES, BORD_MAANDELIJKS, ritmeNaVerplaatsen, type BordKolom,
   type ActiviteitRitme, type CpInstellingen, type KlantTaak, type Ritme, type Reeks,
   SHOOT_STATUSSEN, shootStatusSleutel, type ShootStatus,
@@ -69,6 +69,8 @@ function metWijzigingen(nu: CpInstellingen, gezien: CpInstellingen, nieuw: CpIns
     onderdelen: samenLijst(nu.onderdelen, gezien.onderdelen, nieuw.onderdelen, (o) => o.key),
     statussen: samenLijst(nu.statussen, gezien.statussen, nieuw.statussen, (s) => s.key),
     vaste_taken: samenLijst(nu.vaste_taken, gezien.vaste_taken, nieuw.vaste_taken, (t) => t.key),
+    // Een link heeft geen eigen sleutel: naam en adres samen, zo blijven twee links naar dezelfde site allebei staan.
+    routine_links: samenLijst(nu.routine_links, gezien.routine_links, nieuw.routine_links, (l) => `${l.label} ${l.url}`),
     fase_reeks: samenObject(nu.fase_reeks, gezien.fase_reeks, nieuw.fase_reeks),
     reeks_detail: samenObject(nu.reeks_detail, gezien.reeks_detail, nieuw.reeks_detail),
     reeks_rol: samenObject(nu.reeks_rol, gezien.reeks_rol, nieuw.reeks_rol),
@@ -499,12 +501,18 @@ export async function POST(req: NextRequest) {
       const maand = typeof b.maand === 'string' && YM.test(b.maand) ? b.maand : null
       const dagen = b.dagen && typeof b.dagen === 'object' ? b.dagen as Record<string, unknown> : null
       if (!maand || !dagen) return NextResponse.json({ error: 'Kies de maand.' }, { status: 400 })
-      const geldig = new Set(werkdagenVanMaand(maand))
-      const rijen = Object.entries(dagen).filter(([d]) => geldig.has(d)).map(([d, cats]) => ({
-        plan_date: d, categories: (Array.isArray(cats) ? cats : []).filter((c): c is string => typeof c === 'string' && (FASE_KEYS as string[]).includes(c)),
+      const werkdagen = werkdagenVanMaand(maand).filter((d) => d in dagen)
+      if (!werkdagen.length) return NextResponse.json({ error: 'Geen werkdagen om te bewaren.' }, { status: 400 })
+      // `gezien` = de fases die het scherm toonde: enkel wat daar veranderde, op wat er nu op die dag staat.
+      const gezien = (b.gezien && typeof b.gezien === 'object' ? b.gezien : {}) as Record<string, unknown>
+      const staan = await admin.from('month_planning_overrides').select('plan_date, categories').in('plan_date', werkdagen)
+      stopBijLeesfout(staan)
+      const nuOp = fasesVanMaand(maand, Object.fromEntries(((staan.data ?? []) as { plan_date: string; categories: string[] }[]).map((f) => [String(f.plan_date).slice(0, 10), f.categories])))
+      const fases = (v: unknown) => FASE_KEYS.filter((k) => Array.isArray(v) && v.includes(k))
+      const rijen = werkdagen.map((d) => ({
+        plan_date: d, categories: Array.isArray(gezien[d]) ? fases(samenIds(nuOp.get(d) ?? [], fases(gezien[d]), fases(dagen[d]))) : fases(dagen[d]),
         updated_by: r.persoon?.userId ?? null, updated_at: nu,
       }))
-      if (!rijen.length) return NextResponse.json({ error: 'Geen werkdagen om te bewaren.' }, { status: 400 })
       const { error } = await admin.from('month_planning_overrides').upsert(rijen, { onConflict: 'plan_date' })
       if (error) throw new Error(error.message)
       return NextResponse.json({ ok: true })

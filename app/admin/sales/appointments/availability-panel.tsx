@@ -31,7 +31,7 @@ export function AvailabilityPanel({ initialOwnerId, onClose, onSaved }: {
   onClose: () => void; onSaved: () => void
 }) {
   const [loading, setLoading] = useState(true)
-  // Enkel bewaren wat echt geladen is: opslaan vervangt alle werkuren door wat hier staat.
+  // Enkel bewaren wat echt geladen is: een venster dat niet laadde, mag geen uren wissen.
   const [geladen, setGeladen] = useState(false)
   const [owners, setOwners] = useState<{ id: string; name: string | null; account_email: string | null }[]>([])
   // Voor wie gelden deze uren? '' = voor de hele klant (elke agenda zonder
@@ -84,7 +84,8 @@ export function AvailabilityPanel({ initialOwnerId, onClose, onSaved }: {
     try {
       const res = await fetch('/api/admin/sales/availability', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ calendarId: scope || null, ...enkelGewijzigd(velden, begin.current) }),
+        // `gezien` = de uren en uitzonderingen zoals ze geladen zijn: wat een collega intussen op een andere dag zette, blijft.
+        body: JSON.stringify({ calendarId: scope || null, ...enkelGewijzigd(velden, begin.current), gezien: { rules: begin.current.rules, exceptions: begin.current.exceptions } }),
       })
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
       toast.success('Beschikbaarheid opgeslagen.')

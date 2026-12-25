@@ -281,22 +281,23 @@ export async function zetShootTeam(admin: Admin, id: unknown, personen: unknown,
   let ids = Array.isArray(personen) ? [...new Set(personen.filter(isUuid))] : []
   if (ids.length > 30) throw new ShootFout('Hoogstens 30 mensen.')
   const [s, a, p] = await Promise.all([
-    admin.from('shoot_briefings').select('id, status, versie, betrokkenen, wie_gekozen_op').eq('id', id).maybeSingle(),
-    admin.from('ag_personen').select('id, naam, email'),
+    admin.from('shoot_briefings').select('id, status, versie, betrokkenen, wie_gekozen_op, created_by').eq('id', id).maybeSingle(),
+    admin.from('ag_personen').select('id, naam, email, user_id'),
     admin.from('personeel').select('voornaam, achternaam, email, telefoon, functie'),
   ])
   // Zonder de mensen uit de agenda valt elke keuze weg: dan liever niets bewaren.
   stopBijLeesfout(s, a, p)
   const shoot = s.data, ag = a.data, pers = p.data
   if (!shoot) throw new ShootFout('Deze shoot bestaat niet meer.', 404)
-  const agenda = (ag ?? []) as { id: string; naam: string | null; email: string | null }[]
+  const agenda = (ag ?? []) as { id: string; naam: string | null; email: string | null; user_id: string | null }[]
   const huidig = normaliseerPlan({ betrokkenen: shoot.betrokkenen }).betrokkenen
   if (Array.isArray(gezien)) {
     const toonde = gezien.filter(isUuid)
     const erop = new Set(huidig.map((b) => String(b.email ?? '').trim().toLowerCase()).filter(Boolean))
-    const nu = agenda.filter((p) => erop.has(String(p.email ?? '').trim().toLowerCase())).map((p) => p.id)
-    // Koos nog niemand in de agenda wie erbij is, dan toonde het venster ook de maker: die telt dan mee.
-    ids = samenIds(shoot.wie_gekozen_op ? nu : [...new Set([...nu, ...toonde])], toonde, ids)
+    // Koos nog niemand in de agenda wie erbij is, dan toont het venster ook de maker (shootAlsItem): die telt dan mee.
+    const maker = shoot.wie_gekozen_op ? null : shoot.created_by
+    const nu = agenda.filter((p) => erop.has(String(p.email ?? '').trim().toLowerCase()) || (!!maker && p.user_id === maker)).map((p) => p.id)
+    ids = samenIds(nu, toonde, ids)
   }
   const team = new Set(agenda.map((p) => String(p.email ?? '').trim().toLowerCase()).filter(isEmail))
   const perAdres = new Map(((pers ?? []) as { voornaam: string | null; achternaam: string | null; email: string | null; telefoon: string | null; functie: string | null }[])
