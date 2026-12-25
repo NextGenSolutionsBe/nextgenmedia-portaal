@@ -1,13 +1,13 @@
 // Vesting, uitgebreide weergave: dezelfde cijfers als het overzicht, ook voor een inbound contract (Marco 50%, 25% of
 // 0%), een contract per dienst en een klant die vroeger stopte met een vastgelegd bedrag. Op het scherm, in het venster
-// en in de Excel.
+// en in de Excel. Het venster zegt er ook bij waar het percentage vandaan komt.
 // Uitvoeren: npx tsx --test tests/vesting-uitgebreid.test.ts
 import { nep, open } from './hulp-scherm'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createElement as h } from 'react'
 import { nepDatabank } from './hulp-databank'
-import { pct } from '../lib/vesting'
+import { leadInfo, pct } from '../lib/vesting'
 import { formatEuro } from '../lib/utils'
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
@@ -66,8 +66,17 @@ test('de uitgebreide weergave en haar Excel tonen de cijfers van het overzicht',
     await een.klik(`Rij ${id}`)
     assert.ok(een.tekst().includes(`automatisch (${deel})`), `${id}: automatisch ${deel}`)
     if (id === 'c4') assert.ok(een.tekst().includes(`In Marco's vesting${formatEuro(bedrag)}vastgelegd bedrag`))
+    // Waar het percentage vandaan komt: de soort lead, de opsplitsing per dienst, of de afspraak en de closing.
+    const lead = leadInfo(r.contracten.find((x) => x.id === id)!.lead_soort)
+    assert.equal(een.tekst().includes('zolang er geen eigen percentage is.'), !!lead, id)
+    if (lead) assert.ok(een.tekst().includes(`${lead.label}: ${deel}, zolang er geen eigen percentage is.`), id)
     await een.klik('Potlood')
     assert.ok(een.tekst().includes(`Toerekening: ${deel}`), `${id}: ${deel}`)
     assert.ok(een.tekst().includes(`Meetellend${formatEuro(bedrag)}`), `${id}: ${bedrag}`)
+    const uitleg = id === 'c6' ? 'Opgesplitst per dienst: dat gaat voor.' : lead ? `Leeg = ${lead.kort}: ${deel}.` : 'Leeg = 50% afspraak + 50% closen.'
+    assert.ok(een.tekst().includes(`Eigen percentage (%)${uitleg}Toerekening: ${deel}`), `${id}: ${uitleg}`)
+    // Een eigen percentage gaat voor op de soort lead, maar niet op de opsplitsing per dienst.
+    await een.typ('Eigen percentage (%)', '100')
+    assert.ok(een.tekst().includes(id === 'c6' ? 'Toerekening: 63%Status' : 'Toerekening: 100% (eigen percentage)Status'), `${id}: met een eigen percentage`)
   }
 })

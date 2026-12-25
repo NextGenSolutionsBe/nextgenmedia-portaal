@@ -138,7 +138,13 @@ export async function tegenteken(admin: Admin, contractId: string, inv: Tegentek
  * een notitie en de taak "contract tegentekenen" wordt afgevinkt.
  */
 export async function naTegentekenen(admin: Admin, contractId: string, door: { userId: string; email: string | null; naam: string }): Promise<void> {
-  const { data: c } = await admin.from('contracts').select('id, title, status, ondertekening_wijze, tegengetekend_bedrijf').eq('id', contractId).maybeSingle()
+  const { data: c, error } = await admin.from('contracts').select('id, title, status, ondertekening_wijze, tegengetekend_bedrijf').eq('id', contractId).maybeSingle()
+  // Geen archief en dus geen melding: het contract toont dan de knop om het opnieuw te proberen.
+  const mislukt = async (fout: string) => {
+    console.error('[tegenhandtekening] archief:', fout)
+    await logContractEvent(admin, contractId, 'melding_mislukt', { actor: door.email ?? door.naam, meta: { fout } })
+  }
+  if (error) await mislukt(error.message)
   if (!c) return
   // Enkel wij tekenden (de andere partij tekent nog buiten de app): nog niets om te archiveren of aan Legal te melden.
   if (c.ondertekening_wijze !== MANUEEL && canonicalStatus(c.status) === 'getekend') {
@@ -147,7 +153,7 @@ export async function naTegentekenen(admin: Admin, contractId: string, door: { u
       const bron = vorige?.dossier?.bron && vorige.dossier.bron !== 'handmatig' ? vorige.dossier.bron : 'tekenlink'
       const archief = await archiveerContract(admin, contractId, bron, door.email ?? door.naam)
       await meldOndertekening(admin, archief, { actor: door.email ?? door.naam })
-    } catch (e) { console.error('[tegenhandtekening] archief:', e instanceof Error ? e.message : e) }
+    } catch (e) { await mislukt(e instanceof Error ? e.message : String(e)) }
   }
   const kaart = await kaartVan(admin, contractId)
   if (kaart) {

@@ -80,10 +80,10 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
 
   const zetVelden = (u: (v: AcVeld[]) => AcVeld[]) => { setVelden(u); setAangepast(true) }
   // Nieuwe velden van de AI: een voorstel voor onze waarden, wat je al typte blijft. Begon het zoeken vanzelf,
-  // dan blijven ook de velden die je intussen zelf toevoegde.
+  // dan blijven ook de velden die je intussen zelf toevoegde, op hun plaats in de lijst: zo versleep je altijd hetzelfde veld.
   const naZoeken = (nieuw: AcVeld[], vanzelf: boolean) => {
     const zelfde = (a: AcVeld, b: AcVeld) => a.label === b.label && isOnsVeld(a) === isOnsVeld(b)
-    setVelden((v) => (vanzelf ? [...nieuw.filter((n) => !v.some((f) => zelfde(f, n))), ...v] : nieuw))
+    setVelden((v) => (vanzelf ? [...v, ...nieuw.filter((n) => !v.some((f) => zelfde(f, n)))] : nieuw))
     setWaarden((w) => {
       const uit = { ...w }
       for (const l of onsLabels(nieuw.filter((f) => !alIngevuld(f, waardenAl)))) if (!(l.label in uit)) uit[l.label] = voorstel(l)

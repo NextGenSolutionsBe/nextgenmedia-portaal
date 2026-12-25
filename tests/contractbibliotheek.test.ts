@@ -18,6 +18,9 @@ let fout: (tabel: string, soort: string, kolommen: string) => string | null = ()
 /** Wat de AI vindt; intussen kan een collega verder werken. */
 let ai: () => unknown = () => ({ fields: [] })
 let ververs = () => {}
+/** De PDF met de vakken: het echte onderdeel, de test ziet wat het kreeg en kan zo een veld verslepen. */
+let opPdf: any = null
+const { PdfVakken } = require('../components/esign/pdf-vakken') as typeof import('../components/esign/pdf-vakken')
 
 const ik = { id: 'marco', email: ['marco', 'voorbeeld.test'].join('@') }
 Object.assign(nep['next/navigation'] as object, {
@@ -33,6 +36,7 @@ Object.assign(nep, {
   '@/lib/email': { baseUrl: () => 'https://app.test', sendEmail: async () => ({ ok: true }), EMAIL_FROM: 'x', resendKeyFor: () => null },
   '@/lib/merk-mail-server': { laadMerkGegevens: async () => {} },
   '@/components/admin/handtekening-vak': { HandtekeningVak: (p: any) => h('button', { onClick: () => p.onChange(handtekening()) }, 'Zet je handtekening') },
+  '@/components/esign/pdf-vakken': { PdfVakken: (p: any) => { opPdf = p; return h(PdfVakken, p) } },
   '@/components/admin/mail-composer': { MailDialog: () => null },
   '@/components/admin/klant-kiezer': { useDocKlant: () => ({ voorstel: null, bezig: false, lees: async () => {} }) },
   '@/components/admin/persoon-foto': { PersoonKnop: (p: any) => h('button', { onClick: p.onClick }, p.naam) },
@@ -208,6 +212,23 @@ test('wat je zelf toevoegt terwijl de app nog zoekt, blijft staan en gaat mee bi
   await s.klik('Ondertekenen')
   assert.deepEqual(labels().sort(), ['Btw-nummer', 'Datum'])
   assert.deepEqual(Object.keys(contract().veld_waarden.ons).sort(), ['Btw-nummer', 'Datum'])
+})
+
+test('je versleept je eigen veld net als de app iets vindt: datzelfde veld blijft meegaan', async () => {
+  let gevonden = (_v: unknown) => {}
+  ai = () => new Promise((r) => { gevonden = r })
+  const s = await openPagina(Tekenen)
+  await s.klik('Btw-nummer')
+  const opPlaats = () => Object.fromEntries(opPdf.velden.map((v: any) => [v.label, [v.x, v.y]]))
+  // Vastpakken: de PDF onthoudt welk veld het is tot je loslaat.
+  const { key } = opPdf.velden[0]
+  gevonden(GEVONDEN)
+  await s.rust()
+  const { Datum } = opPlaats()
+  assert.ok(Datum, 'het gevonden veld staat erbij')
+  opPdf.onVeld(key, { x: 70, y: 75 })
+  await s.rust()
+  assert.deepEqual(opPlaats(), { 'Btw-nummer': [70, 75], Datum })
 })
 
 // ── De plaats van de handtekeningen ──────────────────────────────────────────
