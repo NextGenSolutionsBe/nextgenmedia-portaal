@@ -252,12 +252,15 @@ export async function ruimKaartVanConceptOp(admin: Admin, offerteId: string, opd
   return (weg ?? []).length > 0
 }
 
-/** De taak "contract opmaken of in gang zetten" van een offerte afvinken (ook in de agenda), als ze nog open staat. Niet te lezen = een fout. */
+/** De taak "contract opmaken of in gang zetten" van een offerte afvinken (ook in de agenda), als ze nog open staat. Lukt dat niet, dan een fout. */
 export async function sluitTakenVanOfferte(admin: Admin, offerteId: string): Promise<void> {
   const { data, error } = await admin.from('opdracht_taken').select('id').eq('aanvraag_sleutel', offerteId).is('afgerond_op', null)
   stopBijLeesfout({ error })
   for (const t of (data ?? []) as { id: string }[]) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    try { await taakAfvinken(admin as any, 'opdracht', t.id) } catch (e) { console.warn('[opdrachten] taak afvinken mislukt:', e instanceof Error ? e.message : e) }
+    try { await taakAfvinken(admin as any, 'opdracht', t.id) } catch (e) {
+      console.warn('[opdrachten] taak afvinken mislukt:', e instanceof Error ? e.message : e)
+      throw new Error('De taak "contract opmaken" van deze offerte kon niet afgevinkt worden, dus er is nog niets verwijderd. Probeer het opnieuw.')
+    }
   }
 }
