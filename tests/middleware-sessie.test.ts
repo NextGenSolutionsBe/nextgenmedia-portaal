@@ -17,7 +17,7 @@ let updateSession: (r: unknown) => Promise<Response>, NextRequest: new (u: strin
 
 async function jwt(sub: string, over: number) {
   const nu = Math.floor(Date.now() / 1000)
-  const deel = `${b64(JSON.stringify({ alg: 'ES256', kid: KID, typ: 'JWT' }))}.${b64(JSON.stringify({ sub, exp: nu + over, session_id: `s-${sub}`, email: ['iemand', 'voorbeeld.test'].join('@') }))}`
+  const deel = `${b64(JSON.stringify({ alg: 'ES256', kid: sleutelsWeg ? 'nog-onbekend' : KID, typ: 'JWT' }))}.${b64(JSON.stringify({ sub, exp: nu + over, session_id: `s-${sub}`, email: ['iemand', 'voorbeeld.test'].join('@') }))}`
   const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, sleutel.privateKey, new TextEncoder().encode(deel))
   return `${deel}.${b64(new Uint8Array(sig))}`
 }
@@ -27,7 +27,7 @@ async function sessie(sub: string, over: number, refresh = 'oud') {
 const cookieWaarde = (s: object) => `base64-${b64(JSON.stringify(s))}`
 
 type Rijen = Record<string, unknown[]>
-let rijen: Rijen = {}, vernieuw: (() => Promise<Response>)[] = [], vernieuwd = 0
+let rijen: Rijen = {}, vernieuw: (() => Promise<Response>)[] = [], vernieuwd = 0, sleutelsWeg = false
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } })
 const fout = (status: number, code: string) => async () => json({ code: status, error_code: code, msg: code }, status)
 
@@ -36,7 +36,8 @@ before(async () => {
   jwk = { ...(await crypto.subtle.exportKey('jwk', sleutel.publicKey)), kid: KID, alg: 'ES256', use: 'sig' } as JsonWebKey
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
-    if (u.pathname.endsWith('/jwks.json')) return json({ keys: [jwk] })
+    if (u.pathname.endsWith('/jwks.json')) return sleutelsWeg ? json({ msg: 'weg' }, 500) : json({ keys: [jwk] })
+    if (u.pathname.endsWith('/user')) return json({ msg: 'weg' }, 500)
     if (u.pathname.endsWith('/token')) { vernieuwd++; const f = vernieuw.length > 1 ? vernieuw.shift()! : vernieuw[0]; return f() }
     if (u.pathname.startsWith('/rest/v1/')) return json(rijen[u.pathname.slice('/rest/v1/'.length)] ?? [])
     return json({ error: 'onbekend' }, 404)
@@ -80,7 +81,7 @@ test('geldige sessie: rol mee, meegestuurde x-ngm-headers weg', async () => {
 
 for (const [status, code] of [[409, 'conflict'], [429, 'over_request_rate_limit'], [500, 'unexpected_failure']] as const) {
   test(`vernieuwen geeft ${status}: niet uitgelogd, wel een 503 die opnieuw mag`, async () => {
-    for (const pad of ['/admin/agenda', '/api/admin/taken', '/api/portal/tasks', '/portal', '/']) {
+    for (const pad of ['/admin/agenda', '/api/admin/taken', '/api/portal/tasks', '/portal', '/', '/timer', '/remote/abc']) {
       vernieuw = [fout(status, code)]
       const r = await vraag(pad, { rol: 'admin', over: -60 })
       assert.equal(r.status, 503, pad); assert.equal(r.herkansbaar, '1'); assert.equal(r.gewist, false, `${pad} wist de sessie`)
@@ -99,6 +100,27 @@ test('een sessie die echt niet meer bestaat, blijft uitgelogd', async () => {
   const p = await vraag('/admin/agenda', { rol: 'admin', over: -60 })
   assert.equal(p.status, 307); assert.match(String(p.naar), /\/login\?redirect=%2Fadmin%2Fagenda$/); assert.equal(vernieuwd, 1)
   assert.equal((await vraag('/api/admin/taken', { rol: 'admin', over: -60 })).status, 401)
+})
+
+test('vernieuwen lukt, maar Auth valt daarna weg: de nieuwe cookies gaan mee met de 503', async () => {
+  vernieuw = [lukt(volgende)]; sleutelsWeg = true
+  try {
+    const r = await vraag('/api/admin/clients', { rol: 'admin', over: -60 })
+    assert.equal(r.status, 503); assert.equal(r.nieuw, true); assert.equal(r.gewist, false)
+  } finally { sleutelsWeg = false }
+})
+
+test('een afgedankte client vraagt niets meer', async () => {
+  const { volgVernieuwing, fetchMetSessieBehoud } = await import('../lib/supabase/auth-fout')
+  const refresh = 'https://proef.supabase.test/auth/v1/token?grant_type=refresh_token', login = 'https://proef.supabase.test/auth/v1/token?grant_type=password'
+  vernieuw = [fout(503, 'druk')]; vernieuwd = 0
+  const volg = volgVernieuwing()
+  assert.equal(volg.status(), null); await volg.fetch(login); assert.equal(volg.status(), null, 'inloggen telt niet mee')
+  await volg.fetch(refresh); assert.equal(volg.status(), 503); assert.equal(vernieuwd, 2)
+  volg.stop(); assert.equal((await volg.fetch(refresh)).status, 400); assert.equal(vernieuwd, 2)
+  // In de browser: een storing bij het vernieuwen wordt een 503 (auth-js houdt dan de sessie), de rest blijft zoals het is.
+  for (const status of [409, 429, 500, 503]) { vernieuw = [fout(status, 'x')]; assert.equal((await fetchMetSessieBehoud(refresh)).status, 503); assert.equal((await fetchMetSessieBehoud(login)).status, status) }
+  vernieuw = [fout(400, 'refresh_token_not_found')]; assert.equal((await fetchMetSessieBehoud(refresh)).status, 400)
 })
 
 test('zonder cookies: gewoon niet ingelogd, nooit een storing', async () => {
@@ -128,7 +150,7 @@ test('schrijven mag enkel vanaf de app zelf', async () => {
 })
 
 test('een pad met gewone letters in procenttekens bestaat niet', async () => {
-  for (const pad of ['/%61pi/admin/clients', '/api/%61dmin/clients', '/%61dmin/invoices', '/admin/services/%61ds']) assert.equal((await vraag(pad, { rol: 'admin' })).status, 404, pad)
+  for (const pad of ['/%61pi/admin/clients', '/api/%61dmin/clients', '/%61dmin/invoices', '/admin/services/%61ds', '/api%2Fadmin/clients', '/api%2fadmin%2fclients', '/api%5Cadmin/clients', '/api/admin%2Fclients', '/admin%2Finvoices', '/admin/clients%2Fnew', '/%2Fadmin/invoices']) assert.equal((await vraag(pad, { rol: 'admin' })).status, 404, pad)
   assert.equal((await vraag('/api/admin/uploads/map%20met%20spatie', { rol: 'admin' })).status, 200)
   assert.equal((await vraag('/sign/%61bc', { cookies: false })).status, 200, 'publieke links niet: een mailprogramma kan die zo schrijven')
 })

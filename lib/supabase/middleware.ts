@@ -6,7 +6,7 @@ import { leesInstellingenEdge } from '@/lib/instellingen/edge'
 import { moduleBeschikbaar, magActie, actieVoorMethode, rolVanStaff, MODULE_INSTELLINGEN_KEY, MODULE_WERKNEMERS_KEY, type Persoon } from '@/lib/instellingen/model'
 import { twoFactorRequired } from '@/lib/two-factor'
 import { sessieStatus, sessieIdUitToken, tweedeStapActie, klantStapActie, vreemdeOorsprong, type SessieRij } from '@/lib/twofa/sessie'
-import { isAuthStoring, isTijdelijkeAuthFout, verdoktPad } from '@/lib/supabase/auth-fout'
+import { isAuthStoring, isTijdelijkeAuthFout, verdoktPad, volgVernieuwing } from '@/lib/supabase/auth-fout'
 import { padVanAnderBedrijf } from '@/lib/bedrijven/api-bedrijf'
 import { vastBedrijf } from '@/lib/team/rollen'
 import { ilikeExact, zelfdeTekst } from '@/lib/ilike'
@@ -238,17 +238,9 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
   let supabaseResponse = NextResponse.next({ request })
   /** Zoals de browser ze meestuurde. */
   const beginCookies = request.cookies.getAll()
-  /**
-   * Wat Auth antwoordde op het vernieuwen van de token (0 = geen verbinding, null = niet gevraagd). De
-   * client vernieuwt al bij het aanmaken en geeft die fout nergens terug: getClaims zegt daarna gewoon
-   * "geen sessie". Daarom kijken we naar het antwoord zelf.
-   */
-  let vernieuwStatus = null as number | null
-  /** Welke client telt. Een afgedankte client probeert soms zelf nog verder en mag dan niets meer schrijven. */
-  let beurt = 0
-  /** Bij een storing gooit auth-js de sessie weg: de cookies terug zoals ze binnenkwamen. */
+  /** Bij een storing gooit auth-js de sessie weg: die client stoppen en de cookies terug zoals ze binnenkwamen. */
   const cookiesTerug = () => {
-    beurt++
+    client.stop()
     for (const { name } of request.cookies.getAll()) request.cookies.delete(name)
     for (const { name, value } of beginCookies) request.cookies.set(name, value)
     supabaseResponse = NextResponse.next({ request })
@@ -288,28 +280,17 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
   }
 
   const maakClient = () => {
-    const mijn = beurt
-    const authFetch: typeof fetch = async (input, init) => {
-      const adres = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (!adres.includes('/auth/v1/token')) return fetch(input, init)
-      try {
-        const r = await fetch(input, init)
-        if (mijn === beurt) vernieuwStatus = r.status
-        return r
-      } catch (e) {
-        if (mijn === beurt) vernieuwStatus = 0
-        throw e
-      }
-    }
+    const volg = volgVernieuwing()
+    let gestopt = false
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return createServerClient<any>(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
+    const supabase = createServerClient<any>(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
       cookies: {
         getAll() {
           return request.cookies.getAll()
         },
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         setAll(cookiesToSet: any[]) {
-          if (mijn !== beurt) return
+          if (gestopt) return // een afgedankte client schrijft niets meer
           cookiesToSet.forEach(({ name, value }: { name: string; value: string }) =>
             request.cookies.set(name, value)
           )
@@ -320,10 +301,11 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
         },
       },
       cookieOptions: COOKIE_OPTIES,
-      global: { fetch: authFetch },
+      global: { fetch: volg.fetch },
     })
+    return { supabase, vernieuwd: volg.status, stop: () => { gestopt = true; volg.stop() } }
   }
-  let supabase = maakClient()
+  let client = maakClient()
 
   /**
    * Wie is dit? Via getClaims(), NIET via getUser().
@@ -371,22 +353,21 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
     // Ongevangen zou dat de hele middleware laten klappen — een 500 op élke
     // pagina. Vandaar dit vangnet, mét tijdslimiet.
     const vraag = () => metTijdslimiet(
-      supabase.auth.getClaims(),
+      client.supabase.auth.getClaims(),
       DB_TIJDSLIMIET_MS,
-      null as Awaited<ReturnType<typeof supabase.auth.getClaims>> | null,
+      null as Awaited<ReturnType<typeof client.supabase.auth.getClaims>> | null,
     )
     let res = await vraag()
     // Een storing (of twee vragen die tegelijk dezelfde token vernieuwden) is niet "uitgelogd": even
     // wachten en nog één keer (niet als Auth zelf zegt dat het te druk is). Lukt het dan nog niet, dan
     // weten we het niet, en heeft navragen hieronder ook geen zin: dat vraagt eerst dezelfde vernieuwing.
-    if (isAuthStoring(vernieuwStatus) && vernieuwStatus !== 429) {
+    if (isAuthStoring(client.vernieuwd()) && client.vernieuwd() !== 429) {
       cookiesTerug()
-      vernieuwStatus = null
       await new Promise((r) => setTimeout(r, 250))
-      supabase = maakClient()
+      client = maakClient()
       res = await vraag()
     }
-    authStoring = isAuthStoring(vernieuwStatus)
+    authStoring = isAuthStoring(client.vernieuwd())
     if (authStoring) cookiesTerug()
     // Vernieuwen lukte, maar de handtekening kon niet nagekeken worden: hieronder navragen.
     if (authStoring || (res && !res.data && isTijdelijkeAuthFout(res.error))) res = null
@@ -407,22 +388,24 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
   if (vastgesteld === 'onbekend' && !authStoring) {
     try {
       const res = await metTijdslimiet(
-        supabase.auth.getUser(),
+        client.supabase.auth.getUser(),
         DB_TIJDSLIMIET_MS,
-        null as Awaited<ReturnType<typeof supabase.auth.getUser>> | null,
+        null as Awaited<ReturnType<typeof client.supabase.auth.getUser>> | null,
       )
-      if (isAuthStoring(vernieuwStatus)) cookiesTerug()
+      if (isAuthStoring(client.vernieuwd())) cookiesTerug()
       else if (res && (res.data.user || !isTijdelijkeAuthFout(res.error))) vastgesteld = res.data.user ? { id: res.data.user.id, email: res.data.user.email } : null
       if (res?.data.user) laptopAccount = (res.data.user.app_metadata as { rol?: unknown } | undefined)?.rol === 'remote_apparaat'
       // getUser heeft de token net gecontroleerd; het session_id eruit lezen is veilig.
-      if (vastgesteld) sessionId = sessieIdUitToken((await supabase.auth.getSession()).data.session?.access_token)
+      if (vastgesteld) sessionId = sessieIdUitToken((await client.supabase.auth.getSession()).data.session?.access_token)
     } catch {
       vastgesteld = 'onbekend'
     }
   }
 
   // Allebei mislukt: eerlijk zeggen dat het even niet lukt. Publieke paden
-  // mogen gewoon door — die hebben geen identiteit nodig.
+  // mogen gewoon door — die hebben geen identiteit nodig. Lukte het vernieuwen wel, dan gaan de nieuwe
+  // cookies mee: de browser houdt anders een token die net vervangen is.
+  if (vastgesteld === 'onbekend' && client.vernieuwd() === 200) vernieuwd.cookies = () => supabaseResponse
   if (vastgesteld === 'onbekend' && (path === '/' || /^\/(api\/)?(admin|portal|partner|team|kantoor)(\/|$)/.test(path))) {
     return databankOnbereikbaar(path, 'inloggen')
   }
@@ -464,7 +447,7 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
   // controleren identiteit; dit is de module-laag). Admin passeert altijd.
   if (path.startsWith('/api/admin')) {
     if (!user) return NextResponse.json({ error: 'Niet ingelogd' }, { status: 401 })
-    const db = roleReader(supabase)
+    const db = roleReader(client.supabase)
     // Rol en 2FA-sessie tegelijk opvragen (geen extra wachttijd).
     const [rol, stap] = await Promise.all([
       leesRol(db, user.id),
@@ -589,6 +572,8 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
 
   // Not logged in → redirect to login
   if (!user) {
+    // Niet weten is iets anders dan niet ingelogd (bv. het losse timervenster of Remote control).
+    if (vastgesteld === 'onbekend') return databankOnbereikbaar(path, 'inloggen')
     const url = request.nextUrl.clone()
     url.pathname = '/login'
     url.searchParams.set('redirect', path)
@@ -596,7 +581,7 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
   }
 
   // Fetch role (via service-role — zie roleReader hierboven)
-  const db = roleReader(supabase)
+  const db = roleReader(client.supabase)
   const rolLezing = await leesRol(db, user.id)
   // Geen rol kunnen lezen = niet weten of iemand admin is. Dan de deur dicht
   // houden en dat eerlijk zeggen, in plaats van 25 seconden blijven hangen.
