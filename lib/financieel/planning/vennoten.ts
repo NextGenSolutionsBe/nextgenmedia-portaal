@@ -75,19 +75,17 @@ export function vennootBudgetKosten(d: {
   // Een vast budget vanaf een maand vervangt het maandbudget uit de regels.
   const stappen = vanafStappen(d.extras, d.extraAkkoorden)
   const uit: VennootBudgetMaand[] = []
+  const eerste = d.maanden[0]
+  const ervoor: string[] = []
+  for (let m = budget.start_maand; m < eerste; m = volgende(m)) ervoor.push(m)
   for (const v of VENNOTEN) {
     const besteedIn = (m: string) => rond(alle.filter((u) => u.datum.slice(0, 7) === m).reduce((t, u) => t + (delenVan(u).find((x) => x.vennoot === v)?.bedrag ?? 0), 0))
     const inKostenIn = (m: string) => rond(alle.filter((u) => u.datum.slice(0, 7) === m && d.inKosten?.has(u.id)).reduce((t, u) => t + (delenVan(u).find((x) => x.vennoot === v)?.bedrag ?? 0), 0))
     const extraIn = (m: string) => rond(extras.filter((e) => e.maand === m && e.vennoten.includes(v)).reduce((t, e) => t + e.bedrag, 0))
-    // Wat vóór het boekjaar overbleef (budget sinds de start min wat toen uitgegeven werd).
     let over = 0
-    const eerste = d.maanden[0]
-    if (budget.start_maand < eerste) {
-      const ervoor: string[] = []
-      for (let m = budget.start_maand; m < eerste; m = volgende(m)) ervoor.push(m)
-      over = rond(ervoor.reduce((t, m) => t + budgetVoor(budget, stappen, v, m) + extraIn(m) - besteedIn(m), 0))
-    }
-    for (const m of d.maanden) {
+    // Ook de maanden vóór het boekjaar, met dezelfde regels: het budget van een maand die nog moet komen, telt dan al
+    // als kost in het jaar ervoor en schuift niet nog eens door.
+    for (const m of [...ervoor, ...d.maanden]) {
       const b = budgetVoor(budget, stappen, v, m)
       const extra = extraIn(m)
       const besteed = besteedIn(m)
@@ -95,7 +93,7 @@ export function vennootBudgetKosten(d: {
       const beschikbaar = rond(over + b + extra)
       const voorbij = m < d.lopend
       const bruto = voorbij ? besteed : Math.max(besteed, beschikbaar, 0)
-      uit.push({ maand: m, vennoot: v, over, budget: b, extra, besteed, inKosten: dubbel, soort: voorbij ? 'besteed' : 'budget', kost: rond(Math.max(0, bruto - dubbel)) })
+      if (m >= eerste) uit.push({ maand: m, vennoot: v, over, budget: b, extra, besteed, inKosten: dubbel, soort: voorbij ? 'besteed' : 'budget', kost: rond(Math.max(0, bruto - dubbel)) })
       over = rond(beschikbaar - bruto)
     }
   }
