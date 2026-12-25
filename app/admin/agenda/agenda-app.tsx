@@ -41,6 +41,7 @@ import { ShootVenster } from './shoot-venster'
 import { markeerOmgezet } from './omzetten-client'
 import { omzetMoment, omzetLocatie, shootOmzetLink } from '@/lib/agenda/omzetten'
 import { datumKort, zoneNaarIso } from '@/lib/meetings/model'
+import { binnenDeApp } from '@/lib/doorsturen'
 import { PipelineBijNieuw, maakPipelineKaart } from './pipeline-keuze'
 import { BestandenVenster, bestandenVan, type Plek } from './bestanden'
 
@@ -70,7 +71,7 @@ type BelAfspraak = {
   terug: string | null
 }
 /** Enkel terug naar een pagina van de app zelf (nooit een ander adres). */
-const veiligTerug = (v: string | null) => (v && v.startsWith('/') && !v.startsWith('//') && !v.includes('\\') ? v : '/admin/bellijsten')
+const veiligTerug = (v: string | null) => binnenDeApp(v, '/admin/bellijsten')
 
 const VOORKEUR = 'ngm-agenda-voorkeur'
 // `kleurMap`: de kleurkeuze sinds de mapkleuren (de oude `kleur` stond standaard op klant).

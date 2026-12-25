@@ -6,11 +6,12 @@ import { createClient } from '@/lib/supabase/client'
 import { Loader2, Smartphone, KeyRound, Copy, Download, Check } from 'lucide-react'
 import { Logo } from '@/components/logo'
 import { CodeInvoer } from '@/components/ui/code-invoer'
+import { binnenDeApp } from '@/lib/doorsturen'
 
 /** Alleen doorsturen binnen deze app: een meegegeven ?redirect= mag nooit naar
  *  een externe site wijzen (open-redirect). */
 function safeRedirect(target: string): string {
-  return target.startsWith('/') && !target.startsWith('//') ? target : '/admin'
+  return binnenDeApp(target, '/admin')
 }
 
 type Stap = 'laden' | 'code' | 'koppelen' | 'fout'

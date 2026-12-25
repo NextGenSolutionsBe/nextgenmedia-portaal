@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
 import { eisTeamLid, BUCKET } from '@/lib/personeel/server'
 import { veiligeBestandsnaam, MAX_DOCUMENT_BYTES } from '@/lib/personeel/invoer'
+import { padOnder } from '@/lib/veilig-pad'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -30,7 +31,7 @@ export async function GET(req: NextRequest) {
   try {
     const g = await eisTeamLid(); if (!g.ok) return g.response
     const pad = req.nextUrl.searchParams.get('pad') ?? ''
-    if (!pad.startsWith(`${g.lid.id}/sessies/`) || pad.includes('..')) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    if (!padOnder(pad, `${g.lid.id}/sessies/`)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { data } = await g.admin.storage.from(BUCKET).createSignedUrl(pad, 600)
     if (!data?.signedUrl) return NextResponse.json({ error: 'Niet gevonden' }, { status: 404 })
     return NextResponse.redirect(data.signedUrl)

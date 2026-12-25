@@ -10,13 +10,14 @@ export const dynamic = 'force-dynamic'
 const BUCKET = 'contracts'
 const PRIORITIES = ['laag', 'normaal', 'hoog']
 const STATUSES = ['open', 'in_progress', 'done', 'cancelled']
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // GET ?client_id= — taken van een klant (admin), incl. bijlage-URL
 export async function GET(req: NextRequest) {
   try {
     if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const clientId = req.nextUrl.searchParams.get('client_id')
-    if (!clientId) return NextResponse.json({ error: 'client_id vereist' }, { status: 400 })
+    if (!clientId || !UUID.test(clientId)) return NextResponse.json({ error: 'client_id vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     const { data, error } = await admin.from('client_tasks').select('*').eq('client_id', clientId).order('created_at', { ascending: false })
     if (error) throw new Error(error.message)
@@ -40,9 +41,11 @@ export async function POST(req: NextRequest) {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const fd = await req.formData()
-    const client_id = fd.get('client_id') as string
+    const client_id = String(fd.get('client_id') ?? '')
     const title = (fd.get('title') as string)?.trim()
     if (!client_id || !title) return NextResponse.json({ error: 'client_id en titel zijn verplicht' }, { status: 400 })
+    // client_id komt in het opslagpad van de bijlage: enkel een echte klant, vóór er iets opgeladen wordt.
+    if (!UUID.test(client_id)) return NextResponse.json({ error: 'Ongeldige klant' }, { status: 400 })
 
     const priority = PRIORITIES.includes(fd.get('priority') as string) ? (fd.get('priority') as string) : 'normaal'
     const status = STATUSES.includes(fd.get('status') as string) ? (fd.get('status') as string) : 'open'
@@ -50,6 +53,8 @@ export async function POST(req: NextRequest) {
     const description = (fd.get('description') as string)?.trim() || null
 
     const admin = createAdminSupabaseClient()
+    const { data: klant } = await admin.from('clients').select('id').eq('id', client_id).maybeSingle()
+    if (!klant) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
     let attachmentPath: string | null = null
     let attachmentName: string | null = null
     const file = fd.get('attachment') as File | null
@@ -64,7 +69,10 @@ export async function POST(req: NextRequest) {
       client_id, title: title.slice(0, 200), description, deadline, priority, status,
       attachment_path: attachmentPath, attachment_name: attachmentName, created_by: actor.id,
     }).select('id').single()
-    if (error) throw new Error(error.message)
+    if (error) {
+      if (attachmentPath) { try { await admin.storage.from(BUCKET).remove([attachmentPath]) } catch { /* wees-bestand */ } }
+      throw new Error(error.message)
+    }
     try { revalidatePath(`/admin/clients/${client_id}`); revalidatePath('/admin') } catch { }
     return NextResponse.json({ id: data.id })
   } catch (err) {
@@ -91,7 +99,7 @@ export async function PATCH(req: NextRequest) {
     } else {
       b = await req.json()
     }
-    if (!b.id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
+    if (!b.id || !UUID.test(String(b.id))) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
     const patch: Record<string, unknown> = {}
     if (b.title !== undefined) {
       const t = String(b.title).trim()
@@ -147,7 +155,7 @@ export async function DELETE(req: NextRequest) {
   try {
     if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const id = req.nextUrl.searchParams.get('id')
-    if (!id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
+    if (!id || !UUID.test(id)) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     const { data: task } = await admin.from('client_tasks').select('attachment_path').eq('id', id).maybeSingle()
     if (task?.attachment_path) { try { await admin.storage.from(BUCKET).remove([task.attachment_path]) } catch { } }

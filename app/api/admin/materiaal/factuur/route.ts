@@ -5,6 +5,7 @@ import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
 import { vandaagBE } from '@/lib/materiaal/model'
 import { kanFactuurLezen, leesMateriaalFactuur } from '@/lib/materiaal/factuur-ai'
+import { isGewoonPad } from '@/lib/veilig-pad'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -41,7 +42,7 @@ export async function POST(req: NextRequest) {
   }
   if (b.actie === 'lezen') {
     const pad = typeof b.pad === 'string' ? b.pad : ''
-    if (!FACTUUR_PAD.test(pad) || pad.includes('..')) return fout('Ongeldige factuur.')
+    if (!FACTUUR_PAD.test(pad) || !isGewoonPad(pad)) return fout('Ongeldige factuur.')
     const mime = TYPES[(pad.split('.').pop() ?? '').toLowerCase()]
     if (!mime || !kanFactuurLezen(mime)) return fout('Dit formaat kan de AI niet lezen. Neem een foto of kies een pdf.')
     try {

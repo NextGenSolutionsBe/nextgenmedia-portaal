@@ -1,4 +1,5 @@
 import { leesGetal } from '../getal'
+import { isGewoonPad } from '../veilig-pad'
 // Personeel — invoer uit verzoeken netjes maken. Puur.
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -18,7 +19,7 @@ export function linksOf(v: unknown, eigenPrefix?: string): Link[] {
   for (const r of v.slice(0, 30)) {
     const o = (r ?? {}) as Record<string, unknown>
     const url = typeof o.url === 'string' && /^https?:\/\//i.test(o.url.trim()) ? o.url.trim().slice(0, 1000) : null
-    const pad = typeof o.pad === 'string' && eigenPrefix && o.pad.startsWith(eigenPrefix) && !o.pad.includes('..') ? o.pad.slice(0, 500) : null
+    const pad = eigenPrefix && isGewoonPad(o.pad) && o.pad.startsWith(eigenPrefix) && o.pad.length <= 500 ? o.pad : null
     if (!url && !pad) continue
     uit.push({ naam: tekst(o.naam, 200) ?? (url ?? pad ?? 'Link'), url, pad })
   }

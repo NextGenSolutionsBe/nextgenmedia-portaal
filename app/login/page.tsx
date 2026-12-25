@@ -6,15 +6,15 @@ import { createClient } from '@/lib/supabase/client'
 import { Eye, EyeOff, Loader2 } from 'lucide-react'
 import { Suspense } from 'react'
 import { Woordmerk } from '@/components/logo'
+import { binnenDeApp } from '@/lib/doorsturen'
 
 function LoginForm() {
   const router = useRouter()
   const params = useSearchParams()
   // Alleen doorsturen bínnen deze app. Een ongevalideerde ?redirect= laat een
   // phishinglink toe die op ons eigen domein start en na het inloggen naar een
-  // namaaksite stuurt (open redirect). '//host' is óók extern.
-  const rawRedirect = params.get('redirect') || '/'
-  const redirect = rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') ? rawRedirect : '/'
+  // namaaksite stuurt (open redirect). Zie binnenDeApp voor wat er allemaal extern is.
+  const redirect = binnenDeApp(params.get('redirect'))
   // Aangemeld maar nergens toegang toe (geen rol, geen Kantoor-lidmaatschap): zeg dat eerlijk.
   const geenToegang = params.get('reden') === 'geen_toegang'
   const supabase = createClient()
