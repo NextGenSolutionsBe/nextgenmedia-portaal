@@ -97,6 +97,8 @@ export function nepDatabank(tabellen: Record<string, Rij[]>) {
           return q
         },
         like(k: string, v: string) { filters.push((r) => String(r[k] ?? '').startsWith(v.replace(/%$/, ''))); return q },
+        gte(k: string, v: any) { filters.push((r) => (r[k] ?? null) !== null && r[k] >= v); return q },
+        lte(k: string, v: any) { filters.push((r) => (r[k] ?? null) !== null && r[k] <= v); return q },
         order(kol: string, o?: { ascending?: boolean }) { volgorde.push({ kol, op: o?.ascending !== false }); return q },
         range(a: number, b: number) { bereik = [a, b]; return q },
         limit(n: number) { max = n; return q },

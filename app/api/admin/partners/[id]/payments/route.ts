@@ -143,8 +143,10 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       return NextResponse.json({ error: 'Een goedgekeurde betaling telt mee in het saldo. Annuleer ze eerst; daarna kun je ze verwijderen.' }, { status: 409 })
     }
 
-    const { error } = await admin.from('partner_payments').delete().eq('id', paymentId).eq('freelancer_id', id)
+    // Enkel zolang ze nog de status heeft die we net lazen: een goedkeuring kan er tussen gekomen zijn.
+    const { data: weg, error } = await admin.from('partner_payments').delete().eq('id', paymentId).eq('freelancer_id', id).eq('status', existing.status).select('id')
     if (error) throw new Error(error.message)
+    if (!weg?.length) return NextResponse.json({ error: 'Deze betaling werd intussen aangepast. Herlaad de pagina.' }, { status: 409 })
     // Enkel een bewijs van deze partner: in dezelfde bucket staan ook de contracten.
     if (padOnder(existing.proof_path, `partner-payments/${id}/`)) {
       try { await admin.storage.from(BUCKET).remove([existing.proof_path as string]) } catch { }

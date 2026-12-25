@@ -46,7 +46,7 @@ async function getContract(id: string) {
 
   // All independent reads in one round-trip. Client lookup chains off the
   // contract result below; everything else parallelizes.
-  const [rij, signatures, events, { data: bijlagen }] = await Promise.all([
+  const [rij, signatures, events, bijlagenLezing] = await Promise.all([
     admin.from('contracts').select('*').eq('id', id).maybeSingle(),
     admin.from('contract_signatures').select('*').eq('contract_id', id).order('signed_at', { ascending: false }),
     admin.from('contract_events').select('*').eq('contract_id', id).order('created_at', { ascending: false }),
@@ -58,7 +58,8 @@ async function getContract(id: string) {
   if (!contract) return null
   // Zonder deze twee lijkt het contract niet in de app getekend en nog nooit gelezen: dan zegt de pagina dat wij niet
   // moeten tegentekenen, en zoekt ze de velden vanzelf opnieuw.
-  stopBijLeesfout(signatures, events)
+  stopBijLeesfout(signatures, events, bijlagenLezing)
+  const bijlagen = bijlagenLezing.data
 
   // Parallelize the remaining I/O: client lookup + both signed URLs.
   // For signed PDFs we speculatively request both the stored path AND the

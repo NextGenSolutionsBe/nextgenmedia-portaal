@@ -1,6 +1,6 @@
 import { leesGetal } from '@/lib/getal'
 import { safeMessage } from '@/lib/api-error'
-import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
@@ -298,10 +298,9 @@ function contractSchemaVan(c: Record<string, unknown> | null | undefined) {
 /** Facturen uit Facturen voor de gegeven contracten in de Contractenmodule. */
 async function facturenVoorContracten(admin: Admin, moduleIds: string[]): Promise<GekoppeldeFactuur[]> {
   if (!moduleIds.length) return []
-  const { data } = await admin.from('invoices')
+  return (await lijstOfFout<Record<string, unknown>>(admin.from('invoices')
     .select('id, reference, invoice_date, invoice_month, amount_excl, amount_incl, status, betaalstatus, betaald_bedrag, betaald_op, cancelled_at, credited_at, contract_id')
-    .in('contract_id', moduleIds)
-  return ((data ?? []) as Record<string, unknown>[]).map(factuurUitRij)
+    .in('contract_id', moduleIds))).map(factuurUitRij)
 }
 
 /**
@@ -342,8 +341,8 @@ async function synchroniseerContractTermijnen(admin: Admin, contractId: string, 
 /** Facturen uit Facturen automatisch aan de termijnen van dit contract koppelen (op maand). */
 async function koppelFacturen(admin: Admin, contractId: string, moduleContractId: string | null): Promise<number> {
   if (!moduleContractId) return 0
-  const [{ data: termijnen }, facturen] = await Promise.all([
-    admin.from('vesting_contract_termijnen').select('id, periode, bedrag_excl, invoice_id, status').eq('contract_id', contractId),
+  const [termijnen, facturen] = await Promise.all([
+    lijstOfFout<{ id: string; periode: string; bedrag_excl: number; invoice_id: string | null; status: string }>(admin.from('vesting_contract_termijnen').select('id, periode, bedrag_excl, invoice_id, status').eq('contract_id', contractId)),
     facturenVoorContracten(admin, [moduleContractId]),
   ])
   // Facturen die al aan een ándere termijn (van eender welk contract) hangen, niet nog eens.
@@ -351,7 +350,7 @@ async function koppelFacturen(admin: Admin, contractId: string, moduleContractId
   stopBijLeesfout({ error: eldersFout })
   const bezet = new Set(((elders ?? []) as { invoice_id: string }[]).map((r) => r.invoice_id))
   const voorstel = stelKoppelingenVoor(
-    ((termijnen ?? []) as { id: string; periode: string; bedrag_excl: number; invoice_id: string | null; status: string }[])
+    termijnen
       .map((t) => ({ ...t, periode: String(t.periode).slice(0, 7), bedrag_excl: Number(t.bedrag_excl) || 0, status: t.status as 'gepland' })),
     facturen.filter((f) => !bezet.has(f.id)),
   )
@@ -424,6 +423,7 @@ async function extraLezen(admin: Admin) {
     admin.from('vesting_contract_termijnen').select('*').order('factuurdatum').order('volgnr'),
     admin.from('vesting_contracten').select('contract_id'),
   ])
+  stopBijLeesfout(termijnen, moduleContracten, contractTermijnen, gekoppeld)
   const ids = Array.from(new Set(((gekoppeld.data ?? []) as { contract_id: string | null }[]).map((r) => r.contract_id).filter(Boolean))) as string[]
   return { termijnen: termijnen.data ?? [], moduleContracten: moduleContracten.data ?? [], contractTermijnen: contractTermijnen.data ?? [], facturen: await facturenVoorContracten(admin, ids) }
 }
@@ -443,6 +443,7 @@ export async function GET() {
       admin.from('vesting_revenue').select('*').order('entry_date'),
       extraLezen(admin),
     ])
+    stopBijLeesfout(inst, contracten, wam, kosten, oud)
     return NextResponse.json({
       instellingen: inst.data ?? null,
       contracten: contracten.data ?? [],

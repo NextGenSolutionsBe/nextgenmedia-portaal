@@ -25,7 +25,7 @@ function useMensen(): string[] {
   useEffect(() => {
     if (mensenCache) return
     // Enkel een goed antwoord onthouden: anders kan je tot het herladen niemand kiezen.
-    api<{ mensen: string[] }>('/api/admin/ritme?deel=mensen').then((j) => { mensenCache = j.mensen; setM(j.mensen) }).catch(() => {})
+    api<{ mensen: string[] }>('/api/admin/ritme?deel=mensen').then((j) => { mensenCache = j.mensen ?? []; setM(mensenCache) }).catch(() => {})
   }, [])
   return m
 }

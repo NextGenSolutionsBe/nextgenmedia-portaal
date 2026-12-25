@@ -5,6 +5,7 @@ import { ExternalLink, Clock } from 'lucide-react'
 import { standVoorKlant } from '@/lib/website-onderhoud-server'
 import { klantUrenZin, urenTekst } from '@/lib/website-onderhoud'
 import { leesInstellingen } from '@/lib/instellingen/laden'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export default async function PortalWebsitePage() {
   const session = await requirePortalView('website')
@@ -14,13 +15,15 @@ export default async function PortalWebsitePage() {
   // Dienst, aanvragen en klant tegelijk (niet na elkaar).
   // Beheerlink: alleen relevant als de site een eigen beheeromgeving heeft.
   // De klant ziet enkel de knop — nooit hoe of waarmee de site gebouwd is.
-  const [{ data: service }, { data: requests }, { data: clientRow }, inst] = await Promise.all([
+  const [dienst, vragen, klant, inst] = await Promise.all([
     admin.from('client_services').select('active, config').eq('client_id', session.clientId).eq('service_slug', 'webdesign').maybeSingle(),
     admin.from('webdesign_change_requests').select('id, title, description, kind, status, created_at').eq('client_id', session.clientId).order('created_at', { ascending: false }),
     admin.from('clients').select('*').eq('id', session.clientId).maybeSingle(),
     leesInstellingen(),
   ])
-  const row = clientRow as { id: string; website_admin_url?: string | null; maintenance_included?: boolean | null; onderhoud_pakket?: string | null; maintenance_start_date?: string | null } | null
+  stopBijLeesfout(dienst, vragen, klant)
+  const service = dienst.data, requests = vragen.data
+  const row = klant.data as { id: string; website_admin_url?: string | null; maintenance_included?: boolean | null; onderhoud_pakket?: string | null; maintenance_start_date?: string | null } | null
   const adminUrl = (row?.website_admin_url ?? '').trim()
   // Aanpassingen aanvragen is ONDERHOUDSWERK: zonder onderhoud tonen we dat niet.
   const hasMaintenance = !!row?.maintenance_included

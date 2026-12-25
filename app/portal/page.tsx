@@ -21,6 +21,7 @@ import { meetingTeam } from '@/lib/meetings/klantboeking-server'
 import { portaalEvents } from '@/lib/events-server'
 import { portaalSolutions } from '@/lib/ngs/levering-server'
 import { projectFaseLabel } from '@/lib/ngs/levering'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 export default async function PortalDashboard() {
   const session = await resolvePortalSession()
@@ -29,8 +30,9 @@ export default async function PortalDashboard() {
   const lang = await getLang()
 
   const admin = createAdminSupabaseClient()
-  const { data: client } = await admin
-    .from('clients').select('id, company_name').eq('id', clientId).maybeSingle()
+  // Lukt het lezen niet, dan zegt de pagina dat (error.tsx): nooit "geen profiel" of een contract dat stil verdwijnt.
+  const client = rijOfFout(await admin
+    .from('clients').select('id, company_name').eq('id', clientId).maybeSingle())
   if (!client) {
     return (
       <div className="text-center py-20 text-gray-400">
@@ -42,12 +44,7 @@ export default async function PortalDashboard() {
   const canSign = sessionCan(session, 'contracts', 'sign')
 
   // Separate parallel queries — avoids PostgREST FK join failures
-  const [
-    { data: clientServicesRaw },
-    { data: serviceContractsRaw },
-    { data: contractsRaw },
-    { count: pendingScriptsCount },
-  ] = await Promise.all([
+  const [diensten, dienstcontracten, contracten, scripts] = await Promise.all([
     admin.from('client_services').select('*').eq('client_id', clientId),
     admin.from('service_contracts').select('*').eq('client_id', clientId),
     admin
@@ -63,20 +60,20 @@ export default async function PortalDashboard() {
       .eq('client_id', clientId)
       .eq('status', 'ready_for_review'),
   ])
+  stopBijLeesfout(diensten, dienstcontracten, contracten, scripts)
 
-
-  const services = (clientServicesRaw ?? []).filter((s: { active: boolean }) => s.active) as Array<{
+  const services = (diensten.data ?? []).filter((s: { active: boolean }) => s.active) as Array<{
     id: string
     service_slug: string
     active: boolean
   }>
-  const serviceContracts = (serviceContractsRaw ?? []) as Array<{
+  const serviceContracts = (dienstcontracten.data ?? []) as Array<{
     service_slug: string
     start_date: string | null
     end_date: string | null
     config: Record<string, unknown> | null
   }>
-  const contracts = contractsRaw ?? []
+  const contracts = contracten.data ?? []
 
   // Contentkalender: enkel tonen als de rol van de klant hem opent ("Geen toegang" = nergens),
   // en de vraag om goed te keuren enkel aan wie mag goedkeuren.
@@ -84,7 +81,7 @@ export default async function PortalDashboard() {
   const kalender = services.some((s) => s.service_slug === 'social-media') ? await kalenderRechtenVoorSessie(admin, session).catch(() => null) : null
   const hasSocial = !!kalender?.bekijken
   const magGoedkeuren = !!kalender && kanGoedkeuren(kalender)
-  const pendingScripts = magGoedkeuren ? (pendingScriptsCount ?? 0) : 0
+  const pendingScripts = magGoedkeuren ? (scripts.count ?? 0) : 0
   const hasWebdesign = services.some((s) => s.service_slug === 'webdesign')
   // Wat op goedkeuring wacht, per aangevraagde termijn, met de aftelling — bovenaan.
   const goedkeuringen = magGoedkeuren ? await goedkeuringenVoorKlant(admin, clientId) : []
