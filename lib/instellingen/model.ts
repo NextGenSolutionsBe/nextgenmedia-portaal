@@ -101,6 +101,7 @@ export const LOGBOEK_ENKEL_HOOFDBEHEERDERS = [
   'vesting.', 'vennoot_uitgaven.', 'aankoopfacturen.', 'fiscaal.', 'financiele_planning.', 'bv.', 'finance.',
   'scorecard.', 'overleg.', 'beslissing.', 'maanddoel.', 'uurtarief.',
   'personeel.', 'een_op_een.', 'verlof.', 'ziekte.', 'nakijken.', 'afspraak.gebroken', 'afspraak.stap',
+  'partner.ledger.', 'partner.payment.', 'settlement.', 'kantoor.', 'sales.payout.', 'sales.setter.',
 ] as const
 
 export const MODULE_INSTELLINGEN_KEY = 'instellingen'

@@ -100,9 +100,9 @@ export function ProfielClient() {
     if (!confirm(`Je logt voortaan in met ${adres}. Doorgaan?`)) return
     setBezig('email')
     try {
-      const j = await vraag<{ email: string }>('/api/admin/account/profiel', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'email', email: adres, huidigWachtwoord: pwEmail }) })
+      const j = await vraag<{ email: string; waarschuwing?: string }>('/api/admin/account/profiel', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'email', email: adres, huidigWachtwoord: pwEmail }) })
       setP((x) => (x ? { ...x, email: j.email } : x)); setEmail(''); setPwEmail('')
-      toast.success(`Je logt voortaan in met ${j.email}.`); router.refresh()
+      toast.success(`Je logt voortaan in met ${j.email}.`); if (j.waarschuwing) toast.warning(j.waarschuwing, { duration: 12000 }); router.refresh()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Wijzigen mislukt') } finally { setBezig(null) }
   }
 
@@ -113,9 +113,9 @@ export function ProfielClient() {
     if (nieuw !== nogEens) { toast.error('De twee nieuwe wachtwoorden zijn niet gelijk.'); return }
     setBezig('wachtwoord')
     try {
-      await vraag('/api/admin/account/profiel', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'wachtwoord', huidigWachtwoord: huidig, nieuwWachtwoord: nieuw }) })
+      const j = await vraag<{ waarschuwing?: string }>('/api/admin/account/profiel', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'wachtwoord', huidigWachtwoord: huidig, nieuwWachtwoord: nieuw }) })
       setHuidig(''); setNieuw(''); setNogEens('')
-      toast.success('Je wachtwoord is gewijzigd.')
+      toast.success('Je wachtwoord is gewijzigd.'); if (j.waarschuwing) toast.warning(j.waarschuwing, { duration: 12000 })
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Wijzigen mislukt') } finally { setBezig(null) }
   }
 

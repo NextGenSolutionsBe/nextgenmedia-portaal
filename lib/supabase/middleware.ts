@@ -575,7 +575,7 @@ export async function updateSession(request: NextRequest) {
     const mail = user.email
     const opEmail = mail
       ? await lees<{ id: string }>(() => db.from('kantoor_leden').select('id')
-            .eq('email', mail).eq('actief', true).limit(1).maybeSingle(),
+            .eq('email', mail).is('auth_user_id', null).eq('actief', true).limit(1).maybeSingle(),
         )
       : { ok: true as const, data: null }
     if (!opEmail.ok) return databankOnbereikbaar(path, 'lid')

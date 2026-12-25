@@ -16,10 +16,10 @@ export function geldigEmail(e: string): boolean {
 const GEDEELD = new Set(['info', 'legal', 'invoices', 'facturen', 'factuur', 'sales', 'admin', 'contact', 'hallo', 'hello', 'team', 'noreply', 'support', 'boekhouding'])
 const EIGEN_DOMEINEN = new Set(['nextgenmedia.be', 'nextgensolutions.be'])
 
-/** Een gedeelde postbus van ons (info@, legal@ …): nooit de login van één werknemer. */
+/** Een gedeelde postbus van ons (info@, legal@ …) of een alias met een plus, die in de postbus van iemand anders uitkomt: nooit de login van één werknemer. */
 export function isGedeeldePostbus(email: string): boolean {
   const [lokaal, domein] = email.trim().toLowerCase().split('@')
-  return EIGEN_DOMEINEN.has(domein ?? '') && GEDEELD.has(lokaal ?? '')
+  return EIGEN_DOMEINEN.has(domein ?? '') && (GEDEELD.has(lokaal ?? '') || !!lokaal?.includes('+'))
 }
 
 export function wachtwoordFout(w: string): string | null {

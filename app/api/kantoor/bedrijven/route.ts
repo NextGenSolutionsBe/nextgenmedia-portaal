@@ -288,7 +288,8 @@ export async function POST(req: NextRequest) {
           password: wachtwoord, email_confirm: true,
         })
         if (zetErr) return NextResponse.json({ error: `Wachtwoord instellen mislukt: ${zetErr.message}` }, { status: 400 })
-        if (!l.auth_user_id) await admin.from('kantoor_leden').update({ auth_user_id: bestaand.id }).eq('id', l.id)
+        // Ook een oude koppeling (login verwijderd en later opnieuw gemaakt) wijst nu naar deze login.
+        if (l.auth_user_id !== bestaand.id) await admin.from('kantoor_leden').update({ auth_user_id: bestaand.id }).eq('id', l.id)
       } else {
         const { data: gemaakt, error: maakErr } = await admin.auth.admin.createUser({
           email: l.email, password: wachtwoord, email_confirm: true,

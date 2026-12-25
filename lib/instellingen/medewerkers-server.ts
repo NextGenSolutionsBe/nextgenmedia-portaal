@@ -65,18 +65,20 @@ export async function lijstMedewerkers(): Promise<Medewerker[]> {
 /** Waarvoor dient deze login nog, naast de werknemerstoegang? Lukt het lezen niet, dan een fout: nooit een login weggooien op een gok. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function loginOokVoor(admin: any, uid: string): Promise<string[]> {
-  const [eigenaar, sub, freelancer, rollen] = await Promise.all([
+  const [eigenaar, sub, freelancer, rollen, kantoor] = await Promise.all([
     admin.from('clients').select('id').eq('owner_user_id', uid).limit(1),
     admin.from('client_users').select('id').eq('auth_user_id', uid).limit(1),
     admin.from('freelancers').select('id').eq('user_id', uid).limit(1),
     admin.from('user_roles').select('role').eq('user_id', uid),
+    admin.from('kantoor_leden').select('id').eq('auth_user_id', uid).eq('actief', true).limit(1),
   ])
-  const fout = eigenaar.error ?? sub.error ?? freelancer.error ?? rollen.error
+  const fout = eigenaar.error ?? sub.error ?? freelancer.error ?? rollen.error ?? kantoor.error
   if (fout) throw new Error(fout.message)
   const uit: string[] = []
   if ((eigenaar.data ?? []).length) uit.push('klant')
   if ((sub.data ?? []).length) uit.push('klant-subaccount')
   if ((freelancer.data ?? []).length) uit.push('freelancer')
+  if ((kantoor.data ?? []).length) uit.push('partner in het Kantoor')
   if (((rollen.data ?? []) as { role: string }[]).some((r) => r.role === 'admin')) uit.push('hoofdbeheerder')
   return uit
 }

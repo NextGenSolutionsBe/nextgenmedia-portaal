@@ -213,9 +213,9 @@ export function redenNietVoorBeheerder(persoon: Persoon, huidig: AlleInstellinge
     for (const k of Object.keys(na)) {
       const oud = huidig.modules[k], nu = na[k]
       if (!oud || (oud.zichtbaar === nu.zichtbaar && zelfde(oud.rollen, nu.rollen))) continue
-      // Een tabblad dat hij zelf verborg, moet hij ook weer kunnen tonen: zichtbaarheid telt hier niet mee.
-      const alsZichtbaar = { modules: { ...huidig.modules, [k]: { ...oud, zichtbaar: true } }, rechten: huidig.rechten }
-      if (k === MODULE_INSTELLINGEN_KEY || moduleInfo(k)?.adminOnly || !moduleBeschikbaar(alsZichtbaar, persoon, k)) return `Het tabblad ${label(k)} past enkel een hoofdbeheerder aan.`
+      // Zichtbaar of niet geldt voor iedereen, ook voor de hoofdbeheerders zelf.
+      if (oud.zichtbaar !== nu.zichtbaar) return `Het tabblad ${label(k)} voor iedereen tonen of verbergen, doet enkel een hoofdbeheerder.`
+      if (k === MODULE_INSTELLINGEN_KEY || moduleInfo(k)?.adminOnly || !moduleBeschikbaar(huidig, persoon, k)) return `Het tabblad ${label(k)} past enkel een hoofdbeheerder aan.`
       if (oud.rollen.includes(persoon.rol) !== nu.rollen.includes(persoon.rol)) return `Of je eigen rol ${label(k)} ziet, beslist enkel een hoofdbeheerder.`
     }
   }

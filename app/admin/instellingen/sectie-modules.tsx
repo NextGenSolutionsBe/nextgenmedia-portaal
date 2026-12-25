@@ -88,7 +88,7 @@ export function SectieModules({ ctx }: { ctx: Ctx }) {
                       <button type="button" onClick={() => verplaats(lijst, i, -1)} disabled={i === 0 || uit} className="h-4 w-5 flex items-center justify-center rounded hover:bg-gray-100 disabled:opacity-20" aria-label="Omhoog"><ChevronUp className="h-3.5 w-3.5" /></button>
                       <button type="button" onClick={() => verplaats(lijst, i, 1)} disabled={i === lijst.length - 1 || uit} className="h-4 w-5 flex items-center justify-center rounded hover:bg-gray-100 disabled:opacity-20" aria-label="Omlaag"><ChevronDown className="h-3.5 w-3.5" /></button>
                     </div>
-                    <Schakelaar aan={!!inst?.zichtbaar} onChange={(aan) => zetZichtbaar(m, aan)} disabled={slot || uit || (!ctx.isAdmin && !!m.adminOnly)} label={`${m.label} zichtbaar`} />
+                    <Schakelaar aan={!!inst?.zichtbaar} onChange={(aan) => zetZichtbaar(m, aan)} disabled={slot || uit || !ctx.isAdmin} label={`${m.label} zichtbaar`} />
                     <div className="min-w-[160px] flex-1">
                       <div className="text-sm font-medium flex items-center gap-1.5 flex-wrap">
                         {m.label}

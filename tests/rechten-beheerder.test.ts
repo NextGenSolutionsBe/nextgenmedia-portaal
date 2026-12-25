@@ -28,6 +28,7 @@ const db = {
     const q: any = {
       select() { return q }, order() { return q }, limit() { return q }, delete() { weg = true; return q },
       eq(k: string, v: unknown) { rijen = rijen.filter((r) => r[k] === v); return q },
+      neq(k: string, v: unknown) { rijen = rijen.filter((r) => r[k] !== v); return q },
       ilike(k: string, v: string) {
         const re = new RegExp(`^${v.replace(/[.*+?^${}()|[\]]/g, '\\$&').replace(/(?<!\\)_/g, '.').replace(/(?<!\\)%/g, '.*')}$`, 'i')
         rijen = rijen.filter((r) => re.test(r[k] ?? '')); return q
@@ -40,7 +41,13 @@ const db = {
     return q
   },
   async rpc(naam: string) { return fouten[naam] ? { data: null, error: { message: fouten[naam] } } : { data: 1, error: null } },
+  auth: { admin: {
+    async signOut() { return { error: afmeldFout } },
+    async getUserById(id: string) { return { data: { user: { id, email: logins[id] } }, error: null } },
+  } },
 }
+let afmeldFout: { name: string; message: string } | null = null
+const logins: Record<string, string> = {}
 const M = Module as unknown as { _load: (req: string, parent: unknown, isMain: boolean) => unknown }
 const origineel = M._load
 M._load = function (req: string, parent: unknown, isMain: boolean) {
@@ -54,7 +61,8 @@ const { vasteNaam } = require('../lib/admin-identiteit') as typeof import('../li
 const { stopKlant, stopTerugzetten } = require('../lib/klanten/v3-server') as typeof import('../lib/klanten/v3-server')
 const { rechtenVoor } = require('../lib/aankopen/rechten') as typeof import('../lib/aankopen/rechten')
 const { loginOokVoor } = require('../lib/instellingen/medewerkers-server') as typeof import('../lib/instellingen/medewerkers-server')
-const { trekAlleSessiesIn } = require('../lib/twofa/server') as typeof import('../lib/twofa/server')
+const { trekAlleSessiesIn, trekAndereSessiesIn } = require('../lib/twofa/server') as typeof import('../lib/twofa/server')
+const { aankoopRegels } = require('../lib/aankopen/goedkeuring-server') as typeof import('../lib/aankopen/goedkeuring-server')
 const { FOUNDER_EMAILS } = require('../lib/founders') as typeof import('../lib/founders')
 
 const leeg = () => { tabellen = {}; fouten = {}; rol = 'employee' }
@@ -92,11 +100,16 @@ test('wat binnen zijn modules valt, blijft hij gewoon bewaren', () => {
   assert.equal(redenNietVoorBeheerder(ik, inst, 'rechten', metRechten(inst, (r) => { r.medewerker.clients = ['bekijken'] })), null)
   assert.equal(redenNietVoorBeheerder(ik, inst, 'rechten', metRechten(inst, (r) => { r.medewerker.clients = [...r.medewerker.clients, 'goedkeuren'] })), null)
   assert.equal(redenNietVoorBeheerder(ik, inst, 'modules', metModules(inst, (m) => { m.clients.volgorde = 90; m.vesting.volgorde = 1 })), null, 'de volgorde is van iedereen')
-  // Verbergen en weer tonen ("Ongedaan maken").
-  const verborgen = metModules(inst, (m) => { m.clients.zichtbaar = false })
-  assert.equal(redenNietVoorBeheerder(ik, inst, 'modules', verborgen), null)
+  assert.equal(redenNietVoorBeheerder(ik, inst, 'modules', metModules(inst, (m) => { m.clients.rollen = m.clients.rollen.filter((r) => r !== 'medewerker') })), null)
+})
+
+test('een tabblad voor iedereen verbergen of terug tonen doet enkel een hoofdbeheerder', () => {
+  const inst = standaardInstellingen(), ik = beheer(['clients', 'invoices'])
+  const verborgen = metModules(inst, (m) => { m.invoices.zichtbaar = false })
+  assert.match(redenNietVoorBeheerder(ik, inst, 'modules', verborgen)!, /hoofdbeheerder/)
   const daarna = { ...inst, modules: verborgen }
-  assert.equal(redenNietVoorBeheerder(ik, daarna, 'modules', metModules(daarna, (m) => { m.clients.zichtbaar = true })), null)
+  assert.match(redenNietVoorBeheerder(ik, daarna, 'modules', metModules(daarna, (m) => { m.invoices.zichtbaar = true }))!, /hoofdbeheerder/)
+  assert.equal(redenNietVoorBeheerder(ik, daarna, 'modules', metModules(daarna, (m) => { m.clients.volgorde = 5 })), null)
 })
 
 test('modules die hij niet heeft of enkel voor zaakvoerders zijn, laat hij staan', () => {
@@ -176,6 +189,7 @@ test('een medewerker kiest geen adres dat van iemand anders is of een gedeelde p
   }
   assert.equal(await magLoginAdresKiezen('u1', FOUNDER_EMAILS[0]), false)
   assert.equal(await magLoginAdresKiezen('u1', adres('legal', 'nextgenmedia.be')), false)
+  assert.equal(await magLoginAdresKiezen('u1', FOUNDER_EMAILS[0].replace('@', '+x@')), false)
   assert.equal(await magLoginAdresKiezen('u1', adres('partner')), false)
   assert.equal(await magLoginAdresKiezen('u1', adres('collega')), false)
   // Zijn eigen dossier, een gewoon nieuw adres, of een adres dat er enkel op lijkt: wel.
@@ -195,6 +209,10 @@ test('gedeelde postbussen enkel op onze eigen domeinen', () => {
   assert.ok(isGedeeldePostbus(adres('INFO', 'NextGenSolutions.be')))
   assert.ok(!isGedeeldePostbus(adres('info')))
   assert.ok(!isGedeeldePostbus(adres('sofie', 'nextgenmedia.be')))
+  // Een alias met een plus komt in de postbus van een ander uit.
+  assert.ok(isGedeeldePostbus(adres('legal+x', 'nextgenmedia.be')))
+  assert.ok(isGedeeldePostbus(adres('sofie+x', 'nextgensolutions.be')))
+  assert.ok(!isGedeeldePostbus(adres('sofie+x')))
 })
 
 test('een aankoop is van de login die hem deed, niet van wie later het adres krijgt', () => {
@@ -203,6 +221,14 @@ test('een aankoop is van de login die hem deed, niet van wie later het adres kri
   assert.equal(rechtenVoor(ik, { ...rij, requester_user_id: 'u2' }).verwijderen, false)
   assert.equal(rechtenVoor(ik, { ...rij, requester_user_id: 'u1', requester_email: adres('anders') }).verwijderen, true)
   assert.equal(rechtenVoor(ik, rij).verwijderen, true, 'een oude rij zonder login gaat nog op adres')
+})
+
+test('een zaakvoerder die met een ander adres aanvroeg, staat nooit bij zijn eigen goedkeurders', async () => {
+  leeg()
+  tabellen = { user_roles: [{ user_id: 'u1', role: 'admin' }] }
+  logins.u1 = FOUNDER_EMAILS[0]
+  const r = await aankoopRegels(db, { userId: 'u1', email: adres('tijdelijk') })
+  assert.deepEqual([...r.goedkeurders].sort(), FOUNDER_EMAILS.slice(1).sort())
 })
 
 // ── Een login blokkeren, heropenen of verwijderen ──────────────────────────
@@ -221,6 +247,9 @@ test('waarvoor een login nog dient; een leesfout is nooit "voor niets anders"', 
   tabellen = { clients: [{ id: 'k', owner_user_id: 'u1' }], user_roles: [{ user_id: 'u1', role: 'admin' }] }
   assert.deepEqual(await loginOokVoor(db, 'u1'), ['klant', 'hoofdbeheerder'])
   assert.deepEqual(await loginOokVoor(db, 'u2'), [])
+  tabellen.kantoor_leden = [{ id: 'l1', auth_user_id: 'u2', actief: true }, { id: 'l2', auth_user_id: 'u3', actief: false }]
+  assert.deepEqual(await loginOokVoor(db, 'u2'), ['partner in het Kantoor'])
+  assert.deepEqual(await loginOokVoor(db, 'u3'), [])
   fouten = { freelancers: 'timeout' }
   await assert.rejects(loginOokVoor(db, 'u2'))
 })
@@ -233,4 +262,22 @@ test('sessies intrekken zegt of het lukte', async () => {
   fouten = { trek_auth_sessies_in: 'geen rechten' }
   const stil = console.error; console.error = () => {}
   try { assert.equal(await trekAlleSessiesIn('u2'), false) } finally { console.error = stil }
+})
+
+test('andere sessies intrekken zegt ook of het lukte en laat de eigen sessie staan', async () => {
+  leeg(); afmeldFout = null
+  const sessie = { user: { id: 'u1' }, sessionId: 's1', accessToken: 'nep' } as any
+  tabellen = { twofa_sessies: [{ user_id: 'u1', session_id: 's1' }, { user_id: 'u1', session_id: 's2' }] }
+  assert.equal(await trekAndereSessiesIn(sessie), true)
+  assert.deepEqual(tabellen.twofa_sessies.map((r) => r.session_id), ['s1'])
+  // Na een nieuw wachtwoord heeft Supabase alles al beëindigd: geen mislukking.
+  afmeldFout = { name: 'AuthSessionMissingError', message: 'Auth session missing!' }
+  assert.equal(await trekAndereSessiesIn(sessie), true)
+  const stil = console.error; console.error = () => {}
+  try {
+    afmeldFout = { name: 'AuthApiError', message: 'timeout' }
+    assert.equal(await trekAndereSessiesIn(sessie), false)
+    afmeldFout = null; fouten = { twofa_sessies: 'timeout' }
+    assert.equal(await trekAndereSessiesIn(sessie), false)
+  } finally { console.error = stil; afmeldFout = null }
 })

@@ -84,7 +84,7 @@ export default async function Home() {
   if (teamLid && teamLid.actief !== false && teamLid.account_status !== 'geblokkeerd' && teamLid.account_status !== 'geen') redirect('/team')
 
   const lidFilter = user.email
-    ? `auth_user_id.eq.${user.id},email.eq.${user.email}`
+    ? `auth_user_id.eq.${user.id},and(auth_user_id.is.null,email.eq.${user.email})`
     : `auth_user_id.eq.${user.id}`
   const { data: kantoorLid } = await admin
     .from('kantoor_leden')
