@@ -24,6 +24,8 @@ async function factuurKosten(admin: Admin, van: string, tot: string): Promise<Aa
       if (f.berekend.geannuleerd) continue
       const maand = f.kop.invoice_month ?? ''
       if (!/^\d{4}-\d{2}$/.test(maand)) continue
+      // Enkel de maanden van de periode; begint die midden in een maand, dan telt de kost vanaf de eerste dag van de periode.
+      if (maand < van.slice(0, 7) || maand > tot.slice(0, 7)) continue
       const datum = `${maand}-01` < van ? van : `${maand}-01`
       if (datum > tot) continue
       f.kosten.forEach((k, i) => {
