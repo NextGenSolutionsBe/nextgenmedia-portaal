@@ -3,10 +3,9 @@
  * tests/financieel-fase7.test.ts. Enkel lezen en rekenen; niets wordt
  * vanzelf aangepast, ingepland of verstuurd.
  */
-import type { DienstFicheKey, Prijs, Waarden } from '@/lib/offerte-fiche'
+import { bedragVan, type DienstFicheKey, type Prijs, type Waarden } from '@/lib/offerte-fiche'
 
 const rond = (n: number) => Math.round(n * 100) / 100
-const getal = (v: unknown) => { const n = Number(String(v ?? '').replace(/\s/g, '').replace(',', '.')); return Number.isFinite(n) ? n : 0 }
 
 // ── 79. Maanddoel per bedrijf ───────────────────────────────────────────────
 
@@ -86,9 +85,9 @@ export const FICHE_NAAR_CATALOGUS: Record<DienstFicheKey, string> = {
   branding: 'branding', email: 'emailmarketing', consultancy: 'marketingstrategie', ai: 'ai_automatisatie',
 }
 
-/** Kosten die we doorrekenen (geen honorarium): advertentiebudget via ons, verplaatsing, huur, licenties, extern. */
+/** Kosten die we doorrekenen (geen honorarium): advertentiebudget via ons, verplaatsing, huur, licenties, extern. Gelezen zoals in het totaal van de offerte. */
 export function doorgerekend(p: Waarden): number {
-  const b = (k: string) => Math.max(0, getal(p[k]))
+  const b = (k: string) => bedragVan(p[k])
   return rond((p.budget_via_ons === 'ja' ? b('advertentiebudget') : 0) + b('verplaatsing') + b('huur') + b('licenties') + b('extern'))
 }
 

@@ -6,6 +6,7 @@
 // "Algemeen" is voor wat bij geen van beide hoort (aankopen, kantoor).
 // De catalogus en de bedrijven staan in de databank (Instellingen → Diensten);
 // de standaardlijsten hieronder zijn enkel een terugval als die niet leesbaar is.
+import { leesGetal } from '@/lib/getal'
 
 export type BedrijfRij = {
   slug: string
@@ -180,9 +181,9 @@ const tekstLijst = (v: unknown): string[] =>
     .map((x) => x.slice(0, 200))
 
 const getalOfNull = (v: unknown, min: number, max: number): number | null | 'fout' => {
-  if (v === null || v === undefined || v === '') return null
-  const n = typeof v === 'number' ? v : Number(String(v).replace(',', '.'))
-  if (!Number.isFinite(n) || n < min || n > max) return 'fout'
+  if (!String(v ?? '').trim()) return null
+  const n = leesGetal(v)
+  if (n === null || n < min || n > max) return 'fout'
   return Math.round(n * 100) / 100
 }
 

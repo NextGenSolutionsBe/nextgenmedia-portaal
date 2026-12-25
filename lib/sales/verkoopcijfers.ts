@@ -49,7 +49,8 @@ export function mediaTrechter(kaarten: KaartKort[]): { stappen: Stap[]; verloren
 
 export type DealKort = { fase: string; bron: string | null; verloren_reden: string | null; created_at: string }
 export const SOLUTIONS_STAPPEN = ['Afspraak', 'Voorstel', 'Opvolgen', 'Closed Won']
-const DEAL_RANG: Record<string, number> = { afspraak: 0, voorstel: 1, opvolgen: 2, won: 3, lost: 0 }
+/** Hoever elke fase in de trechter raakte. Audit en Opvolgen rapport komen na het opvolgen van het voorstel. */
+const DEAL_RANG: Record<string, number> = { afspraak: 0, voorstel: 1, opvolgen: 2, audit: 2, opvolgen_rapport: 2, won: 3, lost: 0 }
 
 export function solutionsTrechter(deals: DealKort[]): { stappen: Stap[]; verloren: number; open: number } {
   const bereikt = SOLUTIONS_STAPPEN.map(() => 0)

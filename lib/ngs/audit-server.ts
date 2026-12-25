@@ -1,6 +1,7 @@
 import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
+import { leesGetal } from '@/lib/getal'
 import {
   leesBetrokkenen, urenPerWeek, voorstelVoor, controleerPrijs, waaromNietApart, waaromNietAfronden, workflowUren, maatVan, gemiddeldBespaard,
   type Proces, type Workflow, type Prijzen, type ProcesVoorstel,
@@ -17,7 +18,7 @@ type Admin = ReturnType<typeof createAdminSupabaseClient>
 export class RapportFout extends Error { constructor(m: string, public status = 400) { super(m) } }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const nu = () => new Date().toISOString()
-const getal = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(String(v).replace(',', '.')))
+const getal = (v: unknown) => (v === null || v === undefined || v === '' ? null : leesGetal(v) ?? NaN)
 
 export type RapportDeal = {
   id: string; bedrijf: string; fase: string; client_id: string | null; processen: number | null; auditdag_op: string | null; presentatie_op: string | null

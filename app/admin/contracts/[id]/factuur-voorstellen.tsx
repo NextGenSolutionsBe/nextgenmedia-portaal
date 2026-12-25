@@ -4,9 +4,9 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Sparkles, Trash2, Plus, AlertTriangle, Check, X, FileText } from 'lucide-react'
 import { formatEuro } from '@/lib/utils'
-import { leesGetal } from '@/lib/getal'
 import { termijnOfStandaard } from '@/lib/invoices'
 import { INP } from '@/app/admin/instellingen/ui'
+import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { FREQUENTIES, MOMENTEN, maakVoorstellen, ontbrekend, type Afspraken, type FactuurMoment, type Frequentie, type Voorstel } from '@/lib/facturatie/factuurvoorstellen'
 
 /**
@@ -157,9 +157,9 @@ export function FactuurVoorstellen({ contractId, waarde, onSluit, onBevestigd }:
                 <div><label className={lbl}>Start dienstverlening</label><input type="date" className={INP} value={a.start ?? ''} onChange={(e) => zet('start', e.target.value || null)} /><Bron k="start" /><Uit veld="start_dienstverlening" toon={(v) => d(String(v))} /></div>
                 <div><label className={lbl}>Facturatiefrequentie</label><select className={INP} value={a.frequentie ?? ''} onChange={(e) => zet('frequentie', (e.target.value || null) as Frequentie | null)}><option value="">— kies —</option>{FREQUENTIES.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}</select><Bron k="frequentie" /><Uit veld="frequentie" /></div>
                 {a.frequentie !== 'eenmalig' && <div><label className={lbl}>Contractduur (maanden)</label><input className={INP} inputMode="numeric" value={a.duurMaanden ?? ''} onChange={(e) => zet('duurMaanden', e.target.value ? Number(e.target.value.replace(/\D/g, '')) || null : null)} /><Bron k="duurMaanden" /><Uit veld="duur_maanden" /></div>}
-                <div><label className={lbl}>{a.frequentie === 'eenmalig' ? 'Bedrag excl. btw' : 'Bedrag per periode excl. btw'}</label><input className={INP} inputMode="decimal" value={a.bedrag ?? ''} onChange={(e) => zet('bedrag', leesGetal(e.target.value))} /><Bron k="bedrag" /><Uit veld="bedrag_per_periode_excl" toon={(v) => formatEuro(Number(v))} /></div>
+                <div><label className={lbl}>{a.frequentie === 'eenmalig' ? 'Bedrag excl. btw' : 'Bedrag per periode excl. btw'}</label><GetalInvoer className={INP} waarde={a.bedrag} leeg={NaN} onWaarde={(n) => zet('bedrag', Number.isNaN(n) ? null : n)} /><Bron k="bedrag" /><Uit veld="bedrag_per_periode_excl" toon={(v) => formatEuro(Number(v))} /></div>
                 <div><label className={lbl}>Btw-behandeling</label>
-                  {btwAnders ? <input className={INP} inputMode="decimal" value={a.btwPct ?? ''} onChange={(e) => zet('btwPct', leesGetal(e.target.value))} placeholder="%" />
+                  {btwAnders ? <GetalInvoer className={INP} waarde={a.btwPct} leeg={NaN} onWaarde={(n) => zet('btwPct', Number.isNaN(n) ? null : n)} placeholder="%" />
                     : <select className={INP} value={a.btwPct ?? ''} onChange={(e) => { if (e.target.value === 'x') { setBtwAnders(true); return } zet('btwPct', e.target.value === '' ? null : Number(e.target.value)) }}><option value="">— kies —</option>{BTW.map((x) => <option key={x} value={x}>{x} %{x === 0 ? ' (vrijgesteld / verlegd)' : ''}</option>)}<option value="x">Ander tarief…</option></select>}
                   <Bron k="btwPct" /><Uit veld="btw_pct" toon={(v) => `${v} %`} /></div>
                 <div><label className={lbl}>Facturatiemoment</label><select className={INP} value={a.moment ?? ''} onChange={(e) => zet('moment', (e.target.value || null) as FactuurMoment | null)}><option value="">— kies —</option>{MOMENTEN.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}</select>
@@ -187,8 +187,8 @@ export function FactuurVoorstellen({ contractId, waarde, onSluit, onBevestigd }:
                         <div className="grid grid-cols-2 md:grid-cols-[140px_1fr_120px_90px] gap-2 flex-1 min-w-0">
                           <div><label className="block text-[10px] text-gray-500">Factuurdatum</label><input type="date" className={`${INP} py-1 text-xs`} value={r.datum} onChange={(e) => zetRij(r.id, { datum: e.target.value })} /></div>
                           <div className="col-span-2 md:col-span-1"><label className="block text-[10px] text-gray-500">Artikelnaam</label><input className={`${INP} py-1 text-xs`} value={r.artikel} onChange={(e) => zetRij(r.id, { artikel: e.target.value })} /></div>
-                          <div><label className="block text-[10px] text-gray-500">Bedrag excl.</label><input className={`${INP} py-1 text-xs`} inputMode="decimal" value={String(r.bedrag_excl).replace('.', ',')} onChange={(e) => zetRij(r.id, { bedrag_excl: leesGetal(e.target.value) ?? 0 })} /></div>
-                          <div><label className="block text-[10px] text-gray-500">Btw %</label><input className={`${INP} py-1 text-xs`} inputMode="decimal" value={String(r.btw_pct)} onChange={(e) => zetRij(r.id, { btw_pct: leesGetal(e.target.value) ?? 0 })} /></div>
+                          <div><label className="block text-[10px] text-gray-500">Bedrag excl.</label><GetalInvoer className={`${INP} py-1 text-xs`} waarde={r.bedrag_excl} onWaarde={(n) => zetRij(r.id, { bedrag_excl: n })} /></div>
+                          <div><label className="block text-[10px] text-gray-500">Btw %</label><GetalInvoer className={`${INP} py-1 text-xs`} waarde={r.btw_pct} onWaarde={(n) => zetRij(r.id, { btw_pct: n })} /></div>
                           <div className="col-span-2 md:col-span-4"><label className="block text-[10px] text-gray-500">Omschrijving</label><textarea rows={2} className={`${INP} py-1 text-xs`} value={r.omschrijving} onChange={(e) => zetRij(r.id, { omschrijving: e.target.value })} /></div>
                         </div>
                         <button type="button" onClick={() => setRijen((x) => x?.filter((y) => y.id !== r.id) ?? x)} className="h-8 w-8 rounded-lg hover:bg-red-50 text-red-600 flex items-center justify-center" aria-label="Voorstel verwijderen"><Trash2 className="h-4 w-4" /></button>

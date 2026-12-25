@@ -7,6 +7,7 @@ import {
   type KantoorOpdracht, type Soort,
 } from '@/lib/kantoor/model'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { leesGetal } from '@/lib/getal'
 
 export const dynamic = 'force-dynamic'
 
@@ -36,13 +37,11 @@ const tekst = (v: unknown, max: number): string | null => {
   return s ? s.slice(0, max) : null
 }
 
-/** Euro-invoer → centen. Aanvaardt "1234,50" en "1234.50". */
+/** Euro-invoer → centen. Aanvaardt "1234,50", "1234.50" en "1.234,50"; leeg = 0, onleesbaar of negatief = null. */
 function naarCents(v: unknown): number | null {
-  if (v === null || v === undefined || v === '') return 0
-  const s = String(v).replace(/\s/g, '').replace(',', '.')
-  const n = Number(s)
-  if (!Number.isFinite(n) || n < 0) return null
-  return Math.round(n * 100)
+  if (!String(v ?? '').trim()) return 0
+  const n = leesGetal(v)
+  return n !== null && n >= 0 ? Math.round(n * 100) : null
 }
 
 /**

@@ -5,8 +5,9 @@ import { toast } from 'sonner'
 import { Check, ChevronLeft, ChevronRight, ListPlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { NieuweTaak } from '@/components/admin/clickup-taken'
 import { NaarBody } from '@/components/admin/naar-body'
+import { GetalInvoer } from '@/components/ui/getal-invoer'
 import {
-  OVERLEG_AGENDA, DOEL_STATUS, kleurVan, kwartaalVan, volgendKwartaal, beloftesPerPersoon, maandagVan, CIJFERS, EIGENAAR_DOMEIN, statusLabel, grootteVan, notitiesVerschil,
+  OVERLEG_AGENDA, DOEL_STATUS, kleurVan, kwartaalVan, volgendKwartaal, beloftesPerPersoon, maandagVan, CIJFERS, EIGENAAR_DOMEIN, statusLabel, grootteVan, notitiesVerschil, notitiesNaLaden, leesBeslisBedrag, BEDRAG_FOUT,
   type Actiepunt, type AgendaKey, type Belofte, type Stem, type ScorecardInstellingen, type Week,
 } from '@/lib/ritme/model'
 import { DOMEINEN, domeinLabel, isEigenaar, eindUur } from '@/lib/werking/instellingen'
@@ -117,7 +118,7 @@ function ScorecardInstellen({ inst, onSluit, onBewaard }: { inst: ScorecardInste
             {EIGENAAR_DOMEIN[c.key]
               ? <input className="input-base !py-1.5" disabled value="" placeholder={`Domein ${EIGENAAR_DOMEIN[c.key] === 'media' ? 'Media' : 'Solutions'}`} title="De verantwoordelijke van het domein (Instellingen → Werking)" aria-label={`Eigenaar ${c.label}`} />
               : <input className="input-base !py-1.5" list="ritme-mensen" value={v[c.key].eigenaar ?? ''} onChange={(e) => zet(c.key, { eigenaar: e.target.value || null })} placeholder="Eigenaar" aria-label={`Eigenaar ${c.label}`} />}
-            <input className="input-base !py-1.5" inputMode="decimal" value={v[c.key].doel ?? ''} onChange={(e) => zet(c.key, { doel: Number(e.target.value.replace(',', '.')) || null })} placeholder="Doel" aria-label={`Doel ${c.label}`} />
+            <GetalInvoer className="input-base !py-1.5" waarde={v[c.key].doel} leeg={NaN} onWaarde={(n) => zet(c.key, { doel: Number.isNaN(n) ? null : n })} placeholder="Doel" aria-label={`Doel ${c.label}`} />
             <input type="checkbox" checked={v[c.key].aan} onChange={(e) => zet(c.key, { aan: e.target.checked })} aria-label={`${c.label} tonen`} />
           </div>
         ))}
@@ -144,7 +145,13 @@ function Weekoverleg() {
   const bewaard = useRef<Pick<Overleg, 'week' | 'notities'>>({ week: '', notities: {} })
   const [taakVoor, setTaakVoor] = useState<Actiepunt | null>(null)
   const laad = useCallback(() => {
-    api<{ overleg: Overleg; vorige: Overleg | null; metTaak: string[]; moment?: Moment }>(`/api/admin/ritme?deel=overleg&week=${week}`).then((x) => { setD(x); bewaard.current = x.overleg; setNotities(x.overleg.notities) }).catch((e) => toast.error(e.message))
+    api<{ overleg: Overleg; vorige: Overleg | null; metTaak: string[]; moment?: Moment }>(`/api/admin/ritme?deel=overleg&week=${week}`).then((x) => {
+      const was = bewaard.current
+      bewaard.current = x.overleg
+      setD(x)
+      // Ook na een taak of een verschoven deadline: wat er getypt staat en nog niet bewaard is, blijft staan.
+      setNotities((n) => notitiesNaLaden(n, was, x.overleg))
+    }).catch((e) => toast.error(e.message))
   }, [week])
   useEffect(() => { laad() }, [laad])
   const post = async (b: Record<string, unknown>, ok?: string) => {
@@ -154,7 +161,7 @@ function Weekoverleg() {
       // Intussen een andere week geopend? Dan blijft dat scherm staan.
       if (was.week === na.week) {
         bewaard.current = { week: na.week, notities: na.notities }
-        setNotities((n) => ({ ...na.notities, ...notitiesVerschil(n, was.notities) }))
+        setNotities((n) => notitiesNaLaden(n, was, na))
         setD((x) => (x ? { ...x, overleg: na } : x))
       }
       if (ok) toast.success(ok)
@@ -351,7 +358,8 @@ function Beslissingen() {
   const [nieuw, setNieuw] = useState(false)
   const laad = useCallback(() => { api<{ beslissingen: Beslissing[]; ik: string | null; domeinen: Domeinen; drempel: number }>('/api/admin/ritme?deel=beslissingen').then((j) => { setLijst(j.beslissingen); setIk(j.ik); setDomeinen(j.domeinen ?? {}); setDrempel(j.drempel ?? 0) }).catch((e) => toast.error(e.message)) }, [])
   useEffect(() => { laad() }, [laad])
-  const doe = async (body: Record<string, unknown>, ok?: string) => { try { await api('/api/admin/ritme', body); if (ok) toast.success(ok); laad() } catch (e) { toast.error((e as Error).message) } }
+  /** Geeft terug of het gelukt is, zodat getypte tekst blijft staan als de server weigert. */
+  const doe = async (body: Record<string, unknown>, ok?: string) => { try { await api('/api/admin/ritme', body); if (ok) toast.success(ok); laad(); return true } catch (e) { toast.error((e as Error).message); return false } }
   return (
     <div className="card-base space-y-3">
       <div className="flex items-center justify-between"><h2 className="font-semibold">Beslissingen</h2><button type="button" onClick={() => setNieuw(true)} className="btn-primary text-sm"><Plus className="h-4 w-4" />Beslissing</button></div>
@@ -366,7 +374,7 @@ function Beslissingen() {
   )
 }
 
-function BeslissingRij({ b, ik, doe }: { b: Beslissing; ik: string | null; doe: (body: Record<string, unknown>, ok?: string) => Promise<void> }) {
+function BeslissingRij({ b, ik, doe }: { b: Beslissing; ik: string | null; doe: (body: Record<string, unknown>, ok?: string) => Promise<boolean> }) {
   const [reactie, setReactie] = useState('')
   const klein = !!b.eigenaar
   const uitleg = b.uitleg ?? b.toelichting
@@ -401,7 +409,7 @@ function BeslissingRij({ b, ik, doe }: { b: Beslissing; ik: string | null; doe: 
           {b.reacties.map((r) => <li key={r.id} className="text-xs text-gray-700"><span className="font-semibold">{r.naam}</span> · {dagKort(r.created_at)}: {r.tekst}</li>)}
         </ul>
       )}
-      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (reactie.trim().length < 2) return; void doe({ actie: 'beslissing.reactie', id: b.id, tekst: reactie }).then(() => setReactie('')) }}>
+      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (reactie.trim().length < 2) return; void doe({ actie: 'beslissing.reactie', id: b.id, tekst: reactie }).then((ok) => { if (ok) setReactie('') }) }}>
         <input className="input-base !py-1 text-xs flex-1" value={reactie} onChange={(e) => setReactie(e.target.value)} placeholder="Reageren" aria-label="Reageren" />
         {reactie.trim().length >= 2 && <button type="submit" className="btn-secondary !py-1 text-xs">Plaatsen</button>}
       </form>
@@ -412,12 +420,13 @@ function BeslissingRij({ b, ik, doe }: { b: Beslissing; ik: string | null; doe: 
 function BeslissingVenster({ ik, domeinen, drempel, onSluit, onBewaard }: { ik: string | null; domeinen: Domeinen; drempel: number; onSluit: () => void; onBewaard: () => void }) {
   const [v, setV] = useState({ titel: '', uitleg: '', bedrijf: '', domein: 'meerdere', bedrag: '', groot: false })
   const [bezig, setBezig] = useState(false)
-  const bedrag = v.bedrag.trim() ? Number(v.bedrag.replace(',', '.')) : null
-  const grootte = grootteVan({ domein: v.domein, bedrag: Number.isFinite(bedrag as number) ? bedrag : null, groot: v.groot }, drempel)
+  const bedrag = leesBeslisBedrag(v.bedrag)
+  const grootte = grootteVan({ domein: v.domein, bedrag: bedrag === 'fout' ? null : bedrag, groot: v.groot }, drempel)
   const verantwoordelijke = grootte === 'klein' && v.domein !== 'meerdere' ? domeinen[v.domein] ?? null : null
   const zelf = !!verantwoordelijke && isEigenaar(verantwoordelijke, ik)
-  const knop = zelf ? 'Beslissen' : verantwoordelijke ? `Voorleggen aan ${verantwoordelijke}` : 'Voorleggen aan de drie'
-  const uitlegTekst = grootte === 'groot'
+  // Een bedrag dat we niet kunnen lezen zegt niets over klein of groot: eerst rechtzetten.
+  const knop = bedrag === 'fout' ? 'Voorleggen' : zelf ? 'Beslissen' : verantwoordelijke ? `Voorleggen aan ${verantwoordelijke}` : 'Voorleggen aan de drie'
+  const uitlegTekst = bedrag === 'fout' ? BEDRAG_FOUT : grootte === 'groot'
     ? 'Groot: jullie beslissen met drie. Drie keer voor is aangenomen, één keer tegen is niet aangenomen.'
     : zelf ? 'Klein en jouw domein: het is meteen beslist. De andere twee zien het en kunnen reageren.' : `${verantwoordelijke} beslist hierover.`
   return (
@@ -433,7 +442,7 @@ function BeslissingVenster({ ik, domeinen, drempel, onSluit, onBewaard }: { ik: 
         <select className="input-base" value={v.bedrijf} onChange={(e) => setV({ ...v, bedrijf: e.target.value })} aria-label="Bedrijf"><option value="">Beide bedrijven</option><option value="nextgenmedia">NextGenMedia</option><option value="nextgensolutions">NextGenSolutions</option></select>
       </div>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.groot} onChange={(e) => setV({ ...v, groot: e.target.checked })} />Dit is een grote beslissing</label>
-      <p className="text-xs text-gray-500">{uitlegTekst}</p>
+      <p className={`text-xs ${bedrag === 'fout' ? 'text-red-700' : 'text-gray-500'}`}>{uitlegTekst}</p>
       <button type="button" disabled={bezig} onClick={async () => { setBezig(true); try { await api('/api/admin/ritme', { actie: 'beslissing.nieuw', ...v, bedrag: v.bedrag.trim() || null }); toast.success(zelf ? 'Beslist.' : 'Voorgelegd.'); onBewaard() } catch (e) { toast.error((e as Error).message) } finally { setBezig(false) } }} className="btn-primary w-full justify-center">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}{knop}</button>
     </Venster>
   )

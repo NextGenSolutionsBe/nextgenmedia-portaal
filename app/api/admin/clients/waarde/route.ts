@@ -5,6 +5,7 @@ import { leesPersoon, magIk } from '@/lib/instellingen/laden'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import { klantWaardeVan, UURTARIEF_SLEUTEL } from '@/lib/financieel/fase7-server'
+import { leesGetal } from '@/lib/getal'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,8 +30,10 @@ export async function POST(req: NextRequest) {
     const p = await leesPersoon()
     if (!p?.isAdmin) return NextResponse.json({ error: 'Enkel de zaakvoerders zetten het uurtarief.' }, { status: 403 })
     const b = (await req.json().catch(() => ({}))) as { uurtarief?: unknown }
-    const n = Number(String(b.uurtarief ?? '').replace(',', '.'))
-    const tarief = Number.isFinite(n) && n > 0 && n < 1000 ? Math.round(n * 100) / 100 : null
+    // Leeg of 0 haalt het tarief weg; iets dat we niet kunnen lezen niet.
+    const n = String(b.uurtarief ?? '').trim() ? leesGetal(b.uurtarief) : 0
+    if (n === null || n < 0 || n >= 1000) return NextResponse.json({ error: 'Het uurtarief klopt niet.' }, { status: 400 })
+    const tarief = n > 0 ? Math.round(n * 100) / 100 : null
     const { error } = await createAdminSupabaseClient().from('app_settings').upsert({ key: UURTARIEF_SLEUTEL, value: { tarief }, updated_at: new Date().toISOString(), updated_by_email: p.email }, { onConflict: 'key' })
     if (error) throw new Error(error.message)
     await logAudit({ action: 'uurtarief.wijzig', entityType: 'instellingen', entityId: UURTARIEF_SLEUTEL, summary: tarief ? `Intern uurtarief: € ${tarief}` : 'Intern uurtarief weggehaald', actorUserId: p.userId, actorEmail: p.email, ...requestMeta(req) })

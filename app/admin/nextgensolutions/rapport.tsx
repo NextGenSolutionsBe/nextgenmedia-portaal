@@ -4,12 +4,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { AlertTriangle, Check, FileText, Layers, Loader2, Plus, Sparkles, Trash2, Unlink, Lock, Unlock } from 'lucide-react'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
+import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { naControleJson } from '@/components/admin/ter-controle'
 import {
   urenPerWeek, workflowUren, voorstelVoor, binnenVork, waaromNietApart, waaromNietAfronden, terugverdienMaanden,
   type Proces, type Workflow, type Prijzen, type ProcesVoorstel, type Betrokkene,
 } from '@/lib/ngs/audit'
 import { maatLabel } from '@/lib/werking/instellingen'
+import { getalAlsInvoer, leesGetal } from '@/lib/getal'
 import type { RapportDeal } from '@/lib/ngs/audit-server'
 import { Venster, eur, inp, lbl } from './ui'
 
@@ -139,7 +141,7 @@ function Betrokkenen({ lijst, zet, vast }: { lijst: Betrokkene[]; zet: (l: Betro
       {lijst.map((b, i) => (
         <div key={i} className="flex gap-1.5">
           <input className={inp} value={b.naam} onChange={(e) => zet(lijst.map((x, j) => (j === i ? { ...x, naam: e.target.value } : x)))} placeholder="Wie (functie of naam)" aria-label="Wie" />
-          <input className={`${inp} !w-24`} inputMode="decimal" value={String(b.uren)} onChange={(e) => zet(lijst.map((x, j) => (j === i ? { ...x, uren: Number(e.target.value.replace(',', '.')) || 0 } : x)))} aria-label="Uren per week" />
+          <GetalInvoer className={`${inp} !w-24`} waarde={b.uren} onWaarde={(n) => zet(lijst.map((x, j) => (j === i ? { ...x, uren: n } : x)))} aria-label="Uren per week" />
           <span className="text-xs text-gray-500 self-center shrink-0">u/week</span>
           {!vast && <button type="button" onClick={() => zet(lijst.filter((_, j) => j !== i))} className="h-9 w-9 shrink-0 rounded-lg border border-gray-200 text-gray-500 hover:text-red-600" aria-label="Weghalen"><Trash2 className="h-4 w-4 mx-auto" /></button>}
         </div>
@@ -198,20 +200,20 @@ function NieuwProces({ prijzen, onVoegToe }: { prijzen: Prijzen; onVoegToe: (b: 
 function WorkflowRij({ w, processen, prijzen, vast, bezig, onBewaar, onWeg }: {
   w: Workflow; processen: Proces[]; prijzen: Prijzen; vast: boolean; bezig: boolean; onBewaar: (b: Record<string, unknown>) => void; onWeg: () => void
 }) {
-  const [v, setV] = useState({ naam: w.naam, oplossing: w.oplossing ?? '', prijs: w.prijs ? String(w.prijs) : '', reden: w.prijs_reden ?? '', interface: w.interface_of_logboek, geschat: w.geschatte_uren ? String(w.geschatte_uren) : '', markt: w.marktcheck ?? '' })
-  useEffect(() => { setV({ naam: w.naam, oplossing: w.oplossing ?? '', prijs: w.prijs ? String(w.prijs) : '', reden: w.prijs_reden ?? '', interface: w.interface_of_logboek, geschat: w.geschatte_uren ? String(w.geschatte_uren) : '', markt: w.marktcheck ?? '' }) }, [w])
+  const [v, setV] = useState({ naam: w.naam, oplossing: w.oplossing ?? '', prijs: w.prijs ? String(w.prijs) : '', reden: w.prijs_reden ?? '', interface: w.interface_of_logboek, geschat: w.geschatte_uren ? getalAlsInvoer(w.geschatte_uren) : '', markt: w.marktcheck ?? '' })
+  useEffect(() => { setV({ naam: w.naam, oplossing: w.oplossing ?? '', prijs: w.prijs ? String(w.prijs) : '', reden: w.prijs_reden ?? '', interface: w.interface_of_logboek, geschat: w.geschatte_uren ? getalAlsInvoer(w.geschatte_uren) : '', markt: w.marktcheck ?? '' }) }, [w])
   const delen = useMemo(() => processen.filter((x) => x.workflow_id === w.id), [processen, w.id])
   const uren = workflowUren(w, processen)
   const andere = w.soort === 'andere_waarde'
-  const formule = voorstelVoor({ soort: w.soort, geschatte_uren: Number(v.geschat) || null }, uren, prijzen)
-  const prijs = Number(v.prijs.replace(',', '.')) || 0
+  const formule = voorstelVoor({ soort: w.soort, geschatte_uren: leesGetal(v.geschat) }, uren, prijzen)
+  const prijs = leesGetal(v.prijs) ?? 0
   const buiten = !andere && prijs > 0 && !binnenVork(w.maat, prijs, prijzen)
   const vork = w.maat ? prijzen.maten[w.maat] : null
   const apart = waaromNietApart(w, uren, prijzen)
   const tvt = terugverdienMaanden(prijs || null, uren, w, prijzen)
   const bewaar = () => onBewaar({
-    naam: v.naam, oplossing: v.oplossing, interface_of_logboek: v.interface, prijs: v.prijs ? v.prijs.replace(',', '.') : null, prijs_reden: v.reden,
-    ...(andere ? { geschatte_uren: v.geschat ? v.geschat.replace(',', '.') : null, marktcheck: v.markt } : {}),
+    naam: v.naam, oplossing: v.oplossing, interface_of_logboek: v.interface, prijs: v.prijs || null, prijs_reden: v.reden,
+    ...(andere ? { geschatte_uren: v.geschat || null, marktcheck: v.markt } : {}),
   })
   return (
     <div className="rounded-xl border border-blue-100 bg-white p-3.5 space-y-2.5">

@@ -11,6 +11,7 @@
  * Pure regels, getest in tests/ngs-audit.test.ts.
  */
 import type { Maat, WerkingInstellingen } from '@/lib/werking/instellingen'
+import { leesGetal } from '@/lib/getal'
 
 export type Prijzen = WerkingInstellingen['prijzen']
 export type Betrokkene = { naam: string; uren: number }
@@ -22,7 +23,7 @@ export type Workflow = {
 }
 
 const rond2 = (x: number) => Math.round(x * 100) / 100
-const getal = (v: unknown) => { const n = typeof v === 'string' ? Number(v.replace(',', '.')) : Number(v); return Number.isFinite(n) ? n : NaN }
+const getal = (v: unknown) => { const n = typeof v === 'string' && v.trim() ? leesGetal(v) ?? NaN : Number(v); return Number.isFinite(n) ? n : NaN }
 
 /** Wie het proces aanraakt, netjes: naam verplicht, uren per week tussen 0 en 80. */
 export function leesBetrokkenen(v: unknown): Betrokkene[] {

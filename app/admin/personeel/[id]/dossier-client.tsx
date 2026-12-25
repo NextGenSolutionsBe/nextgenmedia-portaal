@@ -10,6 +10,8 @@ import { api, Avatar, Chip, datumNl, euro, INP, LBL } from '@/components/persone
 import { MEDEWERKER_TYPES, DOCUMENT_MAPPEN, ACCOUNT_LABEL, typeLabel, typeKleur, mapLabel, type AccountStatus } from '@/lib/personeel/model'
 import { KOST_SOORTEN, LIJN_SUGGESTIES, type KostLijn, type KostSoort, type Tarief } from '@/lib/personeel/kost'
 import { Bevestig, Dialoog } from '@/app/admin/instellingen/ui'
+import { GetalInvoer } from '@/components/ui/getal-invoer'
+import { leesGetal } from '@/lib/getal'
 import { PlanningTab } from '../planning-tab'
 import { FunctieprofielTab, StudentUrenKaart } from './functieprofiel'
 import { EenOpEenTab } from './een-op-een'
@@ -514,7 +516,7 @@ function TariefTab({ id, tarieven, onKlaar }: { id: string; tarieven: TariefMet[
   const [v, setV] = useState({ geldig_vanaf: vandaag, basis_label: 'Brutouurloon', basis_uur: '', btw_pct: '0', opmerking: '' })
   const [lijnen, setLijnen] = useState<KostLijn[]>([])
   const [bezig, setBezig] = useState(false)
-  const getal = (x: string) => { const n = Number(String(x).replace(',', '.')); return Number.isFinite(n) ? n : 0 }
+  const getal = (x: string) => leesGetal(x) ?? 0
   const basis = getal(v.basis_uur)
   const extraUur = lijnen.reduce((t, l) => t + (l.soort === 'pct' ? (basis * l.waarde) / 100 : l.soort === 'per_uur' ? l.waarde : 0), 0)
   const bewaar = async () => {
@@ -568,7 +570,7 @@ function TariefTab({ id, tarieven, onKlaar }: { id: string; tarieven: TariefMet[
               <div key={l.id} className="grid grid-cols-[1fr_90px_auto] sm:grid-cols-[1fr_150px_90px_auto] gap-1.5 items-center">
                 <input className={`${INP} col-span-3 sm:col-span-1`} value={l.label} onChange={(e) => setLijnen(lijnen.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} aria-label="Omschrijving" />
                 <select className={INP} value={l.soort} onChange={(e) => setLijnen(lijnen.map((x, j) => (j === i ? { ...x, soort: e.target.value as KostSoort } : x)))} aria-label="Soort">{KOST_SOORTEN.filter((k) => k.key !== 'eenmalig').map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}</select>
-                <input className={INP} inputMode="decimal" value={String(l.waarde)} onChange={(e) => setLijnen(lijnen.map((x, j) => (j === i ? { ...x, waarde: getal(e.target.value) } : x)))} aria-label="Waarde" />
+                <GetalInvoer className={INP} waarde={l.waarde} onWaarde={(n) => setLijnen(lijnen.map((x, j) => (j === i ? { ...x, waarde: n } : x)))} aria-label="Waarde" />
                 <button type="button" onClick={() => setLijnen(lijnen.filter((_, j) => j !== i))} className="text-gray-400 hover:text-red-600" aria-label="Verwijderen"><X className="h-4 w-4" /></button>
               </div>
             ))}
