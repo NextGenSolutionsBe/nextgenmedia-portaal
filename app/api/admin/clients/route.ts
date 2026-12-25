@@ -83,7 +83,12 @@ export async function POST(req: NextRequest) {
     }
     const newUserId = created.user.id
 
-    await admin.from('user_roles').insert({ user_id: newUserId, role: 'client' })
+    // Zonder rol opent de klantapp niet: dan geen half account laten staan.
+    const { error: rolFout } = await admin.from('user_roles').insert({ user_id: newUserId, role: 'client' })
+    if (rolFout) {
+      await admin.auth.admin.deleteUser(newUserId)
+      throw new Error(`Account aanmaken mislukt: ${rolFout.message}`)
+    }
 
     // Create client — veerkrachtig: als de migratie met de nieuwe website-/
     // onderhoudskolommen nog niet gedraaid is, worden die kolommen automatisch
@@ -97,6 +102,7 @@ export async function POST(req: NextRequest) {
         company_name: data.company_name,
         contact_name: data.contact_name || null,
         email: data.email,
+        btw_nummer: btw.value || null,
         niche: data.niche || null,
         website_url: data.website_url || null,
         adres_straat: data.adres_straat?.trim() || null,
@@ -130,9 +136,6 @@ export async function POST(req: NextRequest) {
     // prijsgeven (die mensen vaak hergebruiken). Admin kan altijd een nieuw
     // wachtwoord instellen via de credentials-kaart.
 
-    // BTW-nummer (best effort — kolom kan nog ontbreken vóór migratie).
-    if (btw.value) { try { await admin.from('clients').update({ btw_nummer: btw.value }).eq('id', client.id) } catch { } }
-
     // Klantmap voor uploads: de map zelf is virtueel (alles hangt aan client_id),
     // maar een standaard submap "Algemeen" maakt dat de klant en wij meteen
     // ergens in kunnen werken. Best-effort: een dubbel (unieke index op
@@ -156,9 +159,9 @@ export async function POST(req: NextRequest) {
         : {},
       active: false,
     }))
-    if (serviceRows.length > 0) {
-      await admin.from('client_services').insert(serviceRows)
-    }
+    // Ook hier: een fout maakt niets ongedaan, ze komt in het antwoord.
+    const { error: dienstenFout } = serviceRows.length > 0 ? await admin.from('client_services').insert(serviceRows) : { error: null }
+    if (dienstenFout) console.error('[clients.POST] diensten niet bewaard', dienstenFout.message)
 
     // Create service_contracts — per service with its own start date and duration
     const contractRows = data.services.flatMap((slug) => {
@@ -196,7 +199,11 @@ export async function POST(req: NextRequest) {
       revalidatePath('/admin')
     } catch { }
 
-    return NextResponse.json({ ok: true, clientId: client.id, ...(looptijdFout ? { waarschuwing: 'De startdatum en looptijd per dienst zijn niet bewaard. Vul ze aan op de klantfiche.' } : {}) })
+    const waarschuwing = [
+      dienstenFout && 'De diensten zijn niet bewaard. Duid ze aan op de klantfiche.',
+      looptijdFout && 'De startdatum en looptijd per dienst zijn niet bewaard. Vul ze aan op de klantfiche.',
+    ].filter(Boolean).join(' ')
+    return NextResponse.json({ ok: true, clientId: client.id, ...(waarschuwing ? { waarschuwing } : {}) })
   } catch (err) {
     const message = err instanceof z.ZodError
       ? err.errors.map((e) => e.message).join(', ')

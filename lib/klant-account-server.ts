@@ -2,6 +2,7 @@ import 'server-only'
 import { createHash, randomBytes } from 'crypto'
 import { baseUrl } from '@/lib/email'
 import { ACTIVATIE_DAGEN, activatieStatus, geldigEmail } from './klant-account'
+import { rijOfFout } from './leesfout'
 
 /**
  * Klantaccounts aanmaken en activeren.
@@ -50,8 +51,9 @@ export async function maakKlantAccount(admin: Admin, clientId: string, emailIn: 
     throw new Error(`Account aanmaken mislukt: ${error?.message ?? 'onbekend'}`)
   }
   const userId = created.user.id as string
-  await admin.from('user_roles').insert({ user_id: userId, role: 'client' })
-  const { error: e2 } = await admin.from('clients').update({ owner_user_id: userId, email }).eq('id', clientId).is('owner_user_id', null)
+  // Zonder rol opent de klantapp niet: lukt de rol of de koppeling niet, dan blijft er geen half account staan.
+  const { error: rolFout } = await admin.from('user_roles').insert({ user_id: userId, role: 'client' })
+  const { error: e2 } = rolFout ? { error: rolFout } : await admin.from('clients').update({ owner_user_id: userId, email }).eq('id', clientId).is('owner_user_id', null)
   if (e2) {
     await admin.auth.admin.deleteUser(userId).catch(() => {})
     throw new Error(e2.message)
@@ -93,12 +95,14 @@ export async function wisselActivatie(admin: Admin, token: string): Promise<{ to
 
 /**
  * Na het kiezen van het wachtwoord: geen enkele link van dit account werkt nog, ook geen eerdere mail die
- * nog openstond. Enkel voor de eigenaar van de link (anders false).
+ * nog openstond. Enkel voor de eigenaar van de link (anders false). Lukt het niet, dan een fout: het scherm
+ * vraagt het dan nog een keer.
  */
 export async function rondActivatieAf(admin: Admin, token: string, userId: string): Promise<boolean> {
-  const { data: rij } = await admin.from('klant_activaties').select('id').eq('token_hash', hash(token)).eq('user_id', userId).maybeSingle()
+  const rij = rijOfFout(await admin.from('klant_activaties').select('id').eq('token_hash', hash(token)).eq('user_id', userId).maybeSingle())
   if (!rij) return false
-  await admin.from('klant_activaties').update({ gebruikt_op: new Date().toISOString() }).eq('user_id', userId).is('gebruikt_op', null)
+  const { error } = await admin.from('klant_activaties').update({ gebruikt_op: new Date().toISOString() }).eq('user_id', userId).is('gebruikt_op', null)
+  if (error) throw new Error(error.message)
   return true
 }
 

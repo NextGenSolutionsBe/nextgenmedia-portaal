@@ -169,15 +169,21 @@ export async function brandingNaOplevering(admin: Admin, opleveringId: string, d
   return zetBrandingKlaar(admin, o.branding_offerte_id, o.branding_fase, door)
 }
 
-/** Vangnet, elk uur: ging het vrijgeven na een goedkeuring mis (een storing, een afgebroken verzoek), dan bleef de factuur wachten. */
-export async function brandingVangnet(admin: Admin): Promise<{ vrijgegeven: number }> {
-  const wachtend = await admin.from('invoices').select('voorstel_sleutel').like('voorstel_sleutel', 'branding:%').not('wacht_op', 'is', null).eq('status', 'te_versturen')
-  stopBijLeesfout(wachtend)
-  const offertes = [...new Set(((wachtend.data ?? []) as { voorstel_sleutel: string }[]).map((f) => f.voorstel_sleutel.split(':')[1]))]
+/**
+ * Vangnet in de planner: lukte het vrijgeven niet toen de klant goedkeurde of de finale versie gedeeld werd, dan komt
+ * de factuur van die fase hier alsnog vrij. Wat nog niet goedgekeurd is, blijft wachten.
+ */
+export async function geefGoedgekeurdeBrandingVrij(admin: Admin): Promise<{ vrij: number; fout: number }> {
+  const wacht = await admin.from('invoices').select('voorstel_sleutel').like('voorstel_sleutel', 'branding:%').not('wacht_op', 'is', null).eq('status', 'te_versturen')
+  stopBijLeesfout(wacht)
+  const offertes = [...new Set(((wacht.data ?? []) as { voorstel_sleutel: string }[]).map((f) => f.voorstel_sleutel.split(':')[1]))]
   const opleveringen = await rijenBijIds<{ id: string }>(offertes, (blok, van, tot) => admin.from('opleveringen').select('id').in('branding_offerte_id', blok).order('id').range(van, tot))
-  let vrijgegeven = 0
-  for (const o of opleveringen) vrijgegeven += await brandingNaOplevering(admin, o.id)
-  return { vrijgegeven }
+  let vrij = 0, fout = 0
+  for (const { id } of opleveringen) {
+    // Eén oplevering die niet lukt, houdt de andere niet tegen.
+    try { vrij += await brandingNaOplevering(admin, id) } catch (e) { fout++; console.error('[branding] alsnog vrijgeven:', e instanceof Error ? e.message : e) }
+  }
+  return { vrij, fout }
 }
 
 // ── Trajecten per klant ─────────────────────────────────────────────────────

@@ -7,6 +7,7 @@ import { createAdminSupabaseClient, createClient } from '@/lib/supabase/server'
 import { isTijdelijkeAuthFout } from '@/lib/supabase/auth-fout'
 import { rateLimit, rateLimitKijk, telPoging, reserveerPoging, geefPogingVrij } from '@/lib/rate-limit'
 import { twoFactorRequired } from '@/lib/two-factor'
+import { rijOfFout } from '@/lib/leesfout'
 import { leesSleutel } from './geheimen'
 import type { Kern, TotpRij, TwofaOpslag } from './kern'
 import { SESSIE_TTL_MS, sessieIdUitToken, sessieStatus, type SessieRij } from './sessie'
@@ -215,13 +216,13 @@ export async function wachtwoordKlopt(email: string | null | undefined, wachtwoo
   return true
 }
 
-/** Intern account? (admin of actieve werknemer) */
+/** Intern account? (admin of actieve werknemer) Niet te lezen is een fout, nooit "geen intern account". */
 export async function interneRol(userId: string): Promise<'admin' | 'employee' | null> {
   const db = createAdminSupabaseClient()
-  const { data } = await db.from('user_roles').select('role').eq('user_id', userId).maybeSingle()
-  if ((data as { role?: string } | null)?.role === 'admin') return 'admin'
-  const { data: s } = await db.from('staff_members').select('active').eq('auth_user_id', userId).maybeSingle()
-  return s && (s as { active?: boolean }).active !== false ? 'employee' : null
+  const rol = rijOfFout<{ role?: string } | null>(await db.from('user_roles').select('role').eq('user_id', userId).maybeSingle())
+  if (rol?.role === 'admin') return 'admin'
+  const s = rijOfFout<{ active?: boolean } | null>(await db.from('staff_members').select('active').eq('auth_user_id', userId).maybeSingle())
+  return s && s.active !== false ? 'employee' : null
 }
 
 /** Heeft deze gebruiker een actieve authenticator-app? */

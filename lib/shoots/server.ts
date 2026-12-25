@@ -18,7 +18,7 @@ import { leesInstellingen } from '@/lib/instellingen/laden'
 import { agLijstUit } from '@/lib/agenda/lijst-koppeling'
 import type { ShootRollen, ShootSamen } from '@/lib/werking/uitvoering'
 import { moetVersturen, verstuurStand, type OpenPersoon } from './verstuurd'
-import { rijOfFout } from '@/lib/leesfout'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Shoot planner, de serverkant (regels in ./model.ts). Een shoot is een rij in
@@ -273,11 +273,14 @@ export async function zetShootTeam(admin: Admin, id: unknown, personen: unknown,
   if (!isUuid(id)) throw new ShootFout('Ongeldige shoot.')
   const ids = Array.isArray(personen) ? [...new Set(personen.filter(isUuid))] : []
   if (ids.length > 30) throw new ShootFout('Hoogstens 30 mensen.')
-  const [{ data: shoot }, { data: ag }, { data: pers }] = await Promise.all([
+  const [s, a, p] = await Promise.all([
     admin.from('shoot_briefings').select('id, status, versie, betrokkenen').eq('id', id).maybeSingle(),
     admin.from('ag_personen').select('id, naam, email'),
     admin.from('personeel').select('voornaam, achternaam, email, telefoon, functie'),
   ])
+  // Zonder de mensen uit de agenda valt elke keuze weg: dan liever niets bewaren.
+  stopBijLeesfout(s, a, p)
+  const shoot = s.data, ag = a.data, pers = p.data
   if (!shoot) throw new ShootFout('Deze shoot bestaat niet meer.', 404)
   const agenda = (ag ?? []) as { id: string; naam: string | null; email: string | null }[]
   const team = new Set(agenda.map((p) => String(p.email ?? '').trim().toLowerCase()).filter(isEmail))
@@ -457,10 +460,14 @@ export async function bevestigShoot(admin: Admin, token: string, vandaag: string
 
 export type Verzonden = { email: string | null; naam: string | null; op: string; geopend_op: string | null; bevestigd_op: string | null; bevestiging: BevestigStand }
 
-/** Wie het plan kreeg, wie het opende en wie bevestigde (voor het scherm). Per adres de laatste mail. */
+/**
+ * Wie het plan kreeg, wie het opende en wie bevestigde (voor het scherm). Per adres de laatste mail.
+ * Niet te lezen is een fout: anders zegt het scherm "nog naar niemand verstuurd" en krijgt iedereen het nog eens.
+ */
 export async function verzondenAan(admin: Admin, id: string, s?: Pick<Shoot, 'datum' | 'start' | 'einde'>): Promise<Verzonden[]> {
   let res = await admin.from('shoot_links').select('email, naam, created_at, geopend_op, bevestigd_op, bevestigd_moment').eq('shoot_id', id).order('created_at', { ascending: false }).limit(100)
   if (ontbreektKolom(res.error)) res = await admin.from('shoot_links').select('email, naam, created_at, geopend_op').eq('shoot_id', id).order('created_at', { ascending: false }).limit(100)
+  stopBijLeesfout(res)
   const uit: Verzonden[] = []
   for (const r of res.data ?? []) {
     const stand: BevestigStand = s ? bevestigStand(r, s) : r.bevestigd_op ? 'bevestigd' : 'open'

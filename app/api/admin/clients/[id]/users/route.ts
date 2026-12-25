@@ -60,15 +60,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const authUserId = created.user.id
 
     // Rol = client (zodat portaal toegankelijk is).
-    await admin.from('user_roles').insert({ user_id: authUserId, role: 'client' })
+    const { error: rolErr } = await admin.from('user_roles').insert({ user_id: authUserId, role: 'client' })
 
-    const { data: row, error: rowErr } = await admin
+    const { data: row, error: rowErr } = rolErr ? { data: null, error: rolErr } : await admin
       .from('client_users')
       .insert({ client_id: clientId, auth_user_id: authUserId, name, email, phone, role_label: roleLabel, active: true, permissions })
       .select('id')
       .single()
     if (rowErr || !row) {
-      // Rollback auth-user als de rij faalt.
+      // Rollback auth-user als de rol of de rij faalt.
       await admin.auth.admin.deleteUser(authUserId).catch(() => {})
       return NextResponse.json({ error: `Subaccount aanmaken mislukt: ${rowErr?.message}` }, { status: 400 })
     }

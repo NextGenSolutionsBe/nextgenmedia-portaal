@@ -50,12 +50,12 @@ export function KlantTweestap({ clientId }: { clientId: string }) {
           </li>
         ))}
       </ul>
-      {reset && <ResetDialoog clientId={clientId} account={reset} onSluit={() => setReset(null)} onKlaar={() => { setReset(null); toast.success('Tweestapsverificatie gereset. De klant kreeg een e-mail.'); laad() }} />}
+      {reset && <ResetDialoog clientId={clientId} account={reset} onSluit={() => setReset(null)} onKlaar={(waarschuwing) => { setReset(null); if (waarschuwing) toast.error(waarschuwing, { duration: 15000 }); else toast.success('Tweestapsverificatie gereset. De klant kreeg een e-mail.'); laad() }} />}
     </div>
   )
 }
 
-function ResetDialoog({ clientId, account, onSluit, onKlaar }: { clientId: string; account: Account; onSluit: () => void; onKlaar: () => void }) {
+function ResetDialoog({ clientId, account, onSluit, onKlaar }: { clientId: string; account: Account; onSluit: () => void; onKlaar: (waarschuwing?: string) => void }) {
   const [reden, setReden] = useState('')
   const [wachtwoord, setWachtwoord] = useState('')
   const [code, setCode] = useState('')
@@ -69,7 +69,7 @@ function ResetDialoog({ clientId, account, onSluit, onKlaar }: { clientId: strin
       const r = await fetch(`/api/admin/clients/${clientId}/tweestap`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ authUserId: account.authUserId, reden, wachtwoord, code: code || undefined }) })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error ?? 'Resetten mislukt')
-      onKlaar()
+      onKlaar(j.waarschuwing)
     } catch (e) { setFout(e instanceof Error ? e.message : 'Resetten mislukt'); setCode('') } finally { setBezig(false) }
   }
   return (
