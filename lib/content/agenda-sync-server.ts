@@ -66,7 +66,7 @@ export async function syncContentNaarAgenda(admin: Admin, clientId: string): Pro
   const taken = new Map<string, AgendaTaakStand>(bestaand.map((t) => [t.id, t]))
 
   const stappen = planContentSync(items, [...taken.values()], vandaag)
-  const inst = await leesInstellingen()
+  const inst = await leesInstellingen(true)
   const persoon = kiesPersoon(await appPersonen(admin), { naam: inst.organisatie.planning_persoon || 'Chiara' })
   const { data: klant } = await admin.from('clients').select('company_name').eq('id', clientId).maybeSingle()
   const klantNaam = (klant as { company_name?: string } | null)?.company_name ?? 'de klant'

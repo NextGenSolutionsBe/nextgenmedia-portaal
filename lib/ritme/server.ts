@@ -270,7 +270,8 @@ export async function doelActie(admin: Admin, b: Record<string, unknown>, ik: Ik
  * aangepast (nooit een tweede). Het moment komt uit Instellingen → Werking.
  */
 export async function zetVastMoment(admin: Admin, ik: Ik): Promise<{ reeks_id: string; nieuw: boolean }> {
-  const inst = await leesInstellingen()
+  // Dit bewaart straks de hele werking opnieuw: nooit op basis van de beginwaarden.
+  const inst = await leesInstellingen(true)
   const w = inst.werking.weekoverleg
   const { data: vrij } = await admin.from('app_settings').select('value').eq('key', VENNOTEN_SLEUTEL).maybeSingle()
   const vennoten = leesVennoten(vrij?.value)
@@ -335,7 +336,7 @@ export async function beslissingActie(admin: Admin, b: Record<string, unknown>, 
   if (b.actie === 'beslissing.nieuw') {
     const titel = String(b.titel ?? '').trim().slice(0, 200)
     if (titel.length < 3) throw new RitmeFout('Wat wordt er beslist?')
-    const werking = (await leesInstellingen()).werking
+    const werking = (await leesInstellingen(true)).werking
     const domein = isDomein(b.domein) ? b.domein : 'meerdere'
     const bedrag = leesBeslisBedrag(b.bedrag)
     if (bedrag === 'fout') throw new RitmeFout(BEDRAG_FOUT)

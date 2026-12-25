@@ -32,7 +32,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if ('bericht' in b) patch.bericht = String(b.bericht ?? '').trim().slice(0, 4000) || null
     if ('is_finaal' in b) patch.is_finaal = b.is_finaal === true
     // De bewaartermijn komt uit Instellingen → Werking → Opleveringen.
-    const bewaarDagen = b.publiceer === true || b.verleng === true ? (await leesInstellingen()).werking.opleveringen.bewaar_dagen : undefined
+    const bewaarDagen = b.publiceer === true || b.verleng === true ? (await leesInstellingen(true)).werking.opleveringen.bewaar_dagen : undefined
     if (b.publiceer === true) {
       if (versie.gepubliceerd_op) return NextResponse.json({ error: 'Deze versie is al gedeeld.' }, { status: 400 })
       // De eerste keren nakijken (versie 3, fase 4): zolang de teller van de medewerker onder de drempel staat, eerst Ter controle.

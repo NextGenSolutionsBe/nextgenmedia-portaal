@@ -2,6 +2,7 @@ import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { rolVanStaff } from './model'
 import { vrijstellingGeldig } from '@/lib/two-factor'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { ADMIN_ID_PREFIX, splitsNaam, type Medewerker } from './medewerkers'
 
 type AuthUser = { id: string; email?: string | null; created_at?: string; last_sign_in_at?: string | null; banned_until?: string | null; user_metadata?: Record<string, unknown> | null }
@@ -9,28 +10,31 @@ const gebanned = (u: AuthUser | undefined) => !!u?.banned_until && new Date(u.ba
 
 const STAFF_VELDEN = 'id, auth_user_id, name, email, active, permissions, created_at, last_login_at, voornaam, achternaam, functie, rol, verwijderd_at, uitnodiging_verzonden_at'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function staffRijen(admin: any): Promise<{ data: unknown[] | null }> {
+async function staffRijen(admin: any): Promise<{ data: unknown[] | null; error?: { message: string } | null }> {
   const r = await admin.from('staff_members').select(`${STAFF_VELDEN}, rol_sjabloon, bedrijven, start_datum, eind_datum, offboarding_op`).order('created_at', { ascending: true })
-  if (!r.error) return r
+  // Zonder die kolommen enkel als ze nog niet bestaan. Bij een hapering niet: dan leek iedereen toegang tot alle
+  // bedrijven te hebben, en wie een medewerker opent en bewaart, zou dat ook zo opslaan.
+  if (!r.error || !/does not exist|could not find/i.test(r.error.message)) return r
   return admin.from('staff_members').select(STAFF_VELDEN).order('created_at', { ascending: true })
 }
 
 /** Alle interne accounts: hoofdbeheerders (user_roles admin) + werknemers (staff_members). */
 export async function lijstMedewerkers(): Promise<Medewerker[]> {
   const admin = createAdminSupabaseClient()
-  const [{ data: roles }, { data: staff }, { data: login }, { data: totp }, au] = await Promise.all([
+  const [rollen, staffLijst, { data: login }, { data: totp }, au] = await Promise.all([
     admin.from('user_roles').select('user_id').eq('role', 'admin'),
     staffRijen(admin),
     admin.from('login_settings').select('auth_user_id, two_factor_required, vrijgesteld_tot'),
     admin.from('user_totp').select('user_id').eq('actief', true),
     admin.auth.admin.listUsers({ page: 1, perPage: 1000 }).catch(() => ({ data: { users: [] as AuthUser[] } })),
   ])
+  stopBijLeesfout(rollen, staffLijst)
   const users = new Map<string, AuthUser>(((au.data?.users ?? []) as AuthUser[]).map((u) => [u.id, u]))
   const instelling = new Map(((login ?? []) as { auth_user_id: string; two_factor_required: boolean; vrijgesteld_tot: string | null }[]).map((r) => [r.auth_user_id, r]))
   const metApp = new Set(((totp ?? []) as { user_id: string }[]).map((r) => r.user_id))
   const tweeFactor = (uid: string | null): Medewerker['tweeFactor'] =>
     !uid ? 'nog_niet' : vrijstellingGeldig(instelling.get(uid) ?? null) ? 'uit' : metApp.has(uid) ? 'app' : 'nog_niet'
-  const adminIds = new Set(((roles ?? []) as { user_id: string }[]).map((r) => r.user_id))
+  const adminIds = new Set(((rollen.data ?? []) as { user_id: string }[]).map((r) => r.user_id))
 
   const uit: Medewerker[] = []
   for (const uid of adminIds) {
@@ -45,7 +49,7 @@ export async function lijstMedewerkers(): Promise<Medewerker[]> {
     })
   }
   type StaffRij = { id: string; auth_user_id: string | null; name: string | null; email: string | null; active: boolean; permissions: string[] | null; created_at: string; last_login_at: string | null; voornaam: string | null; achternaam: string | null; functie: string | null; rol: string | null; verwijderd_at: string | null; uitnodiging_verzonden_at: string | null; rol_sjabloon?: string | null; bedrijven?: string[] | null; start_datum?: string | null; eind_datum?: string | null; offboarding_op?: string | null }
-  for (const s of (staff ?? []) as StaffRij[]) {
+  for (const s of (staffLijst.data ?? []) as StaffRij[]) {
     if (s.auth_user_id && adminIds.has(s.auth_user_id)) continue
     const u = s.auth_user_id ? users.get(s.auth_user_id) : undefined
     const gesplitst = splitsNaam(s.name)

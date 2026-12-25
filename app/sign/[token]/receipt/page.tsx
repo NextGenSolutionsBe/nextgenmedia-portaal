@@ -54,14 +54,14 @@ export default async function ReceiptPage({ params }: { params: { token: string 
     companyName = clientRow?.company_name ?? null
   }
 
-  // Fetch signature record (most recent)
-  const { data: sig } = await admin
+  // Fetch signature record (most recent). Lukt het lezen niet, dan geen bewijs zonder handtekening.
+  const sig = rijOfFout(await admin
     .from('contract_signatures')
     .select('*')
     .eq('contract_id', contract.id)
     .order('signed_at', { ascending: false })
     .limit(1)
-    .maybeSingle()
+    .maybeSingle())
 
   // Generate signed URL for signature image
   let signatureImgUrl: string | null = null

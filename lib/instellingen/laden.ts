@@ -30,9 +30,15 @@ export const leesInstellingenStrikt = cache(async (): Promise<AlleInstellingen |
   }
 })
 
-/** Alle instellingen. Faalt de lezing, dan de standaard: een storing zet nooit alles dicht. */
-export async function leesInstellingen(): Promise<AlleInstellingen> {
-  return (await leesInstellingenStrikt()) ?? standaardInstellingen()
+/**
+ * Alle instellingen. Faalt de lezing, dan de standaard: een storing zet nooit alles dicht.
+ * Wie iets bewaart met een waarde hieruit (bedrag, termijn, drempel, persoon …), vraagt `ofFout`: dan een fout
+ * vóór er iets geschreven wordt, want met de standaard zou er iets anders bewaard worden dan ingesteld is.
+ */
+export async function leesInstellingen(ofFout = false): Promise<AlleInstellingen> {
+  const inst = await leesInstellingenStrikt()
+  if (!inst && ofFout) throw new Error('De instellingen konden even niet gelezen worden. Probeer het opnieuw.')
+  return inst ?? standaardInstellingen()
 }
 
 /** Eén sleutel opslaan (één upsert = atomisch). Geeft de vorige waarde terug voor het logboek. */

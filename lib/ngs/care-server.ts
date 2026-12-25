@@ -52,7 +52,7 @@ async function zetCare(admin: Admin, id: string, patch: Record<string, unknown>)
   const { error } = await admin.from('ngs_care').update({ ...patch, updated_at: nu() }).eq('id', id)
   if (error) throw new Error(error.message)
 }
-const careInst = async (): Promise<CareInst> => (await leesInstellingen()).werking.care
+const careInst = async (ofFout = false): Promise<CareInst> => (await leesInstellingen(ofFout)).werking.care
 
 export type CareDetail = {
   care: CareRijVol; pakket: CarePakket | null; pakketten: CarePakket[]; bevestigd: boolean; migratie_vanaf: number
@@ -111,7 +111,8 @@ async function meetViaSupabase(ref: string): Promise<{ db_gb: number; bestanden_
 export async function careActie(admin: Admin, b: Record<string, unknown>, door: string | null): Promise<Record<string, unknown>> {
   const care = await leesCare(admin, b.id)
   const actie = String(b.actie)
-  const inst = await careInst()
+  // Deze drie bewaren de prijs of de reactietijd van het pakket.
+  const inst = await careInst(['care.pakket', 'care.support', 'care.factuur'].includes(actie))
 
   if (actie === 'care.pakket') {
     if (b.pakket !== null && !isPakketKey(b.pakket)) throw new CareFout('Kies Basis, Plus of Pro.')
@@ -193,7 +194,7 @@ async function careFactuurInstellen(admin: Admin, care: CareRijVol, inst: CareIn
   if (!care.client_id) throw new CareFout('Koppel eerst de klant.')
   const vtg = vandaag()
   const start = typeof startIn === 'string' && /^\d{4}-\d{2}$/.test(startIn) ? startIn : vtg.slice(0, 7)
-  const settings = await leesInstellingen()
+  const settings = await leesInstellingen(true)
   const btw = settings.facturatie.standaard_btw_pct
   const termijn = await betaaltermijnVan(admin, 'nextgensolutions', settings.facturatie.betalingstermijn_dagen)
   const rij: Record<string, unknown> = {

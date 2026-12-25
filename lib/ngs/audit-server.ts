@@ -75,7 +75,7 @@ async function systeem(admin: Admin, dealId: string, tekst: string, door: string
 async function openRapport(admin: Admin, dealId: unknown): Promise<{ deal: RapportDeal; prijzen: Prijzen }> {
   const deal = await leesDeal(admin, dealId)
   if (deal.rapport_afgerond_op) throw new RapportFout('Het rapport is afgerond. Open het opnieuw om iets te veranderen.', 409)
-  return { deal, prijzen: (await leesInstellingen()).werking.prijzen }
+  return { deal, prijzen: (await leesInstellingen(true)).werking.prijzen }
 }
 
 /** Een workflow voor één proces (als het minimum gehaald wordt). */

@@ -463,7 +463,7 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
   const klaar = alle.filter((u) => u.factureerbaar && (u.minuten ?? 0) > 0 && (u.bron === 'hand' || !!u.eind_op))
   const plan = urenPlan({ uren: klaar.map((u) => ({ id: u.id, datum: u.datum, minuten: u.minuten ?? 0, factuur_id: u.factuur_id })), facturen, uurtarief: k.uurtarief, huidigeMaand: vandaag().slice(0, 7) })
 
-  const inst = await leesInstellingen()
+  const inst = await leesInstellingen(true)
   const btw = inst.facturatie.standaard_btw_pct
   const project = projectNaamVoorFactuur(k.klant_naam, k.titel)
   const perMaand = new Map(facturen.map((f) => [f.maand, f]))

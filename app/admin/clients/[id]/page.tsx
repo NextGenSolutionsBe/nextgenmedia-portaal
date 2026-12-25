@@ -40,7 +40,7 @@ import { ClientContracten, type BibliotheekRij, type KlantContractRij } from './
 import { formulierKlant } from '@/lib/klanten/formulier'
 import { contractenVanKlant } from '@/lib/algemene-contracten/server'
 import { STATUS_INFO, statusLabel, statusVan } from '@/lib/algemene-contracten/model'
-import { rijOfFout } from '@/lib/leesfout'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 async function getClient(id: string) {
   const admin = createAdminSupabaseClient()
@@ -57,19 +57,20 @@ async function getClient(id: string) {
     return { client: null, services: [], contracts: [], scontracts: [] }
   }
 
-  // Secondary data — Supabase resolves with { data, error }, never throws,
-  // so a missing table/column just yields null (page still renders).
-  const [{ data: services }, { data: contracts }, { data: scontracts }] = await Promise.all([
+  // Een tabel of kolom die nog niet bestaat: leeg, de fiche blijft werken. Lukt het lezen niet, dan een fout:
+  // met "Geen diensten" en een leeg formulier zou iemand een dienst opnieuw aanvinken en zo haar looptijd overschrijven.
+  const [services, contracts, scontracts] = await Promise.all([
     admin.from('client_services').select('*').eq('client_id', id),
     admin.from('contracts').select('*').eq('client_id', id).order('created_at', { ascending: false }),
     admin.from('service_contracts').select('*').eq('client_id', id),
   ])
+  stopBijLeesfout(services, contracts, scontracts)
 
   return {
     client,
-    services: services ?? [],
-    contracts: contracts ?? [],
-    scontracts: scontracts ?? [],
+    services: services.data ?? [],
+    contracts: contracts.data ?? [],
+    scontracts: scontracts.data ?? [],
   }
 }
 
