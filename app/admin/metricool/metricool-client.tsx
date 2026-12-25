@@ -232,6 +232,8 @@ function LinkDialog({
                   className="w-52 px-2 py-1.5 text-xs border border-gray-200 rounded-lg"
                 >
                   <option value="">— niet gekoppeld —</option>
+                  {/* Gekoppeld aan een merk dat er niet meer is: anders toont de lijst "niet gekoppeld" en kan je het niet loskoppelen. */}
+                  {c.metricool_blog_id && brands.length > 0 && !brands.some((b) => b.blogId === c.metricool_blog_id) && <option value={c.metricool_blog_id}>Niet meer in Metricool</option>}
                   {brands.map((b) => <option key={b.blogId} value={b.blogId}>{b.name}</option>)}
                 </select>
                 {c.metricool_blog_id && <Check className="h-4 w-4 text-green-600 shrink-0" />}

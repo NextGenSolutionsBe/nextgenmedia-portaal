@@ -8,9 +8,10 @@ import { nepDatabank, type Rij } from './hulp-nep-databank'
 
 type Post = { id: string; uuid: string; draft: boolean; text: string; media: string[]; publicationDate: { dateTime: string }; providers: { network: string }[] }
 /** Per uuid: 'gooi' = geen antwoord maar wel verwerkt, een getal = die status, niet verwerkt. */
-const mc = { posts: [] as Post[], fout: {} as Record<string, 'gooi' | number>, puts: [] as string[], vragen: 0 }
+const mc = { posts: [] as Post[], fout: {} as Record<string, 'gooi' | number>, puts: [] as string[], vragen: 0, merken: ['77'] }
 const nep = {
   metricoolConfigured: () => true,
+  listBrands: async () => mc.merken.map((blogId) => ({ blogId, name: blogId })),
   ruweGeplandePosts: async (_b: string, van: string, tot: string) => {
     mc.vragen++
     return mc.posts.filter((p) => { const d = p.publicationDate.dateTime.slice(0, 10); return d >= van && d <= tot }).map((p) => structuredClone(p))
@@ -45,7 +46,7 @@ const NIEUW = { status: 'approved', metricool_status: null, metricool_uuid: null
 const klant = { id: 'k', metricool_blog_id: '77' as string | null }
 const db = (items: Rij[], opties = {}) => nepDatabank({ social_content_items: items, clients: [{ ...klant }], app_settings: [] }, opties)
 const rij = (d: ReturnType<typeof db>, id = 'a') => d.tabellen.social_content_items.find((r) => r.id === id)!
-beforeEach(() => { mc.posts = [post()]; mc.fout = {}; mc.puts = []; mc.vragen = 0 })
+beforeEach(() => { mc.posts = [post()]; mc.fout = {}; mc.puts = []; mc.vragen = 0; mc.merken = ['77'] })
 
 test('Klanten niet te lezen: de ronde stopt, geen enkele post verliest zijn stand', async () => {
   let stuk = true
@@ -160,4 +161,18 @@ test('Verwijderen stopt op tijd: wat niet meer aan de beurt kwam, blijft staan',
   nep.mcSchrijf = async (...a) => { const r = await schrijf(...a); extra += 45_000; return r }
   try { assert.deepEqual(await haalTerugVoorVerwijderen(d, ['a', 'b']), ['b']) } finally { Date.now = echt; nep.mcSchrijf = schrijf }
   assert.deepEqual(mc.puts, ['900'])
+})
+
+test('Verwijderen als het merk uit Metricool verdwenen is: dat mag, een storing of verlopen token niet', async () => {
+  const lees = nep.ruweGeplandePosts, geval = async (fout: string, merken: string[]) => {
+    mc.merken = merken
+    nep.ruweGeplandePosts = async () => { throw new Error(fout) }
+    try { return await haalTerugVoorVerwijderen(db([item()]), ['a']) } finally { nep.ruweGeplandePosts = lees }
+  }
+  const nee = (n: number) => `Metricool GET /v2/scheduler/posts → ${n}: nee`
+  // Weg uit de lijst van merken: de app kan er niets meer terugzetten.
+  for (const f of [nee(403), nee(404), 'Metricool gaf geen lijst van posts.']) assert.deepEqual(await geval(f, ['12', '34']), [], f)
+  // Het merk bestaat nog, of we weten het niet (verlopen token = lege lijst): de post staat nog ingepland, dus niet verwijderen.
+  for (const f of [nee(401), nee(403), nee(404)]) { assert.deepEqual(await geval(f, ['77', '12']), ['a'], f); assert.deepEqual(await geval(f, []), ['a'], f) }
+  for (const f of [nee(429), nee(500), 'Geen antwoord binnen 10 seconden']) assert.deepEqual(await geval(f, ['12']), ['a'], f)
 })

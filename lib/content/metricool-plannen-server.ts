@@ -1,5 +1,5 @@
 import 'server-only'
-import { metricoolConfigured, mcSchrijf, ruweGeplandePosts } from '@/lib/metricool'
+import { listBrands, metricoolConfigured, mcSchrijf, ruweGeplandePosts } from '@/lib/metricool'
 import { leesWerking } from '@/lib/werking/instellingen'
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import {
@@ -248,6 +248,17 @@ export async function planRonde(admin: Admin, opties: { itemIds?: string[]; maxK
 }
 
 /**
+ * Bestaat dit merk niet meer in Metricool? Enkel ja als Metricool de vraag duidelijk afwees en het merk ook niet
+ * meer in de lijst van merken staat. Een storing of een verlopen token geeft geen lijst en telt dus nooit als weg:
+ * dan staan de posts nog gewoon ingepland.
+ */
+async function merkIsWeg(e: unknown, blog: string): Promise<boolean> {
+  if (!/→ 4(?!29)\d\d:|geen lijst van posts/.test(e instanceof Error ? e.message : '')) return false
+  const merken = await listBrands().catch(() => [])
+  return merken.length > 0 && !merken.some((m) => m.blogId === blog)
+}
+
+/**
  * Voor het verwijderen: wat de app zelf inplande en nog moet verschijnen, gaat eerst terug naar concept in
  * Metricool. Zonder rij in de app zou niemand die post nog tegenhouden. Geeft de posts terug waarvoor dat
  * niet lukte (of waar geen tijd meer voor was): die verwijder je niet, de rest wel.
@@ -281,7 +292,7 @@ export async function haalTerugVoorVerwijderen(admin: Admin, ids: string[], beha
       posts = (await ruweGeplandePosts(blog, plusDagen(dagen[0], -1), plusDagen(dagen[dagen.length - 1], 1))) as McPost[]
       // Verzette het team een post in Metricool zelf, dan staat hij niet meer rond die dagen: één keer ruimer zoeken.
       if (lijst.some((r) => !vanUuids(posts, r).length)) posts = (await ruweGeplandePosts(blog, vandaag(), plusDagen(dagen[dagen.length - 1], 90))) as McPost[]
-    } catch (e) { console.error('[metricool:verwijderen]', e); mislukt.push(...lijst.map((r) => r.id)); continue }
+    } catch (e) { console.error('[metricool:verwijderen]', e); if (!(await merkIsWeg(e, blog))) mislukt.push(...lijst.map((r) => r.id)); continue }
     for (const r of lijst) {
       let ok = true, terug = 0
       for (const p of vanUuids(posts, r)) {
