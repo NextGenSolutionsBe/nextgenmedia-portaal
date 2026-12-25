@@ -3,6 +3,7 @@ import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk, leesInstellingen } from '@/lib/instellingen/laden'
 import { leesActorNamen } from '@/lib/actor-namen'
+import { alleRijen } from '@/lib/alle-rijen'
 import { planningEigenaars } from '@/lib/werking/uitvoering'
 import { zetShootVast } from '@/lib/contentplanning/kwartaal-server'
 import {
@@ -96,7 +97,7 @@ export async function GET(req: NextRequest) {
       // Reeks 3: meetings voor de volgende maand (per klant: nodig / niet nodig / ingepland).
       admin.from('cp_meeting_planning').select('*').gte('maand', maandVanaf).lte('maand', maandTot),
       // Werkwijze 1: hoe ver staat de contentkalender per klant al gepland? (enkel klant + datum)
-      admin.from('social_content_items').select('client_id, planned_date').gte('planned_date', `${maandVan(van)}-01`).limit(20000),
+      alleRijen((a, b) => admin.from('social_content_items').select('client_id, planned_date').gte('planned_date', `${maandVan(van)}-01`).order('id').range(a, b)).then((data) => ({ data }), () => ({ data: [] })),
       // Meetings inplannen: de extra rijen (INN · K · J). Zonder tabel: gewoon leeg.
       admin.from('cp_meeting_planning_extra').select('*').gte('maand', maandVanaf).lte('maand', maandTot),
     ])

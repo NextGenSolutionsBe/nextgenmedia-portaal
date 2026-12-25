@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { metricoolConfigured, listBrands } from '@/lib/metricool'
+import { vastVoor, klantenVoor } from '@/lib/bedrijven/afscherming-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -9,7 +10,8 @@ export const maxDuration = 30
 // GET — alle Metricool-merken + de huidige app-klant-koppelingen (voor het koppelscherm).
 export async function GET() {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const ik = await requireStaff()
+    if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     if (!metricoolConfigured()) {
       return NextResponse.json({ configured: false, brands: [], clients: [] })
     }
@@ -38,6 +40,10 @@ export async function GET() {
         clients = ((full.data ?? []) as Array<Omit<(typeof clients)[number], 'metricool_feedback_url'>>).map((c) => ({ ...c, metricool_feedback_url: null }))
       }
     }
+
+    // Wie aan één bedrijf vastzit: enkel de klanten van dat bedrijf.
+    const vast = await vastVoor(ik.id)
+    if (vast) { const mijn = await klantenVoor(ik.id, vast); clients = clients.filter((c) => mijn.has(c.id)) }
 
     const brands = await brandsPromise
     return NextResponse.json({ configured: true, migrated, brands, clients })

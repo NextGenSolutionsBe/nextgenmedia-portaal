@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
+import { magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import { leesMedia, zetStilAkkoord } from '@/lib/content/stil-akkoord-server'
@@ -22,9 +23,11 @@ async function mag(actie: 'bekijken' | 'aanpassen') {
 
 export async function GET(req: NextRequest) {
   try {
-    if (!(await mag('bekijken'))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const p = await mag('bekijken')
+    if (!p) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const id = req.nextUrl.searchParams.get('client_id') ?? ''
     if (!UUID.test(id)) return NextResponse.json({ error: 'Onbekende klant' }, { status: 400 })
+    if (!(await magKlantZien(p.userId, id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
     const [{ data: k }, media, { data: svc }, { data: termijnen }] = await Promise.all([
       admin.from('clients').select('media_pakket, media_opties, media_start, media_start_bron, stil_akkoord, stil_akkoord_sinds').eq('id', id).maybeSingle(),
@@ -50,6 +53,7 @@ export async function POST(req: NextRequest) {
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
     const id = String(b.client_id ?? '')
     if (!UUID.test(id)) return NextResponse.json({ error: 'Onbekende klant' }, { status: 400 })
+    if (!(await magKlantZien(p.userId, id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
 
     if (b.actie === 'stil_akkoord') {

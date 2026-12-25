@@ -1,6 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { vastVoor, klantenVoor, magKlantZien } from '@/lib/bedrijven/afscherming-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -10,7 +11,11 @@ export const maxDuration = 30
 // content teruggevonden wordt.
 export async function GET() {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const ik = await requireStaff()
+    if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    // Wie aan één bedrijf vastzit: enkel de klanten van dat bedrijf.
+    const vast = await vastVoor(ik.id)
+    const mijn = vast ? await klantenVoor(ik.id, vast) : null
     const admin = createAdminSupabaseClient()
 
     const [{ data: itemsRaw }, { data: clients }] = await Promise.all([
@@ -37,10 +42,10 @@ export async function GET() {
 
     return NextResponse.json({
       total: items.length,
-      byClient: [...byClient.entries()].map(([clientId, v]) => ({ clientId, name: v.name, count: v.count })).sort((a, b) => a.name.localeCompare(b.name)),
+      byClient: [...byClient.entries()].filter(([id]) => !mijn || mijn.has(id)).map(([clientId, v]) => ({ clientId, name: v.name, count: v.count })).sort((a, b) => a.name.localeCompare(b.name)),
       orphanCount: orphans.length,
       orphans,
-      clients: (clients ?? []).sort((a, b) => (a.company_name ?? '').localeCompare(b.company_name ?? '')),
+      clients: (clients ?? []).filter((c) => !mijn || mijn.has(c.id)).sort((a, b) => (a.company_name ?? '').localeCompare(b.company_name ?? '')),
     })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
@@ -50,16 +55,19 @@ export async function GET() {
 // POST { ids: string[], clientId } — koppel wees-items (terug) aan een klant.
 export async function POST(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const ik = await requireStaff()
+    if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { ids, clientId } = await req.json()
     if (!clientId || !Array.isArray(ids) || ids.length === 0) {
       return NextResponse.json({ error: 'Kies items en een klant' }, { status: 400 })
     }
+    if (!(await magKlantZien(ik.id, String(clientId)))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
     const cleanIds = ids.filter((v: unknown): v is string => typeof v === 'string')
-    const { error } = await admin.from('social_content_items').update({ client_id: clientId }).in('id', cleanIds)
+    // Enkel items zonder klant: content van een andere klant verhuist hier nooit.
+    const { data, error } = await admin.from('social_content_items').update({ client_id: clientId }).in('id', cleanIds).is('client_id', null).select('id')
     if (error) throw new Error(error.message)
-    return NextResponse.json({ ok: true, reassigned: cleanIds.length })
+    return NextResponse.json({ ok: true, reassigned: data?.length ?? 0 })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

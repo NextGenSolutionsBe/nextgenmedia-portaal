@@ -1,6 +1,7 @@
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { SocialMediaAdmin } from './social-media-admin'
 import { bedrijfBlok } from '@/lib/bedrijven/pagina-blok'
+import { alleRijen } from '@/lib/alle-rijen'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,32 +10,32 @@ async function getData(clientId?: string) {
     const admin = createAdminSupabaseClient()
 
     // Fetch all clients AND their services separately — avoids FK join failures
-    const [{ data: allClients }, { data: socialServices }, { data: items }, { data: contentClients }] = await Promise.all([
+    const [{ data: allClients }, { data: socialServices }, items, contentClients] = await Promise.all([
       admin.from('clients').select('id, company_name').order('company_name'),
       admin.from('client_services')
         .select('client_id')
         .eq('service_slug', 'social-media')
         .eq('active', true),
       clientId
-        ? admin.from('social_content_items')
+        ? alleRijen<Record<string, unknown>>((a, b) => admin.from('social_content_items')
           .select('*')
           .eq('client_id', clientId)
-          .order('planned_date', { ascending: true })
+          .order('planned_date', { ascending: true }).order('id').range(a, b)).catch(() => [])
         : admin.from('social_content_items')
           .select('*')
           .order('planned_date', { ascending: false })
-          .limit(200),
+          .limit(200).then(({ data }) => (data ?? []) as Record<string, unknown>[]),
       // Klanten die al content hebben — zodat een klant met content NOOIT uit
       // het keuzemenu valt (voorkomt "verdwenen" content).
-      admin.from('social_content_items').select('client_id'),
+      alleRijen<{ client_id: string | null }>((a, b) => admin.from('social_content_items').select('client_id').order('id').range(a, b)).catch(() => []),
     ])
 
     // Toon klanten met een actieve social-media-dienst ÓF met bestaande content.
     const socialClientIds = new Set((socialServices ?? []).map((s) => s.client_id))
-    for (const r of contentClients ?? []) if (r.client_id) socialClientIds.add(r.client_id)
+    for (const r of contentClients) if (r.client_id) socialClientIds.add(r.client_id)
     const clients = (allClients ?? []).filter((c) => socialClientIds.has(c.id))
 
-    return { clients, items: items ?? [] }
+    return { clients, items }
   } catch {
     return { clients: [], items: [] }
   }

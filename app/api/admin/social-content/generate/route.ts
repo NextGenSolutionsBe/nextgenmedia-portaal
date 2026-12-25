@@ -5,6 +5,8 @@ import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/s
 import { generatePlan } from '@/lib/content-planner'
 import { normaliseerKanalen } from '@/lib/social-platforms'
 import { revalidatePath } from 'next/cache'
+import { leesPlanInvoer } from '@/lib/content/plan-invoer'
+import { magKlantZien } from '@/lib/bedrijven/afscherming-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -23,15 +25,18 @@ export async function GET(req: NextRequest) {
     const { data: roleData } = await supabase.from('user_roles').select('role').eq('user_id', user.id).maybeSingle()
     if (roleData?.role !== 'admin' && !(await isActiveStaff(user.id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
 
+    if (!(await magKlantZien(user.id, clientId))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
 
     const [{ data: client }, { data: sc }, { data: punten }] = await Promise.all([
       admin.from('clients').select('niche, company_name').eq('id', clientId).maybeSingle(),
       admin
         .from('service_contracts')
-        .select('config, start_date')
+        // Alles: de kolom config bestaat niet overal, en één onbekende kolom laat de hele vraag mislukken.
+        .select('*')
         .eq('client_id', clientId)
         .eq('service_slug', 'social-media')
+        .order('start_date', { ascending: false, nullsFirst: false }).limit(1)
         .maybeSingle(),
       // Aandachtspunten voor de contentkalender (dagelijkse planning → klantfiche). Zonder kolom: gewoon geen.
       admin.from('cp_notities').select('tekst, maand, tot_maand').eq('client_id', clientId).eq('soort', 'kalender').is('verwijderd_op', null).order('maand', { nullsFirst: true }).limit(50),
@@ -78,6 +83,9 @@ export async function POST(req: NextRequest) {
     if (!clientId || !Array.isArray(months) || months.length === 0) {
       return NextResponse.json({ error: 'Ongeldige invoer' }, { status: 400 })
     }
+    if (!(await magKlantZien(user.id, String(clientId)))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const plan = leesPlanInvoer({ months, postsPerMonth, reelsPerMonth, storiesPerMonth })
+    if (!plan) return NextResponse.json({ error: 'Kies hoogstens 24 maanden en 100 items per soort per maand.' }, { status: 400 })
 
     // Channels MUST come from request body — admin chooses per generation.
     // Kanalen normaliseren (Instagram/Facebook → Meta) en pas terugvallen op
@@ -86,10 +94,7 @@ export async function POST(req: NextRequest) {
     const planChannels = genormaliseerd.length > 0 ? genormaliseerd : ['meta']
 
     const planned = generatePlan({
-      months,
-      postsPerMonth: postsPerMonth ?? 0,
-      reelsPerMonth: reelsPerMonth ?? 0,
-      storiesPerMonth: storiesPerMonth ?? 0,
+      ...plan,
       channels: planChannels,
       niche: niche ?? '',
     })
