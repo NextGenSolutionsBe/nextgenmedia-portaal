@@ -9,6 +9,8 @@ import { stopBijLeesfout } from '@/lib/leesfout'
 import { INVOICE_DAYS, DEFAULT_VAT, inclFromExcl, normalizeInvoiceStatus } from '@/lib/invoices'
 import { stopRecurring } from '@/lib/facturatie/recurring'
 import { zetReeksLijnen } from '@/lib/facturatie/reeks-server'
+import { legMaandenVast } from '@/lib/facturatie/maand-vastleggen'
+import { heeftMaand } from '@/lib/facturatie/maanden'
 import { reeksMaandVertrokken } from '@/lib/facturen/nummer-vertrokken'
 import { koppelFout } from '@/lib/facturatie/afscherming-server'
 import { klantenVoor, magRijZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
@@ -111,10 +113,18 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     }
     if (heeft('active')) patch.active = !!b.active
     if (!Object.keys(patch).length) return NextResponse.json({ ok: true })
-    // Een maand die de klant al kreeg maar die nog niet gemarkeerd is, volgt nog de reeks: eerst markeren, dan pas een andere prijs of dag.
+    // Een maand die de klant al kreeg maar die nog niet gemarkeerd is, volgt nog de reeks: eerst markeren, dan pas iets anders op de factuur.
     // Bij een andere start of een ander einde telt dat enkel voor de maanden die daardoor wegvallen.
     const anders = (k: string) => k in patch && String(patch[k]) !== String((oud as Record<string, unknown>)[k])
-    const alle = anders('amount_excl') || anders('vat_pct') || anders('invoice_day') || (patch.active === false && oud.active !== false)
+    // Staat er een maand in de titel of de artikelen, dan telt die vanaf de start: een andere start geeft elke maand een andere tekst.
+    let schuift = false
+    if (anders('start_month')) {
+      const lijnen = await admin.from('invoice_lines').select('artikel, omschrijving').eq('recurring_id', id).is('invoice_id', null)
+      stopBijLeesfout(lijnen)
+      schuift = heeftMaand([oud.description, oud.mededeling, ...(lijnen.data ?? []).flatMap((l) => [l.artikel, l.omschrijving])].filter(Boolean).join(' '))
+    }
+    const opFactuur = schuift || ['amount_excl', 'vat_pct', 'description', 'klant_referentie', 'payment_term_days'].some(anders)
+    const alle = opFactuur || anders('invoice_day') || (patch.active === false && oud.active !== false)
     if (alle || anders('start_month') || anders('end_month')) {
       const vertrokken = await reeksMaandVertrokken(admin, id, (m) => alle || (!!start && m < start) || (!!eind && m > eind.slice(0, 7)))
       if (vertrokken) return NextResponse.json({ error: vertrokken }, { status: 409 })
@@ -127,6 +137,8 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
         return NextResponse.json({ error: 'Van deze reeks zijn al maanden gefactureerd. Zet ze stop en maak een nieuwe reeks voor de andere klant.' }, { status: 409 })
       }
     }
+    // Wat al gefactureerd is, houdt zijn titel, artikelen, referentie en termijn.
+    if (opFactuur) await legMaandenVast(admin, id)
     // De artikelen komen op de factuur: die gaan mee met een nieuw bedrag of tarief.
     if (typeof patch.amount_excl === 'number') {
       const uitleg = await zetReeksLijnen(admin, id, oud, { excl: patch.amount_excl, btw: Number(patch.vat_pct) })

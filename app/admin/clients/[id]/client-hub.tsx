@@ -6,6 +6,7 @@ import { canonicalStatus } from '@/lib/contract-status'
 import { FEATURES } from '@/lib/features'
 import { magIk } from '@/lib/instellingen/laden'
 import { maandIsGefactureerd, normalizeInvoiceStatus } from '@/lib/invoices'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 /** De omzet van een klant ziet enkel wie Facturen of Financiën mag bekijken (zoals Klantwaarde lager op de fiche). */
 export async function magOmzetZien(): Promise<boolean> {
@@ -16,10 +17,19 @@ type ReeksMaand = { status: string | null; amount_excl: number | null; invoice_i
 
 /** De bewaarde maanden van de terugkerende facturatie van deze klant. */
 async function maandenVan(admin: ReturnType<typeof createAdminSupabaseClient>, clientId: string): Promise<ReeksMaand[]> {
-  const { data: reeksen } = await admin.from('recurring_invoices').select('id').eq('client_id', clientId)
-  if (!reeksen?.length) return []
-  const { data } = await admin.from('recurring_invoice_months').select('status, amount_excl, invoice_id, verwijderd_op').in('recurring_id', reeksen.map((r) => r.id))
-  return (data ?? []) as ReeksMaand[]
+  const reeksen = await admin.from('recurring_invoices').select('id').eq('client_id', clientId)
+  stopBijLeesfout(reeksen)
+  if (!reeksen.data?.length) return []
+  const maanden = await admin.from('recurring_invoice_months').select('status, amount_excl, invoice_id, verwijderd_op').in('recurring_id', reeksen.data.map((r) => r.id))
+  stopBijLeesfout(maanden)
+  return (maanden.data ?? []) as ReeksMaand[]
+}
+
+type Factuur = { status: string; amount_excl: number | null; kind: string | null }
+async function facturenVan(admin: ReturnType<typeof createAdminSupabaseClient>, clientId: string): Promise<Factuur[]> {
+  const r = await admin.from('invoices').select('status, amount_excl, kind').eq('client_id', clientId)
+  stopBijLeesfout(r)
+  return (r.data ?? []) as Factuur[]
 }
 
 // Klant als centrale hub: één klikbaar overzicht van alles wat aan deze klant hangt.
@@ -39,8 +49,9 @@ export async function ClientHub({ clientId, btw }: { clientId: string; btw?: str
   ] = await Promise.all([
     safe(admin.from('contracts').select('status').eq('client_id', clientId).then((r) => r.data ?? []), [] as { status: string }[]),
     safe(admin.from('blog_accounts').select('id').eq('client_id', clientId).then((r) => r.data ?? []), [] as { id: string }[]),
-    metOmzet ? safe(admin.from('invoices').select('status, amount_excl, kind').eq('client_id', clientId).then((r) => r.data ?? []), [] as { status: string; amount_excl: number | null; kind: string | null }[]) : [],
-    metOmzet ? safe(maandenVan(admin, clientId), []) : [],
+    // Niet te lezen = geen bedrag tonen, want een te laag bedrag lijkt gewoon juist.
+    metOmzet ? safe<Factuur[] | null>(facturenVan(admin, clientId), null) : [],
+    metOmzet ? safe<ReeksMaand[] | null>(maandenVan(admin, clientId), null) : [],
     countOf('client_users', (q) => q.eq('client_id', clientId)),
     safe(admin.from('client_services').select('service_slug, active').eq('client_id', clientId).then((r) => r.data ?? []), [] as { service_slug: string; active: boolean }[]),
     countOf('client_tasks', (q) => q.eq('client_id', clientId).neq('status', 'done')),
@@ -51,12 +62,12 @@ export async function ClientHub({ clientId, btw }: { clientId: string; btw?: str
     : await countOf('blogs', (q) => q.in('account_id', blogAccounts.map((a) => a.id)))
 
   const contractCount = contractRows.length
-  // Omzet van deze klant = som van zijn facturen en de gefactureerde maanden van zijn reeksen (excl. btw, geannuleerde
-  // niet mee; geen WAM of setter, zoals bij Klantwaarde).
-  const facturen = invoiceRows.filter((i) => i.kind !== 'wam' && !String(i.kind ?? '').startsWith('setter'))
-  const omzetTotal = [...facturen.filter((i) => i.status !== 'geannuleerd'), ...reeksMaanden.filter(maandIsGefactureerd)]
-    .reduce((s, i) => s + Number(i.amount_excl ?? 0), 0)
-  const invoicesToSend = facturen.filter((i) => normalizeInvoiceStatus(i.status) === 'te_versturen').length
+  // Omzet van deze klant = som van zijn facturen en de gefactureerde maanden van zijn reeksen (excl. btw, geannuleerde en
+  // gecrediteerde niet mee; geen WAM of setter, zoals bij Klantwaarde).
+  const facturen = invoiceRows?.filter((i) => i.kind !== 'wam' && !String(i.kind ?? '').startsWith('setter')) ?? null
+  const omzetTotal = facturen && reeksMaanden ? [...facturen.filter((i) => !['geannuleerd', 'gecrediteerd'].includes(i.status)), ...reeksMaanden.filter(maandIsGefactureerd)]
+    .reduce((s, i) => s + Number(i.amount_excl ?? 0), 0) : null
+  const invoicesToSend = facturen?.filter((i) => normalizeInvoiceStatus(i.status) === 'te_versturen').length ?? null
   const signedContracts = contractRows.filter((c) => canonicalStatus(c.status) === 'getekend').length
   const hasWebsite = services.some((s) => s.service_slug === 'webdesign' && s.active)
   const hasSocial = services.some((s) => s.service_slug === 'social-media' && s.active)
@@ -65,8 +76,8 @@ export async function ClientHub({ clientId, btw }: { clientId: string; btw?: str
     { icon: FileText, value: String(contractCount), label: signedContracts ? `contracten · ${signedContracts} getekend` : 'contracten', href: '/admin/contracts' },
     ...(FEATURES.blogs ? [{ icon: Newspaper, value: String(blogCount), label: 'blogs', href: '/admin/blogs' }] : []),
     ...(metOmzet ? [
-      { icon: TrendingUp, value: formatEuro(Math.round(omzetTotal)), label: 'omzet', href: '/admin/invoices' },
-      { icon: Receipt, value: String(invoicesToSend), label: 'te versturen', href: '/admin/invoices', accent: invoicesToSend > 0 ? 'text-amber-600' : undefined },
+      { icon: TrendingUp, value: omzetTotal === null ? '–' : formatEuro(Math.round(omzetTotal)), label: 'omzet', href: '/admin/invoices' },
+      { icon: Receipt, value: invoicesToSend === null ? '–' : String(invoicesToSend), label: 'te versturen', href: '/admin/invoices', accent: invoicesToSend ? 'text-amber-600' : undefined },
     ] : []),
     { icon: Users, value: String(subaccounts), label: 'gebruikers', href: `/admin/clients/${clientId}#gebruikers` },
     { icon: Globe, value: hasWebsite ? '1' : '0', label: 'website', href: '/admin/services/website' },

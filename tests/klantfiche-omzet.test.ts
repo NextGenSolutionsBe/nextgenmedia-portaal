@@ -80,3 +80,19 @@ test('te versturen telt de open facturen, en gefactureerde maanden van een reeks
   assert.match(t, /2 te versturen/)
   assert.match(t, /1\.300[^0-9]*omzet/)
 })
+
+test('zijn de facturen of de maanden even niet te lezen, dan staat er geen bedrag (een te laag bedrag lijkt gewoon juist)', async () => {
+  stand.ik = 'baas'
+  Object.assign(stand.db, {
+    // Gecrediteerd telt niet mee, zoals bij Klantwaarde.
+    invoices: [{ id: 'f1', client_id: 'k', status: 'verstuurd', amount_excl: 1000 }, { id: 'f2', client_id: 'k', status: 'gecrediteerd', amount_excl: 5000 }],
+    recurring_invoices: [{ id: 'r', client_id: 'k' }], recurring_invoice_months: [{ id: 'm1', recurring_id: 'r', month: '2026-11', status: 'verstuurd', amount_excl: 650 }],
+  })
+  assert.match(await hub(), /1\.650[^0-9]*omzet/)
+  for (const [tabel, teVersturen] of [['invoices', '–'], ['recurring_invoices', '0'], ['recurring_invoice_months', '0']]) {
+    stand.faal = (_modus, t) => t === tabel
+    const t = await hub()
+    assert.match(t, /– omzet/, tabel); assert.match(t, new RegExp(`${teVersturen} te versturen`), tabel)
+    assert.match(t, /1 contracten · 1 getekend/, tabel)
+  }
+})

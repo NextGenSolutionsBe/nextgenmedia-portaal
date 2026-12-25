@@ -140,7 +140,8 @@ test('een andere klant op een reeks: niet als er al maanden gefactureerd zijn', 
     const db = wereld(o), r = await reeks(db, { client_id: K2 })
     assert.equal(r.status, 409); assert.match(r.body.error, /al maanden gefactureerd/)
     assert.equal(db.tabellen.recurring_invoices[0].client_id, K)
-    assert.equal((await reeks(db, { client_id: K, description: 'Hosting en onderhoud' })).status, 200)
+    // Dezelfde klant meesturen (zoals het venster altijd doet) houdt niets tegen.
+    assert.equal((await reeks(db, { client_id: K, verantwoordelijke: 'Marco Castermans' })).status, 200)
   }
   const db = wereld()
   assert.equal((await reeks(db, { client_id: K2 })).status, 200)

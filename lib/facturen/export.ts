@@ -4,6 +4,7 @@
 import { DEFAULT_VAT, billingDateFor } from '@/lib/invoices'
 import { dagBrussel } from '@/lib/facturatie/planner-model'
 import { maandenTussen, verschuifMaanden } from '@/lib/facturatie/maanden'
+import { maandInhoud } from '@/lib/facturatie/reeks'
 
 /**
  * De datum die op de factuur zelf staat (pdf en Peppol): de dag waarop ze vertrok. Vóór 16 december 2026 maakte de
@@ -12,9 +13,9 @@ import { maandenTussen, verschuifMaanden } from '@/lib/facturatie/maanden'
 export const factuurDag = (verstuurdOp: string | null | undefined, datum: string): string =>
   (verstuurdOp && verstuurdOp >= '2026-12-16' ? dagBrussel(verstuurdOp) ?? datum : datum)
 
-export type ExportMaand = { recurring_id: string; month: string; billing_date: string | null; sent_at?: string | null; amount_excl: number | string | null; vat_pct: number | string | null; extern_factuurnummer: string | null; verwijderd_op?: string | null; cancelled_at?: string | null }
+export type ExportMaand = { recurring_id: string; month: string; billing_date: string | null; sent_at?: string | null; amount_excl: number | string | null; vat_pct: number | string | null; extern_factuurnummer: string | null; verwijderd_op?: string | null; cancelled_at?: string | null; status?: string | null; factuur_inhoud?: unknown }
 export type ExportReeks = { id: string; client_id: string | null; description: string | null; service_slug: string | null; dienst: string | null; bedrijf: string | null; klant_referentie: string | null; start_month: string | null; invoice_day: string | null; amount_excl: number | string | null; vat_pct: number | string | null; created_by?: string | null }
-export type ExportMaandRegel = { reeks: ExportReeks; datum: string; omschrijving: string; nummer: string; excl: number; pct: number }
+export type ExportMaandRegel = { reeks: ExportReeks; datum: string; omschrijving: string; referentie: string; nummer: string; excl: number; pct: number }
 
 const getal = (v: number | string | null | undefined): number | null => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
 
@@ -31,9 +32,11 @@ export function exportMaanden(maanden: ExportMaand[], reeksen: ExportReeks[], va
     const maand = m.month.slice(0, 7)
     const datum = factuurDag(m.sent_at, String(m.billing_date ?? billingDateFor(maand, reeks.invoice_day)).slice(0, 10))
     if (datum < van || datum > tot) continue
+    // Veranderde de reeks na het factureren, dan geldt wat er toen op de factuur stond.
+    const vast = maandInhoud(m)
     uit.push({
-      reeks, datum, nummer: m.extern_factuurnummer ?? '',
-      omschrijving: verschuifMaanden(reeks.description ?? '', maandenTussen(String(reeks.start_month ?? maand).slice(0, 7), maand)),
+      reeks, datum, nummer: m.extern_factuurnummer ?? '', referentie: (vast ? vast.klant_referentie : reeks.klant_referentie) ?? '',
+      omschrijving: vast ? vast.titel ?? '' : verschuifMaanden(reeks.description ?? '', maandenTussen(String(reeks.start_month ?? maand).slice(0, 7), maand)),
       excl: getal(m.amount_excl) ?? getal(reeks.amount_excl) ?? 0, pct: getal(m.vat_pct) ?? getal(reeks.vat_pct) ?? DEFAULT_VAT,
     })
   }

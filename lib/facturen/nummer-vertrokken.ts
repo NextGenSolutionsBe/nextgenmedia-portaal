@@ -57,6 +57,9 @@ export async function reeksMaandVertrokken(admin: Admin, recurringId: string, ra
   return r ? `De factuur van ${maandNaam(r.maand)} vertrok al als ${r.nummer}. Markeer ze eerst als gefactureerd.` : null
 }
 
+/** De klant kreeg dit item al met een ander nummer: nog eens versturen of markeren gaat enkel met dat nummer. */
+export const alMetNummer = (nummer: string) => `Deze factuur vertrok al als ${nummer}. Gebruik dat nummer.`
+
 /** Vindt ook "2027-31" als we "2027-0031" zoeken; daarna telt enkel zelfdeFactuurnummer. */
 function patroon(nummer: string): string {
   const n = leesFactuurnummer(nummer)

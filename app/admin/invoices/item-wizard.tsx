@@ -132,7 +132,8 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
             klant_referentie: f.klant_referentie ?? '', eind_maand: '',
             terugkerende_omzet: typeof f.terugkerende_omzet === 'boolean' ? f.terugkerende_omzet : null,
           })
-          eigenPeriode.current = f.periode && f.periode !== String(f.invoice_date).slice(0, 7) ? String(f.periode) : null
+          // De factuur van een maand van een reeks gaat over die maand, ook als haar datum naar een andere maand verschuift.
+          eigenPeriode.current = f.periode && (f.source === 'recurring' || f.periode !== String(f.invoice_date).slice(0, 7)) ? String(f.periode) : null
           setRegels(j.regels ?? []); samengevoegd.current = samengevoegdeRegels(j.regels ?? []); geladen.current = j.regels ?? []; setMededeling(f.mededeling ?? ''); setNotitie(f.note ?? '')
         } else if (recurringMaand) {
           const haal = async (pad: string) => { const r = await fetch(`/api/admin/invoices/${pad}`, { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j }

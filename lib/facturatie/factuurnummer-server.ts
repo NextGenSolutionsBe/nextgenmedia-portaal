@@ -105,6 +105,19 @@ export async function eersteVertrek(admin: Admin, itemIds: string[], nummer: str
 }
 
 /**
+ * Wat al vertrok, houdt zijn nummer en zijn dag. `gevraagd` = het nummer uit het veld (of dat van het item). Geeft het nummer dat
+ * geldt en de dag van vertrek (null = nog niet vertrokken); `bots` = de klant kreeg ze met een ander nummer dan gevraagd.
+ */
+export async function nummerVanVertrek(admin: Admin, sleutels: string[], gevraagd: string | null | undefined): Promise<{ nummer: string | null; op: string | null; bots: string | null }> {
+  const nummer = gevraagd?.trim() || null, op = await eersteVertrek(admin, sleutels, nummer)
+  if (op) return { nummer, op, bots: null }
+  const al = await uitgegevenNummer(admin, sleutels)
+  if (!al) return { nummer, op: null, bots: null }
+  if (nummer && !zelfdeFactuurnummer(nummer, al)) return { nummer, op: null, bots: al }
+  return { nummer: al, op: await eersteVertrek(admin, sleutels, al), bots: null }
+}
+
+/**
  * Het nummer waarmee dit item al via Peppol of per mail vertrok, als het nog niet op het
  * item zelf staat (gemaild maar nog niet gemarkeerd). Zo krijgt het nooit een tweede nummer, ook niet als
  * Recommand of de maildienst geen duidelijk antwoord gaf (bezig, onzeker): opnieuw versturen gaat met hetzelfde.

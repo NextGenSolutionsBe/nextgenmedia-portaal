@@ -184,10 +184,12 @@ test('een factuurnummer dat je zelf typte, blijft staan als het item opnieuw gel
 })
 
 test('een factuur van 31 december over januari blijft over januari gaan, wat je er ook aan verandert', async () => {
-  const bewaarde = async (props: object) => {
+  const bewaarde = async (props: object, datum?: string) => {
     vragen.length = 0
     const s = await wizard(props)
-    for (let i = 0; i < 2; i++) await s.klik('Volgende')
+    await s.klik('Volgende')
+    if (datum) { s.velden().find((v) => v.type === 'input' && v.props.type === 'date')!.props.onChange({ target: { value: datum } }); await s.rust() }
+    await s.klik('Volgende')
     if (!('invoiceId' in props)) await s.klik('Geen interne kost')
     await s.klik('Volgende')
     await s.klik('Opslaan')
@@ -198,6 +200,14 @@ test('een factuur van 31 december over januari blijft over januari gaan, wat je 
   // Gaat ze over de maand waarin ze staat, dan volgt ze haar datum zoals altijd.
   bewaard = { ...bewaard, factuur: { ...factuur, invoice_date: '2026-12-31', periode: '2026-12' } }
   assert.equal((await bewaarde({ invoiceId: 'i1' })).periode, '2026-12')
+  assert.equal((await bewaarde({ invoiceId: 'i1' }, '2027-02-05')).periode, '2027-02')
+  // De factuur van een maand van een reeks blijft over die maand gaan, ook als ze naar een andere maand verschuift: anders
+  // stond februari twee keer op de facturen van de klant en januari nooit.
+  for (const [van, naar] of [['2027-01-31', '2027-02-05'], ['2027-01-05', '2026-12-31']]) {
+    bewaard = { ...bewaard, factuur: { ...factuur, invoice_date: van, periode: '2027-01', source: 'recurring' } }
+    const b = await bewaarde({ invoiceId: 'i1' }, naar)
+    assert.deepEqual([b.invoice_date, b.periode], [naar, '2027-01'])
+  }
   // Een maand van een reeks die een eigen factuur wordt: de maand van de reeks, met de referentie van de klant.
   const maand = await bewaarde({ recurringMaand: { recurring_id: 'a', maand: '2027-02', momentId: 'rec:a:2027-02' } })
   assert.deepEqual([maand.action, maand.invoice_date, maand.periode, maand.klant_referentie], ['aanmaken', '2027-01-31', '2027-02', 'PO-77'])

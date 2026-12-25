@@ -194,7 +194,8 @@ const maandPlus = (ym: string, n: number) => { const [y, m] = ym.split('-').map(
 export function itemsUitReeks(r: RuweReeks, maanden: RuweMaand[], regels: RuweRegel[], contractEindMaand: string | null, totMaand: string, bestaandeFacturen?: Set<string>): { items: AflItem[]; doorlopend: boolean } {
   const start = String(r.start_month).slice(0, 7)
   const eind = r.end_month ? String(r.end_month).slice(0, 7) : contractEindMaand
-  const tot = eind ?? totMaand
+  // Op de laatste dag van de maand ervoor vertrekt deze maand al de factuur van de volgende.
+  const tot = eind ?? (r.invoice_day === 'prev_last' ? maandPlus(totMaand, 1) : totMaand)
   const eigenRegels = regels.filter((x) => x.recurring_id === r.id)
   const extraRegels = eigenRegels.filter((x) => x.is_extra).reduce((t, x) => t + regelCent(x), 0)
   const alleRegels = eigenRegels.reduce((t, x) => t + regelCent(x), 0)

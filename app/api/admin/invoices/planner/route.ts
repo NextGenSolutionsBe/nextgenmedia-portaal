@@ -14,8 +14,8 @@ import { billingDateFor, inclFromExcl, normalizeInvoiceStatus, termijnOfStandaar
 import { kostenPerFactuur, rijSleutel } from '@/lib/facturen/kosten-data'
 import { leesGetal } from '@/lib/getal'
 import { leesActorNamen } from '@/lib/actor-namen'
-import { eersteVertrek, nummerAlGebruikt, uitgegevenNummer, vertrekSleutels } from '@/lib/facturatie/factuurnummer-server'
-import { alVertrokken, reeksMaandVertrokken } from '@/lib/facturen/nummer-vertrokken'
+import { nummerAlGebruikt, nummerVanVertrek, uitgegevenNummer, vertrekSleutels } from '@/lib/facturatie/factuurnummer-server'
+import { alMetNummer, alVertrokken, reeksMaandVertrokken } from '@/lib/facturen/nummer-vertrokken'
 import { auditElders } from '@/lib/ngs/facturatie-server'
 import { rijOfFout } from '@/lib/leesfout'
 import { isNummerBezet } from '@/lib/facturatie/factuurnummer'
@@ -233,10 +233,11 @@ async function postHandler(req: NextRequest) {
         // Dubbele klik of twee mensen tegelijk: niets doen, niets dubbel loggen.
         if (definitief) return NextResponse.json({ ok: true, waarschuwingen, melding: 'Dit item staat al op gefactureerd.' })
         if (String(inv.status) === 'geannuleerd' || String(inv.status) === 'gecrediteerd') return NextResponse.json({ error: 'Een geannuleerd item zet je eerst terug naar te factureren.' }, { status: 400 })
-        // Vertrok ze al eerder met dit nummer (gemaild), dan blijft dat haar datum.
-        const vertrek = await eersteVertrek(admin, await vertrekSleutels(admin, inv.id), externNr ?? inv.extern_factuurnummer)
-        const patch: Record<string, unknown> = { status: 'verstuurd', sent_at: vertrek ?? new Date().toISOString(), sent_by_email: actor.email ?? null, updated_at: new Date().toISOString() }
-        if (externNr !== undefined) patch.extern_factuurnummer = externNr
+        // Vertrok ze al eerder (gemaild of via Peppol), dan houdt ze dat nummer en die dag.
+        const vertrek = await nummerVanVertrek(admin, await vertrekSleutels(admin, inv.id), externNr ?? inv.extern_factuurnummer)
+        if (vertrek.bots) return NextResponse.json({ error: alMetNummer(vertrek.bots) }, { status: 409 })
+        const patch: Record<string, unknown> = { status: 'verstuurd', sent_at: vertrek.op ?? new Date().toISOString(), sent_by_email: actor.email ?? null, updated_at: new Date().toISOString() }
+        if (vertrek.op || externNr !== undefined) patch.extern_factuurnummer = vertrek.nummer
         // Voorwaardelijk: enkel als het nog niet gefactureerd is (geen dubbele statusactie), en niet als een collega ze net annuleerde of samenvoegde.
         const { data: gezet, error } = await admin.from('invoices').update(patch).eq('id', inv.id).is('gebundeld_in', null).not('status', 'in', '(verstuurd,gefactureerd,betaald,geannuleerd,gecrediteerd)').select('id')
         if (isNummerBezet(error)) return bezetFout('een andere factuur')
@@ -245,8 +246,8 @@ async function postHandler(req: NextRequest) {
           const nu = rijOfFout(await admin.from('invoices').select('status').eq('id', inv.id).maybeSingle())
           return normalizeInvoiceStatus(nu?.status) === 'verstuurd' ? NextResponse.json({ ok: true, waarschuwingen, melding: 'Dit item staat al op gefactureerd.' }) : NextResponse.json({ error: INTUSSEN }, { status: 409 })
         }
-        try { await admin.from('invoice_wijzigingen').insert({ invoice_id: inv.id, actie: 'verstuurd', veld: 'status', oud: String(inv.status), nieuw: 'verstuurd', reden: `Gemarkeerd als gefactureerd${externNr ? ` (extern nr. ${externNr})` : ''}`, actor_email: actor.email ?? null }) } catch { /* */ }
-        await audit('Item gemarkeerd als gefactureerd', { extern_nummer: externNr ?? null })
+        try { await admin.from('invoice_wijzigingen').insert({ invoice_id: inv.id, actie: 'verstuurd', veld: 'status', oud: String(inv.status), nieuw: 'verstuurd', reden: `Gemarkeerd als gefactureerd${vertrek.nummer ? ` (extern nr. ${vertrek.nummer})` : ''}`, actor_email: actor.email ?? null }) } catch { /* */ }
+        await audit('Item gemarkeerd als gefactureerd', { extern_nummer: vertrek.nummer })
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
       }
       if (b.actie === 'betaald') {
@@ -335,6 +336,7 @@ async function postHandler(req: NextRequest) {
         // Bij het factureren werden bedrag en datum van dat moment bewaard. Is dat gewoon het bedrag en de dag van de
         // reeks, dan volgt de maand die weer; een eigen bedrag of een verzette datum blijft staan.
         const bewaard = {
+          factuur_inhoud: null,
           ...(heeftEigenBedrag(rij, rec) ? {} : { amount_excl: null, vat_pct: null, amount_incl: null }),
           ...(rij?.billing_date && String(rij.billing_date).slice(0, 10) === billingDateFor(sleutel.maand, rec.invoice_day) ? { billing_date: null } : {}),
         }
@@ -356,14 +358,15 @@ async function postHandler(req: NextRequest) {
       }
       if (b.actie === 'verstuurd') {
         if (gefactureerd) return NextResponse.json({ ok: true, waarschuwingen, melding: 'Deze maand staat al op gefactureerd.' })
-        // Vertrok ze al eerder met dit nummer (gemaild), dan blijft dat haar datum.
-        const vertrek = await eersteVertrek(admin, [`rec:${rec.id}:${sleutel.maand}`], externNr ?? rij?.extern_factuurnummer)
+        // Vertrok ze al eerder (gemaild of via Peppol), dan houdt ze dat nummer en die dag.
+        const vertrek = await nummerVanVertrek(admin, [`rec:${rec.id}:${sleutel.maand}`], externNr ?? rij?.extern_factuurnummer)
+        if (vertrek.bots) return NextResponse.json({ error: alMetNummer(vertrek.bots) }, { status: 409 })
         // Alles in één keer: nummer, dag en het bedrag van nu (een latere prijs van de reeks raakt deze maand dan niet meer).
         // Is het nummer net gebruikt, of maakte een collega er net een eigen factuur van, dan blijft de maand te factureren.
         const excl = Number(rij?.amount_excl ?? rec.amount_excl) || 0, btw = Number(rij?.vat_pct ?? rec.vat_pct) || 0
         const gemarkeerd = {
           status: 'verstuurd', amount_excl: excl, vat_pct: btw, amount_incl: inclFromExcl(excl, btw), billing_date: huidigeDatum, cancelled_at: null, cancelled_by_email: null,
-          sent_at: vertrek ?? new Date().toISOString(), sent_by_email: actor.email ?? null, ...(externNr !== undefined ? { extern_factuurnummer: externNr } : {}),
+          sent_at: vertrek.op ?? new Date().toISOString(), sent_by_email: actor.email ?? null, ...(vertrek.op || externNr !== undefined ? { extern_factuurnummer: vertrek.nummer } : {}),
         }
         const { data: gezet, error } = await admin.from('recurring_invoice_months').update(gemarkeerd).eq('recurring_id', rec.id).eq('month', sleutel.maand)
           .is('invoice_id', null).not('status', 'in', '(verstuurd,gefactureerd,betaald,geannuleerd)').select('id')
@@ -371,7 +374,7 @@ async function postHandler(req: NextRequest) {
         if (isNummerBezet(nieuwFout)) return bezetFout('een andere maand')
         if (nieuwFout?.code === '23505') return NextResponse.json({ error: INTUSSEN }, { status: 409 })
         if (nieuwFout) throw new Error(nieuwFout.message)
-        await audit(`Maand ${sleutel.maand} gemarkeerd als gefactureerd`, { extern_nummer: externNr ?? null })
+        await audit(`Maand ${sleutel.maand} gemarkeerd als gefactureerd`, { extern_nummer: vertrek.nummer })
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
       }
       if (b.actie === 'betaald') {

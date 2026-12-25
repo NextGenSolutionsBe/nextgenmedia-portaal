@@ -369,11 +369,11 @@ async function postHandler(req: NextRequest) {
       // een eigen item, gekoppeld aan die maand. Nooit twee keer.
       const recMaand = b.recurring_maand && typeof b.recurring_maand === 'object' ? b.recurring_maand as { recurring_id?: string; maand?: string } : null
       // Wat de reeks over de factuur weet en het venster niet meestuurt: bedrijf, dienst en wie ze verstuurt.
-      let reeks: Record<string, unknown> | null = null
+      let reeks: Record<string, unknown> | null = null, maandNummer: string | null = null
       if (recMaand) {
         if (!recMaand.recurring_id || !/^\d{4}-\d{2}$/.test(String(recMaand.maand ?? ''))) return NextResponse.json({ error: 'Onbekende maand van de terugkerende facturatie.' }, { status: 400 })
         const gelezen = await Promise.all([
-          admin.from('recurring_invoice_months').select('invoice_id, status').eq('recurring_id', recMaand.recurring_id).eq('month', recMaand.maand).maybeSingle(),
+          admin.from('recurring_invoice_months').select('invoice_id, status, extern_factuurnummer').eq('recurring_id', recMaand.recurring_id).eq('month', recMaand.maand).maybeSingle(),
           admin.from('recurring_invoices').select('*').eq('id', recMaand.recurring_id).maybeSingle(),
         ])
         stopBijLeesfout(...gelezen)
@@ -381,6 +381,8 @@ async function postHandler(req: NextRequest) {
         reeks = gelezen[1].data
         if (bestaand?.invoice_id) return NextResponse.json({ error: 'Voor deze maand bestaat al een eigen item. Open dat item om het aan te passen.' }, { status: 409 })
         if (normalizeInvoiceStatus(bestaand?.status) === 'verstuurd') return NextResponse.json({ error: 'Deze maand is al gefactureerd.' }, { status: 409 })
+        // Kreeg deze maand al een nummer, dan verhuist het mee: anders bleef het achter op een maand die niemand nog ziet.
+        maandNummer = bestaand?.extern_factuurnummer ?? null
         const vertrokken = await uitgegevenNummer(admin, [`rec:${recMaand.recurring_id}:${recMaand.maand}`])
         if (vertrokken) return NextResponse.json({ error: `Deze maand vertrok al als ${vertrokken}. Markeer ze als gefactureerd.` }, { status: 409 })
       }
@@ -398,6 +400,7 @@ async function postHandler(req: NextRequest) {
         // Een maand van een reeks gaat over die maand, ook als ze op de laatste dag van de maand ervoor staat.
         periode: recMaand && !b.prestatie_van ? recMaand.maand : b.periode || month,
         ...(reeks ? { bedrijf: reeks.bedrijf ?? null, dienst: reeks.dienst ?? null, verantwoordelijke: reeks.verantwoordelijke ?? null } : {}),
+        ...(maandNummer ? { extern_factuurnummer: maandNummer } : {}),
         description: b.description || regels[0].omschrijving, amount_excl: t.excl, vat_pct: t.perBtw.length === 1 ? t.perBtw[0].pct : btw, amount_incl: t.incl,
         status: 'te_versturen', revenue_id: revenueId, created_by: actor.id, contract_id: b.contract_id || null,
         contract_bedrag_excl: t.contractueel.excl, currency: 'EUR', due_date: vervaldatum, payment_term_days: termijn, reference: b.reference || null, note: b.note || null,
@@ -431,7 +434,7 @@ async function postHandler(req: NextRequest) {
         // De maand wijst voortaan naar dit item (de planner toont dan enkel het item);
         // kosten die al op die maand gelogd waren, verhuizen mee.
         // Maakte iemand intussen zelf een item voor deze maand of is ze net gefactureerd, dan blijft dat staan: anders telt ze twee keer.
-        const maandRij = { status: 'te_versturen', invoice_id: id, billing_date: invoiceDate }
+        const maandRij = { status: 'te_versturen', invoice_id: id, billing_date: invoiceDate, ...(maandNummer ? { extern_factuurnummer: null } : {}) }
         const { data: vrij, error: ue } = await admin.from('recurring_invoice_months').update(maandRij).eq('recurring_id', recMaand.recurring_id).eq('month', recMaand.maand)
           .is('invoice_id', null).not('status', 'in', '(verstuurd,gefactureerd,betaald)').select('id')
         const { error: ie } = ue || vrij?.length ? { error: ue } : await admin.from('recurring_invoice_months').insert({ recurring_id: recMaand.recurring_id, month: recMaand.maand, ...maandRij })

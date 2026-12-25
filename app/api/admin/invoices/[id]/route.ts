@@ -13,8 +13,8 @@ import { normaliseerVerzendstatus, afgeleideBetaalstatus, magInhoudBewerken, mag
 import { vandaagBrussel } from '@/lib/facturatie/planner-model'
 import { isFactuurType } from '@/lib/facturatie/item-model'
 import { verwijderFactuur } from '@/lib/facturen/verwijder'
-import { eersteVertrek, nummerAlGebruikt, uitgegevenNummer, vertrekSleutels } from '@/lib/facturatie/factuurnummer-server'
-import { alVertrokken } from '@/lib/facturen/nummer-vertrokken'
+import { nummerAlGebruikt, nummerVanVertrek, vertrekSleutels } from '@/lib/facturatie/factuurnummer-server'
+import { alMetNummer, alVertrokken } from '@/lib/facturen/nummer-vertrokken'
 import { auditElders } from '@/lib/ngs/facturatie-server'
 import { isNummerBezet } from '@/lib/facturatie/factuurnummer'
 import { koppelFout } from '@/lib/facturatie/afscherming-server'
@@ -347,10 +347,10 @@ async function postHandler(req: NextRequest, { params }: { params: Promise<{ id:
       // Vertrok ze al per mail of via Peppol, dan houdt ze dat nummer en die dag.
       let nummer: string | null = inv.extern_factuurnummer ?? null
       if (naar === 'verstuurd') {
-        const sleutels = await vertrekSleutels(admin, id)
-        nummer ??= await uitgegevenNummer(admin, sleutels)
-        if (nummer && !inv.extern_factuurnummer) patch.extern_factuurnummer = nummer
-        patch.sent_at = gekozenVerzend ? `${gekozenVerzend}T12:00:00Z` : (inv.sent_at ?? await eersteVertrek(admin, sleutels, nummer) ?? nu)
+        const vertrek = await nummerVanVertrek(admin, await vertrekSleutels(admin, id), nummer)
+        if (vertrek.bots) return NextResponse.json({ error: alMetNummer(vertrek.bots) }, { status: 409 })
+        if (vertrek.nummer !== nummer) patch.extern_factuurnummer = nummer = vertrek.nummer
+        patch.sent_at = gekozenVerzend ? `${gekozenVerzend}T12:00:00Z` : (inv.sent_at ?? vertrek.op ?? nu)
       }
       if ((naar === 'te_versturen' || naar === 'verstuurd') && (van === 'geannuleerd' || van === 'gecrediteerd')) { const elders = await auditElders(admin, id); if (elders) return NextResponse.json({ error: elders }, { status: 409 }) }
       if (naar === 'verstuurd') { patch.sent_by_email = actor.email ?? null; if (!inv.due_date) { const d = new Date(String(inv.invoice_date).slice(0, 10) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + termijnOfStandaard(inv.payment_term_days)); patch.due_date = d.toISOString().slice(0, 10) } }

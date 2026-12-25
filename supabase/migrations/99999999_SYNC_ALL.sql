@@ -11599,3 +11599,9 @@ RETURNS text[] LANGUAGE sql STABLE SET search_path = '' AS $$
 $$;
 REVOKE ALL ON FUNCTION public.logboek_groepen(text[]) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.logboek_groepen(text[]) TO service_role;
+
+-- ── Een gefactureerde maand van een reeks houdt wat de klant kreeg (25 dec 2026) ──
+-- Titel, artikelen, referentie en termijn van een maand komen uit de reeks. Vlak voor een reeks verandert, bewaart de app
+-- hier hoe een gefactureerde maand er toen uitzag. Leeg = nog niets veranderd: dan geldt de reeks.
+-- Terugdraaien: supabase/terugdraaien/maand-factuurinhoud.sql.
+ALTER TABLE public.recurring_invoice_months ADD COLUMN IF NOT EXISTS factuur_inhoud jsonb;

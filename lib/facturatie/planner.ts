@@ -1,5 +1,6 @@
 import 'server-only'
 import { verschuifMaanden, maandenTussen as maandAfstand } from './maanden'
+import { maandInhoud } from './reeks'
 import { recurringActiveInMonth, billingDateFor, btwOfStandaard, inclFromExcl, maandIsGefactureerd, normalizeInvoiceStatus, shiftYM, termijnOfStandaard, type RecurringInvoice } from '@/lib/invoices'
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { SERVICE_LABELS } from '@/lib/utils'
@@ -165,7 +166,7 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
   }
 
   // ── Terugkerende facturaties × maanden ──
-  type MaandRij = { recurring_id: string; month: string; status: string | null; billing_date: string | null; amount_excl: number | null; vat_pct: number | null; amount_incl: number | null; invoice_id: string | null; note: string | null; sent_at?: string | null; sent_by_email?: string | null; betaald_op?: string | null }
+  type MaandRij = { recurring_id: string; month: string; status: string | null; billing_date: string | null; amount_excl: number | null; vat_pct: number | null; amount_incl: number | null; invoice_id: string | null; note: string | null; sent_at?: string | null; sent_by_email?: string | null; betaald_op?: string | null; factuur_inhoud?: unknown }
   const perMaand = new Map<string, MaandRij>((maandRijen as MaandRij[]).map((r) => [`${r.recurring_id}:${r.month}`, r]))
   for (const r of recurring as unknown as (RecurringInvoice & { bedrijf?: string | null; deleted_at?: string | null; contract_id?: string | null; verantwoordelijke?: string | null; payment_term_days?: number | null })[]) {
     for (const m of maanden) {
@@ -181,6 +182,8 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
       const excl = rij?.amount_excl != null ? Number(rij.amount_excl) : Number(r.amount_excl) || 0
       const btw = rij?.vat_pct != null ? Number(rij.vat_pct) : Number(r.vat_pct) || 0
       const incl = rij?.amount_incl != null ? Number(rij.amount_incl) : inclFromExcl(excl, btw)
+      // Veranderde de reeks na het factureren, dan toont deze maand nog wat de klant kreeg.
+      const vast = maandInhoud(rij), termijn = vast?.betaaltermijn ?? termijnOfStandaard(r.payment_term_days)
       const ontbrekend: string[] = []
       if (!r.client_id) ontbrekend.push('klant ontbreekt')
       if (excl <= 0) ontbrekend.push('bedrag ontbreekt')
@@ -193,16 +196,16 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
       const dagLabel = r.invoice_day === 'first' ? 'dag 1' : r.invoice_day === 'mid' ? 'dag 15' : r.invoice_day === 'prev_last' ? 'laatste dag van de maand ervoor' : 'laatste dag'
       uit.push({
         id: momentSleutel('recurring', r.id, m), bron: 'recurring', bronId: r.id, maand: m, datum, bedrijf: r.bedrijf ?? null,
-        client_id: r.client_id, klant: naam(r.client_id), project: r.contract_id ? (contractTitel.get(r.contract_id) || svc(r.service_slug)) : svc(r.service_slug), omschrijving: r.description ? verschuifMaanden(r.description, maandAfstand((r.start_month ?? m).slice(0, 7), m)) : r.description,
+        client_id: r.client_id, klant: naam(r.client_id), project: r.contract_id ? (contractTitel.get(r.contract_id) || svc(r.service_slug)) : svc(r.service_slug), omschrijving: vast ? vast.titel : r.description ? verschuifMaanden(r.description, maandAfstand((r.start_month ?? m).slice(0, 7), m)) : r.description,
         type: 'Maandfactuur', bedrag_excl: excl, btw_pct: btw, bedrag_incl: incl,
         status, ruweStatus: ruwe, herkomst: r.contract_id ? 'contract' : 'recurring', terugkerend: true, verantwoordelijke: r.verantwoordelijke || verantwoordelijke,
         volledig: ontbrekend.length === 0, ontbrekend,
         contract_id: r.contract_id ?? null, contract_titel: r.contract_id ? (contractTitel.get(r.contract_id) ?? null) : null, contract_status: statusVan(r.contract_id), recurring_id: r.id, invoice_id: rij?.invoice_id ?? null, wam_id: null,
         schema: `Maandelijks (${dagLabel}) · ${start} → ${eind ?? 'doorlopend'}${r.deleted_at ? ' · stopgezet' : ''}`,
         opmerking: rij?.note ?? null,
-        dienst: svc(r.service_slug), betaaltermijn: termijnOfStandaard(r.payment_term_days), verzonden_op: dagVan(rij?.sent_at), verzonden_door: rij?.sent_by_email ?? null,
+        dienst: svc(r.service_slug), betaaltermijn: termijn, verzonden_op: dagVan(rij?.sent_at), verzonden_door: rij?.sent_by_email ?? null,
         betaald_op: ruwe === 'betaald' ? dagVan(rij?.betaald_op) : null,
-        verwacht_op: verwachtOp(dagVan(rij?.sent_at), datum, termijnOfStandaard(r.payment_term_days)),
+        verwacht_op: verwachtOp(dagVan(rij?.sent_at), datum, termijn),
         extern_nr: (rij as { extern_factuurnummer?: string | null } | undefined)?.extern_factuurnummer ?? null,
         recurring_omzet: true,
         acties: {
