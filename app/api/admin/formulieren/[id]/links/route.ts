@@ -3,6 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { formulierGuard, migratieAntwoord, nieuwToken, isUuid } from '@/lib/formulieren/server'
+import { dag, zoneNaarIso } from '@/lib/meetings/model'
 
 export const dynamic = 'force-dynamic'
 
@@ -35,14 +36,9 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       clientId = c.id; klantNaam = c.company_name ?? null
     }
 
-    let verlooptOp: string | null = null
-    if (b.verloopt_op) {
-      const s = String(b.verloopt_op)
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return NextResponse.json({ error: 'Ongeldige vervaldatum' }, { status: 400 })
-      // Geldig t.e.m. het einde van die dag (Belgische tijd, ruim genomen).
-      verlooptOp = new Date(`${s}T23:59:59+02:00`).toISOString()
-      if (new Date(verlooptOp).getTime() < Date.now()) return NextResponse.json({ error: 'De vervaldatum ligt in het verleden.' }, { status: 400 })
-    }
+    const verloopt = leesVervaldatum(b.verloopt_op || null)
+    if (!verloopt.ok) return NextResponse.json({ error: verloopt.fout }, { status: 400 })
+    const verlooptOp = verloopt.waarde
 
     const label = String(b.label ?? '').trim().slice(0, 120) || null
     const rij = { formulier_id: f.id, client_id: clientId, token: nieuwToken(), label, verloopt_op: verlooptOp, eenmalig: b.eenmalig === true, created_by: g.actor.userId }
@@ -62,12 +58,13 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   }
 }
 
-/** Vervaldatum 'YYYY-MM-DD' → einde van die dag; leeg → null; ongeldig → fout. */
+/** Vervaldatum 'YYYY-MM-DD' → einde van die dag in Belgische tijd, zomer en winter; leeg → null; ongeldig → fout. */
 function leesVervaldatum(v: unknown): { ok: true; waarde: string | null } | { ok: false; fout: string } {
   if (v === null || v === undefined || v === '') return { ok: true, waarde: null }
   const s = String(v)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return { ok: false, fout: 'Ongeldige vervaldatum' }
-  const iso = new Date(`${s}T23:59:59+02:00`).toISOString()
+  const iso = zoneNaarIso(s, '23:59')
+  if (dag(iso) !== s) return { ok: false, fout: 'Ongeldige vervaldatum' }
   if (new Date(iso).getTime() < Date.now()) return { ok: false, fout: 'De vervaldatum ligt in het verleden.' }
   return { ok: true, waarde: iso }
 }
