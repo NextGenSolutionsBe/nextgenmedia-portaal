@@ -57,16 +57,19 @@ export async function syncContentNaarAgenda(admin: Admin, clientId: string): Pro
   const cu = items.map((i) => i.clickup_task_id).filter((x): x is string => !!x)
   const velden = 'id, bron_ref, clickup_id, status, start_op, eind_op, velden'
   // Lukt het opzoeken niet, dan stoppen: anders lijkt elke post nieuw en komt er een tweede taak. De planner probeert opnieuw.
-  let bestaand: AgendaTaakStand[]
+  type Taak = AgendaTaakStand & { verwijderd_op?: string | null }
+  let bestaand: Taak[]
   try {
     bestaand = (await Promise.all([
-      rijenBijIds<AgendaTaakStand>(refs, (blok, a, b) => admin.from('ag_items').select(velden).in('bron_ref', blok).is('verwijderd_op', null).order('id').range(a, b)),
-      rijenBijIds<AgendaTaakStand>(cu, (blok, a, b) => admin.from('ag_items').select(velden).in('clickup_id', blok).is('verwijderd_op', null).order('id').range(a, b)),
+      rijenBijIds<Taak>(refs, (blok, a, b) => admin.from('ag_items').select(`${velden}, verwijderd_op`).in('bron_ref', blok).order('id').range(a, b)),
+      rijenBijIds<Taak>(cu, (blok, a, b) => admin.from('ag_items').select(velden).in('clickup_id', blok).is('verwijderd_op', null).order('id').range(a, b)),
     ])).flat()
   } catch (e) { return { ok: false, fout: e instanceof Error ? e.message : 'Fout' } }
-  const taken = new Map<string, AgendaTaakStand>(bestaand.map((t) => [t.id, t]))
+  const taken = new Map<string, AgendaTaakStand>(bestaand.filter((t) => !t.verwijderd_op).map((t) => [t.id, t]))
+  // Deed iemand de taak van een post naar de prullenbak, dan maakt de app ze niet opnieuw.
+  const weggehaald = new Set(bestaand.filter((t) => t.verwijderd_op).map((t) => t.bron_ref))
 
-  const stappen = planContentSync(items, [...taken.values()], vandaag)
+  const stappen = planContentSync(items, [...taken.values()], vandaag).filter((s) => s.soort !== 'nieuw' || !weggehaald.has(contentRef(s.item.id)))
   const inst = await leesInstellingen(true)
   const persoon = kiesPersoon(await appPersonen(admin), { naam: inst.organisatie.planning_persoon || 'Chiara' })
   const { data: klant } = await admin.from('clients').select('company_name').eq('id', clientId).maybeSingle()

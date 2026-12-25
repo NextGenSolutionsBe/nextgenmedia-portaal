@@ -7,6 +7,8 @@ import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import { rijOfFout } from '@/lib/leesfout'
 import { billingDateFor, termijnOfStandaard } from '@/lib/invoices'
 import { maandInhoud } from '@/lib/facturatie/reeks'
+import { APP_MAAKT_FACTUREN, factuurDag, vervaldagOpFactuur } from '@/lib/facturen/export'
+import { alleRijen } from '@/lib/alle-rijen'
 import {
   MODULE_START, afdrukVan, bijwerking, controleerWijziging, dimona, dividend, eindstatus, factuurOpvolging, genereer, isAfgewerkt,
   isUboBevestiging, isVervallen, leesInstellingen, nieuweRij, spiegelSlot, spiegelVan, uboNaHeropenen, uboNaIndienen, uboWijziging, isDatum, plusDagen, UBO_WIJZIGINGEN,
@@ -149,18 +151,18 @@ type Vervallen = Omit<FactuurVoorOpvolging, 'klant'> & { client_id: string | nul
 
 /** Maanden van een reeks die zonder eigen factuur verstuurd zijn: ze vervallen op de factuurdatum plus de betaaltermijn van de reeks. */
 async function vervallenMaanden(admin: Admin, vandaag: string): Promise<Vervallen[]> {
-  const { data } = await admin.from('recurring_invoice_months').select('*')
-    .eq('status', 'verstuurd').is('invoice_id', null).is('verwijderd_op', null).is('betaald_op', null).order('month', { ascending: false }).limit(500)
-  const maanden = (data ?? []) as { recurring_id: string; month: string; status: string | null; billing_date: string | null; amount_incl: number | null; extern_factuurnummer: string | null; factuur_inhoud?: unknown }[]
+  const maanden = await alleRijen<{ recurring_id: string; month: string; status: string | null; billing_date: string | null; sent_at?: string | null; amount_incl: number | null; extern_factuurnummer: string | null; factuur_inhoud?: unknown }>((a, b) =>
+    admin.from('recurring_invoice_months').select('*').eq('status', 'verstuurd').is('invoice_id', null).is('verwijderd_op', null).is('betaald_op', null).order('id').range(a, b))
   if (!maanden.length) return []
   const { data: rd } = await admin.from('recurring_invoices').select('id, client_id, payment_term_days, invoice_day, amount_incl').in('id', [...new Set(maanden.map((m) => m.recurring_id))])
   const reeksen = new Map(((rd ?? []) as { id: string; client_id: string | null; payment_term_days: number | null; invoice_day: string | null; amount_incl: number | null }[]).map((r) => [r.id, r]))
   return maanden.flatMap((m): Vervallen[] => {
     const r = reeksen.get(m.recurring_id)
     if (!r) return []
-    const factuurdatum = (m.billing_date ?? billingDateFor(m.month, r.invoice_day)).slice(0, 10)
+    const gepland = (m.billing_date ?? billingDateFor(m.month, r.invoice_day)).slice(0, 10)
+    const factuurdatum = factuurDag(m.sent_at, gepland)
     // De termijn die op de factuur stond, ook als de reeks intussen een andere heeft.
-    const vervaldag = plusDagen(factuurdatum, maandInhoud(m)?.betaaltermijn ?? termijnOfStandaard(r.payment_term_days))
+    const vervaldag = vervaldagOpFactuur(m.sent_at, gepland, maandInhoud(m)?.betaaltermijn ?? termijnOfStandaard(r.payment_term_days))
     if (vervaldag < MODULE_START || vervaldag > vandaag) return []
     const bedrag = m.amount_incl ?? r.amount_incl
     return [{ id: `reeks:${r.id}:${m.month}`, reeks: true, nummer: m.extern_factuurnummer, client_id: r.client_id, vervaldag, factuurdatum, bedrag_incl: bedrag == null ? null : Number(bedrag) }]
@@ -169,14 +171,21 @@ async function vervallenMaanden(admin: Admin, vandaag: string): Promise<Vervalle
 
 /** Verkoopfacturen die vervielen sinds de module bestaat (verstuurd, met een vervaldag), ook de maanden van een reeks. Facturen zelf worden nooit aangeraakt. */
 async function vervallenFacturen(admin: Admin, vandaag: string): Promise<FactuurVoorOpvolging[]> {
-  const [{ data }, maanden] = await Promise.all([
-    admin.from('invoices').select('id, extern_factuurnummer, due_date, invoice_date, amount_incl, client_id, status')
-      .eq('status', 'verstuurd').gte('due_date', MODULE_START).lte('due_date', vandaag).limit(500),
-    vervallenMaanden(admin, vandaag),
+  type Rij = { id: string; extern_factuurnummer: string | null; due_date: string | null; invoice_date: string | null; sent_at?: string | null; payment_term_days?: number | null; amount_incl: number | null; client_id: string | null }
+  const [facturen, maanden] = await Promise.all([
+    alleRijen<Rij>((a, b) => admin.from('invoices').select('id, extern_factuurnummer, due_date, invoice_date, sent_at, payment_term_days, amount_incl, client_id, status')
+      .eq('status', 'verstuurd').or(`due_date.gte.${MODULE_START},sent_at.gte.${APP_MAAKT_FACTUREN}`).order('id').range(a, b)),
+    // Even niet te lezen: de gewone facturen krijgen hun taak toch, deze volgen de volgende ronde.
+    vervallenMaanden(admin, vandaag).catch(() => [] as Vervallen[]),
   ])
-  const facturen = (data ?? []) as { id: string; extern_factuurnummer: string | null; due_date: string; invoice_date: string | null; amount_incl: number | null; client_id: string | null }[]
   const rijen: Vervallen[] = [
-    ...facturen.map((r) => ({ id: r.id, nummer: r.extern_factuurnummer, client_id: r.client_id, vervaldag: r.due_date.slice(0, 10), factuurdatum: r.invoice_date?.slice(0, 10) ?? null, bedrag_incl: r.amount_incl == null ? null : Number(r.amount_incl) })),
+    ...facturen.flatMap((r): Vervallen[] => {
+      const gepland = r.invoice_date?.slice(0, 10) ?? null
+      // De vervaldag die de klant op zijn factuur ziet: vertrok ze later dan gepland, dan heeft hij ook later tijd.
+      const vervaldag = gepland ? vervaldagOpFactuur(r.sent_at, gepland, termijnOfStandaard(r.payment_term_days), r.due_date?.slice(0, 10)) : r.due_date?.slice(0, 10)
+      if (!vervaldag || vervaldag < MODULE_START || vervaldag > vandaag) return []
+      return [{ id: r.id, nummer: r.extern_factuurnummer, client_id: r.client_id, vervaldag, factuurdatum: gepland ? factuurDag(r.sent_at, gepland) : null, bedrag_incl: r.amount_incl == null ? null : Number(r.amount_incl) }]
+    }),
     ...maanden,
   ]
   const ids = [...new Set(rijen.map((r) => r.client_id).filter((x): x is string => !!x))]
