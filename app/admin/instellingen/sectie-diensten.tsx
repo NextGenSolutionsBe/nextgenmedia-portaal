@@ -49,7 +49,8 @@ export function SectieDiensten() {
     try {
       const r = await fetch('/api/admin/bedrijven', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'bedrijf', slug: merk.slug, invoer: merk.v }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Bewaren mislukt')
-      setCat(j.catalogus); setMerk(null)
+      if (j.catalogus) setCat(j.catalogus); else void laad()
+      setMerk(null)
       toast.success('Merkgegevens bewaard.')
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') }
     finally { setBezig(false) }
@@ -81,7 +82,7 @@ export function SectieDiensten() {
       }
       const r = await fetch('/api/admin/bedrijven', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'dienst', bestaand: bewerk.slug, invoer }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Bewaren mislukt')
-      setCat(j.catalogus)
+      if (j.catalogus) setCat(j.catalogus); else void laad()
       const slug: string | undefined = j.dienst?.slug ?? bewerk.slug ?? undefined
       if (slug && c.deliverables.trim() !== deliverablesTekst(deliv[bewerk.slug ?? ''] ?? []).trim()) {
         const d = await fetch('/api/admin/bedrijven', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'deliverables', slug, tekst: c.deliverables }) })

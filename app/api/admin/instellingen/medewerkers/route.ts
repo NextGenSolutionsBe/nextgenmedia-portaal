@@ -13,6 +13,7 @@ import { netteBedrijven, PROFIEL_VAN_SJABLOON } from '@/lib/team/rollen'
 import { laadSjablonen, stappenToevoegen, onboardingOverzicht } from '@/lib/team/rollen-server'
 import { zonderDealwaarden } from '@/lib/werking/medewerkers'
 import { rijOfFout } from '@/lib/leesfout'
+import { haalLoginWeg } from '@/lib/login-weg'
 
 export const dynamic = 'force-dynamic'
 
@@ -75,8 +76,8 @@ export async function POST(req: NextRequest) {
     if (ins.error && /rol_sjabloon|bedrijven|start_datum|eind_datum/.test(ins.error.message)) ins = await admin.from('staff_members').insert(basis).select('id').single()
     const { data: row, error: rowErr } = ins
     if (rowErr || !row) {
-      await admin.auth.admin.deleteUser(uid).catch(() => {})
-      return NextResponse.json({ error: `Medewerker aanmaken mislukt: ${rowErr?.message ?? 'onbekend'}` }, { status: 400 })
+      const bleef = await haalLoginWeg(admin, uid)
+      return NextResponse.json({ error: `Medewerker aanmaken mislukt: ${rowErr?.message ?? 'onbekend'}.${bleef}` }, { status: 400 })
     }
 
     const meta = requestMeta(req)

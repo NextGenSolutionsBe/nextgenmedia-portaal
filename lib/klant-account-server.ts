@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'crypto'
 import { baseUrl } from '@/lib/email'
 import { ACTIVATIE_DAGEN, activatieStatus, geldigEmail } from './klant-account'
 import { rijOfFout } from './leesfout'
+import { haalLoginWeg } from '@/lib/login-weg'
 
 /**
  * Klantaccounts aanmaken en activeren.
@@ -55,8 +56,8 @@ export async function maakKlantAccount(admin: Admin, clientId: string, emailIn: 
   const { error: rolFout } = await admin.from('user_roles').insert({ user_id: userId, role: 'client' })
   const { error: e2 } = rolFout ? { error: rolFout } : await admin.from('clients').update({ owner_user_id: userId, email }).eq('id', clientId).is('owner_user_id', null)
   if (e2) {
-    await admin.auth.admin.deleteUser(userId).catch(() => {})
-    throw new Error(e2.message)
+    const bleef = await haalLoginWeg(admin, userId)
+    throw bleef ? new AccountFout(`Account aanmaken mislukt.${bleef}`, 500) : new Error(e2.message)
   }
   return { ...nu, userId, email }
 }

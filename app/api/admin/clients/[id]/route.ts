@@ -332,11 +332,9 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const { error: clientErr } = await admin.from('clients').delete().eq('id', id)
     if (clientErr) throw new Error(clientErr.message)
 
-    // 5. Delete auth users (hoofdaccount en subaccounts) — best effort
-    if (client.owner_user_id) {
-      try { await admin.auth.admin.deleteUser(client.owner_user_id) } catch { }
-    }
-    await ruimLoginsOp(admin, (subs ?? []).map((x) => x.auth_user_id as string | null).filter((x) => x !== client.owner_user_id))
+    // 5. De logins (hoofdaccount en subaccounts), best effort: enkel wat nergens anders voor dient. Hing er een login van
+    //    iemand van het team of van een andere klant aan, dan blijft die staan.
+    await ruimLoginsOp(admin, [client.owner_user_id, ...(subs ?? []).map((x) => x.auth_user_id as string | null)])
 
     // GDPR: record the erasure (no personal data beyond the company name)
     const meta = requestMeta(req)

@@ -155,9 +155,13 @@ export async function dealKlant(admin: Admin, dealIdIn: unknown, clientIdIn: unk
     if (!k) throw new LeveringFout('Klant niet gevonden.', 404)
     naam = (k as { company_name: string }).company_name
   }
+  // Eerst het project, dan de deal: lukt er iets niet, dan staat de klant nog niet op de deal en kies je hem gewoon opnieuw.
+  if (clientId) {
+    const { error } = await admin.from('ngs_projecten').update({ client_id: clientId, updated_at: nu() }).eq('deal_id', dealId).is('client_id', null)
+    if (error) throw new Error(error.message)
+  }
   const { error } = await admin.from('ngs_deals').update({ client_id: clientId, updated_at: nu() }).eq('id', dealId)
   if (error) throw new Error(/client_id/.test(error.message) ? 'De koppeling met klanten is er pas na de update van de databank.' : error.message)
-  if (clientId) await admin.from('ngs_projecten').update({ client_id: clientId, updated_at: nu() }).eq('deal_id', dealId).is('client_id', null)
   await tijdlijn(admin, dealId, clientId ? `Gekoppeld aan klant ${naam}` : 'Losgekoppeld van de klant', door)
 }
 
@@ -341,7 +345,8 @@ export async function wijzigStory(admin: Admin, projectIdIn: unknown, idIn: unkn
 export async function archiveerStory(admin: Admin, projectIdIn: unknown, idIn: unknown): Promise<void> {
   const p = await leesProject(admin, projectIdIn)
   const s = await leesStory(admin, p.id, idIn)
-  await admin.from('ngs_user_stories').update({ verwijderd_op: nu() }).eq('id', s.id)
+  const { error } = await admin.from('ngs_user_stories').update({ verwijderd_op: nu() }).eq('id', s.id)
+  if (error) throw new Error(error.message)
 }
 
 // ── Wekelijkse review ────────────────────────────────────────────────────────
@@ -361,9 +366,10 @@ export async function planReview(admin: Admin, idIn: unknown, b: Record<string, 
   const tot = `${String(Math.floor((h * 60 + m + 30) / 60) % 24).padStart(2, '0')}:${String((m + 30) % 60).padStart(2, '0')}`
   const c = controleerReeks({ soort: 'afspraak', titel: `Weekreview – ${p.titel}`, dagen: [dag], interval_weken: 1, van: uur, tot, start_datum: vandaag(), personen: [(persoon as { id: string }).id] })
   if (!c.ok) throw new LeveringFout(c.fout)
-  const { data, error } = await admin.from('ag_reeksen').insert({ ...c.reeks, uitzonderingen: [], eigenaar_id: (persoon as { id: string }).id }).select('id').single()
-  if (error || !data) throw new Error(error?.message ?? 'Inplannen mislukt')
-  await zetProject(admin, p.id, { review_dag: dag, review_uur: uur, review_reeks_id: (data as { id: string }).id })
+  // De reeks krijgt het id van het project: lukt de volgende stap niet, dan maakt opnieuw klikken geen tweede.
+  const { error } = await admin.from('ag_reeksen').upsert({ id: p.id, ...c.reeks, uitzonderingen: [], eigenaar_id: (persoon as { id: string }).id, verwijderd_op: null }, { onConflict: 'id' })
+  if (error) throw new Error(error.message)
+  await zetProject(admin, p.id, { review_dag: dag, review_uur: uur, review_reeks_id: p.id })
   await tijdlijn(admin, p.deal_id, `Wekelijkse review ingepland (${['ma', 'di', 'wo', 'do', 'vr', 'za', 'zo'][dag - 1] ?? ''} ${uur})`, null)
 }
 

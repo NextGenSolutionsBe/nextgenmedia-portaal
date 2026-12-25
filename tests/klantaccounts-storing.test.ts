@@ -11,7 +11,7 @@ const TEAM = ID(1), KLANT = ID(2), LOGIN = ID(3)
 const adres = (naam: string) => [naam, 'voorbeeld.test'].join('@')
 const STORING = 'canceling statement due to statement timeout'
 
-let bank: any, accounts: string[] = [], uitgelogd = true, gewist: string[] = [], intern: (id: string) => Promise<string | null>
+let bank: any, accounts: string[] = [], nietWeg = 0, uitgelogd = true, gewist: string[] = [], intern: (id: string) => Promise<string | null>
 const M = Module as any, vorige = M._load
 const NEP: Record<string, any> = {
   '@/lib/supabase/server': {
@@ -37,6 +37,7 @@ const { maakKlantAccount, rondActivatieAf, maakActivatie } = require('../lib/kla
 const nieuweKlant = require('../app/api/admin/clients/route') as typeof import('../app/api/admin/clients/route')
 const snel = require('../app/api/admin/clients/snel/route') as typeof import('../app/api/admin/clients/snel/route')
 const gebruikers = require('../app/api/admin/clients/[id]/users/route') as typeof import('../app/api/admin/clients/[id]/users/route')
+const subaccount = require('../app/api/admin/clients/[id]/users/[userId]/route') as typeof import('../app/api/admin/clients/[id]/users/[userId]/route')
 const tweestap = require('../app/api/admin/clients/[id]/tweestap/route') as typeof import('../app/api/admin/clients/[id]/tweestap/route')
 const { interneRol } = require('../lib/twofa/server') as typeof import('../lib/twofa/server')
 const wegInfo = require('../app/api/admin/clients/[id]/verwijder-info/route') as typeof import('../app/api/admin/clients/[id]/verwijder-info/route')
@@ -48,14 +49,15 @@ function zet(mis: string[] = [], extra: Record<string, any[]> = {}) {
   if (mis.length) bank.fout = (t: string, s: string) => (mis.includes(`${t}.${s}`) ? STORING : undefined)
   bank.auth = { admin: {
     createUser: async (o: { email: string }) => { const user = { id: LOGIN, email: o.email }; accounts.push(user.id); return { data: { user }, error: null } },
-    deleteUser: async (id: string) => { accounts = accounts.filter((x) => x !== id); return { error: null } },
+    // Supabase geeft een mislukking terug als antwoord, het gooit ze niet.
+    deleteUser: async (id: string) => { if (nietWeg-- > 0) return { error: { message: 'Database error deleting user' } }; accounts = accounts.filter((x) => x !== id); return { error: null } },
     getUserById: async (id: string) => ({ data: { user: { id, email: adres('an') } } }),
   } }
 }
 const post = (body: unknown) => new NextRequest('http://app.test/api', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 const bij = (id: string) => ({ params: Promise.resolve({ id }) })
 const antwoord = async (r: Response) => ({ status: r.status, ...(await r.json()) as any })
-beforeEach(() => { uitgelogd = true; intern = async () => null; console.error = () => {}; console.warn = () => {} })
+beforeEach(() => { nietWeg = 0; uitgelogd = true; intern = async () => null; console.error = () => {}; console.warn = () => {} })
 
 test('account bij een klant: wordt de rol of de koppeling geweigerd, dan blijft er geen half account staan', async () => {
   for (const mis of ['user_roles.insert', 'clients.update']) {
@@ -118,6 +120,36 @@ test('gebruiker van een klant: zonder rol geen login die nergens binnen kan', as
   zet()
   assert.equal((await antwoord(await gebruikers.POST(post(ann), bij(KLANT)))).status, 200)
   assert.deepEqual([accounts, bank.tabellen.client_users.length, bank.tabellen.user_roles.length], [[LOGIN], 1, 1])
+})
+
+test('een nieuwe login waarvan de rest mislukt, gaat weg; lukt dat niet, dan zegt de melding dat het adres bezet blijft', async () => {
+  const ann = { name: 'Ann', email: adres('ann'), password: 'tijdelijk-123', preset: 'eigenaar' }
+  const stromen: [string, () => Promise<{ status?: number; error?: string }>][] = [
+    ['gebruiker', async () => antwoord(await gebruikers.POST(post(ann), bij(KLANT)))], ['nieuwe klant', async () => antwoord(await nieuweKlant.POST(post(NIEUW)))],
+    ['account', async () => maakKlantAccount(bank, KLANT, adres('an')).then(() => ({}), (e: Error) => ({ error: e.message }))],
+  ]
+  for (const [naam, doe] of stromen) {
+    // Eén keer mislukt: de tweede poging haalt ze weg.
+    zet(['user_roles.insert']); nietWeg = 1
+    assert.doesNotMatch(String((await doe()).error), /bezet/, naam); assert.deepEqual(accounts, [], naam)
+    zet(['user_roles.insert']); nietWeg = 2
+    assert.match(String((await doe()).error), /De login zelf bleef staan en houdt dit e-mailadres bezet/, naam); assert.deepEqual(accounts, [LOGIN], naam)
+  }
+})
+
+test('een subaccount verwijderen: de login gaat mee, behalve als ze nog ergens anders voor dient', async () => {
+  const weg = (extra: Record<string, any[]> = {}) => {
+    zet([], { client_users: [{ id: ID(5), client_id: KLANT, auth_user_id: LOGIN, email: adres('ann') }], user_roles: [{ user_id: LOGIN, role: 'client' }], staff_members: [], kantoor_leden: [], personeel: [], ...extra })
+    accounts = [LOGIN]
+    return subaccount.DELETE(new NextRequest('http://app.test/api', { method: 'DELETE' }), { params: Promise.resolve({ id: KLANT, userId: ID(5) }) }).then(antwoord)
+  }
+  assert.deepEqual([await weg(), accounts, bank.tabellen.client_users.length], [{ status: 200, ok: true }, [], 0])
+  const elders: Record<string, any[]>[] = [{ staff_members: [{ id: 1, auth_user_id: LOGIN }] }, { user_roles: [{ user_id: LOGIN, role: 'admin' }] }, { personeel: [{ id: 1, auth_user_id: LOGIN }] }]
+  for (const extra of elders) {
+    const r = await weg(extra)
+    assert.deepEqual([r.status, accounts, bank.tabellen.client_users.length], [200, [LOGIN], 0])
+    assert.match(r.waarschuwing, /de login bleef staan/)
+  }
 })
 
 test('tweestap resetten: wie nog ingelogd bleef, staat in het antwoord', async () => {

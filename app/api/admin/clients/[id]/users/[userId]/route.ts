@@ -4,6 +4,7 @@ import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { sanitizePermissions, presetPermissions, type PresetKey } from '@/lib/portal-permissions'
 import { uitloggenNaNieuwAdres } from '@/lib/twofa/server'
+import { ruimLoginsOp } from '@/lib/klanten/logins-opruimen'
 import { revalidatePath } from 'next/cache'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
@@ -84,11 +85,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const { error } = await admin.from('client_users').delete().eq('id', userId)
     if (error) throw new Error(error.message)
 
-    // Auth-account + rol opruimen (best effort).
-    if (cu.auth_user_id) {
-      try { await admin.from('user_roles').delete().eq('user_id', cu.auth_user_id) } catch { }
-      try { await admin.auth.admin.deleteUser(cu.auth_user_id) } catch { }
-    }
+    // De login zelf (met haar rol), enkel als ze nergens anders voor dient. Bleef ze staan, dan houdt ze het e-mailadres bezet.
+    const loginWeg = !cu.auth_user_id || (await ruimLoginsOp(admin, [cu.auth_user_id])) > 0
 
     const meta = requestMeta(req)
     await logAudit({
@@ -99,7 +97,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     })
 
     try { revalidatePath(`/admin/clients/${clientId}`) } catch { }
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, ...(loginWeg ? {} : { waarschuwing: 'Het subaccount is weg, maar de login bleef staan. Dit e-mailadres is daardoor nog bezet.' }) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

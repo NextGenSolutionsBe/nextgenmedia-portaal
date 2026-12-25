@@ -69,6 +69,11 @@ export async function syncWerkblokNaarClickup(admin: Admin, planningId: string):
   }
 }
 
+/** Staat het blok al in de agenda (eens bevestigd), dan volgt het een ander uur, een andere klant of tekst. Geeft terug of de agenda klopt. */
+export async function volgWerkblokInAgenda(admin: Admin, id: string): Promise<boolean> {
+  try { return !(await appTaakMetRef(admin, `werkblok:${id}`)) || (await syncWerkblokNaarClickup(admin, id)).status !== 'fout' } catch { return false }
+}
+
 /**
  * Werkblok geannuleerd of verwijderd: het blok naar de prullenbak van de agenda (terug te zetten). Geeft terug of het
  * daar echt weg is: anders blijft het bij de medewerker staan als bezet en moet iemand het zelf weghalen.

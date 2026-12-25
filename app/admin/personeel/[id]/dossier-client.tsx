@@ -32,7 +32,7 @@ type Log = { id: number; entiteit: string; actie: string; oud: unknown; nieuw: u
 type Dossier = {
   medewerker: Medewerker; gevoelig: { adres: string | null; geboortedatum: string | null; noodcontact: string | null; rijksregisternummer: string | null; iban: string | null } | null
   documenten: Doc[]; verborgenDocumenten: number; tarieven: TariefMet[] | null; logboek: Log[]; magFinancieel: boolean; magGevoelig: boolean
-  historiek?: { sessies: number; kostenposten: number; planning: number }
+  historiek?: { sessies: number; kostenposten: number; planning: number; overig?: number }
   intern: { gekoppeld: Intern | null; kandidaat: Intern | null }
 }
 type Intern = { id: string; email: string | null; name: string | null; rol?: string | null; permissions?: string[]; active?: boolean | null; bedrijven?: string[] | null }
@@ -234,14 +234,14 @@ function Expertprofiel({ m, onKlaar }: { m: Medewerker; onKlaar: () => void }) {
 
 /**
  * Definitief verwijderen kan enkel zolang er geen historiek is (uren,
- * kostenposten, planning). Anders enkel op inactief zetten.
+ * kostenposten, planning, gesprekken, verlof, werkopdrachten). Anders enkel op inactief zetten.
  */
 function Verwijderzone({ d, onKlaar }: { d: Dossier; onKlaar: () => void }) {
   const router = useRouter()
   const m = d.medewerker
   const naam = [m.voornaam, m.achternaam].filter(Boolean).join(' ')
   const h = d.historiek ?? { sessies: 1, kostenposten: 0, planning: 0 }
-  const heeftHistoriek = h.sessies > 0 || h.kostenposten > 0 || h.planning > 0
+  const heeftHistoriek = h.sessies > 0 || h.kostenposten > 0 || h.planning > 0 || !!h.overig
   const [open, setOpen] = useState(false)
   const [invoer, setInvoer] = useState('')
   const [bezig, setBezig] = useState(false)
@@ -262,7 +262,7 @@ function Verwijderzone({ d, onKlaar }: { d: Dossier; onKlaar: () => void }) {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Verwijderen mislukt'); setBezig(false) }
   }
 
-  const delen = [h.sessies && `${h.sessies} urenregistratie${h.sessies === 1 ? '' : 's'}`, h.kostenposten && `${h.kostenposten} kostenpost${h.kostenposten === 1 ? '' : 'en'}`, h.planning && `${h.planning} planningsblok${h.planning === 1 ? '' : 'ken'}`].filter(Boolean)
+  const delen = [h.sessies && `${h.sessies} urenregistratie${h.sessies === 1 ? '' : 's'}`, h.kostenposten && `${h.kostenposten} kostenpost${h.kostenposten === 1 ? '' : 'en'}`, h.planning && `${h.planning} planningsblok${h.planning === 1 ? '' : 'ken'}`, h.overig && 'gesprekken, verlof of werkopdrachten'].filter(Boolean)
   return (
     <div className="card-base p-4 space-y-2 lg:col-span-2 border-red-100">
       <h2 className="text-sm font-semibold text-red-700 flex items-center gap-1.5"><ShieldAlert className="h-4 w-4" />Dossier verwijderen</h2>
@@ -275,7 +275,7 @@ function Verwijderzone({ d, onKlaar }: { d: Dossier; onKlaar: () => void }) {
         </>
       ) : (
         <>
-          <p className="text-sm text-gray-600">Er zijn nog geen uren, kostenposten of planning. Je kan dit dossier definitief verwijderen, inclusief documenten{m.auth_user_id ? ' en de login die enkel voor dit dossier bestaat' : ''}.</p>
+          <p className="text-sm text-gray-600">Er zijn nog geen uren, kostenposten, planning, gesprekken, verlof of werkopdrachten. Je kan dit dossier definitief verwijderen, inclusief documenten{m.auth_user_id ? ' en de login die enkel voor dit dossier bestaat' : ''}.</p>
           <button type="button" onClick={() => { setInvoer(''); setOpen(true) }} className="btn-danger text-sm"><Trash2 className="h-4 w-4" />Definitief verwijderen</button>
         </>
       )}

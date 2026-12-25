@@ -47,8 +47,9 @@ export function ClientUsers({ clientId, clientName, ownerEmail }: { clientId: st
     if (!confirm(`Subaccount ${u.email} verwijderen? Het login-account wordt ook verwijderd.`)) return
     try {
       const res = await fetch(`/api/admin/clients/${clientId}/users/${u.id}`, { method: 'DELETE' })
-      if (!res.ok) throw new Error((await res.json()).error)
-      toast.success('Subaccount verwijderd')
+      const uit = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(uit.error)
+      if (uit.waarschuwing) toast.warning(uit.waarschuwing); else toast.success('Subaccount verwijderd')
       load()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }
   }

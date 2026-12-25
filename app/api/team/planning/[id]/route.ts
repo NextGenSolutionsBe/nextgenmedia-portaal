@@ -4,7 +4,7 @@ import { eisTeamLid, audit, meld } from '@/lib/personeel/server'
 import { isWerkstatus, WERKSTATUS } from '@/lib/personeel/model'
 import { isUuid, tekst } from '@/lib/personeel/invoer'
 import { bevestigingVan } from '@/lib/personeel/planning'
-import { syncWerkblokNaarClickup } from '@/lib/personeel/planning-clickup'
+import { annuleerWerkblokInClickup, syncWerkblokNaarClickup } from '@/lib/personeel/planning-clickup'
 
 export const dynamic = 'force-dynamic'
 
@@ -59,12 +59,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (error) throw new Error(error.message)
     await audit(g.admin, { personeel_id: g.lid.id, entiteit: 'planning', entiteit_id: id, actie: nieuw === 'bevestigd' ? 'werkblok_bevestigd' : 'werkblok_geweigerd', oud: { bevestiging: huidig }, nieuw: { bevestiging: nieuw }, reden, actor_email: g.lid.email, actor_id: g.lid.auth_user_id })
     const clickup = nieuw === 'bevestigd' ? await syncWerkblokNaarClickup(g.admin, id) : null
+    // Was het al bevestigd, dan staat het in de agenda: wie niet kan, is daar niet meer bezet.
+    const nogInAgenda = nieuw === 'geweigerd' && !(await annuleerWerkblokInClickup(g.admin, { id }))
     const naam = [g.lid.voornaam, g.lid.achternaam].filter(Boolean).join(' ')
     const wanneer = `${String(p.datum).split('-').reverse().join('/')} ${String(p.start_tijd).slice(0, 5)}–${String(p.eind_tijd).slice(0, 5)}`
     await meld(g.admin, {
       personeel_id: null, event: 'planning_bevestigd',
       titel: nieuw === 'bevestigd' ? `${naam} bevestigt: ${p.taak ?? p.project ?? 'werkblok'}` : `${naam} kan niet: ${p.taak ?? p.project ?? 'werkblok'}`,
-      tekst: `${wanneer}.${reden ? ` ${reden}` : ''}${clickup?.status === 'zonder_toegewezene' ? ' In de agenda gezet zonder toegewezen persoon.' : clickup?.status === 'fout' ? ' Let op: niet in de agenda gezet.' : ''}`,
+      tekst: `${wanneer}.${reden ? ` ${reden}` : ''}${clickup?.status === 'zonder_toegewezene' ? ' In de agenda gezet zonder toegewezen persoon.' : clickup?.status === 'fout' ? ' Let op: niet in de agenda gezet.' : ''}${nogInAgenda ? ' Let op: het blok staat nog in de agenda.' : ''}`,
       link: '/admin/personeel?tab=planning',
     })
     return NextResponse.json({ ok: true, bevestiging: nieuw })

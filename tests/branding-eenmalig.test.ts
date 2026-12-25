@@ -81,6 +81,12 @@ test('niet na te kijken wat er al is: dan komen er geen facturen bij', async () 
   }
 })
 
+test('de betaaltermijn even niet te lezen: de facturen komen er toch, met de gewone 30 dagen', async () => {
+  db.fout = (tabel) => (tabel === 'bedrijven' ? 'databank bezet' : undefined)
+  assert.equal((await na()).aantal, 3)
+  assert.deepEqual(db.tabellen.invoices.map((f) => f.payment_term_days), [30, 30, 30])
+})
+
 test('Voorschot ontvangen: enkel bij een verstuurde, onbetaalde voorschotfactuur, en daarna heeft het traject een startdag', async () => {
   await na()
   db.tabellen.formulier_inzendingen = [{ client_id: KLANT, created_at: '2026-12-01T10:00:00Z', formulieren: { titel: 'Intake huisstijl & logo', doel: null } }]

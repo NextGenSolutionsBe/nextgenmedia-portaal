@@ -13,6 +13,7 @@ const K = require('../lib/personeel/koppeling') as typeof import('../lib/persone
 const B = require('../lib/personeel/beschikbaarheid-server') as typeof import('../lib/personeel/beschikbaarheid-server')
 const { controleerInplanning } = require('../lib/personeel/werkblok') as typeof import('../lib/personeel/werkblok')
 const { syncWerkblokNaarClickup } = require('../lib/personeel/planning-clickup') as typeof import('../lib/personeel/planning-clickup')
+const { brusselNaarIso } = require('../lib/personeel/tijd') as typeof import('../lib/personeel/tijd')
 const dossierRoute = require('../app/api/admin/personeel/[id]/route')
 const gevoeligRoute = require('../app/api/admin/personeel/[id]/gevoelig/route')
 const accountRoute = require('../app/api/admin/personeel/[id]/account/route')
@@ -167,6 +168,49 @@ test('werkblok annuleren of verwijderen: raakt het niet uit de agenda, dan zegt 
     wereld()
     assert.equal('waarschuwing' in await weg(), false, zoek)
     assert.ok(t('ag_items')[0].verwijderd_op)
+  }
+})
+
+/** Een blok dat bevestigd is en dus in de agenda staat, van een medewerker met een login. */
+const inAgenda = (over: Rij = {}) => zet({
+  personeel: [jan({ auth_user_id: LOGIN, account_status: 'actief' })], personeel_planning: [blok({ bevestiging: 'bevestigd', ...over })], personeel_beschikbaarheid: [vrij()], staff_members: [], user_roles: [],
+  ag_personen: [{ id: U(20), naam: 'Jan Peeters', email: null, user_id: LOGIN, actief: true }], ag_toegewezen: [{ item_id: U(40), persoon_id: U(20) }], sales_pipelines: [{ key: 'nextgenmedia', ag_lijst_id: 'L' }],
+  ag_items: [{ id: U(40), bron_ref: `werkblok:${BLOK}`, titel: 'Jan: Montage', status: 'open', start_op: `${DAG}T08:00:00.000Z`, eind_op: `${DAG}T10:00:00.000Z`, verwijderd_op: null }],
+}, { gebruiker: { id: LOGIN, email: mail('jan') } })
+
+test('een bevestigd werkblok verzetten: het schuift mee in de agenda, en lukt dat niet dan zegt het antwoord dat', async () => {
+  const verzet = () => vraag(planningRoute, 'PATCH', { start_tijd: '14:00', eind_tijd: '16:00' }, { id: BLOK })
+  inAgenda()
+  assert.equal((await verzet()).status, 200)
+  assert.deepEqual([t('ag_items')[0].start_op, t('ag_items')[0].eind_op], [brusselNaarIso(DAG, '14:00'), brusselNaarIso(DAG, '16:00')])
+  assert.deepEqual([t('ag_items').length, t('personeel_planning')[0].bevestiging], [1, 'te_bevestigen'])
+  for (const soort of ['select', 'update']) {
+    inAgenda(); mislukt('ag_items', soort)
+    const r = await verzet()
+    assert.equal(r.status, 200, soort); assert.match(String(r.waarschuwing), /agenda kon niet mee aangepast/, soort)
+  }
+  // Nog nooit bevestigd: het staat niet in de agenda en komt er ook niet bij.
+  inAgenda({ bevestiging: 'te_bevestigen' }); t('ag_items').length = 0
+  const r = await verzet()
+  assert.deepEqual([r.status, r.waarschuwing ?? null, t('ag_items').length], [200, null, 0])
+})
+
+test('mijn werk: wie een bevestigd blok toch weigert, is daar in de agenda niet meer bezet', async () => {
+  const weiger = () => vraag(mijnPlanning, 'POST', { actie: 'weigeren', reden: 'Ziek' }, { id: BLOK })
+  inAgenda()
+  assert.equal((await weiger()).status, 200)
+  assert.ok(t('ag_items')[0].verwijderd_op)
+  assert.doesNotMatch(String(t('personeel_meldingen')[0].tekst), /agenda/)
+  inAgenda(); mislukt('ag_items', 'update')
+  assert.equal((await weiger()).status, 200)
+  assert.match(String(t('personeel_meldingen')[0].tekst), /staat nog in de agenda/)
+})
+
+test('een dossier met gesprekken, verlof of werkopdrachten gaat niet definitief weg: die zouden mee verdwijnen', async () => {
+  for (const tabel of ['een_op_een', 'personeel_afwezigheid', 'werkopdracht_mensen', 'werkopdracht_uren']) {
+    zet({ personeel: [jan()], staff_members: [], user_roles: [], personeel_documenten: [], [tabel]: [{ id: U(50), personeel_id: JAN }] })
+    const r = await vraag(dossierRoute, 'DELETE', { bevestig_naam: 'Jan Peeters' }, { id: JAN })
+    assert.deepEqual([r.status, r.historiek?.overig, t('personeel').length], [409, 1, 1], tabel)
   }
 })
 

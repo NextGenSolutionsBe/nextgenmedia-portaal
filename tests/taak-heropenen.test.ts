@@ -1,7 +1,7 @@
 /**
  * De echte route van de agenda: een taak weer openzetten geldt ook op de kaart in de Pipeline,
  * bij de deal en in Taken, en "Nog nodig" of een notitie bij Dag afsluiten schrijft niets als de
- * taak niet gelezen kon worden.
+ * taak niet gelezen kon worden. Een taak van Boekhouding & Fiscaal is hier pas af als ze daar ook af is.
  * Uitvoeren: npx tsx --test tests/taak-heropenen.test.ts
  */
 import { BRAM, U, opmaak, wereld, type Db, type Rij } from './hulp-taken'
@@ -118,4 +118,23 @@ test('notitie bij Dag afsluiten: komt ook in de opmaak, en een mislukte lezing l
   tweede('column ag_items.beschrijving_json does not exist')
   assert.equal((await stuur({ ...notitie, beschrijving: 'Kort.' })).status, 200)
   assert.equal(t.beschrijving, 'Kort.')
+})
+
+test('een taak van Boekhouding & Fiscaal: lukt de status daar niet, dan is ze in de agenda ook niet af', async () => {
+  const db = metTaak()
+  const fiscaal: Rij = { id: U(80), ag_item_id: TAAK, soort: 'aangifte', serie: 'btw:ez', sleutel: 'btw:ez:2027-Q1', titel: 'Btw-aangifte', status: 'nog_te_doen', actief: true, checklist: [], herinneringen: [], labels: [], aangepast: [] }
+  db.tabellen.fiscale_taken.push(fiscaal)
+  const vink = (status: string) => stuur({ actie: 'item.wijzig', id: TAAK, status })
+  const stand = () => [db.tabellen.ag_items[0].status, fiscaal.status]
+  for (const wat of ['select', 'update']) {
+    db.fout = (tabel, soort) => (tabel === 'fiscale_taken' && soort === wat ? 'canceling statement due to statement timeout' : undefined)
+    const mis = await vink('klaar')
+    assert.deepEqual([mis.status, stand()], [400, ['open', 'nog_te_doen']], wat)
+    assert.match(mis.error, /Probeer het opnieuw/)
+  }
+  db.fout = null
+  assert.equal((await vink('klaar')).status, 200)
+  assert.deepEqual(stand(), ['klaar', 'ingediend'])
+  assert.equal((await vink('open')).status, 200)
+  assert.deepEqual(stand(), ['open', 'nog_te_doen'])
 })

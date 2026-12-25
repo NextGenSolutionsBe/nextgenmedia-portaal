@@ -17,17 +17,20 @@ const GEVOELIGE_MAPPEN = ['identiteit', 'payroll']
 
 /**
  * Historiek die een definitieve verwijdering blokkeert: gewerkte uren,
- * geboekte kosten en planning. Zolang daar iets van bestaat, kan een
+ * geboekte kosten, planning, gesprekken, verlof en werkopdrachten (die gaan in de
+ * databank mee weg met het dossier). Zolang daar iets van bestaat, kan een
  * medewerker enkel op inactief — de geschiedenis moet blijven kloppen.
  */
-async function telHistoriek(admin: Admin, id: string): Promise<{ sessies: number; kostenposten: number; planning: number }> {
+async function telHistoriek(admin: Admin, id: string): Promise<{ sessies: number; kostenposten: number; planning: number; overig: number }> {
   const tel = async (tabel: string) => {
     const { count, error } = await admin.from(tabel).select('id', { count: 'exact', head: true }).eq('personeel_id', id)
     // Bij een fout (tabel ontbreekt, …) liever blokkeren dan per ongeluk verwijderen.
     return error ? 1 : (count ?? 0)
   }
-  const [sessies, kostenposten, planning] = await Promise.all([tel('personeel_sessies'), tel('personeel_kostenposten'), tel('personeel_planning')])
-  return { sessies, kostenposten, planning }
+  const [sessies, kostenposten, planning, ...overig] = await Promise.all([
+    'personeel_sessies', 'personeel_kostenposten', 'personeel_planning', 'een_op_een', 'personeel_afwezigheid', 'werkopdracht_mensen', 'werkopdracht_uren',
+  ].map(tel))
+  return { sessies, kostenposten, planning, overig: overig.reduce((t, n) => t + n, 0) }
 }
 
 /**
@@ -163,8 +166,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     }
 
     const h = await telHistoriek(admin, id)
-    if (h.sessies || h.kostenposten || h.planning) {
-      return NextResponse.json({ error: 'Deze medewerker heeft al uren, kostenposten of planning. Zet het dossier op inactief; de historiek moet bewaard blijven.', historiek: h }, { status: 409 })
+    if (h.sessies || h.kostenposten || h.planning || h.overig) {
+      return NextResponse.json({ error: 'Deze medewerker heeft al uren, kostenposten, planning, gesprekken, verlof of werkopdrachten. Zet het dossier op inactief; de historiek moet bewaard blijven.', historiek: h }, { status: 409 })
     }
 
     // Bestanden verzamelen vóór de rij (en via cascade de documenten) verdwijnt.

@@ -8,6 +8,7 @@ import { internAccount } from '@/lib/personeel/koppeling'
 import { ilikeExact, zelfdeTekst } from '@/lib/ilike'
 import { stopBijLeesfout } from '@/lib/leesfout'
 import { blokkeerLogin, laatLoginToe } from '@/lib/team/login-server'
+import { haalLoginWeg } from '@/lib/login-weg'
 
 export const dynamic = 'force-dynamic'
 
@@ -65,7 +66,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       })
       if (error || !created.user) return NextResponse.json({ error: /already|exists|registered/i.test(error?.message ?? '') ? 'Dit e-mailadres is al in gebruik als login.' : `Login aanmaken mislukt: ${error?.message ?? 'onbekend'}` }, { status: 400 })
       const { error: upd } = await admin.from('personeel').update({ auth_user_id: created.user.id, email, account_status: 'uitgenodigd', updated_at: new Date().toISOString() }).eq('id', id)
-      if (upd) { await admin.auth.admin.deleteUser(created.user.id).catch(() => {}); throw new Error(upd.message) }
+      if (upd) {
+        const bleef = await haalLoginWeg(admin, created.user.id)
+        throw new Error(bleef ? `Login aanmaken mislukt.${bleef}` : upd.message)
+      }
       await log('login_aangemaakt', { email })
       return NextResponse.json({ ok: true })
     }

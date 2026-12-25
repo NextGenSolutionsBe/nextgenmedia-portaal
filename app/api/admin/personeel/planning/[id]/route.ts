@@ -3,7 +3,7 @@ import { safeMessage } from '@/lib/api-error'
 import { eisPersoneel, audit, meld } from '@/lib/personeel/server'
 import { controleerInplanning, werkblokDetails } from '@/lib/personeel/werkblok'
 import { isUuid, tekst, verschillen } from '@/lib/personeel/invoer'
-import { syncWerkblokNaarClickup, annuleerWerkblokInClickup } from '@/lib/personeel/planning-clickup'
+import { syncWerkblokNaarClickup, annuleerWerkblokInClickup, volgWerkblokInAgenda } from '@/lib/personeel/planning-clickup'
 import { bevestigingVan } from '@/lib/personeel/planning'
 
 export const dynamic = 'force-dynamic'
@@ -41,8 +41,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (tijdGewijzigd && v && ('datum' in v.nieuw || 'start_tijd' in v.nieuw || 'eind_tijd' in v.nieuw)) {
       await meld(g.admin, { personeel_id: oud.personeel_id, event: 'planning_gewijzigd', titel: 'Je planning is gewijzigd — graag opnieuw bevestigen', tekst: `Nieuw moment: ${String(patch.datum).split('-').reverse().join('/')} van ${patch.start_tijd} tot ${patch.eind_tijd}.`, link: `/team/planning?blok=${id}` })
     }
-    // Bestaat er al een ClickUp-taak, dan volgt die mee (tijd, tekst).
-    if (oud.clickup_task_id && oud.status !== 'geannuleerd') await syncWerkblokNaarClickup(g.admin, id)
+    // Staat het blok al in de agenda, dan volgt het mee: anders bleef het daar op het oude uur staan.
+    if (oud.status !== 'geannuleerd' && !(await volgWerkblokInAgenda(g.admin, id))) waarschuwing = [waarschuwing, 'Het blok in de agenda kon niet mee aangepast worden. Kijk het daar na.'].filter(Boolean).join(' ')
     return NextResponse.json({ ok: true, waarschuwing })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { validateBtw } from '@/lib/btw'
 import { encryptSecret } from '@/lib/crypto'
 import { bewaarDienstContracten, dienstContract } from '@/lib/klanten/dienst-contracten'
+import { haalLoginWeg } from '@/lib/login-weg'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -86,8 +87,8 @@ export async function POST(req: NextRequest) {
     // Zonder rol opent de klantapp niet: dan geen half account laten staan.
     const { error: rolFout } = await admin.from('user_roles').insert({ user_id: newUserId, role: 'client' })
     if (rolFout) {
-      await admin.auth.admin.deleteUser(newUserId)
-      throw new Error(`Account aanmaken mislukt: ${rolFout.message}`)
+      const bleef = await haalLoginWeg(admin, newUserId)
+      throw new Error(bleef ? `Klant aanmaken mislukt.${bleef}` : `Account aanmaken mislukt: ${rolFout.message}`)
     }
 
     // Create client — veerkrachtig: als de migratie met de nieuwe website-/
@@ -126,8 +127,8 @@ export async function POST(req: NextRequest) {
     )
 
     if (clientErr || !clientRow) {
-      await admin.auth.admin.deleteUser(newUserId)
-      throw new Error(`Klant aanmaken mislukt: ${clientErr?.message}`)
+      const bleef = await haalLoginWeg(admin, newUserId)
+      throw new Error(bleef ? `Klant aanmaken mislukt.${bleef}` : `Klant aanmaken mislukt: ${clientErr?.message}`)
     }
     const client = { id: String(clientRow.id) }
 

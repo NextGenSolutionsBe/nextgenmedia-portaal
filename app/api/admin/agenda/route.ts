@@ -566,17 +566,17 @@ async function itemActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     }
     // Eerst wie erop staat: lukt dat niet, dan is er niets bewaard en probeer je gewoon opnieuw.
     if (toegewezen) await zetToegewezen(admin, bestaand.id, toegewezen)
+    // Boekhouding & Fiscaal (20 dec 2026): afgevinkt of terug open in de agenda = de fiscale status volgt. Ook die gaat
+    // eerst: anders is de taak hier af en staat ze daar nog open zonder dat iemand het weet.
+    const andereStatus = 'status' in velden && velden.status !== bestaand.status
+    if (andereStatus) await naAgendaStatus(admin, bestaand.id, velden.status === 'klaar', k.naam)
     const wijziging = { ...velden, in_app_gewijzigd_op: nu(), updated_at: nu() }
     const schrijf = () => { const q = admin.from('ag_items').update(wijziging).eq('id', bestaand.id); return (gelezen ? q.eq('updated_at', gelezen) : q).select('updated_at').single() }
     let { data: upd, error } = await schrijf()
     if (error && /beschrijving_json/.test(error.message)) { delete (wijziging as Record<string, unknown>).beschrijving_json; ({ data: upd, error } = await schrijf()) }
     if (error) throw new Error(error.message)
-    // Boekhouding & Fiscaal (20 dec 2026): afgevinkt of terug open in de agenda = de fiscale status volgt.
     // Terug open = ook weer open op de pipelinekaart, bij de deal en in Taken.
-    if ('status' in velden && velden.status !== bestaand.status) await Promise.all([
-      naAgendaStatus(admin, bestaand.id, velden.status === 'klaar', k.naam).catch((e) => console.error('[agenda:fiscaal]', e)),
-      velden.status === 'klaar' ? null : heropenKoppeling(admin, bestaand.id).catch((e) => console.error('[agenda:heropenen]', e)),
-    ])
+    if (andereStatus && velden.status !== 'klaar') await heropenKoppeling(admin, bestaand.id).catch((e) => console.error('[agenda:heropenen]', e))
     return { ok: true, id: bestaand.id, versie: upd?.updated_at ?? null, ...('beschrijving' in velden ? { beschrijving: velden.beschrijving } : {}) }
   }
   if (actie === 'item.dupliceer') {
