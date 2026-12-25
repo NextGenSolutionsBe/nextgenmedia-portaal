@@ -10,7 +10,7 @@ import { INP } from '@/app/admin/instellingen/ui'
 import { ONTLENER_TYPES, datumKort, datumLang, naamVan, vandaagBE } from '@/lib/materiaal/model'
 import type { Data, Item, Ontlener, Uitlening, Doe } from './types'
 import { zoekVeld } from '@/lib/zoekveld'
-import { naarInvoer, vanInvoer } from '@/lib/personeel/tijd'
+import { naarInvoer, vanInvoer, LAATSTE_MOMENT } from '@/lib/personeel/tijd'
 
 export const focusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-black focus-visible:ring-offset-1'
 const lbl = 'block text-xs font-medium text-gray-700 mb-1'
@@ -77,6 +77,7 @@ export function UitleenDialoog({ data, items, ontlenerId, meerdere, doe, onSluit
   const bevestig = async () => {
     if (!ontlener) { toast.error('Kies aan wie je uitleent.'); return }
     if (!gekozen.length) { toast.error('Kies minstens één materiaalitem.'); return }
+    if (op && !vanInvoer(op)) { toast.error('Kies een geldige datum en uur.'); return }
     if (verwacht && verwacht < op.slice(0, 10)) { toast.error('De verwachte retourdatum ligt vóór de uitleendatum.'); return }
     setBezig(true)
     const r = await doe('uitlenen', { item_ids: gekozen, ontlener_id: ontlener, uitgeleend_op: vanInvoer(op), verwacht_terug: verwacht || null, opmerking: opmerking || null, sleutel: sleutel.current }, { stil: true })
@@ -106,7 +107,7 @@ export function UitleenDialoog({ data, items, ontlenerId, meerdere, doe, onSluit
       )}
       <div><label className={lbl}>Uitlenen aan</label><KiesOntlener ontleners={data.ontleners} waarde={ontlener} onKies={setOntlener} actiefPer={actiefPer} /></div>
       <div className="grid grid-cols-2 gap-3">
-        <div><label className={lbl}>Uitleendatum</label><input type="datetime-local" className={INP} value={op} onChange={(e) => setOp(e.target.value)} /></div>
+        <div><label className={lbl}>Uitleendatum</label><input type="datetime-local" max={LAATSTE_MOMENT} className={INP} value={op} onChange={(e) => setOp(e.target.value)} /></div>
         <div><label className={lbl}>Verwachte retour <span className="text-gray-400 font-normal">— optioneel</span></label><input type="date" className={INP} value={verwacht} min={vandaagBE()} onChange={(e) => setVerwacht(e.target.value)} /></div>
       </div>
       <div><label className={lbl}>Opmerking <span className="text-gray-400 font-normal">— optioneel</span></label><input className={INP} value={opmerking} onChange={(e) => setOpmerking(e.target.value)} placeholder="bv. met 2 batterijen en lader" /></div>
@@ -425,6 +426,7 @@ export function CorrectieDialoog({ uitlening, item, doe, onSluit }: { uitlening:
   const [bezig, setBezig] = useState(false)
   const voer = async (annuleer: boolean) => {
     if (!reden.trim()) { toast.error('Geef de reden van de correctie.'); return }
+    if (!annuleer && ((uit && !vanInvoer(uit)) || (terug && !vanInvoer(terug)))) { toast.error('Kies een geldige datum en uur.'); return }
     if (annuleer && !confirm('Deze registratie annuleren? Ze blijft zichtbaar in de historie, maar telt niet meer als uitlening.')) return
     setBezig(true)
     const body: Record<string, unknown> = { uitlening_id: uitlening.id, reden }
@@ -441,9 +443,9 @@ export function CorrectieDialoog({ uitlening, item, doe, onSluit }: { uitlening:
     <Modal titel="Registratie corrigeren" sub={item?.naam} onSluit={onSluit}
       voet={<><button type="button" onClick={() => voer(true)} disabled={bezig} className="btn-secondary text-sm text-red-700 mr-auto">Registratie annuleren</button><button type="button" onClick={onSluit} className="btn-secondary text-sm">Sluiten</button><button type="button" onClick={() => voer(false)} disabled={bezig} className="btn-primary text-sm">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Correctie bewaren</button></>}>
       <div className="grid grid-cols-2 gap-3">
-        <div><label className={lbl}>Uitleendatum</label><input type="datetime-local" className={INP} value={uit} onChange={(e) => setUit(e.target.value)} /></div>
+        <div><label className={lbl}>Uitleendatum</label><input type="datetime-local" max={LAATSTE_MOMENT} className={INP} value={uit} onChange={(e) => setUit(e.target.value)} /></div>
         <div><label className={lbl}>Verwachte retour</label><input type="date" className={INP} value={verwacht} onChange={(e) => setVerwacht(e.target.value)} /></div>
-        {uitlening.teruggebracht_op && <div><label className={lbl}>Retourdatum</label><input type="datetime-local" className={INP} value={terug} onChange={(e) => setTerug(e.target.value)} /></div>}
+        {uitlening.teruggebracht_op && <div><label className={lbl}>Retourdatum</label><input type="datetime-local" max={LAATSTE_MOMENT} className={INP} value={terug} onChange={(e) => setTerug(e.target.value)} /></div>}
       </div>
       <div><label className={lbl}>Reden *</label><input className={INP} value={reden} onChange={(e) => setReden(e.target.value)} placeholder="bv. verkeerde datum ingegeven" /></div>
       <p className="text-[11px] text-gray-500">De oorspronkelijke gegevens blijven zichtbaar in de activiteitenlog.</p>

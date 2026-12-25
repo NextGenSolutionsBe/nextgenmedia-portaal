@@ -1,5 +1,6 @@
 import { safeMessage } from '@/lib/api-error'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { klantVolgtContract } from '@/lib/contracten/klant-volgt'
 import { waitUntil } from '@vercel/functions'
 import { planNaOndertekening } from '@/lib/facturatie/contract-plan-server'
 import { NextRequest, NextResponse } from 'next/server'
@@ -169,6 +170,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         revalidatePath('/admin/contracts'); revalidatePath(`/admin/contracts/${id}`)
         for (const c of new Set([oud.client_id, p.client_id as string | null | undefined])) if (c) revalidatePath(`/admin/clients/${c}`)
       } catch { }
+      if ('client_id' in p) {
+        try { await klantVolgtContract(admin, id, oud.client_id, p.client_id as string | null) } catch (e) {
+          console.error('[contract] klant op de kaart:', id, e)
+          return NextResponse.json({ error: 'Het contract is aangepast, maar de kaart in de Pipeline of het project volgde niet. Pas de klant daar ook aan.' }, { status: 500 })
+        }
+      }
       return NextResponse.json({ ok: true })
     } else if (action === 'contract_type') {
       // Contracttype aanpassen vanaf het detailscherm. Leeg → 'Niet toegewezen',

@@ -21,7 +21,7 @@ import { VervolgBlok, BelpogingBlok, AuditBlok, NaarVoorstel, NaarAudit } from '
 import { isOpvolgFase, volgendeBelDatum } from '@/lib/ngs/model'
 import type { Vervolg } from '@/lib/ngs/server'
 import type { WerkingInstellingen } from '@/lib/werking/instellingen'
-import { naarInvoer, vanInvoer } from '@/lib/personeel/tijd'
+import { naarInvoer, vanInvoer, LAATSTE_MOMENT } from '@/lib/personeel/tijd'
 
 type Velden = {
   bedrijf: string; contactpersoon: string; email: string; telefoon: string; titel: string; diensten: string[]
@@ -46,7 +46,11 @@ const veldenVan = (d: Deal | null, ik: string | null): Velden => ({
 const opvolgDatum = (dagen: number) => volgendeBelDatum(new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()), dagen)
 
 /** Wat de server verwacht (afspraak als ISO). */
-const lichaam = (v: Velden) => ({ ...v, afspraak_op: vanInvoer(v.afspraak_op) })
+const lichaam = (v: Velden) => {
+  const afspraak_op = vanInvoer(v.afspraak_op)
+  if (v.afspraak_op && !afspraak_op) throw new Error('Kies een geldige datum en uur voor de afspraak.')
+  return { ...v, afspraak_op }
+}
 
 /** De velden van een bestaande deal, om enkel een paar te wijzigen (bv. de waarde bij Closed Won). */
 export const dealLichaam = (d: Deal, extra: Partial<Velden> = {}) => lichaam({ ...veldenVan(d, null), ...extra })
@@ -84,7 +88,7 @@ function Formulier({ v, zet, namen }: { v: Velden; zet: (p: Partial<Velden>) => 
         <p className="text-[11px] text-gray-500 mt-1">{uitleg ?? 'Bedragen excl. btw. Zonder looptijd telt het maandbedrag voor één jaar in de waarde.'}</p>
       </div>
       <div className="grid sm:grid-cols-2 gap-3">
-        <label className="block"><span className={lbl}>Afspraak op</span><input type="datetime-local" className={inp} value={v.afspraak_op} onChange={(e) => zet({ afspraak_op: e.target.value })} /></label>
+        <label className="block"><span className={lbl}>Afspraak op</span><input type="datetime-local" max={LAATSTE_MOMENT} className={inp} value={v.afspraak_op} onChange={(e) => zet({ afspraak_op: e.target.value })} /></label>
         <div>
           <span className={lbl}>Verantwoordelijke</span>
           <input className={inp} value={v.verantwoordelijke} onChange={(e) => zet({ verantwoordelijke: e.target.value })} list="ngs-namen" placeholder="bv. Marco" />
@@ -396,7 +400,7 @@ export function VerplaatsVenster({ deal, naar, onSluit, onKlaar, verkoop }: { de
   // Terug naar Afspraak: wanneer is ze?
   return (
     <Venster titel={`Afspraak: ${deal.bedrijf}`} onSluit={onSluit}>
-      <label className="block"><span className={lbl}>Wanneer</span><input type="datetime-local" className={inp} value={afspraak} onChange={(x) => setAfspraak(x.target.value)} /></label>
+      <label className="block"><span className={lbl}>Wanneer</span><input type="datetime-local" max={LAATSTE_MOMENT} className={inp} value={afspraak} onChange={(x) => setAfspraak(x.target.value)} /></label>
       <button type="button" disabled={bezig} className="btn-primary w-full" onClick={async () => {
         setBezig(true)
         try {

@@ -58,6 +58,10 @@ async function naarOfferte(admin: Admin, kaartId: string, o: OfferteRij, auteur:
   return true
 }
 
+/** De lopende kaart van deze klant voor hetzelfde bedrijf en dezelfde dienst, in Afspraak of Voorstel gestuurd. */
+const kaartVanKlant = async (admin: Admin, o: Klant & { merk: string | null; titel: string }): Promise<string | null> =>
+  o.client_id ? zoekKaartVoorDocument(admin, { client_id: o.client_id, klant_naam: o.klant_naam, bedrijf: o.merk, diensten: raadDiensten(o.titel) }, 'offerte') : null
+
 /**
  * Zorg dat de offerte aan een kaart in Offerte gestuurd hangt. Veilig om
  * herhaald te draaien: een gekoppelde offerte wordt enkel nog vooruit gezet.
@@ -87,7 +91,7 @@ export async function kaartVoorOfferte(admin: Admin, offerteId: string, auteur: 
   // 2. De lopende kaart van deze klant voor hetzelfde bedrijf en dezelfde dienst (of zonder dienst), in
   // Afspraak of Voorstel gestuurd. Ook als "Kaart aanmaken" gekozen werd: geen dubbele kaarten (23 dec 2026).
   if (o.client_id) {
-    const id = await zoekKaartVoorDocument(admin, { client_id: o.client_id, klant_naam: klantNaam ?? null, bedrijf: o.merk ?? null, diensten: raadDiensten(o.titel) }, 'offerte')
+    const id = await kaartVanKlant(admin, { ...o, klant_naam: klantNaam ?? null })
     if (id) {
       const { data: gekoppeld, error } = await admin.from('offertes').update({ opdracht_id: id, updated_at: nu() }).eq('id', o.id).is('opdracht_id', null).select('id')
       // Mislukt: geen tweede kaart, het vangnet van het bord koppelt de offerte later.
@@ -228,13 +232,14 @@ export async function sluitContractTaak(admin: Admin, opdrachtId: string): Promi
   }
 }
 
-/** Wijst er in deze tabel nog iets naar de kaart, buiten wat bij de offerte zelf hoort? Niet te lezen telt als ja. */
-async function hangtEraan(admin: Admin, { tabel, kolom }: { tabel: string; kolom: string }, offerteId: string, opdrachtId: string): Promise<boolean> {
+/** Wijst er in deze tabel nog iets naar de kaart, buiten wat bij de offerte zelf hoort? Niet te lezen telt als ja, of is een fout (`streng`). */
+async function hangtEraan(admin: Admin, { tabel, kolom }: { tabel: string; kolom: string }, offerteId: string, opdrachtId: string, streng: boolean): Promise<boolean> {
   let q = admin.from(tabel).select(tabel === 'opdracht_taken' ? 'id, aanvraag_sleutel, afgerond_op' : kolom).eq(kolom, opdrachtId)
   if (tabel === 'offertes') q = q.neq('id', offerteId)
   if (tabel === 'opdracht_notities') q = q.neq('soort', 'systeem')
   const { data, error } = await q.limit(20)
-  if (error) return true
+  if (streng) stopBijLeesfout({ error })
+  if (error) return !streng
   // Enkel de taak die bij deze offerte hoort (contract opmaken) mag er staan, en enkel als het afvinken lukte.
   return ((data ?? []) as { aanvraag_sleutel?: string | null; afgerond_op?: string | null }[]).some((r) => tabel !== 'opdracht_taken' || r.aanvraag_sleutel !== offerteId || !r.afgerond_op)
 }
@@ -243,15 +248,17 @@ async function hangtEraan(admin: Admin, { tabel, kolom }: { tabel: string; kolom
  * De kaart die de app enkel voor deze offerte maakte, en waar verder niets aan
  * hangt. Geen contract, factuur, deal, andere offerte, eigen taak of notitie van
  * het team, geen omschrijving of voorbereid voorstel, geen bestanden, meetings,
- * mails of kosten, en nog niet in uitvoering. Bij twijfel (iets niet te lezen): nee.
+ * mails of kosten, en nog niet in uitvoering. Iets niet te lezen: nee, of met
+ * `streng` een fout (om op te ruimen is nee veilig, om te verhuizen niet).
  */
-async function enkelVoorOfferte(admin: Admin, offerteId: string, opdrachtId: string): Promise<boolean> {
-  const { data: k } = await admin.from('opdrachten').select('id, status, aangemaakt_door_offerte, contract_id, invoice_id, ngs_deal_id, omschrijving, voorstel_door, voorstel_briefing, voorstel_taak_id').eq('id', opdrachtId).maybeSingle()
+async function enkelVoorOfferte(admin: Admin, offerteId: string, opdrachtId: string, streng = false): Promise<boolean> {
+  const { data: k, error } = await admin.from('opdrachten').select('id, status, aangemaakt_door_offerte, contract_id, invoice_id, ngs_deal_id, omschrijving, voorstel_door, voorstel_briefing, voorstel_taak_id').eq('id', opdrachtId).maybeSingle()
+  if (streng) stopBijLeesfout({ error })
   const kaart = k as { status: string; aangemaakt_door_offerte?: string | null; [eigen: string]: string | null | undefined } | null
   if (!kaart || kaart.aangemaakt_door_offerte !== offerteId) return false
   if (['contract_id', 'invoice_id', 'ngs_deal_id', 'omschrijving', 'voorstel_door', 'voorstel_briefing', 'voorstel_taak_id'].some((v) => kaart[v])) return false
   if (!['potentieel', 'offerte', 'geaccepteerd'].includes(kolomVan(kaart.status))) return false
-  return !(await Promise.all(VERWIJZINGEN.map((v) => hangtEraan(admin, v, offerteId, opdrachtId)))).some(Boolean)
+  return !(await Promise.all(VERWIJZINGEN.map((v) => hangtEraan(admin, v, offerteId, opdrachtId, streng)))).some(Boolean)
 }
 
 /** Een verwijderde offerte (of weggegooid concept): de kaart die enkel daarvoor bestond, gaat mee. Geeft true als de kaart weg is. */
@@ -277,19 +284,30 @@ export async function sluitTakenVanOfferte(admin: Admin, offerteId: string): Pro
 }
 
 type Klant = { client_id: string | null; klant_naam: string | null }
+/** `velden`: wat de eigen kaart van de offerte overneemt als ze volgt. */
+export type KaartNaWijziging = { wat: 'blijft' | 'volgt' | 'los'; velden: Record<string, unknown> }
 
 /**
- * Een offerte (of haar kopie) krijgt een andere klant. Wat gebeurt er met haar kaart?
- *  'blijft': de kaart was niet van de vorige klant (de offerte hangt er dus bewust aan) of is ook van de nieuwe.
- *  'volgt':  de app maakte de kaart enkel voor deze offerte: ze krijgt de nieuwe klant.
- *  'los':    de kaart blijft bij de vorige klant; de offerte krijgt die van de nieuwe klant, of een nieuwe.
+ * Een offerte (of haar kopie) krijgt een andere klant of een ander bedrijf. Wat gebeurt er met haar kaart?
+ *  'blijft': er verandert niets voor de kaart, of ze was niet van de vorige klant (de offerte hangt er dus bewust aan).
+ *  'volgt':  de app maakte de kaart enkel voor deze offerte: ze krijgt de nieuwe klant of het nieuwe bedrijf.
+ *  'los':    de offerte krijgt de lopende kaart van de nieuwe klant voor dit werk (nooit een tweede), of een nieuwe.
+ * Is er iets niet te lezen, dan een fout: er is dan nog niets bewaard.
  */
-export async function kaartBijAndereKlant(admin: Admin, o: Klant & { id: string; opdracht_id: string | null }, naar: Klant): Promise<'blijft' | 'volgt' | 'los'> {
-  if (!o.opdracht_id || zelfdeKlant(o, naar)) return 'blijft'
-  const k = rijOfFout<{ client_id: string | null; klant_vrij: string | null } | null>(await admin.from('opdrachten').select('client_id, klant_vrij').eq('id', o.opdracht_id).maybeSingle())
-  if (!k) return 'blijft'
+export async function kaartBijWijziging(admin: Admin, o: Klant & { id: string; opdracht_id: string | null; merk: string | null }, naar: Klant & { merk: string; titel: string }): Promise<KaartNaWijziging> {
+  const blijft: KaartNaWijziging = { wat: 'blijft', velden: {} }, los: KaartNaWijziging = { wat: 'los', velden: {} }
+  if (!o.opdracht_id) return blijft
+  const k = rijOfFout<Record<string, string | null> | null>(await admin.from('opdrachten').select('client_id, klant_vrij, merk, aangemaakt_door_offerte, contract_id, invoice_id, ngs_deal_id').eq('id', o.opdracht_id).maybeSingle())
+  if (!k) return blijft
   const c = k.client_id ? rijOfFout<{ company_name: string | null } | null>(await admin.from('clients').select('company_name').eq('id', k.client_id).maybeSingle()) : null
   const kaart: Klant = { client_id: k.client_id, klant_naam: c?.company_name ?? k.klant_vrij }
-  if (!zelfdeKlant(kaart, o) || zelfdeKlant(kaart, naar)) return 'blijft'
-  return (await enkelVoorOfferte(admin, o.id, o.opdracht_id)) ? 'volgt' : 'los'
+  const eigen = k.aangemaakt_door_offerte === o.id
+  // Een eigen kaart zonder klant (die werd verwijderd) krijgt er weer een.
+  const andereKlant = !zelfdeKlant(kaart, naar) && ((eigen && !kaart.client_id && !kaart.klant_naam) || (zelfdeKlant(kaart, o) && !zelfdeKlant(o, naar)))
+  const anderBedrijf = eigen && o.merk !== naar.merk && k.merk !== naar.merk
+  if (!andereKlant && !anderBedrijf) return blijft
+  if (andereKlant ? !(await enkelVoorOfferte(admin, o.id, o.opdracht_id, true)) : k.contract_id || k.invoice_id || k.ngs_deal_id) return los
+  const lopend = await kaartVanKlant(admin, naar)
+  if (lopend && lopend !== o.opdracht_id) return los
+  return { wat: 'volgt', velden: { ...(andereKlant ? { client_id: naar.client_id, klant_vrij: naar.client_id ? null : naar.klant_naam } : {}), ...(anderBedrijf ? { merk: naar.merk } : {}) } }
 }

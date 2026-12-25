@@ -22,6 +22,8 @@ type Rij = Record<string, unknown>
 /** Net genoeg PostgREST: filters, volgorde, stukken, hoogstens 1000 rijen, en fouten per tabel en soort. */
 function nepDb(tabellen: Record<string, Rij[]>, opties: { fouten?: Record<string, boolean>; gebruikers?: Record<string, { banned_until?: string }>; loginStuk?: boolean } = {}) {
   const fouten = opties.fouten ?? {}
+  // Wie content heeft, staat ook bij de klanten.
+  tabellen.clients ??= [...new Map((tabellen.social_content_items ?? []).map((i) => [i.client_id, { id: i.client_id, company_name: (i.clients as { company_name?: string } | undefined)?.company_name, archived_at: null }])).values()]
   let nr = 0
   const from = (tabel: string) => {
     const filters: ((r: Rij) => boolean)[] = []
@@ -195,7 +197,10 @@ test('inplannen kan ook voor een klant die nog geen content heeft, en nooit bij 
   assert.equal(await plan('Voorbeeld BV'), 'k1')
   // De volledige naam van een nieuwe klant gaat voor op een klant die er enkel op lijkt.
   assert.equal(await plan('Voorbeeld BV Hasselt'), 'k3')
-  const aantal = d.tabellen.social_content_items.length
+  const aantal = d.tabellen.social_content_items.length + 1
+  await assert.rejects(plan('Gamma'), /meerdere klanten: Gamma Noord, Gamma Zuid/)
+  // Ook als er al een van de twee content heeft: vragen, niet die kiezen.
+  await plan('Gamma Noord'); d.tabellen.social_content_items.at(-1)!.clients = { company_name: 'Gamma Noord' }
   await assert.rejects(plan('Gamma'), /meerdere klanten: Gamma Noord, Gamma Zuid/)
   await assert.rejects(plan('Oud BV'), /Geen klant gevonden/)
   await assert.rejects(plan('Onbekend'), /Geen klant gevonden/)

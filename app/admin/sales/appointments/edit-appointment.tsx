@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { Loader2, X, CalendarClock, Trash2, AlertTriangle, Save } from 'lucide-react'
 import { OutcomePanel } from './outcome-panel'
 import { LeadKiezer, type LeadOption } from './lead-kiezer'
-import { naarInvoer, vanInvoer } from '@/lib/personeel/tijd'
+import { naarInvoer, vanInvoer, LAATSTE_MOMENT } from '@/lib/personeel/tijd'
 
 type Appt = {
   id: string; starts_at: string; ends_at: string
@@ -200,11 +200,11 @@ export function EditAppointment({ appt, pipelines, owners = [], isAdmin, onClose
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
               <label className={label}>Begint om</label>
-              <input type="datetime-local" className="input-base" value={start} onChange={(e) => setStart(e.target.value)} />
+              <input type="datetime-local" max={LAATSTE_MOMENT} className="input-base" value={start} onChange={(e) => setStart(e.target.value)} />
             </div>
             <div>
               <label className={label}>Eindigt om</label>
-              <input type="datetime-local" className="input-base" value={end} onChange={(e) => setEnd(e.target.value)} />
+              <input type="datetime-local" max={LAATSTE_MOMENT} className="input-base" value={end} onChange={(e) => setEnd(e.target.value)} />
             </div>
           </div>
 
