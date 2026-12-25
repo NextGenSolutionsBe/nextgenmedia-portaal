@@ -48,6 +48,8 @@ export function SignatureZoneEditor({
   const [fields, setFields] = useState<Field[]>(initialFields)
   /** Zoals het bewaard staat, voor zover dit scherm weet: enkel wat je veranderde gaat mee. */
   const bewaard = useRef<{ zone: Zone; ons?: OnsZone; fields: Field[] }>({ zone: initialZone, ons: onsBewaard ? initialOns : undefined, fields: initialFields })
+  /** Onze plaats zoals dit scherm ze bij het openen toonde: zolang niemand ze versleept, is het dezelfde. */
+  const beginOns = useRef(initialOns)
   const [analyzing, setAnalyzing] = useState(false)
   const [savingFields, setSavingFields] = useState(false)
   // Gedeeld met de PDF-editor: huidige zichtbare pagina + geselecteerd veld.
@@ -115,7 +117,10 @@ export function SignatureZoneEditor({
     toast.success(`Blok "${block.name}" toegevoegd (${block.fields.length} velden) op pagina ${page}.`)
   }
   const saveAll = async () => {
-    await Promise.all([saveFields(), handleSave()])
+    // Pas groen als de velden en de plaatsen allebei bewaard zijn.
+    const gelukt = (await Promise.all([saveFields(), handleSave()])).every(Boolean)
+    setSaved(gelukt)
+    if (gelukt) setTimeout(() => setSaved(false), 2000)
   }
   const saveFields = async () => {
     setSavingFields(true)
@@ -126,7 +131,8 @@ export function SignatureZoneEditor({
         bewaard.current.fields = fields
       }
       toast.success('Velden opgeslagen.')
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt') } finally { setSavingFields(false) }
+      return true
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt'); return false } finally { setSavingFields(false) }
   }
 
   const handleSave = async () => {
@@ -134,20 +140,22 @@ export function SignatureZoneEditor({
     setError(null)
     try {
       const anders = enkelGewijzigd({ zone, ons }, { zone: bewaard.current.zone, ons: bewaard.current.ons })
+      // De standaardplaats die niemand versleepte, vult enkel een lege plaats: wat er intussen bewaard staat, blijft.
+      const standaard = !bewaard.current.ons && ons === beginOns.current
       if (anders.zone || anders.ons) {
         const res = await fetch(`${base}/signature-zone`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...anders.zone, ...(anders.ons ? { ons: anders.ons } : {}) }),
+          body: JSON.stringify({ ...anders.zone, ...(anders.ons ? { ons: { ...anders.ons, ...(standaard ? { standaard } : {}) } } : {}) }),
         })
         const json = await res.json()
         if (!res.ok) throw new Error(json.error)
         bewaard.current.zone = zone; bewaard.current.ons = ons
       }
-      setSaved(true)
-      setTimeout(() => setSaved(false), 2000)
+      return true
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Fout bij opslaan')
+      return false
     } finally {
       setSaving(false)
     }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { AcFout, laadContract, tijdlijn, verwijderContract, wijzigContract } from '@/lib/algemene-contracten/server'
+import { bewaarStandaardplaats } from '@/lib/algemene-contracten/velden-server'
 import { leesProfiel } from '@/lib/account-server'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
@@ -26,7 +27,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   } catch (e) { return fout(e) }
 }
 
-/** PATCH — gegevens (ook wie van ons tekent: ons_tekenaars), de plaats van jouw handtekening (mijn_zone), die van de andere partij, archiveren. */
+/** PATCH — gegevens (ook wie van ons tekent: ons_tekenaars), de plaats van jouw handtekening (mijn_zone), die van de andere partij (partij_zone, of partij_standaard = enkel als er nog geen gekozen is), archiveren. */
 async function patchMetAkkoord(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const user = await requireAdmin()
   if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -37,7 +38,9 @@ async function patchMetAkkoord(req: NextRequest, { params }: { params: Promise<{
     // Wie het vraagt: voor de plaats van je eigen handtekening (mijn_zone).
     const profiel = 'mijn_zone' in b ? await leesProfiel(user).catch(() => null) : null
     const naam = (profiel ? `${profiel.voornaam} ${profiel.achternaam}`.trim() : '') || (user.email ?? '').split('@')[0]
-    const updated_at = await wijzigContract(createAdminSupabaseClient(), id, b, user.email ?? null, naam)
+    const admin = createAdminSupabaseClient()
+    await bewaarStandaardplaats(admin, id, b.partij_standaard)
+    const updated_at = await wijzigContract(admin, id, b, user.email ?? null, naam)
     return NextResponse.json({ ok: true, updated_at })
   } catch (e) { return fout(e) }
 }

@@ -296,6 +296,8 @@ function SjabloonForm({ s, onKlaar, onAnnuleer }: { s?: Sjabloon; onKlaar: () =>
   const [dienst, setDienst] = useState(s?.dienst ?? '')
   const [pdf, setPdf] = useState<{ pad: string; naam: string } | null>(null)
   const [bezig, setBezig] = useState<'pdf' | 'bewaar' | null>(null)
+  /** Het sjabloon zoals het formulier ermee openging: de lijst kan intussen opnieuw laden. */
+  const begin = useRef(s)
   const kiezer = useRef<HTMLInputElement>(null)
   const kies = async (f?: File) => {
     if (!f) return
@@ -307,7 +309,7 @@ function SjabloonForm({ s, onKlaar, onAnnuleer }: { s?: Sjabloon; onKlaar: () =>
     try {
       // Bij wijzigen enkel wat je zelf veranderde; de rest laat de server zoals het bewaard staat.
       const velden = { naam, merk, dienst }
-      await api('/api/admin/offertes/sjablonen', { method: 'POST', body: JSON.stringify({ id: s?.id, ...(s ? enkelGewijzigd(velden, { ...s, dienst: s.dienst ?? '' }) : velden), ...(pdf ? { pdf_pad: pdf.pad, pdf_naam: pdf.naam } : {}) }) })
+      await api('/api/admin/offertes/sjablonen', { method: 'POST', body: JSON.stringify({ id: s?.id, ...(begin.current ? enkelGewijzigd(velden, { ...begin.current, dienst: begin.current.dienst ?? '' }) : velden), ...(pdf ? { pdf_pad: pdf.pad, pdf_naam: pdf.naam } : {}) }) })
       toast.success('Sjabloon bewaard.'); onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
   }

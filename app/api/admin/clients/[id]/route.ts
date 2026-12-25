@@ -12,6 +12,7 @@ import { clickupConfigured, deleteList } from '@/lib/clickup'
 import { dienstContract, plusMaanden, schrijfVeerkrachtig } from '@/lib/klanten/dienst-contracten'
 import { ruimLoginsOp } from '@/lib/klanten/logins-opruimen'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { opBewaard } from '@/lib/op-bewaard'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -131,13 +132,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
       // 2) Update or insert services in the new list — PRESERVE active state and
       //    MERGE config (other keys, e.g. from the Website card, stay intact).
+      // De kanalen zijn één lijst: enkel wat je zelf aan- of uitvinkte verandert. Stond de dienst er bij het openen niet,
+      // dan toonde het scherm haar kanalen niet en geldt wat je aanvinkte.
+      const kanalenGezien = bijOpenen?.has('social-media') ? body.platforms_bij_openen : undefined
       // Enkel wat meekwam: wat het scherm niet stuurt, veranderde niemand daar en blijft dus staan.
       const meegestuurd: Record<string, Record<string, unknown>> = {
         'social-media': {
           ...(body.posts_per_month !== undefined ? { posts: body.posts_per_month ?? 0 } : {}),
           ...(body.reels_per_month !== undefined ? { reels: body.reels_per_month ?? 0 } : {}),
           ...(body.stories_per_month !== undefined ? { stories: body.stories_per_month ?? 0 } : {}),
-          ...(body.platforms !== undefined ? { channels: body.platforms ?? [] } : {}),
+          ...(body.platforms !== undefined ? { channels: opBewaard<unknown>(existingMap.get('social-media')?.config?.channels ?? [], kanalenGezien, body.platforms ?? []) } : {}),
         },
         webdesign: body.webdesign_maintenance_included !== undefined ? { maintenance_included: body.webdesign_maintenance_included ?? false } : {},
         ads: body.ads_budget !== undefined ? { budget: body.ads_budget ?? null } : {},
