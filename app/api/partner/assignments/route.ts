@@ -175,6 +175,12 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: msg }, { status: 403 })
     }
 
+    // Afgerond zonder boeking merkt niemand op: de opdracht loopt dan weer en de partner rondt ze gewoon opnieuw af.
+    const looptWeer = async () => {
+      const { error: terugErr } = await admin.from('freelancer_assignments').update({ status: current }).eq('id', id).eq('freelancer_id', partner.id).eq('status', status)
+      return NextResponse.json({ error: terugErr ? 'De opdracht staat op afgerond, maar het bedrag is nog niet geboekt. Laat het ons weten.' : 'Het afronden is niet gelukt. Probeer het opnieuw.' }, { status: 500 })
+    }
+
     // Eerst de status, enkel als ze nog is wat we lazen: twee klikken tegelijk boeken zo nooit twee keer.
     const { data: gewijzigd, error } = await admin
       .from('freelancer_assignments')
@@ -183,6 +189,8 @@ export async function PATCH(req: NextRequest) {
       .eq('freelancer_id', partner.id)
       .eq('status', current)
       .select('id')
+    // Zonder code kwam er geen antwoord en kan ze toch op afgerond staan.
+    if (error && !error.code && status === 'completed') return await looptWeer()
     if (error) throw new Error(error.message)
     if (!gewijzigd?.length) return NextResponse.json({ error: 'Deze opdracht is intussen al gewijzigd. Vernieuw de pagina.' }, { status: 409 })
 
@@ -223,11 +231,7 @@ export async function PATCH(req: NextRequest) {
           if (!ledgerErr) didAutoPayout = true
           else { geboekt = false; console.error('[partner/assignments] auto-ledger failed:', ledgerErr.message) }
         }
-        // Afgerond zonder boeking merkt niemand op: de opdracht loopt dan weer en de partner rondt ze gewoon opnieuw af.
-        if (!geboekt) {
-          const { error: terugErr } = await admin.from('freelancer_assignments').update({ status: current }).eq('id', id).eq('freelancer_id', partner.id).eq('status', status)
-          return NextResponse.json({ error: terugErr ? 'De opdracht staat op afgerond, maar het bedrag is nog niet geboekt. Laat het ons weten.' : 'Het afronden is niet gelukt. Probeer het opnieuw.' }, { status: 500 })
-        }
+        if (!geboekt) return await looptWeer()
       }
     }
 

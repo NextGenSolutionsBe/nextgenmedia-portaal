@@ -15,7 +15,7 @@ const mail = (n: string) => [n, 'voorbeeld.test'].join('@')
 const ik = { id: 'u-vennoot', email: mail('vennoot') }
 const M = Module as unknown as { _load: (req: string, parent: unknown, isMain: boolean) => unknown }
 const origineel = M._load
-let bovenDrempel = true, echteRegels = false
+let bovenDrempel = true, echteRegels = false, goedkeurders = [ik.email]
 M._load = function (req: string, parent: unknown, isMain: boolean) {
   if (req === 'server-only') return {}
   if (req === 'next/cache') return { revalidatePath: () => {} }
@@ -23,7 +23,7 @@ M._load = function (req: string, parent: unknown, isMain: boolean) {
   if (req === '@/lib/founders') return { FOUNDERS: ['een', 'twee'].map((n) => ({ email: mail(n), name: n })), FOUNDER_EMAILS: [], founderName: String }
   if (req === '@/lib/supabase/server') return { createAdminSupabaseClient: () => admin, requireAdmin: async () => ik, requireStaff: async () => ik, getSessionUser: async () => ik, getUserRole: async () => 'admin', getStaffRow: async () => null }
   if (req === '@/lib/aankopen/goedkeuring-server') return {
-    aankoopRegels: async (...a: Parameters<typeof goedkeuring.aankoopRegels>) => (echteRegels ? goedkeuring.aankoopRegels(...a) : { goedkeurders: [ik.email] }),
+    aankoopRegels: async (...a: Parameters<typeof goedkeuring.aankoopRegels>) => (echteRegels ? goedkeuring.aankoopRegels(...a) : { goedkeurders }),
     nodigGoedkeuring: (...a: Parameters<typeof goedkeuring.nodigGoedkeuring>) => (echteRegels ? goedkeuring.nodigGoedkeuring(...a) : bovenDrempel),
   }
   if (req === '@/lib/agenda/akkoord-taken-server') return { metAkkoordTaken: (_s: any, h: any) => h }
@@ -57,7 +57,7 @@ const eersteKeer = (methode: string, tabel: string, wat: 'fout' | 'antwoord weg'
 
 const ID = '00000000-0000-4000-8000-000000000001', KLANT = '00000000-0000-4000-8000-000000000002', STUDENT = '00000000-0000-4000-8000-000000000003'
 const begin = (x: Record<string, unknown> = {}) => {
-  leegDb(); mis = null; bovenDrempel = true; echteRegels = false
+  leegDb(); mis = null; bovenDrempel = true; echteRegels = false; goedkeurders = [ik.email]
   db.uniek = { cost_entries: [['id'], ['bron_sleutel']], purchase_certificates: [['purchase_id', 'version']] }
   rijen('purchases').push({ id: ID, title: 'Camera', description: null, amount_excl: 800, vat_pct: 21, supplier: null, category: null, entry_date: '2026-12-01', version: 1, status: 'pending', needs_approval: true, requester_email: mail('aanvrager'), requester_user_id: 'u-aanvrager', reference: 'AA-2026-001', confirmed_at: null, cost_entry_id: null, deleted_at: null, client_id: null, opdracht_id: null, created_at: '2026-12-01T09:00:00Z', ...x })
 }
@@ -101,8 +101,10 @@ test('goedkeuren: loopt een stap mis, dan is er niets beslist en kan het opnieuw
   const stand = () => [rijen('purchases')[0].status, rijen('purchase_approvals').length, rijen('purchase_certificates').length]
   const storingen = {
     'de beslissing bewaren': () => { db.weiger = (t) => (t === 'purchase_approvals' ? TIMEOUT : null) },
+    'de beslissing is bewaard, het antwoord kwam niet aan': () => eersteKeer('POST', 'purchase_approvals', 'antwoord weg'),
     'de beslissingen lezen': () => { db.leesfout = (t) => (t === 'purchase_approvals' ? TIMEOUT : null) },
     'de status zetten, en ook de eerste keer opruimen': () => { db.weiger = (t, r) => (t === 'purchases' && r.status ? TIMEOUT : null); eersteKeer('DELETE', 'purchase_approvals', 'fout') },
+    'de status zetten kwam niet aan': () => { db.weiger = (t, r) => (t === 'purchases' && r.status ? 'weg' : null) },
   }
   for (const [wat, storing] of Object.entries(storingen)) {
     begin(); storing()
@@ -111,6 +113,39 @@ test('goedkeuren: loopt een stap mis, dan is er niets beslist en kan het opnieuw
     weerGoed()
     assert.equal((await beslis()).status, 200, wat)
     assert.deepEqual(stand(), ['approved', 1, 1], wat)
+  }
+  // De status is gezet en enkel het antwoord ging verloren: dan is het gewoon gelukt.
+  begin(); eersteKeer('PATCH', 'purchases', 'antwoord weg')
+  assert.equal((await beslis()).status, 200)
+  assert.deepEqual(stand(), ['approved', 1, 1])
+  // Moet er nog een collega beslissen, dan blijft ze wachten en blijft deze goedkeuring staan.
+  begin(); goedkeurders = [ik.email, mail('collega')]; storingen['de status zetten kwam niet aan']()
+  assert.equal((await beslis()).status, 200)
+  assert.deepEqual(stand(), ['pending', 1, 0])
+})
+
+test('aanpassen: ging enkel het antwoord verloren, dan is het gelukt en gelden de oude goedkeuringen niet meer', async () => {
+  const pasAan = async () => (await aankoop.PATCH(new Request('http://x.test', { method: 'PATCH', body: JSON.stringify({ title: 'Camera', amount_excl: 9000 }) }) as any, { params: { id: ID } })).status
+  const stand = () => { const p = rijen('purchases')[0]; return [p.amount_excl, p.status, p.version, rijen('purchase_approvals').length, rijen('purchase_versions').length, ...rijen('purchase_certificates').map((c) => c.status)] }
+  for (const [status, voor, na] of [
+    ['pending', [5000, 'pending', 1, 1, 0], [9000, 'pending', 1, 0, 0]],
+    ['approved', [5000, 'approved', 1, 1, 0, 'actueel'], [9000, 'pending', 2, 0, 1, 'vervangen']],
+  ] as const) {
+    const zet = () => {
+      begin({ status, amount_excl: 5000 })
+      rijen('purchase_approvals').push({ purchase_id: ID, approver_email: mail('collega'), decision: 'approved' })
+      if (status === 'approved') rijen('purchase_certificates').push({ purchase_id: ID, version: 1, status: 'actueel' })
+    }
+    zet(); eersteKeer('PATCH', 'purchases', 'antwoord weg')
+    assert.equal(await pasAan(), 200, status)
+    assert.deepEqual(stand(), na, status)
+    // Kwam de aanpassing zelf niet aan, dan is er niets veranderd en kan het opnieuw.
+    zet(); db.weiger = (t) => (t === 'purchases' ? 'weg' : null)
+    assert.equal(await pasAan(), 400, status)
+    assert.deepEqual(stand(), voor, status)
+    weerGoed()
+    assert.equal(await pasAan(), 200, status)
+    assert.deepEqual(stand(), na, status)
   }
 })
 

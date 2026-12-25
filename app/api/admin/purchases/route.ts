@@ -132,27 +132,28 @@ async function patchMetAkkoord(req: NextRequest) {
       // upsert beslissing (één per goedkeurder)
       const { data: existing } = await admin.from('purchase_approvals').select('id').eq('purchase_id', purchase_id).eq('approver_email', actor.email).maybeSingle()
       const payload = { purchase_id, approver_user_id: actor.id, approver_email: actor.email, decision, comment: body.comment?.trim() || null, decided_at: new Date().toISOString() }
-      const { error: beslisFout } = existing ? await admin.from('purchase_approvals').update(payload).eq('id', existing.id) : await admin.from('purchase_approvals').insert(payload)
-      if (beslisFout) throw new Error(beslisFout.message)
-      // Loopt de rest mis, dan gaat de beslissing er weer af: wie al besliste krijgt geen knop meer en de aanvraag zou blijven wachten.
+      // Loopt er iets mis, dan gaat de beslissing er weer af: wie al besliste krijgt geen knop meer en de aanvraag zou blijven wachten.
       const neemTerug = async () => {
         const wis = () => admin.from('purchase_approvals').delete().eq('purchase_id', purchase_id).eq('approver_email', actor.email)
         if (!(await wis()).error) return
         const { error: wisFout } = await wis()
         if (wisFout) throw new Error(wisFout.message)
       }
+      const { error: beslisFout } = existing ? await admin.from('purchase_approvals').update(payload).eq('id', existing.id) : await admin.from('purchase_approvals').insert(payload)
+      // Zonder code kwam er geen antwoord en kan ze toch bewaard zijn.
+      if (beslisFout) { if (!beslisFout.code) await neemTerug(); throw new Error(beslisFout.message) }
 
       let newStatus = await recomputeStatus(admin, purchase_id, regels.goedkeurders, p.needs_approval).catch(async (e) => { await neemTerug(); throw e })
       // Enkel als de aanvraag nog wacht en nog hetzelfde zegt: anders ging een aanpassing (of een collega) net voor.
       let zet = admin.from('purchases').update({ status: newStatus }).eq('id', purchase_id).eq('status', 'pending')
       for (const k of GOEDKEUR_VELDEN) zet = p[k] === null || p[k] === undefined ? zet.is(k, null) : zet.eq(k, p[k])
       const { data: gezet, error: zetFout } = await zet.select('id')
-      // Zonder code kwam er geen antwoord en kan de status wel gezet zijn: dan blijft de beslissing staan.
-      if (zetFout) { if (zetFout.code) await neemTerug(); throw new Error(zetFout.message) }
       if (!gezet?.length) {
+        // Ging enkel het antwoord verloren, dan is de status wel gezet: de aanvraag zelf zegt hoe het staat.
         const { data: nu } = await admin.from('purchases').select('*').eq('id', purchase_id).maybeSingle()
-        if (!nu || !zelfdeInhoud(nu, p)) {
+        if (!nu || !zelfdeInhoud(nu, p) || (nu.status === 'pending' && newStatus !== 'pending')) {
           await neemTerug()
+          if (zetFout) throw new Error(zetFout.message)
           return NextResponse.json({ error: AANGEPAST }, { status: 409 })
         }
         newStatus = nu.status

@@ -123,6 +123,11 @@ async function patchMetAkkoord(req: NextRequest, { params }: { params: { id: str
     let { data: bewaard, error } = await bewaar()
     // Vóór de migratie: zonder de kolom bestel_link.
     if (error && /bestel_link/i.test(error.message)) { delete update.bestel_link; ({ data: bewaard, error } = await bewaar()) }
+    // Zonder code kwam er geen antwoord. Staat alles er al, dan is het gelukt: de rest moet volgen, anders blijven de oude goedkeuringen gelden.
+    if (error && !error.code) {
+      const staat = await laad(admin, params.id)
+      if (staat && Object.keys(update).every((k) => String(staat[k] ?? '') === String(update[k] ?? ''))) { bewaard = [{ id: params.id }]; error = null }
+    }
     if (error) throw new Error(error.message)
     if (!bewaard?.length) return NextResponse.json({ error: 'De status van deze aanvraag is intussen gewijzigd. Herlaad de pagina en probeer opnieuw.' }, { status: 409 })
     // Pas na het aanpassen: zo vervalt ook een goedkeuring die er net tussen kwam.

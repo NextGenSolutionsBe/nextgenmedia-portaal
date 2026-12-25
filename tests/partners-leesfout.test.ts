@@ -59,10 +59,20 @@ test('verkoop toevoegen: is de verkoop niet bewaard, dan blijft er geen losse co
   weerGoed()
   assert.equal((await voegToe()).status, 200)
   assert.deepEqual(aantal(LEDGER, VERKOOP), [1, 1])
-  // Kwam het antwoord niet aan, dan staat ze er misschien wel: de commissie blijft en de app vraagt om na te kijken.
+  // Kwam er geen antwoord, dan zegt de databank zelf of de verkoop er staat.
   mis = (url, m) => m === 'POST' && url.includes(VERKOOP) && 'antwoord weg'
-  assert.match((await voegToe()).error, /half bewaard/)
+  assert.equal((await voegToe()).status, 200)
   assert.deepEqual(aantal(LEDGER, VERKOOP), [2, 2])
+  weerGoed(); db.weiger = (t) => (t === VERKOOP ? 'weg' : null)
+  assert.equal((await voegToe()).status, 400)
+  assert.deepEqual(aantal(LEDGER, VERKOOP), [2, 2])
+  // Ging het antwoord op de commissie zelf verloren, dan blijft ook die niet los staan.
+  weerGoed(); mis = (url, m) => m === 'POST' && url.includes(LEDGER) && 'antwoord weg'
+  assert.equal((await voegToe()).status, 400)
+  assert.deepEqual(rijen(LEDGER).map((l) => l.id), rijen(VERKOOP).map((v) => v.ledger_id))
+  // Is ook dat niet te zien, dan vraagt de app om na te kijken.
+  weerGoed(); db.weiger = (t) => (t === VERKOOP ? 'weg' : null); db.leesfout = (t) => (t === VERKOOP ? TIMEOUT : null)
+  assert.match((await voegToe()).error, /half bewaard/)
 })
 
 test('verkoop aanpassen: niet te zien of ze al afgerekend is = niet aangepast', async () => {
@@ -120,6 +130,7 @@ test('opdracht afronden: is het bedrag niet geboekt, dan loopt ze nog en rondt d
     'boeken geweigerd': () => { db.weiger = (t) => (t === LEDGER ? TIMEOUT : null) },
     'niet te lezen of ze al geboekt is': () => { db.leesfout = (t) => (t === LEDGER ? TIMEOUT : null) },
     'geboekt, maar het antwoord ging verloren': () => { mis = (url, m) => m === 'POST' && url.includes(LEDGER) && 'antwoord weg' },
+    'ze staat op afgerond, maar het antwoord ging verloren': () => { mis = (_, m) => { if (m !== 'PATCH') return false; mis = null; return 'antwoord weg' } },
   }
   for (const [wat, storing] of Object.entries(storingen)) {
     db.tabellen[LEDGER] = []

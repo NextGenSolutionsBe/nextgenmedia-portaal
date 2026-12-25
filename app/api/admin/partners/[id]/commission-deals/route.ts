@@ -4,6 +4,7 @@ import { createAdminSupabaseClient, requireStaff, insertResilient } from '@/lib/
 import { commissionForSale } from '@/lib/utils'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { revalidatePath } from 'next/cache'
+import { randomUUID } from 'crypto'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -106,11 +107,19 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const direction = deal.direction === 'partner_pays_us' ? 'partner_pays_us' : 'we_pay_partner'
       const wePay = direction === 'we_pay_partner'
 
+      // Een commissie zonder haar verkoop kan niemand nog weghalen: komt de verkoop er niet, dan gaat ook de post eraf.
+      // Haar id kiezen we zelf, dan kan dat ook als we op de post geen antwoord kregen.
+      const ledgerId = randomUUID()
+      const postWeg = () => admin.from('partner_ledger_entries').delete().eq('id', ledgerId).eq('status', 'pending')
+      const geenAntwoord = (e: { message: string; code?: string }) => !e.code
+      const half = () => NextResponse.json({ error: 'De verkoop is misschien maar half bewaard. Vernieuw de pagina en kijk na voor je ze opnieuw toevoegt.' }, { status: 500 })
+
       // 1) Create the ledger entry for the commission, in the correct direction
-      const { data: ledger, error: ledgerErr } = await insertResilient(
+      const { error: ledgerErr } = await insertResilient(
         admin,
         'partner_ledger_entries',
         {
+          id: ledgerId,
           freelancer_id: freelancerId,
           kind: 'commission_owed',
           direction,
@@ -124,7 +133,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         },
         { select: '*', required: ['freelancer_id', 'amount'] },
       )
-      if (ledgerErr) throw new Error(ledgerErr.message)
+      if (ledgerErr) {
+        if (geenAntwoord(ledgerErr) && (await postWeg()).error) return half()
+        throw new Error(ledgerErr.message)
+      }
 
       // 2) De verkoop zelf (bestaat de tabel nog niet, dan telt enkel de post)
       const { error: saleErr } = await insertResilient(
@@ -140,17 +152,17 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           commission_year: year,
           commission_pct: pct,
           commission_amount: amount,
-          ledger_id: ledger?.id ?? null,
+          ledger_id: ledgerId,
         },
         { required: ['deal_id', 'freelancer_id', 'sale_amount'] },
       )
-      // Een commissie zonder haar verkoop kan niemand nog weghalen: is de verkoop niet bewaard, dan gaat ook de post eraf.
       if (saleErr && !/does not exist|could not find/i.test(saleErr.message)) {
-        const { error: terugErr } = (saleErr as { code?: string }).code
-          ? await admin.from('partner_ledger_entries').delete().eq('id', String(ledger?.id)).eq('status', 'pending')
-          : { error: saleErr } // geen antwoord: niet zeker of ze er staat
-        if (terugErr) return NextResponse.json({ error: 'De verkoop is misschien maar half bewaard. Vernieuw de pagina en kijk na voor je ze opnieuw toevoegt.' }, { status: 500 })
-        throw new Error(saleErr.message)
+        // Kwam er geen antwoord, dan zegt de databank zelf of de verkoop er staat.
+        const er = geenAntwoord(saleErr) ? await admin.from('partner_commission_sales').select('id').eq('ledger_id', ledgerId).maybeSingle() : null
+        if (!er?.data) {
+          if (er?.error || (await postWeg()).error) return half()
+          throw new Error(saleErr.message)
+        }
       }
 
       try { revalidatePath(`/admin/partners/${freelancerId}`) } catch { }
