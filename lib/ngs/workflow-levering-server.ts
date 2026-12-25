@@ -184,13 +184,13 @@ export async function workflowActie(admin: Admin, b: Record<string, unknown>, do
     const project = await volgProject(admin, w.project_id!, door)
     // Bij de oplevering komt de factuur van de workflow klaar (fase 5), één keer.
     if (['oplevering', 'nazorg', 'klaar'].includes(naar)) {
+      const { maakWorkflowFactuur, GeenKlant } = await import('./facturatie-server')
       try {
-        const { maakWorkflowFactuur } = await import('./facturatie-server')
         const f = await maakWorkflowFactuur(admin, w.id, door)
         if (f) return { ok: true, factuur: f, ...project }
       } catch (e) {
         console.error('[ngs:workflowfactuur]', e)
-        return { ok: true, waarschuwing: [`De factuur kon niet klaargezet worden. ${naar === 'klaar' ? 'Zet de workflow terug op Nazorg, dan probeert de app het opnieuw.' : 'De app probeert het opnieuw bij de volgende stap van deze workflow.'}`, project.waarschuwing].filter(Boolean).join(' ') }
+        return { ok: true, waarschuwing: [`${e instanceof GeenKlant ? 'Er is nog geen factuur: dit project hangt aan geen klant. Koppel eerst een klant.' : 'De factuur kon niet klaargezet worden.'} ${naar === 'klaar' ? 'Zet de workflow terug op Nazorg, dan probeert de app het opnieuw.' : 'De app probeert het opnieuw bij de volgende stap van deze workflow.'}`, project.waarschuwing].filter(Boolean).join(' ') }
       }
     }
     return { ok: true, ...project }

@@ -117,6 +117,14 @@ test('de fase van het project kan niet mee: de workflow staat goed en de app zeg
   assert.equal(rijen('ngs_projecten')[0].fase, 'review')
 })
 
+test('een workflow met een prijs maar zonder klant: ze wordt opgeleverd en de app zegt waarom er geen factuur is', async () => {
+  rijen('ngs_deals')[0].client_id = null; rijen('ngs_projecten')[0].client_id = null
+  rijen('ngs_workflows').push(wf(W1, { project_id: PROJECT, fase: 'bouw', prijs: 3000 }))
+  const naar = (fase: string) => workflowActie(admin(), { actie: 'wf.fase', workflow: W1, naar: fase }, 'Jan')
+  assert.match(String((await naar('oplevering')).waarschuwing), /geen factuur.*geen klant/)
+  assert.deepEqual([rijen('ngs_workflows')[0].fase, (rijen('invoices') ?? []).length], ['oplevering', 0])
+})
+
 test('een deal aan een klant hangen: het project eerst, dus opnieuw kiezen maakt het af', async () => {
   schrijfStuk('ngs_projecten')
   await assert.rejects(dealKlant(admin(), DEAL, KLANT, 'Jan'), storing)

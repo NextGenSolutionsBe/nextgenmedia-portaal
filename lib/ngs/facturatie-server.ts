@@ -115,6 +115,9 @@ export async function auditElders(admin: Admin, invoiceId: string): Promise<stri
   return ander ? `De audit is intussen verrekend op de factuur van ${ander.naam}.` : null
 }
 
+/** Een workflow met een prijs, maar zonder klant op het project of de deal: zonder klant is er geen factuur. */
+export class GeenKlant extends Error {}
+
 /**
  * De factuur van een workflow, zodra ze naar Oplevering gaat. De eerste workflow
  * van de deal met een factuur verrekent de audit (hoogstens haar eigen bedrag).
@@ -133,7 +136,7 @@ export async function maakWorkflowFactuur(admin: Admin, workflowId: string, door
   if (pf || df) throw new Error((pf ?? df)!.message)
   const deal = dl as { id: string; client_id: string | null; audit_factuur_id: string | null; audit_prijs: number | null } | null
   const clientId = (p as { client_id: string | null } | null)?.client_id ?? deal?.client_id ?? null
-  if (!clientId) return null
+  if (!clientId) throw new GeenKlant('Deze workflow hangt aan geen klant.')
 
   // Verrekening: enkel als de audit gefactureerd is (niet geannuleerd) en nog geen andere workflow ze verrekende.
   let auditBedrag = 0
