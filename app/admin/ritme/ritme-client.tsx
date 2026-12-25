@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { toast } from 'sonner'
 import { Check, ChevronLeft, ChevronRight, ListPlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { NieuweTaak } from '@/components/admin/clickup-taken'
@@ -45,11 +45,13 @@ async function api<T>(url: string, body?: unknown): Promise<T> {
  */
 export function RitmeClient({ start }: { start?: string }) {
   const [tab, setTab] = useState<Tab>(TABS.some(([k]) => k === start) ? (start as Tab) : 'scorecard')
+  // Hier en niet in het tabblad: notities die nog niet bewaard zijn, staan er zo nog na een ander tabblad of een andere week.
+  const perWeek = useRef<OverlegPerWeek>({})
   return (
     <div className="space-y-4">
       <div className="flex gap-1 flex-wrap">{TABS.map(([k, l]) => <button key={k} type="button" onClick={() => setTab(k)} className={`rounded-lg px-3 py-1.5 text-sm font-medium ${tab === k ? 'bg-black text-white' : 'bg-white border border-gray-200 text-gray-700'}`}>{l}</button>)}</div>
       {tab === 'scorecard' && <Scorecard />}
-      {tab === 'overleg' && <Weekoverleg />}
+      {tab === 'overleg' && <Weekoverleg perWeek={perWeek} />}
       {tab === 'doelen' && <Kwartaaldoelen />}
       {tab === 'beslissingen' && <Beslissingen />}
       {tab === 'beloftes' && <Beloftes />}
@@ -133,43 +135,52 @@ function ScorecardInstellen({ inst, onSluit, onBewaard }: { inst: ScorecardInste
 
 type Moment = { dag: number; van: string; duur_min: number; reeks_id: string | null }
 const DAG_LANG = ['maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag']
-type Overleg = { week: string; notities: Partial<Record<AgendaKey, string>>; acties: Actiepunt[]; aanwezig: string[]; afgesloten_op: string | null; bijgewerkt_door: string | null }
+type Notities = Partial<Record<AgendaKey, string>>
+type Overleg = { week: string; notities: Notities; acties: Actiepunt[]; aanwezig: string[]; afgesloten_op: string | null; bijgewerkt_door: string | null; updated_at?: string | null }
+/** Per week wat er bewaard staat en wat er in de tekstvakken staat. Enkel het verschil gaat naar de server, zodat notities van een collega blijven staan. */
+type OverlegPerWeek = Record<string, { overleg: Overleg; notities: Notities }>
 
-function Weekoverleg() {
+/** Een antwoord van de server bij zijn eigen week: wat er getypt en nog niet bewaard is, blijft staan. Een ouder antwoord dan wat we al hebben telt niet. */
+function verwerk(perWeek: OverlegPerWeek, na: Overleg) {
+  const was = perWeek[na.week]
+  if (was && (na.updated_at ?? '') < (was.overleg.updated_at ?? '')) return was
+  return (perWeek[na.week] = { overleg: na, notities: was ? notitiesNaLaden(was.notities, was.overleg, na) : na.notities })
+}
+
+function Weekoverleg({ perWeek }: { perWeek: MutableRefObject<OverlegPerWeek> }) {
   const MENSEN = useMensen()
   const [week, setWeek] = useState(maandagVan(vandaag()))
-  const [d, setD] = useState<{ overleg: Overleg; vorige: Overleg | null; metTaak: string[]; moment?: Moment } | null>(null)
+  const [d, setD] = useState<{ overleg: Overleg; notities: Notities; vorige: Overleg | null; metTaak: string[]; moment?: Moment } | null>(null)
   const [zetBezig, setZetBezig] = useState(false)
-  const [notities, setNotities] = useState<Partial<Record<AgendaKey, string>>>({})
-  // Wat er het laatst bewaard stond: enkel wat daarvan afwijkt gaat naar de server, zodat notities van een collega blijven staan.
-  const bewaard = useRef<Pick<Overleg, 'week' | 'notities'>>({ week: '', notities: {} })
   const [taakVoor, setTaakVoor] = useState<Actiepunt | null>(null)
+  // Altijd de week vragen die nu gekozen is, en enkel het antwoord op de laatste vraag tonen.
+  const gekozen = useRef(week)
+  const vraag = useRef(0)
   const laad = useCallback(() => {
-    api<{ overleg: Overleg; vorige: Overleg | null; metTaak: string[]; moment?: Moment }>(`/api/admin/ritme?deel=overleg&week=${week}`).then((x) => {
-      const was = bewaard.current
-      bewaard.current = x.overleg
-      setD(x)
-      // Ook na een taak of een verschoven deadline: wat er getypt staat en nog niet bewaard is, blijft staan.
-      setNotities((n) => notitiesNaLaden(n, was, x.overleg))
+    const deze = ++vraag.current
+    api<{ overleg: Overleg; vorige: Overleg | null; metTaak: string[]; moment?: Moment }>(`/api/admin/ritme?deel=overleg&week=${gekozen.current}`).then((x) => {
+      if (deze === vraag.current) setD({ ...x, ...verwerk(perWeek.current, x.overleg) })
     }).catch((e) => toast.error(e.message))
-  }, [week])
-  useEffect(() => { laad() }, [laad])
+  }, [perWeek])
+  useEffect(() => { gekozen.current = week; laad() }, [week, laad])
   const post = async (b: Record<string, unknown>, ok?: string) => {
     try {
-      const { overleg: na } = await api<{ overleg: Overleg }>('/api/admin/ritme', { week, ...b })
-      const was = bewaard.current
+      // De week die op het scherm staat: na een klik op een andere week is dat nog even de vorige.
+      const { overleg: na } = await api<{ overleg: Overleg }>('/api/admin/ritme', { week: d?.overleg.week ?? week, ...b })
+      const nu = verwerk(perWeek.current, na)
       // Intussen een andere week geopend? Dan blijft dat scherm staan.
-      if (was.week === na.week) {
-        bewaard.current = { week: na.week, notities: na.notities }
-        setNotities((n) => notitiesNaLaden(n, was, na))
-        setD((x) => (x ? { ...x, overleg: na } : x))
-      }
+      setD((x) => (x?.overleg.week === na.week ? { ...x, ...nu } : x))
       if (ok) toast.success(ok)
       return true
     } catch (e) { toast.error((e as Error).message); return false }
   }
   if (!d) return <div className="card-base py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
-  const o = d.overleg
+  const { overleg: o, notities } = d
+  const typ = (key: AgendaKey, tekst: string) => {
+    const w = perWeek.current[o.week]
+    w.notities = { ...w.notities, [key]: tekst }
+    setD((x) => (x?.overleg.week === o.week ? { ...x, overleg: w.overleg, notities: w.notities } : x))
+  }
   const vorigeOpen = (d.vorige?.acties ?? []).filter((a) => !a.klaar)
   const m = d.moment
   const zetVast = async () => {
@@ -205,14 +216,14 @@ function Weekoverleg() {
       )}
 
       <div className="card-base space-y-3">
-        {OVERLEG_AGENDA.filter((a) => !a.optioneel).map((a) => <AgendaPunt key={a.key} a={a} notities={notities} zet={(t) => setNotities({ ...notities, [a.key]: t })} />)}
+        {OVERLEG_AGENDA.filter((a) => !a.optioneel).map((a) => <AgendaPunt key={a.key} a={a} notities={notities} zet={(t) => typ(a.key, t)} />)}
         <details>
           <summary className="cursor-pointer text-sm text-gray-600">Andere punten</summary>
           <div className="mt-2 space-y-3">
-            {OVERLEG_AGENDA.filter((a) => a.optioneel).map((a) => <AgendaPunt key={a.key} a={a} notities={notities} zet={(t) => setNotities({ ...notities, [a.key]: t })} />)}
+            {OVERLEG_AGENDA.filter((a) => a.optioneel).map((a) => <AgendaPunt key={a.key} a={a} notities={notities} zet={(t) => typ(a.key, t)} />)}
           </div>
         </details>
-        <div className="flex justify-end"><button type="button" disabled={!Object.keys(notitiesVerschil(notities, bewaard.current.notities)).length} onClick={() => post({ actie: 'overleg.bewaar', notities: notitiesVerschil(notities, bewaard.current.notities) }, 'Notities bewaard.')} className="btn-primary text-sm">Notities bewaren</button></div>
+        <div className="flex justify-end"><button type="button" disabled={!Object.keys(notitiesVerschil(notities, o.notities)).length} onClick={() => post({ actie: 'overleg.bewaar', notities: notitiesVerschil(notities, o.notities) }, 'Notities bewaard.')} className="btn-primary text-sm">Notities bewaren</button></div>
       </div>
 
       <div className="card-base space-y-2">
@@ -224,7 +235,7 @@ function Weekoverleg() {
               <li key={a.id} className="py-2 flex items-start gap-2 text-sm">
                 <input type="checkbox" className="mt-1" checked={!!a.klaar} onChange={(e) => post({ actie: 'overleg.actie_wijzig', id: a.id, klaar: e.target.checked })} aria-label={`${a.tekst} afvinken`} />
                 <span className={`flex-1 ${a.klaar ? 'line-through text-gray-400' : ''}`}>{a.tekst}<span className="block text-xs text-gray-500">{a.wie}{a.aan_wie ? ` belooft aan ${a.aan_wie}` : ''}{a.tegen ? ` · tegen ${dagKort(a.tegen)}` : ''}{taak ? ' · taak gemaakt' : ''}</span></span>
-                {!taak && !a.klaar && a.tegen && <DeadlineVerschuiven klein doel={{ soort: 'overleg', id: a.id, week }} deadline={zoneNaarIso(a.tegen, '23:59')} onKlaar={() => laad()} />}
+                {!taak && !a.klaar && a.tegen && <DeadlineVerschuiven klein doel={{ soort: 'overleg', id: a.id, week: o.week }} deadline={zoneNaarIso(a.tegen, '23:59')} onKlaar={() => laad()} />}
                 {!taak && !a.klaar && <button type="button" onClick={() => setTaakVoor(a)} className="text-xs inline-flex items-center gap-1 text-gray-600 hover:text-gray-900"><ListPlus className="h-3.5 w-3.5" />Taak</button>}
                 <button type="button" onClick={() => post({ actie: 'overleg.actie_wijzig', id: a.id, weg: true })} className="h-7 w-7 rounded-lg hover:bg-gray-100 flex items-center justify-center text-gray-400" aria-label="Weghalen"><Trash2 className="h-3.5 w-3.5" /></button>
               </li>

@@ -5,12 +5,13 @@
 /**
  * "12,5" → 12.5 · "12.5" → 12.5 · "1.250,50" → 1250.5 · "1,250.50" → 1250.5 ·
  * "1.250" → 1250 (punt + precies drie cijfers = duizendtal, zoals in België; niet na een 0: "0.125" → 0.125) ·
+ * "01.250" → 1250 (een 0 voor een ander cijfer telt niet: in veel velden staat er al een 0 en typ je erachter) ·
  * "€ 99" → 99 · "" / onzin → null.
  */
 export function leesGetal(v: unknown): number | null {
   if (v === null || v === undefined) return null
   if (typeof v === 'number') return Number.isFinite(v) ? v : null
-  let s = String(v).trim().replace(/[\s €]/g, '').replace(/^\+/, '')
+  let s = String(v).trim().replace(/[\s €]/g, '').replace(/^\+/, '').replace(/^(-?)0+(?=\d)/, '$1')
   if (!s || s === '-') return null
   const komma = s.lastIndexOf(','), punt = s.lastIndexOf('.')
   if (komma >= 0 && punt >= 0) {

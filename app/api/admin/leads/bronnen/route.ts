@@ -4,6 +4,7 @@ import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { googleConfigured } from '@/lib/sales/google-calendar'
 import { bronnenOverzicht, laadBron, leesBron } from '@/lib/leads/meta-leads-server'
 import { sheetIdUit, gidUit } from '@/lib/leads/meta-sheet'
+import { zoneNaarIso } from '@/lib/meetings/model'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -26,7 +27,8 @@ export async function GET() {
 }
 
 const bedrijfVan = (v: unknown) => (v === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia')
-const datumVan = (v: unknown): string | null => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v}T00:00:00+01:00` : null)
+/** Vanaf middernacht Belgische tijd, ook in de zomer. */
+const datumVan = (v: unknown): string | null => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? zoneNaarIso(v, '00:00') : null)
 
 export async function POST(req: NextRequest) {
   try {

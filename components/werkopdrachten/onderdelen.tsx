@@ -10,13 +10,17 @@ import { Gezicht, datumKort, datumUur, vandaagIso, type Api, type Fase, type Geb
 
 /** Fases van de opdracht met hun deadline. Het team voegt toe en vinkt af; de medewerker ziet ze. */
 export function Fases({ woId, api, fases, taken, team, onVeranderd }: { woId: string; api: Api; fases: Fase[]; taken: Taak[]; team: boolean; onVeranderd: () => void }) {
-  const [naam, setNaam] = useState('')
-  const [deadline, setDeadline] = useState('')
+  const [nieuw, setNieuw] = useState({ naam: '', deadline: '' })
   const [bezig, setBezig] = useState(false)
   const v = vandaagIso()
   const post = async (b: Record<string, unknown>) => {
     setBezig(true)
-    try { await api.post({ actie: 'fase', id: woId, ...b }); onVeranderd() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
+    try { await api.post({ actie: 'fase', id: woId, ...b }); onVeranderd(); return true } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setBezig(false) }
+  }
+  /** De velden zijn meteen vrij voor de volgende fase. Weigert de server, dan staat er weer wat er getypt was. */
+  const voegToe = async () => {
+    setNieuw({ naam: '', deadline: '' })
+    if (!(await post({ fase_actie: 'nieuw', naam: nieuw.naam, deadline: nieuw.deadline || null }))) setNieuw((x) => (x.naam || x.deadline ? x : nieuw))
   }
   if (!fases.length && !team) return null
   return (
@@ -45,9 +49,9 @@ export function Fases({ woId, api, fases, taken, team, onVeranderd }: { woId: st
       )}
       {team && (
         <div className="flex gap-2">
-          <input className="input-base !py-1.5 text-sm flex-1" placeholder="Nieuwe fase, bv. Concept, Uitwerking, Oplevering" value={naam} maxLength={120} onChange={(e) => setNaam(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && naam.trim().length >= 2) { void post({ fase_actie: 'nieuw', naam, deadline: deadline || null }); setNaam(''); setDeadline('') } }} />
-          <input type="date" className="input-base !py-1.5 text-sm w-40" value={deadline} onChange={(e) => setDeadline(e.target.value)} aria-label="Deadline van de fase" />
-          <button type="button" className="btn-secondary !py-1.5 text-sm" disabled={bezig || naam.trim().length < 2} onClick={() => { void post({ fase_actie: 'nieuw', naam, deadline: deadline || null }); setNaam(''); setDeadline('') }}><Plus className="h-4 w-4" /></button>
+          <input className="input-base !py-1.5 text-sm flex-1" placeholder="Nieuwe fase, bv. Concept, Uitwerking, Oplevering" value={nieuw.naam} maxLength={120} onChange={(e) => setNieuw({ ...nieuw, naam: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter' && nieuw.naam.trim().length >= 2) void voegToe() }} />
+          <input type="date" className="input-base !py-1.5 text-sm w-40" value={nieuw.deadline} onChange={(e) => setNieuw({ ...nieuw, deadline: e.target.value })} aria-label="Deadline van de fase" />
+          <button type="button" className="btn-secondary !py-1.5 text-sm" disabled={bezig || nieuw.naam.trim().length < 2} onClick={() => void voegToe()}><Plus className="h-4 w-4" /></button>
         </div>
       )}
     </div>

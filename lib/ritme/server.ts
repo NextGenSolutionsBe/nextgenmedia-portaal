@@ -10,8 +10,7 @@ import { nieuweCijfers, leesWerkingUit, type NieuweCijfers } from './doelen-serv
 import { isDomein, eigenaarVanDomein, isEigenaar, domeinLabel, eindUur } from '@/lib/werking/instellingen'
 import { klantcallScorecard } from '@/lib/klantcall-server'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
-import type { RuweMaand } from '@/lib/omzet/analyse'
-import { gefactureerdeMaanden, openMaanden, type Reeks } from './maandreeksen'
+import { gefactureerdeMaanden, laadMaandreeksen, openMaanden } from './maandreeksen'
 import {
   CIJFERS, EIGENAAR_DOMEIN, leesScorecard, weken, perWeek, maandagVan, leesActies, leesNotities, notitiesSamen, controleerActie, controleerDoel, isStem, uitslag, werkvoorraad, beslisWijze, startStatus, grootteVan, statusLabel, leesBeslisBedrag, BEDRAG_FOUT,
   type CijferKey, type ScorecardInstellingen, type Week, type Actiepunt, type Belofte, type Stem,
@@ -32,17 +31,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** Ontbrekende tabel (vóór de migratie): leeg in plaats van een fout. */
 const veilig = async <T,>(q: PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> => {
   try { const r = await q; return r.error ? [] : (r.data ?? []) } catch { return [] }
-}
-
-/** De maandreeksen met hun maanden (Facturen). Lukt één van de twee niet, dan geen van beide: zonder de maanden lijkt alles nog open. */
-async function maandreeksen(admin: Admin): Promise<{ reeksen: Reeks[]; maanden: RuweMaand[] }> {
-  try {
-    const [reeksen, maanden] = await Promise.all([
-      alleRijen<Reeks>((a, b) => admin.from('recurring_invoices').select('id, client_id, description, service_slug, amount_excl, start_month, end_month, invoice_day, active, deleted_at, bedrijf').order('id').range(a, b)),
-      alleRijen<RuweMaand>((a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, status, amount_excl, billing_date, invoice_id, verwijderd_op').order('id').range(a, b)),
-    ])
-    return { reeksen, maanden }
-  } catch { return { reeksen: [], maanden: [] } }
 }
 
 // ── Scorecard ───────────────────────────────────────────────────────────────
@@ -73,7 +61,7 @@ export async function scorecard(admin: Admin): Promise<{ weken: Week[]; rijen: S
     veilig<{ gepubliceerd_op: string }>(admin.from('oplevering_versies').select('gepubliceerd_op').gte('gepubliceerd_op', vanTs).limit(5000)),
     veilig<{ created_at: string }>(admin.from('klant_aanvragen').select('created_at').gte('created_at', vanTs).limit(5000)),
     klantcallScorecard(admin, w).catch(() => [] as { naam: string; waarden: (number | null)[] }[]),
-    maandreeksen(admin),
+    laadMaandreeksen(admin),
   ])
   const instellingen = leesScorecard(inst)
   const brussel = (ts: string | null) => (ts ? new Date(ts).toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' }) : null)
@@ -140,7 +128,7 @@ export async function werkvoorraadPerBedrijf(admin: Admin) {
   const [teVersturen, verstuurd, { reeksen, maanden }] = await Promise.all([
     veilig<Rij>(admin.from('invoices').select('amount_excl, bedrijf, kind').eq('status', 'te_versturen').limit(5000)),
     veilig<Rij>(admin.from('invoices').select('amount_excl, bedrijf, kind').in('status', UITGEREIKT).gte('invoice_date', van).limit(5000)),
-    maandreeksen(admin),
+    laadMaandreeksen(admin),
   ])
   // De maandreeksen aan beide kanten: enkel bij gefactureerd zou de voorraad te kort lijken.
   const open: Rij[] = [...teVersturen, ...openMaanden(reeksen, maanden, vandaag.slice(0, 7))]
