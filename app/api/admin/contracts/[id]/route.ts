@@ -110,11 +110,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       if ((body.start_date && !dag(body.start_date)) || (body.end_date && !dag(body.end_date))) {
         return NextResponse.json({ error: 'Ongeldige datum.' }, { status: 400 })
       }
-      const start_date = dag(body.start_date), end_date = dag(body.end_date)
-      if (start_date && end_date && end_date < start_date) {
+      const oud = rijOfFout(await admin.from('contracts').select('start_date, end_date, title').eq('id', id).maybeSingle())
+      if (!oud) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
+      // Een datum die niet meekomt, blijft zoals ze op het contract staat.
+      const start_date = 'start_date' in body ? dag(body.start_date) : oud.start_date ?? null, end_date = 'end_date' in body ? dag(body.end_date) : oud.end_date ?? null
+      if (start_date && end_date && String(end_date).slice(0, 10) < String(start_date).slice(0, 10)) {
         return NextResponse.json({ error: 'De einddatum ligt vóór de startdatum.' }, { status: 400 })
       }
-      const oud = rijOfFout(await admin.from('contracts').select('start_date, end_date, title').eq('id', id).maybeSingle())
       const { error } = await admin.from('contracts').update({ start_date, end_date }).eq('id', id)
       if (error) throw new Error(error.message)
       await logContractEvent(admin, id, 'fields_edited', { actor: user.email ?? user.id, meta: { veld: 'looptijd', oud: { start_date: oud?.start_date ?? null, end_date: oud?.end_date ?? null }, nieuw: { start_date, end_date } } })

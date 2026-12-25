@@ -5,29 +5,32 @@ import { Loader2, Save } from 'lucide-react'
 import { toast } from 'sonner'
 import { Dialoog, INP } from '@/app/admin/instellingen/ui'
 import { MONTH_CLIENT_TYPES, type MonthClientType } from '@/lib/month-phases'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 /** Bewerken van één maandplanning-regel (klant in een maand): type + notitie. */
 export function EntryEditDialog({ entry, titel, onClose, onSaved }: {
   entry: { id: string; planning_type: string | null; note: string | null }
   titel: string
   onClose: () => void
-  onSaved: (patch: { planning_type: MonthClientType; note: string | null }) => void
+  onSaved: (patch: { planning_type?: MonthClientType; note?: string | null }) => void
 }) {
   const [type, setType] = useState<MonthClientType>((entry.planning_type as MonthClientType) ?? 'new')
   const [note, setNote] = useState(entry.note ?? '')
   const [bezig, setBezig] = useState(false)
 
   const opslaan = async () => {
+    const anders = enkelGewijzigd({ planning_type: type, note: note.trim() || null }, entry)
+    if (Object.keys(anders).length === 0) { onClose(); return }
     setBezig(true)
     try {
       const res = await fetch('/api/admin/month-planning-clients', {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: entry.id, planning_type: type, note: note.trim() || null }),
+        body: JSON.stringify({ id: entry.id, ...anders }),
       })
       const j = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(j.error || 'Opslaan mislukt')
       toast.success('Opgeslagen')
-      onSaved({ planning_type: type, note: note.trim() || null })
+      onSaved(anders)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Opslaan mislukt')
     } finally { setBezig(false) }

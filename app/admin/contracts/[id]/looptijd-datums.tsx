@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Loader2, Pencil, CalendarRange } from 'lucide-react'
 import { formatDate } from '@/lib/utils'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 /**
  * Start- en einddatum van een contract tonen en inline aanpassen.
@@ -35,7 +36,7 @@ export function LooptijdDatums({ contractId, start, eind }: { contractId: string
     try {
       const res = await fetch(`/api/admin/contracts/${contractId}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'looptijd_datums', start_date: s || null, end_date: e || null }),
+        body: JSON.stringify({ action: 'looptijd_datums', ...enkelGewijzigd({ start_date: s || null, end_date: e || null }, { start_date: s0 || null, end_date: e0 || null }) }),
       })
       const j = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(j.error || 'Opslaan mislukt')

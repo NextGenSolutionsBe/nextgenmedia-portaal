@@ -20,6 +20,7 @@ import { laadCatalogus } from '@/lib/bedrijven/server'
 import { STANDAARD_CATALOGUS } from '@/lib/bedrijven/model'
 import { minimumCheck, controleerReden } from '@/lib/financieel/fase7'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { alleRijen } from '@/lib/alle-rijen'
 
 /**
  * Offertes opmaken in de app (serverkant). Een opgemaakte offerte is een
@@ -97,13 +98,15 @@ async function contactMetFoto(admin: Admin, wie: Verantwoordelijke): Promise<{ c
 
 export async function volgendNummer(admin: Admin): Promise<string> {
   const jaar = Number(vandaagBrussel().slice(0, 4))
-  const { data } = await admin.from('offertes').select('offertenummer').ilike('offertenummer', `OF-${jaar}-%`).limit(2000)
-  return volgendOffertenummer(((data ?? []) as { offertenummer: string | null }[]).map((r) => r.offertenummer), jaar)
+  // Alles: de databank geeft er per keer hoogstens 1000, en een mislukte lezing mag niet opnieuw bij 001 beginnen.
+  const rijen = await alleRijen<{ offertenummer: string | null }>((van, tot) => admin.from('offertes').select('offertenummer').ilike('offertenummer', `OF-${jaar}-%`).order('id').range(van, tot))
+  return volgendOffertenummer(rijen.map((r) => r.offertenummer), jaar)
 }
 
 async function nummerVrij(admin: Admin, nummer: string, behalve: string | null): Promise<boolean> {
-  const { data } = await admin.from('offertes').select('id').ilike('offertenummer', nummer.replace(/[%_]/g, '')).limit(5)
-  return !((data ?? []) as { id: string }[]).some((r) => r.id !== behalve)
+  const r = await admin.from('offertes').select('id').ilike('offertenummer', nummer.replace(/[%_]/g, '')).limit(5)
+  stopBijLeesfout(r)
+  return !((r.data ?? []) as { id: string }[]).some((x) => x.id !== behalve)
 }
 
 // ── Klant ───────────────────────────────────────────────────────────────────
