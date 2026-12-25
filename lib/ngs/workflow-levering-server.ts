@@ -3,6 +3,7 @@ import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import type { ProjectFase } from './levering'
+import { AlViaContract } from './facturatie'
 import {
   isWfFase, wfFaseLabel, waaromNietNaarWf, faseWissel, wachtStart, wachtStop, leesLink, leesZelfCalls, projectFaseUitWorkflows,
   bouwTeLaat, bouwDeadline, nazorgStand, klantWfLevering, videoMail, type WfLevering, type WfFase, type KlantWfLevering, type ZelfCall,
@@ -189,6 +190,7 @@ export async function workflowActie(admin: Admin, b: Record<string, unknown>, do
         const f = await maakWorkflowFactuur(admin, w.id, door)
         if (f) return { ok: true, factuur: f, ...project }
       } catch (e) {
+        if (e instanceof AlViaContract) return { ok: true, waarschuwing: [e.message, project.waarschuwing].filter(Boolean).join(' ') }
         console.error('[ngs:workflowfactuur]', e)
         return { ok: true, waarschuwing: [`${e instanceof GeenKlant ? 'Er is nog geen factuur: dit project hangt aan geen klant. Koppel eerst een klant.' : 'De factuur kon niet klaargezet worden.'} ${naar === 'klaar' ? 'Zet de workflow terug op Nazorg, dan probeert de app het opnieuw.' : 'De app probeert het opnieuw bij de volgende stap van deze workflow.'}`, project.waarschuwing].filter(Boolean).join(' ') }
       }

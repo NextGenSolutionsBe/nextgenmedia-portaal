@@ -6,6 +6,7 @@ import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { brandingFacturenVan } from '@/lib/branding/server'
 import { brandingDekt, brandingSom } from '@/lib/branding/model'
 import { rijOfFout } from '@/lib/leesfout'
+import { dealFacturenVan, eigenFacturatie } from './contract-facturen-server'
 import { bewaarMetRegels } from './factuur-bewaren'
 import { formatEuro } from '@/lib/utils'
 import { logAudit } from '@/lib/audit'
@@ -23,7 +24,8 @@ import { maakPlan, planSamenvatting, postenVoorContract, type AiPosten, type Pla
  *  1. Enkel een getekend contract, nooit voor de testklant.
  *  2. Heeft het contract al facturen of een maandreeks, dan plande het team al
  *     zelf: niets toevoegen (geen dubbels). Zette de brandingofferte van dit
- *     project haar facturen al klaar (versie 3, fase 6a): ook niet.
+ *     project haar facturen al klaar (versie 3, fase 6a), of de deal van
+ *     NextGenSolutions die van de audit of een workflow: ook niet.
  *  3. Posten uit de pdf (AI) + wat het team in de app invulde (gaat voor).
  *  4. Elke factuur = een factuuritem "Te factureren" met titel, omschrijving
  *     (wat inbegrepen is), bedrag, btw en het bestelbonnummer als dat er is.
@@ -48,23 +50,19 @@ const TESTKLANT = /^test$/i
 
 /**
  * Facturen en maandreeksen die al aan het contract hangen (geannuleerde tellen niet, samengevoegde wel). Hangt er niets
- * aan, dan tellen de facturen die de aanvaarde brandingofferte van dit project al klaarzette. Met `heelContract` enkel
- * als die heel de contractwaarde dekken (nog niet ingevuld: wat de klant aanvaardde): zit er meer in, dan moet de rest
- * nog gepland worden. Lukt het lezen niet, dan is dat een fout: nooit plannen alsof er nog niets staat.
+ * aan, dan tellen de facturen die de aanvaarde brandingofferte van dit project, of de audit en de workflows van de deal,
+ * al klaarzetten. Met `heelContract` enkel als die heel de contractwaarde dekken (nog niet ingevuld: wat de klant
+ * aanvaardde): zit er meer in, dan moet de rest nog gepland worden. Lukt het lezen niet, dan is dat een fout: nooit
+ * plannen alsof er nog niets staat.
  */
 export async function bestaandeFacturatie(admin: Admin, id: string, opties: { heelContract?: boolean } = {}): Promise<number> {
-  const [f, r] = await Promise.all([
-    admin.from('invoices').select('id, status, gebundeld_in').eq('contract_id', id),
-    admin.from('recurring_invoices').select('id, deleted_at').eq('contract_id', id),
-  ])
-  if (f.error || r.error) throw new Error((f.error ?? r.error).message)
-  const facturen = ((f.data ?? []) as { status: string; gebundeld_in: string | null }[]).filter(factuurBestaat).length
-  const reeksen = ((r.data ?? []) as { deleted_at: string | null }[]).filter((x) => !x.deleted_at).length
-  if (facturen + reeksen > 0) return facturen + reeksen
-  const branding = (await brandingFacturenVan(admin, [id])).get(id)
-  if (!branding?.facturen.length || !opties.heelContract) return branding?.facturen.length ?? 0
+  const { facturen, reeksen } = await eigenFacturatie(admin, [id])
+  if (facturen.length + reeksen.length > 0) return facturen.length + reeksen.length
+  const elders = (await Promise.all([brandingFacturenVan(admin, [id]), dealFacturenVan(admin, [id])])).map((m) => m.get(id))
+  const aantal = elders.reduce((n, e) => n + (e?.facturen.length ?? 0), 0)
+  if (!aantal || !opties.heelContract) return aantal
   const c = rijOfFout(await admin.from('contracts').select('contract_waarde_excl').eq('id', id).maybeSingle()) as { contract_waarde_excl: number | string | null } | null
-  return brandingDekt(branding, c?.contract_waarde_excl) ? branding.facturen.length : 0
+  return elders.some((e) => brandingDekt(e, c?.contract_waarde_excl)) ? aantal : 0
 }
 
 async function invoegen(admin: Admin, rij: Record<string, unknown>): Promise<string> {
@@ -137,8 +135,8 @@ export async function planFacturenUitContract(admin: Admin, contractId: string, 
     .insert({ contract_id: contractId, gebeurtenis: 'facturen_plannen', contractstatus: status, verwerking_sleutel: `plan:${contractId}`, sync_status: 'bezig', details: { samenvatting, opmerkingen, niet_gelukt: plan.facturen } }).select('id').single()
   const { ids, nietGelukt, fout } = await bewaarFacturen(admin, contract, c.client_id, plan.facturen, { ...opties, ...AUTOMATISCH })
   if (nietGelukt.length && !ids.length && !(await bestaandeFacturatie(admin, contractId))) {
-    // Er staat niets: dan blijft het contract gewoon om facturen vragen.
-    if (begin) await admin.from('contract_facturatie_log').delete().eq('id', begin.id)
+    // Er staat niets: dan blijft het contract gewoon om facturen vragen. Ook een vorige poging die bleef steken, telt dan niet meer.
+    await admin.from('contract_facturatie_log').delete().eq('contract_id', contractId).eq('gebeurtenis', 'facturen_plannen').eq('sync_status', 'bezig')
     throw new Error(fout)
   }
 
@@ -159,8 +157,12 @@ export async function planFacturenUitContract(admin: Admin, contractId: string, 
   }
 
   const uitkomst = { sync_status: nietGelukt.length ? 'fout' as const : 'ok' as const, fout: nietGelukt.length ? fout : null, details: { invoice_ids: ids, samenvatting, opmerkingen, ...(nietGelukt.length ? { niet_gelukt: nietGelukt } : {}) } }
-  if (begin) await admin.from('contract_facturatie_log').update(uitkomst).eq('id', begin.id)
-  else await log(admin, contractId, status, uitkomst.sync_status, uitkomst.details, uitkomst.fout)
+  if (begin) {
+    // Zonder deze stand denkt de planner dat er nog facturen ontbreken: lukt ze niet, dan meteen nog één keer.
+    const bewaar = () => admin.from('contract_facturatie_log').update(uitkomst).eq('id', begin.id)
+    const { error } = (await bewaar()).error ? await bewaar() : { error: null }
+    if (error) console.error('[facturen plannen] stand niet bewaard:', contractId, error.message)
+  } else await log(admin, contractId, status, uitkomst.sync_status, uitkomst.details, uitkomst.fout)
   await logContractEvent(admin, contractId, 'facturen_gepland', { actor: opties.door ?? 'systeem', meta: { aantal: ids.length, totaal: plan.totaal, samenvatting, opmerkingen: plan.opmerkingen } })
   await logAudit({
     action: 'contract.facturen_gepland', entityType: 'contract', entityId: contractId,
@@ -227,40 +229,55 @@ const NOG_BEZIG_MS = 10 * 60_000
 
 /**
  * Vangnet in de planner: raakte bij het tekenen een deel van de facturen niet bewaard (ook als de databank midden in het
- * plannen wegviel), dan komen precies die er alsnog bij, en een factuur die haar regel nog mist krijgt die eerst. Wat iemand
- * intussen zelf klaarzette, komt nooit dubbel. Hoogstens twee dagen lang; daarna is het aan de mens.
+ * plannen wegviel), dan komen precies die er alsnog bij, en een factuur die haar regel nog mist krijgt die eerst. Enkel het
+ * laatste plan van een contract telt: wat ervoor kwam, werd opnieuw gepland. Hoogstens twee dagen lang; daarna is het aan de mens.
  */
 export async function planNietGelukteFacturen(admin: Admin): Promise<number> {
   const sinds = new Date(Date.now() - 2 * 86_400_000).toISOString()
-  const logs = (rijOfFout(await admin.from('contract_facturatie_log').select('id, contract_id, sync_status, details, created_at').eq('gebeurtenis', 'facturen_plannen').in('sync_status', ['fout', 'bezig']).gte('created_at', sinds)) ?? []) as { id: string; contract_id: string; sync_status: string; created_at: string; details: { niet_gelukt?: unknown; invoice_ids?: string[] } | null }[]
+  const logs = (rijOfFout(await admin.from('contract_facturatie_log').select('id, contract_id, sync_status, details, created_at').eq('gebeurtenis', 'facturen_plannen').gte('created_at', sinds).order('created_at', { ascending: false })) ?? []) as { id: string; contract_id: string; sync_status: string; created_at: string; details: { niet_gelukt?: unknown; invoice_ids?: string[] } | null }[]
+  const gezien = new Set<string>()
   let n = 0
   for (const l of logs) {
-    if (l.sync_status === 'bezig' && !(Date.parse(l.created_at) < Date.now() - NOG_BEZIG_MS)) continue
-    const { facturen } = leesGekozenFacturen(l.details?.niet_gelukt)
+    // Een poging die strandde voor er een plan was, vervangt het vorige plan niet.
+    if (gezien.has(l.contract_id) || (l.sync_status === 'fout' && !l.details?.niet_gelukt)) continue
+    gezien.add(l.contract_id)
+    if (l.sync_status !== 'fout' && !(l.sync_status === 'bezig' && Date.parse(l.created_at) < Date.now() - NOG_BEZIG_MS)) continue
+    const { facturen } = leesGekozenFacturen(l.details?.niet_gelukt, Infinity)
     if (!facturen.length) continue
     const contract = rijOfFout(await admin.from('contracts').select('*').eq('id', l.contract_id).maybeSingle()) as Record<string, unknown> | null
     if (!contract?.client_id || canonicalStatus(String(contract.status ?? '')) !== 'getekend') continue
-    const { ids, nietGelukt } = await vulPlanAan(admin, contract, facturen, new Set(l.details?.invoice_ids ?? []))
+    const aangevuld = await vulPlanAan(admin, contract, facturen, new Set(l.details?.invoice_ids ?? []), l.created_at)
+    const { ids, nietGelukt } = aangevuld ?? { ids: [], nietGelukt: [] }
     n += ids.length
     const details = { ...l.details, invoice_ids: [...(l.details?.invoice_ids ?? []), ...ids], niet_gelukt: nietGelukt }
-    await admin.from('contract_facturatie_log').update({ details, ...(nietGelukt.length ? { sync_status: 'fout' } : { sync_status: 'ok', fout: null }) }).eq('id', l.id)
+    // Regelde het team het zelf, dan plande de app niets: de poging blijft mislukt, en er valt niets meer aan te vullen.
+    const { error } = await admin.from('contract_facturatie_log').update({ details, ...(aangevuld && !nietGelukt.length ? { sync_status: 'ok', fout: null } : { sync_status: 'fout' }) }).eq('id', l.id)
+    if (error) console.error('[facturen plannen] stand niet bewaard:', l.contract_id, error.message)
   }
   if (n) { try { revalidatePath('/admin/invoices'); revalidatePath('/admin') } catch { /* buiten een request */ } }
   return n
 }
 
-/** Wat van dit plan nog ontbreekt alsnog bewaren. `eerder` = wat het plannen zelf al bewaarde. */
-async function vulPlanAan(admin: Admin, contract: Record<string, unknown>, facturen: PlanFactuur[], eerder: Set<string>): Promise<{ ids: string[]; nietGelukt: PlanFactuur[] }> {
+/**
+ * Wat van dit plan nog ontbreekt alsnog bewaren. Staat er al iets van dit plan, dan komt precies de rest erbij. Staat er niets
+ * (meer) van, dan enkel zolang niemand iets weghaalde en er nog helemaal geen facturen of maandreeks zijn, ook niet uit de
+ * brandingofferte of de deal: anders is het al geregeld (null). Wat iemand annuleerde of crediteerde, komt nooit terug.
+ * `eerder` = wat het plannen zelf al bewaarde, `sinds` = wanneer het plan opgeschreven werd.
+ */
+async function vulPlanAan(admin: Admin, contract: Record<string, unknown>, facturen: PlanFactuur[], eerder: Set<string>, sinds: string): Promise<{ ids: string[]; nietGelukt: PlanFactuur[] } | null> {
   const id = String(contract.id)
-  const rijen = ((rijOfFout(await admin.from('invoices').select('id, voorstel_sleutel, invoice_month, invoice_date, amount_excl, status, gebundeld_in, note').eq('contract_id', id)) ?? []) as (BestaandeRij & { id: string; note?: string | null })[])
-  const er = rijen.filter(factuurBestaat), vanDitPlan = (r: { id: string; note?: string | null }) => eerder.has(r.id) || r.note === AUTOMATISCH.note
-  // Haalde iemand weg wat dit plan klaarzette, of staan er enkel facturen van iemand anders, dan regelde het team het zelf.
-  if (!er.some(vanDitPlan) && (er.length || eerder.size || rijen.some(vanDitPlan))) return { ids: [], nietGelukt: [] }
+  type Rij = BestaandeRij & { id: string; note?: string | null; created_at?: string | null }
+  const rijen = (rijOfFout(await admin.from('invoices').select('id, voorstel_sleutel, invoice_month, invoice_date, amount_excl, status, gebundeld_in, note, created_at').eq('contract_id', id)) ?? []) as Rij[]
+  // Een vroeger plan dat het team annuleerde, gebruikte dezelfde sleutels: enkel wat er sinds dit plan bij kwam, telt.
+  const sindsdien = (r: Rij) => eerder.has(r.id) || !(Date.parse(r.created_at ?? '') < Date.parse(sinds))
+  const er = rijen.filter(factuurBestaat), vanDitPlan = (r: Rij) => eerder.has(r.id) || (r.note === AUTOMATISCH.note && sindsdien(r))
+  if (!er.some(vanDitPlan) && (eerder.size || rijen.some(vanDitPlan) || await bestaandeFacturatie(admin, id))) return null
+  const weggehaald = new Set(rijen.filter((r) => !factuurBestaat(r) && sindsdien(r)).map((r) => r.voorstel_sleutel))
   // Wat het plannen al bewaarde hoort bij een andere factuur van dit plan, ook met hetzelfde bedrag in dezelfde maand.
   const staatEr = wieStaatEr(er.filter((r) => !eerder.has(r.id)), id, facturen)
   const reeksen = (rijOfFout(await admin.from('recurring_invoices').select('*').eq('contract_id', id).is('deleted_at', null)) ?? []) as RecurringInvoice[]
   const inReeks = maandenVanReeksen(reeksen, await maandenVan(admin, reeksen), facturen.map((f) => f.datum.slice(0, 7)))
-  const { ids, nietGelukt } = await bewaarFacturen(admin, contract, String(contract.client_id), facturen.filter((f) => !staatEr.has(f) && !inReeks.has(maandMetBedrag(f.datum, f.bedrag))), AUTOMATISCH)
+  const { ids, nietGelukt } = await bewaarFacturen(admin, contract, String(contract.client_id), facturen.filter((f) => !weggehaald.has(`${id}:${f.sleutel}`) && !staatEr.has(f) && !inReeks.has(maandMetBedrag(f.datum, f.bedrag))), AUTOMATISCH)
 
   // Viel de databank weg tussen een factuur en haar regel, dan staat ze er zonder omschrijving.
   const half = facturen.flatMap((f) => { const r = er.find((x) => x.voorstel_sleutel === `${id}:${f.sleutel}` && x.status === 'te_versturen' && vanDitPlan(x)); return r ? [{ f, id: r.id }] : [] })
@@ -326,22 +343,23 @@ export type FactuurVoorstel = {
  * Slim invullen: het contract lezen (ook als het nog niet getekend is of al
  * facturen heeft) en de facturen voorstellen. Wat er al staat (zelfde sleutel, of dezelfde maand
  * met hetzelfde bedrag, ook uit een maandreeks) is aangeduid, zodat je het niet dubbel toevoegt.
- * Zette de brandingofferte van dit project al facturen klaar, dan staat niets vanzelf aangevinkt: de app weet niet
+ * Zette de brandingofferte van dit project of de deal al facturen klaar, dan staat niets vanzelf aangevinkt: de app weet niet
  * welk deel van het contract daar al in zit.
  */
 export async function voorstelFacturen(admin: Admin, contractId: string): Promise<FactuurVoorstel> {
   const { plan, aiFout, contract } = await berekenPlan(admin, contractId, { terugvalVandaag: true })
-  const [{ data: bestaand, error: fe }, { data: reeksen, error: re }, perContract] = await Promise.all([
+  const [{ data: bestaand, error: fe }, { data: reeksen, error: re }, perContract, perDeal] = await Promise.all([
     admin.from('invoices').select('voorstel_sleutel, invoice_month, invoice_date, amount_excl, status, gebundeld_in').eq('contract_id', contractId),
     admin.from('recurring_invoices').select('*').eq('contract_id', contractId).is('deleted_at', null),
-    brandingFacturenVan(admin, [contractId]),
+    brandingFacturenVan(admin, [contractId]), dealFacturenVan(admin, [contractId]),
   ])
   if (fe || re) throw new Error((fe ?? re).message)
-  const branding = perContract.get(contractId)?.facturen ?? []
+  const branding = perContract.get(contractId)?.facturen ?? [], deal = perDeal.get(contractId)?.facturen ?? []
   const er = wieStaatEr((bestaand ?? []) as BestaandeRij[], contractId, plan.facturen)
   const inReeks = maandenVanReeksen((reeksen ?? []) as RecurringInvoice[], await maandenVan(admin, (reeksen ?? []) as RecurringInvoice[]), plan.facturen.map((f) => f.datum.slice(0, 7)))
-  const facturen = plan.facturen.map((f) => ({ ...f, bestaat: branding.length > 0 || er.has(f) || inReeks.has(maandMetBedrag(f.datum, f.bedrag)) }))
+  const facturen = plan.facturen.map((f) => ({ ...f, bestaat: branding.length + deal.length > 0 || er.has(f) || inReeks.has(maandMetBedrag(f.datum, f.bedrag)) }))
   if (branding.length) plan.opmerkingen.unshift(`De aanvaarde brandingofferte van dit project zette al ${branding.length === 1 ? '1 factuur' : `${branding.length} facturen`} klaar (samen ${formatEuro(brandingSom(branding))} excl. btw). Daarom staat hier niets aangevinkt: kies enkel wat daar nog niet in zit.`)
+  if (deal.length) plan.opmerkingen.unshift(`De app zette voor deze deal al ${deal.length === 1 ? '1 factuur' : `${deal.length} facturen`} klaar (${deal.map((f) => f.description).join(', ')}). Daarom staat hier niets aangevinkt: kies enkel wat daar nog niet in zit.`)
   return {
     facturen, totaal: plan.totaal, ontbreekt: plan.ontbreekt, opmerkingen: plan.opmerkingen,
     getekend: canonicalStatus(String(contract.status ?? '')) === 'getekend',
@@ -352,10 +370,11 @@ export async function voorstelFacturen(admin: Admin, contractId: string): Promis
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/
 
-/** Wat het team in het voorstel koos en eventueel aanpaste, nagekeken. */
-export function leesGekozenFacturen(invoer: unknown): { facturen: PlanFactuur[]; fout: string | null } {
-  const lijst = Array.isArray(invoer) ? invoer.slice(0, 60) : []
+/** Wat het team in het voorstel koos en eventueel aanpaste, nagekeken: hoogstens 60 per keer. Een opgeschreven plan lezen we altijd helemaal. */
+export function leesGekozenFacturen(invoer: unknown, hoogstens = 60): { facturen: PlanFactuur[]; fout: string | null } {
+  const lijst = Array.isArray(invoer) ? invoer : []
   if (!lijst.length) return { facturen: [], fout: 'Kies minstens één factuur.' }
+  if (lijst.length > hoogstens) return { facturen: [], fout: `Kies hoogstens ${hoogstens} facturen per keer.` }
   const uit: PlanFactuur[] = []
   for (const r of lijst as Record<string, unknown>[]) {
     const titel = String(r.titel ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)

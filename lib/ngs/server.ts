@@ -8,6 +8,7 @@ import { leesInstellingen } from '@/lib/instellingen/laden'
 import { auditPrijs, type WerkingInstellingen } from '@/lib/werking/instellingen'
 import { UITKOMSTEN } from '@/lib/abm'
 import { controleerBeslisser, waaromNietNaarFase, controleerBuitenApp, viaLabel } from './verkoop-v3'
+import { AlViaContract } from './facturatie'
 import type { KlantcontactInstellingen } from '@/lib/werking/verkoop-v3'
 
 /**
@@ -221,8 +222,9 @@ export async function verplaatsDeal(admin: Admin, id: string, b: Record<string, 
       // Lukt het niet, dan meteen nog één keer (de sleutel maakt dat er nooit twee komen).
       await maakAuditFactuur(admin, id, door).catch(() => maakAuditFactuur(admin, id, door))
     } catch (e) {
-      console.error('[ngs:auditfactuur]', e)
-      waarschuwing = [waarschuwing, `De auditfactuur kon niet klaargezet worden. Zet de deal terug op ${faseLabel('opvolgen')} en dan weer op ${faseLabel('audit')}, dan maakt de app ze.`].filter(Boolean).join(' ')
+      const al = e instanceof AlViaContract
+      if (!al) console.error('[ngs:auditfactuur]', e)
+      waarschuwing = [waarschuwing, al ? e.message : `De auditfactuur kon niet klaargezet worden. Zet de deal terug op ${faseLabel('opvolgen')} en dan weer op ${faseLabel('audit')}, dan maakt de app ze.`].filter(Boolean).join(' ')
     }
   }
   return { deal: nieuw, waarschuwing }

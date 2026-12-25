@@ -5,6 +5,7 @@ import { followUp } from '@/lib/contract-status'
 import { factuurBestaat } from '@/lib/invoices'
 import { rijenBijIds } from '@/lib/alle-rijen'
 import { brandingDekt } from '@/lib/branding/model'
+import { dealFacturenVan } from '@/lib/facturatie/contract-facturen-server'
 import { KLANT_TEKENDE_IN_APP } from '@/lib/contracten/tegenhandtekening'
 import { FEATURES } from '@/lib/features'
 import { syncGezondheid, SYNC_VEROUDERD_MIN } from '@/lib/sales/clickup-agenda-sync'
@@ -714,7 +715,7 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
    * Vangnet: getekende, lopende contracten zonder één factuur of maandreeks.
    * Normaal plant de app ze bij het tekenen; lukte dat niet, dan staat het hier
    * tot iemand ze plant. Enkel zichtbaar als er iets is. Zette de brandingofferte
-   * heel het contract al klaar, dan valt er niets te plannen.
+   * of de deal heel het contract al klaar, dan valt er niets te plannen.
    */
   async function opvolgFacturenPlannen(): Promise<OpvolgGroep | null> {
     try {
@@ -735,8 +736,9 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
       const zonder = lopend.filter((c) => !met.has(c.id))
       if (!zonder.length) return null
       const { brandingFacturenVan } = await import('@/lib/branding/server')
-      const [namen, branding] = await Promise.all([klantNamen(zonder.map((c) => c.client_id ?? '')), brandingFacturenVan(admin, zonder.map((c) => c.id))])
-      const rijen = zonder.filter((c) => !/^test$/i.test((c.client_id ? namen.get(c.client_id) : '')?.trim() ?? '') && !brandingDekt(branding.get(c.id), c.contract_waarde_excl))
+      const zonderIds = zonder.map((c) => c.id)
+      const [namen, branding, deal] = await Promise.all([klantNamen(zonder.map((c) => c.client_id ?? '')), brandingFacturenVan(admin, zonderIds), dealFacturenVan(admin, zonderIds)])
+      const rijen = zonder.filter((c) => !/^test$/i.test((c.client_id ? namen.get(c.client_id) : '')?.trim() ?? '') && ![branding, deal].some((m) => brandingDekt(m.get(c.id), c.contract_waarde_excl)))
       if (!rijen.length) return null
       return {
         key: 'facturen', titel: 'Facturen plannen', totaal: rijen.length, alles: '/admin/contracts', leeg: 'Elk getekend contract heeft facturen.',
