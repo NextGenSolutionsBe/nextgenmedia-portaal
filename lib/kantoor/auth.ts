@@ -1,6 +1,7 @@
 import 'server-only'
 import { cache } from 'react'
-import { createAdminSupabaseClient, getSessionUser, getUserRole } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, getSessionUser, getUserRole, isActiveStaff } from '@/lib/supabase/server'
+import { tweedeStapVoltooid } from '@/lib/twofa/server'
 import type { Bedrijf } from '@/lib/kantoor/model'
 
 /**
@@ -35,6 +36,9 @@ export const resolveKantoorSessie = cache(async (): Promise<KantoorSessie | null
 
   const admin = createAdminSupabaseClient()
   const isAdmin = (await getUserRole(user.id)) === 'admin'
+  // Ons eigen team pas na de tweede stap: de middleware vraagt die op /kantoor, maar niet op
+  // /api/kantoor. Een partner logt gewoon in met zijn wachtwoord.
+  if ((isAdmin || (await isActiveStaff(user.id))) && !(await tweedeStapVoltooid(user.id))) return null
 
   try {
     if (isAdmin) {
