@@ -1,3 +1,4 @@
+import { ilikeExact, zelfdeTekst } from '@/lib/ilike'
 import { redirect } from 'next/navigation'
 import { createClient, createAdminSupabaseClient } from '@/lib/supabase/server'
 import { FEATURES } from '@/lib/features'
@@ -75,25 +76,21 @@ export default async function Home() {
    * eigen omgeving: inklokken, planning, beschikbaarheid. Geen rol in
    * user_roles; toegang volgt uit een actieve rij in `personeel`.
    */
-  const { data: teamLid } = await admin
-    .from('personeel')
-    .select('id, actief, account_status')
-    .or(user.email ? `auth_user_id.eq.${user.id},email.ilike.${user.email}` : `auth_user_id.eq.${user.id}`)
-    .limit(1)
-    .maybeSingle()
+  // Eerst op account, anders op exact het e-mailadres (een uitnodiging die nog niet gekoppeld is).
+  type TeamLid = { actief: boolean | null; account_status: string | null; email: string | null }
+  const { data: opAccount } = await admin.from('personeel').select('actief, account_status, email').eq('auth_user_id', user.id).limit(1).maybeSingle()
+  let teamLid = (opAccount as TeamLid | null) ?? null
+  if (!teamLid && user.email) {
+    const { data: opMail } = await admin.from('personeel').select('actief, account_status, email').ilike('email', ilikeExact(user.email)).limit(5)
+    teamLid = ((opMail ?? []) as TeamLid[]).find((r) => zelfdeTekst(r.email, user.email)) ?? null
+  }
   if (teamLid && teamLid.actief !== false && teamLid.account_status !== 'geblokkeerd' && teamLid.account_status !== 'geen') redirect('/team')
 
-  const lidFilter = user.email
-    ? `auth_user_id.eq.${user.id},email.eq.${user.email}`
-    : `auth_user_id.eq.${user.id}`
-  const { data: kantoorLid } = await admin
-    .from('kantoor_leden')
-    .select('id')
-    .or(lidFilter)
-    .eq('actief', true)
-    .limit(1)
-    .maybeSingle()
+  const kantoor = (kolom: 'auth_user_id' | 'email', waarde: string) =>
+    admin.from('kantoor_leden').select('id').eq(kolom, waarde).eq('actief', true).limit(1).maybeSingle()
+  const { data: kantoorLid } = await kantoor('auth_user_id', user.id)
   if (kantoorLid) redirect('/kantoor')
+  if (user.email && (await kantoor('email', user.email)).data) redirect('/kantoor')
 
   // Oude partnerrol zonder Kantoor: enkel naar het partnerportaal als dat aanstaat.
   if (role === 'freelancer' && FEATURES.partners) redirect('/partner')

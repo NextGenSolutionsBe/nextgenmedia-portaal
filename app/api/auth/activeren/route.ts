@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
     if (b.klaar === true) {
       const user = await getSessionUser()
       if (!user) return NextResponse.json({ error: 'Niet ingelogd.' }, { status: 401 })
-      await rondActivatieAf(admin, token, user.id)
+      if (!(await rondActivatieAf(admin, token, user.id))) return NextResponse.json({ ok: true })
       const m = requestMeta(req)
       await logAudit({ action: 'client.account_geactiveerd', entityType: 'auth_user', entityId: user.id, summary: 'Klant koos een wachtwoord via de activatielink', actorUserId: user.id, actorEmail: user.email ?? null, actorRole: 'client', ip: m.ip, userAgent: m.userAgent })
       return NextResponse.json({ ok: true })

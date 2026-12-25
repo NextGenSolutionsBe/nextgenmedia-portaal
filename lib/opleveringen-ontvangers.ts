@@ -7,7 +7,7 @@
  * Opleveringen niet mag zien in de klantapp (of gedeactiveerd is), staat in
  * de lijst maar kan niet gekozen worden: de knop in de mail opent de klantapp.
  */
-import { can, fullPermissions, metStandaard, type Permissions } from '@/lib/portal-permissions'
+import { can, metStandaard, type Permissions } from '@/lib/portal-permissions'
 
 export type OntvangerSoort = 'eigenaar' | 'gebruiker' | 'klantadres'
 export type Ontvanger = {
@@ -25,9 +25,9 @@ export type Ontvanger = {
 const EMAIL = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/
 export const isEmail = (v: unknown): v is string => typeof v === 'string' && EMAIL.test(v.trim())
 
-/** Zoals de klantapp: lege rechten = alles, anders de rechten met de standaard-aan-modules erbij. */
+/** Zoals de klantapp (lib/portal-auth.ts): de rechten met de standaard-aan-modules erbij. */
 function rechtenVan(p: unknown): Permissions {
-  return p && typeof p === 'object' && Object.keys(p as object).length > 0 ? metStandaard(p as Permissions) : fullPermissions()
+  return metStandaard(p && typeof p === 'object' ? p as Permissions : {})
 }
 
 export function ontvangersVan(inv: {

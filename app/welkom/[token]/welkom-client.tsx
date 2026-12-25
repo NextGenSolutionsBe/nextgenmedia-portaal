@@ -42,7 +42,9 @@ export function Welkom({ token }: { token: string }) {
       const supabase = createClient()
       const { error } = await supabase.auth.updateUser({ password: w1 })
       if (error) throw new Error(/should be different|same/i.test(error.message) ? 'Kies een ander wachtwoord.' : error.message)
-      await fetch('/api/auth/activeren', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, klaar: true }) }).catch(() => null)
+      // De link afsluiten. Lukt dat niet meteen, dan nog één keer.
+      const sluitAf = () => fetch('/api/auth/activeren', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, klaar: true }) }).then((r) => r.ok, () => false)
+      if (!(await sluitAf())) await sluitAf()
       setStap('tweestap')
     } catch (err) { setFout(err instanceof Error ? err.message : 'Bewaren mislukt') } finally { setBezig(false) }
   }

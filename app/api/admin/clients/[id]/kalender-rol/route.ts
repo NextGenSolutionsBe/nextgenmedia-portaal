@@ -30,9 +30,7 @@ async function laad(admin: ReturnType<typeof createAdminSupabaseClient>, id: str
     gewijzigd: laatste ? { door: laatste.actor_email, op: laatste.created_at } : null,
     // Individuele portaalrechten op social media: binnen de rol blijven die gelden.
     subaccounts: ((users ?? []) as Sub[]).map((u) => {
-      // Lege rechten = volledige rechten (zelfde terugval als lib/portal-auth.ts).
-      const leeg = !u.permissions || Object.keys(u.permissions).length === 0
-      const sm = leeg ? { view: true, edit: true, feedback: true, approve_scripts: true } : (u.permissions?.social_media ?? {})
+      const sm = u.permissions?.social_media ?? {}
       return { id: u.id, naam: u.name, email: u.email, actief: u.active, rechten: { view: sm.view === true, edit: sm.edit === true, feedback: sm.feedback === true, approve_scripts: sm.approve_scripts === true } }
     }),
   }

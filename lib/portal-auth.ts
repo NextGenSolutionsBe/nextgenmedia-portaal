@@ -56,7 +56,7 @@ export const resolvePortalSession = cache(async (): Promise<PortalSession | null
     }
   }
 
-  // 2) Subaccount → rechten uit client_users (lege rechten = volledige als fallback).
+  // 2) Subaccount → rechten uit client_users. Lege rechten zijn geen rechten (enkel wat standaard aan staat).
   type CURow = { id: string; client_id: string; active: boolean; permissions: unknown; email: string | null; name: string | null }
   let cu: CURow | null = null
   try {
@@ -72,9 +72,7 @@ export const resolvePortalSession = cache(async (): Promise<PortalSession | null
   }
   if (cu) {
     // Standaard-aan-modules (Meeting boeken) gelden ook voor oudere rechten-sets.
-    const perms = (cu.permissions && typeof cu.permissions === 'object' && Object.keys(cu.permissions as object).length > 0)
-      ? metStandaard(cu.permissions as Permissions)
-      : fullPermissions()
+    const perms = metStandaard(cu.permissions && typeof cu.permissions === 'object' ? cu.permissions as Permissions : {})
     return {
       userId: user.id, clientId: cu.client_id, isOwner: false, active: !!cu.active,
       permissions: perms, clientUserId: cu.id,

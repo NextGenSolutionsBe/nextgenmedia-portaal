@@ -3,6 +3,7 @@ import { createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server
 import { resolvePortalSession, logPortalAction } from '@/lib/portal-auth'
 import { controleerWachtwoord } from '@/lib/account-server'
 import { controleerNieuwWachtwoord } from '@/lib/klant-account'
+import { laatActivatiesVervallen } from '@/lib/klant-account-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,8 +23,10 @@ export async function POST(req: NextRequest) {
     if (f) return NextResponse.json({ error: f }, { status: 400 })
     if (nieuw === huidig) return NextResponse.json({ error: 'Kies een ander wachtwoord dan je huidige.' }, { status: 400 })
     if (!(await controleerWachtwoord(user.email, huidig))) return NextResponse.json({ error: 'Je huidige wachtwoord klopt niet.' }, { status: 400 })
-    const { error } = await createAdminSupabaseClient().auth.admin.updateUserById(user.id, { password: nieuw })
+    const admin = createAdminSupabaseClient()
+    const { error } = await admin.auth.admin.updateUserById(user.id, { password: nieuw })
     if (error) return NextResponse.json({ error: 'Bewaren mislukt. Probeer het zo opnieuw.' }, { status: 400 })
+    await laatActivatiesVervallen(admin, user.id)
     await logPortalAction(session, 'portal.wachtwoord_gewijzigd', { type: 'auth_user', id: user.id }, { req })
     return NextResponse.json({ ok: true })
   } catch {

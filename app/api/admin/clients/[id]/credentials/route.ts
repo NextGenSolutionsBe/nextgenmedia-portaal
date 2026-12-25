@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { revalidatePath } from 'next/cache'
+import { laatActivatiesVervallen } from '@/lib/klant-account-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -44,6 +45,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       email_confirm: true,   // keep the email confirmed so login keeps working
     })
     if (authErr) throw new Error(authErr.message)
+    await laatActivatiesVervallen(admin, client.owner_user_id)
 
     // Mirror onto the clients row: email (for display) + the admin-set password
     const rowPatch: Record<string, unknown> = {}
