@@ -4,6 +4,9 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { archiveerContract, ARCHIEF_BUCKET } from '@/lib/contract-archief'
 import { veiligeNaam, referentie } from '@/lib/contract-archief-model'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { canonicalStatus } from '@/lib/contract-status'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
+import { mijnContractIds } from '@/lib/contracten/zicht-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -24,18 +27,20 @@ async function manueelGetekend(admin: Admin): Promise<Set<string>> {
  */
 export async function GET() {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const user = await requireStaff()
+    if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
-    const [{ data: rijen, error }, { data: getekend }, manueel] = await Promise.all([
+    const [{ data: rijen, error }, { data: getekend }, manueel, mijn] = await Promise.all([
       admin.from('contract_archief').select('contract_id, versie, titel, klant_naam, signer_name, signed_at, sha256_contract, pad_contract, pad_certificaat, pad_dossier, gearchiveerd_op').order('gearchiveerd_op', { ascending: false }).limit(2000),
       admin.from('contracts').select('id, title, signed_at').eq('status', 'signed'),
       manueelGetekend(admin),
+      mijnContractIds(user.id),
     ])
     if (error) throw new Error(error.message)
     type R = { contract_id: string; versie: number; titel: string | null; klant_naam: string | null; signer_name: string | null; signed_at: string | null; sha256_contract: string; pad_contract: string; pad_certificaat: string; pad_dossier: string; gearchiveerd_op: string }
     // Enkel de hoogste versie per contract.
     const laatste = new Map<string, R>()
-    for (const r of (rijen ?? []) as R[]) if (!laatste.has(r.contract_id) || laatste.get(r.contract_id)!.versie < r.versie) laatste.set(r.contract_id, r)
+    for (const r of ((rijen ?? []) as R[]).filter((x) => !mijn || mijn.has(x.contract_id))) if (!laatste.has(r.contract_id) || laatste.get(r.contract_id)!.versie < r.versie) laatste.set(r.contract_id, r)
 
     const paden = [...laatste.values()].flatMap((r) => [r.pad_contract, r.pad_certificaat, r.pad_dossier])
     const { data: urls } = paden.length ? await admin.storage.from(ARCHIEF_BUCKET).createSignedUrls(paden, 2 * 3600) : { data: [] }
@@ -53,7 +58,7 @@ export async function GET() {
         ],
       }
     })
-    const nogNiet = ((getekend ?? []) as { id: string; title: string | null; signed_at: string | null }[]).filter((c) => !laatste.has(c.id) && !manueel.has(c.id))
+    const nogNiet = ((getekend ?? []) as { id: string; title: string | null; signed_at: string | null }[]).filter((c) => !laatste.has(c.id) && !manueel.has(c.id) && (!mijn || mijn.has(c.id)))
     return NextResponse.json({ items, nogNietGearchiveerd: nogNiet.map((c) => ({ id: c.id, titel: c.title, signed_at: c.signed_at })) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
@@ -74,18 +79,25 @@ export async function POST(req: NextRequest) {
     const meta = requestMeta(req)
 
     if (b.action === 'archiveer' && b.id) {
-      const r = await archiveerContract(admin, String(b.id), 'handmatig', actor.email ?? null)
+      const cid = String(b.id)
+      if (!(await magRijZien(actor.id, 'contracts', cid))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
+      // Een certificaat bewijst een ondertekening: zonder ondertekening komt er geen.
+      const { data: contract } = await admin.from('contracts').select('status').eq('id', cid).maybeSingle()
+      if (!contract) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
+      if (canonicalStatus(contract.status) !== 'getekend') return NextResponse.json({ error: 'Enkel een getekend contract kan gearchiveerd worden.' }, { status: 409 })
+      const r = await archiveerContract(admin, cid, 'handmatig', actor.email ?? null)
       return NextResponse.json({ ok: true, versie: r.versie, bestaandAl: r.bestaandAl })
     }
 
     if (b.action === 'inhalen') {
-      const [{ data: getekend }, { data: rijen }, manueel] = await Promise.all([
+      const [{ data: getekend }, { data: rijen }, manueel, mijn] = await Promise.all([
         admin.from('contracts').select('id, title').eq('status', 'signed').order('signed_at', { ascending: true }),
         admin.from('contract_archief').select('contract_id'),
         manueelGetekend(admin),
+        mijnContractIds(actor.id),
       ])
       const al = new Set(((rijen ?? []) as { contract_id: string }[]).map((r) => r.contract_id))
-      const todo = ((getekend ?? []) as { id: string; title: string | null }[]).filter((c) => !al.has(c.id) && !manueel.has(c.id))
+      const todo = ((getekend ?? []) as { id: string; title: string | null }[]).filter((c) => !al.has(c.id) && !manueel.has(c.id) && (!mijn || mijn.has(c.id)))
       const gestart = Date.now()
       const uit: { id: string; titel: string | null; ok: boolean; fout?: string }[] = []
       for (const c of todo) {

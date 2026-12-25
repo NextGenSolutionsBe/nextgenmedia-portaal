@@ -1,6 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { logContractEvent } from '@/lib/contract-audit'
 import { documentBestandsnaam, contentDisposition } from '@/lib/contract-archief-model'
 import { contractPdf } from '@/lib/contracten/pdf-herstel'
@@ -19,6 +20,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const { id } = await params
     const user = await requireStaff()
     if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    if (!(await magRijZien(user.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     const type = req.nextUrl.searchParams.get('type') === 'signed' ? 'signed' : 'original'
     const inline = req.nextUrl.searchParams.get('weergave') === 'inline'

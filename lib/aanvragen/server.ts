@@ -10,6 +10,7 @@ import {
   isStatus, STATUS, TEAM_STATUSSEN, OPEN_STATUSSEN, type AanvraagInvoer, type AanvraagSoort, type AanvraagStatus, type ExpertBron, type OfferteStatus, type Scope,
 } from '@/lib/aanvragen/model'
 import { BUCKET, MAX_BESTANDEN, mimeToegestaan, padVanKlant } from '@/lib/aanvragen/bestanden'
+import { padOnder } from '@/lib/veilig-pad'
 
 // Profielfoto's staan in dezelfde privébucket als het personeelsdossier (lib/personeel/server.ts).
 const PERSONEEL_BUCKET = 'personeel'
@@ -415,7 +416,7 @@ export async function teamActie(admin: Admin, a: AanvraagRij, b: TeamActie, door
     case 'offerte': {
       if (['afgewezen', 'ingetrokken', 'afgerond'].includes(a.status)) throw new AanvraagFout('Deze aanvraag is afgesloten.', 409)
       if (a.offerte_status === 'aanvaard') throw new AanvraagFout('De klant aanvaardde de offerte al.', 409)
-      const pad = typeof b.pad === 'string' && b.pad.startsWith(`offertes/${a.id}/`) ? b.pad : null
+      const pad = padOnder(b.pad, `offertes/${a.id}/`) ? b.pad : null
       const ruwUrl = String(b.url ?? '').trim()
       let url: string | null = null
       if (ruwUrl) { try { const u = new URL(ruwUrl); if (u.protocol !== 'https:') throw new Error(); url = u.toString() } catch { throw new AanvraagFout('De offertelink moet met https:// beginnen.') } }

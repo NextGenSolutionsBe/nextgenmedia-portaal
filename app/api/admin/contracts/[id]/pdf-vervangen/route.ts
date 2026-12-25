@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { PDFDocument } from 'pdf-lib'
 import { createClient, createAdminSupabaseClient, isActiveStaff } from '@/lib/supabase/server'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { safeMessage } from '@/lib/api-error'
 import { canonicalStatus } from '@/lib/contract-status'
 import { logContractEvent } from '@/lib/contract-audit'
@@ -29,6 +30,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!user) return NextResponse.json({ error: 'Niet ingelogd' }, { status: 401 })
     const { data: roleData } = await supabase.from('user_roles').select('role').eq('user_id', user.id).maybeSingle()
     if (roleData?.role !== 'admin' && !(await isActiveStaff(user.id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    if (!(await magRijZien(user.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     const b = (await req.json().catch(() => ({}))) as { pdf_pad?: unknown; velden?: unknown }
     if (!isOpgeladenPad(b.pdf_pad)) return NextResponse.json({ error: 'Kies eerst de nieuwe PDF.' }, { status: 400 })
@@ -72,13 +74,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     // Veerkrachtig: ontbrekende kolommen vallen weg (vóór een migratie).
     const p: Record<string, unknown> = { ...patch }
+    let bewaard = false
     for (let i = 0; i < 14; i++) {
-      const { error } = await admin.from('contracts').update(p).eq('id', id)
-      if (!error) break
+      // Voorwaardelijk: tekende de klant intussen, dan blijft het contract bij de pdf die hij tekende.
+      const { data: rijen, error } = await admin.from('contracts').update(p).eq('id', id).not('status', 'in', '(signed,getekend)').select('id')
+      if (!error) { bewaard = !!rijen?.length; break }
       const col = String(error.message || '').match(/Could not find the '([^']+)' column/)?.[1]
       if (col && col in p && col !== 'pdf_path') { delete p[col]; continue }
       await admin.storage.from('contracts').remove([nieuwPad]).catch(() => null)
       throw new Error(error.message)
+    }
+    if (!bewaard) {
+      await admin.storage.from('contracts').remove([nieuwPad]).catch(() => null)
+      return NextResponse.json({ error: 'De klant tekende dit contract net. Herlaad de pagina.' }, { status: 409 })
     }
     await ruimOpgeladenOp(admin, b.pdf_pad)
 

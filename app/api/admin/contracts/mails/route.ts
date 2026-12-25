@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
+import { mijnContractIds } from '@/lib/contracten/zicht-server'
 import { getEmailStatus } from '@/lib/email'
 
 export const dynamic = 'force-dynamic'
@@ -18,7 +20,8 @@ const VELDEN = 'id, contract_id, to_email, to_client_id, cc, subject, status, er
 
 export async function GET(req: NextRequest) {
   try {
-    if (!(await magIk('contracts', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const ik = await magIk('contracts', 'bekijken')
+    if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
     const sp = req.nextUrl.searchParams
     const id = sp.get('id')
@@ -26,14 +29,15 @@ export async function GET(req: NextRequest) {
       const { data, error } = await admin.from('email_messages').select('*').eq('id', id).maybeSingle()
       if (error) throw new Error(error.message)
       if (!data || (data.kind !== 'contract' && !data.contract_id)) return NextResponse.json({ error: 'Mail niet gevonden' }, { status: 404 })
+      if (!(await magRijZien(ik.userId, 'contracts', data.contract_id))) return NextResponse.json({ error: 'Mail niet gevonden' }, { status: 404 })
       return NextResponse.json({ mail: data })
     }
     let q = admin.from('email_messages').select(VELDEN).order('created_at', { ascending: false }).limit(500)
     const cid = sp.get('contract_id')
     q = cid ? q.eq('contract_id', cid) : q.or('kind.eq.contract,contract_id.not.is.null')
-    const { data, error } = await q
+    const [{ data, error }, mijn] = await Promise.all([q, mijnContractIds(ik.userId)])
     if (error) throw new Error(error.message)
-    const rijen = (data ?? []) as Record<string, unknown>[]
+    const rijen = ((data ?? []) as Record<string, unknown>[]).filter((r) => !mijn || mijn.has(String(r.contract_id)))
     const cids = [...new Set(rijen.map((r) => r.contract_id).filter(Boolean))] as string[]
     const kids = [...new Set(rijen.map((r) => r.to_client_id).filter(Boolean))] as string[]
     const [{ data: contracten }, { data: klanten }] = await Promise.all([
@@ -53,11 +57,13 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    if (!(await magIk('contracts', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const ik = await magIk('contracts', 'bekijken')
+    if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const b = await req.json().catch(() => ({})) as { id?: string; action?: string }
     if (b.action !== 'status' || !b.id) return NextResponse.json({ error: 'Onbekende actie' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: m } = await admin.from('email_messages').select('id, provider_id, status').eq('id', b.id).maybeSingle()
+    const { data: m } = await admin.from('email_messages').select('id, provider_id, status, contract_id').eq('id', b.id).maybeSingle()
+    if (m && !(await magRijZien(ik.userId, 'contracts', m.contract_id))) return NextResponse.json({ error: 'Mail niet gevonden' }, { status: 404 })
     if (!m?.provider_id) return NextResponse.json({ error: 'Voor deze mail is geen berichtreferentie van de mailprovider bewaard.' }, { status: 400 })
     const r = await getEmailStatus(m.provider_id)
     if (!r.ok) return NextResponse.json({ error: r.restricted ? 'De mailsleutel mag de afleverstatus niet opvragen (enkel verzenden). Pas de rechten van de sleutel aan bij de mailprovider.' : 'De mailprovider gaf geen status terug.' }, { status: 400 })

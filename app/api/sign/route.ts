@@ -12,6 +12,7 @@ import { naOndertekening } from '@/lib/contract-archief'
 import { controleerAkkoord, akkoordDetails, PRIVACY_VERSIE, eigenVoorwaardenVoor, zelfdeVersie } from '@/lib/voorwaarden'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { baseUrl } from '@/lib/email'
+import { pdfVersie } from '@/lib/contracten/pdf-versie'
 import { waitUntil } from '@vercel/functions'
 import { planNaOndertekening } from '@/lib/facturatie/contract-plan-server'
 import { maakTegentekenTaak } from '@/lib/contracten/tegenhandtekening-server'
@@ -34,6 +35,7 @@ async function postMetAkkoord(req: NextRequest) {
       akkoord_voorwaarden, // verplicht: algemene voorwaarden (ook voor toekomstige opdrachten)
       akkoord_privacy,     // verplicht: privacyverklaring
       voorwaarden_versie,  // de versie van de eigen voorwaarden die de ondertekenaar zag (leeg = die van NextGenMedia)
+      pdf_versie,          // welke pdf er op de tekenpagina stond
     } = await req.json()
 
     if (!token || !contract_id || !signer_name || !signer_email) {
@@ -80,6 +82,8 @@ async function postMetAkkoord(req: NextRequest) {
     const juridisch = await leesInstellingen().then((i) => i.werking.juridisch).catch(() => null)
     const eigenVoorwaarden = juridisch ? eigenVoorwaardenVoor((contract as { bedrijf?: string | null }).bedrijf, juridisch) : null
     if (!zelfdeVersie(eigenVoorwaarden, voorwaarden_versie)) return NextResponse.json({ error: 'De algemene voorwaarden werden net aangepast. Herlaad de pagina en lees ze opnieuw.' }, { status: 409 })
+    // PDF vervangen terwijl de tekenpagina openstond: niemand tekent een tekst die hij niet zag.
+    if ((pdf_versie ?? null) !== pdfVersie(contract.pdf_path)) return NextResponse.json({ error: 'Het contract is intussen aangepast. Herlaad de pagina en lees de nieuwe versie voor je tekent.' }, { status: 409 })
 
     const signedAt = new Date().toISOString()
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()

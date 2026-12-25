@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { safeMessage } from '@/lib/api-error'
 import { planFacturenUitContract, voegFacturenToe, voorstelFacturen } from '@/lib/facturatie/contract-plan-server'
 
@@ -21,8 +22,10 @@ const UUID = /^[0-9a-f-]{36}$/i
  */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await magIk('contracts', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await magIk('contracts', 'bekijken')
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    if (!(await magRijZien(actor.userId, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     if (req.nextUrl.searchParams.get('voorstel') === '1') return NextResponse.json(await voorstelFacturen(admin, id))
@@ -41,6 +44,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const actor = await magIk('contracts', 'aanpassen')
     if (!actor) return NextResponse.json({ error: 'Je hebt geen recht om facturen aan een contract toe te voegen.' }, { status: 403 })
     const { id } = await params
+    if (!(await magRijZien(actor.userId, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const b = await req.json().catch(() => null) as { facturen?: unknown } | null
     if (b && Array.isArray(b.facturen)) return NextResponse.json(await voegFacturenToe(createAdminSupabaseClient(), id, b.facturen, { door: actor.email ?? null, userId: actor.userId }))

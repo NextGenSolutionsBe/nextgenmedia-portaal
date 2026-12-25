@@ -1,4 +1,5 @@
 import 'server-only'
+import { geldigOffertePad } from '@/lib/offertes'
 import { KLANT_JSON, klantUitAntwoord, type KlantUitDocument } from './uit-document'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -64,7 +65,7 @@ export function leesDocBron(b: Record<string, unknown>): DocBron | null {
   const pad = typeof b.pad === 'string' ? b.pad : ''
   const id = typeof b.id === 'string' ? b.id : ''
   if (b.soort === 'contract_upload' && /^opladen\/[0-9a-f-]{36}\.pdf$/i.test(pad)) return { soort: 'contract_upload', pad }
-  if (b.soort === 'offerte_upload' && /^offertes\/[0-9a-f-]{36}\/[^/]+\.pdf$/i.test(pad)) return { soort: 'offerte_upload', pad }
+  if (b.soort === 'offerte_upload' && geldigOffertePad(pad)) return { soort: 'offerte_upload', pad }
   if (b.soort === 'contract' && /^[0-9a-f-]{36}$/i.test(id)) return { soort: 'contract', id }
   if (b.soort === 'algemeen_contract' && /^[0-9a-f-]{36}$/i.test(id)) return { soort: 'algemeen_contract', id }
   return null

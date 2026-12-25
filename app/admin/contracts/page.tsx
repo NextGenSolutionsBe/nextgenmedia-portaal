@@ -4,6 +4,8 @@ import { leesPersoon } from '@/lib/instellingen/laden'
 import { lijstWeergave } from '@/lib/bedrijven/weergave'
 import { BedrijfFilterChip } from '@/components/admin/bedrijf-filter-chip'
 import { pastBijFilter } from '@/lib/bedrijven/model'
+import { rijVanVast } from '@/lib/bedrijven/afscherming'
+import { klantenVoor, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { ContractsClient, type Contract } from './contracts-client'
 import { typeNamen } from '@/lib/contracten/db'
@@ -111,15 +113,20 @@ async function getContracts() {
     }
   })
 
-  return { contracts: enriched, clients: clients ?? [], templates: templates ?? [], contracttypes }
+  const makers = new Map((contracts ?? []).map((c) => [c.id as string, (c.created_by as string | null) ?? null]))
+  return { makers, contracts: enriched, clients: clients ?? [], templates: templates ?? [], contracttypes }
 }
 
 export default async function ContractsPage({ searchParams }: { searchParams: Promise<{ status?: string; tegentekenen?: string; bedrijf?: string }> }) {
-  const [{ contracts: alle, clients, templates, contracttypes }, persoon, sp] = await Promise.all([getContracts(), leesPersoon(), searchParams])
+  const [{ contracts: alle, makers, clients: alleKlanten, templates, contracttypes }, persoon, sp] = await Promise.all([getContracts(), leesPersoon(), searchParams])
   // Eigen weergave Agency / Media / Solutions (zijbalk), af te zetten met ?bedrijf=alle.
   // Algemeen en nog niet geclassificeerd blijven altijd zichtbaar.
   const w = await lijstWeergave(persoon?.userId, sp?.bedrijf)
-  const contracts = alle.filter((c) => pastBijFilter(w.filter, c.bedrijf))
+  // Wie aan één bedrijf vastzit, ziet enkel wat zeker van dat bedrijf is (en wat hij zelf maakte).
+  const vast = await vastVoor(persoon?.userId)
+  const mijnKlanten = vast && persoon ? await klantenVoor(persoon.userId, vast) : null
+  const contracts = alle.filter((c) => (vast ? rijVanVast(vast, persoon?.userId, { bedrijf: c.bedrijf, created_by: makers.get(c.id) }) : pastBijFilter(w.filter, c.bedrijf)))
+  const clients = mijnKlanten ? alleKlanten.filter((k) => mijnKlanten.has(k.id)) : alleKlanten
   const initialStatus = typeof sp?.status === 'string' ? sp.status : 'all'
 
   return (

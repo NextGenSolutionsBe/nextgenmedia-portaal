@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { safeMessage } from '@/lib/api-error'
 import { logContractEvent } from '@/lib/contract-audit'
 import { UitvoeringFout, zetContractSoort } from '@/lib/uitvoering/server'
@@ -15,6 +16,7 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   const user = await requireStaff()
   if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+  if (!(await magRijZien(user.id, 'contracts', params.id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
   try {
     const b = (await req.json().catch(() => ({}))) as { soort?: unknown }
     const admin = createAdminSupabaseClient()

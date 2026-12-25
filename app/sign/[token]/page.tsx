@@ -14,6 +14,7 @@ import { isNietDoorgegaan } from '@/lib/contract-status'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { eigenVoorwaardenVoor } from '@/lib/voorwaarden'
 import { juridischIngevuld } from '@/lib/werking/instellingen'
+import { pdfVersie } from '@/lib/contracten/pdf-versie'
 
 export default async function SignContractPage({ params }: { params: { token: string } }) {
   const admin = createAdminSupabaseClient()
@@ -206,6 +207,7 @@ export default async function SignContractPage({ params }: { params: { token: st
             voorwaarden={eigenVoorwaarden}
             betaling={betaling}
             contractId={contract.id}
+            pdfVersie={pdfVersie(contract.pdf_path)}
             token={params.token}
             signerName={signerName}
             signerEmail={signerEmail}
