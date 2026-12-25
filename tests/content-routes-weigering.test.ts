@@ -82,11 +82,14 @@ test('Klantenbord: niet te lezen is niet "bestaat nog niet": geen tweede batch, 
   assert.deepEqual([rijen('clients').length, rijen('batches').length, rijen('clients')[0].batch_id], [1, 1, B])
 })
 
-test('Klantenbord: is het ritme van nu niet te lezen, dan verhuist de klant niet', async () => {
-  rijen('batches').push({ id: B, name: 'Batch 1', start_month: 0 })
-  rijen('clients').push({ id: K1, company_name: 'Bakkerij Voorbeeld', batch_id: null }); rijen('cp_klanten').push({ client_id: K1, actief: true, ritme: 'maandelijks' })
-  leesStuk('cp_klanten'); isFout(await doe({ actie: 'bord.batch', client_id: K1, batch_nr: 1 }))
-  assert.deepEqual([rijen('clients')[0].batch_id, rijen('cp_klanten')[0].ritme], [null, 'maandelijks'])
+test('Klantenbord: uit een batch gesleept houdt een klant zijn ritme, ook als dat even niet te lezen is', async () => {
+  rijen('clients').push({ id: K1, company_name: 'Bakkerij Voorbeeld', batch_id: B }); rijen('cp_klanten').push({ client_id: K1, actief: true, ritme: 'driemaandelijks' })
+  const uitBatch = () => doe({ actie: 'bord.batch', client_id: K1, batch_nr: null })
+  const stand = () => [rijen('clients')[0].batch_id, rijen('cp_klanten')[0].ritme]
+  leesStuk('cp_klanten'); isFout(await uitBatch())
+  assert.deepEqual(stand(), [B, 'driemaandelijks'])
+  heel(); assert.equal((await uitBatch()).j.ok, true)
+  assert.deepEqual(stand(), [null, 'driemaandelijks'])
 })
 
 test('Enkel deze cyclus aanpassen: de andere afspraken van de cyclus blijven, en niet bewaard is een fout', async () => {
