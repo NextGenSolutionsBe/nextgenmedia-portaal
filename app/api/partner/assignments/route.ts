@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient, insertResilient } from '@/lib/supabase/server'
 import { inferAssignmentOrigin } from '@/lib/utils'
+import { isOpdrachtGeboekt } from '@/lib/partner-boeking'
 import { revalidatePath } from 'next/cache'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
@@ -16,10 +17,11 @@ export async function POST(req: NextRequest) {
 
     const { data: partner } = await supabase
       .from('freelancers')
-      .select('id, name')
+      .select('id, name, active')
       .eq('user_id', user.id)
       .maybeSingle()
     if (!partner) return NextResponse.json({ error: 'Geen partneraccount' }, { status: 403 })
+    if (partner.active === false) return NextResponse.json({ error: 'Je partneraccount is niet meer actief.' }, { status: 403 })
 
     const {
       title,
@@ -122,8 +124,9 @@ export async function PATCH(req: NextRequest) {
     if (!user) return NextResponse.json({ error: 'Niet ingelogd' }, { status: 401 })
 
     const { data: partner } = await supabase
-      .from('freelancers').select('id').eq('user_id', user.id).maybeSingle()
+      .from('freelancers').select('id, active').eq('user_id', user.id).maybeSingle()
     if (!partner) return NextResponse.json({ error: 'Geen partneraccount' }, { status: 403 })
+    if (partner.active === false) return NextResponse.json({ error: 'Je partneraccount is niet meer actief.' }, { status: 403 })
 
     const { id, status } = await req.json()
     if (!ALLOWED_STATUSES.has(status)) {
@@ -172,6 +175,17 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: msg }, { status: 403 })
     }
 
+    // Eerst de status, enkel als ze nog is wat we lazen: twee klikken tegelijk boeken zo nooit twee keer.
+    const { data: gewijzigd, error } = await admin
+      .from('freelancer_assignments')
+      .update({ status })
+      .eq('id', id)
+      .eq('freelancer_id', partner.id)
+      .eq('status', current)
+      .select('id')
+    if (error) throw new Error(error.message)
+    if (!gewijzigd?.length) return NextResponse.json({ error: 'Deze opdracht is intussen al gewijzigd. Vernieuw de pagina.' }, { status: 409 })
+
     // Create the correct ledger entry on completion, based on direction:
     //   received (admin → partner): we owe the partner (we_pay_partner)
     //   proposed fixed (partner → us): the partner owes us (partner_pays_us)
@@ -181,7 +195,7 @@ export async function PATCH(req: NextRequest) {
       const dealType = existing.deal_type === 'commission' ? 'commission' : 'fixed'
       const amount = Number(existing.payout ?? existing.budget ?? 0)
 
-      if (dealType !== 'commission' && amount > 0) {
+      if (dealType !== 'commission' && amount > 0 && !(await isOpdrachtGeboekt(admin, existing.id))) {
         const partnerPaysUs = origin === 'partner'   // inbound fixed proposal
         const { error: ledgerErr } = await insertResilient(
           admin,
@@ -205,13 +219,6 @@ export async function PATCH(req: NextRequest) {
         else console.error('[partner/assignments] auto-ledger failed:', ledgerErr.message)
       }
     }
-
-    const { error } = await admin
-      .from('freelancer_assignments')
-      .update({ status })
-      .eq('id', id)
-      .eq('freelancer_id', partner.id)
-    if (error) throw new Error(error.message)
 
     try {
       revalidatePath('/partner/assignments')

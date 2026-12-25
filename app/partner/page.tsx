@@ -14,10 +14,11 @@ export default async function PartnerDashboard() {
 
   const { data: partner } = await supabase
     .from('freelancers')
-    .select('id, name, commission_pct, hourly_rate')
+    .select('id, name, commission_pct, hourly_rate, active')
     .eq('user_id', user.id)
     .maybeSingle()
   if (!partner) redirect('/login')
+  if (partner.active === false) redirect('/login?reden=geen_toegang')
 
   // Separate queries — no FK joins (avoids silent PostgREST failures)
   const { data: assignments } = await supabase

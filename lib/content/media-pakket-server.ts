@@ -20,6 +20,10 @@ export async function pakketNaAkkoord(admin: SupabaseClient, offerteId: string):
   const media = await leesMedia(admin)
   const { pakket, community } = pakketUitFiche(inhoud.fiches.social_media, media.pakketten)
   if (!pakket) return { pakket: null }
+  // Eén keer per offerte: wie een oude offerte nog eens aanvaardt, zet een nieuwer of met de hand aangepast pakket niet terug.
+  const { data: al, error: leesFout } = await admin.from('offerte_events').select('id').eq('offerte_id', o.id).eq('soort', 'pakket_toegepast').limit(1)
+  if (leesFout) throw new Error(leesFout.message)
+  if (al?.length) return { pakket: null }
 
   const { error } = await admin.from('clients').update({ media_pakket: pakket.key, media_opties: community ? ['community_management'] : [] }).eq('id', o.client_id)
   if (error) throw new Error(error.message)
@@ -28,10 +32,13 @@ export async function pakketNaAkkoord(admin: SupabaseClient, offerteId: string):
   const { data: svc } = await admin.from('client_services').select('id, config').eq('client_id', o.client_id).eq('service_slug', 'social-media').maybeSingle()
   if (svc) {
     const config = svc.config && typeof svc.config === 'object' && !Array.isArray(svc.config) ? svc.config as Record<string, unknown> : {}
-    await admin.from('client_services').update({ config: { ...config, ...aantallen } }).eq('id', svc.id)
+    const { error: fout } = await admin.from('client_services').update({ config: { ...config, ...aantallen } }).eq('id', svc.id)
+    if (fout) throw new Error(fout.message)
   } else {
-    await admin.from('client_services').insert({ client_id: o.client_id, service_slug: 'social-media', active: true, config: aantallen })
+    const { error: fout } = await admin.from('client_services').insert({ client_id: o.client_id, service_slug: 'social-media', active: true, config: aantallen })
+    if (fout) throw new Error(fout.message)
   }
+  await admin.from('offerte_events').insert({ offerte_id: o.id, soort: 'pakket_toegepast', meta: { pakket: pakket.key, community } })
   await logAudit({ action: 'content.pakket_uit_offerte', entityType: 'client', entityId: o.client_id, summary: `Pakket ${pakket.naam}${community ? ' met Community management' : ''} uit de aanvaarde offerte`, metadata: { offerte_id: o.id, pakket: pakket.key, community } })
   return { pakket: pakket.key }
 }

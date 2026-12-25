@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { lijstWeergave } from '@/lib/bedrijven/weergave'
 import { pastBijFilter } from '@/lib/bedrijven/model'
-import { createAdminSupabaseClient, requireStaff, getSessionUser } from '@/lib/supabase/server'
+import { rijVanVast } from '@/lib/bedrijven/afscherming'
+import { vastVoor, vanVast } from '@/lib/bedrijven/afscherming-server'
+import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { maakOfferte, offertesLijst, sjablonen, publiekeLink } from '@/lib/offertes-server'
 import { fout } from './_fout'
+import { controleerInvoer } from './_toegang'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,16 +21,18 @@ export const dynamic = 'force-dynamic'
  */
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const user = await requireStaff()
+    if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
     const sp = req.nextUrl.searchParams
-    if (sp.get('sjablonen') === '1') return NextResponse.json({ sjablonen: await sjablonen(admin) })
+    const vast = await vastVoor(user.id)
+    if (sp.get('sjablonen') === '1') return NextResponse.json({ sjablonen: (await sjablonen(admin)).filter((s) => vanVast(vast, s.merk)) })
     const lijst = await offertesLijst(admin, { opdracht_id: sp.get('opdracht_id') ?? undefined, client_id: sp.get('client_id') ?? undefined })
     // De lijst volgt de weergave Alles / Media / Solutions (bij een project of klant: alles van dat project).
     const opBedrijf = !sp.get('opdracht_id') && !sp.get('client_id')
-    // Standaard de weergave; ?bedrijf=alle toont alle bedrijven (wie aan één bedrijf vastzit, nooit).
-    const weergave = opBedrijf ? (await lijstWeergave((await getSessionUser().catch(() => null))?.id, sp.get('bedrijf'))).filter : 'alles'
-    const zichtbaar = lijst.filter((o) => pastBijFilter(weergave, (o as { bedrijf?: string | null; merk?: string | null }).bedrijf ?? (o as { merk?: string | null }).merk ?? null))
+    // Standaard de weergave; ?bedrijf=alle toont alle bedrijven. Wie aan één bedrijf vastzit, ziet altijd enkel dat bedrijf, ook bij een project of klant.
+    const weergave = opBedrijf ? (await lijstWeergave(user.id, sp.get('bedrijf'))).filter : 'alles'
+    const zichtbaar = lijst.filter((o) => rijVanVast(vast, user.id, o) && pastBijFilter(weergave, (o as { bedrijf?: string | null; merk?: string | null }).bedrijf ?? (o as { merk?: string | null }).merk ?? null))
     return NextResponse.json({ offertes: zichtbaar.map((o) => ({ ...o, link: publiekeLink(o) })) })
   } catch (e) { return fout(e, 'offertes.GET') }
 }
@@ -37,6 +42,8 @@ export async function POST(req: NextRequest) {
     const user = await requireStaff()
     if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const b = await req.json().catch(() => ({}))
+    const mis = await controleerInvoer(user.id, b)
+    if (mis) return mis
     const admin = createAdminSupabaseClient()
     const o = await maakOfferte(admin, b, { userId: user.id, email: user.email ?? null })
     const meta = requestMeta(req)

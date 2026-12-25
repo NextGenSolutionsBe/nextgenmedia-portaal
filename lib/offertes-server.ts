@@ -59,6 +59,13 @@ async function bestaat(admin: Admin, pad: string): Promise<{ bytes: number | nul
   return f ? { bytes: typeof f.metadata?.size === 'number' ? f.metadata.size : null } : null
 }
 
+/** Hangt deze pdf al aan een offerte? Lukt het lezen niet, dan een fout: dan weten we het niet. */
+async function pdfInGebruik(admin: Admin, pad: string): Promise<boolean> {
+  const antwoorden = await Promise.all(['pdf_pad', 'getekend_pdf_pad'].map((kolom) => admin.from('offertes').select('id').eq(kolom, pad).limit(1)))
+  for (const { error } of antwoorden) if (error) throw new Error(error.message)
+  return antwoorden.some(({ data }) => (data ?? []).length > 0)
+}
+
 // ── Sjablonen ────────────────────────────────────────────────────────────────
 
 export async function sjablonen(admin: Admin, alles = false): Promise<Sjabloon[]> {
@@ -87,6 +94,12 @@ export async function bewaarSjabloon(admin: Admin, b: Record<string, unknown>, d
     velden.pdf_pad = b.pdf_pad; velden.pdf_naam = String(b.pdf_naam ?? '').slice(0, 160) || null; velden.bytes = f.bytes
   }
   const id = typeof b.id === 'string' ? b.id : null
+  if (velden.pdf_pad) {
+    // Eén pdf per sjabloon: een sjabloon verwijderen of vervangen haalt zijn pdf mee weg.
+    const { data: zelfde, error } = await admin.from('offerte_sjablonen').select('id').eq('pdf_pad', velden.pdf_pad).limit(5)
+    if (error) throw new Error(error.message)
+    if (((zelfde ?? []) as { id: string }[]).some((s) => s.id !== id)) throw new OfferteFout('Deze pdf hoort al bij een ander sjabloon. Laad ze opnieuw op.', 409)
+  }
   if (id) {
     const { data: oud } = await admin.from('offerte_sjablonen').select('pdf_pad').eq('id', id).maybeSingle()
     if (!oud) throw new OfferteFout('Sjabloon niet gevonden.', 404)
@@ -155,7 +168,9 @@ export async function maakOfferte(admin: Admin, b: Record<string, unknown>, door
   } else {
     pdfPad = w.eigen_pad as string
     pdfNaam = w.eigen_naam
-    if (!(await bestaat(admin, pdfPad))) throw new OfferteFout('De pdf staat (nog) niet in de opslag. Laad ze opnieuw op.')
+    const [staatEr, bezet] = await Promise.all([bestaat(admin, pdfPad), pdfInGebruik(admin, pdfPad)])
+    if (!staatEr) throw new OfferteFout('De pdf staat (nog) niet in de opslag. Laad ze opnieuw op.')
+    if (bezet) throw new OfferteFout('Deze pdf hoort al bij een andere offerte. Laad ze opnieuw op.', 409)
   }
   const { data, error } = await admin.from('offertes').insert({
     id, client_id: w.client_id, opdracht_id: w.opdracht_id, klant_naam: klantNaam, titel: w.titel, bedrag_excl: w.bedrag_excl,
@@ -195,9 +210,13 @@ export async function offertesLijst(admin: Admin, f: { opdracht_id?: string; cli
  */
 export async function markeerVerstuurd(admin: Admin, o: Offerte, m: { aan: string; logId: string | null; door: { id: string; email: string | null; naam: string | null } }): Promise<void> {
   const eerste = o.status === 'concept'
-  await admin.from('offertes').update({
-    status: o.status === 'concept' ? 'verstuurd' : o.status, verstuurd_op: nu(), ontvanger_email: m.aan, email_message_id: m.logId, updated_at: nu(),
-  }).eq('id', o.id)
+  // Enkel als de status nog is wat we lazen: aanvaardde de klant (of trok iemand ze in) terwijl de mail vertrok, dan blijft dat staan.
+  const schrijf = () => admin.from('offertes').update({
+    ...(eerste ? { status: 'verstuurd' } : {}), verstuurd_op: nu(), ontvanger_email: m.aan, email_message_id: m.logId, updated_at: nu(),
+  }).eq('id', o.id).eq('status', o.status)
+  let { error } = await schrijf()
+  if (error) ({ error } = await schrijf())
+  if (error) throw new OfferteFout('De mail is vertrokken, maar de offerte kon niet op verstuurd gezet worden. Klik nog eens op Versturen: er vertrekt geen tweede mail.', 500)
   await log(admin, o.id, eerste ? 'verstuurd' : 'opnieuw_verstuurd', { meta: { aan: m.aan, door: m.door.email } })
   const auteur = { id: m.door.id, email: m.door.email, naam: m.door.naam }
   // De kaart staat (of komt) in Offerte gestuurd; zonder project krijgt de offerte er een.
@@ -226,7 +245,10 @@ export async function verwijderOfferte(admin: Admin, id: string, door: string | 
   await sluitTakenVanOfferte(admin, id).catch(() => {})
   const { error } = await admin.from('offertes').delete().eq('id', id)
   if (error) throw new Error(error.message)
-  const weg = [o.pdf_pad, o.getekend_pdf_pad, o.handtekening_pad].filter((p): p is string => typeof p === 'string' && p.startsWith('offertes/'))
+  const paden = [o.pdf_pad, o.getekend_pdf_pad, o.handtekening_pad].filter((p): p is string => typeof p === 'string' && p.startsWith('offertes/'))
+  // Een pdf die nog aan een andere offerte hangt, blijft staan (ook als we het niet kunnen nakijken).
+  const bezet = await Promise.all(paden.map((p) => pdfInGebruik(admin, p).catch(() => true)))
+  const weg = paden.filter((_, i) => !bezet[i])
   if (weg.length) await admin.storage.from(OFFERTE_BUCKET).remove(weg).catch(() => {})
   const kaartWeg = await ruimKaartVanConceptOp(admin, id, o.opdracht_id).catch(() => false)
   if (!kaartWeg && o.opdracht_id) {
@@ -353,6 +375,8 @@ export async function markeerAanvaard(admin: Admin, id: string, b: { via: unknow
  * Na het akkoord: een opgemaakte offerte krijgt een nieuwe pdf met het akkoord
  * (handtekening, naam, datum en uur) in het akkoordblok; een opgeladen pdf
  * krijgt één akkoordpagina achteraan. Het origineel blijft bewaard.
+ * Altijd op de pdf die de klant zag, nooit opnieuw opgebouwd: de betaaltermijn,
+ * de voorwaarden of de klantgegevens kunnen intussen veranderd zijn.
  */
 async function bewaarAkkoordPdf(admin: Admin, o: Offerte, a: { naam: string; op: string; handtekening: Uint8Array | null }): Promise<Offerte | null> {
   const stamp = a.op.replace(/[^0-9]/g, '').slice(0, 14)
@@ -360,10 +384,20 @@ async function bewaarAkkoordPdf(admin: Admin, o: Offerte, a: { naam: string; op:
   if (a.handtekening) {
     handtekeningPad = `offertes/${o.id}/handtekening-${stamp}.png`
     const { error } = await admin.storage.from(OFFERTE_BUCKET).upload(handtekeningPad, a.handtekening, { contentType: 'image/png', upsert: false })
-    if (error) handtekeningPad = null
+    if (error) { console.warn('[offertes] handtekening bewaren mislukt:', error.message); handtekeningPad = null }
+    // Meteen op de offerte: mislukt de pdf hieronder, dan is de handtekening niet kwijt.
+    await admin.from('offertes').update({ handtekening_pad: handtekeningPad, getekend_op: a.op }).eq('id', o.id)
   }
-  let bytes: Uint8Array
-  if (o.bron === 'opgemaakt' && o.inhoud) {
+  const { voegAkkoordPaginaToe, zetAkkoordInBlok } = await import('@/lib/offerte-pdf')
+  const bron = await pdfVan(admin, o, true)
+  let bytes = bron && o.bron === 'opgemaakt' ? await zetAkkoordInBlok(new Uint8Array(bron), { merk: o.merk, naam: a.naam, op: a.op, handtekening: a.handtekening }) : null
+  if (!bytes && bron) {
+    // Eigen voorwaarden: de versie in plaats van de link.
+    const versie = (o as { akkoord_details?: { voorwaarden?: { versie?: string } } | null }).akkoord_details?.voorwaarden?.versie
+    bytes = await voegAkkoordPaginaToe(new Uint8Array(bron), { merk: o.merk, titel: o.titel, klant: o.klant_naam, naam: a.naam, op: a.op, handtekening: a.handtekening, voorwaardenUrl: versie ? `versie ${versie}` : VOORWAARDEN_URL })
+  }
+  // De verstuurde pdf is niet te lezen: dan toch een document met het akkoord.
+  if (!bytes && o.bron === 'opgemaakt' && o.inhoud) {
     const { bouwOffertePdf } = await import('@/lib/offertes-opmaak-server')
     const { leesInhoud, isVerantwoordelijke } = await import('@/lib/offerte-fiche')
     const { data: k } = o.client_id ? await admin.from('clients').select('company_name, contact_name, email, telefoon, adres_straat, adres_postcode, adres_gemeente, btw_nummer').eq('id', o.client_id).maybeSingle() : { data: null }
@@ -375,14 +409,8 @@ async function bewaarAkkoordPdf(admin: Admin, o: Offerte, a: { naam: string; op:
       handtekening: a.handtekening ? { png: a.handtekening, naam: a.naam, op: a.op } : null,
       akkoord: a.handtekening ? null : { naam: a.naam, op: a.op },
     })
-  } else {
-    const bron = await pdfVan(admin, o, true)
-    if (!bron) return null
-    const { voegAkkoordPaginaToe } = await import('@/lib/offerte-pdf')
-    // Eigen voorwaarden: de versie in plaats van de link.
-    const versie = (o as { akkoord_details?: { voorwaarden?: { versie?: string } } | null }).akkoord_details?.voorwaarden?.versie
-    bytes = await voegAkkoordPaginaToe(new Uint8Array(bron), { merk: o.merk, titel: o.titel, klant: o.klant_naam, naam: a.naam, op: a.op, handtekening: a.handtekening, voorwaardenUrl: versie ? `versie ${versie}` : VOORWAARDEN_URL })
   }
+  if (!bytes) return null
   const pad = `offertes/${o.id}/akkoord-${stamp}.pdf`
   const { error } = await admin.storage.from(OFFERTE_BUCKET).upload(pad, bytes, { contentType: 'application/pdf', upsert: false })
   if (error) throw new Error(error.message)

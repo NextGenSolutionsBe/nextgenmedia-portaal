@@ -16,8 +16,9 @@ export async function POST(req: NextRequest) {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return NextResponse.json({ error: 'Niet ingelogd' }, { status: 401 })
 
-    const { data: partner } = await supabase.from('freelancers').select('id').eq('user_id', user.id).maybeSingle()
+    const { data: partner } = await supabase.from('freelancers').select('id, active').eq('user_id', user.id).maybeSingle()
     if (!partner) return NextResponse.json({ error: 'Geen partnerprofiel' }, { status: 403 })
+    if (partner.active === false) return NextResponse.json({ error: 'Je partneraccount is niet meer actief.' }, { status: 403 })
 
     const fd = await req.formData()
     const direction = fd.get('direction') as string

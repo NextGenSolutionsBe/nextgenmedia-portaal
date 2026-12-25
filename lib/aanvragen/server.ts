@@ -331,9 +331,11 @@ export async function bestandVanAanvraag(admin: Admin, aanvraagId: string, besta
 
 // ── Acties van de klant ──────────────────────────────────────────────────────
 
-export async function klantBeslistOfferte(admin: Admin, a: AanvraagRij, besluit: unknown, reden: unknown, door: string, o?: ActieOpties): Promise<AanvraagRij> {
+export async function klantBeslistOfferte(admin: Admin, a: AanvraagRij, besluit: unknown, reden: unknown, door: string, o?: ActieOpties, gezien?: unknown): Promise<AanvraagRij> {
   if (besluit !== 'aanvaard' && besluit !== 'geweigerd') throw new AanvraagFout('Kies aanvaarden of weigeren.')
   if (a.offerte_status !== 'open') throw new AanvraagFout(a.offerte_status ? 'Over deze offerte is al beslist.' : 'Er is geen offerte om te beslissen.', 409)
+  // `gezien` = wanneer de offerte op het scherm van de klant verstuurd werd: een intussen vervangen offerte aanvaardt niemand ongezien.
+  if (typeof gezien === 'string' && a.offerte_verstuurd_op && Date.parse(gezien) !== Date.parse(a.offerte_verstuurd_op)) throw new AanvraagFout('De offerte werd net vervangen. Vernieuw de pagina en bekijk de nieuwe offerte.', 409)
   const r = String(reden ?? '').trim().slice(0, 1000) || null
   const x = await bewaar(admin, a.id, {
     offerte_status: besluit, offerte_beslist_op: nu(), offerte_beslist_door: door, offerte_reden: r,
@@ -406,7 +408,8 @@ export async function teamActie(admin: Admin, a: AanvraagRij, b: TeamActie, door
       const x = await bewaar(admin, a.id, {
         planning_datum: datum, planning_notitie: String(b.notitie ?? '').trim().slice(0, 2000) || null,
         ...(datum ? { status: 'ingepland' as const, status_gewijzigd_op: nu() } : a.status === 'ingepland' ? { status: 'aanvaard' as const, status_gewijzigd_op: nu() } : {}),
-      })
+        // Verandert de status mee, dan enkel als ze nog is wat we lazen (de klant kan intussen ingetrokken hebben).
+      }, datum || a.status === 'ingepland' ? a.status : undefined)
       await inClickup(o, () => meldInClickup(admin, x, datum ? `Intern ingepland op ${datum} (door ${door}).` : `Interne planning gewist (door ${door}).`))
       return x
     }

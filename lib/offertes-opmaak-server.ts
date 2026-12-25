@@ -16,6 +16,7 @@ import {
 } from '@/lib/offerte-afzender'
 import { maakOffertePdf } from '@/lib/offerte-pdf'
 import { laadCatalogus } from '@/lib/bedrijven/server'
+import { STANDAARD_CATALOGUS } from '@/lib/bedrijven/model'
 import { minimumCheck, controleerReden } from '@/lib/financieel/fase7'
 
 /**
@@ -199,23 +200,29 @@ async function vulKaartAan(admin: Admin, opdrachtId: string | null, v: Invoer, o
   if (Object.keys(patch).length) await admin.from('opdrachten').update({ ...patch, updated_at: nu() }).eq('id', opdrachtId)
 }
 
+type Minimum = { reden: string; redenen: string[]; minimum: number; honorarium: number } | 'niet_nagekeken' | null
+
 /**
  * Minimumprijs en minimale marge per dienst (verbeterplan fase 7, punt 82):
  * onder het minimum mag, maar enkel met een reden. Die reden komt in de
  * tijdlijn van de offerte. Zonder minimum in de catalogus verandert er niets.
  */
-async function bewaakMinimum(admin: Admin, v: { inhoud: OfferteInhoud }, excl: number, b: Record<string, unknown>): Promise<{ reden: string; redenen: string[]; minimum: number; honorarium: number } | null> {
-  const cat = await laadCatalogus(admin as never).catch(() => null)
-  if (!cat) return null
+async function bewaakMinimum(admin: Admin, v: { inhoud: OfferteInhoud }, excl: number, b: Record<string, unknown>): Promise<Minimum> {
+  // Lukt het lezen niet, dan geeft laadCatalogus de standaard terug, en die heeft geen minimums. Nog één keer proberen;
+  // daarna mag bewaren toch, maar de tijdlijn zegt dat het minimum niet nagekeken is.
+  let cat = await laadCatalogus(admin as never)
+  if (cat === STANDAARD_CATALOGUS) cat = await laadCatalogus(admin as never)
+  if (cat === STANDAARD_CATALOGUS) return 'niet_nagekeken'
   const c = minimumCheck(v.inhoud.diensten, { excl }, v.inhoud.prijs, cat.diensten)
   if (!c.onder) return null
   const reden = controleerReden(b.minimum_reden)
   if (!reden) throw new OfferteFout(`${c.redenen[0]} Geef een reden om toch door te gaan.`, 422)
   return { reden, redenen: c.redenen, minimum: c.minimum, honorarium: c.honorarium }
 }
-async function logMinimum(admin: Admin, offerteId: string, m: { reden: string; redenen: string[]; minimum: number; honorarium: number } | null, door: string | null) {
+async function logMinimum(admin: Admin, offerteId: string, m: Minimum, door: string | null) {
   if (!m) return
-  try { await admin.from('offerte_events').insert({ offerte_id: offerteId, soort: 'onder_minimum', meta: { ...m, door } }) } catch { /* logboek is een extra */ }
+  const rij = m === 'niet_nagekeken' ? { soort: 'minimum_niet_nagekeken', meta: { door } } : { soort: 'onder_minimum', meta: { ...m, door } }
+  try { await admin.from('offerte_events').insert({ offerte_id: offerteId, ...rij }) } catch { /* logboek is een extra */ }
 }
 
 /** Nieuwe opgemaakte offerte (concept). Daarna versturen via de MailComposer, zoals elke offerte. */
@@ -279,6 +286,12 @@ export async function wijzigOpgemaakteOfferte(admin: Admin, id: string, b: Recor
   }
   await logMinimum(admin, id, minimum, door)
   return na
+}
+
+/** De reden voor een prijs onder het minimum bij een kopie (de knop vraagt er geen): die van het origineel, anders dat de prijs nog na te kijken is. */
+export function kopieReden(reden: unknown, bron: string): string {
+  const vorige = String(reden ?? '').replace(/^(Kopie: )+/, '').trim()
+  return vorige ? `Kopie: ${vorige}` : `Kopie van ${bron}, prijs nog na te kijken`
 }
 
 /** Kopie van een opgemaakte offerte: nieuw nummer, datum vandaag, geldig 30 dagen, als concept. */

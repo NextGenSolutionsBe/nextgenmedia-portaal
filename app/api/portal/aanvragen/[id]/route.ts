@@ -10,12 +10,12 @@ export const dynamic = 'force-dynamic'
 
 /**
  * Eén eigen aanvraag.
- *  PATCH { actie: 'offerte', besluit: 'aanvaard' | 'geweigerd', reden? } — de gekoppelde offerte beslissen
+ *  PATCH { actie: 'offerte', besluit: 'aanvaard' | 'geweigerd', reden?, offerte_verstuurd_op? } — de gekoppelde offerte beslissen (die de klant voor zich had)
  *  PATCH { actie: 'intrekken' } — zolang wij nog niets beslisten
  */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const b = await req.json().catch(() => ({})) as { actie?: string; besluit?: unknown; reden?: unknown; soort?: unknown }
+  const b = await req.json().catch(() => ({})) as { actie?: string; besluit?: unknown; reden?: unknown; soort?: unknown; offerte_verstuurd_op?: unknown }
   const soort = soortUit(b.soort)
   if (!soort) return NextResponse.json({ error: 'Onbekend soort aanvraag' }, { status: 400 })
   const g = await requirePortalPermission(moduleVoor(soort), 'aanvragen')
@@ -26,7 +26,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!a || a.soort !== soort) return NextResponse.json({ error: 'Aanvraag niet gevonden.' }, { status: 404 })
     const door = g.session.name || g.session.email || 'klant'
     if (b.actie === 'offerte') {
-      const x = await klantBeslistOfferte(admin, a, b.besluit, b.reden, door, { achtergrond: waitUntil })
+      const x = await klantBeslistOfferte(admin, a, b.besluit, b.reden, door, { achtergrond: waitUntil }, b.offerte_verstuurd_op)
       await logPortalAction(g.session, `aanvraag.offerte_${x.offerte_status}`, { type: 'klant_aanvraag', id: a.id }, { req })
       return NextResponse.json({ status: x.status, offerte_status: x.offerte_status })
     }

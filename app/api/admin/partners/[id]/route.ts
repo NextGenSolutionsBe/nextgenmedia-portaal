@@ -44,6 +44,18 @@ async function updateResilient(
   return { message: 'Bijwerken mislukt na meerdere pogingen' }
 }
 
+/** Wordt deze login nog ergens anders gebruikt? Lukt het nakijken niet, dan ja: liever een login te veel. */
+async function loginOokElders(admin: ReturnType<typeof createAdminSupabaseClient>, userId: string): Promise<boolean> {
+  const antwoorden = await Promise.all([
+    admin.from('clients').select('id').eq('owner_user_id', userId).limit(1),
+    admin.from('client_users').select('id').eq('auth_user_id', userId).limit(1),
+    admin.from('staff_members').select('id').eq('auth_user_id', userId).limit(1),
+    admin.from('personeel').select('id').eq('auth_user_id', userId).limit(1),
+    admin.from('user_roles').select('user_id').eq('user_id', userId).neq('role', 'freelancer').limit(1),
+  ])
+  return antwoorden.some(({ data, error }) => !!error || (data ?? []).length > 0)
+}
+
 // PATCH — edit partner details
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -158,8 +170,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       const { error: delErr } = await admin.from('freelancers').delete().eq('id', id)
       if (delErr) throw new Error(delErr.message)
 
-      // Delete auth user — best effort
-      if (partner.user_id) {
+      // Delete auth user — best effort. Niet als die login ook van een klant, een teamlid of een beheerder is.
+      if (partner.user_id && !(await loginOokElders(admin, partner.user_id))) {
         try { await admin.auth.admin.deleteUser(partner.user_id) } catch { }
       }
     } else {

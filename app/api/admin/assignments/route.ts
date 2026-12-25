@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient, insertResilient , isActiveStaff } from '@/lib/supabase/server'
 import { inferAssignmentOrigin } from '@/lib/utils'
+import { isOpdrachtGeboekt } from '@/lib/partner-boeking'
 import { revalidatePath } from 'next/cache'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
@@ -114,6 +115,24 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'Geen wijzigingen' }, { status: 400 })
     }
 
+    // Afronden gaat apart, na de andere velden: de boeking neemt zo het bedrag dat net bewaard werd.
+    const afronden = patch.status === 'completed'
+    if (afronden) delete patch.status
+
+    // Update resiliently: drop patch keys the schema lacks (e.g. payout, role) and retry.
+    let updateErr = Object.keys(patch).length > 0 ? (await admin.from('freelancer_assignments').update(patch).eq('id', id)).error : null
+    for (let i = 0; updateErr && i < 5; i++) {
+      const msg = updateErr.message ?? ''
+      const match = msg.match(/'([^']+)' column/i) || msg.match(/column "?([a-z0-9_]+)"?/i)
+      const badCol = match?.[1]
+      if (!badCol || !(badCol in patch)) break
+      delete patch[badCol]
+      updateErr = Object.keys(patch).length > 0
+        ? (await admin.from('freelancer_assignments').update(patch).eq('id', id)).error
+        : null
+    }
+    if (updateErr) throw new Error(updateErr.message)
+
     // When an assignment is completed, create the correct ledger entry based on
     // its direction. select('*') so a missing column never makes this fail.
     //
@@ -123,14 +142,18 @@ export async function PATCH(req: NextRequest) {
     //  │ partner   │ commission  → referral; commission is handled via commission
     //  │           │               deals (10/8/5%), so NO automatic ledger entry here
     let didAutoPayout = false
-    if (patch.status === 'completed') {
-      const { data: existing } = await admin
+    if (afronden) {
+      // Enkel wie de opdracht echt afrondt, krijgt een rij terug: twee klikken tegelijk boeken zo nooit twee keer.
+      const { data: afgerond, error: afrondErr } = await admin
         .from('freelancer_assignments')
-        .select('*')
+        .update({ status: 'completed' })
         .eq('id', id)
-        .maybeSingle()
+        .neq('status', 'completed')
+        .select('*')
+      if (afrondErr) throw new Error(afrondErr.message)
+      const existing = afgerond?.[0]
 
-      if (existing && existing.status !== 'completed' && existing.freelancer_id) {
+      if (existing?.freelancer_id) {
         // Use the heuristic so direction is correct even before the
         // origin/deal_type columns are migrated.
         const origin = inferAssignmentOrigin(existing)
@@ -138,7 +161,7 @@ export async function PATCH(req: NextRequest) {
         const amount = Number(existing.payout ?? existing.budget ?? 0)
 
         // Commission proposals do NOT settle the full amount — skip.
-        if (dealType !== 'commission' && amount > 0) {
+        if (dealType !== 'commission' && amount > 0 && !(await isOpdrachtGeboekt(admin, existing.id))) {
           const partnerPaysUs = origin === 'partner'   // inbound fixed = partner owes us
           const { error: ledgerErr } = await insertResilient(
             admin,
@@ -164,20 +187,6 @@ export async function PATCH(req: NextRequest) {
         }
       }
     }
-
-    // Update resiliently: drop patch keys the schema lacks (e.g. payout, role) and retry.
-    let updateErr = (await admin.from('freelancer_assignments').update(patch).eq('id', id)).error
-    for (let i = 0; updateErr && i < 5; i++) {
-      const msg = updateErr.message ?? ''
-      const match = msg.match(/'([^']+)' column/i) || msg.match(/column "?([a-z0-9_]+)"?/i)
-      const badCol = match?.[1]
-      if (!badCol || !(badCol in patch)) break
-      delete patch[badCol]
-      updateErr = Object.keys(patch).length > 0
-        ? (await admin.from('freelancer_assignments').update(patch).eq('id', id)).error
-        : null
-    }
-    if (updateErr) throw new Error(updateErr.message)
 
     try {
       revalidatePath('/admin/assignments')
