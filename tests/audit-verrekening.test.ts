@@ -1,0 +1,74 @@
+/**
+ * De eerste workflow van een deal verrekent de audit: de prijs van de audit zelf, niet wat er nog op
+ * dezelfde factuur staat (kilometers, een andere factuur die erin samengevoegd is).
+ * Draaien: npx tsx --test tests/audit-verrekening.test.ts
+ */
+import { nepDatabank, type Rij } from './hulp-nepdatabank'
+import { metKolommen } from './hulp-factuurroutes'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { maakWorkflowFactuur } = require('../lib/ngs/facturatie-server') as typeof import('../lib/ngs/facturatie-server')
+
+/** Een audit van 1.040 op factuur `audit` en een workflow van 3.000 die opgeleverd wordt. */
+function wereld(audit: Rij = {}, anders: { facturen?: Rij[]; deal?: Rij; workflows?: Rij[] } = {}) {
+  return metKolommen(nepDatabank({
+    ngs_deals: [{ id: 'd1', client_id: 'k1', audit_factuur_id: 'audit', audit_prijs: 1040, ...anders.deal }],
+    ngs_projecten: [{ id: 'p1', client_id: 'k1' }],
+    ngs_workflows: [{ id: 'w1', deal_id: 'd1', project_id: 'p1', naam: 'Offertes opmaken', oplossing: null, prijs: 3000, factuur_id: null, verrekend_bedrag: null }, ...(anders.workflows ?? [])],
+    invoices: [{ id: 'audit', client_id: 'k1', status: 'verstuurd', amount_excl: 1040, gebundeld_in: null, cancelled_at: null, ...audit }, ...(anders.facturen ?? [])],
+    invoice_lines: [],
+  }))
+}
+type Db = ReturnType<typeof wereld>
+const maak = (db: Db) => maakWorkflowFactuur(db as never, 'w1', 'Test')
+/** Wat verrekend is, en wat er op de factuur van de workflow staat. */
+async function stand(db: Db) {
+  const f = await maak(db)
+  const rij = db.tabellen.invoices.find((x) => x.voorstel_sleutel === 'ngs-workflow:w1')!
+  assert.deepEqual([rij.amount_excl, db.tabellen.ngs_workflows[0].verrekend_bedrag ?? 0], [f!.bedrag, f!.verrekend])
+  return [f!.verrekend, f!.bedrag]
+}
+const hoofd = (d: Rij = {}): Rij => ({ id: 'hoofd', client_id: 'k1', status: 'verstuurd', amount_excl: 2040, gebundeld_in: null, cancelled_at: null, ...d })
+const inHoofd = { status: 'geannuleerd', gebundeld_in: 'hoofd' }
+
+test('de audit gaat van de eerste workflow af', async () => {
+  assert.deepEqual(await stand(wereld()), [1040, 1960])
+})
+
+test('staat er meer op de factuur van de audit, dan gaat enkel de audit eraf', async () => {
+  assert.deepEqual(await stand(wereld({ amount_excl: 4200 })), [1040, 1960], 'een andere factuur is erin samengevoegd')
+  assert.deepEqual(await stand(wereld({ amount_excl: 1108.8 })), [1040, 1960], 'met kilometers')
+})
+
+test('kreeg de audit een korting, dan gaat enkel af wat de klant betaalde', async () => {
+  assert.deepEqual(await stand(wereld({ amount_excl: 900 })), [900, 2100])
+})
+
+test('een deal zonder bewaarde prijs van de audit: het bedrag van de factuur', async () => {
+  assert.deepEqual(await stand(wereld({}, { deal: { audit_prijs: null } })), [1040, 1960])
+})
+
+test('de audit zit in een andere factuur: ze telt zolang die factuur bestaat', async () => {
+  assert.deepEqual(await stand(wereld(inHoofd, { facturen: [hoofd()] })), [1040, 1960])
+  assert.deepEqual(await stand(wereld(inHoofd, { facturen: [hoofd({ status: 'geannuleerd', cancelled_at: '2027-01-05T10:00:00Z' })] })), [0, 3000])
+  assert.deepEqual(await stand(wereld(inHoofd, { facturen: [hoofd({ status: 'gecrediteerd' })] })), [0, 3000])
+})
+
+test('een geannuleerde audit, of een audit die al verrekend is, gaat er niet af', async () => {
+  assert.deepEqual(await stand(wereld({ status: 'geannuleerd' })), [0, 3000])
+  assert.deepEqual(await stand(wereld({}, { workflows: [{ id: 'w2', deal_id: 'd1', verrekend_bedrag: 1040 }] })), [0, 3000])
+})
+
+test('lukt een lezing niet, dan komt er geen factuur met een fout bedrag; de volgende keer wel de juiste', async () => {
+  // Welke lezing van die tabel mislukt: de eerste van ngs_workflows is de workflow zelf, de tweede of de audit al verrekend is.
+  for (const [tabel, keer] of [['ngs_projecten', 1], ['ngs_deals', 1], ['invoices', 1], ['invoices', 2], ['ngs_workflows', 2]] as const) {
+    const db = wereld(inHoofd, { facturen: [hoofd()] })
+    let n = 0
+    db.fout = (t, s) => (t === tabel && s === 'select' && ++n === keer ? 'even niet bereikbaar' : undefined)
+    await assert.rejects(maak(db), /even niet bereikbaar/, `${tabel} ${keer}`)
+    assert.deepEqual(db.schrijf, [])
+    db.fout = null
+    assert.deepEqual(await stand(db), [1040, 1960])
+  }
+})
