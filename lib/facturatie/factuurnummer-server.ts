@@ -83,10 +83,11 @@ export async function nummerAlGebruikt(admin: Admin, nummer: string | null | und
 
 /**
  * Het nummer waarmee dit item al via Peppol of per mail vertrok, als het nog niet op het
- * item zelf staat (gemaild maar nog niet gemarkeerd). Zo krijgt het nooit een tweede nummer.
+ * item zelf staat (gemaild maar nog niet gemarkeerd). Zo krijgt het nooit een tweede nummer,
+ * ook niet als Recommand geen duidelijk antwoord gaf (bezig): opnieuw versturen gaat met hetzelfde.
  */
 export async function uitgegevenNummer(admin: Admin, itemIds: string[]): Promise<string | null> {
-  const lees = (tabel: string) => admin.from(tabel).select('nummer').in('item_id', itemIds).eq('status', 'verstuurd').order('created_at', { ascending: false }).limit(1)
-  const [peppol, mail] = await Promise.all([lees('factuur_peppol'), lees('factuur_links')])
+  const lees = (tabel: string, statussen: string[]) => admin.from(tabel).select('nummer').in('item_id', itemIds).in('status', statussen).order('created_at', { ascending: false }).limit(1)
+  const [peppol, mail] = await Promise.all([lees('factuur_peppol', ['verstuurd', 'bezig']), lees('factuur_links', ['verstuurd'])])
   return (peppol.data?.[0]?.nummer as string | undefined) ?? (mail.data?.[0]?.nummer as string | undefined) ?? null
 }

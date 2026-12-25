@@ -138,6 +138,12 @@ export function verzendSleutel(itemId: string, nummer: string): string {
   return `ngm-factuur-${itemId}-${nummer}`.replace(/[^\x21-\x7E]/g, '_').slice(0, 255)
 }
 
+/** Zo lang wacht een verzending zonder uitkomst; daarna mag dezelfde factuur opnieuw, met dezelfde sleutel. */
+export const PEPPOL_WACHT_MS = 3 * 60_000
+/** Loopt deze verzending nog, of is het te vroeg voor een nieuwe poging? */
+export const nogBezig = (v: { status: string; created_at: string } | null | undefined, nu = Date.now()): boolean =>
+  v?.status === 'bezig' && nu - new Date(v.created_at).getTime() < PEPPOL_WACHT_MS
+
 /** De foutmeldingen van Recommand als lijst (elke melding noemt zelf het veld). */
 export function recommandFouten(j: unknown): string[] {
   const o = (j && typeof j === 'object' ? j : {}) as { errors?: Record<string, unknown>; deliveries?: { failure?: { message?: string | null } | null }[] }

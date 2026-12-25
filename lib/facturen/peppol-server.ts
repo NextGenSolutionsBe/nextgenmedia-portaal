@@ -5,12 +5,14 @@
 // Elke verzending krijgt een rij in `factuur_peppol` (wie, wanneer, nummer,
 // status). Eén actieve verzending per item en per factuurnummer (unieke
 // indexen), en een vaste Idempotency-Key per item + nummer: dezelfde factuur
-// vertrekt nooit twee keer, ook niet na een time-out of dubbele klik.
+// vertrekt nooit twee keer, ook niet na een time-out of dubbele klik. Is het niet
+// zeker of ze vertrok, dan blijft ze op bezig staan tot een nieuwe poging het
+// uitwijst; enkel een weigering van Recommand is mislukt.
 // Geen enkele factuur in de app wordt hier aangepast.
 
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { FACTUUR_AFZENDER } from '@/lib/facturen/factuur-document'
-import { isLeverStatus, recommandFouten, type LeverStatus } from '@/lib/facturen/peppol'
+import { isLeverStatus, nogBezig, recommandFouten, type LeverStatus } from '@/lib/facturen/peppol'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 const BASIS = 'https://app.recommand.eu/api'
@@ -117,6 +119,8 @@ export async function verstuurViaPeppol(admin: Admin, o: {
   const nu = new Date().toISOString()
   const rij = { item_id: o.itemId, invoice_id: o.invoiceId, recurring_id: o.recurringId, maand: o.maand, nummer: o.nummer, merk: o.merk, ontvanger: o.ontvanger, totaal_incl: o.totaalIncl, status: 'bezig', verstuurd_door: o.door, created_at: nu, updated_at: nu }
   let { data: claim, error } = await admin.from('factuur_peppol').insert(rij).select(VELDEN).maybeSingle()
+  /** Dit is een nieuwe poging voor een verzending waarvan we niet weten of ze vertrok. */
+  let opnieuw = false
   if (error) {
     if (error.code !== '23505') return { ok: false, status: 500, fout: 'De verzending kon niet bewaard worden. Er is niets verstuurd.' }
     const [{ data: opItem }, { data: opNummer }] = await Promise.all([
@@ -127,10 +131,13 @@ export async function verstuurViaPeppol(admin: Admin, o: {
     if (!b) return { ok: false, status: 409, fout: 'Deze factuur wordt al verstuurd. Probeer zo opnieuw.' }
     if (b.status === 'verstuurd') return { ok: false, status: 409, fout: b.item_id === o.itemId ? 'Deze factuur is al via Peppol verstuurd.' : `Factuurnummer ${o.nummer} is al via Peppol verstuurd voor een ander item.`, verzending: b }
     // Een verzending die nog "bezig" staat: enkel overnemen als het hetzelfde item is en ze vastzit (ouder dan 3 minuten).
-    if (b.item_id !== o.itemId || Date.now() - new Date(b.created_at).getTime() < 3 * 60_000) return { ok: false, status: 409, fout: 'Deze factuur wordt al verstuurd. Wacht even en kijk opnieuw.', verzending: b }
-    const over = await admin.from('factuur_peppol').update({ created_at: nu, updated_at: nu, verstuurd_door: o.door }).eq('id', b.id).eq('status', 'bezig').select(VELDEN).maybeSingle()
+    if (b.item_id !== o.itemId || nogBezig(b)) return { ok: false, status: 409, fout: 'Deze factuur wordt al verstuurd. Wacht even en kijk opnieuw.', verzending: b }
+    // Een ander nummer is voor Recommand een andere factuur: dan zou de klant ze twee keer kunnen krijgen.
+    if (b.nummer !== o.nummer) return { ok: false, status: 409, fout: `Factuur ${b.nummer} vertrok misschien al via Peppol. Verstuur ze opnieuw met dat nummer, of kijk in Recommand bij Documenten.`, verzending: b }
+    const over = await admin.from('factuur_peppol').update({ created_at: nu, updated_at: nu, verstuurd_door: o.door, fout: null }).eq('id', b.id).eq('status', 'bezig').select(VELDEN).maybeSingle()
     claim = over.data
     if (!claim) return { ok: false, status: 409, fout: 'Deze factuur wordt al verstuurd. Probeer zo opnieuw.' }
+    opnieuw = true
   }
   const id = (claim as PeppolVerzending).id
   const bewaar = async (patch: Record<string, unknown>) => {
@@ -139,12 +146,13 @@ export async function verstuurViaPeppol(admin: Admin, o: {
   }
 
   // Versturen (zelfde sleutel bij elke nieuwe poging: Recommand stuurt nooit twee keer).
+  const straks = 'Probeer het over 3 minuten opnieuw: dezelfde factuur vertrekt nooit twee keer.'
   let r
   try {
     r = await rc(`/v1/${encodeURIComponent(bedrijf.id)}/send`, { method: 'POST', body: o.body, headers: { 'Idempotency-Key': `"${o.sleutel}"` } }, 40_000)
   } catch {
-    const v = await bewaar({ status: 'mislukt', fout: 'Geen antwoord van Recommand. Opnieuw proberen is veilig: dezelfde factuur vertrekt nooit twee keer.' })
-    return { ok: false, status: 504, fout: 'Geen antwoord van Recommand. Opnieuw proberen is veilig: dezelfde factuur vertrekt nooit twee keer.', verzending: v }
+    const fout = `Geen antwoord van Recommand. ${straks}`
+    return { ok: false, status: 504, fout, verzending: await bewaar({ fout }) }
   }
   const j = (r.json ?? {}) as { success?: boolean; id?: string; deliveryStatus?: unknown; code?: string }
   if (r.status < 300 && j.success) {
@@ -156,12 +164,20 @@ export async function verstuurViaPeppol(admin: Admin, o: {
   }
   let fout: string
   const fouten = recommandFouten(j)
-  if (r.status === 401) fout = 'De API-sleutel van Recommand klopt niet. Er is niets verstuurd.'
-  else if (r.status === 403) fout = 'De API-sleutel van Recommand mag niet versturen. Er is niets verstuurd.'
+  // Een fout bij Recommand zelf of een onleesbaar antwoord: ook dan kan de factuur vertrokken zijn.
+  const onduidelijk = r.status >= 500 || (r.status < 300 && !r.json)
+  // Na een poging zonder uitkomst zegt enkel een oordeel over de factuur zelf dat ook die niet vertrok (niet: de sleutel, een limiet, andere gegevens).
+  const oordeel = (r.status < 300 || r.status === 400 || r.status === 422) && j.code !== 'idempotency_conflict'
+  const nogOpen = opnieuw && !oordeel
+  const niets = nogOpen ? 'Of de vorige poging vertrok, is nog niet zeker.' : 'Er is niets verstuurd.'
+  if (onduidelijk) fout = `Recommand gaf geen duidelijk antwoord (${r.status}). ${straks}`
+  else if (r.status === 401) fout = `De API-sleutel van Recommand klopt niet. ${niets}`
+  else if (r.status === 403) fout = `De API-sleutel van Recommand mag niet versturen. ${niets}`
   else if (r.status === 409 && j.code === 'idempotency_outcome_unknown') fout = 'Recommand weet niet zeker of de factuur vertrok. Kijk in Recommand bij Documenten voor je iets anders doet.'
   else if (r.status === 422 && j.code === 'idempotency_conflict') fout = 'Deze factuur werd eerder met andere gegevens verstuurd. Kijk in Recommand bij Documenten.'
-  else fout = fouten.length ? 'Recommand heeft de factuur niet verstuurd.' : `Recommand heeft de factuur niet verstuurd (${r.status}).`
-  const v = await bewaar({ status: 'mislukt', fout: [fout, ...fouten].join('\n').slice(0, 2000) })
+  else fout = `Recommand heeft de factuur niet verstuurd${fouten.length ? '' : ` (${r.status})`}.${nogOpen ? ` ${niets}` : ''}`
+  const onzeker = onduidelijk || nogOpen || j.code === 'idempotency_outcome_unknown'
+  const v = await bewaar({ ...(onzeker ? {} : { status: 'mislukt' }), fout: [fout, ...fouten].join('\n').slice(0, 2000) })
   return { ok: false, status: r.status === 401 || r.status === 403 ? 409 : 422, fout, fouten, verzending: v }
 }
 
