@@ -61,3 +61,22 @@ test('Facturen of Financiën bekijken, of zaakvoerder: alles zoals het was', asy
     assert.match(await fiche(), /Omzet[^0-9]*777/)
   }
 })
+
+test('te versturen telt de open facturen, en gefactureerde maanden van een reeks horen bij de omzet', async () => {
+  stand.ik = 'baas'
+  Object.assign(stand.db, {
+    invoices: [
+      { id: 'f1', client_id: 'k', status: 'verstuurd', amount_excl: 1000 }, { id: 'f2', client_id: 'k', status: 'te_versturen', amount_excl: 234.5 },
+      { id: 'f3', client_id: 'k', status: 'te_versturen', amount_excl: 0 }, { id: 'f4', client_id: 'k', status: 'geannuleerd', amount_excl: 5000 }, { id: 'f5', client_id: 'k', status: 'verstuurd', amount_excl: 9000, kind: 'wam' },
+    ],
+    recurring_invoices: [{ id: 'r', client_id: 'k' }, { id: 'ander', client_id: 'x' }],
+    recurring_invoice_months: [
+      { id: 'm1', recurring_id: 'r', month: '2026-11', status: 'verstuurd', amount_excl: 65 }, { id: 'm2', recurring_id: 'r', month: '2026-12', status: 'te_versturen', amount_excl: 65 },
+      // Deze maand werd een eigen factuur (f1): die telt daar al.
+      { id: 'm3', recurring_id: 'r', month: '2026-10', status: 'verstuurd', amount_excl: 65, invoice_id: 'f1' }, { id: 'm4', recurring_id: 'ander', month: '2026-11', status: 'verstuurd', amount_excl: 700 },
+    ],
+  })
+  const t = await hub()
+  assert.match(t, /2 te versturen/)
+  assert.match(t, /1\.300[^0-9]*omzet/)
+})

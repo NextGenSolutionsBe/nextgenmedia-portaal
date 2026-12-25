@@ -166,7 +166,7 @@ export function MateriaalClient({ startData = null, startTab }: { startData?: Da
                       const u = actiefPerItem.get(i.id)
                       return (
                         <tr key={i.id} onClick={() => setVenster({ soort: 'item', id: i.id })} className="hover:bg-gray-50 cursor-pointer">
-                          <td className="px-3 py-2"><div className="flex items-center gap-2.5"><Foto item={i} /><div className="min-w-0"><div className="font-medium truncate">{i.naam}</div><div className="text-[11px] text-gray-500 truncate">{[i.merk, i.model, i.serienummer].filter(Boolean).join(' · ')}</div></div></div></td>
+                          <td className="px-3 py-2 w-full max-w-0"><div className="flex items-center gap-2.5"><Foto item={i} /><div className="min-w-0"><div className="font-medium truncate">{i.naam}</div><div className="text-[11px] text-gray-500 truncate">{[i.merk, i.model, i.serienummer].filter(Boolean).join(' · ')}</div></div></div></td>
                           <td className="px-3 py-2 text-gray-600">{catMap.get(i.categorie_id ?? '') ?? '—'}</td>
                           <td className="px-3 py-2"><StatusChip s={statusVan(i)} /></td>
                           <td className="px-3 py-2">{u ? <div><div className="font-medium">{naamVan(ontlenerMap.get(u.ontlener_id))}</div><div className="text-[11px] text-gray-500">sinds {datumKort(u.uitgeleend_op)}{u.verwacht_terug ? ` · terug ${datumKort(u.verwacht_terug)}` : ''}</div></div> : <span className="text-gray-400">—</span>}</td>
