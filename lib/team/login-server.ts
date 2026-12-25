@@ -2,6 +2,7 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { BAN_DUUR } from '@/lib/instellingen/medewerkers'
 import { trekAlleSessiesIn } from '@/lib/twofa/server'
+import { stopSessiesVan } from '@/lib/remote/server'
 
 /**
  * De login van een medewerker blokkeren of weer toelaten. Supabase gooit bij een weigering
@@ -13,6 +14,8 @@ export async function blokkeerLogin(admin: SupabaseClient, uid: string): Promise
   // Een blokkering stopt enkel nieuwe aanmeldingen: wat nog openstaat trekken we apart in, ook als blokkeren mislukte.
   let sessiesFout = true
   try { sessiesFout = !(await trekAlleSessiesIn(uid)) } catch (e) { console.error('[login-blokkeren] sessies', e instanceof Error ? e.message : e) }
+  // Neemt hij op dit moment een laptop over (Remote control), dan stopt dat ook.
+  await stopSessiesVan(admin, uid)
   return { banFout, sessiesFout }
 }
 

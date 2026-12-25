@@ -1,13 +1,14 @@
 /**
  * Gegevens van deze computer: machine-id (gehasht), OS-versie, naam, schermen.
  */
-import { screen, type Display } from 'electron'
+import { powerMonitor, screen, type Display } from 'electron'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { opschonenNaam } from '../../../lib/remote/model'
 import type { Scherm } from '../../../lib/remote/protocol'
+import { vergrendeldUitIoreg } from '../shared/slot'
 import { IS_MAC, IS_WIN } from './config'
 import { log } from './log'
 import { reserveMachineId } from './opslag'
@@ -38,6 +39,22 @@ async function ruweMachineId(): Promise<string | null> {
     log.warn('Machine-id lezen mislukt', (e as Error).message)
   }
   return null
+}
+
+/**
+ * Is het scherm nu vergrendeld? Enkel nodig bij het starten: daarna melden lock-screen en
+ * unlock-screen het. Op macOS kent Electron de stand niet van voor het startte, vandaar ioreg.
+ * null = niet te zeggen.
+ */
+export async function isVergrendeld(): Promise<boolean | null> {
+  try {
+    if (IS_MAC) return vergrendeldUitIoreg(await voerUit('/usr/sbin/ioreg', ['-n', 'Root', '-d1']))
+    const st = powerMonitor.getSystemIdleState(1)
+    return st === 'locked' ? true : st === 'unknown' ? null : false
+  } catch (e) {
+    log.warn('Vergrendeling lezen mislukt', (e as Error).message)
+    return null
+  }
 }
 
 let machineHash: string | null = null

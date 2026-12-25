@@ -14,8 +14,11 @@ permissions:
 
 jobs:
   build:
-    name: Types, build en kwetsbaarheden
+    name: Types en build
     runs-on: ubuntu-latest
+    env:
+      # De standaardlimiet van Node is te krap voor de typecontrole en de build (heap out of memory).
+      NODE_OPTIONS: --max-old-space-size=4096
     steps:
       # Acties op commit-SHA gepind: een tag kan verplaatst worden naar andere
       # code, een SHA niet. Beschermt tegen een gekaapte action (supply chain).
@@ -33,13 +36,23 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Productie-build
-        run: npx next build
+        # Eén keer opnieuw: next/font haalt lettertypes op bij Google en dat hapert soms.
+        run: npx next build || npx next build
         env:
           # Placeholders: de build mag geen echte secrets nodig hebben.
           NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
           NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder
-          # De standaardlimiet van Node is te krap geworden voor de build (heap out of memory).
-          NODE_OPTIONS: --max-old-space-size=4096
+
+  # Apart, zodat een kapotte build deze controle niet overslaat.
+  kwetsbaarheden:
+    name: Kwetsbaarheden
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: 20
 
       - name: Bekende kwetsbaarheden in afhankelijkheden
         # Faalt alleen bij CRITICAL, zodat bestaande high-meldingen de pijplijn

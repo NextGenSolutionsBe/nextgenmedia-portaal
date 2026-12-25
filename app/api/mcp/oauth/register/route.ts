@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { geheim, oauthFout, redirectVeilig, SCOPE } from '@/lib/mcp/oauth'
+import { clientIp, rateLimit } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,10 +15,15 @@ export const dynamic = 'force-dynamic'
  * dit dicht staan, dan zou elke nieuwe verbinding handwerk vereisen — en dat is
  * precies wat dit protocol wil vermijden.
  *
- * Wat we wél hard maken is de redirect-URI: alleen HTTPS of loopback, en later
- * bij het autoriseren moet hij exact overeenkomen. Dat is de plek waar een
- * fout écht pijn doet.
+ * Wat we wél hard maken is de redirect-URI: alleen een bekende host over HTTPS,
+ * of loopback, en later bij het autoriseren moet hij exact overeenkomen. Dat is
+ * de plek waar een fout écht pijn doet. En omdat iedereen hier kan aankloppen:
+ * een limiet per IP en op de grootte.
  */
+
+/** Een echte registratie is enkele honderden tekens. */
+const MAX_BODY = 20_000
+const MAX_ADRES = 2_000
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -30,11 +36,20 @@ export function OPTIONS() {
 }
 
 export async function POST(req: Request) {
+  const rem = await rateLimit(`mcp-register:${clientIp(req)}`, { limit: 30, windowSec: 3600 })
+  if (!rem.allowed) return oauthFout('temporarily_unavailable', 'Te veel registraties. Probeer het later opnieuw.', 429)
+
   let body: Record<string, unknown>
   try {
-    body = await req.json()
+    if (Number(req.headers.get('content-length')) > MAX_BODY) return oauthFout('invalid_client_metadata', 'De aanvraag is te groot.', 413)
+    const ruw = await req.text()
+    if (ruw.length > MAX_BODY) return oauthFout('invalid_client_metadata', 'De aanvraag is te groot.', 413)
+    body = JSON.parse(ruw)
   } catch {
     return oauthFout('invalid_client_metadata', 'De aanvraag was geen leesbare JSON.')
+  }
+  if (!body || typeof body !== 'object') {
+    return oauthFout('invalid_client_metadata', 'De aanvraag was geen JSON-object.')
   }
 
   const gevraagd = Array.isArray(body.redirect_uris) ? body.redirect_uris.map(String) : []
@@ -46,11 +61,15 @@ export async function POST(req: Request) {
     return oauthFout('invalid_redirect_uri', 'Te veel redirect-adressen.')
   }
 
+  if (gevraagd.some((u) => u.length > MAX_ADRES)) {
+    return oauthFout('invalid_redirect_uri', 'Een redirect-adres is te lang.')
+  }
+
   const slecht = gevraagd.find((u) => !redirectVeilig(u))
   if (slecht) {
     return oauthFout(
       'invalid_redirect_uri',
-      `"${slecht}" is niet toegestaan. Alleen https, of http op 127.0.0.1 voor lokale clients.`,
+      `"${slecht}" is niet toegestaan. Alleen Claude (claude.ai, claude.com), of http op 127.0.0.1 voor lokale clients.`,
     )
   }
 

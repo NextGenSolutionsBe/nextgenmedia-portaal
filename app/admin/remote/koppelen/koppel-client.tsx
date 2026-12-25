@@ -76,7 +76,7 @@ export function KoppelClient({ naam, vanAgent, beschikbaar }: { naam: string; va
       const c = j as Code
       setRest(Math.max(0, Date.parse(c.verloopt_op) - Date.now()))
       setCode(c)
-      // De agent vangt deze link op en koppelt meteen. Lukt dat niet, dan staat de code hieronder.
+      // De agent vangt deze link op en vraagt te bevestigen. Lukt dat niet, dan staat de code hieronder.
       window.location.href = c.link
     } catch (e) { setFout((e as Error).message) } finally { setBezig(false) }
   }
@@ -152,7 +152,7 @@ export function KoppelClient({ naam, vanAgent, beschikbaar }: { naam: string; va
             ) : (
               <>
                 <p className="text-sm text-gray-600">
-                  {stand?.gebruikt ? 'Gekoppeld. Even wachten tot de laptop online komt…' : 'NGM Remote zou nu vanzelf moeten koppelen. Lukt dat niet? Typ deze code in NGM Remote.'}
+                  {stand?.gebruikt ? 'Gekoppeld. Even wachten tot de laptop online komt…' : 'NGM Remote koppelt nu. Vraagt hij om te bevestigen, klik dan op Koppelen. Lukt het niet? Typ deze code in NGM Remote.'}
                 </p>
                 <div className="flex items-center justify-center gap-3 rounded-2xl bg-gray-900 py-5">
                   <span className="font-mono text-3xl font-bold tracking-[0.2em] text-white sm:text-4xl">{code.leesbaar}</span>

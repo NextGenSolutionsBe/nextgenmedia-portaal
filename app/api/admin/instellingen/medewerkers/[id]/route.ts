@@ -11,6 +11,7 @@ import { loginOokVoor } from '@/lib/instellingen/medewerkers-server'
 import { netteBedrijven, bedrijvenLabel } from '@/lib/team/rollen'
 import { zonderDealwaarden } from '@/lib/werking/medewerkers'
 import { blokkeerLogin, laatLoginToe } from '@/lib/team/login-server'
+import { stopSessiesVan } from '@/lib/remote/server'
 
 export const dynamic = 'force-dynamic'
 
@@ -194,6 +195,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       if (mis) { waarschuwing = mis.waarschuwing; wijzigingen.push(mis.log) }
     }
 
+    // Wie Remote control niet meer mag, houdt ook geen lopende sessie op een laptop over.
+    if (staff.auth_user_id && Array.isArray(patch.permissions) && !patch.permissions.includes('remote')) {
+      await stopSessiesVan(admin, staff.auth_user_id)
+    }
+
     await logAudit({
       action: 'staff.updated', entityType: 'staff_member', entityId: id, summary: `Medewerker bijgewerkt (${wijzigingen.join(', ') || 'geen wijzigingen'})`,
       actorUserId: g.persoon.userId, actorEmail: g.persoon.email, actorRole: 'admin',
@@ -225,6 +231,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       const uid = staff.auth_user_id as string | null
       // Hangt aan dezelfde login nog iets anders dan de werknemerstoegang?
       const ookAnders = uid ? await loginOokVoor(admin, uid) : []
+      // Vóór het verwijderen: met het account verdwijnen ook de sessierijen die het stopbericht nodig heeft.
+      if (uid) await stopSessiesVan(admin, uid)
       const { error: dErr } = await admin.from('staff_members').delete().eq('id', id)
       if (dErr) throw new Error(dErr.message)
       let loginVerwijderd = false

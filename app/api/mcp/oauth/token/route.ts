@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import {
   SCOPE, VERVERS_GELDIG_SEC,
-  gelijk, hash, oauthFout, pkceKlopt, tokensUitgeven,
+  gelijk, hash, magKoppelen, oauthFout, pkceKlopt, rouleerTokens, tokensUitgeven, trekVerbindingIn,
 } from '@/lib/mcp/oauth'
 
 export const dynamic = 'force-dynamic'
@@ -43,7 +43,8 @@ const antwoord = (body: Record<string, unknown>) =>
 async function leesBody(req: Request): Promise<Record<string, string>> {
   const type = req.headers.get('content-type') ?? ''
   if (type.includes('application/json')) {
-    const j = await req.json().catch(() => ({}))
+    const j = await req.json().catch(() => null)
+    if (!j || typeof j !== 'object') return {}
     return Object.fromEntries(Object.entries(j as object).map(([k, v]) => [k, String(v ?? '')]))
   }
   const f = await req.formData().catch(() => null)
@@ -51,6 +52,18 @@ async function leesBody(req: Request): Promise<Record<string, string>> {
   const uit: Record<string, string> = {}
   for (const [k, v] of f.entries()) uit[k] = String(v)
   return uit
+}
+
+/** Een storing is geen ongeldig token: bij invalid_grant laat de client de koppeling vallen. */
+const tijdelijk = (uitleg = 'Tijdelijke fout, probeer opnieuw.', status = 503) => oauthFout('server_error', uitleg, status)
+
+/** Hoort deze koppeling nog bij een beheerder? Geeft het foutantwoord, of null als het mag. */
+async function nietMeerToegelaten(db: Parameters<typeof magKoppelen>[0], userId: string) {
+  try {
+    return (await magKoppelen(db, userId, true)) ? null : oauthFout('invalid_grant', 'Dit account mag geen connector meer gebruiken.')
+  } catch {
+    return tijdelijk()
+  }
 }
 
 export async function POST(req: Request) {
@@ -73,15 +86,14 @@ export async function POST(req: Request) {
     if (error && /mcp_oauth_codes|does not exist|schema cache/i.test(error.message)) {
       return oauthFout('server_error', 'De OAuth-tabellen bestaan nog niet. Draai de migratie in Supabase.', 500)
     }
+    if (error) return tijdelijk()
     if (!rij) return oauthFout('invalid_grant', 'Deze code is onbekend.')
 
     // Hergebruik is geen vergissing maar een signaal. De code is al ingewisseld,
     // dus als hij nóg eens langskomt heeft iemand anders hem ook gezien: alles
     // van deze verbinding gaat eruit.
     if (rij.used_at) {
-      await db.from('mcp_oauth_tokens')
-        .update({ revoked_at: new Date().toISOString() })
-        .eq('client_id', rij.client_id).eq('user_id', rij.user_id).is('revoked_at', null)
+      await trekVerbindingIn(db, rij)
       return oauthFout('invalid_grant', 'Deze code is al gebruikt.')
     }
 
@@ -100,6 +112,9 @@ export async function POST(req: Request) {
       return oauthFout('invalid_grant', 'De PKCE-controle is mislukt.')
     }
 
+    const geweigerd = await nietMeerToegelaten(db, rij.user_id)
+    if (geweigerd) return geweigerd
+
     // Pas afvinken als alles klopt, en alleen als hij nog niet afgevinkt was.
     // Die tweede voorwaarde is de rem op twee gelijktijdige pogingen.
     const { data: afgevinkt } = await db
@@ -111,10 +126,14 @@ export async function POST(req: Request) {
       return oauthFout('invalid_grant', 'Deze code is al gebruikt.')
     }
 
-    const tokens = await tokensUitgeven(db, {
-      clientId: rij.client_id, userId: rij.user_id, scope: rij.scope ?? SCOPE,
-    })
-    return antwoord({ token_type: 'Bearer', scope: rij.scope ?? SCOPE, ...tokens })
+    try {
+      const tokens = await tokensUitgeven(db, {
+        clientId: rij.client_id, userId: rij.user_id, scope: rij.scope ?? SCOPE,
+      })
+      return antwoord({ token_type: 'Bearer', scope: rij.scope ?? SCOPE, ...tokens })
+    } catch {
+      return tijdelijk('Tijdelijke fout. Begin de koppeling opnieuw.', 500)
+    }
   }
 
   // ── Verversen ────────────────────────────────────────────────────────────
@@ -122,22 +141,22 @@ export async function POST(req: Request) {
     const { refresh_token: token, client_id: clientId } = b
     if (!token) return oauthFout('invalid_request', 'refresh_token is verplicht.')
 
-    const { data: rij } = await db
+    const { data: rij, error } = await db
       .from('mcp_oauth_tokens')
       .select('id, client_id, user_id, scope, revoked_at')
       .eq('refresh_token_hash', hash(token))
       .maybeSingle()
 
+    if (error) return tijdelijk()
     if (!rij) return oauthFout('invalid_grant', 'Dit verversingstoken is onbekend.')
 
     // Al ingetrokken en tóch gebruikt: iemand heeft een oud token in handen.
     // Alles van deze verbinding gaat eruit — liever opnieuw inloggen dan een
     // meelezer laten zitten.
+    const dubbel = () => oauthFout('invalid_grant', 'Dit token is niet meer geldig. Koppel de connector opnieuw.')
     if (rij.revoked_at) {
-      await db.from('mcp_oauth_tokens')
-        .update({ revoked_at: new Date().toISOString() })
-        .eq('client_id', rij.client_id).eq('user_id', rij.user_id).is('revoked_at', null)
-      return oauthFout('invalid_grant', 'Dit token is niet meer geldig. Koppel de connector opnieuw.')
+      await trekVerbindingIn(db, rij)
+      return dubbel()
     }
 
     if (clientId && !gelijk(rij.client_id, clientId)) {
@@ -145,21 +164,25 @@ export async function POST(req: Request) {
     }
 
     const uitgifte = new Date(Date.now() - VERVERS_GELDIG_SEC * 1000).toISOString()
-    const { data: nogGeldig } = await db
+    const { data: nogGeldig, error: leesFout } = await db
       .from('mcp_oauth_tokens')
       .select('id').eq('id', rij.id).gt('created_at', uitgifte).maybeSingle()
+    if (leesFout) return tijdelijk()
     if (!nogGeldig) {
       return oauthFout('invalid_grant', 'Deze koppeling is te lang ongebruikt. Koppel opnieuw.')
     }
 
-    // Rouleren: het oude paar eerst intrekken, dan een nieuw paar uitgeven.
-    await db.from('mcp_oauth_tokens')
-      .update({ revoked_at: new Date().toISOString() }).eq('id', rij.id)
+    // Vóór het rouleren: bij een storing blijft het oude token dan gewoon bruikbaar.
+    const geweigerd = await nietMeerToegelaten(db, rij.user_id)
+    if (geweigerd) return geweigerd
 
-    const tokens = await tokensUitgeven(db, {
-      clientId: rij.client_id, userId: rij.user_id, scope: rij.scope ?? SCOPE,
-    })
-    return antwoord({ token_type: 'Bearer', scope: rij.scope ?? SCOPE, ...tokens })
+    try {
+      const tokens = await rouleerTokens(db, rij)
+      if (!tokens) return dubbel()
+      return antwoord({ token_type: 'Bearer', scope: rij.scope ?? SCOPE, ...tokens })
+    } catch {
+      return tijdelijk()
+    }
   }
 
   return oauthFout('unsupported_grant_type', `"${b.grant_type ?? ''}" wordt niet ondersteund.`)
