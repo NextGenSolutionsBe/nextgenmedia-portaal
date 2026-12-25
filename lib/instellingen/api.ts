@@ -34,6 +34,6 @@ export function schoonMetadata(v: unknown, diepte = 0): unknown {
     for (const [k, w] of Object.entries(v as Record<string, unknown>)) uit[k] = GEVOELIG.test(k) ? '[verborgen]' : schoonMetadata(w, diepte + 1)
     return uit
   }
-  if (typeof v === 'string' && /^(sk-ant-|re_|pk_|eyJ)[A-Za-z0-9._-]{12,}/.test(v)) return '[verborgen]'
+  if (typeof v === 'string' && /^(sk-ant-|re_|pk_|sb_secret_|eyJ)[A-Za-z0-9._-]{12,}/.test(v)) return '[verborgen]'
   return v
 }
