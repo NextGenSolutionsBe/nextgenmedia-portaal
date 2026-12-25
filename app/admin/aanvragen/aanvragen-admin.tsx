@@ -151,9 +151,12 @@ function DetailPaneel({ id, magAanpassen, magVerwijderen, onSluit, onVeranderd, 
   const [wegBezig, setWegBezig] = useState(false)
   const [d, setD] = useState<Detail | null>(null)
   const [bezig, setBezig] = useState<string | null>(null)
+  // Enkel laden bij het openen: onSluit is bij elke hertekening van de lijst nieuw, en opnieuw laden wist wat je nog aan het typen was.
+  const sluit = useRef(onSluit)
+  sluit.current = onSluit
   const laad = useCallback(async () => {
-    try { setD(await api<Detail>(`/api/admin/aanvragen/${id}`)) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); onSluit() }
-  }, [id, onSluit])
+    try { setD(await api<Detail>(`/api/admin/aanvragen/${id}`)) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); sluit.current() }
+  }, [id])
   useEffect(() => { setD(null); laad() }, [laad])
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { const el = e.target as HTMLElement | null; if (e.key === 'Escape' && !(el && /INPUT|TEXTAREA|SELECT/.test(el.tagName))) onSluit() }

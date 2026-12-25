@@ -23,7 +23,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if ('titel' in b) {
       const v = valideerFoundersVideo(b)
       if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 })
-      patch = v.waarde
+      patch = { ...v.waarde }
+      // Het formulier stuurt Verborgen niet mee: dan blijft het zoals het staat.
+      if (!('zichtbaar' in b)) delete patch.zichtbaar
       // Andere (of geen) Instagram-link: de opgehaalde video hoort er niet meer bij.
       const oud = rijOfFout(await admin.from('founders_videos').select('embed, media_poster_pad, media_video_pad').eq('id', id).maybeSingle())
       const oudeUrl = (oud?.embed as { url?: string } | null)?.url ?? null

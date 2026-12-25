@@ -451,11 +451,7 @@ test('idee bij een shoot: weigert de server een notitie, dan blijft het veld sta
   assert.deepEqual([vragen.at(-1)?.body.admin_note, meldingen, 'key' in notitie().props], ['Een lange zin', ['fout: Opslaan mislukt'], false])
 })
 
-test('aanvraag: een andere notitie of datum bij Intern inplannen laat staan wat een collega intussen koos', async (t) => {
-  // Hier hertekent telkens alles; in de browser enkel het paneel zelf. Met een nieuwe onSluit laadt het paneel opnieuw, dus krijgt het hier een vaste.
-  const R = require('react'), maak = R.createElement
-  R.createElement = (soort: any, props: any, ...rest: any[]) => maak(soort, soort?.name === 'DetailPaneel' ? { ...props, onSluit: niets } : props, ...rest)
-  t.after(() => { R.createElement = maak })
+test('aanvraag: een andere notitie of datum bij Intern inplannen laat staan wat een collega intussen koos', async () => {
   db = nepDatabank({ klant_aanvragen: [{ id: AANVRAAG, client_id: KLANT, soort: 'dienst', type: 'shoot', type_label: 'Contentshoot', wat: 'Een shoot', status: 'ingepland', planning_datum: '2099-01-10', planning_notitie: 'Oud', antwoorden: {}, voorkeursdagen: [], tijdstippen: [], created_at: '2026-12-01T10:00:00Z' }] })
   const a = db.tabellen.klant_aanvragen[0], nu = () => [a.planning_datum, a.planning_notitie, a.status], paneel = () => open(h(AanvragenAdmin, { magAanpassen: true }))
   server.zoek = `aanvraag=${AANVRAAG}`
@@ -476,6 +472,10 @@ test('aanvraag: een andere notitie of datum bij Intern inplannen laat staan wat 
   a.planning_datum = '2099-03-01'
   await (await paneel()).klik('Inplannen')
   assert.deepEqual([nu(), meldingen.at(-1)], [['2099-03-01', 'Van een collega', 'ingepland'], 'Ingepland.'])
+  // Wat je in een ander veld aan het typen was, blijft staan na een actie: het paneel laadt enkel bij het openen.
+  const typend = await paneel(), geladen = () => vragen.filter((v) => !v.body && v.url.endsWith(AANVRAAG)).length, eerst = geladen()
+  await typend.typ('Interne notitie', 'Nog niet bewaard'); await typend.klik('Inplannen')
+  assert.deepEqual([typend.waarde('Interne notitie'), geladen() - eerst], ['Nog niet bewaard', 0])
 })
 
 test('onze partners: een andere tekst laat het nieuwe logo en Verborgen van een collega staan', async () => {
