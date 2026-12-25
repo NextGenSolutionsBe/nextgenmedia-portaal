@@ -12,13 +12,13 @@ type Vraag = { url: string; body: any }
 export const meldingen: string[] = []
 export const paden: string[] = []
 export const vragen: Vraag[] = []
-/** Het antwoord van de server; een Error is een weigering (400 met die tekst). */
+/** Het antwoord van de server; een Error is een weigering (400 met die tekst), een Promise komt pas later binnen. */
 export const server: { antwoord: (v: Vraag) => unknown; zoek: string } = { antwoord: () => ({}), zoek: '' }
 
 const leeg = () => null
 export const nep: Record<string, unknown> = {
   sonner: { toast: { success: (t: string) => meldingen.push(t), error: (t: string) => meldingen.push(`fout: ${t}`) } },
-  'next/navigation': { useRouter: () => ({ push: (p: string) => paden.push(p), replace: (p: string) => paden.push(p) }), useSearchParams: () => new URLSearchParams(server.zoek) },
+  'next/navigation': { useRouter: () => ({ push: (p: string) => paden.push(p), replace: (p: string) => paden.push(p), refresh: () => {} }), useSearchParams: () => new URLSearchParams(server.zoek) },
   'next/link': { __esModule: true, default: (p: object) => React.createElement('a', p) },
   'lucide-react': new Proxy({}, { get: () => leeg }),
   '@/components/admin/naar-body': { NaarBody: (p: { children: unknown }) => p.children },
@@ -56,6 +56,7 @@ export async function open(element: React.ReactElement) {
     useRef: (v: unknown) => haak(() => ({ current: v })),
     useCallback: (f: unknown, d?: unknown[]) => useMemo(() => f, d),
     useMemo, useEffect, useLayoutEffect: useEffect,
+    useTransition: () => [false, (f: () => void) => f()],
   }
 
   const loop = (k: any, pad: string, uit: Veld[]): string => {
@@ -106,8 +107,20 @@ export async function open(element: React.ReactElement) {
     return v
   }
   const wijzig = async (naam: string, value: string) => { await invoer(naam).props.onChange({ target: { value } }); await rust() }
+  /** Toets per toets achter wat er staat, en dan uit het veld. */
+  const toetsen = async (naam: string, tekst: string) => {
+    for (const toets of tekst) await wijzig(naam, invoer(naam).props.value + toets)
+    const getypt = String(invoer(naam).props.value)
+    await invoer(naam).props.onBlur?.({ target: { value: getypt } })
+    await rust()
+    return getypt
+  }
+  /** Het formulier rond een veld of knop. */
+  const formulier = (v: Veld) => { const i = velden.indexOf(v); return velden.findLast((x, j) => x.type === 'form' && j < i && x.tot > i) }
   await rust()
   return {
+    /** Een antwoord dat later binnenkwam op het scherm laten komen. */
+    rust,
     /** Alles wat er te lezen staat. */
     tekst: () => velden[0]?.tekst ?? '',
     waarde: (naam: string) => String(invoer(naam).props.value ?? ''),
@@ -116,11 +129,19 @@ export async function open(element: React.ReactElement) {
     typ: async (naam: string, tekst: string) => {
       invoer(naam).props.onFocus?.({})
       await wijzig(naam, tekst.slice(0, 1))
-      for (const toets of tekst.slice(1)) await wijzig(naam, invoer(naam).props.value + toets)
-      const getypt = String(invoer(naam).props.value)
-      await invoer(naam).props.onBlur?.({ target: { value: getypt } })
+      return toetsen(naam, tekst.slice(1))
+    },
+    /** Achter wat er al staat typen (bv. een ingevulde 0), zonder het te selecteren. */
+    typErachter: async (naam: string, tekst: string) => {
+      invoer(naam).props.onFocus?.({})
+      return toetsen(naam, tekst)
+    },
+    /** Enter in een veld: wat het veld daar zelf mee doet, anders het formulier eromheen. */
+    enter: async (naam: string) => {
+      const v = invoer(naam), e = { key: 'Enter', preventDefault() {}, stopPropagation() {} }
+      if (v.props.onKeyDown) v.props.onKeyDown(e)
+      else formulier(v)?.props.onSubmit(e)
       await rust()
-      return getypt
     },
     klik: async (naam: string) => {
       const vind = (past: (x: Veld) => boolean) => velden.findIndex((x) => x.type === 'button' && past(x))
@@ -129,7 +150,7 @@ export async function open(element: React.ReactElement) {
       assert.ok(i >= 0, `de knop "${naam}" staat niet op het scherm`)
       const { props } = velden[i], e = { preventDefault() {}, stopPropagation() {} }
       assert.ok(!props.disabled, `de knop "${naam}" staat uit`)
-      if (props.type === 'submit') velden.findLast((x, j) => x.type === 'form' && j < i && x.tot > i)?.props.onSubmit(e)
+      if (props.type === 'submit') formulier(velden[i])?.props.onSubmit(e)
       else props.onClick(e)
       await rust()
     },

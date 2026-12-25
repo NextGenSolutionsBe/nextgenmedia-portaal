@@ -740,11 +740,11 @@ function ContractDialoog({ contract, inst, module, klanten, onClose }: { contrac
   // Meelezen: wat wordt dit contract waard, en hoeveel telt er mee?
   const totaal = totaalwaarde({
     facturatiemodel: f.facturatiemodel as 'maandcontract' | 'eenmalig',
-    maandbedrag: n(f.maandbedrag), duur_maanden: n(f.duur_maanden), handmatige_totaalwaarde: n(f.handmatige_totaalwaarde),
+    maandbedrag: leesGetal(f.maandbedrag), duur_maanden: leesGetal(f.duur_maanden), handmatige_totaalwaarde: leesGetal(f.handmatige_totaalwaarde),
     start_dienst: f.start_dienst || null, einde_dienst: f.einde_dienst || null,
   })
   const factor = toerekeningsfactor({ appointment_door_marco: f.appointment_door_marco, closed_door_marco: f.closed_door_marco, toerekening_pct: f.toerekening_pct.trim() === '' ? null : n(f.toerekening_pct.replace(',', '.')) })
-  const netto = totaal === null ? null : Math.max(0, totaal - Math.max(n(f.uitgesloten_kosten) ?? 0, contract?.directe_kosten_facturen ?? 0))
+  const netto = totaal === null ? null : Math.max(0, totaal - Math.max(leesGetal(f.uitgesloten_kosten) ?? 0, contract?.directe_kosten_facturen ?? 0))
   const afgeleideDuur = duurUitData(f.start_dienst || null, f.einde_dienst || null)
   const gestopt = f.status === 'stopgezet' || f.status === 'niet_betaler'
   // Vroegtijdig stopgezet: Marco's deel = werkelijk betaald × toerekening.

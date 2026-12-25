@@ -1,5 +1,5 @@
-// Wat iemand op een scherm typt, blijft staan: de komma in een getal, de notities van het weekoverleg en een
-// reactie of reden die de server weigert.
+// Wat iemand op een scherm typt, blijft staan: de komma in een getal, de notities van het weekoverleg en wat
+// de server weigert (een reactie, een reden, een link, een fase).
 // Uitvoeren: npx tsx --test tests/getypt-blijft-staan.test.ts
 import { meldingen, nep, open, paden, server, vragen } from './hulp-scherm'
 import { beforeEach, test } from 'node:test'
@@ -11,6 +11,7 @@ Object.assign(nep, {
   '@/components/admin/clickup-taken': { NieuweTaak: (p: any) => h('button', { onClick: p.onKlaar }, 'Taak bewaren') },
   '@/components/admin/deadline-verschuiven': { DeadlineVerschuiven: (p: any) => h('button', { onClick: p.onKlaar }, 'Deadline verschuiven') },
   '@/components/werkopdrachten/briefing': { Briefing: () => null },
+  './prijs-toevoegen': { TeBeoordelen: () => null, PrijsToevoegen: (p: any) => h('button', { onClick: p.onUitgebreid }, 'Uitgebreid') },
   // De blokken rond de gegevens in het kaartvenster van de Pipeline.
   './kaart-activiteit': { KaartActiviteit: () => null, KaartTaken: () => null, useKaartTaken: () => ({ taken: [], setTaken: () => {}, statusFout: null, laad: () => {} }) },
   ...Object.fromEntries(['./klant-koppelen', './mail-opvolging', './voorstel-voorbereiden', '@/components/admin/offertes-bij', '@/components/werkopdrachten/bij-project', '@/components/admin/doorgeven-knop', '@/components/admin/doorverwezen-door', '@/components/admin/btw-opzoeken', '@/components/admin/klant-kiezer', '@/components/admin/persoon-foto'].map((m) => [m, new Proxy({}, { get: () => () => null })])),
@@ -22,8 +23,12 @@ const { FactuurVoorstellen } = require('../app/admin/contracts/[id]/factuur-voor
 const { DossierClient } = require('../app/admin/personeel/[id]/dossier-client') as typeof import('../app/admin/personeel/[id]/dossier-client')
 const { Detail } = require('../app/admin/werkopdrachten/[id]/detail') as typeof import('../app/admin/werkopdrachten/[id]/detail')
 const { OpdrachtVenster } = require('../app/admin/opdrachten/opdracht-venster') as typeof import('../app/admin/opdrachten/opdracht-venster')
+const { ArtikelVenster } = require('../app/admin/invoices/artikel-venster') as typeof import('../app/admin/invoices/artikel-venster')
+const { VestingClient } = require('../app/admin/vesting/vesting-client') as typeof import('../app/admin/vesting/vesting-client')
+const { OnboardingVenster } = require('../app/admin/instellingen/medewerkers-fase4') as typeof import('../app/admin/instellingen/medewerkers-fase4')
+const { Fases } = require('../components/werkopdrachten/onderdelen') as typeof import('../components/werkopdrachten/onderdelen')
 import { STANDAARD_WERKING } from '../lib/werking/instellingen'
-import { CIJFERS, leesScorecard, OVERLEG_AGENDA, weken } from '../lib/ritme/model'
+import { CIJFERS, leesScorecard, maandagVan, OVERLEG_AGENDA, weken } from '../lib/ritme/model'
 import { formatEuro } from '../lib/utils'
 
 const niets = () => {}
@@ -123,6 +128,46 @@ test('kaartvenster: de samenvatting toont het bedrag zoals getypt, de server kri
   }
 })
 
+test('achter een ingevulde 0 typen geeft het getypte bedrag, op een factuur en in een factuurvoorstel', async () => {
+  const afspraken = { dienst: 'Social media', klant: 'Test', start: '2027-01-01', frequentie: 'maandelijks', duurMaanden: 1, bedrag: 100, btwPct: 21, moment: 'eerste' }
+  server.antwoord = (v) => v.body ? { aangemaakt: 1, bestaand: {} } : { contract: { id: 'c', title: null, start_date: null, end_date: null, signed_at: null, waarde: null }, klant: null, velden: {}, afspraken, bron: {}, bestaand: {}, aiBeschikbaar: false }
+  for (const [getypt, getal] of [['1.250', 1250], ['12.500', 12500], ['1.250,50', 1250.5], ['86,88', 86.88], [',5', 0.5]] as const) {
+    let regel: any
+    const artikel = await open(h(ArtikelVenster, { regel: null, btw: 21, artikelen: [], onArtikel: niets, onBewaar: (r: any) => { regel = r }, onSluit: niets }))
+    await artikel.typ('Naam van het artikel', 'Shoot')
+    assert.equal(await artikel.typErachter('Prijs per eenheid excl. btw', getypt), `0${getypt}`)
+    await artikel.klik('Toevoegen')
+    assert.equal(regel.prijs_excl, getal, getypt)
+
+    const s = await open(h(FactuurVoorstellen, { contractId: 'c', waarde: null, onSluit: niets, onBevestigd: niets }))
+    await s.klik('Voorstellen maken')
+    await s.klik('Voorstel verwijderen')
+    await s.klik('Voorstel toevoegen')
+    await s.typErachter('Bedrag excl.', getypt)
+    await s.klik('1 voorstel bevestigen')
+    assert.deepEqual(gestuurd('bevestigen').voorstellen.map((x: any) => x.bedrag_excl), [getal], getypt)
+  }
+})
+
+test('vesting: het venster rekent met een bedrag zoals de server het leest', async () => {
+  const s = await open(h(VestingClient, { instellingenRij: null, contractRijen: [], wamRijen: [], kostRijen: [], oudeRegistraties: [] }))
+  await s.klik('Prijs toevoegen')
+  await s.klik('Uitgebreid')
+  const toont = (totaal: number, netto: number) => s.tekst().includes(`Totaal${formatEuro(totaal)}Netto kwalificerend${formatEuro(netto)}`)
+  await s.typ('Duur (maanden)', '12')
+  await s.typ('Maandbedrag', '4.950')
+  await s.typErachter('Uitgesloten kosten (€)', '2.000') // er staat al een 0
+  assert.ok(toont(59400, 57400))
+  for (const [maand, kosten, totaal, netto] of [['4950', '2000', 59400, 57400], ['4.950,50', '2.000,50', 59406, 57405.5], ['979,5', '12,5', 11754, 11741.5]] as const) {
+    await s.typ('Maandbedrag', maand)
+    await s.typ('Uitgesloten kosten (€)', kosten)
+    assert.ok(toont(totaal, netto), `${maand} en ${kosten}`)
+  }
+  await s.klik('Eenmalig project')
+  await s.typ('Totaalwaarde', '12.500')
+  assert.ok(s.tekst().includes(`Totaal${formatEuro(12500)}`))
+})
+
 // ── Beslissing: groot of klein ───────────────────────────────────────────────
 
 test('nieuwe beslissing: het venster zegt groot bij 5.000 en voorspelt niets bij een onleesbaar bedrag', async () => {
@@ -180,6 +225,85 @@ test('weekoverleg: een andere week toont haar eigen notities', async () => {
   assert.equal(s.waarde(punt.label), 'Van vorige week')
 })
 
+const ander = OVERLEG_AGENDA.find((a) => a.key === 'problemen')!
+const DEZE = maandagVan(new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' }))
+const [VOLGENDE, DAARNA] = [7, 14].map((n) => new Date(Date.parse(DEZE) + n * 86_400_000).toISOString().slice(0, 10))
+/** Notities per week, met bij elke keer bewaren een later tijdstip. Terwijl `traag` aan staat, blijft een geladen week onderweg tot haar antwoord uit `onderweg` losgelaten wordt. */
+function perWeek() {
+  const srv = { weken: {} as Record<string, { notities: Record<string, string>; updated_at: string }>, traag: false, onderweg: [] as (() => void)[], bewaar }
+  let tik = 0
+  function bewaar(week: string, notities: object) { srv.weken[week] = { notities: { ...srv.weken[week]?.notities, ...notities }, updated_at: `2026-12-25T10:00:${String(++tik).padStart(2, '0')}+00:00` } }
+  server.antwoord = ({ url, body }) => {
+    const week = body?.week ?? new URL(url, 'https://app.test').searchParams.get('week')
+    if (body?.notities) bewaar(week, body.notities)
+    const overleg = { week, notities: srv.weken[week]?.notities ?? {}, updated_at: srv.weken[week]?.updated_at ?? null, acties: [], aanwezig: [], afgesloten_op: null, bijgewerkt_door: null }
+    const antwoord = { overleg, vorige: null, metTaak: [], moment: { dag: 1, van: '09:00', duur_min: 60, reeks_id: null }, weken: [], rijen: [], beslissingen: [], mensen: [], lijst: [] }
+    return srv.traag && url.includes('deel=overleg') ? new Promise((klaar) => srv.onderweg.push(() => klaar(antwoord))) : antwoord
+  }
+  return srv
+}
+
+test('weekoverleg: getypte notities staan er nog na een andere week en een ander tabblad, elk bij hun eigen week', async () => {
+  const srv = perWeek()
+  srv.bewaar(VOLGENDE, { [punt.key]: 'Bewaard' })
+  const s = await open(h(RitmeClient, { start: 'overleg' }))
+  await s.typ(punt.label, 'Van deze week')
+  await s.klik('Volgende week')
+  assert.equal(s.waarde(punt.label), 'Bewaard')
+  await s.typErachter(punt.label, ' en meer')
+  await s.klik('Vorige week')
+  assert.equal(s.waarde(punt.label), 'Van deze week')
+  srv.bewaar(DEZE, { [ander.key]: 'Van een collega' })
+  await s.klik('Scorecard')
+  await s.klik('Weekoverleg')
+  assert.deepEqual([s.waarde(punt.label), s.waarde(ander.label)], ['Van deze week', 'Van een collega'])
+  await s.klik('Notities bewaren')
+  assert.deepEqual([srv.weken[DEZE].notities, srv.weken[VOLGENDE].notities], [{ [punt.key]: 'Van deze week', [ander.key]: 'Van een collega' }, { [punt.key]: 'Bewaard' }])
+  await s.klik('Volgende week')
+  assert.equal(s.waarde(punt.label), 'Bewaard en meer')
+  await s.klik('Notities bewaren')
+  assert.equal(srv.weken[VOLGENDE].notities[punt.key], 'Bewaard en meer')
+})
+
+test('weekoverleg: bewaren terwijl een andere week nog laadt, gaat naar de week die op het scherm staat', async () => {
+  const srv = perWeek()
+  srv.bewaar(VOLGENDE, { [punt.key]: 'Van volgende week' })
+  const s = await open(h(RitmeClient, { start: 'overleg' }))
+  await s.typ(punt.label, 'Van deze week')
+  srv.traag = true
+  await s.klik('Volgende week')
+  await s.klik('Notities bewaren')
+  assert.deepEqual([srv.weken[DEZE]?.notities, srv.weken[VOLGENDE].notities], [{ [punt.key]: 'Van deze week' }, { [punt.key]: 'Van volgende week' }])
+  srv.onderweg[0]()
+  await s.rust()
+  assert.equal(s.waarde(punt.label), 'Van volgende week')
+})
+
+test('weekoverleg: komen de antwoorden in een andere volgorde, dan staat de gekozen week op het scherm', async () => {
+  const srv = perWeek()
+  srv.bewaar(VOLGENDE, { [punt.key]: 'Volgende week' })
+  srv.bewaar(DAARNA, { [punt.key]: 'De week daarna' })
+  const s = await open(h(RitmeClient, { start: 'overleg' }))
+  srv.traag = true
+  await s.klik('Volgende week')
+  await s.klik('Volgende week')
+  for (const laatKomen of srv.onderweg.reverse()) { laatKomen(); await s.rust() }
+  assert.equal(s.waarde(punt.label), 'De week daarna')
+})
+
+test('weekoverleg: een antwoord van voor het bewaren haalt de bewaarde notities niet weg', async () => {
+  const srv = perWeek()
+  const s = await open(h(RitmeClient, { start: 'overleg' }))
+  await s.typ(punt.label, 'Net bewaard')
+  srv.traag = true
+  await s.klik('Vast moment instellen') // laadt het overleg opnieuw
+  await s.klik('Notities bewaren')
+  srv.onderweg[0]()
+  await s.rust()
+  assert.equal(s.waarde(punt.label), 'Net bewaard')
+  await assert.rejects(s.klik('Notities bewaren'), /staat uit/) // er is niets meer te bewaren
+})
+
 // ── De server weigert ────────────────────────────────────────────────────────
 
 test('beslissingen: een geweigerde reactie blijft staan, een geplaatste gaat weg', async () => {
@@ -210,4 +334,53 @@ test('werkopdracht: een geweigerde reden blijft staan en je gaat pas weg als het
   assert.deepEqual([s.waarde(veld), gestuurd('terugsturen').reden, paden], ['', 'Het logo ontbreekt nog', []])
   await s.klik('Archiveren')
   assert.deepEqual(paden, ['/admin/werkopdrachten'])
+})
+
+test('werkopdracht: een geweigerde link of fase staat er weer, een bewaarde maakt het veld leeg', async () => {
+  const velden = ['Plak een link: YouTube, Drive, WeTransfer, Figma …', 'Titel (mag leeg)', 'Nieuwe fase, bv. Concept, Uitwerking, Oplevering', 'Deadline van de fase']
+  const [LINK, TITEL, FASE, DEADLINE] = velden
+  const wo = { id: 'o', titel: 'Video', status: 'bezig', prioriteit: 'normaal', briefing: null, briefing_json: null, doel: null, deliverables: null, werkwijze: null, start_op: null, deadline_op: null, geschatte_uren: null, interne_notitie: null, aangemaakt_door: null, opgeleverd_op: null, opgeleverd_door: null, oplever_notitie: null, afgerond_op: null, verwijderd_op: null, links: [] }
+  let weiger = true
+  server.antwoord = (v) => (v.body && weiger ? new Error('Even niet bereikbaar.') : { wo, klant: null, project: null, contract: null, mensen: [], fases: [], taken: [], bestanden: [], uren: [], events: [], medewerkers: [], updates: [] })
+  const s = await open(h(Detail, { id: 'o', magAanpassen: true }))
+  await s.typ(LINK, 'https://voorbeeld.test/map')
+  await s.typ(TITEL, 'Ruwe beelden')
+  await s.klik('Link')
+  await s.typ(FASE, 'Montage')
+  await s.typ(DEADLINE, '2027-01-15')
+  await s.enter(FASE)
+  assert.deepEqual([velden.map(s.waarde), meldingen], [['https://voorbeeld.test/map', 'Ruwe beelden', 'Montage', '2027-01-15'], Array(2).fill('fout: Even niet bereikbaar.')])
+  weiger = false
+  await s.enter(TITEL)
+  await s.enter(FASE)
+  assert.deepEqual(velden.map(s.waarde), ['', '', '', ''])
+  assert.deepEqual(gestuurd('links').links, [{ url: 'https://voorbeeld.test/map', titel: 'Ruwe beelden' }])
+  assert.deepEqual([gestuurd('fase').naam, gestuurd('fase').deadline], ['Montage', '2027-01-15'])
+})
+
+test('werkopdracht: wat je al typt terwijl de vorige fase nog bewaart, blijft staan en krijgt haar deadline niet', async () => {
+  const [FASE, DEADLINE] = ['Nieuwe fase, bv. Concept, Uitwerking, Oplevering', 'Deadline van de fase']
+  let antwoord: (x: unknown) => void = niets
+  server.antwoord = () => new Promise((klaar) => { antwoord = klaar })
+  const s = await open(h(Fases, { woId: 'o', api: { post: (b: any) => fetch('/x', { method: 'POST', body: JSON.stringify(b) }).then((r) => { if (!r.ok) throw new Error('Mislukt') }) } as any, fases: [], taken: [], team: true, onVeranderd: niets }))
+  await s.typ(FASE, 'Montage')
+  await s.typ(DEADLINE, '2027-01-15')
+  await s.enter(FASE)
+  assert.deepEqual([FASE, DEADLINE].map(s.waarde), ['', ''])
+  await s.typ(FASE, 'Oplevering')
+  antwoord(new Error('Even niet bereikbaar.'))
+  await s.rust()
+  assert.deepEqual([FASE, DEADLINE].map(s.waarde), ['Oplevering', ''])
+})
+
+test('onboarding: een geweigerde stap staat er weer, een bewaarde maakt het veld leeg', async () => {
+  let weiger = true
+  server.antwoord = (v) => (v.body && weiger ? new Error('Even niet bereikbaar.') : { stappen: [], sjablonen: [] })
+  const s = await open(h(OnboardingVenster, { m: { id: 'm', voornaam: 'Test' } as any, onSluit: niets, onVeranderd: niets }))
+  await s.typ('Stap toevoegen', 'Sleutel geven')
+  await s.enter('Stap toevoegen')
+  assert.deepEqual([s.waarde('Stap toevoegen'), meldingen], ['Sleutel geven', ['fout: Even niet bereikbaar.']])
+  weiger = false
+  await s.enter('Stap toevoegen')
+  assert.deepEqual([s.waarde('Stap toevoegen'), gestuurd('erbij').titel], ['', 'Sleutel geven'])
 })

@@ -25,6 +25,7 @@ const nep: Record<string, unknown> = {
 }
 M._load = function (req: string, ...rest: unknown[]) { return req in nep ? nep[req] : origineel.call(this, req, ...rest) }
 const server = require('../lib/ritme/server') as typeof import('../lib/ritme/server')
+const levering = require('../lib/ngs/levering-server') as typeof import('../lib/ngs/levering-server')
 
 const vandaag = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
 const MAAND = vandaag.slice(0, 7)
@@ -62,6 +63,27 @@ test('scorecard: zonder datum op de maand geldt de factuurdag van de reeks', asy
   const w = weken.findIndex((x) => `${vorige}-15` >= x.van && `${vorige}-15` <= x.tot)
   const rij = (await server.scorecard(nepDatabank(t))).rijen.find((r) => r.key === 'gefactureerd')!
   assert.deepEqual(rij.waarden, weken.map((_, i) => (i === w ? 979 : 0)))
+})
+
+// ── Gefactureerd bij Cijfers van NextGenSolutions ────────────────────────────
+
+test('Cijfers van NextGenSolutions: een maand Care zonder eigen factuur telt mee, in haar eigen maand', async () => {
+  const sol = { bedrijf: 'nextgensolutions' }
+  const t = {
+    invoices: [factuur('f1', { ...sol, amount_excl: 450, invoice_date: '2026-10-05' }), factuur('open', { ...sol, amount_excl: 200, invoice_date: '2026-12-31', status: 'te_versturen' }), factuur('eigen', { ...sol, amount_excl: 149, invoice_date: '2026-12-31' }), factuur('media')],
+    recurring_invoices: [reeks('care', { ...sol, amount_excl: 149, start_month: '2026-10', end_month: null }), reeks('media', { start_month: '2026-10' })],
+    recurring_invoice_months: [
+      maand('care', '2026-10'), maand('care', '2026-11', { billing_date: '2026-11-30' }),
+      maand('care', '2026-12', { invoice_id: 'eigen' }), // telt via haar factuur
+      maand('care', '2027-01', { status: 'te_versturen' }), maand('media', '2026-10'),
+    ],
+  }
+  const rijen = await levering.gefactureerdSolutions(nepDatabank(t) as never)
+  const som = (verstuurd: boolean, m = '') => rijen.filter((r) => r.verstuurd === verstuurd && r.maand.startsWith(m)).reduce((s, r) => s + r.bedrag, 0)
+  assert.deepEqual([som(true), som(true, '2026-10'), som(true, '2026-11'), som(true, '2026-12'), som(false)], [450 + 3 * 149, 599, 149, 149, 200])
+  // Zijn de maanden niet te lezen, dan blijven de facturen staan.
+  const zonder = await levering.gefactureerdSolutions(nepDatabank(t, { fout: (tabel) => tabel === 'recurring_invoice_months' && 'timeout' }) as never)
+  assert.equal(zonder.length, 3)
 })
 
 // ── Werkvoorraad ─────────────────────────────────────────────────────────────

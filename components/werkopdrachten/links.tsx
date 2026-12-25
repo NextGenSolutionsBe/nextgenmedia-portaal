@@ -54,22 +54,21 @@ export function LinkLijst({ links, onWeg, compact }: { links: Link[]; onWeg?: (u
   )
 }
 
-/** Een link toevoegen: plak het adres, een titel mag. */
-export function LinkInvoer({ onToevoegen, bezig }: { onToevoegen: (l: Link) => void; bezig?: boolean }) {
-  const [url, setUrl] = useState('')
-  const [titel, setTitel] = useState('')
-  const geldig = leesUrl(url)
-  const voegToe = () => {
-    if (!geldig) return
-    onToevoegen({ url: geldig, titel: titel.trim() || null })
-    setUrl(''); setTitel('')
+/** Een link toevoegen: plak het adres, een titel mag. Geeft onToevoegen false (geweigerd), dan staat er weer wat er getypt was. */
+export function LinkInvoer({ onToevoegen, bezig }: { onToevoegen: (l: Link) => void | Promise<boolean>; bezig?: boolean }) {
+  const [v, setV] = useState({ url: '', titel: '' })
+  const geldig = leesUrl(v.url)
+  const voegToe = async () => {
+    if (!geldig || bezig) return
+    setV({ url: '', titel: '' })
+    if (await onToevoegen({ url: geldig, titel: v.titel.trim() || null }) === false) setV((x) => (x.url || x.titel ? x : v))
   }
   return (
     <div className="flex flex-col sm:flex-row gap-2">
-      <input className="input-base !py-1.5 text-sm flex-1" placeholder="Plak een link: YouTube, Drive, WeTransfer, Figma …" value={url} inputMode="url"
-        onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); voegToe() } }} />
-      <input className="input-base !py-1.5 text-sm sm:w-48" placeholder="Titel (mag leeg)" value={titel} maxLength={120}
-        onChange={(e) => setTitel(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); voegToe() } }} />
+      <input className="input-base !py-1.5 text-sm flex-1" placeholder="Plak een link: YouTube, Drive, WeTransfer, Figma …" value={v.url} inputMode="url"
+        onChange={(e) => setV({ ...v, url: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); voegToe() } }} />
+      <input className="input-base !py-1.5 text-sm sm:w-48" placeholder="Titel (mag leeg)" value={v.titel} maxLength={120}
+        onChange={(e) => setV({ ...v, titel: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); voegToe() } }} />
       <button type="button" className="btn-secondary !py-1.5 text-sm" disabled={!geldig || bezig} onClick={voegToe}><Plus className="h-4 w-4" />Link</button>
     </div>
   )

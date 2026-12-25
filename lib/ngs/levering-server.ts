@@ -1,6 +1,7 @@
 import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { controleerReeks } from '@/lib/agenda/reeksen'
+import { gefactureerdeMaanden, laadMaandreeksen } from '@/lib/ritme/maandreeksen'
 import {
   netteBriefing, briefingOntbreekt, controleerStory, nieuweDod, netteDod, waaromNietKlaar, briefingUitRapport, vulLegeBriefing,
   waaromNietNaar, isProjectFase, leesProjectFase, isStoryStatus, projectFaseLabel, storyStatusLabel, actiepuntenUit,
@@ -440,13 +441,21 @@ export async function leveringMeldingen(admin: Admin): Promise<{ id: string; tit
   return uit
 }
 
-/** Wat er voor NextGenSolutions gefactureerd is (facturen met bedrijf Solutions, niet geannuleerd): datum + bedrag excl. btw. */
+/**
+ * Wat er voor NextGenSolutions gefactureerd is: maand + bedrag excl. btw. De facturen met bedrijf Solutions
+ * (niet geannuleerd) en de vertrokken maanden van een maandreeks zonder eigen factuur (bv. Care).
+ */
 export async function gefactureerdSolutions(admin: Admin): Promise<{ maand: string; bedrag: number; verstuurd: boolean }[]> {
-  const { data, error } = await admin.from('invoices').select('invoice_date, invoice_month, amount_excl, status, cancelled_at').eq('bedrijf', 'nextgensolutions').is('cancelled_at', null).limit(5000)
+  const [{ data, error }, { reeksen, maanden }] = await Promise.all([
+    admin.from('invoices').select('invoice_date, invoice_month, amount_excl, status, cancelled_at').eq('bedrijf', 'nextgensolutions').is('cancelled_at', null).limit(5000),
+    laadMaandreeksen(admin),
+  ])
   if (error) return []
-  return ((data ?? []) as { invoice_date: string | null; invoice_month: string | null; amount_excl: number | null; status: string }[])
-    .map((r) => ({ maand: String(r.invoice_date ?? r.invoice_month ?? '').slice(0, 7), bedrag: Number(r.amount_excl ?? 0), verstuurd: r.status === 'verstuurd' || r.status === 'betaald' }))
-    .filter((r) => /^\d{4}-\d{2}$/.test(r.maand))
+  return [
+    ...((data ?? []) as { invoice_date: string | null; invoice_month: string | null; amount_excl: number | null; status: string }[])
+      .map((r) => ({ maand: String(r.invoice_date ?? r.invoice_month ?? '').slice(0, 7), bedrag: Number(r.amount_excl ?? 0), verstuurd: r.status === 'verstuurd' || r.status === 'betaald' })),
+    ...gefactureerdeMaanden(reeksen, maanden).filter((m) => m.bedrijf === 'nextgensolutions').map((m) => ({ maand: m.invoice_date.slice(0, 7), bedrag: m.amount_excl, verstuurd: true })),
+  ].filter((r) => /^\d{4}-\d{2}$/.test(r.maand))
 }
 
 

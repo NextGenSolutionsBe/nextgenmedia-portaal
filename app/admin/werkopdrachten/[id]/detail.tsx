@@ -112,7 +112,7 @@ export function Detail({ id, magAanpassen }: { id: string; magAanpassen: boolean
               <div className="space-y-2">
                 <div className="label-mono text-[11px] text-gray-500">Links</div>
                 <LinkLijst links={wo.links ?? []} onWeg={mag ? (url) => void doe('links', { links: (wo.links ?? []).filter((l) => l.url !== url) }) : undefined} />
-                {mag && <LinkInvoer bezig={bezig === 'links'} onToevoegen={(l) => void doe('links', { links: [...(wo.links ?? []), l] }, 'Link toegevoegd.')} />}
+                {mag && <LinkInvoer bezig={bezig === 'links'} onToevoegen={(l) => doe('links', { links: [...(wo.links ?? []), l] }, 'Link toegevoegd.')} />}
               </div>
             )}
           </section>

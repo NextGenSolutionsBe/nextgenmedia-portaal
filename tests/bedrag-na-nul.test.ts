@@ -18,6 +18,11 @@ test('getal na een 0', () => {
   assert.equal(leesGetal('0,125'), 0.125)
 })
 
+test('een 0 voor een ander cijfer telt niet: zo typ je achter een ingevulde 0', () => {
+  for (const [t, n] of [['01.250', 1250], ['012.500', 12_500], ['0100.000', 100_000], ['001.250', 1250], ['-01.250', -1250], ['€ 01.250', 1250], ['01.250,50', 1250.5], ['086,88', 86.88], ['05.5', 5.5]] as const) assert.equal(leesGetal(t), n, t)
+  for (const [t, n] of [['0', 0], ['00', 0], ['0.125', 0.125], ['0,125', 0.125], ['00,5', 0.5], ['0.0', 0]] as const) assert.equal(leesGetal(t), n, t)
+})
+
 test('duizendtallen blijven zoals ze waren', () => {
   for (const [t, n] of [['1.250', 1250], ['12.500.000', 12_500_000], ['1.250,50', 1250.5], ['100.000', 100_000]] as const) {
     assert.equal(leesGetal(t), n)
