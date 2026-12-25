@@ -57,7 +57,7 @@ export function MetricoolBlok({ itemId, itemStatus }: { itemId: string; itemStat
           {probleem && !!concepten?.length && <button type="button" onClick={() => setKiezen((x) => !x)} className="btn-secondary !py-1 !text-xs">Zelf kiezen</button>}
         </span>
       </div>
-      {stand?.metricool_fout && !ok && <p>{stand.metricool_fout}</p>}
+      {stand?.metricool_fout && <p>{stand.metricool_fout}</p>}
       {kiezen && concepten && (
         <ul className="space-y-1.5">
           {concepten.map((c) => (

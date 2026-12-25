@@ -24,5 +24,5 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: true, skipped: true, reason: `niet 08:00 in Brussel (nu ${hour}u)` })
   }
   const res = await sendMetricoolDailyDigest()
-  return NextResponse.json(res)
+  return NextResponse.json(res, { status: res.ok ? 200 : 502 })
 }

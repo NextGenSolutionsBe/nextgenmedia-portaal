@@ -31,7 +31,8 @@ export async function GET(req: NextRequest) {
     const start = sp.get('start') || new Date(today.getFullYear(), today.getMonth(), 1).toISOString().slice(0, 10)
     const end = sp.get('end') || new Date(today.getFullYear(), today.getMonth() + 1, 0).toISOString().slice(0, 10)
 
-    const list = await listScheduledPosts(client.metricool_blog_id, start, end)
+    const list = await listScheduledPosts(client.metricool_blog_id, start, end).catch((e) => { console.error('[portal:metricool]', e); return null })
+    if (!list) return NextResponse.json({ error: 'De planning is even niet beschikbaar.' }, { status: 502 })
     const posts = list.map((p) => ({ ...p, clientId: client.id, clientName: client.company_name }))
     return NextResponse.json({ configured: true, linked: true, count: posts.length, posts })
   } catch (err) {

@@ -45,6 +45,16 @@ export async function POST(req: NextRequest) {
       if (controle) return NextResponse.json(controle.body, { status: controle.status })
     }
 
+    // Meteen goedkeuren of inplannen vanaf een concept zet de post in Metricool klaar zonder dat iemand ze zag:
+    // ook dan de eerste keren nakijken. Wat al bij de klant lag, is nagekeken.
+    if ((status === 'approved' || status === 'scheduled') && data?.role !== 'admin') {
+      const { data: oud } = await admin.from('social_content_items').select('status').eq('id', String(id ?? '')).maybeSingle()
+      if (oud && ['draft', 'changes_requested'].includes(oud.status)) {
+        const controle = await contentControle(admin, user.id, String(id ?? ''))
+        if (controle) return NextResponse.json(controle.body, { status: controle.status })
+      }
+    }
+
     // Een mens kiest de status: het label "geen reactie" hoort er dan niet meer bij.
     const patch: Record<string, unknown> = { status, stil_goedgekeurd_op: null }
     if (status === 'published') patch.published_at = new Date().toISOString()
