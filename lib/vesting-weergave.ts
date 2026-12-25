@@ -28,7 +28,7 @@ export type ContractWeergave = {
   maandbedrag: number | null
   duur: number | null
   totaal: number | null
-  kostLijnen: { id: string; soort: KostSoort; omschrijving: string | null; bedrag: number; verantwoording: string | null; bewijs: { pad: string; naam: string } | null }[]
+  kostLijnen: { id: string; soort: KostSoort; omschrijving: string | null; bedrag: number; verantwoording: string | null; bewijs: { pad: string; naam: string } | null; updated_at: string | null }[]
   /** Directe kosten op de facturen van het contract (afgeleid), als die er zijn. */
   kostenFacturen: number | null
   kostenAftrek: number

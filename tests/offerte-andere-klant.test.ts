@@ -82,13 +82,47 @@ test('een offerte die bewust op de kaart van iemand anders hangt, blijft daar; o
   }
 })
 
-test('is de kaart even niet te lezen, dan is er niets bewaard', async () => {
-  db.leesfout = (t) => (t === 'opdrachten' ? { code: '57014', message: 'canceling statement due to statement timeout', status: 500 } : null)
-  await assert.rejects(wijzigOpgemaakteOfferte(admin, O1, invoer(B)))
-  assert.deepEqual([offerte(O1).client_id, kaart(K1)!.client_id], [A, A])
+test('heeft de nieuwe klant al een lopende kaart voor dit werk, dan komt de offerte daarop; de lege eigen kaart verdwijnt', async () => {
+  rijen('opdrachten').push({ id: K2, client_id: B, klant_vrij: null, titel: 'Website', status: 'open', diensten: ['webdesign'], merk: 'nextgenmedia', contract_id: null, created_at: '2026-12-01T10:00:00Z' })
+  const o = await wijzigOpgemaakteOfferte(admin, O1, invoer(B))
+  assert.deepEqual([o.opdracht_id, rijen('opdrachten').map((k) => [k.id, k.client_id])], [K2, [[K2, B]]])
+})
+
+test('heen en terug: de offerte komt weer op de kaart met de notitie, er blijft geen tweede over', async () => {
+  rijen('opdracht_notities').push({ id: 'n2', opdracht_id: K1, soort: 'notitie', tekst: 'Belt maandag terug.' })
+  await wijzigOpgemaakteOfferte(admin, O1, invoer(B))
+  const o = await wijzigOpgemaakteOfferte(admin, O1, invoer(A))
+  assert.deepEqual([o.opdracht_id, rijen('opdrachten').map((k) => [k.id, k.client_id])], [K1, [[K1, A]]])
+})
+
+test('de klant werd verwijderd en je kiest een andere: de eigen kaart krijgt die ook', async () => {
+  Object.assign(kaart(K1)!, { client_id: null }); offerte(O1).client_id = null
+  await wijzigOpgemaakteOfferte(admin, O1, invoer(B))
+  assert.deepEqual([kaart(K1)!.client_id, rijen('opdrachten').length], [B, 1])
+})
+
+test('is de kaart of iets dat eraan kan hangen even niet te lezen, dan is er niets bewaard', async () => {
+  for (const tabel of ['opdrachten', 'klant_meetings', 'cost_entries']) {
+    db.leesfout = (t) => (t === tabel ? { code: '57014', message: 'canceling statement due to statement timeout', status: 500 } : null)
+    await assert.rejects(wijzigOpgemaakteOfferte(admin, O1, invoer(B)), tabel)
+    db.leesfout = null
+    assert.deepEqual([offerte(O1).client_id, kaart(K1)!.client_id, rijen('opdrachten').length], [A, A, 1], tabel)
+  }
 })
 
 test('een ander bedrijf op het concept: de eigen kaart verhuist mee naar dat bord', async () => {
   await wijzigOpgemaakteOfferte(admin, O1, invoer(A, { merk: 'nextgensolutions' }))
   assert.deepEqual([kaart(K1)!.merk, kaart(K1)!.client_id], ['nextgensolutions', A])
+  // Zette iemand de kaart bewust bij een ander bedrijf of een andere klant, dan blijft dat zo.
+  Object.assign(kaart(K1)!, { merk: 'nextgenmedia', client_id: B })
+  await wijzigOpgemaakteOfferte(admin, O1, invoer(A, { merk: 'nextgensolutions' }))
+  assert.deepEqual([kaart(K1)!.merk, kaart(K1)!.client_id], ['nextgenmedia', B])
+})
+
+test('hangt er al een contract aan de eigen kaart, dan blijft ze bij haar bedrijf en krijgt de offerte er een van het andere', async () => {
+  kaart(K1)!.contract_id = K2
+  const o = await wijzigOpgemaakteOfferte(admin, O1, invoer(A, { merk: 'nextgensolutions' }))
+  assert.deepEqual([kaart(K1)!.merk, kaart(K1)!.contract_id], ['nextgenmedia', K2])
+  assert.ok(o.opdracht_id !== K1)
+  assert.deepEqual([kaart(o.opdracht_id!)!.merk, kaart(o.opdracht_id!)!.client_id, rijen('opdrachten').length], ['nextgensolutions', A, 2])
 })

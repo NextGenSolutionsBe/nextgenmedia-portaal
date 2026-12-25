@@ -1,5 +1,6 @@
 import { type ClassValue, clsx } from 'clsx'
 import { twMerge } from 'tailwind-merge'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -39,8 +40,9 @@ export function formatDateShort(dateStr: string | null | undefined): string {
 
 export function daysUntil(dateStr: string | null | undefined): number | null {
   if (!dateStr) return null
-  const diff = new Date(dateStr).getTime() - Date.now()
-  return Math.ceil(diff / 86400000)
+  // In Belgische dagen: met de klok staat er het eerste uur na middernacht een dag te veel.
+  const dag = dateStr.length > 10 ? dagBrussel(new Date(dateStr)) : dateStr
+  return Math.round((Date.parse(dag) - Date.parse(dagBrussel(new Date()))) / 86400000)
 }
 
 // ── Partner finance: de 4 deal-types + geldrichting ──────────────────────────

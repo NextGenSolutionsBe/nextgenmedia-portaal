@@ -94,6 +94,8 @@ export type Moment = {
   /** Status van het gekoppelde contract (ruwe waarde), voor de regel "pas factureren na ondertekening". */
   contract_status?: string | null
   recurring_id: string | null
+  /** Eigen factuur van een maand uit een reeks: welke maand ('YYYY-MM'). */
+  reeksMaand?: string | null
   invoice_id: string | null
   wam_id: string | null
   schema: string | null

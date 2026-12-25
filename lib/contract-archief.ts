@@ -13,6 +13,7 @@ import { MANUEEL, GEEN_CERTIFICAAT } from '@/lib/contracten/manueel-getekend'
 import { passendeTekens } from '@/lib/pdf-knip'
 import { tekstWinAnsi } from '@/lib/pdf-tekst'
 import { stopBijLeesfout } from '@/lib/leesfout'
+import { isBeveiligdePdf } from '@/lib/contracten/pdf-opgeladen-server'
 import {
   referentie, contractnummer, archiefPaden, certificaatBlokken, documentBestandsnaam, meldingTekst, tijdstipBrussel,
   legalOntvangers, meldingAlVerstuurd, INTEGRITEITSZIN, STATUS_ONDERTEKEND, TIJDZONE_LABEL,
@@ -493,7 +494,8 @@ export async function combineerPdfs(contract: Uint8Array, certificaat: Uint8Arra
   uit.setTitle(titel)
   uit.setCreator('NextGen Agency')
   for (const bron of [contract, certificaat]) {
-    const doc = await PDFDocument.load(bron, { ignoreEncryption: true })
+    // De pagina's van een beveiligde PDF zouden leeg meekomen.
+    const doc = await PDFDocument.load(bron).catch((e) => { throw isBeveiligdePdf(e) ? new Error('Dit contract is een beveiligde PDF en kan niet in één bestand met het certificaat. Download beide documenten en druk ze apart af.') : e })
     const paginas = await uit.copyPages(doc, doc.getPageIndices())
     for (const p of paginas) uit.addPage(p)
   }

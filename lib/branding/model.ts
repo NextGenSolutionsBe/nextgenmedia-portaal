@@ -77,12 +77,12 @@ export function brandingSom(facturen: { id: string; amount_excl: number | string
 /**
  * Staat met de facturen van het schema heel het contract klaar? Is er nog geen contractwaarde (gewoon bij het tekenen),
  * dan telt wat de klant op de offertes aanvaardde. Is dat meer (bv. ook social media) of weten we het niet, dan nee:
- * de rest moet nog gepland worden.
+ * de rest moet nog gepland worden. Wat verrekend werd, is al gefactureerd.
  */
-export function brandingDekt(b: { facturen: Parameters<typeof brandingSom>[0]; aanvaard: number | null } | undefined, contractwaarde: number | string | null | undefined): boolean {
+export function brandingDekt(b: { facturen: Parameters<typeof brandingSom>[0]; aanvaard: number | null; verrekend?: number } | undefined, contractwaarde: number | string | null | undefined): boolean {
   if (!b?.facturen.length) return false
   const waarde = contractwaarde === null || contractwaarde === undefined || contractwaarde === '' ? b.aanvaard : Number(contractwaarde)
-  return waarde !== null && brandingSom(b.facturen) >= waarde - 0.005
+  return waarde !== null && brandingSom(b.facturen) + (b.verrekend ?? 0) >= waarde - 0.005
 }
 
 /** Een oplevering telt als goedgekeurd zodra de klant ze goedkeurde of de finale versie gedeeld is. */

@@ -69,7 +69,8 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     const { id } = await params
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: oud } = await admin.from('recurring_invoices').select('*').eq('id', id).maybeSingle()
+    const { data: oud, error: oudFout } = await admin.from('recurring_invoices').select('*').eq('id', id).maybeSingle()
+    if (oudFout) throw new Error(oudFout.message)
     if (!oud || !(await magRijZien(actor.id, 'recurring_invoices', id))) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
     const heeft = (k: string) => Object.prototype.hasOwnProperty.call(b, k)

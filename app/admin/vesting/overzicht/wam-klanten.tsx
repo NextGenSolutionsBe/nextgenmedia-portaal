@@ -1,10 +1,11 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Check, ChevronDown, ChevronRight, Circle, Loader2, Pencil, PenLine, Plus, Trash2, X } from 'lucide-react'
 import { leesGetal } from '@/lib/getal'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { FREQUENTIES } from '@/lib/vesting'
 import { maandTekst, type Vennoot } from '@/lib/vesting-akkoord'
 import type { WamWeergave } from '@/lib/vesting-weergave'
@@ -192,6 +193,7 @@ function TermijnRij({ t, uit, onVernieuw }: { t: Termijn; uit: boolean; onVernie
   const [datum, setDatum] = useState(t.factuurdatum)
   const [bedrag, setBedrag] = useState(String(t.bedrag).replace('.', ','))
   const [betaaldOp, setBetaaldOp] = useState(t.betaald_op ?? '')
+  const begin = useRef(t)
   const [bezig, setBezig] = useState<'bewaar' | 'betaald' | 'weg' | null>(null)
   const geannuleerd = t.status === 'geannuleerd'
 
@@ -204,13 +206,19 @@ function TermijnRij({ t, uit, onVernieuw }: { t: Termijn; uit: boolean; onVernie
       onVernieuw()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
   }
+  /** Altijd met wat er nu staat: de rij blijft staan terwijl de pagina ververst. */
+  const open = () => {
+    setDatum(t.factuurdatum); setBedrag(String(t.bedrag).replace('.', ',')); setBetaaldOp(t.betaald_op ?? '')
+    begin.current = t
+    setBewerk(true)
+  }
   const bewaar = () => {
-    const x = leesGetal(bedrag)
+    const x = leesGetal(bedrag), b = begin.current
     if (!/^\d{4}-\d{2}-\d{2}$/.test(datum)) { toast.error('Kies de datum.'); return }
     if (x === null || x <= 0) { toast.error('Vul het bedrag in (excl. btw).'); return }
     const body: Record<string, unknown> = {}
-    if (!t.heeftFactuur) { body.factuurdatum = datum; body.bedrag_excl = x }
-    if (t.status === 'betaald' && /^\d{4}-\d{2}-\d{2}$/.test(betaaldOp)) body.betaald_op = betaaldOp
+    if (!t.heeftFactuur) Object.assign(body, enkelGewijzigd({ factuurdatum: datum, bedrag_excl: x }, { factuurdatum: b.factuurdatum, bedrag_excl: b.bedrag }))
+    if (t.status === 'betaald' && /^\d{4}-\d{2}-\d{2}$/.test(betaaldOp) && betaaldOp !== b.betaald_op) body.betaald_op = betaaldOp
     void patch(body, 'bewaar', 'Aangepast. Iedereen tekent opnieuw als de cijfers veranderden.')
   }
   const weg = async () => {
@@ -259,7 +267,7 @@ function TermijnRij({ t, uit, onVernieuw }: { t: Termijn; uit: boolean; onVernie
             className="btn-secondary text-[11px] h-7 w-[84px] shrink-0 justify-center px-2">
             {bezig === 'betaald' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Circle className="h-3 w-3" />}Betaald?
           </button>}
-      <button type="button" onClick={() => setBewerk(true)} aria-label="Termijn aanpassen" className="p-1.5 text-gray-400 hover:text-black shrink-0"><Pencil className="h-3.5 w-3.5" /></button>
+      <button type="button" onClick={open} aria-label="Termijn aanpassen" className="p-1.5 text-gray-400 hover:text-black shrink-0"><Pencil className="h-3.5 w-3.5" /></button>
       {t.status === 'gepland' && !t.heeftFactuur
         ? <button type="button" onClick={weg} disabled={!!bezig} aria-label="Termijn verwijderen" className="p-1.5 text-gray-400 hover:text-red-600 shrink-0">
             {bezig === 'weg' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}

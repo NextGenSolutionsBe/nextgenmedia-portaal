@@ -125,6 +125,29 @@ test('stoppen en aanpassen tellen ook als akkoord: enkel op wat je zag, en wat j
   assert.deepEqual([meldingen.splice(0), t.vennoot_terugkerend[0].eind_datum, t.vennoot_terugkerend_akkoorden.at(-1)?.inhoud_tekst], [['Gestopt. Wat al betaald is, blijft meetellen.'], VANDAAG, terugkerendTekst(t.vennoot_terugkerend[0] as any)])
 })
 
+test('een uitgave aanpassen: wat een collega intussen veranderde, blijft staan, en wat je typte ook', async () => {
+  const venster = async () => { const d = await laad(); return open(h(UitgaveVenster, { u: d.uitgaven[0], beginVennoot: null, data: d, vandaag: VANDAAG, onSluit: niets, onKlaar: klaar })) }
+  const rij = () => t.vennoot_uitgaven[0], body = { actie: 'wijzig', id: id(1), vennoot: 'bram', datum: '2026-12-20', omschrijving: 'Lunch', doel: 'Klantbezoek', bedrag: '80' }
+  const oud = await venster()
+  // Bram zet het bedrag op 80, het venster van Chiara toont nog 50.
+  assert.equal((await vraag('bram', { ...body, gezien: uitgaveTekst(rij()) })).status, 200)
+  await oud.typ('Waarvoor dient het', 'Lunch met de klant')
+  await oud.klik('Wijzigingen bewaren')
+  assert.deepEqual([meldingen.splice(0), rij().bedrag, rij().doel, oud.waarde('Waarvoor dient het')], [[`fout: ${AANGEPAST}`], 80, 'Klantbezoek', 'Lunch met de klant'])
+  // Een tabblad van vóór deze versie stuurt niet mee wat het toonde: zelfde melding.
+  assert.deepEqual([await vraag('chiara', { ...body, bedrag: '50' }), rij().bedrag], [{ status: 409, body: { error: AANGEPAST } }, 80])
+  assert.equal((await vraag('chiara', { ...body, id: id(8), gezien: uitgaveTekst(rij()) })).status, 404)
+  // Lukt het nakijken niet, dan verandert er niets.
+  storing = 'vennoot_uitgaven select'
+  assert.deepEqual([(await vraag('chiara', { ...body, bedrag: '50', gezien: uitgaveTekst(rij()) })).status, rij().bedrag], [500, 80])
+  storing = ''
+  // Na herladen gaat het zoals altijd.
+  const nieuw = await venster()
+  await nieuw.typ('Waarvoor dient het', 'Lunch met de klant')
+  await nieuw.klik('Wijzigingen bewaren')
+  assert.deepEqual([meldingen.splice(0), rij().bedrag, rij().doel], [['Uitgave aangepast.'], 80, 'Lunch met de klant'])
+})
+
 test('voorstellen: lukt je eigen akkoord even niet, dan staat het er één keer en geef je het met de knop', async () => {
   for (const [soort, tabel, body, tekst] of [
     ['extra', 'vennoot_budget_extra', { vennoten: ['bram'], maand: '2027-02', bedrag: '100', reden: 'Laptoptas privé betaald' }, extraTekst],

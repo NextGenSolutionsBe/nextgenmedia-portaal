@@ -17,6 +17,7 @@ import { laadAflettering } from '@/lib/contracten/aflettering-server'
 import { isWijzigingSoort, WIJZIGING_LABEL } from '@/lib/contracten/aflettering'
 import { logContractEvent } from '@/lib/contract-audit'
 import { maakWaardeVoorstel, voorstelVan } from '@/lib/contracten/waarde-voorstel-server'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -34,7 +35,7 @@ export const maxDuration = 60
 type Admin = { from: (t: string) => any }
 const UUID = /^[0-9a-f-]{36}$/i
 const dag = (v: unknown) => (v ? String(v).slice(0, 10) : null)
-const vandaagISO = () => new Date().toISOString().slice(0, 10)
+const vandaagISO = () => dagBrussel(new Date())
 
 export type ContractFactuurRij = {
   id: string; bron: 'invoice' | 'recurring'; invoice_date: string | null; description: string | null

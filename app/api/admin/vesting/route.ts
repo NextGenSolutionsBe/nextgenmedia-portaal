@@ -9,6 +9,7 @@ import { volgendNr, wamSchema, planTermijnSync, contractSchema, stelKoppelingenV
 import { inclFromExcl } from '@/lib/invoices'
 import { akkoordVan, laadVestingData } from '@/lib/vesting-data-server'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export const dynamic = 'force-dynamic'
 
@@ -50,7 +51,7 @@ const datum = (v: unknown): string | null => {
   return Number.isFinite(d.getTime()) ? s.slice(0, 10) : null
 }
 const ja = (v: unknown): boolean => v === true || v === 'true' || v === 'ja' || v === 1 || v === '1'
-const vandaag = () => new Date().toISOString().slice(0, 10)
+const vandaag = () => dagBrussel(new Date())
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 

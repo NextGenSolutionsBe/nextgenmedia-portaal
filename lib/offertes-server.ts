@@ -15,6 +15,7 @@ import {
   type Offerte, type Sjabloon,
 } from '@/lib/offertes'
 import { rijOfFout } from '@/lib/leesfout'
+import { tochBewaard } from '@/lib/toch-bewaard'
 import { haalBestand } from '@/lib/opslag-lezen'
 
 /**
@@ -68,6 +69,13 @@ async function pdfInGebruik(admin: Admin, pad: string): Promise<boolean> {
   return antwoorden.some(({ data }) => (data ?? []).length > 0)
 }
 
+/** Na het akkoord komt er een pagina bij deze pdf. Is ze beveiligd, dan kan dat niet: de melding voor bij het opladen, anders null. */
+async function waaromGeenAkkoord(admin: Admin, pad: string): Promise<string | null> {
+  const { PDF_BEVEILIGD, waaromNietTeTekenen } = await import('@/lib/contracten/pdf-opgeladen-server')
+  const pdf = await haalBestand(admin.storage.from(OFFERTE_BUCKET).download(pad))
+  return pdf && (await waaromNietTeTekenen(new Uint8Array(await pdf.arrayBuffer()))) === PDF_BEVEILIGD ? PDF_BEVEILIGD : null
+}
+
 // ── Sjablonen ────────────────────────────────────────────────────────────────
 
 export async function sjablonen(admin: Admin, alles = false): Promise<Sjabloon[]> {
@@ -91,8 +99,9 @@ export async function bewaarSjabloon(admin: Admin, b: Record<string, unknown>, d
   let oudPad: string | null = null
   if (b.pdf_pad !== undefined) {
     if (!geldigSjabloonPad(b.pdf_pad)) throw new OfferteFout('Laad de pdf opnieuw op.')
-    const f = await bestaat(admin, b.pdf_pad)
+    const [f, beveiligd] = await Promise.all([bestaat(admin, b.pdf_pad), waaromGeenAkkoord(admin, b.pdf_pad)])
     if (!f) throw new OfferteFout('De pdf staat (nog) niet in de opslag. Laad ze opnieuw op.')
+    if (beveiligd) throw new OfferteFout(beveiligd)
     velden.pdf_pad = b.pdf_pad; velden.pdf_naam = String(b.pdf_naam ?? '').slice(0, 160) || null; velden.bytes = f.bytes
   }
   const id = typeof b.id === 'string' ? b.id : null
@@ -170,9 +179,10 @@ export async function maakOfferte(admin: Admin, b: Record<string, unknown>, door
   } else {
     pdfPad = w.eigen_pad as string
     pdfNaam = w.eigen_naam
-    const [staatEr, bezet] = await Promise.all([bestaat(admin, pdfPad), pdfInGebruik(admin, pdfPad)])
+    const [staatEr, bezet, beveiligd] = await Promise.all([bestaat(admin, pdfPad), pdfInGebruik(admin, pdfPad), waaromGeenAkkoord(admin, pdfPad)])
     if (!staatEr) throw new OfferteFout('De pdf staat (nog) niet in de opslag. Laad ze opnieuw op.')
     if (bezet) throw new OfferteFout('Deze pdf hoort al bij een andere offerte. Laad ze opnieuw op.', 409)
+    if (beveiligd) throw new OfferteFout(beveiligd)
   }
   const { data, error } = await admin.from('offertes').insert({
     id, client_id: w.client_id, opdracht_id: w.opdracht_id, klant_naam: klantNaam, titel: w.titel, bedrag_excl: w.bedrag_excl,
@@ -325,7 +335,11 @@ export async function accepteer(admin: Admin, token: string, b: { naam: unknown;
   let { data, error } = await admin.from('offertes').update({ ...basis, voorwaarden_akkoord_op: t, privacy_akkoord_op: t, akkoord_details: details }).eq('id', o.id).eq('status', 'verstuurd').select('*')
   // Vóór de migratie: zonder de nieuwe kolommen (het akkoord staat dan in het logboek).
   if (error && /column|could not find/i.test(error.message)) ({ data, error } = await admin.from('offertes').update(basis).eq('id', o.id).eq('status', 'verstuurd').select('*'))
-  if (error) throw new Error(error.message)
+  // Viel enkel het antwoord weg, dan gaat het gewoon verder: anders komt de handtekening nooit op de pdf.
+  if (error) {
+    data = await tochBewaard(() => admin.from('offertes').select('*').eq('id', o.id).eq('geaccepteerd_op', t))
+    if (!data?.length) throw new Error(error.message)
+  }
   let na = ((data ?? [])[0] ?? null) as Offerte | null
   if (!na) {
     // Intussen veranderd: enkel als ze echt aanvaard is, zeggen we dat ook.

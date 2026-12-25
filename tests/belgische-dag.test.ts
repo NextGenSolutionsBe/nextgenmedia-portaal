@@ -18,6 +18,7 @@ const { readPeriodParams } = require('../lib/finance-data') as typeof import('..
 const { thisMonthYM } = require('../lib/invoices') as typeof import('../lib/invoices')
 const { nextReportingDate } = require('../lib/lifecycle-data') as typeof import('../lib/lifecycle-data')
 const { buildLifecycle, daysUntil } = require('../lib/lifecycle') as typeof import('../lib/lifecycle')
+const { daysUntil: dagenOpDeFiche } = require('../lib/utils') as typeof import('../lib/utils')
 
 /** De klok op één moment, zoals de server hem ziet. */
 const op = <T,>(moment: string, doe: () => T): T => {
@@ -55,7 +56,11 @@ test('een halfuur na middernacht op 1 januari is het 2027, ook op de server', ()
 })
 
 test('dagen tot een einddatum: hele dagen, ook in de namiddag', () => {
-  for (const uur of ['08:00', '14:30', '22:30']) op(`2026-12-14T${uur}:00Z`, () => assert.deepEqual(['2026-12-13', '2026-12-14', '2026-12-15', '2027-01-14'].map(daysUntil), [-1, 0, 1, 31], uur))
+  for (const tel of [daysUntil, dagenOpDeFiche]) {
+    for (const uur of ['08:00', '14:30', '22:30']) op(`2026-12-14T${uur}:00Z`, () => assert.deepEqual(['2026-12-13', '2026-12-14', '2026-12-15', '2027-01-14'].map(tel), [-1, 0, 1, 31], uur))
+    // Een halfuur na middernacht in België is het al de volgende dag.
+    op('2026-12-14T23:30:00Z', () => assert.deepEqual(['2026-12-15', '2026-12-31'].map(tel), [0, 16]))
+  }
 })
 
 test('blogkalender in een Belgische browser: een blog staat op zijn eigen dag', async () => {

@@ -478,7 +478,7 @@ export async function maakOffertePdf(inv: OffertePdfInvoer): Promise<Uint8Array>
  * staat niet in deze pdf.
  */
 export async function zetAkkoordInBlok(bron: Uint8Array, a: { merk: MailMerk; naam: string; op: string; handtekening?: Uint8Array | null }): Promise<Uint8Array | null> {
-  const pdf = await PDFDocument.load(bron, { ignoreEncryption: true })
+  const pdf = await PDFDocument.load(bron)
   const plek = /akkoordblok:(\d+):([\d.]+)/.exec(pdf.getKeywords() ?? '')
   const page = plek ? pdf.getPages()[Number(plek[1])] : undefined
   if (!plek || !page) return null
@@ -503,7 +503,7 @@ export async function voegAkkoordPaginaToe(bron: Uint8Array, a: {
   const ngm = a.merk === 'nextgenmedia'
   const ngs = a.merk === 'nextgensolutions'
   const { ZWART, GRIJS, ACCENT } = kleurenVan(a.merk)
-  const pdf = await PDFDocument.load(bron, { ignoreEncryption: true })
+  const pdf = await PDFDocument.load(bron)
   const { font, vet, mono } = ngm ? await ngmFonts(pdf) : ngs ? await ngsFonts(pdf) : await merkFonts(pdf)
   const p = pdf.addPage([A4.w, A4.h])
   const t = (s: string, x: number, y: number, size = 10, f: PDFFont = font, kleur: RGB = ZWART) => p.drawText(veilig(s), { x, y, size, font: f, color: kleur })

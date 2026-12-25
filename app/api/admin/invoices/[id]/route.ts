@@ -12,7 +12,7 @@ import { factuurAnders, normaliseerRegels, berekenTotalen, regelUitBedrag, regel
 import { normaliseerVerzendstatus, afgeleideBetaalstatus, magInhoudBewerken, magNaar, redenVerplicht, type Verzendstatus, type Betaalstatus } from '@/lib/facturen/status'
 import { vandaagBrussel } from '@/lib/facturatie/planner-model'
 import { isFactuurType } from '@/lib/facturatie/item-model'
-import { verwijderFactuur } from '@/lib/facturen/verwijder'
+import { verwijderFactuur, VerwijderFout } from '@/lib/facturen/verwijder'
 import { nummerAlGebruikt, nummerVanVertrek, vertrekSleutels } from '@/lib/facturatie/factuurnummer-server'
 import { alMetNummer, alVertrokken } from '@/lib/facturen/nummer-vertrokken'
 import { auditElders } from '@/lib/ngs/facturatie-server'
@@ -298,6 +298,7 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
  * wijzigingshistoriek en kostenlijnen gaan mee (cascade); een opdracht, een
  * WAM-termijn of een recurring-maand die naar deze factuur wees, wordt enkel
  * losgekoppeld. Het logboek houdt bij wie wat wanneer wiste.
+ * ?gezien= is de status die het venster toonde: intussen gefactureerd = eerst herladen.
  */
 async function deleteHandler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -309,10 +310,10 @@ async function deleteHandler(req: NextRequest, { params }: { params: Promise<{ i
     const inv = rijOfFout(await admin.from('invoices').select('id').eq('id', id).maybeSingle())
     if (!inv || !(await magRijZien(actor.userId, 'invoices', id))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const meta = requestMeta(req)
-    const { losgemaakt } = await verwijderFactuur(admin, id, { userId: actor.userId, email: actor.email ?? null }, meta)
+    const { losgemaakt } = await verwijderFactuur(admin, id, { userId: actor.userId, email: actor.email ?? null }, meta, req.nextUrl.searchParams.get('gezien'))
     return NextResponse.json({ ok: true, losgemaakt })
   } catch (err) {
-    return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
+    return NextResponse.json({ error: safeMessage(err) }, { status: err instanceof VerwijderFout ? err.status : 400 })
   }
 }
 

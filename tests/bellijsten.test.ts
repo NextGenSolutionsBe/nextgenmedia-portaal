@@ -326,6 +326,13 @@ test('klantwaarde over de hele looptijd: facturen en maandreeksen, geen WAM of s
   assert.equal(w.totaal, 2500)
 })
 
+test('klantwaarde: een geannuleerde maand telt niet, en van een reeks zonder getekend contract enkel wat al vertrok', () => {
+  const reeks = { id: 'R', client_id: 'K', start_month: '2027-01', end_month: '2027-04', amount_excl: 100, active: true, deleted_at: null }
+  const maand = (month: string, status: string) => ({ recurring_id: 'R', month, status, amount_excl: 100, invoice_id: null, verwijderd_op: null })
+  const waarde = (wacht: boolean) => lifetimeWaarden({ facturen: [], reeksen: [{ ...reeks, wacht }], maanden: [maand('2027-01', 'betaald'), maand('2027-02', 'geannuleerd'), maand('2027-03', 'te_versturen')], huidigeMaand: '2027-02' }).get('K')
+  assert.deepEqual([waarde(false), waarde(true)], [{ gefactureerd: 100, teFactureren: 200, totaal: 300 }, { gefactureerd: 100, teFactureren: 0, totaal: 100 }])
+})
+
 test('geclosed via cold calling: wie zette de afspraak, wie closte', () => {
   const leads = new Map([['a', sl({ id: 'a', opdracht_id: 'k1' })], ['b', sl({ id: 'b', opdracht_id: 'k2' })]])
   const kaarten = new Map([

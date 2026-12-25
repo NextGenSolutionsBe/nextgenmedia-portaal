@@ -31,6 +31,7 @@ const NEP: Record<string, unknown> = {
     createClient: async () => ({ auth: { getUser: async () => ({ data: { user: { id: 'u', email } } }) }, from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { role: 'admin' } }) }) }) }) }),
     insertResilient: (a: any, tabel: string, rij: Rij) => a.from(tabel).insert(rij).select('id').single(),
   },
+  '@/lib/bedrijven/afscherming-server': { magRijZien: async () => true, magKlantKoppelen: async () => true, vastVoor: async () => null },
   '@/lib/instellingen/laden': { magIk: async () => ({ userId: 'u', email, isAdmin: true }) },
   '@/lib/contract-audit': { logContractEvent: async () => undefined },
   '@/lib/contract-archief': { ARCHIEF_BUCKET: 'archief', laatsteArchief: async () => null, naOndertekening: async () => null, archiveerContract: async (_a: unknown, id: string) => { gearchiveerd.push(id); return { versie: 1 } } },
@@ -110,6 +111,37 @@ test('velden en zones van een getekend contract: is de status niet te lezen, dan
     assert.equal((await roep(`contracts/[id]/${pad}`, 'PATCH', body)).status, 409, pad)
     assert.deepEqual([db.tabellen.contracts[0].detected_fields, db.tabellen.contracts[0].sig_page], [[], 3])
   }
+})
+
+test('een contract dat even niet te lezen is, heet nooit "niet gevonden"', async () => {
+  begin({ status: 'signed' })
+  const zonder = JSON.stringify(db.tabellen.contracts)
+  for (const action of ['regenerate_token', 'looptijd_datums', 'gegevens', 'contract_type', 'manueel_getekend', 'bestelbon', 'manueel_getekend_ongedaan', 'send', 'cancel', 'heropenen']) {
+    mis('contracts.select')
+    const r = await contract({ action, title: 'Nieuw', start_date: '2027-01-01', bestelbon_nummer: 'B-1', contract_type: 'Website' })
+    assert.ok(r.status === 400 && !/niet gevonden/i.test(r.body.error ?? ''), `${action}: ${r.status} ${r.body.error}`)
+    assert.equal(JSON.stringify(db.tabellen.contracts), zonder, action)
+  }
+})
+
+test('een contract krijgt een andere klant: de kaart en het project volgen, een bewust andere klant en facturen niet', async () => {
+  const [NIEUW, EIND] = [uuid(3), uuid(4)]
+  const rest = () => ({
+    clients: [{ id: KLANT, company_name: 'Bakkerij' }, { id: NIEUW, company_name: 'Garage' }, { id: EIND, company_name: 'Eindklant' }],
+    opdrachten: [{ id: uuid(50), contract_id: CID, client_id: KLANT, klant_vrij: null }, { id: uuid(51), contract_id: uuid(9), client_id: KLANT, klant_vrij: null }],
+    uitvoering_kaarten: [{ id: uuid(60), opdracht_id: uuid(50), contract_id: null, client_id: null }, { id: uuid(61), opdracht_id: null, contract_id: CID, client_id: EIND }, { id: uuid(62), opdracht_id: uuid(51), contract_id: null, client_id: KLANT }],
+    invoices: [{ id: uuid(70), contract_id: CID, client_id: KLANT, status: 'te_versturen' }],
+  })
+  const klanten = (t: string) => db.tabellen[t].map((r) => r.client_id)
+  begin({}, rest())
+  assert.equal((await contract({ action: 'gegevens', client_id: NIEUW })).status, 200)
+  assert.deepEqual([db.tabellen.contracts[0].client_id, klanten('opdrachten'), klanten('uitvoering_kaarten'), klanten('invoices')], [NIEUW, [NIEUW, KLANT], [NIEUW, EIND, KLANT], [KLANT]])
+
+  // Volgt de kaart niet, dan zegt de app dat.
+  begin({}, rest())
+  mis('opdrachten.update')
+  const r = await contract({ action: 'gegevens', client_id: NIEUW })
+  assert.deepEqual([r.status, /volgde niet/.test(r.body.error)], [500, true])
 })
 
 test('pdf vervangen: een telling die mislukt is geen "nog niet getekend"', async () => {

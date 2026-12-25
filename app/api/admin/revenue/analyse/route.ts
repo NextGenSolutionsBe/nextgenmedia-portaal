@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
+import { zonderWachtend } from '@/lib/facturen/wacht-op-contract'
 import { safeMessage } from '@/lib/api-error'
 import { bouwFeiten, verwachteMrr, type RuweFactuur, type RuweMaand, type RuweReeks, type RuweRegel } from '@/lib/omzet/analyse'
 import { isDienst } from '@/lib/omzet/diensten'
@@ -39,7 +40,7 @@ export async function GET() {
     if (!(await magIk('finance', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang tot de omzetrapportage.' }, { status: 403 })
     const admin = createAdminSupabaseClient() as unknown as Admin
     const [facturen, reeksen, maanden, klanten] = await Promise.all([
-      alles<RuweFactuur>(() => admin.from('invoices').select('id, client_id, invoice_date, description, status, amount_excl, amount_incl, service_slug, kind, source, factuur_type, terugkerende_omzet, betaalstatus, betaald_bedrag, betaald_op, credited_at, extern_factuurnummer, reference, bedrijf').order('invoice_date').order('id')),
+      alles<RuweFactuur & { contract_id: string | null; voorstel_sleutel: string | null }>(() => admin.from('invoices').select('id, client_id, invoice_date, description, status, amount_excl, amount_incl, service_slug, kind, source, factuur_type, terugkerende_omzet, betaalstatus, betaald_bedrag, betaald_op, credited_at, extern_factuurnummer, reference, bedrijf, contract_id, voorstel_sleutel').order('invoice_date').order('id')),
       alles<RuweReeks>(() => admin.from('recurring_invoices').select('id, client_id, description, amount_excl, service_slug, start_month, end_month, active, deleted_at, bedrijf').order('id')),
       alles<RuweMaand>(() => admin.from('recurring_invoice_months').select('*').order('id')),
       alles<{ id: string; company_name: string }>(() => admin.from('clients').select('id, company_name').order('id')),
@@ -51,7 +52,7 @@ export async function GET() {
     const feiten = bouwFeiten(facturen, regels, reeksen, maanden)
     const nuMaand = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7)
     // Nog niet uitgereikt (Te factureren): enkel ter info, telt nooit als omzet.
-    const gepland = facturen.filter((f) => String(f.status) === 'te_versturen' && !String(f.kind ?? '').startsWith('setter') && f.kind !== 'wam').length
+    const gepland = (await zonderWachtend(admin, facturen.filter((f) => String(f.status) === 'te_versturen' && !String(f.kind ?? '').startsWith('setter') && f.kind !== 'wam'))).length
     return NextResponse.json({
       feiten, klanten: Object.fromEntries(klanten.map((k) => [k.id, k.company_name])),
       verwachteMrr: verwachteMrr(reeksen, nuMaand), nuMaand, gepland,

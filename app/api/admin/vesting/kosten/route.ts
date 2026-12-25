@@ -101,7 +101,7 @@ async function deleteMetAkkoord(req: NextRequest) {
   }
 }
 
-/** PATCH { id, soort?, omschrijving?, bedrag?, verantwoording? } — een kost achteraf aanpassen (iedereen tekent daarna opnieuw). */
+/** PATCH { id, updated_at, soort?, omschrijving?, bedrag?, verantwoording? }: een kost achteraf aanpassen (iedereen tekent daarna opnieuw). */
 async function patchMetAkkoord(req: NextRequest) {
   const actor = await requireAdmin()
   if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -112,7 +112,7 @@ async function patchMetAkkoord(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const { data: oud } = await admin.from('vesting_kosten').select('*').eq('id', id).maybeSingle()
     if (!oud) return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
-    const o = oud as { vesting_contract_id: string; soort: string; omschrijving: string | null; bedrag: number; verantwoording: string | null }
+    const o = oud as { vesting_contract_id: string; soort: string; omschrijving: string | null; bedrag: number; verantwoording: string | null; updated_at?: string | null }
     const c = controleerKostLijn({
       soort: b.soort ?? o.soort, omschrijving: b.omschrijving ?? o.omschrijving ?? '', bedrag: b.bedrag ?? o.bedrag,
       verantwoording: b.verantwoording ?? o.verantwoording ?? '',
@@ -125,8 +125,16 @@ async function patchMetAkkoord(req: NextRequest) {
       extra = bewijsKolommen(await verwerkBewijs(admin, invoer))
     }
     const voor = await lijnenVan(admin, o.vesting_contract_id)
-    const { error } = await admin.from('vesting_kosten').update({ ...c.lijn, ...extra, updated_at: new Date().toISOString() }).eq('id', id)
+    // Het venster stuurt alle velden mee: enkel bewaren als het toonde wat er nu staat (updated_at, leeg = nog nooit
+    // aangepast). Factuur toevoegen stuurt geen cijfers mee: dat kan zolang er nog geen document bij staat.
+    const metCijfers = [b.soort, b.omschrijving, b.bedrag, b.verantwoording].some((x) => x !== undefined)
+    const gezien = metCijfers ? b.updated_at : o.updated_at
+    let zet = admin.from('vesting_kosten').update({ ...c.lijn, ...extra, updated_at: new Date().toISOString() }).eq('id', id)
+    zet = typeof gezien === 'string' ? zet.eq('updated_at', gezien) : zet.is('updated_at', null)
+    if (!metCijfers) zet = zet.is('bewijs_pad', null)
+    const { data: bewaard, error } = await zet.select('id')
     if (error) throw new Error(error.message)
+    if (!(bewaard ?? []).length) return NextResponse.json({ error: 'Dit werd intussen aangepast. Herlaad de pagina.' }, { status: 409 })
     const { som, waarschuwing } = await zetSom(admin, o.vesting_contract_id, voor.map((x) => (x.id === id ? { id, bedrag: c.lijn.bedrag } : x)))
     const meta = requestMeta(req)
     await logAudit({

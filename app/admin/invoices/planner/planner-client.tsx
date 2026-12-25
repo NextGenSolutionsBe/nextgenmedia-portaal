@@ -259,7 +259,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
     setData((d) => (d ? { ...d, momenten: d.momenten.filter((x) => !weg(x)) } : d))
     setTeVerwijderen(null)
     try {
-      const r = await fetch('/api/admin/invoices/planner', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'verwijder', id: m.id, bereik }) })
+      const r = await fetch('/api/admin/invoices/planner', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'verwijder', id: m.id, bereik, gezien: m.status }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Verwijderen mislukt')
       toast.success(bereik === 'toekomst' ? 'Item en toekomstige herhalingen verwijderd.' : 'Facturatie-item verwijderd.')
       for (const w of (j.waarschuwingen ?? []) as string[]) toast.info(w)

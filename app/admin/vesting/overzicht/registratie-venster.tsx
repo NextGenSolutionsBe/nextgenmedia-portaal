@@ -89,6 +89,8 @@ export function RegistratieForm({ soort, r, onKlaar, onAnnuleer }: { soort: Regi
   const [datum, setDatum] = useState(r?.datum ?? vandaag())
   const [verantwoording, setVerantwoording] = useState(r?.verantwoording ?? '')
   const [referentie, setReferentie] = useState(r?.referentie ?? '')
+  // Van wanneer deze velden zijn, ook als de pagina intussen ververst.
+  const [gezien] = useState(r?.updated_at ?? null)
   const [bewijs, setBewijs] = useState<BewijsWaarde>(null)
   const [bezig, setBezig] = useState(false)
   const b = leesGetal(bedrag)
@@ -108,7 +110,7 @@ export function RegistratieForm({ soort, r, onKlaar, onAnnuleer }: { soort: Regi
     try {
       const velden = { omschrijving: omschrijving.trim(), bedrag: b, datum, verantwoording: verantwoording.trim(), referentie: referentie.trim() || null, ...(bewijs ? { bewijs } : {}) }
       const j = r
-        ? await api('/api/admin/vesting/registraties', { method: 'PATCH', body: JSON.stringify({ id: r.id, ...velden }) })
+        ? await api('/api/admin/vesting/registraties', { method: 'PATCH', body: JSON.stringify({ id: r.id, updated_at: gezien, ...velden }) })
         : await api('/api/admin/vesting/registraties', { method: 'POST', body: JSON.stringify({ soort, ...velden }) })
       toast.success(r ? 'Aangepast. Iedereen tekent opnieuw.' : `${SOORT_TEKST[soort].titel} geregistreerd${bewijs ? '' : '. De factuur voeg je later toe'}.`)
       onKlaar(r ? r.id : typeof j.id === 'string' ? j.id : null)

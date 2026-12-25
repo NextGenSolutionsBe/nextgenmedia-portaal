@@ -15,6 +15,7 @@ import { klantWorkflow, type KlantWorkflow } from './audit'
 import { laadRapport } from './audit-server'
 import { controleerBuitenApp, controleerKeuze, gekozenTotaal, rapportMail, rapportStand, viaLabel, type RapportStand } from './verkoop-v3'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { tochBewaard } from '@/lib/toch-bewaard'
 import { haalBestand } from '@/lib/opslag-lezen'
 
 /**
@@ -191,10 +192,14 @@ export async function tekenRapport(admin: Admin, token: string, b: Record<string
       : { tekst: akkoordVoorwaardenTekst(null), url: VOORWAARDEN_URL, op },
     privacy: { tekst: AKKOORD_PRIVACY_TEKST, url: `${basis()}${PRIVACY_PAD}`, versie: PRIVACY_VERSIE, op },
   }
-  const { data: gelukt, error } = await admin.from('ngs_deals').update({
+  let { data: gelukt, error } = await admin.from('ngs_deals').update({
     rapport_getekend_op: op, rapport_getekend_door: naam, rapport_getekend_via: 'app', rapport_akkoord_details: details, rapport_handtekening_pad: pad, updated_at: op,
   }).eq('id', r.deal.id).is('rapport_getekend_op', null).eq('rapport_afgerond_op', r.deal.rapport_afgerond_op).select('id')
-  if (error) throw new RapportLinkFout(error.message, 500)
+  // Viel enkel het antwoord weg, dan gaat het gewoon verder: anders weet Levering niet welke workflows de klant nam.
+  if (error) {
+    gelukt = await tochBewaard(() => admin.from('ngs_deals').select('id').eq('id', r.deal.id).eq('rapport_handtekening_pad', pad))
+    if (!gelukt?.length) throw new RapportLinkFout(error.message, 500)
+  }
   if (!(gelukt ?? []).length) {
     await admin.storage.from(RAPPORT_BUCKET).remove([pad]).catch(() => null)
     const nog = await rapportVanToken(admin, token)

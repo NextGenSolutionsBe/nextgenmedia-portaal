@@ -12,6 +12,7 @@ import { SJABLONEN } from '@/lib/formulieren/model'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { rijenBijIds } from '@/lib/alle-rijen'
 import { bewaarMetRegels } from '@/lib/facturatie/factuur-bewaren'
+import { eigenFacturatie, uitContract } from '@/lib/facturatie/contract-facturen-server'
 import {
   brandingFacturen, brandingSleutel, feedbackVertraging, isIntakeHuisstijl, momentVanSleutel, opleveringKlaar, starttoestand, verwachteOplevering, wachtOpVan,
   type StartStap, type Vertraging, type WachtOp,
@@ -40,8 +41,8 @@ export async function leesBranding(admin: Admin): Promise<BrandingInstellingen> 
   return leesWerking((data as { value?: unknown } | null)?.value).presets.branding
 }
 
-type OfferteRij = { id: string; client_id: string | null; merk: string; status: string; inhoud: unknown; bron: string | null; offertenummer: string | null; titel: string; geaccepteerd_op: string | null; klant_naam: string | null }
-const OFFERTE_VELDEN = 'id, client_id, merk, status, inhoud, bron, offertenummer, titel, geaccepteerd_op, klant_naam'
+type OfferteRij = { id: string; client_id: string | null; opdracht_id: string | null; merk: string; status: string; inhoud: unknown; bron: string | null; offertenummer: string | null; titel: string; geaccepteerd_op: string | null; klant_naam: string | null }
+const OFFERTE_VELDEN = 'id, client_id, opdracht_id, merk, status, inhoud, bron, offertenummer, titel, geaccepteerd_op, klant_naam'
 
 /** Het brandingpakket van een offerte (pakket uit de instellingen, schema van de offerte zelf). */
 function pakketVan(o: OfferteRij, b: BrandingInstellingen): { key: BrandingKey; naam: string; bedrag: number; schema: SchemaStap[]; upgradeVan: string | null } | null {
@@ -73,9 +74,10 @@ async function invoeg(admin: Admin, rij: Record<string, unknown>): Promise<strin
 /**
  * Na het akkoord op een offerte van NextGenMedia met een brandingpakket: de
  * facturen van het betaalschema bij Te factureren. De eerste (bij de start)
- * staat meteen klaar, de rest wacht op Opleveringen.
+ * staat meteen klaar, de rest wacht op Opleveringen. Plande het contract van
+ * dit project zijn facturen al, dan komt er niets naast (`contractHeeftAl`).
  */
-export async function brandingNaAkkoord(admin: Admin, offerteId: string, door: string | null = null): Promise<{ aantal: number }> {
+export async function brandingNaAkkoord(admin: Admin, offerteId: string, door: string | null = null): Promise<{ aantal: number; contractHeeftAl?: boolean }> {
   const [offerte, b] = await Promise.all([admin.from('offertes').select(OFFERTE_VELDEN).eq('id', offerteId).maybeSingle(), leesBranding(admin)])
   const o = rijOfFout(offerte) as OfferteRij | null
   if (!o || o.status !== 'geaccepteerd' || !o.client_id) return { aantal: 0 }
@@ -85,14 +87,21 @@ export async function brandingNaAkkoord(admin: Admin, offerteId: string, door: s
   const btwRuw = Number(String(inhoud.prijs.btw ?? '21').replace(',', '.'))
   const btw = Number.isFinite(btwRuw) && btwRuw >= 0 && btwRuw <= 100 ? btwRuw : 21
   // Eén keer per offerte: een factuur die het team intussen annuleerde of samenvoegde, komt niet opnieuw bij Te factureren.
-  const [termijn, { data: al, error: alFout }, { data: bestaand, error: bestaandFout }] = await Promise.all([
+  const [termijn, { data: al, error: alFout }, { data: bestaand, error: bestaandFout }, kaart] = await Promise.all([
     // Even niet te lezen: dan de gewone 30 dagen. Dat deze facturen er niet staan, zou niemand merken.
     betaaltermijnVan(admin, 'nextgenmedia').catch(() => STANDAARD_FACTURATIE.betalingstermijn_dagen),
     admin.from('offerte_events').select('id').eq('offerte_id', o.id).eq('soort', 'branding_facturen').limit(1),
     admin.from('invoices').select('voorstel_sleutel').like('voorstel_sleutel', `branding:${o.id}:%`),
+    o.opdracht_id ? admin.from('opdrachten').select('contract_id').eq('id', o.opdracht_id).maybeSingle() : { data: null },
   ])
   if (alFout || bestaandFout) throw new Error((alFout ?? bestaandFout).message)
   if (al?.length) return { aantal: 0 }
+  // Enkel wat uit het contract zelf komt telt: een half klaargezet betaalschema wordt nog aangevuld.
+  const contractId = (rijOfFout(kaart) as { contract_id: string | null } | null)?.contract_id
+  if (contractId) {
+    const { facturen, reeksen } = await eigenFacturatie(admin, [contractId])
+    if (facturen.some(uitContract) || reeksen.length) return { aantal: 0, contractHeeftAl: true }
+  }
   // Brak een eerste keer halverwege af, dan maken we enkel wat nog ontbreekt.
   const gehad = new Set(((bestaand ?? []) as { voorstel_sleutel: string }[]).map((x) => x.voorstel_sleutel))
   const dag = vandaag()
@@ -228,8 +237,11 @@ export async function vorigeBranding(admin: Admin, clientId: string): Promise<Vo
 }
 
 export type BrandingRij = { id: string; description: string | null; amount_excl: number | string | null; status: string; gebundeld_in: string | null }
-/** `aanvaard` = wat de klant op de offertes van het project samen aanvaardde (excl. btw), null als een bedrag ontbreekt. */
-export type BrandingBijContract = { facturen: BrandingRij[]; aanvaard: number | null }
+/**
+ * `aanvaard` = wat de klant op de offertes van het project samen aanvaardde (excl. btw), null als een bedrag ontbreekt.
+ * `verrekend` = wat van de audit op een workflow verrekend werd (de facturen van een deal, dealFacturenVan).
+ */
+export type BrandingBijContract = { facturen: BrandingRij[]; aanvaard: number | null; verrekend?: number }
 
 /**
  * Per contract de facturen die de aanvaarde brandingofferte van zijn project al klaarzette (geannuleerde tellen niet,

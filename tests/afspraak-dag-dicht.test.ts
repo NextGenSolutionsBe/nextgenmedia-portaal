@@ -43,6 +43,10 @@ test('dicht, andere uren of de dag van een andere agenda', async () => {
   assert.equal((await uren()).dag.length, 16)
   rijen('sales_availability_exceptions').push(dag({ id: id(10) }), dag({ id: id(11), date: '2027-06-15', calendar_id: AGENDA }))
   assert.deepEqual(await uren(), { ...gewoon, morgen: 0 })
+  // Bij het aanvragen kijkt de app enkel dat ene moment na: dezelfde dagen tellen, ook als de eigen dag er ver buiten valt.
+  rijen('sales_availability_exceptions').at(-1)!.date = '2027-06-24'
+  const moment = Date.parse(`${DAG}T10:00:00+02:00`)
+  assert.equal((await vrijeMomenten(admin, { id: LINK, agenda_id: AGENDA } as any, { vers: true, nu: NU, van: moment, tot: moment + 1800_000 })).slots.length, 1)
 })
 
 test('zijn die dagen niet te lezen, dan toont de pagina geen momenten', async () => {

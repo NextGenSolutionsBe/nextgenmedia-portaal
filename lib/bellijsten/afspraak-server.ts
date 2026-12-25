@@ -135,7 +135,7 @@ export async function vrijeMomenten(admin: Admin, l: LinkRij, opts: { van?: numb
       persoon ? afwezigheidInBereik(admin, vanIso, totIso, { streng: true }).then((l2) => l2.filter((a) => a.personen.includes(persoon))) : Promise.resolve([]),
       admin.from('bel_afspraak_aanvragen').select('starts_at, ends_at, link_id').eq('agenda_id', agenda.id).eq('status', 'aangevraagd').lt('starts_at', totIso).gt('ends_at', vanIso),
       persoon ? admin.from('ag_beschikbaarheid').select('weekdag, van, tot').eq('persoon_id', persoon) : Promise.resolve({ data: [] }),
-      admin.from('sales_availability_exceptions').select('date, closed, start_time, end_time, calendar_id').eq('sales_client_id', agenda.sales_client_id).gte('date', vanIso.slice(0, 10)).lte('date', totIso.slice(0, 10)),
+      admin.from('sales_availability_exceptions').select('date, closed, start_time, end_time, calendar_id').eq('sales_client_id', agenda.sales_client_id),
     ])
     stopBijLeesfout(open as { error?: { message: string } | null }, besch as { error?: { message: string } | null }, dagen)
     bezet.push(...dichteUren((dagen.data ?? []) as Uitzondering[], agenda.id))
@@ -170,7 +170,7 @@ export async function vrijeMomenten(admin: Admin, l: LinkRij, opts: { van?: numb
 }
 
 type Uitzondering = { date: string; closed: boolean; start_time: string | null; end_time: string | null; calendar_id: string | null }
-/** Een dag die in Calendar dicht staat (of andere uren heeft), is dat hier ook. Eigen dagen van deze agenda gaan voor op de algemene, zoals in Calendar. */
+/** Een dag die in Calendar dicht staat (of andere uren heeft), is dat hier ook. Eigen dagen van deze agenda gaan voor op de algemene, zoals in Calendar: daarom altijd op alle dagen beslissen, niet enkel op die van het venster. */
 function dichteUren(rijen: Uitzondering[], agendaId: string): Interval[] {
   const eigen = rijen.filter((r) => r.calendar_id === agendaId)
   return (eigen.length ? eigen : rijen.filter((r) => !r.calendar_id)).flatMap((r) => {

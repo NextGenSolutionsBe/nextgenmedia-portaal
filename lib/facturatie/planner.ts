@@ -151,7 +151,7 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
       volledig: ontbrekend.length === 0, ontbrekend,
       contract_id: (i.contract_id as string | null) ?? null, contract_titel: i.contract_id ? (contractTitel.get(String(i.contract_id)) ?? null) : null,
       contract_status: cStatus,
-      recurring_id: maandLink?.recurring_id ?? null, invoice_id: String(i.id), wam_id: (i.wam_id as string | null) ?? null,
+      recurring_id: maandLink?.recurring_id ?? null, reeksMaand: maandLink?.month.slice(0, 7) ?? null, invoice_id: String(i.id), wam_id: (i.wam_id as string | null) ?? null,
       schema: maandLink ? `Maand ${maandLink.month} van een terugkerende facturatie${reeks?.deleted_at ? ' · reeks stopgezet' : ''} · eigen artikelen` : null,
       opmerking: (i.wacht_op ? `${WACHT_LABEL[i.wacht_op as WachtOp] ?? 'Wacht'}. ` : '') + ((i.note as string | null) ?? '') || null,
       extern_nr: (i.extern_factuurnummer as string | null) ?? null, klant_referentie: (i.klant_referentie as string | null) ?? null,

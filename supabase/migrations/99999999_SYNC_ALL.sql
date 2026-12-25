@@ -11614,3 +11614,8 @@ ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS cms_publiceert_op timestampt
 -- Vastgelegd bij het opladen: de klant verwijdert enkel eigen bestanden, ook als de collega die het erbij zette later weg is.
 -- Leeg = van vroeger: dan zegt de login het. Terugdraaien: supabase/terugdraaien/client-uploads-van-team.sql.
 ALTER TABLE public.client_uploads ADD COLUMN IF NOT EXISTS van_team boolean;
+
+-- ── Bellijsten: Ongedaan maken na "Geen interesse" zet ook het terugbellen terug (25 dec 2026) ──
+-- Wat er op de lead stond (dag, uur, notitie, wie, taak) op het moment van het belletje; leeg = niets.
+-- Terugdraaien: supabase/terugdraaien/belnotitie-vorige.sql.
+ALTER TABLE public.abm_notities ADD COLUMN IF NOT EXISTS vorige jsonb;

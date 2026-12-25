@@ -5,11 +5,12 @@ import { magIk } from '@/lib/instellingen/laden'
 import { vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import { controleerLijstNaam, controleerLead, isBelBedrijf, isDag, leesUur, brusselDag, isDubbelRef, type NieuweLead } from '@/lib/bellijsten/model'
 import {
   BelFout, wieBenIk, laadLijsten, laadLijst, laadLijstRij, laadLead, laadLeadVoorFocus, notitiesVan, maakLijst, wijzigLijst, verwijderLijst,
   controleerImport, importeer, nietOpgenomen, geenInteresse, terugInLijst, terugbellen, naAfspraak, afspraakAndereWeg, notitie, wijzigLead, weghalen, ongedaan,
-  geenDubbel, welDubbel, klokStand, klokStart, klokStop, archiveer,
+  geenDubbel, welDubbel, herstel, klokStand, klokStart, klokStop, archiveer,
 } from '@/lib/bellijsten/server'
 import { belMailContext, mailsVan, verstuurBelMail } from '@/lib/bellijsten/mail-server'
 import { openAanvragen, wijsAf, AfspraakFout } from '@/lib/bellijsten/afspraak-server'
@@ -200,11 +201,10 @@ export async function POST(req: NextRequest) {
     const id = String(b.id ?? '')
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldige lead.' }, { status: 400 })
     if (actie === 'herstel') {
-      const { data } = await admin.from('abm_bedrijven').select('id, lijst_id').eq('id', id).maybeSingle()
+      const data = rijOfFout<{ id: string; lijst_id: string | null; verwijderd_op: string | null; opvolgen_op: string | null; terugbel_taak_id: string | null } | null>(await admin.from('abm_bedrijven').select('id, lijst_id, verwijderd_op, opvolgen_op, terugbel_taak_id').eq('id', id).maybeSingle())
       if (!data) return NextResponse.json({ error: 'Deze lead bestaat niet.' }, { status: 404 })
-      if ((data as { lijst_id: string | null }).lijst_id) await laadLijstRij(admin, String((data as { lijst_id: string }).lijst_id), vast)
-      const { error } = await admin.from('abm_bedrijven').update({ verwijderd_op: null, updated_at: new Date().toISOString() }).eq('id', id)
-      if (error) throw new Error(error.message)
+      if (data.lijst_id) await laadLijstRij(admin, data.lijst_id, vast)
+      await herstel(admin, data)
       return NextResponse.json({ ok: true })
     }
     const lead = await laadLead(admin, id, vast)

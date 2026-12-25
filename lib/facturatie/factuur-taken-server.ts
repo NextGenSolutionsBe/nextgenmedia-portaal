@@ -6,7 +6,7 @@ import { vandaagBrussel } from './planner-model'
 import { appPersonen, kiesPersoon, maakAppTaak, notitieBijAppTaak, deadlineVan } from '@/lib/agenda/app-taken-server'
 import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
 import { alleRijen } from '@/lib/alle-rijen'
-import { BRON_PREFIX, SLOT, venster, groepeer, beslis, taakTitel, taakBeschrijving, afdrukVan, leesRef, type Bestaand, type Groep } from './factuur-taken'
+import { BRON_PREFIX, SLOT, venster, groepeer, beslis, vasteId, taakTitel, taakBeschrijving, afdrukVan, leesRef, type Bestaand, type Groep } from './factuur-taken'
 
 /**
  * Facturen → Agenda: per dag waarop iets te factureren staat één taak voor wie
@@ -69,7 +69,7 @@ export async function syncFactuurTaken(admin: Admin): Promise<{ gemaakt: number;
     werk++
     const vorige = b?.velden?.facturen?.tekst ?? ''
     const tekst = g ? taakBeschrijving(g) : vorige
-    const velden = (extra: Record<string, unknown> | null) => ({ ...(extra ?? {}), facturen: { open: g?.open.map((m) => m.id) ?? [], afdruk: g ? afdrukVan(g) : '', tekst } })
+    const velden = (extra: Record<string, unknown> | null) => ({ ...(extra ?? {}), facturen: { open: g?.open.map(vasteId) ?? [], afdruk: g ? afdrukVan(g) : '', tekst } })
 
     if (actie.soort === 'maak' && g) {
       const id = await maakAppTaak(admin, {

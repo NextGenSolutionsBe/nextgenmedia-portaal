@@ -2,6 +2,7 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 import { controleerZone } from '@/lib/contracten/tegenhandtekening'
 import type { Zone } from './model'
 import { FIELD_FONT_PT, baselineFromTopPct } from '@/lib/contract-render'
+import { rechtop } from '@/lib/pdf-rechtop'
 import { tekstWinAnsi } from '@/lib/pdf-tekst'
 
 /** Ingevulde velden die mee op dezelfde kopie komen (zelfde plek en grootte als bij de klantovereenkomsten). */
@@ -10,10 +11,10 @@ export type Invulling = { velden: { label: string; page_number: number; x: numbe
 /** Hoogte (punten) per regel onder de handtekening. */
 export const REGEL_HOOGTE = 10
 
-/** Aantal pagina's, of een fout als het geen leesbare PDF is. */
-export async function pdfInfo(bytes: Uint8Array): Promise<{ paginas: number }> {
+/** Aantal pagina's en of de PDF beveiligd is (dan kan er geen handtekening op), of een fout als het geen leesbare PDF is. */
+export async function pdfInfo(bytes: Uint8Array): Promise<{ paginas: number; beveiligd: boolean }> {
   const pdf = await PDFDocument.load(bytes, { ignoreEncryption: true })
-  return { paginas: pdf.getPageCount() }
+  return { paginas: pdf.getPageCount(), beveiligd: pdf.isEncrypted }
 }
 
 /**
@@ -22,10 +23,10 @@ export async function pdfInfo(bytes: Uint8Array): Promise<{ paginas: number }> {
  * vanaf linksboven, breedte en hoogte in punten, zoals bij het tegentekenen.
  */
 export async function stempelBlok(bron: Uint8Array, png: Uint8Array, zoneIn: unknown, regels: string[], invulling?: Invulling): Promise<{ bytes: Uint8Array; zone: Zone }> {
-  const pdf = await PDFDocument.load(bron, { ignoreEncryption: true })
+  const pdf = await PDFDocument.load(bron) // een beveiligde PDF weigert hier: de kopie zou niet meer opengaan
   const paginas = pdf.getPages()
   const zone = controleerZone(zoneIn, paginas.length)
-  const pagina = paginas[zone.page - 1]
+  const pagina = rechtop(paginas[zone.page - 1])
   const { width: W, height: H } = pagina.getSize()
   const x = (zone.x / 100) * W
   const onder = H - (zone.y / 100) * H - zone.h
@@ -50,7 +51,7 @@ export async function stempelBlok(bron: Uint8Array, png: Uint8Array, zoneIn: unk
   for (const f of invulling?.velden ?? []) {
     const waarde = tekstWinAnsi(String(invulling!.waarden[f.label] ?? '')).slice(0, 200)
     if (!waarde) continue
-    const p = paginas[Math.max(0, Math.min(paginas.length - 1, (Number(f.page_number) || 1) - 1))]
+    const p = rechtop(paginas[Math.max(0, Math.min(paginas.length - 1, (Number(f.page_number) || 1) - 1))])
     const { width: pw, height: ph } = p.getSize()
     p.drawText(waarde, { x: (Number(f.x) || 0) / 100 * pw, y: baselineFromTopPct(Number(f.y) || 0, ph), size: FIELD_FONT_PT, font, color: rgb(0.1, 0.1, 0.1) })
   }

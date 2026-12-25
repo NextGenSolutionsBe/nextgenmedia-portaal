@@ -276,6 +276,8 @@ function KostForm({ contractId, lijn, onKlaar, onAnnuleer }: { contractId: strin
   const [omschrijving, setOmschrijving] = useState(lijn?.omschrijving ?? '')
   const [bedrag, setBedrag] = useState(lijn ? String(lijn.bedrag).replace('.', ',') : '')
   const [verantwoording, setVerantwoording] = useState(lijn?.verantwoording ?? '')
+  // Van wanneer deze velden zijn, ook als de pagina intussen ververst.
+  const [gezien] = useState(lijn?.updated_at ?? null)
   const [bewijs, setBewijs] = useState<BewijsWaarde>(null)
   const [bezig, setBezig] = useState(false)
   const [fout, setFout] = useState<string | null>(null)
@@ -288,7 +290,7 @@ function KostForm({ contractId, lijn, onKlaar, onAnnuleer }: { contractId: strin
     setBezig(true)
     try {
       const velden = { soort, omschrijving: omschrijving.trim(), bedrag: b, verantwoording: verantwoording.trim(), ...(bewijs ? { bewijs } : {}) }
-      if (lijn) await api('/api/admin/vesting/kosten', { method: 'PATCH', body: JSON.stringify({ id: lijn.id, ...velden }) })
+      if (lijn) await api('/api/admin/vesting/kosten', { method: 'PATCH', body: JSON.stringify({ id: lijn.id, updated_at: gezien, ...velden }) })
       else await api('/api/admin/vesting/kosten', { method: 'POST', body: JSON.stringify({ vesting_contract_id: contractId, ...velden }) })
       toast.success(lijn ? 'Kost aangepast. Iedereen tekent het contract opnieuw.' : `Kost toegevoegd: ${eur(b, true)} gaat van de waarde af.${bewijs ? '' : ' De factuur voeg je later toe.'}`)
       onKlaar()

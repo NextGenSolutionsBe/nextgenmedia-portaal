@@ -3,6 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import { bestaandeFacturatie, planFacturenUitContract, voegFacturenToe, voorstelFacturen } from '@/lib/facturatie/contract-plan-server'
 
 export const dynamic = 'force-dynamic'
@@ -30,12 +31,12 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const admin = createAdminSupabaseClient()
     if (req.nextUrl.searchParams.get('voorstel') === '1') return NextResponse.json(await voorstelFacturen(admin, id))
     // Dezelfde telling als bij het plannen: ook een maandreeks of een samengevoegde factuur telt, en de facturen uit
-    // de brandingofferte als ze heel het contract dekken.
-    const [{ data: log }, facturen] = await Promise.all([
+    // de brandingofferte of van de deal als ze heel het contract dekken.
+    const [log, facturen] = await Promise.all([
       admin.from('contract_facturatie_log').select('sync_status, fout, details, created_at').eq('contract_id', id).eq('gebeurtenis', 'facturen_plannen').order('created_at', { ascending: false }).limit(1).maybeSingle(),
       bestaandeFacturatie(admin, id, { heelContract: true }),
     ])
-    return NextResponse.json({ laatste: log ?? null, facturen })
+    return NextResponse.json({ laatste: rijOfFout(log), facturen })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

@@ -92,10 +92,14 @@ async function verstuurEen(
   let fout: string | null = null
   let messageId: string | null = null
   let bestaand: { id: string; pogingen: number | null } | null = null
+  // Het nummer van deze poging. Ze telt enkel als de provider duidelijk antwoordde: anders weten we niet of de mail
+  // vertrok en houdt de volgende poging hetzelfde nummer, en dus dezelfde sleutel.
+  let poging = 1, telt = false
 
   try {
     // Eerst de verzendlijst: lukt die lezing niet, dan vertrekt er niets.
     bestaand = rijOfFout(await admin.from(TABEL).select('id, pogingen').eq('contract_id', c.id).eq('ontvanger', ontvanger).maybeSingle())
+    if (bestaand) poging = Number(bestaand.pogingen ?? 1) + 1
     const pad = c.signed_pdf_path ?? c.pdf_path
     if (!pad) throw new Error('Dit contract heeft geen pdf in de opslag.')
     const { data: contractLink, error: linkFout } = await admin.storage.from(CONTRACT_BUCKET).createSignedUrl(pad, LINK_GELDIG)
@@ -120,8 +124,8 @@ async function verstuurEen(
     const tekst = tekstVan(c, { certificaat, adminUrl: `${baseUrl()}/admin/contracts/${c.id}` })
     // Vaste sleutel per poging: vertrok deze poging al maar raakte ze niet genoteerd, dan weigert de provider ze (de
     // links naar de pdf's zijn elke keer anders) en noteren we ze alsnog.
-    const poging = bestaand ? Number(bestaand.pogingen ?? 1) + 1 : 1
     const res = await sendEmail({ to: ontvanger, subject: onderwerp, text: tekst, attachments, idempotencyKey: mailSleutel(`legal-${c.id}-${poging}`, [ontvanger]) })
+    telt = !res.onzeker
     if (!res.ok && !looptNog(res)) throw new Error(res.error ?? 'Verzenden mislukt')
     messageId = res.id ?? null
   } catch (e) {
@@ -132,10 +136,10 @@ async function verstuurEen(
   const rij: Record<string, unknown> = {
     contract_id: c.id, ontvanger, onderwerp, status: fout ? 'mislukt' : 'verstuurd',
     certificaat, fout, message_id: messageId, door: actor, updated_at: nu,
-    verstuurd_op: fout ? null : nu,
+    verstuurd_op: fout ? null : nu, pogingen: telt ? poging : poging - 1,
   }
   const { error: lijstFout } = bestaand
-    ? await admin.from(TABEL).update({ ...rij, pogingen: Number(bestaand.pogingen ?? 1) + 1 }).eq('id', bestaand.id)
+    ? await admin.from(TABEL).update(rij).eq('id', bestaand.id)
     : await admin.from(TABEL).insert(rij)
   // Vertrokken maar niet genoteerd: hier stoppen. De volgende ronde noteert ze, met dezelfde sleutel en dus zonder tweede mail.
   if (lijstFout && !fout) {

@@ -5,6 +5,7 @@
  */
 import { nepDatabank } from './hulp-nepdatabank'
 import { handtekening } from './hulp-handtekening'
+import { antwoordWeg } from './hulp-antwoord-weg'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -165,6 +166,20 @@ test('auditrapport: tekent een collega net ervoor, dan leest de tweede dat, en g
   assert.equal(db.tabellen.ngs_deals[0].rapport_akkoord_details.workflows.length, 2)
 })
 
+test('auditrapport: enkel het antwoord valt weg, dan staan de workflows van de klant er gewoon bij; staat het er niet, dan een fout', async () => {
+  const stand = () => [db.tabellen.ngs_deals[0].rapport_getekend_door, db.tabellen.ngs_workflows.map((w: any) => w.klant_gekozen)]
+  rapport()
+  assert.equal((await teken('An Voorbeeld', [1])).status, 200)
+  const gewoon = stand()
+  assert.deepEqual(gewoon, ['An Voorbeeld', [true, false]])
+  rapport(); antwoordWeg(db, 'ngs_deals', (r) => !!r.rapport_getekend_op)
+  assert.equal((await teken('An Voorbeeld', [1])).status, 200)
+  assert.deepEqual(stand(), gewoon)
+  rapport(); db.fout = (t: string, s: string) => (t === 'ngs_deals' && s === 'update' ? TIJD : undefined)
+  assert.equal((await teken('An Voorbeeld', [1])).status, 500)
+  assert.deepEqual(stand(), [null, [null, null]])
+})
+
 test('auditrapport: hapert de opslag, dan geen getekend rapport zonder handtekening', async () => {
   let stuk: object | null = null
   rapport({}, () => stuk)
@@ -186,6 +201,11 @@ test('offerte aanvaard: enkel wie tekende en op de pdf staat, leest dat de handt
   maak({ 'a.pdf': pdf }); assert.equal((await ja('Wim Peeters', true)).handtekening_op_pdf, true)
   maak({ 'a.pdf': pdf }); assert.ok(!(await ja('Wim Peeters', false)).handtekening_op_pdf, 'zonder handtekening')
   maak({}); assert.ok(!(await ja('Wim Peeters', true)).handtekening_op_pdf, 'de pdf met het akkoord lukte niet')
+  // Enkel het antwoord van de databank viel weg: de handtekening komt er gewoon op.
+  maak({ 'a.pdf': pdf }); antwoordWeg(db, 'offertes', (r) => r.status === 'geaccepteerd'); assert.equal((await ja('Wim Peeters', true)).handtekening_op_pdf, true)
+  // Staat het akkoord er echt niet: een fout, en de offerte blijft open.
+  maak({ 'a.pdf': pdf }); db.fout = (t: string, s: string) => (t === 'offertes' && s === 'update' ? TIJD : undefined)
+  await assert.rejects(ja('Wim Peeters', true)); assert.equal(db.tabellen.offertes[0].status, 'verstuurd')
   // Een collega was net voor: deze handtekening staat nergens op.
   maak({ 'a.pdf': pdf }); await ja('An Collega', false); assert.ok(!(await ja('Wim Peeters', true)).handtekening_op_pdf, 'een ander aanvaardde al')
 })

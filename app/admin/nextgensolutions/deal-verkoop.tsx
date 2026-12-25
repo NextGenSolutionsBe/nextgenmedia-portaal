@@ -16,7 +16,7 @@ import { auditPrijs, type WerkingInstellingen } from '@/lib/werking/instellingen
 import type { Vervolg } from '@/lib/ngs/server'
 import { Chip, dagKort, eur, inp, lbl, post, tijdstip } from './ui'
 import { RapportVenster } from './rapport'
-import { naarInvoer, vanInvoer } from '@/lib/personeel/tijd'
+import { naarInvoer, vanInvoer, LAATSTE_MOMENT } from '@/lib/personeel/tijd'
 
 type Verkoop = WerkingInstellingen['verkoop']
 const plusDagen = (d: string, n: number) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10) }
@@ -33,6 +33,7 @@ export function VervolgBlok({ deal, vervolg, onVernieuw }: { deal: Deal; vervolg
   const wanneer = vervolg?.starts_at ?? deal.vervolg_op ?? null
   const voorbij = !!wanneer && wanneer < new Date().toISOString()
   const bewaar = async () => {
+    if (hand && !vanInvoer(hand)) return void toast.error('Kies een geldige datum en uur.')
     setBezig(true)
     try { await post({ actie: 'vervolg', id: deal.id, vervolg_op: vanInvoer(hand) }); toast.success(hand ? 'Vervolgafspraak bewaard.' : 'Weggehaald.'); onVernieuw() }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
@@ -49,7 +50,7 @@ export function VervolgBlok({ deal, vervolg, onVernieuw }: { deal: Deal; vervolg
       <details>
         <summary className="text-xs text-gray-500 cursor-pointer">Al elders vastgelegd? Zelf invullen</summary>
         <div className="flex gap-2 mt-2">
-          <input type="datetime-local" className={inp} value={hand} onChange={(e) => setHand(e.target.value)} aria-label="Vervolgafspraak" />
+          <input type="datetime-local" max={LAATSTE_MOMENT} className={inp} value={hand} onChange={(e) => setHand(e.target.value)} aria-label="Vervolgafspraak" />
           <button type="button" onClick={bewaar} disabled={bezig} className="btn-secondary !py-1 text-xs shrink-0">{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Bewaren</button>
         </div>
       </details>
@@ -149,6 +150,7 @@ export function NaarVoorstel({ deal, onKlaar }: { deal: Deal; onKlaar: (m: strin
   // Werking versie 3: zonder antwoord op "wie beslist" geen Voorstel (de server weigert ook).
   const [beslist, setBeslist] = useState(beslisserBeantwoord(deal))
   const verplaats = async (met: boolean) => {
+    if (met && !vanInvoer(hand)) return void toast.error('Kies een geldige datum en uur.')
     setBezig(true)
     try { await post({ actie: 'verplaats', id: deal.id, naar: 'voorstel', ...(met && hand ? { vervolg_op: vanInvoer(hand) } : {}) }); onKlaar(`${deal.bedrijf} staat in Voorstel.`) }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); setBezig(false) }
@@ -158,7 +160,7 @@ export function NaarVoorstel({ deal, onKlaar }: { deal: Deal; onKlaar: (m: strin
     <div className="space-y-3">
       <p className="text-sm text-gray-700">Plan in het gesprek meteen de vervolgafspraak. Het voorstel stuur je vooraf.</p>
       <a href={inplanLink(deal)} target="_blank" rel="noopener" className="btn-secondary w-full justify-center"><CalendarPlus className="h-4 w-4" />Inplannen in de Meeting Inplanner</a>
-      <label className="block"><span className={lbl}>Of de datum die al vastligt</span><input type="datetime-local" className={inp} value={hand} onChange={(e) => setHand(e.target.value)} /></label>
+      <label className="block"><span className={lbl}>Of de datum die al vastligt</span><input type="datetime-local" max={LAATSTE_MOMENT} className={inp} value={hand} onChange={(e) => setHand(e.target.value)} /></label>
       <button type="button" onClick={() => verplaats(true)} disabled={bezig || !hand} className="btn-primary w-full">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Naar Voorstel</button>
       <button type="button" onClick={() => verplaats(false)} disabled={bezig} className="w-full text-xs text-gray-500 underline">Verplaatsen zonder vervolgafspraak (gele waarschuwing op de kaart)</button>
       <p className="text-[11px] text-gray-500">Plan je in de Meeting Inplanner, dan komt de afspraak vanzelf bij de deal (het venster opent in een nieuw tabblad).</p>
