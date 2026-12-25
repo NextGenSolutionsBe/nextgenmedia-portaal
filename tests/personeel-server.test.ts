@@ -391,7 +391,7 @@ test('login van een dossier blokkeren: eerst het dossier dicht, en nooit een val
   assert.equal(await doe('blokkeren'), 200)
   assert.deepEqual([stand(), ingetrokken], ['geblokkeerd', ['jan']])
   // Zijn Claude-connector werkt meteen niet meer, die van een ander wel.
-  assert.deepEqual(db.mcp_oauth_tokens.map((r: { revoked_at: string | null }) => !!r.revoked_at), [true, false])
+  assert.deepEqual(db.mcp_oauth_tokens.map((r) => !!r.revoked_at), [true, false])
   zet('actief'); banFout = true
   assert.equal(await doe('blokkeren'), 502)
   assert.equal(stand(), 'geblokkeerd')
