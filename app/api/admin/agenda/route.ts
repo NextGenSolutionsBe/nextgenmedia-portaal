@@ -157,7 +157,8 @@ async function boom(c: Ctx) {
       .map((x) => ({ ...x, eigen: x.persoon_id === k.persoonId, gedeeld: x.sleutel === 'gedeeld' })),
     mailVoorstellen: mail.count ?? 0,
     meetings: await magMeetings(),
-    shoots: !!(await magIk('shoots', 'toevoegen')),
+    // De Shoot planner is van NextGenMedia: wie aan het andere bedrijf vastzit, krijgt de keuze niet.
+    shoots: k.vast !== 'nextgensolutions' && !!(await magIk('shoots', 'toevoegen')),
     // Shoots afvinken en wie erbij is kiezen in de agenda (3 dec 2026).
     shootAanpassen: !!(await magIk('shoots', 'aanpassen')),
     // Agenda → Pipeline (4 dec 2026): een kaart maken vanuit een taak, of een taak aan een kaart hangen.
