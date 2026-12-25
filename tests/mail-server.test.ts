@@ -206,15 +206,16 @@ test('nieuwsbrief: geen zeker antwoord mag meteen opnieuw, maar niet meer als de
 const melding = { personeel_id: null, event: 'documenten' as const, titel: 'Document vervalt', sleutel: 'doc:1' }
 const instelling = (inapp: boolean, email: boolean) => { db.tabellen.app_settings = [{ key: 'personeel_meldingen', value: { documenten: { inapp, email } } }, { key: 'organisatie', value: { email: adres('kantoor') } }] }
 
-test('herinnering enkel per mail: één keer, en niet als ongelezen melding', async () => {
+test('herinnering enkel per mail: één keer, en niet als melding in de app', async () => {
   instelling(false, true)
   await personeel.meld(db as any, melding)
   await personeel.meld(db as any, melding)
   assert.equal(mails.length, 1)
-  assert.ok(db.tabellen.personeel_meldingen[0].gelezen_op)
+  assert.equal(db.rijen('personeel_meldingen').length, 0)
+  assert.deepEqual(db.rijen('email_messages').map((r: any) => [r.verzend_sleutel, r.status]), [['personeel-doc:1', 'sent']])
   instelling(false, false)
   await personeel.meld(db as any, { ...melding, sleutel: 'doc:2' })
-  assert.equal(db.tabellen.personeel_meldingen.length, 1)
+  assert.equal(mails.length, 1)
 })
 
 const cron = (url: string, bearer?: string) => personeelCron.GET(new NextRequest(url, { headers: bearer ? { authorization: `Bearer ${bearer}` } : {} }))
