@@ -88,12 +88,13 @@ async function postMetAkkoord(req: NextRequest) {
     if (!akkoord.ok) return NextResponse.json({ error: akkoord.fout }, { status: 400 })
     // Eigen voorwaarden (Instellingen → Werking → Juridische teksten): de ondertekenaar moet de versie gezien hebben die nu geldt.
     const kentTekenaar = !!eenRegel(contract.signer_name) && !!eenRegel(contract.signer_email)
-    const [juridisch, { data: klant }] = await Promise.all([
+    const [juridisch, klantRij] = await Promise.all([
       leesInstellingen().then((i) => i.werking.juridisch).catch(() => null),
       !kentTekenaar && contract.client_id
         ? admin.from('clients').select('company_name, contact_name, email').eq('id', contract.client_id).maybeSingle()
-        : Promise.resolve({ data: null }),
+        : Promise.resolve({ data: null, error: null }),
     ])
+    const klant = rijOfFout(klantRij) // niet te lezen = niet tekenen: anders telt wat er ingevuld werd in plaats van de naam die we kennen
     const eigenVoorwaarden = juridisch ? eigenVoorwaardenVoor((contract as { bedrijf?: string | null }).bedrijf, juridisch) : null
     if (!zelfdeVersie(eigenVoorwaarden, voorwaarden_versie)) return NextResponse.json({ error: 'De algemene voorwaarden werden net aangepast. Herlaad de pagina en lees ze opnieuw.' }, { status: 409 })
     // De pdf kan vervangen zijn terwijl de tekenpagina open stond: nooit tekenen op een document dat niemand las.
@@ -237,6 +238,7 @@ async function postMetAkkoord(req: NextRequest) {
     // ── Insert signature record — best effort ─────────────────────────────────
     // Met het akkoord op de algemene voorwaarden en de privacyverklaring (tekst,
     // link, versie, tijdstip) als bewijs. Vóór de migratie: zonder die kolommen.
+    let bewijs: Record<string, unknown> | null = null
     try {
       const sigRij = {
         contract_id,
@@ -257,12 +259,21 @@ async function postMetAkkoord(req: NextRequest) {
       }
       // Het contract staat al op getekend: het bewijs hoort er altijd bij, desnoods zonder de contactgegevens uit
       // het formulier. Enkel als er zeker nog geen rij staat (een weggevallen antwoord kan toch bewaard zijn).
-      if (sigErr) {
-        const { data: staatEr } = await admin.from('contract_signatures').select('id').eq('contract_id', contract_id).eq('signed_at', signedAt)
-        if (staatEr?.length) sigErr = null
-        else if (staatEr) ({ error: sigErr } = await admin.from('contract_signatures').insert({ ...sigRij, signer_phone: null, signer_address: null, signer_vat: null, ...akkoord }))
+      const alsnog = async () => {
+        const { data: staatEr, error } = await admin.from('contract_signatures').select('id').eq('contract_id', contract_id).eq('signed_at', signedAt)
+        if (error || staatEr?.length) return error
+        return (await admin.from('contract_signatures').insert({ ...sigRij, signer_phone: null, signer_address: null, signer_vat: null, ...akkoord })).error
       }
-      if (sigErr) console.error('[sign] handtekeningrij niet bewaard:', sigErr.message)
+      if (sigErr) sigErr = await alsnog()
+      // Antwoordt de databank nog niet: even wachten en nog één keer. Lukt het dan nog niet, dan gaat het bewijs mee in de tijdlijn.
+      if (sigErr) {
+        await new Promise((r) => setTimeout(r, 1500))
+        sigErr = await alsnog()
+      }
+      if (sigErr) {
+        console.error('[sign] handtekeningrij niet bewaard:', sigErr.message)
+        bewijs = { ...sigRij, ...akkoord }
+      }
     } catch { }
 
     // ── Ingevulde veldwaarden bewaren — best effort (kolom kan ontbreken) ─────
@@ -274,7 +285,7 @@ async function postMetAkkoord(req: NextRequest) {
     if (Object.keys(ingevuld.waarden).length > 0) {
       await logContractEvent(admin, contract_id, 'filled', { actor: signer_email, ip, ua: userAgent })
     }
-    await logContractEvent(admin, contract_id, 'signed', { actor: signer_email, ip, ua: userAgent, meta: { akkoord_algemene_voorwaarden: true, akkoord_privacyverklaring: true, privacy_versie: PRIVACY_VERSIE } })
+    await logContractEvent(admin, contract_id, 'signed', { actor: signer_email, ip, ua: userAgent, meta: { akkoord_algemene_voorwaarden: true, akkoord_privacyverklaring: true, privacy_versie: PRIVACY_VERSIE, ...(bewijs ? { bewijs } : {}) } })
     if (signedPdfPath) await logContractEvent(admin, contract_id, 'pdf_generated', { actor: signer_email, ip, ua: userAgent })
 
     // Facturen: elke factuur van het contract komt meteen bij "Te factureren"

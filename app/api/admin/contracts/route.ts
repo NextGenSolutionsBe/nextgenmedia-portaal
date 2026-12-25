@@ -153,11 +153,16 @@ export async function POST(req: NextRequest) {
       throw new Error(`PDF upload mislukt: ${uploadErr.message}`)
     }
 
+    // Zonder het pad van haar pdf bestaat het contract maar half: dan ook opruimen, het opgeladen bestand blijft staan voor een nieuwe poging.
+    const { error: padErr } = await admin.from('contracts').update({ pdf_path: pdfPath }).eq('id', contractId)
+    if (padErr) {
+      await admin.from('contracts').delete().eq('id', contractId)
+      throw new Error('De PDF kon niet bij het contract bewaard worden. Er is niets aangemaakt, probeer het opnieuw.')
+    }
     if (pdfPad) await ruimOpgeladenOp(admin, pdfPad)
 
     // For an already-signed upload, the uploaded PDF IS the signed document, so
     // store it as signed_pdf_path too (client + admin can download it directly).
-    await admin.from('contracts').update({ pdf_path: pdfPath }).eq('id', contractId)
     if (alreadySigned) {
       // Separate update so a missing signed_pdf_path column doesn't block pdf_path.
       try { await admin.from('contracts').update({ signed_pdf_path: pdfPath }).eq('id', contractId) } catch { }

@@ -35,6 +35,9 @@ export function BeoordeelVenster({ k, klanten, onClose, onToegevoegd }: {
   const [lead, setLead] = useState<Herkomst | null>(null)
   const [kosten, setKosten] = useState<{ soort: KostSoort; omschrijving: string; bedrag: string }[]>([])
   const [bezig, setBezig] = useState(false)
+  /** De kaart die er al staat terwijl nog niet elke kost bewaard is: opnieuw proberen maakt er dan geen tweede. */
+  const [gemaakt, setGemaakt] = useState<string | null>(null)
+  const sluit = gemaakt ? () => onToegevoegd(null) : onClose
 
   const invoer: SnelInvoer = {
     klant: k.klant ?? klant?.naam ?? '', client_id: k.client_id, contract_id: k.id, titel: k.titel,
@@ -51,28 +54,39 @@ export function BeoordeelVenster({ k, klanten, onClose, onToegevoegd }: {
   const bewaar = async () => {
     if (fout) { toast.error(fout); return }
     setBezig(true)
+    let id = gemaakt
+    const bewaard = new Set<object>()
     try {
-      const j = await api('/api/admin/vesting', { method: 'POST', body: JSON.stringify(snelNaarRij(invoer)) })
-      const id = typeof j.id === 'string' ? j.id : null
+      const j = id
+        ? await api('/api/admin/vesting', { method: 'PATCH', body: JSON.stringify({ ...snelNaarRij(invoer), id }) })
+        : await api('/api/admin/vesting', { method: 'POST', body: JSON.stringify(snelNaarRij(invoer)) })
+      id ??= typeof j.id === 'string' ? j.id : null
+      setGemaakt(id)
       if (id) {
         for (const x of kosten) {
           await api('/api/admin/vesting/kosten', { method: 'POST', body: JSON.stringify({ vesting_contract_id: id, soort: x.soort, omschrijving: x.omschrijving, bedrag: leesGetal(x.bedrag) }) })
+          bewaard.add(x)
         }
       }
       toast.success(`${invoer.klant} telt mee.`)
       onToegevoegd(id)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt'); setBezig(false) }
+    } catch (e) {
+      const reden = e instanceof Error ? e.message : 'Bewaren mislukt'
+      setKosten((l) => l.filter((x) => !bewaard.has(x)))
+      toast.error(id ? `Het contract telt mee, maar de kosten die er nog staan zijn niet bewaard: ${reden}` : reden)
+      setBezig(false)
+    }
   }
 
   return (
     <Paneel
       titel={invoer.klant || k.titel}
       sub={<span>{k.titel} · {getekend ? `getekend ${datumKort(k.signed_at)}` : 'de klant tekende nog niet'}</span>}
-      onClose={onClose}
+      onClose={sluit}
       voet={
         <div className="flex items-center gap-2">
           <Link href={`/admin/contracts/${k.id}`} target="_blank" className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-black mr-auto">Contract openen<ExternalLink className="h-3 w-3" /></Link>
-          <button type="button" onClick={onClose} className="btn-secondary text-sm">Annuleren</button>
+          <button type="button" onClick={sluit} className="btn-secondary text-sm">Annuleren</button>
           <button type="button" onClick={bewaar} disabled={bezig || !!fout} title={fout ?? undefined} className="btn-primary text-sm">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Telt mee</button>
         </div>
       }

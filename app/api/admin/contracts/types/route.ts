@@ -4,6 +4,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { NIET_TOEGEWEZEN, normaliseerType, gelijkType, keurNaamGoed, typeVanContract } from '@/lib/contracten/types'
 import { lijstTypes, ontbreekt } from '@/lib/contracten/db'
 
@@ -90,7 +91,7 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: `"${NIET_TOEGEWEZEN}" is de terugval voor contracten zonder type en kan niet hernoemd worden.` }, { status: 400 })
     }
 
-    const { types, tabelAanwezig } = await lijstTypes(admin)
+    const { types, tabelAanwezig } = await lijstTypes(admin, true)
     const huidig = types.find((t) => gelijkType(t.naam, van))
     if (!huidig) return NextResponse.json({ error: `Het contracttype "${van}" bestaat niet.` }, { status: 404 })
 
@@ -100,20 +101,14 @@ export async function PATCH(req: NextRequest) {
     }
     const nieuweNaam = naar || huidig.naam
 
-    // 1. De rij hernoemen (bestaat de tabel niet, dan volstaat stap 2).
-    if (tabelAanwezig && huidig.id) {
-      const patch: Record<string, unknown> = { naam: nieuweNaam }
-      if (typeof body.actief === 'boolean') patch.actief = body.actief
-      const { error } = await admin.from('contract_types').update(patch).eq('id', huidig.id)
-      if (error && !ontbreekt(error.message)) throw new Error(error.message)
-    }
-
-    // 2. Elk contract dat de oude naam draagt in één keer meenemen. Hoofdletter-
+    // 1. Elk contract dat de oude naam draagt in één keer meenemen. Hoofdletter-
     //    varianten kunnen niet met één eq(); we halen de betrokken id's op.
+    //    Vóór de rij zelf: lukt dit niet, dan bestaat de nieuwe naam nog niet en kan het opnieuw.
     let gewijzigd = 0
     if (!gelijkType(van, nieuweNaam) || huidig.naam !== nieuweNaam) {
       try {
-        const { data } = await admin.from('contracts').select('id, contract_type').limit(5000)
+        const { data, error: leesFout } = await admin.from('contracts').select('id, contract_type').limit(5000)
+        stopBijLeesfout({ error: leesFout })
         const ids = ((data ?? []) as Array<{ id: string; contract_type: string | null }>)
           .filter((c) => gelijkType(typeVanContract(c.contract_type), van))
           .map((c) => c.id)
@@ -124,6 +119,14 @@ export async function PATCH(req: NextRequest) {
           gewijzigd += brok.length
         }
       } catch (e) { if (!ontbreekt(e instanceof Error ? e.message : e)) throw e }
+    }
+
+    // 2. De rij hernoemen (bestaat de tabel niet, dan volstaat stap 1).
+    if (tabelAanwezig && huidig.id) {
+      const patch: Record<string, unknown> = { naam: nieuweNaam }
+      if (typeof body.actief === 'boolean') patch.actief = body.actief
+      const { error } = await admin.from('contract_types').update(patch).eq('id', huidig.id)
+      if (error && !ontbreekt(error.message)) throw new Error(error.message)
     }
 
     const meta = requestMeta(req)
@@ -152,7 +155,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: `"${NIET_TOEGEWEZEN}" is de terugval voor contracten zonder type en kan niet uitgeschakeld worden.` }, { status: 400 })
     }
 
-    const { types, tabelAanwezig } = await lijstTypes(admin)
+    const { types, tabelAanwezig } = await lijstTypes(admin, true)
     const huidig = types.find((t) => gelijkType(t.naam, naam))
     if (!huidig) return NextResponse.json({ error: `Het contracttype "${naam}" bestaat niet.` }, { status: 404 })
     if (huidig.aantal > 0) {

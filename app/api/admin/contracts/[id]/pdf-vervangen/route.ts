@@ -4,6 +4,7 @@ import { PDFDocument } from 'pdf-lib'
 import { createClient, createAdminSupabaseClient, isActiveStaff } from '@/lib/supabase/server'
 import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { safeMessage } from '@/lib/api-error'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { canonicalStatus } from '@/lib/contract-status'
 import { logContractEvent } from '@/lib/contract-audit'
 import { isOpgeladenPad, haalOpgeladenPdf, ruimOpgeladenOp, PDF_BEVEILIGD } from '@/lib/contracten/pdf-opgeladen-server'
@@ -37,10 +38,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const keuze = isVeldenKeuze(b.velden) ? b.velden : 'behouden'
 
     const admin = createAdminSupabaseClient()
-    const [{ data: contract }, { count }] = await Promise.all([
+    const [{ data: contract, error: contractFout }, { count, error: tekenFout }] = await Promise.all([
       admin.from('contracts').select('*').eq('id', id).maybeSingle(),
       admin.from('contract_signatures').select('id', { count: 'exact', head: true }).eq('contract_id', id),
     ])
+    stopBijLeesfout({ error: contractFout }, { error: tekenFout }) // een telling die mislukt, is geen "nog niet getekend"
     if (!contract) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 404 })
     const blok = waaromNietVervangen({ status: canonicalStatus(contract.status), handtekeningen: count ?? 0, tegengetekend: !!contract.tegengetekend_op })
     if (blok) return NextResponse.json({ error: blok }, { status: 409 })

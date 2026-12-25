@@ -2,7 +2,7 @@ import 'server-only'
 import { createHash, randomBytes, randomUUID } from 'crypto'
 import { datumRegel, leesHandtekening, controleerNaam } from '@/lib/contracten/tegenhandtekening'
 import { baseUrl, sendEmail, sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor } from '@/lib/email'
-import { logPoging, MAIL_BEZIG } from '@/lib/email-poging'
+import { logPoging, magNogEens, MAIL_BEZIG, type Poging } from '@/lib/email-poging'
 import { mailSleutel } from '@/lib/email-verzoek'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { handtekeningVoor } from '@/lib/mail-handtekening'
@@ -476,21 +476,38 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
   if (!onderwerp) throw new AcFout('Het onderwerp is verplicht.')
   const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
   let mislukt: string | null = null
+  let bezig: Record<string, string | null> | null = null
+  const zetVerstuurd = async (op: string) => {
+    const { error } = await admin.from('algemene_contracten').update({ laatst_verstuurd_op: op, ...(c.tegenpartij_email ? {} : { tegenpartij_email: aan }) }).eq('id', id)
+    if (error) throw new AcFout('De mail is vertrokken, maar dat staat nog niet bij het contract. Klik nog eens op Versturen: er vertrekt geen tweede mail.', 503)
+  }
   if (sleutel) {
-    const { data: al } = await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
-    if (al?.status === 'sent') return { id: al.id, verstuurd_op: al.created_at, al_verstuurd: true }
-    if (al?.status === 'bezig') throw new AcFout(MAIL_BEZIG, 409)
+    const { data: al } = await admin.from('email_messages').select('id, status, created_at, updated_at, to_email, related_id, subject, body, html').eq('verzend_sleutel', sleutel).maybeSingle()
+    if (al?.status === 'sent') {
+      // Intussen aangepast in hetzelfde venster: niet doen alsof de nieuwe versie vertrok.
+      if (al.to_email !== aan || al.subject !== onderwerp || (al.body ?? '') !== tekst) throw new AcFout(`Deze mail vertrok al naar ${al.to_email}, zonder je laatste aanpassing. Sluit het venster en open het opnieuw om nog een mail te sturen.`, 409)
+      // Vertrokken, maar het contract zegt nog van niet (de databank antwoordde toen niet): nu wel.
+      if (!c.laatst_verstuurd_op || c.laatst_verstuurd_op < al.created_at) await zetVerstuurd(al.created_at)
+      return { id: al.id, verstuurd_op: al.created_at, al_verstuurd: true }
+    }
+    if (al?.status === 'bezig') bezig = al
     if (al?.status === 'error') mislukt = al.id
   }
   const merk = mailMerkVan(b.merk)
   const van = merk === 'nextgenmedia' ? EMAIL_FROM : MERK_STIJL[merk].van
   const knop = String(b.cta_text ?? '').trim() || 'Document bekijken'
-  const url = await maakLink(admin, id, aan, door.email)
   await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven
   const handtekening = handtekeningVoor(door.email, merk)
+  const htmlLog = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: `${basis()}/document/(persoonlijke link)`, merk, handtekening })
+  if (bezig) {
+    // Bleef de regel op bezig staan, dan mag exact dezelfde mail nog eens (zie magNogEens), maar pas na een minuut: dan
+    // loopt de eerste poging zeker niet meer.
+    if (!(magNogEens(bezig) && bezig.related_id === id && bezig.to_email === aan && bezig.subject === onderwerp && bezig.body === tekst && bezig.html === htmlLog)) throw new AcFout(MAIL_BEZIG, 409)
+    if (!(Date.now() - Date.parse(String(bezig.updated_at ?? bezig.created_at)) >= 60_000)) throw new AcFout('Deze mail wordt al verstuurd. Wacht een minuut en klik dan nog eens op Versturen: er vertrekt geen tweede mail.', 409)
+  }
+  const url = await maakLink(admin, id, aan, door.email)
   const html = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: url, merk, handtekening })
   const text = buildEmailText({ bodyText: tekst, ctaText: knop, ctaLink: url, merk, handtekening })
-  const htmlLog = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: `${basis()}/document/(persoonlijke link)`, merk, handtekening })
 
   // Bijlage: de huidige versie (met alle handtekeningen), als ze klein genoeg is.
   let bijlage: { filename: string; content: string; contentType: string } | null = null
@@ -502,7 +519,7 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
     if (buf.length <= MAX_BIJLAGE) bijlage = { filename: downloadNaam(c), content: buf.toString('base64'), contentType: 'application/pdf' }
   }
   const t = () => new Date().toISOString()
-  const log = await logPoging(admin, mislukt, {
+  const log: Poging = bezig ? { id: bezig.id } : await logPoging(admin, mislukt, {
     to_email: aan, subject: onderwerp, body: tekst, html: htmlLog, from_email: van, kind: 'algemeen_contract', audience: 'extern',
     related_id: id, verzend_sleutel: sleutel, sent_by: door.userId, sent_by_email: door.email, updated_at: t(),
   })
@@ -513,11 +530,17 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
     to: aan, subject: onderwerp, text, html, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk),
     idempotencyKey: mailSleutel(sleutel, [aan, onderwerp, tekst, knop, merk, b.bijlage === false ? 'zonder bijlage' : 'met bijlage']), ...(bijlage ? { attachments: [bijlage] } : {}),
   })
-  if (logId) await admin.from('email_messages').update({ status: res.ok ? 'sent' : 'error', error: res.ok ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
-  if (!res.ok) throw new AcFout(res.error || 'Verzenden mislukt')
+  // Weigert de provider de sleutel van een poging die op bezig bleef staan, dan vertrok die mail al (met de vorige link).
+  const weg = res.ok || (!!bezig && /idempoten/i.test(res.error ?? ''))
+  if (logId) {
+    const regel = admin.from('email_messages').update({ status: weg ? 'sent' : 'error', error: weg ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
+    // Vertrok ze intussen via een andere poging, dan blijft ze verstuurd.
+    await (weg ? regel : regel.eq('status', 'bezig'))
+  }
+  if (!weg) throw new AcFout(res.error || 'Verzenden mislukt')
   const op = t()
-  await admin.from('algemene_contracten').update({ laatst_verstuurd_op: op, ...(c.tegenpartij_email ? {} : { tegenpartij_email: aan }) }).eq('id', id)
   await logEvent(admin, id, 'verstuurd', door.email, { aan, bijlage: !!bijlage, ter_ondertekening: c.partij_nodig && !c.partij_getekend_op })
+  await zetVerstuurd(op)
   return { id: logId, verstuurd_op: op }
 }
 

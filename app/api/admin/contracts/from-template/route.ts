@@ -113,7 +113,11 @@ export async function POST(req: NextRequest) {
       await admin.from('contracts').delete().eq('id', contractId)
       throw new Error(`PDF kopiëren mislukt: ${upErr.message}`)
     }
-    await admin.from('contracts').update({ pdf_path: pdfPath }).eq('id', contractId)
+    const { error: padErr } = await admin.from('contracts').update({ pdf_path: pdfPath }).eq('id', contractId)
+    if (padErr) {
+      await admin.from('contracts').delete().eq('id', contractId)
+      throw new Error('De PDF kon niet bij het contract bewaard worden. Er is niets aangemaakt, probeer het opnieuw.')
+    }
 
     await logContractEvent(admin, contractId, 'created_from_template', {
       actor: user.email ?? user.id, meta: { template_id: templateId, template_name: tpl.name },

@@ -90,7 +90,8 @@ async function log(admin: Admin, id: string, status: string | null, sync: 'ok' |
 export async function berekenPlan(admin: Admin, contractId: string, opties: { metAi?: boolean; terugvalVandaag?: boolean } = {}): Promise<{ plan: Plan; aiFout: string | null; contract: Record<string, unknown>; klant: { company_name?: string; btw_nummer?: string | null } | null }> {
   const { data: c } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
   if (!c) throw new Error('Contract niet gevonden')
-  const { data: klant } = c.client_id ? await admin.from('clients').select('company_name, btw_nummer').eq('id', c.client_id).maybeSingle() : { data: null }
+  const { data: klant, error: ke } = c.client_id ? await admin.from('clients').select('company_name, btw_nummer').eq('id', c.client_id).maybeSingle() : { data: null, error: null }
+  if (ke) throw new Error(ke.message) // zonder het btw-nummer kreeg een klant buiten België overal 21%
   let ai: AiPosten | null = null, aiFout: string | null = null
   if (opties.metAi !== false && process.env.ANTHROPIC_API_KEY) {
     try {

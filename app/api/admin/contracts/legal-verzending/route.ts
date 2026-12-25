@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { mijnContractIds } from '@/lib/contracten/zicht-server'
 import { sendEmail, baseUrl } from '@/lib/email'
+import { mailSleutel } from '@/lib/email-verzoek'
 import { laatsteArchief, ARCHIEF_BUCKET } from '@/lib/contract-archief'
 import { documentBestandsnaam } from '@/lib/contract-archief-model'
 import { logAudit, requestMeta } from '@/lib/audit'
@@ -36,7 +38,8 @@ const LINK_GELDIG = 7 * 24 * 3600
 
 type ContractRij = ContractInfo & { signed_pdf_path: string | null; pdf_path: string | null }
 
-async function laadContracten(admin: ReturnType<typeof createAdminSupabaseClient>, userId: string): Promise<ContractRij[]> {
+/** `voorMail`: elke mail vertrekt één keer en noemt de klant, dus zonder de namen vertrekt er niets. De lijst op het scherm mag even zonder. */
+async function laadContracten(admin: ReturnType<typeof createAdminSupabaseClient>, userId: string, voorMail = false): Promise<ContractRij[]> {
   const mijn = await mijnContractIds(userId)
   const { data, error } = await admin
     .from('contracts')
@@ -48,7 +51,8 @@ async function laadContracten(admin: ReturnType<typeof createAdminSupabaseClient
   const klantIds = [...new Set(rijen.map((r) => r.client_id).filter(Boolean) as string[])]
   const namen = new Map<string, string>()
   if (klantIds.length) {
-    const { data: klanten } = await admin.from('clients').select('id, company_name').in('id', klantIds)
+    const { data: klanten, error: klantFout } = await admin.from('clients').select('id, company_name').in('id', klantIds)
+    if (klantFout && voorMail) throw new Error(klantFout.message)
     for (const k of (klanten ?? []) as { id: string; company_name: string | null }[]) namen.set(k.id, k.company_name ?? '')
   }
   return rijen.map((r) => ({
@@ -86,8 +90,11 @@ async function verstuurEen(
   let certificaat = false
   let fout: string | null = null
   let messageId: string | null = null
+  let bestaand: { id: string; pogingen: number | null } | null = null
 
   try {
+    // Eerst de verzendlijst: lukt die lezing niet, dan vertrekt er niets.
+    bestaand = rijOfFout(await admin.from(TABEL).select('id, pogingen').eq('contract_id', c.id).eq('ontvanger', ontvanger).maybeSingle())
     const pad = c.signed_pdf_path ?? c.pdf_path
     if (!pad) throw new Error('Dit contract heeft geen pdf in de opslag.')
     const { data: contractLink, error: linkFout } = await admin.storage.from(CONTRACT_BUCKET).createSignedUrl(pad, LINK_GELDIG)
@@ -110,8 +117,11 @@ async function verstuurEen(
       ...(certLink ? [{ filename: documentBestandsnaam('certificaat', c.klantNaam, c.titel, c.signedAt), path: certLink }] : []),
     ]
     const tekst = tekstVan(c, { certificaat, adminUrl: `${baseUrl()}/admin/contracts/${c.id}` })
-    const res = await sendEmail({ to: ontvanger, subject: onderwerp, text: tekst, attachments })
-    if (!res.ok) throw new Error(res.error ?? 'Verzenden mislukt')
+    // Vaste sleutel per poging: vertrok deze poging al maar raakte ze niet genoteerd, dan weigert de provider ze (de
+    // links naar de pdf's zijn elke keer anders) en noteren we ze alsnog.
+    const poging = bestaand ? Number(bestaand.pogingen ?? 1) + 1 : 1
+    const res = await sendEmail({ to: ontvanger, subject: onderwerp, text: tekst, attachments, idempotencyKey: mailSleutel(`legal-${c.id}-${poging}`, [ontvanger]) })
+    if (!res.ok && !/idempoten/i.test(res.error ?? '')) throw new Error(res.error ?? 'Verzenden mislukt')
     messageId = res.id ?? null
   } catch (e) {
     fout = e instanceof Error ? e.message : String(e)
@@ -123,9 +133,14 @@ async function verstuurEen(
     certificaat, fout, message_id: messageId, door: actor, updated_at: nu,
     verstuurd_op: fout ? null : nu,
   }
-  const { data: bestaand } = await admin.from(TABEL).select('id, pogingen').eq('contract_id', c.id).eq('ontvanger', ontvanger).maybeSingle()
-  if (bestaand) await admin.from(TABEL).update({ ...rij, pogingen: Number((bestaand as { pogingen: number }).pogingen ?? 1) + 1 }).eq('id', (bestaand as { id: string }).id)
-  else await admin.from(TABEL).insert(rij)
+  const { error: lijstFout } = bestaand
+    ? await admin.from(TABEL).update({ ...rij, pogingen: Number(bestaand.pogingen ?? 1) + 1 }).eq('id', bestaand.id)
+    : await admin.from(TABEL).insert(rij)
+  // Vertrokken maar niet genoteerd: hier stoppen. De volgende ronde noteert ze, met dezelfde sleutel en dus zonder tweede mail.
+  if (lijstFout && !fout) {
+    console.error('[legal-verzending] niet genoteerd:', c.id, lijstFout.message)
+    throw new Error(`De mail over “${String(c.titel ?? 'Contract').slice(0, 60)}” vertrok, maar kon niet genoteerd worden. Klik straks nog eens: er vertrekt geen tweede mail.`)
+  }
 
   return { contractId: c.id, ok: !fout, certificaat, fout: fout ?? undefined }
 }
@@ -171,7 +186,7 @@ export async function POST(req: NextRequest) {
     // Hier vertrekken alle contracten met hun certificaat: een ander adres dan Legal kiest enkel een zaakvoerder.
     if (!actor.isAdmin && ontvanger !== LEGAL_VERZENDING_STANDAARD) return NextResponse.json({ error: `Enkel een zaakvoerder kan naar een ander adres dan ${LEGAL_VERZENDING_STANDAARD} versturen.` }, { status: 403 })
     const admin = createAdminSupabaseClient()
-    const [contracten, verzendingen] = await Promise.all([laadContracten(admin, actor.userId), laadVerzendingen(admin, ontvanger)])
+    const [contracten, verzendingen] = await Promise.all([laadContracten(admin, actor.userId, true), laadVerzendingen(admin, ontvanger)])
     const per = new Map(verzendingen.map((r) => [r.contract_id, r]))
 
     let ronde: ContractRij[]
