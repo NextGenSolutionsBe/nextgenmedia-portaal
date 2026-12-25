@@ -2,6 +2,7 @@ import 'server-only'
 import { baseUrl, sendEmail } from '@/lib/email'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { INFO_ADRES } from '@/lib/meetings/meeting-mail'
+import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import {
   opleveringStatus, actieveVersie, revisieStand, versieLabel, beschikbaarheid, tijdLabel,
   type Versie, type Feedback, type FeedbackPunt, type OpleveringStatus,
@@ -63,15 +64,15 @@ export async function laadOpleveringen(admin: Admin, o: { klant?: string; id?: s
   const rijen = (data ?? []) as OpleveringRij[]
   if (!rijen.length) return []
   const ids = rijen.map((r) => r.id)
-  const [{ data: vs }, { data: bs }, { data: fb }, { data: kl }] = await Promise.all([
-    admin.from('oplevering_versies').select('*').in('oplevering_id', ids).order('nummer'),
-    admin.from('oplevering_bestanden').select('*').in('oplevering_id', ids).order('volgorde').order('created_at'),
-    admin.from('oplevering_feedback').select('*').in('oplevering_id', ids).order('created_at'),
+  // Een fotoreeks telt al snel honderden bestanden: alles lezen, niet enkel de eerste 1000 rijen.
+  const [versies, alleBestanden, fb, { data: kl }] = await Promise.all([
+    rijenBijIds<VersieRij>(ids, (blok, a, b) => admin.from('oplevering_versies').select('*').in('oplevering_id', blok).order('nummer').order('id').range(a, b)),
+    rijenBijIds<BestandRij>(ids, (blok, a, b) => admin.from('oplevering_bestanden').select('*').in('oplevering_id', blok).order('volgorde').order('created_at').order('id').range(a, b)),
+    rijenBijIds<FeedbackRij>(ids, (blok, a, b) => admin.from('oplevering_feedback').select('*').in('oplevering_id', blok).order('created_at').order('id').range(a, b)),
     admin.from('clients').select('id, company_name').in('id', [...new Set(rijen.map((r) => r.client_id))]),
   ])
-  const versies = (vs ?? []) as VersieRij[]
-  let bestanden = (bs ?? []) as BestandRij[]
-  const feedback = ((fb ?? []) as FeedbackRij[]).map((f) => ({ ...f, punten: Array.isArray(f.punten) ? f.punten : [] }))
+  let bestanden = alleBestanden
+  const feedback = fb.map((f) => ({ ...f, punten: Array.isArray(f.punten) ? f.punten : [] }))
   if (o.klant) bestanden = bestanden.filter((b) => b.status === 'klaar')
   const naam = new Map(((kl ?? []) as { id: string; company_name: string | null }[]).map((k) => [k.id, k.company_name]))
 
@@ -114,37 +115,51 @@ export async function tekenBestand(admin: Admin, b: Pick<BestandRij, 'pad' | 'na
  * Opruimen (scheduler): bestanden van versies die langer dan 3 dagen gedeeld
  * zijn uit de opslag halen, en uploads die na een dag nog niet klaar zijn.
  * Versies, namen en feedback blijven bewaard; de miniaturen ook (klein).
+ * Per versie: lukt het weghalen niet, dan blijft ze staan en komt ze de volgende
+ * ronde opnieuw aan de beurt (de klant kan er dan al niet meer aan).
  */
 export async function ruimOpleveringenOp(admin: Admin, nu: Date = new Date()): Promise<{ versies: number; bestanden: number; uploads: number }> {
-  const { data: vs } = await admin.from('oplevering_versies').select('id').is('verwijderd_op', null).not('verloopt_op', 'is', null).lt('verloopt_op', nu.toISOString()).limit(200)
+  const { data: vs } = await admin.from('oplevering_versies').select('id').is('verwijderd_op', null).not('verloopt_op', 'is', null).lt('verloopt_op', nu.toISOString()).order('verloopt_op').limit(50)
   const verlopen = ((vs ?? []) as { id: string }[]).map((v) => v.id)
   let bestanden = 0
-  if (verlopen.length) {
-    const { data: bs } = await admin.from('oplevering_bestanden').select('pad').in('versie_id', verlopen)
-    const paden = ((bs ?? []) as { pad: string }[]).map((b) => b.pad)
-    for (const s of stukken(paden)) { const { error } = await admin.storage.from(BUCKET).remove(s); if (!error) bestanden += s.length }
-    await admin.from('oplevering_versies').update({ verwijderd_op: nu.toISOString() }).in('id', verlopen)
+  const weg: string[] = []
+  for (const id of verlopen) {
+    try {
+      const paden = (await alleRijen<{ pad: string }>((a, b) => admin.from('oplevering_bestanden').select('pad').eq('versie_id', id).order('id').range(a, b))).map((b) => b.pad)
+      await haalWeg(admin, paden)
+      bestanden += paden.length
+      weg.push(id)
+    } catch (e) { console.error('[opleveringen:opruimen]', id, e) }
   }
+  if (weg.length) await admin.from('oplevering_versies').update({ verwijderd_op: nu.toISOString() }).in('id', weg)
   // Uploads die na 24 uur nog niet afgerond zijn: weg (bestand en rij).
   const { data: oud } = await admin.from('oplevering_bestanden').select('id, pad, poster_pad').eq('status', 'upload').lt('created_at', new Date(nu.getTime() - 86_400_000).toISOString()).limit(200)
   const hangend = (oud ?? []) as { id: string; pad: string; poster_pad: string | null }[]
+  let uploads = 0
   if (hangend.length) {
-    await admin.storage.from(BUCKET).remove(hangend.flatMap((b) => [b.pad, b.poster_pad].filter(Boolean) as string[])).catch(() => null)
-    await admin.from('oplevering_bestanden').delete().in('id', hangend.map((b) => b.id))
+    try {
+      await haalWeg(admin, hangend.flatMap((b) => [b.pad, b.poster_pad].filter(Boolean) as string[]))
+      await admin.from('oplevering_bestanden').delete().in('id', hangend.map((b) => b.id))
+      uploads = hangend.length
+    } catch (e) { console.error('[opleveringen:opruimen]', e) }
   }
-  return { versies: verlopen.length, bestanden, uploads: hangend.length }
+  return { versies: weg.length, bestanden, uploads }
 }
 
-/** Alle bestanden van een oplevering (of één versie) uit de opslag halen. */
+/** Bestanden uit de opslag. De opslag gooit zelf geen fout, ze geeft er een terug: hier wordt het er een. */
+async function haalWeg(admin: Admin, paden: string[]): Promise<void> {
+  for (const s of stukken(paden)) {
+    const { error } = await admin.storage.from(BUCKET).remove(s)
+    if (error) throw new Error(error.message)
+  }
+}
+
+/** Alle bestanden van een oplevering (of één versie) uit de opslag halen. Mislukt dat, dan een fout: zonder de rijen vindt niemand de bestanden nog terug. */
 export async function wisBestanden(admin: Admin, filter: { oplevering_id?: string; versie_id?: string; id?: string }): Promise<void> {
-  let q = admin.from('oplevering_bestanden').select('pad, poster_pad')
-  if (filter.id) q = q.eq('id', filter.id)
-  else if (filter.versie_id) q = q.eq('versie_id', filter.versie_id)
-  else if (filter.oplevering_id) q = q.eq('oplevering_id', filter.oplevering_id)
-  else return
-  const { data } = await q
-  const paden = ((data ?? []) as { pad: string; poster_pad: string | null }[]).flatMap((b) => [b.pad, b.poster_pad].filter(Boolean) as string[])
-  for (const s of stukken(paden)) await admin.storage.from(BUCKET).remove(s).catch(() => null)
+  const op = (['id', 'versie_id', 'oplevering_id'] as const).find((k) => !!filter[k])
+  if (!op) return
+  const rijen = await alleRijen<{ pad: string; poster_pad: string | null }>((a, b) => admin.from('oplevering_bestanden').select('pad, poster_pad').eq(op, filter[op]).order('id').range(a, b))
+  await haalWeg(admin, rijen.flatMap((b) => [b.pad, b.poster_pad].filter(Boolean) as string[]))
 }
 
 /** Interne melding naar info@ als de klant feedback geeft of goedkeurt. Nooit een mail naar de klant. */

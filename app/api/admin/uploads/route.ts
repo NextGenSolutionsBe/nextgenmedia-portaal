@@ -136,6 +136,11 @@ export async function POST(req: NextRequest) {
     const { data: klant } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
     if (!klant) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
 
+    // Al geregistreerd? Dan stoppen vóór we iets aan de opslag doen: de controles hieronder ruimen het bestand op.
+    const { data: al, error: alFout } = await admin.from('client_uploads').select('id').eq('bestandspad', pad).limit(1).maybeSingle()
+    if (alFout && !MIST.test(alFout.message)) throw new Error(alFout.message)
+    if (al) return NextResponse.json({ error: 'Dit bestand staat er al.' }, { status: 409 })
+
     // Staat het bestand er echt, en hoe groot is het?
     const map = pad.slice(0, pad.lastIndexOf('/'))
     const naam = pad.slice(pad.lastIndexOf('/') + 1)

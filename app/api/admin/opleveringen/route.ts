@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { vastVoor, klantenVoor, magKlantZien } from '@/lib/bedrijven/afscherming-server'
+import { bedrijfVanKaart } from '@/lib/opdrachten-kanban'
 import { laadOpleveringen } from '@/lib/opleveringen-server'
 import { MAX_REVISIES_STANDAARD, soortVan } from '@/lib/opleveringen'
 import { brandingKoppeling } from '@/lib/branding/server'
@@ -14,16 +16,23 @@ const HINT = 'De tabellen voor opleveringen bestaan nog niet. Draai supabase/mig
 /** GET — alle opleveringen (?archief=1 ook de gearchiveerde), plus klanten en opdrachten om te koppelen. */
 export async function GET(req: NextRequest) {
   try {
-    if (!(await magIk('opleveringen', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang.' }, { status: 403 })
+    const persoon = await magIk('opleveringen', 'bekijken')
+    if (!persoon) return NextResponse.json({ error: 'Geen toegang.' }, { status: 403 })
     const admin = createAdminSupabaseClient()
     const archief = req.nextUrl.searchParams.get('archief') === '1'
-    const [lijst, { data: klanten }, { data: opdrachten }] = await Promise.all([
+    const vast = await vastVoor(persoon.userId)
+    const [lijst, { data: alleKlanten }, { data: alleOpdrachten }, mijn] = await Promise.all([
       laadOpleveringen(admin, { archief }).catch((e) => { if (MIST.test(String(e?.message))) return null; throw e }),
       admin.from('clients').select('id, company_name, contact_name, email').is('archived_at', null).order('company_name'),
-      admin.from('opdrachten').select('id, titel, client_id, status').not('client_id', 'is', null).order('created_at', { ascending: false }).limit(500),
+      admin.from('opdrachten').select('id, titel, client_id, status, merk, bedrijf, diensten').not('client_id', 'is', null).order('created_at', { ascending: false }).limit(500),
+      vast ? klantenVoor(persoon.userId, vast) : null,
     ])
-    if (lijst === null) return NextResponse.json({ opleveringen: [], klanten: klanten ?? [], opdrachten: [], hint: HINT })
-    return NextResponse.json({ opleveringen: lijst, klanten: klanten ?? [], opdrachten: opdrachten ?? [] }, { headers: { 'Cache-Control': 'no-store' } })
+    // Om uit te kiezen: wie aan één bedrijf vastzit, ziet enkel de klanten en kaarten van dat bedrijf.
+    const klanten = (alleKlanten ?? []).filter((k) => !mijn || mijn.has(k.id))
+    const opdrachten = (alleOpdrachten ?? []).filter((o) => !vast || bedrijfVanKaart(o) === vast)
+      .map((o) => ({ id: o.id, titel: o.titel, client_id: o.client_id, status: o.status }))
+    if (lijst === null) return NextResponse.json({ opleveringen: [], klanten, opdrachten: [], hint: HINT })
+    return NextResponse.json({ opleveringen: lijst, klanten, opdrachten }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'opleveringen.GET') }, { status: 500 }) }
 }
 
@@ -41,6 +50,7 @@ export async function POST(req: NextRequest) {
     if (!titel) return NextResponse.json({ error: 'Geef de oplevering een titel, bv. "Aftermovie zomerfeest".' }, { status: 400 })
     const clientId = String(b.client_id ?? '')
     if (!/^[0-9a-f-]{36}$/i.test(clientId)) return NextResponse.json({ error: 'Kies de klant.' }, { status: 400 })
+    if (!(await magKlantZien(persoon.userId, clientId))) return NextResponse.json({ error: 'Die klant bestaat niet.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     const { data: k } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
     if (!k) return NextResponse.json({ error: 'Die klant bestaat niet.' }, { status: 400 })
