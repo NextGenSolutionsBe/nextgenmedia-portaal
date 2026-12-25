@@ -9,6 +9,7 @@ import { isEigen, koppel, nieuwDeel, normEmail, type Adresboek } from './regels'
 import { recenteTaken } from '@/lib/clickup'
 import { lijktOp, isAfInClickup, MAIL_TAKEN_AAN } from './taken'
 import { zoekNieuweProjecten, type ProjectScan } from './projecten-server'
+import { schrijfRijen } from '@/lib/rij-per-rij'
 
 /**
  * Mailboxen lezen (IMAP, enkel lezen: niets verplaatsen, markeren of wissen).
@@ -120,9 +121,11 @@ async function leesMailbox(admin: Admin, mb: Mailbox, boek: Adresboek & { namen:
             }
           } catch { /* lezen is een extra */ }
         }
+        // Weigert de databank één mail, dan blijft enkel die achter: de andere staan er en de bladwijzer schuift op.
+        // Bij elke andere fout (storing, timeout) gooit dit, en leest de volgende ronde alles opnieuw.
+        const geweigerd = await schrijfRijen(rijen, (deel) => admin.from('mail_berichten').upsert(deel.map(({ taken: _t, ...x }) => ({ ...x, fragment: x.fragment ?? null })), { onConflict: 'message_id', ignoreDuplicates: true }))
+        for (const g of geweigerd) console.warn('[mail-opvolging] mail geweigerd door de databank', { mailbox: mb.gebruiker, map, uid: g.rij.uid, code: g.fout.code })
         if (rijen.length) {
-          const { error } = await admin.from('mail_berichten').upsert(rijen.map(({ taken: _t, ...x }) => ({ ...x, fragment: x.fragment ?? null })), { onConflict: 'message_id', ignoreDuplicates: true })
-          if (error) throw new Error(error.message)
           const metTaken = rijen.filter((x) => x.taken?.length)
           if (metTaken.length) {
             const { data: ids } = await admin.from('mail_berichten').select('id, message_id').in('message_id', metTaken.map((x) => x.message_id))
@@ -138,7 +141,7 @@ async function leesMailbox(admin: Admin, mb: Mailbox, boek: Adresboek & { namen:
             }
           }
         }
-        r.bewaard = rijen.length
+        r.bewaard = rijen.length - geweigerd.length
         const laatste = uids.length ? uids[uids.length - 1] : vorige
         await admin.from('mail_sync_status').upsert({ mailbox: mb.gebruiker, map, pad, uidvalidity: uidValidity, laatste_uid: laatste, laatst_gelezen_op: new Date().toISOString(), aantal_bewaard: r.bewaard, fout: null }, { onConflict: 'mailbox,map' })
       } catch (e) {

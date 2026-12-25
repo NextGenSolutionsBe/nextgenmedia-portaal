@@ -1,12 +1,14 @@
 import 'server-only'
 import type { AiSoort } from './regels'
 import { naarOordeel, type ProjectOordeel } from './projecten'
+import { schoneJson } from '@/lib/schone-json'
 
 // Een mail lezen met de AI. Enkel het nieuwe deel (zonder geciteerde tekst,
 // adressen of bijlagen) gaat mee. Twee dingen komen terug, allebei voorstellen
 // die een mens bevestigt:
 //  · bij een antwoord van de klant: akkoord, vraag, weigering, uitstel of anders, met één korte zin;
 //  · taken voor ons: wat wij beloofden of wat de klant ons vroeg, met een datum als die er staat.
+// Elke vraag gaat door schoneJson: een tekst die midden in een emoji afgekapt werd, weigert de AI anders helemaal.
 
 const MODEL = () => process.env.BLOG_AI_MODEL || 'claude-sonnet-4-6'
 const SOORTEN: AiSoort[] = ['akkoord', 'vraag', 'weigering', 'uitstel', 'anders']
@@ -40,7 +42,7 @@ ${p.richting === 'in' ? `soort: akkoord = gaat duidelijk akkoord of wil starten;
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: MODEL(), max_tokens: 600, messages: [{ role: 'user', content: prompt }] }),
+      body: schoneJson(JSON.stringify({ model: MODEL(), max_tokens: 600, messages: [{ role: 'user', content: prompt }] })),
     })
     const json = await res.json().catch(() => null)
     if (!res.ok) return null
@@ -123,7 +125,7 @@ contact: enkel wat letterlijk in de mail of de handtekening staat, anders leeg. 
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: MODEL(), max_tokens: 700, messages: [{ role: 'user', content: prompt }] }),
+    body: schoneJson(JSON.stringify({ model: MODEL(), max_tokens: 700, messages: [{ role: 'user', content: prompt }] })),
   })
   const json = await res.json().catch(() => null)
   if (!res.ok) throw new Error(`AI niet bereikbaar (${res.status})`)
