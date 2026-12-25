@@ -4,11 +4,18 @@ import { formatEuro } from '@/lib/utils'
 import { FileText, Newspaper, TrendingUp, Receipt, Users, Globe, Calendar, ListChecks, Inbox } from 'lucide-react'
 import { canonicalStatus } from '@/lib/contract-status'
 import { FEATURES } from '@/lib/features'
+import { magIk } from '@/lib/instellingen/laden'
+
+/** De omzet van een klant ziet enkel wie Facturen of Financiën mag bekijken (zoals Klantwaarde lager op de fiche). */
+export async function magOmzetZien(): Promise<boolean> {
+  return !!(await magIk('invoices', 'bekijken')) || !!(await magIk('finance', 'bekijken'))
+}
 
 // Klant als centrale hub: één klikbaar overzicht van alles wat aan deze klant hangt.
 // Alles afgeleid uit bestaande data (geen nieuwe tabellen), met deep-links.
 export async function ClientHub({ clientId, btw }: { clientId: string; btw?: string | null }) {
   const admin = createAdminSupabaseClient()
+  const metOmzet = await magOmzetZien()
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const safe = async <T,>(p: PromiseLike<T>, fallback: T): Promise<T> => { try { return await p } catch { return fallback } }
@@ -21,7 +28,7 @@ export async function ClientHub({ clientId, btw }: { clientId: string; btw?: str
   ] = await Promise.all([
     safe(admin.from('contracts').select('status').eq('client_id', clientId).then((r) => r.data ?? []), [] as { status: string }[]),
     safe(admin.from('blog_accounts').select('id').eq('client_id', clientId).then((r) => r.data ?? []), [] as { id: string }[]),
-    safe(admin.from('invoices').select('status, amount_excl').eq('client_id', clientId).then((r) => r.data ?? []), [] as { status: string; amount_excl: number | null }[]),
+    metOmzet ? safe(admin.from('invoices').select('status, amount_excl').eq('client_id', clientId).then((r) => r.data ?? []), [] as { status: string; amount_excl: number | null }[]) : [],
     countOf('client_users', (q) => q.eq('client_id', clientId)),
     safe(admin.from('client_services').select('service_slug, active').eq('client_id', clientId).then((r) => r.data ?? []), [] as { service_slug: string; active: boolean }[]),
     countOf('client_tasks', (q) => q.eq('client_id', clientId).neq('status', 'done')),
@@ -44,8 +51,10 @@ export async function ClientHub({ clientId, btw }: { clientId: string; btw?: str
   const tiles: { icon: React.ElementType; value: string; label: string; href: string; accent?: string }[] = [
     { icon: FileText, value: String(contractCount), label: signedContracts ? `contracten · ${signedContracts} getekend` : 'contracten', href: '/admin/contracts' },
     ...(FEATURES.blogs ? [{ icon: Newspaper, value: String(blogCount), label: 'blogs', href: '/admin/blogs' }] : []),
-    { icon: TrendingUp, value: formatEuro(omzetTotal), label: 'omzet', href: '/admin/invoices' },
-    { icon: Receipt, value: String(invoicesToSend), label: 'te versturen', href: '/admin/invoices', accent: invoicesToSend > 0 ? 'text-amber-600' : undefined },
+    ...(metOmzet ? [
+      { icon: TrendingUp, value: formatEuro(omzetTotal), label: 'omzet', href: '/admin/invoices' },
+      { icon: Receipt, value: String(invoicesToSend), label: 'te versturen', href: '/admin/invoices', accent: invoicesToSend > 0 ? 'text-amber-600' : undefined },
+    ] : []),
     { icon: Users, value: String(subaccounts), label: 'gebruikers', href: `/admin/clients/${clientId}#gebruikers` },
     { icon: Globe, value: hasWebsite ? '1' : '0', label: 'website', href: '/admin/services/website' },
     { icon: Calendar, value: hasSocial ? '1' : '0', label: 'social media', href: '/admin/services/social-media' },

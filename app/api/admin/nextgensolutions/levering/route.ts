@@ -5,6 +5,8 @@ import { safeMessage } from '@/lib/api-error'
 import { weigerActie } from '@/lib/uitvoering/rechten-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
+import { netteId } from '@/lib/bedrijven/afscherming'
+import { magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
 import { controleerStory, type StoryInvoer } from '@/lib/ngs/levering'
 import {
   LeveringFout, laadLevering, projectDetail, dealKlant, projectStarten, projectVanDeal, wijzigProject, bevestigBriefing, naarFase,
@@ -35,6 +37,22 @@ async function wie(user: { email?: string | null }) {
   return ident?.naam || user.email || null
 }
 
+/**
+ * Mag deze gebruiker deze klant op de deal, het project of de Care-rij zetten? Wie aan één bedrijf vastzit,
+ * koppelt enkel een klant van zijn bedrijf. Wat er al staat mag blijven, en een Care-rij krijgt de klant van
+ * haar project: het scherm stuurt die bij elke bewaring mee.
+ */
+async function magKlantHier(admin: ReturnType<typeof createAdminSupabaseClient>, userId: string, b: Record<string, unknown>): Promise<boolean> {
+  if (typeof b.client_id !== 'string' || (await magKlantKoppelen(userId, b.client_id))) return true
+  const klant = netteId(b.client_id)
+  if (!klant) return false
+  const rijen: [string, unknown][] = b.actie === 'deal.klant' ? [['ngs_deals', b.deal]]
+    : b.actie === 'project.wijzig' ? [['ngs_projecten', b.id]]
+      : [['ngs_care', b.id], ['ngs_projecten', b.project_id]]
+  const nu = await Promise.all(rijen.map(([tabel, id]) => (netteId(id) ? admin.from(tabel).select('client_id').eq('id', netteId(id)).maybeSingle() : null)))
+  return nu.some((r) => r?.data?.client_id === klant)
+}
+
 export async function GET(req: NextRequest) {
   const user = await requireStaff()
   if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -62,6 +80,9 @@ export async function POST(req: NextRequest) {
     const geenRecht = await weigerActie(['ngs_levering', 'nextgensolutions'], b.actie)
     if (geenRecht) return geenRecht
     const admin = createAdminSupabaseClient()
+    if (['deal.klant', 'project.wijzig', 'care.bewaar'].includes(String(b.actie)) && !(await magKlantHier(admin, user.id, b))) {
+      return NextResponse.json({ error: 'Deze klant hoort bij het andere bedrijf.' }, { status: 403 })
+    }
     const door = await wie(user)
     let antwoord: Record<string, unknown> = { ok: true }
     switch (b.actie) {

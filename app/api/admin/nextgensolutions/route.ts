@@ -6,6 +6,7 @@ import { safeMessage } from '@/lib/api-error'
 import { weigerActie } from '@/lib/uitvoering/rechten-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
+import { magKlantKoppelen, magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { NgsFout, laadNgs, maakDeal, notities, verplaatsDeal, verwijderDeal, voegNotitieToe, wijzigDeal, zetVervolg, belpoging, auditStap, contractenVoorDeal, zetBeslisser } from '@/lib/ngs/server'
 import { RapportLinkFout, rapportAkkoord, rapportBuitenApp, rapportBuitenAppTerug } from '@/lib/ngs/rapport-link-server'
 import { zorgVoorDealKaart } from '@/lib/sales/deal-kaarten-server'
@@ -26,6 +27,20 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 async function wie(user: { email?: string | null }) {
   const ident = await leesAdminIdentiteit().catch(() => null)
   return ident?.naam || user.email || null
+}
+
+/**
+ * Naar Audit krijgt de deal de klant van het getekende contract (of de klant die meekomt), en het contract de deal.
+ * Wie aan één bedrijf vastzit, kiest daarvoor enkel een contract en een klant van zijn bedrijf.
+ */
+async function auditFout(userId: string, b: Record<string, unknown>): Promise<string | null> {
+  const contract = typeof b.audit_contract_id === 'string' && b.audit_contract_id ? b.audit_contract_id : null
+  const klant = typeof b.client_id === 'string' && b.client_id ? b.client_id : null
+  const [magContract, magKlant] = await Promise.all([
+    contract ? magRijZien(userId, 'contracts', contract) : true,
+    klant ? magKlantKoppelen(userId, klant) : true,
+  ])
+  return !magContract ? 'Dit contract hoort bij het andere bedrijf.' : !magKlant ? 'Deze klant hoort bij het andere bedrijf.' : null
 }
 
 export async function GET(req: NextRequest) {
@@ -62,7 +77,14 @@ export async function POST(req: NextRequest) {
     switch (b.actie) {
       case 'nieuw': { const nieuw = await maakDeal(admin, b, door); antwoord = { ok: true, id: nieuw }; samenvatting = `Deal ${String(b.bedrijf ?? '')}`; b.id = nieuw; break }
       case 'wijzig': await wijzigDeal(admin, moetId(), b, door); samenvatting = 'Deal aangepast'; break
-      case 'verplaats': { const r = await verplaatsDeal(admin, moetId(), b, door); antwoord = { ok: true, deal: r.deal, waarschuwing: r.waarschuwing }; samenvatting = `Naar ${r.deal.fase}`; break }
+      case 'verplaats': {
+        const fout = b.naar === 'audit' ? await auditFout(user.id, b) : null
+        if (fout) throw new NgsFout(fout, 403)
+        const r = await verplaatsDeal(admin, moetId(), b, door)
+        antwoord = { ok: true, deal: r.deal, waarschuwing: r.waarschuwing }
+        samenvatting = `Naar ${r.deal.fase}`
+        break
+      }
       case 'vervolg': await zetVervolg(admin, moetId(), b.vervolg_op, door); samenvatting = 'Vervolgafspraak'; break
       case 'belpoging': { const r = await belpoging(admin, moetId(), b, door); antwoord = { ok: true, voorstel: r.voorstel }; samenvatting = `Belpoging: ${String(b.uitkomst ?? '')}`; break }
       case 'auditstap': await auditStap(admin, moetId(), b.stap, b.aan, door); samenvatting = `Audit: ${String(b.stap ?? '')}`; break

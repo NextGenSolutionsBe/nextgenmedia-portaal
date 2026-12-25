@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createAdminSupabaseClient, requireStaff, getStaffRow } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { weigerActie } from '@/lib/uitvoering/rechten-server'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
-import { vastBedrijf } from '@/lib/team/rollen'
-import { magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
+import { vastVoor, magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
 import { BEDRIJF_VAN_PAD, isUitvoeringBedrijf, type UitvoeringBedrijf } from '@/lib/uitvoering/model'
 import {
   UitvoeringFout, laadBord, kaartDetail, wijzigKaart, notitie, archiveer, kiesSoort, voegLopendeToe, bewaarFases,
@@ -51,7 +50,7 @@ async function toegang() {
   const ident = await leesAdminIdentiteit().catch(() => null)
   const zaakvoerder = ident?.role === 'admin'
   const modules = ident?.modules ?? []
-  const vast = zaakvoerder ? null : vastBedrijf((await getStaffRow(user.id))?.bedrijven ?? null)
+  const vast = zaakvoerder ? null : await vastVoor(user.id) // kan het niet gelezen worden, dan een fout en nooit beide borden
   const media = zaakvoerder || (modules.includes('projecten') && vast !== 'nextgensolutions')
   const solutions = zaakvoerder || (['projecten', 'ngs_levering', 'nextgensolutions'].some((m) => modules.includes(m)) && vast !== 'nextgenmedia')
   const wie: Ik = { userId: user.id, email: ident?.email ?? user.email ?? null, naam: ident?.naam ?? null, zaakvoerder }
@@ -63,9 +62,9 @@ const fout = (e: unknown, plek: string) => e instanceof UitvoeringFout
   : NextResponse.json({ error: safeMessage(e, plek) }, { status: 500 })
 
 export async function GET(req: NextRequest) {
-  const t = await toegang()
-  if (!t) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
+    const t = await toegang()
+    if (!t) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
     const sp = req.nextUrl.searchParams
     const bijlage = sp.get('bijlage')
@@ -141,9 +140,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const t = await toegang()
-  if (!t) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
+    const t = await toegang()
+    if (!t) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
     const geenRecht = await weigerActie(['projecten', 'ngs_levering', 'nextgensolutions'], b.actie)
     if (geenRecht) return geenRecht

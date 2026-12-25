@@ -18,7 +18,7 @@ import { KlantAccountKaart } from '@/components/admin/klant-account-kaart'
 import { ClientUsers } from './client-users'
 import { KalenderRolInstelling } from './kalender-rol'
 import { KlantTweestap } from './klant-tweestap'
-import { ClientHub } from './client-hub'
+import { ClientHub, magOmzetZien } from './client-hub'
 import { ClientLifecycleBlock } from './client-lifecycle'
 import { ClientMonths } from './client-months'
 import { ClientTasks } from './client-tasks'
@@ -74,10 +74,11 @@ async function getClient(id: string) {
 
 export default async function ClientDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const [{ client, services: allServices, contracts: alleContracten, scontracts }, ik, zaakvoerder] = await Promise.all([
+  const [{ client, services: allServices, contracts: alleContracten, scontracts }, ik, zaakvoerder, metOmzet] = await Promise.all([
     getClient(id),
     getSessionUser(),
     requireAdmin().then((u) => !!u).catch(() => false),
+    magOmzetZien(),
   ])
 
   if (!client) notFound()
@@ -278,6 +279,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
           <ClientCms clientId={id} />
 
           {/* Revenue */}
+          {metOmzet && (
           <div className="card-base space-y-3">
             <h2 className="font-semibold text-sm text-gray-900">Omzet</h2>
             <div className="text-2xl font-bold">
@@ -289,6 +291,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
               </span>
             )}
           </div>
+          )}
 
           {/* Contract period — from service_contracts */}
           {scontracts.length > 0 && (() => {
