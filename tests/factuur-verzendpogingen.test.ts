@@ -82,7 +82,7 @@ const { verstuurFactuurMail, leesFactuurLink, tokenHash } = require('../lib/fact
 const { naarClearfacts } = require('../lib/facturen/clearfacts-verkoop-server') as typeof import('../lib/facturen/clearfacts-verkoop-server')
 
 const schoon = () => { for (const k of Object.keys(db)) delete db[k]; opslag.clear(); mails.length = 0; achtergrond.length = 0; peppol = null; antwoord = { ok: true, id: 'm1' } }
-const stuur = () => verstuurFactuurMail(admin, { id: 'inv:i1', aan: ['jan', 'voorbeeld.test'].join('@'), onderwerp: 'Factuur', tekst: 'Beste', knop: '', sleutel: 'venster-1', door: { id: 'u', email: null } })
+const stuur = () => verstuurFactuurMail(admin, { id: 'inv:i1', aan: ['jan', 'voorbeeld.test'].join('@'), onderwerp: 'Factuur', tekst: 'Beste', knop: '', sleutel: 'venster-1', magUitreiken: true, door: { id: 'u', email: null } })
 
 test('een mail die zeker niet vertrok, kan je vanuit hetzelfde venster opnieuw versturen', async () => {
   schoon()
