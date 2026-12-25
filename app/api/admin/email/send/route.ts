@@ -1,4 +1,5 @@
 import { safeMessage } from '@/lib/api-error'
+import { zonderWachtwoord } from '@/lib/klanten/toegangsmail'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import { sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor } from '@/lib/email'
@@ -103,9 +104,12 @@ export async function POST(req: NextRequest) {
     const htmlOpts = { bodyText: body, ctaText, ctaLink, merk, handtekening: handtekeningVoor(user.email, merk) }
     const html = buildEmailHtml(htmlOpts)
     const text = buildEmailText(htmlOpts)
+    // De ontvanger krijgt de volledige mail; een wachtwoord komt nooit leesbaar in het logboek.
+    const bodyLog = zonderWachtwoord(body)
+    const htmlLog = bodyLog === body ? html : buildEmailHtml({ ...htmlOpts, bodyText: bodyLog })
     const nu = () => new Date().toISOString()
     const rij = {
-      to_email: toEmail, to_client_id: clientId, subject, body, html, from_email: van,
+      to_email: toEmail, to_client_id: clientId, subject, body: bodyLog, html: htmlLog, from_email: van,
       template_id: b.template_id && UUID.test(String(b.template_id)) ? b.template_id : null, template_name: b.template_name || null,
       kind: b.kind || 'generic', audience: 'client', related_id: deadline?.id ?? null, verzend_sleutel: sleutel,
       sent_by: user.id, sent_by_email: user.email ?? null, updated_at: nu(),

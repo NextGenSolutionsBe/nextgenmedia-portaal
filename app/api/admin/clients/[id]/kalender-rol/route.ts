@@ -2,6 +2,8 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient, requireAdmin, requireStaff } from '@/lib/supabase/server'
+import { andersBedrijfFout, magKlantZien } from '@/lib/bedrijven/afscherming-server'
+import { MEDIA } from '@/lib/bedrijven/model'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { isKalenderRol, ROL_INFO, type KalenderRol } from '@/lib/content/kalender-rol'
 
@@ -38,8 +40,12 @@ async function laad(admin: ReturnType<typeof createAdminSupabaseClient>, id: str
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    const anders = await andersBedrijfFout(actor.id, MEDIA)
+    if (anders) return anders
+    if (!(await magKlantZien(actor.id, id))) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
     return NextResponse.json(await laad(createAdminSupabaseClient(), id))
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

@@ -37,6 +37,7 @@ import { MediaKlantKaart } from '@/components/admin/media-klant-kaart'
 import { SparrapportenKaart } from '@/components/admin/sparrapport'
 import { KlantcallKaart } from '@/components/admin/klantcall-kaart'
 import { ClientContracten, type BibliotheekRij, type KlantContractRij } from './client-contracten'
+import { formulierKlant } from '@/lib/klanten/formulier'
 import { contractenVanKlant } from '@/lib/algemene-contracten/server'
 import { STATUS_INFO, statusLabel, statusVan } from '@/lib/algemene-contracten/model'
 
@@ -139,7 +140,8 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
     ['social-media', 'webdesign'].includes(s.service_slug)
   )
   const socialService = scontracts.find((s: any) => s.service_slug === 'social-media')
-  const socialConfig = (socialService as any)?.config ?? {}
+  // Aantal posts, reels en stories staan bij de dienst zelf zolang service_contracts geen config heeft.
+  const socialConfig = (socialService as any)?.config ?? services.find((s: any) => s.service_slug === 'social-media')?.config ?? {}
   const adsService = services.find((s: any) => s.service_slug === 'ads')
   const adsConfig = (adsService as any)?.config ?? {}
   const webdesignService = services.find((s: any) => s.service_slug === 'webdesign')
@@ -378,10 +380,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
 
           {/* Social Media config */}
           {hasSocial && (() => {
-            const sc = scontracts.find((s: { service_slug: string }) => s.service_slug === 'social-media') as {
-              config?: { posts?: number; reels?: number; stories?: number; channels?: string[] } | null
-            } | undefined
-            const cfg = sc?.config ?? {}
+            const cfg = socialConfig as { posts?: number; reels?: number; stories?: number; channels?: string[] }
             return (
               <div className="card-base">
                 <div className="flex items-center justify-between mb-4">
@@ -420,7 +419,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
 
           {/* Edit form */}
           <ClientEditForm
-            client={client}
+            client={formulierKlant(client)}
             verantwoordelijken={await leesVerantwoordelijken()}
             services={serviceSlugs}
             serviceContracts={serviceContractCfg}

@@ -5,6 +5,7 @@ import { leesPersoon, magIk } from '@/lib/instellingen/laden'
 import { eisBeheer } from '@/lib/instellingen/api'
 import { requestMeta } from '@/lib/audit'
 import { vastBedrijfVan } from '@/lib/bedrijven/weergave'
+import { vastVoor, vanVast, magKaartZien, magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { laadCatalogus, laadDeliverables, bewaarDeliverables, bewaarDienst, bewaarBedrijf, klassificatieLijst, klassificeer, bevestigVoorstellen, zetBedrijfOfDienst, type Actor } from '@/lib/bedrijven/server'
 import { isKlassificatieTabel, isBedrijfFilter, BEDRIJF_COOKIE, type KlassificatieVeld, type DienstInvoer, type BedrijfInvoer } from '@/lib/bedrijven/model'
 
@@ -14,6 +15,20 @@ export const dynamic = 'force-dynamic'
 const MODULE_VAN: Record<string, string> = {
   opdrachten: 'opdrachten', contracts: 'contracts', invoices: 'invoices', recurring_invoices: 'invoices',
   klant_meetings: 'meetings', purchases: 'purchases', cost_entries: 'finance', klant_aanvragen: 'aanvragen', opleveringen: 'opleveringen',
+}
+
+/**
+ * Mag wie aan één bedrijf vastzit dit record aanpassen? Enkel wat hij ook mag zien, en nooit naar het
+ * andere bedrijf: anders zou hij een record (en zo de klant) zelf naar zijn kant kunnen halen.
+ */
+async function magZetten(admin: ReturnType<typeof createAdminSupabaseClient>, userId: string, tabel: string, id: string, veld: KlassificatieVeld, keuze: string): Promise<boolean> {
+  const vast = await vastVoor(userId)
+  if (!vast) return true
+  if (veld === 'bedrijf' && keuze !== vast) return false
+  if (tabel === 'opdrachten') return magKaartZien(userId, id)
+  if (tabel === 'contracts' || tabel === 'invoices' || tabel === 'recurring_invoices' || tabel === 'opleveringen') return magRijZien(userId, tabel, id)
+  const { data } = await admin.from(tabel).select('bedrijf').eq('id', id).maybeSingle()
+  return !!data && vanVast(vast, (data as { bedrijf: string | null }).bedrijf)
 }
 
 const isVeld = (v: unknown): v is KlassificatieVeld => v === 'bedrijf' || v === 'dienst'
@@ -110,7 +125,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Ongeldige vraag' }, { status: 400 })
       }
       const persoon = await magIk(MODULE_VAN[b.tabel] ?? 'clients', 'aanpassen')
-      if (!persoon) return NextResponse.json({ error: 'Je mag dit niet aanpassen.' }, { status: 403 })
+      if (!persoon || !(await magZetten(admin, persoon.userId, b.tabel, b.id, b.veld, b.keuze))) return NextResponse.json({ error: 'Je mag dit niet aanpassen.' }, { status: 403 })
       const actor: Actor = { userId: persoon.userId, email: persoon.email, naam: persoon.naam, ...meta }
       const r = await zetBedrijfOfDienst(admin, b.tabel, b.id, b.veld, b.keuze, actor, 'scherm')
       if (!r.ok) return NextResponse.json({ error: r.fout }, { status: 400 })

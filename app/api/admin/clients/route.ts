@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
 import { validateBtw } from '@/lib/btw'
 import { encryptSecret } from '@/lib/crypto'
+import { bewaarDienstContracten, dienstContract } from '@/lib/klanten/dienst-contracten'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -42,17 +43,6 @@ const CreateClientSchema = z.object({
   // Per-service start month + duration
   service_configs: z.record(ServiceCfgSchema).optional().default({}),
 })
-
-function addMonths(iso: string, months: number): string {
-  const d = new Date(iso + 'T00:00:00Z')
-  d.setUTCMonth(d.getUTCMonth() + months)
-  return d.toISOString().slice(0, 10)
-}
-
-function toFirstOfMonth(yearMonth: string): string {
-  // Accepts YYYY-MM or YYYY-MM-DD
-  return yearMonth.slice(0, 7) + '-01'
-}
 
 export async function POST(req: NextRequest) {
   try {
@@ -161,6 +151,8 @@ export async function POST(req: NextRequest) {
         ? { maintenance_included: data.webdesign_maintenance_included }
         : slug === 'ads'
         ? { budget: data.ads_budget }
+        : slug === 'social-media'
+        ? { posts: data.posts_per_month, reels: data.reels_per_month, stories: data.stories_per_month, channels: data.platforms }
         : {},
       active: false,
     }))
@@ -169,71 +161,24 @@ export async function POST(req: NextRequest) {
     }
 
     // Create service_contracts — per service with its own start date and duration
-    type ContractInsert = {
-      client_id: string
-      service_slug: string
-      model: string
-      status: 'pending'
-      start_date: string | null
-      end_date: string | null
-      renewal_reminder_at: string | null
-      config: Record<string, unknown>
-    }
-    const contractRows: ContractInsert[] = []
-
-    for (const slug of data.services) {
+    const contractRows = data.services.flatMap((slug) => {
       const cfg = getServiceCfg(slug)
-      const liveStart = toFirstOfMonth(cfg.start_month)
-      const contractEnd = addMonths(liveStart, cfg.contract_months)
-
-      if (slug === 'social-media') {
-        contractRows.push({
-          client_id: client.id, service_slug: slug, model: 'social_recurring',
-          status: 'pending', start_date: liveStart, end_date: contractEnd,
-          renewal_reminder_at: addMonths(contractEnd, -1),
-          config: {
-            reels: data.reels_per_month,
-            posts: data.posts_per_month,
-            stories: data.stories_per_month,
-            channels: data.platforms,
-            contract_months: cfg.contract_months,
-          },
-        })
-      } else if (slug === 'webdesign') {
-        contractRows.push({
-          client_id: client.id, service_slug: slug, model: 'webdesign_project',
-          status: 'pending', start_date: liveStart, end_date: contractEnd,
-          renewal_reminder_at: addMonths(contractEnd, -1),
-          config: {},
-        })
-        if (data.webdesign_maintenance_included) {
-          contractRows.push({
-            client_id: client.id, service_slug: slug, model: 'webdesign_maintenance',
-            status: 'pending', start_date: liveStart, end_date: addMonths(liveStart, 12),
-            renewal_reminder_at: addMonths(liveStart, 11),
-            config: {},
-          })
-        }
-      } else {
-        const modelMap: Record<string, string> = {
-          'marketing-consultancy': 'consultancy_hours',
-          'grafisch-ontwerp':       'design_project',
-          'ads':                    'ads_retainer',
-          'foto-video':             'photo_video_project',
-        }
-        contractRows.push({
-          client_id: client.id, service_slug: slug,
-          model: modelMap[slug] ?? 'design_project',
-          status: 'pending', start_date: liveStart, end_date: contractEnd,
-          renewal_reminder_at: addMonths(contractEnd, -1),
-          config: slug === 'ads' ? { budget: data.ads_budget } : {},
-        })
-      }
-    }
-
-    if (contractRows.length > 0) {
-      await admin.from('service_contracts').insert(contractRows)
-    }
+      const basis = { clientId: client.id, slug, start: cfg.start_month }
+      const rij = dienstContract({
+        ...basis, maanden: cfg.contract_months,
+        config: slug === 'social-media'
+          ? { reels: data.reels_per_month, posts: data.posts_per_month, stories: data.stories_per_month, channels: data.platforms, contract_months: cfg.contract_months }
+          : slug === 'ads' ? { budget: data.ads_budget } : {},
+      })
+      return slug === 'webdesign' && data.webdesign_maintenance_included
+        ? [rij, dienstContract({ ...basis, model: 'webdesign_maintenance', maanden: 12, config: {} })]
+        : [rij]
+    })
+    // De klant bestaat dan al: een fout hier komt in het logboek en in het antwoord, maar maakt niets ongedaan.
+    const looptijdFout = contractRows.length > 0
+      ? await bewaarDienstContracten((rijen) => admin.from('service_contracts').insert(rijen), contractRows)
+      : null
+    if (looptijdFout) console.error('[clients.POST] looptijd per dienst niet bewaard', looptijdFout)
 
     // Framer-site met CMS: de inhoud meteen ophalen zodat de klant direct een
     // gevulde CMS heeft. Best-effort — een mislukte import mag het aanmaken van
@@ -251,7 +196,7 @@ export async function POST(req: NextRequest) {
       revalidatePath('/admin')
     } catch { }
 
-    return NextResponse.json({ ok: true, clientId: client.id })
+    return NextResponse.json({ ok: true, clientId: client.id, ...(looptijdFout ? { waarschuwing: 'De startdatum en looptijd per dienst zijn niet bewaard. Vul ze aan op de klantfiche.' } : {}) })
   } catch (err) {
     const message = err instanceof z.ZodError
       ? err.errors.map((e) => e.message).join(', ')

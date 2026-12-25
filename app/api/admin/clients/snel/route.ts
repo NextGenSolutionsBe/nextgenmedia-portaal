@@ -4,6 +4,7 @@ import { createAdminSupabaseClient, insertResilient } from '@/lib/supabase/serve
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
 import { valideerSnelleKlant, zoekDubbel, magTochNieuw, type BestaandeKlant } from '@/lib/clients/snel'
 
 export const dynamic = 'force-dynamic'
@@ -28,6 +29,10 @@ export async function POST(req: NextRequest) {
     const { data: bestaande } = await admin.from('clients').select('id, company_name, email, btw_nummer, archived_at').limit(5000)
     const dubbel = zoekDubbel(k, (bestaande ?? []) as BestaandeKlant[])
     if (dubbel && !(b.toch_nieuw === true && magTochNieuw(dubbel))) {
+      // Wie aan één bedrijf vastzit, krijgt van een klant van het andere bedrijf geen naam of id.
+      if (!(await magKlantKoppelen(persoon.userId, dubbel.id))) {
+        return NextResponse.json({ error: 'Er bestaat al een klant met deze gegevens. Vraag een zaakvoerder om die klant aan jouw bedrijf te koppelen.' }, { status: 409 })
+      }
       const waarom = dubbel.reden === 'btw' ? 'met hetzelfde btw-nummer' : dubbel.reden === 'naam' ? 'met dezelfde naam' : 'met hetzelfde e-mailadres'
       return NextResponse.json({
         error: `Er bestaat al een klant ${waarom}: ${dubbel.company_name}${dubbel.gearchiveerd ? ' (gearchiveerd)' : ''}.`,
