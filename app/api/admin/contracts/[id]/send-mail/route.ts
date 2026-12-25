@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import { sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor } from '@/lib/email'
+import { mailSleutel } from '@/lib/email-verzoek'
 import { mailMerkVan, MERK_STIJL } from '@/lib/merk-mail'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { handtekeningVoor } from '@/lib/mail-handtekening'
@@ -20,13 +21,16 @@ const adressen = (v: unknown): string[] => String(v ?? '').split(/[,;\s]+/).map(
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
-/** Insert/update die ontbrekende kolommen laat vallen (werkt ook vóór de migratie). */
-async function veerkrachtig(admin: Admin, op: 'insert' | 'update', rij: Record<string, unknown>, id?: string): Promise<{ id: string | null; fout: string | null }> {
+/**
+ * Insert/update die ontbrekende kolommen laat vallen (werkt ook vóór de migratie). Met `alsStatus` enkel als de
+ * regel nog in die status staat; staat ze er niet meer in, dan zijn id en fout allebei leeg.
+ */
+async function veerkrachtig(admin: Admin, op: 'insert' | 'update', rij: Record<string, unknown>, id?: string, alsStatus?: string): Promise<{ id: string | null; fout: string | null }> {
   const p = { ...rij }
   for (let i = 0; i < 10; i++) {
     const q = op === 'insert' ? admin.from('email_messages').insert(p).select('id').single() : admin.from('email_messages').update(p).eq('id', id)
-    const { data, error } = await q
-    if (!error) return { id: op === 'insert' ? String(data.id) : id ?? null, fout: null }
+    const { data, error } = await (alsStatus ? q.eq('status', alsStatus).select('id') : q)
+    if (!error) return { id: op === 'insert' ? String(data.id) : alsStatus && !data?.length ? null : id ?? null, fout: null }
     const col = String(error.message || '').match(/Could not find the '([^']+)' column/)?.[1]
     if (col && col in p) { delete p[col]; continue }
     return { id: null, fout: String(error.message || 'Onbekende fout') }
@@ -109,12 +113,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       template_id: templateId, template_name: templateNaam, kind: 'contract', audience: 'client',
       status: 'bezig', sent_by: user.id, sent_by_email: user.email ?? null, updated_at: nu(),
     }
+    // Enkel wie een mislukte poging als eerste vastneemt, verstuurt ze opnieuw.
     const log = herprobeerId
-      ? await veerkrachtig(admin, 'update', { ...rij, error: null }, herprobeerId)
+      ? await veerkrachtig(admin, 'update', { ...rij, error: null }, herprobeerId, 'error')
       : await veerkrachtig(admin, 'insert', { ...rij, verzend_sleutel: sleutel })
     const logId = log.id
     // Twee keer tegelijk met dezelfde sleutel: de andere poging is al bezig.
-    if (!logId && /duplicate|unique/i.test(log.fout ?? '')) return NextResponse.json({ error: 'Deze mail wordt al verstuurd. Wacht even en vernieuw de pagina.' }, { status: 409 })
+    if (!logId && (!log.fout || /duplicate|unique/i.test(log.fout))) return NextResponse.json({ error: 'Deze mail wordt al verstuurd. Wacht even en vernieuw de pagina.' }, { status: 409 })
     // Zonder regel in het logboek vertrekt er niets: anders weet niemand dat de klant deze mail kreeg.
     if (!logId) {
       console.error('[contractmail] loggen mislukt:', log.fout)
@@ -122,7 +127,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     // 2. Versturen.
-    const result = await sendEmailMetAfzenderTerugval({ to: toEmail, subject, text, html, cc, bcc, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk) })
+    const result = await sendEmailMetAfzenderTerugval({ to: toEmail, subject, text, html, cc, bcc, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk), idempotencyKey: mailSleutel(sleutel, [toEmail, cc.join(','), bcc.join(','), subject, text, html, merk]) })
 
     // 3. Resultaat vastleggen (status + berichtreferentie of foutmelding).
     await veerkrachtig(admin, 'update', { status: result.ok ? 'sent' : 'error', error: result.ok ? null : result.error ?? 'Onbekende fout', provider_id: result.id || null, updated_at: nu() }, logId)

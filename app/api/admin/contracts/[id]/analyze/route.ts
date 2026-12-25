@@ -34,7 +34,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const standaardZone = (contract.sig_page ?? 1) === 1 && Number(contract.sig_x_pct ?? 5) === 5 && Number(contract.sig_y_pct ?? 25) === 25 && Number(contract.sig_width ?? 200) === 200 && Number(contract.sig_height ?? 60) === 60
 
     // AI zoekt de velden, de pdf zelf zet ze recht (lijnen, vakjes, kaders).
-    const analysis = await analyseerVelden(admin, 'contracts', contract, { zoneVast: vanzelf && !standaardZone })
+    const analysis = await analyseerVelden(admin, 'contracts', contract, { vanzelf, zoneVast: vanzelf && !standaardZone })
 
     await logContractEvent(admin, id, 'ai_analyzed', { actor: user.email ?? user.id, meta: { fields: analysis.fields.length, signature: !!analysis.signature, uitgelijnd: analysis.uitgelijnd } })
     return NextResponse.json({ fields: analysis.fields, signature: analysis.signature, ons: analysis.ons, uitgelijnd: analysis.uitgelijnd })

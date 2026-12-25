@@ -106,7 +106,7 @@ export function starttoestand(o: { aanvaardOp: string | null; voorschotBetaaldOp
     { key: 'offerte', label: 'Offerte getekend', klaar: !!o.aanvaardOp, op: o.aanvaardOp ? dag(o.aanvaardOp) : null, uitleg: null },
     {
       key: 'voorschot', label: 'Voorschot betaald', klaar: !!o.voorschotBetaaldOp, op: o.voorschotBetaaldOp ? dag(o.voorschotBetaaldOp) : null,
-      uitleg: o.voorschotBetaaldOp ? null : o.voorschotBestaat ? 'Zet de factuur op betaald zodra het geld er is.' : 'De voorschotfactuur staat nog niet bij Te factureren.',
+      uitleg: o.voorschotBetaaldOp ? null : o.voorschotBestaat ? 'Klik op Voorschot ontvangen zodra de factuur verstuurd is en het geld er is.' : 'De voorschotfactuur staat nog niet bij Te factureren.',
     },
     {
       key: 'vragenlijst', label: 'Vragenlijst terug (Intake huisstijl)', klaar: !!o.vragenlijstOp, op: o.vragenlijstOp ? dag(o.vragenlijstOp) : null,
@@ -115,6 +115,12 @@ export function starttoestand(o: { aanvaardOp: string | null; voorschotBetaaldOp
   ]
   const data = stappen.map((s) => s.op as string).sort()
   return { stappen, start: stappen.every((s) => s.klaar) ? data[data.length - 1] : null }
+}
+
+/** De voorschotfactuur waarbij je Voorschot ontvangen kan aanklikken: verstuurd en nog niet betaald. Anders geen knop. */
+export function voorschotTeOntvangen<F extends { moment: BrandingMoment | null; status: string; betaald: boolean }>(facturen: F[]): F | null {
+  const f = facturen.find((x) => x.moment === 'start')
+  return f && f.status === 'verstuurd' && !f.betaald ? f : null
 }
 
 // ── Feedback en planning ────────────────────────────────────────────────────
