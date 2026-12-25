@@ -16,7 +16,7 @@ import { BrandingTraject } from '@/components/admin/branding-traject'
 import { brandingUitInhoud } from '@/lib/offerte-presets'
 import { leesInhoud } from '@/lib/offerte-fiche'
 import { haalJson, uitGeheugen } from '@/lib/snel-laden'
-import { LaadFout } from '@/components/ui/laad-fout'
+import { LaadFout, Laden } from '@/components/ui/laad-fout'
 import { haalKlanten } from '@/lib/klanten-lijst'
 import { useNieuwste } from '@/lib/laatste-vraag'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
@@ -377,12 +377,15 @@ function OfferteInstellingenTab() {
   const [contacten, setContacten] = useState<{ marco: C; bram: C } | null>(null)
   const [mag, setMag] = useState(false)
   const [bezig, setBezig] = useState(false)
-  useEffect(() => {
+  const [mislukt, setMislukt] = useState(false)
+  const laad = useCallback(() => {
+    setMislukt(false)
     api<{ instellingen: { betalingstermijn: number }; contacten: { marco: C; bram: C }; termijnen?: { nextgenmedia: number; nextgensolutions: number }; mag_aanpassen: boolean }>('/api/admin/offertes/instellingen')
       .then((j) => { setTermijn(j.instellingen.betalingstermijn); setTermijnen(j.termijnen ?? null); setContacten(j.contacten); setMag(j.mag_aanpassen) })
-      .catch((e) => toast.error(e instanceof Error ? e.message : 'Laden mislukt'))
+      .catch((e) => { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') })
   }, [])
-  if (termijn === null || !contacten) return <div className="card-base flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+  useEffect(() => { laad() }, [laad])
+  if (termijn === null || !contacten) return <Laden mislukt={mislukt} opnieuw={laad} />
   const bewaar = async () => {
     setBezig(true)
     try { await api('/api/admin/offertes/instellingen', { method: 'PUT', body: JSON.stringify({ betalingstermijn: termijn }) }); toast.success('Bewaard. Deze termijn geldt voor een bedrijf zonder eigen termijn.') }

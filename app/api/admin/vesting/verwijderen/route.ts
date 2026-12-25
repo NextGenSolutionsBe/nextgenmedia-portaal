@@ -36,7 +36,7 @@ async function postMetAkkoord(req: NextRequest) {
     if (!onderwerp || !id || !actie) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const data = await laadVestingData(admin, { streng: true })
+    const data = await laadVestingData(admin)
     const info = akkoordVan(data, onderwerp, id)
     if (!info) return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
     const tabel = TABEL[onderwerp]

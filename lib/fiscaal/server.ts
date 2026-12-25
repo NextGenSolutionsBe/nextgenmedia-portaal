@@ -366,7 +366,7 @@ async function werkSpiegelBij(admin: Admin, t: FiscaleTaak, persoonVan: (n: stri
     const { error: ee } = await admin.from('ag_items').update({ eigenaar_id: p }).eq('id', t.ag_item_id)
     if (ee) throw new Error(ee.message)
   }
-  if (!t.actief && !oud.klaar) await notitieBijAppTaak(admin, t.ag_item_id!, `${UIT_REGEL} (instelling aangepast).`).catch(() => null)
+  if (!t.actief && !oud.klaar) await notitieBijAppTaak(admin, t.ag_item_id!, `${UIT_REGEL} (${t.sleutel.startsWith('factuur:') && !t.aangepast.includes('actief') ? 'factuur niet meer vervallen' : 'instelling aangepast'}).`).catch(() => null)
   // Weer aangezet: anders blijft bij een lopende deadline staan dat ze niet meer actief is.
   const stondUit = inTaak.lastIndexOf(UIT_REGEL) > inTaak.lastIndexOf(AAN_REGEL)
   if (t.actief && oud.klaar && !sp.klaar && stondUit && !(await notitieBijAppTaak(admin, t.ag_item_id!, `${AAN_REGEL}.`))) throw new Error('De regel onderaan de taak is niet bewaard.')

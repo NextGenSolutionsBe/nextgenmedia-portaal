@@ -3,6 +3,7 @@ import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { opleveringStatus, type Versie, type Feedback } from '@/lib/opleveringen'
 import type { WachtRij } from '@/lib/klant-wacht'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { lijstOfFout } from '@/lib/leesfout'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 
@@ -10,19 +11,18 @@ type Admin = ReturnType<typeof createAdminSupabaseClient>
  * Alles waarop we van klanten wachten (fase 6): contracten die nog getekend
  * moeten worden, opleveringen die ze nog niet bekeken, content die op hun
  * goedkeuring wacht, offertes zonder antwoord en offertes op een aanvraag.
- * Elke bron apart en tegelijk; een bron die faalt, laat de rest staan.
+ * Kan één bron niet gelezen worden, dan een fout: "niets" zou dan niet waar zijn.
  */
 export async function wachtOpKlanten(admin: Admin): Promise<WachtRij[]> {
-  const veilig = async <T,>(p: PromiseLike<{ data: T[] | null }>): Promise<T[]> => { try { return (await p).data ?? [] } catch { return [] } }
   const vandaag = dagBrussel(new Date())
   const tot = new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10)
   const van = new Date(Date.now() - 21 * 86_400_000).toISOString().slice(0, 10)
   const [contracten, offertes, content, aanvragen, opl] = await Promise.all([
-    veilig(admin.from('contracts').select('id, title, client_id, status, sent_at, created_at').in('status', ['sent', 'viewed']).not('client_id', 'is', null).limit(500)),
-    veilig(admin.from('offertes').select('id, titel, client_id, status, verstuurd_op, created_at').eq('status', 'verstuurd').not('client_id', 'is', null).limit(500)),
-    veilig(admin.from('social_content_items').select('client_id, planned_date, updated_at').eq('status', 'ready_for_review').gte('planned_date', van).lte('planned_date', tot).limit(3000)),
-    veilig(admin.from('klant_aanvragen').select('id, client_id, type_label, offerte_status, offerte_verstuurd_op, updated_at').eq('offerte_status', 'open').limit(500)),
-    veilig(admin.from('opleveringen').select('id, client_id, titel').is('gearchiveerd_op', null).limit(1000)),
+    lijstOfFout(admin.from('contracts').select('id, title, client_id, status, sent_at, created_at').in('status', ['sent', 'viewed']).not('client_id', 'is', null).limit(500)),
+    lijstOfFout(admin.from('offertes').select('id, titel, client_id, status, verstuurd_op, created_at').eq('status', 'verstuurd').not('client_id', 'is', null).limit(500)),
+    lijstOfFout(admin.from('social_content_items').select('client_id, planned_date, updated_at').eq('status', 'ready_for_review').gte('planned_date', van).lte('planned_date', tot).limit(3000)),
+    lijstOfFout(admin.from('klant_aanvragen').select('id, client_id, type_label, offerte_status, offerte_verstuurd_op, updated_at').eq('offerte_status', 'open').limit(500)),
+    lijstOfFout(admin.from('opleveringen').select('id, client_id, titel').is('gearchiveerd_op', null).limit(1000)),
   ]) as [
     { id: string; title: string; client_id: string; sent_at: string | null; created_at: string }[],
     { id: string; titel: string; client_id: string; verstuurd_op: string | null; created_at: string }[],
@@ -34,8 +34,8 @@ export async function wachtOpKlanten(admin: Admin): Promise<WachtRij[]> {
   // Opleveringen: de laatst gedeelde versie zonder feedback = wacht op de klant.
   const oplIds = opl.map((o) => o.id)
   const [versies, feedback] = oplIds.length ? await Promise.all([
-    veilig(admin.from('oplevering_versies').select('id, oplevering_id, nummer, is_finaal, gepubliceerd_op, verloopt_op, verwijderd_op').in('oplevering_id', oplIds)),
-    veilig(admin.from('oplevering_feedback').select('versie_id, soort').in('oplevering_id', oplIds)),
+    lijstOfFout(admin.from('oplevering_versies').select('id, oplevering_id, nummer, is_finaal, gepubliceerd_op, verloopt_op, verwijderd_op').in('oplevering_id', oplIds)),
+    lijstOfFout(admin.from('oplevering_feedback').select('versie_id, soort').in('oplevering_id', oplIds)),
   ]) as [(Versie & { oplevering_id: string })[], Pick<Feedback, 'versie_id' | 'soort'>[]] : [[], []]
 
   const klantIds = [...new Set([...contracten, ...offertes, ...content, ...aanvragen, ...opl].map((r) => r.client_id).filter(Boolean))]

@@ -290,14 +290,20 @@ export async function wijzigOpgemaakteOfferte(admin: Admin, id: string, b: Recor
   const kaart = await kaartBijWijziging(admin, o, { client_id: v.clientId, klant_naam: klant.naam, merk: v.merk, titel: String(v.inhoud.algemeen.projectnaam) })
   const bytes = await bouwOffertePdf(admin, { inhoud: v.inhoud, merk: v.merk, verantwoordelijke: v.verantwoordelijke, nummer: v.nummer, klant })
   const pdf = await bewaarPdf(admin, bytes, v.nummer, klant.naam)
-  const { data, error } = await admin.from('offertes').update({
+  const concept = admin.from('offertes').update({
     ...velden(v), titel: String(v.inhoud.algemeen.projectnaam).slice(0, 160), bedrag_excl: prijs.excl || null, geldig_tot: v.inhoud.algemeen.geldig_tot,
     merk: v.merk, client_id: v.clientId, klant_naam: klant.naam, pdf_pad: pdf.pad, pdf_naam: pdf.naam, updated_at: nu(),
     ...(kaart.wat === 'los' ? { opdracht_id: null } : {}),
-  }).eq('id', id).eq('status', 'concept').select('*')
+  }).eq('id', id).eq('status', 'concept')
+  const { data, error } = await (o.updated_at ? concept.eq('updated_at', o.updated_at) : concept.is('updated_at', null)).select('*')
   if (error) throw new Error(error.message)
   const na = ((data ?? [])[0] ?? null) as Offerte | null
-  if (!na) { await admin.storage.from(OFFERTE_BUCKET).remove([pdf.pad]).catch(() => {}); throw new OfferteFout('Deze offerte werd intussen verstuurd. Maak een kopie om ze aan te passen.', 409) }
+  if (!na) {
+    await admin.storage.from(OFFERTE_BUCKET).remove([pdf.pad]).catch(() => {})
+    // De pdf maken duurt even: intussen kan een collega ze bewaard of verstuurd hebben.
+    const nog = (await leesOfferte(admin, id).catch(() => null))?.status === 'concept'
+    throw new OfferteFout(nog ? 'Dit werd intussen aangepast. Herlaad de pagina.' : 'Deze offerte werd intussen verstuurd. Maak een kopie om ze aan te passen.', 409)
+  }
   if (o.pdf_pad !== pdf.pad) await admin.storage.from(OFFERTE_BUCKET).remove([o.pdf_pad]).catch(() => {})
   // Van de vorige kaart af: die van de nieuwe klant, of een nieuwe. Lukt dat even niet, dan doet het bord het bij het openen.
   if (kaart.wat === 'los') {

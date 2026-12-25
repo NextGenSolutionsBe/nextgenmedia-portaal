@@ -35,7 +35,7 @@ async function postMetAkkoord(req: NextRequest) {
     if (!handtekening) return NextResponse.json({ error: 'Zet eerst je handtekening in het vak.' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const data = await laadVestingData(admin, { streng: true })
+    const data = await laadVestingData(admin)
     const vennoot = vennootVan(actor.id, data.vennoten)
     if (!vennoot) return NextResponse.json({ error: 'Enkel Marco, Bram en Chiara tekenen, elk met het eigen account.' }, { status: 403 })
 
@@ -65,7 +65,7 @@ async function postMetAkkoord(req: NextRequest) {
     try {
       const { data: nu } = await admin.from('vesting_handtekeningen').select('vennoot, getekend_op').eq('onderwerp', onderwerp).eq('onderwerp_id', id).eq('inhoud_tekst', info.tekst)
       if (isLaatsteTekenaar((nu ?? []) as { vennoot: string; getekend_op: string }[], vennoot)) {
-        const na = await laadVestingData(admin, { streng: true })
+        const na = await laadVestingData(admin)
         const rij = await zorgVoorCertificaat(admin, na, onderwerp, id, { mail: true })
         if (rij) certificaat = { nummer: rij.nummer, mail_status: rij.mail_status }
       }

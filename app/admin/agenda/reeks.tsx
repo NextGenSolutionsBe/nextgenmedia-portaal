@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Lock, Repeat, Trash2, SkipForward, Square, Pencil, ExternalLink } from 'lucide-react'
 import { Modal } from '@/app/admin/materiaal/dialogen'
 import { vandaag, kortDag, type Item } from '@/lib/agenda/model'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { BLOK_TYPES, DAG_KORT, blokType, reeksTekst, weekdagVan, leesReeksItemId, type Reeks, type ReeksSoort } from '@/lib/agenda/reeksen'
+import { Laden } from '@/components/ui/laad-fout'
 import { api, MapKiezer, MapLabel, WieKiezer, Schakel, focusRing, type BoomData } from './gedeeld'
 
 export const teamActie = <T = { ok: true; id?: string }>(body: Record<string, unknown>) => api<T>('/api/admin/agenda/team', body)
@@ -123,10 +124,14 @@ export function ReeksVenster({ item, boom, onSluit, onVernieuw, onOpenItem }: { 
   const [reeks, setReeks] = useState<Reeks | null>(null)
   const [aanpassen, setAanpassen] = useState(false)
   const [bezig, setBezig] = useState<string | null>(null)
-  useEffect(() => {
-    if (!keer) return
-    api<{ reeks: Reeks }>(`/api/admin/agenda/team?reeks=${keer.reeksId}`).then((j) => setReeks(j.reeks)).catch((e) => toast.error(e instanceof Error ? e.message : 'Laden mislukt'))
-  }, [keer?.reeksId]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [mislukt, setMislukt] = useState(false)
+  const reeksId = keer?.reeksId
+  const laad = useCallback(() => {
+    if (!reeksId) return
+    setMislukt(false)
+    api<{ reeks: Reeks }>(`/api/admin/agenda/team?reeks=${reeksId}`).then((j) => setReeks(j.reeks)).catch((e) => { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') })
+  }, [reeksId])
+  useEffect(() => { laad() }, [laad])
   if (!keer) return null
   const mag = !!reeks && (boom.isAdmin || reeks.eigenaar_id === boom.ik || reeks.personen.includes(boom.ik))
   const doe = async (wat: string, body: Record<string, unknown>, klaar: string, terug?: Record<string, unknown>) => {
@@ -143,7 +148,7 @@ export function ReeksVenster({ item, boom, onSluit, onVernieuw, onOpenItem }: { 
   const knop = 'btn-secondary !py-1.5 !text-sm justify-start'
   return (
     <Modal titel={<span className="flex items-center gap-2">{item.reeks?.soort === 'blok' ? <Lock className="h-4 w-4" /> : <Repeat className="h-4 w-4" />}{item.titel}</span>} sub={reeks ? `${reeksTekst(reeks)} · deze keer ${kortDag(keer.datum)}` : kortDag(keer.datum)} onSluit={onSluit}>
-      {!reeks ? <div className="py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div> : (
+      {!reeks ? <Laden mislukt={mislukt} opnieuw={laad} /> : (
         <div className="space-y-3">
           {reeks.soort === 'blok' && <p className="text-sm text-gray-600">{blokType(reeks.blok_type).label}: klanten kunnen hier geen meeting boeken; intern krijg je een waarschuwing.</p>}
           {reeks.lijst_id && <div className="text-sm"><MapLabel boom={boom} lijstId={reeks.lijst_id} /></div>}

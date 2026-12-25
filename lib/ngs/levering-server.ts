@@ -3,7 +3,7 @@ import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { controleerReeks } from '@/lib/agenda/reeksen'
 import { gefactureerdeMaanden, laadMaandreeksen } from '@/lib/ritme/maandreeksen'
 import { opNieuwste } from '@/lib/op-nieuwste'
-import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import {
   netteBriefing, briefingOntbreekt, controleerStory, nieuweDod, netteDod, waaromNietKlaar, briefingUitRapport, vulLegeBriefing,
   waaromNietNaar, isProjectFase, leesProjectFase, isStoryStatus, projectFaseLabel, storyStatusLabel, actiepuntenUit,
@@ -473,7 +473,7 @@ export async function gefactureerdSolutions(admin: Admin): Promise<{ maand: stri
     admin.from('invoices').select('invoice_date, invoice_month, amount_excl, status, cancelled_at').eq('bedrijf', 'nextgensolutions').is('cancelled_at', null).limit(5000),
     laadMaandreeksen(admin),
   ])
-  if (error) return []
+  stopBijLeesfout({ error })
   return [
     ...((data ?? []) as { invoice_date: string | null; invoice_month: string | null; amount_excl: number | null; status: string }[])
       .map((r) => ({ maand: String(r.invoice_date ?? r.invoice_month ?? '').slice(0, 7), bedrag: Number(r.amount_excl ?? 0), verstuurd: r.status === 'verstuurd' || r.status === 'betaald' })),

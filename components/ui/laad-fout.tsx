@@ -1,6 +1,6 @@
 'use client'
 
-import { RefreshCw } from 'lucide-react'
+import { Loader2, RefreshCw } from 'lucide-react'
 
 /**
  * Laden lukte niet: dat staat er dan, met een knop. Nooit "nog geen …" of € 0 terwijl we het gewoon niet weten.
@@ -13,4 +13,10 @@ export function LaadFout({ opnieuw, tekst = 'Dit kon even niet geladen worden.',
       <button type="button" onClick={() => void opnieuw()} className="btn-secondary text-sm"><RefreshCw className="h-4 w-4" />Opnieuw proberen</button>
     </div>
   )
+}
+
+/** Er staat nog niets: het wieltje, of Opnieuw proberen als het laden niet lukte. */
+export function Laden({ mislukt, opnieuw, klein = false }: { mislukt: boolean; opnieuw: () => unknown; klein?: boolean }) {
+  if (mislukt) return <LaadFout opnieuw={opnieuw} klein={klein} />
+  return klein ? <Loader2 className="h-4 w-4 animate-spin text-gray-400" /> : <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
 }

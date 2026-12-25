@@ -2,6 +2,7 @@ import 'server-only'
 import { verschuifMaanden, maandenTussen as maandAfstand } from './maanden'
 import { maandInhoud } from './reeks'
 import { vervaldagOpFactuur } from '@/lib/facturen/export'
+import { isUrenItem } from '@/lib/facturen/contract-stand'
 import { recurringActiveInMonth, billingDateFor, btwOfStandaard, inclFromExcl, maandIsGefactureerd, normalizeInvoiceStatus, shiftYM, termijnOfStandaard, type RecurringInvoice } from '@/lib/invoices'
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { SERVICE_LABELS } from '@/lib/utils'
@@ -132,8 +133,8 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
     if (ruwe === 'verstuurd' && (i.betaalstatus === 'betaald' || (inclTotaal > 0 && betaaldBedrag >= inclTotaal - 0.005))) ruwe = 'betaald'
     const maandLink = itemVanMaand.get(String(i.id))
     const reeks = maandLink ? recPerId.get(maandLink.recurring_id) : undefined
-    // Een maand van een contractreeks met eigen artikelen volgt het contract van die reeks.
-    const cStatus = statusVan((i.contract_id as string | null) ?? (reeks as { contract_id?: string | null } | undefined)?.contract_id)
+    // Een maand van een contractreeks met eigen artikelen volgt het contract van die reeks. Gewerkte uren volgen geen contract.
+    const cStatus = isUrenItem(i.voorstel_sleutel) ? null : statusVan((i.contract_id as string | null) ?? (reeks as { contract_id?: string | null } | undefined)?.contract_id)
     const status = bepaalStatus({ ruweStatus: ruwe, datum, ontbrekend, vandaag, contractStatus: cStatus, wachtOp: (i.wacht_op as string | null | undefined) ?? null })
     const herkomst: Herkomst = i.contract_id ? 'contract' : kind === 'wam' ? 'wam' : maandLink ? 'recurring' : 'eenmalig'
     const actief = OPEN_STATUSSEN.includes(status)

@@ -97,7 +97,7 @@ async function regels(c: Ctx): Promise<AkkoordItem[]> {
 }
 
 async function vesting(c: Ctx): Promise<AkkoordItem[]> {
-  const data = await laadVestingData(c.admin as never, { streng: true })
+  const data = await laadVestingData(c.admin as never)
   const kaarten = [
     ...Array.from(data.akkoordContract.entries()).map(([id, a]) => ({ id, a, onderwerp: 'contract' })),
     ...Array.from(data.akkoordWam.entries()).map(([id, a]) => ({ id, a, onderwerp: 'wam' })),

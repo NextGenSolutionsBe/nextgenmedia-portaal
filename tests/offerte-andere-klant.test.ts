@@ -12,10 +12,12 @@ globalThis.fetch = (async (u: any, init: RequestInit = {}) => {
   if (new URL(String(u)).pathname.includes('/object/list/')) return new Response(JSON.stringify([{ name: JSON.parse(String(init.body)).search, metadata: { size: 10 } }]), { headers: { 'content-type': 'application/json' } })
   return echt(u, init)
 }) as typeof fetch
+// Wat een collega doet terwijl de pdf gemaakt wordt.
+let tijdensPdf = () => {}
 const M = Module as any, vorige = M._load
 M._load = function (req: string, ...rest: unknown[]) {
   if (req === 'server-only') return {}
-  if (req === '@/lib/offerte-pdf') return { maakOffertePdf: async () => new Uint8Array([1]) }
+  if (req === '@/lib/offerte-pdf') return { maakOffertePdf: async () => { tijdensPdf(); return new Uint8Array([1]) } }
   const m = vorige.call(this, req, ...rest)
   return req === 'react' && !m.cache ? { ...m, cache: (f: unknown) => f } : m
 }
@@ -32,7 +34,7 @@ const kaart = (id: string) => rijen('opdrachten').find((k) => k.id === id)
 const offerte = (id: string) => rijen('offertes').find((o) => o.id === id)!
 
 beforeEach(() => {
-  leegDb(); console.warn = () => {}
+  leegDb(); console.warn = () => {}; tijdensPdf = () => {}
   db.tabellen = {
     clients: [{ id: A, company_name: 'Bakkerij Voorbeeld BV' }, { id: B, company_name: 'Garage Proef BV' }],
     offertes: [{ id: O1, bron: 'opgemaakt', status: 'concept', client_id: A, klant_naam: 'Bakkerij Voorbeeld BV', opdracht_id: K1, titel: 'Nieuwe website', merk: 'nextgenmedia', offertenummer: 'OF-2026-001', pdf_pad: 'offertes/x/a.pdf', inhoud: inhoud(), token: 't1' }],
@@ -125,4 +127,17 @@ test('hangt er al een contract aan de eigen kaart, dan blijft ze bij haar bedrij
   assert.deepEqual([kaart(K1)!.merk, kaart(K1)!.contract_id], ['nextgenmedia', K2])
   assert.ok(o.opdracht_id !== K1)
   assert.deepEqual([kaart(o.opdracht_id!)!.merk, kaart(o.opdracht_id!)!.client_id, rijen('opdrachten').length], ['nextgensolutions', A, 2])
+})
+
+test('bewaart of verstuurt een collega de offerte terwijl de pdf gemaakt wordt, dan blijft zijn versie staan', async () => {
+  offerte(O1).updated_at = '2026-12-20T10:00:00+00:00'
+  const zijn = { titel: 'Zijn titel', updated_at: '2026-12-20T10:05:00+00:00' }
+  tijdensPdf = () => { Object.assign(offerte(O1), zijn) }
+  await assert.rejects(wijzigOpgemaakteOfferte(admin, O1, invoer(A)), /Dit werd intussen aangepast\. Herlaad de pagina\./)
+  assert.deepEqual([offerte(O1).titel, offerte(O1).bedrag_excl, offerte(O1).status], ['Zijn titel', undefined, 'concept'])
+  tijdensPdf = () => { Object.assign(offerte(O1), { status: 'verstuurd', updated_at: '2026-12-20T10:06:00+00:00' }) }
+  await assert.rejects(wijzigOpgemaakteOfferte(admin, O1, invoer(A)), /intussen verstuurd/)
+  // Daarna gewoon opnieuw.
+  tijdensPdf = () => {}; offerte(O1).status = 'concept'
+  assert.equal((await wijzigOpgemaakteOfferte(admin, O1, invoer(A))).titel, 'Nieuwe website')
 })

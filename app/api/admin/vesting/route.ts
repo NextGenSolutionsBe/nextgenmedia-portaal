@@ -744,7 +744,7 @@ async function deleteMetAkkoord(req: NextRequest) {
     }
     // Ooit door alle drie getekend: dan verdwijnt de kaart nooit echt, ze wordt geschrapt en iedereen tekent opnieuw.
     if (resource === 'contract' || resource === 'wam') {
-      const info = akkoordVan(await laadVestingData(admin, { streng: true }), resource, id)
+      const info = akkoordVan(await laadVestingData(admin), resource, id)
       if (!info) return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
       if (info.stand.laatsteVolledig) return NextResponse.json({ error: 'Deze kaart is al door alle drie getekend. Schrap ze in het overzicht van Vesting: dan tekent iedereen opnieuw.' }, { status: 409 })
     }

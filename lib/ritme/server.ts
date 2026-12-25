@@ -2,12 +2,12 @@ import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { logAudit } from '@/lib/audit'
 import { alleRijen } from '@/lib/alle-rijen'
-import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { leesInstellingen, bewaarInstelling } from '@/lib/instellingen/laden'
 import { vergeetInstellingenCache } from '@/lib/instellingen/edge'
 import { leesVennoten, VENNOTEN_SLEUTEL } from '@/lib/vesting-akkoord'
 import { controleerReeks } from '@/lib/agenda/reeksen'
-import { nieuweCijfers, leesWerkingUit, type NieuweCijfers } from './doelen-server'
+import { nieuweCijfers, leesWerkingUit } from './doelen-server'
 import { isDomein, eigenaarVanDomein, isEigenaar, domeinLabel, eindUur } from '@/lib/werking/instellingen'
 import { klantcallScorecard } from '@/lib/klantcall-server'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
@@ -31,16 +31,6 @@ const nu = () => new Date().toISOString()
 const vandaagBrussel = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/** Ontbrekende tabel (vóór de migratie): leeg in plaats van een fout. */
-const veilig = async <T,>(q: PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> => {
-  try { const r = await q; return r.error ? [] : (r.data ?? []) } catch { return [] }
-}
-/** Een lijst waarbij leeg "er is nog niets" betekent: lukt het lezen niet, dan een fout. */
-const lijstOfFout = async <T,>(q: PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> => {
-  const r = await q
-  stopBijLeesfout(r)
-  return r.data ?? []
-}
 
 // ── Scorecard ───────────────────────────────────────────────────────────────
 
@@ -56,20 +46,20 @@ export async function scorecard(admin: Admin): Promise<{ weken: Week[]; rijen: S
   const w = weken(vandaagBrussel(), 13)
   const van = w[0].van, vanTs = `${van}T00:00:00Z`
   const [nieuw, werking, inst, inv, opd, ofv, ofa, con, ngs, mt, abm, opl, aan, calls, mr] = await Promise.all([
-    nieuweCijfers(admin, w).catch(() => ({} as NieuweCijfers)),
-    leesWerkingUit(admin).catch(() => null),
+    nieuweCijfers(admin, w),
+    leesWerkingUit(admin),
     leesOmTeWijzigen(admin, SCORECARD),
-    veilig<{ invoice_date: string; amount_excl: number | null; kind: string | null }>(admin.from('invoices').select('invoice_date, amount_excl, kind').in('status', UITGEREIKT).gte('invoice_date', van).limit(5000)),
-    veilig<{ created_at: string }>(admin.from('opdrachten').select('created_at').gte('created_at', vanTs).limit(5000)),
-    veilig<{ verstuurd_op: string }>(admin.from('offertes').select('verstuurd_op').gte('verstuurd_op', vanTs).limit(5000)),
-    veilig<{ geaccepteerd_op: string }>(admin.from('offertes').select('geaccepteerd_op').gte('geaccepteerd_op', vanTs).limit(5000)),
-    veilig<{ signed_at: string }>(admin.from('contracts').select('signed_at').gte('signed_at', vanTs).limit(5000)),
-    veilig<{ gewonnen_op: string }>(admin.from('ngs_deals').select('gewonnen_op').eq('fase', 'won').is('verwijderd_op', null).gte('gewonnen_op', van).limit(5000)),
-    veilig<{ starts_at: string }>(admin.from('klant_meetings').select('starts_at').is('geannuleerd_op', null).neq('status', 'geannuleerd').gte('starts_at', vanTs).lte('starts_at', `${w[w.length - 1].tot}T23:59:59Z`).limit(5000)),
-    alleRijen<{ created_at: string }>((a, b) => admin.from('abm_notities').select('id, created_at').not('uitkomst', 'is', null).gte('created_at', vanTs).order('id').range(a, b)).catch(() => []),
-    veilig<{ gepubliceerd_op: string }>(admin.from('oplevering_versies').select('gepubliceerd_op').gte('gepubliceerd_op', vanTs).limit(5000)),
-    veilig<{ created_at: string }>(admin.from('klant_aanvragen').select('created_at').gte('created_at', vanTs).limit(5000)),
-    klantcallScorecard(admin, w).catch(() => [] as { naam: string; waarden: (number | null)[] }[]),
+    lijstOfFout<{ invoice_date: string; amount_excl: number | null; kind: string | null }>(admin.from('invoices').select('invoice_date, amount_excl, kind').in('status', UITGEREIKT).gte('invoice_date', van).limit(5000)),
+    lijstOfFout<{ created_at: string }>(admin.from('opdrachten').select('created_at').gte('created_at', vanTs).limit(5000)),
+    lijstOfFout<{ verstuurd_op: string }>(admin.from('offertes').select('verstuurd_op').gte('verstuurd_op', vanTs).limit(5000)),
+    lijstOfFout<{ geaccepteerd_op: string }>(admin.from('offertes').select('geaccepteerd_op').gte('geaccepteerd_op', vanTs).limit(5000)),
+    lijstOfFout<{ signed_at: string }>(admin.from('contracts').select('signed_at').gte('signed_at', vanTs).limit(5000)),
+    lijstOfFout<{ gewonnen_op: string }>(admin.from('ngs_deals').select('gewonnen_op').eq('fase', 'won').is('verwijderd_op', null).gte('gewonnen_op', van).limit(5000)),
+    lijstOfFout<{ starts_at: string }>(admin.from('klant_meetings').select('starts_at').is('geannuleerd_op', null).neq('status', 'geannuleerd').gte('starts_at', vanTs).lte('starts_at', `${w[w.length - 1].tot}T23:59:59Z`).limit(5000)),
+    alleRijen<{ created_at: string }>((a, b) => admin.from('abm_notities').select('id, created_at').not('uitkomst', 'is', null).gte('created_at', vanTs).order('id').range(a, b)),
+    lijstOfFout<{ gepubliceerd_op: string }>(admin.from('oplevering_versies').select('gepubliceerd_op').gte('gepubliceerd_op', vanTs).limit(5000)),
+    lijstOfFout<{ created_at: string }>(admin.from('klant_aanvragen').select('created_at').gte('created_at', vanTs).limit(5000)),
+    klantcallScorecard(admin, w),
     laadMaandreeksen(admin),
   ])
   const instellingen = leesScorecard(inst)
@@ -100,10 +90,10 @@ export async function scorecard(admin: Admin): Promise<{ weken: Week[]; rijen: S
     opleveringen_gedeeld: perWeek(opl.map((r) => ({ datum: brussel(r.gepubliceerd_op) })), w),
     aanvragen: perWeek(aan.map((r) => ({ datum: brussel(r.created_at) })), w),
   }
-  const vanaf = werking?.doelen.belletjes_start ?? null
+  const vanaf = werking.doelen.belletjes_start ?? null
   // Werking versie 3: de eigenaar van de cijfers van Media is de verantwoordelijke van het domein (geen vaste naam).
-  const domeinEigenaar = (k: CijferKey) => { const d = EIGENAAR_DOMEIN[k]; return d && werking ? eigenaarVanDomein(werking, d) : null }
-  const mediaNaam = werking ? eigenaarVanDomein(werking, 'media') : null
+  const domeinEigenaar = (k: CijferKey) => { const d = EIGENAAR_DOMEIN[k]; return d ? eigenaarVanDomein(werking, d) : null }
+  const mediaNaam = eigenaarVanDomein(werking, 'media')
   const rijen: ScorecardRij[] = CIJFERS.map((c) => ({
     key: c.key, label: c.key === 'afspraken_gezet_door' && mediaNaam ? `Afspraken Solutions gezet door ${mediaNaam}` : c.label,
     euro: !!c.euro, eenheid: c.eenheid ?? null, lagerBeter: !!c.lagerBeter, uitleg: c.uitleg,
@@ -137,13 +127,11 @@ export async function werkvoorraadPerBedrijf(admin: Admin) {
   type Rij = { amount_excl: number | null; bedrijf: string | null; kind: string | null }
   type Open = Rij & { id: string; contract_id: string | null; voorstel_sleutel: string | null }
   const [ruwOpen, verstuurd, { reeksen, maanden }] = await Promise.all([
-    veilig<Open>(admin.from('invoices').select('id, amount_excl, bedrijf, kind, contract_id, voorstel_sleutel').eq('status', 'te_versturen').limit(5000)),
-    veilig<Rij>(admin.from('invoices').select('amount_excl, bedrijf, kind').in('status', UITGEREIKT).gte('invoice_date', van).limit(5000)),
+    lijstOfFout<Open>(admin.from('invoices').select('id, amount_excl, bedrijf, kind, contract_id, voorstel_sleutel').eq('status', 'te_versturen').limit(5000)),
+    lijstOfFout<Rij>(admin.from('invoices').select('amount_excl, bedrijf, kind').in('status', UITGEREIKT).gte('invoice_date', van).limit(5000)),
     laadMaandreeksen(admin),
   ])
-  // Zijn de contracten niet te lezen, dan telt alles mee.
-  const facturen = metReeksContract(ruwOpen, reeksen, maanden)
-  const [teVersturen, lopend] = await Promise.all([zonderWachtend(admin, facturen).catch(() => facturen), zonderWachtend(admin, reeksen).catch(() => reeksen)])
+  const [teVersturen, lopend] = await Promise.all([zonderWachtend(admin, metReeksContract(ruwOpen, reeksen, maanden)), zonderWachtend(admin, reeksen)])
   // De maandreeksen aan beide kanten: enkel bij gefactureerd zou de voorraad te kort lijken.
   const open: Rij[] = [...teVersturen, ...openMaanden(lopend, maanden, vandaag.slice(0, 7))]
   const gef: Rij[] = [...verstuurd, ...gefactureerdeMaanden(reeksen, maanden).filter((m) => m.invoice_date >= van)]
@@ -170,7 +158,7 @@ export async function overleg(admin: Admin, week: string): Promise<{ overleg: Ov
   const [huidig, vorige, lijst] = await Promise.all([
     admin.from('ritme_weekoverleg').select('*').eq('week', w).maybeSingle(),
     admin.from('ritme_weekoverleg').select('*').lt('week', w).order('week', { ascending: false }).limit(1).maybeSingle(),
-    veilig<{ week: string }>(admin.from('ritme_weekoverleg').select('week').order('week', { ascending: false }).limit(26)),
+    lijstOfFout<{ week: string }>(admin.from('ritme_weekoverleg').select('week').order('week', { ascending: false }).limit(26)),
   ])
   if (huidig.error && /ritme_weekoverleg/.test(huidig.error.message ?? '')) throw new RitmeFout('Het weekoverleg is nog niet klaar in de databank (migratie).', 503)
   // Een mislukte lezing is geen leeg overleg: anders typt iemand over de notities van die week.
@@ -179,7 +167,7 @@ export async function overleg(admin: Admin, week: string): Promise<{ overleg: Ov
   const o = naarOverleg(huidig.data, w), vo = v ? naarOverleg(v, String(v.week)) : null
   // Welke actiepunten werden al een taak (Taken toewijzen met opvolg_ref "overleg:<id>")?
   const refs = [...o.acties, ...(vo?.acties ?? [])].map((a) => `overleg:${a.id}`)
-  const taken = refs.length ? await veilig<{ opvolg_ref: string }>(admin.from('team_taken').select('opvolg_ref').in('opvolg_ref', refs)) : []
+  const taken = refs.length ? await lijstOfFout<{ opvolg_ref: string }>(admin.from('team_taken').select('opvolg_ref').in('opvolg_ref', refs)) : []
   return { overleg: o, vorige: vo, weken: lijst.map((x) => x.week), metTaak: taken.map((t) => t.opvolg_ref.slice(8)) }
 }
 

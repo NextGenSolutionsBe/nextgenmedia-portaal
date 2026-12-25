@@ -7,6 +7,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { billingDateFor, btwOfStandaard, normalizeInvoiceStatus, termijnOfStandaard } from '@/lib/invoices'
 import { SERVICE_LABELS } from '@/lib/utils'
 import { berekenTotalen, normaliseerRegels, regelUitBedrag, type FactuurRegel } from '@/lib/facturen/regels'
+import { isUrenItem } from '@/lib/facturen/contract-stand'
 import { bepaalStatus, dagBrussel as dag, ontleedSleutel, vandaagBrussel } from '@/lib/facturatie/planner-model'
 import { aandachtspunten, ontbrekendeGegevens, type ItemDetail, type KlantInfo } from '@/lib/facturatie/item-model'
 import { verschuifMaanden, maandenTussen } from '@/lib/facturatie/maanden'
@@ -62,7 +63,8 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
     ])
     stopBijLeesfout(klantVan, contractVan)
     const klant = klantVan.data, contract = contractVan.data
-    const contractStatus = (contract as { status?: string | null } | null)?.status ?? null
+    // Gewerkte uren zijn te factureren, ook als het contract nog niet getekend is.
+    const contractStatus = isUrenItem(inv.voorstel_sleutel) ? null : (contract as { status?: string | null } | null)?.status ?? null
     // Samengevoegd over contracten heen: ook de bestelbonnen van de andere contracten op de regels (eigen contract eerst).
     const andereContracten = [...new Set(((lijnen ?? []) as { contract_id?: string | null }[]).map((l) => l.contract_id).filter((x): x is string => !!x && x !== contractId))]
     const bonnen = [(contract as { bestelbon_nummer?: string | null } | null)?.bestelbon_nummer?.trim() || null]

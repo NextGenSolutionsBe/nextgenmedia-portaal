@@ -185,47 +185,49 @@ export type ContractKosten = { directeKosten: number; kostenOnbekend: number; st
 export async function directeKostenVoorContracten(admin: Admin, contractIds: string[]): Promise<Map<string, ContractKosten>> {
   const uit = new Map<string, ContractKosten>()
   if (!contractIds.length) return uit
-  type R = { id: string; contract_id: string; gebundeld_in?: string | null }
-  const lees = (velden: string) => rijenBijIds<R>(contractIds, (blok, a, b) => admin.from('invoices').select(velden).in('contract_id', blok).or('kind.is.null,kind.eq.client').order('id').range(a, b))
-  const rijen = await lees('id, contract_id, gebundeld_in').catch((e: Error) => { if (/gebundeld_in/i.test(e.message)) return lees('id, contract_id'); throw e })
-  const eigen = new Set(rijen.map((r) => r.id))
-  const [per, hoofden, elders] = await Promise.all([
-    kostenPerFactuur(admin, [...eigen], []),
-    rijenBijIds<{ id: string; status: string | null }>(rijen.map((r) => r.gebundeld_in), (blok, a, b) => admin.from('invoices').select('id, status').in('id', blok).order('id').range(a, b)),
-    // Facturen van een ander contract met een regel van een van deze contracten.
-    rijenBijIds<{ invoice_id: string | null }>(contractIds, (blok, a, b) => admin.from('invoice_lines').select('id, invoice_id').in('contract_id', blok).order('id').range(a, b))
-      .then((l) => kostenPerFactuur(admin, [...new Set(l.map((x) => x.invoice_id).filter((x): x is string => !!x && !eigen.has(x)))], [])),
+  type R = { id: string; contract_id: string | null; gebundeld_in?: string | null }
+  // Vóór de migratie bestaat gebundeld_in nog niet: dan is er ook niets samengevoegd.
+  const lees = async (bron: (velden: string) => Promise<R[]>) => bron('id, contract_id, gebundeld_in').catch((e: Error) => { if (/gebundeld_in/i.test(e.message)) return bron('id, contract_id'); throw e })
+  const [rijen, regelsHier] = await Promise.all([
+    lees((velden) => rijenBijIds<R>(contractIds, (blok, a, b) => admin.from('invoices').select(velden).in('contract_id', blok).or('kind.is.null,kind.eq.client').order('id').range(a, b))),
+    rijenBijIds<{ invoice_id: string | null }>(contractIds, (blok, a, b) => admin.from('invoice_lines').select('id, invoice_id').in('contract_id', blok).order('id').range(a, b)),
   ])
-  const perContract = new Map<string, FactuurKostenWinst[]>()
-  for (const r of rijen) { const f = per.get(`one:${r.id}`); if (f) perContract.set(r.contract_id, [...(perContract.get(r.contract_id) ?? []), f.berekend]) }
+  const eigen = new Set(rijen.map((r) => r.id))
+  // Facturen van een ander contract met een regel van een van deze contracten.
+  const andere = [...new Set(regelsHier.map((x) => x.invoice_id).filter((x): x is string => !!x && !eigen.has(x)))]
+  const [per, elders] = await Promise.all([
+    kostenPerFactuur(admin, [...eigen, ...andere], []),
+    lees((velden) => rijenBijIds<R>(andere, (blok, a, b) => admin.from('invoices').select(velden).in('id', blok).order('id').range(a, b))),
+  ])
+  const facturen = [...rijen, ...elders]
+  const hoofden = await rijenBijIds<{ id: string; status: string | null }>(facturen.map((r) => r.gebundeld_in), (blok, a, b) => admin.from('invoices').select('id, status').in('id', blok).order('id').range(a, b))
   const lopend = new Set(hoofden.filter((h) => !isAfgesloten(normaliseerVerzendstatus(h.status))).map((h) => h.id))
-  // Wat met een andere factuur meekwam, gaat van dit contract af en telt bij het contract van die factuur.
+  const perContract = new Map<string, FactuurKostenWinst[]>()
+  for (const r of rijen) { const f = per.get(`one:${r.id}`); if (f) perContract.set(r.contract_id!, [...(perContract.get(r.contract_id!) ?? []), f.berekend]) }
+  const kostenMetRegel = [...per.values()].flatMap((f) => f.kosten.filter((k) => k.line_id && !k.van_factuur).map((k) => k.line_id))
+  const contractVan = new Map((await rijenBijIds<{ id: string; contract_id: string | null }>(kostenMetRegel, (blok, a, b) => admin.from('invoice_lines').select('id, contract_id').in('id', blok).order('id').range(a, b))).map((l) => [l.id, l.contract_id]))
+  // Elke kost telt één keer: bij het contract van de regel van haar eigen factuur waar ze aan hangt, anders bij dat van die
+  // factuur. Ook als die factuur in een andere samengevoegd is (dan staat ze op geannuleerd en telt ze zolang die andere loopt).
   const mee = new Map<string, { bedrag: number; onbekend: number }>()
-  for (const r of rijen) {
-    const f = per.get(`one:${r.id}`)
-    if (!f) continue
-    const m = mee.get(r.contract_id) ?? { bedrag: 0, onbekend: 0 }
-    for (const k of f.kosten) {
-      const teken = k.van_factuur ? (f.berekend.geannuleerd ? 0 : -1) : r.gebundeld_in && lopend.has(r.gebundeld_in) ? 1 : 0
-      if (!teken || k.status !== 'actief') continue
-      if (k.kostprijs_excl === null) m.onbekend += teken; else m.bedrag += teken * k.kostprijs_excl
-    }
-    mee.set(r.contract_id, m)
+  const tel = (cid: string | null, k: Kost, teken: 1 | -1) => {
+    if (!cid) return
+    const m = mee.get(cid) ?? { bedrag: 0, onbekend: 0 }
+    if (k.kostprijs_excl === null) m.onbekend += teken; else m.bedrag += teken * k.kostprijs_excl
+    mee.set(cid, m)
+    if (teken > 0 && contractIds.includes(cid) && !perContract.has(cid)) perContract.set(cid, [])
   }
-  // Een kost op de factuur zelf, aan een regel van een ander contract.
-  const aanRegel = [...per.values(), ...elders.values()].filter((f) => f.kop.kind === 'client' && !f.berekend.geannuleerd)
-    .flatMap((f) => f.kosten.filter((k) => k.line_id && !k.van_factuur && k.status === 'actief').map((k) => ({ k, van: f.kop.contract_id })))
-  const regels = await rijenBijIds<{ id: string; contract_id: string | null }>(aanRegel.map((x) => x.k.line_id), (blok, a, b) => admin.from('invoice_lines').select('id, contract_id').in('id', blok).order('id').range(a, b))
-  const contractVan = new Map(regels.map((l) => [l.id, l.contract_id]))
-  for (const { k, van } of aanRegel) {
-    const naar = contractVan.get(k.line_id!)
-    if (!naar || naar === van) continue
-    for (const [cid, teken] of [[van, -1], [naar, 1]] as const) {
-      if (!cid) continue
-      const m = mee.get(cid) ?? { bedrag: 0, onbekend: 0 }
-      if (k.kostprijs_excl === null) m.onbekend += teken; else m.bedrag += teken * k.kostprijs_excl
-      mee.set(cid, m)
-      if (teken > 0 && contractIds.includes(cid) && !perContract.has(cid)) perContract.set(cid, [])
+  for (const r of facturen) {
+    const f = per.get(`one:${r.id}`)
+    if (!f || f.kop.kind !== 'client') continue
+    const teltZelf = !f.berekend.geannuleerd
+    const regels = new Set(f.lijnen.map((l) => l.id))
+    for (const k of f.kosten) {
+      if (k.status !== 'actief') continue
+      // Meegekomen met een andere factuur: die telt ze zelf.
+      if (k.van_factuur) { if (teltZelf) tel(f.kop.contract_id, k, -1); continue }
+      const naar = (k.line_id && regels.has(k.line_id) ? contractVan.get(k.line_id) : null) ?? f.kop.contract_id
+      if (teltZelf) { if (naar !== f.kop.contract_id) { tel(f.kop.contract_id, k, -1); tel(naar, k, 1) } }
+      else if (r.gebundeld_in && lopend.has(r.gebundeld_in)) tel(naar, k, 1)
     }
   }
   for (const [cid, items] of perContract) {
