@@ -1,10 +1,11 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Loader2, Check, Settings2, Wallet } from 'lucide-react'
 import { estimateSocialContribution, type FiscalSettings } from '@/lib/finance'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 const euro = (n: number) => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(n)
 const inpCls = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-900/15 focus:border-gray-900'
@@ -37,6 +38,8 @@ function Out({ label, value, color }: { label: string; value: string; color?: st
 export function FiscalSettingsForm({ settings, ebitdaFY }: { settings: FiscalSettings; ebitdaFY: number }) {
   const router = useRouter()
   const [f, setF] = useState<FiscalSettings>(settings)
+  /** Wat er de laatste keer bewaard stond: enkel wat je daarna zelf veranderde, gaat mee. */
+  const begin = useRef<FiscalSettings>(settings)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -51,10 +54,11 @@ export function FiscalSettingsForm({ settings, ebitdaFY }: { settings: FiscalSet
     setSaving(true); setError(null)
     try {
       const res = await fetch('/api/admin/fiscal-settings', {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(f),
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ year: f.year, ...enkelGewijzigd(f, begin.current) }),
       })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(json.error ?? 'Opslaan mislukt')
+      begin.current = f
       setSaved(true); router.refresh()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Fout')

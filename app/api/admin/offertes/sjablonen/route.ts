@@ -31,7 +31,8 @@ export async function POST(req: NextRequest) {
     // De route staat ook open voor Pipeline en Klanten (een offerte versturen); een sjabloon beheren hoort bij Offertes.
     if (!(await magIk('offertes', b.id ? 'aanpassen' : 'toevoegen'))) return NextResponse.json({ error: 'Je mag offertesjablonen niet aanpassen.' }, { status: 403 })
     if (typeof b.id === 'string' && !(await magSjabloon(user.id, b.id))) return NextResponse.json({ error: 'Sjabloon niet gevonden.' }, { status: 404 })
-    b.merk = (await vastVoor(user.id)) ?? b.merk
+    const vast = await vastVoor(user.id)
+    if (vast) b.merk = vast
     const s = await bewaarSjabloon(createAdminSupabaseClient(), b, user.email ?? null)
     const meta = requestMeta(req)
     await logAudit({ action: b.id ? 'offerte.sjabloon_gewijzigd' : 'offerte.sjabloon_aangemaakt', entityType: 'offerte_sjabloon', entityId: s.id, summary: `Offertesjabloon "${s.naam}"${b.pdf_pad ? ' (nieuwe pdf)' : ''}`, actorUserId: user.id, actorEmail: user.email ?? null, ip: meta.ip, userAgent: meta.userAgent })

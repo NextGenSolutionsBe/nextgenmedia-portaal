@@ -10,6 +10,7 @@ import {
 } from '@/lib/fiscaal/model'
 import { laadTaakBestandOp, voegTaakLinkToe, LinkInvoer, uitPlaksel } from '@/app/admin/agenda/bijlagen'
 import { actie as agendaActie } from '@/app/admin/agenda/gedeeld'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { KLEUR, api, vandaag, type Data } from './gedeeld'
 
 type Vorm = {
@@ -55,6 +56,13 @@ function verschil(t: FiscaleTaak, v: Vorm): Record<string, unknown> | string {
 
 export function TaakVenster({ taak, data, onSluit, onBewaard, onHerlaad }: { taak: FiscaleTaak; data: Data; onSluit: () => void; onBewaard: (t: FiscaleTaak) => void; onHerlaad: () => void }) {
   const [v, setV] = useState<Vorm>(() => vanTaak(taak))
+  /** Komt de taak opnieuw binnen terwijl het venster openstaat, dan blijft enkel staan wat je zelf al veranderde. */
+  const getoond = useRef(taak)
+  useEffect(() => {
+    const was = vanTaak(getoond.current)
+    getoond.current = taak
+    setV((x) => ({ ...vanTaak(taak), ...enkelGewijzigd(x, was) }))
+  }, [taak])
   const [bezig, setBezig] = useState(false)
   const [nieuwPunt, setNieuwPunt] = useState('')
   const zet = <K extends keyof Vorm>(k: K, w: Vorm[K]) => setV((x) => ({ ...x, [k]: w }))

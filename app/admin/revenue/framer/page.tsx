@@ -3,7 +3,7 @@
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
 import { GEEN_BEDRAG, GEEN_PCT, isGeenBedrag, leesGetal } from '@/lib/getal'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Plus, Loader2, Trash2, Pencil, X, ExternalLink, CalendarClock, AlertTriangle, Globe,
 } from 'lucide-react'
@@ -12,6 +12,7 @@ import { formatEuro } from '@/lib/utils'
 import { ExportKnop } from '@/components/admin/export-knop'
 import { framerWerkmap } from '@/lib/excel/rapporten/framer'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 /**
  * Framer-sites onder Financiën.
@@ -55,6 +56,9 @@ const LEEG: Formulier = {
   bedrag_excl: '', vat_pct: '21', facturatie: 'annual', renew_op: '', notitie: '', opgezegd_op: '',
 }
 
+/** Zo gaat een site naar de server. Een leeg `opgezegd_op` = lopend. */
+const naarServer = (f: Formulier) => ({ ...f, bedrag_excl: leesGetal(f.bedrag_excl) ?? 0, vat_pct: leesGetal(f.vat_pct) ?? 0, opgezegd_op: f.opgezegd_op || null })
+
 const datum = (s: string | null) =>
   s ? new Date(s + 'T12:00:00').toLocaleDateString('nl-BE', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'
 
@@ -66,6 +70,8 @@ export default function FramerPage() {
   const [form, setForm] = useState<Formulier | null>(null)
   const [bezig, setBezig] = useState(false)
   const [fout, setFout] = useState<string | null>(null)
+  /** De site zoals het venster openging: bij wijzigen gaat enkel mee wat je zelf veranderde. */
+  const begin = useRef<Formulier>(LEEG)
 
   const load = useCallback(async () => {
     try {
@@ -89,12 +95,15 @@ export default function FramerPage() {
     [lopend],
   )
 
-  const bewerk = (s: Site) => setForm({
-    id: s.id, naam: s.naam, client_id: s.client_id ?? '', site_url: s.site_url ?? '',
-    plan: s.plan ?? '', bedrag_excl: String(s.bedrag_excl ?? ''), vat_pct: String(s.vat_pct ?? '21'),
-    facturatie: s.facturatie, renew_op: s.renew_op ?? '', notitie: s.notitie ?? '',
-    opgezegd_op: s.opgezegd_op ?? '',
-  })
+  const bewerk = (s: Site) => {
+    begin.current = {
+      id: s.id, naam: s.naam, client_id: s.client_id ?? '', site_url: s.site_url ?? '',
+      plan: s.plan ?? '', bedrag_excl: String(s.bedrag_excl ?? ''), vat_pct: String(s.vat_pct ?? '21'),
+      facturatie: s.facturatie, renew_op: s.renew_op ?? '', notitie: s.notitie ?? '',
+      opgezegd_op: s.opgezegd_op ?? '',
+    }
+    setForm(begin.current)
+  }
 
   const bewaar = async () => {
     if (!form) return
@@ -105,14 +114,7 @@ export default function FramerPage() {
       const r = await fetch('/api/admin/framer-sites', {
         method: form.id ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...form,
-          bedrag_excl: leesGetal(form.bedrag_excl) ?? 0,
-          vat_pct: leesGetal(form.vat_pct) ?? 0,
-          // Altijd meesturen: leeg = lopend. Zonder dit veld zou opslaan een
-          // opgezegde site stil weer actief maken.
-          opgezegd_op: form.opgezegd_op || null,
-        }),
+        body: JSON.stringify(form.id ? { id: form.id, ...enkelGewijzigd(naarServer(form), naarServer(begin.current)) } : naarServer(form)),
       })
       const j = await r.json()
       if (!r.ok) throw new Error(j.error)

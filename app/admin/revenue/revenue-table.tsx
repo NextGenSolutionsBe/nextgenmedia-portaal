@@ -3,12 +3,13 @@
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
 import { leesGetal } from '@/lib/getal'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Trash2, Loader2, Repeat2, ArrowUpRight, Pencil, X, Search, Filter as FilterIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { formatEuro, SERVICE_LABELS, SERVICE_SLUGS } from '@/lib/utils'
 import { zoekVeld } from '@/lib/zoekveld'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 interface EntryRow {
   id: string
@@ -248,6 +249,19 @@ function EditDialog({ entry, onClose, onSaved }: { entry: EntryRow; onClose: () 
     transaction_month: monthInput(entry.transaction_month),
     notes: entry.notes ?? '',
   })
+  const begin = useRef(form)
+  /** Wat Opslaan verstuurt; enkel wat je zelf veranderde sinds het venster openging, gaat mee. */
+  const velden = (f: typeof form) => ({
+    client_id: f.client_id, title: f.title || null, service_slug: f.service_slug || null, notes: f.notes || null,
+    ...(entry.type === 'recurring' ? {
+      amount_per_month: f.amount_per_month ? (leesGetal(f.amount_per_month) ?? null) : null,
+      start_month: f.start_month ? `${f.start_month}-01` : null,
+      end_month: f.end_month ? `${f.end_month}-01` : null,
+    } : {
+      amount: f.amount ? (leesGetal(f.amount) ?? null) : null,
+      transaction_month: f.transaction_month ? `${f.transaction_month}-01` : null,
+    }),
+  })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -257,19 +271,11 @@ function EditDialog({ entry, onClose, onSaved }: { entry: EntryRow; onClose: () 
     if (!form.client_id) { setError('Selecteer een klant voor deze prognose.'); return }
     setLoading(true); setError(null)
     try {
-      const body: Record<string, unknown> = {
-        id: entry.id, client_id: form.client_id, title: form.title || null, service_slug: form.service_slug || null, notes: form.notes || null,
+      const anders = enkelGewijzigd(velden(form), velden(begin.current))
+      if (Object.keys(anders).length > 0) {
+        const res = await fetch('/api/admin/revenue', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: entry.id, ...anders }) })
+        const j = await res.json(); if (!res.ok) throw new Error(j.error)
       }
-      if (entry.type === 'recurring') {
-        body.amount_per_month = form.amount_per_month ? (leesGetal(form.amount_per_month) ?? null) : null
-        body.start_month = form.start_month ? `${form.start_month}-01` : null
-        body.end_month = form.end_month ? `${form.end_month}-01` : null
-      } else {
-        body.amount = form.amount ? (leesGetal(form.amount) ?? null) : null
-        body.transaction_month = form.transaction_month ? `${form.transaction_month}-01` : null
-      }
-      const res = await fetch('/api/admin/revenue', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      const j = await res.json(); if (!res.ok) throw new Error(j.error)
       toast.success('Prognose bijgewerkt.'); onSaved()
     } catch (e) { setError(e instanceof Error ? e.message : 'Fout') } finally { setLoading(false) }
   }

@@ -277,6 +277,8 @@ export async function wijzigOpgemaakteOfferte(admin: Admin, id: string, b: Recor
   if (!o) throw new OfferteFout('Offerte niet gevonden.', 404)
   if (o.bron !== 'opgemaakt') throw new OfferteFout('Deze offerte is een pdf; die pas je niet aan in de app.', 409)
   if (o.status !== 'concept') throw new OfferteFout('Een verstuurde offerte verandert niet meer. Maak een kopie en pas die aan.', 409)
+  // Een offerte half van de ene en half van de andere wil niemand: paste een collega ze intussen aan, dan eerst herladen.
+  if (typeof b.versie === 'string' && Date.parse(b.versie) !== Date.parse(o.updated_at ?? '')) throw new OfferteFout('Dit werd intussen aangepast. Herlaad de pagina.', 409)
   const v = await leesInvoer(admin, { ...b, client_id: b.client_id ?? o.client_id, klant_naam: b.klant_naam ?? o.klant_naam, opdracht_id: o.opdracht_id }, id)
   const klant = await klantVoorPdf(admin, v.clientId, v.klantNaam)
   if (!klant) throw new OfferteFout('Die klant bestaat niet.')

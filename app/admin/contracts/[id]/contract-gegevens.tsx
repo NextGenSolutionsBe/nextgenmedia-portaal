@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Loader2, Pencil, Save } from 'lucide-react'
@@ -8,9 +8,12 @@ import { Dialoog, INP } from '@/app/admin/instellingen/ui'
 import { SERVICE_LABELS } from '@/lib/utils'
 import { DURATION_TYPES } from '@/lib/contract-status'
 import { KlantKiezer, useDocKlant, vulOndertekenaar, type KlantOptie } from '@/components/admin/klant-kiezer'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Gegevens = { title: string; client_id: string | null; service_slug: string | null; signer_name: string | null; signer_email: string | null; duration_type: string | null }
 const LBL = 'block text-xs font-medium text-gray-600 mb-1'
+/** Zoals de server ze bewaart: leeg = niets. */
+const naarServer = (g: Gegevens) => ({ ...g, title: g.title.trim(), signer_name: g.signer_name?.trim() || null, signer_email: g.signer_email?.trim() || null })
 
 /**
  * Titel, klant, dienst, ondertekenaar en contractduur van een contract
@@ -22,6 +25,8 @@ export function ContractGegevens({ contractId, begin, isSigned, klanten: beginKl
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [v, setV] = useState<Gegevens>(begin)
+  /** Zoals het venster openging: enkel wat je veranderde gaat mee. */
+  const gezien = useRef(begin)
   const [bezig, setBezig] = useState(false)
   // Zonder klant: op vraag de klant uit de pdf van dit contract laten lezen.
   const doc = useDocKlant()
@@ -29,7 +34,7 @@ export function ContractGegevens({ contractId, begin, isSigned, klanten: beginKl
   const bewaar = async () => {
     setBezig(true)
     try {
-      const r = await fetch(`/api/admin/contracts/${contractId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'gegevens', ...v }) })
+      const r = await fetch(`/api/admin/contracts/${contractId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'gegevens', ...enkelGewijzigd(naarServer(v), naarServer(gezien.current)) }) })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Opslaan mislukt')
       toast.success('Contractgegevens bewaard.'); setOpen(false); router.refresh()
@@ -37,7 +42,7 @@ export function ContractGegevens({ contractId, begin, isSigned, klanten: beginKl
   }
   return (
     <>
-      <button type="button" onClick={() => { setV(begin); setOpen(true) }} className="btn-secondary" title="Titel, klant, dienst, ondertekenaar en duur aanpassen"><Pencil className="h-4 w-4" />Gegevens</button>
+      <button type="button" onClick={() => { setV(begin); gezien.current = begin; setOpen(true) }} className="btn-secondary" title="Titel, klant, dienst, ondertekenaar en duur aanpassen"><Pencil className="h-4 w-4" />Gegevens</button>
       {open && (
         <Dialoog titel="Contractgegevens" onSluit={() => setOpen(false)} breed>
           <div className="space-y-3">

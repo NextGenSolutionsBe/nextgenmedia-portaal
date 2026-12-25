@@ -7,6 +7,7 @@ import {
   PORTAL_MODULES, MODULE_ACTIONS, MODULE_LABELS, MODULE_IMPLEMENTED, ACTION_LABELS, PRESETS,
   presetPermissions, permissionSummary, metStandaard, STANDAARD_AAN, type Permissions, type PresetKey, type PortalModule,
 } from '@/lib/portal-permissions'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { stuurToegangsmail } from './toegangsmail'
 
 type CU = {
@@ -112,6 +113,9 @@ export function ClientUsers({ clientId, clientName, ownerEmail }: { clientId: st
   )
 }
 
+/** Elke actie apart aan of uit, bv. "contracts.sign": zo gaat enkel mee wat je zelf aan- of uitvinkte. */
+const perActie = (p: Permissions) => Object.fromEntries(PORTAL_MODULES.flatMap((m) => MODULE_ACTIONS[m].map((a) => [`${m}.${a}`, p[m]?.[a] === true])))
+
 function UserDialog({
   clientId, clientName, user, onClose, onDone,
 }: { clientId: string; clientName: string; user?: CU; onClose: () => void; onDone: () => void }) {
@@ -122,6 +126,8 @@ function UserDialog({
   const [password, setPassword] = useState('')
   const [roleLabel, setRoleLabel] = useState<string>(user?.role_label ?? 'Eigenaar')
   const [perms, setPerms] = useState<Permissions>(metStandaard(user?.permissions ?? presetPermissions('eigenaar')))
+  /** De rechten zoals ze bij het openen stonden. Een preset is een keuze voor alles: dan gaat elke actie mee. */
+  const [beginRechten, setBeginRechten] = useState<Record<string, boolean>>(() => perActie(perms))
   const [sendMail, setSendMail] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -132,6 +138,7 @@ function UserDialog({
 
   const applyPreset = (key: PresetKey) => {
     const p = PRESETS.find((x) => x.key === key)
+    setBeginRechten({})
     setPerms(metStandaard(presetPermissions(key)))
     if (p) setRoleLabel(p.label)
   }
@@ -160,10 +167,15 @@ function UserDialog({
     if (isEdit && password && password.length < 8) { setError('Wachtwoord moet minstens 8 tekens zijn'); return }
     setSaving(true); setError(null)
     try {
+      // Een leeg veld gaat leeg mee: zo wist de server de naam of het nummer.
+      const velden = { name, email, phone, role_label: roleLabel }
+      const rechten = enkelGewijzigd(perActie(perms), beginRechten)
       const body = {
-        // Een leeg veld gaat leeg mee: zo wist de server de naam of het nummer.
-        name, email, phone, role_label: roleLabel,
-        permissions: perms, ...(password ? { password } : {}),
+        // Bij aanpassen enkel wat je zelf veranderde: de login en de rechten die een collega intussen zette, blijven.
+        ...(user
+          ? { ...enkelGewijzigd(velden, { name: user.name ?? '', email: user.email ?? '', phone: user.phone ?? '', role_label: user.role_label ?? '' }), ...(Object.keys(rechten).length ? { rechten } : {}) }
+          : { ...velden, permissions: perms }),
+        ...(password ? { password } : {}),
       }
       const url = isEdit ? `/api/admin/clients/${clientId}/users/${user!.id}` : `/api/admin/clients/${clientId}/users`
       const res = await fetch(url, { method: isEdit ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })

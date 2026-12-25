@@ -19,6 +19,7 @@ import { INP } from '@/app/admin/instellingen/ui'
 import { FactuurVoorstellen } from './factuur-voorstellen'
 import { SlimInvullen } from '@/app/admin/invoices/slim-invullen'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 /** Andere blokken op het contract (bv. "nog geen facturen") openen hiermee hetzelfde venster. */
 export const FACTUREN_GENEREREN = 'ngm-facturen-genereren'
@@ -515,9 +516,12 @@ function VerminderingDialoog({ bestaand, facturen, bezig, onSluit, onBewaar }: {
   const [factuur, setFactuur] = useState(bestaand?.invoice_id ?? '')
   const n = leesGetal(bedrag)
   const ok = n !== null && n > 0
+  const velden = { soort, onderdeel, bedrag_excl: n, datum: datum || null, reden, notitie, invoice_id: factuur || null }
+  // Bij aanpassen enkel wat veranderde, tegenover de registratie zoals ze bewaard stond toen het venster openging.
+  const was = bestaand && { ...bestaand, onderdeel: bestaand.onderdeel ?? '', bedrag_excl: Number(bestaand.bedrag_excl), reden: bestaand.reden ?? '', notitie: bestaand.notitie ?? '' }
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40" role="dialog" aria-modal="true">
-      <form onSubmit={(e) => { e.preventDefault(); if (ok && !bezig) onBewaar({ soort, onderdeel, bedrag_excl: n, datum: datum || null, reden, notitie, invoice_id: factuur || null }) }}
+      <form onSubmit={(e) => { e.preventDefault(); if (ok && !bezig) onBewaar(was ? enkelGewijzigd<Record<string, unknown>>(velden, was) : velden) }}
         className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90dvh] flex flex-col overflow-hidden">
         <div className="px-5 py-4 border-b border-gray-100"><h3 className="font-semibold">{bestaand ? 'Vermindering aanpassen' : 'Vermindering registreren'}</h3></div>
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">

@@ -1,12 +1,13 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Loader2, Pencil, Trash2, Lock, Check } from 'lucide-react'
 import { Dialoog, Bevestig, INP } from '@/app/admin/instellingen/ui'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { formatEuro } from '@/lib/utils'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 export type LedgerPost = {
   id: string
@@ -45,12 +46,14 @@ export function LedgerRowActions({ partnerId, entry, clients }: {
   const [bewerk, setBewerk] = useState(false)
   const [verwijder, setVerwijder] = useState(false)
   const [bezig, setBezig] = useState(false)
-  const [form, setForm] = useState({
+  const vanPost = () => ({
     amount: Math.abs(entry.amount) as number | null,
     description: entry.description ?? '',
     occurred_on: entry.occurred_on?.slice(0, 10) ?? '',
     client_id: entry.client_id ?? '',
   })
+  const [form, setForm] = useState(vanPost)
+  const begin = useRef(form)
 
   const vast = waaromVast(entry)
   if (vast) {
@@ -68,15 +71,13 @@ export function LedgerRowActions({ partnerId, entry, clients }: {
     if (!form.description.trim()) { toast.error('Omschrijving is verplicht'); return }
     setBezig(true)
     try {
-      const res = await fetch(`/api/admin/partners/${partnerId}/ledger`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          entry_id: entry.id, amount: form.amount, description: form.description.trim(),
-          occurred_on: form.occurred_on, client_id: form.client_id || null,
-        }),
-      })
-      const j = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(j.error ?? 'Opslaan mislukt')
+      const naarServer = (f: typeof form) => ({ amount: f.amount, description: f.description.trim(), occurred_on: f.occurred_on, client_id: f.client_id || null })
+      const anders = enkelGewijzigd(naarServer(form), naarServer(begin.current))
+      if (Object.keys(anders).length) {
+        const res = await fetch(`/api/admin/partners/${partnerId}/ledger`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ entry_id: entry.id, ...anders }) })
+        const j = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(j.error ?? 'Opslaan mislukt')
+      }
       toast.success('Post bijgewerkt.')
       setBewerk(false)
       router.refresh()
@@ -100,7 +101,7 @@ export function LedgerRowActions({ partnerId, entry, clients }: {
 
   return (
     <div className="inline-flex items-center gap-1">
-      <button type="button" onClick={() => setBewerk(true)}
+      <button type="button" onClick={() => { begin.current = vanPost(); setForm(begin.current); setBewerk(true) }}
         className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700"
         title="Bewerken" aria-label="Bewerken">
         <Pencil className="h-3.5 w-3.5" />

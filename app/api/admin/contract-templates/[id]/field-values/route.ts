@@ -2,7 +2,8 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import type { ContractField } from '@/lib/contract-field'
-import { saneerVelden } from '@/lib/contracten/ons-velden'
+import { saneerVelden, zelfdeVelden } from '@/lib/contracten/ons-velden'
+import { rijOfFout } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -24,6 +25,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const fields: ContractField[] = saneerVelden(b.detected_fields)
 
     const admin = createAdminSupabaseClient()
+    // Veranderde iemand de velden sinds dit scherm ze toonde, dan blijven die staan.
+    if (b.gezien !== undefined) {
+      const nu = rijOfFout(await admin.from('contract_templates').select('detected_fields').eq('id', id).maybeSingle())
+      if (!zelfdeVelden(nu?.detected_fields, b.gezien)) return NextResponse.json({ error: 'Dit werd intussen aangepast. Herlaad de pagina.' }, { status: 409 })
+    }
     const { error } = await admin.from('contract_templates').update({ detected_fields: fields }).eq('id', id)
     if (error) throw new Error(error.message)
     return NextResponse.json({ ok: true, fields })

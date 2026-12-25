@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Loader2, Pencil, CalendarRange } from 'lucide-react'
@@ -19,6 +19,13 @@ export function LooptijdDatums({ contractId, start, eind }: { contractId: string
   const [s, setS] = useState(s0)
   const [e, setE] = useState(e0)
   const [bezig, setBezig] = useState(false)
+  // Bij het openen ververst de pagina: een datum die je niet aanraakt volgt wat er nu op het contract staat.
+  const gezien = useRef({ s: s0, e: e0 })
+  useEffect(() => {
+    const was = gezien.current
+    gezien.current = { s: s0, e: e0 }
+    setS((x) => (x === was.s ? s0 : x)); setE((x) => (x === was.e ? e0 : x))
+  }, [s0, e0])
   const fout = s && e && e < s ? 'De einddatum ligt vóór de startdatum.' : null
 
   const bewaren = async () => {
@@ -42,7 +49,7 @@ export function LooptijdDatums({ contractId, start, eind }: { contractId: string
 
   if (!bewerken) {
     return (
-      <button type="button" onClick={() => { setS(s0); setE(e0); setBewerken(true) }} className="group w-full space-y-2 text-left" title="Start- en einddatum aanpassen">
+      <button type="button" onClick={() => { setS(s0); setE(e0); setBewerken(true); router.refresh() }} className="group w-full space-y-2 text-left" title="Start- en einddatum aanpassen">
         <div className="flex items-center justify-between gap-2">
           <span className="text-gray-500">Startdatum:</span>
           <span className="inline-flex items-center gap-1.5 group-hover:text-black">{s0 ? formatDate(s0) : <span className="text-gray-400">niet ingevuld</span>}<Pencil className="h-3 w-3 text-gray-300 group-hover:text-gray-600" /></span>

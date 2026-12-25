@@ -25,6 +25,7 @@ export type Cost = {
   bron?: string | null
   personeel_id?: string | null
   client_id?: string | null
+  opdracht_id?: string | null
   berekening?: Record<string, unknown> | null
 }
 

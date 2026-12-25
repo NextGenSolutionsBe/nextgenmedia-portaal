@@ -16,6 +16,7 @@ import { PersoonKnop } from '@/components/admin/persoon-foto'
 import { KlantKiezer, type KlantOptie, type KlantUitDocument } from '@/components/admin/klant-kiezer'
 import { haalKlanten } from '@/lib/klanten-lijst'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 const dag = (iso: string) => new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' })
 const vandaag = () => dagBrussel(new Date())
@@ -184,13 +185,13 @@ export function AcOverzicht({ mappen, contracten, klanten = [], fout, beginMap =
     if (!m || (m.parent_id ?? null) === naar) return
     if (!magIn(mappen, id, naar)) { toast.error('Een map kan niet in zichzelf of in een eigen submap, en niet zo diep.'); return }
     try {
-      const r = await fetch('/api/admin/algemene-contracten/mappen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'hernoem', id, naam: m.naam, parent_id: naar }) })
+      const r = await fetch('/api/admin/algemene-contracten/mappen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'hernoem', id, parent_id: naar }) })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Verplaatsen mislukt')
       router.refresh()
       const terug = m.parent_id ?? null
       toast.success(`Map “${m.naam}” staat nu in ${naamPad(naar) ?? 'Alle mappen'}.`, {
-        action: { label: 'Ongedaan maken', onClick: () => { void fetch('/api/admin/algemene-contracten/mappen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'hernoem', id, naam: m.naam, parent_id: terug }) }).then(() => router.refresh()) } },
+        action: { label: 'Ongedaan maken', onClick: () => { void fetch('/api/admin/algemene-contracten/mappen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'hernoem', id, parent_id: terug }) }).then(() => router.refresh()) } },
       })
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Verplaatsen mislukt') }
   }
@@ -499,7 +500,10 @@ function MapVenster({ mappen, bewerk, beginOuder, onSluit, onKlaar }: {
   }
   const bewaar = async () => {
     if (!naam.trim()) return
-    const ok = await actie(bewerk ? { actie: 'hernoem', id: bewerk.id, naam, parent_id: ouder || null } : { actie: 'maak', naam, parent_id: ouder || null })
+    // Bij aanpassen enkel wat je veranderde: verplaatste of hernoemde een collega de map intussen, dan blijft dat.
+    const ok = await actie(bewerk
+      ? { actie: 'hernoem', id: bewerk.id, ...enkelGewijzigd({ naam: naam.trim(), parent_id: ouder || null }, { naam: bewerk.naam, parent_id: bewerk.parent_id ?? null }) }
+      : { actie: 'maak', naam, parent_id: ouder || null })
     if (ok) { toast.success(bewerk ? 'Map aangepast.' : 'Map gemaakt.'); onKlaar() }
   }
   const verwijder = async () => {

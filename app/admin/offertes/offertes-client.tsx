@@ -19,6 +19,7 @@ import { haalJson, uitGeheugen } from '@/lib/snel-laden'
 import { LaadFout } from '@/components/ui/laad-fout'
 import { haalKlanten } from '@/lib/klanten-lijst'
 import { useNieuwste } from '@/lib/laatste-vraag'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Rij = Offerte & { link: string }
 type Filter = 'alles' | 'opvolgen' | 'open' | 'geaccepteerd' | 'concept' | 'gesloten'
@@ -304,7 +305,9 @@ function SjabloonForm({ s, onKlaar, onAnnuleer }: { s?: Sjabloon; onKlaar: () =>
   const bewaar = async () => {
     setBezig('bewaar')
     try {
-      await api('/api/admin/offertes/sjablonen', { method: 'POST', body: JSON.stringify({ id: s?.id, naam, merk, dienst, ...(pdf ? { pdf_pad: pdf.pad, pdf_naam: pdf.naam } : {}) }) })
+      // Bij wijzigen enkel wat je zelf veranderde; de rest laat de server zoals het bewaard staat.
+      const velden = { naam, merk, dienst }
+      await api('/api/admin/offertes/sjablonen', { method: 'POST', body: JSON.stringify({ id: s?.id, ...(s ? enkelGewijzigd(velden, { ...s, dienst: s.dienst ?? '' }) : velden), ...(pdf ? { pdf_pad: pdf.pad, pdf_naam: pdf.naam } : {}) }) })
       toast.success('Sjabloon bewaard.'); onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
   }
@@ -342,7 +345,7 @@ function SjabloonRij({ s, onGewijzigd }: { s: Sjabloon; onGewijzigd: () => void 
   if (bewerk) return <li><SjabloonForm s={s} onKlaar={() => { setBewerk(false); onGewijzigd() }} onAnnuleer={() => setBewerk(false)} /></li>
   const wissel = async () => {
     setBezig(true)
-    try { await api('/api/admin/offertes/sjablonen', { method: 'POST', body: JSON.stringify({ id: s.id, naam: s.naam, merk: s.merk, dienst: s.dienst, actief: !s.actief }) }); onGewijzigd() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
+    try { await api('/api/admin/offertes/sjablonen', { method: 'POST', body: JSON.stringify({ id: s.id, actief: !s.actief }) }); onGewijzigd() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
   const weg = async () => {
     if (!confirm(`Sjabloon "${s.naam}" verwijderen? Al verstuurde offertes blijven gewoon bestaan.`)) return

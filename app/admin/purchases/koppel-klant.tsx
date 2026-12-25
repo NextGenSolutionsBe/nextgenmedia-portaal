@@ -27,7 +27,7 @@ export function KoppelKlant({ purchaseId, clientId, opdrachtId, klantNaam }: { p
   }
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className="inline-flex items-center gap-1 text-xs text-gray-600 hover:text-gray-900"><Building2 className="h-3 w-3" />{klantNaam ? `Voor ${klantNaam}` : 'Klant of project'}</button>
+      <button type="button" onClick={() => { setV({ client_id: clientId, opdracht_id: opdrachtId }); setOpen(true) }} className="inline-flex items-center gap-1 text-xs text-gray-600 hover:text-gray-900"><Building2 className="h-3 w-3" />{klantNaam ? `Voor ${klantNaam}` : 'Klant of project'}</button>
       {open && (
         <NaarBody>
           <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => !bezig && setOpen(false)}>
