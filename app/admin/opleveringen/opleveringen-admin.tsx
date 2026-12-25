@@ -33,7 +33,7 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
 }
 /** De volgende stap voor het team (zie lib/opleveringen.ts). */
 const stapVan = (o: OpleveringVolledig) => volgendeStap({ status: o.status, versies: o.versies.map((v) => ({ ...v, bestanden_aantal: v.bestanden.length })), revisies: o.revisies })
-const datumTijd = (iso: string | null | undefined) => iso ? new Date(iso).toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''
+const datumTijd = (iso: string | null | undefined) => iso ? new Date(iso).toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' }) : ''
 const SoortIcoon = ({ mime, naam, className = 'h-4 w-4' }: { mime: string | null; naam?: string | null; className?: string }) => {
   const s = bestandSoort(mime, naam)
   return s === 'video' ? <Film className={className} /> : s === 'foto' ? <ImageIcon className={className} /> : s === 'pdf' ? <FileText className={className} /> : <Paperclip className={className} />

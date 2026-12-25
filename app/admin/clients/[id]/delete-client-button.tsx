@@ -5,7 +5,7 @@ import { Trash2, X, Loader2, AlertTriangle, FileText } from 'lucide-react'
 
 type Info = { contracten: { id: string; titel: string; status: string; getekend_op: string | null }[]; facturen: number }
 
-const datum = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' }) : null)
+const datum = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' }) : null)
 
 /**
  * Klant permanent verwijderen. Eerst zie je wat er mee weggaat: elk contract

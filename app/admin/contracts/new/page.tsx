@@ -17,6 +17,7 @@ import { SERVICE_SLUG_NAAR_DIENST, STANDAARD_DIENSTEN } from '@/lib/bedrijven/mo
 import type { ContractVerantwoordelijke } from '@/lib/contracten/verantwoordelijke'
 import { haalKlanten } from '@/lib/klanten-lijst'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export default function NewContractPage() {
   const [loading, setLoading] = useState(false)
@@ -40,8 +41,7 @@ export default function NewContractPage() {
   const [vanKaart, setVanKaart] = useState(false)
   const [pipeline, setPipeline] = useState<PipelineWaarde>({ soort: 'nieuw', opdrachtId: null })
   const [klantOk, setKlantOk] = useState(false)
-  const now = new Date()
-  const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  const vandaag = dagBrussel(new Date())
   const [form, setForm] = useState({
     client_id: '',
     title: '',
@@ -51,8 +51,8 @@ export default function NewContractPage() {
     signer_name: '',
     signer_email: '',
     already_signed: false,
-    signed_at: now.toISOString().slice(0, 10),
-    start_month: thisMonth,
+    signed_at: vandaag,
+    start_month: vandaag.slice(0, 7),
     duration_months: '12',
   })
 

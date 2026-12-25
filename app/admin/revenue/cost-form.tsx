@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation'
 import { Plus, X, Loader2, Repeat2, ArrowDownRight, Clapperboard } from 'lucide-react'
 import type { Cost } from './cost-table'
 import { VideoEditingDialog } from './video-editing-dialog'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 type CostType = 'one_time' | 'recurring'
 type Freq = 'monthly' | 'quarterly' | 'annual'
@@ -45,7 +46,7 @@ export function CostDialog({ cost, onClose, voorstel, zonderVideo }: { cost?: Co
   // Video editing door een student: eigen venster met berekening uit Personeel.
   const [video, setVideo] = useState(cost?.bron === 'video_editing')
 
-  const today = new Date().toISOString().slice(0, 10)
+  const today = dagBrussel(new Date())
   const dag = (v: string | null | undefined) => (v ? String(v).slice(0, 10) : '')
   const [form, setForm] = useState({
     name: cost?.name ?? voorstel?.name ?? '',

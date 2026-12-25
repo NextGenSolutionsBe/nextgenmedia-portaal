@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient, insertResilient , isActiveStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -58,7 +59,7 @@ export async function POST(
         direction,
         client_id: client_id || null,
         description: description || null,
-        occurred_on: occurred_on || new Date().toISOString().slice(0, 10),
+        occurred_on: occurred_on || dagBrussel(new Date()),
         status: 'pending',
         created_by: user.id,
       },

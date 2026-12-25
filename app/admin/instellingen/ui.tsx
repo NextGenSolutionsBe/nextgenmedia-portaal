@@ -81,7 +81,7 @@ export function OpslaanBalk({ vuil, bezig, onOpslaan, onAnnuleer, bijgewerkt, ex
     <div className="flex items-center justify-between gap-3 flex-wrap pt-4 mt-2 border-t border-gray-100">
       <div className="text-[11px] text-gray-400">
         {vuil ? <span className="text-amber-700">Niet-opgeslagen wijzigingen</span>
-          : bijgewerkt ? `Laatst opgeslagen ${new Date(bijgewerkt.op).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}${bijgewerkt.door ? ` door ${bijgewerkt.door}` : ''}`
+          : bijgewerkt ? `Laatst opgeslagen ${new Date(bijgewerkt.op).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}${bijgewerkt.door ? ` door ${bijgewerkt.door}` : ''}`
           : 'Standaardwaarden (nog nooit opgeslagen)'}
       </div>
       <div className="flex items-center gap-2">
@@ -137,7 +137,7 @@ export function Badge({ kleur, children }: { kleur: 'groen' | 'grijs' | 'rood' |
   return <span className={`status-badge ${k}`}>{children}</span>
 }
 
-export const datumTijd = (s: string | null | undefined) => (s ? new Date(s).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—')
+export const datumTijd = (s: string | null | undefined) => (s ? new Date(s).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' }) : '—')
 
 export function Laden() {
   return <div className="card-base text-center py-10 text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>

@@ -173,7 +173,7 @@ export function BeltijdKaart({ medewerkerId, accountNaam, onGewijzigd }: {
       {/* Timer */}
       <div className={`rounded-xl border px-3 py-2.5 flex items-center justify-between gap-3 ${data.lopend ? 'border-green-200 bg-green-50' : 'border-gray-200'}`}>
         <div>
-          <div className="text-[10px] text-gray-500">{data.lopend ? 'Belsessie loopt sinds ' + new Date(data.lopend.start_op).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit' }) : 'Geen lopende sessie'}</div>
+          <div className="text-[10px] text-gray-500">{data.lopend ? 'Belsessie loopt sinds ' + new Date(data.lopend.start_op).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' }) : 'Geen lopende sessie'}</div>
           <div className="text-2xl font-bold tabular-nums">{toonTimer(lopendSec)}</div>
         </div>
         {data.lopend ? (
@@ -241,7 +241,7 @@ export function BeltijdKaart({ medewerkerId, accountNaam, onGewijzigd }: {
                 ) : (
                   <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
                     <span className="text-gray-500 w-32 shrink-0 tabular-nums">
-                      {new Date(s.start_op).toLocaleString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                      {new Date(s.start_op).toLocaleString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}
                     </span>
                     <span className={`font-semibold tabular-nums w-24 shrink-0 ${!s.einde_op ? 'text-green-700' : ''}`}>
                       {s.einde_op ? toonUren(sessieSeconden(s, nu)) : 'loopt…'}

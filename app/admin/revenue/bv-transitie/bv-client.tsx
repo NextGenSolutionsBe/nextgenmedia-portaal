@@ -14,6 +14,7 @@ import {
   rechtenPerPersoon, kerncijfers, berekenVerdeling, berekenEz, leesAannames, rechtEffect, kostEffect, kostBtw, kostIncl,
   type Recht, type Kost, type Winstverdeling, type Persoon, type RechtType, type BetaaldDoor, type Statuut, type EzInvoer, type Aannames,
 } from '@/lib/bv-transitie'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 type Tab = 'overzicht' | 'rechten' | 'kosten' | 'verdeling' | 'ez' | 'aannames'
 
@@ -515,7 +516,7 @@ function AannamesForm({ aannames }: { aannames: Aannames }) {
 function RechtDialoog({ recht, onClose }: { recht: Recht | null; onClose: () => void }) {
   const router = useRouter()
   const [f, setF] = useState({
-    datum: recht?.datum ?? new Date().toISOString().slice(0, 10), persoon: recht?.persoon ?? 'bram',
+    datum: recht?.datum ?? dagBrussel(new Date()), persoon: recht?.persoon ?? 'bram',
     type: recht?.type ?? 'factuur_bv_ez', richting: String(recht?.richting ?? 1),
     omschrijving: recht?.omschrijving ?? '', bedrag_excl: recht?.bedrag_excl?.toString() ?? '', bewijs: recht?.bewijs ?? '', notitie: recht?.notitie ?? '',
   })
@@ -558,7 +559,7 @@ function RechtDialoog({ recht, onClose }: { recht: Recht | null; onClose: () => 
 function KostDialoog({ kost, onClose }: { kost: Kost | null; onClose: () => void }) {
   const router = useRouter()
   const [f, setF] = useState({
-    datum: kost?.datum ?? new Date().toISOString().slice(0, 10), leverancier: kost?.leverancier ?? '', categorie: kost?.categorie ?? 'Andere',
+    datum: kost?.datum ?? dagBrussel(new Date()), leverancier: kost?.leverancier ?? '', categorie: kost?.categorie ?? 'Andere',
     omschrijving: kost?.omschrijving ?? '', bedrag_excl: kost?.bedrag_excl?.toString() ?? '', btw_pct: kost?.btw_pct?.toString() ?? '21',
     betaald_door: kost?.betaald_door ?? 'bv', verrekenen_met: kost?.verrekenen_met ?? '',
   })

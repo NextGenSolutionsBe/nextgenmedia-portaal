@@ -14,7 +14,7 @@ import { KANTOOR } from '@/lib/meetings/model'
 type Pipeline = { id: string; key: string; name: string; defaultCalendarId?: string | null }
 
 const hhmm = (ms: number) =>
-  new Date(ms).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit' })
+  new Date(ms).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })
 
 // ── Boekingspaneel ───────────────────────────────────────────────────────────
 export function BookingPanel({ ownerId, ownerName, start, end, pipelines, initialLeadId, merkVoorkeur, merkVast, onClose, onBooked, onAlgemeen }: {
@@ -111,7 +111,7 @@ export function BookingPanel({ ownerId, ownerName, start, end, pipelines, initia
             </h3>
             <p className="text-sm text-gray-600 mt-0.5">
               {ownerName ? <>Bij <b>{ownerName}</b> · </> : null}
-              {new Date(start).toLocaleDateString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long' })} · {hhmm(start)}–{hhmm(end)}
+              {new Date(start).toLocaleDateString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Brussels' })} · {hhmm(start)}–{hhmm(end)}
             </p>
           </div>
           <button onClick={onClose} className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-gray-100"><X className="h-4 w-4" /></button>
@@ -122,7 +122,7 @@ export function BookingPanel({ ownerId, ownerName, start, end, pipelines, initia
             const naar = email.trim() || lead?.email || null
             const merk = pipelines.find((p) => p.id === pipelineId)?.name ?? '—'
             const rijen: [string, string][] = [
-              ['Wanneer', `${new Date(start).toLocaleDateString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long' })} · ${hhmm(start)}–${hhmm(end)} (Belgische tijd)`],
+              ['Wanneer', `${new Date(start).toLocaleDateString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Brussels' })} · ${hhmm(start)}–${hhmm(end)} (Belgische tijd)`],
               ['Agenda', ownerName ?? '—'],
               ['Lead', lead?.label ?? 'Geen lead gekoppeld'],
               ['Merk', merk],

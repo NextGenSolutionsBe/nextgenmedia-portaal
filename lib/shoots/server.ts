@@ -1,5 +1,6 @@
 import 'server-only'
 import { controleerTijd } from './tijd'
+import { dagBrussel } from '@/lib/personeel/tijd'
 import { createHash, randomBytes, randomUUID } from 'crypto'
 import { baseUrl, sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor } from '@/lib/email'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
@@ -379,7 +380,7 @@ export async function teamLijst(admin: Admin): Promise<{ naam: string; rol: stri
     admin.from('personeel').select('voornaam, achternaam, email, telefoon, functie, actief, einddatum, meeting_zichtbaar, expert_zichtbaar, auth_user_id, clickup_user_id').order('voornaam'),
     teamAdressen(admin),
   ])
-  const vandaag = new Date().toISOString().slice(0, 10)
+  const vandaag = dagBrussel(new Date())
   return (data ?? [])
     .filter((p: { actief: boolean | null; einddatum: string | null; email: string | null; meeting_zichtbaar: boolean | null; expert_zichtbaar: boolean | null }) =>
       (p.meeting_zichtbaar === true || p.expert_zichtbaar === true) && p.actief !== false && (!p.einddatum || p.einddatum >= vandaag))
@@ -407,7 +408,7 @@ export async function ploegInfo(admin: Admin): Promise<{
   const w = inst.werking
   const rollen = { uitvoerder: w.planning.uitvoering, mediaVerantwoordelijke: w.domeinen.media }
   const namen = new Set([rollen.uitvoerder, rollen.mediaVerantwoordelijke, ...w.uitvoering.shoot_samen.flatMap((r) => [r.wie, r.met])].filter((x): x is string => !!x))
-  const vandaag = new Date().toISOString().slice(0, 10)
+  const vandaag = dagBrussel(new Date())
   const actief = ((data ?? []) as (DossierAdres & { voornaam: string | null; achternaam: string | null; telefoon: string | null; functie: string | null; actief: boolean | null; einddatum: string | null })[])
     .filter((p) => p.actief !== false && (!p.einddatum || p.einddatum >= vandaag))
   const personen: Record<string, { naam: string; rol: string; email: string; telefoon: string }> = {}

@@ -14,6 +14,7 @@ import {
 import { bereikVan } from '@/lib/financieel/rapport'
 import { RapportOverzicht } from './overzicht'
 import { KostenOverzicht } from './kosten-overzicht'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 /**
  * Omzetrapportage — live uit de facturenmodule. Bedragen excl. btw, in centen
@@ -112,7 +113,7 @@ export function RapportageClient({ startBedrijf = '' }: { startBedrijf?: string 
   }, [])
   useEffect(() => { laad() }, [laad])
 
-  const vandaag = data?.vandaag ?? new Date().toISOString().slice(0, 10)
+  const vandaag = data?.vandaag ?? dagBrussel(new Date())
   const sleutel = preset === 'specifiek' && specifiek ? specifiek : preset === 'aangepast' && van && tot ? `aangepast:${van}:${tot}` : preset
   const bereik = useMemo(() => bereikVan(data?.feiten ?? []), [data])
   const P: Periode = periodeVan(sleutel, vandaag, bereik)

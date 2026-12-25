@@ -9,6 +9,7 @@ import { leesInstellingen } from '@/lib/instellingen/laden'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { BEVESTIGD } from './status'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 /**
  * Bewijsdocument "Bevestiging aankoopaanvraag": één PDF per bevestigde
@@ -52,7 +53,7 @@ export async function volgendNummer(admin: Admin, soort: 'aanvraag' | 'bewijs', 
 export async function zorgReferentie(admin: Admin, purchaseId: string): Promise<string> {
   const p = rijOfFout<{ reference: string | null; created_at: string } | null>(await admin.from('purchases').select('reference, created_at').eq('id', purchaseId).maybeSingle())
   if (p?.reference) return String(p.reference)
-  const jaar = new Date(p?.created_at ?? Date.now()).getFullYear()
+  const jaar = Number(dagBrussel(p?.created_at ?? new Date()).slice(0, 4))
   const ref = await volgendNummer(admin, 'aanvraag', jaar)
   // Op het document komt nooit een nummer dat niet bij de aanvraag staat.
   const { error } = await admin.from('purchases').update({ reference: ref }).eq('id', purchaseId)
@@ -223,7 +224,7 @@ export async function bevestigAankoop(admin: Admin, purchaseId: string, actorEma
   stopBijLeesfout(gelezen) // het document blijft: nooit een zonder de goedkeuringen
   const goedkeuringen = gelezen.data
 
-  const certificateNo = await volgendNummer(admin, 'bewijs', new Date(p.confirmed_at!).getFullYear())
+  const certificateNo = await volgendNummer(admin, 'bewijs', Number(dagBrussel(p.confirmed_at!).slice(0, 4)))
   const certificateId = randomUUID()
   const bytes = await maakBewijsPdf(p, (goedkeuringen ?? []) as Goedkeuring[], certificateNo, certificateId)
   const sha = createHash('sha256').update(bytes).digest('hex')

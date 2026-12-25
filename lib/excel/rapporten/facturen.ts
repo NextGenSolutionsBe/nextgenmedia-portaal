@@ -2,6 +2,7 @@ import { SERVICE_LABELS } from '@/lib/utils'
 import { INVOICE_STATUS_LABEL, monthLabel } from '@/lib/invoices'
 import { KOSTEN_STATUS_LABEL, type KostenStatus } from '@/lib/facturen/kosten-winst'
 import { type Werkmap, type Cel, type Blad, euro, datum, formule, som, aantal, layoutVan, bladBereik } from '../spec'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 /**
  * Excel-export van Facturen, opgebouwd in de browser uit precies de rijen die
@@ -50,7 +51,7 @@ export function facturenWerkmap(inv: FactuurExportInvoer): Werkmap {
     filters: [{ label: 'Maand', waarde: label }, ...inv.filters],
     bladen: [],
   }
-  const vandaag = new Date().toISOString().slice(0, 10)
+  const vandaag = dagBrussel(new Date())
   const klant = (r: FactuurExportRij) => (r.setterName ? r.setterName : inv.klantNaam(r.client_id))
 
   const rijen: Cel[][] = inv.rijen.map((r) => {

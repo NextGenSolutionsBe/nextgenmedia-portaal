@@ -38,7 +38,7 @@ const LOS = '__los'
 type Bezig = { sleutel: string; naam: string; klaar: boolean; fout: string | null }
 
 const datum = (s: string) =>
-  new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })
+  new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' })
 
 export function Uploader({
   mapId, initieel, magUploaden, mappen,

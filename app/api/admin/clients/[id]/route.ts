@@ -11,6 +11,7 @@ import { validateBtw } from '@/lib/btw'
 import { clickupConfigured, deleteList } from '@/lib/clickup'
 import { dienstContract, plusMaanden, schrijfVeerkrachtig } from '@/lib/klanten/dienst-contracten'
 import { ruimLoginsOp } from '@/lib/klanten/logins-opruimen'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -175,8 +176,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       // Kunnen we de bestaande contracten niet lezen, dan niets aanmaken (anders dubbels).
       if (scErr) throw new Error(scErr.message)
       type ScRow = { id: string; service_slug: string; model: string | null; start_date: string | null; end_date: string | null; config: Record<string, unknown> | null }
-      const today = new Date()
-      const defaultMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`
+      const defaultMonth = dagBrussel(new Date()).slice(0, 7)
 
       for (const slug of newServices) {
         const rows = ((scRows ?? []) as ScRow[]).filter((r) => r.service_slug === slug)

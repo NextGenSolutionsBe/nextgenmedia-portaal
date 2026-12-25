@@ -116,7 +116,7 @@ export function TimerCard({ alreadyEarnedCents, onChanged }: {
       {running && (
         <p className="text-[11px] text-gray-500 mt-3">
           {Number.isFinite(startedMs)
-            ? `Gestart om ${new Date(startedMs).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit' })}.`
+            ? `Gestart om ${new Date(startedMs).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}.`
             : 'De timer loopt.'}{' '}
           Vergeet niet te stoppen als je klaar bent — de teller loopt anders door.
         </p>

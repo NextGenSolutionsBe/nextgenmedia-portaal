@@ -2,6 +2,7 @@ import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { opleveringStatus, type Versie, type Feedback } from '@/lib/opleveringen'
 import type { WachtRij } from '@/lib/klant-wacht'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 
@@ -13,7 +14,7 @@ type Admin = ReturnType<typeof createAdminSupabaseClient>
  */
 export async function wachtOpKlanten(admin: Admin): Promise<WachtRij[]> {
   const veilig = async <T,>(p: PromiseLike<{ data: T[] | null }>): Promise<T[]> => { try { return (await p).data ?? [] } catch { return [] } }
-  const vandaag = new Date().toISOString().slice(0, 10)
+  const vandaag = dagBrussel(new Date())
   const tot = new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10)
   const van = new Date(Date.now() - 21 * 86_400_000).toISOString().slice(0, 10)
   const [contracten, offertes, content, aanvragen, opl] = await Promise.all([

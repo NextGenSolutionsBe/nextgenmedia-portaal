@@ -429,7 +429,7 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
 
       {archief && (
         <div className="text-right">
-          <a href="/api/admin/opdrachten/pipeline-archief" className="text-xs text-gray-400 hover:text-gray-700 inline-flex items-center gap-1" title={archief.op ? `Bewaard op ${new Date(archief.op).toLocaleDateString('nl-BE')}` : undefined}>
+          <a href="/api/admin/opdrachten/pipeline-archief" className="text-xs text-gray-400 hover:text-gray-700 inline-flex items-center gap-1" title={archief.op ? `Bewaard op ${new Date(archief.op).toLocaleDateString('nl-BE', { timeZone: 'Europe/Brussels' })}` : undefined}>
             <FileSpreadsheet className="h-3.5 w-3.5" />Oude pipeline (Excel)
           </a>
         </div>

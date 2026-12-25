@@ -11,6 +11,7 @@ import { toast } from 'sonner'
 import { formatEuro } from '@/lib/utils'
 import { ExportKnop } from '@/components/admin/export-knop'
 import { framerWerkmap } from '@/lib/excel/rapporten/framer'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 /**
  * Framer-sites onder Financiën.
@@ -126,7 +127,7 @@ export default function FramerPage() {
     try {
       const r = await fetch('/api/admin/framer-sites', {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: s.id, opgezegd_op: stoppen ? new Date().toISOString().slice(0, 10) : null }),
+        body: JSON.stringify({ id: s.id, opgezegd_op: stoppen ? dagBrussel(new Date()) : null }),
       })
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? 'Mislukt')
       toast.success(stoppen ? 'Opgezegd' : 'Weer lopend')

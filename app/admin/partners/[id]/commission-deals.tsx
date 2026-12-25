@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { Bevestig } from '@/app/admin/instellingen/ui'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { formatEuro, formatDate, SERVICE_LABELS, commissionYearForDate, commissionPctForYear, commissionForSale, referralPartnerPaysUs } from '@/lib/utils'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 type Client = { id: string; company_name: string; customer_since: string | null }
 
@@ -286,7 +287,7 @@ function ReferralDialog({
     client_id: referral?.client_id ?? '',
     label: referral?.label ?? '',
     direction: referral?.direction === 'partner_pays_us' ? 'partner_pays_us' : 'we_pay_partner',
-    start_date: referral?.start_date ?? new Date().toISOString().slice(0, 10),
+    start_date: referral?.start_date ?? dagBrussel(new Date()),
     pct_year_1: referral ? String(referral.pct_year_1) : '10',
     pct_year_2: referral ? String(referral.pct_year_2) : '8',
     pct_year_3: referral ? String(referral.pct_year_3) : '5',
@@ -423,7 +424,7 @@ function AddSaleDialog({
     description: sale?.description ?? '',
     service_slug: sale ? (sale.service_slug ?? '') : (referral.service_slug ?? ''),
     sale_amount: (sale ? Number(sale.sale_amount) : null) as number | null,
-    sale_date: sale?.sale_date?.slice(0, 10) ?? new Date().toISOString().slice(0, 10),
+    sale_date: sale?.sale_date?.slice(0, 10) ?? dagBrussel(new Date()),
   })
 
   // Live preview of the commission for the entered amount/date

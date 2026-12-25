@@ -22,6 +22,7 @@ import { tegentekenSleutel } from '@/lib/contracten/tegenhandtekening-server'
 import { verlengingNodig, verlengingDeadline, verlengingVoorstel } from '@/lib/financieel/fase7'
 import { pastBijFilter, MEDIA, SOLUTIONS, type BedrijfFilter } from '@/lib/bedrijven/model'
 import { fiscaleHerinneringen, fiscaleRegel } from '@/lib/fiscaal/opvolging-server'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 // Eén bron voor meldingen + "Vandaag": alles live afgeleid uit bestaande data
 // (geen nieuwe tabel). Gelezen/niet-gelezen wordt client-side in localStorage
@@ -37,8 +38,8 @@ export type Notif = {
   href: string
 }
 
-const todayISO = () => new Date().toISOString().slice(0, 10)
-const thisMonth = () => new Date().toISOString().slice(0, 7)
+const todayISO = () => dagBrussel(new Date())
+const thisMonth = () => dagBrussel(new Date()).slice(0, 7)
 
 /** Het opslagverbruik (voor de melding vanaf 70%), een uur onthouden per serverinstantie. */
 let opslagCache: { tot: number; data: unknown } | null = null
@@ -498,7 +499,7 @@ export async function buildNotifications(): Promise<Notif[]> {
       const { nieuw, probleem } = await leadMeldingen(admin)
       if (nieuw.length === 1) out.push({ id: `meta-lead:${nieuw[0].opdracht_id}`, kind: 'project', priority: 'high', title: `Nieuwe lead uit Meta: ${nieuw[0].naam ?? 'bekijk de kaart'}`, date: nieuw[0].op.slice(0, 10), href: `/admin/opdrachten?opdracht=${nieuw[0].opdracht_id}` })
       else if (nieuw.length > 1) out.push({ id: `meta-leads:${nieuw[0].opdracht_id}:${nieuw.length}`, kind: 'project', priority: 'high', title: `${nieuw.length} nieuwe leads uit Meta in Afspraak`, date: nieuw[0].op.slice(0, 10), href: '/admin/opdrachten' })
-      for (const p of probleem) out.push({ id: `leadbron:${p.naam}:${p.tekst.slice(0, 40)}`, kind: 'leadbron', priority: 'high', title: `Leads uit Meta komen niet binnen (${p.naam}): ${p.tekst}`, date: new Date().toISOString().slice(0, 10), href: '/admin/opdrachten?leads=1' })
+      for (const p of probleem) out.push({ id: `leadbron:${p.naam}:${p.tekst.slice(0, 40)}`, kind: 'leadbron', priority: 'high', title: `Leads uit Meta komen niet binnen (${p.naam}): ${p.tekst}`, date: dagBrussel(new Date()), href: '/admin/opdrachten?leads=1' })
     } catch { /* tabel nog niet gemigreerd → geen signaal */ }
   })
 

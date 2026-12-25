@@ -16,6 +16,7 @@ import { controleerPipelineKeuze } from '@/lib/opdrachten-keuze-server'
 import { idOf } from '@/lib/contracten/koppeling'
 import { controleerKoppeling } from '@/lib/contracten/koppeling-server'
 import { vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -126,7 +127,7 @@ export async function POST(req: NextRequest) {
         status: alreadySigned ? 'signed' : 'draft',
         signer_name: signer_name || null,
         signer_email: signer_email || null,
-        signed_at: alreadySigned ? (signedAt || new Date().toISOString().slice(0, 10)) : null,
+        signed_at: alreadySigned ? (signedAt || dagBrussel(new Date())) : null,
         start_date: startDate,
         end_date: endDate,
         access_token: accessToken,

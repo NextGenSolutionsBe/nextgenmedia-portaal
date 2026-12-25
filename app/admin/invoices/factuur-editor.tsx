@@ -404,7 +404,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
                       {wijzigingen.length === 0 && <li className="px-3 py-2 text-gray-400">Nog geen wijzigingen geregistreerd.</li>}
                       {wijzigingen.map((w) => (
                         <li key={w.id} className="px-3 py-1.5 flex flex-wrap gap-x-2">
-                          <span className="text-gray-400 tabular-nums">{new Date(w.created_at).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+                          <span className="text-gray-400 tabular-nums">{new Date(w.created_at).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}</span>
                           <span className="font-medium">{ACTIE_LABEL[w.actie] ?? w.actie}</span>
                           {w.veld && <span className="text-gray-600">{VELD_LABEL[w.veld] ?? w.veld}: <s className="text-gray-400">{w.oud || '—'}</s> → {w.nieuw || '—'}</span>}
                           {!w.veld && w.nieuw && <span className="text-gray-600">{w.nieuw}</span>}

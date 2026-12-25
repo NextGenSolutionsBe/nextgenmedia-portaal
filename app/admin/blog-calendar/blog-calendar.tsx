@@ -156,7 +156,7 @@ function ListView({ byDate, onOpen }: { byDate: Map<string, CalEvent[]>; onOpen:
     <div className="space-y-2">
       {dates.map((di) => (
         <div key={di} className="card-base">
-          <div className="text-xs font-medium text-gray-500 mb-2">{new Date(di).toLocaleDateString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div>
+          <div className="text-xs font-medium text-gray-500 mb-2">{new Date(di).toLocaleDateString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Brussels' })}</div>
           <div className="space-y-1">
             {(byDate.get(di) ?? []).map((e, j) => {
               const k = KIND[e.kind]

@@ -44,7 +44,7 @@ export function KlantTweestap({ clientId }: { clientId: string }) {
               {a.naam && a.email && <div className="text-[11px] text-gray-500 truncate">{a.email}</div>}
             </div>
             <span className={`status-badge ${a.actief ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'}`}>
-              {a.actief ? `Aan${a.sinds ? ` sinds ${new Date(a.sinds).toLocaleDateString('nl-BE')}` : ''} · ${a.herstelcodesOver} codes` : 'Uit'}
+              {a.actief ? `Aan${a.sinds ? ` sinds ${new Date(a.sinds).toLocaleDateString('nl-BE', { timeZone: 'Europe/Brussels' })}` : ''} · ${a.herstelcodesOver} codes` : 'Uit'}
             </span>
             {a.actief && <button type="button" className="btn-secondary text-xs text-red-600" onClick={() => setReset(a)}>Resetten</button>}
           </li>

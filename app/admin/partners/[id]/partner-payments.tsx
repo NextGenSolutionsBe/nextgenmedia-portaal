@@ -8,6 +8,7 @@ import { formatEuro, formatDate } from '@/lib/utils'
 import { readJson, fileTooBig, MAX_UPLOAD_MB } from '@/lib/upload'
 import { Dialoog, Bevestig, INP } from '@/app/admin/instellingen/ui'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export type Payment = {
   id: string
@@ -35,7 +36,7 @@ export function PartnerPayments({ partnerId, payments }: { partnerId: string; pa
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const today = new Date().toISOString().slice(0, 10)
+  const today = dagBrussel(new Date())
   const [form, setForm] = useState({ direction: 'we_pay_partner', amount: null as number | null, paid_on: today, note: '' })
   const [proof, setProof] = useState<File | null>(null)
   const [bewerk, setBewerk] = useState<Payment | null>(null)

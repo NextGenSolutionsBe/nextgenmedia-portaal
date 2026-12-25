@@ -6,7 +6,7 @@ import {
   Send, Pencil, Save, Image, Video, FileText, Plus, MessageSquare, Palette, Trash2, CalendarCheck,
 } from 'lucide-react'
 import { ymd } from '@/lib/utils'
-import { vandaagAlsDatum } from '@/lib/personeel/tijd'
+import { dagBrussel, vandaagAlsDatum } from '@/lib/personeel/tijd'
 import { STIL_LABEL, deadlineZin, effectieveDeadline, extraRondeOpen } from '@/lib/contentplanning/kwartaal'
 import { MetricoolBlok } from './metricool-blok'
 import { isIngepland, planningkleur, nuInBrussel, PLANNING_STIJL, type Planningkleur } from '@/lib/content/planning-kleur'
@@ -1200,7 +1200,7 @@ function ScriptPanel({
                   {klantPlanning.map((naar) => (
                     <button key={naar} type="button" disabled={busy}
                       onClick={async () => {
-                        if (naar === 'published') { setPubliceer({ datum: new Date().toISOString().slice(0, 10), kanaal: normaliseerKanalen(item.platforms?.length ? item.platforms : [item.platform])[0] ?? '', link: '' }); return }
+                        if (naar === 'published') { setPubliceer({ datum: dagBrussel(new Date()), kanaal: normaliseerKanalen(item.platforms?.length ? item.platforms : [item.platform])[0] ?? '', link: '' }); return }
                         await zetStatus(naar)
                       }}
                       className={naar === 'published' || naar === 'ready_for_review' ? 'btn-primary text-xs flex-1' : 'btn-secondary text-xs flex-1'}>
@@ -1213,7 +1213,7 @@ function ScriptPanel({
                   <div className="rounded-lg border border-gray-200 p-2.5 space-y-2">
                     <p className="text-[11px] text-gray-500">Enkel de status in de kalender — er wordt niets op sociale media geplaatst.</p>
                     <div className="grid grid-cols-2 gap-2">
-                      <label><span className="block text-[10px] text-gray-500 mb-1">Publicatiedatum</span><input type="date" className={inp} max={new Date().toISOString().slice(0, 10)} value={publiceer.datum} onChange={(e) => setPubliceer({ ...publiceer, datum: e.target.value })} /></label>
+                      <label><span className="block text-[10px] text-gray-500 mb-1">Publicatiedatum</span><input type="date" className={inp} max={dagBrussel(new Date())} value={publiceer.datum} onChange={(e) => setPubliceer({ ...publiceer, datum: e.target.value })} /></label>
                       <label><span className="block text-[10px] text-gray-500 mb-1">Kanaal</span><select className={inp} value={publiceer.kanaal} onChange={(e) => setPubliceer({ ...publiceer, kanaal: e.target.value })}>{normaliseerKanalen(item.platforms?.length ? item.platforms : [item.platform]).map((k) => <option key={k} value={k}>{kanaalNaam(k, stijl)}</option>)}</select></label>
                     </div>
                     <label className="block"><span className="block text-[10px] text-gray-500 mb-1">Link naar de post <span className="normal-case text-gray-400">(optioneel)</span></span><input type="url" className={inp} value={publiceer.link} onChange={(e) => setPubliceer({ ...publiceer, link: e.target.value })} placeholder="https://" /></label>

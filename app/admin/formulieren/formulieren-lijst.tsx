@@ -22,7 +22,7 @@ type Rij = {
   aantal_velden: number; inzendingen: number; nieuw: number; laatste_inzending: string | null; actieve_links: number
 }
 
-const datum = (s: string | null) => (s ? new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—')
+const datum = (s: string | null) => (s ? new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' }) : '—')
 
 export function FormulierenLijst({ klantId }: { klantId: string | null }) {
   const router = useRouter()

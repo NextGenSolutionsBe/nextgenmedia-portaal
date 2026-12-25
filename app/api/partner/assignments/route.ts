@@ -4,6 +4,7 @@ import { createClient, createAdminSupabaseClient, insertResilient } from '@/lib/
 import { inferAssignmentOrigin } from '@/lib/utils'
 import { BOEKING_NAKIJKEN, isOpdrachtGeboekt, werkBoekingBij, type Boeking } from '@/lib/partner-boeking'
 import { revalidatePath } from 'next/cache'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -225,7 +226,7 @@ export async function PATCH(req: NextRequest) {
           const { error: ledgerErr } = await insertResilient(
             admin,
             'partner_ledger_entries',
-            { ...boeking, assignment_id: existing.id, occurred_on: new Date().toISOString().slice(0, 10), status: 'pending' },
+            { ...boeking, assignment_id: existing.id, occurred_on: dagBrussel(new Date()), status: 'pending' },
             { required: ['freelancer_id', 'amount'] },
           )
           if (!ledgerErr) didAutoPayout = true

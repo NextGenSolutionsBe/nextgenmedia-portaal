@@ -386,7 +386,7 @@ export function ResultsClient() {
                       </div>
                       {p.paidAt && (
                         <div className="text-[11px] text-gray-500">
-                          betaald op {new Date(p.paidAt).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long' })}
+                          betaald op {new Date(p.paidAt).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', timeZone: 'Europe/Brussels' })}
                         </div>
                       )}
                     </div>

@@ -9,6 +9,7 @@ import { Plus, X, Loader2, Pencil, AlertTriangle, ArrowLeft } from 'lucide-react
 import { toast } from 'sonner'
 import { readJson, fileTooBig, MAX_UPLOAD_MB } from '@/lib/upload'
 import { STANDAARD_MEDEWERKERS } from '@/lib/werking/medewerkers'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 const euro = (n: number) => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(n)
 const euro2 = (n: number) => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n)
@@ -39,7 +40,7 @@ export function PurchaseForm({ purchase, onClose, regels }: { purchase?: Bewerkb
   const [open, setOpen] = useState(bewerken)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const today = new Date().toISOString().slice(0, 10)
+  const today = dagBrussel(new Date())
   const leeg = { title: '', description: '', amount_excl: '', vat_pct: '21', supplier: '', category: 'Hardware', entry_date: today, bestel_link: '' }
   const start = purchase ? {
     title: purchase.title ?? '', description: purchase.description ?? '', amount_excl: String(Number(purchase.amount_excl)), vat_pct: String(Number(purchase.vat_pct)),

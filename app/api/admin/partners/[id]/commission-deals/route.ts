@@ -5,6 +5,7 @@ import { commissionForSale } from '@/lib/utils'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { revalidatePath } from 'next/cache'
 import { randomUUID } from 'crypto'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -41,7 +42,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         service_slug: service_slug || null,
         contract_value: 0,                                  // per-sale model; not used upfront
         direction,
-        start_date: start_date || new Date().toISOString().slice(0, 10),
+        start_date: start_date || dagBrussel(new Date()),
         pct_year_1: pct_year_1 != null ? Number(pct_year_1) : 10,
         pct_year_2: pct_year_2 != null ? Number(pct_year_2) : 8,
         pct_year_3: pct_year_3 != null ? Number(pct_year_3) : 5,
@@ -81,7 +82,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     // ── Add a sale → compute commission for that year → ledger + sale row ────
     if (action === 'add_sale') {
       const saleAmount = Number(body.sale_amount)
-      const saleDate = (body.sale_date as string) || new Date().toISOString().slice(0, 10)
+      const saleDate = (body.sale_date as string) || dagBrussel(new Date())
       if (!saleAmount || saleAmount <= 0) {
         return NextResponse.json({ error: 'Verkoopbedrag is verplicht' }, { status: 400 })
       }

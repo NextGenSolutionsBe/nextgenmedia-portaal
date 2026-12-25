@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, X, Plus, Trash2, Save, Settings2, CalendarOff, BellRing } from 'lucide-react'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 type Rule = { weekday: number; start_time: string; end_time: string }
 type Exception = { date: string; closed: boolean; start_time?: string | null; end_time?: string | null; note?: string | null }
@@ -247,7 +248,7 @@ export function AvailabilityPanel({ initialOwnerId, onClose, onSaved }: {
                     </button>
                   </div>
                 ))}
-                <button onClick={() => setExceptions((p) => [...p, { date: new Date().toISOString().slice(0, 10), closed: true }])}
+                <button onClick={() => setExceptions((p) => [...p, { date: dagBrussel(new Date()), closed: true }])}
                   className="text-xs text-gray-500 hover:text-black flex items-center gap-1">
                   <Plus className="h-3 w-3" />uitzondering toevoegen
                 </button>

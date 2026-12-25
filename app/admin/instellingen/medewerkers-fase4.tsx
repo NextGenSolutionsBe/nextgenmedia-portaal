@@ -13,6 +13,7 @@ import { STAFF_ROLLEN, ROL_LABEL, type Rol } from '@/lib/instellingen/model'
 import { volledigeNaam, type Medewerker } from '@/lib/instellingen/medewerkers'
 import { BEDRIJVEN, STAPPEN, foutInStap, sjabloonToepassen, voortgang, bedrijvenLabel, type RolSjabloon, type OnboardingStap, type Bedrijf, type StaffRol } from '@/lib/team/rollen'
 import { Kop, Badge, Dialoog, INP, Laden, Veld, datumTijd } from './ui'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 const API = '/api/admin/instellingen/medewerkers'
 const moduleLabel = (k: string) => ADMIN_MODULES.find((m) => m.key === k)?.label ?? k
@@ -246,7 +247,7 @@ type Offboarding = { punten: { tekst: string; open: boolean }[]; op: string | nu
 
 export function OffboardingVenster({ m, onSluit, onKlaar }: { m: Medewerker; onSluit: () => void; onKlaar: () => void }) {
   const [o, setO] = useState<Offboarding | null>(null)
-  const [eind, setEind] = useState(m.eindDatum ?? new Date().toISOString().slice(0, 10))
+  const [eind, setEind] = useState(m.eindDatum ?? dagBrussel(new Date()))
   const [notitie, setNotitie] = useState('')
   const [blokkeren, setBlokkeren] = useState(true)
   const [ical, setIcal] = useState(true)

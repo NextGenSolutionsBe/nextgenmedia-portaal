@@ -11,6 +11,7 @@ import {
   CLASSIFICATIE_LABEL, KOSTEN_STATUS_LABEL, KOSTEN_CATEGORIEEN, stelClassificatieVoor,
   type Classificatie, type KostenStatus, type Lijn, type Kost, type FactuurKostenWinst,
 } from '@/lib/facturen/kosten-winst'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 /**
  * "Kosten en winst" van één factuur (of één maand van een recurring factuur).
@@ -179,7 +180,7 @@ export function KostenEnWinstDialoog({ factuur: ref, titel, clientId, onClose, o
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <h4 className="font-semibold text-xs text-gray-500">Gekoppelde kosten</h4>
-                  <button disabled={bezig} onClick={() => setKostForm({ line_id: '', omschrijving: '', categorie: '', leverancier: '', kostprijs_excl: '', datum: new Date().toISOString().slice(0, 10), bewijs_url: '', opmerking: '', reden: '' })} className={`${knop} bg-black text-white border-black hover:bg-gray-800`}><Plus className="h-3 w-3" />Kost toevoegen</button>
+                  <button disabled={bezig} onClick={() => setKostForm({ line_id: '', omschrijving: '', categorie: '', leverancier: '', kostprijs_excl: '', datum: dagBrussel(new Date()), bewijs_url: '', opmerking: '', reden: '' })} className={`${knop} bg-black text-white border-black hover:bg-gray-800`}><Plus className="h-3 w-3" />Kost toevoegen</button>
                 </div>
                 {data.kosten.length === 0 ? <p className="text-xs text-gray-500">Nog geen kosten gekoppeld.</p> : (
                   <div className="table-wrap rounded-lg border border-gray-100"><KaartTabel><table className="w-full text-xs">
@@ -219,7 +220,7 @@ export function KostenEnWinstDialoog({ factuur: ref, titel, clientId, onClose, o
                     {data.log.length === 0 && <li>Nog geen wijzigingen.</li>}
                     {data.log.map((r) => (
                       <li key={r.id} className="flex gap-2 flex-wrap">
-                        <span className="text-gray-400 whitespace-nowrap">{new Date(r.created_at).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                        <span className="text-gray-400 whitespace-nowrap">{new Date(r.created_at).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}</span>
                         <span className="font-medium">{ACTIE_LABEL[r.actie] ?? r.actie}</span>
                         <span>{r.actor_email ?? '—'}</span>
                         {r.effect_winst !== null && r.effect_winst !== 0 && <span className={r.effect_winst < 0 ? 'text-red-600' : 'text-green-700'}>winst {r.effect_winst > 0 ? '+' : ''}{formatEuro(r.effect_winst)}{r.effect_vesting !== null ? ' · vesting' : ''}</span>}

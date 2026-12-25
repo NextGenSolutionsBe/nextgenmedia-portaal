@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient } from '@/lib/supabase/server'
 import { randomUUID } from 'crypto'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -23,7 +24,7 @@ export async function POST(req: NextRequest) {
     const fd = await req.formData()
     const direction = fd.get('direction') as string
     const amount = Number(fd.get('amount'))
-    const paidOn = (fd.get('paid_on') as string) || new Date().toISOString().slice(0, 10)
+    const paidOn = (fd.get('paid_on') as string) || dagBrussel(new Date())
     const note = (fd.get('note') as string)?.trim() || null
     if (!['we_pay_partner', 'partner_pays_us'].includes(direction)) return NextResponse.json({ error: 'Ongeldige richting' }, { status: 400 })
     if (!amount || amount <= 0) return NextResponse.json({ error: 'Bedrag is verplicht' }, { status: 400 })

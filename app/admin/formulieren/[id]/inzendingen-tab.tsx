@@ -15,7 +15,7 @@ import {
 } from '@/lib/formulieren/model'
 import type { Formulier, Inzending } from './types'
 
-const datumTijd = (s: string) => new Date(s).toLocaleString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+const datumTijd = (s: string) => new Date(s).toLocaleString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })
 
 /** Korte preview: de eerste twee ingevulde antwoorden die geen naam/e-mail zijn. */
 function preview(i: Inzending, velden: Veld[]): string {

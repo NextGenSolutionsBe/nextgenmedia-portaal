@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Check, ChevronDown, Loader2 } from 'lucide-react'
 import { LOOPTIJDEN, LOOPTIJD_INFO, looptijdVan, verdelingTekst, type Looptijd } from '@/lib/contracten/looptijd'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 /**
  * Klikbare looptijdstatus (lopend / afgerond / stopgezet / verlopen).
@@ -93,7 +94,7 @@ export function LooptijdKiezer({
   }
 
   const kies = (l: Looptijd) => {
-    if (l === 'stopgezet') { setStopForm({ datum: waarde.stop_datum ?? new Date().toISOString().slice(0, 10), reden: waarde.stop_reden ?? '' }); return }
+    if (l === 'stopgezet') { setStopForm({ datum: waarde.stop_datum ?? dagBrussel(new Date()), reden: waarde.stop_reden ?? '' }); return }
     if (l === huidig) { setOpen(false); return }
     void bewaar(l)
   }

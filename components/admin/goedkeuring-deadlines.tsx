@@ -16,7 +16,7 @@ type Rij = {
 }
 
 const datum = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
-const datumTijd = (s: string) => new Date(s).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+const datumTijd = (s: string) => new Date(s).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })
 
 /** De komende maanden (en de huidige) om aan te duiden. */
 function maandKeuzes(extra: string[] = []): string[] {

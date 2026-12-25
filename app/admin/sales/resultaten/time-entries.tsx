@@ -6,6 +6,7 @@ import { Loader2, Trash2, Clock, Plus, X, Pencil, Check } from 'lucide-react'
 import { secondsOf, hoursText, euro, earnedCents } from '@/lib/sales/earnings'
 import { uitFormulier, valideerPeriode } from '@/lib/sales/tijd-invoer'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 type Entry = {
   id: string
@@ -18,9 +19,9 @@ type Entry = {
 }
 
 const time = (iso: string) =>
-  new Date(iso).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit' })
+  new Date(iso).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })
 const day = (iso: string) =>
-  new Date(iso).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short' })
+  new Date(iso).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
 const pad = (n: number) => String(n).padStart(2, '0')
 /** Lokale datum (JJJJ-MM-DD) en klokuur (UU:MM) — dezelfde tijdzone als uitFormulier. */
 const lokaleDatum = (iso: string) => { const d = new Date(iso); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` }
@@ -46,7 +47,7 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
   const [busy, setBusy] = useState<string | null>(null)
   // Handmatig bijboeken: van–tot op één dag.
   const [openForm, setOpenForm] = useState(false)
-  const [datum, setDatum] = useState(() => new Date().toISOString().slice(0, 10))
+  const [datum, setDatum] = useState(() => dagBrussel(new Date()))
   const [van, setVan] = useState('')
   const [tot, setTot] = useState('')
   const [notitie, setNotitie] = useState('')
@@ -184,7 +185,7 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
             <label className="text-[11px] text-gray-500">
               Datum
               <input type="date" className="input-base mt-0.5 text-sm" value={datum}
-                max={new Date().toISOString().slice(0, 10)}
+                max={dagBrussel(new Date())}
                 onChange={(e) => setDatum(e.target.value)} />
             </label>
             <label className="text-[11px] text-gray-500">

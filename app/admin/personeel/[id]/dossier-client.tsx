@@ -18,6 +18,7 @@ import { EenOpEenTab } from './een-op-een'
 import { WerkingTab } from './werking'
 import { EXPERTISES } from '@/lib/aanvragen/model'
 import { laadOpViaLink } from '@/lib/opladen-via-link'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 type Medewerker = Record<string, unknown> & {
   id: string; voornaam: string; achternaam: string | null; email: string | null; telefoon: string | null; type: string; functie: string | null; afdeling: string | null
@@ -317,7 +318,7 @@ function Documenten({ id, d, onKlaar }: { id: string; d: Dossier; onKlaar: () =>
     try { await api(`/api/admin/personeel/${id}/documenten`, { method: 'PATCH', body: { doc: doc.id, vervalt_op: v || null } }); onKlaar() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }
   }
   const zichtbareMappen = DOCUMENT_MAPPEN.filter((mp) => d.magGevoelig || !['identiteit', 'payroll'].includes(mp.key))
-  const vandaag = new Date().toISOString().slice(0, 10)
+  const vandaag = dagBrussel(new Date())
   return (
     <div className="space-y-4">
       <div className="card-base p-3 flex flex-wrap items-end gap-2">
@@ -511,7 +512,7 @@ const ACTIE_LABEL: Record<string, string> = {
  * (bv. video editing) exact wat ze waren.
  */
 function TariefTab({ id, tarieven, onKlaar }: { id: string; tarieven: TariefMet[]; onKlaar: () => void }) {
-  const vandaag = new Date().toISOString().slice(0, 10)
+  const vandaag = dagBrussel(new Date())
   const [open, setOpen] = useState(tarieven.length === 0)
   const [v, setV] = useState({ geldig_vanaf: vandaag, basis_label: 'Brutouurloon', basis_uur: '', btw_pct: '0', opmerking: '' })
   const [lijnen, setLijnen] = useState<KostLijn[]>([])
