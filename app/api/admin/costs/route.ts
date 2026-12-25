@@ -43,7 +43,8 @@ export async function POST(req: NextRequest) {
     const { name, category, type, cost_date, start_date, end_date, billing_frequency, amount_excl, vat_pct, notes } = body
 
     if (!name?.trim()) return NextResponse.json({ error: 'Naam is verplicht' }, { status: 400 })
-    if (!amount_excl || (leesGetal(amount_excl) ?? NaN) <= 0) return NextResponse.json({ error: 'Bedrag is verplicht' }, { status: 400 })
+    const bedrag = leesGetal(amount_excl)
+    if (bedrag === null || bedrag <= 0) return NextResponse.json({ error: 'Bedrag is verplicht' }, { status: 400 })
     if (type === 'one_time' && !cost_date) return NextResponse.json({ error: 'Datum is verplicht' }, { status: 400 })
     if (type === 'recurring' && !start_date) return NextResponse.json({ error: 'Startdatum is verplicht' }, { status: 400 })
 
@@ -60,7 +61,7 @@ export async function POST(req: NextRequest) {
         start_date: type === 'recurring' ? start_date : null,
         end_date: type === 'recurring' ? (end_date || null) : null,
         billing_frequency: type === 'recurring' ? freq : 'monthly',
-        amount_excl: (leesGetal(amount_excl) ?? NaN),
+        amount_excl: bedrag,
         vat_pct: vat_pct != null && vat_pct !== '' ? (leesGetal(vat_pct) ?? 21) : 21,
         notes: notes?.trim() || null,
         created_by: actor.id,

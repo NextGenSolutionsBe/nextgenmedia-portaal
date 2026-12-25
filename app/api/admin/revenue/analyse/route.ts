@@ -22,6 +22,7 @@ export const maxDuration = 60
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
 const stukken = <T,>(a: T[], n = 200) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n))
+// Per 1000, dus altijd met een vaste volgorde tot op het id: anders valt een rij op een paginagrens dubbel of weg.
 async function alles<T>(q: () => { range: (a: number, b: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }> }): Promise<T[]> {
   const uit: T[] = []
   for (let van = 0; ; van += 1000) {
@@ -37,15 +38,15 @@ export async function GET() {
     if (!(await magIk('finance', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang tot de omzetrapportage.' }, { status: 403 })
     const admin = createAdminSupabaseClient() as unknown as Admin
     const [facturen, reeksen, maanden, klanten] = await Promise.all([
-      alles<RuweFactuur>(() => admin.from('invoices').select('id, client_id, invoice_date, description, status, amount_excl, amount_incl, service_slug, kind, source, factuur_type, terugkerende_omzet, betaalstatus, betaald_bedrag, betaald_op, credited_at, extern_factuurnummer, reference, bedrijf').order('invoice_date')),
-      alles<RuweReeks>(() => admin.from('recurring_invoices').select('id, client_id, description, amount_excl, service_slug, start_month, end_month, active, deleted_at, bedrijf')),
-      alles<RuweMaand>(() => admin.from('recurring_invoice_months').select('recurring_id, month, status, amount_excl, billing_date, invoice_id, betaald_op, verwijderd_op, extern_factuurnummer')),
-      alles<{ id: string; company_name: string }>(() => admin.from('clients').select('id, company_name')),
+      alles<RuweFactuur>(() => admin.from('invoices').select('id, client_id, invoice_date, description, status, amount_excl, amount_incl, service_slug, kind, source, factuur_type, terugkerende_omzet, betaalstatus, betaald_bedrag, betaald_op, credited_at, extern_factuurnummer, reference, bedrijf').order('invoice_date').order('id')),
+      alles<RuweReeks>(() => admin.from('recurring_invoices').select('id, client_id, description, amount_excl, service_slug, start_month, end_month, active, deleted_at, bedrijf').order('id')),
+      alles<RuweMaand>(() => admin.from('recurring_invoice_months').select('recurring_id, month, status, amount_excl, billing_date, invoice_id, betaald_op, verwijderd_op, extern_factuurnummer').order('id')),
+      alles<{ id: string; company_name: string }>(() => admin.from('clients').select('id, company_name').order('id')),
     ])
     const regels: RuweRegel[] = []
     const velden = 'id, invoice_id, recurring_id, aantal, prijs_excl, btw_pct, korting_pct, korting_eur, is_extra, service_slug, artikel, omschrijving, bedrijf'
-    for (const s of stukken(facturen.map((f) => f.id))) { const { data, error } = await admin.from('invoice_lines').select(velden).in('invoice_id', s); if (error) throw new Error(error.message); regels.push(...(data ?? [])) }
-    for (const s of stukken(reeksen.map((r) => r.id))) { const { data, error } = await admin.from('invoice_lines').select(velden).in('recurring_id', s); if (error) throw new Error(error.message); regels.push(...(data ?? [])) }
+    for (const s of stukken(facturen.map((f) => f.id))) regels.push(...await alles<RuweRegel>(() => admin.from('invoice_lines').select(velden).in('invoice_id', s).order('id')))
+    for (const s of stukken(reeksen.map((r) => r.id))) regels.push(...await alles<RuweRegel>(() => admin.from('invoice_lines').select(velden).in('recurring_id', s).order('id')))
     const feiten = bouwFeiten(facturen, regels, reeksen, maanden)
     const nuMaand = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7)
     // Nog niet uitgereikt (Te factureren): enkel ter info, telt nooit als omzet.
