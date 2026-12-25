@@ -138,7 +138,8 @@ export function GetekendBuitenApp(p: {
   notitie: string | null
   via?: string | null
   bestelbon?: string | null
-  bijlagen: ContractBijlage[]
+  /** null = niet te lezen. */
+  bijlagen: ContractBijlage[] | null
   heeftOrigineel: boolean
 }) {
   const router = useRouter()
@@ -235,8 +236,9 @@ export function GetekendBuitenApp(p: {
       )}
 
       <div className="space-y-1.5">
-        {p.bijlagen.length === 0 && <div className="text-xs text-gray-400">Nog geen bijlage.</div>}
-        {p.bijlagen.map((b) => (
+        {!p.bijlagen && <div className="text-xs text-red-700">De bijlagen konden niet geladen worden. Herlaad de pagina.</div>}
+        {p.bijlagen?.length === 0 && <div className="text-xs text-gray-400">Nog geen bijlage.</div>}
+        {(p.bijlagen ?? []).map((b) => (
           <div key={b.id} className="flex items-center justify-between gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm">
             <a href={`${basis}/bijlagen?bijlage=${b.id}`} className="truncate flex items-center gap-1.5 hover:underline" title="Openen">
               <Paperclip className="h-3.5 w-3.5 text-gray-400 shrink-0" />{b.naam}

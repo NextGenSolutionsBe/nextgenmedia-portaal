@@ -55,7 +55,7 @@ const PAGINAS: [pad: string, tabellen: string[], props?: object][] = [
   ['admin/blog-calendar/page', ['blogs', 'blog_accounts'], { searchParams: {} }], ['admin/email/notifications/page', ['admin_notify_state', 'email_messages']],
   ['admin/contracts/templates/page', ['contract_templates', 'clients']],
   ['admin/contracts/page', ['contracts', 'clients', 'contract_templates', 'invoices', 'email_messages', 'opdrachten', 'contract_signatures'], { searchParams: {} }],
-  ['admin/contracts/[id]/page', ['contracts', 'contract_signatures', 'contract_events', 'contract_bijlagen', 'clients', 'opdrachten'], { params: { id: CONTRACT } }],
+  ['admin/contracts/[id]/page', ['contracts', 'contract_signatures', 'contract_events', 'clients', 'opdrachten'], { params: { id: CONTRACT } }],
   ['admin/contracts/[id]/tegentekenen/page', ['contracts', 'opdrachten', 'clients'], { params: { id: CONTRACT }, searchParams: { van: 'Bram' } }],
   ['admin/purchases/page', ['purchases', 'purchase_approvals', 'purchase_certificates', 'purchase_edits', 'clients'], { searchParams: {} }],
   ['admin/clients/page', ['clients', 'client_services', 'opdrachten', 'contracts', 'invoices'], { searchParams: {} }],
@@ -71,3 +71,12 @@ for (const [pad, tabellen, props = {}] of PAGINAS) {
     }
   })
 }
+
+test('contract buiten de app getekend: niet te lezen bijlagen zijn nooit "nog geen bijlage"', async () => {
+  const { GetekendBuitenApp } = require('../app/admin/contracts/[id]/manueel-getekend')
+  const { renderToStaticMarkup } = require('react-dom/server') as typeof import('react-dom/server')
+  const kaart = (bijlagen: unknown) => renderToStaticMarkup(React.createElement(GetekendBuitenApp, { contractId: CONTRACT, getekend: true, signedAt: null, door: null, notitie: null, bijlagen, heeftOrigineel: false }))
+  assert.match(kaart([]), /Nog geen bijlage/)
+  assert.match(kaart(null), /konden niet geladen worden/)
+  assert.doesNotMatch(kaart(null), /Nog geen bijlage/)
+})

@@ -58,8 +58,7 @@ async function getContract(id: string) {
   if (!contract) return null
   // Zonder deze twee lijkt het contract niet in de app getekend en nog nooit gelezen: dan zegt de pagina dat wij niet
   // moeten tegentekenen, en zoekt ze de velden vanzelf opnieuw.
-  stopBijLeesfout(signatures, events, bijlagenLezing)
-  const bijlagen = bijlagenLezing.data
+  stopBijLeesfout(signatures, events)
 
   // Parallelize the remaining I/O: client lookup + both signed URLs.
   // For signed PDFs we speculatively request both the stored path AND the
@@ -94,7 +93,8 @@ async function getContract(id: string) {
     clientBtw: (clientRowResult.data as { btw_nummer?: string | null } | null)?.btw_nummer ?? null,
     signatures: signatures.data ?? [],
     events: events.data ?? [],
-    bijlagen: (bijlagen ?? []) as ContractBijlage[],
+    // Niet te lezen = null: de pagina blijft open en de kaart zegt het, in plaats van "Nog geen bijlage".
+    bijlagen: bijlagenLezing.error ? null : (bijlagenLezing.data ?? []) as ContractBijlage[],
     // Nooit de tijdelijke Supabase-link zelf doorgeven: die verloopt na een uur
     // en dan toont het voorbeeld "InvalidJWT / exp claim". Onze eigen route
     // streamt het bestand met de sessie van de gebruiker en verloopt niet.
@@ -290,7 +290,7 @@ export default async function ContractDetailPage({ params }: { params: { id: str
           <ContractPdfPreview originalUrl={pdfUrl} signedUrl={signedPdfUrl} />
           {/* Getekende documenten: contract + certificaat uit het archief, met downloads/afdrukken en de Legal-melding. */}
           {/* Buiten de app getekend (bv. per mail): notitie + bijlagen i.p.v. archief/certificaat. */}
-          {(manueel || data.bijlagen.length > 0) && (
+          {(manueel || !!data.bijlagen?.length) && (
             <GetekendBuitenApp
               contractId={c.id}
               getekend={manueel}
