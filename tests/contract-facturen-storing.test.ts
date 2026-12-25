@@ -27,6 +27,7 @@ const M = Module as unknown as { _load: (req: string, ouder: unknown, main: bool
 const vorige = M._load
 M._load = function (req, ouder, main) { return req in NEP ? NEP[req] : vorige.call(this, req, ouder, main) }
 const { POST } = require('../app/api/admin/contracts/[id]/facturatie/route') as typeof import('../app/api/admin/contracts/[id]/facturatie/route')
+const { planFacturenUitContract } = require('../lib/facturatie/contract-plan-server') as typeof import('../lib/facturatie/contract-plan-server')
 
 const roep = async (body: object) => {
   const r = await POST(new NextRequest('http://app.test/x', { method: 'POST', body: JSON.stringify(body) }), { params: Promise.resolve({ id: CID }) })
@@ -142,4 +143,16 @@ test('een factuur losmaken: haar regels en de factuur samen, of geen van beide',
   db.fout = null
   assert.equal((await roep({ action: 'ontkoppel', invoice_id: FACTUUR })).status, 200)
   assert.deepEqual([db.tabellen.invoices[0].contract_id, db.tabellen.invoice_lines[0].contract_id], [null, null])
+})
+
+test('facturen plannen uit het contract: het btw-nummer niet te lezen = niets plannen, en daarna met de juiste btw', async () => {
+  delete process.env.ANTHROPIC_API_KEY // zonder AI: enkel de gegevens van het contract
+  Object.assign(db.tabellen.contracts[0], { status: 'signed', signed_at: '2026-12-20T10:00:00Z', start_date: '2027-01-01', invoice_frequency: 'maandelijks', expected_invoice_count: 3, expected_invoice_amount_excl: 500 })
+  db.tabellen.clients[0].btw_nummer = 'NL123456789B01'
+  mis('clients.select', 2)
+  await assert.rejects(planFacturenUitContract(db as any, CID))
+  assert.equal(db.tabellen.invoices.length, 0)
+  db.fout = null
+  await planFacturenUitContract(db as any, CID)
+  assert.deepEqual(db.tabellen.invoices.map((f) => f.vat_pct), [0, 0, 0])
 })

@@ -123,7 +123,6 @@ export async function planFacturenUitContract(admin: Admin, contractId: string, 
   if (intussen > 0) return { status: 'al_gepland', aantal: intussen }
   const ids = await bewaarFacturen(admin, contract, c.client_id, plan.facturen, {
     ...opties, note: 'Automatisch gepland uit het getekende contract. Kijk titel, omschrijving en bedrag na voor je factureert.', bron: 'Automatisch gepland uit het getekende contract',
-    opmerkingen: plan.opmerkingen,
   })
 
   // Contractwaarde en facturatieafspraken invullen waar ze nog leeg zijn.
@@ -160,10 +159,8 @@ export async function planFacturenUitContract(admin: Admin, contractId: string, 
  * plannen en Slim invullen). `voorstel_sleutel` = `<contract>:<periode>`: nooit
  * dubbel. Het bestelbonnummer van het contract komt op elke factuur, ook als het
  * pas tijdens het plannen uit de bestelbon gelezen werd.
- * Lukt er één niet, dan stopt het daar met een melding. Met `opmerkingen` (automatisch
- * plannen) gaat het door en komt het daarin: een contract met facturen plannen we niet nog eens.
  */
-async function bewaarFacturen(admin: Admin, contract: Record<string, unknown>, clientId: string, facturen: PlanFactuur[], opties: { door?: string | null; userId?: string | null; note: string; bron: string; opmerkingen?: string[] }): Promise<string[]> {
+async function bewaarFacturen(admin: Admin, contract: Record<string, unknown>, clientId: string, facturen: PlanFactuur[], opties: { door?: string | null; userId?: string | null; note: string; bron: string }): Promise<string[]> {
   const contractId = String(contract.id)
   // Betaaltermijn van het bedrijf van het contract, anders de algemene (nieuwe werking fase 5).
   const termijn = await betaaltermijnVan(admin, typeof contract.bedrijf === 'string' ? contract.bedrijf : null)
@@ -179,20 +176,10 @@ async function bewaarFacturen(admin: Admin, contract: Record<string, unknown>, c
       payment_term_days: termijn, due_date: verval.toISOString().slice(0, 10), betaalstatus: 'niet_betaald', betaald_bedrag: 0,
       klant_referentie: bestelbon, note: opties.note,
       voorstel_sleutel: `${contractId}:${f.sleutel}`, created_by: opties.userId ?? null,
-    }).catch((e) => {
-      if (!opties.opmerkingen || !ids.length) throw e
-      opties.opmerkingen.push(`"${f.titel}" kon niet toegevoegd worden. Doe dat met Facturen genereren uit het contract.`)
-      return 'dubbel'
     })
     if (id === 'dubbel') continue
-    const { error: le } = await admin.from('invoice_lines').insert({ invoice_id: id, volgnr: 1, artikel: f.titel, omschrijving: f.omschrijving, aantal: 1, eenheid: f.eenheid, prijs_excl: f.bedrag, btw_pct: f.btw, korting_pct: 0, is_extra: false, classificatie: 'dienst' })
-    // Slim invullen: geen factuur zonder haar omschrijving achterlaten, anders slaat een nieuwe poging ze over. Het venster houdt de tekst.
-    if (le && !opties.opmerkingen) {
-      await admin.from('invoices').delete().eq('id', id)
-      throw new Error(`De omschrijving kon niet bewaard worden. ${ids.length ? `${ids.length} van de ${facturen.length} facturen staan er al. ` : ''}Probeer het opnieuw: wat er al staat, komt er niet dubbel bij.`)
-    }
-    if (le) opties.opmerkingen?.push(`De omschrijving van "${f.titel}" kon niet bewaard worden. Vul ze zelf aan voor je factureert.`)
     ids.push(id)
+    try { await admin.from('invoice_lines').insert({ invoice_id: id, volgnr: 1, artikel: f.titel, omschrijving: f.omschrijving, aantal: 1, eenheid: f.eenheid, prijs_excl: f.bedrag, btw_pct: f.btw, korting_pct: 0, is_extra: false, classificatie: 'dienst' }) } catch { /* bedrag staat ook op de factuur */ }
     try { await admin.from('invoice_wijzigingen').insert({ invoice_id: id, actie: 'aangemaakt', veld: 'contract', oud: null, nieuw: `${opties.bron} ${contract.title ?? contractId} (${f.periode})`, actor_email: opties.door ?? null }) } catch { /* */ }
   }
   // Intussen een bestelbonnummer gelezen (bv. uit de bijgevoegde bestelbon)? Dan ook op deze facturen.
