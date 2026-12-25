@@ -18,7 +18,7 @@ import { MAX_VERPLAATS } from '@/lib/agenda/dag-afsluiten'
 import { schoonDocJson, vulDocAan, BEELD_PAD, BEELD_TYPES, MAX_BEELD, type DocNode } from '@/lib/agenda/doc-opmaak'
 import { MAX_BIJLAGE_MB, VERBODEN_BESTAND, leesLink, linkTitel } from '@/lib/agenda/bijlagen'
 import { klantenVoor } from '@/lib/bedrijven/afscherming-server'
-import { lijstVoor } from '@/lib/agenda/app-taken-server'
+import { heropenKoppeling, lijstVoor } from '@/lib/agenda/app-taken-server'
 import { gaatNaarPrive, mappenOnder, nieuweLeden, redenContainerNiet } from '@/lib/agenda/container-recht'
 import { vinkShootAf, zetShootTeam, zetShootLijst, ShootFout } from '@/lib/shoots/server'
 import { kaartVanItem, kaartenOmTeKoppelen, koppelItemAanKaart } from '@/lib/agenda/pipeline-server'
@@ -551,7 +551,11 @@ async function itemActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     if (error && /beschrijving_json/.test(error.message)) { delete (wijziging as Record<string, unknown>).beschrijving_json; ({ data: upd, error } = await admin.from('ag_items').update(wijziging).eq('id', bestaand.id).select('updated_at').single()) }
     if (error) throw new Error(error.message)
     // Boekhouding & Fiscaal (20 dec 2026): afgevinkt of terug open in de agenda = de fiscale status volgt.
-    if ('status' in velden && velden.status !== bestaand.status) await naAgendaStatus(admin, bestaand.id, velden.status === 'klaar', k.naam).catch((e) => console.error('[agenda:fiscaal]', e))
+    // Terug open = ook weer open op de pipelinekaart, bij de deal en in Taken.
+    if ('status' in velden && velden.status !== bestaand.status) await Promise.all([
+      naAgendaStatus(admin, bestaand.id, velden.status === 'klaar', k.naam).catch((e) => console.error('[agenda:fiscaal]', e)),
+      velden.status === 'klaar' ? null : heropenKoppeling(admin, bestaand.id).catch((e) => console.error('[agenda:heropenen]', e)),
+    ])
     return { ok: true, id: bestaand.id, versie: upd?.updated_at ?? null }
   }
   if (actie === 'item.dupliceer') {
@@ -611,8 +615,10 @@ async function itemActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     const r = await zichtbaarItem(admin, z, b.id)
     const tekst = String(b.tekst ?? '').replace(/\s+\n/g, '\n').trim().slice(0, 1000)
     if (!tekst) throw new Error('Schrijf wat je nog nodig hebt.')
-    const { data: oud } = await admin.from('ag_items').select('beschrijving, beschrijving_json, velden').eq('id', r.id).maybeSingle()
-    const o = (oud ?? {}) as { beschrijving?: string | null; beschrijving_json?: DocNode | null; velden?: Record<string, unknown> | null }
+    const { data: oud, error: leesFout } = await admin.from('ag_items').select('beschrijving, beschrijving_json, velden').eq('id', r.id).maybeSingle()
+    // Niet gelezen = niets schrijven: anders bleef van de beschrijving en de velden enkel deze regel over.
+    if (leesFout || !oud) throw new Error('De taak kon niet gelezen worden. Probeer het opnieuw.')
+    const o = oud as { beschrijving?: string | null; beschrijving_json?: DocNode | null; velden?: Record<string, unknown> | null }
     const beschrijving = nodigErbij(o.beschrijving ?? null, tekst, k.naam)
     const patch: Record<string, unknown> = { beschrijving, velden: { ...(o.velden ?? {}), nodig: { tekst, door: k.naam, op: nu() } }, in_app_gewijzigd_op: nu(), updated_at: nu() }
     if (o.beschrijving_json) patch.beschrijving_json = vulDocAan(o.beschrijving_json, o.beschrijving ?? null, beschrijving)

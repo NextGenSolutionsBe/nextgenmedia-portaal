@@ -170,9 +170,17 @@ export async function sluitAppTaak(admin: Admin, itemId: string, door?: string |
   await admin.from('ag_items').update({ status: 'klaar', afgerond_op: nu(), afgerond_door: door ?? 'De app', in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', itemId).neq('status', 'klaar')
 }
 
-/** Terug open. */
+/** Terug open, ook waar de taak bij hoort. */
 export async function heropenAppTaak(admin: Admin, itemId: string): Promise<void> {
   await admin.from('ag_items').update({ status: 'open', afgerond_op: null, afgerond_door: null, in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', itemId)
+  await heropenKoppeling(admin, itemId)
+}
+
+/** De rij op de pipelinekaart, bij de deal of in Taken weer open: het bord en Op te volgen lezen enkel rijen zonder afgerond_op. */
+export async function heropenKoppeling(admin: Admin, itemId: string): Promise<void> {
+  const open = { afgerond_op: null, clickup_status: 'open', clickup_status_type: 'open', status_gelezen_op: nu(), updated_at: nu() }
+  const uit = await Promise.all(['opdracht_taken', 'ngs_deal_taken', 'team_taken'].map((t) => admin.from(t).update(open).eq('ag_item_id', itemId)))
+  for (const { error } of uit) if (error) console.error('[agenda:heropenen]', error.message)
 }
 
 /** Een regel onderaan de beschrijving (bv. een statuswijziging van een aanvraag). */
