@@ -100,3 +100,23 @@ test('gaat de factuur waar ze in zit niet door, of is een factuur gewoon geannul
   w.rij('twee').status = 'geannuleerd'
   assert.deepEqual([(await w.winst('A')).bedragen, await w.direct('A')], [[1000, 100, 900], 100])
 })
+
+test('een kost op de factuur zelf aan een regel van een ander contract telt bij dat contract, ook in Vesting', async () => {
+  const w = wereld('B')
+  const stand = async () => [(await w.winst('A')).kostenCent / 100, (await w.winst('B')).kostenCent / 100, await w.direct('A'), await w.direct('B')]
+  w.voegSamen('een', 'twee')
+  const nieuw = kost('een', 70, { line_id: 'kopie-regel-twee' })
+  w.db.tabellen.invoice_costs.push(nieuw)
+  assert.deepEqual(await stand(), [100, 470, 100, 470])
+  const samen = await directeKostenVoorContracten(w.db, ['A', 'B'])
+  assert.deepEqual([samen.get('A')!.directeKosten, samen.get('B')!.directeKosten], [100, 470])
+  // Aan een gewone regel, aan geen regel, of geannuleerd: zoals altijd.
+  for (const d of [{ line_id: 'regel-een' }, { line_id: null }]) { Object.assign(nieuw, d); assert.deepEqual(await stand(), [170, 400, 170, 400]) }
+  Object.assign(nieuw, { line_id: 'kopie-regel-twee', status: 'geannuleerd' })
+  assert.deepEqual(await stand(), [100, 400, 100, 400])
+  // Zonder prijs: voorlopig bij het juiste contract. Gaat de factuur niet door, dan telt niets.
+  Object.assign(nieuw, { status: 'actief', kostprijs_excl: null })
+  assert.deepEqual([(await directeKostenVoorContracten(w.db, ['A'])).get('A')!.kostenOnbekend, (await directeKostenVoorContracten(w.db, ['B'])).get('B')!.kostenOnbekend], [0, 1])
+  w.rij('een').status = 'geannuleerd'
+  assert.deepEqual([await w.direct('A'), await w.direct('B')], [0, 0])
+})

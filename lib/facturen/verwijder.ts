@@ -31,6 +31,8 @@ export async function verwijderFactuur(admin: Admin, id: string, actor: Actor, m
   const { data: inv } = await admin.from('invoices').select('*').eq('id', id).maybeSingle()
   if (!inv) throw new Error('Factuur niet gevonden')
   moetGezien(gezien, inv.status)
+  // Haar artikelen staan op de factuur waar ze in zit: die zou ze houden, zonder de kosten en zonder weg terug.
+  if (inv.gebundeld_in) throw new VerwijderFout('Deze factuur zit in een andere factuur. Zet ze daar eerst terug apart.')
   const gefactureerd = normalizeInvoiceStatus(inv.status) === 'verstuurd'
   // Zonder deze factuur blijven de samengevoegde facturen op geannuleerd staan, zonder spoor waarom.
   const { count: samengevoegd, error: sf } = await admin.from('invoices').select('id', { count: 'exact', head: true }).eq('gebundeld_in', id)

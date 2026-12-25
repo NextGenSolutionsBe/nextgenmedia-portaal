@@ -28,6 +28,7 @@ const { careActie, CareFout } = require('../lib/ngs/care-server') as typeof impo
 const { overnemenUitRapport, workflowActie, WfFout } = require('../lib/ngs/workflow-levering-server') as typeof import('../lib/ngs/workflow-levering-server')
 const { dealKlant, archiveerStory, planReview } = require('../lib/ngs/levering-server') as typeof import('../lib/ngs/levering-server')
 const rapport = require('../lib/ngs/rapport-link-server') as typeof import('../lib/ngs/rapport-link-server')
+const { verplaatsDeal } = require('../lib/ngs/server') as typeof import('../lib/ngs/server')
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const [KLANT, DEAL, PROJECT, W1, W2, CARE, REEKS, STORY, PERSOON] = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(id)
@@ -56,6 +57,21 @@ test('Care-factuur: na een mislukte lezing komt er geen tweede maandreeks', asyn
   await assert.rejects(doe(), storing)
   assert.deepEqual([rijen('recurring_invoices').length, rijen('ngs_care')[0].reeks_id], [1, REEKS])
   await assert.rejects(doe(), /staat al in Te factureren/)
+})
+
+test('naar Audit met een getekend contract: hapert het contract, dan blijft de deal staan en heet het nooit "bestaat niet"', async () => {
+  const CONTRACT = id(20), deal = () => rijen('ngs_deals')[0]
+  Object.assign(deal(), { fase: 'opvolgen', processen: null, beslist_alleen: true })
+  rijen('contracts').push({ id: CONTRACT, client_id: KLANT, signed_at: '2026-12-01T10:00:00Z', ngs_deal_id: null })
+  const doe = () => verplaatsDeal(admin(), DEAL, { naar: 'audit', processen: 2, audit_contract_id: CONTRACT, auditdag_op: '2027-01-11', presentatie_op: '2027-01-13' }, 'Jan')
+  for (const stuk of [leesStuk, schrijfStuk]) {
+    stuk('contracts')
+    await assert.rejects(doe(), storing)
+    heel()
+    assert.deepEqual([deal().fase, rijen('contracts')[0].ngs_deal_id], ['opvolgen', null])
+  }
+  await doe()
+  assert.deepEqual([deal().fase, rijen('contracts')[0].ngs_deal_id], ['audit', DEAL])
 })
 
 test('Care-factuur: een weggehaalde reeks telt niet als "staat al", ook niet na een mislukte lezing', async () => {

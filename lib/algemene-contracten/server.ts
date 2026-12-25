@@ -20,6 +20,7 @@ import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { inBlokken } from '@/lib/alle-rijen'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { haalBestand } from '@/lib/opslag-lezen'
+import { tochBewaard } from '@/lib/toch-bewaard'
 import { isBeveiligdePdf, PDF_BEVEILIGD } from '@/lib/contracten/pdf-opgeladen-server'
 
 /**
@@ -347,6 +348,13 @@ async function stempelEnBewaar(admin: Admin, c: Volledig, wie: 'ons' | 'partij',
   return { pad, zone: g.zone, voor: sha(bron), na: sha(g.bytes) }
 }
 
+/** Viel enkel het antwoord weg, dan staat de handtekening er toch en gaat alles gewoon verder; anders de fout. */
+async function zelfGetekend(admin: Admin, id: string, pad: string, fout: { message: string }): Promise<{ id: string }[]> {
+  const eigen = await tochBewaard<{ id: string }>(() => admin.from('algemene_contracten').select('id').eq('id', id).eq('huidig_pad', pad))
+  if (!eigen.length) throw new AcFout(fout.message, 500)
+  return eigen
+}
+
 /** De velden van het contract, met wat iemand bij het tekenen verplaatste, toevoegde of weghaalde. */
 async function veldenVoorTekenen(admin: Admin, c: Volledig, defs: unknown): Promise<{ velden: AcVeld[]; waarden: VeldWaarden; aangepast: boolean }> {
   const v = await laadVelden(admin, c.id).catch((e) => { throw e instanceof VeldFout ? new AcFout(e.message, e.status) : e })
@@ -389,7 +397,7 @@ export async function tekenOns(admin: Admin, id: string, b: Record<string, unkno
   const tekenaars = lijst.length && !lijst.some((p) => p.toLowerCase() === persoon!.toLowerCase()) ? [...lijst, persoon!] : lijst
   const na = { ...c, ons_tekenaars: tekenaars.length ? tekenaars : null }
   const klaar = onsKlaar(na, handtekeningen)
-  const { data: gelukt, error } = await admin.from('algemene_contracten').update({
+  let { data: gelukt, error } = await admin.from('algemene_contracten').update({
     huidig_pad: r.pad, huidig_sha256: r.na, versie: c.versie + 1, ons_zone: r.zone, ons_zones: { ...(c.ons_zones ?? {}), [persoon!]: r.zone },
     ...(partijZone !== undefined ? { partij_zone: partijZone } : {}),
     ons_handtekeningen: handtekeningen, ...(tekenaars.length ? { ons_tekenaars: tekenaars } : {}),
@@ -397,7 +405,7 @@ export async function tekenOns(admin: Admin, id: string, b: Record<string, unkno
     ons_getekend_op: klaar ? c.ons_getekend_op ?? op : null, ons_getekend_door: klaar ? handtekeningen.map((x) => x.naam).join(' en ') : null,
     ...(c.ons_getekend_op ? {} : { ons_getekend_email: door.email, ons_user_id: door.userId }), updated_at: op,
   }).eq('id', id).eq('versie', c.versie).select('id')
-  if (error) throw new AcFout(error.message, 500)
+  if (error) gelukt = await zelfGetekend(admin, id, r.pad, error)
   if (!(gelukt ?? []).length) throw new AcFout('Er werd net iets anders op dit contract getekend. Herlaad de pagina.', 409)
   await logEvent(admin, id, 'ons_getekend', door.email ?? naam, { naam, persoon, zone: r.zone, sha256_voor: r.voor, sha256_na: r.na, ip: door.ip ?? null, ua: door.ua ?? null, ...(Object.keys(ingevuld.waarden).length ? { velden: ingevuld.waarden } : {}) })
   const nog = tekenaars.filter((p) => !handtekeningen.some((x) => x.persoon.toLowerCase() === p.toLowerCase()))
@@ -449,12 +457,12 @@ export async function tekenPartij(admin: Admin, token: string, b: Record<string,
   const op = new Date().toISOString()
   const r = await stempelEnBewaar(admin, c, 'partij', Buffer.from(hand.base64, 'base64'), c.partij_zone ?? standaardZone('partij', c.paginas ?? 1), blokRegels({ naam, datum: datumRegel(op) }), op,
     invulling(v.velden, ingevuld.waarden, 'partij'))
-  const { data: gelukt, error } = await admin.from('algemene_contracten').update({
+  let { data: gelukt, error } = await admin.from('algemene_contracten').update({
     huidig_pad: r.pad, huidig_sha256: r.na, versie: c.versie + 1, partij_zone: r.zone,
     partij_getekend_op: op, partij_naam: naam, partij_email: l.email, partij_ip: meta.ip, partij_ua: meta.ua?.slice(0, 300) ?? null, updated_at: op,
     ...veldKolommen(v, 'partij', ingevuld.waarden),
   }).eq('id', c.id).eq('versie', c.versie).is('partij_getekend_op', null).select('id')
-  if (error) throw new AcFout(error.message, 500)
+  if (error) gelukt = await zelfGetekend(admin, c.id, r.pad, error)
   if (!(gelukt ?? []).length) throw new AcFout('Er werd net iets anders op dit document getekend. Herlaad de pagina en probeer opnieuw.', 409)
   await logEvent(admin, c.id, 'partij_getekend', naam, { naam, email: l.email, zone: r.zone, sha256_voor: r.voor, sha256_na: r.na, ip: meta.ip, ua: meta.ua, ...(Object.keys(ingevuld.waarden).length ? { velden: ingevuld.waarden } : {}) })
   // Interne melding (geen klantmail): wie tekende wat.

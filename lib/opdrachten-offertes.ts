@@ -24,7 +24,7 @@ type Auteur = { id: string | null; email: string | null; naam: string | null } |
 type OfferteRij = {
   id: string; client_id: string | null; klant_naam: string | null; opdracht_id: string | null; titel: string
   bedrag_excl: number | null; merk: string | null; status: string; created_by_email: string | null
-  geaccepteerd_op?: string | null; geaccepteerd_door?: string | null
+  geaccepteerd_op?: string | null; geaccepteerd_door?: string | null; created_at?: string | null
 }
 
 const TESTKLANT = /^test$/i
@@ -32,7 +32,7 @@ const nu = () => new Date().toISOString()
 
 async function leesOfferte(admin: Admin, id: string): Promise<OfferteRij | null> {
   const { data } = await admin.from('offertes')
-    .select('id, client_id, klant_naam, opdracht_id, titel, bedrag_excl, merk, status, created_by_email, geaccepteerd_op, geaccepteerd_door')
+    .select('id, client_id, klant_naam, opdracht_id, titel, bedrag_excl, merk, status, created_by_email, geaccepteerd_op, geaccepteerd_door, created_at')
     .eq('id', id).maybeSingle()
   return (data ?? null) as OfferteRij | null
 }
@@ -189,8 +189,13 @@ export async function naOfferteAkkoord(admin: Admin, offerteId: string): Promise
   const o = await leesOfferte(admin, offerteId)
   if (!o || o.status !== 'geaccepteerd') return
   await naarGeaccepteerd(admin, opdrachtId, o).catch((e) => console.warn('[opdrachten] naar Offerte geaccepteerd mislukt:', e instanceof Error ? e.message : e))
-  const { data: k } = await admin.from('opdrachten').select('verantwoordelijke, merk').eq('id', opdrachtId).maybeSingle()
-  const kaart = k as { verantwoordelijke: string | null; merk: string | null } | null
+  const { data: k } = await admin.from('opdrachten').select('verantwoordelijke, merk, contract_id').eq('id', opdrachtId).maybeSingle()
+  const kaart = k as { verantwoordelijke: string | null; merk: string | null; contract_id: string | null } | null
+  // Kwam er na deze offerte al een contract en is het getekend, dan is er niets meer op te maken. Een ouder contract is vorig werk.
+  if (kaart?.contract_id && o.created_at) {
+    const { data: c } = await admin.from('contracts').select('created_at, signed_at').eq('id', kaart.contract_id).maybeSingle()
+    if (c?.signed_at && Date.parse(c.created_at) > Date.parse(o.created_at)) return
+  }
   let klant = o.klant_naam
   if (o.client_id) {
     const { data: c } = await admin.from('clients').select('company_name').eq('id', o.client_id).maybeSingle()

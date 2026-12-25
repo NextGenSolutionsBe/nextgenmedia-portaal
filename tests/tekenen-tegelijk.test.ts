@@ -9,6 +9,7 @@ import Module from 'module'
 import * as React from 'react'
 import { PDFDocument } from 'pdf-lib'
 import { handtekening } from './hulp-handtekening'
+import { antwoordWeg } from './hulp-antwoord-weg'
 import { documentVersie } from '../lib/contracten/tekenlink'
 
 ;(globalThis as any).React = React
@@ -159,6 +160,26 @@ test('op getekend gezet en teruggezet terwijl een collega tegentekent: wie eerst
   begin(BUITEN_DE_APP)
   assert.equal((await actie('manueel_getekend_ongedaan')).status, 200)
   assert.deepEqual([stand(), gebeurd], [['sent', null, false, null], ['manueel_getekend_ongedaan', 'contract.manueel_getekend_ongedaan']])
+})
+
+test('wij tekenen en enkel het antwoord valt weg: het telt als getekend, met alles wat volgt', async () => {
+  begin(BUITEN_DE_APP)
+  antwoordWeg(db, 'contracts', (r) => !!r.tegengetekend_op)
+  const r = await tekenWij()
+  assert.deepEqual([contract().signed_pdf_path, contract().tegengetekend_op, gebeurd], [r.pdfPad, r.op, ['tegengetekend']])
+
+  // Staat onze handtekening er echt niet, dan is er niets gebeurd en kan het gewoon opnieuw.
+  begin(BUITEN_DE_APP)
+  db.fout = (t: string, s: string) => (t === 'contracts' && s === 'update' ? 'TypeError: fetch failed' : undefined)
+  await assert.rejects(tekenWij(), { status: 500 })
+  assert.deepEqual([contract().tegengetekend_op, gebeurd], [null, []])
+  db.fout = null
+  await tekenWij()
+  assert.deepEqual(gebeurd, ['tegengetekend'])
+
+  // Een contract dat even niet te lezen is, is geen contract dat niet bestaat.
+  db.fout = (t: string, s: string) => (t === 'contracts' && s === 'select' ? 'TypeError: fetch failed' : undefined)
+  await assert.rejects(tekenWij(), { status: 503 })
 })
 
 test('een verlopen tekenlink: staat er intussen iets anders op het contract, dan blijft dat staan', async () => {

@@ -5,6 +5,7 @@ import {
   AUDIT_STAPPEN, type Deal, type TaakKort,
 } from '@/lib/ngs/model'
 import { leesInstellingen } from '@/lib/instellingen/laden'
+import { rijOfFout } from '@/lib/leesfout'
 import { auditPrijs, type WerkingInstellingen } from '@/lib/werking/instellingen'
 import { UITKOMSTEN } from '@/lib/abm'
 import { controleerBeslisser, waaromNietNaarFase, controleerBuitenApp, viaLabel } from './verkoop-v3'
@@ -194,11 +195,12 @@ export async function verplaatsDeal(admin: Admin, id: string, b: Record<string, 
     // De klant: van het getekende contract, of zoals gekozen, of wat al op de deal stond.
     let klant = typeof b.client_id === 'string' && UUID.test(b.client_id) ? b.client_id : oud.client_id ?? null
     if (a.audit.audit_contract_id) {
-      const { data: c } = await admin.from('contracts').select('id, client_id, signed_at').eq('id', a.audit.audit_contract_id).maybeSingle()
+      const c = rijOfFout(await admin.from('contracts').select('id, client_id, signed_at').eq('id', a.audit.audit_contract_id).maybeSingle())
       if (!c) throw new NgsFout('Dat contract bestaat niet.', 404)
       if (!c.signed_at) throw new NgsFout('Dat contract is nog niet getekend.')
       klant = c.client_id ?? klant
-      await admin.from('contracts').update({ ngs_deal_id: id }).eq('id', c.id).is('ngs_deal_id', null)
+      const { error } = await admin.from('contracts').update({ ngs_deal_id: id }).eq('id', c.id).is('ngs_deal_id', null)
+      if (error) throw new Error(error.message)
     }
     if (!klant) throw new NgsFout('Aan welke klant hangt de audit? Kies of maak de klant.')
     Object.assign(patch, a.audit, { client_id: klant, audit_checklist: leesChecklist(oud.audit_checklist) })

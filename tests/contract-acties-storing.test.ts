@@ -112,6 +112,17 @@ test('velden en zones van een getekend contract: is de status niet te lezen, dan
   }
 })
 
+test('een contract dat even niet te lezen is, heet nooit "niet gevonden"', async () => {
+  begin({ status: 'signed' })
+  const zonder = JSON.stringify(db.tabellen.contracts)
+  for (const action of ['regenerate_token', 'looptijd_datums', 'gegevens', 'contract_type', 'manueel_getekend', 'bestelbon', 'manueel_getekend_ongedaan', 'send', 'cancel', 'heropenen']) {
+    mis('contracts.select')
+    const r = await contract({ action, title: 'Nieuw', start_date: '2027-01-01', bestelbon_nummer: 'B-1', contract_type: 'Website' })
+    assert.ok(r.status === 400 && !/niet gevonden/i.test(r.body.error ?? ''), `${action}: ${r.status} ${r.body.error}`)
+    assert.equal(JSON.stringify(db.tabellen.contracts), zonder, action)
+  }
+})
+
 test('pdf vervangen: een telling die mislukt is geen "nog niet getekend"', async () => {
   begin({}, { contract_signatures: [{ id: uuid(30), contract_id: CID }] })
   mis('contract_signatures.select')

@@ -117,7 +117,7 @@ export async function stopRecurring(admin: Admin, recurringId: string, actor: Ac
       recurring_id: recurringId, month: m.month, status: 'geannuleerd',
       cancelled_at: new Date().toISOString(), cancelled_by_email: actor.email ?? null,
       billing_date: m.billing_date ?? billingDateFor(m.month, r.invoice_day),
-    })
+    }, true)
     geannuleerd.push(m.month)
   }
 

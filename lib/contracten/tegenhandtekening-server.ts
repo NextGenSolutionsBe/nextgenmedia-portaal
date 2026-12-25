@@ -9,6 +9,7 @@ import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { vandaagISO } from '@/lib/opdrachten'
 import { taakVoorWie, werkdagenLater } from '@/lib/opdrachten-offerte-model'
 import { leadTaakOpties, maakOpdrachtTaak, taakAfvinken } from '@/lib/sales/lead-taken-server'
+import { tochBewaard } from '@/lib/toch-bewaard'
 import { stempelTegenhandtekening } from './tegenhandtekening-pdf'
 import { controleerOnsWaarden, metOnsVelden, onsVelden, saneerVelden } from './ons-velden'
 import { documentVersie } from './tekenlink'
@@ -61,7 +62,8 @@ export type TegentekenInvoer = {
 }
 
 export async function tegenteken(admin: Admin, contractId: string, inv: TegentekenInvoer): Promise<{ pdfPad: string; op: string }> {
-  const { data: c } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
+  const { data: c, error: leesFout } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
+  if (leesFout) throw new TegentekenFout('Het contract kon even niet geladen worden. Probeer het zo opnieuw.', 503)
   if (!c) throw new TegentekenFout('Contract niet gevonden.', 404)
   if (!('tegengetekend_op' in c)) throw new TegentekenFout('De databank wordt nog bijgewerkt. Probeer het zo meteen opnieuw.', 503)
   const reden = redenNietTegentekenen(c)
@@ -122,8 +124,9 @@ export async function tegenteken(admin: Admin, contractId: string, inv: Tegentek
     // Veerkrachtig: vóór de migratie ontbreekt de kolom met onze waarden (ze staan dan wel in het event).
     const kolom = String(r.error?.message ?? '').match(/Could not find the '([^']+)' column/)?.[1]
     if (r.error && kolom === 'ons_veld_waarden') { delete wijziging.ons_veld_waarden; continue }
-    if (r.error) throw new TegentekenFout(r.error.message, 500)
-    gelukt = r.data
+    // Viel enkel het antwoord weg, dan gaat het gewoon verder: het archief, Legal en de taak volgen pas hierna.
+    gelukt = r.error ? await tochBewaard(() => admin.from('contracts').select('id').eq('id', contractId).eq('signed_pdf_path', pad)) : r.data
+    if (r.error && !gelukt?.length) throw new TegentekenFout(r.error.message, 500)
     break
   }
   if (!(gelukt ?? []).length) throw new TegentekenFout('Dit contract werd net ondertekend of aangepast. Herlaad de pagina.', 409)

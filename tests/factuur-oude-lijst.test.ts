@@ -80,6 +80,41 @@ test('ook een maand van een reeks die een collega net dan factureert, blijft sta
   assert.deepEqual([vind(YM)!.status, !!vind(YM)!.verwijderd_op, vind(YM)!.billing_date], ['geannuleerd', true, billingDateFor(YM, 'last')])
 })
 
+test('ook annuleren en een reeks stopzetten laten staan wat een collega net dan factureert', async () => {
+  const annuleer = (id: string) => roep(db, '/planner', 'POST', { body: { actie: 'annuleer', id } })
+  const net = (tabel: string, rij: () => Rij) => { db.voor = (t, soort) => { if (t === tabel && soort === 'update') { db.voor = null; factureer(rij()) } } }
+  net('invoices', factuur)
+  assert.equal((await annuleer(`inv:${F}`)).status, 409)
+  net(MAANDEN, maand)
+  assert.equal((await annuleer(`rec:${R}:${YM}`)).status, 409)
+  assert.deepEqual([factuur().status, maand().status, maand().extern_factuurnummer], ['verstuurd', 'verstuurd', '2027-0017'])
+  Object.assign(maand(), { status: 'te_versturen', extern_factuurnummer: null, sent_at: null })
+  net(MAANDEN, maand)
+  assert.ok((await roep(db, '/recurring/[id]', 'DELETE', { id: R })).status >= 400)
+  assert.deepEqual([maand().status, db.tabellen.recurring_invoices[0].deleted_at], ['verstuurd', null])
+
+  // Zonder collega gaat het zoals altijd, ook voor een maand die nog geen rij had.
+  Object.assign(factuur(), { status: 'te_versturen', extern_factuurnummer: null, sent_at: null })
+  Object.assign(maand(), { status: 'te_versturen', extern_factuurnummer: null, sent_at: null })
+  assert.deepEqual([(await annuleer(`inv:${F}`)).status, factuur().status, !!factuur().cancelled_at], [200, 'geannuleerd', true])
+  assert.deepEqual([(await annuleer(`rec:${R}:${YM}`)).status, maand().status, !!maand().cancelled_at, maand().billing_date], [200, 'geannuleerd', true, billingDateFor(YM, 'last')])
+  db.tabellen[MAANDEN] = []
+  assert.deepEqual([(await annuleer(`rec:${R}:${YM}`)).status, maand().status, !!maand().cancelled_at], [200, 'geannuleerd', true])
+})
+
+test('een factuur die in een andere zit, gaat niet weg: haar artikelen staan daar en ze moet terug apart kunnen', async () => {
+  const IN = '55555555-5555-4555-8555-555555555555'
+  db.tabellen.invoices.push({ ...factuur(), id: IN, amount_excl: 2000 })
+  Object.assign(factuur(), { status: 'geannuleerd', gebundeld_in: IN })
+  for (const hoofd of ['te_versturen', 'verstuurd']) for (const gezien of ['te_versturen', 'geannuleerd']) {
+    db.tabellen.invoices[1].status = hoofd
+    const r = await weg(`inv:${F}`, { gezien })
+    assert.deepEqual([r.status, r.body.error], [409, 'Deze factuur zit in een andere factuur. Zet ze daar eerst terug apart.'])
+    assert.equal((await wegUitVenster(`?gezien=${gezien}`)).status, 409)
+  }
+  assert.deepEqual([db.tabellen.invoices.length, db.tabellen.invoice_costs.length], [2, 1])
+})
+
 test('verwijderen met de waarschuwing in beeld, en wat nog open staat, gaat zoals altijd', async () => {
   // Een maand met haar waarschuwing, een maand die nog open staat, en eentje uit een tabblad van voor deze versie.
   for (const [status, gezien] of [['verstuurd', 'verstuurd'], ['betaald', 'betaald'], ['gefactureerd', 'verstuurd'], ['te_versturen', 'gepland'], ['te_versturen', undefined]]) {

@@ -176,6 +176,19 @@ test('lukt de stand van het plan de eerste keer niet, dan probeert de app het me
   assert.deepEqual([log().at(-1)!.sync_status, log().at(-1)!.details.invoice_ids?.length], ['ok', 3])
 })
 
+test('wat er in het contract ontbreekt, raakt bewaard en gelezen, ook als de databank één keer hapert', async () => {
+  Object.assign(contract(), { contract_waarde_excl: null, expected_invoice_amount_excl: null, expected_invoice_count: null, invoice_frequency: null })
+  let n = 0
+  db.fout = (t, s) => (t === 'contract_facturatie_log' && s === 'insert' && ++n === 1 ? HAPERT : undefined)
+  assert.equal((await plan()).status, 'onvolledig')
+  assert.deepEqual(log().map((l) => l.sync_status), ['onvolledig'])
+  // Een lezing die mislukt, is geen contract waar nog nooit iets voor gepland is.
+  db.fout = (t, s) => (t === 'contract_facturatie_log' && s === 'select' ? HAPERT : undefined)
+  assert.ok((await scherm()).error)
+  db.fout = null
+  assert.equal((await scherm()).laatste.sync_status, 'onvolledig')
+})
+
 test('een vroeger plan dat het team annuleerde, houdt de facturen van het nieuwe plan niet tegen', async () => {
   await plan()
   for (const f of er()) f.status = 'geannuleerd'

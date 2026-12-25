@@ -16,6 +16,7 @@ import { ExportKnop } from '@/components/admin/export-knop'
 import { vestingWerkmap } from '@/lib/excel/rapporten/vesting'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { leesGetal, getalAlsInvoer } from '@/lib/getal'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { Bevestig } from '@/app/admin/instellingen/ui'
 import { zoekVeld } from '@/lib/zoekveld'
 import { teBeoordelen, type KandidaatContract } from '@/lib/vesting-snel'
@@ -764,16 +765,17 @@ function ContractDialoog({ contract, inst, module, klanten, onClose }: { contrac
     .slice().sort((a, b) => (a.klant ?? '').localeCompare(b.klant ?? '') || a.titel.localeCompare(b.titel))
     .map((m) => ({ v: m.id, l: `${m.klant ? m.klant + ' · ' : ''}${m.titel} (${CONTRACT_STATUS_LABEL[m.status] ?? m.status}${m.signed_at ? `, ${formatDate(m.signed_at)}` : ''})` }))]
 
+  // Zoals het venster openging: bij een bestaand contract gaat enkel mee wat je zelf veranderde.
+  const [begin] = useState(f)
   const bewaar = async () => {
     setBezig(true)
     try {
-      const body: Record<string, unknown> = { resource: 'contract', ...f }
-      if (!body.nr) delete body.nr
-      if (!body.client_id) body.client_id = null
-      if (!body.contract_id) body.contract_id = null
-      body.toerekening_pct = f.toerekening_pct.trim() === '' ? null : f.toerekening_pct.replace(',', '.')
-      body.betaald_bij_stop = f.betaald_bij_stop.trim() === '' ? null : f.betaald_bij_stop
-      if (contract) body.id = contract.id
+      const velden = (x: typeof f) => ({
+        ...x, nr: x.nr || undefined, client_id: x.client_id || null, contract_id: x.contract_id || null,
+        toerekening_pct: x.toerekening_pct.trim() === '' ? null : x.toerekening_pct.replace(',', '.'),
+        betaald_bij_stop: x.betaald_bij_stop.trim() === '' ? null : x.betaald_bij_stop,
+      })
+      const body = contract ? { resource: 'contract', id: contract.id, ...enkelGewijzigd(velden(f), velden(begin)) } : { resource: 'contract', ...velden(f) }
       const r = await fetch('/api/admin/vesting', { method: contract ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       toast.success(contract ? 'Contract bijgewerkt.' : 'Contract toegevoegd.')
@@ -912,16 +914,14 @@ function WamDialoog({ rij, klanten, module, onClose }: { rij: WamRij | null; kla
   const historiek = leesGetal(f.netto_ontvangen) ?? 0
   const gefactureerdeTermijnen = rij ? null : 0 // enkel informatief bij nieuw
 
+  const [begin] = useState(f)
   const bewaar = async () => {
     setBezig(true)
     try {
-      const body: Record<string, unknown> = { resource: 'wam', ...f }
-      if (!body.nr) delete body.nr
-      if (!body.client_id) body.client_id = null
-      if (!body.contract_id) body.contract_id = null
+      const velden = (x: typeof f): Record<string, unknown> => ({ ...x, nr: x.nr || undefined, client_id: x.client_id || null, contract_id: x.contract_id || null })
+      const body: Record<string, unknown> = rij ? { resource: 'wam', id: rij.id, ...enkelGewijzigd(velden(f), velden(begin)) } : { resource: 'wam', ...velden(f) }
       // Zonder schema geen prognose: contractwaarde = wat het schema oplevert, tenzij bewust anders ingevuld.
-      if (!body.contractwaarde && prognoseSchema > 0) body.contractwaarde = prognoseSchema + historiek
-      if (rij) body.id = rij.id
+      if (!f.contractwaarde && prognoseSchema > 0) body.contractwaarde = prognoseSchema + historiek
       const r = await fetch('/api/admin/vesting', { method: rij ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       toast.success(rij ? 'WAM-klant bijgewerkt — de geplande termijnen volgen het schema.' : 'WAM-klant toegevoegd met facturatieschema.')
@@ -1109,14 +1109,18 @@ function TermijnDialoog({ termijn: t, klant, onClose }: { termijn: WamTermijn; k
   const [f, setF] = useState({ factuurdatum: t.factuurdatum, bedrag_excl: t.bedrag_excl as number | null, btw_pct: t.btw_pct as number | null, betaald_op: t.betaald_op ?? '', notitie: t.notitie ?? '' })
   const [bezig, setBezig] = useState(false)
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((p) => ({ ...p, [k]: v }))
+  const [begin] = useState(f)
   const bewaar = async () => {
-    const body: Record<string, unknown> = { resource: 'termijn', id: t.id, notitie: f.notitie }
     if (!metFactuur) {
       if (!f.factuurdatum) { toast.error('De factuurdatum is verplicht.'); return }
       if (!f.bedrag_excl || f.bedrag_excl <= 0) { toast.error('Het bedrag moet groter zijn dan nul.'); return }
-      Object.assign(body, { factuurdatum: f.factuurdatum, periode: f.factuurdatum.slice(0, 7), bedrag_excl: f.bedrag_excl, btw_pct: f.btw_pct ?? 21 })
     }
-    if (t.status === 'betaald') body.betaald_op = f.betaald_op || null
+    const velden = (x: typeof f) => ({
+      notitie: x.notitie,
+      ...(metFactuur ? {} : { factuurdatum: x.factuurdatum, periode: x.factuurdatum.slice(0, 7), bedrag_excl: x.bedrag_excl, btw_pct: x.btw_pct ?? 21 }),
+      ...(t.status === 'betaald' ? { betaald_op: x.betaald_op || null } : {}),
+    })
+    const body = { resource: 'termijn', id: t.id, ...enkelGewijzigd(velden(f), velden(begin)) }
     setBezig(true)
     try {
       const r = await fetch('/api/admin/vesting', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -1358,15 +1362,16 @@ function ContractTermijnDialoog({ c, termijn: t, facturen, gebruikt, onClose }: 
   const [bezig, setBezig] = useState(false)
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((p) => ({ ...p, [k]: v }))
   const keuzes = facturen.filter((x) => !x.geannuleerd && (!gebruikt.has(x.id) || x.id === t?.invoice_id))
+  const [begin] = useState(f)
   const bewaar = async () => {
     if (!f.factuurdatum) { toast.error('De factuurdatum is verplicht.'); return }
     if (!f.bedrag_excl || f.bedrag_excl <= 0) { toast.error('Het bedrag moet groter zijn dan nul.'); return }
-    const body: Record<string, unknown> = {
-      resource: 'contracttermijn', factuurdatum: f.factuurdatum, periode: f.factuurdatum.slice(0, 7), bedrag_excl: f.bedrag_excl,
-      in_contract: f.in_contract, invoice_id: f.invoice_id || null, notitie: f.notitie,
-    }
-    if (!f.invoice_id) { body.status = f.status; if (f.status === 'betaald') body.betaald_op = f.betaald_op || null }
-    if (t) body.id = t.id; else body.contract_id = c.id
+    const velden = (x: typeof f) => ({
+      factuurdatum: x.factuurdatum, periode: x.factuurdatum.slice(0, 7), bedrag_excl: x.bedrag_excl,
+      in_contract: x.in_contract, invoice_id: x.invoice_id || null, notitie: x.notitie,
+      ...(f.invoice_id ? {} : { status: x.status, ...(f.status === 'betaald' ? { betaald_op: x.betaald_op || null } : {}) }),
+    })
+    const body = { resource: 'contracttermijn', ...(t ? { id: t.id, ...enkelGewijzigd(velden(f), velden(begin)) } : { contract_id: c.id, ...velden(f) }) }
     setBezig(true)
     try {
       const r = await fetch('/api/admin/vesting', { method: t ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -1641,11 +1646,11 @@ function KostDialoog({ rij, onClose }: { rij: WamKost | null; onClose: () => voi
   const [f, setF] = useState({ datum: rij?.datum ?? vandaagBrussel(), omschrijving: rij?.omschrijving ?? '', bedrag: rij?.bedrag?.toString() ?? '' })
   const [bezig, setBezig] = useState(false)
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((p) => ({ ...p, [k]: v }))
+  const [begin] = useState(f)
   const bewaar = async () => {
     setBezig(true)
     try {
-      const body: Record<string, unknown> = { resource: 'kost', ...f }
-      if (rij) body.id = rij.id
+      const body = { resource: 'kost', ...(rij ? { id: rij.id, ...enkelGewijzigd(f, begin) } : f) }
       const r = await fetch('/api/admin/vesting', { method: rij ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       toast.success('Opgeslagen.'); sluit()
@@ -1663,13 +1668,15 @@ function KostDialoog({ rij, onClose }: { rij: WamKost | null; onClose: () => voi
 function Instellingen({ inst }: { inst: VestingInstellingen }) {
   const router = useRouter()
   const [f, setF] = useState<Record<string, string>>(Object.fromEntries(Object.entries(inst).map(([k, v]) => [k, String(v)])))
+  const begin = useRef(f)
   const [bezig, setBezig] = useState(false)
   const set = (k: string, v: string) => setF((p) => ({ ...p, [k]: v }))
   const bewaar = async () => {
     setBezig(true)
     try {
-      const r = await fetch('/api/admin/vesting', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resource: 'instellingen', ...f }) })
+      const r = await fetch('/api/admin/vesting', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resource: 'instellingen', ...enkelGewijzigd(f, begin.current) }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
+      begin.current = f
       toast.success('Instellingen opgeslagen.'); router.refresh()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt') } finally { setBezig(false) }
   }

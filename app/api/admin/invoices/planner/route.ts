@@ -190,9 +190,12 @@ async function postHandler(req: NextRequest) {
         const vertrokken = (await alVertrokken(admin, [inv.id])).get(inv.id)
         if (vertrokken) return NextResponse.json({ error: alWeg(vertrokken) }, { status: 409 })
         const patch: Record<string, unknown> = { status: 'geannuleerd', cancelled_at: new Date().toISOString(), cancelled_by_email: actor.email ?? null }
-        let { error } = await admin.from('invoices').update(patch).eq('id', inv.id)
-        if (error && /cancelled_/.test(error.message)) ({ error } = await admin.from('invoices').update({ status: 'geannuleerd' }).eq('id', inv.id))
+        // Voorwaardelijk: factureerde een collega ze net, dan blijft ze staan.
+        const zet = (p: Record<string, unknown>) => admin.from('invoices').update(p).eq('id', inv.id).not('status', 'in', '(verstuurd,gefactureerd,betaald)').select('id')
+        let { data: gezet, error } = await zet(patch)
+        if (error && /cancelled_/.test(error.message)) ({ data: gezet, error } = await zet({ status: 'geannuleerd' }))
         if (error) throw new Error(error.message)
+        if (!gezet?.length) return NextResponse.json({ error: INTUSSEN }, { status: 409 })
         try { await admin.from('invoice_wijzigingen').insert({ invoice_id: inv.id, actie: 'geannuleerd', veld: 'status', oud: String(inv.status), nieuw: 'geannuleerd', reden: String(b.reden ?? 'Geannuleerd in de facturatieplanner'), actor_email: actor.email ?? null }) } catch { /* */ }
         await audit(`Factuur geannuleerd (${inv.invoice_date}, € ${Number(inv.amount_excl).toFixed(2)})`)
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
@@ -323,8 +326,9 @@ async function postHandler(req: NextRequest) {
         if (definitief) return NextResponse.json({ error: NIET_TE_ANNULEREN }, { status: 400 })
         const vertrokken = await uitgegevenNummer(admin, [`rec:${rec.id}:${sleutel.maand}`])
         if (vertrokken) return NextResponse.json({ error: alWeg(vertrokken) }, { status: 409 })
-        await zetMaandStatus(admin, rec.id, sleutel.maand, 'geannuleerd', { id: actor.id, email: actor.email ?? null })
-        await admin.from('recurring_invoice_months').update({ cancelled_at: new Date().toISOString(), cancelled_by_email: actor.email ?? null, billing_date: huidigeDatum }).eq('recurring_id', rec.id).eq('month', sleutel.maand)
+        const { ok, error } = await zetMaandVelden({ status: 'geannuleerd', cancelled_at: new Date().toISOString(), cancelled_by_email: actor.email ?? null, billing_date: huidigeDatum }, true)
+        if (error) throw new Error(error.message)
+        if (!ok) return NextResponse.json({ error: INTUSSEN }, { status: 409 })
         await audit(`Maand ${sleutel.maand} van terugkerende facturatie geannuleerd`)
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
       }

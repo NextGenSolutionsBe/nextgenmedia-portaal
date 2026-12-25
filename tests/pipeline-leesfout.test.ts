@@ -254,6 +254,20 @@ test('na het akkoord: kon het pakket van de offerte niet op de klant, dan staat 
   assert.equal(vind().status, 'interesse')
 })
 
+test('na het akkoord: is het contract na deze offerte al getekend, dan vraagt geen taak om het op te maken', async () => {
+  const gevraagd = async (contract: Rij | null) => {
+    stand.db = basis()
+    Object.assign(stand.db.offertes[0], { status: 'geaccepteerd', opdracht_id: KAART, created_at: '2026-12-05T10:00:00.000Z' })
+    if (contract) { Object.assign(stand.db.contracts[0], contract); vind().contract_id = CONTRACT }
+    await naOfferteAkkoord(maakAdmin(), OFFERTE)
+    return notities().some((t) => /Contract opmaken/.test(t)) || (stand.db.opdracht_taken ?? []).length > 0
+  }
+  assert.equal(await gevraagd(null), true, 'nog geen contract')
+  assert.equal(await gevraagd({ created_at: '2026-12-10T10:00:00+00:00', signed_at: null }), true, 'nog niet getekend')
+  assert.equal(await gevraagd({ created_at: '2026-12-01T10:00:00+00:00', signed_at: '2026-12-02T10:00:00+00:00' }), true, 'een ouder contract is vorig werk')
+  assert.equal(await gevraagd({ created_at: '2026-12-10T10:00:00+00:00', signed_at: '2026-12-11T10:00:00+00:00' }), false)
+})
+
 const uitMail = () => maakKaartUitMail(maakAdmin(), VOORSTEL, { verantwoordelijke: 'Bram' }, { email: null, naam: 'Bram' })
 const metVoorstel = () => { stand.db = { ...basis(), opdrachten: [], mail_projecten: [{ id: VOORSTEL, status: 'voorstel', mailbox: 'info', titel: 'Website', client_id: KLANT, van: 'jan', ontvangen_op: '2026-12-20T10:00:00Z', diensten: [], contact: {} }] } }
 

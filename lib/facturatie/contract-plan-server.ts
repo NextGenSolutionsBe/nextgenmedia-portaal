@@ -79,14 +79,16 @@ async function invoegen(admin: Admin, rij: Record<string, unknown>): Promise<str
 }
 
 async function log(admin: Admin, id: string, status: string | null, sync: 'ok' | 'onvolledig' | 'fout', details: Record<string, unknown>, fout?: string | null) {
-  try {
-    await admin.from('contract_facturatie_log').insert({ contract_id: id, gebeurtenis: 'facturen_plannen', contractstatus: status, verwerking_sleutel: `plan:${id}`, sync_status: sync, fout: fout ?? null, details })
-  } catch { /* log is een extra */ }
+  // Zonder deze regel weet het vangnet niet wat er nog ontbreekt: lukt ze niet, dan meteen nog één keer.
+  const bewaar = () => admin.from('contract_facturatie_log').insert({ contract_id: id, gebeurtenis: 'facturen_plannen', contractstatus: status, verwerking_sleutel: `plan:${id}`, sync_status: sync, fout: fout ?? null, details })
+  const { error } = (await bewaar()).error ? await bewaar() : { error: null }
+  if (error) console.error('[facturen plannen] stand niet bewaard:', id, error.message)
 }
 
 /** Het plan berekenen zonder iets te bewaren (voor het scherm en de diagnose). */
 export async function berekenPlan(admin: Admin, contractId: string, opties: { metAi?: boolean; terugvalVandaag?: boolean } = {}): Promise<{ plan: Plan; aiFout: string | null; contract: Record<string, unknown>; klant: { company_name?: string; btw_nummer?: string | null } | null }> {
-  const { data: c } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
+  const { data: c, error: ce } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
+  if (ce) throw new Error(ce.message)
   if (!c) throw new Error('Contract niet gevonden')
   const { data: klant, error: ke } = c.client_id ? await admin.from('clients').select('company_name, btw_nummer').eq('id', c.client_id).maybeSingle() : { data: null, error: null }
   if (ke) throw new Error(ke.message) // zonder het btw-nummer kreeg een klant buiten België overal 21%
@@ -109,7 +111,8 @@ export async function berekenPlan(admin: Admin, contractId: string, opties: { me
 }
 
 export async function planFacturenUitContract(admin: Admin, contractId: string, opties: { door?: string | null; userId?: string | null } = {}): Promise<PlanResultaat> {
-  const { data: c } = await admin.from('contracts').select('id, title, status, client_id').eq('id', contractId).maybeSingle()
+  const { data: c, error: ce } = await admin.from('contracts').select('id, title, status, client_id').eq('id', contractId).maybeSingle()
+  if (ce) throw new Error(ce.message)
   if (!c) return { status: 'overgeslagen', reden: 'Contract niet gevonden' }
   if (canonicalStatus(c.status) !== 'getekend') return { status: 'overgeslagen', reden: 'Het contract is nog niet getekend.' }
   if (!c.client_id) return { status: 'overgeslagen', reden: 'Er hangt geen klant aan het contract.' }

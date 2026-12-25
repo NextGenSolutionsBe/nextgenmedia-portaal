@@ -179,6 +179,8 @@ export type ContractKosten = { directeKosten: number; kostenOnbekend: number; st
  * facturen; WAM-termijnfacturen hebben hun eigen kostenmechanisme.
  * Een factuur die in een andere samengevoegd is, staat op geannuleerd, maar haar
  * kosten blijven van haar eigen contract (zolang de factuur waar ze in zit loopt).
+ * Hangt een kost aan een regel van een ander contract, dan telt ze daar, zoals in
+ * het Financieel overzicht (berekenContractWinst).
  */
 export async function directeKostenVoorContracten(admin: Admin, contractIds: string[]): Promise<Map<string, ContractKosten>> {
   const uit = new Map<string, ContractKosten>()
@@ -186,9 +188,13 @@ export async function directeKostenVoorContracten(admin: Admin, contractIds: str
   type R = { id: string; contract_id: string; gebundeld_in?: string | null }
   const lees = (velden: string) => rijenBijIds<R>(contractIds, (blok, a, b) => admin.from('invoices').select(velden).in('contract_id', blok).or('kind.is.null,kind.eq.client').order('id').range(a, b))
   const rijen = await lees('id, contract_id, gebundeld_in').catch((e: Error) => { if (/gebundeld_in/i.test(e.message)) return lees('id, contract_id'); throw e })
-  const [per, hoofden] = await Promise.all([
-    kostenPerFactuur(admin, rijen.map((r) => r.id), []),
+  const eigen = new Set(rijen.map((r) => r.id))
+  const [per, hoofden, elders] = await Promise.all([
+    kostenPerFactuur(admin, [...eigen], []),
     rijenBijIds<{ id: string; status: string | null }>(rijen.map((r) => r.gebundeld_in), (blok, a, b) => admin.from('invoices').select('id, status').in('id', blok).order('id').range(a, b)),
+    // Facturen van een ander contract met een regel van een van deze contracten.
+    rijenBijIds<{ invoice_id: string | null }>(contractIds, (blok, a, b) => admin.from('invoice_lines').select('id, invoice_id').in('contract_id', blok).order('id').range(a, b))
+      .then((l) => kostenPerFactuur(admin, [...new Set(l.map((x) => x.invoice_id).filter((x): x is string => !!x && !eigen.has(x)))], [])),
   ])
   const perContract = new Map<string, FactuurKostenWinst[]>()
   for (const r of rijen) { const f = per.get(`one:${r.id}`); if (f) perContract.set(r.contract_id, [...(perContract.get(r.contract_id) ?? []), f.berekend]) }
@@ -205,6 +211,22 @@ export async function directeKostenVoorContracten(admin: Admin, contractIds: str
       if (k.kostprijs_excl === null) m.onbekend += teken; else m.bedrag += teken * k.kostprijs_excl
     }
     mee.set(r.contract_id, m)
+  }
+  // Een kost op de factuur zelf, aan een regel van een ander contract.
+  const aanRegel = [...per.values(), ...elders.values()].filter((f) => f.kop.kind === 'client' && !f.berekend.geannuleerd)
+    .flatMap((f) => f.kosten.filter((k) => k.line_id && !k.van_factuur && k.status === 'actief').map((k) => ({ k, van: f.kop.contract_id })))
+  const regels = await rijenBijIds<{ id: string; contract_id: string | null }>(aanRegel.map((x) => x.k.line_id), (blok, a, b) => admin.from('invoice_lines').select('id, contract_id').in('id', blok).order('id').range(a, b))
+  const contractVan = new Map(regels.map((l) => [l.id, l.contract_id]))
+  for (const { k, van } of aanRegel) {
+    const naar = contractVan.get(k.line_id!)
+    if (!naar || naar === van) continue
+    for (const [cid, teken] of [[van, -1], [naar, 1]] as const) {
+      if (!cid) continue
+      const m = mee.get(cid) ?? { bedrag: 0, onbekend: 0 }
+      if (k.kostprijs_excl === null) m.onbekend += teken; else m.bedrag += teken * k.kostprijs_excl
+      mee.set(cid, m)
+      if (teken > 0 && contractIds.includes(cid) && !perContract.has(cid)) perContract.set(cid, [])
+    }
   }
   for (const [cid, items] of perContract) {
     const t = telSamen(items)

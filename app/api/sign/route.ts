@@ -11,6 +11,7 @@ import { isNietDoorgegaan } from '@/lib/contract-status'
 import { resolvePortalSession, canAccessContract } from '@/lib/portal-auth'
 import { FIELD_FONT_PT, baselineFromTopPct } from '@/lib/contract-render'
 import { rechtop } from '@/lib/pdf-rechtop'
+import { tochBewaard } from '@/lib/toch-bewaard'
 import { naOndertekening } from '@/lib/contract-archief'
 import { controleerAkkoord, akkoordDetails, PRIVACY_VERSIE, eigenVoorwaardenVoor, zelfdeVersie } from '@/lib/voorwaarden'
 import { leesInstellingen } from '@/lib/instellingen/laden'
@@ -228,12 +229,10 @@ async function postMetAkkoord(req: NextRequest) {
     if (updateErr && signedPdfPath && /signed_pdf_path|could not find|column/i.test(updateErr.message)) {
       ({ data: gelukt, error: updateErr } = await zetGetekend(getekend))
     }
-    // Viel enkel het antwoord weg, dan staat deze poging er toch (te herkennen aan haar eigen pdf) en gaat alles gewoon
-    // verder: anders krijgt het contract nooit zijn bewijs. Staat ze er nog niet: even wachten en nog één keer kijken.
-    for (let keer = 0; updateErr && signedPdfPath && keer < 2; keer++) {
-      if (keer) await new Promise((r) => setTimeout(r, 1500))
-      const { data: eigen } = await admin.from('contracts').select('id').eq('id', contract_id).eq('status', 'signed').eq('signed_pdf_path', signedPdfPath)
-      if (eigen?.length) { gelukt = eigen; updateErr = null }
+    // Viel enkel het antwoord weg, dan gaat alles gewoon verder: anders krijgt het contract nooit zijn bewijs.
+    if (updateErr && signedPdfPath) {
+      const eigen = await tochBewaard(() => admin.from('contracts').select('id').eq('id', contract_id).eq('status', 'signed').eq('signed_pdf_path', signedPdfPath))
+      if (eigen.length) { gelukt = eigen; updateErr = null }
     }
     if (updateErr) {
       // Het bestand blijft staan: bij een weggevallen antwoord kan de databank het toch bewaard hebben.

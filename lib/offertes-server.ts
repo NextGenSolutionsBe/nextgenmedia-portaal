@@ -15,6 +15,7 @@ import {
   type Offerte, type Sjabloon,
 } from '@/lib/offertes'
 import { rijOfFout } from '@/lib/leesfout'
+import { tochBewaard } from '@/lib/toch-bewaard'
 import { haalBestand } from '@/lib/opslag-lezen'
 
 /**
@@ -334,7 +335,11 @@ export async function accepteer(admin: Admin, token: string, b: { naam: unknown;
   let { data, error } = await admin.from('offertes').update({ ...basis, voorwaarden_akkoord_op: t, privacy_akkoord_op: t, akkoord_details: details }).eq('id', o.id).eq('status', 'verstuurd').select('*')
   // Vóór de migratie: zonder de nieuwe kolommen (het akkoord staat dan in het logboek).
   if (error && /column|could not find/i.test(error.message)) ({ data, error } = await admin.from('offertes').update(basis).eq('id', o.id).eq('status', 'verstuurd').select('*'))
-  if (error) throw new Error(error.message)
+  // Viel enkel het antwoord weg, dan gaat het gewoon verder: anders komt de handtekening nooit op de pdf.
+  if (error) {
+    data = await tochBewaard(() => admin.from('offertes').select('*').eq('id', o.id).eq('geaccepteerd_op', t))
+    if (!data?.length) throw new Error(error.message)
+  }
   let na = ((data ?? [])[0] ?? null) as Offerte | null
   if (!na) {
     // Intussen veranderd: enkel als ze echt aanvaard is, zeggen we dat ook.
