@@ -79,10 +79,20 @@ export async function brandingNaAkkoord(admin: Admin, offerteId: string, door: s
   const inhoud = leesInhoud(o.inhoud)
   const btwRuw = Number(String(inhoud.prijs.btw ?? '21').replace(',', '.'))
   const btw = Number.isFinite(btwRuw) && btwRuw >= 0 && btwRuw <= 100 ? btwRuw : 21
-  const termijn = await betaaltermijnVan(admin, 'nextgenmedia')
+  // Eén keer per offerte: een factuur die het team intussen annuleerde of samenvoegde, komt niet opnieuw bij Te factureren.
+  const [termijn, { data: al, error: alFout }, { data: bestaand, error: bestaandFout }] = await Promise.all([
+    betaaltermijnVan(admin, 'nextgenmedia'),
+    admin.from('offerte_events').select('id').eq('offerte_id', o.id).eq('soort', 'branding_facturen').limit(1),
+    admin.from('invoices').select('voorstel_sleutel').like('voorstel_sleutel', `branding:${o.id}:%`),
+  ])
+  if (alFout || bestaandFout) throw new Error((alFout ?? bestaandFout).message)
+  if (al?.length) return { aantal: 0 }
+  // Brak een eerste keer halverwege af, dan maken we enkel wat nog ontbreekt.
+  const gehad = new Set(((bestaand ?? []) as { voorstel_sleutel: string }[]).map((x) => x.voorstel_sleutel))
   const dag = vandaag()
   const ids: string[] = []
   for (const f of brandingFacturen({ naam: p.naam, bedrag: p.bedrag, schema: p.schema })) {
+    if (gehad.has(brandingSleutel(o.id, f.sleutel))) continue
     const id = await invoeg(admin, {
       client_id: o.client_id, invoice_date: dag, invoice_month: dag.slice(0, 7), description: f.titel,
       amount_excl: f.bedrag, vat_pct: btw, amount_incl: inclFromExcl(f.bedrag, btw), contract_bedrag_excl: f.bedrag,

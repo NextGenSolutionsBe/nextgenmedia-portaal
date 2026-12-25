@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { CheckCircle2, Circle, Loader2, Palette, X } from 'lucide-react'
-import { WACHT_LABEL, type WachtOp } from '@/lib/branding/model'
+import { toast } from 'sonner'
+import { voorschotTeOntvangen, WACHT_LABEL, type WachtOp } from '@/lib/branding/model'
 import { eur } from '@/lib/werking/presets'
 import { STATUS_INFO, type OpleveringStatus } from '@/lib/opleveringen'
 import type { BrandingTraject as Traject, TrajectKort } from '@/lib/branding/server'
@@ -12,20 +13,35 @@ import type { BrandingTraject as Traject, TrajectKort } from '@/lib/branding/ser
  * Branding als traject (werking versie 3, fase 6a): de starttoestand als
  * checklist, de verwachte opleverdatum (feedback later dan de termijn schuift
  * de planning op), de facturen van het betaalschema en de opleveringen die
- * erbij horen. Enkel tonen: niets wordt vanzelf verstuurd of ingepland.
+ * erbij horen. Enkel tonen: niets wordt vanzelf verstuurd of ingepland. De enige
+ * knop is Voorschot ontvangen (zelfde actie als een betaling op de factuur), want
+ * zonder die datum heeft het traject geen startdag.
  */
 
 const datum = (d: string | null | undefined) => (d ? new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' }) : '')
 
 export function BrandingTraject({ offerteId, api = 'opleveringen' }: { offerteId: string; api?: 'opleveringen' | 'offertes' }) {
   const [t, setT] = useState<Traject | null | undefined>(undefined)
+  const [ronde, setRonde] = useState(0)
+  const [bezig, setBezig] = useState(false)
   useEffect(() => {
     let weg = false
     fetch(`/api/admin/${api}/branding?offerte=${offerteId}`, { cache: 'no-store' }).then((r) => r.json()).then((j) => { if (!weg) setT(j.traject ?? null) }).catch(() => { if (!weg) setT(null) })
     return () => { weg = true }
-  }, [offerteId, api])
+  }, [offerteId, api, ronde])
+  const zetVoorschot = async (factuurId: string, betaalstatus: 'betaald' | 'niet_betaald') => {
+    setBezig(true)
+    try {
+      const r = await fetch(`/api/admin/invoices/${factuurId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'betaling', betaalstatus }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(j.error ?? 'Dat lukte niet. Probeer het zo opnieuw.')
+      setRonde((n) => n + 1)
+      if (betaalstatus === 'betaald') toast.success('Voorschot ontvangen.', { action: { label: 'Ongedaan maken', onClick: () => void zetVoorschot(factuurId, 'niet_betaald') } })
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Dat lukte niet. Probeer het zo opnieuw.') } finally { setBezig(false) }
+  }
   if (t === undefined) return <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
   if (t === null) return <p className="text-sm text-gray-500">Geen aanvaard brandingpakket gevonden bij deze offerte.</p>
+  const voorschot = voorschotTeOntvangen(t.facturen)
   return (
     <div className="space-y-4 text-sm">
       <div>
@@ -42,6 +58,7 @@ export function BrandingTraject({ offerteId, api = 'opleveringen' }: { offerteId
               <span>
                 {s.label}{s.op ? <span className="text-gray-500"> · {datum(s.op)}</span> : null}
                 {s.uitleg && <span className="block text-xs text-gray-500">{s.uitleg}{s.key === 'vragenlijst' && t.intake.sjabloon && <> <Link href={t.intake.formulieren} className="underline">Naar Formulieren</Link></>}</span>}
+                {s.key === 'voorschot' && voorschot && <button type="button" disabled={bezig} onClick={() => void zetVoorschot(voorschot.id, 'betaald')} className="btn-secondary !py-1 !text-xs mt-1">{bezig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Voorschot ontvangen</button>}
               </span>
             </li>
           ))}
