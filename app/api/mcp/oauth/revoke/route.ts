@@ -1,16 +1,18 @@
 import { NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { hash } from '@/lib/mcp/oauth'
+import { hash, oauthFout } from '@/lib/mcp/oauth'
 
 export const dynamic = 'force-dynamic'
 
 /**
  * Token intrekken (RFC 7009).
  *
- * Antwoordt ALTIJD met 200, ook als het token onbekend is. Dat is geen
+ * Antwoordt met 200, ook als het token onbekend is. Dat is geen
  * slordigheid maar staat zo in de RFC: een ander antwoord zou verklappen welke
  * tokens bestaan, en voor wie intrekt maakt het niets uit — het resultaat is in
  * beide gevallen dat het token niet meer werkt.
+ * Enkel bij een storing een 503 (ook volgens de RFC): het token werkt dan nog,
+ * en wie intrekt moet het opnieuw proberen. Dat hangt niet af van het token.
  */
 
 const CORS = {
@@ -39,18 +41,20 @@ export async function POST(req: Request) {
   }
   if (!token) return goed
 
+  const storing = () => oauthFout('server_error', 'Tijdelijke fout, probeer opnieuw.', 503)
   try {
     const db = createAdminSupabaseClient()
     const nu = new Date().toISOString()
     // We weten niet of dit een toegangs- of verversingstoken is, dus proberen
     // we beide. Het hele paar gaat eruit: een verversingstoken intrekken en het
     // bijbehorende toegangstoken laten leven zou de intrekking zinloos maken.
-    await db.from('mcp_oauth_tokens').update({ revoked_at: nu })
+    const { error: toegang } = await db.from('mcp_oauth_tokens').update({ revoked_at: nu })
       .eq('access_token_hash', hash(token)).is('revoked_at', null)
-    await db.from('mcp_oauth_tokens').update({ revoked_at: nu })
+    const { error: ververs } = await db.from('mcp_oauth_tokens').update({ revoked_at: nu })
       .eq('refresh_token_hash', hash(token)).is('revoked_at', null)
+    if (toegang || ververs) return storing()
   } catch {
-    // Ook bij een storing niets verklappen.
+    return storing()
   }
 
   return goed

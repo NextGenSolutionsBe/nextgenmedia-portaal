@@ -127,8 +127,11 @@ function Instellen({ setup, email, onAnnuleer, onKlaar }: { setup: Setup; email:
     e?.preventDefault()
     if (bezig || code.length !== 6) return
     setBezig(true); setFout(null)
-    try { onKlaar((await post<{ herstelcodes: string[] }>('/api/auth/2fa/totp/bevestig', { code })).herstelcodes) }
-    catch (e) { setFout(e instanceof Error ? e.message : 'De code is ongeldig of verlopen.'); setCode('') }
+    try {
+      const j = await post<{ herstelcodes: string[]; waarschuwing?: string }>('/api/auth/2fa/totp/bevestig', { code })
+      onKlaar(j.herstelcodes)
+      if (j.waarschuwing) toast.warning(j.waarschuwing, { duration: 12000 })
+    } catch (e) { setFout(e instanceof Error ? e.message : 'De code is ongeldig of verlopen.'); setCode('') }
     finally { setBezig(false) }
   }
   useEffect(() => {
@@ -215,11 +218,10 @@ function Herbevestig({ soort, onSluit, onKlaar }: { soort: Actie; onSluit: () =>
       } else if (soort === 'opnieuw') {
         const s = await post<{ qrSvg: string; geheim: string }>('/api/auth/2fa/totp/opnieuw', { wachtwoord, ...factor })
         onKlaar({ setup: { ...s, opnieuw: true } })
-      } else if (soort === 'herstel') {
-        onKlaar({ codes: (await post<{ herstelcodes: string[] }>('/api/auth/2fa/herstelcodes', { wachtwoord, ...factor })).herstelcodes })
       } else {
-        await post('/api/auth/2fa/totp/uitschakelen', { wachtwoord, ...factor })
-        onKlaar({})
+        const j = await post<{ herstelcodes?: string[]; waarschuwing?: string }>(soort === 'herstel' ? '/api/auth/2fa/herstelcodes' : '/api/auth/2fa/totp/uitschakelen', { wachtwoord, ...factor })
+        onKlaar({ codes: j.herstelcodes })
+        if (j.waarschuwing) toast.warning(j.waarschuwing, { duration: 12000 })
       }
     } catch (e) {
       setFout(e instanceof Error ? e.message : 'Het wachtwoord of de code is ongeldig.')

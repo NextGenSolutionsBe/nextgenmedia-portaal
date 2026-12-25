@@ -2,7 +2,7 @@ import 'server-only'
 import { NextResponse, type NextRequest } from 'next/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import type { Kern } from './kern'
-import { accountRol, appActief, huidigeSessie, klantTweedeStapOk, maakKern, tweedeStapVoltooid, type Sessie } from './server'
+import { accountRol, appActief, huidigeSessie, klantTweedeStapOk, maakKern, trekAndereSessiesIn, tweedeStapVoltooid, type Sessie } from './server'
 import { zelfdeOorsprong } from './sessie'
 
 export type AccountRol = 'admin' | 'employee' | 'klant'
@@ -39,6 +39,11 @@ export async function eigenAccount(opts: { kernNodig?: boolean; koppelenBijInlog
     return { ok: false, res: NextResponse.json({ error: 'Tweestapsverificatie met een app is nog niet geconfigureerd op de server (TOTP_ENC_KEY ontbreekt).' }, { status: 503 }) }
   }
   return { ok: true, sessie, rol, kern }
+}
+
+/** De andere toestellen van dit account uitloggen. Lukt dat niet, dan blijft de wijziging zelf gelden en zegt het antwoord het. */
+export async function anderenUitloggen(sessie: Sessie): Promise<string | undefined> {
+  return (await trekAndereSessiesIn(sessie)) ? undefined : 'Je andere toestellen konden niet uitgelogd worden. Log daar zelf uit.'
 }
 
 /** Securityactie in het logboek. Nooit codes, geheimen of wachtwoorden meegeven. */

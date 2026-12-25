@@ -1,6 +1,7 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { baseUrl } from '@/lib/email'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { SERVICE_LABELS } from '@/lib/utils'
 import type { MailVars } from '@/lib/email-render'
 import { aantalDagenTekst, dagenTot, maandBereik, maandenTekst, vandaagBrussel, voornaam } from '@/lib/content/deadline-model'
@@ -9,7 +10,10 @@ import { aantalDagenTekst, dagenTot, maandBereik, maandenTekst, vandaagBrussel, 
 export type DeadlineInfo = { id: string; deadline: string; status: string; mail_verstuurd_op: string | null; mail_deadline: string | null }
 export type MailContext = { toEmail: string; clientName: string; vars: MailVars; deadline?: DeadlineInfo | null }
 
-/** Bouwt de placeholder-waarden + ontvanger voor een klantmail. Contract, shoot en taak tellen enkel als ze van deze klant zijn. */
+/**
+ * Bouwt de placeholder-waarden + ontvanger voor een klantmail. Contract, shoot en taak tellen enkel als ze van deze klant zijn.
+ * Lukt een lezing niet, dan een fout: anders staat er een lege link of de datum van vandaag in de mail.
+ */
 export async function buildClientMailContext(opts: {
   clientId: string
   kind?: string
@@ -19,7 +23,7 @@ export async function buildClientMailContext(opts: {
   deadlineId?: string | null
 }): Promise<MailContext | null> {
   const admin = createAdminSupabaseClient()
-  const { data: client } = await admin.from('clients').select('*').eq('id', opts.clientId).maybeSingle()
+  const client = rijOfFout(await admin.from('clients').select('*').eq('id', opts.clientId).maybeSingle())
   if (!client) return null
 
   const base = baseUrl()
@@ -30,7 +34,7 @@ export async function buildClientMailContext(opts: {
   let contractnaam = ''
   let contractLink = ''
   if (opts.contractId) {
-    const { data: c } = await admin.from('contracts').select('title, service_slug, access_token').eq('id', opts.contractId).eq('client_id', opts.clientId).maybeSingle()
+    const c = rijOfFout(await admin.from('contracts').select('title, service_slug, access_token').eq('id', opts.contractId).eq('client_id', opts.clientId).maybeSingle())
     if (c) {
       contractnaam = c.title ?? ''
       contractLink = c.access_token ? `${base}/sign/${c.access_token}` : ''
@@ -38,7 +42,7 @@ export async function buildClientMailContext(opts: {
     }
   }
   if (!dienst) {
-    const { data: svc } = await admin.from('client_services').select('service_slug').eq('client_id', opts.clientId).eq('active', true).limit(1)
+    const svc = rijOfFout(await admin.from('client_services').select('service_slug').eq('client_id', opts.clientId).eq('active', true).limit(1))
     const slug = (svc ?? [])[0]?.service_slug
     if (slug) dienst = SERVICE_LABELS[slug] ?? slug
   }
@@ -46,7 +50,7 @@ export async function buildClientMailContext(opts: {
   let datum = now.toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' })
   let uur = now.toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit' })
   if (opts.shootId) {
-    const { data: shoot } = await admin.from('shoot_briefings').select('shoot_date, start_time').eq('id', opts.shootId).eq('client_id', opts.clientId).maybeSingle()
+    const shoot = rijOfFout(await admin.from('shoot_briefings').select('shoot_date, start_time').eq('id', opts.shootId).eq('client_id', opts.clientId).maybeSingle())
     if (shoot?.shoot_date) datum = new Date(shoot.shoot_date + 'T00:00:00').toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' })
     if (shoot?.start_time) uur = shoot.start_time
   }
@@ -56,7 +60,7 @@ export async function buildClientMailContext(opts: {
   let taakBeschrijving = ''
   let taakDeadline = ''
   if (opts.taskId) {
-    const { data: task } = await admin.from('client_tasks').select('title, description, deadline').eq('id', opts.taskId).eq('client_id', opts.clientId).maybeSingle()
+    const task = rijOfFout(await admin.from('client_tasks').select('title, description, deadline').eq('id', opts.taskId).eq('client_id', opts.clientId).maybeSingle())
     if (task) {
       taakTitel = task.title ?? ''
       taakBeschrijving = task.description ?? ''
@@ -68,7 +72,7 @@ export async function buildClientMailContext(opts: {
   let gDeadline = '', gMaanden = '', gDagen = '', gOpen = '', gAantal = ''
   let deadlineInfo: DeadlineInfo | null = null
   if (opts.deadlineId) {
-    const { data: d } = await admin.from('content_goedkeuring_deadlines').select('*').eq('id', opts.deadlineId).maybeSingle()
+    const d = rijOfFout(await admin.from('content_goedkeuring_deadlines').select('*').eq('id', opts.deadlineId).maybeSingle())
     if (d && d.client_id === opts.clientId) {
       deadlineInfo = { id: d.id, deadline: d.deadline, status: d.status, mail_verstuurd_op: d.mail_verstuurd_op ?? null, mail_deadline: d.mail_deadline ?? null }
       gAantal = aantalDagenTekst(d.deadline as string, vandaagBrussel())
@@ -79,9 +83,10 @@ export async function buildClientMailContext(opts: {
       let open = 0
       for (const m of d.maanden as string[]) {
         const b = maandBereik(m)
-        const { count } = await admin.from('social_content_items').select('id', { count: 'exact', head: true })
+        const geteld = await admin.from('social_content_items').select('id', { count: 'exact', head: true })
           .eq('client_id', opts.clientId).eq('status', 'ready_for_review').gte('planned_date', b.van).lt('planned_date', b.tot)
-        open += count ?? 0
+        stopBijLeesfout(geteld)
+        open += geteld.count ?? 0
       }
       gOpen = String(open)
     }

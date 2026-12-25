@@ -95,8 +95,10 @@ export type ReleaseInfo = {
   windows?: { versie: string; installer: string; bestanden: string[]; op: string } | null
 }
 
-export async function leesRelease(admin: Db): Promise<ReleaseInfo> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', INSTELLING).maybeSingle()
+/** `streng`: lukt het lezen niet, dan een fout. Zonder antwoord weten we niet of er een minimumversie geldt. */
+export async function leesRelease(admin: Db, streng = false): Promise<ReleaseInfo> {
+  const { data, error } = await admin.from('app_settings').select('value').eq('key', INSTELLING).maybeSingle()
+  if (error && streng) throw new RemoteFout('Even niet bereikbaar. Probeer opnieuw.', 503, 'tijdelijk')
   const v = ((data as { value?: unknown } | null)?.value ?? {}) as Partial<ReleaseInfo>
   return {
     nieuwste: isVersie(v.nieuwste) ? v.nieuwste : null,
@@ -237,8 +239,9 @@ export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex'
 
 export async function maakKoppelcode(admin: Db, ik: Ik): Promise<{ code: string; leesbaar: string; id: string; verloopt_op: string; link: string }> {
   const nu = new Date()
-  const { count } = await admin.from('remote_koppelcodes').select('code_hash', { count: 'exact', head: true })
+  const { count, error: telFout } = await admin.from('remote_koppelcodes').select('code_hash', { count: 'exact', head: true })
     .eq('eigenaar_id', ik.id).is('gebruikt_op', null).gt('verloopt_op', nu.toISOString())
+  if (telFout) throw new RemoteFout('Kon geen code maken. Probeer opnieuw.', 503, 'tijdelijk')
   if ((count ?? 0) >= MAX_ACTIEVE_CODES) {
     throw new RemoteFout('Je hebt al 3 codes die nog lopen. Gebruik er een of wacht 10 minuten.', 429, 'te_veel_codes')
   }
@@ -278,6 +281,16 @@ export type KoppelInvoer = {
 
 const apparaatEmail = (id: string) => `remote-${id}@apparaten.nextgenmedia.be`
 const nieuwWachtwoord = () => randomBytes(48).toString('base64url')
+
+/**
+ * Het nieuwe account kon niet aan de laptop gehangen worden: dan doet het niets, en met hetzelfde
+ * adres kan er nooit meer een gemaakt worden. Dus weer weg (met de rij, als die er net bij kwam).
+ */
+async function koppelenMislukt(admin: Db, userId: string, nieuweRij?: string): Promise<never> {
+  await admin.auth.admin.deleteUser(userId).catch(() => null)
+  if (nieuweRij) await admin.from('remote_apparaten').delete().eq('id', nieuweRij)
+  throw new RemoteFout('Koppelen mislukt. Probeer opnieuw.', 500)
+}
 
 export async function koppel(admin: Db, invoer: KoppelInvoer, ip: string | null) {
   const code = normaliseerCode(invoer.code)
@@ -339,9 +352,10 @@ export async function koppel(admin: Db, invoer: KoppelInvoer, ip: string | null)
       if (error || !u.user) throw new RemoteFout('Koppelen mislukt. Probeer opnieuw.', 500)
       userId = u.user.id
     }
-    await admin.from('remote_apparaten').update({
+    const { error: koppelFout } = await admin.from('remote_apparaten').update({
       apparaat_user_id: userId, naam, platform, os_versie: osVersie, agent_versie: agentVersie, schermen, gekoppeld_op: new Date().toISOString(),
     }).eq('id', apparaatId)
+    if (koppelFout && userId !== b.apparaat_user_id) await koppelenMislukt(admin, userId)
   } else {
     const { data: nieuw, error } = await admin.from('remote_apparaten').insert({
       eigenaar_id: c.eigenaar_id, machine_hash: machine, naam, platform, os_versie: osVersie, agent_versie: agentVersie, schermen,
@@ -359,7 +373,8 @@ export async function koppel(admin: Db, invoer: KoppelInvoer, ip: string | null)
       await admin.from('remote_apparaten').delete().eq('id', apparaatId)
       throw new RemoteFout('Koppelen mislukt. Probeer opnieuw.', 500)
     }
-    await admin.from('remote_apparaten').update({ apparaat_user_id: u.user.id }).eq('id', apparaatId)
+    const { error: koppelFout } = await admin.from('remote_apparaten').update({ apparaat_user_id: u.user.id }).eq('id', apparaatId)
+    if (koppelFout) await koppelenMislukt(admin, u.user.id, apparaatId)
   }
   await admin.from('remote_koppelcodes').update({ apparaat_id: apparaatId }).eq('code_hash', hash)
 
@@ -482,7 +497,7 @@ export async function startSessie(admin: Db, ik: Ik, apparaatId: string, ip: str
     const { data: t } = await admin.from('remote_toegang').select('apparaat_id').eq('apparaat_id', a.id).eq('gebruiker_id', ik.id).maybeSingle()
     if (!t) throw new RemoteFout('Je hebt geen toegang tot deze laptop.', 403, 'geen_toegang')
   }
-  const release = await leesRelease(admin)
+  const release = await leesRelease(admin, true)
   const status = laptopStatus(
     { laatst_gezien: a.laatst_gezien, remote_aan: a.remote_aan, vergrendeld: a.vergrendeld, rechten: a.rechten as ApparaatKaart['rechten'], agent_versie: a.agent_versie },
     { minimumVersie: release.minimum },
@@ -538,9 +553,11 @@ export async function stopSessie(admin: Db, ik: Ik, sessieId: string, reden: unk
   }
   const r: EindeReden = eigenaar ? 'gestopt_eigenaar' : (typeof reden === 'string' && STOP_REDENEN.has(reden as EindeReden) ? reden as EindeReden : 'gestopt_gsm')
   if (s.status === 'aangevraagd' || s.status === 'verbonden') {
-    await admin.from('remote_sessies').update({ status: s.status === 'aangevraagd' ? 'mislukt' : 'beeindigd', beeindigd_op: new Date().toISOString(), einde_reden: r })
+    const { error } = await admin.from('remote_sessies').update({ status: s.status === 'aangevraagd' ? 'mislukt' : 'beeindigd', beeindigd_op: new Date().toISOString(), einde_reden: r })
       .eq('id', s.id).in('status', ['aangevraagd', 'verbonden'])
+    // Het bericht vertrekt altijd, maar enkel met de rij erbij stopt ze zeker: de laptop kijkt ze daar na.
     await zendStop(s.apparaat_id, s, r)
+    if (error) throw new RemoteFout('Stoppen lukte niet. Probeer opnieuw.', 503, 'tijdelijk')
     const duur = s.verbonden_op ? Date.now() - Date.parse(s.verbonden_op) : 0
     await logAudit({
       action: 'remote.sessie_stop', entityType: 'remote_sessie', entityId: s.id,
@@ -578,7 +595,8 @@ export async function hernoem(admin: Db, ik: Ik, id: string, naam: unknown) {
   const a = await eigenApparaat(admin, ik, id)
   const n = opschonenNaam(naam)
   if (!n) throw new RemoteFout('Geef een naam', 400)
-  await admin.from('remote_apparaten').update({ naam: n }).eq('id', a.id)
+  const { error } = await admin.from('remote_apparaten').update({ naam: n }).eq('id', a.id)
+  if (error) throw new RemoteFout('Bewaren lukte niet. Probeer opnieuw.', 503, 'tijdelijk')
   return { ok: true, naam: n }
 }
 
@@ -630,14 +648,17 @@ export async function zetToegang(admin: Db, ik: Ik, id: string, gebruikerId: unk
   const a = await eigenApparaat(admin, ik, id)
   if (typeof gebruikerId !== 'string' || !/^[0-9a-f-]{36}$/i.test(gebruikerId)) throw new RemoteFout('Kies een teamlid', 400)
   if (gebruikerId === ik.id) throw new RemoteFout('Je hebt zelf al toegang', 400)
+  let gestopt = true
   if (actie === 'geef') {
     const team = await teamLeden(admin)
     if (!team.some((t) => t.id === gebruikerId)) throw new RemoteFout('Enkel teamleden met Remote control', 400)
-    await admin.from('remote_toegang').upsert({ apparaat_id: a.id, gebruiker_id: gebruikerId, toegekend_door: ik.id }, { onConflict: 'apparaat_id,gebruiker_id' })
+    const { error } = await admin.from('remote_toegang').upsert({ apparaat_id: a.id, gebruiker_id: gebruikerId, toegekend_door: ik.id }, { onConflict: 'apparaat_id,gebruiker_id' })
+    if (error) throw new RemoteFout('Toegang geven lukte niet. Probeer opnieuw.', 503, 'tijdelijk')
   } else if (actie === 'neem') {
-    await admin.from('remote_toegang').delete().eq('apparaat_id', a.id).eq('gebruiker_id', gebruikerId)
+    const { error } = await admin.from('remote_toegang').delete().eq('apparaat_id', a.id).eq('gebruiker_id', gebruikerId)
+    if (error) throw new RemoteFout('Toegang intrekken lukte niet. Probeer opnieuw.', 503, 'tijdelijk')
     // Loopt er een sessie van die persoon, dan stopt ze.
-    await stopSessiesVan(admin, gebruikerId, a.id)
+    gestopt = await stopSessiesVan(admin, gebruikerId, a.id)
   } else {
     throw new RemoteFout('Onbekende actie', 400)
   }
@@ -647,6 +668,7 @@ export async function zetToegang(admin: Db, ik: Ik, id: string, gebruikerId: unk
     summary: `${actie === 'geef' ? 'Toegang gegeven aan' : 'Toegang ingetrokken voor'} ${namen[gebruikerId]} op ${a.naam}`,
     actorUserId: ik.id, actorEmail: ik.email, metadata: { gebruiker_id: gebruikerId }, ip,
   })
+  if (!gestopt) throw new RemoteFout('De toegang is weg, maar een lopende sessie stoppen lukte niet. Klik nog eens.', 503, 'tijdelijk')
   return { ok: true }
 }
 

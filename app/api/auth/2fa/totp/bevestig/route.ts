@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
 import { bevestigHerSetup, bevestigSetup } from '@/lib/twofa/kern'
-import { markeerSessie, trekAndereSessiesIn } from '@/lib/twofa/server'
-import { csrfFout, eigenAccount, logSecurity } from '@/lib/twofa/route'
+import { markeerSessie } from '@/lib/twofa/server'
+import { anderenUitloggen, csrfFout, eigenAccount, logSecurity } from '@/lib/twofa/route'
 import { stuurBeveiligingsmelding } from '@/lib/twofa/meldingen'
 
 export const dynamic = 'force-dynamic'
@@ -30,11 +30,12 @@ export async function POST(req: NextRequest) {
     // Deze sessie heeft net een geldige app-code getoond: de tweede stap is voltooid
     // (ook als dit het koppelen tijdens het inloggen was).
     if (g.sessie.sessionId) await markeerSessie(g.sessie.user.id, g.sessie.sessionId, 'totp')
-    await trekAndereSessiesIn(g.sessie)
+    const waarschuwing = await anderenUitloggen(g.sessie)
     if (opnieuw) logSecurity(req, g.sessie, g.rol, 'auth.2fa.totp_opnieuw', 'Authenticator-app opnieuw ingesteld (vorige app en herstelcodes ongeldig)')
     else logSecurity(req, g.sessie, g.rol, 'auth.2fa.totp_geactiveerd', 'Tweestapsverificatie met een authenticator-app ingeschakeld')
     if (g.rol === 'klant') void stuurBeveiligingsmelding(g.sessie.user.email, opnieuw ? 'opnieuw' : 'aangezet')
-    return NextResponse.json({ ok: true, herstelcodes: r.herstelcodes }, { headers: { 'Cache-Control': 'no-store' } })
+    // Bij een eerste app vraagt elk ander toestel vanzelf een code; enkel na een nieuwe telefoon bleef het vorige nog ingelogd.
+    return NextResponse.json({ ok: true, herstelcodes: r.herstelcodes, waarschuwing: opnieuw ? waarschuwing : undefined }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
