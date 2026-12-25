@@ -233,7 +233,8 @@ export async function brandingKoppeling(admin: Admin, clientId: string, b: Recor
 
 // ── Het traject in beeld ────────────────────────────────────────────────────
 
-export type TrajectFactuur = { id: string; titel: string; bedrag: number; status: string; wacht_op: WachtOp | null; betaald: boolean; betaald_op: string | null; datum: string | null; moment: BrandingMoment | null }
+/** `factuur_id` = de factuur waarop dit deel staat: samen op een andere factuur gezet, dan is dat de hoofdfactuur. */
+export type TrajectFactuur = { id: string; factuur_id: string; titel: string; bedrag: number; status: string; wacht_op: WachtOp | null; betaald: boolean; betaald_op: string | null; datum: string | null; moment: BrandingMoment | null }
 export type BrandingTraject = {
   offerte: { id: string; nummer: string | null; titel: string; clientId: string; klant: string | null; aanvaardOp: string }
   pakket: { key: BrandingKey; naam: string; revisies: number; doorlooptijd: string; weken_tot: number }
@@ -255,18 +256,24 @@ export async function laadTraject(admin: Admin, offerteId: string): Promise<Bran
   if (!p) return null
   const pk = b.pakketten.find((x) => x.key === p.key)
   const [{ data: fs }, { data: ops }, { data: inz }, { data: links }, { data: klant }] = await Promise.all([
-    admin.from('invoices').select('id, description, amount_excl, status, wacht_op, betaalstatus, betaald_op, betaald_bedrag, amount_incl, invoice_date, voorstel_sleutel').like('voorstel_sleutel', `branding:${o.id}:%`).order('voorstel_sleutel'),
+    admin.from('invoices').select('id, description, amount_excl, status, wacht_op, betaalstatus, betaald_op, betaald_bedrag, amount_incl, invoice_date, voorstel_sleutel, gebundeld_in').like('voorstel_sleutel', `branding:${o.id}:%`).order('voorstel_sleutel'),
     admin.from('opleveringen').select('id, titel, branding_fase').eq('branding_offerte_id', o.id),
     admin.from('formulier_inzendingen').select('created_at, formulier_id, formulieren(titel, doel)').eq('client_id', o.client_id).order('created_at', { ascending: false }).limit(50),
     admin.from('formulier_links').select('formulier_id, formulieren(titel, doel)').eq('client_id', o.client_id).limit(50),
     admin.from('clients').select('company_name').eq('id', o.client_id).maybeSingle(),
   ])
-  const facturen: TrajectFactuur[] = ((fs ?? []) as Record<string, unknown>[]).map((f) => {
-    const incl = Number(f.amount_incl) || 0
-    const betaald = f.betaalstatus === 'betaald' || (incl > 0 && (Number(f.betaald_bedrag) || 0) >= incl - 0.005)
+  const delen = (fs ?? []) as Record<string, unknown>[]
+  // Samen op een andere factuur gezet: dan zegt die hoofdfactuur of het deel verstuurd en betaald is.
+  const samen = delen.map((f) => f.gebundeld_in).filter(Boolean)
+  const { data: hs } = samen.length ? await admin.from('invoices').select('id, status, betaalstatus, betaald_op, betaald_bedrag, amount_incl, invoice_date').in('id', samen) : { data: [] }
+  const hoofden = (hs ?? []) as Record<string, unknown>[]
+  const facturen: TrajectFactuur[] = delen.map((f) => {
+    const hoofd = hoofden.find((h) => h.id === f.gebundeld_in) ?? f
+    const incl = Number(hoofd.amount_incl) || 0
+    const betaald = hoofd.betaalstatus === 'betaald' || (incl > 0 && (Number(hoofd.betaald_bedrag) || 0) >= incl - 0.005)
     return {
-      id: String(f.id), titel: String(f.description ?? ''), bedrag: Number(f.amount_excl) || 0, status: String(f.status), wacht_op: (f.wacht_op as WachtOp | null) ?? null,
-      betaald, betaald_op: betaald ? (f.betaald_op ? String(f.betaald_op).slice(0, 10) : null) : null, datum: f.invoice_date ? String(f.invoice_date).slice(0, 10) : null,
+      id: String(f.id), factuur_id: String(hoofd.id), titel: String(f.description ?? ''), bedrag: Number(f.amount_excl) || 0, status: String(hoofd.status), wacht_op: (f.wacht_op as WachtOp | null) ?? null,
+      betaald, betaald_op: betaald ? (hoofd.betaald_op ? String(hoofd.betaald_op).slice(0, 10) : null) : null, datum: hoofd.invoice_date ? String(hoofd.invoice_date).slice(0, 10) : null,
       moment: momentVanSleutel(f.voorstel_sleutel as string | null),
     }
   }).filter((f) => !['geannuleerd', 'gecrediteerd'].includes(f.status))
