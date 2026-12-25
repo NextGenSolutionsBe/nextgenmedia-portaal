@@ -11,6 +11,8 @@ import { sessieStatus, sessieIdUitToken, tweedeStapActie, klantStapActie, type S
 // draait. Zie de toelichting in lib/supabase/admin-client.ts.
 import { createAdminSupabaseClient } from '@/lib/supabase/admin-client'
 import { leesMetReserve, Drukmeter, KorteCache, type Lezing, type DbAntwoord } from '@/lib/supabase/lezing-reserve'
+import { ilikeExact } from '@/lib/ilike'
+import { enigeOpEmail, magOpEmailKoppelen } from '@/lib/personeel/koppel-regels'
 
 // Rol/rechten worden via de service-role client gelezen (bypasst RLS). Reden:
 // user_roles heeft een RESTRICTIVE admin-only policy, waardoor een niet-admin
@@ -533,8 +535,8 @@ export async function updateSession(request: NextRequest) {
   }
 
   // Interne accounts (admin + werknemer): tweestapsverificatie verplicht, ook
-  // in het Kantoor. Klanten en partners loggen gewoon met wachtwoord in.
-  if ((role === 'admin' || role === 'employee') && (path.startsWith('/admin') || path.startsWith('/kantoor') || path.startsWith('/remote/'))) {
+  // in het Kantoor en in Mijn werk (/team). Klanten en partners loggen gewoon met wachtwoord in.
+  if ((role === 'admin' || role === 'employee') && (path.startsWith('/admin') || path.startsWith('/kantoor') || path.startsWith('/remote/') || path.startsWith('/team'))) {
     const stap = await leesTweedeStap(db)
     if (!stap.ok) return databankOnbereikbaar(path, '2fa')
     const status = sessieStatus(stap.data, user.id, Date.now())
@@ -590,18 +592,20 @@ export async function updateSession(request: NextRequest) {
    * e-mailadres staan; de pagina legt die dan zelf (lib/personeel/server.ts).
    */
   if (path.startsWith('/team')) {
+    // Als werknemer op non-actief gezet of vertrokken: dan ook geen Mijn werk meer.
+    if (staff && staff.active === false) return NextResponse.redirect(new URL('/login?reden=geen_toegang', request.url))
     const lidLezing = await lees<{ actief?: boolean; account_status?: string }>(() =>
       db.from('personeel').select('actief, account_status').eq('auth_user_id', user.id).limit(1).maybeSingle(),
     )
     if (!lidLezing.ok) return databankOnbereikbaar(path, 'lid')
     let lid = lidLezing.data
     const mail = user.email
-    if (!lid && mail) {
-      const opEmail = await lees<{ actief?: boolean; account_status?: string }>(() =>
-        db.from('personeel').select('actief, account_status').ilike('email', mail).is('auth_user_id', null).limit(1).maybeSingle(),
+    if (!lid && mail && magOpEmailKoppelen(role)) {
+      const opEmail = await lees<{ email?: string | null; actief?: boolean; account_status?: string }[]>(() =>
+        db.from('personeel').select('email, actief, account_status').ilike('email', ilikeExact(mail)).is('auth_user_id', null).limit(20),
       )
       if (!opEmail.ok) return databankOnbereikbaar(path, 'lid')
-      lid = opEmail.data
+      lid = enigeOpEmail(opEmail.data, mail)
     }
     if (lid && lid.actief !== false && lid.account_status !== 'geblokkeerd') return doorgeven()
     return NextResponse.redirect(new URL('/login?reden=geen_toegang', request.url))

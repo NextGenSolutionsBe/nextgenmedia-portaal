@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
-import { eisFinancieel, laadTarieven, audit } from '@/lib/personeel/server'
+import { eisFinancieel, laadTarievenStrikt, voegTariefToe, verwijderTarief, audit } from '@/lib/personeel/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { controleerTarief, planTariefwijziging, normaliseerTarief, isKostSoort, type KostLijn } from '@/lib/personeel/kost'
 import { tekst, dagOf, getal, isUuid } from '@/lib/personeel/invoer'
@@ -28,12 +28,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
     const fout = controleerTarief(kandidaat)
     if (fout) return NextResponse.json({ error: fout }, { status: 400 })
-    const bestaand = await laadTarieven(g.admin, id)
+    const bestaand = await laadTarievenStrikt(g.admin, id)
     const plan = planTariefwijziging(bestaand, kandidaat.geldig_vanaf)
     if (!plan.ok) return NextResponse.json({ error: plan.fout }, { status: 409 })
-    for (const a of plan.afsluiten) await g.admin.from('personeel_tarieven').update({ geldig_tot: a.geldig_tot }).eq('id', a.id)
-    const { data, error } = await g.admin.from('personeel_tarieven').insert({ personeel_id: id, ...kandidaat, opmerking: tekst(b.opmerking, 500), created_by: g.persoon.email }).select('*').single()
-    if (error) throw new Error(error.message)
+    const data = await voegTariefToe(g.admin, bestaand, plan.afsluiten, { personeel_id: id, ...kandidaat, opmerking: tekst(b.opmerking, 500), created_by: g.persoon.email })
     await audit(g.admin, { personeel_id: id, entiteit: 'tarief', entiteit_id: data.id, actie: 'tarief_toegevoegd', oud: plan.afsluiten.length ? { afgesloten: plan.afsluiten } : null, nieuw: normaliseerTarief(data), actor_email: g.persoon.email, actor_id: g.persoon.userId })
     return NextResponse.json({ ok: true, id: data.id })
   } catch (err) {
@@ -53,14 +51,11 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (!isUuid(id) || !isUuid(tid)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const g = await eisFinancieel(); if (!g.ok) return g.response
     if (!(await magIk('personeel', 'verwijderen'))) return NextResponse.json({ error: 'Je mag tarieven niet verwijderen.' }, { status: 403 })
-    const bestaand = await laadTarieven(g.admin, id)
+    const bestaand = await laadTarievenStrikt(g.admin, id)
     const laatste = bestaand[bestaand.length - 1]
     if (!laatste || laatste.id !== tid) return NextResponse.json({ error: 'Enkel de meest recente tariefversie kan verwijderd worden.' }, { status: 409 })
-    const { count } = await g.admin.from('personeel_sessies').select('id', { count: 'exact', head: true }).eq('tarief_id', tid)
-    if ((count ?? 0) > 0) return NextResponse.json({ error: 'Met dit tarief zijn al goedgekeurde uren berekend. Voeg een nieuwe versie toe in plaats van te verwijderen.' }, { status: 409 })
-    await g.admin.from('personeel_tarieven').delete().eq('id', tid)
-    const vorige = bestaand[bestaand.length - 2]
-    if (vorige) await g.admin.from('personeel_tarieven').update({ geldig_tot: null }).eq('id', vorige.id)
+    const weg = await verwijderTarief(g.admin, laatste.id, bestaand[bestaand.length - 2]?.id ?? null)
+    if (weg === 'in_gebruik') return NextResponse.json({ error: 'Met dit tarief zijn al goedgekeurde uren berekend. Voeg een nieuwe versie toe in plaats van te verwijderen.' }, { status: 409 })
     await audit(g.admin, { personeel_id: id, entiteit: 'tarief', entiteit_id: tid, actie: 'tarief_verwijderd', oud: laatste, actor_email: g.persoon.email, actor_id: g.persoon.userId })
     return NextResponse.json({ ok: true })
   } catch (err) {

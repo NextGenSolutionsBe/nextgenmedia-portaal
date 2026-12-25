@@ -1,7 +1,8 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { gewerkteMinuten, type Pauze } from '@/lib/personeel/tijd'
-import { BAN_DUUR } from '@/lib/instellingen/medewerkers'
+import { alleRijen } from '@/lib/alle-rijen'
+import { blokkeerLogin } from './login-server'
 import {
   START_SJABLONEN, naarSjabloon, stappenErbij, studentStand, inJaar, controleerProfiel, offboardingPunten,
   type RolSjabloon, type OnboardingStap, type Functieprofiel, type StudentStand, type OffboardingStand,
@@ -101,22 +102,22 @@ export async function offboardingVan(admin: Admin, staffId: string): Promise<Off
     dossier ? admin.from('personeel_sessies').select('id', { count: 'exact', head: true }).eq('personeel_id', dossier).eq('status', 'actief').then((r) => (r.count ?? 0) > 0) : Promise.resolve(false),
   ])
   const stand: OffboardingStand = {
-    login: !!uid && s.active !== false && !geblokkeerd, openTaken: taken.length, openOnboarding: onboarding.filter((x) => !x.gedaan_op).length,
+    // Enkel de blokkering zelf telt: op non-actief zonder blokkering kan iemand nog aanmelden.
+    login: !!uid && !geblokkeerd, openTaken: taken.length, openOnboarding: onboarding.filter((x) => !x.gedaan_op).length,
     icalLinks: ical, lopendeSessie: sessie, eindDatum: s.eind_datum ?? null,
   }
   return { stand, punten: offboardingPunten(stand), op: s.offboarding_op ?? null, door: s.offboarding_door ?? null, notitie: s.offboarding_notitie ?? null, taken: taken.slice(0, 30) }
 }
 
 async function openTakenVan(admin: Admin, persoonId: string): Promise<{ id: string; titel: string }[]> {
-  const { data: t } = await admin.from('ag_toegewezen').select('item_id').eq('persoon_id', persoonId).limit(2000)
-  const ids = ((t ?? []) as { item_id: string }[]).map((x) => x.item_id)
-  const uit: { id: string; titel: string }[] = []
-  for (let i = 0; i < ids.length; i += 200) {
-    const { data } = await admin.from('ag_items').select('id, titel').in('id', ids.slice(i, i + 200)).eq('status', 'open').is('verwijderd_op', null)
-    uit.push(...((data ?? []) as { id: string; titel: string }[]))
-  }
-  return uit
+  // Rechtstreeks de open taken: eerst alle toewijzingen ophalen mist taken bij wie er meer dan 1000 heeft.
+  const rijen = await alleRijen<{ id: string; titel: string }>((van, tot) => admin.from('ag_items').select('id, titel, ag_toegewezen!inner(persoon_id)')
+    .eq('ag_toegewezen.persoon_id', persoonId).eq('status', 'open').is('verwijderd_op', null).order('id').range(van, tot))
+  return rijen.map((r) => ({ id: r.id, titel: r.titel }))
 }
+
+/** Staat in de lijst van wat er gebeurde als Supabase de blokkering weigerde (het account staat dan wel op non-actief). */
+export const BLOKKEREN_MISLUKT = 'LOGIN BLOKKEREN MISLUKT, probeer opnieuw'
 
 /**
  * Iemand laten vertrekken: einddatum, login blokkeren, agenda-abonnementen intrekken.
@@ -134,8 +135,9 @@ export async function offboarden(admin: Admin, staffId: string, o: { eind_datum:
   if (error) throw new Error(error.message)
   if (o.eind_datum) gedaan.push(`einddatum ${o.eind_datum}`)
   if (o.blokkeren && s.auth_user_id) {
-    await admin.auth.admin.updateUserById(s.auth_user_id, { ban_duration: BAN_DUUR }).catch(() => {})
-    gedaan.push('login geblokkeerd')
+    const banFout = await blokkeerLogin(admin, s.auth_user_id)
+    if (banFout) console.error('[offboarding] blokkeren', banFout)
+    gedaan.push(banFout ? BLOKKEREN_MISLUKT : 'login geblokkeerd')
   }
   if (o.icalIntrekken && s.auth_user_id) {
     const { data: p } = await admin.from('ag_personen').select('id').eq('user_id', s.auth_user_id).maybeSingle()

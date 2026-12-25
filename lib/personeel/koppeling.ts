@@ -1,5 +1,7 @@
 import 'server-only'
 import type { Admin } from './server'
+import { ilikeExact } from '@/lib/ilike'
+import { enigeOpEmail } from './koppel-regels'
 
 /**
  * Werknemers (interne logins met modulerechten) en Personeel (dossiers, uren,
@@ -17,7 +19,8 @@ export async function dossierVoorWerknemer(admin: Admin, s: Staff, door: string 
   if (gekoppeld) return { id: gekoppeld.id, nieuw: false }
   const email = (s.email ?? '').toLowerCase() || null
   if (email) {
-    const { data: opEmail } = await admin.from('personeel').select('id, auth_user_id').ilike('email', email).maybeSingle()
+    const { data: rijen } = await admin.from('personeel').select('id, auth_user_id, email').ilike('email', ilikeExact(email)).limit(20)
+    const opEmail = enigeOpEmail(rijen as { id: string; auth_user_id: string | null; email: string | null }[] | null, email)
     if (opEmail && !opEmail.auth_user_id) {
       await admin.from('personeel').update({ auth_user_id: s.auth_user_id, account_status: 'actief', updated_at: new Date().toISOString() }).eq('id', opEmail.id)
       return { id: opEmail.id, nieuw: false }
@@ -44,7 +47,8 @@ export async function internAccount(admin: Admin, p: { auth_user_id: string | nu
     if (r.data) return { gekoppeld: r.data, kandidaat: null }
   }
   if (!p.auth_user_id && p.email) {
-    const { data } = await admin.from('staff_members').select(kol).ilike('email', p.email).is('verwijderd_at', null).maybeSingle()
+    const { data: rijen } = await admin.from('staff_members').select(kol).ilike('email', ilikeExact(p.email)).is('verwijderd_at', null).limit(20)
+    const data = enigeOpEmail(rijen as Staff[] | null, p.email)
     if (data?.auth_user_id) return { gekoppeld: null, kandidaat: data }
   }
   return { gekoppeld: null, kandidaat: null }

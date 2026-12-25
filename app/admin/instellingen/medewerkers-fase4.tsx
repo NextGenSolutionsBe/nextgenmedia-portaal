@@ -251,8 +251,9 @@ export function OffboardingVenster({ m, onSluit, onKlaar }: { m: Medewerker; onS
   const bewaar = async () => {
     setBezig(true)
     try {
-      const j = await json<Offboarding & { gedaan: string[] }>(await fetch(`${API}/${m.id}/offboarding`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ eind_datum: eind || null, notitie, blokkeren, ical_intrekken: ical }) }))
-      toast.success(j.gedaan.length ? `Vastgelegd: ${j.gedaan.join(', ')}.` : 'Notitie bewaard.')
+      const j = await json<Offboarding & { gedaan: string[]; mislukt?: boolean }>(await fetch(`${API}/${m.id}/offboarding`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ eind_datum: eind || null, notitie, blokkeren, ical_intrekken: ical }) }))
+      if (j.mislukt) toast.error(`Vastgelegd: ${j.gedaan.join(', ')}.`, { duration: 15000 })
+      else toast.success(j.gedaan.length ? `Vastgelegd: ${j.gedaan.join(', ')}.` : 'Notitie bewaard.')
       onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }

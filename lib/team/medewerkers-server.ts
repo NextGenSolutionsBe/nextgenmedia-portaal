@@ -42,6 +42,16 @@ async function veilig<T>(p: PromiseLike<{ data: unknown; error: { message?: stri
   try { const r = await p; return r.error ? [] : ((r.data ?? []) as T[]) } catch { return [] }
 }
 
+/**
+ * Een beslissing paste niets aan. Staat de gewenste stand er al, dan was het dezelfde klik
+ * (twee klikken = één beslissing); anders was iemand voor en zeggen we dat.
+ */
+async function alBeslist(admin: Admin, tabel: 'nakijk_aanvragen' | 'personeel_afwezigheid', id: string, gewenst: string): Promise<string> {
+  const { data } = await admin.from(tabel).select('status').eq('id', id).maybeSingle()
+  if ((data as { status?: string } | null)?.status === gewenst) return gewenst
+  throw new MedewerkerFout('Deze aanvraag is intussen gewijzigd.', 409)
+}
+
 // ── Wie is wie ──────────────────────────────────────────────────────────────
 
 export type Vennoot = { user_id: string; persoon_id: string; naam: string; email: string | null }
@@ -136,13 +146,14 @@ export async function controleVoor(userId: string, c: Controle): Promise<Control
   } catch { return null }
 }
 
-/** Een medewerker zet iets ter controle. Twee klikken = één aanvraag. */
-export async function vraagControle(admin: Admin, ik: Ik, b: Record<string, unknown>): Promise<{ id: string }> {
-  if (!isNakijkSoort(b.soort)) throw new MedewerkerFout('Onbekend soort werk.')
-  const ref = String(b.ref ?? '').trim().slice(0, 200)
-  const titel = String(b.titel ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
-  const href = typeof b.href === 'string' && b.href.startsWith('/admin/') ? b.href.slice(0, 300) : null
-  if (!ref || !titel) throw new MedewerkerFout('Wat moet nagekeken worden?')
+/**
+ * Een medewerker zet iets ter controle. Twee klikken = één aanvraag. Het werk komt van
+ * controleUitRef (lib/team/nakijken-server.ts), nooit rechtstreeks uit de browser.
+ */
+export async function vraagControle(admin: Admin, ik: Ik, b: Controle | null): Promise<{ id: string }> {
+  if (!b) throw new MedewerkerFout('Wat moet nagekeken worden?')
+  const { ref, href } = b
+  const titel = b.titel.replace(/\s+/g, ' ').trim().slice(0, 200)
   const { data: al } = await admin.from('nakijk_aanvragen').select('id').eq('soort', b.soort).eq('ref', ref).eq('status', 'wacht').maybeSingle()
   if (al) return { id: (al as { id: string }).id }
   const { data, error } = await admin.from('nakijk_aanvragen').insert({ soort: b.soort, ref, titel, href, aanvrager_user_id: ik.userId, aanvrager_naam: ik.naam }).select('id').single()
@@ -175,7 +186,9 @@ export async function beoordeel(admin: Admin, ik: Ik, b: Record<string, unknown>
   const opmerking = String(b.opmerking ?? '').trim().slice(0, 1000) || null
   if (!goed && !opmerking) throw new MedewerkerFout('Zeg wat er nog moet gebeuren.')
   const status = goed ? 'goedgekeurd' : 'teruggestuurd'
-  await admin.from('nakijk_aanvragen').update({ status, beoordeeld_door: ik.naam, beoordeeld_door_user_id: ik.userId, beoordeeld_op: nu(), opmerking, updated_at: nu() }).eq('id', a.id).eq('status', 'wacht')
+  const { data: bij, error } = await admin.from('nakijk_aanvragen').update({ status, beoordeeld_door: ik.naam, beoordeeld_door_user_id: ik.userId, beoordeeld_op: nu(), opmerking, updated_at: nu() }).eq('id', a.id).eq('status', 'wacht').select('id')
+  if (error) throw new Error(error.message)
+  if (!bij?.length) return { status: await alBeslist(admin, 'nakijk_aanvragen', a.id, status) }
   await logAudit({ action: `nakijken.${status}`, entityType: 'nakijk_aanvraag', entityId: a.id, summary: `${nakijkSoort(soort).label} van ${a.aanvrager_naam ?? 'een medewerker'} ${goed ? 'goedgekeurd' : 'teruggestuurd'}: ${a.titel}`, actorUserId: ik.userId, actorEmail: ik.email })
   return { status }
 }
@@ -230,7 +243,10 @@ export async function trekVerlofIn(admin: Admin, lid: { id: string }, id: unknow
   const r = data as { status: string; van: string; soort: string } | null
   if (!r || r.soort !== 'verlof') throw new MedewerkerFout('Deze aanvraag bestaat niet (meer).', 404)
   if (!(r.status === 'aangevraagd' || (r.status === 'goedgekeurd' && r.van > vandaag()))) throw new MedewerkerFout('Dit verlof is al begonnen of beslist.')
-  await admin.from('personeel_afwezigheid').update({ status: 'ingetrokken', updated_at: nu() }).eq('id', id)
+  // Enkel als er intussen niets beslist is.
+  const { data: bij, error } = await admin.from('personeel_afwezigheid').update({ status: 'ingetrokken', updated_at: nu() }).eq('id', id).eq('status', r.status).select('id')
+  if (error) throw new Error(error.message)
+  if (!bij?.length) await alBeslist(admin, 'personeel_afwezigheid', id, 'ingetrokken')
 }
 
 
@@ -247,7 +263,9 @@ export async function beslisVerlof(admin: Admin, ik: Ik, b: Record<string, unkno
   const goed = b.goedkeuren === true
   const status = goed ? 'goedgekeurd' : 'afgekeurd'
   const opmerking = String(b.opmerking ?? '').trim().slice(0, 1000) || null
-  await admin.from('personeel_afwezigheid').update({ status, beslist_door: ik.naam, beslist_door_user_id: ik.userId, beslist_op: nu(), opmerking, updated_at: nu() }).eq('id', r.id).eq('status', 'aangevraagd')
+  const { data: bij, error } = await admin.from('personeel_afwezigheid').update({ status, beslist_door: ik.naam, beslist_door_user_id: ik.userId, beslist_op: nu(), opmerking, updated_at: nu() }).eq('id', r.id).eq('status', 'aangevraagd').select('id')
+  if (error) throw new Error(error.message)
+  if (!bij?.length) return { status: await alBeslist(admin, 'personeel_afwezigheid', r.id, status) }
   const wanneer = r.van === r.tot ? dagNl(r.van) : `${dagNl(r.van)} tot ${dagNl(r.tot)}`
   // Een melding in Mijn werk (in de app, geen klantmail).
   try {

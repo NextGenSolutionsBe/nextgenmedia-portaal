@@ -141,7 +141,7 @@ function Afwezigheid({ d, id, bezig, doe }: { d: Data; id: string; bezig: string
             <label className="block"><span className="text-xs text-gray-600">Van</span><input type="date" className="input-base" value={ziek.van} onChange={(e) => setZiek({ ...ziek, van: e.target.value, tot: ziek.tot < e.target.value ? e.target.value : ziek.tot })} /></label>
             <label className="block"><span className="text-xs text-gray-600">Tot en met</span><input type="date" className="input-base" value={ziek.tot} min={ziek.van} onChange={(e) => setZiek({ ...ziek, tot: e.target.value })} /></label>
           </div>
-          <input className="input-base" value={ziek.notitie} onChange={(e) => setZiek({ ...ziek, notitie: e.target.value })} placeholder="Notitie (optioneel)" aria-label="Notitie" />
+          <input className="input-base" value={ziek.notitie} onChange={(e) => setZiek({ ...ziek, notitie: e.target.value })} placeholder="Notitie (optioneel, de medewerker ziet dit)" aria-label="Notitie, de medewerker ziet dit" />
           <div className="flex justify-end gap-2"><button type="button" onClick={() => setOpen(false)} className="btn-secondary text-sm">Annuleren</button><button type="button" disabled={!!bezig || !ziek.van || ziek.tot < ziek.van} onClick={async () => { await doe('ziek', { actie: 'ziekte', personeel: id, ...ziek }, 'Ziekte gezet.'); setOpen(false) }} className="btn-primary text-sm">Bewaren</button></div>
         </div>
       )}

@@ -5,6 +5,7 @@ import { sendEmail, baseUrl } from '@/lib/email'
 import { eisPersoneel, audit } from '@/lib/personeel/server'
 import { isUuid, tekst } from '@/lib/personeel/invoer'
 import { internAccount } from '@/lib/personeel/koppeling'
+import { ilikeExact, zelfdeTekst } from '@/lib/ilike'
 
 export const dynamic = 'force-dynamic'
 
@@ -48,10 +49,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const email = (tekst(b.email, 200) ?? p.email ?? '').toLowerCase()
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return NextResponse.json({ error: 'Vul eerst een geldig e-mailadres in.' }, { status: 400 })
       // Een login die al voor iets anders dient (admin, interne medewerker, klant) koppelen we niet.
-      const [{ data: staff }, { data: ander }] = await Promise.all([
-        admin.from('staff_members').select('id').ilike('email', email).maybeSingle(),
-        admin.from('personeel').select('id').ilike('email', email).neq('id', id).maybeSingle(),
+      const [{ data: staffRijen }, { data: andereRijen }] = await Promise.all([
+        admin.from('staff_members').select('id, email').ilike('email', ilikeExact(email)).limit(20),
+        admin.from('personeel').select('id, email').ilike('email', ilikeExact(email)).neq('id', id).limit(20),
       ])
+      const zelfdeAdres = (r: { email?: string | null }) => zelfdeTekst(r.email, email)
+      const staff = (staffRijen ?? []).some(zelfdeAdres), ander = (andereRijen ?? []).some(zelfdeAdres)
       if (staff) return NextResponse.json({ error: 'Dit e-mailadres is al een interne login (Werknemers). Gebruik een ander adres.' }, { status: 409 })
       if (ander) return NextResponse.json({ error: 'Dit e-mailadres hoort al bij een ander personeelsdossier.' }, { status: 409 })
       const { data: created, error } = await admin.auth.admin.createUser({
