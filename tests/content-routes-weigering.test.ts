@@ -120,7 +120,8 @@ test('Vinkje weghalen en vakjes invullen: niet gelukt is een fout, geen "ok"', a
   rijen('cp_maand_reeksen').push({ client_id: K1, maand: '2026-12', reeks: 1, actief: true })
   rijen('client_services').push({ client_id: K1, service_slug: 'social-media', active: true })
   leesStuk('cp_maand_reeksen'); isFout(await doe({ actie: 'batchbord.kopieer', van: '2026-12', naar: '2027-01' }))
-  heel(); leesStuk('client_services'); isFout(await doe({ actie: 'reeks1.voorstel', maand: '2027-01', client_ids: [K1] }))
+  heel(); assert.equal((await doe({ actie: 'batchbord.kopieer', van: '2026-12', naar: '2027-03' })).j.overgenomen, 1)
+  leesStuk('client_services'); isFout(await doe({ actie: 'reeks1.voorstel', maand: '2027-01', client_ids: [K1] }))
   heel(); schrijfStuk('cp_klanten')
   isFout(await doe({ actie: 'reeks1.voorstel', maand: '2027-01', client_ids: [K1] }))
   isFout(await doe({ actie: 'batchbord.zet', client_id: K1, maand: '2027-02', reeks: 1, actief: true }))
@@ -144,6 +145,10 @@ test('Taken klaarzetten: geen taken voor wie niet aangevinkt staat of gepauzeerd
   assert.equal((await zet(K2)).j.taken, 0)
   await zet(K1)
   assert.deepEqual([...new Set(rijen('cp_taken').map((t) => t.reeks))], [1])
+  // Maakte iemand de cyclus net op hetzelfde moment, en is die dan niet te lezen: een fout, geen "0 taken klaargezet".
+  db.tabellen.cp_cycli = []
+  db.weiger = (t) => { if (t === 'cp_cycli') rijen(t).push({ id: C, client_id: K1, maand: '2027-01', status: 'actief', instellingen: {} }); return null }
+  leesStuk('cp_cycli', 2); isFout(await zet(K1))
 })
 
 test('Klanten per maand: niet te lezen is niet "staat er nog niet"', async () => {

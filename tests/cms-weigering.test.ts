@@ -105,8 +105,10 @@ cms('ophalen: een collectie die dicht stond voor de klant gaat niet open, en wat
   assert.equal(rijen('cms_collections')[0].client_editable, false)
   heel()
   rijen('cms_items').push(rij({ framer_item_id: 'f1', slug: 'a', status: 'synced', field_data: { titel: 'Oud' } }))
-  schrijfStuk('cms_items')
-  await assert.rejects(importFramerCms('k1'), /Niet alles is opgehaald \(Nieuws\)/)
+  for (const tabel of ['cms_collections', 'cms_items']) {
+    schrijfStuk(tabel)
+    await assert.rejects(importFramerCms('k1'), /Niet alles is opgehaald \(Nieuws\)/, tabel)
+  }
   heel()
   await importFramerCms('k1')
   assert.deepEqual([rijen('cms_items')[0].field_data.titel, rijen('cms_collections')[0].client_editable], ['Nu op de website', false])

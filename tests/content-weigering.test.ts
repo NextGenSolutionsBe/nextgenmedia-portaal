@@ -51,6 +51,8 @@ test('alles goedkeuren: lukt één maand niet, dan blijft de termijn open en maa
   rijen('content_goedkeuring_deadlines').push({ id: 't1', client_id: 'k1', maanden: ['2027-01', '2027-02'], deadline: '2027-01-05', status: 'open' })
   rijen('social_content_items').push({ id: 'a', client_id: 'k1', status: 'ready_for_review', planned_date: '2027-01-10' }, { id: 'b', client_id: 'k1', status: 'ready_for_review', planned_date: '2027-02-10' })
   let keer = 0
+  schrijfStuk('content_goedkeuring_deadlines')
+  await assert.rejects(keurAllesGoed(admin(), 't1', wie), /timeout/) // en niet "al afgerond"
   schrijfStuk('social_content_items', () => ++keer === 2)
   await assert.rejects(keurAllesGoed(admin(), 't1', wie), /timeout/)
   assert.deepEqual(rijen('social_content_items').map((r) => r.status), ['approved', 'ready_for_review'])
@@ -87,6 +89,19 @@ test('stil akkoord: lukt het goedkeuren bij één klant niet, dan volgt die de v
   assert.deepEqual(rijen('content_goedkeuring_deadlines').map((r) => r.status), ['afgerond', 'afgerond'])
 })
 
+test('stil akkoord op de deadline van de post zelf: één klant die niet lukt, houdt de anderen niet tegen', async () => {
+  for (const k of ['k1', 'k2']) {
+    rijen('clients').push({ id: k, company_name: k, stil_akkoord: true, stil_akkoord_sinds: `${plus(-30)}T08:00:00Z` })
+    rijen('social_content_items').push({ id: `p-${k}`, client_id: k, status: 'ready_for_review', planned_date: plus(20), goedkeuring_deadline: plus(-1), stil_goedgekeurd_op: null })
+  }
+  let keer = 0
+  schrijfStuk('social_content_items', () => ++keer === 1)
+  assert.equal((await stilAkkoordRonde(admin())).goedgekeurd, 1)
+  heel()
+  assert.equal((await stilAkkoordRonde(admin())).goedgekeurd, 1)
+  assert.deepEqual(rijen('social_content_items').map((r) => r.status), ['approved', 'approved'])
+})
+
 test('stil akkoord aanzetten: pas aan als de wachtende posts hun deadline hebben, met de termijn uit de instellingen', async () => {
   rijen('clients').push({ id: 'k1', stil_akkoord: false, stil_akkoord_sinds: null })
   rijen('social_content_items').push({ id: 'a', client_id: 'k1', status: 'ready_for_review', planned_date: '2027-01-10', goedkeuring_deadline: null })
@@ -105,8 +120,10 @@ test('pakket uit een aanvaarde offerte: nooit met de standaardaantallen als de i
   rijen('offertes').push({ id: 'o1', client_id: 'k1', merk: 'nextgenmedia', status: 'geaccepteerd', bron: 'opgemaakt', inhoud: { diensten: ['social_media'], fiches: { social_media: { pakket: 'Klein' } } } })
   rijen('clients').push({ id: 'k1', media_pakket: null }); rijen('client_services').push({ id: 's1', client_id: 'k1', service_slug: 'social-media', config: {} })
   rijen('app_settings').push({ key: 'werking', value: { media: { pakketten: [{ key: 'klein', naam: 'Klein', prijs: 595, posts: 9, reels: 1, stories: 0, community: 125 }] } } })
-  leesStuk('app_settings')
-  await assert.rejects(pakketNaAkkoord(admin(), 'o1'), /timeout/)
+  for (const tabel of ['offertes', 'app_settings']) {
+    leesStuk(tabel)
+    await assert.rejects(pakketNaAkkoord(admin(), 'o1'), /timeout/, tabel)
+  }
   assert.deepEqual([rijen('clients')[0].media_pakket, rijen('client_services')[0].config], [null, {}])
   heel()
   await pakketNaAkkoord(admin(), 'o1')
@@ -131,11 +148,15 @@ const agenda = () => {
 }
 test('contentkalender naar de agenda: niet te lezen is niet "geen mapje voor deze klant"', async () => {
   agenda()
-  for (const tabel of ['ag_mappen', 'ag_lijsten']) {
-    leesStuk(tabel)
-    await assert.rejects(syncContentNaarAgenda(admin(), 'k1'), /timeout/, tabel)
+  for (const [tabel, welke] of [['ag_mappen', 1], ['ag_mappen', 2], ['ag_lijsten', 1]] as const) {
+    leesStuk(tabel, welke)
+    await assert.rejects(syncContentNaarAgenda(admin(), 'k1'), /timeout/, `${tabel} ${welke}`)
   }
   assert.equal(rijen('ag_items').length, 0)
+  // Hapert er niets, dan is het na één ronde klaar: taak, planner en stand.
+  heel()
+  const tel = () => syncContentNaarAgenda(admin(), 'k1').then((r) => r.ok && [r.nieuw, r.bijgewerkt, r.ongewijzigd])
+  assert.deepEqual([await tel(), await tel(), rijen('ag_toegewezen').length], [[1, 0, 0], [0, 0, 1], 1])
 })
 
 test('contentkalender naar de agenda: raakt er niemand op de taak, dan zet de volgende ronde de planner er alsnog op', async () => {
