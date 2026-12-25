@@ -2,6 +2,8 @@ import 'server-only'
 import { createHash, randomBytes } from 'crypto'
 import { datumRegel, leesHandtekening, controleerNaam } from '@/lib/contracten/tegenhandtekening'
 import { baseUrl, sendEmail, sendEmailMetAfzenderTerugval, resendKeyFor, EMAIL_FROM } from '@/lib/email'
+import { logPoging, MAIL_BEZIG } from '@/lib/email-poging'
+import { mailSleutel } from '@/lib/email-verzoek'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { MERK_STIJL } from '@/lib/merk-mail'
@@ -315,9 +317,12 @@ export async function verstuurRapportMail(admin: Admin, dealId: unknown, b: Reco
   const tekst = String(b.body ?? '')
   if (!onderwerp) throw new RapportLinkFout('Het onderwerp is verplicht.')
   const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
+  let mislukt: string | null = null
   if (sleutel) {
     const { data: al } = await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
     if (al?.status === 'sent') return { id: al.id, verstuurd_op: al.created_at, al_verstuurd: true }
+    if (al?.status === 'bezig') throw new RapportLinkFout(MAIL_BEZIG, 409)
+    if (al?.status === 'error') mislukt = al.id
   }
   const w = await werking(admin)
   const merk = b.merk === 'nextgenmedia' ? 'nextgenmedia' as const : 'nextgensolutions' as const
@@ -330,17 +335,16 @@ export async function verstuurRapportMail(admin: Admin, dealId: unknown, b: Reco
   const text = buildEmailText({ bodyText: tekst, ctaText: knop, ctaLink: url, merk, handtekening })
   const htmlLog = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: `${basis()}/rapport/(persoonlijke link)`, merk, handtekening })
   const t = () => new Date().toISOString()
-  let logId: string | null = null
-  try {
-    const { data: rij } = await admin.from('email_messages').insert({
-      to_email: aan, to_client_id: d.client_id, subject: onderwerp, body: tekst, html: htmlLog, from_email: van, kind: 'ngs_rapport', audience: 'extern',
-      related_id: d.id, verzend_sleutel: sleutel, status: 'bezig', sent_by: door.userId, sent_by_email: door.email, updated_at: t(),
-    }).select('id').single()
-    logId = rij?.id ?? null
-  } catch { /* logboek mag het versturen niet tegenhouden */ }
+  const log = await logPoging(admin, mislukt, {
+    to_email: aan, to_client_id: d.client_id, subject: onderwerp, body: tekst, html: htmlLog, from_email: van, kind: 'ngs_rapport', audience: 'extern',
+    related_id: d.id, verzend_sleutel: sleutel, sent_by: door.userId, sent_by_email: door.email, updated_at: t(),
+  })
+  if (log.fout) throw new RapportLinkFout(log.fout, log.status)
+  const logId = log.id
+  // De persoonlijke link is elke keer anders: de sleutel gaat over wat er getypt is, niet over de link.
   const res = await sendEmailMetAfzenderTerugval({
     to: aan, subject: onderwerp, text, html, from: van, apiKey: resendKeyFor(merk),
-    idempotencyKey: sleutel ? `ngs-rapport-${d.id}-${sleutel}` : null,
+    idempotencyKey: mailSleutel(sleutel, [aan, onderwerp, tekst, knop, merk]),
   })
   if (logId) await admin.from('email_messages').update({ status: res.ok ? 'sent' : 'error', error: res.ok ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
   if (!res.ok) throw new RapportLinkFout(res.error || 'Verzenden mislukt')

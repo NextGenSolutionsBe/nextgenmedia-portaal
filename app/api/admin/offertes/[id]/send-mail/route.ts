@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor } from '@/lib/email'
+import { logPoging, MAIL_BEZIG } from '@/lib/email-poging'
+import { mailSleutel } from '@/lib/email-verzoek'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { mailMerkVan, MERK_STIJL } from '@/lib/merk-mail'
@@ -41,6 +43,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!onderwerp) return NextResponse.json({ error: 'Het onderwerp is verplicht.' }, { status: 400 })
     if (/\{\{\s*[a-z_]+\s*\}\}/i.test(`${onderwerp}\n${tekst}`)) return NextResponse.json({ error: 'De mail bevat nog een niet ingevulde code tussen {{ }}.' }, { status: 400 })
     const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
+    let mislukt: string | null = null
     if (sleutel) {
       const { data } = await admin.from('email_messages').select('id, status, created_at, to_email, related_id').eq('verzend_sleutel', sleutel).maybeSingle()
       const al = data as { id: string; status: string; created_at: string; to_email: string | null; related_id: string | null } | null
@@ -52,6 +55,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         }
         return NextResponse.json({ ok: true, id: al.id, al_verstuurd: true, verstuurd_op: al.created_at })
       }
+      if (al?.status === 'bezig') return NextResponse.json({ error: MAIL_BEZIG }, { status: 409 })
+      if (al?.status === 'error') mislukt = al.id
     }
 
     const merk = mailMerkVan(b.merk ?? o.merk)
@@ -65,17 +70,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const t = () => new Date().toISOString()
 
     // 1. Eerst loggen.
-    let logId: string | null = null
-    try {
-      const { data: rij } = await admin.from('email_messages').insert({
-        to_email: aan, to_client_id: o.client_id, subject: onderwerp, body: tekst, html, from_email: van, kind: 'offerte', audience: 'client',
-        related_id: o.id, verzend_sleutel: sleutel, status: 'bezig', sent_by: user.id, sent_by_email: user.email ?? null, updated_at: t(),
-      }).select('id').single()
-      logId = (rij as { id: string } | null)?.id ?? null
-    } catch { /* logboek mag het versturen niet tegenhouden */ }
+    const log = await logPoging(admin, mislukt, {
+      to_email: aan, to_client_id: o.client_id, subject: onderwerp, body: tekst, html, from_email: van, kind: 'offerte', audience: 'client',
+      related_id: o.id, verzend_sleutel: sleutel, sent_by: user.id, sent_by_email: user.email ?? null, updated_at: t(),
+    })
+    if (log.fout) return NextResponse.json({ error: log.fout }, { status: log.status })
+    const logId = log.id
 
     // 2. Versturen.
-    const res = await sendEmailMetAfzenderTerugval({ to: aan, subject: onderwerp, text, html, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk), idempotencyKey: sleutel ? `offerte-${o.id}-${sleutel}` : null })
+    const res = await sendEmailMetAfzenderTerugval({ to: aan, subject: onderwerp, text, html, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk), idempotencyKey: mailSleutel(sleutel, [aan, onderwerp, text, html, merk]) })
     if (logId) await admin.from('email_messages').update({ status: res.ok ? 'sent' : 'error', error: res.ok ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
     if (!res.ok) return NextResponse.json({ error: res.error || 'Verzenden mislukt' }, { status: 400 })
 
