@@ -39,7 +39,7 @@ export function AccepteerKnop({ token, naamVoorstel, klant, accent, opAccent, vo
       })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Er ging iets mis.')
-      setKlaar({ naam: j.geaccepteerd_door || naam, getekend: tekenen && !!png })
+      setKlaar({ naam: j.geaccepteerd_door || naam, getekend: tekenen && !!png && j.getekend !== false })
     } catch (e) { setFout(e instanceof Error ? e.message : 'Er ging iets mis.') } finally { setBezig(false) }
   }
 

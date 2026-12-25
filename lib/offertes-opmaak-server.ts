@@ -18,6 +18,7 @@ import { maakOffertePdf } from '@/lib/offerte-pdf'
 import { laadCatalogus } from '@/lib/bedrijven/server'
 import { STANDAARD_CATALOGUS } from '@/lib/bedrijven/model'
 import { minimumCheck, controleerReden } from '@/lib/financieel/fase7'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Offertes opmaken in de app (serverkant). Een opgemaakte offerte is een
@@ -34,9 +35,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // ── Instellingen (contacten per verantwoordelijke, betalingstermijn) ────────
 
+/** Niet te lezen = een fout: anders staat er een andere betalingstermijn op de offerte dan jullie instelden. */
 export async function offerteInstellingen(admin: Admin): Promise<OfferteInstellingen> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', OFFERTE_INSTELLINGEN_SLEUTEL).maybeSingle()
-  return leesOfferteInstellingen((data as { value?: unknown } | null)?.value)
+  const data = rijOfFout<{ value?: unknown } | null>(await admin.from('app_settings').select('value').eq('key', OFFERTE_INSTELLINGEN_SLEUTEL).maybeSingle())
+  return leesOfferteInstellingen(data?.value)
 }
 
 /** De betalingstermijn op een offerte: die van het bedrijf, anders de instelling bij Offertes (de terugval). */
@@ -64,14 +66,16 @@ export async function bewaarOfferteInstellingen(admin: Admin, b: unknown, door: 
 
 const PERSONEEL_BUCKET = 'personeel'
 
+/** Niet te lezen = een fout: anders krijgt de klant een offerte zonder de telefoon en het mailadres van zijn contactpersoon. */
 async function personeelVan(admin: Admin, wie: Verantwoordelijke) {
-  const { data } = await admin.from('personeel').select('voornaam, achternaam, functie, telefoon, email, profielfoto_pad, actief').ilike('voornaam', wie).order('actief', { ascending: false }).limit(1)
+  const { data, error } = await admin.from('personeel').select('voornaam, achternaam, functie, telefoon, email, profielfoto_pad, actief').ilike('voornaam', wie).order('actief', { ascending: false }).limit(1)
+  stopBijLeesfout({ error })
   return ((data ?? [])[0] ?? null) as { voornaam: string | null; achternaam: string | null; functie: string | null; telefoon: string | null; email: string | null; profielfoto_pad: string | null } | null
 }
 
 /** Marco, Bram en Chiara zoals ze op de offerte komen (zonder foto), voor het formulier. */
 export async function offerteContacten(admin: Admin): Promise<Record<Verantwoordelijke, OfferteContact>> {
-  const [marco, bram, chiara] = await Promise.all([personeelVan(admin, 'marco'), personeelVan(admin, 'bram'), personeelVan(admin, 'chiara')])
+  const [marco, bram, chiara] = await Promise.all((['marco', 'bram', 'chiara'] as const).map((wie) => personeelVan(admin, wie).catch(() => null)))
   return { marco: contactUitPersoneel('marco', marco), bram: contactUitPersoneel('bram', bram), chiara: contactUitPersoneel('chiara', chiara) }
 }
 
@@ -126,7 +130,7 @@ export async function bouwOffertePdf(admin: Admin, v: PdfVraag): Promise<Uint8Ar
     contactMetFoto(admin, v.verantwoordelijke), offerteInstellingen(admin),
     admin.from('bedrijven').select('handelsnaam').eq('slug', v.merk).maybeSingle(),
   ])
-  const bd = b.data as { handelsnaam?: string | null } | null
+  const bd = rijOfFout(b) as { handelsnaam?: string | null } | null
   // De betaaltermijn volgt het bedrijf (Instellingen → Diensten → Bedrijven); die van Offertes is enkel de terugval (versie 3, fase 6a).
   const termijn = await offerteTermijn(admin, v.merk, oi)
   // De handelsnaam van het bedrijf van de offerte ("NextGen Agency BV, handelsnaam NextGenSolutions").
@@ -253,7 +257,11 @@ export async function maakOpgemaakteOfferte(admin: Admin, b: Record<string, unkn
     throw new OfferteFout(`Offertenummer ${v.nummer} werd net gebruikt. Bewaar opnieuw: je krijgt het volgende nummer.`, 409)
   }
   if (error && /column|could not find/i.test(error.message)) ({ data, error } = await admin.from('offertes').update({ updated_at: nu() }).eq('id', o.id).select('*').single())
-  if (error) throw new Error(error.message)
+  if (error) {
+    // Zonder de fiches is het een lege offerte: weer weg, anders staat er na opnieuw bewaren een dubbele.
+    await verwijderOfferte(admin, o.id, null).catch(() => null)
+    throw new Error(error.message)
+  }
   await vulKaartAan(admin, (data as Offerte).opdracht_id, v, o.id).catch(() => null)
   await logMinimum(admin, o.id, minimum, door.email)
   return data as Offerte

@@ -206,6 +206,16 @@ test('is een deel van het adresboek even niet te lezen, dan stopt de ronde en le
   assert.deepEqual(bewaard(), [11, 12])
 })
 
+test('is de bladwijzer even niet te lezen, dan begint de app niet opnieuw bij de oude mails', async () => {
+  mails = [klantmail(5), klantmail(11)]
+  db.leesfout = (tabel) => (tabel === 'mail_sync_status' ? TRAAG : null)
+  assert.ok((await ronde()).fout)
+  assert.deepEqual([bladwijzer(), bewaard()], [10, []])
+  db.leesfout = null
+  assert.equal((await ronde()).fout, null)
+  assert.deepEqual([bladwijzer(), bewaard()], [11, [11]])
+})
+
 test('de planner meldt zo een ronde als mislukt', async () => {
   mails = [klantmail(11)]
   const vraag = async () => {

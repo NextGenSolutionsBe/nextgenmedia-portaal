@@ -5,6 +5,7 @@ import {
 } from './opdrachten-dubbel'
 import { voegNotitieToe, type Auteur } from './opdrachten-notities'
 import { GEEN_TABEL, agendaTakenVan, linkAgendaTaken, verhuisAfgehandeld } from './opdrachten-verhuizen-server'
+import { rijOfFout, stopBijLeesfout } from './leesfout'
 
 // Dubbele kaarten in de Pipeline (23 dec 2026): de server bij lib/opdrachten-dubbel.ts.
 
@@ -22,22 +23,25 @@ function zoekWoord(naam: string | null | undefined): string | null {
   return w ? w.replace(/[%_]/g, '').slice(0, 40) : null
 }
 
+/** Minder kolommen enkel als er een nog niet bestaat. Al de rest is een fout: "geen kaart gevonden" zou een dubbele kaart geven. */
 async function lees(admin: Admin, bouw: (sel: string) => Promise<{ data: unknown; error: { message: string } | null }>): Promise<DubbelKaart[]> {
   let r = await bouw(SEL)
+  stopBijLeesfout(r)
   if (r.error) r = await bouw(SEL_BASIS)
-  return (r.data ?? []) as DubbelKaart[]
+  return (rijOfFout(r) ?? []) as DubbelKaart[]
 }
 
 /** Namen van de klanten en het bedrijf van de contracten op de kaarten (voor de regels). */
 async function verrijk(admin: Admin, kaarten: DubbelKaart[]): Promise<DubbelKaart[]> {
   const klantIds = [...new Set(kaarten.map((k) => k.client_id).filter(Boolean))] as string[]
   const contractIds = [...new Set(kaarten.map((k) => k.contract_id).filter(Boolean))] as string[]
-  const [{ data: klanten }, { data: contracten }] = await Promise.all([
+  const [klanten, contracten] = await Promise.all([
     klantIds.length ? admin.from('clients').select('id, company_name').in('id', klantIds) : Promise.resolve({ data: [] }),
     contractIds.length ? admin.from('contracts').select('id, bedrijf, ngs_deal_id').in('id', contractIds) : Promise.resolve({ data: [] }),
   ])
-  const naam = new Map(((klanten ?? []) as { id: string; company_name: string | null }[]).map((k) => [k.id, k.company_name]))
-  const bedrijf = new Map(((contracten ?? []) as { id: string; bedrijf: string | null; ngs_deal_id: string | null }[]).map((c) => [c.id, c.ngs_deal_id ? 'nextgensolutions' : c.bedrijf]))
+  stopBijLeesfout(klanten, contracten)
+  const naam = new Map(((klanten.data ?? []) as { id: string; company_name: string | null }[]).map((k) => [k.id, k.company_name]))
+  const bedrijf = new Map(((contracten.data ?? []) as { id: string; bedrijf: string | null; ngs_deal_id: string | null }[]).map((c) => [c.id, c.ngs_deal_id ? 'nextgensolutions' : c.bedrijf]))
   return kaarten.map((k) => ({
     ...k,
     klant_naam: k.client_id ? naam.get(k.client_id) ?? null : k.klant_vrij ?? null,
@@ -53,6 +57,7 @@ export async function kaartenVanKlant(admin: Admin, o: { clientId: string | null
     woord ? lees(admin, (s) => admin.from('opdrachten').select(s).is('client_id', null).ilike('klant_vrij', `%${woord}%`).limit(100)) : Promise.resolve([]),
     woord && !o.clientId ? admin.from('clients').select('id').ilike('company_name', `%${woord}%`).limit(25) : Promise.resolve({ data: [] }),
   ])
+  stopBijLeesfout(klanten)
   const ids = ((klanten as { data: { id: string }[] | null }).data ?? []).map((k) => k.id)
   const viaKlanten = ids.length ? await lees(admin, (s) => admin.from('opdrachten').select(s).in('client_id', ids).limit(100)) : []
   const gezien = new Set<string>()
@@ -71,8 +76,8 @@ export async function zoekKaartVoorDocument(admin: Admin, doc: DocVoorKaart, voo
   if (!doc.client_id && !doc.klant_naam) return null
   let naam = doc.klant_naam ?? null
   if (doc.client_id && !naam) {
-    const { data } = await admin.from('clients').select('company_name').eq('id', doc.client_id).maybeSingle()
-    naam = (data as { company_name?: string | null } | null)?.company_name ?? null
+    const data = rijOfFout<{ company_name?: string | null } | null>(await admin.from('clients').select('company_name').eq('id', doc.client_id).maybeSingle())
+    naam = data?.company_name ?? null
   }
   const kaarten = await kaartenVanKlant(admin, { clientId: doc.client_id, naam })
   return kaartVoorDocument({ ...doc, klant_naam: naam }, kaarten, voor)
@@ -114,9 +119,11 @@ export type SamenUit =
   | { ok: true; blijft: { id: string; titel: string }; weg: Record<string, unknown> }
   | { ok: false; reden: string; status: number }
 
+/** Niet te tellen is niet nul. Een tabel die er nog niet is, geeft bij een telling geen fout (en dus 0). */
 async function telVan(admin: Admin, tabel: string, kolom: string, id: string): Promise<number> {
   const { count, error } = await admin.from(tabel).select('id', { count: 'exact', head: true }).eq(kolom, id)
-  return error ? 0 : count ?? 0
+  if (error) throw new Error(`${tabel}: ${error.message || 'niet te lezen'}`)
+  return count ?? 0
 }
 
 /**
@@ -142,20 +149,21 @@ export async function voegKaartenSamen(admin: Admin, aId: string, bId: string, a
       return { ok: false, reden: `Beide kaarten hebben ${wat}. Voeg ze met de hand samen.`, status: 409 }
     }
   }
-  const [{ data: ukB }, { data: ukW }] = await Promise.all([
+  const [ukB, ukW] = await Promise.all([
     admin.from('uitvoering_kaarten').select('soort').eq('opdracht_id', blijft.id),
     admin.from('uitvoering_kaarten').select('soort').eq('opdracht_id', weg.id),
   ])
-  const soortenB = new Set(((ukB ?? []) as { soort: string }[]).map((r) => r.soort))
-  if (((ukW ?? []) as { soort: string }[]).some((r) => soortenB.has(r.soort))) {
+  stopBijLeesfout(ukB, ukW)
+  const soortenB = new Set(((ukB.data ?? []) as { soort: string }[]).map((r) => r.soort))
+  if (((ukW.data ?? []) as { soort: string }[]).some((r) => soortenB.has(r.soort))) {
     return { ok: false, reden: 'Beide kaarten staan al op Projecten voor dezelfde dienst. Voeg ze daar eerst samen.', status: 409 }
   }
 
   const nu = new Date().toISOString()
   const patch = samenvoegPatch(blijft, weg)
 
-  // De agendataken van de kaart die weggaat linken in hun beschrijving naar die kaart: eerst onthouden welke.
-  const agItems = await agendaTakenVan(admin, weg.id)
+  // De agendataken van de kaart die weggaat linken in hun beschrijving naar die kaart: eerst die link, dan pas verhuizen.
+  await linkAgendaTaken(admin, await agendaTakenVan(admin, weg.id), weg.id, blijft.id)
 
   // Alles van de kaart die weggaat naar de blijvende kaart.
   for (const v of VERWIJZINGEN) {
@@ -163,7 +171,6 @@ export async function voegKaartenSamen(admin: Admin, aId: string, bId: string, a
     if (e && !GEEN_TABEL.test(String(e.message))) throw new Error(`${v.tabel}: ${e.message}`)
   }
   await verhuisAfgehandeld(admin, weg.id, blijft.id)
-  await linkAgendaTaken(admin, agItems, weg.id, blijft.id)
 
   // Contract en deal hangen aan hoogstens één kaart: eerst los van de kaart die weggaat. Pas hier, vlak
   // voor de blijvende kaart ze krijgt: loopt een stap hierboven mis, dan hangen ze nog waar ze hingen.

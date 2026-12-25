@@ -52,18 +52,24 @@ process.env.IMAP_HOST = 'imap.eigen.test'
 process.env.IMAP_USER = BUS
 process.env.IMAP_PASSWORD = 'x'
 process.env.ANTHROPIC_API_KEY = 'x'
-// Nooit naar buiten: de AI zegt altijd "geen project".
-globalThis.fetch = (async () => new Response(JSON.stringify({ content: [{ text: '{"nieuw_project": false, "zekerheid": 0.9}' }] }), { status: 200 })) as typeof fetch
+// Nooit naar buiten: de AI zegt "geen project", tenzij een test een ja vraagt.
+let project = false
+globalThis.fetch = (async () => new Response(JSON.stringify({ content: [{ text: JSON.stringify({ nieuw_project: project, zekerheid: 0.9, titel: 'Website', samenvatting: 'Wil een nieuwe website.' }) }] }), { status: 200 })) as typeof fetch
 
 const scan = new Map<string, Record<string, unknown>>()
+/** Wat de databank nu weigert, bv. 'lees mail_projecten', en de voorstellen die ze wel bewaarde. */
+const stuk = new Map<string, { code?: string; message: string }>()
+const voorstellen: unknown[] = []
 /** Net genoeg databank: elke lezing is leeg, behalve de bladwijzer; upsert voegt samen zoals Postgres. */
 function admin() {
   const from = (tabel: string) => {
     const q: Record<string, unknown> = {}
-    for (const m of ['select', 'eq', 'in', 'gte', 'not', 'is', 'neq', 'order', 'limit', 'insert', 'update']) q[m] = () => q
-    q.maybeSingle = async () => ({ data: scan.get(tabel) ?? null, error: null })
+    const fout = () => stuk.get(`lees ${tabel}`) ?? null
+    for (const m of ['select', 'eq', 'in', 'gte', 'not', 'is', 'neq', 'order', 'limit', 'update']) q[m] = () => q
+    q.insert = async (rij: unknown) => { const error = stuk.get(`bewaar ${tabel}`) ?? null; if (!error) voorstellen.push(rij); return { data: null, error } }
+    q.maybeSingle = async () => ({ data: fout() ? null : scan.get(tabel) ?? null, error: fout() })
     q.upsert = async (rij: Record<string, unknown>) => { scan.set(tabel, { ...(scan.get(tabel) ?? {}), ...rij }); return { error: null } }
-    q.then = (goed: (x: unknown) => unknown) => Promise.resolve({ data: [], error: null }).then(goed)
+    q.then = (goed: (x: unknown) => unknown) => Promise.resolve({ data: fout() ? null : [], error: fout() }).then(goed)
     return q
   }
   return { from } as never
@@ -74,7 +80,7 @@ const uitnodigingen = async () => (await import('../lib/agenda/mail-uitnodiginge
 
 const RONDES = [['mail_project_scan', projecten], ['ag_mail_scan', uitnodigingen]] as const
 
-beforeEach(() => { scan.clear(); staat.mails = []; staat.aanmelden = true; staat.opgehaald = []; staat.luistert = false })
+beforeEach(() => { scan.clear(); stuk.clear(); voorstellen.length = 0; project = false; staat.mails = []; staat.aanmelden = true; staat.opgehaald = []; staat.luistert = false })
 
 for (const [tabel, ronde] of RONDES) {
   test(`${tabel}: valt de verbinding weg, dan schuift de bladwijzer niet voorbij de ongelezen mail`, async () => {
@@ -104,3 +110,35 @@ for (const [tabel, ronde] of RONDES) {
     assert.deepEqual(staat.opgehaald, [11, 13], 'een te grote mail wordt niet eens opgehaald')
   })
 }
+
+// De databank werkt even niet mee: dan leest de volgende ronde dezelfde mails opnieuw, en komt er niets dubbel of verloren.
+const KAPOT = { message: 'canceling statement due to statement timeout', code: '57014' }
+for (const wat of ['lees mail_project_scan', 'lees mail_projecten', 'bewaar mail_projecten']) test(`${wat} lukt niet: de bladwijzer blijft staan en de volgende ronde stelt het project één keer voor`, async () => {
+  const T = 'mail_project_scan'
+  scan.set(T, { mailbox: BUS, uidvalidity: 7, laatste_uid: 10 })
+  staat.mails = [{ uid: 11, onderwerp: 'Vraag voor een website' }]
+  project = true
+  stuk.set(wat, KAPOT)
+  assert.ok((await projecten())[0].fout)
+  assert.deepEqual([scan.get(T)!.uidvalidity, scan.get(T)!.laatste_uid, voorstellen.length], [7, 10, 0])
+  stuk.clear()
+  assert.equal((await projecten())[0].fout, null)
+  assert.deepEqual([scan.get(T)!.laatste_uid, voorstellen.length], [11, 1])
+})
+
+test('weigert de databank dat ene voorstel zelf, dan leest de app gewoon verder', async () => {
+  scan.set('mail_project_scan', { mailbox: BUS, uidvalidity: 7, laatste_uid: 10 })
+  staat.mails = [{ uid: 11, onderwerp: 'Vraag voor een website' }]
+  project = true
+  stuk.set('bewaar mail_projecten', { message: 'value too long for type character varying(500)', code: '22001' })
+  assert.equal((await projecten())[0].fout, null)
+  assert.equal(scan.get('mail_project_scan')!.laatste_uid, 11)
+})
+
+test('zijn de kaarten van de Pipeline niet te lezen, dan stelt de app deze ronde niets voor', async () => {
+  staat.mails = [{ uid: 11, onderwerp: 'Vraag voor een website' }]
+  project = true
+  stuk.set('lees opdrachten', KAPOT)
+  await assert.rejects(projecten)
+  assert.equal(voorstellen.length, 0)
+})

@@ -1,12 +1,13 @@
 // Offertes, aanvragen en partnerboekingen die niet meer verspringen, verdwijnen of bij het andere bedrijf uitkomen.
 //   npx tsx --test tests/offertes-vast.test.ts
-import { tabellen, nepDb, dbStoring } from './hulp-meetings-nep'
+import { tabellen, nepDb, dbStoring, resend } from './hulp-meetings-nep'
 import Module from 'node:module'
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { inflateSync } from 'node:zlib'
 import { PDFDocument, PDFRawStream } from 'pdf-lib'
+import { NextRequest } from 'next/server'
 
 // React.cache bestaat enkel in een servercomponent; de rol en de medewerkersrij komen uit de nepdatabank.
 const M = Module as unknown as { _load: (req: string, ouder: unknown, main: boolean) => unknown }
@@ -39,9 +40,9 @@ const opslag = {
 }
 const db = { from: nepDb.from, storage: opslag } as never
 
-const { markeerVerstuurd, maakOfferte, verwijderOfferte, accepteer, OfferteFout } = require('../lib/offertes-server') as typeof import('../lib/offertes-server')
+const { markeerVerstuurd, markeerAanvaard, maakOfferte, verwijderOfferte, accepteer, OfferteFout } = require('../lib/offertes-server') as typeof import('../lib/offertes-server')
 const { pakketNaAkkoord } = require('../lib/content/media-pakket-server') as typeof import('../lib/content/media-pakket-server')
-const { kopieReden } = require('../lib/offertes-opmaak-server') as typeof import('../lib/offertes-opmaak-server')
+const { kopieReden, maakOpgemaakteOfferte } = require('../lib/offertes-opmaak-server') as typeof import('../lib/offertes-opmaak-server')
 const { controleerReden } = require('../lib/financieel/fase7') as typeof import('../lib/financieel/fase7')
 const { maakOffertePdf, zetAkkoordInBlok } = require('../lib/offerte-pdf') as typeof import('../lib/offerte-pdf')
 const { klantBeslistOfferte, teamActie, teamDetail, AanvraagFout } = require('../lib/aanvragen/server') as typeof import('../lib/aanvragen/server')
@@ -254,4 +255,66 @@ test('partneropdracht opnieuw afgerond: een open post volgt, een afgerekende bli
   assert.equal(await werkBoekingBij(db, U(80), b), null, 'zelfde bedrag en partner: niets te melden')
   assert.match((await werkBoekingBij(db, U(80), { ...b, amount: 900 }))!, /al afgerekend aan/)
   assert.equal(tabellen.partner_ledger_entries[0].amount, 800)
+})
+
+// ── De databank werkt even niet mee, of iemand anders was net voor ──
+
+/** Net voor de offerte bewaard wordt gebeurt er iets; geeft het een tekst, dan weigert de databank met die fout. */
+const tussendoor = (doe: () => string | void) => ({ storage: opslag, from: (t: string) => {
+  const v = nepDb.from(t)
+  if (t !== 'offertes') return v
+  const update = v.update.bind(v)
+  v.update = (w: unknown) => { const fout = doe(); return fout ? { eq: () => ({ select: () => ({ single: async () => ({ data: null, error: { message: fout } }) }) }) } as never : update(w) }
+  return v
+} }) as never
+const verstuurd = () => { tabellen.offertes = [offerte({ status: 'verstuurd' })] }
+const is409 = (e: unknown) => e instanceof OfferteFout && e.status === 409
+
+test('trok iemand de offerte net in, dan zegt de app niet dat ze aanvaard is', async () => {
+  for (const doe of [(d: never) => accepteer(d, 'x'.repeat(32), akkoord), (d: never) => markeerAanvaard(d, U(50), { via: 'mail' }, door)]) {
+    verstuurd()
+    await assert.rejects(doe(tussendoor(() => { rij().status = 'ingetrokken' })), is409)
+    assert.equal(rij().status, 'ingetrokken')
+    // Aanvaardde ze net iemand anders (twee keer klikken), dan is dat gewoon goed.
+    verstuurd()
+    assert.equal((await doe(tussendoor(() => { rij().status = 'geaccepteerd' }))).status, 'geaccepteerd')
+  }
+})
+
+test('zijn de eigen voorwaarden niet na te kijken, dan is er nog niets aanvaard', async () => {
+  verstuurd()
+  dbStoring.tabellen.add('app_settings')
+  await assert.rejects(accepteer(db, 'x'.repeat(32), akkoord))
+  assert.equal(rij().status, 'verstuurd')
+})
+
+test('lukt de pdf met het akkoord niet, dan weten het team en de klant dat', async () => {
+  verstuurd() // de pdf zelf is niet te lezen
+  resend.verstuurd.length = 0; resend.sleutels.clear()
+  await accepteer(db, 'x'.repeat(32), akkoord)
+  assert.match(resend.verstuurd[0].text, /pdf met het akkoord kon niet bewaard worden/)
+  verstuurd()
+  const { POST } = require('../app/api/offerte/[token]/accepteer/route') as typeof import('../app/api/offerte/[token]/accepteer/route')
+  const r = await POST(new NextRequest('https://app.test/x', { method: 'POST', body: JSON.stringify(akkoord) }), { params: { token: 'x'.repeat(32) } })
+  assert.deepEqual([r.status, (await r.json()).getekend], [200, false])
+})
+
+const opmaak = () => ({ merk: MEDIA, verantwoordelijke: 'bram', client_id: K_MEDIA, inhoud: { ...inhoud, diensten: ['consultancy'], fiches: { consultancy: { onderwerp: 'Strategie' } } } })
+test('een offerte opmaken: zonder de instellingen, het bedrijf of de contactpersoon komt er geen offerte', async () => {
+  for (const tabel of ['app_settings', 'personeel', 'bedrijven']) {
+    dbStoring.tabellen.add(tabel)
+    await assert.rejects(maakOpgemaakteOfferte(db, opmaak(), { userId: AN, email: null }), tabel)
+    dbStoring.tabellen.delete(tabel)
+    assert.equal(tabellen.offertes.length, 0, tabel)
+  }
+  await maakOpgemaakteOfferte(db, opmaak(), { userId: AN, email: null })
+  assert.equal(tabellen.offertes.length, 1)
+})
+
+test('een offerte opmaken: lukt het bewaren van de inhoud niet, dan blijft er geen lege offerte achter', async () => {
+  let keer = 0
+  // De eerste keer bewaren (de fiches) weigert; koppelen aan de kaart en opruimen lukken.
+  const haperend = tussendoor(() => { const fiches = ++keer === 2; return fiches ? 'even weg' : undefined })
+  await assert.rejects(maakOpgemaakteOfferte(haperend, opmaak(), { userId: AN, email: null }), /even weg/)
+  assert.equal(tabellen.offertes.length, 0)
 })

@@ -35,6 +35,7 @@ import { appTaakStanden } from '@/lib/agenda/app-taken-server'
 import { taakIsAf } from '@/lib/sales/lead-taken'
 import { gaatInUitvoering } from '@/lib/uitvoering/model'
 import { maakUitvoeringKaarten } from '@/lib/uitvoering/server'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -65,16 +66,16 @@ async function auteurVan(actor: { id: string; email?: string | null }): Promise<
 /**
  * Hoeveel er al gefactureerd is per opdracht: met contract via de aflettering
  * van dat contract (alle facturen en maandfacturen), anders via de gekoppelde
- * facturen tegenover het bedrag van de opdracht.
+ * facturen tegenover het bedrag van de opdracht. `streng`: lukt het lezen niet, dan een fout.
  */
-async function laadFacturatie(admin: Admin, rijen: Rij[], koppelingen: Map<string, Koppelingen>): Promise<Map<string, Facturatie>> {
+async function laadFacturatie(admin: Admin, rijen: Rij[], koppelingen: Map<string, Koppelingen>, streng = false): Promise<Map<string, Facturatie>> {
   const contractIds = [...new Set(rijen.map((r) => r.contract_id).filter(Boolean))] as string[]
   let afl = new Map<string, { effectiefCent: number | null; gefactureerdCent: number }>()
   if (contractIds.length) {
     try {
       const m = await laadAflettering(admin, contractIds)
       afl = new Map([...m.entries()].map(([id, a]) => [id, { effectiefCent: a.aflettering.effectiefCent, gefactureerdCent: a.aflettering.gefactureerdCent }]))
-    } catch (e) { console.warn('[opdrachten] aflettering laden mislukt:', e instanceof Error ? e.message : e) }
+    } catch (e) { if (streng) throw e; console.warn('[opdrachten] aflettering laden mislukt:', e instanceof Error ? e.message : e) }
   }
   const uit = new Map<string, Facturatie>()
   for (const r of rijen) {
@@ -359,7 +360,9 @@ export async function GET() {
       const f = facturatie.get(o.id) ?? null
       const afgeleid = automatischeStatus(k, f, offerteVan.get(o.id)?.status)
       let status = o.status
-      if (nieuweKolommen && magAutomatischNaar(o.status, afgeleid, o.auto_status)) {
+      // Een contract dat nu niet te lezen is, is niet "geen contract": dan schuift de kaart niet.
+      const contractBekend = !o.contract_id || !!k?.contract
+      if (nieuweKolommen && contractBekend && magAutomatischNaar(o.status, afgeleid, o.auto_status)) {
         const patch: Record<string, unknown> = { status: afgeleid, status_bron: 'automatisch', auto_status: afgeleid, status_gewijzigd_op: nu, updated_at: nu }
         if (afgeleid === 'afgerond') patch.afgerond_op = nu
         // Voorwaardelijk op de status die we lazen: twee schermen tegelijk
@@ -540,12 +543,15 @@ async function controleerVerplicht(admin: Admin, status: OpdrachtStatus, k: { cl
   let naam = k.klant_vrij
   let btw = k.btw_nummer
   if (k.client_id) {
-    const { data: c } = await admin.from('clients').select('company_name, btw_nummer').eq('id', k.client_id).maybeSingle()
-    const klant = c as { company_name?: string | null; btw_nummer?: string | null } | null
+    const r = await admin.from('clients').select('company_name, btw_nummer').eq('id', k.client_id).maybeSingle()
+    // Met een btw-nummer op de kaart moeten we zeker weten of de klant er al een heeft: dat overschrijven we nooit.
+    if (normaliseerBtw(k.btw_nummer)) stopBijLeesfout(r)
+    const klant = r.data as { company_name?: string | null; btw_nummer?: string | null } | null
     naam = klant?.company_name ?? null
     if (normaliseerBtw(klant?.btw_nummer)) btw = klant?.btw_nummer ?? null
     else if (normaliseerBtw(k.btw_nummer)) {
-      await admin.from('clients').update({ btw_nummer: normaliseerBtw(k.btw_nummer) }).eq('id', k.client_id)
+      const { error } = await admin.from('clients').update({ btw_nummer: normaliseerBtw(k.btw_nummer) }).eq('id', k.client_id)
+      if (error) throw new Error(error.message)
       btw = k.btw_nummer
     }
   }
@@ -624,14 +630,14 @@ export async function POST(req: NextRequest) {
     if (clientId) rij.btw_nummer = null
     // Verplicht: Marco, Bram, Chiara of een gezamenlijke lead.
     if (!rij.verantwoordelijke) return NextResponse.json({ error: 'Kies een verantwoordelijke: Marco, Bram, Chiara of gezamenlijke lead.', verplicht: true }, { status: 400 })
-    // Geen dubbele kaart (23 dec 2026): per klant en bedrijf één lopende kaart per dienst.
+    // Geen dubbele kaart (23 dec 2026): per klant en bedrijf één lopende kaart per dienst. Lukt nakijken niet, dan een fout.
     if (kolomVan(status) !== 'afgerond' && kolomVan(status) !== 'stopgezet') {
-      const { data: kl } = clientId ? await admin.from('clients').select('company_name').eq('id', clientId).maybeSingle() : { data: null }
+      const kl = clientId ? rijOfFout(await admin.from('clients').select('company_name').eq('id', clientId).maybeSingle()) : null
       const nieuw = {
         client_id: clientId, klant_naam: (kl as { company_name?: string | null } | null)?.company_name ?? null, klant_vrij: (rij.klant_vrij as string | null) ?? null,
         titel, merk: (rij.merk as string | null) ?? null, diensten: (rij.diensten as string[] | undefined) ?? [],
       }
-      const dubbel = await zoekDubbelVoorNieuw(admin, nieuw).catch((e) => { console.warn('[opdrachten] dubbel nakijken:', e instanceof Error ? e.message : e); return [] })
+      const dubbel = await zoekDubbelVoorNieuw(admin, nieuw)
       if (dubbel.length) {
         const d = dubbel[0]
         return NextResponse.json({ error: dubbelMelding(nieuw, d), dubbel: { id: d.id, titel: d.titel ?? '', kolom: kolomVan(d.status) } }, { status: 409 })
@@ -646,7 +652,13 @@ export async function POST(req: NextRequest) {
 
     const auteur = await auteurVan(actor)
     const eerste = tekst(b.notitie, 4000)
-    if (eerste) await voegNotitieToe(admin, String((data as { id: string }).id), eerste, 'notitie', auteur)
+    if (eerste && !(await voegNotitieToe(admin, String((data as { id: string }).id), eerste, 'notitie', auteur))) {
+      // Wat iemand typte mag niet stil verdwijnen: de verse kaart gaat weer weg, dan staat na opnieuw bewaren alles er één keer.
+      const { error: blijft } = await admin.from('opdrachten').delete().eq('id', (data as { id: string }).id)
+      return NextResponse.json({ error: blijft
+        ? 'De kaart staat op het bord, maar je notitie kon niet bewaard worden. Open de kaart en zet ze daar opnieuw.'
+        : 'Je notitie kon niet bewaard worden, dus de kaart is niet gemaakt. Probeer het opnieuw.' }, { status: 503 })
+    }
     // Meteen in In uitvoering gezet: ook een kaart op Projecten (na het antwoord, de Pipeline wacht er niet op).
     if (gaatInUitvoering(null, status)) waitUntil(maakUitvoeringKaarten(admin, String((data as { id: string }).id), auteur.naam ?? auteur.email ?? null).then(() => null, (e) => console.warn('[projecten] kaart maken:', e instanceof Error ? e.message : e)))
     const meta = requestMeta(req)
@@ -676,7 +688,7 @@ export async function PATCH(req: NextRequest) {
     if (vastBij && b.merk && b.merk !== vastBij) return NextResponse.json({ error: 'Je kan deze kaart niet naar een ander bedrijf zetten.' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: voor } = await admin.from('opdrachten').select('client_id, klant_vrij, contract_id, invoice_id').eq('id', id).maybeSingle()
+    const voor = rijOfFout(await admin.from('opdrachten').select('client_id, klant_vrij, contract_id, invoice_id').eq('id', id).maybeSingle())
     const oudeKaart = (voor as { client_id?: string | null; klant_vrij?: string | null; contract_id?: string | null; invoice_id?: string | null } | null) ?? null
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
 
@@ -719,7 +731,8 @@ export async function PATCH(req: NextRequest) {
     if ('status' in b) {
       const s = geldigeStatus(b.status)
       if (!s) return NextResponse.json({ error: 'Onbekende status.' }, { status: 400 })
-      const { data } = await admin.from('opdrachten').select('status, titel').eq('id', id).maybeSingle()
+      // Zonder de vorige status zou de kaart wel verschuiven, maar zonder kaart op Projecten, deal of regel in de tijdlijn.
+      const data = rijOfFout(await admin.from('opdrachten').select('status, titel').eq('id', id).maybeSingle())
       oud = (data as { status?: string; titel?: string } | null) ?? null
       patch.status = s
       patch.status_bron = 'handmatig'
@@ -747,8 +760,11 @@ export async function PATCH(req: NextRequest) {
     if ('btw_nummer' in patch) {
       const klantId = 'client_id' in patch ? patch.client_id : oudeKaart?.client_id
       if (klantId && patch.btw_nummer) {
-        const { data: c } = await admin.from('clients').select('btw_nummer').eq('id', String(klantId)).maybeSingle()
-        if (!normaliseerBtw((c as { btw_nummer?: string | null } | null)?.btw_nummer)) await admin.from('clients').update({ btw_nummer: patch.btw_nummer }).eq('id', String(klantId))
+        const c = rijOfFout(await admin.from('clients').select('btw_nummer').eq('id', String(klantId)).maybeSingle())
+        if (!normaliseerBtw((c as { btw_nummer?: string | null } | null)?.btw_nummer)) {
+          const { error: e } = await admin.from('clients').update({ btw_nummer: patch.btw_nummer }).eq('id', String(klantId))
+          if (e) throw new Error(e.message)
+        }
         patch.btw_nummer = null
       }
     }
@@ -761,18 +777,21 @@ export async function PATCH(req: NextRequest) {
 
     // Na een handmatige statuskeuze de huidige afleiding als "al toegepast"
     // vastleggen: anders zet de volgende lijstlading de correctie meteen weer
-    // terug naar wat contract of factuur zeggen.
+    // terug naar wat contract of factuur zeggen. Is iets niet te lezen, dan blijft
+    // staan wat al vastlag: met een halve afleiding schoof de kaart straks alsnog weg.
     if ('status' in b) {
       try {
         const { data: rij } = await admin.from('opdrachten').select(KOLOMMEN_FLOW).eq('id', id).maybeSingle()
         if (rij) {
           const k = await laadKoppelingen(admin, [rij as Rij])
-          const f = await laadFacturatie(admin, [rij as Rij], k)
-          const { data: akkoord } = await admin.from('offertes').select('id').eq('opdracht_id', id).eq('status', 'geaccepteerd').limit(1)
-          const afgeleid = automatischeStatus(k.get(id) ?? null, f.get(id) ?? null, (akkoord ?? []).length ? 'geaccepteerd' : null)
+          if ((rij as Rij).contract_id && !k.get(id)?.contract) throw new Error('contract niet te lezen')
+          const f = await laadFacturatie(admin, [rij as Rij], k, true)
+          const akkoord = await admin.from('offertes').select('id').eq('opdracht_id', id).eq('status', 'geaccepteerd').limit(1)
+          stopBijLeesfout(akkoord)
+          const afgeleid = automatischeStatus(k.get(id) ?? null, f.get(id) ?? null, (akkoord.data ?? []).length ? 'geaccepteerd' : null)
           await admin.from('opdrachten').update({ auto_status: afgeleid }).eq('id', id)
         }
-      } catch { /* enkel vóór de migratie; dan is er ook geen automatiek */ }
+      } catch (e) { console.warn('[opdrachten] afleiding vastleggen:', e instanceof Error ? e.message : e) }
       if (oud && oud.status !== patch.status) {
         // Tijdlijn van de kaart: waar ging ze heen, en eventueel hoe/waarom.
         const regel = verplaatsTekst(oud.status as OpdrachtStatus, patch.status as OpdrachtStatus, {
@@ -803,8 +822,9 @@ export async function PATCH(req: NextRequest) {
     if (extra) {
       const auteur = await auteurVan(actor)
       const n = await voegNotitieToe(admin, id, extra, 'notitie', auteur)
+      if (!n) return NextResponse.json({ error: 'De kaart is bijgewerkt, maar je notitie kon niet bewaard worden. Probeer het opnieuw.', bijgewerkt: true }, { status: 503 })
       // Hangt er een deal aan, dan staat de notitie ook bij de deal in de Pipeline.
-      if (n) await notitieNaarDeal(admin, id, n.id, extra, auteur.naam ?? auteur.email ?? null).catch(() => null)
+      await notitieNaarDeal(admin, id, n.id, extra, auteur.naam ?? auteur.email ?? null).catch(() => null)
     }
     return NextResponse.json({ ok: true })
   } catch (err) {

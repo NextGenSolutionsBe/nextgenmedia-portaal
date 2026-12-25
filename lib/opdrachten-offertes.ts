@@ -5,6 +5,7 @@ import { magAutomatischNaar, vandaagISO, type OpdrachtStatus } from '@/lib/opdra
 import { contractTaak, moetNaarOfferte, taakVoorWie, werkdagenLater } from '@/lib/opdrachten-offerte-model'
 import { VERWIJZINGEN, zoekKaartVoorDocument } from '@/lib/opdrachten-dubbel-server'
 import { leadTaakOpties, maakOpdrachtTaak, taakAfvinken } from '@/lib/sales/lead-taken-server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Projecten ↔ offertes, de serverkant. Regels in lib/opdrachten-offerte-model.ts.
@@ -77,8 +78,9 @@ export async function kaartVoorOfferte(admin: Admin, offerteId: string, auteur: 
 
   // 1. Al aan een (bestaande) kaart gekoppeld.
   if (o.opdracht_id) {
-    const { data: k } = await admin.from('opdrachten').select('id').eq('id', o.opdracht_id).maybeSingle()
-    if (k) return { opdrachtId: o.opdracht_id, actie: (await naarOfferte(admin, o.opdracht_id, o, auteur)) ? 'verplaatst' : 'bestaat' }
+    const { data: k, error } = await admin.from('opdrachten').select('id').eq('id', o.opdracht_id).maybeSingle()
+    // Niet te lezen is niet weg: de offerte blijft bij die kaart, er komt geen tweede.
+    if (k || error) return { opdrachtId: o.opdracht_id, actie: (await naarOfferte(admin, o.opdracht_id, o, auteur)) ? 'verplaatst' : 'bestaat' }
   }
 
   // 2. De lopende kaart van deze klant voor hetzelfde bedrijf en dezelfde dienst (of zonder dienst), in
@@ -86,7 +88,9 @@ export async function kaartVoorOfferte(admin: Admin, offerteId: string, auteur: 
   if (o.client_id) {
     const id = await zoekKaartVoorDocument(admin, { client_id: o.client_id, klant_naam: klantNaam ?? null, bedrijf: o.merk ?? null, diensten: raadDiensten(o.titel) }, 'offerte')
     if (id) {
-      const { data: gekoppeld } = await admin.from('offertes').update({ opdracht_id: id, updated_at: nu() }).eq('id', o.id).is('opdracht_id', null).select('id')
+      const { data: gekoppeld, error } = await admin.from('offertes').update({ opdracht_id: id, updated_at: nu() }).eq('id', o.id).is('opdracht_id', null).select('id')
+      // Mislukt: geen tweede kaart, het vangnet van het bord koppelt de offerte later.
+      if (error) throw new Error(error.message)
       if ((gekoppeld ?? []).length) {
         const verplaatst = await naarOfferte(admin, id, o, auteur)
         if (!verplaatst || opties.nieuweKaart) await voegNotitieToe(admin, id, `Offerte "${o.titel}" hangt aan deze kaart.${opties.nieuweKaart ? ' Er stond al een kaart voor deze klant en dienst, dus de offerte kwam op deze kaart in plaats van op een nieuwe.' : ''}`, 'systeem', auteur).catch(() => null)
@@ -169,8 +173,9 @@ async function naarGeaccepteerd(admin: Admin, kaartId: string, o: OfferteRij): P
  */
 export async function naOfferteAkkoord(admin: Admin, offerteId: string): Promise<void> {
   // Pakket social media uit de offerte op de klant (los van de kaart: lukt het niet, dan gaat de rest gewoon door).
+  let pakketMislukt = false
   await import('@/lib/content/media-pakket-server').then((m) => m.pakketNaAkkoord(admin as never, offerteId))
-    .catch((e) => console.warn('[offertes] pakket op de klant mislukt:', e instanceof Error ? e.message : e))
+    .catch((e) => { pakketMislukt = true; console.warn('[offertes] pakket op de klant mislukt:', e instanceof Error ? e.message : e) })
   // Brandingpakket (versie 3, fase 6a): de facturen van het betaalschema bij Te factureren (versturen blijft een mens).
   await import('@/lib/branding/server').then((m) => m.brandingNaAkkoord(admin, offerteId))
     .catch((e) => console.warn('[offertes] brandingfacturen mislukt:', e instanceof Error ? e.message : e))
@@ -178,6 +183,7 @@ export async function naOfferteAkkoord(admin: Admin, offerteId: string): Promise
   if (!opdrachtId) return
   const o = await leesOfferte(admin, offerteId)
   if (!o || o.status !== 'geaccepteerd') return
+  if (pakketMislukt) await voegNotitieToe(admin, opdrachtId, 'Het pakket social media uit de offerte kon niet op de klant gezet worden. Staat er een in de offerte, kies het dan zelf op de klantfiche.', 'systeem', null).catch(() => null)
   await naarGeaccepteerd(admin, opdrachtId, o).catch((e) => console.warn('[opdrachten] naar Offerte geaccepteerd mislukt:', e instanceof Error ? e.message : e))
   const { data: k } = await admin.from('opdrachten').select('verantwoordelijke, merk').eq('id', opdrachtId).maybeSingle()
   const kaart = k as { verantwoordelijke: string | null; merk: string | null } | null
@@ -215,13 +221,13 @@ export async function sluitContractTaak(admin: Admin, opdrachtId: string): Promi
 
 /** Wijst er in deze tabel nog iets naar de kaart, buiten wat bij de offerte zelf hoort? Niet te lezen telt als ja. */
 async function hangtEraan(admin: Admin, { tabel, kolom }: { tabel: string; kolom: string }, offerteId: string, opdrachtId: string): Promise<boolean> {
-  let q = admin.from(tabel).select(tabel === 'opdracht_taken' ? 'id, aanvraag_sleutel' : kolom).eq(kolom, opdrachtId)
+  let q = admin.from(tabel).select(tabel === 'opdracht_taken' ? 'id, aanvraag_sleutel, afgerond_op' : kolom).eq(kolom, opdrachtId)
   if (tabel === 'offertes') q = q.neq('id', offerteId)
   if (tabel === 'opdracht_notities') q = q.neq('soort', 'systeem')
   const { data, error } = await q.limit(20)
   if (error) return true
-  // Enkel de taak die bij deze offerte hoort (contract opmaken) mag er staan; die is dan al afgevinkt.
-  return ((data ?? []) as { aanvraag_sleutel?: string | null }[]).some((r) => tabel !== 'opdracht_taken' || r.aanvraag_sleutel !== offerteId)
+  // Enkel de taak die bij deze offerte hoort (contract opmaken) mag er staan, en enkel als het afvinken lukte.
+  return ((data ?? []) as { aanvraag_sleutel?: string | null; afgerond_op?: string | null }[]).some((r) => tabel !== 'opdracht_taken' || r.aanvraag_sleutel !== offerteId || !r.afgerond_op)
 }
 
 /**
@@ -246,9 +252,10 @@ export async function ruimKaartVanConceptOp(admin: Admin, offerteId: string, opd
   return (weg ?? []).length > 0
 }
 
-/** De taak "contract opmaken of in gang zetten" van een offerte afvinken (ook in de agenda), als ze nog open staat. */
+/** De taak "contract opmaken of in gang zetten" van een offerte afvinken (ook in de agenda), als ze nog open staat. Niet te lezen = een fout. */
 export async function sluitTakenVanOfferte(admin: Admin, offerteId: string): Promise<void> {
-  const { data } = await admin.from('opdracht_taken').select('id').eq('aanvraag_sleutel', offerteId).is('afgerond_op', null)
+  const { data, error } = await admin.from('opdracht_taken').select('id').eq('aanvraag_sleutel', offerteId).is('afgerond_op', null)
+  stopBijLeesfout({ error })
   for (const t of (data ?? []) as { id: string }[]) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     try { await taakAfvinken(admin as any, 'opdracht', t.id) } catch (e) { console.warn('[opdrachten] taak afvinken mislukt:', e instanceof Error ? e.message : e) }

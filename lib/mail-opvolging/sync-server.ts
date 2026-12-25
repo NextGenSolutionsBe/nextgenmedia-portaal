@@ -61,7 +61,9 @@ async function leesMailbox(admin: Admin, mb: Mailbox, boek: Adresboek & { namen:
       try {
         const box = client.mailbox
         const uidValidity = box && typeof box === 'object' ? Number(box.uidValidity ?? 0) : 0
-        const { data: st } = await admin.from('mail_sync_status').select('uidvalidity, laatste_uid').eq('mailbox', mb.gebruiker).eq('map', map).maybeSingle()
+        const { data: st, error: stFout } = await admin.from('mail_sync_status').select('uidvalidity, laatste_uid').eq('mailbox', mb.gebruiker).eq('map', map).maybeSingle()
+        // Niet te lezen is niet "eerste keer": dan ging de bladwijzer terug naar twee maanden geleden.
+        if (stFout) throw new Error(stFout.message)
         const vorige = st && Number(st.uidvalidity) === uidValidity && st.laatste_uid ? Number(st.laatste_uid) : null
         const gevonden = vorige
           ? await client.search({ uid: `${vorige + 1}:*` }, { uid: true })
