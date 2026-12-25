@@ -382,12 +382,13 @@ export async function zetVastGesprek(admin: Admin, ik: Ik, b: Record<string, unk
   const medewerker = lijst.find((p) => p.user_id === d.auth_user_id)?.id, met = lijst.find((p) => p.user_id === vennoot)?.id
   if (!medewerker || !met) throw new MedewerkerFout('Een van beiden staat nog niet in de agenda. Open de agenda één keer en probeer opnieuw.', 409)
   // Wat niet meekomt, blijft zoals het in het lopende blok staat.
-  const bestaand = d.een_op_een_reeks_id ? rijOfFout(await admin.from('ag_reeksen').select('id, dagen, van, tot, interval_weken').eq('id', d.een_op_een_reeks_id).is('verwijderd_op', null).maybeSingle()) as { id: string; dagen?: number[]; van?: string; tot?: string; interval_weken?: number } | null : null
+  const bestaand = d.een_op_een_reeks_id ? rijOfFout(await admin.from('ag_reeksen').select('id, dagen, van, tot, interval_weken, start_datum').eq('id', d.een_op_een_reeks_id).is('verwijderd_op', null).maybeSingle()) as { id: string; dagen?: number[]; van?: string; tot?: string; start_datum?: string; interval_weken?: number } | null : null
   const dag = Math.round(Number(b.dag ?? bestaand?.dagen?.[0]))
   const van = typeof b.van === 'string' ? b.van : bestaand?.van ?? ''
   const duur = Math.round(Number(b.duur_min) || (bestaand?.van && bestaand.tot ? minutenVanUur(bestaand.tot) - minutenVanUur(bestaand.van) : m.een_op_een.duur_min))
   const interval = Math.round(Number(b.interval_weken) || bestaand?.interval_weken || m.een_op_een.interval_weken)
-  const start = typeof b.start_datum === 'string' && DATUM.test(b.start_datum) ? b.start_datum : vandaag()
+  // Een lopend blok houdt zijn start: anders verdwijnen de vorige gesprekken uit de agenda en verspringt "om de 2 weken".
+  const start = typeof b.start_datum === 'string' && DATUM.test(b.start_datum) ? b.start_datum : bestaand?.start_datum ?? vandaag()
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(van)) throw new MedewerkerFout('Kies het uur, bv. 10:00.')
   if (duur < 10 || duur > 180) throw new MedewerkerFout('Een gesprek duurt tussen 10 en 180 minuten.')
   const c = controleerReeks({ soort: 'afspraak', titel: `1-op-1 ${voornaam(d.voornaam)}`, personen: [medewerker, met], dagen: [dag], interval_weken: interval, van, tot: eindUur(van, duur), start_datum: start, prive: true })

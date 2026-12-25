@@ -49,19 +49,17 @@ export type UitvoeringNotitie = { id: string; kaart_id: string; tekst: string; s
 
 const KAART_VELDEN = 'id, opdracht_id, client_id, contract_id, klant_naam, titel, bedrijf, soort, fase, fase_sinds, wie, deadline, omschrijving, afgerond_op, gearchiveerd_op, created_at, updated_at'
 
+/** De eigen fases; niets bewaard = de standaard. Niet gelezen is een fout: anders staan kaarten in een verkeerde kolom. */
 export async function leesFaseInstellingen(admin: Admin): Promise<FaseInstellingen> {
-  try {
-    const { data } = await admin.from('app_settings').select('value').eq('key', FASES_SLEUTEL).maybeSingle()
-    const v = (data as { value?: unknown } | null)?.value
-    if (!v || typeof v !== 'object' || Array.isArray(v)) return {}
-    const uit: FaseInstellingen = {}
-    for (const [k, lijst] of Object.entries(v as Record<string, unknown>)) {
-      if (!soortInfo(k)) continue
-      const c = controleerFases(lijst)
-      if (c.ok) uit[k] = c.fases
-    }
-    return uit
-  } catch { return {} }
+  const v = await leesOmTeWijzigen(admin, FASES_SLEUTEL)
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {}
+  const uit: FaseInstellingen = {}
+  for (const [k, lijst] of Object.entries(v as Record<string, unknown>)) {
+    if (!soortInfo(k)) continue
+    const c = controleerFases(lijst)
+    if (c.ok) uit[k] = c.fases
+  }
+  return uit
 }
 
 async function systeem(admin: Admin, kaartId: string, tekst: string, door: string | null) {

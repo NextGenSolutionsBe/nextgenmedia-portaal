@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Loader2, Upload, Trash2 } from 'lucide-react'
 import type { DocumentenInstellingen } from '@/lib/instellingen/model'
 import { BESTANDSNAAM_VELDEN, voorbeeldBestandsnaam } from '@/lib/instellingen/valideer'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import type { Ctx } from './instellingen-client'
 import { Kop, Groep, Tekst, Veld, OpslaanBalk, INP } from './ui'
 
@@ -13,7 +14,13 @@ const MAX = 2 * 1024 * 1024
 export function SectieDocumenten({ ctx }: { ctx: Ctx }) {
   const bron = ctx.inst.documenten
   const [v, setV] = useState<DocumentenInstellingen>(bron)
-  useEffect(() => { setV(bron) }, [bron])
+  // Na een ander logo laadt de pagina opnieuw: wat je hier typte en nog niet bewaarde, blijft dan staan.
+  const getoond = useRef(bron), naLogo = useRef(false)
+  useEffect(() => {
+    const vorig = getoond.current, houd = naLogo.current
+    getoond.current = bron; naLogo.current = false
+    setV((p) => (houd ? { ...bron, ...enkelGewijzigd(p, vorig) } : bron))
+  }, [bron])
   const vuil = JSON.stringify(v) !== JSON.stringify(bron)
   const { zetVuil } = ctx
   useEffect(() => { zetVuil(vuil) }, [vuil, zetVuil])
@@ -32,7 +39,7 @@ export function SectieDocumenten({ ctx }: { ctx: Ctx }) {
       const r = await fetch('/api/admin/instellingen/logo', { method: 'POST', body: fd })
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Upload mislukt')
       toast.success('Logo opgeslagen. Nieuwe documenten gebruiken het vanaf nu.')
-      setLogoV(Date.now()); await ctx.herlaad()
+      setLogoV(Date.now()); naLogo.current = true; await ctx.herlaad()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Upload mislukt') } finally { setUploaden(false); if (bestandRef.current) bestandRef.current.value = '' }
   }
   const verwijderLogo = async () => {
@@ -40,7 +47,7 @@ export function SectieDocumenten({ ctx }: { ctx: Ctx }) {
     try {
       const r = await fetch('/api/admin/instellingen/logo', { method: 'DELETE' })
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Mislukt')
-      toast.success('Het standaardlogo geldt weer.'); await ctx.herlaad()
+      toast.success('Het standaardlogo geldt weer.'); naLogo.current = true; await ctx.herlaad()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setUploaden(false) }
   }
 
@@ -121,7 +128,7 @@ export function SectieDocumenten({ ctx }: { ctx: Ctx }) {
           </div>
         </div>
       </div>
-      <OpslaanBalk vuil={vuil} bezig={ctx.bezig} onOpslaan={() => ctx.opslaan('documenten', v)} onAnnuleer={() => setV(bron)} bijgewerkt={ctx.bijgewerkt.documenten} />
+      <OpslaanBalk vuil={vuil} bezig={ctx.bezig} onOpslaan={() => { naLogo.current = false; ctx.opslaan('documenten', v) }} onAnnuleer={() => setV(bron)} bijgewerkt={ctx.bijgewerkt.documenten} />
     </div>
   )
 }

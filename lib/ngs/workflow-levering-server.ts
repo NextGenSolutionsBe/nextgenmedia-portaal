@@ -243,8 +243,10 @@ export async function workflowActie(admin: Admin, b: Record<string, unknown>, do
     return { ok: true }
   }
   if (actie === 'wf.call_weg') {
-    const i = Number(b.index)
-    if (!Number.isInteger(i) || i < 0 || i >= w.nazorg_calls.length) throw new WfFout('Call niet gevonden.', 404)
+    // Uit een ouder venster schoof de plek misschien op: dan de call met dezelfde datum en notitie.
+    const deze = (c?: ZelfCall) => !!c && (b.op === undefined || (c.op === b.op && (c.notitie ?? null) === (b.notitie ?? null)))
+    const plek = Number(b.index), i = deze(w.nazorg_calls[plek]) ? plek : w.nazorg_calls.findIndex((c) => b.op !== undefined && deze(c))
+    if (i < 0) throw new WfFout('Call niet gevonden.', 404)
     await zetWf(admin, w.id, { nazorg_calls: w.nazorg_calls.filter((_, j) => j !== i) })
     return { ok: true }
   }

@@ -159,7 +159,7 @@ function WorkflowKaart({ w, L, clientId, stories, bezig, doe, onVernieuw }: { w:
                     <li key={`${c.id ?? 'z'}${i}`} className="flex items-center gap-2">
                       <span className="tabular-nums text-gray-600 w-20">{dagKort(c.op)}</span>
                       <span className="flex-1 truncate">{c.bron === 'meeting' ? c.titel : c.notitie || 'Call buiten de app'}</span>
-                      {c.bron === 'zelf' && c.index !== null && <button type="button" disabled={!!bezig} onClick={() => zet({ actie: 'wf.call_weg', index: c.index }, `c${w.id}`)} className="text-[11px] text-gray-500 hover:text-gray-900">weg</button>}
+                      {c.bron === 'zelf' && c.index !== null && <button type="button" disabled={!!bezig} onClick={() => zet({ actie: 'wf.call_weg', index: c.index, op: c.op, notitie: c.notitie }, `c${w.id}`)} className="text-[11px] text-gray-500 hover:text-gray-900">weg</button>}
                     </li>
                   ))}
                 </ul>

@@ -112,8 +112,9 @@ export function InstellingenClient({ tab, verborgen, isAdmin }: { tab: string; v
     router.push(`/admin/instellingen?tab=${key}`)
   }
 
-  if (fout) return <div className="card-base text-sm text-red-700 bg-red-50 border-red-100">Instellingen laden mislukt: {fout}</div>
-  if (!data) return <Laden />
+  const foutregel = fout && <div className="card-base text-sm text-red-700 bg-red-50 border-red-100">Instellingen laden mislukt: {fout}</div>
+  // Lukt opnieuw laden niet (na een ander logo), dan blijft het scherm staan met wat je typte.
+  if (!data) return foutregel || <Laden />
 
   const ctx: Ctx = { ...data, isAdmin: data.isAdmin && isAdmin, bezig, opslaan, zetVuil: setVuil, herlaad }
   const verborgenLabel = verborgen ? data.modules.find((m) => m.key === verborgen)?.label ?? verborgen : null
@@ -136,6 +137,7 @@ export function InstellingenClient({ tab, verborgen, isAdmin }: { tab: string; v
       </nav>
 
       <div className="min-w-0 space-y-4">
+        {foutregel}
         {verborgenLabel && actief === 'modules' && (
           <div className="flex items-start gap-2 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
             <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />

@@ -137,7 +137,7 @@ test('vast 1-op-1-gesprek: het venster toont wat ingesteld is, en een ander uur 
   const { EenOpEenTab } = require('../app/admin/personeel/[id]/een-op-een') as typeof import('../app/admin/personeel/[id]/een-op-een')
   t.personeel = [{ id: JAN, voornaam: 'Jan', auth_user_id: AN, een_op_een_door: IK, een_op_een_reeks_id: LIJST, created_at: '2026-11-02T08:00:00Z' }]
   t.ag_personen = [{ id: U(91), user_id: AN, naam: 'Jan Voorbeeld', actief: true }, { id: U(92), user_id: IK, naam: 'An Voorbeeld', actief: true }]
-  t.ag_reeksen = [{ id: LIJST, soort: 'afspraak', dagen: [2], van: '10:00', tot: '10:45', interval_weken: 4, eind_datum: null, verwijderd_op: null }]
+  t.ag_reeksen = [{ id: LIJST, soort: 'afspraak', dagen: [2], van: '10:00', tot: '10:45', interval_weken: 4, start_datum: '2026-11-03', eind_datum: null, verwijderd_op: null }]
   const [blok] = t.ag_reeksen
   server.antwoord = async (v) => (v.url.includes('een-op-een') ? { gesprekken: [] } : v.body ? ofFout(await vraag(route, 'POST', v.body)) : leesDossier(route))
   const s = await open(h(EenOpEenTab, { id: JAN }))
@@ -145,6 +145,8 @@ test('vast 1-op-1-gesprek: het venster toont wat ingesteld is, en een ander uur 
   blok.dagen = [4] // een collega
   await s.typ('Uur', '11:00'); await s.klik('In de agenda zetten')
   assert.deepEqual([blok.dagen, blok.van, blok.tot, blok.interval_weken, meldingen.at(-1)], [[4], '11:00', '11:45', 4, 'Het vaste gesprek is aangepast.'])
+  // De start blijft die van toen: de vorige gesprekken blijven in de agenda en het ritme verspringt niet.
+  assert.equal(blok.start_datum, '2026-11-03')
   // Nog geen gesprek: het voorstel uit Werking gaat volledig mee.
   Object.assign(t.personeel[0], { een_op_een_reeks_id: null })
   const n = await open(h(EenOpEenTab, { id: JAN }))
@@ -296,18 +298,75 @@ test('verkoopafspraak: een notitie uit een ouder venster zet de afspraak niet te
 test('afloop van een verkoopafspraak: het bedrag en de reden van een collega blijven staan', async () => {
   const route = require('../app/api/admin/sales/outcome/route') as typeof import('../app/api/admin/sales/outcome/route')
   const { OutcomePanel } = require('../app/admin/sales/appointments/outcome-panel') as typeof import('../app/admin/sales/appointments/outcome-panel')
-  t.sales_appointments = [{ id: DEAL, sales_client_id: 'org', setter_id: null, setter_profile_id: null, lead_id: null, aanwezigheid: 'gehouden', outcome: 'won', outcome_reason: null, deal_value_cents: 300_000, tijdsbelasting: null }]
+  const TOEN = '2026-11-20T10:00:00.000Z'
+  t.sales_appointments = [{ id: DEAL, sales_client_id: 'org', setter_id: null, setter_profile_id: 's1', lead_id: null, aanwezigheid: 'gehouden', outcome: 'won', outcome_at: TOEN, outcome_by: AN, outcome_reason: null, deal_value_cents: 300_000, commission_pct: 7, tijdsbelasting: null }]
+  t.sales_setters = [{ id: 's1', commission_pct: 10, onbezoldigd: false }] // Intussen kreeg de setter een ander percentage.
   const [rij] = t.sales_appointments
   server.antwoord = async (v) => ofFout(await vraag(route, 'POST', v.body))
   const s = await open(h(OutcomePanel, { appointmentId: DEAL, outcome: 'won', dealValueCents: rij.deal_value_cents, onDone: niets }))
   rij.deal_value_cents = 500_000
   await s.typ('Tijdsbelasting', '3'); await s.klik('Gewonnen vastleggen')
   assert.deepEqual([rij.deal_value_cents, rij.commission_cents, rij.tijdsbelasting], [500_000, 35_000, 3])
+  // De commissie blijft in de maand en aan het percentage van toen.
+  assert.deepEqual([rij.outcome_at, rij.outcome_by, rij.commission_pct], [TOEN, AN, 7])
   await s.typ('Waarde eerste contract', '4000'); await s.klik('Gewonnen vastleggen')
   assert.deepEqual([rij.deal_value_cents, rij.commission_cents, rij.tijdsbelasting], [400_000, 28_000, 3])
   Object.assign(rij, { outcome: 'lost', outcome_reason: 'Te duur' })
   await s.klik('Verloren'); await s.klik('Verloren vastleggen')
   assert.deepEqual([rij.outcome, rij.outcome_reason, rij.deal_value_cents], ['lost', 'Te duur', null])
+  // Terug gewonnen is een nieuwe afloop: de datum van nu en het percentage van nu.
+  await s.klik('Gewonnen'); await s.klik('Gewonnen vastleggen')
+  assert.deepEqual([rij.outcome, rij.commission_pct, rij.outcome_at !== TOEN], ['won', 10, true])
+})
+
+test('nazorgcall weghalen uit een ouder venster haalt nooit een andere call weg', async () => {
+  const { workflowActie } = require('../lib/ngs/workflow-levering-server') as typeof import('../lib/ngs/workflow-levering-server')
+  const call = (op: string, notitie: string | null = null) => ({ op, notitie })
+  t.ngs_workflows = [{ id: STORY, deal_id: DEAL, project_id: PROJECT, naam: 'Orders', fase: 'nazorg', nazorg_calls: [call('2026-12-01'), call('2026-12-08', 'Vragen'), call('2026-12-15')] }]
+  const [w] = t.ngs_workflows, weg = (b: object) => workflowActie(db, { actie: 'wf.call_weg', workflow: STORY, ...b }, 'Jan')
+  w.nazorg_calls = w.nazorg_calls.slice(1) // Een collega haalde de eerste call weg: alles schoof een plaats op.
+  await weg({ index: 1, op: '2026-12-08', notitie: 'Vragen' })
+  assert.deepEqual(w.nazorg_calls, [call('2026-12-15')])
+  await assert.rejects(weg({ index: 0, op: '2026-12-08', notitie: 'Vragen' }), /Call niet gevonden/)
+  await weg({ index: 0, op: '2026-12-15', notitie: null })
+  assert.deepEqual(w.nazorg_calls, [])
+})
+
+test('Instellingen: een ander logo laat staan wat je typte, en niet gelezen keuzes worden niet overschreven', async (test) => {
+  const route = require('../app/api/admin/instellingen/route') as typeof import('../app/api/admin/instellingen/route')
+  const voorkeuren = require('../app/api/admin/instellingen/voorkeuren/route') as typeof import('../app/api/admin/instellingen/voorkeuren/route')
+  const { InstellingenClient } = require('../app/admin/instellingen/instellingen-client') as typeof import('../app/admin/instellingen/instellingen-client')
+  t.app_settings = [{ key: 'documenten', value: { voettekst: 'Oude voet' } }]
+  let leesbaar = true
+  // Een bestand gaat niet als JSON: het logo bewaart hier zelf.
+  const gewoon = globalThis.fetch
+  globalThis.fetch = (async (url: string, o?: RequestInit) => {
+    if (!(o?.body instanceof FormData)) return gewoon(url, o)
+    t.app_settings[0].value = { ...t.app_settings[0].value, logo_path: `logo/${t.app_settings[0].value.logo_path ? 'derde' : 'nieuw'}.png` }
+    return Response.json({ ok: true })
+  }) as typeof fetch
+  test.after(() => { globalThis.fetch = gewoon })
+  server.antwoord = async (v) => {
+    if (v.url.endsWith('/voorkeuren')) { if (v.body) return ofFout(await vraag(voorkeuren, 'PUT', v.body)); const r = await voorkeuren.GET(); return ofFout({ status: r.status, body: await r.json() }) }
+    return ofFout(v.body ? await vraag(route, 'PUT', v.body) : { status: leesbaar ? 200 : 500, body: leesbaar ? await (await route.GET()).json() : { error: 'Even niet' } })
+  }
+  const s = await open(h(InstellingenClient, { tab: 'documenten', verborgen: null, isAdmin: true }))
+  const bestand = () => s.velden().find((v) => v.props.type === 'file')!.props.onChange({ target: { files: [new File(['x'], 'logo.png', { type: 'image/png' })] } })
+  const voet = s.velden().find((v) => v.props.value === 'Oude voet')!
+  voet.props.onChange({ target: { value: 'Nieuwe voet' } }); await s.rust()
+  await bestand(); await s.rust()
+  assert.ok(s.velden().some((v) => v.props.value === 'Nieuwe voet'), 'wat je typte staat er nog')
+  assert.ok(s.tekst().includes('Standaardlogo'), 'het nieuwe logo staat er')
+  leesbaar = false // Ook als het herladen na het logo niet lukt.
+  await bestand(); await s.rust()
+  assert.ok(s.velden().some((v) => v.props.value === 'Nieuwe voet') && s.tekst().includes('Instellingen laden mislukt: Even niet'))
+
+  t.gebruikers_voorkeuren = [{ auth_user_id: IK, verborgen_modules: ['projecten', 'info'] }]
+  leesbaar = true
+  db = nepDatabank(t, { fout: (tabel) => tabel === 'gebruikers_voorkeuren' && 'timeout' })
+  const m = await open(h(InstellingenClient, { tab: 'modules', verborgen: null, isAdmin: true }))
+  m.velden().find((v) => v.props.title === 'Enkel voor mezelf verbergen')!.props.onClick(); await m.rust()
+  assert.deepEqual([t.gebruikers_voorkeuren[0].verborgen_modules, meldingen.at(-1)], [['projecten', 'info'], 'fout: Je eigen keuzes konden niet geladen worden. Herlaad de pagina.'])
 })
 
 test('belperiode: een notitie uit een ouder formulier laat de uren staan die een collega rechtzette', async () => {

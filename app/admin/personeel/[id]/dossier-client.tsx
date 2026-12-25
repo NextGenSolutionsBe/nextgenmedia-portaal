@@ -55,7 +55,8 @@ export function DossierClient({ id }: { id: string }) {
   }, [id])
   useEffect(() => { laad() }, [laad])
 
-  if (fout) return <div className="card-base text-sm text-red-700">{fout}</div>
+  // Lukt herladen na het bewaren niet, dan blijft het dossier staan (met wat je in een andere kaart typte).
+  if (fout && !d) return <div className="card-base text-sm text-red-700">{fout}</div>
   if (!d) return <div className="py-16 text-center text-gray-400"><Loader2 className="h-6 w-6 animate-spin mx-auto" /></div>
   const m = d.medewerker
   const naam = [m.voornaam, m.achternaam].filter(Boolean).join(' ')
@@ -64,6 +65,7 @@ export function DossierClient({ id }: { id: string }) {
 
   return (
     <div className="space-y-5 animate-fade-in">
+      {fout && <div className="card-base text-sm text-red-700">{fout}</div>}
       <div className="flex items-start gap-3 flex-wrap">
         <Link href="/admin/personeel" className="btn-secondary px-2" title="Terug"><ChevronLeft className="h-4 w-4" /></Link>
         <Foto id={id} naam={naam} url={m.foto_url} onKlaar={laad} />
