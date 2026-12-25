@@ -3,6 +3,8 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
+import { vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { rijVanVast } from '@/lib/bedrijven/afscherming'
 import { berekenRegel } from '@/lib/facturen/regels'
 import { laadCatalogus } from '@/lib/bedrijven/server'
 import { dienstLabel } from '@/lib/omzet/diensten'
@@ -29,11 +31,13 @@ export async function GET(req: NextRequest) {
     if (!isDatum(van) || !isDatum(tot) || van! > tot!) return NextResponse.json({ error: 'Kies een periode (van en tot).' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     const { data: inv, error } = await admin.from('invoices')
-      .select('id, client_id, invoice_date, description, status, kind, amount_excl, vat_pct, service_slug, extern_factuurnummer, reference, klant_referentie, bedrijf, dienst')
+      .select('id, client_id, invoice_date, description, status, kind, amount_excl, vat_pct, service_slug, extern_factuurnummer, reference, klant_referentie, bedrijf, dienst, created_by')
       .in('status', UITGEREIKT).gte('invoice_date', van).lte('invoice_date', tot).order('invoice_date').limit(5000)
     if (error) throw new Error(error.message)
-    type F = { id: string; client_id: string | null; invoice_date: string; description: string | null; kind: string | null; amount_excl: number | null; vat_pct: number | null; service_slug: string | null; extern_factuurnummer: string | null; reference: string | null; klant_referentie: string | null; bedrijf: string | null; dienst: string | null }
-    const facturen = ((inv ?? []) as F[]).filter((f) => { const k = String(f.kind ?? 'client'); return k !== 'wam' && !k.startsWith('setter') })
+    type F = { id: string; client_id: string | null; invoice_date: string; description: string | null; kind: string | null; amount_excl: number | null; vat_pct: number | null; service_slug: string | null; extern_factuurnummer: string | null; reference: string | null; klant_referentie: string | null; bedrijf: string | null; dienst: string | null; created_by: string | null }
+    // Wie aan één bedrijf vastzit, exporteert enkel de facturen van dat bedrijf.
+    const vast = await vastVoor(p.userId)
+    const facturen = ((inv ?? []) as F[]).filter((f) => { const k = String(f.kind ?? 'client'); return k !== 'wam' && !k.startsWith('setter') && rijVanVast(vast, p.userId, f) })
     type L = { invoice_id: string; aantal: number | null; prijs_excl: number | null; btw_pct: number | null; korting_pct: number | null; korting_eur: number | null; artikel: string | null; omschrijving: string | null; service_slug: string | null; dienst: string | null; bedrijf: string | null; volgorde?: number | null }
     const regels: L[] = []
     for (const s of stukken(facturen.map((f) => f.id))) {

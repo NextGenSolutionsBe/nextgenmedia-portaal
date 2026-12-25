@@ -57,7 +57,8 @@ export async function bereidFactuur(admin: Admin, o: { id: string; veld?: string
   const nummer = gefactureerd ? (bewaard || veld) : (veld || bewaard)
   if (nummer) {
     const zelf = item.invoice_id ? { invoice_id: item.invoice_id } : { recurring_id: item.recurring_id ?? undefined, maand: item.maand ?? undefined }
-    const waar = await nummerAlGebruikt(admin, nummer, zelf)
+    // Een factuur die al vertrok, houdt haar eigen nummer: ook een schrijfwijze van vroeger die er twee keer staat.
+    const waar = await nummerAlGebruikt(admin, nummer, { ...zelf, bewaard: gefactureerd ? bewaard : null })
     if (waar) fouten.push(`Factuurnummer ${nummer} staat al op ${waar}. Kies het volgende nummer.`)
   }
 

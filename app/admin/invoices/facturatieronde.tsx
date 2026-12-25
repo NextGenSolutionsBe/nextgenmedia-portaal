@@ -65,14 +65,15 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
   }
   const ga = (i: number) => { if (verder.current) clearTimeout(verder.current); if (i < 0) { setKlaar(true); return } setIndex(i) }
 
-  const markeer = async () => {
+  const markeer = async (vertrokkenNr?: string) => {
     if (!huidig || !data) return
     if (data.ontbrekend.length > 0 && !bevestigd.has(huidig.id)) { toast.error('Er ontbreken gegevens. Vink eerst aan dat je de factuur toch volledig opmaakte.'); return }
     if (!kmOk.has(huidig.id)) { toast.error('Vink eerst aan dat je de kilometervergoeding nakeek.'); return }
     if (!kostOk.has(huidig.id)) { toast.error('Vul eerst de interne kost in, of kies Geen interne kost.'); return }
     setBezig(true)
     try {
-      const nummer = (huidig.id in extern ? extern[huidig.id] : voorstelNr ?? '').trim()
+      // Vertrok de factuur al, dan geldt het nummer dat de klant kreeg.
+      const nummer = (vertrokkenNr ?? (huidig.id in extern ? extern[huidig.id] : voorstelNr ?? '')).trim()
       const r = await fetch('/api/admin/invoices/planner', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'verstuurd', id: data.id, extern_nummer: nummer }) })
       const j = await r.json()
       if (!r.ok) { if (j.code === 'nummer_bezet') { void nummerOpnieuw(); setExtern((x) => { const n = { ...x }; delete n[huidig.id]; return n }) } throw new Error(j.error || 'Mislukt') }
@@ -87,6 +88,9 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
       verder.current = setTimeout(() => ga(vol), 900)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Markeren mislukt') } finally { setBezig(false) }
   }
+
+  /** Dit nummer kreeg de klant (mail of Peppol): het staat vast voor dit item, het volgende item krijgt het volgende nummer. */
+  const zetVertrokken = (id: string, nr: string) => { setExtern((x) => ({ ...x, [id]: nr })); setLaatsteNr((v) => hoogsteFactuurnummer(v, nr)) }
 
   const ongedaan = async (m: Moment) => {
     const d = cache[m.id]; if (!d) return
@@ -168,7 +172,8 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
                   <div className="mb-3 space-y-2">
                     <KopieerKnop tekst={factuurTekst(data)} label="Kopieer factuurgegevens" melding="Factuurgegevens gekopieerd (zonder interne notities)." />
                     <FactuurMaken key={huidig.id} itemId={data.id} klantId={data.client_id} nummer={isKlaar ? (data.detail.extern_factuurnummer ?? extern[huidig.id] ?? '') : (huidig.id in extern ? extern[huidig.id] : voorstelNr ?? '')}
-                      kmOk={kmOk.has(huidig.id) && kostOk.has(huidig.id)} onVerstuurd={isKlaar ? undefined : () => { void markeer() }} />
+                      kmOk={kmOk.has(huidig.id) && kostOk.has(huidig.id)} onGemaild={isKlaar ? undefined : (nr) => zetVertrokken(huidig.id, nr)}
+                      onVerstuurd={isKlaar ? undefined : (nr) => { zetVertrokken(huidig.id, nr); void markeer(nr) }} />
                   </div>
                   <ItemInhoud data={data} />
                 </div>
@@ -218,7 +223,7 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
               {!isKlaar && <button type="button" onClick={sla} disabled={bezig} className="btn-secondary text-sm"><SkipForward className="h-4 w-4" />Overslaan</button>}
               <button type="button" onClick={() => ga(index + 1 < lijst.length ? index + 1 : -1)} className="btn-secondary text-sm">Volgende<ChevronRight className="h-4 w-4" /></button>
               {!isKlaar && (
-                <button type="button" onClick={markeer} disabled={bezig || !data || (data.ontbrekend.length > 0 && !bevestigd.has(huidig.id)) || !kmOk.has(huidig.id) || !kostOk.has(huidig.id)}
+                <button type="button" onClick={() => { void markeer() }} disabled={bezig || !data || (data.ontbrekend.length > 0 && !bevestigd.has(huidig.id)) || !kmOk.has(huidig.id) || !kostOk.has(huidig.id)}
                   className="btn-primary text-sm bg-[#166534] hover:bg-[#14532d] text-white border-[#166534]">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}Markeren als gefactureerd</button>
               )}
             </div>

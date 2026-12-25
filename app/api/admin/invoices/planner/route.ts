@@ -156,6 +156,8 @@ async function postHandler(req: NextRequest) {
       const { data: inv } = await admin.from('invoices').select('*').eq('id', sleutel.bronId).maybeSingle()
       if (!inv) return NextResponse.json({ error: 'Factuur niet gevonden.' }, { status: 404 })
       const definitief = ['verstuurd', 'gefactureerd', 'betaald'].includes(String(inv.status))
+      // Haar regels staan op de factuur waar ze in zit: apart factureren zou ze twee keer rekenen.
+      if ((b.actie === 'heropen' || b.actie === 'verstuurd') && inv.gebundeld_in) return NextResponse.json({ error: 'Deze factuur zit in een andere factuur. Zet ze daar eerst terug apart.' }, { status: 409 })
       if (b.actie === 'annuleer') {
         if (definitief) return NextResponse.json({ error: NIET_TE_ANNULEREN }, { status: 400 })
         const patch: Record<string, unknown> = { status: 'geannuleerd', cancelled_at: new Date().toISOString(), cancelled_by_email: actor.email ?? null }

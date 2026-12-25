@@ -2,6 +2,7 @@ import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { directeKostenVoorContracten } from '@/lib/facturen/kosten-data'
 import { dagBrussel } from '@/lib/facturatie/planner-model'
+import { btwOfStandaard } from '@/lib/invoices'
 import { berekenVesting, berekenWam, factuurUitRij, leesInstellingen, leadSoortVan, type Contract, type ContractBerekend, type ContractTermijn, type GekoppeldeFactuur, type VestingOverzicht, type WamRij, type WamRijBerekend, type WamTermijn } from '@/lib/vesting'
 import { naarContract, naarKost, naarTermijn, naarWam } from '@/lib/vesting-rijen'
 import { NIET_MEETELLEN_SLEUTEL, teBeoordelen, type KandidaatContract } from '@/lib/vesting-snel'
@@ -147,7 +148,7 @@ export async function laadVestingData(admin: Admin = createAdminSupabaseClient()
   const contractTermijnRijen = (contractTermijnen.data ?? []) as Record<string, unknown>[]
   const ctermijnen: ContractTermijn[] = contractTermijnRijen.map((r) => ({
     id: String(r.id), contract_id: String(r.contract_id), volgnr: Number(r.volgnr) || 0, periode: String(r.periode ?? '').slice(0, 7),
-    factuurdatum: d(r.factuurdatum) ?? '', bedrag_excl: Number(r.bedrag_excl) || 0, btw_pct: Number(r.btw_pct) || 21,
+    factuurdatum: d(r.factuurdatum) ?? '', bedrag_excl: Number(r.bedrag_excl) || 0, btw_pct: btwOfStandaard(r.btw_pct),
     status: (['gepland', 'gefactureerd', 'betaald', 'geannuleerd'].includes(String(r.status)) ? r.status : 'gepland') as ContractTermijn['status'],
     betaald_op: d(r.betaald_op), invoice_id: (r.invoice_id as string | null) ?? null, in_contract: r.in_contract !== false, notitie: (r.notitie as string | null) ?? null,
   }))

@@ -22,7 +22,8 @@ import { heeftEigenBedrag, reeksLijnenMee } from '../lib/facturatie/reeks'
 import { anderMetNummer, isNummerBezet, type Gebruik } from '../lib/facturatie/factuurnummer'
 import { dagBrussel } from '../lib/facturatie/planner-model'
 import { maakPlan, postenVoorContract, type ContractVelden } from '../lib/facturatie/contract-plan'
-import { duurUitContract } from '../lib/facturatie/factuurvoorstellen'
+import { duurUitContract, maakVoorstellen } from '../lib/facturatie/factuurvoorstellen'
+import { itemsUitReeks } from '../lib/contracten/aflettering'
 import { looptijdMaanden } from '../lib/contracten/waarde-voorstel'
 import { urenPlan } from '../lib/uitvoering/tijd'
 import { naVerplaatsen } from '../lib/facturatie/verplaatsen'
@@ -245,4 +246,34 @@ test('contractwaarde verdeeld over facturen: samen exact de waarde, de laatste v
   assert.deepEqual([...new Set(plan(5874, 6).facturen.map((f) => f.bedrag))], [979])
   // Een bedrag per factuur dat het team zelf invulde blijft overal hetzelfde.
   assert.deepEqual(plan(1000, 3, 330).facturen.map((f) => f.bedrag), [330, 330, 330])
+})
+
+test('een nummer van vroeger dat op twee verstuurde facturen staat, blokkeert enkel een nieuwe factuur', async () => {
+  const { bereidFactuur } = await import('../lib/facturen/factuur-server')
+  const f = { extern_factuurnummer: 'NGM-7', invoice_date: '2026-11-30', amount_excl: 100, vat_pct: 21, description: 'Website' }
+  const bank = nepBank({ invoices: [{ id: 'a', status: 'verstuurd', ...f }, { id: 'b', status: 'verstuurd', ...f }, { id: 'c', status: 'te_versturen', ...f }] })
+  const nummerFout = async (id: string) => ((await bereidFactuur(bank as any, { id: `inv:${id}` })) as any).fouten.some((x: string) => /staat al op/.test(x))
+  assert.equal(await nummerFout('a'), false)
+  assert.equal(await nummerFout('b'), false)
+  assert.equal(await nummerFout('c'), true)
+})
+
+test('aflettering: een gefactureerde maand blijft tellen als de reeks daarna korter wordt', () => {
+  const r = { id: 'r', contract_id: 'c', description: 'Beheer', start_month: '2026-11', end_month: '2026-11', amount_excl: 100 }
+  const m = [
+    { recurring_id: 'r', month: '2026-12', status: 'verstuurd', amount_excl: 90 },
+    { recurring_id: 'r', month: '2027-01', status: 'te_versturen' },
+    { recurring_id: 'r', month: '2027-02', status: 'verstuurd', invoice_id: 'eigen' },
+    { recurring_id: 'ander', month: '2027-03', status: 'verstuurd' },
+  ]
+  const { items } = itemsUitReeks(r, m, [], null, '2026-11', new Set(['eigen']))
+  assert.deepEqual(items.map((i) => [i.maand, i.status, i.contractCent]), [['2026-11', 'te_factureren', 10000], ['2026-12', 'verstuurd', 9000]])
+})
+
+test('factuurvoorstellen: een afgeleid bedrag telt samen exact op tot de contractwaarde', () => {
+  const a = { dienst: 'Beheer', klant: 'Klant', start: '2027-01-01', frequentie: 'maandelijks' as const, duurMaanden: 3, bedrag: 333.33, totaal: 1000, btwPct: 21, moment: 'laatste' as const }
+  assert.deepEqual(maakVoorstellen(a).map((v) => v.bedrag_excl), [333.33, 333.33, 333.34])
+  // Wie het bedrag of de duur aanpast, krijgt overal zijn eigen bedrag.
+  assert.deepEqual(maakVoorstellen({ ...a, bedrag: 330 }).map((v) => v.bedrag_excl), [330, 330, 330])
+  assert.deepEqual(maakVoorstellen({ ...a, duurMaanden: 2 }).map((v) => v.bedrag_excl), [333.33, 333.33])
 })

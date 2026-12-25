@@ -1,6 +1,6 @@
 import 'server-only'
 import { verschuifMaanden, maandenTussen as maandAfstand } from './maanden'
-import { recurringActiveInMonth, billingDateFor, inclFromExcl, maandIsGefactureerd, normalizeInvoiceStatus, shiftYM, termijnOfStandaard, type RecurringInvoice } from '@/lib/invoices'
+import { recurringActiveInMonth, billingDateFor, btwOfStandaard, inclFromExcl, maandIsGefactureerd, normalizeInvoiceStatus, shiftYM, termijnOfStandaard, type RecurringInvoice } from '@/lib/invoices'
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { SERVICE_LABELS } from '@/lib/utils'
 import { leesInstellingen } from '@/lib/instellingen/laden'
@@ -212,7 +212,7 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
   type Termijn = { id: string; wam_id: string; volgnr: number; periode: string; factuurdatum: string; bedrag_excl: number; btw_pct: number; status: string; betaald_op: string | null; notitie: string | null }
   for (const t of (termijnen ?? []) as Termijn[]) {
     const datum = String(t.factuurdatum).slice(0, 10)
-    const excl = Number(t.bedrag_excl) || 0, btw = Number(t.btw_pct) || 21
+    const excl = Number(t.bedrag_excl) || 0, btw = btwOfStandaard(t.btw_pct)
     const info = wamInfo.get(t.wam_id)
     const status = bepaalStatus({ ruweStatus: t.status, datum, ontbrekend: [], vandaag })
     uit.push({

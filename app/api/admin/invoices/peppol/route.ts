@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { magItemZien } from '@/lib/facturatie/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { bereidFactuur, isVoorbereid } from '@/lib/facturen/factuur-server'
 import { factuurBestandsnaam, landCodeVan, MERK_INFO } from '@/lib/facturen/factuur-document'
@@ -43,7 +44,8 @@ async function bijlagenVan(admin: Admin, invoiceId: string | null) {
 
 export async function GET(req: NextRequest) {
   try {
-    if (!(await magIk('invoices', 'bekijken'))) return NextResponse.json({ error: 'Je mag facturen niet bekijken.' }, { status: 403 })
+    const actor = await magIk('invoices', 'bekijken')
+    if (!actor) return NextResponse.json({ error: 'Je mag facturen niet bekijken.' }, { status: 403 })
     const admin = createAdminSupabaseClient()
     // Teller: hoeveel facturen deze maand via Peppol vertrokken (Recommand laat er 25 per maand toe).
     const teller = req.nextUrl.searchParams.get('teller')
@@ -59,6 +61,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json(peppolTeller((data ?? []) as PeppolTelRij[], teller))
     }
     const id = req.nextUrl.searchParams.get('id') ?? ''
+    if (!(await magItemZien(actor.userId, id))) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
     const v = await bereidFactuur(admin, { id })
     if (!isVoorbereid(v)) return NextResponse.json(v.body, { status: v.status })
     const k = v.item.detail.klant
@@ -96,6 +99,7 @@ export async function POST(req: NextRequest) {
     if (!actor) return NextResponse.json({ error: 'Je mag facturen niet versturen.' }, { status: 403 })
     if (!isGekoppeld()) return NextResponse.json({ error: 'Peppol is nog niet gekoppeld: de API-sleutel van Recommand staat nog niet in Vercel.' }, { status: 409 })
     const b = (await req.json().catch(() => ({}))) as { id?: unknown; nummer?: unknown; merk?: unknown }
+    if (!(await magItemZien(actor.userId, String(b.id ?? '')))) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const v = await bereidFactuur(admin, { id: String(b.id ?? ''), veld: typeof b.nummer === 'string' ? b.nummer : null, merk: typeof b.merk === 'string' ? b.merk : null })
     if (!isVoorbereid(v)) return NextResponse.json(v.body, { status: v.status })

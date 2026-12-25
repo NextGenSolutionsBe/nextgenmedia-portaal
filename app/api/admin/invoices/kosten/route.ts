@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
+import { magKlantZien, magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { magIk } from '@/lib/instellingen/laden'
 import { stelClassificatieVoor, type Classificatie } from '@/lib/facturen/kosten-winst'
 import { laadFactuurMetKosten, kostprijsSuggestie, logKost, raaktVesting, type FactuurRef } from '@/lib/facturen/kosten-data'
@@ -29,11 +30,13 @@ function refUit(b: Record<string, unknown>): FactuurRef | null {
   if (rec && UUID.test(rec) && maand && /^\d{4}-\d{2}$/.test(maand)) return { recurring_id: rec, maand }
   return null
 }
+const magRef = (userId: string, ref: FactuurRef) => (ref.invoice_id ? magRijZien(userId, 'invoices', ref.invoice_id) : magRijZien(userId, 'recurring_invoices', ref.recurring_id))
 const refKolommen = (ref: FactuurRef) => (ref.invoice_id ? { invoice_id: ref.invoice_id, recurring_id: null, maand: null } : { invoice_id: null, recurring_id: ref.recurring_id, maand: ref.maand })
 
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const ik = await requireStaff()
+    if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const sp = req.nextUrl.searchParams
     const admin = createAdminSupabaseClient()
 
@@ -41,12 +44,14 @@ export async function GET(req: NextRequest) {
     if (sp.get('suggestie')) {
       const omschrijving = sp.get('omschrijving') ?? ''
       const voorstel = stelClassificatieVoor(omschrijving)
-      const kostprijs = await kostprijsSuggestie(admin, sp.get('client_id'), omschrijving)
+      const klantId = sp.get('client_id')
+      const kostprijs = await kostprijsSuggestie(admin, (await magKlantZien(ik.id, klantId)) ? klantId : null, omschrijving)
       return NextResponse.json({ voorstel, kostprijs })
     }
 
     const ref = refUit(Object.fromEntries(sp.entries()))
     if (!ref) return NextResponse.json({ error: 'invoice_id of recurring_id + maand vereist' }, { status: 400 })
+    if (!(await magRef(ik.id, ref))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const f = await laadFactuurMetKosten(admin, ref)
     if (!f) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const logQuery = ref.invoice_id
@@ -84,6 +89,7 @@ export async function POST(req: NextRequest) {
     }
     if (!ref) return NextResponse.json({ error: 'Factuurreferentie ontbreekt.' }, { status: 400 })
 
+    if (!(await magRef(actor.id, ref))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const voor = await laadFactuurMetKosten(admin, ref)
     if (!voor) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const vesting = await raaktVesting(admin, voor.kop.contract_id)

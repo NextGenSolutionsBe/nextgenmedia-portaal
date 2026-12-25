@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { magItemZien } from '@/lib/facturatie/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { bereidFactuur, isVoorbereid } from '@/lib/facturen/factuur-server'
 import { factuurBestandsnaam } from '@/lib/facturen/factuur-document'
@@ -24,6 +25,7 @@ export async function POST(req: NextRequest) {
     const actor = await magIk('invoices', 'aanpassen')
     if (!actor) return NextResponse.json({ error: 'Je mag facturen niet versturen.' }, { status: 403 })
     const b = (await req.json().catch(() => ({}))) as { id?: unknown; merk?: unknown }
+    if (!(await magItemZien(actor.userId, String(b.id ?? '')))) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const v = await bereidFactuur(admin, { id: String(b.id ?? ''), veld: null, merk: typeof b.merk === 'string' ? b.merk : null })
     if (!isVoorbereid(v)) return NextResponse.json(v.body, { status: v.status })

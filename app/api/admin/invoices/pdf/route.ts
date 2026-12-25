@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { magItemZien } from '@/lib/facturatie/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { bereidFactuur, isVoorbereid } from '@/lib/facturen/factuur-server'
 import { factuurBestandsnaam, MERK_INFO } from '@/lib/facturen/factuur-document'
@@ -25,6 +26,7 @@ export async function GET(req: NextRequest) {
     const actor = await magIk('invoices', 'bekijken')
     if (!actor) return NextResponse.json({ error: 'Je mag facturen niet bekijken.' }, { status: 403 })
     const q = req.nextUrl.searchParams
+    if (!(await magItemZien(actor.userId, q.get('id') ?? ''))) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
     const v = await bereidFactuur(createAdminSupabaseClient(), { id: q.get('id') ?? '', veld: q.get('nummer'), merk: q.get('merk') })
     if (!isVoorbereid(v)) return NextResponse.json(v.body, { status: v.status })
 

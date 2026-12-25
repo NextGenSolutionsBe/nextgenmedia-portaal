@@ -230,7 +230,7 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
                   {isFactuur && <button type="button" onClick={() => onGeavanceerd(data.invoice_id!)} className="btn-secondary text-xs" title="Historiek, crediteren of verwijderen"><History className="h-3.5 w-3.5" />Historiek en geavanceerd</button>}
                   {data.contract_id && <Link href={`/admin/contracts/${data.contract_id}`} prefetch={false} className="btn-secondary text-xs"><ExternalLink className="h-3.5 w-3.5" />Contract</Link>}
                   {moment.acties.kanAnnuleren && tab === 'te_factureren' && <button type="button" onClick={() => setVraag('annuleer')} className="btn-secondary text-xs text-red-600"><Ban className="h-3.5 w-3.5" />Annuleren</button>}
-                  {(status === 'geannuleerd' || status === 'gecrediteerd') && <button type="button" onClick={() => actie('heropen', {}, 'Teruggezet naar te factureren.')} className="btn-secondary text-xs"><RotateCcw className="h-3.5 w-3.5" />Terug naar te factureren</button>}
+                  {(status === 'geannuleerd' || status === 'gecrediteerd') && !data.gebundeld_in && <button type="button" onClick={() => actie('heropen', {}, 'Teruggezet naar te factureren.')} className="btn-secondary text-xs"><RotateCcw className="h-3.5 w-3.5" />Terug naar te factureren</button>}
                 </div>
                 <div className="text-[11px] text-gray-400 flex items-center gap-1"><Copy className="h-3 w-3" />Referentie in de app: <code>{data.id}</code></div>
               </div>

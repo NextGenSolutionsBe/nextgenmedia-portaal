@@ -4,7 +4,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
-import { inclFromExcl } from '@/lib/invoices'
+import { factuurBestaat, inclFromExcl } from '@/lib/invoices'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { SERVICE_LABELS } from '@/lib/utils'
 import { laadAflettering } from '@/lib/contracten/aflettering-server'
@@ -35,15 +35,17 @@ async function bestaandePeriodes(admin: Admin, id: string): Promise<Record<strin
   const afl = (await laadAflettering(admin, [id])).get(id)
   const uit: Record<string, string> = {}
   for (const i of afl?.items ?? []) {
-    if (!isActiefItem(i.status)) continue
+    // Samengevoegd telt als bestaand: haar bedrag zit in een andere factuur.
+    if (!isActiefItem(i.status) && !i.samengevoegdIn) continue
     const m = i.maand ?? i.datum?.slice(0, 7)
     if (m && !uit[m]) uit[m] = i.omschrijving ?? 'Bestaand factuuritem'
     if (!uit.eenmalig) uit.eenmalig = i.omschrijving ?? 'Bestaand factuuritem'
   }
   // Ook de prestatieperiode van bestaande facturen (factuur in december voor november).
-  const { data } = await admin.from('invoices').select('periode, prestatie_van, description, status').eq('contract_id', id)
-  for (const f of (data ?? []) as { periode: string | null; prestatie_van: string | null; description: string | null; status: string }[]) {
-    if (['geannuleerd', 'gecrediteerd'].includes(f.status)) continue
+  const { data, error } = await admin.from('invoices').select('periode, prestatie_van, description, status, gebundeld_in, cancelled_at').eq('contract_id', id)
+  if (error) throw new Error(error.message)
+  for (const f of (data ?? []) as { periode: string | null; prestatie_van: string | null; description: string | null; status: string; gebundeld_in: string | null; cancelled_at: string | null }[]) {
+    if (!factuurBestaat(f)) continue
     for (const m of [f.periode, f.prestatie_van].map((x) => (x && /^\d{4}-\d{2}/.test(x) ? x.slice(0, 7) : null))) if (m && !uit[m]) uit[m] = f.description ?? 'Bestaand factuuritem'
   }
   return uit
@@ -62,7 +64,7 @@ async function laad(admin: Admin, id: string) {
   const dienst = (c.service_slug ? SERVICE_LABELS[c.service_slug] : null) ?? (c.contract_type && c.contract_type !== 'Niet toegewezen' ? String(c.contract_type).replace(/contract$/i, '').trim() : null) ?? c.title ?? ''
   const afspraken: Afspraken = {
     dienst, klant: k?.company_name ?? '', start: c.start_date ? String(c.start_date).slice(0, 10) : null, frequentie: freq, duurMaanden: duur,
-    bedrag: perFactuur ?? afgeleid, btwPct: null, moment: null, dag: null,
+    bedrag: perFactuur ?? afgeleid, totaal: afgeleid !== null ? waarde : null, btwPct: null, moment: null, dag: null,
   }
   const bron: Record<string, string> = {
     dienst: c.service_slug ? 'Dienst van het contract' : c.contract_type ? 'Contracttype' : 'Titel van het contract',
