@@ -390,11 +390,11 @@ export async function verstuurHerinnering(admin: Admin, h: HerinneringRij): Prom
     await zet({ status: 'geannuleerd', geannuleerd_op: nu(), bezig_sinds: null })
     return 'overgeslagen'
   }
-  if (anderMoment(r, m.starts_at)) return naarNieuwMoment(r, m.starts_at, zet)
   if (!magNogVersturen(m.starts_at)) {
     await zet({ status: 'overgeslagen', fout: 'Te kort voor de start van de meeting; niet meer verstuurd.', bezig_sinds: null })
     return 'overgeslagen'
   }
+  if (anderMoment(r, m.starts_at)) return naarNieuwMoment(r, m.starts_at, zet)
   // Op locatie zonder Meet hoort er geen link te zijn: dan staat het adres in de mail.
   if (wilMeet(m) && !m.meet_url) {
     await zet({ status: 'mislukt', fout: 'Er is nog geen Google Meet-link. Los eerst de agenda-stap op en verstuur dan opnieuw.', bezig_sinds: null })
@@ -502,11 +502,11 @@ async function verstuurAfspraakHerinnering(admin: Admin, r: HerinneringRij, zet:
     await zet({ status: 'geannuleerd', geannuleerd_op: nu(), bezig_sinds: null })
     return 'overgeslagen'
   }
-  if (anderMoment(r, a.starts_at)) return naarNieuwMoment(r, a.starts_at, zet)
   if (!magNogVersturen(a.starts_at)) {
     await zet({ status: 'overgeslagen', fout: 'Te kort voor de start van de afspraak; niet meer verstuurd.', bezig_sinds: null })
     return 'overgeslagen'
   }
+  if (anderMoment(r, a.starts_at)) return naarNieuwMoment(r, a.starts_at, zet)
   if (!a.meet_url && !a.adres) {
     await zet({ status: 'mislukt', fout: 'De afspraak heeft geen Meet-link en geen adres; de herinnering zou nergens naar verwijzen.', bezig_sinds: null })
     return 'mislukt'

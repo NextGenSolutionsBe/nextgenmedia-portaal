@@ -1,0 +1,119 @@
+// De tekst van een taak of document terwijl een collega (of de app zelf) er ook in schrijft: nooit stil overschreven,
+// en wat jij typte blijft staan. Uitvoeren: npx tsx --test tests/agenda-tekst-samen.test.ts
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
+import { BRAM, CHIARA, U, opmaak, wereld, type Rij } from './hulp-taken'
+import { nep, open, meldingen } from './hulp-scherm'
+import { test, beforeEach } from 'node:test'
+import assert from 'node:assert/strict'
+import Module from 'module'
+import * as React from 'react'
+
+const h = React.createElement
+const IK = { bram: { userId: U(11), naam: 'Bram R', email: null, isAdmin: true, rol: 'admin' }, chiara: { userId: U(13), naam: 'Chiara W', email: null, isAdmin: true, rol: 'admin' } }
+let wie: any = IK.bram
+const M = Module as any, vorige = M._load
+M._load = function (req: string, parent: unknown, isMain: boolean) {
+  if (/instellingen\/laden(\.ts)?$/.test(req)) return { ...vorige.call(this, req, parent, isMain), magIk: async () => wie, leesPersoon: async () => wie }
+  return vorige.call(this, req, parent, isMain)
+}
+const par = (t: string) => ({ type: 'paragraph', content: [{ type: 'text', text: t }] })
+const lees = (d: any): string => (d?.content ?? []).map((p: any) => (p.content ?? []).map((x: any) => x.text ?? '').join('')).join(' / ')
+/** De editor zoals TipTap: `json` telt enkel bij het openen, daarna is de tekst die van de editor zelf. */
+function Editor(p: any) {
+  const doc = React.useRef<any>(null)
+  doc.current ??= structuredClone(p.json ?? { type: 'doc', content: p.markdown ? [par(p.markdown)] : [] })
+  return h('textarea', { 'aria-label': 'Tekst', title: lees(doc.current), value: '', onChange: (e: any) => { doc.current = { type: 'doc', content: [...doc.current.content, par(e.target.value)] }; p.onWijzig(doc.current, lees(doc.current), { isFocused: true }) } }, lees(doc.current))
+}
+const leeg = () => null
+Object.assign(nep, {
+  'next/dynamic': { __esModule: true, default: () => Editor },
+  sonner: { toast: { success: (t: string) => meldingen.push(t), warning: (t: string) => meldingen.push(t), error: (t: string, o?: any) => meldingen.push(`fout: ${t}${o?.action ? ` [${o.action.label}]` : ''}`) } },
+  '@/components/admin/persoon-foto': { PersoonFoto: leeg, PersoonKnop: leeg },
+  '@/app/admin/bellijsten/verstuurde-mails': { VerstuurdeMails: leeg },
+  '@/components/admin/deadline-verschuiven': { DeadlineVerschuiven: leeg },
+  './pipeline-keuze': { PipelineVeld: leeg },
+  './bijlagen': { laadTaakBestandOp: leeg, voegTaakLinkToe: leeg, LinkInvoer: leeg, uitPlaksel: leeg },
+})
+const venster = { addEventListener() {}, removeEventListener() {} }
+Object.assign(globalThis, { window: { ...venster, matchMedia: () => ({ matches: false, ...venster }) }, document: { ...venster, body: { style: {} } } })
+const { NextRequest } = require('next/server') as typeof import('next/server')
+const { GET, POST } = require('../app/api/admin/agenda/route') as typeof import('../app/api/admin/agenda/route')
+const { ItemVenster } = require('../app/admin/agenda/item-venster') as typeof import('../app/admin/agenda/item-venster')
+const { DocWeergave } = require('../app/admin/agenda/doc') as typeof import('../app/admin/agenda/doc')
+let stuk: ((b: any) => boolean) | null = null, valtWeg: ((b: any) => boolean) | null = null
+globalThis.fetch = (async (url: string, init?: any) => {
+  const b = init?.body ? JSON.parse(init.body) : null
+  if (b && stuk?.(b)) return Response.json({ error: 'Er ging iets mis.' }, { status: 500 })
+  const r = await (b ? POST(new NextRequest(`http://x${url}`, { method: 'POST', body: init.body })) : GET(new NextRequest(`http://x${url}`)))
+  if (b && valtWeg?.(b)) throw new TypeError('Failed to fetch') // bewaard, maar het antwoord raakte niet terug
+  return r
+}) as any
+const doe = (naam: keyof typeof IK, body: Rij) => { wie = IK[naam]; return fetch('/api/admin/agenda', { method: 'POST', body: JSON.stringify(body) } as any) }
+
+const DOC = U(80)
+let db: ReturnType<typeof wereld>
+const boom: any = { ik: BRAM, isAdmin: true, personen: [{ id: BRAM, naam: 'Bram R', user_id: U(11) }, { id: CHIARA, naam: 'Chiara W', user_id: U(13) }], zaakvoerders: [BRAM, CHIARA], labels: [], klanten: [], klantKleuren: {}, klantBedrijf: {}, spaces: [], mappen: [], lijsten: [], docs: [], leden: {}, rechten: { toevoegen: true, aanpassen: true, verwijderen: true }, pipeline: {} }
+let teller = 0
+beforeEach(() => {
+  meldingen.length = 0; stuk = null; valtWeg = null; wie = IK.bram; teller++
+  db = wereld({
+    ag_items: [{ id: U(700 + teller), titel: 'Folder klant', soort: 'taak', status: 'open', eigenaar_id: BRAM, lijst_id: null, prive: false, labels: [], verwijderd_op: null, start_op: null, eind_op: null, heel_dag: false, deadline_op: null, urgent: false, client_id: null, parent_id: null, kleur: null, locatie: null, meet_url: null, herhaling: null, velden: {}, bron_ref: null, created_at: '2026-12-20T10:00:00Z', updated_at: '2026-12-20T10:00:00.000Z', beschrijving: 'Folder maken.', beschrijving_json: opmaak('Folder maken.') }],
+    ag_toegewezen: [BRAM, CHIARA].map((persoon_id) => ({ item_id: U(700 + teller), persoon_id })),
+    ag_docs: [{ id: DOC, titel: 'Verslag', inhoud: '', inhoud_json: null, space_id: null, map_id: null, lijst_id: null, item_id: null, prive: false, eigenaar_id: BRAM, kijkers: [], bijgewerkt_door: 'Bram R', verwijderd_op: null, updated_at: '2026-12-20T10:00:00.000Z', created_at: '2026-12-20T10:00:00Z' }],
+    ag_spaces: [], ag_mappen: [], ag_leden: [], ag_delen: [], ag_bijlagen: [], opdracht_taken: [], ngs_deal_taken: [], team_taken: [], fiscale_taken: [], ag_reistijden: [],
+  } as Record<string, Rij[]>)
+})
+const ID = () => db.tabellen.ag_items[0].id as string
+const tekst = () => db.tabellen.ag_items[0].beschrijving as string
+const openTaak = async (naam: keyof typeof IK) => { wie = IK[naam]; return open(h(ItemVenster, { id: ID(), boom, onSluit() {}, onDoc() {}, onGewijzigd() {}, onVerwijderd() {}, onOpen() {} } as any)) }
+const typ = async (naam: keyof typeof IK, s: Awaited<ReturnType<typeof openTaak>>, t: string) => { wie = IK[naam]; await s.typ('Tekst', t); await new Promise((r) => setTimeout(r, 1000)); await s.rust() }
+const BANNER = /Iemand anders paste deze tekst intussen aan/
+
+test('twee vensters op dezelfde taak: de tekst van de eerste blijft, de tweede hoort het en houdt wat hij typte', async () => {
+  const bram = await openTaak('bram'), chiara = await openTaak('chiara')
+  await typ('chiara', chiara, 'X')
+  assert.equal(tekst(), 'Folder maken.\n\nX')
+  await typ('bram', bram, 'Y')
+  assert.equal(tekst(), 'Folder maken.\n\nX')
+  assert.match(bram.tekst(), BANNER); assert.match(bram.tekst(), /Folder maken\. \/ Y/)
+  // Laatste versie laden: de tekst van Chiara staat er, en verder typen bewaart weer gewoon.
+  await bram.klik('Laatste versie laden')
+  assert.doesNotMatch(bram.tekst(), BANNER); assert.match(bram.tekst(), /Folder maken\. \/ X/)
+  await typ('bram', bram, 'Z')
+  assert.equal(tekst(), 'Folder maken.\n\nX\n\nZ')
+})
+
+test('een andere datum of status is geen conflict, en je eigen vorige bewaring ook niet', async () => {
+  const bram = await openTaak('bram')
+  assert.equal((await doe('chiara', { actie: 'item.wijzig', id: ID(), urgent: true })).status, 200)
+  await typ('bram', bram, 'A')
+  assert.equal(tekst(), 'Folder maken.\n\nA')
+  // Bewaard, maar het antwoord viel weg: verder typen bewaart gewoon.
+  valtWeg = (b) => !!b.beschrijving_json
+  await typ('bram', bram, 'B')
+  valtWeg = null
+  await typ('bram', bram, 'C')
+  assert.equal(tekst(), 'Folder maken.\n\nA\n\nB\n\nC')
+  assert.doesNotMatch(bram.tekst(), BANNER)
+})
+
+test('"Nog nodig" van een collega: typte je nog niets, dan toont je open venster de nieuwe tekst zodra het herlaadt', async () => {
+  const bram = await openTaak('bram')
+  assert.equal((await doe('chiara', { actie: 'item.nodig', id: ID(), tekst: 'login van de website' })).status, 200)
+  wie = IK.bram
+  await bram.klik('Dringend') // 409: de taak wordt opnieuw geladen
+  assert.match(bram.tekst(), /login van de website/)
+  await typ('bram', bram, 'Z')
+  assert.match(tekst(), /login van de website[\s\S]*Z$/)
+})
+
+test('een document: na een mislukte en dan een gelukte bewaring staat er weer Bewaard', async () => {
+  const s = await open(h(DocWeergave, { id: DOC, boom, onVerwijderd() {}, onVernieuw() {} } as any))
+  const stand = () => ['Bewaren…', 'Niet bewaard', 'Bewaard'].filter((t) => s.tekst().includes(t)).join()
+  stuk = () => true
+  await s.typErachter('Titel', ' 1')
+  assert.equal(stand(), 'Niet bewaard')
+  stuk = null
+  await s.typErachter('Titel', '') // opnieuw uit het veld
+  assert.deepEqual([stand(), db.tabellen.ag_docs[0].titel], ['Bewaard', 'Verslag 1'])
+})

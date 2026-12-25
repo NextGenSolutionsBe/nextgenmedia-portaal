@@ -7,7 +7,7 @@ import type { Editor } from '@tiptap/react'
 import { Loader2, Printer, Trash2, Lock, Check, ChevronRight, Users, ChevronDown } from 'lucide-react'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import type { DocNode } from '@/lib/agenda/doc-opmaak'
-import { actie, api, padVan, focusRing, Schakel, ApiFout, Popover, PersonenLijst, type BoomData } from './gedeeld'
+import { actie, api, padVan, focusRing, Schakel, ApiFout, Popover, PersonenLijst, meldNietBewaard, type BoomData } from './gedeeld'
 import { bewaarRij } from '@/lib/bewaar-rij'
 
 // De editor laadt pas als je een document opent (hij is groot).
@@ -35,6 +35,7 @@ export function DocWeergave({ id, boom, onVerwijderd, onVernieuw, onOpenItem }: 
   // Paste iemand anders het document intussen aan, dan blijft staan wat jij typte en bewaart er niets meer vanzelf.
   const [conflict, setConflict] = useState(false)
   const conflictRef = useRef(false)
+  const dicht = useRef(false)
   /** Titel en tekst zoals de server ze het laatst had. */
   const bekend = useRef<{ titel: string; tekst: string }>({ titel: '', tekst: '' })
   /** Wat het laatst verstuurd werd: viel het antwoord weg, dan kan het toch bewaard zijn. */
@@ -75,6 +76,7 @@ export function DocWeergave({ id, boom, onVerwijderd, onVernieuw, onOpenItem }: 
     } catch (e) {
       if (!(e instanceof ApiFout) || e.status !== 409) throw e
       conflictRef.current = true; setConflict(true); setStatus('wijziging')
+      if (dicht.current && w.json) meldNietBewaard(tekstNu)
       return
     }
     const andereTitel = titelNu !== bekend.current.titel
@@ -89,7 +91,7 @@ export function DocWeergave({ id, boom, onVerwijderd, onVernieuw, onOpenItem }: 
     wacht.current = null
     try {
       await (w ? rij.zet(w) : rij.rest())
-      if (w && !conflictRef.current) setStatus(wacht.current ? 'wijziging' : 'bewaard')
+      if (!conflictRef.current) setStatus(wacht.current ? 'wijziging' : 'bewaard')
     } catch (e) {
       // Niet verloren: de wijziging blijft wachten tot de volgende poging.
       setStatus('wijziging')
@@ -112,7 +114,7 @@ export function DocWeergave({ id, boom, onVerwijderd, onVernieuw, onOpenItem }: 
     return () => window.removeEventListener('beforeunload', weg)
   }, [status])
   // Een ander document openen: wat nog wacht eerst bewaren.
-  useEffect(() => () => { void bewaar() }, [bewaar])
+  useEffect(() => { dicht.current = false; return () => { dicht.current = true; void bewaar() } }, [bewaar])
 
   const verwijder = async () => {
     if (!doc || !confirm(`"${doc.titel}" naar de prullenbak? Je kan het daar terugzetten.`)) return
@@ -163,7 +165,7 @@ export function DocWeergave({ id, boom, onVerwijderd, onVernieuw, onOpenItem }: 
             <span>Laatst aangepast {new Date(doc.updated_at).toLocaleString('nl-BE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Brussels' })}{doc.bijgewerkt_door ? ` door ${doc.bijgewerkt_door}` : ''}</span>
             <WieZietDit doc={doc} boom={boom} mag={mag && (!doc.prive || !doc.eigenaar_id || doc.eigenaar_id === boom.ik)} versie={versie} onDoc={(d) => { setDoc((x) => (x ? { ...x, prive: d.prive, kijkers: d.kijkers, eigenaar_id: d.eigenaar_id, updated_at: d.updated_at } : d)); onVernieuw() }} />
           </div>
-          <div onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); void bewaar() } }} onBlur={() => { if (wacht.current) void bewaar() }}>
+          <div onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); void bewaar() } }} onBlur={() => { void bewaar() }}>
             <RijkeEditor key={`${doc.id}:${sleutel}`} docId={doc.id} json={doc.inhoud_json ?? null} markdown={doc.inhoud ?? ''} mag={mag}
               onKlaar={(e) => { editorRef.current = e }}
               onWijzig={(json, tekst) => plan({ json, tekst })} />

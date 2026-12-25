@@ -71,7 +71,7 @@ export async function open(element: React.ReactElement) {
       return veld.tekst
     }
     if (typeof k.type !== 'function') return loop(k.props.children, pad, uit) // Fragment
-    const plek = `${pad}/${k.type.name}`, vorig = nu
+    const plek = `${pad}/${k.type.name}${k.key === null || k.key === undefined ? '' : `#${k.key}`}`, vorig = nu
     if (!cellen.has(plek)) cellen.set(plek, [])
     gezien.add(plek)
     nu = { cel: cellen.get(plek)!, i: 0 }

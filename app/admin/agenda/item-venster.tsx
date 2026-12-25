@@ -11,7 +11,7 @@ import {
 import { dag, uur, zoneNaarIso, plusDagen, vandaag, enkelDeadline, snelleDeadlines, type Item } from '@/lib/agenda/model'
 import { zoekVeld } from '@/lib/zoekveld'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
-import { actie, api, padVan, Lade, Popover, PersonenLijst, KleurKeuze, Schakel, MapKiezer, MapLabel, WieKiezer, labelVoorstel, focusRing, ApiFout, type BoomData } from './gedeeld'
+import { actie, api, padVan, Lade, Popover, PersonenLijst, KleurKeuze, Schakel, MapKiezer, MapLabel, WieKiezer, labelVoorstel, focusRing, ApiFout, meldNietBewaard, type BoomData } from './gedeeld'
 import { DeadlineLabel, KLAAR_STIJL } from './kalender'
 import { DeadlineVerschuiven } from '@/components/admin/deadline-verschuiven'
 import { volgendeKeer } from '@/lib/agenda/herhaling'
@@ -20,7 +20,7 @@ import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { AdresLink } from '@/components/admin/adres-invoer'
 import { laadTaakBestandOp, voegTaakLinkToe, LinkInvoer, uitPlaksel } from './bijlagen'
 import { isBeeld, linkNaam } from '@/lib/agenda/bijlagen'
-import type { DocNode } from '@/lib/agenda/doc-opmaak'
+import { markdownVanDoc, schoonDocJson, type DocNode } from '@/lib/agenda/doc-opmaak'
 import type { PipelineKaart } from '@/lib/agenda/pipeline'
 import { PipelineVeld } from './pipeline-keuze'
 import { VerstuurdeMails } from '@/app/admin/bellijsten/verstuurde-mails'
@@ -96,7 +96,8 @@ export function ItemVenster({ id, boom, voorlopig, onSluit, onGewijzigd, onVerwi
     try {
       const teller = bewaardTijdensLaden.current
       let j = await (vers ? api<Detail>(`/api/admin/agenda?item=${id}`) : vanVoorraad(id))
-      if (bewaardTijdensLaden.current !== teller) j = await api<Detail>(`/api/admin/agenda?item=${id}`)
+      // Kwam er tijdens het laden een bewaring tussen, dan is dit antwoord ouder dan wat al op het scherm staat.
+      if (bewaardTijdensLaden.current !== teller || (versie.current && Date.parse(j.item.updated_at) < Date.parse(versie.current))) j = await api<Detail>(`/api/admin/agenda?item=${id}`)
       setD(j); versie.current = j.item.updated_at; setFout(null)
     } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') }
   }, [id])
@@ -105,11 +106,21 @@ export function ItemVenster({ id, boom, voorlopig, onSluit, onGewijzigd, onVerwi
   const mag = !!boom.rechten.aanpassen
   const personen = useMemo(() => new Map(boom.personen.map((p) => [p.id, p])), [boom.personen])
 
-  /** De beschrijving bewaart vanzelf: zonder versiecontrole (enkel de tekst verandert) en zonder de kalender te herladen. */
-  const bewaarBeschrijving = async (json: DocNode) => {
-    if (!d) return
-    const r = await actie<{ ok: true; versie: string | null }>({ actie: 'item.wijzig', id: d.item.id, beschrijving_json: json })
+  /**
+   * De beschrijving bewaart vanzelf, zonder de kalender te herladen. `gezien` = de tekst die dit venster kent: staat er
+   * intussen een andere, dan weigert de server (409). Een andere datum of status is geen conflict. Geeft de bewaarde tekst.
+   */
+  const bewaarBeschrijving = async (json: DocNode, gezien: string[]) => {
+    if (!d) return null
+    const r = await actie<{ ok: true; versie: string | null; beschrijving?: string | null }>({ actie: 'item.wijzig', id: d.item.id, beschrijving_json: json, beschrijving_gezien: gezien })
     if (r.versie) versie.current = r.versie
+    voorraad.delete(d.item.id)
+    return r.beschrijving ?? null
+  }
+  const herleesTekst = async () => {
+    const j = await api<Detail>(`/api/admin/agenda?item=${id}`)
+    setD(j); versie.current = j.item.updated_at
+    return { json: j.beschrijving_json ?? null, markdown: j.item.beschrijving ?? '' }
   }
   const bewaar = async (velden: Record<string, unknown>) => {
     if (!d) return
@@ -165,15 +176,15 @@ export function ItemVenster({ id, boom, voorlopig, onSluit, onGewijzigd, onVerwi
       )}>
       {fout && <div className="m-5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800 p-3">{fout}</div>}
       {!d && !fout && <div className="py-16 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>}
-      {d && <Inhoud d={d} boom={boom} mag={mag} personen={personen} bewaar={bewaar} bewaarBeschrijving={bewaarBeschrijving} onOpen={onOpen} herlaad={() => void laad()} onGewijzigd={onGewijzigd} onDoc={onDoc}
+      {d && <Inhoud d={d} boom={boom} mag={mag} personen={personen} bewaar={bewaar} bewaarBeschrijving={bewaarBeschrijving} herleesTekst={herleesTekst} onOpen={onOpen} herlaad={() => void laad()} onGewijzigd={onGewijzigd} onDoc={onDoc}
         onOmzetten={onOmzetten && mag && !d.voorlopig && kanOmzetten(d.item) ? (naar) => onOmzetten(naar, d.item) : undefined} magMeeting={magMeeting} onBellijst={onBellijst} />}
     </Lade>
   )
 }
 
-function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, herlaad, onGewijzigd, onDoc, onOmzetten, magMeeting, onBellijst }: {
+function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, herleesTekst, onOpen, herlaad, onGewijzigd, onDoc, onOmzetten, magMeeting, onBellijst }: {
   d: Detail; boom: BoomData; mag: boolean; personen: Map<string, BoomData['personen'][number]>
-  bewaar: (v: Record<string, unknown>) => Promise<void>; bewaarBeschrijving: (json: DocNode) => Promise<void>; onOpen: (id: string) => void; herlaad: () => void; onGewijzigd: () => void; onDoc: (id: string) => void
+  bewaar: (v: Record<string, unknown>) => Promise<void>; bewaarBeschrijving: BewaarTekst; herleesTekst: () => Promise<Tekst>; onOpen: (id: string) => void; herlaad: () => void; onGewijzigd: () => void; onDoc: (id: string) => void
   onOmzetten?: (naar: OmzetNaar) => void; magMeeting: boolean
   onBellijst?: (leadId: string) => void
 }) {
@@ -386,7 +397,7 @@ function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, he
         </div>
       ) : <>
         {/* Beschrijving */}
-        <Beschrijving key={i.id} json={d.beschrijving_json ?? null} markdown={i.beschrijving ?? ''} itemId={i.id} mag={mag} context={i.titel} opslaan={bewaarBeschrijving} />
+        <Beschrijving key={i.id} json={d.beschrijving_json ?? null} markdown={i.beschrijving ?? ''} itemId={i.id} mag={mag} context={i.titel} opslaan={bewaarBeschrijving} herlees={herleesTekst} />
 
         {/* Bijlagen en docs */}
         <Bijlagen d={d} mag={mag} magToevoegen={!!boom.rechten.toevoegen} herlaad={herlaad} onDoc={onDoc} />
@@ -512,24 +523,60 @@ function Tijden({ i, mag, bewaar }: { i: Item; mag: boolean; bewaar: (v: Record<
  * lijstjes, afvinklijst, tabellen en links. Wat uit ClickUp komt (markdown) wordt
  * netjes getoond. Typen bewaart vanzelf; de microfoon zet tekst onderaan.
  */
-function Beschrijving({ itemId, json, markdown, mag, context, opslaan }: { itemId: string; json: DocNode | null; markdown: string; mag: boolean; context: string; opslaan: (json: DocNode) => Promise<void> }) {
+type Tekst = { json: DocNode | null; markdown: string }
+type BewaarTekst = (json: DocNode, gezien: string[]) => Promise<string | null>
+
+function Beschrijving({ itemId, json, markdown, mag, context, opslaan, herlees }: Tekst & { itemId: string; mag: boolean; context: string; opslaan: BewaarTekst; herlees: () => Promise<Tekst> }) {
   const [stand, setStand] = useState<'' | 'bezig' | 'ok' | 'fout'>('')
+  // Waar de editor van vertrok, en welke tekst de server volgens dit venster heeft (`verstuurd`: viel het antwoord weg, dan kan die er toch staan).
+  const [bron, setBron] = useState({ json, markdown, n: 0 })
+  const bekend = useRef(markdown)
+  const verstuurd = useRef<string | null>(null)
+  // Schreef iemand anders intussen iets in deze taak, dan blijft staan wat jij typte en bewaart er niets meer vanzelf.
+  const [conflict, setConflict] = useState(false)
+  const conflictRef = useRef(false)
+  const dicht = useRef(false)
   const wacht = useRef<DocNode | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const opslaanRef = useRef(opslaan)
   opslaanRef.current = opslaan
   const editorRef = useRef<Editor | null>(null)
   // Eén bewaring tegelijk, altijd de laatste tekst; wat niet bewaard raakte, gaat mee bij de volgende poging of het sluiten.
-  const [rij] = useState(() => bewaarRij<DocNode>((j) => opslaanRef.current(j)))
+  const [rij] = useState(() => bewaarRij<DocNode>(async (j) => {
+    if (conflictRef.current) return
+    const gezien = [bekend.current, ...(verstuurd.current === null ? [] : [verstuurd.current])]
+    verstuurd.current = markdownVanDoc(schoonDocJson(j))
+    try { bekend.current = (await opslaanRef.current(j, gezien)) ?? '' } catch (e) {
+      if (!(e instanceof ApiFout) || e.status !== 409) throw e
+      conflictRef.current = true; setConflict(true)
+      if (dicht.current) meldNietBewaard(verstuurd.current)
+    }
+  }))
   const flush = useCallback(async () => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null }
     const j = wacht.current
     wacht.current = null
     if (j) setStand('bezig')
-    try { await (j ? rij.zet(j) : rij.rest()); if (j && !wacht.current) setStand('ok') } catch (e) { setStand('fout'); toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') }
+    try { await (j ? rij.zet(j) : rij.rest()); if (conflictRef.current) setStand('fout'); else if (j && !wacht.current) setStand('ok') } catch (e) { setStand('fout'); toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') }
   }, [rij])
   // Venster dicht of andere taak: wat nog niet bewaard was, meteen bewaren.
-  useEffect(() => () => { void flush() }, [flush])
+  useEffect(() => { dicht.current = false; return () => { dicht.current = true; void flush() } }, [flush])
+  const toon = useCallback((v: Tekst) => {
+    bekend.current = v.markdown; verstuurd.current = null; dicteer.current = null; aangeraakt.current = false
+    setBron((b) => ({ ...v, n: b.n + 1 }))
+  }, [])
+  // De taak werd opnieuw geladen en de tekst is intussen anders: typte je zelf niets, dan toont de editor de nieuwe.
+  useEffect(() => {
+    if (markdown !== bekend.current && markdown !== verstuurd.current && !wacht.current && !conflictRef.current) toon({ json, markdown })
+  }, [markdown, json, toon])
+  const laadLaatste = async () => {
+    try {
+      const v = await herlees()
+      if (timer.current) { clearTimeout(timer.current); timer.current = null }
+      wacht.current = null; conflictRef.current = false
+      setConflict(false); setStand(''); toon(v)
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+  }
   // Enkel wat iemand zelf doet telt (typen, afvinken, inspreken). Bij het openen zet de editor
   // tabellen netjes; dat mag niet bewaren, anders telt elke geopende taak als "in de app aangepast".
   const handmatig = useRef(false)
@@ -591,9 +638,15 @@ function Beschrijving({ itemId, json, markdown, mag, context, opslaan }: { itemI
           </div>
         )}
       </div>
+      {conflict && (
+        <div role="alert" className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl px-4 py-2.5 bg-amber-50 text-amber-900 text-sm">
+          <span className="flex-1 min-w-[14rem]">Iemand anders paste deze tekst intussen aan. Kopieer wat je net typte en laad dan de laatste versie.</span>
+          <button type="button" onClick={() => { void laadLaatste() }} className={`btn-secondary !py-1 !px-2.5 !text-xs ${focusRing}`}>Laatste versie laden</button>
+        </div>
+      )}
       <div onPointerDownCapture={() => { aangeraakt.current = true }} onKeyDownCapture={() => { aangeraakt.current = true }}
         className="rounded-xl border border-gray-100 bg-white px-4 py-3 transition-colors hover:border-gray-200 focus-within:border-gray-300">
-        <RijkeEditor docId={itemId} json={json} markdown={markdown} mag={mag} kort onWijzig={onWijzig} onKlaar={onKlaar}
+        <RijkeEditor key={bron.n} docId={itemId} json={bron.json} markdown={bron.markdown} mag={mag} kort onWijzig={onWijzig} onKlaar={onKlaar}
           placeholder="Schrijf hier. Typ - voor een lijstje, [ ] voor een afvinklijst, # voor een titel. Selecteer tekst om te markeren." />
       </div>
     </div>

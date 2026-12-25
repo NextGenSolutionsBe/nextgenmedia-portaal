@@ -57,6 +57,11 @@ export const actie = async <T = { ok: true; id?: string; versie?: string }>(body
   return r
 }
 
+/** Het venster is al dicht en de laatste bewaring werd geweigerd omdat een collega de tekst intussen aanpaste: niet stil laten verdwijnen. */
+export const meldNietBewaard = (tekst: string) => toast.error('Een collega paste deze tekst intussen aan. Wat jij net typte, is niet bewaard.', {
+  duration: Infinity, action: { label: 'Kopieer mijn tekst', onClick: () => { void navigator.clipboard?.writeText(tekst) } },
+})
+
 /** Kleurcontext voor kleurVan (klant via de map, labels, lijsten). */
 export function kleurContext(b: BoomData): KleurContext {
   return {
