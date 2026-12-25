@@ -58,21 +58,27 @@ export function ResultsClient() {
 
   const load = useCallback(async () => {
     setLoading(true)
+    let cijfers = false
     try {
       const p = new URLSearchParams({ month: monthParam(month) })
       if (focus) p.set('setter', focus)
       const r = await fetch(`/api/admin/sales/stats?${p}`, { cache: 'no-store' })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
-      setStats(j.stats ?? [])
+      setStats(j.stats ?? []); cijfers = true
       setIsAdmin(!!j.isAdmin)
       setMeId(j.meId ?? null)
 
       if (j.isAdmin) {
         const rp = await fetch(`/api/admin/sales/payouts?month=${monthParam(month)}`, { cache: 'no-store' })
-        const jp = await rp.json()
-        if (rp.ok) setPayouts(jp.payouts ?? [])
+        const jp = await rp.json(); if (!rp.ok) throw new Error(jp.error)
+        setPayouts(jp.payouts ?? [])
       }
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+    } catch (e) {
+      // Wat niet te lezen was, is leeg: bleef een andere maand staan, dan sloot "Op betaald zetten" de verkeerde maand af.
+      if (!cijfers) setStats([])
+      setPayouts([])
+      toast.error(e instanceof Error ? e.message : 'Laden mislukt')
+    }
     finally { setLoading(false) }
   }, [month, focus])
   useEffect(() => { load() }, [load])

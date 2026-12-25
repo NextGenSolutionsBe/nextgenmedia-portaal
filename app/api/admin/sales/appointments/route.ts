@@ -345,8 +345,10 @@ export async function POST(req: NextRequest) {
         .update({ external_event_id: ev.eventId, meet_url: ev.meetUrl }).eq('id', appt.id)
       if (koppelFout) waarschuwingen.push(KOPPELING_KWIJT)
       // Titel apart en best-effort: de kolom bestaat pas na de migratie, en
-      // een boeking mag daar nooit op stuklopen.
-      await admin.from('sales_appointments').update({ titel }).eq('id', appt.id)
+      // een boeking mag daar nooit op stuklopen. Bestaat ze en is een eigen titel niet bewaard, dan zeggen we het:
+      // een latere aanpassing zou anders de standaardtitel in Google Agenda zetten.
+      const { error: titelFout } = await admin.from('sales_appointments').update({ titel }).eq('id', appt.id)
+      if (eigenTitel && titelFout && !/could not find|does not exist/i.test(titelFout.message)) waarschuwingen.push('De titel kon niet bewaard worden in de app. Open de afspraak, vul de titel opnieuw in en bewaar.')
 
       gegevens = {
         apptId: appt.id as string,

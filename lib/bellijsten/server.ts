@@ -752,13 +752,17 @@ export async function afspraakAndereWeg(admin: Admin, leadId: string, ik: Ik, va
 
 /**
  * Een aangevraagde afspraak (via de mail uit de bellijst) is bevestigd zodra de lead een meeting
- * heeft: hoe die ook ingepland werd. Mislukt het, dan blijft de aanvraag gewoon open staan.
+ * heeft: hoe die ook ingepland werd. Altijd de laatste stap: de afspraak zelf staat er dan al. Lukt het
+ * ook een tweede keer niet, dan zeggen we dat de aanvraag nog open staat.
  */
 async function bevestigAanvragen(admin: Admin, leadId: string, meetingId: string, ik: Ik): Promise<void> {
-  try {
-    await admin.from('bel_afspraak_aanvragen').update({ status: 'bevestigd', meeting_id: meetingId, beslist_door: ik.naam, beslist_op: nu(), updated_at: nu() })
-      .eq('lead_id', leadId).eq('status', 'aangevraagd')
-  } catch { /* de afspraak zelf staat er */ }
+  const zet = () => admin.from('bel_afspraak_aanvragen').update({ status: 'bevestigd', meeting_id: meetingId, beslist_door: ik.naam, beslist_op: nu(), updated_at: nu() })
+    .eq('lead_id', leadId).eq('status', 'aangevraagd')
+  let { error } = await zet()
+  if (error) ({ error } = await zet())
+  if (error && !/does not exist|could not find/i.test(error.message)) {
+    throw new BelFout('de aangevraagde afspraak staat nog open in Bellijsten. Bevestig ze niet nog eens: de afspraak staat al vast', 503)
+  }
 }
 
 export async function notitie(admin: Admin, lead: BelLead, tekst: string, ik: Ik): Promise<void> {

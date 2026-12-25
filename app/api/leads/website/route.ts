@@ -113,10 +113,13 @@ export async function POST(req: NextRequest) {
 
     // Ontdubbelen: wie al een lopende kaart heeft (Opvolging of Offerte gestuurd,
     // zelfde e-mail of bedrijfsnaam), krijgt een notitie in plaats van een tweede kaart.
-    const { data: lopend } = await admin.from('opdrachten').select('id, status, klant_vrij, omschrijving, client_id')
+    // Niet te lezen is niet "geen kaart": dan nog één keer. Weigeren doen we een aanvraag daar nooit voor.
+    const lees = () => admin.from('opdrachten').select('id, status, klant_vrij, omschrijving, client_id')
       .in('status', ['open', 'voorstel_gevraagd', 'voorstel_bezig', 'voorstel_klaar', 'voorstel_voorgelegd', 'interesse'])
       .order('created_at', { ascending: false }).limit(500)
-    const bestaand = ((lopend ?? []) as { id: string; klant_vrij: string | null; omschrijving: string | null }[]).find((o) =>
+    let lopend = await lees()
+    if (lopend.error) lopend = await lees()
+    const bestaand = ((lopend.data ?? []) as { id: string; klant_vrij: string | null; omschrijving: string | null }[]).find((o) =>
       bevatAdres(o.omschrijving, email) || zelfdeNaam(o.klant_vrij, bedrijf))
     if (bestaand) {
       // Met wie het stuurde erbij: op de bestaande kaart staan die gegevens misschien niet.
@@ -125,8 +128,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, leadId: bestaand.id, opdrachtId: bestaand.id, bestaand: true })
     }
 
-    // Bestaande klant (zelfde e-mail of bedrijfsnaam)? Dan de kaart aan dat dossier.
-    const clientId = await klantVoorLead(admin, { email, bedrijf })
+    // Bestaande klant (zelfde e-mail of bedrijfsnaam)? Dan de kaart aan dat dossier. Twee keer niet te lezen: een kaart
+    // zonder klant, en dat staat er op het bord bij.
+    const zoekKlant = () => klantVoorLead(admin, { email, bedrijf })
+    const clientId = await zoekKlant().catch(zoekKlant).catch(() => null)
 
     const site = siteVan(b.site ?? b.merk ?? b.website_van)
     const diensten = dienstenVoorSite<DienstKey>(site, raadDiensten(`${dienst} ${bericht}`), 'ngs' as DienstKey)

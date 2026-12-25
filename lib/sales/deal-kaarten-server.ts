@@ -4,6 +4,7 @@ import { kolomInfo, kolomVan, kolomRang } from '@/lib/opdrachten-kanban'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { eigenaarVanDomein } from '@/lib/werking/instellingen'
 import { isFase, faseLabel } from '@/lib/ngs/model'
+import { rijOfFout } from '@/lib/leesfout'
 import { nieuweKaart, kaartBijwerken, dealNotitie, statusVoorDealFase, type KaartStand, type DealVoorKaart } from './deal-kaarten'
 
 /**
@@ -127,19 +128,25 @@ export async function zorgVoorDealKaart(admin: Admin, dealId: string | null | un
 /**
  * Kaart → deal: wie een kaart met een deal op Verloren zet, zet de deal op
  * Closed Lost (met dezelfde reden). Al de rest volgt de Pipeline. Best effort:
- * de kaart is al verplaatst, een fout hier houdt dat niet tegen.
+ * de kaart is al verplaatst, een fout hier houdt dat niet tegen. Geen ronde
+ * haalt dit later in: daarom bij een fout nog één keer, en anders een regel op
+ * de kaart.
  */
 export async function dealNaVerloren(admin: Admin, opdrachtId: string, reden: string | null, door: string | null): Promise<void> {
-  const { data } = await admin.from('opdrachten').select('ngs_deal_id, status').eq('id', opdrachtId).maybeSingle()
-  const k = data as { ngs_deal_id: string | null; status: string } | null
-  if (!k?.ngs_deal_id) return
-  const { data: deal } = await admin.from('ngs_deals').select('id, fase').eq('id', k.ngs_deal_id).is('verwijderd_op', null).maybeSingle()
-  const d = deal as { id: string; fase: string } | null
-  if (!d || d.fase === 'lost' || d.fase === 'won') return
-  const { verplaatsDeal } = await import('@/lib/ngs/server')
-  await verplaatsDeal(admin as EchteAdmin, d.id, { naar: 'lost', reden: reden || 'Verloren op Projecten' }, door)
-  // De kaart volgt nu al: ngs_fase meteen gelijk, zodat de volgende ronde niets meer doet.
-  await admin.from('opdrachten').update({ ngs_fase: 'lost' }).eq('id', opdrachtId)
+  const zet = async () => {
+    const k = rijOfFout(await admin.from('opdrachten').select('ngs_deal_id, status').eq('id', opdrachtId).maybeSingle()) as { ngs_deal_id: string | null; status: string } | null
+    if (!k?.ngs_deal_id) return
+    const d = rijOfFout(await admin.from('ngs_deals').select('id, fase').eq('id', k.ngs_deal_id).is('verwijderd_op', null).maybeSingle()) as { id: string; fase: string } | null
+    if (!d || d.fase === 'lost' || d.fase === 'won') return
+    const { verplaatsDeal } = await import('@/lib/ngs/server')
+    await verplaatsDeal(admin as EchteAdmin, d.id, { naar: 'lost', reden: reden || 'Verloren op Projecten' }, door)
+    // De kaart volgt nu al: ngs_fase meteen gelijk, zodat de volgende ronde niets meer doet.
+    await admin.from('opdrachten').update({ ngs_fase: 'lost' }).eq('id', opdrachtId)
+  }
+  await zet().catch(zet).catch(async (e) => {
+    await systeemNotitie(admin, opdrachtId, 'Staat er bij deze kaart nog een deal van NextGenSolutions open? Zet die dan zelf op Closed Lost: vanzelf lukte dat niet.')
+    throw e
+  })
 }
 
 /** Een notitie op een kaart met een deal komt ook bij de deal (en niet nog eens terug op de kaart). */
