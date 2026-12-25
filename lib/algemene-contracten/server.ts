@@ -20,6 +20,7 @@ import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { inBlokken } from '@/lib/alle-rijen'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { haalBestand } from '@/lib/opslag-lezen'
+import { isBeveiligdePdf, PDF_BEVEILIGD } from '@/lib/contracten/pdf-opgeladen-server'
 
 /**
  * Algemene contracten, de serverkant (regels in ./model.ts). Enkel de
@@ -144,8 +145,10 @@ export async function maakContract(admin: Admin, b: Record<string, unknown>, doo
   const bytes = new Uint8Array(await bestand.arrayBuffer())
   if (!bytes.length) throw new AcFout('De PDF is leeg.')
   if (Buffer.from(bytes.slice(0, 1024)).toString('latin1').indexOf('%PDF') === -1) throw new AcFout('Dit is geen PDF.')
-  let paginas = 1
-  try { paginas = (await pdfInfo(bytes)).paginas } catch { throw new AcFout('De PDF kan niet gelezen worden (beschadigd of beveiligd).') }
+  let paginas = 1, beveiligd = false
+  try { ({ paginas, beveiligd } = await pdfInfo(bytes)) } catch { throw new AcFout('De PDF kan niet gelezen worden (beschadigd of beveiligd).') }
+  // Enkel bewaren kan altijd; moet er iemand op tekenen, dan zeggen we het nu en niet pas bij het tekenen.
+  if (beveiligd && (c.velden.ons_nodig || c.velden.partij_nodig)) throw new AcFout(PDF_BEVEILIGD)
   const naam = typeof b.bestand_naam === 'string' && b.bestand_naam.trim() ? b.bestand_naam.trim().slice(0, 200) : pad.split('/').pop()
   // Dezelfde PDF nog eens (het antwoord van de eerste keer kwam niet aan): hetzelfde contract, geen tweede.
   const { data: al, error: alFout } = await admin.from('algemene_contracten').select('id, created_at, updated_at').eq('bestand_pad', pad).limit(1)
@@ -221,6 +224,11 @@ export async function wijzigContract(admin: Admin, id: string, b: Record<string,
   if ('client_id' in upd && upd.client_id) {
     const k = rijOfFout(await admin.from('clients').select('id').eq('id', upd.client_id).maybeSingle())
     if (!k) throw new AcFout('Die klant bestaat niet (meer).')
+  }
+  // Vraagt iemand er nu een handtekening bij, dan moet die ook op de PDF kunnen.
+  if (upd.ons_nodig || upd.partij_nodig) {
+    const bestand = await haalBestand(admin.storage.from(AC_BUCKET).download(c.huidig_pad ?? c.bestand_pad))
+    if (bestand && (await pdfInfo(new Uint8Array(await bestand.arrayBuffer()))).beveiligd) throw new AcFout(PDF_BEVEILIGD)
   }
   const schrijf = (u: Record<string, unknown>) => {
     const q = admin.from('algemene_contracten').update({ ...u, updated_at: new Date().toISOString() }).eq('id', id).eq('versie', c.versie)
@@ -329,6 +337,7 @@ async function stempelEnBewaar(admin: Admin, c: Volledig, wie: 'ons' | 'partij',
   const bron = new Uint8Array(await bestand.arrayBuffer())
   let g: { bytes: Uint8Array; zone: Zone }
   try { g = await stempelBlok(bron, png, zone, regels, velden) } catch (e) {
+    if (isBeveiligdePdf(e)) throw new AcFout(wie === 'ons' ? PDF_BEVEILIGD : 'Op deze PDF kan geen handtekening geplaatst worden. Er is nog niets ondertekend. Neem contact op met NextGenMedia.', 409)
     throw new AcFout(`De handtekening kon niet op de PDF gezet worden (${e instanceof Error ? e.message : 'onbekende fout'}).`, 500)
   }
   const pad = `getekend/${c.id}-${stempel(op)}-${wie}.pdf`

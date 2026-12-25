@@ -52,8 +52,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     let beveiligd = false
     try { const doc = await PDFDocument.load(bytes, { ignoreEncryption: true }); paginas = doc.getPageCount(); beveiligd = doc.isEncrypted } catch { /* hieronder */ }
     if (!paginas) return NextResponse.json({ error: 'Deze PDF kunnen we niet openen. Sla hem opnieuw op als PDF en probeer nog eens.' }, { status: 400 })
-    // Tekenen enkel wij, dan mag de pdf beveiligd zijn; via de tekenlink kan er dan geen handtekening op.
-    if (beveiligd && contract.enkel_ons !== true) return NextResponse.json({ error: PDF_BEVEILIGD }, { status: 400 })
+    // Er moet altijd nog een handtekening op: van de klant, of enkel van ons.
+    if (beveiligd) return NextResponse.json({ error: PDF_BEVEILIGD }, { status: 400 })
 
     // De nieuwe versie op een eigen pad: de vorige pdf blijft bewaard.
     const nieuwPad = nieuwPdfPad(contract.client_id, id, new Date())

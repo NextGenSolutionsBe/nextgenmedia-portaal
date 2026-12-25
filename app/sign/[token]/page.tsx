@@ -53,9 +53,10 @@ export default async function SignContractPage({ params }: { params: { token: st
         // CHECK-constraint zonder dat iemand het merkte; de status "Verlopen"
         // bestond wel in het scherm maar werd nooit bereikt. De ontvanger mag
         // er niets van merken, maar wij willen het in de logs zien.
-        const { error } = await admin.from('contracts').update({ status: 'expired' }).eq('id', contract.id)
+        // Voorwaardelijk: tekende of annuleerde iemand het net, dan blijft dat staan.
+        const { data: gezet, error } = await admin.from('contracts').update({ status: 'expired' }).eq('id', contract.id).eq('status', contract.status).select('id')
         if (error) console.error('[sign page] status → expired mislukt:', error.message)
-        try { await logContractEvent(admin, contract.id, 'expired', { meta: { via: 'sign-page' } }) } catch { }
+        if (gezet?.length) try { await logContractEvent(admin, contract.id, 'expired', { meta: { via: 'sign-page' } }) } catch { }
       }
     }
   }

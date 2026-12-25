@@ -82,8 +82,8 @@ export async function POST(req: NextRequest) {
 
     // De pdf zelf: uit het formulier (klein) of uit de opslag (rechtstreeks opgeladen, tot 10 MB).
     const pdfBytes = pdfPad ? await haalOpgeladenPdf(admin, pdfPad) : new Uint8Array(await pdf!.arrayBuffer())
-    // Tekent de klant via de link, dan moet er een handtekening op de pdf kunnen: nu zeggen, niet pas als de klant vastzit.
-    if (!alreadySigned && !enkelOns) {
+    // Tekent de klant via de link of tekenen wij nog, dan moet er een handtekening op de pdf kunnen: nu zeggen, niet pas bij het tekenen.
+    if (!alreadySigned || enkelOns) {
       const nietTekenbaar = await waaromNietTeTekenen(pdfBytes)
       if (nietTekenbaar) return NextResponse.json({ error: nietTekenbaar }, { status: 400 })
     }

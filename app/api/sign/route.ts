@@ -10,6 +10,7 @@ import { logContractEvent } from '@/lib/contract-audit'
 import { isNietDoorgegaan } from '@/lib/contract-status'
 import { resolvePortalSession, canAccessContract } from '@/lib/portal-auth'
 import { FIELD_FONT_PT, baselineFromTopPct } from '@/lib/contract-render'
+import { rechtop } from '@/lib/pdf-rechtop'
 import { naOndertekening } from '@/lib/contract-archief'
 import { controleerAkkoord, akkoordDetails, PRIVACY_VERSIE, eigenVoorwaardenVoor, zelfdeVersie } from '@/lib/voorwaarden'
 import { leesInstellingen } from '@/lib/instellingen/laden'
@@ -78,7 +79,8 @@ async function postMetAkkoord(req: NextRequest) {
     if (contract.expires_at && String(contract.expires_at).slice(0, 10) < new Date().toISOString().slice(0, 10)) {
       // Bewust niet stil: deze update faalde eerder op een te enge
       // CHECK-constraint. Het antwoord aan de ondertekenaar blijft hetzelfde.
-      const { error: expErr } = await admin.from('contracts').update({ status: 'expired' }).eq('id', contract_id)
+      // Voorwaardelijk: tekende of annuleerde iemand het net, dan blijft dat staan.
+      const { error: expErr } = await admin.from('contracts').update({ status: 'expired' }).eq('id', contract_id).eq('status', contract.status)
       if (expErr) console.error('[sign] status → expired mislukt:', expErr.message)
       return NextResponse.json({ error: 'Deze tekenlink is verlopen.' }, { status: 410 })
     }
@@ -145,7 +147,7 @@ async function postMetAkkoord(req: NextRequest) {
           const text = String(f.type) === 'checkbox' ? (raw ? 'X' : '') : String(raw)
           if (!text) continue
           const pIdx = Math.max(0, Math.min(pages.length - 1, (Number(f.page_number) || 1) - 1))
-          const fp = pages[pIdx]
+          const fp = rechtop(pages[pIdx])
           const { width: fw, height: fh } = fp.getSize()
           // Exact dezelfde positionering als de editor (geen benadering): x vanaf
           // links, baseline afgeleid van de top-positie via de echte paginahoogte.
@@ -160,7 +162,7 @@ async function postMetAkkoord(req: NextRequest) {
 
         // 3. Determine target page (1-indexed, default to last page)
         const sigPageIdx = Math.max(0, Math.min(pages.length - 1, (contract.sig_page ?? pages.length) - 1))
-        const page = pages[sigPageIdx]
+        const page = rechtop(pages[sigPageIdx])
         const { width: pageW, height: pageH } = page.getSize()
 
         // 4. Convert percentage positions → PDF points (PDF origin = bottom-left)
@@ -224,6 +226,13 @@ async function postMetAkkoord(req: NextRequest) {
     // Fallback: if signed_pdf_path column is missing, retry the critical fields only
     if (updateErr && signedPdfPath && /signed_pdf_path|could not find|column/i.test(updateErr.message)) {
       ({ data: gelukt, error: updateErr } = await zetGetekend(getekend))
+    }
+    // Viel enkel het antwoord weg, dan staat deze poging er toch (te herkennen aan haar eigen pdf) en gaat alles gewoon
+    // verder: anders krijgt het contract nooit zijn bewijs. Staat ze er nog niet: even wachten en nog één keer kijken.
+    for (let keer = 0; updateErr && signedPdfPath && keer < 2; keer++) {
+      if (keer) await new Promise((r) => setTimeout(r, 1500))
+      const { data: eigen } = await admin.from('contracts').select('id').eq('id', contract_id).eq('status', 'signed').eq('signed_pdf_path', signedPdfPath)
+      if (eigen?.length) { gelukt = eigen; updateErr = null }
     }
     if (updateErr) {
       // Het bestand blijft staan: bij een weggevallen antwoord kan de databank het toch bewaard hebben.
