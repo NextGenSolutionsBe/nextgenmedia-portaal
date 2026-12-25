@@ -47,7 +47,8 @@ export function PortaalBeveiliging({ instellen = false }: { instellen?: boolean 
   const [autoOpen, setAutoOpen] = useState(instellen)
   useEffect(() => { if (autoOpen && status && !status.actief && status.beschikbaar !== false) { setDialoog('aan'); setAutoOpen(false) } }, [autoOpen, status])
 
-  if (fout) return <div className="card-base text-sm text-red-600">{fout}</div>
+  // Staan er net nieuwe herstelcodes, dan blijven die in beeld, ook als het herladen van de status mislukt.
+  if (fout && !codes) return <div className="card-base text-sm text-red-600">{fout}</div>
   if (!status) return <div className="card-base py-10 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
 
   return (

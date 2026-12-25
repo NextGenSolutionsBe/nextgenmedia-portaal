@@ -7,7 +7,7 @@ import { stopSessiesVan } from '@/lib/remote/server'
 /**
  * De login van een medewerker blokkeren of weer toelaten. Supabase gooit bij een weigering
  * geen fout maar geeft ze terug: daarom hier altijd nagekeken. banFout = de foutmelding, of null;
- * sessiesFout = wie nog ingelogd is, kon niet uitgelogd worden.
+ * sessiesFout = wie nog ingelogd is, kon niet uitgelogd worden (of een lopende Remote control niet gestopt).
  */
 export async function blokkeerLogin(admin: SupabaseClient, uid: string): Promise<{ banFout: string | null; sessiesFout: boolean }> {
   const banFout = await zetBlokkering(admin, uid, BAN_DUUR)
@@ -15,7 +15,7 @@ export async function blokkeerLogin(admin: SupabaseClient, uid: string): Promise
   let sessiesFout = true
   try { sessiesFout = !(await trekAlleSessiesIn(uid)) } catch (e) { console.error('[login-blokkeren] sessies', e instanceof Error ? e.message : e) }
   // Neemt hij op dit moment een laptop over (Remote control), dan stopt dat ook.
-  await stopSessiesVan(admin, uid)
+  if (!(await stopSessiesVan(admin, uid))) sessiesFout = true
   return { banFout, sessiesFout }
 }
 

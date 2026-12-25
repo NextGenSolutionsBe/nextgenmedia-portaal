@@ -196,7 +196,7 @@ export async function trekAndereSessiesIn(sessie: Sessie): Promise<boolean> {
   return !fout
 }
 
-/** Alle 2FA-markeringen van een gebruiker wissen (admin-reset). false = niet gelukt. */
+/** Alle 2FA-markeringen van een gebruiker wissen (een admin koppelt een app voor hem): elk toestel vraagt dan een code. false = niet gelukt. */
 export async function wisAlleSessies(userId: string): Promise<boolean> {
   const { error } = await createAdminSupabaseClient().from('twofa_sessies').delete().eq('user_id', userId)
   if (error) console.error('[sessies] markeringen wissen mislukt:', error.message)
@@ -218,13 +218,13 @@ export async function wachtwoordKlopt(email: string | null | undefined, wachtwoo
   return true
 }
 
-/** Intern account? (admin of actieve werknemer) Lukt het lezen niet, dan een fout: nooit "geen intern account". */
+/** Intern account? (admin of actieve werknemer) Niet te lezen is een fout, nooit "geen intern account". */
 export async function interneRol(userId: string): Promise<'admin' | 'employee' | null> {
   const db = createAdminSupabaseClient()
-  const rol = rijOfFout(await db.from('user_roles').select('role').eq('user_id', userId).maybeSingle())
-  if ((rol as { role?: string } | null)?.role === 'admin') return 'admin'
-  const s = rijOfFout(await db.from('staff_members').select('active').eq('auth_user_id', userId).maybeSingle())
-  return s && (s as { active?: boolean }).active !== false ? 'employee' : null
+  const rol = rijOfFout<{ role?: string } | null>(await db.from('user_roles').select('role').eq('user_id', userId).maybeSingle())
+  if (rol?.role === 'admin') return 'admin'
+  const s = rijOfFout<{ active?: boolean } | null>(await db.from('staff_members').select('active').eq('auth_user_id', userId).maybeSingle())
+  return s && s.active !== false ? 'employee' : null
 }
 
 /** Heeft deze gebruiker een actieve authenticator-app? Lukt het lezen niet, dan een fout: nooit "nog geen app". */

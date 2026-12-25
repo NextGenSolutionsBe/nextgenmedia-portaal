@@ -43,7 +43,7 @@ export async function eigenAccount(opts: { kernNodig?: boolean; koppelenBijInlog
 
 /** De andere toestellen van dit account uitloggen. Lukt dat niet, dan blijft de wijziging zelf gelden en zegt het antwoord het. */
 export async function anderenUitloggen(sessie: Sessie): Promise<string | undefined> {
-  return (await trekAndereSessiesIn(sessie)) ? undefined : 'Je andere toestellen konden niet uitgelogd worden. Log daar zelf uit.'
+  return (await trekAndereSessiesIn(sessie)) ? undefined : 'Je andere toestellen konden niet uitgelogd worden. Log daar zelf uit, of kies een nieuw wachtwoord: dat logt overal uit.'
 }
 
 /** Securityactie in het logboek. Nooit codes, geheimen of wachtwoorden meegeven. */

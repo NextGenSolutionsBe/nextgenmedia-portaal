@@ -103,11 +103,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       }
       throw new Error(error.message)
     }
-    const waarschuwing = patch.email && staff.auth_user_id && staff.auth_user_id !== actor.id ? await uitloggenNaNieuwAdres(staff.auth_user_id) : undefined
+    let waarschuwing = patch.email && staff.auth_user_id && staff.auth_user_id !== actor.id ? await uitloggenNaNieuwAdres(staff.auth_user_id) : undefined
 
     // Wie Remote control niet meer mag, houdt ook geen lopende sessie op een laptop over.
-    if (staff.auth_user_id && (patch.active === false || (Array.isArray(patch.permissions) && !patch.permissions.includes('remote')))) {
-      await stopSessiesVan(admin, staff.auth_user_id)
+    if (staff.auth_user_id && (patch.active === false || (Array.isArray(patch.permissions) && !patch.permissions.includes('remote'))) && !(await stopSessiesVan(admin, staff.auth_user_id))) {
+      waarschuwing ??= 'De rechten zijn aangepast, maar een lopende Remote control stoppen lukte niet. Bewaar nog eens, of zet Remote control uit op die laptop.'
     }
 
     const meta = requestMeta(req)
