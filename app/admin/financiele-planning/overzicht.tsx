@@ -107,7 +107,8 @@ function DoelMeter({ plan, kiesMaand, openNa, naOpen }: { plan: JaarPlan; kiesMa
           </div>
           <div className="text-xs text-gray-500 mt-1.5">winst {nu.tot ? `t.e.m. ${maandKort(nu.tot)}` : 'tot nu'}</div>
         </div>
-        <div className="flex items-start gap-5 sm:gap-8">
+        {/* Onderaan uitgelijnd: op de gsm breekt een label soms in twee, dan staan de cijfers toch op één lijn. */}
+        <div className="flex items-end gap-5 sm:gap-8">
           <Stat label="Raming" waarde={e0(plan.winst)} sub={d.jaar > 0 ? `${pct(Math.max(0, plan.winst / d.jaar))} van het doel` : undefined} />
           {gehaald ? <Stat label="Erboven" waarde={e0(d.totNu - d.jaar)} goed /> : <Stat label="Nodig per maand" waarde={nodig !== null ? e0(nodig) : '—'} sub={nodig !== null ? `nog ${d.restMaanden} mnd` : undefined} />}
           <Stat label="Na belasting" waarde={e0(nu.venb.naBelasting)} sub="tot nu" onClick={openNa} actief={naOpen} />
@@ -136,7 +137,7 @@ function Stat({ label, waarde, sub, goed, onClick, actief }: { label: string; wa
     <>
       <div className="label-mono">{label}</div>
       <div className={`text-lg sm:text-xl font-bold tabular-nums mt-1 ${goed ? 'text-green-700' : 'text-gray-900'} ${onClick ? 'underline decoration-dotted decoration-gray-300 underline-offset-4' : ''}`}>{waarde}</div>
-      {sub && <div className="text-[11px] text-gray-500 tabular-nums">{sub}</div>}
+      <div className="text-[11px] text-gray-500 tabular-nums">{sub ?? '\u00a0'}</div>
     </>
   )
   if (!onClick) return <div className="text-right">{inhoud}</div>
