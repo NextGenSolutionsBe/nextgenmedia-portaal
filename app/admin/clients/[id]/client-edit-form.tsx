@@ -154,7 +154,7 @@ export function ClientEditForm({
       ...(posts !== begin.posts ? { posts_per_month: parseInt(posts) || 0 } : {}),
       ...(reels !== begin.reels ? { reels_per_month: parseInt(reels) || 0 } : {}),
       ...(stories !== begin.stories ? { stories_per_month: parseInt(stories) || 0 } : {}),
-      ...(anders(platforms, begin.platforms) ? { platforms } : {}),
+      ...(anders(platforms, begin.platforms) ? { platforms, platforms_bij_openen: begin.platforms } : {}),
       ...(adsBudget !== begin.adsBudget ? { ads_budget: leesGetal(adsBudget) } : {}),
       ...(anders(services, begin.services) ? { services } : {}),
       ...(Object.keys(service_configs).length ? { service_configs } : {}),

@@ -58,7 +58,6 @@ export default async function AcTekenenPagina({ params }: { params: Promise<{ id
         partijPlaatsen={c.partij_nodig && !c.partij_getekend_op && !c.gearchiveerd_op}
         beginOns={persoon ? zoneVoor(c, persoon, paginas) : standaardZone('ons', paginas)}
         beginPartij={c.partij_zone ?? standaardZone('partij', paginas)}
-        partijGekozen={!!c.partij_zone}
         volgendeId={volgende?.id ?? null}
         beginVelden={velden.velden}
         waardenAl={velden.waarden}

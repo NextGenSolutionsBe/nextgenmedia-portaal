@@ -6,6 +6,9 @@ import { canonicalStatus, isNietDoorgegaan } from '@/lib/contract-status'
 
 export type ContractStand = 'vrij' | 'wacht' | 'vervallen'
 
+/** Het maanditem met de uren van een project per uur. Dat werk is gedaan: het wacht nooit op een handtekening. */
+export const isUrenItem = (voorstelSleutel: unknown): boolean => String(voorstelSleutel ?? '').startsWith('uren:')
+
 /**
  * Een factuur van een contract komt pas bij "te factureren" zodra het contract
  * getekend is:

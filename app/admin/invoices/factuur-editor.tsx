@@ -228,7 +228,9 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
       const body = { ...naarServer(kop), regels }
       // Van een bestaande factuur gaat van de kop enkel mee wat je zelf veranderde. De vervaldatum hoort bij datum en termijn, het btw-tarief bij de regels.
       const anders = factuur ? enkelGewijzigd(naarServer(kop), naarServer(kopVan(factuur))) : body
-      const deel = { ...anders, ...('invoice_date' in anders || 'payment_term_days' in anders ? { due_date: body.due_date } : {}), vat_pct: body.vat_pct, regels }
+      // Volgt ze gewoon uit die twee, dan rekent de server ze uit met wat er nu bewaard staat; enkel een dag die je zelf koos gaat mee.
+      const volgt = !!kop.invoice_date && !!kop.payment_term_days && kop.due_date === plusDagen(kop.invoice_date, Math.max(0, Math.round(getal(kop.payment_term_days, 30))))
+      const deel = { ...anders, ...('invoice_date' in anders || 'payment_term_days' in anders ? { due_date: volgt ? undefined : body.due_date } : {}), vat_pct: body.vat_pct, regels }
       const anderVerzonden = status === 'verstuurd' && !!verzendDatum && verzendDatum !== dagBrussel(factuur?.sent_at ?? null)
       const r = nieuw
         ? (herhaling === 'maandelijks'

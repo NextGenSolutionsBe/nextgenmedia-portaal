@@ -81,6 +81,20 @@ test('over contracten heen houdt elk contract zijn eigen kosten', async () => {
   assert.deepEqual([(await w.winst('B')).kostenCent, await w.direct('B')], [40000, 400])
 })
 
+test('een kost aan een regel van een derde contract blijft bij dat contract, ook na het samenvoegen', async () => {
+  const w = wereld('B')
+  w.db.tabellen.invoice_lines.find((l: Rij) => l.id === 'regel-twee').contract_id = 'C'
+  const stand = async () => [...await Promise.all(['A', 'B', 'C'].map((id) => w.direct(id))), ...await Promise.all(['A', 'B', 'C'].map(async (id) => (await w.winst(id)).kostenCent / 100))]
+  assert.deepEqual(await stand(), [100, 0, 400, 100, 0, 400])
+  w.voegSamen('een', 'twee')
+  assert.deepEqual(await stand(), [100, 0, 400, 100, 0, 400])
+  const samen = await directeKostenVoorContracten(w.db, ['A', 'B', 'C'])
+  assert.deepEqual(['A', 'B', 'C'].map((id) => samen.get(id)?.directeKosten ?? 0), [100, 0, 400])
+  // Gaat de factuur waar ze in zit niet door, dan telt er niets.
+  w.rij('een').status = 'geannuleerd'
+  assert.deepEqual(await stand(), [0, 0, 0, 0, 0, 0])
+})
+
 test('een kost zonder prijs maakt de winst ook na het samenvoegen voorlopig', async () => {
   const w = wereld('A')
   w.db.tabellen.invoice_costs[1].kostprijs_excl = null

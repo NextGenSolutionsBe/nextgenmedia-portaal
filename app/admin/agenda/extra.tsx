@@ -21,6 +21,7 @@ import { BeschikbaarheidTab, AbonnementTab } from './team-instellingen'
 import { PipelineBijNieuw, zetInPipeline, KoppelFout, type PipelineStand } from './pipeline-keuze'
 import { useEenTegelijk } from '@/lib/een-tegelijk'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { Laden } from '@/components/ui/laad-fout'
 
 const hhmm = (min: number) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
 const isUur = (t: string) => /^\d{2}:\d{2}$/.test(t)
@@ -449,7 +450,8 @@ export function AfgevinktPaneel({ boom, onSluit, onOpen, onVernieuw }: { boom: B
 type Weg = { id: string; naam?: string; titel?: string; verwijderd_op: string | null; verwijderd_door: string | null; soort?: string }
 export function PrullenbakPaneel({ boom, onSluit, onVernieuw }: { boom: BoomData; onSluit: () => void; onVernieuw: () => void }) {
   const [d, setD] = useState<{ spaces: Weg[]; mappen: Weg[]; lijsten: Weg[]; items: Weg[]; docs: Weg[]; bestanden?: Weg[] } | null>(null)
-  const laad = useCallback(() => { api<typeof d>('/api/admin/agenda?prullenbak=1').then(setD).catch((e) => toast.error(e instanceof Error ? e.message : 'Laden mislukt')) }, [])
+  const [mislukt, setMislukt] = useState(false)
+  const laad = useCallback(() => { setMislukt(false); api<typeof d>('/api/admin/agenda?prullenbak=1').then(setD).catch((e) => { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') }) }, [])
   useEffect(() => { laad() }, [laad])
   const zetTerug = async (body: Record<string, unknown>) => {
     try { await actie(body); toast.success('Teruggezet.'); laad(); onVernieuw() } catch (e) { toast.error(e instanceof Error ? e.message : 'Terugzetten mislukt') }
@@ -465,7 +467,7 @@ export function PrullenbakPaneel({ boom, onSluit, onVernieuw }: { boom: BoomData
   const leeg = d && groepen.every((g) => !g.rijen.length)
   return (
     <Modal titel="Prullenbak" sub="Wat je verwijdert, staat hier. Terugzetten zet ook alles wat erin zat terug." onSluit={onSluit} breed>
-      {!d && <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>}
+      {!d && <Laden mislukt={mislukt} opnieuw={laad} />}
       {leeg && <p className="text-sm text-gray-500 py-6 text-center">De prullenbak is leeg.</p>}
       {groepen.filter((g) => g.rijen.length).map((g) => (
         <div key={g.titel}>
@@ -499,13 +501,14 @@ const PLATFORM: Record<string, string> = { teams: 'Microsoft Teams', meet: 'Goog
 
 export function MailPaneel({ boom, onSluit, onVernieuw, onOpenItem }: { boom: BoomData; onSluit: () => void; onVernieuw: () => void; onOpenItem: (id: string) => void }) {
   const [lijst, setLijst] = useState<Voorstel[] | null>(null)
-  const laad = useCallback(() => { api<{ voorstellen: Voorstel[] }>('/api/admin/agenda?mail=1').then((j) => setLijst(j.voorstellen)).catch((e) => toast.error(e instanceof Error ? e.message : 'Laden mislukt')) }, [])
+  const [mislukt, setMislukt] = useState(false)
+  const laad = useCallback(() => { setMislukt(false); api<{ voorstellen: Voorstel[] }>('/api/admin/agenda?mail=1').then((j) => setLijst(j.voorstellen)).catch((e) => { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') }) }, [])
   useEffect(() => { laad() }, [laad])
   const open = (lijst ?? []).filter((v) => v.status === 'voorstel')
   const beslist = (lijst ?? []).filter((v) => v.status !== 'voorstel')
   return (
     <Modal titel="Uitnodigingen uit de mail" sub="Teams-, Meet- en Zoom-uitnodigingen uit de mailbox. Niets komt in de agenda zonder jouw klik." onSluit={onSluit} breed>
-      {!lijst && <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>}
+      {!lijst && <Laden mislukt={mislukt} opnieuw={laad} />}
       {lijst && !open.length && <p className="text-sm text-gray-500 py-4 text-center">Geen nieuwe uitnodigingen. De mailbox wordt elk uur nagekeken.</p>}
       {open.map((v) => <VoorstelKaart key={v.id} v={v} boom={boom} onKlaar={(itemId) => { laad(); onVernieuw(); if (itemId) onOpenItem(itemId) }} />)}
       {beslist.length > 0 && (

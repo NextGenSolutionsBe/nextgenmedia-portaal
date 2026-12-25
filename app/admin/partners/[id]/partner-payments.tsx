@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Loader2, Check, Ban, Plus, Wallet, Clock, Pencil, Trash2 } from 'lucide-react'
@@ -9,6 +9,7 @@ import { readJson, fileTooBig, MAX_UPLOAD_MB } from '@/lib/upload'
 import { Dialoog, Bevestig, INP } from '@/app/admin/instellingen/ui'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 export type Payment = {
   id: string
@@ -41,6 +42,8 @@ export function PartnerPayments({ partnerId, payments }: { partnerId: string; pa
   const [proof, setProof] = useState<File | null>(null)
   const [bewerk, setBewerk] = useState<Payment | null>(null)
   const [bewerkForm, setBewerkForm] = useState({ amount: null as number | null, paid_on: today, note: '' })
+  /** De betaling zoals ze stond toen het venster openging: enkel wat je veranderde gaat mee. */
+  const begin = useRef(bewerkForm)
   const [vraag, setVraag] = useState<Vraag | null>(null)
 
   const register = async () => {
@@ -81,14 +84,16 @@ export function PartnerPayments({ partnerId, payments }: { partnerId: string; pa
     patch(payment_id, { status }, status === 'approved' ? 'Betaling goedgekeurd.' : 'Betaling geannuleerd.')
 
   const openBewerk = (p: Payment) => {
-    setBewerkForm({ amount: Math.abs(Number(p.amount)), paid_on: p.paid_on?.slice(0, 10) ?? today, note: p.note ?? '' })
+    begin.current = { amount: Math.abs(Number(p.amount)), paid_on: p.paid_on?.slice(0, 10) ?? today, note: p.note ?? '' }
+    setBewerkForm(begin.current)
     setBewerk(p)
   }
 
   const bewaarBewerk = async () => {
     if (!bewerk) return
     if (!bewerkForm.amount || bewerkForm.amount <= 0) { toast.error('Geef een geldig bedrag'); return }
-    const ok = await patch(bewerk.id, { amount: bewerkForm.amount, paid_on: bewerkForm.paid_on, note: bewerkForm.note }, 'Betaling bijgewerkt.')
+    const anders = enkelGewijzigd(bewerkForm, begin.current)
+    const ok = !Object.keys(anders).length || await patch(bewerk.id, anders, 'Betaling bijgewerkt.')
     if (ok) setBewerk(null)
   }
 

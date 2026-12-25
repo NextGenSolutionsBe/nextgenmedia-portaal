@@ -20,8 +20,7 @@ const nep: Record<string, unknown> = {
   '@/lib/audit': { logAudit: async () => {} },
   '@/lib/instellingen/laden': { leesInstellingen: async () => ({ werking: STANDAARD_WERKING }), bewaarInstelling: async () => {} },
   '@/lib/instellingen/edge': {},
-  '@/lib/klantcall-server': { klantcallScorecard: async () => [] },
-  './doelen-server': { nieuweCijfers: async () => ({}), leesWerkingUit: async () => null },
+  '@/lib/supabase/server': {},
 }
 M._load = function (req: string, ...rest: unknown[]) { return req in nep ? nep[req] : origineel.call(this, req, ...rest) }
 const server = require('../lib/ritme/server') as typeof import('../lib/ritme/server')
@@ -82,9 +81,8 @@ test('Cijfers van NextGenSolutions: een maand Care zonder eigen factuur telt mee
   const rijen = await levering.gefactureerdSolutions(nepDatabank(t) as never)
   const som = (verstuurd: boolean, m = '') => rijen.filter((r) => r.verstuurd === verstuurd && r.maand.startsWith(m)).reduce((s, r) => s + r.bedrag, 0)
   assert.deepEqual([som(true), som(true, '2026-10'), som(true, '2026-11'), som(true, '2026-12'), som(false)], [450 + 3 * 149, 599, 149, 149, 200])
-  // Zijn de maanden niet te lezen, dan blijven de facturen staan.
-  const zonder = await levering.gefactureerdSolutions(nepDatabank(t, { fout: (tabel) => tabel === 'recurring_invoice_months' && 'timeout' }) as never)
-  assert.equal(zonder.length, 3)
+  // Is een van de lijsten niet te lezen, dan een fout en geen te laag cijfer.
+  for (const tabel of ['invoices', 'recurring_invoices', 'recurring_invoice_months']) await assert.rejects(levering.gefactureerdSolutions(nepDatabank(t, { fout: (x) => x === tabel && 'timeout' }) as never), /timeout/, tabel)
 })
 
 // ── Werkvoorraad ─────────────────────────────────────────────────────────────
@@ -113,10 +111,15 @@ test('werkvoorraad: maandreeksen tellen aan beide kanten', async () => {
   assert.deepEqual([solutions.teFactureren, solutions.gefactureerd13], [118, 0])
 })
 
-test('werkvoorraad: zijn de maanden niet te lezen, dan tellen enkel de facturen', async () => {
-  const t = { invoices: [factuur('f1'), factuur('open', { status: 'te_versturen', amount_excl: 2000 })], recurring_invoices: [reeks('r1', { end_month: null })], recurring_invoice_months: [] }
-  const [media] = await server.werkvoorraadPerBedrijf(nepDatabank(t, { fout: (tabel) => tabel === 'recurring_invoice_months' && 'timeout' }))
-  assert.deepEqual([media.teFactureren, media.gefactureerd13], [2000, 1000])
+test('werkvoorraad en scorecard: is iets niet te lezen, dan een fout en nooit een gewoon cijfer', async () => {
+  const t = { invoices: [factuur('f1'), factuur('open', { status: 'te_versturen', amount_excl: 2000, contract_id: 'c' })], contracts: [{ id: 'c', status: 'sent' }], recurring_invoices: [reeks('r1', { end_month: null })], recurring_invoice_months: [] }
+  const stuk = (tabel: string) => nepDatabank(t, { fout: (x) => x === tabel && 'timeout' })
+  for (const tabel of ['invoices', 'contracts', 'recurring_invoices', 'recurring_invoice_months']) await assert.rejects(server.werkvoorraadPerBedrijf(stuk(tabel)), /timeout/, tabel)
+  for (const tabel of ['invoices', 'opdrachten', 'offertes', 'contracts', 'ngs_deals', 'klant_meetings', 'abm_notities', 'oplevering_versies', 'klant_aanvragen', 'ngs_deal_fases', 'ngs_care', 'app_settings', 'klant_calls', 'recurring_invoice_months']) {
+    await assert.rejects(server.scorecard(stuk(tabel)), /timeout/, tabel)
+  }
+  // Een tabel die er nog niet is (vóór een migratie) telt als leeg.
+  assert.ok((await server.scorecard(nepDatabank(t, { fout: (x) => x === 'klant_aanvragen' && 'relation "klant_aanvragen" does not exist' }))).rijen.length > 0)
 })
 
 test('werkvoorraad en klantwaarde: een contract dat niet getekend is of niet doorging, telt nog niet; gewerkte uren wel', async () => {
@@ -134,9 +137,8 @@ test('werkvoorraad en klantwaarde: een contract dat niet getekend is of niet doo
   assert.equal(media.teFactureren, 100 + 20 + 7 + 1 + 50)
   const w = await fase7.klantWaardeVan(nepDatabank(t), 'k')
   assert.deepEqual([w.gefactureerd, w.teFactureren], [1000 + 40, 100 + 20 + 7 + 1])
-  // Niet te lezen: de werkvoorraad telt zoals vroeger, de klantwaarde toont een fout en geen verkeerd bedrag.
+  // Niet te lezen: een fout en geen verkeerd bedrag.
   const stuk = (tabel: string) => nepDatabank(t, { fout: (x) => x === tabel && 'timeout' })
-  assert.equal((await server.werkvoorraadPerBedrijf(stuk('contracts')))[0].teFactureren, 100 + 20 + 3000 + 5000 + 7 + 8000 + 1 + 9000 + 50)
   for (const tabel of ['contracts', 'invoices', 'recurring_invoices', 'recurring_invoice_months', 'cost_entries', 'purchases', 'app_settings']) await assert.rejects(fase7.klantWaardeVan(stuk(tabel), 'k'), /timeout/, tabel)
 })
 

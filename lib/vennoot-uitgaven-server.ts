@@ -109,7 +109,10 @@ export type VennotenData = {
   ik: Vennoot | null
 }
 
-/** `streng`: een fout zodra iets niet gelezen kon worden (de taken in de agenda). Zonder: het scherm toont wat wel lukte. */
+/**
+ * Alle uitgaven, regels en akkoorden. Kan iets waaruit het tegoed volgt niet gelezen worden, dan altijd een fout.
+ * `streng`: ook als de handtekeningen onder de regels niet gelezen konden worden (de taken in de agenda).
+ */
 export async function laadVennotenData(admin: Admin, userId: string | null, { streng = false }: { streng?: boolean } = {}): Promise<VennotenData> {
   const inst = await vennotenInstelling(admin)
   const namen = Object.fromEntries(VENNOTEN.map((k) => [k, inst[k].naam])) as Record<Vennoot, string>
@@ -120,7 +123,8 @@ export async function laadVennotenData(admin: Admin, userId: string | null, { st
       .catch((e: Error) => { if (streng) stopBijLeesfout({ error: e }); if (MIST.test(e.message)) return null; throw e }),
     admin.from('vennoot_regels').select('*').order('versie', { ascending: false }).limit(1).maybeSingle(),
   ])
-  if (streng) stopBijLeesfout(r)
+  // De regels bepalen het budget en de start.
+  stopBijLeesfout(r)
   if (!uitgaven) return { uitgaven: [], akkoorden: [], extras: [], extraAkkoorden: [], terugkerend: [], terugkerendAkkoorden: [], regels: null, handtekeningen: [], namen, ik }
   const regels = r.data ? naarRegels(r.data as Record<string, unknown>) : null
   let handtekeningen: RegelHandtekening[] = []

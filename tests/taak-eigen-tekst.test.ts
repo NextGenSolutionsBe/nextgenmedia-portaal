@@ -247,6 +247,15 @@ test('Boekhouding & Fiscaal: een reeks stoppen en weer aanzetten, dan leest een 
   assert.equal(item.beschrijving.split(NOTITIE).length, 2)
 })
 
+test('Boekhouding & Fiscaal: onderaan de taak staat waarom ze dicht ging', async () => {
+  for (const [aangepast, reden] of [[[], 'factuur niet meer vervallen'], [['actief'], 'instelling aangepast']] as const) {
+    const { rij, item, ronde } = await metOpvolging()
+    Object.assign(rij, { actief: false, aangepast })
+    assert.equal(await ronde(), 1)
+    assert.deepEqual([item.status, aanUit(item)], ['klaar', [`Niet meer actief in Boekhouding & Fiscaal (${reden}).`]])
+  }
+})
+
 test('Boekhouding & Fiscaal: één taak uit en weer aan, ook als de regel de eerste keer niet bewaard raakt', async () => {
   const { db, rij, item } = await metOpvolging()
   const zet = (actief: boolean) => wijzigTaak(db as never, rij.id, { actief }, 'Bram')

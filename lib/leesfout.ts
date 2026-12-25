@@ -9,6 +9,13 @@ export function stopBijLeesfout(...antwoorden: { error?: { message: string } | n
   for (const { error } of antwoorden) if (error && !BESTAAT_NIET.test(error.message)) throw new Error(error.message)
 }
 
+/** Een lijst om mee te rekenen of te tonen: lukt het lezen niet, dan een fout en nooit "er is niets" of 0. */
+export async function lijstOfFout<T>(vraag: PromiseLike<{ data: T[] | null; error?: { message: string } | null }>): Promise<T[]> {
+  const r = await vraag
+  stopBijLeesfout(r)
+  return r.data ?? []
+}
+
 /**
  * De ene rij waar een pagina of link op draait. Niet gevonden, of een id dat er geen is (22P02): null, en dan mag
  * "bestaat niet". Lukt het lezen niet, dan een fout: anders denkt een klant bij een hapering dat zijn link stuk is.

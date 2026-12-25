@@ -270,7 +270,7 @@ async function verstuur(admin: Admin, v: Voorbereid & { doc: NonNullable<Voorber
       if (!u.ok) console.error('[factuurmail:clearfacts]', v.nummer, u.fout)
       // Staat de kopie klaar, dan probeert de planner ze opnieuw en toont Factuur maken de stand. Anders weet niemand het, tenzij dit antwoord het zegt.
       clearfactsMislukt = !u.ok && u.rij === null
-    } catch (e) { console.error('[factuurmail:clearfacts]', e) }
+    } catch (e) { clearfactsMislukt = true; console.error('[factuurmail:clearfacts]', e) }
   }
   return { status: 200, body: { ok: true, id: logId, nummer: v.nummer, xml: !!xmlPad, clearfacts: naarCf, clearfacts_mislukt: clearfactsMislukt, verstuurd_op: t() } }
 }

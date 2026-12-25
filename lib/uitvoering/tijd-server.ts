@@ -3,7 +3,7 @@ import { revalidatePath } from 'next/cache'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { btwOfStandaard, inclFromExcl } from '@/lib/invoices'
 import { alleRijen, inBlokken, rijenBijIds } from '@/lib/alle-rijen'
-import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { alVertrokken } from '@/lib/facturen/nummer-vertrokken'
@@ -815,8 +815,8 @@ export async function mijnDag(admin: Admin, ik: Ik, mag: (bedrijf: string) => bo
 /** Rendabiliteit van alle lopende projecten van een bedrijf (zaakvoerders). */
 export async function overzicht(admin: Admin, bedrijf: string, ik: Ik): Promise<{ id: string; naam: string; soort: FacturatieSoort; fase: string; r: Rendabiliteit }[]> {
   if (!ik.zaakvoerder) throw new UitvoeringFout('Enkel voor de zaakvoerders.', 403)
-  const { data } = await admin.from('uitvoering_kaarten').select('id, titel, klant_naam, fase').eq('bedrijf', bedrijf).is('gearchiveerd_op', null).order('created_at', { ascending: false }).limit(200)
-  const kaarten = (data ?? []) as { id: string; titel: string; klant_naam: string | null; fase: string }[]
+  const kaarten = await lijstOfFout<{ id: string; titel: string; klant_naam: string | null; fase: string }>(
+    admin.from('uitvoering_kaarten').select('id, titel, klant_naam, fase').eq('bedrijf', bedrijf).is('gearchiveerd_op', null).order('created_at', { ascending: false }).limit(200))
   const uit: { id: string; naam: string; soort: FacturatieSoort; fase: string; r: Rendabiliteit }[] = []
   // Tien tegelijk: snel genoeg, zonder de databank te overspoelen.
   for (let i = 0; i < kaarten.length; i += 10) {
@@ -850,12 +850,12 @@ export async function urenExport(admin: Admin, ik: Ik, periode: Periode, iederee
   }
   // De projecten erbij, per 150 tegelijk.
   const ids = [...new Set(rijen.map((r) => r.kaart_id))]
-  const kaarten = new Map<string, { titel: string; klant_naam: string | null; bedrijf: string; facturatie_soort: string | null }>()
+  type Project = { id: string; titel: string; klant_naam: string | null; bedrijf: string; facturatie_soort: string | null }
+  const kaarten = new Map<string, Project>()
   const stukken: string[][] = []
   for (let i = 0; i < ids.length; i += 150) stukken.push(ids.slice(i, i + 150))
   await Promise.all(stukken.map(async (s) => {
-    const { data } = await admin.from('uitvoering_kaarten').select('id, titel, klant_naam, bedrijf, facturatie_soort').in('id', s)
-    for (const k of (data ?? []) as { id: string; titel: string; klant_naam: string | null; bedrijf: string; facturatie_soort: string | null }[]) kaarten.set(k.id, k)
+    for (const k of await lijstOfFout<Project>(admin.from('uitvoering_kaarten').select('id, titel, klant_naam, bedrijf, facturatie_soort').in('id', s))) kaarten.set(k.id, k)
   }))
   const nuMs = Date.now()
   const regels: ExportRegel[] = []

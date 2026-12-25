@@ -7,12 +7,11 @@ import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { bedrijfVanKaart, kolomInfo, kolomVan, projectVerantwoordelijke } from '@/lib/opdrachten-kanban'
 import { inBlokken } from '@/lib/alle-rijen'
 import { metReeksContract, zonderWachtend } from '@/lib/facturen/wacht-op-contract'
-import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { klantenVanBedrijf, magKaartZien, magKlantKoppelen, magMeetingZien } from '@/lib/bedrijven/afscherming-server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { eigenaarVanDomein } from '@/lib/werking/instellingen'
 import { zoneNaarIso } from '@/lib/meetings/model'
-import { stopBijLeesfout } from '@/lib/leesfout'
 import {
   SleutelIndex, sleutelsVan, sleutelKolommen, dubbelTekst, standTekst, alGebeld, sorteerDubbels, telefoonNummers, mailSleutel, telSleutel, webSleutel, naamSleutel,
   isBelBedrijf, brusselDag, UITKOMST_LABEL, zonderNagekeken, statVenster, statJaren, statMaanden, periodeNaam, klokSeconden, STAT_START,
@@ -969,7 +968,7 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
   const vandaag = brusselDag()
   const { van, tot } = statVenster(o.jaar, o.maand)
   const vanTs = zoneNaarIso(van, '00:00'), totTs = zoneNaarIso(tot, '00:00')
-  const [notRuw, leadsRuw, { data: lijstData }, t, klokData, contractRuw, appMensen] = await Promise.all([
+  const [notRuw, leadsRuw, lijstData, t, klokData, contractRuw, appMensen] = await Promise.all([
     van < tot
       ? alle<StatNotitie>((a, b) => admin.from('abm_notities').select('abm_id, uitkomst, door, door_id, created_at').not('uitkomst', 'is', null)
         .gte('created_at', vanTs).lt('created_at', totTs).order('created_at').order('id').range(a, b))
@@ -977,7 +976,7 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
     alle<StatLead>((a, b) => admin.from('abm_bedrijven').select('id, lijst_id, opdracht_id, geen_interesse_op, afspraak_op, meeting_id, opvolgen_op, opvolgen_door, opvolgen_door_id, bedrijf, gearchiveerd_op')
       .is('verwijderd_op', null).or('gebeld_aantal.gt.0,geen_interesse_op.not.is.null,afspraak_op.not.is.null,opvolgen_op.not.is.null,opdracht_id.not.is.null')
       .order('id').range(a, b)),
-    admin.from('abm_lijsten').select('id, naam, bedrijf').is('verwijderd_op', null),
+    lijstOfFout<{ id: string; naam: string; bedrijf: string | null }>(admin.from('abm_lijsten').select('id, naam, bedrijf').is('verwijderd_op', null)),
     tellingen(admin, vandaag),
     van < tot
       ? alle<KlokRij>((a, b) => admin.from('bel_klok').select('user_id, naam, lijst_id, start_op, eind_op, seconden').lt('start_op', totTs).or(`eind_op.is.null,eind_op.gt.${new Date(vanTs).toISOString()}`).order('id').range(a, b))
@@ -990,7 +989,7 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
     // Iedereen met een account (filter per persoon), ook wie nog niets deed.
     appPersonen(admin as never).catch(() => [] as AppPersoon[]),
   ])
-  const lijsten = ((lijstData ?? []) as { id: string; naam: string; bedrijf: string | null }[]).filter((l) => magLijst(l, o.vast))
+  const lijsten = lijstData.filter((l) => magLijst(l, o.vast))
   const zichtbaar = new Set(lijsten.map((l) => l.id))
   const leads = o.vast ? leadsRuw.filter((l) => l.lijst_id && zichtbaar.has(l.lijst_id)) : leadsRuw
   const leadIds = new Set(leads.map((l) => l.id))
@@ -1009,9 +1008,9 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
   const kaartInfo = new Map<string, { status: string; client_id: string | null; klant: string; verantwoordelijke: string | null }>()
   const klantIds = new Set<string>()
   const kaartRijen: { id: string; status: string; client_id: string | null; klant_vrij: string | null; titel: string | null; verantwoordelijke: string | null; created_at: string; merk: string | null; bedrijf: string | null; diensten: string[] | null }[] = []
+  // Kan een kaart of een contract niet gelezen worden, dan een fout: anders staat er een gewone closing rate die niet klopt.
   for (let i = 0; i < kaartIds.length; i += 200) {
-    const { data } = await admin.from('opdrachten').select('id, status, client_id, klant_vrij, titel, verantwoordelijke, created_at, merk, bedrijf, diensten').in('id', kaartIds.slice(i, i + 200))
-    kaartRijen.push(...((data ?? []) as typeof kaartRijen))
+    kaartRijen.push(...await lijstOfFout<(typeof kaartRijen)[number]>(admin.from('opdrachten').select('id, status, client_id, klant_vrij, titel, verantwoordelijke, created_at, merk, bedrijf, diensten').in('id', kaartIds.slice(i, i + 200))))
   }
   for (const k of kaartRijen) if (k.client_id) klantIds.add(k.client_id)
   const klantNaam = new Map<string, string>()
@@ -1026,10 +1025,10 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
   const open = kaartRijen.filter((k) => k.client_id && kaartUitkomst(k.status) !== 'gewonnen')
   const openKlanten = [...new Set(open.map((k) => k.client_id!))]
   for (let i = 0; i < openKlanten.length; i += 200) {
-    const { data } = await admin.from('contracts').select('client_id, signed_at, bedrijf').eq('status', 'signed').in('client_id', openKlanten.slice(i, i + 200))
+    const data = await lijstOfFout<{ client_id: string; signed_at: string | null; bedrijf: string | null }>(admin.from('contracts').select('client_id, signed_at, bedrijf').eq('status', 'signed').in('client_id', openKlanten.slice(i, i + 200)))
     for (const k of open) {
       const kb = bedrijfVanKaart({ merk: k.merk, bedrijf: k.bedrijf, diensten: k.diensten })
-      if (((data ?? []) as { client_id: string; signed_at: string | null; bedrijf: string | null }[]).some((c) => c.client_id === k.client_id && !!c.signed_at && c.signed_at >= k.created_at && (!c.bedrijf || c.bedrijf === kb))) getekend.add(k.id)
+      if (data.some((c) => c.client_id === k.client_id && !!c.signed_at && c.signed_at >= k.created_at && (!c.bedrijf || c.bedrijf === kb))) getekend.add(k.id)
     }
   }
   for (const k of kaartRijen) {
@@ -1056,8 +1055,8 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
   const cIds = contractRuw.map((c) => c.id)
   const kaartVanContract = new Map<string, { verantwoordelijke: string | null; bedrijf: string | null }>()
   for (let i = 0; i < cIds.length; i += 200) {
-    const { data } = await admin.from('opdrachten').select('contract_id, verantwoordelijke, merk, bedrijf, diensten').in('contract_id', cIds.slice(i, i + 200))
-    for (const k of (data ?? []) as { contract_id: string; verantwoordelijke: string | null; merk: string | null; bedrijf: string | null; diensten: string[] | null }[]) {
+    for (const k of await lijstOfFout<{ contract_id: string; verantwoordelijke: string | null; merk: string | null; bedrijf: string | null; diensten: string[] | null }>(
+      admin.from('opdrachten').select('contract_id, verantwoordelijke, merk, bedrijf, diensten').in('contract_id', cIds.slice(i, i + 200)))) {
       kaartVanContract.set(k.contract_id, { verantwoordelijke: projectVerantwoordelijke(k.verantwoordelijke) ?? (k.verantwoordelijke || null), bedrijf: bedrijfVanKaart({ merk: k.merk, bedrijf: k.bedrijf, diensten: k.diensten }) })
     }
   }
@@ -1120,10 +1119,9 @@ async function laadDetail(admin: Admin, v: { van: string; tot: string; vanTs: st
   const ids = [...new Set([...notities.map((n) => n.abm_id), ...v.leads.filter(moetTerugbellen).map((l) => l.id)])]
   const leads = new Map<string, DetailLead & { verwijderd_op: string | null }>()
   for (let i = 0; i < ids.length; i += 200) {
-    const { data } = await admin.from('abm_bedrijven')
+    for (const l of await lijstOfFout<DetailLead & { verwijderd_op: string | null }>(admin.from('abm_bedrijven')
       .select('id, lijst_id, opdracht_id, geen_interesse_op, afspraak_op, meeting_id, opvolgen_op, opvolgen_door, opvolgen_door_id, gearchiveerd_op, verwijderd_op, naam, contactpersoon, telefoon, opvolgen_uur, opvolgen_notitie, terugbel_taak_id')
-      .in('id', ids.slice(i, i + 200))
-    for (const l of (data ?? []) as (DetailLead & { verwijderd_op: string | null })[]) leads.set(l.id, l)
+      .in('id', ids.slice(i, i + 200)))) leads.set(l.id, l)
   }
   // Een lead die uit de lijst ging (wel een duplicaat) moet niet meer teruggebeld worden; zijn belletjes blijven wel staan.
   const terug = new Map([...leads].map(([id, l]) => [id, l.verwijderd_op ? { ...l, opvolgen_op: null } : l]))

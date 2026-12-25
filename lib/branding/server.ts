@@ -37,8 +37,7 @@ const plusDagen = (d: string, n: number) => { const x = new Date(`${d}T12:00:00Z
 const UUID = /^[0-9a-f-]{36}$/i
 
 export async function leesBranding(admin: Admin): Promise<BrandingInstellingen> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()
-  return leesWerking((data as { value?: unknown } | null)?.value).presets.branding
+  return leesWerking(rijOfFout<{ value: unknown }>(await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle())?.value).presets.branding
 }
 
 type OfferteRij = { id: string; client_id: string | null; opdracht_id: string | null; merk: string; status: string; inhoud: unknown; bron: string | null; offertenummer: string | null; titel: string; geaccepteerd_op: string | null; klant_naam: string | null }

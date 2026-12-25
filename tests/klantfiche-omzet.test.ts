@@ -100,10 +100,27 @@ test('zijn de facturen of de maanden even niet te lezen, dan staat er geen bedra
     recurring_invoices: [{ id: 'r', client_id: 'k' }], recurring_invoice_months: [{ id: 'm1', recurring_id: 'r', month: '2026-11', status: 'verstuurd', amount_excl: 650 }],
   })
   assert.match(await hub(), /1\.650[^0-9]*omzet/)
-  for (const [tabel, teVersturen] of [['invoices', '–'], ['recurring_invoices', '0'], ['recurring_invoice_months', '0']]) {
+  for (const [tabel, teVersturen] of [['invoices', '–'], ['recurring_invoices', '–'], ['recurring_invoice_months', '–']]) {
     stand.faal = (_modus, t) => t === tabel
     const t = await hub()
     assert.match(t, /– omzet/, tabel); assert.match(t, new RegExp(`${teVersturen} te versturen`), tabel)
     assert.match(t, /1 contracten · 1 getekend/, tabel)
   }
+})
+
+test('een open maand met een eigen factuur volgt het contract van haar reeks, en een maand zonder eigen bedrag telt voor dat van de reeks', async () => {
+  stand.ik = 'baas'
+  const met = (status: string) => Object.assign(stand.db, {
+    contracts: [{ id: 'c', client_id: 'k', title: 'Hosting', status }],
+    invoices: [{ id: 'f1', client_id: 'k', status: 'te_versturen', amount_excl: 300, contract_id: null }],
+    recurring_invoices: [{ id: 'r', client_id: 'k', contract_id: 'c', amount_excl: 145 }],
+    recurring_invoice_months: [
+      { id: 'm1', recurring_id: 'r', month: '2026-12', status: 'te_versturen', amount_excl: null, invoice_id: 'f1' },
+      { id: 'm2', recurring_id: 'r', month: '2026-11', status: 'verstuurd', amount_excl: null, invoice_id: null },
+    ],
+  })
+  met('sent')
+  assert.match(await hub(), /€\s?145[^0-9]*omzet 0 te versturen/)
+  met('signed')
+  assert.match(await hub(), /€\s?445[^0-9]*omzet 1 te versturen/)
 })

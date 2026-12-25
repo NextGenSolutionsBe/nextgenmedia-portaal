@@ -274,6 +274,27 @@ test('niets gevonden: de standaardplek op de laatste pagina, zoals altijd', asyn
   assert.deepEqual([contract().ons_zone, contract().partij_zone], [standaardZone('ons', 2), standaardZone('partij', 2)])
 })
 
+test('een collega koos intussen de plaats voor de andere partij: jouw plaats bewaren of tekenen laat die staan', async () => {
+  const plaats = { page: 1, x: 12, y: 40, w: 200, h: 70 }, mijn = { page: 2, x: 20, y: 60, w: 200, h: 70 }, blauw = { page: 2, x: 30, y: 50, w: 200, h: 70 }
+  for (const knop of ['Enkel de plaats en velden bewaren', 'Ondertekenen']) {
+    t.algemene_contracten = [rij({ velden_gezocht_op: VROEGER })]
+    const versleep = async (wie: 'ons' | 'partij', naar: object) => { opPdf.onZone(wie, naar); await s.rust() }
+    let s = await openPagina(Tekenen)
+    contract().partij_zone = plaats
+    await versleep('ons', mijn)
+    if (knop === 'Ondertekenen') await s.klik('Zet je handtekening')
+    await s.klik(knop)
+    assert.deepEqual([contract().ons_zones, contract().partij_zone], [{ Marco: mijn }, plaats], knop)
+    if (knop === 'Ondertekenen') continue
+    // Verzet je ze zelf, dan geldt dat.
+    s = await openPagina(Tekenen)
+    await versleep('partij', blauw)
+    await s.klik(knop)
+    assert.deepEqual(contract().partij_zone, blauw)
+  }
+  assert.deepEqual(meldingen.filter((m) => m.startsWith('fout')), [])
+})
+
 // ── Dezelfde PDF twee keer, en verwijderen ───────────────────────────────────
 
 test('twee keer op Opladen met dezelfde PDF: één contract, met wat er het laatst ingevuld was', async () => {

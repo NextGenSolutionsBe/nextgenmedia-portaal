@@ -345,3 +345,20 @@ test('wel een duplicaat, dan Ongedaan maken: de terugbeltaak staat weer open in 
   await terug()
   assert.deepEqual([weg().verwijderd_op, items()[0].status], [null, 'klaar'])
 })
+
+test('verkoopstatistieken: is een lijst even niet te lezen, dan een fout en nooit een closing rate van 0%', async () => {
+  Object.assign(rijen('abm_bedrijven')[0], { opdracht_id: 'k1', afspraak_op: '2027-01-12T10:00:00Z', afspraak_door: 'An Voorbeeld' })
+  notities().push({ id: 'n1', abm_id: LEAD, uitkomst: 'afspraak', door: 'An Voorbeeld', door_id: IK, created_at: '2027-01-12T10:00:00Z', tekst: null })
+  kaarten().push({ id: 'k1', status: 'voorstel_voorgelegd', client_id: 'kl', klant_vrij: null, titel: 'Site', verantwoordelijke: 'Bram', created_at: '2027-01-12T10:00:00Z', merk: 'nextgenmedia', bedrijf: null, diensten: ['webdesign'], contract_id: 'c1' })
+  rijen('contracts').push({ id: 'c1', title: 'Site', client_id: 'kl', status: 'signed', signed_at: '2027-01-20T10:00:00Z', bedrijf: 'nextgenmedia', contract_waarde_excl: 1000 })
+  const cijfers = () => bel.statistieken(admin, { jaar: 2027, maand: 0, persoon: null, vast: null, metGeld: true, detail: true })
+  assert.equal((await cijfers()).totaal.gewonnen, 1)
+  for (const [tabel, veld] of [['abm_lijsten', 'naam'], ['opdrachten', 'klant_vrij'], ['contracts', 'client_id,signed_at,bedrijf'], ['opdrachten', 'contract_id,verantwoordelijke'], ['abm_bedrijven', 'opvolgen_notitie']]) {
+    let geraakt = 0
+    hapering.bij = (v) => v.soort === 'lees' && v.tabel === tabel && v.zoek.includes(veld) && ++geraakt > 0
+    await assert.rejects(cijfers(), `${tabel} ${veld}`)
+    assert.ok(geraakt, `${tabel} ${veld}`)
+  }
+  hapering.bij = null
+  assert.equal((await cijfers()).totaal.gewonnen, 1)
+})

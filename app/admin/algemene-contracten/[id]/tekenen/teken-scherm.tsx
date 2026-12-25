@@ -27,7 +27,7 @@ const alIngevuld = (f: AcVeld, al: VeldWaarden) => (isOnsVeld(f) ? f.label in al
  * andere partij), alles te verslepen, toe te voegen of weg te halen.
  * Rechts onze velden invullen en tekenen.
  */
-export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, onsKan, reden, onsGetekend, anderen, partijPlaatsen, beginOns, beginPartij, partijGekozen, volgendeId, beginVelden, waardenAl, gezocht }: {
+export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, onsKan, reden, onsGetekend, anderen, partijPlaatsen, beginOns, beginPartij, volgendeId, beginVelden, waardenAl, gezocht }: {
   contractId: string
   pdfUrl: string | null
   naam: string
@@ -43,8 +43,6 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
   partijPlaatsen: boolean
   beginOns: Zone
   beginPartij: Zone
-  /** Koos iemand al een plaats voor de andere partij, of is het de standaardplaats? */
-  partijGekozen: boolean
   volgendeId: string | null
   /** De invulvelden van het contract (van ons en van de andere partij). */
   beginVelden: AcVeld[]
@@ -57,9 +55,8 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
   const [ons, setOns] = useState<Zone>(beginOns)
   const [partij, setPartij] = useState<Zone>(beginPartij)
   const geraakt = useRef({ ons: false, partij: false })
-  const partijBewaard = useRef(partijGekozen)
-  /** De plaats voor de andere partij gaat mee als jij ze verzette of als er nog geen gekozen was: anders blijft wat een collega koos. */
-  const partijMee = () => (partijPlaatsen && (geraakt.current.partij || !partijBewaard.current) ? { partij_zone: partij } : {})
+  /** De plaats voor de andere partij. Verzette je ze niet, dan bewaart de server ze enkel als er nog geen gekozen is: wat een collega koos, blijft. */
+  const partijMee = () => (partijPlaatsen ? { [geraakt.current.partij ? 'partij_zone' : 'partij_standaard']: partij } : {})
   const [actief, setActief] = useState<'ons' | 'partij'>(onsKan ? 'ons' : 'partij')
   const [pagina, setPagina] = useState(onsKan ? beginOns.page : beginPartij.page)
   const [png, setPng] = useState<string | null>(null)
@@ -109,7 +106,7 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
       if (!vanzelf) setAangepast(false)
       // De plaats van de handtekeningen enkel als je ze zelf nog niet verplaatste.
       if (j.ons && onsKan && !geraakt.current.ons && !onsGetekend) setOns(j.ons)
-      if (j.partij && partijPlaatsen) { partijBewaard.current = true; if (!geraakt.current.partij) setPartij(j.partij) }
+      if (j.partij && partijPlaatsen && !geraakt.current.partij) setPartij(j.partij)
       setZoeken('klaar')
     } catch (e) {
       setZoeken('fout')

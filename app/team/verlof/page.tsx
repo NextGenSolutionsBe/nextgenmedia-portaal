@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Loader2, Palmtree, Send } from 'lucide-react'
 import { api, dagLang } from '@/components/personeel/ui'
 import { verlofFout, AFWEZIG_STATUS } from '@/lib/werking/medewerkers'
+import { Laden } from '@/components/ui/laad-fout'
 
 type Rij = { id: string; soort: 'verlof' | 'ziekte'; van: string; tot: string; notitie: string | null; status: string; beslist_door: string | null; opmerking: string | null }
 type Data = { lijst: Rij[]; goedkeurder: string | null; regels: { periode_dagen_vooraf: number; losse_dag_werkdagen_vooraf: number }; vandaag: string }
@@ -20,11 +21,12 @@ export default function VerlofPagina() {
   const [d, setD] = useState<Data | null>(null)
   const [f, setF] = useState({ van: '', tot: '', notitie: '' })
   const [bezig, setBezig] = useState(false)
-  const laad = useCallback(() => { api<Data>('/api/team/verlof').then((j) => { setD(j); setF((x) => (x.van ? x : { ...x, van: '', tot: '' })) }).catch((e) => toast.error(e instanceof Error ? e.message : 'Laden mislukt')) }, [])
+  const [mislukt, setMislukt] = useState(false)
+  const laad = useCallback(() => { setMislukt(false); api<Data>('/api/team/verlof').then((j) => { setD(j); setF((x) => (x.van ? x : { ...x, van: '', tot: '' })) }).catch((e) => { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') }) }, [])
   useEffect(() => { laad() }, [laad])
   const tot = f.tot || f.van
   const fout = useMemo(() => (d && f.van ? verlofFout(f.van, tot, d.vandaag, { verlof: d.regels }) : null), [d, f.van, tot])
-  if (!d) return <div className="py-16 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+  if (!d) return <Laden mislukt={mislukt} opnieuw={laad} />
 
   const vraag = async () => {
     setBezig(true)

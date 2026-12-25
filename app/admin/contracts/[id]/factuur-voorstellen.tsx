@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Sparkles, Trash2, Plus, AlertTriangle, Check, X, FileText } from 'lucide-react'
 import { formatEuro } from '@/lib/utils'
@@ -9,6 +9,7 @@ import { INP } from '@/app/admin/instellingen/ui'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { FREQUENTIES, MOMENTEN, maakVoorstellen, ontbrekend, type Afspraken, type FactuurMoment, type Frequentie, type Voorstel } from '@/lib/facturatie/factuurvoorstellen'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { Laden } from '@/components/ui/laad-fout'
 
 /**
  * Factuurvoorstellen vanuit een contract — eerst controleren, dan bevestigen.
@@ -44,12 +45,15 @@ export function FactuurVoorstellen({ contractId, waarde, onSluit, onBevestigd }:
   const [bezig, setBezig] = useState(false)
   const [btwAnders, setBtwAnders] = useState(false)
 
-  useEffect(() => {
+  const [mislukt, setMislukt] = useState(false)
+  const laad = useCallback(() => {
+    setMislukt(false)
     fetch(`/api/admin/contracts/${contractId}/factuurvoorstellen`, { cache: 'no-store' }).then(async (r) => {
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       setData(j); setA(j.afspraken)
-    }).catch((e) => toast.error(e instanceof Error ? e.message : 'Laden mislukt'))
+    }).catch((e) => { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') })
   }, [contractId])
+  useEffect(() => { laad() }, [laad])
 
   const zet = <K extends keyof Afspraken>(k: K, v: Afspraken[K]) => { setA((x) => (x ? { ...x, [k]: v } : x)); setRijen(null) }
   const tekort = a ? ontbrekend(a) : []
@@ -125,7 +129,7 @@ export function FactuurVoorstellen({ contractId, waarde, onSluit, onBevestigd }:
           </div>
           <button type="button" onClick={onSluit} className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-gray-100" aria-label="Sluiten"><X className="h-4 w-4" /></button>
         </div>
-        {!data || !a ? <div className="py-16 text-center"><Loader2 className="h-5 w-5 animate-spin mx-auto text-gray-400" /></div> : (
+        {!data || !a ? <div className="p-5"><Laden mislukt={mislukt} opnieuw={laad} /></div> : (
           <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
             {/* Klantgegevens */}
             <section className="grid md:grid-cols-[1fr_1fr] gap-3">

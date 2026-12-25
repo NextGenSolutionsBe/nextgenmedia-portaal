@@ -131,3 +131,19 @@ test('een doorlopende reeks op de laatste dag van de maand ervoor: het contract 
   assert.deepEqual(maanden({ invoice_day: 'last' }), [['2026-11', '2026-11-30'], ['2026-12', '2026-12-31']])
   assert.equal(maanden({ invoice_day: 'prev_last', end_month: '2026-12' }).length, 2)
 })
+
+test('gewerkte uren staan bij Te factureren, ook als het contract nog niet getekend is; een gewone factuur van dat contract wacht', async () => {
+  const dag = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
+  const stand = async (contract: string, sleutel: string | null) => {
+    const db = wereld({ contracts: [{ id: 'c', title: 'Contract', status: contract }], invoices: [factuur({ contract_id: 'c', voorstel_sleutel: sleutel, invoice_date: dag, invoice_month: dag.slice(0, 7) })] })
+    const [m] = (await laadMomenten(db as never, dag, dag, dag)).momenten
+    assert.equal((await laadFactuurItem(db as never, `inv:${F}`)).body.status, m.status)
+    return [m.status, m.contract_status, m.contract_id]
+  }
+  for (const contract of ['draft', 'sent']) {
+    assert.deepEqual(await stand(contract, 'uren:kaart:2026-12'), ['te_versturen', null, 'c'], contract)
+    assert.deepEqual(await stand(contract, 'c:2026-12'), ['wacht_op_contract', contract, 'c'], contract)
+  }
+  assert.deepEqual(await stand('niet_geaccepteerd', 'uren:kaart:2026-12'), ['te_versturen', null, 'c'])
+  assert.deepEqual(await stand('signed', null), ['te_versturen', 'signed', 'c'])
+})

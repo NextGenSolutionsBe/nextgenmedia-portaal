@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
       if (!id) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
       const rij = rijOfFout(await admin.from('vesting_certificaten').select('*').eq('id', id).maybeSingle())
       if (!rij) return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
-      const data = await laadVestingData(admin, { streng: true })
+      const data = await laadVestingData(admin)
       const na = await mailCertificaat(admin, rij as CertificaatRij, data.vennoten)
       const meta = requestMeta(req)
       await logAudit({ action: 'vesting.certificaat_gemaild', entityType: 'vesting_certificaat', entityId: id, summary: `Vesting: certificaat ${na.nummer} opnieuw gemaild (${na.mail_status})`, actorUserId: actor.id, actorEmail: actor.email ?? null, actorRole: 'admin', ip: meta.ip, userAgent: meta.userAgent })
@@ -40,7 +40,7 @@ export async function POST(req: NextRequest) {
     const onderwerp = isOnderwerp(b.onderwerp) ? b.onderwerp : null
     const id = typeof b.id === 'string' && UUID.test(b.id) ? b.id : null
     if (!onderwerp || !id) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
-    const data = await laadVestingData(admin, { streng: true })
+    const data = await laadVestingData(admin)
     const rij = await zorgVoorCertificaat(admin, data, onderwerp, id, { mail: true })
     if (!rij) return NextResponse.json({ error: 'Nog niet door alle drie getekend.' }, { status: 409 })
     return NextResponse.json({ ok: true, certificaat: kort(rij) })
