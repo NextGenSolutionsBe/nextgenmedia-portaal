@@ -58,7 +58,7 @@ export async function laadAflettering(admin: Admin, contractIds?: string[]): Pro
   const [rechtstreeks, regelsMetContract, reeksen] = await Promise.all([
     inLijst<RuweFactuur & { kind?: string }>(admin, 'invoices', FACTUUR_VELDEN, 'contract_id', ids),
     inLijst<RuweRegel>(admin, 'invoice_lines', '*', 'contract_id', ids).catch(() => [] as RuweRegel[]),
-    inLijst<RuweReeks & { contract_id: string }>(admin, 'recurring_invoices', 'id, contract_id, description, start_month, end_month, amount_excl, deleted_at', 'contract_id', ids),
+    inLijst<RuweReeks & { contract_id: string }>(admin, 'recurring_invoices', 'id, contract_id, description, start_month, end_month, amount_excl, invoice_day, deleted_at', 'contract_id', ids),
   ])
   const reeksIds = reeksen.map((r) => r.id)
   const [maanden, wijzigingen, regelsVanReeksen, kostenVanReeksen] = await Promise.all([

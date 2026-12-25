@@ -109,19 +109,25 @@ export async function maakWorkflowFactuur(admin: Admin, workflowId: string, door
   let auditBedrag = 0
   if (deal?.audit_factuur_id) {
     type Factuur = { amount_excl: number | null; status: string; cancelled_at: string | null; gebundeld_in: string | null }
-    const lees = (id: string) => admin.from('invoices').select('amount_excl, status, cancelled_at, gebundeld_in').eq('id', id).maybeSingle()
-    const [af, al, lijnen] = await Promise.all([
+    const lees = async (id: string) => {
+      const { data: rij, error: fout } = await admin.from('invoices').select('amount_excl, status, cancelled_at, gebundeld_in').eq('id', id).maybeSingle()
+      if (fout) throw new Error(fout.message)
+      return rij as Factuur | null
+    }
+    /** Bestaat ze nog? Samengevoegd met een andere factuur: dan telt of die nog bestaat. */
+    const bestaat = async (f: Factuur | null) => { const h = f?.gebundeld_in ? await lees(f.gebundeld_in) : f; return !!h && factuurBestaat(h) }
+    const [a, al, lijnen] = await Promise.all([
       lees(deal.audit_factuur_id),
-      admin.from('ngs_workflows').select('id').eq('deal_id', deal.id).gt('verrekend_bedrag', 0).neq('id', w.id).limit(1),
+      admin.from('ngs_workflows').select('id, factuur_id').eq('deal_id', deal.id).gt('verrekend_bedrag', 0).neq('id', w.id),
       // Enkel haar eigen regels: een andere audit kan erin samengevoegd zijn.
       admin.from('invoice_lines').select('artikel, aantal, prijs_excl, korting_pct, korting_eur').eq('invoice_id', deal.audit_factuur_id).is('gebundeld_uit', null),
     ])
-    const a = af.data as Factuur | null
-    // Samengevoegd met een andere factuur: dan telt of die nog bestaat.
-    const h = a?.gebundeld_in ? await lees(a.gebundeld_in) : af
-    const fout = af.error ?? al.error ?? h.error ?? lijnen.error
+    const fout = al.error ?? lijnen.error
     if (fout) throw new Error(fout.message)
-    if (a && h.data && factuurBestaat(h.data as Factuur) && !(al.data ?? []).length) {
+    // Een andere workflow verrekende ze enkel zolang haar factuur er nog is: geannuleerd of weg = de klant kreeg niets terug.
+    const anderen = ((al.data ?? []) as { factuur_id: string | null }[]).map((x) => x.factuur_id).filter((x): x is string => !!x)
+    const verrekend = (await Promise.all(anderen.map(async (id) => bestaat(await lees(id))))).some(Boolean)
+    if (a && !verrekend && await bestaat(a)) {
       const regels = ((lijnen.data ?? []) as Record<string, unknown>[]).map((r) => ({ artikel: r.artikel as string | null, excl: berekenRegel({ aantal: Number(r.aantal ?? 1), prijs_excl: Number(r.prijs_excl ?? 0), btw_pct: 0, korting_pct: Number(r.korting_pct ?? 0), korting_eur: Number(r.korting_eur ?? 0) }).excl }))
       auditBedrag = auditOpFactuur(Number(a.amount_excl ?? 0), regels, deal.audit_prijs)
     }

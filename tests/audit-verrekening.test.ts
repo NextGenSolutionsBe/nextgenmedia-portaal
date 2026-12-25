@@ -31,6 +31,7 @@ async function stand(db: Db) {
 }
 const hoofd = (d: Rij = {}): Rij => ({ id: 'hoofd', client_id: 'k1', status: 'verstuurd', amount_excl: 2040, gebundeld_in: null, cancelled_at: null, ...d })
 const inHoofd = { status: 'geannuleerd', gebundeld_in: 'hoofd' }
+const f2 = (d: Rij = {}): Rij => ({ id: 'f2', client_id: 'k1', status: 'te_versturen', amount_excl: 1960, gebundeld_in: null, cancelled_at: null, ...d })
 
 test('de audit gaat van de eerste workflow af', async () => {
   assert.deepEqual(await stand(wereld()), [1040, 1960])
@@ -68,7 +69,15 @@ test('de audit zit in een andere factuur: ze telt zolang die factuur bestaat', a
 
 test('een geannuleerde audit, of een audit die al verrekend is, gaat er niet af', async () => {
   assert.deepEqual(await stand(wereld({ status: 'geannuleerd' })), [0, 3000])
-  assert.deepEqual(await stand(wereld({}, { workflows: [{ id: 'w2', deal_id: 'd1', verrekend_bedrag: 1040 }] })), [0, 3000])
+  assert.deepEqual(await stand(wereld({}, { workflows: [{ id: 'w2', deal_id: 'd1', factuur_id: 'f2', verrekend_bedrag: 1040 }], facturen: [f2()] })), [0, 3000])
+})
+
+test('is de factuur van de workflow die ze verrekende er niet meer, dan gaat de audit van deze af', async () => {
+  const met = (factuur_id: string | null, ...facturen: Rij[]) => wereld({}, { workflows: [{ id: 'w2', deal_id: 'd1', factuur_id, verrekend_bedrag: 1040 }], facturen })
+  assert.deepEqual(await stand(met('f2', f2({ status: 'geannuleerd', cancelled_at: '2027-01-05T10:00:00Z' }))), [1040, 1960], 'geannuleerd')
+  assert.deepEqual(await stand(met(null)), [1040, 1960], 'verwijderd')
+  assert.deepEqual(await stand(met('f2', f2(inHoofd), hoofd())), [0, 3000], 'samengevoegd in een factuur die bestaat')
+  assert.deepEqual(await stand(met('f2', f2(inHoofd), hoofd({ status: 'geannuleerd' }))), [1040, 1960], 'samengevoegd in een factuur die wegviel')
 })
 
 test('lukt een lezing niet, dan komt er geen factuur met een fout bedrag; de volgende keer wel de juiste', async () => {
