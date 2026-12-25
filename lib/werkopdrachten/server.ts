@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { meld } from '@/lib/personeel/server'
 import { leesWerking } from '@/lib/werking/instellingen'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { rijVanVast } from '@/lib/bedrijven/afscherming'
 import {
   WO_STATUS, statusUitMensen, magBeslissen, controleerWeigering, magOpleveren, projectAfronden, magTaakVerplaatsen,
   controleerTaak, controleerWerkopdracht, controleerUren, controleerBestand, veiligeNaam, isTaakStatus, voorMedewerker, isWoStatus,
@@ -79,6 +80,21 @@ async function event(admin: Admin, woId: string, soort: string, tekst: string, d
   return !error
 }
 
+/**
+ * Wie aan één bedrijf vastzit (zie lib/bedrijven/afscherming.ts): enkel werkopdrachten van dat bedrijf, en wat hij zelf
+ * maakte zolang er geen bedrijf op staat. Null = geen beperking.
+ */
+export type WoVast = { bedrijf: string; userId: string | null } | null
+type VastRij = { bedrijf: string | null; aangemaakt_door_id?: string | null }
+const vanVast = (vast: WoVast | undefined, w: VastRij) => !vast || rijVanVast(vast.bedrijf, vast.userId, { bedrijf: w.bedrijf, created_by: w.aangemaakt_door_id })
+/** Hoort deze werkopdracht bij zijn bedrijf? Een onbekend id geeft hetzelfde antwoord. */
+export async function eisZichtbaar(admin: Admin, id: string, vast: WoVast): Promise<void> {
+  if (!vast) return
+  const { data, error } = await admin.from('werkopdrachten').select('bedrijf, aangemaakt_door_id').eq('id', id).maybeSingle()
+  if (error) throw new Error(error.message)
+  if (!data || !vanVast(vast, data as VastRij)) throw new Error('Werkopdracht niet gevonden.')
+}
+
 async function leesWo(admin: Admin, id: string): Promise<WoRij> {
   const { data, error } = await admin.from('werkopdrachten').select(WO_KOLOMMEN).eq('id', id).maybeSingle()
   if (error) throw new Error(error.message)
@@ -125,15 +141,15 @@ export type WoOverzicht = WoRij & {
   feedbackOpen: number
 }
 
-export async function overzicht(admin: Admin, opties: { archief?: boolean; opdrachtId?: string; clientId?: string; ids?: string[] } = {}): Promise<{ werkopdrachten: WoOverzicht[]; medewerkers: MensInfo[]; urenPerPersoon: Record<string, { week: number; maand: number }> }> {
-  let q = admin.from('werkopdrachten').select(WO_KOLOMMEN).order('deadline_op', { ascending: true, nullsFirst: false }).limit(500)
+export async function overzicht(admin: Admin, opties: { archief?: boolean; opdrachtId?: string; clientId?: string; ids?: string[]; vast?: WoVast } = {}): Promise<{ werkopdrachten: WoOverzicht[]; medewerkers: MensInfo[]; urenPerPersoon: Record<string, { week: number; maand: number }> }> {
+  let q = admin.from('werkopdrachten').select(opties.vast ? `${WO_KOLOMMEN}, aangemaakt_door_id` : WO_KOLOMMEN).order('deadline_op', { ascending: true, nullsFirst: false }).limit(500)
   q = opties.archief ? q.not('verwijderd_op', 'is', null) : q.is('verwijderd_op', null)
   if (opties.opdrachtId) q = q.eq('opdracht_id', opties.opdrachtId)
   if (opties.clientId) q = q.eq('client_id', opties.clientId)
   if (opties.ids) q = q.in('id', opties.ids)
   const { data, error } = await q
   if (error) throw new Error(error.message)
-  const wos = (data ?? []) as unknown as WoRij[]
+  const wos = ((data ?? []) as unknown as (WoRij & VastRij)[]).filter((w) => vanVast(opties.vast, w)).map(({ aangemaakt_door_id: _maker, ...w }) => { void _maker; return w as WoRij })
   const ids = wos.map((w) => w.id)
   const leeg = { data: [] as never[] }
   const maandBegin = `${vandaag().slice(0, 7)}-01`
@@ -864,15 +880,15 @@ export async function bericht(admin: Admin, woId: string, tekst: unknown, door: 
 // ── Voor de projectkaart en het Command Center ───────────────────────────────
 
 /** Werkopdrachten bij een projectkaart (voor het kaartvenster). */
-export async function bijProject(admin: Admin, opdrachtId: string) {
-  return (await overzicht(admin, { opdrachtId })).werkopdrachten
+export async function bijProject(admin: Admin, opdrachtId: string, vast: WoVast = null) {
+  return (await overzicht(admin, { opdrachtId, vast })).werkopdrachten
 }
 
 /** Op te volgen: niet geaccepteerd na x dagen, opgeleverd en nog niet goedgekeurd, deadline voorbij, geweigerd. */
-export async function opTeVolgen(admin: Admin): Promise<{ id: string; titel: string; reden: string; sinds: string | null; dringend: boolean }[]> {
+export async function opTeVolgen(admin: Admin, vast: WoVast = null): Promise<{ id: string; titel: string; reden: string; sinds: string | null; dringend: boolean }[]> {
   const dagen = (await instellingen(admin, true)).antwoord_dagen
   const [{ werkopdrachten }, { data: vragen }] = await Promise.all([
-    overzicht(admin),
+    overzicht(admin, { vast }),
     admin.from('werkopdracht_updates').select('werkopdracht_id, door_naam, created_at, updated_at').eq('feedback', 'gevraagd').is('verwijderd_op', null).order('updated_at', { ascending: true }).limit(200),
   ])
   const uit: { id: string; titel: string; reden: string; sinds: string | null; dringend: boolean }[] = []

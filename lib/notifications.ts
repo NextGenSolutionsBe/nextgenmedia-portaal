@@ -897,7 +897,7 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
   async function opvolgWerkopdrachten(): Promise<OpvolgGroep | null> {
     try {
       const { opTeVolgen } = await import('@/lib/werkopdrachten/server')
-      const lijst = await opTeVolgen(admin)
+      const lijst = await opTeVolgen(admin, strikt ? { bedrijf: weergave, userId: null } : null)
       if (!lijst.length) return null
       return {
         key: 'werkopdrachten', titel: 'Werkopdrachten', totaal: lijst.length, alles: '/admin/werkopdrachten', leeg: 'Alle werkopdrachten lopen.',

@@ -6,6 +6,7 @@ import { rijOfFout } from '@/lib/leesfout'
 import {
   BUCKET, MAX_BYTES, mimeToegestaan, isUploadPad, schooneNaam, typeVanBestand,
 } from '@/lib/client-uploads'
+import { teamLogins } from '@/lib/client-uploads-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,7 +15,7 @@ const HINT = 'De tabel voor klantuploads bestaat nog niet. Draai supabase/migrat
 
 /** Wat de klant zelf van zijn uploads te zien krijgt. `admin_notitie` zit hier
  *  bewust NIET bij: dat is een interne aantekening. */
-const KOLOMMEN = 'id, titel, beschrijving, bestandspad, bestandsnaam, mimetype, grootte, status, door_naam, created_at, map_id'
+const KOLOMMEN = 'id, titel, beschrijving, bestandspad, bestandsnaam, mimetype, grootte, status, door_naam, auth_user_id, created_at, map_id'
 
 /** Zonder de kolom map_id (nog geen migratie) valt de selectie terug, zodat de
  *  pagina blijft werken in plaats van leeg te blijven met een stille fout. */
@@ -67,11 +68,14 @@ export async function GET(req: NextRequest) {
     // Privébucket: een tijdelijke link per bestand, nooit een vast adres.
     // Alle links in één oproep — anders is het één HTTP-verzoek per foto.
     const rijen = (data ?? []) as unknown as Record<string, unknown>[]
-    const urls = await signedUrlMap(admin, BUCKET, rijen.map((r) => String(r.bestandspad)), 60 * 60)
+    const [urls, team] = await Promise.all([
+      signedUrlMap(admin, BUCKET, rijen.map((r) => String(r.bestandspad)), 60 * 60),
+      teamLogins(admin, rijen.map((r) => r.auth_user_id as string | null)),
+    ])
     const uploads = rijen.map((rij) => {
-      const { bestandspad: _weg, ...rest } = rij
+      const { bestandspad: _weg, auth_user_id: door, ...rest } = rij
       void _weg
-      return { ...rest, url: urls.get(String(rij.bestandspad)) ?? null }
+      return { ...rest, van_ons: team.has(String(door)), url: urls.get(String(rij.bestandspad)) ?? null }
     })
 
     return NextResponse.json({ uploads })
@@ -249,7 +253,8 @@ export async function PATCH(req: NextRequest) {
  *
  * Alleen zolang wij er nog niets mee gedaan hebben: staat de status op
  * 'verwerkt', dan hangt het materiaal ergens aan vast en is weggooien geen
- * opruimen meer maar iets stukmaken.
+ * opruimen meer maar iets stukmaken. En enkel wat van de klant is: wat ons
+ * team in de map zette, zou ook bij ons weg zijn.
  */
 export async function DELETE(req: NextRequest) {
   try {
@@ -260,11 +265,11 @@ export async function DELETE(req: NextRequest) {
     if (!id) return NextResponse.json({ error: 'Geen upload opgegeven' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: rij } = await admin
+    const rij = rijOfFout(await admin
       .from('client_uploads')
-      .select('id, client_id, bestandspad, status, titel')
+      .select('id, client_id, bestandspad, status, titel, auth_user_id')
       .eq('id', id)
-      .maybeSingle()
+      .maybeSingle())
 
     // Bestaat niet óf van een andere klant: hetzelfde antwoord. Het verschil zou
     // verklappen dat er elders een upload met dit id bestaat.
@@ -276,6 +281,9 @@ export async function DELETE(req: NextRequest) {
         { error: 'Dit materiaal is al verwerkt. Vraag ons om het te verwijderen.' },
         { status: 400 },
       )
+    }
+    if ((await teamLogins(admin, [rij.auth_user_id])).size) {
+      return NextResponse.json({ error: 'Dit bestand zetten wij erbij. Vraag ons om het te verwijderen.' }, { status: 400 })
     }
 
     // De opslag gooit zelf geen fout. Bleef het bestand staan, dan blijft de rij ook: anders vindt niemand het nog terug.

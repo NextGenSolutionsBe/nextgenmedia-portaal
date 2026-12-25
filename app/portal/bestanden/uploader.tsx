@@ -23,6 +23,8 @@ export type Bestaand = {
   created_at: string
   url: string | null
   map_id?: string | null
+  /** Door ons team in de map gezet: te bekijken en te downloaden, niet te verwijderen. */
+  van_ons?: boolean
 }
 
 export type MapKeuze = { id: string; naam: string }
@@ -384,9 +386,11 @@ function Kaart({
                       </select>
                     </label>
                   )}
-                  <button onClick={opVerwijderen} className="p-1.5 rounded-md hover:bg-red-50 hover:text-red-600" aria-label="Verwijderen">
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  {!u.van_ons && (
+                    <button onClick={opVerwijderen} className="p-1.5 rounded-md hover:bg-red-50 hover:text-red-600" aria-label="Verwijderen">
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               )}
               {vast && <CheckCircle2 className="h-3.5 w-3.5 text-green-600 shrink-0" />}

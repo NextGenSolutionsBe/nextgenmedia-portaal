@@ -13,6 +13,7 @@ import { NextRequest } from 'next/server'
 const M = Module as unknown as { _load: (req: string, ouder: unknown, main: boolean) => unknown }
 const laad = M._load
 M._load = function (req, ouder, main) {
+  if (req === '@/lib/portal-auth') return { resolvePortalSession: async () => null, magOfferteAanvaarden: () => true } // de klant opent de link uit de mail, zonder login
   const m = laad.call(this, req, ouder, main) as Record<string, unknown>
   if (req === '@/lib/supabase/server') return { ...m, getUserRole: async () => 'employee', getStaffRow: async (id: string) => tabellen.staff_members.find((r) => r.auth_user_id === id) ?? null }
   return req === 'react' && !m.cache ? { ...m, cache: (f: unknown) => f } : m

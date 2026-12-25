@@ -416,16 +416,20 @@ const ontbreektKolom = (e: { message?: string; code?: string } | null | undefine
 
 export type LinkInfo = { linkId: string; email: string | null; naam: string | null; bevestigd_op: string | null; bevestigd_moment: string | null; shoot: Shoot }
 
-/** De shoot achter een link, of null (onbekend of verlopen). Werkt ook vóór de migratie (zonder de kolommen van bevestigen). */
+/**
+ * De shoot achter een link, of null (onbekend of verlopen). Schoof de shoot op, dan schuift het einde van de link mee: tot
+ * twee weken na de datum van nu. Werkt ook vóór de migratie (zonder de kolommen van bevestigen).
+ */
 export async function vindLink(admin: Admin, token: string): Promise<LinkInfo | null> {
   if (!/^[A-Za-z0-9_-]{30,80}$/.test(token)) return null
   const hash = tokenHash(token)
   let res = await admin.from('shoot_links').select('id, shoot_id, email, naam, verloopt_op, bevestigd_op, bevestigd_moment').eq('token_hash', hash).maybeSingle()
   if (ontbreektKolom(res.error)) res = await admin.from('shoot_links').select('id, shoot_id, email, naam, verloopt_op').eq('token_hash', hash).maybeSingle()
   const l = rijOfFout<{ id: string; shoot_id: string; email: string | null; naam: string | null; verloopt_op: string; bevestigd_op?: string | null; bevestigd_moment?: string | null } | null>(res)
-  if (!l || new Date(l.verloopt_op).getTime() < Date.now()) return null
+  if (!l) return null
   try {
     const s = await laadShoot(admin, l.shoot_id)
+    if (new Date(l.verloopt_op).getTime() < Date.now() && !(s.datum && new Date(linkVerlooptOp(s.datum, new Date(0))).getTime() >= Date.now())) return null
     return { linkId: l.id, email: l.email ?? null, naam: l.naam ?? null, bevestigd_op: l.bevestigd_op ?? null, bevestigd_moment: l.bevestigd_moment ?? null, shoot: s }
   } catch (e) { if (e instanceof ShootFout && e.status < 500) return null; throw e }
 }

@@ -61,7 +61,10 @@ export async function laadOverzicht(clientId: string): Promise<Overzicht> {
     .eq('client_id', clientId)
     .order('created_at', { ascending: false })
 
-  if (mapFout && MIST_TABEL.test(mapFout.message)) return leeg
+  if (mapFout) {
+    if (MIST_TABEL.test(mapFout.message)) return leeg
+    throw new Error(mapFout.message) // niet te lezen: nooit een pagina zonder zijn mappen tonen
+  }
 
   const { data: uploadData, error: uploadFout } = await admin
     .from('client_uploads')

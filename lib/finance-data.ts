@@ -249,10 +249,7 @@ export async function loadCore(year: number): Promise<FinanceCore> {
   // het hele dashboard te laten stuklopen.
   let setterPerMonth: number[] = []
   try { setterPerMonth = await setterCostByMonth(year) } catch { setterPerMonth = [] }
-  // Zelfde principe: haperen de kantoortabellen, dan tonen we de financiën
-  // gewoon zonder die bijdrage.
-  let kantoor = { omzet: [] as number[], kosten: [] as number[] }
-  try { kantoor = await kantoorPerMaand(year) } catch { /* laat leeg */ }
+  const kantoor = await kantoorPerMaand(year)
   // Kosten die bij facturen gelogd zijn. Haperen die tabellen, dan tonen we de
   // financiën zonder die post in plaats van het dashboard te laten stuklopen.
   const factuurKostRegels: FactuurKostRegel[] = []
