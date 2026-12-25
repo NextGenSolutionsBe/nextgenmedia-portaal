@@ -10,7 +10,7 @@ import { NextRequest } from 'next/server'
 const { createAdminSupabaseClient } = require('../lib/supabase/admin-client') as typeof import('../lib/supabase/admin-client')
 const adres = (n: string) => [n, 'voorbeeld.test'].join('@')
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
-const [ORG, MEDIA, AGENDA, ZUSTER, LEAD, AFSPRAAK, IK, SETTER, BEDRIJF, KLANT, KAART, PERSOON] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(id)
+const [ORG, MEDIA, AGENDA, ZUSTER, LEAD, AFSPRAAK, IK, SETTER, BEDRIJF, KLANT, KAART, PERSOON, DEAL] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(id)
 const beheerder = { id: IK, email: adres('an'), user_metadata: { name: 'An' } }
 
 const nep: Record<string, unknown> = {
@@ -23,15 +23,21 @@ const nep: Record<string, unknown> = {
   '@/lib/instellingen/laden': { magIk: async () => ({ userId: IK, email: adres('an'), naam: 'An', isAdmin: true }), leesInstellingen: async () => ({}) },
   '@/lib/bedrijven/afscherming-server': { vastVoor: async () => null, klantenVanBedrijf: async () => null },
   '@/lib/email': { baseUrl: () => 'https://app.test', sendEmail: async () => ({ ok: true }) },
+  '@/lib/leads/google-sheets-server': { geldigToken: async () => ({ token: 't', nieuw: null }), leesBlad: async () => ({ rijen: blad }) },
 }
+/** Het Google-blad met de leads uit Meta. */
+let blad: string[][] = []
 vervang(nep)
 const dienst = require('../lib/sales/service') as typeof import('../lib/sales/service')
 const merken = require('../lib/sales/pipelines') as typeof import('../lib/sales/pipelines')
 const google = require('../lib/sales/google-calendar') as typeof import('../lib/sales/google-calendar')
-const { statsFor, monthPeriod } = require('../lib/sales/setters') as typeof import('../lib/sales/setters')
+const { statsFor, payoutsFor, monthPeriod } = require('../lib/sales/setters') as typeof import('../lib/sales/setters')
+const { monthKey } = require('../lib/sales/earnings') as typeof import('../lib/sales/earnings')
 const { maakClickupTaak } = require('../lib/sales/afspraak-sync') as typeof import('../lib/sales/afspraak-sync')
 const { maakOpdrachtTaak } = require('../lib/sales/lead-taken-server') as typeof import('../lib/sales/lead-taken-server')
 const { doorgeven, DoorgevenFout } = require('../lib/sales/doorgeven-server') as typeof import('../lib/sales/doorgeven-server')
+const { dealNaVerloren } = require('../lib/sales/deal-kaarten-server') as typeof import('../lib/sales/deal-kaarten-server')
+const { leesBron } = require('../lib/leads/meta-leads-server') as typeof import('../lib/leads/meta-leads-server')
 
 const vraag = (methode: string, body?: unknown, zoek = '') => new NextRequest(`https://app.test/api${zoek}`, { method: methode, ...(body ? { body: JSON.stringify(body) } : {}) })
 const route = (pad: string) => require(`../app/api/admin/${pad}/route`) as Record<'GET' | 'POST' | 'PATCH' | 'DELETE', (r: NextRequest, c?: unknown) => Promise<Response>>
@@ -138,6 +144,15 @@ test('uren en uitbetaling: niet te lezen is niet nul, niet gestopt en niet vrij'
   assert.equal((await boek()).status, 400, 'die uren staan er al')
 })
 
+test('uitbetalingen: niet te lezen wat al betaald is, is een fout en nooit "nog te betalen"', async () => {
+  rijen('sales_setters').push({ id: SETTER, sales_client_id: ORG, auth_user_id: IK, name: 'An', hourly_rate_cents: 1500, commission_pct: 7 })
+  rijen('sales_payouts').push({ setter_id: SETTER, month: monthKey(new Date()), kind: 'hours', amount_cents: 9000, status: 'paid', paid_at: new Date().toISOString() })
+  hapering.bij = leest('sales_payouts')
+  await stopt(payoutsFor(new Date()))
+  hapering.bij = null
+  assert.deepEqual((await payoutsFor(new Date())).map((p) => [p.kind, p.status, p.amountCents]), [['hours', 'paid', 9000], ['commission', 'open', 0]])
+})
+
 test('werkuren en agendakeuze: het scherm krijgt een fout in plaats van een leeg rooster of de standaardkeuze', async () => {
   rijen('sales_availability_rules').push({ id: id(40), sales_client_id: ORG, weekday: 0, start_time: '09:00', end_time: '17:00', calendar_id: null })
   for (const tabel of ['sales_availability_rules', 'sales_availability_exceptions', 'sales_calendar_connections']) {
@@ -214,6 +229,21 @@ test('afspraak boeken: kan de app de andere agenda of de lead niet lezen, dan bo
   const ok = await boek()
   assert.equal(ok.status, 200); assert.match(ok.waarschuwing, /koppeling niet bewaren/)
   assert.match(bijGoogle[0].titel!, /Bakkerij Voorbeeld/)
+})
+
+test('afspraak boeken: raakt je eigen titel niet bewaard, dan zegt het scherm dat', async () => {
+  const { POST } = metAgenda()
+  const boek = (over: Rij = {}) => antwoord(POST(vraag('POST', { startsAt: START, endsAt: EIND, ownerId: AGENDA, leadId: LEAD, pipelineId: MEDIA, ...over })))
+  const metTitel = (v: Vraag) => v.soort === 'wijzig' && v.tabel === 'sales_appointments' && 'titel' in v.rij
+  hapering.bij = metTitel
+  const r = await boek({ titel: 'Kennismaking op kantoor' })
+  assert.equal(r.status, 200); assert.match(r.waarschuwing, /titel kon niet bewaard/)
+  assert.match(bijGoogle[0].titel!, /Kennismaking op kantoor/)
+  // De standaardtitel rekent de app telkens opnieuw uit, en vóór de migratie bestaat de kolom niet: dan geen waarschuwing.
+  assert.equal((await boek()).waarschuwing, null)
+  hapering.bij = null
+  db.weiger = (t, rij) => (t === 'sales_appointments' && 'titel' in rij ? { code: 'PGRST204', message: "Could not find the 'titel' column of 'sales_appointments' in the schema cache" } : null)
+  assert.equal((await boek({ titel: 'Kennismaking op kantoor' })).waarschuwing, null)
 })
 
 test('afspraak aanpassen: is de lead niet te lezen, dan verandert er niets, ook niet in Google', async () => {
@@ -330,4 +360,50 @@ test('account-based marketing: geen tweede klant, en weghalen, koppelen of opvol
     assert.equal((await doe(body)).status, 200, body.actie)
   }
   assert.deepEqual([rijen('abm_bedrijven')[0].opvolgen_op, rijen('abm_notities').length, rijen('clients').length], ['2027-01-05', 1, 1])
+})
+
+test('kaart op Verloren: hapert de databank even, dan gaat de deal toch mee; lukt het niet, dan staat dat op de kaart', async () => {
+  const start = () => {
+    rijen('opdrachten').splice(0, 9, { id: KAART, ngs_deal_id: DEAL, ngs_fase: 'opvolgen', status: 'geen_interesse' })
+    rijen('ngs_deals').splice(0, 9, { id: DEAL, bedrijf: 'Bakkerij Voorbeeld', fase: 'opvolgen', verwijderd_op: null })
+    rijen('opdracht_notities').length = 0
+  }
+  const verloren = () => dealNaVerloren(admin, KAART, 'Te duur', 'An')
+  for (const past of [leest('opdrachten'), leest('ngs_deals', 'select=id,fase'), leest('ngs_deals', 'select=*'), (v: Vraag) => v.soort === 'wijzig' && v.tabel === 'ngs_deals']) {
+    start(); hapering.bij = eenKeer(past)
+    await verloren()
+    const deal = rijen('ngs_deals')[0]
+    assert.deepEqual([deal.fase, deal.verloren_reden, rijen('opdrachten')[0].ngs_fase, rijen('opdracht_notities').length], ['lost', 'Te duur', 'lost', 0])
+  }
+  for (const tabel of ['opdrachten', 'ngs_deals']) {
+    start(); hapering.bij = leest(tabel)
+    await assert.rejects(verloren())
+    assert.deepEqual([rijen('ngs_deals')[0].fase, rijen('opdracht_notities').length], ['opvolgen', 1])
+    assert.match(rijen('opdracht_notities')[0].tekst, /zelf op Closed Lost/)
+  }
+})
+
+test('aanvraag via de website: niet te lezen wie het is, geeft geen tweede kaart en geen kaart zonder klant', async () => {
+  process.env.WEBSITE_LEAD_TOKEN = 'proef'
+  const { POST } = require('../app/api/leads/website/route') as typeof import('../app/api/leads/website/route')
+  const stuur = () => antwoord(POST(new NextRequest('https://app.test/api/leads/website', {
+    method: 'POST', headers: { 'x-lead-token': 'proef' }, body: JSON.stringify({ site: 'media', bedrijf: 'Bakkerij Voorbeeld', naam: 'Jan', email: adres('jan'), bericht: 'Wij willen 4 reels per maand.' }),
+  })))
+  rijen('clients').push({ id: KLANT, company_name: 'Bakkerij Voorbeeld', email: adres('jan'), archived_at: null })
+  hapering.bij = eenKeer(leest('clients'))
+  assert.deepEqual([(await stuur()).bestaand, rijen('opdrachten')[0].client_id], [false, KLANT])
+  hapering.bij = eenKeer(leest('opdrachten'))
+  assert.deepEqual([(await stuur()).bestaand, rijen('opdrachten').length, rijen('opdracht_notities').length], [true, 1, 2])
+  // Blijft het haperen, dan gaat de aanvraag zelf nooit verloren.
+  hapering.bij = (v) => leest('opdrachten', 'status=in')(v) || leest('clients')(v)
+  assert.deepEqual([(await stuur()).status, rijen('opdrachten').length, rijen('opdracht_notities').length], [200, 2, 3])
+})
+
+test('lead uit Meta: niet te lezen of het een klant is, dan komt de kaart er de volgende ronde, met de klant', async () => {
+  blad = [['id', 'created_time', 'email', 'full_name', 'phone_number', 'form_name'], ['l:900', '2026-12-25T08:00:00+0000', adres('jan'), 'Jan Voorbeeld', 'p:+32470111222', 'Gratis gesprek']]
+  const bron = { id: id(90), naam: 'blad', sheet_id: 's', tab_gid: 0, bedrijf: 'nextgenmedia', vanaf: null, actief: true, refresh_token: 'r' } as any
+  rijen('lead_bronnen').push({ ...bron }); rijen('clients').push({ id: KLANT, company_name: 'Bakkerij Voorbeeld', email: adres('jan'), archived_at: null })
+  hapering.bij = eenKeer(leest('clients'))
+  assert.deepEqual([(await leesBron(admin, bron)).fouten, rijen('opdrachten').length], [1, 0])
+  assert.deepEqual([(await leesBron(admin, bron)).kaarten, rijen('opdrachten')[0].client_id], [1, KLANT])
 })

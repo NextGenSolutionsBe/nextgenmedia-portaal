@@ -1,7 +1,7 @@
 // Bellijsten: hapert de databank bij één vraag, dan is er niets dubbel, niets stil half en nooit "gelukt" zonder dat het
 // bewaard is. Uitvoeren: npx tsx --test tests/bellijsten-weigering.test.ts
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
-import { hapering, eenKeer, opnieuw, rijen, vervang, STORING, type Rij, type Vraag } from './hulp-hapering'
+import { db, hapering, eenKeer, opnieuw, rijen, vervang, STORING, type Rij, type Vraag } from './hulp-hapering'
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 
@@ -212,6 +212,24 @@ test('na het inplannen: hangt de meeting niet aan de kaart, dan is dat een fout 
   rijen('abm_bedrijven')[0].terugbel_taak_id = TAAK; kapot = 'afvinken'
   await doe()
   assert.deepEqual([kaarten().length, rijen('klant_meetings')[0].project_id, notities().length], [1, kaarten()[0].id, 1])
+})
+
+test('aangevraagde afspraak bevestigen: blijft de aanvraag open staan, dan is dat een fout, en al de rest staat er één keer', async () => {
+  rijen('klant_meetings').push({ id: MEETING, titel: 'Kennismaking', starts_at: '2027-01-12T09:00:00Z', project_id: null, client_id: null, bedrijf: 'nextgenmedia' })
+  const aanvraag: Rij = { id: id(90), link_id: LINK, lead_id: LEAD, status: 'aangevraagd', meeting_id: null }
+  rijen('bel_afspraak_aanvragen').push(aanvraag)
+  const doe = () => bel.naAfspraak(admin, LEAD, MEETING, ik, null, 'nextgenmedia')
+  const bevestigt = (v: Vraag) => v.soort === 'wijzig' && v.tabel === 'bel_afspraak_aanvragen'
+  hapering.bij = bevestigt
+  // Na het inplannen doet de server het, en daarna vraagt het scherm het nog eens.
+  for (let i = 0; i < 2; i++) await assert.rejects(doe(), { message: /staat nog open/, status: 503 })
+  assert.deepEqual([kaarten().length, notities().length, rijen('abm_bedrijven')[0].meeting_id, aanvraag.status], [1, 1, MEETING, 'aangevraagd'])
+  hapering.bij = eenKeer(bevestigt)
+  assert.equal((await doe()).al, true)
+  assert.deepEqual([aanvraag.status, aanvraag.meeting_id, kaarten().length, notities().length], ['bevestigd', MEETING, 1, 1])
+  // Bestaat de tabel nog niet (vóór de migratie), dan is er niets te bevestigen.
+  db.weiger = (t) => (t === 'bel_afspraak_aanvragen' ? { code: 'PGRST205', message: "Could not find the table 'public.bel_afspraak_aanvragen' in the schema cache" } : null)
+  assert.equal((await doe()).al, true)
 })
 
 test('belklok: niet te lezen is een fout, nooit "je klok loopt niet"', async () => {

@@ -303,8 +303,9 @@ export async function payoutsFor(month: Date): Promise<Payout[]> {
   const key = monthKey(period.from)
   const stats = await statsFor(period)
 
-  const { data: saved } = await admin.from('sales_payouts')
+  const { data: saved, error } = await admin.from('sales_payouts')
     .select('setter_id, kind, amount_cents, status, paid_at').eq('month', key)
+  stopBijLeesfout({ error }) // anders staat wat al betaald is weer open, met het bedrag van nu
   const savedByKey = new Map(
     ((saved ?? []) as { setter_id: string; kind: string; amount_cents: number; status: string; paid_at: string | null }[])
       .map((r) => [`${r.setter_id}|${r.kind}`, r]),

@@ -38,6 +38,8 @@ export function ImportVenster({ lijst, onSluit, onKlaar }: { lijst: Lijst; onSlu
   /** Per rij met een mogelijke duplicaat: nagekeken als geen of wel duplicaat (niets = importeren met het driehoekje). */
   const [beslist, setBeslist] = useState<Map<number, 'geen' | 'wel'>>(new Map())
   const [voortgang, setVoortgang] = useState(0)
+  /** Een poging ging mis: er kunnen al leads in de lijst staan, dus bij het sluiten ververst ze. */
+  const [halverwege, setHalverwege] = useState(false)
 
   const uitkomst = useMemo(() => (tabel.length ? leadsUitTabel(tabel, keuze) : null), [tabel, keuze])
   const metNaam = keuze.includes('naam')
@@ -108,8 +110,9 @@ export function ImportVenster({ lijst, onSluit, onKlaar }: { lijst: Lijst; onSlu
       toast.success(`${toegevoegd} ${toegevoegd === 1 ? 'bedrijf' : 'bedrijven'} toegevoegd aan "${lijst.naam}".${aantalWel ? ` ${aantalWel} ${aantalWel === 1 ? 'duplicaat' : 'duplicaten'} niet geïmporteerd.` : ''}${aanKaart ? ` ${aanKaart} ${aanKaart === 1 ? 'afspraak hangt' : 'afspraken hangen'} aan een kaart in de Pipeline.` : ''}`)
       onKlaar()
     } catch (e) {
-      toast.error(`${toegevoegd ? `${toegevoegd} toegevoegd, daarna ging het mis: ` : ''}${e instanceof Error ? e.message : 'Importeren lukte niet.'}`)
-      if (toegevoegd) onKlaar(); else setStap('controle')
+      // Het venster blijft open: enkel van hieruit heeft elke rij bij de volgende klik nog dezelfde sleutel.
+      toast.error(`${toegevoegd ? `${toegevoegd} toegevoegd, daarna ging het mis: ` : ''}${e instanceof Error ? e.message : 'Importeren lukte niet.'}`, { description: 'Importeer nog eens: enkel wat ontbreekt, komt erbij.' })
+      setHalverwege(true); setStap('controle')
     }
   }
 
@@ -126,7 +129,7 @@ export function ImportVenster({ lijst, onSluit, onKlaar }: { lijst: Lijst; onSlu
 
   return (
     <NaarBody>
-      <Modal breed titel={`Leads importeren in "${lijst.naam}"`} sub={bestand ?? 'Een csv- of Excel-bestand (.xlsx of .xls), één bedrijf per rij'} onSluit={stap === 'bezig' ? () => undefined : onSluit}
+      <Modal breed titel={`Leads importeren in "${lijst.naam}"`} sub={bestand ?? 'Een csv- of Excel-bestand (.xlsx of .xls), één bedrijf per rij'} onSluit={stap === 'bezig' ? () => undefined : halverwege ? onKlaar : onSluit}
         voet={
           stap === 'kolommen' ? <>
             <button type="button" onClick={() => setStap('kies')} className="btn-secondary">Ander bestand</button>

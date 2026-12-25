@@ -26,9 +26,16 @@ export default async function MeetingsPage({ searchParams }: { searchParams: Rec
   const kalender = verkoop || rechten.meetings.bekijken
 
   let agenda: React.ReactNode = null
-  if (kalender) {
-    // Kunnen de merken even niet gelezen worden, dan blijft de pagina staan (zonder merkkeuze tot het herladen).
-    const [pipeline, pipelines, admin] = await Promise.all([getOrCreateSalesOrg(), listPipelines().catch(() => []), requireAdmin()])
+  // Kunnen de merken even niet gelezen worden, dan blijven de andere tabbladen werken. Calendar zelf niet: zonder
+  // merkkeuze zou een verkoopafspraak op het eerste merk geboekt worden.
+  const basis = kalender
+    ? await Promise.all([getOrCreateSalesOrg(), listPipelines(), requireAdmin()]).catch((e) => { console.error('[meetings] Calendar', e); return null })
+    : null
+  if (kalender && !basis) {
+    agenda = <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">Calendar kon even niet laden. Ververs de pagina.</p>
+  }
+  if (basis) {
+    const [pipeline, pipelines, admin] = basis
     // Vanuit de pipeline of Focusmode ("Meeting inplannen" bij een lead): de
     // agenda opent meteen op het merk van die lead, zoals voorheen.
     let initialMerkId = ''
