@@ -5,8 +5,8 @@
 
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { laadFactuurItem } from '@/lib/facturatie/item-server'
-import { nummerAlGebruikt } from '@/lib/facturatie/factuurnummer-server'
-import { tabVan, vandaagBrussel, type PlannerStatus } from '@/lib/facturatie/planner-model'
+import { eersteVertrek, nummerAlGebruikt } from '@/lib/facturatie/factuurnummer-server'
+import { dagBrussel, tabVan, vandaagBrussel, type PlannerStatus } from '@/lib/facturatie/planner-model'
 import type { ItemDetail } from '@/lib/facturatie/item-model'
 import { vertrokOpAnder } from '@/lib/facturen/nummer-vertrokken'
 import { berekenTotalen } from '@/lib/facturen/regels'
@@ -78,7 +78,9 @@ export async function bereidFactuur(admin: Admin, o: { id: string; veld?: string
     fouten.push(`De artikelen tellen op tot ${euroBe(artikelen)}, maar de factuur staat op ${euroBe(item.bedrag_excl)} excl. btw. Zet eerst de artikelen of het bedrag juist (Factuur bewerken).`)
   }
 
-  const datum = gefactureerd ? (item.verzonden_op ?? item.detail.datum) : vandaagBrussel()
+  // Vertrok ze al met dit nummer (gemaild, nog niet gemarkeerd), dan blijft die dag haar datum.
+  const vertrek = gefactureerd ? null : await eersteVertrek(admin, [item.id, ...(item.recurring_id && item.maand ? [`rec:${item.recurring_id}:${item.maand}`] : [])], nummer)
+  const datum = gefactureerd ? (item.verzonden_op ?? item.detail.datum) : dagBrussel(vertrek) ?? vandaagBrussel()
   const standaard = merkVanBedrijf(item.bedrijf)
   const merk = isFactuurMerk(o.merk) ? o.merk : standaard
   const u = bouwFactuur(item.detail, { merk: merk ?? 'nextgenmedia', nummer, datum })

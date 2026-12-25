@@ -7,7 +7,7 @@ import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { rijVanVast } from '@/lib/bedrijven/afscherming'
 import { berekenRegel } from '@/lib/facturen/regels'
-import { exportMaanden, type ExportMaand, type ExportReeks } from '@/lib/facturen/export'
+import { exportMaanden, factuurDag, type ExportMaand, type ExportReeks } from '@/lib/facturen/export'
 import { laadCatalogus } from '@/lib/bedrijven/server'
 import { dienstLabel } from '@/lib/omzet/diensten'
 import { naarCsv, type ExportRegel } from '@/lib/financieel/fase7'
@@ -33,18 +33,23 @@ export async function GET(req: NextRequest) {
     const van = req.nextUrl.searchParams.get('van'), tot = req.nextUrl.searchParams.get('tot')
     if (!isDatum(van) || !isDatum(tot) || van! > tot!) return NextResponse.json({ error: 'Kies een periode (van en tot).' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    type F = { id: string; client_id: string | null; invoice_date: string; description: string | null; kind: string | null; amount_excl: number | null; vat_pct: number | null; service_slug: string | null; extern_factuurnummer: string | null; reference: string | null; klant_referentie: string | null; bedrijf: string | null; dienst: string | null; created_by: string | null }
+    type F = { id: string; client_id: string | null; invoice_date: string; sent_at: string | null; description: string | null; kind: string | null; amount_excl: number | null; vat_pct: number | null; service_slug: string | null; extern_factuurnummer: string | null; reference: string | null; klant_referentie: string | null; bedrijf: string | null; dienst: string | null; created_by: string | null }
     const [vast, inv, maanden] = await Promise.all([
       vastVoor(p.userId),
       alleRijen<F>((a, b) => admin.from('invoices')
-        .select('id, client_id, invoice_date, description, status, kind, amount_excl, vat_pct, service_slug, extern_factuurnummer, reference, klant_referentie, bedrijf, dienst, created_by')
-        .in('status', UITGEREIKT).gte('invoice_date', van!).lte('invoice_date', tot!).order('invoice_date').order('id').range(a, b)),
+        .select('id, client_id, invoice_date, sent_at, description, status, kind, amount_excl, vat_pct, service_slug, extern_factuurnummer, reference, klant_referentie, bedrijf, dienst, created_by')
+        .in('status', UITGEREIKT).order('id').range(a, b)),
       alleRijen<ExportMaand>((a, b) => admin.from('recurring_invoice_months')
-        .select('id, recurring_id, month, billing_date, amount_excl, vat_pct, extern_factuurnummer, verwijderd_op, cancelled_at')
+        .select('id, recurring_id, month, billing_date, sent_at, amount_excl, vat_pct, extern_factuurnummer, verwijderd_op, cancelled_at')
         .in('status', UITGEREIKT).is('invoice_id', null).order('id').range(a, b)),
     ])
+    // De periode kijkt naar de datum op de factuur zelf: vertrok ze in januari, dan hoort ze bij januari, ook als ze voor december gepland stond.
     // Wie aan één bedrijf vastzit, exporteert enkel de facturen van dat bedrijf.
-    const facturen = inv.filter((f) => { const k = String(f.kind ?? 'client'); return k !== 'wam' && !k.startsWith('setter') && rijVanVast(vast, p.userId, f) })
+    const facturen = inv.map((f) => ({ ...f, invoice_date: factuurDag(f.sent_at, String(f.invoice_date).slice(0, 10)) })).filter((f) => {
+      if (f.invoice_date < van! || f.invoice_date > tot!) return false
+      const k = String(f.kind ?? 'client')
+      return k !== 'wam' && !k.startsWith('setter') && rijVanVast(vast, p.userId, f)
+    })
     type L = { invoice_id: string; aantal: number | null; prijs_excl: number | null; btw_pct: number | null; korting_pct: number | null; korting_eur: number | null; artikel: string | null; omschrijving: string | null; service_slug: string | null; dienst: string | null; bedrijf: string | null }
     const [regels, reeksen] = await Promise.all([
       rijenBijIds<L>(facturen.map((f) => f.id), (ids, a, b) => admin.from('invoice_lines').select('id, invoice_id, volgnr, aantal, prijs_excl, btw_pct, korting_pct, korting_eur, artikel, omschrijving, service_slug, dienst, bedrijf').in('invoice_id', ids).order('volgnr').order('id').range(a, b)),
@@ -86,7 +91,7 @@ export async function GET(req: NextRequest) {
       uit.push({ factuurnummer: m.nummer, datum: m.datum, klant: k?.naam ?? '', btw_nummer: k?.btw ?? '', referentie: m.reeks.klant_referentie ?? '', handelsnaam: b?.handelsnaam ?? b?.naam ?? '', bedrijf: b?.naam ?? '', dienst: dienstNaam(m.reeks.dienst ?? m.reeks.service_slug), omschrijving: m.omschrijving, aantal: 1, eenheidsprijs: m.excl, btw_pct: m.pct, excl: m.excl, btw: Math.round(m.excl * m.pct) / 100, incl: Math.round(m.excl * (100 + m.pct)) / 100 })
     }
     // Op factuurdatum; de regels van één factuur blijven bij elkaar.
-    if (vanReeks.length) uit.sort((a, b) => a.datum.localeCompare(b.datum))
+    uit.sort((a, b) => a.datum.localeCompare(b.datum))
     await logAudit({ action: 'facturen.export', entityType: 'invoice', summary: `Export facturatieprogramma ${van} tot ${tot} (${uit.length} regels)`, actorUserId: p.userId, actorEmail: p.email, ...requestMeta(req) })
     return new NextResponse('﻿' + naarCsv(uit), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="facturen-${van}-tot-${tot}.csv"`, 'Cache-Control': 'no-store' } })
   } catch (e) { return NextResponse.json({ error: safeMessage(e) }, { status: 400 }) }

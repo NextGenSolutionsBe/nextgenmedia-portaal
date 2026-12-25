@@ -5,6 +5,7 @@ import { btwOfStandaard, inclFromExcl } from '@/lib/invoices'
 import { alleRijen, inBlokken, rijenBijIds } from '@/lib/alle-rijen'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
+import { alVertrokken } from '@/lib/facturen/nummer-vertrokken'
 import { vervaldag } from '@/lib/ngs/facturatie'
 import { kostTotaal } from '@/lib/financieel/fase7'
 import { normaliseerTarief, uurOpbouw, rond2 } from '@/lib/personeel/kost'
@@ -190,19 +191,6 @@ async function opVerstuurdeFactuur(admin: Admin, factuurId: string | null): Prom
   if (!factuurId) return false
   const stand = (await factuurStanden(admin, [factuurId])).get(factuurId)
   return stand === 'verstuurd'
-}
-
-/**
- * Welke van deze facturen al bij de klant zijn: gemaild (ook als die mail nog bezig of onzeker is) of via
- * Peppol verstuurd. Markeren als gefactureerd is een aparte klik, dus ze kunnen nog bij Te factureren staan.
- */
-async function alVertrokken(admin: Admin, ids: string[]): Promise<Set<string>> {
-  type Rij = { invoice_id: string }
-  const [mails, peppol] = await Promise.all([
-    rijenBijIds<Rij>(ids, (blok, a, b) => admin.from('factuur_links').select('id, invoice_id').in('invoice_id', blok).neq('status', 'mislukt').order('id').range(a, b)),
-    rijenBijIds<Rij>(ids, (blok, a, b) => admin.from('factuur_peppol').select('id, invoice_id').in('invoice_id', blok).in('status', ['bezig', 'verstuurd']).order('id').range(a, b)),
-  ])
-  return new Set([...mails, ...peppol].map((r) => r.invoice_id))
 }
 
 /**

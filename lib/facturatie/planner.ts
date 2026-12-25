@@ -5,7 +5,7 @@ import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { SERVICE_LABELS } from '@/lib/utils'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { WACHT_LABEL, type WachtOp } from '@/lib/branding/model'
-import { bepaalStatus, ymVan, momentSleutel, magVerplaatsen, verwachtOp, urenMaandVan, OPEN_STATUSSEN, type Moment, type Herkomst } from './planner-model'
+import { bepaalStatus, dagBrussel, ymVan, momentSleutel, magVerplaatsen, verwachtOp, urenMaandVan, OPEN_STATUSSEN, type Moment, type Herkomst } from './planner-model'
 
 /**
  * De ENIGE plek die facturatiemomenten samenstelt. Kalender, lijst en de
@@ -25,7 +25,8 @@ type Admin = { from: (t: string) => any }
 type Klant = { id: string; company_name: string | null; btw_nummer: string | null; email: string | null }
 
 const svc = (s: string | null) => (s ? (SERVICE_LABELS[s] ?? s) : null)
-const dagVan = (v: unknown): string | null => (v ? String(v).slice(0, 10) : null)
+/** De Belgische dag: wat om 00.30 u. vertrok, is van die dag en niet van de dag ervoor. */
+const dagVan = dagBrussel
 
 function maandenTussen(van: string, tot: string): string[] {
   const uit: string[] = []

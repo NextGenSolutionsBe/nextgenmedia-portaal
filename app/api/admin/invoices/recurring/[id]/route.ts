@@ -8,6 +8,7 @@ import { leesGetal } from '@/lib/getal'
 import { INVOICE_DAYS, DEFAULT_VAT, inclFromExcl, normalizeInvoiceStatus } from '@/lib/invoices'
 import { stopRecurring } from '@/lib/facturatie/recurring'
 import { zetReeksLijnen } from '@/lib/facturatie/reeks-server'
+import { reeksMaandVertrokken } from '@/lib/facturen/nummer-vertrokken'
 import { koppelFout } from '@/lib/facturatie/afscherming-server'
 import { klantenVoor, magRijZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { rijVanVast } from '@/lib/bedrijven/afscherming'
@@ -109,6 +110,11 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     }
     if (heeft('active')) patch.active = !!b.active
     if (!Object.keys(patch).length) return NextResponse.json({ ok: true })
+    // Een maand die de klant al kreeg maar die nog niet gemarkeerd is, volgt nog de reeks: eerst markeren, dan pas een andere prijs of dag.
+    if (['amount_excl', 'vat_pct', 'invoice_day'].some((k) => k in patch && String(patch[k]) !== String((oud as Record<string, unknown>)[k]))) {
+      const vertrokken = await reeksMaandVertrokken(admin, id)
+      if (vertrokken) return NextResponse.json({ error: vertrokken }, { status: 409 })
+    }
     // De artikelen komen op de factuur: die gaan mee met een nieuw bedrag of tarief.
     if (typeof patch.amount_excl === 'number') {
       const uitleg = await zetReeksLijnen(admin, id, oud, { excl: patch.amount_excl, btw: Number(patch.vat_pct) })
