@@ -5,6 +5,7 @@ import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
 import { monoLabel, ngmFonts, ngmLogo, NGM_PDF } from '@/lib/pdf-merk'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { KLANT_ZIET_SHOOT, klantZietShoot } from '@/lib/shoots/klant'
+import { passendeTekens } from '@/lib/pdf-knip'
 import {
   splitsInRegels, veilig, datumLang, datumKort, heeftInhoud,
   type ShootDocumentItem, type ShootDocumentShoot,
@@ -53,8 +54,7 @@ export function wikkel(font: PDFFont, tekst: string, grootte: number, breedte: n
       if (huidig) regels.push(huidig)
       let rest = woord
       while (font.widthOfTextAtSize(rest, grootte) > breedte && rest.length > 1) {
-        let n = rest.length
-        while (n > 1 && font.widthOfTextAtSize(rest.slice(0, n), grootte) > breedte) n--
+        const n = passendeTekens(rest, (s) => font.widthOfTextAtSize(s, grootte) <= breedte)
         regels.push(rest.slice(0, n)); rest = rest.slice(n)
       }
       huidig = rest

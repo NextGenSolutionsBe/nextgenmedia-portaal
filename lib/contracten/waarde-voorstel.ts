@@ -93,7 +93,7 @@ const BEDRAG = '(?:€|eur|euro)?\\s*(\\d{1,3}(?:[.\\s]\\d{3})+(?:,\\d{1,2})?|\\
 export function leesEuro(s: string): number | null {
   let t = s.replace(/\s/g, '')
   if (/,\d{1,2}$/.test(t)) t = t.replace(/\./g, '').replace(',', '.')
-  else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '')
+  else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '')
   const n = Number(t)
   return Number.isFinite(n) && n > 0 ? n : null
 }

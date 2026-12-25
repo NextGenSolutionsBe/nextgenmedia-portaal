@@ -138,7 +138,9 @@ export function dagStand(regels: { minuten: number | null; notitie: string | nul
 /** Een bedrag in euro uit wat het scherm stuurt; leeg = null, ongeldig = undefined. */
 export function leesBedrag(v: unknown, max = 1_000_000): number | null | undefined {
   if (v === null || v === undefined || v === '') return null
-  const n = typeof v === 'number' ? v : Number(String(v).replace(/\s|€/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'))
+  const s = String(v).replace(/\s|€/g, '')
+  // Een punt voor drie cijfers scheidt duizendtallen, behalve na een 0 ("0.125").
+  const n = typeof v === 'number' ? v : Number((/^-?0+\./.test(s) ? s : s.replace(/\.(?=\d{3}(\D|$))/g, '')).replace(',', '.'))
   if (!Number.isFinite(n) || n < 0 || n > max) return undefined
   return rond2(n)
 }

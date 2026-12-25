@@ -1,6 +1,7 @@
 import 'server-only'
 import type { NextRequest } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { gelijk } from '@/lib/mcp/oauth'
 import { metHerkansing } from '@/lib/supabase/herkansing'
 
 /**
@@ -19,10 +20,10 @@ export async function cronToegang(req: NextRequest): Promise<'ja' | 'nee' | 'onb
         admin.from('cron_geheimen').select('waarde').eq('sleutel', 'klantmeetings').maybeSingle())
       if (error && !/does not exist|schema cache/i.test(error.message)) onbereikbaar = true
       const echt = data?.waarde
-      if (echt && meegegeven === echt) return 'ja'
+      if (echt && gelijk(meegegeven, echt)) return 'ja'
     } catch { onbereikbaar = true }
   }
   const cronSecret = process.env.CRON_SECRET
-  if (!!cronSecret && req.headers.get('authorization') === `Bearer ${cronSecret}`) return 'ja'
+  if (!!cronSecret && gelijk(req.headers.get('authorization') ?? '', `Bearer ${cronSecret}`)) return 'ja'
   return onbereikbaar ? 'onbereikbaar' : 'nee'
 }

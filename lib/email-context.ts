@@ -9,7 +9,7 @@ import { aantalDagenTekst, dagenTot, maandBereik, maandenTekst, vandaagBrussel, 
 export type DeadlineInfo = { id: string; deadline: string; status: string; mail_verstuurd_op: string | null; mail_deadline: string | null }
 export type MailContext = { toEmail: string; clientName: string; vars: MailVars; deadline?: DeadlineInfo | null }
 
-/** Bouwt de placeholder-waarden + ontvanger voor een klantmail. */
+/** Bouwt de placeholder-waarden + ontvanger voor een klantmail. Contract, shoot en taak tellen enkel als ze van deze klant zijn. */
 export async function buildClientMailContext(opts: {
   clientId: string
   kind?: string
@@ -30,7 +30,7 @@ export async function buildClientMailContext(opts: {
   let contractnaam = ''
   let contractLink = ''
   if (opts.contractId) {
-    const { data: c } = await admin.from('contracts').select('title, service_slug, access_token').eq('id', opts.contractId).maybeSingle()
+    const { data: c } = await admin.from('contracts').select('title, service_slug, access_token').eq('id', opts.contractId).eq('client_id', opts.clientId).maybeSingle()
     if (c) {
       contractnaam = c.title ?? ''
       contractLink = c.access_token ? `${base}/sign/${c.access_token}` : ''
@@ -46,7 +46,7 @@ export async function buildClientMailContext(opts: {
   let datum = now.toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' })
   let uur = now.toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit' })
   if (opts.shootId) {
-    const { data: shoot } = await admin.from('shoot_briefings').select('shoot_date, start_time').eq('id', opts.shootId).maybeSingle()
+    const { data: shoot } = await admin.from('shoot_briefings').select('shoot_date, start_time').eq('id', opts.shootId).eq('client_id', opts.clientId).maybeSingle()
     if (shoot?.shoot_date) datum = new Date(shoot.shoot_date + 'T00:00:00').toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' })
     if (shoot?.start_time) uur = shoot.start_time
   }
@@ -56,7 +56,7 @@ export async function buildClientMailContext(opts: {
   let taakBeschrijving = ''
   let taakDeadline = ''
   if (opts.taskId) {
-    const { data: task } = await admin.from('client_tasks').select('title, description, deadline').eq('id', opts.taskId).maybeSingle()
+    const { data: task } = await admin.from('client_tasks').select('title, description, deadline').eq('id', opts.taskId).eq('client_id', opts.clientId).maybeSingle()
     if (task) {
       taakTitel = task.title ?? ''
       taakBeschrijving = task.description ?? ''

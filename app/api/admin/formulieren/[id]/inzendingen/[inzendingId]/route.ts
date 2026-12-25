@@ -3,7 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { formulierGuard, isUuid, BUCKET } from '@/lib/formulieren/server'
-import { normaliseerVelden, isInzendingStatus, INZENDING_STATUS_INFO, type BestandAntwoord } from '@/lib/formulieren/model'
+import { normaliseerVelden, isInzendingStatus, INZENDING_STATUS_INFO, naamMetExtensie, type BestandAntwoord } from '@/lib/formulieren/model'
 import { padOnder } from '@/lib/veilig-pad'
 
 export const dynamic = 'force-dynamic'
@@ -42,7 +42,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       for (const b of lijst) {
         if (!padOnder(b?.pad, `${params.id}/`)) continue // komt uit een publiek formulier: enkel een gewoon pad van dit formulier
         try {
-          const { data } = await admin.storage.from(BUCKET).createSignedUrl(b.pad, 3600, { download: b.naam || true })
+          const { data } = await admin.storage.from(BUCKET).createSignedUrl(b.pad, 3600, { download: naamMetExtensie(b.naam || 'bestand', b.pad) })
           if (data?.signedUrl) bestanden[b.pad] = data.signedUrl
         } catch { /* ontbrekend bestand: geen link */ }
       }

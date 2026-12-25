@@ -10,6 +10,11 @@ function escapeHtml(s: string): string {
   return (s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
+/** Voor een waarde in een attribuut (href="…"): ook aanhalingstekens, anders breekt een link eruit. */
+function escapeAttr(s: string): string {
+  return escapeHtml(s).replace(/"/g, '&quot;')
+}
+
 /** De tweede knop, enkel met tekst én een https-link. */
 function tweedeKnop(opts: { cta2Text?: string | null; cta2Link?: string | null }): { tekst: string; link: string } | null {
   const tekst = (opts.cta2Text ?? '').trim(), link = (opts.cta2Link ?? '').trim()
@@ -45,7 +50,7 @@ function ngmHtml(opts: EmailHtmlOpts): string {
   const cta = hasCta
     ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 ${twee ? 10 : 24}px">
          <tr><td style="border-radius:999px;background:${NGM.zonnegeel}">
-           <a href="${escapeHtml(opts.ctaLink!)}" target="_blank"
+           <a href="${escapeAttr(opts.ctaLink!)}" target="_blank"
               style="display:inline-block;padding:13px 28px;font-size:15px;font-weight:700;color:${NGM.woud};text-decoration:none;border-radius:999px">
              ${escapeHtml(opts.ctaText!)}
            </a>
@@ -55,7 +60,7 @@ function ngmHtml(opts: EmailHtmlOpts): string {
   const cta2 = twee
     ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:${hasCta ? 0 : 8}px 0 24px">
          <tr><td style="border-radius:999px;border:2px solid ${NGM.woud}">
-           <a href="${escapeHtml(twee.link)}" target="_blank"
+           <a href="${escapeAttr(twee.link)}" target="_blank"
               style="display:inline-block;padding:11px 26px;font-size:15px;font-weight:700;color:${NGM.woud};text-decoration:none;border-radius:999px">
              ${escapeHtml(twee.tekst)}
            </a>
@@ -103,7 +108,7 @@ function ngsHtml(opts: EmailHtmlOpts): string {
   const cta2 = twee
     ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:${hasCta ? 0 : 8}px 0 24px">
          <tr><td style="border-radius:999px;border:1px solid ${NGS.lijn};background:#ffffff">
-           <a href="${escapeHtml(twee.link)}" target="_blank"
+           <a href="${escapeAttr(twee.link)}" target="_blank"
               style="display:inline-block;padding:13px 26px;font-size:15px;font-weight:600;color:${NGS.inkt};text-decoration:none;border-radius:999px;font-family:Inter,Arial,Helvetica,sans-serif">
              ${escapeHtml(twee.tekst)}
            </a>
@@ -113,7 +118,7 @@ function ngsHtml(opts: EmailHtmlOpts): string {
   const cta = hasCta
     ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 ${twee ? 10 : 24}px">
          <tr><td style="border-radius:999px;background:${NGS.blauw}">
-           <a href="${escapeHtml(opts.ctaLink!)}" target="_blank"
+           <a href="${escapeAttr(opts.ctaLink!)}" target="_blank"
               style="display:inline-block;padding:14px 26px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:999px;font-family:Inter,Arial,Helvetica,sans-serif">
              ${escapeHtml(opts.ctaText!)} &rarr;
            </a>
@@ -181,7 +186,7 @@ export function buildEmailHtml(opts: EmailHtmlOpts): string {
   const cta = hasCta
     ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px">
          <tr><td style="border-radius:8px;background:#0f0f0f">
-           <a href="${escapeHtml(opts.ctaLink!)}" target="_blank"
+           <a href="${escapeAttr(opts.ctaLink!)}" target="_blank"
               style="display:inline-block;padding:13px 30px;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:8px;border-bottom:3px solid ${ACCENT}">
              ${escapeHtml(opts.ctaText!)}
            </a>

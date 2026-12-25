@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { gelijk } from '@/lib/mcp/oauth'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { meld } from '@/lib/personeel/server'
 import { dagBrussel, plusDagen, isVergeten, uurBrussel } from '@/lib/personeel/tijd'
@@ -16,9 +17,8 @@ export const maxDuration = 60
  */
 function authorized(req: NextRequest): boolean {
   const secret = process.env.CRON_SECRET
-  if (!secret) return false
-  if (req.headers.get('authorization') === `Bearer ${secret}`) return true
-  return req.nextUrl.searchParams.get('key') === secret
+  // Enkel in de header: een geheim in de url belandt in de logs.
+  return !!secret && gelijk(req.headers.get('authorization') ?? '', `Bearer ${secret}`)
 }
 
 export async function GET(req: NextRequest) {
@@ -27,17 +27,21 @@ export async function GET(req: NextRequest) {
   const vandaag = dagBrussel(new Date())
   const teller = { werkblok: 0, documenten: 0 }
 
-  const [{ data: planning }, { data: docs }, { data: mensen }] = await Promise.all([
+  const [{ data: planning, error: planFout }, { data: docs, error: docFout }, { data: mensen, error: mensFout }] = await Promise.all([
     admin.from('personeel_planning').select('id, personeel_id, datum, start_tijd, eind_tijd, taak, project').eq('datum', vandaag).neq('status', 'geannuleerd'),
     admin.from('personeel_documenten').select('id, personeel_id, naam, map, vervalt_op, verplicht'),
     admin.from('personeel').select('id, voornaam, achternaam, actief'),
   ])
+  // Met een halve lijst nooit melden: dan zou elke overeenkomst "ontbreken".
+  const fouten = [planFout && 'planning', docFout && 'documenten', mensFout && 'personeel'].filter(Boolean) as string[]
+  if (fouten.length) console.error('[cron:personeel] niet gelezen:', fouten.join(', '), (planFout ?? docFout ?? mensFout)?.message)
   const naam = new Map(((mensen ?? []) as { id: string; voornaam: string; achternaam: string | null }[]).map((m) => [m.id, [m.voornaam, m.achternaam].filter(Boolean).join(' ')]))
 
   for (const p of (planning ?? []) as { id: string; personeel_id: string; start_tijd: string; eind_tijd: string; taak: string | null; project: string | null }[]) {
     await meld(admin, { personeel_id: p.personeel_id, event: 'werkblok_binnenkort', titel: `Vandaag gepland: ${String(p.start_tijd).slice(0, 5)}–${String(p.eind_tijd).slice(0, 5)}`, tekst: `${p.taak ?? p.project ?? 'Werkblok'} — bekijk de briefing in je planning.`, link: '/team/planning', sleutel: `werkblok:${p.id}:${vandaag}` })
     teller.werkblok++
   }
+  if (docFout || mensFout) return NextResponse.json({ ok: false, ...teller, fout: `Niet gelezen: ${fouten.join(', ')}` }, { status: 500 })
   const binnen30 = plusDagen(vandaag, 30)
   const lijst = (docs ?? []) as { id: string; personeel_id: string; naam: string; map: string; vervalt_op: string | null; verplicht: boolean }[]
   for (const d of lijst) {
@@ -53,5 +57,5 @@ export async function GET(req: NextRequest) {
     await meld(admin, { personeel_id: null, event: 'documenten', titel: `Overeenkomst ontbreekt — ${naam.get(m.id) ?? ''}`, tekst: 'Er staat nog geen arbeids- of studentenovereenkomst in het personeelsdossier.', link: `/admin/personeel/${m.id}?tab=documenten`, sleutel: `doc:ontbreekt:${m.id}:${vandaag.slice(0, 7)}` })
     teller.documenten++
   }
-  return NextResponse.json({ ok: true, ...teller })
+  return planFout ? NextResponse.json({ ok: false, ...teller, fout: 'Niet gelezen: planning' }, { status: 500 }) : NextResponse.json({ ok: true, ...teller })
 }

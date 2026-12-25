@@ -113,6 +113,16 @@ export function bestandExtensie(naam: string, mime: string): string | null {
   return BESTAND_TYPES[ext].includes(m) ? ext : null
 }
 
+/**
+ * De naam komt uit de browser, de extensie op het pad koos de server. Zo wordt een bestand dat als
+ * pdf aanvaard werd nooit als "briefing.exe" gedownload. Een gewone naam blijft zoals ze is.
+ */
+export function naamMetExtensie(naam: string, pad: string): string {
+  const ext = bestandExtensie(pad, '')
+  if (!ext || bestandExtensie(naam, '') === ext) return naam
+  return `${naam.replace(/\.[A-Za-z0-9]{1,8}$/, '').slice(0, 190) || 'bestand'}.${ext}`
+}
+
 /** Pad in de bucket: <formulier>/<link>/<uniek>.<ext>. Het pad kiest altijd de server. */
 export function bouwBestandPad(formulierId: string, linkId: string, uniek: string, ext: string): string {
   return `${formulierId}/${linkId}/${uniek}.${ext}`
@@ -516,7 +526,7 @@ export function valideerAntwoorden(velden: Veld[], antwoorden: unknown, opts: { 
           if (!isGewoonPad(pad) || (opts.padPrefix && !pad.startsWith(opts.padPrefix))) { fout = 'Een bestand hoort niet bij dit formulier. Upload het opnieuw.'; break }
           if (!bestandExtensie(pad, '')) { fout = 'Dit bestandstype is niet toegestaan.'; break }
           if (Number.isFinite(grootte) && grootte > BESTAND_MAX_BYTES) { fout = `Een bestand is groter dan ${leesbareGrootte(BESTAND_MAX_BYTES)}.`; break }
-          bestanden.push({ pad, naam, grootte: Number.isFinite(grootte) ? grootte : 0, type: schoneTekst(o?.type, 100) })
+          bestanden.push({ pad, naam: naamMetExtensie(naam, pad), grootte: Number.isFinite(grootte) ? grootte : 0, type: schoneTekst(o?.type, 100) })
         }
         if (fout) { fouten[veld.id] = fout; break }
         schoon[veld.id] = bestanden

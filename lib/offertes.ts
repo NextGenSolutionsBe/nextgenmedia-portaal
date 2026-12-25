@@ -89,7 +89,7 @@ export function leesBedrag(v: unknown): number | null | undefined {
   if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? Math.round(v * 100) / 100 : undefined
   let s = String(v).replace(/[€\s]/g, '')
   if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.')
-  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '')
+  else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '')
   const n = Number(s)
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : undefined
 }

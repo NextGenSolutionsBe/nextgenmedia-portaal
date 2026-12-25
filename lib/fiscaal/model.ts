@@ -1137,7 +1137,9 @@ export function leesBedrag(v: unknown): number | null | undefined {
   if (v === null || v === '') return null
   if (typeof v === 'number') return Number.isFinite(v) && Math.abs(v) < 1e10 ? Math.round(v * 100) / 100 : undefined
   if (typeof v !== 'string') return undefined
-  const s = v.replace(/[€\s]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '')
+  const kaal = v.replace(/[€\s]/g, '')
+  // Een punt voor drie cijfers scheidt duizendtallen, behalve na een 0 ("0.125").
+  const s = /^-?0+\./.test(kaal) ? kaal : kaal.replace(/\.(?=\d{3}(\D|$))/g, '')
   if (!BEDRAG.test(s)) return undefined
   return Math.round(Number(s.replace(',', '.')) * 100) / 100
 }

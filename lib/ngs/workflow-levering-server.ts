@@ -235,8 +235,13 @@ export async function workflowActie(admin: Admin, b: Record<string, unknown>, do
     // Enkel na een echte verzending uit het mailvenster (id uit het E-mail Center).
     const emailId = typeof b.email_id === 'string' && UUID.test(b.email_id) ? b.email_id : null
     if (!emailId) throw new WfFout('Geen verzonden mail gevonden.')
-    const { data: m } = await admin.from('email_messages').select('id').eq('id', emailId).maybeSingle()
-    if (!m) throw new WfFout('Geen verzonden mail gevonden.')
+    const [{ data: m }, { data: p }] = await Promise.all([
+      admin.from('email_messages').select('status, kind, to_client_id').eq('id', emailId).maybeSingle(),
+      admin.from('ngs_projecten').select('client_id').eq('id', w.project_id!).maybeSingle(),
+    ])
+    const mail = m as { status: string; kind: string | null; to_client_id: string | null } | null
+    const klant = (p as { client_id: string | null } | null)?.client_id ?? null
+    if (!mail || mail.status !== 'sent' || mail.kind !== 'ngs_workflow' || (mail.to_client_id && klant && mail.to_client_id !== klant)) throw new WfFout('Geen verzonden mail gevonden.')
     await zetWf(admin, w.id, { video_gestuurd_op: t, video_email_id: emailId })
     await tijdlijn(admin, w.deal_id, `${w.naam}: video naar de klant gestuurd`, door)
     return { ok: true }

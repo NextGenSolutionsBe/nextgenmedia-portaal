@@ -41,14 +41,6 @@ export async function POST(req: NextRequest) {
       console.error('[cron:klantmeetings:events]', e)
       return { fout: 1 }
     })
-    // Founders of Flanders: Instagram-video's die nog niet in de eigen opslag staan (hoogstens 2 per ronde).
-    const founders = await (async () => {
-      const { data } = await admin.from('founders_videos').select('id, embed, media_video_pad, media_status, media_bezig_sinds, media_opgehaald_op').not('embed', 'is', null)
-      const ids = ontbrekendeMedia((data ?? []) as Record<string, unknown>[]).slice(0, 2)
-      const r = await Promise.all(ids.map((id) => kopieerInstagramMedia(admin, id).catch(() => ({ ok: false }))))
-      if (r.some((x) => x.ok)) revalidatePath('/portal/founders')
-      return { opgehaald: r.filter((x) => x.ok).length, mislukt: r.filter((x) => !x.ok).length }
-    })().catch((e) => { console.error('[cron:klantmeetings:founders]', e); return { fout: 1 } })
     // Opleveringen: bestanden die langer dan 3 dagen gedeeld zijn uit de opslag halen.
     const opleveringen = await ruimOpleveringenOp(admin).catch((e) => { console.error('[cron:klantmeetings:opleveringen]', e); return { fout: 1 } })
     // Algemene contracten: bestanden zonder contract opruimen, één keer per uur.
@@ -95,6 +87,15 @@ export async function POST(req: NextRequest) {
       .then((m) => m.syncAlleContentkalenders(admin, 12_000))
       .then((r) => ({ klanten: r.klanten, zonderLijst: r.fouten.length }))
       .catch((e) => { console.error('[cron:klantmeetings:content-agenda]', e); return { fout: 1 } })
+    // Founders of Flanders: Instagram-video's die nog niet in de eigen opslag staan (hoogstens 2 per ronde).
+    // Als laatste: een trage video mag de andere stappen niet ophouden.
+    const founders = await (async () => {
+      const { data } = await admin.from('founders_videos').select('id, embed, media_video_pad, media_status, media_bezig_sinds, media_opgehaald_op').not('embed', 'is', null)
+      const ids = ontbrekendeMedia((data ?? []) as Record<string, unknown>[]).slice(0, 2)
+      const r = await Promise.all(ids.map((id) => kopieerInstagramMedia(admin, id).catch(() => ({ ok: false }))))
+      if (r.some((x) => x.ok)) revalidatePath('/portal/founders')
+      return { opgehaald: r.filter((x) => x.ok).length, mislukt: r.filter((x) => !x.ok).length }
+    })().catch((e) => { console.error('[cron:klantmeetings:founders]', e); return { fout: 1 } })
     return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, algemeneContracten, vergetenPdfs, uurprojecten, fiscaal, clearfactsVerkoop, versleuteld, factuurTaken, akkoordTaken, terugbelTaken, dealKaarten, contentAgenda })
   } catch (e) {
     console.error('[cron:klantmeetings]', e)

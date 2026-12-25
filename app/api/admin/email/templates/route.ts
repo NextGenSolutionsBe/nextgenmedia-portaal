@@ -2,10 +2,12 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { DEFAULT_TEMPLATES } from '@/lib/email-templates-defaults'
+import { magIk } from '@/lib/instellingen/laden'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
 
+/** Lezen mag iedereen die de MailComposer gebruikt; aanpassen enkel wie het E-mail Center heeft (daar worden ze beheerd). */
 export async function GET() {
   try {
     if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -21,7 +23,7 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const actor = await requireStaff()
-    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    if (!actor || !(await magIk('email', 'toevoegen'))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const b = await req.json()
     const admin = createAdminSupabaseClient()
 
@@ -58,7 +60,7 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    if (!(await requireStaff()) || !(await magIk('email', 'aanpassen'))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const b = await req.json()
     if (!b.id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
     const patch: Record<string, unknown> = {}
@@ -81,7 +83,7 @@ export async function PATCH(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    if (!(await requireStaff()) || !(await magIk('email', 'verwijderen'))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const id = req.nextUrl.searchParams.get('id')
     if (!id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()

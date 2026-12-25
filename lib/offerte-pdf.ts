@@ -8,6 +8,7 @@ import {
 import { offerteVoorwaarden } from '@/lib/offerte-voorwaarden'
 import { merkFonts, merkLogo, ngmFonts, ngmLogo, ngsFonts, ngsLogo, MERK_ZWART, NGM_PDF, NGS_PDF } from '@/lib/pdf-merk'
 import type { OfferteBedrijf, OfferteContact } from '@/lib/offerte-afzender'
+import { passendeTekens } from '@/lib/pdf-knip'
 
 /**
  * De offerte als pdf: één duidelijk document met onze gegevens, die van de
@@ -76,8 +77,7 @@ function wikkel(font: PDFFont, tekst: string, grootte: number, breedte: number):
       if (huidig) regels.push(huidig)
       let rest = woord
       while (font.widthOfTextAtSize(rest, grootte) > breedte && rest.length > 1) {
-        let n = rest.length
-        while (n > 1 && font.widthOfTextAtSize(rest.slice(0, n), grootte) > breedte) n--
+        const n = passendeTekens(rest, (s) => font.widthOfTextAtSize(s, grootte) <= breedte)
         regels.push(rest.slice(0, n)); rest = rest.slice(n)
       }
       huidig = rest

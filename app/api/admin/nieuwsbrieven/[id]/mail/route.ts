@@ -22,8 +22,10 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   const admin = createAdminSupabaseClient()
   const { data: n } = await admin.from('nieuwsbrieven').select('*').eq('id', id).maybeSingle()
   if (!n) return NextResponse.json({ error: 'Nieuwsbrief niet gevonden.' }, { status: 404 })
-  const voorbeeld = bouwNieuwsbriefMail(n as Nieuwsbrief, { appLink: appLink(n.slug), afmeldLink: afmeldLink('voorbeeld@nextgenmedia.be') })
-  return NextResponse.json({ voorbeeld: { onderwerp: voorbeeld.onderwerp, html: voorbeeld.html, van: merkStijl((n as Nieuwsbrief).merk).naam }, ontvangers: await ontvangers(admin, id) }, { headers: { 'Cache-Control': 'no-store' } })
+  try {
+    const voorbeeld = bouwNieuwsbriefMail(n as Nieuwsbrief, { appLink: appLink(n.slug), afmeldLink: afmeldLink('voorbeeld@nextgenmedia.be') })
+    return NextResponse.json({ voorbeeld: { onderwerp: voorbeeld.onderwerp, html: voorbeeld.html, van: merkStijl((n as Nieuwsbrief).merk).naam }, ontvangers: await ontvangers(admin, id) }, { headers: { 'Cache-Control': 'no-store' } })
+  } catch (e) { return NextResponse.json({ error: safeMessage(e, 'nieuwsbrieven.ontvangers') }, { status: 500 }) }
 }
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

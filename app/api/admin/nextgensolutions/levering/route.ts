@@ -12,6 +12,7 @@ import {
   bewaarCare, careGecontroleerd, archiveerCare, klantSolutions, rapportTekstVoorAi, briefingUitRapportOvernemen,
 } from '@/lib/ngs/levering-server'
 import { voorstelUitRapport } from '@/lib/ngs/levering-ai'
+import { workflowControle } from '@/lib/team/nakijken-server'
 import { CareFout, careDetail, careActie } from '@/lib/ngs/care-server'
 import { WfFout, workflowsVanProject, overnemenUitRapport, nieuweWorkflow, workflowActie, videoMailVoorstel } from '@/lib/ngs/workflow-levering-server'
 
@@ -106,8 +107,14 @@ export async function POST(req: NextRequest) {
         antwoord = await careActie(admin, b, door); break
       case 'wf.overnemen': antwoord = { ok: true, aantal: await overnemenUitRapport(admin, b.id, door) }; break
       case 'wf.nieuw': antwoord = { ok: true, id: await nieuweWorkflow(admin, b.id, b.naam, door) }; break
-      case 'wf.fase': case 'wf.wacht': case 'wf.wacht_stop': case 'wf.links': case 'wf.wijzig': case 'wf.call': case 'wf.call_weg': case 'wf.video_gestuurd': case 'wf.weg':
+      case 'wf.fase': case 'wf.wacht': case 'wf.wacht_stop': case 'wf.links': case 'wf.wijzig': case 'wf.call': case 'wf.call_weg': case 'wf.weg':
         antwoord = await workflowActie(admin, b, door); break
+      case 'wf.video_gestuurd': {
+        // De controle van de eerste opleveringen hoort bij deze workflow, niet bij wat de mail zegt.
+        const controle = await workflowControle(admin, user.id, b.workflow)
+        if (controle) return NextResponse.json(controle.body, { status: controle.status })
+        antwoord = await workflowActie(admin, b, door); break
+      }
       default: throw new LeveringFout('Onbekende actie.')
     }
     if (b.actie !== 'project.voorstel' && b.actie !== 'actie.zet') {
