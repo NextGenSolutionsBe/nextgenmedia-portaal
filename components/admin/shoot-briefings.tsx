@@ -37,6 +37,7 @@ const toForm = (s: Shoot): FormState => ({
 export function ShootBriefings({ clientId }: { clientId: string }) {
   const [shoots, setShoots] = useState<Shoot[]>([])
   const [loading, setLoading] = useState(true)
+  const [mislukt, setMislukt] = useState(false)
   const [adding, setAdding] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const base = `/api/admin/clients/${clientId}/shoot-briefings`
@@ -46,8 +47,9 @@ export function ShootBriefings({ clientId }: { clientId: string }) {
     try {
       const res = await fetch(base)
       const json = await res.json()
+      setMislukt(!res.ok)
       if (res.ok) setShoots(json.shoots ?? [])
-    } catch { /* stil */ } finally { setLoading(false) }
+    } catch { setMislukt(true) } finally { setLoading(false) }
   }, [base])
 
   useEffect(() => { setAdding(false); setEditingId(null); load() }, [load])
@@ -82,6 +84,11 @@ export function ShootBriefings({ clientId }: { clientId: string }) {
       {loading ? (
         <div className="flex items-center justify-center py-8 text-gray-400">
           <Loader2 className="h-5 w-5 animate-spin" />
+        </div>
+      ) : mislukt && shoots.length === 0 && !adding ? (
+        <div className="text-center py-8 text-gray-500">
+          <p className="text-sm">De shoots konden niet geladen worden.</p>
+          <button type="button" onClick={() => load()} className="btn-secondary text-sm mt-3">Opnieuw proberen</button>
         </div>
       ) : shoots.length === 0 && !adding ? (
         <div className="text-center py-8 text-gray-400">
