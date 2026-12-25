@@ -48,9 +48,8 @@ export async function PATCH(req: NextRequest) {
     }
 
     const admin = createAdminSupabaseClient()
-    const patch: Record<string, unknown> = {
-      reminder_enabled: b.reminder_enabled !== false,
-    }
+    // Wat niet meekomt, paste je niet aan. Zeker de schakelaar: zonder dit zou een andere wijziging de mail weer aanzetten.
+    const patch: Record<string, unknown> = 'reminder_enabled' in b ? { reminder_enabled: b.reminder_enabled !== false } : {}
     // ADMIN-ONLY: wie de mail afzendt, waar antwoorden heen gaan, welke bijlage
     // meegaat, waar de afspraakgegevens heen gemaild worden en in welke lijst ze
     // belanden is beheer, geen setterwerk. Voor niet-admins worden deze velden
@@ -77,6 +76,7 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
+    if (!Object.keys(patch).length) return NextResponse.json({ ok: true })
     let { error } = await admin.from('sales_pipelines').update(patch).eq('id', target.id)
     // Nieuwe kolommen nog niet gemigreerd → zonder die velden opnieuw.
     if (error && /ag_lijst_id|notify_email|PGRST204|could not find/i.test(error.message)) {

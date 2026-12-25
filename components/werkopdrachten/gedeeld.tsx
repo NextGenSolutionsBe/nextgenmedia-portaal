@@ -34,7 +34,7 @@ export function maakApi(basis: '/api/admin/werkopdrachten' | '/api/team/werkopdr
     async post<T>(body: Record<string, unknown>) {
       const r = await fetch(basis, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const j = await r.json().catch(() => ({}))
-      if (!r.ok) throw new Error((j as { error?: string }).error || 'Mislukt')
+      if (!r.ok) throw Object.assign(new Error((j as { error?: string }).error || 'Mislukt'), { status: r.status })
       return j as T
     },
   }

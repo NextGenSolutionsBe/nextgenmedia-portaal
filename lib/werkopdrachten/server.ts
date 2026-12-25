@@ -7,6 +7,7 @@ import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { rijVanVast } from '@/lib/bedrijven/afscherming'
 import { MEDIA, SOLUTIONS } from '@/lib/bedrijven/model'
 import { schoonDocJson } from '@/lib/agenda/doc-opmaak'
+import { TEKST_BOTSING, opNieuwste, tekstGekend } from '@/lib/op-nieuwste'
 import {
   WO_STATUS, statusUitMensen, magBeslissen, controleerWeigering, magOpleveren, projectAfronden, magTaakVerplaatsen,
   controleerTaak, controleerWerkopdracht, controleerUren, controleerBestand, veiligeNaam, isTaakStatus, voorMedewerker, isWoStatus,
@@ -377,6 +378,8 @@ export async function wijzig(admin: Admin, id: string, invoer: Record<string, un
   const bewaar = async () => {
     const c = controleerWerkopdracht({ ...wo, ...invoer })
     if (!c.ok) throw new Error(c.fout)
+    // De briefing bewaart vanzelf tijdens het typen: schreef een collega er intussen in, dan blijft zijn tekst staan.
+    if ('briefing_json' in invoer && !tekstGekend(invoer.briefing_gezien, c.w.briefing, wo.briefing)) throw Object.assign(new Error(TEKST_BOTSING), { status: 409 })
     const patch: Record<string, unknown> = { ...c.w }
     if ('interne_notitie' in invoer) patch.interne_notitie = typeof invoer.interne_notitie === 'string' && invoer.interne_notitie.trim() ? invoer.interne_notitie.trim().slice(0, 4000) : null
     if ('verantwoordelijke' in invoer) patch.verantwoordelijke = typeof invoer.verantwoordelijke === 'string' ? invoer.verantwoordelijke.slice(0, 60) : null
@@ -389,7 +392,7 @@ export async function wijzig(admin: Admin, id: string, invoer: Record<string, un
   // niemand anders dezelfde velden aanpaste.
   for (let poging = 0; !c; poging++) {
     const vers = await leesWo(admin, id)
-    if (typeof invoer.versie === 'number' || poging >= 3 || !veldenOngewijzigd(invoer, eerst, vers)) throw Object.assign(new Error('Iemand anders paste dit intussen ook aan. Kopieer je tekst en herlaad de pagina.'), { status: 409 })
+    if (typeof invoer.versie === 'number' || poging >= 3 || !veldenOngewijzigd(invoer, eerst, vers)) throw Object.assign(new Error(TEKST_BOTSING), { status: 409 })
     wo = vers
     c = await bewaar()
   }
@@ -412,11 +415,13 @@ export async function wijzig(admin: Admin, id: string, invoer: Record<string, un
 }
 
 /** Wie erop staat: nieuwen krijgen een aanbod (en een melding als de opdracht al aangeboden is), weggehaalden verdwijnen. */
-export async function zetMensen(admin: Admin, id: string, personeelIds: string[], door: Door & { soort: 'team' }) {
+export async function zetMensen(admin: Admin, id: string, personeelIds: string[], door: Door & { soort: 'team' }, gezien?: unknown) {
   const wo = await leesWo(admin, id)
   const huidig = await leesMensen(admin, id)
-  const nieuw = personeelIds.filter((p) => !huidig.some((h) => h.personeel_id === p))
-  const weg = huidig.filter((h) => !personeelIds.includes(h.personeel_id))
+  // Enkel wie jij erbij zette of weghaalde: wie een collega intussen toevoegde, blijft erop.
+  const wie = opNieuwste(personeelIds, gezien, huidig.map((h) => h.personeel_id))
+  const nieuw = wie.filter((p) => !huidig.some((h) => h.personeel_id === p))
+  const weg = huidig.filter((h) => !wie.includes(h.personeel_id))
   if (weg.some((w) => w.status === 'geaccepteerd')) {
     const { count, error } = await admin.from('werkopdracht_uren').select('id', { count: 'exact', head: true }).eq('werkopdracht_id', id).in('personeel_id', weg.map((w) => w.personeel_id)).is('verwijderd_op', null)
     if (error) throw new Error('De uren konden niet nagekeken worden. Er is niets aangepast, probeer opnieuw.')
@@ -619,8 +624,8 @@ export async function taak(admin: Admin, woId: string, b: Record<string, unknown
     return { id: (data as { id: string }).id }
   }
   const id = String(b.taak_id ?? '')
-  const { data } = await admin.from('werkopdracht_taken').select('id, titel, status, personeel_id, deadline, fase_id').eq('id', id).eq('werkopdracht_id', woId).is('verwijderd_op', null).maybeSingle()
-  const t = data as { id: string; titel: string; status: TaakStatus; personeel_id: string | null; deadline: string | null; fase_id: string | null } | null
+  const { data } = await admin.from('werkopdracht_taken').select('id, titel, beschrijving, status, personeel_id, deadline, geschatte_min, fase_id').eq('id', id).eq('werkopdracht_id', woId).is('verwijderd_op', null).maybeSingle()
+  const t = data as { id: string; titel: string; beschrijving: string | null; status: TaakStatus; personeel_id: string | null; deadline: string | null; geschatte_min: number | null; fase_id: string | null } | null
   if (!t) throw new Error('Taak niet gevonden.')
   if (actie === 'verplaats') {
     if (!isTaakStatus(b.status)) throw new Error('Onbekende kolom.')
@@ -642,7 +647,8 @@ export async function taak(admin: Admin, woId: string, b: Record<string, unknown
   if (actie === 'wijzig') {
     if (!team && !geaccepteerd) throw new Error('Accepteer de opdracht eerst.')
     if (!team && t.personeel_id && t.personeel_id !== door.personeelId) throw new Error('Deze taak hoort bij een collega.')
-    const c = controleerTaak({ titel: b.titel ?? t.titel, beschrijving: b.beschrijving, deadline: 'deadline' in b ? b.deadline : t.deadline, geschatte_min: b.geschatte_min })
+    // Enkel wat je aanpaste komt mee; de rest blijft zoals de taak nu bewaard staat.
+    const c = controleerTaak({ ...t, ...b })
     if (!c.ok) throw new Error(c.fout)
     const patch: Record<string, unknown> = { titel: c.titel, beschrijving: c.beschrijving, updated_at: nu() }
     if (team) {
@@ -764,9 +770,10 @@ export async function bestandIntern(admin: Admin, woId: string, bestandId: strin
 
 // ── Links bij de briefing ────────────────────────────────────────────────────
 
-export async function zetLinks(admin: Admin, woId: string, links: unknown, door: Door & { soort: 'team' }) {
+export async function zetLinks(admin: Admin, woId: string, links: unknown, door: Door & { soort: 'team' }, gezien?: unknown) {
   const wo = await leesWo(admin, woId)
-  const nieuw = controleerLinks(links)
+  // Enkel wat jij toevoegde of weghaalde: een link die een collega er intussen bij zette, blijft staan.
+  const nieuw = controleerLinks(opNieuwste(controleerLinks(links), gezien, wo.links ?? []))
   const { error } = await admin.from('werkopdrachten').update({ links: nieuw, updated_at: nu(), versie: wo.versie + 1 }).eq('id', woId)
   if (error) throw new Error(error.message)
   const erbij = nieuw.filter((l) => !(wo.links ?? []).some((o) => o.url === l.url))

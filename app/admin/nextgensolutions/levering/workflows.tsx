@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Check, Loader2, Plus, CalendarPlus, Pause, Play, Video, Archive, AlertTriangle, ChevronDown } from 'lucide-react'
@@ -10,6 +10,7 @@ import {
 } from '@/lib/ngs/workflow-levering'
 import { maatLabel } from '@/lib/werking/instellingen'
 import { MailComposer } from '@/components/admin/mail-composer'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { inp, lbl, dagKort, eur } from '../ui'
 
 export type WfCall = { id: string | null; op: string; titel: string; bron: 'meeting' | 'zelf'; notitie: string | null; index: number | null }
@@ -70,16 +71,20 @@ function WorkflowKaart({ w, L, clientId, stories, bezig, doe, onVernieuw }: { w:
   const d = vandaag()
   const [open, setOpen] = useState(w.fase !== 'klaar')
   const [reden, setReden] = useState('')
-  const [links, setLinks] = useState({ opname: w.opname_link ?? '', video: w.video_link ?? '' })
+  const [links, setLinks] = useState({ opname_link: w.opname_link ?? '', video_link: w.video_link ?? '' })
+  // Zoals getoond of het laatst bewaard (een collega kan intussen iets anders bewaard hebben): enkel wat je aanpast gaat mee.
+  const [beginLinks, setBeginLinks] = useState(links)
   const [call, setCall] = useState('')
   const [wie, setWie] = useState(w.verantwoordelijke ?? '')
+  const beginWie = useRef(wie)
   const zet = (body: Record<string, unknown>, sleutel: string, ok?: string) => doe({ ...body, workflow: w.id }, sleutel, ok)
   const teLaat = bouwTeLaat(w, d, L)
   const deadline = bouwDeadline(w, L)
   const geteld = bouwDagenGeteld(w, d)
   const nz = nazorgStand(w, w.calls, d, L)
   const dod = dodVan(w, stories)
-  const linksGewijzigd = links.opname !== (w.opname_link ?? '') || links.video !== (w.video_link ?? '')
+  const nieuweLinks = enkelGewijzigd(links, beginLinks)
+  const linksGewijzigd = Object.keys(nieuweLinks).length > 0
   const idx = WF_FASES.findIndex((f) => f.key === w.fase)
   return (
     <li className="rounded-xl border border-gray-200">
@@ -106,7 +111,7 @@ function WorkflowKaart({ w, L, clientId, stories, bezig, doe, onVernieuw }: { w:
           </div>
 
           <label className="block"><span className={lbl}>Bouwt</span>
-            <input className={inp} value={wie} onChange={(e) => setWie(e.target.value)} onBlur={() => wie !== (w.verantwoordelijke ?? '') && zet({ actie: 'wf.wijzig', verantwoordelijke: wie }, `v${w.id}`)} placeholder={L.verantwoordelijke} />
+            <input className={inp} value={wie} onChange={(e) => setWie(e.target.value)} onBlur={async () => { if (wie !== beginWie.current && await zet({ actie: 'wf.wijzig', verantwoordelijke: wie }, `v${w.id}`)) beginWie.current = wie }} placeholder={L.verantwoordelijke} />
           </label>
 
           {w.fase === 'bouw' && (
@@ -131,11 +136,11 @@ function WorkflowKaart({ w, L, clientId, stories, bezig, doe, onVernieuw }: { w:
           {idx >= 2 && (
             <div className="space-y-2">
               <div className="grid sm:grid-cols-2 gap-2">
-                <label className="block"><span className={lbl}>Link naar de opname</span><input className={inp} value={links.opname} onChange={(e) => setLinks({ ...links, opname: e.target.value })} placeholder="https://" inputMode="url" /></label>
-                <label className="block"><span className={lbl}>Link naar de video voor de klant</span><input className={inp} value={links.video} onChange={(e) => setLinks({ ...links, video: e.target.value })} placeholder="https://" inputMode="url" /></label>
+                <label className="block"><span className={lbl}>Link naar de opname</span><input className={inp} value={links.opname_link} onChange={(e) => setLinks({ ...links, opname_link: e.target.value })} placeholder="https://" inputMode="url" /></label>
+                <label className="block"><span className={lbl}>Link naar de video voor de klant</span><input className={inp} value={links.video_link} onChange={(e) => setLinks({ ...links, video_link: e.target.value })} placeholder="https://" inputMode="url" /></label>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                {linksGewijzigd && <button type="button" disabled={!!bezig} onClick={() => zet({ actie: 'wf.links', opname_link: links.opname, video_link: links.video }, `l${w.id}`, 'Links bewaard.')} className="btn-secondary !py-1.5 !text-sm"><Check className="h-4 w-4" />Bewaren</button>}
+                {linksGewijzigd && <button type="button" disabled={!!bezig} onClick={async () => { if (await zet({ actie: 'wf.links', ...nieuweLinks }, `l${w.id}`, 'Links bewaard.')) setBeginLinks(links) }} className="btn-secondary !py-1.5 !text-sm"><Check className="h-4 w-4" />Bewaren</button>}
                 {w.video_link && !linksGewijzigd && <MailComposer context={{ type: 'ngs_workflow', workflowId: w.id }} label={w.video_gestuurd_op ? 'Video opnieuw sturen' : 'Video naar de klant'} className="btn-secondary !py-1.5 !text-sm" onSent={onVernieuw} />}
                 {w.video_gestuurd_op && <span className="text-[11px] text-green-800 inline-flex items-center gap-1"><Video className="h-3.5 w-3.5" />bij de klant sinds {dagKort(w.video_gestuurd_op)}</span>}
               </div>

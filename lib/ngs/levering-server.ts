@@ -2,6 +2,8 @@ import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { controleerReeks } from '@/lib/agenda/reeksen'
 import { gefactureerdeMaanden, laadMaandreeksen } from '@/lib/ritme/maandreeksen'
+import { opNieuwste } from '@/lib/op-nieuwste'
+import { rijOfFout } from '@/lib/leesfout'
 import {
   netteBriefing, briefingOntbreekt, controleerStory, nieuweDod, netteDod, waaromNietKlaar, briefingUitRapport, vulLegeBriefing,
   waaromNietNaar, isProjectFase, leesProjectFase, isStoryStatus, projectFaseLabel, storyStatusLabel, actiepuntenUit,
@@ -312,7 +314,8 @@ export async function wijzigStory(admin: Admin, projectIdIn: unknown, idIn: unkn
   const s = await leesStory(admin, p.id, idIn)
   const patch: Record<string, unknown> = { updated_at: nu() }
   if (b.velden && typeof b.velden === 'object') {
-    const c = controleerStory(b.velden as Record<string, unknown>)
+    // Enkel wat je aanpaste komt mee; de rest blijft zoals de story nu bewaard staat.
+    const c = controleerStory({ ...s, ...b.velden })
     if (!c.ok) throw new LeveringFout(c.fout)
     Object.assign(patch, c.story)
   }
@@ -321,9 +324,10 @@ export async function wijzigStory(admin: Admin, projectIdIn: unknown, idIn: unkn
     if (b.status === 'klaar') { const f = waaromNietKlaar({ dod: s.dod, acceptatiecriteria: (patch.acceptatiecriteria as string[] | undefined) ?? s.acceptatiecriteria }); if (f) throw new LeveringFout(f) }
     patch.status = b.status
   }
-  if (Array.isArray(b.dod)) patch.dod = netteDod(b.dod)
-  if ('bestede_uren' in b) {
-    const u = Number(String(b.bestede_uren).replace(',', '.'))
+  if (Array.isArray(b.dod)) patch.dod = netteDod(opNieuwste(b.dod, b.dod_gezien, s.dod))
+  if ('bestede_uren' in b || 'uren_erbij' in b) {
+    // Bijtellen gebeurt bij wat er nu staat: een collega telde intussen misschien ook uren bij.
+    const u = 'uren_erbij' in b ? Math.max(0, s.bestede_uren + Number(b.uren_erbij)) : Number(String(b.bestede_uren).replace(',', '.'))
     if (!Number.isFinite(u) || u < 0 || u > 5000) throw new LeveringFout('Bestede uren: een getal.')
     patch.bestede_uren = Math.round(u * 4) / 4
   }
@@ -402,9 +406,13 @@ export async function zetActie(admin: Admin, idIn: unknown, actieId: unknown, b:
 // ── Care ─────────────────────────────────────────────────────────────────────
 
 export async function bewaarCare(admin: Admin, b: Record<string, unknown>, door: string | null): Promise<string> {
-  const c = controleerCare(b)
+  const bestaand = typeof b.id === 'string' && UUID.test(b.id)
+  // Van iets dat er al is komt enkel mee wat je aanpaste; de rest blijft zoals het nu bewaard staat.
+  const oud = bestaand ? rijOfFout(await admin.from('ngs_care').select('*').eq('id', b.id).is('gearchiveerd_op', null).maybeSingle()) : null
+  if (bestaand && !oud) throw new LeveringFout('Care niet gevonden.', 404)
+  const c = controleerCare({ ...oud, ...b })
   if (!c.ok) throw new LeveringFout(c.fout)
-  if (typeof b.id === 'string' && UUID.test(b.id)) {
+  if (typeof b.id === 'string' && bestaand) {
     const { error } = await admin.from('ngs_care').update({ ...c.care, updated_at: nu() }).eq('id', b.id).is('gearchiveerd_op', null)
     if (error) throw new Error(error.message)
     return b.id

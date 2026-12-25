@@ -24,6 +24,8 @@ const day = (iso: string) =>
   new Date(iso).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
 
 type Bewerk = { id: string; datum: string; van: string; tot: string; notitie: string }
+/** Wat Bewaren verstuurt; `begin` = zoals het formulier openging, zodat de server enkel een ander uur of een andere notitie bewaart. */
+const velden = (b: Bewerk) => ({ ...uitFormulier(b.datum, b.van, b.tot), note: b.notitie })
 
 /**
  * De belperiodes van een maand, met de mogelijkheid om er een te wissen.
@@ -49,7 +51,7 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
   const [notitie, setNotitie] = useState('')
   const [bewaren, setBewaren] = useState(false)
   // Een bestaande periode rechtzetten (begin, einde, notitie).
-  const [bewerk, setBewerk] = useState<Bewerk | null>(null)
+  const [bewerk, setBewerk] = useState<(Bewerk & { begin: ReturnType<typeof velden> }) | null>(null)
 
   const vraag = useLaatsteVraag()
   const loadKeuze = useCallback(async () => {
@@ -136,7 +138,7 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
     try {
       const r = await fetch('/api/admin/sales/time', {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: bewerk.id, ...bewerkCheck.stukken, note: bewerk.notitie }),
+        body: JSON.stringify({ id: bewerk.id, ...velden(bewerk), gezien: bewerk.begin }),
       })
       const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error ?? 'Opslaan mislukt')
       toast.success(`Periode aangepast — ${bewerkCheck.tekst}.`)
@@ -265,7 +267,7 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
                   </div>
                 </div>
                 {!running && (
-                  <button onClick={() => setBewerk({ id: e.id, datum: dagBrussel(e.started_at), van: uurBrussel(e.started_at), tot: uurBrussel(e.ended_at!), notitie: e.note ?? '' })}
+                  <button onClick={() => { const b = { id: e.id, datum: dagBrussel(e.started_at), van: uurBrussel(e.started_at), tot: uurBrussel(e.ended_at!), notitie: e.note ?? '' }; setBewerk({ ...b, begin: velden(b) }) }}
                     disabled={busy === e.id} title="Deze periode aanpassen"
                     className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-gray-100 text-gray-400 hover:text-black disabled:opacity-50">
                     <Pencil className="h-3.5 w-3.5" />

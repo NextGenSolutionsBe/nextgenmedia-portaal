@@ -461,8 +461,9 @@ export async function PATCH(req: NextRequest) {
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const b = await req.json()
     const id = String(b.id ?? '')
-    const start = Number(b.startsAt), end = Number(b.endsAt)
-    if (!id || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+    const metTijd = b.startsAt !== undefined || b.endsAt !== undefined
+    let start = Number(b.startsAt), end = Number(b.endsAt)
+    if (!id || (metTijd && (!Number.isFinite(start) || !Number.isFinite(end) || end <= start))) {
       return NextResponse.json({ error: 'Ongeldig tijdvak' }, { status: 400 })
     }
 
@@ -487,6 +488,8 @@ export async function PATCH(req: NextRequest) {
     if (appt.status === 'cancelled') return NextResponse.json({ error: 'Deze afspraak is geannuleerd' }, { status: 400 })
 
     const org = await getOrCreateSalesOrg()
+    // Zonder uur in de vraag blijft de afspraak staan waar ze nu staat, ook als een collega ze intussen verzette.
+    if (!metTijd) { start = new Date(appt.starts_at).getTime(); end = new Date(appt.ends_at).getTime() }
     const tijdGewijzigd = start !== new Date(appt.starts_at).getTime() || end !== new Date(appt.ends_at).getTime()
 
     // ── Agenda (persoon) wisselen ───────────────────────────────────────────

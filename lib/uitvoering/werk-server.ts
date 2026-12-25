@@ -5,6 +5,7 @@ import { leesLink, linkTitel, VERBODEN_BESTAND, MAX_BIJLAGE_MB } from '@/lib/age
 import { appPersonen, kiesPersoon, maakAppTaak, sluitAppTaak, heropenAppTaak, heropenKoppeling, zetAppToegewezen, deadlineVan } from '@/lib/agenda/app-taken-server'
 import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { TEKST_BOTSING, tekstGekend } from '@/lib/op-nieuwste'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { BEDRIJF_NAAM, beginFase, isUitvoeringBedrijf, leesDeadline, leesWie, soortInfo, KIEZEN, type UitvoeringBedrijf } from './model'
 import { UitvoeringFout, leesFaseInstellingen } from './server'
@@ -67,9 +68,11 @@ export async function openTakenPerKaart(admin: Admin): Promise<Map<string, numbe
 // ── Briefing ────────────────────────────────────────────────────────────────
 
 /** De briefing van een projectkaart: opgemaakt (json) met de gewone tekst ernaast. */
-export async function bewaarBriefing(admin: Admin, kaartId: string, json: unknown, tekst: unknown): Promise<void> {
+export async function bewaarBriefing(admin: Admin, kaartId: string, json: unknown, tekst: unknown, gezien?: unknown): Promise<void> {
   const schoon = json && typeof json === 'object' ? schoonDocJson(json) : null
   const briefing = schoon ? markdownVanDoc(schoon).slice(0, 40_000) || null : typeof tekst === 'string' ? tekst.trim().slice(0, 40_000) || null : null
+  // Ze bewaart vanzelf tijdens het typen: schreef een collega er intussen in, dan blijft zijn tekst staan.
+  if (gezien !== undefined && !tekstGekend(gezien, briefing, (await leesBriefing(admin, kaartId)).briefing)) throw new UitvoeringFout(TEKST_BOTSING, 409)
   const { error } = await admin.from('uitvoering_kaarten').update({ briefing, briefing_json: schoon, updated_at: nu() }).eq('id', kaartId)
   if (error) throw new UitvoeringFout(/briefing/.test(error.message) ? 'De briefing is nog niet klaar in de databank.' : error.message, 500)
 }
@@ -224,13 +227,15 @@ export async function leesVoorstel(admin: Admin, opdrachtId: string): Promise<Vo
  * één taak in de agenda ("Voorstel maken voor …"); een andere persoon of datum
  * past die taak aan. Alles behalve wie is optioneel.
  */
-export async function zetVoorstel(admin: Admin, opdrachtId: string, b: Record<string, unknown>, ctx: { bedrijf: UitvoeringBedrijf; klant: string; client_id: string | null; door: string | null }): Promise<VoorstelStand> {
+export async function zetVoorstel(admin: Admin, opdrachtId: string, invoer: Record<string, unknown>, ctx: { bedrijf: UitvoeringBedrijf; klant: string; client_id: string | null; door: string | null }): Promise<VoorstelStand> {
+  // Wat niet meekomt, paste je niet aan: dat blijft zoals het nu op de kaart staat.
+  const oud = await leesVoorstel(admin, opdrachtId)
+  const b: Record<string, unknown> = { ...oud, ...invoer }
   const wie = typeof b.door === 'string' ? b.door.trim().slice(0, 120) : ''
   if (!wie) throw new UitvoeringFout('Kies wie het voorstel maakt.')
   const deadline = leesDeadline(b.deadline)
   if (deadline === undefined) throw new UitvoeringFout('Ongeldige datum.')
   const briefing = typeof b.briefing === 'string' ? b.briefing.trim().slice(0, 8000) || null : null
-  const oud = await leesVoorstel(admin, opdrachtId)
   const personen = await appPersonen(admin)
   // Niemand gelezen is niet hetzelfde als "heeft geen account": anders ging wie het voorstel maakt van zijn taak.
   if (!personen.length) throw new UitvoeringFout('De personen konden niet gelezen worden. Probeer het opnieuw.', 500)

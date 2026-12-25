@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
 import { X, Loader2, Save, MapPin, Home, Flag, Clock, Check, Ban } from 'lucide-react'
@@ -9,6 +9,7 @@ import { api, Chip, datumNl, kortUur, uurNl, dagVanIso, vandaagBE, INP, LBL, Lin
 import { WERKSTATUS, type Werkstatus } from '@/lib/personeel/model'
 import { bevestigingVan, BEVESTIGING_INFO } from '@/lib/personeel/planning'
 import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Blok = {
   id: string; datum: string; start_tijd: string; eind_tijd: string; project: string | null; taak: string | null; klant: string | null; opdracht: string | null
@@ -72,6 +73,7 @@ export function TeamPlanning() {
 function BlokDetail({ blok, onSluit, onOpgeslagen }: { blok: Blok; onSluit: () => void; onOpgeslagen: () => void }) {
   const [werkstatus, setWerkstatus] = useState<Werkstatus>(blok.werkstatus)
   const [voortgang, setVoortgang] = useState(blok.voortgang ?? '')
+  const begin = useRef({ werkstatus, voortgang })
   const [bezig, setBezig] = useState(false)
   const [weigeren, setWeigeren] = useState(false)
   const [reden, setReden] = useState('')
@@ -85,8 +87,9 @@ function BlokDetail({ blok, onSluit, onOpgeslagen }: { blok: Blok; onSluit: () =
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
   const bewaar = async () => {
+    const velden = { werkstatus, voortgang }
     setBezig(true)
-    try { await api(`/api/team/planning/${blok.id}`, { method: 'PATCH', body: { werkstatus, voortgang } }); toast.success('Voortgang bewaard.'); onOpgeslagen() }
+    try { await api(`/api/team/planning/${blok.id}`, { method: 'PATCH', body: enkelGewijzigd(velden, begin.current) }); begin.current = velden; toast.success('Voortgang bewaard.'); onOpgeslagen() }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
   }
   return (

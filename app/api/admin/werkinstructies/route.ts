@@ -155,7 +155,8 @@ export async function POST(req: NextRequest) {
     const o = oud as Werkinstructie
 
     if (b.actie === 'wijzig') {
-      const c = controleerInstructie(b)
+      // Enkel wat je aanpaste komt mee; de rest (bv. een label van een collega) blijft zoals het nu bewaard staat.
+      const c = controleerInstructie({ ...o, ...b })
       if (!c.ok) return NextResponse.json({ error: c.fout }, { status: 400 })
       // Twee mensen tegelijk: wie op een oudere versie bewaart, krijgt een melding.
       if (typeof b.versie === 'number' && b.versie !== o.versie) return NextResponse.json({ error: INTUSSEN }, { status: 409 })

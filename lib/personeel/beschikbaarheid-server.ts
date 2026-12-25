@@ -53,14 +53,16 @@ export async function voegBeschikbaarheidToe(admin: Admin, p: { personeelId: str
   return { ok: true, id: (data as { id: string }).id }
 }
 
-export async function wijzigBeschikbaarheid(admin: Admin, p: { id: string; personeelId?: string; start: string; eind: string }): Promise<Uitkomst> {
+/** `start` of `eind` niet meegegeven = dat uur blijft zoals het nu staat. */
+export async function wijzigBeschikbaarheid(admin: Admin, p: { id: string; personeelId?: string; start?: unknown; eind?: unknown }): Promise<Uitkomst> {
   let q = admin.from('personeel_beschikbaarheid').select('id, personeel_id, datum, start_tijd, eind_tijd, status').eq('id', p.id)
   if (p.personeelId) q = q.eq('personeel_id', p.personeelId)
   const { data: a } = await q.maybeSingle()
   const rij = a as { id: string; personeel_id: string; datum: string; start_tijd: string; eind_tijd: string; status: string } | null
   if (!rij || !ACTIEF.includes(rij.status)) return fout('Niet gevonden', 404)
-  const f = controleerBlokken(rij.datum, [{ start: p.start, eind: p.eind }]); if (f) return fout(f)
-  const blok = { s: minutenVanUur(p.start), e: minutenVanUur(p.eind) }
+  const start = String(p.start ?? rij.start_tijd).slice(0, 5), eind = String(p.eind ?? rij.eind_tijd).slice(0, 5)
+  const f = controleerBlokken(rij.datum, [{ start, eind }]); if (f) return fout(f)
+  const blok = { s: minutenVanUur(start), e: minutenVanUur(eind) }
   if ((await andereBlokken(admin, rij.personeel_id, rij.datum, rij.id)).some((x) => overlapt(blok, x))) return fout('Dat overlapt met andere beschikbaarheid op die dag.', 409)
   // Werkblokken die in het oude blok vielen, moeten er ook in het nieuwe in blijven vallen.
   const oud = { s: minutenVanUur(rij.start_tijd), e: minutenVanUur(rij.eind_tijd) }
@@ -68,7 +70,7 @@ export async function wijzigBeschikbaarheid(admin: Admin, p: { id: string; perso
     .filter((w) => overlapt(oud, w))
     .find((w) => minutenVanUur(w.start_tijd) < blok.s || minutenVanUur(w.eind_tijd) > blok.e)
   if (buiten) return fout(`Er is al ingeboekt van ${buiten.start_tijd.slice(0, 5)} tot ${buiten.eind_tijd.slice(0, 5)}${buiten.taak ? ` (${buiten.taak})` : ''}. Dat moet binnen je beschikbaarheid blijven.`, 409)
-  const { error } = await admin.from('personeel_beschikbaarheid').update({ start_tijd: p.start.slice(0, 5), eind_tijd: p.eind.slice(0, 5), updated_at: new Date().toISOString() }).eq('id', rij.id)
+  const { error } = await admin.from('personeel_beschikbaarheid').update({ start_tijd: start, eind_tijd: eind, updated_at: new Date().toISOString() }).eq('id', rij.id)
   if (error) throw new Error(error.message)
   return { ok: true, id: rij.id }
 }
