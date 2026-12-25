@@ -133,7 +133,7 @@ export function AfspraakClient({ token }: { token: string }) {
           <div className="hidden" aria-hidden><label>Website<input tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} /></label></div>
           <div className="flex gap-2 justify-end">
             <button type="button" disabled={bezig} onClick={() => setStap('tijd')} className="btn-secondary"><ArrowLeft className="h-4 w-4" />Terug</button>
-            <button type="button" disabled={bezig || !gegevensOk} onClick={vraag} className="btn-primary">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Afspraak aanvragen</button>
+            <button type="button" disabled={bezig || !gegevensOk} onClick={vraag} className="btn-primary">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}<span>Afspraak aanvragen</span></button>
           </div>
         </section>
       ) : null}

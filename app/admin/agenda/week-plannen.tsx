@@ -8,6 +8,7 @@ import { vandaag, plusDagen, maandagVan, zoneNaarIso, kortDag, plaatsVan, type I
 import { naarDag, vanVorigeDagen, laatsteDag, hoeLangOpen, DAGEN_TERUG, type NaarDag } from '@/lib/agenda/dag-afsluiten'
 import { geplandMinuten, urenTekst } from '@/lib/agenda/team'
 import { actie, api, MapLabel, focusRing, type BoomData } from './gedeeld'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Rij = { i: Item; soort: 'zonder' | 'blijven' | 'week' }
 
@@ -24,6 +25,7 @@ export function WeekPlannen({ boom, onSluit, onVernieuw }: { boom: BoomData; onS
   const dagen = useMemo(() => Array.from({ length: 5 }, (_, n) => plusDagen(maandag, n)), [maandag])
   const [weekItems, setWeekItems] = useState<Item[] | null>(null)
   const [rijen, setRijen] = useState<Rij[] | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [bezig, setBezig] = useState<string | null>(null)
 
   const laad = useCallback(async () => {
@@ -42,8 +44,8 @@ export function WeekPlannen({ boom, onSluit, onVernieuw }: { boom: BoomData; onS
       const gezien = new Set<string>()
       const uit: Rij[] = []
       for (const [soort, l] of [['blijven', blijven], ['zonder', zonder], ['week', week]] as const) for (const i of l) if (!gezien.has(i.id)) { gezien.add(i.id); uit.push({ i, soort }) }
-      setRijen(uit)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setRijen([]) }
+      setRijen(uit); setMislukt(false)
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
   }, [boom.ik, maandag, v, volgende])
   useEffect(() => { void laad() }, [laad])
 
@@ -81,7 +83,7 @@ export function WeekPlannen({ boom, onSluit, onVernieuw }: { boom: BoomData; onS
             </div>
           ))}
         </div>
-        {!rijen ? <div className="py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+        {!rijen ? (mislukt ? <LaadFout klein opnieuw={laad} /> : <div className="py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>)
           : !rijen.length ? <div className="py-6 text-center text-sm text-gray-500">Niets meer te plannen. Mooi.</div> : (
             (['blijven', 'zonder', 'week'] as const).map((soort) => {
               const l = rijen.filter((r) => r.soort === soort)

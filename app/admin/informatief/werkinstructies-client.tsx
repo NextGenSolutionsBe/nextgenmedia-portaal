@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Loader2, Plus, Check, Pencil, Archive, RotateCcw, History, ChevronDown, X, Send } from 'lucide-react'
 import { zoekVeld } from '@/lib/zoekveld'
 import { leesStand, LEES_LABEL, sorteerInstructies, vraagtLezen, type Werkinstructie, type LeesStand } from '@/lib/team/werkinstructies'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Data = {
   instructies: Werkinstructie[]
@@ -24,6 +25,7 @@ const STAND_KLEUR: Record<LeesStand, string> = { gelezen: 'bg-green-50 text-gree
 
 export function WerkinstructiesClient() {
   const [d, setD] = useState<Data | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [archief, setArchief] = useState(false)
   const [zoek, setZoek] = useState('')
   const [open, setOpen] = useState<string | null>(null)
@@ -32,8 +34,8 @@ export function WerkinstructiesClient() {
 
   const laad = useCallback(() => {
     fetch(`/api/admin/werkinstructies${archief ? '?archief=1' : ''}`, { cache: 'no-store' })
-      .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); setD(j) })
-      .catch((e) => { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setD({ instructies: [], gelezen: {}, lezers: {}, magBeheren: false, diensten: [], sjablonen: [] }) })
+      .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); setD(j); setMislukt(false) })
+      .catch((e) => { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) })
   }, [archief])
   useEffect(() => { laad() }, [laad])
 
@@ -54,6 +56,7 @@ export function WerkinstructiesClient() {
   const dienstNaam = (s: string | null) => (s ? d?.diensten.find((x) => x.slug === s)?.naam ?? s : null)
   const rolNaam = (s: string | null) => (s ? d?.sjablonen.find((x) => x.key === s)?.naam ?? s : null)
 
+  if (!d && mislukt) return <LaadFout opnieuw={laad} />
   if (!d) return <div className="card-base py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
   const teLezen = lijst.filter((i) => vraagtLezen(i) && leesStand(i.versie, d.gelezen[i.id] ?? []) !== 'gelezen').length
 

@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { MONTH_CLIENT_TYPES, MONTH_FLOW_STEPS, type MonthClientType } from '@/lib/month-phases'
 import { Bevestig } from '@/app/admin/instellingen/ui'
 import { EntryEditDialog } from './entry-edit-dialog'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type ClientOpt = { id: string; name: string }
 type Entry = { id: string; client_id: string; planning_type: string | null; note: string | null }
@@ -25,6 +26,7 @@ export function MonthClients({ clients }: { clients: ClientOpt[] }) {
   const [month, setMonth] = useState(thisMonth)
   const [entries, setEntries] = useState<Entry[]>([])
   const [loading, setLoading] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
   const [adding, setAdding] = useState(false)
   const [bewerk, setBewerk] = useState<Entry | null>(null)
   const [teVerwijderen, setTeVerwijderen] = useState<Entry | null>(null)
@@ -36,8 +38,8 @@ export function MonthClients({ clients }: { clients: ClientOpt[] }) {
     try {
       const res = await fetch(`/api/admin/month-planning-clients?month=${month}`)
       const j = await res.json()
-      if (res.ok) setEntries((j.entries ?? []) as Entry[])
-    } catch { /* stil */ } finally { setLoading(false) }
+      setMislukt(!res.ok); setEntries(res.ok ? (j.entries ?? []) as Entry[] : [])
+    } catch { setMislukt(true); setEntries([]) } finally { setLoading(false) }
   }, [month])
 
   useEffect(() => { load() }, [load])
@@ -77,6 +79,7 @@ export function MonthClients({ clients }: { clients: ClientOpt[] }) {
         </div>
       </div>
 
+      {mislukt && <LaadFout klein tekst="De klanten van deze maand konden niet geladen worden." opnieuw={load} />}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {groups.map((g) => {
           const list = entries.filter((e) => (e.planning_type ?? 'new') === g.type)

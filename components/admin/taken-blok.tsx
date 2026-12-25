@@ -9,6 +9,7 @@ import { MERK_STIJL } from '@/lib/merk-mail'
 import { MailTaken } from '@/components/admin/mail-taken'
 import { MAIL_TAKEN_AAN } from '@/lib/mail-opvolging/taken'
 import { PersoonKnop, PersoonFoto } from '@/components/admin/persoon-foto'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Taak = {
   id: string; soort: 'team' | 'opdracht'; omschrijving: string; notitie: string | null; deadline: string | null; merk: string
@@ -60,6 +61,7 @@ export function TakenBlok() {
   const [wie, setWie] = useState<string | 'mij' | null>('mij')
   const [menuOpen, setMenuOpen] = useState(false)
   const [optiesKlaar, setOptiesKlaar] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
   const [nieuw, setNieuw] = useState(false)
 
   // Elke nieuwe lezing krijgt een nummer: een trager antwoord van de achtergrondronde
@@ -82,9 +84,9 @@ export function TakenBlok() {
     try {
       const j = await api<Antwoord>()
       if (lezing.current !== nr) return
-      setTaken(j.taken); setStatusFout(j.statusFout); setTeTekenen(j.teTekenen ?? [])
+      setTaken(j.taken); setStatusFout(j.statusFout); setTeTekenen(j.teTekenen ?? []); setMislukt(false)
       if (j.teVerversen) void vernieuw(nr)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Taken laden mislukt'); setTaken([]) }
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Taken laden mislukt'); setMislukt(true) }
   }, [vernieuw])
   useEffect(() => { void laad() }, [laad])
   useEffect(() => { api<Opties>(undefined, '?opties=1').then(setOpties).catch(() => setOpties(null)).finally(() => setOptiesKlaar(true)) }, [])
@@ -162,7 +164,7 @@ export function TakenBlok() {
       {/* Taken uit de mail: uitgezet (MAIL_TAKEN_AAN), code blijft bewaard. */}
       {MAIL_TAKEN_AAN && <MailTaken leden={(opties?.leden ?? []) as never} ik={null} onIngepland={laad} />}
 
-      {taken === null || wacht ? (
+      {mislukt ? <LaadFout klein opnieuw={laad} /> : taken === null || wacht ? (
         <div className="py-6 flex justify-center"><Loader2 className="h-4 w-4 animate-spin text-gray-400" /></div>
       ) : zichtbaarTekenen.length === 0 && (
         <p className="text-sm text-gray-400 py-2">{filter !== null && filter === ik ? 'Niets dat op jouw handtekening of akkoord wacht.' : 'Niets te tekenen of goed te keuren.'} Je andere taken staan in de agenda.</p>

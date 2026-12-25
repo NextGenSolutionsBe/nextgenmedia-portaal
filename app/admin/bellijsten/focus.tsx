@@ -14,6 +14,7 @@ import { BelKlok } from './belklok'
 import { VerstuurdeMails } from './verstuurde-mails'
 import { cn } from '@/lib/utils'
 import { useEenTegelijk } from '@/lib/een-tegelijk'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Notitie = { id: string; soort: string; uitkomst: string | null; tekst: string | null; door: string | null; created_at: string }
 type Modus = null | 'geen' | 'terug' | 'afspraak' | 'dubbel' | 'mailKies' | 'mail' | 'naMail'
@@ -55,6 +56,9 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
   const [modus, setModus] = useState<Modus>(null)
   const [klaar, setKlaar] = useState(false)
   const [notities, setNotities] = useState<Notitie[] | null>(null)
+  /** De geschiedenis is niet te lezen: dan nooit "Nog niet gebeld". */
+  const [nietGelezen, setNietGelezen] = useState(false)
+  const [opnieuw, setOpnieuw] = useState(0)
   const perId = useMemo(() => new Map(leads.map((l) => [l.id, l])), [leads])
   const lead = perId.get(ids[i]) ?? null
   const u = useUitkomsten(onVeranderd)
@@ -79,11 +83,11 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
 
   useEffect(() => {
     if (!lead) return
-    setNotities(null)
+    setNotities(null); setNietGelezen(false)
     let weg = false
-    api<{ notities: Notitie[] }>(`/api/admin/bellijsten?notities=${lead.id}`).then((r) => { if (!weg) setNotities(r.notities) }).catch(() => { if (!weg) setNotities([]) })
+    api<{ notities: Notitie[] }>(`/api/admin/bellijsten?notities=${lead.id}`).then((r) => { if (!weg) setNotities(r.notities) }).catch(() => { if (!weg) setNietGelezen(true) })
     return () => { weg = true }
-  }, [lead?.id, lead?.gebeld_aantal, lead?.opvolgen_op]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [lead?.id, lead?.gebeld_aantal, lead?.opvolgen_op, opnieuw]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scrollen van de pagina eronder uit zolang focus mode open is.
   useEffect(() => {
@@ -282,7 +286,7 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
 
               <div className="card-base">
                 <div className="label-mono mb-2">Geschiedenis</div>
-                {notities === null ? <Loader2 className="h-4 w-4 animate-spin text-gray-400" />
+                {nietGelezen ? <LaadFout klein opnieuw={() => setOpnieuw((n) => n + 1)} /> : notities === null ? <Loader2 className="h-4 w-4 animate-spin text-gray-400" />
                   : notities.length === 0 ? <p className="text-sm text-gray-500">Nog niet gebeld.</p>
                   : (
                     <ul className="space-y-2">

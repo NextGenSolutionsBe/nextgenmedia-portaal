@@ -9,6 +9,7 @@ import { offerteWeergave, verwijderVraag, type Offerte } from '@/lib/offertes'
 import type { MailMerk } from '@/lib/merk-mail'
 import { MailDialog } from '@/components/admin/mail-composer'
 import { OfferteVersturen } from '@/components/admin/offerte-versturen'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Rij = Offerte & { link: string }
 const KLEUR: Record<string, string> = {
@@ -23,6 +24,7 @@ export function OffertesBij({ opdrachtId = null, clientId = null, klantNaam = nu
   opdrachtId?: string | null; clientId?: string | null; klantNaam?: string | null; merk?: MailMerk | null; onVerstuurd?: () => void
 }) {
   const [rijen, setRijen] = useState<Rij[] | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [mail, setMail] = useState<Rij | null>(null)
   const filter = opdrachtId ? `opdracht_id=${opdrachtId}` : clientId ? `client_id=${clientId}` : null
 
@@ -31,8 +33,9 @@ export function OffertesBij({ opdrachtId = null, clientId = null, klantNaam = nu
     try {
       const r = await fetch(`/api/admin/offertes?${filter}`)
       const j = await r.json().catch(() => ({}))
-      setRijen(r.ok ? (j.offertes ?? []) : [])
-    } catch { setRijen([]) }
+      setMislukt(!r.ok)
+      if (r.ok) setRijen(j.offertes ?? [])
+    } catch { setMislukt(true) }
   }, [filter])
   useEffect(() => { void laad() }, [laad])
 
@@ -58,7 +61,7 @@ export function OffertesBij({ opdrachtId = null, clientId = null, klantNaam = nu
         </div>
         <Link href="/admin/offertes?tab=sjablonen" className="text-[11px] text-gray-500 hover:text-black underline">Sjablonen beheren</Link>
       </div>
-      {rijen === null ? <Loader2 className="h-4 w-4 animate-spin text-gray-400" /> : rijen.length > 0 && (
+      {rijen === null ? (mislukt ? <LaadFout klein opnieuw={laad} /> : <Loader2 className="h-4 w-4 animate-spin text-gray-400" />) : rijen.length > 0 && (
         <ul className="divide-y divide-gray-100 rounded-xl border border-gray-200">
           {rijen.slice(0, 6).map((o) => {
             const w = offerteWeergave(o)

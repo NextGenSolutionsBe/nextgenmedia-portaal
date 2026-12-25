@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Check, Gift, Loader2 } from 'lucide-react'
 import { KlantKiezer, type KlantOptie } from '@/components/admin/klant-kiezer'
+import { haalKlanten } from '@/lib/klanten-lijst'
 
 type Rij = { id: string; door_client_id: string | null; door_naam: string | null; door_klant: string | null; cadeau_taak_id: string | null; cadeau_op: string | null }
 
@@ -27,7 +28,7 @@ export function DoorverwezenDoor({ api, waarbij }: { api: string; waarbij: { opd
       const d = (j.doorverwijzing ?? null) as Rij | null
       setRij(d); setKlant(d?.door_client_id ?? ''); setNaam(d?.door_naam ?? '')
     }).catch(() => { if (!weg) setRij(null) })
-    fetch('/api/admin/clients-list', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : { clients: [] })).then((j) => { if (!weg) setKlanten(j.clients ?? []) }).catch(() => { if (!weg) setKlanten([]) })
+    void haalKlanten().then((k) => { if (!weg) setKlanten(k) })
     return () => { weg = true }
   }, [api, qs])
 

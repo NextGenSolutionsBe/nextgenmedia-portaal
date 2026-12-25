@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { Mail, Search, Loader2, X, RefreshCw, AlertTriangle } from 'lucide-react'
 import { MAIL_STATUS, mailStatusVan } from '@/lib/contracten/mailstatus'
 import { zoekVeld } from '@/lib/zoekveld'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 /**
  * Verzonden contractmails: per verzendpoging ontvanger, cc, onderwerp, datum,
@@ -31,6 +32,7 @@ export function MailStatusChip({ m }: { m: Rij }) {
 
 export function VerzondenMails({ contractId, compact }: { contractId?: string; compact?: boolean }) {
   const [mails, setMails] = useState<Rij[] | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [q, setQ] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const laad = useCallback(async (zoek = '') => {
@@ -38,8 +40,8 @@ export function VerzondenMails({ contractId, compact }: { contractId?: string; c
       const qs = new URLSearchParams(); if (contractId) qs.set('contract_id', contractId); if (zoek) qs.set('q', zoek)
       const r = await fetch(`/api/admin/contracts/mails?${qs}`, { cache: 'no-store' })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
-      setMails(j.mails)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMails([]) }
+      setMails(j.mails); setMislukt(false)
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
   }, [contractId])
   useEffect(() => { laad() }, [laad])
   useEffect(() => { if (contractId) return; const t = setTimeout(() => laad(q.trim()), 300); return () => clearTimeout(t) }, [q, contractId, laad])
@@ -54,8 +56,9 @@ export function VerzondenMails({ contractId, compact }: { contractId?: string; c
             <input {...zoekVeld()} className="w-full pl-9 pr-3 py-2 text-sm border border-gray-200 rounded-lg" placeholder="Zoek op klant, contract of ontvanger…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Zoeken in verzonden mails" />
           </div>
         )}
-        {!mails && <Loader2 className="h-4 w-4 animate-spin text-gray-400" />}
+        {!mails && !mislukt && <Loader2 className="h-4 w-4 animate-spin text-gray-400" />}
       </div>
+      {!mails && mislukt && <LaadFout klein opnieuw={() => laad(q.trim())} />}
       {mails && mails.length === 0 && <p className="text-sm text-gray-400">{contractId ? 'Er werd voor dit contract nog geen mail vanuit de app verstuurd (of er zijn geen mailgegevens bewaard).' : 'Geen verzonden contractmails gevonden.'}</p>}
       {mails && mails.length > 0 && (
         <ul className={`divide-y divide-gray-100 ${compact ? '' : 'card-base p-0'} rounded-xl border border-gray-100`}>

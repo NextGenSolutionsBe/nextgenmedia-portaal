@@ -7,6 +7,7 @@ import { SendMailButton } from '@/components/admin/send-mail-button'
 import { readJson, fileTooBig, MAX_UPLOAD_MB } from '@/lib/upload'
 import { toast } from 'sonner'
 import { Bevestig } from '@/app/admin/instellingen/ui'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Task = {
   id: string; title: string; description: string | null; deadline: string | null
@@ -30,6 +31,7 @@ const STATUS_OPTS = ['open', 'in_progress', 'done', 'cancelled']
 export function ClientTasks({ clientId }: { clientId: string }) {
   const [tasks, setTasks] = useState<Task[]>([])
   const [loading, setLoading] = useState(true)
+  const [mislukt, setMislukt] = useState(false)
   const [dialog, setDialog] = useState<{ task: Task | null } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [teVerwijderen, setTeVerwijderen] = useState<Task | null>(null)
@@ -39,8 +41,9 @@ export function ClientTasks({ clientId }: { clientId: string }) {
     try {
       const res = await fetch(`/api/admin/tasks?client_id=${clientId}`)
       const j = await res.json()
+      setMislukt(!res.ok)
       if (res.ok) setTasks((j.tasks ?? []) as Task[])
-    } catch { /* stil */ } finally { setLoading(false) }
+    } catch { setMislukt(true) } finally { setLoading(false) }
   }, [clientId])
 
   useEffect(() => { load() }, [load])
@@ -78,7 +81,7 @@ export function ClientTasks({ clientId }: { clientId: string }) {
 
       {loading ? (
         <div className="py-4 text-center text-gray-400"><Loader2 className="h-4 w-4 animate-spin mx-auto" /></div>
-      ) : tasks.length === 0 ? (
+      ) : mislukt && tasks.length === 0 ? <LaadFout klein opnieuw={load} /> : tasks.length === 0 ? (
         <p className="text-sm text-gray-400">Nog geen taken.</p>
       ) : (
         <div className="space-y-2">

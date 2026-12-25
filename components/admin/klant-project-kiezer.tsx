@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from 'react'
 import { KlantKiezer, type KlantOptie } from '@/components/admin/klant-kiezer'
+import { haalKlanten } from '@/lib/klanten-lijst'
 
 let klantenGeheugen: Promise<KlantOptie[]> | null = null
-const laadKlanten = () => (klantenGeheugen ??= fetch('/api/admin/clients-list').then((r) => r.json()).then((j) => (j.clients ?? []) as KlantOptie[]).catch(() => []))
+// Een lege lijst (niet gelukt) wordt niet onthouden: de volgende keer opnieuw.
+const laadKlanten = () => (klantenGeheugen ??= haalKlanten().then((k) => { if (!k.length) klantenGeheugen = null; return k }))
 
 /**
  * Optioneel een klant en een project kiezen (verbeterplan fase 7, punt 80),

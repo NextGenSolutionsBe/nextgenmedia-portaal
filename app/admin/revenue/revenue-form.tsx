@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { Plus, X, Loader2, Repeat2, ArrowUpRight } from 'lucide-react'
 import { SERVICE_LABELS, SERVICE_SLUGS } from '@/lib/utils'
+import { haalKlanten } from '@/lib/klanten-lijst'
 
 interface Client { id: string; company_name: string }
 
@@ -62,9 +63,7 @@ export function RevenueForm() {
 
   useEffect(() => {
     if (open && clients.length === 0) {
-      fetch('/api/admin/clients-list')
-        .then(r => r.json())
-        .then(j => setClients(j.clients ?? []))
+      void haalKlanten().then(setClients)
     }
   }, [open, clients.length])
 

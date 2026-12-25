@@ -68,7 +68,7 @@ export function BevestigBlok({ token, stand, bevestigdOp, kan, team, agenda, goo
             <p className="text-sm text-gray-600 rounded-xl bg-gray-50 px-3 py-2">Je bekijkt dit als team. Enkel de ontvanger kan de shoot bevestigen.</p>
           ) : (
             <button type="button" onClick={() => void bevestig()} disabled={bezig} className="btn-primary text-base px-5 py-2.5">
-              {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}Shoot bevestigen
+              {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}<span>Shoot bevestigen</span>
             </button>
           )}
           {fout && <p className="text-sm text-red-700" role="alert">{fout}</p>}

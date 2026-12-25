@@ -142,7 +142,7 @@ export function SignatureForm({
   // ── Success state ────────────────────────────────────────────────────────
   if (done) {
     return (
-      <div className="card-base text-center py-12 space-y-4">
+      <div key="klaar" className="card-base text-center py-12 space-y-4">
         <div className="h-16 w-16 bg-green-100 rounded-full flex items-center justify-center mx-auto">
           <CheckCircle2 className="h-8 w-8 text-green-600" />
         </div>
@@ -363,12 +363,12 @@ export function SignatureForm({
         {loading ? (
           <>
             <Loader2 className="h-4 w-4 animate-spin" />
-            Verwerken...
+            <span>Verwerken...</span>
           </>
         ) : (
           <>
             <CheckCircle2 className="h-5 w-5" />
-            Contract ondertekenen
+            <span>Contract ondertekenen</span>
           </>
         )}
       </button>

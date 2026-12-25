@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { CalendarDays, Check, ChevronRight, Clock, Loader2, X } from 'lucide-react'
 import { deadlineTekst, duur, type WoStatus } from '@/lib/werkopdrachten/model'
 import { Balk, StatusLabel, maakApi } from '@/components/werkopdrachten/gedeeld'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 const API = maakApi('/api/team/werkopdrachten')
 
@@ -17,12 +18,13 @@ type Opdracht = {
 /** Mijn opdrachten: nieuw (accepteren of weigeren), lopend en afgewerkt. */
 export function MijnOpdrachten() {
   const [lijst, setLijst] = useState<Opdracht[] | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [weiger, setWeiger] = useState<Opdracht | null>(null)
   const [reden, setReden] = useState('')
   const [bezig, setBezig] = useState<string | null>(null)
 
   const laad = useCallback(async () => {
-    try { setLijst((await API.get<{ opdrachten: Opdracht[] }>()).opdrachten) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setLijst([]) }
+    try { setLijst((await API.get<{ opdrachten: Opdracht[] }>()).opdrachten); setMislukt(false) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
   }, [])
   useEffect(() => { void laad() }, [laad])
 
@@ -36,6 +38,7 @@ export function MijnOpdrachten() {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
   }
 
+  if (!lijst && mislukt) return <LaadFout opnieuw={laad} />
   if (!lijst) return <div className="flex justify-center py-12"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
   const nieuw = lijst.filter((o) => o.mijnStatus === 'aangeboden' && ['aangeboden', 'bezig', 'geweigerd'].includes(o.status))
   const lopend = lijst.filter((o) => o.mijnStatus === 'geaccepteerd' && (o.status === 'bezig' || o.status === 'opgeleverd'))

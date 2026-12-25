@@ -135,7 +135,7 @@ export function BoekClient() {
           </dl>
           <div className="flex gap-2 justify-end">
             <button type="button" disabled={bezig} onClick={() => setStap('gegevens')} className="btn-secondary"><ArrowLeft className="h-4 w-4" />Terug</button>
-            <button type="button" disabled={bezig} onClick={boek} className="btn-primary">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Bevestig je boeking</button>
+            <button type="button" disabled={bezig} onClick={boek} className="btn-primary">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}<span>Bevestig je boeking</span></button>
           </div>
         </section>
       )}

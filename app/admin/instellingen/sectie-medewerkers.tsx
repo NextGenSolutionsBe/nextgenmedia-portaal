@@ -12,6 +12,7 @@ import { LoginSettingsCard } from '@/app/admin/werknemers/login-settings-card'
 import { Kop, Badge, Bevestig, Dialoog, INP, Laden, datumTijd, Veld } from './ui'
 import { NieuwAccount, OnboardingVenster, OffboardingVenster, Rolsjablonen, BedrijfKeuze, useSjablonen } from './medewerkers-fase4'
 import { bedrijvenLabel, sjabloonToepassen, type Bedrijf } from '@/lib/team/rollen'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 const moduleLabel = (k: string) => ADMIN_MODULES.find((m) => m.key === k)?.label ?? k
 const API = '/api/admin/instellingen/medewerkers'
@@ -31,6 +32,7 @@ export function SectieMedewerkers({ isAdmin }: { isAdmin: boolean }) {
   // ?nieuw=1 opent meteen Nieuwe medewerker (bv. vanuit de melding "Tijd om aan te werven").
   useEffect(() => { try { if (new URLSearchParams(window.location.search).get('nieuw') === '1') setNieuw(true) } catch { /* geen venster */ } }, [])
   const [bewerk, setBewerk] = useState<Medewerker | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [vraag, setVraag] = useState<Vraag | null>(null)
   const [bezig, setBezig] = useState(false)
   const [bevestigTekst, setBevestigTekst] = useState('')
@@ -42,8 +44,8 @@ export function SectieMedewerkers({ isAdmin }: { isAdmin: boolean }) {
     try {
       const r = await fetch(API, { cache: 'no-store' })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
-      setRijen(j.medewerkers ?? []); setIk(j.ik ?? null); setOnboarding(j.onboarding ?? {})
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setRijen([]) }
+      setRijen(j.medewerkers ?? []); setIk(j.ik ?? null); setOnboarding(j.onboarding ?? {}); setMislukt(false)
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
   }, [])
   useEffect(() => { laad() }, [laad])
 
@@ -67,7 +69,7 @@ export function SectieMedewerkers({ isAdmin }: { isAdmin: boolean }) {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
 
-  if (!rijen) return <Laden />
+  if (!rijen) return mislukt ? <LaadFout opnieuw={laad} /> : <Laden />
   const zichtbaar = rijen.filter((m) => toonArchief || !m.gearchiveerd)
   const actieveHoofd = rijen.filter((m) => m.isAdmin && m.actief).length
   const archief = rijen.filter((m) => m.gearchiveerd).length

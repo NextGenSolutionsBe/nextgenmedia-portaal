@@ -7,6 +7,7 @@ import { MailComposer } from '@/components/admin/mail-composer'
 import { GoedkeuringAanvragen } from '@/components/admin/goedkeuring-aanvragen'
 import { naControleJson } from '@/components/admin/ter-controle'
 import { dagenTot, maandLabel, maandenTekst, vandaagBrussel, type Tellingen } from '@/lib/content/deadline-model'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Rij = {
   id: string; client_id: string; maanden: string[]; deadline: string; status: 'open' | 'afgerond'; notitie: string | null
@@ -46,6 +47,7 @@ export function GoedkeuringDeadlines({ clientId, onKiesKlant, vernieuw = 0, clie
 }) {
   const [tab, setTab] = useState<'alle' | 'klant'>('alle')
   const [rijen, setRijen] = useState<Rij[] | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [nieuw, setNieuw] = useState(false)
   const [bewerk, setBewerk] = useState<Rij | null>(null)
   const [keurt, setKeurt] = useState<string | null>(null)
@@ -56,8 +58,8 @@ export function GoedkeuringDeadlines({ clientId, onKiesKlant, vernieuw = 0, clie
       const q = tab === 'klant' && clientId ? `?client_id=${clientId}` : ''
       const r = await fetch(`/api/admin/social-content/deadlines${q}`, { cache: 'no-store' })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
-      setRijen(j.deadlines ?? [])
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setRijen([]) }
+      setRijen(j.deadlines ?? []); setMislukt(false)
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
   }, [tab, clientId])
   useEffect(() => { laad() }, [laad, vernieuw])
   useEffect(() => { if (!clientId && tab === 'klant') setTab('alle') }, [clientId, tab])
@@ -114,7 +116,7 @@ export function GoedkeuringDeadlines({ clientId, onKiesKlant, vernieuw = 0, clie
         <DeadlineFormulier clientId={bewerk?.client_id ?? clientId} rij={bewerk} onSluit={() => { setNieuw(false); setBewerk(null) }} onKlaar={() => { setNieuw(false); setBewerk(null); laad() }} />
       )}
 
-      {rijen === null ? <div className="py-6 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
+      {rijen === null ? (mislukt ? <LaadFout klein opnieuw={laad} /> : <div className="py-6 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>)
         : zichtbaar.length === 0 ? <p className="text-sm text-gray-400 py-2">{tab === 'klant' ? 'Nog geen deadlines voor deze klant.' : 'Geen open deadlines.'}</p>
         : (
           <ul className="divide-y divide-gray-100">

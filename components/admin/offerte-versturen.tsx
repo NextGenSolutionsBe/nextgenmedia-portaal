@@ -9,6 +9,7 @@ import { KlantKiezer, useDocKlant, type KlantOptie } from '@/components/admin/kl
 import { PipelineKeuze, pipelineKlaar, pipelineVelden, type PipelineWaarde } from '@/components/admin/pipeline-keuze'
 import { MERK_STIJL, type MailMerk } from '@/lib/merk-mail'
 import { GELDIG_DAGEN, MAX_PDF, type Sjabloon, type Offerte } from '@/lib/offertes'
+import { haalKlanten } from '@/lib/klanten-lijst'
 
 type Props = {
   clientId?: string | null
@@ -64,7 +65,7 @@ function OfferteVenster({ clientId, opdrachtId, klantNaam, merkStandaard, onSlui
 
   useEffect(() => {
     if (clientId) return
-    fetch('/api/admin/clients-list', { cache: 'no-store' }).then((r) => r.json()).then((j) => setKlanten((j.clients ?? []) as KlantOptie[])).catch(() => setKlanten([]))
+    void haalKlanten().then(setKlanten)
   }, [clientId])
 
   useEffect(() => {

@@ -19,6 +19,7 @@ import { zoekVeld } from '@/lib/zoekveld'
 import type { OpleveringVolledig } from '@/lib/opleveringen-server'
 import { BrandingKoppelen, BrandingTraject, ExtraRondeKnop } from '@/components/admin/branding-traject'
 import { naControle } from '@/components/admin/ter-controle'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Klant = { id: string; company_name: string; contact_name?: string | null; email?: string | null }
 type Opdracht = { id: string; titel: string; client_id: string | null; status: string }
@@ -60,12 +61,13 @@ export function OpleveringenAdmin({ magToevoegen, magAanpassen, magVerwijderen, 
   const [archief, setArchief] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
   const [nieuw, setNieuw] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
 
   const laad = useCallback(async () => {
     try {
       const j = await api<{ opleveringen: OpleveringVolledig[]; klanten: Klant[]; opdrachten: Opdracht[]; hint?: string }>(`/api/admin/opleveringen${archief ? '?archief=1' : ''}`)
-      setLijst(j.opleveringen); setKlanten(j.klanten); setOpdrachten(j.opdrachten); setHint(j.hint ?? null)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setLijst([]) }
+      setLijst(j.opleveringen); setKlanten(j.klanten); setOpdrachten(j.opdrachten); setHint(j.hint ?? null); setMislukt(false)
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
   }, [archief])
   useEffect(() => { void laad() }, [laad])
   useEffect(() => {
@@ -138,7 +140,7 @@ export function OpleveringenAdmin({ magToevoegen, magAanpassen, magVerwijderen, 
         )
       })()}
 
-      {lijst === null ? <div className="card-base flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+      {lijst === null ? (mislukt ? <LaadFout opnieuw={laad} /> : <div className="card-base flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>)
         : zichtbaar.length === 0 ? (
           <div className="card-base text-center py-12 text-sm text-gray-500">
             <PackageCheck className="h-8 w-8 mx-auto text-gray-300 mb-2" />

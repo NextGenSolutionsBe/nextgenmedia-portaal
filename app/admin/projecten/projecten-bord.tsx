@@ -22,6 +22,7 @@ import { TijdBlok, RendabiliteitOverzicht } from './tijd-blok'
 import { duurTekst, isFacturatieSoort, type FacturatieSoort } from '@/lib/uitvoering/tijd'
 import { UrenExcel } from '@/components/admin/uren-excel'
 import { DatumInvoer } from '@/components/ui/datum-invoer'
+import { haalKlanten } from '@/lib/klanten-lijst'
 
 /**
  * Projecten (30 nov 2026): het werk na de Pipeline, per bedrijf. Bovenaan "Alles"
@@ -419,7 +420,7 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
         <div>
           <span className="block text-xs font-medium text-gray-600 mb-1">Deadline</span>
           <div className="flex items-center gap-2">
-            <DatumInvoer className="input-base text-sm" waarde={k.deadline ?? ''} leegMag disabled={bezig} onKies={(v) => wijzig({ deadline: v || null })} />
+            <DatumInvoer className="input-base text-sm" waarde={k.deadline ?? ''} leegMag onKies={(v) => wijzig({ deadline: v || null })} />
             {k.deadline && <button type="button" onClick={() => wijzig({ deadline: null })} className="h-9 w-9 shrink-0 rounded-lg flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-900" aria-label="Deadline weghalen"><X className="h-4 w-4" /></button>}
           </div>
           {k.deadline && <p className="mt-1"><DeadlineChip deadline={k.deadline} /></p>}
@@ -587,7 +588,7 @@ function NieuwProjectVenster({ bedrijf, soorten, team, ik, standaardSoort, zaakv
   const [deadline, setDeadline] = useState('')
   const [omschrijving, setOmschrijving] = useState('')
   const [bezig, setBezig] = useState(false)
-  useEffect(() => { fetch('/api/admin/clients-list').then((r) => r.json()).then((j) => setKlanten(j.clients ?? [])).catch(() => setKlanten([])) }, [])
+  useEffect(() => { void haalKlanten().then(setKlanten) }, [])
   // ik = de voornaam, het team = volledige namen: niet twee keer dezelfde persoon in de keuze (3 dec 2026).
   const kandidaten = [...new Set([...team, ...(ik && !team.some((t) => t === ik || t.split(' ')[0] === ik) ? [ik] : [])])]
 
