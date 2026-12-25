@@ -62,7 +62,7 @@ export async function GET() {
       actor.isAdmin ? extra(() => fiscaalMeldingen(admin)) : [],
     ])
     const KIND_MODULE: Record<string, string> = {
-      invoice: 'invoices', contract: 'contracts', blog: 'blogs', website: 'content', client: 'clients', formulier: 'formulieren', personeel: 'personeel', content: 'content', meeting: 'meetings', aanvraag: 'aanvragen', offerte: 'offertes', oplevering: 'opleveringen', shoot: 'shoots', project: 'opdrachten', ngs: 'nextgensolutions', werkopdracht: 'werkopdrachten',
+      invoice: 'invoices', contract: 'contracts', blog: 'blogs', website: 'content', client: 'clients', formulier: 'formulieren', personeel: 'personeel', content: 'content', meeting: 'meetings', aanvraag: 'aanvragen', offerte: 'offertes', oplevering: 'opleveringen', shoot: 'shoots', project: 'opdrachten', ngs: 'nextgensolutions', werkopdracht: 'werkopdrachten', event: 'events', sales: 'sales',
     }
     const gefilterd = all.filter((n) => {
       if (vast) {
@@ -73,7 +73,8 @@ export async function GET() {
       if (mod === 'personeel') return actor.isAdmin // Personeel = enkel hoofdbeheerders
       if (n.kind === 'opslag') return actor.isAdmin  // opslag = instellingen
       if (n.kind === 'leadbron') return actor.isAdmin // een blad met leads koppelen = zaakvoerders
-      return !mod || actorCanSee(actor, mod)
+      // Een soort zonder module: enkel zaakvoerders, nooit zomaar iedereen.
+      return mod ? actorCanSee(actor, mod) : actor.isAdmin
     })
     // Zelfde volgorde als vroeger: de persoonlijke meldingen bovenaan.
     const notifications = [...aanwerven, ...taken, ...fiscaal, ...deadlines, ...medewerkers, ...algemeen, ...vestingRegels, ...uitgaven, ...regels, ...vesting, ...gefilterd]

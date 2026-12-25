@@ -56,7 +56,7 @@ const vanVoorraad = (id: string) => { const p = voorladen(id); voorraad.delete(i
 const voorlopigeDetail = (i: Item): Detail => ({ item: i, subtaken: [], ouder: null, gemaakt_door: null, gemaakt_op: '', bijlagen: [], docs: [], voorlopig: true })
 
 /** Velden die de app zelf bijhoudt (bv. bij welke lead een terugbeltaak hoort): niet tonen bij Velden. */
-const INTERNE_VELDEN = new Set(['bellijst', 'fiscaal'])
+const INTERNE_VELDEN = new Set(['bellijst', 'fiscaal', 'herhaal_dag'])
 
 /** De fiscale taak achter een taak in de space Boekhouding & Fiscaal. */
 function fiscaleTaak(velden: Item['velden']): string | null {
@@ -273,7 +273,7 @@ function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, he
         {i.soort !== 'meeting' && i.bron === 'ag' && <>
           <Kop icoon={<Repeat className="h-3.5 w-3.5" />}>Herhalen</Kop>
           <HerhaalKeuze waarde={i.herhaling ?? null} disabled={!mag} onKies={(h) => bewaar({ herhaling: h })}
-            uitleg={i.herhaling ? `Vink je ze af, dan staat ze er opnieuw op ${langeDag(volgendeKeer(itemDatum(i), i.herhaling, vandaag()))}.` : null} />
+            uitleg={i.herhaling ? `Vink je ze af, dan staat ze er opnieuw op ${langeDag(volgendeKeer(itemDatum(i), i.herhaling, vandaag(), i.velden))}.` : null} />
         </>}
 
         <Kop icoon={<Building2 className="h-3.5 w-3.5" />}>Klant</Kop>

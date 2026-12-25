@@ -5,7 +5,7 @@ import { simpleParser } from 'mailparser'
 import { mailboxen, veiligeFout, mapPaden, type Mailbox } from '@/lib/mail-opvolging/mailboxen'
 import { normEmail, nieuwDeel } from '@/lib/mail-opvolging/regels'
 import { leesKoppen, massamail } from '@/lib/mail-opvolging/projecten'
-import { leesIcs, vergaderLink, kuisBeschrijving, type IcsEvent } from '@/lib/agenda/ics'
+import { leesIcs, reeksSleutel, vergaderLink, kuisBeschrijving, type IcsEvent } from '@/lib/agenda/ics'
 import { zoneNaarIso } from '@/lib/meetings/model'
 
 type Admin = SupabaseClient
@@ -102,8 +102,13 @@ async function bewaar(admin: Admin, mb: string, mail: { message_id: string; van:
 
   // Dezelfde meeting al eerder gezien (zelfde UID)?
   let vervangt: string | null = null
-  if (ev.uid) {
-    const { data: vorige } = await admin.from('ag_mail_voorstellen').select('id, status, item_id, start_op, eind_op, geannuleerd').eq('ics_uid', ev.uid).order('ontvangen_op', { ascending: false }).limit(1)
+  let uid = ev.uid
+  if (uid && ev.herhaling_van) {
+    const { data: eerder } = await admin.from('ag_mail_voorstellen').select('start_op').eq('ics_uid', uid).order('ontvangen_op', { ascending: false }).limit(20)
+    uid = reeksSleutel(ev, ((eerder ?? []) as { start_op: string | null }[]).map((r) => r.start_op))
+  }
+  if (uid) {
+    const { data: vorige } = await admin.from('ag_mail_voorstellen').select('id, status, item_id, start_op, eind_op, geannuleerd').eq('ics_uid', uid).order('ontvangen_op', { ascending: false }).limit(1)
     const v = (vorige ?? [])[0] as { id: string; status: string; item_id: string | null; start_op: string | null; eind_op: string | null; geannuleerd: boolean } | undefined
     if (v) {
       const ms = (x: string | null) => (x ? Date.parse(x) : null)
@@ -125,7 +130,7 @@ async function bewaar(admin: Admin, mb: string, mail: { message_id: string; van:
     mailbox: mb, message_id: mail.message_id, van: mail.van, van_naam: mail.vanNaam, onderwerp: mail.onderwerp, ontvangen_op: mail.ontvangen,
     titel: ev.titel, start_op: ev.start_op, eind_op: ev.eind_op, locatie: ev.locatie, meet_url: ev.meet_url, platform: ev.platform,
     deelnemers: ev.deelnemers, organisator: ev.organisator, beschrijving: ev.beschrijving, bron: ev.bron, status: 'voorstel',
-    ics_uid: ev.uid, geannuleerd: ev.geannuleerd, vervangt_item_id: vervangt,
+    ics_uid: uid, geannuleerd: ev.geannuleerd, vervangt_item_id: vervangt,
   })
   return !error
 }
@@ -194,8 +199,10 @@ async function scanMailbox(admin: Admin, mb: Mailbox, ctx: Context, tot: number,
                 ]
                 // Een agendabestand als deel van de mail zelf (niet als bijlage) staat in de bron.
                 if (!delen.length) { const bron = msg.source.toString('utf8'); const i = bron.indexOf('BEGIN:VCALENDAR'); if (i >= 0) delen.push(bron.slice(i, bron.indexOf('END:VCALENDAR', i) + 13)) }
-                for (const d of delen) events.push(...leesIcs(d))
-                events = events.slice(0, 3)
+                // Een onleesbaar agendabestand slaan we over: anders blijft het lezen voorgoed bij deze mail steken.
+                for (const d of delen) { try { events.push(...leesIcs(d)) } catch { /* overslaan */ } }
+                // De reeks zelf eerst, dan pas de aparte keren (per mail komt er hoogstens één nieuw voorstel bij).
+                events = [...events.filter((e) => !e.herhaling_van), ...events.filter((e) => e.herhaling_van)].slice(0, 3)
               }
               if (events.length) {
                 for (const ev of events) {
@@ -217,7 +224,7 @@ async function scanMailbox(admin: Admin, mb: Mailbox, ctx: Context, tot: number,
                     const deelnemers = [...(p.to ? (Array.isArray(p.to) ? p.to : [p.to]) : []), ...(p.cc ? (Array.isArray(p.cc) ? p.cc : [p.cc]) : [])]
                       .flatMap((a) => a.value).map((v) => ({ naam: v.name || null, email: (v.address ?? '').toLowerCase() })).filter((v) => /@/.test(v.email)).slice(0, 50)
                     if (await bewaar(admin, mb.gebruiker, k, {
-                      uid: null, titel: moment.titel, start_op: moment.start_op, eind_op: moment.eind_op, heel_dag: false, locatie: null,
+                      uid: null, herhaling_van: null, titel: moment.titel, start_op: moment.start_op, eind_op: moment.eind_op, heel_dag: false, locatie: null,
                       beschrijving: kuisBeschrijving(nieuwDeel(tekst, 3000)).slice(0, 4000) || null, meet_url: link.url, platform: link.platform,
                       organisator: { naam: k.vanNaam, email: k.van }, deelnemers, geannuleerd: false, bron: 'ai',
                     }, ctx)) uit.voorstellen++

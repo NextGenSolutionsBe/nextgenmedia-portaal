@@ -5,6 +5,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import type { Actie } from '@/lib/instellingen/model'
 import { controleerItem, isUuid, isKleur, vandaag, enkelBedrijfPerKlant, type Item } from '@/lib/agenda/model'
+import { rateLimit } from '@/lib/rate-limit'
 import { inspreekPrompt, leesInspreekVoorstel, type InspreekContext } from '@/lib/agenda/inspreken'
 import { mijnDeadlines } from '@/lib/agenda/deadlines-server'
 import { metReistijd, berekenReistijden } from '@/lib/agenda/reistijd-server'
@@ -1109,6 +1110,7 @@ async function inspreekLees(c: Ctx, b: Record<string, unknown>) {
   if (zin.length < 3) throw new Error('Spreek of typ eerst wat er moet gebeuren.')
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error('Het lezen van de tekst is niet beschikbaar. Vul het formulier zelf in.')
+  if (!(await rateLimit(`inspreken:${k.userId}`, { limit: 30, windowSec: 60 })).allowed) throw new Error('Even te veel na elkaar. Wacht een minuutje of vul het formulier zelf in.')
   const z = await laadZicht(admin, k)
   const personen = await laadPersonen(admin)
   const mapPer = new Map(z.mappen.map((m) => [m.id, m]))

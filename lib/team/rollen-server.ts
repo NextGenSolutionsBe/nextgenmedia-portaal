@@ -108,14 +108,10 @@ export async function offboardingVan(admin: Admin, staffId: string): Promise<Off
 }
 
 async function openTakenVan(admin: Admin, persoonId: string): Promise<{ id: string; titel: string }[]> {
-  const { data: t } = await admin.from('ag_toegewezen').select('item_id').eq('persoon_id', persoonId).limit(2000)
-  const ids = ((t ?? []) as { item_id: string }[]).map((x) => x.item_id)
-  const uit: { id: string; titel: string }[] = []
-  for (let i = 0; i < ids.length; i += 200) {
-    const { data } = await admin.from('ag_items').select('id, titel').in('id', ids.slice(i, i + 200)).eq('status', 'open').is('verwijderd_op', null)
-    uit.push(...((data ?? []) as { id: string; titel: string }[]))
-  }
-  return uit
+  // Eén vraag met een join: wie meer dan 1000 toewijzingen heeft, verloor anders open taken.
+  const { data } = await admin.from('ag_items').select('id, titel, ag_toegewezen!inner(persoon_id)').eq('ag_toegewezen.persoon_id', persoonId)
+    .eq('status', 'open').is('verwijderd_op', null).order('id').limit(1000)
+  return ((data ?? []) as unknown as { id: string; titel: string }[]).map(({ id, titel }) => ({ id, titel }))
 }
 
 /**
