@@ -39,13 +39,15 @@ export function ClientCms({ clientId }: { clientId: string }) {
 
   const base = `/api/admin/clients/${clientId}/framer`
 
-  const load = useCallback(async () => {
-    setLoading(true)
+  /** `formulier` false = enkel de stand en de collecties verversen: wat je aan het invullen was, blijft staan. */
+  const load = useCallback(async (formulier = true) => {
+    if (formulier) setLoading(true)
     try {
       const res = await fetch(base)
       const j = await res.json()
       if (res.ok) {
         setStatus(j)
+        if (!formulier) return
         setPlatform(j.platform ?? '')
         setAdminUrl(j.adminUrl ?? '')
         setProjectUrl(j.projectUrl ?? '')
@@ -65,7 +67,7 @@ export function ClientCms({ clientId }: { clientId: string }) {
     try {
       const body: Record<string, unknown> = {
         platform, adminUrl,
-        maintenance: { included: maintIncluded, startDate: maintStart, months: maintMonths, pakket: maintPakket || null, database: maintDb },
+        maintenance: { included: maintIncluded, startDate: maintStart, months: maintMonths || 12, pakket: maintPakket || null, database: maintDb },
       }
       if (platform === 'framer') {
         body.projectUrl = projectUrl
@@ -88,7 +90,7 @@ export function ClientCms({ clientId }: { clientId: string }) {
       const res = await fetch(`${base}/analyze`, { method: 'POST' })
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
       toast.success(`${j.summary.collections} collectie(s), ${j.summary.items} item(s) opgehaald.`)
-      await load()
+      await load(false)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Ophalen mislukt') } finally { setFetching(false) }
   }
 
@@ -99,14 +101,22 @@ export function ClientCms({ clientId }: { clientId: string }) {
         body: JSON.stringify({ framerCollectionId: col.framer_collection_id, clientEditable: !col.client_editable }),
       })
       if (!res.ok) throw new Error((await res.json()).error)
-      await load()
+      await load(false)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Fout') }
   }
 
   if (loading) return <div id="website" className="card-base scroll-mt-6"><div className="py-4 text-center text-gray-400"><Loader2 className="h-4 w-4 animate-spin mx-auto" /></div></div>
 
+  // Niets gelezen = geen leeg formulier: bewaren zou anders het platform en het onderhoud van de klant wissen.
+  if (!status) return (
+    <div id="website" className="card-base scroll-mt-6 flex items-center justify-between gap-3 flex-wrap">
+      <p className="text-sm text-gray-500">De website van deze klant kon niet geladen worden.</p>
+      <button type="button" onClick={() => load()} className="btn-secondary text-sm"><RefreshCw className="h-4 w-4" />Opnieuw proberen</button>
+    </div>
+  )
+
   const inp = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-900/15'
-  const ms = status?.maintenance?.status
+  const ms = status.maintenance?.status
 
   return (
     <div id="website" className="card-base space-y-4 scroll-mt-6">
@@ -171,7 +181,7 @@ export function ClientCms({ clientId }: { clientId: string }) {
             </div>
             <div>
               <label className="block text-[11px] text-gray-500 mb-1">Looptijd (maanden)</label>
-              <input className={inp} type="number" min={1} value={maintMonths} onChange={(e) => setMaintMonths(Number(e.target.value) || 12)} />
+              <input className={inp} type="number" min={1} value={maintMonths || ''} onChange={(e) => setMaintMonths(Number(e.target.value) || 0)} />
             </div>
           </div>
         )}

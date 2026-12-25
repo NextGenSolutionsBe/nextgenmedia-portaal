@@ -244,7 +244,8 @@ export async function wijzigProject(admin: Admin, idIn: unknown, b: Record<strin
   if (typeof b.titel === 'string' && b.titel.trim()) patch.titel = b.titel.trim().slice(0, 160)
   if (typeof b.verantwoordelijke === 'string') patch.verantwoordelijke = b.verantwoordelijke.trim().slice(0, 80) || null
   if ('briefing' in b) {
-    const nieuw = netteBriefing(b.briefing)
+    // Enkel de velden die meekomen: wat een collega intussen in een ander veld schreef, blijft staan.
+    const nieuw = netteBriefing({ ...p.briefing, ...(b.briefing && typeof b.briefing === 'object' ? b.briefing : {}) })
     patch.briefing = nieuw
     // Een bevestigde briefing die inhoudelijk verandert, moet opnieuw bevestigd worden.
     if (p.briefing_bevestigd_op && JSON.stringify(nieuw) !== JSON.stringify(p.briefing)) { patch.briefing_bevestigd_op = null; patch.briefing_bevestigd_door = null }
