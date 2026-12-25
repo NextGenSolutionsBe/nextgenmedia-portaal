@@ -1,6 +1,6 @@
 import 'server-only'
 import { FOUNDER_EMAILS } from '@/lib/founders'
-import { leesInstellingen } from '@/lib/instellingen/laden'
+import { leesInstellingen, leesInstellingenStrikt } from '@/lib/instellingen/laden'
 import { aankoopGoedkeurders, aankoopNodigGoedkeuring, goedkeurderVan } from '@/lib/werking/medewerkers'
 import { stopBijLeesfout } from '@/lib/leesfout'
 
@@ -19,7 +19,7 @@ export type AankoopRegels = { drempel: number; isZaakvoerder: boolean; goedkeurd
 
 /**
  * Lukt een lezing niet, dan gelden de zaakvoerders: goed genoeg om te tonen. Wie iets bewaart, beslist of een taak
- * maakt, vraagt `streng`: dan is dat een fout, zodat een aankoop nooit bij de verkeerde persoon terechtkomt.
+ * maakt, vraagt `streng`: dan is dat een fout, zodat een aankoop nooit bij de verkeerde persoon terechtkomt of aan de drempel voorbijgaat.
  */
 export async function aankoopRegels(admin: Admin, aanvrager: { userId: string | null; email: string | null }, opties: { streng?: boolean } = {}): Promise<AankoopRegels> {
   let email = (aanvrager.email ?? '').toLowerCase()
@@ -32,11 +32,12 @@ export async function aankoopRegels(admin: Admin, aanvrager: { userId: string | 
     } catch (e) { if (opties.streng) throw e; return null }
   }
   const [inst, rol, dossier] = await Promise.all([
-    leesInstellingen(),
+    opties.streng ? leesInstellingenStrikt() : leesInstellingen(),
     aanvrager.userId ? admin.from('user_roles').select('role').eq('user_id', aanvrager.userId).eq('role', 'admin').maybeSingle() : Promise.resolve({ data: null }),
     aanvrager.userId ? admin.from('personeel').select('een_op_een_door, verlof_goedkeurder').eq('auth_user_id', aanvrager.userId).maybeSingle() : Promise.resolve({ data: null }),
   ])
   if (opties.streng) stopBijLeesfout(rol, dossier)
+  if (!inst) throw new Error('De drempel voor aankopen kon niet gelezen worden. Probeer het opnieuw.')
   const isZaakvoerder = FOUNDER_EMAILS.some((e) => e.toLowerCase() === email) || !!(rol as { data: unknown }).data
   // Vroeg een zaakvoerder iets aan met een ander adres dan nu, dan telt zijn huidige: hij keurt nooit zichzelf goed.
   if (isZaakvoerder && aanvrager.userId && !FOUNDER_EMAILS.some((e) => e.toLowerCase() === email)) {

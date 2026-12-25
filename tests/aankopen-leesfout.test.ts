@@ -15,21 +15,29 @@ const mail = (n: string) => [n, 'voorbeeld.test'].join('@')
 const ik = { id: 'u-vennoot', email: mail('vennoot') }
 const M = Module as unknown as { _load: (req: string, parent: unknown, isMain: boolean) => unknown }
 const origineel = M._load
+let bovenDrempel = true, echteRegels = false
 M._load = function (req: string, parent: unknown, isMain: boolean) {
   if (req === 'server-only') return {}
   if (req === 'next/cache') return { revalidatePath: () => {} }
   if (req === '@/lib/audit') return { logAudit: async () => {}, requestMeta: () => ({}) }
   if (req === '@/lib/founders') return { FOUNDERS: ['een', 'twee'].map((n) => ({ email: mail(n), name: n })), FOUNDER_EMAILS: [], founderName: String }
   if (req === '@/lib/supabase/server') return { createAdminSupabaseClient: () => admin, requireAdmin: async () => ik, requireStaff: async () => ik, getSessionUser: async () => ik, getUserRole: async () => 'admin', getStaffRow: async () => null }
-  if (req === '@/lib/aankopen/goedkeuring-server') return { aankoopRegels: async () => ({ goedkeurders: [ik.email] }), nodigGoedkeuring: () => true }
+  if (req === '@/lib/aankopen/goedkeuring-server') return {
+    aankoopRegels: async (...a: Parameters<typeof goedkeuring.aankoopRegels>) => (echteRegels ? goedkeuring.aankoopRegels(...a) : { goedkeurders: [ik.email] }),
+    nodigGoedkeuring: (...a: Parameters<typeof goedkeuring.nodigGoedkeuring>) => (echteRegels ? goedkeuring.nodigGoedkeuring(...a) : bovenDrempel),
+  }
   if (req === '@/lib/agenda/akkoord-taken-server') return { metAkkoordTaken: (_s: any, h: any) => h }
   if (req === '@/lib/bedrijven/afscherming-server') return { magKlantKoppelen: async () => true, magKaartZien: async () => true, vastVoor: async () => null }
-  if (req === '@/lib/instellingen/laden') return { leesInstellingen: async () => null, leesPersoon: async () => ({ userId: ik.id, isAdmin: true }) }
+  if (req === '@/lib/instellingen/laden') return { ...(origineel.call(this, req, parent, isMain) as object), leesPersoon: async () => ({ userId: ik.id, isAdmin: true }) }
+  if (req === 'react') return { ...(origineel.call(this, req, parent, isMain) as object), cache: (f: unknown) => f }
   if (req === '@/lib/personeel/server') return { magFinancieel: async () => true, laadTarieven: async () => [normaliseerTarief({ id: 't', geldig_vanaf: '2026-01-01', basis_uur: 14, lijnen: [] })] }
   return origineel.call(this, req, parent, isMain)
 }
 const admin = (require('../lib/supabase/admin-client') as typeof import('../lib/supabase/admin-client')).createAdminSupabaseClient()
+const goedkeuring = require('../lib/aankopen/goedkeuring-server') as typeof import('../lib/aankopen/goedkeuring-server')
 const aankopen = require('../app/api/admin/purchases/route') as typeof import('../app/api/admin/purchases/route')
+const aankoop = require('../app/api/admin/purchases/[id]/route') as typeof import('../app/api/admin/purchases/[id]/route')
+const bewijs = require('../app/api/admin/purchases/[id]/bewijs/route') as typeof import('../app/api/admin/purchases/[id]/bewijs/route')
 const video = require('../app/api/admin/costs/video-editing/route') as typeof import('../app/api/admin/costs/video-editing/route')
 const zaakvoerders = require('../app/api/admin/founders/route') as typeof import('../app/api/admin/founders/route')
 const { bevestigAankoop } = require('../lib/aankopen/bewijs') as typeof import('../lib/aankopen/bewijs')
@@ -49,7 +57,7 @@ const eersteKeer = (methode: string, tabel: string, wat: 'fout' | 'antwoord weg'
 
 const ID = '00000000-0000-4000-8000-000000000001', KLANT = '00000000-0000-4000-8000-000000000002', STUDENT = '00000000-0000-4000-8000-000000000003'
 const begin = (x: Record<string, unknown> = {}) => {
-  leegDb(); mis = null
+  leegDb(); mis = null; bovenDrempel = true; echteRegels = false
   db.uniek = { cost_entries: [['id'], ['bron_sleutel']], purchase_certificates: [['purchase_id', 'version']] }
   rijen('purchases').push({ id: ID, title: 'Camera', description: null, amount_excl: 800, vat_pct: 21, supplier: null, category: null, entry_date: '2026-12-01', version: 1, status: 'pending', needs_approval: true, requester_email: mail('aanvrager'), requester_user_id: 'u-aanvrager', reference: 'AA-2026-001', confirmed_at: null, cost_entry_id: null, deleted_at: null, client_id: null, opdracht_id: null, created_at: '2026-12-01T09:00:00Z', ...x })
 }
@@ -71,6 +79,21 @@ test('nieuwe aankoop: kan de bijlage niet opgeladen worden, dan is er niets bewa
   weerGoed()
   assert.equal((await maak()).status, 200)
   assert.match(rijen('purchases')[0].attachment_path, /^purchases\//)
+})
+
+test('nieuwe aankoop: niet te lezen vanaf welk bedrag er goedkeuring nodig is = niet bewaard', async () => {
+  begin(); db.tabellen.purchases = []; echteRegels = true
+  rijen('user_roles').push({ user_id: ik.id, role: 'admin' })
+  rijen('app_settings').push({ key: 'werking', value: { medewerkers: { aankopen: { drempel_incl: 500 } } } })
+  Object.assign(admin.auth.admin, { getUserById: async () => ({ data: { user: ik }, error: null }) })
+  const maak = () => { const fd = new FormData(); fd.set('title', 'Camera'); fd.set('amount_excl', '600'); return vraag(aankopen, 'POST', fd) }
+  db.leesfout = (t) => (t === 'app_settings' ? TIMEOUT : null)
+  const r = await maak()
+  assert.equal(r.status, 400); assert.match(r.error, /drempel voor aankopen/)
+  assert.equal(rijen('purchases').length, 0)
+  weerGoed()
+  assert.equal((await maak()).status, 200)
+  assert.deepEqual(rijen('purchases').map((p) => [p.status, p.needs_approval]), [['pending', true]])
 })
 
 test('goedkeuren: loopt een stap mis, dan is er niets beslist en kan het opnieuw', async () => {
@@ -133,6 +156,20 @@ test('bewijsdocument: geen tweede, geen zonder goedkeuringen en geen met een num
   weerGoed(); await bevestig()
   assert.deepEqual(stand(), ['actueel'])
   assert.ok(rijen('purchase_certificates')[0].file_name.includes(rijen('purchases')[0].reference))
+})
+
+test('bewijsdocument: na een aanpassing nooit nog dat van de vorige versie', async () => {
+  const params = { params: { id: ID } }
+  const download = async () => { const r = await bewijs.GET({ nextUrl: new URL('http://x.test') } as any, params); return [r.status, /_v2\.pdf/.test(r.headers.get('Content-Disposition') ?? '') ? 'versie 2' : 'versie 1'] }
+  const stand = () => rijen('purchase_certificates').map((c) => [c.version, c.status])
+  begin({ status: 'approved_under_threshold', needs_approval: false }); bovenDrempel = false
+  for (const keer of ['aangemaakt', 'hetzelfde']) assert.deepEqual([await download(), stand()], [[200, 'versie 1'], [[1, 'actueel']]], keer)
+  // De aanpassing is bewaard, het nieuwe document niet.
+  db.weiger = (t) => (t === 'purchase_certificates' ? TIMEOUT : null)
+  const r = await aankoop.PATCH(new Request('http://x.test', { method: 'PATCH', body: JSON.stringify({ title: 'Camera', amount_excl: 400 }) }) as any, params)
+  assert.deepEqual([r.status, rijen('purchases')[0].amount_excl, stand()], [200, 400, [[1, 'actueel']]])
+  weerGoed()
+  assert.deepEqual([await download(), stand()], [[200, 'versie 2'], [[1, 'vervangen'], [2, 'actueel']]])
 })
 
 test('video editing: niet te zien of de uren er al staan = niet geboekt', async () => {
