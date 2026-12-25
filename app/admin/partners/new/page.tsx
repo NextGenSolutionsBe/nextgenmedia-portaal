@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ChevronLeft, Loader2 } from 'lucide-react'
-import { leesGetal } from '@/lib/getal'
+import { GEEN_BEDRAG, isGeenBedrag, leesGetal } from '@/lib/getal'
 
 const ROLES = [
   { slug: 'photographer', label: 'Fotograaf' },
@@ -48,6 +48,7 @@ export default function NewPartnerPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (form.roles.length === 0) { setError('Selecteer minstens één rol'); return }
+    if (isGeenBedrag(form.hourly_rate)) { setError(GEEN_BEDRAG); return }
     setLoading(true)
     setError(null)
     try {

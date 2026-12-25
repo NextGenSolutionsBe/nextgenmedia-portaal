@@ -810,7 +810,7 @@ function Bijlagen({ d, mag, magToevoegen, herlaad, onDoc }: { d: Detail; mag: bo
   }
   const link = async (url: string, naam: string | null) => {
     setBezig(naam || linkNaam(url))
-    try { await voegTaakLinkToe(d.item.id, url, naam); setLinkOpen(false); herlaad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Link toevoegen mislukt') } finally { setBezig(null) }
+    try { await voegTaakLinkToe(d.item.id, url, naam); setLinkOpen(false); herlaad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Link toevoegen mislukt'); return false } finally { setBezig(null) }
   }
   const weg = async (b: Bijlage) => {
     if (!confirm(`"${b.naam}" uit deze taak halen?`)) return

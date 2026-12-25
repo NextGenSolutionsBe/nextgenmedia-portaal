@@ -37,13 +37,14 @@ export function MappenOverzicht({
 
   const maak = useEenTegelijk(async () => {
     setBezig(true); setFout(null)
+    // Geen verbinding of een onleesbaar antwoord: wat er getypt is, blijft staan.
     const r = await fetch('/api/portal/upload-mappen', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ naam, beschrijving: tekst }),
-    })
+    }).catch(() => null)
     setBezig(false)
-    if (!r.ok) { setFout((await r.json()).error ?? 'De map kon niet gemaakt worden.'); return }
+    if (!r?.ok) { setFout((await r?.json().catch(() => null))?.error ?? 'De map kon niet gemaakt worden. Probeer opnieuw.'); return }
     setNaam(''); setTekst(''); setNieuwOpen(false)
     router.refresh()
   })
@@ -53,8 +54,8 @@ export function MappenOverzicht({
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, naam: nieuweNaam }),
-    })
-    if (!r.ok) { setFout((await r.json()).error ?? 'Hernoemen mislukt.'); return }
+    }).catch(() => null)
+    if (!r?.ok) { setFout((await r?.json().catch(() => null))?.error ?? 'Hernoemen mislukt. Probeer opnieuw.'); return }
     setBewerkt(null)
     router.refresh()
   }

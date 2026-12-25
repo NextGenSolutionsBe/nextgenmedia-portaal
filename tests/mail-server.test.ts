@@ -127,6 +127,16 @@ test('opnieuw na een onzeker antwoord: zelfde sleutel bij de provider, een aange
   assert.equal(mails.length, 4)
 })
 
+test('al vertrokken en intussen een ander adres ingevuld: niet doen alsof die persoon iets kreeg', async () => {
+  await post({})
+  const r = await post({ to_email: adres('collega') })
+  assert.equal(r.status, 409)
+  assert.match(r.j.error, /vertrok al naar/)
+  // Zelfde adres met andere hoofdletters, of een aangepaste tekst bij een oplevering: dat blijft "al verstuurd".
+  assert.equal((await post({ to_email: adres('Bakker') })).j.al_verstuurd, true)
+  assert.equal(mails.length, 1)
+})
+
 test('twee keer tegelijk opnieuw proberen verstuurt één mail', async () => {
   antwoord = { ok: false, error: 'geweigerd' }
   await post({})

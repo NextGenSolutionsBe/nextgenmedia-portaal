@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { formatEuro, formatDate, SERVICE_LABELS } from '@/lib/utils'
 import { Briefcase, CheckCircle2, ChevronDown, Plus, X, Loader2, Send } from 'lucide-react'
-import { leesGetal } from '@/lib/getal'
+import { GEEN_BEDRAG, isGeenBedrag, leesGetal } from '@/lib/getal'
 
 type Assignment = {
   id: string
@@ -72,6 +72,9 @@ function SubmitWorkDialog({
     e.preventDefault()
     setError(null)
     if (!form.title.trim()) { setError('Titel is verplicht'); return }
+    if (dealType === 'fixed' && isGeenBedrag(form.budget_type === 'fixed' ? form.proposed_budget : form.proposed_hours)) {
+      setError(form.budget_type === 'fixed' ? GEEN_BEDRAG : 'Geef een geldig aantal uren, bv. 7,5.'); return
+    }
 
     const budget = dealType === 'fixed'
       ? (form.budget_type === 'fixed'

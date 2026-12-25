@@ -101,9 +101,13 @@ export async function POST(req: NextRequest) {
     // 0. Werd deze verzendpoging al verwerkt?
     let herprobeerId: string | null = null
     if (sleutel) {
-      const { data: al, error: alFout } = await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
+      const { data: al, error: alFout } = await admin.from('email_messages').select('id, status, created_at, to_email').eq('verzend_sleutel', sleutel).maybeSingle()
       if (!alFout && al) {
-        if (al.status === 'sent') return NextResponse.json({ ok: true, id: al.id, al_verstuurd: true, verstuurd_op: al.created_at })
+        if (al.status === 'sent') {
+          // Intussen een ander adres ingevuld in hetzelfde venster: niet doen alsof daar iets toekwam.
+          if (String(al.to_email ?? '').trim().toLowerCase() !== toEmail.toLowerCase()) return NextResponse.json({ error: `Deze mail vertrok al naar ${al.to_email}, zonder je laatste aanpassing. Sluit het venster en open het opnieuw om nog een mail te sturen.` }, { status: 409 })
+          return NextResponse.json({ ok: true, id: al.id, al_verstuurd: true, verstuurd_op: al.created_at })
+        }
         if (al.status === 'bezig') return NextResponse.json({ error: 'Deze mail wordt al verstuurd. Wacht even en vernieuw de pagina.' }, { status: 409 })
         herprobeerId = String(al.id)   // vorige poging mislukte: dezelfde rij opnieuw gebruiken
       }

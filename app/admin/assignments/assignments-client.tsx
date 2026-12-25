@@ -9,7 +9,7 @@ import {
 } from 'lucide-react'
 import { formatDate, formatEuro } from '@/lib/utils'
 import { toast } from 'sonner'
-import { getalAlsInvoer, leesGetal } from '@/lib/getal'
+import { GEEN_BEDRAG, getalAlsInvoer, isGeenBedrag, leesGetal } from '@/lib/getal'
 
 type Assignment = {
   id: string
@@ -82,6 +82,7 @@ function CreateDialog({
     setError(null)
     if (form.roles.length === 0) { setError('Selecteer minstens één rol'); return }
     if (!form.title.trim()) { setError('Titel is verplicht'); return }
+    if (isGeenBedrag(form.budget)) { setError(GEEN_BEDRAG); return }
     setLoading(true)
     try {
       const res = await fetch('/api/admin/assignments', {
@@ -640,6 +641,7 @@ function EditDialog({
     if (!form.title.trim()) { setError('Titel is verplicht'); return }
     // Partnervoorstellen hebben (nog) geen rollen; enkel eigen opdrachten vereisen er één.
     if (assignment.origin !== 'partner' && form.roles.length === 0) { setError('Selecteer minstens één rol'); return }
+    if (isGeenBedrag(form.budget)) { setError(GEEN_BEDRAG); return }
     setLoading(true)
     try {
       const amount = leesGetal(form.budget)

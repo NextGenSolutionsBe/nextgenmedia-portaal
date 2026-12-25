@@ -450,12 +450,18 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
           {/* Telefoon en tablet: kaarten */}
           <div className="xl:hidden divide-y divide-gray-100">
             {lijst.length === 0 && <LeegLijst tab={tab} onNieuw={() => setWizard({ datum: vandaag })} />}
+            {/* Tablet: sorteren zoals in de koppen van de tabel. */}
+            {lijst.length > 1 && (
+              <div className="hidden md:flex items-center gap-4 px-3 py-2 bg-gray-50 text-[11px] text-gray-500">
+                {([['datum', 'Gepland'], ['klant', 'Klant'], ['bedrag', 'Excl. btw'], ['status', 'Status']] as const).map(([veld, label]) => <SorteerKnop key={veld} veld={veld} sortering={sortering} onClick={sorteerOp}>{label}</SorteerKnop>)}
+              </div>
+            )}
             {lijst.map((m) => { const gef = tabVan(m) === 'gefactureerd'; const grijs = !tabVan(m); return (
               <div key={m.id} className={`flex items-stretch ${gef ? 'bg-[#f1f7f3] text-gray-900 shadow-[inset_3px_0_0_#166534]' : grijs ? 'bg-gray-50 text-gray-500' : gekozenIds.includes(m.id) ? 'bg-gray-100' : 'bg-white'}`}>
                 {kanKiezen(m) && <label className="pl-3 flex items-center cursor-pointer"><input type="checkbox" className="h-4 w-4" checked={gekozenIds.includes(m.id)} onChange={(e) => kies(m, e.target.checked)} aria-label={`${m.klant} aanduiden om samen te voegen`} /></label>}
                 <button type="button" onClick={() => bekijk(m)} className="flex-1 min-w-0 text-left px-3 py-3 space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0"><div className="font-semibold text-sm truncate"><BedrijfStip bedrijf={m.bedrijf} />{m.klant}<DubbelBadge matches={dubbels.get(m.id)} /></div><div className="text-xs truncate text-gray-600">{m.project ?? m.dienst ?? m.omschrijving ?? '—'}</div>{m.uren && <div className="text-[10.5px] font-semibold text-blue-900">{urenTekst(m.uren, m.datum)}</div>}{m.klant_referentie && <div className="text-[10.5px] font-semibold text-amber-800">Bestelbon {m.klant_referentie}</div>}</div>
+                    <div className="min-w-0"><div className="font-semibold text-sm truncate"><BedrijfStip bedrijf={m.bedrijf} />{m.klant}<DubbelBadge matches={dubbels.get(m.id)} /></div><div className="text-xs truncate text-gray-600">{m.project ?? m.dienst ?? m.omschrijving ?? '—'}{m.extern_nr && <span className="hidden md:inline text-gray-500"> · nr {m.extern_nr}</span>}</div>{(m.project ?? m.dienst) && m.omschrijving && <div className="hidden md:block text-xs truncate text-gray-600">{m.omschrijving}</div>}{m.uren && <div className="text-[10.5px] font-semibold text-blue-900">{urenTekst(m.uren, m.datum)}</div>}{m.klant_referentie && <div className="text-[10.5px] font-semibold text-amber-800">Bestelbon {m.klant_referentie}</div>}</div>
                     <div className="font-bold tabular-nums text-sm shrink-0">{euro2(m.bedrag_excl)}</div>
                   </div>
                   <div className="flex items-center gap-2 flex-wrap text-[11px]"><StatusBadge status={m.status} klein /><span>{datumNlKort(m.datum)}</span>{m.terugkerend && <Repeat className="h-3 w-3" aria-label="terugkerend" />}{!m.volledig && !gef && <span className="text-amber-700">gegevens ontbreken</span>}</div>
@@ -664,12 +670,12 @@ function LeegLijst({ tab, onNieuw }: { tab: Tab; onNieuw: () => void }) {
 }
 
 function Kop({ veld, sortering, onClick, children, rechts }: { veld: Sortering['veld']; sortering: Sortering | null; onClick: (v: Sortering['veld']) => void; children: React.ReactNode; rechts?: boolean }) {
+  return <th className={`px-3 py-2 font-medium ${rechts ? 'text-right' : ''}`}><SorteerKnop veld={veld} sortering={sortering} onClick={onClick}>{children}</SorteerKnop></th>
+}
+
+function SorteerKnop({ veld, sortering, onClick, children }: { veld: Sortering['veld']; sortering: Sortering | null; onClick: (v: Sortering['veld']) => void; children: React.ReactNode }) {
   const actief = sortering?.veld === veld
-  return (
-    <th className={`px-3 py-2 font-medium ${rechts ? 'text-right' : ''}`}>
-      <button type="button" onClick={() => onClick(veld)} className={`inline-flex items-center gap-1 ${actief ? 'text-black' : ''}`}>{children}<ArrowUpDown className={`h-3 w-3 ${actief ? '' : 'opacity-40'}`} /></button>
-    </th>
-  )
+  return <button type="button" onClick={() => onClick(veld)} className={`inline-flex items-center gap-1 ${actief ? 'text-black' : ''}`}>{children}<ArrowUpDown className={`h-3 w-3 ${actief ? '' : 'opacity-40'}`} /></button>
 }
 
 /** Een autootje met een plusteken: kilometers toevoegen aan de factuur. */

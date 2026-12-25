@@ -185,7 +185,7 @@ const deadlineVerschoven = (i: Item, n: number): Verplaatsing => ({ start_op: nu
  * De deadline als duidelijk label: zwart met een klokje, rood als ze voorbij is.
  * `lang` = "Deadline 17:00"; anders kort ("17:00", of "vr 17:00" op een andere dag).
  */
-export function DeadlineLabel({ i, opDag, lang = false, klein = false }: { i: Pick<Item, 'deadline_op' | 'status'>; opDag?: string; lang?: boolean; klein?: boolean }) {
+export function DeadlineLabel({ i, opDag, lang = false, klein = false, metUur = false }: { i: Pick<Item, 'deadline_op' | 'status'>; opDag?: string; lang?: boolean; klein?: boolean; metUur?: boolean }) {
   if (!i.deadline_op) return null
   const l = deadlineLabel(i.deadline_op, opDag)
   const kort = l.tekst.replace(/^Deadline /, '')
@@ -193,8 +193,8 @@ export function DeadlineLabel({ i, opDag, lang = false, klein = false }: { i: Pi
   return (
     <span title={`${l.tekst}${laat ? ' (voorbij)' : ''}`}
       className={`inline-flex shrink-0 items-center gap-0.5 rounded font-semibold tabular-nums leading-none whitespace-nowrap ${klein ? 'h-[19px] px-1.5 text-[11.5px]' : 'h-[22px] px-2 text-[12.5px]'} ${i.status === 'klaar' ? 'bg-black/10 text-current' : laat ? 'bg-red-600 text-white' : 'bg-gray-900 text-white'}`}>
-      {/* In een smal blokje enkel het klokje: de titel gaat voor, het uur staat in de tooltip. */}
-      <Clock className={klein ? 'h-3 w-3' : 'h-3.5 w-3.5'} />{lang ? l.tekst : <span className={klein ? '[@container(max-width:190px)]:hidden' : ''}>{kort}</span>}
+      {/* Naast de titel in een smal blokje enkel het klokje: de titel gaat voor, het uur staat in de tooltip. Op een eigen regel (metUur) altijd het uur. */}
+      <Clock className={klein ? 'h-3 w-3' : 'h-3.5 w-3.5'} />{lang ? l.tekst : <span className={klein && !metUur ? '[@container(max-width:190px)]:hidden' : ''}>{kort}</span>}
     </span>
   )
 }
@@ -996,7 +996,7 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
                           {/* Kort blok: de klant naast de titel. */}
                           {h && hoogte < 34 && !i.deadline_op && <span className="ml-auto inline-flex min-w-0 shrink-[100] overflow-hidden"><HerkomstLabel h={h} klein /></span>}
                         </div>
-                        {i.deadline_op && hoogte >= 50 && <div className="mt-0.5 overflow-hidden"><DeadlineLabel i={i} opDag={d} lang={weergave === 'dag'} klein /></div>}
+                        {i.deadline_op && hoogte >= 50 && <div className="mt-0.5 overflow-hidden"><DeadlineLabel i={i} opDag={d} lang={weergave === 'dag'} klein metUur /></div>}
                         {hoogte >= 34 && (
                           <div className={`flex items-center gap-1 mt-0.5 tabular-nums text-[12px] ${klaar ? 'text-[color:var(--klaar-tekst)] opacity-80' : 'text-gray-600'}`}>
                             <span className={`shrink-0 ${h ? '[@container(max-width:200px)]:hidden' : ''}`}>{hhmm(b.vanMin)}–{hhmm(b.totMin)}</span>

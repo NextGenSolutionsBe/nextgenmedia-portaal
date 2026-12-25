@@ -198,7 +198,7 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
       {rendabel && <Venster breed titel="Uren en winst per project" sub="Wat elk project kost, opbrengt en of het rendabel is. Enkel voor de zaakvoerders." onSluit={() => setRendabel(false)}>
         <RendabiliteitOverzicht bedrijf={pad === 'solutions' ? 'solutions' : 'media'} onOpen={(id) => { setRendabel(false); setOpen(id) }} />
       </Venster>}
-      {open && <KaartVenster id={open} fasesPer={fasesPer} team={data.team} onSluit={() => setOpen(null)} onGewijzigd={laad} />}
+      {open && <KaartVenster key={open} id={open} fasesPer={fasesPer} team={data.team} onSluit={() => setOpen(null)} onGewijzigd={laad} />}
       {nieuw && <NieuwProjectVenster bedrijf={bedrijf} team={data.team} ik={data.ik ?? null} standaardSoort={soortTab?.key ?? null} zaakvoerder={!!data.zaakvoerder}
         soorten={bedrijf === 'nextgensolutions' ? [{ key: KIEZEN, label: WACHTRIJ_LABEL }, ...data.soorten] : data.soorten}
         onSluit={() => setNieuw(false)} onKlaar={(id) => { setNieuw(false); void laad(); setOpen(id) }} />}
@@ -325,13 +325,22 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
   // onSluit verandert bij elke weergave van het bord; via een ref haalt het venster enkel opnieuw op als de kaart verandert.
   const sluit = useRef(onSluit)
   sluit.current = onSluit
+  /** Titel en omschrijving zoals de server ze laatst had. Na elke bewaring laadt de kaart opnieuw: wat je intussen typte, blijft staan. */
+  const vorige = useRef<{ titel: string; omschrijving: string } | null>(null)
   const laad = useCallback(async () => {
     try {
       const r = await fetch(`/api/admin/projecten?kaart=${id}`, { cache: 'no-store' })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Laden mislukt')
-      setD(j); setOmschrijving(j.kaart.omschrijving ?? ''); setTitel(j.kaart.titel ?? '')
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); sluit.current() }
+      const oud = vorige.current, nu = { titel: String(j.kaart.titel ?? ''), omschrijving: String(j.kaart.omschrijving ?? '') }
+      vorige.current = nu
+      const neem = (k: 'titel' | 'omschrijving') => (x: string) => (!oud || x.trim() === oud[k].trim() || x.trim() === nu[k].trim() ? nu[k] : x)
+      setD(j); setOmschrijving(neem('omschrijving')); setTitel(neem('titel'))
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Laden mislukt')
+      // Stond de kaart er al, dan blijft ze open: een notitie die je typte is anders weg.
+      if (!vorige.current) sluit.current()
+    }
   }, [id])
   useEffect(() => { void laad() }, [laad])
 

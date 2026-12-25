@@ -42,7 +42,7 @@ export function WerkBijlagen({ bijlagen, post, open, onVernieuw, mag = true }: {
   }
   const voegLinkToe = async (url: string, naam: string | null) => {
     setBezig('link')
-    try { await post({ actie: 'bijlage.link', url, naam }); setLinkOpen(false); onVernieuw() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
+    try { await post({ actie: 'bijlage.link', url, naam }); setLinkOpen(false); onVernieuw() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setBezig(null) }
   }
   const weg = async (b: Bijlage) => {
     try { await post({ actie: 'bijlage.weg', bijlage_id: b.id }); onVernieuw() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }

@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { ChevronLeft, Loader2, X } from 'lucide-react'
 import Link from 'next/link'
 import { BtwOpzoeken } from '@/components/admin/btw-opzoeken'
-import { leesGetal } from '@/lib/getal'
+import { GEEN_BEDRAG, isGeenBedrag, leesGetal } from '@/lib/getal'
 
 const SERVICES = [
   { slug: 'social-media',           label: 'Social Media Management' },
@@ -99,6 +99,7 @@ export default function NewClientPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (form.services.length === 0) { setError('Selecteer minstens één dienst'); return }
+    if (isGeenBedrag(form.ads_budget)) { setError(GEEN_BEDRAG); return }
     setLoading(true)
     setError(null)
     try {

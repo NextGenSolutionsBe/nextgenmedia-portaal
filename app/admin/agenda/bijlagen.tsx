@@ -35,15 +35,14 @@ export function uitPlaksel(e: ClipboardEvent): { bestanden: File[]; link: string
   return { bestanden, link }
 }
 
-/** Invoerveld voor een link, met optionele naam. Enter = toevoegen. */
-export function LinkInvoer({ onToevoegen, onSluit, bezig }: { onToevoegen: (url: string, naam: string | null) => Promise<void> | void; onSluit: () => void; bezig?: boolean }) {
+/** Invoerveld voor een link, met optionele naam. Enter = toevoegen. Geeft onToevoegen false (niet bewaard), dan blijft staan wat er getypt is. */
+export function LinkInvoer({ onToevoegen, onSluit, bezig }: { onToevoegen: (url: string, naam: string | null) => Promise<false | void> | void; onSluit: () => void; bezig?: boolean }) {
   const [url, setUrl] = useState('')
   const [naam, setNaam] = useState('')
   const geldig = leesLink(url)
   const voegToe = useEenTegelijk(async () => {
     if (!geldig) { toast.error('Dat is geen geldige link. Begin met https:// of www.'); return }
-    await onToevoegen(geldig, naam.trim() || null)
-    setUrl(''); setNaam('')
+    if (await onToevoegen(geldig, naam.trim() || null) !== false) { setUrl(''); setNaam('') }
   })
   return (
     <div className="rounded-xl border border-gray-200 p-2 space-y-1.5">

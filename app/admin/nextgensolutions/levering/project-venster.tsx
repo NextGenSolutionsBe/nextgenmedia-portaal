@@ -195,7 +195,7 @@ function BriefingSectie({ p, bezig, doe }: { p: Project; bezig: string | null; d
     <Sectie titel="Briefing" sub={p.briefing_bevestigd_op ? `bevestigd${p.briefing_bevestigd_door ? ` door ${p.briefing_bevestigd_door}` : ''}` : mist.length ? `ontbreekt: ${mist.join(', ').toLowerCase()}` : 'klaar om te bevestigen'} open={!p.briefing_bevestigd_op}>
       {BRIEFING_VELDEN.map((v) => (
         <label key={v.key} className="block"><span className={lbl}>{v.label}{v.verplicht ? ' *' : ''}</span>
-          <textarea rows={2} className={inp} value={b[v.key]} onChange={(e) => { const tekst = e.target.value; setTypte((n) => ({ ...n, [v.key]: tekst })) }} placeholder={v.hint} />
+          <textarea rows={2} maxLength={4000} className={inp} value={b[v.key]} onChange={(e) => { const tekst = e.target.value; setTypte((n) => ({ ...n, [v.key]: tekst })) }} placeholder={v.hint} />
         </label>
       ))}
       {p.briefing_bevestigd_op && gewijzigd && <p className="text-[11px] text-amber-800">Aanpassen = de briefing opnieuw bevestigen.</p>}

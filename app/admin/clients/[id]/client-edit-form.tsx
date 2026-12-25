@@ -1,13 +1,13 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Loader2, Edit2, Save, X, BadgeCheck } from 'lucide-react'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { BtwOpzoeken } from '@/components/admin/btw-opzoeken'
 import type { BtwGegevens } from '@/lib/btw-register'
 import { itemVerschil } from '@/lib/content/item-verschil'
-import { getalAlsInvoer, leesGetal } from '@/lib/getal'
+import { GEEN_BEDRAG, getalAlsInvoer, isGeenBedrag, leesGetal } from '@/lib/getal'
 
 const ALL_SERVICES = [
   { slug: 'social-media', label: 'Social Media Management' },
@@ -161,9 +161,11 @@ export function ClientEditForm({
     }
   }
 
+  /** De klant zoals de pagina ze had toen je bewaarde: zolang de pagina niet vernieuwd is, staat in het formulier al wat nieuwer is. */
+  const bijBewaren = useRef<typeof client | null>(null)
   /** Openen met wat er nu bewaard is; wat je al veranderde en nog niet bewaarde, blijft staan. */
   const openen = () => {
-    if (Object.keys(wijzigingen()).length === 0) {
+    if (Object.keys(wijzigingen()).length === 0 && client !== bijBewaren.current) {
       const nu = stand()
       setBegin(nu); setForm(nu.form); setServices(nu.services); setPosts(nu.posts); setReels(nu.reels); setStories(nu.stories)
       setPlatforms(nu.platforms); setAdsBudget(nu.adsBudget); setServiceConfig(nu.contracten)
@@ -172,6 +174,7 @@ export function ClientEditForm({
   }
 
   const handleSave = async () => {
+    if (hasAds && isGeenBedrag(adsBudget)) { setError(GEEN_BEDRAG); return }
     setLoading(true)
     setError(null)
     try {
@@ -183,6 +186,7 @@ export function ClientEditForm({
       const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(json.error ?? 'Mislukt')
       setBegin({ form, services, posts, reels, stories, platforms, adsBudget, contracten: serviceConfig })
+      bijBewaren.current = client
       setEditing(false)
       router.refresh()
     } catch (err) {
