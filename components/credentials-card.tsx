@@ -50,7 +50,8 @@ export function CredentialsCard({
       const json = await res.json()
       if (!res.ok) throw new Error(json.error)
       setForm((p) => ({ ...p, password: '' }))
-      setEditing(false)
+      if (json.waarschuwing) setError(json.waarschuwing)
+      else setEditing(false)
       router.refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Fout')

@@ -91,6 +91,7 @@ const nep: Record<string, unknown> = {
   '@/lib/audit': { logAudit: async () => null, requestMeta: () => ({}) },
   '@/lib/contracten/velden-uitlijnen-server': { lijnAnalyseUit: async (_b: unknown, a: any) => { await stand.tijdensUitlijnen?.(); return a } },
   '@/lib/agenda/akkoord-taken-server': { metAkkoordTaken: (_s: unknown, f: unknown) => f },
+  '@/lib/bedrijven/afscherming-server': { magRijZien: async () => true, magKlantZien: async () => true, vastVoor: async () => null },
 }
 ;(Module as any)._load = function (req: string, ...rest: unknown[]) { return req in nep ? nep[req] : laad.call(this, req, ...rest) }
 const { POST } = require('../app/api/sign/route') as { POST: (r: any) => Promise<Response> }

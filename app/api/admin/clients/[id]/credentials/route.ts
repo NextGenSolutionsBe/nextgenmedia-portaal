@@ -4,6 +4,7 @@ import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { revalidatePath } from 'next/cache'
 import { laatActivatiesVervallen } from '@/lib/klant-account-server'
+import { uitloggenNaNieuwAdres } from '@/lib/twofa/server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -46,6 +47,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     })
     if (authErr) throw new Error(authErr.message)
     await laatActivatiesVervallen(admin, client.owner_user_id)
+    const waarschuwing = email ? await uitloggenNaNieuwAdres(client.owner_user_id) : undefined
 
     // Mirror onto the clients row: email (for display) + the admin-set password
     const rowPatch: Record<string, unknown> = {}
@@ -80,7 +82,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     })
 
     try { revalidatePath(`/admin/clients/${clientId}`) } catch { }
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, waarschuwing })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

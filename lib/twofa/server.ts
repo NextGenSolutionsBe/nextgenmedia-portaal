@@ -281,6 +281,12 @@ export async function wachtwoordMetLimiet(userId: string, email: string | null |
   return klopt ? 'ok' : 'fout'
 }
 
+/** Een login kreeg een ander e-mailadres: wie er met het vorige nog in zit, moet eruit (een nieuw wachtwoord doet dat al bij Supabase). Geeft een waarschuwing als dat niet lukte. */
+export async function uitloggenNaNieuwAdres(userId: string): Promise<string | undefined> {
+  if (await trekAlleSessiesIn(userId).catch(() => false)) return undefined
+  return 'Het e-mailadres is aangepast, maar wie nog ingelogd is kon niet uitgelogd worden. Stel ook een nieuw wachtwoord in, dat logt iedereen uit.'
+}
+
 /** Alle sessies van een gebruiker intrekken: 2FA-markeringen én aanmeldsessies (refresh-tokens). false = niet (helemaal) gelukt. */
 export async function trekAlleSessiesIn(userId: string): Promise<boolean> {
   const db = createAdminSupabaseClient()
