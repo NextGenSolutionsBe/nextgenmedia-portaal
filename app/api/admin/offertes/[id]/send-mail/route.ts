@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor } from '@/lib/email'
-import { logPoging, MAIL_BEZIG } from '@/lib/email-poging'
+import { logPoging, MAIL_BEZIG, type Poging } from '@/lib/email-poging'
 import { mailSleutel } from '@/lib/email-verzoek'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { handtekeningVoor } from '@/lib/mail-handtekening'
@@ -16,6 +16,7 @@ import { laadMerkGegevens } from '@/lib/merk-mail-server'
 export const dynamic = 'force-dynamic'
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+type Regel = { id: string; status: string; created_at: string; to_email: string | null; related_id: string | null; subject: string | null; body: string | null; html: string | null }
 
 /**
  * POST — de offerte per mail versturen, vanuit de MailComposer (voorbeeld en
@@ -44,9 +45,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (/\{\{\s*[a-z_]+\s*\}\}/i.test(`${onderwerp}\n${tekst}`)) return NextResponse.json({ error: 'De mail bevat nog een niet ingevulde code tussen {{ }}.' }, { status: 400 })
     const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
     let mislukt: string | null = null
+    let bezig: Regel | null = null
     if (sleutel) {
-      const { data } = await admin.from('email_messages').select('id, status, created_at, to_email, related_id').eq('verzend_sleutel', sleutel).maybeSingle()
-      const al = data as { id: string; status: string; created_at: string; to_email: string | null; related_id: string | null } | null
+      const { data } = await admin.from('email_messages').select('id, status, created_at, to_email, related_id, subject, body, html').eq('verzend_sleutel', sleutel).maybeSingle()
+      const al = data as Regel | null
       if (al?.status === 'sent') {
         // De mail vertrok al, maar de offerte bleef een concept (de databank antwoordde toen niet): nu wel op verstuurd.
         if (o.status === 'concept' && al.related_id === o.id) {
@@ -55,7 +57,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         }
         return NextResponse.json({ ok: true, id: al.id, al_verstuurd: true, verstuurd_op: al.created_at })
       }
-      if (al?.status === 'bezig') return NextResponse.json({ error: MAIL_BEZIG }, { status: 409 })
+      if (al?.status === 'bezig') bezig = al
       if (al?.status === 'error') mislukt = al.id
     }
 
@@ -69,8 +71,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const text = buildEmailText({ bodyText: tekst, ctaText: knop, ctaLink: link, merk, handtekening })
     const t = () => new Date().toISOString()
 
+    // Bleef de regel op bezig staan (de databank antwoordde niet nadat de mail vertrok), dan mag exact dezelfde mail
+    // nog eens: met dezelfde sleutel stuurt de provider geen tweede, en de offerte komt alsnog op verstuurd.
+    if (bezig && !(bezig.related_id === o.id && bezig.to_email === aan && bezig.subject === onderwerp && bezig.body === tekst && bezig.html === html)) {
+      return NextResponse.json({ error: MAIL_BEZIG }, { status: 409 })
+    }
+
     // 1. Eerst loggen.
-    const log = await logPoging(admin, mislukt, {
+    const log: Poging = bezig ? { id: bezig.id } : await logPoging(admin, mislukt, {
       to_email: aan, to_client_id: o.client_id, subject: onderwerp, body: tekst, html, from_email: van, kind: 'offerte', audience: 'client',
       related_id: o.id, verzend_sleutel: sleutel, sent_by: user.id, sent_by_email: user.email ?? null, updated_at: t(),
     })
@@ -79,7 +87,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     // 2. Versturen.
     const res = await sendEmailMetAfzenderTerugval({ to: aan, subject: onderwerp, text, html, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk), idempotencyKey: mailSleutel(sleutel, [aan, onderwerp, text, html, merk]) })
-    if (logId) await admin.from('email_messages').update({ status: res.ok ? 'sent' : 'error', error: res.ok ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
+    // Loopt de eerste poging echt nog, dan weigert de provider deze; hoe het afliep, schrijft die eerste zelf.
+    if (bezig && !res.ok && /idempoten/i.test(res.error ?? '')) return NextResponse.json({ error: MAIL_BEZIG }, { status: 409 })
+    if (logId) {
+      const regel = admin.from('email_messages').update({ status: res.ok ? 'sent' : 'error', error: res.ok ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
+      // Vertrok ze intussen via een andere poging, dan blijft ze verstuurd.
+      await (res.ok ? regel : regel.eq('status', 'bezig'))
+    }
     if (!res.ok) return NextResponse.json({ error: res.error || 'Verzenden mislukt' }, { status: 400 })
 
     // 3. Offerte op verstuurd (en het project bij).
