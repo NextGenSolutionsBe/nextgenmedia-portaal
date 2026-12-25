@@ -12,12 +12,12 @@ geen API meer.
 
 ```
 SUPABASE_URL   https://ibxumffitfdygguofaxd.supabase.co
-Authorization  Bearer <service_role key>
-apikey         <service_role key>
+Authorization  Bearer <sleutel van Harrie>
+apikey         <sleutel van Harrie>
 ```
 
-Het moet de **service_role**-sleutel zijn. De anon-sleutel is publiek en krijgt
-hier bewust `401`.
+Je krijgt een eigen sleutel van ons, nooit de `service_role`-sleutel van de
+databank. De anon-sleutel is publiek en krijgt hier bewust `401`.
 
 ### Pagineer — dit is de enige manier waarop dit stil misgaat
 

@@ -47,11 +47,17 @@ export async function harrieInstellingen(): Promise<{ pipelineId: string | null 
  */
 type Cursor = { bron: 'lead' | 'client' | 'kantoor'; op: string; id: string }
 
+/** Beginpunt van een bron: vóór de eerste rij. */
+const BEGIN = { op: '1970-01-01T00:00:00Z', id: '00000000-0000-0000-0000-000000000000' }
+
 function leesCursor(ruw: string | null): Cursor | null {
   if (!ruw) return null
   try {
     const c = JSON.parse(Buffer.from(ruw, 'base64url').toString('utf8')) as Cursor
     if (!c || !['lead', 'client', 'kantoor'].includes(c.bron) || !c.op || !c.id) return null
+    // Beide gaan letterlijk in een filter: enkel een tijdstip en een uuid, zoals wij ze zelf uitgeven.
+    if (typeof c.op !== 'string' || !/^\d{4}-\d{2}-\d{2}T[\d:.]+(Z|[+-]\d{2}(:?\d{2})?)$/.test(c.op)) return null
+    if (typeof c.id !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(c.id)) return null
     return c
   } catch {
     return null
@@ -195,10 +201,12 @@ export async function haalContacten(opties: {
       return { items, nextCursor: schrijfCursor({ bron: 'lead', op: laatste.updated_at, id: laatste.id }) }
     }
     bron = 'client'   // pipeline afgewerkt: door naar de klanten
+    // Blad net vol: de klanten komen op het volgende blad. Zonder cursor dacht Harrie dat hij klaar was.
+    if (items.length >= limiet) return { items, nextCursor: schrijfCursor({ bron: 'client', ...BEGIN }) }
   }
 
   // ── 2. Onze klanten — altijd geblokkeerd ───────────────────────────────────
-  if (bron === 'client' && items.length < limiet) {
+  if (bron === 'client') {
     const over = limiet - items.length
     let q = admin.from('clients')
       .select('id, company_name, contact_name, email, website_url, btw_nummer, archived_at, updated_at')
@@ -243,10 +251,11 @@ export async function haalContacten(opties: {
       return { items, nextCursor: schrijfCursor({ bron: 'client', op: laatste.updated_at, id: laatste.id }) }
     }
     bron = 'kantoor'
+    if (items.length >= limiet) return { items, nextCursor: schrijfCursor({ bron: 'kantoor', ...BEGIN }) }
   }
 
   // ── 3. Eigen bedrijven en partners uit het Kantoor ─────────────────────────
-  if (bron === 'kantoor' && items.length < limiet) {
+  if (bron === 'kantoor') {
     const over = limiet - items.length
     let q = admin.from('kantoor_bedrijven')
       .select('id, naam, email, is_eigen, created_at')

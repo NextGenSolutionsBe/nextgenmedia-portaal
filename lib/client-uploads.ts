@@ -129,7 +129,8 @@ export function formaatVan(mime: string | null | undefined): string {
 }
 
 /** 200 MB. Ruim genoeg voor een telefoonvideo, krap genoeg om te merken dat er
- *  iets misgaat voordat de opslag vol loopt. */
+ *  iets misgaat voordat de opslag vol loopt. De bucket heeft dezelfde limiet
+ *  (storage.buckets.file_size_limit): verhoog je dit, dan ook daar. */
 export const MAX_BYTES = 200 * 1024 * 1024
 
 export const STATUSSEN = ['nieuw', 'gezien', 'verwerkt'] as const

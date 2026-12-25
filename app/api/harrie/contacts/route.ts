@@ -33,9 +33,8 @@ export async function GET(req: NextRequest) {
     })
     return NextResponse.json(pagina)
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Ophalen mislukt' },
-      { status: 500 },
-    )
+    // De melding van de databank blijft hier: ze noemt kolommen en filters.
+    console.error('[harrie:contacts]', err)
+    return NextResponse.json({ error: 'Ophalen mislukt' }, { status: 500 })
   }
 }
