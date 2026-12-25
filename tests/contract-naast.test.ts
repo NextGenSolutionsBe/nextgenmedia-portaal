@@ -10,6 +10,7 @@ import { metKolommen, type Db } from './hulp-factuurroutes'
 import Module from 'node:module'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { NextRequest } from 'next/server'
 import { STANDAARD_WERKING } from '../lib/werking/instellingen'
 import { legeInhoud } from '../lib/offerte-fiche'
@@ -32,8 +33,10 @@ const M = Module as any, laad = M._load
 M._load = function (req: string, ...r: unknown[]) { return req in nep ? nep[req] : laad.call(this, req, ...r) }
 const { planFacturenUitContract, voegFacturenToe } = require('../lib/facturatie/contract-plan-server') as typeof import('../lib/facturatie/contract-plan-server')
 const { naOfferteAkkoord } = require('../lib/opdrachten-offertes') as typeof import('../lib/opdrachten-offertes')
+const { laadTraject } = require('../lib/branding/server') as typeof import('../lib/branding/server')
 const { verplaatsDeal } = require('../lib/ngs/server') as typeof import('../lib/ngs/server')
 const { workflowActie } = require('../lib/ngs/workflow-levering-server') as typeof import('../lib/ngs/workflow-levering-server')
+const { projectDetail } = require('../lib/ngs/levering-server') as typeof import('../lib/ngs/levering-server')
 const { buildOpvolging } = require('../lib/notifications') as typeof import('../lib/notifications')
 const route = require('../app/api/admin/contracts/[id]/facturen-plannen/route') as typeof import('../app/api/admin/contracts/[id]/facturen-plannen/route')
 const periodes = require('../app/api/admin/contracts/[id]/factuurvoorstellen/route') as typeof import('../app/api/admin/contracts/[id]/factuurvoorstellen/route')
@@ -116,6 +119,43 @@ test('is niet te lezen wat er op het contract staat, dan komt er niets bij en ze
   }
 })
 
+test('wordt het akkoord nog eens verwerkt, dan zegt de kaart het nog altijd één keer', async () => {
+  branding(); await plan()
+  for (let i = 0; i < 3; i++) await naAkkoord()
+  assert.deepEqual([staan().length, opKaart()], [1, AL_IN_CONTRACT])
+  // Is niet te lezen of het er al staat, dan liever nog een keer dan nooit.
+  branding(); await plan()
+  db.fout = (t, s) => (t === 'opdracht_notities' && s === 'select' ? HAPERT : undefined)
+  await naAkkoord(); db.fout = null
+  assert.deepEqual(opKaart(), AL_IN_CONTRACT)
+})
+
+test('eerst het contract: het traject wacht niet op een voorschotfactuur die niet komt, want het voorschot zit in die van het contract', async () => {
+  const stand = async () => { const t = (await laadTraject(db as never, OFFERTE))!; const { label, klaar, op, uitleg } = t.stappen[1]; return [label, klaar, op, uitleg, t.start, t.verwacht] }
+  const ingevuld = (dag: string) => { db.tabellen.formulier_inzendingen = [{ client_id: KLANT, created_at: `${dag}T10:00:00Z`, formulieren: { titel: 'Intake huisstijl & logo', doel: null } }] }
+  const VIA = ['Voorschot', true, null, 'Het voorschot zit in de facturen van het contract.'], GEWOON = ['Voorschot betaald', false, null]
+  for (const wat of ['facturen', 'een maandreeks']) {
+    branding(); if (wat === 'facturen') await plan(); else db.tabellen.recurring_invoices.push(reeks())
+    await naAkkoord()
+    assert.deepEqual(await stand(), [...VIA, null, null], `${wat}: de vragenlijst is nog niet terug`)
+    // De start is de laatste van het akkoord (10 december) en de vragenlijst, de oplevering acht weken later.
+    ingevuld('2026-12-18'); assert.deepEqual(await stand(), [...VIA, '2026-12-18', '2027-02-12'], wat)
+    ingevuld('2026-12-05'); assert.deepEqual(await stand(), [...VIA, '2026-12-10', '2027-02-04'], wat)
+  }
+  // Heeft het contract geen facturen (meer), of staat het betaalschema er, dan wacht het traject op het voorschot zoals altijd.
+  branding(); await plan(); staan().forEach((f) => { f.status = 'geannuleerd' }); ingevuld('2026-12-18')
+  assert.deepEqual(await stand(), [...GEWOON, 'De voorschotfactuur staat nog niet bij Te factureren.', null, null])
+  await naAkkoord()
+  assert.deepEqual(await stand(), [...GEWOON, 'Klik op Voorschot ontvangen zodra de factuur verstuurd is en het geld er is.', null, null])
+  // Niet te lezen wat er op het contract staat: dan een fout, geen verkeerde stand.
+  for (const tabel of ['opdrachten', 'recurring_invoices']) {
+    branding(); await plan()
+    db.fout = (t, s) => (t === tabel && s === 'select' ? HAPERT : undefined)
+    await assert.rejects(stand(), { message: HAPERT }, tabel)
+    db.fout = null
+  }
+})
+
 // ── NextGenSolutions ─────────────────────────────────────────────────────────
 
 /** Een deal vlak voor de audit (€ 1.040 voor twee processen), met een project met twee workflows van € 3.000. */
@@ -141,7 +181,7 @@ const VAN_DEAL = { ngs_deal_id: DEAL }
 test('het getekende voorstel plande zijn factuur al: de deal gaat naar Audit, zonder tweede factuur en met de reden', async () => {
   // Hoe het contract bij de deal hoort: op het contract zelf, gekozen als getekend voorstel, of via de kaart van de deal.
   const kaart = { opdrachten: [{ id: KAART, client_id: KLANT, contract_id: CONTRACT, ngs_deal_id: DEAL }] }
-  for (const [wat, d, anders, gekozen] of [['op het contract', VAN_DEAL, {}, null], ['gekozen', {}, {}, CONTRACT], ['via de kaart', {}, kaart, null]] as const) for (const ngs_soort of ['audit', null, 'anders']) {
+  for (const [wat, d, anders, gekozen] of [['op het contract', VAN_DEAL, {}, null], ['gekozen', {}, {}, CONTRACT], ['via de kaart', {}, kaart, null]] as const) for (const ngs_soort of ['audit', null]) {
     solutions([contract(CONTRACT, 1040, { ...d, ngs_soort })], anders)
     assert.equal((await plan()).status, 'gepland')
     const r = await naarAudit(gekozen)
@@ -177,7 +217,7 @@ test('haalde het team de factuur van het contract weg, dan komt de auditfactuur 
 })
 
 test('het contract van de implementatie plande heel zijn bedrag: opgeleverde workflows zetten er niets naast', async () => {
-  for (const ngs_soort of ['implementatie', null, 'anders']) {
+  for (const ngs_soort of ['implementatie', null]) {
     solutions([contract(CONTRACT, 6000, { ...VAN_DEAL, ngs_soort })])
     assert.equal((await plan()).status, 'gepland')
     for (const w of [W1, W2]) {
@@ -253,10 +293,81 @@ test('eerst workflows opgeleverd, dan het contract: nooit vanzelf erbovenop, en 
   await wfNaar(W2, 'oplevering')
   assert.deepEqual([samen(), (await scherm()).facturen, await opTeVolgen()], [6000, 2, []])
   assert.deepEqual([(await plan()).status, samen()], ['al_gepland', 6000])
-  // Ook als het team de twee workflows op één factuur zette.
+  // Ook als het team de twee workflows op één factuur zette: die krijgt dan beide bedragen, ook van het deel uit het contract.
   const [eerste, tweede] = [W1, W2].map((w) => db.tabellen.invoices.find((f) => f.voorstel_sleutel === `ngs-workflow:${w}`)!)
-  Object.assign(eerste, { status: 'geannuleerd', gebundeld_in: tweede.id }); tweede.amount_excl += eerste.amount_excl
+  Object.assign(eerste, { status: 'geannuleerd', gebundeld_in: tweede.id }); for (const k of ['amount_excl', 'contract_bedrag_excl']) tweede[k] += eerste[k]
   assert.deepEqual([samen(), (await scherm()).facturen, await opTeVolgen()], [6000, 2, []])
+})
+
+test('zegt het contract de prijs na aftrek van de audit, of gaat het over de audit en de workflows samen, dan is het ook in orde', async () => {
+  // € 6.000 voor de workflows, waar de eerste de audit van € 1.040 van aftrekt: samen € 6.000 op drie facturen.
+  for (const [ngs_soort, waarde, n] of [['implementatie', 6000, 2], ['implementatie', 4960, 2], [null, 6000, 3], [null, 7040, 3]] as const) {
+    solutions([contract(CONTRACT, waarde, { ...VAN_DEAL, ngs_soort })])
+    await naarAudit(); await wfNaar(W1, 'oplevering')
+    assert.deepEqual([(await scherm()).facturen, await opTeVolgen()], [0, [CONTRACT]], `${ngs_soort} ${waarde}: de tweede workflow komt nog`)
+    await wfNaar(W2, 'oplevering')
+    assert.deepEqual([samen(), (await scherm()).facturen, await opTeVolgen()], [6000, n, []], `${ngs_soort} ${waarde}`)
+  }
+})
+
+/** Naar Audit, en de twee workflows opgeleverd. */
+const allesGeleverd = async () => { const m = [(await naarAudit()).waarschuwing]; for (const w of [W1, W2]) m.push((await wfNaar(w, 'oplevering')).waarschuwing ?? null); return m }
+const VAN_WERK = [['Audit Voorbeeld', 1040], ['Offertes opmaken', 1960], ['Planning', 3000]]
+
+test('een opleiding of een contract van NextGenMedia staat los van de audit en de workflows: elk zet zijn eigen facturen klaar', async () => {
+  const kaart = { opdrachten: [{ id: KAART, client_id: KLANT, contract_id: CONTRACT, ngs_deal_id: DEAL }] }
+  const los: [string, Rij, Record<string, Rij[]>][] = [
+    ['opleiding', { ...VAN_DEAL, ngs_soort: 'anders' }, {}], ['opleiding, op de kaart van de deal', { ngs_soort: 'anders' }, kaart],
+    ['NextGenMedia, op de kaart van de deal', { bedrijf: 'nextgenmedia' }, kaart],
+  ]
+  for (const [wat, d, anders] of los) {
+    solutions([contract(CONTRACT, 1500, d)], anders)
+    assert.deepEqual(await allesGeleverd(), [null, null, null])
+    assert.deepEqual([(await scherm()).facturen, await opTeVolgen()], [0, [CONTRACT]], wat)
+    assert.ok((await scherm('?voorstel=1')).facturen.every((f: any) => !f.bestaat), wat)
+    assert.equal((await plan()).status, 'gepland', wat)
+    assert.deepEqual(titels(), [...VAN_WERK, ['Overeenkomst', 1500]], wat)
+    // En omgekeerd: eerst het contract, dan de audit en de workflows.
+    solutions([contract(CONTRACT, 1500, d)], anders); await plan()
+    assert.deepEqual(await allesGeleverd(), [null, null, null], wat)
+    assert.deepEqual(titels(), [['Overeenkomst', 1500], ...VAN_WERK], wat)
+  }
+  // Gaat de auditfactuur niet door, dan verrekent een workflow de audit niet met de facturen van de opleiding.
+  solutions([contract(CONTRACT, 1500, los[0][1])]); await plan(); await naarAudit()
+  staan().at(-1)!.status = 'geannuleerd'
+  await wfNaar(W1, 'oplevering')
+  assert.deepEqual(titels(), [['Overeenkomst', 1500], ['Offertes opmaken', 3000]])
+})
+
+test('een eigen contract voor meer werk op dezelfde deal: nooit vanzelf erbovenop, maar de app vraagt om de facturen', async () => {
+  for (const [ngs_soort, waarde, meer, al] of [['implementatie', 6000, 1500, /al 2 facturen klaar \(Offertes opmaken, Planning\)/], ['audit', 1040, 590, /al 1 factuur klaar \(Audit Voorbeeld\)/]] as const) {
+    solutions([contract(CONTRACT, waarde, { ...VAN_DEAL, ngs_soort }), contract(TWEEDE, meer, { ...VAN_DEAL, ngs_soort })]); await allesGeleverd()
+    for (const id of [CONTRACT, TWEEDE]) assert.equal((await plan(id)).status, 'al_gepland')
+    const stand = async () => [(await scherm()).facturen > 0, (await scherm('', TWEEDE)).facturen > 0, await opTeVolgen()]
+    assert.deepEqual([samen(), ...await stand()], [6000, true, false, [TWEEDE]], ngs_soort)
+    const v = await scherm('?voorstel=1', TWEEDE)
+    assert.match(v.opmerkingen[0], al)
+    await voegFacturenToe(db as never, TWEEDE, v.facturen)
+    assert.deepEqual([samen(), ...await stand()], [6000 + meer, true, true, []], ngs_soort)
+    // Kilometers en andere extra kosten op een factuur van de deal maken het werk zelf niet meer waard: het eerste contract blijft in orde.
+    staan().forEach((f) => { f.amount_excl += 68.8 })
+    assert.deepEqual(await stand(), [true, true, []], ngs_soort)
+  }
+  // Bij een brandingofferte verandert er niets: haar betaalschema dekt ook een contract dat minder waard is.
+  branding(); db.tabellen.contracts[0].contract_waarde_excl = 3000; await naAkkoord()
+  assert.deepEqual([samen(), (await scherm()).facturen, await opTeVolgen()], [3950, 3, []])
+})
+
+test('een contract dat je vanuit het leveringsproject opmaakt, hangt aan de deal; is die weg of van een andere klant, dan kan het zoals altijd zonder', async () => {
+  const mag = async () => (await projectDetail(db as never, PROJECT)).deal?.koppelbaar
+  solutions([])
+  assert.equal(await mag(), true)
+  deal().client_id = null; assert.equal(await mag(), true, 'een deal zonder klant krijgt die van het contract')
+  deal().client_id = KAART; assert.equal(await mag(), false, 'andere klant')
+  Object.assign(deal(), { client_id: KLANT, verwijderd_op: '2026-12-20T10:00:00Z' }); assert.equal(await mag(), false, 'verwijderd')
+  db.tabellen.ngs_projecten[0].deal_id = null; assert.equal(await mag(), undefined, 'geen deal')
+  const venster = readFileSync('app/admin/nextgensolutions/levering/project-venster.tsx', 'utf8')
+  assert.ok(venster.includes("/admin/contracts/templates?client=${p.client_id}${d.deal?.koppelbaar ? `&deal=${d.deal.id}` : ''}"))
 })
 
 test('kiest iemand zelf een factuur uit het contract, dan kan dat nog altijd', async () => {

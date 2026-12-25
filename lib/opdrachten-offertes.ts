@@ -184,7 +184,12 @@ export async function naOfferteAkkoord(admin: Admin, offerteId: string): Promise
   if (!opdrachtId) return
   if (pakketMislukt) await voegNotitieToe(admin, opdrachtId, 'Het pakket social media uit de offerte kon niet op de klant gezet worden. Staat er een in de offerte, kies het dan zelf op de klantfiche.', 'systeem', null).catch(() => null)
   if (facturenMislukt) await voegNotitieToe(admin, opdrachtId, 'De facturen van het betaalschema konden niet allemaal klaargezet worden. Kijk in Facturen welke er staan en maak de rest zelf aan.', 'systeem', null).catch(() => null)
-  if (branding?.contractHeeftAl) await voegNotitieToe(admin, opdrachtId, 'Het contract van dit project heeft al facturen, het betaalschema van de offerte is niet klaargezet.', 'systeem', null).catch(() => null)
+  if (branding?.contractHeeftAl) {
+    const tekst = 'Het contract van dit project heeft al facturen, het betaalschema van de offerte is niet klaargezet.'
+    // Eén keer, ook als het akkoord nog eens verwerkt wordt. Is dat niet te lezen, dan liever nog een keer dan nooit.
+    const { data: al, error } = await admin.from('opdracht_notities').select('id').eq('opdracht_id', opdrachtId).eq('soort', 'systeem').eq('tekst', tekst).limit(1)
+    if (error || !al?.length) await voegNotitieToe(admin, opdrachtId, tekst, 'systeem', null).catch(() => null)
+  }
   const o = await leesOfferte(admin, offerteId)
   if (!o || o.status !== 'geaccepteerd') return
   await naarGeaccepteerd(admin, opdrachtId, o).catch((e) => console.warn('[opdrachten] naar Offerte geaccepteerd mislukt:', e instanceof Error ? e.message : e))

@@ -8,7 +8,7 @@ import { berekenRegel } from '@/lib/facturen/regels'
 import { bewaarMetRegels } from '@/lib/facturatie/factuur-bewaren'
 import { eigenFacturatie, uitContract, type ContractFactuur } from '@/lib/facturatie/contract-facturen-server'
 import { brandingSom } from '@/lib/branding/model'
-import { AlViaContract, contractStaatVoor, verrekening, vervaldag, auditOpFactuur, auditRegels, workflowRegels, opFactuur, totaalVan, type FactuurRegel } from './facturatie'
+import { AlViaContract, contractStaatVoor, verrekening, vervaldag, auditOpFactuur, auditRegels, workflowRegels, opFactuur, totaalVan, type ContractBijDeal, type FactuurRegel } from './facturatie'
 
 /**
  * Facturen van NextGenSolutions (nieuwe werking fase 5). Ze komen bij Te
@@ -70,7 +70,7 @@ async function tijdlijn(admin: Admin, dealId: string | null, tekst: string, door
  * niet als het team ze aan het contract hing). Een contract hoort bij de deal op het contract zelf, als gekozen getekend
  * voorstel, of via de kaart van de deal in de Pipeline.
  */
-async function contractenMetFacturen(admin: Admin, deal: { id: string; audit_contract_id: string | null }): Promise<{ soort: string | null; facturen: ContractFactuur[] }[]> {
+async function contractenMetFacturen(admin: Admin, deal: { id: string; audit_contract_id: string | null }): Promise<(ContractBijDeal & { facturen: ContractFactuur[] })[]> {
   const [c, k] = await Promise.all([
     admin.from('contracts').select('id').eq('ngs_deal_id', deal.id),
     admin.from('opdrachten').select('contract_id').eq('ngs_deal_id', deal.id),
@@ -78,12 +78,12 @@ async function contractenMetFacturen(admin: Admin, deal: { id: string; audit_con
   if (c.error || k.error) throw new Error((c.error ?? k.error)!.message)
   const ids = [...new Set([deal.audit_contract_id, ...((c.data ?? []) as { id: string }[]).map((x) => x.id), ...((k.data ?? []) as { contract_id: string | null }[]).map((x) => x.contract_id)])].filter((x): x is string => !!x)
   if (!ids.length) return []
-  const [{ data, error }, { facturen, reeksen }] = await Promise.all([admin.from('contracts').select('id, ngs_soort').in('id', ids), eigenFacturatie(admin, ids)])
+  const [{ data, error }, { facturen, reeksen }] = await Promise.all([admin.from('contracts').select('id, ngs_deal_id, ngs_soort, bedrijf').in('id', ids), eigenFacturatie(admin, ids)])
   if (error) throw new Error(error.message)
   const eigen = facturen.filter(uitContract)
-  return ((data ?? []) as { id: string; ngs_soort: string | null }[])
+  return ((data ?? []) as (ContractBijDeal & { id: string })[])
     .filter((x) => [...eigen, ...reeksen].some((f) => f.contract_id === x.id))
-    .map((x) => ({ soort: x.ngs_soort, facturen: eigen.filter((f) => f.contract_id === x.id) }))
+    .map((x) => ({ ...x, facturen: eigen.filter((f) => f.contract_id === x.id) }))
 }
 
 /**
@@ -96,7 +96,7 @@ export async function maakAuditFactuur(admin: Admin, dealId: string, door: strin
   if (error) throw new Error(error.message)
   const d = data as { id: string; bedrijf: string; client_id: string | null; processen: number | null; audit_prijs: number | null; audit_factuur_id: string | null; audit_contract_id: string | null } | null
   if (!d || d.audit_factuur_id || !d.client_id || !(Number(d.audit_prijs) > 0)) return null
-  if ((await contractenMetFacturen(admin, d)).some((c) => contractStaatVoor(c.soort, 'audit'))) throw new AlViaContract('auditfactuur')
+  if ((await contractenMetFacturen(admin, d)).some((c) => contractStaatVoor(c, 'audit'))) throw new AlViaContract('auditfactuur')
   const regels = auditRegels(d.processen, Number(d.audit_prijs))
   const id = await zetFactuur(admin, { clientId: d.client_id, sleutel: `ngs-audit:${d.id}`, titel: `Audit ${d.bedrijf}`, regels, note: `Audit van NextGenSolutions (${d.bedrijf})`, door })
   if (!id) return null
@@ -162,7 +162,7 @@ export async function maakWorkflowFactuur(admin: Admin, workflowId: string, door
   const clientId = (p as { client_id: string | null } | null)?.client_id ?? deal?.client_id ?? null
   if (!clientId) throw new GeenKlant('Deze workflow hangt aan geen klant.')
   const contracten = deal ? await contractenMetFacturen(admin, deal) : []
-  if (contracten.some((c) => contractStaatVoor(c.soort, 'implementatie'))) throw new AlViaContract('factuur voor deze workflow')
+  if (contracten.some((c) => contractStaatVoor(c, 'implementatie'))) throw new AlViaContract('factuur voor deze workflow')
 
   // Verrekening: enkel als de audit gefactureerd is (niet geannuleerd) en nog geen andere workflow ze verrekende.
   let auditBedrag = 0
@@ -180,7 +180,7 @@ export async function maakWorkflowFactuur(admin: Admin, workflowId: string, door
     }
   }
   // Stond de audit op haar eigen contract, dan verrekent de eerste workflow die: hoogstens de prijs van de audit.
-  const viaContract = contracten.flatMap((c) => c.facturen)
+  const viaContract = contracten.filter((c) => contractStaatVoor(c, 'audit')).flatMap((c) => c.facturen)
   if (deal && !auditBedrag && viaContract.length && Number(deal.audit_prijs) > 0 && !(await verrekendDoor(admin, deal.id, w.id))) auditBedrag = Math.min(brandingSom(viaContract), Number(deal.audit_prijs))
   const v = verrekening(auditBedrag, Number(w.prijs))
   const regels = workflowRegels(w.naam, w.oplossing, Number(w.prijs), v.verrekend)
