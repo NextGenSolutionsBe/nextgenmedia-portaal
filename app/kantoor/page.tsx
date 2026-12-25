@@ -10,7 +10,7 @@ import { KantoorClient } from './kantoor-client'
  */
 export default async function KantoorPage() {
   const sessie = await resolveKantoorSessie()
-  if (!sessie) redirect('/login')
+  if (!sessie) redirect('/login?reden=geen_toegang')
 
   return (
     <div className="min-h-screen">

@@ -21,7 +21,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const role = ik.role
   const allowedModules = ik.modules
 
-  if (role !== 'admin' && role !== 'employee') redirect('/login')
+  if (role !== 'admin' && role !== 'employee') redirect('/login?reden=geen_toegang')
 
   // Centrale instellingen voor de zijbalk (zichtbaarheid per tabblad, rol,
   // persoonlijke voorkeuren). Faalt dit, dan toont de zijbalk alles zoals vroeger.

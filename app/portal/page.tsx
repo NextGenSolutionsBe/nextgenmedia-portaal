@@ -24,7 +24,7 @@ import { projectFaseLabel } from '@/lib/ngs/levering'
 
 export default async function PortalDashboard() {
   const session = await resolvePortalSession()
-  if (!session || !session.active) redirect('/login')
+  if (!session || !session.active) redirect('/login?reden=geen_toegang')
   const clientId = session.clientId
   const lang = await getLang()
 

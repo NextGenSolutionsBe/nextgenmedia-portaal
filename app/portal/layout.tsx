@@ -12,8 +12,8 @@ import { leesKalenderRol } from '@/lib/content/kalender-beheer-server'
 export default async function PortalLayout({ children }: { children: React.ReactNode }) {
   // Resolveert owner óf subaccount → clientId + rechten + actief.
   const session = await resolvePortalSession()
-  if (!session) redirect('/login')
-  if (!session.active) redirect('/login')
+  // Ingelogd maar geen (actieve) toegang: met de reden erbij, anders stuurt de inlogpagina meteen terug naar hier.
+  if (!session || !session.active) redirect('/login?reden=geen_toegang')
   // Geen recht op deze pagina: hier al doorsturen, vóór er iets getekend is. De pagina doet het ook, maar pas onder
   // loading.tsx; dan verwijst de browser door en dat gaf op een trage verbinding even "Application error".
   const hier = moduleVanPad(headers().get('x-ngm-pad'))

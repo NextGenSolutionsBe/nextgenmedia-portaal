@@ -134,7 +134,8 @@ export async function requirePortalView(module: PortalModule, opts?: { ookVerbor
   if (!MODULE_IMPLEMENTED[module] && !opts?.ookVerborgen) redirect('/portal')
   const session = await resolvePortalSession()
   if (!session && await tweedeStapOntbreekt()) redirect('/login/verify?redirect=/portal')
-  if (!session || !session.active) redirect('/login')
+  // Met de reden erbij: zonder stuurt de inlogpagina een ingelogde gebruiker meteen terug naar hier, eindeloos.
+  if (!session || !session.active) redirect('/login?reden=geen_toegang')
   if (!sessionCan(session, module, 'view')) redirect('/portal')
   return session
 }

@@ -6,7 +6,7 @@ import { createClient } from '@/lib/supabase/client'
 import { Eye, EyeOff, Loader2 } from 'lucide-react'
 import { Suspense } from 'react'
 import { Woordmerk } from '@/components/logo'
-import { binnenDeApp } from '@/lib/doorsturen'
+import { binnenDeApp, netDoorgestuurd } from '@/lib/doorsturen'
 
 function LoginForm() {
   const router = useRouter()
@@ -28,7 +28,7 @@ function LoginForm() {
   useEffect(() => {
     supabase.auth.getUser().then(({ data: { user } }) => {
       // Zonder toegang niet doorsturen: / stuurt meteen terug naar hier en zo leest niemand de melding.
-      if (user && !geenToegang) router.replace(redirect)
+      if (user && !geenToegang && !netDoorgestuurd(sessionStorage)) router.replace(redirect)
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

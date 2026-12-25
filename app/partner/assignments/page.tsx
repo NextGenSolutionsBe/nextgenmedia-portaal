@@ -24,7 +24,7 @@ export default async function PartnerAssignmentsPage() {
 
   const { data: partner } = await supabase
     .from('freelancers').select('id, hourly_rate, active').eq('user_id', user.id).maybeSingle()
-  if (!partner) redirect('/login')
+  if (!partner) redirect('/login?reden=geen_toegang')
   if (partner.active === false) redirect('/login?reden=geen_toegang')
 
   // select('*') so the new `origin` column is included without breaking on

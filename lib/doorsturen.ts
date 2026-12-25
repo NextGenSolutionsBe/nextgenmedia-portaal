@@ -18,3 +18,16 @@ export function binnenDeApp(doel: unknown, terugval = '/'): string {
     return terugval
   }
 }
+
+/**
+ * De inlogpagina stuurt wie al ingelogd is door. Staat hij hier binnen de vijf seconden terug, dan heeft de app
+ * geen plek voor dit account: niet nog eens proberen, anders springt de browser eindeloos heen en weer en vraagt
+ * hij telkens opnieuw de sessie op.
+ */
+export function netDoorgestuurd(opslag: Pick<Storage, 'getItem' | 'setItem'>, nu = Date.now()): boolean {
+  try {
+    const vorige = Number(opslag.getItem('ngm-login-door'))
+    opslag.setItem('ngm-login-door', String(nu))
+    return nu - vorige < 5000
+  } catch { return false }
+}

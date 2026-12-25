@@ -12,7 +12,7 @@ export default async function PartnerLayout({ children }: { children: React.Reac
   const admin = createAdminSupabaseClient()
   const { data: roleData } = await admin
     .from('user_roles').select('role').eq('user_id', user.id).maybeSingle()
-  if (roleData?.role !== 'freelancer') redirect('/login')
+  if (roleData?.role !== 'freelancer') redirect('/login?reden=geen_toegang')
 
   const { data: partner } = await admin
     .from('freelancers').select('name, active').eq('user_id', user.id).maybeSingle()
