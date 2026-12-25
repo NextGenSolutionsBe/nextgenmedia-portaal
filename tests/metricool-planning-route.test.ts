@@ -9,14 +9,16 @@ import { nepDatabank } from './hulp-nep-databank'
 
 const klant = { id: 'k', company_name: 'Klant', metricool_blog_id: '77' as string | null }
 let leesfout: string | null = null
+const ontbreekt: string[] = [] // telkens de fout op de volgende vraag, bv. een kolom die er nog niet is
 let antwoord = () => new Response('{}')
 let vragen = 0
-const db = nepDatabank({ clients: [klant] }, { fout: () => leesfout })
+const db = nepDatabank({ clients: [klant] }, { fout: () => ontbreekt.shift() ?? leesfout })
 const M = Module as unknown as { _load: (req: string, parent: unknown, isMain: boolean) => unknown }
 const oud = M._load
 M._load = function (req: string, parent: unknown, isMain: boolean) {
   if (req === 'server-only') return {}
-  if (req === '@/lib/supabase/server') return { createAdminSupabaseClient: () => db }
+  if (req === '@/lib/supabase/server') return { createAdminSupabaseClient: () => db, requireStaff: async () => ({ id: 'ik' }) }
+  if (req === '@/lib/bedrijven/afscherming-server') return { vastVoor: async () => null }
   if (req === '@/lib/portal-auth') return { requirePortalPermission: async () => ({ ok: true, session: { clientId: 'k' } }) }
   return oud.call(this, req, parent, isMain)
 }
@@ -24,6 +26,8 @@ Object.assign(process.env, { METRICOOL_USER_TOKEN: 'test', METRICOOL_USER_ID: '1
 globalThis.fetch = (async () => { vragen++; return antwoord() }) as typeof fetch
 /* eslint-disable @typescript-eslint/no-require-imports */
 const route = require('../app/api/portal/metricool/posts/route') as typeof import('../app/api/portal/metricool/posts/route')
+const adminPlanning = require('../app/api/admin/metricool/posts/route') as typeof import('../app/api/admin/metricool/posts/route')
+const adminMerken = require('../app/api/admin/metricool/brands/route') as typeof import('../app/api/admin/metricool/brands/route')
 const { listScheduledPosts } = require('../lib/metricool') as typeof import('../lib/metricool')
 
 const STORING = [502, { error: 'De planning is even niet beschikbaar.' }]
@@ -59,4 +63,19 @@ test('een maand zonder posts blijft een lege maand', async () => {
     antwoord = () => new Response(tekst)
     assert.deepEqual(await vraag(), [200, { configured: true, linked: true, count: 0, posts: [] }], tekst)
   }
+})
+
+test('admin: zijn de klanten niet te lezen, dan is dat geen lege planning en geen lege klantenlijst', async () => {
+  const planning = () => adminPlanning.GET(new NextRequest('https://app.test/api?start=2026-12-01&end=2026-12-31'))
+  leesfout = 'Timed out acquiring connection from connection pool.'
+  for (const r of [await planning(), await adminMerken.GET()]) {
+    assert.equal(r.status, 400)
+    assert.ok((await r.json()).error)
+  }
+  leesfout = null
+  assert.equal((await planning()).status, 200)
+  // Een kolom die nog ontbreekt: de klantenlijst komt er gewoon.
+  ontbreekt.push('column clients.metricool_feedback_url does not exist')
+  const j = await (await adminMerken.GET()).json()
+  assert.deepEqual([j.migrated, j.clients.map((c: { id: string }) => c.id)], [true, ['k']])
 })

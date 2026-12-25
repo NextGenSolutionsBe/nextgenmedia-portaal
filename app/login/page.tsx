@@ -7,6 +7,7 @@ import { Eye, EyeOff, Loader2 } from 'lucide-react'
 import { Suspense } from 'react'
 import { Woordmerk } from '@/components/logo'
 import { binnenDeApp, netDoorgestuurd } from '@/lib/doorsturen'
+import { isTijdelijkeAuthFout } from '@/lib/supabase/auth-fout'
 
 function LoginForm() {
   const router = useRouter()
@@ -39,7 +40,10 @@ function LoginForm() {
     setError(null)
     const { error } = await supabase.auth.signInWithPassword({ email, password })
     if (error) {
-      setError('Ongeldig e-mailadres of wachtwoord')
+      // Geen verbinding, een storing of te veel pogingen zegt niets over het wachtwoord.
+      setError(error.status === 429 ? 'Te veel pogingen na elkaar. Wacht even en probeer het dan opnieuw.'
+        : isTijdelijkeAuthFout(error) ? 'Inloggen lukt nu even niet. Probeer het zo opnieuw.'
+        : 'Ongeldig e-mailadres of wachtwoord')
       setLoading(false)
       return
     }

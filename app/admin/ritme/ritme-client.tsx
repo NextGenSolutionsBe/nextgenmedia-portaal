@@ -153,16 +153,25 @@ function Weekoverleg({ perWeek }: { perWeek: MutableRefObject<OverlegPerWeek> })
   const [d, setD] = useState<{ overleg: Overleg; notities: Notities; vorige: Overleg | null; metTaak: string[]; moment?: Moment } | null>(null)
   const [zetBezig, setZetBezig] = useState(false)
   const [taakVoor, setTaakVoor] = useState<Actiepunt | null>(null)
-  // Altijd de week vragen die nu gekozen is, en enkel het antwoord op de laatste vraag tonen.
+  // De week die nu gekozen is en de week die op het scherm staat. Enkel het antwoord op de laatste vraag telt.
   const gekozen = useRef(week)
+  const geladen = useRef(week)
   const vraag = useRef(0)
-  const laad = useCallback(() => {
+  const laad = useCallback((welke = gekozen.current) => {
     const deze = ++vraag.current
-    api<{ overleg: Overleg; vorige: Overleg | null; metTaak: string[]; moment?: Moment }>(`/api/admin/ritme?deel=overleg&week=${gekozen.current}`).then((x) => {
-      if (deze === vraag.current) setD({ ...x, ...verwerk(perWeek.current, x.overleg) })
-    }).catch((e) => toast.error(e.message))
+    const kies = (w: string) => { gekozen.current = w; setWeek(w) }
+    kies(welke)
+    api<{ overleg: Overleg; vorige: Overleg | null; metTaak: string[]; moment?: Moment }>(`/api/admin/ritme?deel=overleg&week=${welke}`).then((x) => {
+      if (deze !== vraag.current) return
+      geladen.current = welke
+      setD({ ...x, ...verwerk(perWeek.current, x.overleg) })
+    }).catch((e) => {
+      toast.error(e.message)
+      // Die week kwam er niet: dan blijft de week op het scherm de gekozen week.
+      if (deze === vraag.current) kies(geladen.current)
+    })
   }, [perWeek])
-  useEffect(() => { gekozen.current = week; laad() }, [week, laad])
+  useEffect(() => { laad() }, [laad])
   const post = async (b: Record<string, unknown>, ok?: string) => {
     try {
       // De week die op het scherm staat: na een klik op een andere week is dat nog even de vorige.
@@ -199,9 +208,11 @@ function Weekoverleg({ perWeek }: { perWeek: MutableRefObject<OverlegPerWeek> })
         </div>
       )}
       <div className="card-base flex items-center gap-2 flex-wrap">
-        <button type="button" onClick={() => setWeek(plusDagen(week, -7))} className="h-8 w-8 rounded-lg hover:bg-gray-100 flex items-center justify-center" aria-label="Vorige week"><ChevronLeft className="h-4 w-4" /></button>
-        <span className="font-semibold text-sm">Week van {dagKort(week)}</span>
-        <button type="button" onClick={() => setWeek(plusDagen(week, 7))} className="h-8 w-8 rounded-lg hover:bg-gray-100 flex items-center justify-center" aria-label="Volgende week"><ChevronRight className="h-4 w-4" /></button>
+        <button type="button" onClick={() => laad(plusDagen(week, -7))} className="h-8 w-8 rounded-lg hover:bg-gray-100 flex items-center justify-center" aria-label="Vorige week"><ChevronLeft className="h-4 w-4" /></button>
+        {/* Altijd de week waarvan de notities hieronder staan: daar wordt ook naartoe bewaard. */}
+        <span className="font-semibold text-sm">Week van {dagKort(o.week)}</span>
+        <button type="button" onClick={() => laad(plusDagen(week, 7))} className="h-8 w-8 rounded-lg hover:bg-gray-100 flex items-center justify-center" aria-label="Volgende week"><ChevronRight className="h-4 w-4" /></button>
+        {week !== o.week && <Loader2 className="h-4 w-4 animate-spin text-gray-400" />}
         <div className="flex gap-1 ml-2">{MENSEN.map((m) => { const aan = o.aanwezig.includes(m); return <button key={m} type="button" aria-pressed={aan} onClick={() => post({ actie: 'overleg.bewaar', aanwezig_wijzig: { naam: m, aan: !aan } })} className={`rounded-full px-2.5 py-0.5 text-xs border ${aan ? 'bg-black text-white border-black' : 'border-gray-200 text-gray-600'}`}>{m}</button> })}</div>
         <span className="flex-1" />
         {o.afgesloten_op ? <span className="text-xs text-[#166534]">Afgesloten {dagKort(o.afgesloten_op)}</span> : null}
@@ -271,13 +282,19 @@ function AgendaPunt({ a, notities, zet }: { a: (typeof OVERLEG_AGENDA)[number]; 
 function NieuwActiepunt({ onToevoegen }: { onToevoegen: (b: Record<string, unknown>) => Promise<boolean> }) {
   const MENSEN = useMensen()
   const [v, setV] = useState({ tekst: '', wie: '', aan_wie: '', tegen: '' })
+  const [bezig, setBezig] = useState(false)
+  const voegToe = async () => {
+    setBezig(true)
+    if (await onToevoegen(v)) setV({ tekst: '', wie: '', aan_wie: '', tegen: '' })
+    setBezig(false)
+  }
   return (
     <div className="grid gap-2 sm:grid-cols-[1fr_110px_120px_140px_auto] items-center">
       <input className="input-base" value={v.tekst} onChange={(e) => setV({ ...v, tekst: e.target.value })} placeholder="Wat?" aria-label="Wat" />
       <input className="input-base" list="ritme-mensen-2" value={v.wie} onChange={(e) => setV({ ...v, wie: e.target.value })} placeholder="Wie?" aria-label="Wie" />
       <input className="input-base" list="ritme-mensen-2" value={v.aan_wie} onChange={(e) => setV({ ...v, aan_wie: e.target.value })} placeholder="Aan wie?" aria-label="Aan wie" />
       <input type="date" className="input-base" value={v.tegen} onChange={(e) => setV({ ...v, tegen: e.target.value })} aria-label="Tegen wanneer" />
-      <button type="button" onClick={async () => { if (await onToevoegen(v)) setV({ tekst: '', wie: '', aan_wie: '', tegen: '' }) }} className="btn-secondary text-sm"><Plus className="h-4 w-4" />Toevoegen</button>
+      <button type="button" disabled={bezig} onClick={voegToe} className="btn-secondary text-sm"><Plus className="h-4 w-4" />Toevoegen</button>
       <datalist id="ritme-mensen-2">{MENSEN.map((m) => <option key={m} value={m} />)}</datalist>
     </div>
   )
@@ -291,9 +308,11 @@ const BEDRIJF: Record<string, string> = { nextgenmedia: 'NextGenMedia', nextgens
 
 function Kwartaaldoelen() {
   const [kw, setKw] = useState(kwartaalVan(vandaag()))
-  const [lijst, setLijst] = useState<Doel[] | null>(null)
+  // Elk antwoord bij zijn eigen kwartaal: onder de kop staan nooit de doelen van een ander.
+  const [perKw, setPerKw] = useState<Record<string, Doel[]>>({})
+  const lijst = perKw[kw]
   const [bewerk, setBewerk] = useState<Doel | 'nieuw' | null>(null)
-  const laad = useCallback(() => { api<{ doelen: Doel[] }>(`/api/admin/ritme?deel=doelen&kwartaal=${kw}`).then((j) => setLijst(j.doelen)).catch((e) => toast.error(e.message)) }, [kw])
+  const laad = useCallback(() => { api<{ doelen: Doel[] }>(`/api/admin/ritme?deel=doelen&kwartaal=${kw}`).then((j) => setPerKw((x) => ({ ...x, [kw]: j.doelen }))).catch((e) => toast.error(e.message)) }, [kw])
   useEffect(() => { laad() }, [laad])
   const vorigKw = (k: string) => { const [j, q] = [Number(k.slice(0, 4)), Number(k.slice(6))]; return q === 1 ? `${j - 1}-Q4` : `${j}-Q${q - 1}` }
   const perEigenaar = new Map<string, Doel[]>()
@@ -387,6 +406,7 @@ function Beslissingen() {
 
 function BeslissingRij({ b, ik, doe }: { b: Beslissing; ik: string | null; doe: (body: Record<string, unknown>, ok?: string) => Promise<boolean> }) {
   const [reactie, setReactie] = useState('')
+  const [plaatst, setPlaatst] = useState(false)
   const klein = !!b.eigenaar
   const uitleg = b.uitleg ?? b.toelichting
   const beslis = (besluit: 'ja' | 'nee') => {
@@ -420,9 +440,9 @@ function BeslissingRij({ b, ik, doe }: { b: Beslissing; ik: string | null; doe: 
           {b.reacties.map((r) => <li key={r.id} className="text-xs text-gray-700"><span className="font-semibold">{r.naam}</span> · {dagKort(r.created_at)}: {r.tekst}</li>)}
         </ul>
       )}
-      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (reactie.trim().length < 2) return; void doe({ actie: 'beslissing.reactie', id: b.id, tekst: reactie }).then((ok) => { if (ok) setReactie('') }) }}>
+      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (plaatst || reactie.trim().length < 2) return; setPlaatst(true); void doe({ actie: 'beslissing.reactie', id: b.id, tekst: reactie }).then((ok) => { setPlaatst(false); if (ok) setReactie('') }) }}>
         <input className="input-base !py-1 text-xs flex-1" value={reactie} onChange={(e) => setReactie(e.target.value)} placeholder="Reageren" aria-label="Reageren" />
-        {reactie.trim().length >= 2 && <button type="submit" className="btn-secondary !py-1 text-xs">Plaatsen</button>}
+        {reactie.trim().length >= 2 && <button type="submit" disabled={plaatst} className="btn-secondary !py-1 text-xs">Plaatsen</button>}
       </form>
     </li>
   )

@@ -41,11 +41,14 @@ const { GET, POST } = require('../app/api/admin/agenda/route') as typeof import(
 const { ItemVenster } = require('../app/admin/agenda/item-venster') as typeof import('../app/admin/agenda/item-venster')
 const { DocWeergave } = require('../app/admin/agenda/doc') as typeof import('../app/admin/agenda/doc')
 let stuk: ((b: any) => boolean) | null = null, valtWeg: ((b: any) => boolean) | null = null
+let geenNet = false, onderweg: Promise<void> | null = null
 globalThis.fetch = (async (url: string, init?: any) => {
-  const b = init?.body ? JSON.parse(init.body) : null
+  const b = init?.body ? JSON.parse(init.body) : null, traag = b ? onderweg : null
+  if (geenNet) throw new TypeError('Failed to fetch')
   if (b && stuk?.(b)) return Response.json({ error: 'Er ging iets mis.' }, { status: 500 })
   const r = await (b ? POST(new NextRequest(`http://x${url}`, { method: 'POST', body: init.body })) : GET(new NextRequest(`http://x${url}`)))
   if (b && valtWeg?.(b)) throw new TypeError('Failed to fetch') // bewaard, maar het antwoord raakte niet terug
+  await traag
   return r
 }) as any
 const doe = (naam: keyof typeof IK, body: Rij) => { wie = IK[naam]; return fetch('/api/admin/agenda', { method: 'POST', body: JSON.stringify(body) } as any) }
@@ -55,7 +58,7 @@ let db: ReturnType<typeof wereld>
 const boom: any = { ik: BRAM, isAdmin: true, personen: [{ id: BRAM, naam: 'Bram R', user_id: U(11) }, { id: CHIARA, naam: 'Chiara W', user_id: U(13) }], zaakvoerders: [BRAM, CHIARA], labels: [], klanten: [], klantKleuren: {}, klantBedrijf: {}, spaces: [], mappen: [], lijsten: [], docs: [], leden: {}, rechten: { toevoegen: true, aanpassen: true, verwijderen: true }, pipeline: {} }
 let teller = 0
 beforeEach(() => {
-  meldingen.length = 0; stuk = null; valtWeg = null; wie = IK.bram; teller++
+  meldingen.length = 0; stuk = null; valtWeg = null; geenNet = false; onderweg = null; wie = IK.bram; teller++
   db = wereld({
     ag_items: [{ id: U(700 + teller), titel: 'Folder klant', soort: 'taak', status: 'open', eigenaar_id: BRAM, lijst_id: null, prive: false, labels: [], verwijderd_op: null, start_op: null, eind_op: null, heel_dag: false, deadline_op: null, urgent: false, client_id: null, parent_id: null, kleur: null, locatie: null, meet_url: null, herhaling: null, velden: {}, bron_ref: null, created_at: '2026-12-20T10:00:00Z', updated_at: '2026-12-20T10:00:00.000Z', beschrijving: 'Folder maken.', beschrijving_json: opmaak('Folder maken.') }],
     ag_toegewezen: [BRAM, CHIARA].map((persoon_id) => ({ item_id: U(700 + teller), persoon_id })),
@@ -68,6 +71,8 @@ const tekst = () => db.tabellen.ag_items[0].beschrijving as string
 const openTaak = async (naam: keyof typeof IK) => { wie = IK[naam]; return open(h(ItemVenster, { id: ID(), boom, onSluit() {}, onDoc() {}, onGewijzigd() {}, onVerwijderd() {}, onOpen() {} } as any)) }
 const typ = async (naam: keyof typeof IK, s: Awaited<ReturnType<typeof openTaak>>, t: string) => { wie = IK[naam]; await s.typ('Tekst', t); await new Promise((r) => setTimeout(r, 1000)); await s.rust() }
 const BANNER = /Iemand anders paste deze tekst intussen aan/
+/** Wat je nu doet, wordt bewaard maar het antwoord blijft onderweg tot je de teruggegeven functie oproept. */
+const vertraag = () => { let door = () => {}; onderweg = new Promise((r) => { door = r }); return async (s: { rust: () => Promise<void> }) => { door(); await s.rust() } }
 
 test('twee vensters op dezelfde taak: de tekst van de eerste blijft, de tweede hoort het en houdt wat hij typte', async () => {
   const bram = await openTaak('bram'), chiara = await openTaak('chiara')
@@ -116,4 +121,69 @@ test('een document: na een mislukte en dan een gelukte bewaring staat er weer Be
   stuk = null
   await s.typErachter('Titel', '') // opnieuw uit het veld
   assert.deepEqual([stand(), db.tabellen.ag_docs[0].titel], ['Bewaard', 'Verslag 1'])
+})
+
+test('eigen wijzigingen vlak na elkaar worden allemaal bewaard, ook als de vorige nog onderweg is', async () => {
+  const s = await openTaak('bram'), door = vertraag()
+  await s.typ('Titel', 'Folder voor januari')
+  onderweg = null
+  await s.klik('Dringend')
+  await s.klik('Complete')
+  await door(s)
+  const { titel, urgent, status } = db.tabellen.ag_items[0]
+  assert.deepEqual([titel, urgent, status, meldingen], ['Folder voor januari', true, 'klaar', []])
+  assert.ok(s.knoppen().includes('Terug open'))
+})
+
+test('mislukt één van je wijzigingen, dan gaat enkel die terug', async () => {
+  const s = await openTaak('bram'), dringend = () => s.velden().find((v) => v.tekst === 'Dringend')!.props['aria-pressed']
+  const door = vertraag()
+  await s.klik('Dringend')
+  onderweg = null
+  stuk = (b) => b.urgent === false
+  await s.klik('Dringend')
+  await s.klik('Complete')
+  await door(s)
+  assert.deepEqual([db.tabellen.ag_items[0].urgent, db.tabellen.ag_items[0].status, meldingen], [true, 'klaar', ['fout: Er ging iets mis.']])
+  assert.deepEqual([dringend(), s.knoppen().includes('Terug open')], [true, true])
+})
+
+test('zonder verbinding blijft een getypte titel, plaats of link staan, en nog eens uit het veld gaan bewaart hem', async () => {
+  db.tabellen.ag_items[0].soort = 'meeting' // dan staat het veld met de link er ook
+  const s = await openTaak('bram'), velden = { Titel: 'Folder voor januari', 'Adres, voor de reistijd': 'Dorpsstraat 1, Hasselt', 'https://…': 'https://voorbeeld.test/x' }
+  geenNet = true
+  for (const [veld, t] of Object.entries(velden)) {
+    await s.typ(veld, t)
+    assert.equal(s.waarde(veld), t)
+  }
+  assert.deepEqual([db.tabellen.ag_items[0].titel, meldingen], ['Folder klant', Array(3).fill('fout: Geen verbinding met de server. Probeer het opnieuw.')])
+  geenNet = false
+  for (const veld of Object.keys(velden)) await s.typErachter(veld, '')
+  const { titel, locatie, meet_url } = db.tabellen.ag_items[0]
+  assert.deepEqual([titel, locatie, meet_url], Object.values(velden))
+  // Bewaard: daarna volgt het veld de taak weer, bv. als een collega (niet in dezelfde milliseconde) de titel aanpast.
+  await new Promise((r) => setTimeout(r, 5))
+  assert.equal((await doe('chiara', { actie: 'item.wijzig', id: ID(), titel: 'Folder februari' })).status, 200)
+  wie = IK.bram
+  await s.klik('Dringend') // 409: de taak wordt opnieuw geladen
+  assert.equal(s.waarde('Titel'), 'Folder februari')
+  // Leegmaken: dan staat de titel van de taak er weer, ook na een mislukte bewaring.
+  geenNet = true
+  await s.typ('Titel', 'Folder maart')
+  await s.typ('Titel', '')
+  assert.equal(s.waarde('Titel'), 'Folder februari')
+  geenNet = false
+  await s.typErachter('Titel', '')
+  assert.equal(db.tabellen.ag_items[0].titel, 'Folder februari')
+})
+
+test('een document op privé zetten terwijl je tekst nog bewaart: allebei bewaard', async () => {
+  const s = await open(h(DocWeergave, { id: DOC, boom, onVerwijderd() {}, onVernieuw() {} } as any)), door = vertraag()
+  await s.typErachter('Titel', ' van maandag')
+  onderweg = null
+  await s.klik('Iedereen')
+  await s.klik('Privé')
+  await door(s)
+  const { titel, prive } = db.tabellen.ag_docs[0]
+  assert.deepEqual([titel, prive, meldingen], ['Verslag van maandag', true, []])
 })

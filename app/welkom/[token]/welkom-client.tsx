@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { Loader2, KeyRound, ShieldCheck, CheckCircle2 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
+import { isTijdelijkeAuthFout } from '@/lib/supabase/auth-fout'
 import { Logo } from '@/components/logo'
 import { controleerNieuwWachtwoord } from '@/lib/klant-account'
 
@@ -26,7 +27,7 @@ export function Welkom({ token }: { token: string }) {
         const supabase = createClient()
         await supabase.auth.signOut().catch(() => {})
         const { error } = await supabase.auth.verifyOtp({ type: 'recovery', token_hash: j.token_hash })
-        if (error) throw new Error('Deze link werkt niet meer. Laat het ons weten en we sturen een nieuwe.')
+        if (error) throw new Error(isTijdelijkeAuthFout(error) ? 'De link kon even niet gecontroleerd worden. Open hem straks opnieuw.' : 'Deze link werkt niet meer. Laat het ons weten en we sturen een nieuwe.')
         setEmail(j.email); setStap('wachtwoord')
       } catch (e) { setFout(e instanceof Error ? e.message : 'Deze link werkt niet.'); setStap('fout') }
     })()

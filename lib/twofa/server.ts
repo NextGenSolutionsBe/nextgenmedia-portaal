@@ -4,6 +4,7 @@ import { headers } from 'next/headers'
 import { createClient as createSupabaseJs } from '@supabase/supabase-js'
 import type { User } from '@supabase/supabase-js'
 import { createAdminSupabaseClient, createClient } from '@/lib/supabase/server'
+import { isTijdelijkeAuthFout } from '@/lib/supabase/auth-fout'
 import { rateLimit, rateLimitKijk, telPoging, reserveerPoging, geefPogingVrij } from '@/lib/rate-limit'
 import { twoFactorRequired } from '@/lib/two-factor'
 import { leesSleutel } from './geheimen'
@@ -207,6 +208,8 @@ export async function wachtwoordKlopt(email: string | null | undefined, wachtwoo
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   })
   const { data, error } = await c.auth.signInWithPassword({ email, password: wachtwoord })
+  // Een storing zegt niets over het wachtwoord: dan is dit een fout, geen foute poging.
+  if (isTijdelijkeAuthFout(error)) throw new Error('Je wachtwoord kan nu even niet nagekeken worden. Probeer het zo opnieuw.')
   if (error || !data.session) return false
   await c.auth.signOut({ scope: 'local' }).catch(() => {})
   return true

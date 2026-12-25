@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, X, Save, Mail, Send, Paperclip, FileSpreadsheet, ChevronRight } from 'lucide-react'
 
@@ -35,6 +35,8 @@ export function ReminderSettings({ onClose, onMetaLeads }: { onClose: () => void
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [rows, setRows] = useState<Pipeline[]>([])
+  // De rijen zoals de server ze heeft. Pas je iets aan, dan staat er in `rows` een nieuwe rij.
+  const bewaard = useRef<Pipeline[]>([])
   const [active, setActive] = useState(0)
   const [defaultFrom, setDefaultFrom] = useState('')
   const [testTo, setTestTo] = useState('')
@@ -47,7 +49,8 @@ export function ReminderSettings({ onClose, onMetaLeads }: { onClose: () => void
     try {
       const res = await fetch('/api/admin/sales/pipelines')
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
-      setRows(j.pipelines ?? [])
+      bewaard.current = j.pipelines ?? []
+      setRows(bewaard.current)
       setDefaultFrom(j.defaultFrom ?? '')
       setBeheerder(j.beheerder !== false)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLoading(false) }
@@ -71,19 +74,21 @@ export function ReminderSettings({ onClose, onMetaLeads }: { onClose: () => void
     className: `input-base ${beheerder ? '' : 'bg-gray-50 text-gray-500'}`,
   }
 
-  /** Bewaart dit merk. Weigert de server het, dan een fout met de reden. */
-  const bewaar = async () => {
+  /** Bewaart één merk. Weigert de server het, dan een fout met de reden (en over welk merk, als dat niet openstaat). */
+  const bewaar = async (r: Pipeline) => {
     const res = await fetch('/api/admin/sales/pipelines', {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p),
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(r),
     })
-    const j = await res.json(); if (!res.ok) throw new Error(j.error)
+    const j = await res.json(); if (!res.ok) throw new Error(r === p ? j.error : `${r.name}: ${j.error}`)
+    bewaard.current = bewaard.current.map((x) => (x.id === r.id ? r : x))
   }
 
   const save = async () => {
     if (!p) return
     setSaving(true)
     try {
-      await bewaar()
+      // Elk merk dat je aanpaste, niet enkel het tabblad dat openstaat.
+      for (const r of rows) if (!bewaard.current.includes(r)) await bewaar(r)
       toast.success('Opgeslagen.')
       onClose()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt') } finally { setSaving(false) }
@@ -94,7 +99,7 @@ export function ReminderSettings({ onClose, onMetaLeads }: { onClose: () => void
     setTesting(true)
     try {
       // Eerst opslaan, anders test je de vorige instellingen. Lukt dat niet, dan vertrekt er geen testmail.
-      await bewaar()
+      await bewaar(p)
       const res = await fetch('/api/admin/sales/pipelines', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: p.id, to: testTo }),

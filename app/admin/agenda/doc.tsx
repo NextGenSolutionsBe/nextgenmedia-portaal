@@ -163,7 +163,7 @@ export function DocWeergave({ id, boom, onVerwijderd, onVernieuw, onOpenItem }: 
             className="w-full text-3xl font-bold bg-transparent border-0 p-0 mt-4 mb-2 focus:ring-0 focus:outline-none" aria-label="Titel" placeholder="Titel" />
           <div className="flex flex-wrap items-center gap-3 mb-5 text-xs text-gray-500">
             <span>Laatst aangepast {new Date(doc.updated_at).toLocaleString('nl-BE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Brussels' })}{doc.bijgewerkt_door ? ` door ${doc.bijgewerkt_door}` : ''}</span>
-            <WieZietDit doc={doc} boom={boom} mag={mag && (!doc.prive || !doc.eigenaar_id || doc.eigenaar_id === boom.ik)} versie={versie} onDoc={(d) => { setDoc((x) => (x ? { ...x, prive: d.prive, kijkers: d.kijkers, eigenaar_id: d.eigenaar_id, updated_at: d.updated_at } : d)); onVernieuw() }} />
+            <WieZietDit doc={doc} boom={boom} mag={mag && (!doc.prive || !doc.eigenaar_id || doc.eigenaar_id === boom.ik)} versie={versie} eerst={bewaar} onDoc={(d) => { setDoc((x) => (x ? { ...x, prive: d.prive, kijkers: d.kijkers, eigenaar_id: d.eigenaar_id, updated_at: d.updated_at } : d)); onVernieuw() }} />
           </div>
           <div onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); void bewaar() } }} onBlur={() => { void bewaar() }}>
             <RijkeEditor key={`${doc.id}:${sleutel}`} docId={doc.id} json={doc.inhoud_json ?? null} markdown={doc.inhoud ?? ''} mag={mag}
@@ -188,7 +188,9 @@ img{max-width:100%;border-radius:6pt}mark{padding:0 1pt;border-radius:2pt}a{colo
 pre{background:#f3f3f3;padding:6pt 8pt;border-radius:4pt;white-space:pre-wrap}`
 
 /** Wie ziet dit doc? Iedereen die de map of lijst ziet, of privé: de eigenaar en wie je toevoegt. */
-function WieZietDit({ doc, boom, mag, versie, onDoc }: { doc: Doc; boom: BoomData; mag: boolean; versie: React.MutableRefObject<string | null>; onDoc: (d: Doc) => void }) {
+function WieZietDit({ doc, boom, mag, versie, eerst, onDoc }: { doc: Doc; boom: BoomData; mag: boolean; versie: React.MutableRefObject<string | null>
+  /** Wat je net typte, wordt eerst bewaard: zo vertrekt deze keuze met de juiste versie. */
+  eerst: () => Promise<void>; onDoc: (d: Doc) => void }) {
   const [open, setOpen] = useState(false)
   const [bezig, setBezig] = useState(false)
   const sluit = useCallback(() => setOpen(false), [])
@@ -199,6 +201,7 @@ function WieZietDit({ doc, boom, mag, versie, onDoc }: { doc: Doc; boom: BoomDat
   const zet = async (velden: { prive?: boolean; kijkers?: string[] }) => {
     setBezig(true)
     try {
+      await eerst()
       const r = await actie<{ ok: true; versie: string }>({ actie: 'doc.wijzig', id: doc.id, versie: versie.current, ...velden })
       versie.current = r.versie ?? versie.current
       // De server zet de eigenaar en jezelf erbij als dat nodig is: lees het doc opnieuw.

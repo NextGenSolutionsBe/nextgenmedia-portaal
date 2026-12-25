@@ -88,6 +88,24 @@ test('opslaan: geweigerd = het venster blijft open met de reden, gelukt = bewaar
   assert.deepEqual([gesloten, meldingen[1], rijen[0].notify_email], [1, ['success', 'Opgeslagen.'], null])
 })
 
+test('opslaan bewaart elk bedrijf dat je aanpaste, ook van het tabblad dat niet meer openstaat', async () => {
+  rijen.push({ ...rijen[0], id: 'p2', key: 'nextgensolutions', name: 'NextGenSolutions', position: 2 })
+  const s = await open()
+  s.teken().find((e) => e.type === 'input' && e.props.type === 'checkbox')!.props.onChange({ target: { checked: false } })
+  s.vul(adres('melding'), 'geen adres')
+  await s.klik('NextGenSolutions')
+  s.vul(adres('oud'), adres('solutions'))
+  await s.klik('Opslaan')
+  // Geweigerd: het venster blijft open en zegt over welk bedrijf het gaat.
+  assert.deepEqual([gesloten, meldingen], [0, [['error', 'NextGenMedia: Dat is geen geldig e-mailadres voor de melding.']]])
+  await s.klik('NextGenMedia')
+  s.vul('geen adres', adres('melding'))
+  await s.klik('NextGenSolutions')
+  await s.klik('Opslaan')
+  assert.deepEqual([gesloten, meldingen[1]], [1, ['success', 'Opgeslagen.']])
+  assert.deepEqual(rijen.map((r) => [r.reminder_enabled, r.reminder_from]), [[false, adres('oud')], [true, adres('solutions')]])
+})
+
 const ENKEL_ZAAKVOERDER = [adres('oud'), adres('antwoord'), '/brochures/oud.pdf', 'oud.pdf', adres('melding'), 'a0000000-0000-4000-8000-000000000001']
 
 test('een zaakvoerder past alles aan', async () => {

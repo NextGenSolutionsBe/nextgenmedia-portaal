@@ -160,7 +160,8 @@ function UserDialog({
     setSaving(true); setError(null)
     try {
       const body = {
-        name: name || null, email, phone: phone || null, role_label: roleLabel,
+        // Een leeg veld gaat leeg mee: zo wist de server de naam of het nummer.
+        name, email, phone, role_label: roleLabel,
         permissions: perms, ...(password ? { password } : {}),
       }
       const url = isEdit ? `/api/admin/clients/${clientId}/users/${user!.id}` : `/api/admin/clients/${clientId}/users`

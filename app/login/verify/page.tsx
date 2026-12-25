@@ -16,10 +16,14 @@ function safeRedirect(target: string): string {
 
 type Stap = 'laden' | 'code' | 'koppelen' | 'fout'
 
+/** Geen verbinding of een storing zegt niets over de code. */
+const STORING = 'Dat lukt nu even niet. Probeer het zo opnieuw.'
+
 async function post<T>(url: string, body?: unknown): Promise<T> {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+    .catch(() => { throw new Error(STORING) })
   const j = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(j.error ?? 'De code is ongeldig of verlopen.')
+  if (!r.ok) throw new Error(j.error ?? (r.status >= 500 ? STORING : 'De code is ongeldig of verlopen.'))
   return j as T
 }
 
