@@ -7,7 +7,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { laadMomenten } from '@/lib/facturatie/planner'
 import { vandaagBrussel, isDatum, ontleedSleutel, plusDagen, ymVan } from '@/lib/facturatie/planner-model'
 import { zetMaandStatus, ANNULERING_OPMERKING, verwijderMaand, stopVanaf } from '@/lib/facturatie/recurring'
-import { verwijderFactuur } from '@/lib/facturen/verwijder'
+import { verwijderFactuur, VerwijderFout } from '@/lib/facturen/verwijder'
 import { magIk } from '@/lib/instellingen/laden'
 import { stopBijLeesfout } from '@/lib/leesfout'
 import { billingDateFor, inclFromExcl, normalizeInvoiceStatus, termijnOfStandaard } from '@/lib/invoices'
@@ -105,7 +105,7 @@ async function postHandler(req: NextRequest) {
   try {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-    const b = (await req.json().catch(() => null)) as { actie?: string; id?: string; datum?: string; reden?: string; bedrag_excl?: unknown; btw_pct?: unknown; opmerking?: unknown; extern_nummer?: unknown; bereik?: unknown } | null
+    const b = (await req.json().catch(() => null)) as { actie?: string; id?: string; datum?: string; reden?: string; bedrag_excl?: unknown; btw_pct?: unknown; opmerking?: unknown; extern_nummer?: unknown; bereik?: unknown; gezien?: unknown } | null
     const sleutel = b?.id ? ontleedSleutel(b.id) : null
     if (!b || !sleutel) return NextResponse.json({ error: 'Onbekend planneritem.' }, { status: 400 })
     const recht = RECHT[String(b.actie ?? '')]
@@ -132,6 +132,7 @@ async function postHandler(req: NextRequest) {
     // ── Verwijderen (interne planner; nooit iets in de externe boekhouding) ──
     //   bereik 'dit'      → enkel dit item (bij een reeks: enkel deze maand)
     //   bereik 'toekomst' → dit item + toekomstige herhalingen; eerdere blijven
+    //   gezien            → de status op het scherm; intussen gefactureerd = eerst herladen
     if (b.actie === 'verwijder') {
       const toekomst = b.bereik === 'toekomst'
       const wieAct = { id: actor.id, email: actor.email ?? null }
@@ -141,17 +142,17 @@ async function postHandler(req: NextRequest) {
         const m = toekomst ? rijOfFout(await admin.from('recurring_invoice_months').select('recurring_id, month').eq('invoice_id', sleutel.bronId).maybeSingle()) : null
         const vertrokken = m ? await reeksMaandVertrokken(admin, m.recurring_id, (x) => x > m.month) : null
         if (vertrokken) return NextResponse.json({ error: vertrokken }, { status: 409 })
-        const r = await verwijderFactuur(admin, sleutel.bronId, { userId: actor.id, email: actor.email ?? null }, meta)
+        const r = await verwijderFactuur(admin, sleutel.bronId, { userId: actor.id, email: actor.email ?? null }, meta, b.gezien)
         if (r.maand) reeks = { recurring_id: r.maand.recurring_id, maand: r.maand.month }
       } else if (sleutel.bron === 'recurring' && sleutel.maand) {
         reeks = { recurring_id: sleutel.bronId, maand: sleutel.maand }
-        if (!toekomst) await verwijderMaand(admin, sleutel.bronId, sleutel.maand, wieAct)
+        if (!toekomst) await verwijderMaand(admin, sleutel.bronId, sleutel.maand, wieAct, b.gezien)
       } else {
         return NextResponse.json({ error: 'Dit item beheer je in Vesting.' }, { status: 400 })
       }
       let verwijderdeItems = 0
       if (toekomst && reeks) {
-        try { await stopVanaf(admin, reeks.recurring_id, reeks.maand, wieAct) } catch (e) {
+        try { await stopVanaf(admin, reeks.recurring_id, reeks.maand, wieAct, b.gezien) } catch (e) {
           if (sleutel.bron !== 'invoice') throw e
           // De factuur zelf is al weg: dit item opnieuw verwijderen kan niet meer.
           throw new Error('De factuur is verwijderd, maar de reeks loopt nog. Verwijder ook de volgende maand, met de toekomstige herhalingen.', { cause: e })
@@ -419,7 +420,7 @@ async function postHandler(req: NextRequest) {
     if (sleutel.bron === 'wam') return NextResponse.json({ error: 'WAM-termijnen beheer je in Vesting.' }, { status: 400 })
     return NextResponse.json({ error: 'Onbekende actie.' }, { status: 400 })
   } catch (err) {
-    return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
+    return NextResponse.json({ error: safeMessage(err) }, { status: err instanceof VerwijderFout ? err.status : 400 })
   }
 }
 

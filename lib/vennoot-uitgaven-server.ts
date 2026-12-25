@@ -229,6 +229,11 @@ export async function maakUitgave(admin: Admin, b: Record<string, unknown>, door
 export async function wijzigUitgave(admin: Admin, id: string, b: Record<string, unknown>): Promise<void> {
   const v = controleerUitgave(b, vandaagBrussel())
   if (!v.ok) throw new UitgaveFout(v.fout)
+  const { data: oud, error: leesfout } = await admin.from('vennoot_uitgaven').select('*').eq('id', id).maybeSingle()
+  if (leesfout) throw new Error(leesfout.message)
+  if (!oud) throw new UitgaveFout('Uitgave niet gevonden.', 404)
+  // Het venster stuurt alle velden mee: enkel bewaren als het toonde wat er nu staat.
+  moetGezien(b.gezien, uitgaveTekst(naarUitgave(oud as Record<string, unknown>)))
   // Een nieuw bonnetje vervangt het oude; bon_weg haalt het van de uitgave (het bestand blijft bewaard).
   const bon = b.bon ? await leesBon(admin, b.bon) : b.bon_weg === true ? { bewijs_pad: null, bewijs_naam: null } : null
   const { data, error } = await admin.from('vennoot_uitgaven').update({ ...v.waarde, verdeling: v.waarde.verdeling ?? null, ...(bon ?? {}), updated_at: new Date().toISOString() }).eq('id', id).select('id')

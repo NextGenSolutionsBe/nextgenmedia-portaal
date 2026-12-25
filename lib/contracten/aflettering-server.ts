@@ -2,7 +2,7 @@
 // Leest de bestaande facturatietabellen (geen kopieën) en rekent via de pure module.
 
 import {
-  berekenAflettering, berekenContractWinst, itemUitFactuur, itemsUitReeks, verminderingVan,
+  berekenAflettering, berekenContractWinst, factuurStatus, itemUitFactuur, itemsUitReeks, verminderingVan,
   type AflItem, type Aflettering, type ContractWinst, type RuweFactuur, type RuweKost, type RuweMaand, type RuweReeks, type RuweRegel, type Wijziging,
 } from './aflettering'
 import { rijenBijIds } from '@/lib/alle-rijen'
@@ -64,7 +64,8 @@ export async function laadAflettering(admin: Admin, contractIds?: string[]): Pro
     inLijst<RuweKost>(admin, 'invoice_costs', 'invoice_id, recurring_id, maand, line_id, kostprijs_excl, status', 'recurring_id', reeksIds).catch(bestaatNog(() => [] as RuweKost[])),
   ])
   const bekend = new Set(rechtstreeks.map((f) => f.id))
-  const extraIds = [...regelsMetContract.map((r) => r.invoice_id), ...maanden.map((m) => m.invoice_id)].filter((x): x is string => !!x && !bekend.has(x))
+  // Ook de factuur waar een andere in samengevoegd is: haar status zegt of de kosten nog tellen (meestal is ze er al bij).
+  const extraIds = [...regelsMetContract.map((r) => r.invoice_id), ...maanden.map((m) => m.invoice_id), ...rechtstreeks.map((f) => f.gebundeld_in)].filter((x): x is string => !!x && !bekend.has(x))
   const extra = await inLijst<RuweFactuur & { kind?: string }>(admin, 'invoices', FACTUUR_VELDEN, 'id', extraIds)
   const facturen = [...rechtstreeks, ...extra].filter((f) => !String(f.kind ?? '').startsWith('setter'))
   const factuurIdLijst = facturen.map((f) => f.id)
@@ -75,8 +76,11 @@ export async function laadAflettering(admin: Admin, contractIds?: string[]): Pro
   ])
   // Zelfde volgorde als vroeger: eerst per factuur, dan per reeks.
   const regels = [...regelsVanFacturen, ...regelsVanReeksen]
-  const kosten = [...kostenVanFacturen, ...kostenVanReeksen]
+  // Een kost van een samengevoegde factuur kan aan een regel hangen van de factuur waar ze in zit: ze blijft van haar eigen contract.
+  const factuurVanRegel = new Map(regels.map((r) => [r.id, r.invoice_id]))
+  const kosten = [...kostenVanFacturen.map((k) => (k.line_id && factuurVanRegel.get(k.line_id) !== k.invoice_id ? { ...k, line_id: null } : k)), ...kostenVanReeksen]
   const factuurIds = new Set(facturen.map((f) => f.id))
+  const factuurStatussen = new Map(facturen.map((f) => [f.id, factuurStatus(f)]))
   // Een maandfactuur uit een contractreeks hoort bij dat contract, ook als ze zelf (nog) geen contract_id heeft.
   const maandFactuurContract = new Map<string, string>()
   for (const m of maanden) if (m.invoice_id) { const r = reeksen.find((x) => x.id === m.recurring_id); if (r) maandFactuurContract.set(m.invoice_id, r.contract_id) }
@@ -103,7 +107,7 @@ export async function laadAflettering(admin: Admin, contractIds?: string[]): Pro
     uit.set(c.id, {
       contract_id: c.id, waarde, waarde_gewijzigd_op: c.contract_waarde_gewijzigd_op ?? null, waarde_gewijzigd_door: c.contract_waarde_gewijzigd_door ?? null,
       items, doorlopend, aflettering: berekenAflettering(waarde, items, verminderingVan(eigenWijzigingen)),
-      wijzigingen: eigenWijzigingen, winst: berekenContractWinst(items, kosten, regelContract, factuurContract, c.id),
+      wijzigingen: eigenWijzigingen, winst: berekenContractWinst(items, kosten, regelContract, factuurContract, c.id, factuurStatussen),
     })
   }
   return uit

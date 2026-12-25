@@ -264,15 +264,21 @@ export type ContractWinst = {
  * Kosten per item van dit contract. Een kost aan een factuurregel volgt het
  * contract van die regel (verdeling per regel); een kost zonder regel volgt de
  * factuur. Een maandkost (recurring) hoort bij die maand van de reeks.
+ * Een factuur die in een andere samengevoegd is, staat op geannuleerd: haar bedrag
+ * telt via die factuur, haar kosten hangen nog aan haar en blijven van haar eigen
+ * contract zolang die factuur loopt (`hoofden` = de status van die facturen). Zelfde
+ * regel als directeKostenVoorContracten; ze staan bij de factuur waar ze in zit.
  */
-export function berekenContractWinst(items: AflItem[], kosten: RuweKost[], regelContract: Map<string, string | null>, factuurContract: Map<string, string | null>, contractId: string): ContractWinst {
-  const actief = items.filter((i) => isActiefItem(i.status))
+export function berekenContractWinst(items: AflItem[], kosten: RuweKost[], regelContract: Map<string, string | null>, factuurContract: Map<string, string | null>, contractId: string, hoofden: Map<string, AflStatus> = new Map()): ContractWinst {
   const perItem: Record<string, ItemKosten> = {}
   let omzetCent = 0, omzetGefactureerdCent = 0, kostenCent = 0, kostenGefactureerdCent = 0, aantalKosten = 0, zonderPrijs = 0
-  for (const i of actief) {
-    const omzet = i.contractCent + i.extraCent
+  for (const i of items) {
+    const hoofd = isActiefItem(i.status) ? null : i.samengevoegdIn
+    const status = (hoofd && hoofden.get(hoofd)) || i.status
+    if (!isActiefItem(status)) continue
+    const omzet = hoofd ? 0 : i.contractCent + i.extraCent
     omzetCent += omzet
-    if (isGefactureerd(i.status)) omzetGefactureerdCent += omzet
+    if (isGefactureerd(status)) omzetGefactureerdCent += omzet
     const eigen = kosten.filter((k) => {
       if (k.status !== 'actief') return false
       if (i.bron === 'invoice') {
@@ -284,9 +290,10 @@ export function berekenContractWinst(items: AflItem[], kosten: RuweKost[], regel
     })
     const bekend = eigen.filter((k) => k.kostprijs_excl !== null && k.kostprijs_excl !== undefined && k.kostprijs_excl !== '')
     const c = bekend.reduce((t, k) => t + cent(Number(k.kostprijs_excl)), 0)
-    perItem[i.sleutel] = { kostenCent: c, aantal: eigen.length, zonderPrijs: eigen.length - bekend.length }
+    const rij = (hoofd && items.find((x) => x.invoice_id === hoofd)?.sleutel) || i.sleutel, al = perItem[rij]
+    perItem[rij] = { kostenCent: (al?.kostenCent ?? 0) + c, aantal: (al?.aantal ?? 0) + eigen.length, zonderPrijs: (al?.zonderPrijs ?? 0) + eigen.length - bekend.length }
     kostenCent += c; aantalKosten += eigen.length; zonderPrijs += eigen.length - bekend.length
-    if (isGefactureerd(i.status)) kostenGefactureerdCent += c
+    if (isGefactureerd(status)) kostenGefactureerdCent += c
   }
   return {
     omzetCent, omzetGefactureerdCent, kostenCent, kostenGefactureerdCent, aantalKosten, zonderPrijs,

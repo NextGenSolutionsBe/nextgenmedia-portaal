@@ -266,7 +266,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
     if (!id) return
     setBezig('verwijderen')
     try {
-      const r = await fetch(`/api/admin/invoices/${id}`, { method: 'DELETE' })
+      const r = await fetch(`/api/admin/invoices/${id}?gezien=${status}`, { method: 'DELETE' })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       toast.success('Factuur verwijderd.')
       setVraagVerwijder(false)

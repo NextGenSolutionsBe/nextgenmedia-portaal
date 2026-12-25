@@ -77,9 +77,9 @@ test('dit item en de volgende verwijderen: een latere factuur die al vertrok, bl
   assert.match(r.body.waarschuwingen[0], /blijft staan\. Deze factuur vertrok al als 2027-0020/)
   await weigert(db, 'de factuur zelf weg', () => roep(db, '/[id]', 'DELETE', { id: F }))
   await weigert(db, 'de factuur annuleren', () => planner(db, { actie: 'annuleer', id: `inv:${F}` }))
-  // Staat ze op gefactureerd, dan mag wie dat recht heeft ze nog altijd weghalen.
+  // Staat ze op gefactureerd, dan mag wie dat recht heeft ze nog altijd weghalen (het venster zegt dat het dat toonde).
   Object.assign(db.tabellen.invoices[0], { status: 'verstuurd' })
-  assert.equal((await roep(db, '/[id]', 'DELETE', { id: F })).status, 200)
+  assert.equal((await roep(db, '/[id]', 'DELETE', { id: F, qs: '?gezien=verstuurd' })).status, 200)
 })
 
 test('de inhoud van een factuur die al vertrok, verandert enkel vanuit een venster dat dat zegt', async () => {
