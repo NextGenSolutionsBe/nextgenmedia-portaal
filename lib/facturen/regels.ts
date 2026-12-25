@@ -76,17 +76,27 @@ export function berekenRegel(r: Pick<FactuurRegel, 'aantal' | 'prijs_excl' | 'bt
   return { excl: euro(c.excl), btw: euro(c.btw), incl: euro(c.excl + c.btw) }
 }
 
-/** Totalen over alle regels, met de splitsing contractueel / extra en de btw per tarief. */
+/**
+ * Totalen over alle regels, met de splitsing contractueel / extra en de btw per tarief.
+ * De btw wordt per tarief op het totaal van dat tarief gerekend, zoals op de factuur en via
+ * Peppol: per regel afronden geeft enkele centen verschil.
+ */
 export function berekenTotalen(regels: FactuurRegel[]): Totalen {
-  let excl = 0, btw = 0, cExcl = 0, cBtw = 0, eExcl = 0, eBtw = 0
-  const per = new Map<number, { excl: number; btw: number }>()
+  let excl = 0, btw = 0, cExcl = 0, eExcl = 0, eBtw = 0
+  const per = new Map<number, { excl: number; extra: number; btw: number }>()
   for (const r of regels) {
     const c = regelCenten(r)
-    excl += c.excl; btw += c.btw
-    if (r.is_extra) { eExcl += c.excl; eBtw += c.btw } else { cExcl += c.excl; cBtw += c.btw }
-    const p = per.get(r.btw_pct) ?? { excl: 0, btw: 0 }
-    p.excl += c.excl; p.btw += c.btw; per.set(r.btw_pct, p)
+    const p = per.get(r.btw_pct) ?? { excl: 0, extra: 0, btw: 0 }
+    excl += c.excl; p.excl += c.excl
+    if (r.is_extra) { eExcl += c.excl; p.extra += c.excl } else cExcl += c.excl
+    per.set(r.btw_pct, p)
   }
+  for (const [pct, p] of per) {
+    p.btw = Math.round(p.excl * (pct || 0) / 100)
+    btw += p.btw
+    eBtw += Math.round(p.extra * (pct || 0) / 100)
+  }
+  const cBtw = btw - eBtw
   const b = (e: number, t: number): Bedragen => ({ excl: euro(e), btw: euro(t), incl: euro(e + t) })
   return {
     ...b(excl, btw),
@@ -146,6 +156,9 @@ export function normaliseerRegels(input: unknown, btwStandaard = 21): FactuurReg
     const artikel = String(raw.artikel ?? '').trim().slice(0, 120)
     const omschrijving = String(raw.omschrijving ?? '').trim().slice(0, 1000)
     if (!artikel && !omschrijving) continue
+    const eenheid = String(raw.eenheid ?? 'stuk').trim().slice(0, 20) || 'stuk'
+    // Een kilometertarief heeft vier decimalen (€ 0,4415/km), al de rest twee.
+    const fijn = eenheid.toLowerCase() === 'km' ? 10000 : 100
     const klass = ['dienst', 'doorgerekende_kost', 'gemengd'].includes(String(raw.classificatie)) ? (raw.classificatie as Classificatie) : 'dienst'
     uit.push({
       id: typeof raw.id === 'string' && raw.id ? raw.id : null,
@@ -153,8 +166,8 @@ export function normaliseerRegels(input: unknown, btwStandaard = 21): FactuurReg
       artikel: artikel || omschrijving.slice(0, 120),
       omschrijving: omschrijving || artikel,
       aantal: Math.max(0, getal(raw.aantal, 1)),
-      eenheid: String(raw.eenheid ?? 'stuk').trim().slice(0, 20) || 'stuk',
-      prijs_excl: Math.round(getal(raw.prijs_excl, 0) * 100) / 100,
+      eenheid,
+      prijs_excl: Math.round(getal(raw.prijs_excl, 0) * fijn) / fijn,
       btw_pct: Math.min(100, Math.max(0, getal(raw.btw_pct, btwStandaard))),
       korting_pct: Math.min(100, Math.max(0, getal(raw.korting_pct, 0))),
       korting_eur: Math.max(0, Math.round(getal(raw.korting_eur, 0) * 100) / 100),

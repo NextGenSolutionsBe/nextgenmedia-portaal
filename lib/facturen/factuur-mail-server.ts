@@ -139,13 +139,28 @@ export async function peppolBevestiging(admin: Admin, o: {
   return u.status === 200 ? { ok: true, aan } : { ok: false, reden: String(u.body.error ?? 'Versturen mislukt') }
 }
 
+const ONZEKER = 'Het is niet zeker of de mail vertrok. Kijk in het E-mail Center voor je opnieuw verstuurt.'
+
+/** Een mail die zeker niet vertrok, geeft haar sleutel vrij: opnieuw op Versturen klikken moet kunnen. */
+async function geefSleutelVrij(admin: Admin, sleutel: string | null) {
+  if (!sleutel) return
+  await Promise.all([
+    admin.from('factuur_links').update({ verzend_sleutel: null }).eq('verzend_sleutel', sleutel).eq('status', 'mislukt'),
+    admin.from('email_messages').update({ verzend_sleutel: null }).eq('verzend_sleutel', sleutel).eq('status', 'error').eq('kind', 'factuur'),
+  ])
+}
+
 /** Zelfde sleutel = één mail (dubbelklik, opnieuw proberen). */
 async function alVerstuurd(admin: Admin, sleutel: string | null): Promise<Fout | null> {
   if (!sleutel) return null
   const { data: al } = await admin.from('factuur_links').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
   if (al && (al as { status: string }).status === 'verstuurd') return { status: 200, body: { ok: true, al_verstuurd: true, verstuurd_op: (al as { created_at: string }).created_at } }
-  if (al) return { status: 409, body: { error: 'Deze mail wordt al verstuurd. Wacht even en vernieuw.' } }
-  return null
+  if (!al) return null
+  const rij = al as { status: string; created_at: string }
+  if (rij.status === 'mislukt') { await geefSleutelVrij(admin, sleutel); return null }
+  // Afgebroken tijdens het versturen, of geen duidelijk antwoord: nooit stil een tweede mail.
+  if (rij.status === 'onzeker' || Date.now() - new Date(rij.created_at).getTime() > 2 * 60_000) return { status: 409, body: { error: ONZEKER } }
+  return { status: 409, body: { error: 'Deze mail wordt al verstuurd. Wacht even en vernieuw.' } }
 }
 
 async function verstuur(admin: Admin, v: Voorbereid & { doc: NonNullable<Voorbereid['doc']> }, peppol: Awaited<ReturnType<typeof peppolVan>>, o: {
@@ -168,9 +183,11 @@ async function verstuur(admin: Admin, v: Voorbereid & { doc: NonNullable<Voorber
     const xml = await recommandXml(peppol.recommand_id)
     if (xml) {
       const p = `verkoopfacturen/mail/${linkId}.xml`
-      const ux = await admin.storage.from(BUCKET).upload(p, new TextEncoder().encode(xml), { contentType: 'application/xml', upsert: false })
+      // De bucket laat geen application/xml toe: als tekst bewaard, met .xml in de naam.
+      const ux = await admin.storage.from(BUCKET).upload(p, new TextEncoder().encode(xml), { contentType: 'text/plain', upsert: false })
       if (!ux.error) xmlPad = p
-    }
+      else console.error('[factuurmail:xml]', v.nummer, ux.error.message)
+    } else console.error('[factuurmail:xml]', v.nummer, 'geen xml van Recommand')
   }
   const tekst = o.tekst(!!xmlPad)
 
@@ -203,7 +220,7 @@ async function verstuur(admin: Admin, v: Voorbereid & { doc: NonNullable<Voorber
   // Bijlagen: korte links naar de privébucket (Resend haalt ze zelf op).
   const bijlagen: { filename: string; path: string }[] = []
   const { data: pl } = await admin.storage.from(BUCKET).createSignedUrl(pdfPad, 3600)
-  if (!pl?.signedUrl) { await admin.from('factuur_links').update({ status: 'mislukt' }).eq('id', linkId); return { status: 500, body: { error: 'De pdf staat niet in de opslag. Er is niets verstuurd.' } } }
+  if (!pl?.signedUrl) { await admin.from('factuur_links').update({ status: 'mislukt', verzend_sleutel: null }).eq('id', linkId); return { status: 500, body: { error: 'De pdf staat niet in de opslag. Er is niets verstuurd.' } } }
   bijlagen.push({ filename: pdfNaam, path: pl.signedUrl })
   if (xmlPad) {
     const { data: xl } = await admin.storage.from(BUCKET).createSignedUrl(xmlPad, 3600)
@@ -227,10 +244,15 @@ async function verstuur(admin: Admin, v: Voorbereid & { doc: NonNullable<Voorber
     to: aan, subject: onderwerp, text, html, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk),
     // invoices@ in bcc (de verstuurde factuur staat daar ook); de kop laat de aankoopfacturen deze mail overslaan.
     bcc: aan.toLowerCase() === FACTUUR_BCC ? null : [FACTUUR_BCC], headers: { [VERKOOPFACTUUR_KOP]: v.nummer },
-    attachments: bijlagen, idempotencyKey: o.sleutel ? `factuurmail-${o.sleutel}` : `factuurmail-${linkId}`,
+    attachments: bijlagen,
+    // Per poging: elke poging heeft een eigen link, en dezelfde sleutel met een andere mail weigert Resend.
+    // Dubbel versturen houdt verzend_sleutel op factuur_links tegen.
+    idempotencyKey: `factuurmail-${linkId}`,
   })
   if (logId) await admin.from('email_messages').update({ status: res.ok ? 'sent' : 'error', error: res.ok ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
-  await admin.from('factuur_links').update({ status: res.ok ? 'verstuurd' : 'mislukt', email_id: logId }).eq('id', linkId)
+  await admin.from('factuur_links').update({ status: res.ok ? 'verstuurd' : res.onzeker ? 'onzeker' : 'mislukt', email_id: logId }).eq('id', linkId)
+  if (!res.ok && res.onzeker) return { status: 409, body: { error: ONZEKER } }
+  if (!res.ok) await geefSleutelVrij(admin, o.sleutel)
   if (!res.ok) return { status: 400, body: { error: res.error || 'Verzenden mislukt' } }
 
   // Zonder Peppol (bv. een buitenlandse klant): dezelfde pdf ook naar Clearfacts, één keer per factuurnummer.
@@ -238,17 +260,17 @@ async function verstuur(admin: Admin, v: Voorbereid & { doc: NonNullable<Voorber
   const naarCf = clearfactsNaMail({ viaPeppol: !!peppol, gefactureerd: v.gefactureerd })
   if (naarCf) {
     waitUntil(naarClearfacts(admin, {
-      nummer: v.nummer, itemId: v.item.id, invoiceId: v.item.invoice_id, klant: doc.klant.naam, kanaal: 'pdf',
-      pdf, bestandsnaam: pdfNaam, door: o.door.email ?? 'de app',
+      nummer: v.nummer, itemId: v.item.id, invoiceId: v.item.invoice_id, recurringId: v.item.recurring_id, maand: v.item.maand, kanaal: 'pdf',
+      pdf, door: o.door.email ?? 'de app',
     }).then((u) => { if (!u.ok) console.error('[factuurmail:clearfacts]', v.nummer, u.fout) }).catch((e) => console.error('[factuurmail:clearfacts]', e)))
   }
   return { status: 200, body: { ok: true, id: logId, nummer: v.nummer, xml: !!xmlPad, clearfacts: naarCf, verstuurd_op: t() } }
 }
 
-/** De link van de klant (publieke pagina en downloads). null = onbekend of verlopen. */
+/** De link van de klant (publieke pagina en downloads). null = onbekend, verlopen of een mail die niet vertrok. */
 export async function leesFactuurLink(admin: Admin, token: string): Promise<FactuurLink | null> {
   if (!isToken(token)) return null
-  const { data } = await admin.from('factuur_links').select(VELDEN).eq('token_hash', tokenHash(token)).eq('status', 'verstuurd').maybeSingle()
+  const { data } = await admin.from('factuur_links').select(VELDEN).eq('token_hash', tokenHash(token)).neq('status', 'mislukt').maybeSingle()
   const l = data as FactuurLink | null
   if (!l || new Date(l.verloopt_op).getTime() < Date.now()) return null
   return l

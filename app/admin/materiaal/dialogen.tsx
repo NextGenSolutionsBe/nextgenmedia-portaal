@@ -241,7 +241,7 @@ export function ItemFormulier({ data, item, doe, onSluit }: { data: Data; item: 
     if (!cat) { setBezig(false); toast.error('Kies een categorie.'); return }
     const r = await doe(item ? 'item.wijzig' : 'item.maak', { ...lichaam(v, cat), ...(item ? { id: item.id } : {}) }, { stil: true })
     if (r && foto) {
-      const fd = new FormData(); fd.append('item_id', String(r.id)); fd.append('file', foto)
+      const fd = new FormData(); fd.append('item_id', String(r.id)); fd.append('file', await alsJpeg(foto))
       const f = await fetch('/api/admin/materiaal/foto', { method: 'POST', body: fd })
       if (!f.ok) toast.warning(`Opgeslagen, maar de foto niet: ${(await f.json().catch(() => ({}))).error ?? 'fout'}`)
     }

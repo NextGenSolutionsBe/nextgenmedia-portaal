@@ -17,6 +17,9 @@ type Actor = { userId: string; email?: string | null }
 export async function verwijderFactuur(admin: Admin, id: string, actor: Actor, meta: { ip?: string | null; userAgent?: string | null } = {}): Promise<{ losgemaakt: Record<string, number>; maand: { recurring_id: string; month: string } | null }> {
   const { data: inv } = await admin.from('invoices').select('*').eq('id', id).maybeSingle()
   if (!inv) throw new Error('Factuur niet gevonden')
+  // Zonder deze factuur blijven de samengevoegde facturen op geannuleerd staan, zonder spoor waarom.
+  const { count: samengevoegd } = await admin.from('invoices').select('id', { count: 'exact', head: true }).eq('gebundeld_in', id)
+  if (samengevoegd) throw new Error('In deze factuur zitten andere facturen. Zet ze eerst terug apart (bij Te factureren).')
   let klant: string | null = null
   if (inv.client_id) {
     const { data: c } = await admin.from('clients').select('company_name').eq('id', inv.client_id).maybeSingle()

@@ -13,7 +13,7 @@ import QRCode from 'qrcode'
 import { ngmFonts, ngmLogo, ngsFonts, ngsLogo, NGM_PDF, NGS_PDF, type NgmFonts } from '@/lib/pdf-merk'
 import { eenheidTekst } from '@/lib/facturen/regels'
 import {
-  FACTUUR_AFZENDER, MERK_INFO, datumBe, euroBe, getalBe, onderaanTeksten, regelBedrag, type FactuurDocument,
+  FACTUUR_AFZENDER, MERK_INFO, datumBe, eenheidsprijsBe, euroBe, getalBe, onderaanTeksten, regelBedrag, type FactuurDocument,
 } from '@/lib/facturen/factuur-document'
 import { VOORWAARDEN_URL } from '@/lib/facturen/voorwaarden'
 
@@ -199,7 +199,7 @@ export async function maakFactuurPdf(doc: FactuurDocument): Promise<Uint8Array> 
     const aantal = ['stuk', 'forfait'].includes(r.eenheid) ? getalBe(r.aantal) : `${getalBe(r.aantal)} ${eenheidTekst(r.eenheid, r.aantal)}`
     naam.forEach((t, i) => tekst(p, t, L + 10, y - i * 11.5, { size: 9 }))
     tekst(p, aantal, kol.aantal, y, { size: 9, rechts: true })
-    tekst(p, euroBe(r.prijs_excl), kol.prijs, y, { size: 9, rechts: true })
+    tekst(p, eenheidsprijsBe(r.prijs_excl), kol.prijs, y, { size: 9, rechts: true })
     tekst(p, `${getalBe(r.btw_pct)}%`, kol.btw, y, { size: 9, rechts: true })
     tekst(p, euroBe(regelBedrag(r)), kol.totaal, y, { size: 9, rechts: true })
     y -= naam.length * 11.5
