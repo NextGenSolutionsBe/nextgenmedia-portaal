@@ -178,6 +178,11 @@ test('auditrapport: enkel het antwoord valt weg, dan staan de workflows van de k
   rapport(); db.fout = (t: string, s: string) => (t === 'ngs_deals' && s === 'update' ? TIJD : undefined)
   assert.equal((await teken('An Voorbeeld', [1])).status, 500)
   assert.deepEqual(stand(), [null, [null, null]])
+  // Ook als wij het op getekend zetten (per mail of op papier).
+  const { rapportBuitenApp } = require('../lib/ngs/rapport-link-server') as typeof import('../lib/ngs/rapport-link-server')
+  rapport(); antwoordWeg(db, 'ngs_deals', (r) => !!r.rapport_getekend_op)
+  await stil(() => rapportBuitenApp(db, K, { via: 'mail', workflows: [wf(1)] }, 'Marco'))
+  assert.deepEqual(stand(), ['Marco', [true, false]])
 })
 
 test('auditrapport: hapert de opslag, dan geen getekend rapport zonder handtekening', async () => {
@@ -206,6 +211,11 @@ test('offerte aanvaard: enkel wie tekende en op de pdf staat, leest dat de handt
   // Staat het akkoord er echt niet: een fout, en de offerte blijft open.
   maak({ 'a.pdf': pdf }); db.fout = (t: string, s: string) => (t === 'offertes' && s === 'update' ? TIJD : undefined)
   await assert.rejects(ja('Wim Peeters', true)); assert.equal(db.tabellen.offertes[0].status, 'verstuurd')
+  // Wij zetten ze op aanvaard: ook dan staat het in de tijdlijn als enkel het antwoord wegviel.
+  const { markeerAanvaard } = require('../lib/offertes-server') as typeof import('../lib/offertes-server')
+  maak({ 'a.pdf': pdf }); antwoordWeg(db, 'offertes', (r) => r.status === 'geaccepteerd')
+  assert.equal((await stil(() => markeerAanvaard(db, K, { via: 'papier' }, { naam: 'Marco', email: null }))).status, 'geaccepteerd')
+  assert.deepEqual(db.tabellen.offerte_events.map((e: any) => e.meta?.via), ['papier'])
   // Een collega was net voor: deze handtekening staat nergens op.
   maak({ 'a.pdf': pdf }); await ja('An Collega', false); assert.ok(!(await ja('Wim Peeters', true)).handtekening_op_pdf, 'een ander aanvaardde al')
 })

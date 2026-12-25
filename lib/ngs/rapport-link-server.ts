@@ -240,11 +240,14 @@ export async function rapportBuitenApp(admin: Admin, dealId: unknown, b: Record<
   if (!c.ok) throw new RapportLinkFout(c.fout)
   const gekozen = workflows.filter((w) => c.waarde.workflows.includes(w.id)).map((w) => ({ ...w, gekozen: true }))
   const op = nu()
-  const { data, error } = await admin.from('ngs_deals').update({
+  let { data, error } = await admin.from('ngs_deals').update({
     rapport_getekend_op: op, rapport_getekend_door: door, rapport_getekend_via: c.waarde.via, rapport_bestelbon: c.waarde.bestelbon, rapport_getekend_notitie: c.waarde.notitie,
     rapport_akkoord_details: { workflows: gekozen, totaal: gekozenTotaal(gekozen), buiten_app: true }, updated_at: op,
   }).eq('id', d.id).is('rapport_getekend_op', null).select('id')
-  if (error) throw new RapportLinkFout(error.message, 500)
+  if (error) {
+    data = await tochBewaard(() => admin.from('ngs_deals').select('id').eq('id', d.id).eq('rapport_getekend_op', op))
+    if (!data?.length) throw new RapportLinkFout(error.message, 500)
+  }
   if (!(data ?? []).length) return
   if (workflows.length) await zetKeuze(admin, d.id, c.waarde.workflows, workflows.map((w) => w.id))
   const via = viaLabel(c.waarde.via)?.toLowerCase() ?? 'buiten de app'

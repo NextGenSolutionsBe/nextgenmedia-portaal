@@ -387,7 +387,10 @@ export async function markeerAanvaard(admin: Admin, id: string, b: { via: unknow
     delete basis.aanvaard_via; delete basis.bestelbon_nummer
     ;({ data, error } = await admin.from('offertes').update(basis).eq('id', id).in('status', ['verstuurd', 'concept']).select('*'))
   }
-  if (error) throw new Error(error.message)
+  if (error) {
+    data = await tochBewaard(() => admin.from('offertes').select('*').eq('id', id).eq('geaccepteerd_op', t))
+    if (!data?.length) throw new Error(error.message)
+  }
   const na = ((data ?? [])[0] ?? null) as Offerte | null
   if (!na) {
     const intussen = await leesOfferte(admin, id)
