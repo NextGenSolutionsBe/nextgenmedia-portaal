@@ -18,8 +18,8 @@ type Admin = { from: (t: string) => any; auth: any }
 export type AankoopRegels = { drempel: number; isZaakvoerder: boolean; goedkeurders: string[] }
 
 /**
- * Lukt de rol of het dossier niet, dan een fout. Is het adres van de goedkeurder even niet te lezen, dan gelden de
- * zaakvoerders; met `streng` ook dan een fout: een taak in de agenda mag nooit bij iemand komen die niet gevraagd is.
+ * Lukt een lezing niet, dan gelden de zaakvoerders: goed genoeg om te tonen. Wie iets bewaart, beslist of een taak
+ * maakt, vraagt `streng`: dan is dat een fout, zodat een aankoop nooit bij de verkeerde persoon terechtkomt.
  */
 export async function aankoopRegels(admin: Admin, aanvrager: { userId: string | null; email: string | null }, opties: { streng?: boolean } = {}): Promise<AankoopRegels> {
   let email = (aanvrager.email ?? '').toLowerCase()
@@ -36,8 +36,7 @@ export async function aankoopRegels(admin: Admin, aanvrager: { userId: string | 
     aanvrager.userId ? admin.from('user_roles').select('role').eq('user_id', aanvrager.userId).eq('role', 'admin').maybeSingle() : Promise.resolve({ data: null }),
     aanvrager.userId ? admin.from('personeel').select('een_op_een_door, verlof_goedkeurder').eq('auth_user_id', aanvrager.userId).maybeSingle() : Promise.resolve({ data: null }),
   ])
-  // Zonder de rol of het dossier zou de aankoop bij de verkeerde persoon terechtkomen.
-  stopBijLeesfout(rol, dossier)
+  if (opties.streng) stopBijLeesfout(rol, dossier)
   const isZaakvoerder = FOUNDER_EMAILS.some((e) => e.toLowerCase() === email) || !!(rol as { data: unknown }).data
   // Vroeg een zaakvoerder iets aan met een ander adres dan nu, dan telt zijn huidige: hij keurt nooit zichzelf goed.
   if (isZaakvoerder && aanvrager.userId && !FOUNDER_EMAILS.some((e) => e.toLowerCase() === email)) {

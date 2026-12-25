@@ -49,7 +49,7 @@ async function postMetAkkoord(req: NextRequest) {
 
     const incl = amountExcl * (1 + vatPct / 100)
     const admin = createAdminSupabaseClient()
-    const regels = await aankoopRegels(admin, { userId: actor.id, email: actor.email ?? null })
+    const regels = await aankoopRegels(admin, { userId: actor.id, email: actor.email ?? null }, { streng: true })
     const needsApproval = nodigGoedkeuring(incl, regels)
     const isConcept = fd.get('concept') === 'true'
     const status = isConcept ? 'concept' : needsApproval ? 'pending' : 'approved_under_threshold'
@@ -120,7 +120,7 @@ async function patchMetAkkoord(req: NextRequest) {
       if (p.requester_user_id === actor.id || (p.requester_email ?? '').toLowerCase() === (actor.email ?? '').toLowerCase()) {
         return NextResponse.json({ error: 'Je kan je eigen aanvraag niet goedkeuren' }, { status: 400 })
       }
-      const regels = await aankoopRegels(admin, { userId: p.requester_user_id ?? null, email: p.requester_email ?? null })
+      const regels = await aankoopRegels(admin, { userId: p.requester_user_id ?? null, email: p.requester_email ?? null }, { streng: true })
       if (!regels.goedkeurders.includes((actor.email ?? '').toLowerCase())) {
         return NextResponse.json({ error: 'Je goedkeuring is niet vereist voor deze aanvraag' }, { status: 400 })
       }

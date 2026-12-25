@@ -88,7 +88,7 @@ async function patchMetAkkoord(req: NextRequest, { params }: { params: { id: str
 
     const incl = Number(nieuw.amount_excl) * (1 + Number(nieuw.vat_pct) / 100)
     // De drempel en wie goedkeurt komen uit Werking en het dossier van de aanvrager (versie 3, fase 4).
-    const needsApproval = nodigGoedkeuring(incl, await aankoopRegels(admin, { userId: (p.requester_user_id as string | null) ?? null, email: (p.requester_email as string | null) ?? null }))
+    const needsApproval = nodigGoedkeuring(incl, await aankoopRegels(admin, { userId: (p.requester_user_id as string | null) ?? null, email: (p.requester_email as string | null) ?? null }, { streng: true }))
     const wasBevestigd = BEVESTIGD.includes(String(p.status))
     const materieel = MATERIEEL.some((v) => v in wijzigingen)
     const opmerking = tekst(b.opmerking)
