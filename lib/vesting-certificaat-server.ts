@@ -15,6 +15,7 @@ import {
 import { certificaatNummer } from '@/lib/vesting-certificaat-nummer'
 import { akkoordVan, type VestingData } from '@/lib/vesting-data-server'
 import { passendeTekens } from '@/lib/pdf-knip'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 
@@ -37,13 +38,17 @@ const sha256 = (x: string | Uint8Array) => createHash('sha256').update(x).digest
 
 type Getekend = CertificaatHandtekening & { handtekening: string }
 
+/** De drie handtekeningen op exact deze cijfers. Een certificaat of archiefmail met minder bestaat niet: dan stopt het hier. */
 async function handtekeningenVoor(admin: Admin, onderwerp: Onderwerp, id: string, tekst: string): Promise<Getekend[]> {
-  const { data } = await admin.from('vesting_handtekeningen')
+  const { data, error } = await admin.from('vesting_handtekeningen')
     .select('vennoot, naam, email, getekend_op, handtekening')
     .eq('onderwerp', onderwerp).eq('onderwerp_id', id).eq('inhoud_tekst', tekst).order('getekend_op')
+  if (error) throw new Error(error.message)
   const uit: Getekend[] = []
   for (const h of (data ?? []) as Getekend[]) if (!uit.some((x) => x.vennoot === h.vennoot)) uit.push(h)
-  return VENNOTEN.map((v) => uit.find((h) => h.vennoot === v)).filter((h): h is Getekend => !!h)
+  const drie = VENNOTEN.map((v) => uit.find((h) => h.vennoot === v)).filter((h): h is Getekend => !!h)
+  if (drie.length < VENNOTEN.length) throw new Error('De drie handtekeningen zijn er nog niet allemaal. Probeer het zo opnieuw.')
+  return drie
 }
 
 /** Bestaat het certificaat voor de laatste volledig getekende versie? Zo niet: maken, bewaren en (één keer) mailen. */
@@ -56,6 +61,8 @@ export async function zorgVoorCertificaat(admin: Admin, data: VestingData, onder
     .eq('onderwerp', onderwerp).eq('onderwerp_id', id).eq('inhoud_tekst', tekst).maybeSingle()).data as CertificaatRij | null)
 
   let rij = await zoek()
+  // Eerst de handtekeningen: lukt dat lezen niet, dan is er nog niets bewaard en maakt de knop het certificaat later.
+  const getekend = rij?.pdf_pad ? null : await handtekeningenVoor(admin, onderwerp, id, tekst)
   if (!rij) {
     const huidig = tekst === info.tekst
     const inhoud = JSON.parse(tekst) as Akkoord
@@ -72,18 +79,21 @@ export async function zorgVoorCertificaat(admin: Admin, data: VestingData, onder
     if (!rij) return null
   }
 
-  if (!rij.pdf_pad) {
-    const getekend = await handtekeningenVoor(admin, onderwerp, id, tekst)
-    const pdf = await maakVestingCertificaatPdf(gegevens(rij, getekend), getekend, data.vennoten)
-    const pad = `certificaten/${rij.nummer}.pdf`
-    const { error } = await admin.storage.from(VESTING_BUCKET).upload(pad, pdf, { contentType: 'application/pdf', upsert: true })
-    if (error) throw new Error(`Certificaat bewaren mislukt: ${error.message}`)
-    await admin.from('vesting_certificaten').update({ pdf_pad: pad, pdf_sha256: sha256(pdf) }).eq('id', rij.id)
-    rij = { ...rij, pdf_pad: pad, pdf_sha256: sha256(pdf) }
-  }
+  if (getekend && !rij.pdf_pad) rij = await bewaarPdf(admin, rij, getekend, data.vennoten)
 
   if (opties.mail && rij.mail_status !== 'verstuurd') rij = await mailCertificaat(admin, rij, data.vennoten)
   return rij
+}
+
+/** De pdf van een certificaat maken en bewaren. */
+async function bewaarPdf(admin: Admin, rij: CertificaatRij, getekend: Getekend[], vennoten: VestingData['vennoten']): Promise<CertificaatRij> {
+  const pdf = await maakVestingCertificaatPdf(gegevens(rij, getekend), getekend, vennoten)
+  const pad = `certificaten/${rij.nummer}.pdf`
+  const { error } = await admin.storage.from(VESTING_BUCKET).upload(pad, pdf, { contentType: 'application/pdf', upsert: true })
+  if (error) throw new Error(`Certificaat bewaren mislukt: ${error.message}`)
+  const { error: rijFout } = await admin.from('vesting_certificaten').update({ pdf_pad: pad, pdf_sha256: sha256(pdf) }).eq('id', rij.id)
+  if (rijFout) throw new Error(rijFout.message)
+  return { ...rij, pdf_pad: pad, pdf_sha256: sha256(pdf) }
 }
 
 function gegevens(rij: CertificaatRij, getekend: CertificaatHandtekening[]): CertificaatGegevens {
@@ -95,30 +105,36 @@ function gegevens(rij: CertificaatRij, getekend: CertificaatHandtekening[]): Cer
   }
 }
 
-/** De archiefmail naar legal@ (één keer per certificaat; Resend ontdubbelt ook op de sleutel). */
-export async function mailCertificaat(admin: Admin, rij: CertificaatRij, vennoten: VestingData['vennoten']): Promise<CertificaatRij> {
+/**
+ * De archiefmail naar legal@ (één keer per certificaat; Resend ontdubbelt ook op de sleutel). Ze vertrekt enkel
+ * volledig: met de drie handtekeningen, de pdf van het certificaat (gemaakt als die er nog niet was) en het bewijsstuk.
+ */
+export async function mailCertificaat(admin: Admin, cert: CertificaatRij, vennoten: VestingData['vennoten']): Promise<CertificaatRij> {
   const namen = Object.fromEntries(VENNOTEN.map((v) => [v, vennoten[v].naam])) as Record<Vennoot, string>
-  const getekend = await handtekeningenVoor(admin, rij.onderwerp, rij.onderwerp_id, rij.inhoud_tekst)
+  const getekend = await handtekeningenVoor(admin, cert.onderwerp, cert.onderwerp_id, cert.inhoud_tekst)
+  const rij = cert.pdf_pad ? cert : await bewaarPdf(admin, cert, getekend, vennoten)
   const { onderwerp, tekst } = certificaatMail(gegevens(rij, getekend), namen)
   const naar = legalOntvangers({ CONTRACT_LEGAL_EMAIL: process.env.CONTRACT_LEGAL_EMAIL })
   const attachments: ({ filename: string; content: string; contentType?: string } | { filename: string; path: string })[] = []
-  if (rij.pdf_pad) {
-    const { data } = await admin.storage.from(VESTING_BUCKET).download(rij.pdf_pad)
-    if (data) attachments.push({ filename: `vestingcertificaat-${rij.nummer}.pdf`, content: Buffer.from(await data.arrayBuffer()).toString('base64'), contentType: 'application/pdf' })
-  }
+  const pdf = await certificaatBytes(admin, rij)
+  if (!pdf) throw new Error('Het certificaat kon niet opgehaald worden. Probeer het zo opnieuw.')
+  attachments.push({ filename: `vestingcertificaat-${rij.nummer}.pdf`, content: Buffer.from(pdf).toString('base64'), contentType: 'application/pdf' })
   // Het bewijsstuk (contract, factuur) mee, zodat het archief volledig is.
   const bewijzen: { naam: string; pad: string }[] = []
   if (rij.onderwerp === 'contract') {
-    const { data } = await admin.from('vesting_kosten').select('bewijs_pad, bewijs_naam').eq('vesting_contract_id', rij.onderwerp_id).not('bewijs_pad', 'is', null)
-    for (const k of (data ?? []) as { bewijs_pad: string; bewijs_naam: string | null }[]) bewijzen.push({ naam: k.bewijs_naam ?? 'document', pad: k.bewijs_pad })
+    const r = await admin.from('vesting_kosten').select('bewijs_pad, bewijs_naam').eq('vesting_contract_id', rij.onderwerp_id).not('bewijs_pad', 'is', null)
+    stopBijLeesfout(r)
+    for (const k of (r.data ?? []) as { bewijs_pad: string; bewijs_naam: string | null }[]) bewijzen.push({ naam: k.bewijs_naam ?? 'document', pad: k.bewijs_pad })
   } else if (rij.onderwerp !== 'wam') {
-    const { data } = await admin.from('vesting_registraties').select('bewijs_pad, bewijs_naam').eq('id', rij.onderwerp_id).maybeSingle()
-    const b = data as { bewijs_pad: string | null; bewijs_naam: string | null } | null
+    const r = await admin.from('vesting_registraties').select('bewijs_pad, bewijs_naam').eq('id', rij.onderwerp_id).maybeSingle()
+    stopBijLeesfout(r)
+    const b = r.data as { bewijs_pad: string | null; bewijs_naam: string | null } | null
     if (b?.bewijs_pad) bewijzen.push({ naam: b.bewijs_naam ?? 'document', pad: b.bewijs_pad })
   }
   for (const b of bewijzen.slice(0, 5)) {
     const url = await bewijsLink(admin, b.pad, 7 * 24 * 3600)
-    if (url) attachments.push({ filename: b.naam, path: url })
+    if (!url) throw new Error('Het bewijsstuk kon niet opgehaald worden. Probeer het zo opnieuw.')
+    attachments.push({ filename: b.naam, path: url })
   }
   const res = await sendEmail({ to: naar, subject: onderwerp, text: tekst, attachments, idempotencyKey: `vesting-certificaat-${rij.nummer}` })
   const nu = new Date().toISOString()

@@ -86,8 +86,8 @@ export function PdfVakken({ pdfUrl, vakken, velden = [], actief, onZone, onVeld,
   const sleep = useRef<null | { key: string; modus: 'move' | 'resize' | 'veld'; sx: number; sy: number; o: Zone }>(null)
   const schaal = maten.wPx / maten.wPt
 
-  // Een ander vak actief: toon zijn pagina.
-  useEffect(() => { if (actiefVak) { setPagina(actiefVak.zone.page); onPagina?.(actiefVak.zone.page) } }, [actiefVak?.key]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Een ander vak actief, of het vak kreeg een plaats op een andere pagina (de app vond ze in de PDF): toon die pagina.
+  useEffect(() => { if (actiefVak) { setPagina(actiefVak.zone.page); onPagina?.(actiefVak.zone.page) } }, [actiefVak?.key, actiefVak?.zone.page]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const teken = useCallback(async () => {
     if (!pdfUrl || !wrap.current || !canvas.current) return

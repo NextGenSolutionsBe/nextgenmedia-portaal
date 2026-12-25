@@ -11,6 +11,7 @@ import { taakVoorWie, werkdagenLater } from '@/lib/opdrachten-offerte-model'
 import { leadTaakOpties, maakOpdrachtTaak, taakAfvinken } from '@/lib/sales/lead-taken-server'
 import { stempelTegenhandtekening } from './tegenhandtekening-pdf'
 import { controleerOnsWaarden, metOnsVelden, onsVelden, saneerVelden } from './ons-velden'
+import { documentVersie } from './tekenlink'
 import {
   datumRegel, namensVoor, controleerNaam, leesHandtekening, moetTegentekenen, redenNietTegentekenen,
   tegentekenTaak, zoneKolommen, type OnsZone,
@@ -48,6 +49,8 @@ async function kaartVan(admin: Admin, contractId: string): Promise<{ id: string;
 
 export type TegentekenInvoer = {
   handtekening: unknown; zone: unknown; naam: unknown
+  /** Merkteken (`documentVersie`) van de pdf die op het tekenscherm stond. */
+  documentVersie: unknown
   /** Wat we in onze velden invulden: { label: waarde }. */
   velden?: unknown
   /** Onze velden zoals ze bij het tekenen aangepast of toegevoegd werden; leeg = de velden van het contract. */
@@ -62,6 +65,9 @@ export async function tegenteken(admin: Admin, contractId: string, inv: Tegentek
   if (!('tegengetekend_op' in c)) throw new TegentekenFout('De databank wordt nog bijgewerkt. Probeer het zo meteen opnieuw.', 503)
   const reden = redenNietTegentekenen(c)
   if (reden) throw new TegentekenFout(reden, c.tegengetekend_op ? 409 : 400)
+  // Je tekent wat je zag: is de pdf intussen vervangen, dan eerst de pagina herladen.
+  const basis = (c.signed_pdf_path as string | null) ?? (c.pdf_path as string)
+  if (inv.documentVersie !== documentVersie(basis)) throw new TegentekenFout('Het contract werd intussen aangepast. Herlaad de pagina.', 409)
 
   const naam = controleerNaam(inv.naam)
   if (!naam) throw new TegentekenFout('Je naam ontbreekt op je account. Vul ze in bij Mijn account.')
@@ -75,7 +81,6 @@ export async function tegenteken(admin: Admin, contractId: string, inv: Tegentek
   const invuld = controleerOnsWaarden(ons, inv.velden)
   if (!invuld.ok) throw new TegentekenFout(invuld.fout)
 
-  const basis = (c.signed_pdf_path as string | null) ?? (c.pdf_path as string)
   const { data: bestand, error: dlFout } = await admin.storage.from(BUCKET).download(basis)
   if (dlFout || !bestand) throw new TegentekenFout('Het getekende PDF werd niet gevonden in de opslag.', 500)
   const png = Buffer.from(hand.base64, 'base64')
@@ -99,7 +104,7 @@ export async function tegenteken(admin: Admin, contractId: string, inv: Tegentek
   // De tekening zelf apart bewaren (bewijs), naast het contract.
   await admin.storage.from(BUCKET).upload(`tegenhandtekening/${contractId}-${stempel}.png`, png, { contentType: 'image/png', upsert: false }).catch(() => null)
 
-  // Voorwaardelijk: twee mensen tegelijk = één handtekening.
+  // Voorwaardelijk: twee mensen tegelijk = één handtekening, en enkel zolang het contract nog dezelfde pdf heeft.
   const wijziging: Record<string, unknown> = {
     signed_pdf_path: pad,
     klant_getekend_pdf_path: (c.signed_pdf_path as string | null) ?? null,
@@ -110,7 +115,8 @@ export async function tegenteken(admin: Admin, contractId: string, inv: Tegentek
   }
   let gelukt: { id: string }[] | null = null
   for (let poging = 0; poging < 3; poging++) {
-    const r = await admin.from('contracts').update(wijziging).eq('id', contractId).is('tegengetekend_op', null).select('id')
+    const q = admin.from('contracts').update(wijziging).eq('id', contractId).is('tegengetekend_op', null)
+    const r = await (c.signed_pdf_path ? q.eq('signed_pdf_path', basis) : q.is('signed_pdf_path', null).eq('pdf_path', basis)).select('id')
     // Veerkrachtig: vóór de migratie ontbreekt de kolom met onze waarden (ze staan dan wel in het event).
     const kolom = String(r.error?.message ?? '').match(/Could not find the '([^']+)' column/)?.[1]
     if (r.error && kolom === 'ons_veld_waarden') { delete wijziging.ons_veld_waarden; continue }
@@ -118,7 +124,7 @@ export async function tegenteken(admin: Admin, contractId: string, inv: Tegentek
     gelukt = r.data
     break
   }
-  if (!(gelukt ?? []).length) throw new TegentekenFout('Iemand anders tekende dit contract net. Herlaad de pagina.', 409)
+  if (!(gelukt ?? []).length) throw new TegentekenFout('Dit contract werd net ondertekend of aangepast. Herlaad de pagina.', 409)
 
   await logContractEvent(admin, contractId, 'tegengetekend', { actor: inv.door.email ?? naam, ip: inv.ip ?? null, ua: inv.ua ?? null, meta: { naam, bedrijf, zone, basis, ...(ons.length ? { velden: invuld.waarden } : {}) } })
 

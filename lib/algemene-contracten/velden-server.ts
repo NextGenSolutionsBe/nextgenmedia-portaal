@@ -1,7 +1,8 @@
 import 'server-only'
 import { vormenVanPdf } from '@/lib/contracten/velden-uitlijnen-server'
 import { lijnVeldenUit, lijnZoneUit } from '@/lib/contracten/velden-uitlijnen'
-import { handtekeningenOns, type AlgemeenContract, type Zone } from './model'
+import { stopBijLeesfout } from '@/lib/leesfout'
+import { handtekeningenOns, zoneOfNull, type AlgemeenContract, type Zone } from './model'
 import { leesAcVeldenAntwoord, leesVeldWaarden, naarZone, veldenNaAanpassing, type AcVeld, type VeldWaarden } from './velden'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -16,9 +17,16 @@ export class VeldFout extends Error {
   constructor(message: string, public status = 400) { super(message) }
 }
 
-/** Velden en wat er al ingevuld is. Vóór de migratie: leeg (de rest van de module werkt gewoon). */
+/**
+ * Velden en wat er al ingevuld is. Vóór de migratie: leeg (de rest van de module werkt gewoon).
+ * Lukt het lezen niet, dan een fout: anders tekent iemand een document zonder zijn velden.
+ */
 export async function laadVelden(admin: Admin, id: string): Promise<{ velden: AcVeld[]; waarden: VeldWaarden; gezocht: boolean }> {
   const { data, error } = await admin.from('algemene_contracten').select('velden, veld_waarden, velden_gezocht_op').eq('id', id).maybeSingle()
+  try { stopBijLeesfout({ error }) } catch (e) {
+    console.error('[ac-velden:lezen]', e)
+    throw new VeldFout('De velden konden niet gelezen worden. Probeer het zo opnieuw.', 503)
+  }
   if (error || !data) return { velden: [], waarden: { ons: {}, partij: {} }, gezocht: false }
   const { saneerVelden } = await import('@/lib/contracten/ons-velden')
   return { velden: saneerVelden(data.velden), waarden: leesVeldWaarden(data.veld_waarden), gezocht: !!data.velden_gezocht_op }
@@ -52,9 +60,10 @@ Regels:
 /**
  * De velden in de pdf laten zoeken (AI) en recht op de lijnen zetten (pdf zelf).
  * Wat al op de pdf staat blijft exact; de plaats van de handtekeningen enkel als
- * er nog geen gekozen was. Enkel zaakvoerders (de route controleert).
+ * er nog geen gekozen was. `vanzelf` = het scherm begon zelf te zoeken: dan blijft ook
+ * wat een collega intussen bewaarde. Enkel zaakvoerders (de route controleert).
  */
-export async function zoekVelden(admin: Admin, c: AlgemeenContract & { bestand_pad: string; paginas: number | null }): Promise<{ velden: AcVeld[]; ons: Zone | null; partij: Zone | null }> {
+export async function zoekVelden(admin: Admin, c: AlgemeenContract & { bestand_pad: string; paginas: number | null }, vanzelf = false): Promise<{ velden: AcVeld[]; ons: Zone | null; partij: Zone | null }> {
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new VeldFout('AI niet geconfigureerd in deze omgeving.', 503)
   const { data: bestand, error } = await admin.storage.from(AC_BUCKET).download(c.bestand_pad)
@@ -92,17 +101,28 @@ export async function zoekVelden(admin: Admin, c: AlgemeenContract & { bestand_p
   } catch (e) { console.warn('[ac-velden:uitlijnen]', e instanceof Error ? e.message : e) }
 
   const huidig = await laadVelden(admin, c.id)
-  const velden = veldenNaAanpassing(huidig.velden, gevonden, huidig.waarden, paginas)
-  const nu = new Date().toISOString()
-  const { error: e1 } = await admin.from('algemene_contracten').update({ velden, velden_gezocht_op: nu }).eq('id', c.id)
-  if (e1) throw new VeldFout(e1.message, 500)
+  // Vanzelf gestart, en een collega zocht of zette intussen al velden: die blijven.
+  const blijft = vanzelf && (huidig.gezocht || huidig.velden.length > 0)
+  let velden = blijft ? huidig.velden : veldenNaAanpassing(huidig.velden, gevonden, huidig.waarden, paginas)
+  if (!blijft) {
+    const q = admin.from('algemene_contracten').update({ velden, velden_gezocht_op: new Date().toISOString() }).eq('id', c.id)
+    const { data: gelukt, error: e1 } = await (vanzelf ? q.is('velden_gezocht_op', null) : q).select('id')
+    if (e1) throw new VeldFout(e1.message, 500)
+    if (vanzelf && !(gelukt ?? []).length) velden = (await laadVelden(admin, c.id)).velden
+  }
 
   // Plaats van de handtekeningen: enkel als er nog niets gekozen of getekend is.
-  const ons = naarZone(onsIn), partij = naarZone(partijIn)
+  const ons = naarZone(onsIn)
+  let partij = naarZone(partijIn)
   const onsVrij = !c.ons_zone && !Object.keys(c.ons_zones ?? {}).length && !handtekeningenOns(c).length
   if (ons && onsVrij) await admin.from('algemene_contracten').update({ ons_zone: ons }).eq('id', c.id).is('ons_zone', null)
   const partijVrij = !c.partij_zone && !c.partij_getekend_op
-  if (partij && partijVrij) await admin.from('algemene_contracten').update({ partij_zone: partij }).eq('id', c.id).is('partij_zone', null)
+  if (partijVrij) {
+    if (partij) await admin.from('algemene_contracten').update({ partij_zone: partij }).eq('id', c.id).is('partij_zone', null)
+    // Koos een collega intussen de plaats voor de andere partij, dan geldt die.
+    const { data: nu } = await admin.from('algemene_contracten').select('partij_zone').eq('id', c.id).maybeSingle()
+    partij = zoneOfNull(nu?.partij_zone) ?? partij
+  }
   return { velden, ons: onsVrij ? ons : null, partij: partijVrij ? partij : null }
 }
 

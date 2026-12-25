@@ -168,9 +168,12 @@ export function contentDisposition(bestandsnaam: string, wijze: 'attachment' | '
   return `${wijze}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(bestandsnaam)}`
 }
 
-/** Paden in de archiefbucket: per contract een map, per versie een submap. */
-export function archiefPaden(contractId: string, versie: number): { contract: string; certificaat: string; dossier: string } {
-  const basis = `${contractId}/v${versie}`
+/**
+ * Paden in de archiefbucket: per contract een map, per versie een submap en daarin een map per poging
+ * (oudere archieven staan rechtstreeks in de versiemap). Waar een archief staat, zegt altijd zijn rij in het register.
+ */
+export function archiefPaden(contractId: string, versie: number, poging?: string): { contract: string; certificaat: string; dossier: string } {
+  const basis = `${contractId}/v${versie}${poging ? `/${poging}` : ''}`
   return { contract: `${basis}/contract-getekend.pdf`, certificaat: `${basis}/certificaat.pdf`, dossier: `${basis}/dossier.json` }
 }
 
