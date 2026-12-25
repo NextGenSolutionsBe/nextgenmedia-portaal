@@ -18,6 +18,7 @@ import { KostenEnWinstDialoog } from '@/app/admin/invoices/kosten-en-winst'
 import { INP } from '@/app/admin/instellingen/ui'
 import { FactuurVoorstellen } from './factuur-voorstellen'
 import { SlimInvullen } from '@/app/admin/invoices/slim-invullen'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 /** Andere blokken op het contract (bv. "nog geen facturen") openen hiermee hetzelfde venster. */
 export const FACTUREN_GENEREREN = 'ngm-facturen-genereren'
@@ -60,7 +61,7 @@ const STATUS_CLS: Record<AflStatus, string> = {
   te_factureren: 'bg-gray-100 text-gray-700 border-gray-200', verstuurd: 'bg-[#166534] text-white border-[#166534]', betaald: 'bg-[#166534] text-white border-[#166534]',
   geannuleerd: 'bg-gray-50 text-gray-500 border-gray-200 line-through', gecrediteerd: 'bg-red-50 text-red-700 border-red-200',
 }
-const vandaagISO = () => new Date().toISOString().slice(0, 10)
+const vandaagISO = () => dagBrussel(new Date())
 
 function Tegel({ titel, waarde, sub, toon, actie }: { titel: string; waarde: string; sub?: React.ReactNode; toon?: 'rood' | 'groen' | 'grijs' | 'sterk'; actie?: React.ReactNode }) {
   return (
@@ -605,7 +606,7 @@ function RegelsVerdelen({ contractId, factuur, andere, onSluit }: { contractId: 
 
 /** Meerdere facturen plannen: alles handmatig ingevuld, met een voorbeeld vóór het aanmaken. */
 function ReeksDialoog({ contractTitle, bezig, onSluit, onBevestig }: { contractTitle: string; bezig: boolean; onSluit: () => void; onBevestig: (inv: ReeksInvoer, extra: { verantwoordelijke: string; notitie: string }) => Promise<void> }) {
-  const vandaag = new Date().toISOString().slice(0, 10)
+  const vandaag = dagBrussel(new Date())
   const [type, setType] = useState<ReeksInvoer['type']>('meerdere')
   const [aantal, setAantal] = useState('3')
   const [doorlopend, setDoorlopend] = useState(true)

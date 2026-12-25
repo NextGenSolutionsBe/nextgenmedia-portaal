@@ -11,7 +11,7 @@ import {
   Link2, Receipt, ExternalLink, Ban, Undo2, ChevronDown, ChevronRight, Scissors, Unlink,
 } from 'lucide-react'
 import { formatEuro, formatDate } from '@/lib/utils'
-import { dagBrussel } from '@/lib/facturatie/planner-model'
+import { dagBrussel, vandaagBrussel } from '@/lib/facturatie/planner-model'
 import { ExportKnop } from '@/components/admin/export-knop'
 import { vestingWerkmap } from '@/lib/excel/rapporten/vesting'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
@@ -692,7 +692,7 @@ export function VestingClient({ instellingenRij, contractRijen, wamRijen, kostRi
 
 function ContractDialoog({ contract, inst, module, klanten, onClose }: { contract: Contract | null; inst: VestingInstellingen; module: ModuleContract[]; klanten: Klant[]; onClose: () => void }) {
   const sluit = useSluitNaVerversen(onClose)
-  const vandaag = new Date().toISOString().slice(0, 10)
+  const vandaag = vandaagBrussel()
   const [f, setF] = useState({
     nr: contract?.nr ?? '', klant: contract?.klant ?? '', client_id: contract?.client_id ?? '', contract_id: contract?.contract_id ?? '',
     ondertekend_op: contract?.ondertekend_op ?? vandaag,
@@ -1156,7 +1156,7 @@ function TermijnDialoog({ termijn: t, klant, onClose }: { termijn: WamTermijn; k
 /** Een losse termijn buiten het schema (bv. een extra prestatie). */
 function ExtraTermijnDialoog({ rij, onClose }: { rij: WamRij; onClose: () => void }) {
   const sluit = useSluitNaVerversen(onClose)
-  const [f, setF] = useState({ factuurdatum: new Date().toISOString().slice(0, 10), bedrag_excl: rij.bedrag_per_factuur?.toString() ?? '', btw_pct: rij.btw_pct.toString(), notitie: '' })
+  const [f, setF] = useState({ factuurdatum: vandaagBrussel(), bedrag_excl: rij.bedrag_per_factuur?.toString() ?? '', btw_pct: rij.btw_pct.toString(), notitie: '' })
   const [bezig, setBezig] = useState(false)
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((p) => ({ ...p, [k]: v }))
   const bewaar = async () => {
@@ -1349,7 +1349,7 @@ function ContractTermijnen({ c, facturen }: { c: ContractBerekend; facturen: Gek
 /** Eén factuur van een contract toevoegen of wijzigen. */
 function ContractTermijnDialoog({ c, termijn: t, facturen, gebruikt, onClose }: { c: ContractBerekend; termijn: ContractTermijnBerekend | null; facturen: GekoppeldeFactuur[]; gebruikt: Set<string>; onClose: () => void }) {
   const sluit = useSluitNaVerversen(onClose)
-  const vandaag = new Date().toISOString().slice(0, 10)
+  const vandaag = vandaagBrussel()
   const [f, setF] = useState({
     factuurdatum: t?.factuurdatum ?? vandaag, bedrag_excl: (t?.bedrag_excl ?? c.maandbedrag ?? null) as number | null,
     in_contract: t?.in_contract ?? false, status: (t?.status ?? 'gefactureerd') as TermijnStatus,
@@ -1638,7 +1638,7 @@ function WamRijen({ children }: { children: React.ReactNode }) { return <>{child
 
 function KostDialoog({ rij, onClose }: { rij: WamKost | null; onClose: () => void }) {
   const sluit = useSluitNaVerversen(onClose)
-  const [f, setF] = useState({ datum: rij?.datum ?? new Date().toISOString().slice(0, 10), omschrijving: rij?.omschrijving ?? '', bedrag: rij?.bedrag?.toString() ?? '' })
+  const [f, setF] = useState({ datum: rij?.datum ?? vandaagBrussel(), omschrijving: rij?.omschrijving ?? '', bedrag: rij?.bedrag?.toString() ?? '' })
   const [bezig, setBezig] = useState(false)
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((p) => ({ ...p, [k]: v }))
   const bewaar = async () => {

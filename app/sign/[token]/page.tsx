@@ -1,3 +1,5 @@
+import { dagBrussel } from '@/lib/personeel/tijd'
+
 export const dynamic = 'force-dynamic'
 
 import { createAdminSupabaseClient, getSessionUser, getUserRole, isActiveStaff } from '@/lib/supabase/server'
@@ -44,7 +46,7 @@ export default async function SignContractPage({ params }: { params: { token: st
   const nietGeldig = !alreadySignedStatus && isNietDoorgegaan(contract.status)
   let isExpired = false
   if (!alreadySignedStatus && !nietGeldig && contract.expires_at) {
-    const today = new Date().toISOString().slice(0, 10)
+    const today = dagBrussel(new Date())
     if (String(contract.expires_at).slice(0, 10) < today) {
       isExpired = true
       // Best-effort: markeer verlopen + log (één keer).

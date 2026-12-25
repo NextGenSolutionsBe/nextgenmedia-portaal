@@ -22,6 +22,7 @@ import { leesHandtekening } from '@/lib/contracten/tegenhandtekening'
 import { isBeveiligdePdf } from '@/lib/contracten/pdf-opgeladen-server'
 import { documentVersie, eenRegel, klantWaarden, ondertekenaarVan, tekstVoorFont } from '@/lib/contracten/tekenlink'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export const maxDuration = 120
 
@@ -76,7 +77,7 @@ async function postMetAkkoord(req: NextRequest) {
       return NextResponse.json({ error: 'Je hebt geen toestemming om dit contract te ondertekenen.' }, { status: 403 })
     }
     // Vervaldatum: verlopen tekenlink mag niet meer ondertekend worden.
-    if (contract.expires_at && String(contract.expires_at).slice(0, 10) < new Date().toISOString().slice(0, 10)) {
+    if (contract.expires_at && String(contract.expires_at).slice(0, 10) < dagBrussel(new Date())) {
       // Bewust niet stil: deze update faalde eerder op een te enge
       // CHECK-constraint. Het antwoord aan de ondertekenaar blijft hetzelfde.
       // Voorwaardelijk: tekende of annuleerde iemand het net, dan blijft dat staan.
