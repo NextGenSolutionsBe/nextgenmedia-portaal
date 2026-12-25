@@ -207,7 +207,8 @@ export async function POST(req: NextRequest) {
     }
 
     // Effect op winst en vesting: verschil vóór/na, in euro (negatief = minder winst).
-    const na = await laadFactuurMetKosten(admin, ref)
+    // Bewaard is bewaard: lukt dit lezen niet, dan is het toevoegen niet mislukt (anders kwam de kost er twee keer op).
+    const na = await laadFactuurMetKosten(admin, ref).catch(() => null)
     const effectWinst = na ? Math.round((na.berekend.winst - voor.berekend.winst) * 100) / 100 : null
     await logKost(admin, {
       ref, line_id: lineId, cost_id: costId, actie: gelogd, oud, nieuw, effect_winst: effectWinst, effect_vesting: vesting ? effectWinst : null, reden,

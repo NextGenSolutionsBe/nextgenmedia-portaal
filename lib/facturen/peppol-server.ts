@@ -160,7 +160,9 @@ export async function verstuurViaPeppol(admin: Admin, o: {
   const j = (r.json ?? {}) as { success?: boolean; id?: string; deliveryStatus?: unknown; code?: string }
   if (r.status < 300 && j.success) {
     const v = await bewaar({ status: 'verstuurd', recommand_id: j.id ?? null, levering: isLeverStatus(j.deliveryStatus) ? j.deliveryStatus : 'pending', fout: null, verstuurd_op: new Date().toISOString() })
-    return { ok: true, verzending: v ?? (claim as PeppolVerzending) }
+    // Niet bewaard = ze blijft op bezig staan: opnieuw proberen geeft hetzelfde antwoord en maakt het af.
+    if (!v) return { ok: false, status: 500, fout: `Recommand nam de factuur aan, maar dat kon niet bewaard worden. ${straks}` }
+    return { ok: true, verzending: v }
   }
   if (r.status === 409 && j.code === 'idempotency_in_progress') {
     return { ok: false, status: 409, fout: 'Recommand is deze factuur nog aan het versturen. Kijk zo opnieuw.' }

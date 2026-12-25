@@ -40,8 +40,9 @@ export type MaandStatusResultaat = { ok: true; taskId: null; warning: string | n
  * het bedrag en de factuurdatum van dat moment vastgelegd (momentopname), zodat
  * een latere wijziging van de definitie de historiek niet meer raakt. Lukt een lezing
  * niet, dan leggen we niets vast: de maand kan een eigen bedrag of datum hebben.
+ * `extra` gaat in dezelfde schrijfactie mee (bv. de verzenddatum): alles of niets.
  */
-export async function zetMaandStatus(admin: Admin, recurringId: string, month: string, status: string, actor: Actor): Promise<MaandStatusResultaat> {
+export async function zetMaandStatus(admin: Admin, recurringId: string, month: string, status: string, actor: Actor, extra: Record<string, unknown> = {}): Promise<MaandStatusResultaat> {
   const [reeks, eigen] = await Promise.all([
     admin.from('recurring_invoices').select('*').eq('id', recurringId).maybeSingle(),
     admin.from('recurring_invoice_months').select('*').eq('recurring_id', recurringId).eq('month', month).maybeSingle(),
@@ -56,7 +57,7 @@ export async function zetMaandStatus(admin: Admin, recurringId: string, month: s
     Object.assign(rij, { amount_excl: excl, vat_pct: btw, amount_incl: inclFromExcl(excl, btw), billing_date: datum })
   }
   if (status !== 'geannuleerd') Object.assign(rij, { cancelled_at: null, cancelled_by_email: null })
-  await upsertMaand(admin, rij)
+  await upsertMaand(admin, { ...rij, ...extra })
   void actor
   return { ok: true, taskId: null, warning: null }
 }

@@ -26,6 +26,7 @@ const { FactuurEditor } = require('../app/admin/invoices/factuur-editor') as typ
 const { FacturatieItemWizard } = require('../app/admin/invoices/item-wizard') as typeof import('../app/admin/invoices/item-wizard')
 const { KilometerVenster } = require('../app/admin/invoices/kilometer-venster') as typeof import('../app/admin/invoices/kilometer-venster')
 const { ItemDetail } = require('../app/admin/invoices/item-detail') as typeof import('../app/admin/invoices/item-detail')
+const { InterneKostCheck } = require('../app/admin/invoices/interne-kost') as typeof import('../app/admin/invoices/interne-kost')
 const { Facturatieronde } = require('../app/admin/invoices/facturatieronde') as typeof import('../app/admin/invoices/facturatieronde')
 
 const klant = { id: 'k1', naam: 'Voorbeeld BV', contact: null, email: null, facturatie_email: null, telefoon: null, btw: 'BE0403170701', straat: 'Stationsstraat 1', postcode: '3600', gemeente: 'Genk', land: 'België' }
@@ -103,6 +104,21 @@ test('een interne kost erbij in Kosten en winst: wat je typte en nog niet bewaar
   bewaard = { ...bewaard, regels: [regel, { ...regel, id: 'r2', volgnr: 2, artikel: 'Drukwerk', prijs_excl: 100 }] }
   deel.kosten.onChanged(true); await s.rust()
   assert.match(s.tekst(), /Totaal: €\s1\.079 excl\./)
+})
+
+test('een interne kost die bewaard is terwijl de winst even niet te lezen was: het scherm haalt ze zelf op en vraagt ze niet nog eens', async () => {
+  const gewoon = server.antwoord, kosten: any[] = []
+  server.antwoord = ({ url, body }) => {
+    if (!body) return url.includes('/kosten?') ? { kosten, berekend: { status: kosten.length ? 'volledig' : 'ongecontroleerd', directeKosten: 40, winst: 939, margePct: 0.96 } } : {}
+    kosten.push({ id: 'k1', status: 'actief', omschrijving: body.omschrijving, leverancier: null, kostprijs_excl: body.kostprijs_excl })
+    return { ok: true, berekend: null, lijnen: [], kosten: [] }
+  }
+  try {
+    const s = await open(React.createElement(InterneKostCheck, { momentId: 'inv:i1', onStatus: niets }))
+    await s.typ('Waarvoor', 'Vormgeving'); await s.typ('Bedrag excl. btw', '40'); await s.klik('Toevoegen')
+    assert.deepEqual([meldingen, kosten.length], [['Interne kost toegevoegd.'], 1])
+    assert.match(s.tekst(), /Interne kost €\s40.*Vormgeving/)
+  } finally { server.antwoord = gewoon }
 })
 
 test('elk venster zegt welke regels het laadde en al verstuurde, ook bij een tweede poging', async () => {

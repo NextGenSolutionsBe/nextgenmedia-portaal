@@ -29,18 +29,23 @@ export async function verwijderFactuur(admin: Admin, id: string, actor: Actor, m
   const { data: maand, error: mf } = await admin.from('recurring_invoice_months').select('recurring_id, month').eq('invoice_id', id).maybeSingle()
   // Zonder dit antwoord zou de maand van de reeks daarna opnieuw opduiken.
   if (mf) throw new Error('Nakijken of deze factuur bij een maand van een reeks hoort, lukte niet. Er is niets verwijderd, probeer opnieuw.')
+  // Eerst de maand van de reeks: lukt dat niet, dan blijft alles staan. Anders kwam ze daarna weer bij Te factureren.
+  if (maand) {
+    const { error: vf } = await admin.from('recurring_invoice_months').update({ verwijderd_op: new Date().toISOString(), verwijderd_door: actor.email ?? null, status: 'geannuleerd' }).eq('recurring_id', maand.recurring_id).eq('month', maand.month)
+    if (vf && !/could not find|does not exist/i.test(vf.message)) throw new Error('De maand van de reeks verwijderen, lukte niet. Er is niets verwijderd, probeer opnieuw.')
+  }
   const losgemaakt: Record<string, number> = {}
-  for (const [tabel, kolom] of [['contract_facturatie_opdrachten', 'invoice_id'], ['opdrachten', 'invoice_id'], ['vesting_wam_termijnen', 'invoice_id'], ['recurring_invoice_months', 'invoice_id']] as const) {
+  const maakLos = async (tabel: string) => {
     try {
-      const { data } = await admin.from(tabel).update({ [kolom]: null }).eq(kolom, id).select('id')
+      const { data } = await admin.from(tabel).update({ invoice_id: null }).eq('invoice_id', id).select('id')
       if ((data ?? []).length) losgemaakt[tabel] = (data ?? []).length
     } catch { /* tabel of kolom kan ontbreken */ }
   }
-  if (maand) {
-    await admin.from('recurring_invoice_months').update({ verwijderd_op: new Date().toISOString(), verwijderd_door: actor.email ?? null, status: 'geannuleerd' }).eq('recurring_id', maand.recurring_id).eq('month', maand.month)
-  }
+  for (const tabel of ['contract_facturatie_opdrachten', 'opdrachten', 'vesting_wam_termijnen']) await maakLos(tabel)
   const { error } = await admin.from('invoices').delete().eq('id', id)
   if (error) throw new Error(error.message)
+  // Pas nu: bleef de factuur staan, dan weet een nieuwe poging nog bij welke maand ze hoort.
+  await maakLos('recurring_invoice_months')
   await logAudit({
     action: 'invoice.deleted', entityType: 'invoice', entityId: id,
     summary: `Facturatie-item verwijderd: ${inv.extern_factuurnummer ? `${inv.extern_factuurnummer} · ` : ''}${klant ?? 'zonder klant'} · € ${Number(inv.amount_excl ?? 0).toFixed(2)} excl. (${String(inv.invoice_date).slice(0, 10)})`,

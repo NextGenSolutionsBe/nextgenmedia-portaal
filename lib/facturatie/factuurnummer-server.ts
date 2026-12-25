@@ -1,5 +1,6 @@
 import 'server-only'
-import { leesInstellingen } from '@/lib/instellingen/laden'
+import { leesOmTeWijzigen } from '@/lib/app-instelling'
+import { samenvoegen } from '@/lib/instellingen/model'
 import { alleRijen } from '@/lib/alle-rijen'
 import { ilikeExact } from '@/lib/ilike'
 import { stopBijLeesfout } from '@/lib/leesfout'
@@ -52,8 +53,9 @@ const nummersVan = (admin: Admin, jaar: number) => nummersMet(admin, `${jaar}-%`
 export async function volgendNummer(admin: Admin): Promise<{ nummer: string; laatste: string | null }> {
   // Alles tegelijk: dit jaar en volgend jaar (de reeks van de BV kan al een jaar vóór lopen).
   const nu = jaarBrussel()
-  const [inst, ditJaar, volgendJaar] = await Promise.all([leesInstellingen(), nummersVan(admin, nu), nummersVan(admin, nu + 1)])
-  const vanaf = inst.facturatie.factuurnummer_vanaf || null
+  // Lukt het startnummer lezen niet, dan ook een fout: anders kwam hier een nummer uit een andere reeks.
+  const [facturatie, ditJaar, volgendJaar] = await Promise.all([leesOmTeWijzigen(admin, 'facturatie'), nummersVan(admin, nu), nummersVan(admin, nu + 1)])
+  const vanaf = samenvoegen({ facturatie }).facturatie.factuurnummer_vanaf || null
   const jaar = reeksJaar(nu, vanaf)
   const gebruikt = jaar === nu ? ditJaar : jaar === nu + 1 ? volgendJaar : await nummersVan(admin, jaar)
   const nummer = volgendFactuurnummer(gebruikt.map((g) => g.nummer), jaar, vanaf)

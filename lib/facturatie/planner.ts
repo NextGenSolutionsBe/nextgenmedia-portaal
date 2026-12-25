@@ -4,6 +4,8 @@ import { recurringActiveInMonth, billingDateFor, btwOfStandaard, inclFromExcl, m
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { SERVICE_LABELS } from '@/lib/utils'
 import { leesInstellingen } from '@/lib/instellingen/laden'
+import { samenvoegen } from '@/lib/instellingen/model'
+import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import { WACHT_LABEL, type WachtOp } from '@/lib/branding/model'
 import { bepaalStatus, dagBrussel, ymVan, momentSleutel, magVerplaatsen, verwachtOp, urenMaandVan, OPEN_STATUSSEN, type Moment, type Herkomst } from './planner-model'
 
@@ -43,13 +45,14 @@ function maandenTussen(van: string, tot: string): string[] {
  * Lukt een lezing niet, dan een fout: met een halve lijst zouden facturen stil verdwijnen
  * (en de agenda zou hun taken afvinken). Enkel de contracten mogen ontbreken: het scherm toont dan
  * de facturen zonder titel. Met `streng` (de agenda) zijn ook die nodig: zonder hun status lijkt een
- * factuur van een niet getekend contract te factureren.
+ * factuur van een niet getekend contract te factureren. En ook wie de facturen verstuurt (Instellingen):
+ * anders verhuizen de taken naar de standaardpersoon.
  */
 export async function laadMomenten(admin: Admin, van: string, tot: string, vandaag: string, opties: { streng?: boolean } = {}): Promise<{ momenten: Moment[]; klanten: { id: string; company_name: string }[]; verantwoordelijke: string; makers: Map<string, string | null> }> {
   const maanden = maandenTussen(van, tot)
   type Rij = Record<string, unknown>
   const [inst, klantRijen, facturen, recurring, maandRijen, { data: termijnen }] = await Promise.all([
-    leesInstellingen(),
+    opties.streng ? leesOmTeWijzigen(admin, 'facturatie').then((facturatie) => samenvoegen({ facturatie })) : leesInstellingen(),
     alleRijen<Klant>((a, b) => admin.from('clients').select('id, company_name, btw_nummer, email').order('company_name').order('id').range(a, b)),
     alleRijen<Rij>((a, b) => admin.from('invoices').select('*').gte('invoice_date', van).lte('invoice_date', tot).order('invoice_date').order('id').range(a, b)),
     alleRijen<Rij>((a, b) => admin.from('recurring_invoices').select('*').order('id').range(a, b)),
