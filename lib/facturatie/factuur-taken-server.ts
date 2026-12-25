@@ -72,7 +72,8 @@ export async function syncFactuurTaken(admin: Admin): Promise<{ gemaakt: number;
       const id = await maakAppTaak(admin, {
         bron_ref: ref, titel: taakTitel(g), beschrijving: tekst, deadline: g.datum,
         lijst: 'algemeen', toegewezen: g.persoonId ? [g.persoonId] : [], gemaakt_door: DOOR,
-      })
+      }).catch((e) => { console.warn('[factuur-taken]', ref, e instanceof Error ? e.message : e); return null })
+      if (!id) continue // de volgende ronde maakt ze, de andere dagen gaan door
       await admin.from('ag_items').update({ velden: velden(null) }).eq('id', id)
       telling.gemaakt++
       continue
