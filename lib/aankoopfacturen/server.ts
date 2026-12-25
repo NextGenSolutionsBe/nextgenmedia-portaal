@@ -999,7 +999,7 @@ export async function stuurNaarClearfacts(admin: Admin, id: string, o: { door: s
       idempotencyKey: `aankoopfactuur-clearfacts-${id}`,
     })
   }
-  if (res.onzeker) res = { ...res, error: `Niet zeker of de mail vertrok (${(res.error ?? 'geen antwoord').slice(0, 100)}). Kijk eerst in Clearfacts of de factuur er al staat.` }
+  if (res.onzeker) res = { ...res, error: 'Niet zeker of de mail vertrok. Kijk eerst in Clearfacts of de factuur er al staat.' }
   const klaar = nu()
   const patch: Record<string, unknown> = res.ok
     ? {

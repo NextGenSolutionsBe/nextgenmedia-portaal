@@ -35,7 +35,7 @@ async function loginAdres(admin: Admin, userId: string): Promise<string | null> 
 export type KlantAccount = { clientId: string; klant: string; contact: string | null; userId: string | null; email: string | null }
 
 export async function klantAccount(admin: Admin, clientId: string): Promise<KlantAccount> {
-  const c = rijOfFout(await admin.from('clients').select('id, company_name, contact_name, email, owner_user_id').eq('id', clientId).maybeSingle())
+  const c = rijOfFout<{ id: string; company_name: string; contact_name: string | null; owner_user_id: string | null } | null>(await admin.from('clients').select('id, company_name, contact_name, email, owner_user_id').eq('id', clientId).maybeSingle())
   if (!c) throw new AccountFout('Klant niet gevonden.', 404)
   const email = c.owner_user_id ? await loginAdres(admin, c.owner_user_id) : null
   return { clientId: c.id, klant: c.company_name, contact: c.contact_name ?? null, userId: c.owner_user_id ?? null, email }
@@ -76,13 +76,13 @@ export async function maakActivatie(admin: Admin, a: { clientId: string; userId:
 
 /** De link inwisselen: een eenmalige Supabase-token om het wachtwoord te zetten. Enkel voor een klantaccount. */
 export async function wisselActivatie(admin: Admin, token: string): Promise<{ tokenHash: string; email: string }> {
-  const rij = rijOfFout(await admin.from('klant_activaties').select('id, user_id, email, verloopt_op, gebruikt_op').eq('token_hash', hash(token)).maybeSingle())
+  const rij = rijOfFout<{ id: string; user_id: string; email: string | null; verloopt_op: string; gebruikt_op: string | null } | null>(await admin.from('klant_activaties').select('id, user_id, email, verloopt_op, gebruikt_op').eq('token_hash', hash(token)).maybeSingle())
   const status = activatieStatus(rij)
-  if (status === 'onbekend') throw new AccountFout('Deze link klopt niet. Vraag ons een nieuwe.', 404)
+  if (!rij || status === 'onbekend') throw new AccountFout('Deze link klopt niet. Vraag ons een nieuwe.', 404)
   if (status === 'gebruikt') throw new AccountFout('Je koos al een wachtwoord met deze link. Log gewoon in; wachtwoord vergeten? Laat het ons weten.', 410)
   if (status === 'verlopen') throw new AccountFout('Deze link is verlopen. Laat het ons weten en we sturen een nieuwe.', 410)
   // Enkel klantaccounts: een link kan nooit een medewerker of beheerder ontgrendelen.
-  const rol = rijOfFout(await admin.from('user_roles').select('role').eq('user_id', rij.user_id).maybeSingle())
+  const rol = rijOfFout<{ role: string } | null>(await admin.from('user_roles').select('role').eq('user_id', rij.user_id).maybeSingle())
   if (rol?.role !== 'client') throw new AccountFout('Deze link hoort niet bij een klantaccount.', 403)
   const email = await loginAdres(admin, rij.user_id)
   if (!email) throw new AccountFout('Dit account bestaat niet meer. Neem contact met ons op.', 404)

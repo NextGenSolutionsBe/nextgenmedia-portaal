@@ -174,3 +174,21 @@ test('verwijderen: niet te zien of er een factuur aan hangt, dan blijft het staa
   assert.deepEqual((await pogingen()).map((r) => r.status), [409, 409, 409])
   assert.deepEqual([T('vesting_wam').length, T('vesting_wam_termijnen').length], [1, 1])
 })
+
+test('één kaart per klantcontract: kwam het eerste antwoord niet aan, dan maakt nog eens klikken er geen tweede', async () => {
+  begin({})
+  const maak = () => roep('POST', { resource: 'contract', contract_id: OUD, omschrijving: 'Website', ...SCHEMA })
+  assert.equal((await maak()).status, 200)
+  const nog = await maak()
+  assert.deepEqual([nog.status, T('vesting_contracten').length], [409, 1])
+  assert.match(nog.body.error, /staat al bij Vesting/)
+  // Een kaart zonder klantcontract (met de hand) mag er altijd bij.
+  for (const n of [2, 3]) {
+    assert.equal((await roep('POST', { resource: 'contract', omschrijving: 'Los', ondertekend_op: '2027-01-15', ...SCHEMA })).status, 200)
+    assert.equal(T('vesting_contracten').length, n)
+  }
+  // Is niet te lezen of ze er al staat, dan komt er niets bij.
+  mis('vesting_contracten.select')
+  assert.equal((await roep('POST', { resource: 'contract', contract_id: ANDER, omschrijving: 'Website', ...SCHEMA })).status, 400)
+  assert.equal(T('vesting_contracten').length, 3)
+})

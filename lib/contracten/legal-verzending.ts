@@ -98,7 +98,9 @@ export function alVerstuurd(rij: VerzendRij | null | undefined): boolean {
 export function teVersturen(contracten: ContractInfo[], rijen: VerzendRij[], max?: number): ContractInfo[] {
   const per = new Map(rijen.map((r) => [r.contract_id, r]))
   const todo = contracten.filter((c) => !alVerstuurd(per.get(c.id)))
-  return typeof max === 'number' && max > 0 ? todo.slice(0, max) : todo
+  if (!(typeof max === 'number' && max > 0)) return todo
+  // Wat al eens mislukte (bv. zonder pdf) komt in een ronde achteraan: het houdt de rest nooit tegen.
+  return [...todo.filter((c) => !per.has(c.id)), ...todo.filter((c) => per.has(c.id))].slice(0, max)
 }
 
 export type Samenvatting = {

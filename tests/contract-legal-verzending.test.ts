@@ -62,6 +62,10 @@ test('6. Rondes: max beperkt één aanroep, de rest volgt later', () => {
   assert.deepEqual(teVersturen(lijst, [], 2).map((c) => c.id), ['a', 'b'])
   assert.deepEqual(teVersturen(lijst, [rij({ contract_id: 'a' }), rij({ contract_id: 'b' })], 2).map((c) => c.id), ['c', 'd'])
   assert.equal(teVersturen(lijst, lijst.map((c) => rij({ contract_id: c.id }))).length, 0)
+  // Twee contracten die telkens mislukken, houden de rest niet tegen.
+  const mis = ['a', 'b'].map((id) => rij({ contract_id: id, status: 'mislukt', fout: 'Geen pdf' }))
+  assert.deepEqual(teVersturen(lijst, mis, 2).map((c) => c.id), ['c', 'd'])
+  assert.deepEqual(teVersturen(lijst, mis, 4).map((c) => c.id), ['c', 'd', 'e', 'a'])
 })
 
 test('7. Overzicht: verstuurd, mislukt, nog te doen en zonder certificaat', () => {

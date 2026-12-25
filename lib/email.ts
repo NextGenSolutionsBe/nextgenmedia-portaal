@@ -4,6 +4,7 @@
 
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { AL_GEKREGEN, GEEN_ANTWOORD } from '@/lib/email-poging'
 
 export const EMAIL_FROM = process.env.EMAIL_FROM || 'NextGenMedia <info@nextgenmedia.be>'
 
@@ -78,10 +79,15 @@ export async function sendEmail(opts: {
       }),
     })
     const json = await res.json().catch(() => ({}))
-    if (!res.ok) return { ok: false, error: json?.message || `Resend-fout (${res.status})`, onzeker: res.status >= 500 }
+    if (!res.ok) {
+      const fout = json?.message || `Resend-fout (${res.status})`
+      return { ok: false, error: /idempoten/i.test(fout) ? AL_GEKREGEN : fout, onzeker: res.status >= 500 }
+    }
     return { ok: true, id: json?.id }
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Verzenden mislukt', onzeker: true }
+    console.error('[mail] geen antwoord van de mailprovider:', err instanceof Error ? err.message : err)
+    // Met een vaste sleutel stuurt nog eens proberen nooit een tweede mail.
+    return { ok: false, error: opts.idempotencyKey ? `${GEEN_ANTWOORD} Probeer het nog eens: er vertrekt geen tweede.` : GEEN_ANTWOORD, onzeker: true }
   }
 }
 

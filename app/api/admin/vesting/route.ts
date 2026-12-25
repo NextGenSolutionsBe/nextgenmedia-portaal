@@ -531,19 +531,28 @@ async function postMetAkkoord(req: NextRequest) {
     const { rij, fout } = velden(resource, b, true)
     if (fout) return NextResponse.json({ error: fout }, { status: 400 })
 
+    // Eén kaart per klantcontract: kwam het antwoord van de vorige klik niet aan, dan maakt nog eens klikken er geen tweede.
+    if (resource === 'contract' && rij.contract_id) {
+      const { data: al, error } = await admin.from(TABEL.contract).select('id').eq('contract_id', String(rij.contract_id)).limit(1)
+      stopBijLeesfout({ error })
+      if (al?.length) return NextResponse.json({ error: 'Dit contract staat al bij Vesting. Vernieuw de pagina.' }, { status: 409 })
+    }
     // Nummer automatisch, tenzij er bewust een meegegeven is.
     if ((resource === 'contract' || resource === 'wam') && !rij.nr) {
-      const { data } = await admin.from(TABEL[resource]).select('nr')
+      const { data, error } = await admin.from(TABEL[resource]).select('nr')
+      stopBijLeesfout({ error })
       rij.nr = volgendNr(((data ?? []) as { nr: string }[]).map((r) => r.nr), resource === 'contract' ? 'C' : 'CW')
     }
     // Een losse extra termijn krijgt het volgende volgnummer.
     if (resource === 'termijn') {
-      const { data } = await admin.from(TABEL.termijn).select('volgnr').eq('wam_id', String(rij.wam_id))
+      const { data, error } = await admin.from(TABEL.termijn).select('volgnr').eq('wam_id', String(rij.wam_id))
+      stopBijLeesfout({ error })
       rij.volgnr = Math.max(0, ...((data ?? []) as { volgnr: number }[]).map((t) => Number(t.volgnr) || 0)) + 1
       rij.status = 'gepland'
     }
     if (resource === 'contracttermijn') {
-      const { data } = await admin.from(TABEL.contracttermijn).select('volgnr').eq('contract_id', String(rij.contract_id))
+      const { data, error } = await admin.from(TABEL.contracttermijn).select('volgnr').eq('contract_id', String(rij.contract_id))
+      stopBijLeesfout({ error })
       rij.volgnr = Math.max(0, ...((data ?? []) as { volgnr: number }[]).map((t) => Number(t.volgnr) || 0)) + 1
       if (!rij.status) rij.status = 'gepland'
       if (rij.status === 'betaald' && !rij.betaald_op) rij.betaald_op = vandaag()

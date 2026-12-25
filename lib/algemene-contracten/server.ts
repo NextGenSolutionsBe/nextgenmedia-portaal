@@ -2,7 +2,7 @@ import 'server-only'
 import { createHash, randomBytes, randomUUID } from 'crypto'
 import { datumRegel, leesHandtekening, controleerNaam } from '@/lib/contracten/tegenhandtekening'
 import { baseUrl, sendEmail, sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor } from '@/lib/email'
-import { logPoging, magNogEens, MAIL_BEZIG, type Poging } from '@/lib/email-poging'
+import { logPoging, looptNog, magNogEens, MAIL_BEZIG, type Poging } from '@/lib/email-poging'
 import { mailSleutel } from '@/lib/email-verzoek'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { handtekeningVoor } from '@/lib/mail-handtekening'
@@ -531,7 +531,7 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
     idempotencyKey: mailSleutel(sleutel, [aan, onderwerp, tekst, knop, merk, b.bijlage === false ? 'zonder bijlage' : 'met bijlage']), ...(bijlage ? { attachments: [bijlage] } : {}),
   })
   // Weigert de provider de sleutel van een poging die op bezig bleef staan, dan vertrok die mail al (met de vorige link).
-  const weg = res.ok || (!!bezig && /idempoten/i.test(res.error ?? ''))
+  const weg = res.ok || (!!bezig && looptNog(res))
   if (logId) {
     const regel = admin.from('email_messages').update({ status: weg ? 'sent' : 'error', error: weg ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
     // Vertrok ze intussen via een andere poging, dan blijft ze verstuurd.

@@ -9,6 +9,7 @@ import { mailSleutel } from '@/lib/email-verzoek'
 import { laatsteArchief, ARCHIEF_BUCKET } from '@/lib/contract-archief'
 import { documentBestandsnaam } from '@/lib/contract-archief-model'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { looptNog } from '@/lib/email-poging'
 import {
   LEGAL_VERZENDING_STANDAARD, onderwerpVan, tekstVan, teVersturen, alVerstuurd, ontvangerVan, samenvatting,
   type ContractInfo, type VerzendRij,
@@ -121,7 +122,7 @@ async function verstuurEen(
     // links naar de pdf's zijn elke keer anders) en noteren we ze alsnog.
     const poging = bestaand ? Number(bestaand.pogingen ?? 1) + 1 : 1
     const res = await sendEmail({ to: ontvanger, subject: onderwerp, text: tekst, attachments, idempotencyKey: mailSleutel(`legal-${c.id}-${poging}`, [ontvanger]) })
-    if (!res.ok && !/idempoten/i.test(res.error ?? '')) throw new Error(res.error ?? 'Verzenden mislukt')
+    if (!res.ok && !looptNog(res)) throw new Error(res.error ?? 'Verzenden mislukt')
     messageId = res.id ?? null
   } catch (e) {
     fout = e instanceof Error ? e.message : String(e)
@@ -210,7 +211,8 @@ export async function POST(req: NextRequest) {
     }
 
     const na = await laadVerzendingen(admin, ontvanger)
-    const rest = teVersturen(contracten, na).length
+    // Wat nog nooit geprobeerd is: daarna stopt het scherm vanzelf, een mislukte mail heeft haar eigen knop.
+    const over = samenvatting(contracten, na), rest = over.nogTeDoen
     if (resultaten.length) {
       const meta = requestMeta(req)
       await logAudit({
@@ -220,7 +222,7 @@ export async function POST(req: NextRequest) {
         metadata: { ontvanger, resultaten }, ip: meta.ip, userAgent: meta.userAgent,
       })
     }
-    return NextResponse.json({ ok: true, resultaten, nogTeDoen: rest, samenvatting: samenvatting(contracten, na) })
+    return NextResponse.json({ ok: true, resultaten, nogTeDoen: rest, samenvatting: over })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

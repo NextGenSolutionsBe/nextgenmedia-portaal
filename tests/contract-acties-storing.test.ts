@@ -201,3 +201,23 @@ test('archiefmail: niet te lezen of ze al vertrok = niets sturen, en niet te not
   assert.equal(post.length, 1)
   assert.deepEqual(await klaar(), [0, 2, 'verstuurd', 'verstuurd'])
 })
+
+test('tekent de klant op hetzelfde moment, dan overschrijft annuleren, op getekend zetten of heropenen dat nooit', async () => {
+  for (const [c, body] of [
+    [{ status: 'viewed' }, { action: 'cancel' }],
+    [{ status: 'viewed' }, { action: 'niet_geaccepteerd' }],
+    [{ status: 'viewed' }, { action: 'manueel_getekend', datum: '2026-02-01', via: 'mail' }],
+    [{ status: 'cancelled' }, { action: 'heropenen' }],
+  ] as const) {
+    begin(c)
+    // Net na de lezing van het contract komt de handtekening van de klant binnen.
+    db.voor = (t, s) => { if (t === 'contracts' && s === 'update') { db.voor = null; Object.assign(db.tabellen.contracts[0], { status: 'signed', signed_at: '2026-02-03T09:00:00Z' }) } }
+    const r = await contract(body)
+    assert.equal(r.status, 409, body.action)
+    assert.match(r.body.error, /veranderde net/)
+    assert.deepEqual([db.tabellen.contracts[0].status, db.tabellen.contracts[0].signed_at, db.tabellen.contracts[0].ondertekening_wijze], ['signed', '2026-02-03T09:00:00Z', undefined])
+    // Zonder dat gaat het gewoon door.
+    begin(c)
+    assert.equal((await contract(body)).status, 200, body.action)
+  }
+})

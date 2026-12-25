@@ -83,6 +83,6 @@ export async function verstuurMeetingMail(admin: Admin, m: MeetingRij, b: Meetin
   await admin.from('email_messages').update({
     status: res.ok ? 'sent' : 'error', error: res.ok ? null : veiligeFout(res.error), provider_id: res.id ?? null, updated_at: nu(),
   }).eq('id', logId)
-  if (!res.ok) return { ok: false, status: 502, fout: `Niet verstuurd: ${veiligeFout(res.error)}`, log_id: logId }
+  if (!res.ok) return { ok: false, status: 502, fout: res.onzeker ? veiligeFout(res.error) : `Niet verstuurd: ${veiligeFout(res.error)}`, log_id: logId }
   return { ok: true, id: logId as string, verstuurd_op: nu(), van, provider_id: res.id ?? null, aan, kopie }
 }

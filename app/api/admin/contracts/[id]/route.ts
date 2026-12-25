@@ -18,6 +18,8 @@ export const dynamic = 'force-dynamic'
 // Na het tekenen plant de app de facturen (pdf lezen) via waitUntil.
 export const maxDuration = 120
 
+const STATUS_VERANDERD = 'De status van dit contract veranderde net. Herlaad de pagina.'
+
 async function requireAdmin() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -206,7 +208,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         ondertekening_via: v.via ?? null, ...(v.bestelbon ? { bestelbon_nummer: v.bestelbon } : {}),
       }
       for (let i = 0; i < 4; i++) {
-        const { error } = await admin.from('contracts').update(p).eq('id', id)
+        // Enkel als de status nog is zoals net gelezen: tekende de klant intussen, dan blijft zijn handtekening staan.
+        const { data: gezet, error } = await admin.from('contracts').update(p).eq('id', id).eq('status', oud.status).select('id')
+        if (!error && !gezet?.length) return NextResponse.json({ error: STATUS_VERANDERD }, { status: 409 })
         if (!error) break
         const col = String(error.message || '').match(/Could not find the '([^']+)' column/)?.[1]
         // Zonder ondertekening_wijze zou het contract later een vals certificaat kunnen krijgen.
@@ -283,7 +287,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         .not('status', 'in', NIET_NAAR_VERZONDEN)
         .select('id')
       if (error) throw new Error(error.message)
-      if (!rijen?.length) return NextResponse.json({ error: 'De status van dit contract veranderde net. Herlaad de pagina.' }, { status: 409 })
+      if (!rijen?.length) return NextResponse.json({ error: STATUS_VERANDERD }, { status: 409 })
       try { await admin.from('contract_events').insert({ contract_id: id, event_type: 'sent' }) } catch { }
     } else if (action === 'cancel' || action === 'niet_geaccepteerd') {
       // Geannuleerd (wij) of niet geaccepteerd (de klant tekende niet). De
@@ -296,8 +300,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const nieuw = action === 'cancel' ? 'cancelled' : 'niet_geaccepteerd'
       if (canonicalStatus(nieuw) === k) return NextResponse.json({ error: 'Het contract staat al op deze status.' }, { status: 409 })
       const reden = typeof body.reden === 'string' && body.reden.trim() ? body.reden.trim().slice(0, 1000) : null
-      const { error } = await admin.from('contracts').update({ status: nieuw }).eq('id', id)
+      const { data: gezet, error } = await admin.from('contracts').update({ status: nieuw }).eq('id', id).eq('status', oud.status).select('id')
       if (error) throw new Error(error.message)
+      if (!gezet?.length) return NextResponse.json({ error: STATUS_VERANDERD }, { status: 409 })
       await logContractEvent(admin, id, action === 'cancel' ? 'cancelled' : 'niet_geaccepteerd', { actor: user.email ?? user.id, meta: { reden, vorige_status: oud.status ?? null } })
       const m = requestMeta(req)
       await logAudit({
@@ -315,8 +320,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       if (k !== 'geannuleerd' && k !== 'niet_geaccepteerd') return NextResponse.json({ error: 'Enkel een geannuleerd of niet-geaccepteerd contract kan terug opengezet worden.' }, { status: 409 })
       const ev = rijOfFout(await admin.from('contract_events').select('meta').eq('contract_id', id).in('event_type', ['cancelled', 'niet_geaccepteerd']).order('created_at', { ascending: false }).limit(1).maybeSingle())
       const status = statusNaOngedaan((ev?.meta as { vorige_status?: string | null } | null)?.vorige_status, oud.sent_at)
-      const { error } = await admin.from('contracts').update({ status }).eq('id', id)
+      const { data: gezet, error } = await admin.from('contracts').update({ status }).eq('id', id).eq('status', oud.status).select('id')
       if (error) throw new Error(error.message)
+      if (!gezet?.length) return NextResponse.json({ error: STATUS_VERANDERD }, { status: 409 })
       await logContractEvent(admin, id, 'heropend', { actor: user.email ?? user.id, meta: { van: oud.status ?? null, status } })
       const m = requestMeta(req)
       await logAudit({
