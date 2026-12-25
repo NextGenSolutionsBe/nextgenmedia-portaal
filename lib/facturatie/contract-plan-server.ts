@@ -5,7 +5,7 @@ import { dagBrussel } from './planner-model'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { brandingFacturenVan } from '@/lib/branding/server'
 import { brandingDekt, brandingSom } from '@/lib/branding/model'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { dealFacturenVan, eigenFacturatie } from './contract-facturen-server'
 import { bewaarMetRegels } from './factuur-bewaren'
 import { formatEuro } from '@/lib/utils'
@@ -404,7 +404,8 @@ export function leesGekozenFacturen(invoer: unknown, hoogstens = 60): { facturen
 
 /** De gekozen facturen toevoegen als "Te factureren". Wat er al staat, wordt overgeslagen. */
 export async function voegFacturenToe(admin: Admin, contractId: string, invoer: unknown, opties: { door?: string | null; userId?: string | null } = {}): Promise<{ toegevoegd: number; overgeslagen: number }> {
-  const { data: contract } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
+  const { data: contract, error: contractFout } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
+  nietTeLezen(contractFout)
   if (!contract) throw new Error('Contract niet gevonden')
   if (!contract.client_id) throw new Error('Koppel eerst een klant aan het contract: een factuur hoort altijd bij een klant.')
   const { facturen, fout } = leesGekozenFacturen(invoer)

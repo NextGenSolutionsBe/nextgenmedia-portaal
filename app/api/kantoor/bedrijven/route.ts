@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { sendEmail, baseUrl } from '@/lib/email'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -353,7 +354,8 @@ export async function PATCH(req: NextRequest) {
     if (Object.keys(patch).length === 0) return NextResponse.json({ error: 'Geen wijzigingen' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: bestaand } = await admin.from('kantoor_bedrijven').select('id, naam').eq('id', id).maybeSingle()
+    const { data: bestaand, error: bestaandFout } = await admin.from('kantoor_bedrijven').select('id, naam').eq('id', id).maybeSingle()
+    nietTeLezen(bestaandFout)
     if (!bestaand) return NextResponse.json({ error: 'Bedrijf niet gevonden' }, { status: 404 })
 
     const { error } = await admin.from('kantoor_bedrijven').update(patch).eq('id', id)

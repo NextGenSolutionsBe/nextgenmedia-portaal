@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalPermission, logPortalAction } from '@/lib/portal-auth'
 import { metLeeggemaakt, type FramerField } from '@/lib/framer-velden'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -34,7 +35,8 @@ export async function POST(req: NextRequest) {
 
     const fieldData = (values && typeof values === 'object') ? values : {}
     if (id) {
-      const { data: existing } = await admin.from('cms_items').select('id, status, framer_item_id, field_data').eq('id', id).eq('collection_id', collectionId).maybeSingle()
+      const { data: existing, error: existingFout } = await admin.from('cms_items').select('id, status, framer_item_id, field_data').eq('id', id).eq('collection_id', collectionId).maybeSingle()
+      nietTeLezen(existingFout)
       if (!existing) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
       // 'new' blijft 'new' tot publiceren; anders wordt het 'dirty'.
       const nextStatus = existing.status === 'new' ? 'new' : 'dirty'
@@ -72,7 +74,8 @@ export async function DELETE(req: NextRequest) {
     const admin = createAdminSupabaseClient()
 
     // Bevestig eigenaarschap via de collectie.
-    const { data: item } = await admin.from('cms_items').select('id, collection_id, status').eq('id', id).maybeSingle()
+    const { data: item, error: itemFout } = await admin.from('cms_items').select('id, collection_id, status').eq('id', id).maybeSingle()
+    nietTeLezen(itemFout)
     if (!item) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
     if (!(await eigenCollectie(admin, g.session.clientId, item.collection_id))) {
       return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })

@@ -6,7 +6,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { laadSjablonen } from '@/lib/team/rollen-server'
 import { controleerInstructie, nieuweVersieNodig, geldtVoor, leesbaarVoor, type Werkinstructie } from '@/lib/team/werkinstructies'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 // soort (fase 7): 'afspraken' = de vaste pagina met gedragsafspraken en rolverdeling.
@@ -150,7 +150,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, id: nieuwId })
     }
     if (!id) return NextResponse.json({ error: 'Onbekende instructie' }, { status: 400 })
-    const { data: oud } = await admin.from('werkinstructies').select(VELDEN).eq('id', id).maybeSingle()
+    const { data: oud, error: oudFout } = await admin.from('werkinstructies').select(VELDEN).eq('id', id).maybeSingle()
+    nietTeLezen(oudFout)
     if (!oud) return NextResponse.json({ error: 'Deze instructie bestaat niet (meer).' }, { status: 404 })
     const o = oud as Werkinstructie
 

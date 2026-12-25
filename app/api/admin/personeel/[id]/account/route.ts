@@ -6,7 +6,7 @@ import { eisPersoneel, audit } from '@/lib/personeel/server'
 import { isUuid, tekst } from '@/lib/personeel/invoer'
 import { internAccount } from '@/lib/personeel/koppeling'
 import { ilikeExact, zelfdeTekst } from '@/lib/ilike'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { blokkeerLogin, laatLoginToe } from '@/lib/team/login-server'
 import { haalLoginWeg } from '@/lib/login-weg'
 
@@ -29,7 +29,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const g = await eisPersoneel('instellingen'); if (!g.ok) return g.response
     const { admin, persoon } = g
     const b = (await req.json().catch(() => ({}))) as { actie?: string; email?: string }
-    const { data: p } = await admin.from('personeel').select('*').eq('id', id).maybeSingle()
+    const { data: p, error: pFout } = await admin.from('personeel').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(pFout)
     if (!p) return NextResponse.json({ error: 'Medewerker niet gevonden' }, { status: 404 })
     const log = (actie: string, nieuw?: unknown) => audit(admin, { personeel_id: id, entiteit: 'account', entiteit_id: id, actie, nieuw: nieuw ?? null, actor_email: persoon.email, actor_id: persoon.userId })
 

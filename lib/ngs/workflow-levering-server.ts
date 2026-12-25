@@ -1,7 +1,7 @@
 import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import type { ProjectFase } from './levering'
 import { AlViaContract } from './facturatie'
 import {
@@ -105,7 +105,8 @@ async function volgProject(admin: Admin, projectId: string, door: string | null)
 }
 
 async function leesWf(admin: Admin, idIn: unknown): Promise<WfLevering> {
-  const { data } = await admin.from('ngs_workflows').select('*').eq('id', moetId(idIn)).is('verwijderd_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('ngs_workflows').select('*').eq('id', moetId(idIn)).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new WfFout('Workflow niet gevonden.', 404)
   const w = naarWf(data as Record<string, unknown>)
   if (!w.project_id) throw new WfFout('Deze workflow hangt nog aan geen leveringsproject.')
@@ -149,7 +150,8 @@ export async function nieuweWorkflow(admin: Admin, projectIdIn: unknown, naamIn:
   const projectId = moetId(projectIdIn, 'Project')
   const naam = String(naamIn ?? '').replace(/\s+/g, ' ').trim().slice(0, 160)
   if (naam.length < 2) throw new WfFout('Geef de workflow een naam.')
-  const { data: p } = await admin.from('ngs_projecten').select('id, deal_id').eq('id', projectId).is('gearchiveerd_op', null).maybeSingle()
+  const { data: p, error: pFout } = await admin.from('ngs_projecten').select('id, deal_id').eq('id', projectId).is('gearchiveerd_op', null).maybeSingle()
+  nietTeLezen(pFout)
   if (!p) throw new WfFout('Project niet gevonden.', 404)
   const [{ data: max }, inst] = await Promise.all([
     admin.from('ngs_workflows').select('volgorde').eq('project_id', projectId).order('volgorde', { ascending: false }).limit(1),

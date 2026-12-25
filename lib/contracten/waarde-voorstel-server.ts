@@ -1,6 +1,7 @@
 import 'server-only'
 import { leesContractwaarde } from './waarde-ai'
 import { euroKort, waardeUitGegevens, waardeUitOnderdelen, type WaardeVoorstel } from './waarde-voorstel'
+import { nietTeLezen } from '@/lib/leesfout'
 
 /**
  * Voorstel voor de contractwaarde, bewaard op het contract
@@ -29,7 +30,8 @@ const uitlegVan = (v: WaardeVoorstel): string => {
  * zelf na), anders de gegevens in de app. Geen voorstel = { voorstel: null, reden }.
  */
 export async function maakWaardeVoorstel(admin: Admin, contractId: string, opnieuw = false): Promise<{ voorstel: BewaardVoorstel | null; reden: string | null }> {
-  const { data: c } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
+  const { data: c, error: cFout } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
+  nietTeLezen(cFout)
   if (!c) throw new Error('Contract niet gevonden')
   const bestaand = voorstelVan(c)
   if (bestaand && !opnieuw) return { voorstel: bestaand, reden: null }

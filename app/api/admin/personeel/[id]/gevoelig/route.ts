@@ -3,7 +3,7 @@ import { safeMessage } from '@/lib/api-error'
 import { encryptSecret, isOnleesbaar } from '@/lib/crypto'
 import { eisPersoneel, magGevoelig, audit } from '@/lib/personeel/server'
 import { tekst, dagOf, isUuid } from '@/lib/personeel/invoer'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,7 +22,8 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
     // Enkel wat meekomt verandert: het dossier kan bij iemand al even openstaan.
     if (!['adres', 'geboortedatum', 'noodcontact', 'rijksregisternummer', 'iban'].some((k) => k in b)) return NextResponse.json({ ok: true })
-    const { data: bestaat } = await g.admin.from('personeel').select('id').eq('id', id).maybeSingle()
+    const { data: bestaat, error: bestaatFout } = await g.admin.from('personeel').select('id').eq('id', id).maybeSingle()
+    nietTeLezen(bestaatFout)
     if (!bestaat) return NextResponse.json({ error: 'Medewerker niet gevonden' }, { status: 404 })
     const oud = rijOfFout(await g.admin.from('personeel_gevoelig').select('*').eq('personeel_id', id).maybeSingle())
 

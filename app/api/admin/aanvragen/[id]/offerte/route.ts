@@ -5,6 +5,7 @@ import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
 import { BUCKET, offertePad } from '@/lib/aanvragen/bestanden'
 import { magAanvraag, nietGevonden } from '../../_toegang'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,7 +23,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const { id } = await params
     if (!(await magAanvraag(persoon.userId, id))) return nietGevonden()
     const admin = createAdminSupabaseClient()
-    const { data: a } = await admin.from('klant_aanvragen').select('id').eq('id', id).maybeSingle()
+    const { data: a, error: aFout } = await admin.from('klant_aanvragen').select('id').eq('id', id).maybeSingle()
+    nietTeLezen(aFout)
     if (!a) return NextResponse.json({ error: 'Aanvraag niet gevonden.' }, { status: 404 })
     const b = await req.json().catch(() => ({})) as { mimetype?: string; grootte?: number }
     if (String(b.mimetype ?? '').toLowerCase() !== 'application/pdf') return NextResponse.json({ error: 'Een offerte laad je op als PDF. Of plak een link naar de offerte.' }, { status: 400 })

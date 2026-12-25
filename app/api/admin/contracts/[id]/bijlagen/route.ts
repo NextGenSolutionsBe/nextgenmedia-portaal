@@ -11,6 +11,7 @@ import { waitUntil } from '@vercel/functions'
 import { bestelbonUitBijlage } from '@/lib/contracten/bestelbon-server'
 import { MAX_PDF_MB } from '@/lib/upload'
 import { padOnder } from '@/lib/veilig-pad'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,7 +44,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const bijlage = req.nextUrl.searchParams.get('bijlage')
     if (bijlage) {
       if (!UUID.test(bijlage)) return NextResponse.json({ error: 'Ongeldige bijlage' }, { status: 400 })
-      const { data } = await admin.from('contract_bijlagen').select('pad, naam').eq('id', bijlage).eq('contract_id', id).maybeSingle()
+      const { data, error: leesFout } = await admin.from('contract_bijlagen').select('pad, naam').eq('id', bijlage).eq('contract_id', id).maybeSingle()
+      nietTeLezen(leesFout)
       if (!data || !eigenPad(data.pad, id)) return NextResponse.json({ error: 'Bijlage niet gevonden' }, { status: 404 })
       const { data: url, error } = await admin.storage.from(BUCKET).createSignedUrl(String(data.pad), 300, { download: String(data.naam) })
       if (error || !url) throw new Error(error?.message ?? 'Openen mislukt')
@@ -64,7 +66,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!(await magRijZien(actor.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig contract' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: contract } = await admin.from('contracts').select('id, client_id').eq('id', id).maybeSingle()
+    const { data: contract, error: contractFout } = await admin.from('contracts').select('id, client_id').eq('id', id).maybeSingle()
+    nietTeLezen(contractFout)
     if (!contract) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     let pad: string, naam: string, grootte: number, mime: string | null
@@ -122,7 +125,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const bijlage = req.nextUrl.searchParams.get('bijlage') ?? ''
     if (!UUID.test(id) || !UUID.test(bijlage)) return NextResponse.json({ error: 'Ongeldige bijlage' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: oud } = await admin.from('contract_bijlagen').select('pad, naam').eq('id', bijlage).eq('contract_id', id).maybeSingle()
+    const { data: oud, error: oudFout } = await admin.from('contract_bijlagen').select('pad, naam').eq('id', bijlage).eq('contract_id', id).maybeSingle()
+    nietTeLezen(oudFout)
     if (!oud) return NextResponse.json({ error: 'Bijlage niet gevonden' }, { status: 404 })
     const { error } = await admin.from('contract_bijlagen').delete().eq('id', bijlage)
     if (error) throw new Error(error.message)

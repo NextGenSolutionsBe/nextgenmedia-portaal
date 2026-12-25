@@ -6,7 +6,7 @@ import { magRijZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { rijVanVast } from '@/lib/bedrijven/afscherming'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { inclFromExcl } from '@/lib/invoices'
 import { normaliseerVerzendstatus, afgeleideBetaalstatus, isAfgesloten } from '@/lib/facturen/status'
 import { normaliseerRegels, berekenTotalen, nieuweRegel } from '@/lib/facturen/regels'
@@ -160,7 +160,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       // Bewaard is bewaard: lukt het opnieuw lezen niet, dan is de actie niet mislukt (anders doet iemand ze nog eens).
       return NextResponse.json({ ok: true, ...extra, ...(await laad(admin, id, actor.userId).catch(() => null)) })
     }
-    const { data: c } = await admin.from('contracts').select('id, title, client_id, service_slug').eq('id', id).maybeSingle()
+    const { data: c, error: cFout } = await admin.from('contracts').select('id, title, client_id, service_slug').eq('id', id).maybeSingle()
+    nietTeLezen(cFout)
     if (!c) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     switch (b.action) {
@@ -237,7 +238,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       case 'koppel': {
         const invoiceId = String(b.invoice_id ?? '')
         if (!UUID.test(invoiceId)) return NextResponse.json({ error: 'invoice_id vereist' }, { status: 400 })
-        const { data: inv } = await admin.from('invoices').select('id, client_id, contract_id').eq('id', invoiceId).maybeSingle()
+        const { data: inv, error: invFout } = await admin.from('invoices').select('id, client_id, contract_id').eq('id', invoiceId).maybeSingle()
+        nietTeLezen(invFout)
         if (!inv || (inv.contract_id !== id && !(await magRijZien(actor.userId, 'invoices', invoiceId)))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
         // Ook bij een contract zonder klant: een factuur van een klant hoort daar niet bij.
         if (inv.client_id && inv.client_id !== c.client_id) return NextResponse.json({ error: 'Deze factuur hoort bij een andere klant.' }, { status: 400 })
@@ -302,7 +304,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         // Eén factuurregel: binnen contractwaarde ↔ extra kosten, en/of bij welk contract ze hoort.
         const lineId = String(b.line_id ?? '')
         if (!UUID.test(lineId)) return NextResponse.json({ error: 'line_id vereist' }, { status: 400 })
-        const { data: l } = await admin.from('invoice_lines').select('id, invoice_id, contract_id, is_extra, classificatie').eq('id', lineId).maybeSingle()
+        const { data: l, error: lFout } = await admin.from('invoice_lines').select('id, invoice_id, contract_id, is_extra, classificatie').eq('id', lineId).maybeSingle()
+        nietTeLezen(lFout)
         if (!l?.invoice_id) return NextResponse.json({ error: 'Regel niet gevonden.' }, { status: 404 })
         const { data: inv } = await admin.from('invoices').select('id, client_id, contract_id').eq('id', l.invoice_id).maybeSingle()
         const hoortHier = (l.contract_id ?? inv?.contract_id) === id

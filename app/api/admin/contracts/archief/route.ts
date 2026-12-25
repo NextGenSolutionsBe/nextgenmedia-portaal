@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { archiveerContract, ARCHIEF_BUCKET } from '@/lib/contract-archief'
 import { veiligeNaam, referentie } from '@/lib/contract-archief-model'
@@ -84,7 +84,8 @@ export async function POST(req: NextRequest) {
       const cid = String(b.id)
       if (!(await magRijZien(actor.id, 'contracts', cid))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
       // Een certificaat bewijst een ondertekening: zonder ondertekening komt er geen.
-      const { data: contract } = await admin.from('contracts').select('status').eq('id', cid).maybeSingle()
+      const { data: contract, error: contractFout } = await admin.from('contracts').select('status').eq('id', cid).maybeSingle()
+      nietTeLezen(contractFout)
       if (!contract) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
       if (canonicalStatus(contract.status) !== 'getekend') return NextResponse.json({ error: 'Enkel een getekend contract kan gearchiveerd worden.' }, { status: 409 })
       const r = await archiveerContract(admin, cid, 'handmatig', actor.email ?? null)

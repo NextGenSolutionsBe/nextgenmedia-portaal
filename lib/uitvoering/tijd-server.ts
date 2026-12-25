@@ -3,7 +3,7 @@ import { revalidatePath } from 'next/cache'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { btwOfStandaard, inclFromExcl } from '@/lib/invoices'
 import { alleRijen, inBlokken, rijenBijIds } from '@/lib/alle-rijen'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { alVertrokken } from '@/lib/facturen/nummer-vertrokken'
@@ -186,7 +186,8 @@ export async function handUren(admin: Admin, kaartId: string, b: Record<string, 
 
 async function urenRij(admin: Admin, id: string): Promise<UrenDb> {
   if (!UUID.test(id)) throw new UitvoeringFout('Onbekende regel.', 404)
-  const { data } = await admin.from('project_uren').select(UREN).eq('id', id).is('verwijderd_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('project_uren').select(UREN).eq('id', id).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new UitvoeringFout('Deze uren bestaan niet (meer).', 404)
   return data as UrenDb
 }

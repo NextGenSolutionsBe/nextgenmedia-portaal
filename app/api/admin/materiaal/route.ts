@@ -6,7 +6,7 @@ import { sendEmail, EMAIL_FROM } from '@/lib/email'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { mailUitgeleend, mailTeruggebracht, typeUitPersoneel, ONTLENER_TYPES, type Uitlening } from '@/lib/materiaal/model'
 import { regelsUit } from '@/lib/materiaal/factuur'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { isGewoonPad } from '@/lib/veilig-pad'
 import { leesGetal } from '@/lib/getal'
 
@@ -152,7 +152,8 @@ export async function POST(req: NextRequest) {
       const op = tijdstip(b.uitgeleend_op) ?? nu
       const verwacht = typeof b.verwacht_terug === 'string' && ISO.test(b.verwacht_terug) ? b.verwacht_terug : null
       const opmerking = tekst(b.opmerking, 1000)
-      const { data: ontlener } = await admin.from('materiaal_ontleners').select('id, voornaam, achternaam, email, gearchiveerd_op').eq('id', ontlenerId).maybeSingle()
+      const { data: ontlener, error: ontlenerFout } = await admin.from('materiaal_ontleners').select('id, voornaam, achternaam, email, gearchiveerd_op').eq('id', ontlenerId).maybeSingle()
+      nietTeLezen(ontlenerFout)
       if (!ontlener) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
       if (ontlener.gearchiveerd_op) return NextResponse.json({ error: 'Deze medewerker is gearchiveerd.' }, { status: 400 })
       const { data: items } = await admin.from('materiaal_items').select('id, naam, gearchiveerd_op').in('id', ids)
@@ -238,7 +239,8 @@ export async function POST(req: NextRequest) {
       const reden = tekst(b.reden, 500)
       if (!UUID.test(uid)) return NextResponse.json({ error: 'Onbekende uitlening.' }, { status: 400 })
       if (!reden) return NextResponse.json({ error: 'Geef de reden van de correctie.' }, { status: 400 })
-      const { data: oud } = await admin.from('materiaal_uitleningen').select('*').eq('id', uid).maybeSingle()
+      const { data: oud, error: oudFout } = await admin.from('materiaal_uitleningen').select('*').eq('id', uid).maybeSingle()
+      nietTeLezen(oudFout)
       if (!oud) return NextResponse.json({ error: 'Onbekende uitlening.' }, { status: 404 })
       if (oud.geannuleerd_op) return NextResponse.json({ error: 'Deze registratie is al geannuleerd.' }, { status: 409 })
       if (actie === 'uitlening.annuleer') {

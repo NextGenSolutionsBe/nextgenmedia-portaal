@@ -4,6 +4,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { tekenBestand } from '@/lib/opleveringen-server'
 import { beschikbaarheid } from '@/lib/opleveringen'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 const isUuid = (v: string) => /^[0-9a-f-]{36}$/i.test(v)
@@ -21,9 +22,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const { id, bid } = await params
     if (!isUuid(id) || !isUuid(bid)) return NextResponse.json({ error: 'Onbekend bestand.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: o } = await admin.from('opleveringen').select('id, client_id').eq('id', id).eq('client_id', g.session.clientId).maybeSingle()
+    const { data: o, error: oFout } = await admin.from('opleveringen').select('id, client_id').eq('id', id).eq('client_id', g.session.clientId).maybeSingle()
+    nietTeLezen(oFout)
     if (!o) return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
-    const { data: b } = await admin.from('oplevering_bestanden').select('id, pad, naam, status, versie_id, downloads').eq('id', bid).eq('oplevering_id', id).maybeSingle()
+    const { data: b, error: bFout } = await admin.from('oplevering_bestanden').select('id, pad, naam, status, versie_id, downloads').eq('id', bid).eq('oplevering_id', id).maybeSingle()
+    nietTeLezen(bFout)
     if (!b || (b as { status: string }).status !== 'klaar') return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
     const { data: v } = await admin.from('oplevering_versies').select('gepubliceerd_op, verloopt_op, verwijderd_op').eq('id', (b as { versie_id: string }).versie_id).maybeSingle()
     if (!v || beschikbaarheid(v as { gepubliceerd_op: string | null; verloopt_op: string | null; verwijderd_op: string | null }).status !== 'beschikbaar') {

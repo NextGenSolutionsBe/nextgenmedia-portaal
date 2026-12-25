@@ -22,6 +22,7 @@ import type { PipelineKaart } from '@/lib/agenda/pipeline'
 import { magIk } from '@/lib/instellingen/laden'
 import { magKaartZien, magKlantKoppelen, magMeetingZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { leadVoorMeeting, type MeetingLead } from '@/lib/bellijsten/server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -187,7 +188,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         if (clientId && clientId !== (m.client_id ?? null) && !(await magKlantKoppelen(user.id, clientId))) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
       }
       if (clientId) {
-        const { data: klant } = await admin.from('clients').select('company_name, contact_name').eq('id', clientId).maybeSingle()
+        const { data: klant, error: klantFout } = await admin.from('clients').select('company_name, contact_name').eq('id', clientId).maybeSingle()
+        nietTeLezen(klantFout)
         if (!klant) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
         klantNaam = klant.company_name || klant.contact_name || null
       }

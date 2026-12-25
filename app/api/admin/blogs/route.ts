@@ -8,6 +8,7 @@ import { findStockImage, stockImageConfigured } from '@/lib/blog-image'
 import { publishApprovedBlog, type AccountFramer, type BlogRow } from '@/lib/blog-publish'
 import { snapshotBlogVersion, describeChanges } from '@/lib/blog-versions'
 import { magIk } from '@/lib/instellingen/laden'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -59,7 +60,8 @@ export async function POST(req: NextRequest) {
     // opslaan gebeurt apart via de editor.
     if (b.action === 'image') {
       if (!b.id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
-      const { data: blog } = await admin.from('blogs').select('titel, tags').eq('id', b.id).maybeSingle()
+      const { data: blog, error: blogFout } = await admin.from('blogs').select('titel, tags').eq('id', b.id).maybeSingle()
+      nietTeLezen(blogFout)
       if (!blog) return NextResponse.json({ error: 'Blog niet gevonden' }, { status: 404 })
       const query = (b.query?.trim()) || (Array.isArray(blog.tags) && blog.tags.length ? blog.tags.join(' ') : '') || blog.titel
       const url = await findStockImage(query, { random: true })
@@ -73,7 +75,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (b.action !== 'generate' || !b.account_id) return NextResponse.json({ error: 'Ongeldige actie' }, { status: 400 })
-    const { data: account } = await admin.from('blog_accounts').select(BLOG_ACCOUNT_COLS).eq('id', b.account_id).maybeSingle()
+    const { data: account, error: accountFout } = await admin.from('blog_accounts').select(BLOG_ACCOUNT_COLS).eq('id', b.account_id).maybeSingle()
+    nietTeLezen(accountFout)
     if (!account) return NextResponse.json({ error: 'Blogaccount niet gevonden' }, { status: 404 })
     const count = Math.max(1, Number(b.count) || (account as BlogAccount).aantal_per_cyclus || 1)
     const created = await generateBlogsForAccount(account as BlogAccount, count, { topic: b.topic || null, publishAt: b.publish_at || null })
@@ -138,11 +141,13 @@ export async function PATCH(req: NextRequest) {
     const b = await req.json()
     if (!b.id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: blog } = await admin.from('blogs').select('*').eq('id', b.id).maybeSingle()
+    const { data: blog, error: blogFout } = await admin.from('blogs').select('*').eq('id', b.id).maybeSingle()
+    nietTeLezen(blogFout)
     if (!blog) return NextResponse.json({ error: 'Blog niet gevonden' }, { status: 404 })
 
     if (b.action === 'restore_version') {
-      const { data: version } = await admin.from('blog_versions').select('*').eq('id', b.version_id).eq('blog_id', b.id).maybeSingle()
+      const { data: version, error: versionFout } = await admin.from('blog_versions').select('*').eq('id', b.version_id).eq('blog_id', b.id).maybeSingle()
+      nietTeLezen(versionFout)
       if (!version) return NextResponse.json({ error: 'Versie niet gevonden' }, { status: 404 })
       // Huidige toestand eerst bewaren, dan terugzetten.
       await snapshotBlogVersion(admin, blog.id, blog, actor.email ?? actor.id, 'voor herstel naar vorige versie')

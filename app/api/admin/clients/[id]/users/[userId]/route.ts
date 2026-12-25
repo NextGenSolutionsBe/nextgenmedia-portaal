@@ -1,5 +1,5 @@
 import { safeMessage } from '@/lib/api-error'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
@@ -86,7 +86,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const { id: clientId, userId } = await params
     const admin = createAdminSupabaseClient()
 
-    const { data: cu } = await admin.from('client_users').select('id, auth_user_id, email').eq('id', userId).eq('client_id', clientId).maybeSingle()
+    const { data: cu, error: cuFout } = await admin.from('client_users').select('id, auth_user_id, email').eq('id', userId).eq('client_id', clientId).maybeSingle()
+    nietTeLezen(cuFout)
     if (!cu) return NextResponse.json({ error: 'Subaccount niet gevonden' }, { status: 404 })
 
     const { error } = await admin.from('client_users').delete().eq('id', userId)

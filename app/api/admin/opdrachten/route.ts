@@ -35,7 +35,7 @@ import { appTaakStanden } from '@/lib/agenda/app-taken-server'
 import { taakIsAf } from '@/lib/sales/lead-taken'
 import { gaatInUitvoering } from '@/lib/uitvoering/model'
 import { maakUitvoeringKaarten } from '@/lib/uitvoering/server'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -481,7 +481,8 @@ async function leesKoppelingen(admin: Admin, b: Record<string, unknown>, patch: 
     const id = uuid(b.contract_id)
     if (b.contract_id && !id) return 'Dat contract begrijpen we niet.'
     if (id) {
-      const { data } = await admin.from('contracts').select('id, bedrijf, ngs_deal_id, created_by').eq('id', id).maybeSingle()
+      const { data, error: leesFout } = await admin.from('contracts').select('id, bedrijf, ngs_deal_id, created_by').eq('id', id).maybeSingle()
+      nietTeLezen(leesFout)
       if (!data || (id !== wie.nu?.contract_id && !contractVanVast(wie.vast, wie.userId, data))) return 'Dat contract bestaat niet.'
       // Eén contract hoort bij één kaart: zeg bij welke, in plaats van een vage fout van de databank.
       const { data: al } = await admin.from('opdrachten').select('id, titel, verantwoordelijke').eq('contract_id', id).limit(1)
@@ -495,7 +496,8 @@ async function leesKoppelingen(admin: Admin, b: Record<string, unknown>, patch: 
     const id = uuid(b.invoice_id)
     if (b.invoice_id && !id) return 'Die factuur begrijpen we niet.'
     if (id) {
-      const { data } = await admin.from('invoices').select('id, bedrijf, created_by').eq('id', id).maybeSingle()
+      const { data, error: leesFout } = await admin.from('invoices').select('id, bedrijf, created_by').eq('id', id).maybeSingle()
+      nietTeLezen(leesFout)
       if (!data || (id !== wie.nu?.invoice_id && !factuurVanVast(wie.vast, wie.userId, data))) return 'Die factuur bestaat niet.'
     }
     patch.invoice_id = id
@@ -595,7 +597,8 @@ export async function POST(req: NextRequest) {
     const vastBij = await vastVoor(actor.id)
     let clientId: string | null = null
     if (b.client_id) {
-      const { data: k } = await admin.from('clients').select('id').eq('id', String(b.client_id)).maybeSingle()
+      const { data: k, error: kFout } = await admin.from('clients').select('id').eq('id', String(b.client_id)).maybeSingle()
+      nietTeLezen(kFout)
       if (!k) return NextResponse.json({ error: 'Die klant bestaat niet.' }, { status: 400 })
       // Verder met het id zoals de databank het kent: die aanvaardt ook hoofdletters, de controle op bedrijf niet.
       const gekend = (k as { id: string }).id
@@ -709,7 +712,8 @@ export async function PATCH(req: NextRequest) {
     }
     if ('client_id' in b) {
       if (b.client_id) {
-        const { data: k } = await admin.from('clients').select('id').eq('id', String(b.client_id)).maybeSingle()
+        const { data: k, error: kFout } = await admin.from('clients').select('id').eq('id', String(b.client_id)).maybeSingle()
+        nietTeLezen(kFout)
         if (!k) return NextResponse.json({ error: 'Die klant bestaat niet.' }, { status: 400 })
         const gekend = (k as { id: string }).id
         if (vastBij && gekend !== oudeKaart?.client_id && !(await magKlantKoppelen(actor.id, gekend))) return NextResponse.json({ error: ANDER_BEDRIJF }, { status: 403 })

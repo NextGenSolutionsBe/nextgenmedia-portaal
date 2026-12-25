@@ -5,6 +5,7 @@ import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { haalCertificaat } from '@/lib/contract-archief'
 import { contentDisposition } from '@/lib/contract-archief-model'
 import { logContractEvent } from '@/lib/contract-audit'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -23,7 +24,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     if (!(await magRijZien(actor.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: c } = await admin.from('contracts').select('id, status').eq('id', id).maybeSingle()
+    const { data: c, error: cFout } = await admin.from('contracts').select('id, status').eq('id', id).maybeSingle()
+    nietTeLezen(cFout)
     if (!c) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     if (String(c.status) !== 'signed' && String(c.status) !== 'getekend') return NextResponse.json({ error: 'Enkel een getekend contract heeft een certificaat.' }, { status: 400 })
 

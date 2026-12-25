@@ -21,7 +21,7 @@ import { samenIds } from '@/lib/samen-wijzigen'
 import { agendaPersoonVan } from '@/lib/agenda/personeel-koppeling'
 import type { ShootRollen, ShootSamen } from '@/lib/werking/uitvoering'
 import { moetVersturen, verstuurStand, type OpenPersoon } from './verstuurd'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Shoot planner, de serverkant (regels in ./model.ts). Een shoot is een rij in
@@ -161,7 +161,8 @@ export async function laadOpnames(admin: Admin, shootId: string): Promise<Opname
 export async function vinkScript(admin: Admin, id: unknown, scriptId: unknown, opgenomen: boolean, door: string): Promise<Opnames> {
   if (!isUuid(id)) throw new ShootFout('Ongeldige shoot.')
   if (!isScriptId(scriptId)) throw new ShootFout('Ongeldig script.')
-  const { data } = await admin.from('shoot_briefings').select('id, scripts').eq('id', id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('shoot_briefings').select('id, scripts').eq('id', id).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new ShootFout('Deze shoot bestaat niet meer.', 404)
   const bestaat = normaliseerPlan({ scripts: data.scripts }).scripts.some((x) => x.id === scriptId)
   if (!bestaat) throw new ShootFout('Bewaar eerst de shoot, dan kan je dit script afvinken.', 409)
@@ -195,7 +196,8 @@ export async function bewaarShoot(admin: Admin, id: string | null, b: Record<str
   const clientId = isUuid(b.client_id) ? b.client_id : null
   const fout = controleerBewaren(plan, clientId)
   if (fout) throw new ShootFout(fout)
-  const { data: klant } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+  const { data: klant, error: klantFout } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+  nietTeLezen(klantFout)
   if (!klant) throw new ShootFout('Deze klant bestaat niet (meer).')
   const a = afgeleid(plan)
   const rij: Record<string, unknown> = {
@@ -255,7 +257,8 @@ async function zetVersie(admin: Admin, id: string, oud: number, rij: Record<stri
 /** Shoot afvinken of terug openzetten. Geeft de status van daarvoor terug (voor Ongedaan maken). */
 export async function vinkShootAf(admin: Admin, id: unknown, klaar: boolean, terug: unknown, door: string): Promise<{ vorige: ShootStatus }> {
   if (!isUuid(id)) throw new ShootFout('Ongeldige shoot.')
-  const { data } = await admin.from('shoot_briefings').select('id, status, versie').eq('id', id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('shoot_briefings').select('id, status, versie').eq('id', id).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new ShootFout('Deze shoot bestaat niet meer.', 404)
   const vorige = statusVan(data.status)
   if (vorige === 'geannuleerd') throw new ShootFout('Deze shoot is geannuleerd.', 409)
@@ -319,7 +322,8 @@ export async function zetShootLijst(admin: Admin, id: unknown, lijst: unknown, d
   if (!isUuid(id)) throw new ShootFout('Ongeldige shoot.')
   const l = await agLijstUit(admin, lijst)
   if (!l.ok) throw new ShootFout(l.fout)
-  const { data } = await admin.from('shoot_briefings').select('id, versie').eq('id', id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('shoot_briefings').select('id, versie').eq('id', id).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new ShootFout('Deze shoot bestaat niet meer.', 404)
   await zetVersie(admin, id, Number(data.versie ?? 1) || 1, { ag_lijst_id: l.id, bijgewerkt_door: door.slice(0, 200) })
 }

@@ -4,7 +4,7 @@ import { schoonDocJson, markdownVanDoc, type DocNode } from '@/lib/agenda/doc-op
 import { leesLink, linkTitel, VERBODEN_BESTAND, MAX_BIJLAGE_MB } from '@/lib/agenda/bijlagen'
 import { appPersonen, kiesPersoon, maakAppTaak, sluitAppTaak, heropenAppTaak, heropenKoppeling, zetAppToegewezen, deadlineVan } from '@/lib/agenda/app-taken-server'
 import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { TEKST_BOTSING, tekstGekend } from '@/lib/op-nieuwste'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { BEDRIJF_NAAM, beginFase, isUitvoeringBedrijf, leesDeadline, leesWie, soortInfo, KIEZEN, type UitvoeringBedrijf } from './model'
@@ -170,7 +170,8 @@ export async function nieuweTaak(admin: Admin, d: WerkDoel, b: Record<string, un
 
 export async function taakKlaar(admin: Admin, d: WerkDoel, id: unknown, klaar: boolean, door: string | null): Promise<void> {
   if (typeof id !== 'string' || !UUID.test(id)) throw new UitvoeringFout('Onbekende taak.')
-  const { data } = await admin.from('ag_items').select('id, bron_ref').eq('id', id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('ag_items').select('id, bron_ref').eq('id', id).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data || !String((data as { bron_ref: string | null }).bron_ref ?? '').startsWith(taakRef(d))) throw new UitvoeringFout('Deze taak hoort niet bij deze kaart.', 404)
   if (klaar) await sluitAppTaak(admin, id, door); else await heropenAppTaak(admin, id)
 }

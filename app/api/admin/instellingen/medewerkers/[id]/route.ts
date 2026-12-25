@@ -13,7 +13,7 @@ import { zonderDealwaarden } from '@/lib/werking/medewerkers'
 import { blokkeerLogin, laatLoginToe } from '@/lib/team/login-server'
 import { uitloggenNaNieuwAdres } from '@/lib/twofa/server'
 import { stopSessiesVan } from '@/lib/remote/server'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { opNieuwste } from '@/lib/op-nieuwste'
 
 export const dynamic = 'force-dynamic'
@@ -66,7 +66,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     // ── Hoofdbeheerder (admin-account): naam en actief/inactief ────────────
     if (isAdminId(id)) {
       const uid = adminUid(id)
-      const { data: rol } = await admin.from('user_roles').select('user_id').eq('user_id', uid).eq('role', 'admin').maybeSingle()
+      const { data: rol, error: rolFout } = await admin.from('user_roles').select('user_id').eq('user_id', uid).eq('role', 'admin').maybeSingle()
+      nietTeLezen(rolFout)
       if (!rol) return NextResponse.json({ error: 'Hoofdbeheerder niet gevonden.' }, { status: 404 })
       const wijzigingen: string[] = []
       let waarschuwing: string | undefined
@@ -127,7 +128,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
 
     // ── Werknemer ──────────────────────────────────────────────────────────
-    const { data: staff } = await admin.from('staff_members').select('id, auth_user_id, email, name, active, rol, verwijderd_at, start_datum, eind_datum').eq('id', id).maybeSingle()
+    const { data: staff, error: staffFout } = await admin.from('staff_members').select('id, auth_user_id, email, name, active, rol, verwijderd_at, start_datum, eind_datum').eq('id', id).maybeSingle()
+    nietTeLezen(staffFout)
     if (!staff) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
 
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
@@ -247,7 +249,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const { id } = await params
     if (isAdminId(id)) return NextResponse.json({ error: 'Een hoofdbeheerder kan niet verwijderd worden. Deactiveer het account als het niet meer mag inloggen.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: staff } = await admin.from('staff_members').select('id, auth_user_id, email, name, active, verwijderd_at').eq('id', id).maybeSingle()
+    const { data: staff, error: staffFout } = await admin.from('staff_members').select('id, auth_user_id, email, name, active, verwijderd_at').eq('id', id).maybeSingle()
+    nietTeLezen(staffFout)
     if (!staff) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
     if (staff.auth_user_id === g.persoon.userId) return NextResponse.json({ error: 'Je kunt je eigen account niet verwijderen.' }, { status: 400 })
 
@@ -313,7 +316,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const { id } = await params
     if (isAdminId(id)) return NextResponse.json({ error: 'Niet van toepassing op een hoofdbeheerder.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: staff } = await admin.from('staff_members').select('id, auth_user_id, email, verwijderd_at').eq('id', id).maybeSingle()
+    const { data: staff, error: staffFout } = await admin.from('staff_members').select('id, auth_user_id, email, verwijderd_at').eq('id', id).maybeSingle()
+    nietTeLezen(staffFout)
     if (!staff) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
     const { error } = await admin.from('staff_members').update({ active: true, verwijderd_at: null, updated_at: new Date().toISOString() }).eq('id', id)
     if (error) throw new Error(error.message)

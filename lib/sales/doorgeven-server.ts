@@ -2,7 +2,7 @@ import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { projectVerantwoordelijke } from '@/lib/opdrachten-kanban'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 /**
  * Doorgeven aan het andere bedrijf (verbeterplan fase 6, punt 75): een klant van
@@ -30,7 +30,8 @@ export async function doorgeven(admin: Admin, b: Record<string, unknown>, door: 
   }
   let kaartNaam: string | null = null
   if (opdrachtId) {
-    const { data } = await admin.from('opdrachten').select('id, klant_vrij, client_id').eq('id', opdrachtId).maybeSingle()
+    const { data, error: leesFout } = await admin.from('opdrachten').select('id, klant_vrij, client_id').eq('id', opdrachtId).maybeSingle()
+    nietTeLezen(leesFout)
     if (!data) throw new DoorgevenFout('Deze kaart bestaat niet meer.')
     kaartNaam = (data as { klant_vrij: string | null }).klant_vrij
     if (!klant && (data as { client_id: string | null }).client_id) {

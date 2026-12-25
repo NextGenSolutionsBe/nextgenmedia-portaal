@@ -7,6 +7,7 @@ import { dagBrussel, periodeBereik, plusDagen } from '@/lib/personeel/tijd'
 import { tekst, dagOf, getal } from '@/lib/personeel/invoer'
 import type { Tarief } from '@/lib/personeel/kost'
 import { dossierVoorWerknemer } from '@/lib/personeel/koppeling'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -91,7 +92,8 @@ export async function POST(req: NextRequest) {
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
     // Dossier voor een bestaande werknemer (zelfde login, geen tweede account).
     if (typeof b.staff_id === 'string') {
-      const { data: st } = await g.admin.from('staff_members').select('id, auth_user_id, email, name, voornaam, achternaam, functie, active, verwijderd_at').eq('id', b.staff_id).maybeSingle()
+      const { data: st, error: stFout } = await g.admin.from('staff_members').select('id, auth_user_id, email, name, voornaam, achternaam, functie, active, verwijderd_at').eq('id', b.staff_id).maybeSingle()
+      nietTeLezen(stFout)
       if (!st) return NextResponse.json({ error: 'Werknemer niet gevonden' }, { status: 404 })
       const r = await dossierVoorWerknemer(g.admin, st, g.persoon.email)
       if (!r) return NextResponse.json({ error: 'Deze werknemer heeft geen login om te koppelen.' }, { status: 400 })

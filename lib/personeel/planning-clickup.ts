@@ -1,7 +1,7 @@
 import 'server-only'
 import { appPersonen, kiesPersoon, maakAppTaak, appTaakMetRef, werkAppTaakBij, zetAppToegewezen, verwijderAppTaak } from '@/lib/agenda/app-taken-server'
 import { brusselNaarIso } from './tijd'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import type { Admin } from './server'
 
 export type ClickupSyncResultaat = { status: 'toegewezen' | 'zonder_toegewezene' | 'fout'; toegewezen: string | null; fout: string | null }
@@ -22,7 +22,8 @@ export async function syncWerkblokNaarClickup(admin: Admin, planningId: string):
     return r
   }
   try {
-    const { data: w } = await admin.from('personeel_planning').select('*').eq('id', planningId).maybeSingle()
+    const { data: w, error: wFout } = await admin.from('personeel_planning').select('*').eq('id', planningId).maybeSingle()
+    nietTeLezen(wFout)
     if (!w) return { status: 'fout', toegewezen: null, fout: 'Werkblok niet gevonden' }
     const [medewerker, klant, opdracht] = await Promise.all([
       admin.from('personeel').select('voornaam, achternaam, email, auth_user_id').eq('id', w.personeel_id).maybeSingle(),

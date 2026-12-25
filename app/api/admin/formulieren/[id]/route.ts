@@ -7,6 +7,7 @@ import {
   normaliseerVelden, normaliseerInstellingen, geldigeDienst, isFormulierStatus, FORMULIER_STATUS_INFO, linkStatusVan,
 } from '@/lib/formulieren/model'
 import { samenLijst, samenObject } from '@/lib/samen-wijzigen'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -122,7 +123,8 @@ export async function DELETE(req: NextRequest, { params }: Ctx) {
     if (!g.ok) return g.response
     if (!isUuid(params.id)) return NextResponse.json({ error: 'Formulier niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
-    const { data: f } = await admin.from('formulieren').select('id, titel').eq('id', params.id).maybeSingle()
+    const { data: f, error: fFout } = await admin.from('formulieren').select('id, titel').eq('id', params.id).maybeSingle()
+    nietTeLezen(fFout)
     if (!f) return NextResponse.json({ error: 'Formulier niet gevonden' }, { status: 404 })
     const { count, error: telFout } = await admin.from('formulier_inzendingen').select('id', { count: 'exact', head: true }).eq('formulier_id', params.id)
     if (telFout) return NextResponse.json({ error: safeMessage(telFout, 'formulier') }, { status: 500 })

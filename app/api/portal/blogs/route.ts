@@ -6,6 +6,7 @@ import { slugify } from '@/lib/blog-ai'
 import { publishBlogToFramer, markFramerSync, type FramerClientConfig } from '@/lib/framer'
 import { snapshotBlogVersion, describeChanges } from '@/lib/blog-versions'
 import { requirePortalPermission, logPortalAction } from '@/lib/portal-auth'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -30,7 +31,8 @@ export async function PATCH(req: NextRequest) {
     if (!b.id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: blog } = await admin.from('blogs').select('*').eq('id', b.id).maybeSingle()
+    const { data: blog, error: blogFout } = await admin.from('blogs').select('*').eq('id', b.id).maybeSingle()
+    nietTeLezen(blogFout)
     if (!blog) return NextResponse.json({ error: 'Blog niet gevonden' }, { status: 404 })
 
     // Eigendomscheck: blog → blogaccount → klant van de sessie.

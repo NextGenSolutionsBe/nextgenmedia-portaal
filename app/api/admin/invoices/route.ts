@@ -3,7 +3,7 @@ import { leesGetal } from '@/lib/getal'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { isFactuurType } from '@/lib/facturatie/item-model'
 import { safeMessage } from '@/lib/api-error'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { dienstVanRegel } from '@/lib/omzet/diensten'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
@@ -540,7 +540,8 @@ async function postHandler(req: NextRequest) {
         return NextResponse.json({ ok: true, warning: r.warning })
       } else {
         if (!b.source_id) return NextResponse.json({ error: 'source_id vereist' }, { status: 400 })
-        const { data: inv } = await admin.from('invoices').select('*').eq('id', b.source_id).maybeSingle()
+        const { data: inv, error: invFout } = await admin.from('invoices').select('*').eq('id', b.source_id).maybeSingle()
+        nietTeLezen(invFout)
         if (!inv || !(await magRijZien(actor.id, 'invoices', String(b.source_id)))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
         if ((status === 'te_versturen' || status === 'verstuurd') && inv.gebundeld_in) return NextResponse.json({ error: 'Deze factuur zit in een andere factuur. Zet ze daar eerst terug apart.' }, { status: 409 })
         if (status === 'geannuleerd' && normalizeInvoiceStatus(inv.status) === 'verstuurd') return nietAnnuleren

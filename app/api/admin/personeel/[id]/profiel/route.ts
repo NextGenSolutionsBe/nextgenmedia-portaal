@@ -5,6 +5,7 @@ import { isUuid } from '@/lib/personeel/invoer'
 import { controleerProfiel, LEEG_PROFIEL } from '@/lib/team/rollen'
 import { functieprofielVan, bewaarFunctieprofiel, studentUren } from '@/lib/team/rollen-server'
 import { opNieuwste } from '@/lib/op-nieuwste'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,7 +15,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     const { id } = await params
     if (!isUuid(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const g = await eisPersoneel('bekijken'); if (!g.ok) return g.response
-    const { data: p } = await g.admin.from('personeel').select('type').eq('id', id).maybeSingle()
+    const { data: p, error: pFout } = await g.admin.from('personeel').select('type').eq('id', id).maybeSingle()
+    nietTeLezen(pFout)
     if (!p) return NextResponse.json({ error: 'Niet gevonden' }, { status: 404 })
     const [profiel, student] = await Promise.all([
       functieprofielVan(g.admin, id),

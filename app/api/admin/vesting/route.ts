@@ -1,6 +1,6 @@
 import { leesGetal } from '@/lib/getal'
 import { safeMessage } from '@/lib/api-error'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
@@ -364,11 +364,13 @@ async function koppelFacturen(admin: Admin, contractId: string, moduleContractId
 
 /** Een echte factuur voor één termijn: rij in Facturen (en dus in de planner). */
 async function factureerTermijn(admin: Admin, termijnId: string, actorId: string): Promise<{ invoiceId: string; waarschuwing: string | null }> {
-  const { data: t } = await admin.from('vesting_wam_termijnen').select('*').eq('id', termijnId).maybeSingle()
+  const { data: t, error: tFout } = await admin.from('vesting_wam_termijnen').select('*').eq('id', termijnId).maybeSingle()
+  nietTeLezen(tFout)
   if (!t) throw new Error('Termijn niet gevonden.')
   if (t.invoice_id) throw new Error('Voor deze termijn bestaat al een factuur.')
   if (t.status === 'geannuleerd') throw new Error('Deze termijn is geannuleerd. Zet ze eerst terug op gepland.')
-  const { data: wam } = await admin.from('vesting_wam').select('*').eq('id', t.wam_id).maybeSingle()
+  const { data: wam, error: wamFout } = await admin.from('vesting_wam').select('*').eq('id', t.wam_id).maybeSingle()
+  nietTeLezen(wamFout)
   if (!wam) throw new Error('WAM-klant niet gevonden.')
 
   const excl = getal(t.bedrag_excl) ?? 0
@@ -487,7 +489,8 @@ async function postMetAkkoord(req: NextRequest) {
       const id = uuid(b.id)
       const deel = getal(b.bedrag_excl)
       if (!id) return NextResponse.json({ error: 'id ontbreekt' }, { status: 400 })
-      const { data: t } = await admin.from(TABEL.contracttermijn).select('*').eq('id', id).maybeSingle()
+      const { data: t, error: tFout } = await admin.from(TABEL.contracttermijn).select('*').eq('id', id).maybeSingle()
+      nietTeLezen(tFout)
       if (!t) return NextResponse.json({ error: 'Termijn niet gevonden.' }, { status: 404 })
       if (t.invoice_id) return NextResponse.json({ error: 'Aan deze termijn hangt al een factuur. Ontkoppel ze eerst om te splitsen.' }, { status: 409 })
       const totaal = Number(t.bedrag_excl) || 0
@@ -519,7 +522,8 @@ async function postMetAkkoord(req: NextRequest) {
     if (resource === 'contracttermijn' && b.action === 'koppel') {
       const cid = uuid(b.contract_id)
       if (!cid) return NextResponse.json({ error: 'contract_id ontbreekt' }, { status: 400 })
-      const { data: c } = await admin.from('vesting_contracten').select('*').eq('id', cid).maybeSingle()
+      const { data: c, error: cFout } = await admin.from('vesting_contracten').select('*').eq('id', cid).maybeSingle()
+      nietTeLezen(cFout)
       if (!c) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 404 })
       // Ontbreken de termijnen nog (contract van vóór deze functie), dan eerst het schema aanmaken.
       const { count, error: telFout } = await admin.from(TABEL.contracttermijn).select('id', { count: 'exact', head: true }).eq('contract_id', cid)
@@ -618,7 +622,8 @@ async function patchMetAkkoord(req: NextRequest) {
       if (resource === 'kost') delete rij.updated_at   // die tabel heeft geen updated_at
 
       if (resource === 'termijn') {
-        const { data: oud } = await admin.from(TABEL.termijn).select('*').eq('id', id).maybeSingle()
+        const { data: oud, error: oudFout } = await admin.from(TABEL.termijn).select('*').eq('id', id).maybeSingle()
+        nietTeLezen(oudFout)
         if (!oud) return NextResponse.json({ error: 'Termijn niet gevonden.' }, { status: 404 })
         // Met een factuur volgt de termijn de factuur: bedrag, btw en datum pas
         // je dan aan in Facturen, niet hier (anders lopen ze uit elkaar).
@@ -644,7 +649,8 @@ async function patchMetAkkoord(req: NextRequest) {
         }
       }
       if (resource === 'contracttermijn') {
-        const { data: oud } = await admin.from(TABEL.contracttermijn).select('*').eq('id', id).maybeSingle()
+        const { data: oud, error: oudFout } = await admin.from(TABEL.contracttermijn).select('*').eq('id', id).maybeSingle()
+        nietTeLezen(oudFout)
         if (!oud) return NextResponse.json({ error: 'Termijn niet gevonden.' }, { status: 404 })
         if (rij.factuurdatum === null) return NextResponse.json({ error: 'De factuurdatum is verplicht.' }, { status: 400 })
         if (rij.bedrag_excl !== undefined && (rij.bedrag_excl === null || Number(rij.bedrag_excl) <= 0)) return NextResponse.json({ error: 'Het bedrag moet groter zijn dan nul.' }, { status: 400 })
@@ -655,7 +661,8 @@ async function patchMetAkkoord(req: NextRequest) {
           const { data: al, error: alFout } = await admin.from(TABEL.contracttermijn).select('id').eq('invoice_id', String(rij.invoice_id)).neq('id', id).limit(1)
           stopBijLeesfout({ error: alFout })
           if (al?.length) return NextResponse.json({ error: 'Die factuur hangt al aan een andere termijn.' }, { status: 409 })
-          const { data: inv } = await admin.from('invoices').select('id').eq('id', String(rij.invoice_id)).maybeSingle()
+          const { data: inv, error: invFout } = await admin.from('invoices').select('id').eq('id', String(rij.invoice_id)).maybeSingle()
+          nietTeLezen(invFout)
           if (!inv) return NextResponse.json({ error: 'Factuur niet gevonden.' }, { status: 404 })
         }
         const nieuweStatus = (rij.status as string | undefined) ?? String(oud.status)

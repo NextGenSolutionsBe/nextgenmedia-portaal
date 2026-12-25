@@ -4,7 +4,7 @@ import { leesInstellingen } from '@/lib/instellingen/laden'
 import { inclFromExcl } from '@/lib/invoices'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { veiligOphalen } from '@/lib/veilig-ophalen'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { careReeksId } from './care-reeks'
 import {
   pakketVan, opslagStand, opslagMelding, urenDezeMaand, deadlineNaWerkuren, supportStatus, monitoringAlarm, leesOverdracht,
@@ -45,7 +45,8 @@ function naarVol(r: Record<string, unknown>): CareRijVol {
 }
 
 async function leesCare(admin: Admin, idIn: unknown): Promise<CareRijVol> {
-  const { data } = await admin.from('ngs_care').select('*').eq('id', moetId(idIn)).is('gearchiveerd_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('ngs_care').select('*').eq('id', moetId(idIn)).is('gearchiveerd_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new CareFout('Care niet gevonden.', 404)
   return naarVol(data as Record<string, unknown>)
 }

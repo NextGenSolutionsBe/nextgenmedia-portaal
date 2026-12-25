@@ -6,6 +6,7 @@ import { eisBeheer } from '@/lib/instellingen/api'
 import { listClickupMembers } from '@/lib/clickup'
 import { EXPERTISES } from '@/lib/aanvragen/model'
 import { TEAM_KLANTAPP_SLEUTEL, teamKlantappUit } from '@/lib/aanvragen/model'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -76,7 +77,8 @@ export async function PATCH(req: NextRequest) {
       const a = b.meeting_agenda_id ? String(b.meeting_agenda_id) : null
       if (a) {
         if (!UUID.test(a)) return NextResponse.json({ error: 'Onbekende agenda' }, { status: 400 })
-        const { data: k } = await admin.from('sales_calendar_connections').select('id, active, status').eq('id', a).maybeSingle()
+        const { data: k, error: kFout } = await admin.from('sales_calendar_connections').select('id, active, status').eq('id', a).maybeSingle()
+        nietTeLezen(kFout)
         if (!k || k.active === false) return NextResponse.json({ error: 'Deze agenda bestaat niet (meer).' }, { status: 400 })
         if (k.status !== 'connected') return NextResponse.json({ error: 'De Google-koppeling van deze agenda is verlopen. Koppel ze eerst opnieuw.' }, { status: 400 })
       }

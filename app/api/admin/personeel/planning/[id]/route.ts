@@ -5,6 +5,7 @@ import { controleerInplanning, werkblokDetails } from '@/lib/personeel/werkblok'
 import { isUuid, tekst, verschillen } from '@/lib/personeel/invoer'
 import { syncWerkblokNaarClickup, annuleerWerkblokInClickup, volgWerkblokInAgenda } from '@/lib/personeel/planning-clickup'
 import { bevestigingVan } from '@/lib/personeel/planning'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,7 +17,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const { id } = await params
     if (!isUuid(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const g = await eisPersoneel('aanpassen'); if (!g.ok) return g.response
-    const { data: oud } = await g.admin.from('personeel_planning').select('*').eq('id', id).maybeSingle()
+    const { data: oud, error: oudFout } = await g.admin.from('personeel_planning').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(oudFout)
     if (!oud) return NextResponse.json({ error: 'Werkblok niet gevonden' }, { status: 404 })
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
     const patch: Record<string, unknown> = werkblokDetails(b, oud.personeel_id)
@@ -60,7 +62,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const g = await eisPersoneel('aanpassen'); if (!g.ok) return g.response
     const b = (await req.json().catch(() => ({}))) as { actie?: string }
     if (b.actie !== 'clickup') return NextResponse.json({ error: 'Onbekende actie' }, { status: 400 })
-    const { data: w } = await g.admin.from('personeel_planning').select('id, status, bevestiging').eq('id', id).maybeSingle()
+    const { data: w, error: wFout } = await g.admin.from('personeel_planning').select('id, status, bevestiging').eq('id', id).maybeSingle()
+    nietTeLezen(wFout)
     if (!w) return NextResponse.json({ error: 'Werkblok niet gevonden' }, { status: 404 })
     if (w.status === 'geannuleerd') return NextResponse.json({ error: 'Dit werkblok is geannuleerd.' }, { status: 409 })
     if (bevestigingVan(w) !== 'bevestigd') return NextResponse.json({ error: 'Pas na bevestiging door de medewerker gaat een werkblok naar de agenda.' }, { status: 409 })
@@ -82,7 +85,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const { id } = await params
     if (!isUuid(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const g = await eisPersoneel('aanpassen'); if (!g.ok) return g.response
-    const { data: oud } = await g.admin.from('personeel_planning').select('*').eq('id', id).maybeSingle()
+    const { data: oud, error: oudFout } = await g.admin.from('personeel_planning').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(oudFout)
     if (!oud) return NextResponse.json({ error: 'Werkblok niet gevonden' }, { status: 404 })
     const reden = tekst(req.nextUrl.searchParams.get('reden'), 500)
     if (req.nextUrl.searchParams.get('definitief') === '1') {

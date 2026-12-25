@@ -6,6 +6,7 @@ import { safeMessage } from '@/lib/api-error'
 import { valideerPartner } from '@/lib/partners'
 import { publiekeUrl } from '@/lib/marketing-media'
 import { verwijderMarketingBestand } from '@/lib/marketing-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,7 +16,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!(await magIk('onze_partners', 'aanpassen'))) return NextResponse.json({ error: 'Je mag partners niet aanpassen.' }, { status: 403 })
     const { id } = await params
     const admin = createAdminSupabaseClient()
-    const { data: oud } = await admin.from('onze_partners').select('*').eq('id', id).maybeSingle()
+    const { data: oud, error: oudFout } = await admin.from('onze_partners').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(oudFout)
     if (!oud) return NextResponse.json({ error: 'Partner niet gevonden.' }, { status: 404 })
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
     let patch: Record<string, unknown>

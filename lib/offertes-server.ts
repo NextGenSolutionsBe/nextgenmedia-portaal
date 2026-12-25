@@ -14,7 +14,7 @@ import {
   OFFERTE_BUCKET, OFFERTE_AKKOORD_PRIVACY, offerteVoorwaardenTekst, geldigSjabloonPad, veiligePdfNaam, offerteLink, valideerOfferte,
   type Offerte, type Sjabloon,
 } from '@/lib/offertes'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { tochBewaard } from '@/lib/toch-bewaard'
 import { haalBestand } from '@/lib/opslag-lezen'
 
@@ -132,7 +132,8 @@ export async function bewaarSjabloon(admin: Admin, b: Record<string, unknown>, d
 }
 
 export async function verwijderSjabloon(admin: Admin, id: string): Promise<void> {
-  const { data } = await admin.from('offerte_sjablonen').select('pdf_pad').eq('id', id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('offerte_sjablonen').select('pdf_pad').eq('id', id).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new OfferteFout('Sjabloon niet gevonden.', 404)
   const { error } = await admin.from('offerte_sjablonen').delete().eq('id', id)
   if (error) throw new Error(error.message)
@@ -153,13 +154,15 @@ export async function maakOfferte(admin: Admin, b: Record<string, unknown>, door
   let klantNaam = w.klant_naam
   let contactEmail: string | null = null, contactNaam: string | null = null
   if (w.client_id) {
-    const { data: k } = await admin.from('clients').select('id, company_name, contact_name, email').eq('id', w.client_id).maybeSingle()
+    const { data: k, error: kFout } = await admin.from('clients').select('id, company_name, contact_name, email').eq('id', w.client_id).maybeSingle()
+    nietTeLezen(kFout)
     if (!k) throw new OfferteFout('Die klant bestaat niet.')
     const kk = k as { company_name: string | null; contact_name: string | null; email: string | null }
     klantNaam = kk.company_name ?? klantNaam; contactEmail = kk.email; contactNaam = kk.contact_name
   }
   if (w.opdracht_id) {
-    const { data: o } = await admin.from('opdrachten').select('id').eq('id', w.opdracht_id).maybeSingle()
+    const { data: o, error: oFout } = await admin.from('opdrachten').select('id').eq('id', w.opdracht_id).maybeSingle()
+    nietTeLezen(oFout)
     if (!o) throw new OfferteFout('Dat project bestaat niet.')
   }
   // Pipeline (21 dec 2026): gekozen nieuwe of bestaande kaart, altijd met een volledige klant.
@@ -171,7 +174,8 @@ export async function maakOfferte(admin: Admin, b: Record<string, unknown>, door
   const id = randomUUID()
   let pdfPad: string, pdfNaam: string | null
   if (w.sjabloon_id) {
-    const { data: s } = await admin.from('offerte_sjablonen').select('pdf_pad, pdf_naam, naam').eq('id', w.sjabloon_id).maybeSingle()
+    const { data: s, error: sFout } = await admin.from('offerte_sjablonen').select('pdf_pad, pdf_naam, naam').eq('id', w.sjabloon_id).maybeSingle()
+    nietTeLezen(sFout)
     if (!s) throw new OfferteFout('Dat sjabloon bestaat niet (meer).')
     const sj = s as { pdf_pad: string; pdf_naam: string | null; naam: string }
     pdfNaam = sj.pdf_naam ?? `${sj.naam}.pdf`

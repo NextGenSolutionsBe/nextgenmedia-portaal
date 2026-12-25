@@ -9,6 +9,7 @@ import { weigerActie } from '@/lib/uitvoering/rechten-server'
 import {
   leesVoorstel, zetVoorstel, voorstelKlaar, werkVan, uploadLink, bewaarBestand, bewaarLink, haalBijlageWeg, bijlageAdres,
 } from '@/lib/uitvoering/werk-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,7 +26,8 @@ type Admin = ReturnType<typeof createAdminSupabaseClient>
 
 async function kaart(admin: Admin, id: unknown) {
   if (typeof id !== 'string' || !UUID.test(id)) throw new UitvoeringFout('Onbekende kaart.', 404)
-  const { data } = await admin.from('opdrachten').select('id, titel, klant_vrij, client_id, merk, bedrijf, diensten').eq('id', id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('opdrachten').select('id, titel, klant_vrij, client_id, merk, bedrijf, diensten').eq('id', id).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new UitvoeringFout('Deze kaart bestaat niet (meer).', 404)
   const o = data as { id: string; titel: string | null; klant_vrij: string | null; client_id: string | null; merk: string | null; bedrijf: string | null; diensten: string[] | null }
   let klant = o.klant_vrij || o.titel || 'klant'

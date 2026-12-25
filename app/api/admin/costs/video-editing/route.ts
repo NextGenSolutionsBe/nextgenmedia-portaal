@@ -5,7 +5,7 @@ import { leesPersoon, magIk } from '@/lib/instellingen/laden'
 import { klantenVoor, magKlantKoppelen, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { magFinancieel, laadTarieven } from '@/lib/personeel/server'
 import { safeMessage } from '@/lib/api-error'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { tariefOp } from '@/lib/personeel/kost'
 import { berekenVideoKost, berekeningTekst, leesUren, videoTarief, type VideoBerekening, type VideoTarief } from '@/lib/kosten/video-editing'
 
@@ -87,7 +87,8 @@ export async function POST(req: NextRequest) {
     if (al) return NextResponse.json({ ok: true, id: al.id, al_opgeslagen: true })   // dubbelklik: zelfde actie, geen tweede boeking
 
     if (clientId && !(await magKlantKoppelen(t.p!.userId, clientId))) return NextResponse.json({ error: 'Deze klant hoort niet bij jouw bedrijf.' }, { status: 403 })
-    const { data: m } = await admin.from('personeel').select('id, voornaam, achternaam').eq('id', pid).maybeSingle()
+    const { data: m, error: mFout } = await admin.from('personeel').select('id, voornaam, achternaam').eq('id', pid).maybeSingle()
+    nietTeLezen(mFout)
     if (!m) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
     const naam = naamVan(m as { voornaam: string; achternaam: string | null })
     const tar = tariefOp(await laadTarieven(admin, pid), datum)

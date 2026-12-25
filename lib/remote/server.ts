@@ -11,6 +11,7 @@ import {
 } from './model'
 import { SIGNAAL, TIJD, kanaalVoor, type EindeReden, type Scherm } from './protocol'
 import { ZEGEL_VANAF, metZegel } from './zegel'
+import { nietTeLezen } from '@/lib/leesfout'
 
 /**
  * Remote control op de server: koppelen, sessies, TURN, ontkoppelen, toegang,
@@ -223,7 +224,8 @@ export async function laadOverzicht(admin: Db, ik: Ik, opts: { apparaat?: string
 }
 
 export async function sessieGeschiedenis(admin: Db, ik: Ik, apparaatId: string) {
-  const { data: a } = await admin.from('remote_apparaten').select('id, eigenaar_id').eq('id', apparaatId).maybeSingle()
+  const { data: a, error: aFout } = await admin.from('remote_apparaten').select('id, eigenaar_id').eq('id', apparaatId).maybeSingle()
+  nietTeLezen(aFout)
   if (!a) throw new RemoteFout('Laptop niet gevonden', 404, 'niet_gevonden')
   const eigen = (a as { eigenaar_id: string }).eigenaar_id === ik.id
   let q = admin.from('remote_sessies').select('id, gebruiker_id, gebruiker_naam, status, gestart_op, verbonden_op, beeindigd_op, einde_reden, verbindingstype')

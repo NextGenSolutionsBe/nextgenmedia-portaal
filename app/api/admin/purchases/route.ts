@@ -12,6 +12,7 @@ import { GOEDKEUR_VELDEN, zagDezelfde, zelfdeInhoud } from '@/lib/aankopen/gezie
 import { magKaartZien, magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -112,7 +113,8 @@ async function patchMetAkkoord(req: NextRequest) {
     if (!purchase_id) return NextResponse.json({ error: 'purchase_id vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()
 
-    const { data: p } = await admin.from('purchases').select('*').eq('id', purchase_id).maybeSingle()
+    const { data: p, error: pFout } = await admin.from('purchases').select('*').eq('id', purchase_id).maybeSingle()
+    nietTeLezen(pFout)
     if (!p) return NextResponse.json({ error: 'Aankoop niet gevonden' }, { status: 404 })
     if (p.deleted_at) return NextResponse.json({ error: 'Deze aanvraag is verwijderd. Herstel ze eerst vanuit het archief.' }, { status: 409 })
     const meta = requestMeta(req)
@@ -252,7 +254,8 @@ async function deleteMetAkkoord(req: NextRequest) {
     const id = req.nextUrl.searchParams.get('id')
     if (!id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: p } = await admin.from('purchases').select('*').eq('id', id).maybeSingle()
+    const { data: p, error: pFout } = await admin.from('purchases').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(pFout)
     if (!p) return NextResponse.json({ error: 'Aankoop niet gevonden' }, { status: 404 })
     if (p.deleted_at) return NextResponse.json({ ok: true, alVerwijderd: true })
     if (!rechtenVoor(actor, p).verwijderen) return NextResponse.json({ error: 'Je mag deze aanvraag niet verwijderen.' }, { status: 403 })

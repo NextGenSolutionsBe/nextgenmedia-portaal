@@ -5,6 +5,7 @@ import { isWerkstatus, WERKSTATUS } from '@/lib/personeel/model'
 import { isUuid, tekst } from '@/lib/personeel/invoer'
 import { bevestigingVan } from '@/lib/personeel/planning'
 import { annuleerWerkblokInClickup, syncWerkblokNaarClickup } from '@/lib/personeel/planning-clickup'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,7 +15,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const { id } = await params
     if (!isUuid(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const g = await eisTeamLid(); if (!g.ok) return g.response
-    const { data: p } = await g.admin.from('personeel_planning').select('id, werkstatus, voortgang, status, datum, taak').eq('id', id).eq('personeel_id', g.lid.id).maybeSingle()
+    const { data: p, error: pFout } = await g.admin.from('personeel_planning').select('id, werkstatus, voortgang, status, datum, taak').eq('id', id).eq('personeel_id', g.lid.id).maybeSingle()
+    nietTeLezen(pFout)
     if (!p) return NextResponse.json({ error: 'Werkblok niet gevonden' }, { status: 404 })
     if (p.status === 'geannuleerd') return NextResponse.json({ error: 'Dit werkblok werd geannuleerd.' }, { status: 409 })
     const b = (await req.json().catch(() => ({}))) as { werkstatus?: string; voortgang?: string }
@@ -44,7 +46,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const { id } = await params
     if (!isUuid(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const g = await eisTeamLid(); if (!g.ok) return g.response
-    const { data: p } = await g.admin.from('personeel_planning').select('id, status, bevestiging, datum, start_tijd, eind_tijd, taak, project').eq('id', id).eq('personeel_id', g.lid.id).maybeSingle()
+    const { data: p, error: pFout } = await g.admin.from('personeel_planning').select('id, status, bevestiging, datum, start_tijd, eind_tijd, taak, project').eq('id', id).eq('personeel_id', g.lid.id).maybeSingle()
+    nietTeLezen(pFout)
     if (!p) return NextResponse.json({ error: 'Werkblok niet gevonden' }, { status: 404 })
     if (p.status === 'geannuleerd') return NextResponse.json({ error: 'Dit werkblok werd geannuleerd.' }, { status: 409 })
     const b = (await req.json().catch(() => ({}))) as { actie?: string; reden?: string }

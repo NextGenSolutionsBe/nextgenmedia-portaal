@@ -6,7 +6,7 @@ import { keren, reeksItems, reeksItemId, blokIntervallen, type Reeks, type Blok 
 import type { Beschikbaarheid, Bezet } from './team'
 import type { Kijker, Zicht } from './server'
 import { persoonVanKoppeling } from './bezet-server'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 type Admin = SupabaseClient
 
@@ -62,7 +62,8 @@ export async function reeksenInBereik(admin: Admin, z: Zicht, vanIso: string, to
 export async function eigenReeks(admin: Admin, k: Kijker, id: unknown, opts: { ookVerwijderd?: boolean } = {}): Promise<Reeks> {
   if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) throw new Error('Onbekende reeks')
   const vraag = admin.from('ag_reeksen').select(REEKS_VELDEN).eq('id', id)
-  const { data } = await (opts.ookVerwijderd ? vraag : vraag.is('verwijderd_op', null)).maybeSingle()
+  const { data, error: dataLeesfout } = await (opts.ookVerwijderd ? vraag : vraag.is('verwijderd_op', null)).maybeSingle()
+  nietTeLezen(dataLeesfout)
   if (!data) throw new Error('Deze reeks bestaat niet meer.')
   const r = naarReeks(data as Record<string, unknown>)
   if (!k.isAdmin && r.eigenaar_id !== k.persoonId && !r.personen.includes(k.persoonId)) throw new Error('Enkel wie op de reeks staat, kan ze aanpassen.')

@@ -5,6 +5,7 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { notitiesVan, voegNotitieToe } from '@/lib/opdrachten-notities'
 import { notitieNaarDeal } from '@/lib/sales/deal-kaarten-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -38,7 +39,8 @@ export async function POST(req: NextRequest, { params: p }: { params: Promise<{ 
     if (!tekst) return NextResponse.json({ error: 'Schrijf eerst iets.' }, { status: 400 })
     if (tekst.length > 4000) return NextResponse.json({ error: 'Die notitie is te lang (max. 4000 tekens).' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: o } = await admin.from('opdrachten').select('id').eq('id', params.id).maybeSingle()
+    const { data: o, error: oFout } = await admin.from('opdrachten').select('id').eq('id', params.id).maybeSingle()
+    nietTeLezen(oFout)
     if (!o) return NextResponse.json({ error: 'Die opdracht bestaat niet (meer).' }, { status: 404 })
     const ident = await leesAdminIdentiteit().catch(() => null)
     const n = await voegNotitieToe(admin, params.id, tekst, 'notitie', { id: actor.id, email: actor.email ?? null, naam: ident?.naam || null })
@@ -61,7 +63,8 @@ export async function DELETE(req: NextRequest, { params: p }: { params: Promise<
     const nid = req.nextUrl.searchParams.get('notitie') ?? ''
     if (!isUuid(params.id) || !isUuid(nid)) return NextResponse.json({ error: 'Onbekende notitie' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: n } = await admin.from('opdracht_notities').select('id, soort, auteur_user_id').eq('id', nid).eq('opdracht_id', params.id).maybeSingle()
+    const { data: n, error: nFout } = await admin.from('opdracht_notities').select('id, soort, auteur_user_id').eq('id', nid).eq('opdracht_id', params.id).maybeSingle()
+    nietTeLezen(nFout)
     if (!n) return NextResponse.json({ error: 'Die notitie bestaat niet (meer).' }, { status: 404 })
     const r = n as { soort: string; auteur_user_id: string | null }
     if (r.soort !== 'notitie') return NextResponse.json({ error: 'Systeemregels blijven staan.' }, { status: 400 })

@@ -30,6 +30,7 @@ import { publiceer, syncGasten, stuurBevestiging, verwerkEvents, schrijfUit, ann
 import { meetingTeam } from '@/lib/meetings/klantboeking-server'
 import { googleEventIdVoor } from '@/lib/events'
 import { maakPipelineArchief } from '@/lib/sales/pipeline-archief'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -174,7 +175,8 @@ export async function POST(req: NextRequest) {
     // Leest enkel: welke Google-agenda's ziet een koppeling (naam, rol) en welke tellen als bezet.
     const agendasVan = req.nextUrl.searchParams.get('agendas')
     if (agendasVan && UUID.test(agendasVan)) {
-      const { data: k } = await admin.from('sales_calendar_connections').select('id, name, account_email, calendar_id, busy_calendar_ids').eq('id', agendasVan).maybeSingle()
+      const { data: k, error: kFout } = await admin.from('sales_calendar_connections').select('id, name, account_email, calendar_id, busy_calendar_ids').eq('id', agendasVan).maybeSingle()
+      nietTeLezen(kFout)
       if (!k) return NextResponse.json({ error: 'Onbekende koppeling' }, { status: 404 })
       const bezet = new Set(Array.isArray(k.busy_calendar_ids) ? k.busy_calendar_ids as string[] : [])
       const lijst = await listCalendars(agendasVan)

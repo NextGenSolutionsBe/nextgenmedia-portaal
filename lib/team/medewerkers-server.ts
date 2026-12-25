@@ -2,7 +2,7 @@ import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { logAudit } from '@/lib/audit'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { zoneNaarIso } from '@/lib/meetings/model'
 import { maakAppTaak } from '@/lib/agenda/app-taken-server'
 import { agendaPersoonVan } from '@/lib/agenda/personeel-koppeling'
@@ -199,7 +199,8 @@ export async function trekControleIn(admin: Admin, ik: Ik, id: unknown): Promise
 /** De verantwoordelijke keurt goed of stuurt terug (met een opmerking). Voorwaardelijk op "wacht": twee klikken = één beslissing. */
 export async function beoordeel(admin: Admin, ik: Ik, b: Record<string, unknown>): Promise<{ status: string }> {
   if (typeof b.id !== 'string' || !UUID.test(b.id)) throw new MedewerkerFout('Onbekende aanvraag.')
-  const { data: rij } = await admin.from('nakijk_aanvragen').select('*').eq('id', b.id).maybeSingle()
+  const { data: rij, error: rijFout } = await admin.from('nakijk_aanvragen').select('*').eq('id', b.id).maybeSingle()
+  nietTeLezen(rijFout)
   if (!rij) throw new MedewerkerFout('Deze aanvraag bestaat niet (meer).', 404)
   const a = rij as AanvraagRij
   const goed = b.goedkeuren === true

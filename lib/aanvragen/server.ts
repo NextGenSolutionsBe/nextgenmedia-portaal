@@ -11,7 +11,7 @@ import {
 } from '@/lib/aanvragen/model'
 import { BUCKET, MAX_BESTANDEN, mimeToegestaan, padVanKlant } from '@/lib/aanvragen/bestanden'
 import { padOnder } from '@/lib/veilig-pad'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 // Profielfoto's staan in dezelfde privébucket als het personeelsdossier (lib/personeel/server.ts).
 const PERSONEEL_BUCKET = 'personeel'
@@ -403,7 +403,8 @@ export async function teamActie(admin: Admin, a: AanvraagRij, b: TeamActie, door
         return x
       }
       if (typeof b.personeel_id !== 'string' || !UUID.test(b.personeel_id)) throw new AanvraagFout('Ongeldig teamlid.')
-      const { data: p } = await admin.from('personeel').select('id, voornaam, achternaam, actief').eq('id', b.personeel_id).maybeSingle()
+      const { data: p, error: pFout } = await admin.from('personeel').select('id, voornaam, achternaam, actief').eq('id', b.personeel_id).maybeSingle()
+      nietTeLezen(pFout)
       if (!p || !p.actief) throw new AanvraagFout('Dit teamlid bestaat niet of is niet actief.')
       const x = await bewaar(admin, a.id, { toegewezen_id: p.id, toegewezen_naam: volleNaam(p) })
       await inClickup(o, () => volgToegewezene(admin, x))

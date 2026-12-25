@@ -7,6 +7,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { veiligeBestandsnaam } from '@/lib/personeel/invoer'
 import { peppolMime } from '@/lib/facturen/peppol'
 import { padOnder } from '@/lib/veilig-pad'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,7 +29,8 @@ export async function GET(req: NextRequest) {
     const id = req.nextUrl.searchParams.get('id')
     if (id) {
       if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldige bijlage' }, { status: 400 })
-      const { data } = await admin.from('invoice_bijlagen').select('pad, naam, invoice_id').eq('id', id).maybeSingle()
+      const { data, error: leesFout } = await admin.from('invoice_bijlagen').select('pad, naam, invoice_id').eq('id', id).maybeSingle()
+      nietTeLezen(leesFout)
       if (!data || !(await magRijZien(ik.id, 'invoices', data.invoice_id))) return NextResponse.json({ error: 'Bijlage niet gevonden' }, { status: 404 })
       const { data: url, error } = await admin.storage.from(BUCKET).createSignedUrl(String(data.pad), 300, { download: String(data.naam) })
       if (error || !url) throw new Error(error?.message ?? 'Openen mislukt')
@@ -63,7 +65,8 @@ export async function POST(req: NextRequest) {
     const inv = String(b.invoice_id ?? '')
     if (!UUID.test(inv)) return NextResponse.json({ error: 'Ongeldig item' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: factuur } = await admin.from('invoices').select('id').eq('id', inv).maybeSingle()
+    const { data: factuur, error: factuurFout } = await admin.from('invoices').select('id').eq('id', inv).maybeSingle()
+    nietTeLezen(factuurFout)
     if (!factuur || !(await magRijZien(actor.id, 'invoices', inv))) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
     const naam = String(b.naam ?? '').trim().slice(0, 200) || 'bijlage'
 
@@ -106,7 +109,8 @@ export async function DELETE(req: NextRequest) {
     const id = req.nextUrl.searchParams.get('id') ?? ''
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldige bijlage' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: oud } = await admin.from('invoice_bijlagen').select('invoice_id, pad, naam').eq('id', id).maybeSingle()
+    const { data: oud, error: oudFout } = await admin.from('invoice_bijlagen').select('invoice_id, pad, naam').eq('id', id).maybeSingle()
+    nietTeLezen(oudFout)
     if (!oud || !(await magRijZien(actor.id, 'invoices', oud.invoice_id))) return NextResponse.json({ error: 'Bijlage niet gevonden' }, { status: 404 })
     const { error } = await admin.from('invoice_bijlagen').delete().eq('id', id)
     if (error) throw new Error(error.message)

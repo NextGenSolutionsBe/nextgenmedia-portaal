@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'util'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { meld } from '@/lib/personeel/server'
 import { leesWerking } from '@/lib/werking/instellingen'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { rijVanVast } from '@/lib/bedrijven/afscherming'
 import { MEDIA, SOLUTIONS } from '@/lib/bedrijven/model'
 import { schoonDocJson } from '@/lib/agenda/doc-opmaak'
@@ -790,7 +790,8 @@ export async function zetLinks(admin: Admin, woId: string, links: unknown, door:
 
 async function leesUpdate(admin: Admin, woId: string, updateId: unknown): Promise<UpdateRij> {
   if (typeof updateId !== 'string' || !/^[0-9a-f-]{36}$/i.test(updateId)) throw new Error('Update niet gevonden.')
-  const { data } = await admin.from('werkopdracht_updates').select(UPDATE_KOLOMMEN).eq('id', updateId).eq('werkopdracht_id', woId).is('verwijderd_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('werkopdracht_updates').select(UPDATE_KOLOMMEN).eq('id', updateId).eq('werkopdracht_id', woId).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new Error('Update niet gevonden.')
   return data as unknown as UpdateRij
 }

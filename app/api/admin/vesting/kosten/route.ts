@@ -6,6 +6,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { controleerBewijsInvoer, controleerKostLijn, kostSoortLabel, somKosten } from '@/lib/vesting-akkoord'
 import { BewijsFout, bewijsKolommen, verwerkBewijs } from '@/lib/vesting-bewijs-server'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -53,7 +54,8 @@ async function postMetAkkoord(req: NextRequest) {
     const invoer = b.bewijs ? controleerBewijsInvoer(b.bewijs) : null
     if (b.bewijs && !invoer) return NextResponse.json({ error: 'Ongeldig document.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: contract } = await admin.from('vesting_contracten').select('id, klant, nr').eq('id', contractId).maybeSingle()
+    const { data: contract, error: contractFout } = await admin.from('vesting_contracten').select('id, klant, nr').eq('id', contractId).maybeSingle()
+    nietTeLezen(contractFout)
     if (!contract) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 404 })
     const voor = await lijnenVan(admin, contractId)
     const bewijs = invoer ? bewijsKolommen(await verwerkBewijs(admin, invoer)) : {}
@@ -81,7 +83,8 @@ async function deleteMetAkkoord(req: NextRequest) {
     const id = req.nextUrl.searchParams.get('id') ?? ''
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: lijn } = await admin.from('vesting_kosten').select('id, vesting_contract_id, soort, bedrag').eq('id', id).maybeSingle()
+    const { data: lijn, error: lijnFout } = await admin.from('vesting_kosten').select('id, vesting_contract_id, soort, bedrag').eq('id', id).maybeSingle()
+    nietTeLezen(lijnFout)
     if (!lijn) return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
     const l = lijn as { vesting_contract_id: string; soort: string; bedrag: number }
     const voor = await lijnenVan(admin, l.vesting_contract_id)
@@ -110,7 +113,8 @@ async function patchMetAkkoord(req: NextRequest) {
     const id = typeof b.id === 'string' && UUID.test(b.id) ? b.id : null
     if (!id) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: oud } = await admin.from('vesting_kosten').select('*').eq('id', id).maybeSingle()
+    const { data: oud, error: oudFout } = await admin.from('vesting_kosten').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(oudFout)
     if (!oud) return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
     const o = oud as { vesting_contract_id: string; soort: string; omschrijving: string | null; bedrag: number; verantwoording: string | null; updated_at?: string | null }
     const c = controleerKostLijn({

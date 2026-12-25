@@ -2,7 +2,7 @@ import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { logAudit } from '@/lib/audit'
 import { alleRijen } from '@/lib/alle-rijen'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { leesInstellingen, bewaarInstelling } from '@/lib/instellingen/laden'
 import { vergeetInstellingenCache } from '@/lib/instellingen/edge'
 import { leesVennoten, VENNOTEN_SLEUTEL } from '@/lib/vesting-akkoord'
@@ -386,7 +386,8 @@ export async function beslissingActie(admin: Admin, b: Record<string, unknown>, 
   }
   const id = String(b.id ?? '')
   if (!UUID.test(id)) throw new RitmeFout('Onbekende beslissing', 404)
-  const { data: bes } = await admin.from('ritme_beslissingen').select('*').eq('id', id).maybeSingle()
+  const { data: bes, error: besFout } = await admin.from('ritme_beslissingen').select('*').eq('id', id).maybeSingle()
+  nietTeLezen(besFout)
   if (!bes) throw new RitmeFout('Onbekende beslissing', 404)
   const verantwoordelijkeVan = typeof bes.eigenaar === 'string' && bes.eigenaar ? bes.eigenaar as string : null
   if (b.actie === 'beslissing.beslis') {

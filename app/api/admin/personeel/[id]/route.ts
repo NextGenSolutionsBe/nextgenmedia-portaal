@@ -8,7 +8,7 @@ import { dagBrussel, plusDagen } from '@/lib/personeel/tijd'
 import { tekst, dagOf, getal, isUuid, verschillen } from '@/lib/personeel/invoer'
 import { isExpertise } from '@/lib/aanvragen/model'
 import { internAccount } from '@/lib/personeel/koppeling'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -45,7 +45,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     const g = await eisPersoneel('bekijken'); if (!g.ok) return g.response
     const { admin, persoon } = g
     const [financieel, gevoelig] = await Promise.all([magFinancieel(persoon), magGevoelig(persoon)])
-    const { data: p } = await admin.from('personeel').select('*').eq('id', id).maybeSingle()
+    const { data: p, error: pFout } = await admin.from('personeel').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(pFout)
     if (!p) return NextResponse.json({ error: 'Medewerker niet gevonden' }, { status: 404 })
 
     const vandaag = dagBrussel(new Date())
@@ -101,7 +102,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const { id } = await params
     if (!isUuid(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const g = await eisPersoneel('aanpassen'); if (!g.ok) return g.response
-    const { data: oud } = await g.admin.from('personeel').select('*').eq('id', id).maybeSingle()
+    const { data: oud, error: oudFout } = await g.admin.from('personeel').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(oudFout)
     if (!oud) return NextResponse.json({ error: 'Medewerker niet gevonden' }, { status: 404 })
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
     const patch: Record<string, unknown> = {}
@@ -156,7 +158,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (!isUuid(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const g = await eisPersoneel('verwijderen'); if (!g.ok) return g.response
     const { admin } = g
-    const { data: p } = await admin.from('personeel').select('*').eq('id', id).maybeSingle()
+    const { data: p, error: pFout } = await admin.from('personeel').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(pFout)
     if (!p) return NextResponse.json({ error: 'Medewerker niet gevonden' }, { status: 404 })
 
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>

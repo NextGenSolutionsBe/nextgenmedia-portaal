@@ -7,7 +7,7 @@ import { magIk } from '@/lib/instellingen/laden'
 import type { Actie } from '@/lib/instellingen/model'
 import { controleerItem, isUuid, isKleur, vandaag, enkelBedrijfPerKlant, type Item } from '@/lib/agenda/model'
 import { rateLimit } from '@/lib/rate-limit'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { samenIds } from '@/lib/samen-wijzigen'
 import { inspreekPrompt, leesInspreekVoorstel, type InspreekContext } from '@/lib/agenda/inspreken'
 import { mijnDeadlines } from '@/lib/agenda/deadlines-server'
@@ -314,7 +314,8 @@ async function afgevinkt(admin: Admin, k: Kijker, persoon: string | null, na: st
 async function eenDoc(admin: Admin, k: Kijker, id: string) {
   if (!isUuid(id)) throw new Error('Onbekend document')
   const z = await laadZicht(admin, k)
-  const { data } = await admin.from('ag_docs').select('id, titel, inhoud, inhoud_json, space_id, map_id, lijst_id, item_id, prive, eigenaar_id, kijkers, clickup_parent_id, bijgewerkt_door, updated_at, created_at, verwijderd_op').eq('id', id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('ag_docs').select('id, titel, inhoud, inhoud_json, space_id, map_id, lijst_id, item_id, prive, eigenaar_id, kijkers, clickup_parent_id, bijgewerkt_door, updated_at, created_at, verwijderd_op').eq('id', id).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data || !(await zichtbareDocs(admin, [data], z)).length) throw new Error('Dit document bestaat niet of je kan het niet zien.')
   return { doc: data }
 }
@@ -336,7 +337,8 @@ async function docBeeldOpenen(admin: Admin, k: Kijker, pad: string) {
 /** Een bijlage bekijken of downloaden: een kortlevende link, enkel voor wie de taak ziet. */
 async function bijlageOpenen(admin: Admin, k: Kijker, id: string) {
   if (!isUuid(id)) return fout('Onbekende bijlage')
-  const { data: b } = await admin.from('ag_bijlagen').select('*').eq('id', id).is('verwijderd_op', null).maybeSingle()
+  const { data: b, error: bFout } = await admin.from('ag_bijlagen').select('*').eq('id', id).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(bFout)
   if (!b) return fout('Deze bijlage bestaat niet meer.', 404)
   const z = await laadZicht(admin, k)
   await zichtbaarItem(admin, z, b.item_id)
@@ -456,7 +458,8 @@ async function zichtbaarItem(admin: Admin, z: Zicht, id: unknown, metVerwijderd 
   if (!isUuid(id)) throw new Error('Onbekend item')
   let q = admin.from('ag_items').select(`${ITEM_VELDEN}, verwijderd_op`).eq('id', id)
   if (!metVerwijderd) q = q.is('verwijderd_op', null)
-  const { data } = await q.maybeSingle()
+  const { data, error: leesFout } = await q.maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new Error('Dit item bestaat niet meer.')
   const r = data as unknown as RuwItem
   const { data: tw } = await admin.from('ag_toegewezen').select('persoon_id').eq('item_id', id)
@@ -808,7 +811,8 @@ async function docActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     return { ok: true, id: data.id, versie: data.updated_at }
   }
   if (!isUuid(b.id)) throw new Error('Onbekend document')
-  const { data: d } = await admin.from('ag_docs').select('id, space_id, map_id, lijst_id, item_id, prive, eigenaar_id, kijkers, clickup_parent_id, updated_at, verwijderd_op').eq('id', b.id).maybeSingle()
+  const { data: d, error: dFout } = await admin.from('ag_docs').select('id, space_id, map_id, lijst_id, item_id, prive, eigenaar_id, kijkers, clickup_parent_id, updated_at, verwijderd_op').eq('id', b.id).maybeSingle()
+  nietTeLezen(dFout)
   if (!d || !(await zichtbareDocs(admin, [d], z)).length) throw new Error('Dit document bestaat niet of je kan het niet zien.')
   if (actie === 'doc.wijzig') {
     if (typeof b.versie === 'string' && Date.parse(b.versie) !== Date.parse(d.updated_at)) throw new Error('Conflict: iemand anders paste dit document intussen aan. Herlaad om de laatste versie te zien.')
@@ -939,7 +943,8 @@ async function mailActie(c: Ctx, actie: string, b: Record<string, unknown>) {
   const { admin, k } = c
   if (!k.isAdmin) throw new Error('Enkel de zaakvoerders zien de uitnodigingen uit de mail.')
   if (!isUuid(b.id)) throw new Error('Onbekend voorstel')
-  const { data: v } = await admin.from('ag_mail_voorstellen').select('*').eq('id', b.id).maybeSingle()
+  const { data: v, error: vFout } = await admin.from('ag_mail_voorstellen').select('*').eq('id', b.id).maybeSingle()
+  nietTeLezen(vFout)
   if (!v) throw new Error('Dit voorstel bestaat niet meer.')
   if (actie === 'mail.negeer' || actie === 'mail.terug') {
     const status = actie === 'mail.negeer' ? 'genegeerd' : 'voorstel'
@@ -1073,7 +1078,8 @@ async function bijlageActie(c: Ctx, actie: string, b: Record<string, unknown>) {
   }
   if (actie === 'bijlage.verwijder') {
     if (!isUuid(b.id)) throw new Error('Onbekende bijlage')
-    const { data: bl } = await admin.from('ag_bijlagen').select('id, item_id').eq('id', b.id).is('verwijderd_op', null).maybeSingle()
+    const { data: bl, error: blFout } = await admin.from('ag_bijlagen').select('id, item_id').eq('id', b.id).is('verwijderd_op', null).maybeSingle()
+    nietTeLezen(blFout)
     if (!bl) throw new Error('Deze bijlage bestaat niet meer.')
     await zichtbaarItem(admin, z, bl.item_id)
     // Uit de taak, het bestand zelf blijft bewaard.
@@ -1267,7 +1273,8 @@ async function meetingKlaar(c: Ctx, b: Record<string, unknown>) {
   if (!(await magMeetings())) throw new Error('Je kan meetings niet aanpassen.')
   if (!isUuid(b.id)) throw new Error('Onbekende meeting')
   const klaar = b.klaar === true
-  const { data: m } = await admin.from('klant_meetings').select('id, clickup_task_id, bedrijf, created_by, created_by_email, organisator_email, deelnemers, klant_ontvangers').eq('id', b.id).maybeSingle()
+  const { data: m, error: mFout } = await admin.from('klant_meetings').select('id, clickup_task_id, bedrijf, created_by, created_by_email, organisator_email, deelnemers, klant_ontvangers').eq('id', b.id).maybeSingle()
+  nietTeLezen(mFout)
   if (!m || !meetingVanKijker(k, m)) throw new Error('Deze meeting bestaat niet meer.')
   const { error } = await admin.from('klant_meetings').update({ afgevinkt_op: klaar ? nu() : null, afgevinkt_door: klaar ? k.naam : null }).eq('id', m.id)
   if (error) throw new Error(error.message.includes('afgevinkt') ? 'Afvinken kan nog niet (de databank wordt bijgewerkt).' : error.message)
