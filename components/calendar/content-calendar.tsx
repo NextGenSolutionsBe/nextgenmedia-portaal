@@ -6,6 +6,7 @@ import {
   Send, Pencil, Save, Image, Video, FileText, Plus, MessageSquare, Palette, Trash2, CalendarCheck,
 } from 'lucide-react'
 import { ymd } from '@/lib/utils'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 import { STIL_LABEL, deadlineZin, effectieveDeadline, extraRondeOpen } from '@/lib/contentplanning/kwartaal'
 import { MetricoolBlok } from './metricool-blok'
 import { isIngepland, planningkleur, nuInBrussel, PLANNING_STIJL, type Planningkleur } from '@/lib/content/planning-kleur'
@@ -223,11 +224,11 @@ export function ContentCalendar({
       setLabelsVan((m) => { const n = { ...m }; if (vorige) n[id] = vorige; else delete n[id]; return n })
     }
   }
-  const [cursor, setCursor] = useState(() => new Date())
+  const [cursor, setCursor] = useState(() => vandaagAlsDatum())
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [view, setView] = useState<'month' | 'week'>('month')
   // Gsm: de cellen zijn te smal voor titels; de gekozen dag staat daar als lijst onder de kalender.
-  const [dag, setDag] = useState<string | null>(() => ymd(new Date()))
+  const [dag, setDag] = useState<string | null>(() => nuInBrussel().dag)
   // Waarop de vakjes kleuren (status, type, kanaal, label, één kleur) is een keuze van de kalender: klant en team
   // zien hetzelfde, wie mag personaliseren kiest. "Planning" (oranje geplaatst · groen ingepland · wit nog niets)
   // is een werkweergave die enkel deze browser onthoudt. Wie niet mag personaliseren, wisselt enkel voor zichzelf.
@@ -253,7 +254,7 @@ export function ContentCalendar({
   const magSlepen = (it: SocialContentItem) => !!actions.onMove && !selectMode && (mode === 'admin' || magBewerken(rechten ?? ALLEEN_KIJKEN, it))
 
   const selected = alleItems.find((i) => i.id === selectedId) ?? null
-  const today = ymd(new Date())
+  const today = nuInBrussel().dag
   const wortel = useRef<HTMLDivElement>(null)
 
   // Van buitenaf geopend: naar de maand van het item, het item selecteren en in beeld brengen.
@@ -405,7 +406,7 @@ export function ContentCalendar({
               <ChevronLeft className="h-4 w-4" />
             </button>
             <button
-              onClick={() => { setCursor(new Date()); setDag(today) }}
+              onClick={() => { setCursor(vandaagAlsDatum()); setDag(today) }}
               className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50"
             >
               Vandaag

@@ -774,8 +774,9 @@ export function VerplaatsVenster({ item, start, eind, segmenten, beschikbaar, it
           method: 'PATCH',
           body: JSON.stringify({
             actie: 'wijzig', dag: dag(nieuw, tz), uur: uur(nieuw, tz), duur_minuten: Math.round((eind - start) / MIN), tijdzone: tz,
-            // Gezien en toch bevestigd = bewust; anders kijkt de server vlak voor het opslaan nog eens.
-            controleer_vrij: true, toch_conflict: conflicten.length > 0,
+            // Gezien en toch bevestigd = bewust; anders kijkt de server vlak voor het opslaan nog eens. Kon hij niet nakijken
+            // of het vrij is (serverConflict zonder lijst), dan zegt het venster dat en telt de volgende klik ook als bewust.
+            controleer_vrij: true, toch_conflict: serverConflict !== null || conflicten.length > 0,
           }),
         })
         probleem = googleFout ? googleFout
@@ -795,7 +796,7 @@ export function VerplaatsVenster({ item, start, eind, segmenten, beschikbaar, it
     <Modal titel="Meeting verplaatsen?" sub={item.titel} onSluit={onSluit}
       voet={<>
         <button type="button" onClick={onSluit} className={`btn-secondary ${focusRing}`}><X className="h-4 w-4" />Niet verplaatsen</button>
-        <button type="button" onClick={bevestig} disabled={bezig || !kan} className={`btn-primary ${focusRing}`}>{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}{!verkoop && conflicten.length ? 'Toch verplaatsen' : 'Verplaatsen'}</button>
+        <button type="button" onClick={bevestig} disabled={bezig || !kan} className={`btn-primary ${focusRing}`}>{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}{!verkoop && (conflicten.length || serverConflict) ? 'Toch verplaatsen' : 'Verplaatsen'}</button>
       </>}>
       <div className="flex items-center gap-2 text-sm flex-wrap">
         <span className="line-through text-gray-500">{datumKort(item.start)} {uur(item.start)}–{uur(item.eind)}</span>
@@ -812,7 +813,7 @@ export function VerplaatsVenster({ item, start, eind, segmenten, beschikbaar, it
           <p className="text-xs">Intern mag je op elk tijdstip plannen. Bevestig om toch te verplaatsen.</p>
         </div>
       )}
-      {fout && !serverConflict && <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">{fout} Er is niets gewijzigd.</p>}
+      {fout && !serverConflict?.length && <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">{fout} Er is niets gewijzigd.</p>}
     </Modal>
   )
 }

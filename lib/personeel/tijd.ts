@@ -16,6 +16,12 @@ export function dagBrussel(iso: string | Date): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: TIJDZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(typeof iso === 'string' ? new Date(iso) : iso)
 }
 
+/**
+ * Vandaag in Brussel, op de middag, als Date voor een kalender. De server rekent in UTC: met `new Date()` toonde hij
+ * net na middernacht nog de vorige dag (en de vorige maand), en sprong de pagina bij het openen.
+ */
+export const vandaagAlsDatum = (nu: Date = new Date()): Date => new Date(`${dagBrussel(nu)}T12:00:00`)
+
 /** Uur in Brussel ('HH:MM'). */
 export function uurBrussel(iso: string | Date): string {
   return new Intl.DateTimeFormat('nl-BE', { timeZone: TIJDZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(typeof iso === 'string' ? new Date(iso) : iso)

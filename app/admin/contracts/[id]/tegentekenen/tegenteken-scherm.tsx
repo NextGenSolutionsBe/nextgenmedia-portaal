@@ -306,7 +306,7 @@ function PdfMetVak({ pdfUrl, zone, setZone, png, datum, velden, waarden, zetVeld
                     ? <img src={png} alt="" className="max-w-full max-h-full object-contain pointer-events-none" />
                     : <span className="text-[10px] text-amber-900 font-semibold text-center px-1 self-center">✎ Handtekening NextGenMedia</span>}
                 </div>
-                <div className="shrink-0 flex items-center justify-center text-gray-800 leading-none whitespace-nowrap overflow-hidden pointer-events-none"
+                <div suppressHydrationWarning className="shrink-0 flex items-center justify-center text-gray-800 leading-none whitespace-nowrap overflow-hidden pointer-events-none"
                   style={{ height: `${DATUM_HOOGTE * schaal}px`, fontSize: `${Math.max(7, 8 * schaal)}px` }}>{datum}</div>
                 <span onPointerDown={(e) => neer(e, 'resize')} className="absolute -bottom-1 -right-1 h-3 w-3 bg-amber-600 rounded-sm cursor-se-resize" />
               </div>

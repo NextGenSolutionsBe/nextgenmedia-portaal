@@ -12,6 +12,7 @@ import { TimerCard } from './timer-card'
 import { TimeEntries } from './time-entries'
 import { ExportKnop } from '@/components/admin/export-knop'
 import { resultatenWerkmap } from '@/lib/excel/rapporten/resultaten'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 type Stat = {
   setter: { id: string; name: string; hourly_rate_cents: number; commission_pct: number }
@@ -48,7 +49,7 @@ const monthParam = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).p
  * timer. Wat je te zien krijgt wordt op de SERVER bepaald, niet hier.
  */
 export function ResultsClient() {
-  const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1))
+  const [month, setMonth] = useState(() => { const d = vandaagAlsDatum(); return new Date(d.getFullYear(), d.getMonth(), 1) })
   const [stats, setStats] = useState<Stat[]>([])
   const [payouts, setPayouts] = useState<Payout[]>([])
   const [isAdmin, setIsAdmin] = useState(false)

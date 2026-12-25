@@ -8,6 +8,7 @@ import { nepDatabank } from './hulp-nepdatabank'
 import Module from 'node:module'
 import { beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { looksInternal } from '../lib/api-error'
 
 const CONTRACT = '44444444-4444-4444-8444-444444444444', KLANT = '22222222-2222-4222-8222-222222222222'
 const HAPERT = 'geen verbinding vrij'
@@ -151,6 +152,19 @@ test('Slim invullen: wat niet lukte staat in de melding, en nog eens toevoegen g
   volledig(); db.fout = null
   assert.deepEqual(await voegFacturenToe(db, CONTRACT, drie), { toegevoegd: 1, overgeslagen: 2 })
   assert.equal(er().length, 3); volledig()
+})
+
+test('Slim invullen: lukken er meerdere niet, dan blijft de melding kort genoeg om te tonen', async () => {
+  const f = (n: number) => ({ sleutel: `p${n}`, periode: `2027-0${n}`, van: `2027-0${n}-01`, tot: `2027-0${n}-28`, datum: `2027-0${n}-28`, titel: `Sociale media management en contentproductie voor maand ${n} van het contract`, omschrijving: 'Beheer.', bedrag: 500 + n, btw: 21, eenheid: 'maand', post: 0 })
+  const zes = [1, 2, 3, 4, 5, 6].map(f)
+  for (const weg of [[2, 3], [2, 3, 5, 6, 8, 9]]) {
+    db.tabellen.invoices = []; db.tabellen.invoice_lines = []
+    mislukt('invoices', weg)
+    const e = await voegFacturenToe(db, CONTRACT, zes).then(() => null, (x: Error) => x)
+    db.fout = null
+    assert.match(e?.message ?? '', /van de 6 facturen staan bij Te factureren/)
+    assert.equal(looksInternal(e!.message), false, e!.message)
+  }
 })
 
 test('kwam het antwoord van de databank niet terug, dan komt er geen tweede en blijft de regel niet weg', async () => {

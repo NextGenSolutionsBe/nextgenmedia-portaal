@@ -131,7 +131,7 @@ export default function LoginPage() {
           </Suspense>
         </div>
 
-        <p className="text-center text-xs text-gray-400 mt-6">
+        <p className="text-center text-xs text-gray-400 mt-6" suppressHydrationWarning>
           NextGen Agency © {new Date().getFullYear()}
         </p>
       </div>

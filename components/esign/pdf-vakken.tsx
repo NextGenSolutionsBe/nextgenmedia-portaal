@@ -213,7 +213,7 @@ export function PdfVakken({ pdfUrl, vakken, velden = [], actief, onZone, onVeld,
                         : <span className={`text-[10px] ${st.tekst} font-semibold text-center px-1 self-center`}>✎ {v.label}</span>}
                     </div>
                     <div className="shrink-0 flex flex-col items-center justify-end text-gray-800 leading-none overflow-hidden pointer-events-none" style={{ height: `${regelsH}px` }}>
-                      {v.regels.map((r, i) => <span key={i} className="whitespace-nowrap" style={{ fontSize: `${Math.max(7, 8 * schaal)}px`, height: `${REGEL * schaal}px`, lineHeight: `${REGEL * schaal}px` }}>{r}</span>)}
+                      {v.regels.map((r, i) => <span key={i} suppressHydrationWarning className="whitespace-nowrap" style={{ fontSize: `${Math.max(7, 8 * schaal)}px`, height: `${REGEL * schaal}px`, lineHeight: `${REGEL * schaal}px` }}>{r}</span>)}
                     </div>
                     {v.bewerkbaar && <span onPointerDown={(e) => neer(e, v, 'resize')} className={`absolute -bottom-1 -right-1 h-3 w-3 ${st.hoek} rounded-sm cursor-se-resize`} />}
                   </div>

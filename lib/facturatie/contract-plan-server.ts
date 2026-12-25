@@ -401,8 +401,9 @@ export async function voegFacturenToe(admin: Admin, contractId: string, invoer: 
   }
   if (nietGelukt.length) {
     if (!ids.length) throw new Error(bewaarFout)
-    // Opnieuw toevoegen kan veilig: wat er al staat, komt niet dubbel.
-    throw new Error(`${ids.length} van de ${facturen.length} facturen staan bij Te factureren. Niet gelukt: ${nietGelukt.map((f) => f.titel).join(', ')}. Klik nog eens op toevoegen, wat er al staat komt niet dubbel.`)
+    // Opnieuw toevoegen kan veilig: wat er al staat, komt niet dubbel. Kort houden: een lange melding toont safeMessage niet.
+    const welke = nietGelukt.length === 1 ? `Niet gelukt: ${nietGelukt[0].titel.slice(0, 60)}` : `${nietGelukt.length} zijn niet gelukt`
+    throw new Error(`${ids.length} van de ${facturen.length} facturen staan bij Te factureren. ${welke}. Klik nog eens op toevoegen, wat er al staat komt niet dubbel.`)
   }
   return { toegevoegd: ids.length, overgeslagen: facturen.length - ids.length }
 }

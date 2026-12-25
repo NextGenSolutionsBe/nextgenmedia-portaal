@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { Bevestig } from '@/app/admin/instellingen/ui'
 import { standaardFases } from '@/lib/contentplanning/model'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 async function fout(res: Response, standaard: string): Promise<never> {
   const j = await res.json().catch(() => ({}))
@@ -70,7 +71,7 @@ function startOfMonthGrid(d: Date): Date {
 }
 
 export function MaandplanningCalendar() {
-  const [cursor, setCursor] = useState(() => new Date())
+  const [cursor, setCursor] = useState(() => vandaagAlsDatum())
   const [overrides, setOverrides] = useState<Record<string, CatKey[]>>({})
   const [editing, setEditing] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -133,7 +134,7 @@ export function MaandplanningCalendar() {
 
   const title = cursor.toLocaleDateString('nl-BE', { month: 'long', year: 'numeric' })
   const navigate = (delta: number) => setCursor(new Date(y, m + delta, 1))
-  const todayStr = ymd(new Date())
+  const todayStr = ymd(vandaagAlsDatum())
 
   const putOverride = async (dateStr: string, cats: CatKey[]) => {
     const res = await fetch('/api/admin/month-planning', {
@@ -223,7 +224,7 @@ export function MaandplanningCalendar() {
         <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-gray-100 flex-wrap">
           <div className="flex items-center gap-1">
             <button onClick={() => navigate(-1)} className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-gray-100" aria-label="Vorige maand"><ChevronLeft className="h-4 w-4" /></button>
-            <button onClick={() => setCursor(new Date())} className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50">Deze maand</button>
+            <button onClick={() => setCursor(vandaagAlsDatum())} className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50">Deze maand</button>
             <button onClick={() => navigate(1)} className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-gray-100" aria-label="Volgende maand"><ChevronRight className="h-4 w-4" /></button>
             <span className="ml-2 font-semibold capitalize text-sm flex items-center gap-1.5"><CalendarDays className="h-4 w-4 text-gray-400" />{title}</span>
           </div>
