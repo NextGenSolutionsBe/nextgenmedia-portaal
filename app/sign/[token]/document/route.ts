@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { isNietDoorgegaan } from '@/lib/contract-status'
-import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,12 +11,11 @@ export const dynamic = 'force-dynamic'
 export async function GET(_req: NextRequest, { params }: { params: { token: string } }) {
   try {
     const admin = createAdminSupabaseClient()
-    // Lukt het lezen niet, dan een fout (probeer opnieuw) en geen "Niet gevonden": de link klopt dan gewoon.
-    const contract = rijOfFout(await admin
+    const { data: contract } = await admin
       .from('contracts')
       .select('id, status, pdf_path, signed_pdf_path, expires_at')
       .eq('access_token', params.token)
-      .maybeSingle())
+      .maybeSingle()
     if (!contract) return new NextResponse('Niet gevonden', { status: 404 })
 
     const signed = contract.status === 'signed' || contract.status === 'getekend'

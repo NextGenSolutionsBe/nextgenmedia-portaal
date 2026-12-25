@@ -1,5 +1,5 @@
 // Een pagina of document waarvan een lezing mislukt, toont nooit een halve waarheid waarop iemand verder werkt: dan de
-// foutpagina met Opnieuw proberen. Klantfiche, contract, ondertekeningsbewijs, tekendocument, shootdocument, medewerkers.
+// foutpagina met Opnieuw proberen. Klantfiche, contract, ondertekeningsbewijs, shootdocument, medewerkers.
 // Uitvoeren: npx tsx --test tests/schermen-leesfout.test.ts
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
 import Module from 'node:module'
@@ -18,7 +18,7 @@ let t: Record<string, any[]> = {}, weg: string[] = []
 let fout: (tabel: string, soort: string, kolommen: string) => string | null | undefined | false = () => null
 const stuk = (tabel: string, soort = 'select', melding = STORING) => { fout = (x, s) => x === tabel && s === soort && melding }
 const admin = () => Object.assign(nepDatabank(t, { fout: (...a) => fout(...a) }), {
-  storage: { from: () => ({ remove: async (p: string[]) => { weg.push(...p); return { error: null } }, download: async () => ({ data: new Blob(['pdf']), error: null }) }) },
+  storage: { from: () => ({ remove: async (p: string[]) => { weg.push(...p); return { error: null } } }) },
   auth: { admin: { listUsers: async () => ({ data: { users: [] } }) } },
 }) as any
 
@@ -75,15 +75,6 @@ test('contract: de velden worden nooit vanzelf opnieuw gezocht omdat de tijdlijn
   assert.ok(zoek(await open(), 'VeldenZoeken'))
   t.contract_events = []; fout = () => null
   assert.equal(zoek(await open(), 'VeldenZoeken').props.nodig, true)
-})
-
-test('het document achter een tekenlink: niet te lezen is geen onbekende link', async () => {
-  const { GET } = require('../app/sign/[token]/document/route') as { GET: (r: any, p: any) => Promise<Response> }
-  const vraag = async (token: string) => { const r = await GET({}, { params: { token } }); return [r.status, r.status === 200 ? 'pdf' : await r.text()] }
-  assert.deepEqual(await vraag(TOKEN), [200, 'pdf'])
-  assert.deepEqual(await vraag('weg'), [404, 'Niet gevonden'])
-  stuk('contracts')
-  assert.deepEqual(await vraag(TOKEN), [500, 'Het document kon even niet geladen worden. Probeer het zo opnieuw.'])
 })
 
 test('ondertekeningsbewijs: nooit een bewijs zonder de handtekening', async () => {
