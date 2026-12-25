@@ -21,6 +21,9 @@ const API = 'https://www.googleapis.com/calendar/v3'
 // Lezen én schrijven van agenda's; 'email' om te tonen welk account gekoppeld is.
 const SCOPES = ['https://www.googleapis.com/auth/calendar', 'openid', 'email']
 
+/** Bewijst bij de terugkeer van Google dat de koppeling in deze browser begon. */
+export const AGENDA_COOKIE = 'ngm_agenda_state'
+
 export function googleConfigured(): boolean {
   return !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)
 }
@@ -570,11 +573,11 @@ export async function createEvent(connectionId: string, opts: {
   return { eventId: json.id, meetUrl: json.hangoutLink ?? null }
 }
 
-/** Verplaatsen — houdt het Google-event gelijk aan onze afspraak. */
-export async function moveEvent(connectionId: string, eventId: string, startsAt: number, endsAt: number, timezone: string): Promise<void> {
+/** Verplaatsen — houdt het Google-event gelijk aan onze afspraak. `verwittigen` = de genodigde krijgt het nieuwe uur van Google. */
+export async function moveEvent(connectionId: string, eventId: string, startsAt: number, endsAt: number, timezone: string, verwittigen = false): Promise<void> {
   const auth = await accessToken(connectionId)
   if (!auth) throw new Error('Deze agenda is niet (meer) gekoppeld')
-  const res = await fetchMetLimiet(`${API}/calendars/${encodeURIComponent(auth.calendarId)}/events/${encodeURIComponent(eventId)}`, {
+  const res = await fetchMetLimiet(`${API}/calendars/${encodeURIComponent(auth.calendarId)}/events/${encodeURIComponent(eventId)}?sendUpdates=${verwittigen ? 'all' : 'none'}`, {
     method: 'PATCH',
     headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -624,14 +627,22 @@ export async function werkEventBij(connectionId: string, eventId: string, velden
   }
 }
 
-/** Annuleren — geen wees-events laten staan (§7). */
-export async function deleteEvent(connectionId: string, eventId: string): Promise<void> {
-  const auth = await accessToken(connectionId)
-  if (!auth) return
-  // 404/410 = al weg; dat is geen fout voor ons.
-  await fetchMetLimiet(`${API}/calendars/${encodeURIComponent(auth.calendarId)}/events/${encodeURIComponent(eventId)}?sendUpdates=all`, {
-    method: 'DELETE', headers: { Authorization: `Bearer ${auth.token}` },
-  }).catch(() => {})
+/**
+ * Annuleren — geen wees-events laten staan (§7). Gooit nooit: null = weg, anders
+ * waarom het niet lukte, zodat het scherm kan zeggen dat de afspraak er nog staat.
+ */
+export async function deleteEvent(connectionId: string, eventId: string): Promise<string | null> {
+  try {
+    const auth = await accessToken(connectionId)
+    if (!auth) return 'de agenda is niet (meer) gekoppeld'
+    const res = await fetchMetLimiet(`${API}/calendars/${encodeURIComponent(auth.calendarId)}/events/${encodeURIComponent(eventId)}?sendUpdates=all`, {
+      method: 'DELETE', headers: { Authorization: `Bearer ${auth.token}` },
+    })
+    // 404/410 = al weg; dat is geen fout voor ons.
+    return res.ok || res.status === 404 || res.status === 410 ? null : `Google gaf ${res.status}`
+  } catch {
+    return 'Google antwoordde niet'
+  }
 }
 
 // ── Klantmeetings (lib/meetings/server.ts) ───────────────────────────────────

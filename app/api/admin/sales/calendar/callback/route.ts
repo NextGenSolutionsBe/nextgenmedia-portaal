@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireStaff } from '@/lib/supabase/server'
-import { exchangeCode } from '@/lib/sales/google-calendar'
+import { AGENDA_COOKIE, exchangeCode } from '@/lib/sales/google-calendar'
+import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { SIGNATURES } from '@/lib/sales/signatures'
 import { listPipelines } from '@/lib/sales/pipelines'
 import { listClickupMembers } from '@/lib/clickup'
@@ -84,18 +84,25 @@ async function gmailTerug(req: NextRequest, state: string): Promise<NextResponse
 // Terugkeer vanaf Google. We sturen altijd terug naar de kalender met een
 // duidelijke melding — nooit een kale JSON-fout in het gezicht van de gebruiker.
 export async function GET(req: NextRequest) {
-  const back = (msg: string, client?: string) =>
-    NextResponse.redirect(`${baseUrl()}/admin/sales/appointments?${new URLSearchParams({ ...(client ? { client } : {}), cal: msg })}`)
+  const back = (msg: string, client?: string) => {
+    const r = NextResponse.redirect(`${baseUrl()}/admin/sales/appointments?${new URLSearchParams({ ...(client ? { client } : {}), cal: msg })}`)
+    r.cookies.delete(AGENDA_COOKIE)
+    return r
+  }
 
   const ruweState = req.nextUrl.searchParams.get('state') ?? ''
   if (ruweState.startsWith(`${SHEET_STATE}:`)) return bladTerug(req, ruweState)
   if (ruweState.startsWith(`${GMAIL_STATE}:`)) return gmailTerug(req, ruweState)
 
   try {
-    if (!(await requireStaff())) return NextResponse.redirect(`${baseUrl()}/login`)
+    if (!(await requireAdmin())) return NextResponse.redirect(`${baseUrl()}/login`)
     const sp = req.nextUrl.searchParams
     const state = sp.get('state') ?? ''
-    const [salesClientId = '', , rawName = '', rawSig = '', rawMerk = '', rawClickup = ''] = state.split(':')
+    const [salesClientId = '', nonce = '', rawName = '', rawSig = '', rawMerk = '', rawClickup = ''] = state.split(':')
+    // De code in het cookie bewijst dat de koppeling in deze browser begon: anders kon een
+    // toegestuurde link een vreemde Google-agenda aan onze verkoop hangen.
+    if (!nonce || req.cookies.get(AGENDA_COOKIE)?.value !== nonce) return back('mislukt')
+    if (salesClientId !== (await getOrCreateSalesOrg()).id) return back('mislukt')
     const name = decodeURIComponent(rawName || '')
 
     // Handtekening: enkel een sleutel uit onze eigen lijst telt. Zo kan er via
@@ -106,7 +113,7 @@ export async function GET(req: NextRequest) {
       : undefined
     if (sp.get('error')) return back('geweigerd', salesClientId)
     const code = sp.get('code') ?? ''
-    if (!code || !salesClientId) return back('mislukt', salesClientId)
+    if (!code) return back('mislukt', salesClientId)
 
     // Merk: enkel een pipeline die echt van ons is — de state komt van buiten
     // terug, dus we nemen niets zomaar over.

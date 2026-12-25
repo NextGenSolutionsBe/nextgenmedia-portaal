@@ -5,11 +5,13 @@ import { persoonVanGebruiker } from '@/lib/agenda/personen-server'
 import { maakAppTaak, sluitAppTaak, lijstVoor, appPersonen, kiesPersoon, type LijstSoort, type AppPersoon } from '@/lib/agenda/app-taken-server'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { bedrijfVanKaart, kolomInfo, kolomVan, projectVerantwoordelijke } from '@/lib/opdrachten-kanban'
+import { inBlokken } from '@/lib/alle-rijen'
+import { klantenVanBedrijf, magKaartZien, magMeetingZien } from '@/lib/bedrijven/afscherming-server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { eigenaarVanDomein } from '@/lib/werking/instellingen'
 import { zoneNaarIso } from '@/lib/meetings/model'
 import {
-  SleutelIndex, sleutelsVan, sleutelKolommen, standTekst, alGebeld, sorteerDubbels, telefoonNummers, mailSleutel, telSleutel, webSleutel, naamSleutel,
+  SleutelIndex, sleutelsVan, sleutelKolommen, dubbelTekst, standTekst, alGebeld, sorteerDubbels, telefoonNummers, mailSleutel, telSleutel, webSleutel, naamSleutel,
   isBelBedrijf, brusselDag, UITKOMST_LABEL, zonderNagekeken, statVenster, statJaren, statMaanden, periodeNaam, klokSeconden, STAT_START,
   type BelLead, type BelLijst, type BelBedrijf, type BelUitkomst, type Dubbel, type NieuweLead, type Sleutels,
 } from './model'
@@ -140,8 +142,8 @@ let oudCache: { tot: number; data: Ref[] } | null = null
 
 async function klantRefs(admin: Admin): Promise<Ref[]> {
   if (klantCache && klantCache.tot > Date.now()) return klantCache.data
-  const { data } = await admin.from('clients').select('id, company_name, contact_name, email, telefoon, website_url, btw_nummer').limit(5000)
-  const uit = ((data ?? []) as Record<string, string | null>[]).map((k) => ({
+  const data = await alle<Record<string, string | null>>((a, b) => admin.from('clients').select('id, company_name, contact_name, email, telefoon, website_url, btw_nummer').order('id').range(a, b))
+  const uit = data.map((k) => ({
     id: String(k.id), naam: k.company_name || k.contact_name || 'Klant',
     s: sleutelsVan({ naam: k.company_name, website: k.website_url, telefoon: k.telefoon, email: k.email, btw_nummer: k.btw_nummer }),
   }))
@@ -155,12 +157,12 @@ const TEL_RE = /\+?\d[\d\s./-]{7,}\d/
 
 async function kaartRefs(admin: Admin): Promise<Ref[]> {
   if (kaartCache && kaartCache.tot > Date.now()) return kaartCache.data
-  const [{ data }, klanten] = await Promise.all([
-    admin.from('opdrachten').select('id, client_id, klant_vrij, status, omschrijving, merk, bedrijf, diensten').order('created_at', { ascending: false }).limit(3000),
+  const [data, klanten] = await Promise.all([
+    alle<Record<string, string | null>>((a, b) => admin.from('opdrachten').select('id, client_id, klant_vrij, status, omschrijving, merk, bedrijf, diensten').order('created_at', { ascending: false }).order('id').range(a, b)),
     klantRefs(admin),
   ])
   const perKlant = new Map(klanten.map((k) => [k.id, k]))
-  const uit = ((data ?? []) as Record<string, string | null>[]).map((o) => {
+  const uit = data.map((o) => {
     const klant = o.client_id ? perKlant.get(o.client_id) : null
     const t = String(o.omschrijving ?? '')
     const naam = klant?.naam || o.klant_vrij || 'Kaart'
@@ -181,14 +183,14 @@ async function kaartRefs(admin: Admin): Promise<Ref[]> {
 async function oudeRefs(admin: Admin): Promise<Ref[]> {
   if (oudCache && oudCache.tot > Date.now()) return oudCache.data
   try {
-    const [{ data }, { data: stages }] = await Promise.all([
-      admin.from('sales_leads').select('id, stage_key, sales_companies(name, website, phone, email), sales_contacts(phone, mobile, email)')
-        .or('stage_key.not.in.(outbound,inbound,to_contact),geen_gehoor_count.gt.0,laatste_notitie.not.is.null').limit(3000),
+    type Rij = { id: string; stage_key: string | null; sales_companies: Record<string, string | null> | null; sales_contacts: Record<string, string | null> | null }
+    const [data, { data: stages }] = await Promise.all([
+      alle<Rij>((a, b) => admin.from('sales_leads').select('id, stage_key, sales_companies(name, website, phone, email), sales_contacts(phone, mobile, email)')
+        .or('stage_key.not.in.(outbound,inbound,to_contact),geen_gehoor_count.gt.0,laatste_notitie.not.is.null').order('id').range(a, b)),
       admin.from('sales_stages').select('key, label'),
     ])
     const label = new Map(((stages ?? []) as { key: string; label: string }[]).map((s) => [s.key, s.label]))
-    type Rij = { id: string; stage_key: string | null; sales_companies: Record<string, string | null> | null; sales_contacts: Record<string, string | null> | null }
-    const uit = ((data ?? []) as unknown as Rij[]).filter((r) => r.sales_companies?.name).map((r) => {
+    const uit = data.filter((r) => r.sales_companies?.name).map((r) => {
       const c = r.sales_companies!, p = r.sales_contacts
       const s = sleutelsVan({ naam: c.name, website: c.website, telefoon: c.phone || p?.phone || p?.mobile, email: c.email || p?.email })
       return { id: r.id, naam: String(c.name), s, stage: r.stage_key ? label.get(r.stage_key) ?? r.stage_key : null }
@@ -205,11 +207,10 @@ type AndereLead = Pick<BelLead, 'id' | 'lijst_id' | 'naam' | 'geen_interesse_op'
 /** Leads uit andere lijsten (of alle lijsten) met dezelfde sleutels, via de index in de databank. */
 async function andereLeads(admin: Admin, sleutels: Sleutels[], nietLijst: string | null): Promise<(AndereLead & { s: Sleutels })[]> {
   const verzamel = (k: keyof Sleutels) => [...new Set(sleutels.map((s) => s[k]).filter((v): v is string => !!v))]
-  const { data, error } = await admin.rpc('abm_zoek_sleutels', {
-    p_naam: verzamel('naam'), p_web: verzamel('web'), p_tel: verzamel('tel'), p_mail: verzamel('mail'), p_btw: verzamel('btw'), p_niet_lijst: nietLijst,
-  })
-  if (error) throw new Error(error.message)
-  return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+  const zoek = { p_naam: verzamel('naam'), p_web: verzamel('web'), p_tel: verzamel('tel'), p_mail: verzamel('mail'), p_btw: verzamel('btw'), p_niet_lijst: nietLijst }
+  // Per 1000: met één vraag bleven dubbels voorbij rij 1000 onzichtbaar.
+  const data = await alle<Record<string, unknown>>((a, b) => admin.rpc('abm_zoek_sleutels', zoek).order('id').range(a, b))
+  return data.map((r) => ({
     id: String(r.id), lijst_id: (r.lijst_id as string | null) ?? null, naam: String(r.naam ?? ''),
     geen_interesse_op: (r.geen_interesse_op as string | null) ?? null, afspraak_op: (r.afspraak_op as string | null) ?? null,
     opvolgen_op: (r.opvolgen_op as string | null) ?? null, opdracht_id: (r.opdracht_id as string | null) ?? null, gebeld_aantal: Number(r.gebeld_aantal ?? 0),
@@ -227,18 +228,24 @@ type Context = {
   lijstNaam: Map<string, string>
   /** De lijst waar we naar kijken: een lead daaruit is "dubbel in deze lijst". */
   eigenLijst: string | null
+  /** Zit wie kijkt aan één bedrijf vast: dan zeggen we niet wat er van het andere bedrijf is. */
+  vast: string | null
+  lijstBedrijf: Map<string, string | null>
+  eigenKlanten: Set<string>
 }
 
-async function maakContext(admin: Admin, eigen: { id: string; naam: string; s: Sleutels }[], eigenLijst: string | null, zoek: Sleutels[], nietLijst: string | null): Promise<Context> {
-  const [ander, klanten, kaarten, oud, { data: lijsten }] = await Promise.all([
+async function maakContext(admin: Admin, eigen: { id: string; naam: string; s: Sleutels }[], eigenLijst: string | null, zoek: Sleutels[], nietLijst: string | null, vast: string | null): Promise<Context> {
+  const [ander, klanten, kaarten, oud, { data: lijsten }, eigenKlanten] = await Promise.all([
     andereLeads(admin, zoek, nietLijst),
     klantRefs(admin), kaartRefs(admin), oudeRefs(admin),
-    admin.from('abm_lijsten').select('id, naam'),
+    admin.from('abm_lijsten').select('id, naam, bedrijf'),
+    isBelBedrijf(vast) ? klantenVanBedrijf(vast) : Promise.resolve(new Set<string>()),
   ])
   const ctx: Context = {
     eigen: new SleutelIndex(), ander: new SleutelIndex(), klanten: new SleutelIndex(), kaarten: new SleutelIndex(), oud: new SleutelIndex(),
     lijstNaam: new Map(((lijsten ?? []) as { id: string; naam: string }[]).map((l) => [l.id, l.naam])),
-    eigenLijst,
+    eigenLijst, vast, eigenKlanten,
+    lijstBedrijf: new Map(((lijsten ?? []) as { id: string; bedrijf: string | null }[]).map((l) => [l.id, l.bedrijf])),
   }
   for (const e of eigen) ctx.eigen.voeg({ id: e.id, naam: e.naam }, e.s)
   for (const a of ander) ctx.ander.voeg(a, a.s)
@@ -250,18 +257,20 @@ async function maakContext(admin: Admin, eigen: { id: string; naam: string; s: S
 
 function dubbelsVan(ctx: Context, l: { id: string; s: Sleutels; client_id?: string | null; opdracht_id?: string | null; geen_dubbel?: string[] | null }): Dubbel[] {
   const uit: Dubbel[] = []
-  for (const { item, reden } of ctx.klanten.zoek(l.s)) if (item.id !== l.client_id) uit.push({ soort: 'klant', tekst: `Al klant: ${item.naam}`, reden, ref: `klant:${item.id}` })
+  // Van het andere bedrijf blijft het driehoekje, zonder naam, fase of lijst.
+  const mag = (ja: boolean) => !ctx.vast || ja
+  for (const { item, reden } of ctx.klanten.zoek(l.s)) if (item.id !== l.client_id) uit.push({ soort: 'klant', tekst: dubbelTekst('klant', `Al klant: ${item.naam}`, mag(ctx.eigenKlanten.has(item.id))), reden, ref: `klant:${item.id}` })
   for (const { item, reden } of ctx.kaarten.zoek(l.s)) {
     if (item.id === l.opdracht_id) continue
-    uit.push({ soort: 'pipeline', tekst: `In de Pipeline: ${item.naam} (${kolomInfo(kolomVan(item.status)).label})`, reden, ref: `kaart:${item.id}` })
+    uit.push({ soort: 'pipeline', tekst: dubbelTekst('pipeline', `In de Pipeline: ${item.naam} (${kolomInfo(kolomVan(item.status)).label})`, mag(item.bedrijf === ctx.vast)), reden, ref: `kaart:${item.id}` })
   }
   for (const { item, reden } of ctx.ander.zoek(l.s)) {
     if (item.id === l.id) continue
     if (item.lijst_id && item.lijst_id === ctx.eigenLijst) { uit.push({ soort: 'lijst', tekst: `Staat al in deze lijst: ${item.naam}, ${standTekst(item)}`, reden, ref: `lead:${item.id}` }); continue }
     const lijst = item.lijst_id ? ctx.lijstNaam.get(item.lijst_id) ?? 'een andere lijst' : 'Account-based marketing'
-    uit.push({ soort: 'andere_lijst', tekst: `${alGebeld(item) ? 'Al ooit gebeld' : 'Staat ook'} in "${lijst}": ${item.naam}, ${standTekst(item)}`, reden, ref: `lead:${item.id}` })
+    uit.push({ soort: 'andere_lijst', tekst: dubbelTekst('andere_lijst', `${alGebeld(item) ? 'Al ooit gebeld' : 'Staat ook'} in "${lijst}": ${item.naam}, ${standTekst(item)}`, mag(!!item.lijst_id && ctx.lijstBedrijf.get(item.lijst_id) === ctx.vast)), reden, ref: `lead:${item.id}` })
   }
-  for (const { item, reden } of ctx.oud.zoek(l.s)) uit.push({ soort: 'oud', tekst: `Al ooit gebeld in de oude belpipeline: ${item.naam}${item.stage ? ` (${item.stage})` : ''}`, reden, ref: `oud:${item.id}` })
+  for (const { item, reden } of ctx.oud.zoek(l.s)) uit.push({ soort: 'oud', tekst: dubbelTekst('oud', `Al ooit gebeld in de oude belpipeline: ${item.naam}${item.stage ? ` (${item.stage})` : ''}`, mag(false)), reden, ref: `oud:${item.id}` })
   for (const { item, reden } of ctx.eigen.zoek(l.s)) if (item.id !== l.id) uit.push({ soort: 'lijst', tekst: `Dubbel in deze lijst: ${item.naam}`, reden, ref: `lead:${item.id}` })
   return sorteerDubbels(zonderNagekeken(uit, l.geen_dubbel)).slice(0, 6)
 }
@@ -293,7 +302,7 @@ export async function laadLijst(admin: Admin, id: string, vast: string | null): 
     void Promise.all(zonder.slice(0, 2000).map((r) => admin.from('abm_bedrijven').update(sleutelKolommen(sleutelsVan(r as never))).eq('id', String(r.id)))).catch(() => undefined)
   }
   const [ctx, media, solutions] = await Promise.all([
-    maakContext(admin, eigen, id, eigen.map((e) => e.s), id),
+    maakContext(admin, eigen, id, eigen.map((e) => e.s), id, vast),
     lijstVoor(admin as never, 'nextgenmedia' as LijstSoort).catch(() => null),
     lijstVoor(admin as never, 'nextgensolutions' as LijstSoort).catch(() => null),
   ])
@@ -325,7 +334,7 @@ export async function laadLeadVoorFocus(admin: Admin, id: string, vast: string |
   if (!lijst) throw new BelFout('Deze lead hoort bij geen bellijst.', 404)
   const s = sleutelsVan(lead as never)
   const [ctx, media, solutions] = await Promise.all([
-    maakContext(admin, [{ id: lead.id, naam: lead.naam, s }], lijst.id, [s], null),
+    maakContext(admin, [{ id: lead.id, naam: lead.naam, s }], lijst.id, [s], null, vast),
     lijstVoor(admin as never, 'nextgenmedia' as LijstSoort).catch(() => null),
     lijstVoor(admin as never, 'nextgensolutions' as LijstSoort).catch(() => null),
   ])
@@ -343,9 +352,9 @@ export async function notitiesVan(admin: Admin, leadId: string) {
 export type ControleUitkomst = { dubbels: { i: number; teksten: string[]; refs: string[] }[]; tellers: Record<'lijst' | 'andere_lijst' | 'klant' | 'pipeline' | 'oud' | 'bestand', number> }
 
 /** Vóór het importeren: welke rijen zijn mogelijke dubbels? Niets wordt bewaard. */
-export async function controleerImport(admin: Admin, lijstId: string, leads: Pick<NieuweLead, 'naam' | 'website' | 'telefoon' | 'email' | 'btw_nummer'>[]): Promise<ControleUitkomst> {
+export async function controleerImport(admin: Admin, lijstId: string, leads: Pick<NieuweLead, 'naam' | 'website' | 'telefoon' | 'email' | 'btw_nummer'>[], vast: string | null): Promise<ControleUitkomst> {
   const sleutels = leads.map((l) => sleutelsVan(l))
-  const ctx = await maakContext(admin, [], lijstId, sleutels, null)
+  const ctx = await maakContext(admin, [], lijstId, sleutels, null, vast)
   const inBestand = new SleutelIndex<number>()
   const tellers = { lijst: 0, andere_lijst: 0, klant: 0, pipeline: 0, oud: 0, bestand: 0 }
   const dubbels: ControleUitkomst['dubbels'] = []
@@ -599,9 +608,11 @@ export async function naAfspraak(admin: Admin, leadId: string, meetingId: string
   const bedrijf: BelBedrijf | null = gekozen ?? (isBelBedrijf(lead.bedrijf) ? lead.bedrijf : null) ?? (isBelBedrijf(lead.lijst?.bedrijf) ? lead.lijst!.bedrijf : null)
   // De lead staat pas op deze meeting na de laatste stap hieronder: dan is alles al gebeurd.
   if (lead.meeting_id === meetingId) { await bevestigAanvragen(admin, lead.id, meetingId, ik); return { opdrachtId: lead.opdracht_id, nieuweKaart: false, al: true } }
-  const { data: m } = await admin.from('klant_meetings').select('id, titel, starts_at, project_id, client_id').eq('id', meetingId).maybeSingle()
-  const meeting = m as { id: string; titel: string; starts_at: string; project_id: string | null; client_id: string | null } | null
+  const { data: m } = await admin.from('klant_meetings').select('id, titel, starts_at, project_id, client_id, bedrijf, created_by, created_by_email, organisator_email, deelnemers, klant_ontvangers').eq('id', meetingId).maybeSingle()
+  const meeting = m as { id: string; titel: string; starts_at: string; project_id: string | null; client_id: string | null } & Parameters<typeof magMeetingZien>[1] | null
   if (!meeting) throw new BelFout('De meeting werd niet gevonden.', 404)
+  // Wie aan één bedrijf vastzit: geen meeting of kaart van het andere bedrijf.
+  if (vast && !((await magMeetingZien({ id: ik.userId, email: ik.email }, meeting)) && (!meeting.project_id || await magKaartZien(ik.userId, meeting.project_id)))) throw new BelFout('De meeting werd niet gevonden.', 404)
 
   const wanneer = new Date(meeting.starts_at).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
   const auteur = { id: ik.userId, email: ik.email, naam: ik.naam }
@@ -727,19 +738,25 @@ export async function wijzigLead(admin: Admin, lead: BelLead, v: NieuweLead): Pr
  * terugbeltaak in de agenda blijft staan. Enkel leads uit lijsten die je ziet.
  */
 export async function archiveer(admin: Admin, ids: string[], ik: Ik, terug: boolean, vast: string | null): Promise<{ aantal: number }> {
-  const uniek = [...new Set(ids)].slice(0, 1000)
+  const uniek = [...new Set(ids)]
   if (!uniek.length) return { aantal: 0 }
-  const { data, error } = await admin.from('abm_bedrijven').select('id, lijst_id').in('id', uniek).is('verwijderd_op', null)
-  if (error) throw new Error(error.message)
-  const rijen = (data ?? []) as { id: string; lijst_id: string | null }[]
+  // Per blok: honderden ids in één vraag maken de URL te lang, en dan lukt er niets.
+  const rijen: { id: string; lijst_id: string | null }[] = []
+  for (const blok of inBlokken(uniek)) {
+    const { data, error } = await admin.from('abm_bedrijven').select('id, lijst_id').in('id', blok).is('verwijderd_op', null)
+    if (error) throw new Error(error.message)
+    rijen.push(...((data ?? []) as typeof rijen))
+  }
   if (rijen.some((r) => !r.lijst_id)) throw new BelFout('Enkel leads uit een bellijst.', 400)
   // Elke lijst nakijken: wie aan één bedrijf vastzit, enkel lijsten van dat bedrijf.
   for (const lijstId of new Set(rijen.map((r) => r.lijst_id as string))) await laadLijstRij(admin, lijstId, vast)
   const velden = terug ? { gearchiveerd_op: null, gearchiveerd_door: null } : { gearchiveerd_op: nu(), gearchiveerd_door: ik.naam }
-  let q = admin.from('abm_bedrijven').update({ ...velden, updated_at: nu() }).in('id', rijen.map((r) => r.id))
-  q = terug ? q.not('gearchiveerd_op', 'is', null) : q.is('gearchiveerd_op', null)
-  const { error: e2 } = await q
-  if (e2) throw new Error(e2.message)
+  for (const blok of inBlokken(rijen.map((r) => r.id))) {
+    let q = admin.from('abm_bedrijven').update({ ...velden, updated_at: nu() }).in('id', blok)
+    q = terug ? q.not('gearchiveerd_op', 'is', null) : q.is('gearchiveerd_op', null)
+    const { error: e2 } = await q
+    if (e2) throw new Error(e2.message)
+  }
   return { aantal: rijen.length }
 }
 
@@ -837,23 +854,25 @@ export type StatsAntwoord = Stats & {
   detail?: StatDetail
 }
 
+type KlokRij = { user_id: string; naam: string; lijst_id: string | null; start_op: string; eind_op: string | null; seconden: number | null }
+
 /** Klantwaarde over de hele looptijd van deze klanten (zelfde bronnen als Facturen). */
 async function lifetimeVan(admin: Admin, klanten: string[]): Promise<Map<string, Ltv>> {
   if (!klanten.length) return new Map()
   const facturen: LtvFactuur[] = [], reeksen: LtvReeks[] = []
   for (let i = 0; i < klanten.length; i += 150) {
     const stuk = klanten.slice(i, i + 150)
-    const [{ data: f }, { data: r }] = await Promise.all([
-      admin.from('invoices').select('client_id, amount_excl, status, kind').in('client_id', stuk).limit(10_000),
-      admin.from('recurring_invoices').select('id, client_id, start_month, end_month, amount_excl, active, deleted_at').in('client_id', stuk),
+    const [f, r] = await Promise.all([
+      alle<LtvFactuur>((a, b) => admin.from('invoices').select('client_id, amount_excl, status, kind').in('client_id', stuk).order('id').range(a, b)),
+      alle<LtvReeks>((a, b) => admin.from('recurring_invoices').select('id, client_id, start_month, end_month, amount_excl, active, deleted_at').in('client_id', stuk).order('id').range(a, b)),
     ])
-    facturen.push(...((f ?? []) as LtvFactuur[]))
-    reeksen.push(...((r ?? []) as LtvReeks[]))
+    facturen.push(...f)
+    reeksen.push(...r)
   }
   const maanden: LtvMaand[] = []
   for (let i = 0; i < reeksen.length; i += 150) {
-    const { data } = await admin.from('recurring_invoice_months').select('recurring_id, month, status, amount_excl, invoice_id, verwijderd_op').in('recurring_id', reeksen.slice(i, i + 150).map((x) => x.id))
-    maanden.push(...((data ?? []) as LtvMaand[]))
+    const stuk = reeksen.slice(i, i + 150).map((x) => x.id)
+    maanden.push(...await alle<LtvMaand>((a, b) => admin.from('recurring_invoice_months').select('recurring_id, month, status, amount_excl, invoice_id, verwijderd_op').in('recurring_id', stuk).order('id').range(a, b)))
   }
   return lifetimeWaarden({ facturen, reeksen, maanden, huidigeMaand: brusselDag().slice(0, 7) })
 }
@@ -867,7 +886,7 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
   const vandaag = brusselDag()
   const { van, tot } = statVenster(o.jaar, o.maand)
   const vanTs = zoneNaarIso(van, '00:00'), totTs = zoneNaarIso(tot, '00:00')
-  const [notRuw, leadsRuw, { data: lijstData }, t, { data: klokData }, contractRuw, appMensen] = await Promise.all([
+  const [notRuw, leadsRuw, { data: lijstData }, t, klokData, contractRuw, appMensen] = await Promise.all([
     van < tot
       ? alle<StatNotitie>((a, b) => admin.from('abm_notities').select('abm_id, uitkomst, door, door_id, created_at').not('uitkomst', 'is', null)
         .gte('created_at', vanTs).lt('created_at', totTs).order('created_at').order('id').range(a, b))
@@ -878,8 +897,8 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
     admin.from('abm_lijsten').select('id, naam, bedrijf').is('verwijderd_op', null),
     tellingen(admin, vandaag),
     van < tot
-      ? admin.from('bel_klok').select('user_id, naam, lijst_id, start_op, eind_op, seconden').lt('start_op', totTs).or(`eind_op.is.null,eind_op.gt.${new Date(vanTs).toISOString()}`).limit(20_000)
-      : Promise.resolve({ data: [] }),
+      ? alle<KlokRij>((a, b) => admin.from('bel_klok').select('user_id, naam, lijst_id, start_op, eind_op, seconden').lt('start_op', totTs).or(`eind_op.is.null,eind_op.gt.${new Date(vanTs).toISOString()}`).order('id').range(a, b))
+      : Promise.resolve([] as KlokRij[]),
     // Getekende contracten in de periode (top closer en omzet per collega).
     van < tot
       ? alle<{ id: string; title: string | null; client_id: string | null; signed_at: string; contract_waarde_excl: number | null; bedrijf: string | null }>((a, b) => admin.from('contracts')
@@ -896,7 +915,7 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
 
   // Belklok, geknipt tot de periode (een lopende klok telt tot nu). Wie vastzit: enkel de klok op zijn lijsten.
   const vanMs = Date.parse(vanTs), totMs = Date.parse(totTs), nuMs = Date.now()
-  const klok: StatKlok[] = ((klokData ?? []) as { user_id: string; naam: string; lijst_id: string | null; start_op: string; eind_op: string | null; seconden: number | null }[])
+  const klok: StatKlok[] = klokData
     .filter((k) => !o.vast || (k.lijst_id && zichtbaar.has(k.lijst_id)))
     .map((k) => ({ user_id: k.user_id, naam: k.naam, seconden: klokSeconden(k, vanMs, totMs, nuMs) }))
     .filter((k) => k.seconden > 0)

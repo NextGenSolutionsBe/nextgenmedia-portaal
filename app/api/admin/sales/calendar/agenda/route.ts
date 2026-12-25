@@ -1,6 +1,6 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
-import { createAdminSupabaseClient, requireAdmin, requireStaff } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { SIGNATURES } from '@/lib/sales/signatures'
@@ -11,10 +11,12 @@ export const dynamic = 'force-dynamic'
 /**
  * Naam en e-mailhandtekening van een gekoppelde agenda aanpassen.
  * Bij het koppelen worden die al gevraagd; dit is om ze nadien te wijzigen.
+ * Enkel een beheerder: het adres van de handtekening is de afzender van de
+ * uitnodigingen uit die agenda.
  */
 export async function PATCH(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    if (!(await requireAdmin())) return NextResponse.json({ error: 'Enkel een beheerder kan een agenda aanpassen.' }, { status: 403 })
     const b = await req.json()
     const id = String(b.id ?? '')
     if (!id) return NextResponse.json({ error: 'Agenda ontbreekt' }, { status: 400 })
@@ -32,12 +34,13 @@ export async function PATCH(req: NextRequest) {
 
     // Handtekening: ofwel een sleutel uit onze eigen lijst, ofwel niets. Een
     // vrije URL laten we bewust niet toe — die zou zomaar in klantmails komen.
+    // Ook telefoon en e-mail komen enkel uit die lijst: het adres wordt afzender.
     const sig = SIGNATURES.find((s) => s.key === String(b.signature ?? ''))
     const payload: Record<string, unknown> = {
       name,
       signature_image_url: sig?.url ?? null,
-      signature_phone: String(b.phone ?? '').trim() || sig?.phone || null,
-      signature_email: String(b.email ?? '').trim() || sig?.email || null,
+      signature_phone: sig?.phone ?? null,
+      signature_email: sig?.email ?? null,
     }
 
     // Merk van deze agenda: enkel een pipeline van onszelf, of leeg (= beide).

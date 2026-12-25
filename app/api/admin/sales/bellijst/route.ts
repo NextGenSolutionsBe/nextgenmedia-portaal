@@ -1,6 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireStaff } from '@/lib/supabase/server'
+import { oudeVerkoopFout } from '@/lib/sales/afscherming-server'
 import { belLijst, markeerGebeld, maakOngedaan, DAGEN_VOORAF } from '@/lib/sales/bellijst'
 import { listPipelines } from '@/lib/sales/pipelines'
 import { logAudit, requestMeta } from '@/lib/audit'
@@ -17,6 +18,8 @@ export async function GET(req: NextRequest) {
   try {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const dicht = await oudeVerkoopFout(actor.id)
+    if (dicht) return dicht
 
     const dagen = Math.min(14, Math.max(0, Number(req.nextUrl.searchParams.get('dagen')) || DAGEN_VOORAF))
     const [lijst, pipelines] = await Promise.all([belLijst(dagen), listPipelines()])
@@ -38,6 +41,8 @@ export async function PATCH(req: NextRequest) {
   try {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const dicht = await oudeVerkoopFout(actor.id)
+    if (dicht) return dicht
 
     const b = await req.json().catch(() => ({}))
     const id = String(b.appointmentId ?? '').trim()

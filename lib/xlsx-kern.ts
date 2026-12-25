@@ -8,10 +8,9 @@
 // binnenkant werd ingeslikt. Gevolg: bedrijfsnamen vielen weg en er doken kale
 // indexcijfers op in telefoon- en e-mailkolommen — bewezen op de echte lijstbestanden.
 //
-// De fix is [^>]*? — lui. Dan krijgt "/>" de kans om te matchen zodra de
-// attributen op zijn, en kan een cel nooit zijn buurman opslokken. Veilig,
-// want attribuutwaarden kunnen geen ">" bevatten: het eerste sluitpunt dat de
-// luie groep tegenkomt is altijd het echte einde van de tag.
+// De fix: kijken naar het EERSTE ">" na de naam. Staat daar "/>", dan is de cel
+// leeg en kan ze nooit haar buurman opslokken. Veilig, want attribuutwaarden
+// bevatten geen ">": het eerste is altijd het echte einde van de tag.
 
 export type Rij = { cellen: string[]; verborgen: boolean }
 
@@ -34,16 +33,59 @@ export function colIndex(ref: string): number {
   return n - 1
 }
 
+/**
+ * De stukken tussen een openingstag en de eerstvolgende sluittag. Bewust geen patroon
+ * als <x>([\s\S]*?)</x>: ontbreken de sluittags, dan leest dat vanaf elke openingstag
+ * opnieuw tot het einde en staat de server minutenlang te rekenen.
+ */
+export function stukkenTussen(xml: string, open: RegExp, sluit: string): string[] {
+  const uit: string[] = []
+  const zoek = new RegExp(open.source, 'g')
+  for (let m = zoek.exec(xml); m; m = zoek.exec(xml)) {
+    const begin = m.index + m[0].length
+    const eind = xml.indexOf(sluit, begin)
+    if (eind < 0) break
+    uit.push(xml.slice(begin, eind))
+    zoek.lastIndex = eind + sluit.length
+  }
+  return uit
+}
+
+/** Elementen met hun attributen, ook zelfsluitende (<c r="C2"/>), even zuinig gelezen. */
+function elementen(xml: string, naam: 'row' | 'c'): { attrs: string; inhoud: string }[] {
+  const uit: { attrs: string; inhoud: string }[] = []
+  const zoek = new RegExp(`<${naam}\\b`, 'g')
+  const sluit = `</${naam}>`
+  let geenSluittag = false
+  for (let m = zoek.exec(xml); m; m = zoek.exec(xml)) {
+    const begin = m.index + m[0].length
+    const punt = xml.indexOf('>', begin)
+    if (punt < 0) break
+    if (punt > begin && xml[punt - 1] === '/') {
+      uit.push({ attrs: xml.slice(begin, punt - 1), inhoud: '' })
+      zoek.lastIndex = punt + 1
+      continue
+    }
+    const eind = geenSluittag ? -1 : xml.indexOf(sluit, punt + 1)
+    if (eind < 0) { geenSluittag = true; zoek.lastIndex = punt + 1; continue }
+    uit.push({ attrs: xml.slice(begin, punt), inhoud: xml.slice(punt + 1, eind) })
+    zoek.lastIndex = eind + sluit.length
+  }
+  return uit
+}
+
+const TEKST = /<t\b[^<>]*>/
+const teksten = (xml: string) => stukkenTussen(xml, TEKST, '</t>').map(decodeXml).join('')
+const waardeUit = (xml: string) => stukkenTussen(xml, /<v>/, '</v>')[0] ?? ''
+
+/** Zoveel cellen (lege ertussen meegeteld) lezen we hoogstens: een rij met enkel kolom XFD maakt er al 16.384. */
+const MAX_CELLEN = 20_000_000
+
 /** De gedeelde tekstentabel: cellen met t="s" verwijzen hiernaar met een index. */
 export function readSharedStrings(xml: string): string[] {
-  const out: string[] = []
   // Eén <si> kan meerdere <t>-stukken hebben (bij gemengde opmaak); die horen
   // aan elkaar geplakt te worden tot één waarde.
-  for (const m of xml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)) {
-    const parts = [...m[1].matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((t) => decodeXml(t[1]))
-    out.push(parts.join(''))
-  }
-  return out
+  return stukkenTussen(xml, /<si\b[^<>]*>/, '</si>').map(teksten)
 }
 
 /**
@@ -54,30 +96,26 @@ export function readSharedStrings(xml: string): string[] {
  */
 export function readSheet(xml: string, shared: string[]): Rij[] {
   const rows: Rij[] = []
+  let aantalCellen = 0
 
-  // OOK HIER lui ([^>]*?) mét het zelfsluitende alternatief. Excel schrijft een
-  // rij die wel opmaak maar geen cellen heeft als <row r="2" ht="15"/> — met een
-  // gulzige groep slokte die de VOLGENDE rij op, waardoor zichtbare rijen als
-  // verborgen telden en andersom. Zelfde bugklasse als bij de cellen hieronder.
-  for (const rowMatch of xml.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
-    const verborgen = /hidden="1"/.test(rowMatch[1])
-    const inhoud = rowMatch[2] ?? ''
+  // OOK HIER telt de zelfsluitende vorm. Excel schrijft een rij die wel opmaak
+  // maar geen cellen heeft als <row r="2" ht="15"/> — vroeger slokte die de
+  // VOLGENDE rij op, waardoor zichtbare rijen als verborgen telden en andersom. Zelfde bugklasse als bij de cellen hieronder.
+  for (const { attrs: rijAttrs, inhoud } of elementen(xml, 'row')) {
+    const verborgen = /hidden="1"/.test(rijAttrs)
     const cells: string[] = []
-    // LET OP: [^>]*? moet lui blijven — zie de toelichting bovenaan.
-    for (const c of inhoud.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-      const attrs = c[1] ?? ''
-      const inner = c[2] ?? ''
+    for (const { attrs, inhoud: inner } of elementen(inhoud, 'c')) {
       const ref = /r="([A-Z]+\d+)"/.exec(attrs)?.[1]
       const type = /t="([^"]+)"/.exec(attrs)?.[1] ?? 'n'
 
       let value = ''
       if (type === 's') {
-        const idx = Number(/<v>([\s\S]*?)<\/v>/.exec(inner)?.[1] ?? '')
+        const idx = Number(waardeUit(inner))
         value = shared[idx] ?? ''
       } else if (type === 'inlineStr') {
-        value = [...inner.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((t) => decodeXml(t[1])).join('')
+        value = teksten(inner)
       } else {
-        value = decodeXml(/<v>([\s\S]*?)<\/v>/.exec(inner)?.[1] ?? '')
+        value = decodeXml(waardeUit(inner))
         if (type === 'b') value = value === '1' ? 'waar' : value === '0' ? 'onwaar' : value
       }
 
@@ -87,6 +125,8 @@ export function readSheet(xml: string, shared: string[]): Rij[] {
       // Excel gaat tot kolom XFD (16383). Alles daarboven is een vervalst
       // bestand dat ons gigabytes aan lege cellen zou laten alloceren.
       if (at > 16383 || at < 0) continue
+      aantalCellen += Math.max(0, at + 1 - cells.length)
+      if (aantalCellen > MAX_CELLEN) throw new Error('Dit werkblad is te groot om te lezen.')
       while (cells.length < at) cells.push('')
       cells[at] = value.trim()
     }

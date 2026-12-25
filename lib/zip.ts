@@ -15,6 +15,11 @@ import { inflateRawSync, deflateRawSync } from 'zlib'
 
 type ZipEntry = { name: string; data: Buffer }
 
+// Een ZIP van enkele kB kan uitgepakt gigabytes groot zijn. Ruim boven elk echt bestand.
+const MAX_DELEN = 5000
+const MAX_DEEL = 100 * 1024 * 1024
+const MAX_TOTAAL = 200 * 1024 * 1024
+
 /** Leest de bestanden uit een ZIP. Alleen 'stored' en 'deflate' komen voor. */
 export function readZip(buf: Buffer): Map<string, Buffer> {
   const files = new Map<string, Buffer>()
@@ -29,6 +34,8 @@ export function readZip(buf: Buffer): Map<string, Buffer> {
 
   const count = buf.readUInt16LE(eocd + 10)
   let p = buf.readUInt32LE(eocd + 16)
+  if (count > MAX_DELEN) throw new Error('Dit bestand bevat te veel onderdelen.')
+  let totaal = 0
 
   for (let n = 0; n < count; n++) {
     if (buf.readUInt32LE(p) !== 0x02014b50) break
@@ -47,9 +54,16 @@ export function readZip(buf: Buffer): Map<string, Buffer> {
     const dataStart = localOffset + 30 + lNameLen + lExtraLen
     const raw = buf.subarray(dataStart, dataStart + compSize)
 
+    let data: Buffer | null = null
     try {
-      files.set(name, method === 0 ? Buffer.from(raw) : inflateRawSync(raw))
-    } catch { /* onleesbaar onderdeel overslaan */ }
+      data = method === 0 ? Buffer.from(raw) : inflateRawSync(raw, { maxOutputLength: MAX_DEEL })
+    } catch { /* onleesbaar (of veel te groot) onderdeel overslaan */ }
+    if (data) {
+      totaal += data.length
+      // Buiten de try: deze grens mag niet als "onleesbaar onderdeel" verdwijnen.
+      if (totaal > MAX_TOTAAL) throw new Error('Dit bestand is uitgepakt te groot.')
+      files.set(name, data)
+    }
 
     p += 46 + nameLen + extraLen + commentLen
   }

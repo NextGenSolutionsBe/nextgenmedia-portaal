@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { cancelReminderManually, rescheduleReminder } from '@/lib/sales/reminders'
+import { magAfspraak, vasteVerkoop } from '@/lib/sales/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 
 export const dynamic = 'force-dynamic'
@@ -33,8 +34,9 @@ export async function POST(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const org = await getOrCreateSalesOrg()
     const { data: ownRows } = await admin.from('sales_appointments')
-      .select('id').in('id', wanted).eq('sales_client_id', org.id)
-    const ids = ((ownRows ?? []) as { id: string }[]).map((r) => r.id)
+      .select('id, pipeline_id').in('id', wanted).eq('sales_client_id', org.id)
+    const v = await vasteVerkoop(actor.id)
+    const ids = ((ownRows ?? []) as { id: string; pipeline_id: string | null }[]).filter((r) => magAfspraak(v, r.pipeline_id)).map((r) => r.id)
     if (ids.length === 0) return NextResponse.json({ error: 'Afspraak niet gevonden' }, { status: 404 })
     const appointmentId = ids[0]
 

@@ -3,6 +3,7 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { logLeadEvent } from '@/lib/sales/service'
+import { magLeadZien } from '@/lib/sales/afscherming-server'
 import { merkNaam } from '@/lib/sales/lead-taken'
 import { leadTaken, leadTaakOpties, maakLeadTaak, leadTaakOpnieuw, leadTaakVerantwoordelijke, leadStandaard, LeadTaakFout } from '@/lib/sales/lead-taken-server'
 
@@ -32,7 +33,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const user = await requireStaff()
     if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
-    if (!UUID.test(id)) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
+    if (!UUID.test(id) || !(await magLeadZien(user.id, id))) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     if (req.nextUrl.searchParams.get('opties') === '1') return NextResponse.json(await leadTaakOpties(admin, user.email ?? null, await leadStandaard(admin, id)))
     return NextResponse.json(await leadTaken(admin, id), { headers: { 'Cache-Control': 'no-store' } })
@@ -44,7 +45,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const user = await requireStaff()
     if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
-    if (!UUID.test(id)) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
+    if (!UUID.test(id) || !(await magLeadZien(user.id, id))) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
     const admin = createAdminSupabaseClient()
     const { taak, herhaald } = await maakLeadTaak(admin, id, b, { userId: user.id, email: user.email ?? null })
@@ -66,6 +67,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const user = await requireStaff()
     if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    if (!UUID.test(id) || !(await magLeadZien(user.id, id))) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
     const b = await req.json().catch(() => ({})) as { taak_id?: string; actie?: string; assignee_id?: unknown }
     const admin = createAdminSupabaseClient()
     if (b.actie === 'verantwoordelijke') {

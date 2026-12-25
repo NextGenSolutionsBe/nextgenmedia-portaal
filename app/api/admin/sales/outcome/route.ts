@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { commissionCents } from '@/lib/sales/earnings'
+import { leesGetal } from '@/lib/getal'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { LOST_STAGE, WON_STAGE, normaliseerStage } from '@/lib/sales/stages'
 import { registreerActiviteit } from '@/lib/sales/activiteiten'
@@ -67,8 +68,8 @@ export async function POST(req: NextRequest) {
 
     if (outcome === 'won') {
       // Bedrag komt binnen in euro's; centen zijn de opslageenheid.
-      const euros = Number(String(b.dealValue ?? '').replace(',', '.'))
-      if (!Number.isFinite(euros) || euros <= 0) {
+      const euros = leesGetal(b.dealValue)
+      if (euros === null || euros <= 0) {
         return NextResponse.json({ error: 'Vul de waarde van het eerste contract in' }, { status: 400 })
       }
       const cents = Math.round(euros * 100)

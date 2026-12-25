@@ -1,5 +1,6 @@
 import 'server-only'
 import { readZip } from '@/lib/zip'
+import { stukkenTussen } from '@/lib/xlsx-kern'
 import { parseXlsx } from '@/lib/sales/xlsx'
 
 /**
@@ -130,11 +131,10 @@ function extractDocx(data: Uint8Array): ExtractResultaat {
   for (const blok of blokken) {
     if (blok.startsWith('<w:tbl')) {
       const tabel = blok.slice(0, blok.indexOf('</w:tbl>') + 8)
-      for (const rij of tabel.matchAll(/<w:tr[ >][\s\S]*?<\/w:tr>/g)) {
+      for (const rij of stukkenTussen(tabel, /<w:tr[ >]/, '</w:tr>')) {
         const cellen: string[] = []
-        for (const cel of rij[0].matchAll(/<w:tc[ >]([\s\S]*?)<\/w:tc>/g)) {
-          const t = [...cel[1].matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)]
-            .map((m) => xmlOntsleutel(m[1])).join('').trim()
+        for (const cel of stukkenTussen(rij, /<w:tc[ >]/, '</w:tc>')) {
+          const t = stukkenTussen(cel, TEKST, '</w:t>').map(xmlOntsleutel).join('').trim()
           if (t) cellen.push(t)
         }
         if (cellen.length) regels.push(cellen.join(' | '))
@@ -157,13 +157,13 @@ function extractDocx(data: Uint8Array): ExtractResultaat {
  *
  * LET OP bij het aanpassen van de patronen hieronder: `<w:t[^>]*>` matcht ook
  * `<w:tbl>` en `<w:tc>`, waardoor er ruwe XML in de tekst belandt. Vandaar
- * `<w:t(?:\s[^>]*)?>` — enkel het echte tekstelement.
+ * `<w:t(?:\s[^<>]*)?>` — enkel het echte tekstelement.
  */
+const TEKST = /<w:t(?:\s[^<>]*)?>/
 function alineas(xml: string): string[] {
   const uit: string[] = []
-  for (const p of xml.matchAll(/<w:p[ >]([\s\S]*?)<\/w:p>/g)) {
-    const t = [...p[1].matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)]
-      .map((m) => xmlOntsleutel(m[1])).join('').trim()
+  for (const p of stukkenTussen(xml, /<w:p[ >]/, '</w:p>')) {
+    const t = stukkenTussen(p, TEKST, '</w:t>').map(xmlOntsleutel).join('').trim()
     if (t) uit.push(t)
   }
   return uit

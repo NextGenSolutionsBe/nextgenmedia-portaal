@@ -5,6 +5,7 @@ import { getEmailStatus, RESTRICTED_KEY_HINT, resendKeyFor } from '@/lib/email'
 import { listPipelines } from '@/lib/sales/pipelines'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { dueAt } from '@/lib/sales/reminders'
+import { magAfspraak, vasteVerkoop } from '@/lib/sales/afscherming-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -41,7 +42,8 @@ const MAX_STATUS_LOOKUPS = 60
 
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
     const org = await getOrCreateSalesOrg()
     const pipelines = await listPipelines()
@@ -78,11 +80,12 @@ export async function GET(req: NextRequest) {
       apptRows = (fallback.data ?? []).map((r) => ({ ...r, mail_hidden_at: null }))
     }
 
-    const appts = (apptRows ?? []) as {
+    const v = await vasteVerkoop(actor.id)
+    const appts = ((apptRows ?? []) as {
       id: string; starts_at: string; created_at: string; status: string
       attendee_email: string | null; pipeline_id: string | null
       lead_id: string | null; calendar_id: string | null
-    }[]
+    }[]).filter((a) => magAfspraak(v, a.pipeline_id))
     if (appts.length === 0) return NextResponse.json({ items: [] })
 
     const [{ data: reminderRows, error: remErr }, { data: leadRows }, { data: ownerRows }] = await Promise.all([

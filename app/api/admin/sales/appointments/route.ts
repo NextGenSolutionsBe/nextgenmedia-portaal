@@ -11,6 +11,7 @@ import { createEvent, moveEvent, deleteEvent, werkEventBij } from '@/lib/sales/g
 import { normalizePhone } from '@/lib/sales/dedupe'
 import { bouwAgendaOmschrijving, bouwAgendaTitel, bouwKlantOmschrijving, afspraakMoment, afspraakNotitie } from '@/lib/sales/briefing'
 import { listPipelines, defaultPipelineId } from '@/lib/sales/pipelines'
+import { magAfspraak, magLeadRij, vasteVerkoop } from '@/lib/sales/afscherming-server'
 import { googleKleurId } from '@/lib/sales/merk'
 import {
   maakClickupTaak, werkClickupTaakBij, sluitClickupTaak, stuurInterneMelding,
@@ -116,6 +117,11 @@ export async function POST(req: NextRequest) {
     if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
       return NextResponse.json({ error: 'Ongeldig tijdvak' }, { status: 400 })
     }
+    // Wie aan één bedrijf vastzit, boekt enkel voor dat bedrijf.
+    const v = await vasteVerkoop(actor.id)
+    if (v.vast && (!v.pipelineId || (b.pipelineId && String(b.pipelineId) !== v.pipelineId))) {
+      return NextResponse.json({ error: 'Je boekt enkel afspraken voor je eigen bedrijf.' }, { status: 403 })
+    }
 
     // Eén pipeline: het id komt van de server, nooit uit het verzoek.
     const client = await getOrCreateSalesOrg()
@@ -161,9 +167,9 @@ export async function POST(req: NextRequest) {
     if (leadId) {
       const { data: lead } = await admin
         .from('sales_leads')
-        .select('id, contact_id, stage_key, pipeline_id, sales_contacts ( id, email )')
+        .select('id, contact_id, stage_key, pipeline_id, merken, sales_contacts ( id, email )')
         .eq('id', leadId).eq('sales_client_id', salesClientId).maybeSingle()
-      if (!lead) return NextResponse.json({ error: 'Deze lead staat niet in de pipeline' }, { status: 400 })
+      if (!lead || !(await magLeadRij(actor.id, lead))) return NextResponse.json({ error: 'Deze lead staat niet in de pipeline' }, { status: 400 })
       contactId = (lead as { contact_id: string | null }).contact_id
       leadStage = (lead as { stage_key: string }).stage_key
       leadPipelineId = (lead as { pipeline_id: string | null }).pipeline_id
@@ -179,7 +185,7 @@ export async function POST(req: NextRequest) {
     const chosen = pipelines.find((p) => p.id === String(b.pipelineId ?? ''))?.id
     // Een geldige keuze wint van het merk van de lead; anders de lead, anders
     // de standaard. Een onbekend id wordt genegeerd, niet overgenomen.
-    pipelineId = chosen ?? pipelineId ?? await defaultPipelineId()
+    pipelineId = v.pipelineId ?? chosen ?? pipelineId ?? await defaultPipelineId()
 
     // Hoort de gekozen agenda wel bij dit merk? Elke agenda-koppeling kan aan
     // één merk hangen (Marco×NextGenMedia is een andere agenda dan
@@ -456,7 +462,11 @@ export async function PATCH(req: NextRequest) {
         adres: string | null; notes: string | null; meet_url: string | null
         client_note?: string | null; titel?: string | null; setter_id?: string | null
       } | null }
-    if (!appt) return NextResponse.json({ error: 'Afspraak niet gevonden' }, { status: 404 })
+    const v = await vasteVerkoop(actor.id)
+    if (!appt || !magAfspraak(v, appt.pipeline_id)) return NextResponse.json({ error: 'Afspraak niet gevonden' }, { status: 404 })
+    if (v.vast && b.pipelineId && String(b.pipelineId) !== v.pipelineId) {
+      return NextResponse.json({ error: 'Je werkt enkel met afspraken van je eigen bedrijf.' }, { status: 403 })
+    }
     if (appt.status === 'cancelled') return NextResponse.json({ error: 'Deze afspraak is geannuleerd' }, { status: 400 })
 
     const org = await getOrCreateSalesOrg()
@@ -510,10 +520,11 @@ export async function PATCH(req: NextRequest) {
       const newLeadId: string | null = b.leadId ? String(b.leadId) : null
       if (newLeadId) {
         const { data: lead } = await admin.from('sales_leads')
-          .select('id, contact_id, pipeline_id, sales_contacts ( email )')
+          .select('id, contact_id, pipeline_id, merken, sales_contacts ( email )')
           .eq('id', newLeadId).eq('sales_client_id', appt.sales_client_id as string).maybeSingle()
         if (!lead) return NextResponse.json({ error: 'Deze lead staat niet in de pipeline' }, { status: 400 })
         if (newLeadId !== appt.lead_id) {
+          if (!(await magLeadRij(actor.id, lead))) return NextResponse.json({ error: 'Deze lead staat niet in de pipeline' }, { status: 400 })
           patch.lead_id = newLeadId
           patch.contact_id = (lead as { contact_id: string | null }).contact_id
           patch.pipeline_id = (lead as { pipeline_id: string | null }).pipeline_id
@@ -533,6 +544,8 @@ export async function PATCH(req: NextRequest) {
     }
     // Een uitdrukkelijke merkkeuze wint van wat de lead zegt.
     if (wantedPipeline) patch.pipeline_id = wantedPipeline
+    // Een lead van beide bedrijven neemt de afspraak niet mee naar het andere.
+    else if (v.pipelineId && 'pipeline_id' in patch) patch.pipeline_id = v.pipelineId
 
     // Zelfde regel als bij het boeken: hoort de agenda bij één merk, dan kan de
     // afspraak niet naar het ándere merk — anders staat een NextGenSolutions-
@@ -643,12 +656,14 @@ export async function PATCH(req: NextRequest) {
         }, { status: 502 })
       }
       if (appt.external_event_id && appt.calendar_id) {
-        await deleteEvent(appt.calendar_id, appt.external_event_id)
+        const reden = await deleteEvent(appt.calendar_id, appt.external_event_id)
+        if (reden) waarschuwingen.push(`De afspraak staat in de nieuwe agenda, maar het oude item kon niet weg uit Google Agenda (${reden}). Verwijder het daar zelf.`)
       }
     } else if (appt.external_event_id && appt.calendar_id) {
       if (tijdGewijzigd) {
         try {
-          await moveEvent(appt.calendar_id, appt.external_event_id, start, end, org.timezone)
+          // De genodigde krijgt het nieuwe uur. Veranderen er ook details, dan meldt de stap hieronder alles in één keer.
+          await moveEvent(appt.calendar_id, appt.external_event_id, start, end, org.timezone, !!appt.attendee_email && !detailsGewijzigd)
         } catch (e) {
           return NextResponse.json({ error: `Verplaatst in de app, maar de agenda gaf een fout: ${e instanceof Error ? e.message : 'onbekend'}` }, { status: 502 })
         }
@@ -759,19 +774,24 @@ export async function DELETE(req: NextRequest) {
     const { data: appt } = await admin.from('sales_appointments')
       .select('*').eq('id', id).maybeSingle() as { data: {
         id: string; external_event_id: string | null; calendar_id: string | null
-        clickup_task_id?: string | null
+        pipeline_id: string | null; clickup_task_id?: string | null
       } | null }
-    if (!appt) return NextResponse.json({ error: 'Afspraak niet gevonden' }, { status: 404 })
+    if (!appt || !magAfspraak(await vasteVerkoop(actor.id), appt.pipeline_id)) return NextResponse.json({ error: 'Afspraak niet gevonden' }, { status: 404 })
 
-    await admin.from('sales_appointments').update({ status: 'cancelled' }).eq('id', id)
+    // Eerst onze eigen stand: lukt die niet, dan blijft ook Google ongemoeid.
+    const { error } = await admin.from('sales_appointments').update({ status: 'cancelled' }).eq('id', id)
+    if (error) return NextResponse.json({ error: 'Annuleren mislukt. Probeer het opnieuw.' }, { status: 500 })
+    const waarschuwingen: string[] = []
     if (appt.external_event_id) {
-      await deleteEvent(appt.calendar_id as string, appt.external_event_id as string)
+      const reden = appt.calendar_id ? await deleteEvent(appt.calendar_id, appt.external_event_id) : 'de agenda is niet (meer) gekoppeld'
+      if (reden) waarschuwingen.push(`Geannuleerd in de app, maar niet in Google Agenda (${reden}). Verwijder de afspraak daar zelf en verwittig de prospect.`)
     }
     // De afspraak uit de agenda (prullenbak) — best-effort.
-    const waarschuwing = await sluitClickupTaak(id, (appt.clickup_task_id as string | null) ?? null)
+    const taakW = await sluitClickupTaak(id, (appt.clickup_task_id as string | null) ?? null)
+    if (taakW) waarschuwingen.push(taakW)
     // Nog niet verstuurde herinnering intrekken (best-effort).
     await afspraakHerinneringBijwerken(admin, id)
-    return NextResponse.json({ ok: true, waarschuwing })
+    return NextResponse.json({ ok: true, waarschuwing: waarschuwingen.length ? waarschuwingen.join('\n') : null })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

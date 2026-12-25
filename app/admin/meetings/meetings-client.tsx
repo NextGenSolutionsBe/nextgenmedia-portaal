@@ -1261,7 +1261,12 @@ function AfspraakVenster({ a, opties, onSluit, onVeranderd }: { a: Afspraak; opt
   const kan = opties.rechten.aanpassen && opties.rechten.verkoop
   async function doe(sleutel: string, fn: () => Promise<unknown>, ok: string) {
     setBezig(sleutel)
-    try { await fn(); toast.success(ok); onVeranderd(); onSluit() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
+    try {
+      const r = await fn() as { waarschuwing?: string | null } | null | undefined
+      toast.success(ok)
+      if (r?.waarschuwing) toast.warning(r.waarschuwing, { duration: 12000 })
+      onVeranderd(); onSluit()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
   }
   const h = a.herinnering
   return (

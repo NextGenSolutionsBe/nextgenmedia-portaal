@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Trophy, XCircle, RotateCcw } from 'lucide-react'
 import { commissionCents, euro, TIJDSBELASTING, gewogenWaardeCents } from '@/lib/sales/earnings'
+import { leesGetal } from '@/lib/getal'
 
 /**
  * Gewonnen of verloren afsluiten. Alleen zichtbaar voor een admin: hier hangt
@@ -28,7 +29,7 @@ export function OutcomePanel({ appointmentId, aanwezigheid = null, voorbij = fal
   const [busy, setBusy] = useState(false)
 
   const pct = commissionPct ?? 7
-  const euros = Number(value.replace(',', '.'))
+  const euros = leesGetal(value) ?? NaN
   const preview = Number.isFinite(euros) && euros > 0
     ? commissionCents(Math.round(euros * 100), pct)
     : 0

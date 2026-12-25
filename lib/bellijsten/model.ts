@@ -441,6 +441,13 @@ export type DubbelSoort = 'lijst' | 'andere_lijst' | 'klant' | 'pipeline' | 'oud
  */
 export type Dubbel = { soort: DubbelSoort; tekst: string; reden: keyof Sleutels; ref?: string }
 
+/**
+ * De tekst bij een mogelijke dubbel. `mag` = false (wie kijkt zit vast aan één bedrijf en dit is
+ * van het andere): enkel dat we het bedrijf al kennen, zonder naam, fase of lijst.
+ */
+export const dubbelTekst = (soort: DubbelSoort, vol: string, mag: boolean): string =>
+  mag ? vol : soort === 'oud' ? 'Al ooit gebeld' : 'Al gekend bij NextGen Agency'
+
 /** Wat al nagekeken is als "geen duplicaat" valt weg. */
 export const zonderNagekeken = (d: Dubbel[], geenDubbel: string[] | null | undefined) => {
   const weg = new Set(geenDubbel ?? [])
