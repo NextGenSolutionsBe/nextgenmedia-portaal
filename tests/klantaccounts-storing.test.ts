@@ -33,7 +33,7 @@ M._load = function (req: string, parent: unknown, isMain: boolean) {
   return req in NEP ? NEP[req] : vorige.call(this, req, parent, isMain)
 }
 const { NextRequest } = require('next/server') as typeof import('next/server')
-const { maakKlantAccount, rondActivatieAf, maakActivatie } = require('../lib/klant-account-server') as typeof import('../lib/klant-account-server')
+const { AccountFout, maakKlantAccount, rondActivatieAf, maakActivatie, wisselActivatie } = require('../lib/klant-account-server') as typeof import('../lib/klant-account-server')
 const nieuweKlant = require('../app/api/admin/clients/route') as typeof import('../app/api/admin/clients/route')
 const snel = require('../app/api/admin/clients/snel/route') as typeof import('../app/api/admin/clients/snel/route')
 const gebruikers = require('../app/api/admin/clients/[id]/users/route') as typeof import('../app/api/admin/clients/[id]/users/route')
@@ -80,6 +80,24 @@ test('wachtwoord gekozen: kon de link niet afgesloten worden, dan is dat een fou
     assert.equal(await rondActivatieAf(bank, token, LOGIN), true)
     assert.ok(bank.tabellen.klant_activaties[0].gebruikt_op)
   }
+})
+
+test('de link uit de welkomstmail: hapert de databank, dan nooit "deze link klopt niet" of "dit account bestaat niet meer"', async () => {
+  zet()
+  bank.auth.admin.generateLink = async () => ({ data: { properties: { hashed_token: 'h' } }, error: null })
+  bank.tabellen.user_roles.push({ user_id: LOGIN, role: 'client' })
+  const token = (await maakActivatie(bank, { clientId: KLANT, userId: LOGIN, email: adres('an'), door: null })).url.split('/').pop()!
+  for (const mis of ['klant_activaties.select', 'user_roles.select', 'login']) {
+    bank.fout = (t: string, s: string) => (`${t}.${s}` === mis ? STORING : undefined)
+    const heel = bank.auth.admin.getUserById
+    if (mis === 'login') bank.auth.admin.getUserById = async () => ({ data: { user: null }, error: { message: STORING, status: 500 } })
+    await assert.rejects(wisselActivatie(bank, token), (e: Error) => !(e instanceof AccountFout) && /timeout/.test(e.message), mis)
+    bank.fout = null; bank.auth.admin.getUserById = heel
+  }
+  assert.equal((await wisselActivatie(bank, token)).email, adres('an'))
+  // Bestaat de login echt niet meer, dan zegt de pagina dat wel.
+  bank.auth.admin.getUserById = async () => ({ data: { user: null }, error: { message: 'User not found', status: 404 } })
+  await assert.rejects(wisselActivatie(bank, token), /bestaat niet meer/)
 })
 
 const NIEUW = { company_name: 'Slagerij Voorbeeld', contact_name: 'Jan', email: adres('jan'), password: 'tijdelijk-123', services: ['social-media'], btw_nummer: 'BE0123456749' }
