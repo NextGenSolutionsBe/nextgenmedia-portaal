@@ -3,7 +3,7 @@
 // Uitvoeren: npx tsx --test tests/metricool-planning-scherm.test.ts
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { scherm } from './hulp-scherm'
+import { scherm } from './hulp-scherm-vlak'
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { PortalMetricool } = require('../app/portal/metricool/portal-metricool') as typeof import('../app/portal/metricool/portal-metricool')

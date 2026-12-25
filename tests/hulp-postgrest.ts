@@ -16,13 +16,15 @@ export const db = {
   uniek: {} as Record<string, string[][]>,
   /** Krijgt elke rij die geschreven wordt (en hoeveel er in dat pakket zitten). */
   weiger: null as ((tabel: string, rij: Rij, aantal: number) => Weiger) | null,
+  /** Een lezing die mislukt, per tabel. */
+  leesfout: null as ((tabel: string) => Exclude<Weiger, 'weg'>) | null,
   /** Elke schrijfactie: tabel en aantal rijen. */
   geschreven: [] as { tabel: string; aantal: number }[],
   /** Alles wat niet naar de databank gaat (AI …). Standaard gaat er niets naar buiten. */
   buiten: null as ((url: string, init?: RequestInit) => Promise<Response>) | null,
 }
 export const rijen = (t: string): Rij[] => (db.tabellen[t] ??= [])
-export function leegDb() { db.tabellen = {}; db.uniek = {}; db.weiger = null; db.geschreven = []; db.buiten = null }
+export function leegDb() { db.tabellen = {}; db.uniek = {}; db.weiger = null; db.leesfout = null; db.geschreven = []; db.buiten = null }
 
 const leeg = (v: unknown) => v === null || v === undefined
 const vergelijk = (a: any, b: any) => (typeof a === 'number' ? a - Number(b) : String(a).localeCompare(String(b)))
@@ -57,11 +59,12 @@ function filter(kol: string, expr: string): (r: Rij) => boolean {
 }
 const NIET_ALS_FILTER = new Set(['select', 'order', 'limit', 'offset', 'on_conflict', 'columns'])
 
-/** Wat Postgres zelf weigert: een nulteken of een halve emoji, waar ook in de rij. */
+/** Wat Postgres zelf weigert: een nulteken, een halve emoji of een tijdstip met een jaar van meer dan vier cijfers, waar ook in de rij. */
 function vreemdTeken(v: unknown): Weiger {
   if (typeof v === 'string') {
     if (v.includes('\u0000')) return { code: '22P05', message: 'unsupported Unicode escape sequence' }
     if (/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(v)) return { code: '22P02', message: 'invalid input syntax for type json' }
+    if (/^[+-]\d{6}-\d\d-\d\dT/.test(v)) return { code: '22009', message: 'time zone displacement out of range' }
     return null
   }
   if (!v || typeof v !== 'object') return null
@@ -70,6 +73,7 @@ function vreemdTeken(v: unknown): Weiger {
 }
 
 const antwoord = (body: unknown, status = 200) => new Response(body === null ? null : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+const fout = (f: Exclude<Weiger, 'weg' | null>, status = 400) => antwoord({ code: f.code, message: f.message, details: null, hint: null }, f.status ?? status)
 let teller = 0, volg = 0
 
 async function databank(url: URL, init: RequestInit): Promise<Response> {
@@ -82,6 +86,8 @@ async function databank(url: URL, init: RequestInit): Promise<Response> {
   let geraakt: Rij[] = []
 
   if (methode === 'GET') {
+    const f = db.leesfout?.(tabel)
+    if (f) return fout(f, 500)
     // Zoals Postgres: wat gelijk staat, heeft geen vaste volgorde. Hier wisselt ze bij elke vraag.
     const alle = rijen(tabel).filter(past)
     geraakt = ++teller % 2 || !url.searchParams.get('order') ? alle : [...alle].reverse()
@@ -100,7 +106,7 @@ async function databank(url: URL, init: RequestInit): Promise<Response> {
     for (const r of lijst) {
       const f = vreemdTeken(r) ?? db.weiger?.(tabel, r, lijst.length)
       if (f === 'weg') throw new TypeError('fetch failed')
-      if (f) return antwoord({ code: f.code, message: f.message, details: null, hint: null }, f.status ?? 400)
+      if (f) return fout(f)
     }
     if (methode === 'PATCH') {
       geraakt = rijen(tabel).filter(past)

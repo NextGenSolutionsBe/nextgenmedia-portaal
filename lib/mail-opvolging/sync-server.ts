@@ -3,7 +3,7 @@ import { ImapFlow } from 'imapflow'
 import { simpleParser } from 'mailparser'
 import { lijstAgendaEvents } from '@/lib/sales/google-calendar'
 import { laadAdresboek, projectVanKlant, type ActiefProject } from './adresboek-server'
-import { mailboxen, mapPaden, veiligeFout, type Mailbox } from './mailboxen'
+import { mailboxen, mailDatum, mapPaden, veiligeFout, type Mailbox } from './mailboxen'
 import { leesMailInhoud, type MailTaakVoorstel } from './ai'
 import { isEigen, koppel, nieuwDeel, normEmail, type Adresboek } from './regels'
 import { recenteTaken } from '@/lib/clickup'
@@ -80,11 +80,10 @@ async function leesMailbox(admin: Admin, mb: Mailbox, boek: Adresboek & { namen:
             const k = koppel(anderen, boek)
             if (!k) continue
             const project = k.opdracht_id && actief.has(k.opdracht_id) ? actief.get(k.opdracht_id)! : k.client_id ? perKlant.get(k.client_id) ?? null : null
-            const datum = env.date ? new Date(env.date) : new Date()
             rijen.push({
               message_id: (env.messageId ?? `${mb.gebruiker}:${map}:${uidValidity}:${m.uid}`).slice(0, 500), mailbox: mb.gebruiker, map, uid: m.uid, richting,
               van, aan: naar.slice(0, 30), onderwerp: env.subject ? String(env.subject).slice(0, 300) : null,
-              verzonden_op: (isNaN(datum.getTime()) ? new Date() : datum).toISOString(), in_reply_to: env.inReplyTo ? String(env.inReplyTo).slice(0, 500) : null,
+              verzonden_op: mailDatum(env.date), in_reply_to: env.inReplyTo ? String(env.inReplyTo).slice(0, 500) : null,
               tegenpartij: k.tegenpartij, client_id: k.client_id, opdracht_id: project?.id ?? k.opdracht_id ?? null,
               ...(m.size && m.size > 3_000_000 ? { fragment: null } : {}),
             })

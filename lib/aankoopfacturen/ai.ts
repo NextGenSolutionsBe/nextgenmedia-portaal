@@ -82,9 +82,9 @@ Geen factuur: {"is_factuur": false, "zekerheid": 0.9}`
   const op = tijdOp()
   if (op) throw op
   if (!res.ok) {
-    // Een pdf die de AI niet kan openen (beveiligd, te groot, kapot) is geen storing: die factuur bewaren we zonder lezing.
+    // Een pdf die de AI niet kan openen (beveiligd, te groot, te lang, kapot) is geen storing: die factuur bewaren we zonder lezing.
     const msg: string = json?.error?.message || `HTTP ${res.status}`
-    if (res.status === 400 && /pdf|document|page|password|encrypt|too large|size/i.test(msg)) return null
+    if (res.status === 400 && /pdf|document|page|password|encrypt|too large|too long|size/i.test(msg)) return null
     throw new AiFout(`AI-fout (model ${MODEL()}): ${msg}`)
   }
   const text: string = (json?.content ?? []).map((b: { text?: string }) => b.text ?? '').join('')

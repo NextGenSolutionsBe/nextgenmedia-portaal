@@ -5,7 +5,7 @@
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import Module from 'module'
-import { scherm } from './hulp-scherm'
+import { scherm } from './hulp-scherm-vlak'
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
 const adres = (naam: string) => [naam, 'voorbeeld.test'].join('@')

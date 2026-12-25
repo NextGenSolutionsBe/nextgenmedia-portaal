@@ -1,16 +1,18 @@
 // Mail-opvolging: weigert de databank één mail, dan blijft enkel die achter en leest de app gewoon verder.
 // Is de databank even weg, dan wordt er niets overgeslagen. En het adresboek kent elke lead met een klant
-// of een kaart, ook als er duizenden leads in de bellijsten staan (25 dec 2026).
+// of een kaart, ook als er duizenden leads in de bellijsten staan (25 dec 2026). Is het adresboek even niet te
+// lezen, dan stopt de ronde voor ze een mailbox opent. Een afgekapte uitnodiging houdt de agenda niet tegen.
 // Uitvoeren: npx tsx --test tests/mail-weigering.test.ts
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import Module from 'module'
+import { NextRequest } from 'next/server'
 import { db, leegDb, rijen, strengeAi, type Weiger } from './hulp-postgrest'
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
 const adres = (naam: string, domein = 'klant.test') => [naam, domein].join('@')
 const BUS = adres('info', 'eigen.test')
-type Mail = { uid: number; van: string; onderwerp: string; tekst: string }
+type Mail = { uid: number; van: string; onderwerp: string; tekst: string; datum?: Date }
 let mails: Mail[] = []
 
 class FakeImap {
@@ -29,7 +31,7 @@ class FakeImap {
   async search(q: { uid?: string }) { const van = q.uid ? Number(q.uid.split(':')[0]) : 0; return this.lijst().map((m) => m.uid).filter((u) => u >= van) }
   async *fetch(uids: number[]) {
     for (const m of this.lijst().filter((x) => uids.includes(x.uid))) {
-      yield { uid: m.uid, size: 1000, envelope: { from: [{ address: m.van }], to: [{ address: BUS }], subject: m.onderwerp, date: new Date(), messageId: `<${m.uid}@klant.test>` } }
+      yield { uid: m.uid, size: 1000, envelope: { from: [{ address: m.van }], to: [{ address: BUS }], subject: m.onderwerp, date: m.datum ?? new Date(), messageId: `<${m.uid}@klant.test>` } }
     }
   }
   async fetchOne(uid: string) {
@@ -45,13 +47,17 @@ const laad = (Module as any)._load
   if (naam === 'imapflow') return { ImapFlow: FakeImap }
   if (naam === '@/lib/sales/google-calendar') return { lijstAgendaEvents: async () => [] }
   if (naam === './projecten-server') return { zoekNieuweProjecten: async () => [] }
+  if (naam === '@/lib/supabase/server') return { createAdminSupabaseClient }
   return laad.call(this, naam, ...rest)
 }
-Object.assign(process.env, { IMAP_HOST: 'imap.eigen.test', IMAP_USER: BUS, IMAP_PASSWORD: 'x', ANTHROPIC_API_KEY: 'x' })
+Object.assign(process.env, { IMAP_HOST: 'imap.eigen.test', IMAP_USER: BUS, IMAP_PASSWORD: 'x', ANTHROPIC_API_KEY: 'x', CRON_SECRET: 'geheim' })
 const { createAdminSupabaseClient } = require('../lib/supabase/admin-client') as typeof import('../lib/supabase/admin-client')
 const { leesMailEnAgenda } = require('../lib/mail-opvolging/sync-server') as typeof import('../lib/mail-opvolging/sync-server')
 const { laadAdresboek } = require('../lib/mail-opvolging/adresboek-server') as typeof import('../lib/mail-opvolging/adresboek-server')
 const { leesMailInhoud, beoordeelProject } = require('../lib/mail-opvolging/ai') as typeof import('../lib/mail-opvolging/ai')
+const { mailDatum } = require('../lib/mail-opvolging/mailboxen') as typeof import('../lib/mail-opvolging/mailboxen')
+const { leesUitnodigingen } = require('../lib/agenda/mail-uitnodigingen') as typeof import('../lib/agenda/mail-uitnodigingen')
+const planner = require('../app/api/cron/mail-opvolging/route') as typeof import('../app/api/cron/mail-opvolging/route')
 
 const klantmail = (uid: number, tekst = 'Wanneer kunnen we starten?', onderwerp = `Re: contract ${uid}`): Mail => ({ uid, van: adres('info'), onderwerp, tekst })
 const logboek: string[] = []
@@ -164,4 +170,69 @@ test('adresboek: een lead met een klant of een kaart telt altijd mee, hoe lang d
   assert.deepEqual(boek.adressen.get(adres('lead4853', 'bedrijf4853.test')), { client_id: 'k1', opdracht_id: 'o1' })
   // Een lead zonder klant of kaart hoort er nog altijd niet in.
   assert.ok(!boek.adressen.has(adres('lead4', 'bedrijf4.test')))
+})
+
+test('de datum van een mail blijft zoals ze is; ontbreekt ze of kan ze niet kloppen, dan telt nu', () => {
+  const nu = Date.parse('2026-12-25T12:00:00Z'), dag = 86_400_000
+  for (const goed of ['2000-01-01T00:00:00.000Z', '2026-11-24T08:15:30.000Z', '2026-12-25T12:00:00.000Z', '2026-12-26T02:00:00.000Z']) {
+    assert.equal(mailDatum(new Date(goed), nu), goed)
+    assert.equal(mailDatum(goed, nu), goed)
+  }
+  for (const fout of [undefined, null, '', 'gisteren', new Date('x'), new Date('+020266-12-25T00:00:00Z'), new Date('-000001-01-01T00:00:00Z'), new Date('1999-12-31T23:59:59Z'), new Date(nu + 3 * dag)]) {
+    assert.equal(mailDatum(fout, nu), '2026-12-25T12:00:00.000Z', String(fout))
+  }
+})
+
+test('een mail met een datum die niet kan, wordt gewoon bewaard en telt als nu', async () => {
+  mails = [{ ...klantmail(11), datum: new Date('+020266-12-25T00:00:00Z') }, { ...klantmail(12), datum: new Date('2026-12-20T09:30:00Z') }]
+  assert.equal((await ronde()).bewaard, 2)
+  const op = (uid: number) => rijen('mail_berichten').find((r) => r.uid === uid)!.verzonden_op
+  assert.ok(Math.abs(Date.parse(op(11)) - Date.now()) < 60_000, op(11))
+  assert.equal(op(12), '2026-12-20T09:30:00.000Z')
+  assert.deepEqual(logboek, [])
+})
+
+const TRAAG: Weiger = { code: 'PGRST003', message: 'Timed out acquiring connection from connection pool.', status: 504 }
+
+test('is een deel van het adresboek even niet te lezen, dan stopt de ronde en leest de volgende alles', async () => {
+  mails = [klantmail(11), klantmail(12)]
+  for (const deel of ['clients', 'client_users', 'contracts', 'offertes', 'klant_meetings', 'opdrachten', 'sales_appointments', 'abm_bedrijven', 'mail_projecten']) {
+    db.leesfout = (tabel) => (tabel === deel ? TRAAG : null)
+    await assert.rejects(ronde(), /connection pool/, deel)
+    assert.equal(bladwijzer(), 10, deel)
+  }
+  db.leesfout = null
+  assert.equal((await ronde()).bewaard, 2)
+  assert.deepEqual(bewaard(), [11, 12])
+})
+
+test('de planner meldt zo een ronde als mislukt', async () => {
+  mails = [klantmail(11)]
+  const vraag = async () => {
+    const error = console.error
+    console.error = () => {}
+    try { const r = await planner.GET(new NextRequest('https://app.test/api', { headers: { authorization: 'Bearer geheim' } })); return { status: r.status, j: await r.json() } } finally { console.error = error }
+  }
+  db.leesfout = (tabel) => (tabel === 'clients' ? TRAAG : null)
+  const mislukt = await vraag()
+  assert.equal(mislukt.status, 500)
+  assert.ok(mislukt.j.error)
+  assert.equal(mislukt.j.ok, undefined)
+  db.leesfout = null
+  const goed = await vraag()
+  assert.deepEqual([goed.status, goed.j.ok, goed.j.mappen[0].bewaard], [200, true, 1])
+})
+
+test('uitnodigingen: een mail die midden in een emoji afgekapt wordt, leest de AI gewoon', async () => {
+  const dag = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)
+  db.buiten = strengeAi(() => new Response(JSON.stringify({ content: [{ text: JSON.stringify({ titel: 'Overleg', datum: dag, van: '10:00', tot: '11:00', zeker: 0.9 }) }] })))
+  const link = 'https://meet.google.com/abc-defg-hij '
+  mails = [
+    klantmail(11, link, `Uitnodiging ${'a'.repeat(187)}\u{1F600}`),
+    klantmail(12, `${link}${'a'.repeat(2499 - link.length)}\u{1F600} tot dan`, 'Uitnodiging overleg'),
+  ]
+  const [r] = await leesUitnodigingen(createAdminSupabaseClient())
+  assert.equal(r.fout, null)
+  assert.equal(r.voorstellen, 2)
+  assert.equal(rijen('ag_mail_scan')[0].laatste_uid, 12)
 })

@@ -1,6 +1,7 @@
 // Aankoopfacturen: weigert de databank een mail, dan telt dat als poging en leest de app na vijf pogingen
 // gewoon verder. Een storing of een timeout telt nooit: een echte factuur wordt daardoor nooit overgeslagen
-// (25 dec 2026). Hele rondes met een nagebootste mailbox, Gmail, databank en AI.
+// (25 dec 2026). Kan een mail of een pdf nooit gelezen worden, dan houdt ze de volgende niet tegen.
+// Hele rondes met een nagebootste mailbox, Gmail, databank en AI.
 // Uitvoeren: npx tsx --test tests/aankoopfacturen-weigering.test.ts
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
@@ -10,10 +11,12 @@ import { db, leegDb, rijen, strengeAi, type Rij, type Weiger } from './hulp-post
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
 const adres = (naam: string, domein: string) => [naam, domein].join('@')
 const BUS = adres('info', 'nextgenmedia.be'), GMAIL = adres('facturen', 'gmail.test')
-type Mail = { uid: number; map: string; onderwerp: string; naam: string; nr: string }
+/** `kapot`: de mail-lezer (mailparser) geeft een fout. `datum`: de datumkop van de mail, standaard nu. */
+type Mail = { uid: number; map: string; onderwerp: string; naam: string; nr: string; kapot?: boolean; datum?: Date }
 let mails: Mail[] = []
 const mail = (uid: number, nr: string, o: Partial<Mail> = {}): Mail => ({ uid, nr, map: 'INBOX', onderwerp: `Factuur ${nr}`, naam: 'Leverancier', ...o })
 const ruw = (m: Mail) => Buffer.from([
+  ...(m.kapot ? ['X-Test: kapot'] : []),
   'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary="G"', '',
   '--G', `Content-Type: application/pdf; name="factuur-${m.nr}.pdf"`, 'Content-Disposition: attachment', 'Content-Transfer-Encoding: base64', '',
   Buffer.from(`%PDF-1.4\n% NR:${m.nr}\n%%EOF\n`).toString('base64'), '--G--', '',
@@ -38,7 +41,7 @@ class FakeImap {
     for (const m of this.lijst().filter((x) => uids.includes(x.uid))) {
       yield {
         uid: m.uid, size: 2000, headers: Buffer.from(''), bodyStructure: { type: 'multipart/mixed', childNodes: [{ type: 'application/pdf', dispositionParameters: { filename: `factuur-${m.nr}.pdf` } }] },
-        envelope: { messageId: `<${m.uid}@leverancier.test>`, subject: m.onderwerp, date: new Date(), from: [{ address: adres('boekhouding', 'leverancier.test'), name: m.naam }], to: [{ address: BUS }] },
+        envelope: { messageId: `<${m.uid}@leverancier.test>`, subject: m.onderwerp, date: m.datum ?? new Date(), from: [{ address: adres('boekhouding', 'leverancier.test'), name: m.naam }], to: [{ address: BUS }] },
       }
     }
   }
@@ -61,6 +64,10 @@ const laad = (Module as any)._load
   if (naam === 'server-only') return {}
   if (naam === 'imapflow') return { ImapFlow: FakeImap }
   if (naam === './gmail') return gmail
+  if (naam === 'mailparser') {
+    const echt = laad.call(this, naam, ...rest)
+    return { ...echt, simpleParser: async (bron: Buffer, o: unknown) => { if (bron.includes('X-Test: kapot')) throw new Error('kan deze mail niet lezen'); return echt.simpleParser(bron, o) } }
+  }
   if (naam === '@/lib/email') return { sendEmail: async () => { throw new Error('nooit mailen in deze test') } }
   return laad.call(this, naam, ...rest)
 }
@@ -81,6 +88,15 @@ const rondes = async (n: number) => { for (let i = 0; i < n; i++) await ronde() 
 const facturen = () => rijen('aankoop_facturen').map((f) => f.factuurnummer).sort()
 const weigerFactuur = (f: Weiger, welke: (r: Rij) => boolean) => { db.weiger = (tabel, r) => (tabel === 'aankoop_facturen' && welke(r) ? f : null) }
 const WAARDE: Weiger = { code: '22003', message: 'numeric field overflow' }
+
+/** De AI weigert één pdf met deze melding, zoals ze dat doet (400); de andere leest ze gewoon. */
+const aiWeigert = (nr: string, message: string) => {
+  const gewoon = db.buiten!
+  db.buiten = async (url, init) => {
+    const r = await gewoon(url, init)
+    return gelezen.at(-1) === nr ? new Response(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message } }), { status: 400 }) : r
+  }
+}
 
 /** Dezelfde test voor een gewone mailbox (IMAP) en voor Gmail. */
 const BRONNEN = {
@@ -143,6 +159,40 @@ for (const [bron, klaarzetten] of Object.entries(BRONNEN)) {
     assert.ok(rijen('aankoop_facturen').some((r) => r.factuurnummer === 'F2'))
   })
 
+  test(`${bron}: een mail die niet te lezen is, staat meteen bij Overgeslagen en houdt de volgende niet tegen`, async () => {
+    klaarzetten()
+    mails = [mail(100, 'F1', { kapot: true }), mail(101, 'F2')]
+    await ronde()
+    assert.deepEqual(facturen(), ['F2'])
+    assert.deepEqual(rijen('aankoop_overgeslagen').map((r) => [r.onderwerp, r.reden]), [['Factuur F1', 'Mail kon niet gelezen worden. Open ze zelf.']])
+    await ronde()
+    assert.equal(rijen('aankoop_overgeslagen').length, 1)
+    assert.deepEqual(gelezen, ['F2'])
+  })
+
+  test(`${bron}: een pdf die te lang is voor de AI, staat er om zelf na te kijken en houdt de volgende niet tegen`, async () => {
+    klaarzetten()
+    mails = [mail(100, 'F1'), mail(101, 'F2')]
+    aiWeigert('F1', 'prompt is too long: 1201334 tokens > 1000000 maximum')
+    await rondes(2)
+    const f = rijen('aankoop_facturen').find((r) => r.onderwerp === 'Factuur F1')
+    assert.deepEqual([f?.status, f?.twijfel, f?.factuurnummer], ['te_verwerken', true, null])
+    assert.ok(rijen('aankoop_facturen').some((r) => r.factuurnummer === 'F2'))
+    assert.deepEqual(gelezen, ['F1', 'F2'], 'elke pdf gaat één keer naar de AI')
+  })
+
+  test(`${bron}: heeft de AI geen tegoed meer, dan wordt er nooit iets overgeslagen`, async () => {
+    klaarzetten()
+    mails = [mail(100, 'F1')]
+    const gewoon = db.buiten
+    aiWeigert('F1', 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.')
+    await rondes(8)
+    assert.deepEqual([rijen('aankoop_facturen'), rijen('aankoop_overgeslagen')], [[], []])
+    db.buiten = gewoon
+    await ronde()
+    assert.deepEqual(facturen(), ['F1'])
+  })
+
   test(`${bron}: een storing of een timeout telt nooit als poging, hoe lang ze ook duurt`, async () => {
     const storingen: Weiger[] = ['weg', { code: '57014', message: 'canceling statement due to statement timeout', status: 500 }, { code: 'PGRST003', message: 'Timed out acquiring connection from connection pool.', status: 504 }]
     for (const storing of storingen) {
@@ -171,4 +221,15 @@ test('een mailbox: ook de andere mappen worden daarna weer gelezen', async () =>
   assert.deepEqual(facturen(), [])
   await ronde()
   assert.deepEqual(facturen(), ['F3'])
+})
+
+test('een mailbox: een mail met een datum die niet kan, wordt gewoon gelezen en telt als nu ontvangen', async () => {
+  BRONNEN['een mailbox']()
+  mails = [mail(100, 'F1', { datum: new Date('+020266-12-25T00:00:00Z') }), mail(101, 'F2', { datum: new Date('2026-12-20T09:30:00Z') })]
+  await ronde()
+  assert.deepEqual(facturen(), ['F1', 'F2'])
+  assert.deepEqual(gelezen, ['F1', 'F2'])
+  const op = (nr: string) => rijen('aankoop_facturen').find((f) => f.factuurnummer === nr)!.ontvangen_op
+  assert.ok(Math.abs(Date.parse(op('F1')) - Date.now()) < 60_000, op('F1'))
+  assert.equal(op('F2'), '2026-12-20T09:30:00.000Z')
 })

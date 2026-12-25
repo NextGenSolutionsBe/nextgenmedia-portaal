@@ -18,7 +18,12 @@ export type ActiefProject = { id: string; client_id: string | null; lead_id: str
  * adresboek worden bewaard.
  */
 export async function laadAdresboek(admin: Admin): Promise<Adresboek & { projecten: ActiefProject[]; namen: Map<string, string> }> {
-  const veilig = async <T,>(p: PromiseLike<{ data: T[] | null; error?: unknown }>): Promise<T[]> => { try { return (await p).data ?? [] } catch { return [] } }
+  // Mislukt één lezing, dan stopt de ronde hier. Met een half adresboek herkent ze mails van klanten niet, en de bladwijzer schuift toch op.
+  const veilig = async <T,>(p: PromiseLike<{ data: T[] | null; error?: { message: string } | null }>): Promise<T[]> => {
+    const { data, error } = await p
+    if (error) throw new Error(error.message)
+    return data ?? []
+  }
   const [klanten, gebruikers, contracten, offertes, meetings, opdrachten, afspraken, abm, uitMail] = await Promise.all([
     veilig(admin.from('clients').select('id, company_name, email, facturatie_email, website_url, archived_at').limit(5000)),
     veilig(admin.from('client_users').select('client_id, email').limit(10000)),
