@@ -46,11 +46,12 @@ function supabase() {
   })
 }
 
-const NIET_GEVONDEN = new NextResponse('Not found', { status: 404 })
+// Telkens een nieuw antwoord: de inhoud van een Response kan maar één keer verstuurd worden.
+const nietGevonden = () => new NextResponse('Not found', { status: 404 })
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ sleutel: string }> }) {
   const { sleutel } = await params
-  if (!sleutelKlopt(sleutel)) return NIET_GEVONDEN
+  if (!sleutelKlopt(sleutel)) return nietGevonden()
 
   let bericht: unknown
   try {
@@ -88,6 +89,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ sle
  */
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ sleutel: string }> }) {
   const { sleutel } = await params
-  if (!sleutelKlopt(sleutel)) return NIET_GEVONDEN
+  if (!sleutelKlopt(sleutel)) return nietGevonden()
   return new NextResponse('Deze connector werkt via POST.', { status: 405 })
 }

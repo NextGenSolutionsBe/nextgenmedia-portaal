@@ -85,18 +85,49 @@ export function redirectToegestaan(gevraagd: string, geregistreerd: string[]): b
   return geregistreerd.some((r) => gelijk(r, gevraagd))
 }
 
+/** Waar een connector op het internet naar terug mag. Een andere MCP-client toelaten:
+ *  zijn host (met komma's) in MCP_OAUTH_REDIRECT_HOSTS, samen met die van Claude. */
+function toegelatenHosts(): string[] {
+  const uitEnv = (process.env.MCP_OAUTH_REDIRECT_HOSTS ?? '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean)
+  return uitEnv.length ? uitEnv : ['claude.ai', 'claude.com']
+}
+
 /**
- * Is dit een redirect-URI die we überhaupt willen accepteren bij registratie?
- * HTTPS, of loopback voor lokale clients (Claude Code registreert een poort op
- * 127.0.0.1). Alles daarbuiten weigeren we.
+ * Is dit een redirect-URI die we überhaupt willen accepteren?
+ * HTTPS op een bekende host, of loopback voor lokale clients (Claude Code
+ * registreert een poort op 127.0.0.1). Registreren staat voor iedereen open en
+ * de naam van een client is vrij te kiezen: zonder die lijst kan een vreemde
+ * zich "Claude" noemen en de toestemming naar zijn eigen adres laten gaan.
  */
 export function redirectVeilig(uri: string): boolean {
   let u: URL
   try { u = new URL(uri) } catch { return false }
-  if (u.hash) return false
-  if (u.protocol === 'https:') return true
+  if (u.hash || u.username || u.password) return false
+  if (u.protocol === 'https:') return toegelatenHosts().includes(u.host.toLowerCase())
   if (u.protocol === 'http:') return u.hostname === '127.0.0.1' || u.hostname === '[::1]' || u.hostname === 'localhost'
   return false
+}
+
+/**
+ * Mag deze gebruiker (nog) een connector hebben? Enkel een beheerder, en met
+ * `metBlokkering` ook enkel als de login niet geblokkeerd is: een beheerder op
+ * non-actief houdt zijn rol, enkel de login gaat dicht.
+ *
+ * Een leesfout GOOIT. Ze als "geen toegang" lezen zou bij elke hapering van de
+ * databank een goede koppeling doen vallen.
+ */
+export async function magKoppelen(db: Db, userId: string, metBlokkering = false): Promise<boolean> {
+  const { data, error } = await db.from('user_roles').select('role').eq('user_id', userId).eq('role', 'admin').limit(1).maybeSingle()
+  if (error) throw new Error('De rechten konden even niet nagekeken worden.')
+  if (!data) return false
+  if (!metBlokkering) return true
+  const { data: u, error: fout } = await db.auth.admin.getUserById(userId)
+  if (fout) {
+    if (fout.status === 404) return false
+    throw new Error('Het account kon even niet nagekeken worden.')
+  }
+  const tot = (u.user as { banned_until?: string | null } | null)?.banned_until
+  return !!u.user && !(tot && new Date(tot).getTime() > Date.now())
 }
 
 export type Toegang = { userId: string; clientId: string; scope: string }
@@ -112,15 +143,17 @@ export type Toegang = { userId: string; clientId: string; scope: string }
  */
 export async function tokenNaarToegang(db: Db, token: string): Promise<Toegang | null> {
   if (!token) return null
-  const { data } = await db
+  const { data, error } = await db
     .from('mcp_oauth_tokens')
     .select('user_id, client_id, scope, expires_at, revoked_at')
     .eq('access_token_hash', hash(token))
     .maybeSingle()
 
+  if (error) throw new Error('Het token kon even niet nagekeken worden.')
   if (!data) return null
   if (data.revoked_at) return null
   if (new Date(data.expires_at).getTime() <= Date.now()) return null
+  if (!(await magKoppelen(db, data.user_id))) return null
 
   // Bijhouden wanneer een verbinding voor het laatst iets deed, zodat een
   // vergeten koppeling zichtbaar is in plaats van stilletjes te blijven bestaan.
@@ -161,6 +194,39 @@ export async function tokensUitgeven(
   if (error) throw new Error(error.message)
 
   return { access_token: access, refresh_token: refresh, expires_in: TOKEN_GELDIG_SEC }
+}
+
+/** Alles van één verbinding intrekken (een code of token is twee keer gebruikt). */
+export async function trekVerbindingIn(db: Db, rij: { client_id: string; user_id: string }): Promise<void> {
+  await db.from('mcp_oauth_tokens')
+    .update({ revoked_at: new Date().toISOString() })
+    .eq('client_id', rij.client_id).eq('user_id', rij.user_id).is('revoked_at', null)
+}
+
+/**
+ * Verversen: een nieuw paar uitgeven en het oude opeisen. null = iemand anders
+ * was net voor met hetzelfde token, dus het is twee keer gebruikt.
+ *
+ * Eerst uitgeven, dan pas het oude intrekken: mislukt het uitgeven, dan blijft
+ * het oude token bruikbaar. En wie de race verliest, ziet zo zeker het paar van
+ * de winnaar staan en trekt het mee in.
+ */
+export async function rouleerTokens(
+  db: Db, rij: { id: string; client_id: string; user_id: string; scope: string | null },
+): Promise<{ access_token: string; refresh_token: string; expires_in: number } | null> {
+  const tokens = await tokensUitgeven(db, { clientId: rij.client_id, userId: rij.user_id, scope: rij.scope ?? SCOPE })
+  const nu = new Date().toISOString()
+  const { data, error } = await db.from('mcp_oauth_tokens')
+    .update({ revoked_at: nu }).eq('id', rij.id).is('revoked_at', null).select('id')
+  if (error) {
+    await db.from('mcp_oauth_tokens').update({ revoked_at: nu }).eq('access_token_hash', hash(tokens.access_token))
+    throw new Error(error.message)
+  }
+  if (!data?.length) {
+    await trekVerbindingIn(db, rij)
+    return null
+  }
+  return tokens
 }
 
 /**
