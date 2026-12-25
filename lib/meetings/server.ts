@@ -106,15 +106,19 @@ const locatieVan = (m: MeetingRij): string => (m.vorm === 'locatie' ? m.locatie 
 /** Online altijd met Meet; op locatie enkel als die er bewust bij gevraagd is. */
 export const wilMeet = (m: Pick<MeetingRij, 'vorm' | 'met_meet'>): boolean => m.vorm !== 'locatie' || m.met_meet === true
 
-const eventVelden = (m: MeetingRij) => ({
-  summary: m.titel,
-  description: googleOmschrijving(m),
-  startsAt: new Date(m.starts_at).toISOString(),
-  endsAt: new Date(m.ends_at).toISOString(),
-  timezone: m.tijdzone || STANDAARD_TIJDZONE,
-  attendees: genodigden(m),
-  location: locatieVan(m),
-})
+/** De genodigden zien deze afspraak in hun eigen agenda: titel, omschrijving en namen dus zoals in de mail. */
+const eventVelden = (m: MeetingRij) => {
+  const g = voorGenodigde(m)
+  return {
+    summary: g.titel,
+    description: googleOmschrijving(g),
+    startsAt: new Date(m.starts_at).toISOString(),
+    endsAt: new Date(m.ends_at).toISOString(),
+    timezone: m.tijdzone || STANDAARD_TIJDZONE,
+    attendees: genodigden(g),
+    location: locatieVan(m),
+  }
+}
 
 /**
  * Ontbreekt de Meet-link nog, dan eerst even wachten. Een net aangemaakte
@@ -146,7 +150,7 @@ export async function contactregelOpKomendeMeetings(admin: Admin, opts: { toepas
   let overgeslagen = 0
   const fouten: string[] = []
   for (const m of rijen) {
-    const nieuw = googleOmschrijving(m)
+    const nieuw = googleOmschrijving(voorGenodigde(m))
     const heeftGasten = genodigden(m).length > 0
     if (!m.agenda_id || !m.google_calendar_id || !m.google_event_id || !heeftGasten || !contactRegel(m)) { overgeslagen++; continue }
     if (!opts.toepassen) { bijgewerkt++; continue }
