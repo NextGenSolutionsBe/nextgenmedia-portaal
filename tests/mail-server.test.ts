@@ -34,7 +34,11 @@ const nep: Record<string, unknown> = {
 }
 const M = Module as unknown as { _load: (req: string, parent: unknown, isMain: boolean) => unknown }
 const oud = M._load
-M._load = function (req: string, parent: unknown, isMain: boolean) { return req in nep ? nep[req] : oud.call(this, req, parent, isMain) }
+M._load = function (req: string, parent: unknown, isMain: boolean) {
+  if (req in nep) return nep[req]
+  // React kent cache() enkel in Next zelf.
+  return req === 'react' ? { ...(oud.call(this, req, parent, isMain) as object), cache: (f: unknown) => f } : oud.call(this, req, parent, isMain)
+}
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 const context = require('../app/api/admin/email/context/route') as typeof import('../app/api/admin/email/context/route')

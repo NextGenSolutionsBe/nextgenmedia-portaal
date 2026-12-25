@@ -22,6 +22,8 @@ export type ItemData = {
   betaald_bedrag: number; bedrag_incl: number
   /** Wacht op een goedkeuring in Opleveringen (branding). */
   wacht_op?: string | null
+  /** Samengevoegd: de factuur waar ze in zit. */
+  gebundeld_in?: string | null
 }
 
 export async function laadItem(id: string): Promise<ItemData> {

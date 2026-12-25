@@ -4,6 +4,7 @@ import { magIk } from '@/lib/instellingen/laden'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import { isPaar } from '@/lib/facturatie/dubbels'
+import { magItemZien } from '@/lib/facturatie/afscherming-server'
 
 export const dynamic = 'force-dynamic'
 const SLEUTEL = 'factuur_geen_dubbel'
@@ -36,6 +37,7 @@ export async function POST(req: NextRequest) {
     const b = (await req.json().catch(() => null)) as { paar?: unknown; terug?: unknown } | null
     if (!isPaar(b?.paar)) return NextResponse.json({ error: 'Onbekend paar.' }, { status: 400 })
     const paar = b!.paar as string
+    if (!(await Promise.all(paar.split('|').map((id) => magItemZien(p.userId, id)))).every(Boolean)) return NextResponse.json({ error: 'Onbekend paar.' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const { data } = await admin.from('app_settings').select('value').eq('key', SLEUTEL).maybeSingle()
     let rijen = leesRijen(data?.value).filter((r) => r.p !== paar)

@@ -1,7 +1,7 @@
 import 'server-only'
 import { revalidatePath } from 'next/cache'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { inclFromExcl } from '@/lib/invoices'
+import { factuurBestaat, inclFromExcl } from '@/lib/invoices'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { verrekening, vervaldag, auditRegels, workflowRegels, opFactuur, totaalVan, type FactuurRegel } from './facturatie'
@@ -99,11 +99,11 @@ export async function maakWorkflowFactuur(admin: Admin, workflowId: string, door
   let auditBedrag = 0
   if (deal?.audit_factuur_id) {
     const [{ data: af }, { data: al }] = await Promise.all([
-      admin.from('invoices').select('amount_excl, status').eq('id', deal.audit_factuur_id).maybeSingle(),
+      admin.from('invoices').select('amount_excl, status, gebundeld_in').eq('id', deal.audit_factuur_id).maybeSingle(),
       admin.from('ngs_workflows').select('id').eq('deal_id', deal.id).gt('verrekend_bedrag', 0).neq('id', w.id).limit(1),
     ])
-    const a = af as { amount_excl: number | null; status: string } | null
-    if (a && !['geannuleerd', 'gecrediteerd'].includes(a.status) && !(al ?? []).length) auditBedrag = Number(a.amount_excl ?? 0)
+    const a = af as { amount_excl: number | null; status: string; gebundeld_in: string | null } | null
+    if (a && factuurBestaat(a) && !(al ?? []).length) auditBedrag = Number(a.amount_excl ?? 0)
   }
   const v = verrekening(auditBedrag, Number(w.prijs))
   const regels = workflowRegels(w.naam, w.oplossing, Number(w.prijs), v.verrekend)

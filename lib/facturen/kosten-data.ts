@@ -1,6 +1,6 @@
 import 'server-only'
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
-import { normalizeInvoiceStatus, recurringActiveInMonth, type RecurringInvoice } from '@/lib/invoices'
+import { maandIsGefactureerd, normalizeInvoiceStatus, recurringActiveInMonth, type RecurringInvoice } from '@/lib/invoices'
 import { isAfgesloten, normaliseerVerzendstatus } from './status'
 import {
   berekenKostenWinst, rond2, telSamen, vermoedelijkeKostenlijn,
@@ -222,13 +222,16 @@ export type DirecteKostenJaar = {
 
 /** Financiën: doorgerekende kosten per maand van een boekjaar, uit de facturen. */
 export async function directeKostenPerJaar(admin: Admin, year: number): Promise<DirecteKostenJaar> {
-  const [inv, rec] = await Promise.all([
+  const [inv, rec, maanden] = await Promise.all([
     alleRijen<{ id: string; kind: string | null }>((a, b) => admin.from('invoices').select('id, invoice_month, kind, status').like('invoice_month', `${year}-%`).order('id').range(a, b)),
     alleRijen<RecurringInvoice>((a, b) => admin.from('recurring_invoices').select('*').order('id').range(a, b)),
+    alleRijen<{ recurring_id: string; month: string; status: string | null; invoice_id: string | null; verwijderd_op: string | null }>((a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, status, invoice_id, verwijderd_op').like('month', `${year}-%`).order('id').range(a, b)),
   ])
+  // Wat al gefactureerd is, telt ook als de reeks later korter werd.
+  const gefactureerd = new Set(maanden.filter(maandIsGefactureerd).map((m) => `${m.recurring_id}:${m.month}`))
   const invoiceIds = inv.filter((i) => (i.kind ?? 'client') === 'client').map((i) => i.id)
   const refs: { recurring_id: string; maand: string }[] = []
-  for (const r of rec) for (let mi = 0; mi < 12; mi++) { const maand = `${year}-${String(mi + 1).padStart(2, '0')}`; if (recurringActiveInMonth(r, maand)) refs.push({ recurring_id: r.id, maand }) }
+  for (const r of rec) for (let mi = 0; mi < 12; mi++) { const maand = `${year}-${String(mi + 1).padStart(2, '0')}`; if (recurringActiveInMonth(r, maand) || gefactureerd.has(`${r.id}:${maand}`)) refs.push({ recurring_id: r.id, maand }) }
   const per = await kostenPerFactuur(admin, invoiceIds, refs)
   const perMaand = Array(12).fill(0) as number[]; const omzetPerMaand = Array(12).fill(0) as number[]
   const statusTelling: Record<KostenStatus, number> = { volledig: 0, voorlopig: 0, controle_vereist: 0, geen_directe_kosten: 0, ongecontroleerd: 0 }

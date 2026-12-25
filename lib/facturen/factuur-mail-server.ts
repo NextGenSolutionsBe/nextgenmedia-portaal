@@ -91,7 +91,7 @@ type Door = { id: string | null; email: string | null }
 
 export async function verstuurFactuurMail(admin: Admin, o: {
   id: string; nummer?: string | null; merk?: string | null
-  aan: string; onderwerp: string; tekst: string; knop: string; sleutel: string | null
+  aan: string; onderwerp: string; tekst: string; knop: string; sleutel: string | null; magUitreiken: boolean
   door: { id: string; email: string | null }
 }): Promise<Fout> {
   const aan = o.aan.trim()
@@ -106,6 +106,7 @@ export async function verstuurFactuurMail(admin: Admin, o: {
   const r = await voorbereiden(admin, o)
   if ('status' in r) return r
   const { v } = r
+  if (!v.gefactureerd && !o.magUitreiken) return { status: 403, body: { error: 'Je mag facturen niet versturen.' } }
   const peppol = await peppolVan(admin, v)
   return verstuur(admin, v, peppol, { aan, onderwerp, tekst: () => o.tekst, knop: o.knop, sleutel: o.sleutel, door: o.door, vanzelf: false })
 }

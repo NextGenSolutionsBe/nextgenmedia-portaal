@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { magItemZien } from '@/lib/facturatie/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { factuurMailVoorbereid, verstuurFactuurMail } from '@/lib/facturen/factuur-mail-server'
@@ -22,6 +23,7 @@ export async function GET(req: NextRequest) {
     const persoon = await magIk('invoices', 'bekijken')
     if (!persoon) return NextResponse.json({ error: 'Je mag facturen niet bekijken.' }, { status: 403 })
     const s = req.nextUrl.searchParams
+    if (!(await magItemZien(persoon.userId, s.get('id') ?? ''))) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
     const ident = await leesAdminIdentiteit().catch(() => null)
     const r = await factuurMailVoorbereid(createAdminSupabaseClient(), { id: s.get('id') ?? '', nummer: s.get('nummer'), merk: s.get('merk'), naam: ident?.naam ?? null })
     return NextResponse.json(r.body, { status: r.status })
@@ -32,14 +34,16 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const actor = await magIk('invoices', 'aanpassen')
+    // Een open factuur mailen is ze uitreiken: hetzelfde recht als markeren als gefactureerd. Een verstuurde nog eens mailen niet.
+    const [actor, uitreiken] = await Promise.all([magIk('invoices', 'aanpassen'), magIk('invoices', 'goedkeuren')])
     if (!actor) return NextResponse.json({ error: 'Je mag facturen niet versturen.' }, { status: 403 })
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
+    if (!(await magItemZien(actor.userId, String(b.id ?? '')))) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
     const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
     const r = await verstuurFactuurMail(createAdminSupabaseClient(), {
       id: String(b.id ?? ''), nummer: typeof b.nummer === 'string' ? b.nummer : null, merk: typeof b.merk === 'string' ? b.merk : null,
       aan: String(b.to_email ?? ''), onderwerp: String(b.subject ?? ''), tekst: String(b.body ?? ''), knop: String(b.cta_text ?? ''),
-      sleutel, door: { id: actor.userId, email: actor.email ?? null },
+      sleutel, magUitreiken: !!uitreiken, door: { id: actor.userId, email: actor.email ?? null },
     })
     if (r.status === 200 && r.body.ok && !r.body.al_verstuurd) {
       await logAudit({

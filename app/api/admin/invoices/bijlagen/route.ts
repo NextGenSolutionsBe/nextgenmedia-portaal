@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { randomUUID } from 'node:crypto'
 import { safeMessage } from '@/lib/api-error'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { veiligeBestandsnaam } from '@/lib/personeel/invoer'
@@ -20,19 +21,21 @@ const UUID = /^[0-9a-f-]{36}$/i
 
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const ik = await requireStaff()
+    if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
     const id = req.nextUrl.searchParams.get('id')
     if (id) {
       if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldige bijlage' }, { status: 400 })
-      const { data } = await admin.from('invoice_bijlagen').select('pad, naam').eq('id', id).maybeSingle()
-      if (!data) return NextResponse.json({ error: 'Bijlage niet gevonden' }, { status: 404 })
+      const { data } = await admin.from('invoice_bijlagen').select('pad, naam, invoice_id').eq('id', id).maybeSingle()
+      if (!data || !(await magRijZien(ik.id, 'invoices', data.invoice_id))) return NextResponse.json({ error: 'Bijlage niet gevonden' }, { status: 404 })
       const { data: url, error } = await admin.storage.from(BUCKET).createSignedUrl(String(data.pad), 300, { download: String(data.naam) })
       if (error || !url) throw new Error(error?.message ?? 'Openen mislukt')
       return NextResponse.redirect(url.signedUrl)
     }
     const inv = req.nextUrl.searchParams.get('invoice_id') ?? ''
     if (!UUID.test(inv)) return NextResponse.json({ error: 'Ongeldig item' }, { status: 400 })
+    if (!(await magRijZien(ik.id, 'invoices', inv))) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
     const { data } = await admin.from('invoice_bijlagen').select('id, naam, grootte, mime, created_by, created_at').eq('invoice_id', inv).order('created_at')
     return NextResponse.json({ bijlagen: data ?? [] })
   } catch (err) {
@@ -52,7 +55,7 @@ export async function POST(req: NextRequest) {
     if (file.size > MAX_BYTES) return NextResponse.json({ error: 'Maximaal 15 MB per bijlage.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     const { data: factuur } = await admin.from('invoices').select('id').eq('id', inv).maybeSingle()
-    if (!factuur) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
+    if (!factuur || !(await magRijZien(actor.id, 'invoices', inv))) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
     const naam = veiligeBestandsnaam(file.name || 'bijlage')
     // Onder verkoopfacturen/: die map van de (gedeelde) bucket is enkel van deze app.
     const pad = `verkoopfacturen/bijlagen/${inv}/${randomUUID()}-${naam}`
@@ -77,7 +80,7 @@ export async function DELETE(req: NextRequest) {
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldige bijlage' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     const { data: oud } = await admin.from('invoice_bijlagen').select('invoice_id, pad, naam').eq('id', id).maybeSingle()
-    if (!oud) return NextResponse.json({ error: 'Bijlage niet gevonden' }, { status: 404 })
+    if (!oud || !(await magRijZien(actor.id, 'invoices', oud.invoice_id))) return NextResponse.json({ error: 'Bijlage niet gevonden' }, { status: 404 })
     const { error } = await admin.from('invoice_bijlagen').delete().eq('id', id)
     if (error) throw new Error(error.message)
     await admin.storage.from(BUCKET).remove([String(oud.pad)])

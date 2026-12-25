@@ -85,3 +85,16 @@ export function hoogsteFactuurnummer(a: string | null | undefined, b: string | n
   if (x.jaar !== y.jaar) return x.jaar > y.jaar ? maakFactuurnummer(x.jaar, x.volgnr, breedteVan(a)) : maakFactuurnummer(y.jaar, y.volgnr, breedteVan(b))
   return maakFactuurnummer(x.jaar, Math.max(x.volgnr, y.volgnr), Math.max(breedteVan(a), breedteVan(b)))
 }
+
+/** Waar een nummer gebruikt is: op een factuur, een maand van een reeks, of in een verzending die al vertrok. */
+export type Gebruik = { nummer: string; waar: string; invoice_id?: string; recurring_id?: string; maand?: string }
+export type NummerItem = { invoice_id?: string; recurring_id?: string; maand?: string }
+
+/** Het eerste andere item met dit nummer. `zelf` = het item zelf (en de maand waar het bij hoort), dat telt niet. */
+export function anderMetNummer(gebruikt: Gebruik[], nummer: string, zelf: NummerItem[]): Gebruik | null {
+  const eigen = (g: Gebruik) => zelf.some((z) => (!!z.invoice_id && g.invoice_id === z.invoice_id) || (!!z.recurring_id && g.recurring_id === z.recurring_id && g.maand === z.maand))
+  return gebruikt.find((g) => zelfdeFactuurnummer(g.nummer, nummer) && !eigen(g)) ?? null
+}
+
+/** Weigerde de databank omdat dit factuurnummer net op een andere factuur kwam (twee mensen tegelijk)? */
+export const isNummerBezet = (fout: { code?: string | null; message?: string | null } | null | undefined): boolean => fout?.code === '23505' && /factuurnummer/i.test(String(fout.message ?? ''))

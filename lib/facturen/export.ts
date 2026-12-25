@@ -5,7 +5,7 @@ import { DEFAULT_VAT, billingDateFor } from '@/lib/invoices'
 import { maandenTussen, verschuifMaanden } from '@/lib/facturatie/maanden'
 
 export type ExportMaand = { recurring_id: string; month: string; billing_date: string | null; amount_excl: number | string | null; vat_pct: number | string | null; extern_factuurnummer: string | null; verwijderd_op?: string | null; cancelled_at?: string | null }
-export type ExportReeks = { id: string; client_id: string | null; description: string | null; service_slug: string | null; dienst: string | null; bedrijf: string | null; klant_referentie: string | null; start_month: string | null; invoice_day: string | null; amount_excl: number | string | null; vat_pct: number | string | null }
+export type ExportReeks = { id: string; client_id: string | null; description: string | null; service_slug: string | null; dienst: string | null; bedrijf: string | null; klant_referentie: string | null; start_month: string | null; invoice_day: string | null; amount_excl: number | string | null; vat_pct: number | string | null; created_by?: string | null }
 export type ExportMaandRegel = { reeks: ExportReeks; datum: string; omschrijving: string; nummer: string; excl: number; pct: number }
 
 const getal = (v: number | string | null | undefined): number | null => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))

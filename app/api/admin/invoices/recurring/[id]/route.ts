@@ -7,6 +7,10 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { leesGetal } from '@/lib/getal'
 import { INVOICE_DAYS, DEFAULT_VAT, inclFromExcl } from '@/lib/invoices'
 import { stopRecurring } from '@/lib/facturatie/recurring'
+import { zetReeksLijnen } from '@/lib/facturatie/reeks-server'
+import { koppelFout } from '@/lib/facturatie/afscherming-server'
+import { klantenVoor, magRijZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { rijVanVast } from '@/lib/bedrijven/afscherming'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,19 +26,25 @@ const ververs = (clientId?: string | null) => {
 /** GET — de terugkerende facturatie met keuzelijsten, om ze te bewerken. */
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
+    if (!(await magRijZien(actor.id, 'recurring_invoices', id))) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
-    const [{ data: rec }, { data: maanden }, { data: klanten }, { data: contracten }] = await Promise.all([
+    const vast = await vastVoor(actor.id)
+    const [{ data: rec }, { data: maanden }, { data: alleKlanten }, { data: alleContracten }, mijnKlanten] = await Promise.all([
       admin.from('recurring_invoices').select('*').eq('id', id).maybeSingle(),
       admin.from('recurring_invoice_months').select('month, status, invoice_id').eq('recurring_id', id),
       admin.from('clients').select('id, company_name').order('company_name').limit(2000),
-      admin.from('contracts').select('id, title, client_id').order('created_at', { ascending: false }).limit(1000),
+      admin.from('contracts').select('id, title, client_id, bedrijf, created_by').order('created_at', { ascending: false }).limit(1000),
+      vast ? klantenVoor(actor.id, vast) : null,
     ])
     if (!rec) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
     const uitgevoerd = (maanden ?? []).filter((m) => m.status === 'verstuurd' || m.status === 'betaald' || m.invoice_id).length
-    return NextResponse.json({ reeks: rec, uitgevoerd, klanten: klanten ?? [], contracten: contracten ?? [] })
+    const klanten = (alleKlanten ?? []).filter((k) => !mijnKlanten || mijnKlanten.has(k.id))
+    const contracten = (alleContracten ?? []).filter((c) => rijVanVast(vast, actor.id, c)).map((c) => ({ id: c.id, title: c.title, client_id: c.client_id }))
+    return NextResponse.json({ reeks: rec, uitgevoerd, klanten, contracten })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
@@ -54,7 +64,7 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     const { data: oud } = await admin.from('recurring_invoices').select('*').eq('id', id).maybeSingle()
-    if (!oud) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
+    if (!oud || !(await magRijZien(actor.id, 'recurring_invoices', id))) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
     const heeft = (k: string) => Object.prototype.hasOwnProperty.call(b, k)
     const tekst = (v: unknown, max = 500) => { const s = String(v ?? '').trim(); return s ? s.slice(0, max) : null }
@@ -82,6 +92,9 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
       if (e && !YM.test(e)) return NextResponse.json({ error: 'Kies een geldige eindmaand.' }, { status: 400 })
       patch.end_month = e
     }
+    // De editor stuurt altijd alles mee: enkel een andere klant of een ander contract nakijken.
+    const fout = await koppelFout(actor.id, { client_id: patch.client_id !== oud.client_id ? patch.client_id : null, contract_id: patch.contract_id !== oud.contract_id ? patch.contract_id : null })
+    if (fout) return fout
     const start = String(patch.start_month ?? oud.start_month ?? '').slice(0, 7)
     const eind = (heeft('end_month') ? patch.end_month : oud.end_month) as string | null
     if (eind && start && eind.slice(0, 7) < start) return NextResponse.json({ error: 'De eindmaand ligt vóór de startmaand.' }, { status: 400 })
@@ -94,6 +107,11 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     }
     if (heeft('active')) patch.active = !!b.active
     if (!Object.keys(patch).length) return NextResponse.json({ ok: true })
+    // De artikelen komen op de factuur: die gaan mee met een nieuw bedrag of tarief.
+    if (typeof patch.amount_excl === 'number') {
+      const uitleg = await zetReeksLijnen(admin, id, oud, { excl: patch.amount_excl, btw: Number(patch.vat_pct) })
+      if (uitleg) return NextResponse.json({ error: uitleg }, { status: 409 })
+    }
     patch.updated_at = new Date().toISOString()
     const { error } = await admin.from('recurring_invoices').update(patch).eq('id', id)
     if (error) throw new Error(error.message)
@@ -126,7 +144,7 @@ async function deleteHandler(req: NextRequest, { params }: { params: Promise<{ i
     const admin = createAdminSupabaseClient()
     const meta = requestMeta(req)
     const { data: rec } = await admin.from('recurring_invoices').select('*').eq('id', id).maybeSingle()
-    if (!rec) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
+    if (!rec || !(await magRijZien(actor.id, 'recurring_invoices', id))) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
 
     if (req.nextUrl.searchParams.get('definitief') !== '1') {
       const r = await stopRecurring(admin, id, { id: actor.id, email: actor.email ?? null }, meta.ip, meta.userAgent)

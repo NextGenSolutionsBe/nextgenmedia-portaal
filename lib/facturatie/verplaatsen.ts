@@ -50,7 +50,7 @@ export function naVerplaatsen(m: Moment, datum: string, vandaag: string): Moment
     const maand = ymVan(datum)
     return {
       ...m, datum, maand, status,
-      verwacht_op: plusDagen(datum, Math.max(0, Math.round(m.betaaltermijn || 30))),
+      verwacht_op: plusDagen(datum, Math.max(0, Math.round(m.betaaltermijn ?? 30))),
       acties: { ...m.acties, bekijkenUrl: `/admin/invoices?maand=${maand}`, aanpassenUrl: `/admin/invoices?maand=${maand}` },
     }
   }

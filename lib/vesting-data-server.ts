@@ -2,6 +2,8 @@ import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { alleRijen } from '@/lib/alle-rijen'
 import { directeKostenVoorContracten } from '@/lib/facturen/kosten-data'
+import { dagBrussel } from '@/lib/facturatie/planner-model'
+import { btwOfStandaard } from '@/lib/invoices'
 import { berekenVesting, berekenWam, factuurUitRij, leesInstellingen, leadSoortVan, type Contract, type ContractBerekend, type ContractTermijn, type GekoppeldeFactuur, type VestingOverzicht, type WamRij, type WamRijBerekend, type WamTermijn } from '@/lib/vesting'
 import { naarContract, naarKost, naarTermijn, naarWam } from '@/lib/vesting-rijen'
 import { NIET_MEETELLEN_SLEUTEL, teBeoordelen, type KandidaatContract } from '@/lib/vesting-snel'
@@ -79,7 +81,7 @@ function naarKandidaat(r: Record<string, unknown>): KandidaatContract {
   return {
     id: String(r.id), titel: String(r.title ?? 'Contract'), status: String(r.status ?? 'draft'),
     client_id: (r.client_id as string | null) ?? null, klant,
-    signed_at: d(r.signed_at), start_date: d(r.start_date),
+    signed_at: dagBrussel(r.signed_at), start_date: d(r.start_date),
     waarde: n(r.contract_waarde_excl) ?? n(r.contract_waarde_voorstel),
   }
 }
@@ -106,7 +108,7 @@ export async function laadVestingData(admin: Admin = createAdminSupabaseClient()
   const nietMeetellen = Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []
   const vennoten = leesVennoten(setting(VENNOTEN_SLEUTEL))
   const module = ((moduleContracten.data ?? []) as Record<string, unknown>[])
-  const moduleTitel = new Map(module.map((m) => [String(m.id), { titel: String(m.title ?? 'Contract'), status: String(m.status ?? ''), signed_at: d(m.signed_at) }]))
+  const moduleTitel = new Map(module.map((m) => [String(m.id), { titel: String(m.title ?? 'Contract'), status: String(m.status ?? ''), signed_at: dagBrussel(m.signed_at) }]))
 
   // Geschrapte contracten tellen niet mee in de berekening, maar blijven zichtbaar (en te tekenen).
   const contractRijenAlleRuw = (contracten.data ?? []) as Record<string, unknown>[]
@@ -150,7 +152,7 @@ export async function laadVestingData(admin: Admin = createAdminSupabaseClient()
   const contractTermijnRijen = (contractTermijnen.data ?? []) as Record<string, unknown>[]
   const ctermijnen: ContractTermijn[] = contractTermijnRijen.map((r) => ({
     id: String(r.id), contract_id: String(r.contract_id), volgnr: Number(r.volgnr) || 0, periode: String(r.periode ?? '').slice(0, 7),
-    factuurdatum: d(r.factuurdatum) ?? '', bedrag_excl: Number(r.bedrag_excl) || 0, btw_pct: Number(r.btw_pct) || 21,
+    factuurdatum: d(r.factuurdatum) ?? '', bedrag_excl: Number(r.bedrag_excl) || 0, btw_pct: btwOfStandaard(r.btw_pct),
     status: (['gepland', 'gefactureerd', 'betaald', 'geannuleerd'].includes(String(r.status)) ? r.status : 'gepland') as ContractTermijn['status'],
     betaald_op: d(r.betaald_op), invoice_id: (r.invoice_id as string | null) ?? null, in_contract: r.in_contract !== false, notitie: (r.notitie as string | null) ?? null,
   }))

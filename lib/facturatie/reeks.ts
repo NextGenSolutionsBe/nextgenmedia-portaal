@@ -99,3 +99,38 @@ export function factuurdagVan(startDatum: string): 'first' | 'mid' | 'last' | 'p
 }
 
 export const reeksTotaal = (m: ReeksMoment[]): { excl: number; incl: number } => ({ excl: rond(m.reduce((t, x) => t + x.bedrag_excl, 0)), incl: rond(m.reduce((t, x) => t + x.bedrag_incl, 0)) })
+
+type Getal = number | string | null | undefined
+const n0 = (v: Getal): number => Number(v) || 0
+const anders = (a: number, b: number) => Math.abs(a - b) > 0.005
+
+/**
+ * Heeft deze maand een eigen bedrag (extra werk, korting), dus anders dan de reeks? Een gefactureerde
+ * maand bewaart ook het gewone reeksbedrag als momentopname: dat is geen eigen bedrag.
+ */
+export function heeftEigenBedrag(rij: { amount_excl?: Getal; vat_pct?: Getal } | null | undefined, reeks: { amount_excl?: Getal; vat_pct?: Getal }): boolean {
+  if (rij?.amount_excl === null || rij?.amount_excl === undefined) return false
+  return anders(n0(rij.amount_excl), n0(reeks.amount_excl)) || (rij.vat_pct !== null && rij.vat_pct !== undefined && n0(rij.vat_pct) !== n0(reeks.vat_pct))
+}
+
+export type ReeksLijnPatch = { aantal?: number; prijs_excl?: number; korting_pct?: number; korting_eur?: number; btw_pct?: number }
+
+/**
+ * Het bedrag of de btw van een reeks verandert: de artikelen moeten mee, want die komen op de factuur.
+ * Eén artikel krijgt het nieuwe bedrag. Bij meerdere artikelen kan de app niet weten welk artikel
+ * verandert: dan pas je eerst de artikelen aan. `excl` van een lijn = na aantal en korting.
+ */
+export function reeksLijnenMee(lijnen: { id: string; excl: number; btw_pct: number }[], oud: { excl: number; btw: number }, nieuw: { excl: number; btw: number }): { fout: string } | { lijnen: { id: string; patch: ReeksLijnPatch }[] } {
+  const bedragAnders = anders(oud.excl, nieuw.excl), btwAnders = oud.btw !== nieuw.btw
+  if (!lijnen.length || (!bedragAnders && !btwAnders)) return { lijnen: [] }
+  const som = rond(lijnen.reduce((t, l) => t + l.excl, 0))
+  const prijsMee = bedragAnders && anders(som, nieuw.excl)
+  if (lijnen.length > 1 && prijsMee) return { fout: 'Deze reeks heeft meerdere artikelen. Pas eerst de artikelen aan (Kosten en winst, lijn bewerken) en zet daarna hier hetzelfde bedrag.' }
+  if (lijnen.length > 1 && btwAnders && lijnen.some((l) => l.btw_pct !== oud.btw && l.btw_pct !== nieuw.btw)) return { fout: 'De artikelen van deze reeks hebben verschillende btw-tarieven. Pas de btw per artikel aan (Kosten en winst, lijn bewerken).' }
+  return {
+    lijnen: lijnen.map((l) => ({
+      id: l.id,
+      patch: { ...(prijsMee ? { aantal: 1, prijs_excl: nieuw.excl, korting_pct: 0, korting_eur: 0 } : {}), ...(btwAnders && l.btw_pct !== nieuw.btw ? { btw_pct: nieuw.btw } : {}) },
+    })).filter((l) => Object.keys(l.patch).length > 0),
+  }
+}

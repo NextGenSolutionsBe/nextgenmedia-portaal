@@ -35,6 +35,7 @@
  */
 
 import { normaliseerVerzendstatus } from './facturen/status'
+import { btwOfStandaard } from './invoices'
 
 export type ContractStatus = 'actief' | 'voltooid' | 'stopgezet' | 'niet_betaler'
 export type Facturatiemodel = 'maandcontract' | 'eenmalig'
@@ -221,7 +222,7 @@ export function wamSchema(r: Pick<WamRij, 'start_datum' | 'contract_maanden' | '
     const periode = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
     const dagNr = Math.min(start.getDate(), new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())
     const factuurdatum = `${periode}-${String(dagNr).padStart(2, '0')}`
-    uit.push({ volgnr: i + 1, periode, factuurdatum, bedrag_excl: bedrag, btw_pct: n(r.btw_pct) || 21 })
+    uit.push({ volgnr: i + 1, periode, factuurdatum, bedrag_excl: bedrag, btw_pct: btwOfStandaard(r.btw_pct) })
   }
   return uit
 }

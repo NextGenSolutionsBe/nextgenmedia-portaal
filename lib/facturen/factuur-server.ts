@@ -58,7 +58,11 @@ export async function bereidFactuur(admin: Admin, o: { id: string; veld?: string
   const nummer = gefactureerd ? (bewaard || veld) : (veld || bewaard)
   if (nummer) {
     const zelf = item.invoice_id ? { invoice_id: item.invoice_id } : { recurring_id: item.recurring_id ?? undefined, maand: item.maand ?? undefined }
-    const [waar, vertrok] = await Promise.all([nummerAlGebruikt(admin, nummer, zelf), vertrokOpAnder(admin, nummer, item)])
+    const [waar, vertrok] = await Promise.all([
+      // Een factuur die al vertrok, houdt haar eigen nummer: ook een schrijfwijze van vroeger die er twee keer staat.
+      nummerAlGebruikt(admin, nummer, { ...zelf, bewaard: gefactureerd ? bewaard : null }),
+      vertrokOpAnder(admin, nummer, item),
+    ])
     if (waar) fouten.push(`Factuurnummer ${nummer} staat al op ${waar}. Kies het volgende nummer.`)
     // Ook een factuur die al gemaild is maar nog bij Te factureren staat, heeft haar nummer.
     else if (vertrok) fouten.push(`Factuurnummer ${nummer} staat al op een factuur die per mail of via Peppol vertrok. Kies het volgende nummer.`)

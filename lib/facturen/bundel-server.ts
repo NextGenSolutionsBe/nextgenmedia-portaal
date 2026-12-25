@@ -4,7 +4,7 @@
 // de andere facturen gaan op geannuleerd met een verwijzing naar de hoofdfactuur.
 
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { DEFAULT_VAT } from '@/lib/invoices'
+import { btwOfStandaard } from '@/lib/invoices'
 import { regelUitBedrag } from '@/lib/facturen/regels'
 import { laadFactuurItem } from '@/lib/facturatie/item-server'
 import { tabVan, type PlannerStatus } from '@/lib/facturatie/planner-model'
@@ -90,7 +90,7 @@ async function zorgVoorRegel(admin: Admin, f: Rij) {
   if (!(bedrag > 0)) return
   const { count } = await admin.from('invoice_lines').select('id', { count: 'exact', head: true }).eq('invoice_id', f.id)
   if ((count ?? 0) > 0) return
-  const r = regelUitBedrag(titelVan(f), bedrag, Number(f.vat_pct) || DEFAULT_VAT)
+  const r = regelUitBedrag(titelVan(f), bedrag, btwOfStandaard(f.vat_pct))
   const { error } = await admin.from('invoice_lines').insert({
     invoice_id: f.id, volgnr: 1, omschrijving: r.omschrijving, artikel: r.artikel, aantal: r.aantal, eenheid: r.eenheid, prijs_excl: r.prijs_excl,
     btw_pct: r.btw_pct, korting_pct: 0, korting_eur: 0, is_extra: false, classificatie: 'dienst',
@@ -141,7 +141,7 @@ export async function bundel(admin: Admin, o: { hoofd: string; andere: string[];
   const alle = (lijnen ?? []) as Record<string, unknown>[]
   const vanHoofd = alle.filter((l) => l.invoice_id === hoofd.id)
   const vanAndere = volgorde.flatMap((f) => alle.filter((l) => l.invoice_id === f.id))
-  const totalen = bundelTotalen(regelsUitRijen([...vanHoofd, ...vanAndere], Number(hoofd.vat_pct) || DEFAULT_VAT))
+  const totalen = bundelTotalen(regelsUitRijen([...vanHoofd, ...vanAndere], btwOfStandaard(hoofd.vat_pct)))
   const { data, error } = await admin.rpc('factuur_bundel', {
     p_hoofd: hoofd.id, p_andere: andere, p_hoofd_lijnen: vanHoofd.map((l) => l.id), p_andere_lijnen: vanAndere.map((l) => l.id),
     p_excl: totalen.excl, p_incl: totalen.incl, p_contract: totalen.contract, p_vat: totalen.vat, p_titel: (o.titel ?? '').trim().slice(0, 300) || null, p_door: o.door,
@@ -161,7 +161,7 @@ export async function ontbundel(admin: Admin, o: { hoofd: string; door: string |
   const { data: lijnen, error: le } = await admin.from('invoice_lines').select('*').eq('invoice_id', o.hoofd).is('gebundeld_uit', null).order('volgnr')
   if (le) throw new Error(le.message)
   const blijven = (lijnen ?? []) as Record<string, unknown>[]
-  const totalen = bundelTotalen(regelsUitRijen(blijven, Number((h as Rij).vat_pct) || DEFAULT_VAT))
+  const totalen = bundelTotalen(regelsUitRijen(blijven, btwOfStandaard((h as Rij).vat_pct)))
   const { data, error } = await admin.rpc('factuur_ontbundel', {
     p_hoofd: o.hoofd, p_blijven: blijven.map((l) => l.id), p_excl: totalen.excl, p_incl: totalen.incl, p_contract: totalen.contract, p_vat: totalen.vat, p_door: o.door,
   })

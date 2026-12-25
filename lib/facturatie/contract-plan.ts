@@ -20,6 +20,8 @@ export type PlanPost = {
   frequentie: Frequentie | null
   /** Excl. btw per periode (bij eenmalig: het totaal). */
   bedrag: number | null
+  /** Het totaal dat alle facturen samen moeten zijn, als het bedrag per factuur daaruit afgeleid is (de laatste vangt de centen op). */
+  totaal?: number | null
   /** Aantal facturen; null bij terugkerend = onbepaalde duur. */
   perioden: number | null
   /** Start van de dienstverlening of factuurdatum (eenmalig), 'YYYY-MM-DD'. */
@@ -179,7 +181,7 @@ export function maakPlan(invoer: PlanInvoer): Plan {
         sleutel: `${voor}${vanM}`, periode: vanM, van, tot, datum: invoer.moment === 'laatste' ? tot : factuurDatumVan(van),
         titel: factuurTitel(naam, vanM, f.maanden),
         omschrijving: omschrijvingVoor({ naam, periode: periodeNaam(vanM, f.maanden), inbegrepen: post.inbegrepen, tekst: post.omschrijving }),
-        bedrag, btw, eenheid: f.maanden === 1 ? 'maand' : 'forfait', post: i,
+        bedrag: typeof post.totaal === 'number' && aantal === post.perioden && n === aantal - 1 ? rond(post.totaal - bedrag * (aantal - 1)) : bedrag, btw, eenheid: f.maanden === 1 ? 'maand' : 'forfait', post: i,
       })
     }
   })
@@ -296,7 +298,7 @@ export function postenVoorContract(c: ContractVelden, ai: AiPosten | null, klant
     const n = aantal !== null && aantal > 0 ? Math.round(aantal) : duur ? Math.ceil(duur / perFreq(freq)) : null
     const bedrag = perFactuur ?? (waarde !== null && n ? Math.round((waarde / n) * 100) / 100 : null)
     if (perFactuur === null && bedrag !== null) opmerkingen.push(`Bedrag per factuur afgeleid: contractwaarde ÷ ${n}.`)
-    posten = [{ naam, soort: 'terugkerend', frequentie: freq, bedrag, perioden: n, start, inbegrepen: [] }]
+    posten = [{ naam, soort: 'terugkerend', frequentie: freq, bedrag, perioden: n, start, inbegrepen: [], totaal: perFactuur === null && n ? waarde : null }]
   } else if (waarde !== null && waarde > 0 && !duur) {
     posten = [{ naam, soort: 'eenmalig', frequentie: 'eenmalig', bedrag: waarde, perioden: 1, start, inbegrepen: [] }]
     opmerkingen.push('Geen frequentie of looptijd gevonden: als één factuur gepland.')

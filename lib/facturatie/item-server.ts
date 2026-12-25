@@ -4,12 +4,14 @@
 // Leest enkel, schrijft nooit.
 
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { DEFAULT_VAT, billingDateFor, normalizeInvoiceStatus } from '@/lib/invoices'
+import { billingDateFor, btwOfStandaard, normalizeInvoiceStatus, termijnOfStandaard } from '@/lib/invoices'
 import { SERVICE_LABELS } from '@/lib/utils'
 import { normaliseerRegels, regelUitBedrag, type FactuurRegel } from '@/lib/facturen/regels'
 import { bepaalStatus, ontleedSleutel, vandaagBrussel } from '@/lib/facturatie/planner-model'
 import { aandachtspunten, ontbrekendeGegevens, type ItemDetail, type KlantInfo } from '@/lib/facturatie/item-model'
 import { verschuifMaanden, maandenTussen } from '@/lib/facturatie/maanden'
+import { heeftEigenBedrag } from '@/lib/facturatie/reeks'
+import { uitgegevenNummer } from '@/lib/facturatie/factuurnummer-server'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 type Antwoord = { status: number; body: Record<string, unknown> }
@@ -44,9 +46,11 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
       ? ((await admin.from('recurring_invoices').select('contract_id').eq('id', maand.recurring_id).maybeSingle()).data as { contract_id?: string | null } | null)?.contract_id ?? null
       : null
     const contractId = (inv.contract_id as string | null) ?? reeksContract
-    const [{ data: klant }, { data: contract }] = await Promise.all([
+    const open = normalizeInvoiceStatus(inv.status) === 'te_versturen'
+    const [{ data: klant }, { data: contract }, vertrokken] = await Promise.all([
       inv.client_id ? admin.from('clients').select(KLANT).eq('id', inv.client_id).maybeSingle() : Promise.resolve({ data: null }),
       contractId ? admin.from('contracts').select('title, status, bedrijf, bestelbon_nummer').eq('id', contractId).maybeSingle() : Promise.resolve({ data: null }),
+      open && !inv.extern_factuurnummer ? uitgegevenNummer(admin, [`inv:${inv.id}`, ...(maand ? [`rec:${maand.recurring_id}:${maand.month}`] : [])]) : Promise.resolve(null),
     ])
     const contractStatus = (contract as { status?: string | null } | null)?.status ?? null
     // Samengevoegd over contracten heen: ook de bestelbonnen van de andere contracten op de regels (eigen contract eerst).
@@ -57,7 +61,7 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
       for (const c of (ac ?? []) as { bestelbon_nummer?: string | null }[]) bonnen.push(c.bestelbon_nummer?.trim() || null)
     }
     const bestelbon = [...new Set(bonnen.filter((x): x is string => !!x))].join(', ') || null
-    const btw = Number(inv.vat_pct) || DEFAULT_VAT
+    const btw = btwOfStandaard(inv.vat_pct)
     let regels: FactuurRegel[] = normaliseerRegels((lijnen ?? []).map(lijnNaarRegel), btw)
     if (regels.length === 0 && Number(inv.amount_excl) > 0) regels = [regelUitBedrag(String(inv.description ?? 'Factuur'), Number(inv.amount_excl) || 0, btw)]
     const detail: ItemDetail = {
@@ -65,10 +69,10 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
       project: (inv.contract_id ? (contract as { title?: string } | null)?.title : null) ?? svc(inv.service_slug),
       titel: inv.description ?? null, type: inv.factuur_type ?? null, datum: String(inv.invoice_date).slice(0, 10),
       prestatie_van: dag(inv.prestatie_van), prestatie_tot: dag(inv.prestatie_tot), periode: inv.periode ?? null,
-      betaaltermijn: Number.isFinite(Number(inv.payment_term_days)) && inv.payment_term_days !== null ? Number(inv.payment_term_days) : 30,
+      betaaltermijn: termijnOfStandaard(inv.payment_term_days),
       klant_referentie: inv.klant_referentie ?? null, bestelbon,
       regels, mededeling: inv.mededeling ?? null, notitie: inv.note ?? null,
-      extern_factuurnummer: inv.extern_factuurnummer ?? null,
+      extern_factuurnummer: inv.extern_factuurnummer ?? vertrokken,
     }
     let ruwe: string = normalizeInvoiceStatus(inv.status)
     const incl = Number(inv.amount_incl) || 0
@@ -78,7 +82,7 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
     return json({
       id: `inv:${inv.id}`, bron: 'invoice', invoice_id: inv.id, recurring_id: maand?.recurring_id ?? null, maand: maand?.month ?? null,
       status: bepaalStatus({ ruweStatus: ruwe, datum: detail.datum, ontbrekend: inv.client_id ? [] : ['klant'], vandaag, contractStatus, wachtOp: inv.wacht_op ?? null }),
-      wacht_op: inv.wacht_op ?? null,
+      wacht_op: inv.wacht_op ?? null, gebundeld_in: inv.gebundeld_in ?? null,
       detail, ontbrekend, aandacht: aandachtspunten(detail), bijlagen: bijlagen ?? [],
       contract_id: contractId, contract_status: contractStatus, client_id: inv.client_id ?? null,
       verzonden_op: dag(inv.sent_at), verzonden_door: inv.sent_by_email ?? null, betaald_op: betaald ? dag(inv.betaald_op) : null,
@@ -97,17 +101,20 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
   ])
   if (!rec) return json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
   if (rij?.invoice_id) return json({ doorverwijzen: `inv:${rij.invoice_id}` })
-  const [{ data: klant }, { data: contract }] = await Promise.all([
+  const [{ data: klant }, { data: contract }, vertrokken] = await Promise.all([
     rec.client_id ? admin.from('clients').select(KLANT).eq('id', rec.client_id).maybeSingle() : Promise.resolve({ data: null }),
     rec.contract_id ? admin.from('contracts').select('title, status, bedrijf, bestelbon_nummer').eq('id', rec.contract_id).maybeSingle() : Promise.resolve({ data: null }),
+    !rij?.extern_factuurnummer && normalizeInvoiceStatus(rij?.status) === 'te_versturen' ? uitgegevenNummer(admin, [`rec:${rec.id}:${maand}`]) : Promise.resolve(null),
   ])
   const contractStatus = (contract as { status?: string | null } | null)?.status ?? null
-  const btw = rij?.vat_pct != null ? Number(rij.vat_pct) : Number(rec.vat_pct) || DEFAULT_VAT
-  // Een eigen bedrag voor deze maand gaat voor de reeksregels.
-  let regels: FactuurRegel[] = rij?.amount_excl != null
-    ? [regelUitBedrag(String(rec.description ?? 'Maandfactuur'), Number(rij.amount_excl) || 0, btw)]
+  const btw = btwOfStandaard(rij?.vat_pct ?? rec.vat_pct)
+  // Een eigen bedrag voor deze maand gaat voor de reeksregels. Een gefactureerde maand bewaart ook
+  // het gewone reeksbedrag: dat is geen eigen bedrag, dus dan blijven de artikelen staan.
+  let regels: FactuurRegel[] = heeftEigenBedrag(rij, rec)
+    ? [regelUitBedrag(String(rec.description ?? 'Maandfactuur'), Number(rij!.amount_excl) || 0, btw)]
     : normaliseerRegels((lijnen ?? []).map(lijnNaarRegel), btw)
-  if (regels.length === 0 && Number(rec.amount_excl) > 0) regels = [regelUitBedrag(String(rec.description ?? 'Maandfactuur'), Number(rec.amount_excl) || 0, btw)]
+  const maandBedrag = Number(rij?.amount_excl ?? rec.amount_excl) || 0
+  if (regels.length === 0 && maandBedrag > 0) regels = [regelUitBedrag(String(rec.description ?? 'Maandfactuur'), maandBedrag, btw)]
   // Maandnamen in titel, regels en mededeling schuiven mee met de maand ("… oktober" → "… november").
   const stap = maandenTussen(String(rec.start_month ?? maand).slice(0, 7), maand)
   const schuif = (t: string | null | undefined) => (t ? verschuifMaanden(t, stap) : t ?? null)
@@ -117,8 +124,8 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
     klant: naarKlant(klant as KlantRij | null),
     project: (contract as { title?: string } | null)?.title ?? svc(rec.service_slug), titel: schuif(rec.description), type: 'terugkerend', datum,
     prestatie_van: null, prestatie_tot: null, periode: maand,
-    betaaltermijn: Number.isFinite(Number(rec.payment_term_days)) && rec.payment_term_days !== null ? Number(rec.payment_term_days) : 30,
-    klant_referentie: rec.klant_referentie ?? null, bestelbon: (contract as { bestelbon_nummer?: string | null } | null)?.bestelbon_nummer?.trim() || null, regels, mededeling: schuif(rec.mededeling), notitie: rij?.note ?? null, extern_factuurnummer: rij?.extern_factuurnummer ?? null,
+    betaaltermijn: termijnOfStandaard(rec.payment_term_days),
+    klant_referentie: rec.klant_referentie ?? null, bestelbon: (contract as { bestelbon_nummer?: string | null } | null)?.bestelbon_nummer?.trim() || null, regels, mededeling: schuif(rec.mededeling), notitie: rij?.note ?? null, extern_factuurnummer: rij?.extern_factuurnummer ?? vertrokken,
   }
   let ruwe: string = rij?.status ? normalizeInvoiceStatus(rij.status) : 'te_versturen'
   if (ruwe === 'verstuurd' && (rij?.betaald_op || rij?.status === 'betaald')) ruwe = 'betaald'
