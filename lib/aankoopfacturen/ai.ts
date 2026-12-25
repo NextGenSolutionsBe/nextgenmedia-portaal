@@ -1,6 +1,7 @@
 import 'server-only'
 import { AI_MAX_MS, TijdOp, leesLezing, type Lezing } from './model'
 import { soortenVoorAi } from './beroepskosten'
+import { schoneJson } from '@/lib/schone-json'
 
 // Een pdf uit de mail (of opgeladen) lezen: is het een factuur aan een van onze
 // twee bedrijven, en zo ja wat staat erop, voor wie, en welke soort beroepskost.
@@ -66,10 +67,11 @@ Geen factuur: {"is_factuur": false, "zekerheid": 0.9}`
     res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({
+      // Zonder halve tekens: een onderwerp kan midden in een emoji afgekapt zijn en dan weigert de AI de hele vraag.
+      body: schoneJson(JSON.stringify({
         model: MODEL(), max_tokens: 1000,
         messages: [{ role: 'user', content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } }, { type: 'text', text: prompt }] }],
-      }),
+      })),
       signal,
     })
   } catch (e) {
@@ -80,9 +82,9 @@ Geen factuur: {"is_factuur": false, "zekerheid": 0.9}`
   const op = tijdOp()
   if (op) throw op
   if (!res.ok) {
-    // Een pdf die de AI niet kan openen (beveiligd, te groot, kapot) is geen storing: die factuur bewaren we zonder lezing.
+    // Een pdf die de AI niet kan openen (beveiligd, te groot, te lang, kapot) is geen storing: die factuur bewaren we zonder lezing.
     const msg: string = json?.error?.message || `HTTP ${res.status}`
-    if (res.status === 400 && /pdf|document|page|password|encrypt|too large|size/i.test(msg)) return null
+    if (res.status === 400 && /pdf|document|page|password|encrypt|too large|too long|size/i.test(msg)) return null
     throw new AiFout(`AI-fout (model ${MODEL()}): ${msg}`)
   }
   const text: string = (json?.content ?? []).map((b: { text?: string }) => b.text ?? '').join('')

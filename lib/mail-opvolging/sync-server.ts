@@ -3,12 +3,13 @@ import { ImapFlow } from 'imapflow'
 import { simpleParser } from 'mailparser'
 import { lijstAgendaEvents } from '@/lib/sales/google-calendar'
 import { laadAdresboek, projectVanKlant, type ActiefProject } from './adresboek-server'
-import { mailboxen, mapPaden, veiligeFout, type Mailbox } from './mailboxen'
+import { mailboxen, mailDatum, mapPaden, veiligeFout, type Mailbox } from './mailboxen'
 import { leesMailInhoud, type MailTaakVoorstel } from './ai'
 import { isEigen, koppel, nieuwDeel, normEmail, type Adresboek } from './regels'
 import { recenteTaken } from '@/lib/clickup'
 import { lijktOp, isAfInClickup, MAIL_TAKEN_AAN } from './taken'
 import { zoekNieuweProjecten, type ProjectScan } from './projecten-server'
+import { schrijfRijen } from '@/lib/rij-per-rij'
 
 /**
  * Mailboxen lezen (IMAP, enkel lezen: niets verplaatsen, markeren of wissen).
@@ -79,11 +80,10 @@ async function leesMailbox(admin: Admin, mb: Mailbox, boek: Adresboek & { namen:
             const k = koppel(anderen, boek)
             if (!k) continue
             const project = k.opdracht_id && actief.has(k.opdracht_id) ? actief.get(k.opdracht_id)! : k.client_id ? perKlant.get(k.client_id) ?? null : null
-            const datum = env.date ? new Date(env.date) : new Date()
             rijen.push({
               message_id: (env.messageId ?? `${mb.gebruiker}:${map}:${uidValidity}:${m.uid}`).slice(0, 500), mailbox: mb.gebruiker, map, uid: m.uid, richting,
               van, aan: naar.slice(0, 30), onderwerp: env.subject ? String(env.subject).slice(0, 300) : null,
-              verzonden_op: (isNaN(datum.getTime()) ? new Date() : datum).toISOString(), in_reply_to: env.inReplyTo ? String(env.inReplyTo).slice(0, 500) : null,
+              verzonden_op: mailDatum(env.date), in_reply_to: env.inReplyTo ? String(env.inReplyTo).slice(0, 500) : null,
               tegenpartij: k.tegenpartij, client_id: k.client_id, opdracht_id: project?.id ?? k.opdracht_id ?? null,
               ...(m.size && m.size > 3_000_000 ? { fragment: null } : {}),
             })
@@ -120,9 +120,11 @@ async function leesMailbox(admin: Admin, mb: Mailbox, boek: Adresboek & { namen:
             }
           } catch { /* lezen is een extra */ }
         }
+        // Weigert de databank één mail, dan blijft enkel die achter: de andere staan er en de bladwijzer schuift op.
+        // Bij elke andere fout (storing, timeout) gooit dit, en leest de volgende ronde alles opnieuw.
+        const geweigerd = await schrijfRijen(rijen, (deel) => admin.from('mail_berichten').upsert(deel.map(({ taken: _t, ...x }) => ({ ...x, fragment: x.fragment ?? null })), { onConflict: 'message_id', ignoreDuplicates: true }))
+        for (const g of geweigerd) console.warn('[mail-opvolging] mail geweigerd door de databank', { mailbox: mb.gebruiker, map, uid: g.rij.uid, code: g.fout.code })
         if (rijen.length) {
-          const { error } = await admin.from('mail_berichten').upsert(rijen.map(({ taken: _t, ...x }) => ({ ...x, fragment: x.fragment ?? null })), { onConflict: 'message_id', ignoreDuplicates: true })
-          if (error) throw new Error(error.message)
           const metTaken = rijen.filter((x) => x.taken?.length)
           if (metTaken.length) {
             const { data: ids } = await admin.from('mail_berichten').select('id, message_id').in('message_id', metTaken.map((x) => x.message_id))
@@ -138,7 +140,7 @@ async function leesMailbox(admin: Admin, mb: Mailbox, boek: Adresboek & { namen:
             }
           }
         }
-        r.bewaard = rijen.length
+        r.bewaard = rijen.length - geweigerd.length
         const laatste = uids.length ? uids[uids.length - 1] : vorige
         await admin.from('mail_sync_status').upsert({ mailbox: mb.gebruiker, map, pad, uidvalidity: uidValidity, laatste_uid: laatste, laatst_gelezen_op: new Date().toISOString(), aantal_bewaard: r.bewaard, fout: null }, { onConflict: 'mailbox,map' })
       } catch (e) {

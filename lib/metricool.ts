@@ -275,6 +275,8 @@ export async function listScheduledPosts(blogId: string, startDate: string, endD
       const data = await mcJson<unknown>(c.path, c.query)
       const arr = Array.isArray(data) ? data : (data as { data?: unknown[] })?.data
       if (Array.isArray(arr)) return arr.map((r) => normalizePost(r, blogId))
+      // Een antwoord zonder lijst is een storing, geen lege planning. Enkel een helemaal leeg antwoord telt als leeg.
+      if (Object.values(Object(data)).some((v) => v != null)) throw new Error('Metricool gaf geen lijst van posts.')
     } catch (e) { fout = e /* volgende kandidaat */ }
   }
   if (fout) throw fout
