@@ -6,7 +6,8 @@ import { safeMessage } from '@/lib/api-error'
 import { weigerActie } from '@/lib/uitvoering/rechten-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
-import { magKlantKoppelen, magRijZien } from '@/lib/bedrijven/afscherming-server'
+import { magKlantKoppelen, magRijZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { rijVanVast } from '@/lib/bedrijven/afscherming'
 import { NgsFout, laadNgs, maakDeal, notities, verplaatsDeal, verwijderDeal, voegNotitieToe, wijzigDeal, zetVervolg, belpoging, auditStap, contractenVoorDeal, zetBeslisser } from '@/lib/ngs/server'
 import { RapportLinkFout, rapportAkkoord, rapportBuitenApp, rapportBuitenAppTerug } from '@/lib/ngs/rapport-link-server'
 import { zorgVoorDealKaart } from '@/lib/sales/deal-kaarten-server'
@@ -51,7 +52,10 @@ export async function GET(req: NextRequest) {
     const deal = req.nextUrl.searchParams.get('deal')
     if (deal) return NextResponse.json({ notities: await notities(admin, deal) })
     const contractenVan = req.nextUrl.searchParams.get('contracten')
-    if (contractenVan) return NextResponse.json({ contracten: await contractenVoorDeal(admin, contractenVan) })
+    if (contractenVan) {
+      const vast = await vastVoor(user.id)
+      return NextResponse.json({ contracten: await contractenVoorDeal(admin, contractenVan, (c) => rijVanVast(vast, user.id, c)) })
+    }
     const rapportVan = req.nextUrl.searchParams.get('rapport')
     if (rapportVan) return NextResponse.json(await rapportAkkoord(admin, rapportVan), { headers: { 'Cache-Control': 'no-store' } })
     return NextResponse.json(await laadNgs(admin, await wie(user)), { headers: { 'Cache-Control': 'no-store' } })

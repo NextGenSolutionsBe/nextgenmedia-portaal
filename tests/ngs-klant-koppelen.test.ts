@@ -124,6 +124,22 @@ test('naar Audit met een contract van zijn bedrijf, en voor wie niet vastzit met
   }
 })
 
+test('de keuze Getekend voorstel toont wie vastzit enkel contracten van zijn bedrijf', async () => {
+  const C_LEEG = id(43), C_ZELF = id(44)
+  const keuze = async (ik: string) => {
+    stand.db = basis(); stand.ik = ik
+    stand.db.ngs_deals = [deal(D_LEEG, EIGEN)]
+    stand.db.contracts.push({ id: C_LEEG, client_id: EIGEN, bedrijf: null, created_by: 'sofie' }, { id: C_ZELF, client_id: EIGEN, bedrijf: null, created_by: 'jonathan' }, { id: id(45), client_id: EIGEN, bedrijf: MEDIA, created_by: 'jonathan' })
+    const r = await deals.GET(new NextRequest(`https://app.test/api/admin/nextgensolutions?contracten=${D_LEEG}`))
+    return { status: r.status, ids: ((await r.json()).contracten ?? []).map((c: { id: string }) => c.id).sort() }
+  }
+  assert.deepEqual(await keuze('jonathan'), { status: 200, ids: [C_EIGEN, C_ZELF] })
+  for (const ik of ['sofie', 'baas']) assert.ok((await keuze(ik)).ids.includes(id(45)), ik)
+  // Lukt het lezen niet, dan een fout en geen lege lijst.
+  stand.faal = (modus, tabel) => modus === 'select' && tabel === 'contracts'
+  assert.equal((await keuze('baas')).status, 500)
+})
+
 test('andere verplaatsingen worden niet geraakt', async () => {
   stand.ik = 'jonathan'
   assert.equal((await stuur(deals, { actie: 'verplaats', id: D_LEEG, naar: 'lost', reden: 'Te duur' })).status, 200)

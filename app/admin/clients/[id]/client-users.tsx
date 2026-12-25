@@ -18,6 +18,7 @@ type CU = {
 export function ClientUsers({ clientId, clientName, ownerEmail }: { clientId: string; clientName: string; ownerEmail?: string | null }) {
   const [users, setUsers] = useState<CU[]>([])
   const [loading, setLoading] = useState(true)
+  const [fout, setFout] = useState<string | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [editing, setEditing] = useState<CU | null>(null)
 
@@ -25,8 +26,9 @@ export function ClientUsers({ clientId, clientName, ownerEmail }: { clientId: st
     try {
       const res = await fetch(`/api/admin/clients/${clientId}/users`, { cache: 'no-store' })
       const j = await res.json()
-      setUsers(j.users ?? [])
-    } catch { /* stil */ } finally { setLoading(false) }
+      if (!res.ok) throw new Error(j.error)
+      setUsers(j.users ?? []); setFout(null)
+    } catch (e) { setFout(e instanceof Error && e.message ? e.message : 'De gebruikers konden niet geladen worden.') } finally { setLoading(false) }
   }
   useEffect(() => { load() /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [])
 
@@ -76,6 +78,8 @@ export function ClientUsers({ clientId, clientName, ownerEmail }: { clientId: st
 
       {loading ? (
         <div className="text-center py-4 text-gray-400"><Loader2 className="h-4 w-4 animate-spin mx-auto" /></div>
+      ) : fout ? (
+        <p className="text-sm text-red-700">{fout} <button type="button" onClick={load} className="underline">Opnieuw proberen</button></p>
       ) : users.length === 0 ? (
         <p className="text-sm text-gray-400">Nog geen extra gebruikers. Voeg een subaccount toe om rechten per persoon te beheren.</p>
       ) : (

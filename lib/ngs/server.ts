@@ -278,13 +278,16 @@ export async function auditStap(admin: Admin, id: string, stap: unknown, aan: un
   await systeem(admin, id, `${aan === true ? 'Afgevinkt' : 'Weer open'}: ${titel}`, door)
 }
 
-/** De contracten van de klant van de deal, om het getekende voorstel te kiezen. */
-export async function contractenVoorDeal(admin: Admin, id: string): Promise<{ id: string; titel: string; getekend: string | null; bedrijf: string | null }[]> {
+type DealContract = { id: string; title: string | null; signed_at: string | null; bedrijf: string | null; created_by: string | null }
+
+/** De contracten van de klant van de deal, om het getekende voorstel te kiezen. `zichtbaar` = wat deze gebruiker ook mag kiezen. */
+export async function contractenVoorDeal(admin: Admin, id: string, zichtbaar: (c: DealContract) => boolean): Promise<{ id: string; titel: string; getekend: string | null; bedrijf: string | null }[]> {
   const d = await leesDeal(admin, id)
   const of = [`ngs_deal_id.eq.${id}`]
   if (d.client_id) of.push(`client_id.eq.${d.client_id}`)
-  const { data } = await admin.from('contracts').select('id, title, signed_at, bedrijf, created_at').or(of.join(',')).order('created_at', { ascending: false }).limit(50)
-  return ((data ?? []) as { id: string; title: string | null; signed_at: string | null; bedrijf: string | null }[]).map((c) => ({ id: c.id, titel: c.title ?? 'Contract', getekend: c.signed_at, bedrijf: c.bedrijf }))
+  const { data, error } = await admin.from('contracts').select('id, title, signed_at, bedrijf, created_by, created_at').or(of.join(',')).order('created_at', { ascending: false }).limit(50)
+  if (error) throw new Error(error.message)
+  return ((data ?? []) as DealContract[]).filter(zichtbaar).map((c) => ({ id: c.id, titel: c.title ?? 'Contract', getekend: c.signed_at, bedrijf: c.bedrijf }))
 }
 
 /** Verwijderen = uit de pipeline en de cijfers (de rij blijft bewaard, voor de zekerheid). */

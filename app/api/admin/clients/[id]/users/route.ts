@@ -15,11 +15,12 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id: clientId } = await params
     const admin = createAdminSupabaseClient()
-    const { data } = await admin
+    const { data, error } = await admin
       .from('client_users')
       .select('id, name, email, phone, role_label, active, permissions, created_at, last_login_at')
       .eq('client_id', clientId)
       .order('created_at', { ascending: true })
+    if (error) throw new Error(error.message)
     return NextResponse.json({ users: data ?? [] })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

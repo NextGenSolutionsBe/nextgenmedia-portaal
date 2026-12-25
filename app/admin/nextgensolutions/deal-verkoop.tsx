@@ -181,7 +181,9 @@ export function NaarAudit({ deal, verkoop, onKlaar }: { deal: Deal; verkoop: Ver
   const [presentatie, setPresentatie] = useState(deal.presentatie_op ?? '')
   const [bezig, setBezig] = useState(false)
   useEffect(() => {
-    fetch(`/api/admin/nextgensolutions?contracten=${deal.id}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : { contracten: [] })).then((j) => setContracten(j.contracten ?? [])).catch(() => setContracten([]))
+    fetch(`/api/admin/nextgensolutions?contracten=${deal.id}`, { cache: 'no-store' })
+      .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); setContracten(j.contracten ?? []) })
+      .catch((e) => { toast.error(e instanceof Error && e.message ? e.message : 'De contracten konden niet geladen worden.'); setContracten([]) })
   }, [deal.id])
   const prijs = auditPrijs(n, verkoop)
   const getekend = (contracten ?? []).filter((c) => c.getekend)

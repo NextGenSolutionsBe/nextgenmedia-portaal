@@ -233,8 +233,8 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
                 email={client.email ?? null}
               />
               )}
-              {/* Subaccounts & rechten */}
-              <ClientUsers clientId={id} clientName={client.company_name} ownerEmail={client.email ?? null} />
+              {/* Subaccounts & rechten: enkel de zaakvoerders, zoals op de server. */}
+              {zaakvoerder && <ClientUsers clientId={id} clientName={client.company_name} ownerEmail={client.email ?? null} />}
               <KalenderRolInstelling clientId={id} />
               <KlantTweestap clientId={id} />
             </PasBijOpenen>
