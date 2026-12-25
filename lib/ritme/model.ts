@@ -5,6 +5,8 @@
  * Niets wordt vanzelf ingepland: de app biedt enkel de plek.
  */
 
+import { leesGetal } from '@/lib/getal'
+
 // ── 90. Scorecard ───────────────────────────────────────────────────────────
 
 export type CijferKey =
@@ -71,9 +73,9 @@ export function leesScorecard(v: unknown): ScorecardInstellingen {
   return Object.fromEntries(CIJFERS.map((c) => {
     const std = STANDAARD_SCORECARD[c.key]
     const x = r[c.key] ?? (std ? { eigenaar: std.eigenaar, doel: std.doel } : {})
-    const doel = Number(String(x.doel ?? '').replace(',', '.'))
+    const doel = leesGetal(x.doel) ?? 0
     const eigenaar = typeof x.eigenaar === 'string' && x.eigenaar.trim() ? x.eigenaar.trim().slice(0, 40) : null
-    return [c.key, { eigenaar, doel: Number.isFinite(doel) && doel > 0 ? doel : null, aan: x.aan !== false }]
+    return [c.key, { eigenaar, doel: doel > 0 ? doel : null, aan: x.aan !== false }]
   })) as ScorecardInstellingen
 }
 
@@ -181,6 +183,10 @@ export const notitiesVerschil = (lokaal: Notities, bewaard: Notities): Notities 
     return nu === (bewaard[a.key] ?? '') ? [] : [[a.key, nu]]
   }))
 
+/** De tekstvakken na een antwoord van de server: wat getypt en nog niet bewaard is blijft staan, enkel een andere week vervangt ze. */
+export const notitiesNaLaden = (lokaal: Notities, was: { week: string; notities: Notities }, nu: { week: string; notities: Notities }): Notities =>
+  was.week === nu.week ? { ...nu.notities, ...notitiesVerschil(lokaal, was.notities) } : nu.notities
+
 // ── 92. Kwartaaldoelen ──────────────────────────────────────────────────────
 
 export const DOEL_STATUS = [
@@ -242,6 +248,14 @@ export function grootteVan(b: { domein: string | null | undefined; bedrag?: numb
   if (typeof b.bedrag === 'number' && Number.isFinite(b.bedrag) && b.bedrag > drempel) return 'groot'
   return 'klein'
 }
+
+/** Het bedrag bij een beslissing zoals getypt ("5.000", "5.000,50"): leeg = geen bedrag, `fout` = niet te lezen of negatief. */
+export function leesBeslisBedrag(v: unknown): number | null | 'fout' {
+  if (!String(v ?? '').trim()) return null
+  const n = leesGetal(v)
+  return n === null || n < 0 ? 'fout' : Math.round(n * 100) / 100
+}
+export const BEDRAG_FOUT = 'Dat bedrag begrijpen we niet. Typ bv. 5000 of 5.000,50.'
 
 /**
  * Hoe er beslist wordt: `verantwoordelijke` = een kleine beslissing in één

@@ -10,8 +10,10 @@ import { nieuweCijfers, leesWerkingUit, type NieuweCijfers } from './doelen-serv
 import { isDomein, eigenaarVanDomein, isEigenaar, domeinLabel, eindUur } from '@/lib/werking/instellingen'
 import { klantcallScorecard } from '@/lib/klantcall-server'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
+import type { RuweMaand } from '@/lib/omzet/analyse'
+import { gefactureerdeMaanden, openMaanden, type Reeks } from './maandreeksen'
 import {
-  CIJFERS, EIGENAAR_DOMEIN, leesScorecard, weken, perWeek, maandagVan, leesActies, leesNotities, notitiesSamen, controleerActie, controleerDoel, isStem, uitslag, werkvoorraad, beslisWijze, startStatus, grootteVan, statusLabel,
+  CIJFERS, EIGENAAR_DOMEIN, leesScorecard, weken, perWeek, maandagVan, leesActies, leesNotities, notitiesSamen, controleerActie, controleerDoel, isStem, uitslag, werkvoorraad, beslisWijze, startStatus, grootteVan, statusLabel, leesBeslisBedrag, BEDRAG_FOUT,
   type CijferKey, type ScorecardInstellingen, type Week, type Actiepunt, type Belofte, type Stem,
 } from './model'
 
@@ -32,6 +34,17 @@ const veilig = async <T,>(q: PromiseLike<{ data: T[] | null; error: { message: s
   try { const r = await q; return r.error ? [] : (r.data ?? []) } catch { return [] }
 }
 
+/** De maandreeksen met hun maanden (Facturen). Lukt één van de twee niet, dan geen van beide: zonder de maanden lijkt alles nog open. */
+async function maandreeksen(admin: Admin): Promise<{ reeksen: Reeks[]; maanden: RuweMaand[] }> {
+  try {
+    const [reeksen, maanden] = await Promise.all([
+      alleRijen<Reeks>((a, b) => admin.from('recurring_invoices').select('id, client_id, description, service_slug, amount_excl, start_month, end_month, invoice_day, active, deleted_at, bedrijf').order('id').range(a, b)),
+      alleRijen<RuweMaand>((a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, status, amount_excl, billing_date, invoice_id, verwijderd_op').order('id').range(a, b)),
+    ])
+    return { reeksen, maanden }
+  } catch { return { reeksen: [], maanden: [] } }
+}
+
 // ── Scorecard ───────────────────────────────────────────────────────────────
 
 export type ScorecardRij = {
@@ -45,7 +58,7 @@ export type ScorecardRij = {
 export async function scorecard(admin: Admin): Promise<{ weken: Week[]; rijen: ScorecardRij[]; instellingen: ScorecardInstellingen }> {
   const w = weken(vandaagBrussel(), 13)
   const van = w[0].van, vanTs = `${van}T00:00:00Z`
-  const [nieuw, werking, inst, inv, opd, ofv, ofa, con, ngs, mt, abm, opl, aan, calls] = await Promise.all([
+  const [nieuw, werking, inst, inv, opd, ofv, ofa, con, ngs, mt, abm, opl, aan, calls, mr] = await Promise.all([
     nieuweCijfers(admin, w).catch(() => ({} as NieuweCijfers)),
     leesWerkingUit(admin).catch(() => null),
     leesOmTeWijzigen(admin, SCORECARD),
@@ -60,10 +73,11 @@ export async function scorecard(admin: Admin): Promise<{ weken: Week[]; rijen: S
     veilig<{ gepubliceerd_op: string }>(admin.from('oplevering_versies').select('gepubliceerd_op').gte('gepubliceerd_op', vanTs).limit(5000)),
     veilig<{ created_at: string }>(admin.from('klant_aanvragen').select('created_at').gte('created_at', vanTs).limit(5000)),
     klantcallScorecard(admin, w).catch(() => [] as { naam: string; waarden: (number | null)[] }[]),
+    maandreeksen(admin),
   ])
   const instellingen = leesScorecard(inst)
   const brussel = (ts: string | null) => (ts ? new Date(ts).toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' }) : null)
-  const facturen = inv.filter((f) => { const k = String(f.kind ?? 'client'); return k !== 'wam' && !k.startsWith('setter') })
+  const facturen = [...inv, ...gefactureerdeMaanden(mr.reeksen, mr.maanden)].filter((f) => { const k = String(f.kind ?? 'client'); return k !== 'wam' && !k.startsWith('setter') })
   const waarden: Record<CijferKey, (number | null)[]> = {
     belletjes_solutions: nieuw.belletjes_solutions ?? w.map(() => 0),
     afspraken_solutions: nieuw.afspraken_solutions ?? w.map(() => 0),
@@ -121,11 +135,16 @@ export async function bewaarScorecard(admin: Admin, b: unknown, ik: Ik): Promise
 // ── 97. Werkvoorraad per bedrijf ────────────────────────────────────────────
 
 export async function werkvoorraadPerBedrijf(admin: Admin) {
-  const van = weken(vandaagBrussel(), 13)[0].van
-  const [open, gef] = await Promise.all([
-    veilig<{ amount_excl: number | null; bedrijf: string | null; kind: string | null }>(admin.from('invoices').select('amount_excl, bedrijf, kind').eq('status', 'te_versturen').limit(5000)),
-    veilig<{ amount_excl: number | null; bedrijf: string | null; kind: string | null }>(admin.from('invoices').select('amount_excl, bedrijf, kind').in('status', UITGEREIKT).gte('invoice_date', van).limit(5000)),
+  const vandaag = vandaagBrussel(), van = weken(vandaag, 13)[0].van
+  type Rij = { amount_excl: number | null; bedrijf: string | null; kind: string | null }
+  const [teVersturen, verstuurd, { reeksen, maanden }] = await Promise.all([
+    veilig<Rij>(admin.from('invoices').select('amount_excl, bedrijf, kind').eq('status', 'te_versturen').limit(5000)),
+    veilig<Rij>(admin.from('invoices').select('amount_excl, bedrijf, kind').in('status', UITGEREIKT).gte('invoice_date', van).limit(5000)),
+    maandreeksen(admin),
   ])
+  // De maandreeksen aan beide kanten: enkel bij gefactureerd zou de voorraad te kort lijken.
+  const open: Rij[] = [...teVersturen, ...openMaanden(reeksen, maanden, vandaag.slice(0, 7))]
+  const gef: Rij[] = [...verstuurd, ...gefactureerdeMaanden(reeksen, maanden).filter((m) => m.invoice_date >= van)]
   const telt = (k: string | null) => { const x = String(k ?? 'client'); return x !== 'wam' && !x.startsWith('setter') }
   return (['nextgenmedia', 'nextgensolutions'] as const).map((b) => {
     const t = open.filter((r) => telt(r.kind) && r.bedrijf === b).reduce((s, r) => s + (Number(r.amount_excl) || 0), 0)
@@ -321,8 +340,8 @@ export async function beslissingActie(admin: Admin, b: Record<string, unknown>, 
     if (titel.length < 3) throw new RitmeFout('Wat wordt er beslist?')
     const werking = (await leesInstellingen()).werking
     const domein = isDomein(b.domein) ? b.domein : 'meerdere'
-    const bedragRuw = b.bedrag === null || b.bedrag === undefined || b.bedrag === '' ? null : Number(String(b.bedrag).replace(',', '.'))
-    const bedrag = bedragRuw !== null && Number.isFinite(bedragRuw) && bedragRuw >= 0 ? Math.round(bedragRuw * 100) / 100 : null
+    const bedrag = leesBeslisBedrag(b.bedrag)
+    if (bedrag === 'fout') throw new RitmeFout(BEDRAG_FOUT)
     const grootte = grootteVan({ domein, bedrag, groot: b.groot === true }, werking.beslissen.groot_vanaf)
     const verantwoordelijke = eigenaarVanDomein(werking, domein)
     const wijze = beslisWijze(grootte, verantwoordelijke)
