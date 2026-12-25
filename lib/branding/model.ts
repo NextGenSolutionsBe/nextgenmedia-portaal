@@ -69,6 +69,20 @@ export function momentVanSleutel(s: string | null | undefined): BrandingMoment |
   return m ? (m[1] as BrandingMoment) : null
 }
 
+/** Wat de facturen van het schema samen waard zijn. Eén die samen op een andere van het schema staat, telt al mee in die factuur. */
+export function brandingSom(facturen: { id: string; amount_excl: number | string | null; gebundeld_in: string | null }[]): number {
+  const ids = new Set(facturen.map((f) => f.id))
+  return rond(facturen.reduce((som, f) => som + (f.gebundeld_in && ids.has(f.gebundeld_in) ? 0 : Number(f.amount_excl) || 0), 0))
+}
+/**
+ * Staat met de facturen van het schema heel het contract klaar? Is het contract meer waard (bv. ook social media),
+ * dan niet: de rest moet nog gepland worden. Zonder contractwaarde: ja.
+ */
+export function brandingDekt(facturen: Parameters<typeof brandingSom>[0], waarde: number | string | null | undefined): boolean {
+  if (!facturen.length) return false
+  return waarde === null || waarde === undefined || waarde === '' || brandingSom(facturen) >= Number(waarde) - 0.005
+}
+
 /** Een oplevering telt als goedgekeurd zodra de klant ze goedkeurde of de finale versie gedeeld is. */
 export const opleveringKlaar = (status: string | null | undefined) => status === 'goedgekeurd' || status === 'finaal'
 

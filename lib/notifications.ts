@@ -3,6 +3,8 @@ import { dagenTot, maandenTekst, vandaagBrussel } from '@/lib/content/deadline-m
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { followUp } from '@/lib/contract-status'
 import { factuurBestaat } from '@/lib/invoices'
+import { rijenBijIds } from '@/lib/alle-rijen'
+import { brandingDekt } from '@/lib/branding/model'
 import { KLANT_TEKENDE_IN_APP } from '@/lib/contracten/tegenhandtekening'
 import { FEATURES } from '@/lib/features'
 import { syncGezondheid, SYNC_VEROUDERD_MIN } from '@/lib/sales/clickup-agenda-sync'
@@ -711,28 +713,30 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
   /**
    * Vangnet: getekende, lopende contracten zonder één factuur of maandreeks.
    * Normaal plant de app ze bij het tekenen; lukte dat niet, dan staat het hier
-   * tot iemand ze plant. Enkel zichtbaar als er iets is.
+   * tot iemand ze plant. Enkel zichtbaar als er iets is. Zette de brandingofferte
+   * heel het contract al klaar, dan valt er niets te plannen.
    */
   async function opvolgFacturenPlannen(): Promise<OpvolgGroep | null> {
     try {
-      const { data, error } = await opBedrijf(admin.from('contracts').select('id, title, client_id, signed_at, looptijd_status')
+      const { data, error } = await opBedrijf(admin.from('contracts').select('id, title, client_id, signed_at, looptijd_status, contract_waarde_excl')
         .in('status', ['signed', 'getekend'])).order('signed_at', { ascending: false, nullsFirst: false }).limit(400)
       if (error) return null
-      const lopend = ((data ?? []) as { id: string; title: string; client_id: string | null; signed_at: string | null; looptijd_status: string | null }[])
+      const lopend = ((data ?? []) as { id: string; title: string; client_id: string | null; signed_at: string | null; looptijd_status: string | null; contract_waarde_excl: number | string | null }[])
         .filter((c) => !c.looptijd_status || c.looptijd_status === 'lopend')
       if (!lopend.length) return null
       const ids = lopend.map((c) => c.id)
-      const [{ data: inv }, { data: rec }] = await Promise.all([
-        admin.from('invoices').select('contract_id, status, gebundeld_in').in('contract_id', ids),
-        admin.from('recurring_invoices').select('contract_id, deleted_at').in('contract_id', ids),
+      const [inv, rec] = await Promise.all([
+        rijenBijIds<{ contract_id: string; status: string; gebundeld_in: string | null }>(ids, (blok, van, tot) => admin.from('invoices').select('contract_id, status, gebundeld_in').in('contract_id', blok).order('id').range(van, tot)),
+        rijenBijIds<{ contract_id: string; deleted_at: string | null }>(ids, (blok, van, tot) => admin.from('recurring_invoices').select('contract_id, deleted_at').in('contract_id', blok).order('id').range(van, tot)),
       ])
       const met = new Set<string>()
-      for (const f of (inv ?? []) as { contract_id: string; status: string; gebundeld_in: string | null }[]) if (factuurBestaat(f)) met.add(f.contract_id)
-      for (const r of (rec ?? []) as { contract_id: string; deleted_at: string | null }[]) if (!r.deleted_at) met.add(r.contract_id)
+      for (const f of inv) if (factuurBestaat(f)) met.add(f.contract_id)
+      for (const r of rec) if (!r.deleted_at) met.add(r.contract_id)
       const zonder = lopend.filter((c) => !met.has(c.id))
       if (!zonder.length) return null
-      const namen = await klantNamen(zonder.map((c) => c.client_id ?? ''))
-      const rijen = zonder.filter((c) => !/^test$/i.test((c.client_id ? namen.get(c.client_id) : '')?.trim() ?? ''))
+      const { brandingFacturenVan } = await import('@/lib/branding/server')
+      const [namen, branding] = await Promise.all([klantNamen(zonder.map((c) => c.client_id ?? '')), brandingFacturenVan(admin, zonder.map((c) => c.id))])
+      const rijen = zonder.filter((c) => !/^test$/i.test((c.client_id ? namen.get(c.client_id) : '')?.trim() ?? '') && !brandingDekt(branding.get(c.id) ?? [], c.contract_waarde_excl))
       if (!rijen.length) return null
       return {
         key: 'facturen', titel: 'Facturen plannen', totaal: rijen.length, alles: '/admin/contracts', leeg: 'Elk getekend contract heeft facturen.',

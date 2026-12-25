@@ -24,6 +24,7 @@ const datum = (d: string | null | undefined) => (d ? new Date(`${d.slice(0, 10)}
 
 export function BrandingTraject({ offerteId, api = 'opleveringen' }: { offerteId: string; api?: 'opleveringen' | 'offertes' }) {
   const [t, setT] = useState<Traject | null | undefined>(undefined)
+  const [fout, setFout] = useState(false)
   const [ronde, setRonde] = useState(0)
   const [bezig, setBezig] = useState(false)
   const [mag, setMag] = useState(false)
@@ -31,7 +32,12 @@ export function BrandingTraject({ offerteId, api = 'opleveringen' }: { offerteId
   const [aanpassen, setAanpassen] = useState(false)
   useEffect(() => {
     let weg = false
-    fetch(`/api/admin/${api}/branding?offerte=${offerteId}`, { cache: 'no-store' }).then((r) => r.json()).then((j) => { if (!weg) { setT(j.traject ?? null); setMag(!!j.mag_betaling) } }).catch(() => { if (!weg) setT(null) })
+    fetch(`/api/admin/${api}/branding?offerte=${offerteId}`, { cache: 'no-store' }).then(async (r) => {
+      const j = await r.json()
+      // 404: deze offerte heeft er echt geen. Lukt het laden niet, dan blijft staan wat er al stond.
+      if (!r.ok && r.status !== 404) throw new Error(j.error)
+      if (!weg) { setT(j.traject ?? null); setMag(!!j.mag_betaling); setFout(false) }
+    }).catch(() => { if (!weg) setFout(true) })
     return () => { weg = true }
   }, [offerteId, api, ronde])
   const zetVoorschot = async (factuurId: string, betaalstatus: 'betaald' | 'niet_betaald') => {
@@ -45,13 +51,15 @@ export function BrandingTraject({ offerteId, api = 'opleveringen' }: { offerteId
       else if (betaalstatus === 'betaald') toast.success('Voorschot ontvangen.', { action: { label: 'Ongedaan maken', onClick: () => void zetVoorschot(factuurId, 'niet_betaald') } })
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Dat lukte niet. Probeer het zo opnieuw.') } finally { setBezig(false) }
   }
-  if (t === undefined) return <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+  const nietGeladen = fout && <p className="text-sm text-red-700">{t ? 'Het traject kon niet opnieuw geladen worden: hieronder staat nog hoe het was.' : 'Het traject kon niet geladen worden.'} <button type="button" onClick={() => { setFout(false); setRonde((n) => n + 1) }} className="underline">Opnieuw proberen</button></p>
+  if (t === undefined) return nietGeladen || <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
   if (t === null) return <p className="text-sm text-gray-500">Geen aanvaard brandingpakket gevonden bij deze offerte.</p>
   const voorschot = voorschotTeOntvangen(t.facturen)
   const start = t.facturen.find((f) => f.moment === 'start')
   const ontvangen = start?.betaald && start.status === 'verstuurd' ? start : null
   return (
     <div className="space-y-4 text-sm">
+      {nietGeladen}
       <div>
         <p className="font-semibold">Branding {t.pakket.naam} · {eur(t.bedrag)}</p>
         <p className="text-xs text-gray-500">{t.offerte.klant ?? ''}{t.offerte.nummer ? ` · ${t.offerte.nummer}` : ''} · {t.pakket.doorlooptijd} · {t.pakket.revisies} revisierondes logo · {t.schema}{t.bevestigd ? '' : ' (voorstel)'}</p>
@@ -136,11 +144,21 @@ export function BrandingKoppelen({ clientId, offerteId, fase, onChange, disabled
   onChange: (v: { offerteId: string | null; fase: 'concept' | 'oplevering' | null; traject: TrajectKort | null }) => void; disabled?: boolean
 }) {
   const [trajecten, setTrajecten] = useState<TrajectKort[] | null>(null)
+  const [fout, setFout] = useState(false)
+  const [ronde, setRonde] = useState(0)
   useEffect(() => {
-    setTrajecten(null)
+    setTrajecten(null); setFout(false)
     if (!clientId) return
-    fetch(`/api/admin/opleveringen/branding?client=${clientId}`, { cache: 'no-store' }).then((r) => r.json()).then((j) => setTrajecten(j.trajecten ?? [])).catch(() => setTrajecten([]))
-  }, [clientId])
+    let weg = false
+    fetch(`/api/admin/opleveringen/branding?client=${clientId}`, { cache: 'no-store' }).then(async (r) => {
+      const j = await r.json()
+      if (weg) return
+      if (r.status >= 500) setFout(true)
+      else setTrajecten(j.trajecten ?? [])
+    }).catch(() => { if (!weg) setFout(true) })
+    return () => { weg = true }
+  }, [clientId, ronde])
+  if (fout) return <p className="text-sm text-red-700">De brandingtrajecten van deze klant konden niet geladen worden. <button type="button" onClick={() => setRonde((n) => n + 1)} className="underline">Opnieuw proberen</button></p>
   if (!trajecten?.length) return null
   const gekozen = trajecten.find((t) => t.offerteId === offerteId) ?? null
   return (
