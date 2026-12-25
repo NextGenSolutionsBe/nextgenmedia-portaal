@@ -1,6 +1,6 @@
 export const dynamic = 'force-dynamic'
 
-import { createClient, createAdminSupabaseClient, trySignedUrl } from '@/lib/supabase/server'
+import { getSessionUser, createAdminSupabaseClient, trySignedUrl } from '@/lib/supabase/server'
 import { ShoppingCart, Clock, Archive } from 'lucide-react'
 import { aankoopRegels, type AankoopRegels } from '@/lib/aankopen/goedkeuring-server'
 import { laadAankoopActor, rechtenVoor } from '@/lib/aankopen/rechten'
@@ -12,8 +12,7 @@ import { FoundersSetup } from './founders-setup'
 import { PurchaseCard, type Purchase, type Approval, type Certificaat, type Wijziging, type Rechten } from './purchase-card'
 
 export default async function PurchasesPage() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await getSessionUser()
   const currentEmail = user?.email ?? ''
 
   const admin = createAdminSupabaseClient()

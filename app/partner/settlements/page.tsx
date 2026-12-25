@@ -1,7 +1,7 @@
 export const dynamic = 'force-dynamic'
 
 import { KaartTabel } from '@/components/ui/kaart-tabel'
-import { createClient, createAdminSupabaseClient } from '@/lib/supabase/server'
+import { createClient, createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { formatEuro, formatDate, normalizeDirection } from '@/lib/utils'
 import { computePartnerFinance, type LedgerRow, type PaymentRow } from '@/lib/partner-finance'
@@ -20,7 +20,7 @@ const PAY_STATUS: Record<string, { label: string; cls: string }> = {
 
 export default async function PartnerSettlementsPage() {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await getSessionUser()
   if (!user) redirect('/login')
 
   const { data: partner } = await supabase.from('freelancers').select('id, name, hourly_rate, active').eq('user_id', user.id).maybeSingle()

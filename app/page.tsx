@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
-import { createClient, createAdminSupabaseClient } from '@/lib/supabase/server'
+import { getSessionUser, createAdminSupabaseClient } from '@/lib/supabase/server'
 import { FEATURES } from '@/lib/features'
 import { pathToModule } from '@/lib/staff'
 import { netteStartpagina } from '@/lib/team/rollen'
@@ -24,8 +24,7 @@ async function startpaginaVan(admin: ReturnType<typeof createAdminSupabaseClient
 }
 
 export default async function Home() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await getSessionUser()
 
   if (!user) redirect('/login')
 

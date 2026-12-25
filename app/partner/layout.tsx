@@ -1,10 +1,9 @@
-import { createClient, createAdminSupabaseClient } from '@/lib/supabase/server'
+import { getSessionUser, createAdminSupabaseClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { PartnerSidebar } from '@/components/partner/sidebar'
 
 export default async function PartnerLayout({ children }: { children: React.ReactNode }) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await getSessionUser()
   if (!user) redirect('/login')
 
   // Rol via service-role (bypasst de restrictive user_roles-RLS die niet-admins

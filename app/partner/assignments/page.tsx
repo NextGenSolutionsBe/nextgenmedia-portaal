@@ -1,6 +1,6 @@
 export const dynamic = 'force-dynamic'
 
-import { createClient, createAdminSupabaseClient } from '@/lib/supabase/server'
+import { createClient, createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { PartnerAssignmentsClient } from './assignments-client'
 
@@ -19,7 +19,7 @@ function inferOrigin(a: {
 
 export default async function PartnerAssignmentsPage() {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await getSessionUser()
   if (!user) redirect('/login')
 
   const { data: partner } = await supabase
