@@ -22,7 +22,7 @@ import { teBeoordelen, type KandidaatContract } from '@/lib/vesting-snel'
 import { naarContract } from '@/lib/vesting-rijen'
 import { PrijsToevoegen, TeBeoordelen } from './prijs-toevoegen'
 import {
-  berekenVesting, leesInstellingen, pct, totaalwaarde, duurUitData, toerekeningsfactor, vastBedragVan, wamSchema,
+  berekenVesting, leadInfo, leesInstellingen, pct, totaalwaarde, duurUitData, toerekeningsfactor, vastBedragVan, wamSchema,
   STATUS_LABEL, ERKENNING_LABEL, JAAR_LABEL, DIENSTEN, FREQUENTIES, TERMIJN_LABEL,
   type Contract, type WamRij, type WamKost, type WamTermijn, type WamRijBerekend, type TermijnStatus, type Frequentie,
   type ContractBerekend, type ContractStatus, type Erkenning, type VestingInstellingen,
@@ -722,6 +722,7 @@ function ContractDialoog({ contract, inst, module, klanten, onClose }: { contrac
   })
   // Ook wat enkel in het overzicht aangeduid wordt telt: de soort lead, de opsplitsing per dienst en een vastgelegd bedrag.
   const factor = toerekeningsfactor({ appointment_door_marco: f.appointment_door_marco, closed_door_marco: f.closed_door_marco, toerekening_pct: f.toerekening_pct.trim() === '' ? null : n(f.toerekening_pct.replace(',', '.')), lead_soort: contract?.lead_soort, verdeling: contract?.verdeling })
+  const perDienst = !!contract?.verdeling?.length, lead = leadInfo(contract?.lead_soort)
   const vast = vastBedragVan({ status: f.status, meetellend_vast: contract?.meetellend_vast })
   const netto = totaal === null ? null : Math.max(0, totaal - Math.max(leesGetal(f.uitgesloten_kosten) ?? 0, contract?.directe_kosten_facturen ?? 0))
   const afgeleideDuur = duurUitData(f.start_dienst || null, f.einde_dienst || null)
@@ -833,8 +834,9 @@ function ContractDialoog({ contract, inst, module, klanten, onClose }: { contrac
           <JaNee label="Closed door Marco?" value={f.closed_door_marco} onChange={(v) => set('closed_door_marco', v)} />
         </div>
         <div className="grid grid-cols-2 gap-3 items-end">
-          <Veld label="Eigen percentage (%)" value={f.toerekening_pct} onChange={(v) => set('toerekening_pct', v)} inputMode="decimal" placeholder="automatisch" hint="Leeg = 50% afspraak + 50% closen." />
-          <p className="text-[11px] text-gray-500 pb-2">Toerekening: <b>{Math.round(factor * 100)}%</b>{f.toerekening_pct.trim() !== '' ? ' (eigen percentage)' : ''}</p>
+          <Veld label="Eigen percentage (%)" value={f.toerekening_pct} onChange={(v) => set('toerekening_pct', v)} inputMode="decimal" placeholder="automatisch"
+            hint={perDienst ? 'Opgesplitst per dienst: dat gaat voor.' : lead ? `Leeg = ${lead.kort}: ${lead.pct}%.` : 'Leeg = 50% afspraak + 50% closen.'} />
+          <p className="text-[11px] text-gray-500 pb-2">Toerekening: <b>{Math.round(factor * 100)}%</b>{f.toerekening_pct.trim() !== '' && !perDienst ? ' (eigen percentage)' : ''}</p>
         </div>
       </div>
 
@@ -1468,6 +1470,7 @@ function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; m
   }
   const zet = (sleutel: string, velden: Record<string, unknown>, melding = 'Bewaard.') => bewaar(sleutel, { resource: 'contract', id: c.id, ...velden }, melding)
   const standaard = Math.round(toerekeningsfactor({ ...c, toerekening_pct: null }) * 100)
+  const lead = leadInfo(c.lead_soort)
   const kn = (aan: boolean) => `px-2.5 py-1.5 text-xs font-medium border-l first:border-l-0 border-gray-200 transition-colors ${aan ? 'bg-black text-white' : 'bg-white hover:bg-gray-50'}`
   const bewaarPct = () => {
     const t = pctInvoer.trim()
@@ -1518,6 +1521,7 @@ function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; m
         <div className="rounded-lg border border-gray-200 bg-white p-2.5 space-y-1.5">
           <div className="text-[11px] font-medium text-gray-500 flex items-center justify-between">Toerekening Marco <b className="text-gray-900 text-sm">{Math.round(c.factor * 100)}%</b></div>
           {!!c.verdeling?.length && <div className="text-[11px] text-amber-800">Opgesplitst per dienst ({c.verdeling.map((d) => d.dienst).join(', ')}). Dat gaat voor; aanpassen doe je in het contract op Vesting.</div>}
+          {lead && !c.verdeling?.length && <div className="text-[11px] text-gray-600">{lead.label}: {lead.pct}%, zolang er geen eigen percentage is.</div>}
           <div className="flex items-center gap-1.5 flex-wrap">
             <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden">
               {[0, 25, 50, 75, 100].map((v) => (

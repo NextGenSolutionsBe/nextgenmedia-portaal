@@ -95,6 +95,9 @@ async function laadDossier(admin: Admin, contractId: string, bron: string, versi
   const bedrijfsnaam = solHandels ? `${vennootschap}, handelsnaam ${solHandels}`
     : String(org?.handelsnaam || org?.vennootschapsnaam || 'NextGenMedia').trim() || 'NextGenMedia'
   const k = klant as { company_name?: string | null; contact_name?: string | null } | null
+  // Opgeladen als getekend: niemand tekende in de app en de getekende pdf is de opgeladen pdf zelf. Zo klopt de wijze van
+  // ondertekenen ook op een certificaat dat pas later met een knop gemaakt wordt.
+  const opgeladen = !sig && (c.klant_getekend_pdf_path ?? c.signed_pdf_path ?? c.pdf_path) === c.pdf_path
   return {
     contractId,
     referentie: referentie(contractId),
@@ -125,7 +128,7 @@ async function laadDossier(admin: Admin, contractId: string, bron: string, versi
     frequentie: (c.invoice_frequency as string | null) ?? null,
     gebeurtenissen: ((events ?? []) as DossierGebeurtenis[]),
     sha256Contract,
-    bron,
+    bron: opgeladen ? 'upload_getekend' : bron,
     versie,
     gearchiveerdOp: new Date().toISOString(),
     app: `NextGen Agency · ${baseUrl()}`,
@@ -563,6 +566,8 @@ export async function naOndertekening(admin: Admin, contractId: string, bron: 't
   } catch (e) {
     const fout = e instanceof Error ? e.message : String(e)
     console.error('[contract-archief]', fout)
+    // Geen archief en dus geen melding: het contract toont dan de knop om het opnieuw te proberen.
+    await logContractEvent(admin, contractId, 'melding_mislukt', { actor: door ?? null, meta: { fout } })
     return { fout }
   }
 }
