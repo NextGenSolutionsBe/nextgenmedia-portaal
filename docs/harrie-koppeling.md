@@ -11,17 +11,20 @@ op één plek en hoeft Harrie geen enkele regel te kennen.
 
 ```
   SUPABASE_URL      https://ibxumffitfdygguofaxd.supabase.co
-  Authorization     Bearer <service_role key>
-  apikey            <service_role key>
+  Authorization     Bearer <sleutel van Harrie>
+  apikey            <sleutel van Harrie>
 ```
 
-**Het moet de `service_role`-sleutel zijn**, niet de anon-sleutel. Die laatste is
-publiek — hij zit in elke browser — en krijgt hier bewust `401`: de view en de
-gebeurtenissentabel zijn enkel voor `service_role` opengezet. Werkt Harrie niet
-en zie je overal 401, dan staat de verkeerde sleutel ingesteld.
+**Geef Harrie nooit de `service_role`-sleutel.** Die geeft volledige toegang: elke
+tabel, alle bestanden en alle logins, voorbij de app en de tweede stap. Hij hoort
+enkel in de omgeving van de app zelf. Harrie leest berichten van vreemden, dus wat
+hij in handen heeft, moet zo klein mogelijk zijn.
 
-De sleutel staat in Supabase onder *Project Settings → API → service_role*.
-Behandel hem als een wachtwoord: hij geeft volledige toegang tot de databank.
+De view en de gebeurtenissentabel staan vandaag enkel open voor `service_role`; de
+anon-sleutel is publiek en krijgt hier bewust `401`. Een eigen, beperkte sleutel
+voor deze rechtstreekse weg bestaat nog niet. Koppel je Harrie (opnieuw), gebruik
+dan de REST-API met een eigen token dat je kan intrekken: zie punt 6. Heeft Harrie
+nog een `service_role`-sleutel, vervang die dan.
 
 ---
 
@@ -337,5 +340,10 @@ dan wordt het `anders` mét de tekst, zodat de afwijzing telbaar blijft.
 `/api/harrie/ping`, `/api/harrie/contacts` en `/api/harrie/events` met een eigen
 Bearer-token bestaan nog in de code, maar staan **uit** via `FEATURES.harrieApi`
 in `lib/features.ts`. Zet die vlag op `true` en de endpoints plus het
-sleutelscherm (*Verkoop → Koppeling*) komen terug — bijvoorbeeld wanneer een
-derde partij wél moet kunnen koppelen maar niet in Supabase mag.
+sleutelscherm (*Verkoop → Koppeling*) komen terug. Dit is de weg voor elke partij
+buiten de app: het token geeft enkel toegang tot deze drie endpoints, wij bewaren
+er enkel een hash van en je trekt het in met één klik.
+
+Pas vóór je de vlag aanzet eerst de trigger `harrie_verwerk_event` aan, zodat hij
+overslaat wat de API zelf in `harrie_events` zet (`lead_id` en `resultaat` al
+ingevuld). Anders telt elke gebeurtenis dubbel.

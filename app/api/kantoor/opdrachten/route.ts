@@ -63,7 +63,8 @@ export async function GET(req: NextRequest) {
       admin.from('kantoor_opdrachten').select(KOLOMMEN)
         .or(`factureert_id.eq.${bedrijf.id},ontvangt_id.eq.${bedrijf.id}`)
         .order('created_at', { ascending: false }).limit(1000),
-      admin.from('kantoor_bedrijven').select('id, naam, is_eigen, email, actief').eq('actief', true).order('naam'),
+      // Zonder e-mailadres: deze lijst gaat ook naar partners, en niemand toont het hier.
+      admin.from('kantoor_bedrijven').select('id, naam, is_eigen, actief').eq('actief', true).order('naam'),
     ])
     if (error) {
       if (MIST.test(error.message)) return NextResponse.json({ opdrachten: [], hint: HINT, bedrijven: [], mijnBedrijven: sessie.bedrijven })

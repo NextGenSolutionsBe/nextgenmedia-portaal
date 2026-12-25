@@ -4408,6 +4408,7 @@ RETURNS int LANGUAGE sql IMMUTABLE AS $fn$
     WHEN 'gebeld' THEN 20 WHEN 'email_verstuurd' THEN 20
     WHEN 'contacted_call' THEN 20 WHEN 'contacted_linkedin' THEN 20 WHEN 'contacted_mail' THEN 20 WHEN 'email_sent' THEN 20
     WHEN 'opvolgen' THEN 30 WHEN 'email_after_call' THEN 30 WHEN 'max_pogingen' THEN 30
+    WHEN 'geen_interesse' THEN 40
     WHEN 'afspraak' THEN 50 WHEN 'appointment' THEN 50
     WHEN 'voorstel' THEN 60
     WHEN 'verloren' THEN 90 WHEN 'not_interested' THEN 90 WHEN 'lost' THEN 90
@@ -11437,3 +11438,20 @@ DROP POLICY IF EXISTS "portaal documenten enkel server" ON storage.objects;
 CREATE POLICY "portaal documenten enkel server" ON storage.objects AS RESTRICTIVE FOR ALL TO authenticated
   USING (NOT (bucket_id = 'documenten' AND (name LIKE 'verkoopfacturen/%' OR name LIKE 'materiaal/%')))
   WITH CHECK (NOT (bucket_id = 'documenten' AND (name LIKE 'verkoopfacturen/%' OR name LIKE 'materiaal/%')));
+
+-- ── Security review (25 dec 2026): opslaglimieten en tabellen met geheimen ──
+-- Terugdraaien: supabase/terugdraaien/security-leads-20261225.sql.
+-- Zelfde limiet als MAX_BYTES (lib/client-uploads.ts) en zelfde types als AFBEELDING_TYPES
+-- (lib/marketing-media.ts). Bestaande bestanden blijven staan.
+UPDATE storage.buckets SET file_size_limit = 209715200 WHERE id = 'client-uploads';
+UPDATE storage.buckets SET allowed_mime_types = ARRAY['image/jpeg','image/png','image/webp','image/gif'] WHERE id = 'marketing';
+-- Enkel de server (service_role) leest deze tabellen.
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['cron_geheimen','sales_calendar_connections','aankoop_gmail','lead_bronnen','ag_clickup_bronnen','personeel_gevoelig','login_codes','klant_activaties','mcp_oauth_codes','mcp_oauth_tokens'] LOOP
+    IF to_regclass('public.' || t) IS NOT NULL THEN
+      EXECUTE format('REVOKE ALL ON public.%I FROM anon, authenticated', t);
+    END IF;
+  END LOOP;
+END $$;

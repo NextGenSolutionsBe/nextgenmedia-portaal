@@ -1,6 +1,7 @@
 import 'server-only'
 import { cache } from 'react'
-import { createAdminSupabaseClient, getSessionUser, getUserRole } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
+import { tweedeStapVoltooid } from '@/lib/twofa/server'
 import type { Bedrijf } from '@/lib/kantoor/model'
 
 /**
@@ -34,7 +35,18 @@ export const resolveKantoorSessie = cache(async (): Promise<KantoorSessie | null
   if (!user) return null
 
   const admin = createAdminSupabaseClient()
-  const isAdmin = (await getUserRole(user.id)) === 'admin'
+  // Lukt een van beide lezingen niet, dan weten we niet of dit iemand van ons team is: geen toegang.
+  // Anders zou een beheerder die ook lid is van een bedrijf zonder tweede stap als partner binnenkomen.
+  const [rol, staf] = await Promise.all([
+    admin.from('user_roles').select('role').eq('user_id', user.id).maybeSingle(),
+    admin.from('staff_members').select('active').eq('auth_user_id', user.id).maybeSingle(),
+  ])
+  if (rol.error || staf.error) return null
+  const isAdmin = rol.data?.role === 'admin'
+  const isTeam = isAdmin || (!!staf.data && staf.data.active !== false)
+  // Ons eigen team pas na de tweede stap: de middleware vraagt die op /kantoor, maar niet op
+  // /api/kantoor. Een partner logt gewoon in met zijn wachtwoord.
+  if (isTeam && !(await tweedeStapVoltooid(user.id))) return null
 
   try {
     if (isAdmin) {
