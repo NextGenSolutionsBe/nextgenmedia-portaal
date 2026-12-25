@@ -82,12 +82,15 @@ export function supabaseOpslag(): TwofaOpslag {
       if (error) throw new Error(error.message)
     },
     async vervangHerstelcodes(userId, hashes) {
-      const { error } = await db.from('user_herstelcodes').delete().eq('user_id', userId)
-      if (error) throw new Error(error.message)
+      // Eerst de nieuwe erbij, dan de vorige weg: mislukt er iets, dan werken de codes die iemand bewaarde nog.
       if (hashes.length) {
-        const { error: e2 } = await db.from('user_herstelcodes').insert(hashes.map((code_hash) => ({ user_id: userId, code_hash })))
-        if (e2) throw new Error(e2.message)
+        const { error } = await db.from('user_herstelcodes').insert(hashes.map((code_hash) => ({ user_id: userId, code_hash })))
+        if (error) throw new Error(error.message)
       }
+      let vorige = db.from('user_herstelcodes').delete().eq('user_id', userId)
+      if (hashes.length) vorige = vorige.not('code_hash', 'in', `(${hashes.join(',')})`)
+      const { error: e2 } = await vorige
+      if (e2) throw new Error(e2.message)
     },
     async gebruikHerstelcode(userId, hash, op) {
       const { data, error } = await db.from('user_herstelcodes')
@@ -194,9 +197,11 @@ export async function trekAndereSessiesIn(sessie: Sessie): Promise<boolean> {
   return !fout
 }
 
-/** Alle 2FA-markeringen van een gebruiker wissen (admin-reset). */
-export async function wisAlleSessies(userId: string): Promise<void> {
-  await createAdminSupabaseClient().from('twofa_sessies').delete().eq('user_id', userId)
+/** Alle 2FA-markeringen van een gebruiker wissen (een admin koppelt een app voor hem): elk toestel vraagt dan een code. false = niet gelukt. */
+export async function wisAlleSessies(userId: string): Promise<boolean> {
+  const { error } = await createAdminSupabaseClient().from('twofa_sessies').delete().eq('user_id', userId)
+  if (error) console.error('[sessies] markeringen wissen mislukt:', error.message)
+  return !error
 }
 
 /**
@@ -225,10 +230,10 @@ export async function interneRol(userId: string): Promise<'admin' | 'employee' |
   return s && s.active !== false ? 'employee' : null
 }
 
-/** Heeft deze gebruiker een actieve authenticator-app? */
+/** Heeft deze gebruiker een actieve authenticator-app? Lukt het lezen niet, dan een fout: nooit "nog geen app". */
 export async function appActief(userId: string): Promise<boolean> {
-  const { data } = await createAdminSupabaseClient().from('user_totp').select('actief').eq('user_id', userId).maybeSingle()
-  return !!(data as { actief?: boolean } | null)?.actief
+  const rij = rijOfFout(await createAdminSupabaseClient().from('user_totp').select('actief').eq('user_id', userId).maybeSingle())
+  return !!(rij as { actief?: boolean } | null)?.actief
 }
 
 // ── Klantportaal (vrijwillige 2FA) ──────────────────────────────────────────

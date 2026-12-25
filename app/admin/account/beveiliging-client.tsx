@@ -78,7 +78,8 @@ export function BeveiligingClient({ verplichtMelding }: { verplichtMelding: bool
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code])
 
-  if (fout) return <div className="card-base text-sm text-red-600">{fout}</div>
+  // Staan er net nieuwe herstelcodes, dan blijven die in beeld, ook als het herladen van de status mislukt.
+  if (fout && !codes) return <div className="card-base text-sm text-red-600">{fout}</div>
   if (!status) return <div className="card-base py-10 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
 
   return (
@@ -229,13 +230,9 @@ function Herbevestig({ soort, onSluit, onKlaar }: { soort: 'uit' | 'herstel'; on
     e.preventDefault()
     setBezig(true); setFout(null)
     try {
-      if (soort === 'uit') {
-        await post('/api/auth/2fa/totp/uitschakelen', herstel ? { wachtwoord, herstelcode } : { wachtwoord, code })
-        onKlaar()
-      } else {
-        const j = await post<{ herstelcodes: string[] }>('/api/auth/2fa/herstelcodes', { wachtwoord, code })
-        onKlaar(j.herstelcodes)
-      }
+      const j = await post<{ herstelcodes?: string[]; waarschuwing?: string }>(soort === 'uit' ? '/api/auth/2fa/totp/uitschakelen' : '/api/auth/2fa/herstelcodes', herstel ? { wachtwoord, herstelcode } : { wachtwoord, code })
+      onKlaar(j.herstelcodes)
+      if (j.waarschuwing) toast.warning(j.waarschuwing, { duration: 12000 })
     } catch (e) {
       setFout(e instanceof Error ? e.message : 'Het wachtwoord of de code is ongeldig.')
       setCode(''); setHerstelcode('')

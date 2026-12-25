@@ -10,9 +10,9 @@ import { rijOfFout } from '@/lib/leesfout'
 export const dynamic = 'force-dynamic'
 
 /** Wie elders nog ingelogd is, moet na een ander adres of wachtwoord opnieuw inloggen. Lukt dat niet, dan blijft de wijziging zelf gelden en zegt het antwoord het. */
-async function anderenUitloggen(sessie: Sessie | null): Promise<string | undefined> {
+async function anderenUitloggen(sessie: Sessie | null, uitweg = ''): Promise<string | undefined> {
   if (sessie && (await trekAndereSessiesIn(sessie))) return undefined
-  return 'Je andere toestellen konden niet uitgelogd worden. Log daar zelf uit.'
+  return `Je andere toestellen konden niet uitgelogd worden. Log daar zelf uit${uitweg}.`
 }
 
 /** Mijn account: eigen naam, e-mail en wachtwoord. Enkel voor de ingelogde gebruiker zelf. */
@@ -80,7 +80,7 @@ export async function PATCH(req: NextRequest) {
           }
         }
         await logAudit({ actorUserId: user.id, actorEmail: user.email ?? null, action: 'account.email', entityType: 'account', entityId: user.id, summary: `E-mailadres gewijzigd naar ${nieuw}`, ...requestMeta(req) })
-        const waarschuwing = await anderenUitloggen(sessie)
+        const waarschuwing = await anderenUitloggen(sessie, ', of kies een nieuw wachtwoord: dat logt overal uit')
         try { revalidatePath('/admin', 'layout') } catch { /* */ }
         return NextResponse.json({ ok: true, email: nieuw, waarschuwing })
       }

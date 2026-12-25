@@ -196,11 +196,12 @@ export async function tokensUitgeven(
   return { access_token: access, refresh_token: refresh, expires_in: TOKEN_GELDIG_SEC }
 }
 
-/** Alles van één verbinding intrekken (een code of token is twee keer gebruikt). */
+/** Alles van één verbinding intrekken (een code of token is twee keer gebruikt). Lukt dat niet, dan een fout: ze geldt dan nog. */
 export async function trekVerbindingIn(db: Db, rij: { client_id: string; user_id: string }): Promise<void> {
-  await db.from('mcp_oauth_tokens')
+  const { error } = await db.from('mcp_oauth_tokens')
     .update({ revoked_at: new Date().toISOString() })
     .eq('client_id', rij.client_id).eq('user_id', rij.user_id).is('revoked_at', null)
+  if (error) throw new Error(error.message)
 }
 
 /**

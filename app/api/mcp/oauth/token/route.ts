@@ -93,7 +93,7 @@ export async function POST(req: Request) {
     // dus als hij nóg eens langskomt heeft iemand anders hem ook gezien: alles
     // van deze verbinding gaat eruit.
     if (rij.used_at) {
-      await trekVerbindingIn(db, rij)
+      try { await trekVerbindingIn(db, rij) } catch { return tijdelijk() }
       return oauthFout('invalid_grant', 'Deze code is al gebruikt.')
     }
 
@@ -155,7 +155,7 @@ export async function POST(req: Request) {
     // meelezer laten zitten.
     const dubbel = () => oauthFout('invalid_grant', 'Dit token is niet meer geldig. Koppel de connector opnieuw.')
     if (rij.revoked_at) {
-      await trekVerbindingIn(db, rij)
+      try { await trekVerbindingIn(db, rij) } catch { return tijdelijk() }
       return dubbel()
     }
 

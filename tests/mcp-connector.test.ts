@@ -15,6 +15,8 @@ const oauth = require('../lib/mcp/oauth') as typeof import('../lib/mcp/oauth')
 const token = require('../app/api/mcp/oauth/token/route') as typeof import('../app/api/mcp/oauth/token/route')
 const registreer = require('../app/api/mcp/oauth/register/route') as typeof import('../app/api/mcp/oauth/register/route')
 const metSleutel = require('../app/api/mcp/[sleutel]/route') as typeof import('../app/api/mcp/[sleutel]/route')
+const intrekken = require('../app/api/mcp/oauth/revoke/route') as typeof import('../app/api/mcp/oauth/revoke/route')
+const toestemming = require('../app/api/mcp/oauth/authorize/route') as typeof import('../app/api/mcp/oauth/authorize/route')
 
 type Rij = Record<string, unknown>
 /** Net genoeg PostgREST: filters, volgorde, stukken, hoogstens 1000 rijen, en fouten per tabel en soort. */
@@ -33,6 +35,7 @@ function nepDb(tabellen: Record<string, Rij[]>, opties: { fouten?: Record<string
     zet('is', ((k: string, v: unknown) => filters.push((r) => (r[k] ?? null) === v)) as never)
     zet('gte', (() => {}) as never); zet('lte', (() => {}) as never); zet('order', (() => {}) as never); zet('limit', (() => {}) as never); zet('delete', (() => { soort = 'niets' }) as never); zet('lt', (() => {}) as never)
     zet('gt', ((k: string, v: string) => filters.push((r) => String(r[k]) > v)) as never)
+    zet('ilike', ((k: string, v: string) => { soort = 'ilike'; filters.push((r) => String(r[k]).toLowerCase() === v.toLowerCase()) }) as never)
     zet('range', ((a: number, b: number) => { stuk = [a, b] }) as never)
     zet('maybeSingle', (() => { een = true }) as never); zet('single', (() => { een = true }) as never)
     q.then = (ok: (v: unknown) => unknown, nee: (e: unknown) => unknown) => Promise.resolve().then(() => {
@@ -186,4 +189,64 @@ test('op de eigen machine blijft goedkeuren mogelijk', async () => {
   const d = nepDb({ social_content_items: [post()], audit_log: [] })
   await roep(d, 'content_invullen', { klant: 'Voorbeeld', datum: '2027-01-05', status: 'approved' })
   assert.equal(d.tabellen.social_content_items[0].status, 'approved')
+})
+
+// ── Als de databank iets weigert ────────────────────────────────────────────
+
+test('intrekken na dubbel gebruik lukt niet: geen "niet meer geldig", maar later opnieuw', async () => {
+  const code = { code_hash: oauth.hash('code'), client_id: 'c1', user_id: 'u1', used_at: '2026-12-01T00:00:00Z', expires_at: straks() }
+  const metCode = () => token.POST(new Request('https://app.test/api/mcp/oauth/token', { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code: 'code', code_verifier: 'x', client_id: 'c1' }) }))
+  for (const [doe, oud] of [[ververs, vers({ id: 't0', refresh_token_hash: oauth.hash('ververs'), revoked_at: '2026-12-01T00:00:00Z' })], [metCode, null]] as [() => Promise<Response>, Rij | null][]) {
+    const fouten: Record<string, boolean> = { 'mcp_oauth_tokens.update': true }
+    db = wereld({ fouten })
+    db.tabellen.mcp_oauth_codes = [code]
+    db.tabellen.mcp_oauth_tokens = [...(oud ? [oud] : []), vers({ refresh_token_hash: oauth.hash('nieuw') })]
+    const stuk = await doe()
+    assert.equal(stuk.status, 503); assert.equal((await stuk.json()).error, 'server_error')
+    assert.equal(open().length, 1)
+    // Zodra de databank weer antwoordt, gaat alles van die verbinding eruit.
+    delete fouten['mcp_oauth_tokens.update']
+    assert.equal((await doe()).status, 400); assert.equal(open().length, 0)
+  }
+})
+
+test('een token intrekken: een storing is geen "ingetrokken", een onbekend token wel gewoon 200', async () => {
+  const trek = (t: string) => intrekken.POST(new Request('https://app.test/api/mcp/oauth/revoke', { method: 'POST', body: new URLSearchParams({ token: t }) }))
+  for (const t of ['toegang', 'onbekend']) {
+    db = wereld({ fouten: { 'mcp_oauth_tokens.update': true } })
+    assert.equal((await trek(t)).status, 503, t); assert.equal(open().length, 1)
+  }
+  db = wereld()
+  assert.equal((await trek('onbekend')).status, 200); assert.equal(open().length, 1)
+  assert.equal((await trek('ververs')).status, 200); assert.equal(open().length, 0)
+})
+
+test('koppelen terwijl de databank hapert: niet "verwijder de connector"', async () => {
+  const vraag = () => toestemming.GET(new Request('https://app.test/api/mcp/oauth/authorize?client_id=c1&redirect_uri=https://claude.ai/api/mcp/auth_callback'))
+  db = wereld({ fouten: { 'mcp_oauth_clients.select': true } })
+  const res = await vraag()
+  assert.equal(res.status, 503); assert.doesNotMatch(await res.text(), /Verwijder de connector/)
+  db = wereld(); db.tabellen.mcp_oauth_clients = []
+  assert.match(await (await vraag()).text(), /Verwijder de connector/)
+})
+
+test('inplannen: niet te zien of het item er al staat = niets aanmaken', async () => {
+  const nieuw = { klant: 'Voorbeeld', titel: 'titel', datum: '2027-01-05', type: 'post', platforms: ['instagram'] }
+  const d = nepDb({ social_content_items: [post()], audit_log: [] }, { fouten: { 'social_content_items.ilike': true } })
+  await assert.rejects(roep(d, 'content_plannen', nieuw, online), /niets aangemaakt/)
+  assert.equal(d.tabellen.social_content_items.length, 1)
+  // Zoals altijd: hetzelfde item komt er geen tweede keer bij, een ander wel.
+  const g = nepDb({ social_content_items: [post()], audit_log: [] })
+  assert.match(String(await roep(g, 'content_plannen', nieuw, online)), /Niets aangemaakt/)
+  assert.equal(g.tabellen.social_content_items.length, 1)
+  await roep(g, 'content_plannen', { ...nieuw, titel: 'Iets anders' }, online)
+  assert.equal(g.tabellen.social_content_items.length, 2)
+})
+
+test('content ophalen zegt het als de aandachtspunten niet te lezen zijn', async () => {
+  const punt = { client_id: 'k1', soort: 'kalender', verwijderd_op: null, maand: null, tot_maand: null, tekst: 'Geen humor' }
+  const haal = async (fouten: Record<string, boolean> = {}) => String(await roep(nepDb({ social_content_items: [post()], cp_notities: [punt] }, { fouten }), 'content_ophalen', { klant: 'Voorbeeld' }))
+  assert.match(await haal({ 'cp_notities.select': true }), /aandachtspunten van deze klant konden even niet gelezen worden/)
+  const goed = await haal()
+  assert.match(goed, /Geen humor/); assert.doesNotMatch(goed, /niet gelezen/)
 })

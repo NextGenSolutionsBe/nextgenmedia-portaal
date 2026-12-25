@@ -34,6 +34,7 @@ async function actieveHoofdbeheerders(admin: Admin): Promise<number> {
 const BLOK_FOUT = 'Het account is aangepast, maar de login blokkeren lukte niet. Maak het account weer actief en probeer het opnieuw.'
 const SESSIE_FOUT = 'Het account is aangepast en de login geblokkeerd, maar wie nog ingelogd is kon niet uitgelogd worden. Maak het account weer actief en probeer het opnieuw.'
 const VRIJ_FOUT = 'Het account is aangepast, maar de login weer openzetten lukte niet. Deactiveer het account en maak het opnieuw actief.'
+const REMOTE_FOUT = 'De rechten zijn aangepast, maar een lopende Remote control stoppen lukte niet. Bewaar nog eens, of zet Remote control uit op die laptop.'
 
 /** Wat er misging bij het blokkeren: de waarschuwing voor het scherm en de korte versie voor het logboek. */
 async function blokkeer(admin: Admin, uid: string): Promise<{ waarschuwing: string; log: string } | null> {
@@ -214,8 +215,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
 
     // Wie Remote control niet meer mag, houdt ook geen lopende sessie op een laptop over.
-    if (staff.auth_user_id && Array.isArray(patch.permissions) && !patch.permissions.includes('remote')) {
-      await stopSessiesVan(admin, staff.auth_user_id)
+    if (staff.auth_user_id && Array.isArray(patch.permissions) && !patch.permissions.includes('remote') && !(await stopSessiesVan(admin, staff.auth_user_id))) {
+      waarschuwing ??= REMOTE_FOUT; wijzigingen.push('Remote control stoppen mislukt')
     }
 
     await logAudit({
@@ -250,7 +251,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       // Hangt aan dezelfde login nog iets anders dan de werknemerstoegang?
       const ookAnders = uid ? await loginOokVoor(admin, uid) : []
       // Vóór het verwijderen: met het account verdwijnen ook de sessierijen die het stopbericht nodig heeft.
-      if (uid) await stopSessiesVan(admin, uid)
+      const remoteGestopt = uid ? await stopSessiesVan(admin, uid) : true
       const { error: dErr } = await admin.from('staff_members').delete().eq('id', id)
       if (dErr) throw new Error(dErr.message)
       let loginVerwijderd = false
@@ -274,6 +275,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
           waarschuwing = `De werknemer is verwijderd, maar de login van ${staff.email ?? 'deze persoon'} staat nog geblokkeerd, ook als ${ookAnders.join(', ')}.`
         }
       }
+      // Is de login ook weg, dan stopt een laptop vanzelf (de sessie bestaat niet meer). Blijft ze bestaan, dan niet.
+      if (!remoteGestopt && ookAnders.length) waarschuwing ??= 'De werknemer is verwijderd, maar een lopende Remote control stoppen lukte niet. Loopt er nog een, zet Remote control dan uit op die laptop.'
       const meta = requestMeta(req)
       await logAudit({
         action: 'staff.deleted', entityType: 'staff_member', entityId: id,

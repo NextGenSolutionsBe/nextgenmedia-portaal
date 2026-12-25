@@ -198,3 +198,54 @@ test('enkel een nieuw wachtwoord: de login krijgt het, het adres blijft en er is
     assert.match((await l.stuur({ password: ZWAK })).body.error, /weak/)
   }
 })
+
+// ── Hij mag niets meer, maar neemt op dat moment nog een laptop over ────────
+
+test('recht Remote control weg of account dicht, en zijn overname is niet te stoppen: het scherm zegt het, en nog eens maakt het af', async () => {
+  db.auth.admin.listUsers = async () => ({ data: { users: [{ id: UID }, { id: IK }] }, error: null })
+  const [, medewerker, hoofdbeheerder, oudeRoute] = LOGINS
+  for (const [l, body, zegt] of [
+    [medewerker, { permissions: [] }, /rechten zijn aangepast, maar een lopende Remote control stoppen lukte niet.*Bewaar nog eens/],
+    [oudeRoute, { permissions: [] }, /een lopende Remote control stoppen lukte niet.*Bewaar nog eens/],
+    [oudeRoute, { active: false }, /een lopende Remote control stoppen lukte niet/],
+    [medewerker, { actief: false }, /geblokkeerd, maar wie nog ingelogd is kon niet uitgelogd worden/],
+    [hoofdbeheerder, { actief: false }, /gedeactiveerd, maar wie nog ingelogd is kon niet uitgelogd worden/],
+  ] as const) {
+    stuk = 'remote'
+    const mis = await l.stuur(body)
+    assert.equal(mis.status, 200)
+    assert.match(mis.body.waarschuwing ?? '', zegt, `${l.naam} ${JSON.stringify(body)}`)
+    assert.deepEqual(nogBinnen()[2], [UID, IK])
+    stuk = null
+    assert.equal((await l.stuur(body)).body.waarschuwing, undefined)
+    assert.deepEqual(nogBinnen()[2], [IK])
+    tabellen.remote_sessies[0].status = 'verbonden'
+  }
+  assert.match(logboek[0].summary, /Remote control stoppen mislukt/)
+})
+
+test('wie Remote control houdt, houdt ook zijn lopende sessie', async () => {
+  for (const l of [LOGINS[1], LOGINS[3]]) {
+    stuk = 'remote'
+    assert.equal((await l.stuur({ permissions: ['remote'] })).body.waarschuwing, undefined)
+    assert.deepEqual(nogBinnen()[2], [UID, IK])
+  }
+})
+
+test('definitief verwijderd en zijn overname is niet te stoppen: enkel als de login blijft bestaan, moet je dat weten', async () => {
+  const lib = nep['@/lib/instellingen/medewerkers-server'] as { loginOokVoor: () => Promise<string[]> }, echt = lib.loginOokVoor
+  db.auth.admin.deleteUser = async () => ({ error: null })
+  try {
+    for (const [ook, mis] of [[['klant'], true], [['klant'], false], [[], true]] as [string[], boolean][]) {
+      lib.loginOokVoor = async () => ook
+      stuk = mis ? 'remote' : null
+      const r = await medewerkers.DELETE(new NextRequest('https://app.test/api?definitief=1', { method: 'DELETE' }), { params: Promise.resolve({ id: WERKNEMER }) })
+      const { ok, waarschuwing } = await r.json()
+      assert.equal(ok, true)
+      if (ook.length && mis) assert.match(waarschuwing, /verwijderd, maar een lopende Remote control stoppen lukte niet/)
+      else assert.equal(waarschuwing, undefined)
+      tabellen.staff_members = [{ id: WERKNEMER, auth_user_id: UID, email: adres('oud'), name: 'Vorige', active: true, verwijderd_at: null }]
+      tabellen.remote_sessies[0].status = 'verbonden'
+    }
+  } finally { lib.loginOokVoor = echt }
+})

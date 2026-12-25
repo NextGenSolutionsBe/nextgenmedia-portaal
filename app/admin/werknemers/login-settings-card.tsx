@@ -193,8 +193,9 @@ function ActieDialoog({ actie, metCode, onSluit, onKlaar }: { actie: Actie; metC
     if (bezig || doelCode.length !== 6) return
     setBezig(true); setFout(null)
     try {
-      const j = await post<{ herstelcodes: string[] }>({ actie: 'koppel_bevestig', authUserId: a.authUserId, doelCode })
+      const j = await post<{ herstelcodes: string[]; waarschuwing?: string }>({ actie: 'koppel_bevestig', authUserId: a.authUserId, doelCode })
       setCodes(j.herstelcodes); toast.success(`App gekoppeld voor ${naamVan(a)}.`)
+      if (j.waarschuwing) toast.warning(j.waarschuwing, { duration: 12000 })
     } catch (e) { setFout(e instanceof Error ? e.message : 'De code is ongeldig of verlopen.'); setDoelCode('') } finally { setBezig(false) }
   }
 

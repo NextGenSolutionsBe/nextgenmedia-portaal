@@ -217,9 +217,10 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
           if (context.deadlineId) qs.set('deadline_id', context.deadlineId)
           const ctxRes = await fetch(`/api/admin/email/context?${qs.toString()}`)
           const ctx = await ctxRes.json()
+          if (!ctxRes.ok) throw new Error(ctx.error || 'Laden mislukt')
           const vars: MailVars = ctx.vars ?? {}
           setVars(vars)
-          if (ctxRes.ok) setToEmail(ctx.toEmail ?? '')
+          setToEmail(ctx.toEmail ?? '')
           if (ctx.deadline?.mail_verstuurd_op) setEerder({ verstuurd_op: ctx.deadline.mail_verstuurd_op, deadline: ctx.deadline.mail_deadline ?? null })
           // Een soort zonder template kiest niet langer zomaar de eerste template uit de lijst.
           const suggested = list.find((t) => t.kind === context.kind) ?? (context.kind ? null : list[0])

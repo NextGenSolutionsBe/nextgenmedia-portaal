@@ -146,7 +146,19 @@ export async function startSetup(k: Kern, userId: string, account: string, door:
   return { ok: true, geheim, geheimLeesbaar: formatteerGeheim(geheim), uri: otpauthUri(geheim, account) }
 }
 
-/** 2. Setup bevestigen met een geldige code → pas dan actief + herstelcodes. */
+/** Herstelcodes bij een app die net aan staat. Lukt het bewaren niet, dan geen: de app blijft gekoppeld, dus dit is geen foute code. */
+async function codesNaKoppelen(k: Kern, userId: string): Promise<string[]> {
+  const codes = genereerHerstelcodes()
+  try {
+    await k.opslag.vervangHerstelcodes(userId, codes.map((c) => hashHerstelcode(k.sleutel, normaliseerHerstelcode(c)!)))
+    return codes
+  } catch (e) {
+    console.error('[2fa] herstelcodes bewaren mislukt:', e instanceof Error ? e.message : e)
+    return []
+  }
+}
+
+/** 2. Setup bevestigen met een geldige code → pas dan actief + herstelcodes (leeg = gekoppeld, maar de codes konden niet bewaard worden). */
 export async function bevestigSetup(k: Kern, userId: string, code: string): Promise<Uitkomst<{ herstelcodes: string[] }>> {
   const basis = `2fa-bevestig:${userId}`, vensters: [number, number][] = [[5, 600], [20, 86400]]
   return raad(k, basis, vensters, async (mis) => {
@@ -158,9 +170,7 @@ export async function bevestigSetup(k: Kern, userId: string, code: string): Prom
     const stap = controleerTotp(geheim, normaliseerCode(code), k.nu())
     if (stap === null) return mis(fout(FOUT_CODE))
     if (!(await k.opslag.activeer(userId, rij.setup_secret_enc, stap, new Date(k.nu()).toISOString()))) return fout(FOUT_CODE)
-    const herstelcodes = genereerHerstelcodes()
-    await k.opslag.vervangHerstelcodes(userId, herstelcodes.map((c) => hashHerstelcode(k.sleutel, normaliseerHerstelcode(c)!)))
-    return { ok: true, herstelcodes }
+    return { ok: true, herstelcodes: await codesNaKoppelen(k, userId) }
   })
 }
 
@@ -213,7 +223,8 @@ export async function schakelUit(k: Kern, userId: string, p: { wachtwoordOk: boo
     const f = await controleerFactor(k, userId, p, { herbevestiging: true })
     if (!f.ok) return f.status === 429 ? f : mis(fout(FOUT_HERBEVESTIGING))
     await k.opslag.verwijder(userId)
-    await k.opslag.vervangHerstelcodes(userId, [])
+    // De app is nu weg. Herstelcodes die blijven staan, doen niets zonder app en verdwijnen bij de volgende koppeling: geen reden om "mislukt" te zeggen.
+    await k.opslag.vervangHerstelcodes(userId, []).catch((e) => console.error('[2fa] herstelcodes wissen mislukt:', e instanceof Error ? e.message : e))
     return { ok: true }
   })
 }
@@ -250,7 +261,7 @@ export async function startHerSetup(k: Kern, userId: string, account: string, p:
   })
 }
 
-/** 5c. Opnieuw instellen bevestigen met een code uit de NIEUWE app → nieuw geheim actief + nieuwe herstelcodes. */
+/** 5c. Opnieuw instellen bevestigen met een code uit de NIEUWE app → nieuw geheim actief + nieuwe herstelcodes (leeg = zie bevestigSetup). */
 export async function bevestigHerSetup(k: Kern, userId: string, code: string): Promise<Uitkomst<{ herstelcodes: string[] }>> {
   const basis = `2fa-bevestig:${userId}`, vensters: [number, number][] = [[5, 600], [20, 86400]]
   return raad(k, basis, vensters, async (mis) => {
@@ -262,9 +273,7 @@ export async function bevestigHerSetup(k: Kern, userId: string, code: string): P
     const stap = controleerTotp(geheim, normaliseerCode(code), k.nu())
     if (stap === null) return mis(fout(FOUT_CODE))
     if (!(await k.opslag.vervangGeheim(userId, rij.setup_secret_enc, stap, new Date(k.nu()).toISOString()))) return fout(FOUT_CODE)
-    const herstelcodes = genereerHerstelcodes()
-    await k.opslag.vervangHerstelcodes(userId, herstelcodes.map((c) => hashHerstelcode(k.sleutel, normaliseerHerstelcode(c)!)))
-    return { ok: true, herstelcodes }
+    return { ok: true, herstelcodes: await codesNaKoppelen(k, userId) }
   })
 }
 

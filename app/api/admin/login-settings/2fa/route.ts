@@ -3,7 +3,7 @@ import QRCode from 'qrcode'
 import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { bevestigSetup, herbevestigAdmin, startSetup } from '@/lib/twofa/kern'
-import { wachtwoordKlopt, wisAlleSessies } from '@/lib/twofa/server'
+import { trekAlleSessiesIn, wachtwoordKlopt, wisAlleSessies } from '@/lib/twofa/server'
 import { eigenAccount, logSecurity } from '@/lib/twofa/route'
 
 export const dynamic = 'force-dynamic'
@@ -18,8 +18,8 @@ const DUUR_MS: Record<string, number | null> = { '24u': 24 * 3600_000, '7d': 7 *
  *
  *  aanzetten        2FA weer verplicht (eindigt een vrijstelling)            — geen herbevestiging
  *  uitschakelen     { duur: '24u'|'7d'|'onbeperkt', wachtwoord, code? }      — tijdelijk geen 2FA
- *  resetten         { wachtwoord, code? } — app + herstelcodes weg; bij de volgende login koppelt
- *                   die persoon een nieuwe app
+ *  resetten         { wachtwoord, code? } — app + herstelcodes weg en overal uitgelogd; bij de
+ *                   volgende login koppelt die persoon een nieuwe app
  *  koppel_start     { wachtwoord, code? } — QR voor dat account (de persoon scant met zijn telefoon)
  *  koppel_bevestig  { doelCode } — de code uit die telefoon; enkel voor een koppeling die DEZE
  *                   admin net startte (≤ 15 min). Geeft de herstelcodes van die persoon terug.
@@ -89,11 +89,14 @@ export async function POST(req: NextRequest) {
       const r = await herbevestig(); if (!r.ok) return NextResponse.json({ error: r.fout }, { status: r.status })
       await kern.opslag.verwijder(doel)
       await kern.opslag.vervangHerstelcodes(doel, [])
-      await wisAlleSessies(doel)
+      // Markeringen én aanmeldsessies: op elk toestel is het daarna weer inloggen met het wachtwoord.
+      const afgemeld = await trekAlleSessiesIn(doel)
       // Overal afgemeld, dus ook de Claude-connectors van dit account.
       const { error: mcpFout } = await db.from('mcp_oauth_tokens').update({ revoked_at: new Date().toISOString() }).eq('user_id', doel).is('revoked_at', null)
       if (mcpFout) console.error('[2fa] connectors intrekken mislukt:', mcpFout.message)
       logSecurity(req, g.sessie, g.rol, 'auth.2fa.reset_door_admin', `App-2FA van ${wie} gereset — koppelt bij de volgende login een nieuwe app`, { entityId: doel })
+      // Elke stap mag nog eens: opnieuw resetten meldt alsnog af.
+      if (!afgemeld || mcpFout) return NextResponse.json({ error: `De app van ${wie} is gereset, maar overal afmelden lukte niet. Klik nog eens op Resetten.` }, { status: 503 })
       return NextResponse.json({ ok: true })
     }
 
@@ -113,11 +116,18 @@ export async function POST(req: NextRequest) {
       }
       const r = await bevestigSetup(kern, doel, typeof b.doelCode === 'string' ? b.doelCode : '')
       if (!r.ok) return NextResponse.json({ error: r.fout }, { status: r.status })
+      // De app staat nu aan: wat hierna mislukt, houdt de herstelcodes nooit tegen (je ziet ze maar één keer).
+      const mis = r.herstelcodes.length ? [] : ['de herstelcodes konden niet bewaard worden. Die persoon maakt ze zelf aan in Mijn account, met Nieuwe herstelcodes.']
       // Gekoppeld = voortaan verplicht; oude markeringen van die persoon opruimen.
-      await zetInstelling(true, null, 'App gekoppeld door een admin')
+      try { await zetInstelling(true, null, 'App gekoppeld door een admin') } catch (e) {
+        console.error('[2fa] verplicht zetten mislukt:', e instanceof Error ? e.message : e)
+        mis.push('2FA verplicht zetten lukte niet. Klik in de lijst nog op Weer aanzetten als die knop er staat.')
+      }
       await wisAlleSessies(doel)
       logSecurity(req, g.sessie, g.rol, 'auth.2fa.gekoppeld_door_admin', `Authenticator-app gekoppeld voor ${wie}`, { entityId: doel })
-      return NextResponse.json({ ok: true, herstelcodes: r.herstelcodes }, { headers: { 'Cache-Control': 'no-store' } })
+      const waarschuwing = mis.length ? `De app is gekoppeld, maar ${mis.join(' En ')}` : undefined
+      if (!r.herstelcodes.length) return NextResponse.json({ error: waarschuwing }, { status: 503 })
+      return NextResponse.json({ ok: true, herstelcodes: r.herstelcodes, waarschuwing }, { headers: { 'Cache-Control': 'no-store' } })
     }
 
     return NextResponse.json({ error: 'Onbekende actie' }, { status: 400 })
