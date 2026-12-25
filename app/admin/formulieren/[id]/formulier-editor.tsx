@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { ChevronLeft, Loader2, Save, ListChecks, Share2, Inbox, Settings, Check } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useVuilMelder } from '@/lib/vuil-register'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { dienstLabel, FORMULIER_STATUS_INFO } from '@/lib/formulieren/model'
 import { naarConcept, type Concept, type Formulier, type Link as DeelLink } from './types'
 import { VeldenBuilder } from './velden-builder'
@@ -43,10 +44,12 @@ export function FormulierEditor({ id, startTab, klantId }: { id: string; startTa
   const vuil = useMemo(() => !!formulier && !!concept && JSON.stringify(naarConcept(formulier)) !== JSON.stringify(concept), [formulier, concept])
 
   const opslaan = useCallback(async (extra?: Partial<Concept> & { gearchiveerd?: boolean }): Promise<boolean> => {
-    if (!concept) return false
+    if (!concept || !formulier) return false
     setBewaren(true)
     try {
-      const body = { ...concept, ...(extra ?? {}) }
+      // Enkel wat je hier veranderde. Vragen en instellingen voegt de server samen met wat er nu staat (`gezien` = wat dit scherm toonde).
+      const begin = naarConcept(formulier)
+      const body = { ...enkelGewijzigd({ ...concept, ...(extra ?? {}) }, begin), gezien: { velden: begin.velden, instellingen: begin.instellingen } }
       const r = await fetch(`/api/admin/formulieren/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       setFormulier(j.formulier); setConcept(naarConcept(j.formulier))
@@ -54,7 +57,7 @@ export function FormulierEditor({ id, startTab, klantId }: { id: string; startTa
       herlaadLinks()
       return true
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt'); return false } finally { setBewaren(false) }
-  }, [concept, id, herlaadLinks])
+  }, [concept, formulier, id, herlaadLinks])
 
   const opslaanVoorRegister = useCallback(() => opslaan(), [opslaan])
   useVuilMelder(`formulier-${id}`, 'Formulier', vuil, opslaanVoorRegister)

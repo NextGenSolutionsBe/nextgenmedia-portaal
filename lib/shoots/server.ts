@@ -17,6 +17,7 @@ import { volgnummer } from '@/lib/meetings/uitnodiging'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { agLijstUit } from '@/lib/agenda/lijst-koppeling'
+import { samenIds } from '@/lib/samen-wijzigen'
 import { agendaPersoonVan } from '@/lib/agenda/personeel-koppeling'
 import type { ShootRollen, ShootSamen } from '@/lib/werking/uitvoering'
 import { moetVersturen, verstuurStand, type OpenPersoon } from './verstuurd'
@@ -270,13 +271,14 @@ export async function vinkShootAf(admin: Admin, id: unknown, klaar: boolean, ter
  * Wie erbij is, zoals gekozen in de agenda (personen uit de agenda). Enkel
  * teamleden komen erbij of gaan eraf; de klant en andere contacten blijven.
  * Naam, functie en telefoon uit Personeel als die er zijn. Nooit een mail.
+ * `gezien` = wie het venster toonde: wie een collega intussen toevoegde of weghaalde, blijft zo.
  */
-export async function zetShootTeam(admin: Admin, id: unknown, personen: unknown, door: string): Promise<{ zonderAdres: string[] }> {
+export async function zetShootTeam(admin: Admin, id: unknown, personen: unknown, door: string, gezien?: unknown): Promise<{ zonderAdres: string[] }> {
   if (!isUuid(id)) throw new ShootFout('Ongeldige shoot.')
-  const ids = Array.isArray(personen) ? [...new Set(personen.filter(isUuid))] : []
+  let ids = Array.isArray(personen) ? [...new Set(personen.filter(isUuid))] : []
   if (ids.length > 30) throw new ShootFout('Hoogstens 30 mensen.')
   const [s, a, p] = await Promise.all([
-    admin.from('shoot_briefings').select('id, status, versie, betrokkenen').eq('id', id).maybeSingle(),
+    admin.from('shoot_briefings').select('id, status, versie, betrokkenen, wie_gekozen_op').eq('id', id).maybeSingle(),
     admin.from('ag_personen').select('id, naam, email'),
     admin.from('personeel').select('voornaam, achternaam, email, telefoon, functie'),
   ])
@@ -285,6 +287,14 @@ export async function zetShootTeam(admin: Admin, id: unknown, personen: unknown,
   const shoot = s.data, ag = a.data, pers = p.data
   if (!shoot) throw new ShootFout('Deze shoot bestaat niet meer.', 404)
   const agenda = (ag ?? []) as { id: string; naam: string | null; email: string | null }[]
+  const huidig = normaliseerPlan({ betrokkenen: shoot.betrokkenen }).betrokkenen
+  if (Array.isArray(gezien)) {
+    const toonde = gezien.filter(isUuid)
+    const erop = new Set(huidig.map((b) => String(b.email ?? '').trim().toLowerCase()).filter(Boolean))
+    const nu = agenda.filter((p) => erop.has(String(p.email ?? '').trim().toLowerCase())).map((p) => p.id)
+    // Koos nog niemand in de agenda wie erbij is, dan toonde het venster ook de maker: die telt dan mee.
+    ids = samenIds(shoot.wie_gekozen_op ? nu : [...new Set([...nu, ...toonde])], toonde, ids)
+  }
   const team = new Set(agenda.map((p) => String(p.email ?? '').trim().toLowerCase()).filter(isEmail))
   const perAdres = new Map(((pers ?? []) as { voornaam: string | null; achternaam: string | null; email: string | null; telefoon: string | null; functie: string | null }[])
     .filter((p) => isEmail(p.email)).map((p) => [String(p.email).trim().toLowerCase(), p]))
@@ -298,7 +308,6 @@ export async function zetShootTeam(admin: Admin, id: unknown, personen: unknown,
     const naam = (r ? [r.voornaam, r.achternaam].filter(Boolean).join(' ').trim() : '') || (p.naam ?? '').trim() || email
     return [{ naam: naam.slice(0, 120), rol: (r?.functie ?? '').slice(0, 120), email, telefoon: (r?.telefoon ?? '').slice(0, 40) }]
   })
-  const huidig = normaliseerPlan({ betrokkenen: shoot.betrokkenen }).betrokkenen
   await zetVersie(admin, id, Number(shoot.versie ?? 1) || 1, {
     betrokkenen: teamOpShoot(huidig, gekozen, team), wie_gekozen_op: new Date().toISOString(), bijgewerkt_door: door.slice(0, 200),
   })

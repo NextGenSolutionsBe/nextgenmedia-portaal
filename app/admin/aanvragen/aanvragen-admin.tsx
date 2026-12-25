@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
@@ -162,14 +162,15 @@ function DetailPaneel({ id, magAanpassen, magVerwijderen, onSluit, onVeranderd, 
   /**
    * Een actie toont het resultaat meteen (optimistisch); het antwoord van de
    * server zet het daarna definitief. Enkel een offerte (tijdelijke links) of
-   * ClickUp opnieuw herlaadt het detail. Mislukt het, dan springt het terug.
+   * ClickUp opnieuw herlaadt het detail. Mislukt het, dan springt het terug. Geeft terug of het lukte.
    */
-  const actie = async (sleutel: string, body: Record<string, unknown>, ok: string) => {
-    if (!d) return
+  const actie: Actie = async (sleutel, body, ok) => {
+    if (!d) return false
     const vorig = d
     const v: Partial<Detail['aanvraag']> = {}
     if (body.actie === 'status') v.status = body.status as AanvraagStatus
-    if (body.actie === 'scope') { v.scope = (body.scope as Scope | null) ?? null; v.scope_notitie = String(body.notitie ?? '').trim() || null }
+    if (body.actie === 'scope' && 'scope' in body) v.scope = (body.scope as Scope | null) ?? null
+    if (body.actie === 'scope' && 'notitie' in body) v.scope_notitie = String(body.notitie ?? '').trim() || null
     if (body.actie === 'toewijzen') { v.toegewezen_id = (body.personeel_id as string | null) || null; v.toegewezen_naam = d.team.find((t) => t.id === body.personeel_id)?.naam ?? null }
     if (body.actie === 'planning') { v.planning_datum = (body.datum as string | null) || null; if (body.datum) v.status = 'ingepland' }
     if (body.actie === 'notitie') v.interne_notitie = String(body.tekst ?? '').trim() || null
@@ -181,7 +182,8 @@ function DetailPaneel({ id, magAanpassen, magVerwijderen, onSluit, onVeranderd, 
       if (['offerte', 'offerte_intrekken', 'clickup_opnieuw'].includes(String(body.actie))) await laad()
       else setD((x) => (x ? { ...x, aanvraag: { ...x.aanvraag, ...j.aanvraag } } : x))
       onVeranderd(j.aanvraag)
-    } catch (e) { setD(vorig); toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
+      return true
+    } catch (e) { setD(vorig); toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setBezig(null) }
   }
 
   return (
@@ -263,13 +265,20 @@ function Aanvraaginhoud({ d }: { d: Detail }) {
   )
 }
 
-type Actie = (sleutel: string, body: Record<string, unknown>, ok: string) => Promise<void>
+type Actie = (sleutel: string, body: Record<string, unknown>, ok: string) => Promise<boolean>
 
 function Beoordeling({ d, bezig, actie }: { d: Detail; bezig: string | null; actie: Actie }) {
   const a = d.aanvraag
   const [afwijzen, setAfwijzen] = useState(false)
   const [reden, setReden] = useState(a.reden_klant ?? '')
   const [scopeNotitie, setScopeNotitie] = useState(a.scope_notitie ?? '')
+  // De scopenotitie gaat enkel mee als je ze hier zelf veranderde.
+  const begin = useRef(scopeNotitie)
+  const zetScope = async (velden: { scope?: string | null }, ok: string) => {
+    const nieuw = scopeNotitie !== begin.current
+    if (!nieuw && !('scope' in velden)) return
+    if (await actie('sc', { actie: 'scope', ...velden, ...(nieuw ? { notitie: scopeNotitie } : {}) }, ok)) begin.current = scopeNotitie
+  }
   const dicht = a.status === 'ingetrokken'
   return (
     <section className="space-y-3">
@@ -296,12 +305,12 @@ function Beoordeling({ d, bezig, actie }: { d: Detail; bezig: string | null; act
           <span className="text-sm font-medium">Scope</span>
           <div className="flex flex-wrap gap-1">
             {([['binnen', 'Binnen contract'], ['buiten', 'Buiten contract'], ['', 'Nog niet bepaald']] as const).map(([k, l]) => (
-              <button key={k} type="button" disabled={!!bezig} onClick={() => actie('sc', { actie: 'scope', scope: k || null, notitie: scopeNotitie }, 'Scope bewaard.')}
+              <button key={k} type="button" disabled={!!bezig} onClick={() => zetScope({ scope: k || null }, 'Scope bewaard.')}
                 className={`px-2 py-1 rounded-lg text-xs border ${(a.scope ?? '') === k ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200'}`}>{l}</button>
             ))}
           </div>
         </div>
-        <input className={INP} value={scopeNotitie} onChange={(e) => setScopeNotitie(e.target.value)} onBlur={() => { if (scopeNotitie !== (a.scope_notitie ?? '')) actie('sc', { actie: 'scope', scope: a.scope, notitie: scopeNotitie }, 'Scopenotitie bewaard.') }} placeholder="Bv. 1 ad-hoc shoot per maand inbegrepen in het socialmediacontract" aria-label="Scopenotitie" />
+        <input className={INP} value={scopeNotitie} onChange={(e) => setScopeNotitie(e.target.value)} onBlur={() => zetScope({}, 'Scopenotitie bewaard.')} placeholder="Bv. 1 ad-hoc shoot per maand inbegrepen in het socialmediacontract" aria-label="Scopenotitie" />
         <div className="text-[11px] text-gray-500 space-y-0.5">
           <p>Lopende diensten: {d.context.diensten.length ? d.context.diensten.join(', ') : 'geen'}</p>
           {d.context.contracten.length > 0 && <p>Contracten: {d.context.contracten.map((c) => `${c.title ?? 'Contract'}${c.status ? ` (${c.status})` : ''}`).join(' · ')}</p>}

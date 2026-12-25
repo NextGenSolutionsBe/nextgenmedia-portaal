@@ -365,7 +365,7 @@ export async function klantTrektIn(admin: Admin, a: AanvraagRij, door: string, o
 
 export type TeamActie =
   | { actie: 'status'; status: unknown; reden_klant?: unknown }
-  | { actie: 'scope'; scope: unknown; notitie?: unknown }
+  | { actie: 'scope'; scope?: unknown; notitie?: unknown }
   | { actie: 'toewijzen'; personeel_id: unknown }
   | { actie: 'planning'; datum: unknown; notitie?: unknown }
   | { actie: 'notitie'; tekst: unknown }
@@ -387,9 +387,12 @@ export async function teamActie(admin: Admin, a: AanvraagRij, b: TeamActie, door
       return x
     }
     case 'scope': {
-      const scope = b.scope === 'binnen' || b.scope === 'buiten' ? b.scope : null
-      const x = await bewaar(admin, a.id, { scope, scope_notitie: String(b.notitie ?? '').trim().slice(0, 1000) || null })
-      await inClickup(o, () => meldInClickup(admin, x, `Scope: ${scope === 'binnen' ? 'binnen het bestaande contract' : scope === 'buiten' ? 'buiten het bestaande contract' : 'nog niet bepaald'} (door ${door}).`))
+      // Enkel wat meekomt: wie de notitie aanpast, zet de keuze van een collega niet terug.
+      const x = await bewaar(admin, a.id, {
+        ...(b.scope !== undefined ? { scope: b.scope === 'binnen' || b.scope === 'buiten' ? b.scope : null } : {}),
+        ...(b.notitie !== undefined ? { scope_notitie: String(b.notitie ?? '').trim().slice(0, 1000) || null } : {}),
+      })
+      await inClickup(o, () => meldInClickup(admin, x, `Scope: ${x.scope === 'binnen' ? 'binnen het bestaande contract' : x.scope === 'buiten' ? 'buiten het bestaande contract' : 'nog niet bepaald'} (door ${door}).`))
       return x
     }
     case 'toewijzen': {

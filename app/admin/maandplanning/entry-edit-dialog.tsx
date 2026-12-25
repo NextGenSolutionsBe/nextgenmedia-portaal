@@ -1,10 +1,11 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Loader2, Save } from 'lucide-react'
 import { toast } from 'sonner'
 import { Dialoog, INP } from '@/app/admin/instellingen/ui'
 import { MONTH_CLIENT_TYPES, type MonthClientType } from '@/lib/month-phases'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 /** Bewerken van één maandplanning-regel (klant in een maand): type + notitie. */
 export function EntryEditDialog({ entry, titel, onClose, onSaved }: {
@@ -16,18 +17,24 @@ export function EntryEditDialog({ entry, titel, onClose, onSaved }: {
   const [type, setType] = useState<MonthClientType>((entry.planning_type as MonthClientType) ?? 'new')
   const [note, setNote] = useState(entry.note ?? '')
   const [bezig, setBezig] = useState(false)
+  // Zoals het bewaard is (zonder type toont het venster Nieuw): enkel wat je veranderde gaat mee.
+  const begin = useRef({ planning_type: entry.planning_type, note: (entry.note ?? '').trim() || null })
 
   const opslaan = async () => {
     setBezig(true)
     try {
-      const res = await fetch('/api/admin/month-planning-clients', {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: entry.id, planning_type: type, note: note.trim() || null }),
-      })
-      const j = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(j.error || 'Opslaan mislukt')
+      const velden = { planning_type: type, note: note.trim() || null }
+      const deel = enkelGewijzigd(velden, begin.current)
+      if (Object.keys(deel).length) {
+        const res = await fetch('/api/admin/month-planning-clients', {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: entry.id, ...deel }),
+        })
+        const j = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(j.error || 'Opslaan mislukt')
+      }
       toast.success('Opgeslagen')
-      onSaved({ planning_type: type, note: note.trim() || null })
+      onSaved(velden)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Opslaan mislukt')
     } finally { setBezig(false) }

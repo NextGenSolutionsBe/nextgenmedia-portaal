@@ -1,9 +1,10 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Newspaper, Loader2, Save, X, Pencil } from 'lucide-react'
 import { toast } from 'sonner'
 import { useRouter } from 'next/navigation'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 export type PortalBlog = {
   id: string
@@ -31,17 +32,19 @@ export function PortalBlogs({ initialBlogs, canEdit = true }: { initialBlogs: Po
   const [blogs, setBlogs] = useState(initialBlogs)
   const [editing, setEditing] = useState<string | null>(null)
   const [form, setForm] = useState<Partial<PortalBlog>>({})
+  const begin = useRef(form)
   const [saving, setSaving] = useState(false)
 
   const startEdit = (b: PortalBlog) => {
     setEditing(b.id)
-    setForm({ titel: b.titel, content: b.content, meta_title: b.meta_title, meta_description: b.meta_description })
+    begin.current = { titel: b.titel, content: b.content, meta_title: b.meta_title, meta_description: b.meta_description }
+    setForm(begin.current)
   }
 
   const save = async (id: string) => {
     setSaving(true)
     try {
-      const res = await fetch('/api/portal/blogs', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, ...form }) })
+      const res = await fetch('/api/portal/blogs', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, ...enkelGewijzigd(form, begin.current) }) })
       const j = await res.json()
       if (!res.ok) throw new Error(j.error)
       setBlogs((prev) => prev.map((b) => (b.id === id ? { ...b, ...form } as PortalBlog : b)))

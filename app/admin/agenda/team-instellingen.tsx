@@ -19,15 +19,19 @@ export function BeschikbaarheidTab({ boom }: { boom: BoomData }) {
   const [kies, setKies] = useState(false)
   const [bezig, setBezig] = useState(false)
   useEffect(() => { api<{ beschikbaarheid: Beschikbaarheid[] }>('/api/admin/agenda/team?beschikbaarheid=1').then((j) => setLijst(j.beschikbaarheid)).catch((e) => setFout(e instanceof Error ? e.message : 'Laden mislukt')) }, [])
+  const dagVan = (n: number) => { const b = lijst?.find((x) => x.persoon_id === wie && x.weekdag === n + 1); return { van: b?.van ?? '', tot: b?.tot ?? '' } }
   useEffect(() => {
     if (!lijst) return
-    setRijen(Array.from({ length: 7 }, (_, n) => { const b = lijst.find((x) => x.persoon_id === wie && x.weekdag === n + 1); return { van: b?.van ?? '', tot: b?.tot ?? '' } }))
+    setRijen(Array.from({ length: 7 }, (_, n) => dagVan(n)))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lijst, wie])
   const naam = boom.personen.find((p) => p.id === wie)?.naam ?? 'Iemand'
   const bewaar = async () => {
     setBezig(true)
     try {
-      await teamActie({ actie: 'beschikbaarheid.zet', persoon_id: wie, dagen: rijen.map((r, n) => ({ weekdag: n + 1, ...r })) })
+      // Enkel de dagen die je hier veranderde.
+      const dagen = rijen.map((r, n) => ({ weekdag: n + 1, ...r })).filter((r, n) => { const oud = dagVan(n); return r.van !== oud.van || r.tot !== oud.tot })
+      await teamActie({ actie: 'beschikbaarheid.zet', persoon_id: wie, dagen })
       const j = await api<{ beschikbaarheid: Beschikbaarheid[] }>('/api/admin/agenda/team?beschikbaarheid=1'); setLijst(j.beschikbaarheid)
       toast.success('Beschikbaarheid bewaard.')
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }

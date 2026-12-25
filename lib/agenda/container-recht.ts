@@ -60,8 +60,8 @@ export function mappenOnder(z: Pick<Z, 'mappen'>, id: string): Set<string> {
 }
 
 /**
- * Wie ziet hem nu en wie zou hem daarna zien (leeg = iedereen)? Het venster van een space stuurt altijd alles
- * mee, ook als enkel de naam verandert: `anders` zegt of er echt iets verandert.
+ * Wie ziet hem nu en wie zou hem daarna zien (leeg = iedereen)? Kan ook meekomen zonder dat er iets aan
+ * veranderde: `anders` zegt of er echt iets verandert.
  */
 export function nieuweLeden(z: Z, soort: ContainerSoort, id: string, prive: boolean, gekozen: string[]): { leden: string[]; anders: boolean } {
   const nu = ledenVan(z, soort, id)

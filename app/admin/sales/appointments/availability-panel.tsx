@@ -1,9 +1,10 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, X, Plus, Trash2, Save, Settings2, CalendarOff, BellRing } from 'lucide-react'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { dagBrussel } from '@/lib/personeel/tijd'
 
 type Rule = { weekday: number; start_time: string; end_time: string }
@@ -70,15 +71,20 @@ export function AvailabilityPanel({ initialOwnerId, onClose, onSaved }: {
   }, [scope, vraag])
   useEffect(() => { load() }, [load])
 
+  // Blokken zonder geldige tijden zijn onbruikbaar; die gooien we er stil uit
+  // in plaats van de gebruiker met een foutmelding op te zadelen.
+  const velden = { rules: rules.filter((r) => r.start_time && r.end_time && r.end_time > r.start_time), exceptions, ...s }
+  // Zoals het geladen is: enkel de uren, uitzonderingen of regels die je hier veranderde gaan mee.
+  const begin = useRef(velden)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (geladen) begin.current = velden }, [geladen])
+
   const save = async () => {
-    // Blokken zonder geldige tijden zijn onbruikbaar; die gooien we er stil uit
-    // in plaats van de gebruiker met een foutmelding op te zadelen.
-    const clean = rules.filter((r) => r.start_time && r.end_time && r.end_time > r.start_time)
     setSaving(true)
     try {
       const res = await fetch('/api/admin/sales/availability', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ calendarId: scope || null, rules: clean, exceptions, ...s }),
+        body: JSON.stringify({ calendarId: scope || null, ...enkelGewijzigd(velden, begin.current) }),
       })
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
       toast.success('Beschikbaarheid opgeslagen.')

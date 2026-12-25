@@ -8,6 +8,7 @@ import {
   reeksenVanDag, maandag, plusDagen, maandVan, eersteWerkdag,
   type FaseKey, type FasePlan, type Reeks,
 } from '@/lib/contentplanning/model'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { focusRing } from './bouwstenen'
 import { KAART } from './werking'
 import type { CpData, Doe } from './types'
@@ -49,7 +50,9 @@ export function Reeksen({ data, maand, doe, vandaag, onDag }: { data: CpData; ma
 
   const bewaar = async (nieuw: FasePlan, vorig: FasePlan, melding: string) => {
     setPlan(nieuw)
-    const r = await doe('reeksen.opslaan', { maand, dagen: planNaarDagen(maand, nieuw) }, { stil: true })
+    // Enkel de dagen die veranderen: een dag die een collega intussen aanpaste, blijft zo.
+    const dagen = enkelGewijzigd(planNaarDagen(maand, nieuw), planNaarDagen(maand, vorig))
+    const r = Object.keys(dagen).length ? await doe('reeksen.opslaan', { maand, dagen }, { stil: true }) : true
     if (!r) { setPlan(vorig); return }
     toast.success(melding, { action: { label: 'Ongedaan maken', onClick: () => { bewaar(vorig, nieuw, 'Teruggezet.') } } })
   }
@@ -117,7 +120,7 @@ export function Reeksen({ data, maand, doe, vandaag, onDag }: { data: CpData; ma
     if (!window.confirm(`De reeksen van ${maandNaam(maand)} terugzetten naar de standaardindeling?`)) return
     const vorig = plan
     const r = await doe('reeksen.herstel', { maand }, { stil: true })
-    if (r) toast.success('Standaardindeling hersteld.', { action: { label: 'Ongedaan maken', onClick: () => { bewaar(vorig, basis, 'Teruggezet.') } } })
+    if (r) toast.success('Standaardindeling hersteld.', { action: { label: 'Ongedaan maken', onClick: () => { bewaar(vorig, faseplanVanMaand(maand, {}), 'Teruggezet.') } } })
   }
 
   const kolommen = `220px repeat(${totaal}, minmax(32px, 1fr))`

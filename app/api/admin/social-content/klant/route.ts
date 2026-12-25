@@ -65,12 +65,14 @@ export async function POST(req: NextRequest) {
     }
 
     if (b.actie === 'gegevens') {
-      const pakket = b.media_pakket == null || b.media_pakket === '' ? null : String(b.media_pakket)
+      // Wat niet meekomt, blijft zoals het bewaard is.
+      const oud = rijOfFout(await admin.from('clients').select('media_pakket, media_opties, media_start, media_start_bron').eq('id', id).maybeSingle())
+      const v: Record<string, unknown> = { ...oud, ...b }
+      const pakket = v.media_pakket == null || v.media_pakket === '' ? null : String(v.media_pakket)
       if (pakket && !(MEDIA_PAKKET_KEYS as readonly string[]).includes(pakket)) return NextResponse.json({ error: 'Onbekend pakket' }, { status: 400 })
-      const opties = Array.isArray(b.media_opties) ? [...new Set((b.media_opties as unknown[]).map(String).filter((o) => (OPTIES as readonly string[]).includes(o)))] : []
-      const start = b.media_start == null || b.media_start === '' ? null : String(b.media_start)
+      const opties = Array.isArray(v.media_opties) ? [...new Set((v.media_opties as unknown[]).map(String).filter((o) => (OPTIES as readonly string[]).includes(o)))] : []
+      const start = v.media_start == null || v.media_start === '' ? null : String(v.media_start)
       if (start && (!/^\d{4}-\d{2}-\d{2}$/.test(start) || Number.isNaN(Date.parse(`${start}T12:00:00Z`)))) return NextResponse.json({ error: 'Kies een geldige startdatum.' }, { status: 400 })
-      const oud = rijOfFout(await admin.from('clients').select('media_start, media_start_bron').eq('id', id).maybeSingle())
       const bron = start === (oud?.media_start ?? null) ? oud?.media_start_bron ?? null : start ? 'hand' : null
       const { error } = await admin.from('clients').update({ media_pakket: pakket, media_opties: opties, media_start: start, media_start_bron: bron }).eq('id', id)
       if (error) throw new Error(error.message)

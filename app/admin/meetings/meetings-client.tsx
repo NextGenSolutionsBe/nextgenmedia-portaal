@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
@@ -28,6 +28,7 @@ import { PipelineVeld, kaartLink } from '@/app/admin/agenda/pipeline-keuze'
 import type { MeetingLead } from '@/lib/bellijsten/server'
 import type { BoomData } from '@/app/admin/agenda/gedeeld'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 // De lijst in de agenda kiezen (6 dec 2026), ook in de Meeting Inplanner: pas geladen als het venster opengaat.
 const LijstKiezer = dynamic(() => import('@/app/admin/agenda/lijst-kiezer').then((m) => m.LijstKiezer), { ssr: false, loading: () => null })
@@ -391,6 +392,14 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
     // Vanuit de agenda: de vrije deelnemers plus wie van ons erbij is (met een e-mailadres).
     deelnemers: agendaVelden ? deelnemersMetTeam(vrij, agendaVelden.team, wieVanOns, orgEmail, ontvangers) : vrij,
   }
+  // Een bestaande meeting: enkel wat je hier veranderde gaat mee, anders verplaatst een nieuwe titel de meeting ook terug naar het
+  // uur van toen dit venster openging. Het moment (dag, uur, duur) en de plaats zijn telkens één geheel.
+  const velden = {
+    titel, beschrijving, herinnering_aan: herinnering, klant_ontvangers: ontvangers, deelnemers: invoer.deelnemers,
+    moment: { dag: datum, uur: tijd, duur_minuten: duur, tijdzone }, plaats: { vorm, locatie: invoer.locatie, met_meet: invoer.met_meet },
+    client_id: clientId || null, project_id: projectId || null, meeting_soort: clientId && sparren ? 'sparren' : null, ag_lijst_id: agLijst,
+  }
+  const begin = useRef(velden)
   const wisselWie = (id: string) => setWieVanOns((w) => (w.includes(id) ? w.filter((x) => x !== id) : [...w, id]))
   const controle = valideerMeeting(invoer)
   const startsAt = controle.ok ? controle.waarde.startsAt : null
@@ -443,7 +452,9 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
     const koppel = { client_id: clientId || null, project_id: kaartId ?? (projectId || null), clickup_item: clickupItem.trim(), meeting_soort: clientId && sparren ? 'sparren' : null, ...(!bestaand && voorinvul?.ngsDealId ? { ngs_deal_id: voorinvul.ngsDealId } : {}), ...(!bestaand && voorinvul?.ngsWorkflowId ? { ngs_workflow_id: voorinvul.ngsWorkflowId } : {}), ...(!bestaand && voorinvul?.belLeadId ? { bel_lead_id: voorinvul.belLeadId, bel_bedrijf: voorinvul.belBedrijf ?? null, bel_kaart: belKaart } : {}), ...(metLijst ? { ag_lijst_id: agLijst } : {}) }
     try {
       if (bestaand) {
-        const j = await api<{ meeting: Meeting; ongewijzigd?: boolean; herinneringFout?: string | null; googleFout?: string | null }>(`/api/admin/meetings/${bestaand.id}`, { method: 'PATCH', body: JSON.stringify({ actie: 'wijzig', ...invoer, ...koppel, controleer_vrij: !!controleerVrij, toch_conflict: tochConflict }) })
+        const { moment, plaats, ...deel } = enkelGewijzigd(velden, begin.current)
+        const gezien = { klant_ontvangers: begin.current.klant_ontvangers, deelnemers: begin.current.deelnemers }
+        const j = await api<{ meeting: Meeting; ongewijzigd?: boolean; herinneringFout?: string | null; googleFout?: string | null }>(`/api/admin/meetings/${bestaand.id}`, { method: 'PATCH', body: JSON.stringify({ actie: 'wijzig', ...deel, ...moment, ...plaats, gezien, controleer_vrij: !!controleerVrij, toch_conflict: tochConflict }) })
         if (j.googleFout) { toast.error(j.googleFout); onKlaar(j.meeting, ''); return }
         onKlaar(j.meeting, j.ongewijzigd ? 'Er was niets gewijzigd.' : j.herinneringFout ? `Aangepast, maar de herinnering is niet opnieuw gepland: ${j.herinneringFout}` : (j.meeting.uitnodiging_via === 'app' ? 'Meeting aangepast. De genodigden krijgen de wijziging.' : 'Meeting aangepast. De genodigden krijgen de wijziging van Google.'))
       } else {
