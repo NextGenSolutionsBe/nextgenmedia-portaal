@@ -127,6 +127,14 @@ export async function zoekVelden(admin: Admin, c: AlgemeenContract & { bestand_p
   return { velden, ons: onsVrij ? ons : null, partij: partijVrij ? partij : null }
 }
 
+/** De plaats voor de andere partij die niemand verzette (de standaardplaats): enkel als er nog geen gekozen is. */
+export async function bewaarStandaardplaats(admin: Admin, id: string, plaats: unknown) {
+  const zone = zoneOfNull(plaats)
+  if (!zone) return
+  const { error } = await admin.from('algemene_contracten').update({ partij_zone: zone }).eq('id', id).is('partij_zone', null)
+  if (error) throw new VeldFout(error.message, 500)
+}
+
 /** `gezien` = de velden zoals het scherm ze toonde: paste een collega ze intussen aan, dan blijven die staan. */
 export function bewaakVelden(huidig: AcVeld[], gezien: unknown) {
   if (gezien !== undefined && !zelfdeVelden(huidig, gezien)) throw new VeldFout('Dit werd intussen aangepast. Herlaad de pagina.', 409)

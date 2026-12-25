@@ -12,8 +12,9 @@ export const dynamic = 'force-dynamic'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /**
- * PATCH { looptijd_status, stop_datum?, stop_reden? } — de looptijdstatus van
- * één contract aanpassen (lopend / afgerond / stopgezet / verlopen).
+ * PATCH { looptijd_status, stop_datum?, stop_reden?, was? } — de looptijdstatus van
+ * één contract aanpassen (lopend / afgerond / stopgezet / verlopen). `was` = de
+ * status die het stopformulier toonde.
  *
  * Raakt de ondertekeningsstatus, documenten en certificaten niet aan. Elke
  * wijziging komt in de tijdlijn van het contract met oude en nieuwe status,
@@ -40,6 +41,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!c) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     const oud = looptijdVan(c.looptijd_status as string | null)
+    // Toonde het formulier een stopgezet contract dat intussen weer loopt, dan kwam enkel de datum of de reden mee: niets half bewaren.
+    if (b.was === 'stopgezet' && v.status === 'stopgezet' && oud !== 'stopgezet') return NextResponse.json({ error: 'Dit werd intussen aangepast. Herlaad de pagina.' }, { status: 409 })
     const nu = new Date().toISOString()
     const update: Record<string, unknown> = { looptijd_status: v.status, looptijd_gewijzigd_op: nu }
     // Stopdatum en reden horen enkel bij "stopgezet"; bij een andere status blijven ze

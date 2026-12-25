@@ -86,6 +86,20 @@ test('enkel het aantal reels aanpassen laat posts en stories staan zoals een col
   assert.deepEqual([contract.config.posts, contract.config.reels, contract.config.stories], [12, 6, 8])
 })
 
+test('een kanaal aan- of uitvinken laat staan wat een collega er intussen bij zette', async () => {
+  const f = await fiche({ social: { posts: 12, channels: ['meta', 'pinterest'] } })
+  f.dienst('social-media')!.config = { posts: 12, channels: ['meta', 'pinterest', 'linkedin'] }
+  await f.scherm.klik('TikTok'); await f.scherm.klik('Pinterest')
+  await f.bewaar()
+  assert.deepEqual([...f.dienst('social-media')!.config.channels].sort(), ['linkedin', 'meta', 'tiktok'])
+  // Een stopgezette dienst terug aanzetten: haar oude kanalen stonden niet op het scherm, dus geldt wat je aanvinkt.
+  const g = await fiche()
+  db.tabellen.client_services.push({ id: 's2', client_id: KLANT, service_slug: 'social-media', active: false, config: { channels: ['meta', 'linkedin'], removed: true } })
+  await g.scherm.klik('Social Media Management'); await g.scherm.klik('TikTok')
+  await g.bewaar()
+  assert.deepEqual(g.dienst('social-media')!.config.channels, ['tiktok'])
+})
+
 test('een nieuwe dienst krijgt de gewone beginwaarden, en een advertentiebudget van 1.500 is vijftienhonderd', async () => {
   const f = await fiche()
   await f.scherm.klik('Google Advertising')
