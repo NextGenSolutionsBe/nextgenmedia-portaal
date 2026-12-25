@@ -4,7 +4,7 @@
 import { meldingen, nep, open, paden, server, vragen } from './hulp-scherm'
 import { beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createElement as h } from 'react'
+import { createElement as h, useState } from 'react'
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
 Object.assign(nep, {
@@ -302,6 +302,122 @@ test('weekoverleg: een antwoord van voor het bewaren haalt de bewaarde notities 
   await s.rust()
   assert.equal(s.waarde(punt.label), 'Net bewaard')
   await assert.rejects(s.klik('Notities bewaren'), /staat uit/) // er is niets meer te bewaren
+})
+
+test('weekoverleg: raakt een andere week niet geladen, dan blijft de week op het scherm staan en gaat alles daarheen', async () => {
+  const srv = perWeek()
+  srv.bewaar(VOLGENDE, { [punt.key]: 'Van volgende week' })
+  const s = await open(h(RitmeClient, { start: 'overleg' }))
+  const gewoon = server.antwoord, kop = () => /Week van \d+ \S+/.exec(s.tekst())?.[0]
+  const deze = kop()
+  server.antwoord = (v) => (v.url.includes(`week=${VOLGENDE}`) ? new Error('Even niet bereikbaar.') : gewoon(v))
+  await s.klik('Volgende week')
+  assert.deepEqual([kop(), meldingen], [deze, ['fout: Even niet bereikbaar.']])
+  await s.typ(punt.label, 'Van deze week')
+  await s.klik('Notities bewaren')
+  assert.deepEqual([srv.weken[DEZE].notities, srv.weken[VOLGENDE].notities], [{ [punt.key]: 'Van deze week' }, { [punt.key]: 'Van volgende week' }])
+  // Daarna gaat Volgende week gewoon naar volgende week.
+  server.antwoord = gewoon
+  await s.klik('Volgende week')
+  assert.notEqual(kop(), deze)
+  assert.equal(s.waarde(punt.label), 'Van volgende week')
+})
+
+test('weekoverleg: twee keer op Toevoegen of Plaatsen klikken geeft één afspraak en één reactie', async () => {
+  const { s } = await weekoverleg()
+  const gewoon = server.antwoord, onderweg: (() => void)[] = []
+  server.antwoord = (v) => (v.body ? new Promise((klaar) => onderweg.push(() => klaar(gewoon(v)))) : gewoon(v))
+  const verstuurd = (actie: string) => vragen.filter((v) => v.body?.actie === actie).length
+  await s.typ('Wat', 'Klant bellen')
+  await s.klik('Toevoegen')
+  await assert.rejects(s.klik('Toevoegen'), /staat uit/)
+  assert.equal(verstuurd('overleg.actie'), 1)
+  onderweg.shift()!()
+  await s.rust()
+  assert.equal(s.waarde('Wat'), '')
+  await s.typ('Wat', 'Offerte nakijken')
+  await s.klik('Toevoegen')
+  assert.equal(verstuurd('overleg.actie'), 2)
+
+  const b = { id: 'b', titel: 'Nieuwe camera', toelichting: null, uitleg: 'Stuk', bedrijf: null, voorgesteld_door: 'An', status: 'open', beslist_op: null, created_at: '2026-12-01', domein: 'media', eigenaar: 'An', stemmen: [], reacties: [] }
+  server.antwoord = (v) => (v.body ? new Promise((klaar) => onderweg.push(() => klaar({ ok: true }))) : { beslissingen: [b], ik: 'Bo', domeinen: {}, drempel: 1000 })
+  const t = await open(h(RitmeClient, { start: 'beslissingen' }))
+  await t.typ('Reageren', 'Goed plan')
+  await t.enter('Reageren')
+  await t.enter('Reageren')
+  assert.equal(verstuurd('beslissing.reactie'), 1)
+})
+
+test('kwartaaldoelen: onder een kwartaal staan nooit de doelen van een ander', async () => {
+  const doel = (kwartaal: string) => ({ id: kwartaal, kwartaal, titel: `Doel van ${kwartaal}`, bedrijf: null, eigenaar: 'An', status: 'op_schema', notitie: null })
+  let weiger = false
+  server.antwoord = ({ url }) => (weiger ? new Error('Even niet bereikbaar.') : { doelen: [doel(new URL(url, 'https://app.test').searchParams.get('kwartaal')!)] })
+  const s = await open(h(RitmeClient, { start: 'doelen' }))
+  const nu = /Doel van \S+?-Q\d/.exec(s.tekst())![0]
+  weiger = true
+  await s.klik('Volgend kwartaal')
+  assert.equal(meldingen.at(-1), 'fout: Even niet bereikbaar.')
+  assert.ok(!s.tekst().includes(nu))
+  await s.klik('Vorig kwartaal')
+  assert.ok(s.tekst().includes(nu))
+})
+
+// ── Vesting: snel bewerken ───────────────────────────────────────────────────
+
+/** Het rekenblad met twee contracten: elke bewaring blijft onderweg tot `door`, en daarna komen de rijen opnieuw van de server. */
+async function rekenblad() {
+  const rij = (id: string, klant: string) => ({ id, nr: id.toUpperCase(), klant, ondertekend_op: '2026-11-20', facturatiemodel: 'eenmalig', handmatige_totaalwaarde: 5000, uitgesloten_kosten: 0, status: 'actief', betalingen_op_schema: true, appointment_door_marco: true, closed_door_marco: false, toerekening_pct: null, notitie: null, contract_id: null })
+  const bank: any[] = [rij('c1', 'Klant A'), rij('c2', 'Klant B')], onderweg: (() => void)[] = []
+  let ververs = niets
+  const pagina = nep['next/navigation'] as any, gewoon = pagina.useRouter
+  pagina.useRouter = () => ({ ...gewoon(), refresh: () => ververs() })
+  server.antwoord = ({ body: { resource: _r, id, ...velden } }) => new Promise((klaar) => onderweg.push(() => { Object.assign(bank.find((r) => r.id === id), velden); klaar({ ok: true }) }))
+  function Pagina() {
+    const [rijen, setRijen] = useState(() => structuredClone(bank))
+    ververs = () => setRijen(structuredClone(bank))
+    return h(VestingClient, { instellingenRij: null, contractRijen: rijen, wamRijen: [], kostRijen: [], oudeRegistraties: [] })
+  }
+  const s = await open(h(Pagina))
+  await s.klik('Contracten (2)')
+  const kies = async (klant: string) => { s.velden().find((v) => v.type === 'tr' && v.props.onClick && v.tekst.includes(klant))!.props.onClick({}); await s.rust() }
+  await kies('Klant A')
+  return {
+    s, bank, kies,
+    /** Typen en in het veld blijven. */
+    typt: async (naam: string, value: string) => { s.velden().find((v) => v.props['aria-label'] === naam)!.props.onChange({ target: { value } }); await s.rust() },
+    door: async () => { while (onderweg.length) { onderweg.shift()!(); await s.rust() } },
+  }
+}
+
+test('vesting: een ander contract openen toont en bewaart enkel zijn eigen gegevens', async () => {
+  const { s, bank, kies, door } = await rekenblad()
+  await s.typ('Uitgesloten kosten', '1250')
+  await kies('Klant B')
+  assert.equal(s.waarde('Uitgesloten kosten'), '0')
+  await s.typErachter('Uitgesloten kosten', '') // enkel in en uit het veld
+  await door()
+  assert.deepEqual(bank.map((r) => r.uitgesloten_kosten), [1250, 0])
+})
+
+test('vesting: wat je typt terwijl een ander veld bewaart, blijft staan', async () => {
+  const { s, bank, typt, door } = await rekenblad()
+  await s.typ('Uitgesloten kosten', '500')
+  await typt('Notitie', 'Hosting, zie factuur van juni')
+  await door()
+  assert.deepEqual([s.waarde('Uitgesloten kosten'), s.waarde('Notitie'), bank[0].uitgesloten_kosten], ['500', 'Hosting, zie factuur van juni', 500])
+  // Ook in het veld dat net bewaard werd.
+  await s.typ('Uitgesloten kosten', '600')
+  await typt('Uitgesloten kosten', '650')
+  await door()
+  assert.equal(s.waarde('Uitgesloten kosten'), '650')
+})
+
+test('vesting: twee velden vlak na elkaar worden allebei bewaard', async () => {
+  const { s, bank, door } = await rekenblad()
+  await s.typ('Eigen percentage', '40')
+  await s.typ('Uitgesloten kosten', '500')
+  await door()
+  assert.deepEqual([bank[0].toerekening_pct, bank[0].uitgesloten_kosten, s.waarde('Uitgesloten kosten')], [40, 500, '500'])
 })
 
 // ── De server weigert ────────────────────────────────────────────────────────

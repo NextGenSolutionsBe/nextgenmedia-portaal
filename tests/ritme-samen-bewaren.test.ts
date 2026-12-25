@@ -70,6 +70,22 @@ test('afvinken, weghalen, aanwezig en afsluiten raken enkel zichzelf', async () 
   assert.deepEqual([o.acties, o.notities, o.aanwezig], [[], { [A]: 'x' }, ['An']])
 })
 
+test('een mislukte lezing is een fout, nooit een leeg overleg of een lege lijst', async () => {
+  let mislukt: string | null = null
+  const t: Record<string, any[]> = { ritme_weekoverleg: [rij({ notities: { [A]: 'van Jan' } })], ritme_kwartaaldoelen: [], ritme_beslissingen: [], ritme_stemmen: [], ritme_beslissing_reacties: [], team_taken: [] }
+  const db = nepDatabank(t, { fout: (tabel, soort) => (soort === 'select' && tabel === mislukt && 'canceling statement due to statement timeout') })
+  assert.deepEqual((await server.overleg(db, WEEK)).overleg.notities, { [A]: 'van Jan' })
+  for (const [tabel, lees] of [
+    ['ritme_weekoverleg', () => server.overleg(db, WEEK)], ['ritme_kwartaaldoelen', () => server.doelen(db, '2026-Q4')],
+    ['ritme_stemmen', () => server.beslissingen(db)], ['team_taken', () => server.beloftes(db)],
+  ] as const) {
+    mislukt = null
+    await lees()
+    mislukt = tabel
+    await assert.rejects(lees(), /timeout/, tabel)
+  }
+})
+
 test('de naam van een zaakvoerder komt uit de agenda, zodat hij een kleine beslissing kan nemen', async () => {
   M._load = ((vorige) => function (this: unknown, req: string, parent: unknown, isMain: boolean) {
     if (req === '@/lib/ritme/server') return { RitmeFout: class extends Error {}, beslissingen: async () => [], beslissingActie: async (_a: any, _b: any, x: any) => { acties.push(x) } }

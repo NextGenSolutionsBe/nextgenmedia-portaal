@@ -2,7 +2,7 @@
 
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
-import { useEffect, useMemo, useState, useTransition } from 'react'
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import Link from 'next/link'
@@ -510,7 +510,7 @@ export function VestingClient({ instellingenRij, contractRijen, wamRijen, kostRi
             const c = v.contracten.find((x) => x.id === openContract)
             return c ? (
               <div className="card-base space-y-4">
-                <SnelBewerken c={c} module={modulePerId.get(c.contract_id ?? '') ?? null} onAlles={() => setContractDialoog(c)}
+                <SnelBewerken key={c.id} c={c} module={modulePerId.get(c.contract_id ?? '') ?? null} onAlles={() => setContractDialoog(c)}
                   onKoppel={() => setKoppelVoor({ resource: 'contract', id: c.id, titel: `${c.nr} — ${c.klant}`, huidig: c.contract_id, client_id: c.client_id ?? null })} />
                 <ContractTermijnen c={c} facturen={facturen.filter((f) => !!c.contract_id && f.contract_id === c.contract_id)} />
               </div>
@@ -1456,30 +1456,41 @@ function useBewaar() {
   const router = useRouter()
   const [, start] = useTransition()
   const [bezig, setBezig] = useState<string | null>(null)
-  const bewaar = async (sleutel: string, body: Record<string, unknown>, melding: string) => {
-    if (bezig) return false
+  const rij = useRef<Promise<unknown>>(Promise.resolve())
+  /** Eén bewaring tegelijk: wat je intussen invult, gaat meteen daarna. */
+  const bewaar = (sleutel: string, body: Record<string, unknown>, melding: string) => {
     setBezig(sleutel)
-    try {
-      const r = await fetch('/api/admin/vesting', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      const j = await r.json().catch(() => ({}))
-      if (!r.ok) throw new Error(j.error || 'Opslaan mislukt')
-      toast.success(melding)
-      start(() => router.refresh())
-      return true
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt'); return false } finally { setBezig(null) }
+    const deze: Promise<boolean> = rij.current.then(async () => {
+      try {
+        const r = await fetch('/api/admin/vesting', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+        const j = await r.json().catch(() => ({}))
+        if (!r.ok) throw new Error(j.error || 'Opslaan mislukt')
+        toast.success(melding)
+        start(() => router.refresh())
+        return true
+      } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt'); return false } finally { if (rij.current === deze) setBezig(null) }
+    })
+    rij.current = deze
+    return deze
   }
   return { bezig, bewaar }
+}
+
+/** Een invoerveld: [tekst, typen, veld verlaten]. Het volgt enkel zijn eigen bewaarde waarde, en niet terwijl je erin typt. */
+function useVeld(bewaard: string) {
+  const [tekst, setTekst] = useState(bewaard)
+  const typt = useRef(false)
+  useEffect(() => { if (!typt.current) setTekst(bewaard) }, [bewaard])
+  return [tekst, (t: string) => { typt.current = true; setTekst(t) }, () => { typt.current = false }] as const
 }
 
 function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; module: ModuleContract | null; onAlles: () => void; onKoppel: () => void }) {
   const { bezig, bewaar } = useBewaar()
   const eigen = c.toerekening_pct !== null && c.toerekening_pct !== undefined
-  const [pctInvoer, setPctInvoer] = useState(eigen ? String(c.toerekening_pct).replace('.', ',') : '')
-  const [kosten, setKosten] = useState(String(c.uitgesloten_kosten ?? 0).replace('.', ','))
-  const [notitie, setNotitie] = useState(c.notitie ?? '')
-  const [betaaldInvoer, setBetaaldInvoer] = useState(getalAlsInvoer(c.betaald_bij_stop, 2))
-  useEffect(() => { setPctInvoer(eigen ? String(c.toerekening_pct).replace('.', ',') : ''); setKosten(String(c.uitgesloten_kosten ?? 0).replace('.', ',')); setNotitie(c.notitie ?? '') }, [c.toerekening_pct, c.uitgesloten_kosten, c.notitie, eigen])
-  useEffect(() => { setBetaaldInvoer(getalAlsInvoer(c.betaald_bij_stop, 2)) }, [c.betaald_bij_stop])
+  const [pctInvoer, setPctInvoer, uitPct] = useVeld(eigen ? String(c.toerekening_pct).replace('.', ',') : '')
+  const [kosten, setKosten, uitKosten] = useVeld(String(c.uitgesloten_kosten ?? 0).replace('.', ','))
+  const [notitie, setNotitie, uitNotitie] = useVeld(c.notitie ?? '')
+  const [betaaldInvoer, setBetaaldInvoer, uitBetaald] = useVeld(getalAlsInvoer(c.betaald_bij_stop, 2))
   const bewaarBetaald = (tekst: string) => {
     const t = tekst.trim()
     const v = t === '' ? null : leesGetal(t)
@@ -1512,7 +1523,7 @@ function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; m
           <div className="flex items-end gap-2 flex-wrap">
             <label className="text-[11px] text-gray-600">Werkelijk betaald (€ excl. btw)
               <input className="mt-0.5 block w-36 rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-sm" inputMode="decimal" placeholder="bv. 3.000" value={betaaldInvoer}
-                onChange={(e) => setBetaaldInvoer(e.target.value)} onBlur={() => bewaarBetaald(betaaldInvoer)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} aria-label="Werkelijk betaald bedrag" />
+                onChange={(e) => setBetaaldInvoer(e.target.value)} onBlur={() => { uitBetaald(); bewaarBetaald(betaaldInvoer) }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} aria-label="Werkelijk betaald bedrag" />
             </label>
             {c.betaald > 0 && Math.abs(c.betaald - (c.betaald_bij_stop ?? -1)) >= 0.01 && (
               <button type="button" disabled={!!bezig} onClick={() => bewaarBetaald(String(c.betaald))} className="btn-secondary text-xs" title="Het bedrag dat volgens de gekoppelde facturen betaald is">
@@ -1546,7 +1557,7 @@ function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; m
               ))}
             </div>
             <input className="w-20 rounded-lg border border-gray-200 px-2 py-1.5 text-xs" inputMode="decimal" placeholder="eigen %" value={pctInvoer}
-              onChange={(e) => setPctInvoer(e.target.value)} onBlur={bewaarPct} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} aria-label="Eigen percentage" />
+              onChange={(e) => setPctInvoer(e.target.value)} onBlur={() => { uitPct(); bewaarPct() }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} aria-label="Eigen percentage" />
             <button type="button" disabled={!!bezig || !eigen} onClick={() => zet('pct', { toerekening_pct: null }, `Toerekening terug automatisch (${standaard}%).`)} className={`text-xs underline ${eigen ? 'text-gray-700' : 'text-gray-300'}`}>automatisch ({standaard}%)</button>
           </div>
           {c.opBetaaldBedrag ? (
@@ -1576,12 +1587,12 @@ function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; m
         <div className="rounded-lg border border-gray-200 bg-white p-2.5 space-y-1.5">
           <div className="text-[11px] font-medium text-gray-500">Uitgesloten kosten (€){(c.directe_kosten_facturen ?? 0) > 0 && <span className="font-normal"> · uit facturen {formatEuro(c.directe_kosten_facturen ?? 0)}</span>}</div>
           <input className="w-32 rounded-lg border border-gray-200 px-2 py-1.5 text-xs" inputMode="decimal" value={kosten} onChange={(e) => setKosten(e.target.value)} aria-label="Uitgesloten kosten"
-            onBlur={() => { const v = kosten.trim() ? leesGetal(kosten) : 0; if (v === null || v < 0) { toast.error('Geef een geldig bedrag.'); return } if (v !== Number(c.uitgesloten_kosten ?? 0)) zet('kosten', { uitgesloten_kosten: v }) }}
+            onBlur={() => { uitKosten(); const v = kosten.trim() ? leesGetal(kosten) : 0; if (v === null || v < 0) { toast.error('Geef een geldig bedrag.'); return } if (v !== Number(c.uitgesloten_kosten ?? 0)) zet('kosten', { uitgesloten_kosten: v }) }}
             onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
         </div>
       </div>
       <textarea className="w-full rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs bg-white" rows={2} placeholder="Notitie" value={notitie} onChange={(e) => setNotitie(e.target.value)}
-        onBlur={() => { if ((notitie.trim() || null) !== (c.notitie ?? null)) zet('notitie', { notitie: notitie.trim() || null }, 'Notitie bewaard.') }} aria-label="Notitie" />
+        onBlur={() => { uitNotitie(); if ((notitie.trim() || null) !== (c.notitie ?? null)) zet('notitie', { notitie: notitie.trim() || null }, 'Notitie bewaard.') }} aria-label="Notitie" />
     </div>
   )
 }

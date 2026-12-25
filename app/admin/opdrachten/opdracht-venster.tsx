@@ -108,7 +108,12 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
   const { taken, setTaken, statusFout: takenFout, laad: laadTaken } = useKaartTaken(o?.id ?? null)
   const [gebeurtenissen, setGebeurtenissen] = useState<Gebeurtenis[]>([])
   const aangeraakt = useRef(new Set<Veld>())
+  // Wat er nu in de velden staat: tijdens het bewaren kan je verder typen.
+  const nu = useRef(c)
+  nu.current = c
   const [bezig, setBezig] = useState(false)
+  // Een nieuwe kaart komt er één keer, ook met twee keer Cmd/Ctrl+S.
+  const maakt = useRef(false)
   const [eigenDienst, setEigenDienst] = useState('')
   const [eersteNotitie, setEersteNotitie] = useState('')
   // Een nieuwe kaart die dubbel zou zijn (23 dec 2026): de server weigert en noemt de bestaande kaart.
@@ -177,10 +182,12 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
   }, [vuil, onClose])
 
   const bewaar = useCallback(async () => {
+    if (maakt.current) return
     if (!c.titel.trim()) { toast.error('Geef de opdracht een titel.'); return }
     if (!PROJECT_VERANTWOORDELIJKEN.includes(c.verantwoordelijke as never)) { toast.error('Kies een verantwoordelijke'); return }
     if (o && !gewijzigd.length) { toast.message('Niets gewijzigd.'); return }
     setBezig(true)
+    maakt.current = !o
     try {
       const velden = o ? gewijzigd : (Object.keys(c) as Veld[])
       const body: Record<string, unknown> = o ? { id: o.id } : { status }
@@ -195,14 +202,15 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
       const res = await fetch('/api/admin/opdrachten', { method: o ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const j = await res.json()
       if (!res.ok) {
-        if (res.status === 409 && j.dubbel?.id) { setDubbelNieuw({ id: j.dubbel.id, titel: j.dubbel.titel ?? '', melding: j.error }); return }
+        if (res.status === 409 && j.dubbel?.id) { maakt.current = false; setDubbelNieuw({ id: j.dubbel.id, titel: j.dubbel.titel ?? '', melding: j.error }); return }
         throw new Error(j.error)
       }
       setDubbelNieuw(null)
-      aangeraakt.current.clear()
+      // Bewaard is wat we verstuurden. Een veld waarin je intussen verder typte, blijft nog te bewaren.
+      for (const k of [...aangeraakt.current]) if (gelijk(nu.current[k], c[k])) aangeraakt.current.delete(k)
       toast.success(o ? 'Bewaard.' : 'Kaart toegevoegd.')
       onOpgeslagen(o?.id ?? j.id)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
+    } catch (e) { maakt.current = false; toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
   }, [c, o, gewijzigd, status, eersteNotitie, onOpgeslagen])
 
   useEffect(() => {

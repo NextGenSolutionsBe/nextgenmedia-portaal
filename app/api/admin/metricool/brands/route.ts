@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { metricoolConfigured, listBrands } from '@/lib/metricool'
 import { vastVoor, klantenVoor } from '@/lib/bedrijven/afscherming-server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -17,6 +18,7 @@ export async function GET() {
     }
     const admin = createAdminSupabaseClient()
     const brandsPromise = listBrands()
+    brandsPromise.catch(() => null) // Een fout van Metricool volgt hieronder, waar we erop wachten.
 
     // Veerkrachtig: als de metricool-kolommen nog niet gemigreerd zijn, valt de
     // query terug op enkel id+naam zodat de klantenlijst tóch verschijnt.
@@ -26,15 +28,19 @@ export async function GET() {
     const met = await admin.from('clients')
       .select('id, company_name, metricool_blog_id, metricool_brand_name, metricool_feedback_url')
       .order('company_name', { ascending: true })
+    // Enkel een kolom die nog ontbreekt; is de databank even niet te lezen, dan stopt het hier.
+    stopBijLeesfout(met)
     if (!met.error) {
       clients = (met.data ?? []) as typeof clients
     } else {
       const full = await admin.from('clients')
         .select('id, company_name, metricool_blog_id, metricool_brand_name')
         .order('company_name', { ascending: true })
+      stopBijLeesfout(full)
       if (full.error) {
         migrated = false
         const basic = await admin.from('clients').select('id, company_name').order('company_name', { ascending: true })
+        stopBijLeesfout(basic)
         clients = (basic.data ?? []).map((c) => ({ ...c, metricool_blog_id: null, metricool_brand_name: null, metricool_feedback_url: null }))
       } else {
         clients = ((full.data ?? []) as Array<Omit<(typeof clients)[number], 'metricool_feedback_url'>>).map((c) => ({ ...c, metricool_feedback_url: null }))

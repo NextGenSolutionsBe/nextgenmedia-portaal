@@ -2,6 +2,7 @@ import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { logAudit } from '@/lib/audit'
 import { alleRijen } from '@/lib/alle-rijen'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { leesInstellingen, bewaarInstelling } from '@/lib/instellingen/laden'
 import { vergeetInstellingenCache } from '@/lib/instellingen/edge'
 import { leesVennoten, VENNOTEN_SLEUTEL } from '@/lib/vesting-akkoord'
@@ -31,6 +32,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** Ontbrekende tabel (vóór de migratie): leeg in plaats van een fout. */
 const veilig = async <T,>(q: PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> => {
   try { const r = await q; return r.error ? [] : (r.data ?? []) } catch { return [] }
+}
+/** Een lijst waarbij leeg "er is nog niets" betekent: lukt het lezen niet, dan een fout. */
+const lijstOfFout = async <T,>(q: PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> => {
+  const r = await q
+  stopBijLeesfout(r)
+  return r.data ?? []
 }
 
 // ── Scorecard ───────────────────────────────────────────────────────────────
@@ -159,6 +166,8 @@ export async function overleg(admin: Admin, week: string): Promise<{ overleg: Ov
     veilig<{ week: string }>(admin.from('ritme_weekoverleg').select('week').order('week', { ascending: false }).limit(26)),
   ])
   if (huidig.error && /ritme_weekoverleg/.test(huidig.error.message ?? '')) throw new RitmeFout('Het weekoverleg is nog niet klaar in de databank (migratie).', 503)
+  // Een mislukte lezing is geen leeg overleg: anders typt iemand over de notities van die week.
+  stopBijLeesfout(huidig, vorige)
   const v = vorige.data as Record<string, unknown> | null
   const o = naarOverleg(huidig.data, w), vo = v ? naarOverleg(v, String(v.week)) : null
   // Welke actiepunten werden al een taak (Taken toewijzen met opvolg_ref "overleg:<id>")?
@@ -226,7 +235,7 @@ export async function overlegActie(admin: Admin, b: Record<string, unknown>, ik:
 // ── 92. Kwartaaldoelen ──────────────────────────────────────────────────────
 
 export async function doelen(admin: Admin, kwartaal: string) {
-  return veilig(admin.from('ritme_kwartaaldoelen').select('*').eq('kwartaal', kwartaal).is('gearchiveerd_op', null).order('created_at'))
+  return lijstOfFout(admin.from('ritme_kwartaaldoelen').select('*').eq('kwartaal', kwartaal).is('gearchiveerd_op', null).order('created_at'))
 }
 
 export async function doelActie(admin: Admin, b: Record<string, unknown>, ik: Ik) {
@@ -299,9 +308,9 @@ export async function zetVastMoment(admin: Admin, ik: Ik): Promise<{ reeks_id: s
 
 export async function beslissingen(admin: Admin) {
   const [b, s, r] = await Promise.all([
-    veilig<Record<string, unknown>>(admin.from('ritme_beslissingen').select('*').is('gearchiveerd_op', null).order('created_at', { ascending: false }).limit(100)),
-    veilig<{ beslissing_id: string; auth_user_id: string; naam: string | null; stem: Stem; updated_at: string }>(admin.from('ritme_stemmen').select('beslissing_id, auth_user_id, naam, stem, updated_at')),
-    veilig<{ id: string; beslissing_id: string; auth_user_id: string; naam: string | null; tekst: string; created_at: string }>(admin.from('ritme_beslissing_reacties').select('id, beslissing_id, auth_user_id, naam, tekst, created_at').order('created_at')),
+    lijstOfFout<Record<string, unknown>>(admin.from('ritme_beslissingen').select('*').is('gearchiveerd_op', null).order('created_at', { ascending: false }).limit(100)),
+    lijstOfFout<{ beslissing_id: string; auth_user_id: string; naam: string | null; stem: Stem; updated_at: string }>(admin.from('ritme_stemmen').select('beslissing_id, auth_user_id, naam, stem, updated_at')),
+    lijstOfFout<{ id: string; beslissing_id: string; auth_user_id: string; naam: string | null; tekst: string; created_at: string }>(admin.from('ritme_beslissing_reacties').select('id, beslissing_id, auth_user_id, naam, tekst, created_at').order('created_at')),
   ])
   return b.map((x) => ({ ...x, stemmen: s.filter((y) => y.beslissing_id === x.id), reacties: r.filter((y) => y.beslissing_id === x.id) }))
 }
@@ -390,7 +399,7 @@ export async function beslissingActie(admin: Admin, b: Record<string, unknown>, 
     if (!isStem(b.stem)) throw new RitmeFout('Kies voor of tegen.')
     const { error } = await admin.from('ritme_stemmen').upsert({ beslissing_id: id, auth_user_id: ik.userId, naam: ik.naam ?? ik.email, stem: b.stem, updated_at: nu() }, { onConflict: 'beslissing_id,auth_user_id' })
     if (error) throw new Error(error.message)
-    const stemmen = await veilig<{ stem: Stem }>(admin.from('ritme_stemmen').select('stem').eq('beslissing_id', id))
+    const stemmen = await lijstOfFout<{ stem: Stem }>(admin.from('ritme_stemmen').select('stem').eq('beslissing_id', id))
     const u = uitslag(stemmen)
     if (u !== 'open') {
       const r = await bewaarVeerkrachtig((x) => admin.from('ritme_beslissingen').update(x).eq('id', id).eq('status', 'open'), { status: u, beslist_op: nu(), updated_at: nu() })
@@ -422,9 +431,9 @@ export async function beslissingActie(admin: Admin, b: Record<string, unknown>, 
 export async function beloftes(admin: Admin): Promise<Belofte[]> {
   const van = maandagVan(new Date(Date.now() - 56 * 86_400_000).toISOString().slice(0, 10))
   const [taken, ov] = await Promise.all([
-    veilig<{ id: string; omschrijving: string; clickup_assignee_naam: string | null; beloofd_aan: string | null; deadline: string | null; afgerond_op: string | null; opvolg_ref: string | null }>(
+    lijstOfFout<{ id: string; omschrijving: string; clickup_assignee_naam: string | null; beloofd_aan: string | null; deadline: string | null; afgerond_op: string | null; opvolg_ref: string | null }>(
       admin.from('team_taken').select('id, omschrijving, clickup_assignee_naam, beloofd_aan, deadline, afgerond_op, opvolg_ref').not('beloofd_aan', 'is', null).order('deadline').limit(500)),
-    veilig<{ week: string; acties: unknown }>(admin.from('ritme_weekoverleg').select('week, acties').gte('week', van)),
+    lijstOfFout<{ week: string; acties: unknown }>(admin.from('ritme_weekoverleg').select('week, acties').gte('week', van)),
   ])
   const uitTaak = new Set(taken.map((t) => t.opvolg_ref).filter(Boolean))
   const lijst: Belofte[] = taken.map((t) => ({ id: t.id, wat: t.omschrijving, wie: t.clickup_assignee_naam, aan_wie: t.beloofd_aan ?? '', tegen: t.deadline, klaar: !!t.afgerond_op, bron: 'taak' as const }))

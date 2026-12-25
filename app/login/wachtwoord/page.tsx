@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { Loader2, KeyRound, CheckCircle2 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
+import { isTijdelijkeAuthFout } from '@/lib/supabase/auth-fout'
 import { Logo } from '@/components/logo'
 
 /**
@@ -26,7 +27,7 @@ export default function WachtwoordPage() {
     const supabase = createClient()
     supabase.auth.verifyOtp({ type: 'recovery', token_hash: tokenHash })
       .then(({ error }) => {
-        if (error) { setFout('Deze link is ongeldig of verlopen. Vraag een nieuwe uitnodiging aan een beheerder.'); setStap('fout') }
+        if (error) { setFout(isTijdelijkeAuthFout(error) ? 'De link kon niet gecontroleerd worden. Probeer het later opnieuw.' : 'Deze link is ongeldig of verlopen. Vraag een nieuwe uitnodiging aan een beheerder.'); setStap('fout') }
         else setStap('formulier')
       })
       .catch(() => { setFout('De link kon niet gecontroleerd worden. Probeer het later opnieuw.'); setStap('fout') })

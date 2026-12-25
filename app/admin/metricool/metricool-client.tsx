@@ -41,36 +41,45 @@ export function MetricoolClient({ magKoppelen }: { magKoppelen: boolean }) {
   const [posts, setPosts] = useState<MetricoolCalPost[]>([])
   const [loadingPosts, setLoadingPosts] = useState(false)
   const [postErrors, setPostErrors] = useState<Array<{ clientName: string; error: string }>>([])
+  const [fout, setFout] = useState<string | null>(null)
+  const [merkenFout, setMerkenFout] = useState<string | null>(null)
   const [linkOpen, setLinkOpen] = useState(false)
 
   const range = useRef<{ start: string; end: string } | null>(null)
+  const vraag = useRef(0)
   const linkedClients = clients.filter((c) => c.metricool_blog_id)
 
   const loadBrands = useCallback(async () => {
-    try {
-      const res = await fetch('/api/admin/metricool/brands')
-      const j = await res.json()
-      setConfigured(!!j.configured)
-      setMigrated(j.migrated !== false)
-      setClients(j.clients ?? [])
-      setBrands(j.brands ?? [])
-    } catch { setConfigured(false) }
+    const res = await fetch('/api/admin/metricool/brands').catch(() => null)
+    const j = await res?.json().catch(() => null)
+    // Enkel de server weet of Metricool ingesteld is: een lezing die niet lukt, zegt daar niets over.
+    if (!res?.ok || !j) { setMerkenFout(j?.error || 'De klanten en merken zijn even niet beschikbaar.'); return }
+    setMerkenFout(null)
+    setConfigured(!!j.configured)
+    setMigrated(j.migrated !== false)
+    setClients(j.clients ?? [])
+    setBrands(j.brands ?? [])
   }, [])
 
   useEffect(() => { loadBrands() }, [loadBrands])
 
   const fetchPosts = useCallback(async () => {
     if (!range.current) return
+    const nr = ++vraag.current
     setLoadingPosts(true)
-    try {
-      const ids = Array.from(selectedClients)
-      const qs = new URLSearchParams({ start: range.current.start, end: range.current.end })
-      if (ids.length > 0) qs.set('clientIds', ids.join(','))
-      const res = await fetch(`/api/admin/metricool/posts?${qs.toString()}`)
-      const j = await res.json()
-      setPosts(j.posts ?? [])
-      setPostErrors(j.errors ?? [])
-    } catch { setPosts([]) } finally { setLoadingPosts(false) }
+    const ids = Array.from(selectedClients)
+    const qs = new URLSearchParams({ start: range.current.start, end: range.current.end })
+    if (ids.length > 0) qs.set('clientIds', ids.join(','))
+    const res = await fetch(`/api/admin/metricool/posts?${qs.toString()}`).catch(() => null)
+    const j = await res?.json().catch(() => null)
+    // Intussen een andere klant of maand gekozen: enkel dat antwoord telt nog.
+    if (vraag.current !== nr) return
+    setLoadingPosts(false)
+    // Een storing is geen lege maand: zeggen dat we de planning even niet kunnen lezen, en laten staan wat er al was.
+    if (!res?.ok || !j) { setFout(j?.error || 'De planning is even niet beschikbaar.'); return }
+    setFout(null)
+    setPosts(j.posts ?? [])
+    setPostErrors(j.errors ?? [])
   }, [selectedClients])
 
   // Herlaad wanneer de klantfilter wijzigt (met het huidige maandbereik).
@@ -85,7 +94,10 @@ export function MetricoolClient({ magKoppelen }: { magKoppelen: boolean }) {
     const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n
   })
 
+  const merkenOpnieuw = () => { setMerkenFout(null); void loadBrands() }
+
   if (configured === null) {
+    if (merkenFout) return <Storing tekst={merkenFout} opnieuw={merkenOpnieuw} />
     return <div className="flex items-center justify-center py-16 text-gray-400"><Loader2 className="h-5 w-5 animate-spin mr-2" />Laden…</div>
   }
 
@@ -136,7 +148,11 @@ export function MetricoolClient({ magKoppelen }: { magKoppelen: boolean }) {
         </div>
       )}
 
-      <MetricoolCalendarView posts={posts} loading={loadingPosts} onRangeChange={onRangeChange} showClientName />
+      {merkenFout && <Storing tekst={merkenFout} opnieuw={merkenOpnieuw} />}
+      {fout && <Storing tekst={fout} opnieuw={fetchPosts} bezig={loadingPosts} />}
+
+      {/* Enkel posts van de gekozen klanten, ook terwijl de nieuwe nog laden. */}
+      <MetricoolCalendarView posts={selectedClients.size ? posts.filter((p) => selectedClients.has(p.clientId)) : posts} loading={loadingPosts} onRangeChange={onRangeChange} showClientName />
 
       {postErrors.length > 0 && (
         <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
@@ -147,6 +163,16 @@ export function MetricoolClient({ magKoppelen }: { magKoppelen: boolean }) {
       {linkOpen && (
         <LinkDialog clients={clients} brands={brands} migrated={migrated} onClose={() => setLinkOpen(false)} onChanged={loadBrands} />
       )}
+    </div>
+  )
+}
+
+/** Iets is even niet te lezen: zeggen wat, met een knop om het opnieuw te proberen. */
+function Storing({ tekst, opnieuw, bezig = false }: { tekst: string; opnieuw: () => void; bezig?: boolean }) {
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2" role="alert">
+      <p className="flex gap-2"><AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />{tekst}</p>
+      <button type="button" onClick={opnieuw} disabled={bezig} className="btn-secondary !py-1 text-xs">Opnieuw proberen</button>
     </div>
   )
 }

@@ -45,6 +45,7 @@ export type BoomData = {
 export class ApiFout extends Error { constructor(msg: string, public status: number) { super(msg) } }
 export async function api<T>(url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .catch(() => { throw new Error('Geen verbinding met de server. Probeer het opnieuw.') })
   const j = await res.json().catch(() => ({}))
   if (!res.ok) throw new ApiFout((j as { error?: string }).error ?? 'Er ging iets mis', res.status)
   return j as T

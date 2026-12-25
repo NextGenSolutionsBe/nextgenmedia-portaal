@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { metricoolConfigured, listScheduledPosts, type MetricoolPost } from '@/lib/metricool'
 import { vastVoor, klantenVoor } from '@/lib/bedrijven/afscherming-server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -28,7 +29,9 @@ export async function GET(req: NextRequest) {
       .select('id, company_name, metricool_blog_id')
       .not('metricool_blog_id', 'is', null)
     if (filter.length > 0) q = q.in('id', filter)
-    const { data: clients } = await q
+    const gelezen = await q
+    stopBijLeesfout(gelezen)
+    const clients = gelezen.data
 
     // Wie aan één bedrijf vastzit: enkel de klanten van dat bedrijf.
     const vast = await vastVoor(ik.id)
