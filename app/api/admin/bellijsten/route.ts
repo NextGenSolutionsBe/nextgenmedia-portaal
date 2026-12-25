@@ -166,7 +166,7 @@ export async function POST(req: NextRequest) {
           naam: String(r.naam ?? ''), website: r.website ? String(r.website) : null, telefoon: r.telefoon ? String(r.telefoon) : null,
           email: r.email ? String(r.email) : null, btw_nummer: r.btw_nummer ? String(r.btw_nummer) : null,
         }))
-        return NextResponse.json(await controleerImport(admin, lijstId, leads))
+        return NextResponse.json(await controleerImport(admin, lijstId, leads, vast))
       }
       if (ruw.length > MAX_RIJEN) return NextResponse.json({ error: `Hoogstens ${MAX_RIJEN} rijen per keer.` }, { status: 400 })
       const leads = ruw.map((r) => (r && typeof r === 'object' ? controleerLead(r as Record<string, unknown>) : null)).filter((l): l is NieuweLead => !!l)

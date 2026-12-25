@@ -1,6 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { magLeadZien } from '@/lib/sales/afscherming-server'
 import { telefoonBE, websiteNorm, beoordeel, type Telefoon } from '@/lib/sales/lead-kwaliteit'
 import { controleerSite } from '@/lib/sales/site-controle'
 
@@ -10,8 +11,10 @@ export const maxDuration = 60
 // GET — het laatste controleresultaat van deze lead (of null).
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    if (!(await magLeadZien(actor.id, id))) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
     const { data } = await createAdminSupabaseClient().from('sales_lead_controle').select('*').eq('lead_id', id).maybeSingle()
     return NextResponse.json({ controle: data ?? null })
   } catch (err) {
@@ -29,6 +32,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    if (!(await magLeadZien(actor.id, id))) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const { data: lead } = await admin.from('sales_leads')
       .select('id, sales_companies ( name, website, phone ), sales_contacts ( phone, mobile )')

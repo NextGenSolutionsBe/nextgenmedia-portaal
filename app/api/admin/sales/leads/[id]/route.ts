@@ -10,6 +10,7 @@ import { leesGetal } from '@/lib/getal'
 import { logLeadEvent, moveLeadToPipeline } from '@/lib/sales/service'
 import { registreerActiviteit } from '@/lib/sales/activiteiten'
 import { listPipelines } from '@/lib/sales/pipelines'
+import { magLeadRij, vasteVerkoop } from '@/lib/sales/afscherming-server'
 import { GEEN_GEHOOR_UREN, MAX_GEEN_GEHOOR } from '@/lib/sales/focus-queue'
 import { normalizePhone, companyDedupeKey } from '@/lib/sales/dedupe'
 
@@ -20,12 +21,13 @@ export const dynamic = 'force-dynamic'
 // zodat het bord na een wijziging één kaart ververst i.p.v. alle leads te herladen.
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
     const admin = createAdminSupabaseClient()
     if (req.nextUrl.searchParams.get('kort') === '1') {
       const { data: rij } = await admin.from('sales_leads').select(`*, sales_companies ( * ), sales_contacts ( * )`).eq('id', id).maybeSingle()
-      if (!rij) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
+      if (!rij || !(await magLeadRij(actor.id, rij))) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
       const r = rij as Record<string, unknown> & { stage_key: string; leadbron?: string | null; labels?: string[] | null; lost_reason?: string | null; verlies_reden?: string | null; deal_waarde_cents?: number | null }
       r.stage_key = normaliseerStage(r.stage_key)
       r.leadbron = normaliseerLeadbron(r.leadbron)
@@ -41,7 +43,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       admin.from('sales_lead_events').select('*').eq('lead_id', id).order('created_at', { ascending: false }).limit(100),
       admin.from('sales_appointments').select('*').eq('lead_id', id).order('starts_at', { ascending: false }).limit(5),
     ])
-    if (!lead) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
+    if (!lead || !(await magLeadRij(actor.id, lead))) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
     const afsprakenUit = ((afspraken ?? []) as Record<string, unknown>[]).map((a) => ({
       id: a.id, starts_at: a.starts_at, ends_at: a.ends_at, status: a.status, outcome: a.outcome ?? null,
       titel: a.titel ?? null, adres: a.adres ?? null, meet_url: a.meet_url ?? null,
@@ -77,7 +79,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const admin = createAdminSupabaseClient()
 
     const { data: currentRow } = await admin.from('sales_leads').select('*').eq('id', id).maybeSingle()
-    if (!currentRow) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
+    if (!currentRow || !(await magLeadRij(actor.id, currentRow))) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
     const current = currentRow as {
       id: string; stage_key: string; contact_id: string | null; pipeline_id: string | null
       company_id: string; sales_client_id: string; lost_reason: string | null; reden_code?: string | null
@@ -87,6 +89,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
     const huidigeFase = normaliseerStage(current.stage_key)
     const ik = { id: actor.id, email: actor.email ?? null }
+
+    // Wie aan één bedrijf vastzit, kan een lead niet bij het andere bedrijf zetten.
+    const v = await vasteVerkoop(actor.id)
+    if (v.vast && ((b.pipelineId && String(b.pipelineId) !== v.pipelineId) || (Array.isArray(b.merken) && (b.merken as unknown[]).some((m) => String(m) !== v.vast)))) {
+      return NextResponse.json({ error: 'Je werkt enkel met leads van je eigen bedrijf.' }, { status: 403 })
+    }
 
     // Merk verhuizen (ongewijzigd t.o.v. vroeger).
     if (b.pipelineId) {
@@ -156,8 +164,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       if (b.deal_waarde_cents !== undefined && b.deal_waarde_cents !== null && b.deal_waarde_cents !== '') {
         const n = Number(b.deal_waarde_cents); cents = Number.isFinite(n) && n >= 0 ? Math.round(n) : null
       } else if (b.deal_waarde !== undefined && b.deal_waarde !== null && String(b.deal_waarde).trim() !== '') {
-        const euros = Number(String(b.deal_waarde).replace(/\./g, '').replace(',', '.'))
-        cents = Number.isFinite(euros) && euros >= 0 ? Math.round(euros * 100) : null
+        const euros = leesGetal(b.deal_waarde)
+        cents = euros !== null && euros >= 0 ? Math.round(euros * 100) : null
       }
       patch.deal_waarde_cents = cents
     }
@@ -421,7 +429,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const { id } = await params
     const admin = createAdminSupabaseClient()
     const { data: lead } = await admin.from('sales_leads').select('*, sales_companies ( name, phone, website ), sales_contacts ( name, phone, email )').eq('id', id).maybeSingle()
-    if (!lead) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
+    if (!lead || !(await magLeadRij(actor.id, lead))) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
     const l = lead as Record<string, unknown> & { company_id: string | null; stage_key: string; sales_companies?: { name?: string | null } | null }
     const { error } = await admin.from('sales_leads').delete().eq('id', id)
     if (error) throw new Error(error.message)

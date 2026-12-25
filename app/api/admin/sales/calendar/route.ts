@@ -1,7 +1,9 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
-import { requireStaff } from '@/lib/supabase/server'
+import { requireAdmin, requireStaff } from '@/lib/supabase/server'
 import { getOrCreateSalesOrg, loadCalendar } from '@/lib/sales/service'
+import { afsprakenVoorScherm } from '@/lib/sales/afscherming'
+import { vasteVerkoop } from '@/lib/sales/afscherming-server'
 import { syncGezondheid } from '@/lib/sales/clickup-agenda-sync'
 
 export const dynamic = 'force-dynamic'
@@ -13,7 +15,8 @@ export const maxDuration = 30
 // je mag slepen altijd uit dezelfde berekening komen (§5, §11).
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const sp = req.nextUrl.searchParams
     const from = Number(sp.get('from'))
     const to = Number(sp.get('to'))
@@ -36,7 +39,10 @@ export async function GET(req: NextRequest) {
           ? `De ClickUp-taken zijn ${sync.minutenSindsOk} minuten geleden voor het laatst gesynchroniseerd (hoort elke 10 minuten). Wat recent in ClickUp gepland is, blokkeert hier mogelijk nog niet — kijk even in ClickUp vóór je boekt.`
           : 'De ClickUp-taken zijn nog nooit gesynchroniseerd. Wat in ClickUp gepland staat, blokkeert hier niet — kijk in ClickUp vóór je boekt.')
       : null
-    return NextResponse.json({ ...data, syncWaarschuwing })
+    // Pas hier, niet in loadCalendar: de vrije momenten moeten met elke afspraak rekenen.
+    const [v, beheerder] = await Promise.all([vasteVerkoop(actor.id), requireAdmin()])
+    const appointments = afsprakenVoorScherm(data.appointments, { ...v, beheerder: !!beheerder })
+    return NextResponse.json({ ...data, appointments, syncWaarschuwing })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

@@ -1,5 +1,6 @@
 import 'server-only'
-import { readZip } from '@/lib/zip'
+import { nieuweRuimte, readZip, xmlTekst, type Ruimte } from '@/lib/zip'
+import { stukkenTussen } from '@/lib/xlsx-kern'
 import { parseXlsx } from '@/lib/sales/xlsx'
 import { zorgVoorPdfjsInNode } from '@/lib/pdfjs-server'
 
@@ -114,14 +115,14 @@ const xmlOntsleutel = (s: string): string =>
  * bijna altijd in een tabel; die overslaan betekent dat je precies het stuk
  * mist waar de prijs uit moet komen.
  */
-function extractDocx(data: Uint8Array): ExtractResultaat {
-  let bestanden: Map<string, Buffer>
+function extractDocx(data: Uint8Array, ruimte: Ruimte): ExtractResultaat {
+  let xml: string | null
   try {
-    bestanden = readZip(Buffer.from(data))
+    const document = readZip(Buffer.from(data), ruimte).get('word/document.xml')
+    xml = document ? xmlTekst(document, ruimte) : null
   } catch {
     return leeg('docx_corrupt', 'docx')
   }
-  const xml = bestanden.get('word/document.xml')?.toString('utf8')
   if (!xml) return leeg('docx_corrupt', 'docx')
 
   const regels: string[] = []
@@ -132,11 +133,10 @@ function extractDocx(data: Uint8Array): ExtractResultaat {
   for (const blok of blokken) {
     if (blok.startsWith('<w:tbl')) {
       const tabel = blok.slice(0, blok.indexOf('</w:tbl>') + 8)
-      for (const rij of tabel.matchAll(/<w:tr[ >][\s\S]*?<\/w:tr>/g)) {
+      for (const rij of stukkenTussen(tabel, /<w:tr[ >]/, '</w:tr>')) {
         const cellen: string[] = []
-        for (const cel of rij[0].matchAll(/<w:tc[ >]([\s\S]*?)<\/w:tc>/g)) {
-          const t = [...cel[1].matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)]
-            .map((m) => xmlOntsleutel(m[1])).join('').trim()
+        for (const cel of stukkenTussen(rij, /<w:tc[ >]/, '</w:tc>')) {
+          const t = stukkenTussen(cel, TEKST, '</w:t>').map(xmlOntsleutel).join('').trim()
           if (t) cellen.push(t)
         }
         if (cellen.length) regels.push(cellen.join(' | '))
@@ -159,13 +159,13 @@ function extractDocx(data: Uint8Array): ExtractResultaat {
  *
  * LET OP bij het aanpassen van de patronen hieronder: `<w:t[^>]*>` matcht ook
  * `<w:tbl>` en `<w:tc>`, waardoor er ruwe XML in de tekst belandt. Vandaar
- * `<w:t(?:\s[^>]*)?>` — enkel het echte tekstelement.
+ * `<w:t(?:\s[^<>]*)?>` — enkel het echte tekstelement.
  */
+const TEKST = /<w:t(?:\s[^<>]*)?>/
 function alineas(xml: string): string[] {
   const uit: string[] = []
-  for (const p of xml.matchAll(/<w:p[ >]([\s\S]*?)<\/w:p>/g)) {
-    const t = [...p[1].matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)]
-      .map((m) => xmlOntsleutel(m[1])).join('').trim()
+  for (const p of stukkenTussen(xml, /<w:p[ >]/, '</w:p>')) {
+    const t = stukkenTussen(p, TEKST, '</w:t>').map(xmlOntsleutel).join('').trim()
     if (t) uit.push(t)
   }
   return uit
@@ -173,10 +173,14 @@ function alineas(xml: string): string[] {
 
 // ── ZIP ─────────────────────────────────────────────────────────────────────
 
+/** Zoveel documenten lezen we hoogstens uit één ZIP. */
+const MAX_DOCUMENTEN = 50
+
 async function extractZipBestand(data: Uint8Array): Promise<ExtractResultaat> {
+  const ruimte = nieuweRuimte()
   let bestanden: Map<string, Buffer>
   try {
-    bestanden = readZip(Buffer.from(data))
+    bestanden = readZip(Buffer.from(data), ruimte)
   } catch {
     return leeg('zip_corrupt', 'zip')
   }
@@ -185,10 +189,11 @@ async function extractZipBestand(data: Uint8Array): Promise<ExtractResultaat> {
   let paginas = 0
   let ietsLeesbaar = false
   const mislukt: string[] = []
+  let gelezen = 0
 
   for (const [naam, inhoud] of bestanden) {
     if (naam.endsWith('/') || !/\.(pdf|docx|xlsx)$/i.test(naam)) continue
-    const sub = await extractText(naam, inhoud)
+    const sub = ++gelezen > MAX_DOCUMENTEN ? leeg('te_veel_bestanden', 'zip') : await extractText(naam, inhoud, ruimte)
     paginas += sub.page_count
     if (sub.leesbaar) {
       ietsLeesbaar = true
@@ -218,9 +223,9 @@ async function extractZipBestand(data: Uint8Array): Promise<ExtractResultaat> {
 
 // ── XLSX (prijsinventaris) ──────────────────────────────────────────────────
 
-function extractXlsx(data: Uint8Array): ExtractResultaat {
+function extractXlsx(data: Uint8Array, ruimte: Ruimte): ExtractResultaat {
   try {
-    const blad = parseXlsx(Buffer.from(data))
+    const blad = parseXlsx(Buffer.from(data), ruimte)
     const regels = [blad.headers.join(' | '), ...blad.rows.map((r) => r.join(' | '))]
     const tekst = regels.filter((r) => r.replace(/\|/g, '').trim()).join('\n').trim()
     if (tekst.length < MIN_TEKENS_TOTAAL) return leeg('onleesbaar_leeg', 'xlsx')
@@ -232,16 +237,16 @@ function extractXlsx(data: Uint8Array): ExtractResultaat {
 
 // ── Ingang ──────────────────────────────────────────────────────────────────
 
-export async function extractText(filename: string, data: Uint8Array): Promise<ExtractResultaat> {
+export async function extractText(filename: string, data: Uint8Array, ruimte: Ruimte = nieuweRuimte()): Promise<ExtractResultaat> {
   const ext = (filename.includes('.') ? filename.split('.').pop() ?? '' : '').toLowerCase()
   switch (ext) {
     case 'pdf':  return await extractPdf(data)
-    case 'docx': return extractDocx(data)
+    case 'docx': return extractDocx(data, ruimte)
     case 'zip':  return await extractZipBestand(data)
     // De prijsinventaris en de meetstaat komen vaak als Excel mee. Die lezer
     // hebben we al staan voor de lead-import, dus die gebruiken we hier ook —
     // zonder dat blad mis je precies de posten waar de prijs uit moet komen.
-    case 'xlsx': return extractXlsx(data)
+    case 'xlsx': return extractXlsx(data, ruimte)
     // Het oude Word-formaat en RTF laten we bewust liggen: zeldzaam in
     // bestekken, en een lezer ervoor weegt niet op tegen de opbrengst.
     case 'doc':

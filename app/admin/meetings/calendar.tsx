@@ -201,6 +201,7 @@ export function Calendar({ client, pipelines, isAdmin, verkoop, initialLeadId, i
       const j = await api<{ appointments: Record<string, unknown>[] }>(`/api/admin/sales/calendar?${p}`)
       const appt = j.appointments.find((a) => a.id === id)
       if (!appt) throw new Error('Deze afspraak kon niet geladen worden.')
+      if (appt.afgeschermd) throw new Error('Deze afspraak hoort bij het andere bedrijf.')
       setVenster({ soort: 'afspraak', appt })
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Openen mislukt') }
   }, [agenda])
@@ -293,10 +294,11 @@ export function Calendar({ client, pipelines, isAdmin, verkoop, initialLeadId, i
         </div>
         {verkoop && (
           <div className="flex items-center gap-1.5 flex-wrap">
-            {agenda && <button type="button" onClick={() => setVenster({ soort: 'agenda', id: agenda.id })} className={`btn-secondary !py-1 text-xs ${focusRing}`} title="Naam, merk en handtekening"><UserRound className="h-3.5 w-3.5" />Agenda bewerken</button>}
-            {agenda && <button type="button" onClick={() => setVenster({ soort: 'agendas' })} className={`btn-secondary !py-1 text-xs ${focusRing}`} title="Welke Google-agenda's als bezet tellen"><CalendarRange className="h-3.5 w-3.5" />Agenda&apos;s</button>}
+            {/* Agenda's koppelen en instellen is beheer. */}
+            {isAdmin && agenda && <button type="button" onClick={() => setVenster({ soort: 'agenda', id: agenda.id })} className={`btn-secondary !py-1 text-xs ${focusRing}`} title="Naam, merk en handtekening"><UserRound className="h-3.5 w-3.5" />Agenda bewerken</button>}
+            {isAdmin && agenda && <button type="button" onClick={() => setVenster({ soort: 'agendas' })} className={`btn-secondary !py-1 text-xs ${focusRing}`} title="Welke Google-agenda's als bezet tellen"><CalendarRange className="h-3.5 w-3.5" />Agenda&apos;s</button>}
             <button type="button" onClick={() => setVenster({ soort: 'werkuren' })} className={`btn-secondary !py-1 text-xs ${focusRing}`} title="Werkuren, buffers en boekingsregels"><Settings2 className="h-3.5 w-3.5" />Werkuren</button>
-            <button type="button" onClick={() => setVenster({ soort: 'agenda', id: 'new' })} className={`btn-secondary !py-1 text-xs ${focusRing}`}><Link2 className="h-3.5 w-3.5" />Agenda toevoegen</button>
+            {isAdmin && <button type="button" onClick={() => setVenster({ soort: 'agenda', id: 'new' })} className={`btn-secondary !py-1 text-xs ${focusRing}`}><Link2 className="h-3.5 w-3.5" />Agenda toevoegen</button>}
           </div>
         )}
       </div>

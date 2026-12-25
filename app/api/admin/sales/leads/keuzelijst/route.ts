@@ -2,6 +2,8 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
+import { leadFilterVast } from '@/lib/sales/afscherming'
+import { vasteVerkoop } from '@/lib/sales/afscherming-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -36,20 +38,25 @@ const SELECTIE = 'id, pipeline_id, sales_companies ( name ), sales_contacts ( na
 
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
 
     const q = (req.nextUrl.searchParams.get('q') ?? '').trim()
     const salesClientId = (await getOrCreateSalesOrg()).id
     const admin = createAdminSupabaseClient()
 
     // Merken lopen hier bewust door elkaar: bij het boeken moet je een lead uit
-    // beide pipelines kunnen aanduiden.
-    const basis = () => admin
-      .from('sales_leads')
-      .select(SELECTIE)
-      .eq('sales_client_id', salesClientId)
-      .is('archived_at', null)
-      .limit(MAX)
+    // beide pipelines kunnen aanduiden. Wie aan één bedrijf vastzit, kiest enkel
+    // uit de leads van dat bedrijf.
+    const v = await vasteVerkoop(actor.id)
+    const basis = () => {
+      const lijst = admin
+        .from('sales_leads')
+        .select(SELECTIE)
+        .eq('sales_client_id', salesClientId)
+        .is('archived_at', null)
+      return (v.vast ? lijst.or(leadFilterVast(v.vast, v.pipelineId)) : lijst).limit(MAX)
+    }
 
     let rijen: Rij[] = []
 

@@ -44,12 +44,20 @@ export async function POST(req: NextRequest) {
     }
 
     const period = monthPeriod(new Date(`${month}T12:00:00`))
+    const admin = createAdminSupabaseClient()
+    if (paid) {
+      // Al betaald (dubbele klik, tweede tabblad): het vastgezette bedrag blijft staan.
+      const { data: al, error: leesFout } = await admin.from('sales_payouts').select('amount_cents, status')
+        .eq('setter_id', setterId).eq('month', monthKey(period.from)).eq('kind', kind).maybeSingle()
+      if (leesFout) throw new Error(leesFout.message)
+      const rij = al as { amount_cents: number; status: string } | null
+      if (rij?.status === 'paid') return NextResponse.json({ ok: true, amountCents: rij.amount_cents })
+    }
     const stats = await statsFor(period, setterId)
     const s = stats[0]
     if (!s) return NextResponse.json({ error: 'Setter niet gevonden' }, { status: 404 })
     const amount = kind === 'hours' ? s.earnedCents : s.commissionCents
 
-    const admin = createAdminSupabaseClient()
     const { error } = await admin.from('sales_payouts').upsert({
       setter_id: setterId,
       month: monthKey(period.from),

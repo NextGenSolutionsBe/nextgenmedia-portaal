@@ -1,6 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin, requireStaff } from '@/lib/supabase/server'
+import { oudeVerkoopFout } from '@/lib/sales/afscherming-server'
 import { isUitkomst } from '@/lib/sales/activiteiten-model'
 import {
   ACTIVITEIT_RIJ_KOLOMMEN, tijdlijnNaAanpassen, tijdlijnNaVerwijderen, type ActiviteitRij,
@@ -23,6 +24,8 @@ async function magBewerken(id: string): Promise<
 > {
   const actor = await requireStaff()
   if (!actor) return { ok: false, response: NextResponse.json({ error: 'Geen toegang' }, { status: 403 }) }
+  const dicht = await oudeVerkoopFout(actor.id)
+  if (dicht) return { ok: false, response: dicht }
   const admin = createAdminSupabaseClient()
   const { data } = await admin.from('sales_activiteiten')
     .select(ACTIVITEIT_RIJ_KOLOMMEN).eq('id', id).is('verwijderd_op', null).maybeSingle()

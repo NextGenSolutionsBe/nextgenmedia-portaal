@@ -1,6 +1,6 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
-import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { listCalendars } from '@/lib/sales/google-calendar'
 import { listPipelines } from '@/lib/sales/pipelines'
@@ -25,8 +25,8 @@ export const maxDuration = 30
  */
 export async function POST(req: NextRequest) {
   try {
-    const actor = await requireStaff()
-    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireAdmin()
+    if (!actor) return NextResponse.json({ error: 'Enkel een beheerder kan een agenda koppelen.' }, { status: 403 })
     const b = await req.json()
 
     const bronId = String(b.bronId ?? '')

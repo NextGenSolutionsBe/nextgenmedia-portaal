@@ -36,38 +36,42 @@ export function resultatenWerkmap(inv: ResultatenExportInvoer): Werkmap {
   const totals = inv.stats.reduce((a, s) => ({ seconds: a.seconds + s.seconds, earned: a.earned + s.earnedCents, commission: a.commission + s.commissionCents, appointments: a.appointments + s.appointments, won: a.won + s.won, deal: a.deal + s.dealValueCents }),
     { seconds: 0, earned: 0, commission: 0, appointments: 0, won: 0, deal: 0 })
 
+  // Het rendement (gewogen omzet, resultaat, ROI, tijdsbelasting) is enkel voor beheerders:
+  // een setter krijgt die cijfers niet, dus ook geen kolommen met nullen.
+  const deel = <T,>(rij: T[], n: number): T[] => (inv.isAdmin ? rij : rij.slice(0, n))
+
   const perSetter = {
     naam: 'Per setter', titel: `Per appointment setter — ${label}`,
-    toelichting: ['Uren in decimalen (1,5 = anderhalf uur). Loon = uren × uurtarief; totaal = loon + commissie; resultaat = gewogen omzet − totaal; ROI = resultaat / totaal.'],
+    toelichting: ['Uren in decimalen (1,5 = anderhalf uur). Loon = uren × uurtarief; totaal = loon + commissie' + (inv.isAdmin ? '; resultaat = gewogen omzet − totaal; ROI = resultaat / totaal.' : '.')],
     blokken: [{
       soort: 'tabel' as const, titel: 'Setters',
-      kolommen: [
+      kolommen: deel([
         { kop: 'Setter' }, { kop: 'Uren', stijl: 'uren' as const }, { kop: 'Uurtarief', stijl: 'euro' as const }, { kop: 'Loon', stijl: 'euro' as const },
         { kop: 'Afspraken', stijl: 'aantal' as const }, { kop: 'Gewonnen', stijl: 'aantal' as const }, { kop: 'Verloren', stijl: 'aantal' as const }, { kop: 'Open', stijl: 'aantal' as const },
         { kop: 'Commissie %', stijl: 'getal' as const }, { kop: 'Commissie', stijl: 'euro' as const }, { kop: 'Totaal te betalen', stijl: 'euro' as const },
         { kop: 'Omzet eerste contracten', stijl: 'euro' as const }, { kop: 'Gewogen omzet', stijl: 'euro' as const }, { kop: 'Resultaat', stijl: 'euro' as const }, { kop: 'ROI', stijl: 'pct' as const },
-      ],
-      rijen: inv.stats.map((s) => [
+      ], 12),
+      rijen: inv.stats.map((s) => deel([
         s.setter.name, { v: s.seconds / 3600, stijl: 'uren' as const }, euro(e(s.setter.hourly_rate_cents)), euro(e(s.earnedCents)),
         aantal(s.appointments), aantal(s.won), aantal(s.lost), aantal(s.open),
         getal(s.setter.commission_pct), euro(e(s.commissionCents)), formule('D{R}+J{R}', e(s.totalCents)),
         euro(e(s.dealValueCents)), euro(e(s.gewogenOmzetCents)), formule('M{R}-K{R}', e(s.resultaatCents)),
         formule('IF(K{R}>0,N{R}/K{R},"")', s.roi ?? ''),
-      ] as Cel[]),
-      totaal: ['Totaal', som('B', totals.seconds / 3600, 'totaal_uren'), null, som('D', e(totals.earned)), som('E', totals.appointments, 'totaal_aantal'), som('F', totals.won, 'totaal_aantal'), som('G', undefined, 'totaal_aantal'), som('H', undefined, 'totaal_aantal'),
-        null, som('J', e(totals.commission)), som('K', e(totals.earned + totals.commission)), som('L', e(totals.deal)), som('M'), som('N'), formule('IF(SUM(K{R1}:K{R2})>0,SUM(N{R1}:N{R2})/SUM(K{R1}:K{R2}),"")', undefined, 'totaal_pct')],
+      ] as Cel[], 12)),
+      totaal: deel(['Totaal', som('B', totals.seconds / 3600, 'totaal_uren'), null, som('D', e(totals.earned)), som('E', totals.appointments, 'totaal_aantal'), som('F', totals.won, 'totaal_aantal'), som('G', undefined, 'totaal_aantal'), som('H', undefined, 'totaal_aantal'),
+        null, som('J', e(totals.commission)), som('K', e(totals.earned + totals.commission)), som('L', e(totals.deal)), som('M'), som('N'), formule('IF(SUM(K{R1}:K{R2})>0,SUM(N{R1}:N{R2})/SUM(K{R1}:K{R2}),"")', undefined, 'totaal_pct')], 12),
       leeg: 'Nog geen cijfers voor deze maand.',
     }],
   }
 
   const deals = {
     naam: 'Gewonnen deals', titel: `Gewonnen deals — ${label}`,
-    toelichting: ['Gewogen = projectwaarde × tijdsbelastingfactor (1 / 0,9 / 0,75 / 0,6 / 0,4).'],
+    toelichting: inv.isAdmin ? ['Gewogen = projectwaarde × tijdsbelastingfactor (1 / 0,9 / 0,75 / 0,6 / 0,4).'] : [],
     blokken: [{
       soort: 'tabel' as const, titel: 'Deals',
-      kolommen: [{ kop: 'Bedrijf' }, { kop: 'Setter' }, { kop: 'Projectwaarde', stijl: 'euro' as const }, { kop: 'Tijdsbelasting' }, { kop: 'Factor', stijl: 'getal' as const }, { kop: 'Gewogen', stijl: 'euro' as const }, { kop: 'Commissie', stijl: 'euro' as const }],
-      rijen: inv.stats.flatMap((s) => s.deals.map((d) => [d.bedrijf, s.setter.name, euro(e(d.dealValueCents)), factorLabel(d.tijdsbelasting), getal(d.tijdsbelasting ?? 1), formule('C{R}*E{R}', e(d.gewogenCents)), euro(e(d.commissionCents))] as Cel[])),
-      totaal: ['Totaal', null, som('C'), null, null, som('F'), som('G')],
+      kolommen: [...deel([{ kop: 'Bedrijf' }, { kop: 'Setter' }, { kop: 'Projectwaarde', stijl: 'euro' as const }, { kop: 'Tijdsbelasting' }, { kop: 'Factor', stijl: 'getal' as const }, { kop: 'Gewogen', stijl: 'euro' as const }], 3), { kop: 'Commissie', stijl: 'euro' as const }],
+      rijen: inv.stats.flatMap((s) => s.deals.map((d) => [...deel([d.bedrijf, s.setter.name, euro(e(d.dealValueCents)), factorLabel(d.tijdsbelasting), getal(d.tijdsbelasting ?? 1), formule('C{R}*E{R}', e(d.gewogenCents))], 3), euro(e(d.commissionCents))] as Cel[])),
+      totaal: inv.isAdmin ? ['Totaal', null, som('C'), null, null, som('F'), som('G')] : ['Totaal', null, som('C'), som('D')],
       leeg: 'Geen gewonnen deals deze maand.',
     }],
   }

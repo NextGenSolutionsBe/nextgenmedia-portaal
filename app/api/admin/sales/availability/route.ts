@@ -2,8 +2,12 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
+import { magAfspraak, vasteVerkoop } from '@/lib/sales/afscherming-server'
+import { isTijdzone, leesUitzonderingen, leesWerkuren } from '@/lib/sales/werkuren'
 
 export const dynamic = 'force-dynamic'
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // GET — werkuren, uitzonderingen en boekingsregels van de pipeline (§8).
 export async function GET(req: NextRequest) {
@@ -27,42 +31,18 @@ export async function GET(req: NextRequest) {
 // vervangen: dat is eenvoudiger te begrijpen dan losse rijen bijwerken.
 export async function POST(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const b = await req.json()
     const client = (await getOrCreateSalesOrg()).id
     const admin = createAdminSupabaseClient()
 
-    // Voor wie gelden deze uren? Leeg = voor de hele klant (elke agenda zonder
-    // eigen uren); een agenda-id = alleen voor die persoon.
-    const scope: string | null = b.calendarId ? String(b.calendarId) : null
-    const scoped = <T extends { eq: (c: string, v: unknown) => T; is: (c: string, v: null) => T }>(q: T): T =>
-      scope ? q.eq('calendar_id', scope) : q.is('calendar_id', null)
-
-    if (Array.isArray(b.rules)) {
-      const rows = b.rules
-        .filter((r: { start_time?: string; end_time?: string }) => r.start_time && r.end_time && r.end_time > r.start_time)
-        .map((r: { weekday: number; start_time: string; end_time: string }) => ({
-          sales_client_id: client, calendar_id: scope,
-          weekday: Number(r.weekday), start_time: r.start_time, end_time: r.end_time,
-        }))
-      // Alleen de regels van dít bereik vervangen; die van andere personen
-      // blijven staan.
-      await scoped(admin.from('sales_availability_rules').delete().eq('sales_client_id', client))
-      if (rows.length) await admin.from('sales_availability_rules').insert(rows)
-    }
-
-    if (Array.isArray(b.exceptions)) {
-      await scoped(admin.from('sales_availability_exceptions').delete().eq('sales_client_id', client))
-      const rows = b.exceptions
-        .filter((e: { date?: string }) => !!e.date)
-        .map((e: { date: string; closed?: boolean; start_time?: string; end_time?: string; note?: string }) => ({
-          sales_client_id: client, calendar_id: scope, date: e.date, closed: e.closed !== false,
-          start_time: e.closed === false ? e.start_time || null : null,
-          end_time: e.closed === false ? e.end_time || null : null,
-          note: e.note || null,
-        }))
-      if (rows.length) await admin.from('sales_availability_exceptions').insert(rows)
-    }
+    // Alles nakijken vóór er iets verandert.
+    const werkuren = Array.isArray(b.rules) ? leesWerkuren(b.rules) : null
+    if (werkuren && !werkuren.ok) return NextResponse.json({ error: werkuren.fout }, { status: 400 })
+    const uitzonderingen = Array.isArray(b.exceptions) ? leesUitzonderingen(b.exceptions) : null
+    if (uitzonderingen && !uitzonderingen.ok) return NextResponse.json({ error: uitzonderingen.fout }, { status: 400 })
+    if (b.timezone && !isTijdzone(String(b.timezone))) return NextResponse.json({ error: 'Deze tijdzone bestaat niet.' }, { status: 400 })
 
     const settings: Record<string, unknown> = {}
     const nums = ['buffer_before_min','buffer_after_min','min_notice_min','max_horizon_days','max_per_day','slot_interval_min','default_duration_min'] as const
@@ -80,7 +60,74 @@ export async function POST(req: NextRequest) {
     if (b.reminder_sender_name !== undefined) {
       settings.reminder_sender_name = String(b.reminder_sender_name ?? '').trim() || null
     }
-    if (Object.keys(settings).length) await admin.from('sales_clients').update(settings).eq('id', client)
+
+    // Voor wie gelden deze uren? Leeg = voor de hele klant (elke agenda zonder
+    // eigen uren); een agenda-id = alleen voor die persoon.
+    const v = await vasteVerkoop(actor.id)
+    const scope: string | null = b.calendarId ? String(b.calendarId) : null
+    if (scope) {
+      const { data: eigen } = UUID.test(scope)
+        ? await admin.from('sales_calendar_connections').select('id, pipeline_id').eq('id', scope).eq('sales_client_id', client).maybeSingle()
+        : { data: null }
+      if (!eigen) return NextResponse.json({ error: 'Agenda niet gevonden' }, { status: 400 })
+      if (eigen.pipeline_id && !magAfspraak(v, eigen.pipeline_id as string)) return NextResponse.json({ error: 'Deze agenda hoort bij het andere bedrijf.' }, { status: 403 })
+    }
+    if (v.vast) {
+      // Uren voor alle agenda's en de boekingsregels gelden voor beide bedrijven. Het venster stuurt
+      // die regels altijd mee: enkel een wijziging weigeren.
+      const { data: nu } = await admin.from('sales_clients').select('*').eq('id', client).maybeSingle()
+      const anders = Object.keys(settings).some((k) => JSON.stringify(settings[k]) !== JSON.stringify((nu as Record<string, unknown> | null)?.[k] ?? (k === 'reminder_days_before' ? [] : null)))
+      if (anders || (!scope && (werkuren || uitzonderingen))) {
+        return NextResponse.json({ error: 'Dit geldt voor beide bedrijven. Vraag een beheerder om het aan te passen.' }, { status: 403 })
+      }
+    }
+    const oudeRijen = async (tabel: 'sales_availability_rules' | 'sales_availability_exceptions'): Promise<{ id: string }[] | null> => {
+      const q = admin.from(tabel).select('*').eq('sales_client_id', client)
+      const { data, error } = await (scope ? q.eq('calendar_id', scope) : q.is('calendar_id', null))
+      return error ? null : (data ?? []) as { id: string }[]
+    }
+    const mislukt = (wat: string) => NextResponse.json({ error: `${wat} opslaan mislukt. Probeer het opnieuw.` }, { status: 500 })
+
+    if (werkuren) {
+      // Alleen de regels van dít bereik vervangen; die van andere personen
+      // blijven staan. Eerst de nieuwe erbij, dan pas de oude weg: gaat er iets
+      // mis, dan staat er nooit een lege week.
+      const oude = await oudeRijen('sales_availability_rules')
+      if (!oude) return mislukt('Werkuren')
+      const rows = werkuren.rijen.map((r) => ({ sales_client_id: client, calendar_id: scope, ...r }))
+      if (rows.length) {
+        const { error } = await admin.from('sales_availability_rules').insert(rows)
+        if (error) return mislukt('Werkuren')
+      }
+      if (oude.length) {
+        const { error } = await admin.from('sales_availability_rules').delete().in('id', oude.map((r) => r.id))
+        if (error) return mislukt('Werkuren')
+      }
+    }
+
+    if (uitzonderingen) {
+      // Eén uitzondering per dag en agenda (unieke index): hier moeten de oude
+      // eerst weg. Lukt het toevoegen niet, dan komen ze terug.
+      const oude = await oudeRijen('sales_availability_exceptions')
+      if (!oude) return mislukt('Uitzonderingen')
+      if (oude.length) {
+        const { error } = await admin.from('sales_availability_exceptions').delete().in('id', oude.map((r) => r.id))
+        if (error) return mislukt('Uitzonderingen')
+      }
+      const rows = uitzonderingen.rijen.map((e) => ({ sales_client_id: client, calendar_id: scope, ...e }))
+      if (rows.length) {
+        const { error } = await admin.from('sales_availability_exceptions').insert(rows)
+        if (error) {
+          if (oude.length) await admin.from('sales_availability_exceptions').insert(oude)
+          return mislukt('Uitzonderingen')
+        }
+      }
+    }
+
+    if (Object.keys(settings).length) {
+      const { error } = await admin.from('sales_clients').update(settings).eq('id', client)
+      if (error) return mislukt('Boekingsregels')
+    }
 
     return NextResponse.json({ ok: true })
   } catch (err) {

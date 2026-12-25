@@ -1,6 +1,6 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
-import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { listCalendars, defaultBusyIds, setBusyCalendars } from '@/lib/sales/google-calendar'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 
@@ -26,7 +26,7 @@ async function ownConnection(connectionId: string): Promise<boolean> {
 // GET ?connection=<id>
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    if (!(await requireAdmin())) return NextResponse.json({ error: 'Enkel een beheerder kan de agenda\'s instellen.' }, { status: 403 })
     const connectionId = req.nextUrl.searchParams.get('connection') ?? ''
     if (!(await ownConnection(connectionId))) {
       return NextResponse.json({ error: 'Agenda niet gevonden' }, { status: 404 })
@@ -51,7 +51,7 @@ export async function GET(req: NextRequest) {
 // POST { connection, ids: string[] } — welke agenda's blokkeren.
 export async function POST(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    if (!(await requireAdmin())) return NextResponse.json({ error: 'Enkel een beheerder kan de agenda\'s instellen.' }, { status: 403 })
     const b = await req.json()
     const connectionId = String(b.connection ?? '')
     if (!(await ownConnection(connectionId))) {
