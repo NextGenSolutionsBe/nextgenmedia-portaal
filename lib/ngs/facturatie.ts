@@ -25,8 +25,13 @@ export function auditOpFactuur(factuur: number, regels: { artikel: string | null
   return Math.min(factuur, regel > 0 ? regel : Number(auditPrijs) > 0 ? Number(auditPrijs) : factuur)
 }
 
-/** Waarvoor een contract van de deal staat: de audit of de workflows. Zonder soort (of anders) weten we het niet: dan telt het voor allebei. */
-export const contractStaatVoor = (soort: string | null, werk: 'audit' | 'implementatie') => soort === werk || (soort !== 'audit' && soort !== 'implementatie')
+export type ContractBijDeal = { ngs_deal_id: string | null; ngs_soort: string | null; bedrijf: string | null }
+/**
+ * Waarvoor een contract van de deal staat: de audit of de workflows. Zonder soort weten we het niet: dan telt het voor allebei.
+ * Een contract voor iets anders (bv. een opleiding) staat er los van. Een contract van NextGenMedia ook, als het enkel op de
+ * kaart van de deal staat.
+ */
+export const contractStaatVoor = (c: ContractBijDeal, werk: 'audit' | 'implementatie') => (c.bedrijf !== 'nextgenmedia' || !!c.ngs_deal_id) && (!c.ngs_soort || c.ngs_soort === werk)
 
 /** Het contract van de deal plande zijn facturen al: er komt niets naast, en deze melding zegt waarom. */
 export class AlViaContract extends Error {

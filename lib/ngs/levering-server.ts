@@ -110,7 +110,8 @@ export async function laadLevering(admin: Admin, opties: { klant?: string } = {}
 
 /** Het auditrapport van de deal, voor de briefing van de bouw (werking versie 3). */
 export type ProjectRapport = { afgerond_op: string | null; getekend_op: string | null; briefing_notities: string | null }
-export type ProjectDetail = { project: Project; stories: UserStory[]; klant: string | null; deal: { id: string; bedrijf: string; fase: string } | null; care: CareItem[]; rapport: ProjectRapport | null }
+/** `koppelbaar` = een contract van dit project mag aan de deal hangen: ze bestaat nog en is van dezelfde klant (of van nog geen). */
+export type ProjectDetail = { project: Project; stories: UserStory[]; klant: string | null; deal: { id: string; bedrijf: string; fase: string; koppelbaar: boolean } | null; care: CareItem[]; rapport: ProjectRapport | null }
 
 export async function projectDetail(admin: Admin, idIn: unknown): Promise<ProjectDetail> {
   const id = moetId(idIn)
@@ -123,10 +124,10 @@ export async function projectDetail(admin: Admin, idIn: unknown): Promise<Projec
     admin.from('ngs_care').select('*').eq('project_id', id).is('gearchiveerd_op', null),
     klantNamen(admin, [project.client_id]),
   ])
-  const dr = d as { id: string; bedrijf: string; fase: string; rapport_afgerond_op?: string | null; rapport_getekend_op?: string | null; briefing_notities?: string | null } | null
+  const dr = d as { id: string; bedrijf: string; fase: string; client_id?: string | null; verwijderd_op?: string | null; rapport_afgerond_op?: string | null; rapport_getekend_op?: string | null; briefing_notities?: string | null } | null
   return {
     project, stories: ((s ?? []) as Record<string, unknown>[]).map(naarStory), klant: project.client_id ? namen[project.client_id] ?? null : null,
-    deal: dr ? { id: dr.id, bedrijf: dr.bedrijf, fase: dr.fase } : null, care: ((c ?? []) as Record<string, unknown>[]).map(naarCare),
+    deal: dr ? { id: dr.id, bedrijf: dr.bedrijf, fase: dr.fase, koppelbaar: !dr.verwijderd_op && (!dr.client_id || dr.client_id === project.client_id) } : null, care: ((c ?? []) as Record<string, unknown>[]).map(naarCare),
     rapport: dr ? { afgerond_op: dr.rapport_afgerond_op ?? null, getekend_op: dr.rapport_getekend_op ?? null, briefing_notities: dr.briefing_notities ?? null } : null,
   }
 }

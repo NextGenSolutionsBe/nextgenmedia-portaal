@@ -20,7 +20,7 @@ type Project = {
   acties: { id: string; tekst: string; wie: string | null; tegen: string | null; gedaan_op: string | null; uit_review: string | null }[]
 }
 type Rapport = { afgerond_op: string | null; getekend_op: string | null; briefing_notities: string | null }
-type Detail = { project: Project; stories: UserStory[]; klant: string | null; deal: { id: string; bedrijf: string; fase: string } | null; care: CareRij[]; rapport: Rapport | null }
+type Detail = { project: Project; stories: UserStory[]; klant: string | null; deal: { id: string; bedrijf: string; fase: string; koppelbaar: boolean } | null; care: CareRij[]; rapport: Rapport | null }
 const DAGEN = ['ma', 'di', 'wo', 'do', 'vr']
 
 function Sectie({ titel, sub, open, children, waarschuwing }: { titel: string; sub?: string; open?: boolean; children: React.ReactNode; waarschuwing?: boolean }) {
@@ -98,7 +98,7 @@ export function ProjectVenster({ id, onSluit, onVernieuw }: { id: string; onSlui
 
       <div className="flex flex-wrap gap-2 text-sm">
         <Link href="/admin/opleveringen" className="btn-secondary !py-1.5 !text-sm"><FileText className="h-4 w-4" />Oplevering delen (demo, handleiding)</Link>
-        {p.client_id && <Link href={`/admin/contracts/templates?client=${p.client_id}`} className="btn-secondary !py-1.5 !text-sm"><FileText className="h-4 w-4" />Contract opmaken</Link>}
+        {p.client_id && <Link href={`/admin/contracts/templates?client=${p.client_id}${d.deal?.koppelbaar ? `&deal=${d.deal.id}` : ''}`} className="btn-secondary !py-1.5 !text-sm"><FileText className="h-4 w-4" />Contract opmaken</Link>}
         <button type="button" disabled={!!bezig} onClick={() => { if (confirm('Dit project archiveren? Alles blijft bewaard.')) void doe({ actie: 'project.archiveer' }, 'arch', 'Gearchiveerd.').then((j) => { if (j) onSluit() }) }} className="text-xs text-gray-500 inline-flex items-center gap-1 hover:text-gray-900 ml-auto"><Archive className="h-3.5 w-3.5" />Archiveren</button>
       </div>
     </Venster>

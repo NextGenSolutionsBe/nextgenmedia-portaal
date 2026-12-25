@@ -71,6 +71,15 @@ async function invoeg(admin: Admin, rij: Record<string, unknown>): Promise<strin
   throw new Error('Opslaan mislukt')
 }
 
+const leesKaart = (admin: Admin, o: OfferteRij) => (o.opdracht_id ? admin.from('opdrachten').select('contract_id').eq('id', o.opdracht_id).maybeSingle() : { data: null })
+/** Plande het contract op deze kaart zijn facturen al? Enkel wat uit het contract zelf komt telt: een half klaargezet betaalschema wordt nog aangevuld. */
+async function contractPlandeAl(admin: Admin, kaart: { data: unknown; error?: { message: string } | null }): Promise<boolean> {
+  const contractId = (rijOfFout(kaart) as { contract_id: string | null } | null)?.contract_id
+  if (!contractId) return false
+  const { facturen, reeksen } = await eigenFacturatie(admin, [contractId])
+  return facturen.some(uitContract) || reeksen.length > 0
+}
+
 /**
  * Na het akkoord op een offerte van NextGenMedia met een brandingpakket: de
  * facturen van het betaalschema bij Te factureren. De eerste (bij de start)
@@ -92,16 +101,11 @@ export async function brandingNaAkkoord(admin: Admin, offerteId: string, door: s
     betaaltermijnVan(admin, 'nextgenmedia').catch(() => STANDAARD_FACTURATIE.betalingstermijn_dagen),
     admin.from('offerte_events').select('id').eq('offerte_id', o.id).eq('soort', 'branding_facturen').limit(1),
     admin.from('invoices').select('voorstel_sleutel').like('voorstel_sleutel', `branding:${o.id}:%`),
-    o.opdracht_id ? admin.from('opdrachten').select('contract_id').eq('id', o.opdracht_id).maybeSingle() : { data: null },
+    leesKaart(admin, o),
   ])
   if (alFout || bestaandFout) throw new Error((alFout ?? bestaandFout).message)
   if (al?.length) return { aantal: 0 }
-  // Enkel wat uit het contract zelf komt telt: een half klaargezet betaalschema wordt nog aangevuld.
-  const contractId = (rijOfFout(kaart) as { contract_id: string | null } | null)?.contract_id
-  if (contractId) {
-    const { facturen, reeksen } = await eigenFacturatie(admin, [contractId])
-    if (facturen.some(uitContract) || reeksen.length) return { aantal: 0, contractHeeftAl: true }
-  }
+  if (await contractPlandeAl(admin, kaart)) return { aantal: 0, contractHeeftAl: true }
   // Brak een eerste keer halverwege af, dan maken we enkel wat nog ontbreekt.
   const gehad = new Set(((bestaand ?? []) as { voorstel_sleutel: string }[]).map((x) => x.voorstel_sleutel))
   const dag = vandaag()
@@ -331,13 +335,15 @@ export async function laadTraject(admin: Admin, offerteId: string): Promise<Bran
     }
   }).filter((f) => !['geannuleerd', 'gecrediteerd'].includes(f.status))
   const voorschot = facturen.find((f) => f.moment === 'start') ?? null
+  // Geen betaalschema omdat het contract zijn facturen al plande (brandingNaAkkoord)? Dan zit het voorschot daarin.
+  const viaContract = !facturen.length && await contractPlandeAl(admin, await leesKaart(admin, o))
 
   type Inz = { created_at: string; formulieren?: { titel?: string | null; doel?: string | null } | null }
   const intakeInz = ((inz ?? []) as Inz[]).filter((x) => x.formulieren && isIntakeHuisstijl(x.formulieren))
   const verstuurd = ((links ?? []) as Inz[]).some((x) => x.formulieren && isIntakeHuisstijl(x.formulieren))
   const sjabloon = SJABLONEN.some((s) => isIntakeHuisstijl({ doel: s.doel, titel: s.titel }))
   const st = starttoestand({
-    aanvaardOp: o.geaccepteerd_op, voorschotBestaat: !!voorschot,
+    aanvaardOp: o.geaccepteerd_op, voorschotBestaat: !!voorschot, viaContract,
     // Betaald zonder datum (zo gezet in Facturen): dan telt vandaag, de dag dat we het zien.
     voorschotBetaaldOp: voorschot?.betaald ? (voorschot.betaald_op ?? vandaag()) : null,
     vragenlijstOp: intakeInz[0]?.created_at ?? null, sjabloon, verstuurd: verstuurd || intakeInz.length > 0,
