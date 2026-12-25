@@ -40,3 +40,14 @@ test('geweigerd of geen verbinding: de reden, en opnieuw proberen met dezelfde s
   assert.equal(await stuurToegangsmail(mail), null)
   assert.deepEqual(new Set(verzoeken.map((v) => v.body.verzend_sleutel)), new Set(['sleutel-1']))
 })
+
+test('de vorige poging loopt nog: wachten en opnieuw klikken, niet vernieuwen (dan is het wachtwoord weg)', async () => {
+  antwoord = () => Response.json({ error: 'Deze mail wordt al verstuurd. Wacht even en vernieuw de pagina.' }, { status: 409 })
+  const reden = await stuurToegangsmail(mail)
+  assert.match(reden ?? '', /Wacht een minuut en klik dan nog eens op Mail opnieuw versturen/)
+  assert.doesNotMatch(reden ?? '', /vernieuw/)
+  // Intussen vertrokken: de tweede klik meldt dat het gelukt is, met dezelfde sleutel.
+  antwoord = () => Response.json({ ok: true, al_verstuurd: true })
+  assert.equal(await stuurToegangsmail(mail), null)
+  assert.deepEqual(verzoeken.map((v) => v.body.verzend_sleutel), ['sleutel-1', 'sleutel-1'])
+})

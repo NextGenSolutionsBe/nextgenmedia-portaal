@@ -612,16 +612,18 @@ export async function ontkoppelDoorEigenaar(admin: Db, ik: Ik, id: string, ip: s
 
 /**
  * De lopende sessies van iemand stoppen: zijn toegang tot één laptop is weg, of (zonder
- * laptop) hij mag niets meer overnemen. Mislukt het, dan houdt dat de rest nooit tegen.
+ * laptop) hij mag niets meer overnemen. Mislukt het, dan houdt dat de rest nooit tegen (false).
  */
-export async function stopSessiesVan(admin: Db, gebruikerId: string, apparaatId?: string): Promise<void> {
+export async function stopSessiesVan(admin: Db, gebruikerId: string, apparaatId?: string): Promise<boolean> {
   try {
     let q = admin.from('remote_sessies').update({ status: 'beeindigd', beeindigd_op: new Date().toISOString(), einde_reden: 'gestopt_eigenaar' })
       .eq('gebruiker_id', gebruikerId).in('status', ['aangevraagd', 'verbonden'])
     if (apparaatId) q = q.eq('apparaat_id', apparaatId)
-    const { data } = await q.select('*')
+    const { data, error } = await q.select('*')
+    if (error) throw new Error(error.message)
     for (const s of (data ?? []) as { id: string; apparaat_id: string; sleutel?: string | null }[]) await zendStop(s.apparaat_id, s, 'gestopt_eigenaar')
-  } catch (e) { console.error('[remote] sessies stoppen', (e as Error).message) }
+    return true
+  } catch (e) { console.error('[remote] sessies stoppen', (e as Error).message); return false }
 }
 
 export async function zetToegang(admin: Db, ik: Ik, id: string, gebruikerId: unknown, actie: unknown, ip: string | null) {

@@ -38,8 +38,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
      * lastig achter komt.
      *
      * De 2FA-instelling hangt aan auth_user_id en verhuist dus vanzelf mee.
+     *
+     * Een nieuw wachtwoord gaat in dezelfde stap mee: weigert de login het ene,
+     * dan verandert het andere ook niet.
      */
     const nieuwEmail = typeof b.email === 'string' ? b.email.trim().toLowerCase() : null
+    const login: { email?: string; password?: string } = {}
     let oudEmailTeruggedraaid: string | null = null
 
     if (nieuwEmail && nieuwEmail !== (staff.email ?? '').toLowerCase()) {
@@ -55,31 +59,30 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         return NextResponse.json({ error: 'Dat adres is al van een andere werknemer.' }, { status: 409 })
       }
 
-      if (staff.auth_user_id) {
-        const { error } = await admin.auth.admin.updateUserById(staff.auth_user_id, {
-          email: nieuwEmail,
-          // Meteen bruikbaar; er gaat bewust geen bevestigingsmail naar de
-          // werknemer, net zoals bij het instellen van een wachtwoord.
-          email_confirm: true,
-        })
-        if (error) {
-          return NextResponse.json({
-            error: /already|exists|registered/i.test(error.message)
-              ? 'Dat adres is al in gebruik als login.'
-              : error.message,
-          }, { status: 400 })
-        }
-        oudEmailTeruggedraaid = staff.email ?? null
-      }
+      login.email = nieuwEmail
       patch.email = nieuwEmail
     }
 
     if (b.password) {
       if (String(b.password).length < 8) return NextResponse.json({ error: 'Wachtwoord moet minstens 8 tekens zijn' }, { status: 400 })
-      if (staff.auth_user_id) {
-        const { error } = await admin.auth.admin.updateUserById(staff.auth_user_id, { password: String(b.password), email_confirm: true })
-        if (error) return NextResponse.json({ error: error.message }, { status: 400 })
+      login.password = String(b.password)
+    }
+
+    if (staff.auth_user_id && (login.email || login.password)) {
+      const { error } = await admin.auth.admin.updateUserById(staff.auth_user_id, {
+        ...login,
+        // Meteen bruikbaar; er gaat bewust geen bevestigingsmail naar de
+        // werknemer, net zoals bij het instellen van een wachtwoord.
+        email_confirm: true,
+      })
+      if (error) {
+        return NextResponse.json({
+          error: login.email && /already|exists|registered/i.test(error.message)
+            ? 'Dat adres is al in gebruik als login.'
+            : error.message,
+        }, { status: 400 })
       }
+      if (login.email) oudEmailTeruggedraaid = staff.email ?? null
     }
 
     const { error } = await admin.from('staff_members').update(patch).eq('id', id)

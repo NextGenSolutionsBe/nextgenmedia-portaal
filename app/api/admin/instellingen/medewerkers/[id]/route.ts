@@ -41,6 +41,13 @@ async function blokkeer(admin: Admin, uid: string): Promise<{ waarschuwing: stri
   return sessiesFout ? { waarschuwing: SESSIE_FOUT, log: 'uitloggen mislukt' } : null
 }
 
+/** Nieuw adres en nieuw wachtwoord in één keer: weigert de login het ene, dan verandert het andere ook niet. Geeft de fout, of null. */
+async function zetLogin(admin: Admin, uid: string, login: { email?: string; password?: string }): Promise<string | null> {
+  const { error } = await admin.auth.admin.updateUserById(uid, { ...login, email_confirm: true })
+  if (!error) return null
+  return login.email && /already|exists|registered/i.test(error.message) ? 'Dat adres is al in gebruik als login.' : error.message
+}
+
 const herlaad = () => { try { revalidatePath('/admin/werknemers'); revalidatePath('/admin/instellingen') } catch { /* */ } }
 
 // PATCH — gegevens, rol, modules, actief/inactief, e-mail, wachtwoord.
@@ -84,6 +91,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         }
       }
       // E-mailadres (= login) en wachtwoord van een hoofdbeheerder.
+      const login: { email?: string; password?: string } = {}
       if (typeof b.email === 'string' && b.email.trim()) {
         const nieuw = b.email.trim().toLowerCase()
         const { data: huidig } = await admin.auth.admin.getUserById(uid)
@@ -91,19 +99,21 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(nieuw)) return NextResponse.json({ error: 'Dat is geen geldig e-mailadres.' }, { status: 400 })
           const { data: bezet } = await admin.from('staff_members').select('id').eq('email', nieuw).maybeSingle()
           if (bezet) return NextResponse.json({ error: 'Dat adres is al van een werknemer.' }, { status: 409 })
-          const { error } = await admin.auth.admin.updateUserById(uid, { email: nieuw, email_confirm: true })
-          if (error) return NextResponse.json({ error: /already|exists|registered/i.test(error.message) ? 'Dat adres is al in gebruik als login.' : error.message }, { status: 400 })
-          wijzigingen.push(`e-mail → ${nieuw}`)
-          // Behalve bij je eigen account: dan zou je jezelf uitloggen.
-          const mis = uid === g.persoon.userId ? undefined : await uitloggenNaNieuwAdres(uid)
-          if (mis) { waarschuwing ??= mis; wijzigingen.push('uitloggen mislukt') }
+          login.email = nieuw; wijzigingen.push(`e-mail → ${nieuw}`)
         }
       }
       if (typeof b.password === 'string' && b.password) {
         if (b.password.length < 8) return NextResponse.json({ error: 'Een wachtwoord telt minstens 8 tekens.' }, { status: 400 })
-        const { error } = await admin.auth.admin.updateUserById(uid, { password: b.password, email_confirm: true })
-        if (error) return NextResponse.json({ error: error.message }, { status: 400 })
-        wijzigingen.push('wachtwoord')
+        login.password = b.password; wijzigingen.push('wachtwoord')
+      }
+      if (login.email || login.password) {
+        const fout = await zetLogin(admin, uid, login)
+        if (fout) return NextResponse.json({ error: fout }, { status: 400 })
+      }
+      // Behalve bij je eigen account: dan zou je jezelf uitloggen.
+      if (login.email && uid !== g.persoon.userId) {
+        const mis = await uitloggenNaNieuwAdres(uid)
+        if (mis) { waarschuwing ??= mis; wijzigingen.push('uitloggen mislukt') }
       }
       await logAudit({
         action: 'staff.admin.updated', entityType: 'auth_user', entityId: uid, summary: `Hoofdbeheerder bijgewerkt (${wijzigingen.join(', ') || 'geen wijzigingen'})`,
@@ -159,25 +169,22 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     // E-mail = login: op twee plekken tegelijk, met terugdraaien als de tweede stap faalt.
     const nieuwEmail = typeof b.email === 'string' ? b.email.trim().toLowerCase() : null
+    const login: { email?: string; password?: string } = {}
     let oudEmail: string | null = null
     if (nieuwEmail && nieuwEmail !== (staff.email ?? '').toLowerCase()) {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(nieuwEmail)) return NextResponse.json({ error: 'Dat is geen geldig e-mailadres.' }, { status: 400 })
       const { data: bezet } = await admin.from('staff_members').select('id').eq('email', nieuwEmail).neq('id', id).maybeSingle()
       if (bezet) return NextResponse.json({ error: 'Dat adres is al van een andere medewerker.' }, { status: 409 })
-      if (staff.auth_user_id) {
-        const { error } = await admin.auth.admin.updateUserById(staff.auth_user_id, { email: nieuwEmail, email_confirm: true })
-        if (error) return NextResponse.json({ error: /already|exists|registered/i.test(error.message) ? 'Dat adres is al in gebruik als login.' : error.message }, { status: 400 })
-        oudEmail = staff.email ?? null
-      }
-      patch.email = nieuwEmail; wijzigingen.push(`e-mail → ${nieuwEmail}`)
+      login.email = nieuwEmail; patch.email = nieuwEmail; wijzigingen.push(`e-mail → ${nieuwEmail}`)
     }
     if (typeof b.password === 'string' && b.password) {
       if (b.password.length < 8) return NextResponse.json({ error: 'Een wachtwoord telt minstens 8 tekens.' }, { status: 400 })
-      if (staff.auth_user_id) {
-        const { error } = await admin.auth.admin.updateUserById(staff.auth_user_id, { password: b.password, email_confirm: true })
-        if (error) return NextResponse.json({ error: error.message }, { status: 400 })
-      }
-      wijzigingen.push('wachtwoord')
+      login.password = b.password; wijzigingen.push('wachtwoord')
+    }
+    if (staff.auth_user_id && (login.email || login.password)) {
+      const fout = await zetLogin(admin, staff.auth_user_id, login)
+      if (fout) return NextResponse.json({ error: fout }, { status: 400 })
+      if (login.email) oudEmail = staff.email ?? null
     }
 
     let { error } = await admin.from('staff_members').update(patch).eq('id', id)
