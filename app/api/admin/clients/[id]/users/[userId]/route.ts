@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { sanitizePermissions, presetPermissions, type PresetKey } from '@/lib/portal-permissions'
+import { uitloggenNaNieuwAdres } from '@/lib/twofa/server'
 import { revalidatePath } from 'next/cache'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
@@ -45,6 +46,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const { error } = await admin.from('client_users').update(patch).eq('id', userId)
       if (error) throw new Error(error.message)
     }
+    // Het venster stuurt het adres bij elke bewaring mee: enkel bij een ander adres iedereen uitloggen.
+    const nieuwAdres = !!cu.auth_user_id && !!authPatch.email && authPatch.email !== String(cu.email ?? '').trim().toLowerCase()
+    const waarschuwing = nieuwAdres ? await uitloggenNaNieuwAdres(cu.auth_user_id) : undefined
 
     const meta = requestMeta(req)
     const changed = [
@@ -60,7 +64,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     })
 
     try { revalidatePath(`/admin/clients/${clientId}`) } catch { }
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, waarschuwing })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

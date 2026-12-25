@@ -11,6 +11,7 @@ import { loginOokVoor } from '@/lib/instellingen/medewerkers-server'
 import { netteBedrijven, bedrijvenLabel } from '@/lib/team/rollen'
 import { zonderDealwaarden } from '@/lib/werking/medewerkers'
 import { blokkeerLogin, laatLoginToe } from '@/lib/team/login-server'
+import { uitloggenNaNieuwAdres } from '@/lib/twofa/server'
 import { stopSessiesVan } from '@/lib/remote/server'
 
 export const dynamic = 'force-dynamic'
@@ -93,6 +94,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           const { error } = await admin.auth.admin.updateUserById(uid, { email: nieuw, email_confirm: true })
           if (error) return NextResponse.json({ error: /already|exists|registered/i.test(error.message) ? 'Dat adres is al in gebruik als login.' : error.message }, { status: 400 })
           wijzigingen.push(`e-mail → ${nieuw}`)
+          // Behalve bij je eigen account: dan zou je jezelf uitloggen.
+          const mis = uid === g.persoon.userId ? undefined : await uitloggenNaNieuwAdres(uid)
+          if (mis) { waarschuwing ??= mis; wijzigingen.push('uitloggen mislukt') }
         }
       }
       if (typeof b.password === 'string' && b.password) {
@@ -193,6 +197,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const mis = !b.actief ? await blokkeer(admin, staff.auth_user_id)
         : (await laatLoginToe(admin, staff.auth_user_id)) ? { waarschuwing: VRIJ_FOUT, log: 'login openzetten mislukt' } : null
       if (mis) { waarschuwing = mis.waarschuwing; wijzigingen.push(mis.log) }
+    }
+    // Pas nu, want hierboven kan het oude adres nog teruggezet zijn. Niet bij je eigen account.
+    if (patch.email && staff.auth_user_id && staff.auth_user_id !== g.persoon.userId) {
+      const mis = await uitloggenNaNieuwAdres(staff.auth_user_id)
+      if (mis) { waarschuwing ??= mis; wijzigingen.push('uitloggen mislukt') }
     }
 
     // Wie Remote control niet meer mag, houdt ook geen lopende sessie op een laptop over.

@@ -1,0 +1,63 @@
+// De omzet van een klant op zijn fiche: enkel voor wie Facturen of Financiën mag bekijken (review 25 dec 2026).
+// Uitvoeren: npx tsx --test tests/klantfiche-omzet.test.ts
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
+import { maakAdmin, stand } from './hulp-pipeline-nep'
+import Module from 'node:module'
+import assert from 'node:assert/strict'
+import { beforeEach, test } from 'node:test'
+import * as React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+
+;(globalThis as any).React = React
+
+let modules: string[] = []
+const mag = async (m: string, a: string) => (stand.ik === 'baas' || (a === 'bekijken' && modules.includes(m)) ? { userId: stand.ik } : null)
+const M = Module as any
+const vorige = M._load
+M._load = function (req: string, ouder: any, ...rest: unknown[]) {
+  if (req === '@/lib/instellingen/laden') return { magIk: mag }
+  if (req === '@/lib/supabase/server') return { createAdminSupabaseClient: maakAdmin, getSessionUser: async () => ({ id: stand.ik }), requireAdmin: async () => (stand.ik === 'baas' ? { id: 'baas' } : null), getUserRole: async (u: string) => (u === 'baas' ? 'admin' : undefined), getStaffRow: async () => null }
+  if (req === '@/lib/bedrijven/afscherming-server') return { vastVoor: async () => null, magKlantZien: async () => true }
+  if (req === '@/lib/algemene-contracten/server') return { contractenVanKlant: async () => [] }
+  // Van de fiche zelf telt hier enkel de kaart Omzet; de andere blokken staan leeg, het overzicht test apart.
+  const opFiche = String(ouder?.filename).endsWith('/clients/[id]/page.tsx')
+  if (opFiche && req === './client-hub') return { ...vorige.call(this, req, ouder, ...rest), ClientHub: () => null }
+  if (req.startsWith('@/components/') || (opFiche && req.startsWith('./'))) return new Proxy({}, { get: (_t, k) => (k === '__esModule' ? true : () => null) })
+  return vorige.call(this, req, ouder, ...rest)
+}
+const { ClientHub } = require('../app/admin/clients/[id]/client-hub') as typeof import('../app/admin/clients/[id]/client-hub')
+const { default: Fiche } = require('../app/admin/clients/[id]/page') as typeof import('../app/admin/clients/[id]/page')
+
+const tekst = (el: unknown) => renderToStaticMarkup(el as React.ReactElement).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+const hub = async () => tekst(await ClientHub({ clientId: 'k' }))
+const fiche = async () => tekst(await Fiche({ params: Promise.resolve({ id: 'k' }) }))
+
+beforeEach(() => {
+  modules = ['clients']; stand.ik = 'sofie'; stand.faal = () => false
+  stand.db = {
+    clients: [{ id: 'k', company_name: 'Klant', status: 'actief', created_at: '2026-12-01T10:00:00Z', revenue_value: 777, revenue_type: null }],
+    invoices: [{ id: 'f1', client_id: 'k', status: 'verstuurd', amount_excl: 1000 }, { id: 'f2', client_id: 'k', status: 'te_factureren', amount_excl: 234 }],
+    contracts: [{ id: 'c1', client_id: 'k', title: 'Contract', status: 'signed', created_at: '2026-12-01T10:00:00Z' }],
+  }
+})
+
+test('enkel het recht Klanten: geen omzet, geen te versturen, en de facturen worden niet gelezen', async () => {
+  const gelezen: string[] = []
+  stand.faal = (_modus, tabel) => { gelezen.push(tabel); return false }
+  const t = await hub()
+  assert.doesNotMatch(t, /€|omzet|te versturen/)
+  assert.match(t, /1 contracten · 1 getekend/)
+  assert.match(t, /gebruikers/)
+  assert.ok(!gelezen.includes('invoices'))
+  assert.doesNotMatch(await fiche(), /777|Omzet/)
+})
+
+test('Facturen of Financiën bekijken, of zaakvoerder: alles zoals het was', async () => {
+  for (const [ik, extra] of [['sofie', 'invoices'], ['sofie', 'finance'], ['baas', '']]) {
+    stand.ik = ik; modules = ['clients', extra]
+    const t = await hub()
+    assert.match(t, /1\.234[^0-9]*omzet/, `${ik} ${extra}`)
+    assert.match(t, /1 te versturen/)
+    assert.match(await fiche(), /Omzet[^0-9]*777/)
+  }
+})

@@ -137,6 +137,8 @@ export default function NewClientPage() {
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error ?? 'Mislukt')
+      // De klant is aangemaakt, maar niet alles is bewaard. Een toast zou met de pagina verdwijnen.
+      if (json.waarschuwing) window.alert(json.waarschuwing)
       // Hard redirect — bypasses Router Cache so the clients list always shows the new client
       window.location.href = `/admin/clients/${json.clientId}`
     } catch (err) {
