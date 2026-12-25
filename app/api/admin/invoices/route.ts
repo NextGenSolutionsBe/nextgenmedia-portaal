@@ -79,11 +79,12 @@ async function linkOrCreateForecast(admin: Admin, p: {
 /**
  * Factuurlijnen die bij het opmaken meegegeven zijn (intern: classificatie,
  * kostprijs, leverancier). Raakt het factuurbedrag niet — dat staat al vast.
- * Best-effort: een fout hier laat de factuur zelf staan.
+ * Best-effort: een fout hier laat de factuur zelf staan. Geeft terug welke lijnen er niet op kwamen.
  */
 type LijnInvoer = { omschrijving?: unknown; aantal?: unknown; prijs_excl?: unknown; btw_pct?: unknown; classificatie?: unknown; opmerking?: unknown; kostprijs_excl?: unknown; leverancier?: unknown; categorie?: unknown; artikel?: unknown; eenheid?: unknown; korting_pct?: unknown; korting_eur?: unknown; is_extra?: unknown; dienst?: unknown; service_slug?: unknown }
-async function slaLijnenOp(admin: Admin, ref: FactuurRef, lijnen: unknown, actor: { id: string; email?: string | null }): Promise<void> {
-  if (!Array.isArray(lijnen) || lijnen.length === 0) return
+async function slaLijnenOp(admin: Admin, ref: FactuurRef, lijnen: unknown, actor: { id: string; email?: string | null }): Promise<string[]> {
+  const geweigerd: string[] = []
+  if (!Array.isArray(lijnen) || lijnen.length === 0) return geweigerd
   const num = (v: unknown): number | null => leesGetal(v)
   const txt = (v: unknown): string | null => { const t = String(v ?? '').trim(); return t || null }
   let volgnr = 0
@@ -101,7 +102,7 @@ async function slaLijnenOp(admin: Admin, ref: FactuurRef, lijnen: unknown, actor
         korting_pct: Math.min(100, Math.max(0, num(raw.korting_pct) ?? 0)), korting_eur: Math.max(0, num(raw.korting_eur) ?? 0), is_extra: raw.is_extra === true,
         service_slug: dienstVanRegel(raw),
       }).select('id').single()
-      if (error || !l) continue
+      if (error || !l) { geweigerd.push(`artikel “${omschrijving}”`); continue }
       const kostprijs = num(raw.kostprijs_excl)
       let costId: string | null = null
       // Een kostprijs of leverancier bij de lijn → één kostrecord aan die lijn.
@@ -116,7 +117,11 @@ async function slaLijnenOp(admin: Admin, ref: FactuurRef, lijnen: unknown, actor
       await logKost(admin, { ref, line_id: l.id as string, cost_id: costId, actie: 'lijn_toevoegen', nieuw: { omschrijving, classificatie, prijs_excl: prijs, kostprijs_excl: kostprijs }, effect_winst: kostprijs !== null ? -kostprijs : null, actor_user_id: actor.id, actor_email: actor.email ?? null, reden: 'bij het opmaken van de factuur' })
     } catch { /* best-effort */ }
   }
+  return geweigerd
 }
+
+/** Een mislukte factuur terugdraaien lukte ook niet: dan staat ze er wel, zonder haar regels of haar maand. */
+const HALF = 'Deze factuur staat in Facturen, maar is niet volledig bewaard. Verwijder ze daar en sla opnieuw op.'
 
 /** De sleutel van één opslagactie in het scherm, of null als er geen geldige meekwam. */
 const aanmaakSleutelVan = (v: unknown): string | null => (typeof v === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(v) ? `aanmaak:${v}` : null)
@@ -348,10 +353,18 @@ async function postHandler(req: NextRequest) {
         if (!aanmaakSleutel) return null
         const { data, error } = await admin.from('invoices').select('id, invoice_date, status').eq('voorstel_sleutel', aanmaakSleutel).maybeSingle()
         stopBijLeesfout({ error })
-        return data ? NextResponse.json({ id: data.id, invoice_date: data.invoice_date, status: data.status, al_opgeslagen: true }) : null
+        return data ? { id: data.id as string, invoice_date: data.invoice_date, status: data.status, al_opgeslagen: true } : null
       }
       const al = await alFactuur()
-      if (al) return al
+      if (al) {
+        // Een vorige poging die half bleef steken (draaiTerug) is niet "al opgeslagen".
+        const heel = await Promise.all([
+          admin.from('invoice_lines').select('id').eq('invoice_id', al.id).limit(1),
+          ...(b.recurring_maand ? [admin.from('recurring_invoice_months').select('id').eq('invoice_id', al.id).limit(1)] : []),
+        ])
+        stopBijLeesfout(...heel)
+        return heel.every((r) => r.data?.length) ? NextResponse.json(al) : NextResponse.json({ error: HALF }, { status: 409 })
+      }
       // Eén moment van een terugkerende facturatie met eigen artikelen: wordt
       // een eigen item, gekoppeld aan die maand. Nooit twee keer.
       const recMaand = b.recurring_maand && typeof b.recurring_maand === 'object' ? b.recurring_maand as { recurring_id?: string; maand?: string } : null
@@ -399,8 +412,12 @@ async function postHandler(req: NextRequest) {
       }) } catch (e) {
         // Unieke sleutel al gebruikt = dezelfde opslagactie liep al: dat verzoek bewaart de regels, dit geeft enkel het item terug.
         const net = /duplicate key|unique/i.test(e instanceof Error ? e.message : '') ? await alFactuur() : null
-        if (net) return net
+        if (net) return NextResponse.json(net)
         throw e
+      }
+      const draaiTerug = async () => {
+        const { error } = await admin.from('invoices').delete().eq('id', id)
+        if (error) throw new Error(HALF, { cause: error })
       }
       const { error: le } = await admin.from('invoice_lines').insert(regels.map((r) => ({
         invoice_id: id, volgnr: r.volgnr, omschrijving: r.omschrijving, artikel: r.artikel, aantal: r.aantal, eenheid: r.eenheid,
@@ -408,7 +425,7 @@ async function postHandler(req: NextRequest) {
         service_slug: r.dienst ?? null,
       })))
       // Geen half opgeslagen factuur achterlaten: zonder regels → terugdraaien en een duidelijke fout.
-      if (le) { await admin.from('invoices').delete().eq('id', id); throw new Error(`De factuurregels konden niet bewaard worden (${le.message}). Er is niets opgeslagen.`) }
+      if (le) { await draaiTerug(); throw new Error(`De factuurregels konden niet bewaard worden (${le.message}). Er is niets opgeslagen.`) }
       let warning: string | null = null
       if (recMaand) {
         // De maand wijst voortaan naar dit item (de planner toont dan enkel het item);
@@ -419,7 +436,7 @@ async function postHandler(req: NextRequest) {
           .is('invoice_id', null).not('status', 'in', '(verstuurd,gefactureerd,betaald)').select('id')
         const { error: ie } = ue || vrij?.length ? { error: ue } : await admin.from('recurring_invoice_months').insert({ recurring_id: recMaand.recurring_id, month: recMaand.maand, ...maandRij })
         if (ie) {
-          await admin.from('invoices').delete().eq('id', id)
+          await draaiTerug()
           if (ie.code === '23505') return NextResponse.json({ error: 'Deze maand is intussen al gefactureerd of heeft al een eigen item. Open ze opnieuw.' }, { status: 409 })
           throw new Error(ie.message)
         }
@@ -481,15 +498,16 @@ async function postHandler(req: NextRequest) {
         if (net) return net
         throw e
       }
-      await slaLijnenOp(admin, { recurring_id: id, maand: start }, b.lines, actor)
+      const nietGelukt = await slaLijnenOp(admin, { recurring_id: id, maand: start }, b.lines, actor)
       // Een interne notitie hoort bij een maand: ze staat bij de eerste.
       const notitie = typeof b.note === 'string' ? b.note.trim().slice(0, 4000) : ''
       const { error: nf } = notitie ? await admin.from('recurring_invoice_months').upsert({ recurring_id: id, month: start, status: 'te_versturen', note: notitie }, { onConflict: 'recurring_id,month' }) : { error: null }
+      if (nf) nietGelukt.push('interne notitie')
       try {
         revalidatePath('/admin/invoices'); revalidatePath('/admin/revenue/omzet'); revalidatePath('/admin/revenue')
         if (b.client_id) revalidatePath(`/admin/clients/${b.client_id}`)
       } catch { }
-      return NextResponse.json({ id, revenue_id: revenueId, warning: nf ? 'interne notitie' : null })
+      return NextResponse.json({ id, revenue_id: revenueId, warning: nietGelukt.join(', ') || null })
     }
 
     // Status zetten (werkt voor beide types; recurring per maand)

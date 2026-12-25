@@ -1,7 +1,7 @@
 import { metFactuurTaken } from '@/lib/facturatie/factuur-taken-server'
 import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
-import { safeMessage } from '@/lib/api-error'
+import { looksInternal, safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { laadMomenten } from '@/lib/facturatie/planner'
@@ -9,6 +9,7 @@ import { vandaagBrussel, isDatum, ontleedSleutel, plusDagen, ymVan } from '@/lib
 import { zetMaandStatus, ANNULERING_OPMERKING, verwijderMaand, stopVanaf } from '@/lib/facturatie/recurring'
 import { verwijderFactuur } from '@/lib/facturen/verwijder'
 import { magIk } from '@/lib/instellingen/laden'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { billingDateFor, inclFromExcl, normalizeInvoiceStatus, termijnOfStandaard } from '@/lib/invoices'
 import { kostenPerFactuur, rijSleutel } from '@/lib/facturen/kosten-data'
 import { leesGetal } from '@/lib/getal'
@@ -150,20 +151,27 @@ async function postHandler(req: NextRequest) {
       }
       let verwijderdeItems = 0
       if (toekomst && reeks) {
-        await stopVanaf(admin, reeks.recurring_id, reeks.maand, wieAct)
+        try { await stopVanaf(admin, reeks.recurring_id, reeks.maand, wieAct) } catch (e) {
+          if (sleutel.bron !== 'invoice') throw e
+          // De factuur zelf is al weg: dit item opnieuw verwijderen kan niet meer.
+          throw new Error('De factuur is verwijderd, maar de reeks loopt nog. Verwijder ook de volgende maand, met de toekomstige herhalingen.', { cause: e })
+        }
         // Latere maanden met een eigen, nog niet gefactureerd item: die items gaan mee.
         const { data: later, error: laterFout } = await admin.from('recurring_invoice_months').select('invoice_id, month').eq('recurring_id', reeks.recurring_id).gt('month', reeks.maand).not('invoice_id', 'is', null)
-        if (laterFout) waarschuwingen.push('Nakijken of er latere facturen van deze reeks zijn, lukte niet. Kijk in Te factureren of er nog een staat.')
+        if (laterFout) waarschuwingen.push('Nakijken of er latere facturen van deze reeks zijn, lukte niet. Staat er nog een in Te factureren, verwijder ze dan apart.')
         for (const l of (later ?? []) as { invoice_id: string; month: string }[]) {
           const { data: inv, error: invFout } = await admin.from('invoices').select('status').eq('id', l.invoice_id).maybeSingle()
-          if (invFout) { waarschuwingen.push(`De factuur van ${l.month} blijft staan: ze lezen lukte niet. Probeer opnieuw.`); continue }
+          if (invFout) { waarschuwingen.push(`De factuur van ${l.month} blijft staan: nakijken of ze al gefactureerd is, lukte niet. Verwijder ze apart.`); continue }
           if (!inv || ['verstuurd', 'gefactureerd', 'betaald'].includes(String(inv.status))) continue
           // Een factuur waar andere in samengevoegd zijn, blijft staan tot ze terug apart staan.
           const { count: samen, error: samenFout } = await admin.from('invoices').select('id', { count: 'exact', head: true }).eq('gebundeld_in', l.invoice_id)
           if (samenFout) { waarschuwingen.push(`De factuur van ${l.month} blijft staan: nakijken of er andere facturen in zitten, lukte niet. Probeer opnieuw.`); continue }
           if (samen) { waarschuwingen.push(`De factuur van ${l.month} blijft staan: er zitten andere facturen in. Zet ze eerst terug apart.`); continue }
           try { await verwijderFactuur(admin, l.invoice_id, { userId: actor.id, email: actor.email ?? null }, meta); verwijderdeItems++ }
-          catch (e) { waarschuwingen.push(`De factuur van ${l.month} blijft staan. ${safeMessage(e)}`) }
+          catch (e) {
+            console.error('[planner:verwijder]', e)
+            waarschuwingen.push(`De factuur van ${l.month} blijft staan${e instanceof Error && !looksInternal(e.message) ? `. ${e.message}` : ': verwijderen lukte niet. Verwijder ze apart.'}`)
+          }
         }
       }
       klaar(); return NextResponse.json({ ok: true, waarschuwingen, verwijderdeItems })
@@ -313,22 +321,24 @@ async function postHandler(req: NextRequest) {
           (async () => {
             if (!rij?.invoice_id) return
             // De vervaldatum schuift mee: factuurdatum + de betaaltermijn van die factuur.
-            const { data: f } = await admin.from('invoices').select('payment_term_days').eq('id', rij.invoice_id).maybeSingle()
-            if (f) await admin.from('invoices').update({ invoice_date: b.datum, invoice_month: ymVan(b.datum!), due_date: plusDagen(b.datum!, termijnOfStandaard(f.payment_term_days)) }).eq('id', rij.invoice_id)
+            const { data: f, error: leesFout } = await admin.from('invoices').select('payment_term_days').eq('id', rij.invoice_id).maybeSingle()
+            stopBijLeesfout({ error: leesFout })
+            if (!f) return
+            const { error: fe } = await admin.from('invoices').update({ invoice_date: b.datum, invoice_month: ymVan(b.datum!), due_date: plusDagen(b.datum!, termijnOfStandaard(f.payment_term_days)) }).eq('id', rij.invoice_id)
+            if (fe) throw new Error(fe.message)
           })(),
           audit(`Factuurdatum maand ${sleutel.maand} verplaatst ${huidigeDatum} → ${b.datum}`, { van: huidigeDatum, naar: b.datum }),
         ])
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
       }
       if (b.actie === 'heropen') {
-        await zetMaandStatus(admin, rec.id, sleutel.maand, 'te_versturen', { id: actor.id, email: actor.email ?? null })
         // Bij het factureren werden bedrag en datum van dat moment bewaard. Is dat gewoon het bedrag en de dag van de
         // reeks, dan volgt de maand die weer; een eigen bedrag of een verzette datum blijft staan.
         const bewaard = {
           ...(heeftEigenBedrag(rij, rec) ? {} : { amount_excl: null, vat_pct: null, amount_incl: null }),
           ...(rij?.billing_date && String(rij.billing_date).slice(0, 10) === billingDateFor(sleutel.maand, rec.invoice_day) ? { billing_date: null } : {}),
         }
-        try { await admin.from('recurring_invoice_months').update({ ...bewaard, cancelled_at: null, cancelled_by_email: null, sent_at: null, sent_by_email: null }).eq('recurring_id', rec.id).eq('month', sleutel.maand) } catch { /* kolommen kunnen ontbreken */ }
+        await zetMaandStatus(admin, rec.id, sleutel.maand, 'te_versturen', { id: actor.id, email: actor.email ?? null }, { ...bewaard, sent_at: null, sent_by_email: null })
         await audit(`Maand ${sleutel.maand} teruggezet naar te factureren`)
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
       }

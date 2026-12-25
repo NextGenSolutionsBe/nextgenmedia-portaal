@@ -5,6 +5,7 @@ import type { CostEntry } from '@/lib/finance'
 import { leesFiscaal, bewaarInstellingen } from '@/lib/fiscaal/server'
 import { boekjaren, leesInstellingen, aanslagjaarVan, vennootschapsbijdrageDag, vennootschapsbijdrageVrijAangevraagd, BV_OPRICHTING, type Boekjaar, type Instellingen } from '@/lib/fiscaal/model'
 import { leesActorNamen } from '@/lib/actor-namen'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { paramsVoor } from './belgie'
 import { leesPlan, bewaarbaar, type MaandBasis, type PlanInstellingen, type Vbijdrage } from './model'
 import { laadVennotenData } from '@/lib/vennoot-uitgaven-server'
@@ -285,12 +286,15 @@ export async function bewaarHandFactuur(id: string | null, ruw: unknown, door: {
   const nr = r.waarde.factuurnummer
   // ilike zonder jokers: exact hetzelfde nummer, hoofdletters maken niet uit.
   const exact = nr.replace(/[\\%_]/g, (t) => `\\${t}`)
-  const [{ data: peppol }, { data: inv }, { data: maand }, { data: zelf }] = await Promise.all([
+  const gelezen = await Promise.all([
     admin.from('factuur_peppol').select('invoice_id, recurring_id, maand, verstuurd_op').eq('status', 'verstuurd'),
     admin.from('invoices').select('id, sent_at, status').ilike('extern_factuurnummer', exact),
     admin.from('recurring_invoice_months').select('recurring_id, month, sent_at, status').ilike('extern_factuurnummer', exact).is('verwijderd_op', null),
     admin.from('financiele_planning_facturen').select('id').ilike('factuurnummer', exact).is('verwijderd_op', null),
   ])
+  // Niet kunnen nakijken is niet "nog niet in de app": dan zou de factuur twee keer meetellen.
+  stopBijLeesfout(...gelezen)
+  const [{ data: peppol }, { data: inv }, { data: maand }, { data: zelf }] = gelezen
   if ((zelf ?? []).some((z) => z.id !== id)) throw new Error(`${nr} staat al in de lijst.`)
   const pRijen = (peppol ?? []) as { invoice_id: string | null; recurring_id: string | null; maand: string | null; verstuurd_op: string | null }[]
   const start = pRijen.map((x) => x.verstuurd_op).filter((v): v is string => !!v).sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null

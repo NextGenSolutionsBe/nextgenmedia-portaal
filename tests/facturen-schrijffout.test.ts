@@ -1,0 +1,180 @@
+/**
+ * Facturen als de databank één vraag weigert: wat niet lukte heet nooit gelukt, wat in stappen gaat kan opnieuw of zegt wat
+ * er nog staat, en een instelling die niet te lezen is wordt nooit stil een andere.
+ * Draaien: npx tsx --test tests/facturen-schrijffout.test.ts
+ */
+import { nepDatabank, type Rij } from './hulp-nepdatabank'
+import { metKolommen, roep, type Db } from './hulp-factuurroutes'
+import { nepBank } from './hulp-nepbank'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { nieuweRegel } from '../lib/facturen/regels'
+import { reeksLijnen } from '../lib/facturatie/reeks'
+/* eslint-disable @typescript-eslint/no-require-imports */
+const { volgendNummer } = require('../lib/facturatie/factuurnummer-server') as typeof import('../lib/facturatie/factuurnummer-server')
+const { laadMomenten } = require('../lib/facturatie/planner') as typeof import('../lib/facturatie/planner')
+/* eslint-enable @typescript-eslint/no-require-imports */
+
+const R = '22222222-2222-4222-8222-222222222222', K = '33333333-3333-4333-8333-333333333333'
+const F = '11111111-1111-4111-8111-111111111111', G = '44444444-4444-4444-8444-444444444444', H = '55555555-5555-4555-8555-555555555555'
+const SLEUTEL = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', MAAND = 'recurring_invoice_months'
+const factuur = (id: string): Rij => ({ id, client_id: K, contract_id: null, status: 'te_versturen', description: 'Hosting', amount_excl: 65, amount_incl: 78.65, vat_pct: 21, invoice_date: '2026-12-31', due_date: '2027-01-30', payment_term_days: 30, gebundeld_in: null })
+const maand = (month: string, d: Rij = {}): Rij => ({ id: `m-${month}`, recurring_id: R, month, status: 'te_versturen', invoice_id: null, ...d })
+const wereld = (o: Record<string, Rij[]> = {}): Db => metKolommen(nepDatabank({
+  invoices: [], invoice_lines: [], invoice_costs: [], [MAAND]: [], clients: [{ id: K, company_name: 'Proefklant' }],
+  recurring_invoices: [{ id: R, client_id: K, contract_id: null, description: 'Hosting', amount_excl: 65, vat_pct: 21, amount_incl: 78.65, start_month: '2026-11', end_month: null, invoice_day: 'prev_last', active: true, revenue_id: null }],
+  ...o,
+}))
+/** De databank weigert één soort vraag op één tabel, eventueel pas vanaf een moment. */
+const weiger = (db: Db, tabel: string, soort: string, vanaf = () => true) => { db.fout = (t, s) => (t === tabel && s === soort && vanaf() ? 'canceling statement due to statement timeout' : undefined) }
+const planner = (db: Db, body: Rij) => roep(db, '/planner', 'POST', { body })
+const facturen = (db: Db) => db.tabellen.invoices.map((f) => f.id)
+
+test('de factuur van een maand van een reeks verwijderen: lukt een stap niet, dan is er niets weg en kan het opnieuw', async () => {
+  const nieuw = () => wereld({ invoices: [factuur(F)], [MAAND]: [maand('2027-01', { invoice_id: F })] })
+  const weg = (db: Db) => planner(db, { actie: 'verwijder', id: `inv:${F}` })
+  // De maand blijft anders bij Te factureren opduiken: dan gaat de factuur ook niet weg.
+  let db = nieuw()
+  weiger(db, MAAND, 'update')
+  const r = await weg(db)
+  assert.equal(r.status, 400); assert.match(r.body.error, /Er is niets verwijderd/)
+  assert.deepEqual([facturen(db), db.schrijf], [[F], []])
+  // Gaat de factuur zelf niet weg, dan weet de maand nog bij welke factuur ze hoort.
+  db = nieuw()
+  weiger(db, 'invoices', 'delete')
+  assert.equal((await weg(db)).status, 400)
+  assert.deepEqual([facturen(db), db.tabellen[MAAND][0].invoice_id], [[F], F])
+  db.fout = null
+  assert.equal((await weg(db)).status, 200)
+  const [m] = db.tabellen[MAAND]
+  assert.deepEqual([facturen(db), m.status, !!m.verwijderd_op, m.invoice_id], [[], 'geannuleerd', true, null])
+  // Een databank zonder die kolom: verwijderen gaat zoals altijd.
+  db = nieuw()
+  db.fout = (t, s) => (t === MAAND && s === 'update' ? "Could not find the 'verwijderd_op' column of 'recurring_invoice_months' in the schema cache" : undefined)
+  assert.equal((await weg(db)).status, 200)
+  assert.deepEqual(facturen(db), [])
+})
+
+test('een factuur met de toekomstige herhalingen verwijderen: wat blijft staan of blijft lopen, staat in het antwoord', async () => {
+  const nieuw = () => wereld({ invoices: [factuur(F), factuur(G), factuur(H)], [MAAND]: [maand('2027-01', { invoice_id: F }), maand('2027-02', { invoice_id: G }), maand('2027-03', { invoice_id: H })] })
+  const weg = (db: Db) => planner(db, { actie: 'verwijder', id: `inv:${F}`, bereik: 'toekomst' })
+  const gestopt = (db: Db) => db.schrijf.includes('recurring_invoices.update')
+  // De factuur is weg, maar de reeks stoppen lukt niet.
+  let db = nieuw()
+  weiger(db, 'recurring_invoices', 'update')
+  let r = await weg(db)
+  assert.equal(r.status, 400); assert.match(r.body.error, /De factuur is verwijderd, maar de reeks loopt nog/)
+  assert.deepEqual([facturen(db), db.tabellen.recurring_invoices[0].end_month], [[G, H], null])
+  // Niet weten of er latere facturen zijn, is niet "er zijn er geen".
+  db = nieuw()
+  weiger(db, MAAND, 'select', () => gestopt(db))
+  r = await weg(db)
+  assert.deepEqual([r.status, r.body.waarschuwingen.length, facturen(db)], [200, 1, [G, H]])
+  assert.match(r.body.waarschuwingen[0], /latere facturen van deze reeks/)
+  db = nieuw()
+  weiger(db, 'invoices', 'select', () => gestopt(db))
+  r = await weg(db)
+  assert.deepEqual([r.status, r.body.waarschuwingen.map((w: string) => w.split(':')[0]), facturen(db)], [200, ['De factuur van 2027-02 blijft staan', 'De factuur van 2027-03 blijft staan'], [G, H]])
+  // Eén factuur die niet weg wil, houdt de volgende niet tegen.
+  db = nieuw()
+  let keer = 0
+  weiger(db, 'invoices', 'delete', () => gestopt(db) && ++keer === 1)
+  r = await weg(db)
+  assert.deepEqual([r.status, r.body.verwijderdeItems, r.body.waarschuwingen, facturen(db)], [200, 1, ['De factuur van 2027-02 blijft staan: verwijderen lukte niet. Verwijder ze apart.'], [G]])
+  // Lukt alles, dan is alles weg en is er niets te melden.
+  db = nieuw()
+  r = await weg(db)
+  assert.deepEqual([r.status, r.body.verwijderdeItems, r.body.waarschuwingen, facturen(db), db.tabellen.recurring_invoices[0].end_month], [200, 2, [], [], '2026-12'])
+})
+
+test('een maand als gefactureerd markeren of terugzetten is één schrijfactie: alles of niets', async () => {
+  const snede = { status: 'verstuurd', amount_excl: 65, vat_pct: 21, amount_incl: 78.65, billing_date: '2026-11-30', sent_at: '2026-11-30T10:00:00Z', sent_by_email: 'jan' }
+  const id = `rec:${R}:2026-12`, maandVelden = (db: Db) => { const m = db.tabellen[MAAND][0]; return [m.status, m.amount_excl, m.vat_pct, m.amount_incl, m.billing_date, m.sent_at] }
+  // Terug naar te factureren: het bedrag van toen gaat mee weg, anders volgt de maand de reeks niet meer.
+  let db = wereld({ [MAAND]: [maand('2026-12', snede)] })
+  weiger(db, MAAND, 'update')
+  assert.equal((await planner(db, { actie: 'heropen', id })).status, 200)
+  assert.deepEqual([maandVelden(db), db.schrijf], [['te_versturen', null, null, null, null, null], [`${MAAND}.upsert`]])
+  db = wereld({ [MAAND]: [maand('2026-12', snede)] })
+  weiger(db, MAAND, 'upsert')
+  assert.equal((await planner(db, { actie: 'heropen', id })).status, 400)
+  assert.deepEqual(maandVelden(db), ['verstuurd', 65, 21, 78.65, '2026-11-30', '2026-11-30T10:00:00Z'])
+  // Gefactureerd: de verzenddatum (de datum op de factuur) staat er meteen bij, ook voor een maand zonder rij.
+  for (const [rijen, schrijf] of [[[maand('2026-12')], 'update'], [[], 'insert']] as const) {
+    db = wereld({ [MAAND]: [...rijen] })
+    weiger(db, MAAND, schrijf)
+    assert.equal((await planner(db, { actie: 'verstuurd', id })).status, 400, schrijf)
+    assert.deepEqual(db.tabellen[MAAND].map((m) => m.status), rijen.map((m) => m.status), schrijf)
+    db.fout = null; db.schrijf.length = 0
+    const r = await planner(db, { actie: 'verstuurd', id })
+    assert.deepEqual([r.status, r.body.waarschuwingen, db.schrijf.at(-1), db.tabellen[MAAND].length], [200, [], `${MAAND}.${schrijf}`, 1])
+    const v = maandVelden(db)
+    assert.deepEqual(v.slice(0, 5), ['verstuurd', 65, 21, 78.65, '2026-11-30']); assert.ok(Date.parse(String(v[5])) > Date.now() - 60_000)
+  }
+})
+
+test('een maand met een eigen factuur verzetten: gaat de factuur niet mee, dan is het niet gelukt', async () => {
+  for (const soort of ['select', 'update']) {
+    const db = wereld({ invoices: [factuur(F)], [MAAND]: [maand('2027-01', { invoice_id: F })] }), verzet = () => planner(db, { actie: 'verplaats', id: `rec:${R}:2027-01`, datum: '2027-01-15' })
+    weiger(db, 'invoices', soort)
+    const r = await verzet()
+    assert.equal(r.status, 400, soort); assert.ok(r.body.error)
+    db.fout = null
+    assert.equal((await verzet()).status, 200)
+    assert.deepEqual([db.tabellen.invoices[0].invoice_date, db.tabellen.invoices[0].due_date], ['2027-01-15', '2027-02-14'])
+  }
+})
+
+test('een interne kost die bewaard is, heet niet mislukt omdat de winst daarna niet te lezen is', async () => {
+  const db = wereld({ invoices: [factuur(F)] })
+  db.fout = (_t, s) => (s === 'select' && db.schrijf.includes('invoice_costs.insert') ? 'canceling statement due to statement timeout' : undefined)
+  const r = await roep(db, '/kosten', 'POST', { body: { action: 'kost_toevoegen', invoice_id: F, omschrijving: 'Vormgeving', kostprijs_excl: 40 } })
+  assert.deepEqual([r.status, r.body.ok, r.body.berekend, db.tabellen.invoice_costs.map((k) => k.kostprijs_excl)], [200, true, null, [40]])
+})
+
+test('een nieuwe reeks waarvan de databank één artikel weigert: de melding noemt dat artikel', async () => {
+  const db = wereld({ recurring_invoices: [] }), regel = (artikel: string, prijs_excl: number) => nieuweRegel({ artikel, omschrijving: artikel, aantal: 1, prijs_excl }, 21)
+  let keer = 0
+  weiger(db, 'invoice_lines', 'insert', () => ++keer === 2)
+  const r = await roep(db, '', 'POST', { body: { action: 'recurring', aanmaak_sleutel: SLEUTEL, client_id: K, start_month: '2027-01', end_month: null, description: 'Beheer', amount_excl: 300, vat_pct: 21, invoice_day: 'prev_last', lines: reeksLijnen([regel('Beheer', 100), regel('Advertenties', 200)]) } })
+  assert.deepEqual([r.status, r.body.warning, db.tabellen.invoice_lines.map((l) => l.artikel)], [200, 'artikel “Advertenties”', ['Beheer']])
+})
+
+test('een factuur die half bewaard bleef, heet nooit al opgeslagen', async () => {
+  const maak = (db: Db, d: Rij) => roep(db, '', 'POST', { body: { action: 'aanmaken', aanmaak_sleutel: SLEUTEL, client_id: K, description: 'Hosting', invoice_date: '2026-12-31', payment_term_days: 30, periode: '2026-12', regels: [{ volgnr: 1, artikel: 'Hosting', omschrijving: 'Hosting', aantal: 1, prijs_excl: 65, btw_pct: 21, korting_pct: 0 }], ...d } })
+  for (const [tabel, d] of [['invoice_lines', {}], [MAAND, { recurring_maand: { recurring_id: R, maand: '2027-01' } }]] as const) {
+    // Haar regels (of haar maand) geweigerd, en terugdraaien lukt ook niet.
+    let db = wereld()
+    db.fout = (t, s) => ((t === tabel && s === 'insert') || (t === 'invoices' && s === 'delete') ? 'canceling statement due to statement timeout' : undefined)
+    const eerste = await maak(db, d)
+    assert.equal(eerste.status, 400, tabel); assert.match(eerste.body.error, /niet volledig bewaard/)
+    db.fout = null
+    const opnieuw = await maak(db, d)
+    assert.deepEqual([opnieuw.status, opnieuw.body.al_opgeslagen, db.tabellen.invoices.length], [409, undefined, 1], tabel); assert.match(opnieuw.body.error, /niet volledig bewaard/)
+    // Lukt terugdraaien wel, dan staat er niets en gaat de volgende poging gewoon door. Daarna is ze echt opgeslagen.
+    db = wereld()
+    weiger(db, tabel, 'insert')
+    assert.equal((await maak(db, d)).status, 400); assert.deepEqual(facturen(db), [])
+    db.fout = null
+    const goed = await maak(db, d), nogEens = await maak(db, d)
+    assert.deepEqual([goed.status, nogEens.status, nogEens.body.al_opgeslagen, nogEens.body.id, facturen(db)], [200, 200, true, goed.body.id, [goed.body.id]], tabel)
+    // Niet kunnen nakijken of ze volledig is, is een fout en geen "al opgeslagen".
+    weiger(db, tabel, 'select')
+    assert.equal((await maak(db, d)).status, 400, tabel)
+  }
+})
+
+test('het startnummer niet kunnen lezen: geen voorstel, en zeker geen nummer uit een andere reeks', async () => {
+  const jaar = new Date().getFullYear() + 1, bank = (fouten = {}) => nepBank({ app_settings: [{ key: 'facturatie', value: { factuurnummer_vanaf: `${jaar}-0017` } }] }, fouten) as never
+  assert.deepEqual(await volgendNummer(bank()), { nummer: `${jaar}-0017`, laatste: null })
+  await assert.rejects(volgendNummer(bank({ app_settings: { message: 'canceling statement due to statement timeout' } })))
+})
+
+test('de taken Factuur sturen: is niet te lezen wie ze verstuurt, dan verhuizen ze niet naar iemand anders', async () => {
+  const lees = (streng: boolean, fouten = {}) => laadMomenten(nepBank({ app_settings: [{ key: 'facturatie', value: { verantwoordelijke_naam: 'Jan Voorbeeld' } }] }, fouten) as never, '2026-12-01', '2027-01-31', '2026-12-25', { streng })
+  const stuk = { app_settings: { message: 'canceling statement due to statement timeout' } }
+  assert.equal((await lees(true)).verantwoordelijke, 'Jan Voorbeeld')
+  await assert.rejects(lees(true, stuk))
+  // Op het scherm blijft de lijst gewoon staan.
+  assert.deepEqual((await lees(false, stuk)).momenten, [])
+})

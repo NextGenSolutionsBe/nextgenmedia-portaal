@@ -86,6 +86,19 @@ for (const [wat, a] of ONBEKEND) {
   })
 }
 
+test('Recommand nam ze aan, maar dat bewaren lukt niet: dat staat er, en na drie minuten maakt dezelfde verzending het af', async () => {
+  const db = wereld()
+  db.fout = (t, s) => (t === 'factuur_peppol' && s === 'update' ? 'canceling statement due to statement timeout' : undefined)
+  const u = await stuur(db, GELUKT)
+  // Als verstuurd terugkomen terwijl ze op bezig bleef staan: dan kwam er geen bevestiging, en kon ze ook nog als pdf naar Clearfacts.
+  assert.ok(!u.ok && u.status === 500 && /Recommand nam de factuur aan.*Probeer het over 3 minuten opnieuw/.test(u.fout), JSON.stringify(u))
+  assert.deepEqual(stand(db), [[NR, 'bezig']])
+  db.fout = null
+  later(db)
+  assert.equal((await stuur(db, GELUKT)).ok, true)
+  assert.deepEqual([stand(db), sleutels.length, sleutels[0] === sleutels[1]], [[[NR, 'verstuurd']], 2, true])
+})
+
 test('een echte weigering is mislukt: verbeteren en meteen opnieuw versturen kan', async () => {
   for (const status of [400, 401, 403, 404, 422, 429]) {
     const db = wereld()

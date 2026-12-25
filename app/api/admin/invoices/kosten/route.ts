@@ -223,7 +223,8 @@ export async function POST(req: NextRequest) {
     }
 
     // Effect op winst en vesting: verschil vóór/na, in euro (negatief = minder winst).
-    const na = await laadFactuurMetKosten(admin, ref)
+    // Bewaard is bewaard: lukt dit lezen niet, dan is het toevoegen niet mislukt (anders kwam de kost er twee keer op).
+    const na = await laadFactuurMetKosten(admin, ref).catch(() => null)
     if (ref.recurring_id && actie.startsWith('lijn_') && na && na.berekend.lijnenTotaal !== null && Math.abs(na.berekend.lijnenTotaal - na.kop.omzet_excl) > 0.005) {
       waarschuwing ??= 'De artikelen van deze reeks tellen niet op tot haar bedrag. Zet in Reeks bewerken hetzelfde bedrag, anders komen ze niet op de facturen.'
     }
