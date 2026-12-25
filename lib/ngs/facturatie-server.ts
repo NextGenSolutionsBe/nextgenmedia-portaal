@@ -87,23 +87,35 @@ export async function maakWorkflowFactuur(admin: Admin, workflowId: string, door
   const { data } = await admin.from('ngs_workflows').select('id, deal_id, project_id, naam, oplossing, prijs, factuur_id').eq('id', workflowId).maybeSingle()
   const w = data as { id: string; deal_id: string | null; project_id: string | null; naam: string; oplossing: string | null; prijs: number | null; factuur_id: string | null } | null
   if (!w || w.factuur_id || !(Number(w.prijs) > 0)) return null
-  const [{ data: p }, { data: dl }] = await Promise.all([
-    w.project_id ? admin.from('ngs_projecten').select('client_id').eq('id', w.project_id).maybeSingle() : Promise.resolve({ data: null }),
-    w.deal_id ? admin.from('ngs_deals').select('id, client_id, audit_factuur_id').eq('id', w.deal_id).maybeSingle() : Promise.resolve({ data: null }),
+  const [{ data: p, error: pf }, { data: dl, error: df }] = await Promise.all([
+    w.project_id ? admin.from('ngs_projecten').select('client_id').eq('id', w.project_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    w.deal_id ? admin.from('ngs_deals').select('id, client_id, audit_factuur_id, audit_prijs').eq('id', w.deal_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
   ])
-  const deal = dl as { id: string; client_id: string | null; audit_factuur_id: string | null } | null
+  // Zonder deze gegevens zou de audit niet verrekend worden: dan liever nog geen factuur.
+  if (pf || df) throw new Error((pf ?? df)!.message)
+  const deal = dl as { id: string; client_id: string | null; audit_factuur_id: string | null; audit_prijs: number | null } | null
   const clientId = (p as { client_id: string | null } | null)?.client_id ?? deal?.client_id ?? null
   if (!clientId) return null
 
   // Verrekening: enkel als de audit gefactureerd is (niet geannuleerd) en nog geen andere workflow ze verrekende.
+  // Op haar factuur kan meer staan (kilometers, een andere factuur erbij): nooit meer dan de prijs van de audit.
   let auditBedrag = 0
   if (deal?.audit_factuur_id) {
-    const [{ data: af }, { data: al }] = await Promise.all([
-      admin.from('invoices').select('amount_excl, status, gebundeld_in').eq('id', deal.audit_factuur_id).maybeSingle(),
+    type Factuur = { amount_excl: number | null; status: string; cancelled_at: string | null; gebundeld_in: string | null }
+    const lees = (id: string) => admin.from('invoices').select('amount_excl, status, cancelled_at, gebundeld_in').eq('id', id).maybeSingle()
+    const [af, al] = await Promise.all([
+      lees(deal.audit_factuur_id),
       admin.from('ngs_workflows').select('id').eq('deal_id', deal.id).gt('verrekend_bedrag', 0).neq('id', w.id).limit(1),
     ])
-    const a = af as { amount_excl: number | null; status: string; gebundeld_in: string | null } | null
-    if (a && factuurBestaat(a) && !(al ?? []).length) auditBedrag = Number(a.amount_excl ?? 0)
+    const a = af.data as Factuur | null
+    // Samengevoegd met een andere factuur: dan telt of die nog bestaat.
+    const h = a?.gebundeld_in ? await lees(a.gebundeld_in) : af
+    const fout = af.error ?? al.error ?? h.error
+    if (fout) throw new Error(fout.message)
+    if (a && h.data && factuurBestaat(h.data as Factuur) && !(al.data ?? []).length) {
+      const bedrag = Number(a.amount_excl ?? 0)
+      auditBedrag = Number(deal.audit_prijs) > 0 ? Math.min(bedrag, Number(deal.audit_prijs)) : bedrag
+    }
   }
   const v = verrekening(auditBedrag, Number(w.prijs))
   const regels = workflowRegels(w.naam, w.oplossing, Number(w.prijs), v.verrekend)

@@ -25,9 +25,15 @@ export const heeftAiSoftware = (d: readonly string[] | null | undefined) => (d ?
 // ── Klantapp: de uren per maand ─────────────────────────────────────────────
 
 export type KlantUurProject = { id: string; titel: string; uurtarief: number | null }
-export type KlantUurRegel = { kaart_id: string; datum: string; minuten: number; wie: string; notitie: string | null; start_op: string | null }
-/** Het maanditem van een project: gefactureerd of nog niet. */
-export type KlantUurFactuur = { kaart_id: string; maand: string; gefactureerd: boolean }
+export type KlantUurRegel = {
+  kaart_id: string; datum: string; minuten: number; wie: string; notitie: string | null; start_op: string | null
+  /** De maand van de factuur waar dit uur op staat of komt, als dat niet de maand van de dag zelf is. */
+  maand?: string
+  /** Staat het op een factuur die al bij de klant is? Dan telt het bedrag van die factuur. */
+  gefactureerd?: boolean
+}
+/** Het maanditem van een project: gefactureerd of nog niet, en wat er dan op de factuur staat (het bedrag van de uren en de prijs per uur). */
+export type KlantUurFactuur = { kaart_id: string; maand: string; gefactureerd: boolean; bedrag?: number; perUur?: number | null }
 
 export type KlantMaandStand = 'loopt' | 'te_factureren' | 'gefactureerd'
 export type KlantMaand = { maand: string; minuten: number; bedrag: number | null; stand: KlantMaandStand; factuurDatum: string }
@@ -36,7 +42,7 @@ export type KlantUren = {
   maanden: KlantMaand[]
   /** De gekozen maand, met de projecten en elke dag. */
   maand: KlantMaand
-  /** perUur = het afgesproken bedrag per uur van dat project. */
+  /** perUur = het bedrag per uur van dat project: op de factuur, of het afgesproken tarief zolang er geen is. */
   projecten: { id: string; titel: string; minuten: number; bedrag: number | null; perUur: number | null }[]
   dagen: KlantDag[]
 }
@@ -54,16 +60,17 @@ export function maandStand(maand: string, vandaag: string, metUren: string[], fa
 
 /**
  * Het overzicht voor de klant: per maand de uren en het bedrag (excl. btw), en van de
- * gekozen maand elke dag met wat we deden. Het bedrag rekent zoals de factuur: per
- * werkdag per persoon de uren (twee cijfers na de komma) maal het uurtarief. Een
- * project zonder uurtarief telt mee in de uren, niet in het bedrag.
+ * gekozen maand elke dag met wat we deden. Wat gefactureerd is, toont het bedrag van de
+ * factuur. De rest rekent zoals de factuur het zal doen: per werkdag per persoon de uren
+ * (twee cijfers na de komma) maal het uurtarief. Een project zonder uurtarief telt dan
+ * mee in de uren, niet in het bedrag.
  */
 export function klantUren(i: { projecten: KlantUurProject[]; uren: KlantUurRegel[]; facturen: KlantUurFactuur[]; maand?: string | null; vandaag: string }): KlantUren {
   const huidige = i.vandaag.slice(0, 7)
   const perId = new Map(i.projecten.map((p) => [p.id, p]))
   const uren = i.uren.filter((u) => u.minuten > 0 && perId.has(u.kaart_id))
   const perMaand = new Map<string, KlantUurRegel[]>()
-  for (const u of uren) perMaand.set(u.datum.slice(0, 7), [...(perMaand.get(u.datum.slice(0, 7)) ?? []), u])
+  for (const u of uren) { const m = u.maand ?? u.datum.slice(0, 7); perMaand.set(m, [...(perMaand.get(m) ?? []), u]) }
   if (!perMaand.has(huidige)) perMaand.set(huidige, [])
 
   const projectenVan = (maand: string) => {
@@ -71,10 +78,17 @@ export function klantUren(i: { projecten: KlantUurProject[]; uren: KlantUurRegel
     return i.projecten.map((p) => {
       const eigen = regels.filter((u) => u.kaart_id === p.id)
       const minuten = eigen.reduce((s, u) => s + u.minuten, 0)
-      const bedrag = p.uurtarief && p.uurtarief > 0
-        ? dagTotaal(dagRegels(eigen.map((u, n) => ({ id: String(n), datum: u.datum, minuten: u.minuten, wie: u.wie, start_op: u.start_op })), maand, p.uurtarief, p.titel)).bedrag
+      const nog = eigen.filter((u) => !u.gefactureerd)
+      const f = i.facturen.find((x) => x.kaart_id === p.id && x.maand === maand && x.bedrag !== undefined)
+      const teFactureren = nog.length && p.uurtarief && p.uurtarief > 0
+        ? dagTotaal(dagRegels(nog.map((u, n) => ({ id: String(n), datum: u.datum, minuten: u.minuten, wie: u.wie, start_op: u.start_op })), maand, p.uurtarief, p.titel)).bedrag
         : null
-      return { id: p.id, titel: p.titel, minuten, bedrag, perUur: p.uurtarief }
+      const prijzen = new Set([...(f ? [f.perUur ?? null] : []), ...(nog.length ? [p.uurtarief] : [])])
+      return {
+        id: p.id, titel: p.titel, minuten,
+        bedrag: f || teFactureren !== null ? rond2((f?.bedrag ?? 0) + (teFactureren ?? 0)) : null,
+        perUur: prijzen.size === 1 ? [...prijzen][0] : null,
+      }
     }).filter((p) => p.minuten > 0)
   }
   const maandVan = (maand: string): KlantMaand => {
@@ -88,7 +102,8 @@ export function klantUren(i: { projecten: KlantUurProject[]; uren: KlantUurRegel
     }
   }
 
-  const maanden = [...perMaand.keys()].filter((m) => m <= huidige).sort((a, b) => b.localeCompare(a)).slice(0, 24).map(maandVan)
+  // Een latere maand enkel als er uren naartoe gingen omdat de factuur van deze maand al weg is.
+  const maanden = [...perMaand.keys()].filter((m) => m <= huidige || perMaand.get(m)!.some((u) => u.maand)).sort((a, b) => b.localeCompare(a)).slice(0, 24).map(maandVan)
   const gekozen = i.maand && /^\d{4}-\d{2}$/.test(i.maand) && maanden.some((m) => m.maand === i.maand) ? i.maand : huidige
   const dagMap = new Map<string, KlantDag>()
   for (const u of [...(perMaand.get(gekozen) ?? [])].sort((a, b) => a.datum.localeCompare(b.datum) || (a.start_op ?? '').localeCompare(b.start_op ?? ''))) {

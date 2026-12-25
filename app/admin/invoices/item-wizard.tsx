@@ -81,6 +81,8 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
   const [kosten, setKosten] = useState<InterneKost[]>([])
   // Interne kost is een verplichte keuze bij een nieuw item: een kost met bedrag, of uitdrukkelijk geen.
   const [geenKost, setGeenKost] = useState(false)
+  /** Interne kost die al bij deze maand van de reeks staat: die gaat mee naar de factuur, dus niet nog eens invullen. */
+  const [maandKost, setMaandKost] = useState(0)
   const [mededeling, setMededeling] = useState('')
   const [notitie, setNotitie] = useState('')
   const [bijlagen, setBijlagen] = useState<File[]>([])
@@ -112,7 +114,9 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
           })
           setRegels(j.regels ?? []); samengevoegd.current = samengevoegdeRegels(j.regels ?? []); setMededeling(f.mededeling ?? ''); setNotitie(f.note ?? '')
         } else if (recurringMaand) {
-          const r = await fetch(`/api/admin/invoices/item?id=${encodeURIComponent(recurringMaand.momentId)}`, { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error)
+          const haal = async (pad: string) => { const r = await fetch(`/api/admin/invoices/${pad}`, { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j }
+          const [j, k] = await Promise.all([haal(`item?id=${encodeURIComponent(recurringMaand.momentId)}`), haal(`kosten?recurring_id=${recurringMaand.recurring_id}&maand=${recurringMaand.maand}`)])
+          setMaandKost(Number(k.berekend?.directeKosten) || 0)
           const d = j.detail
           if (d.klant) setKlant(d.klant)
           setBasis((b) => ({ ...b, datum: d.datum, contract_id: j.contract_id ?? '', titel: d.titel ?? '', type: 'terugkerend', termijn: String(d.betaaltermijn ?? i.betalingstermijn_dagen) }))
@@ -160,7 +164,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
     if (i === 2 && !bewerken) {
       const echte = kosten.filter((k) => k.omschrijving.trim())
       if (echte.some((k) => !((k.bedrag ?? 0) > 0))) return 'Vul het bedrag in van elke interne kost.'
-      if (!geenKost && echte.length === 0) return 'Interne kost: vul in wat deze factuur ons kost, of kies Geen interne kost.'
+      if (!geenKost && echte.length === 0 && !maandKost) return 'Interne kost: vul in wat deze factuur ons kost, of kies Geen interne kost.'
     }
     return null
   }
@@ -218,6 +222,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
       } else {
         const r = await fetch('/api/admin/invoices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'aanmaken', aanmaak_sleutel: aanmaakSleutel.current, ...kop, ...(recurringMaand ? { recurring_maand: { recurring_id: recurringMaand.recurring_id, maand: recurringMaand.maand } } : {}) }) })
         const j = await r.json(); if (!r.ok) throw new Error(j.error)
+        if (j.warning) toast.warning(j.warning)
         id = String(j.id)
       }
       // Interne kosten (niet op de factuur) en bijlagen hangen aan het item.
@@ -277,7 +282,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
               {stap === 0 && <StapKlant klant={klant} klanten={klanten} onKies={kiesKlant} onKlant={(k) => { setKlant(k); setKlanten((l) => (l.some((x) => x.id === k.id) ? l.map((x) => (x.id === k.id ? { id: k.id, naam: k.naam, btw: k.btw } : x)) : [...l, { id: k.id, naam: k.naam, btw: k.btw }].sort((a, b) => a.naam.localeCompare(b.naam, 'nl')))) }} vastgezet={!!recurringMaand} />}
               {stap === 1 && <StapBasis basis={basis} setBasis={setBasis} contracten={contracten.filter((c) => !klant || !c.client_id || c.client_id === klant.id)} nieuw={!bewerken && !recurringMaand} />}
               {stap === 2 && <StapArtikelen regels={regels} setRegels={setRegels} btw={btw} inst={inst} artikelen={artikelen} setArtikelen={setArtikelen} kosten={kosten} setKosten={setKosten} datum={basis.datum}
-                kostVerplicht={!bewerken} geenKost={geenKost} setGeenKost={setGeenKost} reeks={basis.type === 'terugkerend' && !recurringMaand ? { maanden: reeksMaanden(basis.datum.slice(0, 7), basis.eind_maand || null).length, open: !basis.eind_maand } : null} />}
+                kostVerplicht={!bewerken && !maandKost} maandKost={maandKost} geenKost={geenKost} setGeenKost={setGeenKost} reeks={basis.type === 'terugkerend' && !recurringMaand ? { maanden: reeksMaanden(basis.datum.slice(0, 7), basis.eind_maand || null).length, open: !basis.eind_maand } : null} />}
               {stap === 3 && (
                 <StapControle klant={klant} basis={basis} regels={regels} totalen={totalen} kosten={kosten} ontbrekend={ontbrekend}
                   mededeling={mededeling} setMededeling={setMededeling} notitie={notitie} setNotitie={setNotitie} bijlagen={bijlagen} setBijlagen={setBijlagen} gaNaar={setStap} />
@@ -492,11 +497,11 @@ function StapBasis({ basis, setBasis, contracten, nieuw }: { basis: Basis; setBa
 }
 
 // ── Stap 3: artikelen ───────────────────────────────────────────────────────
-function StapArtikelen({ regels, setRegels, btw, inst, artikelen, setArtikelen, kosten, setKosten, datum, kostVerplicht, geenKost, setGeenKost, reeks }: {
+function StapArtikelen({ regels, setRegels, btw, inst, artikelen, setArtikelen, kosten, setKosten, datum, kostVerplicht, maandKost, geenKost, setGeenKost, reeks }: {
   regels: FactuurRegel[]; setRegels: (r: FactuurRegel[]) => void; btw: number; inst: Instellingen; artikelen: Artikel[]; setArtikelen: (a: Artikel[]) => void
   kosten: InterneKost[]; setKosten: (k: InterneKost[]) => void; datum: string
   /** Nieuw item: kost of uitdrukkelijk "geen interne kost" is verplicht. */
-  kostVerplicht: boolean; geenKost: boolean; setGeenKost: (v: boolean) => void
+  kostVerplicht: boolean; maandKost: number; geenKost: boolean; setGeenKost: (v: boolean) => void
   /** Nieuwe reeks: bij hoeveel maanden de kost komt (null = geen reeks). */
   reeks: { maanden: number; open: boolean } | null
 }) {
@@ -595,7 +600,7 @@ function StapArtikelen({ regels, setRegels, btw, inst, artikelen, setArtikelen, 
         const echte = kosten.filter((k) => k.omschrijving.trim())
         const ingevuld = echte.length > 0 && echte.every((k) => (k.bedrag ?? 0) > 0)
         const ok = !kostVerplicht || ingevuld || (geenKost && echte.length === 0)
-        const kostTotaal = echte.reduce((t, k) => t + (k.bedrag ?? 0), 0)
+        const kostTotaal = echte.reduce((t, k) => t + (k.bedrag ?? 0), maandKost)
         const omzet = berekenTotalen(regels).excl
         return (
           <div className={`rounded-xl border-2 p-4 space-y-3 ${ok ? 'border-green-200 bg-green-50/50' : 'border-amber-400 bg-amber-50'}`}>
@@ -604,6 +609,7 @@ function StapArtikelen({ regels, setRegels, btw, inst, artikelen, setArtikelen, 
                 <div className="text-sm font-semibold text-gray-900 inline-flex items-center gap-1.5"><Wallet className="h-4 w-4" />Interne kost{kostVerplicht && <span className="text-[10px] font-semibold uppercase tracking-wide rounded-full bg-gray-900 text-white px-1.5 py-0.5">verplicht</span>}</div>
                 <p className="text-[12px] text-gray-600 mt-0.5">Wat kost deze factuur ons? Bv. een contract van € 2.000 waarvoor de onderaannemer filmt en monteert voor € 1.000. Staat niet op de factuur, telt mee als kost in de maand van de factuur.</p>
                 {reeks !== null && <p className="text-[11px] text-gray-500 mt-0.5">Terugkerend: de kost komt bij elke maand van de reeks ({reeks.open ? 'zonder eindmaand: de eerste 12 maanden' : `${reeks.maanden} maanden`}). Per maand aan te passen bij het factureren.</p>}
+                {maandKost > 0 && <p className="text-[12px] font-medium text-gray-900 mt-0.5">Bij deze maand staat al {formatEuro(maandKost)} interne kost. Die gaat vanzelf mee naar deze factuur.</p>}
               </div>
             </div>
             {kosten.map((k, i) => (

@@ -1,7 +1,7 @@
 import 'server-only'
 import { revalidatePath } from 'next/cache'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { inclFromExcl } from '@/lib/invoices'
+import { btwOfStandaard, inclFromExcl } from '@/lib/invoices'
 import { alleRijen, inBlokken, rijenBijIds } from '@/lib/alle-rijen'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
@@ -192,16 +192,40 @@ async function opVerstuurdeFactuur(admin: Admin, factuurId: string | null): Prom
   return stand === 'verstuurd'
 }
 
-/** Open of verstuurd, per factuur. Een samengevoegde factuur volgt de factuur waar ze in zit; wat wegviel, staat er niet in. */
-async function factuurStanden(admin: Admin, ids: string[]): Promise<Map<string, 'open' | 'verstuurd'>> {
+/**
+ * Welke van deze facturen al bij de klant zijn: gemaild (ook als die mail nog bezig of onzeker is) of via
+ * Peppol verstuurd. Markeren als gefactureerd is een aparte klik, dus ze kunnen nog bij Te factureren staan.
+ */
+async function alVertrokken(admin: Admin, ids: string[]): Promise<Set<string>> {
+  type Rij = { invoice_id: string }
+  const [mails, peppol] = await Promise.all([
+    rijenBijIds<Rij>(ids, (blok, a, b) => admin.from('factuur_links').select('id, invoice_id').in('invoice_id', blok).neq('status', 'mislukt').order('id').range(a, b)),
+    rijenBijIds<Rij>(ids, (blok, a, b) => admin.from('factuur_peppol').select('id, invoice_id').in('invoice_id', blok).in('status', ['bezig', 'verstuurd']).order('id').range(a, b)),
+  ])
+  return new Set([...mails, ...peppol].map((r) => r.invoice_id))
+}
+
+/**
+ * Open of verstuurd, per factuur. Een samengevoegde factuur volgt de factuur waar ze in zit; wat al bij de
+ * klant is, telt als verstuurd, ook voor iemand het zo markeert. Wat wegviel, staat er niet in.
+ */
+export async function factuurStanden(admin: Admin, ids: string[]): Promise<Map<string, 'open' | 'verstuurd'>> {
   type F = { id: string; status: string; cancelled_at: string | null; gebundeld_in: string | null }
-  const lees = (x: string[]) => rijenBijIds<F>(x, (blok, a, b) => admin.from('invoices').select('id, status, cancelled_at, gebundeld_in').in('id', blok).order('id').range(a, b))
+  const lees = async (x: string[]) => {
+    const [rijen, vertrokken] = await Promise.all([
+      rijenBijIds<F>(x, (blok, a, b) => admin.from('invoices').select('id, status, cancelled_at, gebundeld_in').in('id', blok).order('id').range(a, b)),
+      alVertrokken(admin, x),
+    ])
+    return rijen.map((f) => ({ ...f, vertrokken: vertrokken.has(f.id) }))
+  }
   const eigen = await lees(ids)
   const hoofden = new Map((await lees(eigen.map((f) => f.gebundeld_in ?? '').filter(Boolean))).map((h) => [h.id, h]))
   const uit = new Map<string, 'open' | 'verstuurd'>()
   for (const e of eigen) {
     const f = e.gebundeld_in ? hoofden.get(e.gebundeld_in) : e
-    if (f && !f.cancelled_at) uit.set(e.id, factuurStand(f.status) === 'gefactureerd' ? 'verstuurd' : 'open')
+    if (!f || f.cancelled_at) continue
+    const stand = factuurStand(f.status)
+    uit.set(e.id, stand === 'gefactureerd' || (stand && f.vertrokken) ? 'verstuurd' : 'open')
   }
   return uit
 }
@@ -393,11 +417,13 @@ async function kandidaten(admin: Admin, clientId: string | null, al: Set<string>
  * Een uurproject: de factureerbare uren elke maand als item bij Te factureren.
  * Één item per maand (sleutel uren:<kaart>:<maand>), gedateerd op de eerste van
  * de maand erna. Bijwerken enkel zolang het item bij Te factureren staat en het
- * bedrag nog is wat de app schreef; verstuurd, samengevoegd met een andere factuur
- * of met de hand aangepast = de app blijft eraf en nagekomen uren gaan naar het
- * volgende open item. Lukt het lezen niet, dan stopt ze voor er iets geschreven
- * wordt. Verandert een item terwijl ze rekent (verstuurd, of een collega stopt ook
- * een timer), dan blijft ze eraf en rekent ze één keer opnieuw.
+ * bedrag nog is wat de app schreef; verstuurd (ook al per mail of via Peppol weg maar
+ * nog niet gemarkeerd), samengevoegd met een andere factuur of met de hand aangepast
+ * (ander bedrag of andere regels, dan is geschreven_bedrag leeg) = de app blijft eraf
+ * en nagekomen uren gaan naar het volgende open item. Een eigen titel en het
+ * btw-tarief van het item blijven staan. Lukt het lezen niet, dan stopt ze voor er
+ * iets geschreven wordt. Verandert een item terwijl ze rekent (verstuurd, of een
+ * collega stopt ook een timer), dan blijft ze eraf en rekent ze één keer opnieuw.
  */
 export async function syncUrenFacturen(admin: Admin, kaartId: string, door: string | null, opnieuw = false): Promise<{ ok: boolean; reden?: string; items: number; zonderItem: number }> {
   const k = await kaartVan(admin, kaartId)
@@ -410,38 +436,37 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
   type Rij = { id: string; datum: string; minuten: number | null; factuur_id: string | null; factureerbaar: boolean; eind_op: string | null; start_op: string | null; bron: string; wie_naam: string }
   const [alle, itemsR, linksR] = await Promise.all([
     alleRijen<Rij>((a, b) => admin.from('project_uren').select('id, datum, minuten, factuur_id, factureerbaar, eind_op, start_op, bron, wie_naam').eq('kaart_id', k.id).is('verwijderd_op', null).order('id').range(a, b)),
-    admin.from('invoices').select('id, voorstel_sleutel, status, cancelled_at, amount_excl, client_id, contract_id, updated_at, gebundeld_in').like('voorstel_sleutel', `uren:${k.id}:%`).limit(200),
+    admin.from('invoices').select('id, voorstel_sleutel, status, cancelled_at, amount_excl, vat_pct, description, client_id, contract_id, updated_at, gebundeld_in').like('voorstel_sleutel', `uren:${k.id}:%`).limit(200),
     admin.from('project_facturen').select('invoice_id, geschreven_bedrag').eq('kaart_id', k.id).eq('soort', 'uren'),
   ])
   // Zonder de facturen lijkt elk uur nog vrij: dan zouden uren van een verstuurde factuur opnieuw gefactureerd worden.
   const leesFout = itemsR.error ?? linksR.error
   if (leesFout) throw new Error(leesFout.message)
   const geschreven = new Map(((linksR.data ?? []) as { invoice_id: string; geschreven_bedrag: number | null }[]).map((l) => [l.invoice_id, l.geschreven_bedrag === null ? null : Number(l.geschreven_bedrag)]))
-  type Item = { id: string; voorstel_sleutel: string; status: string; cancelled_at: string | null; amount_excl: number | null; client_id: string | null; contract_id: string | null; updated_at: string; gebundeld_in: string | null }
+  type Item = { id: string; voorstel_sleutel: string; status: string; cancelled_at: string | null; amount_excl: number | null; vat_pct: number | null; description: string | null; client_id: string | null; contract_id: string | null; updated_at: string; gebundeld_in: string | null }
   const items = (itemsR.data ?? []) as Item[]
   const weg = (f: Pick<Item, 'cancelled_at' | 'status'>) => !!f.cancelled_at || f.status === 'geannuleerd' || f.status === 'gecrediteerd'
   // Samengevoegd met een andere factuur: het item staat op geannuleerd, maar zijn uren worden daar gefactureerd.
   // Enkel als die andere factuur zelf wegviel, zijn de uren weer vrij.
   const hoofdIds = [...new Set(items.map((f) => f.gebundeld_in).filter((x): x is string => !!x))]
-  const hoofden = new Set<string>()
-  if (hoofdIds.length) {
-    const { data, error } = await admin.from('invoices').select('id, status, cancelled_at').in('id', hoofdIds)
-    if (error) throw new Error(error.message)
-    for (const h of (data ?? []) as Pick<Item, 'id' | 'status' | 'cancelled_at'>[]) if (!weg(h)) hoofden.add(h.id)
-  }
+  const [hoofdRijen, vertrokken] = await Promise.all([
+    rijenBijIds<Pick<Item, 'id' | 'status' | 'cancelled_at'>>(hoofdIds, (blok, a, b) => admin.from('invoices').select('id, status, cancelled_at').in('id', blok).order('id').range(a, b)),
+    alVertrokken(admin, items.filter((f) => f.status === 'te_versturen').map((f) => f.id)),
+  ])
+  const hoofden = new Set(hoofdRijen.filter((h) => !weg(h)).map((h) => h.id))
   const samengevoegd = items.filter((f) => weg(f) && !!f.gebundeld_in && hoofden.has(f.gebundeld_in))
   // De samengevoegde eerst: staat er voor dezelfde maand ook een gewoon item, dan geldt dat voor nieuwe uren.
   const bestaand = [...samengevoegd, ...items.filter((f) => !weg(f))]
   const facturen: UurFactuur[] = bestaand.map((f) => {
     const maand = f.voorstel_sleutel.split(':')[2] ?? ''
     const g = geschreven.get(f.id)
-    // Enkel open als de app het bedrag zo schreef (anders heeft iemand het met de hand aangepast).
-    const open = f.status === 'te_versturen' && g !== undefined && g !== null && Math.abs((Number(f.amount_excl) || 0) - g) < 0.005
+    // Enkel open als de klant ze nog niet kreeg en de app het bedrag zo schreef (anders heeft iemand het met de hand aangepast).
+    const open = f.status === 'te_versturen' && !vertrokken.has(f.id) && g !== undefined && g !== null && Math.abs((Number(f.amount_excl) || 0) - g) < 0.005
     return { id: f.id, maand, open }
   })
   // Een ander bedrag kan ook van een collega komen wiens ronde nog bezig is (het item al bijgewerkt, het
   // geschreven bedrag nog niet). Net gewijzigd: even wachten en opnieuw lezen voor er iets geschreven wordt.
-  const anders = bestaand.filter((f, i) => f.status === 'te_versturen' && !facturen[i].open).map((f) => f.id)
+  const anders = bestaand.filter((f, i) => f.status === 'te_versturen' && !vertrokken.has(f.id) && !facturen[i].open).map((f) => f.id)
   if (anders.length && !opnieuw) {
     const { data, error } = await admin.from('invoices').select('id, updated_at').in('id', anders)
     if (error) throw new Error(error.message)
@@ -454,17 +479,14 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
   const btw = inst.facturatie.standaard_btw_pct
   const project = projectNaamVoorFactuur(k.klant_naam, k.titel)
   const perMaand = new Map(facturen.map((f) => [f.maand, f]))
-  const versie = new Map(bestaand.map((f) => [f.id, f.updated_at]))
+  const opId = new Map(bestaand.map((f) => [f.id, f]))
   const perUur = new Map(klaar.map((u) => [u.id, u]))
   // De regels die nu op de open items staan: zelfde regels en bedrag = niets opnieuw schrijven.
   const openIds = facturen.filter((f) => f.open).map((f) => f.id)
-  const huidigeRegels = new Map<string, string>()
-  if (openIds.length) {
-    type Regel = { invoice_id: string; artikel: string | null; aantal: number | null; prijs_excl: number | null }
-    const nuErop = await rijenBijIds<Regel>(openIds, (blok, a, b) => admin.from('invoice_lines').select('invoice_id, artikel, aantal, prijs_excl').in('invoice_id', blok).order('id').range(a, b))
-    const per = new Map<string, Regel[]>()
-    for (const r of nuErop) per.set(r.invoice_id, [...(per.get(r.invoice_id) ?? []), r])
-    for (const id of openIds) huidigeRegels.set(id, regelsVingerafdruk(per.get(id) ?? []))
+  type Regel = { invoice_id: string; artikel: string | null; omschrijving: string | null; aantal: number | null; prijs_excl: number | null; btw_pct: number | null }
+  const huidigeRegels = new Map<string, Regel[]>()
+  for (const r of await rijenBijIds<Regel>(openIds, (blok, a, b) => admin.from('invoice_lines').select('invoice_id, artikel, omschrijving, aantal, prijs_excl, btw_pct').in('invoice_id', blok).order('id').range(a, b))) {
+    huidigeRegels.set(r.invoice_id, [...(huidigeRegels.get(r.invoice_id) ?? []), r])
   }
   const factuurVanUren = new Map<string, string>()
   let nieuw = 0
@@ -475,21 +497,26 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
       .map((u) => ({ id: u.id, datum: u.datum, minuten: u.minuten ?? 0, wie: u.wie_naam, start_op: u.start_op })), it.maand, k.uurtarief!, project)
     const tot = dagTotaal(dag)
     const regels = dag.map((r, i) => ({ artikel: r.artikel, omschrijving: r.omschrijving, volgnr: i + 1, aantal: r.uren, prijs: k.uurtarief!, bedrag: r.bedrag }))
-    const titel = `${project}: uren ${maandNaam(it.maand)}`
+    const titel = urenTitel(project, it.maand)
     const notitieItem = `Uren van het project ${project} (${maandNaam(it.maand)}), vanzelf uit de tijdregistratie: ${duurTekst(tot.minuten)} aan ${eur(k.uurtarief!)} per uur. Het urenverslag per dag staat bij dit item in de app.`
     const bestaat = perMaand.get(it.maand)
     let id: string | null = bestaat?.id ?? null
+    let btwItem = btw
     if (bestaat) {
       if (!bestaat.open) continue
+      const erop = huidigeRegels.get(bestaat.id) ?? []
+      const item = opId.get(bestaat.id)!
       // Niets veranderd (zelfde bedrag en regels): het item en zijn regels blijven zoals ze zijn.
-      if (Math.abs((geschreven.get(bestaat.id) ?? -1) - tot.bedrag) < 0.005 && huidigeRegels.get(bestaat.id) === regelsVingerafdruk(regels.map((r) => ({ artikel: r.artikel, aantal: r.aantal, prijs_excl: r.prijs })))) {
+      if (Math.abs((geschreven.get(bestaat.id) ?? -1) - tot.bedrag) < 0.005 && regelsVingerafdruk(erop) === regelsVingerafdruk(regels.map((r) => ({ artikel: r.artikel, aantal: r.aantal, prijs_excl: r.prijs })))) {
         for (const u of it.urenIds) factuurVanUren.set(u, bestaat.id)
         continue
       }
+      btwItem = btwVanItem(item.vat_pct, erop, btw)
       // Enkel als het item nog exact is zoals het gelezen werd (de databank zet updated_at bij elke wijziging).
       const { data: geraakt, error } = await admin.from('invoices').update({
-        amount_excl: tot.bedrag, amount_incl: inclFromExcl(tot.bedrag, btw), contract_bedrag_excl: tot.bedrag, description: titel, updated_at: nu(),
-      }).eq('id', bestaat.id).eq('status', 'te_versturen').eq('updated_at', versie.get(bestaat.id)).select('id')
+        amount_excl: tot.bedrag, amount_incl: inclFromExcl(tot.bedrag, btwItem), contract_bedrag_excl: tot.bedrag, updated_at: nu(),
+        ...(isAppTitel(item.description, it.maand, project, erop) ? { description: titel } : {}),
+      }).eq('id', bestaat.id).eq('status', 'te_versturen').eq('updated_at', item.updated_at).select('id')
       if (error) throw new Error(error.message)
       if (!(geraakt ?? []).length) {
         // Intussen verstuurd of aangepast: vanaf hier zoals een verstuurd item, dus zijn uren en regels blijven staan.
@@ -533,7 +560,7 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
     }
     await vervangRegels(admin, id!, regels.map((r) => ({
       invoice_id: id, volgnr: r.volgnr, artikel: r.artikel, omschrijving: r.omschrijving, aantal: r.aantal, eenheid: 'uur',
-      prijs_excl: r.prijs, btw_pct: btw, korting_pct: 0, is_extra: false, classificatie: 'dienst', bedrijf: k.bedrijf,
+      prijs_excl: r.prijs, btw_pct: btwItem, korting_pct: 0, is_extra: false, classificatie: 'dienst', bedrijf: k.bedrijf,
     })))
     for (const u of it.urenIds) factuurVanUren.set(u, id!)
   }
@@ -556,6 +583,20 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
   if (nieuw) { try { revalidatePath('/admin/invoices'); revalidatePath('/admin') } catch { /* buiten een request */ } }
   if (gemist && !opnieuw) return opnieuwNaEven(admin, kaartId, door)
   return { ok: true, items: plan.items.length, zonderItem: plan.zonderItem.length }
+}
+
+const urenTitel = (project: string, maand: string) => `${project}: uren ${maandNaam(maand)}`
+
+/** Schreef de app deze titel? Met de naam van het project van nu, of met de naam die nog op de regels staat. Zelf getypt = nooit overschrijven. */
+function isAppTitel(titel: string | null, maand: string, project: string, erop: { omschrijving: string | null }[]): boolean {
+  const namen = [project, ...erop.map((r) => (r.omschrijving ?? '').replace(/: [^:]*$/, ''))]
+  return !titel || namen.some((n) => titel === urenTitel(n, maand))
+}
+
+/** Het btw-tarief van een bestaand item: dat van zijn regels, anders dat van de factuur (0% is ook een keuze). */
+function btwVanItem(kop: number | null, erop: { btw_pct: number | null }[], standaard: number): number {
+  const tarieven = new Set(erop.map((r) => btwOfStandaard(r.btw_pct, btwOfStandaard(kop, standaard))))
+  return tarieven.size === 1 ? [...tarieven][0] : btwOfStandaard(kop, standaard)
 }
 
 /** Even wachten tot de wijziging van een ander helemaal bewaard is, dan één keer opnieuw met de nieuwe stand. */

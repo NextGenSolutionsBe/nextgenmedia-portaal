@@ -137,13 +137,14 @@ export function KilometerVenster({ momentId, titel, onSluit, onKlaar }: { moment
         const clientId = d.klant?.id ?? item.client_id
         if (!clientId || !item.recurring_id || !item.maand) throw new Error('Deze maand kan ik niet openen. Kies "Factuur bewerken".')
         const regels = hernummer(nieuweRegels.map((r) => ({ ...r, id: null })))
-        const j = await json<{ id: string }>('/api/admin/invoices', { method: 'POST', body: JSON.stringify({
+        const j = await json<{ id: string; warning?: string | null }>('/api/admin/invoices', { method: 'POST', body: JSON.stringify({
           action: 'aanmaken', aanmaak_sleutel: aanmaak.current, client_id: clientId, contract_id: item.contract_id ?? null, description: d.titel || null,
           invoice_date: d.datum, payment_term_days: d.betaaltermijn, factuur_type: 'terugkerend', klant_referentie: d.klant_referentie || null,
           prestatie_van: d.prestatie_van || null, prestatie_tot: d.prestatie_tot || null, periode: d.prestatie_van ? d.prestatie_van.slice(0, 7) : d.datum.slice(0, 7),
           mededeling: d.mededeling || null, note: d.notitie || null, regels, terugkerende_omzet: true,
           recurring_maand: { recurring_id: item.recurring_id, maand: item.maand },
         }) })
+        if (j.warning) toast.warning(j.warning)
         await json(`/api/admin/invoices/${j.id}`, { method: 'PATCH', body: JSON.stringify({ km_ritten: v }) }).catch(() => null)
         nieuwId = `inv:${j.id}`
       }

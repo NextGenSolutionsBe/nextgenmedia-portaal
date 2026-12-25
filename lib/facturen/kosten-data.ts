@@ -232,9 +232,11 @@ export async function directeKostenPerJaar(admin: Admin, year: number): Promise<
   ])
   // Wat al gefactureerd is, telt ook als de reeks later korter werd.
   const gefactureerd = new Set(maanden.filter(maandIsGefactureerd).map((m) => `${m.recurring_id}:${m.month}`))
+  // Een maand met een eigen factuur telt via die factuur, een weggehaalde maand niet (zoals loadCore in lib/finance-data.ts).
+  const nietViaReeks = new Set(maanden.filter((m) => m.invoice_id || m.verwijderd_op).map((m) => `${m.recurring_id}:${m.month}`))
   const invoiceIds = inv.filter((i) => (i.kind ?? 'client') === 'client').map((i) => i.id)
   const refs: { recurring_id: string; maand: string }[] = []
-  for (const r of rec) for (let mi = 0; mi < 12; mi++) { const maand = `${year}-${String(mi + 1).padStart(2, '0')}`; if (recurringActiveInMonth(r, maand) || gefactureerd.has(`${r.id}:${maand}`)) refs.push({ recurring_id: r.id, maand }) }
+  for (const r of rec) for (let mi = 0; mi < 12; mi++) { const maand = `${year}-${String(mi + 1).padStart(2, '0')}`; if (!nietViaReeks.has(`${r.id}:${maand}`) && (recurringActiveInMonth(r, maand) || gefactureerd.has(`${r.id}:${maand}`))) refs.push({ recurring_id: r.id, maand }) }
   const per = await kostenPerFactuur(admin, invoiceIds, refs)
   const perMaand = Array(12).fill(0) as number[]; const omzetPerMaand = Array(12).fill(0) as number[]
   const statusTelling: Record<KostenStatus, number> = { volledig: 0, voorlopig: 0, controle_vereist: 0, geen_directe_kosten: 0, ongecontroleerd: 0 }

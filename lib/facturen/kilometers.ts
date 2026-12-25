@@ -121,6 +121,17 @@ export function zonderKmRegel(regels: FactuurRegel[]): FactuurRegel[] {
   return i < 0 ? regels : hernummer(regels.filter((_, j) => j !== i))
 }
 
+/**
+ * Paste iemand de regels zelf aan? Een kilometerregel erbij of eraf telt niet, en een ander btw-tarief
+ * op alle regels samen ook niet. Een niet meegestuurde dienst is ongewijzigd.
+ */
+export function regelsAangepast(oud: FactuurRegel[], nieuw: FactuurRegel[]): boolean {
+  const a = oud.filter((r) => !isKmRegel(r)), b = nieuw.filter((r) => !isKmRegel(r))
+  const eenTarief = new Set(b.map((r) => r.btw_pct)).size < 2
+  const afdruk = (r: FactuurRegel) => JSON.stringify([r.artikel, r.omschrijving, r.aantal, r.eenheid, r.prijs_excl, r.korting_pct, r.korting_eur ?? 0, r.is_extra, r.classificatie, r.opmerking ?? null, eenTarief ? null : r.btw_pct])
+  return a.length !== b.length || a.some((r, i) => afdruk(r) !== afdruk(b[i]) || (b[i].dienst !== undefined && b[i].dienst !== (r.dienst ?? null)))
+}
+
 const tekst = (v: unknown, max: number) => String(v ?? '').trim().replace(/\s+/g, ' ').slice(0, max)
 const getal = (v: unknown): number | null => {
   const n = typeof v === 'number' ? v : Number(String(v ?? '').replace(',', '.'))

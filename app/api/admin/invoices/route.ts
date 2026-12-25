@@ -385,12 +385,15 @@ async function postHandler(req: NextRequest) {
       })))
       // Geen half opgeslagen factuur achterlaten: zonder regels → terugdraaien en een duidelijke fout.
       if (le) { await admin.from('invoices').delete().eq('id', id); throw new Error(`De factuurregels konden niet bewaard worden (${le.message}). Er is niets opgeslagen.`) }
+      let warning: string | null = null
       if (recMaand) {
         // De maand wijst voortaan naar dit item (de planner toont dan enkel het item);
         // kosten die al op die maand gelogd waren, verhuizen mee.
         const { error: me } = await admin.from('recurring_invoice_months').upsert({ recurring_id: recMaand.recurring_id, month: recMaand.maand, status: 'te_versturen', invoice_id: id, billing_date: invoiceDate }, { onConflict: 'recurring_id,month' })
         if (me) { await admin.from('invoices').delete().eq('id', id); throw new Error(me.message) }
-        try { await admin.from('invoice_costs').update({ invoice_id: id }).eq('recurring_id', recMaand.recurring_id).eq('maand', recMaand.maand).is('invoice_id', null) } catch { /* kostenlaag optioneel */ }
+        // Een kost hangt aan een factuur óf aan een maand van een reeks, en haar lijn was die van de reeks: nu aan de hele factuur.
+        const { error: ke } = await admin.from('invoice_costs').update({ invoice_id: id, recurring_id: null, maand: null, line_id: null }).eq('recurring_id', recMaand.recurring_id).eq('maand', recMaand.maand)
+        if (ke) warning = 'De interne kosten van deze maand konden niet mee naar deze factuur. Vul ze bij de factuur opnieuw in.'
       }
       try { await admin.from('invoice_wijzigingen').insert({ invoice_id: id, actie: 'aangemaakt', veld: null, oud: null, nieuw: `${regels.length} regel(s), € ${t.excl.toFixed(2)} excl. btw`, actor_email: actor.email ?? null }) } catch { /* */ }
       try {
@@ -398,7 +401,7 @@ async function postHandler(req: NextRequest) {
         if (b.client_id) revalidatePath(`/admin/clients/${b.client_id}`)
         if (b.contract_id) revalidatePath(`/admin/contracts/${b.contract_id}`)
       } catch { }
-      return NextResponse.json({ id, revenue_id: revenueId, invoice_date: invoiceDate, status: 'te_versturen' })
+      return NextResponse.json({ id, revenue_id: revenueId, invoice_date: invoiceDate, status: 'te_versturen', warning })
     }
 
     // Recurring factuur-definitie
