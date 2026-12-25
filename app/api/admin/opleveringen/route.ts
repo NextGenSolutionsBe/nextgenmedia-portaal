@@ -3,6 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
 import { vastVoor, klantenVoor, magKlantZien } from '@/lib/bedrijven/afscherming-server'
+import { rijVanVast } from '@/lib/bedrijven/afscherming'
 import { bedrijfVanKaart } from '@/lib/opdrachten-kanban'
 import { laadOpleveringen } from '@/lib/opleveringen-server'
 import { MAX_REVISIES_STANDAARD, soortVan } from '@/lib/opleveringen'
@@ -27,12 +28,13 @@ export async function GET(req: NextRequest) {
       admin.from('opdrachten').select('id, titel, client_id, status, merk, bedrijf, diensten').not('client_id', 'is', null).order('created_at', { ascending: false }).limit(500),
       vast ? klantenVoor(persoon.userId, vast) : null,
     ])
-    // Om uit te kiezen: wie aan één bedrijf vastzit, ziet enkel de klanten en kaarten van dat bedrijf.
+    // Wie aan één bedrijf vastzit, ziet enkel de opleveringen, klanten en kaarten van dat bedrijf.
     const klanten = (alleKlanten ?? []).filter((k) => !mijn || mijn.has(k.id))
     const opdrachten = (alleOpdrachten ?? []).filter((o) => !vast || bedrijfVanKaart(o) === vast)
       .map((o) => ({ id: o.id, titel: o.titel, client_id: o.client_id, status: o.status }))
-    if (lijst === null) return NextResponse.json({ opleveringen: [], klanten, opdrachten: [], hint: HINT })
-    return NextResponse.json({ opleveringen: lijst, klanten, opdrachten }, { headers: { 'Cache-Control': 'no-store' } })
+    const zichtbaar = lijst?.filter((o) => rijVanVast(vast, persoon.userId, o) || (!o.bedrijf && !!mijn?.has(o.client_id)))
+    if (!zichtbaar) return NextResponse.json({ opleveringen: [], klanten, opdrachten: [], hint: HINT })
+    return NextResponse.json({ opleveringen: zichtbaar, klanten, opdrachten }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'opleveringen.GET') }, { status: 500 }) }
 }
 

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { magOpleveringZien } from '@/lib/opleveringen-toegang'
 import { BUCKET, tekenBestand, wisBestanden } from '@/lib/opleveringen-server'
 
 export const dynamic = 'force-dynamic'
@@ -19,26 +20,28 @@ async function bestaat(admin: ReturnType<typeof createAdminSupabaseClient>, pad:
 /** GET ?download=1 — ondertekende link voor het team (bekijken of downloaden). */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ bid: string }> }) {
   try {
-    if (!(await magIk('opleveringen', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang.' }, { status: 403 })
+    const persoon = await magIk('opleveringen', 'bekijken')
+    if (!persoon) return NextResponse.json({ error: 'Geen toegang.' }, { status: 403 })
     const { bid } = await params
     if (!isUuid(bid)) return NextResponse.json({ error: 'Onbekend bestand.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data } = await admin.from('oplevering_bestanden').select('id, pad, naam, status').eq('id', bid).maybeSingle()
-    if (!data) return NextResponse.json({ error: 'Bestand niet gevonden.' }, { status: 404 })
-    return NextResponse.json({ url: await tekenBestand(admin, data as Rij, req.nextUrl.searchParams.get('download') === '1') })
+    const { data } = await admin.from('oplevering_bestanden').select('id, pad, naam, status, oplevering_id').eq('id', bid).maybeSingle()
+    if (!data || !(await magOpleveringZien(persoon.userId, data.oplevering_id))) return NextResponse.json({ error: 'Bestand niet gevonden.' }, { status: 404 })
+    return NextResponse.json({ url: await tekenBestand(admin, data as Pick<Rij, 'pad' | 'naam'>, req.nextUrl.searchParams.get('download') === '1') })
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'oplevering.bestand.GET') }, { status: 500 }) }
 }
 
 /** PATCH { klaar: true, duur?, breedte?, hoogte?, poster_ok? } — na de upload: nakijken dat het bestand er echt staat. */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ bid: string }> }) {
   try {
-    if (!(await magIk('opleveringen', 'toevoegen'))) return NextResponse.json({ error: 'Geen toegang.' }, { status: 403 })
+    const persoon = await magIk('opleveringen', 'toevoegen')
+    if (!persoon) return NextResponse.json({ error: 'Geen toegang.' }, { status: 403 })
     const { bid } = await params
     if (!isUuid(bid)) return NextResponse.json({ error: 'Onbekend bestand.' }, { status: 400 })
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
     const admin = createAdminSupabaseClient()
     const { data } = await admin.from('oplevering_bestanden').select('id, pad, poster_pad, naam, status, oplevering_id').eq('id', bid).maybeSingle()
-    if (!data) return NextResponse.json({ error: 'Bestand niet gevonden.' }, { status: 404 })
+    if (!data || !(await magOpleveringZien(persoon.userId, data.oplevering_id))) return NextResponse.json({ error: 'Bestand niet gevonden.' }, { status: 404 })
     const r = data as Rij & { oplevering_id: string }
     // Upload mislukt of gestopt: de aangekondigde rij (en wat er al stond) weer weg.
     if (b.afgebroken === true) {
@@ -63,10 +66,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ bi
 /** DELETE — bestand (en miniatuur) weg uit de opslag en uit de versie. */
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ bid: string }> }) {
   try {
-    if (!(await magIk('opleveringen', 'verwijderen'))) return NextResponse.json({ error: 'Je mag dit niet verwijderen.' }, { status: 403 })
+    const persoon = await magIk('opleveringen', 'verwijderen')
+    if (!persoon) return NextResponse.json({ error: 'Je mag dit niet verwijderen.' }, { status: 403 })
     const { bid } = await params
     if (!isUuid(bid)) return NextResponse.json({ error: 'Onbekend bestand.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
+    const { data } = await admin.from('oplevering_bestanden').select('oplevering_id').eq('id', bid).maybeSingle()
+    if (data && !(await magOpleveringZien(persoon.userId, data.oplevering_id))) return NextResponse.json({ error: 'Bestand niet gevonden.' }, { status: 404 })
     await wisBestanden(admin, { id: bid })
     const { error } = await admin.from('oplevering_bestanden').delete().eq('id', bid)
     if (error) throw new Error(error.message)

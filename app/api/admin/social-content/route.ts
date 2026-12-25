@@ -178,14 +178,18 @@ export async function DELETE(req: NextRequest) {
       }
     } catch { /* geen body — enkel-delete via query param */ }
 
-    const targetIds = bodyIds && bodyIds.length > 0 ? bodyIds : singleId ? [singleId] : []
-    if (targetIds.length === 0) return NextResponse.json({ error: 'Geen ID(s)' }, { status: 400 })
+    const gevraagd = bodyIds && bodyIds.length > 0 ? bodyIds : singleId ? [singleId] : []
+    if (gevraagd.length === 0) return NextResponse.json({ error: 'Geen ID(s)' }, { status: 400 })
 
     // Staat er iets ingepland in Metricool, dan eerst terug naar concept: anders verschijnt het toch.
-    const nogIngepland = await haalTerugVoorVerwijderen(admin, targetIds)
-    if (nogIngepland.length) {
-      return NextResponse.json({ error: `${nogIngepland.length === 1 ? 'Een post staat' : `${nogIngepland.length} posts staan`} nog ingepland in Metricool en terugzetten naar concept lukte niet. Er is niets verwijderd. Probeer het zo opnieuw, of zet ze eerst in Metricool terug naar concept.` }, { status: 409 })
-    }
+    // Wat niet terug kon, blijft staan; de rest gaat weg.
+    const nogIngepland = await haalTerugVoorVerwijderen(admin, gevraagd)
+    const targetIds = gevraagd.filter((id) => !nogIngepland.includes(id))
+    const nietWeg = (verwijderd: number) => NextResponse.json({
+      error: `${nogIngepland.length === 1 ? 'Een post staat' : `${nogIngepland.length} posts staan`} nog ingepland in Metricool en terugzetten naar concept lukte niet. ${verwijderd ? `Die ${nogIngepland.length === 1 ? 'is' : 'zijn'} niet verwijderd, de ${verwijderd === 1 ? 'andere post' : `andere ${verwijderd} posts`} wel.` : 'Er is niets verwijderd.'} Probeer het zo opnieuw, of zet ze eerst in Metricool terug naar concept.`,
+      niet_verwijderd: nogIngepland,
+    }, { status: 409 })
+    if (!targetIds.length) return nietWeg(0)
 
     // Spiegelt de contentkalender: als een item hier verwijderd wordt, verwijderen
     // we ook de gekoppelde ClickUp-taak. Best-effort per taak — een mislukte
@@ -217,6 +221,7 @@ export async function DELETE(req: NextRequest) {
       revalidatePath('/portal/social-media')
     } catch { }
 
+    if (nogIngepland.length) return nietWeg(targetIds.length)
     return NextResponse.json({ ok: true, deleted: targetIds.length, clickupDeleted, clickupFailed })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

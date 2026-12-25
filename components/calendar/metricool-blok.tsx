@@ -10,6 +10,7 @@ type Concept = { uuid: string; dag: string; uur: string; soort: string; concept:
 
 const datum = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
 const PROBLEEM = ['geen_concept', 'twijfel', 'fout', 'te_laat']
+const OK = ['ingepland', 'al_ingepland']
 
 /**
  * Metricool bij een post (enkel voor het team, versie 3 fase 7): staat het
@@ -31,6 +32,7 @@ export function MetricoolBlok({ itemId, itemStatus }: { itemId: string; itemStat
       const r = await fetch('/api/admin/social-content/metricool', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item: itemId, ...body }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       if (j.overgeslagen) toast.message(j.overgeslagen)
+      else if (OK.includes(j.stand?.metricool_status) && j.stand.metricool_fout) toast.error(j.stand.metricool_fout)
       else if (j.stand?.metricool_status === 'ingepland' || j.stand?.metricool_status === 'al_ingepland') toast.success('Ingepland in Metricool.')
       else toast.message(MC_LABEL[j.stand?.metricool_status ?? ''] ?? 'Bekeken.')
       setKiezen(false); laad()
@@ -40,10 +42,12 @@ export function MetricoolBlok({ itemId, itemStatus }: { itemId: string; itemStat
   const s = stand?.metricool_status ?? null
   if (!s && itemStatus !== 'approved') return null
   const probleem = !!s && PROBLEEM.includes(s)
-  const ok = s === 'ingepland' || s === 'al_ingepland'
+  const ok = !!s && OK.includes(s)
+  // Ingepland, maar het laatste verschuiven of terugzetten lukte niet.
+  const mislukt = ok && !!stand?.metricool_fout
   const moment = stand?.metricool_gepland_voor
   return (
-    <div className={`rounded-lg border p-3 text-xs space-y-2 ${probleem ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-gray-200 bg-white text-gray-700'}`}>
+    <div className={`rounded-lg border p-3 text-xs space-y-2 ${probleem || mislukt ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-gray-200 bg-white text-gray-700'}`}>
       <div className="flex items-center gap-2 flex-wrap">
         <CalendarCheck className="h-3.5 w-3.5 shrink-0" />
         <span className="font-medium">{s ? MC_LABEL[s] ?? s : 'Nog niet in Metricool'}</span>

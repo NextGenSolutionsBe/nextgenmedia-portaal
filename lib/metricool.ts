@@ -96,7 +96,9 @@ export async function mcSchrijf(method: 'PUT' | 'POST', path: string, query: Rec
 export async function ruweGeplandePosts(blogId: string, van: string, tot: string): Promise<Record<string, unknown>[]> {
   const data = await mcJson<unknown>('/v2/scheduler/posts', { blogId, start: `${van.slice(0, 10)}T00:00:00`, end: `${tot.slice(0, 10)}T23:59:59`, timezone: 'Europe/Brussels', extendedRange: 'true' })
   const arr = Array.isArray(data) ? data : (data as { data?: unknown[] })?.data
-  return Array.isArray(arr) ? (arr as Record<string, unknown>[]) : []
+  // Een antwoord zonder lijst is geen lege planning: anders denkt de planner dat de posts weg zijn.
+  if (!Array.isArray(arr)) throw new Error('Metricool gaf geen lijst van posts.')
+  return arr as Record<string, unknown>[]
 }
 
 /** De ruwe profielen van de merken (om te zien welke netwerken gekoppeld zijn). */

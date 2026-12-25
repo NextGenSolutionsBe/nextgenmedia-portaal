@@ -33,6 +33,7 @@ export type OpleveringRij = {
   soort?: string | null
   /** Branding (versie 3, fase 6a): de offerte van het traject en of dit het concept of de eindoplevering is. */
   branding_offerte_id?: string | null; branding_fase?: 'concept' | 'oplevering' | null
+  bedrijf?: string | null
   gearchiveerd_op: string | null; aangemaakt_door: string | null; created_at: string; updated_at: string
 }
 export type FeedbackRij = Feedback & { oplevering_id: string; door_email: string | null; door_user_id: string | null }

@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
     if (!(await magKlantZien(user.id, clientId))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
 
-    const [{ data: client }, { data: sc }, { data: punten }] = await Promise.all([
+    const [{ data: client }, { data: sc }, { data: punten }, { data: dienst }] = await Promise.all([
       admin.from('clients').select('niche, company_name').eq('id', clientId).maybeSingle(),
       admin
         .from('service_contracts')
@@ -40,9 +40,11 @@ export async function GET(req: NextRequest) {
         .maybeSingle(),
       // Aandachtspunten voor de contentkalender (dagelijkse planning → klantfiche). Zonder kolom: gewoon geen.
       admin.from('cp_notities').select('tekst, maand, tot_maand').eq('client_id', clientId).eq('soort', 'kalender').is('verwijderd_op', null).order('maand', { nullsFirst: true }).limit(50),
+      admin.from('client_services').select('config').eq('client_id', clientId).eq('service_slug', 'social-media').maybeSingle(),
     ])
 
-    const cfg = (sc?.config ?? {}) as Record<string, unknown>
+    // Aantallen en kanalen staan bij de dienst zelf zolang service_contracts geen config heeft.
+    const cfg = (sc?.config ?? dienst?.config ?? {}) as Record<string, unknown>
 
     return NextResponse.json({
       niche: client?.niche ?? '',
