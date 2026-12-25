@@ -11483,3 +11483,26 @@ BEGIN
     END IF;
   END LOOP;
 END $$;
+
+-- ── Security review (25 dec 2026): handtekening bij een offerte en Remote control ──
+-- Terugdraaien: supabase/terugdraaien/security-offertes-remote-20261225.sql.
+-- De handtekening onder een offerte bewaren we ook als afbeelding.
+UPDATE storage.buckets SET allowed_mime_types = array_append(allowed_mime_types, 'image/png')
+ WHERE id = 'offertes' AND allowed_mime_types IS NOT NULL AND NOT ('image/png' = ANY(allowed_mime_types));
+-- Sleutel per sessie voor het zegel op de berichten tussen gsm en laptop. Enkel wie de sessie startte, de eigenaar en de laptop lezen de rij.
+ALTER TABLE public.remote_sessies ADD COLUMN IF NOT EXISTS sleutel text;
+-- Overnemen enkel voor een beheerder of een actieve medewerker met het recht Remote control.
+CREATE OR REPLACE FUNCTION public.remote_mag_overnemen(p_apparaat uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public' AS $function$
+  select exists (
+    select 1 from public.remote_apparaten a
+     where a.id = p_apparaat and a.ingetrokken_op is null
+       and (a.eigenaar_id = auth.uid()
+            or exists (select 1 from public.remote_toegang t where t.apparaat_id = a.id and t.gebruiker_id = auth.uid()))
+  ) and (
+    exists (select 1 from public.user_roles r where r.user_id = auth.uid() and r.role::text = 'admin')
+    or exists (select 1 from public.staff_members s where s.auth_user_id = auth.uid() and coalesce(s.active, true) and 'remote' = any(s.permissions))
+  )
+$function$;
+REVOKE ALL ON FUNCTION public.remote_mag_overnemen(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.remote_mag_overnemen(uuid) TO authenticated, service_role;
