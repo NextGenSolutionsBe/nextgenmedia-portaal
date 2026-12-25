@@ -11,6 +11,15 @@ tsconfig.tsbuildinfo
 .env
 .env.local
 .env*.local
+.env.*
+!.env.example
+
+# Sleutels voor het ondertekenen, en het rapport met leadgegevens (scripts/leads-controle.ts)
+*.p8
+*.p12
+*.pfx
+*.pem
+leads-controle-rapport*.json
 
 # Logs
 logs
