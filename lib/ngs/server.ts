@@ -218,9 +218,11 @@ export async function verplaatsDeal(admin: Admin, id: string, b: Record<string, 
     // De audit wordt vooraf gefactureerd (fase 5): bij Te factureren, versturen doet een mens.
     try {
       const { maakAuditFactuur } = await import('./facturatie-server')
-      await maakAuditFactuur(admin, id, door)
+      // Lukt het niet, dan meteen nog één keer (de sleutel maakt dat er nooit twee komen).
+      await maakAuditFactuur(admin, id, door).catch(() => maakAuditFactuur(admin, id, door))
     } catch (e) {
-      waarschuwing = [waarschuwing, `De auditfactuur kon niet klaargezet worden (${e instanceof Error ? e.message : 'onbekende fout'}). Maak ze met de hand bij Facturen.`].filter(Boolean).join(' ')
+      console.error('[ngs:auditfactuur]', e)
+      waarschuwing = [waarschuwing, `De auditfactuur kon niet klaargezet worden. Zet de deal terug op ${faseLabel('opvolgen')} en dan weer op ${faseLabel('audit')}, dan maakt de app ze.`].filter(Boolean).join(' ')
     }
   }
   return { deal: nieuw, waarschuwing }

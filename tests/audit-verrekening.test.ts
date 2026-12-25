@@ -11,13 +11,13 @@ import assert from 'node:assert/strict'
 const { maakWorkflowFactuur } = require('../lib/ngs/facturatie-server') as typeof import('../lib/ngs/facturatie-server')
 
 /** Een audit van 1.040 op factuur `audit` en een workflow van 3.000 die opgeleverd wordt. */
-function wereld(audit: Rij = {}, anders: { facturen?: Rij[]; deal?: Rij; workflows?: Rij[] } = {}) {
+function wereld(audit: Rij = {}, anders: { facturen?: Rij[]; deal?: Rij; workflows?: Rij[]; regels?: Rij[] } = {}) {
   return metKolommen(nepDatabank({
     ngs_deals: [{ id: 'd1', client_id: 'k1', audit_factuur_id: 'audit', audit_prijs: 1040, ...anders.deal }],
     ngs_projecten: [{ id: 'p1', client_id: 'k1' }],
     ngs_workflows: [{ id: 'w1', deal_id: 'd1', project_id: 'p1', naam: 'Offertes opmaken', oplossing: null, prijs: 3000, factuur_id: null, verrekend_bedrag: null }, ...(anders.workflows ?? [])],
     invoices: [{ id: 'audit', client_id: 'k1', status: 'verstuurd', amount_excl: 1040, gebundeld_in: null, cancelled_at: null, ...audit }, ...(anders.facturen ?? [])],
-    invoice_lines: [],
+    invoice_lines: (anders.regels ?? []).map((r, i) => ({ id: `l${i}`, invoice_id: 'audit', aantal: 1, korting_pct: 0, korting_eur: 0, ...r })),
   }))
 }
 type Db = ReturnType<typeof wereld>
@@ -45,6 +45,17 @@ test('kreeg de audit een korting, dan gaat enkel af wat de klant betaalde', asyn
   assert.deepEqual(await stand(wereld({ amount_excl: 900 })), [900, 2100])
 })
 
+test('de regel Audit op haar factuur telt, ook als de prijs op de deal intussen anders is', async () => {
+  const audit = (d: Rij = {}) => ({ artikel: 'Audit', prijs_excl: 1040, ...d }), km = { artikel: 'Kilometervergoeding', aantal: 160, prijs_excl: 0.43 }
+  // Terug naar Audit met één proces minder: de klant betaalde 1.040 en krijgt 1.040 verrekend.
+  assert.deepEqual(await stand(wereld({}, { deal: { audit_prijs: 745 }, regels: [audit()] })), [1040, 1960])
+  assert.deepEqual(await stand(wereld({}, { deal: { audit_prijs: 1335 }, regels: [audit()] })), [1040, 1960])
+  assert.deepEqual(await stand(wereld({ amount_excl: 1108.8 }, { deal: { audit_prijs: 745 }, regels: [audit(), km] })), [1040, 1960])
+  assert.deepEqual(await stand(wereld({ amount_excl: 936 }, { regels: [audit({ korting_pct: 10 })] })), [936, 2064])
+  // Hernoemd: dan de prijs op de deal, nooit meer dan de factuur.
+  assert.deepEqual(await stand(wereld({ amount_excl: 1108.8 }, { regels: [audit({ artikel: 'Doorlichting' }), km] })), [1040, 1960])
+})
+
 test('een deal zonder bewaarde prijs van de audit: het bedrag van de factuur', async () => {
   assert.deepEqual(await stand(wereld({}, { deal: { audit_prijs: null } })), [1040, 1960])
 })
@@ -62,7 +73,7 @@ test('een geannuleerde audit, of een audit die al verrekend is, gaat er niet af'
 
 test('lukt een lezing niet, dan komt er geen factuur met een fout bedrag; de volgende keer wel de juiste', async () => {
   // Welke lezing van die tabel mislukt: de eerste van ngs_workflows is de workflow zelf, de tweede of de audit al verrekend is.
-  for (const [tabel, keer] of [['ngs_projecten', 1], ['ngs_deals', 1], ['invoices', 1], ['invoices', 2], ['ngs_workflows', 2]] as const) {
+  for (const [tabel, keer] of [['ngs_projecten', 1], ['ngs_deals', 1], ['invoices', 1], ['invoices', 2], ['ngs_workflows', 2], ['invoice_lines', 1]] as const) {
     const db = wereld(inHoofd, { facturen: [hoofd()] })
     let n = 0
     db.fout = (t, s) => (t === tabel && s === 'select' && ++n === keer ? 'even niet bereikbaar' : undefined)
@@ -71,4 +82,23 @@ test('lukt een lezing niet, dan komt er geen factuur met een fout bedrag; de vol
     db.fout = null
     assert.deepEqual(await stand(db), [1040, 1960])
   }
+})
+
+test('enkel de eigen regel Audit telt: niet wat van een andere factuur bij kwam, niet een andere dienst', async () => {
+  const audit = (d: Rij = {}) => ({ artikel: 'Audit', prijs_excl: 1040, gebundeld_uit: null, ...d })
+  // Twee audits van dezelfde klant samen op één factuur: elke deal verrekent enkel de zijne.
+  assert.deepEqual(await stand(wereld({ amount_excl: 1785 }, { regels: [audit(), audit({ prijs_excl: 745, gebundeld_uit: 'audit2' })] })), [1040, 1960])
+  const kopie = audit({ invoice_id: 'hoofd', gebundeld_uit: 'audit' }), zelf = audit({ invoice_id: 'hoofd', prijs_excl: 745 })
+  assert.deepEqual(await stand(wereld(inHoofd, { facturen: [hoofd({ amount_excl: 1785 })], deal: { audit_prijs: 745 }, regels: [audit(), kopie, zelf] })), [1040, 1960])
+  // Haar regel aangevuld, met een andere dienst erbij, en de prijs op de deal intussen anders.
+  assert.deepEqual(await stand(wereld({ amount_excl: 1540 }, { deal: { audit_prijs: 745 }, regels: [audit({ artikel: 'Audit (2 processen)' }), audit({ artikel: 'Licentie', prijs_excl: 500 })] })), [1040, 1960])
+})
+
+test('kan de app de workflow zelf niet lezen, dan zegt ze het en komt er geen factuur', async () => {
+  const db = wereld()
+  db.fout = (t, s) => (t === 'ngs_workflows' && s === 'select' ? 'even niet bereikbaar' : undefined)
+  await assert.rejects(maak(db), /even niet bereikbaar/)
+  assert.deepEqual(db.schrijf, [])
+  db.fout = null
+  assert.deepEqual(await stand(db), [1040, 1960])
 })
