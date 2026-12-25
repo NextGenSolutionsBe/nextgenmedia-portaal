@@ -1,4 +1,5 @@
 import { safeMessage } from '@/lib/api-error'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { isOnsVeld } from '@/lib/contracten/ons-velden'
 import { randomUUID } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
@@ -86,12 +87,13 @@ async function postMetAkkoord(req: NextRequest) {
     if (!akkoord.ok) return NextResponse.json({ error: akkoord.fout }, { status: 400 })
     // Eigen voorwaarden (Instellingen → Werking → Juridische teksten): de ondertekenaar moet de versie gezien hebben die nu geldt.
     const kentTekenaar = !!eenRegel(contract.signer_name) && !!eenRegel(contract.signer_email)
-    const [juridisch, { data: klant }] = await Promise.all([
+    const [juridisch, { data: klant, error: klantFout }] = await Promise.all([
       leesInstellingen().then((i) => i.werking.juridisch).catch(() => null),
       !kentTekenaar && contract.client_id
         ? admin.from('clients').select('company_name, contact_name, email').eq('id', contract.client_id).maybeSingle()
-        : Promise.resolve({ data: null }),
+        : Promise.resolve({ data: null, error: null }),
     ])
+    stopBijLeesfout({ error: klantFout }) // anders tekent wat er ingevuld werd in plaats van de naam die we kennen
     const eigenVoorwaarden = juridisch ? eigenVoorwaardenVoor((contract as { bedrijf?: string | null }).bedrijf, juridisch) : null
     if (!zelfdeVersie(eigenVoorwaarden, voorwaarden_versie)) return NextResponse.json({ error: 'De algemene voorwaarden werden net aangepast. Herlaad de pagina en lees ze opnieuw.' }, { status: 409 })
     // De pdf kan vervangen zijn terwijl de tekenpagina open stond: nooit tekenen op een document dat niemand las.

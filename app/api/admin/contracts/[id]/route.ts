@@ -1,4 +1,5 @@
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { waitUntil } from '@vercel/functions'
 import { planNaOndertekening } from '@/lib/facturatie/contract-plan-server'
 import { NextRequest, NextResponse } from 'next/server'
@@ -230,12 +231,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const { data: oud } = await admin.from('contracts').select('id, title, bestelbon_nummer').eq('id', id).maybeSingle()
       if (!oud) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
       const nieuw = normaliseerBestelbon(body.bestelbon_nummer)
+      const vorig = (oud.bestelbon_nummer as string | null) ?? null
+      // Eerst de facturen: lukt dat niet, dan staat het vorige nummer nog op het contract en zet een nieuwe poging ze allemaal juist.
+      const { data: open, error: leesFout } = await admin.from('invoices').select('id, klant_referentie').eq('contract_id', id).eq('status', 'te_versturen')
+      stopBijLeesfout({ error: leesFout })
+      const teZetten = ((open ?? []) as { id: string; klant_referentie: string | null }[]).filter((f) => !f.klant_referentie || f.klant_referentie === vorig).map((f) => f.id)
+      const { error: factuurFout } = teZetten.length ? await admin.from('invoices').update({ klant_referentie: nieuw }).in('id', teZetten) : { error: null }
+      if (factuurFout) throw new Error(factuurFout.message)
       const { error } = await admin.from('contracts').update({ bestelbon_nummer: nieuw }).eq('id', id)
       if (error) throw new Error(/bestelbon_nummer/.test(error.message) ? 'Het bestelbonnummer bewaren vereist een database-migratie (bestelbon_nummer).' : error.message)
-      const vorig = (oud.bestelbon_nummer as string | null) ?? null
-      const { data: open } = await admin.from('invoices').select('id, klant_referentie').eq('contract_id', id).eq('status', 'te_versturen')
-      const teZetten = ((open ?? []) as { id: string; klant_referentie: string | null }[]).filter((f) => !f.klant_referentie || f.klant_referentie === vorig).map((f) => f.id)
-      if (teZetten.length) await admin.from('invoices').update({ klant_referentie: nieuw }).in('id', teZetten)
       const m = requestMeta(req)
       await logAudit({
         action: 'contract.bestelbon', entityType: 'contract', entityId: id,
@@ -252,7 +256,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       if (!isManueelGetekend(oud)) return NextResponse.json({ error: 'Enkel een contract dat handmatig op getekend gezet werd, kan zo teruggezet worden.' }, { status: 409 })
       // Wij tekenden al (tegenhandtekening): dan klopt het exemplaar met beide handtekeningen niet meer na terugzetten.
       if (oud.tegengetekend_op) return NextResponse.json({ error: 'NextGenMedia tekende dit contract al. Terugzetten kan niet meer.' }, { status: 409 })
-      const { data: ev } = await admin.from('contract_events').select('meta').eq('contract_id', id).eq('event_type', 'signed').order('created_at', { ascending: false }).limit(1).maybeSingle()
+      const ev = rijOfFout(await admin.from('contract_events').select('meta').eq('contract_id', id).eq('event_type', 'signed').order('created_at', { ascending: false }).limit(1).maybeSingle())
       const vorige = (ev?.meta as { wijze?: string; vorige_status?: string | null } | null)
       const status = statusNaOngedaan(vorige?.wijze === MANUEEL ? vorige.vorige_status : null, oud.sent_at)
       const { error } = await admin.from('contracts').update({ status, signed_at: null, ondertekening_wijze: null, ondertekening_notitie: null, ondertekening_door: null, ondertekening_via: null }).eq('id', id)
@@ -309,7 +313,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       if (!oud) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
       const k = canonicalStatus(oud.status)
       if (k !== 'geannuleerd' && k !== 'niet_geaccepteerd') return NextResponse.json({ error: 'Enkel een geannuleerd of niet-geaccepteerd contract kan terug opengezet worden.' }, { status: 409 })
-      const { data: ev } = await admin.from('contract_events').select('meta').eq('contract_id', id).in('event_type', ['cancelled', 'niet_geaccepteerd']).order('created_at', { ascending: false }).limit(1).maybeSingle()
+      const ev = rijOfFout(await admin.from('contract_events').select('meta').eq('contract_id', id).in('event_type', ['cancelled', 'niet_geaccepteerd']).order('created_at', { ascending: false }).limit(1).maybeSingle())
       const status = statusNaOngedaan((ev?.meta as { vorige_status?: string | null } | null)?.vorige_status, oud.sent_at)
       const { error } = await admin.from('contracts').update({ status }).eq('id', id)
       if (error) throw new Error(error.message)

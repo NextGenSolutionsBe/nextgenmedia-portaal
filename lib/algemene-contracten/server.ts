@@ -475,9 +475,17 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
   if (!onderwerp) throw new AcFout('Het onderwerp is verplicht.')
   const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
   let mislukt: string | null = null
+  const zetVerstuurd = async (op: string) => {
+    const { error } = await admin.from('algemene_contracten').update({ laatst_verstuurd_op: op, ...(c.tegenpartij_email ? {} : { tegenpartij_email: aan }) }).eq('id', id)
+    if (error) throw new AcFout('De mail is vertrokken, maar dat staat nog niet bij het contract. Klik nog eens op Versturen: er vertrekt geen tweede mail.', 503)
+  }
   if (sleutel) {
     const { data: al } = await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
-    if (al?.status === 'sent') return { id: al.id, verstuurd_op: al.created_at, al_verstuurd: true }
+    if (al?.status === 'sent') {
+      // Vertrokken, maar het contract zegt nog van niet (de databank antwoordde toen niet): nu wel.
+      if (!c.laatst_verstuurd_op || c.laatst_verstuurd_op < al.created_at) await zetVerstuurd(al.created_at)
+      return { id: al.id, verstuurd_op: al.created_at, al_verstuurd: true }
+    }
     if (al?.status === 'bezig') throw new AcFout(MAIL_BEZIG, 409)
     if (al?.status === 'error') mislukt = al.id
   }
@@ -515,8 +523,8 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
   if (logId) await admin.from('email_messages').update({ status: res.ok ? 'sent' : 'error', error: res.ok ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
   if (!res.ok) throw new AcFout(res.error || 'Verzenden mislukt')
   const op = t()
-  await admin.from('algemene_contracten').update({ laatst_verstuurd_op: op, ...(c.tegenpartij_email ? {} : { tegenpartij_email: aan }) }).eq('id', id)
   await logEvent(admin, id, 'verstuurd', door.email, { aan, bijlage: !!bijlage, ter_ondertekening: c.partij_nodig && !c.partij_getekend_op })
+  await zetVerstuurd(op)
   return { id: logId, verstuurd_op: op }
 }
 

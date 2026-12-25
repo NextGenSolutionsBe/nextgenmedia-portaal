@@ -17,9 +17,11 @@ let weiger: (rij: any) => string | false = () => false
 let pogingen: any[] = []
 let gelezen: string[] = []
 let rij: any = null
+let klantStuk = false
 const databank = () => nepDatabank(tabellen, {
   ervoor: (_t, _s, r) => { rij = r },
   fout: (tabel, soort) => {
+    if (tabel === 'clients') return klantStuk && 'canceling statement due to statement timeout'
     if (tabel !== 'contract_signatures') return false
     if (soort === 'select') { gelezen.push(tabel); return false }
     pogingen.push(rij)
@@ -77,7 +79,7 @@ beforeEach(async () => {
   const pdf = await PDFDocument.create(); pdf.addPage([595, 842])
   opslag.clear(); opslag.set('k/a.pdf', await pdf.save())
   tabellen = { contract_signatures: [], clients: [], contracts: [{ id: 'c1', access_token: 't1', status: 'viewed', pdf_path: 'k/a.pdf', signer_name: BEWIJS.signer_name, signer_email: BEWIJS.signer_email, detected_fields: [] }] }
-  weiger = () => false; pogingen = []; gelezen = []
+  weiger = () => false; pogingen = []; gelezen = []; klantStuk = false
 })
 
 test('eenRegel: stuurtekens worden een spatie, en nooit een halve emoji aan het einde', () => {
@@ -120,6 +122,18 @@ test('viel enkel het antwoord weg, dan komt er geen tweede rij', async () => {
   weiger = () => 'bewaard'
   assert.equal((await teken({ signer_vat: 'BE0' })).length, 1)
   assert.equal(pogingen.length, 1)
+})
+
+test('de naam die we kennen is even niet te lezen: er wordt niets getekend, ook niet met wat er ingevuld werd', async () => {
+  Object.assign(tabellen.contracts[0], { client_id: 'k1', signer_name: null, signer_email: null })
+  tabellen.clients.push({ id: 'k1', company_name: 'Bakkerij', contact_name: BEWIJS.signer_name, email: BEWIJS.signer_email })
+  klantStuk = true
+  const invoer = { signer_name: 'Iemand anders', signer_email: adres('ander') }
+  await assert.rejects(teken(invoer), /400/)
+  assert.deepEqual([tabellen.contracts[0].status, tabellen.contract_signatures.length, opslag.size], ['viewed', 0, 1])
+  klantStuk = false
+  const [r] = await teken(invoer)
+  assert.deepEqual([r.signer_name, r.signer_email], [BEWIJS.signer_name, BEWIJS.signer_email])
 })
 
 // ── Het certificaat ──────────────────────────────────────────────────────────

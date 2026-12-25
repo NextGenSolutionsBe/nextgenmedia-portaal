@@ -1,4 +1,5 @@
 import 'server-only'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { seedLijst, ontdubbelTypes, normaliseerType, typeSleutel, typeVanContract } from './types'
 
 /**
@@ -17,25 +18,30 @@ export function ontbreekt(message: unknown): boolean {
   return /does not exist|Could not find/i.test(String(message ?? ''))
 }
 
-async function leesTabel(admin: Admin): Promise<Array<{ id: string; naam: string; actief: boolean; volgorde: number }> | null> {
+async function leesTabel(admin: Admin, streng: boolean): Promise<Array<{ id: string; naam: string; actief: boolean; volgorde: number }> | null> {
   try {
     const { data, error } = await admin.from('contract_types').select('id, naam, actief, volgorde').order('volgorde').order('naam')
+    if (streng) stopBijLeesfout({ error })
     if (error) return null   // tabel bestaat nog niet (of is onleesbaar) → terugval
     return (data ?? []) as Array<{ id: string; naam: string; actief: boolean; volgorde: number }>
-  } catch { return null }
+  } catch (e) { if (streng) throw e; return null }
 }
 
 /** Alle contracttypes die op contracten staan (leeg → 'Niet toegewezen'). */
-export async function typesInGebruik(admin: Admin): Promise<string[]> {
+export async function typesInGebruik(admin: Admin, streng = false): Promise<string[]> {
   try {
-    const { data } = await admin.from('contracts').select('contract_type').limit(5000)
+    const { data, error } = await admin.from('contracts').select('contract_type').limit(5000)
+    if (streng) stopBijLeesfout({ error })
     return ((data ?? []) as Array<{ contract_type: string | null }>).map((c) => typeVanContract(c.contract_type))
-  } catch { return [] }
+  } catch (e) { if (streng) throw e; return [] }
 }
 
-/** De volledige lijst types met gebruikstelling — altijd gevuld, ook vóór de migratie. */
-export async function lijstTypes(admin: Admin): Promise<{ types: ContracttypeRij[]; tabelAanwezig: boolean }> {
-  const [rijen, gebruikt] = await Promise.all([leesTabel(admin), typesInGebruik(admin)])
+/**
+ * De volledige lijst types met gebruikstelling, altijd gevuld, ook vóór de migratie. `streng`, voor wie er iets mee
+ * wijzigt: een lezing die mislukt is dan een fout, geen type dat niemand gebruikt.
+ */
+export async function lijstTypes(admin: Admin, streng = false): Promise<{ types: ContracttypeRij[]; tabelAanwezig: boolean }> {
+  const [rijen, gebruikt] = await Promise.all([leesTabel(admin, streng), typesInGebruik(admin, streng)])
   const telling = new Map<string, number>()
   for (const g of gebruikt) telling.set(typeSleutel(g), (telling.get(typeSleutel(g)) ?? 0) + 1)
 

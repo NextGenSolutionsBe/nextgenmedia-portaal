@@ -10,7 +10,7 @@ import { logContractEvent } from '@/lib/contract-audit'
 import { revalidatePath } from 'next/cache'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { magRijZien } from '@/lib/bedrijven/afscherming-server'
-import { NIET_NAAR_VERZONDEN } from '@/lib/contract-status'
+import { canonicalStatus, NIET_NAAR_VERZONDEN } from '@/lib/contract-status'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -78,6 +78,20 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // Optioneel: een verborgen kopie naar het eigen adres (aanvulling op het logboek, geen vervanging).
     const bcc = b.kopie_naar_mij === true && user.email && EMAIL.test(user.email) ? [user.email] : []
 
+    const nu = () => new Date().toISOString()
+    // Een herinnering bij een al verstuurd contract laat status en verzenddatum
+    // ongemoeid: "Geopend" blijft zichtbaar en de wachttijd telt verder.
+    const herinnering = b.herinnering === true && !!contract.sent_at
+    // Status → verzonden (sent), tenzij al getekend/geannuleerd (ook als dat tijdens het versturen gebeurde). Enkel een antwoord als het
+    // niet lukte: nog eens versturen met dezelfde sleutel stuurt geen tweede mail en zet het contract alsnog op verzonden.
+    const zetVerzonden = async () => {
+      if (herinnering || ['signed', 'getekend', 'cancelled', 'geannuleerd', 'niet_geaccepteerd', 'declined'].includes(String(contract.status))) return null
+      const { error } = await admin.from('contracts').update({ status: 'sent', sent_at: nu() }).eq('id', id).not('status', 'in', NIET_NAAR_VERZONDEN)
+      if (!error) return null
+      console.error('[contractmail] status → verzonden mislukt:', error.message)
+      return NextResponse.json({ error: 'De mail is vertrokken, maar het contract staat nog niet op verzonden. Klik nog eens op Versturen: er vertrekt geen tweede mail.' }, { status: 503 })
+    }
+
     // Een sleutel per verzendpoging (zoals /api/admin/email/send): dubbelklikken of opnieuw proberen
     // na een netwerkfout stuurt nooit een tweede mail.
     const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
@@ -89,6 +103,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         if (al.status !== 'error') {
           // Intussen aangepast in hetzelfde venster: niet doen alsof de nieuwe versie vertrok.
           if (al.to_email !== toEmail || al.subject !== subject || (al.body ?? '') !== body || (al.cc ?? '') !== cc.join(', ')) return NextResponse.json({ error: `Deze mail vertrok al naar ${al.to_email}, zonder je laatste aanpassing. Sluit het venster en open het opnieuw om nog een mail te sturen.` }, { status: 409 })
+          // De mail vertrok al, maar het contract bleef klaarstaan (de databank antwoordde toen niet): nu wel op verzonden.
+          const nogNiet = al.status === 'sent' && ['klaar_voor_verzenden', 'verlopen'].includes(canonicalStatus(contract.status)) ? await zetVerzonden() : null
+          if (nogNiet) return nogNiet
           return NextResponse.json({ ok: true, id: al.id, log_id: al.id, to: al.to_email, al_verstuurd: true })
         }
         herprobeerId = String(al.id)
@@ -103,7 +120,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const htmlOpts = { bodyText: body, ctaText, ctaLink, merk, handtekening: handtekeningVoor(user.email, merk) }
     const html = buildEmailHtml(htmlOpts)
     const text = buildEmailText(htmlOpts)
-    const nu = () => new Date().toISOString()
     const bijlage = ctaLink ? `Ondertekenlink: ${ctaLink}${contract.signed_pdf_path ? ' · getekende versie beschikbaar' : contract.pdf_path ? ` · contractversie: ${String(contract.pdf_path).split('/').pop()}` : ''}` : contract.pdf_path ? `Contractversie: ${String(contract.pdf_path).split('/').pop()}` : null
 
     // 1. Eerst loggen: zo is elke verzendpoging terug te vinden, ook als er onderweg iets misgaat.
@@ -134,15 +150,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     if (!result.ok) return NextResponse.json({ error: result.error, log_id: logId }, { status: 400 })
 
-    // Een herinnering bij een al verstuurd contract laat status en verzenddatum
-    // ongemoeid: "Geopend" blijft zichtbaar en de wachttijd telt verder.
-    const herinnering = b.herinnering === true && !!contract.sent_at
-    // Status → verzonden (sent) + audit, tenzij al getekend/geannuleerd (ook als dat tijdens het versturen gebeurde).
-    if (!herinnering && !['signed', 'getekend', 'cancelled', 'geannuleerd', 'niet_geaccepteerd', 'declined'].includes(String(contract.status))) {
-      try {
-        await admin.from('contracts').update({ status: 'sent', sent_at: nu() }).eq('id', id).not('status', 'in', NIET_NAAR_VERZONDEN)
-      } catch { }
-    }
+    // 4. Contract op verzonden + audit.
+    const nogNiet = await zetVerzonden()
     await logContractEvent(admin, id, herinnering ? 'herinnering_verstuurd' : 'sent', {
       actor: user.email ?? user.id, meta: { to: toEmail, cc: cc.length ? cc : null, template: templateNaam, email_message_id: logId, provider_id: result.id ?? null },
     })
@@ -153,6 +162,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       if (contract.client_id) revalidatePath(`/admin/clients/${contract.client_id}`)
     } catch { }
 
+    if (nogNiet) return nogNiet
     return NextResponse.json({ ok: true, id: result.id, to: toEmail, log_id: logId })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

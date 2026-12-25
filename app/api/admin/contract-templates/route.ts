@@ -73,7 +73,11 @@ export async function POST(req: NextRequest) {
         await admin.from('contract_templates').delete().eq('id', templateId)
         throw new Error(`PDF upload mislukt: ${uploadErr.message}`)
       }
-      await admin.from('contract_templates').update({ pdf_path: pdfPath }).eq('id', templateId)
+      const { error: padErr } = await admin.from('contract_templates').update({ pdf_path: pdfPath }).eq('id', templateId)
+      if (padErr) {
+        await admin.from('contract_templates').delete().eq('id', templateId)
+        throw new Error('De PDF kon niet bij de template bewaard worden. Er is niets aangemaakt, probeer het opnieuw.')
+      }
       if (pdfPad) await ruimOpgeladenOp(admin, pdfPad)
     }
 

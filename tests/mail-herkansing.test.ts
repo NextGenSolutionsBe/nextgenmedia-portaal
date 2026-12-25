@@ -175,3 +175,18 @@ test('contractbibliotheek: dezelfde tekst zonder bijlage is een andere mail', as
   assert.equal(post.bezorgd[0].attachments, undefined)
   assert.equal(t.email_messages[0].status, 'sent')
 })
+
+for (const [nr, tabel, verstuurd] of [[0, 'contracts', (c: any) => c.status === 'sent' && !!c.sent_at], [3, 'algemene_contracten', (c: any) => !!c.laatst_verstuurd_op && c.tegenpartij_email === adres('klant')]] as const) {
+  test(`${VERZENDERS[nr].naam}: vertrokken, maar het contract zegt nog van niet = een melding, en nog eens klikken zet het recht zonder tweede mail`, async () => {
+    const { stuur } = VERZENDERS[nr]
+    storing = `${tabel} update`
+    const uit = await stuur(mail())
+    assert.equal(uit.status, 503)
+    assert.match(uit.fout!, /vertrokken.*geen tweede mail/)
+    assert.deepEqual([post.bezorgd.length, t.email_messages[0].status, verstuurd(t[tabel][0])], [1, 'sent', false])
+    t.email_messages[0].created_at = '2026-12-01T10:00:00Z'
+    storing = ''
+    assert.equal((await stuur(mail())).status, 200)
+    assert.deepEqual([post.bezorgd.length, t.email_messages.length, verstuurd(t[tabel][0])], [1, 1, true])
+  })
+}

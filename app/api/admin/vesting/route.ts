@@ -1,5 +1,6 @@
 import { leesGetal } from '@/lib/getal'
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
@@ -253,9 +254,10 @@ function schemaVan(wam: Record<string, unknown> | null | undefined) {
  * het schema hoorden. Bij een nieuwe WAM-klant is er nog niets (null).
  */
 async function synchroniseerTermijnen(admin: Admin, wamId: string, oudeWam: Record<string, unknown> | null): Promise<void> {
-  const { data: wam } = await admin.from('vesting_wam').select('*').eq('id', wamId).maybeSingle()
+  const wam = rijOfFout(await admin.from('vesting_wam').select('*').eq('id', wamId).maybeSingle())
   if (!wam) return
-  const { data: bestaand } = await admin.from('vesting_wam_termijnen').select('*').eq('wam_id', wamId)
+  const { data: bestaand, error: leesFout } = await admin.from('vesting_wam_termijnen').select('*').eq('wam_id', wamId)
+  stopBijLeesfout({ error: leesFout })
   const plan = planTermijnSync(schemaVan(oudeWam), schemaVan(wam), (bestaand ?? []) as BestaandeTermijn[])
   const nu = new Date().toISOString()
 
@@ -274,8 +276,9 @@ async function synchroniseerTermijnen(admin: Admin, wamId: string, oudeWam: Reco
     const { error } = await admin.from('vesting_wam_termijnen').update({ ...waarden, updated_at: nu }).eq('id', id)
     if (error) throw new Error(error.message)
   }
-  for (const s of plan.invoegen) {
-    const { error } = await admin.from('vesting_wam_termijnen').insert({ wam_id: wamId, ...s, status: 'gepland' })
+  // Alle nieuwe in één keer: er staat nooit maar een deel.
+  if (plan.invoegen.length) {
+    const { error } = await admin.from('vesting_wam_termijnen').insert(plan.invoegen.map((s) => ({ wam_id: wamId, ...s, status: 'gepland' })))
     if (error) throw new Error(error.message)
   }
 }
@@ -308,9 +311,10 @@ async function facturenVoorContracten(admin: Admin, moduleIds: string[]): Promis
  * gekoppelde contract automatisch op de juiste maand gekoppeld.
  */
 async function synchroniseerContractTermijnen(admin: Admin, contractId: string, oudContract: Record<string, unknown> | null): Promise<void> {
-  const { data: c } = await admin.from('vesting_contracten').select('*').eq('id', contractId).maybeSingle()
+  const c = rijOfFout(await admin.from('vesting_contracten').select('*').eq('id', contractId).maybeSingle())
   if (!c) return
-  const { data: bestaand } = await admin.from('vesting_contract_termijnen').select('*').eq('contract_id', contractId)
+  const { data: bestaand, error: leesFout } = await admin.from('vesting_contract_termijnen').select('*').eq('contract_id', contractId)
+  stopBijLeesfout({ error: leesFout })
   const plan = planTermijnSync(contractSchemaVan(oudContract), contractSchemaVan(c), (bestaand ?? []) as BestaandeTermijn[])
   const nu = new Date().toISOString()
   for (const h of plan.hernummeren) {
@@ -326,11 +330,12 @@ async function synchroniseerContractTermijnen(admin: Admin, contractId: string, 
     const { error } = await admin.from('vesting_contract_termijnen').update({ ...waarden, updated_at: nu }).eq('id', id)
     if (error) throw new Error(error.message)
   }
-  for (const s of plan.invoegen) {
-    const { error } = await admin.from('vesting_contract_termijnen').insert({ contract_id: contractId, ...s, status: 'gepland', in_contract: true })
+  if (plan.invoegen.length) {
+    const { error } = await admin.from('vesting_contract_termijnen').insert(plan.invoegen.map((s) => ({ contract_id: contractId, ...s, status: 'gepland', in_contract: true })))
     if (error) throw new Error(error.message)
   }
-  await koppelFacturen(admin, contractId, c.contract_id ? String(c.contract_id) : null)
+  // Lukt het koppelen nu niet, dan komt het bij de volgende wijziging of met de knop Facturen koppelen.
+  await koppelFacturen(admin, contractId, c.contract_id ? String(c.contract_id) : null).catch(() => 0)
 }
 
 /** Facturen uit Facturen automatisch aan de termijnen van dit contract koppelen (op maand). */
@@ -341,7 +346,8 @@ async function koppelFacturen(admin: Admin, contractId: string, moduleContractId
     facturenVoorContracten(admin, [moduleContractId]),
   ])
   // Facturen die al aan een ándere termijn (van eender welk contract) hangen, niet nog eens.
-  const { data: elders } = await admin.from('vesting_contract_termijnen').select('invoice_id').in('invoice_id', facturen.map((f) => f.id).concat(['00000000-0000-0000-0000-000000000000'])).neq('contract_id', contractId)
+  const { data: elders, error: eldersFout } = await admin.from('vesting_contract_termijnen').select('invoice_id').in('invoice_id', facturen.map((f) => f.id).concat(['00000000-0000-0000-0000-000000000000'])).neq('contract_id', contractId)
+  stopBijLeesfout({ error: eldersFout })
   const bezet = new Set(((elders ?? []) as { invoice_id: string }[]).map((r) => r.invoice_id))
   const voorstel = stelKoppelingenVoor(
     ((termijnen ?? []) as { id: string; periode: string; bedrag_excl: number; invoice_id: string | null; status: string }[])
@@ -349,7 +355,8 @@ async function koppelFacturen(admin: Admin, contractId: string, moduleContractId
     facturen.filter((f) => !bezet.has(f.id)),
   )
   for (const k of voorstel) {
-    await admin.from('vesting_contract_termijnen').update({ invoice_id: k.invoice_id, updated_at: new Date().toISOString() }).eq('id', k.termijn_id).is('invoice_id', null)
+    const { error } = await admin.from('vesting_contract_termijnen').update({ invoice_id: k.invoice_id, updated_at: new Date().toISOString() }).eq('id', k.termijn_id).is('invoice_id', null)
+    if (error) throw new Error(error.message)
   }
   return voorstel.length
 }
@@ -381,19 +388,27 @@ async function factureerTermijn(admin: Admin, termijnId: string, actorId: string
   // kind 'wam': dit is omzet van Marco's WAM-portefeuille, geen NGM-klantomzet.
   // Financiën telt enkel kind 'client'; zo blijft de NGM-omzet zuiver.
   // De sleutel is uniek in de databank: twee klikken tegelijk geven zo nooit twee facturen.
+  const sleutel = `wam:${termijnId}`
+  const zetGefactureerd = async (factuurId: string) => {
+    const { error } = await admin.from('vesting_wam_termijnen').update({
+      status: 'gefactureerd', invoice_id: factuurId, updated_at: new Date().toISOString(),
+    }).eq('id', termijnId).is('invoice_id', null)
+    if (error) throw new Error('De factuur staat in Facturen, maar de termijn nog niet op gefactureerd. Klik nog eens op Factuur maken: er komt geen tweede bij.')
+  }
   const invoiceId = await veiligInsertId(admin, 'invoices', {
     client_id: wam.client_id ?? null, service_slug: null, invoice_month: periode, invoice_date: factuurdatum,
     description: omschrijving, amount_excl: excl, vat_pct: btw, amount_incl: incl,
     status: 'te_versturen', created_by: actorId,
     kind: 'wam', source: 'vesting', wam_id: wam.id, contract_bedrag_excl: excl, currency: 'EUR',
-    voorstel_sleutel: `wam:${termijnId}`,
-  }).catch((e: unknown) => {
-    if (/duplicate|unique/i.test(e instanceof Error ? e.message : '')) throw new Error('Voor deze termijn bestaat al een factuur.')
-    throw e
+    voorstel_sleutel: sleutel,
+  }).catch(async (e: unknown) => {
+    if (!/duplicate|unique/i.test(e instanceof Error ? e.message : '')) throw e
+    // Bleef de termijn vorige keer achter, dan hangt ze nu alsnog aan haar factuur.
+    const al = rijOfFout(await admin.from('invoices').select('id').eq('voorstel_sleutel', sleutel).not('status', 'in', '(geannuleerd,gecrediteerd)').maybeSingle())
+    if (al) await zetGefactureerd(String(al.id))
+    throw new Error('Voor deze termijn bestaat al een factuur.')
   })
-  await admin.from('vesting_wam_termijnen').update({
-    status: 'gefactureerd', invoice_id: invoiceId, updated_at: new Date().toISOString(),
-  }).eq('id', termijnId)
+  await zetGefactureerd(invoiceId)
   try { revalidatePath('/admin/invoices') } catch { }
   return { invoiceId, waarschuwing: null }
 }
@@ -480,14 +495,18 @@ async function postMetAkkoord(req: NextRequest) {
       const volgnr = Math.max(0, ...((nrs ?? []) as { volgnr: number }[]).map((x) => Number(x.volgnr) || 0)) + 1
       const nu = new Date().toISOString()
       const rest = Math.round((totaal - deel) * 100) / 100
-      const { error: e1 } = await admin.from(TABEL.contracttermijn).update({ bedrag_excl: deel, notitie: t.notitie ? `${t.notitie} · deel 1` : 'deel 1', updated_at: nu }).eq('id', id)
-      if (e1) throw new Error(e1.message)
       const datumRest = datum(b.factuurdatum_rest) ?? String(t.factuurdatum).slice(0, 10)
-      const { error: e2 } = await admin.from(TABEL.contracttermijn).insert({
+      // Eerst deel 2 erbij, dan pas deel 1 kleiner: lukt er iets niet, dan is er nooit een bedrag weg.
+      const { data: deel2, error: e1 } = await admin.from(TABEL.contracttermijn).insert({
         contract_id: t.contract_id, volgnr, periode: datumRest.slice(0, 7), factuurdatum: datumRest, bedrag_excl: rest, btw_pct: t.btw_pct,
         status: 'gepland', in_contract: t.in_contract, notitie: `deel 2 (gesplitst uit termijn ${t.volgnr})`,
-      })
-      if (e2) throw new Error(e2.message)
+      }).select('id').single()
+      if (e1) throw new Error(e1.message)
+      const { error: e2 } = await admin.from(TABEL.contracttermijn).update({ bedrag_excl: deel, notitie: t.notitie ? `${t.notitie} · deel 1` : 'deel 1', updated_at: nu }).eq('id', id)
+      if (e2) {
+        await admin.from(TABEL.contracttermijn).delete().eq('id', deel2.id)
+        throw new Error(e2.message)
+      }
       await logAudit({
         action: 'vesting.contracttermijn.splits', entityType: TABEL.contracttermijn, entityId: id,
         summary: `Vesting: termijn ${t.volgnr} gesplitst in ${deel} + ${rest}`,
@@ -502,7 +521,8 @@ async function postMetAkkoord(req: NextRequest) {
       const { data: c } = await admin.from('vesting_contracten').select('*').eq('id', cid).maybeSingle()
       if (!c) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 404 })
       // Ontbreken de termijnen nog (contract van vóór deze functie), dan eerst het schema aanmaken.
-      const { count } = await admin.from(TABEL.contracttermijn).select('id', { count: 'exact', head: true }).eq('contract_id', cid)
+      const { count, error: telFout } = await admin.from(TABEL.contracttermijn).select('id', { count: 'exact', head: true }).eq('contract_id', cid)
+      stopBijLeesfout({ error: telFout })
       if (!count) await synchroniseerContractTermijnen(admin, cid, null)
       const aantal = await koppelFacturen(admin, cid, c.contract_id ? String(c.contract_id) : null)
       return NextResponse.json({ ok: true, gekoppeld: aantal })
@@ -543,8 +563,14 @@ async function postMetAkkoord(req: NextRequest) {
     }
     const rijTerug = data as unknown as { id?: string; nr?: string } | null
     const nieuwId = rijTerug?.id ?? null
-    if (resource === 'wam' && nieuwId) await synchroniseerTermijnen(admin, nieuwId, null)
-    if (resource === 'contract' && nieuwId) await synchroniseerContractTermijnen(admin, nieuwId, null)
+    try {
+      if (resource === 'wam' && nieuwId) await synchroniseerTermijnen(admin, nieuwId, null)
+      if (resource === 'contract' && nieuwId) await synchroniseerContractTermijnen(admin, nieuwId, null)
+    } catch (e) {
+      // Zonder haar termijnen komt een nieuwe kaart er niet: anders staat ze er na opnieuw proberen twee keer.
+      await admin.from(TABEL[resource]).delete().eq('id', String(nieuwId))
+      throw e
+    }
 
     await logAudit({
       action: `vesting.${resource}.create`, entityType: TABEL[resource], entityId: nieuwId,
@@ -602,7 +628,8 @@ async function patchMetAkkoord(req: NextRequest) {
         if (nieuweStatus === 'gepland' && oud.invoice_id) rij.status = 'gefactureerd'
         // Annuleren met factuur: de factuur mee annuleren.
         if (nieuweStatus === 'geannuleerd' && oud.invoice_id && oud.status !== 'geannuleerd') {
-          await admin.from('invoices').update({ status: 'geannuleerd', updated_at: rij.updated_at }).eq('id', oud.invoice_id)
+          const { error: factuurFout } = await admin.from('invoices').update({ status: 'geannuleerd', updated_at: rij.updated_at }).eq('id', oud.invoice_id)
+          if (factuurFout) throw new Error(factuurFout.message)
           try { revalidatePath('/admin/invoices') } catch { }
         }
       }
@@ -615,7 +642,8 @@ async function patchMetAkkoord(req: NextRequest) {
         if (rij.periode === null) delete rij.periode
         // Een factuur kan maar aan één termijn hangen.
         if (rij.invoice_id) {
-          const { data: al } = await admin.from(TABEL.contracttermijn).select('id').eq('invoice_id', String(rij.invoice_id)).neq('id', id).limit(1)
+          const { data: al, error: alFout } = await admin.from(TABEL.contracttermijn).select('id').eq('invoice_id', String(rij.invoice_id)).neq('id', id).limit(1)
+          stopBijLeesfout({ error: alFout })
           if (al?.length) return NextResponse.json({ error: 'Die factuur hangt al aan een andere termijn.' }, { status: 409 })
           const { data: inv } = await admin.from('invoices').select('id').eq('id', String(rij.invoice_id)).maybeSingle()
           if (!inv) return NextResponse.json({ error: 'Factuur niet gevonden.' }, { status: 404 })
@@ -626,27 +654,38 @@ async function patchMetAkkoord(req: NextRequest) {
       }
       // De WAM-rij / het contract van vóór de wijziging: daaruit volgt welke termijnen bij het schema hoorden.
       const oudeWam = resource === 'wam'
-        ? ((await admin.from(TABEL.wam).select('*').eq('id', id).maybeSingle()).data as Record<string, unknown> | null)
+        ? rijOfFout(await admin.from(TABEL.wam).select('*').eq('id', id).maybeSingle()) as Record<string, unknown> | null
         : null
       const oudContract = resource === 'contract'
-        ? ((await admin.from(TABEL.contract).select('*').eq('id', id).maybeSingle()).data as Record<string, unknown> | null)
+        ? rijOfFout(await admin.from(TABEL.contract).select('*').eq('id', id).maybeSingle()) as Record<string, unknown> | null
         : null
+      if (resource === 'contract' && rij.uitgesloten_kosten !== undefined) {
+        // Met kostenlijnen is hun som de kostenaftrek; die beheer je per lijn (POST /api/admin/vesting/kosten).
+        const { count, error: telFout } = await admin.from('vesting_kosten').select('id', { count: 'exact', head: true }).eq('vesting_contract_id', id)
+        stopBijLeesfout({ error: telFout })
+        if ((count ?? 0) > 0) delete rij.uitgesloten_kosten
+      }
       if (resource === 'contract' && rij.contract_id !== undefined && oudContract && (oudContract.contract_id ?? null) !== (rij.contract_id ?? null) && oudContract.contract_id) {
         // Ander (of geen) contract gekoppeld: facturen van het VORIGE contract horen niet meer bij
         // deze termijnen. Enkel die koppeling vervalt; termijnen en facturen zelf blijven bestaan.
-        const { data: oudeFacturen } = await admin.from('invoices').select('id').eq('contract_id', String(oudContract.contract_id))
+        const { data: oudeFacturen, error: leesFout } = await admin.from('invoices').select('id').eq('contract_id', String(oudContract.contract_id))
+        stopBijLeesfout({ error: leesFout })
         const ids = ((oudeFacturen ?? []) as { id: string }[]).map((x) => x.id)
-        if (ids.length) await admin.from(TABEL.contracttermijn).update({ invoice_id: null, updated_at: rij.updated_at }).eq('contract_id', id).in('invoice_id', ids)
-      }
-      if (resource === 'contract' && rij.uitgesloten_kosten !== undefined) {
-        // Met kostenlijnen is hun som de kostenaftrek; die beheer je per lijn (POST /api/admin/vesting/kosten).
-        const { count } = await admin.from('vesting_kosten').select('id', { count: 'exact', head: true }).eq('vesting_contract_id', id)
-        if ((count ?? 0) > 0) delete rij.uitgesloten_kosten
+        if (ids.length) {
+          const { error: losFout } = await admin.from(TABEL.contracttermijn).update({ invoice_id: null, updated_at: rij.updated_at }).eq('contract_id', id).in('invoice_id', ids)
+          if (losFout) throw new Error(losFout.message)
+        }
       }
       ;({ error } = await admin.from(TABEL[resource]).update(rij).eq('id', id))
       if (error && /toerekening_pct|contract_id|betaald_bij_stop|lead_soort|meetellend_vast|meetellend_uitleg|verdeling/.test(error.message)) throw new Error('De databank is nog niet bijgewerkt voor deze velden.')
-      if (!error && resource === 'wam') await synchroniseerTermijnen(admin, id, oudeWam)
-      if (!error && resource === 'contract') await synchroniseerContractTermijnen(admin, id, oudContract)
+      // Volgen de termijnen niet, dan staat de kaart weer zoals ze was: opnieuw bewaren neemt ze dan wel mee.
+      const terug = async (e: unknown) => {
+        const oud = oudeWam ?? oudContract ?? {}
+        await admin.from(TABEL[resource]).update(Object.fromEntries(Object.keys(rij).map((k) => [k, oud[k] ?? null]))).eq('id', id)
+        throw e
+      }
+      if (!error && resource === 'wam') await synchroniseerTermijnen(admin, id, oudeWam).catch(terug)
+      if (!error && resource === 'contract') await synchroniseerContractTermijnen(admin, id, oudContract).catch(terug)
     }
     if (error) {
       if (/duplicate key|unique/i.test(error.message)) return NextResponse.json({ error: 'Dat nummer bestaat al.' }, { status: 409 })
@@ -677,12 +716,13 @@ async function deleteMetAkkoord(req: NextRequest) {
 
     const admin = createAdminSupabaseClient()
     if (resource === 'termijn') {
-      const { data: t } = await admin.from(TABEL.termijn).select('invoice_id').eq('id', id).maybeSingle()
+      const t = rijOfFout(await admin.from(TABEL.termijn).select('invoice_id').eq('id', id).maybeSingle())
       if (t?.invoice_id) return NextResponse.json({ error: 'Deze termijn heeft al een factuur. Annuleer ze in plaats van ze te verwijderen.' }, { status: 409 })
     }
     if (resource === 'wam') {
       // Een WAM-klant met facturen verdwijnt niet zomaar; de facturen zouden hun herkomst verliezen.
-      const { count } = await admin.from(TABEL.termijn).select('id', { count: 'exact', head: true }).eq('wam_id', id).not('invoice_id', 'is', null)
+      const { count, error: telFout } = await admin.from(TABEL.termijn).select('id', { count: 'exact', head: true }).eq('wam_id', id).not('invoice_id', 'is', null)
+      stopBijLeesfout({ error: telFout })
       if ((count ?? 0) > 0) return NextResponse.json({ error: 'Deze WAM-klant heeft al facturen. Zet de status op stopgezet in plaats van te verwijderen.' }, { status: 409 })
     }
     // Ooit door alle drie getekend: dan verdwijnt de kaart nooit echt, ze wordt geschrapt en iedereen tekent opnieuw.

@@ -293,7 +293,8 @@ async function voegAkkoordToe(admin: Admin, tabel: 'vennoot_budget_extra_akkoord
   const wie = vennootVan(inv.userId, await vennotenInstelling(admin))
   if (!wie) { if (stil) return; throw new UitgaveFout('Enkel Marco, Bram en Chiara geven akkoord, elk met hun eigen account.', 403) }
   const { error } = await admin.from(tabel).insert({ [kolom]: id, vennoot: wie, user_id: inv.userId, naam: inv.naam, inhoud_tekst: tekst, ip: inv.ip, user_agent: inv.ua?.slice(0, 400) ?? null })
-  if (error && !/duplicate|23505/i.test(`${error.code} ${error.message}`)) throw new Error(error.message)
+  // Stil: het budget of de uitgave staat al bewaard, een fout zou ze nog eens laten bewaren. Dan geeft hij zijn akkoord met de knop.
+  if (error && !stil && !/duplicate|23505/i.test(`${error.code} ${error.message}`)) throw new Error(error.message)
 }
 
 // ── Extra budget ─────────────────────────────────────────────────────────────

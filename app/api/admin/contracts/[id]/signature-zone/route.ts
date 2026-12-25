@@ -1,4 +1,5 @@
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import { controleerZone, zoneKolommen } from '@/lib/contracten/tegenhandtekening'
 import { klantZone } from '@/lib/contracten/klant-zone'
 import { NextRequest, NextResponse } from 'next/server'
@@ -24,7 +25,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const ons = body.ons ? zoneKolommen(controleerZone(body.ons)) : {}
 
     const admin = createAdminSupabaseClient()
-    const { data: contract } = await admin.from('contracts').select('status').eq('id', id).maybeSingle()
+    const contract = rijOfFout(await admin.from('contracts').select('status').eq('id', id).maybeSingle())
     if (canonicalStatus(contract?.status) === 'getekend') return NextResponse.json({ error: 'Dit contract is al getekend. De velden en handtekeningzones kunnen niet meer veranderen.' }, { status: 409 })
     const basis = klantZone(body)
     let { error } = await admin.from('contracts').update({ ...basis, ...ons }).eq('id', id)
