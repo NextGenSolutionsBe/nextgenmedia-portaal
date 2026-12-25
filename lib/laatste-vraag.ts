@@ -9,3 +9,13 @@ export function useLaatsteVraag(): () => () => boolean {
   const nr = useRef(0)
   return useCallback(() => { const mijn = ++nr.current; return () => mijn === nr.current }, [])
 }
+
+/**
+ * Dezelfde functie, maar altijd die van nu. Wie na het bewaren opnieuw laadt, krijgt zo de maand, week of lijst die er op dat
+ * moment staat, en niet die van toen er op de knop gedrukt werd: `const laad = useNieuwste(laadKeuze)`.
+ */
+export function useNieuwste<A extends unknown[], R>(functie: (...a: A) => R): (...a: A) => R {
+  const nu = useRef(functie)
+  nu.current = functie
+  return useCallback((...a: A) => nu.current(...a), [])
+}

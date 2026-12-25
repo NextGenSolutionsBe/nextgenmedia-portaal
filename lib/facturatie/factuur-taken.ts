@@ -118,10 +118,12 @@ const DOOR_APP = 'De app'
  * - Alles gefactureerd: afvinken (door de app).
  * - Iets open en de taak is af: terug open als de app ze afvinkte, of als er
  *   een factuur bijkwam die er niet stond toen iemand ze afvinkte.
+ * - Haalde iemand de taak weg (`weggehaald`: de facturen die erin stonden), dan
+ *   komt ze pas terug als er een factuur bijkomt.
  */
-export function beslis(g: Groep | null, b: Bestaand | null): Actie {
+export function beslis(g: Groep | null, b: Bestaand | null, weggehaald?: ReadonlySet<string>): Actie {
   const open = g?.open ?? []
-  if (!b) return open.length ? { soort: 'maak' } : { soort: 'niets' }
+  if (!b) return open.some((m) => !weggehaald?.has(m.id)) ? { soort: 'maak' } : { soort: 'niets' }
   const klaar = b.status === 'klaar'
   if (!g || (!open.length && !g.verstuurd.length)) return klaar ? { soort: 'niets' } : { soort: 'sluit_leeg' }
   const zelfde = b.velden?.facturen?.afdruk === afdrukVan(g)

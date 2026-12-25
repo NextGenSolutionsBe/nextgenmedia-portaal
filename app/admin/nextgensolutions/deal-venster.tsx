@@ -21,6 +21,7 @@ import { VervolgBlok, BelpogingBlok, AuditBlok, NaarVoorstel, NaarAudit } from '
 import { isOpvolgFase, volgendeBelDatum } from '@/lib/ngs/model'
 import type { Vervolg } from '@/lib/ngs/server'
 import type { WerkingInstellingen } from '@/lib/werking/instellingen'
+import { naarInvoer, vanInvoer } from '@/lib/personeel/tijd'
 
 type Velden = {
   bedrijf: string; contactpersoon: string; email: string; telefoon: string; titel: string; diensten: string[]
@@ -30,13 +31,11 @@ type Velden = {
   gezet_door: string
 }
 
-/** Een ISO-tijdstip als waarde voor <input type="datetime-local"> (tijd van de browser). */
-const lokaal = (iso: string | null) => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16) }
 const bedragTekst = (n: number | null) => (n === null || n === undefined ? '' : String(n).replace('.', ','))
 
 const veldenVan = (d: Deal | null, ik: string | null): Velden => ({
   bedrijf: d?.bedrijf ?? '', contactpersoon: d?.contactpersoon ?? '', email: d?.email ?? '', telefoon: d?.telefoon ?? '', titel: d?.titel ?? '',
-  diensten: d?.diensten ?? [], afspraak_op: lokaal(d?.afspraak_op ?? null),
+  diensten: d?.diensten ?? [], afspraak_op: naarInvoer(d?.afspraak_op ?? null),
   waarde_eenmalig: bedragTekst(d?.waarde_eenmalig ?? null), waarde_maandelijks: bedragTekst(d?.waarde_maandelijks ?? null),
   looptijd_maanden: d?.looptijd_maanden ? String(d.looptijd_maanden) : '', start_datum: d?.start_datum ?? '',
   bron: d?.bron ?? '', verantwoordelijke: d?.verantwoordelijke ?? ik ?? '',
@@ -47,7 +46,7 @@ const veldenVan = (d: Deal | null, ik: string | null): Velden => ({
 const opvolgDatum = (dagen: number) => volgendeBelDatum(new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()), dagen)
 
 /** Wat de server verwacht (afspraak als ISO). */
-const lichaam = (v: Velden) => ({ ...v, afspraak_op: v.afspraak_op ? new Date(v.afspraak_op).toISOString() : null })
+const lichaam = (v: Velden) => ({ ...v, afspraak_op: vanInvoer(v.afspraak_op) })
 
 /** De velden van een bestaande deal, om enkel een paar te wijzigen (bv. de waarde bij Closed Won). */
 export const dealLichaam = (d: Deal, extra: Partial<Velden> = {}) => lichaam({ ...veldenVan(d, null), ...extra })
@@ -288,7 +287,7 @@ export function VerplaatsVenster({ deal, naar, onSluit, onKlaar, verkoop }: { de
   const [datum, setDatum] = useState(vandaag)
   const [reden, setReden] = useState('')
   const [w, setW] = useState(() => ({ waarde_eenmalig: bedragTekst(deal.waarde_eenmalig), waarde_maandelijks: bedragTekst(deal.waarde_maandelijks), looptijd_maanden: deal.looptijd_maanden ? String(deal.looptijd_maanden) : '', start_datum: deal.start_datum ?? '' }))
-  const [afspraak, setAfspraak] = useState(lokaal(deal.afspraak_op))
+  const [afspraak, setAfspraak] = useState(naarInvoer(deal.afspraak_op))
   const [bezig, setBezig] = useState(false)
   // Closed Won: de waarde voorstellen uit wat de klant tekende (som van de gekozen workflows), als er nog niets staat.
   const { r: akkoord } = useRapportAkkoord(deal.id, naar === 'won' && !!deal.rapport_getekend_op)
@@ -401,7 +400,7 @@ export function VerplaatsVenster({ deal, naar, onSluit, onKlaar, verkoop }: { de
       <button type="button" disabled={bezig} className="btn-primary w-full" onClick={async () => {
         setBezig(true)
         try {
-          if (afspraak !== lokaal(deal.afspraak_op)) await post({ actie: 'wijzig', id: deal.id, ...dealLichaam(deal, { afspraak_op: afspraak }) })
+          if (afspraak !== naarInvoer(deal.afspraak_op)) await post({ actie: 'wijzig', id: deal.id, ...dealLichaam(deal, { afspraak_op: afspraak }) })
           await verplaats()
         } catch (x) { toast.error(x instanceof Error ? x.message : 'Mislukt'); setBezig(false) }
       }}>{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Naar Afspraak</button>

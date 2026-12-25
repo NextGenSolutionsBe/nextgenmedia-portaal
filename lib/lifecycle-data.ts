@@ -1,6 +1,7 @@
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { buildLifecycle, contractDuur, type ClientLifecycle } from '@/lib/lifecycle'
 import { alleRijen } from '@/lib/alle-rijen'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 type SC = { client_id: string; start_date: string | null; end_date: string | null; duration_months?: number | null; config?: Record<string, unknown> | null }
 
@@ -46,7 +47,7 @@ export function lastWorkday(year: number, month: number): Date {
 }
 
 /** Eerstvolgende rapporteringsdatum (laatste werkdag deze of volgende maand). */
-export function nextReportingDate(now = new Date()): string {
+export function nextReportingDate(now = vandaagAlsDatum()): string {
   const thisMonth = lastWorkday(now.getFullYear(), now.getMonth())
   if (thisMonth >= new Date(now.getFullYear(), now.getMonth(), now.getDate())) return thisMonth.toISOString().slice(0, 10)
   return lastWorkday(now.getFullYear(), now.getMonth() + 1).toISOString().slice(0, 10)

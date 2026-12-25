@@ -184,6 +184,7 @@ export async function POST(req: NextRequest) {
       door_email: actor.email ?? null,
       door_naam: staffNaam(actor),
       auth_user_id: actor.id,
+      van_team: true,
       status: 'gezien',
       map_id: mapId || null,
     }, { required: ['client_id', 'titel', 'bestandspad'] })

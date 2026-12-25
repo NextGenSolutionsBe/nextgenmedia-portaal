@@ -2,7 +2,7 @@
 // Pure regels, getest in tests/facturen-verzenden.test.ts.
 
 import { DEFAULT_VAT, billingDateFor } from '@/lib/invoices'
-import { dagBrussel } from '@/lib/facturatie/planner-model'
+import { dagBrussel, plusDagen } from '@/lib/facturatie/planner-model'
 import { maandenTussen, verschuifMaanden } from '@/lib/facturatie/maanden'
 import { maandInhoud } from '@/lib/facturatie/reeks'
 
@@ -11,7 +11,13 @@ import { maandInhoud } from '@/lib/facturatie/reeks'
  * app geen facturen en is `sent_at` enkel de klik op Gefactureerd: dan geldt de datum uit Facturen.
  */
 export const factuurDag = (verstuurdOp: string | null | undefined, datum: string): string =>
-  (verstuurdOp && verstuurdOp >= '2026-12-16' ? dagBrussel(verstuurdOp) ?? datum : datum)
+  (verstuurdOp && verstuurdOp >= APP_MAAKT_FACTUREN ? dagBrussel(verstuurdOp) ?? datum : datum)
+/** Vanaf deze dag maakt de app de facturen zelf. */
+export const APP_MAAKT_FACTUREN = '2026-12-16'
+
+/** Tot wanneer de klant tijd heeft, zoals het op de factuur staat: haar datum plus de betaaltermijn. Daarvoor: de vervaldatum uit Facturen. */
+export const vervaldagOpFactuur = (verstuurdOp: string | null | undefined, datum: string, termijn: number, inFacturen?: string | null): string =>
+  (verstuurdOp && verstuurdOp >= APP_MAAKT_FACTUREN ? plusDagen(factuurDag(verstuurdOp, datum), termijn) : inFacturen || plusDagen(datum, termijn))
 
 export type ExportMaand = { recurring_id: string; month: string; billing_date: string | null; sent_at?: string | null; amount_excl: number | string | null; vat_pct: number | string | null; extern_factuurnummer: string | null; verwijderd_op?: string | null; cancelled_at?: string | null; status?: string | null; factuur_inhoud?: unknown }
 export type ExportReeks = { id: string; client_id: string | null; description: string | null; service_slug: string | null; dienst: string | null; bedrijf: string | null; klant_referentie: string | null; start_month: string | null; invoice_day: string | null; amount_excl: number | string | null; vat_pct: number | string | null; created_by?: string | null }

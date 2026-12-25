@@ -12,6 +12,7 @@ import type { InspraakVoorstel } from '@/lib/werkopdrachten/inspreken'
 import type { Voortgang } from '@/lib/grote-upload'
 import { haalKlanten } from '@/lib/klanten-lijst'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { brusselNaarIso } from '@/lib/personeel/tijd'
 
 const API = maakApi('/api/admin/werkopdrachten')
 
@@ -103,7 +104,7 @@ export function NieuwVenster({ onDicht, begin }: { onDicht: () => void; begin?: 
   const bewaar = async (aanbieden: boolean) => {
     setBezig(true)
     try {
-      const deadline = f.deadlineDag ? new Date(`${f.deadlineDag}T${f.deadlineUur || '17:00'}:00`).toISOString() : null
+      const deadline = f.deadlineDag ? brusselNaarIso(f.deadlineDag, f.deadlineUur || '17:00') : null
       const fases = f.fases.filter((p) => p.naam.trim())
       // Taken verwijzen naar de fase op haar plaats in de lijst zonder lege fases.
       const faseIndex = (i: number | null) => (i === null || !f.fases[i]?.naam.trim() ? null : fases.indexOf(f.fases[i]))

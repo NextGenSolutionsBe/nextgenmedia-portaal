@@ -152,6 +152,10 @@ test('op shoot of met verlof kan een klant niets boeken, en niet te lezen = geen
   assert.deepEqual(weg.map((a) => [a.personen, a.label]), [[[AG.BRAM], 'Afwezig']])
   tabellen.personeel[0].clickup_user_id = 999; assert.deepEqual(op(await vrij()), VRIJ)
   tabellen.personeel[0] = { ...tabellen.personeel[0], auth_user_id: 'u-bram', clickup_user_id: 200511713 }
+  // Staat zijn nummer per vergissing op het dossier van een collega met een eigen login, dan gaat die login voor: hij blijft vrij.
+  tabellen.personeel.push({ ...tabellen.personeel[0], id: 'p-chiara', auth_user_id: 'u-chiara' })
+  verlof({ personeel_id: 'p-chiara' }); assert.deepEqual(op(await vrij()), VRIJ)
+  tabellen.personeel.pop(); verlof({})
 
   for (const tabel of ['shoot_briefings', 'personeel', 'personeel_afwezigheid']) await assert.rejects(mislukt(tabel, 1, vrij), is503, tabel)
 })

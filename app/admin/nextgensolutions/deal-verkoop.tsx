@@ -16,9 +16,9 @@ import { auditPrijs, type WerkingInstellingen } from '@/lib/werking/instellingen
 import type { Vervolg } from '@/lib/ngs/server'
 import { Chip, dagKort, eur, inp, lbl, post, tijdstip } from './ui'
 import { RapportVenster } from './rapport'
+import { naarInvoer, vanInvoer } from '@/lib/personeel/tijd'
 
 type Verkoop = WerkingInstellingen['verkoop']
-const lokaal = (iso: string | null) => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16) }
 const plusDagen = (d: string, n: number) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10) }
 const inplanLink = (deal: Deal) => `/admin/meetings?plan=1&deal=${deal.id}${deal.client_id ? `&klant=${deal.client_id}` : ''}`
 
@@ -28,13 +28,13 @@ const inplanLink = (deal: Deal) => `/admin/meetings?plan=1&deal=${deal.id}${deal
  * aan de deal) of je vult ze zelf in. Zonder vervolgafspraak kan het voorstel niet weg.
  */
 export function VervolgBlok({ deal, vervolg, onVernieuw }: { deal: Deal; vervolg: Vervolg | null; onVernieuw: () => void }) {
-  const [hand, setHand] = useState(lokaal(deal.vervolg_op ?? null))
+  const [hand, setHand] = useState(naarInvoer(deal.vervolg_op ?? null))
   const [bezig, setBezig] = useState(false)
   const wanneer = vervolg?.starts_at ?? deal.vervolg_op ?? null
   const voorbij = !!wanneer && wanneer < new Date().toISOString()
   const bewaar = async () => {
     setBezig(true)
-    try { await post({ actie: 'vervolg', id: deal.id, vervolg_op: hand ? new Date(hand).toISOString() : null }); toast.success(hand ? 'Vervolgafspraak bewaard.' : 'Weggehaald.'); onVernieuw() }
+    try { await post({ actie: 'vervolg', id: deal.id, vervolg_op: vanInvoer(hand) }); toast.success(hand ? 'Vervolgafspraak bewaard.' : 'Weggehaald.'); onVernieuw() }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
   return (
@@ -144,13 +144,13 @@ export function AuditBlok({ deal, verkoop, onVernieuw }: { deal: Deal; verkoop: 
 
 /** Naar Voorstel: de vervolgafspraak inplannen (of zelf invullen). Zonder kan ook, dan een gele waarschuwing op de kaart. */
 export function NaarVoorstel({ deal, onKlaar }: { deal: Deal; onKlaar: (m: string) => void }) {
-  const [hand, setHand] = useState(lokaal(deal.vervolg_op ?? null))
+  const [hand, setHand] = useState(naarInvoer(deal.vervolg_op ?? null))
   const [bezig, setBezig] = useState(false)
   // Werking versie 3: zonder antwoord op "wie beslist" geen Voorstel (de server weigert ook).
   const [beslist, setBeslist] = useState(beslisserBeantwoord(deal))
   const verplaats = async (met: boolean) => {
     setBezig(true)
-    try { await post({ actie: 'verplaats', id: deal.id, naar: 'voorstel', ...(met && hand ? { vervolg_op: new Date(hand).toISOString() } : {}) }); onKlaar(`${deal.bedrijf} staat in Voorstel.`) }
+    try { await post({ actie: 'verplaats', id: deal.id, naar: 'voorstel', ...(met && hand ? { vervolg_op: vanInvoer(hand) } : {}) }); onKlaar(`${deal.bedrijf} staat in Voorstel.`) }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); setBezig(false) }
   }
   if (!beslist) return <BeslisserBlok deal={deal} onBewaard={() => setBeslist(true)} />

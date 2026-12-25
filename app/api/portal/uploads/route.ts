@@ -6,7 +6,7 @@ import { rijOfFout } from '@/lib/leesfout'
 import {
   BUCKET, MAX_BYTES, mimeToegestaan, isUploadPad, schooneNaam, typeVanBestand,
 } from '@/lib/client-uploads'
-import { teamLogins } from '@/lib/client-uploads-server'
+import { metVanTeam, vanOnsTeam } from '@/lib/client-uploads-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -55,7 +55,7 @@ export async function GET(req: NextRequest) {
       return vraag
     }
 
-    let { data, error } = await haal(KOLOMMEN)
+    let { data, error } = await metVanTeam((extra) => haal(KOLOMMEN + extra))
     if (error && /map_id/i.test(error.message)) {
       ;({ data, error } = await haal(KOLOMMEN_ZONDER_MAP))
     }
@@ -68,14 +68,14 @@ export async function GET(req: NextRequest) {
     // Privébucket: een tijdelijke link per bestand, nooit een vast adres.
     // Alle links in één oproep — anders is het één HTTP-verzoek per foto.
     const rijen = (data ?? []) as unknown as Record<string, unknown>[]
-    const [urls, team] = await Promise.all([
+    const [urls, vanOns] = await Promise.all([
       signedUrlMap(admin, BUCKET, rijen.map((r) => String(r.bestandspad)), 60 * 60),
-      teamLogins(admin, rijen.map((r) => r.auth_user_id as string | null)),
+      vanOnsTeam(admin, rijen),
     ])
     const uploads = rijen.map((rij) => {
-      const { bestandspad: _weg, auth_user_id: door, ...rest } = rij
-      void _weg
-      return { ...rest, van_ons: team.has(String(door)), url: urls.get(String(rij.bestandspad)) ?? null }
+      const { bestandspad: _weg, auth_user_id: _door, van_team: _team, ...rest } = rij
+      void _weg; void _door; void _team
+      return { ...rest, van_ons: vanOns(rij), url: urls.get(String(rij.bestandspad)) ?? null }
     })
 
     return NextResponse.json({ uploads })
@@ -265,11 +265,11 @@ export async function DELETE(req: NextRequest) {
     if (!id) return NextResponse.json({ error: 'Geen upload opgegeven' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const rij = rijOfFout(await admin
+    const rij = rijOfFout(await metVanTeam((extra) => admin
       .from('client_uploads')
-      .select('id, client_id, bestandspad, status, titel, auth_user_id')
+      .select(`id, client_id, bestandspad, status, titel, auth_user_id${extra}` as 'id, client_id, bestandspad, status, titel, auth_user_id, van_team')
       .eq('id', id)
-      .maybeSingle())
+      .maybeSingle()))
 
     // Bestaat niet óf van een andere klant: hetzelfde antwoord. Het verschil zou
     // verklappen dat er elders een upload met dit id bestaat.
@@ -282,7 +282,7 @@ export async function DELETE(req: NextRequest) {
         { status: 400 },
       )
     }
-    if ((await teamLogins(admin, [rij.auth_user_id])).size) {
+    if ((await vanOnsTeam(admin, [rij]))(rij)) {
       return NextResponse.json({ error: 'Dit bestand zetten wij erbij. Vraag ons om het te verwijderen.' }, { status: 400 })
     }
 

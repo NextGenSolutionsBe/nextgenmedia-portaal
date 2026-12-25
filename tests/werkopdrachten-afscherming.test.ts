@@ -76,3 +76,23 @@ test('koppelen: enkel klanten, kaarten en contracten die hij elders ook ziet, en
   assert.equal((await lees(`?koppelen=${K_SOL}`)).j.kaarten.length, 2)
   assert.deepEqual(await doe({ actie: 'maak', titel: 'Nieuwe opdracht', client_id: K_MED }), [200, null])
 })
+
+test('een zaakvoerder maakt ze zonder projectkaart: het bedrijf komt van het contract, of van een klant van maar één bedrijf', async () => {
+  vast = null
+  const T = bank.tabellen
+  const na = async (over: object) => { assert.deepEqual(await doe({ actie: 'maak', titel: 'Nieuwe opdracht', ...over }), [200, null]); return T.werkopdrachten.at(-1).bedrijf }
+  assert.equal(await na({ client_id: K_SOL, contract_id: U(31) }), 'nextgensolutions')
+  assert.equal(await na({ client_id: K_MED }), 'nextgenmedia')
+  assert.equal(await na({ client_id: K_SOL }), null, 'klant van beide bedrijven: niet gokken')
+  assert.equal(await na({}), null)
+  // De medewerker van Solutions vindt die van het contract nu ook, die van Media niet.
+  for (const w of T.werkopdrachten) w.aangemaakt_door_id = 'iemand-anders'
+  vast = 'nextgensolutions'
+  assert.deepEqual(((await lees('')).j.werkopdrachten as any[]).filter((w) => w.titel === 'Nieuwe opdracht').map((w) => w.bedrijf), ['nextgensolutions'])
+  // Niet te lezen van wie het is: een fout, geen opdracht die niemand vindt.
+  vast = null
+  const aantal = T.werkopdrachten.length
+  bank.fout = (t: string) => (t === 'contracts' ? 'canceling statement due to statement timeout' : undefined)
+  assert.equal((await doe({ actie: 'maak', titel: 'Nieuwe opdracht', client_id: K_SOL, contract_id: U(31) }))[0], 400)
+  assert.equal(T.werkopdrachten.length, aantal)
+})

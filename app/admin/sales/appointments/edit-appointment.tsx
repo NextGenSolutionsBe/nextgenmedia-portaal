@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Loader2, X, CalendarClock, Trash2, AlertTriangle, Save } from 'lucide-react'
 import { OutcomePanel } from './outcome-panel'
 import { LeadKiezer, type LeadOption } from './lead-kiezer'
+import { naarInvoer, vanInvoer } from '@/lib/personeel/tijd'
 
 type Appt = {
   id: string; starts_at: string; ends_at: string
@@ -28,13 +29,6 @@ type Appt = {
 type Pipeline = { id: string; key: string; name: string }
 type Owner = { id: string; name: string; status: string; pipeline_id?: string | null }
 
-/** Datum-tijd voor een <input type="datetime-local">, in lokale tijd. */
-function forInput(iso: string | number): string {
-  const d = new Date(iso)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-
 /**
  * Een bestaande afspraak bewerken: lead, merk, agenda, tijd, titel, briefing,
  * afspraken met de prospect, adres, online link en genodigde.
@@ -55,8 +49,8 @@ export function EditAppointment({ appt, pipelines, owners = [], isAdmin, onClose
   onClose: () => void
   onSaved: () => void
 }) {
-  const [start, setStart] = useState(forInput(appt.starts_at))
-  const [end, setEnd] = useState(forInput(appt.ends_at))
+  const [start, setStart] = useState(naarInvoer(appt.starts_at))
+  const [end, setEnd] = useState(naarInvoer(appt.ends_at))
   // De afspraak draagt de bedrijfs- en contactnaam zelf al mee, dus de
   // gekoppelde lead is meteen toonbaar zonder hem eerst op te halen.
   const [lead, setLead] = useState<LeadOption | null>(
@@ -88,9 +82,9 @@ export function EditAppointment({ appt, pipelines, owners = [], isAdmin, onClose
     return () => window.removeEventListener('keydown', esc)
   }, [onClose, saving])
 
-  const startMs = new Date(start).getTime()
-  const endMs = new Date(end).getTime()
-  const tijdGewijzigd = start !== forInput(appt.starts_at) || end !== forInput(appt.ends_at)
+  const startMs = Date.parse(vanInvoer(start) ?? '')
+  const endMs = Date.parse(vanInvoer(end) ?? '')
+  const tijdGewijzigd = start !== naarInvoer(appt.starts_at) || end !== naarInvoer(appt.ends_at)
   const agendaGewijzigd = !!ownerId && ownerId !== (appt.calendar_id ?? '')
   const tekstGewijzigd = (a: string, b: string | null | undefined) => a.trim() !== (b ?? '').trim()
   const detailsGewijzigd = tekstGewijzigd(titel, appt.titel) || tekstGewijzigd(notes, appt.notes)

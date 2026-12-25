@@ -9,6 +9,7 @@ import { GESCHAT_MIN, heeftRit, reisAdresVan, reisSleutel } from '@/lib/agenda/r
 import { afwezigheidInBereik } from '@/lib/team/medewerkers-server'
 import { lijstVoor, type LijstSoort } from '@/lib/agenda/app-taken-server'
 import { veiligeFout } from '@/lib/meetings/server'
+import { plusDagen, zoneNaarIso } from '@/lib/meetings/model'
 import type { Item } from '@/lib/agenda/model'
 import {
   aanvraagKandidaten, vrijeAanvraagMomenten, metRit, valideerAanvraag, momentKort, AANVRAAG_DUUR_MIN,
@@ -86,7 +87,7 @@ export async function publiekeStand(admin: Admin, l: LinkRij) {
 const cache = new Map<string, { tot: number; slots: string[]; teBerekenen: string[] }>()
 const CACHE_MS = 60_000
 
-type Agenda = { id: string; name: string | null; status: string; active: boolean | null; signature_email: string | null; clickup_assignee_id: string | number | null }
+type Agenda = { id: string; sales_client_id: string; name: string | null; status: string; active: boolean | null; signature_email: string | null; clickup_assignee_id: string | number | null }
 
 /**
  * Vrije momenten voor deze link in [van, tot) (standaard de hele horizon). `negeerLink` = de eigen
@@ -106,7 +107,7 @@ export async function vrijeMomenten(admin: Admin, l: LinkRij, opts: { van?: numb
   const tot = Date.parse(kandidaten[kandidaten.length - 1]) + AANVRAAG_DUUR_MIN * 60000 + 3600_000
   const vanIso = new Date(van - 86400_000).toISOString(), totIso = new Date(tot + 86400_000).toISOString()
 
-  const { data: ag } = await admin.from('sales_calendar_connections').select('id, name, status, active, signature_email, clickup_assignee_id').eq('id', l.agenda_id).maybeSingle()
+  const { data: ag } = await admin.from('sales_calendar_connections').select('id, sales_client_id, name, status, active, signature_email, clickup_assignee_id').eq('id', l.agenda_id).maybeSingle()
   const agenda = ag as Agenda | null
   if (!agenda || agenda.active === false || agenda.status !== 'connected') throw new AfspraakFout(NIET_NU, 503, 'Agenda niet (meer) gekoppeld')
 
@@ -128,14 +129,16 @@ export async function vrijeMomenten(admin: Admin, l: LinkRij, opts: { van?: numb
     // Ritten: meetings op locatie, items met een plaats in de agenda van de app, shoots.
     const ritten: Item[] = d.items.filter((i) => i.locatie).map((i) => ({ id: i.key, heel_dag: false, start_op: i.start, eind_op: i.eind, locatie: i.locatie ?? null, client_id: null } as unknown as Item))
     const email = String(agenda.signature_email ?? '').trim().toLowerCase()
-    const [appItems, shoots, afwezig, open, besch] = await Promise.all([
+    const [appItems, shoots, afwezig, open, besch, dagen] = await Promise.all([
       persoon ? appItemsMetPlaats(admin, persoon, vanIso, totIso) : Promise.resolve([] as Item[]),
       persoon ? shootsVan(admin, persoon, email, vanIso, totIso) : Promise.resolve([] as Item[]),
       persoon ? afwezigheidInBereik(admin, vanIso, totIso, { streng: true }).then((l2) => l2.filter((a) => a.personen.includes(persoon))) : Promise.resolve([]),
       admin.from('bel_afspraak_aanvragen').select('starts_at, ends_at, link_id').eq('agenda_id', agenda.id).eq('status', 'aangevraagd').lt('starts_at', totIso).gt('ends_at', vanIso),
       persoon ? admin.from('ag_beschikbaarheid').select('weekdag, van, tot').eq('persoon_id', persoon) : Promise.resolve({ data: [] }),
+      admin.from('sales_availability_exceptions').select('date, closed, start_time, end_time, calendar_id').eq('sales_client_id', agenda.sales_client_id).gte('date', vanIso.slice(0, 10)).lte('date', totIso.slice(0, 10)),
     ])
-    stopBijLeesfout(open as { error?: { message: string } | null }, besch as { error?: { message: string } | null })
+    stopBijLeesfout(open as { error?: { message: string } | null }, besch as { error?: { message: string } | null }, dagen)
+    bezet.push(...dichteUren((dagen.data ?? []) as Uitzondering[], agenda.id))
     ritten.push(...appItems)
     for (const s of shoots) {
       if (s.heel_dag || !s.start_op) bezet.push({ start: Date.parse(s.eind_op ?? ''), end: Date.parse(s.eind_op ?? '') + 86400_000 })
@@ -164,6 +167,18 @@ export async function vrijeMomenten(admin: Admin, l: LinkRij, opts: { van?: numb
     if (e instanceof AfspraakFout) throw e
     throw new AfspraakFout(NIET_NU, 503, veiligeFout(e))
   }
+}
+
+type Uitzondering = { date: string; closed: boolean; start_time: string | null; end_time: string | null; calendar_id: string | null }
+/** Een dag die in Calendar dicht staat (of andere uren heeft), is dat hier ook. Eigen dagen van deze agenda gaan voor op de algemene, zoals in Calendar. */
+function dichteUren(rijen: Uitzondering[], agendaId: string): Interval[] {
+  const eigen = rijen.filter((r) => r.calendar_id === agendaId)
+  return (eigen.length ? eigen : rijen.filter((r) => !r.calendar_id)).flatMap((r) => {
+    const om = (uur: string, dagen = 0) => Date.parse(zoneNaarIso(plusDagen(r.date.slice(0, 10), dagen), uur.slice(0, 5)))
+    const dag = { start: om('00:00'), end: om('00:00', 1) }
+    if (r.closed || !r.start_time || !r.end_time) return [dag]
+    return [{ start: dag.start, end: om(r.start_time) }, { start: om(r.end_time), end: dag.end }]
+  })
 }
 
 /** Items in de agenda van de app met een plaats, voor deze persoon (de items zelf staan al bij bezet). */

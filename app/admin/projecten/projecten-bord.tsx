@@ -23,7 +23,7 @@ import { duurTekst, isFacturatieSoort, type FacturatieSoort } from '@/lib/uitvoe
 import { UrenExcel } from '@/components/admin/uren-excel'
 import { DatumInvoer } from '@/components/ui/datum-invoer'
 import { haalKlanten } from '@/lib/klanten-lijst'
-import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 
 /**
  * Projecten (30 nov 2026): het werk na de Pipeline, per bedrijf. Bovenaan "Alles"
@@ -61,7 +61,7 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
   const [rendabel, setRendabel] = useState(false)
 
   const vraag = useLaatsteVraag()
-  const laad = useCallback(async () => {
+  const laadKeuze = useCallback(async () => {
     const geldt = vraag()
     try {
       const r = await fetch(`/api/admin/projecten?bedrijf=${pad}${archief ? '&archief=1' : ''}`, { cache: 'no-store' })
@@ -71,7 +71,8 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
       setData(j as Bord); setFout(null)
     } catch (e) { if (geldt()) setFout(e instanceof Error ? e.message : 'Laden mislukt') }
   }, [pad, archief, vraag])
-  useEffect(() => { void laad() }, [laad])
+  const laad = useNieuwste(laadKeuze)
+  useEffect(() => { void laadKeuze() }, [laadKeuze])
   // Iedereen die het bord mag zien, ziet alle projecten (2 dec 2026); niemand hoeft aangeduid te zijn.
   // ?kaart=<id> opent meteen die kaart (vanuit de Pipeline of een melding).
   useEffect(() => { try { const k = new URLSearchParams(window.location.search).get('kaart'); if (k) setOpen(k) } catch { /* geen adres */ } }, [])

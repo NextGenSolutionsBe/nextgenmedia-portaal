@@ -68,3 +68,17 @@ test('bestanden: wat ons team erbij zette wist de klant niet, en het scherm weet
   for (const id of ['a', 'd']) assert.deepEqual(await wis(id), [200, null])
   assert.deepEqual([uitOpslag, bank.tabellen.client_uploads.map((u: any) => u.id)], [['k1/a.jpg', 'k1/d.jpg'], ['b', 'c']])
 })
+
+test('een bestand van ons blijft van ons, ook als die collega uit de app verdwijnt', async () => {
+  alsSub(true)
+  const T = bank.tabellen
+  Object.assign(T.client_uploads[1], { van_team: true }) // vastgelegd bij het opladen
+  T.user_roles.shift(); T.staff_members.shift()
+  const lijst = (await (await uploads.GET(new NextRequest('https://app.test/api?map=los'))).json()).uploads as any[]
+  assert.deepEqual(lijst.map((u) => [u.id, u.van_ons, 'van_team' in u]).sort(), [['a', false, false], ['b', true, false], ['c', false, false], ['d', false, false]])
+  assert.equal((await wis('b'))[0], 400)
+  assert.deepEqual(uitOpslag, [])
+  // Bestaat de kolom nog niet, dan zegt enkel de login het, zoals daarvoor.
+  bank.fout = (t: string, _s: string, kolommen: string) => (t === 'client_uploads' && /van_team/.test(kolommen) ? 'column client_uploads.van_team does not exist' : undefined)
+  assert.equal((await uploads.GET(new NextRequest('https://app.test/api?map=los'))).status, 200)
+})

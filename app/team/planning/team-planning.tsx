@@ -8,7 +8,7 @@ import { Kalender, kalenderBereik, sessieSoort, beschikbaarheidSoort, type KalIt
 import { api, Chip, datumNl, kortUur, uurNl, dagVanIso, vandaagBE, INP, LBL, LinksLijst, type LinkItem } from '@/components/personeel/ui'
 import { WERKSTATUS, type Werkstatus } from '@/lib/personeel/model'
 import { bevestigingVan, BEVESTIGING_INFO } from '@/lib/personeel/planning'
-import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 
 type Blok = {
   id: string; datum: string; start_tijd: string; eind_tijd: string; project: string | null; taak: string | null; klant: string | null; opdracht: string | null
@@ -31,11 +31,12 @@ export function TeamPlanning() {
 
   const bereik = kalenderBereik(weergave, anker)
   const vraag = useLaatsteVraag()
-  const laad = useCallback(async () => {
+  const laadKeuze = useCallback(async () => {
     const geldt = vraag()
     try { const j = await api<Data>(`/api/team/planning?van=${bereik.van}&tot=${bereik.tot}`); if (geldt()) setData(j) } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
   }, [bereik.van, bereik.tot, vraag])
-  useEffect(() => { laad() }, [laad])
+  const laad = useNieuwste(laadKeuze)
+  useEffect(() => { laadKeuze() }, [laadKeuze])
 
   const items = useMemo<KalItem[]>(() => {
     if (!data) return []

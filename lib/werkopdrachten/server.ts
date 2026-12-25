@@ -5,6 +5,7 @@ import { meld } from '@/lib/personeel/server'
 import { leesWerking } from '@/lib/werking/instellingen'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { rijVanVast } from '@/lib/bedrijven/afscherming'
+import { MEDIA, SOLUTIONS } from '@/lib/bedrijven/model'
 import { schoonDocJson } from '@/lib/agenda/doc-opmaak'
 import {
   WO_STATUS, statusUitMensen, magBeslissen, controleerWeigering, magOpleveren, projectAfronden, magTaakVerplaatsen,
@@ -317,10 +318,17 @@ export async function maak(admin: Admin, invoer: Record<string, unknown>, door: 
   // Klant volgt de projectkaart als die er is.
   let clientId = c.w.client_id, bedrijf = c.w.bedrijf
   if (c.w.opdracht_id) {
-    const { data } = await admin.from('opdrachten').select('client_id, bedrijf').eq('id', c.w.opdracht_id).maybeSingle()
-    const o = data as { client_id: string | null; bedrijf: string | null } | null
+    const o = rijOfFout<{ client_id: string | null; bedrijf: string | null } | null>(await admin.from('opdrachten').select('client_id, bedrijf').eq('id', c.w.opdracht_id).maybeSingle())
     if (!o) throw new Error('Die projectkaart bestaat niet meer.')
     clientId = clientId ?? o.client_id; bedrijf = bedrijf ?? o.bedrijf
+  }
+  // Zonder bedrijf vindt een medewerker die bij één bedrijf hoort ze nergens: dan dat van het contract, of dat van de klant
+  // als die maar bij één bedrijf klant is.
+  if (!bedrijf && c.w.contract_id) bedrijf = rijOfFout<{ bedrijf: string | null } | null>(await admin.from('contracts').select('bedrijf').eq('id', c.w.contract_id).maybeSingle())?.bedrijf ?? null
+  if (!bedrijf && clientId) {
+    const { klantenVanBedrijf } = await import('@/lib/bedrijven/afscherming-server')
+    const [media, solutions] = await Promise.all([klantenVanBedrijf(MEDIA), klantenVanBedrijf(SOLUTIONS)])
+    if (media.has(clientId) !== solutions.has(clientId)) bedrijf = media.has(clientId) ? MEDIA : SOLUTIONS
   }
   const { data, error } = await admin.from('werkopdrachten').insert({
     ...c.w, client_id: clientId, bedrijf,

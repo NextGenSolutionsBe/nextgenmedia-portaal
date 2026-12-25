@@ -16,7 +16,7 @@ import { EditAppointment } from '@/app/admin/sales/appointments/edit-appointment
 import { AgendaDialog } from '@/app/admin/sales/appointments/agenda-dialog'
 import { BusyCalendarsPanel } from '@/app/admin/sales/appointments/busy-calendars'
 import { AvailabilityPanel } from '@/app/admin/sales/appointments/availability-panel'
-import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 
 // Items met bron 'clickup' komen sinds werking v3 uit de agenda van de app.
 const BRON_LABEL: Record<KalenderBron, string> = { ...BRON_LABEL_LIB, clickup: 'Agenda' }
@@ -177,7 +177,7 @@ export function Calendar({ client, pipelines, isAdmin, verkoop, initialLeadId, i
   }, [weergave, datum, maandag])
 
   const vraag = useLaatsteVraag()
-  const laad = useCallback(async () => {
+  const laadKeuze = useCallback(async () => {
     const geldt = vraag()
     setLaden(true)
     try {
@@ -189,7 +189,8 @@ export function Calendar({ client, pipelines, isAdmin, verkoop, initialLeadId, i
       if (j.agendaId && j.agendaId !== agendaId) setAgendaId(j.agendaId)
     } catch (e) { if (geldt()) setFout(e instanceof Error ? e.message : 'Calendar laden mislukt') } finally { if (geldt()) setLaden(false) }
   }, [venstr, agendaId, vraag])
-  useEffect(() => { laad() }, [laad])
+  const laad = useNieuwste(laadKeuze)
+  useEffect(() => { laadKeuze() }, [laadKeuze])
 
   const agenda = data?.agendas.find((a) => a.id === (data?.agendaId ?? agendaId)) ?? null
   const slot = data?.regels.slotMin ?? client.slot_interval_min ?? 30

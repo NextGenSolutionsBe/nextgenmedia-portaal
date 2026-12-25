@@ -17,6 +17,7 @@ import {
 } from './gedeeld'
 import { FactuurVenster } from './factuur-venster'
 import { InstellingenPaneel, type InstellingenDeel } from './instellingen-paneel'
+import { useNieuwste } from '@/lib/laatste-vraag'
 
 const BEDRIJF_FILTERS: { key: EntiteitFilter; label: string }[] = [
   { key: 'alle', label: 'Alle bedrijven' },
@@ -85,7 +86,7 @@ export function AankoopfacturenClient({ begin, gmailMelding }: { begin: Data; gm
       if (mijn === versie.current) setLaden(false)
     }
   }, [meld])
-  const herlaad = useCallback(() => laad(status, entiteit, zoek.trim()), [laad, status, entiteit, zoek])
+  const herlaad = useNieuwste(() => laad(status, entiteit, zoek.trim()))
 
   // Zoeken wacht even na het typen; een andere tab of filter laadt meteen.
   const eerste = useRef(true)

@@ -22,6 +22,8 @@
  * echte poortwachter), en is ze te testen.
  */
 
+import { brusselNaarIso } from '@/lib/personeel/tijd'
+
 /** Langste blok dat je in één keer kunt loggen. */
 export const MAX_UREN = 16
 
@@ -110,10 +112,10 @@ export function uitFormulier(datum: string, van: string, tot: string): { startIs
   if (!/^\d{4}-\d{2}-\d{2}$/.test(datum)) return null
   if (!/^\d{2}:\d{2}$/.test(van) || !/^\d{2}:\d{2}$/.test(tot)) return null
 
-  const start = new Date(`${datum}T${van}:00`)
-  const eind = new Date(`${datum}T${tot}:00`)
-  if (!Number.isFinite(start.getTime()) || !Number.isFinite(eind.getTime())) return null
-  if (eind.getTime() <= start.getTime()) eind.setDate(eind.getDate() + 1)
+  const dag = new Date(`${datum}T12:00:00Z`)
+  if (!Number.isFinite(dag.getTime()) || van > '23:59' || tot > '23:59') return null
+  if (tot <= van) dag.setUTCDate(dag.getUTCDate() + 1)
 
-  return { startIso: start.toISOString(), eindIso: eind.toISOString() }
+  // Belgische tijd, zoals de lijst ze toont.
+  return { startIso: brusselNaarIso(datum, van), eindIso: brusselNaarIso(dag.toISOString().slice(0, 10), tot) }
 }

@@ -7,7 +7,7 @@ import { MONTH_CLIENT_TYPES, MONTH_FLOW_STEPS, type MonthClientType } from '@/li
 import { Bevestig } from '@/app/admin/instellingen/ui'
 import { EntryEditDialog } from './entry-edit-dialog'
 import { LaadFout } from '@/components/ui/laad-fout'
-import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 
 type ClientOpt = { id: string; name: string }
 type Entry = { id: string; client_id: string; planning_type: string | null; note: string | null }
@@ -35,7 +35,7 @@ export function MonthClients({ clients }: { clients: ClientOpt[] }) {
   const clientById = new Map(clients.map((c) => [c.id, c]))
 
   const vraag = useLaatsteVraag()
-  const load = useCallback(async () => {
+  const loadKeuze = useCallback(async () => {
     const geldt = vraag()
     setLoading(true)
     try {
@@ -45,8 +45,9 @@ export function MonthClients({ clients }: { clients: ClientOpt[] }) {
       setMislukt(!res.ok); setEntries(res.ok ? (j.entries ?? []) as Entry[] : [])
     } catch { if (geldt()) { setMislukt(true); setEntries([]) } } finally { if (geldt()) setLoading(false) }
   }, [month, vraag])
+  const load = useNieuwste(loadKeuze)
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => { loadKeuze() }, [loadKeuze])
 
   const remove = async (id: string) => {
     setBezig(true)

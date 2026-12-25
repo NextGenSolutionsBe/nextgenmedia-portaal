@@ -9,7 +9,7 @@ import { naarDag, vanVorigeDagen, laatsteDag, hoeLangOpen, DAGEN_TERUG, type Naa
 import { geplandMinuten, urenTekst } from '@/lib/agenda/team'
 import { actie, api, MapLabel, focusRing, type BoomData } from './gedeeld'
 import { LaadFout } from '@/components/ui/laad-fout'
-import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 
 type Rij = { i: Item; soort: 'zonder' | 'blijven' | 'week' }
 
@@ -30,7 +30,7 @@ export function WeekPlannen({ boom, onSluit, onVernieuw }: { boom: BoomData; onS
   const [bezig, setBezig] = useState<string | null>(null)
 
   const vraag = useLaatsteVraag()
-  const laad = useCallback(async () => {
+  const laadKeuze = useCallback(async () => {
     const geldt = vraag()
     setRijen(null)
     try {
@@ -51,7 +51,8 @@ export function WeekPlannen({ boom, onSluit, onVernieuw }: { boom: BoomData; onS
       setRijen(uit); setMislukt(false)
     } catch (e) { if (!geldt()) return; toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
   }, [boom.ik, maandag, v, volgende, vraag])
-  useEffect(() => { void laad() }, [laad])
+  const laad = useNieuwste(laadKeuze)
+  useEffect(() => { void laadKeuze() }, [laadKeuze])
 
   const perDag = useMemo(() => dagen.map((d) => geplandMinuten(weekItems ?? [], boom.ik, [d])), [dagen, weekItems, boom.ik])
   const telPerDag = useMemo(() => dagen.map((d) => (weekItems ?? []).filter((i) => i.toegewezen.includes(boom.ik) && i.status !== 'klaar' && laatsteDag(i) === d).length), [dagen, weekItems, boom.ik])

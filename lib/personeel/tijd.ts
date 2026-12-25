@@ -49,6 +49,11 @@ export function brusselNaarIso(dag: string, uur: string): string {
   return new Date(t).toISOString()
 }
 
+/** Een tijdstip als waarde voor <input type="datetime-local">, in Belgische tijd: het veld toont het uur dat ook in de lijst staat, waar de computer ook is. */
+export const naarInvoer = (op: string | number | null | undefined): string => (op ? `${dagBrussel(new Date(op))}T${uurBrussel(new Date(op))}` : '')
+/** De waarde van zo'n veld als tijdstip; null als ze niet volledig is. */
+export const vanInvoer = (waarde: string): string | null => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(waarde) ? brusselNaarIso(waarde.slice(0, 10), waarde.slice(11, 16)) : null)
+
 export const isDag = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s)
 export const isUur = (s: unknown): s is string => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s)
 export const minutenVanUur = (u: string) => { const [h, m] = u.slice(0, 5).split(':').map(Number); return h * 60 + m }
