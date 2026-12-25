@@ -78,8 +78,13 @@ export async function POST(req: NextRequest) {
       : null
     // Projecten = één overzicht: elke deal van NextGenSolutions heeft een kaart die de fase volgt (vangnet).
     const dealKaarten = await zorgVoorDealKaarten(admin).catch((e) => { console.error('[cron:klantmeetings:deal-kaarten]', e); return { fout: 1 } })
+    // Contentkalenders → Agenda (lijst "… CONTENTKALENDER" van de klant), vangnet naast de sync na elke wijziging.
+    const contentAgenda = await import('@/lib/content/agenda-sync-server')
+      .then((m) => m.syncAlleContentkalenders(admin, 12_000))
+      .then((r) => ({ klanten: r.klanten, zonderLijst: r.fouten.length }))
+      .catch((e) => { console.error('[cron:klantmeetings:content-agenda]', e); return { fout: 1 } })
     // Founders of Flanders: Instagram-video's die nog niet in de eigen opslag staan (hoogstens 2 per ronde).
-    // Bijna op het einde: een trage video mag de andere stappen niet ophouden.
+    // Als laatste: een trage video mag de andere stappen niet ophouden.
     const founders = await (async () => {
       const { data } = await admin.from('founders_videos').select('id, embed, media_video_pad, media_status, media_bezig_sinds, media_opgehaald_op').not('embed', 'is', null)
       const ids = ontbrekendeMedia((data ?? []) as Record<string, unknown>[]).slice(0, 2)
@@ -87,11 +92,6 @@ export async function POST(req: NextRequest) {
       if (r.some((x) => x.ok)) revalidatePath('/portal/founders')
       return { opgehaald: r.filter((x) => x.ok).length, mislukt: r.filter((x) => !x.ok).length }
     })().catch((e) => { console.error('[cron:klantmeetings:founders]', e); return { fout: 1 } })
-    // Contentkalenders → Agenda (lijst "… CONTENTKALENDER" van de klant), vangnet naast de sync na elke wijziging.
-    const contentAgenda = await import('@/lib/content/agenda-sync-server')
-      .then((m) => m.syncAlleContentkalenders(admin, 12_000))
-      .then((r) => ({ klanten: r.klanten, zonderLijst: r.fouten.length }))
-      .catch((e) => { console.error('[cron:klantmeetings:content-agenda]', e); return { fout: 1 } })
     return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, algemeneContracten, vergetenPdfs, uurprojecten, fiscaal, clearfactsVerkoop, factuurTaken, akkoordTaken, terugbelTaken, dealKaarten, contentAgenda })
   } catch (e) {
     console.error('[cron:klantmeetings]', e)

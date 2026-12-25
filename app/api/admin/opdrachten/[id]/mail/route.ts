@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { magKaartZien } from '@/lib/bedrijven/afscherming-server'
+import { magKaartZien, magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
@@ -41,10 +41,12 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     const { data: o } = await admin.from('opdrachten').select('id, titel, client_id, klant_vrij, diensten, merk, bedrijf, contract_id').eq('id', id).maybeSingle()
     if (!o) return NextResponse.json({ error: 'Project niet gevonden' }, { status: 404 })
     const vandaag = new Date().toISOString().slice(0, 10)
+    // De tekenlink opent het contract zonder login: enkel voor wie contracten (van dit bedrijf) mag zien.
+    const magContract = !!o.contract_id && !!(await magIk('contracts', 'bekijken')) && (await magRijZien(ik.isAdmin ? null : ik.userId, 'contracts', o.contract_id))
 
     const [klantR, contractR, offerteR, inR, opv, ident] = await Promise.all([
       o.client_id ? admin.from('clients').select('company_name, contact_name, email').eq('id', o.client_id).maybeSingle() : Promise.resolve({ data: null }),
-      o.contract_id ? admin.from('contracts').select('id, title, status, sent_at, expires_at, access_token, signer_email, signer_name').eq('id', o.contract_id).maybeSingle() : Promise.resolve({ data: null }),
+      magContract ? admin.from('contracts').select('id, title, status, sent_at, expires_at, access_token, signer_email, signer_name').eq('id', o.contract_id).maybeSingle() : Promise.resolve({ data: null }),
       admin.from('offertes').select('id, titel, status, verstuurd_op, geldig_tot, token, ontvanger_email').eq('opdracht_id', id).eq('status', 'verstuurd').order('verstuurd_op', { ascending: false }).limit(1),
       admin.from('mail_berichten').select('van, verzonden_op').eq('opdracht_id', id).eq('richting', 'in').order('verzonden_op', { ascending: false }).limit(1),
       laadOpvolgingen(admin, { opdrachtId: id }).catch(() => []),

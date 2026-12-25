@@ -125,7 +125,7 @@ export function leesPrijs(v: unknown): number | null {
   if (!s) return 0
   // Belgische schrijfwijze: punt = duizendtal, komma = decimaal.
   const genormd = s.includes(',') ? s.replace(/\./g, '').replace(',', '.')
-    : /^\d{1,3}(\.\d{3})+$/.test(s) ? s.replace(/\./g, '') : s
+    : /^[1-9]\d{0,2}(\.\d{3})+$/.test(s) ? s.replace(/\./g, '') : s
   if (!/^\d+(\.\d{1,2})?$/.test(genormd)) return null
   return Math.round(Number(genormd) * 100)
 }

@@ -102,8 +102,8 @@ export async function verstuurNieuwsbrief(admin: Admin, n: Nieuwsbrief, emails: 
     if (insFout) {
       if (/duplicate|unique|23505/i.test(insFout.message)) {
         // Een eerdere poging die mislukte of halverwege afgebroken werd, mag opnieuw.
-        const { data: rijen } = await admin.from('nieuwsbrief_verzendingen').select('id, email, status, created_at').eq('nieuwsbrief_id', n.id).ilike('email', ilikeExact(e)).limit(20)
-        const oud = ((rijen ?? []) as { id: string; email: string; status: string; created_at: string }[]).find((r) => zelfdeTekst(r.email, e))
+        const { data: rijen } = await admin.from('nieuwsbrief_verzendingen').select('id, email, status, created_at, fout').eq('nieuwsbrief_id', n.id).ilike('email', ilikeExact(e)).limit(20)
+        const oud = ((rijen ?? []) as { id: string; email: string; status: string; created_at: string; fout: string | null }[]).find((r) => zelfdeTekst(r.email, e))
         const stand = oud ? vorigePoging(oud, new Date()) : 'overslaan'
         if (!oud || stand === 'overslaan') { res.overgeslagen++; return }
         if (oud.status === 'bezig') {
@@ -116,18 +116,19 @@ export async function verstuurNieuwsbrief(admin: Admin, n: Nieuwsbrief, emails: 
         // Enkel wie de rij als eerste vastneemt, verstuurt ze.
         const { data: mijn } = await admin.from('nieuwsbrief_verzendingen').update({ status: 'bezig', fout: null, created_at: new Date().toISOString() }).eq('id', oud.id).eq('status', oud.status).eq('created_at', oud.created_at).select('id')
         if (!mijn?.length) { res.overgeslagen++; return }
-        return verstuurEen(oud.id)
+        return verstuurEen(oud.id, oud.status === 'bezig')
       }
       res.mislukt.push({ email: e, fout: insFout.message }); return
     }
     return verstuurEen((rij as { id: string }).id)
 
-    async function verstuurEen(rijId: string) {
+    async function verstuurEen(rijId: string, wasOnzeker = false) {
       const m = bouwNieuwsbriefMail(n, { appLink: appLink(n.slug), afmeldLink: afmeldLink(e) })
       // NextGenSolutions: eigen naam en antwoordadres; vertrekt van het hoofdadres zolang dat domein niet geverifieerd is.
       const merk = mailMerkVan(n.merk)
       const r = await sendEmailMetAfzenderTerugval({ to: e, subject: m.onderwerp, text: m.tekst, html: m.html, idempotencyKey: `nieuwsbrief-${n.id}-${e}`, from: merk === 'nextgenmedia' ? null : MERK_STIJL[merk].van, apiKey: resendKeyFor(merk) })
-      await admin.from('nieuwsbrief_verzendingen').update({ status: r.ok ? 'verstuurd' : 'mislukt', resend_id: r.id ?? null, fout: r.ok ? null : (r.error ?? 'onbekend').slice(0, 300) }).eq('id', rijId)
+      // Geen zeker antwoord: de rij blijft op 'bezig', want misschien vertrok de mail wel.
+      await admin.from('nieuwsbrief_verzendingen').update({ status: r.ok ? 'verstuurd' : r.onzeker || wasOnzeker ? 'bezig' : 'mislukt', resend_id: r.id ?? null, fout: r.ok ? null : (r.error ?? 'onbekend').slice(0, 300) }).eq('id', rijId)
       // In het E-mail Center, zoals elke andere mail.
       try {
         await admin.from('email_messages').insert({

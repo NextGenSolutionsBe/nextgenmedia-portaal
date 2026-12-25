@@ -6,6 +6,10 @@ import { leesGetal } from '../lib/getal'
 import { leesBedrag as offerteBedrag } from '../lib/offertes'
 import { leesBedrag as tijdBedrag } from '../lib/uitvoering/tijd'
 import { leesBedrag as fiscaalBedrag } from '../lib/fiscaal/model'
+import { bedragVan } from '../lib/offerte-fiche'
+import { leesPrijs } from '../lib/events'
+import { leesEuro } from '../lib/contracten/waarde-voorstel'
+import { getallenInTekst } from '../lib/offerte-inspreken'
 
 test('getal na een 0', () => {
   assert.equal(leesGetal('0.125'), 0.125)
@@ -20,6 +24,10 @@ test('duizendtallen blijven zoals ze waren', () => {
     assert.equal(fiscaalBedrag(t), n)
     if (n <= 1_000_000) assert.equal(tijdBedrag(t), n)
     assert.equal(offerteBedrag(t), n)
+    assert.equal(bedragVan(t), n)
+    assert.equal(leesPrijs(t), n * 100)
+    assert.equal(leesEuro(t), n)
+    assert.ok(getallenInTekst(`voor ${t} euro`).has(n))
   }
 })
 
@@ -28,4 +36,9 @@ test('bedragen na een 0: op de cent, of geweigerd zoals met een komma', () => {
   assert.equal(tijdBedrag('0.430'), 0.43)
   assert.equal(fiscaalBedrag('0.430'), fiscaalBedrag('0,430'))
   assert.equal(fiscaalBedrag('0.43'), 0.43)
+  assert.equal(bedragVan('0.500'), 0.5)
+  assert.equal(bedragVan('0.125'), bedragVan('0,125'))
+  assert.equal(leesPrijs('0.500'), leesPrijs('0,500'))
+  assert.equal(leesEuro('0.500'), 0.5)
+  assert.ok(getallenInTekst('voor 0.500 euro').has(0.5))
 })

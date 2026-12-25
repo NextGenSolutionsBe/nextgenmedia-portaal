@@ -41,6 +41,18 @@ test('een link van 2000 tekens in het shootdocument: snel, en geen teken weg', a
   assert.equal(regels.join('').replace(/ /g, ''), `Zie${link(2000)}voordemap`)
 })
 
+test('een mail vol losse letters: enkel meten wat nodig is', async () => {
+  const { PDFFont } = await import('pdf-lib')
+  const echt = PDFFont.prototype.widthOfTextAtSize
+  let gemeten = 0
+  PDFFont.prototype.widthOfTextAtSize = function (t: string, g: number) { gemeten += t.length; return echt.call(this, t, g) }
+  try {
+    await maakMailPdf({ onderwerp: 'Factuur', van: null, vanNaam: 'Winkel', aan: [], datum: '2026-12-24T10:00:00Z', tekst: 'i '.repeat(5_000) })
+  } finally { PDFFont.prototype.widthOfTextAtSize = echt }
+  // Elk woord opnieuw de hele regel meten was meer dan een miljoen tekens.
+  assert.ok(gemeten < 400_000, `${gemeten} tekens gemeten`)
+})
+
 test('een mail met één woord van 40.000 tekens blokkeert de ronde niet', async () => {
   const start = Date.now()
   const pdf = await maakMailPdf({ onderwerp: 'Factuur', van: null, vanNaam: 'Winkel', aan: [], datum: '2026-12-24T10:00:00Z', tekst: link(40_000) })

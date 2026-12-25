@@ -35,12 +35,23 @@ function wikkel(regel: string, font: PDFFont, grootte: number, breedte: number):
   // Nooit meer dan 400 tekens op een regel: een woord van tienduizenden tekens hoeft niet eens gemeten te worden.
   const past = (t: string) => t.length <= 400 && font.widthOfTextAtSize(t, grootte) <= breedte
   if (past(regel)) return [regel]
+  // Per woord meten en optellen; de hele regel enkel als ze bijna vol is. Telkens alles opnieuw meten
+  // duurde bij een mail vol losse letters een halve minuut.
+  const breedtes = new Map<string, number>()
+  const meet = (w: string) => {
+    if (w.length > 400) return Infinity
+    let b = breedtes.get(w)
+    if (b === undefined) breedtes.set(w, (b = font.widthOfTextAtSize(w, grootte)))
+    return b
+  }
   const uit: string[] = []
   let huidig = ''
+  let som = 0
   for (const woord of regel.split(/(\s+)/)) {
     if (!woord) continue
     const poging = huidig + woord
-    if (past(poging)) { huidig = poging; continue }
+    const b = meet(woord)
+    if ((poging.length <= 400 && som + b <= breedte * 0.9) || past(poging)) { huidig = poging; som += b; continue }
     if (huidig.trim()) uit.push(huidig.trimEnd())
     huidig = /^\s+$/.test(woord) ? '' : woord
     while (huidig && !past(huidig)) {
@@ -48,6 +59,7 @@ function wikkel(regel: string, font: PDFFont, grootte: number, breedte: number):
       uit.push(huidig.slice(0, n))
       huidig = huidig.slice(n)
     }
+    som = meet(huidig)
   }
   if (huidig.trim()) uit.push(huidig.trimEnd())
   return uit.length ? uit : ['']

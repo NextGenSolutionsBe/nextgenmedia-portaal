@@ -365,7 +365,7 @@ export function bedragVan(v: unknown): number {
   let s = String(v ?? '').replace(/[€\s]/g, '')
   if (!s) return 0
   if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.')
-  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '')
+  else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '')
   else s = s.replace(',', '.')
   const n = Number(s)
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : 0

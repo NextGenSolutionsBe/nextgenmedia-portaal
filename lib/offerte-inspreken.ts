@@ -130,8 +130,8 @@ export function getalUitWoord(woord: string): number | null {
 /** "1.250,50" → 1250.5, "1 250" → 1250, "700" → 700, "1250.50" → 1250.5. */
 function cijfers(ruw: string): number | null {
   let s = ruw.replace(/[\s\u00a0]/g, '')
-  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, '').replace(',', '.')
-  else if (/^\d{1,3}(,\d{3})+$/.test(s)) s = s.replace(/,/g, '')
+  if (/^[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, '').replace(',', '.')
+  else if (/^[1-9]\d{0,2}(,\d{3})+$/.test(s)) s = s.replace(/,/g, '')
   else s = s.replace(',', '.')
   const n = Number(s)
   return Number.isFinite(n) ? rond(n) : null

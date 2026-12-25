@@ -27,7 +27,7 @@ const nep: Record<string, unknown> = {
   },
   '@/lib/email': { baseUrl: () => 'https://app.test', EMAIL_FROM: 'NextGenMedia <noreply@test>', resendKeyFor: () => undefined, sendEmail: stuur, sendEmailMetAfzenderTerugval: stuur },
   '@/lib/instellingen/laden': { magIk: async (m: string) => (rechten.has(m) ? { userId: WIE.id } : null), leesPersoon: async () => null },
-  '@/lib/bedrijven/afscherming-server': { magKlantZien: async () => ziet, magRijZien: async () => ziet, magKlantKoppelen: async () => koppelt },
+  '@/lib/bedrijven/afscherming-server': { magKaartZien: async () => true, magKlantZien: async () => ziet, magRijZien: async () => ziet, magKlantKoppelen: async () => koppelt },
   '@/lib/merk-mail-server': { laadMerkGegevens: async () => null },
   '@/lib/team/nakijken-server': { workflowControle: async () => null },
   '@/lib/audit': { logAudit: async () => null },
@@ -39,6 +39,7 @@ M._load = function (req: string, parent: unknown, isMain: boolean) { return req 
 /* eslint-disable @typescript-eslint/no-require-imports */
 const context = require('../app/api/admin/email/context/route') as typeof import('../app/api/admin/email/context/route')
 const verstuur = require('../app/api/admin/email/send/route') as typeof import('../app/api/admin/email/send/route')
+const kaartMail = require('../app/api/admin/opdrachten/[id]/mail/route') as typeof import('../app/api/admin/opdrachten/[id]/mail/route')
 const templates = require('../app/api/admin/email/templates/route') as typeof import('../app/api/admin/email/templates/route')
 const nieuws = require('../lib/nieuwsbrieven-server') as typeof import('../lib/nieuwsbrieven-server')
 const personeel = require('../lib/personeel/server') as typeof import('../lib/personeel/server')
@@ -66,6 +67,21 @@ test('tekenlink: enkel met het recht op contracten en enkel van deze klant', asy
   assert.equal((await vraag(`client_id=${KLANT}&contract_id=${ID}`)).j.vars.contract_link, '')
   ziet = false
   assert.equal((await vraag(`client_id=${KLANT}`)).status, 404)
+})
+
+test('opvolgmail vanuit de kaart: de tekenlink enkel met het recht op contracten, de rest blijft werken', async () => {
+  rechten.add('opdrachten')
+  db.tabellen.opdrachten = [{ id: ANDER, titel: 'Website', client_id: KLANT, contract_id: ID, diensten: [] }]
+  db.tabellen.contracts = [{ id: ID, title: 'Contract', status: 'sent', access_token: 'geheim', signer_email: adres('tekenaar') }]
+  const doe = async () => { const r = await kaartMail.GET(new NextRequest('https://app.test/api'), { params: Promise.resolve({ id: ANDER }) }); assert.equal(r.status, 200); return r.json() }
+  const met = await doe()
+  assert.match(JSON.stringify(met), /sign\/geheim/)
+  assert.equal(met.aan, adres('tekenaar'))
+  const zonderLink = (j: any) => { assert.doesNotMatch(JSON.stringify(j), /geheim|tekenaar/); assert.equal(j.contract_id, null); assert.equal(j.aan, adres('bakker')); assert.ok(j.voorstellen.length) }
+  ziet = false
+  zonderLink(await doe())
+  ziet = true; rechten.delete('contracts')
+  zonderLink(await doe())
 })
 
 test('een taak van een andere klant komt niet in de mail', async () => {
@@ -160,6 +176,26 @@ test('nieuwsbrief: een afgebroken poging krijgt haar mail, een vertrokken mail n
   db.tabellen.email_messages = []
   oudeRij(3 * 24 * 60)
   assert.deepEqual([(await doe()).mislukt.length, mails.length], [1, 1])
+})
+
+test('nieuwsbrief: geen zeker antwoord mag meteen opnieuw, maar niet meer als de sleutel verlopen is', async () => {
+  const doe = () => nieuws.verstuurNieuwsbrief(db as any, brief, [adres('bakker')], door)
+  const rij = () => db.tabellen.nieuwsbrief_verzendingen[0]
+  antwoord = { ok: false, error: 'fetch failed', onzeker: true }
+  assert.equal((await doe()).mislukt.length, 1)
+  antwoord = { ok: false, error: 'Too many requests' } // zegt niets over de eerste poging
+  assert.equal((await doe()).mislukt.length, 1)
+  assert.equal(mails.length, 2)
+  rij().created_at = new Date(Date.now() - 48 * 3600_000).toISOString()
+  antwoord = { ok: true, id: 'm2' }
+  assert.match((await doe()).mislukt[0].fout, /niet zeker/)
+  assert.equal(mails.length, 2)
+  rij().created_at = new Date(Date.now() - 3600_000).toISOString()
+  assert.equal((await doe()).verstuurd, 1)
+  assert.deepEqual([rij().status, rij().fout], ['verstuurd', null])
+  // Zeker geweigerd: ook dagen later nog opnieuw.
+  Object.assign(rij(), { status: 'mislukt', fout: 'geweigerd', created_at: new Date(Date.now() - 48 * 3600_000).toISOString() })
+  assert.equal((await doe()).verstuurd, 1)
 })
 
 // ── Personeel ────────────────────────────────────────────────────────────────
