@@ -107,17 +107,22 @@ export function ItemVenster({ id, boom, voorlopig, onSluit, onGewijzigd, onVerwi
   const bewaard = useRef(0)
   /** De laatste wijziging per veld: enkel die zet het veld terug als ze niet bewaard raakt. */
   const laatste = useRef<Record<string, number>>({})
-  const laad = useCallback(async (vers = true) => {
+  /** De taak van de server op het scherm, met alles erin wat je zelf net wijzigde. */
+  const haal = useCallback(async (eerste?: Promise<Detail>) => {
     // Eerst wat je net wijzigde, dan pas lezen.
     const lees = async () => { await rij.current; return api<Detail>(`/api/admin/agenda?item=${id}`) }
-    try {
-      const teller = bewaard.current
-      let j = await (vers ? lees() : vanVoorraad(id))
-      // Kwam er tijdens het laden een bewaring tussen, dan is dit antwoord ouder dan wat al op het scherm staat.
-      if (bewaard.current !== teller || (versie.current && Date.parse(j.item.updated_at) < Date.parse(versie.current))) j = await lees()
-      setD(j); versie.current = j.item.updated_at; opServer.current = j.item; setFout(null)
-    } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') }
+    let teller = bewaard.current
+    let j = await (eerste ?? lees())
+    const ouder = () => !!versie.current && Date.parse(j.item.updated_at) < Date.parse(versie.current)
+    // Kwam er tijdens het lezen een bewaring tussen, dan is dit antwoord ouder dan wat al op het scherm staat: opnieuw,
+    // tot je tijdens het lezen niets meer wijzigde. Op de versie alleen hoogstens tien keer, zodat het altijd stopt.
+    for (let n = 0; bewaard.current !== teller || (n < 10 && ouder()); n++) { teller = bewaard.current; j = await lees() }
+    setD(j); versie.current = j.item.updated_at; opServer.current = j.item
+    return j
   }, [id])
+  const laad = useCallback(async (vers = true) => {
+    try { await haal(vers ? undefined : vanVoorraad(id)); setFout(null) } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') }
+  }, [id, haal])
   useEffect(() => { void laad(false) }, [laad])
 
   const mag = !!boom.rechten.aanpassen
@@ -137,8 +142,7 @@ export function ItemVenster({ id, boom, voorlopig, onSluit, onGewijzigd, onVerwi
     })
   }
   const herleesTekst = async () => {
-    const j = await api<Detail>(`/api/admin/agenda?item=${id}`)
-    setD(j); versie.current = j.item.updated_at; opServer.current = j.item
+    const j = await haal()
     return { json: j.beschrijving_json ?? null, markdown: j.item.beschrijving ?? '' }
   }
   /** Meteen tonen en bewaren. Geeft terug of het gelukt is. */

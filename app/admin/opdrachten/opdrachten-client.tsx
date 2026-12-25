@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Plus, Search, KanbanSquare, LayoutGrid, List, Sparkles, X, FileSpreadsheet, Settings2, SlidersHorizontal, Users } from 'lucide-react'
 import {
@@ -85,16 +85,20 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
 
   // Elke keer dat er verse gegevens binnenkomen (niet als we toonden wat dit tabblad nog wist).
   const [versie, setVersie] = useState(0)
+  // Enkel het antwoord op de laatste vraag telt: een ouder antwoord kent nog niet wat je intussen bewaarde.
+  const vraagNr = useRef(0)
   const laad = useCallback(async (o?: { stil?: boolean }) => {
+    const nr = ++vraagNr.current
     // Snel laden: meteen tonen wat dit tabblad de vorige keer zag, en daarna verversen.
     const eerder = o?.stil ? null : uitGeheugen<BordAntwoord>(BORD_URL)
     if (eerder) { toepassen(eerder); setLaden(false) } else if (!o?.stil) setLaden(true)
     try {
       const { ok, data: j } = await haalJson<BordAntwoord & { error?: string }>(BORD_URL)
       if (!ok) throw new Error(j.error)
+      if (nr !== vraagNr.current) return
       toepassen(j)
       setVersie((v) => v + 1)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLaden(false) }
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { if (nr === vraagNr.current) setLaden(false) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   function toepassen(j: BordAntwoord) {
