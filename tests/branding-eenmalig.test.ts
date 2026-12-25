@@ -59,15 +59,27 @@ test('ook als de regel in de tijdlijn van de offerte toen niet bewaard werd', as
   assert.deepEqual(standen(), ['1-start geannuleerd', '2-concept te_versturen', '3-oplevering te_versturen'])
 })
 
-test('brak de eerste keer halverwege af, dan vult de volgende keer enkel aan wat ontbreekt', async () => {
+test('lukt één factuur niet, dan komen de andere er wel, en vult de volgende keer enkel aan wat ontbreekt', async () => {
   let n = 0
-  db.fout = (tabel, soort) => (tabel === 'invoices' && soort === 'insert' && ++n === 2 ? 'databank bezet' : undefined)
+  // De tweede factuur, twee keer na elkaar: na één keer probeert de app het zelf nog eens.
+  db.fout = (tabel, soort) => (tabel === 'invoices' && soort === 'insert' && [2, 3].includes(++n) ? 'databank bezet' : undefined)
   await assert.rejects(na())
   db.fout = null
-  assert.deepEqual(standen(), ['1-start te_versturen'])
-  assert.equal((await na()).aantal, 2)
-  assert.deepEqual(standen(), ALLE.map((k) => `${k} te_versturen`))
+  assert.deepEqual(standen(), ['1-start te_versturen', '3-oplevering te_versturen'])
+  assert.equal((await na()).aantal, 1)
+  assert.deepEqual(standen().sort(), ALLE.map((k) => `${k} te_versturen`))
   assert.equal((await na()).aantal, 0)
+})
+
+test('een factuur van het schema komt er nooit zonder haar omschrijving', async () => {
+  db.tabellen.invoice_lines = []
+  let n = 0
+  db.fout = (tabel, soort) => (tabel === 'invoice_lines' && soort === 'insert' && [1, 3, 4].includes(++n) ? 'databank bezet' : undefined)
+  await assert.rejects(na())
+  db.fout = null
+  // De eerste keer lukte de regel pas bij de tweede poging; de tweede factuur raakte er niet mee en is er dus niet.
+  assert.deepEqual(standen(), ['1-start te_versturen', '3-oplevering te_versturen'])
+  assert.deepEqual(db.tabellen.invoice_lines.map((r) => r.invoice_id), db.tabellen.invoices.map((f) => f.id))
 })
 
 test('niet na te kijken wat er al is: dan komen er geen facturen bij', async () => {

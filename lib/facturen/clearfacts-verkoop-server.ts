@@ -73,6 +73,7 @@ function mail(nummer: string, kanaal: 'peppol' | 'pdf') {
   }
 }
 
+/** Mislukt met `rij: null` = er staat niets klaar, dus ook de planner probeert het niet opnieuw. */
 export type ClearfactsUitkomst = { ok: true; rij: ClearfactsVerkoop | null; overgeslagen?: string } | { ok: false; fout: string; rij?: ClearfactsVerkoop | null }
 
 /**
@@ -104,7 +105,7 @@ export async function naarClearfacts(admin: Admin, o: {
   if (ins.error) {
     if (ins.error.code !== '23505') {
       console.error('[clearfacts-verkoop] claimen mislukt', ins.error.code, ins.error.message)
-      return { ok: false, fout: 'De kopie naar Clearfacts kon niet bewaard worden. Er is niets verstuurd.' }
+      return { ok: false, fout: 'De kopie naar Clearfacts kon niet bewaard worden. Er is niets verstuurd.', rij: null }
     }
     const { data: bestaand } = await admin.from('factuur_clearfacts').select(`${VELDEN}, invoice_id, updated_at`).eq('nummer', nummer).maybeSingle()
     const b = bestaand as (ClearfactsVerkoop & { invoice_id: string | null; updated_at: string }) | null

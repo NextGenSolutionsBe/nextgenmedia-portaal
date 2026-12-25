@@ -169,13 +169,17 @@ async function naarGeaccepteerd(admin: Admin, kaartId: string, o: OfferteRij): P
  */
 export async function naOfferteAkkoord(admin: Admin, offerteId: string): Promise<void> {
   // Pakket social media uit de offerte op de klant (los van de kaart: lukt het niet, dan gaat de rest gewoon door).
+  let pakketMislukt = false
   await import('@/lib/content/media-pakket-server').then((m) => m.pakketNaAkkoord(admin as never, offerteId))
-    .catch((e) => console.warn('[offertes] pakket op de klant mislukt:', e instanceof Error ? e.message : e))
+    .catch((e) => { pakketMislukt = true; console.warn('[offertes] pakket op de klant mislukt:', e instanceof Error ? e.message : e) })
   // Brandingpakket (versie 3, fase 6a): de facturen van het betaalschema bij Te factureren (versturen blijft een mens).
+  let facturenMislukt = false
   await import('@/lib/branding/server').then((m) => m.brandingNaAkkoord(admin, offerteId))
-    .catch((e) => console.warn('[offertes] brandingfacturen mislukt:', e instanceof Error ? e.message : e))
+    .catch((e) => { facturenMislukt = true; console.warn('[offertes] brandingfacturen mislukt:', e instanceof Error ? e.message : e) })
   const { opdrachtId } = await kaartVoorOfferte(admin, offerteId)
   if (!opdrachtId) return
+  if (pakketMislukt) await voegNotitieToe(admin, opdrachtId, 'Het pakket uit de offerte staat nog niet op de klantfiche. Zet het daar zelf bij Social media.', 'systeem', null).catch(() => null)
+  if (facturenMislukt) await voegNotitieToe(admin, opdrachtId, 'De facturen van het betaalschema konden niet allemaal klaargezet worden. Kijk in Facturen welke er staan en maak de rest zelf aan.', 'systeem', null).catch(() => null)
   const o = await leesOfferte(admin, offerteId)
   if (!o || o.status !== 'geaccepteerd') return
   await naarGeaccepteerd(admin, opdrachtId, o).catch((e) => console.warn('[opdrachten] naar Offerte geaccepteerd mislukt:', e instanceof Error ? e.message : e))

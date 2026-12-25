@@ -270,6 +270,8 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
         // Koos je de bijlage voor je er een reeks van maakte, dan heeft ze nog geen factuur om bij te horen.
         for (const f of bijlagen) reeksFouten.add(`bijlage “${f.name}” (voeg ze toe bij de factuur van een maand)`)
         if (j.al_opgeslagen && intussenAangepast) reeksFouten.add('wat je na de vorige poging aanpaste (dat kan bij Terugkerende facturatie bewerken)')
+        // Welk artikel er toen misschien niet op kwam, stond enkel in het antwoord van die poging.
+        if (j.al_opgeslagen) toast.info('De vorige poging was toch gelukt. Kijk even na of alles erop staat.')
         if (reeksFouten.size) toast.warning(`Reeks opgeslagen, maar niet gelukt: ${[...reeksFouten].join(', ')}.`)
         else toast.success('Terugkerende facturatie opgeslagen — elke maand verschijnt apart in “Te factureren”.')
         onSaved?.(null); onClose(); return

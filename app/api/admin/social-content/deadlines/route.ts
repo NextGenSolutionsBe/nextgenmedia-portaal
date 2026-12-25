@@ -32,7 +32,7 @@ async function veerkrachtig(admin: Admin, op: 'insert' | 'update', rij: Record<s
 
 /** Een termijn, enkel als je die klant mag zien: wie aan één bedrijf vastzit komt niet aan de termijnen van het andere. */
 async function termijnVoor(admin: Admin, userId: string, id: string) {
-  const d = rijOfFout(await admin.from('content_goedkeuring_deadlines').select('*').eq('id', id).maybeSingle())
+  const d = rijOfFout(await admin.from('content_goedkeuring_deadlines').select('*').eq('id', id).maybeSingle()) as { client_id: string; status: string; maanden: string[] | null; deadline: string } | null
   return d && (await magKlantZien(userId, d.client_id)) ? d : null
 }
 

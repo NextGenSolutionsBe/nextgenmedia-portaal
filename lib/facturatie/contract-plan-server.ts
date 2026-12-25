@@ -6,6 +6,7 @@ import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { brandingFacturenVan } from '@/lib/branding/server'
 import { brandingDekt, brandingSom } from '@/lib/branding/model'
 import { rijOfFout } from '@/lib/leesfout'
+import { bewaarMetRegels } from './factuur-bewaren'
 import { formatEuro } from '@/lib/utils'
 import { logAudit } from '@/lib/audit'
 import { logContractEvent } from '@/lib/contract-audit'
@@ -37,7 +38,8 @@ import { maakPlan, planSamenvatting, postenVoorContract, type AiPosten, type Pla
 type Admin = { from: (t: string) => any; storage: any }
 
 export type PlanResultaat =
-  | { status: 'gepland'; aantal: number; totaal: number; samenvatting: string; opmerkingen: string[] }
+  /** `nietGelukt` = titels van facturen die nog niet bewaard raakten: de planner probeert die vanzelf opnieuw. */
+  | { status: 'gepland'; aantal: number; totaal: number; samenvatting: string; opmerkingen: string[]; nietGelukt: string[] }
   | { status: 'al_gepland'; aantal: number }
   | { status: 'onvolledig'; ontbreekt: string[]; opmerkingen: string[] }
   | { status: 'overgeslagen'; reden: string }
@@ -128,9 +130,8 @@ export async function planFacturenUitContract(admin: Admin, contractId: string, 
   // Het lezen van de pdf duurt een tijd: voegde iemand intussen zelf facturen toe, dan niet nog eens.
   const intussen = await bestaandeFacturatie(admin, contractId)
   if (intussen > 0) return { status: 'al_gepland', aantal: intussen }
-  const ids = await bewaarFacturen(admin, contract, c.client_id, plan.facturen, {
-    ...opties, note: 'Automatisch gepland uit het getekende contract. Kijk titel, omschrijving en bedrag na voor je factureert.', bron: 'Automatisch gepland uit het getekende contract',
-  })
+  const { ids, nietGelukt, fout } = await bewaarFacturen(admin, contract, c.client_id, plan.facturen, { ...opties, ...AUTOMATISCH })
+  if (nietGelukt.length && !ids.length) throw new Error(fout)
 
   // Contractwaarde en facturatieafspraken invullen waar ze nog leeg zijn.
   const hoofd = plan.facturen.filter((f) => f.post === 0)
@@ -149,7 +150,7 @@ export async function planFacturenUitContract(admin: Admin, contractId: string, 
   }
 
   const samenvatting = planSamenvatting(plan)
-  await log(admin, contractId, status, 'ok', { invoice_ids: ids, samenvatting, opmerkingen: plan.opmerkingen })
+  await log(admin, contractId, status, nietGelukt.length ? 'fout' : 'ok', { invoice_ids: ids, samenvatting, opmerkingen: plan.opmerkingen, ...(nietGelukt.length ? { niet_gelukt: nietGelukt } : {}) }, nietGelukt.length ? fout : null)
   await logContractEvent(admin, contractId, 'facturen_gepland', { actor: opties.door ?? 'systeem', meta: { aantal: ids.length, totaal: plan.totaal, samenvatting, opmerkingen: plan.opmerkingen } })
   await logAudit({
     action: 'contract.facturen_gepland', entityType: 'contract', entityId: contractId,
@@ -158,24 +159,26 @@ export async function planFacturenUitContract(admin: Admin, contractId: string, 
     metadata: { invoice_ids: ids, opmerkingen: plan.opmerkingen },
   }).catch(() => {})
   try { revalidatePath(`/admin/contracts/${contractId}`); revalidatePath('/admin/invoices'); revalidatePath('/admin') } catch { /* buiten een request */ }
-  return { status: 'gepland', aantal: ids.length, totaal: plan.totaal, samenvatting, opmerkingen: plan.opmerkingen }
+  return { status: 'gepland', aantal: ids.length, totaal: plan.totaal, samenvatting, opmerkingen: plan.opmerkingen, nietGelukt: nietGelukt.map((f) => f.titel) }
 }
 
 /**
  * De facturen als items "Te factureren" bewaren (gedeeld door automatisch
  * plannen en Slim invullen). `voorstel_sleutel` = `<contract>:<periode>`: nooit
  * dubbel. Het bestelbonnummer van het contract komt op elke factuur, ook als het
- * pas tijdens het plannen uit de bestelbon gelezen werd.
+ * pas tijdens het plannen uit de bestelbon gelezen werd. Lukt er één niet, dan gaat
+ * de rest door: wat niet gelukt is, komt terug in `nietGelukt`.
  */
-async function bewaarFacturen(admin: Admin, contract: Record<string, unknown>, clientId: string, facturen: PlanFactuur[], opties: { door?: string | null; userId?: string | null; note: string; bron: string }): Promise<string[]> {
+async function bewaarFacturen(admin: Admin, contract: Record<string, unknown>, clientId: string, facturen: PlanFactuur[], opties: { door?: string | null; userId?: string | null; note: string; bron: string }): Promise<{ ids: string[]; nietGelukt: PlanFactuur[]; fout: string }> {
   const contractId = String(contract.id)
   // Betaaltermijn van het bedrijf van het contract, anders de algemene (nieuwe werking fase 5).
   const termijn = await betaaltermijnVan(admin, typeof contract.bedrijf === 'string' ? contract.bedrijf : null)
   const bestelbon = typeof contract.bestelbon_nummer === 'string' && contract.bestelbon_nummer.trim() ? contract.bestelbon_nummer.trim() : null
-  const ids: string[] = []
+  const ids: string[] = [], nietGelukt: PlanFactuur[] = []
+  let fout = ''
   for (const f of facturen) {
     const verval = new Date(`${f.datum}T12:00:00Z`); verval.setUTCDate(verval.getUTCDate() + termijn)
-    const id = await invoegen(admin, {
+    const rij = {
       client_id: clientId, contract_id: contractId, service_slug: contract.service_slug ?? null,
       invoice_date: f.datum, invoice_month: f.datum.slice(0, 7), periode: f.periode, prestatie_van: f.van, prestatie_tot: f.tot,
       description: f.titel, amount_excl: f.bedrag, vat_pct: f.btw, amount_incl: inclFromExcl(f.bedrag, f.btw), contract_bedrag_excl: f.bedrag,
@@ -183,10 +186,18 @@ async function bewaarFacturen(admin: Admin, contract: Record<string, unknown>, c
       payment_term_days: termijn, due_date: verval.toISOString().slice(0, 10), betaalstatus: 'niet_betaald', betaald_bedrag: 0,
       klant_referentie: bestelbon, note: opties.note,
       voorstel_sleutel: `${contractId}:${f.sleutel}`, created_by: opties.userId ?? null,
-    })
+    }
+    let id: string
+    try {
+      id = await bewaarMetRegels(admin, rij, [{ volgnr: 1, artikel: f.titel, omschrijving: f.omschrijving, aantal: 1, eenheid: f.eenheid, prijs_excl: f.bedrag, btw_pct: f.btw, korting_pct: 0, is_extra: false, classificatie: 'dienst' }], invoegen)
+    } catch (e) {
+      fout = e instanceof Error ? e.message : String(e)
+      console.error('[facturen plannen]', contractId, f.sleutel, fout)
+      nietGelukt.push(f)
+      continue
+    }
     if (id === 'dubbel') continue
     ids.push(id)
-    try { await admin.from('invoice_lines').insert({ invoice_id: id, volgnr: 1, artikel: f.titel, omschrijving: f.omschrijving, aantal: 1, eenheid: f.eenheid, prijs_excl: f.bedrag, btw_pct: f.btw, korting_pct: 0, is_extra: false, classificatie: 'dienst' }) } catch { /* bedrag staat ook op de factuur */ }
     try { await admin.from('invoice_wijzigingen').insert({ invoice_id: id, actie: 'aangemaakt', veld: 'contract', oud: null, nieuw: `${opties.bron} ${contract.title ?? contractId} (${f.periode})`, actor_email: opties.door ?? null }) } catch { /* */ }
   }
   // Intussen een bestelbonnummer gelezen (bv. uit de bijgevoegde bestelbon)? Dan ook op deze facturen.
@@ -195,7 +206,43 @@ async function bewaarFacturen(admin: Admin, contract: Record<string, unknown>, c
     const nr = (nu as { bestelbon_nummer?: string | null } | null)?.bestelbon_nummer
     if (nr) await admin.from('invoices').update({ klant_referentie: nr }).in('id', ids).is('klant_referentie', null)
   }
-  return ids
+  return { ids, nietGelukt, fout }
+}
+
+/**
+ * Vangnet in de planner: raakte bij het tekenen een deel van de facturen niet bewaard, dan komen precies die er alsnog
+ * bij (zelfde sleutel, en niet als er voor die maand intussen een factuur met hetzelfde bedrag staat). Hoogstens twee
+ * dagen lang; daarna is het aan de mens.
+ */
+export async function planNietGelukteFacturen(admin: Admin): Promise<number> {
+  const sinds = new Date(Date.now() - 2 * 86_400_000).toISOString()
+  const logs = (rijOfFout(await admin.from('contract_facturatie_log').select('id, contract_id, details').eq('gebeurtenis', 'facturen_plannen').eq('sync_status', 'fout').gte('created_at', sinds)) ?? []) as { id: string; contract_id: string; details: { niet_gelukt?: unknown; invoice_ids?: string[] } | null }[]
+  let n = 0
+  for (const l of logs) {
+    const { facturen } = leesGekozenFacturen(l.details?.niet_gelukt)
+    if (!facturen.length) continue
+    const contract = rijOfFout(await admin.from('contracts').select('*').eq('id', l.contract_id).maybeSingle()) as Record<string, unknown> | null
+    if (!contract?.client_id || canonicalStatus(String(contract.status ?? '')) !== 'getekend') continue
+    const er = wieStaatEr((rijOfFout(await admin.from('invoices').select('voorstel_sleutel, invoice_month, invoice_date, amount_excl, status, gebundeld_in').eq('contract_id', l.contract_id)) ?? []) as BestaandeRij[], l.contract_id)
+    const { ids, nietGelukt } = await bewaarFacturen(admin, contract, String(contract.client_id), facturen.filter((f) => !er(f)), AUTOMATISCH)
+    n += ids.length
+    const details = { ...l.details, invoice_ids: [...(l.details?.invoice_ids ?? []), ...ids], niet_gelukt: nietGelukt }
+    await admin.from('contract_facturatie_log').update({ details, ...(nietGelukt.length ? {} : { sync_status: 'ok', fout: null }) }).eq('id', l.id)
+  }
+  if (n) { try { revalidatePath('/admin/invoices'); revalidatePath('/admin') } catch { /* buiten een request */ } }
+  return n
+}
+
+const AUTOMATISCH = { note: 'Automatisch gepland uit het getekende contract. Kijk titel, omschrijving en bedrag na voor je factureert.', bron: 'Automatisch gepland uit het getekende contract' }
+
+type BestaandeRij = { voorstel_sleutel: string | null; invoice_month: string | null; invoice_date: string | null; amount_excl: number | null; status: string; gebundeld_in: string | null }
+
+/** Staat deze factuur van het contract er al: zelfde sleutel, of dezelfde maand met hetzelfde bedrag? */
+function wieStaatEr(bestaand: BestaandeRij[], contractId: string): (f: PlanFactuur) => boolean {
+  const rijen = bestaand.filter(factuurBestaat)
+  const sleutels = new Set(rijen.map((r) => r.voorstel_sleutel).filter(Boolean))
+  const maandBedrag = new Set(rijen.map((r) => `${r.invoice_month ?? String(r.invoice_date ?? '').slice(0, 7)}|${Math.round(Number(r.amount_excl ?? 0) * 100)}`))
+  return (f) => sleutels.has(`${contractId}:${f.sleutel}`) || maandBedrag.has(`${f.datum.slice(0, 7)}|${Math.round(f.bedrag * 100)}`)
 }
 
 type ReeksMaandRij = { recurring_id: string; month: string; amount_excl?: number | string | null; billing_date?: string | null; invoice_id?: string | null; verwijderd_op?: string | null; cancelled_at?: string | null; status?: string | null }
@@ -243,14 +290,11 @@ export async function voorstelFacturen(admin: Admin, contractId: string): Promis
     ? await admin.from('recurring_invoice_months').select('*').in('recurring_id', reeksIds)
     : { data: [], error: null }
   if (me) throw new Error(me.message)
-  const rijen = ((bestaand ?? []) as { voorstel_sleutel: string | null; invoice_month: string | null; invoice_date: string | null; amount_excl: number | null; status: string; gebundeld_in: string | null }[])
-    .filter(factuurBestaat)
-  const sleutels = new Set(rijen.map((r) => r.voorstel_sleutel).filter(Boolean))
-  const maandBedrag = new Set(rijen.map((r) => `${r.invoice_month ?? String(r.invoice_date ?? '').slice(0, 7)}|${Math.round(Number(r.amount_excl ?? 0) * 100)}`))
+  const er = wieStaatEr((bestaand ?? []) as BestaandeRij[], contractId)
   const inReeks = maandenVanReeksen((reeksen ?? []) as RecurringInvoice[], (reeksMaanden ?? []) as ReeksMaandRij[], plan.facturen.map((f) => f.datum.slice(0, 7)))
   const facturen = plan.facturen.map((f) => {
     const sleutel = `${f.datum.slice(0, 7)}|${Math.round(f.bedrag * 100)}`
-    return { ...f, bestaat: branding.length > 0 || sleutels.has(`${contractId}:${f.sleutel}`) || maandBedrag.has(sleutel) || inReeks.has(sleutel) }
+    return { ...f, bestaat: branding.length > 0 || er(f) || inReeks.has(sleutel) }
   })
   if (branding.length) plan.opmerkingen.unshift(`De aanvaarde brandingofferte van dit project zette al ${branding.length === 1 ? '1 factuur' : `${branding.length} facturen`} klaar (samen ${formatEuro(brandingSom(branding))} excl. btw). Daarom staat hier niets aangevinkt: kies enkel wat daar nog niet in zit.`)
   return {
@@ -298,7 +342,7 @@ export async function voegFacturenToe(admin: Admin, contractId: string, invoer: 
   if (!contract.client_id) throw new Error('Koppel eerst een klant aan het contract: een factuur hoort altijd bij een klant.')
   const { facturen, fout } = leesGekozenFacturen(invoer)
   if (fout) throw new Error(fout)
-  const ids = await bewaarFacturen(admin, contract, String(contract.client_id), facturen, {
+  const { ids, nietGelukt, fout: bewaarFout } = await bewaarFacturen(admin, contract, String(contract.client_id), facturen, {
     ...opties, note: 'Toegevoegd uit het contract (slim invullen). Kijk titel, omschrijving en bedrag na voor je factureert.', bron: 'Slim ingevuld uit het contract',
   })
   if (ids.length) {
@@ -309,6 +353,11 @@ export async function voegFacturenToe(admin: Admin, contractId: string, invoer: 
       actorUserId: opties.userId ?? null, actorEmail: opties.door ?? null, metadata: { invoice_ids: ids },
     }).catch(() => {})
     try { revalidatePath(`/admin/contracts/${contractId}`); revalidatePath('/admin/invoices') } catch { /* buiten een request */ }
+  }
+  if (nietGelukt.length) {
+    if (!ids.length) throw new Error(bewaarFout)
+    // Opnieuw toevoegen kan veilig: wat er al staat, komt niet dubbel.
+    throw new Error(`${ids.length} van de ${facturen.length} facturen staan bij Te factureren. Niet gelukt: ${nietGelukt.map((f) => f.titel).join(', ')}. Klik nog eens op toevoegen, wat er al staat komt niet dubbel.`)
   }
   return { toegevoegd: ids.length, overgeslagen: facturen.length - ids.length }
 }

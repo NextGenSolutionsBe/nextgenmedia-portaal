@@ -65,7 +65,8 @@ test('de auditfactuur lukt even niet: de app probeert het meteen opnieuw en er k
 test('blijft de auditfactuur mislukken, dan zegt de app hoe ze er alsnog komt', async () => {
   for (const [tabel, soort, van] of AUDIT_FOUTEN) {
     const db = wereld()
-    faal(db, tabel, soort, van, 2)
+    // Een factuur bewaren probeert de app zelf al twee keer.
+    faal(db, tabel, soort, van, tabel === 'invoices' ? 4 : 2)
     const r = await naarAudit(db)
     assert.equal(r.deal.fase, 'audit')
     melding(r.waarschuwing)
@@ -85,7 +86,7 @@ const WF_FOUTEN = [['ngs_workflows', 'select', 3], ['ngs_projecten', 'select', 2
 test('de factuur van een workflow lukt niet bij de oplevering: ze komt bij de volgende fase, precies één keer', async () => {
   for (const [tabel, soort, van] of WF_FOUTEN) {
     const db = wereld()
-    faal(db, tabel, soort, van, 1)
+    faal(db, tabel, soort, van, tabel === 'invoices' ? 2 : 1)
     const r = await wfNaar(db, 'oplevering')
     assert.equal(db.tabellen.ngs_workflows[0].fase, 'oplevering', 'de fase zelf is wel gezet')
     melding(r.waarschuwing)

@@ -5,6 +5,7 @@ import { factuurBestaat, inclFromExcl } from '@/lib/invoices'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { berekenRegel } from '@/lib/facturen/regels'
+import { bewaarMetRegels } from '@/lib/facturatie/factuur-bewaren'
 import { verrekening, vervaldag, auditOpFactuur, auditRegels, workflowRegels, opFactuur, totaalVan, type FactuurRegel } from './facturatie'
 
 /**
@@ -38,24 +39,21 @@ async function zetFactuur(admin: Admin, o: { clientId: string; sleutel: string; 
   const termijn = await betaaltermijnVan(admin, SOLUTIONS)
   const dag = vandaag()
   const bedrag = totaalVan(o.regels)
-  const id = await invoeg(admin, {
+  const id = await bewaarMetRegels(admin, {
     client_id: o.clientId, invoice_date: dag, invoice_month: dag.slice(0, 7), description: o.titel,
     amount_excl: bedrag, vat_pct: btw, amount_incl: inclFromExcl(bedrag, btw), contract_bedrag_excl: bedrag,
     status: 'te_versturen', source: 'ngs', kind: 'client', factuur_type: 'eenmalig', currency: 'EUR',
     payment_term_days: termijn, due_date: vervaldag(dag, termijn), betaalstatus: 'niet_betaald', betaald_bedrag: 0,
     note: o.note, voorstel_sleutel: o.sleutel, bedrijf: SOLUTIONS,
-  })
+  }, opFactuur(o.regels).map((r, i) => ({
+    volgnr: i + 1, artikel: r.artikel, omschrijving: r.omschrijving, aantal: 1, eenheid: 'forfait',
+    prijs_excl: r.prijs, btw_pct: btw, korting_pct: 0, korting_eur: r.korting, is_extra: false, classificatie: 'dienst', bedrijf: SOLUTIONS,
+  })), invoeg)
   if (id === 'dubbel') {
     const { data, error } = await admin.from('invoices').select('id').eq('voorstel_sleutel', o.sleutel).not('status', 'in', '(geannuleerd,gecrediteerd)').maybeSingle()
     if (error) throw new Error(error.message)
     return String((data as { id: string } | null)?.id ?? '')
   }
-  try {
-    await admin.from('invoice_lines').insert(opFactuur(o.regels).map((r, i) => ({
-      invoice_id: id, volgnr: i + 1, artikel: r.artikel, omschrijving: r.omschrijving, aantal: 1, eenheid: 'forfait',
-      prijs_excl: r.prijs, btw_pct: btw, korting_pct: 0, korting_eur: r.korting, is_extra: false, classificatie: 'dienst', bedrijf: SOLUTIONS,
-    })))
-  } catch { /* het bedrag staat ook op de factuur */ }
   try { await admin.from('invoice_wijzigingen').insert({ invoice_id: id, actie: 'aangemaakt', veld: 'bron', oud: null, nieuw: o.note, actor_email: o.door }) } catch { /* */ }
   try { revalidatePath('/admin/invoices'); revalidatePath('/admin') } catch { /* buiten een request */ }
   return id

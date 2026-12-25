@@ -30,7 +30,7 @@ export async function pakketNaAkkoord(admin: SupabaseClient, offerteId: string):
   if (error) throw new Error(error.message)
 
   const aantallen = { posts: pakket.posts, reels: pakket.reels, stories: pakket.stories }
-  const { data: svc } = await admin.from('client_services').select('id, config').eq('client_id', o.client_id).eq('service_slug', 'social-media').maybeSingle()
+  const svc = rijOfFout(await admin.from('client_services').select('id, config').eq('client_id', o.client_id).eq('service_slug', 'social-media').maybeSingle())
   if (svc) {
     const config = svc.config && typeof svc.config === 'object' && !Array.isArray(svc.config) ? svc.config as Record<string, unknown> : {}
     const { error: fout } = await admin.from('client_services').update({ config: { ...config, ...aantallen } }).eq('id', svc.id)

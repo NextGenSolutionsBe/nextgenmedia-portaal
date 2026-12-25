@@ -11,6 +11,7 @@ import { opleveringStatus, type Versie } from '@/lib/opleveringen'
 import { SJABLONEN } from '@/lib/formulieren/model'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { rijenBijIds } from '@/lib/alle-rijen'
+import { bewaarMetRegels } from '@/lib/facturatie/factuur-bewaren'
 import {
   brandingFacturen, brandingSleutel, feedbackVertraging, isIntakeHuisstijl, momentVanSleutel, opleveringKlaar, starttoestand, verwachteOplevering, wachtOpVan,
   type StartStap, type Vertraging, type WachtOp,
@@ -96,9 +97,11 @@ export async function brandingNaAkkoord(admin: Admin, offerteId: string, door: s
   const gehad = new Set(((bestaand ?? []) as { voorstel_sleutel: string }[]).map((x) => x.voorstel_sleutel))
   const dag = vandaag()
   const ids: string[] = []
+  let mislukt: unknown = null
   for (const f of brandingFacturen({ naam: p.naam, bedrag: p.bedrag, schema: p.schema })) {
     if (gehad.has(brandingSleutel(o.id, f.sleutel))) continue
-    const id = await invoeg(admin, {
+    // Lukt er één niet, dan komen de andere er wel; de fout volgt op het einde.
+    const id = await bewaarMetRegels(admin, {
       client_id: o.client_id, invoice_date: dag, invoice_month: dag.slice(0, 7), description: f.titel,
       amount_excl: f.bedrag, vat_pct: btw, amount_incl: inclFromExcl(f.bedrag, btw), contract_bedrag_excl: f.bedrag,
       status: 'te_versturen', source: 'offerte', kind: 'client', factuur_type: f.type, currency: 'EUR',
@@ -106,12 +109,13 @@ export async function brandingNaAkkoord(admin: Admin, offerteId: string, door: s
       service_slug: 'grafisch-ontwerp', bedrijf: 'nextgenmedia', dienst: 'branding', wacht_op: f.wacht,
       note: `Uit de aanvaarde offerte ${o.offertenummer ?? ''} (branding ${p.naam}). Kijk titel en bedrag na voor je factureert.`.replace('  ', ' '),
       voorstel_sleutel: brandingSleutel(o.id, f.sleutel),
-    })
-    if (id === 'dubbel') continue
+    }, [{ volgnr: 1, artikel: f.titel, omschrijving: f.omschrijving, aantal: 1, eenheid: 'forfait', prijs_excl: f.bedrag, btw_pct: btw, korting_pct: 0, is_extra: false, classificatie: 'dienst', bedrijf: 'nextgenmedia' }], invoeg)
+      .catch((e) => { mislukt = e; return null })
+    if (!id || id === 'dubbel') continue
     ids.push(id)
-    try { await admin.from('invoice_lines').insert({ invoice_id: id, volgnr: 1, artikel: f.titel, omschrijving: f.omschrijving, aantal: 1, eenheid: 'forfait', prijs_excl: f.bedrag, btw_pct: btw, korting_pct: 0, is_extra: false, classificatie: 'dienst', bedrijf: 'nextgenmedia' }) } catch { /* het bedrag staat ook op de factuur */ }
     try { await admin.from('invoice_wijzigingen').insert({ invoice_id: id, actie: 'aangemaakt', veld: 'offerte', oud: null, nieuw: `Betaalschema branding ${p.naam} (${o.offertenummer ?? o.id})`, actor_email: door }) } catch { /* */ }
   }
+  if (mislukt) throw mislukt
   if (ids.length) {
     try { await admin.from('offerte_events').insert({ offerte_id: o.id, soort: 'branding_facturen', meta: { invoice_ids: ids, pakket: p.key, schema: schemaTekst(p.schema) } }) } catch { /* logboek is een extra */ }
     try { revalidatePath('/admin/invoices'); revalidatePath('/admin') } catch { /* buiten een request */ }
