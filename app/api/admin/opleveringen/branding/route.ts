@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
-import { magKlantZien } from '@/lib/bedrijven/afscherming-server'
+import { magKlantZien, magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { laadTraject, trajectenVanKlant } from '@/lib/branding/server'
 
 export const dynamic = 'force-dynamic'
@@ -22,6 +22,7 @@ export async function GET(req: NextRequest) {
     const client = req.nextUrl.searchParams.get('client') ?? ''
     const offerte = req.nextUrl.searchParams.get('offerte') ?? ''
     if (UUID.test(offerte)) {
+      if (!(await magRijZien(persoon.userId, 'offertes', offerte))) return NextResponse.json({ error: 'Offerte niet gevonden.' }, { status: 404 })
       const [traject, mag] = await Promise.all([laadTraject(admin, offerte), magIk('invoices', 'aanpassen')])
       return NextResponse.json({ traject, mag_betaling: !!mag }, { headers: { 'Cache-Control': 'no-store' } })
     }

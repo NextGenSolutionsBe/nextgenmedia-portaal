@@ -169,6 +169,17 @@ export async function brandingNaOplevering(admin: Admin, opleveringId: string, d
   return zetBrandingKlaar(admin, o.branding_offerte_id, o.branding_fase, door)
 }
 
+/** Vangnet, elk uur: ging het vrijgeven na een goedkeuring mis (een storing, een afgebroken verzoek), dan bleef de factuur wachten. */
+export async function brandingVangnet(admin: Admin): Promise<{ vrijgegeven: number }> {
+  const wachtend = await admin.from('invoices').select('voorstel_sleutel').like('voorstel_sleutel', 'branding:%').not('wacht_op', 'is', null).eq('status', 'te_versturen')
+  stopBijLeesfout(wachtend)
+  const offertes = [...new Set(((wachtend.data ?? []) as { voorstel_sleutel: string }[]).map((f) => f.voorstel_sleutel.split(':')[1]))]
+  const opleveringen = await rijenBijIds<{ id: string }>(offertes, (blok, van, tot) => admin.from('opleveringen').select('id').in('branding_offerte_id', blok).order('id').range(van, tot))
+  let vrijgegeven = 0
+  for (const o of opleveringen) vrijgegeven += await brandingNaOplevering(admin, o.id)
+  return { vrijgegeven }
+}
+
 // ── Trajecten per klant ─────────────────────────────────────────────────────
 
 export type TrajectKort = { offerteId: string; nummer: string | null; titel: string; key: BrandingKey; naam: string; revisies: number; aanvaardOp: string; bedrag: number; upgradeVan: string | null }

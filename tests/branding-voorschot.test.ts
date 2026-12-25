@@ -17,11 +17,12 @@ const OFFERTE = '11111111-1111-4111-8111-111111111111', KLANT = '22222222-2222-4
 let db = nepDatabank({})
 /** Wat de kijker niet mag, als 'module/actie'. */
 let zonder: string[] = []
+let ziet = true
 const WIE = { id: 'u1', userId: 'u1', email: null }
 const nep: Record<string, unknown> = {
   '@/lib/supabase/server': { createAdminSupabaseClient: () => db, requireStaff: async () => WIE },
   '@/lib/instellingen/laden': { magIk: async (module: string, actie: string) => (zonder.includes(`${module}/${actie}`) ? null : WIE), leesInstellingen: async () => ({}) },
-  '@/lib/bedrijven/afscherming-server': { magRijZien: async () => true, magKlantZien: async () => true, magKaartZien: async () => true, magKlantKoppelen: async () => true, andersBedrijfFout: async () => null, vastVoor: async () => null, vanVast: () => true },
+  '@/lib/bedrijven/afscherming-server': { magRijZien: async () => ziet, magKlantZien: async () => true, magKaartZien: async () => true, magKlantKoppelen: async () => true, andersBedrijfFout: async () => null, vastVoor: async () => null, vanVast: () => true },
   '@/lib/facturatie/factuur-taken-server': { metFactuurTaken: (f: unknown) => f },
   '@/lib/facturatie/afscherming-server': { koppelFout: async () => null },
   '@/lib/audit': { logAudit: async () => undefined, requestMeta: () => ({}) },
@@ -38,6 +39,7 @@ const offertes = require('../app/api/admin/offertes/branding/route') as typeof i
 
 beforeEach(async () => {
   zonder = []
+  ziet = true
   db = nepDatabank({
     offertes: [{ id: OFFERTE, client_id: KLANT, merk: 'nextgenmedia', status: 'geaccepteerd', bron: 'opgemaakt', offertenummer: 'OF-2026-020', titel: 'Branding', geaccepteerd_op: '2026-11-28T09:00:00Z', klant_naam: 'Garage', inhoud: brandingInOfferte(legeInhoud('2026-11-28', '2026-12-28'), 'compleet', STANDAARD_WERKING.presets.branding) }],
     clients: [{ id: KLANT, company_name: 'Garage' }], invoices: [], offerte_events: [],
@@ -108,6 +110,9 @@ test('beide schermen horen of de kijker een betaling mag noteren', async () => {
   assert.deepEqual([await lees(opleveringen), await lees(offertes)], [[200, 3, true], [200, 3, true]])
   zonder = ['invoices/aanpassen']
   assert.deepEqual([await lees(opleveringen), await lees(offertes)], [[200, 3, false], [200, 3, false]])
+  // Wie aan het andere bedrijf vastzit, ziet deze offerte nergens.
+  ziet = false
+  assert.deepEqual([(await lees(opleveringen))[0], (await lees(offertes))[0]], [404, 404])
 })
 
 test('het blok stuurt de gekozen dag mee, naar de factuur die telt, en enkel voor wie dat mag', () => {

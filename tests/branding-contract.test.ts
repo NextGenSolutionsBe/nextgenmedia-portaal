@@ -37,7 +37,7 @@ const M = Module as unknown as { _load: (req: string, ouder: unknown, main: bool
 const laad = M._load
 M._load = function (req, ouder, main) { return req in nep ? nep[req] : laad.call(this, req, ouder, main) }
 /* eslint-disable @typescript-eslint/no-require-imports */
-const { brandingNaAkkoord, brandingNaOplevering, geefFactuurVrij, laadTraject } = require('../lib/branding/server') as typeof import('../lib/branding/server')
+const { brandingNaAkkoord, brandingNaOplevering, brandingVangnet, geefFactuurVrij, laadTraject } = require('../lib/branding/server') as typeof import('../lib/branding/server')
 const { planFacturenUitContract, planNaOndertekening, voegFacturenToe } = require('../lib/facturatie/contract-plan-server') as typeof import('../lib/facturatie/contract-plan-server')
 const { buildOpvolging } = require('../lib/notifications') as typeof import('../lib/notifications')
 const plannen = require('../app/api/admin/contracts/[id]/facturen-plannen/route') as typeof import('../app/api/admin/contracts/[id]/facturen-plannen/route')
@@ -193,6 +193,19 @@ test('goedgekeurd: hapert het lezen, dan is dat een fout en geen "niets vrij te 
   db.fout = null
   assert.equal(await brandingNaOplevering(db, OPLEVERING), 1)
   assert.equal(wacht.wacht_op, null)
+})
+
+test('bleef een factuur wachten na een goedkeuring, dan geeft de planner ze later vrij, en enkel die', async () => {
+  const wachtOp = () => facturen().map((f) => f.wacht_op ?? null)
+  const vooraf = wachtOp()
+  assert.deepEqual(await brandingVangnet(db), { vrijgegeven: 0 }, 'nog niet goedgekeurd')
+  assert.deepEqual(wachtOp(), vooraf)
+  db.tabellen.oplevering_versies[0].gepubliceerd_op = '2026-12-10T10:00:00Z'
+  for (const tabel of ['invoices', 'opleveringen', 'oplevering_versies']) { hapert(tabel); await assert.rejects(brandingVangnet(db), { message: HAPERT }, tabel) }
+  db.fout = null
+  assert.deepEqual(await brandingVangnet(db), { vrijgegeven: 1 })
+  assert.deepEqual(wachtOp(), vooraf.map((w) => (w === 'branding_concept' ? null : w)), 'de factuur bij de oplevering blijft wachten')
+  assert.deepEqual(await brandingVangnet(db), { vrijgegeven: 0 })
 })
 
 test('delen en koppelen lukken altijd; hapert het vrijgeven van de factuur, dan staat dat in het logboek', async () => {
