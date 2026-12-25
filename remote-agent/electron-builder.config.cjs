@@ -65,6 +65,13 @@ module.exports = {
   nodeGypRebuild: false,
   buildDependenciesFromSource: false,
   asar: true,
+  // De app draagt de rechten voor scherm en bediening: een ander programma mag ze niet als kale Node starten.
+  electronFuses: {
+    runAsNode: false,
+    enableNodeOptionsEnvironmentVariable: false,
+    enableNodeCliInspectArguments: false,
+    resetAdHocDarwinSignature: !MAC_CERT,
+  },
   asarUnpack: ['**/*.node', 'node_modules/@nut-tree-fork/**', 'node_modules/koffi/build/**'],
   files: [
     'dist/**',

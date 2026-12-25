@@ -2,7 +2,7 @@
  * Remote control: regels zonder databank (status van een laptop, koppelcodes,
  * versies). Getest in tests/remote.test.ts.
  */
-import { TIJD, type AgentPresence, type Rechten, type Scherm } from './protocol'
+import { EINDE_TEKST, TIJD, type AgentPresence, type EindeReden, type Rechten, type Scherm } from './protocol'
 
 // ── Wat de API aan het scherm geeft ──────────────────────────────────────────
 
@@ -56,6 +56,21 @@ export type SessieStart = {
   /** Er is een TURN-relay (Cloudflare) beschikbaar. */
   relay: boolean
   platform: Platform
+  /** Sleutel voor het zegel op de signaling (zegel.ts). null = de agent kent het nog niet. */
+  sleutel: string | null
+}
+
+/**
+ * De agent kijkt een lopende sessie af en toe na in de databank, voor als het stopbericht
+ * op het kanaal verloren ging. 'verder' = niets doen, 'meld' = nog eens zeggen dat ze
+ * verbonden is, anders de reden om te stoppen. 'offline' stopt niet: dan miste enkel de
+ * databank ons even, terwijl gsm en laptop rechtstreeks verbonden zijn.
+ */
+export function naSessieControle(rij: { status: string; einde_reden: string | null } | null): 'verder' | 'meld' | EindeReden {
+  if (!rij || rij.status === 'verbonden') return 'verder'
+  if (rij.status === 'aangevraagd') return 'meld'
+  if (rij.einde_reden === 'offline') return 'verder'
+  return rij.einde_reden && rij.einde_reden in EINDE_TEKST ? (rij.einde_reden as EindeReden) : 'gestopt_eigenaar'
 }
 
 /** Foutcodes van POST /api/admin/remote/sessies. */

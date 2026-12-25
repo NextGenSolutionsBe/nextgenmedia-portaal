@@ -10,6 +10,7 @@ import {
   type ApparaatKaart, type LaptopStatus, type Platform, type RemoteOverzicht, type SessieFout, type SessieStart,
 } from './model'
 import { SIGNAAL, TIJD, kanaalVoor, type EindeReden, type Scherm } from './protocol'
+import { ZEGEL_VANAF, metZegel } from './zegel'
 
 /**
  * Remote control op de server: koppelen, sessies, TURN, ontkoppelen, toegang,
@@ -390,11 +391,18 @@ export async function apparaatUitVerzoek(admin: Db, req: Request): Promise<Appar
   if (!token || token.length > 4000) throw new RemoteFout('Niet ingelogd', 401, 'geen_token')
   const { data, error } = await admin.auth.getUser(token)
   const u = data?.user
-  if (error || !u) throw new RemoteFout('Niet ingelogd', 401, 'geen_token')
+  if (error || !u) {
+    // Een storing is geen ontkoppeling: de agent wist zijn gegevens op zo'n antwoord.
+    const e = error as { code?: string; status?: number } | null
+    if (e?.code === 'user_not_found') throw new RemoteFout('Deze laptop is ontkoppeld', 403, 'ingetrokken')
+    if (e && (!e.status || e.status >= 500 || e.status === 429)) throw new RemoteFout('Even niet bereikbaar', 503, 'tijdelijk')
+    throw new RemoteFout('Niet ingelogd', 401, 'geen_token')
+  }
   const meta = (u.app_metadata ?? {}) as { rol?: string; apparaat_id?: string }
   if (meta.rol !== APPARAAT_ROL || !meta.apparaat_id) throw new RemoteFout('Geen toegang', 403)
-  const { data: a } = await admin.from('remote_apparaten').select('id, eigenaar_id, naam, apparaat_user_id')
+  const { data: a, error: leesFout } = await admin.from('remote_apparaten').select('id, eigenaar_id, naam, apparaat_user_id')
     .eq('id', meta.apparaat_id).eq('apparaat_user_id', u.id).is('ingetrokken_op', null).maybeSingle()
+  if (leesFout) throw new RemoteFout('Even niet bereikbaar', 503, 'tijdelijk')
   if (!a) throw new RemoteFout('Deze laptop is ontkoppeld', 403, 'ingetrokken')
   return a as Apparaat
 }
@@ -432,19 +440,27 @@ export async function iceServers(): Promise<{ ice_servers: SessieStart['ice_serv
 
 // ── Berichten op het kanaal vanuit de server ─────────────────────────────────
 
-/** Broadcast via de Realtime REST-API met de service role (omzeilt RLS, enkel hier). */
+/** Broadcast via de Realtime REST-API met de service role (omzeilt RLS, enkel hier). Mislukt het, dan nog één keer. */
 export async function zendOpKanaal(apparaatId: string, event: string, payload: Record<string, unknown>): Promise<void> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY
   if (!url || !key) return
-  try {
-    await fetch(`${url}/realtime/v1/api/broadcast`, {
-      method: 'POST',
-      headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: [{ topic: kanaalVoor(apparaatId), event, payload, private: true }] }),
-      signal: AbortSignal.timeout(4000),
-    })
-  } catch { /* de agent ziet het ook via de databank (heartbeat / sessiecontrole) */ }
+  for (let poging = 0; poging < 2; poging++) {
+    try {
+      const res = await fetch(`${url}/realtime/v1/api/broadcast`, {
+        method: 'POST',
+        headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [{ topic: kanaalVoor(apparaatId), event, payload, private: true }] }),
+        signal: AbortSignal.timeout(2500),
+      })
+      if (res.ok) return
+    } catch { /* de agent kijkt een lopende sessie ook zelf na in de databank */ }
+  }
+}
+
+/** Stopbericht voor een sessie. `sleutel` ontbreekt zolang de kolom er niet is. */
+async function zendStop(apparaatId: string, s: { id: string; sleutel?: string | null }, reden: EindeReden): Promise<void> {
+  await zendOpKanaal(apparaatId, SIGNAAL.stop, await metZegel(s.sleutel ?? null, SIGNAAL.stop, { sessie_id: s.id, van: 'server', reden }))
 }
 
 // ── Sessies ──────────────────────────────────────────────────────────────────
@@ -477,20 +493,25 @@ export async function startSessie(admin: Db, ik: Ik, apparaatId: string, ip: str
   if (release.minimum && a.agent_versie && vergelijkVersie(a.agent_versie, release.minimum) < 0) throw new RemoteFout(WEIGERING.update_nodig!.tekst, 409, 'update_nodig')
 
   await ruimSessiesOp(admin, [a.id])
-  const { data: lopend } = await admin.from('remote_sessies').select('id, gebruiker_id, gebruiker_naam, status')
+  // Alle kolommen: de sleutel bestaat pas na de migratie, en gaat nooit naar buiten.
+  const { data: lopend } = await admin.from('remote_sessies').select('*')
     .eq('apparaat_id', a.id).in('status', ['aangevraagd', 'verbonden']).maybeSingle()
-  const l = lopend as { id: string; gebruiker_id: string; gebruiker_naam: string | null } | null
+  const l = lopend as { id: string; gebruiker_id: string; gebruiker_naam: string | null; sleutel?: string | null } | null
   if (l) {
     if (!eigen) throw new RemoteFout(`${l.gebruiker_naam ?? 'Iemand'} gebruikt deze laptop nu.`, 409, 'bezet')
     await admin.from('remote_sessies').update({ status: 'beeindigd', beeindigd_op: new Date().toISOString(), einde_reden: 'overgenomen' satisfies EindeReden })
       .eq('id', l.id).in('status', ['aangevraagd', 'verbonden'])
-    await zendOpKanaal(a.id, SIGNAAL.stop, { sessie_id: l.id, van: 'server', reden: 'overgenomen' })
+    await zendStop(a.id, l, 'overgenomen')
     await logAudit({ action: 'remote.sessie_overgenomen', entityType: 'remote_sessie', entityId: l.id, summary: `${ik.naam} nam ${a.naam} over`, actorUserId: ik.id, actorEmail: ik.email, ip })
   }
 
-  const { data: nieuw, error } = await admin.from('remote_sessies').insert({
-    apparaat_id: a.id, gebruiker_id: ik.id, gebruiker_naam: voornaam(ik.naam), status: 'aangevraagd', ip,
-  }).select('id').single()
+  const rij: Record<string, unknown> = { apparaat_id: a.id, gebruiker_id: ik.id, gebruiker_naam: voornaam(ik.naam), status: 'aangevraagd', ip }
+  let sleutel = a.agent_versie && vergelijkVersie(a.agent_versie, ZEGEL_VANAF) >= 0 ? randomBytes(32).toString('base64url') : null
+  let { data: nieuw, error } = await admin.from('remote_sessies').insert(sleutel ? { ...rij, sleutel } : rij).select('id').single()
+  if (error && sleutel && ['42703', 'PGRST204'].includes(String(error.code))) {
+    sleutel = null
+    ;({ data: nieuw, error } = await admin.from('remote_sessies').insert(rij).select('id').single())
+  }
   if (error || !nieuw) throw new RemoteFout('Er loopt net een andere sessie. Probeer opnieuw.', 409, 'bezet')
   const sessieId = (nieuw as { id: string }).id
   const ice = await iceServers()
@@ -499,16 +520,15 @@ export async function startSessie(admin: Db, ik: Ik, apparaatId: string, ip: str
     summary: `${ik.naam} start een sessie op ${a.naam}`, actorUserId: ik.id, actorEmail: ik.email,
     actorRole: ik.admin ? 'admin' : 'employee', metadata: { apparaat_id: a.id, eigen, relay_beschikbaar: ice.relay }, ip,
   })
-  return { sessie_id: sessieId, kanaal: kanaalVoor(a.id), ice_servers: ice.ice_servers, relay: ice.relay, platform: a.platform }
+  return { sessie_id: sessieId, kanaal: kanaalVoor(a.id), ice_servers: ice.ice_servers, relay: ice.relay, platform: a.platform, sleutel }
 }
 
 const STOP_REDENEN = new Set<EindeReden>(['gestopt_gsm', 'achtergrond', 'verbinding_weg', 'gestopt_eigenaar', 'niet_verbonden'])
 
 /** Stoppen door wie de sessie startte, of door de eigenaar van de laptop. */
 export async function stopSessie(admin: Db, ik: Ik, sessieId: string, reden: unknown, ip: string | null) {
-  const { data } = await admin.from('remote_sessies').select('id, apparaat_id, gebruiker_id, status, gestart_op, verbonden_op, verbindingstype')
-    .eq('id', sessieId).maybeSingle()
-  const s = data as (SessieRij & { verbindingstype: string | null }) | null
+  const { data } = await admin.from('remote_sessies').select('*').eq('id', sessieId).maybeSingle()
+  const s = data as (SessieRij & { sleutel?: string | null }) | null
   if (!s) throw new RemoteFout('Sessie niet gevonden', 404)
   let eigenaar = false
   if (s.gebruiker_id !== ik.id) {
@@ -520,7 +540,7 @@ export async function stopSessie(admin: Db, ik: Ik, sessieId: string, reden: unk
   if (s.status === 'aangevraagd' || s.status === 'verbonden') {
     await admin.from('remote_sessies').update({ status: s.status === 'aangevraagd' ? 'mislukt' : 'beeindigd', beeindigd_op: new Date().toISOString(), einde_reden: r })
       .eq('id', s.id).in('status', ['aangevraagd', 'verbonden'])
-    await zendOpKanaal(s.apparaat_id, SIGNAAL.stop, { sessie_id: s.id, van: 'server', reden: r })
+    await zendStop(s.apparaat_id, s, r)
     const duur = s.verbonden_op ? Date.now() - Date.parse(s.verbonden_op) : 0
     await logAudit({
       action: 'remote.sessie_stop', entityType: 'remote_sessie', entityId: s.id,
@@ -565,12 +585,13 @@ export async function hernoem(admin: Db, ik: Ik, id: string, naam: unknown) {
 /** Ontkoppelen: laptop ingetrokken, sessie gestopt, technisch account weg, agent wist zijn gegevens. */
 export async function ontkoppel(admin: Db, a: { id: string; naam: string; apparaat_user_id: string | null; eigenaar_id: string }, door: { id: string | null; email?: string | null; via: 'app' | 'agent' }, ip: string | null) {
   const nu = new Date().toISOString()
-  const { data: gedaan } = await admin.from('remote_apparaten').update({ ingetrokken_op: nu, ingetrokken_door: door.id })
+  const { data: gedaan, error } = await admin.from('remote_apparaten').update({ ingetrokken_op: nu, ingetrokken_door: door.id })
     .eq('id', a.id).is('ingetrokken_op', null).select('id')
+  if (error) throw new RemoteFout('Ontkoppelen lukte niet. Probeer opnieuw.', 503, 'tijdelijk')
   if (!gedaan || !(gedaan as unknown[]).length) return { ok: true }
   const { data: lopend } = await admin.from('remote_sessies').update({ status: 'beeindigd', beeindigd_op: nu, einde_reden: 'ontkoppeld' })
-    .eq('apparaat_id', a.id).in('status', ['aangevraagd', 'verbonden']).select('id')
-  for (const s of (lopend ?? []) as { id: string }[]) await zendOpKanaal(a.id, SIGNAAL.stop, { sessie_id: s.id, van: 'server', reden: 'ontkoppeld' })
+    .eq('apparaat_id', a.id).in('status', ['aangevraagd', 'verbonden']).select('*')
+  for (const s of (lopend ?? []) as { id: string; sleutel?: string | null }[]) await zendStop(a.id, s, 'ontkoppeld')
   await zendOpKanaal(a.id, SIGNAAL.ingetrokken, { apparaat_id: a.id, van: 'server' })
   await admin.from('remote_toegang').delete().eq('apparaat_id', a.id)
   if (a.apparaat_user_id) {
@@ -589,6 +610,20 @@ export async function ontkoppelDoorEigenaar(admin: Db, ik: Ik, id: string, ip: s
   return ontkoppel(admin, a, { id: ik.id, email: ik.email, via: 'app' }, ip)
 }
 
+/**
+ * De lopende sessies van iemand stoppen: zijn toegang tot één laptop is weg, of (zonder
+ * laptop) hij mag niets meer overnemen. Mislukt het, dan houdt dat de rest nooit tegen.
+ */
+export async function stopSessiesVan(admin: Db, gebruikerId: string, apparaatId?: string): Promise<void> {
+  try {
+    let q = admin.from('remote_sessies').update({ status: 'beeindigd', beeindigd_op: new Date().toISOString(), einde_reden: 'gestopt_eigenaar' })
+      .eq('gebruiker_id', gebruikerId).in('status', ['aangevraagd', 'verbonden'])
+    if (apparaatId) q = q.eq('apparaat_id', apparaatId)
+    const { data } = await q.select('*')
+    for (const s of (data ?? []) as { id: string; apparaat_id: string; sleutel?: string | null }[]) await zendStop(s.apparaat_id, s, 'gestopt_eigenaar')
+  } catch (e) { console.error('[remote] sessies stoppen', (e as Error).message) }
+}
+
 export async function zetToegang(admin: Db, ik: Ik, id: string, gebruikerId: unknown, actie: unknown, ip: string | null) {
   const a = await eigenApparaat(admin, ik, id)
   if (typeof gebruikerId !== 'string' || !/^[0-9a-f-]{36}$/i.test(gebruikerId)) throw new RemoteFout('Kies een teamlid', 400)
@@ -600,9 +635,7 @@ export async function zetToegang(admin: Db, ik: Ik, id: string, gebruikerId: unk
   } else if (actie === 'neem') {
     await admin.from('remote_toegang').delete().eq('apparaat_id', a.id).eq('gebruiker_id', gebruikerId)
     // Loopt er een sessie van die persoon, dan stopt ze.
-    const { data: lopend } = await admin.from('remote_sessies').update({ status: 'beeindigd', beeindigd_op: new Date().toISOString(), einde_reden: 'gestopt_eigenaar' })
-      .eq('apparaat_id', a.id).eq('gebruiker_id', gebruikerId).in('status', ['aangevraagd', 'verbonden']).select('id')
-    for (const s of (lopend ?? []) as { id: string }[]) await zendOpKanaal(a.id, SIGNAAL.stop, { sessie_id: s.id, van: 'server', reden: 'gestopt_eigenaar' })
+    await stopSessiesVan(admin, gebruikerId, a.id)
   } else {
     throw new RemoteFout('Onbekende actie', 400)
   }
@@ -684,12 +717,23 @@ export async function releaseKlaar(admin: Db, versie: unknown, platform: unknown
   const mist = lijst.filter((n) => !aanwezig.has(n))
   if (mist.length) throw new RemoteFout(`Nog niet opgeladen: ${mist.join(', ').slice(0, 200)}`, 400)
 
-  const { data } = await admin.from('app_settings').select('value').eq('key', INSTELLING).maybeSingle()
-  const huidig = ((data as { value?: unknown } | null)?.value ?? {}) as Record<string, unknown>
-  const nieuwste = isVersie(huidig.nieuwste) && vergelijkVersie(huidig.nieuwste, versie) > 0 ? huidig.nieuwste : versie
-  const waarde = { ...huidig, nieuwste, [platform]: { versie, installer, bestanden: lijst, op: new Date().toISOString() } }
-  const { error } = await admin.from('app_settings').upsert({ key: INSTELLING, value: waarde, updated_at: new Date().toISOString(), updated_by_email: door }, { onConflict: 'key' })
-  if (error) throw new RemoteFout('Kon de versie niet bewaren', 500)
+  // Mac en Windows kunnen tegelijk klaar zijn: enkel schrijven op de stand die we lazen, anders opnieuw lezen.
+  let bewaard = false
+  for (let poging = 0; poging < 4 && !bewaard; poging++) {
+    const { data, error: leesFout } = await admin.from('app_settings').select('value, updated_at').eq('key', INSTELLING).maybeSingle()
+    if (leesFout) throw new RemoteFout('Kon de vorige versie niet lezen', 503)
+    const rij = data as { value?: unknown; updated_at: string } | null
+    const huidig = (rij?.value ?? {}) as Record<string, unknown>
+    const nieuwste = isVersie(huidig.nieuwste) && vergelijkVersie(huidig.nieuwste, versie) > 0 ? huidig.nieuwste : versie
+    const waarde = { ...huidig, nieuwste, [platform]: { versie, installer, bestanden: lijst, op: new Date().toISOString() } }
+    const velden = { value: waarde, updated_at: new Date().toISOString(), updated_by_email: door }
+    // updated_at gaat terug zoals het gelezen werd: een Date zou de microseconden verliezen.
+    const { data: gedaan, error } = rij
+      ? await admin.from('app_settings').update(velden).eq('key', INSTELLING).eq('updated_at', rij.updated_at).select('key')
+      : await admin.from('app_settings').insert({ key: INSTELLING, ...velden }).select('key')
+    bewaard = !error && !!(gedaan as unknown[] | null)?.length
+  }
+  if (!bewaard) throw new RemoteFout('Kon de versie niet bewaren', 500)
   await logAudit({ action: 'remote.release', entityType: 'remote_release', entityId: null, summary: `NGM Remote ${versie} voor ${platform} gepubliceerd`, actorEmail: door, metadata: { versie, platform, installer } })
   return { ok: true }
 }

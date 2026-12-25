@@ -9,6 +9,7 @@ import { STAFF_ROLLEN } from '@/lib/instellingen/model'
 import { isAdminId, adminUid, BAN_DUUR } from '@/lib/instellingen/medewerkers'
 import { netteBedrijven, bedrijvenLabel } from '@/lib/team/rollen'
 import { zonderDealwaarden } from '@/lib/werking/medewerkers'
+import { stopSessiesVan } from '@/lib/remote/server'
 
 export const dynamic = 'force-dynamic'
 
@@ -170,6 +171,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       await admin.auth.admin.updateUserById(staff.auth_user_id, { ban_duration: b.actief ? 'none' : BAN_DUUR }).catch(() => {})
     }
 
+    // Wie Remote control niet meer mag, houdt ook geen lopende sessie op een laptop over.
+    if (staff.auth_user_id && (b.actief === false || (Array.isArray(patch.permissions) && !patch.permissions.includes('remote')))) {
+      await stopSessiesVan(admin, staff.auth_user_id)
+    }
+
     await logAudit({
       action: 'staff.updated', entityType: 'staff_member', entityId: id, summary: `Medewerker bijgewerkt (${wijzigingen.join(', ') || 'geen wijzigingen'})`,
       actorUserId: g.persoon.userId, actorEmail: g.persoon.email, actorRole: 'admin',
@@ -239,6 +245,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const { error } = await admin.from('staff_members').update({ active: false, verwijderd_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', id)
     if (error) throw new Error(error.message)
     if (staff.auth_user_id) await admin.auth.admin.updateUserById(staff.auth_user_id, { ban_duration: BAN_DUUR }).catch(() => {})
+    if (staff.auth_user_id) await stopSessiesVan(admin, staff.auth_user_id)
     const meta = requestMeta(req)
     await logAudit({
       action: 'staff.archived', entityType: 'staff_member', entityId: id, summary: `Medewerker verwijderd (gearchiveerd): ${staff.email ?? id}`,

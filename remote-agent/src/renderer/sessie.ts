@@ -21,6 +21,8 @@ import {
   type Kwaliteit,
   type WeigerReden,
 } from '../../../lib/remote/protocol'
+import { naSessieControle } from '../../../lib/remote/model'
+import { metZegel, zegelKlopt } from '../../../lib/remote/zegel'
 import type { AgentApi, AgentStand, CursorPunt, IceServer, InitData, SchermKeuze } from '../shared/ipc'
 import { Statistieken } from './stats'
 import type { Verbinding } from './verbinding'
@@ -47,6 +49,8 @@ const VERBIND_TIMEOUT_MS = 30_000
 /** TURN-gegevens gelden 2 uur: ruim op voorhand vernieuwen. */
 const TURN_VERVERS_MS = 100 * 60_000
 const STATS_MS = 2_000
+/** Zo vaak kijkt de agent na of zijn sessie in de databank nog loopt. */
+const CONTROLE_MS = 20_000
 /** Zo lang stabiel verbonden = de herstelpogingen tellen opnieuw. */
 const STABIEL_MS = 60_000
 const MAX_INPUT = 20_000
@@ -54,7 +58,7 @@ const MAX_CONTROLE = 4_000
 const LOS = '{"e":"los"}'
 
 type DbStatus = 'verbonden' | 'beeindigd' | 'geweigerd' | 'mislukt'
-type Rij = { id: string; apparaat_id: string; status: string; gestart_op: string; gebruiker_naam: string | null }
+type Rij = { id: string; apparaat_id: string; status: string; gestart_op: string; gebruiker_naam: string | null; einde_reden: string | null; sleutel?: string | null }
 
 type Fase = 'voorbereiden' | 'verbinden' | 'verbonden'
 
@@ -93,6 +97,8 @@ class Sessie {
     readonly id: string,
     readonly gebruiker: string | null,
     public kwaliteit: Kwaliteit,
+    /** Voor het zegel op de berichten; null = de databank gaf er geen. */
+    readonly sleutel: string | null,
   ) {}
 
   timer(naam: string, fn: () => void, ms: number): void {
@@ -163,6 +169,7 @@ function heeftTurn(lijst: IceServer[]): boolean {
 export class SessieBeheer {
   private huidig: Sessie | null = null
   private wachtrij: Promise<void> = Promise.resolve()
+  private nakijken: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly d: Deps) {
     d.api.opCursor((p) => this.cursor(p))
@@ -189,28 +196,39 @@ export class SessieBeheer {
           .catch((e: unknown) => this.log('error', `Aanvraag: ${(e as Error)?.message ?? e}`))
         return
       case SIGNAAL.answer:
-        void this.answer(p)
+        void this.alsEcht(event, p, () => this.answer(p))
         return
       case SIGNAAL.ice:
-        void this.ice(p)
+        void this.alsEcht(event, p, () => this.ice(p))
         return
       case SIGNAAL.stop:
-        this.stopVanBuiten(p)
+        void this.alsEcht(event, p, () => this.stopVanBuiten(p))
         return
       case SIGNAAL.opnieuw:
-        void this.opnieuw(p)
+        void this.alsEcht(event, p, () => this.opnieuw(p))
         return
     }
   }
 
-  private async zend(event: string, payload: object): Promise<void> {
-    await this.d.verbinding.zend(event, payload)
+  private async zend(event: string, payload: object, sleutel: string | null): Promise<void> {
+    await this.d.verbinding.zend(event, await metZegel(sleutel, event, payload))
+  }
+
+  /** Voor de lopende sessie, en verzegeld met haar sleutel (het kanaal is van iedereen met toegang). */
+  private async alsEcht(event: string, p: Record<string, unknown>, doe: () => unknown): Promise<void> {
+    const s = this.huidig
+    if (!s || s.gestopt || p.sessie_id !== s.id) return
+    // Na elkaar nakijken, zodat de berichten in volgorde blijven.
+    const echt = this.nakijken.then(() => zegelKlopt(s.sleutel, event, p)).catch(() => false)
+    this.nakijken = echt
+    if (await echt) await doe()
+    else this.log('warn', `Bericht zonder geldig zegel genegeerd: ${event}`)
   }
 
   private async leesRij(id: string): Promise<Rij | null> {
     const { data, error } = await this.d.verbinding.db
       .from('remote_sessies')
-      .select('id, apparaat_id, status, gestart_op, gebruiker_naam')
+      .select('*') // de kolom sleutel hoeft er niet te zijn
       .eq('id', id)
       .maybeSingle()
     if (error) {
@@ -246,10 +264,10 @@ export class SessieBeheer {
     }
   }
 
-  private async weiger(id: string, reden: WeigerReden, bewaar: boolean): Promise<void> {
+  private async weiger(id: string, reden: WeigerReden, bewaar: boolean, sleutel: string | null): Promise<void> {
     this.log('info', `Sessie geweigerd: ${reden}`)
     await Promise.all([
-      this.zend(SIGNAAL.geweigerd, { sessie_id: id, van: 'agent', reden }),
+      this.zend(SIGNAAL.geweigerd, { sessie_id: id, van: 'agent', reden }, sleutel),
       bewaar ? this.rpc(id, 'geweigerd', reden, null, null) : Promise.resolve(null),
     ])
   }
@@ -260,10 +278,11 @@ export class SessieBeheer {
 
     const bestaand = this.huidig
     if (bestaand && !bestaand.gestopt && bestaand.id === id) {
+      if (!(await zegelKlopt(bestaand.sleutel, SIGNAAL.aanvraag, p))) return
       // Dezelfde aanvraag nog eens (de gsm kreeg geen offer): stuur ze opnieuw.
       const lokaal = bestaand.pc?.localDescription
       if (!bestaand.ooitVerbonden && bestaand.offerWeg && lokaal?.type === 'offer') {
-        await this.zend(SIGNAAL.offer, { sessie_id: id, van: 'agent', sdp: lokaal.sdp })
+        await this.zend(SIGNAAL.offer, { sessie_id: id, van: 'agent', sdp: lokaal.sdp }, bestaand.sleutel)
       }
       return
     }
@@ -271,14 +290,20 @@ export class SessieBeheer {
     // 1. Bestaat de sessie echt, voor deze laptop, en is ze nog vers?
     const rij = await this.leesRij(id)
     if (!rij || rij.apparaat_id !== this.d.init.apparaat_id) {
-      await this.weiger(id, 'sessie_ongeldig', false)
+      await this.weiger(id, 'sessie_ongeldig', false, null)
+      return
+    }
+    const sleutel = rij.sleutel ?? null
+    // Niet van wie de sessie startte: negeren, zonder aan de sessie te raken.
+    if (!(await zegelKlopt(sleutel, SIGNAAL.aanvraag, p))) {
+      this.log('warn', 'Aanvraag zonder geldig zegel genegeerd')
       return
     }
     const nu = Date.now() + (this.d.stand().klok_ms || 0)
     const leeftijd = nu - Date.parse(rij.gestart_op)
     const vers = Number.isFinite(leeftijd) && leeftijd < TIJD.aanvraagGeldigMs && leeftijd > -TIJD.aanvraagGeldigMs
     if (rij.status !== 'aangevraagd' || !vers) {
-      await this.weiger(id, 'sessie_ongeldig', rij.status === 'aangevraagd')
+      await this.weiger(id, 'sessie_ongeldig', rij.status === 'aangevraagd', sleutel)
       return
     }
 
@@ -291,7 +316,7 @@ export class SessieBeheer {
     else if (st.rechten.toegankelijkheid === 'nodig') reden = 'rechten_nodig'
     // Schermopname 'nodig': toch proberen. Lukt het niet, dan rechten_nodig (zie hieronder).
     if (reden) {
-      await this.weiger(id, reden, true)
+      await this.weiger(id, reden, true, sleutel)
       return
     }
 
@@ -302,7 +327,7 @@ export class SessieBeheer {
         const oudeRij = await this.leesRij(oud.id)
         const nogActief = oudeRij !== null && (oudeRij.status === 'aangevraagd' || oudeRij.status === 'verbonden')
         if (this.huidig === oud && !oud.gestopt && nogActief) {
-          await this.weiger(id, 'al_bezig', true)
+          await this.weiger(id, 'al_bezig', true, sleutel)
           return
         }
       }
@@ -311,7 +336,7 @@ export class SessieBeheer {
     }
 
     // 4. Aanvaarden.
-    await this.start(id, rij.gebruiker_naam, isKwaliteit(p.kwaliteit) ? p.kwaliteit : 'auto', p.scherm)
+    await this.start(id, rij.gebruiker_naam, isKwaliteit(p.kwaliteit) ? p.kwaliteit : 'auto', p.scherm, sleutel)
   }
 
   private echtVerbonden(s: Sessie): boolean {
@@ -330,8 +355,8 @@ export class SessieBeheer {
     this.d.werkBij()
   }
 
-  private async start(id: string, gebruiker: string | null, kwaliteit: Kwaliteit, scherm: unknown): Promise<void> {
-    const s = new Sessie(id, gebruiker, kwaliteit)
+  private async start(id: string, gebruiker: string | null, kwaliteit: Kwaliteit, scherm: unknown, sleutel: string | null): Promise<void> {
+    const s = new Sessie(id, gebruiker, kwaliteit, sleutel)
     this.huidig = s
     s.fase = 'verbinden'
     this.log('info', 'Sessie aanvaard, verbinden')
@@ -450,7 +475,7 @@ export class SessieBeheer {
         s.uitgaandeIce.push(kandidaat)
         return
       }
-      void this.zend(SIGNAAL.ice, { sessie_id: s.id, van: 'agent', kandidaat })
+      void this.zend(SIGNAAL.ice, { sessie_id: s.id, van: 'agent', kandidaat }, s.sleutel)
     }
     pc.oniceconnectionstatechange = () => this.iceStand(s, pc)
     pc.onconnectionstatechange = () => this.verbindStand(s, pc)
@@ -459,10 +484,10 @@ export class SessieBeheer {
     if (s.pc !== pc || s.gestopt) return
     await pc.setLocalDescription(offer)
     if (s.pc !== pc || s.gestopt || !pc.localDescription) return
-    await this.zend(SIGNAAL.offer, { sessie_id: s.id, van: 'agent', sdp: pc.localDescription.sdp })
+    await this.zend(SIGNAAL.offer, { sessie_id: s.id, van: 'agent', sdp: pc.localDescription.sdp }, s.sleutel)
     s.offerWeg = true
     for (const k of s.uitgaandeIce.splice(0)) {
-      void this.zend(SIGNAAL.ice, { sessie_id: s.id, van: 'agent', kandidaat: k })
+      void this.zend(SIGNAAL.ice, { sessie_id: s.id, van: 'agent', kandidaat: k }, s.sleutel)
     }
   }
 
@@ -582,7 +607,7 @@ export class SessieBeheer {
       if (s.pc !== pc || s.gestopt || !pc.localDescription) return
       s.answerGezet = false
       s.wachtendeIce = []
-      await this.zend(SIGNAAL.offer, { sessie_id: s.id, van: 'agent', sdp: pc.localDescription.sdp, herstart: true })
+      await this.zend(SIGNAAL.offer, { sessie_id: s.id, van: 'agent', sdp: pc.localDescription.sdp, herstart: true }, s.sleutel)
     } catch (e) {
       this.log('warn', `ICE-restart mislukt: ${(e as Error)?.name ?? 'fout'}`)
     }
@@ -650,6 +675,7 @@ export class SessieBeheer {
     })()
 
     s.interval('stats', () => void this.meetEnZend(s), STATS_MS)
+    s.interval('databank', () => void this.controleerRij(s), CONTROLE_MS)
     s.interval(
       'invoer',
       () => {
@@ -660,6 +686,20 @@ export class SessieBeheer {
     s.timer('max', () => void this.beeindig(s, 'max_duur', { zendStop: true }), TIJD.maxDuurMs)
     s.interval('turn', () => void this.verversTurn(s), TURN_VERVERS_MS)
     if (s.sender && s.track) void pasKwaliteitToe(s.sender, s.track, s.kwaliteit)
+  }
+
+  /** Vangnet voor een stopbericht dat verloren ging. Een leesfout stopt nooit een sessie. */
+  private async controleerRij(s: Sessie): Promise<void> {
+    const rij = await this.leesRij(s.id).catch(() => null)
+    if (s.gestopt) return
+    const wat = naSessieControle(rij)
+    if (wat === 'verder') return
+    if (wat === 'meld') {
+      await this.rpc(s.id, 'verbonden', null, s.stats.type, null)
+      return
+    }
+    this.log('warn', 'De sessie is gestopt in de databank')
+    await this.beeindig(s, wat, { zendStop: true })
   }
 
   private async meetEnZend(s: Sessie): Promise<void> {
@@ -875,9 +915,9 @@ export class SessieBeheer {
 
     const taken: Promise<unknown>[] = []
     if (o.weigerReden) {
-      taken.push(this.zend(SIGNAAL.geweigerd, { sessie_id: s.id, van: 'agent', reden: o.weigerReden }))
+      taken.push(this.zend(SIGNAAL.geweigerd, { sessie_id: s.id, van: 'agent', reden: o.weigerReden }, s.sleutel))
     } else if (o.zendStop) {
-      taken.push(this.zend(SIGNAAL.stop, { sessie_id: s.id, van: 'agent', reden }))
+      taken.push(this.zend(SIGNAAL.stop, { sessie_id: s.id, van: 'agent', reden }, s.sleutel))
     }
     taken.push(this.rpc(s.id, status, o.weigerReden ?? reden, type, samenvatting))
     return Promise.all(taken).then(() => undefined)

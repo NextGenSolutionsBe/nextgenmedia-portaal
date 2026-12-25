@@ -6,7 +6,7 @@ Wat de agent doet: het scherm delen (WebRTC) en muis en toetsenbord nabootsen. *
 
 ## Hoe het werkt
 
-- **Koppelen**: menu → Koppel deze laptop → code aanvragen in het portaal (`/admin/remote/koppelen?agent=1`) en invullen, of de link `ngm-remote://koppel?code=…` openen. De app krijgt een eigen account (enkel voor deze laptop), versleuteld bewaard met `safeStorage`.
+- **Koppelen**: menu → Koppel deze laptop → code aanvragen in het portaal (`/admin/remote/koppelen?agent=1`) en invullen, of de link `ngm-remote://koppel?code=…` openen (de app vraagt dan eerst te bevestigen). De app krijgt een eigen account (enkel voor deze laptop), versleuteld bewaard met `safeStorage`.
 - **Online**: het verborgen agentvenster zit op het privékanaal `remote:apparaat:<id>` (presence + heartbeat om de 20 s), en is binnen enkele seconden terug na de slaapstand of een ander netwerk.
 - **Sessie**: de gsm vraagt een sessie aan; de agent kijkt ze na in de databank (bestaat, voor deze laptop, nog vers), en weigert als remote control uit staat, de laptop vergrendeld is, rechten ontbreken of de versie te oud is. Daarna deelt hij het scherm en maakt hij de WebRTC-offer.
 - **Tijdens een sessie**: een rode rand rond het scherm (niet zichtbaar in de opname), een melding "<voornaam> bekijkt dit scherm vanaf de gsm", rood icoon, het scherm valt niet in slaap, en **Sessie stoppen** in het menu stopt meteen.

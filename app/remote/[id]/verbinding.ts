@@ -15,6 +15,7 @@ import {
   type OpnieuwBericht, type StopBericht, type WeigerReden,
 } from '@/lib/remote/protocol'
 import type { SessieFout, SessieStart } from '@/lib/remote/model'
+import { metZegel, zegelKlopt } from '@/lib/remote/zegel'
 import { leesStats, type Meting } from '@/lib/remote/bediening'
 
 export type Fase = 'rust' | 'aanvragen' | 'verbinden' | 'actief' | 'herstellen' | 'einde'
@@ -78,6 +79,10 @@ export class Verbinding {
   private pc: RTCPeerConnection | null = null
   private dc: { snel?: RTCDataChannel; input?: RTCDataChannel; controle?: RTCDataChannel } = {}
   private sessieId: string | null = null
+  /** Sleutel van deze sessie voor het zegel op de berichten; null bij een oudere agent. */
+  private sleutel: string | null = null
+  /** Het zegel zetten is asynchroon: na elkaar, anders haalt een kandidaat zijn answer in. */
+  private uitgaand: Promise<unknown> = Promise.resolve()
   private iceServers: RTCIceServer[] = []
   private relay = false
   private wachtend: RTCIceCandidateInit[] = []
@@ -113,10 +118,10 @@ export class Verbinding {
     ch.on('presence', { event: 'sync' }, () => { this.kanaalLive = true; presence() })
     ch.on('presence', { event: 'join' }, presence)
     ch.on('presence', { event: 'leave' }, presence)
-    ch.on('broadcast', { event: SIGNAAL.offer }, ({ payload }) => this.inRij(() => this.opOffer(payload as OfferBericht)))
-    ch.on('broadcast', { event: SIGNAAL.ice }, ({ payload }) => this.inRij(() => this.opIce(payload as IceBericht)))
-    ch.on('broadcast', { event: SIGNAAL.stop }, ({ payload }) => this.opStop(payload as StopBericht))
-    ch.on('broadcast', { event: SIGNAAL.geweigerd }, ({ payload }) => this.opGeweigerd(payload as GeweigerdBericht))
+    ch.on('broadcast', { event: SIGNAAL.offer }, ({ payload }) => this.inRij(async () => { if (await this.isEcht(SIGNAAL.offer, payload)) await this.opOffer(payload as OfferBericht) }))
+    ch.on('broadcast', { event: SIGNAAL.ice }, ({ payload }) => this.inRij(async () => { if (await this.isEcht(SIGNAAL.ice, payload)) await this.opIce(payload as IceBericht) }))
+    ch.on('broadcast', { event: SIGNAAL.stop }, ({ payload }) => void this.isEcht(SIGNAAL.stop, payload).then((ok) => { if (ok) this.opStop(payload as StopBericht) }))
+    ch.on('broadcast', { event: SIGNAAL.geweigerd }, ({ payload }) => void this.isEcht(SIGNAAL.geweigerd, payload).then((ok) => { if (ok) this.opGeweigerd(payload as GeweigerdBericht) }))
     ch.on('broadcast', { event: SIGNAAL.ingetrokken }, () => this.opIngetrokken())
     this.kanaal = ch
     ch.subscribe((status) => {
@@ -139,7 +144,19 @@ export class Verbinding {
   }
 
   private signaal(event: string, payload: object) {
-    void this.kanaal?.send({ type: 'broadcast', event, payload })
+    const kanaal = this.kanaal
+    const sleutel = this.sleutel
+    if (!sleutel) { void kanaal?.send({ type: 'broadcast', event, payload }); return }
+    this.uitgaand = this.uitgaand
+      .then(() => metZegel(sleutel, event, payload))
+      .then((p) => { void kanaal?.send({ type: 'broadcast', event, payload: p }) })
+      .catch((e) => console.warn('[remote]', e))
+  }
+
+  /** Komt dit bericht van de laptop (of de server) van deze sessie? Het kanaal is van iedereen met toegang tot de laptop. */
+  private async isEcht(event: string, payload: unknown): Promise<boolean> {
+    if (!payload || typeof payload !== 'object' || !this.sessieId || (payload as { sessie_id?: unknown }).sessie_id !== this.sessieId) return false
+    try { return await zegelKlopt(this.sleutel, event, payload) } catch { return false }
   }
 
   // ── Sessie starten ──────────────────────────────────────────────────────────
@@ -179,6 +196,7 @@ export class Verbinding {
       return
     }
     this.sessieId = start.sessie_id
+    this.sleutel = typeof start.sleutel === 'string' ? start.sleutel : null
     this.iceServers = Array.isArray(start.ice_servers) ? start.ice_servers : []
     this.relay = !!start.relay
     if (start.platform === 'mac' || start.platform === 'windows') this.sig.platform(start.platform)
@@ -246,7 +264,7 @@ export class Verbinding {
   }
 
   private async opOffer(b: OfferBericht) {
-    if (!b || b.sessie_id !== this.sessieId || typeof b.sdp !== 'string') return
+    if (!b || b.sessie_id !== this.sessieId || b.van !== 'agent' || typeof b.sdp !== 'string') return
     if (this.fase !== 'verbinden' && this.fase !== 'actief' && this.fase !== 'herstellen') return
     this.offerGehad = true
     let pc = this.pc
@@ -288,7 +306,7 @@ export class Verbinding {
   }
 
   private opGeweigerd(b: GeweigerdBericht) {
-    if (!b || !this.sessieId || b.sessie_id !== this.sessieId) return
+    if (!b || !this.sessieId || b.sessie_id !== this.sessieId || b.van !== 'agent') return
     const reden = (b.reden in WEIGER_TEKST ? b.reden : null) as WeigerReden | null
     this.gestoptBijServer = true
     this.eindig({ titel: reden ? WEIGER_TEKST[reden] : 'De laptop weigerde de sessie.', opnieuw: true }, null)
