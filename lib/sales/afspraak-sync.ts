@@ -1,6 +1,7 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { sendEmail, baseUrl } from '@/lib/email'
+import { rijOfFout } from '@/lib/leesfout'
 import { maakAppTaak, appTaakMetRef, werkAppTaakBij, zetAppToegewezen, verwijderAppTaak } from '@/lib/agenda/app-taken-server'
 import type { SalesPipeline } from '@/lib/sales/pipelines'
 
@@ -69,7 +70,8 @@ const ref = (apptId: string) => `afspraak:${apptId}`
 /** De closer van de agenda als persoon in de agenda (via het ClickUp-id dat aan de agenda hangt). */
 async function persoonVoorAgenda(assigneeId: number | null): Promise<string | null> {
   if (!assigneeId) return null
-  const { data } = await adminDb().from('ag_personen').select('id').eq('clickup_id', String(assigneeId)).maybeSingle()
+  // Kan de persoon niet gelezen worden, dan een fout (= een waarschuwing op het scherm) in plaats van een afspraak zonder iemand erop.
+  const data = rijOfFout(await adminDb().from('ag_personen').select('id').eq('clickup_id', String(assigneeId)).maybeSingle())
   return (data as { id?: string } | null)?.id ?? null
 }
 

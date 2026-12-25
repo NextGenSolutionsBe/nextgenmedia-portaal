@@ -1,5 +1,6 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { totalSeconds, earnedCents, monthKey, type Interval, gewogenWaardeCents, roi } from '@/lib/sales/earnings'
 
@@ -172,7 +173,7 @@ export async function statsFor(period: Period, setterId?: string): Promise<Sette
 
   const KOLOMMEN = 'id, titel, setter_profile_id, setter_id, status, outcome, deal_value_cents, commission_cents, tijdsbelasting, sales_leads ( sales_companies ( name ) )'
 
-  const [{ data: times }, { data: appts }] = await Promise.all([
+  const [tijden, afspraken] = await Promise.all([
     // Ook blokken die vóór de periode begonnen maar er nog in doorlopen.
     admin.from('sales_time_entries')
       .select('setter_id, started_at, ended_at')
@@ -189,7 +190,7 @@ export async function statsFor(period: Period, setterId?: string): Promise<Sette
   ])
 
   // Afgesloten contracten van DEZE maand, ongeacht wanneer de afspraak stond.
-  const { data: closed } = await (() => {
+  const afgesloten = await (() => {
     const q = admin.from('sales_appointments')
       .select(`${KOLOMMEN}, outcome_at`)
       .not('outcome', 'is', null)
@@ -197,6 +198,9 @@ export async function statsFor(period: Period, setterId?: string): Promise<Sette
       .lt('outcome_at', toIso)
     return opSetter ? q.or(opSetter) : q.in('setter_profile_id', ids)
   })()
+  // Niet gelezen is niet "€ 0": het bedrag dat hier uitkomt wordt bij "betaald" vastgezet.
+  stopBijLeesfout(tijden, afspraken, afgesloten)
+  const times = tijden.data, appts = afspraken.data, closed = afgesloten.data
 
   const timeBySetter = new Map<string, Interval[]>()
   for (const t of (times ?? []) as { setter_id: string; started_at: string; ended_at: string | null }[]) {

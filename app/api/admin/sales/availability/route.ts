@@ -1,6 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { magAfspraak, vasteVerkoop } from '@/lib/sales/afscherming-server'
 import { isTijdzone, leesUitzonderingen, leesWerkuren } from '@/lib/sales/werkuren'
@@ -15,13 +16,15 @@ export async function GET(req: NextRequest) {
     if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const client = (await getOrCreateSalesOrg()).id
     const admin = createAdminSupabaseClient()
-    const [{ data: rules }, { data: exceptions }, { data: c }, { data: conn }] = await Promise.all([
+    const [rules, exceptions, c, conn] = await Promise.all([
       admin.from('sales_availability_rules').select('*').eq('sales_client_id', client).order('weekday'),
       admin.from('sales_availability_exceptions').select('*').eq('sales_client_id', client).order('date'),
       admin.from('sales_clients').select('*').eq('id', client).maybeSingle(),
       admin.from('sales_calendar_connections').select('id, name, provider, account_email, status, active').eq('sales_client_id', client).order('name'),
     ])
-    return NextResponse.json({ rules: rules ?? [], exceptions: exceptions ?? [], client: c, owners: conn ?? [] })
+    // Opslaan vervangt alles door wat hier staat: niet gelezen mag dus geen leeg rooster worden.
+    stopBijLeesfout(rules, exceptions, c, conn)
+    return NextResponse.json({ rules: rules.data ?? [], exceptions: exceptions.data ?? [], client: c.data, owners: conn.data ?? [] })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

@@ -6,10 +6,11 @@ import { AlertTriangle, Download, FileSpreadsheet, Loader2 } from 'lucide-react'
 import { Modal } from '@/app/admin/materiaal/dialogen'
 import { NaarBody } from '@/components/admin/naar-body'
 import { BEL_KOLOMMEN, leadsUitTabel, leesCsv, leesUitkomst, voorbeeldBestand, type BelUitkomst, type KolomKeuze, type NieuweLead } from '@/lib/bellijsten/model'
+import { nieuweSleutel } from '@/lib/deelstappen'
 import { post, focusRing, type Lijst } from './gedeeld'
 import { cn } from '@/lib/utils'
 
-type Controle = { dubbels: { i: number; teksten: string[]; refs: string[] }[]; tellers: Record<string, number> }
+type Controle = { dubbels: { i: number; teksten: string[]; refs: string[] }[]; tellers: Record<string, number>; sleutel: string }
 type Stap = 'kies' | 'kolommen' | 'controle' | 'bezig'
 
 const PER_KEER = 1000
@@ -78,19 +79,21 @@ export function ImportVenster({ lijst, onSluit, onKlaar }: { lijst: Lijst; onSlu
     setLeest(true)
     try {
       const leads = uitkomst.leads.map((l) => ({ naam: l.naam, website: l.website, telefoon: l.telefoon, email: l.email, btw_nummer: l.btw_nummer }))
-      const r = await post<Controle>({ actie: 'controle', lijst_id: lijst.id, leads })
-      setControle(r); setBeslist(new Map()); setStap('controle')
+      const r = await post<Omit<Controle, 'sleutel'>>({ actie: 'controle', lijst_id: lijst.id, leads })
+      setControle({ ...r, sleutel: nieuweSleutel() }); setBeslist(new Map()); setStap('controle')
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Controleren lukte niet.') }
     setLeest(false)
   }
 
   const importeer = async () => {
-    if (!uitkomst) return
-    const refs = new Map((controle?.dubbels ?? []).map((d) => [d.i, d.refs]))
+    if (!uitkomst || !controle) return
+    const refs = new Map(controle.dubbels.map((d) => [d.i, d.refs]))
     const mee: NieuweLead[] = uitkomst.leads.flatMap((l, i) => {
       const b = beslist.get(i)
       if (b === 'wel') return []
-      return [b === 'geen' && refs.get(i)?.length ? { ...l, geen_dubbel: refs.get(i) } : l]
+      // Een vaste sleutel per rij: ging het mis en klik je nog eens, dan komt enkel bij wat er nog niet stond.
+      const rij = { ...l, sleutel: `${controle.sleutel}:${i}` }
+      return [b === 'geen' && refs.get(i)?.length ? { ...rij, geen_dubbel: refs.get(i) } : rij]
     })
     if (!mee.length) { toast.message('Niets om te importeren.'); return }
     setStap('bezig'); setVoortgang(0)
