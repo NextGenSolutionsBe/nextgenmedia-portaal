@@ -15,6 +15,7 @@ import { verwijderFactuur } from '@/lib/facturen/verwijder'
 import { nummerAlGebruikt } from '@/lib/facturatie/factuurnummer-server'
 import { isNummerBezet } from '@/lib/facturatie/factuurnummer'
 import { koppelFout } from '@/lib/facturatie/afscherming-server'
+import { urenItemZelfAangepast } from '@/lib/facturatie/uren-item-server'
 import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { leesVerplaatsing, regelsAangepast } from '@/lib/facturen/kilometers'
 
@@ -195,10 +196,7 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     if (regels && String(inv.voorstel_sleutel ?? '').startsWith('uren:')) {
       const { data: nu, error: ne } = await admin.from('invoice_lines').select('*').eq('invoice_id', id).order('volgnr')
       if (ne) throw new Error(ne.message)
-      if (nu?.length && regelsAangepast(uitLijnen(nu, btwOfStandaard(inv.vat_pct)), regels)) {
-        const { error: ke } = await admin.from('project_facturen').update({ geschreven_bedrag: null }).eq('invoice_id', id).eq('soort', 'uren')
-        if (ke) throw new Error(ke.message)
-      }
+      if (nu?.length && regelsAangepast(uitLijnen(nu, btwOfStandaard(inv.vat_pct)), regels)) await urenItemZelfAangepast(admin, id)
     }
     patch.updated_at = new Date().toISOString()
 

@@ -58,3 +58,46 @@ test('nog niets verstuurd: de reeks gaat weg in één keer (maanden, regels en k
   assert.equal((await roep('DELETE', '?definitief=1')).status, 400)
   assert.deepEqual([bank.schrijf, bank.tabellen.recurring_invoice_months.length, bank.tabellen.invoice_costs.length], [[], 1, 1])
 })
+
+// ── Maanden van vroeger: 'gefactureerd' en 'betaald' zijn ook al bij de klant ──
+
+const ik = { id: 'u', email: null }
+const lopend = (maanden: Rij[]) => { const b = wereld(maanden); b.tabellen.recurring_invoices[0].active = true; return b }
+const stand = () => [bank.tabellen.recurring_invoice_months.map((m) => [m.month, m.status]), bank.tabellen.recurring_invoices[0].end_month, bank.tabellen.recurring_invoices[0].active]
+const vanaf = async (maand: string) => ((await import('../lib/facturatie/recurring')).stopVanaf)(bank as never, REEKS, maand, ik)
+
+for (const status of ['verstuurd', 'gefactureerd', 'betaald']) {
+  test(`een maand met status ${status}: de reeks gaat niet weg, en stoppen laat die maand zoals ze is`, async () => {
+    bank = lopend([{ month: '2026-10', status }])
+    assert.equal((await roep('GET')).body.uitgevoerd, 1)
+    assert.equal((await roep('DELETE', '?definitief=1')).status, 409)
+    assert.deepEqual(bank.schrijf, [])
+    bank = lopend([{ month: '2026-10', status }, { month: '2026-11', status: 'te_versturen' }])
+    assert.equal((await roep('DELETE')).status, 200)
+    assert.deepEqual(stand(), [[['2026-10', status], ['2026-11', 'geannuleerd']], '2026-10', true])
+    // Verwijderen vanaf oktober, terwijl november al gefactureerd is: de reeks loopt dan tot november.
+    bank = lopend([{ month: '2026-10', status: 'te_versturen' }, { month: '2026-11', status }])
+    await vanaf('2026-10')
+    assert.deepEqual(stand(), [[['2026-10', 'geannuleerd'], ['2026-11', status]], '2026-11', true])
+  })
+
+  test(`een maand met status ${status} in de planner: het bedrag ligt vast en annuleren kan niet`, async () => {
+    bank = lopend([{ month: '2026-10', status, amount_excl: 145 }])
+    const planner = (body: Rij) => route(bank, '/planner', 'POST', { body: { id: `rec:${REEKS}:2026-10`, ...body } })
+    assert.equal((await planner({ actie: 'bedrag', bedrag_excl: '99' })).status, 400)
+    assert.equal((await planner({ actie: 'annuleer' })).status, 400)
+    const nog = await planner({ actie: 'verstuurd' })
+    assert.deepEqual([nog.status, nog.body.melding], [200, 'Deze maand staat al op gefactureerd.'])
+    assert.deepEqual(bank.schrijf, [])
+  })
+}
+
+test('kan de app de maanden niet lezen, dan stopt ze de reeks niet en verandert ze geen maand', async () => {
+  bank = lopend([{ month: '2026-10', status: 'verstuurd' }])
+  bank.fout = leesFout
+  assert.equal((await roep('DELETE')).status, 400)
+  await assert.rejects(vanaf('2026-10'), /even niet bereikbaar/)
+  // Anders zou deze maand door een andere datum weer bij Te factureren komen.
+  assert.equal((await route(bank, '/planner', 'POST', { body: { id: `rec:${REEKS}:2026-10`, actie: 'verplaats', datum: '2026-11-05' } })).status, 400)
+  assert.deepEqual(bank.schrijf, [])
+})

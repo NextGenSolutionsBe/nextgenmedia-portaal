@@ -213,3 +213,81 @@ test('een gewone factuur aanpassen raakt de maanditems met uren niet', async () 
   assert.equal(JSON.stringify(db.tabellen.project_facturen), koppeling)
   assert.ok(!db.schrijf.some((s) => s.startsWith('project_facturen')))
 })
+
+// ── Regels aangepast in Kosten en winst, op het contract of in de omzetrapportage ──
+
+const U3 = 'bbbbbbbb-0000-4000-8000-000000000003', CONTRACT = 'dddddddd-0000-4000-8000-000000000001'
+
+/** Het maanditem met twee regels (twee collega's op dezelfde dag), aan een contract. */
+async function metTweeRegels() {
+  const db = await metItem()
+  db.tabellen.contracts[0].id = db.tabellen.uitvoering_kaarten[0].contract_id = eerste(db).contract_id = CONTRACT
+  db.tabellen.project_uren.push({ ...uur(U2), wie_naam: 'Piet Voorbeeld' })
+  await sync(db)
+  assert.deepEqual([regels(db, eerste(db).id).length, eerste(db).amount_excl], [2, 200])
+  rust(db)
+  db.schrijf = []
+  return db
+}
+/** Een lijn zoals het venster Kosten en winst ze opstuurt. */
+const form = (l: Rij, anders: Rij = {}) => ({ line_id: l.id, omschrijving: l.omschrijving, aantal: String(l.aantal), prijs_excl: String(l.prijs_excl), btw_pct: String(l.btw_pct), classificatie: l.classificatie, opmerking: l.opmerking ?? '', kostprijs_excl: '', leverancier: '', ...anders })
+const kosten = (db: Db, body: Rij) => roep(db, '/kosten', 'POST', { body: { invoice_id: eerste(db).id, ...body } })
+
+const AANPASSINGEN: [string, (db: Db, l: Rij) => ReturnType<typeof roep>][] = [
+  ['Kosten en winst, lijn toevoegen', (db, l) => kosten(db, { action: 'lijn_toevoegen', ...form(l, { line_id: undefined, omschrijving: 'Licentie', prijs_excl: '40', classificatie: 'doorgerekende_kost' }) })],
+  ['Kosten en winst, lijn wijzigen', (db, l) => kosten(db, { action: 'lijn_wijzigen', ...form(l, { aantal: '2', prijs_excl: '50', classificatie: 'gemengd', opmerking: 'nagekeken' }) })],
+  ['Kosten en winst, lijn verwijderen', (db, l) => kosten(db, { action: 'lijn_verwijderen', line_id: l.id })],
+  ['contract, extra kost', (db, l) => roep(db, '/../contracts/[id]/facturatie', 'POST', { id: CONTRACT, body: { action: 'regel', line_id: l.id, is_extra: true } })],
+  ['omzetrapportage, dienst', (db, l) => roep(db, '/../revenue/analyse', 'POST', { body: { actie: 'dienst', sleutel: `inv:${l.id}`, dienst: 'webdesign' } })],
+]
+
+for (const [wat, doe] of AANPASSINGEN) {
+  test(`${wat}: de regels blijven zoals ze zijn, een uur erbij gaat naar het volgende item`, async () => {
+    const db = await metTweeRegels()
+    const f = eerste(db), voor = JSON.stringify(regels(db, f.id))
+    const r = await doe(db, regels(db, f.id)[0])
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    rust(db)
+    const toen = { ...f }, zoals = regels(db, f.id).map((l) => ({ ...l }))
+    assert.notEqual(JSON.stringify(zoals), voor)
+    await sync(db)
+    assert.deepEqual([eerste(db), regels(db, f.id)], [toen, zoals], 'zonder nieuwe uren')
+    db.tabellen.project_uren.push(uur(U3))
+    await sync(db)
+    assert.deepEqual([eerste(db), regels(db, f.id)], [toen, zoals], 'met een uur erbij')
+    const volgend = db.tabellen.invoices.find((x) => x.id !== f.id)!
+    assert.deepEqual([op(db, U1), op(db, U2), op(db, U3), volgend.amount_excl], [f.id, f.id, volgend.id, 100])
+  })
+
+  test(`${wat}: weet de app niet dat de regels zelf aangepast zijn, dan verandert er niets`, async () => {
+    const db = await metTweeRegels()
+    const f = eerste(db), toen = { ...f }, zoals = regels(db, f.id).map((l) => ({ ...l }))
+    db.fout = (t, s) => (t === 'project_facturen' && s === 'update' ? 'even niet bereikbaar' : undefined)
+    assert.equal((await doe(db, regels(db, f.id)[0])).status, 400)
+    db.fout = null
+    assert.deepEqual([eerste(db), regels(db, f.id)], [toen, zoals])
+    assert.deepEqual(db.schrijf, [])
+  })
+}
+
+test('een lijn openen en bewaren zonder iets te veranderen: het item blijft de uren volgen', async () => {
+  const db = await metTweeRegels()
+  const f = eerste(db)
+  assert.equal((await kosten(db, { action: 'lijn_wijzigen', ...form(regels(db, f.id)[0]) })).status, 200)
+  rust(db)
+  db.tabellen.project_uren.push(uur(U3))
+  await sync(db)
+  assert.deepEqual([db.tabellen.invoices.length, eerste(db).amount_excl], [1, 300])
+})
+
+test('een regel naar een ander contract van de klant: die keuze blijft ook als er uren bijkomen', async () => {
+  const db = await metTweeRegels()
+  const ander = 'dddddddd-0000-4000-8000-000000000002'
+  db.tabellen.contracts.push({ id: ander, client_id: 'k1' })
+  const f = eerste(db), l = regels(db, f.id)[0]
+  assert.equal((await roep(db, '/../contracts/[id]/facturatie', 'POST', { id: CONTRACT, body: { action: 'regel', line_id: l.id, contract_id: ander } })).status, 200)
+  rust(db)
+  db.tabellen.project_uren.push(uur(U3))
+  await sync(db)
+  assert.deepEqual(regels(db, f.id).map((x) => x.contract_id ?? null), [ander, null])
+})

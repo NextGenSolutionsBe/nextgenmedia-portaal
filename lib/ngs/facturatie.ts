@@ -21,7 +21,7 @@ export function verrekening(audit: number | null | undefined, workflow: number):
  * er niet meer (hernoemd), dan het bedrag van de factuur, hoogstens de prijs van de audit: er kan meer op staan (kilometers …).
  */
 export function auditOpFactuur(factuur: number, regels: { artikel: string | null; excl: number }[], auditPrijs: number | null | undefined): number {
-  const regel = rond(regels.filter((r) => r.artikel?.trim() === AUDIT_ARTIKEL).reduce((s, r) => s + r.excl, 0))
+  const regel = rond(regels.filter((r) => r.artikel?.trim().toLowerCase().startsWith(AUDIT_ARTIKEL.toLowerCase())).reduce((s, r) => s + r.excl, 0))
   return Math.min(factuur, regel > 0 ? regel : Number(auditPrijs) > 0 ? Number(auditPrijs) : factuur)
 }
 

@@ -83,3 +83,22 @@ test('lukt een lezing niet, dan komt er geen factuur met een fout bedrag; de vol
     assert.deepEqual(await stand(db), [1040, 1960])
   }
 })
+
+test('enkel de eigen regel Audit telt: niet wat van een andere factuur bij kwam, niet een andere dienst', async () => {
+  const audit = (d: Rij = {}) => ({ artikel: 'Audit', prijs_excl: 1040, gebundeld_uit: null, ...d })
+  // Twee audits van dezelfde klant samen op één factuur: elke deal verrekent enkel de zijne.
+  assert.deepEqual(await stand(wereld({ amount_excl: 1785 }, { regels: [audit(), audit({ prijs_excl: 745, gebundeld_uit: 'audit2' })] })), [1040, 1960])
+  const kopie = audit({ invoice_id: 'hoofd', gebundeld_uit: 'audit' }), zelf = audit({ invoice_id: 'hoofd', prijs_excl: 745 })
+  assert.deepEqual(await stand(wereld(inHoofd, { facturen: [hoofd({ amount_excl: 1785 })], deal: { audit_prijs: 745 }, regels: [audit(), kopie, zelf] })), [1040, 1960])
+  // Haar regel aangevuld, met een andere dienst erbij, en de prijs op de deal intussen anders.
+  assert.deepEqual(await stand(wereld({ amount_excl: 1540 }, { deal: { audit_prijs: 745 }, regels: [audit({ artikel: 'Audit (2 processen)' }), audit({ artikel: 'Licentie', prijs_excl: 500 })] })), [1040, 1960])
+})
+
+test('kan de app de workflow zelf niet lezen, dan zegt ze het en komt er geen factuur', async () => {
+  const db = wereld()
+  db.fout = (t, s) => (t === 'ngs_workflows' && s === 'select' ? 'even niet bereikbaar' : undefined)
+  await assert.rejects(maak(db), /even niet bereikbaar/)
+  assert.deepEqual(db.schrijf, [])
+  db.fout = null
+  assert.deepEqual(await stand(db), [1040, 1960])
+})

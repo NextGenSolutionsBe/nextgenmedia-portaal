@@ -147,7 +147,7 @@ export function recurringActiveInMonth(r: RecurringInvoice, month: string): bool
  * als de start of het einde van de reeks later verschuift. Een maand met een eigen factuur telt via die factuur.
  */
 export function maandIsGefactureerd(rij: { status?: string | null; invoice_id?: string | null; verwijderd_op?: string | null } | null | undefined): boolean {
-  return !!rij && !rij.invoice_id && !rij.verwijderd_op && ['verstuurd', 'betaald', 'gefactureerd'].includes(String(rij.status ?? ''))
+  return !!rij && !rij.invoice_id && !rij.verwijderd_op && normalizeInvoiceStatus(rij.status) === 'verstuurd'
 }
 
 const ym = (date: string | null) => (date ? date.slice(0, 7) : null)
