@@ -6,6 +6,7 @@ import { ArrowDown, ArrowUp, Eye, EyeOff, ImagePlus, Loader2, Pencil, Plus, Tras
 import { Dialoog, Bevestig, INP } from '@/app/admin/instellingen/ui'
 import { LINKS, type Partner, type LinkSleutel } from '@/lib/partners'
 import { laadAfbeeldingOp } from '@/lib/marketing-upload'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Rij = Partner & { logo_url: string | null }
 type Concept = { naam: string; korte_uitleg: string; logo_pad: string | null; logo_url: string | null } & Record<LinkSleutel, string>
@@ -91,7 +92,9 @@ function PartnerDialoog({ start, onSluit, onKlaar }: { start: { id: string | nul
   const bewaar = async () => {
     setBezig(true)
     try {
-      const body = JSON.stringify({ ...c, logo_url: undefined })
+      // Een bestaande partner: enkel wat je hier veranderde gaat mee.
+      const velden = { ...c, logo_url: undefined }
+      const body = JSON.stringify(start.id ? enkelGewijzigd(velden, start.c) : velden)
       await api(start.id ? `/api/admin/onze-partners/${start.id}` : '/api/admin/onze-partners', { method: start.id ? 'PATCH' : 'POST', body })
       toast.success(start.id ? 'Partner bijgewerkt.' : 'Partner toegevoegd. Klanten zien hem meteen.')
       onKlaar()

@@ -367,7 +367,7 @@ export type TeamActie =
   | { actie: 'status'; status: unknown; reden_klant?: unknown }
   | { actie: 'scope'; scope?: unknown; notitie?: unknown }
   | { actie: 'toewijzen'; personeel_id: unknown }
-  | { actie: 'planning'; datum: unknown; notitie?: unknown }
+  | { actie: 'planning'; datum?: unknown; notitie?: unknown }
   | { actie: 'notitie'; tekst: unknown }
   | { actie: 'offerte'; titel?: unknown; pad?: unknown; bestandsnaam?: unknown; url?: unknown; notitie?: unknown }
   | { actie: 'offerte_intrekken' }
@@ -411,11 +411,13 @@ export async function teamActie(admin: Admin, a: AanvraagRij, b: TeamActie, door
       return x
     }
     case 'planning': {
-      if (b.datum !== null && b.datum !== '' && !isDag(b.datum)) throw new AanvraagFout('Kies een geldige datum.')
-      const datum = isDag(b.datum) ? b.datum : null
+      // Wat niet meekomt, blijft zoals het nu bewaard is. De status volgt de datum, dus die telt altijd mee.
+      const dag = b.datum === undefined ? a.planning_datum ?? null : b.datum
+      if (dag !== null && dag !== '' && !isDag(dag)) throw new AanvraagFout('Kies een geldige datum.')
+      const datum = isDag(dag) ? dag : null
       if (datum && !['aanvaard', 'ingepland'].includes(a.status)) throw new AanvraagFout('Plan een aanvraag pas in nadat ze aanvaard is (of de klant de offerte aanvaardde).', 409)
       const x = await bewaar(admin, a.id, {
-        planning_datum: datum, planning_notitie: String(b.notitie ?? '').trim().slice(0, 2000) || null,
+        planning_datum: datum, ...(b.notitie !== undefined ? { planning_notitie: String(b.notitie ?? '').trim().slice(0, 2000) || null } : {}),
         ...(datum ? { status: 'ingepland' as const, status_gewijzigd_op: nu() } : a.status === 'ingepland' ? { status: 'aanvaard' as const, status_gewijzigd_op: nu() } : {}),
         // Verandert de status mee, dan enkel als ze nog is wat we lazen (de klant kan intussen ingetrokken hebben).
       }, datum || a.status === 'ingepland' ? a.status : undefined)
