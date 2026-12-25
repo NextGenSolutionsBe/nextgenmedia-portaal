@@ -10,9 +10,12 @@ import assert from 'node:assert/strict'
 const STORING = { code: '57014', message: 'canceling statement due to statement timeout', status: 500 }
 /** Wissen kan de gedeelde nagebootste databank niet laten mislukken, en de opslag onthoudt niets: dat gebeurt hier. */
 let wissenStuk = false, bestandenWeg: string[] = []
+/** Deze wijziging bewaart de databank wel, maar haar antwoord komt nooit aan. */
+let antwoordWeg: ((wijziging: any) => boolean) | null = null
 const echt = globalThis.fetch
 globalThis.fetch = (async (u: any, init: RequestInit = {}) => {
   const pad = new URL(String(u)).pathname
+  if (init.method === 'PATCH' && antwoordWeg?.(JSON.parse(String(init.body)))) { await echt(u, init); throw new TypeError('fetch failed') }
   if (init.method === 'DELETE' && pad.startsWith('/storage/')) bestandenWeg.push(...JSON.parse(String(init.body)).prefixes)
   else if (init.method === 'DELETE' && wissenStuk) return new Response(JSON.stringify(STORING), { status: 500 })
   return echt(u, init)
@@ -20,23 +23,36 @@ globalThis.fetch = (async (u: any, init: RequestInit = {}) => {
 
 /** Een kleine Framer in het geheugen: één collectie. Een slug die al bestaat, krijgt zoals daar een andere naam. */
 type Item = { id: string; slug: string; fieldData: any }
-const framer = { items: [] as Item[], volg: 0 }
-const collectie = {
-  id: 'fc', name: 'Nieuws', managedBy: 'user', slugFieldName: null,
-  getFields: async () => [{ id: 'titel', name: 'Titel', type: 'string' }],
-  getItems: async () => framer.items.map((i) => ({ ...i })),
-  addItems: async (lijst: any[]) => {
-    for (const x of lijst) {
-      if (x.id) Object.assign(framer.items.find((i) => i.id === x.id)!, x)
-      else framer.items.push({ id: `f${++framer.volg}`, slug: framer.items.some((i) => i.slug === x.slug) ? `${x.slug}-2` : x.slug, fieldData: x.fieldData })
-    }
-  },
-  removeItems: async (ids: string[]) => { framer.items = framer.items.filter((i) => !ids.includes(i.id)) },
+/** `hapert` krijgt elke stap (verbind, lees, erbij, erbij klaar, weg, live) en geeft de fout terug die Framer dan geeft. `achter`: zoveel van de laatste items zijn nog niet te zien. */
+const framer = { items: [] as Item[], volg: 0, verbindingen: 0, netjes: false, achter: 0, hapert: null as ((stap: string, wat: any) => string | false | null) | null }
+const DICHT = 'Connection closed'
+const verbind = async () => {
+  framer.verbindingen++
+  let dicht = false // valt de verbinding weg, dan gaat er niets meer door tot er een nieuwe is
+  const stap = (naam: string, wat?: any) => { const f = dicht ? DICHT : framer.hapert?.(naam, wat); if (f === DICHT) dicht = true; if (f) throw new Error(f) }
+  const slugVoor = (s: string) => { let slug = framer.netjes ? s.toLowerCase().replace(/ /g, '-') : s; while (framer.items.some((i) => i.slug === slug)) slug += '-2'; return slug }
+  const haalWeg = (ids: string[]) => { stap('weg', ids); framer.items = framer.items.filter((i) => !ids.includes(i.id)) }
+  const collectie = {
+    id: 'fc', name: 'Nieuws', managedBy: 'user', slugFieldName: null,
+    getFields: async () => [{ id: 'titel', name: 'Titel', type: 'string' }],
+    getItems: async () => { stap('lees'); return framer.items.slice(0, framer.items.length - framer.achter).map((i) => ({ ...i, remove: async () => haalWeg([i.id]) })) },
+    addItems: async (lijst: any[]) => {
+      stap('erbij', lijst)
+      for (const x of lijst) {
+        if (x.id) Object.assign(framer.items.find((i) => i.id === x.id)!, x)
+        else framer.items.push({ id: `f${++framer.volg}`, slug: slugVoor(x.slug), fieldData: x.fieldData })
+      }
+      stap('erbij klaar', lijst)
+    },
+    removeItems: async (ids: string[]) => haalWeg(ids),
+  }
+  stap('verbind')
+  return { getCollections: async () => [collectie], publish: async () => ({ deployment: { id: 'd1' } }), deploy: async () => stap('live'), disconnect: async () => undefined }
 }
-;(globalThis as any).nepFramer = { getCollections: async () => [collectie], publish: async () => ({}), disconnect: async () => undefined }
+;(globalThis as any).nepFramer = verbind
 // lib/framer-cms.ts haalt framer-api pas op als het nodig is (import()): dat gaat langs deze haak, niet langs require.
 const kanHaken = typeof (Module as any).registerHooks === 'function'
-if (kanHaken) (Module as any).registerHooks({ resolve: (n: string, c: unknown, verder: any) => (n === 'framer-api' ? { url: 'data:text/javascript,export const connect = async () => globalThis.nepFramer', format: 'module', shortCircuit: true } : verder(n, c)) })
+if (kanHaken) (Module as any).registerHooks({ resolve: (n: string, c: unknown, verder: any) => (n === 'framer-api' ? { url: 'data:text/javascript,export const connect = async () => globalThis.nepFramer()', format: 'module', shortCircuit: true } : verder(n, c)) })
 const cms = (naam: string, doe: () => Promise<void>) => test(naam, { skip: !kanHaken && 'deze Node kent registerHooks niet' }, doe)
 
 const { createAdminSupabaseClient } = require('../lib/supabase/admin-client') as typeof import('../lib/supabase/admin-client')
@@ -58,15 +74,23 @@ const { kopieerInstagramMedia } = require('../lib/founders-media-server') as typ
 
 const leesStuk = (tabel: string, welke = 1) => { let n = 0; db.leesfout = (t) => (t === tabel && ++n === welke ? STORING : null) }
 const schrijfStuk = (tabel: string, als: (r: any) => boolean = () => true) => { db.weiger = (t, r) => (t === tabel && als(r) ? STORING : null) }
-const heel = () => { db.weiger = null; db.leesfout = null; wissenStuk = false }
+const heel = () => { db.weiger = null; db.leesfout = null; wissenStuk = false; antwoordWeg = null; framer.hapert = null; framer.achter = 0 }
+/** De unieke index op het Framer-nummer. */
+const uniek = () => { db.weiger = (t, r) => (t === 'cms_items' && r.framer_item_id && rijen(t).some((x) => x.framer_item_id === r.framer_item_id) ? { code: '23505', message: 'duplicate key value violates unique constraint' } : null) }
 const vraag = async (r: Promise<Response>) => { const a = await r; return { code: a.status, j: await a.json() as any } }
 const isFout = (r: { code: number; j: any }) => { assert.ok(r.code >= 400 && r.j.error && !r.j.ok, JSON.stringify(r)); assert.doesNotMatch(r.j.error, /statement/) }
 const verzoek = (methode = 'POST', body?: unknown) => new NextRequest('http://app.test/x', { method: methode, body: body === undefined ? undefined : JSON.stringify(body) })
 const publiceer = () => vraag(publiceren.POST(verzoek()))
+const ververs = () => vraag(verversen.POST())
+const pasAan = (id: string, titel: string) => vraag(item.POST(verzoek('POST', { id, collectionId: 'c1', slug: rijen('cms_items').find((r) => r.id === id)!.slug, values: { titel } })))
+const haalWeg = (id: string) => vraag(item.DELETE(new NextRequest(`http://app.test/x?id=${id}`, { method: 'DELETE' })))
+/** Wat er op de website staat: slug en titel. */
+const online = () => framer.items.map((i) => `${i.slug}: ${i.fieldData.titel?.value}`)
+const standen = () => rijen('cms_items').map((r) => [r.id, r.status, r.framer_item_id])
 const rij = (o: any = {}) => ({ id: 'r1', collection_id: 'c1', framer_item_id: null, slug: 'nieuw', status: 'new', updated_at: 't1', field_data: { titel: 'Nieuw' }, ...o })
 
 beforeEach(() => {
-  leegDb(); heel(); bestandenWeg = []; framer.items = []; console.error = () => {}
+  leegDb(); heel(); bestandenWeg = []; Object.assign(framer, { items: [], volg: 0, verbindingen: 0, netjes: false }); console.error = () => {}
   rijen('clients').push({ id: 'k1', cms_enabled: true, framer_project_url: 'https://framer.test/x', framer_api_key: 'x' })
   rijen('cms_collections').push({ id: 'c1', client_id: 'k1', framer_collection_id: 'fc', client_editable: true, fields: [{ id: 'titel', name: 'Titel', type: 'string', editable: true }] })
 })
@@ -89,12 +113,135 @@ cms('publiceren: wat al op de website stond of bij een ander item hoort, gaat er
   schrijfStuk('cms_items', (r) => 'framer_item_id' in r)
   isFout(await publiceer())
   assert.ok(framer.items.some((i) => i.id === 'eigen'))
-  // Twee nieuwe items met dezelfde slug: het eerste krijgt het nummer, het tweede niet.
-  heel(); framer.items = []; db.tabellen.cms_items = [rij({ id: 'r1', slug: 'zelfde' }), rij({ id: 'r2', slug: 'zelfde' })]
-  db.weiger = (t, r) => (t === 'cms_items' && r.framer_item_id && rijen(t).some((x) => x.framer_item_id === r.framer_item_id) ? { code: '23505', message: 'duplicate key value violates unique constraint' } : null)
+  // Klikt iemand op Ververs terwijl het publiceren loopt, dan staat het nummer al bij een andere rij: het item blijft, en de klant weet het.
+  heel(); framer.items = []; framer.volg = 0; db.tabellen.cms_items = [rij()]; uniek()
+  framer.hapert = (stap) => { if (stap === 'erbij klaar') rijen('cms_items').push(rij({ id: 'r2', framer_item_id: 'f1', status: 'synced' })); return null }
+  const r = await publiceer()
+  isFout(r); assert.match(r.j.error, /"nieuw" staat misschien al op je website\. Klik eerst op Ververs/)
+  assert.deepEqual([online(), standen()], [['nieuw: Nieuw'], [['r1', 'new', null], ['r2', 'synced', 'f1']]])
+})
+
+cms('publiceren: ging enkel het antwoord van de databank verloren, dan blijft het item op de website en komt het er niet dubbel bij', async () => {
+  // Beide wijzigingen bewaard; enkel de tweede bewaard (de eerste weigert ze).
+  for (const tweede of [false, true]) {
+    db.tabellen.cms_items = [rij()]; framer.items = []; framer.volg = 0
+    antwoordWeg = (w) => 'framer_item_id' in w
+    if (tweede) schrijfStuk('cms_items', (r) => r.status === 'synced')
+    const r = await publiceer()
+    assert.deepEqual([r.j.ok, r.j.error, r.j.summary.pushed, online(), standen()], [true, undefined, 1, ['nieuw: Nieuw'], [['r1', tweede ? 'dirty' : 'synced', 'f1']]])
+    heel()
+    await publiceer(); await ververs()
+    assert.deepEqual([online(), standen()], [['nieuw: Nieuw'], [['r1', 'synced', 'f1']]])
+  }
+  // Is het nakijken ook niet gelukt, dan gaat er niets van de website en zegt de app wat de klant eerst doet.
+  db.tabellen.cms_items = [rij()]; framer.items = []; framer.volg = 0
+  antwoordWeg = (w) => 'framer_item_id' in w; leesStuk('cms_items', 2)
+  const r = await publiceer()
+  isFout(r); assert.match(r.j.error, /"nieuw" staat misschien al op je website\. Klik eerst op Ververs/); assert.doesNotMatch(r.j.error, /kon niet bewaard/)
+  heel(); await ververs()
+  assert.deepEqual([online(), standen()], [['nieuw: Nieuw'], [['r1', 'synced', 'f1']]])
+})
+
+cms('publiceren: een slug die op de website al bestaat, raakt het andere item nooit aan', async () => {
+  for (const kentApp of [true, false]) {
+    framer.items = [{ id: 'eigen', slug: 'nieuws', fieldData: { titel: { type: 'string', value: 'Van iemand anders' } } }]; framer.volg = 0
+    db.tabellen.cms_items = [...(kentApp ? [rij({ id: 'r0', slug: 'nieuws', framer_item_id: 'eigen', status: 'synced' })] : []), rij({ slug: 'nieuws' })]; uniek()
+    for (let i = 0; i < 3; i++) assert.equal((await publiceer()).j.ok, true)
+    assert.equal(rijen('cms_items').find((r) => r.id === 'r1')!.framer_item_id, 'f1')
+    db.weiger = null; await pasAan('r1', 'Aangepast'); await publiceer()
+    assert.deepEqual(online().map((x) => x.split(': ')[1]), ['Van iemand anders', 'Aangepast'])
+  }
+  // Twee nieuwe items met dezelfde slug: elk hun eigen nummer.
+  framer.items = []; framer.volg = 0; db.tabellen.cms_items = [rij({ slug: 'zelfde' }), rij({ id: 'r2', slug: 'zelfde' })]; uniek()
+  assert.equal((await publiceer()).j.ok, true)
+  assert.deepEqual([framer.items.length, standen()], [2, [['r1', 'synced', 'f1'], ['r2', 'synced', 'f2']]])
+  // Zet iemand op hetzelfde moment iets in Framer zelf, dan is dat nooit het item van de klant, ook niet als het zijne geweigerd wordt.
+  const collega = () => framer.items.push({ id: `c${++framer.volg}`, slug: `collega-${framer.volg}`, fieldData: { titel: { value: 'Collega' } } })
+  framer.items = []; framer.volg = 0; db.tabellen.cms_items = [rij()]
+  framer.hapert = (stap) => { if (stap === 'erbij') collega(); return null }
+  assert.equal((await publiceer()).j.ok, true)
+  assert.deepEqual(standen(), [['r1', 'synced', 'f2']])
+  db.tabellen.cms_items = [rij()]
+  framer.hapert = (stap) => { if (stap !== 'erbij') return null; collega(); return 'Expected a valid value' }
   isFout(await publiceer())
-  const eerste = rijen('cms_items').find((r) => r.framer_item_id)!
-  assert.deepEqual([eerste.status, framer.items.some((i) => i.id === eerste.framer_item_id)], ['synced', true])
+  assert.deepEqual(standen(), [['r1', 'new', null]])
+  // Is een nieuw item nog niet te zien, dan krijgt het volgende nooit zijn nummer.
+  heel(); framer.items = []; framer.volg = 0; db.tabellen.cms_items = [rij({ slug: 'een' }), rij({ id: 'r2', slug: 'twee' })]; framer.achter = 1
+  isFout(await publiceer())
+  assert.deepEqual(standen(), [['r1', 'new', null], ['r2', 'new', null]])
+})
+
+cms('publiceren: verwijdert de klant een nieuw item terwijl het publiceren loopt, dan komt het niet live', async () => {
+  rijen('cms_items').push(rij())
+  framer.hapert = (stap) => { if (stap === 'erbij klaar') db.tabellen.cms_items = []; return null }
+  assert.deepEqual([(await publiceer()).j.ok, online()], [true, []])
+})
+
+cms('publiceren: maakt Framer een andere slug, dan kent de app het item toch: later aanpassen en verwijderen gaat goed', async () => {
+  framer.netjes = true
+  rijen('cms_items').push(rij({ slug: 'Mijn eerste item' }), rij({ id: 'r2', slug: 'Mijn tweede item' }))
+  assert.equal((await publiceer()).j.ok, true)
+  assert.deepEqual(standen(), [['r1', 'synced', 'f1'], ['r2', 'synced', 'f2']])
+  await pasAan('r1', 'Beter'); await haalWeg('r2'); rijen('cms_items').push(rij({ id: 'r3', slug: 'Mijn derde item' }))
+  assert.equal((await publiceer()).j.ok, true)
+  assert.deepEqual([framer.items.map((i) => [i.id, i.fieldData.titel.value]), standen()], [[['f1', 'Beter'], ['f3', 'Nieuw']], [['r1', 'synced', 'f1'], ['r3', 'synced', 'f3']]])
+})
+
+cms('publiceren: valt de verbinding weg net na het toevoegen, dan leest de app na met een nieuwe en komt niets er dubbel bij', async () => {
+  const breek = (ook?: string) => { let erbij = false; framer.hapert = (stap) => { if (stap === 'erbij klaar') erbij = true; return erbij && (stap === 'lees' || stap === ook) ? (ook ? DICHT : ((framer.hapert = null), DICHT)) : null } }
+  rijen('cms_items').push(rij({ slug: 'een' }), rij({ id: 'r2', slug: 'twee' }))
+  breek()
+  let r = await publiceer()
+  // Het eerste is gekend; het tweede ging niet meer door en blijft klaarstaan. Eén keer opnieuw verbinden, daarna de website zelf.
+  assert.deepEqual([online(), standen(), framer.verbindingen], [['een: Nieuw'], [['r1', 'synced', 'f1'], ['r2', 'new', null]], 3])
+  isFout(r); assert.match(r.j.error, /"twee" staat misschien al op je website\. Klik eerst op Ververs/); assert.doesNotMatch(r.j.error, /"een"/)
+  // Lukt het nalezen helemaal niet, dan zegt de app dat het er misschien al staat en blijft het nieuw.
+  breek('verbind')
+  r = await publiceer()
+  isFout(r); assert.match(r.j.error, /"twee" staat misschien al op je website\. Klik eerst op Ververs/)
+  assert.deepEqual([online().length, standen()[1]], [2, ['r2', 'new', null]])
+  heel(); await ververs()
+  assert.equal(rijen('cms_items').filter((x) => x.slug === 'twee' && x.status === 'synced').length, 1) // nu ziet de klant het staan
+})
+
+cms('publiceren: geeft Framer een fout bij een nieuw item, dan hoort de klant dat, gaat de rest door en komt het er later niet dubbel bij', async () => {
+  rijen('cms_items').push(rij({ slug: 'een' }), rij({ id: 'r2', slug: 'twee' }))
+  // Geweigerd: "een" komt er niet bij en blijft nieuw.
+  framer.hapert = (stap, wat) => stap === 'erbij' && wat[0].slug === 'een' && 'Expected a valid value'
+  let r = await publiceer()
+  isFout(r); assert.match(r.j.error, /Expected a valid value — verstuurd: Titel\(string\)=Nieuw/); assert.doesNotMatch(r.j.error, /Ververs/)
+  assert.deepEqual([online(), standen(), r.j.summary.pushed], [['twee: Nieuw'], [['r1', 'new', null], ['r2', 'synced', 'f1']], 1])
+  // Een fout terwijl het er toch staat: de app onthoudt het nummer en werkt het de volgende keer bij.
+  framer.hapert = (stap) => stap === 'erbij klaar' && 'Timeout'
+  r = await publiceer()
+  isFout(r); assert.deepEqual([online(), standen()[0]], [['twee: Nieuw', 'een: Nieuw'], ['r1', 'dirty', 'f2']])
+  heel()
+  assert.equal((await publiceer()).j.ok, true)
+  assert.deepEqual([online(), standen()[0]], [['twee: Nieuw', 'een: Nieuw'], ['r1', 'synced', 'f2']])
+})
+
+cms('publiceren: blijft een verwijderd item op de website staan, dan zegt de app dat en probeert ze het de volgende keer weer', async () => {
+  framer.items = [{ id: 'f8', slug: 'weg', fieldData: { titel: { value: 'Weg' } } }, { id: 'f9', slug: 'blijft', fieldData: { titel: { value: 'Oud' } } }]
+  rijen('cms_items').push(rij({ slug: 'weg', framer_item_id: 'f8', status: 'deleted' }), rij({ id: 'r2', slug: 'blijft', framer_item_id: 'f9', status: 'dirty' }))
+  framer.hapert = (stap) => stap === 'weg' && 'Not allowed'
+  const r = await publiceer()
+  isFout(r); assert.match(r.j.error, /Een verwijderd item staat nog op je website/)
+  assert.deepEqual([online(), standen(), r.j.summary.deleted], [['weg: Weg', 'blijft: Nieuw'], [['r1', 'deleted', 'f8'], ['r2', 'synced', 'f9']], 0])
+  heel()
+  assert.equal((await publiceer()).j.ok, true)
+  assert.deepEqual([online(), standen()], [['blijft: Nieuw'], [['r2', 'synced', 'f9']]])
+  // Ook het opruimen van een item dat de app niet kon onthouden: staat het er nog, dan niet "Publiceer opnieuw".
+  rijen('cms_items').push(rij()); schrijfStuk('cms_items', (x) => 'framer_item_id' in x); framer.hapert = (stap) => stap === 'weg' && 'Not allowed'
+  assert.match((await publiceer()).j.error, /"nieuw" staat misschien al op je website\. Klik eerst op Ververs/)
+})
+
+cms('publiceren: komt de nieuwe versie van de website niet live, dan leest de klant een waarschuwing', async () => {
+  rijen('cms_items').push(rij())
+  framer.hapert = (stap) => stap === 'live' && 'Deploy failed'
+  const r = await publiceer()
+  assert.deepEqual([r.code, r.j.ok, r.j.published], [200, true, false])
+  assert.match(r.j.publishWarning, /mogelijk niet voltooid: Deploy failed/)
+  heel(); assert.deepEqual([(await publiceer()).j.publishWarning, rijen('cms_items')[0].status], [null, 'synced'])
 })
 
 cms('ophalen: een collectie die dicht stond voor de klant gaat niet open, en wat niet lukte wordt gezegd', async () => {
@@ -117,7 +264,6 @@ cms('ophalen: een collectie die dicht stond voor de klant gaat niet open, en wat
 cms('verversen in de klantapp: enkel "opgehaald" als de inhoud echt ververst is', async () => {
   framer.items = [{ id: 'f1', slug: 'a', fieldData: { titel: { type: 'string', value: 'Nu op de website' } } }]
   rijen('cms_items').push(rij({ framer_item_id: 'f1', slug: 'a', status: 'synced', field_data: { titel: 'Oud' } }))
-  const ververs = () => vraag(verversen.POST())
   for (const welke of [1, 2]) { leesStuk('cms_collections', welke); isFout(await ververs()); heel() }
   schrijfStuk('cms_items'); isFout(await ververs())
   heel(); assert.deepEqual((await ververs()).j, { ok: true, synced: 1 })

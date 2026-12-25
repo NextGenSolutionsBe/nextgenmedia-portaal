@@ -59,11 +59,14 @@ export type GepubliceerdeRij = { id: string; framer_item_id: string | null; slug
  * `updated_at` gaat terug zoals de databank het gaf; via Date vallen de microseconden weg.
  *
  * Geeft `true` als de klant een nieuw item intussen verwijderde: de rij is er niet meer,
- * maar het item staat wel al in Framer. Raakt het nummer van een nieuw item niet bewaard,
- * dan een fout: de rij blijft dan nieuw, en de volgende keer zou het er nog eens bij komen.
+ * maar het item staat wel al in Framer. Is niet bevestigd dat het nummer van een nieuw item
+ * bewaard is, dan een fout: bleef de rij nieuw, dan kwam het er de volgende keer nog eens bij.
+ *
+ * `status` 'dirty': Framer gaf een fout, maar het item staat er. Het nummer is dan bewaard en
+ * de volgende keer wordt het bijgewerkt.
  */
-export async function rondRijAf(admin: SupabaseClient, row: GepubliceerdeRij, slug: string, nieuwId: string | undefined): Promise<boolean> {
-  const patch: Record<string, unknown> = { status: 'synced' }
+export async function rondRijAf(admin: SupabaseClient, row: GepubliceerdeRij, slug: string, nieuwId: string | undefined, status: 'synced' | 'dirty' = 'synced'): Promise<boolean> {
+  const patch: Record<string, unknown> = { status }
   if (!row.framer_item_id && nieuwId) patch.framer_item_id = nieuwId
   if (!row.slug) patch.slug = slug
   const waarden = Object.entries((row.field_data ?? {}) as Record<string, unknown>)

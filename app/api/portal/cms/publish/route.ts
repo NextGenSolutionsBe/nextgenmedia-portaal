@@ -45,14 +45,17 @@ export async function POST(req: NextRequest) {
       if (dirty.length === 0) continue
 
       const fields = (Array.isArray(col.fields) ? col.fields : []) as FramerField[]
+      const meld = (error: string) => errors.push({ collection: col.framer_collection_id, error })
 
       try {
-        // 1) Verwijderde items schrappen in Framer.
+        // 1) Verwijderde items schrappen in Framer. Lukt dat niet, dan blijven ze klaarstaan voor de volgende keer; de rest gaat door.
         const toDelete = dirty.filter((r) => r.status === 'deleted' && r.framer_item_id)
         if (toDelete.length) {
-          await removeItems(projectUrl, apiKey, col.framer_collection_id, toDelete.map((r) => r.framer_item_id as string))
-          await admin.from('cms_items').delete().in('id', toDelete.map((r) => r.id))
-          summary.deleted += toDelete.length
+          try {
+            await removeItems(projectUrl, apiKey, col.framer_collection_id, toDelete.map((r) => r.framer_item_id as string))
+            await admin.from('cms_items').delete().in('id', toDelete.map((r) => r.id))
+            summary.deleted += toDelete.length
+          } catch (e) { meld(safeMessage(e, 'portal.cms.publish')) }
         }
         // Nieuwe items die lokaal als 'deleted' gemarkeerd zijn (nooit gepusht) → lokaal weg.
         const localDelete = dirty.filter((r) => r.status === 'deleted' && !r.framer_item_id)
@@ -61,38 +64,51 @@ export async function POST(req: NextRequest) {
         // 2) Nieuwe + gewijzigde items terugschrijven (met stabiele slug per rij).
         const toPush = dirty.filter((r) => r.status === 'new' || r.status === 'dirty')
         if (toPush.length) {
-          const withSlug = toPush.map((r, i) => ({ row: r, slug: r.slug || `item-${Date.now()}-${i}` }))
+          const withSlug = toPush.map((r, i) => ({ row: r, i, slug: r.slug || `item-${Date.now()}-${i}` }))
           const items: PushItem[] = withSlug.map(({ row, slug }) => ({
             framerItemId: row.framer_item_id,
             slug,
             values: (row.field_data && typeof row.field_data === 'object') ? (row.field_data as PushItem['values']) : {},
           }))
-          const { newIds, nietLeeg, erbij } = await pushItems(projectUrl, apiKey, col.framer_collection_id, fields, items)
+          const { newIds, nietLeeg, mislukt } = await pushItems(projectUrl, apiKey, col.framer_collection_id, fields, items)
           const intussenWeg: string[] = []
-          const nietBewaard: string[] = []
-          const bewaard = new Set<string>()
-          for (const { row, slug } of withSlug) {
+          const onbevestigd: { rij: string; slug: string; id: string }[] = []
+          const nietBewaard: string[] = [], misschienAl: string[] = []
+          for (const { row, slug, i } of withSlug) {
+            const nieuwId = newIds[i], fout = mislukt?.[i]
+            if (fout) meld(safeMessage(fout, 'portal.cms.publish'))
             // Een veld dat niet leeg wilde, is niet live: de rij blijft openstaan.
             const velden = row.framer_item_id ? nietLeeg[row.framer_item_id] : undefined
-            if (velden) errors.push({ collection: col.framer_collection_id, error: `${velden.map((v) => `"${v}"`).join(', ')} van "${slug}" kan op je website niet leeg zijn. Kies een andere waarde.` })
+            if (velden) { summary.pushed++; meld(`${velden.map((v) => `"${v}"`).join(', ')} van "${slug}" kan op je website niet leeg zijn. Kies een andere waarde.`) }
+            // Een nieuw item zonder nummer blijft nieuw: als "Live" vond de app het op de website nooit meer terug.
+            else if (!row.framer_item_id && !nieuwId) { if (!fout) misschienAl.push(slug) }
             else {
               try {
-                if (await rondRijAf(admin, row, slug, newIds[slug])) intussenWeg.push(newIds[slug])
-                else if (newIds[slug]) bewaard.add(newIds[slug])
-              } catch (e) { console.error('[portal.cms.publish]', e); nietBewaard.push(slug) }
+                if (await rondRijAf(admin, row, slug, nieuwId, fout ? 'dirty' : 'synced')) intussenWeg.push(nieuwId)
+                else if (!fout) summary.pushed++
+              } catch (e) { console.error('[portal.cms.publish]', e); onbevestigd.push({ rij: row.id, slug, id: nieuwId }) }
             }
           }
-          summary.pushed += toPush.length - intussenWeg.length - nietBewaard.length
-          // Onthield de app een nieuw item niet, dan gaat het weer uit Framer: anders kwam het er de volgende keer nog eens bij.
-          // Enkel wat er nu bij kwam en bij geen andere rij hoort (zelfde slug).
-          if (nietBewaard.length) {
-            errors.push({ collection: col.framer_collection_id, error: `${nietBewaard.map((s) => `"${s}"`).join(', ')} kon niet bewaard worden. Publiceer opnieuw, of kies een andere slug als dit blijft.` })
-            const weg = [...new Set(nietBewaard.map((s) => newIds[s]))].filter((id) => erbij.includes(id) && !bewaard.has(id))
-            if (weg.length) await removeItems(projectUrl, apiKey, col.framer_collection_id, weg)
+          // Geen bevestiging van de databank? Kijk dan eerst na, want het nummer kan toch bewaard zijn. Enkel een item waarvan het
+          // nummer nergens staat, gaat weer uit Framer: anders kwam het er de volgende keer nog eens bij.
+          if (onbevestigd.length) {
+            const { data: er, error } = await admin.from('cms_items').select('id, framer_item_id').eq('collection_id', col.id).in('framer_item_id', onbevestigd.map((x) => x.id))
+            const los = error ? [] : onbevestigd.filter((x) => !er?.some((r) => r.framer_item_id === x.id))
+            const weg = await removeItems(projectUrl, apiKey, col.framer_collection_id, los.map((x) => x.id)).then(() => true, (e) => { console.error('[portal.cms.publish]', e); return false })
+            for (const x of onbevestigd) {
+              if (er?.some((r) => r.id === x.rij)) {
+                await admin.from('cms_items').update({ status: 'dirty' }).eq('id', x.rij).eq('status', 'new')
+                summary.pushed++
+              } else if (weg && los.includes(x)) nietBewaard.push(x.slug)
+              else misschienAl.push(x.slug)
+            }
           }
+          const lijst = (slugs: string[]) => slugs.map((s) => `"${s}"`).join(', ')
+          if (nietBewaard.length) meld(`${lijst(nietBewaard)} kon niet bewaard worden. Publiceer opnieuw.`)
+          if (misschienAl.length) meld(`${lijst(misschienAl)} staat misschien al op je website. Klik eerst op Ververs en kijk of het er al staat voor je opnieuw publiceert.`)
           // Verwijderde de klant een nieuw item tijdens het publiceren, dan mag het niet live komen.
           if (intussenWeg.length) {
-            // Hoort dat id toch bij een andere rij (zelfde slug), dan blijven we eraf.
+            // Hoort dat id toch bij een andere rij (Ververs ertussen), dan blijven we eraf.
             const { data: gebruikt, error } = await admin.from('cms_items').select('framer_item_id').eq('collection_id', col.id).in('framer_item_id', intussenWeg)
             if (error) throw new Error(error.message)
             const weg = intussenWeg.filter((id) => !gebruikt?.some((r) => r.framer_item_id === id))

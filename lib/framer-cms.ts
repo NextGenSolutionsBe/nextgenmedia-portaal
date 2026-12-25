@@ -134,15 +134,16 @@ export async function getCollectionItems(projectUrl: string, apiKey: string, col
 // referenties = item-id('s). Bevestigen via /diag met echte data.
 
 /** Voegt nieuwe items toe / werkt bestaande bij op het collectie-object.
- *  `addItems` met een `id` = bijwerken, zonder = nieuw. Geeft de nieuw
- *  aangemaakte Framer-item-id's terug (gekeyd op slug) door na te lezen, per
- *  bestaand item de velden die Framer niet leeg wilde maken, en in `erbij` welke
- *  van die nieuwe id's er vóór dit toevoegen nog niet stonden. */
-export async function pushItems(projectUrl: string, apiKey: string, collectionId: string, fields: FramerField[], items: PushItem[]): Promise<{ newIds: Record<string, string>; nietLeeg: Record<string, string[]>; erbij: string[] }> {
+ *  `addItems` met een `id` = bijwerken, zonder = nieuw. Geeft per bestaand item de
+ *  velden die Framer niet leeg wilde maken, en per nieuw item (op zijn plaats in
+ *  `items`) het nummer dat Framer het gaf (`newIds`) en de fout van Framer (`mislukt`).
+ *  Allebei: het staat er, maar misschien niet volledig. Geen van beide: de verbinding
+ *  viel weg of het viel niet na te kijken, dus het staat misschien al op de website. */
+export async function pushItems(projectUrl: string, apiKey: string, collectionId: string, fields: FramerField[], items: PushItem[]): Promise<{ newIds: Record<number, string>; nietLeeg: Record<string, string[]>; mislukt?: Record<number, Error> }> {
   return withFramer(projectUrl, apiKey, async (framer) => {
     const col = await findCollection(framer, collectionId)
     if (!col) throw new Error('Collectie niet gevonden in Framer')
-    if (items.length === 0) return { newIds: {}, nietLeeg: {}, erbij: [] }
+    if (items.length === 0) return { newIds: {}, nietLeeg: {} }
 
     // Serialiseer met de LIVE veldtypes uit Framer: de opgeslagen fields
     // (cms_collections.fields) kunnen stale/fout zijn, waardoor een veld met een
@@ -152,30 +153,37 @@ export async function pushItems(projectUrl: string, apiKey: string, collectionId
     try { const lf = fieldsFrom(await col.getFields?.()); if (lf.length) liveFields = lf } catch { /* val terug op opgeslagen fields */ }
 
     const updates = items.filter((i) => i.framerItemId)
-    const adds = items.filter((i) => !i.framerItemId)
-
     const nietLeeg = updates.length ? await schrijfUpdates(col, liveFields, updates) : {}
 
-    // Nieuwe items toevoegen + hun Framer-item-id opzoeken via de slug.
-    const newIds: Record<string, string> = {}
-    let erbij: string[] = []
-    if (adds.length) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const voor = new Set((((await col.getItems?.()) ?? []) as any[]).map((it) => String(it.id ?? it.nodeId ?? '')))
-      const payload = adds.map((a) => ({ slug: a.slug, fieldData: buildFieldDataInput(liveFields, a.values) }))
-      try {
-        await col.addItems?.(payload)
-      } catch (e) {
-        // Ook tonen WAT er verstuurd werd, zodat een resterend probleemveld meteen zichtbaar is.
-        throw new Error(`${e instanceof Error ? e.message : 'schrijffout'} — verstuurd: ${payload.map((p) => beschrijfVelden(liveFields, p.fieldData)).join(' | ')}`)
+    // Nieuwe items één voor één: het nummer dat er daarna bij staat, is dat van dit item. Niet op slug zoeken: die kan
+    // al van een ander item zijn, en Framer kan er een andere van maken.
+    const newIds: Record<number, string> = {}
+    const mislukt: Record<number, Error> = {}
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const lees = async () => (((await col.getItems?.()) ?? []) as any[]).map(normalizeItem)
+    const gekend = new Set(items.length > updates.length ? (await lees()).map((x) => x.framerItemId) : [])
+    let verbonden = true, kwijt = false
+    for (const [i, a] of items.entries()) {
+      if (a.framerItemId || !verbonden) continue
+      const fieldData = buildFieldDataInput(liveFields, a.values)
+      let fout: unknown = null
+      try { await col.addItems?.([{ slug: a.slug, fieldData }]) } catch (e) { fout = e }
+      // Ook na een fout nalezen: ging enkel het antwoord verloren, dan staat het item er wel. Is de verbinding weg, dan met een nieuwe.
+      let na: FramerItem[]
+      try { na = await lees() } catch {
+        verbonden = false
+        try { na = await getCollectionItems(projectUrl, apiKey, collectionId) } catch { continue }
       }
-      const after = (await col.getItems?.()) ?? []
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const bySlug = new Map((after as any[]).map((it) => [String(it.slug), String(it.id ?? it.nodeId ?? '')]))
-      for (const a of adds) { const nid = bySlug.get(a.slug); if (nid) newIds[a.slug] = nid }
-      erbij = Object.values(newIds).filter((id) => !voor.has(id))
+      const erbij = na.filter((x) => !gekend.has(x.framerItemId))
+      for (const x of erbij) gekend.add(x.framerItemId)
+      // Na een fout, als er tegelijk nog iets bij kwam (iemand werkt in Framer) of als een vorig item nog niet te zien was: enkel wat onze slug heeft.
+      const mijn = fout || kwijt || erbij.length > 1 ? erbij.filter((x) => x.slug === a.slug) : erbij
+      if (mijn.length === 1) newIds[i] = mijn[0].framerItemId
+      // Ook tonen WAT er verstuurd werd, zodat een resterend probleemveld meteen zichtbaar is.
+      if (fout && (newIds[i] || (verbonden && !erbij.length))) mislukt[i] = new Error(`${fout instanceof Error ? fout.message : 'schrijffout'} — verstuurd: ${beschrijfVelden(liveFields, fieldData)}`)
+      if (!newIds[i] && !mislukt[i]) kwijt = true
     }
-    return { newIds, nietLeeg, erbij }
+    return { newIds, nietLeeg, mislukt }
   })
 }
 
@@ -235,7 +243,8 @@ export async function removeFields(projectUrl: string, apiKey: string, collectio
 
 /** Verwijdert items uit een collectie op het collectie-object. Probeert eerst
  *  col.removeItems(ids); valt terug op item.remove() per gevonden item, zodat de
- *  verwijdering echt doorgaat ook als removeItems met de losse id's niets doet. */
+ *  verwijdering echt doorgaat ook als removeItems met de losse id's niets doet.
+ *  Staat er daarna nog een, dan is het een fout. */
 export async function removeItems(projectUrl: string, apiKey: string, collectionId: string, itemIds: string[]): Promise<void> {
   if (itemIds.length === 0) return
   return withFramer(projectUrl, apiKey, async (framer) => {
@@ -254,23 +263,27 @@ export async function removeItems(projectUrl: string, apiKey: string, collection
     const still = (await col.getItems?.()) ?? []
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const stillIds = new Set((still as any[]).map((it) => String(it.id ?? it.nodeId)))
-    for (const it of targets) {
-      if (stillIds.has(String(it.id ?? it.nodeId)) && typeof it.remove === 'function') {
-        try { await it.remove() } catch { /* best-effort */ }
+    const nog = targets.filter((it) => stillIds.has(String(it.id ?? it.nodeId)))
+    for (const it of nog) {
+      if (typeof it.remove === 'function') {
+        try { await it.remove() } catch { /* hieronder nagekeken */ }
       }
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    if (nog.length && (((await col.getItems?.()) ?? []) as any[]).some((it) => idset.has(String(it.id ?? it.nodeId)))) {
+      throw new Error('Een verwijderd item staat nog op je website. Klik op Ververs en publiceer opnieuw.')
     }
   })
 }
 
-/** Publiceert de wijzigingen naar de live Framer-website (publish → deploy). */
+/** Publiceert de wijzigingen naar de live Framer-website (publish → deploy).
+ *  Lukt een van beide niet, dan is het een fout: de website toont dan nog de vorige versie. */
 export async function publishSite(projectUrl: string, apiKey: string): Promise<{ ok: boolean; deploymentId?: string | null }> {
   return withFramer(projectUrl, apiKey, async (framer) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const result: any = await framer.publish?.()
     const deploymentId: string | null = result?.deployment?.id ?? null
-    if (deploymentId && typeof framer.deploy === 'function') {
-      try { await framer.deploy(deploymentId) } catch { /* productie-deploy best-effort */ }
-    }
+    if (deploymentId && typeof framer.deploy === 'function') await framer.deploy(deploymentId)
     return { ok: true, deploymentId }
   })
 }

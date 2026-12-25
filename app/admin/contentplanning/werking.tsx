@@ -67,8 +67,9 @@ function useWerk(data: CpData) {
     .filter((c) => c.maand === ym && c.actief && !verborgen.has(c.client_id) && (r === undefined || c.reeks === r) && naam.has(c.client_id))
     .sort((a, b) => (naam.get(a.client_id) ?? '').localeCompare(naam.get(b.client_id) ?? '', 'nl'))
   const socialKlanten = data.klanten.filter((k) => data.socialKlanten.includes(k.id) && !verborgen.has(k.id))
-  /** Werkwijze 1: wie is in deze maand aan de beurt (kalender voor volgende maand, meeting deze maand)? */
+  /** Werkwijze 1: wie is in deze maand aan de beurt (kalender voor volgende maand, meeting deze maand)? Niemand zolang niet te lezen is wat er al gepland staat. */
   const beurtenReeks1 = (ym: string): Werk1Beurt[] => {
+    if (data.contentMaanden === null) return []
     const cp = new Map(data.cpKlanten.map((k) => [k.client_id, k]))
     const start = new Map(data.batches.map((b) => [b.id, b.start_month]))
     const meeting = new Map(data.meetings.filter((m) => m.maand === ym).map((m) => [m.client_id, m.status]))
@@ -155,7 +156,7 @@ export function Reeks1Voorstel({ data, doe, maand, kanSchrijven, onKlant }: { da
           <button type="button" disabled={bezig} onClick={zet} className={KNOP_DONKER}>{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}In reeks 1 zetten ({toeTeVoegen.length})</button>
         )}
       </div>
-      {aan.length === 0 ? <p className="text-cp-basis text-cp-zacht">Niemand aan de beurt deze maand.</p> : (
+      {aan.length === 0 ? <p className="text-cp-basis text-cp-zacht">{data.contentMaanden === null ? 'Even niet te lezen wat er al gepland staat. Vernieuw de pagina.' : 'Niemand aan de beurt deze maand.'}</p> : (
         <ul className="divide-y divide-cp-rand rounded-xl border border-cp-rand">{aan.map(rij)}</ul>
       )}
       <div className="flex gap-2 flex-wrap">
