@@ -171,6 +171,15 @@ cms('publiceren: een slug die op de website al bestaat, raakt het andere item no
   assert.deepEqual(standen(), [['r1', 'new', null], ['r2', 'new', null]])
 })
 
+cms('publiceren: zette een andere publicatie het item net al op de website, dan gaat het tweede er weer af', async () => {
+  // Die andere is nog bezig: haar item staat er al, haar nummer komt op de rij terwijl deze het hare toevoegt.
+  framer.items = [{ id: 'f1', slug: 'nieuw', fieldData: { titel: { value: 'Nieuw' } } }]; framer.volg = 1
+  rijen('cms_items').push(rij()); uniek()
+  framer.hapert = (stap) => { if (stap === 'erbij klaar') Object.assign(rijen('cms_items')[0], { framer_item_id: 'f1', status: 'synced', updated_at: 't2' }); return null }
+  isFout(await publiceer())
+  assert.deepEqual([online(), standen()], [['nieuw: Nieuw'], [['r1', 'synced', 'f1']]])
+})
+
 cms('publiceren: verwijdert de klant een nieuw item terwijl het publiceren loopt, dan komt het niet live', async () => {
   rijen('cms_items').push(rij())
   framer.hapert = (stap) => { if (stap === 'erbij klaar') db.tabellen.cms_items = []; return null }
