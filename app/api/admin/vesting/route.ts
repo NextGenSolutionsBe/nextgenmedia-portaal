@@ -6,6 +6,7 @@ import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { volgendNr, wamSchema, planTermijnSync, contractSchema, stelKoppelingenVoor, factuurUitRij, DIENSTEN, FREQUENTIES, herkomstVan, controleerVerdeling, type Frequentie, type BestaandeTermijn, type Contract, type GekoppeldeFactuur } from '@/lib/vesting'
 import { inclFromExcl } from '@/lib/invoices'
+import { akkoordVan, laadVestingData } from '@/lib/vesting-data-server'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 export const dynamic = 'force-dynamic'
@@ -379,11 +380,16 @@ async function factureerTermijn(admin: Admin, termijnId: string, actorId: string
 
   // kind 'wam': dit is omzet van Marco's WAM-portefeuille, geen NGM-klantomzet.
   // Financiën telt enkel kind 'client'; zo blijft de NGM-omzet zuiver.
+  // De sleutel is uniek in de databank: twee klikken tegelijk geven zo nooit twee facturen.
   const invoiceId = await veiligInsertId(admin, 'invoices', {
     client_id: wam.client_id ?? null, service_slug: null, invoice_month: periode, invoice_date: factuurdatum,
     description: omschrijving, amount_excl: excl, vat_pct: btw, amount_incl: incl,
     status: 'te_versturen', created_by: actorId,
     kind: 'wam', source: 'vesting', wam_id: wam.id, contract_bedrag_excl: excl, currency: 'EUR',
+    voorstel_sleutel: `wam:${termijnId}`,
+  }).catch((e: unknown) => {
+    if (/duplicate|unique/i.test(e instanceof Error ? e.message : '')) throw new Error('Voor deze termijn bestaat al een factuur.')
+    throw e
   })
   await admin.from('vesting_wam_termijnen').update({
     status: 'gefactureerd', invoice_id: invoiceId, updated_at: new Date().toISOString(),
@@ -678,6 +684,12 @@ async function deleteMetAkkoord(req: NextRequest) {
       // Een WAM-klant met facturen verdwijnt niet zomaar; de facturen zouden hun herkomst verliezen.
       const { count } = await admin.from(TABEL.termijn).select('id', { count: 'exact', head: true }).eq('wam_id', id).not('invoice_id', 'is', null)
       if ((count ?? 0) > 0) return NextResponse.json({ error: 'Deze WAM-klant heeft al facturen. Zet de status op stopgezet in plaats van te verwijderen.' }, { status: 409 })
+    }
+    // Ooit door alle drie getekend: dan verdwijnt de kaart nooit echt, ze wordt geschrapt en iedereen tekent opnieuw.
+    if (resource === 'contract' || resource === 'wam') {
+      const info = akkoordVan(await laadVestingData(admin), resource, id)
+      if (!info) return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
+      if (info.stand.laatsteVolledig) return NextResponse.json({ error: 'Deze kaart is al door alle drie getekend. Schrap ze in het overzicht van Vesting: dan tekent iedereen opnieuw.' }, { status: 409 })
     }
     const { error } = await admin.from(TABEL[resource]).delete().eq('id', id)
     if (error) throw new Error(error.message)

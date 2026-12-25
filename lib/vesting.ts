@@ -751,7 +751,8 @@ export function berekenWam(rijen: WamRij[], kosten: WamKost[], i: VestingInstell
   const nettoOntvangen = uitgewerkt.reduce((s, r) => s + r.ontvangen, 0)
   const kostenTotaal = kosten.reduce((s, k) => s + n(k.bedrag), 0)
   const nettoMeetellend = Math.max(0, uitgewerkt.reduce((s, r) => s + r.meetellend, 0) - kostenTotaal)
-  const heel = (bedrag: number) => Math.min(i.wam_max_aandeel, Math.floor(bedrag / i.wam_bedrag_per_pct) / 100)
+  // Eerst op de cent: een som van precies 5.000 kan als 4.999,999… uit de optelling komen.
+  const heel = (bedrag: number) => Math.min(i.wam_max_aandeel, Math.floor(Math.round(bedrag * 100) / 100 / i.wam_bedrag_per_pct + 1e-9) / 100)
   const voorlopig = heel(nettoMeetellend)
   const voltooid = uitgewerkt.filter((r) => r.status === 'voltooid').reduce((s, r) => s + r.meetellend, 0)
   const definitief = heel(Math.max(0, voltooid - kostenTotaal))

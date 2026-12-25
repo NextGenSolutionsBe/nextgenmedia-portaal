@@ -5,6 +5,7 @@ import { VENNOTEN_SLEUTEL, leesVennoten, vennootVan } from '@/lib/vesting-akkoor
 import { leesHandtekening } from '@/lib/contracten/tegenhandtekening'
 import { kanBonLezen, leesBonnetje } from '@/lib/vennoot-bon-ai'
 import { isGewoonPad } from '@/lib/veilig-pad'
+import { alleRijen } from '@/lib/alle-rijen'
 import {
   VENNOTEN, controleerExtra, controleerReden, controleerRegels, controleerTerugkerend, controleerUitgave, extraTekst, isFrequentie, openAkkoorden, openAkkoordenTekst,
   regelsTekst, tekenStand, terugkerendTekst, uitgaveTekst, type BonVoorstel,
@@ -85,11 +86,10 @@ function naarTerugkerend(r: Record<string, unknown>): Terugkerend {
   }
 }
 
-/** Lezen zonder te breken: een tabel die nog niet bestaat (vóór de migratie) = leeg. */
-async function leesLijst<T>(q: PromiseLike<{ data: unknown; error: { message: string } | null }>, naar: (r: Record<string, unknown>) => T): Promise<T[]> {
-  const { data, error } = await q
-  if (error) { if (MIST.test(error.message)) return []; throw new Error(error.message) }
-  return ((data ?? []) as Record<string, unknown>[]).map(naar)
+/** Alles lezen (per 1000), zonder te breken: een tabel die nog niet bestaat (vóór de migratie) = leeg. */
+async function leesLijst<T>(maak: Parameters<typeof alleRijen>[0], naar: (r: Record<string, unknown>) => T): Promise<T[]> {
+  try { return (await alleRijen<Record<string, unknown>>(maak)).map(naar) }
+  catch (e) { if (MIST.test(e instanceof Error ? e.message : '')) return []; throw e }
 }
 
 export type VennotenData = {
@@ -112,30 +112,28 @@ export async function laadVennotenData(admin: Admin, userId: string | null): Pro
   const inst = await vennotenInstelling(admin)
   const namen = Object.fromEntries(VENNOTEN.map((k) => [k, inst[k].naam])) as Record<Vennoot, string>
   const ik = vennootVan(userId, inst)
-  const [u, r] = await Promise.all([
-    admin.from('vennoot_uitgaven').select('*').order('datum', { ascending: false }).limit(5000),
+  const [uitgaven, r] = await Promise.all([
+    // null = de tabel bestaat nog niet (vóór de migratie).
+    alleRijen<Record<string, unknown>>((a, b) => admin.from('vennoot_uitgaven').select('*').order('datum', { ascending: false }).order('id').range(a, b))
+      .catch((e: Error) => { if (MIST.test(e.message)) return null; throw e }),
     admin.from('vennoot_regels').select('*').order('versie', { ascending: false }).limit(1).maybeSingle(),
   ])
-  if (u.error && MIST.test(u.error.message)) return { uitgaven: [], akkoorden: [], extras: [], extraAkkoorden: [], terugkerend: [], terugkerendAkkoorden: [], regels: null, handtekeningen: [], namen, ik }
+  if (!uitgaven) return { uitgaven: [], akkoorden: [], extras: [], extraAkkoorden: [], terugkerend: [], terugkerendAkkoorden: [], regels: null, handtekeningen: [], namen, ik }
   const regels = r.data ? naarRegels(r.data as Record<string, unknown>) : null
   let handtekeningen: RegelHandtekening[] = []
   if (regels) {
     const { data } = await admin.from('vennoot_regels_handtekeningen').select('vennoot, naam, getekend_op, inhoud_tekst, handtekening').eq('regels_id', regels.id)
     handtekeningen = (data ?? []) as RegelHandtekening[]
   }
-  let akkoorden: UitgaveAkkoord[] = []
-  {
-    const { data, error } = await admin.from('vennoot_uitgave_akkoorden').select('uitgave_id, vennoot, naam, akkoord_op, inhoud_tekst').order('akkoord_op').limit(20000)
-    if (!error) akkoorden = (data ?? []) as UitgaveAkkoord[]
-  }
   const akkoord = (r: Record<string, unknown>) => ({ vennoot: r.vennoot as Vennoot, naam: tekstOfNull(r.naam), akkoord_op: String(r.akkoord_op), inhoud_tekst: String(r.inhoud_tekst) })
-  const [extras, extraAkkoorden, terugkerend, terugkerendAkkoorden] = await Promise.all([
-    leesLijst(admin.from('vennoot_budget_extra').select('*').order('maand', { ascending: false }).limit(2000), naarExtra),
-    leesLijst(admin.from('vennoot_budget_extra_akkoorden').select('extra_id, vennoot, naam, akkoord_op, inhoud_tekst').order('akkoord_op').limit(20000), (r) => ({ ...akkoord(r), extra_id: String(r.extra_id) })),
-    leesLijst(admin.from('vennoot_terugkerend').select('*').order('start_datum', { ascending: false }).limit(2000), naarTerugkerend),
-    leesLijst(admin.from('vennoot_terugkerend_akkoorden').select('terugkerend_id, vennoot, naam, akkoord_op, inhoud_tekst').order('akkoord_op').limit(20000), (r) => ({ ...akkoord(r), terugkerend_id: String(r.terugkerend_id) })),
+  const [akkoorden, extras, extraAkkoorden, terugkerend, terugkerendAkkoorden] = await Promise.all([
+    leesLijst((a, b) => admin.from('vennoot_uitgave_akkoorden').select('uitgave_id, vennoot, naam, akkoord_op, inhoud_tekst').order('akkoord_op').order('id').range(a, b), (r) => ({ ...akkoord(r), uitgave_id: String(r.uitgave_id) })),
+    leesLijst((a, b) => admin.from('vennoot_budget_extra').select('*').order('maand', { ascending: false }).order('id').range(a, b), naarExtra),
+    leesLijst((a, b) => admin.from('vennoot_budget_extra_akkoorden').select('extra_id, vennoot, naam, akkoord_op, inhoud_tekst').order('akkoord_op').order('id').range(a, b), (r) => ({ ...akkoord(r), extra_id: String(r.extra_id) })),
+    leesLijst((a, b) => admin.from('vennoot_terugkerend').select('*').order('start_datum', { ascending: false }).order('id').range(a, b), naarTerugkerend),
+    leesLijst((a, b) => admin.from('vennoot_terugkerend_akkoorden').select('terugkerend_id, vennoot, naam, akkoord_op, inhoud_tekst').order('akkoord_op').order('id').range(a, b), (r) => ({ ...akkoord(r), terugkerend_id: String(r.terugkerend_id) })),
   ])
-  return { uitgaven: ((u.data ?? []) as Record<string, unknown>[]).map(naarUitgave), akkoorden, extras, extraAkkoorden, terugkerend, terugkerendAkkoorden, regels, handtekeningen, namen, ik }
+  return { uitgaven: uitgaven.map(naarUitgave), akkoorden, extras, extraAkkoorden, terugkerend, terugkerendAkkoorden, regels, handtekeningen, namen, ik }
 }
 
 export type RegelsMetHandtekeningen = RegelsVersie & { handtekeningen: RegelHandtekening[] }

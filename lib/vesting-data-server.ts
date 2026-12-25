@@ -1,5 +1,6 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { alleRijen } from '@/lib/alle-rijen'
 import { directeKostenVoorContracten } from '@/lib/facturen/kosten-data'
 import { berekenVesting, berekenWam, factuurUitRij, leesInstellingen, leadSoortVan, type Contract, type ContractBerekend, type ContractTermijn, type GekoppeldeFactuur, type VestingOverzicht, type WamRij, type WamRijBerekend, type WamTermijn } from '@/lib/vesting'
 import { naarContract, naarKost, naarTermijn, naarWam } from '@/lib/vesting-rijen'
@@ -93,7 +94,8 @@ export async function laadVestingData(admin: Admin = createAdminSupabaseClient()
     admin.from('clients').select('id, company_name, sales_verantwoordelijke, appointment_setter').order('company_name'),
     admin.from('vesting_contract_termijnen').select('*').order('factuurdatum').order('volgnr'),
     admin.from('vesting_kosten').select('*').order('created_at'),
-    admin.from('vesting_handtekeningen').select('id, onderwerp, onderwerp_id, vennoot, naam, getekend_op, inhoud_tekst').order('getekend_op'),
+    // Allemaal of een fout: zonder de nieuwste handtekeningen lijkt een getekende kaart nooit getekend.
+    alleRijen<Record<string, unknown>>((a, b) => admin.from('vesting_handtekeningen').select('id, onderwerp, onderwerp_id, vennoot, naam, getekend_op, inhoud_tekst').order('getekend_op').order('id').range(a, b)),
     admin.from('app_settings').select('key, value').in('key', [NIET_MEETELLEN_SLEUTEL, VENNOTEN_SLEUTEL]),
     admin.from('vesting_certificaten').select('id, nummer, onderwerp_id, inhoud_tekst, volledig_op, mail_status, mail_op, mail_fout').order('volledig_op', { ascending: false }),
     admin.from('vesting_wam').select('*').order('nr'),
@@ -170,7 +172,7 @@ export async function laadVestingData(admin: Admin = createAdminSupabaseClient()
     : []
 
   const lijnen = ((kostLijnen.data ?? []) as Record<string, unknown>[]).map(naarKostLijn)
-  const tekeningen = ((handtekeningen.data ?? []) as Record<string, unknown>[]).map((h) => ({
+  const tekeningen = handtekeningen.map((h) => ({
     id: String(h.id), onderwerp: h.onderwerp as Onderwerp, onderwerp_id: String(h.onderwerp_id), vennoot: h.vennoot as Vennoot,
     naam: (h.naam as string | null) ?? null, getekend_op: String(h.getekend_op), inhoud_tekst: String(h.inhoud_tekst),
   })) as Handtekening[]

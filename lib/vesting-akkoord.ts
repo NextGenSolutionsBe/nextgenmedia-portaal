@@ -43,6 +43,13 @@ export function vennootVan(userId: string | null | undefined, inst: VennotenInst
   return VENNOTEN.find((k) => inst[k].user_ids.includes(userId)) ?? null
 }
 
+/** Tekenden alle drie deze cijfers, en was deze vennoot de laatste? Zo maakt bij tegelijk tekenen precies één van hen het certificaat. */
+export function isLaatsteTekenaar(rijen: { vennoot: string; getekend_op: string }[], vennoot: Vennoot): boolean {
+  if (!VENNOTEN.every((v) => rijen.some((r) => r.vennoot === v))) return false
+  const laatste = [...rijen].sort((a, b) => Date.parse(b.getekend_op) - Date.parse(a.getekend_op) || b.vennoot.localeCompare(a.vennoot))[0]
+  return laatste.vennoot === vennoot
+}
+
 // ── Kosten per contract ─────────────────────────────────────────────────────
 
 export const KOST_SOORTEN = [
