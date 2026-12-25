@@ -12,6 +12,7 @@
 
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { FACTUUR_AFZENDER } from '@/lib/facturen/factuur-document'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { isLeverStatus, nogBezig, recommandFouten, type LeverStatus } from '@/lib/facturen/peppol'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
@@ -83,7 +84,9 @@ export async function laatsteVerzending(admin: Admin, itemIds: string[]): Promis
   const ids = itemIds.filter(Boolean)
   if (ids.length === 0) return null
   const { data, error } = await admin.from('factuur_peppol').select(VELDEN).in('item_id', ids).order('created_at', { ascending: false }).limit(1)
-  if (error || !data?.[0]) return null
+  // Een leesfout is niet "nooit verstuurd": dan zou de factuur nog eens naar Clearfacts gaan.
+  stopBijLeesfout({ error })
+  if (!data?.[0]) return null
   const v = data[0] as PeppolVerzending
   if (v.status === 'verstuurd' && v.levering === 'pending' && v.recommand_id && isGekoppeld()) {
     try {

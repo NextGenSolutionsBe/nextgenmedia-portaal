@@ -4,7 +4,7 @@
  * Draaien: npx tsx --test tests/reeks-verwijderen.test.ts
  */
 import { nepDatabank, type Rij } from './hulp-nepdatabank'
-import { roep as route, type Db } from './hulp-factuurroutes'
+import { metKolommen, roep as route, type Db } from './hulp-factuurroutes'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
@@ -100,4 +100,35 @@ test('kan de app de maanden niet lezen, dan stopt ze de reeks niet en verandert 
   // Anders zou deze maand door een andere datum weer bij Te factureren komen.
   assert.equal((await route(bank, '/planner', 'POST', { body: { id: `rec:${REEKS}:2026-10`, actie: 'verplaats', datum: '2026-11-05' } })).status, 400)
   assert.deepEqual(bank.schrijf, [])
+})
+
+// ── Dit item en de toekomstige herhalingen: ook een latere maand met een eigen factuur ──
+
+const JANUARI = '22222222-2222-4222-8222-222222222222'
+/** Verwijderen vanaf december, terwijl januari al een eigen factuur heeft. `stoor`: welke lezing van welke tabel mislukt. */
+const vanafDecember = async (stoor?: { tabel: string; lezing: number }) => {
+  bank = metKolommen(lopend([{ month: '2027-01', status: 'te_versturen', invoice_id: JANUARI, billing_date: '2027-01-31' }]))
+  bank.tabellen.invoices = [{ id: JANUARI, status: 'te_versturen', invoice_date: '2027-01-31', amount_excl: 145 }]
+  let lezing = 0
+  bank.fout = (t, s) => (t === stoor?.tabel && s === 'select' && ++lezing === stoor.lezing ? 'even niet bereikbaar' : undefined)
+  const r = await route(bank, '/planner', 'POST', { body: { actie: 'verwijder', bereik: 'toekomst', id: `rec:${REEKS}:2026-12` } })
+  return { ...r, facturen: bank.tabellen.invoices.length, einde: bank.tabellen.recurring_invoices[0].end_month }
+}
+
+test('dit item en de toekomstige herhalingen: een latere factuur die nog te factureren is, gaat mee', async () => {
+  const r = await vanafDecember()
+  assert.deepEqual([r.status, r.body, r.facturen, r.einde], [200, { ok: true, waarschuwingen: [], verwijderdeItems: 1 }, 0, '2026-11'])
+})
+
+test('kan de app de latere facturen niet lezen, dan blijven ze staan en zegt ze dat', async () => {
+  // Om de reeks te stoppen leest de app de maanden een eerste keer; de tweede keer zoekt ze de latere facturen.
+  for (const [stoor, zin] of [
+    [{ tabel: 'recurring_invoice_months', lezing: 2 }, /^Nakijken of er latere facturen van deze reeks zijn, lukte niet\./],
+    [{ tabel: 'invoices', lezing: 1 }, /^De factuur van 2027-01 blijft staan: /],
+  ] as const) {
+    const r = await vanafDecember(stoor)
+    assert.deepEqual([r.status, r.body.verwijderdeItems, r.facturen, r.einde], [200, 0, 1, '2026-11'])
+    assert.equal(r.body.waarschuwingen.length, 1, stoor.tabel)
+    assert.match(r.body.waarschuwingen[0], zin)
+  }
 })
