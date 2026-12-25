@@ -116,19 +116,24 @@ async function patchMetAkkoord(req: NextRequest, { params }: { params: { id: str
       }
       update.status = nieuweStatus
     } else if (String(p.status) === 'pending') {
-      if (materieel) {
-        const { count } = await admin.from('purchase_approvals').select('id', { count: 'exact', head: true }).eq('purchase_id', params.id)
-        if ((count ?? 0) > 0) { await admin.from('purchase_approvals').delete().eq('purchase_id', params.id); goedkeuringenVervallen = true }
-      }
       // Onder de drempel gezakt? Dan is er geen goedkeuring meer nodig — de aanvraag wordt bevestigd zoals bij aanmaken.
       if (!needsApproval) { nieuweStatus = 'approved_under_threshold'; bewijsNieuw = true; update.status = nieuweStatus }
     }
     // Concept: velden aanpassen, status blijft concept.
 
-    let { error } = await admin.from('purchases').update(update).eq('id', params.id)
+    // Enkel als de status nog dezelfde is: keurde iemand intussen goed, dan mag de inhoud niet stil veranderen.
+    const bewaar = () => admin.from('purchases').update(update).eq('id', params.id).eq('status', String(p.status)).select('id')
+    let { data: bewaard, error } = await bewaar()
     // Vóór de migratie: zonder de kolom bestel_link.
-    if (error && /bestel_link/i.test(error.message)) { delete update.bestel_link; ({ error } = await admin.from('purchases').update(update).eq('id', params.id)) }
+    if (error && /bestel_link/i.test(error.message)) { delete update.bestel_link; ({ data: bewaard, error } = await bewaar()) }
     if (error) throw new Error(error.message)
+    if (!bewaard?.length) return NextResponse.json({ error: 'De status van deze aanvraag is intussen gewijzigd. Herlaad de pagina en probeer opnieuw.' }, { status: 409 })
+    // Pas na het aanpassen: zo vervalt ook een goedkeuring die er net tussen kwam.
+    if (materieel && String(p.status) === 'pending') {
+      const { data: weg, error: wegFout } = await admin.from('purchase_approvals').delete().eq('purchase_id', params.id).select('id')
+      if (wegFout) throw new Error(wegFout.message)
+      goedkeuringenVervallen = !!weg?.length
+    }
     if (linkGewijzigd && link?.ok) { oud.bestel_link = linkWas; wijzigingen.bestel_link = link.link }
 
     await admin.from('purchase_edits').insert({
