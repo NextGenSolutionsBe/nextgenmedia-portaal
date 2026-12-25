@@ -10,6 +10,7 @@ import { MailProjectFout, mailProjectenLijst, maakKaartUitMail, zetMailProject }
 
 export const dynamic = 'force-dynamic'
 const UUID = /^[0-9a-f-]{36}$/i
+const KLANT_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 /**
  * Nieuwe projecten uit de mail (Command Center).
@@ -51,6 +52,11 @@ export async function POST(req: NextRequest) {
       if (!p) return NextResponse.json({ error: 'Je mag geen projecten toevoegen.' }, { status: 403 })
       const eigen = await nakijken(admin, p, id)
       if (eigen) {
+        // De databank aanvaardt een id ook met hoofdletters of andere streepjes, de controle op bedrijf niet: eerst één schrijfwijze.
+        if (typeof b.client_id === 'string' && b.client_id) {
+          b.client_id = b.client_id.trim().toLowerCase()
+          if (!KLANT_ID.test(b.client_id as string)) return NextResponse.json({ error: 'Die klant bestaat niet.' }, { status: 400 })
+        }
         // De klant uit de mail zelf mag altijd; een andere klant enkel als hij die mag koppelen.
         if (typeof b.client_id === 'string' && b.client_id !== eigen.clientId && !(await magKlantKoppelen(p.userId, b.client_id))) return NextResponse.json({ error: 'Deze klant hoort bij het andere bedrijf. Vraag het aan een zaakvoerder.' }, { status: 403 })
         b.merk = eigen.vast

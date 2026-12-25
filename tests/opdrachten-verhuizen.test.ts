@@ -57,6 +57,13 @@ test('lukt een verhuis niet, dan blijft de kaart staan met haar contract', async
   assert.deepEqual(stand.db.opdrachten.map((o) => o.contract_id), ['c1', null])
 })
 
+test('lukte het verwijderen wel maar kwam er een fout terug, dan blijft het contract op de andere kaart', async () => {
+  stand.db = basis()
+  stand.faal = (modus, tabel) => { if (modus !== 'delete' || tabel !== 'opdrachten') return false; stand.db.opdrachten = stand.db.opdrachten.filter((o) => o.id !== 'weg'); return true }
+  await assert.rejects(() => verwijderKaart(maakAdmin(), 'weg', null))
+  assert.deepEqual(stand.db.opdrachten.map((o) => [o.id, o.contract_id]), [['blijft', 'c1']])
+})
+
 test('kreeg de andere kaart intussen een contract, dan blijft alles staan', async () => {
   stand.db = basis()
   let bezet = false
@@ -75,8 +82,15 @@ test('contract of offerte van Media verhuist nooit naar een kaart van Solutions'
   assert.equal(verwijderPlan(media, [solutions], [], { bedrijf: 'nextgenmedia' }).ok, false)
   assert.equal(verwijderPlan(kaart('a') as KaartKort, [solutions], lopend).ok, false)
   assert.deepEqual(verwijderPlan(kaart('a') as KaartKort, [solutions, kaart('b') as KaartKort], lopend), { ok: true, contractNaar: null, restNaar: 'b' })
-  // Staat een contract van Media verkeerd op een kaart van Solutions, dan mag het naar de kaart van Media.
-  assert.deepEqual(verwijderPlan(kaart('s', { ...metDeal, contract_id: 'c1' }) as KaartKort, [kaart('b') as KaartKort], [], { bedrijf: 'nextgenmedia' }), { ok: true, contractNaar: 'b', restNaar: 'b' })
+  // Een contract zonder duidelijk bedrijf volgt het bedrijf van de kaart.
+  for (const bedrijf of [null, 'algemeen']) {
+    assert.equal(verwijderPlan(media, [solutions], [], { bedrijf }).ok, false)
+    assert.deepEqual(verwijderPlan(media, [solutions, kaart('b') as KaartKort], [], { bedrijf }), { ok: true, contractNaar: 'b', restNaar: 'b' })
+  }
+  // Staat een contract van Media verkeerd op een kaart van Solutions, dan gaat enkel het contract naar de kaart van Media.
+  assert.deepEqual(verwijderPlan(kaart('s', { ...metDeal, contract_id: 'c1' }) as KaartKort, [kaart('b') as KaartKort], [], { bedrijf: 'nextgenmedia' }), { ok: true, contractNaar: 'b', restNaar: null })
+  assert.deepEqual(verwijderPlan(kaart('s', { ...metDeal, contract_id: 'c1' }) as KaartKort, [kaart('b') as KaartKort, kaart('s2', metDeal) as KaartKort], lopend, { bedrijf: 'nextgenmedia' }), { ok: true, contractNaar: 'b', restNaar: 's2' })
+  assert.equal(verwijderPlan(kaart('s', { ...metDeal, contract_id: 'c1' }) as KaartKort, [kaart('b') as KaartKort], lopend, { bedrijf: 'nextgenmedia' }).ok, false)
   stand.db = basis()
   Object.assign(stand.db.opdrachten[1], metDeal)
   assert.equal((await verwijderKaart(maakAdmin(), 'weg', null)).ok, false)

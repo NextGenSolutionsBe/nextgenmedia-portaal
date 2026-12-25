@@ -11,6 +11,8 @@ import { bedrijfVanKaart, kaartPastBijContract } from './opdrachten-kanban'
  * meteen een nieuwe). Die verhuizen dus naar een andere kaart van de klant; is er geen,
  * dan verwijderen we niet en zeggen we waarom.
  * Een andere kaart = van hetzelfde bedrijf: een contract van Media komt nooit op een kaart van Solutions.
+ * Zonder duidelijk bedrijf op het contract telt dat van de kaart. Hangt een contract op een kaart van het
+ * verkeerde bedrijf, dan gaat enkel het contract naar zijn eigen bedrijf; offertes, mails en taken blijven bij dat van de kaart.
  */
 
 export type KaartKort = { id: string; titel: string; client_id: string | null; contract_id: string | null; created_at?: string | null; merk?: string | null; bedrijf?: string | null; diensten?: string[] | null }
@@ -26,7 +28,7 @@ export type VerwijderPlan =
       ok: true
       /** De kaart die het contract overneemt (enkel als de kaart een contract had). */
       contractNaar: string | null
-      /** De kaart die offertes en de mail-opvolging overneemt; null = loskoppelen. */
+      /** De kaart (van hetzelfde bedrijf) die offertes en de mail-opvolging overneemt; null = loskoppelen. */
       restNaar: string | null
     }
 
@@ -36,17 +38,23 @@ export type VerwijderPlan =
  */
 export function verwijderPlan(kaart: KaartKort, andere: KaartKort[], offertes: OfferteKort[], contract: ContractKort | null = null): VerwijderPlan {
   const zelfdeKlant = kaart.client_id ? andere.filter((a) => a.id !== kaart.id && a.client_id === kaart.client_id) : []
+  // Founders of Flanders telt bij Media.
+  const isSolutions = (k: KaartKort) => bedrijfVanKaart(k) === 'nextgensolutions'
+  const zelfdeBedrijf = (a: KaartKort) => isSolutions(a) === isSolutions(kaart)
   let contractNaar: string | null = null
+  let metContract: string | null = null
   if (kaart.contract_id) {
-    const vrij = zelfdeKlant.find((a) => !a.contract_id && kaartPastBijContract(a, contract ?? {}))
+    const gekend = !!contract?.ngs_deal_id || contract?.bedrijf === 'nextgenmedia' || contract?.bedrijf === 'nextgensolutions'
+    const vrij = zelfdeKlant.find((a) => !a.contract_id && (gekend ? kaartPastBijContract(a, contract!) : zelfdeBedrijf(a)))
     if (!vrij) {
       return { ok: false, reden: 'Aan deze kaart hangt een contract, en elk contract heeft een kaart: ze zou meteen terugkomen. Zet de kaart op Verloren of verwijder eerst het contract.' }
     }
     contractNaar = vrij.id
+    metContract = zelfdeBedrijf(vrij) ? vrij.id : null
   }
   const lopend = offertes.filter((o) => LOPENDE_OFFERTE.has(String(o.status ?? '')))
   // Enkel meeverhuizen als het contract of een lopende offerte verhuist (= zelfde project).
-  const restNaar = contractNaar ?? (lopend.length ? zelfdeKlant.find((a) => bedrijfVanKaart(a) === bedrijfVanKaart(kaart))?.id ?? null : null)
+  const restNaar = metContract ?? (contractNaar || lopend.length ? zelfdeKlant.find(zelfdeBedrijf)?.id ?? null : null)
   if (lopend.length && !restNaar) {
     const naam = lopend[0].titel ? ` "${lopend[0].titel}"` : ''
     return { ok: false, reden: `Aan deze kaart hangt de offerte${naam}, en elke lopende offerte heeft een kaart: ze zou meteen terugkomen. Zet de kaart op Verloren of verwijder eerst de offerte.` }

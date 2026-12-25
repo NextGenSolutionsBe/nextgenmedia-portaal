@@ -4,6 +4,7 @@ import Module from 'node:module'
 
 export type Rij = Record<string, unknown>
 export type Db = Record<string, Rij[]>
+const UUID = /^[0-9a-f-]{36}$/i
 type Faal = (modus: string, tabel: string, waarden: Rij) => boolean
 
 export const stand: { db: Db; ik: string; staffLeesbaar: boolean; faal: Faal } = { db: {}, ik: 'jonathan', staffLeesbaar: true, faal: () => false }
@@ -18,7 +19,8 @@ export function maakAdmin() {
       let van = 0, tot = Infinity
       const q = {
         select() { return q },
-        eq(k: string, v: unknown) { filters.push((r) => r[k] === v); return q },
+        // Zoals Postgres: een id met hoofdletters is hetzelfde id.
+        eq(k: string, v: unknown) { filters.push((r) => r[k] === v || (UUID.test(String(v)) && String(r[k]) === String(v).toLowerCase())); return q },
         neq(k: string, v: unknown) { filters.push((r) => r[k] !== v); return q },
         is(k: string, v: unknown) { filters.push((r) => (r[k] ?? null) === v); return q },
         in(k: string, vs: unknown[]) { filters.push((r) => vs.includes(r[k])); return q },

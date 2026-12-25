@@ -591,8 +591,10 @@ export async function POST(req: NextRequest) {
     if (b.client_id) {
       const { data: k } = await admin.from('clients').select('id').eq('id', String(b.client_id)).maybeSingle()
       if (!k) return NextResponse.json({ error: 'Die klant bestaat niet.' }, { status: 400 })
-      if (vastBij && !(await magKlantKoppelen(actor.id, String(b.client_id)))) return NextResponse.json({ error: ANDER_BEDRIJF }, { status: 403 })
-      clientId = String(b.client_id)
+      // Verder met het id zoals de databank het kent: die aanvaardt ook hoofdletters, de controle op bedrijf niet.
+      const gekend = (k as { id: string }).id
+      if (vastBij && !(await magKlantKoppelen(actor.id, gekend))) return NextResponse.json({ error: ANDER_BEDRIJF }, { status: 403 })
+      clientId = gekend
     }
 
     const status = geldigeStatus(b.status) ?? 'open'
@@ -697,8 +699,9 @@ export async function PATCH(req: NextRequest) {
       if (b.client_id) {
         const { data: k } = await admin.from('clients').select('id').eq('id', String(b.client_id)).maybeSingle()
         if (!k) return NextResponse.json({ error: 'Die klant bestaat niet.' }, { status: 400 })
-        if (vastBij && String(b.client_id) !== oudeKaart?.client_id && !(await magKlantKoppelen(actor.id, String(b.client_id)))) return NextResponse.json({ error: ANDER_BEDRIJF }, { status: 403 })
-        patch.client_id = String(b.client_id)
+        const gekend = (k as { id: string }).id
+        if (vastBij && gekend !== oudeKaart?.client_id && !(await magKlantKoppelen(actor.id, gekend))) return NextResponse.json({ error: ANDER_BEDRIJF }, { status: 403 })
+        patch.client_id = gekend
         patch.klant_vrij = null
       } else {
         patch.client_id = null

@@ -220,7 +220,7 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
   }, [zetStatus])
 
   const verwijder = async (o: KaartOpdracht) => {
-    if (!confirm(`Kaart "${o.titel}" verwijderen?\n\nDe notities van de kaart en de bestanden en links van het voorstel gaan mee weg. Taken in de agenda, mails, meetings, offertes en contracten blijven bestaan.\nGaat het project gewoon niet door? Zet de kaart dan op Verloren, zo blijft ze terugvindbaar.`)) return
+    if (!confirm(`Kaart "${o.titel}" verwijderen?\n\nDe notities van de kaart gaan mee weg. Bestanden en links van het voorstel en wie ons aanraadde ook, tenzij ze met het contract of de offerte mee verhuizen naar een andere kaart van deze klant. Taken in de agenda, mails, meetings, offertes en contracten blijven bestaan.\nGaat het project gewoon niet door? Zet de kaart dan op Verloren, zo blijft ze terugvindbaar.`)) return
     try {
       const res = await fetch(`/api/admin/opdrachten?id=${o.id}`, { method: 'DELETE' })
       const j = await res.json().catch(() => ({})); if (!res.ok) throw new Error(j.error || 'Verwijderen mislukt')

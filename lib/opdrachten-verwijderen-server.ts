@@ -37,9 +37,13 @@ export async function verwijderKaart(admin: Admin, id: string, auteur: Auteur | 
   // Het contract hangt aan hoogstens één kaart. Lukt een latere stap niet, dan komt het terug op deze kaart.
   const contractTerug = async () => {
     if (!plan.contractNaar || !kaart.contract_id) return
-    await admin.from('opdrachten').update({ contract_id: null }).eq('id', plan.contractNaar).eq('contract_id', kaart.contract_id)
+    // Een time-out kan een geslaagde verwijdering zijn: is deze kaart weg, dan blijft het contract op de andere.
+    const { data: er, error: leesFout } = await admin.from('opdrachten').select('id').eq('id', id).maybeSingle()
+    if (!leesFout && !er) return
+    // Niet te lezen: niets losmaken van de andere kaart. Hangt het contract daar, dan weigert de databank de stap hieronder.
+    if (!leesFout) await admin.from('opdrachten').update({ contract_id: null }).eq('id', plan.contractNaar).eq('contract_id', kaart.contract_id)
     const { error } = await admin.from('opdrachten').update({ contract_id: kaart.contract_id }).eq('id', id)
-    if (error) console.error(`[opdrachten] verwijderen: contract ${kaart.contract_id} hangt aan geen kaart meer:`, error.message)
+    if (error) console.error(`[opdrachten] verwijderen: contract ${kaart.contract_id} kwam niet terug op kaart ${id}:`, error.message)
   }
   try {
     // Het contract eerst naar de andere kaart.
@@ -67,10 +71,12 @@ export async function verwijderKaart(admin: Admin, id: string, auteur: Auteur | 
     throw e
   }
 
-  const naar = plan.restNaar ? lijst.find((a) => a.id === plan.restNaar) ?? null : null
-  if (naar) {
-    await voegNotitieToe(admin, naar.id, `De kaart "${kaart.titel}" werd verwijderd${plan.contractNaar ? '; het contract en wat eraan hing staan nu op deze kaart' : '; de offerte en de mails ervan staan nu op deze kaart'}.`, 'systeem', auteur).catch(() => null)
-  }
+  const naarId = plan.restNaar ?? plan.contractNaar
+  const naar = naarId ? lijst.find((a) => a.id === naarId) ?? null : null
+  const meld = (kaartId: string, wat: string) => voegNotitieToe(admin, kaartId, `De kaart "${kaart.titel}" werd verwijderd; ${wat} op deze kaart.`, 'systeem', auteur).catch(() => null)
+  const samen = plan.contractNaar === plan.restNaar
+  if (plan.contractNaar) await meld(plan.contractNaar, samen ? 'het contract en wat eraan hing staan nu' : 'het contract staat nu')
+  if (plan.restNaar && !samen) await meld(plan.restNaar, plan.contractNaar ? 'wat er verder aan hing staat nu' : 'de offerte en de mails ervan staan nu')
   return { ok: true, naar: naar ? { id: naar.id, titel: naar.titel } : null }
 }
 

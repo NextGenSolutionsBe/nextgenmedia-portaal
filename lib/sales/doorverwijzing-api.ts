@@ -4,7 +4,7 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
-import { magKaartZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { magKaartZien, magKlantZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { DoorverwijzingFout, leesDoorverwijzing, waarbijVan, zetDoorverwijzing, type Waarbij } from './doorverwijzing-server'
 
 /** Vast aan één bedrijf: enkel een kaart (of deal) van dat bedrijf. */
@@ -39,8 +39,11 @@ export async function doorverwijzingPOST(req: NextRequest) {
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
     const w = waarbijVan(b)
     if (!(await magErbij(user.id, w))) return GEEN_TOEGANG()
-    const ident = await leesAdminIdentiteit().catch(() => null)
     const admin = createAdminSupabaseClient()
+    // Ook wie ons aanraadde: enkel een klant die hij mag zien, of die er al stond. Het antwoord geeft de naam van die klant.
+    const wie = typeof b.door_client_id === 'string' && b.door_client_id ? b.door_client_id : null
+    if (wie && !(await magKlantZien(user.id, wie)) && (await leesDoorverwijzing(admin, w))?.door_client_id !== wie) throw new DoorverwijzingFout('Klant niet gevonden.', 404)
+    const ident = await leesAdminIdentiteit().catch(() => null)
     await zetDoorverwijzing(admin, w, b, ident?.naam ?? user.email ?? null)
     await logAudit({ action: 'doorverwijzing.zet', entityType: 'opdracht_id' in w ? 'opdracht' : 'ngs_deal', entityId: 'opdracht_id' in w ? w.opdracht_id : w.ngs_deal_id, summary: 'Wie ons aanraadde', actorUserId: user.id, actorEmail: user.email ?? null }).catch(() => null)
     return NextResponse.json({ doorverwijzing: await leesDoorverwijzing(admin, w) })

@@ -107,6 +107,24 @@ test('een nieuwe kaart: niet voor een klant van het andere bedrijf, wel voor een
   assert.equal((await maak(ANDER)).status, 409)
 })
 
+test('een klant-id met hoofdletters gaat niet voorbij de controle', async () => {
+  const [klein, groot] = ['abcdef00-0000-4000-8000-00000000000a', 'ABCDEF00-0000-4000-8000-00000000000A']
+  stand.db.clients.push({ id: klein, company_name: 'Letters', ngs_diensten: [], created_by: null })
+  stand.db.offertes.push({ id: 'o', client_id: klein, bedrijf: M })
+  assert.equal((await pipeline.POST(post(P, { titel: 'Test', client_id: groot, verantwoordelijke: 'Marco' }))).status, 403)
+  assert.equal((await pipeline.PATCH(post(P, { id: K_EIGEN, client_id: groot }, 'PATCH'))).status, 403)
+  const ja = (client_id: string) => mail.POST(post(`${P}/mail-projecten`, { actie: 'ja', id: M_EIGEN, titel: 'X', client_id, verantwoordelijke: 'Marco' }))
+  assert.equal((await ja(groot)).status, 403)
+  // Andere streepjes: voor Postgres hetzelfde id.
+  assert.equal((await ja('abcdef00-0000-4000-80000000-0000000a')).status, 400)
+  assert.equal(stand.db.ngs_deals.length, 0)
+  assert.equal(stand.db.opdrachten.length, 3)
+  // Wie mag, bewaart het id zoals de databank het kent.
+  stand.ik = 'baas'
+  assert.equal((await pipeline.PATCH(post(P, { id: K_EIGEN, client_id: groot }, 'PATCH'))).status, 200)
+  assert.equal(vind(K_EIGEN).client_id, klein)
+})
+
 test('een bestand van het voorstel: enkel van een kaart die hij mag zien', async () => {
   assert.equal((await voorstel.GET(get(`${P}/voorstel?bijlage=${B_EIGEN}`))).status, 307)
   assert.equal((await voorstel.GET(get(`${P}/voorstel?bijlage=${B_ANDER}`))).status, 403)
@@ -142,6 +160,18 @@ test('wie ons aanraadde: enkel bij een kaart of deal van zijn bedrijf', async ()
   assert.equal((await lees(`ngs_deal_id=${id(71)}`)).status, 200)
   stand.db.staff_members[0].bedrijven = [M]
   assert.equal((await lees(`ngs_deal_id=${id(71)}`)).status, 403)
+})
+
+test('wie ons aanraadde: enkel een klant die hij mag zien, of die er al stond', async () => {
+  const zet = (door_client_id: string) => aanraders.POST(post(`${P}/doorverwijzing`, { opdracht_id: K_EIGEN, door_client_id }))
+  assert.equal((await zet(ANDER)).status, 404)
+  assert.equal(stand.db.doorverwijzingen.length, 0)
+  assert.equal((await zet(BEIDE)).status, 200)
+  stand.db.doorverwijzingen[0].door_client_id = ANDER
+  assert.equal((await zet(ANDER)).status, 200)
+  stand.db.doorverwijzingen = []
+  stand.ik = 'baas'
+  assert.equal((await zet(ANDER)).status, 200)
 })
 
 test('regels: een contract met een deal hoort bij Solutions; zonder bedrijf enkel wat hij zelf maakte', () => {
