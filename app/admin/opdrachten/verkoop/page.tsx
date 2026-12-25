@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation'
 import { ChevronLeft } from 'lucide-react'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
+import { vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { laadVerkoopcijfers } from '@/lib/sales/verkoopcijfers-server'
 import type { Stap } from '@/lib/sales/verkoopcijfers'
 
@@ -22,7 +23,11 @@ function periodeVan(soort: string | undefined, vandaag: string): { van: string; 
 
 /** Verkoopcijfers (verbeterplan fase 6): trechter per bedrijf, bronnen, verlies, ABM-activiteit en salesuren. */
 export default async function VerkoopPagina({ searchParams }: { searchParams: { periode?: string } }) {
-  if (!(await magIk('opdrachten', 'bekijken'))) redirect('/admin')
+  const ik = await magIk('opdrachten', 'bekijken')
+  if (!ik) redirect('/admin')
+  // Vast aan één bedrijf: enkel de cijfers van dat bedrijf, niet de blokken waarin beide door elkaar staan.
+  const vast = await vastVoor(ik.userId)
+  const toon = (bedrijf: 'nextgenmedia' | 'nextgensolutions') => !vast || vast === bedrijf
   const p = periodeVan(searchParams.periode, vandaagBE())
   const c = await laadVerkoopcijfers(createAdminSupabaseClient(), p.van, p.tot)
   const chip = (k: string, l: string) => <Link key={k} href={`/admin/opdrachten/verkoop?periode=${k}`} className={`text-xs px-3 py-1.5 rounded-full ${p.soort === k ? 'bg-white shadow-sm font-semibold text-gray-900' : 'text-gray-600'}`}>{l}</Link>
@@ -33,22 +38,22 @@ export default async function VerkoopPagina({ searchParams }: { searchParams: { 
       <div className="inline-flex rounded-full p-1 bg-gray-100">{chip('maand', 'Maand')}{chip('kwartaal', 'Kwartaal')}{chip('jaar', 'Dit jaar')}{chip('vorig', 'Vorig jaar')}</div>
 
       <div className="grid lg:grid-cols-2 gap-4">
-        <Trechter titel="NextGenMedia (Projecten)" stappen={c.media.stappen} sub={`${c.media.open} lopen nog · ${c.media.verloren} verloren`} />
-        <Trechter titel="NextGenSolutions (pipeline)" stappen={c.solutions.stappen} sub={`${c.solutions.open} lopen nog · ${c.solutions.verloren} verloren${c.solutionsKaarten ? ` · ${c.solutionsKaarten} Solutions-kaarten op Projecten niet meegeteld` : ''}`} />
+        {toon('nextgenmedia') && <Trechter titel="NextGenMedia (Projecten)" stappen={c.media.stappen} sub={`${c.media.open} lopen nog · ${c.media.verloren} verloren`} />}
+        {toon('nextgensolutions') && <Trechter titel="NextGenSolutions (pipeline)" stappen={c.solutions.stappen} sub={`${c.solutions.open} lopen nog · ${c.solutions.verloren} verloren${c.solutionsKaarten ? ` · ${c.solutionsKaarten} Solutions-kaarten op Projecten niet meegeteld` : ''}`} />}
       </div>
       <p className="text-[11px] text-gray-500 -mt-2">Een verloren kaart telt tot de offerte of het contract als die er waren; verder kennen we de weg niet.</p>
 
       <div className="grid lg:grid-cols-2 gap-4">
-        <section className="card-base space-y-2">
+        {!vast && <section className="card-base space-y-2">
           <h2 className="font-semibold text-sm">Per bron</h2>
           {!c.bronnen.length ? <p className="text-sm text-gray-500">Niets in deze periode.</p> : (
             <table className="w-full text-sm"><thead><tr className="text-left text-[11px] text-gray-500"><th className="py-1 font-medium">Bron</th><th className="font-medium">Totaal</th><th className="font-medium">Gewonnen</th><th className="font-medium">Verloren</th></tr></thead>
               <tbody className="divide-y divide-gray-50">{c.bronnen.map((b) => <tr key={b.bron}><td className="py-1">{b.bron}</td><td>{b.totaal}</td><td>{b.gewonnen}</td><td>{b.verloren}</td></tr>)}</tbody></table>
           )}
-        </section>
+        </section>}
         <section className="card-base space-y-3">
           <h2 className="font-semibold text-sm">Waarom verloren</h2>
-          {([['NextGenMedia', c.verlies.media], ['NextGenSolutions', c.verlies.solutions]] as const).map(([l, lijst]) => (
+          {([['nextgenmedia', 'NextGenMedia', c.verlies.media], ['nextgensolutions', 'NextGenSolutions', c.verlies.solutions]] as const).filter(([k]) => toon(k)).map(([, l, lijst]) => (
             <div key={l}><div className="text-[11px] text-gray-500 mb-1">{l}</div>
               {!lijst.length ? <p className="text-xs text-gray-400">Niets verloren.</p> : <ul className="text-sm space-y-0.5">{lijst.map((r) => <li key={r.reden} className="flex justify-between"><span>{r.reden}</span><span className="text-gray-500">{r.aantal}</span></li>)}</ul>}
             </div>
@@ -56,7 +61,7 @@ export default async function VerkoopPagina({ searchParams }: { searchParams: { 
         </section>
       </div>
 
-      <div className="grid lg:grid-cols-2 gap-4">
+      {!vast && <div className="grid lg:grid-cols-2 gap-4">
         <section className="card-base space-y-2">
           <h2 className="font-semibold text-sm">Salesactiviteit (Account-based marketing)</h2>
           {!c.activiteit.length ? <p className="text-sm text-gray-500">Nog geen gesprekken genoteerd bij Account-based marketing in deze periode.</p> : (
@@ -74,7 +79,7 @@ export default async function VerkoopPagina({ searchParams }: { searchParams: { 
           {c.uren.perPersoon.length > 0 ? <ul className="text-xs text-gray-600">{c.uren.perPersoon.map((x) => <li key={x.naam} className="flex justify-between"><span>{x.naam}</span><span>{String(x.uren).replace('.', ',')} u gepland</span></li>)}</ul>
             : <p className="text-xs text-gray-500">Nog geen vaste blokken Sales in de agenda (Agenda → Vast blok → Sales).</p>}
         </section>
-      </div>
+      </div>}
     </div>
   )
 }

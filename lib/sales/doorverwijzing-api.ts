@@ -4,7 +4,12 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
-import { DoorverwijzingFout, leesDoorverwijzing, waarbijVan, zetDoorverwijzing } from './doorverwijzing-server'
+import { magKaartZien, magKlantZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { DoorverwijzingFout, leesDoorverwijzing, waarbijVan, zetDoorverwijzing, type Waarbij } from './doorverwijzing-server'
+
+/** Vast aan één bedrijf: enkel een kaart (of deal) van dat bedrijf. */
+const magErbij = async (userId: string, w: Waarbij) => ('opdracht_id' in w ? magKaartZien(userId, w.opdracht_id) : (await vastVoor(userId)) !== 'nextgenmedia')
+const GEEN_TOEGANG = () => NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
 
 /**
  * Wie ons aanraadde (werking versie 3, fase 5). Gedeeld door
@@ -19,6 +24,7 @@ export async function doorverwijzingGET(req: NextRequest) {
   try {
     const sp = req.nextUrl.searchParams
     const w = waarbijVan({ opdracht_id: sp.get('opdracht_id'), ngs_deal_id: sp.get('ngs_deal_id') })
+    if (!(await magErbij(user.id, w))) return GEEN_TOEGANG()
     return NextResponse.json({ doorverwijzing: await leesDoorverwijzing(createAdminSupabaseClient(), w) }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (e) {
     if (e instanceof DoorverwijzingFout) return NextResponse.json({ error: e.message }, { status: e.status })
@@ -32,8 +38,12 @@ export async function doorverwijzingPOST(req: NextRequest) {
   try {
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
     const w = waarbijVan(b)
-    const ident = await leesAdminIdentiteit().catch(() => null)
+    if (!(await magErbij(user.id, w))) return GEEN_TOEGANG()
     const admin = createAdminSupabaseClient()
+    // Ook wie ons aanraadde: enkel een klant die hij mag zien, of die er al stond. Het antwoord geeft de naam van die klant.
+    const wie = typeof b.door_client_id === 'string' && b.door_client_id ? b.door_client_id : null
+    if (wie && !(await magKlantZien(user.id, wie)) && (await leesDoorverwijzing(admin, w))?.door_client_id !== wie) throw new DoorverwijzingFout('Klant niet gevonden.', 404)
+    const ident = await leesAdminIdentiteit().catch(() => null)
     await zetDoorverwijzing(admin, w, b, ident?.naam ?? user.email ?? null)
     await logAudit({ action: 'doorverwijzing.zet', entityType: 'opdracht_id' in w ? 'opdracht' : 'ngs_deal', entityId: 'opdracht_id' in w ? w.opdracht_id : w.ngs_deal_id, summary: 'Wie ons aanraadde', actorUserId: user.id, actorEmail: user.email ?? null }).catch(() => null)
     return NextResponse.json({ doorverwijzing: await leesDoorverwijzing(admin, w) })
