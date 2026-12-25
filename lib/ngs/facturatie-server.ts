@@ -4,7 +4,7 @@ import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { inclFromExcl } from '@/lib/invoices'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
-import { verrekening, vervaldag, auditRegels, workflowRegels, totaalVan, type FactuurRegel } from './facturatie'
+import { verrekening, vervaldag, auditRegels, workflowRegels, opFactuur, totaalVan, type FactuurRegel } from './facturatie'
 
 /**
  * Facturen van NextGenSolutions (nieuwe werking fase 5). Ze komen bij Te
@@ -49,9 +49,9 @@ async function zetFactuur(admin: Admin, o: { clientId: string; sleutel: string; 
     return String((data as { id: string } | null)?.id ?? '')
   }
   try {
-    await admin.from('invoice_lines').insert(o.regels.map((r, i) => ({
+    await admin.from('invoice_lines').insert(opFactuur(o.regels).map((r, i) => ({
       invoice_id: id, volgnr: i + 1, artikel: r.artikel, omschrijving: r.omschrijving, aantal: 1, eenheid: 'forfait',
-      prijs_excl: r.prijs, btw_pct: btw, korting_pct: 0, is_extra: false, classificatie: 'dienst', bedrijf: SOLUTIONS,
+      prijs_excl: r.prijs, btw_pct: btw, korting_pct: 0, korting_eur: r.korting, is_extra: false, classificatie: 'dienst', bedrijf: SOLUTIONS,
     })))
   } catch { /* het bedrag staat ook op de factuur */ }
   try { await admin.from('invoice_wijzigingen').insert({ invoice_id: id, actie: 'aangemaakt', veld: 'bron', oud: null, nieuw: o.note, actor_email: o.door }) } catch { /* */ }

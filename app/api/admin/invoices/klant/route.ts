@@ -4,6 +4,7 @@ import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { normalizeBtw, validateBtw } from '@/lib/btw'
+import { magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import type { KlantInfo } from '@/lib/facturatie/item-model'
 
 export const dynamic = 'force-dynamic'
@@ -15,10 +16,13 @@ export const dynamic = 'force-dynamic'
  *  GET ?btw=       → bestaat er al een klant met dit btw-nummer?
  *  POST            → nieuwe klant (enkel naam + btw-nummer verplicht)
  *  PATCH { id, … } → facturatiegegevens aanvullen (naam, contact, e-mail, telefoon, btw, adres)
+ * Wie aan één bedrijf vastzit, ziet en wijzigt enkel de klanten van dat bedrijf. Een dubbel
+ * btw-nummer blijft tegengehouden, maar zonder de naam van een klant die hij niet mag zien.
  */
 
 const UUID = /^[0-9a-f-]{36}$/i
 const KOLOMMEN = 'id, company_name, contact_name, email, facturatie_email, telefoon, btw_nummer, adres_straat, adres_postcode, adres_gemeente, adres_land'
+const ANDERE_KLANT = 'Er bestaat al een klant met dit btw-nummer. Vraag het na bij een zaakvoerder.'
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const tekst = (v: unknown, max: number): string | null => { const t = String(v ?? '').trim(); return t ? t.slice(0, max) : null }
 
@@ -53,15 +57,19 @@ function optioneel(b: Record<string, unknown>): { velden: Record<string, unknown
 
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
     const sp = req.nextUrl.searchParams
     const btw = sp.get('btw')
-    if (btw !== null) return NextResponse.json({ bestaand: await zoekOpBtw(admin, btw, sp.get('behalve') ?? undefined) })
+    if (btw !== null) {
+      const bestaand = await zoekOpBtw(admin, btw, sp.get('behalve') ?? undefined)
+      return NextResponse.json({ bestaand: bestaand && (await magKlantZien(actor.id, bestaand.id)) ? bestaand : null })
+    }
     const id = sp.get('id') ?? ''
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldige klant' }, { status: 400 })
-    const { data } = await admin.from('clients').select(KOLOMMEN).eq('id', id).maybeSingle()
-    if (!data) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
+    const [{ data }, mag] = await Promise.all([admin.from('clients').select(KOLOMMEN).eq('id', id).maybeSingle(), magKlantZien(actor.id, id)])
+    if (!data || !mag) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
     return NextResponse.json({ klant: naarInfo(data as Rij) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
@@ -80,6 +88,7 @@ export async function POST(req: NextRequest) {
     if (!btw.ok) return NextResponse.json({ error: btw.error ?? 'Ongeldig btw-nummer.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     const bestaand = await zoekOpBtw(admin, btw.value)
+    if (bestaand && !(await magKlantZien(actor.id, bestaand.id))) return NextResponse.json({ error: ANDERE_KLANT }, { status: 409 })
     if (bestaand) return NextResponse.json({ error: `Er bestaat al een klant met dit btw-nummer: ${bestaand.naam}.`, bestaand }, { status: 409 })
     const o = optioneel(b)
     if (o.fout) return NextResponse.json({ error: o.fout }, { status: 400 })
@@ -102,8 +111,8 @@ export async function PATCH(req: NextRequest) {
     const id = String(b.id ?? '')
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldige klant' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: oud } = await admin.from('clients').select(KOLOMMEN).eq('id', id).maybeSingle()
-    if (!oud) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
+    const [{ data: oud }, mag] = await Promise.all([admin.from('clients').select(KOLOMMEN).eq('id', id).maybeSingle(), magKlantZien(actor.id, id)])
+    if (!oud || !mag) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
     const o = optioneel(b)
     if (o.fout) return NextResponse.json({ error: o.fout }, { status: 400 })
     const patch: Record<string, unknown> = { ...o.velden }
@@ -117,6 +126,7 @@ export async function PATCH(req: NextRequest) {
       if (!btw.ok) return NextResponse.json({ error: btw.error ?? 'Ongeldig btw-nummer.' }, { status: 400 })
       if (btw.value) {
         const dubbel = await zoekOpBtw(admin, btw.value, id)
+        if (dubbel && !(await magKlantZien(actor.id, dubbel.id))) return NextResponse.json({ error: ANDERE_KLANT }, { status: 409 })
         if (dubbel) return NextResponse.json({ error: `Dit btw-nummer hoort al bij ${dubbel.naam}.`, bestaand: dubbel }, { status: 409 })
       }
       patch.btw_nummer = btw.value || null

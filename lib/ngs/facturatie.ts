@@ -44,4 +44,16 @@ export function workflowRegels(naam: string, oplossing: string | null, prijs: nu
   return r
 }
 
+/**
+ * De regels zoals ze op de factuur komen. Een factuurregel kan geen negatieve
+ * prijs hebben (die valt weg in elk totaal), dus de verrekening van de audit
+ * staat als korting op de eerste regel, met een zin in de omschrijving.
+ */
+export function opFactuur(regels: FactuurRegel[]): { artikel: string; omschrijving: string; prijs: number; korting: number }[] {
+  const korting = rond(-regels.filter((r) => r.prijs < 0).reduce((s, r) => s + r.prijs, 0))
+  return regels.filter((r) => r.prijs >= 0).map((r, i) => (i === 0 && korting > 0
+    ? { ...r, omschrijving: `${r.omschrijving.replace(/([^.!?])$/, '$1.')} Verrekening audit: het bedrag van de audit is verrekend met deze workflow.`, korting }
+    : { ...r, korting: 0 }))
+}
+
 export const totaalVan = (r: FactuurRegel[]) => rond(r.reduce((s, x) => s + x.prijs, 0))

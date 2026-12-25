@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { Copy, Check, AlertTriangle, Info, StickyNote, Paperclip, Receipt } from 'lucide-react'
 import { formatEuro } from '@/lib/utils'
 import { berekenRegel, berekenTotalen, eenheidTekst } from '@/lib/facturen/regels'
-import { adresRegels, kopieerTekst, prestatieTekst, regelKopie, FACTUUR_TYPES, type ItemDetail } from '@/lib/facturatie/item-model'
+import { adresRegels, kopieerTekst, prestatieTekst, prijsTekst, regelKopie, FACTUUR_TYPES, type ItemDetail } from '@/lib/facturatie/item-model'
 import type { PlannerStatus } from '@/lib/facturatie/planner-model'
 
 /**
@@ -128,7 +128,7 @@ export function ItemInhoud({ data, metBijlagen = true }: { data: ItemData; metBi
                   <KopieerKnop klein tekst={r.omschrijving || r.artikel} label="Omschrijving" melding="Omschrijving gekopieerd." />
                 </div>
                 <div className="mt-1.5 text-xs text-gray-600 tabular-nums flex flex-wrap gap-x-3 gap-y-0.5">
-                  <span>{r.aantal.toLocaleString('nl-BE')} {eenheidTekst(r.eenheid, r.aantal)} × {formatEuro(r.prijs_excl)}</span>
+                  <span>{r.aantal.toLocaleString('nl-BE')} {eenheidTekst(r.eenheid, r.aantal)} × {prijsTekst(r.prijs_excl)}</span>
                   {(r.korting_pct > 0 || (r.korting_eur ?? 0) > 0) && <span>korting {r.korting_pct > 0 ? `${r.korting_pct}%` : formatEuro(r.korting_eur ?? 0)}</span>}
                   <span>btw {r.btw_pct.toLocaleString('nl-BE')}%</span>
                   <span className="ml-auto font-semibold text-gray-900">{formatEuro(b.excl)} excl. · {formatEuro(b.incl)} incl.</span>

@@ -52,6 +52,9 @@ export type ItemDetail = {
 }
 
 const eur = (n: number) => `€${n.toLocaleString('nl-BE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+/** Eenheidsprijs op het scherm: zoals formatEuro, maar een kilometertarief toont tot vier decimalen (€ 0,4415). */
+export const prijsTekst = (n: number) => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR', minimumFractionDigits: 0, maximumFractionDigits: 4 }).format(n)
+const prijs = (n: number) => `€${n.toLocaleString('nl-BE', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`
 const getal = (n: number) => n.toLocaleString('nl-BE', { maximumFractionDigits: 4 })
 const datumNl = (d: string | null | undefined) => (d && /^\d{4}-\d{2}-\d{2}/.test(d) ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : '')
 
@@ -73,7 +76,7 @@ export function regelKopie(r: FactuurRegel): string {
   const korting = [r.korting_pct ? `−${getal(r.korting_pct)}%` : '', r.korting_eur ? `−${eur(r.korting_eur)}` : ''].filter(Boolean).join(' ')
   const lijnen = [r.artikel || r.omschrijving]
   if (r.omschrijving && r.omschrijving !== r.artikel) lijnen.push(r.omschrijving)
-  lijnen.push(`${getal(r.aantal)} ${eenheidTekst(r.eenheid, r.aantal)} × ${eur(r.prijs_excl)} excl. btw${korting ? ` (korting ${korting})` : ''} = ${eur(b.excl)} excl. btw · btw ${getal(r.btw_pct)}%`)
+  lijnen.push(`${getal(r.aantal)} ${eenheidTekst(r.eenheid, r.aantal)} × ${prijs(r.prijs_excl)} excl. btw${korting ? ` (korting ${korting})` : ''} = ${eur(b.excl)} excl. btw · btw ${getal(r.btw_pct)}%`)
   return lijnen.join('\n')
 }
 

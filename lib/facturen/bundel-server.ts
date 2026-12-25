@@ -98,6 +98,22 @@ async function zorgVoorRegel(admin: Admin, f: Rij) {
   if (error) throw new Error(error.message)
 }
 
+/**
+ * Na het samenvoegen of terug apart zetten: klopt het bedrag van de factuur nog met
+ * haar regels? Paste iemand net een regel aan, dan was het totaal op de oude regel gerekend.
+ */
+async function bedragVolgtRegels(admin: Admin, id: string, vatPct: Rij['vat_pct'], gerekend: ReturnType<typeof bundelTotalen>): Promise<ReturnType<typeof bundelTotalen>> {
+  const { data, error } = await admin.from('invoice_lines').select('*').eq('invoice_id', id).order('volgnr')
+  if (error || !data?.length) return gerekend
+  const nu = bundelTotalen(regelsUitRijen(data as Record<string, unknown>[], Number(vatPct) || DEFAULT_VAT))
+  if (nu.excl === gerekend.excl && nu.incl === gerekend.incl) return gerekend
+  const { error: fout } = await admin.from('invoices')
+    .update({ amount_excl: nu.excl, amount_incl: nu.incl, contract_bedrag_excl: nu.contract, ...(nu.vat !== null ? { vat_pct: nu.vat } : {}), updated_at: new Date().toISOString() })
+    .eq('id', id).not('status', 'in', '("verstuurd","gefactureerd","betaald")')
+  if (fout) { console.error('[bundel] bedrag bijwerken', id, fout.message); return gerekend }
+  return nu
+}
+
 export async function bundel(admin: Admin, o: { hoofd: string; andere: string[]; titel: string | null; door: string | null }): Promise<{ regels: number; totaal: number }> {
   const andere = [...new Set(o.andere)].filter((x) => x !== o.hoofd)
   if (!andere.length) throw new BundelFout('Kies minstens één andere factuur.', 400)
@@ -131,7 +147,7 @@ export async function bundel(admin: Admin, o: { hoofd: string; andere: string[];
     p_excl: totalen.excl, p_incl: totalen.incl, p_contract: totalen.contract, p_vat: totalen.vat, p_titel: (o.titel ?? '').trim().slice(0, 300) || null, p_door: o.door,
   })
   if (error) throw new BundelFout(bundelFout(error.message))
-  return { regels: Number(data) || 0, totaal: totalen.excl }
+  return { regels: Number(data) || 0, totaal: (await bedragVolgtRegels(admin, hoofd.id, hoofd.vat_pct, totalen)).excl }
 }
 
 export async function ontbundel(admin: Admin, o: { hoofd: string; door: string | null }): Promise<{ facturen: number }> {
@@ -150,6 +166,7 @@ export async function ontbundel(admin: Admin, o: { hoofd: string; door: string |
     p_hoofd: o.hoofd, p_blijven: blijven.map((l) => l.id), p_excl: totalen.excl, p_incl: totalen.incl, p_contract: totalen.contract, p_vat: totalen.vat, p_door: o.door,
   })
   if (error) throw new BundelFout(bundelFout(error.message))
+  await bedragVolgtRegels(admin, o.hoofd, (h as Rij).vat_pct, totalen)
   return { facturen: Number(data) || 0 }
 }
 

@@ -7,7 +7,7 @@ import {
   KANTOOR_PLEK, WAARVOOR_VOORSTELLEN, STANDAARD_KM_TARIEF, nieuweRit, ritTotaal, totaalKm, kmRegelVan, kmTitel, kmOmschrijving, isKmRegel,
   zetKmRegel, zonderKmRegel, leesVerplaatsing, controleerVerplaatsing, kortVan, type Plek, type Rit, type Verplaatsing,
 } from '@/lib/facturen/kilometers'
-import { berekenRegel, berekenTotalen, hernummer, type FactuurRegel } from '@/lib/facturen/regels'
+import { berekenRegel, berekenTotalen, hernummer, samengevoegdeRegels, type FactuurRegel } from '@/lib/facturen/regels'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { zoekVeld } from '@/lib/zoekveld'
 
@@ -130,7 +130,7 @@ export function KilometerVenster({ momentId, titel, onSluit, onKlaar }: { moment
     let nieuwId: string | undefined
     try {
       if (item.bron === 'invoice' && item.invoice_id) {
-        await json(`/api/admin/invoices/${item.invoice_id}`, { method: 'PATCH', body: JSON.stringify({ regels: nieuweRegels, km_ritten: v }) })
+        await json(`/api/admin/invoices/${item.invoice_id}`, { method: 'PATCH', body: JSON.stringify({ regels: nieuweRegels, samengevoegde_regels: samengevoegdeRegels(item.detail.regels), km_ritten: v }) })
       } else {
         // Een maand van een terugkerende reeks: eerst een eigen item voor die maand, met de kilometers erbij.
         const d = item.detail
@@ -156,7 +156,7 @@ export function KilometerVenster({ momentId, titel, onSluit, onKlaar }: { moment
     if (!item?.invoice_id || !confirm('De kilometervergoeding van deze factuur halen?')) return
     setBezig(true)
     try {
-      await json(`/api/admin/invoices/${item.invoice_id}`, { method: 'PATCH', body: JSON.stringify({ regels: zonderKmRegel(item.detail.regels), km_ritten: null }) })
+      await json(`/api/admin/invoices/${item.invoice_id}`, { method: 'PATCH', body: JSON.stringify({ regels: zonderKmRegel(item.detail.regels), samengevoegde_regels: samengevoegdeRegels(item.detail.regels), km_ritten: null }) })
       toast.success('Kilometervergoeding weggehaald.')
       onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Weghalen mislukt') } finally { setBezig(false) }

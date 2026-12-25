@@ -3,7 +3,9 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
+import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { berekenRegel } from '@/lib/facturen/regels'
+import { exportMaanden, type ExportMaand, type ExportReeks } from '@/lib/facturen/export'
 import { laadCatalogus } from '@/lib/bedrijven/server'
 import { dienstLabel } from '@/lib/omzet/diensten'
 import { naarCsv, type ExportRegel } from '@/lib/financieel/fase7'
@@ -13,13 +15,14 @@ export const maxDuration = 60
 
 const UITGEREIKT = ['verstuurd', 'gefactureerd', 'betaald']
 const isDatum = (s: string | null) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s)
-const stukken = <T,>(a: T[], n = 200) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n))
 
 /**
  * Export naar het facturatieprogramma (verbeterplan fase 7, punt 85):
  * GET ?van=&tot= → CSV met één regel per factuurregel: factuurnummer, datum,
  * klant, btw-nummer, handelsnaam, bedrijf, dienst, omschrijving, aantal,
- * prijs, btw en totalen. Uitgereikte facturen op factuurdatum. Enkel lezen.
+ * prijs, btw en totalen. Uitgereikte facturen op factuurdatum, ook de gefactureerde
+ * maanden van een reeks (die hebben geen eigen factuur). Enkel lezen, en altijd alles
+ * of een fout: een half bestand voor de boekhouding is erger dan geen.
  */
 export async function GET(req: NextRequest) {
   try {
@@ -28,24 +31,25 @@ export async function GET(req: NextRequest) {
     const van = req.nextUrl.searchParams.get('van'), tot = req.nextUrl.searchParams.get('tot')
     if (!isDatum(van) || !isDatum(tot) || van! > tot!) return NextResponse.json({ error: 'Kies een periode (van en tot).' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: inv, error } = await admin.from('invoices')
-      .select('id, client_id, invoice_date, description, status, kind, amount_excl, vat_pct, service_slug, extern_factuurnummer, reference, klant_referentie, bedrijf, dienst')
-      .in('status', UITGEREIKT).gte('invoice_date', van).lte('invoice_date', tot).order('invoice_date').limit(5000)
-    if (error) throw new Error(error.message)
     type F = { id: string; client_id: string | null; invoice_date: string; description: string | null; kind: string | null; amount_excl: number | null; vat_pct: number | null; service_slug: string | null; extern_factuurnummer: string | null; reference: string | null; klant_referentie: string | null; bedrijf: string | null; dienst: string | null }
-    const facturen = ((inv ?? []) as F[]).filter((f) => { const k = String(f.kind ?? 'client'); return k !== 'wam' && !k.startsWith('setter') })
-    type L = { invoice_id: string; aantal: number | null; prijs_excl: number | null; btw_pct: number | null; korting_pct: number | null; korting_eur: number | null; artikel: string | null; omschrijving: string | null; service_slug: string | null; dienst: string | null; bedrijf: string | null; volgorde?: number | null }
-    const regels: L[] = []
-    for (const s of stukken(facturen.map((f) => f.id))) {
-      const { data } = await admin.from('invoice_lines').select('invoice_id, aantal, prijs_excl, btw_pct, korting_pct, korting_eur, artikel, omschrijving, service_slug, dienst, bedrijf').in('invoice_id', s)
-      regels.push(...((data ?? []) as L[]))
-    }
-    const klantIds = [...new Set(facturen.map((f) => f.client_id).filter((x): x is string => !!x))]
-    const klanten = new Map<string, { naam: string; btw: string }>()
-    for (const s of stukken(klantIds)) {
-      const { data } = await admin.from('clients').select('id, company_name, btw_nummer').in('id', s)
-      for (const k of (data ?? []) as { id: string; company_name: string; btw_nummer: string | null }[]) klanten.set(k.id, { naam: k.company_name, btw: k.btw_nummer ?? '' })
-    }
+    const [inv, maanden] = await Promise.all([
+      alleRijen<F>((a, b) => admin.from('invoices')
+        .select('id, client_id, invoice_date, description, status, kind, amount_excl, vat_pct, service_slug, extern_factuurnummer, reference, klant_referentie, bedrijf, dienst')
+        .in('status', UITGEREIKT).gte('invoice_date', van!).lte('invoice_date', tot!).order('invoice_date').order('id').range(a, b)),
+      alleRijen<ExportMaand>((a, b) => admin.from('recurring_invoice_months')
+        .select('id, recurring_id, month, billing_date, amount_excl, vat_pct, extern_factuurnummer, verwijderd_op, cancelled_at')
+        .in('status', UITGEREIKT).is('invoice_id', null).order('id').range(a, b)),
+    ])
+    const facturen = inv.filter((f) => { const k = String(f.kind ?? 'client'); return k !== 'wam' && !k.startsWith('setter') })
+    type L = { invoice_id: string; aantal: number | null; prijs_excl: number | null; btw_pct: number | null; korting_pct: number | null; korting_eur: number | null; artikel: string | null; omschrijving: string | null; service_slug: string | null; dienst: string | null; bedrijf: string | null }
+    const [regels, reeksen] = await Promise.all([
+      rijenBijIds<L>(facturen.map((f) => f.id), (ids, a, b) => admin.from('invoice_lines').select('id, invoice_id, volgnr, aantal, prijs_excl, btw_pct, korting_pct, korting_eur, artikel, omschrijving, service_slug, dienst, bedrijf').in('invoice_id', ids).order('volgnr').order('id').range(a, b)),
+      rijenBijIds<ExportReeks>(maanden.map((m) => m.recurring_id), (ids, a, b) => admin.from('recurring_invoices').select('id, client_id, description, service_slug, dienst, bedrijf, klant_referentie, start_month, invoice_day, amount_excl, vat_pct').in('id', ids).order('id').range(a, b)),
+    ])
+    const vanReeks = exportMaanden(maanden, reeksen, van!, tot!)
+    const klantRijen = await rijenBijIds<{ id: string; company_name: string; btw_nummer: string | null }>([...facturen.map((f) => f.client_id), ...vanReeks.map((m) => m.reeks.client_id)],
+      (ids, a, b) => admin.from('clients').select('id, company_name, btw_nummer').in('id', ids).order('id').range(a, b))
+    const klanten = new Map(klantRijen.map((k) => [k.id, { naam: k.company_name, btw: k.btw_nummer ?? '' }]))
     const cat = await laadCatalogus(admin)
     const bedrijf = (slug: string | null) => cat.bedrijven.find((b) => b.slug === slug)
     const dienstNaam = (slug: string | null) => (slug ? cat.diensten.find((d) => d.slug === slug)?.naam ?? dienstLabel(slug) : '')
@@ -73,6 +77,12 @@ export async function GET(req: NextRequest) {
         })
       }
     }
+    for (const m of vanReeks) {
+      const k = m.reeks.client_id ? klanten.get(m.reeks.client_id) : undefined, b = bedrijf(m.reeks.bedrijf)
+      uit.push({ factuurnummer: m.nummer, datum: m.datum, klant: k?.naam ?? '', btw_nummer: k?.btw ?? '', referentie: m.reeks.klant_referentie ?? '', handelsnaam: b?.handelsnaam ?? b?.naam ?? '', bedrijf: b?.naam ?? '', dienst: dienstNaam(m.reeks.dienst ?? m.reeks.service_slug), omschrijving: m.omschrijving, aantal: 1, eenheidsprijs: m.excl, btw_pct: m.pct, excl: m.excl, btw: Math.round(m.excl * m.pct) / 100, incl: Math.round(m.excl * (100 + m.pct)) / 100 })
+    }
+    // Op factuurdatum; de regels van één factuur blijven bij elkaar.
+    if (vanReeks.length) uit.sort((a, b) => a.datum.localeCompare(b.datum))
     await logAudit({ action: 'facturen.export', entityType: 'invoice', summary: `Export facturatieprogramma ${van} tot ${tot} (${uit.length} regels)`, actorUserId: p.userId, actorEmail: p.email, ...requestMeta(req) })
     return new NextResponse('﻿' + naarCsv(uit), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="facturen-${van}-tot-${tot}.csv"`, 'Cache-Control': 'no-store' } })
   } catch (e) { return NextResponse.json({ error: safeMessage(e) }, { status: 400 }) }

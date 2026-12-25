@@ -168,6 +168,13 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
       if (!('vat_pct' in b) && t.perBtw.length === 1) patch.vat_pct = t.perBtw[0].pct
     }
     if (Object.keys(patch).length === 0 && !regels) return NextResponse.json({ ok: true })
+    // Zette iemand er intussen facturen bij of terug apart, dan zou een oud venster die regels wissen of dubbel zetten.
+    if (regels && Array.isArray(b.samengevoegde_regels)) {
+      const { data: nu, error: ne } = await admin.from('invoice_lines').select('id').eq('invoice_id', id).not('gebundeld_uit', 'is', null)
+      if (ne) throw new Error(ne.message)
+      const geladen = new Set(b.samengevoegde_regels.map(String))
+      if ((nu ?? []).length !== geladen.size || ((nu ?? []) as { id: string }[]).some((l) => !geladen.has(l.id))) return NextResponse.json({ error: 'Deze factuur is intussen samengevoegd of terug apart gezet. Open ze opnieuw.' }, { status: 409 })
+    }
     patch.updated_at = new Date().toISOString()
 
     let { error } = await admin.from('invoices').update(patch).eq('id', id)
@@ -297,6 +304,8 @@ async function postHandler(req: NextRequest, { params }: { params: Promise<{ id:
       const recht = naar === 'geannuleerd' || naar === 'gecrediteerd' ? 'verwijderen' : 'goedkeuren'
       const actor = await magIk('invoices', recht)
       if (!actor) return NextResponse.json({ error: recht === 'goedkeuren' ? 'Je hebt geen recht om facturen te versturen.' : 'Je hebt geen recht om facturen te annuleren of te crediteren.' }, { status: 403 })
+      // Haar regels staan op de factuur waar ze in zit: apart factureren zou ze twee keer rekenen.
+      if ((naar === 'te_versturen' || naar === 'verstuurd') && inv.gebundeld_in) return NextResponse.json({ error: 'Deze factuur zit in een andere factuur. Zet ze daar eerst terug apart.' }, { status: 409 })
       const check = magNaar(van, naar, Number(inv.betaald_bedrag) || 0)
       if (!check.ok) return NextResponse.json({ error: check.reden }, { status: 409 })
       const reden = tekst(b.reden, 500)

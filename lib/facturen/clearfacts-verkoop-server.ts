@@ -20,6 +20,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { sendEmail } from '@/lib/email'
 import { valideerFacturatie } from '@/lib/instellingen/valideer'
 import { STANDAARD_FACTURATIE } from '@/lib/instellingen/model'
+import { isZelfdeItem } from '@/lib/facturen/nummer-vertrokken'
 import { isGekoppeld, recommandMeldadressen } from '@/lib/facturen/peppol-server'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
@@ -65,10 +66,10 @@ export async function clearfactsStand(admin: Admin, o: { nummer?: string | null;
 
 const veiligeNaam = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 80) || 'factuur'
 
-function mail(nummer: string, klant: string, kanaal: 'peppol' | 'pdf') {
+function mail(nummer: string, kanaal: 'peppol' | 'pdf') {
   return {
-    onderwerp: `Verkoopfactuur ${nummer}${klant ? ` – ${klant}` : ''}`,
-    tekst: `Verkoopfactuur ${nummer}${klant ? ` aan ${klant}` : ''}, ${kanaal === 'peppol' ? 'verstuurd via Peppol' : 'verstuurd als pdf'}.\n\nDeze mail komt vanuit de app van NextGen Agency, zodat de factuur in Clearfacts staat.`,
+    onderwerp: `Verkoopfactuur ${nummer}`,
+    tekst: `Verkoopfactuur ${nummer}, ${kanaal === 'peppol' ? 'verstuurd via Peppol' : 'verstuurd als pdf'}.\n\nDeze mail komt vanuit de app van NextGen Agency, zodat de factuur in Clearfacts staat.`,
   }
 }
 
@@ -79,8 +80,8 @@ export type ClearfactsUitkomst = { ok: true; rij: ClearfactsVerkoop | null; over
  * vertrok (bij een nieuwe poging volstaat het bewaarde pad).
  */
 export async function naarClearfacts(admin: Admin, o: {
-  nummer: string; itemId: string; invoiceId: string | null; klant: string
-  kanaal: 'peppol' | 'pdf'; peppolId?: string | null; pdf?: Uint8Array | null; bestandsnaam: string; door: string
+  nummer: string; itemId: string; invoiceId: string | null; recurringId?: string | null; maand?: string | null
+  kanaal: 'peppol' | 'pdf'; peppolId?: string | null; pdf?: Uint8Array | null; door: string
 }): Promise<ClearfactsUitkomst> {
   const nummer = o.nummer.trim()
   if (!nummer) return { ok: false, fout: 'De factuur heeft geen nummer.' }
@@ -105,14 +106,17 @@ export async function naarClearfacts(admin: Admin, o: {
       console.error('[clearfacts-verkoop] claimen mislukt', ins.error.code, ins.error.message)
       return { ok: false, fout: 'De kopie naar Clearfacts kon niet bewaard worden. Er is niets verstuurd.' }
     }
-    const { data: bestaand } = await admin.from('factuur_clearfacts').select(`${VELDEN}, updated_at`).eq('nummer', nummer).maybeSingle()
-    const b = bestaand as (ClearfactsVerkoop & { updated_at: string }) | null
+    const { data: bestaand } = await admin.from('factuur_clearfacts').select(`${VELDEN}, invoice_id, updated_at`).eq('nummer', nummer).maybeSingle()
+    const b = bestaand as (ClearfactsVerkoop & { invoice_id: string | null; updated_at: string }) | null
     if (!b) return { ok: false, fout: 'Deze factuur wordt al naar Clearfacts gestuurd.' }
+    // Hetzelfde nummer op een ander item: de (bewaarde) factuur is dan niet deze.
+    if (!isZelfdeItem(b, { id: o.itemId, invoice_id: o.invoiceId, recurring_id: o.recurringId ?? null, maand: o.maand ?? null })) return { ok: false, fout: `Factuurnummer ${nummer} hoort in Clearfacts al bij een andere factuur.`, rij: b }
     if (b.status === 'verstuurd') return { ok: true, rij: b, overgeslagen: 'Staat al in Clearfacts.' }
     const vast = b.status === 'bezig' && Date.now() - new Date(b.updated_at).getTime() > 3 * 60_000
     if (b.status === 'bezig' && !vast) return { ok: false, fout: 'Deze factuur wordt al naar Clearfacts gestuurd.', rij: b }
     // Een nieuwe poging: enkel de rij die nog zo stond overnemen (twee tegelijk = één).
-    const over = await admin.from('factuur_clearfacts').update({ status: 'bezig', adres, verstuurd_door: o.door, updated_at: nu })
+    // Een vastgelopen poging telt mee, anders blijft de planner eeuwig proberen.
+    const over = await admin.from('factuur_clearfacts').update({ status: 'bezig', ...(vast ? { pogingen: (b.pogingen ?? 0) + 1 } : {}), adres, verstuurd_door: o.door, updated_at: nu })
       .eq('id', b.id).eq('status', b.status).eq('updated_at', b.updated_at).select(VELDEN).maybeSingle()
     rij = (over.data as ClearfactsVerkoop | null) ?? null
     if (!rij) return { ok: false, fout: 'Deze factuur wordt al naar Clearfacts gestuurd.' }
@@ -131,16 +135,18 @@ export async function naarClearfacts(admin: Admin, o: {
       return { ok: false, fout: 'De pdf kon niet bewaard worden. Er is niets verstuurd.', rij: r }
     }
   }
-  const { data: link } = await admin.storage.from(BUCKET).createSignedUrl(pad, 3600)
-  if (!link?.signedUrl) {
+  // De pdf zelf als bijlage, geen link: een link is elke keer anders, en dezelfde sleutel met een
+  // andere inhoud weigert Resend. Daarom ook een vast onderwerp en een vaste bestandsnaam, zonder klantnaam.
+  const { data: bewaardePdf } = await admin.storage.from(BUCKET).download(pad)
+  if (!bewaardePdf) {
     const r = await bewaar({ status: 'mislukt', fout: 'De pdf staat niet in de opslag.', pogingen: (rij.pogingen ?? 0) + 1 })
     return { ok: false, fout: 'De pdf staat niet in de opslag.', rij: r }
   }
 
-  const { onderwerp, tekst } = mail(nummer, o.klant, o.kanaal)
+  const { onderwerp, tekst } = mail(nummer, o.kanaal)
   const res = await sendEmail({
     to: adres, subject: onderwerp, text: tekst,
-    attachments: [{ filename: o.bestandsnaam, path: link.signedUrl }],
+    attachments: [{ filename: `Factuur ${veiligeNaam(nummer)}.pdf`, content: Buffer.from(await bewaardePdf.arrayBuffer()).toString('base64'), contentType: 'application/pdf' }],
     idempotencyKey: `verkoopfactuur-clearfacts-${veiligeNaam(nummer)}`,
   })
   const klaar = new Date().toISOString()
@@ -166,9 +172,7 @@ export async function clearfactsVerkoopRonde(admin: Admin): Promise<{ gestuurd: 
   let gestuurd = 0, mislukt = 0
   for (const r of (data ?? []) as { nummer: string; item_id: string | null; invoice_id: string | null; kanaal: 'peppol' | 'pdf'; pdf_pad: string | null }[]) {
     if (!r.pdf_pad) continue
-    let klant = ''
-    if (r.invoice_id) klant = ((await admin.from('invoices').select('clients(company_name)').eq('id', r.invoice_id).maybeSingle()).data as { clients?: { company_name?: string | null } | null } | null)?.clients?.company_name ?? ''
-    const u = await naarClearfacts(admin, { nummer: r.nummer, itemId: r.item_id ?? '', invoiceId: r.invoice_id, klant, kanaal: r.kanaal, bestandsnaam: `Factuur ${veiligeNaam(r.nummer)}.pdf`, door: 'de app' })
+    const u = await naarClearfacts(admin, { nummer: r.nummer, itemId: r.item_id ?? '', invoiceId: r.invoice_id, kanaal: r.kanaal, door: 'de app' })
     if (u.ok) gestuurd++; else mislukt++
   }
   return { gestuurd, mislukt }

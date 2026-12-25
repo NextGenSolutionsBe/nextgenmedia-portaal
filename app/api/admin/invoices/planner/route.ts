@@ -139,7 +139,12 @@ async function postHandler(req: NextRequest) {
         const { data: later } = await admin.from('recurring_invoice_months').select('invoice_id, month').eq('recurring_id', reeks.recurring_id).gt('month', reeks.maand).not('invoice_id', 'is', null)
         for (const l of (later ?? []) as { invoice_id: string; month: string }[]) {
           const { data: inv } = await admin.from('invoices').select('status').eq('id', l.invoice_id).maybeSingle()
-          if (inv && !['verstuurd', 'gefactureerd', 'betaald'].includes(String(inv.status))) { await verwijderFactuur(admin, l.invoice_id, { userId: actor.id, email: actor.email ?? null }, meta); verwijderdeItems++ }
+          if (!inv || ['verstuurd', 'gefactureerd', 'betaald'].includes(String(inv.status))) continue
+          // Een factuur waar andere in samengevoegd zijn, blijft staan tot ze terug apart staan.
+          const { count: samen, error: samenFout } = await admin.from('invoices').select('id', { count: 'exact', head: true }).eq('gebundeld_in', l.invoice_id)
+          if (samenFout) { waarschuwingen.push(`De factuur van ${l.month} blijft staan: nakijken of er andere facturen in zitten, lukte niet. Probeer opnieuw.`); continue }
+          if (samen) { waarschuwingen.push(`De factuur van ${l.month} blijft staan: er zitten andere facturen in. Zet ze eerst terug apart.`); continue }
+          await verwijderFactuur(admin, l.invoice_id, { userId: actor.id, email: actor.email ?? null }, meta); verwijderdeItems++
         }
       }
       klaar(); return NextResponse.json({ ok: true, waarschuwingen, verwijderdeItems })
@@ -150,6 +155,8 @@ async function postHandler(req: NextRequest) {
       const { data: inv } = await admin.from('invoices').select('*').eq('id', sleutel.bronId).maybeSingle()
       if (!inv) return NextResponse.json({ error: 'Factuur niet gevonden.' }, { status: 404 })
       const definitief = ['verstuurd', 'gefactureerd', 'betaald'].includes(String(inv.status))
+      // Haar regels staan op de factuur waar ze in zit: apart factureren zou ze twee keer rekenen.
+      if ((b.actie === 'heropen' || b.actie === 'verstuurd') && inv.gebundeld_in) return NextResponse.json({ error: 'Deze factuur zit in een andere factuur. Zet ze daar eerst terug apart.' }, { status: 409 })
       if (b.actie === 'annuleer') {
         if (definitief) return NextResponse.json({ error: NIET_TE_ANNULEREN }, { status: 400 })
         const patch: Record<string, unknown> = { status: 'geannuleerd', cancelled_at: new Date().toISOString(), cancelled_by_email: actor.email ?? null }

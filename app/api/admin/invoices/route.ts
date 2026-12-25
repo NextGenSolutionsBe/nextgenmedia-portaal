@@ -423,7 +423,8 @@ async function postHandler(req: NextRequest) {
         return NextResponse.json({ ok: true, warning: r.warning })
       } else {
         if (!b.source_id) return NextResponse.json({ error: 'source_id vereist' }, { status: 400 })
-        const { data: inv } = await admin.from('invoices').select('id, status, sent_at').eq('id', b.source_id).maybeSingle()
+        const { data: inv } = await admin.from('invoices').select('*').eq('id', b.source_id).maybeSingle()
+        if ((status === 'te_versturen' || status === 'verstuurd') && inv?.gebundeld_in) return NextResponse.json({ error: 'Deze factuur zit in een andere factuur. Zet ze daar eerst terug apart.' }, { status: 409 })
         const patch: Record<string, unknown> = { status, updated_at: new Date().toISOString() }
         if (status === 'verstuurd') { patch.sent_at = inv?.sent_at ?? new Date().toISOString(); patch.sent_by_email = actor.email ?? null }
         if (status === 'te_versturen') { patch.sent_at = null; patch.sent_by_email = null }

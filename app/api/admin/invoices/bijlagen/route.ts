@@ -4,6 +4,7 @@ import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { veiligeBestandsnaam } from '@/lib/personeel/invoer'
+import { peppolMime } from '@/lib/facturen/peppol'
 
 export const dynamic = 'force-dynamic'
 
@@ -55,9 +56,11 @@ export async function POST(req: NextRequest) {
     const naam = veiligeBestandsnaam(file.name || 'bijlage')
     // Onder verkoopfacturen/: die map van de (gedeelde) bucket is enkel van deze app.
     const pad = `verkoopfacturen/bijlagen/${inv}/${randomUUID()}-${naam}`
-    const { error: up } = await admin.storage.from(BUCKET).upload(pad, Buffer.from(await file.arrayBuffer()), { contentType: file.type || 'application/octet-stream', upsert: false })
+    // De browser geeft voor een csv of ods soms niets of een ander type mee: het type volgt de extensie.
+    const mime = peppolMime(file.name) ?? (file.type || null)
+    const { error: up } = await admin.storage.from(BUCKET).upload(pad, Buffer.from(await file.arrayBuffer()), { contentType: mime ?? 'application/octet-stream', upsert: false })
     if (up) throw new Error(up.message)
-    const { data, error } = await admin.from('invoice_bijlagen').insert({ invoice_id: inv, naam: file.name.slice(0, 200) || naam, pad, grootte: file.size, mime: file.type || null, created_by: actor.email ?? null }).select('id, naam, grootte, mime, created_by, created_at').single()
+    const { data, error } = await admin.from('invoice_bijlagen').insert({ invoice_id: inv, naam: file.name.slice(0, 200) || naam, pad, grootte: file.size, mime, created_by: actor.email ?? null }).select('id, naam, grootte, mime, created_by, created_at').single()
     if (error) { await admin.storage.from(BUCKET).remove([pad]); throw new Error(error.message) }
     try { await admin.from('invoice_wijzigingen').insert({ invoice_id: inv, actie: 'aangepast', veld: 'bijlage', oud: null, nieuw: data.naam, actor_email: actor.email ?? null }) } catch { /* */ }
     return NextResponse.json({ bijlage: data })

@@ -9,8 +9,8 @@ import {
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { INP } from '@/app/admin/instellingen/ui'
 import { formatEuro } from '@/lib/utils'
-import { berekenRegel, berekenTotalen, hernummer, kmRegel, nieuweRegel, verplaatsRegel, dupliceerRegel, verwijderRegel, EENHEDEN, type FactuurRegel } from '@/lib/facturen/regels'
-import { FACTUUR_TYPES, adresRegels, ontbrekendeGegevens, type FactuurType, type KlantInfo } from '@/lib/facturatie/item-model'
+import { berekenRegel, berekenTotalen, hernummer, kmRegel, nieuweRegel, samengevoegdeRegels, verplaatsRegel, dupliceerRegel, verwijderRegel, EENHEDEN, type FactuurRegel } from '@/lib/facturen/regels'
+import { FACTUUR_TYPES, adresRegels, ontbrekendeGegevens, prijsTekst, type FactuurType, type KlantInfo } from '@/lib/facturatie/item-model'
 import { factuurdagVan } from '@/lib/facturatie/reeks'
 import { MaandKiezer } from '@/components/ui/maand-kiezer'
 import { dubbelsVoorNieuw, type DubbelKandidaat } from '@/lib/facturatie/dubbels'
@@ -76,6 +76,8 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
     terugkerende_omzet: null as boolean | null,
   })
   const [regels, setRegels] = useState<FactuurRegel[]>([])
+  /** Regels uit samengevoegde facturen bij het openen: de server weigert als dat intussen veranderde. */
+  const samengevoegd = useRef<string[]>([])
   const [kosten, setKosten] = useState<InterneKost[]>([])
   // Interne kost is een verplichte keuze bij een nieuw item: een kost met bedrag, of uitdrukkelijk geen.
   const [geenKost, setGeenKost] = useState(false)
@@ -108,7 +110,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
             klant_referentie: f.klant_referentie ?? '', eind_maand: '',
             terugkerende_omzet: typeof f.terugkerende_omzet === 'boolean' ? f.terugkerende_omzet : null,
           })
-          setRegels(j.regels ?? []); setMededeling(f.mededeling ?? ''); setNotitie(f.note ?? '')
+          setRegels(j.regels ?? []); samengevoegd.current = samengevoegdeRegels(j.regels ?? []); setMededeling(f.mededeling ?? ''); setNotitie(f.note ?? '')
         } else if (recurringMaand) {
           const r = await fetch(`/api/admin/invoices/item?id=${encodeURIComponent(recurringMaand.momentId)}`, { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error)
           const d = j.detail
@@ -182,7 +184,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
       }
       let id: string | null = null
       if (bewerken) {
-        const r = await fetch(`/api/admin/invoices/${invoiceId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(kop) })
+        const r = await fetch(`/api/admin/invoices/${invoiceId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...kop, samengevoegde_regels: samengevoegd.current }) })
         const j = await r.json(); if (!r.ok) throw new Error(j.error)
         id = invoiceId
       } else if (basis.type === 'terugkerend' && !recurringMaand) {
@@ -564,9 +566,9 @@ function StapArtikelen({ regels, setRegels, btw, inst, artikelen, setArtikelen, 
                     {!(r.prijs_excl > 0) && <span className="text-[10px] rounded bg-red-50 text-red-800 px-1.5 py-0.5">Nog geen prijs</span>}
                   </div>
                 </button>
-                <span className="hidden sm:block text-right text-sm tabular-nums text-gray-700">{r.aantal.toLocaleString('nl-BE')} × {formatEuro(r.prijs_excl)}</span>
+                <span className="hidden sm:block text-right text-sm tabular-nums text-gray-700">{r.aantal.toLocaleString('nl-BE')} × {prijsTekst(r.prijs_excl)}</span>
                 <span className="hidden sm:block text-right text-sm tabular-nums text-gray-500">{r.btw_pct.toLocaleString('nl-BE')} %</span>
-                <span className="text-right text-sm font-semibold tabular-nums">{formatEuro(b.excl)}<span className="sm:hidden block text-[11px] font-normal text-gray-500">{r.aantal.toLocaleString('nl-BE')} × {formatEuro(r.prijs_excl)} · {r.btw_pct.toLocaleString('nl-BE')} %</span></span>
+                <span className="text-right text-sm font-semibold tabular-nums">{formatEuro(b.excl)}<span className="sm:hidden block text-[11px] font-normal text-gray-500">{r.aantal.toLocaleString('nl-BE')} × {prijsTekst(r.prijs_excl)} · {r.btw_pct.toLocaleString('nl-BE')} %</span></span>
                 <div className="col-span-2 sm:col-span-1 flex items-center justify-end gap-0.5">
                   <IconKnop titel="Aanpassen" onClick={() => setVenster({ i })}><Pencil className="h-3.5 w-3.5" /></IconKnop>
                   <IconKnop titel="Omhoog" disabled={i === 0} onClick={() => setRegels(verplaatsRegel(regels, i, i - 1))}><ArrowUp className="h-3.5 w-3.5" /></IconKnop>
