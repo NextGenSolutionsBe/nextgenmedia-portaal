@@ -1,4 +1,5 @@
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { magRijZien } from '@/lib/bedrijven/afscherming-server'
@@ -16,25 +17,29 @@ export const maxDuration = 60
  * `?weergave=inline` opent het in de browser i.p.v. te downloaden.
  */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const inline = req.nextUrl.searchParams.get('weergave') === 'inline'
+  // In het voorbeeld staat dit antwoord zelf op het scherm: dan gewone tekst, geen code.
+  const nee = (tekst: string, status: number) => inline
+    ? new NextResponse(tekst, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } })
+    : NextResponse.json({ error: tekst }, { status })
   try {
     const { id } = await params
     const user = await requireStaff()
-    if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-    if (!(await magRijZien(user.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
+    if (!user) return nee('Geen toegang', 403)
+    if (!(await magRijZien(user.id, 'contracts', id))) return nee('Contract niet gevonden', 404)
 
     const type = req.nextUrl.searchParams.get('type') === 'signed' ? 'signed' : 'original'
-    const inline = req.nextUrl.searchParams.get('weergave') === 'inline'
     const admin = createAdminSupabaseClient()
-    const { data: contract } = await admin.from('contracts').select('*').eq('id', id).maybeSingle()
-    if (!contract) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
+    const contract = rijOfFout(await admin.from('contracts').select('*').eq('id', id).maybeSingle())
+    if (!contract) return nee('Contract niet gevonden', 404)
 
     const path = type === 'signed'
       ? (contract.signed_pdf_path || `signed/${id}.pdf`)
       : contract.pdf_path
-    if (!path) return NextResponse.json({ error: 'Geen bestand beschikbaar' }, { status: 404 })
+    if (!path) return nee('Geen bestand beschikbaar', 404)
 
     const bestand = await contractPdf(admin, id, path)
-    if (!bestand) return NextResponse.json({ error: 'Bestand niet gevonden' }, { status: 404 })
+    if (!bestand) return nee('Bestand niet gevonden', 404)
 
     const klantNaam = contract.client_id
       ? ((await admin.from('clients').select('company_name').eq('id', contract.client_id).maybeSingle()).data?.company_name ?? null)
@@ -58,6 +63,6 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       },
     })
   } catch (err) {
-    return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
+    return nee(safeMessage(err), 400)
   }
 }

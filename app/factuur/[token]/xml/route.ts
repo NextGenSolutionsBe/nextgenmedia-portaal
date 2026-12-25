@@ -18,6 +18,6 @@ export async function GET(_req: Request, { params }: { params: { token: string }
       headers: { 'Content-Type': 'application/xml; charset=utf-8', 'Content-Disposition': `attachment; filename="${naam}"`, 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex' },
     })
   } catch {
-    return new NextResponse('Fout', { status: 500 })
+    return new NextResponse('Het document kon even niet geladen worden. Probeer het zo opnieuw.', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
   }
 }

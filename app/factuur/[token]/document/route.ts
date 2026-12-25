@@ -19,6 +19,6 @@ export async function GET(req: NextRequest, { params }: { params: { token: strin
       headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${naam}"`, 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex' },
     })
   } catch {
-    return new NextResponse('Fout', { status: 500 })
+    return new NextResponse('Het document kon even niet geladen worden. Probeer het zo opnieuw.', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
   }
 }
