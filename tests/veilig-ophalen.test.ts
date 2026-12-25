@@ -15,11 +15,11 @@ test('enkel publieke IP-adressen', () => {
 const publiek = async () => [{ address: '93.184.216.34' }]
 test('controleerAdres: protocol, login, elk adres erachter', async () => {
   assert.equal((await controleerAdres('https://site.example/pad?q=1', { zoek: publiek })).href, 'https://site.example/pad?q=1')
-  for (const a of ['ftp://site.example', 'file:///etc/passwd', 'https://jan:geheim@site.example/', 'http://127.0.0.1/', 'http://[::1]/', 'http://2130706433/', 'http://0x7f.1/', 'https://169.254.169.254/latest']) await assert.rejects(controleerAdres(a, { zoek: publiek }), undefined, a)
+  for (const a of ['ftp://site.example', 'file:///etc/passwd', 'https://jan:geheim@site.example/', 'http://127.0.0.1/', 'http://[::1]/', 'http://2130706433/', 'http://0x7f.1/', 'https://169.254.169.254/latest']) await assert.rejects(controleerAdres(a, { zoek: publiek }), Error, a)
   await assert.rejects(controleerAdres('http://site.example', { enkelHttps: true, zoek: publiek }))
-  await assert.rejects(controleerAdres('https://intern.example', { zoek: async () => [{ address: '93.184.216.34' }, { address: '10.0.0.5' }] }), undefined, 'een van de adressen is intern')
+  await assert.rejects(controleerAdres('https://intern.example', { zoek: async () => [{ address: '93.184.216.34' }, { address: '10.0.0.5' }] }), Error, 'een van de adressen is intern')
   await assert.rejects(controleerAdres('https://leeg.example', { zoek: async () => [] }))
-  await assert.rejects(controleerAdres('https://localhost./'), undefined, 'localhost met een punt erachter')
+  await assert.rejects(controleerAdres('https://localhost./'), Error, 'localhost met een punt erachter')
 })
 
 test('veiligOphalen: een doorverwijzing naar de eigen machine wordt niet gevolgd', async () => {

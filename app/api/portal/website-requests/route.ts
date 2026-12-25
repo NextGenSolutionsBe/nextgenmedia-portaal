@@ -237,7 +237,7 @@ export async function DELETE(req: NextRequest) {
     if (!check.ok) return NextResponse.json({ error: check.error }, { status: check.status })
 
     // Clean up any uploaded images (best effort). Enkel in de eigen map: in deze bucket staan ook alle contracten.
-    const paths = (Array.isArray(check.request.image_paths) ? check.request.image_paths : []).filter((p: unknown): p is string => padOnder(p, `${IMAGE_PATH_PREFIX}/${session.clientId}/`))
+    const paths: string[] = (Array.isArray(check.request.image_paths) ? check.request.image_paths : []).filter((p: unknown) => padOnder(p, `${IMAGE_PATH_PREFIX}/${session.clientId}/`))
     if (paths.length > 0) {
       try { await admin.storage.from(STORAGE_BUCKET).remove(paths) } catch { }
     }

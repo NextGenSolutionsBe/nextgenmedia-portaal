@@ -51,9 +51,17 @@ export async function rateLimit(
       return { allowed: false, retryAfterSec: opts.windowSec, remaining: 0 }
     }
 
-    const { error: insErr } = await admin.from('rate_limit_hits').insert({ key, created_at: new Date().toISOString() })
-    if (insErr && opts.failClosed) return ok
-    return { allowed: true, retryAfterSec: 0, remaining: Math.max(0, opts.limit - used - 1) }
+    // Meetellen en dan opnieuw kijken: bij een salvo van gelijktijdige verzoeken zagen ze anders
+    // allemaal nog de oude stand, en ging alles door.
+    const { data: eigen, error: insErr } = await admin.from('rate_limit_hits').insert({ key, created_at: new Date().toISOString() }).select('id').single()
+    if (insErr || !eigen) return ok
+    const { count: samen, error: telErr } = await admin.from('rate_limit_hits').select('id', { count: 'exact', head: true }).eq('key', key).gte('created_at', since)
+    if (telErr) return ok
+    if ((samen ?? 0) > opts.limit) {
+      await geefPogingVrij([Number((eigen as { id: number | string }).id)])
+      return { allowed: false, retryAfterSec: opts.windowSec, remaining: 0 }
+    }
+    return { allowed: true, retryAfterSec: 0, remaining: Math.max(0, opts.limit - (samen ?? used + 1)) }
   } catch {
     return ok
   }
@@ -79,6 +87,32 @@ export async function rateLimitKijk(key: string, opts: { limit: number; windowSe
 /** Eén (mislukte) poging meetellen. */
 export async function telPoging(key: string): Promise<void> {
   try { await createAdminSupabaseClient().from('rate_limit_hits').insert({ key, created_at: new Date().toISOString() }) } catch { /* een teller mag nooit iets breken */ }
+}
+
+/**
+ * Een plek nemen vóór er geraden wordt (code, wachtwoord). Eerst meetellen en dan kijken: elke
+ * gelijktijdige poging ziet de andere staan, dus er raken er nooit meer dan `limit` door. null =
+ * vol, of de teller werkt niet (dan liever dicht). Was de poging juist: `geefPogingVrij`.
+ */
+export async function reserveerPoging(key: string, opts: { limit: number; windowSec: number }): Promise<number | null> {
+  try {
+    const admin = createAdminSupabaseClient()
+    const { data, error } = await admin.from('rate_limit_hits').insert({ key, created_at: new Date().toISOString() }).select('id').single()
+    if (error || !data) return null
+    const id = Number((data as { id: number | string }).id)
+    const since = new Date(Date.now() - opts.windowSec * 1000).toISOString()
+    const { count, error: telErr } = await admin.from('rate_limit_hits').select('id', { count: 'exact', head: true }).eq('key', key).gte('created_at', since)
+    if (telErr || count === null || count > opts.limit) { await geefPogingVrij([id]); return null }
+    return id
+  } catch {
+    return null
+  }
+}
+
+/** Een genomen plek teruggeven: enkel mislukte pogingen blijven tellen. */
+export async function geefPogingVrij(ids: number[]): Promise<void> {
+  if (!ids.length) return
+  try { await createAdminSupabaseClient().from('rate_limit_hits').delete().in('id', ids) } catch { /* de plek vervalt vanzelf met het venster */ }
 }
 
 /** Oude tellers opruimen (aangeroepen vanuit een cron; houdt de tabel klein). */

@@ -4,7 +4,7 @@ import { headers } from 'next/headers'
 import { createClient as createSupabaseJs } from '@supabase/supabase-js'
 import type { User } from '@supabase/supabase-js'
 import { createAdminSupabaseClient, createClient } from '@/lib/supabase/server'
-import { rateLimit, rateLimitKijk, telPoging } from '@/lib/rate-limit'
+import { rateLimit, rateLimitKijk, telPoging, reserveerPoging, geefPogingVrij } from '@/lib/rate-limit'
 import { twoFactorRequired } from '@/lib/two-factor'
 import { leesSleutel } from './geheimen'
 import type { Kern, TotpRij, TwofaOpslag } from './kern'
@@ -114,6 +114,9 @@ export function maakKern(): Kern | null {
     // Enkel mislukte pogingen tellen mee (29 nov 2026).
     kijk: (k, limit, windowSec) => rateLimitKijk(k, { limit, windowSec, failClosed: true }),
     tel: (k) => telPoging(k),
+    // En elke poging neemt eerst een plek in, zodat ook honderd gelijktijdige pogingen niet voorbij de limiet raken (25 dec 2026).
+    reserveer: (k, limit, windowSec) => reserveerPoging(k, { limit, windowSec }),
+    geefVrij: (plekken) => geefPogingVrij(plekken),
   }
 }
 
@@ -264,10 +267,13 @@ export const klantTweedeStapOk = cache(async (userId: string): Promise<boolean> 
 export async function wachtwoordMetLimiet(userId: string, email: string | null | undefined, wachtwoord: unknown): Promise<'ok' | 'fout' | 'te_veel'> {
   const sleutel = `2fa-wachtwoord:${userId}`
   if (!(await rateLimitKijk(sleutel, { limit: 5, windowSec: 900, failClosed: true }))) return 'te_veel'
-  if (await wachtwoordKlopt(email, wachtwoord)) return 'ok'
-  // Enkel een fout wachtwoord telt mee.
-  await telPoging(sleutel)
-  return 'fout'
+  const plek = await reserveerPoging(sleutel, { limit: 5, windowSec: 900 })
+  if (plek === null) return 'te_veel'
+  // Enkel een fout wachtwoord houdt zijn plek en telt dus mee.
+  let klopt = false
+  try { klopt = await wachtwoordKlopt(email, wachtwoord) } catch (e) { await geefPogingVrij([plek]); throw e }
+  if (klopt) await geefPogingVrij([plek])
+  return klopt ? 'ok' : 'fout'
 }
 
 /** Alle sessies van een gebruiker intrekken: 2FA-markeringen én aanmeldsessies (refresh-tokens). */

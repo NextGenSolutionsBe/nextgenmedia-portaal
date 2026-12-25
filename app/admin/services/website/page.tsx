@@ -45,7 +45,7 @@ async function getData() {
       (requestRows ?? []).map(async (r) => {
         let imageUrls: string[] = (Array.isArray(r.image_urls) ? r.image_urls : []).filter((u: unknown) => typeof u === 'string' && u.startsWith('https://'))
 
-        const paths = (Array.isArray(r.image_paths) ? r.image_paths : []).filter((p: unknown): p is string => padOnder(p, `webdesign/${r.client_id}/`))
+        const paths: string[] = (Array.isArray(r.image_paths) ? r.image_paths : []).filter((p: unknown) => padOnder(p, `webdesign/${r.client_id}/`))
         if (paths.length > 0) {
           const freshUrls = await Promise.all(
             paths.map(async (path) => {

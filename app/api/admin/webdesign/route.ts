@@ -84,7 +84,7 @@ export async function DELETE(req: NextRequest) {
     if (error) throw new Error(error.message)
 
     // Enkel de afbeeldingen van deze aanvraag: in deze bucket staan ook alle contracten.
-    const paths = (Array.isArray(deleted?.image_paths) ? deleted.image_paths : []).filter((p: unknown): p is string => padOnder(p, `webdesign/${deleted?.client_id}/`))
+    const paths: string[] = (Array.isArray(deleted?.image_paths) ? deleted.image_paths : []).filter((p: unknown) => padOnder(p, `webdesign/${deleted?.client_id}/`))
     if (paths.length > 0) {
       try { await admin.storage.from(STORAGE_BUCKET).remove(paths) } catch { }
     }

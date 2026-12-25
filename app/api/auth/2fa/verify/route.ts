@@ -2,7 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { rateLimitKijk, telPoging, clientIp } from '@/lib/rate-limit'
+import { clientIp, rateLimitKijk, reserveerPoging, geefPogingVrij } from '@/lib/rate-limit'
 import { TWO_FA_COOKIE } from '@/lib/two-factor'
 import { controleerFactor } from '@/lib/twofa/kern'
 import { accountRol, huidigeSessie, maakKern, markeerSessie } from '@/lib/twofa/server'
@@ -58,11 +58,12 @@ export async function POST(req: NextRequest) {
     }
     const kern = maakKern()
     if (!kern) return NextResponse.json({ error: 'Tweestapsverificatie is tijdelijk niet beschikbaar. Neem contact op met een beheerder.' }, { status: 503 })
-    const r = await controleerFactor(kern, user.id, { code, herstelcode })
-    if (!r.ok) {
-      if (r.status !== 429) await telPoging(ipSleutel)
-      return NextResponse.json({ error: r.fout }, { status: r.status })
-    }
+    // Eerst een plek nemen (zie reserveerPoging): enkel een foute code houdt die.
+    const plek = await reserveerPoging(ipSleutel, { limit: 20, windowSec: 15 * 60 })
+    if (plek === null) return NextResponse.json({ error: 'Te veel foute pogingen vanaf dit netwerk. Probeer het over een kwartier opnieuw.' }, { status: 429, headers: { 'Retry-After': String(15 * 60) } })
+    let r: Awaited<ReturnType<typeof controleerFactor>> | null = null
+    try { r = await controleerFactor(kern, user.id, { code, herstelcode }) } finally { if (!r || r.ok || r.status === 429) await geefPogingVrij([plek]) }
+    if (!r.ok) return NextResponse.json({ error: r.fout }, { status: r.status })
     const methode = r.methode
     const herstelcodesOver = r.herstelcodesOver
     await markeerSessie(user.id, sessie.sessionId, methode)
