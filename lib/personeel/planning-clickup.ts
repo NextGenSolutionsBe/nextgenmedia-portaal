@@ -59,7 +59,9 @@ export async function syncWerkblokNaarClickup(admin: Admin, planningId: string):
     const al = await appTaakMetRef(admin, ref)
     if (al) {
       await werkAppTaakBij(admin, al.id, velden)
-      if (persoon) await zetAppToegewezen(admin, al.id, [persoon])
+      // Enkel erbij: wie iemand er in de agenda zelf bijzette, blijft erop staan.
+      const erop = (rijOfFout<{ persoon_id: string }[] | null>(await admin.from('ag_toegewezen').select('persoon_id').eq('item_id', al.id)) ?? []).map((r) => r.persoon_id)
+      if (persoon && !erop.includes(persoon)) await zetAppToegewezen(admin, al.id, [persoon, ...erop])
     } else {
       await maakAppTaak(admin, { bron_ref: ref, lijst: 'algemeen', ...velden, velden: { app_tekst: omschrijving }, toegewezen: persoon ? [persoon] : [], client_id: w.client_id ?? null, gemaakt_door: 'Planning medewerkers' })
     }

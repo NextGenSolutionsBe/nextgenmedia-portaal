@@ -59,6 +59,7 @@ const begin = (wie = KLANT) => {
     user_herstelcodes: [{ user_id: KLANT, code_hash: hash(HERSTEL) }, { user_id: KLANT, code_hash: hash(RESERVE) }, { user_id: COLLEGA, code_hash: 'collega' }],
     twofa_sessies: [sessie(KLANT), sessie(KLANT, 'ander-toestel'), sessie(BAAS), sessie(COLLEGA)],
     mcp_oauth_tokens: [{ user_id: COLLEGA, revoked_at: null }],
+    remote_sessies: [{ id: 'r1', apparaat_id: 'laptop', gebruiker_id: COLLEGA, status: 'verbonden' }, { id: 'r2', apparaat_id: 'laptop2', gebruiker_id: BAAS, status: 'verbonden' }],
   }), {
     // Beëindigt de aanmeldsessies van één account.
     rpc: async (naam: string, a: { p_user: string }) => {
@@ -123,7 +124,7 @@ test('andere toestellen uitloggen lukt niet: de wijziging geldt, en het antwoord
 
 test('de app van een collega resetten: overal opnieuw inloggen; lukt dat niet, dan is het geen "gelukt" en maakt nog eens klikken het af', async () => {
   const reset = () => beheer.POST(vraag({ actie: 'resetten', authUserId: COLLEGA, wachtwoord: 'x' }))
-  for (const wat of ['twofa_sessies.delete', 'trek_auth_sessies_in', 'mcp_oauth_tokens.update']) {
+  for (const wat of ['twofa_sessies.delete', 'trek_auth_sessies_in', 'mcp_oauth_tokens.update', 'remote_sessies.update']) {
     begin(BAAS)
     stuk = [wat]
     const mis = await reset()
@@ -132,6 +133,8 @@ test('de app van een collega resetten: overal opnieuw inloggen; lukt dat niet, d
     stuk = []
     assert.equal((await reset()).status, 200)
     assert.deepEqual([aangemeld, sessies(COLLEGA), app(COLLEGA), !!db.tabellen.mcp_oauth_tokens[0].revoked_at], [[KLANT, BAAS], 0, undefined, true])
+    // Neemt hij net een laptop over, dan stopt dat ook; wie anders bezig is, werkt door.
+    assert.deepEqual(db.tabellen.remote_sessies.map((r: Rij) => r.status), ['beeindigd', 'verbonden'])
   }
 })
 

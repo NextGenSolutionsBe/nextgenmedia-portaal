@@ -20,6 +20,9 @@ export function DeleteClientButton({ clientId, companyName }: { clientId: string
   const [info, setInfo] = useState<Info | null>(null)
   const [laden, setLaden] = useState(false)
   const [contractenOk, setContractenOk] = useState(false)
+  /** De klant is weg, maar er bleef iets staan: eerst lezen, dan pas naar de lijst. */
+  const [bleef, setBleef] = useState<string | null>(null)
+  const naarLijst = () => { window.location.href = '/admin/clients' }
 
   const naamOk = input.trim().toLowerCase() === companyName.trim().toLowerCase()
   const heeftContracten = (info?.contracten.length ?? 0) > 0
@@ -34,7 +37,7 @@ export function DeleteClientButton({ clientId, companyName }: { clientId: string
       setInfo(j)
     } catch (e) { setError(e instanceof Error ? e.message : 'Kon niet nagaan wat er mee verwijderd wordt.') } finally { setLaden(false) }
   }
-  const sluiten = () => { setOpen(false); setInput(''); setContractenOk(false) }
+  const sluiten = () => { if (bleef) return naarLijst(); setOpen(false); setInput(''); setContractenOk(false) }
 
   const handleDelete = async () => {
     if (!confirmed || !info) return
@@ -48,8 +51,9 @@ export function DeleteClientButton({ clientId, companyName }: { clientId: string
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error)
+      if (json.waarschuwing) { setBleef(json.waarschuwing); setLoading(false); return }
       // Hard reload — bypasses Router Cache so the clients list is guaranteed fresh
-      window.location.href = '/admin/clients'
+      naarLijst()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Fout bij verwijderen')
       setLoading(false)
@@ -76,7 +80,14 @@ export function DeleteClientButton({ clientId, companyName }: { clientId: string
               </button>
             </div>
 
-            <div className="p-5 space-y-4">
+            {bleef && (
+              <div className="p-5 space-y-4">
+                <p className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-4">{bleef}</p>
+                <button onClick={naarLijst} className="btn-primary w-full justify-center">Naar de klantenlijst</button>
+              </div>
+            )}
+
+            <div className={bleef ? 'hidden' : 'p-5 space-y-4'}>
               {laden && <p className="text-sm text-gray-500 flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" />Nagaan wat er mee verwijderd wordt…</p>}
 
               {info && heeftContracten && (

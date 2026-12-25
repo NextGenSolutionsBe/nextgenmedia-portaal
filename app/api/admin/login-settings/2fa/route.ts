@@ -5,6 +5,8 @@ import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { bevestigSetup, herbevestigAdmin, startSetup } from '@/lib/twofa/kern'
 import { trekAlleSessiesIn, wachtwoordKlopt, wisAlleSessies } from '@/lib/twofa/server'
 import { eigenAccount, logSecurity } from '@/lib/twofa/route'
+import { trekConnectorsIn } from '@/lib/mcp/intrekken'
+import { stopSessiesVan } from '@/lib/remote/server'
 
 export const dynamic = 'force-dynamic'
 
@@ -90,13 +92,11 @@ export async function POST(req: NextRequest) {
       await kern.opslag.verwijder(doel)
       await kern.opslag.vervangHerstelcodes(doel, [])
       // Markeringen én aanmeldsessies: op elk toestel is het daarna weer inloggen met het wachtwoord.
-      const afgemeld = await trekAlleSessiesIn(doel)
-      // Overal afgemeld, dus ook de Claude-connectors van dit account.
-      const { error: mcpFout } = await db.from('mcp_oauth_tokens').update({ revoked_at: new Date().toISOString() }).eq('user_id', doel).is('revoked_at', null)
-      if (mcpFout) console.error('[2fa] connectors intrekken mislukt:', mcpFout.message)
+      // Overal afgemeld, dus ook de Claude-connectors van dit account en een lopende Remote control.
+      const afgemeld = (await Promise.all([trekAlleSessiesIn(doel), trekConnectorsIn(db, doel), stopSessiesVan(db, doel)])).every(Boolean)
       logSecurity(req, g.sessie, g.rol, 'auth.2fa.reset_door_admin', `App-2FA van ${wie} gereset — koppelt bij de volgende login een nieuwe app`, { entityId: doel })
       // Elke stap mag nog eens: opnieuw resetten meldt alsnog af.
-      if (!afgemeld || mcpFout) return NextResponse.json({ error: `De app van ${wie} is gereset, maar overal afmelden lukte niet. Klik nog eens op Resetten.` }, { status: 503 })
+      if (!afgemeld) return NextResponse.json({ error: `De app van ${wie} is gereset, maar overal afmelden lukte niet. Klik nog eens op Resetten.` }, { status: 503 })
       return NextResponse.json({ ok: true })
     }
 

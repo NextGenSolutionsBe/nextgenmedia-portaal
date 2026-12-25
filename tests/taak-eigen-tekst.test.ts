@@ -373,6 +373,14 @@ test('werkblok: verzet en opnieuw bevestigd, dan staat de notitie van de medewer
     assert.equal(t.beschrijving, `${eerst.replace('12/01/2027', nl)}\n\n${NOTITIE}`)
     assert.deepEqual([t.beschrijving_json, t.velden.nodig, t.start_op.slice(0, 10)], [null, { tekst: 'De login' }, datum])
   }
+  // Zette iemand er in de agenda een collega bij, dan blijft die staan als het blok weer verandert.
+  const erop = () => db.tabellen.ag_toegewezen.filter((r) => r.item_id === t.id).map((r) => r.persoon_id)
+  const [medewerker] = erop()
+  assert.ok(medewerker)
+  db.tabellen.ag_toegewezen.push({ item_id: t.id, persoon_id: U(77) })
+  blok.briefing = 'Vier reels'
+  assert.equal((await syncWerkblokNaarClickup(db as never, blok.id)).fout, null)
+  assert.deepEqual(erop(), [medewerker, U(77)])
   // Kan de taak even niet gelezen worden, dan zegt het werkblok dat en blijft alles staan.
   const vooraf = structuredClone(t)
   blok.datum = '2027-01-15'
