@@ -20,8 +20,9 @@ M._load = function (req: string, parent: unknown, isMain: boolean) {
 
 export function nepDatabank(tabellen: Record<string, Rij[]>) {
   let teller = 0
-  const tijd = () => `2026-12-20T10:00:00.${String(++teller).padStart(6, '0')}+00:00`
-  for (const r of tabellen.invoices ?? []) r.updated_at ??= tijd()
+  // Elke wijziging krijgt een eigen tijdstip van nu; wat er al stond is van een tijd geleden.
+  const tijd = () => `${new Date().toISOString().slice(0, -1)}${String(++teller % 1000).padStart(3, '0')}+00:00`
+  for (const r of tabellen.invoices ?? []) r.updated_at ??= '2026-01-05T10:00:00.000000+00:00'
   const db = {
     tabellen,
     /** Fout voor een vraag: geef een tekst terug, of niets als ze mag lukken. */

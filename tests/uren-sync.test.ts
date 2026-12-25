@@ -93,6 +93,68 @@ test('twee keer tegelijk: de regels staan er één keer op', async () => {
   assert.equal(db.tabellen.invoices.length, 2, 'geen extra item')
 })
 
+test('overlappend: de tweede ronde leest terwijl de eerste haar bedrag nog moet bewaren, geen item te veel', async () => {
+  const db = wereld()
+  let tweede: Promise<unknown> | null = null
+  db.voor = async (t, s) => {
+    // De factuur staat al op 200, het geschreven bedrag nog op 100: net dan begint een collega.
+    if (t !== 'project_facturen' || s !== 'upsert' || tweede) return
+    tweede = sync(db)
+    await new Promise((r) => setTimeout(r, 200))
+  }
+  await sync(db)
+  await tweede
+  assert.equal(db.tabellen.invoices.length, 2, 'geen item voor volgende maand')
+  assert.equal(factuur(db, OPEN).amount_excl, 200)
+  assert.equal(regels(db, OPEN).length, 1)
+  assert.equal(vanUur(db, 'u3'), OPEN)
+})
+
+test('met de hand aangepast bedrag blijft, ook net na de aanpassing; nieuwe uren gaan naar het volgende item', async () => {
+  const db = wereld()
+  Object.assign(factuur(db, OPEN), { amount_excl: 90, updated_at: db.tijd() })
+  await sync(db)
+  assert.equal(factuur(db, OPEN).amount_excl, 90)
+  assert.equal(vanUur(db, 'u2'), OPEN)
+  const volgend = db.tabellen.invoices.find((f) => ![OPEN, VERSTUURD].includes(f.id))!
+  assert.equal(volgend.amount_excl, 100)
+  assert.equal(vanUur(db, 'u3'), volgend.id)
+})
+
+/** Het open item (1 uur) zit samengevoegd in een andere factuur van dezelfde klant. */
+function metBundel(statusHoofd: string) {
+  const db = wereld()
+  db.tabellen.project_uren = db.tabellen.project_uren.filter((u) => u.id !== 'u3')
+  db.tabellen.invoices.push({ id: 'hoofd', voorstel_sleutel: null, status: statusHoofd, cancelled_at: null, amount_excl: 1100, client_id: 'k1', contract_id: 'c1', gebundeld_in: null, updated_at: '2026-01-05T10:00:00.000000+00:00' })
+  Object.assign(factuur(db, OPEN), { status: 'geannuleerd', gebundeld_in: 'hoofd' })
+  return db
+}
+
+for (const status of ['te_versturen', 'verstuurd']) {
+  test(`samengevoegd met een andere factuur (${status}): de uren worden niet nog eens gefactureerd`, async () => {
+    const db = metBundel(status)
+    await sync(db)
+    assert.deepEqual(db.schrijf, [])
+    assert.equal(vanUur(db, 'u2'), OPEN)
+    // Nagekomen uren van die maand: enkel die op het volgende item.
+    db.tabellen.project_uren.push(uur('u3', `${maandNu}-01`, 60))
+    await sync(db)
+    const volgend = db.tabellen.invoices.find((f) => ![OPEN, VERSTUURD, 'hoofd'].includes(f.id))!
+    assert.equal(volgend.amount_excl, 100)
+    assert.notEqual(volgend.voorstel_sleutel, factuur(db, OPEN).voorstel_sleutel)
+    assert.equal(vanUur(db, 'u2'), OPEN)
+    assert.equal(vanUur(db, 'u3'), volgend.id)
+  })
+}
+
+test('de factuur waarin het item zat is geannuleerd: de uren komen weer op een eigen item', async () => {
+  const db = metBundel('geannuleerd')
+  await sync(db)
+  const nieuw = db.tabellen.invoices.find((f) => ![OPEN, VERSTUURD, 'hoofd'].includes(f.id))!
+  assert.equal(nieuw.amount_excl, 100)
+  assert.equal(vanUur(db, 'u2'), nieuw.id)
+})
+
 test('nieuwe regels bewaren mislukt: de vorige blijven staan en de volgende ronde zet het recht', async () => {
   const db = wereld()
   db.fout = (t, s) => (t === 'invoice_lines' && s === 'insert' ? 'te druk' : undefined)
