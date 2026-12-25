@@ -4,7 +4,7 @@ import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { isFactuurType } from '@/lib/facturatie/item-model'
 import { safeMessage } from '@/lib/api-error'
 import { stopBijLeesfout } from '@/lib/leesfout'
-import { isDienst } from '@/lib/omzet/diensten'
+import { dienstVanRegel } from '@/lib/omzet/diensten'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
@@ -98,7 +98,7 @@ async function slaLijnenOp(admin: Admin, ref: FactuurRef, lijnen: unknown, actor
         aantal: num(raw.aantal) ?? 1, prijs_excl: prijs, btw_pct: num(raw.btw_pct) ?? DEFAULT_VAT, classificatie, opmerking: txt(raw.opmerking),
         artikel: txt(raw.artikel) ?? omschrijving.slice(0, 120), eenheid: txt(raw.eenheid) ?? 'stuk',
         korting_pct: Math.min(100, Math.max(0, num(raw.korting_pct) ?? 0)), korting_eur: Math.max(0, num(raw.korting_eur) ?? 0), is_extra: raw.is_extra === true,
-        service_slug: isDienst(raw.dienst ?? raw.service_slug) ? String(raw.dienst ?? raw.service_slug) : null,
+        service_slug: dienstVanRegel(raw),
       }).select('id').single()
       if (error || !l) continue
       const kostprijs = num(raw.kostprijs_excl)

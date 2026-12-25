@@ -5,7 +5,7 @@
 // bedragen gewone euro's met twee decimalen.
 
 import { leesGetal } from '@/lib/getal'
-import { isDienst } from '@/lib/omzet/diensten'
+import { dienstVanRegel } from '@/lib/omzet/diensten'
 
 export type Classificatie = 'dienst' | 'doorgerekende_kost' | 'gemengd'
 
@@ -179,7 +179,7 @@ export function normaliseerRegels(input: unknown, btwStandaard = 21): FactuurReg
       is_extra: raw.is_extra === true || raw.is_extra === 'true',
       classificatie: klass,
       opmerking: raw.opmerking ? String(raw.opmerking).slice(0, 500) : null,
-      ...('dienst' in raw || 'service_slug' in raw ? { dienst: isDienst(raw.dienst ?? raw.service_slug) ? String(raw.dienst ?? raw.service_slug) : null } : {}),
+      ...('dienst' in raw || 'service_slug' in raw ? { dienst: dienstVanRegel(raw) } : {}),
       ...(typeof raw.gebundeld_uit === 'string' && raw.gebundeld_uit ? { gebundeld_uit: raw.gebundeld_uit } : {}),
     })
   }

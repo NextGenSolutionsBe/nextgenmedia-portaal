@@ -20,7 +20,7 @@ const INTERNAL_MARKERS = [
   'pgrst', 'postgres', 'supabase', 'jwt', 'schema cache', 'does not exist',
   'econnrefused', 'etimedout', 'fetch failed', 'at async', 'at object.',
   // Een databank onder druk of een waarde die niet past.
-  'connection pool', 'canceling statement', 'json object', 'out of range', 'field overflow', 'value too long',
+  'connection pool', 'connection slots', 'retrying the connection', 'canceling statement', 'json object', 'out of range', 'field overflow', 'value too long',
   'deadlock', 'could not serialize', 'upstream',
 ]
 

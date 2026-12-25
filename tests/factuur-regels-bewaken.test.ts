@@ -62,6 +62,15 @@ test('veranderde er niets, dan gaat opslaan gewoon door, ook opnieuw na een antw
   for (let i = 0; i < 2; i++) { assert.equal((await bewaar(oud, een, [...een, ...een])).status, 200); assert.deepEqual(inhoud(oud), [979, ['Beheer', 979]]) }
 })
 
+test('een factuur openen en bewaren laat de dienst van elke regel staan', async () => {
+  // De databank vult `dienst` zelf met de naam uit de catalogus; de rapportage per dienst telt op `service_slug`.
+  const db = wereld({ invoice_lines: [lijn('Beheer', 979, { dienst: 'social_media', service_slug: 'social-media' }), lijn('Shoot', 780, { volgnr: 2, dienst: 'foto_video', service_slug: null })] })
+  const geladen = await regelsVan(db)
+  assert.deepEqual(geladen.map((r) => r.dienst), ['social-media', null])
+  assert.equal((await bewaar(db, geladen.map((r) => ({ ...r, omschrijving: 'Eigen tekst' })), [...geladen, ...geladen])).status, 200)
+  assert.deepEqual(db.tabellen.invoice_lines.map((l) => [l.service_slug, l.omschrijving]), [['social-media', 'Eigen tekst'], [null, 'Eigen tekst']])
+})
+
 test('een factuur openen als een lezing mislukt geeft een fout, nooit één verzonnen regel', async () => {
   for (const tabel of ['invoices', 'invoice_lines']) {
     const db = wereld({ invoice_lines: [lijn('Beheer', 500), lijn('Advertenties', 479, { volgnr: 2 })] })
