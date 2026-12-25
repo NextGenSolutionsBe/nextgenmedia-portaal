@@ -16,7 +16,7 @@ import { nummerAlGebruikt } from '@/lib/facturatie/factuurnummer-server'
 import { isNummerBezet } from '@/lib/facturatie/factuurnummer'
 import { koppelFout } from '@/lib/facturatie/afscherming-server'
 import { magRijZien } from '@/lib/bedrijven/afscherming-server'
-import { leesVerplaatsing } from '@/lib/facturen/kilometers'
+import { leesVerplaatsing, regelsAangepast } from '@/lib/facturen/kilometers'
 
 export const dynamic = 'force-dynamic'
 
@@ -46,6 +46,8 @@ async function historiek(admin: Admin, invoiceId: string, rijen: { actie: string
   try { await admin.from('invoice_wijzigingen').insert(rijen.map((r) => ({ invoice_id: invoiceId, actie: r.actie, veld: r.veld ?? null, oud: r.oud ?? null, nieuw: r.nieuw ?? null, reden: r.reden ?? null, actor_email: actorEmail }))) } catch { /* historiek mag nooit breken */ }
 }
 
+const uitLijnen = (lijnen: Record<string, unknown>[] | null, btw: number): FactuurRegel[] => normaliseerRegels((lijnen ?? []).map((l) => ({ ...l, artikel: l.artikel ?? l.omschrijving })), btw)
+
 async function laad(admin: Admin, id: string) {
   const [{ data: inv }, { data: lijnen }, { data: wijzigingen }] = await Promise.all([
     admin.from('invoices').select('*').eq('id', id).maybeSingle(),
@@ -58,7 +60,7 @@ async function laad(admin: Admin, id: string) {
     inv.contract_id ? admin.from('contracts').select('id, title, status').eq('id', inv.contract_id).maybeSingle() : Promise.resolve({ data: null }),
   ])
   const btw = btwOfStandaard(inv.vat_pct)
-  let regels: FactuurRegel[] = normaliseerRegels((lijnen ?? []).map((l: Record<string, unknown>) => ({ ...l, artikel: l.artikel ?? l.omschrijving })), btw)
+  let regels = uitLijnen(lijnen, btw)
   // Facturen van vóór de regels: één regel die het bestaande bedrag draagt (niet opgeslagen tot iemand bewerkt).
   if (regels.length === 0) regels = [regelUitBedrag(String(inv.description ?? 'Factuur'), Number(inv.amount_excl) || 0, btw)]
   const totalen = berekenTotalen(regels)
@@ -188,6 +190,15 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
       const dagen = termijnOfStandaard('payment_term_days' in patch ? patch.payment_term_days : inv.payment_term_days)
       const d = new Date(((patch.invoice_date as string | undefined) ?? String(inv.invoice_date).slice(0, 10)) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + dagen)
       patch.due_date = d.toISOString().slice(0, 10)
+    }
+    // Een maanditem met uren: zijn de regels zelf aangepast, dan werkt de app het niet meer bij, ook niet met hetzelfde totaal.
+    if (regels && String(inv.voorstel_sleutel ?? '').startsWith('uren:')) {
+      const { data: nu, error: ne } = await admin.from('invoice_lines').select('*').eq('invoice_id', id).order('volgnr')
+      if (ne) throw new Error(ne.message)
+      if (nu?.length && regelsAangepast(uitLijnen(nu, btwOfStandaard(inv.vat_pct)), regels)) {
+        const { error: ke } = await admin.from('project_facturen').update({ geschreven_bedrag: null }).eq('invoice_id', id).eq('soort', 'uren')
+        if (ke) throw new Error(ke.message)
+      }
     }
     patch.updated_at = new Date().toISOString()
 
