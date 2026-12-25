@@ -5,6 +5,7 @@ import { MERK_STIJL, mailMerkVan, type MailMerk } from '@/lib/merk-mail'
 import { OFFERTE_BUCKET, type Offerte } from '@/lib/offertes'
 import { OfferteFout, maakOfferte, leesOfferte, verwijderOfferte } from '@/lib/offertes-server'
 import { leesPipelineKeuze } from '@/lib/opdrachten-keuze'
+import { kaartBijAndereKlant, kaartVoorOfferte } from '@/lib/opdrachten-offertes'
 import { controleerPipelineKeuze } from '@/lib/opdrachten-keuze-server'
 import {
   leesInhoud, controleerOpmaak, berekenPrijs, volgendOffertenummer, isVerantwoordelijke, verantwoordelijkeNaam, FICHE_NAAR_DIENST,
@@ -240,6 +241,9 @@ export async function maakOpgemaakteOfferte(admin: Admin, b: Record<string, unkn
   }
   const klant = await klantVoorPdf(admin, v.clientId, v.klantNaam)
   if (!klant) throw new OfferteFout('Die klant bestaat niet.')
+  // Een verstuurde offerte aanpassen = een kopie. Is die voor een andere klant, dan hoort ze niet op de kaart van de vorige.
+  const bron = typeof b.kopie_van === 'string' && UUID.test(b.kopie_van) ? await leesOfferte(admin, b.kopie_van) : null
+  if (bron?.opdracht_id && bron.opdracht_id === v.opdrachtId && (await kaartBijAndereKlant(admin, bron, { client_id: v.clientId, klant_naam: klant.naam })) !== 'blijft') v.opdrachtId = null
   const prijs = berekenPrijs(v.inhoud.prijs, v.inhoud.extra)
   const minimum = await bewaakMinimum(admin, v, prijs.excl, b)
   const bytes = await bouwOffertePdf(admin, { inhoud: v.inhoud, merk: v.merk, verantwoordelijke: v.verantwoordelijke, nummer: v.nummer, klant })
@@ -278,18 +282,25 @@ export async function wijzigOpgemaakteOfferte(admin: Admin, id: string, b: Recor
   if (!klant) throw new OfferteFout('Die klant bestaat niet.')
   const prijs = berekenPrijs(v.inhoud.prijs, v.inhoud.extra)
   const minimum = await bewaakMinimum(admin, v, prijs.excl, b)
+  const kaart = await kaartBijAndereKlant(admin, o, { client_id: v.clientId, klant_naam: klant.naam })
   const bytes = await bouwOffertePdf(admin, { inhoud: v.inhoud, merk: v.merk, verantwoordelijke: v.verantwoordelijke, nummer: v.nummer, klant })
   const pdf = await bewaarPdf(admin, bytes, v.nummer, klant.naam)
   const { data, error } = await admin.from('offertes').update({
     ...velden(v), titel: String(v.inhoud.algemeen.projectnaam).slice(0, 160), bedrag_excl: prijs.excl || null, geldig_tot: v.inhoud.algemeen.geldig_tot,
     merk: v.merk, client_id: v.clientId, klant_naam: klant.naam, pdf_pad: pdf.pad, pdf_naam: pdf.naam, updated_at: nu(),
+    ...(kaart === 'los' ? { opdracht_id: null } : {}),
   }).eq('id', id).eq('status', 'concept').select('*')
   if (error) throw new Error(error.message)
   const na = ((data ?? [])[0] ?? null) as Offerte | null
   if (!na) { await admin.storage.from(OFFERTE_BUCKET).remove([pdf.pad]).catch(() => {}); throw new OfferteFout('Deze offerte werd intussen verstuurd. Maak een kopie om ze aan te passen.', 409) }
   if (o.pdf_pad !== pdf.pad) await admin.storage.from(OFFERTE_BUCKET).remove([o.pdf_pad]).catch(() => {})
+  // Van de kaart van de vorige klant af: die van de nieuwe klant, of een nieuwe. Lukt dat even niet, dan doet het bord het bij het openen.
+  if (kaart === 'los') na.opdracht_id = (await kaartVoorOfferte(admin, id).catch(() => null))?.opdrachtId ?? null
   if (na.opdracht_id) {
-    await admin.from('opdrachten').update({ bedrag_excl: prijs.excl || null, updated_at: nu() }).eq('id', na.opdracht_id).eq('aangemaakt_door_offerte', id).then(() => null, () => null)
+    const klantOpKaart = kaart === 'volgt' ? { client_id: v.clientId, klant_vrij: v.clientId ? null : klant.naam } : {}
+    // De kaart die de app voor deze offerte maakte, volgt ook het bedrijf van de offerte.
+    const { error: kaartFout } = await admin.from('opdrachten').update({ bedrag_excl: prijs.excl || null, ...klantOpKaart, ...(v.merk !== o.merk ? { merk: v.merk } : {}), updated_at: nu() }).eq('id', na.opdracht_id).eq('aangemaakt_door_offerte', id)
+    if (kaartFout && kaart === 'volgt') throw new OfferteFout('De offerte is bewaard, maar de kaart in de Pipeline kreeg de nieuwe klant niet. Pas de klant aan op de kaart.', 500)
     await vulKaartAan(admin, na.opdracht_id, v, id).catch(() => null)
   }
   await logMinimum(admin, id, minimum, door)

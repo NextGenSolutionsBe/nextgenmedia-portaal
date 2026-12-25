@@ -1,9 +1,11 @@
 import 'server-only'
+import { isDeepStrictEqual } from 'util'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { meld } from '@/lib/personeel/server'
 import { leesWerking } from '@/lib/werking/instellingen'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { rijVanVast } from '@/lib/bedrijven/afscherming'
+import { schoonDocJson } from '@/lib/agenda/doc-opmaak'
 import {
   WO_STATUS, statusUitMensen, magBeslissen, controleerWeigering, magOpleveren, projectAfronden, magTaakVerplaatsen,
   controleerTaak, controleerWerkopdracht, controleerUren, controleerBestand, veiligeNaam, isTaakStatus, voorMedewerker, isWoStatus,
@@ -384,8 +386,11 @@ export async function wijzig(admin: Admin, id: string, invoer: Record<string, un
     c = await bewaar()
   }
   const gewijzigd: string[] = []
-  if (c.w.deadline_op !== wo.deadline_op) gewijzigd.push('de deadline')
-  if (c.w.briefing !== wo.briefing || JSON.stringify(c.w.briefing_json) !== JSON.stringify(wo.briefing_json)) gewijzigd.push('de briefing')
+  // Hetzelfde moment en dezelfde opmaak, niet dezelfde tekens: de databank schrijft een tijdstip en de volgorde in de opmaak anders op.
+  const ms = (op: unknown) => (op ? Date.parse(String(op)) : null)
+  const opmaak = (json: unknown) => (json ? JSON.parse(JSON.stringify(schoonDocJson(json))) : null)
+  if (ms(c.w.deadline_op) !== ms(wo.deadline_op)) gewijzigd.push('de deadline')
+  if ((c.w.briefing ?? null) !== (wo.briefing ?? null) || !isDeepStrictEqual(opmaak(c.w.briefing_json), opmaak(wo.briefing_json))) gewijzigd.push('de briefing')
   if (gewijzigd.length) {
     // De briefing bewaart vanzelf tijdens het typen: één regel in de tijdlijn per half uur, één melding per twee uur.
     const { data: laatste } = await admin.from('werkopdracht_events').select('created_at').eq('werkopdracht_id', id).eq('soort', 'gewijzigd').order('created_at', { ascending: false }).limit(1).maybeSingle()
