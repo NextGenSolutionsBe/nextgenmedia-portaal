@@ -81,6 +81,17 @@ test('te versturen telt de open facturen, en gefactureerde maanden van een reeks
   assert.match(t, /1\.300[^0-9]*omzet/)
 })
 
+test('een open factuur van een contract dat niet getekend is, is nog niet te versturen en geen omzet', async () => {
+  stand.ik = 'baas'
+  Object.assign(stand.db, {
+    contracts: [{ id: 'c1', client_id: 'k', title: 'Contract', status: 'signed' }, { id: 'c2', client_id: 'k', title: 'Nieuw', status: 'sent' }],
+    invoices: [['f1', 'c1', 'te_versturen', 100], ['f2', 'c2', 'te_versturen', 5000], ['f3', 'c2', 'verstuurd', 20], ['f4', null, 'te_versturen', 3]]
+      .map(([id, contract_id, status, amount_excl]) => ({ id, client_id: 'k', contract_id, status, amount_excl })),
+  })
+  const t = await hub()
+  assert.match(t, /2 te versturen/); assert.match(t, /€\s?123[^0-9]*omzet/)
+})
+
 test('zijn de facturen of de maanden even niet te lezen, dan staat er geen bedrag (een te laag bedrag lijkt gewoon juist)', async () => {
   stand.ik = 'baas'
   Object.assign(stand.db, {

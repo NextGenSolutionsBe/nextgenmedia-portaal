@@ -12,6 +12,7 @@ import { isDomein, eigenaarVanDomein, isEigenaar, domeinLabel, eindUur } from '@
 import { klantcallScorecard } from '@/lib/klantcall-server'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import { gefactureerdeMaanden, laadMaandreeksen, openMaanden } from './maandreeksen'
+import { zonderWachtend } from '@/lib/facturen/wacht-op-contract'
 import {
   CIJFERS, EIGENAAR_DOMEIN, leesScorecard, weken, perWeek, maandagVan, leesActies, leesNotities, notitiesSamen, controleerActie, controleerDoel, isStem, uitslag, werkvoorraad, beslisWijze, startStatus, grootteVan, statusLabel, leesBeslisBedrag, BEDRAG_FOUT,
   type CijferKey, type ScorecardInstellingen, type Week, type Actiepunt, type Belofte, type Stem,
@@ -132,13 +133,19 @@ export async function bewaarScorecard(admin: Admin, b: unknown, ik: Ik): Promise
 export async function werkvoorraadPerBedrijf(admin: Admin) {
   const vandaag = vandaagBrussel(), van = weken(vandaag, 13)[0].van
   type Rij = { amount_excl: number | null; bedrijf: string | null; kind: string | null }
-  const [teVersturen, verstuurd, { reeksen, maanden }] = await Promise.all([
-    veilig<Rij>(admin.from('invoices').select('amount_excl, bedrijf, kind').eq('status', 'te_versturen').limit(5000)),
+  type Open = Rij & { id: string; contract_id: string | null; voorstel_sleutel: string | null }
+  const [ruwOpen, verstuurd, { reeksen, maanden }] = await Promise.all([
+    veilig<Open>(admin.from('invoices').select('id, amount_excl, bedrijf, kind, contract_id, voorstel_sleutel').eq('status', 'te_versturen').limit(5000)),
     veilig<Rij>(admin.from('invoices').select('amount_excl, bedrijf, kind').in('status', UITGEREIKT).gte('invoice_date', van).limit(5000)),
     laadMaandreeksen(admin),
   ])
+  // Een maand met een eigen factuur volgt het contract van haar reeks. Zijn de contracten niet te lezen, dan telt alles mee.
+  const reeksContract = new Map(reeksen.map((r) => [r.id, r.contract_id ?? null]))
+  const perFactuur = new Map(maanden.filter((m) => m.invoice_id).map((m) => [m.invoice_id!, reeksContract.get(m.recurring_id) ?? null]))
+  const facturen = ruwOpen.map((f) => ({ ...f, contract_id: f.contract_id ?? perFactuur.get(f.id) ?? null }))
+  const [teVersturen, lopend] = await Promise.all([zonderWachtend(admin, facturen).catch(() => facturen), zonderWachtend(admin, reeksen).catch(() => reeksen)])
   // De maandreeksen aan beide kanten: enkel bij gefactureerd zou de voorraad te kort lijken.
-  const open: Rij[] = [...teVersturen, ...openMaanden(reeksen, maanden, vandaag.slice(0, 7))]
+  const open: Rij[] = [...teVersturen, ...openMaanden(lopend, maanden, vandaag.slice(0, 7))]
   const gef: Rij[] = [...verstuurd, ...gefactureerdeMaanden(reeksen, maanden).filter((m) => m.invoice_date >= van)]
   const telt = (k: string | null) => { const x = String(k ?? 'client'); return x !== 'wam' && !x.startsWith('setter') }
   return (['nextgenmedia', 'nextgensolutions'] as const).map((b) => {

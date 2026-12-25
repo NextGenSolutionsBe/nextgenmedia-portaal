@@ -1,5 +1,8 @@
 import 'server-only'
 import { projectOnderwerp } from '@/lib/opdrachten-kanban'
+import { maandIsGefactureerd } from '@/lib/invoices'
+import { stopBijLeesfout } from '@/lib/leesfout'
+import { zonderWachtend } from '@/lib/facturen/wacht-op-contract'
 import { klantWaarde, margePerProject, kostTotaal, type GeldRij, type Waarde } from './fase7'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -10,7 +13,8 @@ const UITGEREIKT = ['verstuurd', 'gefactureerd', 'betaald']
 const vandaagBrussel = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
 
 export async function leesUurtarief(admin: Admin): Promise<number | null> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', UURTARIEF_SLEUTEL).maybeSingle()
+  const { data, error } = await admin.from('app_settings').select('value').eq('key', UURTARIEF_SLEUTEL).maybeSingle()
+  stopBijLeesfout({ error })
   const n = Number((data?.value as { tarief?: unknown } | null)?.tarief)
   return Number.isFinite(n) && n > 0 ? n : null
 }
@@ -31,37 +35,42 @@ export async function klantWaardeVan(admin: Admin, clientId: string): Promise<Kl
     const a = await admin.from('cost_entries').select('type, amount_excl, cost_date, start_date, end_date, billing_frequency, bedrijf, opdracht_id').eq('client_id', clientId)
     return a.error ? await admin.from('cost_entries').select('type, amount_excl, cost_date, start_date, end_date, billing_frequency, bedrijf').eq('client_id', clientId) : a
   }
-  const aankopenQ = async () => {
-    const a = await admin.from('purchases').select('amount_excl, entry_date, bedrijf, opdracht_id, status, cost_entry_id, deleted_at').eq('client_id', clientId)
-    return a.error ? { data: [] } : a
-  }
-  const [{ data: inv }, { data: reeksen }, { data: kos }, { data: aank }, { data: kaarten }, { data: shoots }, { data: ngs }, uurtarief] = await Promise.all([
-    admin.from('invoices').select('amount_excl, invoice_date, status, kind, bedrijf, contract_id').eq('client_id', clientId).limit(2000),
+  const [uurtarief, ...gelezen] = await Promise.all([
+    leesUurtarief(admin),
+    admin.from('invoices').select('id, amount_excl, invoice_date, status, kind, bedrijf, contract_id, voorstel_sleutel').eq('client_id', clientId).limit(2000),
     admin.from('recurring_invoices').select('id, bedrijf, contract_id').eq('client_id', clientId),
-    kostenQ(), aankopenQ(),
+    kostenQ(),
+    admin.from('purchases').select('amount_excl, entry_date, bedrijf, opdracht_id, status, cost_entry_id, deleted_at').eq('client_id', clientId),
     admin.from('opdrachten').select('id, titel, diensten, contract_id').eq('client_id', clientId),
-    admin.from('shoot_briefings').select('tijd_rijden_min, tijd_shoot_min, tijd_nabewerking_min, status').eq('client_id', clientId).then((r: { error: unknown; data: unknown }) => (r.error ? { data: [] } : r)),
-    admin.from('ngs_projecten').select('id').eq('client_id', clientId).is('gearchiveerd_op', null).then((r: { error: unknown; data: unknown }) => (r.error ? { data: [] } : r)),
-    leesUurtarief(admin).catch(() => null),
+    admin.from('shoot_briefings').select('tijd_rijden_min, tijd_shoot_min, tijd_nabewerking_min, status').eq('client_id', clientId),
+    admin.from('ngs_projecten').select('id').eq('client_id', clientId).is('gearchiveerd_op', null),
   ])
+  // Niet te lezen is geen € 0: dan liever een fout dan een verkeerde marge.
+  stopBijLeesfout(...gelezen)
+  const [{ data: inv }, { data: reeksen }, { data: kos }, { data: aank }, { data: kaarten }, { data: shoots }, { data: ngs }] = gelezen
   const kaartVanContract = new Map(((kaarten ?? []) as { id: string; contract_id: string | null }[]).filter((k) => k.contract_id).map((k) => [k.contract_id!, k.id]))
+  type Factuur = { id: string; amount_excl: number | null; invoice_date: string | null; status: string | null; kind: string | null; bedrijf: string | null; contract_id: string | null; voorstel_sleutel: string | null }
+  const rs = (reeksen ?? []) as { id: string; bedrijf: string | null; contract_id: string | null }[]
+  const vanMaanden = rs.length ? await admin.from('recurring_invoice_months').select('recurring_id, month, status, amount_excl, invoice_id, verwijderd_op').in('recurring_id', rs.map((r) => r.id)) : { data: [] }
+  stopBijLeesfout(vanMaanden)
+  const maanden = (vanMaanden.data ?? []) as { recurring_id: string; month: string; status: string | null; amount_excl: number | null; invoice_id: string | null; verwijderd_op: string | null }[]
+  const per = new Map(rs.map((r) => [r.id, r]))
+  // Een maand met een eigen factuur volgt het contract van haar reeks.
+  const reeksContract = new Map(maanden.filter((m) => m.invoice_id).map((m) => [m.invoice_id!, per.get(m.recurring_id)?.contract_id ?? null]))
+  const alle = ((inv ?? []) as Factuur[]).map((f) => ({ ...f, contract_id: f.contract_id ?? reeksContract.get(f.id) ?? null }))
+  const isOpen = (f: Factuur) => f.status === 'te_versturen'
   const facturen: GeldRij[] = [], gepland: GeldRij[] = []
-  for (const f of (inv ?? []) as { amount_excl: number | null; invoice_date: string | null; status: string | null; kind: string | null; bedrijf: string | null; contract_id: string | null }[]) {
+  for (const f of [...alle.filter((x) => !isOpen(x)), ...await zonderWachtend(admin, alle.filter(isOpen))]) {
     const kind = String(f.kind ?? 'client')
     if (kind === 'wam' || kind.startsWith('setter')) continue
     const r: GeldRij = { bedrijf: f.bedrijf, bedrag: Number(f.amount_excl) || 0, datum: f.invoice_date, project: f.contract_id ? kaartVanContract.get(f.contract_id) ?? null : null }
     if (UITGEREIKT.includes(String(f.status))) facturen.push(r)
     else if (f.status === 'te_versturen') gepland.push(r)
   }
-  const rs = (reeksen ?? []) as { id: string; bedrijf: string | null; contract_id: string | null }[]
-  if (rs.length) {
-    const { data: maanden } = await admin.from('recurring_invoice_months').select('recurring_id, month, status, amount_excl, invoice_id, verwijderd_op').in('recurring_id', rs.map((r) => r.id))
-    const per = new Map(rs.map((r) => [r.id, r]))
-    for (const m of (maanden ?? []) as { recurring_id: string; month: string; status: string | null; amount_excl: number | null; invoice_id: string | null; verwijderd_op: string | null }[]) {
-      if (m.invoice_id || m.verwijderd_op || m.status !== 'verstuurd') continue
-      const r = per.get(m.recurring_id)
-      facturen.push({ bedrijf: r?.bedrijf ?? null, bedrag: Number(m.amount_excl) || 0, datum: `${m.month.slice(0, 7)}-01`, project: r?.contract_id ? kaartVanContract.get(r.contract_id) ?? null : null })
-    }
+  for (const m of maanden) {
+    if (!maandIsGefactureerd(m)) continue
+    const r = per.get(m.recurring_id)
+    facturen.push({ bedrijf: r?.bedrijf ?? null, bedrag: Number(m.amount_excl) || 0, datum: `${m.month.slice(0, 7)}-01`, project: r?.contract_id ? kaartVanContract.get(r.contract_id) ?? null : null })
   }
   type KostRij = Parameters<typeof kostTotaal>[0] & { bedrijf: string | null; opdracht_id?: string | null }
   const kosten: GeldRij[] = ((kos ?? []) as KostRij[])
@@ -79,8 +88,9 @@ export async function klantWaardeVan(admin: Admin, clientId: string): Promise<Kl
   let uren = minuten / 60
   const ngsIds = ((ngs ?? []) as { id: string }[]).map((p) => p.id)
   if (ngsIds.length) {
-    const { data: st } = await admin.from('ngs_user_stories').select('bestede_uren').in('project_id', ngsIds).is('verwijderd_op', null)
-    uren += ((st ?? []) as { bestede_uren: number | null }[]).reduce((t, x) => t + Number(x.bestede_uren ?? 0), 0)
+    const st = await admin.from('ngs_user_stories').select('bestede_uren').in('project_id', ngsIds).is('verwijderd_op', null)
+    stopBijLeesfout(st)
+    uren += ((st.data ?? []) as { bestede_uren: number | null }[]).reduce((t, x) => t + Number(x.bestede_uren ?? 0), 0)
   }
   const w = klantWaarde({ facturen, gepland, kosten, uren, uurtarief })
   const naam = new Map(((kaarten ?? []) as { id: string; titel: string | null; diensten: string[] | null }[]).map((k) => [k.id, projectOnderwerp(k.diensten, k.titel) || k.titel || 'Project']))

@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { groepeer, taakTitel, taakBeschrijving, beslis, afdrukVan, taakRef, leesRef, venster, type TaakMoment } from '../lib/facturatie/factuur-taken'
+import { groepeer, taakTitel, taakBeschrijving, beslis, afdrukVan, vasteId, taakRef, leesRef, venster, type TaakMoment } from '../lib/facturatie/factuur-taken'
 
 const m = (id: string, datum: string, klant: string, status: TaakMoment['status'] = 'gepland', bedrag = 100, wie: string | null = 'Bram Reinquin'): TaakMoment =>
   ({ id, datum, klant, omschrijving: `Werk ${id}`, project: null, type: 'Eenmalig', bedrag_excl: bedrag, status, verantwoordelijke: wie })
@@ -60,6 +60,21 @@ test('heropenen: na de app altijd, na een mens enkel als er een factuur bijkwam'
   const r = beslis(drie, doorMens) as { soort: string; heropen?: boolean; reden?: string }
   assert.equal(r.heropen, true)
   assert.match(r.reden ?? '', /Er kwam een factuur bij: T/)
+})
+
+test('een maand die een eigen factuur krijgt, blijft dezelfde: geen weggehaalde of afgevinkte taak komt terug', () => {
+  const [REF, DAG] = ['facturen:2026-12-31:p-bram', '2026-12-31']
+  const eigen: TaakMoment = { ...m('inv:9', DAG, 'Hosting'), recurring_id: 'r1', reeksMaand: '2027-01' }
+  assert.deepEqual([vasteId(eigen), vasteId(m('rec:r1:2027-01', DAG, 'Hosting')), vasteId(m('inv:3', DAG, 'A'))], ['rec:r1:2027-01', 'rec:r1:2027-01', 'inv:3'])
+  const g = groepeer([eigen], persoon).get(REF)!, erbij = groepeer([eigen, m('inv:4', DAG, 'Nieuw')], persoon).get(REF)!
+  // Ook wat eerder onder het factuurnummer bewaard werd, telt.
+  for (const stond of ['rec:r1:2027-01', 'inv:9']) {
+    const klaar = { id: 't', status: 'klaar', afgerond_door: 'Bram', velden: { facturen: { open: [stond], afdruk: 'x' } } }
+    assert.deepEqual(beslis(g, null, new Set([stond])), { soort: 'niets' })
+    assert.deepEqual(beslis(g, klaar), { soort: 'werk_bij' })
+    assert.deepEqual(beslis(erbij, null, new Set([stond])), { soort: 'maak' })
+    assert.deepEqual(beslis(erbij, klaar), { soort: 'werk_bij', heropen: true, reden: 'Er kwam een factuur bij: Nieuw.' })
+  }
 })
 
 test('ref en venster', () => {

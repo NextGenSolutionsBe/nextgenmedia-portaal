@@ -7,6 +7,7 @@ import { FEATURES } from '@/lib/features'
 import { magIk } from '@/lib/instellingen/laden'
 import { maandIsGefactureerd, normalizeInvoiceStatus } from '@/lib/invoices'
 import { stopBijLeesfout } from '@/lib/leesfout'
+import { zonderWachtend } from '@/lib/facturen/wacht-op-contract'
 
 /** De omzet van een klant ziet enkel wie Facturen of Financiën mag bekijken (zoals Klantwaarde lager op de fiche). */
 export async function magOmzetZien(): Promise<boolean> {
@@ -25,11 +26,14 @@ async function maandenVan(admin: ReturnType<typeof createAdminSupabaseClient>, c
   return (maanden.data ?? []) as ReeksMaand[]
 }
 
-type Factuur = { status: string; amount_excl: number | null; kind: string | null }
+type Factuur = { status: string; amount_excl: number | null; kind: string | null; contract_id: string | null; voorstel_sleutel: string | null }
+/** Wat nog moet vertrekken voor een contract dat niet getekend is, telt niet mee (zoals in Facturen). */
 async function facturenVan(admin: ReturnType<typeof createAdminSupabaseClient>, clientId: string): Promise<Factuur[]> {
-  const r = await admin.from('invoices').select('status, amount_excl, kind').eq('client_id', clientId)
+  const r = await admin.from('invoices').select('status, amount_excl, kind, contract_id, voorstel_sleutel').eq('client_id', clientId)
   stopBijLeesfout(r)
-  return (r.data ?? []) as Factuur[]
+  const isOpen = (f: Factuur) => normalizeInvoiceStatus(f.status) === 'te_versturen'
+  const alle = (r.data ?? []) as Factuur[]
+  return [...alle.filter((f) => !isOpen(f)), ...await zonderWachtend(admin, alle.filter(isOpen))]
 }
 
 // Klant als centrale hub: één klikbaar overzicht van alles wat aan deze klant hangt.

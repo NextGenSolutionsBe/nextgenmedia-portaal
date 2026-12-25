@@ -891,6 +891,7 @@ export function volgendOpvolgmoment(vervaldag: string, vandaag: string): string 
 }
 
 /** `reeks` = een maand van een reeks zonder eigen factuur: dan is `id` geen factuur (`reeks:<reeks>:<maand>`). */
+export const isReeksOpvolging = (sleutel: string) => sleutel.startsWith('factuur:reeks:')
 export type FactuurVoorOpvolging = { id: string; reeks?: boolean; nummer: string | null; klant: string | null; vervaldag: string; factuurdatum: string | null; bedrag_incl: number | null }
 
 export function factuurOpvolging(f: FactuurVoorOpvolging, vandaag: string, inst: Instellingen): Sjabloon {
@@ -1105,6 +1106,12 @@ export function isVervallen(t: FiscaleTaak, gemaakt: Set<string>, vandaag: strin
   const a = anker(t)
   return (!a || a >= vandaag) && !aangeraakt(t)
 }
+
+/**
+ * "Betaling opvolgen" voor een factuur die niet (meer) vervallen is: de termijn of datum werd aangepast, ze staat terug op
+ * te factureren of is geannuleerd. Enkel als niemand de taak aanraakte; vervalt ze later toch, dan staat de taak weer aan.
+ */
+export const isNietMeerVervallen = (t: FiscaleTaak, gemaakt: Set<string>): boolean => t.bron === 'factuur' && t.actief && !gemaakt.has(t.sleutel) && !aangeraakt(t)
 
 // ── De taak in de agenda (spiegel) ───────────────────────────────────────────
 
