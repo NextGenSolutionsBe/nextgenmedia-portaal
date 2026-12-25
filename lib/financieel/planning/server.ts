@@ -6,6 +6,7 @@ import { leesFiscaal, bewaarInstellingen } from '@/lib/fiscaal/server'
 import { boekjaren, leesInstellingen, aanslagjaarVan, vennootschapsbijdrageDag, vennootschapsbijdrageVrijAangevraagd, BV_OPRICHTING, type Boekjaar, type Instellingen } from '@/lib/fiscaal/model'
 import { leesActorNamen } from '@/lib/actor-namen'
 import { stopBijLeesfout } from '@/lib/leesfout'
+import { shiftYM } from '@/lib/invoices'
 import { paramsVoor } from './belgie'
 import { leesPlan, bewaarbaar, type MaandBasis, type PlanInstellingen, type Vbijdrage } from './model'
 import { laadVennotenData } from '@/lib/vennoot-uitgaven-server'
@@ -95,7 +96,7 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
     Promise.all(jaren.map((j) => loadCore(j))),
     laadBvBronnen(boekjaar),
     laadPotentieel(vandaag),
-    laadVennotenData(admin, null).catch(() => null),
+    laadVennotenData(admin, null, { streng: true }), // zonder hun budget lijkt de winst te hoog
   ])
   const coreVan = (maand: string): FinanceCore => cores[jaren.indexOf(Number(maand.slice(0, 4)))]
 
@@ -109,7 +110,7 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
   const uitApp: PlanFactuur[] = []
   for (const r of cores.flatMap((c) => c.omzetRegels)) {
     if (!inMaanden(r.maand)) continue
-    const sleutel = r.bron === 'invoice' ? r.id : `${r.id}|${r.maand}`
+    const sleutel = r.bron === 'invoice' ? r.id : `${r.id}|${r.reeksMaand ?? r.maand}`
     const extra = r.bron === 'invoice' ? bv.facturen.get(r.id) : bv.maanden.get(sleutel)
     const peppol = r.bron === 'invoice' ? bv.peppolFactuur.has(r.id) : bv.peppolMaand.has(sleutel)
     if (!teltVoorBv({ gefactureerd: r.gefactureerd, peppol, verstuurd_op: extra?.sent_at ?? null }, bv.start)) {
@@ -130,12 +131,12 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
   // automatische vennootschapsbijdrage tellen hier niet (op vraag): ze zitten
   // in het grootboek zodra ze geboekt zijn. Financiën rekent zoals vroeger.
   const lopend = vandaag.slice(0, 7)
-  const vennootBudget = vennoten ? vennootBudgetKosten({
+  const vennootBudget = vennootBudgetKosten({
     maanden: boekjaar.maanden, lopend,
     budget: budgetVan(vennoten.regels, vennoten.uitgaven, lopend),
     uitgaven: vennoten.uitgaven, terugkerend: vennoten.terugkerend, extras: vennoten.extras, extraAkkoorden: vennoten.extraAkkoorden,
     inKosten: uitgavenInKosten(vennoten.uitgaven.filter((u) => !u.gearchiveerd_op), costs.filter((x) => x.type === 'one_time').map((x) => ({ datum: (x as { cost_date?: string | null }).cost_date ?? null, bedrag: Number(x.amount_excl) }))),
-  }) : []
+  })
 
   const kantoorOmzet: Record<string, number> = {}, kantoorKost: Record<string, number> = {}, setters: Record<string, number> = {}
   const basis: MaandBasis[] = boekjaar.maanden.map((maand) => {
@@ -186,7 +187,7 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
     costs, door, vandaag,
     facturen, potentieel: potentieel.map((x) => ({ ...x, klant: x.klant || (x.client_id ? cores[0].clientMap.get(x.client_id) ?? '' : '') })), peppolStart: bv.start, uitgesloten: { aantal: uitgesloten.aantal, bedrag: Math.round(uitgesloten.bedrag * 100) / 100 },
     factuurKosten, kantoorOmzet, kantoorKost: {}, setters: {}, klanten, vbijdragen,
-    vennootBudget, vennootNamen: vennoten?.namen ?? {},
+    vennootBudget, vennootNamen: vennoten.namen,
   }
 }
 
@@ -211,10 +212,15 @@ async function laadBvBronnen(boekjaar: Boekjaar): Promise<BvBronnen> {
   const [peppol, inv, rec, hand] = await Promise.all([
     admin.from('factuur_peppol').select('invoice_id, recurring_id, maand, verstuurd_op').eq('status', 'verstuurd'),
     admin.from('invoices').select('id, sent_at, invoice_date, extern_factuurnummer, contract_id').in('invoice_month', boekjaar.maanden),
-    admin.from('recurring_invoice_months').select('recurring_id, month, sent_at, billing_date, extern_factuurnummer').in('month', boekjaar.maanden),
+    // Ook wat uit een andere maand komt maar in dit boekjaar gefactureerd wordt (de maand van oktober op 30 september).
+    admin.from('recurring_invoice_months').select('recurring_id, month, sent_at, billing_date, extern_factuurnummer')
+      .or(`and(month.gte.${boekjaar.maanden[0]},month.lte.${shiftYM(boekjaar.maanden[boekjaar.maanden.length - 1], 1)}),and(billing_date.gte.${boekjaar.start},billing_date.lte.${boekjaar.einde})`),
     admin.from('financiele_planning_facturen').select('id, factuurnummer, factuurdatum, klant, omschrijving, bedrag_excl, btw_pct')
       .is('verwijderd_op', null).gte('factuurdatum', boekjaar.start).lte('factuurdatum', boekjaar.einde),
   ])
+  // Zonder deze lezingen staan er verkeerde cijfers: dan liever "Deze pagina kon niet laden".
+  stopBijLeesfout(peppol, inv, rec)
+  if (hand.error && !/does not exist|could not find/i.test(hand.error.message)) throw new Error(hand.error.message)
   // Bij welk contract hoort elke factuur en reeks (enkel om de titel te tonen).
   const invRijen = (inv.data ?? []) as { id: string; contract_id?: string | null }[]
   const reeksIds = Array.from(new Set(((rec.data ?? []) as { recurring_id: string }[]).map((r) => r.recurring_id)))
@@ -254,7 +260,7 @@ async function laadPotentieel(vandaag: string): Promise<PotentieelContract[]> {
   const { data, error } = await admin.from('contracts')
     .select('id, title, client_id, status, sent_at, created_at, expires_at, enkel_ons, klant_geopend_op, contract_waarde_excl, contract_waarde_voorstel, start_date, end_date, duration_type, invoice_frequency, expected_invoice_count, expected_invoice_amount_excl, service_slug, contract_type')
     .in('status', ['sent', 'viewed', 'verstuurd', 'bekeken']).limit(200)
-  if (error) return []
+  stopBijLeesfout({ error })
   const getal = (v: unknown) => { const n = Number(v); return v !== null && v !== undefined && v !== '' && Number.isFinite(n) ? n : null }
   return ((data ?? []) as (ContractVelden & { id: string; title: string | null; client_id: string | null; status: string | null; sent_at: string | null; created_at: string | null; expires_at: string | null; enkel_ons: boolean | null; klant_geopend_op: string | null; contract_waarde_voorstel: unknown })[])
     .filter((c) => isPotentieel(c, vandaag))

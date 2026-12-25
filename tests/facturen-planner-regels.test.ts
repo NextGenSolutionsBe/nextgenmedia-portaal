@@ -86,8 +86,27 @@ test('financiën: wordt de reeks later duurder, dan houdt een gefactureerde maan
   const bedrag = new Map([['r|2026-10', { amount_excl: 700, amount_incl: 847, vat_pct: 21 }], ['r|2026-11', { amount_excl: 700, amount_incl: 847, vat_pct: 21 }], ['r|2026-12', { amount_excl: null, amount_incl: null, vat_pct: null }]])
   const m = computeCore([], [], mergeFiscalSettings(2026, null), 2026, new Map(), [], [reeks], new Map([['r|2026-10', 'verstuurd'], ['r|2026-12', 'verstuurd']]), [], undefined, [], bedrag).monthly
   assert.deepEqual([m[9].omzetInvoiced, Math.round(m[9].btwInvoiced)], [700, 147])
-  assert.equal(m[10].omzetOpen, 900, 'nog niet gefactureerd: het bedrag van de reeks')
+  assert.equal(m[10].omzetOpen, 700, 'nog niet gefactureerd, maar voor die maand aangepast: haar eigen bedrag, zoals in Facturen')
   assert.equal(m[11].omzetInvoiced, 900, 'geen eigen bedrag bewaard: dat van de reeks')
+})
+
+test('financiën: een maand van een reeks telt in de maand van haar factuurdatum, zoals in Facturen', async () => {
+  const { computeCore, mergeFiscalSettings } = { ...(await import('../lib/finance-data')), ...(await import('../lib/finance')) } as any
+  const reeks = (r: object = {}) => ({ id: 'r', client_id: 'k', service_slug: null, start_month: '2027-01', end_month: '2027-03', description: 'Beheer', amount_excl: 700, vat_pct: 21, amount_incl: 847, active: true, invoice_day: 'prev_last', revenue_id: null, ...r })
+  const jaar = (j: number, r: object, rijen: [string, object][] = [], stand: [string, string][] = []) => computeCore([], [], mergeFiscalSettings(j, null), j, new Map(), [], [reeks(r)], new Map(stand), [], undefined, [], new Map(rijen))
+  const maanden = (c: any) => c.omzetRegels.map((x: any) => `${x.maand}<${x.reeksMaand}`)
+  // Januari op 31 december, maart op 28 februari: niets valt weg en niets telt dubbel over de jaren heen.
+  assert.deepEqual(maanden(jaar(2026, {})), ['2026-12<2027-01'])
+  assert.deepEqual(maanden(jaar(2027, {})), ['2027-01<2027-02', '2027-02<2027-03'])
+  // Op de laatste dag van de maand zelf verandert er niets.
+  assert.deepEqual(maanden(jaar(2027, { invoice_day: 'last' })), ['2027-01<2027-01', '2027-02<2027-02', '2027-03<2027-03'])
+  // Met de hand naar een andere dag verzet, ook ver weg: die dag telt.
+  const verzet: [string, object][] = [['r|2027-03', { amount_excl: 500, amount_incl: 605, vat_pct: 21, billing_date: '2026-11-15' }]]
+  assert.deepEqual(maanden(jaar(2026, {}, verzet)), ['2026-11<2027-03', '2026-12<2027-01'])
+  assert.equal(jaar(2026, {}, verzet).monthly[10].omzetOpen, 500)
+  // De stand hoort bij de maand van de reeks, niet bij de maand van de factuurdatum.
+  assert.equal(jaar(2026, {}, [], [['r|2027-01', 'verstuurd']]).monthly[11].omzetInvoiced, 700)
+  assert.deepEqual(maanden(jaar(2026, {}, [], [['r|2027-01', 'eigen_item']])), [])
 })
 
 test('eigen bedrag van een maand: de momentopname van het gewone reeksbedrag telt niet', () => {

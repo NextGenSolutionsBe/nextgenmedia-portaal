@@ -5,7 +5,7 @@ import {
   revenueForMonth, costForMonth, currentMRR, currentRecurringCost, remainingRecurringRevenue,
   type RevenueEntry, type CostEntry, type FiscalSettings,
 } from '@/lib/finance'
-import { normalizeInvoiceStatus, recurringActiveInMonth, type RecurringInvoice } from '@/lib/invoices'
+import { billingDateFor, normalizeInvoiceStatus, recurringActiveInMonth, shiftYM, type RecurringInvoice } from '@/lib/invoices'
 import { kantoorPerMaand } from '@/lib/kantoor/finance'
 import { directeKostenPerJaar } from '@/lib/facturen/kosten-data'
 import { alleRijen } from '@/lib/alle-rijen'
@@ -48,7 +48,9 @@ export type InvoiceRow = {
 
 /** Eén factuur of maand van een reeks zoals ze in de omzet van een maand telt (Financiële planning). */
 export type OmzetRegel = {
-  maand: string            // 'YYYY-MM'
+  maand: string            // 'YYYY-MM': de maand van de factuurdatum
+  /** De maand van de reeks zelf (januari kan op 31 december gefactureerd worden). */
+  reeksMaand?: string
   bron: 'invoice' | 'recurring'
   id: string               // factuur-id of reeks-id
   client_id: string | null
@@ -67,7 +69,7 @@ export const btwVan = (excl: number, incl: number | null | undefined, pct: numbe
 }
 
 /** Het bedrag waarmee een maand van een reeks gefactureerd is (bewaard op de maand zelf). */
-export type MaandBedrag = { amount_excl: number | null; amount_incl: number | null; vat_pct: number | null }
+export type MaandBedrag = { amount_excl: number | null; amount_incl: number | null; vat_pct: number | null; billing_date?: string | null }
 
 export type FinanceCore = {
   settings: FiscalSettings
@@ -117,6 +119,16 @@ export function computeCore(
     if (mi >= 0 && mi < 12) factuurKostPerMonth[mi] += r.bedrag
   }
   const factuurKostFY = factuurKostPerMonth.reduce((s, v) => s + v, 0)
+  // Een maand van een reeks telt in de maand van haar factuurdatum, zoals in Facturen: januari die op 31 december
+  // gefactureerd wordt, is omzet van december.
+  const venster = Array.from({ length: 14 }, (_, k) => shiftYM(`${year}-01`, k - 1))
+  const metRij = new Map<string, string[]>()
+  for (const s of maandBedrag.keys()) { const [id, m] = s.split('|'); metRij.set(id, [...(metRij.get(id) ?? []), m]) }
+  const reeksIn = new Map<string, { r: RecurringInvoice; rm: string }[]>()
+  for (const r of recurring) for (const rm of new Set([...venster, ...(metRij.get(r.id) ?? [])])) {
+    const key = (maandBedrag.get(`${r.id}|${rm}`)?.billing_date ?? billingDateFor(rm, r.invoice_day)).slice(0, 7)
+    if (key.startsWith(`${year}-`)) reeksIn.set(key, [...(reeksIn.get(key) ?? []), { r, rm }])
+  }
   // Omzet komt uit FACTUREN — losse facturen ÉN terugkerende facturen.
   // Geannuleerde tellen niet mee; bedragen excl. btw (= omzet).
   const omzetRegels: OmzetRegel[] = []
@@ -138,15 +150,16 @@ export function computeCore(
       add(Number(i.amount_excl ?? 0), i.status, btwVan(Number(i.amount_excl ?? 0), i.amount_incl, i.vat_pct),
         i.id ? { bron: 'invoice', id: i.id, client_id: i.client_id, omschrijving: i.description ?? '', nummer: i.extern_factuurnummer ?? null } : undefined)
     }
-    for (const r of recurring) {
-      const st = recurringStatus.get(`${r.id}|${key}`) ?? 'te_versturen'
+    for (const { r, rm } of reeksIn.get(key) ?? []) {
+      const st = recurringStatus.get(`${r.id}|${rm}`) ?? 'te_versturen'
       // Wat al gefactureerd is, blijft omzet, ook als de reeks later korter of later begint.
-      if (!recurringActiveInMonth(r, key) && normalizeInvoiceStatus(st) !== 'verstuurd') continue
+      if (!recurringActiveInMonth(r, rm) && normalizeInvoiceStatus(st) !== 'verstuurd') continue
       if (st === 'eigen_item') continue   // telt al via de factuur van die maand
-      const eigen = normalizeInvoiceStatus(st) === 'verstuurd' ? maandBedrag.get(`${r.id}|${key}`) : undefined
+      // Het eigen bedrag van die maand (gefactureerd, of enkel voor die maand aangepast), zoals in Facturen.
+      const eigen = maandBedrag.get(`${r.id}|${rm}`)
       const v = eigen && eigen.amount_excl !== null ? { excl: Number(eigen.amount_excl), incl: eigen.amount_incl, pct: eigen.vat_pct ?? r.vat_pct } : { excl: Number(r.amount_excl ?? 0), incl: r.amount_incl, pct: r.vat_pct }
       add(v.excl, st, btwVan(v.excl, v.incl, v.pct),
-        { bron: 'recurring', id: r.id, client_id: r.client_id, omschrijving: r.description ?? '', nummer: null })
+        { bron: 'recurring', id: r.id, reeksMaand: rm, client_id: r.client_id, omschrijving: r.description ?? '', nummer: null })
     }
     return { invoiced, open, total: invoiced + open, btwInvoiced, btwOpen }
   }
@@ -234,7 +247,9 @@ export async function loadCore(year: number): Promise<FinanceCore> {
     alleRijen<InvoiceRow>((a, b) => admin.from('invoices').select('id, description, extern_factuurnummer, invoice_month, amount_excl, vat_pct, amount_incl, status, client_id, service_slug, kind').like('invoice_month', `${year}-%`).order('id').range(a, b)),
     // …plus terugkerende facturen (met hun per-maand status).
     alleRijen<RecurringInvoice>((a, b) => admin.from('recurring_invoices').select('*').order('id').range(a, b)),
-    alleRijen<MaandRij>((a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, status, invoice_id, verwijderd_op, amount_excl, vat_pct, amount_incl').like('month', `${year}-%`).order('id').range(a, b)),
+    // Ook de maand ervoor en erna, en wat met de hand naar dit jaar verzet is: de factuurdatum bepaalt de maand.
+    alleRijen<MaandRij>((a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, billing_date, status, invoice_id, verwijderd_op, amount_excl, vat_pct, amount_incl')
+      .or(`and(month.gte.${year - 1}-12,month.lte.${year + 1}-01),and(billing_date.gte.${year}-01-01,billing_date.lte.${year}-12-31)`).order('id').range(a, b)),
   ])
   const settings = mergeFiscalSettings(year, fiscalRow)
   const clientMap = new Map(clients.map((c) => [c.id, c.company_name]))
@@ -243,7 +258,7 @@ export async function loadCore(year: number): Promise<FinanceCore> {
       // Eigen item voor die maand → telt als factuur; verwijderde maand → telt niet.
       .map((m) => [`${m.recurring_id}|${m.month}`, m.verwijderd_op ? 'geannuleerd' : m.invoice_id ? 'eigen_item' : m.status] as const),
   )
-  const maandBedrag = new Map(recMonths.map((m) => [`${m.recurring_id}|${m.month}`, { amount_excl: m.amount_excl, amount_incl: m.amount_incl, vat_pct: m.vat_pct }] as const))
+  const maandBedrag = new Map(recMonths.map((m) => [`${m.recurring_id}|${m.month}`, { amount_excl: m.amount_excl, amount_incl: m.amount_incl, vat_pct: m.vat_pct, billing_date: m.billing_date }] as const))
   // Kost van de appointment setters. Faalt dit (bv. tabellen nog niet
   // aangemaakt), dan tonen we de financiën gewoon zonder die post in plaats van
   // het hele dashboard te laten stuklopen.

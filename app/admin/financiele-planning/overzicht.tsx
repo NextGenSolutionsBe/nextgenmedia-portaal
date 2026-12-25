@@ -5,6 +5,7 @@ import type { JaarPlan, PlanMaand } from '@/lib/financieel/planning/model'
 import { Info, Legende, MAANDEN, Schakelaar, Spark, Tegel, Kaart, e0, eKort, maandLabel, maandKort, datumKort, pct } from './gedeeld'
 import { OpbouwPaneel, type Ctx, type Soort } from './opbouw'
 import { DubbelLoon } from './kosten'
+import { DoelGrafiek } from './doel-grafiek'
 
 export function Overzicht({ c }: { c: Ctx }) {
   return c.maand ? <MaandOverzicht c={c} /> : <JaarOverzicht c={c} />
@@ -34,7 +35,7 @@ function JaarOverzicht({ c }: { c: Ctx }) {
   return (
     <div className="space-y-5">
       <DubbelLoon c={c} />
-      <DoelMeter plan={plan} openNa={() => { setStand('nu'); setOpen((x) => (x === 'na' && isNu ? null : 'na')) }} naOpen={open === 'na' && isNu} />
+      <DoelMeter plan={plan} kiesMaand={c.kiesMaand} openNa={() => { setStand('nu'); setOpen((x) => (x === 'na' && isNu ? null : 'na')) }} naOpen={open === 'na' && isNu} />
 
       <section>
         <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
@@ -78,8 +79,8 @@ function JaarOverzicht({ c }: { c: Ctx }) {
   )
 }
 
-/** Het winstdoel van het boekjaar: de winst van de maanden tot nu opgeteld, tegenover het doel. */
-function DoelMeter({ plan, openNa, naOpen }: { plan: JaarPlan; openNa: () => void; naOpen: boolean }) {
+/** Het winstdoel van het boekjaar: elke maand de kosten dekken en het doel overhouden, en de winst tot nu opgeteld. */
+function DoelMeter({ plan, kiesMaand, openNa, naOpen }: { plan: JaarPlan; kiesMaand: (m: string) => void; openNa: () => void; naOpen: boolean }) {
   const d = plan.doel
   const nu = plan.nu
   const deel = d.jaar > 0 ? Math.max(0, Math.min(1, d.totNu / d.jaar)) : 1
@@ -94,6 +95,7 @@ function DoelMeter({ plan, openNa, naOpen }: { plan: JaarPlan; openNa: () => voi
             <span className="label-mono">Doel boekjaar {plan.jaar}</span>
             <Info titel="Winstdoel">
               <p>Winst = omzet (excl. btw) min kosten, budget vennoten en lonen, vóór vennootschapsbelasting.</p>
+              <p>Elk vak in de grafiek is wat die maand nodig heeft: de kosten plus {e0(d.perMaand)} winst. Wat binnenkomt dekt eerst de kosten (tot aan de zwarte lijn), al wat erboven komt is winst. Lichter is wat nog bij Te factureren staat. Klik op een maand voor alles van die maand.</p>
               <p>Tot nu = de maanden tot en met {nu.tot ? maandLabel(nu.tot) : 'nu'} opgeteld. Een maand die voorbij is telt enkel wat gefactureerd is; deze maand telt ook wat nog te factureren is.</p>
               <p>De lichte balk is de raming voor heel het boekjaar, met wat nog gepland staat. Het doel pas je aan bij Instellingen.</p>
             </Info>
@@ -110,7 +112,12 @@ function DoelMeter({ plan, openNa, naOpen }: { plan: JaarPlan; openNa: () => voi
           <Stat label="Na belasting" waarde={e0(nu.venb.naBelasting)} sub="tot nu" onClick={openNa} actief={naOpen} />
         </div>
       </div>
-      <div className="mt-5">
+      <div className="mt-6"><DoelGrafiek plan={plan} kiesMaand={kiesMaand} lopend={nu.tot} /></div>
+      <div className="mt-6 border-t border-gray-100 pt-5">
+        <div className="flex items-baseline justify-between gap-3 mb-2 text-sm">
+          <span className="font-medium text-gray-900">Heel het boekjaar</span>
+          <span className="tabular-nums text-gray-500">{e0(d.totNu)} van {e0(d.jaar)}</span>
+        </div>
         <div className="relative h-3 rounded-full bg-gray-100 overflow-hidden" role="progressbar" aria-valuenow={Math.round(deel * 100)} aria-valuemin={0} aria-valuemax={100} aria-label="Winst tot nu tegenover het doel">
           <div className="absolute inset-y-0 left-0 rounded-full bg-gray-300" style={{ width: `${raming * 100}%` }} />
           <div className={`absolute inset-y-0 left-0 rounded-full ${gehaald ? 'bg-green-600' : 'bg-gray-900'}`} style={{ width: `${deel * 100}%` }} />
