@@ -37,8 +37,8 @@ async function patchMetAkkoord(req: NextRequest, { params }: { params: Promise<{
     // Wie het vraagt: voor de plaats van je eigen handtekening (mijn_zone).
     const profiel = 'mijn_zone' in b ? await leesProfiel(user).catch(() => null) : null
     const naam = (profiel ? `${profiel.voornaam} ${profiel.achternaam}`.trim() : '') || (user.email ?? '').split('@')[0]
-    await wijzigContract(createAdminSupabaseClient(), id, b, user.email ?? null, naam)
-    return NextResponse.json({ ok: true })
+    const updated_at = await wijzigContract(createAdminSupabaseClient(), id, b, user.email ?? null, naam)
+    return NextResponse.json({ ok: true, updated_at })
   } catch (e) { return fout(e) }
 }
 

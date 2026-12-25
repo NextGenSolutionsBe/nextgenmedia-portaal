@@ -19,9 +19,10 @@ import { leesGetal, getalAlsInvoer } from '@/lib/getal'
 import { Bevestig } from '@/app/admin/instellingen/ui'
 import { zoekVeld } from '@/lib/zoekveld'
 import { teBeoordelen, type KandidaatContract } from '@/lib/vesting-snel'
+import { naarContract } from '@/lib/vesting-rijen'
 import { PrijsToevoegen, TeBeoordelen } from './prijs-toevoegen'
 import {
-  berekenVesting, leesInstellingen, leesVerdeling, pct, totaalwaarde, duurUitData, toerekeningsfactor, wamSchema,
+  berekenVesting, leesInstellingen, pct, totaalwaarde, duurUitData, toerekeningsfactor, vastBedragVan, wamSchema,
   STATUS_LABEL, ERKENNING_LABEL, JAAR_LABEL, DIENSTEN, FREQUENTIES, TERMIJN_LABEL,
   type Contract, type WamRij, type WamKost, type WamTermijn, type WamRijBerekend, type TermijnStatus, type Frequentie,
   type ContractBerekend, type ContractStatus, type Erkenning, type VestingInstellingen,
@@ -67,31 +68,7 @@ type Tab = 'overzicht' | 'contracten' | 'wam' | 'jaren' | 'instellingen'
 const n = (v: unknown): number | null => { if (v === null || v === undefined || v === '') return null; const x = Number(v); return Number.isFinite(x) ? x : null }
 const d = (v: unknown): string | null => (v ? String(v).slice(0, 10) : null)
 
-/** Databankrijen (tekstgetallen, nulls) naar het type van de rekenkern. */
-function naarContract(r: Record<string, unknown>): Contract {
-  return {
-    id: String(r.id), nr: String(r.nr ?? ''), klant: String(r.klant ?? ''),
-    ondertekend_op: d(r.ondertekend_op) ?? '', start_dienst: d(r.start_dienst), einde_dienst: d(r.einde_dienst),
-    dienst: (r.dienst as string | null) ?? null,
-    facturatiemodel: r.facturatiemodel === 'eenmalig' ? 'eenmalig' : 'maandcontract',
-    maandbedrag: n(r.maandbedrag), duur_maanden: n(r.duur_maanden), handmatige_totaalwaarde: n(r.handmatige_totaalwaarde),
-    uitgesloten_kosten: n(r.uitgesloten_kosten) ?? 0,
-    status: (['actief', 'voltooid', 'stopgezet', 'niet_betaler'].includes(String(r.status)) ? r.status : 'actief') as ContractStatus,
-    betalingen_op_schema: r.betalingen_op_schema !== false,
-    appointment_door_marco: r.appointment_door_marco === true,
-    closed_door_marco: r.closed_door_marco === true,
-    laatste_betaalde_maand: d(r.laatste_betaalde_maand), reden_stop: (r.reden_stop as string | null) ?? null,
-    betaald_bij_stop: n(r.betaald_bij_stop),
-    notitie: (r.notitie as string | null) ?? null,
-    contract_id: (r.contract_id as string | null) ?? null,
-    toerekening_pct: n(r.toerekening_pct),
-    verdeling: leesVerdeling(r.verdeling),
-    client_id: (r.client_id as string | null) ?? null,
-    directe_kosten_facturen: n(r.directe_kosten_facturen),
-    kostenstatus_facturen: (r.kostenstatus_facturen as Contract['kostenstatus_facturen']) ?? null,
-    facturen_gekoppeld: n(r.facturen_gekoppeld),
-  }
-}
+/** Databankrijen (tekstgetallen, nulls) naar de types van de rekenkern. Contracten: naarContract, gedeeld met het overzicht. */
 function naarWam(r: Record<string, unknown>): WamRij {
   const freq = FREQUENTIES.find((f) => f.key === r.frequentie)?.key ?? null
   return {
@@ -490,7 +467,7 @@ export function VestingClient({ instellingenRij, contractRijen, wamRijen, kostRi
                           <span className={`status-badge ${ERKENNING_STIJL[c.erkenning]}`}>{ERKENNING_LABEL[c.erkenning]}</span>
                           <div className="text-[11px] text-gray-500 mt-0.5">{STATUS_LABEL[c.status]}{!c.betalingen_op_schema && ' · betalingen achter'}</div>
                           {c.status !== 'actief' && c.status !== 'voltooid' && c.uitgevallen > 0 && (
-                            <div className="text-[11px] text-red-600">{formatEuro(c.uitgevallen)} uitgevallen{c.opBetaaldBedrag ? ` · ${formatEuro(c.betaald_bij_stop ?? 0)} betaald` : c.status === 'stopgezet' ? ' · betaald bedrag ontbreekt' : c.betaaldeMaanden !== null ? ` · ${c.betaaldeMaanden} mnd betaald` : ' · stopinfo ontbreekt'}</div>
+                            <div className="text-[11px] text-red-600">{formatEuro(c.uitgevallen)} uitgevallen{c.opBetaaldBedrag ? ` · ${formatEuro(c.betaald_bij_stop ?? 0)} betaald` : c.opVastBedrag ? '' : c.status === 'stopgezet' ? ' · betaald bedrag ontbreekt' : c.betaaldeMaanden !== null ? ` · ${c.betaaldeMaanden} mnd betaald` : ' · stopinfo ontbreekt'}</div>
                           )}
                         </td>
                         <td className="table-td" onClick={(e) => e.stopPropagation()}>
@@ -743,13 +720,15 @@ function ContractDialoog({ contract, inst, module, klanten, onClose }: { contrac
     maandbedrag: leesGetal(f.maandbedrag), duur_maanden: leesGetal(f.duur_maanden), handmatige_totaalwaarde: leesGetal(f.handmatige_totaalwaarde),
     start_dienst: f.start_dienst || null, einde_dienst: f.einde_dienst || null,
   })
-  const factor = toerekeningsfactor({ appointment_door_marco: f.appointment_door_marco, closed_door_marco: f.closed_door_marco, toerekening_pct: f.toerekening_pct.trim() === '' ? null : n(f.toerekening_pct.replace(',', '.')) })
+  // Ook wat enkel in het overzicht aangeduid wordt telt: de soort lead, de opsplitsing per dienst en een vastgelegd bedrag.
+  const factor = toerekeningsfactor({ appointment_door_marco: f.appointment_door_marco, closed_door_marco: f.closed_door_marco, toerekening_pct: f.toerekening_pct.trim() === '' ? null : n(f.toerekening_pct.replace(',', '.')), lead_soort: contract?.lead_soort, verdeling: contract?.verdeling })
+  const vast = vastBedragVan({ status: f.status, meetellend_vast: contract?.meetellend_vast })
   const netto = totaal === null ? null : Math.max(0, totaal - Math.max(leesGetal(f.uitgesloten_kosten) ?? 0, contract?.directe_kosten_facturen ?? 0))
   const afgeleideDuur = duurUitData(f.start_dienst || null, f.einde_dienst || null)
   const gestopt = f.status === 'stopgezet' || f.status === 'niet_betaler'
   // Vroegtijdig stopgezet: Marco's deel = werkelijk betaald × toerekening.
   const betaaldBijStop = f.status === 'stopgezet' ? leesGetal(f.betaald_bij_stop) : null
-  const meetellendLive = netto === null && betaaldBijStop === null ? null
+  const meetellendLive = vast !== null ? vast : netto === null && betaaldBijStop === null ? null
     : f.status === 'stopgezet' ? (betaaldBijStop === null ? 0 : Math.max(0, betaaldBijStop) * factor)
     : gestopt || !f.betalingen_op_schema ? 0 : (netto ?? 0) * factor
   const betaaldVolgensFacturen = contract && 'betaald' in contract ? (contract as ContractBerekend).betaald : 0
@@ -872,7 +851,7 @@ function ContractDialoog({ contract, inst, module, klanten, onClose }: { contrac
               hint={betaaldVolgensFacturen > 0 ? `Volgens de gekoppelde facturen: ${formatEuro(betaaldVolgensFacturen)} betaald.` : 'Leeg = telt voor €0 tot het ingevuld is.'} />
             <Veld label="Reden stop" value={f.reden_stop} onChange={(v) => set('reden_stop', v)} />
           </div>
-          <StopBerekening totaal={totaal} betaald={betaaldBijStop} factor={factor} />
+          <StopBerekening totaal={totaal} betaald={betaaldBijStop} factor={factor} vast={vast} />
         </div>
       )}
       {f.status === 'niet_betaler' && (
@@ -1488,7 +1467,7 @@ function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; m
     zet('betaald', { betaald_bij_stop: v }, v === null ? 'Betaald bedrag gewist: telt voor €0.' : `Betaald bij stop: ${formatEuro(v)}.`)
   }
   const zet = (sleutel: string, velden: Record<string, unknown>, melding = 'Bewaard.') => bewaar(sleutel, { resource: 'contract', id: c.id, ...velden }, melding)
-  const standaard = Math.round(Math.min(1, (c.appointment_door_marco ? 0.5 : 0) + (c.closed_door_marco ? 0.5 : 0)) * 100)
+  const standaard = Math.round(toerekeningsfactor({ ...c, toerekening_pct: null }) * 100)
   const kn = (aan: boolean) => `px-2.5 py-1.5 text-xs font-medium border-l first:border-l-0 border-gray-200 transition-colors ${aan ? 'bg-black text-white' : 'bg-white hover:bg-gray-50'}`
   const bewaarPct = () => {
     const t = pctInvoer.trim()
@@ -1520,7 +1499,7 @@ function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; m
               </button>
             )}
           </div>
-          <StopBerekening totaal={c.totaal} betaald={c.opBetaaldBedrag ? c.betaald_bij_stop ?? 0 : null} factor={c.factor} />
+          <StopBerekening totaal={c.totaal} betaald={c.opBetaaldBedrag ? c.betaald_bij_stop ?? 0 : null} factor={c.factor} vast={c.opVastBedrag ? c.meetellend : null} />
         </div>
       )}
       <div className="grid gap-3 md:grid-cols-2">
@@ -1551,6 +1530,8 @@ function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; m
           </div>
           {c.opBetaaldBedrag ? (
             <div className="text-[11px] text-gray-600">{Math.round(c.factor * 100)}% van {formatEuro(c.betaald_bij_stop ?? 0)} betaald = <b>{formatEuro(c.meetellend)}</b></div>
+          ) : c.opVastBedrag ? (
+            <div className="text-[11px] text-gray-600">vastgelegd bedrag = <b>{formatEuro(c.meetellend)}</b></div>
           ) : c.totaal !== null && (
             <div className="text-[11px] text-gray-600">
               {Math.round(c.factor * 100)}% van {formatEuro(c.totaal)} omzet{c.kostenAftrek > 0 ? <> − {Math.round(c.factor * 100)}% van {formatEuro(c.kostenAftrek)} kosten</> : null} = <b>{formatEuro(c.netto === null ? 0 : c.netto * c.factor)}</b>
@@ -1759,15 +1740,15 @@ function Kpi({ label, value, sub, color }: { label: string; value: string; sub?:
   )
 }
 /** De vier cijfers bij een vroegtijdige stop: contractwaarde, betaald, percentage en wat in de vesting komt. */
-function StopBerekening({ totaal, betaald, factor }: { totaal: number | null; betaald: number | null; factor: number }) {
+function StopBerekening({ totaal, betaald, factor, vast }: { totaal: number | null; betaald: number | null; factor: number; vast: number | null }) {
   const pctTekst = `${Math.round(factor * 100)}%`
   return (
     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
       <div className="rounded-lg bg-white border border-gray-200 px-2.5 py-2"><div className="text-[11px] text-gray-500">Volledige contractwaarde</div><div className="font-semibold tabular">{totaal === null ? '—' : formatEuro(totaal)}</div></div>
-      <div className="rounded-lg bg-white border border-gray-200 px-2.5 py-2"><div className="text-[11px] text-gray-500">Werkelijk betaald</div><div className="font-semibold tabular">{betaald === null ? <span className="text-amber-700 font-normal text-xs">nog in te vullen</span> : formatEuro(betaald)}</div></div>
+      <div className="rounded-lg bg-white border border-gray-200 px-2.5 py-2"><div className="text-[11px] text-gray-500">Werkelijk betaald</div><div className="font-semibold tabular">{betaald !== null ? formatEuro(betaald) : vast !== null ? '—' : <span className="text-amber-700 font-normal text-xs">nog in te vullen</span>}</div></div>
       <div className="rounded-lg bg-white border border-gray-200 px-2.5 py-2"><div className="text-[11px] text-gray-500">Vestingpercentage Marco</div><div className="font-semibold tabular">{pctTekst}</div></div>
-      <div className="rounded-lg bg-gray-900 text-white border border-gray-900 px-2.5 py-2"><div className="text-[11px] text-gray-300">In Marco's vesting</div><div className="font-semibold tabular">{formatEuro(betaald === null ? 0 : Math.max(0, betaald) * factor)}</div>
-        <div className="text-[10px] text-gray-400">{betaald === null ? 'telt voor €0 tot ingevuld' : `${formatEuro(betaald)} × ${pctTekst}`}</div></div>
+      <div className="rounded-lg bg-gray-900 text-white border border-gray-900 px-2.5 py-2"><div className="text-[11px] text-gray-300">In Marco's vesting</div><div className="font-semibold tabular">{formatEuro(vast ?? (betaald === null ? 0 : Math.max(0, betaald) * factor))}</div>
+        <div className="text-[10px] text-gray-400">{vast !== null ? 'vastgelegd bedrag' : betaald === null ? 'telt voor €0 tot ingevuld' : `${formatEuro(betaald)} × ${pctTekst}`}</div></div>
     </div>
   )
 }

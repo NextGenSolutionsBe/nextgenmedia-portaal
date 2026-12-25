@@ -10,6 +10,7 @@ import { canonicalStatus } from '@/lib/contract-status'
 import { hoortBij } from '@/lib/te-tekenen'
 import { TegentekenScherm } from './tegenteken-scherm'
 import { isTegentekenaar } from '@/lib/contracten/verantwoordelijke'
+import { documentVersie } from '@/lib/contracten/tekenlink'
 import { onsVelden, saneerVelden } from '@/lib/contracten/ons-velden'
 import { BEDRIJF } from '@/lib/offerte-afzender'
 import { rijOfFout } from '@/lib/leesfout'
@@ -78,8 +79,9 @@ export default async function TegentekenenPagina({ params, searchParams }: { par
   const reden = redenNietTegentekenen(c)
   if (reden) return <div className="space-y-6 animate-fade-in">{kop('')}<p className="text-sm text-gray-600">{reden}</p>{naarVolgende}</div>
 
+  const pdfPad = (c.signed_pdf_path as string | null) ?? (c.pdf_path as string)
   const [pdfUrl, profiel, { data: kaart }, { data: klant }] = await Promise.all([
-    trySignedUrl(admin, 'contracts', (c.signed_pdf_path as string | null) ?? (c.pdf_path as string), 3600),
+    trySignedUrl(admin, 'contracts', pdfPad, 3600),
     leesProfiel(ik).catch(() => null),
     admin.from('opdrachten').select('merk').eq('contract_id', c.id).maybeSingle(),
     c.client_id ? admin.from('clients').select('company_name').eq('id', c.client_id).maybeSingle() : Promise.resolve({ data: null }),
@@ -93,6 +95,7 @@ export default async function TegentekenenPagina({ params, searchParams }: { par
       <TegentekenScherm
         contractId={c.id}
         pdfUrl={pdfUrl}
+        documentVersie={documentVersie(pdfPad)}
         beginZone={onsZoneVan(c)}
         naam={naam}
         email={ik.email ?? null}

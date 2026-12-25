@@ -22,6 +22,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
 /**
  * POST { zoeken: true } — de AI zoekt de velden in de pdf en zet ze op de lijnen (enkel een voorstel om na te kijken).
+ * Met `vanzelf: true` erbij (het scherm begon zelf te zoeken) blijft wat een collega intussen bewaarde.
  * POST { velden: [...] } — de velden zoals je ze verplaatste, toevoegde of weghaalde.
  * Wat al op de pdf staat, blijft altijd exact zoals het was.
  */
@@ -36,7 +37,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const c = await laadContract(admin, id)
     if (c.gearchiveerd_op) return NextResponse.json({ error: 'Dit contract is gearchiveerd. Zet het eerst terug.' }, { status: 409 })
     if (b.zoeken === true) {
-      const r = await zoekVelden(admin, c)
+      const r = await zoekVelden(admin, c, b.vanzelf === true)
       await logEvent(admin, id, 'velden_gezocht', user.email ?? null, { aantal: r.velden.length })
       return NextResponse.json({ ok: true, ...r })
     }

@@ -55,6 +55,7 @@ const db = {
     const q: any = {
       select: () => q,
       eq: (k: string, v: unknown) => { filters.push((r) => r[k] === v); return q },
+      is: (k: string, v: unknown) => { filters.push((r) => (r[k] ?? null) === v); return q },
       not: (k: string, _op: string, lijst: string) => { filters.push((r) => !lijst.slice(1, -1).split(',').includes(r[k])); return q },
       delete: () => { weg = true; return q },
       update: (u: any) => { upd = u; return q },
@@ -206,4 +207,13 @@ test('de klant tekent terwijl het team de pdf vervangt: het getekende contract b
   assert.equal(stand.contracts[0].pdf_path, 'k/a.pdf')
   assert.equal(stand.contracts[0].status, 'signed')
   assert.deepEqual([...stand.opslag.keys()].sort(), ['k/a.pdf', OPGELADEN, stand.contracts[0].signed_pdf_path].sort(), 'de nieuwe pdf is weg')
+})
+
+test('wij tekenen terwijl een collega de pdf vervangt (enkel wij tekenen): de getekende pdf blijft', async () => {
+  await begin({ id: ID, enkel_ons: true })
+  stand.opslag.set(OPGELADEN, stand.opslag.get('k/a.pdf'))
+  stand.tijdensUitlijnen = async () => { stand.contracts[0].tegengetekend_op = '2026-12-25T10:00:00Z' }
+  assert.equal((await vervang({ json: async () => ({ pdf_pad: OPGELADEN }) }, { params: { id: ID } })).status, 409)
+  assert.equal(stand.contracts[0].pdf_path, 'k/a.pdf')
+  assert.deepEqual([...stand.opslag.keys()].sort(), ['k/a.pdf', OPGELADEN].sort(), 'de nieuwe pdf is weg')
 })

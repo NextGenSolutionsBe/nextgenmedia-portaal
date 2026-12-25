@@ -9,7 +9,7 @@ import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { mailMerkVan, MERK_STIJL } from '@/lib/merk-mail'
 import { INFO_ADRES } from '@/lib/meetings/meeting-mail'
 import { pdfInfo, stempelBlok, type Invulling } from './pdf'
-import { laadVelden } from './velden-server'
+import { laadVelden, VeldFout } from './velden-server'
 import { controleerOnsNieuw, controleerPartijWaarden, invulling, veldenNaAanpassing, type AcVeld, type VeldWaarden } from './velden'
 import { leesContractPdf } from './ai'
 import {
@@ -48,7 +48,7 @@ const veiligeNaam = (naam: string) => naam.normalize('NFKD').replace(/[^\w.\-]+/
 const stempel = (op: string) => op.replace(/[^0-9]/g, '').slice(0, 17)
 const basis = () => baseUrl().replace(/\/$/, '')
 
-const KOLOMMEN_BASIS = 'id, map_id, titel, tegenpartij, tegenpartij_email, labels, notitie, begin_datum, eind_datum, bestand_naam, bestand_grootte, ons_nodig, ondertekenaar, ons_tekenaars, ons_zones, ons_handtekeningen, ons_zone, ons_getekend_op, ons_getekend_door, partij_nodig, partij_zone, partij_getekend_op, partij_naam, partij_geopend_op, laatst_verstuurd_op, gearchiveerd_op, created_at, created_by, versie, paginas'
+const KOLOMMEN_BASIS = 'id, map_id, titel, tegenpartij, tegenpartij_email, labels, notitie, begin_datum, eind_datum, bestand_naam, bestand_grootte, ons_nodig, ondertekenaar, ons_tekenaars, ons_zones, ons_handtekeningen, ons_zone, ons_getekend_op, ons_getekend_door, partij_nodig, partij_zone, partij_getekend_op, partij_naam, partij_geopend_op, laatst_verstuurd_op, gearchiveerd_op, created_at, created_by, updated_at, versie, paginas'
 /** Met de klant (client_id, sinds 6 dec 2026). Ontbreekt die kolom nog, dan leest de module zonder. */
 export const KOLOMMEN = `${KOLOMMEN_BASIS}, client_id`
 const zonderKlantKolom = (e: { message?: string } | null | undefined) => !!e && /client_id/.test(e.message ?? '')
@@ -146,9 +146,18 @@ export async function maakContract(admin: Admin, b: Record<string, unknown>, doo
   let paginas = 1
   try { paginas = (await pdfInfo(bytes)).paginas } catch { throw new AcFout('De PDF kan niet gelezen worden (beschadigd of beveiligd).') }
   const naam = typeof b.bestand_naam === 'string' && b.bestand_naam.trim() ? b.bestand_naam.trim().slice(0, 200) : pad.split('/').pop()
+  // Dezelfde PDF nog eens (het antwoord van de eerste keer kwam niet aan): hetzelfde contract, geen tweede.
+  const { data: al, error: alFout } = await admin.from('algemene_contracten').select('id, created_at, updated_at').eq('bestand_pad', pad).limit(1)
+  if (alFout) throw new AcFout('Het contract kon niet bewaard worden. Probeer het zo opnieuw.', 503)
+  if (al?.length) {
+    const { id, created_at, updated_at } = al[0] as { id: string; created_at: string; updated_at: string }
+    // Paste nog niemand het aan, dan geldt wat er nu ingevuld is.
+    if (updated_at && updated_at === created_at) await wijzigContract(admin, id, { ...b, updated_at }, door.email)
+    return id
+  }
+  // De plaats van de handtekeningen blijft leeg: dan geldt de standaardplek tot de app of iemand van ons er een kiest.
   const rij: Record<string, unknown> = {
     ...c.velden, bestand_pad: pad, bestand_naam: naam, bestand_grootte: bytes.length, bestand_sha256: sha(bytes), paginas,
-    ons_zone: standaardZone('ons', paginas), partij_zone: standaardZone('partij', paginas),
     created_by: door.email, created_by_user: door.userId,
   }
   let r = await admin.from('algemene_contracten').insert(rij).select('id').single()
@@ -161,12 +170,20 @@ export async function maakContract(admin: Admin, b: Record<string, unknown>, doo
 
 // ── Aanpassen, archiveren, verwijderen ──────────────────────────────────────
 
+const INTUSSEN = 'Dit contract werd intussen aangepast. Herlaad de pagina.'
+const NET_GETEKEND = 'Er werd net getekend op dit contract. Herlaad de pagina en probeer opnieuw.'
+
 /**
  * Gegevens, plaatsen en archiveren. `ik` = wie dit vraagt: `mijn_zone` bewaart de plaats van jouw handtekening.
  * Wie van ons tekent aanpassen herrekent of al onze handtekeningen er zijn (een nieuwe persoon = weer "wacht op ons").
+ * De gegevens komen met `updated_at` (het contract zoals het scherm het zag): paste iemand het intussen aan, dan
+ * weigert de server. Zonder (een tabblad van vroeger, dat het hele formulier stuurt) ook. Eén actie (map, archief,
+ * een plaats) mag altijd. Geeft terug wanneer het contract nu het laatst aangepast is.
  */
-export async function wijzigContract(admin: Admin, id: string, b: Record<string, unknown>, door: string | null, ik?: string | null): Promise<void> {
+export async function wijzigContract(admin: Admin, id: string, b: Record<string, unknown>, door: string | null, ik?: string | null): Promise<string | null> {
   const c = await laadContract(admin, id)
+  const gezien = typeof b.updated_at === 'string' ? b.updated_at : null
+  if (gezien ? gezien !== c.updated_at : 'titel' in b) throw new AcFout(INTUSSEN, 409)
   const upd: Record<string, unknown> = {}
   const v = controleerVelden(b, true)
   if ('fout' in v) throw new AcFout(v.fout)
@@ -199,12 +216,15 @@ export async function wijzigContract(admin: Admin, id: string, b: Record<string,
   }
   // Enkel wat echt verandert (zo telt "naar dezelfde map slepen" niet als aanpassing).
   for (const k of Object.keys(upd)) if (k in c && JSON.stringify((c as Record<string, unknown>)[k] ?? null) === JSON.stringify(upd[k] ?? null) && !['ons_handtekeningen', 'ons_getekend_op', 'ons_getekend_door'].includes(k)) delete upd[k]
-  if (!Object.keys(upd).length) return
+  if (!Object.keys(upd).length) return c.updated_at ?? null
   if ('client_id' in upd && upd.client_id) {
-    const { data: k } = await admin.from('clients').select('id').eq('id', upd.client_id).maybeSingle()
+    const k = rijOfFout(await admin.from('clients').select('id').eq('id', upd.client_id).maybeSingle())
     if (!k) throw new AcFout('Die klant bestaat niet (meer).')
   }
-  const schrijf = (u: Record<string, unknown>) => admin.from('algemene_contracten').update({ ...u, updated_at: new Date().toISOString() }).eq('id', id).eq('versie', c.versie).select('id')
+  const schrijf = (u: Record<string, unknown>) => {
+    const q = admin.from('algemene_contracten').update({ ...u, updated_at: new Date().toISOString() }).eq('id', id).eq('versie', c.versie)
+    return (gezien ? q.eq('updated_at', gezien) : q).select('id, updated_at')
+  }
   let r = await schrijf(upd)
   if (zonderKlantKolom(r.error) && 'client_id' in upd) {
     delete upd.client_id
@@ -213,7 +233,7 @@ export async function wijzigContract(admin: Admin, id: string, b: Record<string,
   }
   const { data: gelukt, error } = r
   if (error) throw new AcFout(error.message, 500)
-  if (!(gelukt ?? []).length) throw new AcFout('Er werd net getekend op dit contract. Herlaad de pagina en probeer opnieuw.', 409)
+  if (!(gelukt ?? []).length) throw new AcFout(gezien ? INTUSSEN : NET_GETEKEND, 409)
   const velden = Object.keys(upd).filter((k) => !k.endsWith('_zone') && !['ons_zones', 'ons_handtekeningen', 'ons_getekend_op', 'ons_getekend_door', 'ondertekenaar'].includes(k))
   if ('archief' in b) await logEvent(admin, id, b.archief ? 'gearchiveerd' : 'teruggezet', door)
   else if (velden.length === 1 && velden[0] === 'map_id') {
@@ -222,15 +242,19 @@ export async function wijzigContract(admin: Admin, id: string, b: Record<string,
     const mappen = ((rijen ?? []) as Map[]).map((x) => ({ ...x, parent_id: x.parent_id ?? null }))
     await logEvent(admin, id, 'verplaatst', door, { naar: padNaam(mappen, (upd.map_id as string | null) ?? null) ?? 'Zonder map', van: padNaam(mappen, c.map_id) ?? 'Zonder map' })
   } else if (velden.length) await logEvent(admin, id, 'aangepast', door, { velden })
+  return gelukt[0].updated_at ?? null
 }
 
 /** Verwijderen kan enkel zolang niemand tekende (een vergissing bij het opladen); anders archiveren. */
 export async function verwijderContract(admin: Admin, id: string): Promise<void> {
   const c = await laadContract(admin, id)
   if (handtekeningenOns(c).length || c.partij_getekend_op) throw new AcFout('Er staat al een handtekening op. Archiveer het contract in de plaats.', 409)
-  await admin.storage.from(AC_BUCKET).remove([c.bestand_pad]).catch(() => null)
-  const { error } = await admin.from('algemene_contracten').delete().eq('id', id)
+  const { data: weg, error } = await admin.from('algemene_contracten').delete().eq('id', id).eq('versie', c.versie).select('id')
   if (error) throw new AcFout(error.message, 500)
+  if (!(weg ?? []).length) throw new AcFout(NET_GETEKEND, 409)
+  // Pas daarna de PDF, en enkel als geen ander contract ze gebruikt. Lukt dat nu niet, dan ruimt de planner ze op.
+  const los = await zonderContract(admin, [c.bestand_pad]).catch(() => [])
+  if (los.length) await admin.storage.from(AC_BUCKET).remove(los).catch(() => null)
 }
 
 // ── Mappen ──────────────────────────────────────────────────────────────────
@@ -238,16 +262,17 @@ export async function verwijderContract(admin: Admin, id: string): Promise<void>
 export async function mapActie(admin: Admin, b: Record<string, unknown>, door: string | null): Promise<void> {
   const uuid = (v: unknown) => (typeof v === 'string' && /^[0-9a-f-]{36}$/i.test(v) ? v : null)
   const id = uuid(b.id)
-  const { data: rijen } = await admin.from('algemene_contract_mappen').select('*')
+  const { data: rijen, error: leesFout } = await admin.from('algemene_contract_mappen').select('*')
+  if (leesFout) throw new AcFout('De mappen konden niet gelezen worden. Probeer het zo opnieuw.', 503)
   const mappen = ((rijen ?? []) as Map[]).map((x) => ({ ...x, parent_id: x.parent_id ?? null }))
   const heeftOuderKolom = (rijen ?? []).length === 0 || 'parent_id' in ((rijen ?? [])[0] ?? {})
   // In welke map (null = bovenaan); enkel als het verzoek het vraagt.
   const vraagtOuder = 'parent_id' in b
   const ouder = vraagtOuder ? uuid(b.parent_id) : undefined
   if (vraagtOuder && ouder && !heeftOuderKolom) throw new AcFout('Submappen zijn nog niet beschikbaar: de databank wordt nog bijgewerkt.', 503)
-  const dubbel = (e: { message: string }) => {
+  const dubbel = (e: { message: string }, tekst = 'Daar staat al een map met die naam.') => {
     const ja = /duplicate|unique/i.test(e.message)
-    throw new AcFout(ja ? 'Daar staat al een map met die naam.' : e.message, ja ? 409 : 500)
+    throw new AcFout(ja ? tekst : e.message, ja ? 409 : 500)
   }
 
   if (b.actie === 'maak') {
@@ -269,10 +294,14 @@ export async function mapActie(admin: Admin, b: Record<string, unknown>, door: s
   }
   if (b.actie === 'verwijder') {
     if (!id) throw new AcFout('Ongeldige map.')
-    // Niets gaat verloren: submappen en contracten schuiven een niveau hoger.
+    // Niets gaat verloren: submappen en contracten schuiven een niveau hoger. Pas als dat gelukt is, gaat de map weg.
     const boven = mappen.find((m) => m.id === id)?.parent_id ?? null
-    if (heeftOuderKolom) await admin.from('algemene_contract_mappen').update({ parent_id: boven }).eq('parent_id', id)
-    await admin.from('algemene_contracten').update({ map_id: boven }).eq('map_id', id)
+    if (heeftOuderKolom) {
+      const { error: subFout } = await admin.from('algemene_contract_mappen').update({ parent_id: boven }).eq('parent_id', id)
+      if (subFout) dubbel(subFout, 'Een submap heeft dezelfde naam als een map een niveau hoger. Geef ze eerst een andere naam.')
+    }
+    const { error: cFout } = await admin.from('algemene_contracten').update({ map_id: boven }).eq('map_id', id)
+    if (cFout) throw new AcFout(cFout.message, 500)
     const { error } = await admin.from('algemene_contract_mappen').delete().eq('id', id)
     if (error) throw new AcFout(error.message, 500)
     return
@@ -310,7 +339,7 @@ async function stempelEnBewaar(admin: Admin, c: Volledig, wie: 'ons' | 'partij',
 
 /** De velden van het contract, met wat iemand bij het tekenen verplaatste, toevoegde of weghaalde. */
 async function veldenVoorTekenen(admin: Admin, c: Volledig, defs: unknown): Promise<{ velden: AcVeld[]; waarden: VeldWaarden; aangepast: boolean }> {
-  const v = await laadVelden(admin, c.id)
+  const v = await laadVelden(admin, c.id).catch((e) => { throw e instanceof VeldFout ? new AcFout(e.message, e.status) : e })
   if (defs === undefined || defs === null) return { ...v, aangepast: false }
   return { velden: veldenNaAanpassing(v.velden, defs, v.waarden, c.paginas ?? 1), waarden: v.waarden, aangepast: true }
 }

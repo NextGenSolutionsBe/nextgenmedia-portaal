@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Paperclip, Plus, Repeat, RotateCcw, Trash2 } from 'lucide-react'
-import { FREQ, betaaldata, isLopend, terugkerendStand, volgendeBetaling, type Terugkerend, type Vennoot } from '@/lib/vennoot-uitgaven'
+import { FREQ, betaaldata, isLopend, terugkerendStand, terugkerendTekst, volgendeBetaling, type Terugkerend, type Vennoot } from '@/lib/vennoot-uitgaven'
 import type { VennotenData } from '@/lib/vennoot-uitgaven-server'
 import { AkkoordChips, KleinKnopje, dag, eur, eurKort, post } from './gedeeld'
 
@@ -43,7 +43,7 @@ export function TerugkerendKaart({ data, vandaag, vennoot, onNieuw, onBewerk, on
 
   const akkoord = async (t: Terugkerend) => {
     setBezig(t.id)
-    try { await post({ actie: 'terugkerend.akkoord', id: t.id }); onKlaar('Akkoord gegeven.') } catch (x) { toast.error(x instanceof Error ? x.message : 'Akkoord mislukt') } finally { setBezig(null) }
+    try { await post({ actie: 'terugkerend.akkoord', id: t.id, gezien: terugkerendTekst(t) }); onKlaar('Akkoord gegeven.') } catch (x) { toast.error(x instanceof Error ? x.message : 'Akkoord mislukt') } finally { setBezig(null) }
   }
   const terug = async (t: Terugkerend) => {
     try { await post({ actie: 'terugkerend.terugzetten', id: t.id }); onKlaar('Teruggezet. De betalingen tellen weer mee.') } catch (x) { toast.error(x instanceof Error ? x.message : 'Mislukt') }

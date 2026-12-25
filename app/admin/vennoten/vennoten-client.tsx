@@ -7,8 +7,8 @@ import { Archive, CalendarClock, Check, ChevronLeft, ChevronRight, PiggyBank, Pl
 import { RegelsKaart, RegelsKnop, RegelsVenster, type RegelsBegin } from '@/components/admin/regels-akkoord'
 import type { RegelsData } from '@/lib/regels-akkoord'
 import {
-  FREQ, STANDAARD_REGELS, VENNOTEN, budgetVan, budgetVoor, eindeVanMaand, isVanaf, vanafStappen, maandLabel, namenLijst, wieBetrokken, openAkkoorden, openAkkoordenTekst, periodeOpties, periodeVan, rekeningIn, rekeningOverzicht,
-  standPerVennoot, terugkerendeUitgaven, uitgavenIn, vastInMaand, verschuif, volgendeStorting, wachtendExtra,
+  FREQ, STANDAARD_REGELS, VENNOTEN, budgetVan, budgetVoor, eindeVanMaand, extraTekst, isVanaf, vanafStappen, maandLabel, namenLijst, wieBetrokken, openAkkoorden, openAkkoordenTekst, periodeOpties, periodeVan, rekeningIn, rekeningOverzicht,
+  standPerVennoot, terugkerendeUitgaven, uitgaveTekst, uitgavenIn, vastInMaand, verschuif, volgendeStorting, wachtendExtra,
   type BudgetExtra, type Periode, type PeriodeSoort, type RekeningRegel, type Terugkerend, type Uitgave, type Vennoot,
 } from '@/lib/vennoot-uitgaven'
 import type { VennotenData } from '@/lib/vennoot-uitgaven-server'
@@ -63,11 +63,11 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
 
   const geefAkkoord = async (u: Uitgave) => {
     setAkkoordBezig(u.id)
-    try { await post({ actie: 'akkoord', id: u.id }); klaar('Akkoord gegeven.') } catch (e) { toast.error(e instanceof Error ? e.message : 'Akkoord mislukt') } finally { setAkkoordBezig(null) }
+    try { await post({ actie: 'akkoord', id: u.id, gezien: uitgaveTekst(u) }); klaar('Akkoord gegeven.') } catch (e) { toast.error(e instanceof Error ? e.message : 'Akkoord mislukt') } finally { setAkkoordBezig(null) }
   }
   const geefExtraAkkoord = async (e: BudgetExtra) => {
     setAkkoordBezig(e.id)
-    try { await post({ actie: 'extra.akkoord', id: e.id }); klaar('Akkoord gegeven.') } catch (x) { toast.error(x instanceof Error ? x.message : 'Akkoord mislukt') } finally { setAkkoordBezig(null) }
+    try { await post({ actie: 'extra.akkoord', id: e.id, gezien: extraTekst(e) }); klaar('Akkoord gegeven.') } catch (x) { toast.error(x instanceof Error ? x.message : 'Akkoord mislukt') } finally { setAkkoordBezig(null) }
   }
 
   const budget = useMemo(() => budgetVan(data.regels, data.uitgaven, huidigeMaand), [data.regels, data.uitgaven, huidigeMaand])

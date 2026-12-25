@@ -79,9 +79,11 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
   const [eigen, setEigen] = useState<{ wie: 'ons' | 'partij'; tekst: string } | null>(null)
 
   const zetVelden = (u: (v: AcVeld[]) => AcVeld[]) => { setVelden(u); setAangepast(true) }
-  // Nieuwe velden van de AI: een voorstel voor onze waarden, wat je al typte blijft.
-  const naZoeken = (nieuw: AcVeld[]) => {
-    setVelden(nieuw)
+  // Nieuwe velden van de AI: een voorstel voor onze waarden, wat je al typte blijft. Begon het zoeken vanzelf,
+  // dan blijven ook de velden die je intussen zelf toevoegde.
+  const naZoeken = (nieuw: AcVeld[], vanzelf: boolean) => {
+    const zelfde = (a: AcVeld, b: AcVeld) => a.label === b.label && isOnsVeld(a) === isOnsVeld(b)
+    setVelden((v) => (vanzelf ? [...nieuw.filter((n) => !v.some((f) => zelfde(f, n))), ...v] : nieuw))
     setWaarden((w) => {
       const uit = { ...w }
       for (const l of onsLabels(nieuw.filter((f) => !alIngevuld(f, waardenAl)))) if (!(l.label in uit)) uit[l.label] = voorstel(l)
@@ -89,14 +91,14 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
     })
   }
 
-  const zoek = async () => {
+  const zoek = async (vanzelf = false) => {
     setZoeken('bezig')
     try {
-      const r = await fetch(`/api/admin/algemene-contracten/${contractId}/velden`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ zoeken: true }) })
+      const r = await fetch(`/api/admin/algemene-contracten/${contractId}/velden`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ zoeken: true, ...(vanzelf ? { vanzelf } : {}) }) })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Velden zoeken mislukt')
-      naZoeken(Array.isArray(j.velden) ? j.velden : [])
-      setAangepast(false)
+      naZoeken(Array.isArray(j.velden) ? j.velden : [], vanzelf)
+      if (!vanzelf) setAangepast(false)
       // De plaats van de handtekeningen enkel als je ze zelf nog niet verplaatste.
       if (j.ons && onsKan && !geraakt.current.ons && !onsGetekend) setOns(j.ons)
       if (j.partij && partijPlaatsen && !geraakt.current.partij) setPartij(j.partij)
@@ -107,7 +109,7 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
     }
   }
   // Nog nooit gezocht: meteen, zoals een opgeladen klantovereenkomst.
-  useEffect(() => { if (!gezocht && bewerkbaar && !beginVelden.length) zoek() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!gezocht && bewerkbaar && !beginVelden.length) zoek(true) }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const voegToe = (wie: 'ons' | 'partij', label: string, type: AcVeld['type']) => {
     const basis = label.trim().slice(0, 120)
@@ -239,7 +241,7 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
               : 'Nog geen invulvelden. Laat de AI zoeken of voeg ze zelf toe.'}
           </span>
           {zoeken !== 'bezig' && (
-            <button type="button" onClick={zoek} className="shrink-0 inline-flex items-center gap-1 text-gray-700 hover:text-black underline underline-offset-2">
+            <button type="button" onClick={() => zoek()} className="shrink-0 inline-flex items-center gap-1 text-gray-700 hover:text-black underline underline-offset-2">
               <RefreshCw className="h-3 w-3" />{velden.length ? 'Opnieuw zoeken' : 'Velden zoeken'}
             </button>
           )}

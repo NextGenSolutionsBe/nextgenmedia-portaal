@@ -50,6 +50,8 @@ export type AlgemeenContract = {
   gearchiveerd_op: string | null
   created_at: string
   created_by: string | null
+  /** Laatst aangepast: het scherm stuurt dit mee bij het bewaren van de gegevens. */
+  updated_at?: string | null
   versie: number
   /** De klant waar dit contract bij hoort (optioneel, sinds 6 dec 2026). */
   client_id?: string | null

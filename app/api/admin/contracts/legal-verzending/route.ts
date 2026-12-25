@@ -100,7 +100,9 @@ async function verstuurEen(
     if (archief?.pad_certificaat) {
       const { data } = await admin.storage.from(ARCHIEF_BUCKET).createSignedUrl(archief.pad_certificaat, LINK_GELDIG)
       certLink = data?.signedUrl ?? null
-      certificaat = !!certLink
+      // Is er een certificaat, dan gaat het mee: een contract vertrekt hier maar één keer.
+      if (!certLink) throw new Error('Het certificaat kon niet opgehaald worden. Probeer het opnieuw.')
+      certificaat = true
     }
 
     const attachments = [

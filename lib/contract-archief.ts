@@ -1,6 +1,6 @@
 import 'server-only'
 import { BEDRIJF } from '@/lib/offerte-afzender'
-import { createHash } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import { readFile } from 'fs/promises'
 import path from 'path'
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type PDFImage } from 'pdf-lib'
@@ -12,6 +12,7 @@ import { logContractEvent } from '@/lib/contract-audit'
 import { MANUEEL, GEEN_CERTIFICAAT } from '@/lib/contracten/manueel-getekend'
 import { passendeTekens } from '@/lib/pdf-knip'
 import { tekstWinAnsi } from '@/lib/pdf-tekst'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import {
   referentie, contractnummer, archiefPaden, certificaatBlokken, documentBestandsnaam, meldingTekst, tijdstipBrussel,
   legalOntvangers, meldingAlVerstuurd, INTEGRITEITSZIN, STATUS_ONDERTEKEND, TIJDZONE_LABEL,
@@ -70,17 +71,23 @@ async function reserveerCertificaatnummer(admin: Admin, contractId: string, vers
   return `NGM-CERT-${jaar}-${contractId.slice(0, 8).toUpperCase()}${versie > 1 ? `-V${versie}` : ''}`
 }
 
-/** Alles wat over dit contract bekend is, in één dossier. */
+/**
+ * Alles wat over dit contract bekend is, in één dossier. Het archief verandert nooit meer, dus het is volledig of het
+ * komt er niet: is de klant, de handtekening, de tijdlijn of de handelsnaam niet te lezen, dan stopt het hier en doet
+ * een volgende poging het opnieuw.
+ */
 async function laadDossier(admin: Admin, contractId: string, bron: string, versie: number, sha256Contract: string, certificaatNr: string): Promise<Dossier> {
   const { data: c } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
   if (!c) throw new Error('Contract niet gevonden.')
-  const [{ data: klant }, { data: sig }, { data: events }, instellingen, { data: merkBedrijf }] = await Promise.all([
-    c.client_id ? admin.from('clients').select('company_name, contact_name').eq('id', c.client_id).maybeSingle() : Promise.resolve({ data: null }),
+  const [klantR, sigR, eventsR, instellingen, merkR] = await Promise.all([
+    c.client_id ? admin.from('clients').select('company_name, contact_name').eq('id', c.client_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
     admin.from('contract_signatures').select('*').eq('contract_id', contractId).order('signed_at', { ascending: false }).limit(1).maybeSingle(),
     admin.from('contract_events').select('event_type, created_at, actor, ip_address, user_agent').eq('contract_id', contractId).order('created_at', { ascending: true }).limit(200),
     leesInstellingen().catch(() => null),
-    c.bedrijf === 'nextgensolutions' ? admin.from('bedrijven').select('handelsnaam').eq('slug', 'nextgensolutions').maybeSingle() : Promise.resolve({ data: null }),
+    c.bedrijf === 'nextgensolutions' ? admin.from('bedrijven').select('handelsnaam').eq('slug', 'nextgensolutions').maybeSingle() : Promise.resolve({ data: null, error: null }),
   ])
+  stopBijLeesfout(klantR, sigR, eventsR, merkR)
+  const klant = klantR.data, sig = sigR.data, events = eventsR.data, merkBedrijf = merkR.data
   const org = instellingen?.organisatie
   // Contracten van Solutions: "NextGen Agency BV, handelsnaam NextGenSolutions" (nieuwe werking fase 5, enkel nieuwe certificaten).
   const solHandels = String((merkBedrijf as { handelsnaam?: string | null } | null)?.handelsnaam ?? '').trim()
@@ -335,14 +342,15 @@ type ArchiefRij = {
   pad_contract: string; pad_certificaat: string; pad_dossier: string; dossier: Dossier; gearchiveerd_op: string | null
 }
 
-/** De nieuwste archiefrij van een contract (of null). Veerkrachtig vóór de certificaat_nr-migratie. */
+/** De nieuwste archiefrij van een contract (null = er is er nog geen). Veerkrachtig vóór de certificaat_nr-migratie. */
 export async function laatsteArchief(admin: Admin, contractId: string): Promise<ArchiefRij | null> {
   const kolommen = 'id, versie, certificaat_nr, sha256_contract, sha256_certificaat, pad_contract, pad_certificaat, pad_dossier, dossier, gearchiveerd_op'
   let { data, error } = await admin.from('contract_archief').select(kolommen).eq('contract_id', contractId).order('versie', { ascending: false }).limit(1).maybeSingle()
   if (error && /certificaat_nr/.test(error.message)) {
     ({ data, error } = await admin.from('contract_archief').select(kolommen.replace('certificaat_nr, ', '')).eq('contract_id', contractId).order('versie', { ascending: false }).limit(1).maybeSingle())
   }
-  if (error || !data) return null
+  stopBijLeesfout({ error })
+  if (!data) return null
   const r = data as Partial<ArchiefRij> & { dossier?: Dossier }
   const dossier = (r.dossier ?? {}) as Dossier
   return {
@@ -397,13 +405,14 @@ export async function archiveerContract(admin: Admin, contractId: string, bron: 
     ? { logo, accent: '#0C2B1E', tekstkleur: '#0C2B1E', voettekst: doc?.voettekst }
     : { logo, accent: '#1E40AF', tekstkleur: '#0B0B0C', voettekst: doc?.voettekst })
   const hashCert = sha256(certificaat)
-  const paden = archiefPaden(contractId, versie)
+  // Een eigen map per poging: het certificaat in de opslag is altijd dat van de rij in het register, ook na een mislukte poging.
+  const paden = archiefPaden(contractId, versie, `${certificaatNr}-${randomUUID().slice(0, 8)}`)
 
   // De bucket bestaat normaal al (migratie); zo niet, maken we hem privé aan.
   try { await admin.storage.createBucket(ARCHIEF_BUCKET, { public: false }) } catch { /* bestaat al */ }
   const up = async (p: string, data: Uint8Array | string, type: string) => {
     const { error } = await admin.storage.from(ARCHIEF_BUCKET).upload(p, typeof data === 'string' ? Buffer.from(data, 'utf8') : Buffer.from(data), { contentType: type, upsert: false })
-    if (error && !/already exists|duplicate/i.test(error.message)) throw new Error(`Archief-upload mislukt (${p}): ${error.message}`)
+    if (error) throw new Error(`Archief-upload mislukt (${p}): ${error.message}`)
   }
   await up(paden.contract, contractBytes, 'application/pdf')
   await up(paden.certificaat, certificaat, 'application/pdf')
@@ -423,6 +432,9 @@ export async function archiveerContract(admin: Admin, contractId: string, bron: 
     if (!error) { ingevoegd = data as { id: string; gearchiveerd_op: string | null }; break }
     const col = String(error.message || '').match(/Could not find the '([^']+)' column/)?.[1]
     if (col && col in rij && col !== 'contract_id') { delete rij[col]; continue }
+    // Twee pogingen tegelijk (tekenen en iemand die net op Certificaat klikt): het archief dat er al staat telt.
+    const er = /duplicate|unique/i.test(error.message) ? await laatsteArchief(admin, contractId) : null
+    if (er?.sha256_contract === hashContract) return naarResultaat(contractId, er, true)
     throw new Error(`Archiefregister schrijven mislukt: ${error.message}`)
   }
   await logContractEvent(admin, contractId, 'gearchiveerd', { actor: door ?? null, meta: { versie, sha256: hashContract, bron, certificaat_nr: certificaatNr, archief_id: ingevoegd?.id ?? null } })
@@ -518,7 +530,9 @@ export async function meldOndertekening(admin: Admin, r: ArchiefResultaat, optie
     ...(contractUrl ? [{ filename: documentBestandsnaam('getekend_contract', d.klantNaam, d.titel, d.signedAt), path: contractUrl }] : []),
     ...(certUrl ? [{ filename: documentBestandsnaam('certificaat', d.klantNaam, d.titel, d.signedAt), path: certUrl }] : []),
   ]
-  const res = await sendEmail({ to: naar, subject: onderwerp, text: tekst, attachments })
+  // De melding vertrekt enkel met de twee documenten erbij; anders toont het contract de knop om het opnieuw te proberen.
+  const res = attachments.length === 2 ? await sendEmail({ to: naar, subject: onderwerp, text: tekst, attachments })
+    : { ok: false, error: 'de getekende documenten konden niet opgehaald worden' }
   await logContractEvent(admin, r.contractId, res.ok ? 'melding_verstuurd' : 'melding_mislukt', {
     actor: opties.actor ?? null,
     meta: { naar, archief_id: r.archiefId, versie: r.versie, certificaat_nr: r.certificaatNr, bijlagen: attachments.length, fout: res.ok ? null : res.error },

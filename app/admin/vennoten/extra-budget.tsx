@@ -6,7 +6,7 @@ import { CalendarClock, Camera, Check, Eye, Loader2, Paperclip, PiggyBank, Plus,
 import { createClient } from '@/lib/supabase/client'
 import { leesGetal } from '@/lib/getal'
 import { alsJpeg } from '@/lib/foto-naar-jpeg'
-import { VENNOTEN, budgetVan, budgetVoor, extraRedenUitBon, extraStand, isVanaf, namenLijst, vanafStappen, type BonVoorstel, type BudgetExtra, type ExtraSoort, type Periode, type Vennoot } from '@/lib/vennoot-uitgaven'
+import { VENNOTEN, budgetVan, budgetVoor, extraRedenUitBon, extraStand, extraTekst, isVanaf, namenLijst, vanafStappen, type BonVoorstel, type BudgetExtra, type ExtraSoort, type Periode, type Vennoot } from '@/lib/vennoot-uitgaven'
 import type { VennotenData } from '@/lib/vennoot-uitgaven-server'
 import { AkkoordChips, KleinKnopje, Venster, bedragTekst, dag, eur, eurKort, inp, lbl, maand, post } from './gedeeld'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
@@ -56,7 +56,7 @@ export function ExtraBudgetKaart({ data, huidigeMaand, periode, label, vennoot, 
 
   const akkoord = async (e: BudgetExtra) => {
     setBezig(e.id)
-    try { await post({ actie: 'extra.akkoord', id: e.id }); onKlaar('Akkoord gegeven.') } catch (x) { toast.error(x instanceof Error ? x.message : 'Akkoord mislukt') } finally { setBezig(null) }
+    try { await post({ actie: 'extra.akkoord', id: e.id, gezien: extraTekst(e) }); onKlaar('Akkoord gegeven.') } catch (x) { toast.error(x instanceof Error ? x.message : 'Akkoord mislukt') } finally { setBezig(null) }
   }
   const terug = async (e: BudgetExtra) => {
     try { await post({ actie: 'extra.terugzetten', id: e.id }); onKlaar('Teruggezet. Het telt weer mee zodra alle drie akkoord gaven.') } catch (x) { toast.error(x instanceof Error ? x.message : 'Mislukt') }
@@ -147,7 +147,7 @@ export function VastBudgetKaart({ data, huidigeMaand, vennoot, onNieuw, onBewerk
   }
   const akkoord = async (e: BudgetExtra) => {
     setBezig(e.id)
-    try { await post({ actie: 'extra.akkoord', id: e.id }); onKlaar('Akkoord gegeven.') } catch (x) { toast.error(x instanceof Error ? x.message : 'Akkoord mislukt') } finally { setBezig(null) }
+    try { await post({ actie: 'extra.akkoord', id: e.id, gezien: extraTekst(e) }); onKlaar('Akkoord gegeven.') } catch (x) { toast.error(x instanceof Error ? x.message : 'Akkoord mislukt') } finally { setBezig(null) }
   }
   const terug = async (e: BudgetExtra) => {
     try { await post({ actie: 'extra.terugzetten', id: e.id }); onKlaar('Teruggezet. Het telt weer mee zodra alle drie akkoord gaven.') } catch (x) { toast.error(x instanceof Error ? x.message : 'Mislukt') }
@@ -310,14 +310,14 @@ export function ExtraVenster({ e, data, huidigeMaand, beginVennoot, beginSoort, 
   const bewaar = async () => {
     setBezig(true)
     try {
-      await post({ actie: e ? 'extra.wijzig' : 'extra.nieuw', id: e?.id, soort, vennoten: wie, maand: mnd, bedrag, reden, bon: vanaf ? null : bon, bon_weg: !bon && bonWeg })
+      await post({ actie: e ? 'extra.wijzig' : 'extra.nieuw', id: e?.id, gezien: e ? extraTekst(e) : undefined, soort, vennoten: wie, maand: mnd, bedrag, reden, bon: vanaf ? null : bon, bon_weg: !bon && bonWeg })
       onKlaar(e ? (vanaf ? 'Budget aangepast.' : 'Extra budget aangepast.') : vanaf ? 'Budget voorgesteld. Het geldt zodra alle drie akkoord gaven.' : 'Extra budget voorgesteld. Het telt mee zodra alle drie akkoord gaven.')
     } catch (x) { toast.error(x instanceof Error ? x.message : 'Bewaren mislukt'); setBezig(false) }
   }
   const akkoord = async () => {
     if (!e) return
     setAkBezig(true)
-    try { await post({ actie: 'extra.akkoord', id: e.id }); onKlaar('Akkoord gegeven.') } catch (x) { toast.error(x instanceof Error ? x.message : 'Akkoord mislukt'); setAkBezig(false) }
+    try { await post({ actie: 'extra.akkoord', id: e.id, gezien: extraTekst(e) }); onKlaar('Akkoord gegeven.') } catch (x) { toast.error(x instanceof Error ? x.message : 'Akkoord mislukt'); setAkBezig(false) }
   }
 
   return (
