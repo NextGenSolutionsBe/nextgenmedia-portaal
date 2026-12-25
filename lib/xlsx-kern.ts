@@ -51,9 +51,11 @@ export function stukkenTussen(xml: string, open: RegExp, sluit: string): string[
   return uit
 }
 
-/** Elementen met hun attributen, ook zelfsluitende (<c r="C2"/>), even zuinig gelezen. */
-function elementen(xml: string, naam: 'row' | 'c'): { attrs: string; inhoud: string }[] {
-  const uit: { attrs: string; inhoud: string }[] = []
+/**
+ * Elementen met hun attributen, ook zelfsluitende (<c r="C2"/>), even zuinig gelezen. Eén voor
+ * één, zodat er nooit miljoenen tegelijk in het geheugen staan.
+ */
+function* elementen(xml: string, naam: 'row' | 'c'): Generator<{ attrs: string; inhoud: string }> {
   const zoek = new RegExp(`<${naam}\\b`, 'g')
   const sluit = `</${naam}>`
   let geenSluittag = false
@@ -62,16 +64,15 @@ function elementen(xml: string, naam: 'row' | 'c'): { attrs: string; inhoud: str
     const punt = xml.indexOf('>', begin)
     if (punt < 0) break
     if (punt > begin && xml[punt - 1] === '/') {
-      uit.push({ attrs: xml.slice(begin, punt - 1), inhoud: '' })
+      yield { attrs: xml.slice(begin, punt - 1), inhoud: '' }
       zoek.lastIndex = punt + 1
       continue
     }
     const eind = geenSluittag ? -1 : xml.indexOf(sluit, punt + 1)
     if (eind < 0) { geenSluittag = true; zoek.lastIndex = punt + 1; continue }
-    uit.push({ attrs: xml.slice(begin, punt), inhoud: xml.slice(punt + 1, eind) })
+    yield { attrs: xml.slice(begin, punt), inhoud: xml.slice(punt + 1, eind) }
     zoek.lastIndex = eind + sluit.length
   }
-  return uit
 }
 
 const TEKST = /<t\b[^<>]*>/
@@ -79,7 +80,9 @@ const teksten = (xml: string) => stukkenTussen(xml, TEKST, '</t>').map(decodeXml
 const waardeUit = (xml: string) => stukkenTussen(xml, /<v>/, '</v>')[0] ?? ''
 
 /** Zoveel cellen (lege ertussen meegeteld) lezen we hoogstens: een rij met enkel kolom XFD maakt er al 16.384. */
-const MAX_CELLEN = 20_000_000
+export const MAX_CELLEN = 5_000_000
+/** Meer rijen kent Excel niet. */
+const MAX_RIJEN = 1_048_576
 
 /** De gedeelde tekstentabel: cellen met t="s" verwijzen hiernaar met een index. */
 export function readSharedStrings(xml: string): string[] {
@@ -94,9 +97,12 @@ export function readSharedStrings(xml: string): string[] {
  * de AANROEPER beslist wat daarmee gebeurt — bij een leadimport wil je ze niet
  * stilletjes meenemen, want de gebruiker ziet ze in Excel ook niet.
  */
-export function readSheet(xml: string, shared: string[]): Rij[] {
+export function readSheet(xml: string, shared: string[], ruimte = { cellen: MAX_CELLEN }): Rij[] {
   const rows: Rij[] = []
-  let aantalCellen = 0
+  const tel = (n: number) => {
+    ruimte.cellen -= n
+    if (ruimte.cellen < 0 || rows.length >= MAX_RIJEN) throw new Error('Dit werkblad is te groot om te lezen.')
+  }
 
   // OOK HIER telt de zelfsluitende vorm. Excel schrijft een rij die wel opmaak
   // maar geen cellen heeft als <row r="2" ht="15"/> — vroeger slokte die de
@@ -104,6 +110,7 @@ export function readSheet(xml: string, shared: string[]): Rij[] {
   for (const { attrs: rijAttrs, inhoud } of elementen(xml, 'row')) {
     const verborgen = /hidden="1"/.test(rijAttrs)
     const cells: string[] = []
+    tel(1)
     for (const { attrs, inhoud: inner } of elementen(inhoud, 'c')) {
       const ref = /r="([A-Z]+\d+)"/.exec(attrs)?.[1]
       const type = /t="([^"]+)"/.exec(attrs)?.[1] ?? 'n'
@@ -124,9 +131,9 @@ export function readSheet(xml: string, shared: string[]): Rij[] {
       const at = ref ? colIndex(ref) : cells.length
       // Excel gaat tot kolom XFD (16383). Alles daarboven is een vervalst
       // bestand dat ons gigabytes aan lege cellen zou laten alloceren.
-      if (at > 16383 || at < 0) continue
-      aantalCellen += Math.max(0, at + 1 - cells.length)
-      if (aantalCellen > MAX_CELLEN) throw new Error('Dit werkblad is te groot om te lezen.')
+      const buiten = at > 16383 || at < 0
+      tel(buiten ? 1 : Math.max(1, at + 1 - cells.length))
+      if (buiten) continue
       while (cells.length < at) cells.push('')
       cells[at] = value.trim()
     }

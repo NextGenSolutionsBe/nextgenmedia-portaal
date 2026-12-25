@@ -201,6 +201,7 @@ export function Calendar({ client, pipelines, isAdmin, verkoop, initialLeadId, i
       const j = await api<{ appointments: Record<string, unknown>[] }>(`/api/admin/sales/calendar?${p}`)
       const appt = j.appointments.find((a) => a.id === id)
       if (!appt) throw new Error('Deze afspraak kon niet geladen worden.')
+      if (appt.afgeschermd) throw new Error('Deze afspraak hoort bij het andere bedrijf.')
       setVenster({ soort: 'afspraak', appt })
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Openen mislukt') }
   }, [agenda])

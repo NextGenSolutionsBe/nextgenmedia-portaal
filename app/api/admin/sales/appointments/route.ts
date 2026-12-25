@@ -660,10 +660,9 @@ export async function PATCH(req: NextRequest) {
         if (reden) waarschuwingen.push(`De afspraak staat in de nieuwe agenda, maar het oude item kon niet weg uit Google Agenda (${reden}). Verwijder het daar zelf.`)
       }
     } else if (appt.external_event_id && appt.calendar_id) {
-      if (tijdGewijzigd) {
+      if (tijdGewijzigd && !detailsGewijzigd) {
         try {
-          // De genodigde krijgt het nieuwe uur. Veranderen er ook details, dan meldt de stap hieronder alles in één keer.
-          await moveEvent(appt.calendar_id, appt.external_event_id, start, end, org.timezone, !!appt.attendee_email && !detailsGewijzigd)
+          await moveEvent(appt.calendar_id, appt.external_event_id, start, end, org.timezone, !!appt.attendee_email)
         } catch (e) {
           return NextResponse.json({ error: `Verplaatst in de app, maar de agenda gaf een fout: ${e instanceof Error ? e.message : 'onbekend'}` }, { status: 502 })
         }
@@ -675,8 +674,11 @@ export async function PATCH(req: NextRequest) {
             location: eff.adres,
             attendeeEmail: gewijzigd.includes('attendee_email') ? eff.attendee : undefined,
             metGenodigde: !!eff.attendee,
+            // Uur en details samen: de genodigde hoort het nieuwe uur altijd, en maar één keer.
+            tijd: tijdGewijzigd ? { start, eind: end, zone: org.timezone } : null,
           })
         } catch (e) {
+          if (tijdGewijzigd) return NextResponse.json({ error: `Verplaatst in de app, maar de agenda gaf een fout: ${e instanceof Error ? e.message : 'onbekend'}` }, { status: 502 })
           waarschuwingen.push(`Bijgewerkt in de app, maar het agenda-item niet: ${e instanceof Error ? e.message : 'onbekende fout'}`)
         }
       }

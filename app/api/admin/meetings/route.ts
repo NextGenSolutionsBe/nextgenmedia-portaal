@@ -16,6 +16,7 @@ import { leesMeetingSoort } from '@/lib/sparrapport/model'
 import { EIGEN_UITNODIGING } from '@/lib/meetings/uitnodiging'
 import { organisatorVan } from '@/lib/meetings/uitnodiging-server'
 import { agLijstUit } from '@/lib/agenda/lijst-koppeling'
+import { magAfspraak, vasteVerkoop } from '@/lib/sales/afscherming-server'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import {
   stapGoogle, stapClickup, planHerinnering, bestaatGoogleAfspraak, controleerKoppelingen, type MeetingRij, type HerinneringRij,
@@ -125,7 +126,8 @@ export async function GET(req: NextRequest) {
         .in('meeting_id', meetings.map((m) => m.id)).order('created_at', { ascending: true })
       for (const x of (h ?? []) as HerinneringRij[]) if (x.meeting_id) herinneringen[x.meeting_id] = x // laatste wint
     }
-    const afspraken = r.verkoop.bekijken ? await verkoopAfspraken(admin) : []
+    const [v, alleAfspraken] = r.verkoop.bekijken ? await Promise.all([vasteVerkoop(user.id), verkoopAfspraken(admin)]) : [null, []]
+    const afspraken = v ? alleAfspraken.filter((a) => magAfspraak(v, a.pipeline_id)) : []
     return NextResponse.json({ meetings: meetings.map((m) => ({ ...m, herinnering: herinneringen[m.id] ?? null })), afspraken })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err, 'meetings.GET') }, { status: 500 })

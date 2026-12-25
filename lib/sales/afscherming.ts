@@ -34,7 +34,7 @@ export function afsprakenVoorScherm<T extends Afspraak>(lijst: T[], o: { vast: s
   return lijst.map((a) => {
     if (o.vast && (!o.pipelineId || a.pipeline_id !== o.pipelineId)) {
       const leeg = Object.fromEntries(Object.keys(a).map((k) => [k, null]))
-      return { ...leeg, id: a.id, starts_at: a.starts_at, ends_at: a.ends_at, status: a.status, calendar_id: a.calendar_id } as unknown as T
+      return { ...leeg, afgeschermd: true, id: a.id, starts_at: a.starts_at, ends_at: a.ends_at, status: a.status, calendar_id: a.calendar_id } as unknown as T
     }
     return o.beheerder ? a : { ...a, deal_value_cents: null, commission_pct: null }
   })

@@ -14,6 +14,8 @@ M._load = function (req: string, parent: unknown, isMain: boolean) { return req 
 const { readZip, writeZip } = require('../lib/zip') as typeof import('../lib/zip')
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { extractText } = require('../lib/tekst-extract') as typeof import('../lib/tekst-extract')
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { parseXlsxMetVerborgen } = require('../lib/sales/xlsx') as typeof import('../lib/sales/xlsx')
 
 const snel = (fn: () => void, ms = 1500) => { const t = Date.now(); fn(); assert.ok(Date.now() - t < ms, `duurde ${Date.now() - t} ms`) }
 
@@ -41,6 +43,32 @@ test('zip: uitgepakt te groot of te veel onderdelen wordt geweigerd', () => {
   assert.throws(() => readZip(bom(5, 50)), /uitgepakt te groot/)
   assert.throws(() => readZip(bom(5001, 0)), /te veel onderdelen/)
   assert.equal(readZip(bom(1, 101)).size, 0, 'één reusachtig onderdeel telt als onleesbaar')
+})
+
+test('zip: veel te grote onderdelen tellen mee, ook als elk zijn eigen inhoud heeft', () => {
+  const groot = Buffer.alloc(101 * 1024 * 1024)
+  const zip = writeZip(Array.from({ length: 4 }, (_, i) => ({ name: `d${i}`, data: groot })))
+  assert.throws(() => readZip(zip), /uitgepakt te groot/)
+  snel(() => assert.throws(() => readZip(bom(5000, 101)), /uitgepakt te groot/), 3000)
+})
+
+const blad = (xml: string) => writeZip([{ name: 'xl/worksheets/sheet1.xml', data: xml }])
+const rijen = (n: number) => `<row><c t="inlineStr"><is><t>${'Bakkerij Jansen en zonen uit Hasselt '.repeat(2)}</t></is></c></row>`.repeat(n)
+
+test('xlsx: een klein bestand met miljoenen lege rijen of cellen wordt geweigerd', () => {
+  assert.throws(() => parseXlsxMetVerborgen(blad('<row/>'.repeat(6_000_000))), /te groot/)
+  snel(() => assert.throws(() => parseXlsxMetVerborgen(blad('<row/>'.repeat(2_000_000))), /te groot/), 5000)
+  snel(() => assert.throws(() => parseXlsxMetVerborgen(blad(`<row>${'<c/>'.repeat(6_000_000)}</row>`)), /te groot/), 8000)
+  assert.equal(parseXlsxMetVerborgen(blad(rijen(20_000))).rows.length, 19_999, 'een grote gewone lijst blijft leesbaar')
+})
+
+test('zip met documenten: samen één ruimte, en hoogstens vijftig documenten', async () => {
+  const veel = await extractText('a.zip', writeZip(Array.from({ length: 52 }, (_, i) => ({ name: `d${i}.xlsx`, data: blad(rijen(2)) }))))
+  assert.equal(veel.leesbaar, true)
+  assert.equal(veel.status, 'ok_deels: d50.xlsx (te_veel_bestanden), d51.xlsx (te_veel_bestanden)')
+  const zwaar = blad(rijen(1) + ' '.repeat(25 * 1024 * 1024))
+  const r = await extractText('b.zip', writeZip(['a', 'b', 'c', 'd'].map((n) => ({ name: `${n}.xlsx`, data: zwaar }))))
+  assert.equal(r.status, 'ok_deels: c.xlsx (xlsx_corrupt), d.xlsx (xlsx_corrupt)')
 })
 
 test('xlsx: lege cellen met opmaak, verborgen rijen, teksten en soorten', () => {

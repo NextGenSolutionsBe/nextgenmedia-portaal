@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
+import { magAfspraak, vasteVerkoop } from '@/lib/sales/afscherming-server'
 import { isTijdzone, leesUitzonderingen, leesWerkuren } from '@/lib/sales/werkuren'
 
 export const dynamic = 'force-dynamic'
@@ -30,7 +31,8 @@ export async function GET(req: NextRequest) {
 // vervangen: dat is eenvoudiger te begrijpen dan losse rijen bijwerken.
 export async function POST(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const b = await req.json()
     const client = (await getOrCreateSalesOrg()).id
     const admin = createAdminSupabaseClient()
@@ -42,14 +44,42 @@ export async function POST(req: NextRequest) {
     if (uitzonderingen && !uitzonderingen.ok) return NextResponse.json({ error: uitzonderingen.fout }, { status: 400 })
     if (b.timezone && !isTijdzone(String(b.timezone))) return NextResponse.json({ error: 'Deze tijdzone bestaat niet.' }, { status: 400 })
 
+    const settings: Record<string, unknown> = {}
+    const nums = ['buffer_before_min','buffer_after_min','min_notice_min','max_horizon_days','max_per_day','slot_interval_min','default_duration_min'] as const
+    for (const k of nums) if (b[k] !== undefined) settings[k] = Math.max(0, Number(b[k]) || 0)
+    if (b.timezone) settings.timezone = String(b.timezone)
+
+    // Herinneringsmails: lege lijst = uit. Ontdubbeld en gesorteerd, zodat
+    // dezelfde dag niet twee keer in de lijst kan staan.
+    if (Array.isArray(b.reminder_days_before)) {
+      const days = [...new Set(
+        b.reminder_days_before.map((d: unknown) => Math.round(Number(d))).filter((d: number) => Number.isFinite(d) && d >= 0 && d <= 60),
+      )].sort((x, y) => (y as number) - (x as number))
+      settings.reminder_days_before = days
+    }
+    if (b.reminder_sender_name !== undefined) {
+      settings.reminder_sender_name = String(b.reminder_sender_name ?? '').trim() || null
+    }
+
     // Voor wie gelden deze uren? Leeg = voor de hele klant (elke agenda zonder
     // eigen uren); een agenda-id = alleen voor die persoon.
+    const v = await vasteVerkoop(actor.id)
     const scope: string | null = b.calendarId ? String(b.calendarId) : null
     if (scope) {
       const { data: eigen } = UUID.test(scope)
-        ? await admin.from('sales_calendar_connections').select('id').eq('id', scope).eq('sales_client_id', client).maybeSingle()
+        ? await admin.from('sales_calendar_connections').select('id, pipeline_id').eq('id', scope).eq('sales_client_id', client).maybeSingle()
         : { data: null }
       if (!eigen) return NextResponse.json({ error: 'Agenda niet gevonden' }, { status: 400 })
+      if (eigen.pipeline_id && !magAfspraak(v, eigen.pipeline_id as string)) return NextResponse.json({ error: 'Deze agenda hoort bij het andere bedrijf.' }, { status: 403 })
+    }
+    if (v.vast) {
+      // Uren voor alle agenda's en de boekingsregels gelden voor beide bedrijven. Het venster stuurt
+      // die regels altijd mee: enkel een wijziging weigeren.
+      const { data: nu } = await admin.from('sales_clients').select('*').eq('id', client).maybeSingle()
+      const anders = Object.keys(settings).some((k) => JSON.stringify(settings[k]) !== JSON.stringify((nu as Record<string, unknown> | null)?.[k] ?? (k === 'reminder_days_before' ? [] : null)))
+      if (anders || (!scope && (werkuren || uitzonderingen))) {
+        return NextResponse.json({ error: 'Dit geldt voor beide bedrijven. Vraag een beheerder om het aan te passen.' }, { status: 403 })
+      }
     }
     const oudeRijen = async (tabel: 'sales_availability_rules' | 'sales_availability_exceptions'): Promise<{ id: string }[] | null> => {
       const q = admin.from(tabel).select('*').eq('sales_client_id', client)
@@ -94,22 +124,6 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const settings: Record<string, unknown> = {}
-    const nums = ['buffer_before_min','buffer_after_min','min_notice_min','max_horizon_days','max_per_day','slot_interval_min','default_duration_min'] as const
-    for (const k of nums) if (b[k] !== undefined) settings[k] = Math.max(0, Number(b[k]) || 0)
-    if (b.timezone) settings.timezone = String(b.timezone)
-
-    // Herinneringsmails: lege lijst = uit. Ontdubbeld en gesorteerd, zodat
-    // dezelfde dag niet twee keer in de lijst kan staan.
-    if (Array.isArray(b.reminder_days_before)) {
-      const days = [...new Set(
-        b.reminder_days_before.map((d: unknown) => Math.round(Number(d))).filter((d: number) => Number.isFinite(d) && d >= 0 && d <= 60),
-      )].sort((x, y) => (y as number) - (x as number))
-      settings.reminder_days_before = days
-    }
-    if (b.reminder_sender_name !== undefined) {
-      settings.reminder_sender_name = String(b.reminder_sender_name ?? '').trim() || null
-    }
     if (Object.keys(settings).length) {
       const { error } = await admin.from('sales_clients').update(settings).eq('id', client)
       if (error) return mislukt('Boekingsregels')

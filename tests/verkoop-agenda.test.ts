@@ -31,12 +31,21 @@ class Vraag {
     if (this.tabel === 'sales_calendar_connections') return { data: this.een ? koppeling : [], error: null }
     if (this.tabel !== 'bel_afspraak_links') return { data: this.een ? { id: 'x' } : [], error: null }
     const past = links.filter((r) => this.f.every((g) => g(r)))
+    if (this.soort === 'insert' && links.some((l) => l.verzend_sleutel === this.data.verzend_sleutel)) return { data: null, error: { message: 'dubbele sleutel' } }
     if (this.soort === 'insert') { const r = { id: `l${links.length + Math.random()}`, created_at: new Date().toISOString(), verstuurd_op: null, ...this.data }; links.push(r); return { data: r, error: null } }
-    if (this.soort === 'update') { past.forEach((r) => Object.assign(r, this.data)); return { data: null, error: null } }
+    if (this.soort === 'update') { past.forEach((r) => Object.assign(r, this.data)); return { data: past.map((r) => ({ id: r.id })), error: null } }
     if (this.soort === 'delete') { for (const r of past) links.splice(links.indexOf(r), 1); return { data: null, error: null } }
     if (this.telt) return stand.tellen ? { count: past.length, data: null, error: null } : { count: null, data: null, error: { message: 'storing' } }
     return { data: this.een ? past[0] ?? null : past, error: null }
   }
+}
+
+/** Zoals de mailprovider: dezelfde sleutel is maar één mail. */
+const vertrokken = new Set<string>()
+const stuurNep = async (m: { idempotencyKey: string }) => {
+  await new Promise((r) => setTimeout(r, 5))
+  if (!vertrokken.has(m.idempotencyKey)) { vertrokken.add(m.idempotencyKey); stand.mails++ }
+  return { ok: true, id: 'm' }
 }
 
 const NEP: Record<string, unknown> = {
@@ -45,7 +54,7 @@ const NEP: Record<string, unknown> = {
   '@/lib/sales/service': { getOrCreateSalesOrg: async () => ({ id: ORG }) },
   '@/lib/sales/pipelines': { listPipelines: async () => [] },
   '@/lib/clickup': { listClickupMembers: async () => [] },
-  '@/lib/email': { baseUrl: () => 'https://app.voorbeeld.test', sendEmail: async () => { stand.mails++; return { ok: true, id: 'm' } }, sendEmailMetAfzenderTerugval: async () => { stand.mails++; return { ok: true, id: 'm' } } },
+  '@/lib/email': { baseUrl: () => 'https://app.voorbeeld.test', sendEmail: (m: any) => stuurNep(m), sendEmailMetAfzenderTerugval: (m: any) => stuurNep(m) },
   '@/lib/merk-mail-server': { laadMerkGegevens: async () => undefined },
   '@/lib/leads/google-sheets-server': { SHEET_STATE: 'sheet', SHEET_COOKIE: 's' },
   '@/lib/leads/meta-leads-server': {}, '@/lib/aankoopfacturen/server': {},
@@ -61,8 +70,8 @@ M._load = function (req: string, parent: any, isMain: boolean) {
 process.env.BELMAIL_GEHEIM = 'test'
 
 const google = require('../lib/sales/google-calendar') as typeof import('../lib/sales/google-calendar')
-const gevraagd: { url: string; methode: string }[] = []
-globalThis.fetch = (async (url: any, init?: any) => { gevraagd.push({ url: String(url), methode: init?.method ?? 'GET' }); return new Response(stand.antwoord === 204 ? null : '{}', { status: stand.antwoord }) }) as typeof fetch
+const gevraagd: { url: string; methode: string; body?: string }[] = []
+globalThis.fetch = (async (url: any, init?: any) => { gevraagd.push({ url: String(url), methode: init?.method ?? 'GET', body: init?.body }); return new Response(stand.antwoord === 204 ? null : '{}', { status: stand.antwoord }) }) as typeof fetch
 
 test('verplaatsen: de genodigde wordt verwittigd als dat gevraagd is, anders niet', async () => {
   stand.antwoord = 200
@@ -70,6 +79,16 @@ test('verplaatsen: de genodigde wordt verwittigd als dat gevraagd is, anders nie
   await google.moveEvent('a1', 'e1', 1, 2, 'Europe/Brussels')
   assert.match(gevraagd.at(-2)!.url, /sendUpdates=all$/)
   assert.match(gevraagd.at(-1)!.url, /sendUpdates=none$/)
+})
+
+test('uur en details samen: één wijziging, met het nieuwe uur, en de genodigde wordt verwittigd', async () => {
+  stand.antwoord = 200
+  const voor = gevraagd.length
+  await google.werkEventBij('a1', 'e1', { summary: 'Kennismaking', metGenodigde: true, tijd: { start: 0, eind: 60_000, zone: 'Europe/Brussels' } })
+  assert.equal(gevraagd.length, voor + 1)
+  assert.match(gevraagd.at(-1)!.url, /sendUpdates=all$/)
+  const body = JSON.parse(gevraagd.at(-1)!.body!)
+  assert.deepEqual([body.summary, body.start.dateTime, body.end.dateTime], ['Kennismaking', '1970-01-01T00:00:00.000Z', '1970-01-01T00:01:00.000Z'])
 })
 
 test('annuleren: zegt of Google het item echt weghaalde', async () => {
@@ -119,6 +138,33 @@ test('mail uit de bellijst: een salvo raakt nooit voorbij de daglimiet, en zonde
   const voor = stand.mails
   await assert.rejects(stuur(), /lukte even niet/)
   assert.equal(stand.mails, voor)
+})
+
+test('mail uit de bellijst: elke sleutel twee keer tegelijk raakt ook niet voorbij de daglimiet', async () => {
+  const { verstuurBelMail } = require('../lib/bellijsten/mail-server') as typeof import('../lib/bellijsten/mail-server')
+  const { BEL_MAIL_MAX_PER_DAG } = require('../lib/bellijsten/mail') as typeof import('../lib/bellijsten/mail')
+  stand.tellen = true
+  const stuur = (sleutel: string) => verstuurBelMail({ from: (t: string) => new Vraag(t) } as never, { id: 'lead', contactpersoon: null } as never, { userId: 'u1', email: 'u1', naam: 'Jan', persoonId: null }, {
+    aan: ['jan', 'voorbeeld.test'].join('@'), onderwerp: 'Hallo', tekst: 'Tekst', knop: '', knop2: '', merk: 'nextgenmedia', soort: null, verzend_sleutel: sleutel,
+  }, null)
+  const wacht = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  for (const tussen of [0, 2, 4, 8]) {
+    links.length = 0; vertrokken.clear()
+    await Promise.allSettled(Array.from({ length: 150 }, async (_, i) => {
+      await wacht(i % 7)
+      const sleutel = crypto.randomUUID()
+      await Promise.allSettled([stuur(sleutel), wacht(tussen).then(() => stuur(sleutel))])
+    }))
+    assert.ok(vertrokken.size <= BEL_MAIL_MAX_PER_DAG, `${vertrokken.size} mails bij ${tussen} ms`)
+    const geteld = new Set(links.filter((l) => l.verstuurd_op).map((l) => `belmail-${l.verzend_sleutel}`))
+    assert.deepEqual([...vertrokken].filter((k) => !geteld.has(k)), [], 'elke vertrokken mail telt mee')
+  }
+  // Een gewone dubbele klik: één mail, en beide keren goed.
+  links.length = 0; vertrokken.clear()
+  const sleutel = crypto.randomUUID()
+  await Promise.all([stuur(sleutel), stuur(sleutel)])
+  assert.equal(vertrokken.size, 1)
+  assert.equal((await stuur(sleutel)).al_verstuurd, true)
 })
 
 test('resultaten in Excel: een setter ziet geen rendement, een beheerder wel', () => {

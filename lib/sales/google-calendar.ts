@@ -605,6 +605,8 @@ export async function werkEventBij(connectionId: string, eventId: string, velden
   attendeeEmail?: string | null
   /** Voor sendUpdates: staat er (na de wijziging) een genodigde op het event? */
   metGenodigde: boolean
+  /** Verandert ook het uur? Dan gaat het hier mee, zodat de genodigde alles in één mail krijgt. */
+  tijd?: { start: number; eind: number; zone: string } | null
 }): Promise<void> {
   const auth = await accessToken(connectionId)
   if (!auth) throw new Error('Deze agenda is niet (meer) gekoppeld')
@@ -613,6 +615,11 @@ export async function werkEventBij(connectionId: string, eventId: string, velden
   if (velden.description !== undefined) body.description = velden.description
   if (velden.location !== undefined) body.location = velden.location?.trim() || ''
   if (velden.attendeeEmail !== undefined) body.attendees = velden.attendeeEmail ? [{ email: velden.attendeeEmail }] : []
+  if (velden.tijd) {
+    body.start = { dateTime: new Date(velden.tijd.start).toISOString(), timeZone: velden.tijd.zone }
+    body.end = { dateTime: new Date(velden.tijd.eind).toISOString(), timeZone: velden.tijd.zone }
+    body.reminders = popupMelding(GSM_MELDING_MIN)
+  }
   if (!Object.keys(body).length) return
   // Ook wie net als genodigde weggehaald werd, hoort een annulering te krijgen.
   const sendUpdates = velden.metGenodigde || velden.attendeeEmail !== undefined ? 'all' : 'none'

@@ -139,12 +139,14 @@ export async function verstuurBelMail(admin: Admin, lead: BelLead & { lijst: Bel
   const agenda = await afspraakAgenda(admin, ik.email, merk)
   const token = tokenVoor(sleutel)
   let linkId = bestaand?.id ?? null
+  // Wanneer deze poging de rij zelf maakte. Leeg = een andere poging met dezelfde sleutel maakte ze.
+  let gemaaktOp: string | null = null
   if (!linkId) {
     const ins = await admin.from('bel_afspraak_links').insert({
       token_hash: hashToken(token), verzend_sleutel: sleutel, lead_id: lead.id, bedrijf: merk, agenda_id: agenda?.id ?? null,
       afzender_id: ik.userId, afzender_naam: ik.naam, afzender_email: ik.email, ontvanger_email: aan, ontvanger_naam: lead.contactpersoon,
       soort, onderwerp, verloopt_op: new Date(Date.now() + LINK_GELDIG_DAGEN * 86400_000).toISOString(),
-    }).select('id').single()
+    }).select('id, created_at').single()
     if (ins.error) {
       const { data: weer } = await admin.from('bel_afspraak_links').select('id, verstuurd_op, email_id').eq('verzend_sleutel', sleutel).maybeSingle()
       const w = weer as { id: string; verstuurd_op: string | null; email_id: string | null } | null
@@ -152,14 +154,23 @@ export async function verstuurBelMail(admin: Admin, lead: BelLead & { lijst: Bel
       if (w.verstuurd_op) return { id: w.email_id, verstuurd_op: w.verstuurd_op, al_verstuurd: true }
       linkId = w.id
     } else {
-      linkId = String((ins.data as { id: string }).id)
-      // Nog eens tellen met deze erbij: bij een salvo zagen ze anders allemaal nog de oude stand.
-      const { count: samen, error: tel2 } = await admin.from('bel_afspraak_links').select('id', { count: 'exact', head: true }).eq('afzender_id', ik.userId).gte('created_at', dagTerug)
-      if (tel2 || samen === null || samen > BEL_MAIL_MAX_PER_DAG) {
-        await admin.from('bel_afspraak_links').delete().eq('id', linkId).is('verstuurd_op', null)
-        throw tel2 || samen === null ? telFout() : teVeel(samen - 1)
-      }
+      const nieuw = ins.data as { id: string; created_at: string }
+      linkId = String(nieuw.id)
+      gemaaktOp = nieuw.created_at
     }
+  }
+  /** Enkel wie de rij maakte haalt ze weer weg, en enkel als intussen geen andere poging ermee verdergaat. */
+  const weg = async () => { if (gemaaktOp) await admin.from('bel_afspraak_links').delete().eq('id', linkId).eq('created_at', gemaaktOp).is('verstuurd_op', null) }
+  if (!gemaaktOp) {
+    // Verdergaan met een bestaande rij: die telt vanaf nu mee, en wie ze maakte haalt ze niet meer weg.
+    const { data: over, error } = await admin.from('bel_afspraak_links').update({ created_at: new Date().toISOString() }).eq('id', linkId).is('verstuurd_op', null).select('id')
+    if (error || !(over ?? []).length) throw new BelFout('Deze mail werd net al verwerkt. Probeer het opnieuw: er vertrekt nooit een tweede.', 409)
+  }
+  // Nog eens tellen met deze erbij, vlak vóór het versturen: bij een salvo zagen ze anders allemaal nog de oude stand.
+  const { count: samen, error: tel2 } = await admin.from('bel_afspraak_links').select('id', { count: 'exact', head: true }).eq('afzender_id', ik.userId).gte('created_at', dagTerug)
+  if (tel2 || samen === null || samen > BEL_MAIL_MAX_PER_DAG) {
+    await weg()
+    throw tel2 || samen === null ? telFout() : teVeel(samen - 1)
   }
 
   await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven
@@ -190,15 +201,15 @@ export async function verstuurBelMail(admin: Admin, lead: BelLead & { lijst: Bel
 
   if (!res.ok) {
     // Zeker niet vertrokken: de link weg (er hangt niets aan). Onzeker: laten staan, opnieuw = dezelfde mail.
-    if (!res.onzeker) await admin.from('bel_afspraak_links').delete().eq('id', linkId).is('verstuurd_op', null)
+    if (!res.onzeker) await weg()
     throw new BelFout(res.onzeker ? 'Onduidelijk of de mail vertrok. Probeer opnieuw: er vertrekt nooit een tweede.' : `De mail vertrok niet: ${String(res.error ?? 'onbekende fout').slice(0, 200)}`, 502)
   }
   const op = new Date().toISOString()
   // De mail is weg. Blijft dit leeg, dan telt hij niet mee en staat hij niet bij de lead: nog één keer proberen.
-  const verstuurd = () => admin.from('bel_afspraak_links').update({ verstuurd_op: op, email_id: emailId, ontvanger_email: aan, onderwerp, bedrijf: merk, agenda_id: agenda?.id ?? null }).eq('id', linkId)
-  let { error: bewaarFout } = await verstuurd()
-  if (bewaarFout) ({ error: bewaarFout } = await verstuurd())
-  if (bewaarFout) console.error('[bellijst-mail] verstuurd maar niet bewaard:', bewaarFout.message)
+  const verstuurd = () => admin.from('bel_afspraak_links').update({ verstuurd_op: op, email_id: emailId, ontvanger_email: aan, onderwerp, bedrijf: merk, agenda_id: agenda?.id ?? null }).eq('id', linkId).select('id')
+  let bewaard = await verstuurd()
+  if (bewaard.error) bewaard = await verstuurd()
+  if (bewaard.error || !(bewaard.data ?? []).length) console.error('[bellijst-mail] verstuurd maar niet bewaard:', bewaard.error?.message ?? 'de rij is weg')
   // Een notitie op de lead, zonder uitkomst: een mail telt niet als belletje.
   await admin.from('abm_notities').insert({ abm_id: lead.id, soort: 'mail', uitkomst: null, tekst: `Mail gestuurd naar ${aan}: ${onderwerp}`, door: ik.naam, door_id: ik.userId })
   return { id: emailId, verstuurd_op: op, al_verstuurd: false }
