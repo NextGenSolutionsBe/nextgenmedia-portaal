@@ -94,7 +94,7 @@ export function TaakPaneel({ taak, standaard, data, doe, onSluit }: {
         </div>
       </div>
       {taak && <Notities titel="Notities bij deze taak" notities={data.notities.filter((n) => n.taak_id === taak.id)} standaard={{ taak_id: taak.id, client_id: taak.client_id, cyclus_id: taak.cyclus_id, soort: 'cyclus' }} doe={doe} kanSchrijven={data.kan.aanpassen || data.kan.beheren} />}
-      {taak && <p className="text-[11px] text-gray-400">Aangemaakt door {taak.created_by ?? 'onbekend'} · laatst gewijzigd {new Date(taak.updated_at).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</p>}
+      {taak && <p className="text-[11px] text-gray-400">Aangemaakt door {taak.created_by ?? 'onbekend'} · laatst gewijzigd {new Date(taak.updated_at).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}</p>}
     </Paneel>
   )
 }
@@ -477,7 +477,7 @@ function KalenderPunten({ clientId, punten, doe, kanSchrijven }: { clientId: str
               <div className="min-w-0 flex-1">
                 <div className="text-[11px] font-semibold text-violet-800 mb-0.5">{periodeTekst(n.maand, n.tot_maand)}</div>
                 <div className="whitespace-pre-wrap">{n.tekst}</div>
-                <div className="text-[11px] text-gray-500 mt-1">{n.auteur ?? 'onbekend'} · {new Date(n.updated_at).toLocaleDateString('nl-BE', { day: '2-digit', month: '2-digit', year: '2-digit' })}</div>
+                <div className="text-[11px] text-gray-500 mt-1">{n.auteur ?? 'onbekend'} · {new Date(n.updated_at).toLocaleDateString('nl-BE', { day: '2-digit', month: '2-digit', year: '2-digit', timeZone: 'Europe/Brussels' })}</div>
               </div>
               {kanSchrijven && open === null && (
                 <div className="flex items-center gap-0.5 shrink-0">

@@ -1,5 +1,6 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 
 /**
@@ -73,9 +74,12 @@ export async function listPipelines(): Promise<SalesPipeline[]> {
   const admin = createAdminSupabaseClient()
   const org = await getOrCreateSalesOrg()
 
-  const { data } = await admin.from('sales_pipelines')
+  // Lukt het lezen niet, dan stoppen we. Een lege lijst zou de merken hieronder opnieuw aanmaken,
+  // met de beginwaarden over de ingestelde afzender, brochure en het meldadres heen.
+  const gelezen = await admin.from('sales_pipelines')
     .select('*').eq('sales_client_id', org.id).order('position')
-  let rows = (data ?? []) as SalesPipeline[]
+  stopBijLeesfout(gelezen)
+  let rows = (gelezen.data ?? []) as SalesPipeline[]
 
   const missing = SEED.filter((s) => !rows.some((r) => r.key === s.key))
   if (missing.length > 0) {

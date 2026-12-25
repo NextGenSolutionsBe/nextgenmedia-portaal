@@ -24,6 +24,8 @@ async function currentEmail(): Promise<string | null> {
 
 /** Wat het scherm bij een post mag aanpassen. De status loopt via de statusknop, al de rest zet enkel de server. */
 const VELDEN = new Set(['title', 'content_type', 'planned_date', 'planned_time', 'caption', 'script', 'media_notes'])
+/** Een interne notitie zoals ze bewaard wordt: leeg of enkel spaties = geen notitie. */
+const notitieTekst = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.slice(0, 20000) : null)
 
 async function assertAdmin() {
   const supabase = await createClient()
@@ -138,9 +140,15 @@ export async function PATCH(req: NextRequest) {
       if (leesFout) throw new Error(leesFout.message)
       if (nu && intussenGewijzigd(nu, gezien, clean).length) return NextResponse.json({ error: INTUSSEN_GEWIJZIGD }, { status: 409 })
     }
+    const tekst = notitieTekst(interne_notitie)
+    // De interne notitie staat in een andere tabel: ook daar nooit over een notitie heen die het scherm niet toonde.
+    if (interne_notitie !== undefined && gezien && typeof gezien === 'object' && 'interne_notitie' in gezien) {
+      const { data: nu, error: leesFout } = await admin.from('social_content_interne_notities').select('notitie').eq('item_id', id).maybeSingle()
+      if (leesFout) throw new Error(leesFout.message)
+      if (intussenGewijzigd({ interne_notitie: nu?.notitie }, { interne_notitie: notitieTekst(gezien.interne_notitie) }, { interne_notitie: tekst }).length) return NextResponse.json({ error: INTUSSEN_GEWIJZIGD }, { status: 409 })
+    }
     // Interne notitie → aparte tabel, nooit op het item zelf (de klant kan zijn items lezen).
     if (interne_notitie !== undefined) {
-      const tekst = typeof interne_notitie === 'string' && interne_notitie.trim() ? interne_notitie.slice(0, 20000) : null
       const { error: ne } = await admin.from('social_content_interne_notities').upsert({ item_id: id, notitie: tekst, gewijzigd_door: user.email ?? null, updated_at: new Date().toISOString() }, { onConflict: 'item_id' })
       if (ne) throw new Error(ne.message)
     }

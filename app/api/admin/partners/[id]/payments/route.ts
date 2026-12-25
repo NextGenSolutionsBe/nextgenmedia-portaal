@@ -4,6 +4,7 @@ import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/s
 import { logAudit, requestMeta } from '@/lib/audit'
 import { padOnder } from '@/lib/veilig-pad'
 import { randomUUID } from 'crypto'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -28,7 +29,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const fd = await req.formData()
     const direction = fd.get('direction') as string
     const amount = Number(fd.get('amount'))
-    const paidOn = (fd.get('paid_on') as string) || new Date().toISOString().slice(0, 10)
+    const paidOn = (fd.get('paid_on') as string) || dagBrussel(new Date())
     const note = (fd.get('note') as string)?.trim() || null
     if (!['we_pay_partner', 'partner_pays_us'].includes(direction)) return NextResponse.json({ error: 'Ongeldige richting' }, { status: 400 })
     if (!amount || amount <= 0) return NextResponse.json({ error: 'Bedrag is verplicht' }, { status: 400 })

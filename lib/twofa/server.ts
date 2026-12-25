@@ -7,6 +7,7 @@ import { createAdminSupabaseClient, createClient } from '@/lib/supabase/server'
 import { isTijdelijkeAuthFout } from '@/lib/supabase/auth-fout'
 import { rateLimit, rateLimitKijk, telPoging, reserveerPoging, geefPogingVrij } from '@/lib/rate-limit'
 import { twoFactorRequired } from '@/lib/two-factor'
+import { trekConnectorsIn } from '@/lib/mcp/intrekken'
 import { rijOfFout } from '@/lib/leesfout'
 import { leesSleutel } from './geheimen'
 import type { Kern, TotpRij, TwofaOpslag } from './kern'
@@ -297,7 +298,7 @@ export async function wachtwoordMetLimiet(userId: string, email: string | null |
  */
 export async function uitloggenNaNieuwAdres(userId: string): Promise<string | undefined> {
   const [sessies, connectors, remote] = await Promise.all(
-    [trekAlleSessiesIn(userId), trekConnectorsIn(userId), stopRemoteVan(userId)].map((p) => p.catch(() => false)))
+    [trekAlleSessiesIn(userId), trekConnectorsIn(createAdminSupabaseClient(), userId), stopRemoteVan(userId)].map((p) => p.catch(() => false)))
   const mis = [
     sessies ? null : 'wie nog ingelogd is kon niet uitgelogd worden. Stel ook een nieuw wachtwoord in, dat logt iedereen uit.',
     // Een nieuw wachtwoord raakt een connector niet, de tweestapsverificatie resetten wel. Enkel een hoofdbeheerder kan er een hebben.
@@ -305,13 +306,6 @@ export async function uitloggenNaNieuwAdres(userId: string): Promise<string | un
     remote ? null : 'een lopende Remote control stoppen lukte niet. Loopt er nog een, zet Remote control dan uit op die laptop.',
   ].filter(Boolean)
   return mis.length ? `Het e-mailadres is aangepast, maar ${mis.join(' En ')}` : undefined
-}
-
-/** De Claude-connectors van een gebruiker intrekken. false = niet gelukt. */
-async function trekConnectorsIn(userId: string): Promise<boolean> {
-  const { error } = await createAdminSupabaseClient().from('mcp_oauth_tokens').update({ revoked_at: new Date().toISOString() }).eq('user_id', userId).is('revoked_at', null)
-  if (error) console.error('[sessies] connectors intrekken mislukt:', error.message)
-  return !error
 }
 
 /** Remote control pas hier laden: deze module zit in elke guard. */

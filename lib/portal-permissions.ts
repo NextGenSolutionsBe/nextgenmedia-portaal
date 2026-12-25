@@ -46,7 +46,7 @@ export const MODULE_LABELS: Record<PortalModule, string> = {
   partners:     'Onze partners',
   events:       'Workshops & events',
   opleveringen: 'Opleveringen (video\'s, ontwerpen, foto\'s en documenten bekijken, downloaden en feedback)',
-  offertes:     'Offertes (bekijken, downloaden en aanvaarden)',
+  offertes:     'Offertes (bekijken en downloaden; aanvaarden met Contracten: Ondertekenen)',
   solutions:    'Software en automatisatie (projectstatus, user stories goedkeuren, Care)',
 }
 

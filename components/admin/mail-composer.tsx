@@ -260,7 +260,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
               if (ctxRes.ok) setToEmail(ctx.toEmail ?? '')
             } catch { /* ontvanger dan zelf invullen */ }
           }
-          const tot = context.verlooptOp ? new Date(context.verlooptOp).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' }) : ''
+          const tot = context.verlooptOp ? new Date(context.verlooptOp).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Brussels' }) : ''
           setSubject(context.formulierTitel)
           setBody(`Beste${context.clientName ? ` ${context.clientName}` : ''},\n\nMag ik je vragen om het formulier "${context.formulierTitel}" in te vullen? Zo hebben we alle informatie om voor jou aan de slag te gaan.\n\nKlik op de knop hieronder om het formulier te openen.${tot ? `\n\nDe link is geldig tot ${tot}.` : ''}\n\nMet vriendelijke groet,\nNextGenMedia`)
           setCtaText('Formulier invullen'); setCtaLink(context.link)
@@ -280,7 +280,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
               if (ctxRes.ok) setExtra(ctx.toEmail ?? '')
             } catch { /* ontvanger dan zelf invullen */ }
           }
-          const tot = context.verlooptOp ? new Date(context.verlooptOp).toLocaleString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : ''
+          const tot = context.verlooptOp ? new Date(context.verlooptOp).toLocaleString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' }) : ''
           setSubject(`${context.versieLabel}: ${context.titel}`)
           setBody(`Beste [voornaam],\n\n${context.versieLabel === 'Finale versie' ? 'De finale versie' : `De ${context.versieLabel.toLowerCase()}`} van "${context.titel}" staat klaar in de klantapp. Je kan ${context.soort && context.soort !== 'video' ? 'de bestanden' : 'de video'} daar bekijken, in volle kwaliteit downloaden${context.versieLabel === 'Finale versie' ? '' : ' en je feedback geven'}.${tot ? `\n\nDe bestanden blijven beschikbaar tot ${tot}. Download ze dus tijdig.` : ''}\n\nMet vriendelijke groet,\nNextGenMedia`)
           setCtaText(context.soort && context.soort !== 'video' ? 'Bekijk de oplevering' : 'Bekijk de video'); setCtaLink(context.link)

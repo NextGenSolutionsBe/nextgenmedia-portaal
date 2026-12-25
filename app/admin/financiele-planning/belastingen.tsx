@@ -80,7 +80,7 @@ export function Belastingen({ c }: { c: Ctx }) {
                   <td className="table-td text-right tabular-nums">{k.verkoopTeFactureren ? e0(k.verkoopTeFactureren) : '—'}</td>
                   <td className="table-td text-right tabular-nums">{k.aftrekbaar ? `− ${e0(k.aftrekbaar)}` : '—'}</td>
                   <td className={`table-td text-right tabular-nums font-semibold ${k.teBetalen < 0 ? 'text-green-700' : ''}`}>{k.teBetalen < 0 ? `${e0(-k.teBetalen)} terug` : e0(k.teBetalen)}</td>
-                  <td className="table-td whitespace-nowrap">{new Date(k.betalenOp).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
+                  <td className="table-td whitespace-nowrap">{new Date(k.betalenOp).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' })}</td>
                 </tr>
               ))}
             </tbody>

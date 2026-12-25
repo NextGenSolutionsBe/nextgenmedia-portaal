@@ -70,6 +70,13 @@ test('Media Planning openen: klantafspraken of reeksen die niet te lezen zijn, k
   assert.equal((await open()).j.cpKlanten[0].extra_taken[0].titel, 'Vast overleg')
 })
 
+test('Media Planning openen: is niet te lezen wat er al gepland staat, dan weet het scherm dat, in plaats van "nog niets gepland"', async () => {
+  rijen('social_content_items').push({ id: 'p1', client_id: K1, planned_date: '2027-02-03' })
+  const gepland = async () => (await vraag(planning.GET, null, 'GET', '?van=2027-01-04&tot=2027-01-04')).j.contentMaanden
+  for (const tabel of ['social_content_items', 'cp_meeting_planning']) { leesStuk(tabel); assert.equal(await gepland(), null, tabel) }
+  heel(); assert.deepEqual(await gepland(), { [K1]: ['2027-02'] })
+})
+
 test('Klantenbord: niet te lezen is niet "bestaat nog niet": geen tweede batch, geen tweede klant', async () => {
   rijen('batches').push({ id: B, name: 'Batch 1', start_month: 0 })
   rijen('clients').push({ id: K1, company_name: 'Bakkerij Voorbeeld', batch_id: null })
@@ -166,6 +173,28 @@ test('Contentkalender: een interne notitie die niet te lezen is, komt nooit als 
   const lijst = () => vraag(posts.GET, null, 'GET', `?clientId=${K1}`)
   leesStuk('social_content_interne_notities'); isFout(await lijst())
   heel(); assert.equal((await lijst()).j.items[0].interne_notitie, 'Enkel met het nieuwe logo.')
+})
+
+test('Contentkalender: een interne notitie komt nooit over een notitie heen die het scherm niet toonde', async () => {
+  const VAN_COLLEGA = 'Enkel met het nieuwe logo.', notities = () => rijen('social_content_interne_notities')
+  rijen('user_roles').push({ user_id: ik.id, role: 'admin' }); rijen('social_content_items').push(post()); notities().push({ item_id: 'p1', notitie: VAN_COLLEGA })
+  /** Zoals het paneel: de notitie, de titel, en wat er van de notitie op het scherm stond toen je begon. */
+  const bewaar = (interne_notitie: string, stond: string | null) => vraag(posts.PATCH, { id: 'p1', title: 'Nieuwe titel', interne_notitie, gezien: { title: 'Post', interne_notitie: stond } }, 'PATCH')
+  const r = await bewaar('Foto van het team', null)
+  assert.equal(r.code, 409); assert.match(r.j.error, /intussen ook aan/)
+  leesStuk('social_content_interne_notities'); isFout(await bewaar('Foto van het team', null))
+  assert.deepEqual([notities()[0].notitie, rijen('social_content_items')[0].title], [VAN_COLLEGA, 'Post'])
+  heel()
+  // Wie ze wel zag, past ze gewoon aan, ook twee keer na elkaar zonder te vernieuwen; enkel spaties = geen notitie.
+  let stond = VAN_COLLEGA
+  for (const [typt, bewaard] of [['Nieuw logo en het team', 'Nieuw logo en het team'], ['  ', null], ['Toch het oude logo', 'Toch het oude logo']] as const) {
+    assert.equal((await vraag(posts.PATCH, { id: 'p1', interne_notitie: typt, gezien: { interne_notitie: stond } }, 'PATCH')).j.ok, true, typt)
+    assert.deepEqual(notities().map((n) => n.notitie), [bewaard]); stond = typt
+  }
+  // Stond er nog geen notitie, dan komt de eerste er gewoon bij.
+  db.tabellen.social_content_interne_notities = []
+  assert.equal((await bewaar('Eerste notitie', null)).j.ok, true)
+  assert.deepEqual([notities()[0].notitie, rijen('social_content_items')[0].title], ['Eerste notitie', 'Nieuwe titel'])
 })
 
 test('Contentkalender: een post die intussen weg is, geeft "niet gevonden" en geen "bewaard"', async () => {

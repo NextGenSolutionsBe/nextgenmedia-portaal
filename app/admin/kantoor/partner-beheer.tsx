@@ -375,7 +375,7 @@ Wil je "${b.naam}" nu op non-actief zetten? Dan verdwijnt het uit alle keuzelijs
                       {l.toestand === 'klaar' && (
                         <span className="text-gray-400">
                           {l.laatste_login
-                            ? 'laatst ingelogd ' + new Date(l.laatste_login).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short' })
+                            ? 'laatst ingelogd ' + new Date(l.laatste_login).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
                             : 'kan inloggen'}
                         </span>
                       )}

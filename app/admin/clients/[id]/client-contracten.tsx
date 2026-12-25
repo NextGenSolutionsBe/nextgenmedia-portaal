@@ -14,7 +14,7 @@ export type BibliotheekRij = {
 }
 
 type Tab = 'alle' | 'klant' | 'bibliotheek'
-const dag = (iso: string) => new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })
+const dag = (iso: string) => new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' })
 
 /**
  * Alle contracten van een klant op één plek: de klantovereenkomsten en, voor de

@@ -147,7 +147,7 @@ export function PurchaseCard({ purchase: p, approvals, currentEmail, attachmentU
         <ul className="mb-2 rounded-lg bg-gray-50 border border-gray-100 p-2 space-y-1 text-[11px] text-gray-600">
           {wijzigingen.map((w) => (
             <li key={w.id}>
-              <span className="text-gray-400">{new Date(w.created_at).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>{' '}
+              <span className="text-gray-400">{new Date(w.created_at).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}</span>{' '}
               <span className="font-medium">{ACTIE[w.actie] ?? w.actie}</span>{w.version ? ` (v${w.version})` : ''} · {founderName(w.actor_email)}
               {w.nieuw && w.actie !== 'verwijderd' && w.actie !== 'hersteld' && Object.keys(w.nieuw).length > 0 && (
                 <span>: {Object.keys(w.nieuw).map((k) => `${VELD[k] ?? k} ${toonWaarde(k, w.oud?.[k])} → ${toonWaarde(k, w.nieuw?.[k])}`).join(' · ')}</span>

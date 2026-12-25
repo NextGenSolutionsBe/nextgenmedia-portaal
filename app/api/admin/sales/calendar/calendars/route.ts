@@ -1,6 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
+import { rijOfFout } from '@/lib/leesfout'
 import { listCalendars, defaultBusyIds, setBusyCalendars } from '@/lib/sales/google-calendar'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 
@@ -33,8 +34,9 @@ export async function GET(req: NextRequest) {
     }
 
     const admin = createAdminSupabaseClient()
-    const { data: conn } = await admin.from('sales_calendar_connections')
-      .select('*').eq('id', connectionId).maybeSingle()
+    // Niet gelezen is niet "nog niets gekozen": anders toont het scherm de standaardkeuze en bewaart Opslaan die.
+    const conn = rijOfFout(await admin.from('sales_calendar_connections')
+      .select('*').eq('id', connectionId).maybeSingle())
 
     const calendars = await listCalendars(connectionId)
     const stored = (conn as { busy_calendar_ids?: string[] | null } | null)?.busy_calendar_ids
@@ -60,7 +62,10 @@ export async function POST(req: NextRequest) {
 
     // Enkel id's die écht bij dit account horen — nooit blind opslaan wat de
     // browser meestuurt.
-    const valid = new Set((await listCalendars(connectionId)).map((c) => c.id))
+    const alle = await listCalendars(connectionId)
+    // Een account heeft altijd minstens één agenda: geen enkele = Google gaf ze niet. Dan blijft de vorige keuze staan.
+    if (alle.length === 0) return NextResponse.json({ error: 'Google gaf de agenda\'s niet door, dus je keuze is niet bewaard. Probeer het zo opnieuw.' }, { status: 502 })
+    const valid = new Set(alle.map((c) => c.id))
     const ids = (Array.isArray(b.ids) ? b.ids : [])
       .map((v: unknown) => String(v))
       .filter((v: string) => valid.has(v))

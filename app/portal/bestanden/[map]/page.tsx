@@ -6,6 +6,7 @@ import { ChevronLeft, Files, Folder } from 'lucide-react'
 import { createAdminSupabaseClient, signedUrlMap } from '@/lib/supabase/server'
 import { requirePortalView, sessionCan } from '@/lib/portal-auth'
 import { BUCKET, LOSSE_BESTANDEN } from '@/lib/client-uploads'
+import { teamLogins } from '@/lib/client-uploads-server'
 import { Uploader, type Bestaand } from '../uploader'
 import { laadMapKeuzes } from '../data'
 import { rijOfFout } from '@/lib/leesfout'
@@ -41,7 +42,7 @@ export default async function PortalMapPage({ params }: { params: Promise<{ map:
 
   let vraag = admin
     .from('client_uploads')
-    .select('id, titel, beschrijving, bestandspad, bestandsnaam, mimetype, grootte, status, created_at, map_id')
+    .select('id, titel, beschrijving, bestandspad, bestandsnaam, mimetype, grootte, status, auth_user_id, created_at, map_id')
     .eq('client_id', session.clientId)
     .order('created_at', { ascending: false })
     .limit(500)
@@ -53,15 +54,16 @@ export default async function PortalMapPage({ params }: { params: Promise<{ map:
   const rijen = (data ?? []) as Record<string, unknown>[]
   // Eén oproep voor alle links; per foto tekenen betekende één HTTP-verzoek per
   // foto, en een map met honderden foto's is precies waar dit voor bedoeld is.
-  const [urls, mappen] = await Promise.all([
+  const [urls, mappen, team] = await Promise.all([
     signedUrlMap(admin, BUCKET, rijen.map((r) => String(r.bestandspad)), 60 * 60),
     laadMapKeuzes(session.clientId),
+    teamLogins(admin, rijen.map((r) => r.auth_user_id as string | null)),
   ])
 
   const uploads: Bestaand[] = rijen.map((rij) => {
-    const { bestandspad: _weg, ...rest } = rij
+    const { bestandspad: _weg, auth_user_id: door, ...rest } = rij
     void _weg
-    return { ...rest, url: urls.get(String(rij.bestandspad)) ?? null } as Bestaand
+    return { ...rest, van_ons: team.has(String(door)), url: urls.get(String(rij.bestandspad)) ?? null } as Bestaand
   })
 
   return (

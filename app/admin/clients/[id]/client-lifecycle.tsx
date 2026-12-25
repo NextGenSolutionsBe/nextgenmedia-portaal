@@ -3,12 +3,13 @@ import { formatDate } from '@/lib/utils'
 import { Repeat, CalendarClock, Camera, FileBarChart, Flag, CalendarRange } from 'lucide-react'
 import { buildLifecycle, contractDuur } from '@/lib/lifecycle'
 import { nextReportingDate } from '@/lib/lifecycle-data'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export async function ClientLifecycleBlock({ clientId, companyName }: { clientId: string; companyName: string }) {
   const admin = createAdminSupabaseClient()
   const [{ data: contracts }, { data: shoots }, { data: svc }] = await Promise.all([
     admin.from('service_contracts').select('*').eq('client_id', clientId).eq('service_slug', 'social-media'),
-    admin.from('shoot_briefings').select('shoot_date').eq('client_id', clientId).gte('shoot_date', new Date().toISOString().slice(0, 10)).order('shoot_date', { ascending: true }).limit(1),
+    admin.from('shoot_briefings').select('shoot_date').eq('client_id', clientId).gte('shoot_date', dagBrussel(new Date())).order('shoot_date', { ascending: true }).limit(1),
     admin.from('client_services').select('active').eq('client_id', clientId).eq('service_slug', 'social-media').maybeSingle(),
   ])
 

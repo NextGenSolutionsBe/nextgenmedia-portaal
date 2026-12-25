@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Loader2, X, Clapperboard, AlertTriangle, RefreshCw } from 'lucide-react'
 import { berekenVideoKost, leesUren, type VideoBerekening, type VideoTarief } from '@/lib/kosten/video-editing'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 /**
  * Kost "Video editing student": student kiezen, datum en uren invullen; de
@@ -23,7 +24,7 @@ const eur = (n: number) => new Intl.NumberFormat('nl-BE', { style: 'currency', c
 export function VideoEditingDialog({ bestaand, onClose }: { bestaand?: Bestaand | null; onClose: () => void }) {
   const router = useRouter()
   const isEdit = !!bestaand
-  const vandaag = new Date().toISOString().slice(0, 10)
+  const vandaag = dagBrussel(new Date())
   const [mensen, setMensen] = useState<Medewerker[]>([])
   const [klanten, setKlanten] = useState<{ id: string; company_name: string }[]>([])
   const [pid, setPid] = useState(bestaand?.personeel_id ?? '')

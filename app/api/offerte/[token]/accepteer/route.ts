@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { waitUntil } from '@vercel/functions'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { naOfferteAkkoord } from '@/lib/opdrachten-offertes'
-import { accepteer, OfferteFout } from '@/lib/offertes-server'
+import { accepteer, offerteVanToken, OfferteFout } from '@/lib/offertes-server'
+import { magOfferteAanvaarden, resolvePortalSession } from '@/lib/portal-auth'
 import { requestMeta } from '@/lib/audit'
 
 export const dynamic = 'force-dynamic'
@@ -17,6 +18,9 @@ export async function POST(req: NextRequest, { params }: { params: { token: stri
     const b = await req.json().catch(() => ({})) as { naam?: unknown; akkoord_voorwaarden?: unknown; akkoord_privacy?: unknown; handtekening?: unknown; voorwaarden_versie?: unknown }
     const meta = requestMeta(req)
     const admin = createAdminSupabaseClient()
+    // Een subaccount van deze klant zonder tekenrecht bekijkt de offerte, maar verbindt het bedrijf niet.
+    const [sessie, offerte] = await Promise.all([resolvePortalSession(), offerteVanToken(admin, params.token)])
+    if (offerte && !magOfferteAanvaarden(sessie, offerte)) return NextResponse.json({ error: 'Je account mag geen offertes aanvaarden. Vraag het aan wie het hoofdaccount beheert.' }, { status: 403 })
     const o = await accepteer(admin, params.token, { naam: b.naam, akkoord_voorwaarden: b.akkoord_voorwaarden, akkoord_privacy: b.akkoord_privacy, handtekening: b.handtekening, voorwaarden_versie: b.voorwaarden_versie, ip: meta.ip, ua: meta.userAgent })
     // Projecten: kaart met de groene label en de taak "contract opmaken of in gang zetten" (na het antwoord).
     if (o.status === 'geaccepteerd') waitUntil(naOfferteAkkoord(admin, o.id).catch((e) => console.warn('[offertes] na akkoord mislukt:', e instanceof Error ? e.message : e)))

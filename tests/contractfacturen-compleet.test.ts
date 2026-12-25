@@ -8,6 +8,7 @@ import { nepDatabank } from './hulp-nepdatabank'
 import Module from 'node:module'
 import { beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { looksInternal } from '../lib/api-error'
 
 const CONTRACT = '44444444-4444-4444-8444-444444444444', KLANT = '22222222-2222-4222-8222-222222222222'
 const HAPERT = 'geen verbinding vrij'
@@ -90,6 +91,53 @@ test('de planner voegt niets toe wat het team intussen zelf maakte, en niets aan
   assert.deepEqual([await planNietGelukteFacturen(db), db.tabellen.invoices.length], [0, 2])
 })
 
+test('twee facturen met hetzelfde bedrag in dezelfde maand: mislukt er één, dan komt net die er nog bij', async () => {
+  await plan()
+  const [jan] = db.tabellen.invoices
+  // Voorschot en saldo (of twee diensten) van € 500 in januari: de tweede raakte niet bewaard.
+  const f = { sleutel: 'p2:2027-01', periode: '2027-01', van: '2027-01-01', tot: '2027-01-31', datum: jan.invoice_date, titel: 'Advertenties', omschrijving: 'Beheer van de advertenties.', bedrag: 500, btw: 21, eenheid: 'forfait', post: 1 }
+  Object.assign(log(), { sync_status: 'fout', details: { ...log().details, niet_gelukt: [f] } })
+  assert.deepEqual([await planNietGelukteFacturen(db), er(), log().sync_status], [1, ['2027-01', '2027-02', '2027-03', 'p2'], 'ok']); volledig()
+  assert.equal(await planNietGelukteFacturen(db), 0)
+  // Staat dat bedrag intussen in een maandreeks, dan komt er geen factuur bij.
+  db.tabellen.invoices.pop(); db.tabellen.invoice_lines.pop()
+  Object.assign(log(), { sync_status: 'fout', details: { invoice_ids: db.tabellen.invoices.map((x: any) => x.id), niet_gelukt: [f] } })
+  db.tabellen.recurring_invoices.push({ id: 'reeks', contract_id: CONTRACT, active: true, deleted_at: null, start_month: f.datum.slice(0, 7), end_month: null, invoice_day: 'last', amount_excl: 500 })
+  assert.deepEqual([await planNietGelukteFacturen(db), er().length, log().sync_status], [0, 3, 'ok'])
+})
+
+test('valt de databank midden in het plannen weg, dan maakt de planner het af: niets half, niets dubbel', async () => {
+  // Weg na de zoveelste bewaarde factuur (haar regel lukt al niet meer) of regel, tot de databank er weer is.
+  for (const [tabel, na] of [['invoices', 1], ['invoice_lines', 1], ['invoices', 3], ['invoice_lines', 3]] as const) {
+    for (const t of ['invoices', 'invoice_lines', 'contract_facturatie_log']) db.tabellen[t].length = 0
+    db.fout = null; db.voor = null
+    let gelukt = 0, weg = false
+    db.voor = (t: string, soort: string) => { if (gelukt >= na) weg = true; if (t === tabel && soort === 'insert') gelukt++ }
+    db.fout = () => (weg ? HAPERT : undefined)
+    await plan().catch(() => null)
+    db.fout = null; db.voor = null
+    assert.equal(log().sync_status, 'bezig', `${tabel} ${na}`)
+    // Kan het plannen nog bezig zijn, dan blijft de planner eraf.
+    log().created_at = new Date().toISOString()
+    assert.equal(await planNietGelukteFacturen(db), 0)
+    log().created_at = new Date(Date.now() - 20 * 60_000).toISOString()
+    await planNietGelukteFacturen(db)
+    assert.deepEqual([er(), log().sync_status], [['2027-01', '2027-02', '2027-03'], 'ok'], `${tabel} ${na}`); volledig()
+    assert.equal(await planNietGelukteFacturen(db), 0)
+  }
+})
+
+test('haalde het team weg wat de app klaarzette, dan voegt de planner er niets meer aan toe', async () => {
+  for (const weg of [(f: any) => { f.status = 'geannuleerd' }, () => { db.tabellen.invoices.length = 0 }]) {
+    for (const t of ['invoices', 'invoice_lines', 'contract_facturatie_log']) db.tabellen[t].length = 0
+    mislukt('invoices', [2, 3])
+    await plan(); db.fout = null
+    db.tabellen.invoices.slice().forEach(weg)
+    const voor = db.tabellen.invoices.length
+    assert.deepEqual([await planNietGelukteFacturen(db), db.tabellen.invoices.length], [0, voor])
+  }
+})
+
 test('lukt geen enkele factuur, dan is dat een fout: het contract blijft vragen om facturen', async () => {
   db.fout = (t: string, soort: string) => (t === 'invoices' && soort === 'insert' ? HAPERT : undefined)
   await assert.rejects(plan(), /geen verbinding/)
@@ -104,6 +152,19 @@ test('Slim invullen: wat niet lukte staat in de melding, en nog eens toevoegen g
   volledig(); db.fout = null
   assert.deepEqual(await voegFacturenToe(db, CONTRACT, drie), { toegevoegd: 1, overgeslagen: 2 })
   assert.equal(er().length, 3); volledig()
+})
+
+test('Slim invullen: lukken er meerdere niet, dan blijft de melding kort genoeg om te tonen', async () => {
+  const f = (n: number) => ({ sleutel: `p${n}`, periode: `2027-0${n}`, van: `2027-0${n}-01`, tot: `2027-0${n}-28`, datum: `2027-0${n}-28`, titel: `Sociale media management en contentproductie voor maand ${n} van het contract`, omschrijving: 'Beheer.', bedrag: 500 + n, btw: 21, eenheid: 'maand', post: 0 })
+  const zes = [1, 2, 3, 4, 5, 6].map(f)
+  for (const weg of [[2, 3], [2, 3, 5, 6, 8, 9]]) {
+    db.tabellen.invoices = []; db.tabellen.invoice_lines = []
+    mislukt('invoices', weg)
+    const e = await voegFacturenToe(db, CONTRACT, zes).then(() => null, (x: Error) => x)
+    db.fout = null
+    assert.match(e?.message ?? '', /van de 6 facturen staan bij Te factureren/)
+    assert.equal(looksInternal(e!.message), false, e!.message)
+  }
 })
 
 test('kwam het antwoord van de databank niet terug, dan komt er geen tweede en blijft de regel niet weg', async () => {

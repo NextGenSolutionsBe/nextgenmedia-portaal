@@ -16,6 +16,7 @@ import { controleerPipelineKeuze } from '@/lib/opdrachten-keuze-server'
 import { idOf } from '@/lib/contracten/koppeling'
 import { controleerKoppeling } from '@/lib/contracten/koppeling-server'
 import { vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -126,7 +127,7 @@ export async function POST(req: NextRequest) {
         status: alreadySigned ? 'signed' : 'draft',
         signer_name: signer_name || null,
         signer_email: signer_email || null,
-        signed_at: alreadySigned ? (signedAt || new Date().toISOString().slice(0, 10)) : null,
+        signed_at: alreadySigned ? (signedAt || dagBrussel(new Date())) : null,
         start_date: startDate,
         end_date: endDate,
         access_token: accessToken,
@@ -182,7 +183,9 @@ export async function POST(req: NextRequest) {
     } catch { }
 
     // Projecten: een contract opmaken zet meteen een kaart in "Contract verstuurd".
-    await kaartVoorContract(admin, contractId, { opdrachtId, verantwoordelijke: String(formData.get('verantwoordelijke') ?? '') || null, nieuweKaart: pipelineKeuze?.soort === 'nieuw' }).catch((e) => console.warn('[contracts] kaart voor contract:', e instanceof Error ? e.message : e))
+    // Mislukt dat, dan één nieuwe poging: het vangnet maakt later wel een kaart, maar kent de gekozen kaart en persoon niet.
+    const kaart = () => kaartVoorContract(admin, contractId, { opdrachtId, verantwoordelijke: String(formData.get('verantwoordelijke') ?? '') || null, nieuweKaart: pipelineKeuze?.soort === 'nieuw' })
+    await kaart().catch(async () => { await new Promise((r) => setTimeout(r, 1500)); return kaart() }).catch((e) => console.warn('[contracts] kaart voor contract:', e instanceof Error ? e.message : e))
     return NextResponse.json({ id: contractId })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

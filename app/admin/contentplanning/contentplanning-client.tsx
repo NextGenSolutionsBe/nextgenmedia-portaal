@@ -13,6 +13,7 @@ import { TaakPaneel, KlantFiche, InstellingenPaneel } from './panelen'
 import { Notities, Paneel, focusRing } from './bouwstenen'
 import type { CpData, Doe, Notitie, Taak, Weergave } from './types'
 import { datumLang, maandNaam, vandaagBE } from './types'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 /**
  * Contentplanning — Chiara’s werkplanning. Weergaven op één set gegevens:
@@ -69,14 +70,16 @@ export function ContentplanningClient() {
   const ym = maandVan(anker)
   const van = [maandag(maandStart(ym)), maandag(anker)].sort()[0]
   const tot = [plusDagen(maandag(maandStart(ym)), 41), plusDagen(maandag(anker), 6), maandEind(ym)].sort().slice(-1)[0]
+  const vraag = useLaatsteVraag()
   const laad = useCallback(async () => {
+    const geldt = vraag()
     setFout(null); setLaden(true)
     try {
       const r = await fetch(`/api/admin/contentplanning?van=${van}&tot=${tot}`, { cache: 'no-store' })
-      const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Laden mislukt')
+      const j = await r.json(); if (!geldt()) return; if (!r.ok) throw new Error(j.error || 'Laden mislukt')
       setData(j as CpData)
-    } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLaden(false) }
-  }, [van, tot])
+    } catch (e) { if (geldt()) setFout(e instanceof Error ? e.message : 'Laden mislukt') } finally { if (geldt()) setLaden(false) }
+  }, [van, tot, vraag])
   useEffect(() => { laad() }, [laad, versie])
   const ververs = useCallback(() => setVersie((v) => v + 1), [])
 

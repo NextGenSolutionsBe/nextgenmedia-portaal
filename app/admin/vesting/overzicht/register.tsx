@@ -5,6 +5,7 @@ import { Download, Loader2 } from 'lucide-react'
 import { zoekVeld } from '@/lib/zoekveld'
 import { VENNOTEN, kostSoortLabel, maandTekst, type Akkoord, type Vennoot } from '@/lib/vesting-akkoord'
 import { api, eur, tijdstip } from './delen'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 type Rij = {
   id: string; onderwerp: 'contract' | 'kost' | 'inkomst'; onderwerp_id: string; vennoot: Vennoot
@@ -38,7 +39,7 @@ export function Register({ vennoten }: { vennoten: Record<Vennoot, string> }) {
     const lijnen = zichtbaar.map((r) => [tijdstip(r.getekend_op), vennoten[r.vennoot], r.email ?? '', ONDERWERP[r.onderwerp], r.beschrijving])
     const csv = [kop, ...lijnen].map((l) => l.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(';')).join('\n')
     const url = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }))
-    const a = document.createElement('a'); a.href = url; a.download = `vesting-handtekeningen-${new Date().toISOString().slice(0, 10)}.csv`; a.click()
+    const a = document.createElement('a'); a.href = url; a.download = `vesting-handtekeningen-${dagBrussel(new Date())}.csv`; a.click()
     URL.revokeObjectURL(url)
   }
 

@@ -331,7 +331,7 @@ function Documenten({ itemId }: { itemId: string }) {
               <li key={b.id} className="flex items-center gap-2.5 px-3 py-2">
                 {b.url ? <Link2 className="h-4 w-4 text-gray-500 shrink-0" /> : <Paperclip className="h-4 w-4 text-gray-500 shrink-0" />}
                 <a href={b.url ?? `/api/admin/agenda?bijlage=${b.id}`} target="_blank" rel="noopener noreferrer" className="flex-1 min-w-0 text-sm truncate hover:underline">{b.naam}</a>
-                <span className="text-[11px] text-gray-400 shrink-0">{new Date(b.created_at).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short' })}</span>
+                <span className="text-[11px] text-gray-400 shrink-0">{new Date(b.created_at).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })}</span>
                 <button type="button" onClick={() => void weg(b)} aria-label={`${b.naam} weghalen`} className="h-7 w-7 rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-600 flex items-center justify-center shrink-0"><Trash2 className="h-3.5 w-3.5" /></button>
               </li>
             ))}

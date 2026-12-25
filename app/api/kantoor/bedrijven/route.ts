@@ -402,9 +402,10 @@ export async function DELETE(req: NextRequest) {
        * bedrijf weghalen zou die cijfers stilletjes veranderen. In dat geval
        * is "op non-actief zetten" het juiste antwoord — dat zeggen we ook.
        */
-      const { count } = await admin.from('kantoor_opdrachten')
+      const { count, error: telFout } = await admin.from('kantoor_opdrachten')
         .select('id', { count: 'exact', head: true })
         .or(`factureert_id.eq.${bedrijfId},ontvangt_id.eq.${bedrijfId}`)
+      if (telFout) throw new Error(telFout.message) // niet te tellen = niet verwijderen
       if ((count ?? 0) > 0) {
         return NextResponse.json({
           error: `Dit bedrijf staat bij ${count} opdracht${count === 1 ? '' : 'en'}. Die tellen mee in de cijfers, dus verwijderen kan niet — zet het bedrijf op non-actief.`,

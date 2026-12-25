@@ -4,6 +4,7 @@
  */
 import type { WerkingInstellingen } from '@/lib/werking/instellingen'
 import { leesGetal } from '@/lib/getal'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export type Tak = 'nextgenmedia' | 'nextgensolutions'
 export const TAKKEN: { key: Tak; naam: string }[] = [{ key: 'nextgenmedia', naam: 'Media' }, { key: 'nextgensolutions', naam: 'Solutions' }]
@@ -27,8 +28,8 @@ export function kwartaalVan(d: string): string {
 
 export type Gunst = { id: string; wat: string; normaal_bedrag: number | null; op: string; door: string | null }
 
-/** Gunsten in hetzelfde kwartaal als `dag`. */
-export const gunstenDitKwartaal = (gunsten: Gunst[], dag: string) => gunsten.filter((g) => kwartaalVan(g.op.slice(0, 10)) === kwartaalVan(dag))
+/** Gunsten in hetzelfde kwartaal als `dag` (Belgische tijd). */
+export const gunstenDitKwartaal = (gunsten: Gunst[], dag: string) => gunsten.filter((g) => kwartaalVan(dagBrussel(g.op)) === kwartaalVan(dag))
 
 export function controleerGunst(v: { wat?: unknown; normaal_bedrag?: unknown }): { ok: true; wat: string; normaal_bedrag: number | null } | { ok: false; fout: string } {
   const wat = typeof v.wat === 'string' ? v.wat.replace(/\s+/g, ' ').trim().slice(0, 300) : ''

@@ -120,3 +120,50 @@ test('samenvoegen: weigert de databank de blijvende kaart, dan komt de deal teru
   await assert.rejects(() => voegKaartenSamen(maakAdmin(), 'contract', 'deal', null))
   assert.equal(stand.db.opdrachten.find((o) => o.id === 'deal')?.ngs_deal_id, 'deal-1')
 })
+
+// Een storing is niet "er hangt niets aan": een kaart gaat pas weg als zeker is dat alles mee is.
+const stuk = (modus: string, tabel: string) => { stand.faal = (m, t) => m === modus && t === tabel }
+
+test('verwijderen: zijn de offertes niet te lezen, dan blijft de kaart staan met wat eraan hangt', async () => {
+  stand.db = { ...basis(), opdrachten: [kaart('weg'), kaart('blijft')] }
+  stuk('select', 'offertes')
+  await assert.rejects(() => verwijderKaart(maakAdmin(), 'weg', null))
+  assert.equal(stand.db.opdrachten.length, 2)
+  assert.equal(stand.db.opdracht_taken[0].opdracht_id, 'weg')
+  // Zonder storing verhuist alles zoals altijd mee met de offerte.
+  stand.faal = () => false
+  assert.equal((await verwijderKaart(maakAdmin(), 'weg', null)).ok, true)
+  assert.equal(stand.db.opdracht_taken[0].opdracht_id, 'blijft')
+})
+
+for (const [wat, modus, tabel] of [
+  ['zijn de taken niet te lezen', 'select', 'opdracht_taken'], ['zijn de agendataken niet te lezen', 'select', 'ag_items'], ['is de link in een agendataak niet aan te passen', 'update', 'ag_items'],
+]) test(`${wat}, dan blijft de kaart staan en lukt opnieuw proberen (verwijderen en samenvoegen)`, async () => {
+  const metTaak = (db: Db, id: string): Db => ({ ...db, opdracht_taken: [{ id: 't1', opdracht_id: id, ag_item_id: 'ag1' }], ag_items: [{ id: 'ag1', beschrijving: `Zie /admin/opdrachten?opdracht=${id}`, beschrijving_json: null }] })
+  for (const [db, doe, naar] of [
+    [metTaak(basis(), 'weg'), () => verwijderKaart(maakAdmin(), 'weg', null), 'blijft'],
+    [metTaak(samen(), 'deal'), () => voegKaartenSamen(maakAdmin(), 'contract', 'deal', null), 'contract'],
+  ] as [Db, () => Promise<{ ok: boolean }>, string][]) {
+    stand.db = db
+    stuk(modus, tabel)
+    await assert.rejects(doe, naar)
+    assert.equal(stand.db.opdrachten.length, 2, naar)
+    stand.faal = () => false
+    assert.equal((await doe()).ok, true, naar)
+    assert.equal(stand.db.opdracht_taken[0].opdracht_id, naar)
+    assert.equal(stand.db.ag_items[0].beschrijving, `Zie /admin/opdrachten?opdracht=${naar}`)
+  }
+})
+
+for (const [tabel, rij] of [['uitvoering_kaarten', { soort: 'webdesign' }], ['doorverwijzingen', {}]] as [string, object][]) {
+  test(`samenvoegen: wat maar één keer per kaart mag en niet te lezen is, houdt het samenvoegen tegen (${tabel})`, async () => {
+    stand.db = { ...samen(), [tabel]: [{ id: 'a', opdracht_id: 'contract', ...rij }, { id: 'b', opdracht_id: 'deal', ...rij }] }
+    stuk('select', tabel)
+    await assert.rejects(() => voegKaartenSamen(maakAdmin(), 'contract', 'deal', null))
+    assert.equal(stand.db.opdrachten.length, 2)
+    assert.deepEqual(stand.db[tabel].map((r) => r.opdracht_id), ['contract', 'deal'])
+    // Zonder storing zegt de app gewoon waarom het niet kan.
+    stand.faal = () => false
+    assert.equal((await voegKaartenSamen(maakAdmin(), 'contract', 'deal', null)).ok, false)
+  })
+}

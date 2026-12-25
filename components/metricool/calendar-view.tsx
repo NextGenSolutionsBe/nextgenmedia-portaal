@@ -6,6 +6,7 @@ import {
   Image as ImageIcon, Video,
 } from 'lucide-react'
 import { ymd } from '@/lib/utils'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 export type MetricoolMedia = { type: 'image' | 'video' | 'other'; url: string; thumbnail?: string | null }
 export type MetricoolCalPost = {
@@ -83,7 +84,7 @@ export function MetricoolCalendarView({
   showClientName?: boolean
   colorMode?: 'client' | 'accent'
 }) {
-  const [cursor, setCursor] = useState(() => new Date())
+  const [cursor, setCursor] = useState(() => vandaagAlsDatum())
   const [selected, setSelected] = useState<MetricoolCalPost | null>(null)
   const [dayModal, setDayModal] = useState<{ key: string; items: MetricoolCalPost[] } | null>(null)
 
@@ -143,7 +144,7 @@ export function MetricoolCalendarView({
           <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-gray-100">
             <div className="flex items-center gap-1">
               <button onClick={() => setCursor(new Date(cursor.getFullYear(), cursor.getMonth() - 1, 1))} className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-gray-100"><ChevronLeft className="h-4 w-4" /></button>
-              <button onClick={() => setCursor(new Date())} className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50">Vandaag</button>
+              <button onClick={() => setCursor(vandaagAlsDatum())} className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50">Vandaag</button>
               <button onClick={() => setCursor(new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1))} className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-gray-100"><ChevronRight className="h-4 w-4" /></button>
               <span className="ml-2 font-semibold capitalize text-sm">{title}</span>
             </div>

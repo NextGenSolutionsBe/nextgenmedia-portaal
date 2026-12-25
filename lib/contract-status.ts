@@ -2,6 +2,8 @@
 // (draft/sent/viewed/signed/expired/cancelled/vervangen) ZONDER risicovolle datamigratie,
 // en tonen overal de fase-2 vocabulaire. Oude én nieuwe waarden mappen op één canonieke key.
 
+import { dagBrussel } from '@/lib/personeel/tijd'
+
 export type ContractStatusKey =
   | 'template'
   | 'klaar_voor_verzenden'
@@ -123,7 +125,7 @@ export function followUp(c: {
 
   // Verlopen → urgent.
   if (key === 'verlopen') return { needs: true, level: 'urgent', reason: 'Tekenlink verlopen' }
-  if (c.expires_at && String(c.expires_at).slice(0, 10) < new Date().toISOString().slice(0, 10) && key !== 'getekend' && !isNietDoorgegaan(c.status)) {
+  if (c.expires_at && String(c.expires_at).slice(0, 10) < dagBrussel(new Date()) && key !== 'getekend' && !isNietDoorgegaan(c.status)) {
     return { needs: true, level: 'urgent', reason: 'Tekenlink verlopen' }
   }
 

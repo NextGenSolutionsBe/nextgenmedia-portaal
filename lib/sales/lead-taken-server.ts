@@ -221,8 +221,10 @@ const NGS: Bron = {
 async function maakTaak(admin: Admin, bron: Bron, bronId: string, b: LeadTaakInvoer & { aanvraag_sleutel?: unknown }, door: { userId: string | null; email: string | null }, extra: Record<string, unknown> = {}): Promise<{ taak: TaakRij; herhaald: boolean }> {
   const sleutel = String(b.aanvraag_sleutel ?? '')
   if (!UUID.test(sleutel)) throw new LeadTaakFout('Ongeldige aanvraag. Open het venster opnieuw.')
+  // Zelfde aanvraag = zelfde taak. Raakte ze de vorige keer niet in de agenda, dan nu alsnog (vaste ref, dus nooit dubbel).
+  const herhaal = async (r: TaakRij) => ({ taak: r.sync_status === 'ok' ? r : await taakOpnieuw(admin, bron, bronId, r.id), herhaald: true })
   const { data: al } = await admin.from(bron.tabel).select('*').eq('aanvraag_sleutel', sleutel).maybeSingle()
-  if (al) return { taak: al as TaakRij, herhaald: true }
+  if (al) return herhaal(al as TaakRij)
 
   const v = valideerLeadTaak(b, vandaagBrussel())
   if (!v.ok) throw new LeadTaakFout(v.fout)
@@ -243,7 +245,7 @@ async function maakTaak(admin: Admin, bron: Bron, bronId: string, b: LeadTaakInv
   if (error) {
     if (/duplicate|unique|23505/i.test(error.message)) {
       const { data: dubbel } = await admin.from(bron.tabel).select('*').eq('aanvraag_sleutel', sleutel).maybeSingle()
-      if (dubbel) return { taak: dubbel as TaakRij, herhaald: true }
+      if (dubbel) return herhaal(dubbel as TaakRij)
     }
     if (/_taken|relation|does not exist|could not find|persoon_id|ag_item_id/i.test(error.message)) {
       throw new LeadTaakFout('Deze taken zijn nog niet klaar in de databank (migratie ontbreekt). Er is niets aangemaakt.', 503)

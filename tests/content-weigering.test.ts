@@ -41,6 +41,8 @@ const STORING = { code: '57014', message: 'canceling statement due to statement 
 const leesStuk = (tabel: string, welke = 1) => { let n = 0; db.leesfout = (t) => (t === tabel && ++n === welke ? STORING : null) }
 /** Deze schrijfactie weigert de databank. */
 const schrijfStuk = (tabel: string, als: (r: Rij) => boolean = () => true) => { db.weiger = (t, r) => (t === tabel && als(r) ? STORING : null) }
+/** Na zoveel gelukte schrijfacties weigert de databank alles. */
+const valtUitNa = (goed: number) => { let n = 0; db.weiger = () => (++n > goed ? STORING : null) }
 const heel = () => { db.weiger = null; db.leesfout = null }
 const plus = (n: number) => new Date(Date.parse(`${vandaagBrussel()}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)
 const admin = () => createAdminSupabaseClient() as any
@@ -60,6 +62,22 @@ test('alles goedkeuren: lukt één maand niet, dan blijft de termijn open en maa
   heel()
   assert.equal((await keurAllesGoed(admin(), 't1', wie)).ok, true)
   assert.deepEqual([rijen('social_content_items')[1].status, rijen('content_goedkeuring_deadlines')[0].status], ['approved', 'afgerond'])
+})
+
+test('alles goedkeuren: valt de databank onderweg uit, dan staat de termijn nog open en doet een nieuwe klik de rest', async () => {
+  // Na elke stap: termijn aangeraakt, eerste maand goedgekeurd, tweede maand goedgekeurd.
+  for (const goed of [1, 2, 3]) {
+    leegDb()
+    rijen('content_goedkeuring_deadlines').push({ id: 't1', client_id: 'k1', maanden: ['2027-01', '2027-02'], deadline: '2027-01-05', status: 'open' })
+    rijen('social_content_items').push({ id: 'a', client_id: 'k1', status: 'ready_for_review', planned_date: '2027-01-10' }, { id: 'b', client_id: 'k1', status: 'ready_for_review', planned_date: '2027-02-10' })
+    valtUitNa(goed)
+    await assert.rejects(keurAllesGoed(admin(), 't1', wie), /timeout/)
+    assert.equal(rijen('content_goedkeuring_deadlines')[0].status, 'open')
+    heel()
+    assert.equal((await keurAllesGoed(admin(), 't1', wie)).ok, true)
+    assert.deepEqual([rijen('social_content_items').map((r) => r.status), rijen('content_goedkeuring_deadlines')[0].status], [['approved', 'approved'], 'afgerond'])
+    assert.deepEqual(await keurAllesGoed(admin(), 't1', wie), { ok: false, fout: 'Deze deadline is al afgerond.' })
+  }
 })
 
 test('goedkeuring aanvragen: niet verstuurde concepten en niet gelezen aantallen zijn een fout, geen nul', async () => {
@@ -87,6 +105,21 @@ test('stil akkoord: lukt het goedkeuren bij één klant niet, dan volgt die de v
   assert.equal((await stilAkkoordRonde(admin())).goedgekeurd, 1)
   assert.deepEqual(rijen('social_content_items').map((r) => r.status), ['approved', 'approved'])
   assert.deepEqual(rijen('content_goedkeuring_deadlines').map((r) => r.status), ['afgerond', 'afgerond'])
+})
+
+test('stil akkoord: valt de databank onderweg uit, dan staat de termijn nog open en doet de volgende ronde de rest', async () => {
+  for (const goed of [1, 2]) {
+    leegDb()
+    rijen('clients').push({ id: 'k1', company_name: 'k1', stil_akkoord: true, stil_akkoord_sinds: `${plus(-30)}T08:00:00Z` })
+    rijen('content_goedkeuring_deadlines').push({ id: 't1', client_id: 'k1', maanden: [plus(20).slice(0, 7)], deadline: plus(-1), status: 'open' })
+    rijen('social_content_items').push({ id: 'p1', client_id: 'k1', status: 'ready_for_review', planned_date: plus(20), goedkeuring_deadline: null, stil_goedgekeurd_op: null })
+    valtUitNa(goed)
+    assert.equal((await stilAkkoordRonde(admin())).termijnen, 0)
+    assert.equal(rijen('content_goedkeuring_deadlines')[0].status, 'open')
+    heel()
+    assert.equal((await stilAkkoordRonde(admin())).termijnen, 1)
+    assert.deepEqual([rijen('social_content_items')[0].status, rijen('content_goedkeuring_deadlines')[0].status], ['approved', 'afgerond'])
+  }
 })
 
 test('stil akkoord op de deadline van de post zelf: één klant die niet lukt, houdt de anderen niet tegen', async () => {

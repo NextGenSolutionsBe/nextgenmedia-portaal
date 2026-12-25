@@ -134,7 +134,9 @@ export async function POST(req: NextRequest) {
       // Voorstel voor een deal van NextGenSolutions: een regel in de tijdlijn van de deal.
       await admin.from('ngs_deal_notities').insert({ deal_id: dealId, tekst: `Voorstel opgemaakt: ${finalTitle}`, soort: 'systeem', door: user.email ?? null }).then(() => null, () => null)
     }
-    await kaartVoorContract(admin, contractId, { opdrachtId, verantwoordelijke: typeof b.verantwoordelijke === 'string' ? b.verantwoordelijke : null, nieuweKaart: pipelineKeuze?.soort === 'nieuw' }).catch((e) => console.warn('[contracts] kaart voor contract:', e instanceof Error ? e.message : e))
+    // Mislukt dat, dan één nieuwe poging: het vangnet maakt later wel een kaart, maar kent de gekozen kaart en persoon niet.
+    const kaart = () => kaartVoorContract(admin, contractId, { opdrachtId, verantwoordelijke: typeof b.verantwoordelijke === 'string' ? b.verantwoordelijke : null, nieuweKaart: pipelineKeuze?.soort === 'nieuw' })
+    await kaart().catch(async () => { await new Promise((r) => setTimeout(r, 1500)); return kaart() }).catch((e) => console.warn('[contracts] kaart voor contract:', e instanceof Error ? e.message : e))
     return NextResponse.json({ id: contractId })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

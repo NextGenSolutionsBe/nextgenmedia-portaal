@@ -16,6 +16,8 @@ import type { NgsSoort } from '@/lib/uitvoering/model'
 import { SERVICE_SLUG_NAAR_DIENST, STANDAARD_DIENSTEN } from '@/lib/bedrijven/model'
 import type { ContractVerantwoordelijke } from '@/lib/contracten/verantwoordelijke'
 import { haalKlanten } from '@/lib/klanten-lijst'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export default function NewContractPage() {
   const [loading, setLoading] = useState(false)
@@ -39,8 +41,7 @@ export default function NewContractPage() {
   const [vanKaart, setVanKaart] = useState(false)
   const [pipeline, setPipeline] = useState<PipelineWaarde>({ soort: 'nieuw', opdrachtId: null })
   const [klantOk, setKlantOk] = useState(false)
-  const now = new Date()
-  const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  const vandaag = dagBrussel(new Date())
   const [form, setForm] = useState({
     client_id: '',
     title: '',
@@ -50,8 +51,8 @@ export default function NewContractPage() {
     signer_name: '',
     signer_email: '',
     already_signed: false,
-    signed_at: now.toISOString().slice(0, 10),
-    start_month: thisMonth,
+    signed_at: vandaag,
+    start_month: vandaag.slice(0, 7),
     duration_months: '12',
   })
 
@@ -73,15 +74,17 @@ export default function NewContractPage() {
     } catch { /* geen querystring */ }
   }, [])
 
+  const vraagVoorstel = useLaatsteVraag()
   useEffect(() => {
+    const geldt = vraagVoorstel()
     if (zelfGekozen) return
     let opdracht = ''
     try { opdracht = new URLSearchParams(window.location.search).get('opdracht') ?? '' } catch { /* geen querystring */ }
     const q = new URLSearchParams({ ...(form.client_id ? { client: form.client_id } : {}), ...(/^[0-9a-f-]{36}$/i.test(opdracht) ? { opdracht } : {}) })
     if (!q.toString()) return
     fetch(`/api/admin/contracts/verantwoordelijke?${q}`, { cache: 'no-store' })
-      .then((r) => r.json()).then((j) => { if (j.voorstel) setVerantwoordelijke(j.voorstel); if (j.bedrijf) setBedrijf((b) => b ?? j.bedrijf) }).catch(() => null)
-  }, [form.client_id, zelfGekozen])
+      .then((r) => r.json()).then((j) => { if (!geldt()) return; if (j.voorstel) setVerantwoordelijke(j.voorstel); if (j.bedrijf) setBedrijf((b) => b ?? j.bedrijf) }).catch(() => null)
+  }, [form.client_id, zelfGekozen, vraagVoorstel])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()

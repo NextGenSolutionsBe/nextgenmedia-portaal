@@ -7,6 +7,7 @@ import { normEmail, nieuwDeel } from '@/lib/mail-opvolging/regels'
 import { leesKoppen, massamail } from '@/lib/mail-opvolging/projecten'
 import { leesIcs, reeksSleutel, vergaderLink, kuisBeschrijving, type IcsEvent } from '@/lib/agenda/ics'
 import { zoneNaarIso } from '@/lib/meetings/model'
+import { inBlokken } from '@/lib/alle-rijen'
 import { ilikeExact } from '@/lib/ilike'
 import { schoneJson } from '@/lib/schone-json'
 import { isWeigering } from '@/lib/rij-per-rij'
@@ -231,9 +232,13 @@ async function scanMailbox(admin: Admin, mb: Mailbox, ctx: Context, tot: number,
           ontvangen: (isNaN(datum.getTime()) ? new Date() : datum).toISOString(),
         })
       }
-      const { data: al, error: alFout } = kandidaten.length ? await admin.from('ag_mail_voorstellen').select('message_id').in('message_id', kandidaten.map((k) => k.message_id)) : { data: [], error: null }
-      if (alFout) throw new Error(alFout.message)
-      const bekend = new Set(((al ?? []) as { message_id: string }[]).map((x) => x.message_id))
+      // Per 25: na een tijd zonder lezen zijn het er honderden, en zo'n lijst past niet in één vraag.
+      const bekend = new Set<string>()
+      for (const blok of inBlokken(kandidaten.map((k) => k.message_id), 25)) {
+        const { data: al, error } = await admin.from('ag_mail_voorstellen').select('message_id').in('message_id', blok)
+        if (error) throw new Error(error.message)
+        for (const x of (al ?? []) as { message_id: string }[]) bekend.add(x.message_id)
+      }
 
       let klaar = true
       let tot_uid = vorige

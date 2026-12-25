@@ -5,6 +5,7 @@ import { ChevronDown, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { kwartalen, maandNaam } from '@/lib/contentplanning/kwartaal'
 import type { MediaPakket } from '@/lib/werking/instellingen'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 type Klant = { media_pakket: string | null; media_opties: string[]; media_start: string | null; media_start_bron: string | null; stil_akkoord: boolean; stil_akkoord_sinds: string | null }
 type Antwoord = {
@@ -13,7 +14,7 @@ type Antwoord = {
 }
 
 const EUR = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
-const vandaag = () => new Date().toISOString().slice(0, 10)
+const vandaag = () => dagBrussel(new Date())
 const jaarMaand = (m: string) => `${maandNaam(m)} ${m.slice(0, 4)}`
 
 /**
@@ -122,7 +123,7 @@ export function MediaKlantKaart({ clientId }: { clientId: string }) {
             <div className="font-medium">Stil akkoord {k.stil_akkoord ? 'staat aan' : 'staat uit'}</div>
             <p className="text-xs text-gray-500 mt-0.5">
               {k.stil_akkoord
-                ? `Geen reactie binnen ${I.goedkeuring_dagen} dagen = goedgekeurd en ingepland zoals voorgesteld. Sinds ${new Date(k.stil_akkoord_sinds ?? Date.now()).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' })}.`
+                ? `Geen reactie binnen ${I.goedkeuring_dagen} dagen = goedgekeurd en ingepland zoals voorgesteld. Sinds ${new Date(k.stil_akkoord_sinds ?? Date.now()).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Brussels' })}.`
                 : 'Wat de klant niet goedkeurt, blijft wachten tot jullie het zelf goedkeuren.'}
             </p>
           </div>

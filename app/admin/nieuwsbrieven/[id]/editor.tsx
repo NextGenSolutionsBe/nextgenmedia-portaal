@@ -118,7 +118,7 @@ export function NieuwsbriefEditor({ id, magAanpassen, magVerwijderen }: { id: st
           </div>
         )}
       </div>
-      {n.mail_verstuurd_op && <p className="text-xs text-gray-500 flex items-center gap-1"><Mail className="h-3.5 w-3.5" />Gemaild naar {n.mail_aantal ?? 0} ontvangers, laatst op {new Date(n.mail_verstuurd_op).toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.</p>}
+      {n.mail_verstuurd_op && <p className="text-xs text-gray-500 flex items-center gap-1"><Mail className="h-3.5 w-3.5" />Gemaild naar {n.mail_aantal ?? 0} ontvangers, laatst op {new Date(n.mail_verstuurd_op).toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}.</p>}
 
       <div className="grid gap-6 lg:grid-cols-2 items-start">
         {/* Bewerken */}

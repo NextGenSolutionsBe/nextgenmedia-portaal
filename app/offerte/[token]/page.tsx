@@ -6,6 +6,7 @@ import type { Metadata } from 'next'
 import { FileText, Download, Clock, CheckCircle2 } from 'lucide-react'
 import { createAdminSupabaseClient, getSessionUser, getUserRole, isActiveStaff } from '@/lib/supabase/server'
 import { offerteVanToken, registreerGeopend } from '@/lib/offertes-server'
+import { magOfferteAanvaarden, resolvePortalSession } from '@/lib/portal-auth'
 import { isAutomatischeBezoeker } from '@/lib/klant-geopend'
 import { merkStijl } from '@/lib/merk-mail'
 import { Woordmerk } from '@/components/logo'
@@ -43,6 +44,9 @@ export default async function OffertePagina({ params }: { params: { token: strin
   const juridisch = await leesInstellingen().then((i) => i.werking.juridisch).catch(() => null)
   const eigenVoorwaarden = juridisch ? eigenVoorwaardenVoor(o.merk, juridisch) : null
   const betaling = juridisch && juridischIngevuld(juridisch.verwijlintrest) ? juridisch.verwijlintrest : null
+
+  // Een ingelogd subaccount van deze klant zonder tekenrecht leest mee, maar aanvaardt niet (de server weigert het ook).
+  const magAanvaarden = o.status !== 'verstuurd' || verlopen || magOfferteAanvaarden(await resolvePortalSession(), o)
 
   if (o.status === 'verstuurd' && !verlopen) {
     const h = headers()
@@ -101,9 +105,11 @@ export default async function OffertePagina({ params }: { params: { token: strin
                 <Download className="h-4 w-4" />Download pdf
               </a>
             </div>
-            {o.status === 'verstuurd' && !verlopen && (
+            {o.status === 'verstuurd' && !verlopen && (!magAanvaarden ? (
+              <p className="text-sm text-gray-600">Je account kan deze offerte bekijken, niet aanvaarden. Vraag het aan wie het hoofdaccount beheert.</p>
+            ) : (
               <AccepteerKnop token={params.token} naamVoorstel={o.ontvanger_naam ?? ''} klant={o.klant_naam} accent={m.accent} opAccent={m.opAccent} voorwaarden={eigenVoorwaarden} betaling={betaling} />
-            )}
+            ))}
           </div>
         </section>
 

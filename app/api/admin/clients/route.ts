@@ -6,6 +6,7 @@ import { validateBtw } from '@/lib/btw'
 import { encryptSecret } from '@/lib/crypto'
 import { bewaarDienstContracten, dienstContract } from '@/lib/klanten/dienst-contracten'
 import { haalLoginWeg } from '@/lib/login-weg'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -67,8 +68,7 @@ export async function POST(req: NextRequest) {
     if (!btw.ok) return NextResponse.json({ error: btw.error }, { status: 400 })
 
     // Helper: get per-service config with fallback
-    const today = new Date()
-    const defaultMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`
+    const defaultMonth = dagBrussel(new Date()).slice(0, 7)
     const getServiceCfg = (slug: string) =>
       data.service_configs[slug] ?? { start_month: defaultMonth, contract_months: 12 }
 

@@ -50,3 +50,11 @@ test('de shoot of het contract achter een geldige link: weg is null, niet te lez
   db.fout = (t) => (t === 'shoot_briefings' || t === 'algemene_contracten' ? 'statement timeout' : undefined)
   await assert.rejects(shoot(db as never, TOKEN), /timeout/); await assert.rejects(document(db as never, TOKEN), /timeout/)
 })
+
+test('schoof de shoot op, dan werkt de link uit de mail tot twee weken na de nieuwe datum', async () => {
+  const { createHash } = await import('node:crypto'), { vindLink } = await import('../lib/shoots/server')
+  const dag = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+  const link = { id: 'l1', shoot_id: '10000000-0000-4000-8000-000000000001', email: null, naam: null, token_hash: createHash('sha256').update(`shoot-link:${TOKEN}`).digest('hex'), verloopt_op: `${dag(-1)}T23:59:00.000Z` }
+  const werkt = async (datum: string | null) => !!(await vindLink(nepDatabank({ shoot_links: [link], shoot_briefings: [{ id: link.shoot_id, client_id: 'k1', shoot_date: datum, title: 'Shoot', status: 'gepland' }], clients: [{ id: 'k1', company_name: 'Voorbeeld' }] }) as never, TOKEN))
+  assert.deepEqual([await werkt(dag(30)), await werkt(dag(-10)), await werkt(dag(-20)), await werkt(null)], [true, true, false, false])
+})

@@ -21,7 +21,7 @@ export type RegelsBegin = 'bekijk' | 'bewerk' | 'versies'
 type VersieMetHandtekeningen = AlgemeneRegelsVersie & { handtekeningen: RegelHandtekening[] }
 
 const eur = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', currency: 'EUR' })
-const kortDatum = (iso: string) => new Date(iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })
+const kortDatum = (iso: string) => new Date(iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' })
 const maandLabel = (m: string) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString('nl-BE', { month: 'long', year: 'numeric' })
 const inp = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-900/15 focus:border-gray-900'
 const lbl = 'block text-xs font-medium text-gray-600 mb-1'

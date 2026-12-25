@@ -12,6 +12,7 @@
 
 import { canonicalStatus, statusInfo } from '@/lib/contract-status'
 import { typeVanContract, typeSleutel, ontdubbelTypes } from './types'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export const ZONDER_KLANT = '__zonder_klant__'
 export const ZONDER_KLANT_LABEL = 'Zonder klant'
@@ -58,7 +59,7 @@ export function contractDatum(c: OverzichtContract): string | null {
 }
 
 /** Is dit contract beëindigd (verlopen, geannuleerd, niet geaccepteerd, vervangen of einddatum voorbij)? */
-export function isBeeindigd(c: OverzichtContract, vandaag = new Date().toISOString().slice(0, 10)): boolean {
+export function isBeeindigd(c: OverzichtContract, vandaag = dagBrussel(new Date())): boolean {
   const key = canonicalStatus(c.status)
   if (key === 'verlopen' || key === 'geannuleerd' || key === 'niet_geaccepteerd' || key === 'vervangen') return true
   const eind = c.end_date ? String(c.end_date).slice(0, 10) : null
@@ -66,7 +67,7 @@ export function isBeeindigd(c: OverzichtContract, vandaag = new Date().toISOStri
 }
 
 /** Is dit contract actief (getekend en niet beëindigd)? */
-export function isActief(c: OverzichtContract, vandaag = new Date().toISOString().slice(0, 10)): boolean {
+export function isActief(c: OverzichtContract, vandaag = dagBrussel(new Date())): boolean {
   return canonicalStatus(c.status) === 'getekend' && !isBeeindigd(c, vandaag)
 }
 
@@ -116,7 +117,7 @@ export function bouwKlantmappen(
   contracten: OverzichtContract[],
   opties: Filters & { sorteer?: Sortering; vandaag?: string } = {},
 ): Klantmap[] {
-  const vandaag = opties.vandaag ?? new Date().toISOString().slice(0, 10)
+  const vandaag = opties.vandaag ?? dagBrussel(new Date())
   const zoek = (opties.zoek ?? '').trim()
 
   const mappen = new Map<string, Klantmap>()

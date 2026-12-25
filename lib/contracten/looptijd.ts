@@ -11,6 +11,7 @@
  */
 
 import { canonicalStatus } from '@/lib/contract-status'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export type Looptijd = 'lopend' | 'afgerond' | 'stopgezet' | 'verlopen'
 export const LOOPTIJDEN: Looptijd[] = ['lopend', 'afgerond', 'stopgezet', 'verlopen']
@@ -77,7 +78,7 @@ const dagen = (van: string | null | undefined, nu: number) => (van ? Math.floor(
 export function opvolgRedenen(c: LooptijdContract, nu: Date = new Date()): string[] {
   if (!nogTeOndertekenen(c)) return []
   const t = nu.getTime()
-  const vandaag = nu.toISOString().slice(0, 10)
+  const vandaag = dagBrussel(nu)
   const k = canonicalStatus(c.status)
   const uit: string[] = []
 

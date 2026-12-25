@@ -13,6 +13,7 @@ import { offerteLink } from '@/lib/offertes'
 import { MERK_STIJL } from '@/lib/merk-mail'
 import { laadOpvolgingen } from '@/lib/mail-opvolging/server'
 import { projectMailVoorstellen, standaardVoorstel, isProjectMailSoort, type ProjectMailInfo } from '@/lib/opdrachten-mail'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -40,7 +41,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     const admin = createAdminSupabaseClient()
     const { data: o } = await admin.from('opdrachten').select('id, titel, client_id, klant_vrij, diensten, merk, bedrijf, contract_id').eq('id', id).maybeSingle()
     if (!o) return NextResponse.json({ error: 'Project niet gevonden' }, { status: 404 })
-    const vandaag = new Date().toISOString().slice(0, 10)
+    const vandaag = dagBrussel(new Date())
     // De tekenlink opent het contract zonder login: enkel voor wie contracten (van dit bedrijf) mag zien.
     const magContract = !!o.contract_id && !!(await magIk('contracts', 'bekijken')) && (await magRijZien(ik.isAdmin ? null : ik.userId, 'contracts', o.contract_id))
 

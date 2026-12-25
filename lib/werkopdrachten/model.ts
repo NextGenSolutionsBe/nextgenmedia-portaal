@@ -12,6 +12,7 @@
 import { schoonDocJson, markdownVanDoc } from '@/lib/agenda/doc-opmaak'
 import { youtubeId } from '@/lib/youtube'
 import { leesDuur } from '@/lib/duur'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export type WoStatus = 'concept' | 'aangeboden' | 'bezig' | 'opgeleverd' | 'afgerond' | 'geweigerd' | 'geannuleerd'
 export const WO_STATUS: Record<WoStatus, { label: string; kleur: string; medewerkerZiet: boolean; open: boolean }> = {
@@ -132,7 +133,7 @@ export function controleerWerkopdracht(v: Record<string, unknown>): { ok: true; 
   if (start && !/^\d{4}-\d{2}-\d{2}$/.test(start)) return { ok: false, fout: 'De startdatum klopt niet.' }
   const deadline = v.deadline_op ? String(v.deadline_op) : null
   if (deadline && Number.isNaN(Date.parse(deadline))) return { ok: false, fout: 'De deadline klopt niet.' }
-  if (start && deadline && deadline.slice(0, 10) < start) return { ok: false, fout: 'De deadline ligt voor de start.' }
+  if (start && deadline && dagBrussel(deadline) < start) return { ok: false, fout: 'De deadline ligt voor de start.' }
   const uren = v.geschatte_uren === null || v.geschatte_uren === undefined || v.geschatte_uren === '' ? null : Number(String(v.geschatte_uren).replace(',', '.'))
   if (uren !== null && (!Number.isFinite(uren) || uren < 0 || uren > 10_000)) return { ok: false, fout: 'De geschatte uren kloppen niet.' }
   const prioriteit = (['laag', 'normaal', 'hoog', 'dringend'] as const).find((p) => p === v.prioriteit) ?? 'normaal'

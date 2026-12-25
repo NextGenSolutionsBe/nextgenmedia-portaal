@@ -9,6 +9,7 @@ import { Dialoog } from '@/app/admin/instellingen/ui'
 import { api, Avatar, Chip, euro, uren, datumNl, kortUur, INP, LBL } from '@/components/personeel/ui'
 import { MEDEWERKER_TYPES, typeLabel, typeKleur, ACCOUNT_LABEL, type AccountStatus } from '@/lib/personeel/model'
 import { zoekVeld } from '@/lib/zoekveld'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 type Mw = {
   id: string; voornaam: string; achternaam: string | null; email: string | null; type: string; functie: string | null; actief: boolean; foto_url: string | null
@@ -33,9 +34,11 @@ export function OverzichtTab() {
   const [sorteer, setSorteer] = useState<'naam' | 'uren' | 'kost' | 'volgende'>('naam')
   const [nieuw, setNieuw] = useState(false)
 
+  const vraag = useLaatsteVraag()
   const laad = useCallback(async () => {
-    try { setData(await api<Antwoord>(`/api/admin/personeel?van=${periode.van}&tot=${periode.tot}`)) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
-  }, [periode.van, periode.tot])
+    const geldt = vraag()
+    try { const j = await api<Antwoord>(`/api/admin/personeel?van=${periode.van}&tot=${periode.tot}`); if (geldt()) setData(j) } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+  }, [periode.van, periode.tot, vraag])
   useEffect(() => { laad() }, [laad])
 
   const functies = useMemo(() => [...new Set((data?.medewerkers ?? []).map((m) => m.functie).filter(Boolean) as string[])].sort(), [data])

@@ -14,7 +14,7 @@ import type { KlantOplevering } from '@/lib/opleveringen-portaal'
 type Versie = KlantOplevering['versies'][number]
 type Bestand = Versie['bestanden'][number]
 
-const datumLang = (iso: string | null) => iso ? new Date(iso).toLocaleString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : ''
+const datumLang = (iso: string | null) => iso ? new Date(iso).toLocaleString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' }) : ''
 const SoortIcoon = ({ mime, naam, className = 'h-4 w-4' }: { mime: string | null; naam?: string | null; className?: string }) => {
   const s = bestandSoort(mime, naam)
   return s === 'video' ? <Film className={className} /> : s === 'foto' ? <ImageIcon className={className} /> : s === 'pdf' ? <FileText className={className} /> : <Paperclip className={className} />
@@ -251,7 +251,7 @@ function Detail({ o, terug, magDownloaden, magFeedback }: { o: KlantOplevering; 
                   <p className="text-xs font-semibold flex items-center gap-1.5">
                     {f.soort === 'goedkeuring' ? <CheckCircle2 className="h-4 w-4 text-green-700" /> : f.soort === 'revisie' ? <RotateCcw className="h-4 w-4 text-amber-700" /> : <MessageSquare className="h-4 w-4" />}
                     <span>{f.soort === 'goedkeuring' ? 'Goedgekeurd' : f.soort === 'revisie' ? `Revisieronde ${f.ronde}` : 'Opmerking'}</span>
-                    <span className="font-normal text-gray-500">· {new Date(f.created_at).toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+                    <span className="font-normal text-gray-500">· {new Date(f.created_at).toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}</span>
                   </p>
                   {f.tekst && <p className="mt-1 whitespace-pre-line">{f.tekst}</p>}
                   {f.punten.length > 0 && <ul className="mt-2 space-y-1">{f.punten.map((p, i) => {

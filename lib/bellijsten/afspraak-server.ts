@@ -195,7 +195,9 @@ export async function vraagAan(admin: Admin, l: LinkRij, invoer: AanvraagInvoer,
   const v = valideerAanvraag(invoer, nu)
   if (!v.ok) throw new AfspraakFout(v.fout)
   const w = v.waarde
-  const { data: eerder } = await admin.from('bel_afspraak_aanvragen').select('id, status, meeting_id').eq('link_id', l.id).order('created_at', { ascending: false }).limit(1)
+  const { data: eerder, error: eerderFout } = await admin.from('bel_afspraak_aanvragen').select('id, status, meeting_id').eq('link_id', l.id).order('created_at', { ascending: false }).limit(1)
+  // Niet weten of er al een aanvraag of afspraak is: niets bewaren, anders vraagt wie al een afspraak heeft er een tweede aan.
+  if (eerderFout) throw new AfspraakFout('Aanvragen lukt nu niet. Probeer het zo opnieuw.', 500, eerderFout.message)
   const laatste = ((eerder ?? []) as { id: string; status: string; meeting_id: string | null }[])[0]
   if (laatste?.status === 'bevestigd') {
     // Staat de meeting nog? Dan niets nieuws; werd ze geannuleerd, dan mag een nieuw moment.
@@ -208,8 +210,10 @@ export async function vraagAan(admin: Admin, l: LinkRij, invoer: AanvraagInvoer,
 
   const velden = { starts_at: w.startsAt, ends_at: w.endsAt, naam: w.naam, email: w.email, telefoon: w.telefoon, bericht: w.bericht, updated_at: nu.toISOString() }
   if (laatste?.status === 'aangevraagd') {
-    const { error } = await admin.from('bel_afspraak_aanvragen').update(velden).eq('id', laatste.id).eq('status', 'aangevraagd')
+    const { data: raak, error } = await admin.from('bel_afspraak_aanvragen').update(velden).eq('id', laatste.id).eq('status', 'aangevraagd').select('id')
     if (error) throw new AfspraakFout('Aanvragen lukt nu niet. Probeer het zo opnieuw.', 500, error.message)
+    // Net op dat moment bevestigd of afgewezen: dan is het nieuwe moment niet bewaard, en dat zeggen we.
+    if (!(raak ?? []).length) throw new AfspraakFout('Over je aanvraag is net beslist. Ververs de pagina.', 409)
   } else {
     const { error } = await admin.from('bel_afspraak_aanvragen').insert({ link_id: l.id, lead_id: l.lead_id, agenda_id: l.agenda_id, bedrijf: l.bedrijf, status: 'aangevraagd', ...velden })
     if (error) {

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { Loader2, X, ArrowRightLeft, Briefcase } from 'lucide-react'
 import { toast } from 'sonner'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 type Client = { id: string; company_name: string }
 
@@ -21,7 +22,7 @@ export function PartnerLedger({ partnerId, clients }: Props) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const today = new Date().toISOString().slice(0, 10)
+  const today = dagBrussel(new Date())
 
   // "outbound" = we pay the partner (we subcontract work to them)
   const [outboundForm, setOutboundForm] = useState({ title: '', amount: null as number | null, clientId: '', occurredOn: today })

@@ -8,6 +8,7 @@
  */
 
 import { kaleLetter } from './pdf-tekst'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export type ShootDocumentItem = {
   title: string | null
@@ -92,7 +93,7 @@ export function asciiNaamdeel(s: string | null | undefined, terugval: string): s
 
 /** `Shootvoorbereiding_<Klant>_<Project>_<YYYY-MM-DD>.pdf` */
 export function bestandsnaamShootDocument(klantNaam: string, projectNaam: string, datumIso: string): string {
-  const dag = /^\d{4}-\d{2}-\d{2}/.test(datumIso) ? datumIso.slice(0, 10) : new Date().toISOString().slice(0, 10)
+  const dag = /^\d{4}-\d{2}-\d{2}/.test(datumIso) ? datumIso.slice(0, 10) : dagBrussel(new Date())
   return `Shootvoorbereiding_${asciiNaamdeel(klantNaam, 'Klant')}_${asciiNaamdeel(projectNaam, 'Social-media')}_${dag}.pdf`
 }
 

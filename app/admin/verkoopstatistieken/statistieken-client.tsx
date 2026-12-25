@@ -8,6 +8,7 @@ import type { StatsAntwoord } from '@/lib/bellijsten/server'
 import type { Ranglijst, RanglijstSoort, OmzetCollega, OmzetRij, StatDetail, DetailRij, PersoonCijfers, GeclosedKlant } from '@/lib/bellijsten/stats'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { cn } from '@/lib/utils'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 const EURO = new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
 const euro = (n: number) => EURO.format(n).replace(/[  ]/g, ' ')
@@ -33,17 +34,19 @@ export function StatistiekenClient() {
   const [detailLaden, setDetailLaden] = useState(false)
   const detailSleutel = `${jaar ?? ''}|${maand}|${persoon}`
 
+  const vraag = useLaatsteVraag()
   const laad = useCallback(() => {
+    const geldt = vraag()
     setLaden(true)
     const q = new URLSearchParams({ maand: String(maand) })
     if (jaar) q.set('jaar', String(jaar))
     if (persoon) q.set('persoon', persoon)
     fetch(`/api/admin/verkoopstatistieken?${q}`, { cache: 'no-store' })
       .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Laden lukte niet.'); return j as StatsAntwoord })
-      .then((d) => { setData(d); setFout(null); if (!jaar) setJaar(d.jaar) })
-      .catch((e) => setFout(e instanceof Error ? e.message : 'Laden lukte niet.'))
-      .finally(() => setLaden(false))
-  }, [jaar, maand, persoon])
+      .then((d) => { if (!geldt()) return; setData(d); setFout(null); if (!jaar) setJaar(d.jaar) })
+      .catch((e) => { if (geldt()) setFout(e instanceof Error ? e.message : 'Laden lukte niet.') })
+      .finally(() => { if (geldt()) setLaden(false) })
+  }, [jaar, maand, persoon, vraag])
   useEffect(() => { laad() }, [laad])
 
   const nodigDetail = open === 'afspraken' || open === 'geenhit' || open === 'terugbellen'

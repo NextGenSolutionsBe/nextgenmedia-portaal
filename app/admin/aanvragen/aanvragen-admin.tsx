@@ -45,7 +45,7 @@ type Detail = {
 
 const INP = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/15 focus:border-gray-900'
 const LBL = 'block text-[11px] font-medium text-gray-500 mb-0.5'
-const datum = (iso: string) => new Date(iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })
+const datum = (iso: string) => new Date(iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' })
 const FILTERS = [['open', 'Open'], ['ontvangen', 'Nieuw'], ['offerte', 'Offerte'], ['afgesloten', 'Afgesloten'], ['alles', 'Alles']] as const
 const AFGESLOTEN: AanvraagStatus[] = ['afgerond', 'afgewezen', 'ingetrokken']
 

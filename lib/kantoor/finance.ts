@@ -1,6 +1,7 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { boekMaand } from '@/lib/kantoor/model'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Wat de samenwerkingen in het Kantoor betekenen voor ONZE cijfers.
@@ -37,39 +38,36 @@ const leeg = (): number[] => Array.from({ length: 12 }, () => 0)
 
 export async function kantoorPerMaand(jaar: number): Promise<KantoorMaanden> {
   const omzet = leeg(), kosten = leeg()
-  try {
-    const admin = createAdminSupabaseClient()
-    const [{ data: eigen }, { data: opdrachten }] = await Promise.all([
-      admin.from('kantoor_bedrijven').select('id').eq('is_eigen', true),
-      admin.from('kantoor_opdrachten')
-        .select('factureert_id, ontvangt_id, totaal_cents, vergoeding_cents, afgerond_op')
-        .eq('status', 'afgerond').not('afgerond_op', 'is', null),
-    ])
+  const admin = createAdminSupabaseClient()
+  const [eigen, opdrachten] = await Promise.all([
+    admin.from('kantoor_bedrijven').select('id').eq('is_eigen', true),
+    admin.from('kantoor_opdrachten')
+      .select('factureert_id, ontvangt_id, totaal_cents, vergoeding_cents, afgerond_op')
+      .eq('status', 'afgerond').not('afgerond_op', 'is', null),
+  ])
+  // Tabellen nog niet gemigreerd = geen bijdrage. Een mislukte lezing is een fout: anders toont de planning een lagere
+  // omzet zonder dat iemand het ziet.
+  stopBijLeesfout(eigen, opdrachten)
 
-    const onsId = new Set(((eigen ?? []) as { id: string }[]).map((b) => b.id))
-    type Rij = {
-      factureert_id: string; ontvangt_id: string
-      totaal_cents: number; vergoeding_cents: number; afgerond_op: string
+  const onsId = new Set(((eigen.data ?? []) as { id: string }[]).map((b) => b.id))
+  type Rij = {
+    factureert_id: string; ontvangt_id: string
+    totaal_cents: number; vergoeding_cents: number; afgerond_op: string
+  }
+
+  for (const o of (opdrachten.data ?? []) as Rij[]) {
+    const maand = boekMaand(o.afgerond_op)
+    if (!maand || !maand.startsWith(`${jaar}-`)) continue
+    const mi = Number(maand.slice(5, 7)) - 1
+    if (mi < 0 || mi > 11) continue
+
+    if (onsId.has(o.factureert_id)) {
+      omzet[mi] += o.totaal_cents / 100
+      kosten[mi] += o.vergoeding_cents / 100
     }
-
-    for (const o of (opdrachten ?? []) as Rij[]) {
-      const maand = boekMaand(o.afgerond_op)
-      if (!maand || !maand.startsWith(`${jaar}-`)) continue
-      const mi = Number(maand.slice(5, 7)) - 1
-      if (mi < 0 || mi > 11) continue
-
-      if (onsId.has(o.factureert_id)) {
-        omzet[mi] += o.totaal_cents / 100
-        kosten[mi] += o.vergoeding_cents / 100
-      }
-      if (onsId.has(o.ontvangt_id)) {
-        omzet[mi] += o.vergoeding_cents / 100
-      }
+    if (onsId.has(o.ontvangt_id)) {
+      omzet[mi] += o.vergoeding_cents / 100
     }
-  } catch {
-    // Tabellen nog niet gemigreerd → geen bijdrage, en zeker geen stukke
-    // financiënpagina.
-    return { omzet: leeg(), kosten: leeg() }
   }
   return { omzet, kosten }
 }

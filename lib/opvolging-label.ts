@@ -123,5 +123,5 @@ export function standaardTaakDag(l: OpvolgLabel | null | undefined, vandaag: str
   return l.datum
 }
 
-/** Is de ref van een teamtaak geldig ("contracten:<uuid>")? */
-export const REF = /^[a-z]{3,20}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** Is de ref van een teamtaak geldig ("contracten:<uuid>", en voor de maandelijkse klantcall met de maand erachter)? */
+export const REF = /^[a-z]{3,20}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(:\d{4}-\d{2})?$/i

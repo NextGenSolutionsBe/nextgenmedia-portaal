@@ -546,7 +546,7 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
             {verzonden.map((v) => (
               <li key={`${v.email}-${v.op}`} className="py-1.5 flex items-center gap-2 flex-wrap">
                 <span className="flex-1 min-w-0 truncate">{v.naam ? <><span className="font-medium">{v.naam}</span> <span className="text-gray-500">· {v.email}</span></> : v.email}</span>
-                <span className="text-xs text-gray-500">{new Date(v.op).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short' })}</span>
+                <span className="text-xs text-gray-500">{new Date(v.op).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })}</span>
                 {v.bevestiging === 'bevestigd' && v.bevestigd_op
                   ? <span className="text-[11px] rounded-full bg-green-50 text-green-800 border border-green-200 px-2 inline-flex items-center gap-1" title="Bevestigd door de ontvanger"><CheckCircle2 className="h-3 w-3" />Bevestigd op {new Date(v.bevestigd_op).toLocaleDateString('nl-BE', { timeZone: 'Europe/Brussels', day: 'numeric', month: 'short' })}</span>
                   : v.bevestiging === 'gewijzigd'

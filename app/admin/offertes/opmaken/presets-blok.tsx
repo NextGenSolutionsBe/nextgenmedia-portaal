@@ -5,6 +5,7 @@ import { Check, Plus } from 'lucide-react'
 import type { OfferteInhoud } from '@/lib/offerte-fiche'
 import { brandingInOfferte, brandingUitInhoud, heeftPreset, presetInOfferte, presetUitOfferte, upgradeVoorstel, type VorigeBranding } from '@/lib/offerte-presets'
 import { brandingInVolgorde, doorlooptijdTekst, eur, presetPrijsTekst, schemaTekst, type PresetFiche, type PresetInstellingen } from '@/lib/werking/presets'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 /**
  * Presets in de offerte-editor van NextGenMedia (werking versie 3, fase 6a):
@@ -43,11 +44,13 @@ export function PresetKnoppen({ fiche, presets, inhoud, zet }: { fiche: PresetFi
 export function BrandingKeuze({ presets, inhoud, zet, klantId }: { presets: PresetInstellingen; inhoud: OfferteInhoud; zet: (f: (i: OfferteInhoud) => OfferteInhoud) => void; klantId: string | null }) {
   const B = presets.branding
   const [vorige, setVorige] = useState<VorigeBranding | null>(null)
+  const vraag = useLaatsteVraag()
   useEffect(() => {
+    const geldt = vraag()
     setVorige(null)
     if (!klantId) return
-    fetch(`/api/admin/offertes/branding?client=${klantId}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => setVorige(j?.vorige ?? null)).catch(() => null)
-  }, [klantId])
+    fetch(`/api/admin/offertes/branding?client=${klantId}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => { if (geldt()) setVorige(j?.vorige ?? null) }).catch(() => null)
+  }, [klantId, vraag])
   const gekozen = brandingUitInhoud(inhoud)
   const vandaag = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
   const pakket = gekozen ? B.pakketten.find((p) => p.key === gekozen.key) ?? null : null

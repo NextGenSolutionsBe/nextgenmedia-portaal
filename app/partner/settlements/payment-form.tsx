@@ -5,13 +5,14 @@ import { useRouter } from 'next/navigation'
 import { Loader2, X, Plus, Check } from 'lucide-react'
 import { readJson, fileTooBig, MAX_UPLOAD_MB } from '@/lib/upload'
 import { leesGetal } from '@/lib/getal'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export function PartnerPaymentForm() {
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const today = new Date().toISOString().slice(0, 10)
+  const today = dagBrussel(new Date())
   const [form, setForm] = useState({ direction: 'partner_pays_us', amount: '', paid_on: today, note: '' })
   const [proof, setProof] = useState<File | null>(null)
 

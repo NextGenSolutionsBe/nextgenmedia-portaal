@@ -238,7 +238,7 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
     try {
       const { offerte } = offerteId && !verstuurd
         ? await api<{ offerte: Rij }>(`/api/admin/offertes/${offerteId}/opmaken`, { method: 'PATCH', body: JSON.stringify(body()) })
-        : await api<{ offerte: Rij }>('/api/admin/offertes/opmaken', { method: 'POST', body: JSON.stringify(offerteId && verstuurd ? { ...body(), inhoud: { ...inhoud, algemeen: { ...inhoud.algemeen, offertenummer: '' } } } : body()) })
+        : await api<{ offerte: Rij }>('/api/admin/offertes/opmaken', { method: 'POST', body: JSON.stringify(offerteId && verstuurd ? { ...body(), kopie_van: offerteId, inhoud: { ...inhoud, algemeen: { ...inhoud.algemeen, offertenummer: '' } } } : body()) })
       if (versturen) setMail(offerte)
       else { toast.success(`Offerte ${offerte.offertenummer ?? ''} bewaard als concept.`); router.push(`/admin/offertes?offerte=${offerte.id}`) }
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }

@@ -1,15 +1,16 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { AlertTriangle, Download, FileSpreadsheet, Loader2 } from 'lucide-react'
 import { Modal } from '@/app/admin/materiaal/dialogen'
 import { NaarBody } from '@/components/admin/naar-body'
 import { BEL_KOLOMMEN, leadsUitTabel, leesCsv, leesUitkomst, voorbeeldBestand, type BelUitkomst, type KolomKeuze, type NieuweLead } from '@/lib/bellijsten/model'
+import { nieuweSleutel } from '@/lib/deelstappen'
 import { post, focusRing, type Lijst } from './gedeeld'
 import { cn } from '@/lib/utils'
 
-type Controle = { dubbels: { i: number; teksten: string[]; refs: string[] }[]; tellers: Record<string, number> }
+type Controle = { dubbels: { i: number; teksten: string[]; refs: string[] }[]; tellers: Record<string, number>; sleutel: string }
 type Stap = 'kies' | 'kolommen' | 'controle' | 'bezig'
 
 const PER_KEER = 1000
@@ -37,6 +38,10 @@ export function ImportVenster({ lijst, onSluit, onKlaar }: { lijst: Lijst; onSlu
   /** Per rij met een mogelijke duplicaat: nagekeken als geen of wel duplicaat (niets = importeren met het driehoekje). */
   const [beslist, setBeslist] = useState<Map<number, 'geen' | 'wel'>>(new Map())
   const [voortgang, setVoortgang] = useState(0)
+  /** Een poging ging mis: er kunnen al leads in de lijst staan, dus bij het sluiten ververst ze. */
+  const [halverwege, setHalverwege] = useState(false)
+  /** Zelfde bestand en zelfde kolommen = dezelfde sleutels, ook na Terug en opnieuw controleren: wat al in de lijst staat, komt er niet nog eens bij. */
+  const poging = useRef<{ tabel: string[][]; keuze: string; sleutel: string } | null>(null)
 
   const uitkomst = useMemo(() => (tabel.length ? leadsUitTabel(tabel, keuze) : null), [tabel, keuze])
   const metNaam = keuze.includes('naam')
@@ -78,19 +83,23 @@ export function ImportVenster({ lijst, onSluit, onKlaar }: { lijst: Lijst; onSlu
     setLeest(true)
     try {
       const leads = uitkomst.leads.map((l) => ({ naam: l.naam, website: l.website, telefoon: l.telefoon, email: l.email, btw_nummer: l.btw_nummer }))
-      const r = await post<Controle>({ actie: 'controle', lijst_id: lijst.id, leads })
-      setControle(r); setBeslist(new Map()); setStap('controle')
+      const r = await post<Omit<Controle, 'sleutel'>>({ actie: 'controle', lijst_id: lijst.id, leads })
+      const kolommen = keuze.join('|')
+      if (poging.current?.tabel !== tabel || poging.current.keuze !== kolommen) poging.current = { tabel, keuze: kolommen, sleutel: nieuweSleutel() }
+      setControle({ ...r, sleutel: poging.current.sleutel }); setBeslist(new Map()); setStap('controle')
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Controleren lukte niet.') }
     setLeest(false)
   }
 
   const importeer = async () => {
-    if (!uitkomst) return
-    const refs = new Map((controle?.dubbels ?? []).map((d) => [d.i, d.refs]))
+    if (!uitkomst || !controle) return
+    const refs = new Map(controle.dubbels.map((d) => [d.i, d.refs]))
     const mee: NieuweLead[] = uitkomst.leads.flatMap((l, i) => {
       const b = beslist.get(i)
       if (b === 'wel') return []
-      return [b === 'geen' && refs.get(i)?.length ? { ...l, geen_dubbel: refs.get(i) } : l]
+      // Een vaste sleutel per rij: ging het mis en klik je nog eens, dan komt enkel bij wat er nog niet stond.
+      const rij = { ...l, sleutel: `${controle.sleutel}:${i}` }
+      return [b === 'geen' && refs.get(i)?.length ? { ...rij, geen_dubbel: refs.get(i) } : rij]
     })
     if (!mee.length) { toast.message('Niets om te importeren.'); return }
     setStap('bezig'); setVoortgang(0)
@@ -105,8 +114,9 @@ export function ImportVenster({ lijst, onSluit, onKlaar }: { lijst: Lijst; onSlu
       toast.success(`${toegevoegd} ${toegevoegd === 1 ? 'bedrijf' : 'bedrijven'} toegevoegd aan "${lijst.naam}".${aantalWel ? ` ${aantalWel} ${aantalWel === 1 ? 'duplicaat' : 'duplicaten'} niet geïmporteerd.` : ''}${aanKaart ? ` ${aanKaart} ${aanKaart === 1 ? 'afspraak hangt' : 'afspraken hangen'} aan een kaart in de Pipeline.` : ''}`)
       onKlaar()
     } catch (e) {
-      toast.error(`${toegevoegd ? `${toegevoegd} toegevoegd, daarna ging het mis: ` : ''}${e instanceof Error ? e.message : 'Importeren lukte niet.'}`)
-      if (toegevoegd) onKlaar(); else setStap('controle')
+      // Het venster blijft open: enkel van hieruit heeft elke rij bij de volgende klik nog dezelfde sleutel.
+      toast.error(`${toegevoegd ? `${toegevoegd} toegevoegd, daarna ging het mis: ` : ''}${e instanceof Error ? e.message : 'Importeren lukte niet.'}`, { description: 'Importeer nog eens: enkel wat ontbreekt, komt erbij.' })
+      setHalverwege(true); setStap('controle')
     }
   }
 
@@ -123,7 +133,7 @@ export function ImportVenster({ lijst, onSluit, onKlaar }: { lijst: Lijst; onSlu
 
   return (
     <NaarBody>
-      <Modal breed titel={`Leads importeren in "${lijst.naam}"`} sub={bestand ?? 'Een csv- of Excel-bestand (.xlsx of .xls), één bedrijf per rij'} onSluit={stap === 'bezig' ? () => undefined : onSluit}
+      <Modal breed titel={`Leads importeren in "${lijst.naam}"`} sub={bestand ?? 'Een csv- of Excel-bestand (.xlsx of .xls), één bedrijf per rij'} onSluit={stap === 'bezig' ? () => undefined : halverwege ? onKlaar : onSluit}
         voet={
           stap === 'kolommen' ? <>
             <button type="button" onClick={() => setStap('kies')} className="btn-secondary">Ander bestand</button>

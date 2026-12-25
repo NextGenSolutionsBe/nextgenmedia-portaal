@@ -107,15 +107,18 @@ test('subaccounts van een verwijderde klant: weg, behalve wie nog ergens hoort',
     kantoor_leden: [{ id: 4, auth_user_id: 'partner' }],
     personeel: [{ id: 5, auth_user_id: 'student' }],
   }, [], ['kapot'])
-  assert.equal(await ruimLoginsOp(admin, ['a', 'a', null, 'baas', 'team', 'elders', 'eigenaar', 'partner', 'student', 'kapot', 'b']), 2)
+  const bleef: string[] = []
+  assert.equal(await ruimLoginsOp(admin, ['a', 'a', null, 'baas', 'team', 'elders', 'eigenaar', 'partner', 'student', 'kapot', 'b'], bleef), 2)
   assert.deepEqual(weg, ['a', 'b'])
+  // Enkel wat weg moest en bleef staan komt in de melding, niet wie nog ergens hoort.
+  assert.deepEqual(bleef, ['kapot'])
 })
 
 test('lukt een controle niet, dan blijft de login staan', async () => {
   for (const t of ['user_roles', 'staff_members', 'client_users', 'clients', 'kantoor_leden', 'personeel']) {
-    const { admin, weg } = nepAdmin({}, [t])
-    assert.equal(await ruimLoginsOp(admin, ['a']), 0, t)
-    assert.deepEqual(weg, [])
+    const { admin, weg } = nepAdmin({}, [t]), bleef: string[] = []
+    assert.equal(await ruimLoginsOp(admin, ['a'], bleef), 0, t)
+    assert.deepEqual([weg, bleef], [[], ['a']])
   }
 })
 

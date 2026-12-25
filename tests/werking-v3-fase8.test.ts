@@ -28,6 +28,9 @@ test('gunsten tellen per kwartaal', () => {
   assert.equal(kwartaalVan('2027-01-02'), '2027-Q1')
   const g = [{ id: '1', wat: 'Extra reel', normaal_bedrag: 300, op: '2026-10-05T10:00:00Z', door: null }, { id: '2', wat: 'Logo', normaal_bedrag: null, op: '2026-07-01T10:00:00Z', door: null }]
   assert.equal(gunstenDitKwartaal(g, '2026-11-28').length, 1)
+  // Net na middernacht op 1 januari hoort bij het nieuwe kwartaal, ook al is het in UTC nog december.
+  const nacht = [{ id: '3', wat: 'Reel', normaal_bedrag: null, op: '2026-12-31T23:30:00Z', door: null }]
+  assert.deepEqual([gunstenDitKwartaal(nacht, '2027-01-01').length, gunstenDitKwartaal(nacht, '2026-12-31').length], [1, 0])
 })
 
 test('een gunst nakijken', () => {

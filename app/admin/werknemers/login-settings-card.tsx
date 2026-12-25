@@ -22,7 +22,7 @@ type Actie = { soort: 'uitschakelen' | 'resetten' | 'koppelen'; a: Account }
 
 const API = '/api/admin/login-settings/2fa'
 const naamVan = (a: Account) => a.name || a.email || 'dit account'
-const tot = (s: string) => new Date(s).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+const tot = (s: string) => new Date(s).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })
 
 async function post<T>(body: Record<string, unknown>): Promise<T> {
   const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })

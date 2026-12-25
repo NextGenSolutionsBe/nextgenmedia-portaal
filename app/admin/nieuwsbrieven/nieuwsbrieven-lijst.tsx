@@ -9,7 +9,7 @@ import { CATEGORIEEN, categorieLabel, type Nieuwsbrief } from '@/lib/nieuwsbriev
 import { youtubeThumb } from '@/lib/youtube'
 
 type Rij = Nieuwsbrief & { cover_url: string | null; leestijd: number }
-const datum = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' }) : '')
+const datum = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' }) : '')
 
 export function NieuwsbrievenLijst({ magMaken }: { magMaken: boolean }) {
   const router = useRouter()

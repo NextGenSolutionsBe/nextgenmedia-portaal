@@ -173,6 +173,14 @@ export function canAccessContract(
 }
 
 /**
+ * Een offerte aanvaarden verbindt het bedrijf, net als een contract tekenen: een subaccount van die klant heeft er hetzelfde
+ * recht voor nodig (contracts.sign). Wie de link uit de mail opent zonder login, of bij een andere klant hoort: zoals altijd.
+ */
+export function magOfferteAanvaarden(session: PortalSession | null, offerte: { client_id?: string | null }): boolean {
+  return !session || !offerte.client_id || offerte.client_id !== session.clientId || canAccessContract(session, offerte, 'sign')
+}
+
+/**
  * Eén audit-helper voor alle portaalacties — consistente actor-identiteit.
  * Vervangt de losse logAudit-blokken in de portal-routes.
  */

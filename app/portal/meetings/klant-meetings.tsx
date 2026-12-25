@@ -7,6 +7,7 @@ import { datumLang, uur, isEmail } from '@/lib/meetings/model'
 import { Tijdkiezer, type Dag } from '@/app/boeken/tijdkiezer'
 import { TeamFotoKaart, GeenVoorkeur } from '@/components/portal/team-foto-kaart'
 import { teamGroepen } from '@/lib/meetings/klantboeking'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 /**
  * Klantapp — Meeting boeken en Mijn meetings. Eerst met wie (Bram, Marco,
@@ -52,16 +53,19 @@ function Wanneer({ m }: { m: { startsAt: string; endsAt: string } }) {
 function MomentKiezer({ verplaats, huidig, gekozen, onKies, teamlid }: { verplaats?: string; huidig?: string; gekozen: string | null; onKies: (s: string) => void; teamlid?: string }) {
   const [dagen, setDagen] = useState<Dag[] | null>(null)
   const [fout, setFout] = useState<string | null>(null)
+  const vraag = useLaatsteVraag()
   const laad = useCallback(async () => {
+    const geldt = vraag()
     setDagen(null); setFout(null)
     try {
       const qs = verplaats ? `?verplaats=${verplaats}` : teamlid ? `?teamlid=${teamlid}` : ''
       const j = await api<{ dagen: Dag[] }>(`/api/portal/meetings/beschikbaarheid${qs}`)
+      if (!geldt()) return
       // Bij verplaatsen is het huidige moment geen keuze.
       const t = huidig ? Date.parse(huidig) : NaN
       setDagen(j.dagen.map((d) => ({ ...d, slots: d.slots.filter((x) => Date.parse(x.start) !== t) })).filter((d) => d.slots.length))
-    } catch (e) { setFout(e instanceof Error ? e.message : 'Boeken is tijdelijk niet mogelijk.') }
-  }, [verplaats, huidig, teamlid])
+    } catch (e) { if (geldt()) setFout(e instanceof Error ? e.message : 'Boeken is tijdelijk niet mogelijk.') }
+  }, [verplaats, huidig, teamlid, vraag])
   useEffect(() => { laad() }, [laad])
   if (fout) return (
     <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 space-y-2" role="alert">

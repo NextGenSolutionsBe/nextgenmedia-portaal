@@ -11,6 +11,7 @@ import { validateBtw } from '@/lib/btw'
 import { clickupConfigured, deleteList } from '@/lib/clickup'
 import { dienstContract, plusMaanden, schrijfVeerkrachtig } from '@/lib/klanten/dienst-contracten'
 import { ruimLoginsOp } from '@/lib/klanten/logins-opruimen'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -175,8 +176,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       // Kunnen we de bestaande contracten niet lezen, dan niets aanmaken (anders dubbels).
       if (scErr) throw new Error(scErr.message)
       type ScRow = { id: string; service_slug: string; model: string | null; start_date: string | null; end_date: string | null; config: Record<string, unknown> | null }
-      const today = new Date()
-      const defaultMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`
+      const defaultMonth = dagBrussel(new Date()).slice(0, 7)
 
       for (const slug of newServices) {
         const rows = ((scRows ?? []) as ScRow[]).filter((r) => r.service_slug === slug)
@@ -334,7 +334,10 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
 
     // 5. De logins (hoofdaccount en subaccounts), best effort: enkel wat nergens anders voor dient. Hing er een login van
     //    iemand van het team of van een andere klant aan, dan blijft die staan.
-    await ruimLoginsOp(admin, [client.owner_user_id, ...(subs ?? []).map((x) => x.auth_user_id as string | null)])
+    const bleef: string[] = []
+    await ruimLoginsOp(admin, [client.owner_user_id, ...(subs ?? []).map((x) => x.auth_user_id as string | null)], bleef)
+    // Geen toegang meer, maar het e-mailadres blijft bezet en geen enkel scherm toont die login nog.
+    const waarschuwing = bleef.length ? `${client.company_name} is verwijderd, maar ${bleef.length === 1 ? 'een login bleef' : `${bleef.length} logins bleven`} staan. ${bleef.length === 1 ? 'Dat e-mailadres blijft' : 'Die e-mailadressen blijven'} bezet voor een nieuwe klant tot je de login verwijdert in Supabase (Authentication → Users).` : undefined
 
     // GDPR: record the erasure (no personal data beyond the company name)
     const meta = requestMeta(req)
@@ -342,11 +345,11 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       action: 'client.delete',
       entityType: 'client',
       entityId: id,
-      summary: `Klant "${client.company_name}" en alle gekoppelde gegevens definitief verwijderd`,
+      summary: `Klant "${client.company_name}" en alle gekoppelde gegevens definitief verwijderd${bleef.length ? ` (${bleef.length === 1 ? 'een login bleef' : `${bleef.length} logins bleven`} staan)` : ''}`,
       actorUserId: user.id,
       actorEmail: user.email ?? null,
       actorRole: 'admin',
-      metadata: { company_name: client.company_name },
+      metadata: { company_name: client.company_name, ...(bleef.length ? { logins_blijven: bleef } : {}) },
       ip: meta.ip,
       userAgent: meta.userAgent,
     })
@@ -358,7 +361,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       revalidatePath('/admin')
     } catch { }
 
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, waarschuwing })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

@@ -80,3 +80,29 @@ for (const [tabel, rij] of [
   kaartBleef(tabel)
   assert.ok(t[tabel].some((r) => r.id === 'eigen-1'))
 })
+
+test('zijn de taken van de offerte niet te lezen, dan verdwijnt er nog niets', async () => {
+  t.opdracht_taken[0].afgerond_op = null
+  stuk = 'opdracht_taken'
+  await assert.rejects(verwijder)
+  assert.deepEqual([t.offertes.length, t.opdrachten.length, t.opdracht_taken.length], [1, 1, 1])
+})
+
+test('laat de open taak "contract opmaken" zich niet afvinken, dan verdwijnt er nog niets; een tweede keer gaat alles mee', async () => {
+  Object.assign(t.opdracht_taken[0], { id: '00000000-0000-4000-8000-000000000001', afgerond_op: null })
+  let vast = true
+  admin = nepDatabank(t, { fout: (tabel, soort) => (vast && tabel === 'opdracht_taken' && soort === 'update' ? 'databank bezet' : null) })
+  await assert.rejects(verwijder, /afgevinkt/)
+  assert.deepEqual([t.offertes.length, t.opdrachten.length, t.opdracht_taken.length], [1, 1, 1])
+  vast = false
+  await verwijder()
+  assert.deepEqual([t.offertes.length, t.opdrachten.length, t.opdracht_taken.length], [0, 0, 0])
+})
+
+test('komt die taak er net nog open bij (de klant aanvaardde in diezelfde seconde), dan blijft de kaart met die taak', async () => {
+  const van = admin.from.bind(admin)
+  admin.from = (x: string) => { const q = van(x); const weg = q.delete; q.delete = () => { if (x === 'offertes') t.opdracht_taken[0].afgerond_op = null; return weg() }; return q }
+  await verwijder()
+  kaartBleef('open taak')
+  assert.equal(t.opdracht_taken.length, 1)
+})

@@ -14,8 +14,8 @@ import {
 import { ExportKnop } from '@/components/admin/export-knop'
 import { kantoorWerkmap } from '@/lib/excel/rapporten/kantoor'
 
-/** Zoals de server ze stuurt: gefilterd per bedrijf, plus het afgeleide verwijderrecht. */
-type Opdracht = ZichtbareOpdracht & { mag_verwijderen?: boolean }
+/** Zoals de server ze stuurt: gefilterd per bedrijf, plus wie mag verwijderen en wie afrondt. */
+type Opdracht = ZichtbareOpdracht & { mag_verwijderen?: boolean; enkel_wij_ronden_af?: boolean }
 
 /**
  * Het Kantoor: waar onze bedrijven en partners elkaar werk doorgeven.
@@ -278,8 +278,8 @@ function Rij({ o, onStatus, onBewerk, onVerwijder }: {
 
         <div className="flex items-center gap-1 shrink-0 self-start">
           <select className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white"
-            value={o.status} onChange={(e) => onStatus(o, e.target.value)} aria-label="Status">
-            {STATUSSEN.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+            value={o.status} onChange={(e) => onStatus(o, e.target.value)} aria-label="Status" disabled={o.enkel_wij_ronden_af && o.status === 'afgerond'}>
+            {STATUSSEN.filter((s) => !o.enkel_wij_ronden_af || s.key !== 'afgerond' || o.status === 'afgerond').map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
           </select>
           <button onClick={() => onBewerk(o)} title="Bewerken" aria-label="Bewerken"
             className="h-7 w-7 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700">
@@ -305,7 +305,9 @@ function Rij({ o, onStatus, onBewerk, onVerwijder }: {
 function BewerkDialoog({ o, onClose, onOpgeslagen }: {
   o: Opdracht; onClose: () => void; onOpgeslagen: () => void
 }) {
-  const ikFactureer = !o.ik_ontvang
+  // De bedragen: wie factureert, en niet meer zodra wij de opdracht afrondden.
+  const vast = !!o.enkel_wij_ronden_af && o.status === 'afgerond'
+  const ikFactureer = !o.ik_ontvang && !vast
   const [titel, setTitel] = useState(o.titel)
   const [klant, setKlant] = useState(o.klant_naam ?? '')
   const [omschrijving, setOmschrijving] = useState(o.omschrijving ?? '')
@@ -395,7 +397,7 @@ function BewerkDialoog({ o, onClose, onOpgeslagen }: {
           </>
         ) : (
           <p className="text-[11px] text-gray-500 rounded-lg bg-gray-50 border border-gray-200 px-3 py-2">
-            Bedragen en zichtbaarheid past enkel {o.tegenpartij_naam} aan — dat bedrijf factureert de klant.
+            {vast ? 'Deze opdracht is afgerond, de bedragen liggen vast.' : `Bedragen en zichtbaarheid past enkel ${o.tegenpartij_naam} aan, dat bedrijf factureert de klant.`}
           </p>
         )}
 

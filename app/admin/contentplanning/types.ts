@@ -36,8 +36,8 @@ export type CpData = {
   meetingsExtra?: { sleutel: string; maand: string; status: MeetingPlan['status'] }[]
   /** Klanten met de dienst social media (de rijen van het bord). */
   socialKlanten: string[]
-  /** Werkwijze 1: per klant de maanden (YYYY-MM) waarvoor al content gepland staat. */
-  contentMaanden?: Record<string, string[]>
+  /** Werkwijze 1: per klant de maanden (YYYY-MM) waarvoor al content gepland staat. Null = niet te lezen. */
+  contentMaanden?: Record<string, string[]> | null
   /** Kwartaalcyclus (nieuwe werking fase 7): per maand van de periode wat er per klant te doen is. */
   kwartaal?: { maand: string; rijen: KwartaalRij[] }[]
   /** Klanten met een start van de kwartaalcyclus: die staan niet meer in de maandelijkse shootlijst. */

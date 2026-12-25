@@ -20,6 +20,7 @@ import { dubbelsVoorNieuw, type DubbelKandidaat } from '@/lib/facturatie/dubbels
 import { DubbelMelding } from './dubbel'
 import { KlantAanpassen, KlantFormulier, type KlantVelden } from './klant-gegevens'
 import { ArtikelVenster } from './artikel-venster'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 /**
  * Een facturatie-item toevoegen of aanpassen, in vier duidelijke stappen:
@@ -159,15 +160,17 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [invoiceId, recurringMaand?.momentId, poging])
 
+  const vraagKlant = useLaatsteVraag()
   const kiesKlant = useCallback(async (id: string) => {
+    const geldt = vraagKlant()
     try {
-      const r = await fetch(`/api/admin/invoices/klant?id=${id}`, { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error)
+      const r = await fetch(`/api/admin/invoices/klant?id=${id}`, { cache: 'no-store' }); const j = await r.json(); if (!geldt()) return; if (!r.ok) throw new Error(j.error)
       setKlant(j.klant)
       // Een contract van een andere klant past niet meer.
       setBasis((b) => (b.contract_id && !contracten.some((c) => c.id === b.contract_id && (!c.client_id || c.client_id === id)) ? { ...b, contract_id: '' } : b))
       toast.success(`${j.klant.naam} geselecteerd.`)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Klant laden mislukt') }
-  }, [contracten])
+    } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Klant laden mislukt') }
+  }, [contracten, vraagKlant])
 
   /** Een nieuwe maandelijkse reeks: geen eigen prestatieperiode of bijlage, die horen bij de factuur van een maand. */
   const nieuweReeks = basis.type === 'terugkerend' && !bewerken && !recurringMaand
@@ -336,7 +339,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
           ) : (
             <div className="bg-white rounded-2xl border border-gray-200 p-4 sm:p-6 space-y-5">
               {vertrokken && <div className="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-900">Deze factuur is al verstuurd{vertrokken.nummer && ` als ${vertrokken.nummer}`}. Vergeet niet dezelfde wijziging in de boekhouding door te voeren.</div>}
-              {stap === 0 && <StapKlant klant={klant} klanten={klanten} onKies={kiesKlant} onKlant={(k) => { setKlant(k); setKlanten((l) => (l.some((x) => x.id === k.id) ? l.map((x) => (x.id === k.id ? { id: k.id, naam: k.naam, btw: k.btw } : x)) : [...l, { id: k.id, naam: k.naam, btw: k.btw }].sort((a, b) => a.naam.localeCompare(b.naam, 'nl')))) }} vastgezet={!!recurringMaand} />}
+              {stap === 0 && <StapKlant klant={klant} klanten={klanten} onKies={kiesKlant} onKlant={(k) => { vraagKlant(); setKlant(k); setKlanten((l) => (l.some((x) => x.id === k.id) ? l.map((x) => (x.id === k.id ? { id: k.id, naam: k.naam, btw: k.btw } : x)) : [...l, { id: k.id, naam: k.naam, btw: k.btw }].sort((a, b) => a.naam.localeCompare(b.naam, 'nl')))) }} vastgezet={!!recurringMaand} />}
               {stap === 1 && <StapBasis basis={basis} setBasis={setBasis} contracten={contracten.filter((c) => !klant || !c.client_id || c.client_id === klant.id)} nieuw={!bewerken && !recurringMaand} />}
               {stap === 2 && <StapArtikelen regels={regels} setRegels={setRegels} btw={btw} inst={inst} artikelen={artikelen} setArtikelen={setArtikelen} kosten={kosten} setKosten={setKosten} datum={basis.datum}
                 kostVerplicht={!bewerken && !maandKost} maandKost={maandKost} geenKost={geenKost} setGeenKost={setGeenKost} reeks={nieuweReeks ? { maanden: reeksMaanden(basis.datum.slice(0, 7), basis.eind_maand || null).length, open: !basis.eind_maand } : null} />}
@@ -434,14 +437,16 @@ function NieuweKlant({ voorstel, onKlaar, onKiesBestaand, onAnnuleer }: { voorst
   const set = (k: keyof KlantVelden, w: string) => setV((p) => ({ ...p, [k]: w }))
   // Dubbele klant? Meteen nakijken zodra er een btw-nummer staat.
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const vraag = useLaatsteVraag()
   useEffect(() => {
     if (timer.current) clearTimeout(timer.current)
+    const geldt = vraag()
     const btw = v.btw.replace(/[^0-9A-Za-z]/g, '')
     if (btw.length < 8) { setBestaand(null); return }
     timer.current = setTimeout(async () => {
-      try { const r = await fetch(`/api/admin/invoices/klant?btw=${encodeURIComponent(v.btw)}`); const j = await r.json(); setBestaand(j.bestaand ?? null) } catch { /* */ }
+      try { const r = await fetch(`/api/admin/invoices/klant?btw=${encodeURIComponent(v.btw)}`); const j = await r.json(); if (geldt()) setBestaand(j.bestaand ?? null) } catch { /* */ }
     }, 350)
-  }, [v.btw])
+  }, [v.btw, vraag])
   const opslaan = async () => {
     if (!v.naam.trim()) { toast.error('De naam of bedrijfsnaam is verplicht.'); return }
     if (!v.btw.trim()) { toast.error('Het btw-nummer is verplicht.'); return }

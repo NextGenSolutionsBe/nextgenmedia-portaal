@@ -94,6 +94,26 @@ test('tijdens het opslaan en het opnieuw laden staat het formulier op slot, daar
   assert.deepEqual([opSlot, s.waarde('Referentie'), meldingen.at(-1)], [false, 'REF-8', 'Factuur opgeslagen.'])
 })
 
+test('wie snel van klant wisselt in de wizard, krijgt nooit de vorige klant op de factuur', async () => {
+  const gewoon = server.antwoord
+  let laatLos: (v?: unknown) => void = niets
+  const traag = new Promise((r) => { laatLos = r })
+  server.antwoord = async (v) => {
+    if (v.url.endsWith('/keuzes')) return { ...(await gewoon(v) as object), klanten: [{ id: 'k1', naam: klant.naam, btw: null }, { id: 'k2', naam: 'Tweede BV', btw: null }] }
+    if (v.url.includes('/klant?id=k1')) await traag
+    return v.url.includes('/klant?id=k2') ? { klant: { ...klant, id: 'k2', naam: 'Tweede BV' } } : gewoon(v)
+  }
+  try {
+    const w = await wizard({ standaardDatum: '2027-01-31' })
+    await w.klik(klant.naam)
+    await w.klik('Tweede BV')
+    laatLos(); await w.rust()
+    assert.deepEqual(meldingen, ['Tweede BV geselecteerd.'])
+    assert.match(w.tekst(), /Tweede BVGeen btw-nummer|Tweede BVBtw/)
+    assert.ok(!w.tekst().includes(klant.naam))
+  } finally { server.antwoord = gewoon }
+})
+
 test('een interne kost erbij in Kosten en winst: wat je typte en nog niet bewaarde, blijft staan', async () => {
   const s = await editor()
   await s.typ('Interne notitie', 'Vraag de bestelbon')

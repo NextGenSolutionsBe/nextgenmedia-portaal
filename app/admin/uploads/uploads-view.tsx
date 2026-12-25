@@ -32,7 +32,7 @@ export type AdminUpload = {
 }
 
 const datum = (s: string) =>
-  new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })
+  new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' })
 
 type Voortgang = { klaar: number; totaal: number; bytes: number; fase: string }
 type Doel = { schrijf: (d: Uint8Array) => Promise<void>; sluit: (afgebroken: boolean) => Promise<void> }

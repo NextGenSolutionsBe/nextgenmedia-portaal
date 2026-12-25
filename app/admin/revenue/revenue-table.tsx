@@ -35,7 +35,7 @@ const FREQ_SUFFIX: Record<string, string> = {
 
 function fmtMonth(s: string | null) {
   if (!s) return '—'
-  return new Date(s).toLocaleDateString('nl-BE', { month: 'long', year: 'numeric' })
+  return new Date(s).toLocaleDateString('nl-BE', { month: 'long', year: 'numeric', timeZone: 'Europe/Brussels' })
 }
 
 function entryYear(e: EntryRow): string {

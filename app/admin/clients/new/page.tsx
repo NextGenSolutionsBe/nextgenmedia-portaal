@@ -5,6 +5,7 @@ import { ChevronLeft, Loader2, X } from 'lucide-react'
 import Link from 'next/link'
 import { BtwOpzoeken } from '@/components/admin/btw-opzoeken'
 import { GEEN_BEDRAG, isGeenBedrag, leesGetal } from '@/lib/getal'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 const SERVICES = [
   { slug: 'social-media',           label: 'Social Media Management' },
@@ -27,10 +28,8 @@ const DURATION_PRESETS = [1, 3, 6, 12, 18, 24, 36]
 
 type ServiceCfg = { start_month: string; contract_months: number }
 
-const now = new Date()
-const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-
 export default function NewClientPage() {
+  const thisMonth = dagBrussel(new Date()).slice(0, 7)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 

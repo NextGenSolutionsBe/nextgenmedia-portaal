@@ -10,6 +10,7 @@ import { magIngeplandMarkeren, type KalenderRechten } from '@/lib/content/kalend
 import type { Status } from '@/lib/content/kalender-beheer'
 import { GoedkeuringOverzicht, type Goedkeuring } from '@/components/portal/goedkeuring-overzicht'
 import type { Lang } from '@/lib/i18n'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export function PortalCalendar({
   initialItems, clientId, rechten, goedkeuringen = [], lang = 'nl', openItem = null, stijl, magStijl = false, goedkeuring,
@@ -153,7 +154,7 @@ export function PortalCalendar({
     <GoedkeuringOverzicht goedkeuringen={wachtend} lang={lang} onOpen={(id) => setFocus((f) => ({ id, n: (f?.n ?? 0) + 1 }))} />
     {rechten.aanmaken && (
       <div className="flex justify-end">
-        <button type="button" onClick={() => setNieuwOp(new Date().toISOString().slice(0, 10))} className="btn-primary text-sm"><Plus className="h-4 w-4" />Nieuw item</button>
+        <button type="button" onClick={() => setNieuwOp(dagBrussel(new Date()))} className="btn-primary text-sm"><Plus className="h-4 w-4" />Nieuw item</button>
       </div>
     )}
     <ContentCalendar

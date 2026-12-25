@@ -202,6 +202,8 @@ export type NieuweLead = {
   naam: string; contactpersoon: string | null; functie: string | null; telefoon: string | null; email: string | null
   website: string | null; adres: string | null; gemeente: string | null; sector: string | null; btw_nummer: string | null
   notitie: string | null; extra: Record<string, string> | null
+  /** Vaste sleutel van deze rij bij het importeren: nog eens sturen na een fout voegt ze geen tweede keer toe. */
+  sleutel?: string
   /** Bij het importeren als "geen duplicaat" nagekeken. */
   geen_dubbel?: string[]
   /** Bij het importeren van een bestaande lijst: wat er al gebeurde. */
@@ -291,6 +293,7 @@ export function controleerLead(b: Record<string, unknown>): NieuweLead | null {
     adres: netjes(b.adres, 200), gemeente: netjes(b.gemeente, 120), sector: netjes(b.sector, 80),
     btw_nummer: btw ? (normalizeBtw(btw) || btw) : null, notitie: netjes(b.notitie, 2000),
     extra: extra && Object.keys(extra).length ? extra : null,
+    ...(typeof b.sleutel === 'string' && b.sleutel ? { sleutel: b.sleutel.slice(0, 80) } : {}),
     ...(Array.isArray(b.geen_dubbel) ? { geen_dubbel: b.geen_dubbel.filter(isDubbelRef).slice(0, 20) } : {}),
     ...(b.uitkomst !== undefined || b.gebeld_op || b.terugbellen_op || b.door ? {
       uitkomst: isBelUitkomst(b.uitkomst) ? b.uitkomst : null, status: netjes(b.status, 120),

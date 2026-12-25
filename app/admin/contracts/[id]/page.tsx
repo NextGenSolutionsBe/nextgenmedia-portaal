@@ -1,3 +1,5 @@
+import { dagBrussel } from '@/lib/personeel/tijd'
+
 export const dynamic = 'force-dynamic'
 
 import { notFound } from 'next/navigation'
@@ -131,7 +133,7 @@ export default async function ContractDetailPage({ params }: { params: { id: str
     ? (events as { event_type: string; created_at: string; meta?: Record<string, unknown> | null }[]).find((e) => e.event_type === 'cancelled' || e.event_type === 'niet_geaccepteerd') ?? null
     : null
   const stopReden = stopEvent && typeof stopEvent.meta?.reden === 'string' ? stopEvent.meta.reden : null
-  const linkVerlopen = !!c.expires_at && String(c.expires_at).slice(0, 10) < new Date().toISOString().slice(0, 10)
+  const linkVerlopen = !!c.expires_at && String(c.expires_at).slice(0, 10) < dagBrussel(new Date())
   const kanHerinneren = !!c.sent_at && ['verzonden', 'geopend', 'ingevuld'].includes(statusKey) && !linkVerlopen
   const signLink = `${baseUrl()}/sign/${c.access_token}`
   const meldingEvents = (events as { event_type: string; created_at: string; meta?: Record<string, unknown> | null }[])

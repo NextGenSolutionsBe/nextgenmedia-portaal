@@ -1,6 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
+import { rijOfFout } from '@/lib/leesfout'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { commissionCents } from '@/lib/sales/earnings'
 import { leesGetal } from '@/lib/getal'
@@ -40,13 +41,14 @@ export async function POST(req: NextRequest) {
       .eq('id', id).eq('sales_client_id', org.id).maybeSingle()
     if (!appt) return NextResponse.json({ error: 'Afspraak niet gevonden' }, { status: 404 })
 
-    // Wie krijgt de commissie? Het profiel van de setter die geboekt heeft.
+    // Wie krijgt de commissie? Het profiel van de setter die geboekt heeft. Lukt een lezing hieronder niet, dan leggen we
+    // niets vast: het percentage blijft voorgoed bij de afspraak staan.
     let setterProfileId = (appt as { setter_profile_id: string | null }).setter_profile_id ?? null
     if (!setterProfileId) {
       const authId = (appt as { setter_id: string | null }).setter_id
       if (authId) {
-        const { data: s } = await admin.from('sales_setters')
-          .select('id').eq('auth_user_id', authId).maybeSingle()
+        const s = rijOfFout(await admin.from('sales_setters')
+          .select('id').eq('auth_user_id', authId).maybeSingle())
         setterProfileId = (s as { id: string } | null)?.id ?? null
       }
     }
@@ -81,8 +83,8 @@ export async function POST(req: NextRequest) {
        */
       let pct = 7
       if (setterProfileId) {
-        const { data: s } = await admin.from('sales_setters')
-          .select('commission_pct, onbezoldigd').eq('id', setterProfileId).maybeSingle()
+        const s = rijOfFout(await admin.from('sales_setters')
+          .select('commission_pct, onbezoldigd').eq('id', setterProfileId).maybeSingle())
         const rij = s as { commission_pct?: number; onbezoldigd?: boolean } | null
         if (rij?.onbezoldigd) {
           pct = 0
@@ -104,7 +106,7 @@ export async function POST(req: NextRequest) {
 
     // Een uitkomst gewonnen/verloren betekent dat de afspraak gehouden werd.
     if (outcome !== 'open') {
-      const { data: huidig } = await admin.from('sales_appointments').select('aanwezigheid').eq('id', id).maybeSingle()
+      const huidig = rijOfFout(await admin.from('sales_appointments').select('aanwezigheid').eq('id', id).maybeSingle())
       if (!(huidig as { aanwezigheid?: string | null } | null)?.aanwezigheid) {
         patch.aanwezigheid = 'gehouden'; patch.aanwezigheid_op = new Date().toISOString(); patch.aanwezigheid_door = actor.id
       }

@@ -8,6 +8,7 @@ import { WeekKalender, WeekNavigatie, maandagVan, plusDagen, tint, type WkItem, 
 import { api, Chip, datumNl, dagLang, kortUur, vandaagBE, verwijderBeschikbaarheid, INP, LBL, type LinkItem } from '@/components/personeel/ui'
 import { WERKSTATUS, PRIORITEITEN, type BeschikbaarheidStatus, type Werkstatus } from '@/lib/personeel/model'
 import { bevestigingVan, binnenBeschikbaarheid, BEVESTIGING_INFO, TELT_ALS_BESCHIKBAAR } from '@/lib/personeel/planning'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 type Mw = { id: string; voornaam: string; achternaam: string | null; actief: boolean; kleur: string | null; type?: string | null }
 type Beschikbaar = { id: string; personeel_id: string; datum: string; start_tijd: string; eind_tijd: string; opmerking: string | null; status: BeschikbaarheidStatus }
@@ -45,10 +46,12 @@ export function PlanningTab({ personeelId }: { personeelId?: string }) {
   const [inboeken, setInboeken] = useState<Inboeking | null>(null)
   const [bewerk, setBewerk] = useState<Beschikbaar | null>(null)
 
+  const vraag = useLaatsteVraag()
   const laad = useCallback(async () => {
+    const geldt = vraag()
     const q = new URLSearchParams({ van: maandag, tot: plusDagen(maandag, 6), ...(personeelId ? { personeel_id: personeelId } : {}) })
-    try { setData(await api<Data>(`/api/admin/personeel/planning?${q}`)) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
-  }, [maandag, personeelId])
+    try { const j = await api<Data>(`/api/admin/personeel/planning?${q}`); if (geldt()) setData(j) } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+  }, [maandag, personeelId, vraag])
   useEffect(() => { laad() }, [laad])
 
   const actief = useMemo(() => (data?.medewerkers ?? []).filter((m) => m.actief && (!personeelId || m.id === personeelId)), [data, personeelId])

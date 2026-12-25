@@ -8,6 +8,7 @@ import { termijnOfStandaard } from '@/lib/invoices'
 import { INP } from '@/app/admin/instellingen/ui'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { FREQUENTIES, MOMENTEN, maakVoorstellen, ontbrekend, type Afspraken, type FactuurMoment, type Frequentie, type Voorstel } from '@/lib/facturatie/factuurvoorstellen'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 /**
  * Factuurvoorstellen vanuit een contract — eerst controleren, dan bevestigen.
@@ -197,7 +198,7 @@ export function FactuurVoorstellen({ contractId, waarde, onSluit, onBevestigd }:
                     </div>
                   ))}
                 </div>
-                <button type="button" onClick={() => { const dt = new Date().toISOString().slice(0, 10); setRijen((x) => [...(x ?? []), { id: `h${Date.now()}`, periode: dt.slice(0, 7), van: `${dt.slice(0, 7)}-01`, tot: dt, datum: dt, artikel: a.dienst, omschrijving: '', bedrag_excl: 0, btw_pct: a.btwPct ?? 21, bestaatAl: data.bestaand[dt.slice(0, 7)] ?? null, gekozen: true, forceer: !!data.bestaand[dt.slice(0, 7)], handmatig: true }]) }} className="btn-secondary text-xs"><Plus className="h-3.5 w-3.5" />Voorstel toevoegen</button>
+                <button type="button" onClick={() => { const dt = dagBrussel(new Date()); setRijen((x) => [...(x ?? []), { id: `h${Date.now()}`, periode: dt.slice(0, 7), van: `${dt.slice(0, 7)}-01`, tot: dt, datum: dt, artikel: a.dienst, omschrijving: '', bedrag_excl: 0, btw_pct: a.btwPct ?? 21, bestaatAl: data.bestaand[dt.slice(0, 7)] ?? null, gekozen: true, forceer: !!data.bestaand[dt.slice(0, 7)], handmatig: true }]) }} className="btn-secondary text-xs"><Plus className="h-3.5 w-3.5" />Voorstel toevoegen</button>
                 <div className="rounded-xl bg-gray-50 border border-gray-200 px-3 py-2 text-sm flex flex-wrap gap-x-5 gap-y-1">
                   <span>Geselecteerd: <b className="tabular-nums">{formatEuro(totaal)}</b> excl. ({gekozen.length})</span>
                   <span className="text-gray-600">Alle voorstellen: <span className="tabular-nums">{formatEuro(alleTotaal)}</span></span>

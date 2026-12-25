@@ -1,6 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextResponse } from 'next/server'
 import { requireAdmin, createAdminSupabaseClient } from '@/lib/supabase/server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,6 +19,8 @@ export async function GET() {
       admin.from('ag_mappen').select('id, naam, prive').is('verwijderd_op', null),
       admin.from('ag_spaces').select('id, naam, prive').is('verwijderd_op', null),
     ])
+    // Zonder de mappen en spaces weten we niet wat privé is: dan geen lijsten.
+    stopBijLeesfout(l, m, s)
     const mappen = new Map(((m.data ?? []) as { id: string; naam: string; prive: boolean | null }[]).map((x) => [x.id, x]))
     const spaces = new Map(((s.data ?? []) as { id: string; naam: string; prive: boolean | null }[]).map((x) => [x.id, x]))
     const lijsten = ((l.data ?? []) as { id: string; naam: string; map_id: string | null; space_id: string | null; prive: boolean | null }[])

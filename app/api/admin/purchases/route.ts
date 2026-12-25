@@ -11,6 +11,7 @@ import { laadAankoopActor, rechtenVoor } from '@/lib/aankopen/rechten'
 import { GOEDKEUR_VELDEN, zagDezelfde, zelfdeInhoud } from '@/lib/aankopen/gezien'
 import { magKaartZien, magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -68,7 +69,7 @@ async function postMetAkkoord(req: NextRequest) {
 
     // Aanvraagnummer (AA-2026-001), per jaar genummerd.
     let reference: string | null = null
-    try { reference = await volgendNummer(admin, 'aanvraag', new Date().getFullYear()) } catch { reference = null }
+    try { reference = await volgendNummer(admin, 'aanvraag', Number(dagBrussel(new Date()).slice(0, 4))) } catch { reference = null }
 
     const rij: Record<string, unknown> = {
       reference,
@@ -77,7 +78,7 @@ async function postMetAkkoord(req: NextRequest) {
       supplier: (fd.get('supplier') as string)?.trim() || null,
       category: (fd.get('category') as string)?.trim() || null,
       requester_user_id: actor.id, requester_email: actor.email ?? null,
-      entry_date: (fd.get('entry_date') as string) || new Date().toISOString().slice(0, 10),
+      entry_date: (fd.get('entry_date') as string) || dagBrussel(new Date()),
       attachment_path: attachmentPath, status, needs_approval: needsApproval,
       ...(link.link ? { bestel_link: link.link } : {}),
     }

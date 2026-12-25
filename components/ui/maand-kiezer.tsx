@@ -1,5 +1,7 @@
 'use client'
 
+import { dagBrussel } from '@/lib/personeel/tijd'
+
 const MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december']
 const plus = (ym: string, n: number) => { const [y, m] = ym.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7) }
 
@@ -11,7 +13,7 @@ const plus = (ym: string, n: number) => { const [y, m] = ym.split('-').map(Numbe
 export function MaandKiezer({ waarde, onWaarde, vanaf, aantal = 36, leeg, className, id, disabled }: {
   waarde: string | null; onWaarde: (ym: string | null) => void; vanaf: string; aantal?: number; leeg?: string; className?: string; id?: string; disabled?: boolean
 }) {
-  const start = /^\d{4}-\d{2}$/.test(vanaf) ? vanaf : new Date().toISOString().slice(0, 7)
+  const start = /^\d{4}-\d{2}$/.test(vanaf) ? vanaf : dagBrussel(new Date()).slice(0, 7)
   const opties = Array.from({ length: aantal }, (_, i) => plus(start, i))
   if (waarde && /^\d{4}-\d{2}$/.test(waarde) && !opties.includes(waarde)) opties.unshift(waarde)
   return (

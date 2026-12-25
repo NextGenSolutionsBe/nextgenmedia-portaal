@@ -20,7 +20,7 @@ type Data = {
 }
 
 const BEDRIJF: Record<string, string> = { nextgenmedia: 'NextGenMedia', nextgensolutions: 'NextGenSolutions' }
-const datum = (s: string) => new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })
+const datum = (s: string) => new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' })
 const STAND_KLEUR: Record<LeesStand, string> = { gelezen: 'bg-green-50 text-green-800 border-green-200', nieuwe_versie: 'bg-amber-50 text-amber-800 border-amber-200', ongelezen: 'bg-gray-100 text-gray-700 border-gray-200' }
 
 export function WerkinstructiesClient() {

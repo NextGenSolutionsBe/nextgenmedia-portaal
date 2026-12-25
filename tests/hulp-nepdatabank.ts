@@ -83,6 +83,19 @@ export function nepDatabank(tabellen: Record<string, Rij[]>) {
         in(k: string, v: any[]) { filters.push((r) => v.includes(r[k])); return q },
         is(k: string, v: any) { filters.push((r) => (r[k] ?? null) === v); return q },
         not(k: string, op: string, v: any) { filters.push((r) => (op === 'is' ? (r[k] ?? null) !== v : !String(v).slice(1, -1).split(',').includes(String(r[k])))); return q },
+        or(f: string) {
+          const delen = (f.match(/[^,(]+(\([^)]*\))?/g) ?? []).map((d) => { const [k, op, ...w] = d.split('.'); return { k, op, w: w.join('.').replace(/^"|"$/g, '') } })
+          filters.push((r) => delen.some(({ k, op, w }) => {
+            const v = r[k] ?? null
+            if (op === 'is') return String(v) === w
+            if (v === null) return false
+            if (op === 'in') return w.slice(1, -1).split(',').includes(String(v))
+            if (op === 'lt' || op === 'gt') return op === 'lt' ? String(v) < w : String(v) > w
+            if (op !== 'eq') throw new Error(`or: ${op} kent deze databank niet`)
+            return String(v) === w
+          }))
+          return q
+        },
         like(k: string, v: string) { filters.push((r) => String(r[k] ?? '').startsWith(v.replace(/%$/, ''))); return q },
         order(kol: string, o?: { ascending?: boolean }) { volgorde.push({ kol, op: o?.ascending !== false }); return q },
         range(a: number, b: number) { bereik = [a, b]; return q },

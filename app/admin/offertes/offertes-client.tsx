@@ -354,7 +354,7 @@ function SjabloonRij({ s, onGewijzigd }: { s: Sjabloon; onGewijzigd: () => void 
         <FileText className="h-4 w-4 text-gray-400 mt-0.5 shrink-0" />
         <div className="min-w-0">
         <p className="text-sm font-semibold text-gray-900 truncate">{s.naam}{!s.actief && <span className="ml-2 text-xs font-normal text-gray-500">(uitgezet)</span>}</p>
-        <p className="text-xs text-gray-500 truncate">{[MERK_STIJL[s.merk].naam, s.dienst, s.pdf_naam, `bijgewerkt ${new Date(s.updated_at).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })}`].filter(Boolean).join(' · ')}</p>
+        <p className="text-xs text-gray-500 truncate">{[MERK_STIJL[s.merk].naam, s.dienst, s.pdf_naam, `bijgewerkt ${new Date(s.updated_at).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' })}`].filter(Boolean).join(' · ')}</p>
         </div>
       </div>
       <button type="button" onClick={() => setBewerk(true)} className="btn-secondary text-xs h-8"><Pencil className="h-3.5 w-3.5" />Wijzigen of pdf vervangen</button>

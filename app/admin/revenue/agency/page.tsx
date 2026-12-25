@@ -1,3 +1,5 @@
+import { dagBrussel } from '@/lib/personeel/tijd'
+
 export const dynamic = 'force-dynamic'
 
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
@@ -10,7 +12,7 @@ const cnt = (n: number | null | undefined) => String(n ?? 0)
 export default async function AgencyPage() {
   const admin = createAdminSupabaseClient()
   const startMonth = new Date(); startMonth.setDate(1); startMonth.setHours(0, 0, 0, 0)
-  const todayISO = new Date().toISOString().slice(0, 10)
+  const todayISO = dagBrussel(new Date())
 
   const [
     activeClients, newClients, svcRows,

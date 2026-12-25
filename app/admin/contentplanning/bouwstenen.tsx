@@ -119,7 +119,7 @@ export function Notities({ notities, standaard, doe, kanSchrijven, titel = 'Noti
                 ) : <div className={`whitespace-pre-wrap ${n.afgevinkt_op ? 'line-through' : ''}`}>{n.tekst}</div>}
                 <div className="text-[11px] text-gray-500 mt-1 flex items-center gap-1.5 flex-wrap">
                   {n.soort === 'herinnering' ? <span className="inline-flex items-center gap-0.5"><Bell className="h-3 w-3" />{datumNl(n.herinner_op)}</span> : <span>{SOORT_LABEL[n.soort]}</span>}
-                  <span>· {n.auteur ?? 'onbekend'} · {new Date(n.updated_at).toLocaleDateString('nl-BE', { day: '2-digit', month: '2-digit', year: '2-digit' })}</span>
+                  <span>· {n.auteur ?? 'onbekend'} · {new Date(n.updated_at).toLocaleDateString('nl-BE', { day: '2-digit', month: '2-digit', year: '2-digit', timeZone: 'Europe/Brussels' })}</span>
                 </div>
               </div>
               {kanSchrijven && bewerk !== n.id && (

@@ -206,7 +206,10 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
       const body: Record<string, unknown> = { id: o.id, status }
       for (const [k, v] of Object.entries(extra)) if (v !== undefined) body[k] = v
       const res = await fetch('/api/admin/opdrachten', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      const j = await res.json(); if (!res.ok) throw new Error(j.error)
+      const j = await res.json()
+      // De kaart staat er wel, enkel de notitie niet: het bord volgt, en het venster blijft open met wat je typte.
+      if (!res.ok && j.bijgewerkt) void laad({ stil: true })
+      if (!res.ok) throw new Error(j.error)
       void laad({ stil: true })
       return true
     } catch (e) {
@@ -426,7 +429,7 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
 
       {archief && (
         <div className="text-right">
-          <a href="/api/admin/opdrachten/pipeline-archief" className="text-xs text-gray-400 hover:text-gray-700 inline-flex items-center gap-1" title={archief.op ? `Bewaard op ${new Date(archief.op).toLocaleDateString('nl-BE')}` : undefined}>
+          <a href="/api/admin/opdrachten/pipeline-archief" className="text-xs text-gray-400 hover:text-gray-700 inline-flex items-center gap-1" title={archief.op ? `Bewaard op ${new Date(archief.op).toLocaleDateString('nl-BE', { timeZone: 'Europe/Brussels' })}` : undefined}>
             <FileSpreadsheet className="h-3.5 w-3.5" />Oude pipeline (Excel)
           </a>
         </div>

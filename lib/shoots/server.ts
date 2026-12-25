@@ -1,5 +1,6 @@
 import 'server-only'
 import { controleerTijd } from './tijd'
+import { dagBrussel } from '@/lib/personeel/tijd'
 import { createHash, randomBytes, randomUUID } from 'crypto'
 import { baseUrl, sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor } from '@/lib/email'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
@@ -16,6 +17,7 @@ import { volgnummer } from '@/lib/meetings/uitnodiging'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { agLijstUit } from '@/lib/agenda/lijst-koppeling'
+import { agendaPersoonVan } from '@/lib/agenda/personeel-koppeling'
 import type { ShootRollen, ShootSamen } from '@/lib/werking/uitvoering'
 import { moetVersturen, verstuurStand, type OpenPersoon } from './verstuurd'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
@@ -353,19 +355,37 @@ export async function leesBriefing(admin: Admin, pad: string): Promise<{ base64:
   return { base64: buf.toString('base64'), mime: echt }
 }
 
+type DossierAdres = { email: string | null; auth_user_id?: string | null; clickup_user_id?: number | null }
+
+/**
+ * Het e-mailadres van een teamlid: dat uit Personeel, anders dat van die persoon in de agenda. Zonder adres staat de shoot
+ * niet in zijn of haar agenda, kan een klant er een meeting over boeken en krijgt die persoon het shootplan niet.
+ */
+async function teamAdressen(admin: Admin): Promise<(p: DossierAdres) => string> {
+  const { data } = await admin.from('ag_personen').select('user_id, clickup_id, email')
+  const agenda = (data ?? []) as { user_id: string | null; clickup_id: number | null; email: string | null }[]
+  return (p) => {
+    const e = isEmail(p.email) ? p.email : agendaPersoonVan(p, agenda)?.email
+    return isEmail(e) ? String(e).trim().toLowerCase() : ''
+  }
+}
+
 /**
  * Het vaste team om snel bij "Wie is erbij" te zetten: wie in Personeel als
- * teamlid of expert in de klantapp staat (actief; het e-mailadres uit Personeel als het er is). Niet heel
+ * teamlid of expert in de klantapp staat (actief). Niet heel
  * Personeel: dat is enkel voor hoofdbeheerders. Anderen typ je zelf.
  */
 export async function teamLijst(admin: Admin): Promise<{ naam: string; rol: string; email: string; telefoon: string }[]> {
-  const { data } = await admin.from('personeel').select('voornaam, achternaam, email, telefoon, functie, actief, einddatum, meeting_zichtbaar, expert_zichtbaar').order('voornaam')
-  const vandaag = new Date().toISOString().slice(0, 10)
+  const [{ data }, adres] = await Promise.all([
+    admin.from('personeel').select('voornaam, achternaam, email, telefoon, functie, actief, einddatum, meeting_zichtbaar, expert_zichtbaar, auth_user_id, clickup_user_id').order('voornaam'),
+    teamAdressen(admin),
+  ])
+  const vandaag = dagBrussel(new Date())
   return (data ?? [])
     .filter((p: { actief: boolean | null; einddatum: string | null; email: string | null; meeting_zichtbaar: boolean | null; expert_zichtbaar: boolean | null }) =>
       (p.meeting_zichtbaar === true || p.expert_zichtbaar === true) && p.actief !== false && (!p.einddatum || p.einddatum >= vandaag))
-    .map((p: { voornaam: string | null; achternaam: string | null; email: string | null; telefoon: string | null; functie: string | null }) => ({
-      naam: [p.voornaam, p.achternaam].filter(Boolean).join(' ').trim() || (p.email ?? ''), rol: p.functie ?? '', email: isEmail(p.email) ? String(p.email).trim().toLowerCase() : '', telefoon: p.telefoon ?? '',
+    .map((p: DossierAdres & { voornaam: string | null; achternaam: string | null; telefoon: string | null; functie: string | null }) => ({
+      naam: [p.voornaam, p.achternaam].filter(Boolean).join(' ').trim() || (p.email ?? ''), rol: p.functie ?? '', email: adres(p), telefoon: p.telefoon ?? '',
     }))
     .filter((t: { naam: string }) => t.naam)
 }
@@ -380,15 +400,16 @@ export async function ploegInfo(admin: Admin): Promise<{
   rollen: ShootRollen; shoot_samen: ShootSamen[]
   personen: Record<string, { naam: string; rol: string; email: string; telefoon: string }>
 }> {
-  const [inst, { data }] = await Promise.all([
+  const [inst, { data }, adres] = await Promise.all([
     leesInstellingen(),
-    admin.from('personeel').select('voornaam, achternaam, email, telefoon, functie, actief, einddatum').order('voornaam'),
+    admin.from('personeel').select('voornaam, achternaam, email, telefoon, functie, actief, einddatum, auth_user_id, clickup_user_id').order('voornaam'),
+    teamAdressen(admin),
   ])
   const w = inst.werking
   const rollen = { uitvoerder: w.planning.uitvoering, mediaVerantwoordelijke: w.domeinen.media }
   const namen = new Set([rollen.uitvoerder, rollen.mediaVerantwoordelijke, ...w.uitvoering.shoot_samen.flatMap((r) => [r.wie, r.met])].filter((x): x is string => !!x))
-  const vandaag = new Date().toISOString().slice(0, 10)
-  const actief = ((data ?? []) as { voornaam: string | null; achternaam: string | null; email: string | null; telefoon: string | null; functie: string | null; actief: boolean | null; einddatum: string | null }[])
+  const vandaag = dagBrussel(new Date())
+  const actief = ((data ?? []) as (DossierAdres & { voornaam: string | null; achternaam: string | null; telefoon: string | null; functie: string | null; actief: boolean | null; einddatum: string | null })[])
     .filter((p) => p.actief !== false && (!p.einddatum || p.einddatum >= vandaag))
   const personen: Record<string, { naam: string; rol: string; email: string; telefoon: string }> = {}
   for (const n of namen) {
@@ -396,7 +417,7 @@ export async function ploegInfo(admin: Admin): Promise<{
     const treffers = actief.filter((p) => (p.voornaam ?? '').trim().toLowerCase() === v)
     const p = treffers.length === 1 ? treffers[0] : null
     personen[n] = p
-      ? { naam: [p.voornaam, p.achternaam].filter(Boolean).join(' ').trim(), rol: p.functie ?? '', email: isEmail(p.email) ? String(p.email).trim().toLowerCase() : '', telefoon: p.telefoon ?? '' }
+      ? { naam: [p.voornaam, p.achternaam].filter(Boolean).join(' ').trim(), rol: p.functie ?? '', email: adres(p), telefoon: p.telefoon ?? '' }
       : { naam: n, rol: '', email: '', telefoon: '' }
   }
   return { rollen, shoot_samen: w.uitvoering.shoot_samen, personen }
@@ -416,16 +437,20 @@ const ontbreektKolom = (e: { message?: string; code?: string } | null | undefine
 
 export type LinkInfo = { linkId: string; email: string | null; naam: string | null; bevestigd_op: string | null; bevestigd_moment: string | null; shoot: Shoot }
 
-/** De shoot achter een link, of null (onbekend of verlopen). Werkt ook vóór de migratie (zonder de kolommen van bevestigen). */
+/**
+ * De shoot achter een link, of null (onbekend of verlopen). Schoof de shoot op, dan schuift het einde van de link mee: tot
+ * twee weken na de datum van nu. Werkt ook vóór de migratie (zonder de kolommen van bevestigen).
+ */
 export async function vindLink(admin: Admin, token: string): Promise<LinkInfo | null> {
   if (!/^[A-Za-z0-9_-]{30,80}$/.test(token)) return null
   const hash = tokenHash(token)
   let res = await admin.from('shoot_links').select('id, shoot_id, email, naam, verloopt_op, bevestigd_op, bevestigd_moment').eq('token_hash', hash).maybeSingle()
   if (ontbreektKolom(res.error)) res = await admin.from('shoot_links').select('id, shoot_id, email, naam, verloopt_op').eq('token_hash', hash).maybeSingle()
   const l = rijOfFout<{ id: string; shoot_id: string; email: string | null; naam: string | null; verloopt_op: string; bevestigd_op?: string | null; bevestigd_moment?: string | null } | null>(res)
-  if (!l || new Date(l.verloopt_op).getTime() < Date.now()) return null
+  if (!l) return null
   try {
     const s = await laadShoot(admin, l.shoot_id)
+    if (new Date(l.verloopt_op).getTime() < Date.now() && !(s.datum && new Date(linkVerlooptOp(s.datum, new Date(0))).getTime() >= Date.now())) return null
     return { linkId: l.id, email: l.email ?? null, naam: l.naam ?? null, bevestigd_op: l.bevestigd_op ?? null, bevestigd_moment: l.bevestigd_moment ?? null, shoot: s }
   } catch (e) { if (e instanceof ShootFout && e.status < 500) return null; throw e }
 }

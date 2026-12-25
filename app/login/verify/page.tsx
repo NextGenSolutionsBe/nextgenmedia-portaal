@@ -260,7 +260,7 @@ export default function VerifyPage() {
           </Suspense>
         </div>
 
-        <p className="text-center text-xs text-gray-400 mt-6">NextGen Agency © {new Date().getFullYear()}</p>
+        <p className="text-center text-xs text-gray-400 mt-6" suppressHydrationWarning>NextGen Agency © {new Date().getFullYear()}</p>
       </div>
     </div>
   )

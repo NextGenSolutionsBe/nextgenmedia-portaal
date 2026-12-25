@@ -94,7 +94,9 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
     const vorig = data ? { status: data.status, datum: data.detail.datum } : null
     const na = naVerplaatsen(moment, d, vandaag)
     setData((x) => (x ? { ...x, status: na.status, detail: { ...x.detail, datum: d } } : x))
-    const ok = await onDatum(d)
+    // Tot de datum bewaard is, wachten de andere knoppen: anders factureer je nog op de vorige datum.
+    setBezig(true)
+    const ok = await onDatum(d).finally(() => setBezig(false))
     if (!ok && vorig) setData((x) => (x ? { ...x, status: vorig.status, detail: { ...x.detail, datum: vorig.datum } } : x))
   }
 

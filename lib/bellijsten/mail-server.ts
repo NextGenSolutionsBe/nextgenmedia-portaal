@@ -43,19 +43,23 @@ type Agenda = { id: string; name: string | null; status: string; active: boolean
 
 /**
  * In welke agenda komt een aangevraagde afspraak? De eigen Google-agenda van wie mailt
- * (handtekening = eigen adres), anders de vaste agenda van dat bedrijf (Pipeline).
+ * (handtekening = eigen adres), anders de vaste agenda van dat bedrijf (Pipeline). Lukt het
+ * lezen niet, dan een fout: met "geen agenda" vertrok de mail zonder de knop Afspraak aanvragen.
  */
 export async function afspraakAgenda(admin: Admin, email: string, merk: BelBedrijf): Promise<{ id: string; naam: string; eigen: boolean; telefoon: string | null } | null> {
+  const nietGelezen = () => new BelFout('De agenda voor de knop Afspraak aanvragen kon niet gelezen worden. Probeer het opnieuw: er is niets verstuurd.', 503)
   const met = await admin.from('sales_calendar_connections').select('id, name, status, active, provider, signature_email, signature_phone').eq('active', true)
-  const rijen: unknown[] | null = met.error
-    ? (await admin.from('sales_calendar_connections').select('id, name, status, active, provider, signature_email').eq('active', true)).data
-    : met.data
+  const { data: rijen, error }: { data: unknown[] | null; error: unknown } = met.error
+    ? await admin.from('sales_calendar_connections').select('id, name, status, active, provider, signature_email').eq('active', true)
+    : met
+  if (error) throw nietGelezen()
   const lijst = (rijen ?? []) as Agenda[]
   const naamVan = (a: Agenda) => String(a.name ?? '').split(/\s+[—-]\s+/)[0] || 'NextGenMedia'
   const eigen = eigenAgenda(lijst, email)
   const a = eigen ? lijst.find((x) => x.id === eigen) : null
   if (a) return { id: a.id, naam: naamVan(a), eigen: true, telefoon: a.signature_phone ?? null }
-  const { data: p } = await admin.from('sales_pipelines').select('default_calendar_id').eq('key', merk).maybeSingle()
+  const { data: p, error: pFout } = await admin.from('sales_pipelines').select('default_calendar_id').eq('key', merk).maybeSingle()
+  if (pFout) throw nietGelezen()
   const vast = lijst.find((x) => x.id === (p as { default_calendar_id?: string | null } | null)?.default_calendar_id && x.status === 'connected')
   return vast ? { id: vast.id, naam: naamVan(vast), eigen: false, telefoon: null } : null
 }
@@ -80,8 +84,9 @@ export async function belMailContext(admin: Admin, lead: BelLead & { lijst: BelL
   const merk: BelBedrijf = voorkeur ?? (isBelBedrijf(lead.lijst?.bedrijf) ? lead.lijst!.bedrijf : isBelBedrijf(lead.bedrijf) ? lead.bedrijf : 'nextgenmedia')
   const sinds = new Date(Date.now() - 24 * 3600_000).toISOString()
   const [media, solutions, eerderRes, telRes] = await Promise.all([
-    afspraakAgenda(admin, ik.email, 'nextgenmedia'),
-    afspraakAgenda(admin, ik.email, 'nextgensolutions'),
+    // Enkel voor het voorbeeld: bij het versturen kijken we opnieuw.
+    afspraakAgenda(admin, ik.email, 'nextgenmedia').catch(() => null),
+    afspraakAgenda(admin, ik.email, 'nextgensolutions').catch(() => null),
     admin.from('bel_afspraak_links').select('verstuurd_op, afzender_naam, onderwerp, ontvanger_email').eq('lead_id', lead.id).not('verstuurd_op', 'is', null)
       .gte('verstuurd_op', new Date(Date.now() - BEL_MAIL_EERDER_DAGEN * 86400_000).toISOString()).order('verstuurd_op', { ascending: false }).limit(1),
     admin.from('bel_afspraak_links').select('id', { count: 'exact', head: true }).eq('afzender_id', ik.userId).gte('verstuurd_op', sinds),

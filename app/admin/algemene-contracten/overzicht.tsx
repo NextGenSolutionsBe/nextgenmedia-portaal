@@ -15,9 +15,10 @@ import {
 import { PersoonKnop } from '@/components/admin/persoon-foto'
 import { KlantKiezer, type KlantOptie, type KlantUitDocument } from '@/components/admin/klant-kiezer'
 import { haalKlanten } from '@/lib/klanten-lijst'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
-const dag = (iso: string) => new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })
-const vandaag = () => new Date().toISOString().slice(0, 10)
+const dag = (iso: string) => new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' })
+const vandaag = () => dagBrussel(new Date())
 
 const STATUS_FILTERS: { key: AcStatus | 'loopt_af' | null; label: string }[] = [
   { key: null, label: 'Alle' },
