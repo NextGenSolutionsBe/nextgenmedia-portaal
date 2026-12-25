@@ -2,7 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient, insertResilient } from '@/lib/supabase/server'
 import { inferAssignmentOrigin } from '@/lib/utils'
-import { isOpdrachtGeboekt } from '@/lib/partner-boeking'
+import { isOpdrachtGeboekt, werkBoekingBij, type Boeking } from '@/lib/partner-boeking'
 import { revalidatePath } from 'next/cache'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
@@ -195,28 +195,32 @@ export async function PATCH(req: NextRequest) {
       const dealType = existing.deal_type === 'commission' ? 'commission' : 'fixed'
       const amount = Number(existing.payout ?? existing.budget ?? 0)
 
-      if (dealType !== 'commission' && amount > 0 && !(await isOpdrachtGeboekt(admin, existing.id))) {
+      if (dealType !== 'commission' && amount > 0) {
         const partnerPaysUs = origin === 'partner'   // inbound fixed proposal
-        const { error: ledgerErr } = await insertResilient(
-          admin,
-          'partner_ledger_entries',
-          {
-            freelancer_id: partner.id,
-            kind: partnerPaysUs ? 'service_billed' : 'payout_owed',
-            direction: partnerPaysUs ? 'partner_pays_us' : 'we_pay_partner',
-            amount: partnerPaysUs ? -amount : amount,
-            client_id: existing.client_id ?? null,
-            assignment_id: existing.id,
-            description: partnerPaysUs
-              ? `Onderaanneming (partner betaalt ons): ${existing.title}`
-              : `Opdracht afgerond (wij betalen partner): ${existing.title}`,
-            occurred_on: new Date().toISOString().slice(0, 10),
-            status: 'pending',
-          },
-          { required: ['freelancer_id', 'amount'] },
-        )
-        if (!ledgerErr) didAutoPayout = true
-        else console.error('[partner/assignments] auto-ledger failed:', ledgerErr.message)
+        const boeking: Boeking = {
+          freelancer_id: partner.id,
+          kind: partnerPaysUs ? 'service_billed' : 'payout_owed',
+          direction: partnerPaysUs ? 'partner_pays_us' : 'we_pay_partner',
+          amount: partnerPaysUs ? -amount : amount,
+          client_id: existing.client_id ?? null,
+          description: partnerPaysUs
+            ? `Onderaanneming (partner betaalt ons): ${existing.title}`
+            : `Opdracht afgerond (wij betalen partner): ${existing.title}`,
+        }
+        if (await isOpdrachtGeboekt(admin, existing.id)) {
+          // De melding is voor het team, niet voor de partner.
+          const melding = await werkBoekingBij(admin, existing.id, boeking)
+          if (melding) console.warn('[partner/assignments]', existing.id, melding)
+        } else {
+          const { error: ledgerErr } = await insertResilient(
+            admin,
+            'partner_ledger_entries',
+            { ...boeking, assignment_id: existing.id, occurred_on: new Date().toISOString().slice(0, 10), status: 'pending' },
+            { required: ['freelancer_id', 'amount'] },
+          )
+          if (!ledgerErr) didAutoPayout = true
+          else console.error('[partner/assignments] auto-ledger failed:', ledgerErr.message)
+        }
       }
     }
 

@@ -483,6 +483,7 @@ export function AssignmentsClient({
       const json = await res.json()
       if (!res.ok) throw new Error(json.error)
       setAssignments((prev) => prev.map((a) => a.id === id ? { ...a, status } : a))
+      if (json.melding) alert(json.melding)
       router.refresh()
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Fout bij statusupdate')
@@ -660,6 +661,7 @@ function EditDialog({
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error)
+      if (json.melding) alert(json.melding)
       onSaved({
         ...assignment,
         title: form.title,

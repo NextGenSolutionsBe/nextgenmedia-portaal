@@ -390,11 +390,13 @@ async function bewaarAkkoordPdf(admin: Admin, o: Offerte, a: { naam: string; op:
   }
   const { voegAkkoordPaginaToe, zetAkkoordInBlok } = await import('@/lib/offerte-pdf')
   const bron = await pdfVan(admin, o, true)
-  let bytes = bron && o.bron === 'opgemaakt' ? await zetAkkoordInBlok(new Uint8Array(bron), { merk: o.merk, naam: a.naam, op: a.op, handtekening: a.handtekening }) : null
+  // Een beschadigde pdf houdt de volgende stap niet tegen: anders komt er geen enkel document met het akkoord.
+  const probeer = (p: Promise<Uint8Array | null>) => p.catch((e) => { console.warn('[offertes] akkoord op de verstuurde pdf mislukt:', o.id, e instanceof Error ? e.message : e); return null })
+  let bytes = bron && o.bron === 'opgemaakt' ? await probeer(zetAkkoordInBlok(new Uint8Array(bron), { merk: o.merk, naam: a.naam, op: a.op, handtekening: a.handtekening })) : null
   if (!bytes && bron) {
     // Eigen voorwaarden: de versie in plaats van de link.
     const versie = (o as { akkoord_details?: { voorwaarden?: { versie?: string } } | null }).akkoord_details?.voorwaarden?.versie
-    bytes = await voegAkkoordPaginaToe(new Uint8Array(bron), { merk: o.merk, titel: o.titel, klant: o.klant_naam, naam: a.naam, op: a.op, handtekening: a.handtekening, voorwaardenUrl: versie ? `versie ${versie}` : VOORWAARDEN_URL })
+    bytes = await probeer(voegAkkoordPaginaToe(new Uint8Array(bron), { merk: o.merk, titel: o.titel, klant: o.klant_naam, naam: a.naam, op: a.op, handtekening: a.handtekening, voorwaardenUrl: versie ? `versie ${versie}` : VOORWAARDEN_URL }))
   }
   // De verstuurde pdf is niet te lezen: dan toch een document met het akkoord.
   if (!bytes && o.bron === 'opgemaakt' && o.inhoud) {

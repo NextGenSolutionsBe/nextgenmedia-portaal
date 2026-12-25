@@ -5,6 +5,7 @@ import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { teamDetail, teamActie, verwijderAanvraag, AanvraagFout, type AanvraagRij, type TeamActie } from '@/lib/aanvragen/server'
+import { vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { magAanvraag, nietGevonden } from '../_toegang'
 
 export const dynamic = 'force-dynamic'
@@ -22,7 +23,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (!persoon) return NextResponse.json({ error: 'Geen toegang tot Aanvragen.' }, { status: 403 })
     const { id } = await params
     if (!(await magAanvraag(persoon.userId, id))) return nietGevonden()
-    const d = await teamDetail(createAdminSupabaseClient(), id)
+    const d = await teamDetail(createAdminSupabaseClient(), id, await vastVoor(persoon.userId))
     if (!d) return NextResponse.json({ error: 'Aanvraag niet gevonden.' }, { status: 404 })
     return NextResponse.json(d, { headers: { 'Cache-Control': 'no-store' } })
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'aanvragen.id.GET') }, { status: 500 }) }

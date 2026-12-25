@@ -463,17 +463,22 @@ export async function teamOverzicht(admin: Admin, soort: AanvraagSoort | null) {
   return rijen.map((r) => ({ ...r, klant: naam.get(r.client_id) ?? 'Klant', aantal_bestanden: aantal.get(r.id) ?? 0 }))
 }
 
-/** Detail met tijdelijke links, en de lopende diensten en contracten van de klant om de scope te beoordelen. */
-export async function teamDetail(admin: Admin, id: string) {
+/**
+ * Detail met tijdelijke links, en de lopende diensten en contracten van de klant om de scope te beoordelen.
+ * `vast` = het bedrijf waaraan de lezer vastzit: dan enkel de contracten daarvan. Lopende klantdiensten zijn altijd van Media.
+ */
+export async function teamDetail(admin: Admin, id: string, vast: string | null = null) {
   if (!UUID.test(id)) return null
   const { data } = await admin.from('klant_aanvragen').select('*').eq('id', id).maybeSingle()
   if (!data) return null
   const a = data as AanvraagRij
+  let contractVraag = admin.from('contracts').select('id, title, status, created_at').eq('client_id', a.client_id)
+  if (vast) contractVraag = contractVraag.eq('bedrijf', vast)
   const [klant, bestanden, { data: diensten }, { data: contracten }, { data: team }, { count: zelfdeMaand }] = await Promise.all([
     klantNaam(admin, a.client_id),
     bestandenVan(admin, [a.id]),
-    admin.from('client_services').select('service_slug, active').eq('client_id', a.client_id).eq('active', true),
-    admin.from('contracts').select('id, title, status, created_at').eq('client_id', a.client_id).order('created_at', { ascending: false }).limit(10),
+    vast === 'nextgensolutions' ? { data: [] } : admin.from('client_services').select('service_slug, active').eq('client_id', a.client_id).eq('active', true),
+    contractVraag.order('created_at', { ascending: false }).limit(10),
     admin.from('personeel').select('id, voornaam, achternaam').eq('actief', true).order('voornaam'),
     admin.from('klant_aanvragen').select('id', { count: 'exact', head: true }).eq('client_id', a.client_id).eq('type', a.type).eq('scope', 'binnen')
       .gte('created_at', `${a.created_at.slice(0, 7)}-01T00:00:00Z`).neq('id', a.id),

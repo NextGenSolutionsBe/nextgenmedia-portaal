@@ -27,7 +27,8 @@ function LoginForm() {
 
   useEffect(() => {
     supabase.auth.getUser().then(({ data: { user } }) => {
-      if (user) router.replace(redirect)
+      // Zonder toegang niet doorsturen: / stuurt meteen terug naar hier en zo leest niemand de melding.
+      if (user && !geenToegang) router.replace(redirect)
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

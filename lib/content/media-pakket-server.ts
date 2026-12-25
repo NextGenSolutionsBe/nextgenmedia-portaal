@@ -38,7 +38,11 @@ export async function pakketNaAkkoord(admin: SupabaseClient, offerteId: string):
     const { error: fout } = await admin.from('client_services').insert({ client_id: o.client_id, service_slug: 'social-media', active: true, config: aantallen })
     if (fout) throw new Error(fout.message)
   }
-  await admin.from('offerte_events').insert({ offerte_id: o.id, soort: 'pakket_toegepast', meta: { pakket: pakket.key, community } })
+  // Zonder deze regel zet een volgende klik op de oude link het pakket opnieuw, dus nog één keer proberen.
+  const onthoud = () => admin.from('offerte_events').insert({ offerte_id: o.id, soort: 'pakket_toegepast', meta: { pakket: pakket.key, community } })
+  let { error: evFout } = await onthoud()
+  if (evFout) ({ error: evFout } = await onthoud())
+  if (evFout) console.warn('[offertes] pakket_toegepast bewaren mislukt:', o.id, evFout.message)
   await logAudit({ action: 'content.pakket_uit_offerte', entityType: 'client', entityId: o.client_id, summary: `Pakket ${pakket.naam}${community ? ' met Community management' : ''} uit de aanvaarde offerte`, metadata: { offerte_id: o.id, pakket: pakket.key, community } })
   return { pakket: pakket.key }
 }

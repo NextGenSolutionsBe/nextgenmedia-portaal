@@ -44,8 +44,8 @@ const { pakketNaAkkoord } = require('../lib/content/media-pakket-server') as typ
 const { kopieReden } = require('../lib/offertes-opmaak-server') as typeof import('../lib/offertes-opmaak-server')
 const { controleerReden } = require('../lib/financieel/fase7') as typeof import('../lib/financieel/fase7')
 const { maakOffertePdf, zetAkkoordInBlok } = require('../lib/offerte-pdf') as typeof import('../lib/offerte-pdf')
-const { klantBeslistOfferte, teamActie, AanvraagFout } = require('../lib/aanvragen/server') as typeof import('../lib/aanvragen/server')
-const { isOpdrachtGeboekt } = require('../lib/partner-boeking') as typeof import('../lib/partner-boeking')
+const { klantBeslistOfferte, teamActie, teamDetail, AanvraagFout } = require('../lib/aanvragen/server') as typeof import('../lib/aanvragen/server')
+const { isOpdrachtGeboekt, werkBoekingBij } = require('../lib/partner-boeking') as typeof import('../lib/partner-boeking')
 const { controleerInvoer, magOfferte } = require('../app/api/admin/offertes/_toegang') as typeof import('../app/api/admin/offertes/_toegang')
 const { magAanvraag } = require('../app/api/admin/aanvragen/_toegang') as typeof import('../app/api/admin/aanvragen/_toegang')
 
@@ -154,6 +154,26 @@ test('een oude offerte nog eens aanvaarden zet het pakket van de klant niet teru
   assert.equal(tabellen.client_services[0].config.posts, 99)
 })
 
+test('is de verstuurde pdf beschadigd, dan komt er toch een document met het akkoord', async () => {
+  const pad = `offertes/${U(92)}/offerte.pdf`
+  bestanden.set(pad, (await maakOffertePdf(await pdfInvoer(MEDIA))).slice(0, 400))
+  tabellen.offertes = [offerte({ status: 'verstuurd', bron: 'opgemaakt', inhoud, pdf_pad: pad })]
+  await accepteer(db, 'x'.repeat(32), akkoord)
+  assert.ok((await PDFDocument.load(bestanden.get(rij().getekend_pdf_pad)!)).getPageCount() > 0)
+})
+
+test('mislukt het onthouden van het pakket één keer, dan probeert de app het opnieuw', async () => {
+  tabellen.offertes = [offerte({ status: 'geaccepteerd', bron: 'opgemaakt', client_id: K_MEDIA, inhoud: { ...inhoud, diensten: ['social_media'], fiches: { social_media: { pakket: 'Klein' } } } })]
+  let keer = 0
+  const haperend = { from: (t: string) => {
+    const v = nepDb.from(t)
+    if (t !== 'offerte_events') return v
+    return new Proxy(v, { get: (o, k) => k === 'insert' && ++keer === 1 ? async () => ({ data: null, error: { message: 'even weg' } }) : typeof o[k as never] === 'function' ? (o[k as never] as () => unknown).bind(o) : o[k as never] })
+  } }
+  await pakketNaAkkoord(haperend as never, U(50))
+  assert.equal(tabellen.offerte_events.filter((e) => e.soort === 'pakket_toegepast').length, 1)
+})
+
 test('een kopie onder het minimum krijgt altijd een reden die de server aanvaardt', () => {
   assert.equal(kopieReden('Vaste klant sinds 2020', 'OF-1'), 'Kopie: Vaste klant sinds 2020')
   assert.equal(kopieReden('Kopie: Vaste klant sinds 2020', 'OF-1'), 'Kopie: Vaste klant sinds 2020')
@@ -189,6 +209,16 @@ test('aanvragen: enkel die van het eigen bedrijf', async () => {
   assert.deepEqual(await Promise.all([magAanvraag(JAN, U(70)), magAanvraag(JAN, U(71)), magAanvraag(AN, U(70))]), [false, true, true])
 })
 
+test('aanvraag: contracten en diensten van het andere bedrijf blijven weg', async () => {
+  tabellen.klant_aanvragen = [aanvraag({ bedrijf: SOLUTIONS, type: 'ai', created_at: '2026-12-01T10:00:00Z' })]
+  tabellen.contracts = [{ id: 'c1', title: 'Social', bedrijf: MEDIA, client_id: K_MEDIA, created_at: '1' }, { id: 'c2', title: 'Workflow', bedrijf: SOLUTIONS, client_id: K_MEDIA, created_at: '2' }]
+  tabellen.client_services = [{ client_id: K_MEDIA, service_slug: 'social-media', active: true }]
+  const context = async (vast: string | null) => { const c = (await teamDetail(db, U(70), vast))!.context; return [c.contracten.map((x) => x.id), c.diensten] }
+  assert.deepEqual(await context(null), [['c2', 'c1'], ['social-media']])
+  assert.deepEqual(await context(MEDIA), [['c1'], ['social-media']])
+  assert.deepEqual(await context(SOLUTIONS), [['c2'], []])
+})
+
 const geenNawerk = { achtergrond: (p: Promise<unknown>) => { void p.catch(() => null) } } as never
 test('inplannen haalt een net ingetrokken aanvraag niet terug', async () => {
   tabellen.klant_aanvragen = [aanvraag({ status: 'ingetrokken' })]
@@ -213,4 +243,15 @@ test('partneropdracht: één keer in de boekhouding, en niet boeken als we het n
   assert.equal(await isOpdrachtGeboekt(db, U(80)), true)
   dbStoring.tabellen.add('partner_ledger_entries')
   assert.equal(await isOpdrachtGeboekt(db, U(81)), true)
+})
+
+test('partneropdracht opnieuw afgerond: een open post volgt, een afgerekende blijft en geeft een melding', async () => {
+  const b = { freelancer_id: 'p2', kind: 'payout_owed', direction: 'we_pay_partner', amount: 800, client_id: null, description: 'Opdracht' }
+  tabellen.partner_ledger_entries = [{ id: 'l1', assignment_id: U(80), status: 'pending', amount: 500, freelancer_id: 'p1' }]
+  assert.equal(await werkBoekingBij(db, U(80), b), null)
+  assert.deepEqual([tabellen.partner_ledger_entries.length, tabellen.partner_ledger_entries[0].amount, tabellen.partner_ledger_entries[0].freelancer_id], [1, 800, 'p2'])
+  tabellen.partner_ledger_entries[0].status = 'settled'
+  assert.equal(await werkBoekingBij(db, U(80), b), null, 'zelfde bedrag en partner: niets te melden')
+  assert.match((await werkBoekingBij(db, U(80), { ...b, amount: 900 }))!, /al afgerekend aan/)
+  assert.equal(tabellen.partner_ledger_entries[0].amount, 800)
 })
