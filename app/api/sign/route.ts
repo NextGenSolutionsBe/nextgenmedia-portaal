@@ -1,5 +1,6 @@
 import { safeMessage } from '@/lib/api-error'
 import { isOnsVeld } from '@/lib/contracten/ons-velden'
+import { randomUUID } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib'
@@ -15,17 +16,22 @@ import { baseUrl } from '@/lib/email'
 import { waitUntil } from '@vercel/functions'
 import { planNaOndertekening } from '@/lib/facturatie/contract-plan-server'
 import { maakTegentekenTaak } from '@/lib/contracten/tegenhandtekening-server'
+import { leesHandtekening } from '@/lib/contracten/tegenhandtekening'
+import { documentVersie, eenRegel, klantWaarden, ondertekenaarVan, tekstVoorFont } from '@/lib/contracten/tekenlink'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 export const maxDuration = 120
+
+// Tekenen wijzigt een contract enkel zolang het nog open staat: niet als iemand het net tekende, annuleerde of verving.
+const NIET_MEER_TE_TEKENEN = '(signed,getekend,cancelled,canceled,geannuleerd,declined,niet_geaccepteerd,replaced,vervangen)'
 
 async function postMetAkkoord(req: NextRequest) {
   try {
     const {
       token,
       contract_id,
-      signer_name,
-      signer_email,
+      signer_name: ingevuldeNaam,   // enkel gebruikt als wij de naam zelf niet kennen
+      signer_email: ingevuldeEmail, // idem
       signer_phone,
       signer_address,
       signer_vat,
@@ -34,9 +40,10 @@ async function postMetAkkoord(req: NextRequest) {
       akkoord_voorwaarden, // verplicht: algemene voorwaarden (ook voor toekomstige opdrachten)
       akkoord_privacy,     // verplicht: privacyverklaring
       voorwaarden_versie,  // de versie van de eigen voorwaarden die de ondertekenaar zag (leeg = die van NextGenMedia)
+      document_versie,     // de pdf die de ondertekenaar zag (ontbreekt bij pagina's van vóór deze controle)
     } = await req.json()
 
-    if (!token || !contract_id || !signer_name || !signer_email) {
+    if (!token || !contract_id) {
       return NextResponse.json({ error: 'Verplichte velden ontbreken' }, { status: 400 })
     }
 
@@ -77,9 +84,26 @@ async function postMetAkkoord(req: NextRequest) {
     const akkoord = controleerAkkoord({ akkoord_voorwaarden, akkoord_privacy })
     if (!akkoord.ok) return NextResponse.json({ error: akkoord.fout }, { status: 400 })
     // Eigen voorwaarden (Instellingen → Werking → Juridische teksten): de ondertekenaar moet de versie gezien hebben die nu geldt.
-    const juridisch = await leesInstellingen().then((i) => i.werking.juridisch).catch(() => null)
+    const kentTekenaar = !!contract.signer_name && !!contract.signer_email
+    const [juridisch, { data: klant }] = await Promise.all([
+      leesInstellingen().then((i) => i.werking.juridisch).catch(() => null),
+      !kentTekenaar && contract.client_id
+        ? admin.from('clients').select('company_name, contact_name, email').eq('id', contract.client_id).maybeSingle()
+        : Promise.resolve({ data: null }),
+    ])
     const eigenVoorwaarden = juridisch ? eigenVoorwaardenVoor((contract as { bedrijf?: string | null }).bedrijf, juridisch) : null
     if (!zelfdeVersie(eigenVoorwaarden, voorwaarden_versie)) return NextResponse.json({ error: 'De algemene voorwaarden werden net aangepast. Herlaad de pagina en lees ze opnieuw.' }, { status: 409 })
+    // De pdf kan vervangen zijn terwijl de tekenpagina open stond: nooit tekenen op een document dat niemand las.
+    if (typeof document_versie === 'string' && document_versie !== documentVersie(contract.pdf_path)) return NextResponse.json({ error: 'Het contract werd aangepast. Herlaad de pagina en lees het opnieuw.' }, { status: 409 })
+
+    // Wat het formulier afdwingt, controleert de server ook: wie tekent, de verplichte velden en de handtekening.
+    const tekenaar = ondertekenaarVan(contract, klant, { naam: ingevuldeNaam, email: ingevuldeEmail })
+    if (!tekenaar.ok) return NextResponse.json({ error: tekenaar.fout }, { status: 400 })
+    const { naam: signer_name, email: signer_email } = tekenaar
+    const ingevuld = klantWaarden(contract.detected_fields, field_values)
+    if (!ingevuld.ok) return NextResponse.json({ error: ingevuld.fout }, { status: 400 })
+    const hand = contract.pdf_path ? leesHandtekening(signature_data_url) : null
+    if (hand && !hand.ok) return NextResponse.json({ error: hand.fout }, { status: 400 })
 
     const signedAt = new Date().toISOString()
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
@@ -90,91 +114,115 @@ async function postMetAkkoord(req: NextRequest) {
     let signedPdfPath: string | null = null
 
     // ── Stamp signature onto PDF ──────────────────────────────────────────────
-    if (contract.pdf_path && signature_data_url) {
+    if (contract.pdf_path && hand?.ok) {
       try {
         // 1. Download original PDF from Supabase Storage
-        const { data: fileData } = await admin.storage
+        const { data: fileData, error: dlErr } = await admin.storage
           .from('contracts')
           .download(contract.pdf_path)
+        if (dlErr || !fileData) throw new Error(`pdf niet gevonden: ${dlErr?.message ?? contract.pdf_path}`)
 
-        if (fileData) {
-          const pdfBytes = await fileData.arrayBuffer()
-          const pdfDoc = await PDFDocument.load(pdfBytes)
-          const helvetica = await pdfDoc.embedFont(StandardFonts.Helvetica)
-          const pages = pdfDoc.getPages()
+        const pdfBytes = await fileData.arrayBuffer()
+        const pdfDoc = await PDFDocument.load(pdfBytes)
+        const helvetica = await pdfDoc.embedFont(StandardFonts.Helvetica)
+        const pages = pdfDoc.getPages()
 
-          // ── 1b. Stamp AI-gedetecteerde invulvelden op hun positie ──────────────
-          const fields = Array.isArray(contract.detected_fields) ? contract.detected_fields : []
-          const values = (field_values && typeof field_values === 'object') ? field_values as Record<string, unknown> : {}
-          for (const f of fields as Array<Record<string, unknown>>) {
-            // Onze velden (wie = 'ons') vullen wij in bij het tegentekenen, nooit de klant.
-            if (String(f.type) === 'signature' || isOnsVeld(f)) continue
-            const raw = values[String(f.label)]
-            if (raw === undefined || raw === null || String(raw) === '') continue
-            const text = String(f.type) === 'checkbox' ? (raw ? 'X' : '') : String(raw)
-            if (!text) continue
-            const pIdx = Math.max(0, Math.min(pages.length - 1, (Number(f.page_number) || 1) - 1))
-            const fp = pages[pIdx]
-            const { width: fw, height: fh } = fp.getSize()
-            // Exact dezelfde positionering als de editor (geen benadering): x vanaf
-            // links, baseline afgeleid van de top-positie via de echte paginahoogte.
-            const fx = (Number(f.x) || 0) / 100 * fw
-            const fy = baselineFromTopPct(Number(f.y) || 0, fh)
-            fp.drawText(text.slice(0, 200), { x: fx, y: fy, size: FIELD_FONT_PT, font: helvetica, color: rgb(0.1, 0.1, 0.1) })
-          }
-
-          // 2. Embed the signature PNG image
-          const base64 = (signature_data_url as string).replace(/^data:image\/png;base64,/, '')
-          const sigBuffer = Buffer.from(base64, 'base64')
-          const sigImage = await pdfDoc.embedPng(sigBuffer)
-
-          // 3. Determine target page (1-indexed, default to last page)
-          const sigPageIdx = Math.max(0, Math.min(pages.length - 1, (contract.sig_page ?? pages.length) - 1))
-          const page = pages[sigPageIdx]
-          const { width: pageW, height: pageH } = page.getSize()
-
-          // 4. Convert percentage positions → PDF points (PDF origin = bottom-left)
-          const xPct = contract.sig_x_pct ?? 5
-          const yPct = contract.sig_y_pct ?? 25
-          const sigW = contract.sig_width ?? 200
-          const sigH = contract.sig_height ?? 60
-
-          const pdfX = (xPct / 100) * pageW
-          // PDF y-axis is inverted: y=0 is bottom; we position from top
-          const pdfY = pageH - (yPct / 100) * pageH - sigH
-
-          // 5. Draw signature image
-          page.drawImage(sigImage, { x: pdfX, y: pdfY, width: sigW, height: sigH })
-
-          // 6. Add text annotation below signature
-          const signedDate = new Date(signedAt).toLocaleDateString('nl-BE', {
-            day: 'numeric', month: 'long', year: 'numeric',
-          })
-          const annotText = `Ondertekend door ${signer_name} · ${signedDate}${ip ? ` · IP: ${ip}` : ''}`
-          page.drawText(annotText, {
-            x: pdfX,
-            y: pdfY - 12,
-            size: 7,
-            font: helvetica,
-            color: rgb(0.4, 0.4, 0.4),
-            maxWidth: sigW + 100,
-          })
-
-          // 7. Save signed PDF
-          const signedPdfBytes = await pdfDoc.save()
-          const signedPath = `signed/${contract_id}.pdf`
-          await admin.storage
-            .from('contracts')
-            .upload(signedPath, Buffer.from(signedPdfBytes), {
-              contentType: 'application/pdf',
-              upsert: true,
-            })
-          signedPdfPath = signedPath
+        // ── 1b. Stamp AI-gedetecteerde invulvelden op hun positie ──────────────
+        const fields = Array.isArray(contract.detected_fields) ? contract.detected_fields : []
+        const values: Record<string, unknown> = ingevuld.waarden
+        for (const f of fields as Array<Record<string, unknown>>) {
+          // Onze velden (wie = 'ons') vullen wij in bij het tegentekenen, nooit de klant.
+          if (String(f.type) === 'signature' || isOnsVeld(f)) continue
+          const raw = values[String(f.label)]
+          if (raw === undefined || raw === null || String(raw) === '') continue
+          const text = String(f.type) === 'checkbox' ? (raw ? 'X' : '') : String(raw)
+          if (!text) continue
+          const pIdx = Math.max(0, Math.min(pages.length - 1, (Number(f.page_number) || 1) - 1))
+          const fp = pages[pIdx]
+          const { width: fw, height: fh } = fp.getSize()
+          // Exact dezelfde positionering als de editor (geen benadering): x vanaf
+          // links, baseline afgeleid van de top-positie via de echte paginahoogte.
+          const fx = (Number(f.x) || 0) / 100 * fw
+          const fy = baselineFromTopPct(Number(f.y) || 0, fh)
+          fp.drawText(tekstVoorFont(helvetica, text).slice(0, 200), { x: fx, y: fy, size: FIELD_FONT_PT, font: helvetica, color: rgb(0.1, 0.1, 0.1) })
         }
+
+        // 2. Embed the signature PNG image
+        const sigBuffer = Buffer.from(hand.base64, 'base64')
+        const sigImage = await pdfDoc.embedPng(sigBuffer)
+
+        // 3. Determine target page (1-indexed, default to last page)
+        const sigPageIdx = Math.max(0, Math.min(pages.length - 1, (contract.sig_page ?? pages.length) - 1))
+        const page = pages[sigPageIdx]
+        const { width: pageW, height: pageH } = page.getSize()
+
+        // 4. Convert percentage positions → PDF points (PDF origin = bottom-left)
+        const xPct = contract.sig_x_pct ?? 5
+        const yPct = contract.sig_y_pct ?? 25
+        const sigW = contract.sig_width ?? 200
+        const sigH = contract.sig_height ?? 60
+
+        const pdfX = (xPct / 100) * pageW
+        // PDF y-axis is inverted: y=0 is bottom; we position from top
+        const pdfY = pageH - (yPct / 100) * pageH - sigH
+
+        // 5. Draw signature image
+        page.drawImage(sigImage, { x: pdfX, y: pdfY, width: sigW, height: sigH })
+
+        // 6. Add text annotation below signature
+        const signedDate = new Date(signedAt).toLocaleDateString('nl-BE', {
+          day: 'numeric', month: 'long', year: 'numeric',
+        })
+        const annotText = `Ondertekend door ${signer_name} · ${signedDate}${ip ? ` · IP: ${ip}` : ''}`
+        page.drawText(tekstVoorFont(helvetica, annotText), {
+          x: pdfX,
+          y: pdfY - 12,
+          size: 7,
+          font: helvetica,
+          color: rgb(0.4, 0.4, 0.4),
+          maxWidth: sigW + 100,
+        })
+
+        // 7. Save signed PDF
+        const signedPdfBytes = await pdfDoc.save()
+        // Eigen bestandsnaam per poging: tekenen er twee tegelijk, dan overschrijft de tweede nooit het bestand van de eerste.
+        const signedPath = `signed/${contract_id}-${Date.now()}-${randomUUID().slice(0, 8)}.pdf`
+        const { error: upErr } = await admin.storage
+          .from('contracts')
+          .upload(signedPath, Buffer.from(signedPdfBytes), {
+            contentType: 'application/pdf',
+            upsert: false,
+          })
+        if (upErr) throw new Error(`bewaren mislukt: ${upErr.message}`)
+        signedPdfPath = signedPath
       } catch (pdfErr) {
-        // PDF stamping failed — continue, just won't have signed PDF
-        console.error('[sign] PDF stamping error:', pdfErr)
+        // De handtekening staat nergens anders: zonder getekende pdf is er niets getekend.
+        console.error(`[sign] PDF stamping error (contract ${contract_id}):`, pdfErr)
+        return NextResponse.json({ error: 'Uw handtekening kon niet op het contract geplaatst worden. Er is nog niets ondertekend. Probeer opnieuw of neem contact op met NextGenMedia.' }, { status: 500 })
       }
+    }
+
+    // ── Update contract — CRITICAL OPERATION ──────────────────────────────────
+    // Voorwaardelijk en als eerste: tekenen er twee tegelijk (twee tabbladen), dan
+    // telt er één en laat de andere niets na. Ook niet als de pdf net vervangen werd.
+    const getekend = { status: 'signed', signer_name, signer_email, signed_at: signedAt }
+    const zetGetekend = (rij: Record<string, unknown>) => {
+      const q = admin.from('contracts').update(rij).eq('id', contract_id).not('status', 'in', NIET_MEER_TE_TEKENEN)
+      return (contract.pdf_path ? q.eq('pdf_path', contract.pdf_path) : q).select('id')
+    }
+    let { data: gelukt, error: updateErr } = await zetGetekend({ ...getekend, ...(signedPdfPath ? { signed_pdf_path: signedPdfPath } : {}) })
+    // Fallback: if signed_pdf_path column is missing, retry the critical fields only
+    if (updateErr && signedPdfPath && /signed_pdf_path|schema cache|column/i.test(updateErr.message)) {
+      ({ data: gelukt, error: updateErr } = await zetGetekend(getekend))
+    }
+    if (updateErr) {
+      // Het bestand blijft staan: bij een weggevallen antwoord kan de databank het toch bewaard hebben.
+      console.error('[sign] CRITICAL: contract status update failed:', updateErr.message)
+      throw new Error(`Ondertekenen is niet gelukt: ${updateErr.message}`)
+    }
+    if (!(gelukt ?? []).length) {
+      if (signedPdfPath) await admin.storage.from('contracts').remove([signedPdfPath]).catch(() => null)
+      return NextResponse.json({ error: 'Dit contract werd net ondertekend of aangepast. Herlaad de pagina.' }, { status: 409 })
     }
 
     // ── Insert signature record — best effort ─────────────────────────────────
@@ -185,9 +233,9 @@ async function postMetAkkoord(req: NextRequest) {
         contract_id,
         signer_name,
         signer_email,
-        signer_phone: signer_phone || null,
-        signer_address: signer_address || null,
-        signer_vat: signer_vat || null,
+        signer_phone: eenRegel(signer_phone) || null,
+        signer_address: eenRegel(signer_address) || null,
+        signer_vat: eenRegel(signer_vat) || null,
         signature_url: null, // no longer stored separately; embedded in PDF
         signed_at: signedAt,
         ip_address: ip,
@@ -202,41 +250,13 @@ async function postMetAkkoord(req: NextRequest) {
       if (sigErr) console.error('[sign] handtekeningrij niet bewaard:', sigErr.message)
     } catch { }
 
-    // ── Update contract — CRITICAL OPERATION ──────────────────────────────────
-    // First try with signed_pdf_path — if column doesn't exist, retry without it
-    let updateErr: { message: string } | null = null
-    {
-      const { error } = await admin.from('contracts').update({
-        status: 'signed',
-        signer_name,
-        signer_email,
-        signed_at: signedAt,
-        ...(signedPdfPath ? { signed_pdf_path: signedPdfPath } : {}),
-      }).eq('id', contract_id)
-      updateErr = error
-    }
-    // Fallback: if signed_pdf_path column is missing, retry the critical fields only
-    if (updateErr && signedPdfPath) {
-      const { error } = await admin.from('contracts').update({
-        status: 'signed',
-        signer_name,
-        signer_email,
-        signed_at: signedAt,
-      }).eq('id', contract_id)
-      updateErr = error
-    }
-    if (updateErr) {
-      console.error('[sign] CRITICAL: contract status update failed:', updateErr.message)
-      throw new Error(`Ondertekening verwerkt, maar status update faalde: ${updateErr.message}`)
-    }
-
     // ── Ingevulde veldwaarden bewaren — best effort (kolom kan ontbreken) ─────
     if (field_values && typeof field_values === 'object') {
-      try { await admin.from('contracts').update({ field_values }).eq('id', contract_id) } catch { }
+      try { await admin.from('contracts').update({ field_values: ingevuld.waarden }).eq('id', contract_id) } catch { }
     }
 
     // ── Audit-log ─────────────────────────────────────────────────────────────
-    if (field_values && Object.keys(field_values as Record<string, unknown>).length > 0) {
+    if (Object.keys(ingevuld.waarden).length > 0) {
       await logContractEvent(admin, contract_id, 'filled', { actor: signer_email, ip, ua: userAgent })
     }
     await logContractEvent(admin, contract_id, 'signed', { actor: signer_email, ip, ua: userAgent, meta: { akkoord_algemene_voorwaarden: true, akkoord_privacyverklaring: true, privacy_versie: PRIVACY_VERSIE } })

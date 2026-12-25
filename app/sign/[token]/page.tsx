@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic'
 
 import { createAdminSupabaseClient, getSessionUser, getUserRole, isActiveStaff } from '@/lib/supabase/server'
 import { klantVelden, saneerVelden } from '@/lib/contracten/ons-velden'
+import { documentVersie } from '@/lib/contracten/tekenlink'
 import { notFound } from 'next/navigation'
 import { headers } from 'next/headers'
 import { isAutomatischeBezoeker, toestelVan } from '@/lib/klant-geopend'
@@ -14,6 +15,9 @@ import { isNietDoorgegaan } from '@/lib/contract-status'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { eigenVoorwaardenVoor } from '@/lib/voorwaarden'
 import { juridischIngevuld } from '@/lib/werking/instellingen'
+
+/** Opnieuw geopend binnen deze tijd is hetzelfde bezoek: één regel in de tijdlijn. */
+const ZELFDE_BEZOEK_MS = 5 * 60_000
 
 export default async function SignContractPage({ params }: { params: { token: string } }) {
   const admin = createAdminSupabaseClient()
@@ -102,7 +106,14 @@ export default async function SignContractPage({ params }: { params: { token: st
       team = !!ik && ((await getUserRole(ik.id)) === 'admin' || (await isActiveStaff(ik.id)))
     } catch { team = false }
     if (!team && !isAutomatischeBezoeker(ua)) {
-      try { await logContractEvent(admin, contract.id, 'opened', { ua, meta: { via: 'sign-page', door: 'klant', toestel: toestelVan(ua) } }) } catch { }
+      let zelfdeBezoek = false
+      if (contract.klant_geopend_op) {
+        const { data: vorige } = await admin.from('contract_events').select('created_at').eq('contract_id', contract.id).eq('event_type', 'opened').order('created_at', { ascending: false }).limit(1).maybeSingle()
+        zelfdeBezoek = !!vorige && Date.now() - new Date(vorige.created_at).getTime() < ZELFDE_BEZOEK_MS
+      }
+      if (!zelfdeBezoek) {
+        try { await logContractEvent(admin, contract.id, 'opened', { ua, meta: { via: 'sign-page', door: 'klant', toestel: toestelVan(ua) } }) } catch { }
+      }
       const nu = new Date().toISOString()
       // Eerste keer dat de klant opent: datum bewaren (veerkrachtig vóór de migratie).
       if (!contract.klant_geopend_op) {
@@ -209,6 +220,7 @@ export default async function SignContractPage({ params }: { params: { token: st
             token={params.token}
             signerName={signerName}
             signerEmail={signerEmail}
+            documentVersie={documentVersie(contract.pdf_path)}
             fields={klantVelden(saneerVelden(contract.detected_fields))}
           />
         )}

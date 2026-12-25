@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { timingSafeEqual } from 'node:crypto'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { safeMessage } from '@/lib/api-error'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { raadDiensten, bedrijfVan, projectVerantwoordelijke, type DienstKey } from '@/lib/opdrachten-kanban'
 import { vandaagISO } from '@/lib/opdrachten'
@@ -151,6 +152,6 @@ export async function POST(req: NextRequest) {
     await voegNotitieToe(admin, id, notitie, 'systeem', null)
     return NextResponse.json({ ok: true, leadId: id, opdrachtId: id, bestaand: false })
   } catch (err) {
-    return NextResponse.json({ error: err instanceof Error ? err.message : 'Verwerken mislukt' }, { status: 500 })
+    return NextResponse.json({ error: safeMessage(err, 'leads.website') }, { status: 500 })
   }
 }

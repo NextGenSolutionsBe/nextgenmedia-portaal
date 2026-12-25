@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { safeMessage } from '@/lib/api-error'
 import { herkenToken, geenToegang } from '@/lib/harrie/auth'
 import { verwerkGebeurtenis } from '@/lib/harrie/events'
 
@@ -21,14 +22,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Geen geldige JSON.' }, { status: 400 })
     }
     const uit = await verwerkGebeurtenis(body)
-    if (!uit.ok) return NextResponse.json({ error: uit.fout }, { status: uit.status })
+    if (!uit.ok) return NextResponse.json({ error: uit.status < 500 ? uit.fout : safeMessage(uit.fout, 'harrie.events') }, { status: uit.status })
     return NextResponse.json(
       { ok: true, leadId: uit.leadId, resultaat: uit.resultaat },
       { status: uit.status },
     )
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Verwerken mislukt' },
+      { error: safeMessage(err, 'harrie.events') },
       { status: 500 },
     )
   }

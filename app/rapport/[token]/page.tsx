@@ -88,7 +88,7 @@ export default async function RapportPagina({ params }: { params: { token: strin
               {!rapport.workflows.length && <p className="text-sm text-[#5E5E5E] flex items-center gap-2"><FileText className="h-4 w-4" />Het rapport heeft nog geen workflows.</p>}
             </section>
             {rapport.workflows.length > 0 && (
-              <RapportAkkoord token={params.token} contact={rapport.contact} klant={rapport.bedrijf}
+              <RapportAkkoord token={params.token} versie={rapport.afgerond_op}contact={rapport.contact} klant={rapport.bedrijf}
                 workflows={rapport.workflows.map((w) => ({ id: w.id, naam: w.naam, prijs: w.prijs }))}
                 voorwaarden={rapport.voorwaarden} betaling={rapport.betaling} />
             )}

@@ -156,6 +156,8 @@ export async function tekenRapport(admin: Admin, token: string, b: Record<string
   const akkoord = controleerAkkoord(b)
   if (!akkoord.ok) throw new RapportLinkFout(akkoord.fout)
   if (!zelfdeVersie(r.rapport.voorwaarden, b.voorwaarden_versie)) throw new RapportLinkFout('De algemene voorwaarden werden net aangepast. Herlaad de pagina en lees ze opnieuw.', 409)
+  // Heropend en opnieuw afgerond terwijl de pagina open stond: de prijzen kunnen anders zijn dan wat de klant las.
+  if (typeof b.rapport_versie === 'string' && b.rapport_versie !== r.deal.rapport_afgerond_op) throw new RapportLinkFout('Het rapport werd aangepast. Herlaad de pagina en lees het opnieuw.', 409)
   const hand = leesHandtekening(b.handtekening)
   if (!hand.ok) throw new RapportLinkFout(hand.fout)
   const png = new Uint8Array(Buffer.from(hand.base64, 'base64'))

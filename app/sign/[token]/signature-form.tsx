@@ -14,6 +14,7 @@ export function SignatureForm({
   token,
   signerName,
   signerEmail,
+  documentVersie = null,
   fields = [],
   voorwaarden: eigen = null,
   betaling = null,
@@ -26,11 +27,17 @@ export function SignatureForm({
   token: string
   signerName: string
   signerEmail: string
+  /** Merkteken van de getoonde pdf: werd ze intussen vervangen, dan vraagt de server om opnieuw te lezen. */
+  documentVersie?: string | null
   fields?: SignField[]
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [isDrawing, setIsDrawing] = useState(false)
   const [hasSig, setHasSig] = useState(false)
+  // Enkel te vragen als wij de naam of het e-mailadres niet kennen.
+  const [naam, setNaam] = useState(signerName)
+  const [email, setEmail] = useState(signerEmail)
+  const wieOntbreekt = !naam.trim() || !email.trim()
   const [agreed, setAgreed] = useState(false)
   // Algemene voorwaarden (ook voor toekomstige opdrachten) en privacyverklaring: altijd verplicht.
   const [voorwaarden, setVoorwaarden] = useState(false)
@@ -100,6 +107,7 @@ export function SignatureForm({
     e.preventDefault()
     if (!hasSig) return
     if (!agreed || !voorwaarden || !privacy) return
+    if (wieOntbreekt) { alert('Vul uw naam en e-mailadres in.'); return }
     if (missingRequired) { alert('Vul alle verplichte velden in.'); return }
 
     setLoading(true)
@@ -110,13 +118,14 @@ export function SignatureForm({
         body: JSON.stringify({
           token,
           contract_id: contractId,
-          signer_name: signerName,
-          signer_email: signerEmail,
+          signer_name: naam,
+          signer_email: email,
           signature_data_url: canvasRef.current!.toDataURL('image/png'),
           field_values: values,
           akkoord_voorwaarden: voorwaarden,
           akkoord_privacy: privacy,
           voorwaarden_versie: eigen?.versie ?? null,
+          document_versie: documentVersie,
         }),
       })
       const json = await res.json()
@@ -140,7 +149,7 @@ export function SignatureForm({
         <div>
           <h2 className="text-xl font-bold mb-2">Contract ondertekend</h2>
           <p className="text-sm text-gray-500">
-            Bedankt{signerName ? `, ${signerName}` : ''}. Uw handtekening is rechtstreeks op het contract geplaatst.
+            Bedankt{naam ? `, ${naam}` : ''}. Uw handtekening is rechtstreeks op het contract geplaatst.
           </p>
         </div>
         {signedPdfUrl ? (
@@ -176,6 +185,42 @@ export function SignatureForm({
           <div className="min-w-0">
             {signerName && <div className="text-sm font-semibold text-gray-900 truncate">{signerName}</div>}
             {signerEmail && <div className="text-xs text-gray-500 truncate">{signerEmail}</div>}
+          </div>
+        </div>
+      )}
+
+      {(!signerName || !signerEmail) && (
+        <div className="card-base space-y-3">
+          <h2 className="font-semibold text-gray-900">Wie tekent?</h2>
+          <div className="grid sm:grid-cols-2 gap-3">
+            {!signerName && (
+              <div>
+                <label htmlFor="teken-naam" className="block text-xs font-medium text-gray-600 mb-1">Uw naam *</label>
+                <input
+                  id="teken-naam"
+                  type="text"
+                  autoComplete="name"
+                  maxLength={120}
+                  className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-900/15"
+                  value={naam}
+                  onChange={(e) => setNaam(e.target.value)}
+                />
+              </div>
+            )}
+            {!signerEmail && (
+              <div>
+                <label htmlFor="teken-email" className="block text-xs font-medium text-gray-600 mb-1">Uw e-mailadres *</label>
+                <input
+                  id="teken-email"
+                  type="email"
+                  autoComplete="email"
+                  maxLength={254}
+                  className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-900/15"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -312,7 +357,7 @@ export function SignatureForm({
 
       <button
         type="submit"
-        disabled={loading || !hasSig || !agreed || !voorwaarden || !privacy || missingRequired}
+        disabled={loading || !hasSig || !agreed || !voorwaarden || !privacy || missingRequired || wieOntbreekt}
         className="btn-primary w-full justify-center py-3 text-base disabled:opacity-40 disabled:cursor-not-allowed"
       >
         {loading ? (

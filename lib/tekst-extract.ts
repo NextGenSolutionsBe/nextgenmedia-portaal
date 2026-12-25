@@ -1,6 +1,7 @@
 import 'server-only'
 import { readZip } from '@/lib/zip'
 import { parseXlsx } from '@/lib/sales/xlsx'
+import { zorgVoorPdfjsInNode } from '@/lib/pdfjs-server'
 
 /**
  * Tekst uit bestekdocumenten halen. Kost geen AI-tokens: dit is puur lezen.
@@ -34,6 +35,7 @@ async function extractPdf(data: Uint8Array): Promise<ExtractResultaat> {
   let pdfjs: typeof import('pdfjs-dist/legacy/build/pdf.mjs')
   try {
     // De legacy-build is degene die buiten een browser werkt.
+    zorgVoorPdfjsInNode()
     pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
   } catch (e) {
     // Zonder deze regel is "pdf_lezer_ontbreekt" niet te onderscheiden van een
