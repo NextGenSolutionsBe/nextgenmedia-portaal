@@ -80,12 +80,12 @@ test('verwijderen en certificaat: zonder een van de lezingen blijft alles staan'
   assert.equal(t.vesting_contracten.length, 1)
 })
 
-test('aankoop: kan de app de rol of het dossier niet lezen, dan kiest ze geen goedkeurder', async () => {
+test('aankoop bewaren of goedkeuren: kan de app de rol of het dossier niet lezen, dan kiest ze geen goedkeurder', async () => {
   begin()
   Object.assign(db, { auth: { admin: { getUserById: async (id: string) => ({ data: { user: { id, email: mail(id) } } }) } } })
   await db.from('user_roles').insert({ user_id: 'baas', role: 'admin' })
   await db.from('personeel').insert({ auth_user_id: 'medewerker', een_op_een_door: 'vennoot', verlof_goedkeurder: null })
   const wie = { userId: 'medewerker', email: mail('medewerker') }
-  assert.deepEqual((await aankoopRegels(db, wie)).goedkeurders, [mail('vennoot')])
-  for (const tabel of ['user_roles', 'personeel']) { faalt = tabel; await assert.rejects(aankoopRegels(db, wie), /timeout/, tabel) }
+  assert.deepEqual((await aankoopRegels(db, wie, { streng: true })).goedkeurders, [mail('vennoot')])
+  for (const tabel of ['user_roles', 'personeel']) { faalt = tabel; await assert.rejects(aankoopRegels(db, wie, { streng: true }), /timeout/, tabel) }
 })
