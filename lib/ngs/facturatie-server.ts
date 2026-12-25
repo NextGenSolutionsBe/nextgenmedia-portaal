@@ -34,7 +34,7 @@ async function invoeg(admin: Admin, rij: Record<string, unknown>): Promise<strin
 
 /** Eén factuur bij Te factureren met haar regels. Bestaat de sleutel al, dan die factuur. */
 async function zetFactuur(admin: Admin, o: { clientId: string; sleutel: string; titel: string; regels: FactuurRegel[]; note: string; door: string | null }): Promise<string> {
-  const inst = await leesInstellingen()
+  const inst = await leesInstellingen(true)
   const btw = inst.facturatie.standaard_btw_pct
   const termijn = await betaaltermijnVan(admin, SOLUTIONS)
   const dag = vandaag()

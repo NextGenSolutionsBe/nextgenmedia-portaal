@@ -12,7 +12,8 @@ export const dynamic = 'force-dynamic'
  */
 export default async function OfferteOpmakenPagina({ searchParams }: { searchParams?: { client?: string; opdracht?: string; id?: string } }) {
   // Migratie naar een ander platform (Care, nieuwe werking fase 6): het vanaf-bedrag uit Instellingen → Werking.
-  const werking = await leesInstellingen().then((i) => i.werking).catch(() => null)
+  // Lukt het lezen niet, dan geen knoppen voor pakketten en presets: nooit de beginprijzen als onze prijzen tonen.
+  const werking = await leesInstellingen(true).then((i) => i.werking).catch(() => null)
   const migratie = werking?.care.migratie_vanaf ?? null
   // Pakketten social media, Community management en losse foto en video (nieuwe werking fase 7).
   const media = werking?.media ?? null

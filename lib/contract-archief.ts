@@ -83,7 +83,7 @@ async function laadDossier(admin: Admin, contractId: string, bron: string, versi
     c.client_id ? admin.from('clients').select('company_name, contact_name').eq('id', c.client_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
     admin.from('contract_signatures').select('*').eq('contract_id', contractId).order('signed_at', { ascending: false }).limit(1).maybeSingle(),
     admin.from('contract_events').select('event_type, created_at, actor, ip_address, user_agent').eq('contract_id', contractId).order('created_at', { ascending: true }).limit(200),
-    leesInstellingen().catch(() => null),
+    leesInstellingen(true),
     c.bedrijf === 'nextgensolutions' ? admin.from('bedrijven').select('handelsnaam').eq('slug', 'nextgensolutions').maybeSingle() : Promise.resolve({ data: null, error: null }),
   ])
   stopBijLeesfout(klantR, sigR, eventsR, merkR)
@@ -398,7 +398,7 @@ export async function archiveerContract(admin: Admin, contractId: string, bron: 
   const certificaatNr = await reserveerCertificaatnummer(admin, contractId, versie)
   const dossier = await laadDossier(admin, contractId, bron, versie, hashContract, certificaatNr)
 
-  const instellingen = await leesInstellingen().catch(() => null)
+  const instellingen = await leesInstellingen(true)
   const doc = instellingen?.documenten
   // Contracten van NextGenMedia (alles behalve NextGenSolutions): logo en woud van NextGenMedia (lib/ngm-merk.ts).
   // Contracten van NextGenSolutions: logo, inkt en NextGen-blauw van NextGenSolutions (lib/ngs-merk.ts).
@@ -502,9 +502,10 @@ export async function combineerPdfs(contract: Uint8Array, certificaat: Uint8Arra
 
 // ── Melding naar Legal ───────────────────────────────────────────────────────
 
-/** De meldingsgebeurtenissen van een contract (voor de idempotentiecontrole). */
+/** De meldingsgebeurtenissen van een contract (voor de idempotentiecontrole). Niet te lezen is niet "nog niet verstuurd". */
 async function meldingGebeurtenissen(admin: Admin, contractId: string): Promise<MeldingGebeurtenis[]> {
-  const { data } = await admin.from('contract_events').select('event_type, created_at, meta').eq('contract_id', contractId).in('event_type', ['melding_verstuurd', 'melding_mislukt']).order('created_at', { ascending: false }).limit(50)
+  const { data, error } = await admin.from('contract_events').select('event_type, created_at, meta').eq('contract_id', contractId).in('event_type', ['melding_verstuurd', 'melding_mislukt']).order('created_at', { ascending: false }).limit(50)
+  stopBijLeesfout({ error })
   return ((data ?? []) as MeldingGebeurtenis[])
 }
 

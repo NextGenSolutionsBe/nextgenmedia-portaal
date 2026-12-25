@@ -6,6 +6,7 @@ import { monoLabel, ngmFonts, ngmLogo, NGM_PDF } from '@/lib/pdf-merk'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { KLANT_ZIET_SHOOT, klantZietShoot } from '@/lib/shoots/klant'
 import { passendeTekens } from '@/lib/pdf-knip'
+import { rijOfFout } from '@/lib/leesfout'
 import {
   splitsInRegels, veilig, datumLang, datumKort, heeftInhoud,
   type ShootDocumentItem, type ShootDocumentShoot,
@@ -264,23 +265,24 @@ const plusDagen = (iso: string, dagen: number) => {
  *  - Zonder shoot(datum): alle nog niet gepubliceerde items.
  * De aanroeper bepaalt `clientId` (admin: URL na requireStaff; portaal: altijd
  * de geresolveerde sessie) — hier wordt dat niet meer betwist.
+ * Lukt een lezing niet, dan een fout: anders staan de verkeerde scripts in het document, of lijken er geen te zijn.
  */
 export async function laadShootDocumentData(admin: Admin, clientId: string, shootId?: string | null, voorKlant = false): Promise<ShootDocumentData> {
-  const { data: klant } = await admin.from('clients').select('id, company_name').eq('id', clientId).maybeSingle()
+  const klant = rijOfFout<{ id: string; company_name: string | null } | null>(await admin.from('clients').select('id, company_name').eq('id', clientId).maybeSingle())
   if (!klant) return { leeg: true, reden: 'geen_klant' }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const gaatDoor = (q: any) => { const open = q.neq('status', 'geannuleerd'); return voorKlant ? open.or(KLANT_ZIET_SHOOT) : open }
   let shootRij: ShootRij | null = null
   if (shootId) {
-    const { data } = await admin.from('shoot_briefings').select('id, shoot_date, start_time, end_time, location, briefing, status, laatst_verstuurd_op')
-      .eq('id', shootId).eq('client_id', clientId).maybeSingle()
+    const data = rijOfFout(await admin.from('shoot_briefings').select('id, shoot_date, start_time, end_time, location, briefing, status, laatst_verstuurd_op')
+      .eq('id', shootId).eq('client_id', clientId).maybeSingle())
     if (!data || (voorKlant && !klantZietShoot(data))) return { leeg: true, reden: 'geen_shoot' }
     shootRij = data as ShootRij
   } else {
-    const { data } = await gaatDoor(admin.from('shoot_briefings').select('id, shoot_date, start_time, end_time, location, briefing')
+    const data = rijOfFout(await gaatDoor(admin.from('shoot_briefings').select('id, shoot_date, start_time, end_time, location, briefing')
       .eq('client_id', clientId).gte('shoot_date', vandaagBrussel()))
-      .order('shoot_date', { ascending: true }).limit(1).maybeSingle()
+      .order('shoot_date', { ascending: true }).limit(1).maybeSingle())
     shootRij = (data as ShootRij | null) ?? null
   }
 
@@ -288,16 +290,16 @@ export async function laadShootDocumentData(admin: Admin, clientId: string, shoo
     .select('id, title, script, media_notes, planned_date, content_type, platforms, platform, status')
     .eq('client_id', clientId)
   if (shootRij?.shoot_date) {
-    const { data: volgende } = await gaatDoor(admin.from('shoot_briefings').select('shoot_date')
+    const volgende = rijOfFout(await gaatDoor(admin.from('shoot_briefings').select('shoot_date')
       .eq('client_id', clientId).neq('id', shootRij.id).gt('shoot_date', shootRij.shoot_date))
-      .order('shoot_date', { ascending: true }).limit(1).maybeSingle()
+      .order('shoot_date', { ascending: true }).limit(1).maybeSingle())
     q = q.gte('planned_date', shootRij.shoot_date)
     const volgendeDatum = (volgende as { shoot_date: string } | null)?.shoot_date ?? null
     q = volgendeDatum ? q.lt('planned_date', volgendeDatum) : q.lte('planned_date', plusDagen(shootRij.shoot_date, 60))
   } else {
     q = q.neq('status', 'published')
   }
-  const { data: itemRijen } = await q.order('planned_date', { ascending: true }).order('created_at', { ascending: true })
+  const itemRijen = rijOfFout(await q.order('planned_date', { ascending: true }).order('created_at', { ascending: true }))
   const items = ((itemRijen ?? []) as ShootDocumentItem[])
   if (!heeftInhoud(items)) return { leeg: true, reden: 'geen_inhoud' }
 

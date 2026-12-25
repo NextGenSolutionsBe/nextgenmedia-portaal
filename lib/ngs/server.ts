@@ -187,7 +187,7 @@ export async function verplaatsDeal(admin: Admin, id: string, b: Record<string, 
     patch.vervolg_op = t.toISOString()
   }
   if (v.patch.fase === 'audit') {
-    const w = (await leesInstellingen()).werking.verkoop
+    const w = (await leesInstellingen(true)).werking.verkoop
     const a = controleerAudit(b, { max_processen: w.max_processen, presentatie_max_dagen: w.presentatie_max_dagen, prijs: (n) => auditPrijs(n, w) })
     if (!a.ok) throw new NgsFout(a.fout)
     // De klant: van het getekende contract, of zoals gekozen, of wat al op de deal stond.
