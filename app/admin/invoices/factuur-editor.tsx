@@ -12,7 +12,9 @@ import { InterneKostCheck } from './interne-kost'
 import { SlimInvullen } from './slim-invullen'
 import { formatEuro } from '@/lib/utils'
 import { DEFAULT_VAT } from '@/lib/invoices'
-import { factuurdagVan } from '@/lib/facturatie/reeks'
+import { factuurdagVan, reeksLijnen } from '@/lib/facturatie/reeks'
+import { vandaagBrussel } from '@/lib/facturatie/planner-model'
+import { nieuweSleutel } from '@/lib/deelstappen'
 import { heeftKilometers, berekenTotalen, berekenRegel, nieuweRegel, hernummer, samengevoegdeRegels, verplaatsRegel, dupliceerRegel, verwijderRegel, getal, EENHEDEN, type FactuurRegel } from '@/lib/facturen/regels'
 import { VERZENDSTATUS, KIESBARE_STATUSSEN, redenVerplicht, normaliseerVerzendstatus, type Verzendstatus, type Betaalstatus } from '@/lib/facturen/status'
 import { Bevestig, INP } from '@/app/admin/instellingen/ui'
@@ -130,6 +132,8 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
   const [id, setId] = useState<string | null>(invoiceId ?? null)
   useEffect(() => { setId(invoiceId ?? null) }, [invoiceId])
   const nieuw = !id
+  // Eén sleutel per venster: een dubbelklik of een verbinding die wegviel maakt nooit een tweede factuur of reeks.
+  const aanmaakSleutel = useRef(nieuweSleutel())
   const [klanten, setKlanten] = useState<Klant[]>([])
   const [contracten, setContracten] = useState<ContractOptie[]>([])
   const [factuur, setFactuur] = useState<Factuur | null>(null)
@@ -151,7 +155,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
   const [verzendDatum, setVerzendDatum] = useState('')
 
   const [kop, setKop] = useState({
-    invoice_date: standaard?.invoice_date ?? new Date().toISOString().slice(0, 10), due_date: '', payment_term_days: '30', periode: '',
+    invoice_date: standaard?.invoice_date ?? vandaagBrussel(), due_date: '', payment_term_days: '30', periode: '',
     client_id: standaard?.client_id ?? '', contract_id: standaard?.contract_id ?? '', description: standaard?.description ?? '', reference: '', currency: 'EUR', note: '', vat_pct: String(DEFAULT_VAT), verantwoordelijke: '',
     // Bestelbonnummer van de klant: komt vanzelf van het contract als dat er een heeft.
     klant_referentie: '',
@@ -208,10 +212,13 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
       const body = { ...kop, client_id: kop.client_id || null, contract_id: kop.contract_id || null, payment_term_days: kop.payment_term_days === '' ? null : getal(kop.payment_term_days, 30), regels }
       const r = nieuw
         ? (herhaling === 'maandelijks'
-          ? await fetch('/api/admin/invoices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'recurring', client_id: body.client_id, contract_id: body.contract_id, start_month: kop.invoice_date.slice(0, 7), end_month: null, description: kop.description, amount_excl: totalen.excl, vat_pct: btw, invoice_day: factuurdagVan(kop.invoice_date), verantwoordelijke: kop.verantwoordelijke, payment_term_days: body.payment_term_days, lines: regels.map((x) => ({ omschrijving: x.omschrijving || x.artikel, aantal: x.aantal, prijs_excl: x.prijs_excl, classificatie: x.classificatie })) }) })
-          : await fetch('/api/admin/invoices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'aanmaken', ...body }) }))
+          ? await fetch('/api/admin/invoices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'recurring', client_id: body.client_id, contract_id: body.contract_id, start_month: kop.invoice_date.slice(0, 7), end_month: null, description: kop.description, amount_excl: totalen.excl, vat_pct: totalen.perBtw.length === 1 ? totalen.perBtw[0].pct : btw, invoice_day: factuurdagVan(kop.invoice_date), verantwoordelijke: kop.verantwoordelijke, payment_term_days: body.payment_term_days, klant_referentie: kop.klant_referentie || null, note: kop.note || null, aanmaak_sleutel: aanmaakSleutel.current, lines: reeksLijnen(regels) }) })
+          : await fetch('/api/admin/invoices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'aanmaken', aanmaak_sleutel: aanmaakSleutel.current, ...body }) }))
         : await fetch(`/api/admin/invoices/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, samengevoegde_regels: samengevoegd.current, ...(status === 'verstuurd' && verzendDatum ? { sent_at: verzendDatum } : {}) }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
+      if (nieuw && j.warning) toast.warning(`Niet gelukt: ${j.warning}.`)
+      // Viel het antwoord van de vorige poging weg, dan stond ze er al zoals ze toen was.
+      if (nieuw && j.al_opgeslagen) toast.info('De vorige poging was toch gelukt. Kijk even na of alles erop staat.')
       toast.success(nieuw ? (herhaling === 'maandelijks' ? 'Maandelijkse facturatie aangemaakt — elke maand verschijnt ze in de lijst en de planner.' : 'Factuur aangemaakt — staat in Facturen, in de planner en op het contract.') : 'Factuur opgeslagen.')
       onSaved?.(nieuw ? j.id : id!)
       if (nieuw) {

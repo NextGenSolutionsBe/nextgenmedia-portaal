@@ -20,6 +20,7 @@ import { InterneKostCheck } from './interne-kost'
 import { heeftKilometers } from '@/lib/facturen/regels'
 import { FactuurMaken } from './factuur-maken'
 import { Bundelen } from './bundelen'
+import { laadOpViaLink } from '@/lib/opladen-via-link'
 
 /**
  * “Bekijken”: alles van één facturatie-item op één plek. Bovenaan wat je
@@ -97,9 +98,8 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
 
   const uploadBijlage = async (f: File) => {
     if (!data?.invoice_id) return
-    const fd = new FormData(); fd.append('file', f); fd.append('invoice_id', data.invoice_id)
     setBezig(true)
-    try { const r = await fetch('/api/admin/invoices/bijlagen', { method: 'POST', body: fd }); const j = await r.json(); if (!r.ok) throw new Error(j.error); toast.success('Bijlage toegevoegd.'); await laad() }
+    try { await laadOpViaLink('/api/admin/invoices/bijlagen', f, { maxMb: 15, velden: { invoice_id: data.invoice_id } }); toast.success('Bijlage toegevoegd.'); await laad() }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Uploaden mislukt') } finally { setBezig(false) }
   }
   const verwijderBijlage = async (id: string, naam: string) => {

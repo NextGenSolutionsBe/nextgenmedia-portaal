@@ -114,6 +114,9 @@ async function slaLijnenOp(admin: Admin, ref: FactuurRef, lijnen: unknown, actor
   }
 }
 
+/** De sleutel van één opslagactie in het scherm, of null als er geen geldige meekwam. */
+const aanmaakSleutelVan = (v: unknown): string | null => (typeof v === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(v) ? `aanmaak:${v}` : null)
+
 async function safeInsertId(admin: Admin, table: string, row: Record<string, unknown>): Promise<string> {
   const r: Record<string, unknown> = { ...row }
   for (let i = 0; i < 6; i++) {
@@ -334,6 +337,12 @@ async function postHandler(req: NextRequest) {
       // Een item met ontbrekende prijs mag bewaard worden (het staat dan op
       // "gegevens ontbreken" en wordt niet ongemerkt afgewerkt); negatief niet.
       if (t.excl < 0) return NextResponse.json({ error: 'Het totaal kan niet negatief zijn.' }, { status: 400 })
+      // Dezelfde opslagactie (dubbelklik, netwerk dat opnieuw probeert) wordt nooit twee keer verwerkt.
+      const aanmaakSleutel = aanmaakSleutelVan(b.aanmaak_sleutel)
+      if (aanmaakSleutel) {
+        const { data: al } = await admin.from('invoices').select('id, invoice_date, status').eq('voorstel_sleutel', aanmaakSleutel).maybeSingle()
+        if (al) return NextResponse.json({ id: al.id, invoice_date: al.invoice_date, status: al.status, al_opgeslagen: true })
+      }
       // Eén moment van een terugkerende facturatie met eigen artikelen: wordt
       // een eigen item, gekoppeld aan die maand. Nooit twee keer.
       const recMaand = b.recurring_maand && typeof b.recurring_maand === 'object' ? b.recurring_maand as { recurring_id?: string; maand?: string } : null
@@ -345,12 +354,6 @@ async function postHandler(req: NextRequest) {
       }
       let contractBedrijf: string | null = null
       if (b.contract_id) { const { data: c } = await admin.from('contracts').select('id, bedrijf').eq('id', String(b.contract_id)).maybeSingle(); if (!c) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 400 }); contractBedrijf = (c as { bedrijf?: string | null }).bedrijf ?? null }
-      // Dezelfde opslagactie (dubbelklik, netwerk dat opnieuw probeert) wordt nooit twee keer verwerkt.
-      const aanmaakSleutel = typeof b.aanmaak_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.aanmaak_sleutel) ? `aanmaak:${b.aanmaak_sleutel}` : null
-      if (aanmaakSleutel) {
-        const { data: al } = await admin.from('invoices').select('id, invoice_date, status').eq('voorstel_sleutel', aanmaakSleutel).maybeSingle()
-        if (al) return NextResponse.json({ id: al.id, invoice_date: al.invoice_date, status: al.status, al_opgeslagen: true })
-      }
       const month = invoiceDate.slice(0, 7)
       // Zonder eigen termijn: die van het bedrijf (factuur of contract), anders de algemene uit Instellingen (nieuwe werking fase 5).
       const termijn = b.payment_term_days != null && Number.isFinite(Number(b.payment_term_days)) ? Math.max(0, Math.round(Number(b.payment_term_days)))
@@ -411,9 +414,23 @@ async function postHandler(req: NextRequest) {
       const end = b.end_month ? String(b.end_month).slice(0, 7) : null
       if (end !== null && !/^\d{4}-\d{2}$/.test(end)) return NextResponse.json({ error: 'Kies de laatste maand uit de lijst (formaat JJJJ-MM).' }, { status: 400 })
       if (end !== null && end < start) return NextResponse.json({ error: 'De laatste maand ligt vóór de eerste maand.' }, { status: 400 })
+      // De artikelen komen op elke factuur van de reeks: samen moeten ze het bedrag per maand geven.
+      const lijnen = Array.isArray(b.lines) ? b.lines : []
+      const som = berekenTotalen(normaliseerRegels(lijnen, vat)).excl
+      if (lijnen.length > 0 && Math.abs(som - excl) > 0.01) return NextResponse.json({ error: `De artikelen tellen op tot € ${som.toFixed(2)}, maar het bedrag per maand is € ${excl.toFixed(2)}. Vernieuw de pagina en probeer opnieuw.` }, { status: 400 })
+      // Dezelfde opslagactie (dubbelklik, een verbinding die wegviel) maakt nooit een tweede reeks.
+      const sleutel = aanmaakSleutelVan(b.aanmaak_sleutel)
+      const alReeks = async () => {
+        if (!sleutel) return null
+        const { data } = await admin.from('recurring_invoices').select('id, revenue_id').eq('aanmaak_sleutel', sleutel).maybeSingle()
+        return data ? NextResponse.json({ id: data.id, revenue_id: data.revenue_id ?? null, al_opgeslagen: true }) : null
+      }
+      const al = await alReeks()
+      if (al) return al
       const invoiceDay = INVOICE_DAYS.includes(b.invoice_day) ? b.invoice_day : 'last'
       const revenueId = b.revenue_id || await linkOrCreateForecast(admin, { client_id: b.client_id || null, service_slug: b.service_slug || null, month: start, amount_excl: excl, description: b.description || null, recurring: true, start_month: start, end_month: end })
-      const id = await safeInsertId(admin, 'recurring_invoices', {
+      let id: string
+      try { id = await safeInsertId(admin, 'recurring_invoices', {
         client_id: b.client_id || null, service_slug: b.service_slug || null,
         start_month: start, end_month: end, description: b.description || null,
         amount_excl: excl, vat_pct: vat, amount_incl: inclFromExcl(excl, vat),
@@ -422,13 +439,22 @@ async function postHandler(req: NextRequest) {
         payment_term_days: b.payment_term_days === undefined || b.payment_term_days === null || b.payment_term_days === '' ? null : termijnOfStandaard(b.payment_term_days),
         mededeling: b.mededeling ? String(b.mededeling).slice(0, 4000) : null,
         klant_referentie: b.klant_referentie ? String(b.klant_referentie).trim().slice(0, 200) : null,
-      })
+        aanmaak_sleutel: sleutel,
+      }) } catch (e) {
+        // Net door een tweede verzoek met dezelfde sleutel aangemaakt.
+        const net = await alReeks()
+        if (net) return net
+        throw e
+      }
       await slaLijnenOp(admin, { recurring_id: id, maand: start }, b.lines, actor)
+      // Een interne notitie hoort bij een maand: ze staat bij de eerste.
+      const notitie = typeof b.note === 'string' ? b.note.trim().slice(0, 4000) : ''
+      const { error: nf } = notitie ? await admin.from('recurring_invoice_months').upsert({ recurring_id: id, month: start, status: 'te_versturen', note: notitie }, { onConflict: 'recurring_id,month' }) : { error: null }
       try {
         revalidatePath('/admin/invoices'); revalidatePath('/admin/revenue/omzet'); revalidatePath('/admin/revenue')
         if (b.client_id) revalidatePath(`/admin/clients/${b.client_id}`)
       } catch { }
-      return NextResponse.json({ id, revenue_id: revenueId })
+      return NextResponse.json({ id, revenue_id: revenueId, warning: nf ? 'interne notitie' : null })
     }
 
     // Status zetten (werkt voor beide types; recurring per maand)

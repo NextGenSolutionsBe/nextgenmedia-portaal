@@ -11582,3 +11582,20 @@ BEGIN
 EXCEPTION WHEN unique_violation THEN
   RAISE WARNING 'Er staan al dubbele factuurnummers: het unieke slot is niet gezet.';
 END $$;
+
+-- ── Security review, ronde 2 (25 dec 2026): één opslagactie = één maandreeks, en alle actiegroepen in het logboek ──
+-- Terugdraaien: supabase/terugdraaien/security-ronde-2-20261225.sql.
+ALTER TABLE public.recurring_invoices ADD COLUMN IF NOT EXISTS aanmaak_sleutel text;
+CREATE UNIQUE INDEX IF NOT EXISTS recurring_invoices_aanmaak_sleutel_uniek ON public.recurring_invoices (aanmaak_sleutel) WHERE aanmaak_sleutel IS NOT NULL;
+-- De keuzelijst van de filter in Instellingen → Logboek. Enkel de server.
+CREATE OR REPLACE FUNCTION public.logboek_groepen(p_verborgen text[] DEFAULT '{}')
+RETURNS text[] LANGUAGE sql STABLE SET search_path = '' AS $$
+  SELECT coalesce(array_agg(g.groep ORDER BY g.groep), '{}')
+  FROM (
+    SELECT DISTINCT split_part(l.action, '.', 1) AS groep
+    FROM public.audit_log l
+    WHERE NOT EXISTS (SELECT 1 FROM unnest(p_verborgen) v WHERE starts_with(l.action, v))
+  ) g
+$$;
+REVOKE ALL ON FUNCTION public.logboek_groepen(text[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.logboek_groepen(text[]) TO service_role;

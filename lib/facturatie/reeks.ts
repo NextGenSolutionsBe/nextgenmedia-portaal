@@ -5,6 +5,7 @@
 // Deze module rekent enkel de geplande momenten uit die daaruit volgen, zodat
 // het scherm een voorbeeld kan tonen vóór er iets wordt aangemaakt.
 
+import type { FactuurRegel } from '@/lib/facturen/regels'
 import { heeftMaand, verschuifMaanden } from './maanden'
 
 export type ReeksType = 'eenmalig' | 'meerdere' | 'maandelijks'
@@ -99,6 +100,12 @@ export function factuurdagVan(startDatum: string): 'first' | 'mid' | 'last' | 'p
 }
 
 export const reeksTotaal = (m: ReeksMoment[]): { excl: number; incl: number } => ({ excl: rond(m.reduce((t, x) => t + x.bedrag_excl, 0)), incl: rond(m.reduce((t, x) => t + x.bedrag_incl, 0)) })
+
+/** De artikelen van een nieuwe reeks zoals de server ze verwacht. Elk veld gaat mee: zo komen ze op elke factuur van de reeks. */
+export const reeksLijnen = (regels: FactuurRegel[]) => regels.map((x) => ({
+  artikel: x.artikel, omschrijving: x.omschrijving || x.artikel, aantal: x.aantal, eenheid: x.eenheid, prijs_excl: x.prijs_excl, btw_pct: x.btw_pct,
+  korting_pct: x.korting_pct, korting_eur: x.korting_eur, is_extra: x.is_extra, classificatie: x.classificatie, dienst: x.dienst ?? null,
+}))
 
 type Getal = number | string | null | undefined
 const n0 = (v: Getal): number => Number(v) || 0
