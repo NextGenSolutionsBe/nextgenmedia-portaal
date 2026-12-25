@@ -5,7 +5,7 @@ import { kolomInfo, kolomVan, dienstInfo, isBedrijf, normaliseerDiensten, projec
 import { vandaagISO } from '@/lib/opdrachten'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { inBlokken } from '@/lib/alle-rijen'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { isWeigering } from '@/lib/rij-per-rij'
 import { mailboxen, mapPaden, veiligeFout } from './mailboxen'
 import { beoordeelProject } from './ai'
@@ -327,7 +327,8 @@ export async function maakKaartUitMail(
   b: { titel?: unknown; klant?: unknown; client_id?: unknown; diensten?: unknown; merk?: unknown; verantwoordelijke?: unknown },
   door: { email: string | null; naam: string | null },
 ): Promise<{ opdrachtId: string | null; dealId?: string }> {
-  const { data } = await admin.from('mail_projecten').select('*').eq('id', id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('mail_projecten').select('*').eq('id', id).maybeSingle()
+  nietTeLezen(leesFout)
   const r = data as (Record<string, unknown> & { status: MailProjectStatus; opdracht_id: string | null }) | null
   if (!r) throw new MailProjectFout('Voorstel niet gevonden.', 404)
   if (r.status === 'ja' && r.opdracht_id) return { opdrachtId: r.opdracht_id }

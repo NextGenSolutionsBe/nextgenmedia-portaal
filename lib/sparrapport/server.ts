@@ -3,7 +3,7 @@ import { baseUrl } from '@/lib/email'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { vandaagBrussel } from '@/lib/content/deadline-model'
 import { appPersonen, kiesPersoon, maakAppTaak } from '@/lib/agenda/app-taken-server'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { maakSparrapportPdf } from './pdf'
 import { voorstelSparrapport } from './ai'
 import {
@@ -62,7 +62,8 @@ async function rapportVanMeeting(admin: Admin, meetingId: string): Promise<Sparr
   return data ? naarRapport(data) : null
 }
 export async function leesRapport(admin: Admin, id: unknown): Promise<Sparrapport> {
-  const { data } = await admin.from('sparrapporten').select('*').eq('id', moetId(id)).maybeSingle()
+  const { data, error: leesFout } = await admin.from('sparrapporten').select('*').eq('id', moetId(id)).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new SparFout('Rapport niet gevonden.', 404)
   return naarRapport(data)
 }

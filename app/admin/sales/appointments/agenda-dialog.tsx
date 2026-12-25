@@ -1,10 +1,11 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, X, Link2, Save, UserRound, Unlink } from 'lucide-react'
 import { SIGNATURES, matchSignature } from '@/lib/sales/signatures'
 import { merkStijl } from '@/lib/sales/merk'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Existing = {
   id: string
@@ -147,6 +148,11 @@ export function AgendaDialog({ existing, pipelines = [], owners = [], isAdmin = 
     window.location.href = `/api/admin/sales/calendar/connect?${p}`
   }
 
+  // Zoals bewaard toen het venster openging: een handtekening die enkel uit de naam komt, is dus nog een wijziging.
+  const begin = useRef({
+    name: existing?.name ?? '', signature: SIGNATURES.find((s) => s.url === existing?.signature_image_url)?.key ?? '',
+    pipelineId: existing?.pipeline_id ?? null, clickupAssigneeId: existing?.clickup_assignee_id ?? null,
+  })
   const save = async () => {
     if (!existing) return
     if (!name.trim()) { toast.error('Vul een naam in'); return }
@@ -155,9 +161,8 @@ export function AgendaDialog({ existing, pipelines = [], owners = [], isAdmin = 
       const r = await fetch('/api/admin/sales/calendar/agenda', {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          id: existing.id, name: name.trim(), signature: effectiveKey,
-          pipelineId: merkId || null,
-          clickupAssigneeId: clickupId ? Number(clickupId) : null,
+          id: existing.id,
+          ...enkelGewijzigd({ name: name.trim(), signature: effectiveKey, pipelineId: merkId || null, clickupAssigneeId: clickupId ? Number(clickupId) : null }, begin.current),
         }),
       })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)

@@ -1,11 +1,13 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Plus, Trash2, Repeat, Check } from 'lucide-react'
 import type { Actiepunt } from '@/lib/ritme/model'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
 import { reeksTekst } from '@/lib/agenda/reeksen'
+import { minutenVanUur } from '@/lib/personeel/tijd'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Gesprek = { id: string; datum: string; notities: string | null; afspraken: Actiepunt[]; met_naam: string | null }
 const dag = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })
@@ -25,7 +27,7 @@ export function EenOpEenTab({ id }: { id: string }) {
     fetch(`/api/admin/personeel/${id}/een-op-een`, { cache: 'no-store' }).then((r) => r.json()).then((j) => { setLijst(j.gesprekken ?? []); setFout(j.fout ?? j.error ?? null) }).catch(() => setFout('Laden mislukt'))
   }, [id])
   useEffect(() => { laad() }, [laad])
-  const bewaar = async (g: Partial<Gesprek> & { weg?: boolean }) => {
+  const bewaar = async (g: Partial<Gesprek> & { weg?: boolean; gezien?: Partial<Gesprek> }) => {
     try {
       const r = await fetch(`/api/admin/personeel/${id}/een-op-een`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(g) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Bewaren mislukt')
@@ -51,11 +53,13 @@ export function EenOpEenTab({ id }: { id: string }) {
   )
 }
 
-function Formulier({ g, onBewaar, onAnnuleer }: { g: Gesprek; onBewaar: (g: Partial<Gesprek>) => void; onAnnuleer: () => void }) {
+function Formulier({ g, onBewaar, onAnnuleer }: { g: Gesprek; onBewaar: (g: Partial<Gesprek> & { gezien?: Partial<Gesprek> }) => void; onAnnuleer: () => void }) {
   const [datum, setDatum] = useState(g.datum)
   const [notities, setNotities] = useState(g.notities ?? '')
   const [afspraken, setAfspraken] = useState<Actiepunt[]>(g.afspraken)
   const [n, setN] = useState({ tekst: '', wie: '', aan_wie: '', tegen: '' })
+  const velden = { datum, notities, afspraken }
+  const begin = useRef(velden)
   return (
     <div className="card-base space-y-2">
       <input type="date" className="input-base !w-44" value={datum} onChange={(e) => setDatum(e.target.value)} aria-label="Datum" />
@@ -69,7 +73,7 @@ function Formulier({ g, onBewaar, onAnnuleer }: { g: Gesprek; onBewaar: (g: Part
         <input type="date" className="input-base" value={n.tegen} onChange={(e) => setN({ ...n, tegen: e.target.value })} aria-label="Tegen wanneer" />
         <button type="button" disabled={n.tekst.trim().length < 3 || !n.wie.trim()} onClick={() => { setAfspraken([...afspraken, { id: crypto.randomUUID(), tekst: n.tekst, wie: n.wie, aan_wie: n.aan_wie || null, tegen: n.tegen || null }]); setN({ tekst: '', wie: '', aan_wie: '', tegen: '' }) }} className="btn-secondary text-sm"><Plus className="h-4 w-4" /></button>
       </div>
-      <div className="flex justify-end gap-2"><button type="button" onClick={onAnnuleer} className="btn-secondary text-sm">Annuleren</button><button type="button" onClick={() => onBewaar({ id: g.id || undefined, datum, notities, afspraken })} className="btn-primary text-sm">Bewaren</button></div>
+      <div className="flex justify-end gap-2"><button type="button" onClick={onAnnuleer} className="btn-secondary text-sm">Annuleren</button><button type="button" onClick={() => onBewaar(g.id ? { id: g.id, ...velden, gezien: begin.current } : velden)} className="btn-primary text-sm">Bewaren</button></div>
     </div>
   )
 }
@@ -94,10 +98,17 @@ function VastGesprek({ id }: { id: string }) {
   const [open, setOpen] = useState(false)
   const [bezig, setBezig] = useState(false)
   const [f, setF] = useState({ dag: 2, van: '10:00', interval_weken: 2, duur_min: 30, met: '' })
+  // Zoals het lopende gesprek bewaard is: enkel wat je aanpast gaat mee. Nog geen gesprek = alles.
+  const begin = useRef<Record<string, unknown>>({})
   const laad = useCallback(() => {
     fetch(`/api/admin/medewerkers?deel=dossier&personeel=${id}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j: Vast | null) => {
       setD(j)
-      if (j) setF((x) => ({ ...x, interval_weken: j.instellingen.een_op_een.interval_weken, duur_min: j.instellingen.een_op_een.duur_min, met: j.eenOpEen.vennoot ?? j.ik, ...(j.eenOpEen.reeks ? { dag: j.eenOpEen.reeks.dagen[0] ?? 2, van: j.eenOpEen.reeks.van } : {}) }))
+      if (!j) return
+      const { reeks, vennoot } = j.eenOpEen, { interval_weken, duur_min } = j.instellingen.een_op_een
+      const moment = reeks ? { dag: reeks.dagen[0] ?? 2, van: reeks.van } : {}
+      const lopend = reeks && !reeks.eind_datum ? { ...moment, interval_weken: reeks.interval_weken, duur_min: minutenVanUur(reeks.tot) - minutenVanUur(reeks.van) } : null
+      setF((x) => ({ ...x, interval_weken, duur_min, met: vennoot ?? j.ik, ...moment, ...lopend }))
+      begin.current = lopend ? { ...lopend, met: j.personeel.een_op_een_door } : {}
     }).catch(() => setD(null))
   }, [id])
   useEffect(() => { laad() }, [laad])
@@ -130,11 +141,11 @@ function VastGesprek({ id }: { id: string }) {
           <div className="grid gap-2 grid-cols-2 sm:grid-cols-4">
             <label className="block"><span className="text-xs text-gray-600">Dag</span><select className="input-base" value={f.dag} onChange={(e) => setF({ ...f, dag: Number(e.target.value) })}>{DAG_NAMEN.map((n, i) => <option key={n} value={i + 1}>{n}</option>)}</select></label>
             <label className="block"><span className="text-xs text-gray-600">Uur</span><input type="time" step={300} className="input-base" value={f.van} onChange={(e) => setF({ ...f, van: e.target.value })} /></label>
-            <label className="block"><span className="text-xs text-gray-600">Om de</span><select className="input-base" value={f.interval_weken} onChange={(e) => setF({ ...f, interval_weken: Number(e.target.value) })}>{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n} {n === 1 ? 'week' : 'weken'}</option>)}</select></label>
-            <label className="block"><span className="text-xs text-gray-600">Duur</span><select className="input-base" value={f.duur_min} onChange={(e) => setF({ ...f, duur_min: Number(e.target.value) })}>{[...new Set([15, 30, 45, 60, d.instellingen.een_op_een.duur_min])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n} min</option>)}</select></label>
+            <label className="block"><span className="text-xs text-gray-600">Om de</span><select className="input-base" value={f.interval_weken} onChange={(e) => setF({ ...f, interval_weken: Number(e.target.value) })}>{[...new Set([1, 2, 3, 4, f.interval_weken])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n} {n === 1 ? 'week' : 'weken'}</option>)}</select></label>
+            <label className="block"><span className="text-xs text-gray-600">Duur</span><select className="input-base" value={f.duur_min} onChange={(e) => setF({ ...f, duur_min: Number(e.target.value) })}>{[...new Set([15, 30, 45, 60, d.instellingen.een_op_een.duur_min, f.duur_min])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n} min</option>)}</select></label>
           </div>
           <p className="text-[11px] text-gray-500">Het blok komt in de agenda van beiden, privé (anderen zien Bezet). Opnieuw instellen past hetzelfde blok aan.</p>
-          <div className="flex justify-end gap-2"><button type="button" onClick={() => setOpen(false)} className="btn-secondary text-sm">Annuleren</button><button type="button" disabled={bezig || !d.personeel.auth_user_id} onClick={() => post({ actie: 'een_op_een.vast', personeel: id, ...f }, r ? 'Het vaste gesprek is aangepast.' : 'Het vaste gesprek staat in jullie agenda.')} className="btn-primary text-sm">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}In de agenda zetten</button></div>
+          <div className="flex justify-end gap-2"><button type="button" onClick={() => setOpen(false)} className="btn-secondary text-sm">Annuleren</button><button type="button" disabled={bezig || !d.personeel.auth_user_id} onClick={() => post({ actie: 'een_op_een.vast', personeel: id, ...enkelGewijzigd(f, begin.current) }, r ? 'Het vaste gesprek is aangepast.' : 'Het vaste gesprek staat in jullie agenda.')} className="btn-primary text-sm">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}In de agenda zetten</button></div>
         </div>
       )}
       {d.eenOpEen.punten.length > 0 && (

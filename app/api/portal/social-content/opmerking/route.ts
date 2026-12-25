@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { logPortalAction } from '@/lib/portal-auth'
 import { opmerkingTekst } from '@/lib/content/kalender-rol'
 import { kalenderPoort, geenRecht, plaatsOpmerking, leesContentActiviteit } from '@/lib/content/kalender-beheer-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -22,7 +23,8 @@ export async function POST(req: NextRequest) {
     let tekst
     try { tekst = opmerkingTekst(body.tekst) } catch (e) { return NextResponse.json({ error: e instanceof Error ? e.message : 'Ongeldige opmerking.' }, { status: 400 }) }
     const id = String(body.id ?? '')
-    const { data: item } = await admin.from('social_content_items').select('id').eq('id', id).eq('client_id', session.clientId).maybeSingle()
+    const { data: item, error: itemFout } = await admin.from('social_content_items').select('id').eq('id', id).eq('client_id', session.clientId).maybeSingle()
+    nietTeLezen(itemFout)
     if (!item) return NextResponse.json({ error: 'Item niet gevonden.' }, { status: 404 })
     await plaatsOpmerking(admin, { item_id: item.id, client_id: session.clientId, door, rol: 'klant', tekst })
     await logPortalAction(session, 'portal.content.opmerking', { type: 'social_content_item', id: item.id }, { req, meta: { lengte: tekst.length } })

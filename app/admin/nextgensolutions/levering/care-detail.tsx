@@ -1,12 +1,13 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Check, Loader2, Plus, RefreshCw, AlertTriangle, Receipt, Phone, Mail, Smartphone } from 'lucide-react'
 import { OVERDRACHT_STAPPEN, SUPPORT_KANALEN } from '@/lib/ngs/care'
 import type { CareDetail } from '@/lib/ngs/care-server'
 import { Venster, inp, lbl, dagKort, eur, tijdstip } from '../ui'
 import { lever } from './care'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 const vandaag = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 const KANAAL_ICOON = { telefoon: Phone, mail: Mail, klantapp: Smartphone } as const
@@ -84,6 +85,9 @@ function Pakket({ d, bezig, doe }: Deel) {
 function Opslag({ d, bezig, doe }: Deel) {
   const [db, setDb] = useState(d.care.db_gb === null ? '' : String(d.care.db_gb).replace('.', ','))
   const [best, setBest] = useState(d.care.bestanden_gb === null ? '' : String(d.care.bestanden_gb).replace('.', ','))
+  const velden = { db_gb: db, bestanden_gb: best }
+  // Wat er het laatst bewaard of opgehaald is: enkel wat je aanpast gaat mee.
+  const begin = useRef(velden)
   const s = d.opslag
   return (
     <Blok titel="Opslag" sub={d.care.gemeten_op ? `gemeten ${dagKort(d.care.gemeten_op)} (${d.care.meetbron === 'api' ? 'Supabase' : 'met de hand'})` : 'nog niet gemeten'} waarschuwing={!!s?.waarschuwing}>
@@ -93,9 +97,9 @@ function Opslag({ d, bezig, doe }: Deel) {
       <div className="flex flex-wrap gap-2 items-end">
         <label className="block"><span className={lbl}>Databank (GB)</span><input inputMode="decimal" className={`${inp} !w-28`} value={db} onChange={(e) => setDb(e.target.value)} /></label>
         <label className="block"><span className={lbl}>Bestanden (GB)</span><input inputMode="decimal" className={`${inp} !w-28`} value={best} onChange={(e) => setBest(e.target.value)} /></label>
-        <button type="button" disabled={!!bezig} onClick={() => doe({ actie: 'care.gebruik', db_gb: db, bestanden_gb: best }, 'geb', 'Gebruik bewaard.')} className="btn-secondary !py-2 !text-sm"><Check className="h-4 w-4" />Bewaren</button>
+        <button type="button" disabled={!!bezig} onClick={async () => { if (await doe({ actie: 'care.gebruik', ...enkelGewijzigd(velden, begin.current) }, 'geb', 'Gebruik bewaard.')) begin.current = velden }} className="btn-secondary !py-2 !text-sm"><Check className="h-4 w-4" />Bewaren</button>
         <button type="button" disabled={!!bezig || !d.care.supabase_ref || !d.beheerToken} title={!d.beheerToken ? 'Er is nog geen Supabase-toegangstoken ingesteld.' : !d.care.supabase_ref ? 'Vul eerst de Supabase-ref in.' : undefined}
-          onClick={async () => { const j = await doe({ actie: 'care.meten' }, 'met', 'Gebruik opgehaald.'); if (j) { setDb(String(j.db_gb ?? '').replace('.', ',')); setBest(String(j.bestanden_gb ?? '').replace('.', ',')) } }} className="btn-secondary !py-2 !text-sm">
+          onClick={async () => { const j = await doe({ actie: 'care.meten' }, 'met', 'Gebruik opgehaald.'); if (j) { const n = { db_gb: String(j.db_gb ?? '').replace('.', ','), bestanden_gb: String(j.bestanden_gb ?? '').replace('.', ',') }; setDb(n.db_gb); setBest(n.bestanden_gb); begin.current = n } }} className="btn-secondary !py-2 !text-sm">
           {bezig === 'met' ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}Ophalen uit Supabase
         </button>
       </div>
@@ -180,6 +184,7 @@ function Monitoring({ d }: { d: CareDetail }) {
 
 function Links({ d, bezig, doe }: Deel) {
   const [v, setV] = useState({ vercel_url: d.care.vercel_url ?? '', supabase_ref: d.care.supabase_ref ?? '', github_url: d.care.github_url ?? '', monitor_url: d.care.monitor_url ?? '' })
+  const begin = useRef(v)
   const velden: [keyof typeof v, string, string][] = [['vercel_url', 'Vercel-project', 'https://vercel.com/…'], ['supabase_ref', 'Supabase-project (ref of link)', 'abcdefghijklmnopqrst'], ['github_url', 'GitHub-repo', 'https://github.com/…']]
   if (d.pakket?.monitoring) velden.push(['monitor_url', 'Monitor-link (publieke https)', 'https://app.klant.be/api/health'])
   return (
@@ -187,7 +192,7 @@ function Links({ d, bezig, doe }: Deel) {
       <div className="grid sm:grid-cols-2 gap-2">
         {velden.map(([k, l, ph]) => <label key={k} className="block"><span className={lbl}>{l}</span><input className={inp} value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} placeholder={ph} /></label>)}
       </div>
-      <button type="button" disabled={!!bezig} onClick={() => doe({ actie: 'care.links', ...v }, 'lnk', 'Bewaard.')} className="btn-secondary !py-1.5 !text-sm"><Check className="h-4 w-4" />Bewaren</button>
+      <button type="button" disabled={!!bezig} onClick={async () => { if (await doe({ actie: 'care.links', ...enkelGewijzigd(v, begin.current) }, 'lnk', 'Bewaard.')) begin.current = v }} className="btn-secondary !py-1.5 !text-sm"><Check className="h-4 w-4" />Bewaren</button>
     </Blok>
   )
 }

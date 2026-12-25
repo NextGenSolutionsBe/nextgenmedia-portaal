@@ -118,20 +118,22 @@ export async function POST(req: NextRequest) {
 
     // ── Lijsten ──
     if (actie === 'lijst.nieuw' || actie === 'lijst.wijzig') {
-      const naam = controleerLijstNaam(b.naam)
-      if (!naam.ok) return NextResponse.json({ error: naam.fout }, { status: 400 })
-      const bedrijf = isBelBedrijf(b.bedrijf) ? b.bedrijf : null
+      // Bij aanpassen komt enkel mee wat er veranderde: een nieuwe naam raakt het bedrijf van de leads niet.
+      const nieuw = actie === 'lijst.nieuw'
+      const naam = nieuw || 'naam' in b ? controleerLijstNaam(b.naam) : null
+      if (naam && !naam.ok) return NextResponse.json({ error: naam.fout }, { status: 400 })
+      const bedrijf = isBelBedrijf(b.bedrijf) ? b.bedrijf : nieuw || 'bedrijf' in b ? null : undefined
       // Wie aan één bedrijf vastzit, maakt enkel lijsten van dat bedrijf.
-      if (vast && bedrijf !== vast) return NextResponse.json({ error: 'Kies je eigen bedrijf voor deze lijst.' }, { status: 400 })
-      if (actie === 'lijst.nieuw') {
-        const lijst = await maakLijst(admin, naam.naam, bedrijf, ik)
+      if (vast && bedrijf !== undefined && bedrijf !== vast) return NextResponse.json({ error: 'Kies je eigen bedrijf voor deze lijst.' }, { status: 400 })
+      if (nieuw) {
+        const lijst = await maakLijst(admin, naam!.naam, bedrijf ?? null, ik)
         await logAudit({ action: 'bellijst.nieuw', entityType: 'bellijst', entityId: lijst.id, summary: `Bellijst "${lijst.naam}" gemaakt`, actorUserId: p.userId, actorEmail: p.email, ...meta })
         return NextResponse.json({ ok: true, lijst })
       }
       const id = String(b.id ?? '')
       if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldige lijst.' }, { status: 400 })
       await laadLijstRij(admin, id, vast)
-      await wijzigLijst(admin, id, naam.naam, bedrijf)
+      await wijzigLijst(admin, id, naam?.naam, bedrijf)
       return NextResponse.json({ ok: true })
     }
     if (actie === 'lijst.weg') {

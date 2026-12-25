@@ -11,6 +11,7 @@ import {
   taakAfvinken,
 } from '@/lib/sales/lead-taken-server'
 import { heropenAppTaak } from '@/lib/agenda/app-taken-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -93,7 +94,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const taakId = String(b.taak_id ?? '')
       if (!UUID.test(taakId)) return NextResponse.json({ error: 'Taak niet gevonden' }, { status: 404 })
       // Enkel een taak van deze kaart (de kaart zelf is al nagekeken met magKaartZien).
-      const { data: rij } = await admin.from('opdracht_taken').select('id, omschrijving, ag_item_id').eq('id', taakId).eq('opdracht_id', id).maybeSingle()
+      const { data: rij, error: rijFout } = await admin.from('opdracht_taken').select('id, omschrijving, ag_item_id').eq('id', taakId).eq('opdracht_id', id).maybeSingle()
+      nietTeLezen(rijFout)
       if (!rij) return NextResponse.json({ error: 'Taak niet gevonden' }, { status: 404 })
       const r = rij as { id: string; omschrijving: string; ag_item_id: string | null }
       const ident = await leesAdminIdentiteit().catch(() => null)

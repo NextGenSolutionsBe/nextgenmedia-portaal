@@ -7,6 +7,7 @@ import { logAudit } from '@/lib/audit'
 import { bouwNieuwsbriefMail } from '@/lib/nieuwsbrief-mail'
 import { afmeldLink, appLink, ontvangers, verstuurNieuwsbrief } from '@/lib/nieuwsbrieven-server'
 import type { Nieuwsbrief } from '@/lib/nieuwsbrieven'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -20,9 +21,10 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   if (!(await magIk('nieuwsbrieven', 'aanpassen'))) return NextResponse.json({ error: 'Geen toegang.' }, { status: 403 })
   const { id } = await params
   const admin = createAdminSupabaseClient()
-  const { data: n } = await admin.from('nieuwsbrieven').select('*').eq('id', id).maybeSingle()
-  if (!n) return NextResponse.json({ error: 'Nieuwsbrief niet gevonden.' }, { status: 404 })
   try {
+    const { data: n, error } = await admin.from('nieuwsbrieven').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(error)
+    if (!n) return NextResponse.json({ error: 'Nieuwsbrief niet gevonden.' }, { status: 404 })
     const voorbeeld = bouwNieuwsbriefMail(n as Nieuwsbrief, { appLink: appLink(n.slug), afmeldLink: afmeldLink('voorbeeld@nextgenmedia.be') })
     return NextResponse.json({ voorbeeld: { onderwerp: voorbeeld.onderwerp, html: voorbeeld.html, van: merkStijl((n as Nieuwsbrief).merk).naam }, ontvangers: await ontvangers(admin, id) }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'nieuwsbrieven.ontvangers') }, { status: 500 }) }
@@ -34,7 +36,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!persoon) return NextResponse.json({ error: 'Je mag geen nieuwsbrieven versturen.' }, { status: 403 })
     const { id } = await params
     const admin = createAdminSupabaseClient()
-    const { data: n } = await admin.from('nieuwsbrieven').select('*').eq('id', id).maybeSingle()
+    const { data: n, error: nFout } = await admin.from('nieuwsbrieven').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(nFout)
     if (!n) return NextResponse.json({ error: 'Nieuwsbrief niet gevonden.' }, { status: 404 })
     if (n.status !== 'gepubliceerd') return NextResponse.json({ error: 'Publiceer de nieuwsbrief eerst: de mail linkt naar de klantapp.' }, { status: 409 })
     const b = await req.json().catch(() => ({})) as { emails?: unknown; bevestigd?: unknown }

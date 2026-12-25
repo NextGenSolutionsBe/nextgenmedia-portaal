@@ -5,6 +5,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import { NIET_MEETELLEN_SLEUTEL } from '@/lib/vesting-snel'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,7 +24,8 @@ async function postMetAkkoord(req: NextRequest) {
     const id = typeof b.contract_id === 'string' && UUID.test(b.contract_id) ? b.contract_id : null
     if (!id || (b.actie !== 'telt_niet' && b.actie !== 'herstel')) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: c } = await admin.from('contracts').select('id, title').eq('id', id).maybeSingle()
+    const { data: c, error: cFout } = await admin.from('contracts').select('id, title').eq('id', id).maybeSingle()
+    nietTeLezen(cFout)
     if (!c) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 404 })
     const ids = ((await leesOmTeWijzigen(admin, NIET_MEETELLEN_SLEUTEL)) as { ids?: unknown } | null)?.ids
     const huidig = new Set<string>(Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : [])

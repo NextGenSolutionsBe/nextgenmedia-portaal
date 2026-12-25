@@ -4,6 +4,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { randomUUID } from 'crypto'
 import { requirePortalPermission } from '@/lib/portal-auth'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -24,7 +25,8 @@ export async function POST(req: NextRequest) {
     if (!shootId || (!title && !description)) return NextResponse.json({ error: 'Titel of omschrijving vereist' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: shoot } = await admin.from('shoot_briefings').select('id, client_id').eq('id', shootId).maybeSingle()
+    const { data: shoot, error: shootFout } = await admin.from('shoot_briefings').select('id, client_id').eq('id', shootId).maybeSingle()
+    nietTeLezen(shootFout)
     if (!shoot || shoot.client_id !== session.clientId) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
 
     // Optionele upload
@@ -66,7 +68,8 @@ export async function DELETE(req: NextRequest) {
 
     const admin = createAdminSupabaseClient()
     // Eigendomscheck: hoort het idee bij deze klant?
-    const { data: idea } = await admin.from('shoot_ideas').select('id, client_id').eq('id', id).maybeSingle()
+    const { data: idea, error: ideaFout } = await admin.from('shoot_ideas').select('id, client_id').eq('id', id).maybeSingle()
+    nietTeLezen(ideaFout)
     if (!idea || idea.client_id !== session.clientId) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
 
     const { error } = await admin.from('shoot_ideas').delete().eq('id', id)

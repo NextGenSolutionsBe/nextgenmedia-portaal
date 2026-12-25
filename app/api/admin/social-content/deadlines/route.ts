@@ -7,7 +7,7 @@ import { keurAllesGoed, leesDeadlines, maandTellingen, conceptenNaarKlant } from
 import { maandenTekst, valideerDeadline, isMaand, geldigeTermijn, deadlineNaDagen, vandaagBrussel, voornaam } from '@/lib/content/deadline-model'
 import { revalidatePath } from 'next/cache'
 import { contentMaandenControle } from '@/lib/team/nakijken-server'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -94,7 +94,8 @@ export async function POST(req: NextRequest) {
     const v = valideerDeadline({ maanden: b.maanden, deadline: termijn ? deadlineNaDagen(vandaagBrussel(), termijn) : b.deadline })
     if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: klant } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+    const { data: klant, error: klantFout } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+    nietTeLezen(klantFout)
     if (!klant) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
     // De eerste keren nakijken (versie 3, fase 4): de kalender van die maanden eerst ter controle.
     const controle = await contentMaandenControle(admin, actor.id, clientId, v.maanden)

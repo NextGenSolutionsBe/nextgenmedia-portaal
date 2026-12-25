@@ -67,7 +67,8 @@ export async function GET(req: NextRequest) {
   const id = req.nextUrl.searchParams.get('item_id') ?? ''
   if (!UUID.test(id)) return fout('Ongeldig id.')
   const admin = createAdminSupabaseClient()
-  const { data: item } = await admin.from('materiaal_items').select('factuur_pad').eq('id', id).maybeSingle()
+  const { data: item, error } = await admin.from('materiaal_items').select('factuur_pad').eq('id', id).maybeSingle()
+  if (error) return fout('De factuur kon even niet geladen worden. Probeer het zo opnieuw.', 503)
   const pad = (item as { factuur_pad?: string | null } | null)?.factuur_pad
   if (!pad || !FACTUUR_PAD.test(pad)) return fout('Geen factuur bij dit toestel.', 404)
   const { data } = await admin.storage.from(BUCKET).createSignedUrl(pad, 120)

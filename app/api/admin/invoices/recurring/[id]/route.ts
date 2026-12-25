@@ -5,7 +5,7 @@ import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesGetal } from '@/lib/getal'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { INVOICE_DAYS, DEFAULT_VAT, inclFromExcl, normalizeInvoiceStatus } from '@/lib/invoices'
 import { stopRecurring } from '@/lib/facturatie/recurring'
 import { zetReeksLijnen } from '@/lib/facturatie/reeks-server'
@@ -176,7 +176,8 @@ async function deleteHandler(req: NextRequest, { params }: { params: Promise<{ i
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     const meta = requestMeta(req)
-    const { data: rec } = await admin.from('recurring_invoices').select('*').eq('id', id).maybeSingle()
+    const { data: rec, error: recFout } = await admin.from('recurring_invoices').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(recFout)
     if (!rec || !(await magRijZien(actor.id, 'recurring_invoices', id))) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
 
     if (req.nextUrl.searchParams.get('definitief') !== '1') {

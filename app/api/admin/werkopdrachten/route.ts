@@ -94,10 +94,10 @@ export async function POST(req: NextRequest) {
     }
     switch (actie) {
       case 'maak': return NextResponse.json({ ok: true, ...(await wo.maak(w.admin, b, w.door)) })
-      case 'links': await wo.zetLinks(w.admin, id, b.links, w.door); break
+      case 'links': await wo.zetLinks(w.admin, id, b.links, w.door, b.gezien); break
       case 'update': return NextResponse.json({ ok: true, ...(await wo.update(w.admin, id, b, w.door)) })
       case 'wijzig': await wo.wijzig(w.admin, id, b, w.door); break
-      case 'mensen': await wo.zetMensen(w.admin, id, Array.isArray(b.personeel_ids) ? (b.personeel_ids as unknown[]).filter((x): x is string => typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x)) : [], w.door); break
+      case 'mensen': await wo.zetMensen(w.admin, id, Array.isArray(b.personeel_ids) ? (b.personeel_ids as unknown[]).filter((x): x is string => typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x)) : [], w.door, b.gezien); break
       case 'aanbieden': await wo.aanbieden(w.admin, id, w.door); break
       case 'goedkeuren': await wo.goedkeuren(w.admin, id, w.door); break
       case 'terugsturen': await wo.terugsturen(w.admin, id, b.reden, w.door); break

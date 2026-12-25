@@ -2,6 +2,7 @@ import 'server-only'
 import { kolomVan } from '@/lib/opdrachten-kanban'
 import type { OpdrachtStatus } from '@/lib/opdrachten'
 import { klantFout, klantOntbreekt, type KlantVoorKaart, type PipelineKeuze } from './opdrachten-keuze'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
@@ -72,7 +73,8 @@ export async function controleerPipelineKeuze(admin: Admin, keuze: PipelineKeuze
   const fout = klantFout(klant.ontbreekt)
   if (fout) return fout
   if (keuze.soort === 'bestaand') {
-    const { data } = await admin.from('opdrachten').select('id, status, client_id, contract_id').eq('id', keuze.opdrachtId).maybeSingle()
+    const { data, error: leesFout } = await admin.from('opdrachten').select('id, status, client_id, contract_id').eq('id', keuze.opdrachtId).maybeSingle()
+    nietTeLezen(leesFout)
     const k = data as { id: string; status: OpdrachtStatus; client_id: string | null; contract_id: string | null } | null
     if (!k) return 'Die kaart bestaat niet (meer). Kies een andere kaart of maak een nieuwe.'
     if (!LOPEND.has(kolomVan(k.status))) return 'Die kaart is afgerond of verloren. Kies een lopende kaart of maak een nieuwe.'

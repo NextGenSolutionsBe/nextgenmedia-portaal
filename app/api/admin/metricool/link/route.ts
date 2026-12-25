@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { geldigeMetricoolFeedbackUrl, METRICOOL_FEEDBACK_FOUT } from '@/lib/metricool-feedback'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,7 +20,8 @@ export async function POST(req: NextRequest) {
     if (!clientId) return NextResponse.json({ error: 'clientId vereist' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: client } = await admin.from('clients').select('id, company_name').eq('id', clientId).maybeSingle()
+    const { data: client, error: clientFout } = await admin.from('clients').select('id, company_name').eq('id', clientId).maybeSingle()
+    nietTeLezen(clientFout)
     if (!client) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
 
     const patch: Record<string, unknown> = {}

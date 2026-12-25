@@ -12,14 +12,14 @@ export const dynamic = 'force-dynamic'
  * rechtstreeks in de kalender (POST /api/admin/personeel/planning).
  */
 
-/** PATCH { start, eind } — de uren aanpassen. */
+/** PATCH { start?, eind? } — de uren aanpassen; wat niet meekomt blijft. */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params
     if (!isUuid(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const g = await eisPersoneel('aanpassen'); if (!g.ok) return g.response
     const b = (await req.json().catch(() => ({}))) as { start?: string; eind?: string }
-    const r = await wijzigBeschikbaarheid(g.admin, { id, start: String(b.start ?? ''), eind: String(b.eind ?? '') })
+    const r = await wijzigBeschikbaarheid(g.admin, { id, start: b.start, eind: b.eind })
     if (!r.ok) return NextResponse.json({ error: r.fout }, { status: r.status })
     const { data: a } = await g.admin.from('personeel_beschikbaarheid').select('personeel_id').eq('id', id).maybeSingle()
     await audit(g.admin, { personeel_id: (a as { personeel_id?: string } | null)?.personeel_id ?? null, entiteit: 'beschikbaarheid', entiteit_id: id, actie: 'beschikbaarheid_gewijzigd', nieuw: { start: b.start, eind: b.eind }, actor_email: g.persoon.email, actor_id: g.persoon.userId })

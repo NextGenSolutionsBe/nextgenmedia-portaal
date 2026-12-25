@@ -9,6 +9,7 @@ import { api, Chip, datumNl, dagLang, kortUur, vandaagBE, verwijderBeschikbaarhe
 import { WERKSTATUS, PRIORITEITEN, type BeschikbaarheidStatus, type Werkstatus } from '@/lib/personeel/model'
 import { bevestigingVan, binnenBeschikbaarheid, BEVESTIGING_INFO, TELT_ALS_BESCHIKBAAR } from '@/lib/personeel/planning'
 import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Mw = { id: string; voornaam: string; achternaam: string | null; actief: boolean; kleur: string | null; type?: string | null }
 type Beschikbaar = { id: string; personeel_id: string; datum: string; start_tijd: string; eind_tijd: string; opmerking: string | null; status: BeschikbaarheidStatus }
@@ -293,7 +294,7 @@ function BeschikbaarheidDialoog({ b, naam, onSluit, onKlaar, onInboeken }: { b: 
   const doe = async (methode: 'PATCH' | 'DELETE') => {
     setBezig(true)
     try {
-      if (methode === 'PATCH') await api(`/api/admin/personeel/beschikbaarheid/${b.id}`, { method: 'PATCH', body: { start, eind } })
+      if (methode === 'PATCH') await api(`/api/admin/personeel/beschikbaarheid/${b.id}`, { method: 'PATCH', body: enkelGewijzigd({ start, eind }, { start: kortUur(b.start_tijd), eind: kortUur(b.eind_tijd) }) })
       else if (!(await verwijderBeschikbaarheid(`/api/admin/personeel/beschikbaarheid/${b.id}`))) return
       toast.success(methode === 'PATCH' ? 'Aangepast.' : 'Verwijderd.'); onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
@@ -348,7 +349,7 @@ function WerkblokDialoog({ w, data, onSluit, onKlaar }: { w: Partial<Werkblok>; 
     setBezig(true)
     try {
       const body = { ...v, verwachte_duur_min: v.verwachte_duur_min === '' ? null : v.verwachte_duur_min }
-      const r = bestaand ? await api<{ waarschuwing?: string | null }>(`/api/admin/personeel/planning/${w.id}`, { method: 'PATCH', body }) : await api<{ waarschuwing?: string | null }>('/api/admin/personeel/planning', { body })
+      const r = bestaand ? await api<{ waarschuwing?: string | null }>(`/api/admin/personeel/planning/${w.id}`, { method: 'PATCH', body: enkelGewijzigd(body, w) }) : await api<{ waarschuwing?: string | null }>('/api/admin/personeel/planning', { body })
       if (r.waarschuwing) toast.warning(r.waarschuwing)
       toast.success(bestaand ? 'Werkblok bijgewerkt.' : 'Ingepland — de medewerker krijgt een melding.'); onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }

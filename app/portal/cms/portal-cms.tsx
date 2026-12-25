@@ -1,9 +1,10 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, Plus, Save, X, Trash2, Rocket, Pencil, Database, RefreshCw, Upload, ImageIcon, Settings2, Check } from 'lucide-react'
 import { toast } from 'sonner'
 import { MAX_UPLOAD_MB, fileTooBig, readJson } from '@/lib/upload'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Field = { id: string; name: string; type: string; editable?: boolean; options?: { id: string; name: string }[] }
 type Collection = { id: string; framer_collection_id: string; name: string; slug: string | null; fields: Field[]; item_count: number }
@@ -345,6 +346,7 @@ function ItemEditor({ collection, item, onClose, onSaved }: {
 }) {
   const [slug, setSlug] = useState(item?.slug ?? '')
   const [values, setValues] = useState<Record<string, string | null>>(item?.field_data ?? {})
+  const begin = useRef({ slug, values })
   const [saving, setSaving] = useState(false)
   // Hoeveel bestanden er nog opladen: pas daarna kan je opslaan, anders bewaar je het item zonder.
   const [uploads, setUploads] = useState(0)
@@ -357,7 +359,11 @@ function ItemEditor({ collection, item, onClose, onSaved }: {
     try {
       const res = await fetch('/api/portal/cms/item', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: item?.id, collectionId: collection.id, slug: slug.trim(), values }),
+        // Een bestaand item: enkel wat je hier veranderde gaat mee.
+        body: JSON.stringify({
+          collectionId: collection.id,
+          ...(item ? { id: item.id, ...enkelGewijzigd({ slug: slug.trim() }, begin.current), values: enkelGewijzigd(values, begin.current.values) } : { slug: slug.trim(), values }),
+        }),
       })
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
       onSaved()

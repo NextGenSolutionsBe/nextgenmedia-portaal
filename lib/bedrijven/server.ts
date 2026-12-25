@@ -6,6 +6,7 @@ import {
   type Catalogus, type BedrijfRij, type DienstRij, type DienstInvoer, type KlassificatieRij, type KlassificatieVeld,
 } from './model'
 import { leesDeliverables, netteDeliverables, type Deliverable } from './deliverables'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
@@ -43,13 +44,18 @@ export async function laadCatalogus(admin: Admin = createAdminSupabaseClient()):
   }
 }
 
+/** De standaardlijst uit de code vult nooit iets aan: dan zou ze over de echte gegevens komen. */
+const NIET_GELADEN = 'De diensten konden niet geladen worden. Herlaad de pagina.'
+
 export async function bewaarDienst(admin: Admin, invoer: DienstInvoer, bestaand: string | null, actor: Actor): Promise<{ ok: true; dienst: DienstRij } | { ok: false; fout: string }> {
   vergeetCatalogus()
   const cat = await laadCatalogus(admin)
-  if (bestaand && !vindDienst(cat, bestaand)) return { ok: false, fout: 'Die dienst bestaat niet meer.' }
-  const c = controleerDienst(invoer, cat, bestaand)
-  if (!c.ok) return c
+  if (bestaand && cat === STANDAARD_CATALOGUS) return { ok: false, fout: NIET_GELADEN }
   const oud = bestaand ? vindDienst(cat, bestaand) : null
+  if (bestaand && !oud) return { ok: false, fout: 'Die dienst bestaat niet meer.' }
+  // Het venster stuurt enkel wat er veranderde: de rest blijft zoals het nu bewaard staat.
+  const c = controleerDienst({ ...(oud ?? {}), ...invoer }, cat, bestaand)
+  if (!c.ok) return c
   const rij = { ...c.waarde, updated_at: new Date().toISOString() }
   const { error } = bestaand
     ? await admin.from('diensten_catalogus').update(rij).eq('slug', bestaand)
@@ -69,9 +75,10 @@ export async function bewaarDienst(admin: Admin, invoer: DienstInvoer, bestaand:
 export async function bewaarBedrijf(admin: Admin, slug: string, invoer: BedrijfInvoer, actor: Actor): Promise<{ ok: true } | { ok: false; fout: string }> {
   vergeetCatalogus()
   const cat = await laadCatalogus(admin)
+  if (cat === STANDAARD_CATALOGUS) return { ok: false, fout: NIET_GELADEN }
   const oud = vindBedrijf(cat, slug)
   if (!oud) return { ok: false, fout: 'Dat bedrijf bestaat niet.' }
-  const c = controleerBedrijf(invoer)
+  const c = controleerBedrijf({ ...oud, ...invoer })
   if (!c.ok) return c
   const { error } = await admin.from('bedrijven').update({ ...c.waarde, updated_at: new Date().toISOString() }).eq('slug', slug)
   if (error) return { ok: false, fout: error.message }
@@ -217,7 +224,8 @@ export async function zetBedrijfOfDienst(admin: Admin, tabel: string, id: string
 
 /** Eén vraag uit de wachtrij beantwoorden. */
 export async function klassificeer(admin: Admin, vraagId: string, keuze: string, actor: Actor): Promise<{ ok: true } | { ok: false; fout: string }> {
-  const { data: v } = await admin.from('te_classificeren').select('id, tabel, rij_id, veld, opgelost_op').eq('id', vraagId).maybeSingle()
+  const { data: v, error: vFout } = await admin.from('te_classificeren').select('id, tabel, rij_id, veld, opgelost_op').eq('id', vraagId).maybeSingle()
+  nietTeLezen(vFout)
   if (!v) return { ok: false, fout: 'Die vraag bestaat niet meer.' }
   if (v.opgelost_op) return { ok: true }
   return zetBedrijfOfDienst(admin, v.tabel, v.rij_id, v.veld, keuze, actor)

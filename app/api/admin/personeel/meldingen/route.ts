@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
 import { eisPersoneel, leesMeldingInstellingen, audit } from '@/lib/personeel/server'
 import { normaliseerMeldingInstellingen } from '@/lib/personeel/model'
+import { opNieuwste } from '@/lib/op-nieuwste'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,7 +21,7 @@ export async function GET() {
   }
 }
 
-/** PATCH { gelezen: 'alles' | id } — markeren als gelezen. PUT { instellingen } — notificaties instellen. */
+/** PATCH { gelezen: 'alles' | id } — markeren als gelezen. PUT { instellingen, gezien } — notificaties instellen (`gezien` = wat het scherm toonde). */
 export async function PATCH(req: NextRequest) {
   try {
     const g = await eisPersoneel('bekijken'); if (!g.ok) return g.response
@@ -37,9 +38,9 @@ export async function PATCH(req: NextRequest) {
 export async function PUT(req: NextRequest) {
   try {
     const g = await eisPersoneel('instellingen'); if (!g.ok) return g.response
-    const b = (await req.json().catch(() => ({}))) as { instellingen?: unknown }
-    const waarde = normaliseerMeldingInstellingen(b.instellingen)
-    const oud = await leesMeldingInstellingen(g.admin)
+    const b = (await req.json().catch(() => ({}))) as { instellingen?: unknown; gezien?: unknown }
+    const oud = await leesMeldingInstellingen(g.admin, true)
+    const waarde = normaliseerMeldingInstellingen(opNieuwste(b.instellingen, b.gezien, oud))
     const { error } = await g.admin.from('app_settings').upsert({ key: 'personeel_meldingen', value: waarde, updated_at: new Date().toISOString(), updated_by_email: g.persoon.email }, { onConflict: 'key' })
     if (error) throw new Error(error.message)
     await audit(g.admin, { personeel_id: null, entiteit: 'instellingen', entiteit_id: 'personeel_meldingen', actie: 'notificaties_ingesteld', oud, nieuw: waarde, actor_email: g.persoon.email, actor_id: g.persoon.userId })

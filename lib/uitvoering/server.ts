@@ -4,6 +4,7 @@ import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { kolomVan } from '@/lib/opdrachten-kanban'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { opNieuwste, zelfde } from '@/lib/op-nieuwste'
 import {
   KIEZEN, FASES_SLEUTEL, SOORTEN, BEDRIJF_NAAM, isNgsSoort, isUitvoeringBedrijf, fasesVan, faseVanKaart, beginFase, kaartenVoorProject,
   controleerFases, soortLabel, soortInfo, leesDeadline, leesWie, pipelineRegel, waaromNietNaarSoort,
@@ -48,19 +49,17 @@ export type UitvoeringNotitie = { id: string; kaart_id: string; tekst: string; s
 
 const KAART_VELDEN = 'id, opdracht_id, client_id, contract_id, klant_naam, titel, bedrijf, soort, fase, fase_sinds, wie, deadline, omschrijving, afgerond_op, gearchiveerd_op, created_at, updated_at'
 
+/** De eigen fases; niets bewaard = de standaard. Niet gelezen is een fout: anders staan kaarten in een verkeerde kolom. */
 export async function leesFaseInstellingen(admin: Admin): Promise<FaseInstellingen> {
-  try {
-    const { data } = await admin.from('app_settings').select('value').eq('key', FASES_SLEUTEL).maybeSingle()
-    const v = (data as { value?: unknown } | null)?.value
-    if (!v || typeof v !== 'object' || Array.isArray(v)) return {}
-    const uit: FaseInstellingen = {}
-    for (const [k, lijst] of Object.entries(v as Record<string, unknown>)) {
-      if (!soortInfo(k)) continue
-      const c = controleerFases(lijst)
-      if (c.ok) uit[k] = c.fases
-    }
-    return uit
-  } catch { return {} }
+  const v = await leesOmTeWijzigen(admin, FASES_SLEUTEL)
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {}
+  const uit: FaseInstellingen = {}
+  for (const [k, lijst] of Object.entries(v as Record<string, unknown>)) {
+    if (!soortInfo(k)) continue
+    const c = controleerFases(lijst)
+    if (c.ok) uit[k] = c.fases
+  }
+  return uit
 }
 
 async function systeem(admin: Admin, kaartId: string, tekst: string, door: string | null) {
@@ -249,7 +248,7 @@ export async function wijzigKaart(admin: Admin, id: string, b: Record<string, un
     }
   }
   if ('wie' in b) {
-    const w = leesWie(b.wie)
+    const w = leesWie(opNieuwste(leesWie(b.wie), b.wie_gezien, k.wie ?? []))
     if (w.join('|') !== (k.wie ?? []).join('|')) { patch.wie = w; regels.push(w.length ? `Wie: ${w.join(', ')}` : 'Niemand meer aangeduid') }
   }
   if ('deadline' in b) {
@@ -344,13 +343,16 @@ export async function voegLopendeToe(admin: Admin, bedrijf: UitvoeringBedrijf, o
 }
 
 /** Fases van één soort bewaren (enkel zaakvoerders; de route kijkt dat na). */
-export async function bewaarFases(admin: Admin, soort: unknown, fases: unknown): Promise<Fase[]> {
+export async function bewaarFases(admin: Admin, soort: unknown, fases: unknown, gezien?: unknown): Promise<Fase[]> {
   const s = typeof soort === 'string' ? soortInfo(soort) : null
   if (!s) throw new UitvoeringFout('Onbekende soort.')
   const c = controleerFases(fases)
   if (!c.ok) throw new UitvoeringFout(c.fout)
   const ruw = await leesOmTeWijzigen(admin, FASES_SLEUTEL)
   const huidig = await leesFaseInstellingen(admin)
+  // De lijst is één geheel: paste een andere zaakvoerder ze aan sinds dit venster openging, dan herlaad je eerst.
+  const nu = fasesVan(huidig, s.key)
+  if (gezien !== undefined && !zelfde(gezien, nu) && !zelfde(c.fases, nu)) throw new UitvoeringFout('Dit werd intussen aangepast. Herlaad de pagina.', 409)
   const waarde = { ...(ruw && typeof ruw === 'object' && !Array.isArray(ruw) ? ruw as Record<string, unknown> : {}), ...huidig, [s.key]: c.fases }
   const { error } = await admin.from('app_settings').upsert({ key: FASES_SLEUTEL, value: waarde }, { onConflict: 'key' })
   if (error) throw new Error(error.message)

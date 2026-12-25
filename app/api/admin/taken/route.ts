@@ -15,6 +15,7 @@ import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import {
   takenOverzicht, leadTaakOpties, maakTeamTaak, teamTaakOpnieuw, teamTaakVerantwoordelijke, taakAfvinken, opdrachtTaakVerantwoordelijke, LeadTaakFout,
 } from '@/lib/sales/lead-taken-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -127,7 +128,8 @@ export async function PATCH(req: NextRequest) {
     if (b.actie === 'opnieuw' && soort === 'team') return NextResponse.json({ taak: await teamTaakOpnieuw(admin, id) })
     if (b.actie === 'verantwoordelijke') {
       if (soort === 'team') return NextResponse.json({ taak: await teamTaakVerantwoordelijke(admin, id, b.assignee_id) })
-      const { data } = await admin.from('opdracht_taken').select('opdracht_id').eq('id', id).maybeSingle()
+      const { data, error: leesFout } = await admin.from('opdracht_taken').select('opdracht_id').eq('id', id).maybeSingle()
+      nietTeLezen(leesFout)
       if (!data) return NextResponse.json({ error: 'Taak niet gevonden.' }, { status: 404 })
       return NextResponse.json({ taak: await opdrachtTaakVerantwoordelijke(admin, String((data as { opdracht_id: string }).opdracht_id), id, b.assignee_id) })
     }

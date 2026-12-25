@@ -8,7 +8,7 @@ import { bedrijfVanKaart } from '@/lib/opdrachten-kanban'
 import { laadOpleveringen } from '@/lib/opleveringen-server'
 import { MAX_REVISIES_STANDAARD, soortVan } from '@/lib/opleveringen'
 import { brandingKoppeling } from '@/lib/branding/server'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -56,7 +56,8 @@ export async function POST(req: NextRequest) {
     if (!/^[0-9a-f-]{36}$/i.test(clientId)) return NextResponse.json({ error: 'Kies de klant.' }, { status: 400 })
     if (!(await magKlantZien(persoon.userId, clientId))) return NextResponse.json({ error: 'Die klant bestaat niet.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: k } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+    const { data: k, error: kFout } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+    nietTeLezen(kFout)
     if (!k) return NextResponse.json({ error: 'Die klant bestaat niet.' }, { status: 400 })
     const opdracht = /^[0-9a-f-]{36}$/i.test(String(b.opdracht_id ?? '')) ? String(b.opdracht_id) : null
     const max = Number.isInteger(Number(b.max_revisies)) ? Math.max(0, Math.min(10, Number(b.max_revisies))) : MAX_REVISIES_STANDAARD

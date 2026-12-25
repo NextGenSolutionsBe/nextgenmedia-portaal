@@ -9,6 +9,7 @@ import { naControleJson } from '@/components/admin/ter-controle'
 import { dagenTot, maandLabel, maandenTekst, vandaagBrussel, type Tellingen } from '@/lib/content/deadline-model'
 import { LaadFout } from '@/components/ui/laad-fout'
 import { useNieuwste } from '@/lib/laatste-vraag'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Rij = {
   id: string; client_id: string; maanden: string[]; deadline: string; status: 'open' | 'afgerond'; notitie: string | null
@@ -121,7 +122,7 @@ export function GoedkeuringDeadlines({ clientId, onKiesKlant, vernieuw = 0, clie
       <p className="text-xs text-gray-500 mb-3">Tegen welke datum moet de klant welke maand(en) goedkeuren? Met “Goedkeuring aanvragen” kies je een termijn in dagen en meteen ook de mail. De klant ziet de aftelling in het portaal. Er gebeurt niets automatisch: mails verstuur je zelf (met voorbeeld), en na de deadline keur je met “Alles goedkeuren” goed wat nog bij de klant staat. Feedback en concepten blijven staan.</p>
 
       {(nieuw || bewerk) && clientId && (
-        <DeadlineFormulier clientId={bewerk?.client_id ?? clientId} rij={bewerk} onSluit={() => { setNieuw(false); setBewerk(null) }} onKlaar={() => { setNieuw(false); setBewerk(null); laad() }} />
+        <DeadlineFormulier key={bewerk?.id ?? 'nieuw'} clientId={bewerk?.client_id ?? clientId} rij={bewerk} onSluit={() => { setNieuw(false); setBewerk(null) }} onKlaar={() => { setNieuw(false); setBewerk(null); laad() }} />
       )}
 
       {rijen === null ? (mislukt ? <LaadFout klein opnieuw={laad} /> : <div className="py-6 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>)
@@ -179,13 +180,16 @@ function DeadlineFormulier({ clientId, rij, onSluit, onKlaar }: { clientId: stri
   const [deadline, setDeadline] = useState(rij?.deadline ?? '')
   const [notitie, setNotitie] = useState(rij?.notitie ?? '')
   const [bezig, setBezig] = useState(false)
+  // Aanpassen stuurt enkel wat je zelf veranderde: een datum die een collega intussen verzette, blijft staan.
+  const velden = { maanden, deadline, notitie }
+  const begin = useRef(velden)
   const keuzes = maandKeuzes(rij?.maanden)
   const bewaar = async () => {
     setBezig(true)
     try {
       const r = await fetch('/api/admin/social-content/deadlines', {
         method: rij ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(rij ? { id: rij.id, maanden, deadline, notitie } : { client_id: clientId, maanden, deadline, notitie }),
+        body: JSON.stringify(rij ? { id: rij.id, ...enkelGewijzigd(velden, begin.current) } : { client_id: clientId, ...velden }),
       })
       const j = await r.json()
       if (r.status === 409 && (await naControleJson(j))) return

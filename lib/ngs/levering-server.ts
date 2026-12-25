@@ -2,6 +2,8 @@ import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { controleerReeks } from '@/lib/agenda/reeksen'
 import { gefactureerdeMaanden, laadMaandreeksen } from '@/lib/ritme/maandreeksen'
+import { opNieuwste } from '@/lib/op-nieuwste'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import {
   netteBriefing, briefingOntbreekt, controleerStory, nieuweDod, netteDod, waaromNietKlaar, briefingUitRapport, vulLegeBriefing,
   waaromNietNaar, isProjectFase, leesProjectFase, isStoryStatus, projectFaseLabel, storyStatusLabel, actiepuntenUit,
@@ -115,7 +117,8 @@ export type ProjectDetail = { project: Project; stories: UserStory[]; klant: str
 
 export async function projectDetail(admin: Admin, idIn: unknown): Promise<ProjectDetail> {
   const id = moetId(idIn)
-  const { data } = await admin.from('ngs_projecten').select('*').eq('id', id).is('gearchiveerd_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('ngs_projecten').select('*').eq('id', id).is('gearchiveerd_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new LeveringFout('Project niet gevonden.', 404)
   const project = naarProject(data as Record<string, unknown>)
   const [{ data: s }, { data: d }, { data: c }, namen] = await Promise.all([
@@ -133,7 +136,8 @@ export async function projectDetail(admin: Admin, idIn: unknown): Promise<Projec
 }
 
 async function leesProject(admin: Admin, id: unknown): Promise<Project> {
-  const { data } = await admin.from('ngs_projecten').select('*').eq('id', moetId(id)).is('gearchiveerd_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('ngs_projecten').select('*').eq('id', moetId(id)).is('gearchiveerd_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new LeveringFout('Project niet gevonden.', 404)
   return naarProject(data as Record<string, unknown>)
 }
@@ -148,11 +152,13 @@ async function zetProject(admin: Admin, id: string, patch: Record<string, unknow
 export async function dealKlant(admin: Admin, dealIdIn: unknown, clientIdIn: unknown, door: string | null): Promise<void> {
   const dealId = moetId(dealIdIn, 'Deal')
   const clientId = clientIdIn === null ? null : moetId(clientIdIn, 'Klant')
-  const { data: deal } = await admin.from('ngs_deals').select('id, client_id').eq('id', dealId).is('verwijderd_op', null).maybeSingle()
+  const { data: deal, error: dealFout } = await admin.from('ngs_deals').select('id, client_id').eq('id', dealId).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(dealFout)
   if (!deal) throw new LeveringFout('Deal niet gevonden.', 404)
   let naam: string | null = null
   if (clientId) {
-    const { data: k } = await admin.from('clients').select('company_name').eq('id', clientId).maybeSingle()
+    const { data: k, error: kFout } = await admin.from('clients').select('company_name').eq('id', clientId).maybeSingle()
+    nietTeLezen(kFout)
     if (!k) throw new LeveringFout('Klant niet gevonden.', 404)
     naam = (k as { company_name: string }).company_name
   }
@@ -171,7 +177,8 @@ export async function projectStarten(admin: Admin, dealIdIn: unknown, door: stri
   const dealId = moetId(dealIdIn, 'Deal')
   const { data: al } = await admin.from('ngs_projecten').select('id').eq('deal_id', dealId).is('gearchiveerd_op', null).maybeSingle()
   if (al) return (al as { id: string }).id
-  const { data: deal } = await admin.from('ngs_deals').select('id, bedrijf, fase, client_id, verantwoordelijke').eq('id', dealId).is('verwijderd_op', null).maybeSingle()
+  const { data: deal, error: dealFout } = await admin.from('ngs_deals').select('id, bedrijf, fase, client_id, verantwoordelijke').eq('id', dealId).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(dealFout)
   if (!deal) throw new LeveringFout('Deal niet gevonden.', 404)
   const d = deal as { id: string; bedrijf: string; fase: string; client_id: string | null; verantwoordelijke: string | null }
   if (d.fase !== 'won') throw new LeveringFout('Een leveringsproject start pas na Closed Won.')
@@ -289,7 +296,8 @@ export async function archiveerProject(admin: Admin, idIn: unknown, door: string
 // ── User stories ─────────────────────────────────────────────────────────────
 
 async function leesStory(admin: Admin, projectId: string, idIn: unknown): Promise<UserStory> {
-  const { data } = await admin.from('ngs_user_stories').select('*').eq('id', moetId(idIn, 'User story')).eq('project_id', projectId).is('verwijderd_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('ngs_user_stories').select('*').eq('id', moetId(idIn, 'User story')).eq('project_id', projectId).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new LeveringFout('User story niet gevonden.', 404)
   return naarStory(data as Record<string, unknown>)
 }
@@ -312,7 +320,8 @@ export async function wijzigStory(admin: Admin, projectIdIn: unknown, idIn: unkn
   const s = await leesStory(admin, p.id, idIn)
   const patch: Record<string, unknown> = { updated_at: nu() }
   if (b.velden && typeof b.velden === 'object') {
-    const c = controleerStory(b.velden as Record<string, unknown>)
+    // Enkel wat je aanpaste komt mee; de rest blijft zoals de story nu bewaard staat.
+    const c = controleerStory({ ...s, ...b.velden })
     if (!c.ok) throw new LeveringFout(c.fout)
     Object.assign(patch, c.story)
   }
@@ -321,16 +330,18 @@ export async function wijzigStory(admin: Admin, projectIdIn: unknown, idIn: unkn
     if (b.status === 'klaar') { const f = waaromNietKlaar({ dod: s.dod, acceptatiecriteria: (patch.acceptatiecriteria as string[] | undefined) ?? s.acceptatiecriteria }); if (f) throw new LeveringFout(f) }
     patch.status = b.status
   }
-  if (Array.isArray(b.dod)) patch.dod = netteDod(b.dod)
-  if ('bestede_uren' in b) {
-    const u = Number(String(b.bestede_uren).replace(',', '.'))
+  if (Array.isArray(b.dod)) patch.dod = netteDod(opNieuwste(b.dod, b.dod_gezien, s.dod))
+  if ('bestede_uren' in b || 'uren_erbij' in b) {
+    // Bijtellen gebeurt bij wat er nu staat: een collega telde intussen misschien ook uren bij.
+    const u = 'uren_erbij' in b ? Math.max(0, s.bestede_uren + Number(b.uren_erbij)) : Number(String(b.bestede_uren).replace(',', '.'))
     if (!Number.isFinite(u) || u < 0 || u > 5000) throw new LeveringFout('Bestede uren: een getal.')
     patch.bestede_uren = Math.round(u * 4) / 4
   }
   if ('workflow_id' in b) {
     if (b.workflow_id === null || b.workflow_id === '') patch.workflow_id = null
     else {
-      const { data: w } = await admin.from('ngs_workflows').select('id').eq('id', moetId(b.workflow_id, 'Workflow')).eq('project_id', p.id).is('verwijderd_op', null).maybeSingle()
+      const { data: w, error: wFout } = await admin.from('ngs_workflows').select('id').eq('id', moetId(b.workflow_id, 'Workflow')).eq('project_id', p.id).is('verwijderd_op', null).maybeSingle()
+      nietTeLezen(wFout)
       if (!w) throw new LeveringFout('Die workflow hoort niet bij dit project.')
       patch.workflow_id = (w as { id: string }).id
     }
@@ -402,9 +413,13 @@ export async function zetActie(admin: Admin, idIn: unknown, actieId: unknown, b:
 // ── Care ─────────────────────────────────────────────────────────────────────
 
 export async function bewaarCare(admin: Admin, b: Record<string, unknown>, door: string | null): Promise<string> {
-  const c = controleerCare(b)
+  const bestaand = typeof b.id === 'string' && UUID.test(b.id)
+  // Van iets dat er al is komt enkel mee wat je aanpaste; de rest blijft zoals het nu bewaard staat.
+  const oud = bestaand ? rijOfFout(await admin.from('ngs_care').select('*').eq('id', b.id).is('gearchiveerd_op', null).maybeSingle()) : null
+  if (bestaand && !oud) throw new LeveringFout('Care niet gevonden.', 404)
+  const c = controleerCare({ ...oud, ...b })
   if (!c.ok) throw new LeveringFout(c.fout)
-  if (typeof b.id === 'string' && UUID.test(b.id)) {
+  if (typeof b.id === 'string' && bestaand) {
     const { error } = await admin.from('ngs_care').update({ ...c.care, updated_at: nu() }).eq('id', b.id).is('gearchiveerd_op', null)
     if (error) throw new Error(error.message)
     return b.id
@@ -530,10 +545,12 @@ export async function klantKeurtStoryGoed(admin: Admin, clientIdIn: unknown, sto
   if (!KLANT_STORIES_AAN) throw new LeveringFout('User stories keur je niet meer goed in de klantapp.', 409)
   const clientId = moetId(clientIdIn, 'Klant')
   const storyId = moetId(storyIdIn, 'User story')
-  const { data: sr } = await admin.from('ngs_user_stories').select('*').eq('id', storyId).is('verwijderd_op', null).maybeSingle()
+  const { data: sr, error: srFout } = await admin.from('ngs_user_stories').select('*').eq('id', storyId).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(srFout)
   if (!sr) throw new LeveringFout('User story niet gevonden.', 404)
   const s = naarStory(sr as Record<string, unknown>)
-  const { data: pr } = await admin.from('ngs_projecten').select('*').eq('id', s.project_id).eq('client_id', clientId).is('gearchiveerd_op', null).maybeSingle()
+  const { data: pr, error: prFout } = await admin.from('ngs_projecten').select('*').eq('id', s.project_id).eq('client_id', clientId).is('gearchiveerd_op', null).maybeSingle()
+  nietTeLezen(prFout)
   if (!pr) throw new LeveringFout('User story niet gevonden.', 404)
   const p = naarProject(pr as Record<string, unknown>)
   if (s.klant_akkoord_op) return { nummer: s.nummer, titel: s.titel, projectId: p.id }

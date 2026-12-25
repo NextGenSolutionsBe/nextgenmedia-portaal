@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import { analyseerVelden } from '@/lib/contracten/velden-analyse-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -19,7 +20,8 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     if (roleData?.role !== 'admin' && !(await isActiveStaff(user.id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
 
     const admin = createAdminSupabaseClient()
-    const { data: tpl } = await admin.from('contract_templates').select('*').eq('id', id).maybeSingle()
+    const { data: tpl, error: tplFout } = await admin.from('contract_templates').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(tplFout)
     if (!tpl) return NextResponse.json({ error: 'Template niet gevonden' }, { status: 404 })
     if (!tpl.pdf_path) return NextResponse.json({ error: 'Geen PDF gekoppeld aan deze template.' }, { status: 400 })
 

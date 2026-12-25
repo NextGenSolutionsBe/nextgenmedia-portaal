@@ -9,7 +9,7 @@ import { vandaagBrussel, isDatum, ontleedSleutel, plusDagen, ymVan } from '@/lib
 import { zetMaandStatus, ANNULERING_OPMERKING, verwijderMaand, stopVanaf } from '@/lib/facturatie/recurring'
 import { verwijderFactuur, VerwijderFout } from '@/lib/facturen/verwijder'
 import { magIk } from '@/lib/instellingen/laden'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { billingDateFor, inclFromExcl, normalizeInvoiceStatus, termijnOfStandaard } from '@/lib/invoices'
 import { kostenPerFactuur, rijSleutel } from '@/lib/facturen/kosten-data'
 import { leesGetal } from '@/lib/getal'
@@ -180,7 +180,8 @@ async function postHandler(req: NextRequest) {
 
     // ── Eenmalige factuur ──
     if (sleutel.bron === 'invoice') {
-      const { data: inv } = await admin.from('invoices').select('*').eq('id', sleutel.bronId).maybeSingle()
+      const { data: inv, error: invLeesfout } = await admin.from('invoices').select('*').eq('id', sleutel.bronId).maybeSingle()
+      nietTeLezen(invLeesfout)
       if (!inv) return NextResponse.json({ error: 'Factuur niet gevonden.' }, { status: 404 })
       const definitief = ['verstuurd', 'gefactureerd', 'betaald'].includes(String(inv.status))
       // Haar regels staan op de factuur waar ze in zit: apart factureren zou ze twee keer rekenen.

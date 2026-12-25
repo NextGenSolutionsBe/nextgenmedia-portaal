@@ -627,9 +627,9 @@ function Labels({ boom, onVernieuw }: { boom: BoomData; onVernieuw: () => void }
           <li key={l.id} className="flex items-center gap-2 px-3 py-2">
             <div className="relative">
               <button type="button" onClick={() => setKleurOpen(kleurOpen === l.id ? null : l.id)} className={`h-6 w-6 rounded-full border border-black/10 ${focusRing}`} style={{ background: l.kleur }} aria-label={`Kleur van ${l.naam}`} />
-              <Popover open={kleurOpen === l.id} onSluit={() => setKleurOpen(null)} className="p-3 w-64"><KleurKeuze waarde={l.kleur} onKies={(k) => { setKleurOpen(null); if (k) bewaar({ id: l.id, naam: l.naam, kleur: k }) }} leeg="—" /></Popover>
+              <Popover open={kleurOpen === l.id} onSluit={() => setKleurOpen(null)} className="p-3 w-64"><KleurKeuze waarde={l.kleur} onKies={(k) => { setKleurOpen(null); if (k) bewaar({ id: l.id, kleur: k }) }} leeg="—" /></Popover>
             </div>
-            <input defaultValue={l.naam} onBlur={(e) => { const n = e.target.value.trim(); if (n && n !== l.naam) bewaar({ id: l.id, naam: n, kleur: l.kleur }) }} className="flex-1 bg-transparent border-0 p-1 text-sm focus:ring-0 focus:outline-none" aria-label="Naam van het label" />
+            <input key={l.naam} defaultValue={l.naam} onBlur={(e) => { const n = e.target.value.trim(); if (n && n !== l.naam) bewaar({ id: l.id, naam: n }) }} className="flex-1 bg-transparent border-0 p-1 text-sm focus:ring-0 focus:outline-none" aria-label="Naam van het label" />
             <button type="button" onClick={async () => { if (!confirm(`Label "${l.naam}" verwijderen? Taken verliezen dit label.`)) return; try { await actie({ actie: 'label.verwijder', id: l.id }); onVernieuw() } catch { toast.error('Verwijderen mislukt') } }} className={`h-7 w-7 rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-600 flex items-center justify-center ${focusRing}`} aria-label={`${l.naam} verwijderen`}><Trash2 className="h-3.5 w-3.5" /></button>
           </li>
         ))}

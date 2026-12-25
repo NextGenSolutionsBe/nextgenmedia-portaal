@@ -7,6 +7,7 @@ import { safeMessage } from '@/lib/api-error'
 import { logAudit } from '@/lib/audit'
 import { valideerNieuwsbrief, klaarVoorPublicatie, type Nieuwsbrief, type Blok } from '@/lib/nieuwsbrieven'
 import { metExtra, uniekeSlug } from '@/lib/nieuwsbrieven-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,10 +19,13 @@ export const dynamic = 'force-dynamic'
  */
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   if (!(await magIk('nieuwsbrieven', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang.' }, { status: 403 })
-  const { id } = await params
-  const { data } = await createAdminSupabaseClient().from('nieuwsbrieven').select('*').eq('id', id).maybeSingle()
-  if (!data) return NextResponse.json({ error: 'Nieuwsbrief niet gevonden.' }, { status: 404 })
-  return NextResponse.json({ nieuwsbrief: metExtra(data as Nieuwsbrief) }, { headers: { 'Cache-Control': 'no-store' } })
+  try {
+    const { id } = await params
+    const { data, error } = await createAdminSupabaseClient().from('nieuwsbrieven').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(error)
+    if (!data) return NextResponse.json({ error: 'Nieuwsbrief niet gevonden.' }, { status: 404 })
+    return NextResponse.json({ nieuwsbrief: metExtra(data as Nieuwsbrief) }, { headers: { 'Cache-Control': 'no-store' } })
+  } catch (e) { return NextResponse.json({ error: safeMessage(e, 'nieuwsbrieven.lezen') }, { status: 500 }) }
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -30,7 +34,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!persoon) return NextResponse.json({ error: 'Je mag nieuwsbrieven niet aanpassen.' }, { status: 403 })
     const { id } = await params
     const admin = createAdminSupabaseClient()
-    const { data: oud } = await admin.from('nieuwsbrieven').select('*').eq('id', id).maybeSingle()
+    const { data: oud, error: oudFout } = await admin.from('nieuwsbrieven').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(oudFout)
     if (!oud) return NextResponse.json({ error: 'Nieuwsbrief niet gevonden.' }, { status: 404 })
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
     const nu = new Date().toISOString()
@@ -64,7 +69,8 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
     if (!persoon) return NextResponse.json({ error: 'Je mag nieuwsbrieven niet verwijderen.' }, { status: 403 })
     const { id } = await params
     const admin = createAdminSupabaseClient()
-    const { data: oud } = await admin.from('nieuwsbrieven').select('status, titel, cover_pad, blokken').eq('id', id).maybeSingle()
+    const { data: oud, error: oudFout } = await admin.from('nieuwsbrieven').select('status, titel, cover_pad, blokken').eq('id', id).maybeSingle()
+    nietTeLezen(oudFout)
     if (!oud) return NextResponse.json({ error: 'Nieuwsbrief niet gevonden.' }, { status: 404 })
     // Ook een gepubliceerde nieuwsbrief mag weg (verdwijnt dan uit de klantapp); de verzendlijst gaat mee.
     const { error } = await admin.from('nieuwsbrieven').delete().eq('id', id)

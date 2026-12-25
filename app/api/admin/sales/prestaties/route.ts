@@ -5,6 +5,7 @@ import { leesPeriode } from '@/lib/sales/statistieken-data'
 import { laadPrestaties, laadRegistraties } from '@/lib/sales/prestaties-data'
 import { listSalesMedewerkers } from '@/lib/sales/medewerkers'
 import { logLeadEvent } from '@/lib/sales/service'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -67,7 +68,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (soort === 'aanwezigheid' || soort === 'verantwoordelijke') {
-      const { data: a } = await admin.from('sales_appointments').select('id, lead_id, aanwezigheid, verantwoordelijke_id, status').eq('id', id).maybeSingle()
+      const { data: a, error: aFout } = await admin.from('sales_appointments').select('id, lead_id, aanwezigheid, verantwoordelijke_id, status').eq('id', id).maybeSingle()
+      nietTeLezen(aFout)
       if (!a) return NextResponse.json({ error: 'Afspraak niet gevonden' }, { status: 404 })
       const afspraak = a as { id: string; lead_id: string | null; aanwezigheid: string | null; verantwoordelijke_id: string | null }
       if (soort === 'aanwezigheid') {
@@ -96,7 +98,8 @@ export async function POST(req: NextRequest) {
     if (soort === 'activiteit_medewerker' || soort === 'activiteit_ongeldig') {
       if (!isAdmin) return NextResponse.json({ error: 'Enkel een admin kan registraties corrigeren.' }, { status: 403 })
       if (!reden) return NextResponse.json({ error: 'Geef een reden voor deze correctie.' }, { status: 400 })
-      const { data: r } = await admin.from('sales_activiteiten').select('id, lead_id, medewerker_id, type, verwijderd_op').eq('id', id).maybeSingle()
+      const { data: r, error: rFout } = await admin.from('sales_activiteiten').select('id, lead_id, medewerker_id, type, verwijderd_op').eq('id', id).maybeSingle()
+      nietTeLezen(rFout)
       if (!r) return NextResponse.json({ error: 'Registratie niet gevonden' }, { status: 404 })
       const act = r as { id: string; lead_id: string; medewerker_id: string | null; type: string; verwijderd_op: string | null }
       const wat = act.type === 'telefoongesprek' ? 'gesprek' : 'faseverplaatsing'

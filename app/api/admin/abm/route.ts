@@ -6,6 +6,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import { dubbelSleutel, normaliseerRij, controleerNotitie, uitkomstLabel, type AbmBedrijf, type AbmNotitie } from '@/lib/abm'
 import { valideerSnelleKlant, zoekDubbel, type BestaandeKlant } from '@/lib/clients/snel'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 const UUID = /^[0-9a-f-]{36}$/i
@@ -99,7 +100,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (!id) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
-    const { data: rij } = await admin.from('abm_bedrijven').select('*').eq('id', id).maybeSingle()
+    const { data: rij, error: rijFout } = await admin.from('abm_bedrijven').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(rijFout)
     const bedrijf = rij as AbmBedrijf | null
     if (!bedrijf) return NextResponse.json({ error: 'Bedrijf niet gevonden.' }, { status: 404 })
 

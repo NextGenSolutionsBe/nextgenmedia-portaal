@@ -12,7 +12,7 @@ import { logContractEvent } from '@/lib/contract-audit'
 import { MANUEEL, GEEN_CERTIFICAAT } from '@/lib/contracten/manueel-getekend'
 import { passendeTekens } from '@/lib/pdf-knip'
 import { tekstWinAnsi } from '@/lib/pdf-tekst'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { isBeveiligdePdf } from '@/lib/contracten/pdf-opgeladen-server'
 import {
   referentie, contractnummer, archiefPaden, certificaatBlokken, documentBestandsnaam, meldingTekst, tijdstipBrussel,
@@ -78,7 +78,8 @@ async function reserveerCertificaatnummer(admin: Admin, contractId: string, vers
  * een volgende poging het opnieuw.
  */
 async function laadDossier(admin: Admin, contractId: string, bron: string, versie: number, sha256Contract: string, certificaatNr: string): Promise<Dossier> {
-  const { data: c } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
+  const { data: c, error: cFout } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
+  nietTeLezen(cFout)
   if (!c) throw new Error('Contract niet gevonden.')
   const [klantR, sigR, eventsR, instellingen, merkR] = await Promise.all([
     c.client_id ? admin.from('clients').select('company_name, contact_name').eq('id', c.client_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
@@ -379,7 +380,8 @@ const naarResultaat = (contractId: string, r: ArchiefRij, bestaandAl: boolean): 
  */
 export async function archiveerContract(admin: Admin, contractId: string, bron: string, door?: string | null): Promise<ArchiefResultaat> {
   // select('*'): ondertekening_wijze bestaat pas na migratie.
-  const { data: c } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
+  const { data: c, error: cFout } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
+  nietTeLezen(cFout)
   if (!c) throw new Error('Contract niet gevonden.')
   // Buiten de app ondertekend ("op getekend zetten"): geen certificaat en dus ook geen melding.
   if (c.ondertekening_wijze === MANUEEL) throw new Error(GEEN_CERTIFICAAT)

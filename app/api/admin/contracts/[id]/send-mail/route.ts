@@ -12,6 +12,7 @@ import { revalidatePath } from 'next/cache'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { canonicalStatus, NIET_NAAR_VERZONDEN } from '@/lib/contract-status'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -55,7 +56,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!(await magRijZien(user.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     const admin = createAdminSupabaseClient()
-    const { data: contract } = await admin.from('contracts').select('*').eq('id', id).maybeSingle()
+    const { data: contract, error: contractFout } = await admin.from('contracts').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(contractFout)
     if (!contract) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     const b = await req.json()

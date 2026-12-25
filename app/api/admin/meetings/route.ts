@@ -23,6 +23,7 @@ import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import {
   stapGoogle, stapClickup, planHerinnering, bestaatGoogleAfspraak, controleerKoppelingen, type MeetingRij, type HerinneringRij,
 } from '@/lib/meetings/server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -57,7 +58,8 @@ export async function GET(req: NextRequest) {
     const orgAgenda = req.nextUrl.searchParams.get('organisator')
     if (orgAgenda !== null) {
       if (!UUID.test(orgAgenda)) return NextResponse.json({ error: 'Ongeldige agenda' }, { status: 400 })
-      const { data: k } = await admin.from('sales_calendar_connections').select('name, account_email, calendar_id, signature_email').eq('id', orgAgenda).maybeSingle()
+      const { data: k, error: kFout } = await admin.from('sales_calendar_connections').select('name, account_email, calendar_id, signature_email').eq('id', orgAgenda).maybeSingle()
+      nietTeLezen(kFout)
       if (!k) return NextResponse.json({ error: 'Agenda niet gevonden' }, { status: 404 })
       const [g, van] = await Promise.all([
         controleerAgenda(orgAgenda),
@@ -174,7 +176,8 @@ export async function POST(req: NextRequest) {
     let clientId: string | null = null
     if (b.client_id) {
       if (!UUID.test(String(b.client_id))) return NextResponse.json({ error: 'Ongeldige klant.' }, { status: 400 })
-      const { data: klant } = await admin.from('clients').select('id, company_name, contact_name').eq('id', String(b.client_id)).maybeSingle()
+      const { data: klant, error: klantFout } = await admin.from('clients').select('id, company_name, contact_name').eq('id', String(b.client_id)).maybeSingle()
+      nietTeLezen(klantFout)
       if (!klant || !(await magKlantKoppelen(user.id, klant.id) || await klantVanWorkflow(admin, b.ngs_workflow_id, klant.id))) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
       clientId = klant.id
       klantNaam = klant.company_name || klant.contact_name || klantNaam
@@ -182,7 +185,8 @@ export async function POST(req: NextRequest) {
     let projectId: string | null = null
     if (b.project_id) {
       if (!UUID.test(String(b.project_id))) return NextResponse.json({ error: 'Ongeldig project.' }, { status: 400 })
-      const { data: project } = await admin.from('opdrachten').select('id').eq('id', String(b.project_id)).maybeSingle()
+      const { data: project, error: projectFout } = await admin.from('opdrachten').select('id').eq('id', String(b.project_id)).maybeSingle()
+      nietTeLezen(projectFout)
       if (!project || !(await magKaartZien(user.id, project.id))) return NextResponse.json({ error: 'Project niet gevonden.' }, { status: 404 })
       projectId = project.id
     }
@@ -190,7 +194,8 @@ export async function POST(req: NextRequest) {
     let ngsDealId: string | null = null
     if (b.ngs_deal_id) {
       if (!UUID.test(String(b.ngs_deal_id))) return NextResponse.json({ error: 'Ongeldige deal.' }, { status: 400 })
-      const { data: deal } = await admin.from('ngs_deals').select('id').eq('id', String(b.ngs_deal_id)).is('verwijderd_op', null).maybeSingle()
+      const { data: deal, error: dealFout } = await admin.from('ngs_deals').select('id').eq('id', String(b.ngs_deal_id)).is('verwijderd_op', null).maybeSingle()
+      nietTeLezen(dealFout)
       if (!deal || (await vastVoor(user.id)) === 'nextgenmedia') return NextResponse.json({ error: 'Deal niet gevonden.' }, { status: 404 })
       ngsDealId = deal.id
     }
@@ -198,7 +203,8 @@ export async function POST(req: NextRequest) {
     let ngsWorkflowId: string | null = null
     if (b.ngs_workflow_id) {
       if (!UUID.test(String(b.ngs_workflow_id))) return NextResponse.json({ error: 'Ongeldige workflow.' }, { status: 400 })
-      const { data: wf } = await admin.from('ngs_workflows').select('id').eq('id', String(b.ngs_workflow_id)).is('verwijderd_op', null).maybeSingle()
+      const { data: wf, error: wfFout } = await admin.from('ngs_workflows').select('id').eq('id', String(b.ngs_workflow_id)).is('verwijderd_op', null).maybeSingle()
+      nietTeLezen(wfFout)
       if (!wf || (await vastVoor(user.id)) === 'nextgenmedia') return NextResponse.json({ error: 'Workflow niet gevonden.' }, { status: 404 })
       ngsWorkflowId = wf.id
     }
@@ -213,7 +219,8 @@ export async function POST(req: NextRequest) {
 
     const agendaId = String(b.agenda_id ?? '')
     if (!UUID.test(agendaId)) return NextResponse.json({ error: 'Kies de Google-agenda waarin de meeting komt.' }, { status: 400 })
-    const { data: agenda } = await admin.from('sales_calendar_connections').select('id, name, status, active, signature_email').eq('id', agendaId).maybeSingle()
+    const { data: agenda, error: agendaFout } = await admin.from('sales_calendar_connections').select('id, name, status, active, signature_email').eq('id', agendaId).maybeSingle()
+    nietTeLezen(agendaFout)
     if (!agenda || agenda.active === false) return NextResponse.json({ error: 'Deze agenda bestaat niet (meer).' }, { status: 400 })
     if (agenda.status !== 'connected') return NextResponse.json({ error: `De Google-koppeling van "${agenda.name}" is verlopen. Koppel ze opnieuw via Verkoop → Agenda. Er is niets ingepland.` }, { status: 400 })
 
@@ -246,7 +253,8 @@ export async function POST(req: NextRequest) {
     if (belLeadId) {
       belBedrijf = b.bel_bedrijf === 'nextgenmedia' || b.bel_bedrijf === 'nextgensolutions' ? b.bel_bedrijf : null
       if (!belBedrijf) return NextResponse.json({ error: 'Kies of de afspraak voor NextGenMedia of NextGenSolutions is.' }, { status: 400 })
-      const { data: lead } = await admin.from('abm_bedrijven').select('id, lijst_id').eq('id', belLeadId).is('verwijderd_op', null).maybeSingle()
+      const { data: lead, error: leadFout } = await admin.from('abm_bedrijven').select('id, lijst_id').eq('id', belLeadId).is('verwijderd_op', null).maybeSingle()
+      nietTeLezen(leadFout)
       if (!lead) return NextResponse.json({ error: 'Deze lead bestaat niet (meer).' }, { status: 404 })
       // Wie aan één bedrijf vastzit, plant enkel afspraken voor dat bedrijf, met leads uit zijn lijsten.
       const vastBel = await vastVoor(user.id)

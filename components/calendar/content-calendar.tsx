@@ -213,12 +213,21 @@ export function ContentCalendar({
   const labelIds = useCallback((it: SocialContentItem) => (labelsVan[it.id] ?? it.labels ?? []).filter((id) => labelMap.has(id)), [labelsVan, labelMap])
   const actieveFilter = filter.filter((id) => labelMap.has(id))
   const items = actieveFilter.length ? alleItems.filter((it) => labelIds(it).some((id) => actieveFilter.includes(id))) : alleItems
+  // De server past elke klik toe op wat er dan bewaard is, dus één tegelijk: de vorige klik moet er al staan.
+  const stijlRij = useRef<Promise<unknown>>(Promise.resolve())
+  const stijlActie: KalenderStijlBeheer['actie'] = (b) => {
+    const klaar = stijlRij.current.then(() => stijlBeheer!.actie(b))
+    stijlRij.current = klaar.catch(() => { /* de melding komt van de handler */ })
+    return klaar
+  }
   const zetItemLabels = async (id: string, ids: string[]) => {
     if (!stijlBeheer) return
     const vorige = labelsVan[id]
+    const item = alleItems.find((i) => i.id === id)
+    const gezien = item ? labelIds(item) : []
     setLabelsVan((m) => ({ ...m, [id]: ids }))
     try {
-      const u = await stijlBeheer.actie({ actie: 'item_labels', item: id, labels: ids })
+      const u = await stijlActie({ actie: 'item_labels', item: id, labels: ids, gezien })
       if (u.labels) setLabelsVan((m) => ({ ...m, [id]: u.labels! }))
     } catch {
       setLabelsVan((m) => { const n = { ...m }; if (vorige) n[id] = vorige; else delete n[id]; return n })
@@ -243,7 +252,7 @@ export function ContentCalendar({
     const vorige = stijl
     setVoorMij(null)
     setStijl({ ...stijl, blokKleur: v })
-    try { const u = await stijlBeheer.actie({ actie: 'weergave', blokKleur: v }); if (u.stijl) setStijl(u.stijl) } catch { setStijl(vorige) }
+    try { const u = await stijlActie({ actie: 'weergave', blokKleur: v }); if (u.stijl) setStijl(u.stijl) } catch { setStijl(vorige) }
   }
   const nu = useMemo(() => nuInBrussel(), [])
   const selectMode = !!selection?.enabled
@@ -477,7 +486,7 @@ export function ContentCalendar({
           </div>
         )}
         {stijlBeheer && magStijl && personaliseer && (
-          <Personaliseren stijl={stijl} actie={stijlBeheer.actie} onStijl={setStijl} onSluit={() => setPersonaliseer(false)} tab={persTab} onTab={setPersTab} />
+          <Personaliseren stijl={stijl} actie={stijlActie} onStijl={setStijl} onSluit={() => setPersonaliseer(false)} tab={persTab} onTab={setPersTab} />
         )}
 
         {/* Weekdays header */}
@@ -1266,7 +1275,8 @@ function Personaliseren({
 }) {
   const [naam, setNaam] = useState('')
   const [kleur, setKleur] = useState(KLEUREN[7])
-  const [bewerk, setBewerk] = useState<ContentLabel | null>(null)
+  /** Het label dat je aanpast, met hoe het was toen je het opende. */
+  const [bewerk, setBewerk] = useState<(ContentLabel & { gezien: ContentLabel }) | null>(null)
   const [bezig, setBezig] = useState(false)
   const inp = 'w-full px-3 py-1.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-900/15 focus:border-gray-900'
   const blok = standaardBlokKleur(stijl)
@@ -1275,11 +1285,12 @@ function Personaliseren({
     setBezig(true)
     try { const u = await actie(b); if (u.stijl) onStijl(u.stijl); return true } catch { return false } finally { setBezig(false) }
   }
-  /** Meteen tonen, bewaren, en terugzetten als het niet lukt. */
-  const weergave = async (deel: Partial<KalenderStijl>, b: Record<string, unknown>) => {
+  /** Meteen tonen, bewaren, en terugzetten als het niet lukt. `gezien` = wat hier stond: de server past enkel jouw keuze toe. */
+  const weergave = async (deel: Partial<KalenderStijl>) => {
     const vorige = stijl
     onStijl({ ...stijl, ...deel })
-    if (!(await doe({ actie: 'weergave', ...b }))) onStijl(vorige)
+    const gezien = Object.fromEntries(Object.keys(deel).map((k) => [k, vorige[k as keyof KalenderStijl]]))
+    if (!(await doe({ actie: 'weergave', ...deel, gezien }))) onStijl(vorige)
   }
   const voegToe = useEenTegelijk(async () => {
     if (!naam.trim()) return
@@ -1290,18 +1301,19 @@ function Personaliseren({
     const kleuren: FaseKleuren = { ...stijl.faseKleuren }
     if (k) kleuren[fase] = k; else delete kleuren[fase]
     onStijl({ ...stijl, faseKleuren: kleuren })
-    if (!(await doe({ actie: 'kleuren', kleuren }))) onStijl(vorige)
+    if (!(await doe({ actie: 'kleuren', kleuren, gezien: vorige.faseKleuren }))) onStijl(vorige)
   }
   const zet = <T extends Record<string, string | undefined>>(map: T, k: string, v: string | null): T => {
     const n = { ...map } as Record<string, string | undefined>
     if (v) n[k] = v; else delete n[k]
     return n as T
   }
-  const typeKleurZet = (t: TypeKey, k: string | null) => { const m = zet(stijl.typeKleuren, t, k); void weergave({ typeKleuren: m }, { typeKleuren: m }) }
-  const typeNaamZet = (t: TypeKey, n: string | null) => { const m = zet(stijl.typeNamen, t, n); void weergave({ typeNamen: m }, { typeNamen: m }) }
-  const kanaalKleurZet = (c: string, k: string | null) => { const m = zet(stijl.kanaalKleuren, c, k); void weergave({ kanaalKleuren: m }, { kanaalKleuren: m }) }
-  const kanaalNaamZet = (c: string, n: string | null) => { const m = zet(stijl.kanaalNamen, c, n); void weergave({ kanaalNamen: m }, { kanaalNamen: m }) }
-  const kiesBlok = (b: BlokKleur) => void weergave({ blokKleur: b }, { blokKleur: b })
+  const typeKleurZet = (t: TypeKey, k: string | null) => void weergave({ typeKleuren: zet(stijl.typeKleuren, t, k) })
+  const typeNaamZet = (t: TypeKey, n: string | null) => void weergave({ typeNamen: zet(stijl.typeNamen, t, n) })
+  const kanaalKleurZet = (c: string, k: string | null) => void weergave({ kanaalKleuren: zet(stijl.kanaalKleuren, c, k) })
+  const kanaalNaamZet = (c: string, n: string | null) => void weergave({ kanaalNamen: zet(stijl.kanaalNamen, c, n) })
+  const kiesBlok = (b: BlokKleur) => void weergave({ blokKleur: b })
+  const bewaarLabel = async () => { if (bewerk && await doe({ actie: 'label_wijzig', ...bewerk })) setBewerk(null) }
 
   /** "Zet de vakjes op …" als de kalender nu op iets anders kleurt. */
   const NaarBlok = ({ op, tekst }: { op: BlokKleur; tekst: string }) => blok === op ? null : (
@@ -1340,7 +1352,7 @@ function Personaliseren({
           {blok === 'een' && (
             <div className="rounded-lg border border-gray-200 bg-white px-3 py-2">
               <div className="text-xs font-medium mb-1.5">Kleur van alle vakjes</div>
-              <KleurKiezer waarde={stijl.eenKleur ?? '#3b82f6'} onKies={(k) => void weergave({ eenKleur: k }, { eenKleur: k })} />
+              <KleurKiezer waarde={stijl.eenKleur ?? '#3b82f6'} onKies={(k) => void weergave({ eenKleur: k })} />
             </div>
           )}
         </section>
@@ -1357,10 +1369,10 @@ function Personaliseren({
               {stijl.labels.map((l) => bewerk?.id === l.id ? (
                 <li key={l.id} className="rounded-lg border border-gray-200 bg-white p-2 space-y-2">
                   <input className={inp} value={bewerk.naam} maxLength={40} onChange={(e) => setBewerk({ ...bewerk, naam: e.target.value })} aria-label="Naam van het label"
-                    onKeyDown={async (e) => { if (e.key === 'Enter') { e.preventDefault(); if (await doe({ actie: 'label_wijzig', id: l.id, naam: bewerk.naam, kleur: bewerk.kleur })) setBewerk(null) } }} />
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void bewaarLabel() } }} />
                   <KleurKiezer waarde={bewerk.kleur} onKies={(k) => setBewerk({ ...bewerk, kleur: k })} />
                   <div className="flex gap-2">
-                    <button type="button" disabled={bezig || !bewerk.naam.trim()} onClick={async () => { if (await doe({ actie: 'label_wijzig', id: l.id, naam: bewerk.naam, kleur: bewerk.kleur })) setBewerk(null) }} className="btn-primary text-xs flex-1">Bewaren</button>
+                    <button type="button" disabled={bezig || !bewerk.naam.trim()} onClick={() => void bewaarLabel()} className="btn-primary text-xs flex-1">Bewaren</button>
                     <button type="button" onClick={() => setBewerk(null)} className="btn-secondary text-xs">Annuleer</button>
                   </div>
                 </li>
@@ -1368,7 +1380,7 @@ function Personaliseren({
                 <li key={l.id} className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-2 py-1.5">
                   <LabelPil label={l} />
                   <span className="flex-1" />
-                  <button type="button" onClick={() => setBewerk(l)} aria-label={`${l.naam} aanpassen`} className="h-6 w-6 flex items-center justify-center rounded hover:bg-gray-100 text-gray-500"><Pencil className="h-3.5 w-3.5" /></button>
+                  <button type="button" onClick={() => setBewerk({ ...l, gezien: l })} aria-label={`${l.naam} aanpassen`} className="h-6 w-6 flex items-center justify-center rounded hover:bg-gray-100 text-gray-500"><Pencil className="h-3.5 w-3.5" /></button>
                   <button type="button" disabled={bezig} aria-label={`${l.naam} verwijderen`}
                     onClick={() => { if (confirm(`Label “${l.naam}” verwijderen? Het verdwijnt ook van de posts waar het op staat. De posts zelf blijven.`)) void doe({ actie: 'label_verwijder', id: l.id }) }}
                     className="h-6 w-6 flex items-center justify-center rounded hover:bg-red-50 text-gray-500 hover:text-red-600"><Trash2 className="h-3.5 w-3.5" /></button>

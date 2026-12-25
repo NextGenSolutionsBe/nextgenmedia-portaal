@@ -2,12 +2,13 @@
 
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Loader2, CheckCheck, Save, Bell, Mail } from 'lucide-react'
 import { api } from '@/components/personeel/ui'
 import { MELDING_EVENTS, type MeldingInstellingen } from '@/lib/personeel/model'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Melding = { id: string; titel: string; tekst: string | null; link: string | null; gelezen_op: string | null; created_at: string }
 
@@ -15,15 +16,20 @@ type Melding = { id: string; titel: string; tekst: string | null; link: string |
 export function MeldingenTab() {
   const [lijst, setLijst] = useState<Melding[] | null>(null)
   const [inst, setInst] = useState<MeldingInstellingen | null>(null)
+  const getoond = useRef<MeldingInstellingen | null>(null)
   const [bezig, setBezig] = useState(false)
   const laad = useCallback(async () => {
-    try { const j = await api<{ meldingen: Melding[]; instellingen: MeldingInstellingen }>('/api/admin/personeel/meldingen'); setLijst(j.meldingen); setInst(j.instellingen) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+    try { const j = await api<{ meldingen: Melding[]; instellingen: MeldingInstellingen }>('/api/admin/personeel/meldingen'); setLijst(j.meldingen)
+      // Vinkjes die je nog niet bewaarde, blijven staan als je intussen een melding op gelezen zet.
+      const vorig = getoond.current; getoond.current = j.instellingen
+      setInst((p) => (p && vorig ? { ...j.instellingen, ...enkelGewijzigd(p, vorig) } : j.instellingen))
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
   }, [])
   useEffect(() => { laad() }, [laad])
   const gelezen = async (id: string) => { await api('/api/admin/personeel/meldingen', { method: 'PATCH', body: { gelezen: id } }).catch(() => {}); laad() }
   const bewaar = async () => {
     setBezig(true)
-    try { await api('/api/admin/personeel/meldingen', { method: 'PUT', body: { instellingen: inst } }); toast.success('Notificaties bewaard.') } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
+    try { const j = await api<{ instellingen: MeldingInstellingen }>('/api/admin/personeel/meldingen', { method: 'PUT', body: { instellingen: inst, gezien: getoond.current } }); setInst(j.instellingen); getoond.current = j.instellingen; toast.success('Notificaties bewaard.') } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
   }
   return (
     <div className="grid lg:grid-cols-[1fr_420px] gap-4">

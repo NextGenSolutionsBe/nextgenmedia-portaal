@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { magRijZien } from '@/lib/bedrijven/afscherming-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,7 +26,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (!(await magRijZien(user.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: c } = await admin.from('contracts').select('id, title, status, client_id').eq('id', id).maybeSingle()
+    const { data: c, error: cFout } = await admin.from('contracts').select('id, title, status, client_id').eq('id', id).maybeSingle()
+    nietTeLezen(cFout)
     if (!c) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     const [klant, facturen, recurring, opdrachten, vesting, archief] = await Promise.all([
       c.client_id ? admin.from('clients').select('company_name').eq('id', c.client_id).maybeSingle().then((r) => r.data?.company_name ?? null) : Promise.resolve(null),

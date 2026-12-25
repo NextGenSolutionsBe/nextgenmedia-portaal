@@ -3,6 +3,7 @@ import { revalidatePath } from 'next/cache'
 import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesPersoon } from '@/lib/instellingen/laden'
+import { rijOfFout } from '@/lib/leesfout'
 import { MODULES, moduleInfo } from '@/lib/instellingen/model'
 
 export const dynamic = 'force-dynamic'
@@ -16,7 +17,8 @@ export async function GET() {
     const persoon = await leesPersoon()
     if (!persoon) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
-    const { data } = await admin.from('gebruikers_voorkeuren').select('verborgen_modules').eq('auth_user_id', persoon.userId).maybeSingle()
+    // Niet gelezen is niet "niets verborgen": de volgende klik bewaart de hele lijst.
+    const data = rijOfFout(await admin.from('gebruikers_voorkeuren').select('verborgen_modules').eq('auth_user_id', persoon.userId).maybeSingle())
     return NextResponse.json({ verborgen: Array.isArray(data?.verborgen_modules) ? data!.verborgen_modules : [] })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

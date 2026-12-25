@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Check, FileSignature, Loader2, RotateCcw } from 'lucide-react'
 import { useTeamFotos, PersoonFoto } from '@/components/admin/persoon-foto'
 import { WerkBijlagen, type Bijlage } from '@/app/admin/projecten/werk-blok'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 /**
  * Voorstel voorbereiden (2 dec 2026): op een pipelinekaart zeg je wie het
@@ -56,7 +57,9 @@ export function VoorstelVoorbereiden({ opdrachtId, onGewijzigd }: { opdrachtId: 
   const bewaar = async () => {
     setBezig(true)
     try {
-      await post({ actie: 'zet', opdracht_id: opdrachtId, door, briefing, deadline: deadline || null })
+      // Enkel wat je aanpaste tegenover wat dit venster laadde; de rest blijft zoals het nu op de kaart staat.
+      const geladenStand = { door: stand?.door ?? '', briefing: stand?.briefing ?? '', deadline: stand?.deadline ?? null }
+      await post({ actie: 'zet', opdracht_id: opdrachtId, ...enkelGewijzigd({ door, briefing, deadline: deadline || null }, geladenStand) })
       toast.success(`${door.split(' ')[0]} krijgt een taak in de agenda.`)
       setOpen(false); await laad(); onGewijzigd?.()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }

@@ -971,7 +971,8 @@ type ClearfactsKandidaat = AankoopFactuur & { pad: string; clearfacts_bezig_tot:
  */
 export async function stuurNaarClearfacts(admin: Admin, id: string, o: { door: string; auto: boolean; inst?: ClearfactsInstellingen }): Promise<{ ok: boolean; factuur?: AankoopFactuur | null; fout?: string }> {
   const inst = o.inst ?? await laadClearfacts(admin)
-  const { data: rij } = await admin.from('aankoop_facturen').select(`${KOLOMMEN}, pad, clearfacts_bezig_tot`).eq('id', id).maybeSingle()
+  const { data: rij, error: rijFout } = await admin.from('aankoop_facturen').select(`${KOLOMMEN}, pad, clearfacts_bezig_tot`).eq('id', id).maybeSingle()
+  if (rijFout) return { ok: false, fout: 'Doorsturen lukte niet. Probeer het opnieuw.' }
   const f = rij as ClearfactsKandidaat | null
   if (!f) return { ok: false, fout: 'Factuur niet gevonden.' }
   const stand = clearfactsStand(f, inst)

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { requirePortalPermission, sessionCan, logPortalAction } from '@/lib/portal-auth'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -24,7 +25,8 @@ export async function PATCH(req: NextRequest) {
     }
 
     const admin = createAdminSupabaseClient()
-    const { data: task } = await admin.from('client_tasks').select('id, client_id').eq('id', id).maybeSingle()
+    const { data: task, error: taskFout } = await admin.from('client_tasks').select('id, client_id').eq('id', id).maybeSingle()
+    nietTeLezen(taskFout)
     if (!task || task.client_id !== session.clientId) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
 
     const patch: Record<string, unknown> = {}

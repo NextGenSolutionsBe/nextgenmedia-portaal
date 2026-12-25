@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Loader2, Trash2, Plus, ExternalLink, Pause, Play, Archive, X, Pencil, Lightbulb } from 'lucide-react'
 import { INP } from '@/app/admin/instellingen/ui'
@@ -13,6 +13,7 @@ import { Paneel, Notities, StatusBadge, TaakKaart, focusRing } from './bouwstene
 import type { Batch, CpData, Doe, Notitie, Taak } from './types'
 import { MAANDEN, datumNl, maandNaam } from './types'
 import { START_SJABLONEN } from '@/lib/team/rollen'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 const lbl = 'block text-xs font-medium text-gray-700 mb-1'
 
@@ -37,10 +38,13 @@ export function TaakPaneel({ taak, standaard, data, doe, onSluit }: {
     const o = inst.onderdelen.find((x) => x.key === key)
     setV((p) => ({ ...p, onderdeel: key, reeks: o?.reeks ? String(o.reeks) : p.reeks, titel: p.titel || o?.label || '' }))
   }
+  const velden = { ...v, client_id: v.client_id || null, reeks: v.reeks ? Number(v.reeks) : null, werkdatum: v.werkdatum || null, deadline: v.deadline || null, startmoment: v.startmoment || null, verantwoordelijke: v.verantwoordelijke || null }
+  const begin = useRef(velden)
   const bewaar = async () => {
     setBezig(true)
-    const body = { ...v, client_id: v.client_id || null, reeks: v.reeks ? Number(v.reeks) : null, werkdatum: v.werkdatum || null, deadline: v.deadline || null, startmoment: v.startmoment || null, verantwoordelijke: v.verantwoordelijke || null }
-    const r = taak ? await doe('taak.wijzig', { id: taak.id, ...body }, { melding: 'Taak bewaard.' }) : await doe('taak.maak', { ...body, cyclus_id: standaard?.cyclus_id ?? null }, { melding: 'Taak toegevoegd.' })
+    // Een taak aanpassen stuurt enkel wat je veranderde. Bleef de status staan, dan maakt een werkdatum er geen Ingepland van.
+    const deel = enkelGewijzigd(velden, begin.current)
+    const r = taak ? await doe('taak.wijzig', { id: taak.id, ...deel, status_blijft: !('status' in deel) }, { melding: 'Taak bewaard.' }) : await doe('taak.maak', { ...velden, cyclus_id: standaard?.cyclus_id ?? null }, { melding: 'Taak toegevoegd.' })
     setBezig(false)
     if (r) onSluit()
   }
@@ -118,6 +122,8 @@ export function KlantFiche({ clientId, maand, data, doe, vandaag, onSluit, onTaa
     goedkeuring_werkdagen: cp?.goedkeuring_werkdagen === null || cp?.goedkeuring_werkdagen === undefined ? '' : String(cp.goedkeuring_werkdagen),
     materiaal: cp?.materiaal ?? '',
   })
+  const velden = { goedkeuring_werkdagen: v.goedkeuring_werkdagen === '' ? null : Number(v.goedkeuring_werkdagen), materiaal: v.materiaal || null }
+  const [begin, setBegin] = useState(velden)
   const effRitme = (cyclus?.instellingen.ritme ?? cp?.ritme ?? null) as Ritme | null
   const effAct = { ...(cp?.activiteiten ?? {}), ...(cyclus?.instellingen.activiteiten ?? {}) }
   const taken = data.taken.filter((t) => t.cyclus_id && t.cyclus_id === cyclus?.id)
@@ -130,8 +136,9 @@ export function KlantFiche({ clientId, maand, data, doe, vandaag, onSluit, onTaa
     if (cyclus) setScopeVraag(wijziging)
     else doe('klant.wijzig', { client_id: clientId, scope: 'toekomst', ...wijziging }, { melding: 'Ingesteld voor toekomstige cyclussen.' })
   }
-  const bewaarFiche = () => doe('klant.wijzig', { client_id: clientId, goedkeuring_werkdagen: v.goedkeuring_werkdagen === '' ? null : Number(v.goedkeuring_werkdagen), materiaal: v.materiaal || null }, { melding: 'Bewaard.' })
-  const ficheGewijzigd = v.goedkeuring_werkdagen !== (cp?.goedkeuring_werkdagen === null || cp?.goedkeuring_werkdagen === undefined ? '' : String(cp.goedkeuring_werkdagen)) || v.materiaal !== (cp?.materiaal ?? '')
+  const gewijzigd = enkelGewijzigd(velden, begin)
+  const ficheGewijzigd = Object.keys(gewijzigd).length > 0
+  const bewaarFiche = async () => { if (await doe('klant.wijzig', { client_id: clientId, ...gewijzigd }, { melding: 'Bewaard.' })) setBegin(velden) }
 
   if (!klant) return null
   return (
@@ -162,7 +169,7 @@ export function KlantFiche({ clientId, maand, data, doe, vandaag, onSluit, onTaa
               return (
                 <div key={o.key} className="grid grid-cols-[1fr_170px] gap-2 items-center text-sm">
                   <span>{o.label}{!effAct[o.key] && r ? <span className="text-gray-400 text-xs"> · {ACTIVITEIT_RITME_LABEL[r].toLowerCase()} (ritme)</span> : null}</span>
-                  <select className={`${INP} py-1`} disabled={!kanBeheren} value={effAct[o.key] ?? ''} onChange={(e) => { const a = { ...effAct }; if (e.target.value) a[o.key] = e.target.value as ActiviteitRitme; else delete a[o.key]; terugkerend({ activiteiten: a }) }}>
+                  <select className={`${INP} py-1`} disabled={!kanBeheren} value={effAct[o.key] ?? ''} onChange={(e) => { const a = { ...effAct }; if (e.target.value) a[o.key] = e.target.value as ActiviteitRitme; else delete a[o.key]; terugkerend({ activiteiten: a, gezien: { activiteiten: effAct } }) }}>
                     <option value="">Volgt ritme</option>{(Object.keys(ACTIVITEIT_RITME_LABEL) as ActiviteitRitme[]).map((k) => <option key={k} value={k}>{ACTIVITEIT_RITME_LABEL[k]}</option>)}
                   </select>
                 </div>
@@ -189,7 +196,7 @@ export function KlantFiche({ clientId, maand, data, doe, vandaag, onSluit, onTaa
       <KalenderPunten clientId={clientId} punten={data.notities.filter((n) => n.client_id === clientId && n.soort === 'kalender')} doe={doe} kanSchrijven={data.kan.aanpassen || kanBeheren} />
 
       {/* Extra taken bij deze klant, per reeks (bv. meeting op het einde van de maand). */}
-      <KlantTaken cp={cp} kanBeheren={kanBeheren} onBewaar={(lijst) => doe('klant.wijzig', { client_id: clientId, extra_taken: lijst }, { melding: 'Taken bewaard.' })} />
+      <KlantTaken cp={cp} kanBeheren={kanBeheren} onBewaar={(lijst, gezien) => doe('klant.wijzig', { client_id: clientId, extra_taken: lijst, gezien: { extra_taken: gezien } }, { melding: 'Taken bewaard.' })} />
 
       {/* Cyclus van deze maand */}
       <section className="space-y-2">
@@ -254,12 +261,14 @@ const VASTE_STATUSSEN = ['nog_in_te_plannen', 'ingepland', 'in_uitvoering', 'wac
 export function InstellingenPaneel({ data, doe, onSluit }: { data: CpData; doe: Doe; onSluit: () => void }) {
   const [tab, setTab] = useState<'onderdelen' | 'statussen' | 'termijnen' | 'reeksen' | 'werkwijze' | 'batches' | 'routine'>('onderdelen')
   const [v, setV] = useState<CpInstellingen>(data.instellingen)
+  // Zoals het paneel openging: de server past enkel toe wat hier veranderde.
+  const [begin, setBegin] = useState<CpInstellingen>(data.instellingen)
   const [bezig, setBezig] = useState(false)
-  const vuil = useMemo(() => JSON.stringify(v) !== JSON.stringify(data.instellingen), [v, data.instellingen])
+  const vuil = useMemo(() => JSON.stringify(v) !== JSON.stringify(begin), [v, begin])
   const zetO = (i: number, d: Partial<Onderdeel>) => setV({ ...v, onderdelen: v.onderdelen.map((o, j) => (j === i ? { ...o, ...d } : o)) })
   const zetS = (i: number, d: Partial<Status>) => setV({ ...v, statussen: v.statussen.map((s, j) => (j === i ? { ...s, ...d } : s)) })
   const zetV = (i: number, d: Partial<VasteTaak>) => setV({ ...v, vaste_taken: v.vaste_taken.map((t, j) => (j === i ? { ...t, ...d } : t)) })
-  const bewaar = async () => { setBezig(true); await doe('instellingen.opslaan', { instellingen: v }, { melding: 'Instellingen bewaard.' }); setBezig(false) }
+  const bewaar = async () => { setBezig(true); if (await doe('instellingen.opslaan', { instellingen: v, gezien: begin }, { melding: 'Instellingen bewaard.' })) setBegin(v); setBezig(false) }
   const TABS = [['onderdelen', 'Onderdelen'], ['statussen', 'Statussen'], ['termijnen', 'Termijnen'], ['reeksen', 'Reeksen'], ['werkwijze', 'Werkwijze per reeks'], ['batches', 'Batches'], ['routine', v.vaste_naam || 'Vaste klant']] as const
   return (
     <Paneel breed titel="Instellingen Planning Media" onSluit={onSluit}>
@@ -361,7 +370,7 @@ export function InstellingenPaneel({ data, doe, onSluit }: { data: CpData; doe: 
           </div>
         </section>
       )}
-      {tab !== 'batches' && <div className="flex justify-end gap-2 border-t border-gray-100 pt-3"><button type="button" onClick={() => setV(data.instellingen)} disabled={!vuil} className="btn-secondary text-sm">Wijzigingen terugdraaien</button><button type="button" onClick={bewaar} disabled={!vuil || bezig} className="btn-primary text-sm">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button></div>}
+      {tab !== 'batches' && <div className="flex justify-end gap-2 border-t border-gray-100 pt-3"><button type="button" onClick={() => { setV(data.instellingen); setBegin(data.instellingen) }} disabled={!vuil} className="btn-secondary text-sm">Wijzigingen terugdraaien</button><button type="button" onClick={bewaar} disabled={!vuil || bezig} className="btn-primary text-sm">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button></div>}
     </Paneel>
   )
 }
@@ -372,8 +381,8 @@ function BatchBeheer({ batches, doe }: { batches: Batch[]; doe: Doe }) {
     <section className="space-y-2">
       {batches.map((b) => (
         <div key={b.id} className="grid grid-cols-[40px_1fr_140px_auto] gap-1.5 items-center">
-          <input type="color" defaultValue={b.color} onBlur={(e) => e.target.value !== b.color && doe('batch.wijzig', { id: b.id, color: e.target.value }, { stil: true })} className="h-9 w-10 rounded" aria-label="Kleur" />
-          <input className={INP} defaultValue={b.name} onBlur={(e) => e.target.value !== b.name && doe('batch.wijzig', { id: b.id, name: e.target.value }, { melding: 'Batch bewaard.' })} />
+          <input key={`kleur-${b.color}`} type="color" defaultValue={b.color} onBlur={(e) => e.target.value !== b.color && doe('batch.wijzig', { id: b.id, color: e.target.value }, { stil: true })} className="h-9 w-10 rounded" aria-label="Kleur" />
+          <input key={b.name} className={INP} defaultValue={b.name} onBlur={(e) => e.target.value !== b.name && doe('batch.wijzig', { id: b.id, name: e.target.value }, { melding: 'Batch bewaard.' })} />
           <select className={INP} defaultValue={b.start_month} onChange={(e) => doe('batch.wijzig', { id: b.id, start_month: Number(e.target.value) }, { melding: 'Startmaand bewaard.' })}>{MAANDEN.map((m, i) => <option key={m} value={i}>start {m}</option>)}</select>
           <button type="button" onClick={() => doe('batch.verwijder', { id: b.id }, { melding: 'Batch verwijderd.' })} className={`h-9 w-9 rounded-lg hover:bg-red-50 text-red-600 flex items-center justify-center ${focusRing}`} aria-label="Batch verwijderen"><Trash2 className="h-4 w-4" /></button>
         </div>
@@ -395,10 +404,12 @@ function BatchBeheer({ batches, doe }: { batches: Batch[]; doe: Doe }) {
  * taak als reminder bovenaan zodra de reeks begint, ook als de klant er die
  * maand niet in zit. Afvinken per maand.
  */
-function KlantTaken({ cp, kanBeheren, onBewaar }: { cp: CpData['cpKlanten'][number] | null; kanBeheren: boolean; onBewaar: (lijst: KlantTaak[]) => void }) {
+function KlantTaken({ cp, kanBeheren, onBewaar }: { cp: CpData['cpKlanten'][number] | null; kanBeheren: boolean; onBewaar: (lijst: KlantTaak[], gezien: KlantTaak[]) => Promise<unknown> }) {
   const start = leesKlantTaken(cp?.extra_taken)
   const [lijst, setLijst] = useState<KlantTaak[]>(start)
-  const gewijzigd = JSON.stringify(lijst) !== JSON.stringify(start)
+  const [begin, setBegin] = useState<KlantTaak[]>(start)
+  const gewijzigd = JSON.stringify(lijst) !== JSON.stringify(begin)
+  const bewaar = async () => { const nieuw = lijst.filter((t) => t.titel.trim()); if (await onBewaar(nieuw, begin)) setBegin(nieuw) }
   if (!kanBeheren && !start.length) return null
   return (
     <section className="space-y-2">
@@ -422,7 +433,7 @@ function KlantTaken({ cp, kanBeheren, onBewaar }: { cp: CpData['cpKlanten'][numb
       {kanBeheren && (
         <div className="flex gap-2 justify-between">
           <button type="button" onClick={() => setLijst([...lijst, { key: `kt${Date.now().toString(36)}`, titel: '', reeks: 2 }])} className="btn-secondary text-xs"><Plus className="h-3.5 w-3.5" />Taak toevoegen</button>
-          {gewijzigd && <button type="button" onClick={() => onBewaar(lijst.filter((t) => t.titel.trim()))} className="btn-primary text-sm">Bewaren</button>}
+          {gewijzigd && <button type="button" onClick={bewaar} className="btn-primary text-sm">Bewaren</button>}
         </div>
       )}
     </section>
@@ -437,18 +448,25 @@ const periodeTekst = (van: string | null | undefined, tot: string | null | undef
   return 'Altijd'
 }
 
+/** Enkel wat je aan het idee veranderde. Van en tot horen samen: de server kijkt of de laatste maand niet voor de eerste ligt. */
+function gewijzigdIdee(velden: { tekst: string; maand: string | null; tot_maand: string | null }, n: Notitie | null) {
+  const deel = enkelGewijzigd(velden, { tekst: n?.tekst, maand: n?.maand, tot_maand: n?.tot_maand })
+  return 'maand' in deel || 'tot_maand' in deel ? { ...deel, maand: velden.maand, tot_maand: velden.tot_maand } : deel
+}
+
 function KalenderPunten({ clientId, punten, doe, kanSchrijven }: { clientId: string; punten: Notitie[]; doe: Doe; kanSchrijven: boolean }) {
   const [open, setOpen] = useState<'nieuw' | string | null>(null)
   const [v, setV] = useState({ tekst: '', maand: '', tot_maand: '' })
+  const [bewerkt, setBewerkt] = useState<Notitie | null>(null)
   const [bezig, setBezig] = useState(false)
   const lijst = [...punten].sort((a, b) => (a.maand ?? '0000').localeCompare(b.maand ?? '0000') || b.updated_at.localeCompare(a.updated_at))
-  const start = (n?: Notitie) => { setV({ tekst: n?.tekst ?? '', maand: n?.maand ?? '', tot_maand: n?.tot_maand ?? '' }); setOpen(n ? n.id : 'nieuw') }
+  const start = (n?: Notitie) => { setV({ tekst: n?.tekst ?? '', maand: n?.maand ?? '', tot_maand: n?.tot_maand ?? '' }); setBewerkt(n ?? null); setOpen(n ? n.id : 'nieuw') }
   const bewaar = async () => {
     setBezig(true)
     const velden = { tekst: v.tekst, maand: v.maand || null, tot_maand: v.tot_maand && v.tot_maand !== v.maand ? v.tot_maand : null }
     const r = open === 'nieuw'
       ? await doe('notitie.maak', { client_id: clientId, soort: 'kalender', ...velden }, { melding: 'Idee bewaard.' })
-      : await doe('notitie.wijzig', { id: open, ...velden }, { melding: 'Idee aangepast.' })
+      : await doe('notitie.wijzig', { id: open, ...gewijzigdIdee(velden, bewerkt) }, { melding: 'Idee aangepast.' })
     setBezig(false)
     if (r) setOpen(null)
   }

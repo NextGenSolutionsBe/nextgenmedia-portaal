@@ -3,6 +3,7 @@ import { safeMessage } from '@/lib/api-error'
 import { createClient, createAdminSupabaseClient, isActiveStaff } from '@/lib/supabase/server'
 import { leesContentActiviteit, plaatsOpmerking } from '@/lib/content/kalender-beheer-server'
 import { opmerkingTekst } from '@/lib/content/kalender-rol'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -37,7 +38,8 @@ export async function POST(req: NextRequest) {
     let tekst
     try { tekst = opmerkingTekst(b.tekst) } catch (e) { return NextResponse.json({ error: e instanceof Error ? e.message : 'Ongeldige opmerking.' }, { status: 400 }) }
     const admin = createAdminSupabaseClient()
-    const { data: item } = await admin.from('social_content_items').select('id, client_id').eq('id', id).maybeSingle()
+    const { data: item, error: itemFout } = await admin.from('social_content_items').select('id, client_id').eq('id', id).maybeSingle()
+    nietTeLezen(itemFout)
     if (!item) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
     await plaatsOpmerking(admin, { item_id: item.id, client_id: item.client_id, door: i.user.email ?? null, rol: 'nextgenmedia', tekst })
     return NextResponse.json({ ok: true, activiteit: await leesContentActiviteit(admin, item.id) })

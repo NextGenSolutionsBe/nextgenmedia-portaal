@@ -17,3 +17,14 @@ export function rijOfFout<T>(r: { data: T; error?: { message: string; code?: str
   if (r.error?.code !== '22P02') stopBijLeesfout(r)
   return r.data
 }
+
+/** Geen rij, of een id dat er geen is: dan mag "niet gevonden". */
+const GEEN_RIJ = new Set(['22P02', 'PGRST116'])
+
+/**
+ * Na een lezing van één rij waarop "niet gevonden" volgt: lukte het lezen niet, dan is dat een fout en geen "niet gevonden".
+ * Anders denkt iemand bij een hapering dat zijn klant, factuur of taak weg is.
+ */
+export function nietTeLezen(error: { message: string; code?: string } | null | undefined): void {
+  if (error && !GEEN_RIJ.has(error.code ?? '')) stopBijLeesfout({ error })
+}

@@ -11,7 +11,7 @@ import {
 } from '@/lib/aanvragen/model'
 import { BUCKET, MAX_BESTANDEN, mimeToegestaan, padVanKlant } from '@/lib/aanvragen/bestanden'
 import { padOnder } from '@/lib/veilig-pad'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 // Profielfoto's staan in dezelfde privébucket als het personeelsdossier (lib/personeel/server.ts).
 const PERSONEEL_BUCKET = 'personeel'
@@ -365,7 +365,7 @@ export async function klantTrektIn(admin: Admin, a: AanvraagRij, door: string, o
 
 export type TeamActie =
   | { actie: 'status'; status: unknown; reden_klant?: unknown }
-  | { actie: 'scope'; scope: unknown; notitie?: unknown }
+  | { actie: 'scope'; scope?: unknown; notitie?: unknown }
   | { actie: 'toewijzen'; personeel_id: unknown }
   | { actie: 'planning'; datum: unknown; notitie?: unknown }
   | { actie: 'notitie'; tekst: unknown }
@@ -387,9 +387,12 @@ export async function teamActie(admin: Admin, a: AanvraagRij, b: TeamActie, door
       return x
     }
     case 'scope': {
-      const scope = b.scope === 'binnen' || b.scope === 'buiten' ? b.scope : null
-      const x = await bewaar(admin, a.id, { scope, scope_notitie: String(b.notitie ?? '').trim().slice(0, 1000) || null })
-      await inClickup(o, () => meldInClickup(admin, x, `Scope: ${scope === 'binnen' ? 'binnen het bestaande contract' : scope === 'buiten' ? 'buiten het bestaande contract' : 'nog niet bepaald'} (door ${door}).`))
+      // Enkel wat meekomt: wie de notitie aanpast, zet de keuze van een collega niet terug.
+      const x = await bewaar(admin, a.id, {
+        ...(b.scope !== undefined ? { scope: b.scope === 'binnen' || b.scope === 'buiten' ? b.scope : null } : {}),
+        ...(b.notitie !== undefined ? { scope_notitie: String(b.notitie ?? '').trim().slice(0, 1000) || null } : {}),
+      })
+      await inClickup(o, () => meldInClickup(admin, x, `Scope: ${x.scope === 'binnen' ? 'binnen het bestaande contract' : x.scope === 'buiten' ? 'buiten het bestaande contract' : 'nog niet bepaald'} (door ${door}).`))
       return x
     }
     case 'toewijzen': {
@@ -400,7 +403,8 @@ export async function teamActie(admin: Admin, a: AanvraagRij, b: TeamActie, door
         return x
       }
       if (typeof b.personeel_id !== 'string' || !UUID.test(b.personeel_id)) throw new AanvraagFout('Ongeldig teamlid.')
-      const { data: p } = await admin.from('personeel').select('id, voornaam, achternaam, actief').eq('id', b.personeel_id).maybeSingle()
+      const { data: p, error: pFout } = await admin.from('personeel').select('id, voornaam, achternaam, actief').eq('id', b.personeel_id).maybeSingle()
+      nietTeLezen(pFout)
       if (!p || !p.actief) throw new AanvraagFout('Dit teamlid bestaat niet of is niet actief.')
       const x = await bewaar(admin, a.id, { toegewezen_id: p.id, toegewezen_naam: volleNaam(p) })
       await inClickup(o, () => volgToegewezene(admin, x))

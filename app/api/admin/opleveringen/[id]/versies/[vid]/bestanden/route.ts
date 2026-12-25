@@ -5,6 +5,7 @@ import { safeMessage } from '@/lib/api-error'
 import { magOpleveringZien } from '@/lib/opleveringen-toegang'
 import { BUCKET } from '@/lib/opleveringen-server'
 import { MAX_BESTAND, bestandPad, posterPad } from '@/lib/opleveringen'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 const isUuid = (v: string) => /^[0-9a-f-]{36}$/i.test(v)
@@ -29,7 +30,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!Number.isFinite(grootte) || grootte <= 0) return NextResponse.json({ error: 'Leeg bestand.' }, { status: 400 })
     if (grootte > MAX_BESTAND) return NextResponse.json({ error: 'Dat bestand is groter dan 50 GB.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: v } = await admin.from('oplevering_versies').select('id, verwijderd_op, gepubliceerd_op').eq('id', vid).eq('oplevering_id', id).maybeSingle()
+    const { data: v, error: vFout } = await admin.from('oplevering_versies').select('id, verwijderd_op, gepubliceerd_op').eq('id', vid).eq('oplevering_id', id).maybeSingle()
+    nietTeLezen(vFout)
     if (!v) return NextResponse.json({ error: 'Versie niet gevonden.' }, { status: 404 })
     if ((v as { verwijderd_op: string | null }).verwijderd_op) return NextResponse.json({ error: 'Deze versie is verlopen. Maak een nieuwe versie.' }, { status: 400 })
     // Een gedeelde versie ligt vast: de klant zou het bestand meteen zien, zonder nakijken.

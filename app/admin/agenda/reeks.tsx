@@ -1,10 +1,11 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Lock, Repeat, Trash2, SkipForward, Square, Pencil, ExternalLink } from 'lucide-react'
 import { Modal } from '@/app/admin/materiaal/dialogen'
 import { vandaag, kortDag, type Item } from '@/lib/agenda/model'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { BLOK_TYPES, DAG_KORT, blokType, reeksTekst, weekdagVan, leesReeksItemId, type Reeks, type ReeksSoort } from '@/lib/agenda/reeksen'
 import { api, MapKiezer, MapLabel, WieKiezer, Schakel, focusRing, type BoomData } from './gedeeld'
 
@@ -43,16 +44,17 @@ export function ReeksFormulier({ boom, bestaand, standaard, onSluit, onBewaard }
   const [mapOpen, setMapOpen] = useState(false)
   const [bezig, setBezig] = useState(false)
   const uurNodig = soort !== 'taak' || metUur
+  const velden = {
+    soort, blok_type: soort === 'blok' ? blok : null, titel: titel.trim() || (soort === 'blok' ? blokType(blok).label : ''), dagen, interval_weken: interval,
+    van: uurNodig ? van : null, tot: uurNodig ? tot : null, start_datum: vanaf, eind_datum: totDatum || null, personen: wie, lijst_id: lijst, prive,
+  }
+  const begin = useRef(velden)
 
   const bewaar = async () => {
     setBezig(true)
     try {
-      await teamActie({
-        actie: bestaand ? 'reeks.wijzig' : 'reeks.nieuw', id: bestaand?.id, soort, blok_type: soort === 'blok' ? blok : null,
-        titel: titel.trim() || (soort === 'blok' ? blokType(blok).label : ''), dagen, interval_weken: interval,
-        van: uurNodig ? van : null, tot: uurNodig ? tot : null, start_datum: vanaf, eind_datum: totDatum || null,
-        personen: wie, lijst_id: lijst, prive,
-      })
+      // Een bestaande reeks: enkel wat je hier veranderde gaat mee.
+      await teamActie(bestaand ? { actie: 'reeks.wijzig', id: bestaand.id, ...enkelGewijzigd(velden, begin.current) } : { actie: 'reeks.nieuw', ...velden })
       toast.success(bestaand ? 'Reeks aangepast.' : 'Reeks gemaakt.')
       onBewaard()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }

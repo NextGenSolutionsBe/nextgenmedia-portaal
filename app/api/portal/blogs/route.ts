@@ -6,6 +6,7 @@ import { slugify } from '@/lib/blog-ai'
 import { publishBlogToFramer, markFramerSync, type FramerClientConfig } from '@/lib/framer'
 import { snapshotBlogVersion, describeChanges } from '@/lib/blog-versions'
 import { requirePortalPermission, logPortalAction } from '@/lib/portal-auth'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -30,11 +31,13 @@ export async function PATCH(req: NextRequest) {
     if (!b.id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: blog } = await admin.from('blogs').select('*').eq('id', b.id).maybeSingle()
+    const { data: blog, error: blogFout } = await admin.from('blogs').select('*').eq('id', b.id).maybeSingle()
+    nietTeLezen(blogFout)
     if (!blog) return NextResponse.json({ error: 'Blog niet gevonden' }, { status: 404 })
 
     // Eigendomscheck: blog → blogaccount → klant van de sessie.
-    const { data: account } = await admin.from('blog_accounts').select(FRAMER_COLS).eq('id', blog.account_id).maybeSingle()
+    const { data: account, error: accountFout } = await admin.from('blog_accounts').select(FRAMER_COLS).eq('id', blog.account_id).maybeSingle()
+    nietTeLezen(accountFout)
     const ownClient = account?.client_id === session.clientId
     const ownBlog = blog.client_id === session.clientId
     if (!ownClient && !ownBlog) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -46,20 +49,23 @@ export async function PATCH(req: NextRequest) {
     if (b.meta_title !== undefined) fields.meta_title = b.meta_title
     if (b.meta_description !== undefined) fields.meta_description = b.meta_description
     if (b.thumbnail_url !== undefined) fields.thumbnail_url = b.thumbnail_url || null
-    if (Object.keys(fields).length === 0) return NextResponse.json({ error: 'Geen wijzigingen' }, { status: 400 })
+    // Niets veranderd is geen fout: een gepubliceerde blog gaat dan opnieuw naar de website (bv. na een mislukte keer).
+    const veranderd = Object.keys(fields).length > 0
 
     // Versiegeschiedenis: huidige toestand bewaren vóór de wijziging.
-    await snapshotBlogVersion(admin, blog.id, blog, user.email ?? user.id, describeChanges(blog, fields))
+    if (veranderd) await snapshotBlogVersion(admin, blog.id, blog, user.email ?? user.id, describeChanges(blog, fields))
 
-    const patch: Record<string, unknown> = {
+    const patch: Record<string, unknown> = veranderd ? {
       ...fields,
       laatst_bewerkt_door: user.email ?? user.id,
       laatst_bewerkt_op: new Date().toISOString(),
-    }
+    } : {}
     if (blog.status === 'gepubliceerd') patch.sync_status = 'pending'
 
-    const { error } = await admin.from('blogs').update(patch).eq('id', b.id)
-    if (error) throw new Error(error.message)
+    if (Object.keys(patch).length) {
+      const { error } = await admin.from('blogs').update(patch).eq('id', b.id)
+      if (error) throw new Error(error.message)
+    }
 
     const merged = { ...blog, ...patch }
 
@@ -72,11 +78,11 @@ export async function PATCH(req: NextRequest) {
       }
       const result = await publishBlogToFramer(config, {
         id: merged.id, titel: merged.titel, slug: merged.slug, content: merged.content,
-        meta_title: merged.meta_title, meta_description: merged.meta_description, thumbnail_url: merged.thumbnail_url, framer_item_id: merged.framer_item_id,
+        meta_title: merged.meta_title, meta_description: merged.meta_description, thumbnail_url: merged.thumbnail_url, framer_item_id: merged.framer_item_id, gepubliceerd_op: merged.gepubliceerd_op,
       }, { confirmOverride: true, accountId: account.id })
       if (result.ok) {
         pushed = true
-        const p: Record<string, unknown> = { gepubliceerd_op: new Date().toISOString(), foutmelding: null, sync_status: 'synced' }
+        const p: Record<string, unknown> = { foutmelding: null, sync_status: 'synced' }
         if (result.framerItemId) p.framer_item_id = result.framerItemId
         await admin.from('blogs').update(p).eq('id', b.id)
         await markFramerSync(account.id)

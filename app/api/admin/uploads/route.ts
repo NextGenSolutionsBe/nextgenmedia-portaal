@@ -3,7 +3,7 @@ import { vastVoor, klantenVoor, magKlantZien } from '@/lib/bedrijven/afscherming
 import { createAdminSupabaseClient, insertResilient, requireStaff, signedUrlMap } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import {
   BUCKET, LOSSE_BESTANDEN, MAX_BYTES, STATUSSEN, mimeToegestaan, isUploadPad, schooneNaam, typeVanBestand, type Status,
 } from '@/lib/client-uploads'
@@ -134,7 +134,8 @@ export async function POST(req: NextRequest) {
     }
 
     const admin = createAdminSupabaseClient()
-    const { data: klant } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+    const { data: klant, error: klantFout } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+    nietTeLezen(klantFout)
     if (!klant) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
 
     // Eén bestand = één rij. Staat dit pad er al (bij welke klant ook: een upload kan verhuisd
@@ -255,7 +256,8 @@ export async function PATCH(req: NextRequest) {
     if (b.map_id !== undefined && b.client_id === undefined) {
       const mapId = String(b.map_id ?? '').trim()
       if (mapId) {
-        const { data: huidig } = await admin.from('client_uploads').select('client_id').eq('id', id).maybeSingle()
+        const { data: huidig, error: huidigFout } = await admin.from('client_uploads').select('client_id').eq('id', id).maybeSingle()
+        nietTeLezen(huidigFout)
         if (!huidig) return NextResponse.json({ error: 'Upload niet gevonden' }, { status: 404 })
         const { data: mapRij } = await admin
           .from('client_upload_folders').select('id').eq('id', mapId).eq('client_id', huidig.client_id).maybeSingle()
@@ -268,7 +270,8 @@ export async function PATCH(req: NextRequest) {
       if (!/^[0-9a-f-]{36}$/i.test(clientId)) {
         return NextResponse.json({ error: 'Geen geldige klant opgegeven.' }, { status: 400 })
       }
-      const { data: klant } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+      const { data: klant, error: klantFout } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+      nietTeLezen(klantFout)
       if (!klant) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
       wijziging.client_id = clientId
       // Een submap hoort bij één klant; bij het overzetten vervalt ze dus.

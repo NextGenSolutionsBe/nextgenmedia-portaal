@@ -5,6 +5,7 @@ import { safeMessage } from '@/lib/api-error'
 import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { mijnContractIds } from '@/lib/contracten/zicht-server'
 import { getEmailStatus } from '@/lib/email'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -62,7 +63,8 @@ export async function POST(req: NextRequest) {
     const b = await req.json().catch(() => ({})) as { id?: string; action?: string }
     if (b.action !== 'status' || !b.id) return NextResponse.json({ error: 'Onbekende actie' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: m } = await admin.from('email_messages').select('id, provider_id, status, contract_id').eq('id', b.id).maybeSingle()
+    const { data: m, error: mFout } = await admin.from('email_messages').select('id, provider_id, status, contract_id').eq('id', b.id).maybeSingle()
+    nietTeLezen(mFout)
     if (m && !(await magRijZien(ik.userId, 'contracts', m.contract_id))) return NextResponse.json({ error: 'Mail niet gevonden' }, { status: 404 })
     if (!m?.provider_id) return NextResponse.json({ error: 'Voor deze mail is geen berichtreferentie van de mailprovider bewaard.' }, { status: 400 })
     const r = await getEmailStatus(m.provider_id)

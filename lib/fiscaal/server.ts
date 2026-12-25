@@ -5,7 +5,7 @@ import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
 import { leesWerking, verantwoordelijkeVanDomein } from '@/lib/werking/instellingen'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import { opBewaard } from '@/lib/op-bewaard'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { billingDateFor, termijnOfStandaard } from '@/lib/invoices'
 import { maandInhoud } from '@/lib/facturatie/reeks'
 import { APP_MAAKT_FACTUREN, factuurDag, vervaldagOpFactuur } from '@/lib/facturen/export'
@@ -429,7 +429,8 @@ async function uboHeropend(admin: Admin, taak: FiscaleTaak): Promise<void> {
 export class FiscaalFout extends Error {}
 
 export async function wijzigTaak(admin: Admin, id: string, b: Record<string, unknown>, door: string): Promise<FiscaleTaak> {
-  const { data } = await admin.from('fiscale_taken').select(TAAK_VELDEN).eq('id', id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('fiscale_taken').select(TAAK_VELDEN).eq('id', id).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new FiscaalFout('Deze taak bestaat niet.')
   const t = naarTaak(data as Record<string, unknown>)
   if (typeof b.versie === 'string' && Date.parse(b.versie) !== Date.parse(t.updated_at)) throw new FiscaalFout('Iemand anders paste deze taak intussen aan. Herlaad en probeer opnieuw.')

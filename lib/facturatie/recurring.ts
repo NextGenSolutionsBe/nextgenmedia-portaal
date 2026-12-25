@@ -3,7 +3,7 @@ import { billingDateFor, recurringActiveInMonth, inclFromExcl, normalizeInvoiceS
 import { logAudit } from '@/lib/audit'
 import { reeksMaandVertrokken } from '@/lib/facturen/nummer-vertrokken'
 import { moetGezien, VerwijderFout } from '@/lib/facturen/verwijder'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { vandaagBrussel, ymVan } from './planner-model'
 
 /**
@@ -91,7 +91,8 @@ export type StopResultaat = {
  * Er wordt niets hard verwijderd.
  */
 export async function stopRecurring(admin: Admin, recurringId: string, actor: Actor, ip?: string | null, userAgent?: string | null): Promise<StopResultaat> {
-  const { data: rec } = await admin.from('recurring_invoices').select('*').eq('id', recurringId).maybeSingle()
+  const { data: rec, error: recFout } = await admin.from('recurring_invoices').select('*').eq('id', recurringId).maybeSingle()
+  nietTeLezen(recFout)
   const r = rec as (RecurringInvoice & { deleted_at?: string | null }) | null
   if (!r) throw new Error('Terugkerende facturatie niet gevonden.')
   const vandaag = vandaagBrussel()
@@ -168,7 +169,8 @@ export const maandActief = (r: RecurringInvoice, month: string): boolean => recu
  * zelf en de andere maanden blijven ongemoeid.
  */
 export async function verwijderMaand(admin: Admin, recurringId: string, maand: string, actor: Actor, gezien?: unknown): Promise<void> {
-  const { data: rec } = await admin.from('recurring_invoices').select('*').eq('id', recurringId).maybeSingle()
+  const { data: rec, error: recFout } = await admin.from('recurring_invoices').select('*').eq('id', recurringId).maybeSingle()
+  nietTeLezen(recFout)
   const r = rec as RecurringInvoice | null
   if (!r) throw new Error('Terugkerende facturatie niet gevonden.')
   const { data: rij, error: leesFout } = await admin.from('recurring_invoice_months').select('status, invoice_id, billing_date').eq('recurring_id', recurringId).eq('month', maand).maybeSingle()
@@ -196,7 +198,8 @@ export async function verwijderMaand(admin: Admin, recurringId: string, maand: s
  * Verwijderde maanden komen nooit automatisch terug.
  */
 export async function stopVanaf(admin: Admin, recurringId: string, maand: string, actor: Actor, gezien?: unknown): Promise<{ eindmaand: string; verwijderd: string[] }> {
-  const { data: rec } = await admin.from('recurring_invoices').select('*').eq('id', recurringId).maybeSingle()
+  const { data: rec, error: recFout } = await admin.from('recurring_invoices').select('*').eq('id', recurringId).maybeSingle()
+  nietTeLezen(recFout)
   const r = rec as (RecurringInvoice & { revenue_id?: string | null }) | null
   if (!r) throw new Error('Terugkerende facturatie niet gevonden.')
   const { data: rijen, error: maandFout } = await admin.from('recurring_invoice_months').select('month, status, invoice_id, billing_date').eq('recurring_id', recurringId)

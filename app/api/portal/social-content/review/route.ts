@@ -9,6 +9,7 @@ import { logPortalAction } from '@/lib/portal-auth'
 import { leesMedia } from '@/lib/content/stil-akkoord-server'
 import { waitUntil } from '@vercel/functions'
 import { planRonde } from '@/lib/content/metricool-plannen-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -28,7 +29,8 @@ export async function POST(req: NextRequest) {
     if (decision !== 'approved' && decision !== 'changes_requested') return NextResponse.json({ error: 'Onbekende beslissing.' }, { status: 400 })
     if (decision === 'changes_requested' && !String(feedback ?? '').trim()) return NextResponse.json({ error: 'Schrijf kort wat er moet veranderen.' }, { status: 400 })
 
-    const { data: oud } = await admin.from('social_content_items').select('id, status').eq('id', String(id ?? '')).eq('client_id', session.clientId).maybeSingle()
+    const { data: oud, error: oudFout } = await admin.from('social_content_items').select('id, status').eq('id', String(id ?? '')).eq('client_id', session.clientId).maybeSingle()
+    nietTeLezen(oudFout)
     if (!oud) return NextResponse.json({ error: 'Item niet gevonden.' }, { status: 404 })
     if (!magBeoordelen(rechten, oud.status, decision)) {
       const kan = decision === 'approved' ? rechten.goedkeuren.length > 0 : rechten.afkeuren.length > 0

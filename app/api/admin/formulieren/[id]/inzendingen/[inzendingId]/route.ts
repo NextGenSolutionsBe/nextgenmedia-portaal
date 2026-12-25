@@ -5,6 +5,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { formulierGuard, isUuid, BUCKET } from '@/lib/formulieren/server'
 import { normaliseerVelden, isInzendingStatus, INZENDING_STATUS_INFO, naamMetExtensie, type BestandAntwoord } from '@/lib/formulieren/model'
 import { padOnder } from '@/lib/veilig-pad'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -76,7 +77,8 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
     if (Object.keys(patch).length === 0) return NextResponse.json({ error: 'Niets om aan te passen' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: oud } = await admin.from('formulier_inzendingen').select('id, status, naam').eq('id', params.inzendingId).eq('formulier_id', params.id).maybeSingle()
+    const { data: oud, error: oudLeesfout } = await admin.from('formulier_inzendingen').select('id, status, naam').eq('id', params.inzendingId).eq('formulier_id', params.id).maybeSingle()
+    nietTeLezen(oudLeesfout)
     if (!oud) return NextResponse.json({ error: 'Inzending niet gevonden' }, { status: 404 })
     const { error } = await admin.from('formulier_inzendingen').update(patch).eq('id', oud.id)
     if (error) return NextResponse.json({ error: safeMessage(error, 'formulier-inzending') }, { status: 500 })

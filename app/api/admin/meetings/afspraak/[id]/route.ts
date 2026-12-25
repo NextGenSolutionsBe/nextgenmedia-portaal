@@ -5,6 +5,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { plannerRechten } from '@/lib/meetings/rechten'
 import { magAfspraak, vasteVerkoop } from '@/lib/sales/afscherming-server'
 import { afspraakHerinneringBijwerken, afspraakHerinneringOpnieuw } from '@/lib/meetings/server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -25,7 +26,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (!r.persoon || !r.verkoop.aanpassen) return NextResponse.json({ error: 'Je mag verkoopafspraken niet aanpassen' }, { status: 403 })
     if (!UUID.test(params.id)) return NextResponse.json({ error: 'Afspraak niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
-    const { data: a } = await admin.from('sales_appointments').select('id, status, pipeline_id').eq('id', params.id).maybeSingle()
+    const { data: a, error: aFout } = await admin.from('sales_appointments').select('id, status, pipeline_id').eq('id', params.id).maybeSingle()
+    nietTeLezen(aFout)
     if (!a || !magAfspraak(await vasteVerkoop(user.id), a.pipeline_id as string | null)) return NextResponse.json({ error: 'Afspraak niet gevonden' }, { status: 404 })
     const b = await req.json().catch(() => ({})) as { actie?: string }
     const { ip, userAgent } = requestMeta(req)

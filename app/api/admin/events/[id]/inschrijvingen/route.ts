@@ -5,6 +5,7 @@ import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit } from '@/lib/audit'
 import { schrijfUit, syncGasten, stuurBevestiging } from '@/lib/events-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,7 +21,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (!persoon) return NextResponse.json({ error: 'Je mag inschrijvingen niet aanpassen.' }, { status: 403 })
     const b = await req.json().catch(() => ({})) as { inschrijving?: string; actie?: string; factuur_status?: string }
     const admin = createAdminSupabaseClient()
-    const { data: rij } = await admin.from('klant_event_inschrijvingen').select('id, event_id, naam, prijs_cents, status, factuur_status, bevestiging_status').eq('id', String(b.inschrijving ?? '')).eq('event_id', params.id).maybeSingle()
+    const { data: rij, error: rijFout } = await admin.from('klant_event_inschrijvingen').select('id, event_id, naam, prijs_cents, status, factuur_status, bevestiging_status').eq('id', String(b.inschrijving ?? '')).eq('event_id', params.id).maybeSingle()
+    nietTeLezen(rijFout)
     if (!rij) return NextResponse.json({ error: 'Inschrijving niet gevonden' }, { status: 404 })
     const audit = (actie: string) => logAudit({ action: `event.inschrijving.${actie}`, entityType: 'klant_event', entityId: params.id, actorUserId: persoon.userId, actorEmail: persoon.email, summary: String(rij.naam) }).catch(() => null)
 

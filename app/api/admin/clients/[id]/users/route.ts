@@ -5,6 +5,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { sanitizePermissions, presetPermissions, type PresetKey } from '@/lib/portal-permissions'
 import { revalidatePath } from 'next/cache'
 import { haalLoginWeg } from '@/lib/login-weg'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -50,7 +51,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const admin = createAdminSupabaseClient()
 
     // Klant moet bestaan.
-    const { data: client } = await admin.from('clients').select('id, company_name').eq('id', clientId).maybeSingle()
+    const { data: client, error: clientFout } = await admin.from('clients').select('id, company_name').eq('id', clientId).maybeSingle()
+    nietTeLezen(clientFout)
     if (!client) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
 
     // Auth-user aanmaken.

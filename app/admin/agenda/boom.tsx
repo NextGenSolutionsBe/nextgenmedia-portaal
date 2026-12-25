@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { Modal } from '@/app/admin/materiaal/dialogen'
 import { zoekVeld } from '@/lib/zoekveld'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { actie, Popover, KleurKeuze, PersonenLijst, Schakel, MapIcoon, donkerder, kleurVanMap, focusRing, type BoomData, type AgMap } from './gedeeld'
 import { KlantLijst } from './item-venster'
@@ -470,14 +471,20 @@ function SpaceVenster({ boom, id, onSluit, onKlaar }: { boom: BoomData; id?: str
   const [prive, setPrive] = useState(bestaand ? leden0.length > 0 : false)
   const [leden, setLeden] = useState<string[]>(leden0.length ? leden0 : [boom.ik])
   const [bezig, setBezig] = useState(false)
+  // Zoals het bewaard was toen dit venster openging: enkel wat je veranderde gaat mee.
+  const begin = useRef({ naam: bestaand?.naam, kleur: bestaand?.kleur, verantwoordelijke_id: bestaand?.verantwoordelijke_id, toegang: { prive: leden0.length > 0, leden: leden0 } })
   const mensen = boom.personen.filter((p) => p.actief && p.user_id)
   const bewaar = async () => {
     if (!naam.trim()) return
     setBezig(true)
     try {
-      const velden = { naam: naam.trim(), kleur, verantwoordelijke_id: verantwoordelijke, prive, leden: prive ? [...new Set([...leden, ...(verantwoordelijke ? [verantwoordelijke] : [])])] : [] }
-      if (id) { await actie({ actie: 'container.wijzig', soort: 'space', id, ...velden }); toast.success('Space aangepast.'); onKlaar(null) }
-      else { const r = await actie({ actie: 'container.nieuw', soort: 'space', ...velden }); toast.success('Space aangemaakt.'); onKlaar(r.id ?? null) }
+      const toegang = { prive, leden: prive ? [...new Set([...leden, ...(verantwoordelijke ? [verantwoordelijke] : [])])] : [] }
+      const velden = { naam: naam.trim(), kleur, verantwoordelijke_id: verantwoordelijke }
+      if (id) {
+        const deel = enkelGewijzigd({ ...velden, toegang }, begin.current)
+        await actie({ actie: 'container.wijzig', soort: 'space', id, ...enkelGewijzigd(velden, begin.current), ...(deel.toegang ? { ...toegang, gezien: begin.current.toegang.leden } : {}) })
+        toast.success('Space aangepast.'); onKlaar(null)
+      } else { const r = await actie({ actie: 'container.nieuw', soort: 'space', ...velden, ...toegang }); toast.success('Space aangemaakt.'); onKlaar(r.id ?? null) }
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt'); setBezig(false) }
   }
   return (

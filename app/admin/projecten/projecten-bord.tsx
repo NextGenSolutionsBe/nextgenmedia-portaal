@@ -41,7 +41,7 @@ const dagenSinds = (iso: string) => Math.max(0, Math.floor((Date.now() - Date.pa
 async function post(body: Record<string, unknown>) {
   const r = await fetch('/api/admin/projecten', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const j = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(j.error || 'Bewaren mislukt')
+  if (!r.ok) throw Object.assign(new Error(j.error || 'Bewaren mislukt'), { status: r.status })
   return j as Record<string, unknown>
 }
 
@@ -425,7 +425,7 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
             {kandidaten.length ? kandidaten.map((n) => {
               const aan = wieVol.includes(n)
               return (
-                <button key={n} type="button" disabled={bezig} onClick={() => wijzig({ wie: aan ? wie.filter((x) => volNaam(x) !== n) : [...wie, n] })} aria-pressed={aan}
+                <button key={n} type="button" disabled={bezig} onClick={() => wijzig({ wie: aan ? wie.filter((x) => volNaam(x) !== n) : [...wie, n], wie_gezien: wie })} aria-pressed={aan}
                   className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full text-xs border ${aan ? 'bg-gray-900 border-gray-900 text-white' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'}`}>
                   <PersoonFoto naam={n} maat={18} />{n.split(' ')[0]}
                 </button>
@@ -457,7 +457,7 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
         <span className="block text-xs font-medium text-gray-600 mb-1">Briefing</span>
         <div className="rounded-xl border border-gray-200 px-3 py-2">
           <Briefing woId={`project-${k.id}`} json={d.briefing_json ?? null} tekst={d.briefing ?? null} mag
-            onBewaar={(json, tekst) => post({ actie: 'briefing', id, json, tekst }).catch((e) => toast.error(e instanceof Error ? e.message : 'Bewaren mislukt'))} />
+            onBewaar={(json, tekst, gezien) => post({ actie: 'briefing', id, json, tekst, gezien })} />
         </div>
       </div>
       <WerkBijlagen bijlagen={d.bijlagen ?? []} post={(b) => post({ ...b, id })} open={(bid) => `/api/admin/projecten?bijlage=${bid}`} onVernieuw={laad} />
@@ -547,12 +547,13 @@ function ToevoegenVenster({ bedrijf, lopend, onSluit, onKlaar }: { bedrijf: Uitv
 
 function FasesVenster({ soort, label, fases, onSluit, onKlaar }: { soort: string; label: string; fases: Fase[]; onSluit: () => void; onKlaar: () => void }) {
   const [lijst, setLijst] = useState<Fase[]>(fases)
+  const begin = useRef(fases)
   const [bezig, setBezig] = useState(false)
   const zet = (i: number, v: Partial<Fase>) => setLijst((l) => l.map((x, j) => j === i ? { ...x, ...v } : x))
   const schuif = (i: number, r: -1 | 1) => setLijst((l) => { const n = [...l]; const j = i + r; if (j < 0 || j >= n.length) return l; [n[i], n[j]] = [n[j], n[i]]; return n })
   const bewaar = async () => {
     setBezig(true)
-    try { await post({ actie: 'fases', soort, fases: lijst }); toast.success('Fases bewaard.'); onKlaar() }
+    try { await post({ actie: 'fases', soort, fases: lijst, gezien: begin.current }); toast.success('Fases bewaard.'); onKlaar() }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
   }
   return (

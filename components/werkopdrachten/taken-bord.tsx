@@ -1,9 +1,10 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ArrowRight, CalendarDays, Loader2, Plus, Trash2, X } from 'lucide-react'
 import { TAAK_KOLOMMEN, volgendeTaakStatus, type TaakStatus } from '@/lib/werkopdrachten/model'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { Gezicht, datumKort, vandaagIso, type Api, type Fase, type Mens, type Taak } from './gedeeld'
 
 /**
@@ -119,6 +120,8 @@ function TaakVenster({ woId, api, taak, fases, mensen, team, ikId, magWijzigen, 
   const [faseId, setFaseId] = useState(taak?.fase_id ?? '')
   const [schatting, setSchatting] = useState(taak?.geschatte_min ? String(taak.geschatte_min) : '')
   const [bezig, setBezig] = useState(false)
+  const velden = { titel, beschrijving, deadline: deadline || null, geschatte_min: schatting || null, ...(team ? { personeel_id: persoon || null, fase_id: faseId || null } : {}) }
+  const begin = useRef(velden)
   const magAanpassen = team || !taak || (magWijzigen && (!taak.personeel_id || taak.personeel_id === ikId))
 
   const bewaar = async () => {
@@ -126,8 +129,7 @@ function TaakVenster({ woId, api, taak, fases, mensen, team, ikId, magWijzigen, 
     try {
       await api.post({
         actie: 'taak', id: woId, taak_actie: taak ? 'wijzig' : 'nieuw', taak_id: taak?.id,
-        titel, beschrijving, deadline: deadline || null, geschatte_min: schatting || null,
-        ...(team ? { personeel_id: persoon || null, fase_id: faseId || null } : {}),
+        ...(taak ? enkelGewijzigd(velden, begin.current) : velden),
       })
       toast.success(taak ? 'Taak bewaard.' : 'Taak toegevoegd.')
       onBewaard()

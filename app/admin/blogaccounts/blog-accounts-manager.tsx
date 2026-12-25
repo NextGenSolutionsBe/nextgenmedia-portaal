@@ -1,11 +1,12 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Plus, X, Loader2, Pencil, Trash2, Sparkles, Newspaper, CheckCircle2, AlertTriangle, Link2, CalendarDays, BookOpen } from 'lucide-react'
 import { toast } from 'sonner'
 import { formatDate } from '@/lib/utils'
 import { postJson } from '@/lib/api-client'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 export type Knowledge = {
   bedrijfsinformatie?: string; doelgroep?: string; tone_of_voice?: string
@@ -191,23 +192,32 @@ function ProjectDialog({ account, clients, onClose, onSaved }: { account: Accoun
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean)
+  const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean)
+  const velden = {
+    ...f, client_id: f.client_id || null, max_live_blogs: f.max_live_blogs || null, startdatum: f.startdatum || null,
+    knowledge: {
+      bedrijfsinformatie: kn.bedrijfsinformatie.trim() || undefined, doelgroep: kn.doelgroep.trim() || undefined, tone_of_voice: kn.tone_of_voice.trim() || undefined,
+      belangrijke_termen: list(kn.belangrijke_termen), verboden_woorden: list(kn.verboden_woorden), cases: lines(kn.cases),
+    },
+  }
+  const begin = useRef(velden)
+
   const submit = async () => {
     if (!f.name.trim()) { setError('Projectnaam is verplicht'); return }
     setLoading(true); setError(null)
     try {
-      const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean)
-      const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean)
-      const knowledge = {
-        bedrijfsinformatie: kn.bedrijfsinformatie.trim() || undefined, doelgroep: kn.doelgroep.trim() || undefined, tone_of_voice: kn.tone_of_voice.trim() || undefined,
-        belangrijke_termen: list(kn.belangrijke_termen), verboden_woorden: list(kn.verboden_woorden), cases: lines(kn.cases),
-      }
-      const hasKnowledge = Object.values(knowledge).some((v) => Array.isArray(v) ? v.length : !!v)
-      const body: Record<string, unknown> = { ...f, client_id: f.client_id || null, max_live_blogs: f.max_live_blogs || null, startdatum: f.startdatum || null, knowledge: hasKnowledge ? knowledge : null }
+      const hasKnowledge = Object.values(velden.knowledge).some((v) => Array.isArray(v) ? v.length : !!v)
+      // Een bestaand project: enkel wat je hier veranderde gaat mee. De kennisbank voegt de server per onderdeel samen (`gezien`).
+      const deel = isEdit ? enkelGewijzigd(velden, begin.current) : { ...velden, knowledge: hasKnowledge ? velden.knowledge : null }
+      const body: Record<string, unknown> = { ...deel, ...(isEdit && deel.knowledge ? { gezien: { knowledge: begin.current.knowledge } } : {}) }
       if (apiKey.trim()) body.framer_api_key = apiKey.trim()
-      if (isEdit) body.id = account!.id
-      const res = await fetch('/api/admin/blog-accounts', { method: isEdit ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      const j = await res.json(); if (!res.ok) throw new Error(j.error)
-      const id = isEdit ? account!.id : j.id
+      let id = account?.id
+      if (!isEdit || Object.keys(body).length) {
+        const res = await fetch('/api/admin/blog-accounts', { method: isEdit ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(isEdit ? { id, ...body } : body) })
+        const j = await res.json(); if (!res.ok) throw new Error(j.error)
+        if (!isEdit) id = j.id
+      }
       // Framer automatisch koppelen als project + sleutel aanwezig zijn.
       if (id && f.framer_project_url.trim() && (apiKey.trim() || account?.has_api_key)) {
         try {

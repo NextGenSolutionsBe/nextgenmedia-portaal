@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Loader2, Plug, Wand2, FlaskConical, ScrollText, Save, ExternalLink, CheckCircle2, AlertTriangle, Info } from 'lucide-react'
 import { toast } from 'sonner'
@@ -95,7 +95,17 @@ function ClientCard({ row, onChanged }: { row: Row; onChanged: () => void }) {
       const res = await fetch('/api/admin/blog-accounts', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id, ...patch }) })
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
       toast.success(msg); onChanged()
+      return true
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Fout') } finally { setBusy(null) }
+  }
+
+  // Enkel wat je hier veranderde: de link die een collega intussen invulde, blijft staan.
+  const begin = useRef(projectUrl)
+  const bewaarToegang = async () => {
+    const patch = { ...(projectUrl !== begin.current ? { framer_project_url: projectUrl } : {}), ...(apiKey.trim() ? { framer_api_key: apiKey.trim() } : {}) }
+    setApiKey('')
+    if (!Object.keys(patch).length) toast.success('Framer-toegang opgeslagen.')
+    else if (await saveSettings(patch, 'Framer-toegang opgeslagen.')) begin.current = projectUrl
   }
 
   // Eén-klik: analyseer en configureer automatisch.
@@ -167,7 +177,7 @@ function ClientCard({ row, onChanged }: { row: Row; onChanged: () => void }) {
               <label className="block text-[11px] text-gray-500 mb-1">Framer toegangssleutel {row.connected && <span className="text-green-600">· ingesteld</span>}</label>
               <input type="password" className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={row.connected ? '•••••• (laat leeg om te behouden)' : 'Plak hier de Framer toegangssleutel'} />
             </div>
-            <button onClick={() => { const patch: Record<string, unknown> = { framer_project_url: projectUrl }; if (apiKey.trim()) patch.framer_api_key = apiKey.trim(); saveSettings(patch, 'Framer-toegang opgeslagen.'); setApiKey('') }} disabled={busy === 'save'} className="btn-secondary text-xs"><Save className="h-3.5 w-3.5" />Toegang opslaan</button>
+            <button onClick={bewaarToegang} disabled={busy === 'save'} className="btn-secondary text-xs"><Save className="h-3.5 w-3.5" />Toegang opslaan</button>
           </div>
 
           <div className="flex flex-wrap gap-2">

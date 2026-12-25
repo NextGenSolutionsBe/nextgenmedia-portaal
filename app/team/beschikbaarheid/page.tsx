@@ -6,6 +6,7 @@ import { Plus, Trash2, Loader2, Save, X } from 'lucide-react'
 import { WeekKalender, WeekNavigatie, maandagVan, plusDagen, type WkItem, type WkSelectie } from '@/components/personeel/week-kalender'
 import { api, dagLang, kortUur, vandaagBE, verwijderBeschikbaarheid, INP, LBL } from '@/components/personeel/ui'
 import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Beschikbaar = { id: string; datum: string; start_tijd: string; eind_tijd: string; status: string }
 type Blok = { id: string; datum: string; start_tijd: string; eind_tijd: string; taak: string | null; project: string | null; klant: string | null; status: string; bevestiging: string | null }
@@ -109,7 +110,7 @@ function BewerkBlok({ b, onSluit, onKlaar }: { b: Beschikbaar; onSluit: () => vo
   const doe = async (methode: 'PATCH' | 'DELETE') => {
     setBezig(true)
     try {
-      if (methode === 'PATCH') await api(`/api/team/beschikbaarheid/${b.id}`, { method: 'PATCH', body: { start, eind } })
+      if (methode === 'PATCH') await api(`/api/team/beschikbaarheid/${b.id}`, { method: 'PATCH', body: enkelGewijzigd({ start, eind }, { start: kortUur(b.start_tijd), eind: kortUur(b.eind_tijd) }) })
       else if (!(await verwijderBeschikbaarheid(`/api/team/beschikbaarheid/${b.id}`))) return
       toast.success(methode === 'PATCH' ? 'Aangepast.' : 'Verwijderd.')
       onKlaar()

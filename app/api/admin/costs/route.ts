@@ -1,6 +1,6 @@
 import { leesGetal } from '@/lib/getal'
 import { safeMessage } from '@/lib/api-error'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import { magKaartZien, magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
@@ -20,7 +20,8 @@ type Koppeling = ReturnType<typeof koppelingVan>
 async function koppelFout(userId: string, k: Koppeling, was: Partial<Koppeling> = {}): Promise<NextResponse | null> {
   const andereKlant = k.client_id !== (was.client_id ?? null), anderProject = k.opdracht_id !== (was.opdracht_id ?? null)
   if (k.opdracht_id && (andereKlant || anderProject)) {
-    const { data: o } = await createAdminSupabaseClient().from('opdrachten').select('client_id').eq('id', k.opdracht_id).maybeSingle()
+    const { data: o, error: oFout } = await createAdminSupabaseClient().from('opdrachten').select('client_id').eq('id', k.opdracht_id).maybeSingle()
+    nietTeLezen(oFout)
     if (!o || o.client_id !== k.client_id) return NextResponse.json({ error: 'Dat project hoort niet bij die klant.' }, { status: 400 })
   }
   if (k.client_id && andereKlant && !(await magKlantKoppelen(userId, k.client_id))) return NextResponse.json({ error: 'Deze klant hoort niet bij jouw bedrijf.' }, { status: 403 })

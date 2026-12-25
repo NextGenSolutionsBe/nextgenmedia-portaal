@@ -4,6 +4,7 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { magKlantZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { revalidatePath } from 'next/cache'
 import { randomUUID } from 'crypto'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -65,7 +66,8 @@ export async function POST(req: NextRequest) {
     const description = (fd.get('description') as string)?.trim() || null
 
     const admin = createAdminSupabaseClient()
-    const { data: klant } = await admin.from('clients').select('id').eq('id', client_id).maybeSingle()
+    const { data: klant, error: klantFout } = await admin.from('clients').select('id').eq('id', client_id).maybeSingle()
+    nietTeLezen(klantFout)
     if (!klant) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
     let attachmentPath: string | null = null
     let attachmentName: string | null = null

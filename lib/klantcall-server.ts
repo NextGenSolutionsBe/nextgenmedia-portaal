@@ -4,6 +4,7 @@ import {
   controleerCall, klantenVoorCall, gebeldIn, callNodig, callTegen, callVerantwoordelijke, aandeelGebeld, lopendContract, maandVan,
   type CallContract, type CallRij,
 } from './klantcall'
+import { nietTeLezen } from '@/lib/leesfout'
 
 /**
  * Maandelijkse klantcall op de server (werking versie 3, fase 5). Regels in
@@ -63,7 +64,8 @@ export async function logCall(admin: Admin, clientId: unknown, b: Record<string,
   if (typeof clientId !== 'string' || !UUID.test(clientId)) throw new KlantcallFout('Klant niet gevonden.', 404)
   const c = controleerCall(b)
   if (!c.ok) throw new KlantcallFout(c.fout)
-  const { data: k } = await admin.from('clients').select('id, sales_verantwoordelijke').eq('id', clientId).maybeSingle()
+  const { data: k, error: kFout } = await admin.from('clients').select('id, sales_verantwoordelijke').eq('id', clientId).maybeSingle()
+  nietTeLezen(kFout)
   if (!k) throw new KlantcallFout('Klant niet gevonden.', 404)
   const nu = new Date().toISOString()
   const { data, error } = await admin.from('klant_calls').insert({

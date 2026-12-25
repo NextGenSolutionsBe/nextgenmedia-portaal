@@ -4,6 +4,7 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { hermeldOndertekening } from '@/lib/contract-archief'
 import { revalidatePath } from 'next/cache'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -22,7 +23,8 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: c } = await admin.from('contracts').select('id, status').eq('id', id).maybeSingle()
+    const { data: c, error: cFout } = await admin.from('contracts').select('id, status').eq('id', id).maybeSingle()
+    nietTeLezen(cFout)
     if (!c) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     if (String(c.status) !== 'signed' && String(c.status) !== 'getekend') return NextResponse.json({ error: 'Enkel voor een getekend contract kan een melding naar Legal vertrekken.' }, { status: 400 })
 

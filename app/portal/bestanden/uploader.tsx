@@ -5,6 +5,7 @@ import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { cn } from '@/lib/utils'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import {
   ACCEPT, BUCKET, MAX_BYTES, SOORTEN_TEKST, STATUS_LABELS, leesbareGrootte, typeVanBestand, weergaveVan, formaatVan, type Status,
 } from '@/lib/client-uploads'
@@ -265,9 +266,9 @@ export function Uploader({
                 magBewerken={magUploaden}
                 inBewerking={bewerkt === u.id}
                 openBewerking={(aan) => setBewerkt(aan ? u.id : null)}
-                opBewaren={async (titel, beschrijving) => {
-                  if (!(await bewerk(u.id, { titel, beschrijving }))) return
-                  setLijst((l) => l.map((x) => (x.id === u.id ? { ...x, titel, beschrijving } : x)))
+                opBewaren={async (velden) => {
+                  if (Object.keys(velden).length && !(await bewerk(u.id, velden))) return
+                  setLijst((l) => l.map((x) => (x.id === u.id ? { ...x, ...velden } : x)))
                   setBewerkt(null)
                 }}
                 opVerplaatsen={(naar) => verplaats(u.id, naar)}
@@ -291,12 +292,14 @@ function Kaart({
   magBewerken: boolean
   inBewerking: boolean
   openBewerking: (aan: boolean) => void
-  opBewaren: (titel: string, beschrijving: string) => void
+  /** Enkel wat de klant hier veranderde. */
+  opBewaren: (velden: { titel?: string; beschrijving?: string }) => void
   opVerplaatsen: (naar: string) => void
   opVerwijderen: () => void
 }) {
   const [titel, setTitel] = useState(u.titel)
   const [tekst, setTekst] = useState(u.beschrijving ?? '')
+  const begin = useRef({ titel: u.titel, beschrijving: u.beschrijving ?? '' })
 
   // Zodra wij ermee aan de slag zijn hangt het materiaal ergens aan vast;
   // wijzigen is dan geen bijschaven meer maar iets stukmaken.
@@ -329,7 +332,7 @@ function Kaart({
             />
             <div className="flex gap-1.5">
               <button
-                onClick={() => opBewaren(titel.trim() || u.titel, tekst)}
+                onClick={() => opBewaren(enkelGewijzigd({ titel: titel.trim() || begin.current.titel, beschrijving: tekst }, begin.current))}
                 className="flex-1 text-xs font-medium bg-gray-900 text-white rounded-md py-1.5 hover:bg-gray-800 flex items-center justify-center gap-1"
               >
                 <Check className="h-3 w-3" />Bewaren
@@ -363,7 +366,7 @@ function Kaart({
 
               {magBewerken && !vast && (
                 <div className="flex items-center gap-0.5 -my-1 -mr-1.5 shrink-0">
-                  <button onClick={() => openBewerking(true)} className="p-1.5 rounded-md hover:bg-gray-100 hover:text-gray-700" aria-label="Bewerken">
+                  <button onClick={() => { begin.current = { titel: u.titel, beschrijving: u.beschrijving ?? '' }; setTitel(u.titel); setTekst(u.beschrijving ?? ''); openBewerking(true) }} className="p-1.5 rounded-md hover:bg-gray-100 hover:text-gray-700" aria-label="Bewerken">
                     <Pencil className="h-3.5 w-3.5" />
                   </button>
                   {mappen.length > 0 && (

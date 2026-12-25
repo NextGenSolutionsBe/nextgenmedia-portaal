@@ -6,6 +6,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { controleerBewijsInvoer, controleerRegistratie, naarRegistratie } from '@/lib/vesting-akkoord'
 import { BewijsFout, bewijsKolommen, verwerkBewijs } from '@/lib/vesting-bewijs-server'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -60,7 +61,8 @@ async function patchMetAkkoord(req: NextRequest) {
     const id = typeof b.id === 'string' && UUID.test(b.id) ? b.id : null
     if (!id) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: oud } = await admin.from('vesting_registraties').select('*').eq('id', id).maybeSingle()
+    const { data: oud, error: oudFout } = await admin.from('vesting_registraties').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(oudFout)
     if (!oud) return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
     const voor = naarRegistratie(oud as Record<string, unknown>)
     const nu = new Date().toISOString()

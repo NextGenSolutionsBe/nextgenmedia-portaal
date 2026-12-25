@@ -20,12 +20,13 @@ export function SectieModules({ ctx }: { ctx: Ctx }) {
   const [vraag, setVraag] = useState<ModuleInfo | null>(null)
 
   // Persoonlijke zichtbaarheid (enkel voor mezelf) — los van de globale instellingen, meteen opgeslagen.
-  const [persoonlijk, setPersoonlijk] = useState<string[]>([])
+  const [persoonlijk, setPersoonlijk] = useState<string[] | null>(null)
   const [persoonlijkBezig, setPersoonlijkBezig] = useState<string | null>(null)
   useEffect(() => {
-    fetch('/api/admin/instellingen/voorkeuren', { cache: 'no-store' }).then((r) => r.json()).then((j) => setPersoonlijk(j.verborgen ?? [])).catch(() => {})
+    fetch('/api/admin/instellingen/voorkeuren', { cache: 'no-store' }).then(async (r) => { const j = await r.json(); if (r.ok) setPersoonlijk(j.verborgen ?? []) }).catch(() => {})
   }, [])
   const wisselPersoonlijk = useCallback(async (key: string) => {
+    if (!persoonlijk) { toast.error('Je eigen keuzes konden niet geladen worden. Herlaad de pagina.'); return }
     const nieuw = persoonlijk.includes(key) ? persoonlijk.filter((k) => k !== key) : [...persoonlijk, key]
     setPersoonlijkBezig(key)
     try {
@@ -66,7 +67,7 @@ export function SectieModules({ ctx }: { ctx: Ctx }) {
     toast('Tabbladen aangepast', {
       description: 'Vergist? Zet ze met één klik terug zoals ze stonden.',
       duration: 12000,
-      action: { label: 'Ongedaan maken', onClick: () => { ctx.opslaan('modules', vorige, alleEssentieel) } },
+      action: { label: 'Ongedaan maken', onClick: () => { ctx.opslaan('modules', vorige, alleEssentieel, v) } },
     })
   }
 
@@ -113,9 +114,9 @@ export function SectieModules({ ctx }: { ctx: Ctx }) {
                       })}
                     </div>
                     <button type="button" onClick={() => wisselPersoonlijk(m.key)} disabled={slot || uit || persoonlijkBezig === m.key}
-                      title={persoonlijk.includes(m.key) ? 'Voor jou verborgen — klik om weer te tonen' : 'Enkel voor mezelf verbergen'}
-                      className={`h-7 w-7 flex items-center justify-center rounded-lg hover:bg-gray-100 disabled:opacity-30 ${persoonlijk.includes(m.key) ? 'text-amber-700' : 'text-gray-400'}`}>
-                      {persoonlijk.includes(m.key) ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      title={persoonlijk?.includes(m.key) ? 'Voor jou verborgen — klik om weer te tonen' : 'Enkel voor mezelf verbergen'}
+                      className={`h-7 w-7 flex items-center justify-center rounded-lg hover:bg-gray-100 disabled:opacity-30 ${persoonlijk?.includes(m.key) ? 'text-amber-700' : 'text-gray-400'}`}>
+                      {persoonlijk?.includes(m.key) ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
                   </div>
                 )

@@ -1,7 +1,7 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { logAudit } from '@/lib/audit'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { leesWerking, type MediaInstellingen } from '@/lib/werking/instellingen'
 import { effectieveDeadline, goedkeuringDeadline, magStilGoedkeuren, extraRondeOpen, STIL_LABEL } from '@/lib/contentplanning/kwartaal'
 import { maandBereik, maandenTekst, vandaagBrussel } from './deadline-model'
@@ -122,7 +122,8 @@ export async function stilAkkoordRonde(admin: SupabaseClient): Promise<{ klanten
  * verrast door een deadline die al voorbij is.
  */
 export async function zetStilAkkoord(admin: SupabaseClient, clientId: string, aan: boolean): Promise<{ sinds: string | null; nieuweDeadlines: number }> {
-  const { data: oud } = await admin.from('clients').select('stil_akkoord, stil_akkoord_sinds').eq('id', clientId).maybeSingle()
+  const { data: oud, error: oudFout } = await admin.from('clients').select('stil_akkoord, stil_akkoord_sinds').eq('id', clientId).maybeSingle()
+  nietTeLezen(oudFout)
   if (!oud) throw new Error('Onbekende klant.')
   const sinds = aan ? (oud.stil_akkoord ? oud.stil_akkoord_sinds ?? new Date().toISOString() : new Date().toISOString()) : null
   // Eerst de deadlines, dan pas aan: anders bleven die posts voorgoed zonder.

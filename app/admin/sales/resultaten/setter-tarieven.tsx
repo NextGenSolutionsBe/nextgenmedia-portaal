@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Users, Check, Info } from 'lucide-react'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Setter = {
   id: string
@@ -69,7 +70,8 @@ export function SetterTarieven() {
 
       <div className="space-y-2">
         {rijen.map((s) => (
-          <Rij key={s.id} s={s} bezig={bezig === s.id} onBewaar={(p) => bewaar(s, p)} />
+          // Met de bedragen in de sleutel toont een rij na het herladen altijd wat er bewaard staat.
+          <Rij key={`${s.id}:${s.hourly_rate_cents}:${s.commission_pct}`} s={s} bezig={bezig === s.id} onBewaar={(p) => bewaar(s, p)} />
         ))}
         {rijen.length === 0 && (
           <p className="text-sm text-gray-500">
@@ -84,9 +86,11 @@ export function SetterTarieven() {
 function Rij({ s, bezig, onBewaar }: {
   s: Setter; bezig: boolean; onBewaar: (patch: Record<string, unknown>) => void
 }) {
-  const [tarief, setTarief] = useState(String(s.hourly_rate_cents / 100))
-  const [commissie, setCommissie] = useState(String(s.commission_pct))
-  const gewijzigd = tarief !== String(s.hourly_rate_cents / 100) || commissie !== String(s.commission_pct)
+  const bewaard = { uurtarief: String(s.hourly_rate_cents / 100), commissie: String(s.commission_pct) }
+  const [tarief, setTarief] = useState(bewaard.uurtarief)
+  const [commissie, setCommissie] = useState(bewaard.commissie)
+  const nieuw = enkelGewijzigd({ uurtarief: tarief, commissie }, bewaard)
+  const gewijzigd = Object.keys(nieuw).length > 0
 
   return (
     <div className={`card-base p-3 ${s.onbezoldigd ? 'bg-gray-50' : ''}`}>
@@ -114,7 +118,7 @@ function Rij({ s, bezig, onBewaar }: {
                 onChange={(e) => setCommissie(e.target.value)} />
               <span className="text-gray-400">%</span>
             </label>
-            <button onClick={() => onBewaar({ uurtarief: tarief, commissie })}
+            <button onClick={() => onBewaar(nieuw)}
               disabled={bezig || !gewijzigd} className="btn-secondary text-sm">
               {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Opslaan
             </button>

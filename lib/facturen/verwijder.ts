@@ -3,6 +3,7 @@ import { revalidatePath } from 'next/cache'
 import { logAudit } from '@/lib/audit'
 import { normalizeInvoiceStatus } from '@/lib/invoices'
 import { alVertrokken } from './nummer-vertrokken'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
@@ -28,7 +29,8 @@ export function moetGezien(gezien: unknown, status: string | null | undefined): 
  * niet opnieuw opduikt.
  */
 export async function verwijderFactuur(admin: Admin, id: string, actor: Actor, meta: { ip?: string | null; userAgent?: string | null } = {}, gezien?: unknown): Promise<{ losgemaakt: Record<string, number>; maand: { recurring_id: string; month: string } | null }> {
-  const { data: inv } = await admin.from('invoices').select('*').eq('id', id).maybeSingle()
+  const { data: inv, error: invFout } = await admin.from('invoices').select('*').eq('id', id).maybeSingle()
+  nietTeLezen(invFout)
   if (!inv) throw new Error('Factuur niet gevonden')
   moetGezien(gezien, inv.status)
   // Haar artikelen staan op de factuur waar ze in zit: die zou ze houden, zonder de kosten en zonder weg terug.

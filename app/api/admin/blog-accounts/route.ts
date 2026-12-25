@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { encryptSecret, isEncrypted } from '@/lib/crypto'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
+import { samenObject } from '@/lib/samen-wijzigen'
 import { firstGenerationDate } from '@/lib/blog-dates'
 import { validateFramerConfig, analyzeFramerProject, listFramerFields, suggestFieldMap, type FramerClientConfig } from '@/lib/framer'
 import { analyzeWebsiteDeep, buildSiteSignature } from '@/lib/website-analyze'
@@ -76,7 +78,8 @@ export async function POST(req: NextRequest) {
     // en bewaart die. De gebruiker hoeft geen Collection ID of Field Map te zien.
     if (b.action === 'connect_framer') {
       if (!b.id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
-      const { data: acc } = await admin.from('blog_accounts').select('framer_project_url, framer_api_key').eq('id', b.id).maybeSingle()
+      const { data: acc, error: accFout } = await admin.from('blog_accounts').select('framer_project_url, framer_api_key').eq('id', b.id).maybeSingle()
+      nietTeLezen(accFout)
       if (!acc) return NextResponse.json({ error: 'Blogproject niet gevonden' }, { status: 404 })
       const config: FramerClientConfig = { projectUrl: acc.framer_project_url, apiKeyEncrypted: acc.framer_api_key, collectionId: null, fieldMap: null }
       if (!config.projectUrl) return NextResponse.json({ error: 'Vul eerst de Framer projectlink in.' }, { status: 400 })
@@ -109,7 +112,8 @@ export async function POST(req: NextRequest) {
     // Website opnieuw analyseren (gecached resultaat verversen).
     if (b.action === 'reanalyze') {
       if (!b.id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
-      const { data: acc } = await admin.from('blog_accounts').select('id, website_url').eq('id', b.id).maybeSingle()
+      const { data: acc, error: accFout } = await admin.from('blog_accounts').select('id, website_url').eq('id', b.id).maybeSingle()
+      nietTeLezen(accFout)
       if (!acc) return NextResponse.json({ error: 'Blogaccount niet gevonden' }, { status: 404 })
       if (!acc.website_url) return NextResponse.json({ error: 'Geen website-URL ingesteld voor dit account.' }, { status: 400 })
       const analysis = await analyzeWebsiteDeep(acc.website_url)
@@ -169,6 +173,12 @@ export async function PATCH(req: NextRequest) {
     if (b.max_live_blogs !== undefined) patch.max_live_blogs = b.max_live_blogs ? Math.max(1, Number(b.max_live_blogs)) : null
     if (b.active !== undefined) patch.active = !!b.active
     if (b.knowledge !== undefined) patch.knowledge = b.knowledge || null
+    // De kennisbank per onderdeel: wat een collega intussen aan een ander onderdeel veranderde, blijft (`gezien` = wat het venster toonde).
+    if (b.knowledge && b.gezien?.knowledge) {
+      const nu = rijOfFout(await admin.from('blog_accounts').select('knowledge').eq('id', b.id).maybeSingle())
+      const samen = samenObject((nu?.knowledge ?? {}) as Record<string, unknown>, b.gezien.knowledge, b.knowledge)
+      patch.knowledge = Object.values(samen).some((v) => (Array.isArray(v) ? v.length : !!v)) ? samen : null
+    }
     if (b.framer_field_map !== undefined) {
       let fm = b.framer_field_map
       if (typeof fm === 'string') { try { fm = fm.trim() ? JSON.parse(fm) : null } catch { return NextResponse.json({ error: 'Field map is geen geldige JSON' }, { status: 400 }) } }
@@ -176,9 +186,9 @@ export async function PATCH(req: NextRequest) {
     }
     if (typeof b.framer_api_key === 'string' && b.framer_api_key.trim()) patch.framer_api_key = encryptSecret(b.framer_api_key.trim())
     else if (b.framer_api_key === null) patch.framer_api_key = null
-    // Briefing gewijzigd → website-analyse markeren als verouderd zodat de
+    // Briefing of website gewijzigd → website-analyse markeren als verouderd zodat de
     // volgende generatie ze opnieuw uitvoert (zonder hier te blokkeren op een fetch).
-    if (b.briefing !== undefined) patch.website_analyzed_at = null
+    if (b.briefing !== undefined || b.website_url !== undefined) patch.website_analyzed_at = null
     if (Object.keys(patch).length === 0) return NextResponse.json({ error: 'Geen wijzigingen' }, { status: 400 })
     const { error } = await admin.from('blog_accounts').update(patch).eq('id', b.id)
     if (error) throw new Error(error.message)

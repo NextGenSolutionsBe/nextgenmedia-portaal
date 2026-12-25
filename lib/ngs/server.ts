@@ -5,7 +5,7 @@ import {
   AUDIT_STAPPEN, type Deal, type TaakKort,
 } from '@/lib/ngs/model'
 import { leesInstellingen } from '@/lib/instellingen/laden'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { auditPrijs, type WerkingInstellingen } from '@/lib/werking/instellingen'
 import { UITKOMSTEN } from '@/lib/abm'
 import { controleerBeslisser, waaromNietNaarFase, controleerBuitenApp, viaLabel } from './verkoop-v3'
@@ -82,7 +82,8 @@ async function faseLog(admin: Admin, dealId: string, van: string | null, naar: s
 
 async function leesDeal(admin: Admin, id: string): Promise<Deal> {
   if (!UUID.test(id)) throw new NgsFout('Deal niet gevonden.', 404)
-  const { data } = await admin.from('ngs_deals').select('*').eq('id', id).is('verwijderd_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('ngs_deals').select('*').eq('id', id).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new NgsFout('Deal niet gevonden.', 404)
   return naarDeal(data as Record<string, unknown>)
 }

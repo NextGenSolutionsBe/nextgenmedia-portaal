@@ -6,6 +6,7 @@ import { magOpleveringZien } from '@/lib/opleveringen-toegang'
 import { laadOpleveringen, wisBestanden } from '@/lib/opleveringen-server'
 import { soortVan } from '@/lib/opleveringen'
 import { brandingKoppeling } from '@/lib/branding/server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 const isUuid = (v: string) => /^[0-9a-f-]{36}$/i.test(v)
@@ -33,7 +34,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!(await magOpleveringZien(persoon.userId, id))) return NextResponse.json({ error: 'Oplevering niet gevonden.' }, { status: 404 })
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
     const admin = createAdminSupabaseClient()
-    const { data: o } = await admin.from('opleveringen').select('max_revisies, client_id').eq('id', id).maybeSingle()
+    const { data: o, error: oFout } = await admin.from('opleveringen').select('max_revisies, client_id').eq('id', id).maybeSingle()
+    nietTeLezen(oFout)
     if (!o) return NextResponse.json({ error: 'Oplevering niet gevonden.' }, { status: 404 })
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
     if ('titel' in b) {

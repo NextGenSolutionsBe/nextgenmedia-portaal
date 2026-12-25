@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2 } from 'lucide-react'
 import { INP } from '@/app/admin/instellingen/ui'
@@ -8,16 +8,18 @@ import { Modal } from '@/app/admin/materiaal/dialogen'
 import { BEL_BEDRIJVEN, type BelBedrijf } from '@/lib/bellijsten/model'
 import { post, focusRing, type Lijst } from './gedeeld'
 import { cn } from '@/lib/utils'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 /** Nieuwe lijst of een lijst aanpassen: naam en voor welk bedrijf. */
 export function LijstVenster({ lijst, vast, onSluit, onKlaar }: { lijst: Lijst | null; vast: BelBedrijf | null; onSluit: () => void; onKlaar: (id: string, nieuw: boolean) => void }) {
   const [naam, setNaam] = useState(lijst?.naam ?? '')
   const [bedrijf, setBedrijf] = useState<BelBedrijf | null>(lijst ? lijst.bedrijf : vast)
+  const begin = useRef({ naam, bedrijf })
   const [bezig, setBezig] = useState(false)
   const bewaar = async () => {
     setBezig(true)
     try {
-      if (lijst) { await post({ actie: 'lijst.wijzig', id: lijst.id, naam, bedrijf }); toast.success('Lijst aangepast.'); onKlaar(lijst.id, false) }
+      if (lijst) { await post({ actie: 'lijst.wijzig', id: lijst.id, ...enkelGewijzigd({ naam, bedrijf }, begin.current) }); toast.success('Lijst aangepast.'); onKlaar(lijst.id, false) }
       else { const r = await post<{ lijst: Lijst }>({ actie: 'lijst.nieuw', naam, bedrijf }); toast.success('Lijst gemaakt. Importeer nu je leads.'); onKlaar(r.lijst.id, true) }
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren lukte niet.') }
     setBezig(false)

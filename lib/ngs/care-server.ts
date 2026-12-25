@@ -4,7 +4,7 @@ import { leesInstellingen } from '@/lib/instellingen/laden'
 import { inclFromExcl } from '@/lib/invoices'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { veiligOphalen } from '@/lib/veilig-ophalen'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { careReeksId } from './care-reeks'
 import {
   pakketVan, opslagStand, opslagMelding, urenDezeMaand, deadlineNaWerkuren, supportStatus, monitoringAlarm, leesOverdracht,
@@ -45,7 +45,8 @@ function naarVol(r: Record<string, unknown>): CareRijVol {
 }
 
 async function leesCare(admin: Admin, idIn: unknown): Promise<CareRijVol> {
-  const { data } = await admin.from('ngs_care').select('*').eq('id', moetId(idIn)).is('gearchiveerd_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('ngs_care').select('*').eq('id', moetId(idIn)).is('gearchiveerd_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new CareFout('Care niet gevonden.', 404)
   return naarVol(data as Record<string, unknown>)
 }
@@ -130,7 +131,7 @@ export async function careActie(admin: Admin, b: Record<string, unknown>, door: 
   }
   if (actie === 'care.gebruik') {
     const g = (v: unknown) => { const t = String(v ?? '').trim().replace(',', '.'); if (!t) return null; const n = Number(t); if (!Number.isFinite(n) || n < 0 || n > 100_000) throw new CareFout('Het gebruik is een aantal GB.'); return Math.round(n * 1000) / 1000 }
-    await zetCare(admin, care.id, { db_gb: g(b.db_gb), bestanden_gb: g(b.bestanden_gb), gemeten_op: nu(), meetbron: 'hand' })
+    await zetCare(admin, care.id, { ...('db_gb' in b ? { db_gb: g(b.db_gb) } : {}), ...('bestanden_gb' in b ? { bestanden_gb: g(b.bestanden_gb) } : {}), gemeten_op: nu(), meetbron: 'hand' })
     return { ok: true }
   }
   if (actie === 'care.meten') {

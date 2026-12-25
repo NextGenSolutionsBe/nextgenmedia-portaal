@@ -7,7 +7,7 @@ import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { bedrijfVanKaart, kolomInfo, kolomVan, projectVerantwoordelijke } from '@/lib/opdrachten-kanban'
 import { inBlokken } from '@/lib/alle-rijen'
 import { metReeksContract, zonderWachtend } from '@/lib/facturen/wacht-op-contract'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { klantenVanBedrijf, magKaartZien, magKlantKoppelen, magMeetingZien } from '@/lib/bedrijven/afscherming-server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { eigenaarVanDomein } from '@/lib/werking/instellingen'
@@ -114,7 +114,8 @@ export async function laadLijsten(admin: Admin, vast: string | null): Promise<Li
 }
 
 export async function laadLijstRij(admin: Admin, id: string, vast: string | null): Promise<BelLijst> {
-  const { data } = await admin.from('abm_lijsten').select('id, naam, bedrijf, created_by, created_at').eq('id', id).is('verwijderd_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('abm_lijsten').select('id, naam, bedrijf, created_by, created_at').eq('id', id).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data || !magLijst(data as BelLijst, vast)) throw new BelFout('Deze lijst bestaat niet (meer).', 404)
   return data as BelLijst
 }
@@ -125,9 +126,11 @@ export async function maakLijst(admin: Admin, naam: string, bedrijf: BelBedrijf 
   return data as BelLijst
 }
 
-export async function wijzigLijst(admin: Admin, id: string, naam: string, bedrijf: BelBedrijf | null): Promise<void> {
-  const { error } = await admin.from('abm_lijsten').update({ naam, bedrijf, updated_at: nu() }).eq('id', id)
+/** `undefined` = niet aangepast; `null` als bedrijf = beide. */
+export async function wijzigLijst(admin: Admin, id: string, naam: string | undefined, bedrijf: BelBedrijf | null | undefined): Promise<void> {
+  const { error } = await admin.from('abm_lijsten').update({ ...(naam === undefined ? {} : { naam }), ...(bedrijf === undefined ? {} : { bedrijf }), updated_at: nu() }).eq('id', id)
   if (error) throw new Error(error.message)
+  if (bedrijf === undefined) return
   // Het bedrijf van de leads volgt de lijst (zo tellen de belletjes bij het juiste bedrijf in de scorecard).
   const { error: leadsFout } = await admin.from('abm_bedrijven').update({ bedrijf, updated_at: nu() }).eq('lijst_id', id)
   if (leadsFout) throw new Error(leadsFout.message)
@@ -327,7 +330,8 @@ export async function laadLijst(admin: Admin, id: string, vast: string | null): 
 }
 
 export async function laadLead(admin: Admin, id: string, vast: string | null): Promise<BelLead & { lijst: BelLijst | null }> {
-  const { data } = await admin.from('abm_bedrijven').select(LEAD_VELDEN).eq('id', id).is('verwijderd_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('abm_bedrijven').select(LEAD_VELDEN).eq('id', id).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new BelFout('Deze lead bestaat niet (meer).', 404)
   const lead = data as unknown as BelLead
   const lijst = lead.lijst_id ? await laadLijstRij(admin, lead.lijst_id, vast).catch(() => null) : null
@@ -646,7 +650,8 @@ export async function naAfspraak(admin: Admin, leadId: string, meetingId: string
   const bedrijf: BelBedrijf | null = gekozen ?? (isBelBedrijf(lead.bedrijf) ? lead.bedrijf : null) ?? (isBelBedrijf(lead.lijst?.bedrijf) ? lead.lijst!.bedrijf : null)
   // De lead staat pas op deze meeting na de laatste stap hieronder: dan is alles al gebeurd.
   if (lead.meeting_id === meetingId) { await bevestigAanvragen(admin, lead.id, meetingId, ik); return { opdrachtId: lead.opdracht_id, nieuweKaart: false, al: true } }
-  const { data: m } = await admin.from('klant_meetings').select('id, titel, starts_at, project_id, client_id, bedrijf, created_by, created_by_email, organisator_email, deelnemers, klant_ontvangers').eq('id', meetingId).maybeSingle()
+  const { data: m, error: mFout } = await admin.from('klant_meetings').select('id, titel, starts_at, project_id, client_id, bedrijf, created_by, created_by_email, organisator_email, deelnemers, klant_ontvangers').eq('id', meetingId).maybeSingle()
+  nietTeLezen(mFout)
   const meeting = m as { id: string; titel: string; starts_at: string; project_id: string | null; client_id: string | null } & Parameters<typeof magMeetingZien>[1] | null
   if (!meeting) throw new BelFout('De meeting werd niet gevonden.', 404)
   // Wie aan één bedrijf vastzit: geen meeting of kaart van het andere bedrijf.

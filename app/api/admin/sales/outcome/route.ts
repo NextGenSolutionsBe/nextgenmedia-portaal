@@ -65,12 +65,20 @@ export async function POST(req: NextRequest) {
       tijdsbelasting: null,
     }
 
-    // De reden bij een verloren afspraak is bewust optioneel.
-    if (outcome === 'lost') patch.outcome_reason = String(b.reason ?? '').trim() || null
+    // Zoals ze nu bewaard staat. Stond de uitkomst al zo, dan blijft wat je in het venster niet aanpaste (`gezien` = wat
+    // het toonde) staan: een collega kan het intussen rechtgezet hebben.
+    const nu = outcome === 'open' ? null : rijOfFout(await admin.from('sales_appointments')
+      .select('aanwezigheid, outcome, outcome_at, outcome_reason, deal_value_cents, commission_pct, tijdsbelasting').eq('id', id).maybeSingle())
+    // Stond ze al zo, dan blijft ook de datum van toen: anders schuift de commissie naar een andere maand.
+    if (nu?.outcome === outcome && nu.outcome_at) { delete patch.outcome_at; delete patch.outcome_by }
+    const onaangeroerd = (veld: 'dealValue' | 'tijdsbelasting') => nu?.outcome === outcome && !!b.gezien && (b[veld] ?? null) === (b.gezien[veld] ?? null)
+
+    // De reden bij een verloren afspraak is bewust optioneel; het venster toont een eerdere reden niet, dus leeg wist ze niet.
+    if (outcome === 'lost') patch.outcome_reason = String(b.reason ?? '').trim() || (nu?.outcome === 'lost' ? nu.outcome_reason : null)
 
     if (outcome === 'won') {
       // Bedrag komt binnen in euro's; centen zijn de opslageenheid.
-      const euros = leesGetal(b.dealValue)
+      const euros = onaangeroerd('dealValue') ? Number(nu?.deal_value_cents) / 100 : leesGetal(b.dealValue)
       if (euros === null || euros <= 0) {
         return NextResponse.json({ error: 'Vul de waarde van het eerste contract in' }, { status: 400 })
       }
@@ -81,8 +89,9 @@ export async function POST(req: NextRequest) {
        * zaakvoerder die zelf belt) krijgt 0 — anders zou de standaard van 7%
        * stilletjes een commissie opbouwen voor iemand die er geen krijgt.
        */
-      let pct = 7
-      if (setterProfileId) {
+      const vanToen = nu?.outcome === 'won' && nu.commission_pct !== null ? Number(nu.commission_pct) : NaN
+      let pct = Number.isFinite(vanToen) ? vanToen : 7
+      if (!Number.isFinite(vanToen) && setterProfileId) {
         const s = rijOfFout(await admin.from('sales_setters')
           .select('commission_pct, onbezoldigd').eq('id', setterProfileId).maybeSingle())
         const rij = s as { commission_pct?: number; onbezoldigd?: boolean } | null
@@ -100,16 +109,13 @@ export async function POST(req: NextRequest) {
 
       // Hoeveel werk vraagt dit project? Weegt de waarde in de ROI van de
       // setter. Optioneel: zonder keuze telt de deal volledig mee.
-      const tb = Number(b.tijdsbelasting)
+      const tb = Number(onaangeroerd('tijdsbelasting') ? nu?.tijdsbelasting : b.tijdsbelasting)
       patch.tijdsbelasting = Number.isInteger(tb) && tb >= 1 && tb <= 5 ? tb : null
     }
 
     // Een uitkomst gewonnen/verloren betekent dat de afspraak gehouden werd.
-    if (outcome !== 'open') {
-      const huidig = rijOfFout(await admin.from('sales_appointments').select('aanwezigheid').eq('id', id).maybeSingle())
-      if (!(huidig as { aanwezigheid?: string | null } | null)?.aanwezigheid) {
-        patch.aanwezigheid = 'gehouden'; patch.aanwezigheid_op = new Date().toISOString(); patch.aanwezigheid_door = actor.id
-      }
+    if (outcome !== 'open' && !nu?.aanwezigheid) {
+      patch.aanwezigheid = 'gehouden'; patch.aanwezigheid_op = new Date().toISOString(); patch.aanwezigheid_door = actor.id
     }
     const { error } = await admin.from('sales_appointments').update(patch).eq('id', id)
     if (error) {

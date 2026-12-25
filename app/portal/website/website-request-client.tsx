@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Plus, X, Loader2, Globe, Pencil, Trash2 } from 'lucide-react'
 import {
@@ -12,6 +12,7 @@ import {
   cleanDescription,
 } from '@/lib/utils'
 import { readJson, MAX_UPLOAD_MB } from '@/lib/upload'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Request = { id: string; title: string; description: string | null; kind: string; status: string; created_at: string }
 
@@ -39,27 +40,33 @@ export function WebsiteRequestClient({
   // Edit state
   const [editing, setEditing] = useState<Request | null>(null)
   const [editForm, setEditForm] = useState({ title: '', description: '', kind: 'text' })
+  const begin = useRef(editForm)
   const [editLoading, setEditLoading] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
 
   const openEdit = (r: Request) => {
     setEditing(r)
-    setEditForm({
+    begin.current = {
       title: r.title,
       description: cleanDescription(r.description) ?? '',
       kind: resolveFriendlyKind(r),
-    })
+    }
+    setEditForm(begin.current)
   }
 
   const saveEdit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!editing) return
+    // Enkel wat je veranderde gaat mee. De soort en de omschrijving staan samen in één veld.
+    const { title, ...tekst } = enkelGewijzigd(editForm, begin.current)
+    const deel = { title, ...(Object.keys(tekst).length ? { description: editForm.description, kind: editForm.kind } : {}) }
+    if (title === undefined && !Object.keys(tekst).length) { setEditing(null); return }
     setEditLoading(true)
     try {
       const res = await fetch('/api/portal/website-requests', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: editing.id, title: editForm.title, description: editForm.description, kind: editForm.kind }),
+        body: JSON.stringify({ id: editing.id, ...deel }),
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error)

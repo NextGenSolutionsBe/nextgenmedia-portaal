@@ -4,6 +4,7 @@ import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/s
 import { magRijZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { rijVanVast } from '@/lib/bedrijven/afscherming'
 import { revalidatePath } from 'next/cache'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -26,7 +27,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     const { id } = await params
     if (!(await magRijZien(user.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
-    const { data: contract } = await admin.from('contracts').select('id, client_id').eq('id', id).maybeSingle()
+    const { data: contract, error: contractFout } = await admin.from('contracts').select('id, client_id').eq('id', id).maybeSingle()
+    nietTeLezen(contractFout)
     if (!contract) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     // select('*') zodat contract_id ontbreken (pre-migratie) nooit breekt.
@@ -55,9 +57,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!invoice_id) return NextResponse.json({ error: 'invoice_id vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()
 
-    const { data: contract } = await admin.from('contracts').select('id, client_id').eq('id', id).maybeSingle()
+    const { data: contract, error: contractFout } = await admin.from('contracts').select('id, client_id').eq('id', id).maybeSingle()
+    nietTeLezen(contractFout)
     if (!contract) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
-    const { data: inv } = await admin.from('invoices').select('id, client_id, contract_id').eq('id', invoice_id).maybeSingle()
+    const { data: inv, error: invFout } = await admin.from('invoices').select('id, client_id, contract_id').eq('id', invoice_id).maybeSingle()
+    nietTeLezen(invFout)
     if (!inv || !(await magRijZien(user.id, 'invoices', invoice_id))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     // Geen cross-client koppeling (ook niet bij een contract zonder klant).
     if (inv.client_id && inv.client_id !== contract.client_id) {

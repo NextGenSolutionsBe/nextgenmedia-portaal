@@ -13,6 +13,7 @@ import { leesDuur } from '@/lib/duur'
 import { urenMaandVan, urenTekst } from '@/lib/facturatie/planner-model'
 import type { TijdData, UrenRegel, ProjectFactuurRij } from '@/lib/uitvoering/tijd-server'
 import { bewaarRij } from '@/lib/bewaar-rij'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 const leesMinuten = (v: string) => leesDuur(v)
 
@@ -239,12 +240,14 @@ function LopendeTimer({ regelId, startOp, notitie, project, bezig, post, onStop,
 
 function HandUren({ soort, bezig, start, project, onBewaar, onAnnuleer }: {
   soort: FacturatieSoort; bezig: boolean; start?: { datum: string; duur: string; notitie: string; factureerbaar: boolean }; project?: string | null
-  onBewaar: (v: { datum: string; duur: string; notitie: string; factureerbaar: boolean }) => void; onAnnuleer: () => void
+  onBewaar: (v: Partial<{ datum: string; duur: string; notitie: string; factureerbaar: boolean }>) => void; onAnnuleer: () => void
 }) {
   const [v, setV] = useState(start ?? { datum: vandaag(), duur: '', notitie: '', factureerbaar: true })
+  // Nieuwe uren gaan volledig mee, van bestaande enkel wat je aanpast.
+  const begin = useRef(start ?? {})
   const min = leesMinuten(v.duur)
   return (
-    <form className="rounded-lg bg-gray-50 p-2.5 space-y-2" onSubmit={(e) => { e.preventDefault(); if (min) onBewaar(v) }}>
+    <form className="rounded-lg bg-gray-50 p-2.5 space-y-2" onSubmit={(e) => { e.preventDefault(); if (min) onBewaar(enkelGewijzigd(v, begin.current)) }}>
       <div className="flex gap-2 flex-wrap">
         <input type="date" className="input-base !py-1.5 text-sm w-auto" max={vandaag()} value={v.datum} onChange={(e) => setV({ ...v, datum: e.target.value })} aria-label="Datum" />
         <input className="input-base !py-1.5 text-sm w-28" placeholder="1u30" value={v.duur} onChange={(e) => setV({ ...v, duur: e.target.value })} aria-label="Hoe lang" autoFocus={!start} />
@@ -349,8 +352,14 @@ function NotitieInvoer({ start, onBewaar, onAnnuleer }: { start: string; onBewaa
  * lopende maand: het bedrag groeit met elke timer en de laatste dag van de maand factureren we.
  */
 function FacturatieBlok({ kaartId, t, geld, doe }: { kaartId: string; t: TijdData; geld: Geld; doe: (b: Record<string, unknown>, ok?: string) => Promise<boolean> }) {
-  const [waarde, setWaarde] = useState(geld.projectwaarde ? String(geld.projectwaarde).replace('.', ',') : '')
-  const [tarief, setTarief] = useState(geld.uurtarief ? String(geld.uurtarief).replace('.', ',') : '')
+  const bewaardeWaarde = geld.projectwaarde ? String(geld.projectwaarde).replace('.', ',') : ''
+  const bewaardTarief = geld.uurtarief ? String(geld.uurtarief).replace('.', ',') : ''
+  const [waarde, setWaarde] = useState(bewaardeWaarde)
+  const [tarief, setTarief] = useState(bewaardTarief)
+  // Een bedrag waar je zelf niets in typte, volgt na het herladen wat er bewaard staat en gaat niet mee.
+  const begin = useRef({ waarde, tarief })
+  useEffect(() => { const oud = begin.current.waarde; begin.current.waarde = bewaardeWaarde; setWaarde((x) => (x === oud ? bewaardeWaarde : x)) }, [bewaardeWaarde])
+  useEffect(() => { const oud = begin.current.tarief; begin.current.tarief = bewaardTarief; setTarief((x) => (x === oud ? bewaardTarief : x)) }, [bewaardTarief])
   const zet = (velden: Record<string, unknown>, ok?: string) => doe({ actie: 'project.facturatie', id: kaartId, ...velden }, ok)
   const bronTekst = geld.waarde.bron === 'contract' ? 'uit het contract' : geld.waarde.bron === 'pipeline' ? 'uit de Pipeline' : null
   const nu = vandaag()
@@ -371,14 +380,14 @@ function FacturatieBlok({ kaartId, t, geld, doe }: { kaartId: string; t: TijdDat
           <label className="flex items-center gap-2 text-sm">
             <span className="text-gray-600">Projectwaarde</span>
             <input className="input-base !py-1 text-sm w-32" inputMode="decimal" value={waarde} placeholder={geld.waarde.waarde && geld.waarde.bron !== 'kaart' ? String(geld.waarde.waarde).replace('.', ',') : 'excl. btw'}
-              onChange={(e) => setWaarde(e.target.value)} onBlur={() => { if ((waarde || null) !== (geld.projectwaarde ? String(geld.projectwaarde).replace('.', ',') : null)) void zet({ projectwaarde: waarde }) }} />
+              onChange={(e) => setWaarde(e.target.value)} onBlur={async () => { if (waarde !== begin.current.waarde && await zet({ projectwaarde: waarde })) begin.current.waarde = waarde }} />
             {bronTekst && !geld.projectwaarde && <span className="text-xs text-gray-500">{eur(geld.waarde.waarde ?? 0)} {bronTekst}</span>}
           </label>
         ) : (
           <label className="flex items-center gap-2 text-sm">
             <span className="text-gray-600">Uurtarief</span>
             <input className="input-base !py-1 text-sm w-24" inputMode="decimal" value={tarief} placeholder="€ per uur"
-              onChange={(e) => setTarief(e.target.value)} onBlur={() => { if ((tarief || null) !== (geld.uurtarief ? String(geld.uurtarief).replace('.', ',') : null)) void zet({ uurtarief: tarief }) }} />
+              onChange={(e) => setTarief(e.target.value)} onBlur={async () => { if (tarief !== begin.current.tarief && await zet({ uurtarief: tarief })) begin.current.tarief = tarief }} />
             <span className="text-xs text-gray-500">excl. btw</span>
           </label>
         )}

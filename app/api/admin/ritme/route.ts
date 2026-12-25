@@ -70,7 +70,7 @@ export async function POST(req: NextRequest) {
     const b = (await req.json().catch(() => null)) as Record<string, unknown> | null
     if (!b || typeof b.actie !== 'string') return NextResponse.json({ error: 'Ongeldige vraag' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    if (b.actie === 'scorecard.instellingen') return NextResponse.json({ instellingen: await bewaarScorecard(admin, b.instellingen, ik) })
+    if (b.actie === 'scorecard.instellingen') return NextResponse.json({ instellingen: await bewaarScorecard(admin, b.instellingen, ik, b.gezien) })
     if (b.actie === 'overleg.vast_moment') return NextResponse.json(await zetVastMoment(admin, ik))
     if (b.actie.startsWith('overleg.')) return NextResponse.json({ overleg: await overlegActie(admin, b, ik) })
     if (b.actie.startsWith('doel.')) { await doelActie(admin, b, ik); return NextResponse.json({ ok: true }) }

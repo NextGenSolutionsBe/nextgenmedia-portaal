@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { magOpleveringZien } from '@/lib/opleveringen-toegang'
 import { BUCKET, tekenBestand, wisBestanden } from '@/lib/opleveringen-server'
 
@@ -26,7 +26,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ bid:
     const { bid } = await params
     if (!isUuid(bid)) return NextResponse.json({ error: 'Onbekend bestand.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data } = await admin.from('oplevering_bestanden').select('id, pad, naam, status, oplevering_id').eq('id', bid).maybeSingle()
+    const { data, error: leesFout } = await admin.from('oplevering_bestanden').select('id, pad, naam, status, oplevering_id').eq('id', bid).maybeSingle()
+    nietTeLezen(leesFout)
     if (!data || !(await magOpleveringZien(persoon.userId, data.oplevering_id))) return NextResponse.json({ error: 'Bestand niet gevonden.' }, { status: 404 })
     return NextResponse.json({ url: await tekenBestand(admin, data as Pick<Rij, 'pad' | 'naam'>, req.nextUrl.searchParams.get('download') === '1') })
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'oplevering.bestand.GET') }, { status: 500 }) }
@@ -41,7 +42,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ bi
     if (!isUuid(bid)) return NextResponse.json({ error: 'Onbekend bestand.' }, { status: 400 })
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
     const admin = createAdminSupabaseClient()
-    const { data } = await admin.from('oplevering_bestanden').select('id, pad, poster_pad, naam, status, oplevering_id').eq('id', bid).maybeSingle()
+    const { data, error: leesFout } = await admin.from('oplevering_bestanden').select('id, pad, poster_pad, naam, status, oplevering_id').eq('id', bid).maybeSingle()
+    nietTeLezen(leesFout)
     if (!data || !(await magOpleveringZien(persoon.userId, data.oplevering_id))) return NextResponse.json({ error: 'Bestand niet gevonden.' }, { status: 404 })
     const r = data as Rij & { oplevering_id: string }
     // Upload mislukt of gestopt: de aangekondigde rij (en wat er al stond) weer weg.

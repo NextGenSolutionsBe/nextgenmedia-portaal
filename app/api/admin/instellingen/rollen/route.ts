@@ -5,6 +5,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { eisBeheer, eisHoofdbeheerder } from '@/lib/instellingen/api'
 import { controleerSjabloon } from '@/lib/team/rollen'
 import { laadSjablonen, bewaarSjabloon } from '@/lib/team/rollen-server'
+import { opNieuwste } from '@/lib/op-nieuwste'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,7 +29,9 @@ export async function POST(req: NextRequest) {
     const alle = await laadSjablonen(admin, true, true)
     const bestaand = typeof b.key === 'string' ? alle.find((s) => s.key === b.key) ?? null : null
     if (b.nieuw === true && bestaand) return NextResponse.json({ error: 'Er bestaat al een sjabloon met die sleutel.' }, { status: 409 })
-    const c = controleerSjabloon(b, b.nieuw === true ? null : bestaand)
+    // Het venster stuurt ook wat het toonde: enkel wat hier aangepast werd, komt op het sjabloon zoals het nu is.
+    const { gezien, ...velden } = b
+    const c = controleerSjabloon(bestaand ? opNieuwste(velden, gezien, bestaand) : velden, b.nieuw === true ? null : bestaand)
     if (!c.ok) return NextResponse.json({ error: c.fout }, { status: 400 })
     await bewaarSjabloon(admin, c.sjabloon, g.persoon.email)
     const meta = requestMeta(req)

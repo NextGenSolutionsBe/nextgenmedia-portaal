@@ -8,6 +8,7 @@ import { akkoordVan, laadVestingData } from '@/lib/vesting-data-server'
 import { zorgVoorCertificaat } from '@/lib/vesting-certificaat-server'
 import { VENNOOT_NAAM, beschrijfAkkoord, controleerHandtekening, isLaatsteTekenaar, isOnderwerp, vennootVan, type Akkoord } from '@/lib/vesting-akkoord'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -100,7 +101,8 @@ export async function GET(req: NextRequest) {
     const een = sp.get('handtekening') ?? ''
     if (een) {
       if (!UUID.test(een)) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
-      const { data } = await admin.from('vesting_handtekeningen').select('id, vennoot, naam, email, getekend_op, handtekening').eq('id', een).maybeSingle()
+      const { data, error: leesFout } = await admin.from('vesting_handtekeningen').select('id, vennoot, naam, email, getekend_op, handtekening').eq('id', een).maybeSingle()
+      nietTeLezen(leesFout)
       if (!data) return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
       return NextResponse.json({ handtekening: data })
     }

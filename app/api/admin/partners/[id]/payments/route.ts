@@ -5,6 +5,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { padOnder } from '@/lib/veilig-pad'
 import { randomUUID } from 'crypto'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -35,7 +36,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!amount || amount <= 0) return NextResponse.json({ error: 'Bedrag is verplicht' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: partner } = await admin.from('freelancers').select('id').eq('id', id).maybeSingle()
+    const { data: partner, error: partnerFout } = await admin.from('freelancers').select('id').eq('id', id).maybeSingle()
+    nietTeLezen(partnerFout)
     if (!partner) return NextResponse.json({ error: 'Partner niet gevonden' }, { status: 404 })
 
     let proofPath: string | null = null
@@ -81,7 +83,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!payment_id) return NextResponse.json({ error: 'payment_id vereist' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: existing } = await admin.from('partner_payments').select('id, status, amount, paid_on, note').eq('id', payment_id).eq('freelancer_id', id).maybeSingle()
+    const { data: existing, error: existingFout } = await admin.from('partner_payments').select('id, status, amount, paid_on, note').eq('id', payment_id).eq('freelancer_id', id).maybeSingle()
+    nietTeLezen(existingFout)
     if (!existing) return NextResponse.json({ error: 'Betaling niet gevonden' }, { status: 404 })
 
     const patch: Record<string, unknown> = {}

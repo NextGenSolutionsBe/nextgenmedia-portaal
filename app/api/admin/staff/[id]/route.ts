@@ -6,7 +6,7 @@ import { sanitizeModules } from '@/lib/staff'
 import { loginOokVoor } from '@/lib/instellingen/medewerkers-server'
 import { stopSessiesVan } from '@/lib/remote/server'
 import { uitloggenNaNieuwAdres } from '@/lib/twofa/server'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { revalidatePath } from 'next/cache'
 import { haalLoginWeg } from '@/lib/login-weg'
 
@@ -22,7 +22,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const b = await req.json()
     const admin = createAdminSupabaseClient()
 
-    const { data: staff } = await admin.from('staff_members').select('auth_user_id, email').eq('id', id).maybeSingle()
+    const { data: staff, error: staffFout } = await admin.from('staff_members').select('auth_user_id, email').eq('id', id).maybeSingle()
+    nietTeLezen(staffFout)
     if (!staff) return NextResponse.json({ error: 'Werknemer niet gevonden' }, { status: 404 })
 
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
@@ -132,7 +133,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
     const admin = createAdminSupabaseClient()
-    const { data: staff } = await admin.from('staff_members').select('auth_user_id, email').eq('id', id).maybeSingle()
+    const { data: staff, error: staffFout } = await admin.from('staff_members').select('auth_user_id, email').eq('id', id).maybeSingle()
+    nietTeLezen(staffFout)
     if (!staff) return NextResponse.json({ error: 'Werknemer niet gevonden' }, { status: 404 })
 
     // Zelfde sloten als bij Instellingen → Medewerkers: deze route gooit ook de login weg.

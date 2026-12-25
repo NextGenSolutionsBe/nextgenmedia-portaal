@@ -12,6 +12,7 @@ import { controleerPipelineKeuze } from '@/lib/opdrachten-keuze-server'
 import { idOf } from '@/lib/contracten/koppeling'
 import { controleerKoppeling } from '@/lib/contracten/koppeling-server'
 import { vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -58,7 +59,8 @@ export async function POST(req: NextRequest) {
     const koppelFout = await controleerKoppeling(admin, user.id, { clientId: client_id, opdrachtId, dealId })
     if (koppelFout) return NextResponse.json({ error: koppelFout.error, ...(koppelFout.code ? { code: koppelFout.code } : {}) }, { status: koppelFout.status })
 
-    const { data: tpl } = await admin.from('contract_templates').select('*').eq('id', templateId).maybeSingle()
+    const { data: tpl, error: tplFout } = await admin.from('contract_templates').select('*').eq('id', templateId).maybeSingle()
+    nietTeLezen(tplFout)
     if (!tpl) return NextResponse.json({ error: 'Template niet gevonden' }, { status: 404 })
     if (!tpl.pdf_path) return NextResponse.json({ error: 'Template heeft geen PDF' }, { status: 400 })
 

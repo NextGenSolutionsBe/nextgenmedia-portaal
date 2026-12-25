@@ -12,6 +12,7 @@ import { geldigeOntvanger, geldigeKnopLink, mailSleutel } from '@/lib/email-verz
 import { magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
 import { rateLimit } from '@/lib/rate-limit'
 import { looptNog, magNogEens, MAIL_BEZIG } from '@/lib/email-poging'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -94,7 +95,8 @@ export async function POST(req: NextRequest) {
     // De termijn moet van dezelfde klant zijn; anders koppelen we niets.
     let deadline: { id: string; deadline: string } | null = null
     if (deadlineId) {
-      const { data: d } = await admin.from('content_goedkeuring_deadlines').select('id, client_id, deadline').eq('id', deadlineId).maybeSingle()
+      const { data: d, error: dFout } = await admin.from('content_goedkeuring_deadlines').select('id, client_id, deadline').eq('id', deadlineId).maybeSingle()
+      nietTeLezen(dFout)
       if (!d || d.client_id !== clientId) return NextResponse.json({ error: 'Deze goedkeuringstermijn hoort niet bij deze klant.' }, { status: 400 })
       deadline = { id: d.id, deadline: d.deadline }
     }

@@ -4,6 +4,7 @@ import { eisPersoneel, magGevoelig, audit, ruimNieuwOp, BUCKET } from '@/lib/per
 import { isDocumentMap, mapLabel } from '@/lib/personeel/model'
 import { tekst, dagOf, isUuid, veiligeBestandsnaam, MAX_DOCUMENT_BYTES } from '@/lib/personeel/invoer'
 import { padOnder } from '@/lib/veilig-pad'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -38,7 +39,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const map = String(b.map ?? 'overig')
     if (!isDocumentMap(map)) return NextResponse.json({ error: 'Onbekende documentmap.' }, { status: 400 })
     if (!(await magMap(map, g.persoon))) return NextResponse.json({ error: 'Deze map is enkel voor bevoegde admins.' }, { status: 403 })
-    const { data: p } = await g.admin.from('personeel').select('id').eq('id', id).maybeSingle()
+    const { data: p, error: pFout } = await g.admin.from('personeel').select('id').eq('id', id).maybeSingle()
+    nietTeLezen(pFout)
     if (!p) return NextResponse.json({ error: 'Medewerker niet gevonden' }, { status: 404 })
 
     // Eerst nakijken wat er vervangen wordt, dan pas opladen: een geweigerde vraag laat zo geen los bestand achter.
@@ -105,7 +107,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const g = await eisPersoneel('aanpassen'); if (!g.ok) return g.response
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
     if (!isUuid(id) || !isUuid(b.doc)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
-    const { data: oud } = await g.admin.from('personeel_documenten').select('*').eq('id', b.doc).eq('personeel_id', id).maybeSingle()
+    const { data: oud, error: oudFout } = await g.admin.from('personeel_documenten').select('*').eq('id', b.doc).eq('personeel_id', id).maybeSingle()
+    nietTeLezen(oudFout)
     if (!oud) return NextResponse.json({ error: 'Document niet gevonden' }, { status: 404 })
     const patch: Record<string, unknown> = { gewijzigd_door: g.persoon.email, updated_at: new Date().toISOString() }
     if ('naam' in b) patch.naam = tekst(b.naam, 200) ?? oud.naam
@@ -129,7 +132,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const doc = req.nextUrl.searchParams.get('doc')
     if (!isUuid(id) || !isUuid(doc)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const g = await eisPersoneel('verwijderen'); if (!g.ok) return g.response
-    const { data: oud } = await g.admin.from('personeel_documenten').select('*').eq('id', doc).eq('personeel_id', id).maybeSingle()
+    const { data: oud, error: oudFout } = await g.admin.from('personeel_documenten').select('*').eq('id', doc).eq('personeel_id', id).maybeSingle()
+    nietTeLezen(oudFout)
     if (!oud) return NextResponse.json({ error: 'Document niet gevonden' }, { status: 404 })
     if (!(await magMap(String(oud.map), g.persoon))) return NextResponse.json({ error: 'Deze map is enkel voor bevoegde admins.' }, { status: 403 })
     const { error } = await g.admin.from('personeel_documenten').delete().eq('id', doc)

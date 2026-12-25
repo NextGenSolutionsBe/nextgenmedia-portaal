@@ -7,6 +7,7 @@ import { focusRing } from './bouwstenen'
 import type { CpData, Doe, Notitie } from './types'
 import { MAANDEN, maandNaam } from './types'
 import { useEenTegelijk } from '@/lib/een-tegelijk'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 /**
  * Feedback mondeling en Ideeën & concepten (11 dec 2026): per klant een eigen kaart,
@@ -49,11 +50,12 @@ function useFocus(focus: string | null | undefined) {
 function Regel({ n, doe, kanSchrijven, label, weg }: { n: Notitie; doe: Doe; kanSchrijven: boolean; label?: string | null; weg: { tekst: string; icoon: 'vink' | 'vuilbak'; melding: string } }) {
   const [bewerk, setBewerk] = useState(false)
   const [tekst, setTekst] = useState(n.tekst)
+  const begin = useRef(n.tekst)
   const [bezig, setBezig] = useState(false)
   const bewaar = useEenTegelijk(async () => {
     if (!tekst.trim()) return
     setBezig(true)
-    const r = await doe('notitie.wijzig', { id: n.id, tekst }, { melding: 'Aangepast.' })
+    const r = await doe('notitie.wijzig', { id: n.id, ...enkelGewijzigd({ tekst }, { tekst: begin.current }) }, { melding: 'Aangepast.' })
     setBezig(false)
     if (r) setBewerk(false)
   })
@@ -79,7 +81,7 @@ function Regel({ n, doe, kanSchrijven, label, weg }: { n: Notitie; doe: Doe; kan
       </div>
       {kanSchrijven && !bewerk && (
         <div className="flex items-center shrink-0 -mr-1">
-          <button type="button" onClick={() => setBewerk(true)} className={IKOON} aria-label="Aanpassen" title="Aanpassen"><Pencil className="h-4 w-4" /></button>
+          <button type="button" onClick={() => { begin.current = n.tekst; setTekst(n.tekst); setBewerk(true) }} className={IKOON} aria-label="Aanpassen" title="Aanpassen"><Pencil className="h-4 w-4" /></button>
           <button type="button" onClick={() => doe('notitie.verwijder', { id: n.id }, { melding: weg.melding })} className={IKOON} aria-label={weg.tekst} title={weg.tekst}>
             {weg.icoon === 'vink' ? <Check className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
           </button>

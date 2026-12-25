@@ -38,6 +38,8 @@ export type BlogForPublish = {
   meta_description: string | null
   thumbnail_url: string | null
   framer_item_id: string | null
+  /** De blog stond al live: bijwerken verandert haar datum op de website niet. */
+  gepubliceerd_op?: string | null
 }
 
 export type PublishResult = {
@@ -72,7 +74,7 @@ export function buildFieldData(fieldMap: Record<string, string>, blog: BlogForPu
   set('titel', blog.titel)
   set('content', blog.content ?? '')
   set('slug', blog.slug)
-  set('datum', new Date().toISOString())
+  set('datum', blog.gepubliceerd_op ?? new Date().toISOString())
   set('thumbnail', blog.thumbnail_url ?? '')
   return out
 }
@@ -121,7 +123,7 @@ export async function publishBlogToFramer(config: FramerClientConfig, blog: Blog
     if (fm.titel) fd[fm.titel] = { type: 'string', value: blog.titel }
     if (fm.content) fd[fm.content] = { type: 'formattedText', value: blog.content ?? '' }
     if (fm.thumbnail && blog.thumbnail_url) fd[fm.thumbnail] = { type: 'image', value: blog.thumbnail_url }
-    if (fm.datum) fd[fm.datum] = { type: 'date', value: new Date().toISOString() }
+    if (fm.datum) fd[fm.datum] = { type: 'date', value: blog.gepubliceerd_op ?? new Date().toISOString() }
     if (fm.excerpt && blog.meta_description) fd[fm.excerpt] = { type: 'string', value: blog.meta_description }
 
     // Idempotent: bestaand item ALTIJD opzoeken in de collectie zelf (op echte

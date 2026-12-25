@@ -1,6 +1,8 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { rijOfFout } from '@/lib/leesfout'
+import { samenIds } from '@/lib/samen-wijzigen'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -26,20 +28,23 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// PUT { plan_date, categories[] } — override zetten (upsert)
+// PUT { plan_date, categories[], gezien? }: override zetten (upsert). Met `gezien` (de fases die het scherm toonde)
+// blijft een fase die een collega intussen op die dag zette.
 export async function PUT(req: NextRequest) {
   try {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-    const { plan_date, categories } = await req.json()
+    const { plan_date, categories, gezien } = await req.json()
     if (!plan_date) return NextResponse.json({ error: 'plan_date vereist' }, { status: 400 })
-    const cats = Array.isArray(categories) ? categories.filter((c) => typeof c === 'string') : []
+    const lijst = (v: unknown) => (Array.isArray(v) ? v.filter((c): c is string => typeof c === 'string') : [])
     const admin = createAdminSupabaseClient()
+    const nu = Array.isArray(gezien) ? rijOfFout(await admin.from('month_planning_overrides').select('categories').eq('plan_date', plan_date).maybeSingle()) : null
+    const cats = nu ? samenIds(lijst(nu.categories), lijst(gezien), lijst(categories)) : lijst(categories)
     const { error } = await admin
       .from('month_planning_overrides')
       .upsert({ plan_date, categories: cats, updated_by: actor.id, updated_at: new Date().toISOString() }, { onConflict: 'plan_date' })
     if (error) throw new Error(error.message)
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, categories: cats })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

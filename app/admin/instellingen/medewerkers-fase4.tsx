@@ -5,7 +5,7 @@
  * rolsjablonen, onboarding-checklist en vertrek (offboarding). Niets wordt
  * verwijderd; een uitnodiging vertrekt enkel na een uitdrukkelijk vinkje.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Check, Plus, ChevronLeft, ChevronRight, Mail, Pencil } from 'lucide-react'
 import { VISIBLE_ADMIN_MODULES, ADMIN_MODULES } from '@/lib/staff'
@@ -335,10 +335,12 @@ function SjabloonVenster({ s, onSluit, onKlaar }: { s: RolSjabloon | null; onSlu
   const [bezig, setBezig] = useState(false)
   const [fout, setFout] = useState<string | null>(null)
   const sleutelUitNaam = (n: string) => n.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 's_$1').slice(0, 40)
+  const velden = { naam, omschrijving, rol, modules: perms, bedrijven, onboarding: onboarding.split('\n').map((x) => x.trim()).filter(Boolean), startpagina, actief, volgorde: s?.volgorde ?? 99 }
+  const begin = useRef(velden)
   const bewaar = async () => {
     setBezig(true); setFout(null)
     try {
-      await json(await fetch('/api/admin/instellingen/rollen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nieuw: !s, key: s?.key ?? (key || sleutelUitNaam(naam)), naam, omschrijving, rol, modules: perms, bedrijven, onboarding: onboarding.split('\n'), startpagina, actief, volgorde: s?.volgorde ?? 99 }) }))
+      await json(await fetch('/api/admin/instellingen/rollen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nieuw: !s, key: s?.key ?? (key || sleutelUitNaam(naam)), ...velden, gezien: s ? begin.current : undefined }) }))
       toast.success('Sjabloon bewaard.'); onKlaar()
     } catch (e) { setFout(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
