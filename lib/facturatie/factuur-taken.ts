@@ -84,13 +84,16 @@ const regel = (m: TaakMoment): string => {
   return `- ${m.klant}${wat ? ` · ${wat.slice(0, 140)}` : ''} · ${euro2(m.bedrag_excl)} excl. btw`
 }
 
+/** De vaste laatste regel: alles daaronder typte iemand zelf (metEigenTekst). */
+export const SLOT = 'Deze taak volgt Facturen: verzet je de datum daar, dan schuift de factuur mee. Is alles van deze dag gefactureerd, dan vinkt ze zichzelf af.'
+
 export function taakBeschrijving(g: Pick<Groep, 'datum' | 'open' | 'verstuurd'>): string {
   const regels: string[] = []
   regels.push(`Te factureren op ${datumLang(g.datum)}:`)
   regels.push(...g.open.map(regel))
   if (g.verstuurd.length) regels.push('', `Al gefactureerd: ${klantenLijst(g.verstuurd.map((m) => m.klant))}.`)
   regels.push('', `[Openen in Facturen](/admin/invoices?maand=${ymVan(g.datum)})`)
-  regels.push('', 'Deze taak volgt Facturen: verzet je de datum daar, dan schuift de factuur mee. Is alles van deze dag gefactureerd, dan vinkt ze zichzelf af.')
+  regels.push('', SLOT)
   return regels.join('\n')
 }
 
@@ -98,7 +101,8 @@ export function taakBeschrijving(g: Pick<Groep, 'datum' | 'open' | 'verstuurd'>)
 export const afdrukVan = (g: Pick<Groep, 'open' | 'verstuurd'>): string =>
   [...g.open.map((m) => `o:${m.id}:${m.bedrag_excl}:${m.klant}:${m.omschrijving ?? ''}`), ...g.verstuurd.map((m) => `v:${m.id}`)].sort().join('|')
 
-export type Bestaand = { id: string; status: string; afgerond_door: string | null; velden: { facturen?: { open?: string[]; afdruk?: string } } | null }
+/** `tekst` = wat de app het laatst in de beschrijving zette. */
+export type Bestaand = { id: string; status: string; afgerond_door: string | null; velden: { facturen?: { open?: string[]; afdruk?: string; tekst?: string } } | null }
 
 export type Actie =
   | { soort: 'maak' }

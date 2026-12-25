@@ -1,12 +1,14 @@
 import 'server-only'
 import { zoneNaarIso } from '@/lib/meetings/model'
 import { appPersonen, deadlineVan, kiesPersoon, notitieBijAppTaak } from '@/lib/agenda/app-taken-server'
+import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
 import { leesWerking, verantwoordelijkeVanDomein } from '@/lib/werking/instellingen'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
+import { billingDateFor, termijnOfStandaard } from '@/lib/invoices'
 import {
   MODULE_START, afdrukVan, bijwerking, controleerWijziging, dimona, dividend, eindstatus, factuurOpvolging, genereer, isAfgewerkt,
-  isUboBevestiging, isVervallen, leesInstellingen, nieuweRij, spiegelVan, uboNaHeropenen, uboNaIndienen, uboWijziging, isDatum, UBO_WIJZIGINGEN,
-  type FiscaleTaak, type Instellingen, type Onderneming, type Sjabloon, type Status,
+  isUboBevestiging, isVervallen, leesInstellingen, nieuweRij, spiegelSlot, spiegelVan, uboNaHeropenen, uboNaIndienen, uboWijziging, isDatum, plusDagen, UBO_WIJZIGINGEN,
+  type FactuurVoorOpvolging, type FiscaleTaak, type Instellingen, type Onderneming, type Sjabloon, type Status,
 } from '@/lib/fiscaal/model'
 
 /**
@@ -138,15 +140,43 @@ async function standaardWie(admin: Admin): Promise<Record<Onderneming, string | 
   return { eenmanszaak: volledig('Bram'), bv, beide: bv }
 }
 
-/** Verkoopfacturen die vervielen sinds de module bestaat (verstuurd, met een vervaldag). Facturen zelf worden nooit aangeraakt. */
-async function vervallenFacturen(admin: Admin, vandaag: string) {
-  const { data } = await admin.from('invoices').select('id, extern_factuurnummer, due_date, invoice_date, amount_incl, client_id, status')
-    .eq('status', 'verstuurd').gte('due_date', MODULE_START).lte('due_date', vandaag).limit(500)
-  const rijen = (data ?? []) as { id: string; extern_factuurnummer: string | null; due_date: string; invoice_date: string | null; amount_incl: number | null; client_id: string | null }[]
+type Vervallen = Omit<FactuurVoorOpvolging, 'klant'> & { client_id: string | null }
+
+/** Maanden van een reeks die zonder eigen factuur verstuurd zijn: ze vervallen op de factuurdatum plus de betaaltermijn van de reeks. */
+async function vervallenMaanden(admin: Admin, vandaag: string): Promise<Vervallen[]> {
+  const { data } = await admin.from('recurring_invoice_months').select('recurring_id, month, billing_date, amount_incl, extern_factuurnummer')
+    .eq('status', 'verstuurd').is('invoice_id', null).is('verwijderd_op', null).is('betaald_op', null).order('month', { ascending: false }).limit(500)
+  const maanden = (data ?? []) as { recurring_id: string; month: string; billing_date: string | null; amount_incl: number | null; extern_factuurnummer: string | null }[]
+  if (!maanden.length) return []
+  const { data: rd } = await admin.from('recurring_invoices').select('id, client_id, payment_term_days, invoice_day, amount_incl').in('id', [...new Set(maanden.map((m) => m.recurring_id))])
+  const reeksen = new Map(((rd ?? []) as { id: string; client_id: string | null; payment_term_days: number | null; invoice_day: string | null; amount_incl: number | null }[]).map((r) => [r.id, r]))
+  return maanden.flatMap((m): Vervallen[] => {
+    const r = reeksen.get(m.recurring_id)
+    if (!r) return []
+    const factuurdatum = (m.billing_date ?? billingDateFor(m.month, r.invoice_day)).slice(0, 10)
+    const vervaldag = plusDagen(factuurdatum, termijnOfStandaard(r.payment_term_days))
+    if (vervaldag < MODULE_START || vervaldag > vandaag) return []
+    const bedrag = m.amount_incl ?? r.amount_incl
+    return [{ id: `reeks:${r.id}:${m.month}`, reeks: true, nummer: m.extern_factuurnummer, client_id: r.client_id, vervaldag, factuurdatum, bedrag_incl: bedrag == null ? null : Number(bedrag) }]
+  })
+}
+
+/** Verkoopfacturen die vervielen sinds de module bestaat (verstuurd, met een vervaldag), ook de maanden van een reeks. Facturen zelf worden nooit aangeraakt. */
+async function vervallenFacturen(admin: Admin, vandaag: string): Promise<FactuurVoorOpvolging[]> {
+  const [{ data }, maanden] = await Promise.all([
+    admin.from('invoices').select('id, extern_factuurnummer, due_date, invoice_date, amount_incl, client_id, status')
+      .eq('status', 'verstuurd').gte('due_date', MODULE_START).lte('due_date', vandaag).limit(500),
+    vervallenMaanden(admin, vandaag),
+  ])
+  const facturen = (data ?? []) as { id: string; extern_factuurnummer: string | null; due_date: string; invoice_date: string | null; amount_incl: number | null; client_id: string | null }[]
+  const rijen: Vervallen[] = [
+    ...facturen.map((r) => ({ id: r.id, nummer: r.extern_factuurnummer, client_id: r.client_id, vervaldag: r.due_date.slice(0, 10), factuurdatum: r.invoice_date?.slice(0, 10) ?? null, bedrag_incl: r.amount_incl == null ? null : Number(r.amount_incl) })),
+    ...maanden,
+  ]
   const ids = [...new Set(rijen.map((r) => r.client_id).filter((x): x is string => !!x))]
   const { data: kl } = ids.length ? await admin.from('clients').select('id, company_name').in('id', ids) : { data: [] }
   const naam = new Map(((kl ?? []) as { id: string; company_name: string }[]).map((c) => [c.id, c.company_name]))
-  return rijen.map((r) => ({ id: r.id, nummer: r.extern_factuurnummer, klant: r.client_id ? naam.get(r.client_id) ?? null : null, vervaldag: r.due_date.slice(0, 10), factuurdatum: r.invoice_date?.slice(0, 10) ?? null, bedrag_incl: r.amount_incl == null ? null : Number(r.amount_incl) }))
+  return rijen.map(({ client_id, ...f }) => ({ ...f, klant: client_id ? naam.get(client_id) ?? null : null }))
 }
 
 export type SyncResultaat = { nieuw: number; bijgewerkt: number; vervallen: number; agenda: number; fouten: string[] }
@@ -275,16 +305,19 @@ export async function zetAgenda(admin: Admin, taken: FiscaleTaak[]): Promise<num
 
 async function werkSpiegelBij(admin: Admin, t: FiscaleTaak, persoonVan: (n: string | null) => string | null, plek: AgendaPlek) {
   const sp = spiegelVoor(t)
-  let oud: { klaar?: boolean; wie?: string | null } = {}
+  let oud: { klaar?: boolean; wie?: string | null; beschrijving?: string } = {}
   try { oud = t.agenda_afdruk ? JSON.parse(t.agenda_afdruk) : {} } catch { /* oude afdruk */ }
-  const { data: item, error: le } = await admin.from('ag_items').select('id, status, verwijderd_op').eq('id', t.ag_item_id).maybeSingle()
+  const { data: item, error: le } = await admin.from('ag_items').select('id, status, verwijderd_op, beschrijving').eq('id', t.ag_item_id).maybeSingle()
   if (le) throw new Error(le.message)
   if (!item || (item as { verwijderd_op: string | null }).verwijderd_op) {
     // Iemand gooide de taak in de agenda weg: niets terugzetten, enkel de afdruk bewaren.
     await admin.from('fiscale_taken').update({ agenda_afdruk: afdrukVan(sp) }).eq('id', t.id)
     return
   }
-  const patch: ItemPatch = { titel: sp.titel, beschrijving: sp.beschrijving, beschrijving_json: null, lijst_id: plek.lijsten[t.onderneming], ...datumVelden(sp), in_app_gewijzigd_op: nu(), updated_at: nu() }
+  const patch: ItemPatch = {
+    titel: sp.titel, ...nieuweBeschrijving(sp.beschrijving, (item as { beschrijving: string | null }).beschrijving, spiegelSlot(t.id), oud.beschrijving),
+    lijst_id: plek.lijsten[t.onderneming], ...datumVelden(sp), in_app_gewijzigd_op: nu(), updated_at: nu(),
+  }
   if (sp.klaar !== !!oud.klaar) {
     const klaar = (item as { status: string }).status === 'klaar'
     if (sp.klaar && !klaar) Object.assign(patch, { status: 'klaar', afgerond_op: nu(), afgerond_door: DOOR })
