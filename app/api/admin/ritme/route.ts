@@ -3,6 +3,7 @@ import { capaciteitV3 } from '@/lib/werk/capaciteit-v3-server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesPersoon, leesInstellingen } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { wieBenIk } from '@/lib/team/medewerkers-server'
 import { kwartaalVan } from '@/lib/ritme/model'
 import {
   RitmeFout, scorecard, bewaarScorecard, werkvoorraadPerBedrijf, overleg, overlegActie, doelen, doelActie, beslissingen, beslissingActie, beloftes, zetVastMoment, type Ik,
@@ -18,20 +19,23 @@ export const maxDuration = 30
  *  GET ?deel=scorecard|werkvoorraad|overleg(&week=)|doelen(&kwartaal=)|beslissingen|beloftes
  *  POST { actie } (scorecard.instellingen, overleg.*, doel.*, beslissing.*)
  */
-async function zaakvoerder(): Promise<Ik | null> {
+async function zaakvoerder(metNaam = true): Promise<Ik | null> {
   const p = await leesPersoon()
-  return p?.isAdmin ? { userId: p.userId, email: p.email, naam: p.naam, isAdmin: true } : null
+  if (!p?.isAdmin) return null
+  // Een zaakvoerder heeft geen naam in staff_members: ze komt uit de agenda. Zonder naam kan niemand een kleine beslissing nemen.
+  const naam = metNaam ? (await wieBenIk(createAdminSupabaseClient(), p)).naam : p.naam
+  return { userId: p.userId, email: p.email, naam, isAdmin: true }
 }
 const fout = (e: unknown) => e instanceof RitmeFout ? NextResponse.json({ error: e.message }, { status: e.status }) : NextResponse.json({ error: safeMessage(e) }, { status: 400 })
 const vandaag = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
 
 export async function GET(req: NextRequest) {
   try {
-    const ik = await zaakvoerder()
-    if (!ik) return NextResponse.json({ error: 'Enkel voor de zaakvoerders' }, { status: 403 })
-    const admin = createAdminSupabaseClient()
     const sp = req.nextUrl.searchParams
     const deel = sp.get('deel')
+    const ik = await zaakvoerder(deel === 'beslissingen')
+    if (!ik) return NextResponse.json({ error: 'Enkel voor de zaakvoerders' }, { status: 403 })
+    const admin = createAdminSupabaseClient()
     if (deel === 'mensen') {
       // De vennoten uit Instellingen → Werking (domeinen), nooit uit de code.
       const inst = await leesInstellingen()

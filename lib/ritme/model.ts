@@ -168,6 +168,19 @@ export function leesNotities(v: unknown): Partial<Record<AgendaKey, string>> {
   return Object.fromEntries(OVERLEG_AGENDA.flatMap((a) => (typeof r[a.key] === 'string' && (r[a.key] as string).trim() ? [[a.key, (r[a.key] as string).slice(0, 10000)]] : [])))
 }
 
+type Notities = Partial<Record<AgendaKey, string>>
+
+/** Notities die wijzigden over de bewaarde heen, per punt: wat er niet bij zit blijft staan, leeg = weg. */
+export const notitiesSamen = (bewaard: Notities, wijziging: unknown): Notities =>
+  leesNotities({ ...bewaard, ...(wijziging && typeof wijziging === 'object' ? wijziging : {}) })
+
+/** Welke punten verschillen van wat er bewaard staat? Enkel die gaan naar de server, zodat een ouder scherm niets van een collega terugzet. */
+export const notitiesVerschil = (lokaal: Notities, bewaard: Notities): Notities =>
+  Object.fromEntries(OVERLEG_AGENDA.flatMap((a) => {
+    const nu = lokaal[a.key]?.trim() ? lokaal[a.key]! : ''
+    return nu === (bewaard[a.key] ?? '') ? [] : [[a.key, nu]]
+  }))
+
 // ── 92. Kwartaaldoelen ──────────────────────────────────────────────────────
 
 export const DOEL_STATUS = [

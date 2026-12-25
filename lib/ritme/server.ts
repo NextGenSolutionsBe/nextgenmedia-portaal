@@ -1,6 +1,7 @@
 import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { logAudit } from '@/lib/audit'
+import { alleRijen } from '@/lib/alle-rijen'
 import { leesInstellingen, bewaarInstelling } from '@/lib/instellingen/laden'
 import { vergeetInstellingenCache } from '@/lib/instellingen/edge'
 import { leesVennoten, VENNOTEN_SLEUTEL } from '@/lib/vesting-akkoord'
@@ -9,7 +10,7 @@ import { nieuweCijfers, leesWerkingUit, type NieuweCijfers } from './doelen-serv
 import { isDomein, eigenaarVanDomein, isEigenaar, domeinLabel, eindUur } from '@/lib/werking/instellingen'
 import { klantcallScorecard } from '@/lib/klantcall-server'
 import {
-  CIJFERS, EIGENAAR_DOMEIN, leesScorecard, weken, perWeek, maandagVan, leesActies, leesNotities, controleerActie, controleerDoel, isStem, uitslag, werkvoorraad, beslisWijze, startStatus, grootteVan, statusLabel,
+  CIJFERS, EIGENAAR_DOMEIN, leesScorecard, weken, perWeek, maandagVan, leesActies, leesNotities, notitiesSamen, controleerActie, controleerDoel, isStem, uitslag, werkvoorraad, beslisWijze, startStatus, grootteVan, statusLabel,
   type CijferKey, type ScorecardInstellingen, type Week, type Actiepunt, type Belofte, type Stem,
 } from './model'
 
@@ -54,7 +55,7 @@ export async function scorecard(admin: Admin): Promise<{ weken: Week[]; rijen: S
     veilig<{ signed_at: string }>(admin.from('contracts').select('signed_at').gte('signed_at', vanTs).limit(5000)),
     veilig<{ gewonnen_op: string }>(admin.from('ngs_deals').select('gewonnen_op').eq('fase', 'won').is('verwijderd_op', null).gte('gewonnen_op', van).limit(5000)),
     veilig<{ starts_at: string }>(admin.from('klant_meetings').select('starts_at').is('geannuleerd_op', null).neq('status', 'geannuleerd').gte('starts_at', vanTs).lte('starts_at', `${w[w.length - 1].tot}T23:59:59Z`).limit(5000)),
-    veilig<{ created_at: string }>(admin.from('abm_notities').select('created_at').not('uitkomst', 'is', null).gte('created_at', vanTs).limit(5000)),
+    alleRijen<{ created_at: string }>((a, b) => admin.from('abm_notities').select('id, created_at').not('uitkomst', 'is', null).gte('created_at', vanTs).order('id').range(a, b)).catch(() => []),
     veilig<{ gepubliceerd_op: string }>(admin.from('oplevering_versies').select('gepubliceerd_op').gte('gepubliceerd_op', vanTs).limit(5000)),
     veilig<{ created_at: string }>(admin.from('klant_aanvragen').select('created_at').gte('created_at', vanTs).limit(5000)),
     klantcallScorecard(admin, w).catch(() => [] as { naam: string; waarden: (number | null)[] }[]),
@@ -158,34 +159,56 @@ export async function overleg(admin: Admin, week: string): Promise<{ overleg: Ov
   return { overleg: o, vorige: vo, weken: lijst.map((x) => x.week), metTaak: taken.map((t) => t.opvolg_ref.slice(8)) }
 }
 
-async function bewaarOverlegRij(admin: Admin, o: Overleg, ik: Ik): Promise<Overleg> {
-  const rij = { week: o.week, notities: o.notities, acties: o.acties, aanwezig: o.aanwezig, afgesloten_op: o.afgesloten_op, bijgewerkt_door: ik.naam ?? ik.email, updated_at: nu() }
-  const { data, error } = await admin.from('ritme_weekoverleg').upsert(rij, { onConflict: 'week' }).select('*').single()
-  if (error) throw new Error(error.message)
-  return naarOverleg(data, o.week)
+type OverlegWijziging = Partial<Pick<Overleg, 'notities' | 'acties' | 'aanwezig' | 'afgesloten_op'>>
+
+/**
+ * Lezen, aanpassen en bewaren. Jullie zitten er met drie tegelijk in: enkel wat deze
+ * actie raakt wordt geschreven, en enkel als niemand er tussen kwam. Anders opnieuw lezen.
+ */
+async function wijzigOverleg(admin: Admin, week: string, ik: Ik, pas: (o: Overleg) => OverlegWijziging): Promise<Overleg> {
+  for (let poging = 0; poging < 5; poging++) {
+    const { data: rij, error: leesFout } = await admin.from('ritme_weekoverleg').select('*').eq('week', week).maybeSingle()
+    if (leesFout) {
+      if (/ritme_weekoverleg/.test(leesFout.message ?? '')) throw new RitmeFout('Het weekoverleg is nog niet klaar in de databank (migratie).', 503)
+      throw new Error(leesFout.message)
+    }
+    const o = naarOverleg(rij, week)
+    const nieuw = { ...pas(o), bijgewerkt_door: ik.naam ?? ik.email, updated_at: nu() }
+    const { data, error } = rij
+      ? await admin.from('ritme_weekoverleg').update(nieuw).eq('week', week).eq('updated_at', rij.updated_at).select('*').maybeSingle()
+      : await admin.from('ritme_weekoverleg').insert({ week, ...nieuw }).select('*').single()
+    if (error && !(!rij && /duplicate|unique/i.test(error.message ?? ''))) throw new Error(error.message)
+    if (data) return naarOverleg(data, week)
+  }
+  throw new RitmeFout('Iemand anders bewaarde net ook iets. Probeer opnieuw.', 409)
 }
 
 export async function overlegActie(admin: Admin, b: Record<string, unknown>, ik: Ik): Promise<Overleg> {
   const week = maandagVan(String(b.week ?? vandaagBrussel()))
-  const { overleg: o } = await overleg(admin, week)
   if (b.actie === 'overleg.bewaar') {
-    if (b.notities !== undefined) o.notities = leesNotities(b.notities)
-    if (Array.isArray(b.aanwezig)) o.aanwezig = (b.aanwezig as unknown[]).filter((x): x is string => typeof x === 'string').map((x) => x.slice(0, 40)).slice(0, 10)
-    if (b.afsluiten === true) o.afgesloten_op = nu()
-    if (b.afsluiten === false) o.afgesloten_op = null
-  } else if (b.actie === 'overleg.actie') {
+    return wijzigOverleg(admin, week, ik, (o) => ({
+      ...(b.notities !== undefined ? { notities: notitiesSamen(o.notities, b.notities) } : {}),
+      ...(Array.isArray(b.aanwezig) ? { aanwezig: (b.aanwezig as unknown[]).filter((x): x is string => typeof x === 'string').map((x) => x.slice(0, 40)).slice(0, 10) } : {}),
+      ...(b.afsluiten === true ? { afgesloten_op: nu() } : b.afsluiten === false ? { afgesloten_op: null } : {}),
+    }))
+  }
+  if (b.actie === 'overleg.actie') {
     const c = controleerActie(b)
     if (!c.ok) throw new RitmeFout(c.fout)
-    o.acties = [...o.acties, { id: randomUUID(), ...c.actie, taak_id: null }]
-  } else if (b.actie === 'overleg.actie_wijzig') {
+    const punt = { id: randomUUID(), ...c.actie, taak_id: null }
+    return wijzigOverleg(admin, week, ik, (o) => ({ acties: [...o.acties, punt] }))
+  }
+  if (b.actie === 'overleg.actie_wijzig') {
     const id = String(b.id ?? '')
-    const a = o.acties.find((x) => x.id === id)
-    if (!a) throw new RitmeFout('Dat actiepunt bestaat niet meer.', 404)
-    if (typeof b.klaar === 'boolean') a.klaar = b.klaar
-    if (typeof b.taak_id === 'string' && UUID.test(b.taak_id)) a.taak_id = b.taak_id
-    if (b.weg === true) o.acties = o.acties.filter((x) => x.id !== id)
-  } else throw new RitmeFout('Onbekende actie')
-  return bewaarOverlegRij(admin, o, ik)
+    return wijzigOverleg(admin, week, ik, (o) => {
+      const a = o.acties.find((x) => x.id === id)
+      if (!a) throw new RitmeFout('Dat actiepunt bestaat niet meer.', 404)
+      if (typeof b.klaar === 'boolean') a.klaar = b.klaar
+      if (typeof b.taak_id === 'string' && UUID.test(b.taak_id)) a.taak_id = b.taak_id
+      return { acties: b.weg === true ? o.acties.filter((x) => x.id !== id) : o.acties }
+    })
+  }
+  throw new RitmeFout('Onbekende actie')
 }
 
 // ── 92. Kwartaaldoelen ──────────────────────────────────────────────────────
