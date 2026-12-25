@@ -216,6 +216,8 @@ export type PotentieelContract = {
   waardeIsVoorstel: boolean
   /** De facturen als het vandaag getekend wordt (uit de contractgegevens); leeg = nog niet te verdelen. */
   facturen: PotentieelFactuur[]
+  /** Er vertrok al een factuur van dit contract: na het tekenen plant de app dan niets meer bij. */
+  deelGefactureerd: boolean
 }
 
 /** Een verstuurd contract telt als potentieel zolang het niet getekend, geannuleerd of verlopen is. */

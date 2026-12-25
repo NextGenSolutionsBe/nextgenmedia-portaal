@@ -5,7 +5,7 @@ import {
   revenueForMonth, costForMonth, currentMRR, currentRecurringCost, remainingRecurringRevenue,
   type RevenueEntry, type CostEntry, type FiscalSettings,
 } from '@/lib/finance'
-import { billingDateFor, normalizeInvoiceStatus, recurringActiveInMonth, shiftYM, type RecurringInvoice } from '@/lib/invoices'
+import { normalizeInvoiceStatus, recurringActiveInMonth, reeksMaandenVanJaar, type RecurringInvoice } from '@/lib/invoices'
 import { kantoorPerMaand } from '@/lib/kantoor/finance'
 import { directeKostenPerJaar } from '@/lib/facturen/kosten-data'
 import { alleRijen } from '@/lib/alle-rijen'
@@ -120,16 +120,10 @@ export function computeCore(
     if (mi >= 0 && mi < 12) factuurKostPerMonth[mi] += r.bedrag
   }
   const factuurKostFY = factuurKostPerMonth.reduce((s, v) => s + v, 0)
-  // Een maand van een reeks telt in de maand van haar factuurdatum, zoals in Facturen: januari die op 31 december
-  // gefactureerd wordt, is omzet van december.
-  const venster = Array.from({ length: 14 }, (_, k) => shiftYM(`${year}-01`, k - 1))
-  const metRij = new Map<string, string[]>()
-  for (const s of maandBedrag.keys()) { const [id, m] = s.split('|'); metRij.set(id, [...(metRij.get(id) ?? []), m]) }
-  const reeksIn = new Map<string, { r: RecurringInvoice; rm: string }[]>()
-  for (const r of recurring) for (const rm of new Set([...venster, ...(metRij.get(r.id) ?? [])])) {
-    const key = (maandBedrag.get(`${r.id}|${rm}`)?.billing_date ?? billingDateFor(rm, r.invoice_day)).slice(0, 7)
-    if (key.startsWith(`${year}-`)) reeksIn.set(key, [...(reeksIn.get(key) ?? []), { r, rm }])
-  }
+  // Een maand van een reeks telt in de maand van haar factuurdatum: januari die op 31 december gefactureerd wordt, is omzet van december.
+  const bewaard = [...maandBedrag].map(([s, b]) => ({ recurring_id: s.split('|')[0], month: s.split('|')[1], billing_date: b.billing_date }))
+  const reeksIn = new Map<string, { r: RecurringInvoice; maand: string }[]>()
+  for (const x of reeksMaandenVanJaar(recurring, bewaard, year)) reeksIn.set(x.telt, [...(reeksIn.get(x.telt) ?? []), x])
   // Omzet komt uit FACTUREN — losse facturen ÉN terugkerende facturen.
   // Geannuleerde tellen niet mee; bedragen excl. btw (= omzet).
   const omzetRegels: OmzetRegel[] = []
@@ -151,7 +145,7 @@ export function computeCore(
       add(Number(i.amount_excl ?? 0), i.status, btwVan(Number(i.amount_excl ?? 0), i.amount_incl, i.vat_pct),
         i.id ? { bron: 'invoice', id: i.id, client_id: i.client_id, omschrijving: i.description ?? '', nummer: i.extern_factuurnummer ?? null } : undefined)
     }
-    for (const { r, rm } of reeksIn.get(key) ?? []) {
+    for (const { r, maand: rm } of reeksIn.get(key) ?? []) {
       const st = recurringStatus.get(`${r.id}|${rm}`) ?? 'te_versturen'
       // Wat al gefactureerd is, blijft omzet, ook als de reeks later korter of later begint.
       if (!recurringActiveInMonth(r, rm) && normalizeInvoiceStatus(st) !== 'verstuurd') continue

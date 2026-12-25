@@ -7,8 +7,9 @@ import { doelStaaf, telStanden } from '../lib/financieel/planning/staaf'
 const m = (gef: number, nog: number, kosten: number, loon = 0) => ({ omzetGefactureerd: gef, omzetTeFactureren: nog, kosten, loonkost: loon, winst: gef + nog - kosten - loon })
 /** De stukken samen zijn altijd precies wat binnenkomt, en met wat ontbreekt precies wat nodig is. */
 const klopt = (s: ReturnType<typeof doelStaaf>) => {
-  assert.equal(s.dekt.zeker + s.dekt.verwacht + s.winst.zeker + s.winst.verwacht, s.binnen)
-  if (s.binnen <= s.nodig) assert.equal(s.binnen + s.tekort + s.totDoel, s.nodig)
+  const getekend = Math.max(0, s.binnen)
+  assert.equal(s.dekt.zeker + s.dekt.verwacht + s.winst.zeker + s.winst.verwacht, getekend)
+  if (getekend <= s.nodig) assert.equal(getekend + s.tekort + s.totDoel, s.nodig)
   else assert.equal(s.tekort + s.totDoel, 0)
 }
 
@@ -33,7 +34,8 @@ test('het doel gehaald, ook met meer dan nodig', () => {
 test('een maand zonder iets, en een creditnota, breken niets', () => {
   const leeg = doelStaaf(m(0, 0, 0), 30000); klopt(leeg); assert.equal(leeg.stand, 'gedekt')
   const min = doelStaaf(m(-500, 0, 100), 30000); klopt(min)
-  assert.deepEqual([min.binnen, min.over, min.stand, min.tekort], [0, -600, 'tekort', 100])
+  // Getekend als 0, maar de cijfers erbij zijn de echte.
+  assert.deepEqual([min.binnen, min.over, min.stand, min.tekort], [-500, -600, 'tekort', 100])
 })
 test('hoeveel maanden het doel halen', () => {
   assert.deepEqual(telStanden([m(50000, 0, 1000), m(0, 0, 10), m(20, 0, 10)].map((x) => doelStaaf(x, 30000))), { doel: 1, gedekt: 1, tekort: 1 })

@@ -63,6 +63,24 @@ test('wat al gefactureerd is, blijft tellen als de reeks later korter werd', asy
   assert.deepEqual((await directeKostenPerJaar(db as never, 2026)).omzetPerMaand.slice(9), [500, 500, 0])
 })
 
+test('een maand van een reeks telt met haar kost in de maand van haar factuurdatum, in precies één jaar', async () => {
+  // Januari wordt op 31 december gefactureerd; maart staat met de hand op 30 april, juni op 1 juli van het jaar erna.
+  const db = wereld({
+    recurring_invoices: [reeks({ start_month: '2027-01', end_month: '2027-12', invoice_day: 'prev_last' })],
+    recurring_invoice_months: [maand('2027-03', { billing_date: '2027-04-30' }), maand('2027-06', { billing_date: '2028-07-01' })],
+    invoices: [], invoice_costs: [kost('k1', 400, { recurring_id: REEKS, maand: '2027-01' }), kost('k2', 30, { recurring_id: REEKS, maand: '2027-03' })],
+  })
+  const [j26, j27, j28] = await Promise.all([2026, 2027, 2028].map((y) => directeKostenPerJaar(db as never, y)))
+  assert.deepEqual([j26.omzetPerMaand[11], j26.perMaand[11], j26.totaal], [500, 400, 400])
+  // April telt mei (vooraf) en de verzette maart; mei telt niets meer (juni verhuisde naar 2028); december 2027 is de maand van januari 2028: geen.
+  assert.deepEqual(j27.omzetPerMaand, [500, 0, 500, 1000, 0, 500, 500, 500, 500, 500, 500, 0])
+  assert.deepEqual([j27.perMaand[3], j27.totaal], [30, 30])
+  assert.deepEqual([j28.omzetPerMaand[6], j28.aantalFacturen], [500, 1])
+  assert.equal([j26, j27, j28].reduce((t, j) => t + j.aantalFacturen, 0), 12)
+  const { regels } = await laadKosten(db as never, '2026-12-01', '2027-12-31')
+  assert.deepEqual(regels.map((r) => [r.datum, r.bedrag_excl]).sort(), [['2026-12-01', 400], ['2027-04-01', 30]])
+})
+
 /** Eigen artikelen voor november: de maand wordt een eigen factuur. */
 const maakEigen = (db: Db) => roep(db, '', 'POST', { body: {
   action: 'aanmaken', client_id: KLANT, invoice_date: '2026-11-30', payment_term_days: 30, description: 'Beheer november',

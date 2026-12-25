@@ -307,6 +307,7 @@ async function laadPotentieel(vandaag: string): Promise<PotentieelContract[]> {
         waarde: rest, waardeIsVoorstel: eigen === null && voorstel !== null,
         // Is er al een deel gefactureerd, dan klopt het berekende plan niet meer: dan enkel wat er nog rest.
         facturen: open.length || gefactureerd > 0 ? open : plan.facturen.map((f) => ({ datum: f.datum, titel: f.titel, bedrag: f.bedrag })),
+        deelGefactureerd: gefactureerd > 0,
       }
     })
     .sort((a, b) => (b.verstuurd ?? '').localeCompare(a.verstuurd ?? ''))

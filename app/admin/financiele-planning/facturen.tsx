@@ -236,7 +236,9 @@ function Potentieel({ c, lijst, totaal }: { c: Ctx; lijst: PotentieelContract[];
                     ))}
                   </div>
                 ) : (
-                  <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-gray-500">Nog geen facturen te plannen<Info><p>In het contract staan geen frequentie of looptijd. Na het tekenen leest de app het contract en plant ze de facturen.</p></Info></div>
+                  <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-gray-500">{p.deelGefactureerd
+                    ? <>Al een deel gefactureerd<Info><p>Er vertrok al een factuur, dus na het tekenen zet de app de rest niet vanzelf klaar. Dat doe je bij het contract, met Facturen genereren.</p></Info></>
+                    : <>Nog geen facturen te plannen<Info><p>In het contract staan geen frequentie of looptijd. Na het tekenen leest de app het contract en plant ze de facturen.</p></Info></>}</div>
                 )}
               </div>
             )

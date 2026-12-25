@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Check, Minus, TriangleAlert } from 'lucide-react'
 import type { JaarPlan, PlanMaand } from '@/lib/financieel/planning/model'
 import { doelStaaf, telStanden, type DoelStaaf, type MaandStand } from '@/lib/financieel/planning/staaf'
-import { Legende, MAANDEN, e0, eKort, maandLabel } from './gedeeld'
+import { Legende, MAANDEN, e0, eAs, eKort, maandLabel, stap } from './gedeeld'
 
 /**
  * Het doel per maand als grafiek (25 dec 2026): elk vak is wat een maand nodig heeft, de kosten plus de winst die we
@@ -29,12 +29,6 @@ function vakken(s: DoelStaaf): Vak[] {
 }
 const over = (s: DoelStaaf) => `${s.over < 0 ? '−' : '+'} ${eKort(Math.abs(s.over))}`
 const kleurOver = (s: DoelStaaf) => (s.over < 0 ? 'text-red-600' : 'text-green-700')
-
-/** Een mooi rond getal voor de stappen op de as. */
-function stap(bereik: number) {
-  const ruw = bereik / 4, macht = 10 ** Math.floor(Math.log10(ruw)), f = ruw / macht
-  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * macht
-}
 
 export function DoelGrafiek({ plan, kiesMaand, lopend }: { plan: JaarPlan; kiesMaand: (m: string) => void; lopend: string | null }) {
   const [actief, setActief] = useState<number | null>(null)
@@ -62,7 +56,7 @@ export function DoelGrafiek({ plan, kiesMaand, lopend }: { plan: JaarPlan; kiesM
       <div className="hidden [@container(min-width:760px)]:block" onMouseLeave={() => setActief(null)}>
         <div className="flex">
           <div className="relative w-16 shrink-0 h-64" aria-hidden>
-            {lijnen.map((v) => <span key={v} className="absolute right-2.5 translate-y-1/2 whitespace-nowrap font-mono text-[10px] text-gray-400 tabular-nums" style={{ bottom: `${y(v)}%` }}>{eKort(v)}</span>)}
+            {lijnen.map((v) => <span key={v} className="absolute right-2.5 translate-y-1/2 whitespace-nowrap font-mono text-[10px] text-gray-400 tabular-nums" style={{ bottom: `${y(v)}%` }}>{eAs(v)}</span>)}
           </div>
           <div className="relative flex-1 min-w-0 h-64">
             {lijnen.map((v) => <div key={v} aria-hidden className={`absolute inset-x-0 border-t ${v === 0 ? 'border-gray-300' : 'border-gray-100'}`} style={{ bottom: `${y(v)}%` }} />)}
@@ -75,7 +69,7 @@ export function DoelGrafiek({ plan, kiesMaand, lopend }: { plan: JaarPlan; kiesM
                     {/* Wat deze maand nodig heeft: de kosten plus de winst die we willen overhouden. */}
                     {s.nodig > 0 && <span className="absolute inset-x-0 bottom-0 rounded-md border border-dashed border-gray-400 bg-gray-50" style={{ height: `${y(s.nodig)}%` }} />}
                     {vakken(s).map((v) => <span key={v.klasse} className={`absolute inset-x-[3px] ${v.klasse}`} style={{ bottom: `${y(v.van)}%`, height: `${y(v.tot - v.van)}%`, ...BLOK }} />)}
-                    {s.tekort > 0 && <span className="absolute inset-x-[3px] rounded-sm bg-red-50 text-red-400" style={{ bottom: `${y(s.binnen)}%`, height: `${y(s.tekort)}%`, ...STREEP }} />}
+                    {s.tekort > 0 && <span className="absolute inset-x-[3px] rounded-sm bg-red-50 text-red-400" style={{ bottom: `${y(s.kosten - s.tekort)}%`, height: `${y(s.tekort)}%`, ...STREEP }} />}
                     {s.kosten > 0 && <span className="absolute -inset-x-1 border-t-2 border-gray-900" style={{ bottom: `${y(s.kosten)}%` }} />}
                   </span>
                   <span aria-hidden className={`absolute inset-x-0 text-center font-mono text-[11px] font-semibold tabular-nums leading-none whitespace-nowrap ${kleurOver(s)}`} style={{ bottom: `calc(${y(Math.max(s.nodig, s.binnen))}% + 6px)` }}>{over(s)}</span>
@@ -105,7 +99,7 @@ export function DoelGrafiek({ plan, kiesMaand, lopend }: { plan: JaarPlan; kiesM
               <span aria-hidden className="relative block h-4 mt-1" style={{ ['--richting' as string]: 'to right' }}>
                 {s.nodig > 0 && <span className="absolute inset-y-0 left-0 rounded border border-dashed border-gray-400 bg-gray-50" style={{ width: `${y(s.nodig)}%` }} />}
                 {vakken(s).map((v) => <span key={v.klasse} className={`absolute inset-y-[3px] ${v.klasse}`} style={{ left: `${y(v.van)}%`, width: `${y(v.tot - v.van)}%`, ...BLOK }} />)}
-                {s.tekort > 0 && <span className="absolute inset-y-[3px] bg-red-50 text-red-400" style={{ left: `${y(s.binnen)}%`, width: `${y(s.tekort)}%`, ...STREEP }} />}
+                {s.tekort > 0 && <span className="absolute inset-y-[3px] bg-red-50 text-red-400" style={{ left: `${y(s.kosten - s.tekort)}%`, width: `${y(s.tekort)}%`, ...STREEP }} />}
                 {s.kosten > 0 && <span className="absolute -inset-y-0.5 border-l-2 border-gray-900" style={{ left: `${y(s.kosten)}%` }} />}
               </span>
             </button>
@@ -142,7 +136,7 @@ function Uitleg({ m, s, plek }: { m: PlanMaand; s: DoelStaaf; plek: string }) {
       {m.omzetTeFactureren > 0 && regel('Nog te factureren', e0(m.omzetTeFactureren))}
       {regel('Kosten', `− ${e0(s.kosten)}`)}
       <span className={`flex justify-between gap-3 border-t border-gray-100 mt-1 pt-1 font-semibold ${kleurOver(s)}`}><span>{s.over < 0 ? 'Tekort' : 'Winst'}</span><span className="tabular-nums">{e0(Math.abs(s.over))}</span></span>
-      {s.stand !== 'doel' && s.totDoel > 0 && regel('Nog tot het doel', e0(s.tekort + s.totDoel))}
+      {s.stand !== 'doel' && s.totDoel > 0 && regel('Nog tot het doel', e0(s.nodig - s.binnen))}
     </span>
   )
 }

@@ -12,6 +12,16 @@ export const eKort = (x: number) => {
   const s = a >= 1000 ? `€ ${(a / 1000).toLocaleString('nl-BE', { maximumFractionDigits: a >= 10_000 ? 0 : 1 })}k` : `€ ${Math.round(a)}`
   return x < 0 ? `− ${s}` : s
 }
+/** Op de as nooit afronden: € 12,5k en niet € 13k. */
+export const eAs = (x: number) => (Math.abs(x) >= 10_000 && x % 1000 ? `${x < 0 ? '− ' : ''}€ ${(Math.abs(x) / 1000).toLocaleString('nl-BE', { maximumFractionDigits: 2 })}k` : eKort(x))
+/** Een mooi rond getal voor de stappen op de as. */
+export function stap(bereik: number) {
+  if (!(bereik > 0)) return 1
+  const ruw = bereik / 4
+  const macht = 10 ** Math.floor(Math.log10(ruw))
+  const f = ruw / macht
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * macht
+}
 export const MAANDEN = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec']
 export const MAANDEN_LANG = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december']
 export const maandLabel = (m: string) => `${MAANDEN_LANG[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`

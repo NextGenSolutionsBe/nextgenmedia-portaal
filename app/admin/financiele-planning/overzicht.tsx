@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import type { JaarPlan, PlanMaand } from '@/lib/financieel/planning/model'
-import { Info, Legende, MAANDEN, Schakelaar, Spark, Tegel, Kaart, e0, eKort, maandLabel, maandKort, datumKort, pct } from './gedeeld'
+import { Info, Legende, MAANDEN, Schakelaar, Spark, Tegel, Kaart, e0, eAs, eKort, maandLabel, maandKort, datumKort, pct, stap } from './gedeeld'
 import { OpbouwPaneel, type Ctx, type Soort } from './opbouw'
 import { DubbelLoon } from './kosten'
 import { DoelGrafiek } from './doel-grafiek'
@@ -36,7 +36,7 @@ function JaarOverzicht({ c }: { c: Ctx }) {
   return (
     <div className="space-y-5">
       <DubbelLoon c={c} />
-      <DoelMeter plan={plan} kiesMaand={c.kiesMaand} openNa={() => { setStand('nu'); setOpen((x) => (x === 'na' && isNu ? null : 'na')) }} naOpen={open === 'na' && isNu} />
+      <DoelMeter plan={plan} kiesMaand={c.kiesMaand} openNa={() => { setStand('nu'); setOpen((x) => (x === 'na' && (isNu || !tot) ? null : 'na')) }} naOpen={open === 'na' && (isNu || !tot)} />
 
       <section>
         <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
@@ -111,7 +111,7 @@ function DoelMeter({ plan, kiesMaand, openNa, naOpen }: { plan: JaarPlan; kiesMa
         <div className="flex items-end gap-5 sm:gap-8">
           <Stat label="Raming" waarde={e0(plan.winst)} sub={d.jaar > 0 ? `${pct(Math.max(0, plan.winst / d.jaar))} van het doel` : undefined} />
           {gehaald ? <Stat label="Erboven" waarde={e0(d.totNu - d.jaar)} goed /> : <Stat label="Nodig per maand" waarde={nodig !== null ? e0(nodig) : '—'} sub={nodig !== null ? `nog ${d.restMaanden} mnd` : undefined} />}
-          <Stat label="Na belasting" waarde={e0(nu.venb.naBelasting)} sub="tot nu" onClick={openNa} actief={naOpen} />
+          <Stat label="Na belasting" waarde={e0((nu.tot ? nu : plan).venb.naBelasting)} sub={nu.tot ? 'tot nu' : 'raming'} onClick={openNa} actief={naOpen} />
         </div>
       </div>
       <div className="mt-6"><DoelGrafiek plan={plan} kiesMaand={kiesMaand} lopend={nu.tot} /></div>
@@ -218,15 +218,6 @@ function Balk({ label, deel, goed }: { label: string; deel: number; goed: boolea
 type Modus = 'winst' | 'omzet' | 'kosten'
 type Stuk = { v: number; klasse: string }
 
-/** Een mooi rond getal voor de stappen op de as. */
-function stap(bereik: number) {
-  if (!(bereik > 0)) return 1
-  const ruw = bereik / 4
-  const macht = 10 ** Math.floor(Math.log10(ruw))
-  const f = ruw / macht
-  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * macht
-}
-
 const PIXEL = { backgroundImage: 'repeating-linear-gradient(to top, currentColor 0 5px, transparent 5px 7px)' }
 
 function stukken(m: PlanMaand, modus: Modus): Stuk[] {
@@ -276,7 +267,7 @@ function MaandGrafiek({ plan, kiesMaand, lopend }: { plan: JaarPlan; kiesMaand: 
       <div className="flex" onMouseLeave={() => setActief(null)}>
         <div className="relative w-14 shrink-0 h-60 sm:h-72" aria-hidden>
           {lijnen.map((v) => (
-             <span key={v} className="absolute right-2 translate-y-1/2 whitespace-nowrap font-mono text-[10px] text-gray-400 tabular-nums" style={{ bottom: `${y(v)}%` }}>{eKort(v)}</span>
+             <span key={v} className="absolute right-2 translate-y-1/2 whitespace-nowrap font-mono text-[10px] text-gray-400 tabular-nums" style={{ bottom: `${y(v)}%` }}>{eAs(v)}</span>
           ))}
         </div>
         <div className="relative flex-1 min-w-0">

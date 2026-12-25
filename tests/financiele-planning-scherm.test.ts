@@ -82,3 +82,43 @@ test('meer dan het doel: de raming zegt hoeveel, en het aantal maanden klopt met
   await winst.props.onClick({}); await s.rust()
   assert.match(s.tekst(), /1 van 3 maanden gehaald/)
 })
+
+test('een contract waarvan al een deel gefactureerd is, belooft niet dat de app de rest klaarzet', async () => {
+  const contract = (n: number, titel: string, waarde: number | null) => ({ id: `c${n}`, title: titel, status: 'sent', client_id: 'k1', contract_waarde_excl: waarde, sent_at: '2026-12-20T10:00:00Z' })
+  db.tabellen.contracts = [contract(1, 'Al begonnen', 4000), contract(2, 'Nog niets', null)]
+  db.tabellen.invoices = [factuur(400, '2026-12-22', { status: 'verstuurd', sent_at: '2026-12-22T10:00:00+00:00', extern_factuurnummer: '2027-0400', contract_id: 'c1' })]
+  const s = await scherm(2027, null, 'facturen')
+  await s.klik('Potentiële opdrachten'); await s.rust()
+  assert.match(s.tekst(), /Al begonnen.*Al een deel gefactureerd/)
+  assert.match(s.tekst(), /Nog niets.*Nog geen facturen te plannen/)
+  assert.equal(s.tekst().match(/Al een deel gefactureerd/g)?.length, 1)
+})
+
+test('na belasting in een boekjaar dat nog moet beginnen: hetzelfde bedrag op de knop en in het paneel, en een tweede klik sluit', async () => {
+  db.tabellen.invoices = [factuur(5, '2027-11-30', { amount_excl: 50000, amount_incl: 60500 })]
+  for (const jaar of [2028, 2027]) {
+    const s = await scherm(jaar)
+    const knop = () => s.velden().find((v) => v.type === 'button' && /^Na belasting/.test(v.tekst))!
+    assert.match(knop().tekst, jaar === 2028 ? /raming/ : /tot nu/)
+    assert.equal(knop().props['aria-expanded'], false)
+    const bedrag = /€\s?[\d.−-]+/.exec(knop().tekst)![0]
+    await knop().props.onClick({}); await s.rust()
+    assert.equal(knop().props['aria-expanded'], true)
+    assert.ok(s.tekst().split('Winst na belasting').length > 1 && s.tekst().slice(s.tekst().indexOf('Winst na belasting')).includes(bedrag), `${jaar}: ${bedrag}`)
+    await knop().props.onClick({}); await s.rust()
+    assert.equal(knop().props['aria-expanded'], false)
+  }
+})
+
+test('een maand met meer creditnota\'s dan facturen toont het echte bedrag, niet € 0', async () => {
+  db.tabellen.invoices = [factuur(6, '2027-02-28', { amount_excl: -500, amount_incl: -605 })]
+  const s = await scherm(2027)
+  const feb = s.velden().find((v) => /^februari 2027: /.test(String(v.props['aria-label'] ?? '')))!
+  const [binnen, kosten, tekort] = [...feb.props['aria-label'].matchAll(/€\s?([\d.-]+)/g)].map((x) => Number(x[1].replace('.', '')))
+  assert.equal(binnen, -500); assert.ok(kosten > 0); assert.equal(tekort, kosten + 500)
+})
+
+test('de as rondt niet af: € 12,5k blijft € 12,5k', async () => {
+  const { eAs } = require('../app/admin/financiele-planning/gedeeld') as typeof import('../app/admin/financiele-planning/gedeeld')
+  assert.deepEqual([0, 2500, 10000, 12500, -12500, 30000].map(eAs), ['€ 0', '€ 2,5k', '€ 10k', '€ 12,5k', '− € 12,5k', '€ 30k'])
+})
