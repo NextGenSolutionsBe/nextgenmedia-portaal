@@ -65,6 +65,8 @@ const planning = require('../app/api/admin/contentplanning/route') as typeof imp
 const { KlantFiche, InstellingenPaneel } = require('../app/admin/contentplanning/panelen') as typeof import('../app/admin/contentplanning/panelen')
 const socialKlant = require('../app/api/admin/social-content/klant/route') as typeof import('../app/api/admin/social-content/klant/route')
 const { MediaKlantKaart } = require('../components/admin/media-klant-kaart') as typeof import('../components/admin/media-klant-kaart')
+const maandplanning = require('../app/api/admin/month-planning/route') as typeof import('../app/api/admin/month-planning/route')
+const { MaandplanningCalendar } = require('../app/admin/maandplanning/maandplanning-calendar') as typeof import('../app/admin/maandplanning/maandplanning-calendar')
 const { leesCp } = require('../lib/contentplanning/model') as typeof import('../lib/contentplanning/model')
 const formulier = require('../app/api/admin/formulieren/[id]/route') as typeof import('../app/api/admin/formulieren/[id]/route')
 const formulierLinks = require('../app/api/admin/formulieren/[id]/links/route') as typeof import('../app/api/admin/formulieren/[id]/links/route')
@@ -87,7 +89,7 @@ const ROUTES: Record<string, { lees?: any; bewaar: any; id?: string }> = {
   '/api/admin/blogs': { bewaar: blogsTeam.PATCH }, '/api/portal/blogs': { bewaar: blogsKlant.PATCH }, '/api/admin/blog-accounts': { lees: blogprojecten.GET, bewaar: blogprojecten.PATCH }, '/api/admin/contentplanning': { bewaar: planning.POST },
   [`/api/admin/formulieren/${FORM}`]: { lees: formulier.GET, bewaar: formulier.PATCH, id: FORM }, [`/api/admin/formulieren/${FORM}/links`]: { bewaar: formulierLinks.PATCH, id: FORM },
   [`/api/admin/meetings/${MEETING}`]: { bewaar: meetingen.PATCH, id: MEETING }, '/api/admin/agenda/team': { lees: team.GET, bewaar: team.POST },
-  '/api/admin/sales/availability': { lees: werkuren.GET, bewaar: werkuren.POST }, '/api/admin/social-content/klant': { lees: socialKlant.GET, bewaar: socialKlant.POST },
+  '/api/admin/sales/availability': { lees: werkuren.GET, bewaar: werkuren.POST }, '/api/admin/social-content/klant': { lees: socialKlant.GET, bewaar: socialKlant.POST }, '/api/admin/month-planning': { lees: maandplanning.GET, bewaar: maandplanning.PUT },
   '/api/admin/email/templates': { lees: templates.GET, bewaar: async (r: NextRequest) => ((await r.clone().json()).id ? templates.PATCH(r) : templates.POST(r)) },
   '/api/admin/agenda': { bewaar: async (r: NextRequest) => { const b = await r.json(); return Response.json(await zetShootTeam(db as never, b.id, b.toegewezen, 'Ik', b.gezien)) } },
 }
@@ -186,6 +188,18 @@ test('Planning Media: fiche, extra taken en instellingen van een klant door twee
   await paneel.klik('Termijnen')
   await paneel.typ('Termijn voor aanpassingen', '4'); await paneel.klik('Bewaren')
   assert.deepEqual([inst().aanpassing_werkdagen, inst().vaste_naam, inst().onderdelen.at(-1)?.label, inst().onderdelen.length], [4, 'Nieuwe naam', 'Podcast', nu.onderdelen.length + 1])
+})
+
+test('Maandplanning: een fase die een collega op dezelfde dag zette of weghaalde, blijft zo', async () => {
+  const dag = vandaagBE(), cel = () => scherm.velden().find((v) => v.props.draggable && v.tekst.startsWith(String(Number(dag.slice(8)))) && v.props.onClick)!
+  db = nepDatabank({ month_planning_overrides: [{ plan_date: dag, categories: ['intakes', 'edit'] }] })
+  const scherm = await open(h(MaandplanningCalendar)), rij = db.tabellen.month_planning_overrides[0]
+  const pasAan = async (...fases: string[]) => { cel().props.onClick(); await scherm.rust(); for (const f of fases) await scherm.klik(f); await scherm.klik('Opslaan') }
+  rij.categories = ['edit', 'shoots']
+  await pasAan('Statistieken')
+  assert.deepEqual([rij.categories, cel().tekst.replace(/^\d+/, '')], [['edit', 'shoots', 'stats'], 'EditShootStats'])
+  await pasAan('Contentshoots')
+  assert.deepEqual(rij.categories, ['edit', 'stats'])
 })
 
 test('Social media op de klantfiche: een ander pakket laat de start uit het contract en Community management staan', async () => {
