@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
+import { magIk } from '@/lib/instellingen/laden'
 import { stelClassificatieVoor, type Classificatie } from '@/lib/facturen/kosten-winst'
 import { laadFactuurMetKosten, kostprijsSuggestie, logKost, raaktVesting, type FactuurRef } from '@/lib/facturen/kosten-data'
 
@@ -66,6 +67,7 @@ export async function POST(req: NextRequest) {
     const b = await req.json() as Record<string, unknown>
     const admin = createAdminSupabaseClient()
     const actie = String(b.action ?? '')
+    if ((actie === 'lijn_verwijderen' || actie === 'kost_verwijderen') && !(await magIk('invoices', 'verwijderen'))) return NextResponse.json({ error: 'Je hebt geen recht om hier iets te verwijderen.' }, { status: 403 })
 
     // De referentie: rechtstreeks, of via de lijn/kost die gewijzigd wordt.
     let ref = refUit(b)

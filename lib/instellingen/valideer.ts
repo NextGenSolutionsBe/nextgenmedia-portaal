@@ -3,7 +3,8 @@
 // invoer omzet in een correcte waarde of een leesbare Nederlandse fout geeft.
 
 import {
-  ACTIES, ROLLEN, MODULES, moduleInfo, samenvoegen, MODULE_INSTELLINGEN_KEY, STANDAARD_FACTURATIE,
+  ACTIES, ROLLEN, MODULES, moduleInfo, samenvoegen, moduleBeschikbaar, magActie, MODULE_INSTELLINGEN_KEY, MODULE_WERKNEMERS_KEY, STANDAARD_FACTURATIE,
+  type AlleInstellingen, type InstellingenSleutel, type Persoon,
   type Organisatie, type FacturatieInstellingen, type DocumentenInstellingen, type ModulesInstellingen, type RechtenInstellingen, type Actie, type Rol, type VerkoopInstellingen } from './model'
 
 export type Validatie<T> = { ok: true; waarde: T } | { ok: false; fout: string }
@@ -173,6 +174,52 @@ export function valideerRechten(ruw: unknown): Validatie<RechtenInstellingen> {
     }
   }
   return { ok: true, waarde: nieuw }
+}
+
+/**
+ * Mag een beheerder die geen hoofdbeheerder is deze wijziging bewaren? null = ja, anders de reden.
+ * Hij werkt binnen zijn eigen modules en rechten: de grenzen die een hoofdbeheerder hem gaf kan hij
+ * zelf niet verleggen, en hij geeft nooit een recht door dat hij niet heeft. Vergelijkt enkel wat echt
+ * verandert, want het scherm stuurt altijd het volledige onderdeel mee.
+ */
+export function redenNietVoorBeheerder(persoon: Persoon, huidig: AlleInstellingen, sleutel: InstellingenSleutel, nieuw: unknown): string | null {
+  if (persoon.rol === 'hoofdbeheerder') return null
+  const zelfde = (a: string[] = [], b: string[] = []) => [...new Set(a)].sort().join() === [...new Set(b)].sort().join()
+  const label = (k: string) => moduleInfo(k)?.label ?? k
+
+  if (sleutel === 'facturatie') {
+    return magActie(huidig, persoon, 'invoices', 'instellingen') ? null : 'Je hebt geen recht om de facturatie-instellingen aan te passen.'
+  }
+
+  if (sleutel === 'rechten') {
+    const na = nieuw as RechtenInstellingen
+    const genormaliseerd = valideerRechten(huidig.rechten)
+    const voor = genormaliseerd.ok ? genormaliseerd.waarde : huidig.rechten
+    for (const { key: rol } of ROLLEN) {
+      if (rol === 'hoofdbeheerder') continue
+      for (const k of Object.keys(na[rol])) {
+        const oud = voor[rol][k] ?? [], nu = na[rol][k] ?? []
+        if (zelfde(oud, nu)) continue
+        if (rol === persoon.rol) return 'De rechten van je eigen rol past enkel een hoofdbeheerder aan.'
+        if (k === MODULE_INSTELLINGEN_KEY || k === MODULE_WERKNEMERS_KEY) return `Wie ${label(k)} mag beheren, beslist enkel een hoofdbeheerder.`
+        if (nu.some((a) => !oud.includes(a) && !magActie(huidig, persoon, k, a))) return `Je kan geen rechten geven voor ${label(k)} die je zelf niet hebt.`
+      }
+    }
+    return null
+  }
+
+  if (sleutel === 'modules') {
+    const na = nieuw as ModulesInstellingen
+    for (const k of Object.keys(na)) {
+      const oud = huidig.modules[k], nu = na[k]
+      if (!oud || (oud.zichtbaar === nu.zichtbaar && zelfde(oud.rollen, nu.rollen))) continue
+      // Een tabblad dat hij zelf verborg, moet hij ook weer kunnen tonen: zichtbaarheid telt hier niet mee.
+      const alsZichtbaar = { modules: { ...huidig.modules, [k]: { ...oud, zichtbaar: true } }, rechten: huidig.rechten }
+      if (k === MODULE_INSTELLINGEN_KEY || moduleInfo(k)?.adminOnly || !moduleBeschikbaar(alsZichtbaar, persoon, k)) return `Het tabblad ${label(k)} past enkel een hoofdbeheerder aan.`
+      if (oud.rollen.includes(persoon.rol) !== nu.rollen.includes(persoon.rol)) return `Of je eigen rol ${label(k)} ziet, beslist enkel een hoofdbeheerder.`
+    }
+  }
+  return null
 }
 
 /** Welke velden verschillen tussen oud en nieuw (bovenste niveau)? Voor het logboek. */

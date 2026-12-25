@@ -1,9 +1,10 @@
 import 'server-only'
 import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 import type { User } from '@supabase/supabase-js'
-import { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { fotoVersie } from '@/lib/account'
+import { createAdminSupabaseClient, getUserRole } from '@/lib/supabase/server'
+import { fotoVersie, isGedeeldePostbus } from '@/lib/account'
 import { FOUNDER_EMAILS } from '@/lib/founders'
+import { ilikeExact, zelfdeTekst } from '@/lib/ilike'
 export { fotoVersie, geldigEmail, wachtwoordFout, MIN_WACHTWOORD } from '@/lib/account'
 
 /**
@@ -43,6 +44,24 @@ export async function leesProfiel(u: User): Promise<Profiel> {
   }
   const email = u.email ?? ''
   return { voornaam, achternaam, email, fotoVersie: fotoVersie(u), oprichter: FOUNDER_EMAILS.map((e) => e.toLowerCase()).includes(email.toLowerCase()) }
+}
+
+/**
+ * Mag deze gebruiker dit adres zelf als login kiezen? Het adres wordt niet geverifieerd, en op andere
+ * plekken zegt het wie je bent (zaakvoerder bij Aankopen, partner in het Kantoor, dossier in Personeel,
+ * afzender van mails). Een adres dat van iemand anders is, zet enkel een zaakvoerder.
+ */
+export async function magLoginAdresKiezen(userId: string, email: string): Promise<boolean> {
+  if ((await getUserRole(userId)) === 'admin') return true
+  if (isGedeeldePostbus(email) || FOUNDER_EMAILS.some((f) => zelfdeTekst(f, email))) return false
+  const admin = createAdminSupabaseClient()
+  const vanEenAnder = async (tabel: 'kantoor_leden' | 'personeel') => {
+    const { data, error } = await admin.from(tabel).select('email, auth_user_id').ilike('email', ilikeExact(email)).limit(20)
+    if (error) throw new Error(error.message)
+    return ((data ?? []) as { email: string | null; auth_user_id: string | null }[]).some((r) => zelfdeTekst(r.email, email) && r.auth_user_id !== userId)
+  }
+  const [kantoor, personeel] = await Promise.all([vanEenAnder('kantoor_leden'), vanEenAnder('personeel')])
+  return !kantoor && !personeel
 }
 
 /** Klopt het huidige wachtwoord? Via een losse aanmelding die meteen weer afgemeld wordt. */

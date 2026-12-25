@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
+import { leesAdminIdentiteit, vasteNaam } from '@/lib/admin-identiteit'
+import { magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { gunsten, geefGunst, stops, stopRechten, stopKlant, stopTerugzetten, werking, KlantFout } from '@/lib/klanten/v3-server'
 
 export const dynamic = 'force-dynamic'
@@ -19,9 +20,10 @@ export async function GET(req: NextRequest) {
   const clientId = req.nextUrl.searchParams.get('client_id') ?? ''
   if (!UUID.test(clientId)) return NextResponse.json({ error: 'Ongeldige klant' }, { status: 400 })
   try {
+    if (!(await magKlantZien(user.id, clientId))) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const ik = await leesAdminIdentiteit().catch(() => null)
-    const [g, s, rechten, w] = await Promise.all([gunsten(admin, clientId), stops(admin, clientId), stopRechten(admin, ik?.naam ?? null), werking(admin)])
+    const [g, s, rechten, w] = await Promise.all([gunsten(admin, clientId), stops(admin, clientId), vasteNaam(ik).then((naam) => stopRechten(admin, naam)), werking(admin)])
     return NextResponse.json({ gunsten: g, stops: s, rechten, gunsten_per_kwartaal: w.klanten.gunsten_per_kwartaal })
   } catch (e) { return NextResponse.json({ error: safeMessage(e) }, { status: 500 }) }
 }
@@ -33,6 +35,7 @@ export async function POST(req: NextRequest) {
   const clientId = String(b.client_id ?? '')
   if (!UUID.test(clientId)) return NextResponse.json({ error: 'Ongeldige klant' }, { status: 400 })
   try {
+    if (!(await magKlantZien(user.id, clientId))) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const ident = await leesAdminIdentiteit().catch(() => null)
     const ik = { naam: ident?.naam ?? null, email: user.email ?? null }
@@ -44,12 +47,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, gunst: g })
     }
     if (b.actie === 'stop') {
-      const s = await stopKlant(admin, clientId, b, ik)
+      const s = await stopKlant(admin, clientId, b, { ...ik, magNaam: await vasteNaam(ident) })
       await audit('klant.stop', `${s.soort === 'gestopt' ? 'Gestopt' : 'Geweigerd'} bij ${s.bedrijf}`, { bedrijf: s.bedrijf, soort: s.soort })
       return NextResponse.json({ ok: true, stop: s })
     }
     if (b.actie === 'terugzetten') {
-      await stopTerugzetten(admin, clientId, String(b.stop_id ?? ''), ik)
+      await stopTerugzetten(admin, clientId, String(b.stop_id ?? ''), { ...ik, magNaam: await vasteNaam(ident) })
       await audit('klant.stop_terug', 'Stop teruggezet', { stop_id: b.stop_id })
       return NextResponse.json({ ok: true })
     }

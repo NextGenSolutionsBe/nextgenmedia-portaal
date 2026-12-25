@@ -1,6 +1,6 @@
 import 'server-only'
 import { headers } from 'next/headers'
-import { getSessionUser, getUserRole, getStaffRow } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, getSessionUser, getUserRole, getStaffRow } from '@/lib/supabase/server'
 import { fotoVersie } from '@/lib/account'
 
 /**
@@ -92,6 +92,18 @@ export async function leesAdminIdentiteit(): Promise<AdminIdentiteit | null> {
     }
   }
   return { userId: user.id, ...naamVan(user, staffNaam), role, modules, bron: 'database' }
+}
+
+/**
+ * De voornaam om een RECHT op te steunen (bv. wie een klant mag stoppen). `naam` hierboven past elke
+ * medewerker zelf aan in Mijn account; voor een medewerker telt daarom de voornaam uit zijn
+ * personeelsdossier, die enkel een zaakvoerder wijzigt. Geen dossier = geen naam = geen recht.
+ */
+export async function vasteNaam(ident: AdminIdentiteit | null): Promise<string | null> {
+  if (!ident) return null
+  if (ident.role === 'admin') return ident.naam || null
+  const { data } = await createAdminSupabaseClient().from('personeel').select('voornaam').eq('auth_user_id', ident.userId).maybeSingle()
+  return (data as { voornaam?: string | null } | null)?.voornaam?.trim() || null
 }
 
 /**

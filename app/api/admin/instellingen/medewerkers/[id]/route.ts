@@ -6,7 +6,9 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { sanitizeModules } from '@/lib/staff'
 import { eisHoofdbeheerder } from '@/lib/instellingen/api'
 import { STAFF_ROLLEN } from '@/lib/instellingen/model'
-import { isAdminId, adminUid, BAN_DUUR } from '@/lib/instellingen/medewerkers'
+import { isAdminId, adminUid, BAN_DUUR, loginWeerOpen } from '@/lib/instellingen/medewerkers'
+import { loginOokVoor } from '@/lib/instellingen/medewerkers-server'
+import { trekAlleSessiesIn } from '@/lib/twofa/server'
 import { netteBedrijven, bedrijvenLabel } from '@/lib/team/rollen'
 import { zonderDealwaarden } from '@/lib/werking/medewerkers'
 
@@ -24,6 +26,9 @@ async function actieveHoofdbeheerders(admin: Admin): Promise<number> {
   return ((data?.users ?? []) as { id: string; banned_until?: string | null }[])
     .filter((u) => ids.includes(u.id) && !(u.banned_until && new Date(u.banned_until).getTime() > nu)).length
 }
+
+/** Na het blokkeren van een login: wie nog ingelogd is, meteen buiten. De blokkering zelf blijft gelden als dit mislukt. */
+const uitloggen = (uid: string) => trekAlleSessiesIn(uid).catch(() => false)
 
 const herlaad = () => { try { revalidatePath('/admin/werknemers'); revalidatePath('/admin/instellingen') } catch { /* */ } }
 
@@ -43,7 +48,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const { data: rol } = await admin.from('user_roles').select('user_id').eq('user_id', uid).eq('role', 'admin').maybeSingle()
       if (!rol) return NextResponse.json({ error: 'Hoofdbeheerder niet gevonden.' }, { status: 404 })
       const wijzigingen: string[] = []
+      let waarschuwing: string | undefined
       if (typeof b.actief === 'boolean') {
+        // Wie net gedeactiveerd is, mag dat niet zelf terugdraaien vanuit een venster dat nog open staat.
+        if (b.actief && uid === g.persoon.userId) return NextResponse.json({ error: 'Je kunt je eigen account niet activeren.' }, { status: 400 })
         if (!b.actief) {
           if (uid === g.persoon.userId) return NextResponse.json({ error: 'Je kunt je eigen account niet deactiveren.' }, { status: 400 })
           if ((await actieveHoofdbeheerders(admin)) <= 1) return NextResponse.json({ error: 'Er moet minstens één actieve hoofdbeheerder overblijven.' }, { status: 400 })
@@ -51,6 +59,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         const { error } = await admin.auth.admin.updateUserById(uid, { ban_duration: b.actief ? 'none' : BAN_DUUR })
         if (error) throw new Error(error.message)
         wijzigingen.push(b.actief ? 'geactiveerd' : 'gedeactiveerd')
+        if (!b.actief && !(await uitloggen(uid))) {
+          waarschuwing = 'Het account is gedeactiveerd, maar wie nog ingelogd is kon niet uitgelogd worden. Zet het account weer actief en deactiveer het opnieuw.'
+          wijzigingen.push('sessies niet ingetrokken')
+        }
       }
       if (typeof b.voornaam === 'string' || typeof b.achternaam === 'string') {
         const naam = `${String(b.voornaam ?? '').trim()} ${String(b.achternaam ?? '').trim()}`.trim()
@@ -84,7 +96,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         actorUserId: g.persoon.userId, actorEmail: g.persoon.email, actorRole: 'admin', metadata: { wijzigingen }, ip: meta.ip, userAgent: meta.userAgent,
       })
       herlaad()
-      return NextResponse.json({ ok: true })
+      return NextResponse.json({ ok: true, waarschuwing })
     }
 
     // ── Werknemer ──────────────────────────────────────────────────────────
@@ -168,6 +180,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     // inactieve rij al, dit sluit ook de deur bij de authenticatie zelf.
     if (typeof b.actief === 'boolean' && staff.auth_user_id) {
       await admin.auth.admin.updateUserById(staff.auth_user_id, { ban_duration: b.actief ? 'none' : BAN_DUUR }).catch(() => {})
+      if (!b.actief) await uitloggen(staff.auth_user_id)
     }
 
     await logAudit({
@@ -193,30 +206,18 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const { id } = await params
     if (isAdminId(id)) return NextResponse.json({ error: 'Een hoofdbeheerder kan niet verwijderd worden. Deactiveer het account als het niet meer mag inloggen.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: staff } = await admin.from('staff_members').select('id, auth_user_id, email, name, verwijderd_at').eq('id', id).maybeSingle()
+    const { data: staff } = await admin.from('staff_members').select('id, auth_user_id, email, name, active, verwijderd_at').eq('id', id).maybeSingle()
     if (!staff) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
     if (staff.auth_user_id === g.persoon.userId) return NextResponse.json({ error: 'Je kunt je eigen account niet verwijderen.' }, { status: 400 })
 
     if (new URL(req.url).searchParams.get('definitief') === '1') {
       const uid = staff.auth_user_id as string | null
       // Hangt aan dezelfde login nog iets anders dan de werknemerstoegang?
-      let ookAnders: string[] = []
-      if (uid) {
-        const [{ data: owner }, { data: sub }, { data: fl }, { data: rollen }] = await Promise.all([
-          admin.from('clients').select('id').eq('owner_user_id', uid).limit(1),
-          admin.from('client_users').select('id').eq('auth_user_id', uid).limit(1),
-          admin.from('freelancers').select('id').eq('user_id', uid).limit(1),
-          admin.from('user_roles').select('role').eq('user_id', uid),
-        ])
-        if ((owner ?? []).length) ookAnders.push('klant')
-        if ((sub ?? []).length) ookAnders.push('klant-subaccount')
-        if ((fl ?? []).length) ookAnders.push('freelancer')
-        if (((rollen ?? []) as { role: string }[]).some((r) => r.role === 'admin')) ookAnders.push('hoofdbeheerder')
-        ookAnders = [...new Set(ookAnders)]
-      }
+      const ookAnders = uid ? await loginOokVoor(admin, uid) : []
       const { error: dErr } = await admin.from('staff_members').delete().eq('id', id)
       if (dErr) throw new Error(dErr.message)
       let loginVerwijderd = false
+      let waarschuwing: string | undefined
       if (uid && ookAnders.length === 0) {
         try { await admin.from('user_roles').delete().eq('user_id', uid) } catch { /* cascade doet de rest */ }
         const { error } = await admin.auth.admin.deleteUser(uid)
@@ -224,21 +225,31 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
           // De werknemer is weg; het login-account blijft geblokkeerd bestaan.
           await admin.auth.admin.updateUserById(uid, { ban_duration: BAN_DUUR }).catch(() => {})
         } else loginVerwijderd = true
-      } else if (uid) {
-        try { await admin.from('user_roles').delete().eq('user_id', uid).eq('role', 'staff') } catch { /* */ }
+      } else if (uid && loginWeerOpen(staff, ookAnders)) {
+        // De login was geblokkeerd bij het archiveren, maar de klant of freelancer moet er weer in kunnen.
+        // Eerst het personeelsdossier dicht, anders gaat ook /team weer open.
+        const { error: pErr } = await admin.from('personeel').update({ account_status: 'geblokkeerd', updated_at: new Date().toISOString() }).eq('auth_user_id', uid)
+        const { error: bErr } = pErr ? { error: pErr } : await admin.auth.admin.updateUserById(uid, { ban_duration: 'none' })
+        if (bErr) {
+          console.error('[medewerkers] login heropenen mislukt:', bErr.message)
+          waarschuwing = `De login van ${staff.email ?? 'deze persoon'} staat nog geblokkeerd, ook als ${ookAnders.join(', ')}.`
+        }
       }
       const meta = requestMeta(req)
       await logAudit({
         action: 'staff.deleted', entityType: 'staff_member', entityId: id,
         summary: `Medewerker definitief verwijderd: ${staff.email ?? id}${loginVerwijderd ? ' (login verwijderd)' : ookAnders.length ? ` (login behouden: ook ${ookAnders.join(', ')})` : ''}`,
-        actorUserId: g.persoon.userId, actorEmail: g.persoon.email, actorRole: 'admin', metadata: { loginVerwijderd, ookAnders }, ip: meta.ip, userAgent: meta.userAgent,
+        actorUserId: g.persoon.userId, actorEmail: g.persoon.email, actorRole: 'admin', metadata: { loginVerwijderd, ookAnders, waarschuwing }, ip: meta.ip, userAgent: meta.userAgent,
       })
       herlaad()
-      return NextResponse.json({ ok: true, loginVerwijderd, ookAnders })
+      return NextResponse.json({ ok: true, loginVerwijderd, ookAnders, waarschuwing })
     }
     const { error } = await admin.from('staff_members').update({ active: false, verwijderd_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', id)
     if (error) throw new Error(error.message)
-    if (staff.auth_user_id) await admin.auth.admin.updateUserById(staff.auth_user_id, { ban_duration: BAN_DUUR }).catch(() => {})
+    if (staff.auth_user_id) {
+      await admin.auth.admin.updateUserById(staff.auth_user_id, { ban_duration: BAN_DUUR }).catch(() => {})
+      await uitloggen(staff.auth_user_id)
+    }
     const meta = requestMeta(req)
     await logAudit({
       action: 'staff.archived', entityType: 'staff_member', entityId: id, summary: `Medewerker verwijderd (gearchiveerd): ${staff.email ?? id}`,

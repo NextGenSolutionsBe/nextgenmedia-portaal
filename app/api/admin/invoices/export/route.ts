@@ -23,7 +23,7 @@ const stukken = <T,>(a: T[], n = 200) => Array.from({ length: Math.ceil(a.length
  */
 export async function GET(req: NextRequest) {
   try {
-    const p = await magIk('invoices', 'bekijken')
+    const p = await magIk('invoices', 'exporteren')
     if (!p) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const van = req.nextUrl.searchParams.get('van'), tot = req.nextUrl.searchParams.get('tot')
     if (!isDatum(van) || !isDatum(tot) || van! > tot!) return NextResponse.json({ error: 'Kies een periode (van en tot).' }, { status: 400 })

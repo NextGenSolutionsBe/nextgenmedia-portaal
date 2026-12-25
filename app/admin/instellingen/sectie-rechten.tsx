@@ -52,7 +52,7 @@ export function SectieRechten({ ctx }: { ctx: Ctx }) {
           </thead>
           <tbody className="divide-y divide-gray-50">
             {rijen.map((m) => {
-              const geblokkeerd = alleenLezen || !!m.adminOnly || (m.key === 'instellingen' && rol !== 'beheerder')
+              const geblokkeerd = alleenLezen || !!m.adminOnly || (m.key === 'instellingen' && rol !== 'beheerder') || (!ctx.isAdmin && rol === ctx.rol)
               return (
                 <tr key={m.key} className={geblokkeerd && !alleenLezen ? 'opacity-50' : ''}>
                   <td className="px-2 py-2">

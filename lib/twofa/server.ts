@@ -276,8 +276,14 @@ export async function wachtwoordMetLimiet(userId: string, email: string | null |
   return klopt ? 'ok' : 'fout'
 }
 
-/** Alle sessies van een gebruiker intrekken: 2FA-markeringen én aanmeldsessies (refresh-tokens). */
-export async function trekAlleSessiesIn(userId: string): Promise<void> {
-  await wisAlleSessies(userId)
-  await createAdminSupabaseClient().rpc('trek_auth_sessies_in', { p_user: userId })
+/** Alle sessies van een gebruiker intrekken: 2FA-markeringen én aanmeldsessies (refresh-tokens). false = niet (helemaal) gelukt. */
+export async function trekAlleSessiesIn(userId: string): Promise<boolean> {
+  const db = createAdminSupabaseClient()
+  const [stap, sessies] = await Promise.all([
+    db.from('twofa_sessies').delete().eq('user_id', userId),
+    db.rpc('trek_auth_sessies_in', { p_user: userId }),
+  ])
+  const fout = stap.error ?? sessies.error
+  if (fout) console.error('[sessies] intrekken mislukt:', fout.message)
+  return !fout
 }

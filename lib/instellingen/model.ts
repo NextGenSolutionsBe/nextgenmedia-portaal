@@ -92,6 +92,17 @@ const ESSENTIEEL = new Set(['invoices', 'contracts', 'purchases', 'werknemers', 
  */
 const ENKEL_HOOFDBEHEERDERS = new Set(['personeel', 'algemene_contracten', 'aankoopfacturen', 'fiscaal', 'financiele_planning'])
 
+/**
+ * Wat enkel de zaakvoerders mogen zien, staat ook in het activiteitenlogboek (cijfers van vesting,
+ * uitgaven van vennoten, ziekte …). Een beheerder die geen hoofdbeheerder is, krijgt die regels niet.
+ * Een nieuwe module voor enkel zaakvoerders die in het logboek schrijft, hoort hier ook bij.
+ */
+export const LOGBOEK_ENKEL_HOOFDBEHEERDERS = [
+  'vesting.', 'vennoot_uitgaven.', 'aankoopfacturen.', 'fiscaal.', 'financiele_planning.', 'bv.', 'finance.',
+  'scorecard.', 'overleg.', 'beslissing.', 'maanddoel.', 'uurtarief.',
+  'personeel.', 'een_op_een.', 'verlof.', 'ziekte.', 'nakijken.', 'afspraak.gebroken', 'afspraak.stap',
+] as const
+
 export const MODULE_INSTELLINGEN_KEY = 'instellingen'
 export const MODULE_WERKNEMERS_KEY = 'werknemers'
 export const MODULE_DASHBOARD_KEY = 'dashboard'
@@ -273,7 +284,7 @@ export function actieVoorMethode(method: string, path: string): Actie {
  * voor de rol én — voor werknemers — in zijn modulelijst)? Verborgen wint van
  * alles; hoofdbeheerders zien alles wat zichtbaar is.
  */
-export function moduleBeschikbaar(inst: AlleInstellingen, persoon: Persoon, moduleKey: string | null): boolean {
+export function moduleBeschikbaar(inst: Pick<AlleInstellingen, 'modules' | 'rechten'>, persoon: Persoon, moduleKey: string | null): boolean {
   if (!moduleKey) return true
   const m = inst.modules[moduleKey]
   const info = moduleInfo(moduleKey)
@@ -288,7 +299,7 @@ export function moduleBeschikbaar(inst: AlleInstellingen, persoon: Persoon, modu
 }
 
 /** Mag deze persoon deze actie in deze module? Hoofdbeheerder altijd. */
-export function magActie(inst: AlleInstellingen, persoon: Persoon, moduleKey: string, actie: Actie): boolean {
+export function magActie(inst: Pick<AlleInstellingen, 'modules' | 'rechten'>, persoon: Persoon, moduleKey: string, actie: Actie): boolean {
   if (persoon.rol === 'hoofdbeheerder') return true
   if (!moduleBeschikbaar(inst, persoon, moduleKey)) return false
   return inst.rechten[persoon.rol]?.[moduleKey]?.includes(actie) ?? false

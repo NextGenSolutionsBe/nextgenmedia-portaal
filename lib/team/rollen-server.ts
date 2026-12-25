@@ -2,6 +2,7 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { gewerkteMinuten, type Pauze } from '@/lib/personeel/tijd'
 import { BAN_DUUR } from '@/lib/instellingen/medewerkers'
+import { trekAlleSessiesIn } from '@/lib/twofa/server'
 import {
   START_SJABLONEN, naarSjabloon, stappenErbij, studentStand, inJaar, controleerProfiel, offboardingPunten,
   type RolSjabloon, type OnboardingStap, type Functieprofiel, type StudentStand, type OffboardingStand,
@@ -135,6 +136,8 @@ export async function offboarden(admin: Admin, staffId: string, o: { eind_datum:
   if (o.eind_datum) gedaan.push(`einddatum ${o.eind_datum}`)
   if (o.blokkeren && s.auth_user_id) {
     await admin.auth.admin.updateUserById(s.auth_user_id, { ban_duration: BAN_DUUR }).catch(() => {})
+    // Wie nog ingelogd is, meteen buiten; de blokkering zelf hangt er niet van af.
+    await trekAlleSessiesIn(s.auth_user_id).catch(() => false)
     gedaan.push('login geblokkeerd')
   }
   if (o.icalIntrekken && s.auth_user_id) {

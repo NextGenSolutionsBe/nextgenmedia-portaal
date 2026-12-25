@@ -57,7 +57,8 @@ export const resolveKantoorSessie = cache(async (): Promise<KantoorSessie | null
       id: string; bedrijf_id: string; auth_user_id: string | null
       kantoor_bedrijven: Bedrijf | null
     }
-    const rijen = (leden ?? []) as unknown as Rij[]
+    // Een rij die al aan een andere login hangt, is niet van wie toevallig hetzelfde adres heeft.
+    const rijen = ((leden ?? []) as unknown as Rij[]).filter((r) => !r.auth_user_id || r.auth_user_id === user.id)
     if (rijen.length === 0) return null
 
     // Eenmalig het account aan de uitnodiging koppelen, zodat een latere
