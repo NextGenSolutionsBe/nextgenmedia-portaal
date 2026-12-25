@@ -188,9 +188,22 @@ async function urenRij(admin: Admin, id: string): Promise<UrenDb> {
 /** Staan deze uren op een factuur die al verstuurd is? Dan liggen ze vast. */
 async function opVerstuurdeFactuur(admin: Admin, factuurId: string | null): Promise<boolean> {
   if (!factuurId) return false
-  const { data } = await admin.from('invoices').select('status, cancelled_at').eq('id', factuurId).maybeSingle()
-  const f = data as { status: string; cancelled_at: string | null } | null
-  return !!f && !f.cancelled_at && factuurStand(f.status) === 'gefactureerd'
+  const stand = (await factuurStanden(admin, [factuurId])).get(factuurId)
+  return stand === 'verstuurd'
+}
+
+/** Open of verstuurd, per factuur. Een samengevoegde factuur volgt de factuur waar ze in zit; wat wegviel, staat er niet in. */
+async function factuurStanden(admin: Admin, ids: string[]): Promise<Map<string, 'open' | 'verstuurd'>> {
+  type F = { id: string; status: string; cancelled_at: string | null; gebundeld_in: string | null }
+  const lees = (x: string[]) => rijenBijIds<F>(x, (blok, a, b) => admin.from('invoices').select('id, status, cancelled_at, gebundeld_in').in('id', blok).order('id').range(a, b))
+  const eigen = await lees(ids)
+  const hoofden = new Map((await lees(eigen.map((f) => f.gebundeld_in ?? '').filter(Boolean))).map((h) => [h.id, h]))
+  const uit = new Map<string, 'open' | 'verstuurd'>()
+  for (const e of eigen) {
+    const f = e.gebundeld_in ? hoofden.get(e.gebundeld_in) : e
+    if (f && !f.cancelled_at) uit.set(e.id, factuurStand(f.status) === 'gefactureerd' ? 'verstuurd' : 'open')
+  }
+  return uit
 }
 
 /** Eigen uren aanpassen (zaakvoerders: alle). Niet als ze op een verstuurde factuur staan. */
@@ -631,11 +644,7 @@ export async function laadTijd(admin: Admin, kaartId: string, ik: Ik): Promise<T
     mijnTimer(admin, ik.userId),
   ])
   const factuurIds = [...new Set(rijen.map((r) => r.factuur_id).filter((x): x is string => !!x))]
-  const standen = new Map<string, 'open' | 'verstuurd'>()
-  if (factuurIds.length) {
-    const { data } = await admin.from('invoices').select('id, status, cancelled_at').in('id', factuurIds)
-    for (const f of (data ?? []) as { id: string; status: string; cancelled_at: string | null }[]) if (!f.cancelled_at) standen.set(f.id, factuurStand(f.status) === 'gefactureerd' ? 'verstuurd' : 'open')
-  }
+  const standen = factuurIds.length ? await factuurStanden(admin, factuurIds).catch(() => new Map<string, 'open' | 'verstuurd'>()) : new Map<string, 'open' | 'verstuurd'>()
   const uren: UrenRegel[] = rijen.map((r) => ({
     id: r.id, wie_naam: r.wie_naam, datum: r.datum, start_op: r.start_op, eind_op: r.eind_op, minuten: r.minuten, notitie: r.notitie,
     factureerbaar: r.factureerbaar, bron: r.bron, factuur_id: ik.zaakvoerder ? r.factuur_id : null, created_at: r.created_at,

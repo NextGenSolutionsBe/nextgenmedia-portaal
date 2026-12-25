@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { zonderBedragen } from '../lib/uitvoering/tijd'
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { syncUrenFacturen, minutenPerKaart, laadTijd, urenVerslag } = require('../lib/uitvoering/tijd-server') as typeof import('../lib/uitvoering/tijd-server')
+const { syncUrenFacturen, minutenPerKaart, laadTijd, urenVerslag, wijzigUren, haalUrenWeg } = require('../lib/uitvoering/tijd-server') as typeof import('../lib/uitvoering/tijd-server')
 
 const KAART = '11111111-1111-4111-8111-111111111111'
 const VERSTUURD = 'aaaaaaaa-0000-4000-8000-000000000001'
@@ -153,6 +153,28 @@ test('de factuur waarin het item zat is geannuleerd: de uren komen weer op een e
   const nieuw = db.tabellen.invoices.find((f) => ![OPEN, VERSTUURD, 'hoofd'].includes(f.id))!
   assert.equal(nieuw.amount_excl, 100)
   assert.equal(vanUur(db, 'u2'), nieuw.id)
+})
+
+test('uren liggen vast zodra ze op een verstuurde factuur staan, ook als hun factuur in een andere zit', async () => {
+  const HOOFD = 'aaaaaaaa-0000-4000-8000-000000000009', U = 'bbbbbbbb-0000-4000-8000-000000000001'
+  const ik = { userId: 'u', naam: 'Jan Voorbeeld', zaakvoerder: true } as never
+  const met = (hoofd: Rij) => {
+    const db = wereld()
+    db.tabellen.project_uren = [uur(U, '2026-11-10', 60, OPEN)]
+    Object.assign(factuur(db, OPEN), { status: 'geannuleerd', gebundeld_in: HOOFD, voorstel_sleutel: `uren:${KAART}:2026-11` })
+    db.tabellen.invoices.push({ id: HOOFD, voorstel_sleutel: null, status: 'te_versturen', cancelled_at: null, amount_excl: 500, client_id: 'k1', contract_id: 'c1', gebundeld_in: null, ...hoofd })
+    return db
+  }
+  const dicht = met({ status: 'verstuurd' })
+  await assert.rejects(wijzigUren(dicht as never, U, { duur: '3u' }, ik), /liggen vast/)
+  await assert.rejects(haalUrenWeg(dicht as never, U, ik), /liggen vast/)
+  assert.equal(dicht.tabellen.project_uren[0].minuten, 60)
+  assert.equal((await laadTijd(dicht as never, KAART, ik)).uren[0].opFactuur, 'verstuurd')
+  await wijzigUren(dicht as never, U, { notitie: 'Knop hersteld' }, ik)
+  assert.equal(dicht.tabellen.project_uren[0].notitie, 'Knop hersteld', 'een notitie mag altijd')
+  const open = met({})
+  await wijzigUren(open as never, U, { duur: '3u' }, ik)
+  assert.equal(open.tabellen.project_uren[0].minuten, 180)
 })
 
 test('nieuwe regels bewaren mislukt: de vorige blijven staan en de volgende ronde zet het recht', async () => {

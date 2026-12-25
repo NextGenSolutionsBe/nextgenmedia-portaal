@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesPersoon, magIk } from '@/lib/instellingen/laden'
-import { magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
+import { klantenVoor, magKlantKoppelen, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { magFinancieel, laadTarieven } from '@/lib/personeel/server'
 import { safeMessage } from '@/lib/api-error'
 import { tariefOp } from '@/lib/personeel/kost'
@@ -44,13 +44,15 @@ export async function GET(req: NextRequest) {
       const tar = tariefOp(await laadTarieven(admin, pid), datum)
       return NextResponse.json({ tarief: tar ? videoTarief(tar) : null })
     }
-    const [{ data: mensen }, { data: klanten }] = await Promise.all([
+    const vast = await vastVoor(t.p.userId)
+    const [{ data: mensen }, { data: klanten }, eigen] = await Promise.all([
       admin.from('personeel').select('id, voornaam, achternaam, type, actief').order('voornaam'),
       admin.from('clients').select('id, company_name').is('archived_at', null).order('company_name'),
+      vast ? klantenVoor(t.p.userId, vast) : null,
     ])
     return NextResponse.json({
       medewerkers: ((mensen ?? []) as { id: string; voornaam: string; achternaam: string | null; type: string; actief: boolean }[]).map((m) => ({ id: m.id, naam: naamVan(m), type: m.type, actief: m.actief !== false })),
-      klanten: klanten ?? [],
+      klanten: ((klanten ?? []) as { id: string; company_name: string }[]).filter((k) => !eigen || eigen.has(k.id)),
     })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
