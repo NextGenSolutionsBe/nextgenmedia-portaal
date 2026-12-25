@@ -13,11 +13,13 @@ const euro = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', curre
  * naam, twee verplichte vinkjes (voorwaarden en privacy) en een handtekening.
  * Twee keer tekenen telt één keer; er vertrekt geen mail naar de klant.
  */
-export function RapportAkkoord({ token, contact, klant, workflows, voorwaarden: eigen, betaling }: {
+export function RapportAkkoord({ token, contact, klant, workflows, voorwaarden: eigen, betaling, versie }: {
   token: string; contact: string | null; klant: string
   workflows: { id: string; naam: string; prijs: number | null }[]
   voorwaarden: EigenVoorwaarden | null
   betaling: { tekst: string; versie: string } | null
+  /** Wanneer het rapport dat hier staat afgerond werd: gaat mee bij het tekenen. */
+  versie: string | null
 }) {
   const [kies, setKies] = useState<Set<string>>(() => new Set(workflows.map((w) => w.id)))
   const [naam, setNaam] = useState(contact ?? '')
@@ -39,7 +41,7 @@ export function RapportAkkoord({ token, contact, klant, workflows, voorwaarden: 
     try {
       const r = await fetch(`/api/rapport/${encodeURIComponent(token)}/teken`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ naam, workflows: [...kies], akkoord_voorwaarden: voorwaarden, akkoord_privacy: privacy, handtekening: png, voorwaarden_versie: eigen?.versie ?? null }),
+        body: JSON.stringify({ naam, workflows: [...kies], akkoord_voorwaarden: voorwaarden, akkoord_privacy: privacy, handtekening: png, voorwaarden_versie: eigen?.versie ?? null, rapport_versie: versie }),
       })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Er ging iets mis.')

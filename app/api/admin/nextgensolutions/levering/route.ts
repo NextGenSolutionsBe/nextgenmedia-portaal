@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
+import { weigerActie } from '@/lib/uitvoering/rechten-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { controleerStory, type StoryInvoer } from '@/lib/ngs/levering'
@@ -57,6 +58,8 @@ export async function POST(req: NextRequest) {
   if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
+    const geenRecht = await weigerActie(['ngs_levering', 'nextgensolutions'], b.actie)
+    if (geenRecht) return geenRecht
     const admin = createAdminSupabaseClient()
     const door = await wie(user)
     let antwoord: Record<string, unknown> = { ok: true }

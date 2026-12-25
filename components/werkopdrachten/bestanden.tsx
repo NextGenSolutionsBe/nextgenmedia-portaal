@@ -64,7 +64,7 @@ export function Bestanden({ woId, api, bestanden, team, ikId, magOpladen, onVera
             const soort = bestandSoort(b.naam)
             const Icoon = ICOON[soort]
             const kanZien = soort === 'excel' || soort === 'pdf' || soort === 'beeld' || soort === 'video'
-            const eigen = team ? true : b.personeel_id === ikId
+            const eigen = team ? true : magOpladen && b.personeel_id === ikId
             return (
               <li key={b.id} className="py-2 flex items-center gap-3">
                 <Icoon className={`h-5 w-5 shrink-0 ${soort === 'excel' ? 'text-green-700' : soort === 'pdf' ? 'text-red-600' : 'text-gray-500'}`} />

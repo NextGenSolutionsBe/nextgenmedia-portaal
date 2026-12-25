@@ -14,10 +14,22 @@ const RijkeEditor = dynamic(() => import('@/app/admin/agenda/rijke-editor').then
  * De briefing: opgemaakte tekst (koppen, vet, lijstjes, afvinklijst, tabellen,
  * links). Het team schrijft en bewaart vanzelf; de medewerker leest.
  */
-export function Briefing({ woId, json, tekst, mag, onBewaar }: { woId: string; json: unknown; tekst: string | null; mag: boolean; onBewaar?: (json: DocNode, tekst: string) => void }) {
+export function Briefing({ woId, json, tekst, mag, onBewaar }: { woId: string; json: unknown; tekst: string | null; mag: boolean; onBewaar?: (json: DocNode, tekst: string) => unknown }) {
   const klok = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   // Enkel echte invoer bewaart: de editor zet de tekst bij het openen netjes, dat mag geen opslag geven.
   const aangeraakt = useRef(false)
+  // Eén bewaring tegelijk: komt er tijdens een trage bewaring nieuwe tekst bij, dan vertrekt enkel de
+  // laatste versie erna. Anders komt een oude versie soms na de nieuwe toe.
+  const loopt = useRef(false)
+  const wacht = useRef<[DocNode, string] | null>(null)
+  const bewaar = async (j: DocNode, t: string): Promise<void> => {
+    if (loopt.current) { wacht.current = [j, t]; return }
+    loopt.current = true
+    try { await onBewaar?.(j, t) } catch { /* de pagina toont de fout zelf */ } finally { loopt.current = false }
+    const v = wacht.current
+    wacht.current = null
+    if (v) await bewaar(...v)
+  }
   if (!mag && !json && !tekst) return <p className="text-sm text-gray-400">Nog geen briefing.</p>
   return (
     <div className="prose-sm max-w-none" onKeyDown={() => { aangeraakt.current = true }} onPaste={() => { aangeraakt.current = true }} onMouseUp={() => { aangeraakt.current = true }}>
@@ -31,7 +43,7 @@ export function Briefing({ woId, json, tekst, mag, onBewaar }: { woId: string; j
         onWijzig={(j, t) => {
           if (!onBewaar || !aangeraakt.current) return
           if (klok.current) clearTimeout(klok.current)
-          klok.current = setTimeout(() => onBewaar(j, t), 900)
+          klok.current = setTimeout(() => void bewaar(j, t), 900)
         }}
       />
     </div>

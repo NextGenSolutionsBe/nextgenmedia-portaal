@@ -30,6 +30,8 @@ type Admin = { from: (t: string) => any }
 
 const MAX_PER_RONDE = 45
 const MAX_UIDS = 400
+/** Grotere mails lezen we niet (bijlagen van vele MB). */
+const MAX_GROOTTE = 3_000_000
 const TEGELIJK = 4
 const KOPPEN = ['list-unsubscribe', 'list-id', 'precedence', 'auto-submitted', 'x-autoreply', 'x-autorespond', 'x-auto-response-suppress']
 
@@ -64,6 +66,8 @@ async function scanMailbox(admin: Admin, mb: ReturnType<typeof mailboxen>[number
   const eigen = new Set(mailboxen().map((m) => m.gebruiker))
   const uit: ProjectScan = { mailbox: mb.gebruiker, gelezen: 0, beoordeeld: 0, voorstellen: 0, fout: null, klaar: true }
   const client = new ImapFlow({ host: mb.host, port: mb.poort, secure: mb.poort === 993, auth: { user: mb.gebruiker, pass: mb.wachtwoord }, logger: false, socketTimeout: 90_000 })
+  // Valt de verbinding weg, dan komt dat ook als afgewezen opdracht; zonder luisteraar zou een 'error' de hele functie laten crashen.
+  client.on('error', () => null)
   let uidValidity = 0
   let laatste: number | null = null
   try {
@@ -84,7 +88,7 @@ async function scanMailbox(admin: Admin, mb: ReturnType<typeof mailboxen>[number
 
       // Goedkoop: enkel de envelop en een paar koppen. Daarmee vallen de meeste mails al af.
       const perUid = new Map<number, Kandidaat | null>()
-      for await (const m of client.fetch(uids, { uid: true, envelope: true, headers: KOPPEN }, { uid: true })) {
+      for await (const m of client.fetch(uids, { uid: true, envelope: true, size: true, headers: KOPPEN }, { uid: true })) {
         uit.gelezen++
         const env = m.envelope
         const van = normEmail(env?.from?.[0]?.address)
@@ -94,7 +98,7 @@ async function scanMailbox(admin: Admin, mb: ReturnType<typeof mailboxen>[number
         const ontvangers = [...(env?.to ?? []), ...(env?.cc ?? [])].length
         const koppen = leesKoppen(m.headers ? m.headers.toString('utf8') : '')
         const formulier = lijktFormulier(onderwerp)
-        const overslaan = !env || !van
+        const overslaan = !env || !van || (m.size ?? 0) > MAX_GROOTTE
           || (isEigen(van, eigen) && !formulier)
           || Date.now() - new Date(ontvangen).getTime() > MAX_LEEFTIJD_DAGEN * 86_400_000
           || !!massamail({ van, onderwerp, koppen, aantalOntvangers: ontvangers })
@@ -133,10 +137,14 @@ async function scanMailbox(admin: Admin, mb: ReturnType<typeof mailboxen>[number
         for (const c of rij) {
           try {
             const msg = await client.fetchOne(String(c.uid), { source: true }, { uid: true })
-            if (!msg || !msg.source || msg.source.length > 3_000_000) { teksten.push(null); continue }
+            if (!msg || !msg.source || msg.source.length > MAX_GROOTTE) { teksten.push(null); continue }
             const p = await simpleParser(msg.source, { skipImageLinks: true, skipTextToHtml: true })
             teksten.push(nieuwDeel(p.text ?? (typeof p.html === 'string' ? p.html.replace(/<[^>]+>/g, ' ') : ''), 3000) || null)
-          } catch { teksten.push(null) }
+          } catch (e) {
+            // Verbinding weg: stoppen vóór de bladwijzer opschuift, de volgende ronde leest deze mails opnieuw.
+            if (!client.usable) throw e
+            teksten.push(null)
+          }
         }
         const oordelen = await Promise.allSettled(rij.map(async (c, i) => {
           const t = teksten[i]
@@ -189,7 +197,8 @@ async function scanMailbox(admin: Admin, mb: ReturnType<typeof mailboxen>[number
     uit.klaar = false
   } finally {
     await client.logout().catch(() => client.close())
-    await admin.from('mail_project_scan').upsert({ mailbox: mb.gebruiker, uidvalidity: uidValidity || null, laatste_uid: laatste, laatst_gelezen_op: new Date().toISOString(), beoordeeld: uit.beoordeeld, fout: uit.fout }, { onConflict: 'mailbox' }).then(() => null, () => null)
+    // Geraakten we niet in de mailbox (aanmelden mislukt), dan blijft de bladwijzer staan.
+    await admin.from('mail_project_scan').upsert({ mailbox: mb.gebruiker, ...(uidValidity ? { uidvalidity: uidValidity, laatste_uid: laatste } : {}), laatst_gelezen_op: new Date().toISOString(), beoordeeld: uit.beoordeeld, fout: uit.fout }, { onConflict: 'mailbox' }).then(() => null, () => null)
   }
   return uit
 }

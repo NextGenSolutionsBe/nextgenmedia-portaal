@@ -4,6 +4,7 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { normaliseerDiensten, isBron, projectVerantwoordelijke, normaliseerBtw } from '@/lib/opdrachten-kanban'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { magKaartZien } from '@/lib/bedrijven/afscherming-server'
+import { weigerActie } from '@/lib/uitvoering/rechten-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,6 +20,8 @@ export async function POST(req: NextRequest) {
   try {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const geenRecht = await weigerActie(['opdrachten'], 'wijzig')
+    if (geenRecht) return geenRecht
     const b = await req.json().catch(() => ({}))
     const items = Array.isArray(b.items) ? b.items.slice(0, 300) : []
     if (!items.length) return NextResponse.json({ error: 'Niets om te bewaren.' }, { status: 400 })

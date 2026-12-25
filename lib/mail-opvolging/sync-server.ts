@@ -47,6 +47,8 @@ async function leesMailbox(admin: Admin, mb: Mailbox, boek: Adresboek & { namen:
   const perKlant = projectVanKlant(projecten)
   const actief = new Map(projecten.map((p) => [p.id, p]))
   const client = new ImapFlow({ host: mb.host, port: mb.poort, secure: mb.poort === 993, auth: { user: mb.gebruiker, pass: mb.wachtwoord }, logger: false, socketTimeout: 90_000 })
+  // Valt de verbinding weg, dan komt dat ook als afgewezen opdracht; zonder luisteraar zou een 'error' de hele functie laten crashen.
+  client.on('error', () => null)
   const uit: MapResultaat[] = []
   try {
     await client.connect()

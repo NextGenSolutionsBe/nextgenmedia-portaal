@@ -167,18 +167,20 @@ export const isPakketKey = (v: unknown): v is CarePakketKey => v === 'basis' || 
 /**
  * Enkel publieke https-adressen worden door de monitoring opgevraagd: geen
  * localhost, geen interne of private IP-adressen (de server vraagt de link op).
+ * Dit kijkt naar de link zelf; waar ze echt uitkomt (het IP-adres en elke
+ * doorverwijzing) kijkt de monitoring na bij het ophalen (veiligOphalen).
  */
 export function veiligeMonitorUrl(v: string | null | undefined): boolean {
   if (!v) return false
   let u: URL
   try { u = new URL(v) } catch { return false }
   if (u.protocol !== 'https:' || u.username || u.password) return false
-  const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
   if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal') || !h.includes('.')) return false
   const ip4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h)
   if (ip4) {
     const [a, b] = [Number(ip4[1]), Number(ip4[2])]
-    if (a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)) return false
+    if (a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 192 && b === 0 && Number(ip4[3]) === 0) || (a === 198 && (b === 18 || b === 19)) || a >= 224) return false
   }
   if (h.includes(':')) return false // IPv6-adressen niet
   return true
