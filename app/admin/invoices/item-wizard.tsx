@@ -86,6 +86,8 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
   const [regels, setRegels] = useState<FactuurRegel[]>([])
   /** Regels uit samengevoegde facturen bij het openen: de server weigert als dat intussen veranderde. */
   const samengevoegd = useRef<string[]>([])
+  /** De maand waar de factuur over gaat, als die verschilt van haar datum (januari staat op 31 december): die blijft. */
+  const eigenPeriode = useRef<string | null>(null)
   /** De regels die dit venster laadde of al verstuurde: staat er intussen iets anders op de factuur, dan weigert de server. */
   const geladen = useRef<FactuurRegel[]>([])
   const [kosten, setKosten] = useState<InterneKost[]>([])
@@ -127,6 +129,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
             klant_referentie: f.klant_referentie ?? '', eind_maand: '',
             terugkerende_omzet: typeof f.terugkerende_omzet === 'boolean' ? f.terugkerende_omzet : null,
           })
+          eigenPeriode.current = f.periode && f.periode !== String(f.invoice_date).slice(0, 7) ? String(f.periode) : null
           setRegels(j.regels ?? []); samengevoegd.current = samengevoegdeRegels(j.regels ?? []); geladen.current = j.regels ?? []; setMededeling(f.mededeling ?? ''); setNotitie(f.note ?? '')
         } else if (recurringMaand) {
           const haal = async (pad: string) => { const r = await fetch(`/api/admin/invoices/${pad}`, { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j }
@@ -135,7 +138,8 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
           const d = j.detail
           if (!d) throw new Error('Voor deze maand bestaat al een eigen item. Open dat item om het aan te passen.')
           if (d.klant) setKlant(d.klant)
-          setBasis((b) => ({ ...b, datum: d.datum, contract_id: j.contract_id ?? '', titel: d.titel ?? '', type: 'terugkerend', termijn: String(d.betaaltermijn ?? i.betalingstermijn_dagen) }))
+          setBasis((b) => ({ ...b, datum: d.datum, contract_id: j.contract_id ?? '', titel: d.titel ?? '', type: 'terugkerend', klant_referentie: d.klant_referentie ?? '', termijn: String(d.betaaltermijn ?? i.betalingstermijn_dagen) }))
+          eigenPeriode.current = recurringMaand.maand
           setRegels(hernummer((d.regels ?? []).map((x: FactuurRegel) => ({ ...x, id: null })))); setMededeling(d.mededeling ?? ''); setNotitie(d.notitie ?? '')
         } else {
           setBasis((b) => ({ ...b, termijn: String(i.betalingstermijn_dagen) }))
@@ -225,7 +229,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
         client_id: klant!.id, contract_id: basis.contract_id || null, description: basis.titel || null, invoice_date: basis.datum,
         payment_term_days: termijn, factuur_type: basis.type, klant_referentie: basis.klant_referentie || null,
         prestatie_van: basis.prestatie_van || null, prestatie_tot: basis.prestatie_tot || null,
-        periode: basis.prestatie_van ? basis.prestatie_van.slice(0, 7) : basis.datum.slice(0, 7),
+        periode: basis.prestatie_van ? basis.prestatie_van.slice(0, 7) : eigenPeriode.current ?? basis.datum.slice(0, 7),
         mededeling: mededeling || null, note: notitie || null, regels,
         terugkerende_omzet: basis.terugkerende_omzet ?? (basis.type === 'terugkerend' || !!recurringMaand),
       }

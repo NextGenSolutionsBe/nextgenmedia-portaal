@@ -7,7 +7,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { billingDateFor, btwOfStandaard, normalizeInvoiceStatus, termijnOfStandaard } from '@/lib/invoices'
 import { SERVICE_LABELS } from '@/lib/utils'
 import { berekenTotalen, normaliseerRegels, regelUitBedrag, type FactuurRegel } from '@/lib/facturen/regels'
-import { bepaalStatus, ontleedSleutel, vandaagBrussel } from '@/lib/facturatie/planner-model'
+import { bepaalStatus, dagBrussel as dag, ontleedSleutel, vandaagBrussel } from '@/lib/facturatie/planner-model'
 import { aandachtspunten, ontbrekendeGegevens, type ItemDetail, type KlantInfo } from '@/lib/facturatie/item-model'
 import { verschuifMaanden, maandenTussen } from '@/lib/facturatie/maanden'
 import { heeftEigenBedrag, lijnenDragenBedrag } from '@/lib/facturatie/reeks'
@@ -24,7 +24,6 @@ const naarKlant = (r: KlantRij | null): KlantInfo | null => (r ? {
   id: r.id, naam: r.company_name, contact: r.contact_name, email: r.email, facturatie_email: r.facturatie_email, telefoon: r.telefoon,
   btw: r.btw_nummer, straat: r.adres_straat, postcode: r.adres_postcode, gemeente: r.adres_gemeente, land: r.adres_land,
 } : null)
-const dag = (v: unknown) => (v ? String(v).slice(0, 10) : null)
 const svc = (s: string | null | undefined) => (s ? (SERVICE_LABELS[s] ?? s) : null)
 const lijnNaarRegel = (l: Record<string, unknown>) => ({ ...l, artikel: l.artikel ?? l.omschrijving })
 /** Niets te lezen (geen klant of contract op het item). */

@@ -61,12 +61,6 @@ export async function zetMaandStatus(admin: Admin, recurringId: string, month: s
   return { ok: true, taskId: null, warning: null }
 }
 
-/** Definitie gewijzigd: er is geen externe taak meer om bij te werken. Blijft bestaan voor de aanroepers. */
-export async function werkToekomstigeMaandenBij(_admin: Admin, _recurringId: string): Promise<{ bijgewerkt: number; fouten: string[] }> {
-  void _admin; void _recurringId
-  return { bijgewerkt: 0, fouten: [] }
-}
-
 export type StopResultaat = {
   ok: true
   geannuleerdeMaanden: string[]

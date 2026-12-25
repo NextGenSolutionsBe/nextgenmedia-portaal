@@ -36,7 +36,7 @@ export function metKolommen(db: Db): Db {
     let kolommen = '*'
     const enkel = (r: Rij) => (kolommen === '*' || kolommen.includes('(') ? r : Object.fromEntries(kolommen.split(',').map((k) => [k.trim(), r[k.trim()] ?? null])))
     const waarden = (k: string, past: (v: any) => boolean) => q.in(k, (db.tabellen[tabel] ?? []).map((r) => r[k]).filter((v) => v !== null && v !== undefined && past(v)))
-    q.select = (k?: string) => { kolommen = k ?? '*'; return select() }
+    q.select = (k?: string, o?: { count?: string }) => { kolommen = k ?? '*'; return select(k, o) }
     q.gte = (k: string, v: any) => waarden(k, (x) => x >= v)
     q.lte = (k: string, v: any) => waarden(k, (x) => x <= v)
     q.gt = (k: string, v: any) => waarden(k, (x) => x > v)

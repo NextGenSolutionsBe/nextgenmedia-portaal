@@ -34,7 +34,7 @@ const factuur = { id: 'i1', verzendstatus: 'te_versturen', invoice_date: '2027-0
 const item = (id: string) => ({
   id, bron: id.startsWith('inv:') ? 'invoice' : 'recurring', invoice_id: id.startsWith('inv:') ? id.slice(4) : null, recurring_id: id.startsWith('inv:') ? null : 'a', maand: null, status: 'gepland', ontbrekend: [], aandacht: [], bijlagen: [],
   contract_id: null, client_id: 'k1', verzonden_op: null, verzonden_door: null, betaald_op: null, betaald_bedrag: 0, bedrag_incl: 1184.59, km_ritten: null,
-  detail: { klant, project: null, titel: 'Beheer', type: null, datum: '2027-01-31', prestatie_van: null, prestatie_tot: null, periode: '2027-01', betaaltermijn: 30, klant_referentie: null, bestelbon: null, regels: [regel], mededeling: null, notitie: null, extern_factuurnummer: nummer },
+  detail: { klant, project: null, titel: 'Beheer', type: null, datum: '2027-01-31', prestatie_van: null, prestatie_tot: null, periode: '2027-01', betaaltermijn: 30, klant_referentie: 'PO-77', bestelbon: null, regels: [regel], mededeling: null, notitie: null, extern_factuurnummer: nummer },
 })
 const moment = (id: string): any => ({ id, bronId: id.slice(4), bron: id.startsWith('inv:') ? 'invoice' : 'recurring', klant: 'Voorbeeld BV', datum: '2027-01-31', status: 'gepland', type: 'Factuur', acties: { kanVerplaatsen: false }, bedrag_excl: 979 })
 
@@ -165,4 +165,24 @@ test('een factuurnummer dat je zelf typte, blijft staan als het item opnieuw gel
   await r.typ('bv. 2026-124', '2027-0035')
   deel.km.onKm('inv:i2'); await r.rust()
   assert.deepEqual([r.waarde('bv. 2026-124'), deel.maken.nummer], ['2027-0035', '2027-0035'])
+})
+
+test('een factuur van 31 december over januari blijft over januari gaan, wat je er ook aan verandert', async () => {
+  const bewaarde = async (props: object) => {
+    vragen.length = 0
+    const s = await wizard(props)
+    for (let i = 0; i < 2; i++) await s.klik('Volgende')
+    if (!('invoiceId' in props)) await s.klik('Geen interne kost')
+    await s.klik('Volgende')
+    await s.klik('Opslaan')
+    return vragen.filter((v) => v.body && !v.url.endsWith('/kosten')).at(-1)!.body
+  }
+  bewaard = { ...bewaard, factuur: { ...factuur, invoice_date: '2026-12-31', periode: '2027-01' } }
+  assert.deepEqual([(await bewaarde({ invoiceId: 'i1' })).periode, bewaard.factuur.invoice_date], ['2027-01', '2026-12-31'])
+  // Gaat ze over de maand waarin ze staat, dan volgt ze haar datum zoals altijd.
+  bewaard = { ...bewaard, factuur: { ...factuur, invoice_date: '2026-12-31', periode: '2026-12' } }
+  assert.equal((await bewaarde({ invoiceId: 'i1' })).periode, '2026-12')
+  // Een maand van een reeks die een eigen factuur wordt: de maand van de reeks, met de referentie van de klant.
+  const maand = await bewaarde({ recurringMaand: { recurring_id: 'a', maand: '2027-02', momentId: 'rec:a:2027-02' } })
+  assert.deepEqual([maand.action, maand.invoice_date, maand.periode, maand.klant_referentie], ['aanmaken', '2027-01-31', '2027-02', 'PO-77'])
 })
