@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useRef, useState } from 'react'
-import { ExternalLink, MessageSquare } from 'lucide-react'
+import { AlertTriangle, ExternalLink, MessageSquare } from 'lucide-react'
 import { MetricoolCalendarView, type MetricoolCalPost } from '@/components/metricool/calendar-view'
 import { METRICOOL_LOGIN_URL } from '@/lib/metricool-feedback'
 
@@ -33,22 +33,34 @@ export function PortalMetricool() {
   const [posts, setPosts] = useState<MetricoolCalPost[]>([])
   const [loading, setLoading] = useState(false)
   const [notConfigured, setNotConfigured] = useState(false)
+  const [fout, setFout] = useState<string | null>(null)
   const range = useRef<{ start: string; end: string } | null>(null)
 
   const fetchPosts = useCallback(async (start: string, end: string) => {
-    range.current = { start, end }
+    const vraag = { start, end }
+    range.current = vraag
     setLoading(true)
-    try {
-      const res = await fetch(`/api/portal/metricool/posts?start=${start}&end=${end}`)
-      const j = await res.json()
-      if (j.configured === false) setNotConfigured(true)
-      setPosts(j.posts ?? [])
-    } catch { setPosts([]) } finally { setLoading(false) }
+    const res = await fetch(`/api/portal/metricool/posts?start=${start}&end=${end}`).catch(() => null)
+    const j = await res?.json().catch(() => null)
+    // Intussen naar een andere maand gebladerd: enkel dat antwoord telt nog.
+    if (range.current !== vraag) return
+    setLoading(false)
+    // Een storing is geen lege maand: zeggen dat we de planning even niet kunnen lezen, en laten staan wat er al was.
+    if (!res?.ok || !j) { setFout(j?.error || 'De planning is even niet beschikbaar.'); return }
+    setFout(null)
+    if (j.configured === false) setNotConfigured(true)
+    setPosts(j.posts ?? [])
   }, [])
 
   return (
     <div className="space-y-4">
       <FeedbackKnop url={METRICOOL_LOGIN_URL} />
+      {fout && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2" role="alert">
+          <p className="flex gap-2"><AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />{fout}</p>
+          <button type="button" onClick={() => range.current && fetchPosts(range.current.start, range.current.end)} disabled={loading} className="btn-secondary !py-1 text-xs">Opnieuw proberen</button>
+        </div>
+      )}
       {notConfigured ? (
         <div className="card-base text-sm text-gray-500">De planning is momenteel niet beschikbaar. Neem gerust contact op met NextGenMedia.</div>
       ) : (
