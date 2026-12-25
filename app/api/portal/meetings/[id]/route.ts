@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalPermission, logPortalAction } from '@/lib/portal-auth'
+import { rateLimit } from '@/lib/rate-limit'
 import {
   klantappMeeting, klantappWeergave, annuleerViaLink, verplaatsKlantboeking, BoekingFout,
 } from '@/lib/meetings/klantboeking-server'
@@ -28,6 +29,9 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       return NextResponse.json({ meeting: klantappWeergave(x) })
     }
     if (b.actie === 'verplaats') {
+      // Zelfde rem als bij het boeken (elke keer een mail aan iedereen). Annuleren kan altijd.
+      const rl = await rateLimit(`kb:klantapp:verplaats:${g.session.userId}`, { limit: 10, windowSec: 3600 })
+      if (!rl.allowed) return NextResponse.json({ error: 'Even te veel aanvragen. Probeer het later opnieuw.' }, { status: 429 })
       const x = await verplaatsKlantboeking(admin, m, { soort: 'klantapp' }, b.start)
       await logPortalAction(g.session, 'meeting.verplaatst', { type: 'klant_meeting', id: m.id }, { req, meta: { naar: x.starts_at } })
       return NextResponse.json({ meeting: klantappWeergave(x) })

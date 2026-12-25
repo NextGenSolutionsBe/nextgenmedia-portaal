@@ -261,7 +261,7 @@ export function herinneringsMail(m: MailMeeting): { onderwerp: string; tekst: st
   const namen = m.ontvangers.map((p) => p.naam).filter((n): n is string => !!n)
   const aanhef = namen.length ? naamLijst(namen) : m.klant_naam
   const delen = [
-    `Beste ${aanhef},`,
+    aanhef ? `Beste ${aanhef},` : 'Beste,',
     `Een korte herinnering aan onze meeting "${m.titel}" op ${wanneer(m.starts_at, tz)} (${tijdzoneLabel(tz)}).`,
   ]
   if (m.meet_url) delen.push(`Je neemt deel via Google Meet:\n${m.meet_url}`)

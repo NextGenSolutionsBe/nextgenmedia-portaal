@@ -3,7 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalPermission, sessionCan, logPortalAction } from '@/lib/portal-auth'
 import { rateLimit } from '@/lib/rate-limit'
 import { KB_DUUR_MIN, KB_MIN_VOORAF_TEKST, KB_VENSTER } from '@/lib/meetings/klantboeking'
-import { boekKlantmeeting, klantappMeetings, klantappMeeting, klantappWeergave, meetingTeam, BoekingFout } from '@/lib/meetings/klantboeking-server'
+import { boekKlantmeeting, klantappMeetings, klantappMeeting, klantappWeergave, meetingTeam, controleerTeamlidKeuze, BoekingFout } from '@/lib/meetings/klantboeking-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
   const b = await req.json().catch(() => ({})) as Record<string, unknown>
   try {
     const admin = createAdminSupabaseClient()
-    const bedrijf = await bedrijfVan(g.session.clientId)
+    const [bedrijf] = await Promise.all([bedrijfVan(g.session.clientId), controleerTeamlidKeuze(admin, g.session.clientId, b.teamlid_id)])
     const r = await boekKlantmeeting(admin, {
       aanvraag_sleutel: b.aanvraag_sleutel, naam: b.naam, email: b.email, reden: b.onderwerp, start: b.start, bedrijf,
     }, new Date(), { clientId: g.session.clientId, bedrijf, doorEmail: g.session.email, extraDeelnemers: b.deelnemers, teamlidId: b.teamlid_id || null })

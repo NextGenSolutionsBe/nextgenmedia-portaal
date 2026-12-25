@@ -16,6 +16,7 @@ import {
 } from '@/lib/meetings/model'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { viaApp } from '@/lib/meetings/uitnodiging'
+import { voorGenodigde } from '@/lib/meetings/klantboeking'
 import { stuurUitnodiging } from '@/lib/meetings/uitnodiging-server'
 
 /**
@@ -189,8 +190,9 @@ export async function stapGoogle(admin: Admin, m: MeetingRij, opts: { bijwerken?
     if (wilMeet(m)) ev = await zorgVoorMeet(m.agenda_id, ev, m.id, herhaling, verwittigen)
     // Werd een online meeting een meeting op locatie zonder link: de Meet-link eraf.
     else if (ev.meetUrl) ev = await werkMeetingEventBij(m.agenda_id, ev.calendarId, ev.eventId, { geenMeet: true, verwittigen })
-    // Een nieuwe uitnodiging bij het aanmaken; na een wijziging een update.
-    const nieuweUitnodiging = m.uitnodiging_status !== 'verzonden' || !!opts.bijwerken
+    // Een nieuwe uitnodiging bij het aanmaken; na een wijziging een update. Ook als Google of de mail
+    // bij die wijziging mislukte en we het nu opnieuw proberen: de genodigden weten het dan nog niet.
+    const nieuweUitnodiging = m.uitnodiging_status !== 'verzonden' || bijwerken || !!m.uitnodiging_fout
     const basis: Partial<MeetingRij> = {
       google_event_id: ev.eventId, google_calendar_id: ev.calendarId, meet_url: wilMeet(m) ? ev.meetUrl ?? m.meet_url : null,
       google_status: 'ok', google_fout: null,
@@ -223,6 +225,17 @@ export async function stapGoogle(admin: Admin, m: MeetingRij, opts: { bijwerken?
       ...(m.uitnodiging_status === 'verzonden' ? {} : { uitnodiging_status: 'mislukt' }),
     })
   }
+}
+
+/**
+ * Het team paste een klantboeking aan. Verplaatst de klant ze zelf, dan stuurt die weg een nieuwe
+ * bevestiging; hier krijgt hij de wijziging zoals elke genodigde. Zijn beheerlink blijft werken.
+ * Enkel als de klant ooit een bevestiging kreeg (ook als een latere mislukte) en de afspraak in Google staat. Een fout komt op de meeting.
+ */
+export async function meldWijzigingKlantboeking(admin: Admin, m: MeetingRij, verplaatstVan: { starts_at: string; ends_at: string } | null = null): Promise<MeetingRij> {
+  if (m.bron !== 'klantboeking' || m.status !== 'ingepland' || m.uitnodiging_via !== 'app' || m.google_status !== 'ok' || !m.bevestiging_op) return m
+  const r = await stuurUitnodiging(admin, m, 'update', { verplaatstVan })
+  return bewaar(admin, m.id, r.ok ? { uitnodiging_fout: null, uitnodiging_op: nu(), uitnodiging_naar: r.naar } : { uitnodiging_fout: r.fout })
 }
 
 /**
@@ -311,9 +324,10 @@ export async function laatsteHerinnering(admin: Admin, meetingId: string): Promi
 
 /** Mail opbouwen uit de meeting zoals ze NU is: een gewijzigde titel of agenda gaat mee. */
 export function bouwHerinnering(m: MeetingRij, ontvangers: Persoon[]) {
+  m = voorGenodigde({ ...m, klant_ontvangers: ontvangers })
   const mail = herinneringsMail({
     klant_naam: m.klant_naam, titel: m.titel, starts_at: m.starts_at, meet_url: wilMeet(m) ? m.meet_url : null,
-    beschrijving: m.beschrijving, organisator_naam: m.organisator_naam, organisator_email: m.organisator_email, ontvangers, tijdzone: m.tijdzone,
+    beschrijving: m.beschrijving, organisator_naam: m.organisator_naam, organisator_email: m.organisator_email, ontvangers: m.klant_ontvangers, tijdzone: m.tijdzone,
     locatie: m.vorm === 'locatie' ? m.locatie ?? null : null, afzender: m.bedrijf === 'nextgensolutions' ? 'NextGenSolutions' : 'NextGenMedia',
   })
   // Huisstijl van het bedrijf van de meeting, zoals de uitnodiging (9 dec 2026), met de handtekening van de organisator.
@@ -355,7 +369,8 @@ export async function verstuurHerinnering(admin: Admin, h: HerinneringRij): Prom
     await zet({ status: 'overgeslagen', fout: 'Te kort voor de start van de meeting; niet meer verstuurd.', bezig_sinds: null })
     return 'overgeslagen'
   }
-  if (!m.meet_url) {
+  // Op locatie zonder Meet hoort er geen link te zijn: dan staat het adres in de mail.
+  if (wilMeet(m) && !m.meet_url) {
     await zet({ status: 'mislukt', fout: 'Er is nog geen Google Meet-link. Los eerst de agenda-stap op en verstuur dan opnieuw.', bezig_sinds: null })
     return 'mislukt'
   }

@@ -8,7 +8,7 @@
 //     niet bezet in Google, ClickUp of de app zelf
 // De server rekent de vrije momenten uit en controleert bij het boeken opnieuw.
 
-import { STANDAARD_TIJDZONE, zoneNaarIso, dag, uur, datumLang, datumKort, isEmail, tijdzoneLabel } from '@/lib/meetings/model'
+import { STANDAARD_TIJDZONE, zoneNaarIso, dag, uur, datumLang, datumKort, isEmail, tijdzoneLabel, type Persoon } from '@/lib/meetings/model'
 import { clickupMeetingBezet, type ClickupTaak } from '@/lib/meetings/kalender'
 
 /**
@@ -126,11 +126,14 @@ export function clickupBezet(taken: ClickupTaak[]): Interval[] {
   return clickupMeetingBezet(taken)
 }
 
+/** Regeleindes en randspaties gelijk: een tekst die langs een formulier ging, blijft zo herkenbaar. */
+const platteTekst = (s: unknown): string => String(s ?? '').replace(/\r\n?/g, '\n').trim()
+
 export type BoekingInvoer = { naam?: unknown; email?: unknown; bedrijf?: unknown; reden?: unknown; start?: unknown }
 export type GeldigeBoeking = { naam: string; email: string; bedrijf: string | null; reden: string | null; startsAt: string; endsAt: string }
 
 export function valideerBoeking(b: BoekingInvoer, nu: Date): { ok: true; waarde: GeldigeBoeking } | { ok: false; fout: string } {
-  const naam = String(b.naam ?? '').trim().slice(0, 120)
+  const naam = String(b.naam ?? '').replace(/\s+/g, ' ').trim().slice(0, 120)
   if (naam.length < 2) return { ok: false, fout: 'Vul je naam in.' }
   const email = String(b.email ?? '').trim().toLowerCase()
   if (!isEmail(email)) return { ok: false, fout: 'Vul een geldig e-mailadres in.' }
@@ -138,16 +141,49 @@ export function valideerBoeking(b: BoekingInvoer, nu: Date): { ok: true; waarde:
   const reden = redenNietBoekbaar(start, nu)
   if (reden) return { ok: false, fout: reden }
   const startsAt = new Date(start).toISOString()
-  const bedrijf = String(b.bedrijf ?? '').trim().slice(0, 160) || null
-  const waarom = String(b.reden ?? '').trim().slice(0, 1000) || null
+  const bedrijf = String(b.bedrijf ?? '').replace(/\s+/g, ' ').trim().slice(0, 160) || null
+  const waarom = platteTekst(b.reden).slice(0, 1000).trim() || null
   return { ok: true, waarde: { naam, email, bedrijf, reden: waarom, startsAt, endsAt: new Date(new Date(startsAt).getTime() + KB_DUUR_MIN * 60000).toISOString() } }
 }
 
 /** Titel van de agenda-uitnodiging: herkenbaar voor beide kanten. */
 export const kbTitel = (b: { naam: string; bedrijf: string | null }) => `${KB_TITEL} (${b.bedrijf || b.naam})`
 
+/** Een link in de naam: geen mens, en die naam staat in de aanhef van de mail. */
+export const linkInNaam = (naam: string): boolean => /:\/\/|www\./i.test(naam)
+
+/** Enkel de voornaam, en enkel als het er een kan zijn: in het naamveld past ook een hele zin met een adres. */
+const voornaam = (naam: string | null | undefined): string | null => {
+  const eerste = (naam ?? '').trim().split(/\s+/)[0]
+  return /^[\p{L}\p{M}'’-]{1,30}$/u.test(eerste) ? eerste : null
+}
+
+type VoorMail = {
+  titel: string; beschrijving: string | null; klant_naam: string; klant_ontvangers: Persoon[]; client_id?: string | null
+  bron?: string | null; beheer_token_hash?: string | null; boeker_reden?: string | null
+}
+
+/**
+ * Zoals de genodigde de meeting in een mail of agendabestand krijgt. De publieke pagina is van
+ * iedereen, en het e-mailadres kan van iemand anders zijn: wat de boeker zelf intikte (bedrijf en
+ * onderwerp) gaat dus nooit mee in een mail in onze naam, en van de naam enkel de voornaam. In de app
+ * en in onze agenda blijft alles staan; wat het team zelf aanpaste, gaat wel mee.
+ */
+export function voorGenodigde<T extends VoorMail>(m: T): T {
+  if (m.bron !== 'klantboeking' || !m.beheer_token_hash) return m
+  return {
+    ...m,
+    titel: m.titel.startsWith(`${KB_TITEL} (`) ? KB_TITEL : m.titel,
+    beschrijving: platteTekst(m.beschrijving) === platteTekst(m.boeker_reden) ? null : m.beschrijving,
+    klant_ontvangers: m.klant_ontvangers.map((p) => ({ ...p, naam: voornaam(p.naam) })),
+    // Zonder klantdossier is dit wat de boeker intikte.
+    klant_naam: m.client_id ? m.klant_naam : '',
+  }
+}
+
 /** Bevestigingsmail na boeken of verplaatsen. Enkel gegevens van deze boeking. */
 export function bevestigingsMail(b: {
+  /** Leeg = "Beste,". */
   naam: string; startsAt: string; meetUrl: string | null; beheerUrl: string; verplaatst?: boolean
   /** Wat de klant als onderwerp opgaf (optioneel). */
   onderwerp?: string | null
@@ -162,7 +198,7 @@ export function bevestigingsMail(b: {
     ? `Je spreekt met ${b.organisator.naam}${b.organisator.email ? ` (${b.organisator.email})` : ''} van NextGenMedia.`
     : null
   const delen = [
-    `Beste ${b.naam},`,
+    b.naam ? `Beste ${b.naam},` : 'Beste,',
     b.verplaatst
       ? `Je meeting met NextGenMedia is verplaatst naar ${datumLang(b.startsAt)} om ${uur(b.startsAt)} (${tijdzoneLabel(STANDAARD_TIJDZONE)}). Ze duurt ${KB_DUUR_MIN} minuten.`
       : `Bedankt voor je boeking. Je gratis meeting met NextGenMedia staat vast op ${datumLang(b.startsAt)} om ${uur(b.startsAt)} (${tijdzoneLabel(STANDAARD_TIJDZONE)}). Ze duurt ${KB_DUUR_MIN} minuten.`,

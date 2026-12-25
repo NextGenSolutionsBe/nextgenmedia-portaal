@@ -3,7 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalPermission } from '@/lib/portal-auth'
 import { rateLimit } from '@/lib/rate-limit'
 import { perDag } from '@/lib/meetings/klantboeking'
-import { berekenVrijeSlots, klantappMeeting, BoekingFout } from '@/lib/meetings/klantboeking-server'
+import { berekenVrijeSlots, controleerTeamlidKeuze, klantappMeeting, BoekingFout } from '@/lib/meetings/klantboeking-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -26,7 +26,10 @@ export async function GET(req: NextRequest) {
     if (eigen && !m) return NextResponse.json({ error: 'Meeting niet gevonden.' }, { status: 404 })
     // Bij verplaatsen: hetzelfde teamlid als bij het boeken.
     const teamlid = m ? m.teamlid_id ?? null : req.nextUrl.searchParams.get('teamlid')
-    const b = await berekenVrijeSlots(admin, { negeerMeetingId: m?.id, teamlidId: teamlid || null })
+    const [b] = await Promise.all([
+      berekenVrijeSlots(admin, { negeerMeetingId: m?.id, teamlidId: teamlid || null }),
+      m ? null : controleerTeamlidKeuze(admin, g.session.clientId, teamlid),
+    ])
     return NextResponse.json({ dagen: perDag(b.slots) }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (e) {
     if (e instanceof BoekingFout) {

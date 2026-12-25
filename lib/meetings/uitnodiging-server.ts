@@ -5,6 +5,7 @@ import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { adresUit } from '@/lib/meetings/meeting-mail'
 import { googleEventId, type Persoon } from '@/lib/meetings/model'
+import { voorGenodigde } from '@/lib/meetings/klantboeking'
 import {
   afzenderVoor, bouwUitnodigingIcs, icsUid, ontvangersVan, uitnodigingMail, verzendSleutel, volgnummer,
   type Organisator, type UitnodigingSoort, type MailMeeting,
@@ -15,7 +16,8 @@ type Admin = { from: (t: string) => any }
 
 export type UitnodigingMeetingRij = MailMeeting & {
   client_id: string | null; organisator_naam: string | null; organisator_email: string | null
-  deelnemers: Persoon[]; created_by_email?: string | null; bedrijf?: string | null
+  deelnemers: Persoon[]; created_by_email?: string | null; bedrijf?: string | null; uitnodiging_op?: string | null
+  bron?: string | null; beheer_token_hash?: string | null; boeker_reden?: string | null
 }
 
 /**
@@ -49,6 +51,7 @@ const bedrijfNaam = (b?: string | null) => (b === 'nextgensolutions' ? 'NextGenS
  */
 export async function stuurUitnodiging(admin: Admin, m: UitnodigingMeetingRij, soort: UitnodigingSoort, extra: { verplaatstVan?: { starts_at: string; ends_at: string } | null } = {}): Promise<{ ok: true; naar: string[]; van: string } | { ok: false; fout: string }> {
   try {
+    m = voorGenodigde(m)
     const org = await organisatorVan(admin, m)
     if (!org) return { ok: false, fout: 'Deze agenda heeft geen e-mailadres om de uitnodiging van te sturen (Instellingen → agenda, e-mail van de handtekening).' }
     const ontvangers = ontvangersVan(m, org.email)
@@ -84,6 +87,7 @@ export async function stuurUitnodiging(admin: Admin, m: UitnodigingMeetingRij, s
 /** Het agendabestand voor de bevestiging van een klantboeking (de bevestiging is daar de uitnodiging). */
 export async function uitnodigingBijlage(admin: Admin, m: UitnodigingMeetingRij): Promise<{ filename: string; content: string; contentType: string } | null> {
   try {
+    m = voorGenodigde(m)
     const org = await organisatorVan(admin, m)
     if (!org) return null
     const ontvangers = ontvangersVan(m, org.email)
