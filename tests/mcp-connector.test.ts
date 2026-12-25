@@ -185,6 +185,25 @@ test('tekst invullen werkt zoals altijd, met de beheerder in het logboek', async
   assert.equal(log.actor_user_id, 'u1'); assert.equal(log.metadata.mcp_client_id, 'c1')
 })
 
+test('inplannen kan ook voor een klant die nog geen content heeft, en nooit bij de verkeerde', async () => {
+  const klanten = [['k1', 'Voorbeeld BV'], ['k2', 'Bakkerij Beta'], ['k3', 'Voorbeeld BV Hasselt'], ['k4', 'Gamma Noord'], ['k5', 'Gamma Zuid'], ['k6', 'Oud BV', '2026-01-01']]
+    .map(([id, company_name, weg]) => ({ id, company_name, archived_at: weg ?? null }))
+  const d = nepDb({ social_content_items: [post({ clients: { company_name: 'Voorbeeld BV' } })], clients: klanten, audit_log: [] })
+  const plan = async (klant: string) => { await roep(d, 'content_plannen', { klant, titel: klant, datum: '2027-01-12', type: 'post', platforms: ['instagram'] }, online); return d.tabellen.social_content_items.at(-1)!.client_id }
+  assert.equal(await plan('Bakkerij Beta'), 'k2')
+  assert.equal(await plan('beta'), 'k2')
+  assert.equal(await plan('Voorbeeld BV'), 'k1')
+  // De volledige naam van een nieuwe klant gaat voor op een klant die er enkel op lijkt.
+  assert.equal(await plan('Voorbeeld BV Hasselt'), 'k3')
+  const aantal = d.tabellen.social_content_items.length
+  await assert.rejects(plan('Gamma'), /meerdere klanten: Gamma Noord, Gamma Zuid/)
+  await assert.rejects(plan('Oud BV'), /Geen klant gevonden/)
+  await assert.rejects(plan('Onbekend'), /Geen klant gevonden/)
+  assert.equal(d.tabellen.social_content_items.length, aantal)
+  // Niet te lezen welke klanten er zijn: niets aanmaken.
+  await assert.rejects(roep(nepDb({ social_content_items: [], clients: klanten }, { fouten: { 'clients.select': true } }), 'content_plannen', { klant: 'Bakkerij Beta', datum: '2027-01-12', type: 'post', platforms: ['instagram'] }, online), /stuk/)
+})
+
 test('op de eigen machine blijft goedkeuren mogelijk', async () => {
   const d = nepDb({ social_content_items: [post()], audit_log: [] })
   await roep(d, 'content_invullen', { klant: 'Voorbeeld', datum: '2027-01-05', status: 'approved' })

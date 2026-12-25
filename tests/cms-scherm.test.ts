@@ -65,7 +65,8 @@ test('kwam de website niet live, dan blijft dat staan en kan je nog eens publice
   live = false
   items.push({ id: 'i1', collection_id: 'c1', framer_item_id: 'f1', slug: 'a', field_data: {}, status: 'synced' })
   const s = await open(h(PortalCms))
-  await assert.rejects(s.klik('Opslaan & publiceren'), /staat uit/)
+  // Nog eens live zetten kan altijd: na herladen, of door een collega, weet het scherm niet meer dat het vorige keer niet lukte.
+  await s.klik('Opslaan & publiceren')
   items[0].status = 'dirty'
   const t = await open(h(PortalCms))
   await t.klik('Opslaan & publiceren (1)')
@@ -75,5 +76,4 @@ test('kwam de website niet live, dan blijft dat staan en kan je nog eens publice
   live = true
   await t.klik('Opslaan & publiceren')
   assert.doesNotMatch(t.tekst(), /mogelijk niet voltooid/)
-  await assert.rejects(t.klik('Opslaan & publiceren'), /staat uit/)
 })

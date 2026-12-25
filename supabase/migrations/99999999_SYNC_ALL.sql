@@ -11609,3 +11609,8 @@ ALTER TABLE public.recurring_invoice_months ADD COLUMN IF NOT EXISTS factuur_inh
 -- ── Website-CMS in de klantapp: per klant één publicatie tegelijk (25 dec 2026) ──
 -- Wanneer de lopende publicatie begon; leeg = er loopt er geen. Terugdraaien: supabase/terugdraaien/cms-publiceert.sql.
 ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS cms_publiceert_op timestamptz;
+
+-- ── Bestand in een klantmap: van ons team of van de klant (25 dec 2026) ──
+-- Vastgelegd bij het opladen: de klant verwijdert enkel eigen bestanden, ook als de collega die het erbij zette later weg is.
+-- Leeg = van vroeger: dan zegt de login het. Terugdraaien: supabase/terugdraaien/client-uploads-van-team.sql.
+ALTER TABLE public.client_uploads ADD COLUMN IF NOT EXISTS van_team boolean;

@@ -2,6 +2,7 @@ import 'server-only'
 import type { SyncTaak } from '@/lib/clickup'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { dag, plusDagen, zoneNaarIso } from '@/lib/meetings/model'
+import { agendaPersoonVan } from './personeel-koppeling'
 import { shootAlsItem, TZ, type ShootRij } from './model'
 
 /**
@@ -79,13 +80,13 @@ export async function agendaBezetVoor(admin: Admin, persoonId: string | null, va
 export async function wegVoor(admin: Admin, persoonId: string, email: string | null | undefined, vanMs: number, totMs: number): Promise<{ start: number; end: number }[]> {
   const van = dag(new Date(vanMs).toISOString(), TZ), tot = dag(new Date(totMs).toISOString(), TZ)
   const begin = (d: string) => Date.parse(zoneNaarIso(d, '00:00'))
-  const p = rijOfFout<{ user_id: string | null; clickup_id?: number | string | null; email: string | null } | null>(await admin.from('ag_personen').select('user_id, clickup_id, email').eq('id', persoonId).maybeSingle())
-  // Zelfde brug als agendaPersoonVan: op de login, en voor een dossier zonder login op het ClickUp-nummer.
+  const personen = (rijOfFout<{ id: string; user_id: string | null; clickup_id?: number | string | null; email: string | null }[] | null>(await admin.from('ag_personen').select('id, user_id, clickup_id, email').limit(1000))) ?? []
+  const p = personen.find((x) => x.id === persoonId)
   const dossier = [p?.user_id ? `auth_user_id.eq.${p.user_id}` : null, p?.clickup_id ? `clickup_user_id.eq.${p.clickup_id}` : null].filter(Boolean).join(',')
   const [shoots, dossiers] = await Promise.all([
     admin.from('shoot_briefings').select('id, client_id, titel, shoot_date, start_time, end_time, location, locaties, programma, status, betrokkenen, created_by, updated_at, wie_gekozen_op')
       .gte('shoot_date', van).lte('shoot_date', tot).neq('status', 'geannuleerd').limit(500),
-    dossier ? admin.from('personeel').select('id').or(dossier) : Promise.resolve({ data: [] }),
+    dossier ? admin.from('personeel').select('id, auth_user_id, clickup_user_id').or(dossier) : Promise.resolve({ data: [] }),
   ])
   stopBijLeesfout(shoots, dossiers)
   const perEmail = new Map([email, p?.email].filter((e): e is string => !!e?.trim()).map((e) => [e.trim().toLowerCase(), persoonId]))
@@ -96,7 +97,8 @@ export async function wegVoor(admin: Admin, persoonId: string, email: string | n
     if (!s.toegewezen.includes(persoonId)) continue
     uit.push(s.start_op && s.eind_op ? { start: Date.parse(s.start_op), end: Date.parse(s.eind_op) } : { start: begin(r.shoot_date), end: begin(plusDagen(r.shoot_date, 1)) })
   }
-  const ids = ((dossiers.data ?? []) as { id: string }[]).map((x) => x.id)
+  // Zelfde regel als de teamagenda: staat het ClickUp-nummer van een collega op een dossier met een eigen login, dan telt de login.
+  const ids = ((dossiers.data ?? []) as { id: string; auth_user_id: string | null; clickup_user_id: number | string | null }[]).filter((x) => agendaPersoonVan(x, personen)?.id === persoonId).map((x) => x.id)
   if (!ids.length) return uit
   const verlof = await admin.from('personeel_afwezigheid').select('van, tot').in('personeel_id', ids).eq('status', 'goedgekeurd').lte('van', tot).gte('tot', van)
   stopBijLeesfout(verlof)

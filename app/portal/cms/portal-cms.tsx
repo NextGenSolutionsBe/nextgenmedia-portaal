@@ -112,9 +112,9 @@ export function PortalCms({ magVeldVerwijderen = true }: { magVeldVerwijderen?: 
           <button onClick={sync} disabled={syncing} className="btn-secondary text-sm" title="Actuele inhoud ophalen van je website" aria-label="Ververs">
             {syncing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}<span className="hidden sm:inline">Ververs</span>
           </button>
-          <button onClick={publish} disabled={publishing || (pendingCount === 0 && !nietLive)}
+          <button onClick={publish} disabled={publishing}
             className="btn-primary text-sm disabled:opacity-40 disabled:cursor-not-allowed"
-            title={pendingCount === 0 && !nietLive ? 'Geen wijzigingen om te publiceren' : 'Wijzigingen live zetten'}>
+            title={pendingCount === 0 ? 'Nog eens live zetten' : 'Wijzigingen live zetten'}>
             {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Rocket className="h-4 w-4" />}
             <span>Opslaan &amp; publiceren{pendingCount > 0 ? ` (${pendingCount})` : ''}</span>
           </button>
