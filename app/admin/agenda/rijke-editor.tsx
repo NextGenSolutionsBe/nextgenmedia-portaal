@@ -119,7 +119,8 @@ export function RijkeEditor({ docId, json, markdown, mag, onWijzig, onKlaar, kor
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Opladen mislukt') } finally { setBeeldBezig((n) => n - 1) }
   }
 
-  useEffect(() => { if (editor) editor.setEditable(mag) }, [editor, mag])
+  // Zonder melding (false): anders telt het openen al als een wijziging en bewaart het document onder jouw naam.
+  useEffect(() => { if (editor) editor.setEditable(mag, false) }, [editor, mag])
   useEffect(() => { if (editor) onKlaar?.(editor) }, [editor, onKlaar])
 
   if (!editor) return <div className="py-16 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>

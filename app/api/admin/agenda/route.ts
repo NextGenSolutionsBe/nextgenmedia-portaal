@@ -972,11 +972,12 @@ async function mailActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     const oud = rijOfFout<{ id: string; status: string } | null>(await admin.from('ag_items').select('id, status').eq('id', v.vervangt_item_id).maybeSingle())
     if (oud) {
       // Was ze al afgevinkt en ligt het nieuwe moment nog voor ons, dan staat ze weer open: anders zie je ze die dag niet in de kalender.
-      const komt = Date.parse(String(velden.eind_op ?? velden.start_op)) > Date.now()
+      const weerOpen = oud.status === 'klaar' && Date.parse(String(velden.eind_op ?? velden.start_op)) > Date.now()
       await bewaard(admin.from('ag_items').update({
         titel: velden.titel, start_op: velden.start_op, eind_op: velden.eind_op, locatie: velden.locatie, meet_url: velden.meet_url, verwijderd_op: null, in_app_gewijzigd_op: nu(), updated_at: nu(),
-        ...(oud.status === 'klaar' && komt ? { status: 'open', afgerond_op: null, afgerond_door: null } : {}),
+        ...(weerOpen ? { status: 'open', afgerond_op: null, afgerond_door: null } : {}),
       }).eq('id', oud.id))
+      if (weerOpen) await heropenKoppeling(admin, oud.id).catch((e) => console.error('[agenda:heropenen]', e))
       itemId = oud.id
     }
   } catch (e) { await terug(e) }

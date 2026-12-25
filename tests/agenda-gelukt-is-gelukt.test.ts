@@ -42,8 +42,11 @@ test('uitnodiging uit de mail: lukt het bijwerken of weghalen niet, dan staat he
 
 test('een nieuw moment voor een meeting die al afgevinkt was: weer open als het nog moet komen, anders niet', async () => {
   let db = maak({ status: 'klaar' })
+  // Hangt ze ook als taak aan een pipelinekaart, dan staat ze daar ook weer open.
+  db.tabellen.opdracht_taken = [{ id: U(95), ag_item_id: TAAK, afgerond_op: OUD, clickup_status_type: 'closed' }]
   await doe({ actie: 'mail.plan', id: VOORSTEL })
   assert.deepEqual([db.tabellen.ag_items[0].status, db.tabellen.ag_items[0].afgerond_op, db.tabellen.ag_items[0].start_op], ['open', null, NIEUW])
+  assert.deepEqual([db.tabellen.opdracht_taken[0].afgerond_op, db.tabellen.opdracht_taken[0].clickup_status_type], [null, 'open'])
   db = maak({ status: 'klaar', nieuw: '2026-12-21T09:00:00Z' })
   await doe({ actie: 'mail.plan', id: VOORSTEL })
   assert.deepEqual([db.tabellen.ag_items[0].status, db.tabellen.ag_items[0].afgerond_op], ['klaar', OUD])
