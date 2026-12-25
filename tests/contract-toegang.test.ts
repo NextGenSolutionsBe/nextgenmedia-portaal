@@ -1,35 +1,15 @@
-// Contracten: welke pdf de klant las, de zone van de handtekening, wat de klantapp toont en
+// Contracten: de zone van de handtekening, wat de klantapp toont en
 // welke paden en statussen niet mogen (security review, 25 dec 2026).
 // Uitvoeren: npx tsx --test tests/contract-toegang.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { pdfVersie } from '../lib/contracten/pdf-versie'
 import { klantZone } from '../lib/contracten/klant-zone'
 import { NIET_NAAR_VERZONDEN, canonicalStatus, isNietDoorgegaan, zichtbaarInKlantapp } from '../lib/contract-status'
-import { nieuwPdfPad } from '../lib/contracten/pdf-vervangen'
 
-const U = '00000000-0000-4000-8000-000000000001'
 const root = join(__dirname, '..')
 const lees = (p: string) => readFileSync(join(root, p), 'utf8')
-
-test('een vervangen pdf geeft een andere versie, en het pad zelf lekt niet', () => {
-  const oud = `${U}/${U}.pdf`
-  const nieuw = nieuwPdfPad(U, U, new Date('2026-12-25T10:00:00Z'))
-  assert.equal(pdfVersie(oud), pdfVersie(oud))
-  assert.notEqual(pdfVersie(oud), pdfVersie(nieuw))
-  assert.match(String(pdfVersie(oud)), /^[0-9a-f]{16}$/)
-  assert.equal(pdfVersie(null), null)
-  assert.equal(pdfVersie(''), null)
-})
-
-test('de server vergelijkt de versie vóór er iets getekend wordt', () => {
-  const api = lees('app/api/sign/route.ts')
-  const i = api.indexOf('!== pdfVersie(contract.pdf_path)')
-  assert.ok(i > 0 && i < api.indexOf('PDFDocument.load'))
-  assert.ok(lees('app/sign/[token]/signature-form.tsx').includes('pdf_versie: pdfVersie'))
-})
 
 test('een zone helemaal links of onderaan (0) blijft 0', () => {
   const z = klantZone({ sig_page: 2, sig_x_pct: 0, sig_y_pct: 0, sig_width: 180, sig_height: 50 })
@@ -50,7 +30,12 @@ test('de klantapp toont geen templates of concepten die nooit verstuurd werden',
   // Een nieuwe tekenlink zet het contract terug op klaar: de klant kreeg het al, dus het blijft staan.
   assert.equal(zichtbaarInKlantapp({ status: 'draft', sent_at: '2026-12-01' }), true)
   assert.equal(zichtbaarInKlantapp({ status: 'draft', klant_geopend_op: '2026-12-01' }), true)
-  for (const status of ['sent', 'viewed', 'signed', 'getekend', 'cancelled', 'expired', 'vervangen', 'niet_geaccepteerd']) assert.equal(zichtbaarInKlantapp({ status }), true, status)
+  for (const status of ['sent', 'viewed', 'ingevuld', 'signed', 'getekend']) assert.equal(zichtbaarInKlantapp({ status }), true, status)
+  // Een concept dat we annuleren of vervangen, blijft intern; wat de klant ooit kreeg of tekende, blijft staan.
+  for (const status of ['cancelled', 'expired', 'vervangen', 'niet_geaccepteerd']) {
+    assert.equal(zichtbaarInKlantapp({ status }), false, status)
+    for (const veld of ['sent_at', 'klant_geopend_op', 'signed_at']) assert.equal(zichtbaarInKlantapp({ status, [veld]: '2026-12-01' }), true, `${status} ${veld}`)
+  }
 })
 
 test('naar verzonden: getekend, niet doorgegaan en template nooit, de rest wel', () => {

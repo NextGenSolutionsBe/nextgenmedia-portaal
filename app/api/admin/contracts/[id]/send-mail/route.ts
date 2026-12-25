@@ -79,10 +79,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
     let herprobeerId: string | null = null
     if (sleutel) {
-      const { data: al } = await admin.from('email_messages').select('id, status').eq('verzend_sleutel', sleutel).maybeSingle()
+      const { data: al } = await admin.from('email_messages').select('id, status, to_email, cc, subject, body').eq('verzend_sleutel', sleutel).maybeSingle()
       if (al) {
         if (al.status === 'bezig') return NextResponse.json({ error: 'Deze mail wordt al verstuurd. Wacht even en vernieuw de pagina.' }, { status: 409 })
-        if (al.status !== 'error') return NextResponse.json({ ok: true, id: al.id, log_id: al.id, to: toEmail, al_verstuurd: true })
+        if (al.status !== 'error') {
+          // Intussen aangepast in hetzelfde venster: niet doen alsof de nieuwe versie vertrok.
+          if (al.to_email !== toEmail || al.subject !== subject || (al.body ?? '') !== body || (al.cc ?? '') !== cc.join(', ')) return NextResponse.json({ error: `Deze mail vertrok al naar ${al.to_email}, zonder je laatste aanpassing. Sluit het venster en open het opnieuw om nog een mail te sturen.` }, { status: 409 })
+          return NextResponse.json({ ok: true, id: al.id, log_id: al.id, to: al.to_email, al_verstuurd: true })
+        }
         herprobeerId = String(al.id)
       }
     }

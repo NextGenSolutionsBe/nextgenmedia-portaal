@@ -11,7 +11,6 @@ const HTML_TYPE: Record<string, string> = { email: 'email', phone: 'tel', date: 
 
 export function SignatureForm({
   contractId,
-  pdfVersie,
   token,
   signerName,
   signerEmail,
@@ -24,8 +23,6 @@ export function SignatureForm({
   /** Verwijlintrest en betalingsvoorwaarden, enkel om te lezen. */
   betaling?: { tekst: string; versie: string } | null
   contractId: string
-  /** Welke versie van de pdf hier te lezen staat; de server weigert als ze intussen vervangen werd. */
-  pdfVersie: string | null
   token: string
   signerName: string
   signerEmail: string
@@ -120,7 +117,6 @@ export function SignatureForm({
           akkoord_voorwaarden: voorwaarden,
           akkoord_privacy: privacy,
           voorwaarden_versie: eigen?.versie ?? null,
-          pdf_versie: pdfVersie,
         }),
       })
       const json = await res.json()

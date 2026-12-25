@@ -37,7 +37,11 @@ export async function analyseerVelden(admin: Admin, tabel: 'contracts' | 'contra
   // Veerkrachtig: laat ontbrekende kolommen vallen (bv. vóór een migratie).
   const p: Record<string, unknown> = { ...patch }
   for (let i = 0; i < 12; i++) {
-    const { error } = await admin.from(tabel).update(p).eq('id', rij.id)
+    let q = admin.from(tabel).update(p).eq('id', rij.id)
+    // De AI leest tot een minuut: tekende de klant intussen of werd de pdf vervangen, dan horen deze velden er niet meer bij.
+    if (tabel === 'contracts') q = q.eq('pdf_path', rij.pdf_path).not('status', 'in', '(signed,getekend)')
+    const { data: bewaard, error } = await q.select('id')
+    if (!error && !bewaard?.length) throw new Error('Het contract werd intussen getekend of aangepast. De velden zijn niet bewaard. Herlaad de pagina.')
     if (!error) break
     const col = String(error.message || '').match(/Could not find the '([^']+)' column/)?.[1]
     if (col && col in p) { delete p[col]; continue }
