@@ -113,6 +113,16 @@ const nextConfig = {
       },
     ]
   },
+  // Oude adressen: de server stuurt door. Deed de pagina het zelf, dan laadde de browser twee keer.
+  async redirects() {
+    return [
+      ['/admin/blogs', '/admin/blog-calendar'],
+      ['/admin/cms', '/admin/blogaccounts'],
+      ['/admin/revenue', '/admin/revenue/omzet'],
+      ['/admin/werknemers', '/admin/personeel?tab=accounts'],
+      ...['herinneringen', 'mails', 'scripts', 'statistieken'].map((p) => [`/admin/sales/${p}`, '/admin/opdrachten']),
+    ].map(([source, destination]) => ({ source, destination, permanent: false }))
+  },
   // OAuth-ontdekking voor de MCP-connector. Deze documenten MOETEN op
   // /.well-known/ staan — dat schrijven RFC 8414 en RFC 9728 voor, en Claude
   // zoekt er letterlijk daar naar. Een map die met een punt begint werkt niet

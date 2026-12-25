@@ -82,16 +82,19 @@ const STATUS_STYLE: Record<SocialContentStatus, { dot: string; badge: string; la
   published: { dot: 'bg-purple-500', badge: 'bg-purple-50 text-purple-700 border-purple-200', label: 'Gepubliceerd' },
 }
 
+/** De stijl van een status; een status die we niet kennen toont als concept, zodat één post nooit de hele kalender breekt. */
+const statusStijl = (s: SocialContentStatus) => STATUS_STYLE[s] ?? STATUS_STYLE.draft
+
 /** Eigen fasekleur van de klant, anders de vaste stijl. */
 function faseBadge(s: SocialContentStatus, kleuren: FaseKleuren): { className: string; style?: React.CSSProperties } {
   const k = kleuren[s as FaseKey]
-  if (!k) return { className: STATUS_STYLE[s].badge }
+  if (!k) return { className: statusStijl(s).badge }
   const t = tinten(k)
   return { className: '', style: { backgroundColor: t.achtergrond, borderColor: t.rand, color: t.tekst } }
 }
 function faseStip(s: SocialContentStatus, kleuren: FaseKleuren): { className: string; style?: React.CSSProperties } {
   const k = kleuren[s as FaseKey]
-  return k ? { className: '', style: { backgroundColor: k } } : { className: STATUS_STYLE[s].dot }
+  return k ? { className: '', style: { backgroundColor: k } } : { className: statusStijl(s).dot }
 }
 /** Een vakje in een eigen kleur (type, kanaal, label of één kleur): duidelijk gekleurd, volle kleur links, donkere tekst. */
 function kleurBlok(k: string): React.CSSProperties {
@@ -309,7 +312,7 @@ export function ContentCalendar({
 
   const itemKnop = (it: SocialContentItem, lijst = false) => {
     const Icon = TYPE_ICONS[it.content_type] ?? FileText
-    const style = STATUS_STYLE[it.status]
+    const style = statusStijl(it.status)
     const plan: Planningkleur = planningkleur(it, nu)
     const fase = faseBadge(it.status, stijl.faseKleuren)
     // Status: de fasekleur · Planning: de planningkleur · anders de eigen kleur (type, kanaal, label, één kleur); geen kleur = wit.
@@ -695,7 +698,7 @@ function ScriptPanel({
 
   const f = form ?? item
   const isAdmin = mode === 'admin'
-  const style = STATUS_STYLE[item.status]
+  const style = statusStijl(item.status)
   // "Goedgekeurd (geen reactie)": stil akkoord, door niemand aangeklikt.
   const statusLabel = item.status === 'approved' && item.stil_goedgekeurd_op ? STIL_LABEL : style.label
   const deadline = item.status === 'ready_for_review' ? effectieveDeadline(item, goedkeuring?.termijnen ?? []) : null

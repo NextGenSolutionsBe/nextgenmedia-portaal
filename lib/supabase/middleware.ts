@@ -63,7 +63,10 @@ const HDR_TWEEDE_STAP = 'x-ngm-2fa'
 // "<gebruiker>:<bedrijf of geen>" voor een werknemer: aan welk bedrijf hij vastzit. Zo leest geen enkele
 // controle per record dat nog eens op (lib/bedrijven/weergave.ts), en kan zo'n lezing ook niet mislukken.
 const HDR_VAST = 'x-ngm-vast'
-const ONZE_HEADERS = [HDR_USER, HDR_ROLE, HDR_MODULES, HDR_NAAM, HDR_TWEEDE_STAP, HDR_VAST]
+// Op welke pagina van de klantapp iemand komt: zo kan de omlijsting (app/portal/layout.tsx) doorsturen
+// vóór er iets getekend is. De pagina zelf controleert het recht nog altijd.
+const HDR_PAD = 'x-ngm-pad'
+const ONZE_HEADERS = [HDR_USER, HDR_ROLE, HDR_MODULES, HDR_NAAM, HDR_TWEEDE_STAP, HDR_VAST, HDR_PAD]
 /** Op een 503 van hieronder: de vraag bereikte de route niet, opnieuw sturen is veilig. */
 const HDR_HERKANSBAAR = 'x-ngm-herkansbaar'
 
@@ -265,6 +268,7 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
     for (const h of ONZE_HEADERS) headers.delete(h)
     if (tweedeStapVoor) headers.set(HDR_TWEEDE_STAP, tweedeStapVoor)
     if (vastVoorHeader) headers.set(HDR_VAST, vastVoorHeader)
+    if (request.nextUrl.pathname.startsWith('/portal')) headers.set(HDR_PAD, `${request.nextUrl.pathname}${request.nextUrl.search}`.slice(0, 300))
     if (identiteit) {
       headers.set(HDR_USER, identiteit.userId)
       headers.set(HDR_ROLE, identiteit.role)

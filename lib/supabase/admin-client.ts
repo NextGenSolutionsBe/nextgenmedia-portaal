@@ -1,5 +1,6 @@
 import { createClient as createAdminClient } from '@supabase/supabase-js'
 import { redenOnveiligAdres } from '@/lib/veilig-pad'
+import { schoneJson } from '@/lib/schone-json'
 
 /**
  * De service-role client, los van lib/supabase/server.ts.
@@ -21,6 +22,7 @@ import { redenOnveiligAdres } from '@/lib/veilig-pad'
  * bedoelde (zie lib/veilig-pad.ts): een opslagpad uit een verzoek kan zo nooit naar
  * een andere bucket of een ander deel van Supabase springen, ook niet als een route
  * haar eigen controle vergeet. Geweigerd = een gewone fout van supabase-js.
+ * Om dezelfde reden gaan tekens die Postgres weigert er hier uit (lib/schone-json.ts).
  */
 export function veiligeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const reden = redenOnveiligAdres(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
@@ -28,7 +30,8 @@ export function veiligeFetch(input: RequestInfo | URL, init?: RequestInit): Prom
     console.error(`[supabase] verzoek geweigerd: ${reden}`) // nooit het pad zelf in de logs
     return Promise.reject(new Error('Ongeldig pad'))
   }
-  return fetch(input, { ...init, cache: 'no-store' })
+  const body = typeof init?.body === 'string' ? schoneJson(init.body) : init?.body
+  return fetch(input, { ...init, body, cache: 'no-store' })
 }
 
 export function createAdminSupabaseClient() {
