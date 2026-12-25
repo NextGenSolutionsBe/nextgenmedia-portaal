@@ -39,6 +39,7 @@ const route = async (pad: string, methode: string, url: string, body?: unknown, 
 const MEDIA = '/api/admin/social-content/klant'
 server.antwoord = async ({ url, body }) => {
   if (url.startsWith(MEDIA)) return route(MEDIA, body ? 'POST' : 'GET', url, body)
+  if (url === '/api/admin/assignments') return route(url, 'PATCH', url, body)
   if (url.startsWith('/api/admin/contracts/')) return route('/api/admin/contracts/[id]', 'PATCH', url, body, { id: CONTRACT })
   return { ok: true }
 }
@@ -113,4 +114,24 @@ test('facturen op een contract en het volgende offertenummer: hapert het lezen, 
   await assert.rejects(volgendNummer(antwoord({ data: null, error: { message: 'fetch failed' } })), /fetch failed/)
   const jaar = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' }).slice(0, 4)
   assert.equal(await volgendNummer(antwoord({ data: [{ offertenummer: `OF-${jaar}-007` }], error: null })), `OF-${jaar}-008`)
+})
+
+test('opdracht van een partner: een nieuwe titel zet het bedrag, de partner en de status van een ander niet terug', async () => {
+  const opdracht = { id: id(50), title: 'Montage', description: null, service_slug: null, roles: ['editor'], status: 'open', budget: 400, payout: 400, deadline: null, client_id: null, freelancer_id: null, created_at: '2026-12-01T10:00:00Z', origin: 'admin' }
+  db = nepDatabank({ freelancer_assignments: [{ ...opdracht }] })
+  const { AssignmentsClient } = require('../app/admin/assignments/assignments-client')
+  const open1 = () => open(h(AssignmentsClient, { initialAssignments: [{ ...opdracht }], partners: [{ id: id(51), name: 'Partner' }], clients: [], roleLabels: {} }))
+  const bewerk = async (s: Awaited<ReturnType<typeof open>>) => { s.velden().find((v) => v.props.title === 'Bewerken')!.props.onClick(); await s.rust() }
+  const s = await open1(), rij = db.tabellen.freelancer_assignments[0]
+  await bewerk(s)
+  Object.assign(rij, { status: 'in_progress', freelancer_id: id(51), budget: 550, payout: 550 }) // Een collega wees ze intussen toe.
+  await s.typ('Titel *', 'Montage reel'); await s.klik('Opslaan')
+  assert.deepEqual(verstuurd(), [{ id: id(50), title: 'Montage reel' }])
+  assert.deepEqual([rij.title, rij.status, rij.freelancer_id, rij.budget, rij.payout], ['Montage reel', 'in_progress', id(51), 550, 550])
+  // Een ander bedrag gaat als één geheel mee, en niets veranderd sluit gewoon.
+  const t = await open1()
+  await bewerk(t); await t.typ('Bedrag (€)', '600'); await t.klik('Opslaan')
+  assert.deepEqual(verstuurd().at(-1), { id: id(50), budget: 600, payout: 600 })
+  await bewerk(t); await t.klik('Opslaan')
+  assert.equal(verstuurd().length, 2)
 })

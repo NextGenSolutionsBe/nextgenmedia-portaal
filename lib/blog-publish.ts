@@ -18,7 +18,7 @@ export type AccountFramer = {
 export type BlogRow = {
   id: string; account_id: string | null; titel: string; slug: string; content: string | null
   meta_title: string | null; meta_description: string | null; thumbnail_url: string | null
-  framer_item_id: string | null; goedgekeurd_op: string | null; status: string
+  framer_item_id: string | null; goedgekeurd_op: string | null; status: string; gepubliceerd_op?: string | null
 }
 
 export type PublishOutcome = {
@@ -36,6 +36,7 @@ export type PublishOutcome = {
  * Publiceert een goedgekeurde blog naar Framer en houdt status + sync_status bij.
  * - sync_status: synced (ok) | failed (echte fout) | pending (nog niet geactiveerd)
  * - dwingt het maximum aantal live blogs af (oudste terug op draft)
+ * Stond de blog al live, dan blijft ze dat, met haar eigen datum: ook als de website bijwerken even niet lukt.
  */
 export async function publishApprovedBlog(blog: BlogRow, account: AccountFramer, opts?: { confirmOverride?: boolean }): Promise<PublishOutcome> {
   const admin = createAdminSupabaseClient()
@@ -44,21 +45,23 @@ export async function publishApprovedBlog(blog: BlogRow, account: AccountFramer,
     collectionId: account.framer_blog_collection_id ?? null, fieldMap: (account.framer_field_map ?? null) as Record<string, string> | null,
   }
 
+  const live = blog.status === 'gepubliceerd'
   const { count: prevPublished } = await admin.from('blogs').select('id', { count: 'exact', head: true }).eq('account_id', blog.account_id).eq('status', 'gepubliceerd')
   const firstPublish = (prevPublished ?? 0) === 0
 
   const result = await publishBlogToFramer(config, {
     id: blog.id, titel: blog.titel, slug: blog.slug, content: blog.content,
     meta_title: blog.meta_title, meta_description: blog.meta_description, thumbnail_url: blog.thumbnail_url, framer_item_id: blog.framer_item_id,
+    gepubliceerd_op: live ? blog.gepubliceerd_op : null,
   }, { confirmOverride: !!opts?.confirmOverride, accountId: account.id })
 
   if (result.needsConfirm) return { ok: true, published: false, pending: false, needsConfirm: true, warning: result.warning ?? null }
 
   const nowIso = new Date().toISOString()
-  const patch: Record<string, unknown> = { status: 'goedgekeurd', goedgekeurd_op: blog.goedgekeurd_op ?? nowIso }
-  if (result.ok) { patch.status = 'gepubliceerd'; patch.gepubliceerd_op = nowIso; patch.foutmelding = null; patch.sync_status = 'synced'; if (result.framerItemId) patch.framer_item_id = result.framerItemId }
+  const patch: Record<string, unknown> = { status: live ? 'gepubliceerd' : 'goedgekeurd', goedgekeurd_op: blog.goedgekeurd_op ?? nowIso }
+  if (result.ok) { patch.status = 'gepubliceerd'; if (!live) patch.gepubliceerd_op = nowIso; patch.foutmelding = null; patch.sync_status = 'synced'; if (result.framerItemId) patch.framer_item_id = result.framerItemId }
   else if (result.pending) { patch.foutmelding = result.error ?? null; patch.sync_status = 'pending' }
-  else { patch.status = 'gefaald'; patch.foutmelding = result.error ?? 'Publicatie mislukt'; patch.sync_status = 'failed' }
+  else { if (!live) patch.status = 'gefaald'; patch.foutmelding = result.error ?? 'Publicatie mislukt'; patch.sync_status = 'failed' }
   await admin.from('blogs').update(patch).eq('id', blog.id)
 
   let maxLiveTrimmed = 0

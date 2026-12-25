@@ -20,7 +20,8 @@ const ik = { id: IK, email: adres('ik'), naam: 'Ik', isAdmin: true, persoonId: I
 const leeg = () => null, niets = () => {}
 let db: ReturnType<typeof nepDatabank>
 /** Wat er naar de website van de klant en naar Google ging. */
-const website: string[] = [], google: string[] = []
+const website: string[] = [], google: string[] = [], datums: unknown[] = []
+let siteStuk = false
 
 ;(React as any).cache = (f: unknown) => f // bestaat enkel in de serverversie van React
 const luister = { addEventListener: niets, removeEventListener: niets }
@@ -35,8 +36,8 @@ Object.assign(nep, {
   '@/lib/instellingen/laden': { magIk: async () => ik, leesInstellingen: async () => ({}) }, '@/lib/actor-namen': { leesActorNamen: async () => new Map() },
   '@/lib/audit': { logAudit: async () => {}, requestMeta: () => ({}) }, '@/lib/merk-mail-server': { laadMerkGegevens: async () => {} },
   '@/lib/portal-auth': { requirePortalPermission: async () => ({ ok: true, session: { userId: U(4), email: adres('klant'), clientId: KLANT } }), logPortalAction: async () => {} },
-  '@/lib/framer': { publishBlogToFramer: async (_: unknown, b: Rij) => { website.push(b.content); return { ok: true } }, markFramerSync: async () => {}, validateFramerConfig: () => ({ ok: false }) },
-  '@/lib/blog-generate': {}, '@/lib/blog-publish': {}, '@/lib/blog-image': {}, '@/lib/blog-automation': { getCronState: async () => ({ ok: true }) }, '@/lib/website-analyze': {}, '@/lib/contentplanning/kwartaal-server': {}, '@/lib/agenda/server': { kijkerVan: async () => ik },
+  '@/lib/framer': { publishBlogToFramer: async (_: unknown, b: Rij) => { if (siteStuk) return { ok: false, error: 'Framer antwoordt niet.' }; website.push(b.content); datums.push(b.gepubliceerd_op ?? null); return { ok: true } }, markFramerSync: async () => {}, validateFramerConfig: () => ({ ok: false }) },
+  '@/lib/blog-generate': {}, '@/lib/blog-image': {}, '@/lib/blog-automation': { getCronState: async () => ({ ok: true }) }, '@/lib/website-analyze': {}, '@/lib/contentplanning/kwartaal-server': {}, '@/lib/agenda/server': { kijkerVan: async () => ik },
   '@/lib/formulieren/server': { formulierGuard: async () => ({ ok: true, actor: { userId: IK, email: null } }), migratieAntwoord: leeg, isUuid: (v: unknown) => /^[0-9a-f-]{36}$/.test(String(v)) },
   '@/lib/meetings/server': {
     leesMeeting: async () => meeting(), bewaarMeeting: async (_: unknown, _id: string, deel: Rij) => { Object.assign(db.tabellen.klant_meetings[0], deel); return meeting() },
@@ -98,7 +99,7 @@ async function stuur(url: string, body?: unknown) {
   const j = await r.json()
   return r.ok ? j : new Error(j.error)
 }
-beforeEach(() => { meldingen.length = vragen.length = website.length = google.length = 0; server.antwoord = ({ url, body }) => stuur(url, body) })
+beforeEach(() => { meldingen.length = vragen.length = website.length = google.length = datums.length = 0; siteStuk = false; server.antwoord = ({ url, body }) => stuur(url, body) })
 
 test('samenvoegen: enkel wat jij toevoegde, aanpaste of weghaalde komt bovenop wat er nu staat', () => {
   assert.deepEqual(samenIds(['a', 'c'], ['a', 'b'], ['b', 'd']), ['c', 'd'])
@@ -140,12 +141,42 @@ test('blog: het team en de klant passen tegelijk iets anders aan', async () => {
   await klant.klik('Bewerken')
   await wij.typ('Meta titel', 'Betere titel'); await wij.klik('Opslaan')
   await klant.typ('Inhoud', 'Tekst van de klant'); await klant.klik('Opslaan')
-  assert.deepEqual([blog.meta_title, blog.content, website, meldingen], ['Betere titel', 'Tekst van de klant', ['Tekst van de klant'], ['Opgeslagen.', 'Opgeslagen en op je website bijgewerkt.']])
+  assert.deepEqual([blog.meta_title, blog.content, website, meldingen], ['Betere titel', 'Tekst van de klant', ['Eerste tekst', 'Tekst van de klant'], ['Gepubliceerd op de website.', 'Opgeslagen en op je website bijgewerkt.']])
   // Opslaan zonder iets te veranderen: geen fout, geen nieuwe versie, en de website krijgt de blog gewoon nog eens.
   await wij.klik('Blog A'); await wij.klik('Opslaan')
   await klant.klik('Bewerken'); await klant.klik('Opslaan')
-  assert.deepEqual([blog.meta_title, blog.content, db.tabellen.blog_versions.length, website.length], ['Betere titel', 'Tekst van de klant', 2, 2])
+  assert.deepEqual([blog.meta_title, blog.content, db.tabellen.blog_versions.length, website.length], ['Betere titel', 'Tekst van de klant', 2, 3])
   assert.ok(!meldingen.some((m) => m.startsWith('fout')), meldingen.join())
+})
+
+test('blog: publiceren neemt mee wat je net typte, en een blog die live staat gaat bij Opslaan naar de website', async () => {
+  const rij = { id: U(5), client_id: KLANT, account_id: U(6), titel: 'Blog A', slug: 'blog-a', content: 'Eerste tekst', meta_title: null, meta_description: null, thumbnail_url: null, tags: ['SEO'], status: 'klaar_voor_review', sync_status: null, gepubliceerd_op: null }
+  db = nepDatabank({ blogs: [rij], blog_accounts: [{ id: U(6), client_id: KLANT }], blog_versions: [] })
+  const blog = db.tabellen.blogs[0]
+  const venster = async () => { const s = await open(h(BlogCalendar, { events: [{ date: vandaagBE(), kind: 'published', blogId: U(5), titel: 'Blog A' }], blogs: [{ ...blog }], accounts: [], initialAccount: '' })); await s.klik('Blog A'); return s }
+
+  const nieuw = await venster()
+  await nieuw.typ('Inhoud', 'Net getypt'); await nieuw.klik('Direct publiceren')
+  assert.deepEqual([blog.content, blog.status, website, datums], ['Net getypt', 'gepubliceerd', ['Net getypt'], [null]])
+
+  // Live: een verbetering staat meteen op de website, met de datum van toen. Enkel een andere tag niet.
+  blog.gepubliceerd_op = '2026-10-05T08:00:00+00:00'
+  const live = await venster()
+  await live.typ('Inhoud', 'Tikfout weg'); await live.klik('Opslaan')
+  assert.deepEqual([website.at(-1), datums.at(-1), blog.gepubliceerd_op, blog.sync_status], ['Tikfout weg', '2026-10-05T08:00:00+00:00', '2026-10-05T08:00:00+00:00', 'synced'])
+  const tag = await venster()
+  await tag.typ('Tags', 'SEO, Branding'); await tag.klik('Opslaan')
+  assert.deepEqual([blog.tags, website.length], [['SEO', 'Branding'], 2])
+
+  // Lukt de website niet, dan staat de blog nog altijd live, en stuurt Opslaan ze de volgende keer weer.
+  siteStuk = true
+  const stuk = await venster()
+  await stuk.typ('Inhoud', 'Derde versie'); await stuk.klik('Opslaan')
+  assert.deepEqual([blog.content, blog.status, blog.sync_status, blog.foutmelding], ['Derde versie', 'gepubliceerd', 'failed', 'Framer antwoordt niet.'])
+  siteStuk = false
+  const weer = await venster()
+  await weer.klik('Opslaan')
+  assert.deepEqual([website.at(-1), blog.sync_status, blog.foutmelding], ['Derde versie', 'synced', null])
 })
 
 test('blogproject: de briefing van een collega blijft, en enkel een andere briefing of website laat de site opnieuw lezen', async () => {

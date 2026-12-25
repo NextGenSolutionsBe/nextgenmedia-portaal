@@ -184,10 +184,22 @@ function BlogEditorModal({ blog, onClose }: { blog: CalBlog; onClose: () => void
   const [tags, setTags] = useState((blog.tags ?? []).join(', '))
   const [date, setDate] = useState(blog.publish_at ? blog.publish_at.slice(0, 10) : '')
   const [busy, setBusy] = useState<string | null>(null)
+  const isPublished = blog.status === 'gepubliceerd'
+
+  // Enkel wat je hier veranderde gaat mee: de klant kan dezelfde blog intussen in de klantapp aangepast hebben.
+  const velden = { ...f, tags: tags.split(',').map((t) => t.trim()).filter(Boolean) }
+  const begin = useRef(velden)
+  const bewaar = async () => {
+    const w = enkelGewijzigd(velden, begin.current)
+    if (Object.keys(w).length) { await patchJson('/api/admin/blogs', { id: blog.id, ...w }); begin.current = velden }
+    return w
+  }
 
   const call = async (key: string, body: object, okMsg?: string) => {
     setBusy(key)
     try {
+      // Publiceren of inplannen neemt mee wat je hier net typte.
+      if ((body as { action?: string }).action === 'approve') await bewaar()
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const j = await patchJson('/api/admin/blogs', { id: blog.id, ...body }) as any
       if ((body as { action?: string }).action === 'approve') {
@@ -206,10 +218,16 @@ function BlogEditorModal({ blog, onClose }: { blog: CalBlog; onClose: () => void
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Fout') } finally { setBusy(null) }
   }
 
-  // Enkel wat je hier veranderde gaat mee: de klant kan dezelfde blog intussen in de klantapp aangepast hebben.
-  const velden = { ...f, tags: tags.split(',').map((t) => t.trim()).filter(Boolean) }
-  const begin = useRef(velden)
-  const save = () => call('save', enkelGewijzigd(velden, begin.current), 'Opgeslagen.')
+  const save = async () => {
+    setBusy('save')
+    try {
+      const { tags: _tags, ...opDeSite } = await bewaar()
+      void _tags
+      // Een blog die live staat, gaat met de wijziging meteen ook naar de website.
+      if (isPublished && (Object.keys(opDeSite).length || blog.sync_status === 'pending' || blog.sync_status === 'failed')) { await publishNow(); return }
+      toast.success('Opgeslagen.'); router.refresh(); onClose()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Fout') } finally { setBusy(null) }
+  }
   const otherImage = async () => {
     setBusy('image')
     try {
@@ -230,7 +248,6 @@ function BlogEditorModal({ blog, onClose }: { blog: CalBlog; onClose: () => void
   }
 
   const inp = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg'
-  const isPublished = blog.status === 'gepubliceerd'
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[92dvh] overflow-y-auto">

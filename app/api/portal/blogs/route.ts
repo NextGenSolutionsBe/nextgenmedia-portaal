@@ -75,11 +75,11 @@ export async function PATCH(req: NextRequest) {
       }
       const result = await publishBlogToFramer(config, {
         id: merged.id, titel: merged.titel, slug: merged.slug, content: merged.content,
-        meta_title: merged.meta_title, meta_description: merged.meta_description, thumbnail_url: merged.thumbnail_url, framer_item_id: merged.framer_item_id,
+        meta_title: merged.meta_title, meta_description: merged.meta_description, thumbnail_url: merged.thumbnail_url, framer_item_id: merged.framer_item_id, gepubliceerd_op: merged.gepubliceerd_op,
       }, { confirmOverride: true, accountId: account.id })
       if (result.ok) {
         pushed = true
-        const p: Record<string, unknown> = { gepubliceerd_op: new Date().toISOString(), foutmelding: null, sync_status: 'synced' }
+        const p: Record<string, unknown> = { foutmelding: null, sync_status: 'synced' }
         if (result.framerItemId) p.framer_item_id = result.framerItemId
         await admin.from('blogs').update(p).eq('id', b.id)
         await markFramerSync(account.id)
