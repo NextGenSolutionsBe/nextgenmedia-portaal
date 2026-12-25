@@ -2,6 +2,7 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { gewerkteMinuten, type Pauze } from '@/lib/personeel/tijd'
 import { alleRijen } from '@/lib/alle-rijen'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { blokkeerLogin } from './login-server'
 import {
   START_SJABLONEN, naarSjabloon, stappenErbij, studentStand, inJaar, controleerProfiel, offboardingPunten,
@@ -16,8 +17,10 @@ import {
  */
 type Admin = SupabaseClient
 
-export async function laadSjablonen(admin: Admin, metInactief = false): Promise<RolSjabloon[]> {
+/** `streng`: voor wie een sjabloon aanpast of gebruikt. Lukt het lezen niet, dan een fout en nooit de startversie in de plaats. */
+export async function laadSjablonen(admin: Admin, metInactief = false, streng = false): Promise<RolSjabloon[]> {
   const { data, error } = await admin.from('rol_sjablonen').select('*').order('volgorde', { ascending: true })
+  if (streng) stopBijLeesfout({ error })
   if (error || !data?.length) return START_SJABLONEN
   const lijst = (data as Record<string, unknown>[]).map(naarSjabloon)
   return metInactief ? lijst : lijst.filter((s) => s.actief)
@@ -34,8 +37,9 @@ export async function bewaarSjabloon(admin: Admin, s: RolSjabloon, door: string)
 
 // ── Onboarding ───────────────────────────────────────────────────────────────
 
-export async function onboardingVan(admin: Admin, staffId: string): Promise<OnboardingStap[]> {
+export async function onboardingVan(admin: Admin, staffId: string, streng = false): Promise<OnboardingStap[]> {
   const { data, error } = await admin.from('onboarding_stappen').select('id, titel, volgorde, gedaan_op, gedaan_door').eq('staff_id', staffId).order('volgorde', { ascending: true })
+  if (streng) stopBijLeesfout({ error })
   if (error) return []
   return (data ?? []) as OnboardingStap[]
 }
@@ -53,9 +57,9 @@ export async function onboardingOverzicht(admin: Admin): Promise<Map<string, { g
   return uit
 }
 
-/** Stappen toevoegen (zonder dubbels). Geeft het aantal nieuwe stappen. */
+/** Stappen toevoegen (zonder dubbels, dus enkel als we weten wat er al staat). Geeft het aantal nieuwe stappen. */
 export async function stappenToevoegen(admin: Admin, staffId: string, titels: string[]): Promise<number> {
-  const bestaand = await onboardingVan(admin, staffId)
+  const bestaand = await onboardingVan(admin, staffId, true)
   const nieuw = stappenErbij(bestaand, titels)
   if (!nieuw.length) return 0
   const start = bestaand.reduce((m, s) => Math.max(m, s.volgorde), 0)
@@ -119,6 +123,8 @@ async function openTakenVan(admin: Admin, persoonId: string): Promise<{ id: stri
 /** Staat in de lijst van wat er gebeurde als Supabase de blokkering weigerde (het account staat dan wel op non-actief). */
 export const BLOKKEREN_MISLUKT = 'LOGIN BLOKKEREN MISLUKT, probeer opnieuw'
 export const UITLOGGEN_MISLUKT = 'login geblokkeerd, maar UITLOGGEN MISLUKT, probeer opnieuw'
+/** Lukt het lezen of intrekken niet, dan werken de links naar zijn agenda nog. */
+export const ICAL_MISLUKT = 'AGENDA-ABONNEMENTEN INTREKKEN MISLUKT, probeer opnieuw'
 
 /**
  * Iemand laten vertrekken: einddatum, login blokkeren, agenda-abonnementen intrekken.
@@ -141,20 +147,21 @@ export async function offboarden(admin: Admin, staffId: string, o: { eind_datum:
     gedaan.push(banFout ? BLOKKEREN_MISLUKT : sessiesFout ? UITLOGGEN_MISLUKT : 'login geblokkeerd')
   }
   if (o.icalIntrekken && s.auth_user_id) {
-    const { data: p } = await admin.from('ag_personen').select('id').eq('user_id', s.auth_user_id).maybeSingle()
+    const { data: p, error: pFout } = await admin.from('ag_personen').select('id').eq('user_id', s.auth_user_id).maybeSingle()
     if (p) {
-      await admin.from('ag_ical_links').update({ ingetrokken_op: nu }).eq('persoon_id', (p as { id: string }).id).is('ingetrokken_op', null)
-      gedaan.push('agenda-abonnementen ingetrokken')
-    }
+      const { error: linkFout } = await admin.from('ag_ical_links').update({ ingetrokken_op: nu }).eq('persoon_id', (p as { id: string }).id).is('ingetrokken_op', null)
+      gedaan.push(linkFout ? ICAL_MISLUKT : 'agenda-abonnementen ingetrokken')
+    } else if (pFout) gedaan.push(ICAL_MISLUKT)
   }
   return gedaan
 }
 
 // ── Functieprofiel ───────────────────────────────────────────────────────────
 
+/** Null = nog niet ingevuld. Niet te lezen is een fout: op een leeg formulier bewaren zou het profiel overschrijven. */
 export async function functieprofielVan(admin: Admin, personeelId: string): Promise<Functieprofiel | null> {
-  const { data, error } = await admin.from('personeel').select('functieprofiel').eq('id', personeelId).maybeSingle()
-  if (error || !data) return null
+  const data = rijOfFout(await admin.from('personeel').select('functieprofiel').eq('id', personeelId).maybeSingle())
+  if (!data) return null
   const p = (data as { functieprofiel: unknown }).functieprofiel
   return p ? controleerProfiel(p) : null
 }

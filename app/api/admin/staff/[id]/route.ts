@@ -6,6 +6,7 @@ import { sanitizeModules } from '@/lib/staff'
 import { loginOokVoor } from '@/lib/instellingen/medewerkers-server'
 import { stopSessiesVan } from '@/lib/remote/server'
 import { uitloggenNaNieuwAdres } from '@/lib/twofa/server'
+import { rijOfFout } from '@/lib/leesfout'
 import { revalidatePath } from 'next/cache'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
@@ -53,8 +54,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
       // Al in gebruik bij een andere werknemer? Dat vóór zijn met een leesbare
       // melding in plaats van een databasefout over een unieke index.
-      const { data: bezet } = await admin.from('staff_members')
-        .select('id').eq('email', nieuwEmail).neq('id', id).maybeSingle()
+      const bezet = rijOfFout(await admin.from('staff_members')
+        .select('id').eq('email', nieuwEmail).neq('id', id).maybeSingle())
       if (bezet) {
         return NextResponse.json({ error: 'Dat adres is al van een andere werknemer.' }, { status: 409 })
       }
@@ -90,12 +91,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       // De login is al omgezet maar de rest niet: terugdraaien, anders blijft
       // er een account achter waarvan het inlogadres nergens meer klopt.
       if (oudEmailTeruggedraaid && staff.auth_user_id) {
-        try {
-          await admin.auth.admin.updateUserById(staff.auth_user_id, {
-            email: oudEmailTeruggedraaid, email_confirm: true,
-          })
-        } catch (e) {
-          console.error('[staff] e-mail terugdraaien mislukt:', e instanceof Error ? e.message : e)
+        const { error: terugFout } = await admin.auth.admin.updateUserById(staff.auth_user_id, {
+          email: oudEmailTeruggedraaid, email_confirm: true,
+        })
+        if (terugFout) {
+          console.error('[staff] e-mail terugdraaien mislukt:', terugFout.message)
           return NextResponse.json({
             error: `Het adres is wél op de login gezet maar niet bij de werknemer, en terugdraaien lukte ook niet. De login is nu ${nieuwEmail}. Neem contact op voordat je iets anders probeert.`,
           }, { status: 500 })

@@ -1,6 +1,7 @@
 import 'server-only'
 import { controleerBlokken } from './planning'
 import { dagBrussel, minutenVanUur } from './tijd'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import type { Admin } from './server'
 
 /**
@@ -20,17 +21,20 @@ export type Uitkomst = { ok: true; id?: string; ingeboekt?: string | null } | { 
 const ACTIEF = ['ingediend', 'goedgekeurd', 'gedeeltelijk']
 const fout = (f: string, status = 400): Uitkomst => ({ ok: false, fout: f, status })
 
+// Beide lezingen beslissen of iets mag: niet te lezen is een fout, nooit "er staat niets".
 async function andereBlokken(admin: Admin, personeelId: string, datum: string, zonderId?: string) {
   let q = admin.from('personeel_beschikbaarheid').select('id, start_tijd, eind_tijd').eq('personeel_id', personeelId).eq('datum', datum).in('status', ACTIEF)
   if (zonderId) q = q.neq('id', zonderId)
-  const { data } = await q
+  const { data, error } = await q
+  stopBijLeesfout({ error })
   return (data ?? []) as { id: string; start_tijd: string; eind_tijd: string }[]
 }
 
 /** Actieve werkblokken van die dag (niet geannuleerd, niet geweigerd). */
 async function werkblokken(admin: Admin, personeelId: string, datum: string) {
-  const { data } = await admin.from('personeel_planning').select('id, start_tijd, eind_tijd, status, bevestiging, taak')
+  const { data, error } = await admin.from('personeel_planning').select('id, start_tijd, eind_tijd, status, bevestiging, taak')
     .eq('personeel_id', personeelId).eq('datum', datum).neq('status', 'geannuleerd')
+  stopBijLeesfout({ error })
   return ((data ?? []) as { id: string; start_tijd: string; eind_tijd: string; bevestiging: string | null; taak: string | null }[])
     .filter((w) => w.bevestiging !== 'geweigerd')
 }

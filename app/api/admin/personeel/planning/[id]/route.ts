@@ -8,6 +8,8 @@ import { bevestigingVan } from '@/lib/personeel/planning'
 
 export const dynamic = 'force-dynamic'
 
+const NOG_IN_AGENDA = 'Het blok kon niet uit de agenda gehaald worden. Staat het daar nog, haal het dan zelf weg.'
+
 /** PATCH — een werkblok wijzigen (tijd, klant, project, briefing, werkstatus…). */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -84,20 +86,21 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (!oud) return NextResponse.json({ error: 'Werkblok niet gevonden' }, { status: 404 })
     const reden = tekst(req.nextUrl.searchParams.get('reden'), 500)
     if (req.nextUrl.searchParams.get('definitief') === '1') {
-      await annuleerWerkblokInClickup(g.admin, oud, false)
       await g.admin.from('personeel_beschikbaarheid').update({ planning_id: null }).eq('planning_id', id)
       await g.admin.from('personeel_sessies').update({ planning_id: null }).eq('planning_id', id) // gelogde uren blijven
       const { error } = await g.admin.from('personeel_planning').delete().eq('id', id)
       if (error) throw new Error(error.message)
+      const uitAgenda = await annuleerWerkblokInClickup(g.admin, oud, false)
       await audit(g.admin, { personeel_id: oud.personeel_id, entiteit: 'planning', entiteit_id: id, actie: 'werkblok_verwijderd', oud, nieuw: null, reden, actor_email: g.persoon.email, actor_id: g.persoon.userId })
       if (oud.status !== 'geannuleerd') await meld(g.admin, { personeel_id: oud.personeel_id, event: 'planning_afgewezen', titel: 'Een werkblok werd geschrapt', tekst: `${String(oud.datum).split('-').reverse().join('/')} ${String(oud.start_tijd).slice(0, 5)}–${String(oud.eind_tijd).slice(0, 5)}${reden ? `: ${reden}` : ''}.`, link: '/team/planning' })
-      return NextResponse.json({ ok: true, verwijderd: true })
+      return NextResponse.json({ ok: true, verwijderd: true, ...(uitAgenda ? {} : { waarschuwing: NOG_IN_AGENDA }) })
     }
-    await g.admin.from('personeel_planning').update({ status: 'geannuleerd', updated_at: new Date().toISOString() }).eq('id', id)
-    await annuleerWerkblokInClickup(g.admin, oud)
+    const { error: annuleerFout } = await g.admin.from('personeel_planning').update({ status: 'geannuleerd', updated_at: new Date().toISOString() }).eq('id', id)
+    if (annuleerFout) throw new Error(annuleerFout.message)
+    const uitAgenda = await annuleerWerkblokInClickup(g.admin, oud)
     await audit(g.admin, { personeel_id: oud.personeel_id, entiteit: 'planning', entiteit_id: id, actie: 'werkblok_geannuleerd', oud: { status: oud.status }, nieuw: { status: 'geannuleerd' }, reden, actor_email: g.persoon.email, actor_id: g.persoon.userId })
     await meld(g.admin, { personeel_id: oud.personeel_id, event: 'planning_afgewezen', titel: 'Een werkblok werd geannuleerd', tekst: `${String(oud.datum).split('-').reverse().join('/')} ${String(oud.start_tijd).slice(0, 5)}–${String(oud.eind_tijd).slice(0, 5)}${reden ? `: ${reden}` : ''}.`, link: '/team/planning' })
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, ...(uitAgenda ? {} : { waarschuwing: NOG_IN_AGENDA }) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

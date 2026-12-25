@@ -35,7 +35,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     } else if (b?.actie === 'erbij' && typeof b.titel === 'string' && b.titel.trim()) {
       await stappenToevoegen(admin, id, [b.titel])
     } else if (b?.actie === 'sjabloon' && typeof b.sjabloon === 'string') {
-      const s = (await laadSjablonen(admin, true)).find((x) => x.key === b.sjabloon)
+      const s = (await laadSjablonen(admin, true, true)).find((x) => x.key === b.sjabloon)
       if (!s) return NextResponse.json({ error: 'Onbekend sjabloon.' }, { status: 400 })
       const n = await stappenToevoegen(admin, id, s.onboarding)
       const meta = requestMeta(req)

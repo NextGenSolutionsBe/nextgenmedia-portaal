@@ -352,14 +352,20 @@ function WerkblokDialoog({ w, data, onSluit, onKlaar }: { w: Partial<Werkblok>; 
   const annuleer = async () => {
     const reden = prompt('Reden van de annulering (de medewerker ziet dit):') ?? ''
     setBezig(true)
-    try { await api(`/api/admin/personeel/planning/${w.id}?reden=${encodeURIComponent(reden)}`, { method: 'DELETE' }); toast.success('Werkblok geannuleerd.'); onKlaar() }
-    catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
+    try {
+      const r = await api<{ waarschuwing?: string | null }>(`/api/admin/personeel/planning/${w.id}?reden=${encodeURIComponent(reden)}`, { method: 'DELETE' })
+      if (r.waarschuwing) toast.warning(r.waarschuwing, { duration: 15000 })
+      toast.success('Werkblok geannuleerd.'); onKlaar()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
   const verwijder = async () => {
     if (!confirm('Dit werkblok definitief verwijderen? Dit kan niet ongedaan gemaakt worden. Gelogde uren blijven bewaard.')) return
     setBezig(true)
-    try { await api(`/api/admin/personeel/planning/${w.id}?definitief=1`, { method: 'DELETE' }); toast.success('Werkblok verwijderd.'); onKlaar() }
-    catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
+    try {
+      const r = await api<{ waarschuwing?: string | null }>(`/api/admin/personeel/planning/${w.id}?definitief=1`, { method: 'DELETE' })
+      if (r.waarschuwing) toast.warning(r.waarschuwing, { duration: 15000 })
+      toast.success('Werkblok verwijderd.'); onKlaar()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
   const naarClickup = async () => {
     setBezig(true)

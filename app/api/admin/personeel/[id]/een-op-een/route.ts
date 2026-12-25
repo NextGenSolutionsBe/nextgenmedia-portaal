@@ -37,7 +37,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const { data: oud } = await g.admin.from('een_op_een').select('id, met_user_id, medewerker_user_id').eq('id', b.id).eq('personeel_id', id).maybeSingle()
       if (!oud || !magEenOpEenZien({ isAdmin: g.persoon.isAdmin, userId: g.persoon.userId }, oud)) return NextResponse.json({ error: 'Niet gevonden' }, { status: 404 })
       if (b.weg === true) {
-        await g.admin.from('een_op_een').update({ verwijderd_op: nu }).eq('id', b.id)
+        const { error: wegFout } = await g.admin.from('een_op_een').update({ verwijderd_op: nu }).eq('id', b.id)
+        if (wegFout) throw new Error(wegFout.message)
         await audit(g.admin, { personeel_id: id, entiteit: 'een_op_een', actie: 'verborgen', oud: { id: b.id }, nieuw: null, actor_email: g.persoon.email, actor_id: g.persoon.userId })
         return NextResponse.json({ ok: true })
       }

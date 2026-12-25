@@ -185,7 +185,10 @@ export async function PATCH(req: NextRequest) {
               { required: ['freelancer_id', 'amount'] },
             )
             if (!ledgerErr) didAutoPayout = true
-            else console.error('[assignments] auto-ledger insert failed:', ledgerErr.message)
+            else {
+              console.error('[assignments] auto-ledger insert failed:', ledgerErr.message)
+              melding = 'De opdracht is afgerond, maar de post in de partnerboekhouding kon niet gemaakt worden. Voeg ze zelf toe bij de partner.'
+            }
           }
         }
       }

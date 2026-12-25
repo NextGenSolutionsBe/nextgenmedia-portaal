@@ -609,6 +609,7 @@ function NieuwProjectVenster({ bedrijf, soorten, team, ik, standaardSoort, zaakv
       const j = await post({ actie: 'nieuw', bedrijf, soort, titel, client_id: klant?.id ?? null, wie, deadline: deadline || null, omschrijving,
         ...(metFacturatie && isFacturatieSoort(facturatie) ? { facturatie_soort: facturatie, ...(facturatie === 'uren' ? { uurtarief: bedrag } : { projectwaarde: bedrag }) } : {}) })
       toast.success('Project gemaakt. Voeg de briefing, bestanden en taken toe.')
+      if (j.waarschuwing) toast.error(String(j.waarschuwing), { duration: 15000 })
       onKlaar(String(j.id))
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }

@@ -6,7 +6,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { laadSjablonen } from '@/lib/team/rollen-server'
 import { controleerInstructie, nieuweVersieNodig, geldtVoor, leesbaarVoor, type Werkinstructie } from '@/lib/team/werkinstructies'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 // soort (fase 7): 'afspraken' = de vaste pagina met gedragsafspraken en rolverdeling.
@@ -175,7 +175,7 @@ export async function POST(req: NextRequest) {
     // Publiceren (versie 3, fase 4): enkel een zaakvoerder. Pas dan vraagt de app iedereen te lezen of te bevestigen.
     if (b.actie === 'publiceer') {
       if (!p.isAdmin) return NextResponse.json({ error: 'Een zaakvoerder publiceert.' }, { status: 403 })
-      const { data: rij } = await admin.from('werkinstructies').select('concept').eq('id', id).maybeSingle()
+      const rij = rijOfFout(await admin.from('werkinstructies').select('concept').eq('id', id).maybeSingle())
       if (!(rij as { concept?: boolean } | null)?.concept) return NextResponse.json({ ok: true, al: true })
       const { error } = await admin.from('werkinstructies').update({ concept: false, gearchiveerd_op: null, gepubliceerd_op: new Date().toISOString(), gepubliceerd_door: naam, gewijzigd_door: naam }).eq('id', id).eq('concept', true)
       if (error) throw new Error(error.message)

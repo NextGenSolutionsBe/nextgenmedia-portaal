@@ -2,6 +2,7 @@ import 'server-only'
 import { controleVoor, type Controle, type ControleAntwoord } from '@/lib/team/medewerkers-server'
 import { leesControleRef, opleveringSoort } from '@/lib/team/controle-ref'
 import { isNakijkSoort } from '@/lib/werking/medewerkers'
+import { rijOfFout } from '@/lib/leesfout'
 
 /**
  * De eerste keren nakijken (werking versie 3, fase 4), per plek waar iets naar
@@ -69,9 +70,9 @@ export async function contentMaandenControle(admin: Admin, userId: string, clien
   return null
 }
 
-/** Eén post naar de klant: de controle van haar klant en maand. */
+/** Eén post naar de klant: de controle van haar klant en maand. Is de post niet te lezen, dan een fout: niet weten is geen "mag vertrekken". */
 export async function contentControle(admin: Admin, userId: string, itemId: string): Promise<ControleAntwoord | null> {
-  const { data } = await admin.from('social_content_items').select('client_id, planned_date').eq('id', itemId).maybeSingle()
+  const data = rijOfFout(await admin.from('social_content_items').select('client_id, planned_date').eq('id', itemId).maybeSingle())
   const r = data as { client_id: string | null; planned_date: string | null } | null
   if (!r?.client_id || !r.planned_date) return null
   return contentMaandenControle(admin, userId, r.client_id, [String(r.planned_date).slice(0, 7)])

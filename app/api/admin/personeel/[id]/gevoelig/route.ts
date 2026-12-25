@@ -3,6 +3,7 @@ import { safeMessage } from '@/lib/api-error'
 import { encryptSecret, isOnleesbaar } from '@/lib/crypto'
 import { eisPersoneel, magGevoelig, audit } from '@/lib/personeel/server'
 import { tekst, dagOf, isUuid } from '@/lib/personeel/invoer'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,7 +22,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
     const { data: bestaat } = await g.admin.from('personeel').select('id').eq('id', id).maybeSingle()
     if (!bestaat) return NextResponse.json({ error: 'Medewerker niet gevonden' }, { status: 404 })
-    const { data: oud } = await g.admin.from('personeel_gevoelig').select('*').eq('personeel_id', id).maybeSingle()
+    const oud = rijOfFout(await g.admin.from('personeel_gevoelig').select('*').eq('personeel_id', id).maybeSingle())
 
     const rrn = tekst(b.rijksregisternummer, 30)
     if (rrn && rrn.replace(/\D/g, '').length !== 11) return NextResponse.json({ error: 'Een rijksregisternummer telt 11 cijfers.' }, { status: 400 })

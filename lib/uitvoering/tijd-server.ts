@@ -3,6 +3,7 @@ import { revalidatePath } from 'next/cache'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { btwOfStandaard, inclFromExcl } from '@/lib/invoices'
 import { alleRijen, inBlokken, rijenBijIds } from '@/lib/alle-rijen'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { alVertrokken } from '@/lib/facturen/nummer-vertrokken'
@@ -66,9 +67,13 @@ export function magLoggen(k: Pick<TijdKaart, 'wie'>, ik: Ik): boolean {
   return ik.zaakvoerder || staatOpProject(k.wie, ik.naam)
 }
 
-/** De persoon in Personeel achter een account: eerst op het account, dan op e-mail, dan op een unieke voornaam. */
+/**
+ * De persoon in Personeel achter een account: eerst op het account, dan op e-mail, dan op een unieke voornaam.
+ * Niet te lezen is een fout, geen "niemand": anders staan de uren zonder persoon (en dus zonder kost) op het project.
+ */
 export async function personeelVan(admin: Admin, ik: Ik): Promise<{ id: string; naam: string } | null> {
-  const { data } = await admin.from('personeel').select('id, voornaam, achternaam, email, auth_user_id, actief').limit(500)
+  const { data, error } = await admin.from('personeel').select('id, voornaam, achternaam, email, auth_user_id, actief').limit(500)
+  stopBijLeesfout({ error })
   const rijen = (data ?? []) as { id: string; voornaam: string | null; achternaam: string | null; email: string | null; auth_user_id: string | null; actief: boolean | null }[]
   const naam = (p: (typeof rijen)[number]) => [p.voornaam, p.achternaam].filter(Boolean).join(' ').trim() || 'Iemand'
   const opAccount = rijen.find((p) => p.auth_user_id === ik.userId)
@@ -83,10 +88,10 @@ export async function personeelVan(admin: Admin, ik: Ik): Promise<{ id: string; 
 
 // ── Timer en uren ────────────────────────────────────────────────────────────
 
-/** Mijn lopende timer (op welk project ook), of null. */
+/** Mijn lopende timer (op welk project ook), of null. Niet te lezen is een fout: anders zegt Stop "gestopt" terwijl hij doorloopt. */
 export async function mijnTimer(admin: Admin, userId: string): Promise<{ id: string; kaart_id: string; start_op: string; notitie: string | null; titel: string; bedrijf: string } | null> {
   const { data, error } = await admin.from('project_uren').select('id, kaart_id, start_op, notitie').eq('user_id', userId).is('eind_op', null).not('start_op', 'is', null).is('verwijderd_op', null).limit(1)
-  if (error) return null
+  stopBijLeesfout({ error })
   const r = ((data ?? []) as { id: string; kaart_id: string; start_op: string; notitie: string | null }[])[0]
   if (!r) return null
   const { data: k } = await admin.from('uitvoering_kaarten').select('titel, klant_naam, bedrijf').eq('id', r.kaart_id).maybeSingle()
@@ -128,7 +133,8 @@ async function stopRij(admin: Admin, r: { id: string; kaart_id: string; start_op
 export async function startTimer(admin: Admin, kaartId: string, ik: Ik): Promise<{ gestopt: { titel: string; minuten: number } | null }> {
   const k = await kaartVan(admin, kaartId)
   if (!magLoggen(k, ik)) throw new UitvoeringFout('Je staat niet op dit project. Vraag om bij "Wie werkt eraan" gezet te worden.', 403)
-  const lopend = await mijnTimer(admin, ik.userId)
+  // Eerst alles lezen: lukt dat niet, dan stopt de vorige timer ook niet.
+  const [lopend, p] = await Promise.all([mijnTimer(admin, ik.userId), personeelVan(admin, ik)])
   let gestopt: { titel: string; minuten: number } | null = null
   if (lopend) {
     if (lopend.kaart_id === kaartId) return { gestopt: null }
@@ -136,7 +142,6 @@ export async function startTimer(admin: Admin, kaartId: string, ik: Ik): Promise
     gestopt = { titel: lopend.titel, minuten: m }
     await naUrenWijziging(admin, lopend.kaart_id, ik.naam)
   }
-  const p = await personeelVan(admin, ik)
   const { error } = await admin.from('project_uren').insert({
     kaart_id: kaartId, user_id: ik.userId, personeel_id: p?.id ?? null, wie_naam: p?.naam ?? ik.naam ?? 'Iemand',
     datum: vandaag(), start_op: nu(), bron: 'timer', factureerbaar: true,
@@ -319,10 +324,10 @@ const FACTUUR = 'id, description, invoice_date, amount_excl, status, cancelled_a
 const telt = (f: FactuurDb) => !f.cancelled_at && !f.credited_at && !String(f.kind ?? '').startsWith('setter') && f.kind !== 'wam' && factuurStand(f.status) !== null
 
 type Pipeline = { client_id: string | null; contract_id: string | null; ngs_deal_id: string | null; ngs_waarde: number | null; bedrag_excl: number | null }
+/** De kaart in de Pipeline. Niet te lezen is een fout: een maanditem zou anders de verkeerde klant of geen contract krijgen. */
 async function pipelineVan(admin: Admin, k: TijdKaart): Promise<Pipeline | null> {
   if (!k.opdracht_id) return null
-  const { data } = await admin.from('opdrachten').select('client_id, contract_id, ngs_deal_id, ngs_waarde, bedrag_excl').eq('id', k.opdracht_id).maybeSingle()
-  return (data as Pipeline | null) ?? null
+  return rijOfFout(await admin.from('opdrachten').select('client_id, contract_id, ngs_deal_id, ngs_waarde, bedrag_excl').eq('id', k.opdracht_id).maybeSingle()) as Pipeline | null
 }
 
 /**
@@ -424,14 +429,14 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
   type Rij = { id: string; datum: string; minuten: number | null; factuur_id: string | null; factureerbaar: boolean; eind_op: string | null; start_op: string | null; bron: string; wie_naam: string }
   const [alle, itemsR, linksR] = await Promise.all([
     alleRijen<Rij>((a, b) => admin.from('project_uren').select('id, datum, minuten, factuur_id, factureerbaar, eind_op, start_op, bron, wie_naam').eq('kaart_id', k.id).is('verwijderd_op', null).order('id').range(a, b)),
-    admin.from('invoices').select('id, voorstel_sleutel, status, cancelled_at, amount_excl, vat_pct, description, client_id, contract_id, updated_at, gebundeld_in').like('voorstel_sleutel', `uren:${k.id}:%`).limit(200),
+    admin.from('invoices').select('id, voorstel_sleutel, status, cancelled_at, amount_excl, vat_pct, description, client_id, contract_id, created_at, updated_at, gebundeld_in').like('voorstel_sleutel', `uren:${k.id}:%`).limit(200),
     admin.from('project_facturen').select('invoice_id, geschreven_bedrag').eq('kaart_id', k.id).eq('soort', 'uren'),
   ])
   // Zonder de facturen lijkt elk uur nog vrij: dan zouden uren van een verstuurde factuur opnieuw gefactureerd worden.
   const leesFout = itemsR.error ?? linksR.error
   if (leesFout) throw new Error(leesFout.message)
   const geschreven = new Map(((linksR.data ?? []) as { invoice_id: string; geschreven_bedrag: number | null }[]).map((l) => [l.invoice_id, l.geschreven_bedrag === null ? null : Number(l.geschreven_bedrag)]))
-  type Item = { id: string; voorstel_sleutel: string; status: string; cancelled_at: string | null; amount_excl: number | null; vat_pct: number | null; description: string | null; client_id: string | null; contract_id: string | null; updated_at: string; gebundeld_in: string | null }
+  type Item = { id: string; voorstel_sleutel: string; status: string; cancelled_at: string | null; amount_excl: number | null; vat_pct: number | null; description: string | null; client_id: string | null; contract_id: string | null; created_at: string; updated_at: string; gebundeld_in: string | null }
   const items = (itemsR.data ?? []) as Item[]
   const weg = (f: Pick<Item, 'cancelled_at' | 'status'>) => !!f.cancelled_at || f.status === 'geannuleerd' || f.status === 'gecrediteerd'
   // Samengevoegd met een andere factuur: het item staat op geannuleerd, maar zijn uren worden daar gefactureerd.
@@ -445,11 +450,22 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
   const samengevoegd = items.filter((f) => weg(f) && !!f.gebundeld_in && hoofden.has(f.gebundeld_in))
   // De samengevoegde eerst: staat er voor dezelfde maand ook een gewoon item, dan geldt dat voor nieuwe uren.
   const bestaand = [...samengevoegd, ...items.filter((f) => !weg(f))]
+  // Een eigen item dat na het maken nooit meer aangeraakt werd maar geen koppeling heeft: die bewaren mislukte toen.
+  // Het blijft van de app, anders komen dezelfde uren nog eens op een volgend item. Net gemaakt = eerst even wachten (hieronder).
+  const los = bestaand.filter((f) => f.status === 'te_versturen' && !geschreven.has(f.id) && !!f.created_at && f.created_at === f.updated_at && (opnieuw || Date.now() - Date.parse(f.created_at) >= 10_000))
+  // Wie enkel een regel aanpast, raakt het item zelf niet: dan blijven we er toch af.
+  type LosseRegel = { invoice_id: string; aantal: number | null; prijs_excl: number | null; created_at: string; updated_at: string }
+  const losseRegels = await rijenBijIds<LosseRegel>(los.map((f) => f.id), (blok, a, b) => admin.from('invoice_lines').select('invoice_id, aantal, prijs_excl, created_at, updated_at').in('invoice_id', blok).order('id').range(a, b))
+  const zonderKoppeling = new Set(los.filter((f) => {
+    const erop = losseRegels.filter((r) => r.invoice_id === f.id)
+    const som = erop.reduce((s, r) => s + rond2((Number(r.aantal) || 0) * (Number(r.prijs_excl) || 0)), 0)
+    return !erop.length || (erop.every((r) => r.created_at === r.updated_at) && Math.abs(som - (Number(f.amount_excl) || 0)) < 0.005)
+  }).map((f) => f.id))
   const facturen: UurFactuur[] = bestaand.map((f) => {
     const maand = f.voorstel_sleutel.split(':')[2] ?? ''
     const g = geschreven.get(f.id)
     // Enkel open als de klant ze nog niet kreeg en de app het bedrag zo schreef (anders heeft iemand het met de hand aangepast).
-    const open = f.status === 'te_versturen' && !vertrokken.has(f.id) && g !== undefined && g !== null && Math.abs((Number(f.amount_excl) || 0) - g) < 0.005
+    const open = f.status === 'te_versturen' && !vertrokken.has(f.id) && ((g !== undefined && g !== null && Math.abs((Number(f.amount_excl) || 0) - g) < 0.005) || zonderKoppeling.has(f.id))
     return { id: f.id, maand, open }
   })
   // Een ander bedrag kan ook van een collega komen wiens ronde nog bezig is (het item al bijgewerkt, het
@@ -546,10 +562,10 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
     if (bestaat && Math.abs((geschreven.get(bestaat.id) ?? -1) - tot.bedrag) >= 0.005) {
       await admin.from('invoice_wijzigingen').insert({ invoice_id: bestaat.id, actie: 'gewijzigd', veld: 'amount_excl', oud: String(geschreven.get(bestaat.id) ?? ''), nieuw: String(tot.bedrag), actor_email: door }).then(() => null, () => null)
     }
-    await vervangRegels(admin, id!, regels.map((r) => ({
+    if (!(await vervangRegels(admin, id!, regels.map((r) => ({
       invoice_id: id, volgnr: r.volgnr, artikel: r.artikel, omschrijving: r.omschrijving, aantal: r.aantal, eenheid: 'uur',
       prijs_excl: r.prijs, btw_pct: btwItem, korting_pct: 0, is_extra: false, classificatie: 'dienst', bedrijf: k.bedrijf,
-    })))
+    }))))) gemist = true
     for (const u of it.urenIds) factuurVanUren.set(u, id!)
   }
   // Eigen open items zonder contract of klant krijgen die erbij (bv. pas na het koppelen van het contract).
@@ -566,7 +582,9 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
     const doel = factuurVanUren.get(u.id) ?? null
     const vast = u.factuur_id && !open.has(u.factuur_id) && facturen.some((f) => f.id === u.factuur_id)
     if (vast || doel === u.factuur_id) continue
-    await admin.from('project_uren').update({ factuur_id: doel }).eq('id', u.id)
+    const { error } = await admin.from('project_uren').update({ factuur_id: doel }).eq('id', u.id)
+    // Een uur dat niet aan zijn item hangt, lijkt na het versturen nog niet gefactureerd: meteen nog een ronde.
+    if (error) { gemist = true; console.warn('[projecten-tijd] uur aan het maanditem hangen:', error.message) }
   }
   if (nieuw) { try { revalidatePath('/admin/invoices'); revalidatePath('/admin') } catch { /* buiten een request */ } }
   if (gemist && !opnieuw) return opnieuwNaEven(admin, kaartId, door)
@@ -595,20 +613,22 @@ async function opnieuwNaEven(admin: Admin, kaartId: string, door: string | null)
 
 /**
  * De regels van een eigen maanditem vervangen: eerst de nieuwe erop, dan pas de vorige eraf,
- * zodat een fout nooit een factuur zonder regels geeft. Lukt het niet, dan zet de volgende
+ * zodat een fout nooit een factuur zonder regels geeft. Lukt het niet (false), dan zet de volgende
  * ronde ze recht (de regels verschillen dan nog van wat erop hoort).
  */
-async function vervangRegels(admin: Admin, invoiceId: string, rijen: Record<string, unknown>[]): Promise<void> {
+async function vervangRegels(admin: Admin, invoiceId: string, rijen: Record<string, unknown>[]): Promise<boolean> {
   const { data: vorige, error: leesFout } = await admin.from('invoice_lines').select('id').eq('invoice_id', invoiceId)
-  if (leesFout) { console.warn('[projecten-tijd] regels van het maanditem lezen:', leesFout.message); return }
+  if (leesFout) { console.warn('[projecten-tijd] regels van het maanditem lezen:', leesFout.message); return false }
   if (rijen.length) {
     const { error } = await admin.from('invoice_lines').insert(rijen)
-    if (error) { console.warn('[projecten-tijd] regels van het maanditem:', error.message); return }
+    if (error) { console.warn('[projecten-tijd] regels van het maanditem:', error.message); return false }
   }
+  let gelukt = true
   for (const blok of inBlokken(((vorige ?? []) as { id: string }[]).map((r) => r.id))) {
     const { error } = await admin.from('invoice_lines').delete().in('id', blok)
-    if (error) console.warn('[projecten-tijd] vorige regels van het maanditem:', error.message)
+    if (error) { gelukt = false; console.warn('[projecten-tijd] vorige regels van het maanditem:', error.message) }
   }
+  return gelukt
 }
 
 async function invoeg(admin: Admin, rij: Record<string, unknown>): Promise<string | 'dubbel'> {
@@ -670,7 +690,7 @@ export async function laadTijd(admin: Admin, kaartId: string, ik: Ik): Promise<T
   const k = await kaartVan(admin, kaartId)
   const [rijen, lopend] = await Promise.all([
     alleRijen<UrenDb>((a, b) => admin.from('project_uren').select(UREN).eq('kaart_id', k.id).is('verwijderd_op', null).order('datum', { ascending: false }).order('created_at', { ascending: false }).order('id').range(a, b)).catch(() => [] as UrenDb[]),
-    mijnTimer(admin, ik.userId),
+    mijnTimer(admin, ik.userId).catch(() => null),
   ])
   const factuurIds = [...new Set(rijen.map((r) => r.factuur_id).filter((x): x is string => !!x))]
   const standen = factuurIds.length ? await factuurStanden(admin, factuurIds).catch(() => new Map<string, 'open' | 'verstuurd'>()) : new Map<string, 'open' | 'verstuurd'>()
@@ -683,7 +703,7 @@ export async function laadTijd(admin: Admin, kaartId: string, ik: Ik): Promise<T
   const basis = { soort: k.facturatie_soort, magLoggen: magLoggen(k, ik), zaakvoerder: ik.zaakvoerder, lopend: lopend ? { id: lopend.id, kaart_id: lopend.kaart_id, start_op: lopend.start_op, titel: lopend.titel, notitie: lopend.notitie } : null, uren, totaalMinuten }
   if (!ik.zaakvoerder) return { ...basis, geld: null }
 
-  const pipe = await pipelineVan(admin, k)
+  const pipe = await pipelineVan(admin, k).catch(() => null)
   const { clientId, contractId } = await klantEnContract(admin, k, pipe)
   const [{ facturen }, kosten, extraKosten, contractR] = await Promise.all([
     facturenVan(admin, k, pipe),
@@ -860,7 +880,7 @@ export type ContractKeuze = { id: string; titel: string; klant: string | null; s
 /** Contracten om aan een project te koppelen: eerst die van de klant of met de naam van het project, dan de rest van dat bedrijf. */
 export async function contractKandidaten(admin: Admin, kaartId: string): Promise<ContractKeuze[]> {
   const k = await kaartVan(admin, kaartId)
-  const pipe = await pipelineVan(admin, k)
+  const pipe = await pipelineVan(admin, k).catch(() => null)
   const klant = k.client_id ?? pipe?.client_id ?? null
   const { data, error } = await admin.from('contracts').select('id, title, client_id, status, bedrijf, signed_at, created_at, clients(company_name)')
     .or(`bedrijf.eq.${k.bedrijf},bedrijf.is.null${klant ? `,client_id.eq.${klant}` : ''}`).order('created_at', { ascending: false }).limit(120)
@@ -893,12 +913,13 @@ export async function koppelContract(admin: Admin, kaartId: string, contractId: 
   const { data } = await admin.from('contracts').select('id, title, client_id').eq('id', contractId).maybeSingle()
   const c = data as { id: string; title: string | null; client_id: string | null } | null
   if (!c) throw new UitvoeringFout('Dat contract bestaat niet.', 404)
+  // Vóór het koppelen lezen: lukt het niet, dan is er nog niets half gekoppeld.
+  const pipe = await pipelineVan(admin, k)
   const patch: Record<string, unknown> = { contract_id: c.id, updated_at: nu() }
   if (!k.client_id && c.client_id) patch.client_id = c.client_id
   const { error } = await admin.from('uitvoering_kaarten').update(patch).eq('id', k.id)
   if (error) throw new Error(error.message)
   let pipelineMee = false
-  const pipe = await pipelineVan(admin, k)
   if (k.opdracht_id && pipe && !pipe.contract_id) {
     const { data: ander } = await admin.from('opdrachten').select('id').eq('contract_id', c.id).limit(1)
     if (!(ander ?? []).length) {
