@@ -4,7 +4,7 @@ import { cache } from 'react'
 import { type SupabaseClient } from '@supabase/supabase-js'
 import type { User } from '@supabase/supabase-js'
 import { createAdminSupabaseClient } from './admin-client'
-import { isAuthStoring, volgVernieuwing } from './auth-fout'
+import { gebruikerVan, isAuthStoring, volgVernieuwing } from './auth-fout'
 
 // De service-role client woont in een eigen bestand (zie daar waarom), maar
 // blijft hier gewoon beschikbaar zodat bestaande imports ongemoeid blijven.
@@ -56,9 +56,7 @@ export async function createClient() {
 
 /** De ingelogde gebruiker. Gedeeld binnen één verzoek. */
 export const getSessionUser = cache(async (): Promise<User | null> => {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  return user ?? null
+  return gebruikerVan(createClient)
 })
 
 /**

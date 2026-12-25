@@ -1,6 +1,7 @@
 import 'server-only'
 import { cache } from 'react'
 import { createClient, createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
+import { gebruikerVan } from '@/lib/supabase/auth-fout'
 import { NextResponse } from 'next/server'
 import { redirect } from 'next/navigation'
 import {
@@ -36,8 +37,7 @@ export type PortalSession = {
  * ernaar vragen verandert, en de cache leeft niet langer dan het verzoek.
  */
 export const resolvePortalSession = cache(async (): Promise<PortalSession | null> => {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await gebruikerVan(createClient)
   if (!user) return null
   // Vrijwillige tweestapsverificatie: heeft dit account een app, dan telt de
   // sessie pas na de code (of een herstelcode). Zonder app: ongewijzigd.
@@ -85,8 +85,7 @@ export const resolvePortalSession = cache(async (): Promise<PortalSession | null
 
 /** Ingelogd, maar de (vrijwillige) tweede stap ontbreekt nog in deze sessie? */
 async function tweedeStapOntbreekt(): Promise<boolean> {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await gebruikerVan(createClient)
   return !!user && !(await klantTweedeStapOk(user.id))
 }
 

@@ -1,8 +1,10 @@
+import type { SupabaseClient, User } from '@supabase/supabase-js'
+
 /**
  * Een antwoord van de Auth-server dat niets zegt over de sessie zelf: geen verbinding (0), te druk
  * (429, 5xx), of twee vragen die tegelijk dezelfde verlopen token wilden vernieuwen (409). auth-js
  * gooit de sessie dan soms weg, en dan was je zomaar uitgelogd. De middleware zet de cookies terug
- * en probeert opnieuw. Edge-veilig, geen imports.
+ * en probeert opnieuw. Edge-veilig, enkel types geïmporteerd.
  */
 export function isAuthStoring(status: unknown): boolean {
   return typeof status === 'number' && (status === 0 || status === 409 || status === 429 || status >= 500)
@@ -55,6 +57,27 @@ export function isTijdelijkeAuthFout(e: unknown): boolean {
   if (!e || typeof e !== 'object') return false
   const { name, status } = e as { name?: unknown; status?: unknown }
   return name === 'AuthRetryableFetchError' || name === 'AuthUnknownError' || isAuthStoring(status)
+}
+
+type Vraag = Pick<SupabaseClient['auth'], 'getUser' | 'getClaims'>
+
+/**
+ * Wie stelt deze vraag? Antwoordt de Auth-server niet (storing, of geen antwoord binnen `maxMs`), dan zegt dat niets
+ * over wie je bent: dan telt de token zelf (handtekening en einde), zoals in de middleware. Anders belandde je bij een
+ * hapering op het inlogscherm terwijl je gewoon ingelogd was. Een geweigerde of ingetrokken sessie blijft geweigerd.
+ */
+export async function gebruikerVan(client: () => Promise<{ auth: Vraag }>, maxMs = 5000): Promise<User | null> {
+  const stil = <T>(v: PromiseLike<T>): Promise<T | null> => new Promise((los) => {
+    const klok = setTimeout(() => los(null), maxMs)
+    Promise.resolve(v).catch(() => null).then((r) => { clearTimeout(klok); los(r) })
+  })
+  const r = await stil((await client()).auth.getUser())
+  if (r?.data.user) return r.data.user
+  if (r && !isTijdelijkeAuthFout(r.error)) return null
+  // Een nieuwe client: de eerste kan nog op zijn antwoord wachten, en houdt dan alles daarna op.
+  const c = (await stil((await client()).auth.getClaims()))?.data?.claims
+  if (!c?.sub) return null
+  return { id: c.sub, aud: 'authenticated', email: c.email, created_at: '', app_metadata: c.app_metadata ?? {}, user_metadata: c.user_metadata ?? {} } as User
 }
 
 /**
