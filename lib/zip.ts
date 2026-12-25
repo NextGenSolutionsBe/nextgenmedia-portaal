@@ -1,5 +1,6 @@
 import 'server-only'
 import { inflateRawSync, deflateRawSync } from 'zlib'
+import { MAX_CELLEN } from '@/lib/xlsx-kern'
 
 /**
  * Minimale ZIP-lezer, ZONDER externe bibliotheek.
@@ -15,8 +16,28 @@ import { inflateRawSync, deflateRawSync } from 'zlib'
 
 type ZipEntry = { name: string; data: Buffer }
 
+// Een ZIP van enkele kB kan uitgepakt gigabytes groot zijn. Ruim boven elk echt bestand.
+const MB = 1024 * 1024
+const MAX_DELEN = 5000
+const MAX_DEEL = 100 * MB
+const MAX_XML = 30 * MB
+
+/**
+ * Wat er nog gelezen mag worden: uitgepakte bytes, XML om te ontleden (die kost een veelvoud
+ * aan geheugen) en cellen. Documenten in een ZIP delen één ruimte, anders begint elk weer op nul.
+ */
+export type Ruimte = { bytes: number; xml: number; cellen: number }
+export const nieuweRuimte = (): Ruimte => ({ bytes: 200 * MB, xml: 2 * MAX_XML, cellen: MAX_CELLEN })
+
+/** Een XML-onderdeel als tekst, als het niet te groot is om te ontleden. */
+export function xmlTekst(deel: Buffer, ruimte: Ruimte): string {
+  ruimte.xml -= deel.length
+  if (deel.length > MAX_XML || ruimte.xml < 0) throw new Error('Dit bestand is uitgepakt te groot.')
+  return deel.toString('utf8')
+}
+
 /** Leest de bestanden uit een ZIP. Alleen 'stored' en 'deflate' komen voor. */
-export function readZip(buf: Buffer): Map<string, Buffer> {
+export function readZip(buf: Buffer, ruimte: Ruimte = nieuweRuimte()): Map<string, Buffer> {
   const files = new Map<string, Buffer>()
 
   // Het einde van de centrale map ('End of Central Directory') staat achteraan,
@@ -29,6 +50,8 @@ export function readZip(buf: Buffer): Map<string, Buffer> {
 
   const count = buf.readUInt16LE(eocd + 10)
   let p = buf.readUInt32LE(eocd + 16)
+  if (count > MAX_DELEN) throw new Error('Dit bestand bevat te veel onderdelen.')
+  let ingepakt = 0
 
   for (let n = 0; n < count; n++) {
     if (buf.readUInt32LE(p) !== 0x02014b50) break
@@ -46,10 +69,21 @@ export function readZip(buf: Buffer): Map<string, Buffer> {
     const lExtraLen = buf.readUInt16LE(localOffset + 28)
     const dataStart = localOffset + 30 + lNameLen + lExtraLen
     const raw = buf.subarray(dataStart, dataStart + compSize)
+    // Samen meer dan het bestand zelf: dan wijzen onderdelen naar dezelfde inhoud, en zouden we die telkens opnieuw uitpakken.
+    ingepakt += raw.length
+    if (ingepakt > buf.length) throw new Error('Dit bestand is uitgepakt te groot.')
 
+    let data: Buffer | null = null
     try {
-      files.set(name, method === 0 ? Buffer.from(raw) : inflateRawSync(raw))
-    } catch { /* onleesbaar onderdeel overslaan */ }
+      data = method === 0 ? Buffer.from(raw) : inflateRawSync(raw, { maxOutputLength: MAX_DEEL })
+    } catch (e) {
+      // Onleesbaar of te groot: overslaan. Een te groot onderdeel werd wel uitgepakt en telt dus mee.
+      if ((e as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') ruimte.bytes -= MAX_DEEL
+    }
+    if (data) ruimte.bytes -= data.length
+    // Buiten de try: deze grens mag niet als "onleesbaar onderdeel" verdwijnen.
+    if (ruimte.bytes < 0) throw new Error('Dit bestand is uitgepakt te groot.')
+    if (data) files.set(name, data)
 
     p += 46 + nameLen + extraLen + commentLen
   }

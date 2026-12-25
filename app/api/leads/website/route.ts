@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { timingSafeEqual } from 'node:crypto'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { safeMessage } from '@/lib/api-error'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { raadDiensten, bedrijfVan, projectVerantwoordelijke, type DienstKey } from '@/lib/opdrachten-kanban'
 import { vandaagISO } from '@/lib/opdrachten'
 import { siteVan, dienstenVoorSite, domeinVoorSite } from '@/lib/sales/website-site'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { eigenaarVanDomein } from '@/lib/werking/instellingen'
+import { bevatAdres, klantVoorLead, zelfdeNaam } from '@/lib/leads/bestaand'
 
 export const dynamic = 'force-dynamic'
 
@@ -57,8 +59,10 @@ function tokenKlopt(req: NextRequest): boolean | null {
   const verwacht = process.env.WEBSITE_LEAD_TOKEN?.trim()
   if (!verwacht) return null
   const gegeven = (req.headers.get('x-lead-token') ?? '').trim()
-  if (!gegeven || gegeven.length !== verwacht.length) return false
-  return timingSafeEqual(Buffer.from(gegeven), Buffer.from(verwacht))
+  // Bytes vergelijken, geen tekens: "é" telt voor twee, en dan gooit timingSafeEqual een fout (500 in plaats van 401).
+  const a = Buffer.from(gegeven, 'utf8'), b = Buffer.from(verwacht, 'utf8')
+  if (!gegeven || a.length !== b.length) return false
+  return timingSafeEqual(a, b)
 }
 
 const tekst = (v: unknown, max = 300): string => (typeof v === 'string' ? v.trim().slice(0, max) : '')
@@ -96,8 +100,9 @@ export async function POST(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const contactRegels = [naam && `Contact: ${naam}`, email && `E-mail: ${email}`, telefoon && `Telefoon: ${telefoon}`, website && `Website: ${website}`].filter(Boolean) as string[]
     const siteNaam = { nextgensolutions: 'NextGenSolutions', nextgenmedia: 'NextGenMedia', agency: 'NextGen Agency' }[siteVan(b.site ?? b.merk ?? b.website_van) ?? 'agency']
-    const notitie = [
+    const maakNotitie = (contact: string[] = []) => [
       b.site || b.merk || b.website_van ? `Websiteaanvraag ontvangen via de website van ${siteNaam}` : 'Websiteaanvraag ontvangen',
+      ...contact,
       dienst ? `Dienst: ${dienst}` : null,
       bericht || null,
       aanvraag.utm_source ? `UTM: ${[aanvraag.utm_source, aanvraag.utm_medium, aanvraag.utm_campaign].filter(Boolean).join(' / ')}` : null,
@@ -109,24 +114,16 @@ export async function POST(req: NextRequest) {
     const { data: lopend } = await admin.from('opdrachten').select('id, status, klant_vrij, omschrijving, client_id')
       .in('status', ['open', 'voorstel_gevraagd', 'voorstel_bezig', 'voorstel_klaar', 'voorstel_voorgelegd', 'interesse'])
       .order('created_at', { ascending: false }).limit(500)
-    const sleutel = (v: string | null | undefined) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
     const bestaand = ((lopend ?? []) as { id: string; klant_vrij: string | null; omschrijving: string | null }[]).find((o) =>
-      (email && String(o.omschrijving ?? '').toLowerCase().includes(email)) || (bedrijf && sleutel(o.klant_vrij) === sleutel(bedrijf)))
+      bevatAdres(o.omschrijving, email) || zelfdeNaam(o.klant_vrij, bedrijf))
     if (bestaand) {
-      await voegNotitieToe(admin, bestaand.id, notitie, 'systeem', null)
+      // Met wie het stuurde erbij: op de bestaande kaart staan die gegevens misschien niet.
+      await voegNotitieToe(admin, bestaand.id, maakNotitie(contactRegels), 'systeem', null)
       return NextResponse.json({ ok: true, leadId: bestaand.id, opdrachtId: bestaand.id, bestaand: true })
     }
 
     // Bestaande klant (zelfde e-mail of bedrijfsnaam)? Dan de kaart aan dat dossier.
-    let clientId: string | null = null
-    if (email) {
-      const { data: k } = await admin.from('clients').select('id').ilike('email', email).is('archived_at', null).limit(1).maybeSingle()
-      clientId = (k as { id: string } | null)?.id ?? null
-    }
-    if (!clientId && bedrijf) {
-      const { data: k } = await admin.from('clients').select('id').ilike('company_name', bedrijf).is('archived_at', null).limit(1).maybeSingle()
-      clientId = (k as { id: string } | null)?.id ?? null
-    }
+    const clientId = await klantVoorLead(admin, { email, bedrijf })
 
     const site = siteVan(b.site ?? b.merk ?? b.website_van)
     const diensten = dienstenVoorSite<DienstKey>(site, raadDiensten(`${dienst} ${bericht}`), 'ngs' as DienstKey)
@@ -148,9 +145,9 @@ export async function POST(req: NextRequest) {
     }
     if (error) throw new Error(error.message)
     const id = String((nieuw as { id: string }).id)
-    await voegNotitieToe(admin, id, notitie, 'systeem', null)
+    await voegNotitieToe(admin, id, maakNotitie(), 'systeem', null)
     return NextResponse.json({ ok: true, leadId: id, opdrachtId: id, bestaand: false })
   } catch (err) {
-    return NextResponse.json({ error: err instanceof Error ? err.message : 'Verwerken mislukt' }, { status: 500 })
+    return NextResponse.json({ error: safeMessage(err, 'leads.website') }, { status: 500 })
   }
 }

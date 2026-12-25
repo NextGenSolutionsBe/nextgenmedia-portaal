@@ -81,6 +81,9 @@ export async function wisselActivatie(admin: Admin, token: string): Promise<{ to
   const { data: user } = await admin.auth.admin.getUserById(rij.user_id)
   const email = user?.user?.email as string | undefined
   if (!email) throw new AccountFout('Dit account bestaat niet meer. Neem contact met ons op.', 404)
+  // De link hoort bij het adres waar hij naartoe ging. Kreeg het account intussen een ander adres (bv. omdat
+  // de eerste mail bij de verkeerde persoon belandde), dan opent de oude link niets meer.
+  if (String(rij.email ?? '').trim().toLowerCase() !== email.trim().toLowerCase()) throw new AccountFout('Deze link is niet meer geldig. Laat het ons weten en we sturen een nieuwe.', 410)
   const { data: link, error } = await admin.auth.admin.generateLink({ type: 'recovery', email })
   const tokenHash = link?.properties?.hashed_token as string | undefined
   if (error || !tokenHash) throw new Error('De link kon niet verwerkt worden. Probeer het zo opnieuw.')
@@ -88,7 +91,22 @@ export async function wisselActivatie(admin: Admin, token: string): Promise<{ to
   return { tokenHash, email }
 }
 
-/** Na het kiezen van het wachtwoord: de link werkt niet meer. Enkel voor de eigenaar van de link. */
-export async function rondActivatieAf(admin: Admin, token: string, userId: string): Promise<void> {
-  await admin.from('klant_activaties').update({ gebruikt_op: new Date().toISOString() }).eq('token_hash', hash(token)).eq('user_id', userId).is('gebruikt_op', null)
+/**
+ * Na het kiezen van het wachtwoord: geen enkele link van dit account werkt nog, ook geen eerdere mail die
+ * nog openstond. Enkel voor de eigenaar van de link (anders false).
+ */
+export async function rondActivatieAf(admin: Admin, token: string, userId: string): Promise<boolean> {
+  const { data: rij } = await admin.from('klant_activaties').select('id').eq('token_hash', hash(token)).eq('user_id', userId).maybeSingle()
+  if (!rij) return false
+  await admin.from('klant_activaties').update({ gebruikt_op: new Date().toISOString() }).eq('user_id', userId).is('gebruikt_op', null)
+  return true
+}
+
+/** Het wachtwoord of e-mailadres van een klantaccount is op een andere manier gewijzigd: open activatielinks vervallen. Best-effort. */
+export async function laatActivatiesVervallen(admin: Admin, userId: string): Promise<void> {
+  try {
+    const nu = new Date().toISOString()
+    const { error } = await admin.from('klant_activaties').update({ verloopt_op: nu }).eq('user_id', userId).is('gebruikt_op', null).gt('verloopt_op', nu)
+    if (error) console.error('[activatie] open links konden niet vervallen')
+  } catch { /* de wijziging zelf is al gelukt */ }
 }

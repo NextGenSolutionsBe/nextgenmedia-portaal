@@ -1,6 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { oudeVerkoopFout } from '@/lib/sales/afscherming-server'
 import { isStageKey } from '@/lib/sales/stages'
 
 export const dynamic = 'force-dynamic'
@@ -18,7 +19,10 @@ export const dynamic = 'force-dynamic'
  */
 export async function POST(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const dicht = await oudeVerkoopFout(actor.id)
+    if (dicht) return dicht
     const b = await req.json().catch(() => ({}))
     const stage = String(b.stage ?? '')
     if (!isStageKey(stage)) return NextResponse.json({ error: 'Onbekende fase' }, { status: 400 })

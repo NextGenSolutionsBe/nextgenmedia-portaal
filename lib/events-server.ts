@@ -12,6 +12,7 @@ import {
   type KlantEvent, type Inschrijving, type GeldigEvent,
 } from '@/lib/events'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
+import { alleRijen } from '@/lib/alle-rijen'
 
 /**
  * Workshops & events op de server: publiceren (Google-event, online met Meet),
@@ -202,9 +203,11 @@ export async function syncGasten(admin: Admin, eventId: string): Promise<{ ok: b
     if (!e || e.status !== 'gepubliceerd' || e.google_status !== 'ok' || !e.google_event_id || !e.agenda_id || !e.google_calendar_id) return { ok: false, fout: 'Geen actief Google-event.' }
     const versie = e.inschrijving_versie
     if (e.google_sync_versie >= versie && poging > 0) return { ok: true }
-    const { data } = await admin.from('klant_event_inschrijvingen').select('naam, email').eq('event_id', eventId).eq('status', 'ingeschreven').order('created_at').limit(5000)
-    const gasten = ((data ?? []) as { naam: string; email: string }[]).map((r) => ({ email: r.email, displayName: r.naam }))
     try {
+      // Niet of maar half gelezen is geen lege lijst: anders haalt Google iedereen van de afspraak.
+      const rijen = await alleRijen<{ naam: string; email: string }>((a, z) => admin.from('klant_event_inschrijvingen').select('naam, email')
+        .eq('event_id', eventId).eq('status', 'ingeschreven').order('created_at').order('id').range(a, z))
+      const gasten = rijen.map((r) => ({ email: r.email, displayName: r.naam }))
       const r = await zetEventGasten(e.agenda_id, e.google_calendar_id, e.google_event_id, gasten)
       await admin.from('klant_events').update({ google_sync_versie: versie }).eq('id', eventId).lt('google_sync_versie', versie)
       const na = await leesEvent(admin, eventId)

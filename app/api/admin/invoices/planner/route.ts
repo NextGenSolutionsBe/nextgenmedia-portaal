@@ -5,15 +5,20 @@ import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { laadMomenten } from '@/lib/facturatie/planner'
-import { vandaagBrussel, isDatum, ontleedSleutel, ymVan } from '@/lib/facturatie/planner-model'
+import { vandaagBrussel, isDatum, ontleedSleutel, plusDagen, ymVan } from '@/lib/facturatie/planner-model'
 import { zetMaandStatus, ANNULERING_OPMERKING, verwijderMaand, stopVanaf } from '@/lib/facturatie/recurring'
 import { verwijderFactuur } from '@/lib/facturen/verwijder'
 import { magIk } from '@/lib/instellingen/laden'
-import { billingDateFor, inclFromExcl } from '@/lib/invoices'
+import { billingDateFor, inclFromExcl, termijnOfStandaard } from '@/lib/invoices'
 import { kostenPerFactuur, rijSleutel } from '@/lib/facturen/kosten-data'
 import { leesGetal } from '@/lib/getal'
 import { leesActorNamen } from '@/lib/actor-namen'
 import { nummerAlGebruikt } from '@/lib/facturatie/factuurnummer-server'
+import { isNummerBezet } from '@/lib/facturatie/factuurnummer'
+import { magItemZien } from '@/lib/facturatie/afscherming-server'
+import { klantenVoor, vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { rijVanVast } from '@/lib/bedrijven/afscherming'
+import type { Actie } from '@/lib/instellingen/model'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -27,14 +32,21 @@ const MAX_DAGEN = 1200
  */
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const sp = req.nextUrl.searchParams
     const van = sp.get('van') ?? '', tot = sp.get('tot') ?? ''
     if (!isDatum(van) || !isDatum(tot) || van > tot) return NextResponse.json({ error: 'Geef een geldige periode (van/tot).' }, { status: 400 })
     if ((Date.parse(tot) - Date.parse(van)) / 86_400_000 > MAX_DAGEN) return NextResponse.json({ error: `De periode mag maximaal ${MAX_DAGEN} dagen beslaan.` }, { status: 400 })
     const vandaag = vandaagBrussel()
     const admin = createAdminSupabaseClient()
-    const r = await laadMomenten(admin, van, tot, vandaag)
+    const [{ makers, ...r }, vast] = await Promise.all([laadMomenten(admin, van, tot, vandaag), vastVoor(actor.id)])
+    if (vast) {
+      // Wie aan één bedrijf vastzit, ziet enkel de facturen en klanten van dat bedrijf.
+      const mijn = await klantenVoor(actor.id, vast)
+      r.momenten = r.momenten.filter((m) => rijVanVast(vast, actor.id, { bedrijf: m.bedrijf, created_by: makers.get(m.bronId) }))
+      r.klanten = r.klanten.filter((k) => mijn.has(k.id))
+    }
     // Kosten en "wie maakte ze aan" hangen enkel van de momenten af: tegelijk.
     await Promise.all([
       // Per factuur de interne kosten erbij (Facturen → Kosten en winst), zodat de
@@ -56,22 +68,8 @@ export async function GET(req: NextRequest) {
       // Wie maakte de factuur aan? Best-effort.
       (async () => {
         try {
-          const invIds = [...new Set(r.momenten.filter((m) => m.bron === 'invoice').map((m) => m.bronId))]
-          const recIds = [...new Set(r.momenten.filter((m) => m.bron === 'recurring').map((m) => m.bronId))]
-          type R = { id: string; created_by: string | null; bedrijf?: string | null }
-          const lees = async (t: string, ids: string[]): Promise<R[]> => {
-            if (!ids.length) return []
-            const a = await admin.from(t).select('id, created_by, bedrijf').in('id', ids)
-            if (!a.error) return (a.data ?? []) as R[]
-            const b = await admin.from(t).select('id, created_by').in('id', ids)
-            return (b.data ?? []) as R[]
-          }
-          const [inv, rec] = await Promise.all([lees('invoices', invIds), lees('recurring_invoices', recIds)])
-          const door = new Map<string, string | null>([...inv, ...rec].map((x) => [x.id, x.created_by]))
-          // Bedrijf per factuur (fase 7): voor het maanddoel per bedrijf.
-          const bedrijf = new Map<string, string | null>([...inv, ...rec].map((x) => [x.id, x.bedrijf ?? null]))
-          const namen = await leesActorNamen(admin, [...door.values()])
-          for (const m of r.momenten) { const u = door.get(m.bronId); if (u) m.door = namen[u]?.kort ?? null; m.bedrijf = bedrijf.get(m.bronId) ?? null }
+          const namen = await leesActorNamen(admin, [...new Set(r.momenten.map((m) => makers.get(m.bronId) ?? null))])
+          for (const m of r.momenten) { const u = makers.get(m.bronId); if (u) m.door = namen[u]?.kort ?? null }
         } catch { /* lijst werkt ook zonder namen */ }
       })(),
     ])
@@ -81,6 +79,11 @@ export async function GET(req: NextRequest) {
   }
 }
 
+/** Het recht per actie; de middleware vraagt voor elke POST enkel "toevoegen". */
+const RECHT: Record<string, Actie> = {
+  verstuurd: 'goedkeuren', heropen: 'goedkeuren', annuleer: 'verwijderen', verwijder: 'verwijderen',
+  verplaats: 'aanpassen', bedrag: 'aanpassen', extern_nummer: 'aanpassen', betaald: 'aanpassen', onbetaald: 'aanpassen',
+}
 const NIET_TE_ANNULEREN = 'Een verstuurde of betaalde factuur kan niet geannuleerd worden. Crediteer ze via de factuur zelf.'
 
 /**
@@ -98,6 +101,10 @@ async function postHandler(req: NextRequest) {
     const b = (await req.json().catch(() => null)) as { actie?: string; id?: string; datum?: string; reden?: string; bedrag_excl?: unknown; btw_pct?: unknown; opmerking?: unknown; extern_nummer?: unknown; bereik?: unknown } | null
     const sleutel = b?.id ? ontleedSleutel(b.id) : null
     if (!b || !sleutel) return NextResponse.json({ error: 'Onbekend planneritem.' }, { status: 400 })
+    const recht = RECHT[String(b.actie ?? '')]
+    if (!recht) return NextResponse.json({ error: 'Onbekende actie.' }, { status: 400 })
+    if (!(await magIk('invoices', recht))) return NextResponse.json({ error: recht === 'verwijderen' ? 'Je hebt geen recht om facturatie-items te verwijderen of te annuleren.' : recht === 'goedkeuren' ? 'Je hebt geen recht om facturen als gefactureerd te markeren.' : 'Je hebt geen recht om facturen aan te passen.' }, { status: 403 })
+    if (!(await magItemZien(actor.id, b.id!))) return NextResponse.json({ error: 'Factuur niet gevonden.' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const meta = requestMeta(req)
     const waarschuwingen: string[] = []
@@ -109,17 +116,16 @@ async function postHandler(req: NextRequest) {
     // Extern factuurnummer (optioneel): Bram registreert het bij het afwerken of later.
     const externNr = b.extern_nummer === undefined ? undefined : (String(b.extern_nummer ?? '').trim().slice(0, 60) || null)
     // Een factuurnummer staat maar op één factuur.
-    const dubbel = async (zelf: { invoice_id?: string; recurring_id?: string; maand?: string }) => {
+    const bezetFout = (waar: string) => NextResponse.json({ error: `Factuurnummer ${externNr} staat al op ${waar}. Kies het volgende nummer.`, code: 'nummer_bezet' }, { status: 409 })
+    const dubbel = async (zelf: { invoice_id?: string; recurring_id?: string; maand?: string; bewaard?: string | null }) => {
       if (!externNr || (b.actie !== 'extern_nummer' && b.actie !== 'verstuurd')) return null
       const waar = await nummerAlGebruikt(admin, externNr, zelf)
-      return waar ? NextResponse.json({ error: `Factuurnummer ${externNr} staat al op ${waar}. Kies het volgende nummer.`, code: 'nummer_bezet' }, { status: 409 }) : null
+      return waar ? bezetFout(waar) : null
     }
     // ── Verwijderen (interne planner; nooit iets in de externe boekhouding) ──
     //   bereik 'dit'      → enkel dit item (bij een reeks: enkel deze maand)
     //   bereik 'toekomst' → dit item + toekomstige herhalingen; eerdere blijven
     if (b.actie === 'verwijder') {
-      const recht = await magIk('invoices', 'verwijderen')
-      if (!recht) return NextResponse.json({ error: 'Je hebt geen recht om facturatie-items te verwijderen.' }, { status: 403 })
       const toekomst = b.bereik === 'toekomst'
       const wieAct = { id: actor.id, email: actor.email ?? null }
       let reeks: { recurring_id: string; maand: string } | null = null
@@ -139,7 +145,12 @@ async function postHandler(req: NextRequest) {
         const { data: later } = await admin.from('recurring_invoice_months').select('invoice_id, month').eq('recurring_id', reeks.recurring_id).gt('month', reeks.maand).not('invoice_id', 'is', null)
         for (const l of (later ?? []) as { invoice_id: string; month: string }[]) {
           const { data: inv } = await admin.from('invoices').select('status').eq('id', l.invoice_id).maybeSingle()
-          if (inv && !['verstuurd', 'gefactureerd', 'betaald'].includes(String(inv.status))) { await verwijderFactuur(admin, l.invoice_id, { userId: actor.id, email: actor.email ?? null }, meta); verwijderdeItems++ }
+          if (!inv || ['verstuurd', 'gefactureerd', 'betaald'].includes(String(inv.status))) continue
+          // Een factuur waar andere in samengevoegd zijn, blijft staan tot ze terug apart staan.
+          const { count: samen, error: samenFout } = await admin.from('invoices').select('id', { count: 'exact', head: true }).eq('gebundeld_in', l.invoice_id)
+          if (samenFout) { waarschuwingen.push(`De factuur van ${l.month} blijft staan: nakijken of er andere facturen in zitten, lukte niet. Probeer opnieuw.`); continue }
+          if (samen) { waarschuwingen.push(`De factuur van ${l.month} blijft staan: er zitten andere facturen in. Zet ze eerst terug apart.`); continue }
+          await verwijderFactuur(admin, l.invoice_id, { userId: actor.id, email: actor.email ?? null }, meta); verwijderdeItems++
         }
       }
       klaar(); return NextResponse.json({ ok: true, waarschuwingen, verwijderdeItems })
@@ -150,6 +161,8 @@ async function postHandler(req: NextRequest) {
       const { data: inv } = await admin.from('invoices').select('*').eq('id', sleutel.bronId).maybeSingle()
       if (!inv) return NextResponse.json({ error: 'Factuur niet gevonden.' }, { status: 404 })
       const definitief = ['verstuurd', 'gefactureerd', 'betaald'].includes(String(inv.status))
+      // Haar regels staan op de factuur waar ze in zit: apart factureren zou ze twee keer rekenen.
+      if ((b.actie === 'heropen' || b.actie === 'verstuurd') && inv.gebundeld_in) return NextResponse.json({ error: 'Deze factuur zit in een andere factuur. Zet ze daar eerst terug apart.' }, { status: 409 })
       if (b.actie === 'annuleer') {
         if (definitief) return NextResponse.json({ error: NIET_TE_ANNULEREN }, { status: 400 })
         const patch: Record<string, unknown> = { status: 'geannuleerd', cancelled_at: new Date().toISOString(), cancelled_by_email: actor.email ?? null }
@@ -165,9 +178,8 @@ async function postHandler(req: NextRequest) {
         // Ook een verstuurde of betaalde factuur mag van datum veranderen (een
         // verkeerde datum moet je kunnen rechtzetten); contract en Facturen volgen mee.
         // De vervaldatum schuift mee: geplande datum + betaaltermijn (standaard 30 dagen).
-        const termijn = Number(inv.payment_term_days); const dagen = Number.isFinite(termijn) && termijn > 0 ? Math.round(termijn) : 30
-        const verval = new Date(`${b.datum}T12:00:00Z`); verval.setUTCDate(verval.getUTCDate() + dagen)
-        const { error } = await admin.from('invoices').update({ invoice_date: b.datum, invoice_month: ymVan(b.datum!), due_date: verval.toISOString().slice(0, 10), payment_term_days: dagen, updated_at: new Date().toISOString() }).eq('id', inv.id)
+        const dagen = termijnOfStandaard(inv.payment_term_days)
+        const { error } = await admin.from('invoices').update({ invoice_date: b.datum, invoice_month: ymVan(b.datum!), due_date: plusDagen(b.datum!, dagen), payment_term_days: dagen, updated_at: new Date().toISOString() }).eq('id', inv.id)
         if (error) throw new Error(error.message)
         // Historiek en logboek hangen niet van elkaar af: tegelijk (sneller antwoord).
         await Promise.all([
@@ -178,14 +190,16 @@ async function postHandler(req: NextRequest) {
       }
       if (b.actie === 'heropen') {
         const { error } = await admin.from('invoices').update({ status: 'te_versturen', sent_at: null, sent_by_email: null, cancelled_at: null, cancelled_by_email: null, status_reden: null, updated_at: new Date().toISOString() }).eq('id', inv.id)
+        if (isNummerBezet(error)) return NextResponse.json({ error: `Factuurnummer ${inv.extern_factuurnummer} staat intussen op een andere factuur.`, code: 'nummer_bezet' }, { status: 409 })
         if (error) throw new Error(error.message)
         try { await admin.from('invoice_wijzigingen').insert({ invoice_id: inv.id, actie: 'aangepast', veld: 'status', oud: String(inv.status), nieuw: 'te_versturen', reden: 'Teruggezet in de facturatieplanner', actor_email: actor.email ?? null }) } catch { /* */ }
         await audit('Factuur teruggezet naar te factureren')
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
       }
-      { const bezet = await dubbel({ invoice_id: inv.id as string }); if (bezet && !(b.actie === 'verstuurd' && definitief)) return bezet }
+      { const bezet = await dubbel({ invoice_id: inv.id as string, bewaard: inv.extern_factuurnummer }); if (bezet && !(b.actie === 'verstuurd' && definitief)) return bezet }
       if (b.actie === 'extern_nummer') {
         const { error } = await admin.from('invoices').update({ extern_factuurnummer: externNr ?? null, updated_at: new Date().toISOString() }).eq('id', inv.id)
+        if (isNummerBezet(error)) return bezetFout('een andere factuur')
         if (error) throw new Error(error.message)
         try { await admin.from('invoice_wijzigingen').insert({ invoice_id: inv.id, actie: 'aangepast', veld: 'extern_factuurnummer', oud: inv.extern_factuurnummer ?? null, nieuw: externNr ?? null, actor_email: actor.email ?? null }) } catch { /* */ }
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
@@ -198,6 +212,7 @@ async function postHandler(req: NextRequest) {
         if (externNr !== undefined) patch.extern_factuurnummer = externNr
         // Voorwaardelijk: enkel als het nog niet gefactureerd is (geen dubbele statusactie).
         const { data: gezet, error } = await admin.from('invoices').update(patch).eq('id', inv.id).not('status', 'in', '(verstuurd,gefactureerd,betaald)').select('id')
+        if (isNummerBezet(error)) return bezetFout('een andere factuur')
         if (error) throw new Error(error.message)
         if (!gezet?.length) return NextResponse.json({ ok: true, waarschuwingen, melding: 'Dit item staat al op gefactureerd.' })
         try { await admin.from('invoice_wijzigingen').insert({ invoice_id: inv.id, actie: 'verstuurd', veld: 'status', oud: String(inv.status), nieuw: 'verstuurd', reden: `Gemarkeerd als gefactureerd${externNr ? ` (extern nr. ${externNr})` : ''}`, actor_email: actor.email ?? null }) } catch { /* */ }
@@ -266,7 +281,12 @@ async function postHandler(req: NextRequest) {
         if (error) throw new Error(error.message)
         // Hangt er al een echte factuur aan deze maand, dan krijgt die dezelfde datum (tegelijk met het logboek).
         await Promise.all([
-          rij?.invoice_id ? admin.from('invoices').update({ invoice_date: b.datum, invoice_month: ymVan(b.datum!) }).eq('id', rij.invoice_id).then(() => undefined) : Promise.resolve(),
+          (async () => {
+            if (!rij?.invoice_id) return
+            // De vervaldatum schuift mee: factuurdatum + de betaaltermijn van die factuur.
+            const { data: f } = await admin.from('invoices').select('payment_term_days').eq('id', rij.invoice_id).maybeSingle()
+            if (f) await admin.from('invoices').update({ invoice_date: b.datum, invoice_month: ymVan(b.datum!), due_date: plusDagen(b.datum!, termijnOfStandaard(f.payment_term_days)) }).eq('id', rij.invoice_id)
+          })(),
           audit(`Factuurdatum maand ${sleutel.maand} verplaatst ${huidigeDatum} → ${b.datum}`, { van: huidigeDatum, naar: b.datum }),
         ])
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
@@ -277,17 +297,30 @@ async function postHandler(req: NextRequest) {
         await audit(`Maand ${sleutel.maand} teruggezet naar te factureren`)
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
       }
-      { const bezet = await dubbel({ recurring_id: rec.id as string, maand: sleutel.maand }); if (bezet && !(b.actie === 'verstuurd' && rij && (rij.status === 'verstuurd' || rij.status === 'betaald'))) return bezet }
+      if (b.actie === 'verstuurd' || b.actie === 'extern_nummer') {
+        // Een maand met een eigen factuur werk je af op die factuur, anders telt ze twee keer.
+        if (rij?.invoice_id) return NextResponse.json({ error: 'Deze maand heeft een eigen factuur. Open die factuur.' }, { status: 409 })
+        if (b.actie === 'verstuurd' && (rij?.verwijderd_op || rij?.status === 'geannuleerd')) return NextResponse.json({ error: 'Een geannuleerd item zet je eerst terug naar te factureren.' }, { status: 400 })
+      }
+      { const bezet = await dubbel({ recurring_id: rec.id as string, maand: sleutel.maand, bewaard: rij?.extern_factuurnummer }); if (bezet && !(b.actie === 'verstuurd' && rij && (rij.status === 'verstuurd' || rij.status === 'betaald'))) return bezet }
       if (b.actie === 'extern_nummer') {
         const { error } = await admin.from('recurring_invoice_months').upsert({ recurring_id: rec.id, month: sleutel.maand, status: rij?.status ?? 'te_versturen', billing_date: huidigeDatum, extern_factuurnummer: externNr ?? null }, { onConflict: 'recurring_id,month' })
+        if (isNummerBezet(error)) return bezetFout('een andere maand')
         if (error) throw new Error(error.message)
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
       }
       if (b.actie === 'verstuurd') {
         if (rij && (rij.status === 'verstuurd' || rij.status === 'betaald')) return NextResponse.json({ ok: true, waarschuwingen, melding: 'Deze maand staat al op gefactureerd.' })
+        // Eerst het nummer: is dat net door iemand anders gebruikt, dan blijft de maand te factureren.
+        if (externNr !== undefined && externNr !== (rij?.extern_factuurnummer ?? null)) {
+          const { error } = await admin.from('recurring_invoice_months').upsert({ recurring_id: rec.id, month: sleutel.maand, status: rij?.status ?? 'te_versturen', billing_date: huidigeDatum, extern_factuurnummer: externNr }, { onConflict: 'recurring_id,month' })
+          if (isNummerBezet(error)) return bezetFout('een andere maand')
+          if (error) throw new Error(error.message)
+        }
         const r = await zetMaandStatus(admin, rec.id, sleutel.maand, 'verstuurd', { id: actor.id, email: actor.email ?? null })
         if (r.warning) waarschuwingen.push(r.warning)
-        try { await admin.from('recurring_invoice_months').update({ sent_at: new Date().toISOString(), sent_by_email: actor.email ?? null, ...(externNr !== undefined ? { extern_factuurnummer: externNr } : {}) }).eq('recurring_id', rec.id).eq('month', sleutel.maand) } catch { /* kolommen bestaan pas na migratie */ }
+        const { error: ve } = await admin.from('recurring_invoice_months').update({ sent_at: new Date().toISOString(), sent_by_email: actor.email ?? null }).eq('recurring_id', rec.id).eq('month', sleutel.maand)
+        if (ve) waarschuwingen.push('De verzenddatum kon niet bewaard worden.')
         await audit(`Maand ${sleutel.maand} gemarkeerd als gefactureerd`, { extern_nummer: externNr ?? null })
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
       }

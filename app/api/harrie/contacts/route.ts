@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { safeMessage } from '@/lib/api-error'
 import { herkenToken, geenToegang } from '@/lib/harrie/auth'
 import { haalContacten } from '@/lib/harrie/contacts'
 
@@ -34,7 +35,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(pagina)
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Ophalen mislukt' },
+      { error: safeMessage(err, 'harrie.contacts') },
       { status: 500 },
     )
   }

@@ -157,6 +157,15 @@ export function vandaagBrussel(now: Date = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
 }
 
+/** De Belgische dag van een tijdstip (22.30 u UTC in juli is hier al de volgende dag). Een gewone datum blijft wat ze is. */
+export function dagBrussel(v: unknown): string | null {
+  if (v === null || v === undefined || v === '') return null
+  const s = String(v)
+  if (s.length <= 10) return s
+  const d = new Date(s)
+  return Number.isNaN(d.getTime()) ? s.slice(0, 10) : vandaagBrussel(d)
+}
+
 /** Zes weken (ma–zo) rond een maand, zoals een maandkalender ze toont. */
 export function maandRooster(ym: string): string[][] {
   const start = weekStart(maandStart(ym))

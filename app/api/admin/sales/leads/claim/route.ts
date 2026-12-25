@@ -1,6 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { oudeVerkoopFout } from '@/lib/sales/afscherming-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,6 +25,8 @@ export async function POST(req: NextRequest) {
   try {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const dicht = await oudeVerkoopFout(actor.id)
+    if (dicht) return dicht
     const b = await req.json().catch(() => ({}))
     const leadId = String(b.leadId ?? '')
     if (!leadId) return NextResponse.json({ error: 'leadId ontbreekt' }, { status: 400 })
@@ -66,6 +69,8 @@ export async function DELETE(req: NextRequest) {
   try {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const dicht = await oudeVerkoopFout(actor.id)
+    if (dicht) return dicht
     const leadId = req.nextUrl.searchParams.get('leadId') ?? ''
     if (!leadId) return NextResponse.json({ error: 'leadId ontbreekt' }, { status: 400 })
 

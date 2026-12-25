@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesPersoon, magIk } from '@/lib/instellingen/laden'
+import { klantenVoor, magKlantKoppelen, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { magFinancieel, laadTarieven } from '@/lib/personeel/server'
 import { safeMessage } from '@/lib/api-error'
 import { tariefOp } from '@/lib/personeel/kost'
@@ -43,13 +44,15 @@ export async function GET(req: NextRequest) {
       const tar = tariefOp(await laadTarieven(admin, pid), datum)
       return NextResponse.json({ tarief: tar ? videoTarief(tar) : null })
     }
-    const [{ data: mensen }, { data: klanten }] = await Promise.all([
+    const vast = await vastVoor(t.p.userId)
+    const [{ data: mensen }, { data: klanten }, eigen] = await Promise.all([
       admin.from('personeel').select('id, voornaam, achternaam, type, actief').order('voornaam'),
       admin.from('clients').select('id, company_name').is('archived_at', null).order('company_name'),
+      vast ? klantenVoor(t.p.userId, vast) : null,
     ])
     return NextResponse.json({
       medewerkers: ((mensen ?? []) as { id: string; voornaam: string; achternaam: string | null; type: string; actief: boolean }[]).map((m) => ({ id: m.id, naam: naamVan(m), type: m.type, actief: m.actief !== false })),
-      klanten: klanten ?? [],
+      klanten: ((klanten ?? []) as { id: string; company_name: string }[]).filter((k) => !eigen || eigen.has(k.id)),
     })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
@@ -82,6 +85,7 @@ export async function POST(req: NextRequest) {
     const { data: al } = await admin.from('cost_entries').select('id').eq('bron_sleutel', bronSleutel).maybeSingle()
     if (al) return NextResponse.json({ ok: true, id: al.id, al_opgeslagen: true })   // dubbelklik: zelfde actie, geen tweede boeking
 
+    if (clientId && !(await magKlantKoppelen(t.p!.userId, clientId))) return NextResponse.json({ error: 'Deze klant hoort niet bij jouw bedrijf.' }, { status: 403 })
     const { data: m } = await admin.from('personeel').select('id, voornaam, achternaam').eq('id', pid).maybeSingle()
     if (!m) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
     const naam = naamVan(m as { voornaam: string; achternaam: string | null })
@@ -122,6 +126,7 @@ export async function PATCH(req: NextRequest) {
     if (uren === null || !(uren > 0)) return NextResponse.json({ error: 'Geef het aantal uren (bv. 2,5), tussen 0 en 24.' }, { status: 400 })
     const omschrijving = b.omschrijving === undefined ? (oud.omschrijving ?? 'Video editing') : (String(b.omschrijving).trim().slice(0, 200) || 'Video editing')
     const clientId = b.client_id === undefined ? (k.client_id ?? null) : (typeof b.client_id === 'string' && UUID.test(b.client_id) ? b.client_id : null)
+    if (clientId && clientId !== k.client_id && !(await magKlantKoppelen(t.p!.userId, clientId))) return NextResponse.json({ error: 'Deze klant hoort niet bij jouw bedrijf.' }, { status: 403 })
     // Momentopname: standaard de opgeslagen tarieven. Enkel op uitdrukkelijke vraag het actuele tarief van die datum.
     let tarief: VideoTarief
     if (b.herbereken_tarief === true) {

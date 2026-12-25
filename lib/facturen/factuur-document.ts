@@ -319,6 +319,8 @@ export function bouwFactuur(d: ItemDetail, o: { merk: FactuurMerk; nummer: strin
 
 /** Bedrag zoals op de factuur: € 1.234,50. */
 export const euroBe = (n: number) => `€ ${n.toLocaleString('nl-BE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+/** Eenheidsprijs: twee decimalen, of tot vier bij een kilometertarief (€ 0,4415). */
+export const eenheidsprijsBe = (n: number) => `€ ${n.toLocaleString('nl-BE', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`
 export const getalBe = (n: number) => n.toLocaleString('nl-BE', { maximumFractionDigits: 4 })
 export const regelBedrag = (r: FactuurRegel) => berekenRegel(r).excl
 

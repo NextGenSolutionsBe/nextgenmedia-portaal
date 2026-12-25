@@ -90,7 +90,9 @@ export default async function ClientsPage({
       c.niche?.toLowerCase().includes(search)
     )
   })
-  const aantalVan = (n: string | null) => clients.filter((c) => (n === null ? !c.sales_verantwoordelijke : c.sales_verantwoordelijke === n)).length
+  // De tellers: voor wie aan één bedrijf vastzit enkel de klanten die hij ook ziet.
+  const geteld = mijnKlanten ? clients.filter((c) => mijnKlanten.has(c.id)) : clients
+  const aantalVan = (n: string | null) => geteld.filter((c) => (n === null ? !c.sales_verantwoordelijke : c.sales_verantwoordelijke === n)).length
   const filterHref = (v: string | null, b: string | null = bij ?? null) => {
     const p = new URLSearchParams()
     if (q) p.set('q', q)
@@ -106,7 +108,7 @@ export default async function ClientsPage({
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
           <h1 className="text-xl sm:text-2xl font-semibold">Klanten</h1>
-          <p className="text-sm text-gray-500 mt-0.5">{clients.length} klanten</p>
+          <p className="text-sm text-gray-500 mt-0.5">{geteld.length} klanten</p>
         </div>
         <Link href="/admin/clients/new" className="btn-primary">
           <Plus className="h-4 w-4" />
@@ -136,7 +138,7 @@ export default async function ClientsPage({
       {/* Klant van: wie is het aanspreekpunt / wiens klant is het */}
       <div className="flex items-center gap-1.5 flex-wrap -mt-2">
         <span className="text-xs text-gray-500 mr-1">Klant van:</span>
-        <Link href={filterHref(null)} className={chip(!van)}>Iedereen ({clients.length})</Link>
+        <Link href={filterHref(null)} className={chip(!van)}>Iedereen ({geteld.length})</Link>
         {namen.map((n) => <Link key={n} href={filterHref(n)} className={chip(van === n)}>{n} ({aantalVan(n)})</Link>)}
         <Link href={filterHref('-')} className={chip(van === '-')}>Nog niet gekozen ({aantalVan(null)})</Link>
       </div>

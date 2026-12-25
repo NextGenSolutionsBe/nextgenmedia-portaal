@@ -5,6 +5,7 @@ import { buildTaskTitle } from '@/lib/clickup'
 import { zoneNaarIso, dag as dagVan } from '@/lib/agenda/model'
 import { appPersonen, kiesPersoon } from '@/lib/agenda/app-taken-server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
+import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import {
   GEEN_CONTENTKALENDER, contentRef, kiesContentLijst, planContentSync,
   type AgendaTaakStand, type ContentVoorAgenda,
@@ -54,12 +55,15 @@ export async function syncContentNaarAgenda(admin: Admin, clientId: string): Pro
   const refs = items.map((i) => contentRef(i.id))
   const cu = items.map((i) => i.clickup_task_id).filter((x): x is string => !!x)
   const velden = 'id, bron_ref, clickup_id, status, start_op, eind_op, velden'
-  const [{ data: opRef }, { data: opCu }] = await Promise.all([
-    admin.from('ag_items').select(velden).in('bron_ref', refs).is('verwijderd_op', null),
-    cu.length ? admin.from('ag_items').select(velden).in('clickup_id', cu).is('verwijderd_op', null) : Promise.resolve({ data: [] }),
-  ])
-  const taken = new Map<string, AgendaTaakStand>()
-  for (const t of [...((opRef ?? []) as AgendaTaakStand[]), ...((opCu ?? []) as AgendaTaakStand[])]) taken.set(t.id, t)
+  // Lukt het opzoeken niet, dan stoppen: anders lijkt elke post nieuw en komt er een tweede taak. De planner probeert opnieuw.
+  let bestaand: AgendaTaakStand[]
+  try {
+    bestaand = (await Promise.all([
+      rijenBijIds<AgendaTaakStand>(refs, (blok, a, b) => admin.from('ag_items').select(velden).in('bron_ref', blok).is('verwijderd_op', null).order('id').range(a, b)),
+      rijenBijIds<AgendaTaakStand>(cu, (blok, a, b) => admin.from('ag_items').select(velden).in('clickup_id', blok).is('verwijderd_op', null).order('id').range(a, b)),
+    ])).flat()
+  } catch (e) { return { ok: false, fout: e instanceof Error ? e.message : 'Fout' } }
+  const taken = new Map<string, AgendaTaakStand>(bestaand.map((t) => [t.id, t]))
 
   const stappen = planContentSync(items, [...taken.values()], vandaag)
   const inst = await leesInstellingen()
@@ -110,8 +114,8 @@ export async function syncContentNaarAgenda(admin: Admin, clientId: string): Pro
 /** Alle klanten met geplande content (de planner, elke paar minuten). Een klant zonder lijst slaat over. */
 export async function syncAlleContentkalenders(admin: Admin, budgetMs = 20_000): Promise<{ klanten: number; fouten: { clientId: string; fout: string }[] }> {
   const start = Date.now()
-  const { data } = await admin.from('social_content_items').select('client_id').gte('planned_date', vandaagBE()).limit(5000)
-  const ids = [...new Set(((data ?? []) as { client_id: string | null }[]).map((r) => r.client_id).filter((x): x is string => !!x))]
+  const rijen = await alleRijen<{ client_id: string | null }>((a, b) => admin.from('social_content_items').select('client_id').gte('planned_date', vandaagBE()).order('id').range(a, b))
+  const ids = [...new Set(rijen.map((r) => r.client_id).filter((x): x is string => !!x))]
   const fouten: { clientId: string; fout: string }[] = []
   let klanten = 0
   for (const id of ids) {

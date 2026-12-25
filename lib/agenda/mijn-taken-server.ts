@@ -25,15 +25,13 @@ type Rij = { id: string; titel: string; deadline_op: string | null; start_op: st
 export async function mijnTaken(admin: Admin, userId: string, nu: Date = new Date()): Promise<MijnTaak[]> {
   const persoon = await persoonVanGebruiker(admin, userId)
   if (!persoon) return []
-  const { data: tw } = await admin.from('ag_toegewezen').select('item_id').eq('persoon_id', persoon.id).limit(3000)
-  const ids = [...new Set(((tw ?? []) as { item_id: string }[]).map((t) => t.item_id))]
-  if (!ids.length) return []
-  const stukken: string[][] = []
-  for (let i = 0; i < ids.length; i += 150) stukken.push(ids.slice(i, i + 150))
-  const rijen = (await Promise.all(stukken.map((s) => admin.from('ag_items')
-    .select('id, titel, deadline_op, start_op, eind_op, urgent, lijst_id, bron_ref, velden, gemaakt_door')
-    .in('id', s).is('verwijderd_op', null).eq('status', 'open').eq('soort', 'taak')
-    .then((r) => (r.data ?? []) as Rij[])))).flat()
+  // Eén vraag met een join op de toewijzing: eerst alle toegewezen ids lezen geeft er hoogstens
+  // 1000 (ook de afgevinkte), en dan vallen open taken weg.
+  const { data } = await admin.from('ag_items')
+    .select('id, titel, deadline_op, start_op, eind_op, urgent, lijst_id, bron_ref, velden, gemaakt_door, ag_toegewezen!inner(persoon_id)')
+    .eq('ag_toegewezen.persoon_id', persoon.id).is('verwijderd_op', null).eq('status', 'open').eq('soort', 'taak')
+    .order('id').limit(1000)
+  const rijen = (data ?? []) as unknown as Rij[]
   if (!rijen.length) return []
 
   const lijstIds = [...new Set(rijen.map((r) => r.lijst_id).filter(Boolean))] as string[]
@@ -84,24 +82,17 @@ export async function takenMeldingenVoor(admin: Admin, userId: string, nu: Date 
   if (!persoon) return []
   const sinds3 = new Date(nu.getTime() - 3 * 86_400_000).toISOString()
   const sinds14 = new Date(nu.getTime() - 14 * 86_400_000).toISOString()
-  const [tw, nodigR] = await Promise.all([
-    admin.from('ag_toegewezen').select('item_id').eq('persoon_id', persoon.id).limit(3000),
+  const [nieuwR, nodigR] = await Promise.all([
+    admin.from('ag_items').select('id, titel, gemaakt_door, created_at, ag_toegewezen!inner(persoon_id)').eq('ag_toegewezen.persoon_id', persoon.id)
+      .eq('status', 'open').is('verwijderd_op', null).is('clickup_id', null).gte('created_at', sinds3).order('created_at', { ascending: false }).limit(200),
     admin.from('ag_items').select('id, titel, velden, gemaakt_door, updated_at').eq('status', 'open').is('verwijderd_op', null)
       .not('velden->nodig', 'is', null).gte('updated_at', sinds14).limit(200),
   ])
-  const ids = ((tw.data ?? []) as { item_id: string }[]).map((t) => t.item_id)
   const nieuw: Notif[] = []
-  if (ids.length) {
-    const stukken: string[][] = []
-    for (let i = 0; i < ids.length; i += 150) stukken.push(ids.slice(i, i + 150))
-    const rijen = (await Promise.all(stukken.map((s) => admin.from('ag_items').select('id, titel, gemaakt_door, created_at')
-      .in('id', s).eq('status', 'open').is('verwijderd_op', null).is('clickup_id', null).gte('created_at', sinds3)
-      .then((r) => (r.data ?? []) as { id: string; titel: string; gemaakt_door: string | null; created_at: string }[])))).flat()
-    for (const r of rijen) {
-      if (!r.gemaakt_door || r.gemaakt_door === persoon.naam) continue
-      const van = r.gemaakt_door === 'De app' ? null : r.gemaakt_door.split(' ')[0]
-      nieuw.push({ id: `nieuwe-taak:${r.id}`, kind: 'agenda', priority: 'med', title: van ? `Nieuwe taak van ${van}: ${r.titel}` : `Nieuwe taak voor jou: ${r.titel}`, date: r.created_at.slice(0, 10), href: `/admin/agenda?item=${r.id}` })
-    }
+  for (const r of (nieuwR.data ?? []) as unknown as { id: string; titel: string; gemaakt_door: string | null; created_at: string }[]) {
+    if (!r.gemaakt_door || r.gemaakt_door === persoon.naam) continue
+    const van = r.gemaakt_door === 'De app' ? null : r.gemaakt_door.split(' ')[0]
+    nieuw.push({ id: `nieuwe-taak:${r.id}`, kind: 'agenda', priority: 'med', title: van ? `Nieuwe taak van ${van}: ${r.titel}` : `Nieuwe taak voor jou: ${r.titel}`, date: r.created_at.slice(0, 10), href: `/admin/agenda?item=${r.id}` })
   }
   const nodig: Notif[] = []
   for (const r of (nodigR.error ? [] : (nodigR.data ?? [])) as { id: string; titel: string; velden: Record<string, unknown> | null; gemaakt_door: string | null; updated_at: string }[]) {

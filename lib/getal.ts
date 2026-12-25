@@ -4,7 +4,7 @@
 
 /**
  * "12,5" → 12.5 · "12.5" → 12.5 · "1.250,50" → 1250.5 · "1,250.50" → 1250.5 ·
- * "1.250" → 1250 (punt + precies drie cijfers = duizendtal, zoals in België) ·
+ * "1.250" → 1250 (punt + precies drie cijfers = duizendtal, zoals in België; niet na een 0: "0.125" → 0.125) ·
  * "€ 99" → 99 · "" / onzin → null.
  */
 export function leesGetal(v: unknown): number | null {
@@ -18,7 +18,7 @@ export function leesGetal(v: unknown): number | null {
     s = komma > punt ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '')
   } else if (komma >= 0) {
     s = (s.match(/,/g) ?? []).length > 1 ? s.replace(/,/g, '') : s.replace(',', '.')
-  } else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) {
+  } else if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(s)) {
     s = s.replace(/\./g, '')
   }
   if (!/^-?(\d+\.?\d*|\.\d+)$/.test(s)) return null

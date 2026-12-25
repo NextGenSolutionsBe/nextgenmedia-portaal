@@ -35,6 +35,8 @@ export type Afspraken = {
   duurMaanden: number | null
   /** Bedrag per periode excl. btw (bij eenmalig: het totaal). */
   bedrag: number | null
+  /** De contractwaarde waar het bedrag uit afgeleid is: de laatste periode vangt dan de centen op. */
+  totaal?: number | null
   btwPct: number | null
   moment: FactuurMoment | null
   /** Bij moment 'dag': dag van de maand (1–31). */
@@ -106,6 +108,8 @@ export function maakVoorstellen(a: Afspraken, bestaand: Record<string, string> =
     }]
   }
   const aantal = Math.ceil((a.duurMaanden as number) / f.maanden)
+  // Enkel zolang het bedrag nog het afgeleide bedrag is: wie het of de duur aanpaste, kiest zelf.
+  const verdeeld = !!a.totaal && Math.round((a.totaal / aantal) * 100) / 100 === bedrag
   const uit: Voorstel[] = []
   for (let i = 0; i < Math.min(aantal, 120); i++) {
     const vanM = maandPlus(ym(start), i * f.maanden)
@@ -116,7 +120,7 @@ export function maakVoorstellen(a: Afspraken, bestaand: Record<string, string> =
       periode: vanM, van: `${vanM}-01`, tot: dagIn(totM, 31), datum: datumVoor(vanM, totM),
       artikel: `${a.dienst.trim()} – ${label}`,
       omschrijving: `${f.woord} ${kleineEerste(a.dienst.trim())} voor ${a.klant} voor ${label}, conform de overeengekomen dienstverlening.`,
-      bedrag_excl: bedrag, btw_pct: btw, bestaatAl: maanden.map((m) => bestaand[m]).find(Boolean) ?? null,
+      bedrag_excl: verdeeld && i === aantal - 1 ? Math.round((a.totaal! - bedrag * i) * 100) / 100 : bedrag, btw_pct: btw, bestaatAl: maanden.map((m) => bestaand[m]).find(Boolean) ?? null,
     })
   }
   return uit
@@ -128,7 +132,7 @@ export function duurUitContract(durationType: string | null | undefined, start: 
   if (m) return Number(m[1])
   if (start && eind && ISO.test(start.slice(0, 10)) && ISO.test(eind.slice(0, 10))) {
     const [y1, m1, d1] = start.slice(0, 10).split('-').map(Number), [y2, m2, d2] = eind.slice(0, 10).split('-').map(Number)
-    let n = (y2 - y1) * 12 + (m2 - m1) + (d2 >= d1 - 1 ? 1 : 0)
+    let n = (y2 - y1) * 12 + (m2 - m1) + (d2 > d1 ? 1 : 0)
     if (n <= 0) n = 1
     return n
   }

@@ -1,4 +1,5 @@
 import 'server-only'
+import { veiligOphalen, leesTekst } from '@/lib/veilig-ophalen'
 
 // Diepe website-analyse voor bloggeneratie. Scrapet de homepage + de
 // belangrijkste subpagina's (diensten, over, FAQ, contact, blog) en distilleert
@@ -38,11 +39,11 @@ function stripText(html: string): string {
 
 async function fetchHtml(url: string): Promise<string | null> {
   try {
-    const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10000) })
+    const res = await veiligOphalen(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10000) })
     if (!res.ok) return null
     const ct = res.headers.get('content-type') ?? ''
     if (ct && !ct.includes('text/html') && !ct.includes('text/plain')) return null
-    return await res.text()
+    return await leesTekst(res)
   } catch {
     return null
   }

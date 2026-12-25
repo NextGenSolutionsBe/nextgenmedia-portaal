@@ -96,7 +96,9 @@ export async function mcSchrijf(method: 'PUT' | 'POST', path: string, query: Rec
 export async function ruweGeplandePosts(blogId: string, van: string, tot: string): Promise<Record<string, unknown>[]> {
   const data = await mcJson<unknown>('/v2/scheduler/posts', { blogId, start: `${van.slice(0, 10)}T00:00:00`, end: `${tot.slice(0, 10)}T23:59:59`, timezone: 'Europe/Brussels', extendedRange: 'true' })
   const arr = Array.isArray(data) ? data : (data as { data?: unknown[] })?.data
-  return Array.isArray(arr) ? (arr as Record<string, unknown>[]) : []
+  // Een antwoord zonder lijst is geen lege planning: anders denkt de planner dat de posts weg zijn.
+  if (!Array.isArray(arr)) throw new Error('Metricool gaf geen lijst van posts.')
+  return arr as Record<string, unknown>[]
 }
 
 /** De ruwe profielen van de merken (om te zien welke netwerken gekoppeld zijn). */
@@ -263,17 +265,19 @@ function postCandidates(blogId: string, start: string, end: string): Array<{ pat
 function dayStart(d: string) { return `${d.slice(0, 10)}T00:00:00` }
 function dayEnd(d: string) { return `${d.slice(0, 10)}T23:59:59` }
 
-/** Geplande posts voor één merk binnen een datumbereik (genormaliseerd). */
+/** Geplande posts voor één merk binnen een datumbereik (genormaliseerd). Metricool niet bereikbaar = een fout, geen lege planning. */
 export async function listScheduledPosts(blogId: string, startDate: string, endDate: string): Promise<MetricoolPost[]> {
   const start = dayStart(startDate)
   const end = dayEnd(endDate)
+  let fout: unknown = null
   for (const c of postCandidates(blogId, start, end)) {
     try {
       const data = await mcJson<unknown>(c.path, c.query)
       const arr = Array.isArray(data) ? data : (data as { data?: unknown[] })?.data
       if (Array.isArray(arr)) return arr.map((r) => normalizePost(r, blogId))
-    } catch { /* volgende kandidaat */ }
+    } catch (e) { fout = e /* volgende kandidaat */ }
   }
+  if (fout) throw fout
   return []
 }
 

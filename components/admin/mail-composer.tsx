@@ -488,7 +488,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
           body: JSON.stringify({
             to_email: toEmail, cc: cc.trim() || null, kopie_naar_mij: kopieNaarMij, subject, body, cta_text: ctaText || null, cta_link: ctaLink || null,
             template_id: templateId && !templateId.startsWith('standaard:') ? templateId : null, template_name: tpl?.name ?? null,
-            herinnering: tpl?.kind === 'contract_herinnering', merk,
+            herinnering: tpl?.kind === 'contract_herinnering', verzend_sleutel: sleutel, merk,
           }),
         })
       } else if (context.type === 'ngs_workflow') {
@@ -519,7 +519,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
         res = viaContract
           ? await fetch(`/api/admin/contracts/${project!.contract_id}/send-mail`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ to_email: toEmail, subject, body, cta_text: ctaText || null, cta_link: ctaLink || null, herinnering: true, merk }),
+            body: JSON.stringify({ to_email: toEmail, subject, body, cta_text: ctaText || null, cta_link: ctaLink || null, herinnering: true, verzend_sleutel: sleutel, merk }),
           })
           : await fetch('/api/admin/email/send', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },

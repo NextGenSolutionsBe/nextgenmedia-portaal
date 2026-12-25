@@ -15,6 +15,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
     const r = await tekenPartij(createAdminSupabaseClient(), token, (await req.json().catch(() => ({}))) as Record<string, unknown>, { ip: m.ip, ua: m.userAgent })
     return NextResponse.json({ ok: true, ...r })
   } catch (e) {
-    return e instanceof AcFout ? NextResponse.json({ error: e.message }, { status: e.status }) : NextResponse.json({ error: safeMessage(e, 'document.teken') }, { status: 500 })
+    if (e instanceof AcFout && e.status < 500) return NextResponse.json({ error: e.message }, { status: e.status })
+    // Een 5xx kan de tekst van de databank zijn: die blijft in de logs.
+    return NextResponse.json({ error: safeMessage(e, 'document.teken') }, { status: e instanceof AcFout ? e.status : 500 })
   }
 }

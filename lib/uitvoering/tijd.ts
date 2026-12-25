@@ -138,7 +138,9 @@ export function dagStand(regels: { minuten: number | null; notitie: string | nul
 /** Een bedrag in euro uit wat het scherm stuurt; leeg = null, ongeldig = undefined. */
 export function leesBedrag(v: unknown, max = 1_000_000): number | null | undefined {
   if (v === null || v === undefined || v === '') return null
-  const n = typeof v === 'number' ? v : Number(String(v).replace(/\s|€/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'))
+  const s = String(v).replace(/\s|€/g, '')
+  // Een punt voor drie cijfers scheidt duizendtallen, behalve na een 0 ("0.125").
+  const n = typeof v === 'number' ? v : Number((/^-?0+\./.test(s) ? s : s.replace(/\.(?=\d{3}(\D|$))/g, '')).replace(',', '.'))
   if (!Number.isFinite(n) || n < 0 || n > max) return undefined
   return rond2(n)
 }
@@ -423,4 +425,16 @@ export function dagTotaal(regels: UurDagRegel[]): { bedrag: number; minuten: num
 /** Een vingerafdruk van de regels: zelfde regels = niets opnieuw schrijven. */
 export function regelsVingerafdruk(regels: { artikel: string | null; aantal: number | string | null; prijs_excl?: number | string | null }[]): string {
   return regels.map((r) => `${r.artikel ?? ''}|${Number(r.aantal ?? 0).toFixed(2)}|${Number(r.prijs_excl ?? 0).toFixed(2)}`).sort().join('\n')
+}
+
+/**
+ * Een systeemregel uit de tijdlijn zonder bedragen (uurtarief, projectwaarde, maanditem), voor
+ * wie geen zaakvoerder is: geld op een project zien enkel zij. Uren en datums blijven staan.
+ */
+export function zonderBedragen(tekst: string): string {
+  const bedrag = String.raw`(?:(?:€|\bEUR\b)\s*-?\s*\d+(?:[.\s]\d{3})*(?:,\d+)?|-?\b\d+(?:[.\s]\d{3})*(?:,\d+)?\s*(?:€|euro\b|EUR\b))`
+  return tekst
+    .replace(new RegExp(String.raw`\b(Uurtarief|Projectwaarde)\s*${bedrag}`, 'gi'), '$1 aangepast')
+    .replace(new RegExp(String.raw`,\s*${bedrag}(?=\))`, 'gi'), '')
+    .replace(new RegExp(bedrag, 'gi'), '(bedrag)')
 }

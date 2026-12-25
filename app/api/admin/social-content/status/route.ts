@@ -8,7 +8,7 @@ import { leesMedia } from '@/lib/content/stil-akkoord-server'
 import { extraRondeOpen } from '@/lib/contentplanning/kwartaal'
 import { waitUntil } from '@vercel/functions'
 import { planRonde } from '@/lib/content/metricool-plannen-server'
-import { contentControle } from '@/lib/team/nakijken-server'
+import { contentControle, contentMaandenControle } from '@/lib/team/nakijken-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -43,6 +43,17 @@ export async function POST(req: NextRequest) {
       // De eerste keren nakijken (versie 3, fase 4): per klant en maand ter controle.
       const controle = await contentControle(admin, user.id, String(id ?? ''))
       if (controle) return NextResponse.json(controle.body, { status: controle.status })
+    }
+
+    // Meteen goedkeuren of inplannen vanaf een concept zet de post in Metricool klaar zonder dat iemand ze zag:
+    // ook dan de eerste keren nakijken. Enkel wat al bij de klant lag of goedgekeurd was, is nagekeken.
+    if ((status === 'approved' || status === 'scheduled') && data?.role !== 'admin') {
+      const { data: oud, error: leesFout } = await admin.from('social_content_items').select('status, client_id, planned_date').eq('id', String(id ?? '')).maybeSingle()
+      if (leesFout) throw new Error(leesFout.message)
+      if (oud?.client_id && oud.planned_date && !['ready_for_review', 'approved', 'scheduled'].includes(oud.status)) {
+        const controle = await contentMaandenControle(admin, user.id, oud.client_id, [String(oud.planned_date).slice(0, 7)])
+        if (controle) return NextResponse.json(controle.body, { status: controle.status })
+      }
     }
 
     // Een mens kiest de status: het label "geen reactie" hoort er dan niet meer bij.

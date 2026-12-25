@@ -1,5 +1,5 @@
 import 'server-only'
-import { readZip } from '@/lib/zip'
+import { nieuweRuimte, readZip, xmlTekst, type Ruimte } from '@/lib/zip'
 import { readSharedStrings, readSheet } from '@/lib/xlsx-kern'
 
 /**
@@ -24,11 +24,11 @@ export type SheetMetVerborgen = Sheet & {
   verborgen: string[][]
 }
 
-function leesWerkblad(buf: Buffer) {
-  const files = readZip(buf)
+function leesWerkblad(buf: Buffer, ruimte: Ruimte) {
+  const files = readZip(buf, ruimte)
 
   const sharedXml = files.get('xl/sharedStrings.xml')
-  const shared = sharedXml ? readSharedStrings(sharedXml.toString('utf8')) : []
+  const shared = sharedXml ? readSharedStrings(xmlTekst(sharedXml, ruimte)) : []
 
   // Het eerste werkblad; namen kunnen variëren, dus we zoeken breed.
   const sheetName = [...files.keys()]
@@ -36,11 +36,11 @@ function leesWerkblad(buf: Buffer) {
     .sort()[0]
   if (!sheetName) throw new Error('Geen werkblad gevonden in dit Excel-bestand.')
 
-  return readSheet(files.get(sheetName)!.toString('utf8'), shared)
+  return readSheet(xmlTekst(files.get(sheetName)!, ruimte), shared, ruimte)
 }
 
-function samenstellen(buf: Buffer) {
-  const alle = leesWerkblad(buf).filter((r) => r.cellen.some((v) => v !== ''))
+function samenstellen(buf: Buffer, ruimte: Ruimte = nieuweRuimte()) {
+  const alle = leesWerkblad(buf, ruimte).filter((r) => r.cellen.some((v) => v !== ''))
   if (alle.length === 0) return null
 
   // De koprij is de eerste gevulde rij, ook als die verborgen zou zijn —
@@ -65,8 +65,8 @@ export function parseXlsxMetVerborgen(buf: Buffer): SheetMetVerborgen {
 /** Eerste werkblad van een .xlsx als koppen + rijen — alles, ook verborgen,
  *  in de oorspronkelijke volgorde. Voor documentinhoud (bestekken) is
  *  verbergen opmaak, geen selectie. */
-export function parseXlsx(buf: Buffer): Sheet {
-  const s = samenstellen(buf)
+export function parseXlsx(buf: Buffer, ruimte?: Ruimte): Sheet {
+  const s = samenstellen(buf, ruimte)
   if (!s) return { headers: [], rows: [] }
   return { headers: s.headers, rows: s.naKop.map(s.vul) }
 }

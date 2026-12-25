@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
@@ -40,6 +41,7 @@ async function patchMetAkkoord(req: NextRequest) {
     const b = await req.json().catch(() => ({})) as { contract_id?: unknown; verantwoordelijke?: unknown }
     const contractId = typeof b.contract_id === 'string' && UUID.test(b.contract_id) ? b.contract_id : null
     if (!contractId) return NextResponse.json({ error: 'Onbekend contract' }, { status: 400 })
+    if (!(await magRijZien(user.id, 'contracts', contractId))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     const ident = await leesAdminIdentiteit().catch(() => null)
     const admin = createAdminSupabaseClient()
     const r = await zetContractVerantwoordelijke(admin, contractId, b.verantwoordelijke, ident?.naam ?? user.email ?? null)

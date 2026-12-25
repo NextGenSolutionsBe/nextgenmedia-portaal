@@ -5,12 +5,17 @@ import { isDisabledPath } from '@/lib/features'
 import { leesInstellingenEdge } from '@/lib/instellingen/edge'
 import { moduleBeschikbaar, magActie, actieVoorMethode, rolVanStaff, MODULE_INSTELLINGEN_KEY, MODULE_WERKNEMERS_KEY, type Persoon } from '@/lib/instellingen/model'
 import { twoFactorRequired } from '@/lib/two-factor'
-import { sessieStatus, sessieIdUitToken, tweedeStapActie, klantStapActie, type SessieRij } from '@/lib/twofa/sessie'
+import { sessieStatus, sessieIdUitToken, tweedeStapActie, klantStapActie, vreemdeOorsprong, type SessieRij } from '@/lib/twofa/sessie'
+import { isAuthStoring, isTijdelijkeAuthFout, verdoktPad, volgVernieuwing } from '@/lib/supabase/auth-fout'
+import { padVanAnderBedrijf } from '@/lib/bedrijven/api-bedrijf'
+import { vastBedrijf } from '@/lib/team/rollen'
 // Bewust uit admin-client.ts en NIET uit server.ts: die laatste gebruikt
 // React's cache(), en dat bestaat niet in de edge-runtime waar deze middleware
 // draait. Zie de toelichting in lib/supabase/admin-client.ts.
 import { createAdminSupabaseClient } from '@/lib/supabase/admin-client'
 import { leesMetReserve, Drukmeter, KorteCache, type Lezing, type DbAntwoord } from '@/lib/supabase/lezing-reserve'
+import { ilikeExact } from '@/lib/ilike'
+import { enigeOpEmail, magOpEmailKoppelen } from '@/lib/personeel/koppel-regels'
 
 // Rol/rechten worden via de service-role client gelezen (bypasst RLS). Reden:
 // user_roles heeft een RESTRICTIVE admin-only policy, waardoor een niet-admin
@@ -33,6 +38,9 @@ function copyAuthCookies(from: NextResponse, to: NextResponse): NextResponse {
   return to
 }
 
+/** De sessiecookies enkel over https. Naam, pad en geldigheid blijven die van Supabase, dus niemand wordt uitgelogd. */
+const COOKIE_OPTIES = { secure: process.env.NODE_ENV === 'production' }
+
 // ── Rol doorgeven aan de layout ──────────────────────────────────────────────
 //
 // De middleware heeft de rol en de modulerechten al opgezocht. Zonder deze
@@ -52,7 +60,10 @@ const HDR_NAAM = 'x-ngm-naam'
 // "De tweede stap is voor deze gebruiker in orde" — gelezen door de route-guards
 // (lib/twofa/server.ts), zodat die het niet nog eens in de databank opzoeken.
 const HDR_TWEEDE_STAP = 'x-ngm-2fa'
-const ONZE_HEADERS = [HDR_USER, HDR_ROLE, HDR_MODULES, HDR_NAAM, HDR_TWEEDE_STAP]
+// "<gebruiker>:<bedrijf of geen>" voor een werknemer: aan welk bedrijf hij vastzit. Zo leest geen enkele
+// controle per record dat nog eens op (lib/bedrijven/weergave.ts), en kan zo'n lezing ook niet mislukken.
+const HDR_VAST = 'x-ngm-vast'
+const ONZE_HEADERS = [HDR_USER, HDR_ROLE, HDR_MODULES, HDR_NAAM, HDR_TWEEDE_STAP, HDR_VAST]
 /** Op een 503 van hieronder: de vraag bereikte de route niet, opnieuw sturen is veilig. */
 const HDR_HERKANSBAAR = 'x-ngm-herkansbaar'
 
@@ -111,7 +122,7 @@ const rolCache = new KorteCache<{ role?: string } | null>()
 const staffCache = new KorteCache<StaffRij | null>()
 const stapCache = new KorteCache<SessieRij>()
 
-type StaffRij = { active?: boolean; permissions?: unknown; name?: string | null; rol?: string | null }
+type StaffRij = { active?: boolean; permissions?: unknown; name?: string | null; rol?: string | null; bedrijven?: unknown }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = { from: (t: string) => any }
@@ -129,7 +140,7 @@ async function leesStaff(db: Db, userId: string): Promise<Lezing<StaffRij>> {
   const nu = Date.now()
   const al = staffCache.get(userId, nu)
   if (al) return { ok: true, data: al.w }
-  const l = await lees<StaffRij>(() => db.from('staff_members').select('active, permissions, name, rol').eq('auth_user_id', userId).maybeSingle())
+  const l = await lees<StaffRij>(() => db.from('staff_members').select('active, permissions, name, rol, bedrijven').eq('auth_user_id', userId).maybeSingle())
   if (l.ok) staffCache.zet(userId, l.data, nu + (l.data ? ONTHOUD_MS : ONTHOUD_LEEG_MS))
   return l
 }
@@ -187,7 +198,19 @@ function databankOnbereikbaar(path: string, waarom: string): NextResponse {
   )
 }
 
+/**
+ * Voor een herkende gebruiker neemt elke uitgang (ook een 503, een weigering of een omleiding) de
+ * cookies mee die Supabase in dit verzoek vernieuwde. Anders houdt de browser een token die net
+ * vervangen is. Niet herkend: niets kopiëren, want dan zijn het hoogstens cookies die de sessie wissen,
+ * en een tweede tabblad kan ze net op hetzelfde moment vernieuwd hebben.
+ */
 export async function updateSession(request: NextRequest) {
+  const vernieuwd: { cookies: (() => NextResponse) | null } = { cookies: null }
+  const antwoord = await bepaalAntwoord(request, vernieuwd)
+  return vernieuwd.cookies ? copyAuthCookies(vernieuwd.cookies(), antwoord) : antwoord
+}
+
+async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() => NextResponse) | null }): Promise<NextResponse> {
   /**
    * Zonder deze twee waarden gooit createServerClient hieronder, klapt de hele
    * middleware, en toont Vercel een kale 500 met MIDDLEWARE_INVOCATION_FAILED.
@@ -214,8 +237,19 @@ export async function updateSession(request: NextRequest) {
   }
 
   let supabaseResponse = NextResponse.next({ request })
+  /** Zoals de browser ze meestuurde. */
+  const beginCookies = request.cookies.getAll()
+  /** Bij een storing gooit auth-js de sessie weg: die client stoppen en de cookies terug zoals ze binnenkwamen. */
+  const cookiesTerug = () => {
+    client.stop()
+    for (const { name } of request.cookies.getAll()) request.cookies.delete(name)
+    for (const { name, value } of beginCookies) request.cookies.set(name, value)
+    supabaseResponse = NextResponse.next({ request })
+  }
   /** Gebruiker wiens tweede stap hier vastgesteld werd (→ header voor de guards). */
   let tweedeStapVoor: string | null = null
+  /** Het vaste bedrijf van deze werknemer (→ header voor de controles per record). */
+  let vastVoorHeader: string | null = null
 
   /**
    * De enige manier waarop een verzoek deze middleware levend verlaat.
@@ -230,6 +264,7 @@ export async function updateSession(request: NextRequest) {
     const headers = new Headers(request.headers)
     for (const h of ONZE_HEADERS) headers.delete(h)
     if (tweedeStapVoor) headers.set(HDR_TWEEDE_STAP, tweedeStapVoor)
+    if (vastVoorHeader) headers.set(HDR_VAST, vastVoorHeader)
     if (identiteit) {
       headers.set(HDR_USER, identiteit.userId)
       headers.set(HDR_ROLE, identiteit.role)
@@ -245,17 +280,18 @@ export async function updateSession(request: NextRequest) {
     return copyAuthCookies(supabaseResponse, NextResponse.next({ request: { headers } }))
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const supabase = createServerClient<any>(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
+  const maakClient = () => {
+    const volg = volgVernieuwing()
+    let gestopt = false
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const supabase = createServerClient<any>(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
       cookies: {
         getAll() {
           return request.cookies.getAll()
         },
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         setAll(cookiesToSet: any[]) {
+          if (gestopt) return // een afgedankte client schrijft niets meer
           cookiesToSet.forEach(({ name, value }: { name: string; value: string }) =>
             request.cookies.set(name, value)
           )
@@ -265,8 +301,12 @@ export async function updateSession(request: NextRequest) {
           )
         },
       },
-    }
-  )
+      cookieOptions: COOKIE_OPTIES,
+      global: { fetch: volg.fetch },
+    })
+    return { supabase, vernieuwd: volg.status, stop: () => { gestopt = true; volg.stop() } }
+  }
+  let client = maakClient()
 
   /**
    * Wie is dit? Via getClaims(), NIET via getUser().
@@ -289,6 +329,12 @@ export async function updateSession(request: NextRequest) {
    * die leest wél live uit de databank.
    */
   const path = request.nextUrl.pathname
+  if (verdoktPad(path)) return new NextResponse(null, { status: 404 })
+  // Schrijven met de cookies van de app mag enkel vanaf onze eigen pagina's, niet vanaf een andere site
+  // (ook geen ander subdomein). Publieke links, webhooks, crons en de laptop-agent hebben hun eigen controle.
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && /^\/api\/(admin|portal|team|kantoor|partner)(\/|$)/.test(path) && vreemdeOorsprong(request.headers)) {
+    return NextResponse.json({ error: 'Ongeldige herkomst.' }, { status: 403 })
+  }
 
   type Wie = { id: string; email?: string }
   /**
@@ -301,15 +347,31 @@ export async function updateSession(request: NextRequest) {
   let sessionId: string | null = null
   /** Het technische account van een laptop (Remote control) mag nooit in het portaal. */
   let laptopAccount = false
+  /** De token vernieuwen lukte niet door een storing bij Auth, ook niet bij de tweede poging. */
+  let authStoring = false
   try {
     // getClaims kan gooien (bv. als de publieke sleutel niet opgehaald raakt).
     // Ongevangen zou dat de hele middleware laten klappen — een 500 op élke
     // pagina. Vandaar dit vangnet, mét tijdslimiet.
-    const res = await metTijdslimiet(
-      supabase.auth.getClaims(),
+    const vraag = () => metTijdslimiet(
+      client.supabase.auth.getClaims(),
       DB_TIJDSLIMIET_MS,
-      null as Awaited<ReturnType<typeof supabase.auth.getClaims>> | null,
+      null as Awaited<ReturnType<typeof client.supabase.auth.getClaims>> | null,
     )
+    let res = await vraag()
+    // Een storing (of twee vragen die tegelijk dezelfde token vernieuwden) is niet "uitgelogd": even
+    // wachten en nog één keer (niet als Auth zelf zegt dat het te druk is). Lukt het dan nog niet, dan
+    // weten we het niet, en heeft navragen hieronder ook geen zin: dat vraagt eerst dezelfde vernieuwing.
+    if (isAuthStoring(client.vernieuwd()) && client.vernieuwd() !== 429) {
+      cookiesTerug()
+      await new Promise((r) => setTimeout(r, 250))
+      client = maakClient()
+      res = await vraag()
+    }
+    authStoring = isAuthStoring(client.vernieuwd())
+    if (authStoring) cookiesTerug()
+    // Vernieuwen lukte, maar de handtekening kon niet nagekeken worden: hieronder navragen.
+    if (authStoring || (res && !res.data && isTijdelijkeAuthFout(res.error))) res = null
     if (res) {
       const sub = res.data?.claims?.sub
       vastgesteld = sub ? { id: sub as string, email: res.data?.claims?.email as string | undefined } : null
@@ -324,26 +386,28 @@ export async function updateSession(request: NextRequest) {
 
   // Lukte de lokale controle niet, probeer dan alsnog de oude weg (navraag bij
   // de Auth-server). Zo blijft een hapering in de sleutelcache onzichtbaar.
-  if (vastgesteld === 'onbekend') {
+  if (vastgesteld === 'onbekend' && !authStoring) {
     try {
       const res = await metTijdslimiet(
-        supabase.auth.getUser(),
+        client.supabase.auth.getUser(),
         DB_TIJDSLIMIET_MS,
-        null as Awaited<ReturnType<typeof supabase.auth.getUser>> | null,
+        null as Awaited<ReturnType<typeof client.supabase.auth.getUser>> | null,
       )
-      if (res) vastgesteld = res.data.user ? { id: res.data.user.id, email: res.data.user.email } : null
+      if (isAuthStoring(client.vernieuwd())) cookiesTerug()
+      else if (res && (res.data.user || !isTijdelijkeAuthFout(res.error))) vastgesteld = res.data.user ? { id: res.data.user.id, email: res.data.user.email } : null
       if (res?.data.user) laptopAccount = (res.data.user.app_metadata as { rol?: unknown } | undefined)?.rol === 'remote_apparaat'
       // getUser heeft de token net gecontroleerd; het session_id eruit lezen is veilig.
-      if (vastgesteld) sessionId = sessieIdUitToken((await supabase.auth.getSession()).data.session?.access_token)
+      if (vastgesteld) sessionId = sessieIdUitToken((await client.supabase.auth.getSession()).data.session?.access_token)
     } catch {
       vastgesteld = 'onbekend'
     }
   }
 
   // Allebei mislukt: eerlijk zeggen dat het even niet lukt. Publieke paden
-  // mogen gewoon door — die hebben geen identiteit nodig.
-  if (vastgesteld === 'onbekend' && (path.startsWith('/admin') || path.startsWith('/api/admin')
-    || path.startsWith('/portal') || path.startsWith('/partner') || path.startsWith('/team'))) {
+  // mogen gewoon door — die hebben geen identiteit nodig. Lukte het vernieuwen wel, dan gaan de nieuwe
+  // cookies mee: de browser houdt anders een token die net vervangen is.
+  if (vastgesteld === 'onbekend' && client.vernieuwd() === 200) vernieuwd.cookies = () => supabaseResponse
+  if (vastgesteld === 'onbekend' && (path === '/' || /^\/(api\/)?(admin|portal|partner|team|kantoor)(\/|$)/.test(path))) {
     return databankOnbereikbaar(path, 'inloggen')
   }
   // Vanaf hier vast (const), zodat het ook binnen de lezingen hieronder klopt.
@@ -362,6 +426,7 @@ export async function updateSession(request: NextRequest) {
   }
 
   const user: Wie | null = vastgesteld === 'onbekend' ? null : vastgesteld
+  if (user) vernieuwd.cookies = () => supabaseResponse
 
   /** De 2FA-rij van deze sessie (twofa_sessies) — één opzoeking op de primaire sleutel. */
   const leesTweedeStap = (db: { from: (t: string) => any }): Promise<Lezing<SessieRij>> => // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -383,7 +448,7 @@ export async function updateSession(request: NextRequest) {
   // controleren identiteit; dit is de module-laag). Admin passeert altijd.
   if (path.startsWith('/api/admin')) {
     if (!user) return NextResponse.json({ error: 'Niet ingelogd' }, { status: 401 })
-    const db = roleReader(supabase)
+    const db = roleReader(client.supabase)
     // Rol en 2FA-sessie tegelijk opvragen (geen extra wachttijd).
     const [rol, stap] = await Promise.all([
       leesRol(db, user.id),
@@ -439,6 +504,9 @@ export async function updateSession(request: NextRequest) {
       return NextResponse.json({ error: 'Verificatie vereist', code: '2fa_required' }, { status: 401 })
     }
     if (isStaffApiDenied(path)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const vast = vastBedrijf(staff!.bedrijven)
+    vastVoorHeader = `${user.id}:${vast ?? 'geen'}`
+    if (padVanAnderBedrijf(path, vast)) return NextResponse.json({ error: 'Dit hoort bij het andere bedrijf.' }, { status: 403 })
     if (STAFF_API_WHITELIST.some((p) => path === p || path.startsWith(p + '?'))) return doorgeven()
     const perms = Array.isArray(staff!.permissions) ? (staff!.permissions as string[]) : []
     // Toegang tot een dashboard = alle acties in dat dashboard. Gedeelde endpoints
@@ -505,14 +573,18 @@ export async function updateSession(request: NextRequest) {
 
   // Not logged in → redirect to login
   if (!user) {
+    // Niet weten is iets anders dan niet ingelogd (bv. het losse timervenster of Remote control).
+    if (vastgesteld === 'onbekend') return databankOnbereikbaar(path, 'inloggen')
     const url = request.nextUrl.clone()
     url.pathname = '/login'
-    url.searchParams.set('redirect', path)
+    // Met de vraag achter het adres erbij: een link uit een mail (?tab=…&rapport=…) opent zo na het inloggen nog juist.
+    url.search = ''
+    url.searchParams.set('redirect', path + request.nextUrl.search)
     return NextResponse.redirect(url)
   }
 
   // Fetch role (via service-role — zie roleReader hierboven)
-  const db = roleReader(supabase)
+  const db = roleReader(client.supabase)
   const rolLezing = await leesRol(db, user.id)
   // Geen rol kunnen lezen = niet weten of iemand admin is. Dan de deur dicht
   // houden en dat eerlijk zeggen, in plaats van 25 seconden blijven hangen.
@@ -524,17 +596,20 @@ export async function updateSession(request: NextRequest) {
   // mogelijk (nog) geen 'employee', waardoor de rol-rij kan ontbreken; een
   // actieve staff-rij maakt de gebruiker sowieso werknemer. Enkel opzoeken als
   // de rol geen bekende non-employee is (bespaart een query voor admin/klant/partner).
-  let staff: { active?: boolean; permissions?: string[]; name?: string | null; rol?: string | null } | null = null
+  let staff: { active?: boolean; permissions?: string[]; name?: string | null; rol?: string | null; bedrijven?: unknown } | null = null
   if (role !== 'admin' && role !== 'client' && role !== 'freelancer') {
     const staffLezing = await leesStaff(db, user.id)
     if (!staffLezing.ok) return databankOnbereikbaar(path, 'medewerker')
-    staff = staffLezing.data as { active?: boolean; permissions?: string[]; name?: string | null; rol?: string | null } | null
-    if (staff && staff.active !== false) role = 'employee'
+    staff = staffLezing.data as { active?: boolean; permissions?: string[]; name?: string | null; rol?: string | null; bedrijven?: unknown } | null
+    if (staff && staff.active !== false) {
+      role = 'employee'
+      vastVoorHeader = `${user.id}:${vastBedrijf(staff.bedrijven) ?? 'geen'}`
+    }
   }
 
   // Interne accounts (admin + werknemer): tweestapsverificatie verplicht, ook
-  // in het Kantoor. Klanten en partners loggen gewoon met wachtwoord in.
-  if ((role === 'admin' || role === 'employee') && (path.startsWith('/admin') || path.startsWith('/kantoor') || path.startsWith('/remote/'))) {
+  // in het Kantoor en in Mijn werk (/team). Klanten en partners loggen gewoon met wachtwoord in.
+  if ((role === 'admin' || role === 'employee') && (path.startsWith('/admin') || path.startsWith('/kantoor') || path.startsWith('/remote/') || path.startsWith('/team'))) {
     const stap = await leesTweedeStap(db)
     if (!stap.ok) return databankOnbereikbaar(path, '2fa')
     const status = sessieStatus(stap.data, user.id, Date.now())
@@ -548,7 +623,7 @@ export async function updateSession(request: NextRequest) {
       const url = request.nextUrl.clone()
       url.pathname = '/login/verify'
       url.search = ''
-      url.searchParams.set('redirect', path)
+      url.searchParams.set('redirect', path + request.nextUrl.search)
       // BELANGRIJK: een verse NextResponse.redirect() gooit de cookies weg die
       // Supabase op supabaseResponse zette bij een tokenvernieuwing. Zonder die
       // cookies raakt de sessie verlopen en beland je in een inlog-lus. Daarom
@@ -575,7 +650,7 @@ export async function updateSession(request: NextRequest) {
     const mail = user.email
     const opEmail = mail
       ? await lees<{ id: string }>(() => db.from('kantoor_leden').select('id')
-            .eq('email', mail).eq('actief', true).limit(1).maybeSingle(),
+            .eq('email', mail).is('auth_user_id', null).eq('actief', true).limit(1).maybeSingle(),
         )
       : { ok: true as const, data: null }
     if (!opEmail.ok) return databankOnbereikbaar(path, 'lid')
@@ -590,18 +665,20 @@ export async function updateSession(request: NextRequest) {
    * e-mailadres staan; de pagina legt die dan zelf (lib/personeel/server.ts).
    */
   if (path.startsWith('/team')) {
+    // Als werknemer op non-actief gezet of vertrokken: dan ook geen Mijn werk meer.
+    if (staff && staff.active === false) return NextResponse.redirect(new URL('/login?reden=geen_toegang', request.url))
     const lidLezing = await lees<{ actief?: boolean; account_status?: string }>(() =>
       db.from('personeel').select('actief, account_status').eq('auth_user_id', user.id).limit(1).maybeSingle(),
     )
     if (!lidLezing.ok) return databankOnbereikbaar(path, 'lid')
     let lid = lidLezing.data
     const mail = user.email
-    if (!lid && mail) {
-      const opEmail = await lees<{ actief?: boolean; account_status?: string }>(() =>
-        db.from('personeel').select('actief, account_status').ilike('email', mail).is('auth_user_id', null).limit(1).maybeSingle(),
+    if (!lid && mail && magOpEmailKoppelen(role)) {
+      const opEmail = await lees<{ email?: string | null; actief?: boolean; account_status?: string }[]>(() =>
+        db.from('personeel').select('email, actief, account_status').ilike('email', ilikeExact(mail)).is('auth_user_id', null).limit(20),
       )
       if (!opEmail.ok) return databankOnbereikbaar(path, 'lid')
-      lid = opEmail.data
+      lid = enigeOpEmail(opEmail.data, mail)
     }
     if (lid && lid.actief !== false && lid.account_status !== 'geblokkeerd') return doorgeven()
     return NextResponse.redirect(new URL('/login?reden=geen_toegang', request.url))
@@ -672,7 +749,7 @@ export async function updateSession(request: NextRequest) {
       const url = request.nextUrl.clone()
       url.pathname = '/login/verify'
       url.search = ''
-      url.searchParams.set('redirect', path)
+      url.searchParams.set('redirect', path + request.nextUrl.search)
       return copyAuthCookies(supabaseResponse, NextResponse.redirect(url))
     }
     tweedeStapVoor = user.id

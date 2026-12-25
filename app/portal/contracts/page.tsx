@@ -2,7 +2,7 @@ import { createAdminSupabaseClient, trySignedUrl } from '@/lib/supabase/server'
 import { formatDate } from '@/lib/utils'
 import Link from 'next/link'
 import { FileText, CheckCircle2, Download, Eye, Clock, ShieldCheck } from 'lucide-react'
-import { canonicalStatus, statusInfo } from '@/lib/contract-status'
+import { canonicalStatus, statusInfo, zichtbaarInKlantapp } from '@/lib/contract-status'
 import { requirePortalView, canAccessContract } from '@/lib/portal-auth'
 
 export const dynamic = 'force-dynamic'
@@ -28,7 +28,7 @@ export default async function PortalContractsPage() {
   }
 
   const contracts = await Promise.all(
-    (contractsRaw ?? []).map(async (c) => {
+    (contractsRaw ?? []).filter(zichtbaarInKlantapp).map(async (c) => {
       // Both signed and original URLs in parallel
       const [signedPdfUrl, originalPdfUrl] = await Promise.all([
         // Try stored path, then conventional fallback
@@ -138,7 +138,6 @@ export default async function PortalContractsPage() {
                         <div className="min-w-0">
                           <div className="font-semibold truncate">{c.title}</div>
                           {(c as { bedrijf?: string | null }).bedrijf === 'nextgensolutions' && <div className="text-[11px] text-blue-700">NextGenSolutions</div>}
-                        {(c as { bedrijf?: string | null }).bedrijf === 'nextgensolutions' && <div className="text-[11px] text-blue-700">NextGenSolutions</div>}
                           <div className="text-xs text-gray-400 mt-0.5">
                             {c.signed_at ? `Getekend op ${formatDate(c.signed_at)}` : formatDate(c.created_at)}
                           </div>

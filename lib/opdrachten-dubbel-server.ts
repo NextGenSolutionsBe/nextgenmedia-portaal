@@ -4,6 +4,7 @@ import {
   type DocVoorKaart, type DubbelKaart, type NieuweKaart, type SamenKaart,
 } from './opdrachten-dubbel'
 import { voegNotitieToe, type Auteur } from './opdrachten-notities'
+import { GEEN_TABEL, agendaTakenVan, linkAgendaTaken, verhuisAfgehandeld } from './opdrachten-verhuizen-server'
 
 // Dubbele kaarten in de Pipeline (23 dec 2026): de server bij lib/opdrachten-dubbel.ts.
 
@@ -108,7 +109,6 @@ const VERWIJZINGEN: { tabel: string; kolom: string }[] = [
   { tabel: 'personeel_sessies', kolom: 'opdracht_id' },
   { tabel: 'contract_facturatie_log', kolom: 'opdracht_id' },
 ]
-const GEEN_TABEL = /does not exist|Could not find|schema cache/i
 
 export type SamenUit =
   | { ok: true; blijft: { id: string; titel: string }; weg: Record<string, unknown> }
@@ -153,50 +153,37 @@ export async function voegKaartenSamen(admin: Admin, aId: string, bId: string, a
 
   const nu = new Date().toISOString()
   const patch = samenvoegPatch(blijft, weg)
-  // Contract en deal hangen aan hoogstens één kaart: eerst los van de kaart die weggaat.
-  if (patch.contract_id || patch.ngs_deal_id) {
-    const los: Record<string, unknown> = { updated_at: nu }
-    if (patch.contract_id) los.contract_id = null
-    if (patch.ngs_deal_id) los.ngs_deal_id = null
-    const { error: e } = await admin.from('opdrachten').update(los).eq('id', weg.id)
-    if (e) throw new Error(e.message)
-  }
 
   // De agendataken van de kaart die weggaat linken in hun beschrijving naar die kaart: eerst onthouden welke.
-  const { data: takenW } = await admin.from('opdracht_taken').select('ag_item_id').eq('opdracht_id', weg.id)
-  const agItems = ((takenW ?? []) as { ag_item_id: string | null }[]).map((t) => t.ag_item_id).filter((x): x is string => !!x)
+  const agItems = await agendaTakenVan(admin, weg.id)
 
   // Alles van de kaart die weggaat naar de blijvende kaart.
   for (const v of VERWIJZINGEN) {
     const { error: e } = await admin.from(v.tabel).update({ [v.kolom]: blijft.id }).eq(v.kolom, weg.id)
     if (e && !GEEN_TABEL.test(String(e.message))) throw new Error(`${v.tabel}: ${e.message}`)
   }
-  // "Opgevolgd" in de mail-opvolging: per kaart en sleutel één rij. Wat de blijvende kaart al heeft, staat er al.
-  {
-    const { data: alB } = await admin.from('mail_opvolging_afgehandeld').select('sleutel').eq('opdracht_id', blijft.id)
-    const al = ((alB ?? []) as { sleutel: string }[]).map((r) => r.sleutel)
-    let q = admin.from('mail_opvolging_afgehandeld').update({ opdracht_id: blijft.id }).eq('opdracht_id', weg.id)
-    if (al.length) q = q.not('sleutel', 'in', `(${al.map((s) => `"${s.replace(/"/g, '')}"`).join(',')})`)
-    const { error: e } = await q
-    if (e && !GEEN_TABEL.test(String(e.message))) throw new Error(`mail_opvolging_afgehandeld: ${e.message}`)
-  }
+  await verhuisAfgehandeld(admin, weg.id, blijft.id)
+  await linkAgendaTaken(admin, agItems, weg.id, blijft.id)
 
-  // De link in die agendataken wijst voortaan naar de blijvende kaart (enkel het id, de rest blijft).
-  if (agItems.length) {
-    const { data: items } = await admin.from('ag_items').select('id, beschrijving, beschrijving_json').in('id', agItems)
-    for (const it of (items ?? []) as { id: string; beschrijving: string | null; beschrijving_json: unknown }[]) {
-      const tekst = it.beschrijving ?? ''
-      const json = it.beschrijving_json == null ? null : JSON.stringify(it.beschrijving_json)
-      if (!tekst.includes(weg.id) && !(json ?? '').includes(weg.id)) continue
-      const upd: Record<string, unknown> = {}
-      if (tekst.includes(weg.id)) upd.beschrijving = tekst.split(weg.id).join(blijft.id)
-      if (json && json.includes(weg.id)) upd.beschrijving_json = JSON.parse(json.split(weg.id).join(blijft.id))
-      await admin.from('ag_items').update(upd).eq('id', it.id)
-    }
+  // Contract en deal hangen aan hoogstens één kaart: eerst los van de kaart die weggaat. Pas hier, vlak
+  // voor de blijvende kaart ze krijgt: loopt een stap hierboven mis, dan hangen ze nog waar ze hingen.
+  const terug: Record<string, unknown> = {}
+  if (patch.contract_id) terug.contract_id = weg.contract_id
+  if (patch.ngs_deal_id) terug.ngs_deal_id = weg.ngs_deal_id
+  if (Object.keys(terug).length) {
+    const los = Object.fromEntries(Object.keys(terug).map((k) => [k, null]))
+    const { error: e } = await admin.from('opdrachten').update({ ...los, updated_at: nu }).eq('id', weg.id)
+    if (e) throw new Error(e.message)
   }
 
   const { error: pe } = await admin.from('opdrachten').update({ ...patch, updated_at: nu }).eq('id', blijft.id)
-  if (pe) throw new Error(pe.message)
+  if (pe) {
+    if (Object.keys(terug).length) {
+      const { error: te } = await admin.from('opdrachten').update(terug).eq('id', weg.id)
+      if (te) console.error(`[opdrachten] samenvoegen: contract of deal hangt aan geen kaart meer (${weg.id}):`, te.message)
+    }
+    throw new Error(pe.message)
+  }
   await voegNotitieToe(admin, blijft.id, samenvoegNotitie(weg), 'systeem', auteur).catch(() => null)
 
   const { error: de } = await admin.from('opdrachten').delete().eq('id', weg.id)

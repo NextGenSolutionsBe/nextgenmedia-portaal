@@ -286,6 +286,24 @@ async function main() {
     assert.deepEqual(Array.from(a.opslag.keys()).sort(), [...bewaar].sort(), 'een upload van vandaag blijft, die kan nog bewaard worden')
   })
 
+  await test('opruimen: staat een contract niet in de afgekapte lijst, dan blijven zijn bestanden', async () => {
+    const id = '33333333-3333-3333-3333-333333333333'
+    const a = nepAdmin({ contracten: [contract({ id, bestand_pad: 'origineel/bbbb/nda.pdf' })] })
+    const bewaar = ['origineel/bbbb/nda.pdf', `getekend/${id}-20261117-ons.pdf`, `handtekeningen/${id}-ons-20261117.png`]
+    for (const p of [...bewaar, 'origineel/oud/vergeten.pdf']) { a.opslag.set(p, new Uint8Array([1])); a.aanmaak.set(p, '2026-11-10T10:00:00Z') }
+    // De databank geeft hoogstens 1000 rijen: dit contract valt buiten de eerste vraag.
+    const eersteLeeg = (daarna: (tabel: string) => unknown) => {
+      let eerste = true
+      return { ...a, from: (tabel: string) => { if (eerste) { eerste = false; return { select: async () => ({ data: [], error: null }) } } return daarna(tabel) } }
+    }
+    // Lukt nakijken niet, dan verdwijnt er niets.
+    const druk = { select: () => ({ in: async () => ({ data: null, error: { message: 'druk' } }) }) }
+    await assert.rejects(server.ruimAlgemeneContractenOp(eersteLeeg(() => druk)), /druk/)
+    assert.equal(a.opslag.size, 4)
+    assert.equal((await server.ruimAlgemeneContractenOp(eersteLeeg((t) => a.from(t)))).verwijderd, 1)
+    assert.deepEqual(Array.from(a.opslag.keys()).sort(), [...bewaar].sort())
+  })
+
   await test('taken: per persoon bij wie tekent (gezamenlijk of niemand = Marco en Bram)', () => {
     const t = algemeneTaken([
       { id: 'a', titel: 'Huur', tegenpartij: 'Corda', created_at: '2026-11-01T10:00:00Z', ondertekenaar: 'Bram' },

@@ -3,8 +3,10 @@ import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk, leesInstellingen } from '@/lib/instellingen/laden'
 import { leesActorNamen } from '@/lib/actor-namen'
+import { alleRijen } from '@/lib/alle-rijen'
 import { planningEigenaars } from '@/lib/werking/uitvoering'
 import { zetShootVast } from '@/lib/contentplanning/kwartaal-server'
+import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import {
   leesCp, beurtenMetBord, bordVanKlant, teMakenTaken, isReeks, plusDagen, maandVan, plusMaanden, maandEind, werkdagenVanMaand, FASE_KEYS, STANDAARD_CP,
   batchNr, startmaandVoorBatch, leesKlantTaken, BORD_BATCHES, BORD_MAANDELIJKS, ritmeNaVerplaatsen, type BordKolom,
@@ -54,8 +56,7 @@ async function batchVoorNr(admin: Admin, n: number): Promise<string> {
 const bordBatch = (v: unknown): number | null | undefined => (v === null ? null : (BORD_BATCHES as readonly number[]).includes(Number(v)) ? Number(v) : undefined)
 
 async function leesInstellingenCp(admin: Admin): Promise<CpInstellingen> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', SLEUTEL).maybeSingle()
-  return leesCp(data?.value)
+  return leesCp(await leesOmTeWijzigen(admin, SLEUTEL))
 }
 
 /** Wie mag wat? Hoofdbeheerder altijd; anders via de rechtenmatrix van module "info". */
@@ -76,7 +77,7 @@ export async function GET(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const ruimVan = plusDagen(van, -200)
     const maandVanaf = plusMaanden(maandVan(van), -6), maandTot = plusMaanden(maandVan(tot), 3)
-    const [inst, { data: batches }, { data: klanten }, { data: cpKlanten }, { data: cycli }, { data: taken }, { data: notities }, { data: checks }, { data: fases }, { data: staff }, { data: admins }, { data: bord }, { data: social }, { data: meetings }, { data: content }, { data: meetingsExtra }] = await Promise.all([
+    const [inst, { data: batches }, { data: klanten }, { data: cpKlanten }, { data: cycli }, { data: taken }, { data: notities }, { data: checks }, { data: fases }, { data: staff }, { data: admins }, { data: bord }, { data: social }, { data: meetings }, content, { data: meetingsExtra }] = await Promise.all([
       leesInstellingenCp(admin),
       admin.from('batches').select('*').order('sort_order').order('name'),
       admin.from('clients').select('id, company_name, batch_id, contact_name, email').is('archived_at', null).order('company_name'),
@@ -96,12 +97,12 @@ export async function GET(req: NextRequest) {
       // Reeks 3: meetings voor de volgende maand (per klant: nodig / niet nodig / ingepland).
       admin.from('cp_meeting_planning').select('*').gte('maand', maandVanaf).lte('maand', maandTot),
       // Werkwijze 1: hoe ver staat de contentkalender per klant al gepland? (enkel klant + datum)
-      admin.from('social_content_items').select('client_id, planned_date').gte('planned_date', `${maandVan(van)}-01`).limit(20000),
+      alleRijen<{ client_id: string | null; planned_date: string }>((a, b) => admin.from('social_content_items').select('client_id, planned_date').gte('planned_date', `${maandVan(van)}-01`).order('id').range(a, b)).catch(() => []),
       // Meetings inplannen: de extra rijen (INN · K · J). Zonder tabel: gewoon leeg.
       admin.from('cp_meeting_planning_extra').select('*').gte('maand', maandVanaf).lte('maand', maandTot),
     ])
     const contentMaanden: Record<string, string[]> = {}
-    for (const r of (content ?? []) as { client_id: string | null; planned_date: string }[]) {
+    for (const r of content) {
       if (!r.client_id) continue
       const m = String(r.planned_date).slice(0, 7)
       const lijst = (contentMaanden[r.client_id] ??= [])

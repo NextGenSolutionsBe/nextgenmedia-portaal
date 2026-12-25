@@ -8,27 +8,30 @@ import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { logContractEvent } from '@/lib/contract-audit'
 import { revalidatePath } from 'next/cache'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
+import { NIET_NAAR_VERZONDEN } from '@/lib/contract-status'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const adressen = (v: unknown): string[] => String(v ?? '').split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean)
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
 /** Insert/update die ontbrekende kolommen laat vallen (werkt ook vóór de migratie). */
-async function veerkrachtig(admin: Admin, op: 'insert' | 'update', rij: Record<string, unknown>, id?: string): Promise<string | null> {
+async function veerkrachtig(admin: Admin, op: 'insert' | 'update', rij: Record<string, unknown>, id?: string): Promise<{ id: string | null; fout: string | null }> {
   const p = { ...rij }
   for (let i = 0; i < 10; i++) {
     const q = op === 'insert' ? admin.from('email_messages').insert(p).select('id').single() : admin.from('email_messages').update(p).eq('id', id)
     const { data, error } = await q
-    if (!error) return op === 'insert' ? String(data.id) : id ?? null
+    if (!error) return { id: op === 'insert' ? String(data.id) : id ?? null, fout: null }
     const col = String(error.message || '').match(/Could not find the '([^']+)' column/)?.[1]
     if (col && col in p) { delete p[col]; continue }
-    return null
+    return { id: null, fout: String(error.message || 'Onbekende fout') }
   }
-  return null
+  return { id: null, fout: 'Te veel ontbrekende kolommen' }
 }
 
 // POST — admin verstuurt bewust de contractmail (nooit automatisch).
@@ -44,6 +47,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!user) return NextResponse.json({ error: 'Niet ingelogd' }, { status: 401 })
     const { data: roleData } = await supabase.from('user_roles').select('role').eq('user_id', user.id).maybeSingle()
     if (roleData?.role !== 'admin' && !(await isActiveStaff(user.id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    if (!(await magRijZien(user.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     const admin = createAdminSupabaseClient()
     const { data: contract } = await admin.from('contracts').select('*').eq('id', id).maybeSingle()
@@ -70,6 +74,25 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // Optioneel: een verborgen kopie naar het eigen adres (aanvulling op het logboek, geen vervanging).
     const bcc = b.kopie_naar_mij === true && user.email && EMAIL.test(user.email) ? [user.email] : []
 
+    // Een sleutel per verzendpoging (zoals /api/admin/email/send): dubbelklikken of opnieuw proberen
+    // na een netwerkfout stuurt nooit een tweede mail.
+    const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
+    let herprobeerId: string | null = null
+    if (sleutel) {
+      const { data: al } = await admin.from('email_messages').select('id, status, to_email, cc, subject, body').eq('verzend_sleutel', sleutel).maybeSingle()
+      if (al) {
+        if (al.status === 'bezig') return NextResponse.json({ error: 'Deze mail wordt al verstuurd. Wacht even en vernieuw de pagina.' }, { status: 409 })
+        if (al.status !== 'error') {
+          // Intussen aangepast in hetzelfde venster: niet doen alsof de nieuwe versie vertrok.
+          if (al.to_email !== toEmail || al.subject !== subject || (al.body ?? '') !== body || (al.cc ?? '') !== cc.join(', ')) return NextResponse.json({ error: `Deze mail vertrok al naar ${al.to_email}, zonder je laatste aanpassing. Sluit het venster en open het opnieuw om nog een mail te sturen.` }, { status: 409 })
+          return NextResponse.json({ ok: true, id: al.id, log_id: al.id, to: al.to_email, al_verstuurd: true })
+        }
+        herprobeerId = String(al.id)
+      }
+    }
+    const templateId = typeof b.template_id === 'string' && UUID.test(b.template_id) ? b.template_id : null
+    const templateNaam = typeof b.template_name === 'string' ? b.template_name.trim().slice(0, 200) || null : null
+
     const merk = mailMerkVan(b.merk)
     const van = merk === 'nextgenmedia' ? EMAIL_FROM : MERK_STIJL[merk].van
     await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven
@@ -80,32 +103,43 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const bijlage = ctaLink ? `Ondertekenlink: ${ctaLink}${contract.signed_pdf_path ? ' · getekende versie beschikbaar' : contract.pdf_path ? ` · contractversie: ${String(contract.pdf_path).split('/').pop()}` : ''}` : contract.pdf_path ? `Contractversie: ${String(contract.pdf_path).split('/').pop()}` : null
 
     // 1. Eerst loggen: zo is elke verzendpoging terug te vinden, ook als er onderweg iets misgaat.
-    const logId = await veerkrachtig(admin, 'insert', {
+    const rij = {
       to_email: toEmail, to_client_id: contract.client_id || null, contract_id: id, related_id: id,
       subject, body, html, cc: cc.join(', ') || null, bcc: bcc.join(', ') || null, from_email: van, bijlage,
-      template_id: b.template_id || null, template_name: b.template_name || null, kind: 'contract', audience: 'client',
+      template_id: templateId, template_name: templateNaam, kind: 'contract', audience: 'client',
       status: 'bezig', sent_by: user.id, sent_by_email: user.email ?? null, updated_at: nu(),
-    })
+    }
+    const log = herprobeerId
+      ? await veerkrachtig(admin, 'update', { ...rij, error: null }, herprobeerId)
+      : await veerkrachtig(admin, 'insert', { ...rij, verzend_sleutel: sleutel })
+    const logId = log.id
+    // Twee keer tegelijk met dezelfde sleutel: de andere poging is al bezig.
+    if (!logId && /duplicate|unique/i.test(log.fout ?? '')) return NextResponse.json({ error: 'Deze mail wordt al verstuurd. Wacht even en vernieuw de pagina.' }, { status: 409 })
+    // Zonder regel in het logboek vertrekt er niets: anders weet niemand dat de klant deze mail kreeg.
+    if (!logId) {
+      console.error('[contractmail] loggen mislukt:', log.fout)
+      return NextResponse.json({ error: 'De mail kon niet gelogd worden; er is niets verstuurd. Probeer opnieuw.' }, { status: 503 })
+    }
 
     // 2. Versturen.
     const result = await sendEmailMetAfzenderTerugval({ to: toEmail, subject, text, html, cc, bcc, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk) })
 
     // 3. Resultaat vastleggen (status + berichtreferentie of foutmelding).
-    if (logId) await veerkrachtig(admin, 'update', { status: result.ok ? 'sent' : 'error', error: result.ok ? null : result.error ?? 'Onbekende fout', provider_id: result.id || null, updated_at: nu() }, logId)
+    await veerkrachtig(admin, 'update', { status: result.ok ? 'sent' : 'error', error: result.ok ? null : result.error ?? 'Onbekende fout', provider_id: result.id || null, updated_at: nu() }, logId)
 
     if (!result.ok) return NextResponse.json({ error: result.error, log_id: logId }, { status: 400 })
 
     // Een herinnering bij een al verstuurd contract laat status en verzenddatum
     // ongemoeid: "Geopend" blijft zichtbaar en de wachttijd telt verder.
     const herinnering = b.herinnering === true && !!contract.sent_at
-    // Status → verzonden (sent) + audit, tenzij al getekend/geannuleerd.
+    // Status → verzonden (sent) + audit, tenzij al getekend/geannuleerd (ook als dat tijdens het versturen gebeurde).
     if (!herinnering && !['signed', 'getekend', 'cancelled', 'geannuleerd', 'niet_geaccepteerd', 'declined'].includes(String(contract.status))) {
       try {
-        await admin.from('contracts').update({ status: 'sent', sent_at: nu() }).eq('id', id)
+        await admin.from('contracts').update({ status: 'sent', sent_at: nu() }).eq('id', id).not('status', 'in', NIET_NAAR_VERZONDEN)
       } catch { }
     }
     await logContractEvent(admin, id, herinnering ? 'herinnering_verstuurd' : 'sent', {
-      actor: user.email ?? user.id, meta: { to: toEmail, cc: cc.length ? cc : null, template: b.template_name || null, email_message_id: logId, provider_id: result.id ?? null },
+      actor: user.email ?? user.id, meta: { to: toEmail, cc: cc.length ? cc : null, template: templateNaam, email_message_id: logId, provider_id: result.id ?? null },
     })
 
     try {

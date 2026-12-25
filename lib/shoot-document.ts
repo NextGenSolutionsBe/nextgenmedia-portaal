@@ -4,6 +4,8 @@ import path from 'path'
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
 import { monoLabel, ngmFonts, ngmLogo, NGM_PDF } from '@/lib/pdf-merk'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { KLANT_ZIET_SHOOT, klantZietShoot } from '@/lib/shoots/klant'
+import { passendeTekens } from '@/lib/pdf-knip'
 import {
   splitsInRegels, veilig, datumLang, datumKort, heeftInhoud,
   type ShootDocumentItem, type ShootDocumentShoot,
@@ -52,8 +54,7 @@ export function wikkel(font: PDFFont, tekst: string, grootte: number, breedte: n
       if (huidig) regels.push(huidig)
       let rest = woord
       while (font.widthOfTextAtSize(rest, grootte) > breedte && rest.length > 1) {
-        let n = rest.length
-        while (n > 1 && font.widthOfTextAtSize(rest.slice(0, n), grootte) > breedte) n--
+        const n = passendeTekens(rest, (s) => font.widthOfTextAtSize(s, grootte) <= breedte)
         regels.push(rest.slice(0, n)); rest = rest.slice(n)
       }
       huidig = rest
@@ -257,24 +258,28 @@ const plusDagen = (iso: string, dagen: number) => {
  * Laadt klant, shoot en content-items voor het shootdocument.
  *  - `shootId` opgegeven: die shoot (moet van deze klant zijn), anders de
  *    eerstvolgende shoot vanaf vandaag.
+ *    Een geannuleerde shoot telt daarbij niet.
+ *  - `voorKlant`: een concept dat hij nog niet kreeg, krijgt de klant nooit.
  *  - Met shootdatum: items vanaf die datum tot de volgende shoot (of +60 dagen).
  *  - Zonder shoot(datum): alle nog niet gepubliceerde items.
  * De aanroeper bepaalt `clientId` (admin: URL na requireStaff; portaal: altijd
  * de geresolveerde sessie) — hier wordt dat niet meer betwist.
  */
-export async function laadShootDocumentData(admin: Admin, clientId: string, shootId?: string | null): Promise<ShootDocumentData> {
+export async function laadShootDocumentData(admin: Admin, clientId: string, shootId?: string | null, voorKlant = false): Promise<ShootDocumentData> {
   const { data: klant } = await admin.from('clients').select('id, company_name').eq('id', clientId).maybeSingle()
   if (!klant) return { leeg: true, reden: 'geen_klant' }
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const gaatDoor = (q: any) => { const open = q.neq('status', 'geannuleerd'); return voorKlant ? open.or(KLANT_ZIET_SHOOT) : open }
   let shootRij: ShootRij | null = null
   if (shootId) {
-    const { data } = await admin.from('shoot_briefings').select('id, shoot_date, start_time, end_time, location, briefing')
+    const { data } = await admin.from('shoot_briefings').select('id, shoot_date, start_time, end_time, location, briefing, status, laatst_verstuurd_op')
       .eq('id', shootId).eq('client_id', clientId).maybeSingle()
-    if (!data) return { leeg: true, reden: 'geen_shoot' }
+    if (!data || (voorKlant && !klantZietShoot(data))) return { leeg: true, reden: 'geen_shoot' }
     shootRij = data as ShootRij
   } else {
-    const { data } = await admin.from('shoot_briefings').select('id, shoot_date, start_time, end_time, location, briefing')
-      .eq('client_id', clientId).gte('shoot_date', vandaagBrussel())
+    const { data } = await gaatDoor(admin.from('shoot_briefings').select('id, shoot_date, start_time, end_time, location, briefing')
+      .eq('client_id', clientId).gte('shoot_date', vandaagBrussel()))
       .order('shoot_date', { ascending: true }).limit(1).maybeSingle()
     shootRij = (data as ShootRij | null) ?? null
   }
@@ -283,8 +288,8 @@ export async function laadShootDocumentData(admin: Admin, clientId: string, shoo
     .select('id, title, script, media_notes, planned_date, content_type, platforms, platform, status')
     .eq('client_id', clientId)
   if (shootRij?.shoot_date) {
-    const { data: volgende } = await admin.from('shoot_briefings').select('shoot_date')
-      .eq('client_id', clientId).neq('id', shootRij.id).gt('shoot_date', shootRij.shoot_date)
+    const { data: volgende } = await gaatDoor(admin.from('shoot_briefings').select('shoot_date')
+      .eq('client_id', clientId).neq('id', shootRij.id).gt('shoot_date', shootRij.shoot_date))
       .order('shoot_date', { ascending: true }).limit(1).maybeSingle()
     q = q.gte('planned_date', shootRij.shoot_date)
     const volgendeDatum = (volgende as { shoot_date: string } | null)?.shoot_date ?? null

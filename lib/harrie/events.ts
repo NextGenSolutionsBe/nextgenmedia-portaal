@@ -10,6 +10,7 @@ import {
 } from '@/lib/harrie/model'
 import { normaliseerStage, stageRang } from '@/lib/sales/stages'
 import { redenUitTekst } from '@/lib/sales/redenen'
+import { ilikeExact, zelfdeTekst } from '@/lib/ilike'
 
 /**
  * Wat Harrie meldt, verwerken in onze pipeline.
@@ -72,8 +73,9 @@ async function zoekLead(p: HarrieProspect, pipelineId: string): Promise<string |
   // 1. Contactpersoon met dit e-mailadres.
   if (email) {
     const { data: contacten } = await admin.from('sales_contacts')
-      .select('id, company_id').ilike('email', email).limit(10)
-    for (const c of (contacten ?? []) as { id: string; company_id: string }[]) {
+      .select('id, company_id, email').ilike('email', ilikeExact(email)).limit(10)
+    for (const c of (contacten ?? []) as { id: string; company_id: string; email: string | null }[]) {
+      if (!zelfdeTekst(c.email, email)) continue
       const lead = await leadVanBedrijf(c.company_id)
       if (lead) return lead
     }
@@ -97,8 +99,9 @@ async function zoekLead(p: HarrieProspect, pipelineId: string): Promise<string |
   // 3. Algemeen adres van het bedrijf.
   if (email) {
     const { data: bedrijven } = await admin.from('sales_companies')
-      .select('id').ilike('email', email).limit(10)
-    for (const b of (bedrijven ?? []) as { id: string }[]) {
+      .select('id, email').ilike('email', ilikeExact(email)).limit(10)
+    for (const b of (bedrijven ?? []) as { id: string; email: string | null }[]) {
+      if (!zelfdeTekst(b.email, email)) continue
       const lead = await leadVanBedrijf(b.id)
       if (lead) return lead
     }
@@ -146,6 +149,10 @@ export async function verwerkGebeurtenis(body: {
   const type = body.type as HarrieType
   const p = (body.prospect ?? {}) as HarrieProspect
   const detail = tekst(body.detail, 2000)
+  // Vooraf lezen: een onleesbaar tijdstip gaf pas een fout nadat de lead al aangepast was, en
+  // dan bleef Harrie opnieuw proberen met telkens een extra regel op de tijdlijn.
+  const op = tekst(body.at, 40) ? new Date(String(body.at)) : new Date()
+  const gebeurdOp = (Number.isNaN(op.getTime()) ? new Date() : op).toISOString()
   const admin = createAdminSupabaseClient()
 
   // Al gezien? Dan is dit een herhaling uit Harrie's uitbox.
@@ -317,15 +324,20 @@ export async function verwerkGebeurtenis(body: {
     gevolg.nietMeerBenaderen ? 'op niet-benaderen gezet' : null,
   ].filter(Boolean).join(', ')
 
-  await admin.from('harrie_events').insert({
+  const { error: bewaarFout } = await admin.from('harrie_events').insert({
     idempotency_key: sleutel,
     type,
-    gebeurd_op: tekst(body.at, 40) ? new Date(String(body.at)).toISOString() : new Date().toISOString(),
+    gebeurd_op: gebeurdOp,
     prospect: p as unknown as Record<string, unknown>,
     detail,
     lead_id: leadId,
     resultaat,
   })
+  if (bewaarFout) {
+    return bewaarFout.code === '23505'
+      ? { ok: false, status: 409, fout: 'Deze gebeurtenis is al verwerkt.' }
+      : { ok: false, status: 500, fout: 'De gebeurtenis kon niet bewaard worden.' }
+  }
 
   return { ok: true, status: aangemaakt ? 201 : 200, leadId, resultaat }
 }

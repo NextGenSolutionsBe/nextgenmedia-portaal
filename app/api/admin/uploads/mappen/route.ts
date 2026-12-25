@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
+import { magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesMapNaam } from '@/lib/client-uploads'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
@@ -23,6 +24,7 @@ export async function POST(req: NextRequest) {
     const b = await req.json().catch(() => ({})) as { client_id?: unknown; naam?: unknown; beschrijving?: unknown }
     const clientId = typeof b.client_id === 'string' && UUID.test(b.client_id) ? b.client_id : null
     if (!clientId) return NextResponse.json({ error: 'Kies een klant.' }, { status: 400 })
+    if (!(await magKlantZien(user.id, clientId))) return NextResponse.json({ error: 'Die klant bestaat niet.' }, { status: 404 })
     const naam = leesMapNaam(b.naam)
     if ('fout' in naam) return NextResponse.json({ error: naam.fout }, { status: 400 })
     const admin = createAdminSupabaseClient()
@@ -52,7 +54,7 @@ export async function DELETE(req: NextRequest) {
     if (!UUID.test(id)) return NextResponse.json({ error: 'Map niet gevonden.' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const { data: m } = await admin.from('client_upload_folders').select('id, naam, client_id').eq('id', id).maybeSingle()
-    if (!m) return NextResponse.json({ error: 'Map niet gevonden.' }, { status: 404 })
+    if (!m || !(await magKlantZien(user.id, (m as { client_id: string }).client_id))) return NextResponse.json({ error: 'Map niet gevonden.' }, { status: 404 })
     const { error } = await admin.from('client_upload_folders').delete().eq('id', id)
     if (error) throw new Error(error.message)
     const meta = requestMeta(req)

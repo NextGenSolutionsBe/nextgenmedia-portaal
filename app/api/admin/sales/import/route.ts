@@ -1,6 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireStaff } from '@/lib/supabase/server'
+import { oudeVerkoopFout } from '@/lib/sales/afscherming-server'
 import { createLead, getOrCreateSalesOrg } from '@/lib/sales/service'
 import { laadKlantIndex } from '@/lib/sales/klanten'
 import { listPipelines, defaultPipelineId } from '@/lib/sales/pipelines'
@@ -27,7 +28,10 @@ const MAX_ROWS = 2000
  */
 export async function POST(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const dicht = await oudeVerkoopFout(actor.id)
+    if (dicht) return dicht
 
     const fd = await req.formData()
     const file = fd.get('file') as File | null
@@ -146,7 +150,10 @@ async function askAi(headers: string[], sample: string[][]): Promise<Record<stri
  */
 export async function PUT(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const dicht = await oudeVerkoopFout(actor.id)
+    if (dicht) return dicht
     const b = await req.json()
     const salesClientId = (await getOrCreateSalesOrg()).id
     const pipelines = await listPipelines()

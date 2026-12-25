@@ -69,7 +69,8 @@ export async function publishApprovedBlog(blog: BlogRow, account: AccountFramer,
       const { data: live } = await admin.from('blogs').select('id, gepubliceerd_op').eq('account_id', blog.account_id).eq('status', 'gepubliceerd').order('gepubliceerd_op', { ascending: true })
       const over = (live ?? []).slice(0, Math.max(0, (live ?? []).length - max))
       if (over.length > 0) {
-        await admin.from('blogs').update({ status: 'goedgekeurd', sync_status: 'pending', foutmelding: 'Op draft gezet — maximum live blogs bereikt.' }).in('id', over.map((o: { id: string }) => o.id))
+        // Niet meer ingepland: anders zet de volgende ronde ze meteen weer live.
+        await admin.from('blogs').update({ status: 'goedgekeurd', sync_status: 'pending', publish_mode: 'now', publish_at: null, foutmelding: 'Boven het maximum live blogs: telt hier niet meer als live, maar staat nog op de website.' }).in('id', over.map((o: { id: string }) => o.id))
         maxLiveTrimmed = over.length
       }
     }

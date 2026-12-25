@@ -13,7 +13,7 @@ export async function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|pdf|ico|webmanifest|txt|xml|mjs)$).*)',
-    // Onder de routes van de app (api, admin, portal, kantoor, partner, team en de
+    // Onder de routes van de app (api, admin, portal, kantoor, partner, team, remote en de
     // publieke links) staan geen statische bestanden: daar loopt de middleware ALTIJD,
     // ook als een adres op .pdf of .png eindigt (bv. /api/admin/x/abc.pdf als id).
     // Anders kwam zo'n verzoek zonder middleware binnen, en dan haalt niemand de
@@ -35,5 +35,6 @@ export const config = {
     '/f/:path*',
     '/boeken/:path*',
     '/afspraak/:path*',
+    '/remote/:path*',
   ],
 }

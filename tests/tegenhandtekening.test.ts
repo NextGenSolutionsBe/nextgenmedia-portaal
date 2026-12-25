@@ -1,6 +1,7 @@
 // Tegenhandtekening: zone, voorwaarden, handtekening, taak.
 // Uitvoeren: npx tsx tests/tegenhandtekening.test.ts
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   standaardOnsZone, onsZoneVan, controleerZone, moetTegentekenen, redenNietTegentekenen, bedrijfVoorMerk,
   controleerNaam, leesHandtekening, annotatie, tegentekenTaak, handtekeningStand, zoneKolommen, datumRegel, volgendeInLijst,
@@ -50,7 +51,8 @@ test('Naam, bedrijf en handtekening', () => {
   assert.equal(bedrijfVoorMerk(null), 'NextGenMedia')
   assert.equal(leesHandtekening('data:image/jpeg;base64,AAAA').ok, false)
   assert.equal(leesHandtekening('data:image/png;base64,AAAA').ok, false, 'te klein = niets getekend')
-  assert.equal(leesHandtekening(`data:image/png;base64,${'A'.repeat(800)}`).ok, true)
+  // Een echte PNG gaat door; enkel tekens die op base64 lijken niet meer (tests/png-veilig.test.ts).
+  assert.equal(leesHandtekening(`data:image/png;base64,${readFileSync('public/merk/ngm/logo-pdf.png').toString('base64')}`).ok, true)
   assert.equal(leesHandtekening(`data:image/png;base64,${'A'.repeat(2_100_000)}`).ok, false)
   assert.equal(leesHandtekening('data:image/png;base64,<script>').ok, false)
 })

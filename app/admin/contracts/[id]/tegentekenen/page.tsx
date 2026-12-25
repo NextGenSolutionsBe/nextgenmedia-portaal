@@ -1,7 +1,8 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ChevronLeft, CheckCircle2 } from 'lucide-react'
-import { createAdminSupabaseClient, requireAdmin, trySignedUrl } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, getSessionUser, requireAdmin, trySignedUrl } from '@/lib/supabase/server'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { leesProfiel } from '@/lib/account-server'
 import { KLANT_TEKENDE_IN_APP, isEnkelOns, namensVoor, onsZoneVan, redenNietTegentekenen, volgendeInLijst, wachtOpOnsEnkel } from '@/lib/contracten/tegenhandtekening'
 import { formatDate } from '@/lib/utils'
@@ -29,7 +30,7 @@ export default async function TegentekenenPagina({ params, searchParams }: { par
     admin.from('contracts').select('id, status, pdf_path, signed_pdf_path, tegengetekend_op, enkel_ons')
       .eq('enkel_ons', true).is('tegengetekend_op', null).order('created_at', { ascending: false }).limit(200),
   ])
-  if (!c) notFound()
+  if (!c || !(await magRijZien((await getSessionUser())?.id, 'contracts', params.id))) notFound()
   const viaLink = ((openRijen ?? []) as { id: string }[]).map((r) => r.id)
   const enkel = (enkelRijen.error ? [] : (enkelRijen.data ?? []) as { id: string; status: string | null; pdf_path: string | null; signed_pdf_path: string | null; tegengetekend_op: string | null; enkel_ons: boolean | null }[])
     .filter((r) => wachtOpOnsEnkel(r) && !viaLink.includes(r.id)).map((r) => r.id)

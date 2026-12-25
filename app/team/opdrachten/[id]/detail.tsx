@@ -127,7 +127,7 @@ export function MijnOpdracht({ id }: { id: string }) {
       {(d.taken.length > 0 || magWerken) && (
         <section className="card-base space-y-3">
           <h2 className="font-semibold">Taken</h2>
-          <TakenBord woId={id} api={API} taken={d.taken} fases={d.fases} mensen={mensen} team={false} ikId={ik.personeel_id} nakijken={d.nakijken} magWerken={magWerken} onVeranderd={laad} />
+          <TakenBord woId={id} api={API} taken={d.taken} fases={d.fases} mensen={mensen} team={false} ikId={ik.personeel_id} nakijken={d.nakijken} magWerken={magWerken} magWijzigen={geaccepteerd && wo.status !== 'afgerond'} onVeranderd={laad} />
         </section>
       )}
 
@@ -139,7 +139,7 @@ export function MijnOpdracht({ id }: { id: string }) {
       {geaccepteerd && (
         <section className="card-base space-y-3">
           <h2 className="font-semibold">Mijn uren</h2>
-          <Uren woId={id} api={API} uren={d.uren} taken={d.taken} mensen={mensen} team={false} ikId={ik.personeel_id} magNoteren={magWerken} geschat={wo.geschatte_uren} onVeranderd={laad} />
+          <Uren woId={id} api={API} uren={d.uren} taken={d.taken} mensen={mensen} team={false} ikId={ik.personeel_id} magNoteren={magWerken} magWeghalen={wo.status !== 'afgerond'} geschat={wo.geschatte_uren} onVeranderd={laad} />
         </section>
       )}
 

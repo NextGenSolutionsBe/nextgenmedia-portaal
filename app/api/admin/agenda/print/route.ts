@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { vandaag, plusDagen, zoneNaarIso, plaatsVan, isUuid, type Item } from '@/lib/agenda/model'
-import { kijkerVan, laadZicht, metToegewezen, meetingsInBereik, itemsInBereik, alleRijen, ITEM_VELDEN, type RuwItem } from '@/lib/agenda/server'
+import { kijkerVan, laadZicht, metToegewezen, meetingsInBereik, meetingsVoorKijker, itemsInBereik, alleRijen, ITEM_VELDEN, type RuwItem } from '@/lib/agenda/server'
 import { maakTakenlijstPdf, type PdfRegel } from '@/lib/agenda/pdf'
 
 export const dynamic = 'force-dynamic'
@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
     ? await meetingsInBereik(admin, van, tot, new Map([...personen.values()].filter((p) => p.email).map((p) => [p.email!.toLowerCase(), p.id])))
     : { items: [] as Item[], clickupIds: new Set<string>() }
   const metDeadline = [...ruw, ...dl.filter((r) => !ruw.some((x) => x.id === r.id))]
-  const vandaagItems = [...await metToegewezen(admin, metDeadline.filter((r) => !r.clickup_id || !mt.clickupIds.has(r.clickup_id)), z), ...mt.items]
+  const vandaagItems = [...await metToegewezen(admin, metDeadline.filter((r) => !r.clickup_id || !mt.clickupIds.has(r.clickup_id)), z), ...meetingsVoorKijker(k, mt.items)]
   const teLaatItems = await metToegewezen(admin, laat, z)
   const voorWie = (i: Item) => !wie.length || i.toegewezen.some((p) => wie.includes(p))
 

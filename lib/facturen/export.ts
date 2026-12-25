@@ -1,0 +1,33 @@
+// Maanden van een terugkerende reeks in de export naar het facturatieprogramma.
+// Pure regels, getest in tests/facturen-verzenden.test.ts.
+
+import { DEFAULT_VAT, billingDateFor } from '@/lib/invoices'
+import { maandenTussen, verschuifMaanden } from '@/lib/facturatie/maanden'
+
+export type ExportMaand = { recurring_id: string; month: string; billing_date: string | null; amount_excl: number | string | null; vat_pct: number | string | null; extern_factuurnummer: string | null; verwijderd_op?: string | null; cancelled_at?: string | null }
+export type ExportReeks = { id: string; client_id: string | null; description: string | null; service_slug: string | null; dienst: string | null; bedrijf: string | null; klant_referentie: string | null; start_month: string | null; invoice_day: string | null; amount_excl: number | string | null; vat_pct: number | string | null; created_by?: string | null }
+export type ExportMaandRegel = { reeks: ExportReeks; datum: string; omschrijving: string; nummer: string; excl: number; pct: number }
+
+const getal = (v: number | string | null | undefined): number | null => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
+
+/**
+ * Een gefactureerde maand zonder eigen factuur is ook een factuur: haar eigen bedrag en
+ * datum als die er zijn, anders die van de reeks. Een maandnaam in de titel schuift mee.
+ */
+export function exportMaanden(maanden: ExportMaand[], reeksen: ExportReeks[], van: string, tot: string): ExportMaandRegel[] {
+  const per = new Map(reeksen.map((r) => [r.id, r]))
+  const uit: ExportMaandRegel[] = []
+  for (const m of maanden) {
+    const reeks = per.get(m.recurring_id)
+    if (!reeks || m.verwijderd_op || m.cancelled_at) continue
+    const maand = m.month.slice(0, 7)
+    const datum = String(m.billing_date ?? billingDateFor(maand, reeks.invoice_day)).slice(0, 10)
+    if (datum < van || datum > tot) continue
+    uit.push({
+      reeks, datum, nummer: m.extern_factuurnummer ?? '',
+      omschrijving: verschuifMaanden(reeks.description ?? '', maandenTussen(String(reeks.start_month ?? maand).slice(0, 7), maand)),
+      excl: getal(m.amount_excl) ?? getal(reeks.amount_excl) ?? 0, pct: getal(m.vat_pct) ?? getal(reeks.vat_pct) ?? DEFAULT_VAT,
+    })
+  }
+  return uit.sort((a, b) => a.datum.localeCompare(b.datum))
+}

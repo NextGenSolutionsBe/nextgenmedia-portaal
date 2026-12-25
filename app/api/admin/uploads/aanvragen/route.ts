@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
+import { magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { BUCKET, MAX_BYTES, SOORTEN_TEKST, bouwPad, leesbareGrootte, mimeToegestaan, typeVanBestand } from '@/lib/client-uploads'
 
 export const dynamic = 'force-dynamic'
@@ -18,7 +19,8 @@ export const dynamic = 'force-dynamic'
  */
 export async function POST(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const ik = await requireStaff()
+    if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
 
     const b = await req.json().catch(() => ({}))
     const clientId = String(b.client_id ?? '').trim()
@@ -28,6 +30,7 @@ export async function POST(req: NextRequest) {
     if (!/^[0-9a-f-]{36}$/i.test(clientId)) {
       return NextResponse.json({ error: 'Geen klant opgegeven.' }, { status: 400 })
     }
+    if (!(await magKlantZien(ik.id, clientId))) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
     if (!mimeToegestaan(mime)) {
       return NextResponse.json(
         { error: `Dit bestandstype kunnen we niet aannemen. Toegestaan: ${SOORTEN_TEKST}.` },

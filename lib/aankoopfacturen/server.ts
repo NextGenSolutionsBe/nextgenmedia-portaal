@@ -8,7 +8,8 @@ import { AiFout, leesAankoopFactuur } from './ai'
 import { maakMailPdf } from './mail-pdf'
 import { gmailKop, gmailRuw, gmailToken, gmailZoek, type GmailKop } from './gmail'
 import { isKostSoort, leesRegimes, type BtwRegime, type Regimes } from './beroepskosten'
-import { sendEmail } from '@/lib/email'
+import { sendEmail, type SendResult } from '@/lib/email'
+import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import {
   EERSTE_KEER_DAGEN, FACTUUR_MAILBOXEN, MAILTEKST_INDEX, beslisMailtekst, mailtekstNaam, mailtekstVoorPdf, tekstKandidaat, MAX_MAIL_BYTES, MAX_PDF_BYTES, MAX_PDFS_PER_MAIL, bepaalEntiteit, beslisPdf, clearfactsAdres, clearfactsMail, clearfactsStand,
   factuurSleutel, heeftPdf, downloadNaam, isEigenVerkoopfactuur, isFactuurMailbox, isGevoeligeMailbox, isPdfDeel, leesClearfacts, leesMappen, lijktPdf, magGevoeligOpenen, mailTelt, mapNaam, pdfNamen,
@@ -245,15 +246,17 @@ async function verwerkMailtekst(admin: Admin, h: Herkomst, p: ParsedMail, vandaa
   const tekst = mailtekstVoorPdf(p.text ?? '')
   if (tekst.replace(/\s/g, '').length < 20) { await noteerOvergeslagen(admin, h, naam, null, 'Mail zonder pdf en zonder leesbare tekst'); return uit }
   uit.pdfs++
+  // Vorige rondes liepen vast op deze mail: ook geen pdf meer van maken.
+  if (poging.zonderAi) { await noteerOvergeslagen(admin, h, naam, null, 'Mailtekst te zwaar om vanzelf te lezen'); return uit }
   const pdf = await maakMailPdf({
     onderwerp: h.onderwerp, van: h.van, vanNaam: h.vanNaam, aan: [...adressenVan(p.to), ...adressenVan(p.cc)], datum: h.ontvangen, tekst,
   })
   const sha = createHash('sha256').update(pdf).digest('hex')
-  const lezing = poging.zonderAi ? null : await leesBinnenRonde(pdf, { onderwerp: h.onderwerp, van: h.van, bestandsnaam: naam, vandaag, uitMail: true }, poging.ronde)
+  const lezing = await leesBinnenRonde(pdf, { onderwerp: h.onderwerp, van: h.van, bestandsnaam: naam, vandaag, uitMail: true }, poging.ronde)
   const b = beslisMailtekst(lezing)
   // Gevoelige mailbox: enkel een zekere factuur, nooit een twijfelgeval in de app.
   if (b.soort === 'twijfel' && h.gevoelig) return uit
-  if (b.soort === 'overslaan') { await noteerOvergeslagen(admin, h, naam, null, poging.zonderAi ? 'Mailtekst te zwaar om vanzelf te lezen' : b.reden); return uit }
+  if (b.soort === 'overslaan') { await noteerOvergeslagen(admin, h, naam, null, b.reden); return uit }
   if (await alBekend(admin, sha, lezing)) return uit
   const twijfel = b.soort === 'twijfel'
   if (await bewaar(admin, h, MAILTEKST_INDEX, naam, pdf, sha, lezing, 'te_verwerken', twijfel ? b.reden : null, { twijfel })) uit.nieuw++
@@ -615,8 +618,10 @@ async function ruimOpgeladenOp(admin: Admin): Promise<void> {
   const oud = ((lijst ?? []) as { name: string; created_at?: string }[]).filter((f) => f.created_at && Date.now() - Date.parse(f.created_at) > 86_400_000)
   if (!oud.length) return
   const paden = oud.map((f) => `${OPGELADEN}/${f.name}`)
-  const { data: rijen } = await admin.from('aankoop_facturen').select('pad').in('pad', paden)
-  const inGebruik = new Set(((rijen ?? []) as { pad: string }[]).map((r) => r.pad))
+  const { data: rijen, error } = await admin.from('aankoop_facturen').select('pad').in('pad', paden)
+  // Weten we niet welke pdf's bij een factuur horen, dan blijft alles staan tot een volgende ronde.
+  if (error || !rijen) return
+  const inGebruik = new Set((rijen as { pad: string }[]).map((r) => r.pad))
   const weg = paden.filter((p) => !inGebruik.has(p))
   if (weg.length) await admin.storage.from(BUCKET).remove(weg).then(() => null, () => null)
 }
@@ -660,7 +665,7 @@ export async function haalFacturenOp(admin: Admin, msBudget = RONDE_PLANNER_MS):
     // Eén regel per ronde in de logboeken van Vercel: hoe lang, en per mailbox wat er gebeurde (geen inhoud van mails).
     console.log('[aankoopfacturen] ronde', JSON.stringify({
       ms: Date.now() - t.start,
-      rondes: uit.map((r) => ({ mailbox: r.mailbox, ms: r.ms ?? null, gelezen: r.gelezen, pdfs: r.pdfs, nieuw: r.nieuw, klaar: r.klaar, tijdOp: !!r.tijdOp, teZwaar: r.teZwaar ?? 0, fout: !!r.fout, overgeslagen: !!r.overgeslagen })),
+      rondes: uit.map((r) => ({ mailbox: r.mailbox, ms: r.ms ?? null, gelezen: r.gelezen, pdfs: r.pdfs, nieuw: r.nieuw, klaar: r.klaar, tijdOp: !!r.tijdOp, teZwaar: r.teZwaar ?? 0, fout: !!r.fout, reden: r.fout?.slice(0, 120), overgeslagen: !!r.overgeslagen })),
     }))
     return uit
   } finally {
@@ -722,8 +727,8 @@ export async function laadRegimes(admin: Admin): Promise<Regimes> {
 }
 
 export async function zetRegime(admin: Admin, entiteit: Entiteit, regime: BtwRegime, door: string | null): Promise<Regimes> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', INSTELLINGEN).maybeSingle()
-  const waarde = (data?.value && typeof data.value === 'object' ? data.value : {}) as Record<string, unknown>
+  const ruw = await leesOmTeWijzigen(admin, INSTELLINGEN)
+  const waarde = (ruw && typeof ruw === 'object' ? ruw : {}) as Record<string, unknown>
   const regimes = { ...leesRegimes(waarde.regimes), [entiteit]: regime }
   const { error } = await admin.from('app_settings').upsert({ key: INSTELLINGEN, value: { ...waarde, regimes }, updated_at: nu(), updated_by_email: door }, { onConflict: 'key' })
   if (error) throw new Error(error.message)
@@ -918,15 +923,15 @@ export async function laadClearfacts(admin: Admin): Promise<ClearfactsInstelling
 
 /** Adres, aan/uit en "Belgische leveranciers ook" per bedrijf. Aanzetten = vanaf nu (oudere facturen niet). */
 export async function zetClearfacts(admin: Admin, entiteit: Entiteit, p: { adres?: string | null; aan?: boolean; belgisch?: boolean }, door: string | null): Promise<ClearfactsInstellingen> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', INSTELLINGEN).maybeSingle()
-  const waarde = (data?.value && typeof data.value === 'object' ? data.value : {}) as Record<string, unknown>
+  const ruw = await leesOmTeWijzigen(admin, INSTELLINGEN)
+  const waarde = (ruw && typeof ruw === 'object' ? ruw : {}) as Record<string, unknown>
   const huidig = leesClearfacts(waarde.clearfacts)
   const oud = huidig[entiteit]
   let adres = oud.adres
   if (p.adres !== undefined) {
-    const ruw = String(p.adres ?? '').trim()
-    adres = ruw ? clearfactsAdres(ruw) : null
-    if (ruw && !adres) throw new AankoopFout('Dat is geen adres van Clearfacts. Het eindigt op clearfacts.be, bv. aankoop-1044961303@kantoor.clearfacts.be.')
+    const tekst = String(p.adres ?? '').trim()
+    adres = tekst ? clearfactsAdres(tekst) : null
+    if (tekst && !adres) throw new AankoopFout('Dat is geen adres van Clearfacts. Het eindigt op clearfacts.be, bv. aankoop-1044961303@kantoor.clearfacts.be.')
   }
   const aan = !!adres && (p.aan ?? oud.aan)
   const vanaf = aan ? (oud.aan && oud.vanaf ? oud.vanaf : nu()) : null
@@ -961,17 +966,19 @@ export async function stuurNaarClearfacts(admin: Admin, id: string, o: { door: s
     .select('id')
   if (!claim || !claim.length) return { ok: false, fout: 'Deze factuur wordt al doorgestuurd.' }
 
-  const { data: link } = await admin.storage.from(BUCKET).createSignedUrl(f.pad, 3600)
-  let res: { ok: boolean; id?: string; error?: string }
+  // De pdf zelf meesturen, geen tijdelijke link: die is elke keer anders, en dan herkent Resend een tweede poging niet als dezelfde mail.
+  const { data: pdf } = await admin.storage.from(BUCKET).download(f.pad)
+  let res: SendResult
   const { onderwerp, tekst } = clearfactsMail(f)
-  if (!link?.signedUrl) res = { ok: false, error: 'De pdf staat niet in de opslag.' }
+  if (!pdf) res = { ok: false, error: 'De pdf staat niet in de opslag.' }
   else {
     res = await sendEmail({
       to: adres, subject: onderwerp, text: tekst,
-      attachments: [{ filename: downloadNaam(f), path: link.signedUrl }],
+      attachments: [{ filename: downloadNaam(f), content: Buffer.from(await pdf.arrayBuffer()).toString('base64'), contentType: 'application/pdf' }],
       idempotencyKey: `aankoopfactuur-clearfacts-${id}`,
     })
   }
+  if (res.onzeker) res = { ...res, error: `Niet zeker of de mail vertrok (${(res.error ?? 'geen antwoord').slice(0, 100)}). Kijk eerst in Clearfacts of de factuur er al staat.` }
   const klaar = nu()
   const patch: Record<string, unknown> = res.ok
     ? {

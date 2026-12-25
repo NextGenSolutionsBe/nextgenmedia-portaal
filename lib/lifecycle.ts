@@ -86,3 +86,8 @@ export function warnBucket(daysLeft: number | null): number | null {
   for (const t of WARN_THRESHOLDS) if (daysLeft <= t) return t
   return null
 }
+
+/** Duur van een dienstcontract: uit de oude config als die er staat, anders de kolom duration_months. */
+export function contractDuur(sc: { config?: Record<string, unknown> | null; duration_months?: number | null } | null | undefined): number | null {
+  return Number(sc?.config?.contract_months) || Number(sc?.duration_months) || null
+}

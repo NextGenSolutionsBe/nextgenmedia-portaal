@@ -1,8 +1,9 @@
 // Content-Security-Policy — bewust eerst in REPORT-ONLY.
 // Deze variant blokkeert NIETS; de browser meldt alleen in de console wat er
 // geweigerd zou worden. Zo zie je overtredingen zonder risico op een stukke
-// pagina. Loopt het een tijdje schoon, hernoem dan de header naar
-// 'Content-Security-Policy' (zonder -Report-Only) om hem echt af te dwingen.
+// pagina. Niet zomaar hernoemen naar 'Content-Security-Policy': object-src en
+// form-action raken pdf-voorbeelden en de toestemming van de MCP-connector.
+// Wat zeker niets breekt, staat al afgedwongen in cspVast.
 //
 // Toegestane bronnen zijn afgeleid uit de code:
 //  · *.supabase.co        → database, auth en opgeslagen bestanden
@@ -22,16 +23,20 @@ const cspReportOnly = [
   // Supabase: een pdf uit een oplevering bekijken (kortlevende ondertekende link).
   "frame-src 'self' https://*.supabase.co https://www.youtube-nocookie.com https://www.youtube.com https://www.instagram.com https://www.facebook.com https://www.linkedin.com",
   "font-src 'self' data:",
-  "connect-src 'self' https://*.supabase.co https://cdnjs.cloudflare.com",
-  "frame-ancestors 'none'",
+  "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://cdnjs.cloudflare.com",
+  "frame-ancestors 'self'",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
 ].join('; ')
 
+// Afgedwongen: niemand anders kan de app in een kader zetten of het basisadres van een pagina verleggen.
+const cspVast = "frame-ancestors 'self'; base-uri 'self'"
+
 // Security response headers. Additive and conservative: these harden the app
 // without changing any application behaviour.
 const securityHeaders = [
+  { key: 'Content-Security-Policy', value: cspVast },
   { key: 'Content-Security-Policy-Report-Only', value: cspReportOnly },
   // Stop the site being framed (clickjacking protection).
   { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
@@ -92,19 +97,19 @@ const nextConfig = {
       '@radix-ui/react-tooltip',
     ],
   },
-  images: {
-    remotePatterns: [
-      {
-        protocol: 'https',
-        hostname: '*.supabase.co',
-      },
-    ],
-  },
+  // Elke <Image> in de app staat al op unoptimized. De publieke omzetter (/_next/image) is dus nergens
+  // voor nodig en gaat dicht: hij haalde anders op vraag van eender wie afbeeldingen van buiten op.
+  images: { unoptimized: true },
   async headers() {
     return [
       {
         source: '/:path*',
         headers: securityHeaders,
+      },
+      {
+        // Pagina's en pdf's achter een persoonlijke link horen nooit in een zoekmachine.
+        source: '/:soort(sign|document|offerte|factuur|rapport|shoot|welkom|f|afspraak)/:pad*',
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
       },
     ]
   },

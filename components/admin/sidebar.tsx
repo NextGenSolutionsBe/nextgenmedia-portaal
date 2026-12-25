@@ -271,7 +271,7 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
   /** Eigen profielfoto (Mijn account); null = initiaal. */
   fotoVersie?: string | null
   /** Centrale instellingen (globale zichtbaarheid + toegang per rol). Zonder = alles zoals vroeger. */
-  instellingen?: AlleInstellingen
+  instellingen?: Pick<AlleInstellingen, 'modules' | 'rechten'>
   rol?: Rol
   /** Tabbladen die deze gebruiker enkel voor zichzelf verborg. */
   verborgenPersoonlijk?: string[]

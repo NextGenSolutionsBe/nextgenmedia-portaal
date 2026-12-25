@@ -4,6 +4,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
 import { BUCKET, offertePad } from '@/lib/aanvragen/bestanden'
+import { magAanvraag, nietGevonden } from '../../_toegang'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,8 +17,10 @@ const MAX_OFFERTE = 20 * 1024 * 1024
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await magIk('aanvragen', 'aanpassen'))) return NextResponse.json({ error: 'Je mag aanvragen niet aanpassen.' }, { status: 403 })
+    const persoon = await magIk('aanvragen', 'aanpassen')
+    if (!persoon) return NextResponse.json({ error: 'Je mag aanvragen niet aanpassen.' }, { status: 403 })
     const { id } = await params
+    if (!(await magAanvraag(persoon.userId, id))) return nietGevonden()
     const admin = createAdminSupabaseClient()
     const { data: a } = await admin.from('klant_aanvragen').select('id').eq('id', id).maybeSingle()
     if (!a) return NextResponse.json({ error: 'Aanvraag niet gevonden.' }, { status: 404 })

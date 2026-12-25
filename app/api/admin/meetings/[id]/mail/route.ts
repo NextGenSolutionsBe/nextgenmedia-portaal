@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { plannerRechten, magMeeting } from '@/lib/meetings/rechten'
+import { magMeetingZien } from '@/lib/bedrijven/afscherming-server'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesMeeting } from '@/lib/meetings/server'
@@ -39,7 +40,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
     if (!UUID.test(params.id)) return NextResponse.json({ error: 'Meeting niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const m = await leesMeeting(admin, params.id)
-    if (!m || !magMeeting(r, m, 'bekijken')) return NextResponse.json({ error: 'Meeting niet gevonden' }, { status: 404 })
+    if (!m || !magMeeting(r, m, 'bekijken') || !(await magMeetingZien({ id: user.id, email: r.persoon?.email }, m))) return NextResponse.json({ error: 'Meeting niet gevonden' }, { status: 404 })
     const [afzender, verstuurd] = await Promise.all([controleerAfzender(), eerdere(admin, m.id)])
     return NextResponse.json({ voorstel: meetingMailVoorstel(m), afzender, verstuurd, merk: mailMerkVan(m.bedrijf) })
   } catch (err) {
@@ -55,7 +56,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (!UUID.test(params.id) || !r.persoon) return NextResponse.json({ error: 'Meeting niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const m = await leesMeeting(admin, params.id)
-    if (!m || !magMeeting(r, m, 'bekijken')) return NextResponse.json({ error: 'Meeting niet gevonden' }, { status: 404 })
+    if (!m || !magMeeting(r, m, 'bekijken') || !(await magMeetingZien({ id: user.id, email: r.persoon?.email }, m))) return NextResponse.json({ error: 'Meeting niet gevonden' }, { status: 404 })
     if (!magMeeting(r, m, 'aanpassen')) return NextResponse.json({ error: 'Je mag voor deze meeting geen mail versturen.' }, { status: 403 })
 
     const b = await req.json().catch(() => ({})) as MeetingMailInvoer

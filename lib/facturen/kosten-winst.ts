@@ -24,6 +24,8 @@ export const KOSTEN_STATUS_LABEL: Record<KostenStatus, string> = {
 export type Lijn = {
   id: string; volgnr: number; omschrijving: string; aantal: number; prijs_excl: number; btw_pct: number
   classificatie: Classificatie; opmerking: string | null
+  /** Regelkorting in procent en daarna in euro, zoals op de factuur. */
+  korting_pct?: number; korting_eur?: number
 }
 export type Kost = {
   id: string; line_id: string | null; omschrijving: string; categorie: string | null; leverancier: string | null
@@ -31,6 +33,8 @@ export type Kost = {
   kostprijs_excl: number | null
   datum: string | null; bewijs_url: string | null; opmerking: string | null
   status: 'actief' | 'geannuleerd'
+  /** De samengevoegde factuur waar deze kost vandaan komt (leeg = van deze factuur zelf). */
+  van_factuur?: string | null
 }
 
 export type FactuurInvoer = {
@@ -46,7 +50,7 @@ export type FactuurInvoer = {
 }
 
 export type LijnBerekend = Lijn & {
-  /** aantal × prijs excl. btw. */
+  /** aantal × prijs excl. btw, min de korting. */
   verkoop: number
   /** Som van de gekoppelde kosten met bekende kostprijs. */
   kosten: number
@@ -144,6 +148,13 @@ export function stelClassificatieVoor(omschrijving: string | null | undefined): 
 
 // ── De berekening ────────────────────────────────────────────────────────────
 
+/** Verkoop van een lijn na korting. Een korting maakt een lijn nooit negatief. */
+function verkoopVan(l: Pick<Lijn, 'aantal' | 'prijs_excl' | 'korting_pct' | 'korting_eur'>): number {
+  const bruto = n(l.aantal) * n(l.prijs_excl)
+  const pct = Math.min(100, Math.max(0, n(l.korting_pct))), eur = Math.max(0, n(l.korting_eur))
+  return bruto > 0 && (pct > 0 || eur > 0) ? Math.max(0, rond2(bruto * (1 - pct / 100) - eur)) : bruto
+}
+
 export function berekenKostenWinst(f: FactuurInvoer): FactuurKostenWinst {
   const geannuleerd = f.factuurstatus === 'geannuleerd'
   const omzetExcl = n(f.omzet_excl)
@@ -157,7 +168,7 @@ export function berekenKostenWinst(f: FactuurInvoer): FactuurKostenWinst {
     const eigen = actief.filter((k) => k.line_id === l.id)
     const bekend = eigen.filter((k) => k.kostprijs_excl !== null)
     const kosten = bekend.reduce((s, k) => s + n(k.kostprijs_excl), 0)
-    const verkoop = n(l.aantal) * n(l.prijs_excl)
+    const verkoop = verkoopVan(l)
     // Een kostenlijn zonder enige kost: de kostprijs ontbreekt nog.
     const kostenOnbekend = eigen.length !== bekend.length || (l.classificatie !== 'dienst' && eigen.length === 0)
     return { ...l, verkoop, kosten, kostenOnbekend, winst: verkoop - kosten }
@@ -213,13 +224,13 @@ export function berekenKostenWinst(f: FactuurInvoer): FactuurKostenWinst {
   }
 }
 
-/** Twee actieve kosten met dezelfde omschrijving én hetzelfde bedrag op één factuur. */
+/** Twee actieve kosten met dezelfde omschrijving én hetzelfde bedrag op één factuur. Dezelfde kost van twee samengevoegde facturen is geen dubbel. */
 export function mogelijkeDubbels(kosten: Kost[]): string[] {
   const gezien = new Map<string, number>()
   const uit: string[] = []
   for (const k of kosten) {
     if (k.status !== 'actief' || k.kostprijs_excl === null) continue
-    const sleutel = `${normaliseer(k.omschrijving).trim()}|${rond2(n(k.kostprijs_excl))}`
+    const sleutel = `${k.van_factuur ?? ''}|${normaliseer(k.omschrijving).trim()}|${rond2(n(k.kostprijs_excl))}`
     const aantal = (gezien.get(sleutel) ?? 0) + 1
     gezien.set(sleutel, aantal)
     if (aantal === 2) uit.push(`"${k.omschrijving}" (${rond2(n(k.kostprijs_excl))})`)

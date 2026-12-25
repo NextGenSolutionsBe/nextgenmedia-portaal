@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { haalBeideDocumenten, combineerPdfs } from '@/lib/contract-archief'
 import { contentDisposition, documentBestandsnaam } from '@/lib/contract-archief-model'
 import { logContractEvent } from '@/lib/contract-audit'
@@ -21,6 +22,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    if (!(await magRijZien(actor.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const formaat = req.nextUrl.searchParams.get('formaat') === 'pdf' ? 'pdf' : 'zip'
 

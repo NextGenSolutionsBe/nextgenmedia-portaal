@@ -1,6 +1,8 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
+import { canonicalStatus } from '@/lib/contract-status'
 import type { ContractField } from '@/lib/contract-field'
 import { saneerVelden } from '@/lib/contracten/ons-velden'
 import { logContractEvent } from '@/lib/contract-audit'
@@ -18,6 +20,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!user) return NextResponse.json({ error: 'Niet ingelogd' }, { status: 401 })
     const { data: roleData } = await supabase.from('user_roles').select('role').eq('user_id', user.id).maybeSingle()
     if (roleData?.role !== 'admin' && !(await isActiveStaff(user.id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    if (!(await magRijZien(user.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     const b = await req.json()
     if (!Array.isArray(b.detected_fields)) return NextResponse.json({ error: 'detected_fields vereist' }, { status: 400 })
@@ -26,6 +29,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const fields: ContractField[] = saneerVelden(b.detected_fields)
 
     const admin = createAdminSupabaseClient()
+    const { data: contract } = await admin.from('contracts').select('status').eq('id', id).maybeSingle()
+    if (canonicalStatus(contract?.status) === 'getekend') return NextResponse.json({ error: 'Dit contract is al getekend. De velden en handtekeningzones kunnen niet meer veranderen.' }, { status: 409 })
     const { error } = await admin.from('contracts').update({ detected_fields: fields }).eq('id', id)
     if (error) throw new Error(error.message)
     await logContractEvent(admin, id, 'fields_edited', { actor: user.email ?? user.id, meta: { fields: fields.length } })

@@ -21,7 +21,7 @@ export const RECHT_BEWIJS = 'purchase_certificate_download'
 export type AankoopActor = { id: string; email: string; isAdmin: boolean; isFounder: boolean; permissions: string[] }
 
 export type AankoopRij = {
-  id: string; status: string; requester_email: string | null; cost_entry_id: string | null; deleted_at?: string | null
+  id: string; status: string; requester_email: string | null; requester_user_id?: string | null; cost_entry_id: string | null; deleted_at?: string | null
 }
 
 export type AankoopRechten = {
@@ -53,7 +53,8 @@ export function bewerkBlokkade(p: AankoopRij): string | null {
 
 export function rechtenVoor(actor: AankoopActor, p: AankoopRij): AankoopRechten {
   const baas = actor.isAdmin || actor.isFounder
-  const eigen = (p.requester_email ?? '').toLowerCase() === actor.email
+  // Op de login, niet op het adres: een vrijgekomen adres van een oud-collega maakt zijn aanvragen niet van jou.
+  const eigen = p.requester_user_id ? p.requester_user_id === actor.id : (p.requester_email ?? '').toLowerCase() === actor.email
   const nietDefinitief = NIET_DEFINITIEF.includes(p.status)
   const blokkade = bewerkBlokkade(p)
   return {

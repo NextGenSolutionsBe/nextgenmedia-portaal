@@ -19,6 +19,7 @@
 
 import { berekenRegel } from '@/lib/facturen/regels'
 import { normaliseerVerzendstatus } from '@/lib/facturen/status'
+import { maandIsGefactureerd } from '@/lib/invoices'
 
 export type AflStatus = 'te_factureren' | 'verstuurd' | 'betaald' | 'geannuleerd' | 'gecrediteerd'
 // Zelfde benamingen als in Facturen: verstuurd = "Gefactureerd"; een oude status betaald leest ook zo
@@ -187,7 +188,8 @@ const maandPlus = (ym: string, n: number) => { const [y, m] = ym.split('-').map(
  * Maandelijkse facturatie van een contract → één item per maand. Tot de
  * eindmaand van de reeks, anders tot de einddatum van het contract; zonder
  * einde tellen enkel de maanden t.e.m. `totMaand` (doorlopend).
- * Een maand met een eigen factuur telt via die factuur (niet dubbel).
+ * Een maand met een eigen factuur telt via die factuur (niet dubbel). Een maand die al
+ * gefactureerd is, blijft tellen als de reeks daarna korter wordt (zoals in Facturen).
  */
 export function itemsUitReeks(r: RuweReeks, maanden: RuweMaand[], regels: RuweRegel[], contractEindMaand: string | null, totMaand: string, bestaandeFacturen?: Set<string>): { items: AflItem[]; doorlopend: boolean } {
   const start = String(r.start_month).slice(0, 7)
@@ -201,8 +203,11 @@ export function itemsUitReeks(r: RuweReeks, maanden: RuweMaand[], regels: RuweRe
     return { contractCent: c, extraCent: e }
   }
   const items: AflItem[] = []
-  for (let m = start, i = 0; m <= tot && i < 120; m = maandPlus(m, 1), i++) {
-    const rij = maanden.find((x) => x.recurring_id === r.id && x.month.slice(0, 7) === m)
+  const eigen = maanden.filter((x) => x.recurring_id === r.id)
+  const lijst: { m: string; rij?: RuweMaand }[] = []
+  for (let m = start, i = 0; m <= tot && i < 120; m = maandPlus(m, 1), i++) lijst.push({ m, rij: eigen.find((x) => x.month.slice(0, 7) === m) })
+  for (const rij of eigen) { const m = rij.month.slice(0, 7); if ((m < start || m > tot) && maandIsGefactureerd(rij)) lijst.push({ m, rij }) }
+  for (const { m, rij } of lijst) {
     // Eigen factuur voor deze maand → telt via de factuur. Bestaat die factuur niet
     // (meer), dan telt de maand gewoon zelf — zoals in Facturen (anders verdwijnt ze).
     if (rij?.invoice_id && (!bestaandeFacturen || bestaandeFacturen.has(rij.invoice_id))) continue

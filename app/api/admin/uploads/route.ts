@@ -4,7 +4,7 @@ import { createAdminSupabaseClient, insertResilient, requireStaff, signedUrlMap 
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import {
-  BUCKET, LOSSE_BESTANDEN, MAX_BYTES, STATUSSEN, mimeToegestaan, padHoortBij, schooneNaam, typeVanBestand, type Status,
+  BUCKET, LOSSE_BESTANDEN, MAX_BYTES, STATUSSEN, mimeToegestaan, isUploadPad, schooneNaam, typeVanBestand, type Status,
 } from '@/lib/client-uploads'
 
 export const dynamic = 'force-dynamic'
@@ -104,7 +104,7 @@ function staffNaam(actor: { email?: string | null; user_metadata?: Record<string
  * staat en de rij aanmaken in de map van de klant.
  *
  * Spiegel van /api/portal/uploads POST. Alles wordt opnieuw gecontroleerd:
- * het pad moet bij de opgegeven klant horen (padHoortBij), het bestandstype
+ * het pad moet bij de opgegeven klant horen (isUploadPad), het bestandstype
  * moet op de witte lijst staan, en de grootte lezen we uit de opslag — niet
  * uit het verzoek. Status 'gezien': wij hebben het zelf geplaatst, dus er is
  * niets "nieuws" om te bekijken.
@@ -125,7 +125,7 @@ export async function POST(req: NextRequest) {
     if (!/^[0-9a-f-]{36}$/i.test(clientId)) {
       return NextResponse.json({ error: 'Geen klant opgegeven.' }, { status: 400 })
     }
-    if (!padHoortBij(pad, clientId)) {
+    if (!isUploadPad(pad, clientId)) {
       return NextResponse.json({ error: 'Dit bestandspad hoort niet bij deze klant.' }, { status: 400 })
     }
     if (!mimeToegestaan(mime)) {
@@ -136,11 +136,21 @@ export async function POST(req: NextRequest) {
     const { data: klant } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
     if (!klant) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
 
+    // Eén bestand = één rij. Staat dit pad er al (bij welke klant ook: een upload kan verhuisd
+    // zijn), dan stoppen we vóór er iets in de opslag gebeurt. Anders kan een herhaalde
+    // bevestiging een bestand weggooien dat al verwerkt is.
+    const { data: bekend, error: bekendFout } = await admin.from('client_uploads').select('id').eq('bestandspad', pad).limit(1)
+    if (bekendFout) {
+      if (MIST.test(bekendFout.message)) return NextResponse.json({ error: HINT }, { status: 503 })
+      throw new Error(bekendFout.message)
+    }
+    if (bekend?.length) return NextResponse.json({ error: 'Dit bestand is al toegevoegd.' }, { status: 409 })
+
     // Staat het bestand er echt, en hoe groot is het?
     const map = pad.slice(0, pad.lastIndexOf('/'))
     const naam = pad.slice(pad.lastIndexOf('/') + 1)
-    const { data: gevonden } = await admin.storage.from(BUCKET).list(map, { search: naam, limit: 1 })
-    const bestand = (gevonden ?? [])[0]
+    const { data: gevonden } = await admin.storage.from(BUCKET).list(map, { search: naam, limit: 5 })
+    const bestand = (gevonden ?? []).find((f) => f.name === naam)
     if (!bestand) {
       return NextResponse.json({ error: 'Het bestand is niet aangekomen. Probeer de upload opnieuw.' }, { status: 400 })
     }

@@ -27,7 +27,11 @@ export async function GET(req: NextRequest) {
       const name = actor.email?.split('@')[0] ?? 'Setter'
       const me = await getOrCreateSetter(actor.id, name, actor.email ?? null)
       if (!me) return NextResponse.json({ stats: [], isAdmin })
-      const stats = await statsFor(period, me.id)
+      // Het rendement (tijdsbelasting, gewogen omzet, resultaat, ROI) is enkel voor beheerders.
+      const stats = (await statsFor(period, me.id)).map((s) => ({
+        ...s, gewogenOmzetCents: 0, resultaatCents: 0, roi: null,
+        deals: s.deals.map((d) => ({ ...d, tijdsbelasting: null, gewogenCents: 0 })),
+      }))
       return NextResponse.json({ stats, isAdmin, meId: me.id })
     }
 

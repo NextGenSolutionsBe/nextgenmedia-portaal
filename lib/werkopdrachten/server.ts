@@ -5,7 +5,7 @@ import { leesWerking } from '@/lib/werking/instellingen'
 import {
   WO_STATUS, statusUitMensen, magBeslissen, controleerWeigering, magOpleveren, projectAfronden, magTaakVerplaatsen,
   controleerTaak, controleerWerkopdracht, controleerUren, controleerBestand, veiligeNaam, isTaakStatus, voorMedewerker, isWoStatus,
-  controleerUpdate, controleerReactie, naReactie, controleerLinks,
+  controleerUpdate, controleerReactie, naReactie, controleerLinks, eventsVoorMedewerker, magBestanden, veldenOngewijzigd,
   type WoStatus, type Persoon, type TaakStatus, type Link, type Oordeel, type Reactie,
 } from './model'
 
@@ -82,15 +82,23 @@ async function leesMensen(admin: Admin, woId: string): Promise<MensRij[]> {
   const { data } = await admin.from('werkopdracht_mensen').select('id, werkopdracht_id, personeel_id, status, reden, beslist_op').eq('werkopdracht_id', woId)
   return (data ?? []) as MensRij[]
 }
-async function zetStatus(admin: Admin, wo: WoRij, status: WoStatus, extra: Record<string, unknown> = {}) {
-  const { error } = await admin.from('werkopdrachten').update({ status, ...extra, updated_at: nu(), versie: wo.versie + 1 }).eq('id', wo.id)
+/** De status zetten, enkel als ze nog is wat we lazen (false = iemand anders was net voor). */
+async function probeerStatus(admin: Admin, wo: WoRij, status: WoStatus, extra: Record<string, unknown> = {}): Promise<boolean> {
+  const { data, error } = await admin.from('werkopdrachten').update({ status, ...extra, updated_at: nu(), versie: wo.versie + 1 }).eq('id', wo.id).eq('status', wo.status).select('id')
   if (error) throw new Error(error.message)
+  return !!data?.length
+}
+async function zetStatus(admin: Admin, wo: WoRij, status: WoStatus, extra: Record<string, unknown> = {}) {
+  if (!(await probeerStatus(admin, wo, status, extra))) throw new Error('Iemand anders wijzigde deze opdracht net. Herlaad de pagina.')
 }
 /** Status opnieuw afleiden uit de mensen (na een akkoord, weigering of een wijziging van wie erop staat). */
 async function herbereken(admin: Admin, woId: string) {
-  const wo = await leesWo(admin, woId)
-  const s = statusUitMensen(wo.status, await leesMensen(admin, woId))
-  if (s !== wo.status) await zetStatus(admin, wo, s)
+  // Een gevolg van wat al bewaard is: veranderde de status intussen, dan opnieuw kijken, nooit een fout.
+  for (let poging = 0; poging < 3; poging++) {
+    const wo = await leesWo(admin, woId)
+    const s = statusUitMensen(wo.status, await leesMensen(admin, woId))
+    if (s === wo.status || await probeerStatus(admin, wo, s)) return
+  }
 }
 
 // ── Lezen ────────────────────────────────────────────────────────────────────
@@ -103,11 +111,12 @@ export type WoOverzicht = WoRij & {
   feedbackOpen: number
 }
 
-export async function overzicht(admin: Admin, opties: { archief?: boolean; opdrachtId?: string; clientId?: string } = {}): Promise<{ werkopdrachten: WoOverzicht[]; medewerkers: MensInfo[]; urenPerPersoon: Record<string, { week: number; maand: number }> }> {
+export async function overzicht(admin: Admin, opties: { archief?: boolean; opdrachtId?: string; clientId?: string; ids?: string[] } = {}): Promise<{ werkopdrachten: WoOverzicht[]; medewerkers: MensInfo[]; urenPerPersoon: Record<string, { week: number; maand: number }> }> {
   let q = admin.from('werkopdrachten').select(WO_KOLOMMEN).order('deadline_op', { ascending: true, nullsFirst: false }).limit(500)
   q = opties.archief ? q.not('verwijderd_op', 'is', null) : q.is('verwijderd_op', null)
   if (opties.opdrachtId) q = q.eq('opdracht_id', opties.opdrachtId)
   if (opties.clientId) q = q.eq('client_id', opties.clientId)
+  if (opties.ids) q = q.in('id', opties.ids)
   const { data, error } = await q
   if (error) throw new Error(error.message)
   const wos = (data ?? []) as unknown as WoRij[]
@@ -222,23 +231,25 @@ export async function voorMedewerkerLijst(admin: Admin, personeelId: string) {
   const { data: mijn } = await admin.from('werkopdracht_mensen').select('werkopdracht_id, status').eq('personeel_id', personeelId)
   const ids = ((mijn ?? []) as { werkopdracht_id: string; status: string }[]).map((m) => m.werkopdracht_id)
   if (!ids.length) return { opdrachten: [] }
-  const { werkopdrachten } = await overzicht(admin)
+  const { werkopdrachten } = await overzicht(admin, { ids })
   const mijnStatus = new Map(((mijn ?? []) as { werkopdracht_id: string; status: string }[]).map((m) => [m.werkopdracht_id, m.status]))
   return {
     opdrachten: werkopdrachten
       .filter((w) => ids.includes(w.id) && WO_STATUS[w.status].medewerkerZiet)
-      .map((w) => ({ ...voorMedewerker({ ...w, interne_notitie: undefined, project_vorige_status: undefined }), mijnStatus: mijnStatus.get(w.id) ?? 'aangeboden', mensen: w.mensen.map((m) => ({ personeel_id: m.personeel_id, status: m.status, info: m.info })) })),
+      .map((w) => ({ ...voorMedewerker(w), mijnStatus: mijnStatus.get(w.id) ?? 'aangeboden', mensen: w.mensen.map((m) => ({ personeel_id: m.personeel_id, status: m.status, info: m.info })) })),
   }
 }
 
 export async function voorMedewerkerDetail(admin: Admin, woId: string, personeelId: string) {
   await zichtbaarVoor(admin, woId, personeelId)
-  const d = await detail(admin, woId)
-  const instelling = await instellingen(admin)
-  const { interne_notitie: _i, project_vorige_status: _p, ...wo } = d.wo
-  void _i; void _p
+  const [d, instelling, intern] = await Promise.all([
+    detail(admin, woId),
+    instellingen(admin),
+    // Ook de weggehaalde: die staan niet meer in het detail, hun naam nog wel in de tijdlijn.
+    admin.from('werkopdracht_bestanden').select('naam').eq('werkopdracht_id', woId).eq('intern', true),
+  ])
   return {
-    wo: voorMedewerker(wo),
+    wo: voorMedewerker(d.wo),
     klant: d.klant,
     mensen: d.mensen.map((m) => ({ personeel_id: m.personeel_id, status: m.status, info: m.info })),
     ik: d.mensen.find((m) => m.personeel_id === personeelId)!,
@@ -246,7 +257,7 @@ export async function voorMedewerkerDetail(admin: Admin, woId: string, personeel
     bestanden: d.bestanden.filter((b) => !b.intern),
     uren: d.uren.filter((u) => u.personeel_id === personeelId),
     totaalMinuten: d.uren.reduce((s, u) => s + u.minuten, 0),
-    events: d.events.filter((e) => e.soort !== 'intern'),
+    events: eventsVoorMedewerker(d.events, intern.error ? null : ((intern.data ?? []) as { naam: string }[]).map((b) => b.naam), personeelId),
     updates: d.updates,
     nakijken: instelling.taken_nakijken,
   }
@@ -309,15 +320,28 @@ export async function maak(admin: Admin, invoer: Record<string, unknown>, door: 
 }
 
 export async function wijzig(admin: Admin, id: string, invoer: Record<string, unknown>, door: Door & { soort: 'team' }) {
-  const wo = await leesWo(admin, id)
+  let wo = await leesWo(admin, id)
   if (typeof invoer.versie === 'number' && invoer.versie !== wo.versie) throw Object.assign(new Error('Iemand anders paste deze opdracht intussen aan. Herlaad de pagina.'), { status: 409 })
-  const c = controleerWerkopdracht({ ...wo, ...invoer })
-  if (!c.ok) throw new Error(c.fout)
-  const patch: Record<string, unknown> = { ...c.w }
-  if ('interne_notitie' in invoer) patch.interne_notitie = typeof invoer.interne_notitie === 'string' && invoer.interne_notitie.trim() ? invoer.interne_notitie.trim().slice(0, 4000) : null
-  if ('verantwoordelijke' in invoer) patch.verantwoordelijke = typeof invoer.verantwoordelijke === 'string' ? invoer.verantwoordelijke.slice(0, 60) : null
-  const { error } = await admin.from('werkopdrachten').update({ ...patch, updated_at: nu(), versie: wo.versie + 1 }).eq('id', id).eq('versie', wo.versie)
-  if (error) throw new Error(error.message)
+  const eerst = wo
+  const bewaar = async () => {
+    const c = controleerWerkopdracht({ ...wo, ...invoer })
+    if (!c.ok) throw new Error(c.fout)
+    const patch: Record<string, unknown> = { ...c.w }
+    if ('interne_notitie' in invoer) patch.interne_notitie = typeof invoer.interne_notitie === 'string' && invoer.interne_notitie.trim() ? invoer.interne_notitie.trim().slice(0, 4000) : null
+    if ('verantwoordelijke' in invoer) patch.verantwoordelijke = typeof invoer.verantwoordelijke === 'string' ? invoer.verantwoordelijke.slice(0, 60) : null
+    const { data, error } = await admin.from('werkopdrachten').update({ ...patch, updated_at: nu(), versie: wo.versie + 1 }).eq('id', id).eq('versie', wo.versie).select('id')
+    if (error) throw new Error(error.message)
+    return data?.length ? c : null
+  }
+  let c = await bewaar()
+  // Er kwam net iets tussen (een link, een ander veld, de status): opnieuw op de verse rij, zolang
+  // niemand anders dezelfde velden aanpaste.
+  for (let poging = 0; !c; poging++) {
+    const vers = await leesWo(admin, id)
+    if (typeof invoer.versie === 'number' || poging >= 3 || !veldenOngewijzigd(invoer, eerst, vers)) throw Object.assign(new Error('Iemand anders paste dit intussen ook aan. Kopieer je tekst en herlaad de pagina.'), { status: 409 })
+    wo = vers
+    c = await bewaar()
+  }
   const gewijzigd: string[] = []
   if (c.w.deadline_op !== wo.deadline_op) gewijzigd.push('de deadline')
   if (c.w.briefing !== wo.briefing || JSON.stringify(c.w.briefing_json) !== JSON.stringify(wo.briefing_json)) gewijzigd.push('de briefing')
@@ -408,6 +432,17 @@ export async function archiveer(admin: Admin, id: string, weg: boolean, door: Do
 
 // ── Schrijven: medewerker ────────────────────────────────────────────────────
 
+/** Het antwoord van de medewerker, één keer (twee klikken = één regel en één melding). */
+async function zetMijnStatus(admin: Admin, ik: MensRij, antwoord: { status: Persoon['status']; reden: string | null }): Promise<boolean> {
+  const { data, error } = await admin.from('werkopdracht_mensen').update({ ...antwoord, beslist_op: nu() }).eq('id', ik.id).eq('status', 'aangeboden').select('id')
+  if (error) throw new Error(error.message)
+  if (data?.length) return true
+  // Al hetzelfde antwoord = een tweede klik. Iets anders: niets bewaard, dus zeg dat ook.
+  const nuStatus = (await leesMensen(admin, ik.werkopdracht_id)).find((m) => m.id === ik.id)?.status
+  if (nuStatus !== antwoord.status) throw new Error('Iemand anders wijzigde deze opdracht net. Herlaad de pagina.')
+  return false
+}
+
 export async function beslis(admin: Admin, id: string, keuze: 'accepteren' | 'weigeren', reden: unknown, door: Door & { soort: 'medewerker' }) {
   const { wo, ik } = await zichtbaarVoor(admin, id, door.personeelId)
   const fout = magBeslissen(wo, ik)
@@ -415,11 +450,11 @@ export async function beslis(admin: Admin, id: string, keuze: 'accepteren' | 'we
   if (keuze === 'weigeren') {
     const c = controleerWeigering(reden)
     if (!c.ok) throw new Error(c.fout)
-    await admin.from('werkopdracht_mensen').update({ status: 'geweigerd', reden: c.reden, beslist_op: nu() }).eq('id', ik.id).eq('status', 'aangeboden')
+    if (!(await zetMijnStatus(admin, ik, { status: 'geweigerd', reden: c.reden }))) return
     await event(admin, id, 'geweigerd', `${door.naam} weigerde: ${c.reden}`, door)
     await meld(admin, { personeel_id: null, event: 'werkopdracht_team', titel: `${door.naam} weigerde: ${wo.titel}`, tekst: c.reden, link: LINK_ADMIN(id) })
   } else {
-    await admin.from('werkopdracht_mensen').update({ status: 'geaccepteerd', reden: null, beslist_op: nu() }).eq('id', ik.id).eq('status', 'aangeboden')
+    if (!(await zetMijnStatus(admin, ik, { status: 'geaccepteerd', reden: null }))) return
     await event(admin, id, 'geaccepteerd', `${door.naam} accepteerde de opdracht.`, door)
     await meld(admin, { personeel_id: null, event: 'werkopdracht_team', titel: `${door.naam} accepteerde: ${wo.titel}`, link: LINK_ADMIN(id) })
   }
@@ -537,6 +572,7 @@ export async function taak(admin: Admin, woId: string, b: Record<string, unknown
     return { id }
   }
   if (actie === 'wijzig') {
+    if (!team && !geaccepteerd) throw new Error('Accepteer de opdracht eerst.')
     if (!team && t.personeel_id && t.personeel_id !== door.personeelId) throw new Error('Deze taak hoort bij een collega.')
     const c = controleerTaak({ titel: b.titel ?? t.titel, beschrijving: b.beschrijving, deadline: 'deadline' in b ? b.deadline : t.deadline, geschatte_min: b.geschatte_min })
     if (!c.ok) throw new Error(c.fout)
@@ -563,6 +599,8 @@ export async function taak(admin: Admin, woId: string, b: Record<string, unknown
 export async function uren(admin: Admin, woId: string, b: Record<string, unknown>, door: Door) {
   const actie = String(b.uren_actie ?? 'noteer')
   if (actie === 'verwijder') {
+    // Na de goedkeuring liggen de uren vast; het team kan nog altijd een foute regel weghalen.
+    if (door.soort === 'medewerker' && (await zichtbaarVoor(admin, woId, door.personeelId)).wo.status === 'afgerond') throw new Error('Deze opdracht is afgesloten.')
     const { data } = await admin.from('werkopdracht_uren').select('id, personeel_id, created_at').eq('id', String(b.uur_id ?? '')).eq('werkopdracht_id', woId).is('verwijderd_op', null).maybeSingle()
     const u = data as { id: string; personeel_id: string; created_at: string } | null
     if (!u) throw new Error('Niet gevonden.')
@@ -583,11 +621,15 @@ export async function uren(admin: Admin, woId: string, b: Record<string, unknown
 
 // ── Bestanden ────────────────────────────────────────────────────────────────
 
+async function eisMagBestanden(admin: Admin, woId: string, personeelId: string) {
+  const { wo, ik } = await zichtbaarVoor(admin, woId, personeelId)
+  const fout = magBestanden(wo, ik)
+  if (fout) throw new Error(fout)
+}
+
 export async function bestandLink(admin: Admin, woId: string, b: Record<string, unknown>, door: Door) {
-  if (door.soort === 'medewerker') {
-    const { ik } = await zichtbaarVoor(admin, woId, door.personeelId)
-    if (ik.status !== 'geaccepteerd') throw new Error('Accepteer de opdracht eerst.')
-  } else await leesWo(admin, woId)
+  if (door.soort === 'medewerker') await eisMagBestanden(admin, woId, door.personeelId)
+  else await leesWo(admin, woId)
   const fout = controleerBestand(b.naam, b.grootte)
   if (fout) throw new Error(fout)
   const pad = `${woId}/${crypto.randomUUID()}/${veiligeNaam(String(b.naam))}`
@@ -597,7 +639,7 @@ export async function bestandLink(admin: Admin, woId: string, b: Record<string, 
 }
 
 export async function bestandBewaar(admin: Admin, woId: string, b: Record<string, unknown>, door: Door) {
-  if (door.soort === 'medewerker') await zichtbaarVoor(admin, woId, door.personeelId)
+  if (door.soort === 'medewerker') await eisMagBestanden(admin, woId, door.personeelId)
   const pad = typeof b.pad === 'string' && new RegExp(`^${woId}/[0-9a-f-]{36}/[^/]+$`, 'i').test(b.pad) ? b.pad : null
   if (!pad) throw new Error('Laad het bestand eerst op.')
   const map = pad.split('/').slice(0, 2).join('/')
@@ -639,6 +681,7 @@ export async function bestandUrl(admin: Admin, woId: string, bestandId: string, 
 }
 
 export async function bestandWeg(admin: Admin, woId: string, bestandId: string, door: Door) {
+  if (door.soort === 'medewerker') await eisMagBestanden(admin, woId, door.personeelId)
   const { data } = await admin.from('werkopdracht_bestanden').select('id, naam, van, personeel_id').eq('id', bestandId).eq('werkopdracht_id', woId).is('verwijderd_op', null).maybeSingle()
   const f = data as { id: string; naam: string; van: string; personeel_id: string | null } | null
   if (!f) throw new Error('Niet gevonden.')
@@ -688,6 +731,7 @@ export async function update(admin: Admin, woId: string, b: Record<string, unkno
   if (door.soort === 'medewerker') {
     const z = await zichtbaarVoor(admin, woId, door.personeelId)
     if (z.ik.status !== 'geaccepteerd') throw new Error('Accepteer de opdracht eerst.')
+    if (z.wo.status === 'afgerond' || z.wo.status === 'geannuleerd') throw new Error('Deze opdracht is afgesloten.')
     wo = z.wo
   } else wo = await leesWo(admin, woId)
   const mensenVoorMelding = async () => (await leesMensen(admin, woId)).filter((m) => m.status === 'geaccepteerd').map((m) => m.personeel_id)
@@ -724,9 +768,16 @@ export async function update(admin: Admin, woId: string, b: Record<string, unkno
     const c = controleerReactie(b, door.soort === 'team')
     if (!c.ok) throw new Error(c.fout)
     const r: Reactie = { van: door.soort, door_naam: door.naam, tekst: c.tekst, oordeel: c.oordeel, op: nu() }
-    const na = naReactie(u, { van: r.van, oordeel: r.oordeel ?? null })
-    const { error } = await admin.from('werkopdracht_updates').update({ reacties: [...(u.reacties ?? []), r].slice(-100), feedback: na.feedback, oordeel: na.oordeel, updated_at: nu() }).eq('id', u.id)
-    if (error) throw new Error(error.message)
+    // Voorwaardelijk op wat we lazen: twee reacties tegelijk blijven allebei staan.
+    let huidig = u
+    for (let poging = 0; ; poging++) {
+      const na = naReactie(huidig, { van: r.van, oordeel: r.oordeel ?? null })
+      const { data, error } = await admin.from('werkopdracht_updates').update({ reacties: [...(huidig.reacties ?? []), r].slice(-100), feedback: na.feedback, oordeel: na.oordeel, updated_at: nu() }).eq('id', u.id).eq('updated_at', huidig.updated_at).select('id')
+      if (error) throw new Error(error.message)
+      if (data?.length) break
+      if (poging >= 3) throw new Error('Reageren lukte net niet. Probeer het opnieuw.')
+      huidig = await leesUpdate(admin, woId, u.id)
+    }
     if (door.soort === 'team') {
       const naar = u.personeel_id ? [u.personeel_id] : await mensenVoorMelding()
       const kop = c.oordeel === 'goed' ? 'Goed zo, ga verder' : c.oordeel === 'aanpassen' ? 'Aanpassen' : 'Reactie'

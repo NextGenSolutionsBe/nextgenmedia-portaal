@@ -497,9 +497,11 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
   const tekst = String(b.body ?? '').slice(0, 20000)
   if (!onderwerp) throw new ShootFout('Het onderwerp is verplicht.')
   const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z:._-]{8,120}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
+  let logId: string | null = null
   if (sleutel) {
     const { data: al } = await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
     if (al?.status === 'sent') return { id: al.id, verstuurd_op: al.created_at, al_verstuurd: true }
+    logId = al?.id ?? null // een poging die mislukte: dezelfde regel in het E-mail Center
   }
   const naam = typeof b.naam === 'string' ? b.naam.trim().slice(0, 120) || null : null
   const merk = mailMerkVan(b.merk)
@@ -521,20 +523,25 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
   const ics = bouwShootIcs(s, { methode: 'REQUEST', link: url, genodigde: { naam, email: aan }, volgnummer: volgnummer() })
   if (ics) bijlagen.push({ filename: icsBestandsnaam(s), content: Buffer.from(ics, 'utf8').toString('base64'), contentType: `text/calendar; charset=utf-8; method=${s.status === 'geannuleerd' ? 'CANCEL' : 'REQUEST'}` })
   const t = () => new Date().toISOString()
-  let logId: string | null = null
   try {
-    const { data: rij } = await admin.from('email_messages').insert({
+    const log = {
       to_email: aan, to_client_id: s.client_id, subject: onderwerp, body: tekst, html: htmlLog, from_email: van, kind: 'shoot', audience: 'extern',
       related_id: id, verzend_sleutel: sleutel, status: 'bezig', sent_by: door.userId, sent_by_email: door.email, updated_at: t(),
-    }).select('id').single()
-    logId = rij?.id ?? null
+    }
+    if (logId) await admin.from('email_messages').update({ ...log, error: null }).eq('id', logId)
+    else logId = (await admin.from('email_messages').insert(log).select('id').single()).data?.id ?? null
   } catch { /* logboek mag het versturen niet tegenhouden */ }
   const res = await sendEmailMetAfzenderTerugval({
     to: aan, subject: onderwerp, text, html, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk),
     idempotencyKey: sleutel ? `shoot-${id}-${sleutel}` : null, ...(bijlagen.length ? { attachments: bijlagen } : {}),
   })
   if (logId) await admin.from('email_messages').update({ status: res.ok ? 'sent' : 'error', error: res.ok ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
-  if (!res.ok) throw new ShootFout(res.error || 'Verzenden mislukt')
+  if (!res.ok) {
+    // De link van een mail die niet vertrok telt anders als "verstuurd". Bij een onduidelijke afloop
+    // (time-out, storing) blijft hij staan: misschien kreeg de ontvanger de mail toch.
+    if (!res.onzeker) await admin.from('shoot_links').delete().eq('token_hash', tokenHash(url.slice(url.lastIndexOf('/') + 1))).then(() => null, () => null)
+    throw new ShootFout(res.error || 'Verzenden mislukt')
+  }
   const op = t()
   await admin.from('shoot_briefings').update({ laatst_verstuurd_op: op }).eq('id', id).then(() => null, () => null)
   return { id: logId, verstuurd_op: op }

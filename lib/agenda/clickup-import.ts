@@ -2,6 +2,7 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchMetLimiet, TijdslimietFout } from '@/lib/fetch-met-limiet'
 import { CLICKUP_UIT } from '@/lib/clickup'
+import { decryptSecret, encryptSecret } from '@/lib/crypto'
 import { itemUitClickup, magOverschrijven, clickupVerschil, naamSleutel, isKleur, clickupKlaar, type ClickupTaak, type ClickupVerschil } from '@/lib/agenda/model'
 import { zorgVoorPersonen, persoonVoorClickup } from '@/lib/agenda/personen-server'
 import { stelLabelVoor, labelInvoerVoor, klantNamenVoorLabels, type LabelContext } from '@/lib/agenda/label-voorstel'
@@ -65,7 +66,7 @@ class Cu {
   }
 }
 
-const tokenVan = (b: Bron) => b.token ?? (b.sleutel === 'gedeeld' ? process.env.CLICKUP_API_KEY ?? null : null)
+const tokenVan = (b: Bron) => decryptSecret(b.token) || (b.sleutel === 'gedeeld' ? process.env.CLICKUP_API_KEY ?? null : null)
 
 /** Het gedeelde account (omgeving) als bron, als dat er nog niet is. */
 async function zorgVoorGedeeldeBron(admin: Admin): Promise<void> {
@@ -530,7 +531,7 @@ export async function koppelToken(admin: Admin, persoonId: string, token: string
   const u = await cu.get<{ user?: { id: number; username?: string; email?: string } }>(`${V2}/user`).catch(() => null)
   if (!u?.user) throw new Error('ClickUp aanvaardt dit token niet.')
   await admin.from('ag_clickup_bronnen').upsert({
-    sleutel: `persoon:${persoonId}`, persoon_id: persoonId, token: t, clickup_user_id: u.user.id, clickup_naam: u.user.username ?? u.user.email ?? null,
+    sleutel: `persoon:${persoonId}`, persoon_id: persoonId, token: encryptSecret(t), clickup_user_id: u.user.id, clickup_naam: u.user.username ?? u.user.email ?? null,
     actief: true, fase: 'structuur', cursor: {}, volledig_op: null, laatste_sync_op: null, fout: null, updated_at: new Date().toISOString(),
   }, { onConflict: 'sleutel' })
   return { naam: u.user.username ?? u.user.email ?? 'ClickUp' }
@@ -573,7 +574,8 @@ export async function importeerPriveMappen(admin: Admin, opts: { toepassen: bool
   if (opts.persoonId) q = q.eq('sleutel', `persoon:${opts.persoonId}`)
   const { data: bronnen } = await q
   for (const b of (bronnen ?? []) as { sleutel: string; token: string | null; clickup_naam: string | null }[]) {
-    if (b.token && !tokens.some((t) => t.token === b.token)) tokens.push({ via: b.clickup_naam ?? b.sleutel, token: b.token })
+    const token = decryptSecret(b.token)
+    if (token && !tokens.some((t) => t.token === token)) tokens.push({ via: b.clickup_naam ?? b.sleutel, token })
   }
   let eigenMappen: Set<string> | null = null
   if (opts.persoonId) {

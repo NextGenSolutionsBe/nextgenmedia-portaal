@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { gelijk } from '@/lib/mcp/oauth'
 import { runBlogScheduler } from '@/lib/blog-generate'
 import { publishScheduledBlogs } from '@/lib/blog-publish'
 import { markCronRun, runWebsiteMonitor } from '@/lib/blog-automation'
@@ -11,9 +12,8 @@ export const maxDuration = 300
 // aan de beurt zijn, mailt admins en schuift de volgende generatiedatum op.
 function authorized(req: NextRequest): boolean {
   const secret = process.env.CRON_SECRET
-  if (!secret) return false
-  if (req.headers.get('authorization') === `Bearer ${secret}`) return true
-  return req.nextUrl.searchParams.get('key') === secret
+  // Enkel in de header: een geheim in de url belandt in de logs.
+  return !!secret && gelijk(req.headers.get('authorization') ?? '', `Bearer ${secret}`)
 }
 
 export async function GET(req: NextRequest) {

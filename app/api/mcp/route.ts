@@ -22,7 +22,7 @@ export const maxDuration = 60
  * sleutel-in-het-adres stond schrijven uit, omdat iedereen met dat adres alles
  * had kunnen overschrijven. Nu hangt elk token aan een beheerder die er
  * persoonlijk toestemming voor gaf, is het intrekbaar, en staat elke wijziging
- * met naam en toenaam in het auditspoor.
+ * met die beheerder en de client in het auditspoor.
  *
  * De oude route (/api/mcp/[sleutel]) blijft bestaan en blijft alleen-lezen,
  * zodat een bestaande koppeling niet plots stukgaat.
@@ -104,7 +104,12 @@ export async function POST(req: Request) {
   const uit = []
   for (const b of binnen) {
     // true = schrijven toegestaan. Zie de toelichting bovenaan dit bestand.
-    const antwoord = await behandelBericht(supabase, b, true)
+    // Goedkeuren niet: een goedgekeurde post wordt vanzelf ingepland in Metricool,
+    // en het toestemmingsscherm belooft dat publiceren hiermee niet kan.
+    const antwoord = await behandelBericht(supabase, b, true, {
+      zonderGoedkeuren: true,
+      actor: { userId: toegang.userId, clientId: toegang.clientId },
+    })
     if (antwoord) uit.push(antwoord)
   }
 
@@ -127,8 +132,12 @@ export async function GET(req: Request) {
   let toegang
   try {
     toegang = await tokenNaarToegang(supabase(), token)
-  } catch {
-    toegang = null
+  } catch (err) {
+    // Een storing is geen ongeldig token: met een 401 zou de client de koppeling laten vallen.
+    return NextResponse.json(
+      { error: 'server_error', error_description: (err as Error).message },
+      { status: 500, headers: CORS },
+    )
   }
   if (!toegang) return nietGeautoriseerd(req, 'Het token is ongeldig of verlopen.')
 

@@ -33,3 +33,9 @@ export function meetingVanVast(vast: string | null | undefined, ik: { id?: strin
   return !!mail && [m.organisator_email, m.created_by_email, ...adressen(m.deelnemers), ...adressen(m.klant_ontvangers)]
     .some((e) => String(e ?? '').trim().toLowerCase() === mail)
 }
+
+/** Een id zoals het in de databank staat (kleine letters), of null als het geen gewoon uuid is. */
+export function netteId(id: unknown): string | null {
+  const s = String(id ?? '').trim().toLowerCase()
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s) ? s : null
+}

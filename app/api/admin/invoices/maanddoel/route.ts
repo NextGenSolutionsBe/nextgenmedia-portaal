@@ -3,6 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesPersoon, magIk } from '@/lib/instellingen/laden'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
+import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import { leesDoelen } from '@/lib/financieel/fase7'
 
 export const dynamic = 'force-dynamic'
@@ -17,8 +18,7 @@ export async function GET() {
   try {
     const p = await magIk('invoices', 'bekijken')
     if (!p) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-    const { data } = await createAdminSupabaseClient().from('app_settings').select('value').eq('key', SLEUTEL).maybeSingle()
-    return NextResponse.json({ doelen: leesDoelen(data?.value), kanAanpassen: !!p.isAdmin })
+    return NextResponse.json({ doelen: leesDoelen(await leesOmTeWijzigen(createAdminSupabaseClient(), SLEUTEL)), kanAanpassen: !!p.isAdmin })
   } catch (e) { return NextResponse.json({ error: safeMessage(e) }, { status: 400 }) }
 }
 

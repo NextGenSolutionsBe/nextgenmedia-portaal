@@ -1,6 +1,6 @@
 import 'server-only'
 import { revalidatePath } from 'next/cache'
-import { inclFromExcl } from '@/lib/invoices'
+import { factuurBestaat, inclFromExcl } from '@/lib/invoices'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { leesInhoud } from '@/lib/offerte-fiche'
 import { brandingUitInhoud, type VorigeBranding } from '@/lib/offerte-presets'
@@ -199,8 +199,8 @@ export async function brandingFacturenVoorContract(admin: Admin, contractId: str
   if (!offertes.length) return 0
   let n = 0
   for (const id of offertes) {
-    const { data } = await admin.from('invoices').select('id, status').like('voorstel_sleutel', `branding:${id}:%`)
-    n += ((data ?? []) as { status: string }[]).filter((x) => !['geannuleerd', 'gecrediteerd'].includes(x.status)).length
+    const { data } = await admin.from('invoices').select('id, status, gebundeld_in').like('voorstel_sleutel', `branding:${id}:%`)
+    n += ((data ?? []) as { status: string; gebundeld_in: string | null }[]).filter(factuurBestaat).length
   }
   return n
 }

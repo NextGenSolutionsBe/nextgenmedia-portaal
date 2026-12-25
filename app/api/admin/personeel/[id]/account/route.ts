@@ -5,10 +5,10 @@ import { sendEmail, baseUrl } from '@/lib/email'
 import { eisPersoneel, audit } from '@/lib/personeel/server'
 import { isUuid, tekst } from '@/lib/personeel/invoer'
 import { internAccount } from '@/lib/personeel/koppeling'
+import { ilikeExact, zelfdeTekst } from '@/lib/ilike'
+import { blokkeerLogin, laatLoginToe } from '@/lib/team/login-server'
 
 export const dynamic = 'force-dynamic'
-
-const BAN_DUUR = '876000h'
 
 /**
  * POST { actie } — het werknemersaccount beheren vanuit het dossier.
@@ -37,7 +37,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       if (!kandidaat?.auth_user_id) return NextResponse.json({ error: 'Geen bestaande werknemerslogin gevonden met dit e-mailadres.' }, { status: 404 })
       const { data: bezet } = await admin.from('personeel').select('id').eq('auth_user_id', kandidaat.auth_user_id).maybeSingle()
       if (bezet) return NextResponse.json({ error: 'Deze login hoort al bij een ander personeelsdossier.' }, { status: 409 })
-      await admin.from('personeel').update({ auth_user_id: kandidaat.auth_user_id, email: kandidaat.email, account_status: 'actief', updated_at: new Date().toISOString() }).eq('id', id)
+      const { error: koppelFout } = await admin.from('personeel').update({ auth_user_id: kandidaat.auth_user_id, email: kandidaat.email, account_status: 'actief', updated_at: new Date().toISOString() }).eq('id', id)
+      if (koppelFout) throw new Error(koppelFout.message)
       await log('login_gekoppeld', { werknemer: kandidaat.email })
       return NextResponse.json({ ok: true })
     }
@@ -48,10 +49,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const email = (tekst(b.email, 200) ?? p.email ?? '').toLowerCase()
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return NextResponse.json({ error: 'Vul eerst een geldig e-mailadres in.' }, { status: 400 })
       // Een login die al voor iets anders dient (admin, interne medewerker, klant) koppelen we niet.
-      const [{ data: staff }, { data: ander }] = await Promise.all([
-        admin.from('staff_members').select('id').ilike('email', email).maybeSingle(),
-        admin.from('personeel').select('id').ilike('email', email).neq('id', id).maybeSingle(),
+      const [{ data: staffRijen }, { data: andereRijen }] = await Promise.all([
+        admin.from('staff_members').select('id, email').ilike('email', ilikeExact(email)).limit(20),
+        admin.from('personeel').select('id, email').ilike('email', ilikeExact(email)).neq('id', id).limit(20),
       ])
+      const zelfdeAdres = (r: { email?: string | null }) => zelfdeTekst(r.email, email)
+      const staff = (staffRijen ?? []).some(zelfdeAdres), ander = (andereRijen ?? []).some(zelfdeAdres)
       if (staff) return NextResponse.json({ error: 'Dit e-mailadres is al een interne login (Werknemers). Gebruik een ander adres.' }, { status: 409 })
       if (ander) return NextResponse.json({ error: 'Dit e-mailadres hoort al bij een ander personeelsdossier.' }, { status: 409 })
       const { data: created, error } = await admin.auth.admin.createUser({
@@ -92,11 +95,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       if (!p.auth_user_id) return NextResponse.json({ error: 'Er is nog geen login.' }, { status: 400 })
       const { gekoppeld } = await internAccount(admin, { auth_user_id: p.auth_user_id, email: null })
       if (gekoppeld) return NextResponse.json({ error: 'Dit is ook een interne werknemerslogin. Zet die (in)actief via Personeel → Accounts en rechten.' }, { status: 409 })
-      const blok = b.actie === 'blokkeren'
-      const { error } = await admin.auth.admin.updateUserById(p.auth_user_id, { ban_duration: blok ? BAN_DUUR : 'none' })
-      if (error) throw new Error(error.message)
-      await admin.from('personeel').update({ account_status: blok ? 'geblokkeerd' : 'actief', updated_at: new Date().toISOString() }).eq('id', id)
-      await log(blok ? 'login_geblokkeerd' : 'login_gedeblokkeerd')
+      const zetStatus = async (account_status: string) => {
+        const { error } = await admin.from('personeel').update({ account_status, updated_at: new Date().toISOString() }).eq('id', id)
+        if (error) throw new Error(error.message)
+      }
+      if (b.actie === 'deblokkeren') {
+        const loginFout = await laatLoginToe(admin, p.auth_user_id)
+        if (loginFout) throw new Error(loginFout)
+        await zetStatus('actief')
+        await log('login_gedeblokkeerd')
+        return NextResponse.json({ ok: true })
+      }
+      // Eerst het dossier: daarmee is Mijn werk meteen dicht, ook voor wie nog ingelogd is.
+      await zetStatus('geblokkeerd')
+      const { banFout, sessiesFout } = await blokkeerLogin(admin, p.auth_user_id)
+      await log('login_geblokkeerd', banFout ? { mislukt: 'login blokkeren' } : sessiesFout ? { mislukt: 'uitloggen' } : undefined)
+      if (banFout || sessiesFout) return NextResponse.json({ error: `Mijn werk is dicht voor deze medewerker, maar ${banFout ? 'de login blokkeren' : 'wie nog ingelogd is uitloggen'} lukte niet. Klik op Deblokkeren en blokkeer opnieuw.` }, { status: 502 })
       return NextResponse.json({ ok: true })
     }
 

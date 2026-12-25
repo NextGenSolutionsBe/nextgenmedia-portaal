@@ -1,6 +1,8 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { andersBedrijfFout, magKlantZien } from '@/lib/bedrijven/afscherming-server'
+import { MEDIA } from '@/lib/bedrijven/model'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { importFramerCms } from '@/lib/cms-import'
 
@@ -13,6 +15,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    const anders = await andersBedrijfFout(actor.id, MEDIA)
+    if (anders) return anders
+    if (!(await magKlantZien(actor.id, id))) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
 
     const admin = createAdminSupabaseClient()
     const { data: client } = await admin.from('clients').select('company_name').eq('id', id).maybeSingle()

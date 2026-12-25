@@ -35,7 +35,7 @@ const tijd = (iso: string | null) => {
   return `${d.toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })} om ${d.toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}`
 }
 
-export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd, onKlantGewijzigd, klein }: {
+export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd, onGemaild, onKlantGewijzigd, klein }: {
   itemId: string
   /** Om ontbrekende klantgegevens meteen aan te vullen. */
   klantId?: string | null
@@ -45,6 +45,8 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
   kmOk?: boolean
   /** Na een geslaagde Peppol-verzending: het item markeren als gefactureerd met dit nummer. */
   onVerstuurd?: (nummer: string) => void
+  /** Na Per mail sturen: met dit nummer heeft de klant de factuur. */
+  onGemaild?: (nummer: string) => void
   /** Na het aanvullen van de klant (het item toont dan de nieuwe gegevens). */
   onKlantGewijzigd?: () => void
   klein?: boolean
@@ -234,15 +236,15 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
         <button type="button" onClick={() => setMailOpen(true)} disabled={!kanPdf || !controle?.nummer || (!kmOk && !gefactureerd)} className="btn-secondary text-sm">
           <Mail className="h-4 w-4" />{(peppol?.mails?.length ?? 0) > 0 ? 'Nog eens per mail sturen' : 'Per mail sturen'}
         </button>
-        {onVerstuurd && !gefactureerd && !alVerstuurd && (peppol?.mails?.length ?? 0) > 0 && controle?.nummer && (
-          <button type="button" onClick={() => onVerstuurd(controle.nummer)} className="btn-secondary text-xs">Markeren als gefactureerd met nummer {controle.nummer}</button>
+        {onVerstuurd && !gefactureerd && !alVerstuurd && peppol?.mails?.[0] && (
+          <button type="button" onClick={() => onVerstuurd(peppol.mails![0].nummer)} className="btn-secondary text-xs">Markeren als gefactureerd met nummer {peppol.mails[0].nummer}</button>
         )}
       </div>
       {mailOpen && merk && controle && (
         <MailDialog context={{ type: 'factuur', itemId, nummer: controle.nummer, merk }}
           uitleg={`Met de pdf (en de xml als de factuur via Peppol ging), de QR-code om te betalen en een linkje naar de algemene voorwaarden. invoices@ krijgt een kopie (bcc).${alVerstuurd || gefactureerd || !cf?.adres ? '' : ' Niet via Peppol, dus de pdf gaat ook naar Clearfacts.'}`}
           onClose={() => setMailOpen(false)}
-          onSent={() => { setMailOpen(false); void laadPeppol() }} />
+          onSent={() => { setMailOpen(false); onGemaild?.(controle.nummer); void laadPeppol() }} />
       )}
 
       {/* Clearfacts: via Peppol komt de factuur er vanzelf; per mail (zonder Peppol) stuurt de app de pdf. */}

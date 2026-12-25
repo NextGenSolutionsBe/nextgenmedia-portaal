@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, getSessionUser, getUserRole, isActiveStaff } from '@/lib/supabase/server'
+import { safeMessage } from '@/lib/api-error'
 import { vandaagBrussel } from '@/lib/content/deadline-model'
 import { bevestigShoot, ShootFout } from '@/lib/shoots/server'
 
@@ -21,7 +22,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ to
     const r = await bevestigShoot(createAdminSupabaseClient(), token, vandaagBrussel())
     return NextResponse.json({ ok: true, ...r }, { headers: { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } })
   } catch (e) {
-    if (e instanceof ShootFout) return NextResponse.json({ error: e.message }, { status: e.status })
+    if (e instanceof ShootFout) return NextResponse.json({ error: e.status < 500 ? e.message : safeMessage(e, 'shoot.bevestigen') }, { status: e.status })
     return NextResponse.json({ error: 'Bevestigen lukte niet. Probeer het zo opnieuw.' }, { status: 500 })
   }
 }

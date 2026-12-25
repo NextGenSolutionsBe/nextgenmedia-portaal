@@ -19,7 +19,9 @@ export const FEATURES = {
    *
    * De code blijft staan. Wil je ooit terug naar een eigen API met een eigen
    * token — bijvoorbeeld omdat een derde partij niet in Supabase mag — dan zet
-   * je deze vlag op `true` en werkt alles weer.
+   * je deze vlag op `true` en werkt alles weer. Zorg dan eerst dat de trigger
+   * `harrie_verwerk_event` overslaat wat deze API zelf in `harrie_events` zet
+   * (`lead_id` en `resultaat` al ingevuld), anders telt elke gebeurtenis dubbel.
    */
   harrieApi: false,
 } as const

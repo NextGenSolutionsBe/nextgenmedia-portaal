@@ -117,7 +117,8 @@ export async function ontkoppel(token: string | null): Promise<boolean> {
   if (!token) return false
   try {
     const a = await vraag('/api/remote/agent/ontkoppel', { methode: 'POST', body: {}, token })
-    if (a.ok || a.status === 401 || a.status === 404) return true
+    // Een 401 kan ook een verlopen token of een storing zijn: dan is de laptop nog gekoppeld.
+    if (a.ok || (a.status === 403 && tekst((a.json as Record<string, unknown> | null)?.code) === 'ingetrokken')) return true
     log.warn('Ontkoppelen geweigerd', a.status)
     return false
   } catch (e) {

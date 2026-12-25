@@ -1,6 +1,8 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { andersBedrijfFout, magKlantZien } from '@/lib/bedrijven/afscherming-server'
+import { MEDIA } from '@/lib/bedrijven/model'
 import { logAudit, requestMeta } from '@/lib/audit'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
@@ -50,8 +52,12 @@ type ContentItem = {
 // GET — status van de sync voor deze klant
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    const anders = await andersBedrijfFout(actor.id, MEDIA)
+    if (anders) return anders
+    if (!(await magKlantZien(actor.id, id))) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
 
     const { data: client } = await admin
@@ -95,6 +101,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    const anders = await andersBedrijfFout(actor.id, MEDIA)
+    if (anders) return anders
+    if (!(await magKlantZien(actor.id, id))) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
     const { enabled } = await req.json()
     const admin = createAdminSupabaseClient()
 
@@ -133,6 +142,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     const { id } = await params
+    const anders = await andersBedrijfFout(actor.id, MEDIA)
+    if (anders) return anders
+    if (!(await magKlantZien(actor.id, id))) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
 
     const { data: client } = await admin

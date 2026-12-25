@@ -28,6 +28,9 @@ function fmtTime(dt: string | null): string {
   return m ? `${m[1]}:${m[2]}` : '—'
 }
 
+/** Zo lang lezen we: de cron stopt na 60 seconden en de mail moet dan nog vertrekken. */
+const LEES_MS = 40_000
+
 export type DigestResult = { ok: boolean; sent: boolean; clients: number; posts: number; date: string; reason?: string; error?: string }
 
 /** Bouwt en verstuurt de dagsamenvatting voor vandaag (Belgische tijd). */
@@ -45,13 +48,17 @@ export async function sendMetricoolDailyDigest(): Promise<DigestResult> {
 
   const rows: Array<{ name: string; posts: MetricoolPost[] }> = []
   let total = 0
+  let mislukt = 0
+  const start = Date.now()
   for (const c of linked) {
+    if (Date.now() - start > LEES_MS) { mislukt++; continue }
     try {
       const posts = await listScheduledPosts(c.metricool_blog_id as string, date, date)
       if (posts.length > 0) { rows.push({ name: c.company_name, posts }); total += posts.length }
-    } catch { /* per klant veilig falen */ }
+    } catch (e) { mislukt++; console.error('[metricool:dagmail]', e) }
   }
 
+  if (total === 0 && mislukt > 0) return { ok: false, sent: false, clients: 0, posts: 0, date, reason: 'metricool_fout', error: `${mislukt} van ${linked.length} klanten konden niet gelezen worden` }
   if (total === 0) return { ok: true, sent: false, clients: 0, posts: 0, date, reason: 'no_posts' }
 
   rows.sort((a, b) => a.name.localeCompare(b.name))
@@ -67,6 +74,8 @@ export async function sendMetricoolDailyDigest(): Promise<DigestResult> {
       textLines.push(`    – ${fmtTime(p.datetime)}${net}`)
     }
   }
+  const onvolledig = mislukt ? `${mislukt} ${mislukt === 1 ? 'klant kon' : 'klanten konden'} niet gelezen worden in Metricool.` : ''
+  if (onvolledig) textLines.push('', onvolledig)
   textLines.push('', `Overzicht: ${url}`)
   const text = textLines.join('\n')
 
@@ -84,7 +93,8 @@ export async function sendMetricoolDailyDigest(): Promise<DigestResult> {
     <table style="border-collapse:collapse;width:100%;max-width:560px;border:1px solid #eee;border-radius:8px;overflow:hidden">
       <thead><tr style="background:#fafafa"><th align="left" style="padding:8px 12px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#6b7280">Klant</th><th align="left" style="padding:8px 12px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#6b7280">Posts vandaag</th></tr></thead>
       <tbody>${rowsHtml}</tbody>
-    </table>
+    </table>${onvolledig ? `
+    <p style="font-size:12px;color:#6b7280;margin-top:10px">${onvolledig}</p>` : ''}
     <p style="font-size:12px;margin-top:14px"><a href="${url}" style="color:#111">Open het Metricool-overzicht →</a></p>
   </div>`
 

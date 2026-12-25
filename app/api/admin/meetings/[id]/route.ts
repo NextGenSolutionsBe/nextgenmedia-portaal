@@ -10,7 +10,7 @@ import { clickupTaakIdUit } from '@/lib/clickup'
 import { haalMeetingEvent, zetGsmMelding } from '@/lib/sales/google-calendar'
 import { valideerMeeting, wijzigingen, dag, uur, duurMinuten, naamZonderKlant } from '@/lib/meetings/model'
 import {
-  leesMeeting, bewaarMeeting, stapGoogle, stapClickup, planHerinnering, herinneringOpnieuw, annuleer, annuleerGoogle,
+  leesMeeting, bewaarMeeting, stapGoogle, meldWijzigingKlantboeking, stapClickup, planHerinnering, herinneringOpnieuw, annuleer, annuleerGoogle,
   annuleerClickup, bouwHerinnering, laatsteHerinnering, veiligeFout, type HerinneringRij, type MeetingRij,
 } from '@/lib/meetings/server'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
@@ -19,7 +19,7 @@ import { agLijstUit, lijstPad } from '@/lib/agenda/lijst-koppeling'
 import { kaartVanId, meldMeetingOpKaart } from '@/lib/agenda/pipeline-server'
 import type { PipelineKaart } from '@/lib/agenda/pipeline'
 import { magIk } from '@/lib/instellingen/laden'
-import { magKaartZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { magKaartZien, magKlantKoppelen, magMeetingZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { leadVoorMeeting, type MeetingLead } from '@/lib/bellijsten/server'
 
 export const dynamic = 'force-dynamic'
@@ -47,7 +47,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
     if (!UUID.test(params.id)) return NextResponse.json({ error: 'Meeting niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const m = await leesMeeting(admin, params.id)
-    if (!m || !magMeeting(r, m, 'bekijken')) return NextResponse.json({ error: 'Meeting niet gevonden' }, { status: 404 })
+    if (!m || !magMeeting(r, m, 'bekijken') || !(await magMeetingZien({ id: user.id, email: r.persoon?.email }, m))) return NextResponse.json({ error: 'Meeting niet gevonden' }, { status: 404 })
     const lijst = await herinneringen(admin, m.id)
     const laatste = lijst[lijst.length - 1] ?? null
     await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven
@@ -101,7 +101,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (!UUID.test(params.id)) return NextResponse.json({ error: 'Meeting niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     let m = await leesMeeting(admin, params.id)
-    if (!m || !persoon) return NextResponse.json({ error: 'Meeting niet gevonden' }, { status: 404 })
+    if (!m || !persoon || !(await magMeetingZien({ id: user.id, email: persoon.email }, m))) return NextResponse.json({ error: 'Meeting niet gevonden' }, { status: 404 })
     if (!magMeeting(rechten, m, 'aanpassen')) return NextResponse.json({ error: 'Je mag deze meeting niet aanpassen' }, { status: 403 })
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
     const actie = String(b.actie ?? '')
@@ -175,6 +175,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       if (b.client_id !== undefined) {
         clientId = b.client_id ? String(b.client_id) : null
         if (clientId && !UUID.test(clientId)) return NextResponse.json({ error: 'Ongeldige klant.' }, { status: 400 })
+        // Enkel bij een andere klant: het venster stuurt de huidige altijd mee.
+        if (clientId && clientId !== (m.client_id ?? null) && !(await magKlantKoppelen(user.id, clientId))) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
       }
       if (clientId) {
         const { data: klant } = await admin.from('clients').select('company_name, contact_name').eq('id', clientId).maybeSingle()
@@ -186,6 +188,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       if (b.project_id !== undefined) {
         projectId = b.project_id ? String(b.project_id) : null
         if (projectId && !UUID.test(projectId)) return NextResponse.json({ error: 'Ongeldig project.' }, { status: 400 })
+        if (projectId && projectId !== (m.project_id ?? null) && !(await magKaartZien(user.id, projectId))) return NextResponse.json({ error: 'Project niet gevonden.' }, { status: 404 })
       }
       let clickupItemId = m.clickup_item_id ?? null
       if (b.clickup_item !== undefined) {
@@ -211,7 +214,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       // (de meeting zelf telt niet)? Intern mag elk tijdstip: een waarschuwing,
       // die je bewust kan negeren met toch_conflict.
       if (w.tijd && b.controleer_vrij === true && b.toch_conflict !== true && m.agenda_id) {
-        const c = await controleerConflicten(admin, { agendaId: m.agenda_id, start: Date.parse(v.waarde.startsAt), eind: Date.parse(v.waarde.endsAt), negeer: { meetingId: m.id } })
+        const c = await controleerConflicten(admin, { agendaId: m.agenda_id, start: Date.parse(v.waarde.startsAt), eind: Date.parse(v.waarde.endsAt), negeer: { meetingId: m.id }, kijker: persoon })
         if (c.lijst.length || !c.betrouwbaar) {
           return NextResponse.json({
             error: c.lijst.length ? 'Er staat al iets in de agenda op dit moment.' : `Conflicten konden niet gecontroleerd worden: ${c.fout}`,
@@ -232,7 +235,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       // Zelfde Google-afspraak bijwerken (Meet-link blijft, tenzij de meeting op
       // locatie zonder link wordt; genodigden krijgen de update); ClickUp volgt.
       const naarGoogle = w.tijd || w.inhoud || w.genodigden || w.plaats
-      if (naarGoogle) m = await stapGoogle(admin, m, { bijwerken: true, verplaatstVan: w.tijd ? vorigMoment : null })
+      if (naarGoogle) {
+        m = await stapGoogle(admin, m, { bijwerken: true, verplaatstVan: w.tijd ? vorigMoment : null })
+        m = await meldWijzigingKlantboeking(admin, m, w.tijd ? vorigMoment : null)
+      }
       if (naarGoogle || koppeling) m = m.google_status === 'ok' ? await stapClickup(admin, m) : m
       let herinneringFout: string | null = null
       // Al verstuurd en enkel ontvangers gewijzigd of terug aangezet: geen tweede herinnering.
@@ -262,7 +268,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         else return NextResponse.json({ error: 'Onbekende stap' }, { status: 400 })
       } else if (stap === 'google') {
         const hadLink = !!m.meet_url
+        // Een wijziging die eerder bleef hangen (in Google of in de mail): de klant weet ze nog niet.
+        const nogTeMelden = m.google_status === 'fout' || !!m.uitnodiging_fout
         m = await stapGoogle(admin, m)
+        if (nogTeMelden) m = await meldWijzigingKlantboeking(admin, m)
         // Nieuwe Meet-link: ook in de ClickUp-taak zetten.
         if (!hadLink && m.meet_url && m.clickup_task_id) m = await stapClickup(admin, m)
         m = await vervolg(m)

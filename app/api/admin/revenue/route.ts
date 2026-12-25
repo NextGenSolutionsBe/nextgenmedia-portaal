@@ -149,11 +149,16 @@ export async function PATCH(req: NextRequest) {
     if (b.service_slug !== undefined) patch.service_slug = b.service_slug || null
     if (b.notes !== undefined) patch.notes = b.notes || null
     if (b.billing_frequency !== undefined) patch.billing_frequency = VALID_FREQ.includes(b.billing_frequency) ? b.billing_frequency : 'monthly'
-    if (b.amount_per_month !== undefined) patch.amount_per_month = b.amount_per_month === null ? null : (leesGetal(b.amount_per_month) ?? NaN)
+    if (b.amount_per_month !== undefined) patch.amount_per_month = b.amount_per_month === null ? null : leesGetal(b.amount_per_month)
     if (b.start_month !== undefined) patch.start_month = b.start_month || null
     if (b.end_month !== undefined) patch.end_month = b.end_month || null
-    if (b.amount !== undefined) patch.amount = b.amount === null ? null : (leesGetal(b.amount) ?? NaN)
+    if (b.amount !== undefined) patch.amount = b.amount === null ? null : leesGetal(b.amount)
     if (b.transaction_month !== undefined) patch.transaction_month = b.transaction_month || null
+
+    // Een leeg of onleesbaar bedrag mag het bewaarde bedrag nooit stil wissen.
+    if ((['amount_per_month', 'amount'] as const).some((v) => b[v] != null && patch[v] === null)) {
+      return NextResponse.json({ error: 'Geen geldig bedrag (gebruik bv. 1250,50)' }, { status: 400 })
+    }
 
     if (Object.keys(patch).length === 0) return NextResponse.json({ error: 'Geen wijzigingen' }, { status: 400 })
     await safeUpdate(admin, 'revenue_entries', patch, b.id)

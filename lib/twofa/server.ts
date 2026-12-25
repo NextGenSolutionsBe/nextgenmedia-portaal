@@ -178,13 +178,18 @@ export async function wisSessie(sessionId: string | null): Promise<void> {
 /**
  * Na een securitywijziging: alle ANDERE sessies van deze gebruiker intrekken —
  * hun 2FA-markering meteen (middleware/RLS), hun refresh-tokens bij Supabase.
+ * Geeft false als er iets niet lukte (nooit een fout).
  */
-export async function trekAndereSessiesIn(sessie: Sessie): Promise<void> {
+export async function trekAndereSessiesIn(sessie: Sessie): Promise<boolean> {
   const db = createAdminSupabaseClient()
   let q = db.from('twofa_sessies').delete().eq('user_id', sessie.user.id)
   if (sessie.sessionId) q = q.neq('session_id', sessie.sessionId)
-  await q
-  if (sessie.accessToken) await db.auth.admin.signOut(sessie.accessToken, 'others').catch(() => {})
+  const { error } = await q
+  const af = sessie.accessToken ? await db.auth.admin.signOut(sessie.accessToken, 'others').catch((e: Error) => ({ error: e })) : null
+  // Bestaat onze eigen sessie niet meer, dan heeft Supabase ze net allemaal beëindigd (na een nieuw wachtwoord).
+  const fout = error ?? (af?.error?.name === 'AuthSessionMissingError' ? null : af?.error)
+  if (fout) console.error('[sessies] andere sessies intrekken mislukt:', fout.message)
+  return !fout
 }
 
 /** Alle 2FA-markeringen van een gebruiker wissen (admin-reset). */
@@ -276,8 +281,20 @@ export async function wachtwoordMetLimiet(userId: string, email: string | null |
   return klopt ? 'ok' : 'fout'
 }
 
-/** Alle sessies van een gebruiker intrekken: 2FA-markeringen én aanmeldsessies (refresh-tokens). */
-export async function trekAlleSessiesIn(userId: string): Promise<void> {
-  await wisAlleSessies(userId)
-  await createAdminSupabaseClient().rpc('trek_auth_sessies_in', { p_user: userId })
+/** Een login kreeg een ander e-mailadres: wie er met het vorige nog in zit, moet eruit (een nieuw wachtwoord doet dat al bij Supabase). Geeft een waarschuwing als dat niet lukte. */
+export async function uitloggenNaNieuwAdres(userId: string): Promise<string | undefined> {
+  if (await trekAlleSessiesIn(userId).catch(() => false)) return undefined
+  return 'Het e-mailadres is aangepast, maar wie nog ingelogd is kon niet uitgelogd worden. Stel ook een nieuw wachtwoord in, dat logt iedereen uit.'
+}
+
+/** Alle sessies van een gebruiker intrekken: 2FA-markeringen én aanmeldsessies (refresh-tokens). false = niet (helemaal) gelukt. */
+export async function trekAlleSessiesIn(userId: string): Promise<boolean> {
+  const db = createAdminSupabaseClient()
+  const [stap, sessies] = await Promise.all([
+    db.from('twofa_sessies').delete().eq('user_id', userId),
+    db.rpc('trek_auth_sessies_in', { p_user: userId }),
+  ])
+  const fout = stap.error ?? sessies.error
+  if (fout) console.error('[sessies] intrekken mislukt:', fout.message)
+  return !fout
 }

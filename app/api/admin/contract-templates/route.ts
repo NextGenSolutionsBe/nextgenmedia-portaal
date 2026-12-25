@@ -1,6 +1,6 @@
 import { safeMessage } from '@/lib/api-error'
 import { MAX_UPLOAD_MB, fileTooBig } from '@/lib/upload'
-import { haalOpgeladenPdf, isOpgeladenPad, ruimOpgeladenOp } from '@/lib/contracten/pdf-opgeladen-server'
+import { haalOpgeladenPdf, isOpgeladenPad, ruimOpgeladenOp, waaromNietTeTekenen } from '@/lib/contracten/pdf-opgeladen-server'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient, insertResilient , isActiveStaff } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
@@ -52,6 +52,8 @@ export async function POST(req: NextRequest) {
     }
 
     const pdfBytes = pdfPad ? await haalOpgeladenPdf(admin, pdfPad) : pdf ? new Uint8Array(await pdf.arrayBuffer()) : null
+    const nietTekenbaar = pdfBytes ? await waaromNietTeTekenen(pdfBytes) : null
+    if (nietTekenbaar) return NextResponse.json({ error: nietTekenbaar }, { status: 400 })
 
     const { data: tpl, error: tplErr } = await insertResilient(
       admin,

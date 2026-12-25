@@ -2,9 +2,10 @@ import 'server-only'
 import { createHash, randomBytes } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dag, plusDagen, TZ, type Item } from './model'
-import { keren, reeksItems, reeksItemId, blokIntervallen, type Reeks } from './reeksen'
+import { keren, reeksItems, reeksItemId, blokIntervallen, type Reeks, type Blok } from './reeksen'
 import type { Beschikbaarheid, Bezet } from './team'
 import type { Kijker, Zicht } from './server'
+import { persoonVanKoppeling } from './bezet-server'
 
 type Admin = SupabaseClient
 
@@ -24,7 +25,7 @@ export function reeksZichtbaar(r: Pick<Reeks, 'personen' | 'eigenaar_id' | 'priv
   return true
 }
 
-const naarReeks = (r: Record<string, unknown>): Reeks => ({
+export const naarReeks = (r: Record<string, unknown>): Reeks => ({
   ...(r as unknown as Reeks),
   personen: (r.personen as string[] | null) ?? [], dagen: ((r.dagen as number[] | null) ?? []).map(Number),
   uitzonderingen: ((r.uitzonderingen as string[] | null) ?? []).map(String), interval_weken: Number(r.interval_weken) || 1,
@@ -55,10 +56,11 @@ export async function reeksenInBereik(admin: Admin, z: Zicht, vanIso: string, to
   return uit
 }
 
-/** Eén reeks, enkel als je ze mag aanpassen (je staat erop, maakte ze, of bent zaakvoerder). */
-export async function eigenReeks(admin: Admin, k: Kijker, id: unknown): Promise<Reeks> {
+/** Eén reeks, enkel als je ze mag aanpassen (je staat erop, maakte ze, of bent zaakvoerder). `ookVerwijderd` om ze terug te zetten. */
+export async function eigenReeks(admin: Admin, k: Kijker, id: unknown, opts: { ookVerwijderd?: boolean } = {}): Promise<Reeks> {
   if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) throw new Error('Onbekende reeks')
-  const { data } = await admin.from('ag_reeksen').select(REEKS_VELDEN).eq('id', id).is('verwijderd_op', null).maybeSingle()
+  const vraag = admin.from('ag_reeksen').select(REEKS_VELDEN).eq('id', id)
+  const { data } = await (opts.ookVerwijderd ? vraag : vraag.is('verwijderd_op', null)).maybeSingle()
   if (!data) throw new Error('Deze reeks bestaat niet meer.')
   const r = naarReeks(data as Record<string, unknown>)
   if (!k.isAdmin && r.eigenaar_id !== k.persoonId && !r.personen.includes(k.persoonId)) throw new Error('Enkel wie op de reeks staat, kan ze aanpassen.')
@@ -89,7 +91,8 @@ export async function keerAlsItem(admin: Admin, k: Kijker, r: Reeks, datum: stri
   const id = (data as { id: string }).id
   const { data: geldig } = r.personen.length ? await admin.from('ag_personen').select('id').in('id', r.personen) : { data: [] }
   const ids = ((geldig ?? []) as { id: string }[]).map((p) => p.id)
-  if (ids.length) await admin.from('ag_toegewezen').insert(ids.map((p) => ({ item_id: id, persoon_id: p })))
+  const zet = () => admin.from('ag_toegewezen').upsert(ids.map((p) => ({ item_id: id, persoon_id: p })), { onConflict: 'item_id,persoon_id', ignoreDuplicates: true })
+  if (ids.length && (await zet()).error && (await zet()).error) throw new Error('De taak is bewaard, maar wie erop staat niet. Zet de mensen er nog eens op.')
   return id
 }
 
@@ -126,7 +129,8 @@ export async function icalLinksVan(admin: Admin, persoonId: string): Promise<{ t
 /** Van wie is deze link? Null als hij niet (meer) bestaat. */
 export async function icalVanToken(admin: Admin, token: string): Promise<{ persoonId: string; team: boolean } | null> {
   if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return null
-  const { data } = await admin.from('ag_ical_links').select('id, persoon_id, team').eq('token_hash', icalHash(token)).is('ingetrokken_op', null).maybeSingle()
+  const { data, error } = await admin.from('ag_ical_links').select('id, persoon_id, team').eq('token_hash', icalHash(token)).is('ingetrokken_op', null).maybeSingle()
+  if (error) throw new Error(error.message)
   if (!data) return null
   const l = data as { id: string; persoon_id: string; team: boolean }
   await admin.from('ag_ical_links').update({ laatst_gebruikt_op: new Date().toISOString() }).eq('id', l.id)
@@ -140,17 +144,17 @@ export const icalPeriode = (nu = new Date()) => {
 }
 
 /**
- * Vaste blokken van de persoon achter een agenda (via de ClickUp-persoon van die agenda) voor de
- * Meeting Inplanner: klantboekingen kunnen er niet in, intern geeft het een waarschuwing.
+ * Vaste blokken en herhalende afspraken van de persoon achter een agenda (via de ClickUp-persoon van
+ * die agenda, anders op naam) voor de Meeting Inplanner: klantboekingen kunnen er niet in, intern
+ * geeft het een waarschuwing.
  * Lukt het lezen niet, dan geen blokken (de rest van de planner blijft werken).
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function vasteBlokkenVoor(admin: any, clickupId: string | number | null | undefined, vanMs: number, totMs: number): Promise<{ start: number; end: number; titel: string }[]> {
-  if (clickupId === null || clickupId === undefined || clickupId === '') return []
+export async function vasteBlokkenVoor(admin: any, clickupId: string | number | null | undefined, vanMs: number, totMs: number, naam?: string | null): Promise<Blok[]> {
   try {
-    const { data: p } = await admin.from('ag_personen').select('id').eq('clickup_id', String(clickupId)).maybeSingle()
-    if (!p) return []
+    const persoonId = await persoonVanKoppeling(admin, { clickup_assignee_id: clickupId, name: naam })
+    if (!persoonId) return []
     const van = new Date(vanMs - 86_400_000).toISOString().slice(0, 10), tot = new Date(totMs + 86_400_000).toISOString().slice(0, 10)
-    return blokIntervallen(await laadReeksen(admin as Admin, van, tot), (p as { id: string }).id, vanMs, totMs)
+    return blokIntervallen(await laadReeksen(admin as Admin, van, tot), persoonId, vanMs, totMs)
   } catch { return [] }
 }

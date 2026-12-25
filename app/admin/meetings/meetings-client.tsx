@@ -1144,7 +1144,7 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
             {m.uitnodiging_fout && <p className="text-xs text-red-700">{m.uitnodiging_fout}</p>}
             {d.antwoordenFout && m.uitnodiging_via !== 'app' && <p className="text-xs text-gray-500">Antwoorden niet op te halen: {d.antwoordenFout}</p>}
           </>,
-          actief && m.uitnodiging_via === 'app' && m.uitnodiging_status === 'mislukt' && m.google_status === 'ok' ? knop('uitnodiging', 'Opnieuw versturen', { actie: 'opnieuw', stap: 'google' }, 'Uitnodiging opnieuw verstuurd.') : null)}
+          actief && m.uitnodiging_via === 'app' && (m.uitnodiging_status === 'mislukt' || !!m.uitnodiging_fout) && m.google_status === 'ok' ? knop('uitnodiging', 'Opnieuw versturen', { actie: 'opnieuw', stap: 'google' }, 'Uitnodiging opnieuw verstuurd.') : null)}
         {m.bron === 'klantboeking' && rij('Bevestiging',
           m.status === 'geannuleerd' ? { label: 'Bevestiging vervallen', toon: 'neutraal' } : m.bevestiging_status === 'verzonden' ? { label: 'Bevestiging verstuurd', toon: 'ok' } : m.bevestiging_status === 'mislukt' ? { label: 'Bevestiging mislukt', toon: 'fout' } : { label: 'Geen bevestiging', toon: 'neutraal' },
           <>
@@ -1261,7 +1261,12 @@ function AfspraakVenster({ a, opties, onSluit, onVeranderd }: { a: Afspraak; opt
   const kan = opties.rechten.aanpassen && opties.rechten.verkoop
   async function doe(sleutel: string, fn: () => Promise<unknown>, ok: string) {
     setBezig(sleutel)
-    try { await fn(); toast.success(ok); onVeranderd(); onSluit() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
+    try {
+      const r = await fn() as { waarschuwing?: string | null } | null | undefined
+      toast.success(ok)
+      if (r?.waarschuwing) toast.warning(r.waarschuwing, { duration: 12000 })
+      onVeranderd(); onSluit()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
   }
   const h = a.herinnering
   return (

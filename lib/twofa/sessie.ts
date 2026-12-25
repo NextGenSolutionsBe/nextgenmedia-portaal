@@ -60,3 +60,17 @@ export function zelfdeOorsprong(h: { get(n: string): string | null }): boolean {
   if (!origin || !host) return false
   try { return new URL(origin).host === host } catch { return false }
 }
+
+/**
+ * Komt dit verzoek van een andere site, ook een ander subdomein van ons? Voor elke schrijfactie met de
+ * cookies van de app (middleware). Ontbreken beide headers, dan is het geen browser en zijn er ook
+ * geen cookies van een bezoeker om te misbruiken: dan niet weigeren.
+ */
+export function vreemdeOorsprong(h: { get(n: string): string | null }): boolean {
+  const site = h.get('sec-fetch-site')
+  if (site) return site === 'same-site' || site === 'cross-site'
+  const origin = h.get('origin')
+  if (!origin) return false
+  const host = h.get('x-forwarded-host') ?? h.get('host')
+  try { return new URL(origin).host !== host } catch { return true }
+}

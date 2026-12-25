@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { padOnder } from '@/lib/veilig-pad'
 import { randomUUID } from 'crypto'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
@@ -139,7 +140,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
 
     const { error } = await admin.from('partner_payments').delete().eq('id', paymentId).eq('freelancer_id', id)
     if (error) throw new Error(error.message)
-    if (existing.proof_path) {
+    // Enkel een bewijs van deze partner: in dezelfde bucket staan ook de contracten.
+    if (padOnder(existing.proof_path, `partner-payments/${id}/`)) {
       try { await admin.storage.from(BUCKET).remove([existing.proof_path as string]) } catch { }
     }
 

@@ -1,6 +1,7 @@
 import 'server-only'
 import { revalidatePath } from 'next/cache'
-import { inclFromExcl } from '@/lib/invoices'
+import { factuurBestaat, inclFromExcl } from '@/lib/invoices'
+import { dagBrussel } from './planner-model'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { logAudit } from '@/lib/audit'
 import { logContractEvent } from '@/lib/contract-audit'
@@ -38,13 +39,13 @@ export type PlanResultaat =
 
 const TESTKLANT = /^test$/i
 
-/** Facturen en maandreeksen die al aan het contract hangen (geannuleerde tellen niet). */
+/** Facturen en maandreeksen die al aan het contract hangen (geannuleerde tellen niet, samengevoegde wel). */
 async function bestaandeFacturatie(admin: Admin, id: string): Promise<number> {
   const [f, r] = await Promise.all([
-    admin.from('invoices').select('id, status').eq('contract_id', id),
+    admin.from('invoices').select('id, status, gebundeld_in').eq('contract_id', id),
     admin.from('recurring_invoices').select('id, deleted_at').eq('contract_id', id),
   ])
-  const facturen = ((f.data ?? []) as { status: string }[]).filter((x) => !['geannuleerd', 'gecrediteerd'].includes(x.status)).length
+  const facturen = ((f.data ?? []) as { status: string; gebundeld_in: string | null }[]).filter(factuurBestaat).length
   const reeksen = ((r.data ?? []) as { deleted_at: string | null }[]).filter((x) => !x.deleted_at).length
   return facturen + reeksen
 }
@@ -84,7 +85,7 @@ export async function berekenPlan(admin: Admin, contractId: string, opties: { me
   const { posten, btwPct, moment, opmerkingen } = postenVoorContract(c, ai, klant?.btw_nummer ?? null)
   // Nog niet getekend (Slim invullen vóór ondertekening): wat geen datum heeft, plannen we vanaf vandaag.
   const vandaag = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
-  const getekendOp = c.signed_at ? String(c.signed_at).slice(0, 10) : opties.terugvalVandaag ? vandaag : null
+  const getekendOp = c.signed_at ? dagBrussel(c.signed_at) : opties.terugvalVandaag ? vandaag : null
   const plan = maakPlan({ contractTitel: c.title ?? 'contract', getekendOp, posten, btwPct, moment, ...(!c.signed_at && opties.terugvalVandaag ? { terugvalLabel: 'vandaag' } : {}) })
   plan.opmerkingen.unshift(...opmerkingen)
   if (aiFout) plan.opmerkingen.push(`Het contract kon niet gelezen worden (${aiFout}); gepland uit de gegevens in de app.`)
@@ -112,6 +113,9 @@ export async function planFacturenUitContract(admin: Admin, contractId: string, 
     return { status: 'onvolledig', ontbreekt: plan.ontbreekt, opmerkingen: plan.opmerkingen }
   }
 
+  // Het lezen van de pdf duurt een tijd: voegde iemand intussen zelf facturen toe, dan niet nog eens.
+  const intussen = await bestaandeFacturatie(admin, contractId)
+  if (intussen > 0) return { status: 'al_gepland', aantal: intussen }
   const ids = await bewaarFacturen(admin, contract, c.client_id, plan.facturen, {
     ...opties, note: 'Automatisch gepland uit het getekende contract. Kijk titel, omschrijving en bedrag na voor je factureert.', bron: 'Automatisch gepland uit het getekende contract',
   })
@@ -195,9 +199,9 @@ export type FactuurVoorstel = {
  */
 export async function voorstelFacturen(admin: Admin, contractId: string): Promise<FactuurVoorstel> {
   const { plan, aiFout, contract } = await berekenPlan(admin, contractId, { terugvalVandaag: true })
-  const { data: bestaand } = await admin.from('invoices').select('voorstel_sleutel, invoice_month, invoice_date, amount_excl, status').eq('contract_id', contractId)
-  const rijen = ((bestaand ?? []) as { voorstel_sleutel: string | null; invoice_month: string | null; invoice_date: string | null; amount_excl: number | null; status: string }[])
-    .filter((r) => !['geannuleerd', 'gecrediteerd'].includes(r.status))
+  const { data: bestaand } = await admin.from('invoices').select('voorstel_sleutel, invoice_month, invoice_date, amount_excl, status, gebundeld_in').eq('contract_id', contractId)
+  const rijen = ((bestaand ?? []) as { voorstel_sleutel: string | null; invoice_month: string | null; invoice_date: string | null; amount_excl: number | null; status: string; gebundeld_in: string | null }[])
+    .filter(factuurBestaat)
   const sleutels = new Set(rijen.map((r) => r.voorstel_sleutel).filter(Boolean))
   const maandBedrag = new Set(rijen.map((r) => `${r.invoice_month ?? String(r.invoice_date ?? '').slice(0, 7)}|${Math.round(Number(r.amount_excl ?? 0) * 100)}`))
   const facturen = plan.facturen.map((f) => ({ ...f, bestaat: sleutels.has(`${contractId}:${f.sleutel}`) || maandBedrag.has(`${f.datum.slice(0, 7)}|${Math.round(f.bedrag * 100)}`) }))

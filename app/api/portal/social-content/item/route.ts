@@ -7,9 +7,11 @@ import { publicatie, STATUS_LABEL, type Status } from '@/lib/content/kalender-be
 import { magBewerken, magIngeplandMarkeren, magOvergang, magVerwijderen } from '@/lib/content/kalender-rol'
 import { kalenderPoort, geenRecht, logContentActiviteit, leesContentActiviteit } from '@/lib/content/kalender-beheer-server'
 import { clickupConfigured, deleteTask } from '@/lib/clickup'
+import { haalTerugVoorVerwijderen } from '@/lib/content/metricool-plannen-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
+export const maxDuration = 60
 
 /**
  * De klant werkt in zijn eigen contentkalender — enkel wat zijn rol toelaat
@@ -142,6 +144,8 @@ export async function DELETE(req: NextRequest) {
     const { data: item } = await admin.from('social_content_items').select('id, title, status, planned_date, clickup_task_id, klant_aangemaakt_op').eq('id', id).eq('client_id', session.clientId).maybeSingle()
     if (!item) return NextResponse.json({ error: 'Item niet gevonden.' }, { status: 404 })
     if (!magVerwijderen(rechten, item)) return geenRecht(rechten.verwijderen === 'eigen_concepten' ? 'Je kan enkel een concept verwijderen dat je zelf aanmaakte.' : 'Je kan geen items verwijderen.')
+    // Al ingepland in Metricool: eerst terug naar concept, anders verschijnt de post toch.
+    if ((await haalTerugVoorVerwijderen(admin, [id])).length) return NextResponse.json({ error: 'Deze post staat al ingepland en kon nu niet teruggehaald worden. Probeer het zo opnieuw.' }, { status: 409 })
     const { error } = await admin.from('social_content_items').delete().eq('id', id).eq('client_id', session.clientId)
     if (error) throw new Error(error.message)
     // Zelfde opruiming als bij NextGenMedia: de gekoppelde ClickUp-taak verdwijnt mee.

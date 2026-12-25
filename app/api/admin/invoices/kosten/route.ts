@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
+import { magKlantZien, magRijZien } from '@/lib/bedrijven/afscherming-server'
+import { magIk } from '@/lib/instellingen/laden'
 import { stelClassificatieVoor, type Classificatie } from '@/lib/facturen/kosten-winst'
 import { laadFactuurMetKosten, kostprijsSuggestie, logKost, raaktVesting, type FactuurRef } from '@/lib/facturen/kosten-data'
 
@@ -28,11 +30,13 @@ function refUit(b: Record<string, unknown>): FactuurRef | null {
   if (rec && UUID.test(rec) && maand && /^\d{4}-\d{2}$/.test(maand)) return { recurring_id: rec, maand }
   return null
 }
+const magRef = (userId: string, ref: FactuurRef) => (ref.invoice_id ? magRijZien(userId, 'invoices', ref.invoice_id) : magRijZien(userId, 'recurring_invoices', ref.recurring_id))
 const refKolommen = (ref: FactuurRef) => (ref.invoice_id ? { invoice_id: ref.invoice_id, recurring_id: null, maand: null } : { invoice_id: null, recurring_id: ref.recurring_id, maand: ref.maand })
 
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const ik = await requireStaff()
+    if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const sp = req.nextUrl.searchParams
     const admin = createAdminSupabaseClient()
 
@@ -40,12 +44,14 @@ export async function GET(req: NextRequest) {
     if (sp.get('suggestie')) {
       const omschrijving = sp.get('omschrijving') ?? ''
       const voorstel = stelClassificatieVoor(omschrijving)
-      const kostprijs = await kostprijsSuggestie(admin, sp.get('client_id'), omschrijving)
+      const klantId = sp.get('client_id')
+      const kostprijs = await kostprijsSuggestie(admin, (await magKlantZien(ik.id, klantId)) ? klantId : null, omschrijving)
       return NextResponse.json({ voorstel, kostprijs })
     }
 
     const ref = refUit(Object.fromEntries(sp.entries()))
     if (!ref) return NextResponse.json({ error: 'invoice_id of recurring_id + maand vereist' }, { status: 400 })
+    if (!(await magRef(ik.id, ref))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const f = await laadFactuurMetKosten(admin, ref)
     if (!f) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const logQuery = ref.invoice_id
@@ -66,6 +72,9 @@ export async function POST(req: NextRequest) {
     const b = await req.json() as Record<string, unknown>
     const admin = createAdminSupabaseClient()
     const actie = String(b.action ?? '')
+    // De middleware vraagt voor elke POST enkel "toevoegen"; wijzigen en verwijderen hebben hun eigen recht.
+    const recht = ['lijn_verwijderen', 'kost_verwijderen'].includes(actie) ? 'verwijderen' : ['lijn_wijzigen', 'kost_wijzigen', 'kost_annuleren', 'kost_herstellen'].includes(actie) ? 'aanpassen' : null
+    if (recht && !(await magIk('invoices', recht))) return NextResponse.json({ error: `Je hebt geen recht om kosten en lijnen ${recht === 'verwijderen' ? 'te verwijderen' : 'aan te passen'}.` }, { status: 403 })
 
     // De referentie: rechtstreeks, of via de lijn/kost die gewijzigd wordt.
     let ref = refUit(b)
@@ -80,6 +89,7 @@ export async function POST(req: NextRequest) {
     }
     if (!ref) return NextResponse.json({ error: 'Factuurreferentie ontbreekt.' }, { status: 400 })
 
+    if (!(await magRef(actor.id, ref))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const voor = await laadFactuurMetKosten(admin, ref)
     if (!voor) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const vesting = await raaktVesting(admin, voor.kop.contract_id)
@@ -138,7 +148,8 @@ export async function POST(req: NextRequest) {
       if (b.line_id !== undefined) {
         const lid = tekst(b.line_id)
         if (lid && !voor.lijnen.some((l) => l.id === lid)) return NextResponse.json({ error: 'Die lijn hoort niet bij deze factuur.' }, { status: 400 })
-        velden.line_id = lid
+        // Een kost van een samengevoegde factuur toont hier de kopie van haar lijn: ongewijzigd laten, dan klopt ze ook nog na Terug apart.
+        if (actie === 'kost_toevoegen' || lid !== (voor.kosten.find((k) => k.id === tekst(b.cost_id))?.line_id ?? null)) velden.line_id = lid
       }
       if (velden.kostprijs_excl !== undefined && velden.kostprijs_excl !== null && Number(velden.kostprijs_excl) < 0) return NextResponse.json({ error: 'Een kostprijs kan niet negatief zijn.' }, { status: 400 })
       if (actie === 'kost_toevoegen') {

@@ -3,6 +3,8 @@ import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { inclFromExcl } from '@/lib/invoices'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
+import { veiligOphalen } from '@/lib/veilig-ophalen'
+import { careReeksId } from './care-reeks'
 import {
   pakketVan, opslagStand, opslagMelding, urenDezeMaand, deadlineNaWerkuren, supportStatus, monitoringAlarm, leesOverdracht,
   leesCareLinks, isPakketKey, reactieLabel, veiligeMonitorUrl, OVERDRACHT_STAPPEN, SUPPORT_KANALEN, type CareInst, type Overdracht, type OpslagStand,
@@ -195,12 +197,24 @@ async function careFactuurInstellen(admin: Admin, care: CareRijVol, inst: CareIn
   const btw = settings.facturatie.standaard_btw_pct
   const termijn = await betaaltermijnVan(admin, 'nextgensolutions', settings.facturatie.betalingstermijn_dagen)
   const rij: Record<string, unknown> = {
-    client_id: care.client_id, start_month: start, description: `Care ${pakket.naam}: ${care.naam}`,
+    id: careReeksId(care.id, care.reeks_id), client_id: care.client_id, start_month: start, description: `Care ${pakket.naam}: ${care.naam}`,
     amount_excl: pakket.prijs, vat_pct: btw, amount_incl: inclFromExcl(pakket.prijs, btw), active: true,
     payment_term_days: termijn, bedrijf: 'nextgensolutions',
   }
   let ins = await admin.from('recurring_invoices').insert(rij).select('id').single()
-  for (let i = 0; i < 4 && ins.error; i++) {
+  for (let i = 0; i < 8 && ins.error; i++) {
+    if (ins.error.code === '23505') {
+      // Deze reeks bestaat al: iemand klikte net ook, of de vorige keer viel de koppeling weg.
+      const { data: al } = await admin.from('recurring_invoices').select('deleted_at').eq('id', String(rij.id)).maybeSingle()
+      if (!(al as { deleted_at: string | null } | null)?.deleted_at) {
+        const q = admin.from('ngs_care').update({ reeks_id: rij.id, updated_at: nu() }).eq('id', care.id)
+        await (care.reeks_id ? q.eq('reeks_id', care.reeks_id) : q.is('reeks_id', null))
+        throw new CareFout('De Care-factuur staat al in Te factureren.')
+      }
+      rij.id = careReeksId(care.id, String(rij.id))
+      ins = await admin.from('recurring_invoices').insert(rij).select('id').single()
+      continue
+    }
     const kol = ins.error.message.match(/Could not find the '([^']+)' column/)?.[1]
     if (!kol || !(kol in rij)) break
     delete rij[kol]
@@ -252,7 +266,8 @@ export async function monitorRonde(admin: Admin): Promise<{ gecontroleerd: numbe
     const start = Date.now()
     let ok = false, status: number | null = null, fout: string | null = null
     try {
-      const r = await fetch(c.monitor_url, { method: 'GET', redirect: 'follow', signal: AbortSignal.timeout(10_000), headers: { 'User-Agent': 'NextGen-Care-monitor' } })
+      const r = await veiligOphalen(c.monitor_url, { method: 'GET', signal: AbortSignal.timeout(10_000), headers: { 'User-Agent': 'NextGen-Care-monitor' } }, { enkelHttps: true })
+      void r.body?.cancel().catch(() => {})
       status = r.status; ok = r.ok
       if (!ok) fout = `HTTP ${r.status}`
     } catch (e) { fout = e instanceof Error ? e.name === 'TimeoutError' ? 'Geen antwoord binnen 10 seconden' : e.message.slice(0, 200) : 'Onbekende fout' }

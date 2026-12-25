@@ -2,9 +2,11 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
+import { weigerActie } from '@/lib/uitvoering/rechten-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { BEDRIJF } from '@/lib/offerte-afzender'
+import { contentDisposition } from '@/lib/contract-archief-model'
 import { klantWorkflow } from '@/lib/ngs/audit'
 import { RapportFout, laadRapport, auditLijst, rapportActie } from '@/lib/ngs/audit-server'
 import { voorstelRapport } from '@/lib/ngs/audit-ai'
@@ -58,7 +60,7 @@ export async function GET(req: NextRequest) {
         akkoord,
       })
       const naam = `Auditrapport ${r.deal.bedrijf}`.replace(/[^\p{L}\p{N} _-]/gu, '').slice(0, 80)
-      return new NextResponse(Buffer.from(bytes), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${naam}.pdf"`, 'Cache-Control': 'no-store' } })
+      return new NextResponse(Buffer.from(bytes), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': contentDisposition(`${naam}.pdf`, 'inline'), 'Cache-Control': 'no-store' } })
     }
     return NextResponse.json(await laadRapport(admin, sp.get('deal')), { headers: { 'Cache-Control': 'no-store' } })
   } catch (e) {
@@ -72,6 +74,8 @@ export async function POST(req: NextRequest) {
   if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
+    const geenRecht = await weigerActie(['ngs_levering', 'nextgensolutions'], b.actie)
+    if (geenRecht) return geenRecht
     const admin = createAdminSupabaseClient()
     const door = await wie(user)
     if (b.actie === 'voorstel') {

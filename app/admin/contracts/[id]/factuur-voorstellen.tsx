@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Loader2, Sparkles, Trash2, Plus, AlertTriangle, Check, X, FileText } from 'lucide-react'
 import { formatEuro } from '@/lib/utils'
 import { leesGetal } from '@/lib/getal'
+import { termijnOfStandaard } from '@/lib/invoices'
 import { INP } from '@/app/admin/instellingen/ui'
 import { FREQUENTIES, MOMENTEN, maakVoorstellen, ontbrekend, type Afspraken, type FactuurMoment, type Frequentie, type Voorstel } from '@/lib/facturatie/factuurvoorstellen'
 
@@ -100,7 +101,7 @@ export function FactuurVoorstellen({ contractId, waarde, onSluit, onBevestigd }:
     try {
       const r = await fetch(`/api/admin/contracts/${contractId}/factuurvoorstellen`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'bevestigen', betaaltermijn: Number(termijn) || 30, voorstellen: gekozen.map((x) => ({ periode: x.handmatig ? x.datum.slice(0, 7) : x.periode, van: x.handmatig ? `${x.datum.slice(0, 7)}-01` : x.van, tot: x.handmatig ? x.datum : x.tot, datum: x.datum, artikel: x.artikel, omschrijving: x.omschrijving, bedrag_excl: x.bedrag_excl, btw_pct: x.btw_pct, forceer: x.forceer })) }),
+        body: JSON.stringify({ action: 'bevestigen', betaaltermijn: termijnOfStandaard(termijn), voorstellen: gekozen.map((x) => ({ periode: x.handmatig ? x.datum.slice(0, 7) : x.periode, van: x.handmatig ? `${x.datum.slice(0, 7)}-01` : x.van, tot: x.handmatig ? x.datum : x.tot, datum: x.datum, artikel: x.artikel, omschrijving: x.omschrijving, bedrag_excl: x.bedrag_excl, btw_pct: x.btw_pct, forceer: x.forceer })) }),
       })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       const over = (j.overgeslagen as { periode: string; reden: string }[]) ?? []

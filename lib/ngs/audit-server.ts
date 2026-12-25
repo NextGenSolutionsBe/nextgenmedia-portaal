@@ -137,7 +137,9 @@ export async function rapportActie(admin: Admin, b: Record<string, unknown>, doo
     // Werking versie 3: een getekend rapport ligt vast (de klant tekende voor exact deze workflows en prijzen).
     const { data: g } = await admin.from('ngs_deals').select('rapport_getekend_op').eq('id', deal.id).maybeSingle()
     if ((g as { rapport_getekend_op?: string | null } | null)?.rapport_getekend_op) throw new RapportFout('De klant tekende dit rapport: het ligt vast.', 409)
-    await admin.from('ngs_deals').update({ rapport_afgerond_op: null, rapport_afgerond_door: null, updated_at: nu() }).eq('id', deal.id)
+    const { data: open, error } = await admin.from('ngs_deals').update({ rapport_afgerond_op: null, rapport_afgerond_door: null, updated_at: nu() }).eq('id', deal.id).is('rapport_getekend_op', null).select('id')
+    if (error) throw new Error(error.message)
+    if (!open?.length) throw new RapportFout('De klant tekende dit rapport: het ligt vast.', 409)
     await systeem(admin, deal.id, 'Rapport weer geopend', door)
     return { ok: true }
   }

@@ -15,7 +15,8 @@ export default async function PartnerLayout({ children }: { children: React.Reac
   if (roleData?.role !== 'freelancer') redirect('/login')
 
   const { data: partner } = await admin
-    .from('freelancers').select('name').eq('user_id', user.id).maybeSingle()
+    .from('freelancers').select('name, active').eq('user_id', user.id).maybeSingle()
+  if (partner?.active === false) redirect('/login?reden=geen_toegang')
 
   return (
     <div className="min-h-screen">

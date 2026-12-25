@@ -9,7 +9,7 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import {
   inclFromExcl, lastDayOfMonth, billingDateFor, expandRevenueForMonth, normalizeInvoiceStatus,
-  recurringActiveInMonth, INVOICE_STATUSES, INVOICE_DAYS, DEFAULT_VAT, type RevenueEntry, type RecurringInvoice,
+  maandIsGefactureerd, recurringActiveInMonth, termijnOfStandaard, INVOICE_STATUSES, INVOICE_DAYS, DEFAULT_VAT, type RevenueEntry, type RecurringInvoice,
 } from '@/lib/invoices'
 import { removeAutoSetterInvoices } from '@/lib/sales/setter-invoices'
 import { normaliseerRegels, berekenTotalen, regelUitBedrag } from '@/lib/facturen/regels'
@@ -18,6 +18,10 @@ import { stelClassificatieVoor, type KostenStatus, type Classificatie } from '@/
 import { stopRecurring, zetMaandStatus, werkToekomstigeMaandenBij } from '@/lib/facturatie/recurring'
 import { requestMeta } from '@/lib/audit'
 import { magIk } from '@/lib/instellingen/laden'
+import { zetReeksLijnen } from '@/lib/facturatie/reeks-server'
+import { koppelFout } from '@/lib/facturatie/afscherming-server'
+import { klantenVoor, magRijZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { rijVanVast } from '@/lib/bedrijven/afscherming'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -155,7 +159,8 @@ type KostenSamenvatting = {
 // GET ?month=YYYY-MM → samengevoegde facturen (eenmalig + recurring) + omzet + klanten
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const month = req.nextUrl.searchParams.get('month')
     if (!month) return NextResponse.json({ error: 'month vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()
@@ -166,13 +171,19 @@ export async function GET(req: NextRequest) {
     // Eerder gemaakte automatische regels ruimen we hier eenmalig op.
     await removeAutoSetterInvoices()
 
-    const [{ data: invoices }, { data: recurring }, { data: recMonths }, { data: revenue }, { data: clients }] = await Promise.all([
+    const vast = await vastVoor(actor.id)
+    const [{ data: alleFacturen }, { data: alleReeksen }, { data: recMonths }, { data: revenue }, { data: alleKlanten }, mijnKlanten] = await Promise.all([
       admin.from('invoices').select('*').eq('invoice_month', month),
       admin.from('recurring_invoices').select('*'),
       admin.from('recurring_invoice_months').select('*').eq('month', month),
       admin.from('revenue_entries').select('*'),
       admin.from('clients').select('id, company_name').is('archived_at', null).order('company_name'),
+      vast ? klantenVoor(actor.id, vast) : null,
     ])
+    // Wie aan één bedrijf vastzit, ziet enkel wat van dat bedrijf is.
+    const invoices = (alleFacturen ?? []).filter((i) => rijVanVast(vast, actor.id, i))
+    const recurring = (alleReeksen ?? []).filter((i) => rijVanVast(vast, actor.id, i))
+    const clients = (alleKlanten ?? []).filter((k) => !mijnKlanten || mijnKlanten.has(k.id))
 
     // Contracttitels voor gekoppelde facturen (best-effort).
     const contractTitles = new Map<string, string>()
@@ -210,10 +221,11 @@ export async function GET(req: NextRequest) {
         setterName: i.setter_id ? (setterNames.get(i.setter_id as string) ?? null) : null,
       })
     }
-    const recRow = new Map((recMonths ?? []).map((m: { recurring_id: string; status: string; clickup_task_id: string | null; billing_date?: string | null }) => [m.recurring_id, m]))
+    const recRow = new Map((recMonths ?? []).map((m: { recurring_id: string; status: string; clickup_task_id: string | null; billing_date?: string | null; invoice_id?: string | null; verwijderd_op?: string | null }) => [m.recurring_id, m]))
     for (const r of (recurring ?? []) as RecurringInvoice[]) {
-      if (!recurringActiveInMonth(r, month)) continue
       const mr = recRow.get(r.id)
+      // Een maand die al gefactureerd is blijft staan, ook als de reeks intussen korter is.
+      if (!recurringActiveInMonth(r, month) && !maandIsGefactureerd(mr)) continue
       rows.push({
         rowId: `rec:${r.id}:${month}`, kind: 'recurring', sourceId: r.id, month,
         client_id: r.client_id, service_slug: r.service_slug, description: r.description,
@@ -246,7 +258,7 @@ export async function GET(req: NextRequest) {
       }
     } catch { /* kostenlaag nog niet beschikbaar */ }
 
-    const omzet = expandRevenueForMonth((revenue ?? []) as RevenueEntry[], month)
+    const omzet = expandRevenueForMonth(((revenue ?? []) as RevenueEntry[]).filter((x) => !mijnKlanten || (!!x.client_id && mijnKlanten.has(x.client_id))), month)
     const omzetExcl = omzet.reduce((s, x) => s + x.amount_excl, 0)
 
     // Prognoses bestaan niet meer; de voortgang van een maand is nu simpelweg
@@ -275,6 +287,11 @@ async function postHandler(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const vat = b.vat_pct != null ? Number(b.vat_pct) : DEFAULT_VAT
     const excl = Number(b.amount_excl) || 0
+    if (b.action === 'one_time' || b.action === 'aanmaken' || b.action === 'recurring') {
+      const [fout, reeksOk] = await Promise.all([koppelFout(actor.id, b), b.recurring_maand?.recurring_id ? magRijZien(actor.id, 'recurring_invoices', String(b.recurring_maand.recurring_id)) : true])
+      if (fout) return fout
+      if (!reeksOk) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
+    }
 
     // Eenmalige factuur
     if (b.action === 'one_time') {
@@ -284,12 +301,12 @@ async function postHandler(req: NextRequest) {
       // Automatische prognose-koppeling (link bestaande of maak nieuwe aan).
       const revenueId = b.revenue_id || await linkOrCreateForecast(admin, { client_id: b.client_id || null, service_slug: b.service_slug || null, month, amount_excl: excl, description: b.description || null, recurring: false })
       const incl = inclFromExcl(excl, vat)
-      const status = INVOICE_STATUSES.includes(b.status) ? b.status : 'te_versturen'
       const id = await safeInsertId(admin, 'invoices', {
         client_id: b.client_id || null, service_slug: b.service_slug || null, invoice_month: month,
         invoice_date: invoiceDate, description: b.description || null,
         amount_excl: excl, vat_pct: vat, amount_incl: incl,
-        status, revenue_id: revenueId, created_by: actor.id,
+        // Een nieuwe factuur staat altijd op te factureren; afwerken is een aparte stap met een eigen recht.
+        status: 'te_versturen', revenue_id: revenueId, created_by: actor.id,
         contract_id: b.contract_id || null, contract_bedrag_excl: excl, currency: 'EUR',
       })
       // Interne factuurlijnen (classificatie/kostprijs) uit het formulier — best-effort.
@@ -399,7 +416,7 @@ async function postHandler(req: NextRequest) {
         amount_excl: excl, vat_pct: vat, amount_incl: inclFromExcl(excl, vat),
         active: b.active !== false, revenue_id: revenueId, invoice_day: invoiceDay, created_by: actor.id,
         contract_id: b.contract_id || null, verantwoordelijke: b.verantwoordelijke ? String(b.verantwoordelijke).slice(0, 120) : null,
-        payment_term_days: b.payment_term_days === undefined || b.payment_term_days === null || b.payment_term_days === '' ? null : Math.max(0, Math.round(Number(b.payment_term_days) || 30)),
+        payment_term_days: b.payment_term_days === undefined || b.payment_term_days === null || b.payment_term_days === '' ? null : termijnOfStandaard(b.payment_term_days),
         mededeling: b.mededeling ? String(b.mededeling).slice(0, 4000) : null,
         klant_referentie: b.klant_referentie ? String(b.klant_referentie).trim().slice(0, 200) : null,
       })
@@ -414,16 +431,27 @@ async function postHandler(req: NextRequest) {
     // Status zetten (werkt voor beide types; recurring per maand)
     if (b.action === 'status') {
       const status = INVOICE_STATUSES.includes(b.status) ? b.status : 'te_versturen'
+      // Zelfde rechten als in de planner en op de factuur zelf.
+      const weg = status === 'geannuleerd' || status === 'gecrediteerd'
+      if (!(await magIk('invoices', weg ? 'verwijderen' : 'goedkeuren'))) return NextResponse.json({ error: weg ? 'Je hebt geen recht om facturen te annuleren of te crediteren.' : 'Je hebt geen recht om facturen als gefactureerd te markeren.' }, { status: 403 })
+      const nietAnnuleren = NextResponse.json({ error: 'Een verstuurde of betaalde factuur kan niet geannuleerd worden. Crediteer ze via de factuur zelf.' }, { status: 400 })
       if (b.kind === 'recurring') {
         if (!b.source_id || !b.month) return NextResponse.json({ error: 'source_id en month vereist' }, { status: 400 })
         const month = String(b.month).slice(0, 7)
+        const [{ data: rij }, zien] = await Promise.all([admin.from('recurring_invoice_months').select('status, invoice_id').eq('recurring_id', b.source_id).eq('month', month).maybeSingle(), magRijZien(actor.id, 'recurring_invoices', String(b.source_id))])
+        if (!zien) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
+        if (rij?.invoice_id) return NextResponse.json({ error: 'Deze maand heeft een eigen factuur. Open die factuur.' }, { status: 409 })
+        if (status === 'geannuleerd' && normalizeInvoiceStatus(rij?.status) === 'verstuurd') return nietAnnuleren
         // Centrale helper: legt bij 'verstuurd' bedrag + factuurdatum vast als momentopname.
         const r = await zetMaandStatus(admin, b.source_id, month, status, { id: actor.id, email: actor.email ?? null })
         try { revalidatePath('/admin/invoices'); revalidatePath('/admin/invoices/planner') } catch { }
         return NextResponse.json({ ok: true, warning: r.warning })
       } else {
         if (!b.source_id) return NextResponse.json({ error: 'source_id vereist' }, { status: 400 })
-        const { data: inv } = await admin.from('invoices').select('id, status, sent_at').eq('id', b.source_id).maybeSingle()
+        const { data: inv } = await admin.from('invoices').select('*').eq('id', b.source_id).maybeSingle()
+        if (!inv || !(await magRijZien(actor.id, 'invoices', String(b.source_id)))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
+        if ((status === 'te_versturen' || status === 'verstuurd') && inv.gebundeld_in) return NextResponse.json({ error: 'Deze factuur zit in een andere factuur. Zet ze daar eerst terug apart.' }, { status: 409 })
+        if (status === 'geannuleerd' && normalizeInvoiceStatus(inv.status) === 'verstuurd') return nietAnnuleren
         const patch: Record<string, unknown> = { status, updated_at: new Date().toISOString() }
         if (status === 'verstuurd') { patch.sent_at = inv?.sent_at ?? new Date().toISOString(); patch.sent_by_email = actor.email ?? null }
         if (status === 'te_versturen') { patch.sent_at = null; patch.sent_by_email = null }
@@ -444,11 +472,15 @@ async function postHandler(req: NextRequest) {
 // PATCH { kind, id, ...velden } — eenmalige factuur of recurring-definitie bewerken/koppelen
 async function patchHandler(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const b = await req.json()
     if (!b.id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     const table = b.kind === 'recurring' ? 'recurring_invoices' : 'invoices'
+    const [zien, fout] = await Promise.all([magRijZien(actor.id, table, String(b.id)), koppelFout(actor.id, { client_id: b.client_id })])
+    if (!zien) return NextResponse.json({ error: b.kind === 'recurring' ? 'Terugkerende facturatie niet gevonden' : 'Factuur niet gevonden' }, { status: 404 })
+    if (fout) return fout
 
     const patch: Record<string, unknown> = {}
     if (b.client_id !== undefined) patch.client_id = b.client_id || null
@@ -476,6 +508,11 @@ async function patchHandler(req: NextRequest) {
       const excl = b.amount_excl !== undefined ? Number(b.amount_excl) : Number(cur?.amount_excl ?? 0)
       const vat = b.vat_pct !== undefined ? Number(b.vat_pct) : Number(cur?.vat_pct ?? DEFAULT_VAT)
       patch.amount_excl = excl; patch.vat_pct = vat; patch.amount_incl = inclFromExcl(excl, vat)
+      // De artikelen van een reeks komen op de factuur: die gaan mee.
+      if (b.kind === 'recurring' && cur) {
+        const uitleg = await zetReeksLijnen(admin, String(b.id), cur, { excl, btw: vat })
+        if (uitleg) return NextResponse.json({ error: uitleg }, { status: 409 })
+      }
     }
     if (Object.keys(patch).length === 0) return NextResponse.json({ error: 'Geen wijzigingen' }, { status: 400 })
     const { error } = await admin.from(table).update(patch).eq('id', b.id)
@@ -503,6 +540,7 @@ async function deleteHandler(req: NextRequest) {
     if (!id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     if (kind === 'recurring') {
+      if (!(await magRijZien(actor.id, 'recurring_invoices', id))) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
       // Nooit hard verwijderen: toekomstige maanden annuleren, historiek en
       // verstuurde facturen behouden, prognose stoppen.
       const meta = requestMeta(req)

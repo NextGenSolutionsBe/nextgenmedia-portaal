@@ -53,7 +53,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         naam={ik.naam}
         email={ik.email}
         fotoVersie={ik.fotoVersie}
-        instellingen={instellingen}
+        /* Enkel wat de zijbalk leest: bedragen, doelen en bankgegevens horen niet in elke browser. */
+        instellingen={{ modules: instellingen.modules, rechten: instellingen.rechten }}
         rol={rol}
         verborgenPersoonlijk={verborgenPersoonlijk}
         toonInstellingen={toonInstellingen}

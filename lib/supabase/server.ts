@@ -4,6 +4,7 @@ import { cache } from 'react'
 import { type SupabaseClient } from '@supabase/supabase-js'
 import type { User } from '@supabase/supabase-js'
 import { createAdminSupabaseClient } from './admin-client'
+import { isAuthStoring, volgVernieuwing } from './auth-fout'
 
 // De service-role client woont in een eigen bestand (zie daar waarom), maar
 // blijft hier gewoon beschikbaar zodat bestaande imports ongemoeid blijven.
@@ -11,6 +12,7 @@ export { createAdminSupabaseClient }
 
 export async function createClient() {
   const cookieStore = await cookies()
+  const volg = volgVernieuwing()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return createServerClient<any>(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -22,6 +24,8 @@ export async function createClient() {
         },
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         setAll(cookiesToSet: any[]) {
+          // Een storing bij het vernieuwen: auth-js wil de sessie wissen, maar ze is gewoon nog geldig.
+          if (isAuthStoring(volg.status())) return
           try {
             cookiesToSet.forEach(({ name, value, options }: { name: string; value: string; options?: unknown }) =>
               cookieStore.set(name, value, options as Parameters<typeof cookieStore.set>[2])
@@ -31,6 +35,8 @@ export async function createClient() {
           }
         },
       },
+      cookieOptions: { secure: process.env.NODE_ENV === 'production' },
+      global: { fetch: volg.fetch },
     }
   )
 }

@@ -25,7 +25,7 @@ import { IS_MAC, KOPPEL_PAGINA, PLATFORM, PORTAAL, PORTAAL_IS_STANDAARD, PROTOCO
 import { Invoer } from './main/input/injector'
 import { LibnutInjector } from './main/input/libnut'
 import { log, veilig } from './main/log'
-import { machineId, osVersie, standaardNaam } from './main/machine'
+import { isVergrendeld, machineId, osVersie, standaardNaam } from './main/machine'
 import {
   bewaarInstellingen,
   bewaarKoppeling,
@@ -94,6 +94,8 @@ let instellingen: Instellingen = { remote_aan: true, opstarten_ingesteld: false 
 let token: string | null = null
 let online = false
 let vergrendeld = false
+/** Zelf vastgesteld bij het starten, niet door een lock-screen gemeld: blijven nakijken. */
+let vergrendeldGepeild = false
 let slaapt = false
 let updateNodig = false
 let rechtenStand: Rechten = { scherm: 'nvt', toegankelijkheid: 'nvt' }
@@ -279,6 +281,7 @@ async function kijkVersieNa(): Promise<void> {
 // ── Koppelen via link ────────────────────────────────────────────────────────
 
 let wachtendeCode: string | null = null
+let linkVraagOpen = false
 
 async function verwerkLink(url: string): Promise<void> {
   let u: URL
@@ -291,16 +294,35 @@ async function verwerkLink(url: string): Promise<void> {
   const actie = u.hostname || u.pathname.replace(/^\/+/, '').split('/')[0]
   if (actie !== 'koppel') return
   const code = normaliseerCode(u.searchParams.get('code') ?? '')
-  if (koppeling && isGeldigeCode(code)) {
-    const { response } = await dialog.showMessageBox({
-      type: 'question',
-      buttons: ['Opnieuw koppelen', 'Annuleren'],
-      defaultId: 1,
-      cancelId: 1,
-      message: `Deze laptop is al gekoppeld aan ${koppeling.eigenaar_naam || 'een account'}.`,
-      detail: 'Wil je hem opnieuw koppelen met deze code?',
-    })
-    if (response !== 0) return
+  if (isGeldigeCode(code)) {
+    // Een link kan van iedereen komen, en wie de code maakte wordt de eigenaar: altijd eerst vragen.
+    if (linkVraagOpen) return
+    linkVraagOpen = true
+    try {
+      if (IS_MAC) app.focus({ steal: true })
+      const { response } = await dialog.showMessageBox(
+        koppeling
+          ? {
+              type: 'question',
+              buttons: ['Opnieuw koppelen', 'Annuleren'],
+              defaultId: 1,
+              cancelId: 1,
+              message: `Deze laptop is al gekoppeld aan ${koppeling.eigenaar_naam || 'een account'}.`,
+              detail: 'Wil je hem opnieuw koppelen met deze code?',
+            }
+          : {
+              type: 'question',
+              buttons: ['Koppelen', 'Annuleren'],
+              defaultId: 1,
+              cancelId: 1,
+              message: `Deze laptop koppelen met code ${codeLeesbaar(code)}?`,
+              detail: 'Doe dit enkel als je deze code net zelf aanvroeg in het portaal. Wie de code maakte, kan deze laptop overnemen.',
+            },
+      )
+      if (response !== 0) return
+    } finally {
+      linkVraagOpen = false
+    }
   }
   wachtendeCode = isGeldigeCode(code) ? codeLeesbaar(code) : null
   const w = toonKoppelVenster()
@@ -611,10 +633,12 @@ async function start(): Promise<void> {
 
   powerMonitor.on('lock-screen', () => {
     vergrendeld = true
+    vergrendeldGepeild = false
     stuurStand()
   })
   powerMonitor.on('unlock-screen', () => {
     vergrendeld = false
+    vergrendeldGepeild = false
     werkRechtenBij()
     stuurStand()
   })
@@ -644,7 +668,23 @@ async function start(): Promise<void> {
     schermenVeranderd()
   })
 
+  // Na een update start de agent soms op een vergrendelde laptop: er komt dan geen lock-screen meer.
+  if (!vergrendeld && (await isVergrendeld()) === true) {
+    vergrendeld = true
+    vergrendeldGepeild = true
+    log.info('Gestart terwijl de laptop vergrendeld is')
+  }
+
   setInterval(werkRechtenBij, 30_000)
+  setInterval(() => {
+    if (!vergrendeldGepeild) return
+    void isVergrendeld().then((nu) => {
+      if (nu !== false || !vergrendeldGepeild) return
+      vergrendeld = false
+      vergrendeldGepeild = false
+      stuurStand()
+    })
+  }, 30_000)
   setInterval(() => {
     if (token && Date.now() - laatsteVersieCheck > ZES_UUR) void kijkVersieNa()
   }, 15 * 60_000)

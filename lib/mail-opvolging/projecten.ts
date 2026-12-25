@@ -7,6 +7,7 @@
 // een korte samenvatting en de gegevens van de klant. Een mens beslist: Ja maakt
 // een projectkaart in Opvolging, Nee laat het voorstel verdwijnen.
 
+import { bevatAdres } from '@/lib/leads/bestaand'
 import { DIENSTEN, normaliseerDiensten, type Bedrijf, type DienstKey, type ProjectVerantwoordelijke } from '@/lib/opdrachten-kanban'
 
 export type MailProjectStatus = 'voorstel' | 'ja' | 'nee' | 'al_op_bord'
@@ -185,12 +186,12 @@ type Kaart = { id: string; client_id: string | null; klant_vrij: string | null; 
 /**
  * Staat deze prospect al op het bord? (een lopende kaart met hetzelfde e-mailadres
  * in de omschrijving, of dezelfde bedrijfsnaam, zoals een websiteaanvraag die al
- * een kaart werd). Zelfde regel als /api/leads/website.
+ * een kaart werd). Een adres telt enkel als geheel, zoals bij /api/leads/website.
  */
 export function kaartVoorProspect<K extends Kaart>(c: Pick<Contact, 'email' | 'bedrijf'> & { van?: string | null }, kaarten: K[]): K | null {
-  const adressen = [c.email, c.van].filter((x): x is string => !!x).map((x) => x.toLowerCase())
+  const adressen = [c.email, c.van].filter((x): x is string => !!x)
   const sleutel = naamSleutel(c.bedrijf)
-  return kaarten.find((k) => adressen.some((a) => String(k.omschrijving ?? '').toLowerCase().includes(a)) || (sleutel.length >= 3 && naamSleutel(k.klant_vrij) === sleutel)) ?? null
+  return kaarten.find((k) => adressen.some((a) => bevatAdres(k.omschrijving, a)) || (sleutel.length >= 3 && naamSleutel(k.klant_vrij) === sleutel)) ?? null
 }
 
 /** De omschrijving op de kaart: wie het is en hoe we hen bereiken (zelfde vorm als een websiteaanvraag). */

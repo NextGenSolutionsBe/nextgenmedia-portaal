@@ -2,6 +2,7 @@ import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { kolomVan } from '@/lib/opdrachten-kanban'
+import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import {
   KIEZEN, FASES_SLEUTEL, SOORTEN, BEDRIJF_NAAM, isNgsSoort, isUitvoeringBedrijf, fasesVan, faseVanKaart, beginFase, kaartenVoorProject,
   controleerFases, soortLabel, soortInfo, leesDeadline, leesWie, pipelineRegel, waaromNietNaarSoort,
@@ -312,14 +313,15 @@ export async function voegLopendeToe(admin: Admin, bedrijf: UitvoeringBedrijf, o
   if (bedrijf === 'nextgensolutions' && ngsSoort !== undefined && ngsSoort !== null && !isNgsSoort(ngsSoort)) throw new UitvoeringFout('Kies audit, implementatie of anders.')
   let n = 0
   for (const id of ids) {
-    const { data } = await admin.from('opdrachten').select('status').eq('id', id).maybeSingle()
-    const status = (data as { status?: string } | null)?.status
-    if (!status || kolomVan(status) !== 'uitvoering') continue
+    const { data } = await admin.from('opdrachten').select('status, merk, bedrijf, diensten, contract_id').eq('id', id).maybeSingle()
+    const k = data as Pick<PipelineKaart, 'status' | 'merk' | 'bedrijf' | 'diensten' | 'contract_id'> | null
+    if (!k?.status || kolomVan(k.status) !== 'uitvoering') continue
+    // Enkel kaarten die op dit bord horen (zelfde regel als de lijst waaruit je kiest).
+    if (kaartenVoorProject(k).bedrijf !== bedrijf) continue
     const uit = await maakUitvoeringKaarten(admin, id, door, isNgsSoort(ngsSoort) ? { ngsSoort } : {})
-    if (uit && uit.bedrijf === bedrijf) n += uit.nieuw.length
-    if (isNgsSoort(ngsSoort)) {
-      const { data: c } = await admin.from('opdrachten').select('contract_id').eq('id', id).maybeSingle()
-      const cid = (c as { contract_id?: string | null } | null)?.contract_id
+    if (uit) n += uit.nieuw.length
+    if (bedrijf === 'nextgensolutions' && isNgsSoort(ngsSoort)) {
+      const cid = k.contract_id
       if (cid) await admin.from('contracts').update({ ngs_soort: ngsSoort }).eq('id', cid).is('ngs_soort', null).then(() => null, () => null)
     }
   }
@@ -332,9 +334,8 @@ export async function bewaarFases(admin: Admin, soort: unknown, fases: unknown):
   if (!s) throw new UitvoeringFout('Onbekende soort.')
   const c = controleerFases(fases)
   if (!c.ok) throw new UitvoeringFout(c.fout)
+  const ruw = await leesOmTeWijzigen(admin, FASES_SLEUTEL)
   const huidig = await leesFaseInstellingen(admin)
-  const { data } = await admin.from('app_settings').select('value').eq('key', FASES_SLEUTEL).maybeSingle()
-  const ruw = (data as { value?: unknown } | null)?.value
   const waarde = { ...(ruw && typeof ruw === 'object' && !Array.isArray(ruw) ? ruw as Record<string, unknown> : {}), ...huidig, [s.key]: c.fases }
   const { error } = await admin.from('app_settings').upsert({ key: FASES_SLEUTEL, value: waarde }, { onConflict: 'key' })
   if (error) throw new Error(error.message)

@@ -304,12 +304,40 @@ export const takenTeLaat = (taken: { status: TaakStatus; deadline: string | null
 // ── Wat de medewerker ziet ───────────────────────────────────────────────────
 
 /** Velden die een medewerker nooit krijgt: alles met geld of interne afspraken. */
-export const VERBORGEN_VOOR_MEDEWERKER = ['contract_id', 'opdracht_id', 'intern', 'bedrag', 'waarde', 'contract_waarde', 'interne_notitie'] as const
+export const VERBORGEN_VOOR_MEDEWERKER = ['contract_id', 'opdracht_id', 'project', 'project_vorige_status', 'intern', 'bedrag', 'waarde', 'contract_waarde', 'interne_notitie'] as const
 
 export function voorMedewerker<T extends Record<string, unknown>>(wo: T): Omit<T, (typeof VERBORGEN_VOOR_MEDEWERKER)[number]> {
   const kopie: Record<string, unknown> = { ...wo }
   for (const k of VERBORGEN_VOOR_MEDEWERKER) delete kopie[k]
   return kopie as Omit<T, (typeof VERBORGEN_VOOR_MEDEWERKER)[number]>
+}
+
+/**
+ * De tijdlijn voor een medewerker: geen interne notities, geen naam van een bestand dat enkel
+ * intern is (de regel komt er bij het opladen, het slotje pas daarna; `interneNamen` null = niet
+ * te lezen, dan geen enkele bestandsregel van het team), en de reden van een collega die
+ * weigerde is enkel voor het team.
+ */
+export function eventsVoorMedewerker<E extends { soort: string; tekst: string; van: string; door_naam: string | null; personeel_id: string | null }>(events: E[], interneNamen: string[] | null, personeelId: string): E[] {
+  const verborgen = new Set((interneNamen ?? []).flatMap((n) => [`Bestand: ${n}.`, `Bestand weg: ${n}.`]))
+  return events
+    .filter((e) => e.soort !== 'intern' && !(e.soort === 'bestand' && e.van === 'team' && (interneNamen === null || verborgen.has(e.tekst))))
+    .map((e) => (e.soort === 'geweigerd' && e.personeel_id !== personeelId ? { ...e, tekst: `${e.door_naam ?? 'Een collega'} weigerde de opdracht.` } : e))
+}
+
+/** Mag deze medewerker bestanden toevoegen of weghalen? Zelfde regel als het scherm: geaccepteerd, en nog niet goedgekeurd. */
+export function magBestanden(wo: { status: WoStatus }, ik: { status: Persoon['status'] }): string | null {
+  if (ik.status !== 'geaccepteerd') return 'Accepteer de opdracht eerst.'
+  if (wo.status === 'afgerond' || wo.status === 'geannuleerd') return 'Deze opdracht is afgesloten.'
+  return null
+}
+
+/**
+ * Staan de velden die iemand wil bewaren nog zoals bij het lezen? Dan mag hij ze zetten, ook al
+ * veranderde er intussen iets anders aan de opdracht (een link, de status, een ander veld).
+ */
+export function veldenOngewijzigd(invoer: Record<string, unknown>, eerst: Record<string, unknown>, nu: Record<string, unknown>): boolean {
+  return Object.keys(invoer).every((k) => k === 'versie' || !(k in eerst) || JSON.stringify(eerst[k] ?? null) === JSON.stringify(nu[k] ?? null))
 }
 
 // ── Bestanden ────────────────────────────────────────────────────────────────

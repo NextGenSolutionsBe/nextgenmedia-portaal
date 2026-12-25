@@ -8,6 +8,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { leesOfferte, markeerVerstuurd, publiekeLink } from '@/lib/offertes-server'
 import { fout } from '../../_fout'
+import { magOfferte, nietGevonden } from '../../_toegang'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 
 export const dynamic = 'force-dynamic'
@@ -25,9 +26,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const user = await requireStaff()
     if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    if (!(await magOfferte(user.id, id))) return nietGevonden()
     const admin = createAdminSupabaseClient()
     const o = await leesOfferte(admin, id)
-    if (!o) return NextResponse.json({ error: 'Offerte niet gevonden.' }, { status: 404 })
+    if (!o) return nietGevonden()
     if (o.status === 'ingetrokken') return NextResponse.json({ error: 'Deze offerte is ingetrokken.' }, { status: 409 })
     if (o.status === 'geaccepteerd') return NextResponse.json({ error: 'Deze offerte is al geaccepteerd.' }, { status: 409 })
 
@@ -40,8 +42,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (/\{\{\s*[a-z_]+\s*\}\}/i.test(`${onderwerp}\n${tekst}`)) return NextResponse.json({ error: 'De mail bevat nog een niet ingevulde code tussen {{ }}.' }, { status: 400 })
     const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
     if (sleutel) {
-      const { data: al } = await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
-      if (al && (al as { status: string }).status === 'sent') return NextResponse.json({ ok: true, id: (al as { id: string }).id, al_verstuurd: true, verstuurd_op: (al as { created_at: string }).created_at })
+      const { data } = await admin.from('email_messages').select('id, status, created_at, to_email, related_id').eq('verzend_sleutel', sleutel).maybeSingle()
+      const al = data as { id: string; status: string; created_at: string; to_email: string | null; related_id: string | null } | null
+      if (al?.status === 'sent') {
+        // De mail vertrok al, maar de offerte bleef een concept (de databank antwoordde toen niet): nu wel op verstuurd.
+        if (o.status === 'concept' && al.related_id === o.id) {
+          const ident = await leesAdminIdentiteit().catch(() => null)
+          await markeerVerstuurd(admin, o, { aan: al.to_email ?? aan, logId: al.id, door: { id: user.id, email: user.email ?? null, naam: ident?.naam || null } })
+        }
+        return NextResponse.json({ ok: true, id: al.id, al_verstuurd: true, verstuurd_op: al.created_at })
+      }
     }
 
     const merk = mailMerkVan(b.merk ?? o.merk)

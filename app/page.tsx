@@ -3,6 +3,8 @@ import { createClient, createAdminSupabaseClient } from '@/lib/supabase/server'
 import { FEATURES } from '@/lib/features'
 import { pathToModule } from '@/lib/staff'
 import { netteStartpagina } from '@/lib/team/rollen'
+import { ilikeExact } from '@/lib/ilike'
+import { enigeOpEmail, magOpEmailKoppelen } from '@/lib/personeel/koppel-regels'
 
 /**
  * Startpagina van een werknemer volgens zijn rolsjabloon (fase 4), enkel als hij
@@ -75,24 +77,32 @@ export default async function Home() {
    * eigen omgeving: inklokken, planning, beschikbaarheid. Geen rol in
    * user_roles; toegang volgt uit een actieve rij in `personeel`.
    */
-  const { data: teamLid } = await admin
+  const { data: opLogin } = await admin
     .from('personeel')
-    .select('id, actief, account_status')
-    .or(user.email ? `auth_user_id.eq.${user.id},email.ilike.${user.email}` : `auth_user_id.eq.${user.id}`)
+    .select('id, email, actief, account_status')
+    .eq('auth_user_id', user.id)
     .limit(1)
     .maybeSingle()
+  let teamLid = opLogin
+  // Nog niet gekoppeld: dezelfde regel als de middleware en leesTeamLid.
+  if (!teamLid && user.email && magOpEmailKoppelen(role)) {
+    const { data: rijen } = await admin
+      .from('personeel')
+      .select('id, email, actief, account_status')
+      .ilike('email', ilikeExact(user.email))
+      .is('auth_user_id', null)
+      .limit(20)
+    teamLid = enigeOpEmail(rijen, user.email)
+  }
   if (teamLid && teamLid.actief !== false && teamLid.account_status !== 'geblokkeerd' && teamLid.account_status !== 'geen') redirect('/team')
 
-  const lidFilter = user.email
-    ? `auth_user_id.eq.${user.id},email.eq.${user.email}`
-    : `auth_user_id.eq.${user.id}`
-  const { data: kantoorLid } = await admin
-    .from('kantoor_leden')
-    .select('id')
-    .or(lidFilter)
-    .eq('actief', true)
-    .limit(1)
-    .maybeSingle()
+  // Eerst op account, anders op e-mail: enkel een uitnodiging die nog aan geen login hangt.
+  const kantoor = async () => {
+    const lid = () => admin.from('kantoor_leden').select('id').eq('actief', true).limit(1)
+    const { data } = await lid().eq('auth_user_id', user.id).maybeSingle()
+    return data ?? (user.email ? (await lid().is('auth_user_id', null).eq('email', user.email).maybeSingle()).data : null)
+  }
+  const kantoorLid = await kantoor()
   if (kantoorLid) redirect('/kantoor')
 
   // Oude partnerrol zonder Kantoor: enkel naar het partnerportaal als dat aanstaat.

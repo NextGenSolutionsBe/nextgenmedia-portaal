@@ -1,6 +1,9 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { alleRijen } from '@/lib/alle-rijen'
 import { directeKostenVoorContracten } from '@/lib/facturen/kosten-data'
+import { dagBrussel } from '@/lib/facturatie/planner-model'
+import { btwOfStandaard } from '@/lib/invoices'
 import { berekenVesting, berekenWam, factuurUitRij, leesInstellingen, leadSoortVan, type Contract, type ContractBerekend, type ContractTermijn, type GekoppeldeFactuur, type VestingOverzicht, type WamRij, type WamRijBerekend, type WamTermijn } from '@/lib/vesting'
 import { naarContract, naarKost, naarTermijn, naarWam } from '@/lib/vesting-rijen'
 import { NIET_MEETELLEN_SLEUTEL, teBeoordelen, type KandidaatContract } from '@/lib/vesting-snel'
@@ -78,7 +81,7 @@ function naarKandidaat(r: Record<string, unknown>): KandidaatContract {
   return {
     id: String(r.id), titel: String(r.title ?? 'Contract'), status: String(r.status ?? 'draft'),
     client_id: (r.client_id as string | null) ?? null, klant,
-    signed_at: d(r.signed_at), start_date: d(r.start_date),
+    signed_at: dagBrussel(r.signed_at), start_date: d(r.start_date),
     waarde: n(r.contract_waarde_excl) ?? n(r.contract_waarde_voorstel),
   }
 }
@@ -93,7 +96,8 @@ export async function laadVestingData(admin: Admin = createAdminSupabaseClient()
     admin.from('clients').select('id, company_name, sales_verantwoordelijke, appointment_setter').order('company_name'),
     admin.from('vesting_contract_termijnen').select('*').order('factuurdatum').order('volgnr'),
     admin.from('vesting_kosten').select('*').order('created_at'),
-    admin.from('vesting_handtekeningen').select('id, onderwerp, onderwerp_id, vennoot, naam, getekend_op, inhoud_tekst').order('getekend_op'),
+    // Allemaal of een fout: zonder de nieuwste handtekeningen lijkt een getekende kaart nooit getekend.
+    alleRijen<Record<string, unknown>>((a, b) => admin.from('vesting_handtekeningen').select('id, onderwerp, onderwerp_id, vennoot, naam, getekend_op, inhoud_tekst').order('getekend_op').order('id').range(a, b)),
     admin.from('app_settings').select('key, value').in('key', [NIET_MEETELLEN_SLEUTEL, VENNOTEN_SLEUTEL]),
     admin.from('vesting_certificaten').select('id, nummer, onderwerp_id, inhoud_tekst, volledig_op, mail_status, mail_op, mail_fout').order('volledig_op', { ascending: false }),
     admin.from('vesting_wam').select('*').order('nr'),
@@ -104,7 +108,7 @@ export async function laadVestingData(admin: Admin = createAdminSupabaseClient()
   const nietMeetellen = Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []
   const vennoten = leesVennoten(setting(VENNOTEN_SLEUTEL))
   const module = ((moduleContracten.data ?? []) as Record<string, unknown>[])
-  const moduleTitel = new Map(module.map((m) => [String(m.id), { titel: String(m.title ?? 'Contract'), status: String(m.status ?? ''), signed_at: d(m.signed_at) }]))
+  const moduleTitel = new Map(module.map((m) => [String(m.id), { titel: String(m.title ?? 'Contract'), status: String(m.status ?? ''), signed_at: dagBrussel(m.signed_at) }]))
 
   // Geschrapte contracten tellen niet mee in de berekening, maar blijven zichtbaar (en te tekenen).
   const contractRijenAlleRuw = (contracten.data ?? []) as Record<string, unknown>[]
@@ -123,7 +127,9 @@ export async function laadVestingData(admin: Admin = createAdminSupabaseClient()
   const gekoppeld = Array.from(new Set(contractRijen.map((r) => r.contract_id).filter(Boolean))) as string[]
   // Kosten en facturen van die contracten: tegelijk (ze hangen niet van elkaar af).
   const [k, facturen] = await Promise.all([
-    directeKostenVoorContracten(admin, gekoppeld).catch(() => null), // kostenlaag nog niet beschikbaar
+    // Enkel een ontbrekende tabel telt als "kostenlaag nog niet beschikbaar". Een mislukte lezing
+    // stopt hier: anders rekent (en tekent) iedereen op een contract zonder zijn kosten.
+    directeKostenVoorContracten(admin, gekoppeld).catch((e: Error) => { if (/does not exist|could not find the table/i.test(String(e?.message))) return null; throw e }),
     (async (): Promise<GekoppeldeFactuur[]> => {
       try {
         if (!gekoppeld.length) return []
@@ -146,7 +152,7 @@ export async function laadVestingData(admin: Admin = createAdminSupabaseClient()
   const contractTermijnRijen = (contractTermijnen.data ?? []) as Record<string, unknown>[]
   const ctermijnen: ContractTermijn[] = contractTermijnRijen.map((r) => ({
     id: String(r.id), contract_id: String(r.contract_id), volgnr: Number(r.volgnr) || 0, periode: String(r.periode ?? '').slice(0, 7),
-    factuurdatum: d(r.factuurdatum) ?? '', bedrag_excl: Number(r.bedrag_excl) || 0, btw_pct: Number(r.btw_pct) || 21,
+    factuurdatum: d(r.factuurdatum) ?? '', bedrag_excl: Number(r.bedrag_excl) || 0, btw_pct: btwOfStandaard(r.btw_pct),
     status: (['gepland', 'gefactureerd', 'betaald', 'geannuleerd'].includes(String(r.status)) ? r.status : 'gepland') as ContractTermijn['status'],
     betaald_op: d(r.betaald_op), invoice_id: (r.invoice_id as string | null) ?? null, in_contract: r.in_contract !== false, notitie: (r.notitie as string | null) ?? null,
   }))
@@ -170,7 +176,7 @@ export async function laadVestingData(admin: Admin = createAdminSupabaseClient()
     : []
 
   const lijnen = ((kostLijnen.data ?? []) as Record<string, unknown>[]).map(naarKostLijn)
-  const tekeningen = ((handtekeningen.data ?? []) as Record<string, unknown>[]).map((h) => ({
+  const tekeningen = handtekeningen.map((h) => ({
     id: String(h.id), onderwerp: h.onderwerp as Onderwerp, onderwerp_id: String(h.onderwerp_id), vennoot: h.vennoot as Vennoot,
     naam: (h.naam as string | null) ?? null, getekend_op: String(h.getekend_op), inhoud_tekst: String(h.inhoud_tekst),
   })) as Handtekening[]

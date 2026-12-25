@@ -8,12 +8,15 @@ import { aankoopRegels, nodigGoedkeuring } from '@/lib/aankopen/goedkeuring-serv
 import { randomUUID } from 'crypto'
 import { bevestigAankoop, volgendNummer } from '@/lib/aankopen/bewijs'
 import { laadAankoopActor, rechtenVoor } from '@/lib/aankopen/rechten'
+import { GOEDKEUR_VELDEN, zagDezelfde, zelfdeInhoud } from '@/lib/aankopen/gezien'
+import { magKaartZien, magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
 
 const BUCKET = 'contracts'
+const AANGEPAST = 'De aanvraag is intussen aangepast. Herlaad de pagina en kijk ze opnieuw na.'
 
 // Wie moet er goedkeuren en vanaf welk bedrag (versie 3, fase 4): zie lib/aankopen/goedkeuring-server.ts.
 // Een zaakvoerder: de andere zaakvoerders boven de drempel uit Werking. Een medewerker: altijd, de vennoot van zijn verlof.
@@ -38,6 +41,7 @@ async function postMetAkkoord(req: NextRequest) {
     const vatPct = (leesGetal(fd.get('vat_pct')) ?? 21)
     if (!title) return NextResponse.json({ error: 'Titel is verplicht' }, { status: 400 })
     if (!amountExcl || amountExcl <= 0) return NextResponse.json({ error: 'Bedrag is verplicht' }, { status: 400 })
+    if (vatPct < 0 || vatPct > 100) return NextResponse.json({ error: 'Btw % moet tussen 0 en 100 liggen' }, { status: 400 })
 
     // Optionele link naar de bestelpagina.
     const link = leesBestelLink(fd.get('bestel_link'))
@@ -112,21 +116,37 @@ async function patchMetAkkoord(req: NextRequest) {
 
     if (action === 'decide') {
       const decision = body.decision === 'rejected' ? 'rejected' : 'approved'
-      if ((p.requester_email ?? '').toLowerCase() === (actor.email ?? '').toLowerCase()) {
+      // Ook op de login: na een ander e-mailadres blijft het je eigen aanvraag.
+      if (p.requester_user_id === actor.id || (p.requester_email ?? '').toLowerCase() === (actor.email ?? '').toLowerCase()) {
         return NextResponse.json({ error: 'Je kan je eigen aanvraag niet goedkeuren' }, { status: 400 })
       }
       const regels = await aankoopRegels(admin, { userId: p.requester_user_id ?? null, email: p.requester_email ?? null })
       if (!regels.goedkeurders.includes((actor.email ?? '').toLowerCase())) {
         return NextResponse.json({ error: 'Je goedkeuring is niet vereist voor deze aanvraag' }, { status: 400 })
       }
+      if (p.status !== 'pending') return NextResponse.json({ error: 'Deze aanvraag wacht niet meer op een goedkeuring. Herlaad de pagina.' }, { status: 409 })
+      // Goedkeuren geldt enkel voor wat de goedkeurder op zijn scherm zag; de aanvrager kan intussen iets aangepast hebben.
+      if (decision === 'approved' && !zagDezelfde(body.gezien, p)) return NextResponse.json({ error: AANGEPAST }, { status: 409 })
       // upsert beslissing (één per goedkeurder)
       const { data: existing } = await admin.from('purchase_approvals').select('id').eq('purchase_id', purchase_id).eq('approver_email', actor.email).maybeSingle()
       const payload = { purchase_id, approver_user_id: actor.id, approver_email: actor.email, decision, comment: body.comment?.trim() || null, decided_at: new Date().toISOString() }
       if (existing) await admin.from('purchase_approvals').update(payload).eq('id', existing.id)
       else await admin.from('purchase_approvals').insert(payload)
 
-      const newStatus = await recomputeStatus(admin, purchase_id, regels.goedkeurders, p.needs_approval)
-      await admin.from('purchases').update({ status: newStatus }).eq('id', purchase_id)
+      let newStatus = await recomputeStatus(admin, purchase_id, regels.goedkeurders, p.needs_approval)
+      // Enkel als de aanvraag nog wacht en nog hetzelfde zegt: anders ging een aanpassing (of een collega) net voor.
+      let zet = admin.from('purchases').update({ status: newStatus }).eq('id', purchase_id).eq('status', 'pending')
+      for (const k of GOEDKEUR_VELDEN) zet = p[k] === null || p[k] === undefined ? zet.is(k, null) : zet.eq(k, p[k])
+      const { data: gezet, error: zetFout } = await zet.select('id')
+      if (zetFout) throw new Error(zetFout.message)
+      if (!gezet?.length) {
+        const { data: nu } = await admin.from('purchases').select('*').eq('id', purchase_id).maybeSingle()
+        if (!nu || !zelfdeInhoud(nu, p)) {
+          await admin.from('purchase_approvals').delete().eq('purchase_id', purchase_id).eq('approver_email', actor.email)
+          return NextResponse.json({ error: AANGEPAST }, { status: 409 })
+        }
+        newStatus = nu.status
+      }
       // Beide zaakvoerders akkoord → officieel bevestigd → bewijsdocument (best-effort, één keer per versie).
       if (newStatus === 'approved') { try { await bevestigAankoop(admin, purchase_id, actor.email ?? null) } catch (e) { console.error('[purchases] bewijs:', e instanceof Error ? e.message : e) } }
 
@@ -140,8 +160,14 @@ async function patchMetAkkoord(req: NextRequest) {
     }
 
     if (action === 'submit') {
+      if (p.status !== 'concept') return NextResponse.json({ error: 'Deze aanvraag is al ingediend.' }, { status: 409 })
+      const ik = await laadAankoopActor()
+      if (!ik || !rechtenVoor(ik, p).bewerken) return NextResponse.json({ error: 'Je mag deze aanvraag niet indienen.' }, { status: 403 })
       const newStatus = p.needs_approval ? 'pending' : 'approved_under_threshold'
-      await admin.from('purchases').update({ status: newStatus }).eq('id', purchase_id)
+      // Ook op needs_approval: een aanpassing die er net tussen kwam kan ze boven de drempel gezet hebben.
+      const { data: gezet, error } = await admin.from('purchases').update({ status: newStatus }).eq('id', purchase_id).eq('status', 'concept').eq('needs_approval', p.needs_approval).select('id')
+      if (error) throw new Error(error.message)
+      if (!gezet?.length) return NextResponse.json({ error: 'Deze aanvraag is intussen ingediend of aangepast. Herlaad de pagina.' }, { status: 409 })
       if (newStatus === 'approved_under_threshold') { try { await bevestigAankoop(admin, purchase_id, actor.email ?? null) } catch (e) { console.error('[purchases] bewijs:', e instanceof Error ? e.message : e) } }
       return NextResponse.json({ ok: true, status: newStatus })
     }
@@ -155,8 +181,11 @@ async function patchMetAkkoord(req: NextRequest) {
         const { data: o } = await admin.from('opdrachten').select('client_id').eq('id', opdrachtId).maybeSingle()
         if (!o || o.client_id !== clientId) return NextResponse.json({ error: 'Dat project hoort niet bij die klant.' }, { status: 400 })
       }
+      // Wie aan één bedrijf vastzit, kiest enkel klanten en projecten van dat bedrijf. Wat er al stond, mag blijven staan.
+      if (clientId && clientId !== p.client_id && !(await magKlantKoppelen(actor.id, clientId))) return NextResponse.json({ error: 'Deze klant hoort niet bij jouw bedrijf.' }, { status: 403 })
+      if (opdrachtId && opdrachtId !== p.opdracht_id && !(await magKaartZien(actor.id, opdrachtId))) return NextResponse.json({ error: 'Dit project hoort niet bij jouw bedrijf.' }, { status: 403 })
       const { error } = await admin.from('purchases').update({ client_id: clientId, opdracht_id: opdrachtId }).eq('id', purchase_id)
-      if (error) return NextResponse.json({ error: /client_id|opdracht_id/.test(error.message) ? 'De databank kent deze koppeling nog niet (migratie).' : error.message }, { status: 400 })
+      if (error) return NextResponse.json({ error: /client_id|opdracht_id/.test(error.message) ? 'De databank kent deze koppeling nog niet (migratie).' : safeMessage(error) }, { status: 400 })
       if (p.cost_entry_id) await admin.from('cost_entries').update({ client_id: clientId, opdracht_id: opdrachtId }).eq('id', p.cost_entry_id).then(() => null, () => null)
       await logAudit({
         action: 'purchase.koppel', entityType: 'purchase', entityId: purchase_id, summary: `Aankoop "${p.title}" ${clientId ? 'gekoppeld aan een klant' : 'losgekoppeld'}`,
@@ -168,21 +197,29 @@ async function patchMetAkkoord(req: NextRequest) {
     if (action === 'add_cost') {
       if (!['approved', 'approved_under_threshold'].includes(p.status)) return NextResponse.json({ error: 'Alleen goedgekeurde aankopen' }, { status: 400 })
       if (p.cost_entry_id) return NextResponse.json({ error: 'Al toegevoegd als kost' }, { status: 400 })
-      const { data: cost, error } = await admin.from('cost_entries').insert({
+      // Eerst de aankoop vastzetten op het nummer van de kost: twee klikken tegelijk geven zo nooit twee kosten.
+      const costId = randomUUID()
+      const { data: vast, error: vastFout } = await admin.from('purchases').update({ cost_entry_id: costId }).eq('id', purchase_id).is('cost_entry_id', null).select('id')
+      if (vastFout) throw new Error(vastFout.message)
+      if (!vast?.length) return NextResponse.json({ error: 'Al toegevoegd als kost' }, { status: 400 })
+      const { error } = await admin.from('cost_entries').insert({
+        id: costId,
         name: p.title, category: p.category || 'Aankoop', type: 'one_time',
         cost_date: p.entry_date, amount_excl: p.amount_excl, vat_pct: p.vat_pct,
         notes: `Aankoop goedgekeurd in app${p.supplier ? ' · ' + p.supplier : ''}`,
         ...(p.client_id ? { client_id: p.client_id, opdracht_id: p.opdracht_id ?? null } : {}),
         ...(p.bedrijf ? { bedrijf: p.bedrijf } : {}),
-      }).select('id').single()
-      if (error) throw new Error(error.message)
-      await admin.from('purchases').update({ cost_entry_id: cost.id }).eq('id', purchase_id)
+      })
+      if (error) {
+        await admin.from('purchases').update({ cost_entry_id: null }).eq('id', purchase_id).eq('cost_entry_id', costId)
+        throw new Error(error.message)
+      }
       await logAudit({
         action: 'purchase.add_cost', entityType: 'purchase', entityId: purchase_id,
         summary: `Aankoop "${p.title}" toegevoegd als kost`, actorUserId: actor.id, actorEmail: actor.email ?? null, actorRole: 'admin',
-        metadata: { cost_entry_id: cost.id }, ip: meta.ip, userAgent: meta.userAgent,
+        metadata: { cost_entry_id: costId }, ip: meta.ip, userAgent: meta.userAgent,
       })
-      return NextResponse.json({ ok: true, cost_id: cost.id })
+      return NextResponse.json({ ok: true, cost_id: costId })
     }
 
     return NextResponse.json({ error: 'Onbekende actie' }, { status: 400 })

@@ -56,6 +56,10 @@ export function geldtVoor(i: Pick<Werkinstructie, 'bedrijf' | 'rol_sjabloon'>, p
   return true
 }
 
+/** Mag iemand die niet beheert deze instructie lezen (ook de eerdere versies) en bevestigen? Een concept of iets uit het archief niet. */
+export const leesbaarVoor = (i: Pick<Werkinstructie, 'bedrijf' | 'rol_sjabloon' | 'gearchiveerd_op' | 'concept'>, p: Parameters<typeof geldtVoor>[1]): boolean =>
+  !i.concept && !i.gearchiveerd_op && geldtVoor(i, p)
+
 export type LeesStand = 'gelezen' | 'nieuwe_versie' | 'ongelezen'
 
 /** Las ik de huidige versie, een oudere, of nog niets? */

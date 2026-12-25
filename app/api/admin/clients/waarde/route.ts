@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { leesPersoon, magIk } from '@/lib/instellingen/laden'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
@@ -13,9 +14,11 @@ export const dynamic = 'force-dynamic'
  */
 export async function GET(req: NextRequest) {
   try {
-    if (!(await magIk('finance', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const persoon = await magIk('finance', 'bekijken')
+    if (!persoon) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const id = req.nextUrl.searchParams.get('client_id') ?? ''
     if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: 'Onbekende klant' }, { status: 400 })
+    if (!(await magKlantZien(persoon.userId, id))) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
     const p = await leesPersoon()
     return NextResponse.json({ waarde: await klantWaardeVan(createAdminSupabaseClient(), id), kanTarief: !!p?.isAdmin })
   } catch (e) { return NextResponse.json({ error: safeMessage(e) }, { status: 400 }) }

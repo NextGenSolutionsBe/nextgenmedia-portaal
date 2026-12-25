@@ -12,7 +12,9 @@ import {
   VENNOTEN, certificaatMail, certificaatRegels, certificaatTitel,
   type Akkoord, type CertificaatGegevens, type CertificaatHandtekening, type Onderwerp, type Vennoot,
 } from '@/lib/vesting-akkoord'
+import { certificaatNummer } from '@/lib/vesting-certificaat-nummer'
 import { akkoordVan, type VestingData } from '@/lib/vesting-data-server'
+import { passendeTekens } from '@/lib/pdf-knip'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 
@@ -57,10 +59,9 @@ export async function zorgVoorCertificaat(admin: Admin, data: VestingData, onder
   if (!rij) {
     const huidig = tekst === info.tekst
     const inhoud = JSON.parse(tekst) as Akkoord
-    const vingerafdruk = sha256(tekst)
     const contract = onderwerp === 'contract' ? data.v.contracten.find((c) => c.id === id) : undefined
     const nieuw = {
-      nummer: `VC-${vingerafdruk.slice(0, 10).toUpperCase()}`, onderwerp, onderwerp_id: id, inhoud_tekst: tekst, inhoud,
+      nummer: certificaatNummer(onderwerp, id, tekst), onderwerp, onderwerp_id: id, inhoud_tekst: tekst, inhoud,
       aandeel: huidig && contract && contract.erkenning !== 'uitgesloten' && !contract.wachtOpKlant ? contract.ruweVesting : null,
       stand: huidig ? { marco: data.v.marcoVoorlopig, bram: data.v.bram, chiara: data.v.chiara } : null,
       volledig_op: laatste.op,
@@ -149,8 +150,7 @@ function wikkel(tekst: string, font: PDFFont, grootte: number, breedte: number):
       if (huidig) regels.push(huidig)
       let rest = woord
       while (font.widthOfTextAtSize(rest, grootte) > breedte && rest.length > 1) {
-        let n = rest.length
-        while (n > 1 && font.widthOfTextAtSize(rest.slice(0, n), grootte) > breedte) n--
+        const n = passendeTekens(rest, (s) => font.widthOfTextAtSize(s, grootte) <= breedte)
         regels.push(rest.slice(0, n)); rest = rest.slice(n)
       }
       huidig = rest

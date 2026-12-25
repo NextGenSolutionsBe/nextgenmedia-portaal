@@ -11,6 +11,7 @@ export type Shoot = {
   end_time: string | null
   location: string | null
   briefing: string | null
+  status?: string | null
 }
 
 export function ShootBriefingView({
@@ -35,6 +36,7 @@ export function ShootBriefingView({
         const time = [s.start_time, s.end_time].filter(Boolean).join(' – ')
         return (
           <div key={s.id} className="card-base space-y-4">
+            {s.status === 'geannuleerd' && <span className="status-badge bg-red-100 text-red-700">Geannuleerd</span>}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <div className="flex items-center gap-1.5 text-xs text-gray-500 mb-1">

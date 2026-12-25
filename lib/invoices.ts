@@ -30,6 +30,29 @@ export function normalizeInvoiceStatus(s: string | null | undefined): InvoiceSta
 
 export const DEFAULT_VAT = 21
 
+/** Het bewaarde btw-tarief: 0% (verlegd, buiten de EU) is een echt tarief, enkel leeg of onzin wordt de standaard. */
+export function btwOfStandaard(v: unknown, standaard = DEFAULT_VAT): number {
+  if (v === null || v === undefined || v === '') return standaard
+  const n = Number(v)
+  return Number.isFinite(n) ? n : standaard
+}
+
+/** De betaaltermijn in dagen: 0 (contant) is een echte termijn, enkel leeg of onzin wordt de standaard. */
+export function termijnOfStandaard(v: unknown, standaard = 30): number {
+  if (v === null || v === undefined || v === '') return standaard
+  const n = Number(v)
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : standaard
+}
+
+/**
+ * Bestaat deze factuur nog? Geannuleerd of gecrediteerd niet, behalve als ze samengevoegd is:
+ * dan staat ze op geannuleerd, maar haar bedrag zit in de factuur waar ze in zit.
+ */
+export function factuurBestaat(f: { status?: string | null; gebundeld_in?: string | null; cancelled_at?: string | null }): boolean {
+  if (f.gebundeld_in) return true
+  return !f.cancelled_at && f.status !== 'geannuleerd' && f.status !== 'gecrediteerd'
+}
+
 /** Bedrag incl. btw, op 2 decimalen. */
 export function inclFromExcl(excl: number, vatPct: number): number {
   return Math.round(excl * (1 + vatPct / 100) * 100) / 100
@@ -117,6 +140,14 @@ export function recurringActiveInMonth(r: RecurringInvoice, month: string): bool
   const end = r.end_month ? r.end_month.slice(0, 7) : null
   if (!start) return false
   return start <= month && (!end || month <= end)
+}
+
+/**
+ * Een maand die al gefactureerd is, met het bedrag op de maand zelf. Die blijft bestaan (en meetellen)
+ * als de start of het einde van de reeks later verschuift. Een maand met een eigen factuur telt via die factuur.
+ */
+export function maandIsGefactureerd(rij: { status?: string | null; invoice_id?: string | null; verwijderd_op?: string | null } | null | undefined): boolean {
+  return !!rij && !rij.invoice_id && !rij.verwijderd_op && ['verstuurd', 'betaald', 'gefactureerd'].includes(String(rij.status ?? ''))
 }
 
 const ym = (date: string | null) => (date ? date.slice(0, 7) : null)

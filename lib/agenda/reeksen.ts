@@ -150,15 +150,21 @@ export function blokkenOpMoment(reeksen: Reeks[], persoonId: string, startIso: s
   return uit
 }
 
-/** Alle vaste blokken van een persoon in een periode, als tijdvakken (ms). Voor de vrije momenten van de Meeting Inplanner. */
-export function blokIntervallen(reeksen: Reeks[], persoonId: string, vanMs: number, totMs: number): { start: number; end: number; titel: string }[] {
+/** Een tijdvak (ms) uit een reeks, met wat nodig is om te weten wie de titel mag zien. */
+export type Blok = { start: number; end: number; titel: string } & Pick<Reeks, 'soort' | 'personen' | 'eigenaar_id' | 'prive' | 'lijst_id'>
+
+/**
+ * Alle vaste blokken en herhalende afspraken (bv. een 1-op-1) van een persoon in een periode, als
+ * tijdvakken. Voor de vrije momenten van de Meeting Inplanner. Een herhalende taak blokkeert niets.
+ */
+export function blokIntervallen(reeksen: Reeks[], persoonId: string, vanMs: number, totMs: number): Blok[] {
   const van = new Date(vanMs - 86_400_000).toISOString().slice(0, 10), tot = new Date(totMs + 86_400_000).toISOString().slice(0, 10)
-  const uit: { start: number; end: number; titel: string }[] = []
+  const uit: Blok[] = []
   for (const r of reeksen) {
-    if (r.soort !== 'blok' || !r.van || !r.tot || !r.personen.includes(persoonId)) continue
+    if (r.soort === 'taak' || !r.van || !r.tot || !r.personen.includes(persoonId)) continue
     for (const d of keren(r, van, tot)) {
       const start = Date.parse(zoneNaarIso(d, r.van)), end = Date.parse(zoneNaarIso(d, r.tot))
-      if (start < totMs && end > vanMs) uit.push({ start, end, titel: r.titel })
+      if (start < totMs && end > vanMs) uit.push({ start, end, titel: r.titel, soort: r.soort, personen: r.personen, eigenaar_id: r.eigenaar_id, prive: r.prive, lijst_id: r.lijst_id })
     }
   }
   return uit.sort((a, b) => a.start - b.start)

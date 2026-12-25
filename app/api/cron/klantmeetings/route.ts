@@ -41,14 +41,6 @@ export async function POST(req: NextRequest) {
       console.error('[cron:klantmeetings:events]', e)
       return { fout: 1 }
     })
-    // Founders of Flanders: Instagram-video's die nog niet in de eigen opslag staan (hoogstens 2 per ronde).
-    const founders = await (async () => {
-      const { data } = await admin.from('founders_videos').select('id, embed, media_video_pad, media_status, media_bezig_sinds, media_opgehaald_op').not('embed', 'is', null)
-      const ids = ontbrekendeMedia((data ?? []) as Record<string, unknown>[]).slice(0, 2)
-      const r = await Promise.all(ids.map((id) => kopieerInstagramMedia(admin, id).catch(() => ({ ok: false }))))
-      if (r.some((x) => x.ok)) revalidatePath('/portal/founders')
-      return { opgehaald: r.filter((x) => x.ok).length, mislukt: r.filter((x) => !x.ok).length }
-    })().catch((e) => { console.error('[cron:klantmeetings:founders]', e); return { fout: 1 } })
     // Opleveringen: bestanden die langer dan 3 dagen gedeeld zijn uit de opslag halen.
     const opleveringen = await ruimOpleveringenOp(admin).catch((e) => { console.error('[cron:klantmeetings:opleveringen]', e); return { fout: 1 } })
     // Algemene contracten: bestanden zonder contract opruimen, één keer per uur.
@@ -71,6 +63,10 @@ export async function POST(req: NextRequest) {
     const clearfactsVerkoop = new Date().getUTCMinutes() < 5
       ? await import('@/lib/facturen/clearfacts-verkoop-server').then((m) => m.clearfactsVerkoopRonde(admin)).catch((e) => { console.error('[cron:klantmeetings:clearfacts-verkoop]', e); return { fout: 1 } })
       : null
+    // Koppelingen en gevoelige gegevens die nog leesbaar in de databank staan alsnog versleutelen, één keer per uur.
+    const versleuteld = new Date().getUTCMinutes() < 5
+      ? await import('@/lib/versleutel-rest-server').then((m) => m.versleutelRest(admin)).catch(() => { console.error('[cron:klantmeetings:versleutelen] mislukt'); return { fout: 1 } })
+      : null
     // Facturen → Agenda: per factuurdatum een taak "Factuur sturen" (vangnet naast de ronde na elke wijziging), om het kwartier.
     const factuurTaken = new Date().getUTCMinutes() % 15 < 5
       ? await import('@/lib/facturatie/factuur-taken-server').then((m) => m.syncFactuurTaken(admin)).catch((e) => { console.error('[cron:klantmeetings:factuur-taken]', e); return { fout: 1 } })
@@ -91,7 +87,16 @@ export async function POST(req: NextRequest) {
       .then((m) => m.syncAlleContentkalenders(admin, 12_000))
       .then((r) => ({ klanten: r.klanten, zonderLijst: r.fouten.length }))
       .catch((e) => { console.error('[cron:klantmeetings:content-agenda]', e); return { fout: 1 } })
-    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, algemeneContracten, vergetenPdfs, uurprojecten, fiscaal, clearfactsVerkoop, factuurTaken, akkoordTaken, terugbelTaken, dealKaarten, contentAgenda })
+    // Founders of Flanders: Instagram-video's die nog niet in de eigen opslag staan (hoogstens 2 per ronde).
+    // Als laatste: een trage video mag de andere stappen niet ophouden.
+    const founders = await (async () => {
+      const { data } = await admin.from('founders_videos').select('id, embed, media_video_pad, media_status, media_bezig_sinds, media_opgehaald_op').not('embed', 'is', null)
+      const ids = ontbrekendeMedia((data ?? []) as Record<string, unknown>[]).slice(0, 2)
+      const r = await Promise.all(ids.map((id) => kopieerInstagramMedia(admin, id).catch(() => ({ ok: false }))))
+      if (r.some((x) => x.ok)) revalidatePath('/portal/founders')
+      return { opgehaald: r.filter((x) => x.ok).length, mislukt: r.filter((x) => !x.ok).length }
+    })().catch((e) => { console.error('[cron:klantmeetings:founders]', e); return { fout: 1 } })
+    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, algemeneContracten, vergetenPdfs, uurprojecten, fiscaal, clearfactsVerkoop, versleuteld, factuurTaken, akkoordTaken, terugbelTaken, dealKaarten, contentAgenda })
   } catch (e) {
     console.error('[cron:klantmeetings]', e)
     return NextResponse.json({ ok: false, error: 'Herinneringen niet verwerkt' }, { status: 500 })

@@ -9,6 +9,7 @@ import { zoneNaarIso, STANDAARD_TIJDZONE } from '@/lib/meetings/model'
 
 export type IcsEvent = {
   uid: string | null
+  herhaling_van: string | null // één keer uit een reeks: het oorspronkelijke moment van die keer (RECURRENCE-ID)
   methode: string | null // REQUEST, CANCEL, PUBLISH …
   titel: string
   start_op: string | null
@@ -149,6 +150,8 @@ export function leesIcs(ics: string): IcsEvent[] {
   return uit
 }
 
+const MAX_DUUR_MIN = 366 * 24 * 60
+
 function naarEvent(eig: Eigenschap[], methode: string | null): IcsEvent | null {
   const een = (n: string) => eig.find((e) => e.naam === n) ?? null
   const start = een('DTSTART') ? icsTijd(een('DTSTART')!) : null
@@ -156,7 +159,9 @@ function naarEvent(eig: Eigenschap[], methode: string | null): IcsEvent | null {
   let eind = een('DTEND') ? icsTijd(een('DTEND')!) : null
   if (!eind) {
     const duur = een('DURATION')?.waarde.match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?$/)
-    if (duur) eind = { iso: new Date(Date.parse(start.iso) + ((+(duur[1] ?? 0) * 24 + +(duur[2] ?? 0)) * 60 + +(duur[3] ?? 0)) * 60_000).toISOString(), heelDag: start.heelDag }
+    const minuten = duur ? (+(duur[1] ?? 0) * 24 + +(duur[2] ?? 0)) * 60 + +(duur[3] ?? 0) : null
+    // Langer dan een jaar is onzin (en een te groot getal is geen datum meer): dan zonder einde.
+    if (minuten !== null && minuten <= MAX_DUUR_MIN) eind = { iso: new Date(Date.parse(start.iso) + minuten * 60_000).toISOString(), heelDag: start.heelDag }
   }
   const beschrijving = een('DESCRIPTION') ? ontsnap(een('DESCRIPTION')!.waarde) : null
   const locatie = een('LOCATION') ? ontsnap(een('LOCATION')!.waarde) || null : null
@@ -168,6 +173,7 @@ function naarEvent(eig: Eigenschap[], methode: string | null): IcsEvent | null {
   const deelnemers = eig.filter((e) => e.naam === 'ATTENDEE').map(adres).filter((a): a is { naam: string | null; email: string } => !!a.email)
   return {
     uid: een('UID')?.waarde.trim().slice(0, 300) ?? null,
+    herhaling_van: een('RECURRENCE-ID') ? icsTijd(een('RECURRENCE-ID')!)?.iso ?? null : null,
     methode,
     titel: (een('SUMMARY') ? ontsnap(een('SUMMARY')!.waarde) : '').slice(0, 300) || 'Meeting',
     start_op: start.iso,
@@ -181,6 +187,18 @@ function naarEvent(eig: Eigenschap[], methode: string | null): IcsEvent | null {
     deelnemers: deelnemers.slice(0, 50),
     geannuleerd: methode === 'CANCEL' || status === 'CANCELLED',
   }
+}
+
+/**
+ * Onder welke sleutel een uitnodiging hoort. Een wijziging of annulering van één keer uit een reeks
+ * heeft dezelfde UID als de reeks zelf. In de app staat enkel de eerste keer: gaat het over die keer
+ * (`starts` = de begintijden die we met deze UID al kennen), dan is het die rij, anders een eigen sleutel.
+ * Werd die keer eerder al verplaatst, dan kennen we enkel nog haar nieuwe uur: ook dat telt.
+ */
+export function reeksSleutel(ev: Pick<IcsEvent, 'uid' | 'herhaling_van' | 'start_op'>, starts: (string | null)[]): string | null {
+  if (!ev.uid || !ev.herhaling_van) return ev.uid
+  const keer = [Date.parse(ev.herhaling_van), Date.parse(ev.start_op ?? '')]
+  return starts.some((s) => !!s && keer.includes(Date.parse(s))) ? ev.uid : `${ev.uid}#${ev.herhaling_van}`
 }
 
 /** Teams zet een blok met inbelnummers en "Meer informatie" onder elke uitnodiging: weg ermee. */

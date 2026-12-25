@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Check, X, Loader2, Paperclip, Plus, Clock, Trash2, Pencil, FileDown, History, Undo2, AlertTriangle, ExternalLink } from 'lucide-react'
 import { linkDomein } from '@/lib/aankoop-link'
+import { gezienVan } from '@/lib/aankopen/gezien'
 import { toast } from 'sonner'
 import { formatEuro, formatDate } from '@/lib/utils'
 import { FOUNDER_EMAILS, founderName } from '@/lib/founders'
@@ -186,7 +187,7 @@ export function PurchaseCard({ purchase: p, approvals, currentEmail, attachmentU
             <>
               <input value={comment} onChange={e => setComment(e.target.value)} placeholder="Opmerking (optioneel)" className="w-full px-3 py-1.5 text-sm border border-gray-200 rounded-lg" />
               <div className="flex gap-2">
-                <button onClick={() => act({ action: 'decide', decision: 'approved', comment })} disabled={busy !== null} className="btn-primary text-sm"><Check className="h-4 w-4" />Goedkeuren</button>
+                <button onClick={() => act({ action: 'decide', decision: 'approved', comment, gezien: gezienVan(p) })} disabled={busy !== null} className="btn-primary text-sm"><Check className="h-4 w-4" />Goedkeuren</button>
                 <button onClick={() => act({ action: 'decide', decision: 'rejected', comment })} disabled={busy !== null} className="btn-danger text-sm"><X className="h-4 w-4" />Afkeuren</button>
               </div>
             </>

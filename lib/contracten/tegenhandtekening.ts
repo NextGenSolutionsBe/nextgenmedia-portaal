@@ -12,6 +12,7 @@
 
 import { BEDRIJF } from '@/lib/offerte-afzender'
 import { canonicalStatus } from '@/lib/contract-status'
+import { pngVeilig } from './png-veilig'
 
 /** x en y in % vanaf linksboven, breedte en hoogte in PDF-punten (zoals de zone van de klant). */
 export type OnsZone = { page: number; x: number; y: number; w: number; h: number }
@@ -129,6 +130,7 @@ export function leesHandtekening(v: unknown): { ok: true; base64: string } | { o
   const bytes = Math.floor((m[1].length * 3) / 4)
   if (bytes < 300) return { ok: false, fout: 'Teken eerst je handtekening.' }
   if (bytes > 1_500_000) return { ok: false, fout: 'De handtekening is te groot. Probeer opnieuw.' }
+  if (!pngVeilig(m[1])) return { ok: false, fout: 'De handtekening is ongeldig. Teken opnieuw.' }
   return { ok: true, base64: m[1] }
 }
 

@@ -2,7 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { waitUntil } from '@vercel/functions'
 import { planNaOndertekening } from '@/lib/facturatie/contract-plan-server'
 import { MAX_UPLOAD_MB, fileTooBig } from '@/lib/upload'
-import { haalOpgeladenPdf, isOpgeladenPad, ruimOpgeladenOp } from '@/lib/contracten/pdf-opgeladen-server'
+import { haalOpgeladenPdf, isOpgeladenPad, ruimOpgeladenOp, waaromNietTeTekenen } from '@/lib/contracten/pdf-opgeladen-server'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient, insertResilient , isActiveStaff } from '@/lib/supabase/server'
 import { randomUUID } from 'crypto'
@@ -13,6 +13,9 @@ import { typeVanContract } from '@/lib/contracten/types'
 import { kaartVoorContract } from '@/lib/opdrachten-contracten'
 import { leesPipelineKeuze } from '@/lib/opdrachten-keuze'
 import { controleerPipelineKeuze } from '@/lib/opdrachten-keuze-server'
+import { idOf } from '@/lib/contracten/koppeling'
+import { controleerKoppeling } from '@/lib/contracten/koppeling-server'
+import { vastVoor } from '@/lib/bedrijven/afscherming-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -40,7 +43,8 @@ export async function POST(req: NextRequest) {
     const service_slug = formData.get('service_slug') as string | null
     // Voor welk bedrijf (verbeterplan fase 1). Zonder dienst is het verplicht; met een dienst volgt het eruit.
     const bedrijfIn = String(formData.get('bedrijf') ?? '')
-    const bedrijf = ['nextgenmedia', 'nextgensolutions', 'algemeen'].includes(bedrijfIn) ? bedrijfIn : null
+    // Wie aan één bedrijf vastzit, maakt altijd een contract van dat bedrijf (anders verdwijnt het meteen uit zijn lijst).
+    const bedrijf = (await vastVoor(user.id)) ?? (['nextgenmedia', 'nextgensolutions', 'algemeen'].includes(bedrijfIn) ? bedrijfIn : null)
     const signer_name = formData.get('signer_name') as string | null
     const signer_email = formData.get('signer_email') as string | null
 
@@ -60,6 +64,9 @@ export async function POST(req: NextRequest) {
     if (!bedrijf && !service_slug) {
       return NextResponse.json({ error: 'Kies voor welk bedrijf dit contract is: NextGenMedia of NextGenSolutions.' }, { status: 400 })
     }
+    const opdrachtId = idOf(formData.get('opdracht_id'))
+    const koppelFout = await controleerKoppeling(admin, user.id, { clientId: client_id || null, opdrachtId })
+    if (koppelFout) return NextResponse.json({ error: koppelFout.error, ...(koppelFout.code ? { code: koppelFout.code } : {}) }, { status: koppelFout.status })
     // Zelfde grens als het formulier (lib/upload.ts) — maar hier afgedwongen,
     // want een browsercontrole is te omzeilen. Boven ~4,5 MB zou Vercel het
     // verzoek sowieso kaal weigeren; zo blijft de melding altijd de onze.
@@ -75,6 +82,11 @@ export async function POST(req: NextRequest) {
 
     // De pdf zelf: uit het formulier (klein) of uit de opslag (rechtstreeks opgeladen, tot 10 MB).
     const pdfBytes = pdfPad ? await haalOpgeladenPdf(admin, pdfPad) : new Uint8Array(await pdf!.arrayBuffer())
+    // Tekent de klant via de link, dan moet er een handtekening op de pdf kunnen: nu zeggen, niet pas als de klant vastzit.
+    if (!alreadySigned && !enkelOns) {
+      const nietTekenbaar = await waaromNietTeTekenen(pdfBytes)
+      if (nietTekenbaar) return NextResponse.json({ error: nietTekenbaar }, { status: 400 })
+    }
 
     // Aantal maanden afleiden uit het contractduur-type (eenmalig/onbepaald = geen einddatum).
     const PRESET_MONTHS: Record<string, number> = { maandelijks: 1, '3m': 3, '6m': 6, '12m': 12 }
@@ -165,8 +177,7 @@ export async function POST(req: NextRequest) {
     } catch { }
 
     // Projecten: een contract opmaken zet meteen een kaart in "Contract verstuurd".
-    const opdrachtVan = String(formData.get('opdracht_id') ?? '')
-    await kaartVoorContract(admin, contractId, { opdrachtId: /^[0-9a-f-]{36}$/i.test(opdrachtVan) ? opdrachtVan : null, verantwoordelijke: String(formData.get('verantwoordelijke') ?? '') || null, nieuweKaart: pipelineKeuze?.soort === 'nieuw' }).catch((e) => console.warn('[contracts] kaart voor contract:', e instanceof Error ? e.message : e))
+    await kaartVoorContract(admin, contractId, { opdrachtId, verantwoordelijke: String(formData.get('verantwoordelijke') ?? '') || null, nieuweKaart: pipelineKeuze?.soort === 'nieuw' }).catch((e) => console.warn('[contracts] kaart voor contract:', e instanceof Error ? e.message : e))
     return NextResponse.json({ id: contractId })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

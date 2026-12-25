@@ -9,6 +9,9 @@ import { typeVanContract } from '@/lib/contracten/types'
 import { kaartVoorContract } from '@/lib/opdrachten-contracten'
 import { leesPipelineKeuze } from '@/lib/opdrachten-keuze'
 import { controleerPipelineKeuze } from '@/lib/opdrachten-keuze-server'
+import { idOf } from '@/lib/contracten/koppeling'
+import { controleerKoppeling } from '@/lib/contracten/koppeling-server'
+import { vastVoor } from '@/lib/bedrijven/afscherming-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -31,7 +34,8 @@ export async function POST(req: NextRequest) {
     const client_id = (b.client_id as string) || null
     const service_slug = (b.service_slug as string) || null
     // Voor welk bedrijf (verbeterplan fase 1): verplicht, tenzij de dienst het al zegt.
-    const bedrijf = ['nextgenmedia', 'nextgensolutions', 'algemeen'].includes(String(b.bedrijf ?? '')) ? String(b.bedrijf) : null
+    // Wie aan één bedrijf vastzit, maakt altijd een contract van dat bedrijf (anders verdwijnt het meteen uit zijn lijst).
+    const bedrijf = (await vastVoor(user.id)) ?? (['nextgenmedia', 'nextgensolutions', 'algemeen'].includes(String(b.bedrijf ?? '')) ? String(b.bedrijf) : null)
     const signer_name = (b.signer_name as string)?.trim() || null
     const signer_email = (b.signer_email as string)?.trim() || null
     const expires_at = (b.expires_at as string) || null
@@ -50,6 +54,9 @@ export async function POST(req: NextRequest) {
       const fout = await controleerPipelineKeuze(admin, pipelineKeuze, { clientId: client_id, voor: 'contract' })
       if (fout) return NextResponse.json({ error: fout, code: 'pipeline' }, { status: 422 })
     }
+    const opdrachtId = idOf(b.opdracht_id), dealId = idOf(b.ngs_deal_id)
+    const koppelFout = await controleerKoppeling(admin, user.id, { clientId: client_id, opdrachtId, dealId })
+    if (koppelFout) return NextResponse.json({ error: koppelFout.error, ...(koppelFout.code ? { code: koppelFout.code } : {}) }, { status: koppelFout.status })
 
     const { data: tpl } = await admin.from('contract_templates').select('*').eq('id', templateId).maybeSingle()
     if (!tpl) return NextResponse.json({ error: 'Template niet gevonden' }, { status: 404 })
@@ -71,7 +78,7 @@ export async function POST(req: NextRequest) {
         bedrijf,
         // Solutions: audit, implementatie of anders (30 nov 2026); bepaalt de kaart op Projecten.
         ...(bedrijf === 'nextgensolutions' && ['audit', 'implementatie', 'anders'].includes(String(b.ngs_soort ?? '')) ? { ngs_soort: String(b.ngs_soort) } : {}),
-        ...(typeof b.ngs_deal_id === 'string' && /^[0-9a-f-]{36}$/i.test(b.ngs_deal_id) ? { ngs_deal_id: b.ngs_deal_id } : {}),
+        ...(dealId ? { ngs_deal_id: dealId } : {}),
         status: 'draft',
         signer_name,
         signer_email,
@@ -119,12 +126,11 @@ export async function POST(req: NextRequest) {
     } catch { }
 
     // Projecten: een contract opmaken zet meteen een kaart in "Contract verstuurd".
-    if (typeof b.ngs_deal_id === 'string' && /^[0-9a-f-]{36}$/i.test(b.ngs_deal_id)) {
+    if (dealId) {
       // Voorstel voor een deal van NextGenSolutions: een regel in de tijdlijn van de deal.
-      await admin.from('ngs_deal_notities').insert({ deal_id: b.ngs_deal_id, tekst: `Voorstel opgemaakt: ${finalTitle}`, soort: 'systeem', door: user.email ?? null }).then(() => null, () => null)
+      await admin.from('ngs_deal_notities').insert({ deal_id: dealId, tekst: `Voorstel opgemaakt: ${finalTitle}`, soort: 'systeem', door: user.email ?? null }).then(() => null, () => null)
     }
-    const opdrachtVan = typeof b.opdracht_id === 'string' && /^[0-9a-f-]{36}$/i.test(b.opdracht_id) ? b.opdracht_id : null
-    await kaartVoorContract(admin, contractId, { opdrachtId: opdrachtVan, verantwoordelijke: typeof b.verantwoordelijke === 'string' ? b.verantwoordelijke : null, nieuweKaart: pipelineKeuze?.soort === 'nieuw' }).catch((e) => console.warn('[contracts] kaart voor contract:', e instanceof Error ? e.message : e))
+    await kaartVoorContract(admin, contractId, { opdrachtId, verantwoordelijke: typeof b.verantwoordelijke === 'string' ? b.verantwoordelijke : null, nieuweKaart: pipelineKeuze?.soort === 'nieuw' }).catch((e) => console.warn('[contracts] kaart voor contract:', e instanceof Error ? e.message : e))
     return NextResponse.json({ id: contractId })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

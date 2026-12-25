@@ -6,13 +6,16 @@ import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { DEFAULT_VAT } from '@/lib/invoices'
+import { btwOfStandaard, termijnOfStandaard } from '@/lib/invoices'
 import { normaliseerRegels, berekenTotalen, regelUitBedrag, verschillen, type FactuurRegel } from '@/lib/facturen/regels'
 import { normaliseerVerzendstatus, afgeleideBetaalstatus, magInhoudBewerken, magNaar, redenVerplicht, type Verzendstatus, type Betaalstatus } from '@/lib/facturen/status'
 import { vandaagBrussel } from '@/lib/facturatie/planner-model'
 import { isFactuurType } from '@/lib/facturatie/item-model'
 import { verwijderFactuur } from '@/lib/facturen/verwijder'
 import { nummerAlGebruikt } from '@/lib/facturatie/factuurnummer-server'
+import { isNummerBezet } from '@/lib/facturatie/factuurnummer'
+import { koppelFout } from '@/lib/facturatie/afscherming-server'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { leesVerplaatsing } from '@/lib/facturen/kilometers'
 
 export const dynamic = 'force-dynamic'
@@ -54,7 +57,7 @@ async function laad(admin: Admin, id: string) {
     inv.client_id ? admin.from('clients').select('id, company_name').eq('id', inv.client_id).maybeSingle() : Promise.resolve({ data: null }),
     inv.contract_id ? admin.from('contracts').select('id, title, status').eq('id', inv.contract_id).maybeSingle() : Promise.resolve({ data: null }),
   ])
-  const btw = Number(inv.vat_pct) || DEFAULT_VAT
+  const btw = btwOfStandaard(inv.vat_pct)
   let regels: FactuurRegel[] = normaliseerRegels((lijnen ?? []).map((l: Record<string, unknown>) => ({ ...l, artikel: l.artikel ?? l.omschrijving })), btw)
   // Facturen van vóór de regels: één regel die het bestaande bedrag draagt (niet opgeslagen tot iemand bewerkt).
   if (regels.length === 0) regels = [regelUitBedrag(String(inv.description ?? 'Factuur'), Number(inv.amount_excl) || 0, btw)]
@@ -75,10 +78,12 @@ async function laad(admin: Admin, id: string) {
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const admin = createAdminSupabaseClient()
+    if (!(await magRijZien(actor.id, 'invoices', id))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const d = await laad(admin, id)
     if (!d) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     return NextResponse.json(d)
@@ -109,7 +114,7 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
     const admin = createAdminSupabaseClient()
     const { data: inv } = await admin.from('invoices').select('*').eq('id', id).maybeSingle()
-    if (!inv) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
+    if (!inv || !(await magRijZien(actor.userId, 'invoices', id))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const status = normaliseerVerzendstatus(inv.status)
     const inhoudOk = magInhoudBewerken(status)
 
@@ -129,7 +134,7 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     if ('klant_referentie' in b) patch.klant_referentie = tekst(b.klant_referentie, 200)
     if ('extern_factuurnummer' in b) {
       patch.extern_factuurnummer = tekst(b.extern_factuurnummer, 60)
-      const waar = await nummerAlGebruikt(admin, patch.extern_factuurnummer as string | null, { invoice_id: id })
+      const waar = await nummerAlGebruikt(admin, patch.extern_factuurnummer as string | null, { invoice_id: id, bewaard: inv.extern_factuurnummer })
       if (waar) return NextResponse.json({ error: `Factuurnummer ${patch.extern_factuurnummer} staat al op ${waar}.`, code: 'nummer_bezet' }, { status: 409 })
     }
     if ('prestatie_van' in b) { const d = datum(b.prestatie_van); if (d === undefined) return NextResponse.json({ error: 'Ongeldige startdatum van de prestatieperiode.' }, { status: 400 }); patch.prestatie_van = d }
@@ -138,7 +143,7 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     if ('sent_at' in b && status === 'verstuurd') { const d = datum(b.sent_at); if (d === undefined || d === null) return NextResponse.json({ error: 'Ongeldige verzenddatum.' }, { status: 400 }); patch.sent_at = `${d}T12:00:00Z` }
     // Koppeling aan een contract mag altijd (ook achteraf, ook na versturen): het verandert de factuur zelf niet.
     if ('contract_id' in b) { const c = b.contract_id ? String(b.contract_id) : null; if (c) { const { data } = await admin.from('contracts').select('id').eq('id', c).maybeSingle(); if (!data) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 400 }) } patch.contract_id = c }
-    if ('payment_term_days' in b) { const n = num(b.payment_term_days); patch.payment_term_days = n === null ? null : Math.max(0, Math.round(n)); if (n !== null && patch.due_date === undefined && !('due_date' in b)) { const basis = (patch.invoice_date as string | undefined) ?? String(inv.invoice_date).slice(0, 10); const d = new Date(basis + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + Math.round(n)); patch.due_date = d.toISOString().slice(0, 10) } }
+    if ('payment_term_days' in b) { const n = num(b.payment_term_days); patch.payment_term_days = n === null ? null : Math.max(0, Math.round(n)) }
     // Enkel vóór versturen.
     const inhoudVelden = ['client_id', 'description', 'currency', 'vat_pct', 'service_slug', 'regels', 'amount_excl']
     void inhoudVelden; void inhoudOk
@@ -150,7 +155,7 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     // Kilometervergoeding: de ritten achter de kilometerregel (om later aan te passen). null = weg.
     if ('km_ritten' in b) patch.km_ritten = b.km_ritten === null ? null : leesVerplaatsing(b.km_ritten)
 
-    const btw = typeof patch.vat_pct === 'number' ? patch.vat_pct : Number(inv.vat_pct) || DEFAULT_VAT
+    const btw = typeof patch.vat_pct === 'number' ? patch.vat_pct : btwOfStandaard(inv.vat_pct)
     let regels: FactuurRegel[] | null = null
     if ('regels' in b) {
       regels = normaliseerRegels(b.regels, btw)
@@ -168,6 +173,22 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
       if (!('vat_pct' in b) && t.perBtw.length === 1) patch.vat_pct = t.perBtw[0].pct
     }
     if (Object.keys(patch).length === 0 && !regels) return NextResponse.json({ ok: true })
+    // Zette iemand er intussen facturen bij of terug apart, dan zou een oud venster die regels wissen of dubbel zetten.
+    if (regels && Array.isArray(b.samengevoegde_regels)) {
+      const { data: nu, error: ne } = await admin.from('invoice_lines').select('id').eq('invoice_id', id).not('gebundeld_uit', 'is', null)
+      if (ne) throw new Error(ne.message)
+      const geladen = new Set(b.samengevoegde_regels.map(String))
+      if ((nu ?? []).length !== geladen.size || ((nu ?? []) as { id: string }[]).some((l) => !geladen.has(l.id))) return NextResponse.json({ error: 'Deze factuur is intussen samengevoegd of terug apart gezet. Open ze opnieuw.' }, { status: 409 })
+    }
+    const koppel = await koppelFout(actor.userId, { client_id: patch.client_id !== inv.client_id ? patch.client_id : null, contract_id: patch.contract_id !== inv.contract_id ? patch.contract_id : null })
+    if (koppel) return koppel
+    // Vervaldatum = geplande datum + betaaltermijn (standaard 30 dagen), tenzij
+    // ze uitdrukkelijk meegegeven wordt. Zo klopt "verwacht binnen" altijd.
+    if (!('due_date' in b) && ('invoice_date' in b || 'payment_term_days' in b)) {
+      const dagen = termijnOfStandaard('payment_term_days' in patch ? patch.payment_term_days : inv.payment_term_days)
+      const d = new Date(((patch.invoice_date as string | undefined) ?? String(inv.invoice_date).slice(0, 10)) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + dagen)
+      patch.due_date = d.toISOString().slice(0, 10)
+    }
     patch.updated_at = new Date().toISOString()
 
     let { error } = await admin.from('invoices').update(patch).eq('id', id)
@@ -176,6 +197,7 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
       delete patch.km_ritten
       ;({ error } = await admin.from('invoices').update(patch).eq('id', id))
     }
+    if (isNummerBezet(error)) return NextResponse.json({ error: `Factuurnummer ${patch.extern_factuurnummer ?? inv.extern_factuurnummer} staat al op een andere factuur.`, code: 'nummer_bezet' }, { status: 409 })
     if (error) throw new Error(error.message)
     let kostenLosgekoppeld = 0
     if (regels) {
@@ -221,17 +243,6 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
       }
     }
 
-    // Vervaldatum = geplande datum + betaaltermijn (standaard 30 dagen), tenzij
-    // ze uitdrukkelijk meegegeven wordt. Zo klopt "verwacht binnen" altijd.
-    if (!('due_date' in b) && ('invoice_date' in b || 'payment_term_days' in b)) {
-      const basis = (patch.invoice_date as string | undefined) ?? String(inv.invoice_date).slice(0, 10)
-      const termijn = patch.payment_term_days !== undefined ? Number(patch.payment_term_days) : Number(inv.payment_term_days)
-      const dagen = Number.isFinite(termijn) && termijn !== null ? Math.max(0, Math.round(termijn)) : 30
-      const d = new Date(basis + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + dagen)
-      patch.due_date = d.toISOString().slice(0, 10)
-      if (patch.payment_term_days === undefined && (inv.payment_term_days === null || inv.payment_term_days === undefined)) patch.payment_term_days = dagen
-    }
-
     const velden = ['invoice_date', 'due_date', 'periode', 'reference', 'note', 'payment_term_days', 'client_id', 'contract_id', 'description', 'currency', 'vat_pct', 'amount_excl', 'amount_incl', 'contract_bedrag_excl', 'verantwoordelijke', 'sent_at', 'factuur_type', 'mededeling', 'klant_referentie', 'extern_factuurnummer', 'prestatie_van', 'prestatie_tot', 'terugkerende_omzet']
     const diff = verschillen(inv as Record<string, unknown>, { ...inv, ...patch } as Record<string, unknown>, velden)
     const rijen: { actie: string; veld: string; oud: string | null; nieuw: string | null }[] = diff.map((d) => ({ actie: d.veld === 'invoice_date' ? 'verplaatst' : 'aangepast', veld: d.veld, oud: d.oud, nieuw: d.nieuw }))
@@ -271,7 +282,7 @@ async function deleteHandler(req: NextRequest, { params }: { params: Promise<{ i
     if (!actor) return NextResponse.json({ error: 'Je hebt geen recht om facturen te verwijderen.' }, { status: 403 })
     const admin = createAdminSupabaseClient()
     const { data: inv } = await admin.from('invoices').select('id').eq('id', id).maybeSingle()
-    if (!inv) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
+    if (!inv || !(await magRijZien(actor.userId, 'invoices', id))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const meta = requestMeta(req)
     const { losgemaakt } = await verwijderFactuur(admin, id, { userId: actor.userId, email: actor.email ?? null }, meta)
     return NextResponse.json({ ok: true, losgemaakt })
@@ -285,9 +296,11 @@ async function postHandler(req: NextRequest, { params }: { params: Promise<{ id:
     const { id } = await params
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
+    const ik = await requireStaff()
+    if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
     const { data: inv } = await admin.from('invoices').select('*').eq('id', id).maybeSingle()
-    if (!inv) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
+    if (!inv || !(await magRijZien(ik.id, 'invoices', id))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const van = normaliseerVerzendstatus(inv.status)
     const meta = requestMeta(req)
 
@@ -297,6 +310,8 @@ async function postHandler(req: NextRequest, { params }: { params: Promise<{ id:
       const recht = naar === 'geannuleerd' || naar === 'gecrediteerd' ? 'verwijderen' : 'goedkeuren'
       const actor = await magIk('invoices', recht)
       if (!actor) return NextResponse.json({ error: recht === 'goedkeuren' ? 'Je hebt geen recht om facturen te versturen.' : 'Je hebt geen recht om facturen te annuleren of te crediteren.' }, { status: 403 })
+      // Haar regels staan op de factuur waar ze in zit: apart factureren zou ze twee keer rekenen.
+      if ((naar === 'te_versturen' || naar === 'verstuurd') && inv.gebundeld_in) return NextResponse.json({ error: 'Deze factuur zit in een andere factuur. Zet ze daar eerst terug apart.' }, { status: 409 })
       const check = magNaar(van, naar, Number(inv.betaald_bedrag) || 0)
       if (!check.ok) return NextResponse.json({ error: check.reden }, { status: 409 })
       const reden = tekst(b.reden, 500)
@@ -304,13 +319,14 @@ async function postHandler(req: NextRequest, { params }: { params: Promise<{ id:
       const nu = new Date().toISOString()
       const patch: Record<string, unknown> = { status: naar, updated_at: nu }
       const gekozenVerzend = datum(b.sent_at)
-      if (naar === 'verstuurd') { patch.sent_at = gekozenVerzend ? `${gekozenVerzend}T12:00:00Z` : (inv.sent_at ?? nu); patch.sent_by_email = actor.email ?? null; if (!inv.due_date) { const d = new Date(String(inv.invoice_date).slice(0, 10) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + (Number(inv.payment_term_days) || 30)); patch.due_date = d.toISOString().slice(0, 10) } }
+      if (naar === 'verstuurd') { patch.sent_at = gekozenVerzend ? `${gekozenVerzend}T12:00:00Z` : (inv.sent_at ?? nu); patch.sent_by_email = actor.email ?? null; if (!inv.due_date) { const d = new Date(String(inv.invoice_date).slice(0, 10) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + termijnOfStandaard(inv.payment_term_days)); patch.due_date = d.toISOString().slice(0, 10) } }
       if (naar === 'te_versturen') { patch.sent_at = null; patch.sent_by_email = null; patch.cancelled_at = null; patch.cancelled_by_email = null; patch.status_reden = null }
       if (naar !== 'verstuurd' && van === 'verstuurd' && naar !== 'gecrediteerd') { patch.sent_at = null; patch.sent_by_email = null }
       if (naar === 'verstuurd') { patch.cancelled_at = null; patch.cancelled_by_email = null; patch.status_reden = null }
       if (naar === 'geannuleerd') { patch.cancelled_at = nu; patch.cancelled_by_email = actor.email ?? null; patch.status_reden = reden }
       if (naar === 'gecrediteerd') { patch.credited_at = nu; patch.status_reden = reden }
       const { error } = await admin.from('invoices').update(patch).eq('id', id)
+      if (isNummerBezet(error)) return NextResponse.json({ error: `Factuurnummer ${inv.extern_factuurnummer} staat intussen op een andere factuur.`, code: 'nummer_bezet' }, { status: 409 })
       if (error) throw new Error(error.message)
       await historiek(admin, id, [{ actie: naar === 'verstuurd' ? 'verstuurd' : naar === 'geannuleerd' ? 'geannuleerd' : naar === 'gecrediteerd' ? 'gecrediteerd' : 'aangepast', veld: 'status', oud: van, nieuw: naar, reden }], actor.email ?? null)
       await logAudit({ action: `invoice.${naar}`, entityType: 'invoice', entityId: id, summary: `Factuur ${van} → ${naar}${reden ? ` — ${reden}` : ''}`, actorUserId: actor.userId, actorEmail: actor.email ?? null, actorRole: 'staff', ip: meta.ip, userAgent: meta.userAgent, metadata: { reden } })

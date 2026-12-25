@@ -35,6 +35,7 @@
  */
 
 import { normaliseerVerzendstatus } from './facturen/status'
+import { btwOfStandaard } from './invoices'
 
 export type ContractStatus = 'actief' | 'voltooid' | 'stopgezet' | 'niet_betaler'
 export type Facturatiemodel = 'maandcontract' | 'eenmalig'
@@ -221,7 +222,7 @@ export function wamSchema(r: Pick<WamRij, 'start_datum' | 'contract_maanden' | '
     const periode = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
     const dagNr = Math.min(start.getDate(), new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())
     const factuurdatum = `${periode}-${String(dagNr).padStart(2, '0')}`
-    uit.push({ volgnr: i + 1, periode, factuurdatum, bedrag_excl: bedrag, btw_pct: n(r.btw_pct) || 21 })
+    uit.push({ volgnr: i + 1, periode, factuurdatum, bedrag_excl: bedrag, btw_pct: btwOfStandaard(r.btw_pct) })
   }
   return uit
 }
@@ -751,7 +752,8 @@ export function berekenWam(rijen: WamRij[], kosten: WamKost[], i: VestingInstell
   const nettoOntvangen = uitgewerkt.reduce((s, r) => s + r.ontvangen, 0)
   const kostenTotaal = kosten.reduce((s, k) => s + n(k.bedrag), 0)
   const nettoMeetellend = Math.max(0, uitgewerkt.reduce((s, r) => s + r.meetellend, 0) - kostenTotaal)
-  const heel = (bedrag: number) => Math.min(i.wam_max_aandeel, Math.floor(bedrag / i.wam_bedrag_per_pct) / 100)
+  // Eerst op de cent: een som van precies 5.000 kan als 4.999,999… uit de optelling komen.
+  const heel = (bedrag: number) => Math.min(i.wam_max_aandeel, Math.floor(Math.round(bedrag * 100) / 100 / i.wam_bedrag_per_pct + 1e-9) / 100)
   const voorlopig = heel(nettoMeetellend)
   const voltooid = uitgewerkt.filter((r) => r.status === 'voltooid').reduce((s, r) => s + r.meetellend, 0)
   const definitief = heel(Math.max(0, voltooid - kostenTotaal))

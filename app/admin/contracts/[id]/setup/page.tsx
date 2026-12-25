@@ -1,4 +1,5 @@
-import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { ChevronLeft } from 'lucide-react'
@@ -17,6 +18,7 @@ export default async function ContractSetupPage({ params }: { params: Promise<{ 
     .maybeSingle()
 
   if (!contractRaw || contractRaw.status === 'signed') notFound()
+  if (!(await magRijZien((await getSessionUser())?.id, 'contracts', id))) notFound()
 
   // Default sig fields in case the migration hasn't run yet
   const contract = {

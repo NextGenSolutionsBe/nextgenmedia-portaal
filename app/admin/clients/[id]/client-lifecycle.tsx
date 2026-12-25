@@ -1,13 +1,13 @@
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { formatDate } from '@/lib/utils'
 import { Repeat, CalendarClock, Camera, FileBarChart, Flag, CalendarRange } from 'lucide-react'
-import { buildLifecycle } from '@/lib/lifecycle'
+import { buildLifecycle, contractDuur } from '@/lib/lifecycle'
 import { nextReportingDate } from '@/lib/lifecycle-data'
 
 export async function ClientLifecycleBlock({ clientId, companyName }: { clientId: string; companyName: string }) {
   const admin = createAdminSupabaseClient()
   const [{ data: contracts }, { data: shoots }, { data: svc }] = await Promise.all([
-    admin.from('service_contracts').select('start_date, end_date, config').eq('client_id', clientId).eq('service_slug', 'social-media'),
+    admin.from('service_contracts').select('*').eq('client_id', clientId).eq('service_slug', 'social-media'),
     admin.from('shoot_briefings').select('shoot_date').eq('client_id', clientId).gte('shoot_date', new Date().toISOString().slice(0, 10)).order('shoot_date', { ascending: true }).limit(1),
     admin.from('client_services').select('active').eq('client_id', clientId).eq('service_slug', 'social-media').maybeSingle(),
   ])
@@ -16,8 +16,7 @@ export async function ClientLifecycleBlock({ clientId, companyName }: { clientId
   if (!svc) return null
 
   const sc = (contracts ?? []).slice().sort((a, b) => (b.start_date ?? '').localeCompare(a.start_date ?? ''))[0]
-  const months = sc?.config && typeof sc.config === 'object' ? Number((sc.config as Record<string, unknown>).contract_months) || null : null
-  const lc = buildLifecycle({ clientId, companyName, startDate: sc?.start_date ?? null, contractMonths: months, endDate: sc?.end_date ?? null, hasPlanning: true })
+  const lc = buildLifecycle({ clientId, companyName, startDate: sc?.start_date ?? null, contractMonths: contractDuur(sc), endDate: sc?.end_date ?? null, hasPlanning: true })
   const nextShoot = shoots?.[0]?.shoot_date ?? null
   const nextReporting = nextReportingDate()
 

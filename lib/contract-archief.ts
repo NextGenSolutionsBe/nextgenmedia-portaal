@@ -10,6 +10,7 @@ import { leesInstellingen } from '@/lib/instellingen/laden'
 import { ngmLogoBytes, ngsLogoBytes } from '@/lib/pdf-merk'
 import { logContractEvent } from '@/lib/contract-audit'
 import { MANUEEL, GEEN_CERTIFICAAT } from '@/lib/contracten/manueel-getekend'
+import { passendeTekens } from '@/lib/pdf-knip'
 import {
   referentie, contractnummer, archiefPaden, certificaatBlokken, documentBestandsnaam, meldingTekst, tijdstipBrussel,
   legalOntvangers, meldingAlVerstuurd, INTEGRITEITSZIN, STATUS_ONDERTEKEND, TIJDZONE_LABEL,
@@ -140,8 +141,7 @@ function wikkel(tekst: string, font: PDFFont, grootte: number, breedte: number):
       // Een woord dat op zichzelf te lang is (een hash, een URL): hard afbreken.
       let rest = woord
       while (font.widthOfTextAtSize(rest, grootte) > breedte && rest.length > 1) {
-        let n = rest.length
-        while (n > 1 && font.widthOfTextAtSize(rest.slice(0, n), grootte) > breedte) n--
+        const n = passendeTekens(rest, (s) => font.widthOfTextAtSize(s, grootte) <= breedte)
         regels.push(rest.slice(0, n)); rest = rest.slice(n)
       }
       huidig = rest

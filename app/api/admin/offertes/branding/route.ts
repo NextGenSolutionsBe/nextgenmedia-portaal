@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { laadTraject, vorigeBranding } from '@/lib/branding/server'
+import { andersBedrijfFout } from '@/lib/bedrijven/afscherming-server'
+import { MEDIA } from '@/lib/bedrijven/model'
 import { fout } from '../_fout'
+import { magOfferte } from '../_toegang'
 
 export const dynamic = 'force-dynamic'
 const UUID = /^[0-9a-f-]{36}$/i
@@ -14,12 +17,16 @@ const UUID = /^[0-9a-f-]{36}$/i
  */
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const user = await requireStaff()
+    if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    // Branding is altijd van NextGenMedia.
+    const anders = await andersBedrijfFout(user.id, MEDIA)
+    if (anders) return anders
     const admin = createAdminSupabaseClient()
     const client = req.nextUrl.searchParams.get('client') ?? ''
     const offerte = req.nextUrl.searchParams.get('offerte') ?? ''
     if (UUID.test(offerte)) {
-      const traject = await laadTraject(admin, offerte)
+      const traject = (await magOfferte(user.id, offerte)) ? await laadTraject(admin, offerte) : null
       if (!traject) return NextResponse.json({ error: 'Deze offerte heeft geen aanvaard brandingpakket.' }, { status: 404 })
       return NextResponse.json({ traject }, { headers: { 'Cache-Control': 'no-store' } })
     }

@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff, getStaffRow } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
+import { weigerActie } from '@/lib/uitvoering/rechten-server'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { vastBedrijf } from '@/lib/team/rollen'
+import { magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
 import { BEDRIJF_VAN_PAD, isUitvoeringBedrijf, type UitvoeringBedrijf } from '@/lib/uitvoering/model'
 import {
   UitvoeringFout, laadBord, kaartDetail, wijzigKaart, notitie, archiveer, kiesSoort, voegLopendeToe, bewaarFases,
@@ -16,7 +18,7 @@ import {
   syncUrenFacturen, minutenPerKaart, facturatiePerKaart, overzicht, mijnDag, urenExport, contractKandidaten, koppelContract, type Ik,
 } from '@/lib/uitvoering/tijd-server'
 import { periodeVan, isPeriodeSoort } from '@/lib/uitvoering/uren-export'
-import { dagInBrussel, isFacturatieSoort, leesBedrag } from '@/lib/uitvoering/tijd'
+import { dagInBrussel, isFacturatieSoort, leesBedrag, zonderBedragen } from '@/lib/uitvoering/tijd'
 import { schrijfWerkmap } from '@/lib/excel/xlsx-schrijf'
 import { xlsxAntwoord } from '@/lib/excel/antwoord'
 
@@ -115,7 +117,9 @@ export async function GET(req: NextRequest) {
       const d = await kaartDetail(admin, kaart)
       if (!t.mag(d.kaart.bedrijf)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
       const [werk, brief] = await Promise.all([werkVan(admin, { soort: 'kaart', id: kaart }), leesBriefing(admin, kaart)])
-      return NextResponse.json({ ...d, ...werk, ...brief }, { headers: { 'Cache-Control': 'no-store' } })
+      // Uurtarief, projectwaarde en factuurbedragen staan in de systeemregels van de tijdlijn: geld enkel voor de zaakvoerders.
+      const notities = t.zaakvoerder ? d.notities : d.notities.map((n) => (n.soort === 'systeem' ? { ...n, tekst: zonderBedragen(n.tekst) } : n))
+      return NextResponse.json({ ...d, notities, ...werk, ...brief }, { headers: { 'Cache-Control': 'no-store' } })
     }
     const bedrijf = BEDRIJF_VAN_PAD[sp.get('bedrijf') ?? ''] ?? (isUitvoeringBedrijf(sp.get('bedrijf')) ? sp.get('bedrijf') as UitvoeringBedrijf : null)
     if (!bedrijf) return NextResponse.json({ error: 'Kies Media of Solutions.' }, { status: 400 })
@@ -141,6 +145,8 @@ export async function POST(req: NextRequest) {
   if (!t) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
+    const geenRecht = await weigerActie(['projecten', 'ngs_levering', 'nextgensolutions'], b.actie)
+    if (geenRecht) return geenRecht
     const admin = createAdminSupabaseClient()
     const actie = String(b.actie ?? '')
 
@@ -158,6 +164,7 @@ export async function POST(req: NextRequest) {
       if (soortF && leesBedrag(bedragF, soortF === 'uren' ? 10_000 : 1_000_000) === undefined) {
         return NextResponse.json({ error: soortF === 'uren' ? 'Dat uurtarief klopt niet.' : 'Die projectwaarde klopt niet.' }, { status: 400 })
       }
+      if (typeof b.client_id === 'string' && !(await magKlantKoppelen(t.user.id, b.client_id))) return NextResponse.json({ error: 'Deze klant hoort bij het andere bedrijf.' }, { status: 403 })
       const id = await nieuwProject(admin, { ...b, bedrijf }, t.door)
       if (soortF) await zetFacturatie(admin, id, { soort: soortF, [soortF === 'uren' ? 'uurtarief' : 'projectwaarde']: bedragF }, t.door)
       return NextResponse.json({ ok: true, id })

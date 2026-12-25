@@ -1,7 +1,9 @@
 import 'server-only'
-import { normalizeInvoiceStatus, recurringActiveInMonth, type RecurringInvoice } from '@/lib/invoices'
+import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
+import { maandIsGefactureerd, normalizeInvoiceStatus, recurringActiveInMonth, type RecurringInvoice } from '@/lib/invoices'
+import { isAfgesloten, normaliseerVerzendstatus } from './status'
 import {
-  berekenKostenWinst, telSamen, vermoedelijkeKostenlijn,
+  berekenKostenWinst, rond2, telSamen, vermoedelijkeKostenlijn,
   type Lijn, type Kost, type FactuurKostenWinst, type KostenStatus, type Classificatie,
 } from './kosten-winst'
 
@@ -24,6 +26,7 @@ const nn = (v: unknown): number | null => (v === null || v === undefined || v ==
 export function naarLijn(r: Record<string, unknown>): Lijn {
   return {
     id: String(r.id), volgnr: n(r.volgnr), omschrijving: String(r.omschrijving ?? ''), aantal: n(r.aantal) || 1, prijs_excl: n(r.prijs_excl), btw_pct: n(r.btw_pct),
+    korting_pct: n(r.korting_pct), korting_eur: n(r.korting_eur),
     classificatie: (['dienst', 'doorgerekende_kost', 'gemengd'].includes(String(r.classificatie)) ? r.classificatie : 'dienst') as Classificatie, opmerking: (r.opmerking as string | null) ?? null,
   }
 }
@@ -42,51 +45,107 @@ export type FactuurKop = {
 
 export type FactuurMetKosten = { kop: FactuurKop; lijnen: Lijn[]; kosten: Kost[]; berekend: FactuurKostenWinst }
 
+type Rij = Record<string, unknown>
+type Samengevoegd = { id: string; contract_id: string | null; gebundeld_in: string }
+
+/** De facturen die in deze facturen samengevoegd zijn. Zonder de kolom (vóór de migratie): geen. */
+const samengevoegdIn = (admin: Admin, ids: string[]): Promise<Samengevoegd[]> =>
+  rijenBijIds<Samengevoegd>(ids, (blok, a, b) => admin.from('invoices').select('id, contract_id, gebundeld_in').in('gebundeld_in', blok).order('id').range(a, b))
+    .catch((e: Error) => { if (/gebundeld_in/i.test(e.message)) return []; throw e })
+const kostenVan = (admin: Admin, kolom: 'invoice_id' | 'recurring_id', ids: string[]): Promise<Rij[]> =>
+  rijenBijIds<Rij>(ids, (blok, a, b) => admin.from('invoice_costs').select('*').in(kolom, blok).order('id').range(a, b))
+
+/**
+ * De lijn van een samengevoegde factuur → haar kopie op de factuur waar ze in zit. Zelfde
+ * omschrijving, aantal en prijs; is de kopie intussen aangepast, dan de omschrijving of anders
+ * aantal en prijs. Elke kopie één keer, in de volgorde van de factuur.
+ */
+function koppelKopieen(lijnen: Lijn[], kopieen: Lijn[]): Map<string, string> {
+  const uit = new Map<string, string>()
+  const over = new Set(kopieen)
+  const prijs = (l: Lijn) => `${l.aantal}|${l.prijs_excl}`
+  for (const sleutel of [(l: Lijn) => `${l.omschrijving}|${prijs(l)}`, (l: Lijn) => l.omschrijving, prijs]) {
+    for (const l of lijnen) {
+      if (uit.has(l.id)) continue
+      const k = [...over].find((x) => sleutel(x) === sleutel(l))
+      if (k) { uit.set(l.id, k.id); over.delete(k) }
+    }
+  }
+  return uit
+}
+
 /**
  * Lijnen, kosten en berekening voor een reeks facturen (eenmalig) en/of
- * recurring maanden, in vier queries — hoeveel rijen er ook zijn.
+ * recurring maanden. Elke lijst ids gaat in blokken (een te lange URL weigert de
+ * databank) en een mislukte lezing gooit een fout: € 0 kosten is een fout cijfer.
+ *
+ * Zitten er andere facturen in een factuur samengevoegd, dan staan hun regels hier
+ * en hangen hun kosten nog aan die geannuleerde facturen: die tellen hier mee, aan
+ * de kopie van hun lijn (`van_factuur` zegt van welke factuur ze komen).
  */
 export async function kostenPerFactuur(admin: Admin, invoiceIds: string[], recurringRefs: { recurring_id: string; maand: string }[]): Promise<Map<string, FactuurMetKosten>> {
   const uit = new Map<string, FactuurMetKosten>()
   const recIds = Array.from(new Set(recurringRefs.map((r) => r.recurring_id)))
-  const [inv, rec, lijnen, kostenInv, kostenRec] = await Promise.all([
-    invoiceIds.length ? admin.from('invoices').select('id, amount_excl, vat_pct, amount_incl, description, status, client_id, contract_id, kind, invoice_month, geen_directe_kosten_bevestigd_op').in('id', invoiceIds) : Promise.resolve({ data: [] }),
-    recIds.length ? admin.from('recurring_invoices').select('id, amount_excl, vat_pct, amount_incl, description, client_id, geen_directe_kosten_bevestigd_op').in('id', recIds) : Promise.resolve({ data: [] }),
-    (invoiceIds.length || recIds.length)
-      ? admin.from('invoice_lines').select('*').or([invoiceIds.length ? `invoice_id.in.(${invoiceIds.join(',')})` : null, recIds.length ? `recurring_id.in.(${recIds.join(',')})` : null].filter(Boolean).join(',')).order('volgnr')
-      : Promise.resolve({ data: [] }),
-    invoiceIds.length ? admin.from('invoice_costs').select('*').in('invoice_id', invoiceIds).order('created_at') : Promise.resolve({ data: [] }),
-    recIds.length ? admin.from('invoice_costs').select('*').in('recurring_id', recIds).order('created_at') : Promise.resolve({ data: [] }),
+  const maanden = Array.from(new Set(recurringRefs.map((r) => r.maand)))
+  const lijnenVan = (kolom: 'invoice_id' | 'recurring_id', ids: string[]) =>
+    rijenBijIds<Rij>(ids, (blok, a, b) => admin.from('invoice_lines').select('*').in(kolom, blok).order('id').range(a, b))
+  const [inv, rec, lijnenInv, lijnenRec, kostenInv, kostenRec, maandRijen, samengevoegd] = await Promise.all([
+    rijenBijIds<Rij>(invoiceIds, (blok, a, b) => admin.from('invoices').select('id, amount_excl, vat_pct, amount_incl, description, status, client_id, contract_id, kind, invoice_month, geen_directe_kosten_bevestigd_op').in('id', blok).order('id').range(a, b)),
+    rijenBijIds<Rij>(recIds, (blok, a, b) => admin.from('recurring_invoices').select('id, amount_excl, vat_pct, amount_incl, description, client_id, geen_directe_kosten_bevestigd_op').in('id', blok).order('id').range(a, b)),
+    lijnenVan('invoice_id', invoiceIds),
+    lijnenVan('recurring_id', recIds),
+    kostenVan(admin, 'invoice_id', invoiceIds),
+    kostenVan(admin, 'recurring_id', recIds),
+    // Recurring maandstatus (geannuleerd?) is nodig om een maand juist te tellen.
+    rijenBijIds<{ recurring_id: string; month: string; status: string }>(recIds, (blok, a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, status').in('recurring_id', blok).in('month', maanden).order('id').range(a, b)),
+    samengevoegdIn(admin, invoiceIds),
   ])
+  const opAangemaakt = (x: Rij, y: Rij) => String(x.created_at ?? '').localeCompare(String(y.created_at ?? ''))
   const lijnenPerInv = new Map<string, Lijn[]>(); const lijnenPerRec = new Map<string, Lijn[]>()
-  for (const r of (lijnen.data ?? []) as Record<string, unknown>[]) {
-    const l = naarLijn(r)
-    if (r.invoice_id) lijnenPerInv.set(String(r.invoice_id), [...(lijnenPerInv.get(String(r.invoice_id)) ?? []), l])
-    else if (r.recurring_id) lijnenPerRec.set(String(r.recurring_id), [...(lijnenPerRec.get(String(r.recurring_id)) ?? []), l])
-  }
+  // Een lijn hoort bij de factuur, en enkel zonder factuur bij de reeks.
+  for (const r of lijnenInv) lijnenPerInv.set(String(r.invoice_id), [...(lijnenPerInv.get(String(r.invoice_id)) ?? []), naarLijn(r)])
+  for (const r of lijnenRec) if (!r.invoice_id) lijnenPerRec.set(String(r.recurring_id), [...(lijnenPerRec.get(String(r.recurring_id)) ?? []), naarLijn(r)])
+  for (const m of [lijnenPerInv, lijnenPerRec]) for (const l of m.values()) l.sort((x, y) => x.volgnr - y.volgnr)
   const kostenPerInv = new Map<string, Kost[]>()
-  for (const r of (kostenInv.data ?? []) as Record<string, unknown>[]) kostenPerInv.set(String(r.invoice_id), [...(kostenPerInv.get(String(r.invoice_id)) ?? []), naarKost(r)])
-  const kostenPerRecMaand = new Map<string, Kost[]>()
-  for (const r of (kostenRec.data ?? []) as Record<string, unknown>[]) { const s = `${r.recurring_id}:${r.maand}`; kostenPerRecMaand.set(s, [...(kostenPerRecMaand.get(s) ?? []), naarKost(r)]) }
-
-  // Recurring maandstatus (geannuleerd?) is nodig om een maand juist te tellen.
-  const maandStatus = new Map<string, string>()
-  if (recurringRefs.length) {
-    const maanden = Array.from(new Set(recurringRefs.map((r) => r.maand)))
-    const { data } = await admin.from('recurring_invoice_months').select('recurring_id, month, status').in('recurring_id', recIds).in('month', maanden)
-    for (const m of (data ?? []) as { recurring_id: string; month: string; status: string }[]) maandStatus.set(`${m.recurring_id}:${m.month}`, m.status)
+  for (const r of kostenInv.sort(opAangemaakt)) kostenPerInv.set(String(r.invoice_id), [...(kostenPerInv.get(String(r.invoice_id)) ?? []), naarKost(r)])
+  // "Geen interne kost" op de factuur zelf zegt niets over de kosten die met een andere factuur meekwamen.
+  const metKostVanAndere = new Set<string>()
+  if (samengevoegd.length) {
+    const hoofdVan = new Map(samengevoegd.map((x) => [x.id, x.gebundeld_in]))
+    const mee = (await kostenVan(admin, 'invoice_id', [...hoofdVan.keys()])).sort(opAangemaakt)
+    // Hangt een kost aan een lijn van haar eigen factuur, dan hangt ze hier aan de kopie van die lijn.
+    const factuurVan = new Map(lijnenInv.map((l) => [String(l.id), String(l.invoice_id)]))
+    const opHoofd = (r: Rij) => factuurVan.get(String(r.line_id)) === hoofdVan.get(String(r.invoice_id))
+    const teKoppelen = mee.filter((r) => r.line_id && !opHoofd(r)).map((r) => String(r.invoice_id))
+    const opVolgorde = (rijen: Rij[]) => rijen.map(naarLijn).sort((x, y) => x.volgnr - y.volgnr)
+    const kopieVan = new Map<string, string>()
+    const bronLijnen = await lijnenVan('invoice_id', teKoppelen)
+    for (const id of new Set(teKoppelen)) {
+      const kopieen = lijnenInv.filter((l) => String(l.invoice_id) === hoofdVan.get(id) && l.gebundeld_uit === id)
+      for (const [van, naar] of koppelKopieen(opVolgorde(bronLijnen.filter((l) => String(l.invoice_id) === id)), opVolgorde(kopieen))) kopieVan.set(van, naar)
+    }
+    for (const r of mee) {
+      const hoofd = hoofdVan.get(String(r.invoice_id))!
+      const k = naarKost(r)
+      const line_id = k.line_id && (opHoofd(r) ? k.line_id : kopieVan.get(k.line_id) ?? null)
+      kostenPerInv.set(hoofd, [...(kostenPerInv.get(hoofd) ?? []), { ...k, line_id, van_factuur: String(r.invoice_id) }])
+      if (r.status !== 'geannuleerd') metKostVanAndere.add(hoofd)
+    }
   }
+  const kostenPerRecMaand = new Map<string, Kost[]>()
+  for (const r of kostenRec.sort(opAangemaakt)) { const s = `${r.recurring_id}:${r.maand}`; kostenPerRecMaand.set(s, [...(kostenPerRecMaand.get(s) ?? []), naarKost(r)]) }
+  const maandStatus = new Map(maandRijen.map((m) => [`${m.recurring_id}:${m.month}`, m.status]))
 
-  for (const i of (inv.data ?? []) as Record<string, unknown>[]) {
+  for (const i of inv) {
     const kop: FactuurKop = {
       ref: { invoice_id: String(i.id) }, omzet_excl: n(i.amount_excl), btw_pct: n(i.vat_pct), omzet_incl: nn(i.amount_incl), omschrijving: (i.description as string | null) ?? null,
       factuurstatus: normalizeInvoiceStatus(i.status as string), client_id: (i.client_id as string | null) ?? null, contract_id: (i.contract_id as string | null) ?? null,
-      kind: (i.kind as string | null) ?? 'client', bevestigd: !!i.geen_directe_kosten_bevestigd_op, invoice_month: (i.invoice_month as string | null) ?? null,
+      kind: (i.kind as string | null) ?? 'client', bevestigd: !!i.geen_directe_kosten_bevestigd_op && !metKostVanAndere.has(String(i.id)), invoice_month: (i.invoice_month as string | null) ?? null,
     }
     const l = lijnenPerInv.get(kop.ref.invoice_id!) ?? []; const k = kostenPerInv.get(kop.ref.invoice_id!) ?? []
     uit.set(rijSleutel(kop.ref), { kop, lijnen: l, kosten: k, berekend: berekenKostenWinst({ omzet_excl: kop.omzet_excl, btw_pct: kop.btw_pct, omzet_incl: kop.omzet_incl, omschrijving: kop.omschrijving, factuurstatus: kop.factuurstatus, lijnen: l, kosten: k, geenDirecteKostenBevestigd: kop.bevestigd }) })
   }
-  const recMap = new Map(((rec.data ?? []) as Record<string, unknown>[]).map((r) => [String(r.id), r]))
+  const recMap = new Map(rec.map((r) => [String(r.id), r]))
   for (const ref of recurringRefs) {
     const r = recMap.get(ref.recurring_id); if (!r) continue
     const kop: FactuurKop = {
@@ -112,17 +171,39 @@ export type ContractKosten = { directeKosten: number; kostenOnbekend: number; st
  * Directe kosten van alle klantfacturen die aan een contract hangen — de brug
  * naar het vestingcontract. Enkel `kind = 'client'` en niet-geannuleerde
  * facturen; WAM-termijnfacturen hebben hun eigen kostenmechanisme.
+ * Een factuur die in een andere samengevoegd is, staat op geannuleerd, maar haar
+ * kosten blijven van haar eigen contract (zolang de factuur waar ze in zit loopt).
  */
 export async function directeKostenVoorContracten(admin: Admin, contractIds: string[]): Promise<Map<string, ContractKosten>> {
   const uit = new Map<string, ContractKosten>()
   if (!contractIds.length) return uit
-  const { data } = await admin.from('invoices').select('id, contract_id').in('contract_id', contractIds).or('kind.is.null,kind.eq.client')
-  const rijen = (data ?? []) as { id: string; contract_id: string }[]
-  const per = await kostenPerFactuur(admin, rijen.map((r) => r.id), [])
+  type R = { id: string; contract_id: string; gebundeld_in?: string | null }
+  const lees = (velden: string) => rijenBijIds<R>(contractIds, (blok, a, b) => admin.from('invoices').select(velden).in('contract_id', blok).or('kind.is.null,kind.eq.client').order('id').range(a, b))
+  const rijen = await lees('id, contract_id, gebundeld_in').catch((e: Error) => { if (/gebundeld_in/i.test(e.message)) return lees('id, contract_id'); throw e })
+  const [per, hoofden] = await Promise.all([
+    kostenPerFactuur(admin, rijen.map((r) => r.id), []),
+    rijenBijIds<{ id: string; status: string | null }>(rijen.map((r) => r.gebundeld_in), (blok, a, b) => admin.from('invoices').select('id, status').in('id', blok).order('id').range(a, b)),
+  ])
   const perContract = new Map<string, FactuurKostenWinst[]>()
   for (const r of rijen) { const f = per.get(`one:${r.id}`); if (f) perContract.set(r.contract_id, [...(perContract.get(r.contract_id) ?? []), f.berekend]) }
+  const lopend = new Set(hoofden.filter((h) => !isAfgesloten(normaliseerVerzendstatus(h.status))).map((h) => h.id))
+  // Wat met een andere factuur meekwam, gaat van dit contract af en telt bij het contract van die factuur.
+  const mee = new Map<string, { bedrag: number; onbekend: number }>()
+  for (const r of rijen) {
+    const f = per.get(`one:${r.id}`)
+    if (!f) continue
+    const m = mee.get(r.contract_id) ?? { bedrag: 0, onbekend: 0 }
+    for (const k of f.kosten) {
+      const teken = k.van_factuur ? (f.berekend.geannuleerd ? 0 : -1) : r.gebundeld_in && lopend.has(r.gebundeld_in) ? 1 : 0
+      if (!teken || k.status !== 'actief') continue
+      if (k.kostprijs_excl === null) m.onbekend += teken; else m.bedrag += teken * k.kostprijs_excl
+    }
+    mee.set(r.contract_id, m)
+  }
   for (const [cid, items] of perContract) {
     const t = telSamen(items)
+    const extra = mee.get(cid)
+    if (extra) { t.directeKosten = rond2(t.directeKosten + extra.bedrag); t.kostenOnbekend += extra.onbekend }
     uit.set(cid, { directeKosten: t.directeKosten, kostenOnbekend: t.kostenOnbekend, status: t.status, aantalFacturen: items.filter((i) => !i.geannuleerd).length, omzetExcl: t.omzetExcl })
   }
   return uit
@@ -141,13 +222,16 @@ export type DirecteKostenJaar = {
 
 /** Financiën: doorgerekende kosten per maand van een boekjaar, uit de facturen. */
 export async function directeKostenPerJaar(admin: Admin, year: number): Promise<DirecteKostenJaar> {
-  const [{ data: inv }, { data: rec }] = await Promise.all([
-    admin.from('invoices').select('id, invoice_month, kind, status').like('invoice_month', `${year}-%`),
-    admin.from('recurring_invoices').select('*'),
+  const [inv, rec, maanden] = await Promise.all([
+    alleRijen<{ id: string; kind: string | null }>((a, b) => admin.from('invoices').select('id, invoice_month, kind, status').like('invoice_month', `${year}-%`).order('id').range(a, b)),
+    alleRijen<RecurringInvoice>((a, b) => admin.from('recurring_invoices').select('*').order('id').range(a, b)),
+    alleRijen<{ recurring_id: string; month: string; status: string | null; invoice_id: string | null; verwijderd_op: string | null }>((a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, status, invoice_id, verwijderd_op').like('month', `${year}-%`).order('id').range(a, b)),
   ])
-  const invoiceIds = ((inv ?? []) as { id: string; kind: string | null }[]).filter((i) => (i.kind ?? 'client') === 'client').map((i) => i.id)
+  // Wat al gefactureerd is, telt ook als de reeks later korter werd.
+  const gefactureerd = new Set(maanden.filter(maandIsGefactureerd).map((m) => `${m.recurring_id}:${m.month}`))
+  const invoiceIds = inv.filter((i) => (i.kind ?? 'client') === 'client').map((i) => i.id)
   const refs: { recurring_id: string; maand: string }[] = []
-  for (const r of (rec ?? []) as RecurringInvoice[]) for (let mi = 0; mi < 12; mi++) { const maand = `${year}-${String(mi + 1).padStart(2, '0')}`; if (recurringActiveInMonth(r, maand)) refs.push({ recurring_id: r.id, maand }) }
+  for (const r of rec) for (let mi = 0; mi < 12; mi++) { const maand = `${year}-${String(mi + 1).padStart(2, '0')}`; if (recurringActiveInMonth(r, maand) || gefactureerd.has(`${r.id}:${maand}`)) refs.push({ recurring_id: r.id, maand }) }
   const per = await kostenPerFactuur(admin, invoiceIds, refs)
   const perMaand = Array(12).fill(0) as number[]; const omzetPerMaand = Array(12).fill(0) as number[]
   const statusTelling: Record<KostenStatus, number> = { volledig: 0, voorlopig: 0, controle_vereist: 0, geen_directe_kosten: 0, ongecontroleerd: 0 }

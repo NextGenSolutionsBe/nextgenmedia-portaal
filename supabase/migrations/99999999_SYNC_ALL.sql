@@ -4408,6 +4408,7 @@ RETURNS int LANGUAGE sql IMMUTABLE AS $fn$
     WHEN 'gebeld' THEN 20 WHEN 'email_verstuurd' THEN 20
     WHEN 'contacted_call' THEN 20 WHEN 'contacted_linkedin' THEN 20 WHEN 'contacted_mail' THEN 20 WHEN 'email_sent' THEN 20
     WHEN 'opvolgen' THEN 30 WHEN 'email_after_call' THEN 30 WHEN 'max_pogingen' THEN 30
+    WHEN 'geen_interesse' THEN 40
     WHEN 'afspraak' THEN 50 WHEN 'appointment' THEN 50
     WHEN 'voorstel' THEN 60
     WHEN 'verloren' THEN 90 WHEN 'not_interested' THEN 90 WHEN 'lost' THEN 90
@@ -10176,6 +10177,7 @@ do $$ begin
 end $$;
 create unique index if not exists ag_items_herhaald_van_uniek on public.ag_items (herhaald_van) where herhaald_van is not null;
 
+-- Op de 29ste, 30ste of 31ste: na een te korte maand terug naar de eigen dag (31 jan, 28 feb, 31 mrt).
 create or replace function public.ag_items_volgende_keer() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare
@@ -10184,6 +10186,13 @@ declare
   vandaag date := (now() at time zone 'Europe/Brussels')::date;
   n int := 1;
   nieuw_id uuid;
+  basis timestamp;
+  velden_nieuw jsonb := new.velden;
+  op_dag int;
+  laatste int;
+  gewoon date;
+  volgende date;
+  verschuif interval;
 begin
   stap := case new.herhaling when 'dag' then interval '1 day' when 'week' then interval '7 days' when 'maand' then interval '1 month' when 'jaar' then interval '1 year' end;
   if stap is null then return new; end if;
@@ -10192,22 +10201,42 @@ begin
   if ref is null then
     ref := (vandaag::timestamp + interval '4 hours') at time zone 'Europe/Brussels';
   end if;
+  basis := ref at time zone 'Europe/Brussels';
+  -- De dag van de maand: de eigen dag, of de bewaarde als de taak nu op het einde van een te korte maand staat.
+  op_dag := extract(day from basis)::int;
+  if new.herhaling in ('maand', 'jaar') and basis::date = (date_trunc('month', basis) + interval '1 month - 1 day')::date
+     and coalesce(new.velden ->> 'herhaal_dag', '') ~ '^(29|30|31)$' then
+    op_dag := greatest(op_dag, (new.velden ->> 'herhaal_dag')::int);
+  end if;
   -- Nooit in het verleden: zoveel stappen als nodig tot vandaag of later.
-  while ((ref at time zone 'Europe/Brussels') + stap * n)::date < vandaag and n < 2000 loop
+  loop
+    gewoon := (basis + stap * n)::date;
+    volgende := gewoon;
+    if new.herhaling in ('maand', 'jaar') then
+      laatste := extract(day from date_trunc('month', gewoon::timestamp) + interval '1 month - 1 day')::int;
+      volgende := date_trunc('month', gewoon::timestamp)::date + (least(op_dag, laatste) - 1);
+    end if;
+    exit when volgende >= vandaag or n >= 2000;
     n := n + 1;
   end loop;
+  -- Terug naar de eigen dag: begin, einde en deadline schuiven dan evenveel dagen op, zodat de duur gelijk blijft.
+  verschuif := case when volgende = gewoon then stap * n else make_interval(days => volgende - basis::date) end;
+  if jsonb_typeof(velden_nieuw) = 'object' then velden_nieuw := velden_nieuw - 'herhaal_dag'; end if;
+  if new.herhaling in ('maand', 'jaar') and op_dag > extract(day from volgende)::int and coalesce(jsonb_typeof(velden_nieuw), 'null') in ('object', 'null') then
+    velden_nieuw := coalesce(nullif(velden_nieuw, 'null'::jsonb), '{}'::jsonb) || jsonb_build_object('herhaal_dag', op_dag);
+  end if;
   insert into public.ag_items (
     lijst_id, parent_id, soort, titel, beschrijving, beschrijving_json, status, urgent, prioriteit,
     start_op, eind_op, deadline_op, heel_dag, client_id, labels, kleur, locatie, meet_url, velden, prive,
     eigenaar_id, gemaakt_door, in_app_gewijzigd_op, volgorde, herhaling, herhaald_van
   ) values (
     new.lijst_id, new.parent_id, new.soort, new.titel, new.beschrijving, new.beschrijving_json, 'open', new.urgent, new.prioriteit,
-    case when new.start_op is null then null else ((new.start_op at time zone 'Europe/Brussels') + stap * n) at time zone 'Europe/Brussels' end,
-    case when new.eind_op is null and new.start_op is null and new.deadline_op is null then ((ref at time zone 'Europe/Brussels') + stap * n) at time zone 'Europe/Brussels'
-         when new.eind_op is null then null else ((new.eind_op at time zone 'Europe/Brussels') + stap * n) at time zone 'Europe/Brussels' end,
-    case when new.deadline_op is null then null else ((new.deadline_op at time zone 'Europe/Brussels') + stap * n) at time zone 'Europe/Brussels' end,
+    case when new.start_op is null then null else ((new.start_op at time zone 'Europe/Brussels') + verschuif) at time zone 'Europe/Brussels' end,
+    case when new.eind_op is null and new.start_op is null and new.deadline_op is null then (basis + verschuif) at time zone 'Europe/Brussels'
+         when new.eind_op is null then null else ((new.eind_op at time zone 'Europe/Brussels') + verschuif) at time zone 'Europe/Brussels' end,
+    case when new.deadline_op is null then null else ((new.deadline_op at time zone 'Europe/Brussels') + verschuif) at time zone 'Europe/Brussels' end,
     case when new.start_op is null and new.eind_op is null and new.deadline_op is null then true else new.heel_dag end,
-    new.client_id, new.labels, new.kleur, new.locatie, new.meet_url, new.velden, new.prive,
+    new.client_id, new.labels, new.kleur, new.locatie, new.meet_url, velden_nieuw, new.prive,
     new.eigenaar_id, 'Herhaling', now(), new.volgorde, new.herhaling, new.id
   )
   on conflict (herhaald_van) where herhaald_van is not null do nothing
@@ -11437,3 +11466,63 @@ DROP POLICY IF EXISTS "portaal documenten enkel server" ON storage.objects;
 CREATE POLICY "portaal documenten enkel server" ON storage.objects AS RESTRICTIVE FOR ALL TO authenticated
   USING (NOT (bucket_id = 'documenten' AND (name LIKE 'verkoopfacturen/%' OR name LIKE 'materiaal/%')))
   WITH CHECK (NOT (bucket_id = 'documenten' AND (name LIKE 'verkoopfacturen/%' OR name LIKE 'materiaal/%')));
+
+-- ── Security review (25 dec 2026): opslaglimieten en tabellen met geheimen ──
+-- Terugdraaien: supabase/terugdraaien/security-leads-20261225.sql.
+-- Zelfde limiet als MAX_BYTES (lib/client-uploads.ts) en zelfde types als AFBEELDING_TYPES
+-- (lib/marketing-media.ts). Bestaande bestanden blijven staan.
+UPDATE storage.buckets SET file_size_limit = 209715200 WHERE id = 'client-uploads';
+UPDATE storage.buckets SET allowed_mime_types = ARRAY['image/jpeg','image/png','image/webp','image/gif'] WHERE id = 'marketing';
+-- Enkel de server (service_role) leest deze tabellen.
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['cron_geheimen','sales_calendar_connections','aankoop_gmail','lead_bronnen','ag_clickup_bronnen','personeel_gevoelig','login_codes','klant_activaties','mcp_oauth_codes','mcp_oauth_tokens'] LOOP
+    IF to_regclass('public.' || t) IS NOT NULL THEN
+      EXECUTE format('REVOKE ALL ON public.%I FROM anon, authenticated', t);
+    END IF;
+  END LOOP;
+END $$;
+
+-- ── Security review (25 dec 2026): handtekening bij een offerte en Remote control ──
+-- Terugdraaien: supabase/terugdraaien/security-offertes-remote-20261225.sql.
+-- De handtekening onder een offerte bewaren we ook als afbeelding.
+UPDATE storage.buckets SET allowed_mime_types = array_append(allowed_mime_types, 'image/png')
+ WHERE id = 'offertes' AND allowed_mime_types IS NOT NULL AND NOT ('image/png' = ANY(allowed_mime_types));
+-- Sleutel per sessie voor het zegel op de berichten tussen gsm en laptop. Enkel wie de sessie startte, de eigenaar en de laptop lezen de rij.
+ALTER TABLE public.remote_sessies ADD COLUMN IF NOT EXISTS sleutel text;
+-- Overnemen enkel voor een beheerder of een actieve medewerker met het recht Remote control.
+CREATE OR REPLACE FUNCTION public.remote_mag_overnemen(p_apparaat uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public' AS $function$
+  select exists (
+    select 1 from public.remote_apparaten a
+     where a.id = p_apparaat and a.ingetrokken_op is null
+       and (a.eigenaar_id = auth.uid()
+            or exists (select 1 from public.remote_toegang t where t.apparaat_id = a.id and t.gebruiker_id = auth.uid()))
+  ) and (
+    exists (select 1 from public.user_roles r where r.user_id = auth.uid() and r.role::text = 'admin')
+    or exists (select 1 from public.staff_members s where s.auth_user_id = auth.uid() and coalesce(s.active, true) and 'remote' = any(s.permissions))
+  )
+$function$;
+REVOKE ALL ON FUNCTION public.remote_mag_overnemen(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.remote_mag_overnemen(uuid) TO authenticated, service_role;
+
+-- ── Security review (25 dec 2026): bijlagen bij een factuur en unieke factuurnummers ──
+-- Terugdraaien: supabase/terugdraaien/security-facturen-20261225.sql.
+-- Dezelfde types als de server aanvaardt bij een factuur, zodat ook heic, ods, xls en doc lukken.
+UPDATE storage.buckets b SET allowed_mime_types = (
+  SELECT array_agg(DISTINCT m) FROM unnest(b.allowed_mime_types || ARRAY['image/heic','image/heif','application/vnd.oasis.opendocument.spreadsheet','application/vnd.ms-excel','application/msword']::text[]) AS m
+) WHERE b.id = 'documenten' AND b.allowed_mime_types IS NOT NULL;
+-- Laatste slot op een factuurnummer: twee facturen (of twee maanden van reeksen) krijgen nooit hetzelfde,
+-- ook niet als twee mensen op hetzelfde moment markeren. 2027-17 en 2027-0017 tellen als hetzelfde nummer.
+DO $$
+BEGIN
+  CREATE UNIQUE INDEX IF NOT EXISTS invoices_extern_factuurnummer_uniek ON public.invoices
+    ((split_part(extern_factuurnummer, '-', 1) || '-' || ltrim(split_part(extern_factuurnummer, '-', 2), '0')))
+    WHERE extern_factuurnummer ~ '^\d{4}-\d{1,6}$' AND status <> 'geannuleerd';
+  CREATE UNIQUE INDEX IF NOT EXISTS recurring_invoice_months_extern_factuurnummer_uniek ON public.recurring_invoice_months
+    ((split_part(extern_factuurnummer, '-', 1) || '-' || ltrim(split_part(extern_factuurnummer, '-', 2), '0')))
+    WHERE extern_factuurnummer ~ '^\d{4}-\d{1,6}$' AND status <> 'geannuleerd';
+EXCEPTION WHEN unique_violation THEN
+  RAISE WARNING 'Er staan al dubbele factuurnummers: het unieke slot is niet gezet.';
+END $$;

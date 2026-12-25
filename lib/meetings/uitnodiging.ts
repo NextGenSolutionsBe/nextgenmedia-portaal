@@ -80,7 +80,9 @@ export const icsUid = (m: Pick<IcsMeeting, 'id' | 'google_event_id'>, googleId: 
 export const volgnummer = (nu = Date.now()): number => Math.max(0, Math.floor((nu - Date.UTC(2026, 0, 1)) / 1000))
 
 const icsTijd = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
-const icsTekst = (s: string) => s.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1')
+// Ook een losse \r is voor sommige agenda's een nieuwe regel: die mag geen eigen veld kunnen beginnen.
+// eslint-disable-next-line no-control-regex
+const icsTekst = (s: string) => s.replace(/\\/g, '\\\\').replace(/\r\n?|\n/g, '\\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').replace(/([,;])/g, '\\$1')
 const icsParam = (s: string) => `"${zonderTekens(s).replace(/[;:,]/g, ' ').replace(/\s+/g, ' ').trim()}"`
 
 /** Regels vouwen op 75 bytes (UTF-8), zonder een teken door te knippen. */
@@ -217,8 +219,12 @@ function hash(t: string): string {
   return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0')
 }
 
-/** Zelfde inhoud = zelfde sleutel: een tweede poging verstuurt niets opnieuw (Resend, 24 uur). */
-export function verzendSleutel(m: IcsMeeting & { tijdzone?: string | null }, soort: UitnodigingSoort, ontvangers: Persoon[]): string {
+/**
+ * Zelfde inhoud = zelfde sleutel: een tweede poging verstuurt niets opnieuw (Resend, 24 uur).
+ * Met het moment van de laatste mail die wél vertrok erbij: dat verandert enkel na een geslaagde
+ * verzending, dus terugkeren naar een eerder moment is een nieuwe mail en een herhaling niet.
+ */
+export function verzendSleutel(m: IcsMeeting & { tijdzone?: string | null; uitnodiging_op?: string | null }, soort: UitnodigingSoort, ontvangers: Persoon[]): string {
   const inhoud = JSON.stringify([soort, m.titel, m.beschrijving ?? '', m.starts_at, m.ends_at, m.tijdzone ?? '', m.meet_url ?? '', m.vorm ?? '', m.locatie ?? '', m.met_meet ?? null, ontvangers.map((p) => p.email).sort()])
-  return `uitn-${m.id}-${soort}-${hash(inhoud)}`
+  return `uitn-${m.id}-${soort}-${hash(inhoud)}${m.uitnodiging_op ? `-${Date.parse(m.uitnodiging_op).toString(36)}` : ''}`
 }

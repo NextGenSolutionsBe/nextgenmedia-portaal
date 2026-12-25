@@ -56,7 +56,7 @@ export const resolvePortalSession = cache(async (): Promise<PortalSession | null
     }
   }
 
-  // 2) Subaccount → rechten uit client_users (lege rechten = volledige als fallback).
+  // 2) Subaccount → rechten uit client_users. Lege rechten zijn geen rechten (enkel wat standaard aan staat).
   type CURow = { id: string; client_id: string; active: boolean; permissions: unknown; email: string | null; name: string | null }
   let cu: CURow | null = null
   try {
@@ -72,9 +72,7 @@ export const resolvePortalSession = cache(async (): Promise<PortalSession | null
   }
   if (cu) {
     // Standaard-aan-modules (Meeting boeken) gelden ook voor oudere rechten-sets.
-    const perms = (cu.permissions && typeof cu.permissions === 'object' && Object.keys(cu.permissions as object).length > 0)
-      ? metStandaard(cu.permissions as Permissions)
-      : fullPermissions()
+    const perms = metStandaard(cu.permissions && typeof cu.permissions === 'object' ? cu.permissions as Permissions : {})
     return {
       userId: user.id, clientId: cu.client_id, isOwner: false, active: !!cu.active,
       permissions: perms, clientUserId: cu.id,
@@ -107,10 +105,12 @@ type GuardErr = { ok: false; response: NextResponse }
  * Gebruik in portal-routes:
  *   const g = await requirePortalPermission('tasks', 'complete'); if (!g.ok) return g.response
  *   // g.session.clientId is veilig te gebruiken
+ * `ookVerborgen`: enkel voor een deel dat blijft werken terwijl de module zelf uit staat
+ * (de sparrapporten bij Consultancy). Inloggen, tweede stap en rechten blijven gelden.
  */
-export async function requirePortalPermission(module?: PortalModule, action = 'view'): Promise<GuardOk | GuardErr> {
+export async function requirePortalPermission(module?: PortalModule, action = 'view', opts?: { ookVerborgen?: boolean }): Promise<GuardOk | GuardErr> {
   // Niet-geïmplementeerde module → duidelijke disabled-response (geen losse checks elders nodig).
-  if (module && !MODULE_IMPLEMENTED[module]) {
+  if (module && !MODULE_IMPLEMENTED[module] && !opts?.ookVerborgen) {
     return { ok: false, response: NextResponse.json({ error: 'Deze module is nog niet beschikbaar' }, { status: 404 }) }
   }
   const session = await resolvePortalSession()
@@ -128,10 +128,10 @@ export async function requirePortalPermission(module?: PortalModule, action = 'v
 /**
  * Page-guard voor portaal-servercomponenten. Redirect naar /login als niet
  * ingelogd/inactief, naar /portal als geen view-recht op de module of als de
- * module nog niet bestaat. Geeft anders de sessie terug.
+ * module nog niet bestaat. Geeft anders de sessie terug. `ookVerborgen`: zie hierboven.
  */
-export async function requirePortalView(module: PortalModule): Promise<PortalSession> {
-  if (!MODULE_IMPLEMENTED[module]) redirect('/portal')
+export async function requirePortalView(module: PortalModule, opts?: { ookVerborgen?: boolean }): Promise<PortalSession> {
+  if (!MODULE_IMPLEMENTED[module] && !opts?.ookVerborgen) redirect('/portal')
   const session = await resolvePortalSession()
   if (!session && await tweedeStapOntbreekt()) redirect('/login/verify?redirect=/portal')
   if (!session || !session.active) redirect('/login')

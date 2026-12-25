@@ -5,6 +5,7 @@ import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { BundelFout, bundel, bundelStand, ontbundel, samenvoegen } from '@/lib/facturen/bundel-server'
 
 export const dynamic = 'force-dynamic'
@@ -20,13 +21,17 @@ export const dynamic = 'force-dynamic'
  *  POST { actie: 'ontbundel', hoofd }         → terug apart
  *  POST { actie: 'samenvoegen', ids[], titel } → de gekozen facturen uit de lijst samen
  */
+/** Wie aan één bedrijf vastzit, voegt enkel facturen van dat bedrijf samen. */
+const magAlle = async (userId: string, ids: string[]) => (await Promise.all(ids.map((id) => magRijZien(userId, 'invoices', id)))).every(Boolean)
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export async function GET(req: NextRequest) {
   try {
-    if (!(await magIk('invoices', 'bekijken'))) return NextResponse.json({ error: 'Je mag facturen niet bekijken.' }, { status: 403 })
+    const actor = await magIk('invoices', 'bekijken')
+    if (!actor) return NextResponse.json({ error: 'Je mag facturen niet bekijken.' }, { status: 403 })
     const id = req.nextUrl.searchParams.get('id') ?? ''
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldige factuur' }, { status: 400 })
+    if (!(await magRijZien(actor.userId, 'invoices', id))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const stand = await bundelStand(createAdminSupabaseClient(), id)
     if (!stand) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     return NextResponse.json(stand)
@@ -42,6 +47,7 @@ async function postHandler(req: NextRequest) {
     const b = (await req.json().catch(() => ({}))) as { actie?: unknown; hoofd?: unknown; andere?: unknown; titel?: unknown; ids?: unknown }
     if (b.actie === 'samenvoegen') {
       const ids = Array.isArray(b.ids) ? b.ids.map(String).filter((x) => UUID.test(x)) : []
+      if (!(await magAlle(actor.userId, ids))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
       const admin = createAdminSupabaseClient()
       const u = await samenvoegen(admin, { ids, titel: typeof b.titel === 'string' ? b.titel : null, door: actor.email ?? null })
       const meta = requestMeta(req)
@@ -52,6 +58,8 @@ async function postHandler(req: NextRequest) {
     }
     const hoofd = String(b.hoofd ?? '')
     if (!UUID.test(hoofd)) return NextResponse.json({ error: 'Ongeldige factuur' }, { status: 400 })
+    const andere = Array.isArray(b.andere) ? b.andere.map(String).filter((x) => UUID.test(x)) : []
+    if (!(await magAlle(actor.userId, [hoofd, ...andere]))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const { data: inv } = await admin.from('invoices').select('client_id, contract_id').eq('id', hoofd).maybeSingle()
     const meta = requestMeta(req)
@@ -61,7 +69,6 @@ async function postHandler(req: NextRequest) {
       ververs(inv)
       return NextResponse.json({ ok: true, ...u })
     }
-    const andere = Array.isArray(b.andere) ? b.andere.map(String).filter((x) => UUID.test(x)) : []
     const u = await bundel(admin, { hoofd, andere, titel: typeof b.titel === 'string' ? b.titel : null, door: actor.email ?? null })
     await logAudit({ action: 'invoice.gebundeld', entityType: 'invoice', entityId: hoofd, summary: `${andere.length} factuur/facturen samen op één factuur (${u.regels} regels, € ${u.totaal.toFixed(2)} excl. btw)`, actorUserId: actor.userId, actorEmail: actor.email, actorRole: 'staff', metadata: { andere }, ip: meta.ip, userAgent: meta.userAgent }).catch(() => {})
     ververs(inv)

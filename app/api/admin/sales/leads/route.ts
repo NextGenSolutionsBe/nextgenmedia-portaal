@@ -1,6 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin, requireStaff } from '@/lib/supabase/server'
+import { oudeVerkoopFout } from '@/lib/sales/afscherming-server'
 import { createLead, getOrCreateSalesOrg } from '@/lib/sales/service'
 import { listPipelines, defaultPipelineId } from '@/lib/sales/pipelines'
 import { listSalesMedewerkers } from '@/lib/sales/medewerkers'
@@ -77,6 +78,8 @@ export async function GET(req: NextRequest) {
   try {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const dicht = await oudeVerkoopFout(actor.id)
+    if (dicht) return dicht
     const sp = req.nextUrl.searchParams
     const salesClientId = (await getOrCreateSalesOrg()).id
 
@@ -285,6 +288,8 @@ export async function POST(req: NextRequest) {
   try {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const dicht = await oudeVerkoopFout(actor.id)
+    if (dicht) return dicht
     const b = await req.json()
     const salesClientId = (await getOrCreateSalesOrg()).id
 

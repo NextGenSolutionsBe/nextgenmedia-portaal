@@ -175,13 +175,14 @@ const KOPPEN: [keyof ExportRegel, string][] = [
 
 /** CSV met puntkomma's en komma als decimaal (zoals Excel en Belgische boekhoudpakketten het lezen). */
 export function naarCsv(regels: ExportRegel[]): string {
-  const cel = (v: unknown) => {
-    const s = typeof v === 'number' ? String(rond(v)).replace('.', ',') : String(v ?? '')
+  // Een kilometertarief heeft vier decimalen (0,4415), bedragen twee.
+  const cel = (v: unknown, k?: keyof ExportRegel) => {
+    const s = typeof v === 'number' ? String(k === 'eenheidsprijs' ? Math.round(v * 10000) / 10000 : rond(v)).replace('.', ',') : String(v ?? '')
     return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
   }
   // Een cel die met = + - @ begint, kan Excel als formule lezen: altijd als tekst.
   const veilig = (v: unknown) => (typeof v === 'string' && /^[=+\-@]/.test(v) ? `'${v}` : v)
-  return [KOPPEN.map(([, k]) => k).join(';'), ...regels.map((r) => KOPPEN.map(([k]) => cel(veilig(r[k]))).join(';'))].join('\r\n')
+  return [KOPPEN.map(([, k]) => k).join(';'), ...regels.map((r) => KOPPEN.map(([k]) => cel(veilig(r[k]), k)).join(';'))].join('\r\n')
 }
 
 // ── Kosten over de tijd (voor de marge) ─────────────────────────────────────

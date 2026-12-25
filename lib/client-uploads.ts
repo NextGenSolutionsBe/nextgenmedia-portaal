@@ -129,7 +129,8 @@ export function formaatVan(mime: string | null | undefined): string {
 }
 
 /** 200 MB. Ruim genoeg voor een telefoonvideo, krap genoeg om te merken dat er
- *  iets misgaat voordat de opslag vol loopt. */
+ *  iets misgaat voordat de opslag vol loopt. De bucket heeft dezelfde limiet
+ *  (storage.buckets.file_size_limit): verhoog je dit, dan ook daar. */
 export const MAX_BYTES = 200 * 1024 * 1024
 
 export const STATUSSEN = ['nieuw', 'gezien', 'verwerkt'] as const
@@ -177,6 +178,13 @@ export function bouwPad(clientId: string, mime: string, uniek: string): string {
 /** Hoort dit pad bij deze klant? Zie bouwPad voor het waarom. */
 export function padHoortBij(pad: unknown, clientId: string): boolean {
   return padOnder(pad, `${clientId}/`)
+}
+
+const UPLOAD_NAAM = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]{1,5}$/
+
+/** Een pad zoals bouwPad het maakt: de map van de klant en een uuid. Enkel zo'n pad kan een verse upload zijn. */
+export function isUploadPad(pad: unknown, clientId: string): pad is string {
+  return padHoortBij(pad, clientId) && UPLOAD_NAAM.test((pad as string).slice(clientId.length + 1))
 }
 
 /** Hoe een map heet die er (nog) niet is. Eén plek, zodat portaal en admin

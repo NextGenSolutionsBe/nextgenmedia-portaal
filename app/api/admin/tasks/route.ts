@@ -1,6 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { magKlantZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { revalidatePath } from 'next/cache'
 import { randomUUID } from 'crypto'
 
@@ -12,12 +13,22 @@ const PRIORITIES = ['laag', 'normaal', 'hoog']
 const STATUSES = ['open', 'in_progress', 'done', 'cancelled']
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+/** Wie aan één bedrijf vastzit: enkel taken van zijn klanten. Leest de klant van de taak zelf, nooit uit het verzoek. */
+async function magTaak(admin: ReturnType<typeof createAdminSupabaseClient>, userId: string, id: string): Promise<boolean> {
+  if (!(await vastVoor(userId))) return true
+  const { data, error } = await admin.from('client_tasks').select('client_id').eq('id', id).maybeSingle()
+  if (error) throw new Error(error.message)
+  return !!data && magKlantZien(userId, data.client_id)
+}
+
 // GET ?client_id= — taken van een klant (admin), incl. bijlage-URL
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const clientId = req.nextUrl.searchParams.get('client_id')
     if (!clientId || !UUID.test(clientId)) return NextResponse.json({ error: 'client_id vereist' }, { status: 400 })
+    if (!(await magKlantZien(actor.id, clientId))) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const { data, error } = await admin.from('client_tasks').select('*').eq('client_id', clientId).order('created_at', { ascending: false })
     if (error) throw new Error(error.message)
@@ -46,6 +57,7 @@ export async function POST(req: NextRequest) {
     if (!client_id || !title) return NextResponse.json({ error: 'client_id en titel zijn verplicht' }, { status: 400 })
     // client_id komt in het opslagpad van de bijlage: enkel een echte klant, vóór er iets opgeladen wordt.
     if (!UUID.test(client_id)) return NextResponse.json({ error: 'Ongeldige klant' }, { status: 400 })
+    if (!(await magKlantZien(actor.id, client_id))) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
 
     const priority = PRIORITIES.includes(fd.get('priority') as string) ? (fd.get('priority') as string) : 'normaal'
     const status = STATUSES.includes(fd.get('status') as string) ? (fd.get('status') as string) : 'open'
@@ -84,7 +96,8 @@ export async function POST(req: NextRequest) {
 // vervangen wordt (veld `attachment`). `remove_attachment` = bijlage wissen.
 export async function PATCH(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     let b: Record<string, any>
     let file: File | null = null
     if ((req.headers.get('content-type') ?? '').includes('multipart/form-data')) {
@@ -116,6 +129,7 @@ export async function PATCH(req: NextRequest) {
     const removeAttachment = b.remove_attachment === true || b.remove_attachment === 'true' || b.remove_attachment === '1'
     if (Object.keys(patch).length === 0 && !file && !removeAttachment) return NextResponse.json({ error: 'Geen wijzigingen' }, { status: 400 })
     const admin = createAdminSupabaseClient()
+    if (!(await magTaak(admin, actor.id, String(b.id)))) return NextResponse.json({ error: 'Taak niet gevonden' }, { status: 404 })
 
     // Bijlage vervangen of wissen: oude file pas opruimen na een geslaagde update.
     let oudPad: string | null = null
@@ -153,10 +167,12 @@ export async function PATCH(req: NextRequest) {
 // DELETE ?id=
 export async function DELETE(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const id = req.nextUrl.searchParams.get('id')
     if (!id || !UUID.test(id)) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()
+    if (!(await magTaak(admin, actor.id, id))) return NextResponse.json({ error: 'Taak niet gevonden' }, { status: 404 })
     const { data: task } = await admin.from('client_tasks').select('attachment_path').eq('id', id).maybeSingle()
     if (task?.attachment_path) { try { await admin.storage.from(BUCKET).remove([task.attachment_path]) } catch { } }
     const { error } = await admin.from('client_tasks').delete().eq('id', id)

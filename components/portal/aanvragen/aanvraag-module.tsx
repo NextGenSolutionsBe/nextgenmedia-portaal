@@ -442,7 +442,7 @@ function AanvraagKaart({ a, onVeranderd }: { a: Aanvraag; onVeranderd: () => voi
               <a href={`/api/portal/aanvragen/${a.id}/bestand?soort=${a.soort}&offerte=1`} target="_blank" rel="noreferrer" className={`btn-secondary !py-1.5 text-xs w-fit ${knop}`}><ExternalLink className="h-3.5 w-3.5" />Offerte openen</a>
               {a.offerte.status === 'open' && !weiger && (
                 <div className="flex gap-2 flex-wrap">
-                  <button type="button" disabled={bezig} onClick={() => actie({ actie: 'offerte', besluit: 'aanvaard' }, 'Offerte aanvaard. We plannen dit in en houden je op de hoogte.')} className={`btn-primary !py-1.5 text-xs ${knop}`}>{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Offerte aanvaarden</button>
+                  <button type="button" disabled={bezig} onClick={() => actie({ actie: 'offerte', besluit: 'aanvaard', offerte_verstuurd_op: a.offerte?.verstuurd_op },'Offerte aanvaard. We plannen dit in en houden je op de hoogte.')} className={`btn-primary !py-1.5 text-xs ${knop}`}>{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Offerte aanvaarden</button>
                   <button type="button" disabled={bezig} onClick={() => setWeiger(true)} className={`btn-secondary !py-1.5 text-xs ${knop}`}>Weigeren</button>
                 </div>
               )}
@@ -450,7 +450,7 @@ function AanvraagKaart({ a, onVeranderd }: { a: Aanvraag; onVeranderd: () => voi
                 <div className="space-y-2">
                   <textarea rows={2} className={INP} value={reden} onChange={(e) => setReden(e.target.value)} placeholder="Waarom niet? (optioneel, helpt ons een beter voorstel te doen)" aria-label="Reden" />
                   <div className="flex gap-2">
-                    <button type="button" disabled={bezig} onClick={() => actie({ actie: 'offerte', besluit: 'geweigerd', reden }, 'Offerte geweigerd. We nemen contact met je op.')} className={`btn-danger !py-1.5 text-xs ${knop}`}>Offerte weigeren</button>
+                    <button type="button" disabled={bezig} onClick={() => actie({ actie: 'offerte', besluit: 'geweigerd', reden, offerte_verstuurd_op: a.offerte?.verstuurd_op },'Offerte geweigerd. We nemen contact met je op.')} className={`btn-danger !py-1.5 text-xs ${knop}`}>Offerte weigeren</button>
                     <button type="button" onClick={() => setWeiger(false)} className={`btn-secondary !py-1.5 text-xs ${knop}`}>Toch niet</button>
                   </div>
                 </div>

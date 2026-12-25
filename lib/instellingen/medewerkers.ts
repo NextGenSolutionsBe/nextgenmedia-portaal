@@ -45,3 +45,12 @@ export function splitsNaam(naam: string | null | undefined): { voornaam: string;
 
 /** Een ban die praktisch permanent is (100 jaar), zodat een gedeactiveerd account niet kan inloggen. */
 export const BAN_DUUR = '876000h'
+
+/**
+ * Een medewerker verdwijnt definitief maar zijn login dient ook als klant of freelancer: moet de login
+ * weer open? Enkel als de medewerker eerst inactief of gearchiveerd was (dan is de login geblokkeerd),
+ * en nooit voor een hoofdbeheerder: die kan bewust gedeactiveerd zijn.
+ */
+export function loginWeerOpen(staff: { active?: boolean | null; verwijderd_at?: string | null }, ookVoor: string[]): boolean {
+  return (staff.active === false || !!staff.verwijderd_at) && ookVoor.length > 0 && !ookVoor.includes('hoofdbeheerder')
+}

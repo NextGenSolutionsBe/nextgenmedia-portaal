@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { revalidatePath } from 'next/cache'
+import { uitloggenNaNieuwAdres } from '@/lib/twofa/server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -42,6 +43,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       email_confirm: true,
     })
     if (authErr) throw new Error(authErr.message)
+    const waarschuwing = email ? await uitloggenNaNieuwAdres(partner.user_id) : undefined
 
     const rowPatch: Record<string, unknown> = {}
     if (email) rowPatch.email = String(email).trim()
@@ -73,7 +75,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     })
 
     try { revalidatePath(`/admin/partners/${partnerId}`) } catch { }
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, waarschuwing })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

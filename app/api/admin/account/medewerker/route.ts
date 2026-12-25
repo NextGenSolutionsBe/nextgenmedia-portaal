@@ -3,6 +3,7 @@ import { createAdminSupabaseClient, requireStaff, getUserRole } from '@/lib/supa
 import { leesPersoon } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
 import { MedewerkerFout, wieBenIk, mijnWerking, vraagControle, trekControleIn, verschuifDeadline, verschuivingenVan } from '@/lib/team/medewerkers-server'
+import { controleUitRef } from '@/lib/team/nakijken-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,7 +44,7 @@ export async function POST(req: NextRequest) {
   if (!c) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
-    if (b.actie === 'nakijken.aanvragen') return NextResponse.json({ ok: true, ...(await vraagControle(c.admin, c.ik, b)) })
+    if (b.actie === 'nakijken.aanvragen') return NextResponse.json({ ok: true, ...(await vraagControle(c.admin, c.ik, await controleUitRef(c.admin, b.soort, b.ref))) })
     if (b.actie === 'nakijken.intrekken') { await trekControleIn(c.admin, c.ik, b.id); return NextResponse.json({ ok: true }) }
     // Enkel taken in de agenda; beloftes uit het weekoverleg verschuift een vennoot in Ritme.
     if (b.actie === 'deadline.verschuif') return NextResponse.json({ ok: true, ...(await verschuifDeadline(c.admin, c.ik, { ...b, soort: 'agenda' })) })

@@ -1,6 +1,8 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
+import { canonicalStatus } from '@/lib/contract-status'
 import { analyseerVelden } from '@/lib/contracten/velden-analyse-server'
 import { logContractEvent } from '@/lib/contract-audit'
 
@@ -18,10 +20,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!user) return NextResponse.json({ error: 'Niet ingelogd' }, { status: 401 })
     const { data: roleData } = await supabase.from('user_roles').select('role').eq('user_id', user.id).maybeSingle()
     if (roleData?.role !== 'admin' && !(await isActiveStaff(user.id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    if (!(await magRijZien(user.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     const admin = createAdminSupabaseClient()
     const { data: contract } = await admin.from('contracts').select('*').eq('id', id).maybeSingle()
     if (!contract) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
+    if (canonicalStatus(contract.status) === 'getekend') return NextResponse.json({ error: 'Dit contract is al getekend. De velden en handtekeningzones kunnen niet meer veranderen.' }, { status: 409 })
     if (!contract.pdf_path) return NextResponse.json({ error: 'Geen PDF gekoppeld aan dit contract.' }, { status: 400 })
 
     // Vanzelf (na het opladen, VeldenZoeken): nooit iets overschrijven dat iemand al instelde.

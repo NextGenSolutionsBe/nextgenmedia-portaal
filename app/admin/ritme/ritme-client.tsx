@@ -1,12 +1,12 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Check, ChevronLeft, ChevronRight, ListPlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { NieuweTaak } from '@/components/admin/clickup-taken'
 import { NaarBody } from '@/components/admin/naar-body'
 import {
-  OVERLEG_AGENDA, DOEL_STATUS, kleurVan, kwartaalVan, volgendKwartaal, beloftesPerPersoon, maandagVan, CIJFERS, EIGENAAR_DOMEIN, statusLabel, grootteVan,
+  OVERLEG_AGENDA, DOEL_STATUS, kleurVan, kwartaalVan, volgendKwartaal, beloftesPerPersoon, maandagVan, CIJFERS, EIGENAAR_DOMEIN, statusLabel, grootteVan, notitiesVerschil,
   type Actiepunt, type AgendaKey, type Belofte, type Stem, type ScorecardInstellingen, type Week,
 } from '@/lib/ritme/model'
 import { DOMEINEN, domeinLabel, isEigenaar, eindUur } from '@/lib/werking/instellingen'
@@ -140,14 +140,26 @@ function Weekoverleg() {
   const [d, setD] = useState<{ overleg: Overleg; vorige: Overleg | null; metTaak: string[]; moment?: Moment } | null>(null)
   const [zetBezig, setZetBezig] = useState(false)
   const [notities, setNotities] = useState<Partial<Record<AgendaKey, string>>>({})
-  const [vuil, setVuil] = useState(false)
+  // Wat er het laatst bewaard stond: enkel wat daarvan afwijkt gaat naar de server, zodat notities van een collega blijven staan.
+  const bewaard = useRef<Pick<Overleg, 'week' | 'notities'>>({ week: '', notities: {} })
   const [taakVoor, setTaakVoor] = useState<Actiepunt | null>(null)
   const laad = useCallback(() => {
-    api<{ overleg: Overleg; vorige: Overleg | null; metTaak: string[]; moment?: Moment }>(`/api/admin/ritme?deel=overleg&week=${week}`).then((x) => { setD(x); setNotities(x.overleg.notities); setVuil(false) }).catch((e) => toast.error(e.message))
+    api<{ overleg: Overleg; vorige: Overleg | null; metTaak: string[]; moment?: Moment }>(`/api/admin/ritme?deel=overleg&week=${week}`).then((x) => { setD(x); bewaard.current = x.overleg; setNotities(x.overleg.notities) }).catch((e) => toast.error(e.message))
   }, [week])
   useEffect(() => { laad() }, [laad])
   const post = async (b: Record<string, unknown>, ok?: string) => {
-    try { const j = await api<{ overleg: Overleg }>('/api/admin/ritme', { week, ...b }); setD((x) => (x ? { ...x, overleg: j.overleg } : x)); if (ok) toast.success(ok); return true } catch (e) { toast.error((e as Error).message); return false }
+    try {
+      const { overleg: na } = await api<{ overleg: Overleg }>('/api/admin/ritme', { week, ...b })
+      const was = bewaard.current
+      // Intussen een andere week geopend? Dan blijft dat scherm staan.
+      if (was.week === na.week) {
+        bewaard.current = { week: na.week, notities: na.notities }
+        setNotities((n) => ({ ...na.notities, ...notitiesVerschil(n, was.notities) }))
+        setD((x) => (x ? { ...x, overleg: na } : x))
+      }
+      if (ok) toast.success(ok)
+      return true
+    } catch (e) { toast.error((e as Error).message); return false }
   }
   if (!d) return <div className="card-base py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
   const o = d.overleg
@@ -172,7 +184,7 @@ function Weekoverleg() {
         <button type="button" onClick={() => setWeek(plusDagen(week, -7))} className="h-8 w-8 rounded-lg hover:bg-gray-100 flex items-center justify-center" aria-label="Vorige week"><ChevronLeft className="h-4 w-4" /></button>
         <span className="font-semibold text-sm">Week van {dagKort(week)}</span>
         <button type="button" onClick={() => setWeek(plusDagen(week, 7))} className="h-8 w-8 rounded-lg hover:bg-gray-100 flex items-center justify-center" aria-label="Volgende week"><ChevronRight className="h-4 w-4" /></button>
-        <div className="flex gap-1 ml-2">{MENSEN.map((m) => { const aan = o.aanwezig.includes(m); return <button key={m} type="button" aria-pressed={aan} onClick={() => post({ actie: 'overleg.bewaar', aanwezig: aan ? o.aanwezig.filter((x) => x !== m) : [...o.aanwezig, m] })} className={`rounded-full px-2.5 py-0.5 text-xs border ${aan ? 'bg-black text-white border-black' : 'border-gray-200 text-gray-600'}`}>{m}</button> })}</div>
+        <div className="flex gap-1 ml-2">{MENSEN.map((m) => { const aan = o.aanwezig.includes(m); return <button key={m} type="button" aria-pressed={aan} onClick={() => post({ actie: 'overleg.bewaar', aanwezig_wijzig: { naam: m, aan: !aan } })} className={`rounded-full px-2.5 py-0.5 text-xs border ${aan ? 'bg-black text-white border-black' : 'border-gray-200 text-gray-600'}`}>{m}</button> })}</div>
         <span className="flex-1" />
         {o.afgesloten_op ? <span className="text-xs text-[#166534]">Afgesloten {dagKort(o.afgesloten_op)}</span> : null}
         <button type="button" onClick={() => post({ actie: 'overleg.bewaar', afsluiten: !o.afgesloten_op }, o.afgesloten_op ? 'Weer open.' : 'Overleg afgesloten.')} className="btn-secondary text-xs">{o.afgesloten_op ? 'Weer openen' : 'Overleg afsluiten'}</button>
@@ -186,14 +198,14 @@ function Weekoverleg() {
       )}
 
       <div className="card-base space-y-3">
-        {OVERLEG_AGENDA.filter((a) => !a.optioneel).map((a) => <AgendaPunt key={a.key} a={a} notities={notities} zet={(t) => { setNotities({ ...notities, [a.key]: t }); setVuil(true) }} />)}
+        {OVERLEG_AGENDA.filter((a) => !a.optioneel).map((a) => <AgendaPunt key={a.key} a={a} notities={notities} zet={(t) => setNotities({ ...notities, [a.key]: t })} />)}
         <details>
           <summary className="cursor-pointer text-sm text-gray-600">Andere punten</summary>
           <div className="mt-2 space-y-3">
-            {OVERLEG_AGENDA.filter((a) => a.optioneel).map((a) => <AgendaPunt key={a.key} a={a} notities={notities} zet={(t) => { setNotities({ ...notities, [a.key]: t }); setVuil(true) }} />)}
+            {OVERLEG_AGENDA.filter((a) => a.optioneel).map((a) => <AgendaPunt key={a.key} a={a} notities={notities} zet={(t) => setNotities({ ...notities, [a.key]: t })} />)}
           </div>
         </details>
-        <div className="flex justify-end"><button type="button" disabled={!vuil} onClick={async () => { if (await post({ actie: 'overleg.bewaar', notities }, 'Notities bewaard.')) setVuil(false) }} className="btn-primary text-sm">Notities bewaren</button></div>
+        <div className="flex justify-end"><button type="button" disabled={!Object.keys(notitiesVerschil(notities, bewaard.current.notities)).length} onClick={() => post({ actie: 'overleg.bewaar', notities: notitiesVerschil(notities, bewaard.current.notities) }, 'Notities bewaard.')} className="btn-primary text-sm">Notities bewaren</button></div>
       </div>
 
       <div className="card-base space-y-2">
@@ -358,6 +370,12 @@ function BeslissingRij({ b, ik, doe }: { b: Beslissing; ik: string | null; doe: 
   const [reactie, setReactie] = useState('')
   const klein = !!b.eigenaar
   const uitleg = b.uitleg ?? b.toelichting
+  const beslis = (besluit: 'ja' | 'nee') => {
+    // Zonder uitleg weigert de server: de andere twee moeten weten waarom.
+    const reden = uitleg ? '' : window.prompt('Korte uitleg, zodat de andere twee weten waarom:')
+    if (reden === null) return
+    void doe({ actie: 'beslissing.beslis', id: b.id, besluit, ...(reden ? { uitleg: reden } : {}) })
+  }
   const kleur = b.status === 'aangenomen' ? 'bg-green-50 text-[#166534] border-green-200' : b.status === 'verworpen' || b.status === 'niet_aangenomen' ? 'bg-red-50 text-red-700 border-red-200' : 'border-gray-200 text-gray-600'
   return (
     <li className="py-2.5 space-y-1.5">
@@ -373,8 +391,8 @@ function BeslissingRij({ b, ik, doe }: { b: Beslissing; ik: string | null; doe: 
         {!klein && b.stemmen.map((s) => <span key={s.auth_user_id} className="rounded-full border border-gray-200 px-2 py-0.5">{s.naam}: {s.stem}</span>)}
         {!klein && b.status === 'open' && (['voor', 'tegen'] as Stem[]).map((s) => <button key={s} type="button" onClick={() => doe({ actie: 'beslissing.stem', id: b.id, stem: s })} className="btn-secondary !py-1 text-xs">{s === 'voor' ? <Check className="h-3 w-3" /> : <X className="h-3 w-3" />}{s === 'voor' ? 'Voor' : 'Tegen'}</button>)}
         {klein && b.status === 'open' && isEigenaar(b.eigenaar ?? null, ik) && (<>
-          <button type="button" onClick={() => doe({ actie: 'beslissing.beslis', id: b.id, besluit: 'ja' })} className="btn-secondary !py-1 text-xs"><Check className="h-3 w-3" />Beslist</button>
-          <button type="button" onClick={() => doe({ actie: 'beslissing.beslis', id: b.id, besluit: 'nee' })} className="btn-secondary !py-1 text-xs"><X className="h-3 w-3" />Niet doen</button>
+          <button type="button" onClick={() => beslis('ja')} className="btn-secondary !py-1 text-xs"><Check className="h-3 w-3" />Beslist</button>
+          <button type="button" onClick={() => beslis('nee')} className="btn-secondary !py-1 text-xs"><X className="h-3 w-3" />Niet doen</button>
         </>)}
         {klein && <button type="button" onClick={() => { if (window.confirm('Als groot aanduiden? Dan beslissen jullie met drie, unaniem.')) void doe({ actie: 'beslissing.groot', id: b.id }, 'Nu een grote beslissing.') }} className="btn-secondary !py-1 text-xs">Dit is groot</button>}
       </div>

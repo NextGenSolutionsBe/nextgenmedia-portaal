@@ -49,7 +49,7 @@ export function looptijdMaanden(duration: string | null | undefined, start?: str
   if (m) return Number(m[1])
   if (start && einde && /^\d{4}-\d{2}-\d{2}/.test(start) && /^\d{4}-\d{2}-\d{2}/.test(einde)) {
     const a = new Date(`${start.slice(0, 10)}T12:00:00Z`), b = new Date(`${einde.slice(0, 10)}T12:00:00Z`)
-    const maanden = (b.getUTCFullYear() - a.getUTCFullYear()) * 12 + (b.getUTCMonth() - a.getUTCMonth()) + (b.getUTCDate() >= a.getUTCDate() - 1 ? 1 : 0)
+    const maanden = (b.getUTCFullYear() - a.getUTCFullYear()) * 12 + (b.getUTCMonth() - a.getUTCMonth()) + (b.getUTCDate() > a.getUTCDate() ? 1 : 0)
     return maanden >= 1 && maanden <= 120 ? maanden : null
   }
   return null
@@ -93,7 +93,7 @@ const BEDRAG = '(?:€|eur|euro)?\\s*(\\d{1,3}(?:[.\\s]\\d{3})+(?:,\\d{1,2})?|\\
 export function leesEuro(s: string): number | null {
   let t = s.replace(/\s/g, '')
   if (/,\d{1,2}$/.test(t)) t = t.replace(/\./g, '').replace(',', '.')
-  else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '')
+  else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '')
   const n = Number(t)
   return Number.isFinite(n) && n > 0 ? n : null
 }

@@ -4,41 +4,19 @@ import { NextRequest, NextResponse } from 'next/server'
 import { vastVoor, magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { alleRijen } from '@/lib/alle-rijen'
+import { haalTerugVoorVerwijderen } from '@/lib/content/metricool-plannen-server'
 import { revalidatePath } from 'next/cache'
 import { validateBtw } from '@/lib/btw'
 import { clickupConfigured, deleteList } from '@/lib/clickup'
+import { dienstContract, plusMaanden, schrijfVeerkrachtig } from '@/lib/klanten/dienst-contracten'
+import { ruimLoginsOp } from '@/lib/klanten/logins-opruimen'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
 
 // Klant-verwijdering ruimt ook storage, auth en (best-effort) ClickUp op.
 export const maxDuration = 60
-
-function addMonthsIso(iso: string, months: number): string {
-  const d = new Date(iso.slice(0, 10) + 'T00:00:00Z')
-  d.setUTCMonth(d.getUTCMonth() + months)
-  return d.toISOString().slice(0, 10)
-}
-
-/**
- * Schrijven dat tegen ontbrekende kolommen kan: service_contracts heeft in de
- * databank enkel start_date, end_date en duration_months (geen model, status,
- * config of renewal_reminder_at). Een kolom die niet bestaat valt weg in plaats
- * van het hele bewaren te laten mislukken (21 dec 2026: "Er ging iets mis").
- */
-async function schrijfVeerkrachtig(doe: (p: Record<string, unknown>) => PromiseLike<{ error: { message?: string } | null }>, patch: Record<string, unknown>) {
-  const p = { ...patch }
-  for (let i = 0; i < 10; i++) {
-    const { error } = await doe(p)
-    if (!error) return null
-    const m = String(error.message ?? '').match(/'([^']+)' column|column "([^"]+)"|column [a-z_]+\.([a-z_]+) does not exist/)
-    const kolom = m?.[1] ?? m?.[2] ?? m?.[3]
-    if (!kolom || !(kolom in p)) return error
-    delete p[kolom]
-    if (Object.keys(p).length === 0) return null
-  }
-  return null
-}
 
 function monthsBetween(a: string | null, b: string | null): number | null {
   if (!a || !b) return null
@@ -217,37 +195,23 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
               ? `${startMonth}-01`
               : (main.start_date ?? `${startMonth ?? defaultMonth}-01`)
             const months = hasMonths ? Math.round(monthsRaw) : (monthsBetween(main.start_date, main.end_date) ?? 12)
-            const end = addMonthsIso(start, months)
+            const end = plusMaanden(start, months)
             upd.start_date = start
             upd.end_date = end
             upd.duration_months = months
-            upd.renewal_reminder_at = addMonthsIso(end, -1)
+            upd.renewal_reminder_at = plusMaanden(end, -1)
             cfg.contract_months = months
           }
           upd.config = cfg
           const e = await schrijfVeerkrachtig((p) => admin.from('service_contracts').update(p).eq('id', main.id), upd)
           if (e) throw new Error(e.message)
         } else {
-          const start = `${startMonth ?? defaultMonth}-01`
           const months = hasMonths ? Math.round(monthsRaw) : 12
-          const end = addMonthsIso(start, months)
-          const modelMap: Record<string, string> = {
-            'social-media':          'social_recurring',
-            'webdesign':             'webdesign_project',
-            'marketing-consultancy': 'consultancy_hours',
-            'grafisch-ontwerp':      'design_project',
-            'ads':                   'ads_retainer',
-            'foto-video':            'photo_video_project',
-          }
           const config: Record<string, unknown> = socialCfg
             ? { ...socialCfg, contract_months: months }
             : slug === 'ads' ? { budget: body.ads_budget ?? null, contract_months: months }
             : { contract_months: months }
-          const e = await schrijfVeerkrachtig((p) => admin.from('service_contracts').insert(p), {
-            client_id: id, service_slug: slug, model: modelMap[slug] ?? 'design_project',
-            status: 'pending', start_date: start, end_date: end, duration_months: months,
-            renewal_reminder_at: addMonthsIso(end, -1), config,
-          })
+          const e = await schrijfVeerkrachtig((p) => admin.from('service_contracts').insert(p), dienstContract({ clientId: id, slug, start: startMonth ?? defaultMonth, maanden: months, config }))
           if (e) throw new Error(e.message)
         }
       }
@@ -303,10 +267,14 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     }
 
     // 1. Fetch contracts before deleting (need paths for storage cleanup)
-    const { data: clientContracts } = await admin
-      .from('contracts')
-      .select('id, pdf_path, signed_pdf_path')
-      .eq('client_id', id)
+    //    en de logins van de subaccounts (die rijen verdwijnen samen met de klant).
+    //    Alle kolommen: een kolom die nog ontbreekt mag deze lijst nooit leeg maken.
+    //    Lukt het lezen niet, dan stopt het hier: er is nog niets verwijderd.
+    const [{ data: clientContracts, error: contractFout }, { data: subs, error: subFout }] = await Promise.all([
+      admin.from('contracts').select('*').eq('client_id', id),
+      admin.from('client_users').select('auth_user_id').eq('client_id', id).not('auth_user_id', 'is', null),
+    ])
+    if (contractFout || subFout) throw new Error((contractFout ?? subFout)!.message)
 
     // Contracten gaan mee weg: enkel als het scherm exact deze lijst toonde en
     // iemand bevestigde dat die contracten mee verwijderd worden.
@@ -316,14 +284,23 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       return NextResponse.json({ error: 'Deze klant heeft contracten. Bevestig eerst dat die mee verwijderd worden.', contracten: ids.length }, { status: 409 })
     }
 
+    // Wat de app inplande in Metricool eerst terug naar concept: zonder klant kan niemand die posts nog tegenhouden.
+    const posts = await alleRijen<{ id: string }>((a, b) => admin.from('social_content_items').select('id').eq('client_id', id).order('id').range(a, b))
+    const nogIngepland = await haalTerugVoorVerwijderen(admin, posts.map((p) => p.id))
+    if (nogIngepland.length) {
+      return NextResponse.json({ error: `${nogIngepland.length === 1 ? 'Een post van deze klant staat' : `${nogIngepland.length} posts van deze klant staan`} nog ingepland in Metricool en terugzetten naar concept lukte niet. De klant is niet verwijderd. Probeer het zo opnieuw.` }, { status: 409 })
+    }
+
     // 2. Delete contracts (cascades: contract_signatures, contract_events)
     if (clientContracts && clientContracts.length > 0) {
       const contractIds = clientContracts.map(c => c.id)
-      await admin.from('contracts').delete().in('id', contractIds)
+      const { error: wegFout } = await admin.from('contracts').delete().in('id', contractIds)
+      // Staan de contracten er nog, dan blijven ook hun pdf's en de klant staan.
+      if (wegFout) throw new Error(wegFout.message)
 
       // Clean up storage files — best effort
       const paths = clientContracts.flatMap(c =>
-        [c.pdf_path, c.signed_pdf_path].filter((p): p is string => !!p)
+        [c.pdf_path, c.signed_pdf_path, c.klant_getekend_pdf_path].filter((p, i, a): p is string => !!p && a.indexOf(p) === i)
       )
       if (paths.length > 0) {
         try { await admin.storage.from('contracts').remove(paths) } catch { }
@@ -347,10 +324,11 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const { error: clientErr } = await admin.from('clients').delete().eq('id', id)
     if (clientErr) throw new Error(clientErr.message)
 
-    // 5. Delete auth user — best effort
+    // 5. Delete auth users (hoofdaccount en subaccounts) — best effort
     if (client.owner_user_id) {
       try { await admin.auth.admin.deleteUser(client.owner_user_id) } catch { }
     }
+    await ruimLoginsOp(admin, (subs ?? []).map((x) => x.auth_user_id as string | null).filter((x) => x !== client.owner_user_id))
 
     // GDPR: record the erasure (no personal data beyond the company name)
     const meta = requestMeta(req)

@@ -1,5 +1,6 @@
 import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { alleRijen } from '@/lib/alle-rijen'
 import { laadReeksen } from '@/lib/agenda/team-server'
 import { blokIntervallen } from '@/lib/agenda/reeksen'
 import {
@@ -20,7 +21,7 @@ export async function laadVerkoopcijfers(admin: Admin, van: string, tot: string)
   const [kaarten, deals, notities, afspraken, reeksen, personen] = await Promise.all([
     veilig(admin.from('opdrachten').select('status, bron, stop_reden, offerte_op, offerte_via, contract_id, created_at, bedrijf, merk').gte('created_at', vanIso).lte('created_at', totIso).limit(5000)),
     veilig(admin.from('ngs_deals').select('fase, bron, verloren_reden, created_at').is('verwijderd_op', null).gte('created_at', vanIso).lte('created_at', totIso).limit(5000)),
-    veilig(admin.from('abm_notities').select('door, uitkomst, soort, created_at, abm_id').gte('created_at', vanIso).lte('created_at', totIso).limit(20000)),
+    alleRijen<AbmNotitie>((a, b) => admin.from('abm_notities').select('id, door, uitkomst, soort, created_at, abm_id').gte('created_at', vanIso).lte('created_at', totIso).order('id').range(a, b)).catch(() => []),
     veilig(admin.from('sales_appointments').select('starts_at, ends_at, aanwezigheid, status').eq('aanwezigheid', 'gehouden').gte('starts_at', vanIso).lte('starts_at', totIso).limit(5000)),
     laadReeksen(admin, van, tot).catch(() => []),
     veilig(admin.from('ag_personen').select('id, naam').limit(500)),

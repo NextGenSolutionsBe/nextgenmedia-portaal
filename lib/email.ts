@@ -122,6 +122,8 @@ export async function sendEmailMetAfzenderTerugval(
     ...opts,
     from: merkNaam ? `${merkNaam} <${hoofdAdres}>` : EMAIL_FROM,
     replyTo: opts.replyTo || merkAdres,
+    // Een andere afzender is voor Resend een andere mail: met dezelfde sleutel zou die geweigerd kunnen worden.
+    ...(opts.idempotencyKey ? { idempotencyKey: `${opts.idempotencyKey}-hoofdadres` } : {}),
   })
   return tweede.ok ? { ...tweede, afzenderTeruggevallen: true } : tweede
 }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { magOpleveringZien } from '@/lib/opleveringen-toegang'
 import { wisBestanden } from '@/lib/opleveringen-server'
 import { nieuweVervaldatum } from '@/lib/opleveringen'
 import { leesInstellingen } from '@/lib/instellingen/laden'
@@ -21,6 +22,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!persoon) return NextResponse.json({ error: 'Je mag dit niet aanpassen.' }, { status: 403 })
     const { id, vid } = await params
     if (!isUuid(id) || !isUuid(vid)) return NextResponse.json({ error: 'Onbekende versie.' }, { status: 400 })
+    if (!(await magOpleveringZien(persoon.userId, id))) return NextResponse.json({ error: 'Oplevering niet gevonden.' }, { status: 404 })
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
     const admin = createAdminSupabaseClient()
     const { data: v } = await admin.from('oplevering_versies').select('id, gepubliceerd_op, verwijderd_op').eq('id', vid).eq('oplevering_id', id).maybeSingle()
@@ -62,9 +64,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 /** DELETE — een concept-versie (nog niet gedeeld) met haar bestanden weghalen. */
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string; vid: string }> }) {
   try {
-    if (!(await magIk('opleveringen', 'verwijderen'))) return NextResponse.json({ error: 'Je mag dit niet verwijderen.' }, { status: 403 })
+    const persoon = await magIk('opleveringen', 'verwijderen')
+    if (!persoon) return NextResponse.json({ error: 'Je mag dit niet verwijderen.' }, { status: 403 })
     const { id, vid } = await params
     if (!isUuid(id) || !isUuid(vid)) return NextResponse.json({ error: 'Onbekende versie.' }, { status: 400 })
+    if (!(await magOpleveringZien(persoon.userId, id))) return NextResponse.json({ error: 'Oplevering niet gevonden.' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const { data: v } = await admin.from('oplevering_versies').select('gepubliceerd_op').eq('id', vid).eq('oplevering_id', id).maybeSingle()
     if (!v) return NextResponse.json({ error: 'Versie niet gevonden.' }, { status: 404 })

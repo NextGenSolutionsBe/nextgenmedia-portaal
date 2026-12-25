@@ -3,13 +3,14 @@ import { waitUntil } from '@vercel/functions'
 import { planNaOndertekening } from '@/lib/facturatie/contract-plan-server'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
+import { magRijZien, magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
 import { revalidatePath } from 'next/cache'
 import { randomUUID } from 'crypto'
 import { logContractEvent } from '@/lib/contract-audit'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { typeVanContract } from '@/lib/contracten/types'
 import { MANUEEL, isManueelGetekend, redenNietOpGetekend, valideerOpGetekend, signedAtVoor, statusNaOngedaan, vandaagBrussel, normaliseerBestelbon } from '@/lib/contracten/manueel-getekend'
-import { canonicalStatus } from '@/lib/contract-status'
+import { canonicalStatus, isNietDoorgegaan, NIET_NAAR_VERZONDEN } from '@/lib/contract-status'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -30,18 +31,28 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const { id } = await params
     const user = await requireAdmin()
     if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    if (!(await magRijZien(user.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     const admin = createAdminSupabaseClient()
     const body = await req.json()
     const { action } = body
 
     if (action === 'regenerate_token') {
+      const { data: oud } = await admin.from('contracts').select('status, enkel_ons').eq('id', id).maybeSingle()
+      if (!oud) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
+      // Een getekend contract mag nooit terug te tekenen zijn: de tweede handtekening zou de eerste overschrijven.
+      if (canonicalStatus(oud.status) === 'getekend') return NextResponse.json({ error: 'Dit contract is al getekend. Een nieuwe tekenlink kan niet meer.' }, { status: 409 })
+      if (isNietDoorgegaan(oud.status)) return NextResponse.json({ error: 'Dit contract ging niet door. Zet het eerst terug open bij Acties.' }, { status: 409 })
+      if (oud.enkel_ons) return NextResponse.json({ error: 'Dit contract tekenen enkel wij: er is geen tekenlink.' }, { status: 409 })
       const newToken = randomUUID()
-      const { error } = await admin
+      const { data: rijen, error } = await admin
         .from('contracts')
         .update({ status: 'draft', access_token: newToken })
         .eq('id', id)
+        .not('status', 'in', '(signed,getekend)')
+        .select('id')
       if (error) throw new Error(error.message)
+      if (!rijen?.length) return NextResponse.json({ error: 'De klant tekende dit contract net. Herlaad de pagina.' }, { status: 409 })
       await logContractEvent(admin, id, 'token_regenerated', { actor: user.email ?? user.id })
       try {
         revalidatePath('/admin/contracts'); revalidatePath(`/admin/contracts/${id}`)
@@ -122,6 +133,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const txt = (v: unknown, max: number) => { const t = String(v ?? '').trim(); return t ? t.slice(0, max) : null }
       const patch: Record<string, unknown> = {}
       if (heeft('title')) { const t = txt(body.title, 300); if (!t) return NextResponse.json({ error: 'Een contract heeft een titel nodig.' }, { status: 400 }); patch.title = t }
+      if (heeft('client_id') && body.client_id !== oud.client_id && !(await magKlantKoppelen(user.id, body.client_id as string | null))) return NextResponse.json({ error: 'Geen toegang tot deze klant' }, { status: 403 })
       if (heeft('client_id')) patch.client_id = /^[0-9a-f-]{36}$/i.test(String(body.client_id ?? '')) ? body.client_id : null
       if (heeft('service_slug')) patch.service_slug = txt(body.service_slug, 100)
       if (heeft('signer_name')) patch.signer_name = txt(body.signer_name, 200)
@@ -255,11 +267,19 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       })
       if (oud.client_id) try { revalidatePath(`/admin/clients/${oud.client_id}`) } catch { }
     } else if (action === 'send') {
-      const { error } = await admin
+      const { data: oud } = await admin.from('contracts').select('status, enkel_ons').eq('id', id).maybeSingle()
+      if (!oud) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
+      const k = canonicalStatus(oud.status)
+      if (k === 'getekend') return NextResponse.json({ error: 'Dit contract is al getekend.' }, { status: 409 })
+      if (k === 'template' || isNietDoorgegaan(oud.status) || oud.enkel_ons) return NextResponse.json({ error: 'Dit contract kan niet op verzonden gezet worden.' }, { status: 409 })
+      const { data: rijen, error } = await admin
         .from('contracts')
         .update({ status: 'sent', sent_at: new Date().toISOString() })
         .eq('id', id)
+        .not('status', 'in', NIET_NAAR_VERZONDEN)
+        .select('id')
       if (error) throw new Error(error.message)
+      if (!rijen?.length) return NextResponse.json({ error: 'De status van dit contract veranderde net. Herlaad de pagina.' }, { status: 409 })
       try { await admin.from('contract_events').insert({ contract_id: id, event_type: 'sent' }) } catch { }
     } else if (action === 'cancel' || action === 'niet_geaccepteerd') {
       // Geannuleerd (wij) of niet geaccepteerd (de klant tekende niet). De
@@ -363,6 +383,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const user = await requireAdmin()
     if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
+    if (!(await magRijZien(user.id, 'contracts', id))) return NextResponse.json({ error: 'Dit contract bestaat niet (meer).' }, { status: 404 })
 
     const admin = createAdminSupabaseClient()
 
@@ -400,7 +421,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (error) return NextResponse.json({ error: verwijderFoutTekst(error.message) }, { status: 409 })
 
     // 4. Bestanden in de contracts-bucket — best-effort. Het archief blijft.
-    const paths = [contract.pdf_path, contract.signed_pdf_path, `signed/${id}.pdf`, ...bijlagePaden].filter((p, i, a): p is string => !!p && a.indexOf(p) === i)
+    const paths = [contract.pdf_path, contract.signed_pdf_path, contract.klant_getekend_pdf_path, `signed/${id}.pdf`, ...bijlagePaden].filter((p, i, a): p is string => !!p && a.indexOf(p) === i)
     if (paths.length > 0) {
       try { await admin.storage.from('contracts').remove(paths) } catch { }
     }

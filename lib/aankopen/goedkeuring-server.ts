@@ -17,13 +17,17 @@ type Admin = { from: (t: string) => any; auth: any }
 export type AankoopRegels = { drempel: number; isZaakvoerder: boolean; goedkeurders: string[] }
 
 export async function aankoopRegels(admin: Admin, aanvrager: { userId: string | null; email: string | null }): Promise<AankoopRegels> {
-  const email = (aanvrager.email ?? '').toLowerCase()
+  let email = (aanvrager.email ?? '').toLowerCase()
   const [inst, rol, dossier] = await Promise.all([
     leesInstellingen(),
     aanvrager.userId ? admin.from('user_roles').select('role').eq('user_id', aanvrager.userId).eq('role', 'admin').maybeSingle() : Promise.resolve({ data: null }),
     aanvrager.userId ? admin.from('personeel').select('een_op_een_door, verlof_goedkeurder').eq('auth_user_id', aanvrager.userId).maybeSingle() : Promise.resolve({ data: null }),
   ])
   const isZaakvoerder = FOUNDER_EMAILS.some((e) => e.toLowerCase() === email) || !!(rol as { data: unknown }).data
+  // Vroeg een zaakvoerder iets aan met een ander adres dan nu, dan telt zijn huidige: hij keurt nooit zichzelf goed.
+  if (isZaakvoerder && aanvrager.userId && !FOUNDER_EMAILS.some((e) => e.toLowerCase() === email)) {
+    try { const { data } = await admin.auth.admin.getUserById(aanvrager.userId); email = data?.user?.email?.toLowerCase() ?? email } catch { /* het adres op de aanvraag */ }
+  }
   let goedkeurderEmail: string | null = null
   const g = !isZaakvoerder && (dossier as { data: unknown }).data ? goedkeurderVan((dossier as { data: { een_op_een_door?: string | null; verlof_goedkeurder?: string | null } }).data) : null
   if (g) {

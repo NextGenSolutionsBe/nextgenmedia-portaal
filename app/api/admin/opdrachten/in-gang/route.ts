@@ -8,6 +8,7 @@ import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { sluitContractTaak } from '@/lib/opdrachten-offertes'
 import { waitUntil } from '@vercel/functions'
 import { maakUitvoeringKaarten } from '@/lib/uitvoering/server'
+import { weigerActie } from '@/lib/uitvoering/rechten-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,6 +23,8 @@ export async function POST(req: NextRequest) {
   const ik = await requireStaff()
   if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
+    const geenRecht = await weigerActie(['opdrachten'], 'wijzig')
+    if (geenRecht) return geenRecht
     const b = (await req.json().catch(() => ({}))) as { id?: unknown }
     const id = typeof b.id === 'string' && UUID.test(b.id) ? b.id : null
     if (!id) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })

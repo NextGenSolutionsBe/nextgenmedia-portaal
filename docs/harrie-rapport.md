@@ -5,19 +5,23 @@ statussen betekenen, en hoe het leaduniversum eruit hoort te zien.*
 
 ---
 
+> **Voor ons, nog niet doorsturen.** Voor de rechtstreekse weg hieronder bestaat nog
+> geen veilige sleutel. Kies eerst: de token-API (punt 6 van `harrie-koppeling.md`)
+> of een eigen, beperkte databankrol. Geef nooit de `service_role`-sleutel. Pas
+> daarna punt 1 en 7 aan en haal dit blok weg.
+
 ## 1. Waar je de data haalt
 
-Je leest rechtstreeks uit onze Supabase, uit de view `harrie_pipeline`. Er is
-geen API meer.
+Je leest rechtstreeks uit onze Supabase, uit de view `harrie_pipeline`.
 
 ```
 SUPABASE_URL   https://ibxumffitfdygguofaxd.supabase.co
-Authorization  Bearer <service_role key>
-apikey         <service_role key>
+Authorization  Bearer <sleutel van Harrie>
+apikey         <sleutel van Harrie>
 ```
 
-Het moet de **service_role**-sleutel zijn. De anon-sleutel is publiek en krijgt
-hier bewust `401`.
+Je krijgt van ons een eigen, beperkte sleutel, nooit de `service_role`-sleutel van
+de databank. De anon-sleutel is publiek en krijgt hier bewust `401`.
 
 ### Pagineer — dit is de enige manier waarop dit stil misgaat
 

@@ -90,13 +90,43 @@ export function websiteNorm(v: string | null | undefined): Website {
 
 // ── Website-inhoud ───────────────────────────────────────────────────────────
 
+/**
+ * <script> en <style> met hun inhoud weg, daarna elke tag. Zoekt altijd vooruit: een
+ * pagina met duizenden tags die nooit sluiten, kost zo niet elke keer de hele tekst.
+ */
+export function zonderTags(html: string): string {
+  let s = html
+  for (const tag of ['script', 'style']) {
+    const open = new RegExp(`<${tag}`, 'gi'), dicht = new RegExp(`</${tag}>`, 'gi')
+    let uit = '', vanaf = 0
+    for (let m = open.exec(s); m; m = open.exec(s)) {
+      dicht.lastIndex = m.index + m[0].length
+      const e = dicht.exec(s)
+      if (!e) break
+      uit += `${s.slice(vanaf, m.index)} `
+      vanaf = e.index + e[0].length
+      open.lastIndex = vanaf
+    }
+    s = uit + s.slice(vanaf)
+  }
+  let uit = '', vanaf = 0
+  for (let i = s.indexOf('<'); i >= 0; i = s.indexOf('<', i)) {
+    const e = s.indexOf('>', i)
+    if (e < 0) break
+    if (e === i + 1) { i = e; continue }
+    uit += `${s.slice(vanaf, i)} `
+    vanaf = i = e + 1
+  }
+  return uit + s.slice(vanaf)
+}
+
 /** Alle telefoonnummers die in een HTML-pagina staan, als nationaal nummer (zonder 0/+32). */
 export function telefoonsInHtml(html: string): Set<string> {
   const uit = new Set<string>()
   const voeg = (s: string) => { const t = telefoonBE(s); if (t.geldig) uit.add(t.nsn) }
   for (const m of html.matchAll(/tel:([+\d\s().\-/%20]{8,30})/gi)) { let s = m[1]; try { s = decodeURIComponent(s) } catch { s = s.replace(/%20/g, ' ') } voeg(s) }
   // Tekst: HTML-tags weg, entiteiten voor spaties normaliseren
-  const tekst = html.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/g, ' ')
+  const tekst = zonderTags(html).replace(/&nbsp;|&#160;/g, ' ')
   for (const m of tekst.matchAll(/(?:\+|00)?\d[\d\s.\-/()]{7,20}\d/g)) voeg(m[0])
   // Ook JSON-LD en data-attributen (vaak "telephone":"+32…")
   for (const m of html.matchAll(/"telephone"\s*:\s*"([^"]{8,30})"/gi)) voeg(m[1])

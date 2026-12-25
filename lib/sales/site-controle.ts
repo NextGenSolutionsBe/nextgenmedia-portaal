@@ -1,7 +1,9 @@
 // De eigen website van een lead ophalen en nagaan of het telefoonnummer (en de
 // naam) erop staat. Gedeeld door de opschoning (scripts/leads-controle.ts) en
-// de knop "Controleren" in de lead. Geen server-only imports: enkel fetch.
+// de knop "Controleren" in de lead. Geen server-only imports. Het adres komt van
+// wie de lead invulde: enkel publieke adressen, ook na een doorverwijzing.
 
+import { leesTekst, veiligOphalen } from '../veilig-ophalen'
 import { telefoonsInHtml, naamOpSite, contactLink } from './lead-kwaliteit'
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
@@ -10,13 +12,13 @@ async function haal(url: string, ms: number): Promise<{ ok: true; html: string; 
   const ctl = new AbortController()
   const t = setTimeout(() => ctl.abort(), ms)
   try {
-    const r = await fetch(url, { redirect: 'follow', signal: ctl.signal, cache: 'no-store', headers: { 'User-Agent': UA, Accept: 'text/html,*/*', 'Accept-Language': 'nl-BE,nl;q=0.9,fr;q=0.7,en;q=0.5' } })
+    const r = await veiligOphalen(url, { signal: ctl.signal, cache: 'no-store', headers: { 'User-Agent': UA, Accept: 'text/html,*/*', 'Accept-Language': 'nl-BE,nl;q=0.9,fr;q=0.7,en;q=0.5' } })
     if (!r.ok) return { ok: false, fout: `HTTP ${r.status}` }
-    const html = (await r.text()).slice(0, 1_500_000)
+    const html = await leesTekst(r, 1_500_000)
     return { ok: true, html, eind: r.url || url }
   } catch (e) {
-    const err = e as { name?: string; cause?: { code?: string }; message?: string }
-    return { ok: false, fout: err.name === 'AbortError' ? 'time-out' : err.cause?.code ?? err.message ?? 'fout' }
+    const err = e as { name?: string; code?: string; cause?: { code?: string }; message?: string }
+    return { ok: false, fout: err.name === 'AbortError' ? 'time-out' : err.cause?.code ?? err.code ?? err.message ?? 'fout' }
   } finally { clearTimeout(t) }
 }
 
