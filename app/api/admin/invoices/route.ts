@@ -339,9 +339,10 @@ async function postHandler(req: NextRequest) {
       const recMaand = b.recurring_maand && typeof b.recurring_maand === 'object' ? b.recurring_maand as { recurring_id?: string; maand?: string } : null
       if (recMaand) {
         if (!recMaand.recurring_id || !/^\d{4}-\d{2}$/.test(String(recMaand.maand ?? ''))) return NextResponse.json({ error: 'Onbekende maand van de terugkerende facturatie.' }, { status: 400 })
-        const { data: bestaand } = await admin.from('recurring_invoice_months').select('invoice_id, status').eq('recurring_id', recMaand.recurring_id).eq('month', recMaand.maand).maybeSingle()
+        const { data: bestaand, error: be } = await admin.from('recurring_invoice_months').select('invoice_id, status').eq('recurring_id', recMaand.recurring_id).eq('month', recMaand.maand).maybeSingle()
+        if (be) throw new Error(be.message)
         if (bestaand?.invoice_id) return NextResponse.json({ error: 'Voor deze maand bestaat al een eigen item. Open dat item om het aan te passen.' }, { status: 409 })
-        if (bestaand && ['verstuurd', 'betaald'].includes(String(bestaand.status))) return NextResponse.json({ error: 'Deze maand is al gefactureerd.' }, { status: 409 })
+        if (normalizeInvoiceStatus(bestaand?.status) === 'verstuurd') return NextResponse.json({ error: 'Deze maand is al gefactureerd.' }, { status: 409 })
       }
       let contractBedrijf: string | null = null
       if (b.contract_id) { const { data: c } = await admin.from('contracts').select('id, bedrijf').eq('id', String(b.contract_id)).maybeSingle(); if (!c) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 400 }); contractBedrijf = (c as { bedrijf?: string | null }).bedrijf ?? null }

@@ -1,5 +1,5 @@
 import 'server-only'
-import { billingDateFor, recurringActiveInMonth, inclFromExcl, shiftYM, type RecurringInvoice } from '@/lib/invoices'
+import { billingDateFor, recurringActiveInMonth, inclFromExcl, normalizeInvoiceStatus, shiftYM, type RecurringInvoice } from '@/lib/invoices'
 import { logAudit } from '@/lib/audit'
 import { vandaagBrussel, ymVan } from './planner-model'
 
@@ -84,16 +84,18 @@ export async function stopRecurring(admin: Admin, recurringId: string, actor: Ac
   if (!r) throw new Error('Terugkerende facturatie niet gevonden.')
   const vandaag = vandaagBrussel()
   const vandaagYM = ymVan(vandaag)
-  const { data: rijen } = await admin.from('recurring_invoice_months').select('*').eq('recurring_id', recurringId)
+  const { data: rijen, error: maandFout } = await admin.from('recurring_invoice_months').select('*').eq('recurring_id', recurringId)
+  // Zonder de maanden zou de reeks stoppen vóór wat al gefactureerd is.
+  if (maandFout) throw new Error(maandFout.message)
   type Rij = { month: string; status: string | null; invoice_id: string | null; billing_date: string | null }
   const maanden = (rijen ?? []) as Rij[]
 
-  const uitgevoerd = maanden.filter((m) => m.status === 'verstuurd' || m.status === 'betaald' || !!m.invoice_id).map((m) => m.month).sort()
+  const uitgevoerd = maanden.filter((m) => normalizeInvoiceStatus(m.status) === 'verstuurd' || !!m.invoice_id).map((m) => m.month).sort()
   const laatsteUitgevoerd = uitgevoerd.length ? uitgevoerd[uitgevoerd.length - 1] : null
   const start = (r.start_month ?? '').slice(0, 7)
   const eindmaand = laatsteUitgevoerd ?? shiftYM(start || vandaagYM, -1)
 
-  const teAnnuleren = maanden.filter((m) => m.month > eindmaand && m.status !== 'verstuurd' && m.status !== 'betaald' && m.status !== 'geannuleerd' && !m.invoice_id)
+  const teAnnuleren = maanden.filter((m) => m.month > eindmaand && normalizeInvoiceStatus(m.status) !== 'verstuurd' && m.status !== 'geannuleerd' && !m.invoice_id)
   const geannuleerd: string[] = []
   for (const m of teAnnuleren) {
     await upsertMaand(admin, {
@@ -177,10 +179,11 @@ export async function stopVanaf(admin: Admin, recurringId: string, maand: string
   const { data: rec } = await admin.from('recurring_invoices').select('*').eq('id', recurringId).maybeSingle()
   const r = rec as (RecurringInvoice & { revenue_id?: string | null }) | null
   if (!r) throw new Error('Terugkerende facturatie niet gevonden.')
-  const { data: rijen } = await admin.from('recurring_invoice_months').select('month, status, invoice_id, billing_date').eq('recurring_id', recurringId)
+  const { data: rijen, error: maandFout } = await admin.from('recurring_invoice_months').select('month, status, invoice_id, billing_date').eq('recurring_id', recurringId)
+  if (maandFout) throw new Error(maandFout.message)
   type Rij = { month: string; status: string | null; invoice_id: string | null; billing_date: string | null }
   const maanden = (rijen ?? []) as Rij[]
-  const uitgevoerdNa = maanden.filter((m) => m.month >= maand && (m.status === 'verstuurd' || m.status === 'betaald')).map((m) => m.month).sort()
+  const uitgevoerdNa = maanden.filter((m) => m.month >= maand && normalizeInvoiceStatus(m.status) === 'verstuurd').map((m) => m.month).sort()
   const vorige = shiftYM(maand, -1)
   const eindmaand = uitgevoerdNa.length ? uitgevoerdNa[uitgevoerdNa.length - 1] : vorige
   // Niet-gefactureerde maanden vanaf `maand` t.e.m. de nieuwe einde: als verwijderd markeren.

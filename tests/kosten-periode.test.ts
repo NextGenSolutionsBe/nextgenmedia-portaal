@@ -98,3 +98,23 @@ test('lukt het verhuizen van de kosten niet, dan staat de factuur er en zegt de 
   assert.equal(db.tabellen.invoices.length, 1)
   assert.equal(db.tabellen.recurring_invoice_months[0].invoice_id, r.body.id)
 })
+
+test('een maand krijgt nooit een tweede factuur, ook niet als de app even niet kan nakijken of er al een is', async () => {
+  const db = metReeks()
+  const eerste = await maakEigen(db)
+  assert.equal((await maakEigen(db)).status, 409)
+  db.schrijf = []
+  db.fout = (t, s) => (t === 'recurring_invoice_months' && s === 'select' ? 'even niet bereikbaar' : undefined)
+  assert.equal((await maakEigen(db)).status, 400)
+  assert.deepEqual(db.schrijf, [])
+  assert.deepEqual([db.tabellen.invoices.length, db.tabellen.recurring_invoice_months[0].invoice_id], [1, eerste.body.id])
+})
+
+test('een maand die al gefactureerd is, wordt geen nieuwe factuur (ook met een oude status)', async () => {
+  for (const status of ['verstuurd', 'gefactureerd', 'betaald']) {
+    const db = metReeks()
+    db.tabellen.recurring_invoice_months.push(maand('2026-11', { status }))
+    assert.equal((await maakEigen(db)).status, 409, status)
+    assert.deepEqual(db.schrijf, [])
+  }
+})

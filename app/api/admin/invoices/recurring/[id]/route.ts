@@ -5,7 +5,7 @@ import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesGetal } from '@/lib/getal'
-import { INVOICE_DAYS, DEFAULT_VAT, inclFromExcl } from '@/lib/invoices'
+import { INVOICE_DAYS, DEFAULT_VAT, inclFromExcl, normalizeInvoiceStatus } from '@/lib/invoices'
 import { stopRecurring } from '@/lib/facturatie/recurring'
 import { zetReeksLijnen } from '@/lib/facturatie/reeks-server'
 import { koppelFout } from '@/lib/facturatie/afscherming-server'
@@ -43,7 +43,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (!rec) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
     // Zonder de maanden zou het scherm "nog niets verstuurd" tonen.
     if (maandFout) throw new Error(maandFout.message)
-    const uitgevoerd = (maanden ?? []).filter((m) => m.status === 'verstuurd' || m.status === 'betaald' || m.invoice_id).length
+    const uitgevoerd = (maanden ?? []).filter((m) => normalizeInvoiceStatus(m.status) === 'verstuurd' || m.invoice_id).length
     const klanten = (alleKlanten ?? []).filter((k) => !mijnKlanten || mijnKlanten.has(k.id))
     const contracten = (alleContracten ?? []).filter((c) => rijVanVast(vast, actor.id, c)).map((c) => ({ id: c.id, title: c.title, client_id: c.client_id }))
     return NextResponse.json({ reeks: rec, uitgevoerd, klanten, contracten })
@@ -157,7 +157,7 @@ async function deleteHandler(req: NextRequest, { params }: { params: Promise<{ i
     // Enkel verwijderen als zeker is dat er niets verstuurd werd: lukt het lezen niet, dan stopt het hier.
     const { data: maanden, error: maandFout } = await admin.from('recurring_invoice_months').select('month, status, invoice_id').eq('recurring_id', id)
     if (maandFout) throw new Error(maandFout.message)
-    const uitgevoerd = (maanden ?? []).filter((m) => m.status === 'verstuurd' || m.status === 'betaald' || m.invoice_id)
+    const uitgevoerd = (maanden ?? []).filter((m) => normalizeInvoiceStatus(m.status) === 'verstuurd' || m.invoice_id)
     if (uitgevoerd.length) {
       return NextResponse.json({ error: `Er zijn al ${uitgevoerd.length} maand(en) verstuurd of gefactureerd. Die horen in de historiek: zet de reeks stop in plaats van ze te verwijderen.` }, { status: 409 })
     }
