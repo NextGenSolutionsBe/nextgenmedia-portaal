@@ -7,6 +7,7 @@ import { Loader2, Save, Square, Trash2, Undo2 } from 'lucide-react'
 import { Dialoog, INP } from '@/app/admin/instellingen/ui'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { INVOICE_DAY_LABEL } from '@/lib/invoices'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { euro2, type Moment } from '@/lib/facturatie/planner-model'
 import { dagBrussel } from '@/lib/personeel/tijd'
 
@@ -18,6 +19,14 @@ type Reeks = {
 type Antwoord = { reeks: Reeks; uitgevoerd: number; klanten: { id: string; company_name: string }[]; contracten: { id: string; title: string; client_id: string | null }[] }
 
 const LBL = 'block text-xs font-medium text-gray-600 mb-1'
+const vanReeks = (r: Reeks): Partial<Reeks> => ({ ...r, start_month: r.start_month?.slice(0, 7), end_month: r.end_month?.slice(0, 7) ?? null })
+/** Wat Bewaren verstuurt. */
+const velden = (v: Partial<Reeks>) => ({
+  client_id: v.client_id ?? null, contract_id: v.contract_id ?? null, description: v.description ?? '', service_slug: v.service_slug ?? '',
+  amount_excl: v.amount_excl, vat_pct: v.vat_pct, start_month: v.start_month, end_month: v.end_month || null,
+  invoice_day: v.invoice_day ?? 'last', verantwoordelijke: v.verantwoordelijke ?? '', payment_term_days: v.payment_term_days ?? '',
+  klant_referentie: v.klant_referentie ?? '',
+})
 
 async function api<T>(url: string, init?: { method?: string; body?: unknown }): Promise<T> {
   const r = await fetch(url, { method: init?.method ?? (init?.body ? 'POST' : 'GET'), headers: init?.body ? { 'Content-Type': 'application/json' } : undefined, body: init?.body ? JSON.stringify(init.body) : undefined, cache: 'no-store' })
@@ -37,20 +46,16 @@ export function ReeksBewerken({ recurringId, onSluit, onKlaar }: { recurringId: 
   const [bezig, setBezig] = useState(false)
   useEffect(() => {
     api<Antwoord>(`/api/admin/invoices/recurring/${recurringId}`)
-      .then((r) => { setD(r); setV({ ...r.reeks, start_month: r.reeks.start_month?.slice(0, 7), end_month: r.reeks.end_month?.slice(0, 7) ?? null }) })
+      .then((r) => { setD(r); setV(vanReeks(r.reeks)) })
       .catch((e) => { toast.error(e.message); onSluit() })
   }, [recurringId]) // eslint-disable-line react-hooks/exhaustive-deps
   const zet = <K extends keyof Reeks>(k: K, w: Reeks[K]) => setV((o) => ({ ...o, [k]: w }))
 
   const bewaar = async () => {
+    if (!d) return
     setBezig(true)
     try {
-      await api(`/api/admin/invoices/recurring/${recurringId}`, { method: 'PATCH', body: {
-        client_id: v.client_id ?? null, contract_id: v.contract_id ?? null, description: v.description ?? '', service_slug: v.service_slug ?? '',
-        amount_excl: v.amount_excl, vat_pct: v.vat_pct, start_month: v.start_month, end_month: v.end_month || null,
-        invoice_day: v.invoice_day ?? 'last', verantwoordelijke: v.verantwoordelijke ?? '', payment_term_days: v.payment_term_days ?? '',
-        klant_referentie: v.klant_referentie ?? '',
-      } })
+      await api(`/api/admin/invoices/recurring/${recurringId}`, { method: 'PATCH', body: enkelGewijzigd(velden(v), velden(vanReeks(d.reeks))) })
       toast.success('Terugkerende facturatie bijgewerkt. Verstuurde maanden blijven zoals ze waren.'); onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
