@@ -5,8 +5,9 @@ import { simpleParser } from 'mailparser'
 import { mailboxen, veiligeFout, mapPaden, type Mailbox } from '@/lib/mail-opvolging/mailboxen'
 import { normEmail, nieuwDeel } from '@/lib/mail-opvolging/regels'
 import { leesKoppen, massamail } from '@/lib/mail-opvolging/projecten'
-import { leesIcs, vergaderLink, kuisBeschrijving, type IcsEvent } from '@/lib/agenda/ics'
+import { leesIcs, reeksSleutel, vergaderLink, kuisBeschrijving, type IcsEvent } from '@/lib/agenda/ics'
 import { zoneNaarIso } from '@/lib/meetings/model'
+import { ilikeExact } from '@/lib/ilike'
 
 type Admin = SupabaseClient
 
@@ -95,7 +96,39 @@ async function laadContext(admin: Admin): Promise<Context> {
   return { eigenLinks, eigenUids }
 }
 
-async function bewaar(admin: Admin, mb: string, mail: { message_id: string; van: string; vanNaam: string | null; onderwerp: string | null; ontvangen: string }, ev: Omit<IcsEvent, 'methode'> & { bron: 'ics' | 'ai' }, ctx: Context): Promise<boolean> {
+/**
+ * De hele reeks is geannuleerd: ook de aparte keren die nog moeten komen (eigen sleutel, zie reeksSleutel).
+ * Nog niet beslist = het voorstel wordt een annulering, al ingepland = een voorstel om ze uit de agenda te halen.
+ */
+export async function annuleerKeren(admin: Admin, mb: string, mail: { message_id: string; van: string; vanNaam: string | null; onderwerp: string | null; ontvangen: string }, uid: string): Promise<number> {
+  const { data } = await admin.from('ag_mail_voorstellen')
+    .select('id, ics_uid, status, item_id, geannuleerd, titel, start_op, eind_op, locatie, meet_url, platform, deelnemers, organisator, beschrijving, bron')
+    .like('ics_uid', `${ilikeExact(`${uid}#`)}%`).order('ontvangen_op', { ascending: false }).limit(200)
+  const gezien = new Set<string>()
+  let aantal = 0
+  for (const v of data ?? []) {
+    // Per keer telt enkel het laatste bericht.
+    if (!v.ics_uid.startsWith(`${uid}#`) || gezien.has(v.ics_uid)) continue
+    gezien.add(v.ics_uid)
+    if (v.geannuleerd || !(Date.parse(v.eind_op ?? v.start_op) >= Date.now())) continue
+    if (v.status === 'voorstel') {
+      const { error } = await admin.from('ag_mail_voorstellen').update({ geannuleerd: true, onderwerp: mail.onderwerp, ontvangen_op: mail.ontvangen }).eq('id', v.id).eq('status', 'voorstel')
+      if (!error) aantal++
+    } else if (v.status === 'ingepland' && v.item_id) {
+      const { error } = await admin.from('ag_mail_voorstellen').insert({
+        // message_id is uniek per rij en deze mail kan meerdere keren annuleren.
+        mailbox: mb, message_id: `${mail.message_id}#${v.ics_uid}`, van: mail.van, van_naam: mail.vanNaam, onderwerp: mail.onderwerp, ontvangen_op: mail.ontvangen,
+        titel: v.titel, start_op: v.start_op, eind_op: v.eind_op, locatie: v.locatie, meet_url: v.meet_url, platform: v.platform,
+        deelnemers: v.deelnemers, organisator: v.organisator, beschrijving: v.beschrijving, bron: v.bron, status: 'voorstel',
+        ics_uid: v.ics_uid, geannuleerd: true, vervangt_item_id: v.item_id,
+      })
+      if (!error) aantal++
+    }
+  }
+  return aantal
+}
+
+export async function bewaar(admin: Admin, mb: string, mail: { message_id: string; van: string; vanNaam: string | null; onderwerp: string | null; ontvangen: string }, ev: Omit<IcsEvent, 'methode'> & { bron: 'ics' | 'ai' }, ctx: Context): Promise<boolean> {
   if (!ev.start_op) return false
   // Voorbij (meer dan een dag) of al in de app: niet voorstellen.
   if (Date.parse(ev.eind_op ?? ev.start_op) < Date.now() - 86_400_000 && !ev.geannuleerd) return false
@@ -104,8 +137,13 @@ async function bewaar(admin: Admin, mb: string, mail: { message_id: string; van:
 
   // Dezelfde meeting al eerder gezien (zelfde UID)?
   let vervangt: string | null = null
-  if (ev.uid) {
-    const { data: vorige } = await admin.from('ag_mail_voorstellen').select('id, status, item_id, start_op, eind_op, geannuleerd').eq('ics_uid', ev.uid).order('ontvangen_op', { ascending: false }).limit(1)
+  let uid = ev.uid
+  if (uid && ev.herhaling_van) {
+    const { data: eerder } = await admin.from('ag_mail_voorstellen').select('start_op').eq('ics_uid', uid).order('ontvangen_op', { ascending: false }).limit(20)
+    uid = reeksSleutel(ev, ((eerder ?? []) as { start_op: string | null }[]).map((r) => r.start_op))
+  }
+  if (uid) {
+    const { data: vorige } = await admin.from('ag_mail_voorstellen').select('id, status, item_id, start_op, eind_op, geannuleerd').eq('ics_uid', uid).order('ontvangen_op', { ascending: false }).limit(1)
     const v = (vorige ?? [])[0] as { id: string; status: string; item_id: string | null; start_op: string | null; eind_op: string | null; geannuleerd: boolean } | undefined
     if (v) {
       const ms = (x: string | null) => (x ? Date.parse(x) : null)
@@ -127,7 +165,7 @@ async function bewaar(admin: Admin, mb: string, mail: { message_id: string; van:
     mailbox: mb, message_id: mail.message_id, van: mail.van, van_naam: mail.vanNaam, onderwerp: mail.onderwerp, ontvangen_op: mail.ontvangen,
     titel: ev.titel, start_op: ev.start_op, eind_op: ev.eind_op, locatie: ev.locatie, meet_url: ev.meet_url, platform: ev.platform,
     deelnemers: ev.deelnemers, organisator: ev.organisator, beschrijving: ev.beschrijving, bron: ev.bron, status: 'voorstel',
-    ics_uid: ev.uid, geannuleerd: ev.geannuleerd, vervangt_item_id: vervangt,
+    ics_uid: uid, geannuleerd: ev.geannuleerd, vervangt_item_id: vervangt,
   })
   return !error
 }
@@ -202,11 +240,14 @@ async function scanMailbox(admin: Admin, mb: Mailbox, ctx: Context, tot: number,
                 ]
                 // Een agendabestand als deel van de mail zelf (niet als bijlage) staat in de bron.
                 if (!delen.length) { const bron = msg.source.toString('utf8'); const i = bron.indexOf('BEGIN:VCALENDAR'); if (i >= 0) delen.push(bron.slice(i, bron.indexOf('END:VCALENDAR', i) + 13)) }
-                for (const d of delen) events.push(...leesIcs(d))
-                events = events.slice(0, 3)
+                // Een onleesbaar agendabestand slaan we over: anders blijft het lezen voorgoed bij deze mail steken.
+                for (const d of delen) { try { events.push(...leesIcs(d)) } catch { /* overslaan */ } }
+                // De reeks zelf eerst, dan pas de aparte keren (per mail komt er hoogstens één nieuw voorstel bij).
+                events = [...events.filter((e) => !e.herhaling_van), ...events.filter((e) => e.herhaling_van)].slice(0, 3)
               }
               if (events.length) {
                 for (const ev of events) {
+                  if (ev.geannuleerd && ev.uid && !ev.herhaling_van) uit.voorstellen += await annuleerKeren(admin, mb.gebruiker, k, ev.uid)
                   // Een agendabestand zonder link in de beschrijving: de link uit de mail zelf.
                   const link = ev.meet_url ? null : vergaderLink(tekst)
                   if (await bewaar(admin, mb.gebruiker, k, { ...ev, meet_url: ev.meet_url ?? link?.url ?? null, platform: ev.platform ?? link?.platform ?? null, beschrijving: ev.beschrijving ?? (kuisBeschrijving(nieuwDeel(tekst, 3000)) || null), bron: 'ics' }, ctx)) uit.voorstellen++
@@ -225,7 +266,7 @@ async function scanMailbox(admin: Admin, mb: Mailbox, ctx: Context, tot: number,
                     const deelnemers = [...(p.to ? (Array.isArray(p.to) ? p.to : [p.to]) : []), ...(p.cc ? (Array.isArray(p.cc) ? p.cc : [p.cc]) : [])]
                       .flatMap((a) => a.value).map((v) => ({ naam: v.name || null, email: (v.address ?? '').toLowerCase() })).filter((v) => /@/.test(v.email)).slice(0, 50)
                     if (await bewaar(admin, mb.gebruiker, k, {
-                      uid: null, titel: moment.titel, start_op: moment.start_op, eind_op: moment.eind_op, heel_dag: false, locatie: null,
+                      uid: null, herhaling_van: null, titel: moment.titel, start_op: moment.start_op, eind_op: moment.eind_op, heel_dag: false, locatie: null,
                       beschrijving: kuisBeschrijving(nieuwDeel(tekst, 3000)).slice(0, 4000) || null, meet_url: link.url, platform: link.platform,
                       organisator: { naam: k.vanNaam, email: k.van }, deelnemers, geannuleerd: false, bron: 'ai',
                     }, ctx)) uit.voorstellen++
