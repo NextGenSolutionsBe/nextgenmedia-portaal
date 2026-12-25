@@ -5,7 +5,9 @@ import { baseUrl, sendEmailMetAfzenderTerugval, resendKeyFor } from '@/lib/email
 import { mailMerkVan, MERK_STIJL } from '@/lib/merk-mail'
 import { publiekeUrl } from '@/lib/marketing-media'
 import { bouwNieuwsbriefMail } from '@/lib/nieuwsbrief-mail'
-import { leestijd, maakSlug, type Nieuwsbrief } from '@/lib/nieuwsbrieven'
+import { leestijd, maakSlug, vorigePoging, type Nieuwsbrief } from '@/lib/nieuwsbrieven'
+import { alleRijen } from '@/lib/alle-rijen'
+import { ilikeExact, zelfdeTekst } from '@/lib/ilike'
 
 /**
  * Nieuwsbrieven aan de serverkant: slugs, ontvangers, versturen per mail en
@@ -50,25 +52,32 @@ export const metExtra = (n: Nieuwsbrief) => ({ ...n, cover_embed: valideerEmbed(
 // ── Ontvangers ───────────────────────────────────────────────────────────────
 export type Ontvanger = { email: string; naam: string | null; klant: string; client_id: string; bron: 'klant' | 'gebruiker'; afgemeld: boolean; al_verstuurd: boolean }
 
-/** Alle actieve klanten met een e-mailadres, plus hun actieve portaalgebruikers. Eén keer per adres. */
+/**
+ * Alle actieve klanten met een e-mailadres, plus hun actieve portaalgebruikers. Eén keer per adres.
+ * Kan één lijst niet volledig gelezen worden (bv. de afmeldingen), dan een fout: liever niets versturen
+ * dan naar wie zich afmeldde.
+ */
 export async function ontvangers(admin: Admin, nieuwsbriefId: string): Promise<Ontvanger[]> {
-  const [{ data: klanten }, { data: gebruikers }, { data: afgemeld }, { data: verstuurd }] = await Promise.all([
-    admin.from('clients').select('id, company_name, contact_name, email').is('archived_at', null).not('email', 'is', null).limit(5000),
-    admin.from('client_users').select('client_id, name, email, active').eq('active', true).not('email', 'is', null).limit(10000),
-    admin.from('nieuwsbrief_afmeldingen').select('email').limit(20000),
-    admin.from('nieuwsbrief_verzendingen').select('email, status').eq('nieuwsbrief_id', nieuwsbriefId).limit(20000),
-  ])
-  const naam = new Map(((klanten ?? []) as { id: string; company_name: string }[]).map((k) => [k.id, k.company_name]))
-  const weg = new Set(((afgemeld ?? []) as { email: string }[]).map((r) => r.email.toLowerCase()))
-  const al = new Set(((verstuurd ?? []) as { email: string; status: string }[]).filter((r) => r.status === 'verstuurd').map((r) => r.email.toLowerCase()))
+  const [klanten, gebruikers, afgemeld, verstuurd] = await Promise.all([
+    alleRijen<{ id: string; company_name: string; contact_name: string | null; email: string | null }>((a, b) => admin.from('clients').select('id, company_name, contact_name, email').is('archived_at', null).not('email', 'is', null).order('id').range(a, b)),
+    alleRijen<{ client_id: string; name: string | null; email: string | null }>((a, b) => admin.from('client_users').select('client_id, name, email, active').eq('active', true).not('email', 'is', null).order('id').range(a, b)),
+    alleRijen<{ email: string }>((a, b) => admin.from('nieuwsbrief_afmeldingen').select('email').order('email').range(a, b), 1_000_000),
+    alleRijen<{ email: string; status: string }>((a, b) => admin.from('nieuwsbrief_verzendingen').select('email, status').eq('nieuwsbrief_id', nieuwsbriefId).order('id').range(a, b)),
+  ]).catch((e) => {
+    console.error('[nieuwsbrief:ontvangers]', e instanceof Error ? e.message : e)
+    throw new Error('De ontvangers konden niet volledig gelezen worden. Er is niets verstuurd. Probeer het zo opnieuw.')
+  })
+  const naam = new Map(klanten.map((k) => [k.id, k.company_name]))
+  const weg = new Set(afgemeld.map((r) => r.email.toLowerCase()))
+  const al = new Set(verstuurd.filter((r) => r.status === 'verstuurd').map((r) => r.email.toLowerCase()))
   const uit = new Map<string, Ontvanger>()
   const voeg = (email: string | null, o: Omit<Ontvanger, 'email' | 'afgemeld' | 'al_verstuurd'>) => {
     const e = String(email ?? '').trim().toLowerCase()
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e) || uit.has(e)) return
     uit.set(e, { email: e, ...o, afgemeld: weg.has(e), al_verstuurd: al.has(e) })
   }
-  for (const k of (klanten ?? []) as { id: string; company_name: string; contact_name: string | null; email: string | null }[]) voeg(k.email, { naam: k.contact_name, klant: k.company_name, client_id: k.id, bron: 'klant' })
-  for (const g of (gebruikers ?? []) as { client_id: string; name: string | null; email: string | null }[]) if (naam.has(g.client_id)) voeg(g.email, { naam: g.name, klant: naam.get(g.client_id)!, client_id: g.client_id, bron: 'gebruiker' })
+  for (const k of klanten) voeg(k.email, { naam: k.contact_name, klant: k.company_name, client_id: k.id, bron: 'klant' })
+  for (const g of gebruikers) if (naam.has(g.client_id)) voeg(g.email, { naam: g.name, klant: naam.get(g.client_id)!, client_id: g.client_id, bron: 'gebruiker' })
   return [...uit.values()].sort((a, b) => a.klant.localeCompare(b.klant, 'nl') || a.email.localeCompare(b.email))
 }
 
@@ -92,10 +101,21 @@ export async function verstuurNieuwsbrief(admin: Admin, n: Nieuwsbrief, emails: 
     const { data: rij, error: insFout } = await admin.from('nieuwsbrief_verzendingen').insert({ nieuwsbrief_id: n.id, email: e, client_id: o.client_id, status: 'bezig', verstuurd_door: door.naam }).select('id').single()
     if (insFout) {
       if (/duplicate|unique|23505/i.test(insFout.message)) {
-        // Een eerdere poging die mislukte, mag opnieuw.
-        const { data: oud } = await admin.from('nieuwsbrief_verzendingen').select('id, status').eq('nieuwsbrief_id', n.id).ilike('email', e).maybeSingle()
-        if (!oud || oud.status !== 'mislukt') { res.overgeslagen++; return }
-        await admin.from('nieuwsbrief_verzendingen').update({ status: 'bezig', fout: null }).eq('id', oud.id)
+        // Een eerdere poging die mislukte of halverwege afgebroken werd, mag opnieuw.
+        const { data: rijen } = await admin.from('nieuwsbrief_verzendingen').select('id, email, status, created_at').eq('nieuwsbrief_id', n.id).ilike('email', ilikeExact(e)).limit(20)
+        const oud = ((rijen ?? []) as { id: string; email: string; status: string; created_at: string }[]).find((r) => zelfdeTekst(r.email, e))
+        const stand = oud ? vorigePoging(oud, new Date()) : 'overslaan'
+        if (!oud || stand === 'overslaan') { res.overgeslagen++; return }
+        if (oud.status === 'bezig') {
+          // Afgebroken: vertrok ze toch nog? Dan enkel de stand rechtzetten.
+          const { data: mail, error: mailFout } = await admin.from('email_messages').select('id').eq('verzend_sleutel', `nieuwsbrief-${n.id}-${e}`).eq('status', 'sent').maybeSingle()
+          if (mailFout) { res.mislukt.push({ email: e, fout: mailFout.message }); return }
+          if (mail) { await admin.from('nieuwsbrief_verzendingen').update({ status: 'verstuurd' }).eq('id', oud.id).eq('status', 'bezig'); res.overgeslagen++; return }
+          if (stand === 'onzeker') { res.mislukt.push({ email: e, fout: 'Een vorige poging werd afgebroken en het is niet zeker of de mail vertrok.' }); return }
+        }
+        // Enkel wie de rij als eerste vastneemt, verstuurt ze.
+        const { data: mijn } = await admin.from('nieuwsbrief_verzendingen').update({ status: 'bezig', fout: null, created_at: new Date().toISOString() }).eq('id', oud.id).eq('status', oud.status).eq('created_at', oud.created_at).select('id')
+        if (!mijn?.length) { res.overgeslagen++; return }
         return verstuurEen(oud.id)
       }
       res.mislukt.push({ email: e, fout: insFout.message }); return

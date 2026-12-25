@@ -7,6 +7,7 @@ import { generateBlog, slugify } from '@/lib/blog-ai'
 import { findStockImage, stockImageConfigured } from '@/lib/blog-image'
 import { publishApprovedBlog, type AccountFramer, type BlogRow } from '@/lib/blog-publish'
 import { snapshotBlogVersion, describeChanges } from '@/lib/blog-versions'
+import { magIk } from '@/lib/instellingen/laden'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -88,6 +89,8 @@ export async function POST(req: NextRequest) {
 async function bulk(admin: any, b: { op?: string; ids?: string[] }, actor: string) {
   const ids = Array.isArray(b.ids) ? b.ids.filter(Boolean) : []
   if (ids.length === 0) return NextResponse.json({ error: 'Geen blogs geselecteerd' }, { status: 400 })
+  // Een POST telt in de middleware als toevoegen; verwijderen en publiceren hebben hun eigen recht.
+  if (!(await magIk('blogs', b.op === 'delete' ? 'verwijderen' : 'aanpassen'))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
 
   if (b.op === 'delete') {
     const { error } = await admin.from('blogs').delete().in('id', ids)

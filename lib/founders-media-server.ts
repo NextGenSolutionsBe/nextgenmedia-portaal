@@ -15,9 +15,9 @@ export const FOUNDERS_MEDIA_BUCKET = 'founders-media'
 const MAX_VIDEO = 50 * 1024 * 1024
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15'
 
-async function haal(url: string, ms: number): Promise<Response> {
-  const c = new AbortController(); const t = setTimeout(() => c.abort(), ms)
-  try { return await fetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'nl-BE,nl;q=0.9,en;q=0.8' }, signal: c.signal, cache: 'no-store' }) } finally { clearTimeout(t) }
+/** De limiet geldt ook voor het binnenhalen van de inhoud, niet enkel tot het eerste antwoord. */
+function haal(url: string, ms: number): Promise<Response> {
+  return fetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'nl-BE,nl;q=0.9,en;q=0.8' }, signal: AbortSignal.timeout(ms), cache: 'no-store' })
 }
 
 async function bewaar(admin: Admin, pad: string, data: ArrayBuffer, type: string) {

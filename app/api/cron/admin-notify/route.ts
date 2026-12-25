@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { gelijk } from '@/lib/mcp/oauth'
 import { runAndSendAdminReport } from '@/lib/admin-report'
 
 export const dynamic = 'force-dynamic'
@@ -7,9 +8,8 @@ export const dynamic = 'force-dynamic'
 // Beveiligd met CRON_SECRET (Vercel Cron stuurt Authorization: Bearer <secret>).
 function authorized(req: NextRequest): boolean {
   const secret = process.env.CRON_SECRET
-  if (!secret) return false
-  if (req.headers.get('authorization') === `Bearer ${secret}`) return true
-  return req.nextUrl.searchParams.get('key') === secret
+  // Enkel in de header: een geheim in de url belandt in de logs.
+  return !!secret && gelijk(req.headers.get('authorization') ?? '', `Bearer ${secret}`)
 }
 
 export async function GET(req: NextRequest) {

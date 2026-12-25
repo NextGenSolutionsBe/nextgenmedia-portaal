@@ -207,3 +207,15 @@ export function leesTekst(tekst: string): Alinea[] {
   }
   return uit
 }
+
+/**
+ * Er staat al een poging voor dit adres: mag ze opnieuw? Mislukt = ja. 'bezig' van meer dan tien
+ * minuten geleden is afgebroken: opnieuw kan met dezelfde sleutel, die bij de mailprovider 24 uur geldt.
+ * Daarna is het onzeker of ze vertrok, en nooit twee keer gaat voor.
+ */
+export function vorigePoging(p: { status: string; created_at: string }, nu: Date): 'opnieuw' | 'onzeker' | 'overslaan' {
+  if (p.status === 'mislukt') return 'opnieuw'
+  if (p.status !== 'bezig') return 'overslaan'
+  const min = (nu.getTime() - new Date(p.created_at).getTime()) / 60_000
+  return min >= 23 * 60 ? 'onzeker' : min > 10 ? 'opnieuw' : 'overslaan'
+}

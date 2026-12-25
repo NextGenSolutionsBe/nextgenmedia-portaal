@@ -212,8 +212,9 @@ export async function leesMeldingInstellingen(admin: Admin): Promise<MeldingInst
 export async function meld(admin: Admin, m: { personeel_id: string | null; event: MeldingEvent; titel: string; tekst?: string; link?: string; sleutel?: string; mail?: { tekst: string; knop?: string } }): Promise<void> {
   try {
     const inst = (await leesMeldingInstellingen(admin))[m.event]
-    if (inst.inapp) {
-      const { error } = await admin.from('personeel_meldingen').insert({ personeel_id: m.personeel_id, event: m.event, titel: m.titel, tekst: m.tekst ?? null, link: m.link ?? null, sleutel: m.sleutel ?? null })
+    // Enkel per mail: met een vaste sleutel toch een rij (meteen gelezen), anders vertrekt dezelfde mail elke dag.
+    if (inst.inapp || (inst.email && m.sleutel)) {
+      const { error } = await admin.from('personeel_meldingen').insert({ personeel_id: m.personeel_id, event: m.event, titel: m.titel, tekst: m.tekst ?? null, link: m.link ?? null, sleutel: m.sleutel ?? null, ...(inst.inapp ? {} : { gelezen_op: new Date().toISOString() }) })
       if (error && /duplicate|unique/i.test(error.message)) return // al gemeld
     }
     if (!inst.email) return

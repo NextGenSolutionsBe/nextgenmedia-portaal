@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { draaiClickupAgendaSync } from '@/lib/sales/clickup-agenda-sync'
+import { gelijk } from '@/lib/mcp/oauth'
 import { metHerkansing, DATABANK_TIJDELIJK } from '@/lib/supabase/herkansing'
 
 export const dynamic = 'force-dynamic'
@@ -23,7 +24,7 @@ export const maxDuration = 60
  * werd élke hapering een "Niet geautoriseerd" — tientallen per dag.
  */
 async function geautoriseerd(req: NextRequest): Promise<'ja' | 'nee' | 'onbereikbaar'> {
-  const meegegeven = req.headers.get('x-sync-secret') ?? req.nextUrl.searchParams.get('key') ?? ''
+  const meegegeven = req.headers.get('x-sync-secret') ?? ''
   let onbereikbaar = false
   if (meegegeven) {
     try {
@@ -32,11 +33,11 @@ async function geautoriseerd(req: NextRequest): Promise<'ja' | 'nee' | 'onbereik
         admin.from('cron_geheimen').select('waarde').eq('sleutel', 'clickup_agenda').maybeSingle())
       if (error && !/does not exist|schema cache/i.test(error.message)) onbereikbaar = true
       const echt = data?.waarde
-      if (echt && meegegeven === echt) return 'ja'
+      if (echt && gelijk(meegegeven, echt)) return 'ja'
     } catch { onbereikbaar = true }
   }
   const cronSecret = process.env.CRON_SECRET
-  if (!!cronSecret && req.headers.get('authorization') === `Bearer ${cronSecret}`) return 'ja'
+  if (!!cronSecret && gelijk(req.headers.get('authorization') ?? '', `Bearer ${cronSecret}`)) return 'ja'
   return onbereikbaar ? 'onbereikbaar' : 'nee'
 }
 

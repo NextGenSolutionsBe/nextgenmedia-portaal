@@ -7,9 +7,15 @@ import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { workflowControle } from '@/lib/team/nakijken-server'
+import { geldigeOntvanger, geldigeKnopLink, mailSleutel } from '@/lib/email-verzoek'
+import { magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
+import { rateLimit } from '@/lib/rate-limit'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
+
+/** Zoveel mails per dag kan een medewerker via het mailvenster sturen (zaakvoerders onbeperkt): ruim boven wat iemand echt stuurt. */
+const MAX_PER_DAG = 200
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -18,7 +24,8 @@ async function requireAdminUser() {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return null
   const { data } = await supabase.from('user_roles').select('role').eq('user_id', user.id).maybeSingle()
-  return data?.role === 'admin' || (await isActiveStaff(user.id)) ? user : null
+  const isAdmin = data?.role === 'admin'
+  return isAdmin || (await isActiveStaff(user.id)) ? { user, isAdmin } : null
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -51,8 +58,9 @@ async function veerkrachtig(admin: Admin, tabel: string, op: 'insert' | 'update'
  */
 export async function POST(req: NextRequest) {
   try {
-    const user = await requireAdminUser()
-    if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const wie = await requireAdminUser()
+    if (!wie) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const { user, isAdmin } = wie
 
     const b = await req.json()
     const toEmail = (b.to_email as string)?.trim()
@@ -61,17 +69,22 @@ export async function POST(req: NextRequest) {
     const ctaText = (b.cta_text as string)?.trim() || null
     const ctaLink = (b.cta_link as string)?.trim() || null
     if (!toEmail) return NextResponse.json({ error: 'Geen e-mailadres voor deze klant' }, { status: 400 })
+    if (!geldigeOntvanger(toEmail)) return NextResponse.json({ error: 'Dit is geen geldig e-mailadres. Eén adres per mail.' }, { status: 400 })
     if (!subject) return NextResponse.json({ error: 'Onderwerp is verplicht' }, { status: 400 })
+    if (ctaText && ctaLink && !geldigeKnopLink(ctaLink)) return NextResponse.json({ error: 'De link van de knop klopt niet. Gebruik een volledig adres dat begint met https://.' }, { status: 400 })
     // Een nooit ingevulde placeholder ({{voornaam}}, …) mag nooit vertrekken.
     if (/\{\{\s*[a-z_]+\s*\}\}/i.test(`${subject}\n${body}`)) return NextResponse.json({ error: 'De mail bevat nog een niet ingevulde code tussen {{ }}. Pas de tekst aan voor je verstuurt.' }, { status: 400 })
     const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
     const deadlineId = typeof b.deadline_id === 'string' && UUID.test(b.deadline_id) ? b.deadline_id : null
-    const clientId = typeof b.to_client_id === 'string' && UUID.test(b.to_client_id) ? b.to_client_id : null
+    const klant = typeof b.to_client_id === 'string' && UUID.test(b.to_client_id) ? b.to_client_id : null
+    // Wie aan één bedrijf vastzit, zet geen mail in het dossier van een klant van het andere bedrijf.
+    const clientId = klant && (await magKlantKoppelen(user.id, klant)) ? klant : null
+    const kind = String(b.kind || 'generic').trim().slice(0, 40) || 'generic'
 
     const admin = createAdminSupabaseClient()
 
     // De oplevering bij Solutions (video van een workflow): de eerste keren eerst ter controle (versie 3, fase 4).
-    if (b.kind === 'ngs_workflow') {
+    if (kind === 'ngs_workflow') {
       const controle = await workflowControle(admin, user.id, b.workflow_id)
       if (controle) return NextResponse.json(controle.body, { status: controle.status })
     }
@@ -95,6 +108,11 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    if (!isAdmin) {
+      const rem = await rateLimit(`email-send:${user.id}`, { limit: MAX_PER_DAG, windowSec: 86_400 })
+      if (!rem.allowed) return NextResponse.json({ error: `Je verstuurde vandaag al ${MAX_PER_DAG} mails. Probeer het morgen opnieuw.` }, { status: 429 })
+    }
+
     // Merk: huisstijl en afzender (NextGenSolutions valt terug op het hoofdadres zolang dat domein niet geverifieerd is).
     const merk = mailMerkVan(b.merk)
     const van = merk === 'nextgenmedia' ? EMAIL_FROM : MERK_STIJL[merk].van
@@ -107,13 +125,16 @@ export async function POST(req: NextRequest) {
     const rij = {
       to_email: toEmail, to_client_id: clientId, subject, body, html, from_email: van,
       template_id: b.template_id && UUID.test(String(b.template_id)) ? b.template_id : null, template_name: b.template_name || null,
-      kind: b.kind || 'generic', audience: 'client', related_id: deadline?.id ?? null, verzend_sleutel: sleutel,
+      kind, audience: 'client', related_id: deadline?.id ?? null, verzend_sleutel: sleutel,
       sent_by: user.id, sent_by_email: user.email ?? null, updated_at: nu(),
     }
 
     // 1. Eerst loggen.
     let logId: string | null = herprobeerId
     if (herprobeerId) {
+      // Enkel wie de mislukte poging als eerste vastneemt, verstuurt ze opnieuw.
+      const { data: mijn, error: claimFout } = await admin.from('email_messages').update({ status: 'bezig', error: null }).eq('id', herprobeerId).eq('status', 'error').select('id')
+      if (!claimFout && !mijn?.length) return NextResponse.json({ error: 'Deze mail wordt al verstuurd. Wacht even en vernieuw de pagina.' }, { status: 409 })
       await veerkrachtig(admin, 'email_messages', 'update', { ...rij, verzend_sleutel: undefined, status: 'bezig', error: null }, herprobeerId)
     } else {
       const r = await veerkrachtig(admin, 'email_messages', 'insert', { ...rij, status: 'bezig' })
@@ -122,7 +143,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 2. Versturen.
-    const result = await sendEmailMetAfzenderTerugval({ to: toEmail, subject, text, html, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk) })
+    const result = await sendEmailMetAfzenderTerugval({ to: toEmail, subject, text, html, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk), idempotencyKey: mailSleutel(sleutel, [toEmail, subject, text, html, merk]) })
 
     // 3. Resultaat vastleggen. Lukte het vooraf loggen niet, dan alsnog achteraf (zoals voorheen).
     const resultaat = { status: result.ok ? 'sent' : 'error', error: result.ok ? null : result.error ?? 'Onbekende fout', provider_id: result.id || null, updated_at: nu() }
