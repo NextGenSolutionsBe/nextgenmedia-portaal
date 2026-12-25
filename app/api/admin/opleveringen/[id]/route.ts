@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { magOpleveringZien } from '@/lib/opleveringen-toegang'
 import { laadOpleveringen, wisBestanden } from '@/lib/opleveringen-server'
 import { soortVan } from '@/lib/opleveringen'
 import { brandingKoppeling } from '@/lib/branding/server'
@@ -11,9 +12,11 @@ const isUuid = (v: string) => /^[0-9a-f-]{36}$/i.test(v)
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await magIk('opleveringen', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang.' }, { status: 403 })
+    const persoon = await magIk('opleveringen', 'bekijken')
+    if (!persoon) return NextResponse.json({ error: 'Geen toegang.' }, { status: 403 })
     const { id } = await params
     if (!isUuid(id)) return NextResponse.json({ error: 'Onbekende oplevering.' }, { status: 400 })
+    if (!(await magOpleveringZien(persoon.userId, id))) return NextResponse.json({ error: 'Oplevering niet gevonden.' }, { status: 404 })
     const [o] = await laadOpleveringen(createAdminSupabaseClient(), { id })
     if (!o) return NextResponse.json({ error: 'Oplevering niet gevonden.' }, { status: 404 })
     return NextResponse.json({ oplevering: o }, { headers: { 'Cache-Control': 'no-store' } })
@@ -23,9 +26,11 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 /** PATCH { titel?, soort?, omschrijving?, opdracht_id?, max_revisies?, extra_ronde?, archiveer?, branding_offerte_id?, branding_fase? } */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await magIk('opleveringen', 'aanpassen'))) return NextResponse.json({ error: 'Je mag dit niet aanpassen.' }, { status: 403 })
+    const persoon = await magIk('opleveringen', 'aanpassen')
+    if (!persoon) return NextResponse.json({ error: 'Je mag dit niet aanpassen.' }, { status: 403 })
     const { id } = await params
     if (!isUuid(id)) return NextResponse.json({ error: 'Onbekende oplevering.' }, { status: 400 })
+    if (!(await magOpleveringZien(persoon.userId, id))) return NextResponse.json({ error: 'Oplevering niet gevonden.' }, { status: 404 })
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
     const admin = createAdminSupabaseClient()
     const { data: o } = await admin.from('opleveringen').select('max_revisies, client_id').eq('id', id).maybeSingle()
@@ -57,9 +62,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 /** DELETE — oplevering met alle versies, feedback en bestanden weg. */
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await magIk('opleveringen', 'verwijderen'))) return NextResponse.json({ error: 'Je mag opleveringen niet verwijderen.' }, { status: 403 })
+    const persoon = await magIk('opleveringen', 'verwijderen')
+    if (!persoon) return NextResponse.json({ error: 'Je mag opleveringen niet verwijderen.' }, { status: 403 })
     const { id } = await params
     if (!isUuid(id)) return NextResponse.json({ error: 'Onbekende oplevering.' }, { status: 400 })
+    if (!(await magOpleveringZien(persoon.userId, id))) return NextResponse.json({ error: 'Oplevering niet gevonden.' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     await wisBestanden(admin, { oplevering_id: id })
     const { error } = await admin.from('opleveringen').delete().eq('id', id)

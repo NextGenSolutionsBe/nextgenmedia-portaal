@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { metricoolConfigured, listScheduledPosts, type MetricoolPost } from '@/lib/metricool'
+import { vastVoor, klantenVoor } from '@/lib/bedrijven/afscherming-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -12,7 +13,8 @@ export type MetricoolPostWithClient = MetricoolPost & { clientId: string; client
 //   ?start=YYYY-MM-DD&end=YYYY-MM-DD&clientIds=a,b,c   (clientIds optioneel = alle gekoppelde)
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const ik = await requireStaff()
+    if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     if (!metricoolConfigured()) return NextResponse.json({ configured: false, posts: [] })
 
     const sp = req.nextUrl.searchParams
@@ -28,7 +30,10 @@ export async function GET(req: NextRequest) {
     if (filter.length > 0) q = q.in('id', filter)
     const { data: clients } = await q
 
-    const linked = (clients ?? []).filter((c) => c.metricool_blog_id)
+    // Wie aan één bedrijf vastzit: enkel de klanten van dat bedrijf.
+    const vast = await vastVoor(ik.id)
+    const mijn = vast ? await klantenVoor(ik.id, vast) : null
+    const linked = (clients ?? []).filter((c) => c.metricool_blog_id && (!mijn || mijn.has(c.id)))
     const errors: Array<{ clientId: string; clientName: string; error: string }> = []
     const posts: MetricoolPostWithClient[] = []
 

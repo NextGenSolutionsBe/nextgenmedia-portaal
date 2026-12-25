@@ -228,6 +228,12 @@ export function SocialMediaAdmin({
         body: JSON.stringify({ ids }),
       })
       const json = await res.json()
+      // Een deel kon niet weg: enkel dat deel blijft staan en geselecteerd.
+      if (Array.isArray(json.niet_verwijderd)) {
+        const blijft = new Set<string>(json.niet_verwijderd)
+        setItems(prev => prev.filter(it => !selectedIds.has(it.id) || blijft.has(it.id)))
+        setSelectedIds(blijft)
+      }
       if (!res.ok) throw new Error(json.error)
       // Optimistic UI update — remove deleted items from local state
       setItems(prev => prev.filter(it => !selectedIds.has(it.id)))

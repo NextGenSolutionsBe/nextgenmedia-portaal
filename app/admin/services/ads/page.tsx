@@ -2,6 +2,7 @@ import { KaartTabel } from '@/components/ui/kaart-tabel'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { formatEuro } from '@/lib/utils'
 import { TrendingUp, Monitor } from 'lucide-react'
+import { vastBlok } from '@/lib/bedrijven/pagina-blok'
 
 const PLATFORMS = ['Google Ads', 'Meta Ads', 'LinkedIn Ads']
 
@@ -11,6 +12,9 @@ type AdsConfig = {
 }
 
 export default async function AdsAdminPage() {
+  // Hoort bij NextGenMedia: niet voor wie aan het andere bedrijf vastzit.
+  const blok = await vastBlok('nextgenmedia')
+  if (blok) return blok
   const admin = createAdminSupabaseClient()
 
   const [{ data: serviceRows }, { data: clientRows }] = await Promise.all([

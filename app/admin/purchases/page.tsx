@@ -6,6 +6,7 @@ import { aankoopRegels, type AankoopRegels } from '@/lib/aankopen/goedkeuring-se
 import { laadAankoopActor, rechtenVoor } from '@/lib/aankopen/rechten'
 import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
 import { pastBijFilter } from '@/lib/bedrijven/model'
+import { vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { PurchaseForm } from './purchase-form'
 import { FoundersSetup } from './founders-setup'
 import { PurchaseCard, type Purchase, type Approval, type Certificaat, type Wijziging, type Rechten } from './purchase-card'
@@ -32,8 +33,10 @@ export default async function PurchasesPage() {
     for (const p of alle) if (p.client_id) p.klant_naam = naam.get(p.client_id) ?? null
   }
   // De weergave Alles / Media / Solutions (versie 3): enkel wat bij het gekozen bedrijf hoort.
-  const weergave = await leesBedrijfFilter(user?.id)
-  const opBedrijf = alle.filter((p) => pastBijFilter(weergave, (p as Purchase & { bedrijf?: string | null }).bedrijf ?? null))
+  // Wie aan één bedrijf vastzit: enkel wat zeker van dat bedrijf is, en wat hij zelf aanvroeg.
+  const [weergave, vast] = await Promise.all([leesBedrijfFilter(user?.id), vastVoor(user?.id)])
+  const vanMij = (p: Purchase) => p.requester_user_id === user?.id || (!!currentEmail && (p.requester_email ?? '').toLowerCase() === currentEmail.toLowerCase())
+  const opBedrijf = alle.filter((p) => { const b = (p as Purchase & { bedrijf?: string | null }).bedrijf ?? null; return vast ? b === vast || vanMij(p) : pastBijFilter(weergave, b) })
   // Verwijderde aanvragen horen niet in het actieve overzicht en tellen nergens mee.
   const purchases = opBedrijf.filter((p) => !p.deleted_at)
   const verwijderd = opBedrijf.filter((p) => !!p.deleted_at)

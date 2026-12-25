@@ -2,15 +2,18 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { magOpleveringZien } from '@/lib/opleveringen-toegang'
 
 export const dynamic = 'force-dynamic'
 
 /** POST { is_finaal? } — nieuwe (lege) versie. Er staat altijd hoogstens één concept-versie open. */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await magIk('opleveringen', 'toevoegen'))) return NextResponse.json({ error: 'Je mag geen versies toevoegen.' }, { status: 403 })
+    const persoon = await magIk('opleveringen', 'toevoegen')
+    if (!persoon) return NextResponse.json({ error: 'Je mag geen versies toevoegen.' }, { status: 403 })
     const { id } = await params
     if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: 'Onbekende oplevering.' }, { status: 400 })
+    if (!(await magOpleveringZien(persoon.userId, id))) return NextResponse.json({ error: 'Oplevering niet gevonden.' }, { status: 404 })
     const b = await req.json().catch(() => ({})) as { is_finaal?: unknown }
     const admin = createAdminSupabaseClient()
     const { data: vs } = await admin.from('oplevering_versies').select('id, nummer, gepubliceerd_op').eq('oplevering_id', id).order('nummer', { ascending: false })

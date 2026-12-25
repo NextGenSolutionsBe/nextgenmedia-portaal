@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { vastVoor, klantenVoor, magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { keurAllesGoed, leesDeadlines, maandTellingen, conceptenNaarKlant } from '@/lib/content/goedkeuring-deadlines'
 import { maandenTekst, valideerDeadline, isMaand, geldigeTermijn, deadlineNaDagen, vandaagBrussel, voornaam } from '@/lib/content/deadline-model'
 import { revalidatePath } from 'next/cache'
@@ -36,12 +37,17 @@ async function veerkrachtig(admin: Admin, op: 'insert' | 'update', rij: Record<s
  */
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const ik = await requireStaff()
+    if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
     const sp = req.nextUrl.searchParams
     const clientId = sp.get('client_id')
     if (clientId && !UUID.test(clientId)) return NextResponse.json({ error: 'Ongeldige klant' }, { status: 400 })
-    const deadlines = await leesDeadlines(admin, { clientId: clientId ?? undefined, alleenOpen: sp.get('open') === '1' })
+    // Wie aan één bedrijf vastzit: enkel de klanten van dat bedrijf.
+    const vast = await vastVoor(ik.id)
+    const mijn = vast ? await klantenVoor(ik.id, vast) : null
+    if (mijn && clientId && !mijn.has(clientId)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const deadlines = (await leesDeadlines(admin, { clientId: clientId ?? undefined, alleenOpen: sp.get('open') === '1' })).filter((d) => !mijn || mijn.has(d.client_id))
     if (clientId && sp.get('voorbereiding') === '1') {
       const n = new Date()
       const maanden = Array.from({ length: 8 }, (_, i) => { const d = new Date(Date.UTC(n.getFullYear(), n.getMonth() + i - 1, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}` })
@@ -74,6 +80,7 @@ export async function POST(req: NextRequest) {
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
     const clientId = String(b.client_id ?? '')
     if (!UUID.test(clientId)) return NextResponse.json({ error: 'Kies een klant.' }, { status: 400 })
+    if (!(await magKlantZien(actor.id, clientId))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const termijn = b.termijn_dagen !== undefined && b.termijn_dagen !== null ? geldigeTermijn(b.termijn_dagen) : null
     if (b.termijn_dagen !== undefined && b.termijn_dagen !== null && termijn === null) return NextResponse.json({ error: 'Kies een termijn van 1 tot 60 dagen.' }, { status: 400 })
     const v = valideerDeadline({ maanden: b.maanden, deadline: termijn ? deadlineNaDagen(vandaagBrussel(), termijn) : b.deadline })

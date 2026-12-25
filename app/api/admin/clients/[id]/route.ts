@@ -4,6 +4,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { vastVoor, magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { alleRijen } from '@/lib/alle-rijen'
+import { haalTerugVoorVerwijderen } from '@/lib/content/metricool-plannen-server'
 import { revalidatePath } from 'next/cache'
 import { validateBtw } from '@/lib/btw'
 import { clickupConfigured, deleteList } from '@/lib/clickup'
@@ -280,6 +282,13 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const gezien = Array.isArray(contracten_bevestigd) ? (contracten_bevestigd as unknown[]).map(String).sort() : []
     if (ids.length && (ids.length !== gezien.length || ids.some((x, i) => x !== gezien[i]))) {
       return NextResponse.json({ error: 'Deze klant heeft contracten. Bevestig eerst dat die mee verwijderd worden.', contracten: ids.length }, { status: 409 })
+    }
+
+    // Wat de app inplande in Metricool eerst terug naar concept: zonder klant kan niemand die posts nog tegenhouden.
+    const posts = await alleRijen<{ id: string }>((a, b) => admin.from('social_content_items').select('id').eq('client_id', id).order('id').range(a, b))
+    const nogIngepland = await haalTerugVoorVerwijderen(admin, posts.map((p) => p.id))
+    if (nogIngepland.length) {
+      return NextResponse.json({ error: `${nogIngepland.length === 1 ? 'Een post van deze klant staat' : `${nogIngepland.length} posts van deze klant staan`} nog ingepland in Metricool en terugzetten naar concept lukte niet. De klant is niet verwijderd. Probeer het zo opnieuw.` }, { status: 409 })
     }
 
     // 2. Delete contracts (cascades: contract_signatures, contract_events)

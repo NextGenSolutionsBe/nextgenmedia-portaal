@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { magOpleveringZien } from '@/lib/opleveringen-toegang'
 import { BUCKET } from '@/lib/opleveringen-server'
 import { MAX_BESTAND, bestandPad, posterPad } from '@/lib/opleveringen'
 
@@ -16,9 +17,11 @@ const isUuid = (v: string) => /^[0-9a-f-]{36}$/i.test(v)
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string; vid: string }> }) {
   try {
-    if (!(await magIk('opleveringen', 'toevoegen'))) return NextResponse.json({ error: 'Je mag geen bestanden opladen.' }, { status: 403 })
+    const persoon = await magIk('opleveringen', 'toevoegen')
+    if (!persoon) return NextResponse.json({ error: 'Je mag geen bestanden opladen.' }, { status: 403 })
     const { id, vid } = await params
     if (!isUuid(id) || !isUuid(vid)) return NextResponse.json({ error: 'Onbekende versie.' }, { status: 400 })
+    if (!(await magOpleveringZien(persoon.userId, id))) return NextResponse.json({ error: 'Oplevering niet gevonden.' }, { status: 404 })
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
     const naam = String(b.naam ?? '').trim().slice(0, 200)
     const grootte = Number(b.grootte)
@@ -26,9 +29,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!Number.isFinite(grootte) || grootte <= 0) return NextResponse.json({ error: 'Leeg bestand.' }, { status: 400 })
     if (grootte > MAX_BESTAND) return NextResponse.json({ error: 'Dat bestand is groter dan 50 GB.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: v } = await admin.from('oplevering_versies').select('id, verwijderd_op').eq('id', vid).eq('oplevering_id', id).maybeSingle()
+    const { data: v } = await admin.from('oplevering_versies').select('id, verwijderd_op, gepubliceerd_op').eq('id', vid).eq('oplevering_id', id).maybeSingle()
     if (!v) return NextResponse.json({ error: 'Versie niet gevonden.' }, { status: 404 })
     if ((v as { verwijderd_op: string | null }).verwijderd_op) return NextResponse.json({ error: 'Deze versie is verlopen. Maak een nieuwe versie.' }, { status: 400 })
+    // Een gedeelde versie ligt vast: de klant zou het bestand meteen zien, zonder nakijken.
+    if ((v as { gepubliceerd_op: string | null }).gepubliceerd_op) return NextResponse.json({ error: 'Deze versie is al gedeeld. Maak een nieuwe versie.' }, { status: 400 })
     const bid = crypto.randomUUID()
     const pad = bestandPad(id, vid, bid, naam)
     const pPad = b.poster === true ? posterPad(id, vid, bid) : null

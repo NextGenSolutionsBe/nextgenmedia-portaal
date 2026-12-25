@@ -1,7 +1,8 @@
 export const dynamic = 'force-dynamic'
 
 import { KaartTabel } from '@/components/ui/kaart-tabel'
-import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
+import { vastVoor, klantenVoor } from '@/lib/bedrijven/afscherming-server'
 import { formatDate } from '@/lib/utils'
 import { Send } from 'lucide-react'
 
@@ -18,7 +19,15 @@ export default async function SentMailsPage() {
   }> = []
   try {
     const admin = createAdminSupabaseClient()
-    const { data } = await admin.from('email_messages').select('*').eq('audience', 'client').order('created_at', { ascending: false }).limit(200)
+    let vraag = admin.from('email_messages').select('*').eq('audience', 'client')
+    // Wie aan één bedrijf vastzit: enkel mails naar klanten van dat bedrijf, en wat hij zelf verstuurde.
+    const ik = await getSessionUser()
+    const vast = await vastVoor(ik?.id)
+    if (ik && vast) {
+      const mijn = [...(await klantenVoor(ik.id, vast))]
+      vraag = vraag.or(`sent_by.eq.${ik.id}${mijn.length ? `,to_client_id.in.(${mijn.join(',')})` : ''}`)
+    }
+    const { data } = await vraag.order('created_at', { ascending: false }).limit(200)
     rows = (data ?? []) as typeof rows
   } catch { /* tabel ontbreekt */ }
 

@@ -19,6 +19,7 @@ import { goedkeuringenVoorKlant } from '@/lib/content/goedkeuring-deadlines'
 import { leesMedia } from '@/lib/content/stil-akkoord-server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { juridischIngevuld } from '@/lib/werking/instellingen'
+import { alleRijen } from '@/lib/alle-rijen'
 
 type FeedbackRow = Feedback & { shoot_id: string }
 type IdeaRow = Idea & { shoot_id: string; attachment_path: string | null }
@@ -60,7 +61,8 @@ export default async function PortalSocialMediaPage({ searchParams }: { searchPa
   // Ontbreekt de kolom labels nog (vóór de migratie), dan zonder: de kalender blijft altijd zichtbaar.
   const KOLOMMEN = 'id, client_id, planned_date, planned_time, platform, platforms, content_type, title, caption, script, media_notes, status, client_feedback, reviewed_at, created_at, klant_aangemaakt_op, published_at, published_url, published_platform'
   const GOEDKEURING = 'goedkeuring_deadline, stil_goedgekeurd_op, rondes, extra_ronde_bevestigd_op'
-  const leesItems = (kolommen: string) => admin.from('social_content_items').select(kolommen).eq('client_id', clientId).order('planned_date', { ascending: true })
+  const leesItems = (kolommen: string) => alleRijen<unknown>((a, b) => admin.from('social_content_items').select(kolommen).eq('client_id', clientId).order('planned_date', { ascending: true }).order('id').range(a, b))
+    .then((data) => ({ data, error: null }), (e: Error) => ({ data: null, error: e }))
   let res = await leesItems(`${KOLOMMEN}, labels, ${GOEDKEURING}, ingepland_op`)
   if (res.error) res = await leesItems(`${KOLOMMEN}, labels, ${GOEDKEURING}`)
   if (res.error) res = await leesItems(`${KOLOMMEN}, labels`)

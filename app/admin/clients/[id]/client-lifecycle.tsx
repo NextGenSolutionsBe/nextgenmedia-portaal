@@ -1,7 +1,7 @@
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { formatDate } from '@/lib/utils'
 import { Repeat, CalendarClock, Camera, FileBarChart, Flag, CalendarRange } from 'lucide-react'
-import { buildLifecycle } from '@/lib/lifecycle'
+import { buildLifecycle, contractDuur } from '@/lib/lifecycle'
 import { nextReportingDate } from '@/lib/lifecycle-data'
 
 export async function ClientLifecycleBlock({ clientId, companyName }: { clientId: string; companyName: string }) {
@@ -16,8 +16,7 @@ export async function ClientLifecycleBlock({ clientId, companyName }: { clientId
   if (!svc) return null
 
   const sc = (contracts ?? []).slice().sort((a, b) => (b.start_date ?? '').localeCompare(a.start_date ?? ''))[0]
-  const months = sc?.config && typeof sc.config === 'object' ? Number((sc.config as Record<string, unknown>).contract_months) || null : Number(sc?.duration_months) || null
-  const lc = buildLifecycle({ clientId, companyName, startDate: sc?.start_date ?? null, contractMonths: months, endDate: sc?.end_date ?? null, hasPlanning: true })
+  const lc = buildLifecycle({ clientId, companyName, startDate: sc?.start_date ?? null, contractMonths: contractDuur(sc), endDate: sc?.end_date ?? null, hasPlanning: true })
   const nextShoot = shoots?.[0]?.shoot_date ?? null
   const nextReporting = nextReportingDate()
 

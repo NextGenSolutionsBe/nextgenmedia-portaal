@@ -5,8 +5,10 @@ import { logContentActiviteit } from '@/lib/content/kalender-beheer-server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { clickupConfigured, deleteTask } from '@/lib/clickup'
-import { contentControle, contentMaandenControle } from '@/lib/team/nakijken-server'
+import { contentMaandenControle } from '@/lib/team/nakijken-server'
 import { naContentWijziging } from '@/lib/content/agenda-sync-server'
+import { haalTerugVoorVerwijderen } from '@/lib/content/metricool-plannen-server'
+import { alleRijen } from '@/lib/alle-rijen'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -17,6 +19,9 @@ export const maxDuration = 60
 async function currentEmail(): Promise<string | null> {
   try { const supabase = await createClient(); const { data: { user } } = await supabase.auth.getUser(); return user?.email ?? null } catch { return null }
 }
+
+/** Wat het scherm bij een post mag aanpassen. De status loopt via de statusknop, al de rest zet enkel de server. */
+const VELDEN = new Set(['title', 'content_type', 'planned_date', 'planned_time', 'caption', 'script', 'media_notes'])
 
 async function assertAdmin() {
   const supabase = await createClient()
@@ -32,12 +37,12 @@ export async function GET(req: NextRequest) {
     await assertAdmin()
     const admin = createAdminSupabaseClient()
     const clientId = req.nextUrl.searchParams.get('clientId')
-    let query = admin.from('social_content_items').select('*').order('planned_date', { ascending: true })
-    if (clientId) query = query.eq('client_id', clientId)
-    const { data, error } = await query
-    if (error) throw new Error(error.message)
+    const items = await alleRijen<Record<string, unknown>>((van, tot) => {
+      let q = admin.from('social_content_items').select('*')
+      if (clientId) q = q.eq('client_id', clientId)
+      return q.order('planned_date', { ascending: true }).order('id').range(van, tot)
+    })
     // Interne notities staan in een aparte tabel (nooit zichtbaar voor de klant).
-    const items = (data ?? []) as Record<string, unknown>[]
     const notities = new Map<string, string | null>()
     try {
       const ids = items.map((i) => String(i.id))
@@ -74,8 +79,8 @@ export async function POST(req: NextRequest) {
     )
     const primaryPlatform: string = resolvedPlatforms[0] ?? ''
 
-    // Meteen naar de klant: de eerste keren nakijken geldt ook hier (versie 3, fase 4).
-    if (status === 'ready_for_review' && typeof planned_date === 'string') {
+    // Meteen naar de klant, goedgekeurd of ingepland: de eerste keren nakijken geldt ook hier (versie 3, fase 4).
+    if (['ready_for_review', 'approved', 'scheduled'].includes(status) && typeof planned_date === 'string') {
       const user = await assertAdmin()
       const controle = await contentMaandenControle(admin, user.id, clientId, [planned_date.slice(0, 7)])
       if (controle) return NextResponse.json(controle.body, { status: controle.status })
@@ -110,6 +115,7 @@ export async function PATCH(req: NextRequest) {
     const body = await req.json()
     const { id, platforms: rawPlatforms, platform: rawPlatform, interne_notitie, ingepland, ingepland_op: _c, ingepland_door: _d, klant_gewijzigd_op: _a, klant_gewijzigd_door: _b, ...rest } = body
     void _a; void _b; void _c; void _d
+    if (rest.status !== undefined) return NextResponse.json({ error: 'Wijzig de status via de statusknop.' }, { status: 400 })
     // Knop Ingepland: een vinkje los van de status (verandert niets aan goedkeuring, Metricool of de agenda).
     if (typeof ingepland === 'boolean') {
       const nu = new Date().toISOString()
@@ -129,7 +135,7 @@ export async function PATCH(req: NextRequest) {
     }
     const clean: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(rest)) {
-      if (v !== undefined) clean[k] = v === '' ? null : v
+      if (v !== undefined && VELDEN.has(k)) clean[k] = v === '' ? null : v
     }
     // Sync platforms array + primary platform
     if (rawPlatforms !== undefined || rawPlatform !== undefined) {
@@ -138,10 +144,6 @@ export async function PATCH(req: NextRequest) {
       )
       clean.platforms = resolvedPlatforms
       clean.platform = resolvedPlatforms[0] ?? null
-    }
-    if (clean.status === 'ready_for_review') {
-      const controle = await contentControle(admin, user.id, String(id ?? ''))
-      if (controle) return NextResponse.json(controle.body, { status: controle.status })
     }
     if (Object.keys(clean).length) {
       const { data: rij, error } = await admin.from('social_content_items').update(clean).eq('id', id).select('id, client_id').maybeSingle()
@@ -176,8 +178,18 @@ export async function DELETE(req: NextRequest) {
       }
     } catch { /* geen body — enkel-delete via query param */ }
 
-    const targetIds = bodyIds && bodyIds.length > 0 ? bodyIds : singleId ? [singleId] : []
-    if (targetIds.length === 0) return NextResponse.json({ error: 'Geen ID(s)' }, { status: 400 })
+    const gevraagd = bodyIds && bodyIds.length > 0 ? bodyIds : singleId ? [singleId] : []
+    if (gevraagd.length === 0) return NextResponse.json({ error: 'Geen ID(s)' }, { status: 400 })
+
+    // Staat er iets ingepland in Metricool, dan eerst terug naar concept: anders verschijnt het toch.
+    // Wat niet terug kon, blijft staan; de rest gaat weg.
+    const nogIngepland = await haalTerugVoorVerwijderen(admin, gevraagd)
+    const targetIds = gevraagd.filter((id) => !nogIngepland.includes(id))
+    const nietWeg = (verwijderd: number) => NextResponse.json({
+      error: `${nogIngepland.length === 1 ? 'Een post staat' : `${nogIngepland.length} posts staan`} nog ingepland in Metricool en terugzetten naar concept lukte niet. ${verwijderd ? `Die ${nogIngepland.length === 1 ? 'is' : 'zijn'} niet verwijderd, de ${verwijderd === 1 ? 'andere post' : `andere ${verwijderd} posts`} wel.` : 'Er is niets verwijderd.'} Probeer het zo opnieuw, of zet ze eerst in Metricool terug naar concept.`,
+      niet_verwijderd: nogIngepland,
+    }, { status: 409 })
+    if (!targetIds.length) return nietWeg(0)
 
     // Spiegelt de contentkalender: als een item hier verwijderd wordt, verwijderen
     // we ook de gekoppelde ClickUp-taak. Best-effort per taak — een mislukte
@@ -209,6 +221,7 @@ export async function DELETE(req: NextRequest) {
       revalidatePath('/portal/social-media')
     } catch { }
 
+    if (nogIngepland.length) return nietWeg(targetIds.length)
     return NextResponse.json({ ok: true, deleted: targetIds.length, clickupDeleted, clickupFailed })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
