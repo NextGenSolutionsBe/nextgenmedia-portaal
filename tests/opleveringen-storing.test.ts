@@ -71,3 +71,14 @@ test('klant verwittigen: zijn de accounts niet te lezen, dan een fout en geen li
   bank.fout = (t: string) => (t === 'client_users' ? 'relation "client_users" does not exist' : undefined)
   assert.equal((await laadOntvangers(bank, KLANT)).ontvangers.length, 2)
 })
+
+test('klant verwittigen: is het hoofdaccount niet te lezen, dan een fout; bestaat die login niet meer, dan de anderen', async () => {
+  zet()
+  const auth = (status: number) => { bank.auth.admin.getUserById = async () => ({ data: { user: null }, error: { message: 'x', status } }) }
+  for (const status of [0, 503]) { // een storing gooit niet, ze komt als fout mee in het antwoord
+    auth(status)
+    await assert.rejects(laadOntvangers(bank, KLANT), /hoofdaccount van de klant is even niet te lezen/, String(status))
+  }
+  auth(404)
+  assert.deepEqual((await laadOntvangers(bank, KLANT)).ontvangers.map((o) => o.soort), ['gebruiker', 'klantadres'])
+})

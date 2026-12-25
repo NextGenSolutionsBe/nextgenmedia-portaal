@@ -11,7 +11,7 @@ const TEAM = ID(1), KLANT = ID(2), LOGIN = ID(3)
 const adres = (naam: string) => [naam, 'voorbeeld.test'].join('@')
 const STORING = 'canceling statement due to statement timeout'
 
-let bank: any, accounts: string[] = [], uitgelogd = true, gewist: string[] = []
+let bank: any, accounts: string[] = [], uitgelogd = true, gewist: string[] = [], intern: (id: string) => Promise<string | null>
 const M = Module as any, vorige = M._load
 const NEP: Record<string, any> = {
   '@/lib/supabase/server': {
@@ -23,11 +23,13 @@ const NEP: Record<string, any> = {
   '@/lib/bedrijven/afscherming-server': { magKlantKoppelen: async () => true },
   '@/lib/audit': { logAudit: async () => undefined, requestMeta: () => ({ ip: null, userAgent: null }) },
   '@/lib/twofa/kern': { herbevestigAdmin: async () => ({ ok: true }) },
-  '@/lib/twofa/server': { interneRol: async () => null, wachtwoordKlopt: async () => true, trekAlleSessiesIn: async () => uitgelogd },
+  '@/lib/twofa/server': { interneRol: (id: string) => intern(id), wachtwoordKlopt: async () => true, trekAlleSessiesIn: async () => uitgelogd },
   '@/lib/twofa/meldingen': { stuurBeveiligingsmelding: async () => undefined },
   '@/lib/twofa/route': { csrfFout: () => null, eigenAccount: async () => ({ ok: true, sessie: { user: { email: null } }, kern: { opslag: { lees: async () => ({ actief: true }), verwijder: async (id: string) => { gewist.push(id) }, vervangHerstelcodes: async () => undefined } } }) },
 }
 M._load = function (req: string, parent: unknown, isMain: boolean) {
+  // `cache` bestaat enkel in de serverversie van React.
+  if (req === 'react') return { ...vorige.call(this, req, parent, isMain), cache: (f: unknown) => f }
   return req in NEP ? NEP[req] : vorige.call(this, req, parent, isMain)
 }
 const { NextRequest } = require('next/server') as typeof import('next/server')
@@ -36,6 +38,7 @@ const nieuweKlant = require('../app/api/admin/clients/route') as typeof import('
 const snel = require('../app/api/admin/clients/snel/route') as typeof import('../app/api/admin/clients/snel/route')
 const gebruikers = require('../app/api/admin/clients/[id]/users/route') as typeof import('../app/api/admin/clients/[id]/users/route')
 const tweestap = require('../app/api/admin/clients/[id]/tweestap/route') as typeof import('../app/api/admin/clients/[id]/tweestap/route')
+const { interneRol } = require('../lib/twofa/server') as typeof import('../lib/twofa/server')
 const wegInfo = require('../app/api/admin/clients/[id]/verwijder-info/route') as typeof import('../app/api/admin/clients/[id]/verwijder-info/route')
 
 /** Een databank met één klant; `mis` = welke vragen mislukken (tabel.soort). */
@@ -52,7 +55,7 @@ function zet(mis: string[] = [], extra: Record<string, any[]> = {}) {
 const post = (body: unknown) => new NextRequest('http://app.test/api', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 const bij = (id: string) => ({ params: Promise.resolve({ id }) })
 const antwoord = async (r: Response) => ({ status: r.status, ...(await r.json()) as any })
-beforeEach(() => { uitgelogd = true; console.error = () => {}; console.warn = () => {} })
+beforeEach(() => { uitgelogd = true; intern = async () => null; console.error = () => {}; console.warn = () => {} })
 
 test('account bij een klant: wordt de rol of de koppeling geweigerd, dan blijft er geen half account staan', async () => {
   for (const mis of ['user_roles.insert', 'clients.update']) {
@@ -125,6 +128,21 @@ test('tweestap resetten: wie nog ingelogd bleef, staat in het antwoord', async (
   const r = await antwoord(await reset())
   assert.deepEqual([r.status, r.ok, gewist], [200, true, [LOGIN, LOGIN]])
   assert.match(r.waarschuwing, /kon niet uitgelogd worden/)
+})
+
+test('tweestap resetten: is niet te lezen of het een intern account is, dan wordt er niets gewist', async () => {
+  intern = interneRol
+  const reset = async (extra: Record<string, any[]>, mis: string[] = []) => {
+    zet(mis, { clients: [{ id: KLANT, owner_user_id: LOGIN, email: null, contact_name: 'An' }], staff_members: [], ...extra })
+    return antwoord(await tweestap.POST(post({ authUserId: LOGIN, reden: 'Telefoon kwijt', wachtwoord: 'x' }), bij(KLANT)))
+  }
+  const beheerder = { user_roles: [{ user_id: LOGIN, role: 'admin' }] }, medewerker = { staff_members: [{ auth_user_id: LOGIN, active: true }] }
+  for (const [wie, mis] of [[beheerder, 'user_roles.select'], [medewerker, 'staff_members.select']] as const) {
+    assert.deepEqual([(await reset(wie, [mis])).status, gewist], [400, []], mis)
+    assert.match((await reset(wie)).error, /intern account/)
+    assert.deepEqual(gewist, [])
+  }
+  assert.deepEqual([(await reset({})).status, gewist], [200, [LOGIN]])
 })
 
 test('klant verwijderen: het venster zegt nooit "geen contracten" als ze niet te lezen zijn', async () => {

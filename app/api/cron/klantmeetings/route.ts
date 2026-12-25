@@ -43,6 +43,8 @@ export async function POST(req: NextRequest) {
     })
     // Opleveringen: bestanden die langer dan 3 dagen gedeeld zijn uit de opslag halen.
     const opleveringen = await ruimOpleveringenOp(admin).catch((e) => { console.error('[cron:klantmeetings:opleveringen]', e); return { fout: 1 } })
+    // Branding: een goedgekeurde fase waarvan de factuur toen niet vrijkwam, alsnog bij Te factureren (vangnet).
+    const branding = await import('@/lib/branding/server').then((m) => m.geefGoedgekeurdeBrandingVrij(admin)).catch((e) => { console.error('[cron:klantmeetings:branding]', e); return { fout: 1 } })
     // Algemene contracten: bestanden zonder contract opruimen, één keer per uur.
     const algemeneContracten = new Date().getUTCMinutes() < 5
       ? await ruimAlgemeneContractenOp(admin).catch((e) => { console.error('[cron:klantmeetings:algemene-contracten]', e); return { fout: 1 } })
@@ -96,7 +98,7 @@ export async function POST(req: NextRequest) {
       if (r.some((x) => x.ok)) revalidatePath('/portal/founders')
       return { opgehaald: r.filter((x) => x.ok).length, mislukt: r.filter((x) => !x.ok).length }
     })().catch((e) => { console.error('[cron:klantmeetings:founders]', e); return { fout: 1 } })
-    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, algemeneContracten, vergetenPdfs, uurprojecten, fiscaal, clearfactsVerkoop, versleuteld, factuurTaken, akkoordTaken, terugbelTaken, dealKaarten, contentAgenda })
+    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, branding, algemeneContracten, vergetenPdfs, uurprojecten, fiscaal, clearfactsVerkoop, versleuteld, factuurTaken, akkoordTaken, terugbelTaken, dealKaarten, contentAgenda })
   } catch (e) {
     console.error('[cron:klantmeetings]', e)
     return NextResponse.json({ ok: false, error: 'Herinneringen niet verwerkt' }, { status: 500 })

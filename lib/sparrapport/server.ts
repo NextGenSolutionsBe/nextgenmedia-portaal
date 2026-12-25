@@ -3,7 +3,7 @@ import { baseUrl } from '@/lib/email'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { vandaagBrussel } from '@/lib/content/deadline-model'
 import { appPersonen, kiesPersoon, maakAppTaak } from '@/lib/agenda/app-taken-server'
-import { rijOfFout } from '@/lib/leesfout'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { maakSparrapportPdf } from './pdf'
 import { voorstelSparrapport } from './ai'
 import {
@@ -74,10 +74,12 @@ async function zet(admin: Admin, id: string, patch: Record<string, unknown>, als
   if (!data) throw new SparFout('Iemand anders paste het rapport intussen aan. Herlaad en probeer opnieuw.', 409)
   return naarRapport(data)
 }
-async function klantNaam(admin: Admin, clientId: string | null): Promise<string | null> {
+/** `streng` voor wat blijft staan (de pdf, de titel van een taak): niet te lezen is dan een fout, nooit "zonder naam". */
+async function klantNaam(admin: Admin, clientId: string | null, streng = false): Promise<string | null> {
   if (!clientId) return null
-  const { data } = await admin.from('clients').select('company_name').eq('id', clientId).maybeSingle()
-  return (data as { company_name: string | null } | null)?.company_name ?? null
+  const r = await admin.from('clients').select('company_name').eq('id', clientId).maybeSingle()
+  if (streng) stopBijLeesfout(r)
+  return (r.data as { company_name: string | null } | null)?.company_name ?? null
 }
 
 // ── Lezen ──────────────────────────────────────────────────────────────────
@@ -145,7 +147,7 @@ export async function bevestig(admin: Admin, id: unknown, door: string | null): 
   const reden = waaromNietBevestigen(r)
   if (reden) throw new SparFout(reden)
   const m = r.meeting_id ? await leesSparMeeting(admin, r.meeting_id) : null
-  const klant = await klantNaam(admin, r.client_id)
+  const klant = await klantNaam(admin, r.client_id, true)
   const bytes = await maakSparrapportPdf({ titel: r.titel, klant, sessieDag: m ? dagBrussel(m.starts_at) : dagBrussel(r.created_at), door, bevindingen: r.bevindingen, stappen: r.stappen })
   const pad = `${r.client_id}/${r.id}-${Date.now()}.pdf`
   const { error } = await admin.storage.from(BUCKET).upload(pad, Buffer.from(bytes), { contentType: 'application/pdf', upsert: false })
@@ -228,7 +230,7 @@ export async function naarKlantTaken(admin: Admin, id: unknown, userId: string |
 export async function naarAgenda(admin: Admin, id: unknown, wie: { userId: string | null; naam: string | null }): Promise<{ rapport: Sparrapport; nieuw: number }> {
   const r = await leesRapport(admin, id)
   if (r.status === 'concept') throw new SparFout('Bevestig het rapport eerst.')
-  const [klant, personen] = await Promise.all([klantNaam(admin, r.client_id), appPersonen(admin).catch(() => [])])
+  const [klant, personen] = await Promise.all([klantNaam(admin, r.client_id, true), appPersonen(admin).catch(() => [])])
   const ik = wie.userId ? kiesPersoon(personen, { userId: wie.userId }) : null
   let nieuw = 0
   const stappen = [...r.stappen]

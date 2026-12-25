@@ -165,6 +165,25 @@ export async function brandingNaOplevering(admin: Admin, opleveringId: string, d
   return zetBrandingKlaar(admin, o.branding_offerte_id, o.branding_fase, door)
 }
 
+/**
+ * Vangnet in de planner: lukte het vrijgeven niet toen de klant goedkeurde of de finale versie gedeeld werd, dan komt
+ * de factuur van die fase hier alsnog vrij. Wat nog niet goedgekeurd is, blijft wachten.
+ */
+export async function geefGoedgekeurdeBrandingVrij(admin: Admin): Promise<{ vrij: number; fout: number }> {
+  const wacht = await admin.from('invoices').select('voorstel_sleutel').like('voorstel_sleutel', 'branding:%').not('wacht_op', 'is', null).eq('status', 'te_versturen')
+  if (wacht.error) throw new Error(wacht.error.message)
+  const offertes = [...new Set(((wacht.data ?? []) as { voorstel_sleutel: string }[]).map((f) => f.voorstel_sleutel.split(':')[1]))]
+  if (!offertes.length) return { vrij: 0, fout: 0 }
+  const ops = await admin.from('opleveringen').select('id').in('branding_offerte_id', offertes)
+  if (ops.error) throw new Error(ops.error.message)
+  let vrij = 0, fout = 0
+  for (const { id } of (ops.data ?? []) as { id: string }[]) {
+    // Eén oplevering die niet lukt, houdt de andere niet tegen.
+    try { vrij += await brandingNaOplevering(admin, id) } catch (e) { fout++; console.error('[branding] alsnog vrijgeven:', e instanceof Error ? e.message : e) }
+  }
+  return { vrij, fout }
+}
+
 // ── Trajecten per klant ─────────────────────────────────────────────────────
 
 export type TrajectKort = { offerteId: string; nummer: string | null; titel: string; key: BrandingKey; naam: string; revisies: number; aanvaardOp: string; bedrag: number; upgradeVan: string | null }
