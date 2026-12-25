@@ -16,7 +16,7 @@ import { afwezigheidInBereik } from '@/lib/team/medewerkers-server'
 import { MAX_VERPLAATS } from '@/lib/agenda/dag-afsluiten'
 import { schoonDocJson, vulDocAan, BEELD_PAD, BEELD_TYPES, MAX_BEELD, type DocNode } from '@/lib/agenda/doc-opmaak'
 import { MAX_BIJLAGE_MB, VERBODEN_BESTAND, leesLink, linkTitel } from '@/lib/agenda/bijlagen'
-import { klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
+import { klantenVoor } from '@/lib/bedrijven/afscherming-server'
 import { lijstVoor } from '@/lib/agenda/app-taken-server'
 import { vinkShootAf, zetShootTeam, zetShootLijst, ShootFout } from '@/lib/shoots/server'
 import { kaartVanItem, kaartenOmTeKoppelen, koppelItemAanKaart } from '@/lib/agenda/pipeline-server'
@@ -132,7 +132,7 @@ async function boom(c: Ctx) {
   ])
   const klantBedrijf = enkelBedrijfPerKlant(bd.flatMap((r) => (r.data ?? []) as { client_id: string | null; bedrijf: string | null }[]))
   // Vast aan één bedrijf: enkel de klanten van dat bedrijf in de keuzelijsten.
-  const mijnKlanten = k.vast ? await klantenVanBedrijf(k.vast as 'nextgensolutions') : null
+  const mijnKlanten = k.vast ? await klantenVoor(k.userId, k.vast as 'nextgensolutions') : null
   const admins = new Set(((rollen.data ?? []) as { user_id: string }[]).map((r) => r.user_id))
   return {
     ik: k.persoonId, isAdmin: k.isAdmin, ...b, personen, labels,

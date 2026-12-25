@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { vastVoor, klantenVanBedrijf, magKlantZien } from '@/lib/bedrijven/afscherming-server'
+import { vastVoor, klantenVoor, magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { createAdminSupabaseClient, requireStaff, signedUrlMap } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
@@ -44,7 +44,7 @@ export async function POST(req: NextRequest) {
     // Wie aan één bedrijf vastzit (2 dec 2026): enkel bestanden van klanten van dat bedrijf.
     const vast = await vastVoor(actor.id)
     if (vast) {
-      const mijn = await klantenVanBedrijf(vast)
+      const mijn = await klantenVoor(actor.id, vast)
       const eigen = rijen.filter((r) => mijn.has(r.client_id))
       rijen.length = 0; rijen.push(...eigen)
       if (!rijen.length) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })

@@ -5,7 +5,8 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { plannerRechten } from '@/lib/meetings/rechten'
 import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
 import { pastBijFilter } from '@/lib/bedrijven/model'
-import { vastVoor, vanVast, klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
+import { vastVoor, klantenVoor } from '@/lib/bedrijven/afscherming-server'
+import { meetingVanVast } from '@/lib/bedrijven/afscherming'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { clickupTaakIdUit } from '@/lib/clickup'
@@ -73,7 +74,7 @@ export async function GET(req: NextRequest) {
     if (req.nextUrl.searchParams.get('opties')) {
       // Vast aan één bedrijf: enkel de klanten en kaarten van dat bedrijf.
       const vast = await vastVoor(user.id)
-      const mijnKlanten = vast ? await klantenVanBedrijf(vast) : null
+      const mijnKlanten = vast ? await klantenVoor(user.id, vast) : null
       const [{ data: alleKlanten }, { data: alleContacten }, { data: alleProjecten }, { data: agendas }, { data: pipes }] = await Promise.all([
         admin.from('clients').select('id, company_name, contact_name, email, adres_straat, adres_postcode, adres_gemeente, adres_land').is('archived_at', null).order('company_name').limit(2000),
         admin.from('client_users').select('client_id, name, email').eq('active', true).limit(5000),
@@ -115,13 +116,9 @@ export async function GET(req: NextRequest) {
     if (error) throw new Error(error.message)
     // De weergave Alles / Media / Solutions (versie 3): enkel meetings van het gekozen bedrijf (Algemeen en zonder bedrijf: overal).
     const [weergave, vast] = await Promise.all([leesBedrijfFilter(user.id).catch(() => 'alles' as const), vastVoor(user.id)])
-    // Vast aan één bedrijf (2 dec 2026): enkel meetings van dat bedrijf, of waar hij zelf bij is.
-    const ikMail = String(persoon.email ?? '').toLowerCase()
-    const benIkErbij = (m: MeetingRij & { organisator_email?: string | null }) => !!ikMail &&
-      [m.organisator_email, ...((m.deelnemers ?? []) as { email?: string }[]).map((d) => d.email), ...((m.klant_ontvangers ?? []) as { email?: string }[]).map((d) => d.email)]
-        .some((e) => String(e ?? '').toLowerCase() === ikMail)
+    // Vast aan één bedrijf (2 dec 2026): enkel meetings van dat bedrijf, of die hij plande of waar hij zelf bij is.
     const meetings = ((data ?? []) as (MeetingRij & { bedrijf?: string | null; organisator_email?: string | null })[])
-      .filter((m) => vast ? vanVast(vast, m.bedrijf) || benIkErbij(m) : pastBijFilter(weergave, m.bedrijf ?? null))
+      .filter((m) => vast ? meetingVanVast(vast, { id: user.id, email: persoon.email }, m) : pastBijFilter(weergave, m.bedrijf ?? null))
     const herinneringen: Record<string, HerinneringRij> = {}
     if (meetings.length) {
       const { data: h } = await admin.from('klant_meeting_herinneringen').select('*')

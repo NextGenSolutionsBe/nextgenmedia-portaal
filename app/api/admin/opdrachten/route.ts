@@ -4,7 +4,7 @@ import { klantOntbreekt } from '@/lib/opdrachten-keuze'
 import { NextRequest, NextResponse } from 'next/server'
 import { vastBedrijf } from '@/lib/team/rollen'
 import { pipelineZonderBedragen as zonderBedragen } from '@/lib/werking/medewerkers'
-import { klantenVanBedrijf, magKaartZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { klantenVoor, magKaartZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import {
   isStatus, statusInfo, magAutomatischNaar, vandaagISO, waardeVan,
@@ -329,7 +329,7 @@ export async function GET() {
       identPromise,
       // Voorstel voorbereiden (2 dec 2026): wie het maakt staat op de kaart. Vóór de migratie: niets.
       admin.from('opdrachten').select('id, voorstel_door, voorstel_deadline, voorstel_klaar_op').not('voorstel_door', 'is', null).limit(1000),
-      beperking?.vast ? klantenVanBedrijf(beperking.vast as 'nextgensolutions') : Promise.resolve(null),
+      beperking?.vast ? klantenVoor(ik.id, beperking.vast as 'nextgensolutions') : Promise.resolve(null),
     ])
     const facturatie = nieuweKolommen ? await laadFacturatie(admin, rijen, koppelingen) : new Map<string, Facturatie>()
     const viaProject = nieuweKolommen ? await facturatieViaProject(admin, rijen) : new Map<string, Facturatie>()

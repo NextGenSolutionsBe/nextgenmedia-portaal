@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
-import { klantenVanBedrijf, vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { klantenVoor, vastVoor } from '@/lib/bedrijven/afscherming-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -31,7 +31,7 @@ export async function GET() {
     ])
     // Wie aan één bedrijf vastzit (3 dec 2026), krijgt enkel de klanten van dat bedrijf.
     if (vast) {
-      const mag = await klantenVanBedrijf(vast)
+      const mag = await klantenVoor(user.id, vast)
       return NextResponse.json({ clients: (data ?? []).filter((k: { id: string }) => mag.has(k.id)) })
     }
     return NextResponse.json({ clients: data ?? [] })

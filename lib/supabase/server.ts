@@ -89,7 +89,8 @@ export const getStaffRow = cache(async (
     const admin = createAdminSupabaseClient()
     // Fase 4: ook de toegang per bedrijf. Bestaat die kolom (nog) niet, dan zonder.
     let r = await admin.from('staff_members').select('id, active, permissions, name, rol, bedrijven').eq('auth_user_id', userId).maybeSingle()
-    if (r.error) r = await admin.from('staff_members').select('id, active, permissions, name, rol').eq('auth_user_id', userId).maybeSingle()
+    // Enkel dan: bij een gewone leesfout zou de beperking tot één bedrijf anders stil wegvallen.
+    if (r.error && ['42703', 'PGRST204'].includes(String(r.error.code))) r = await admin.from('staff_members').select('id, active, permissions, name, rol').eq('auth_user_id', userId).maybeSingle()
     return (r.data as { id?: string; active?: boolean; permissions?: string[]; name?: string | null; rol?: string; bedrijven?: string[] | null } | null) ?? null
   } catch {
     return null
