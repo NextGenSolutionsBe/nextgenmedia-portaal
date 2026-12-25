@@ -1,7 +1,7 @@
 // De tekst van een taak of document terwijl een collega (of de app zelf) er ook in schrijft: nooit stil overschreven,
 // en wat jij typte blijft staan. Uitvoeren: npx tsx --test tests/agenda-tekst-samen.test.ts
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
-import { BRAM, CHIARA, U, opmaak, wereld, type Rij } from './hulp-taken'
+import { BRAM, CHIARA, MARCO, U, opmaak, wereld, wieOp, type Rij } from './hulp-taken'
 import { nep, open, meldingen } from './hulp-scherm'
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
@@ -41,9 +41,9 @@ const { GET, POST } = require('../app/api/admin/agenda/route') as typeof import(
 const { ItemVenster } = require('../app/admin/agenda/item-venster') as typeof import('../app/admin/agenda/item-venster')
 const { DocWeergave } = require('../app/admin/agenda/doc') as typeof import('../app/admin/agenda/doc')
 let stuk: ((b: any) => boolean) | null = null, valtWeg: ((b: any) => boolean) | null = null
-let geenNet = false, onderweg: Promise<void> | null = null
+let geenNet = false, onderweg: Promise<void> | null = null, lezing: Promise<void> | null = null
 globalThis.fetch = (async (url: string, init?: any) => {
-  const b = init?.body ? JSON.parse(init.body) : null, traag = b ? onderweg : null
+  const b = init?.body ? JSON.parse(init.body) : null, traag = b ? onderweg : lezing
   if (geenNet) throw new TypeError('Failed to fetch')
   if (b && stuk?.(b)) return Response.json({ error: 'Er ging iets mis.' }, { status: 500 })
   const r = await (b ? POST(new NextRequest(`http://x${url}`, { method: 'POST', body: init.body })) : GET(new NextRequest(`http://x${url}`)))
@@ -58,7 +58,7 @@ let db: ReturnType<typeof wereld>
 const boom: any = { ik: BRAM, isAdmin: true, personen: [{ id: BRAM, naam: 'Bram R', user_id: U(11) }, { id: CHIARA, naam: 'Chiara W', user_id: U(13) }], zaakvoerders: [BRAM, CHIARA], labels: [], klanten: [], klantKleuren: {}, klantBedrijf: {}, spaces: [], mappen: [], lijsten: [], docs: [], leden: {}, rechten: { toevoegen: true, aanpassen: true, verwijderen: true }, pipeline: {} }
 let teller = 0
 beforeEach(() => {
-  meldingen.length = 0; stuk = null; valtWeg = null; geenNet = false; onderweg = null; wie = IK.bram; teller++
+  meldingen.length = 0; stuk = null; valtWeg = null; geenNet = false; onderweg = null; lezing = null; wie = IK.bram; teller++
   db = wereld({
     ag_items: [{ id: U(700 + teller), titel: 'Folder klant', soort: 'taak', status: 'open', eigenaar_id: BRAM, lijst_id: null, prive: false, labels: [], verwijderd_op: null, start_op: null, eind_op: null, heel_dag: false, deadline_op: null, urgent: false, client_id: null, parent_id: null, kleur: null, locatie: null, meet_url: null, herhaling: null, velden: {}, bron_ref: null, created_at: '2026-12-20T10:00:00Z', updated_at: '2026-12-20T10:00:00.000Z', beschrijving: 'Folder maken.', beschrijving_json: opmaak('Folder maken.') }],
     ag_toegewezen: [BRAM, CHIARA].map((persoon_id) => ({ item_id: U(700 + teller), persoon_id })),
@@ -68,11 +68,15 @@ beforeEach(() => {
 })
 const ID = () => db.tabellen.ag_items[0].id as string
 const tekst = () => db.tabellen.ag_items[0].beschrijving as string
-const openTaak = async (naam: keyof typeof IK) => { wie = IK[naam]; return open(h(ItemVenster, { id: ID(), boom, onSluit() {}, onDoc() {}, onGewijzigd() {}, onVerwijderd() {}, onOpen() {} } as any)) }
+const openTaak = async (naam: keyof typeof IK, meer: Rij = {}) => { wie = IK[naam]; return open(h(ItemVenster, { id: ID(), boom, onSluit() {}, onDoc() {}, onGewijzigd() {}, onVerwijderd() {}, onOpen() {}, ...meer } as any)) }
 const typ = async (naam: keyof typeof IK, s: Awaited<ReturnType<typeof openTaak>>, t: string) => { wie = IK[naam]; await s.typ('Tekst', t); await new Promise((r) => setTimeout(r, 1000)); await s.rust() }
 const BANNER = /Iemand anders paste deze tekst intussen aan/
 /** Wat je nu doet, wordt bewaard maar het antwoord blijft onderweg tot je de teruggegeven functie oproept. */
 const vertraag = () => { let door = () => {}; onderweg = new Promise((r) => { door = r }); return async (s: { rust: () => Promise<void> }) => { door(); await s.rust() } }
+/** Wat nu gelezen wordt, krijgt het antwoord van dit moment, maar pas als je de teruggegeven functie oproept. */
+const vertraagLezing = () => { let door = () => {}; lezing = new Promise((r) => { door = r }); return async (s: { rust: () => Promise<void> }) => { door(); await s.rust() } }
+/** Een versie is een tijdstip in milliseconden: twee bewaringen niet in dezelfde. */
+const pauze = () => new Promise((r) => setTimeout(r, 5))
 
 test('twee vensters op dezelfde taak: de tekst van de eerste blijft, de tweede hoort het en houdt wat hij typte', async () => {
   const bram = await openTaak('bram'), chiara = await openTaak('chiara')
@@ -146,6 +150,52 @@ test('mislukt één van je wijzigingen, dan gaat enkel die terug', async () => {
   await door(s)
   assert.deepEqual([db.tabellen.ag_items[0].urgent, db.tabellen.ag_items[0].status, meldingen], [true, 'klaar', ['fout: Er ging iets mis.']])
   assert.deepEqual([dringend(), s.knoppen().includes('Terug open')], [true, true])
+})
+
+test('tik je mensen aan terwijl de taak nog laadt, dan blijven ze staan, hoe vaak je tijdens het laden ook tikt', async () => {
+  const personen = ([[BRAM, 'Bram R'], [MARCO, 'Marco C'], [CHIARA, 'Chiara W']] as const).map(([id, naam]) => ({ id, naam, actief: true }))
+  db.tabellen.ag_toegewezen.splice(1) // enkel Bram staat erop
+  let door = vertraagLezing()
+  // Zoals de kalender opent: wat ze al weet staat er meteen, de rest wordt nog gelezen.
+  const s = await openTaak('bram', { boom: { ...boom, personen }, voorlopig: { ...db.tabellen.ag_items[0], bron: 'ag', toegewezen: [BRAM] } })
+  const mensen = () => s.velden().filter((v) => v.props.role === 'checkbox' && v.props['aria-checked']).map((v) => v.tekst)
+  /** Tikken, en dan pas komt het antwoord binnen dat van voor deze tik is. */
+  const tik = async (naam: string) => {
+    await s.klik(naam)
+    await pauze()
+    const volgende = vertraagLezing()
+    await door(s)
+    door = volgende
+  }
+  await s.klik('Iemand anders')
+  await tik('Marco C')
+  await tik('Chiara W')
+  assert.deepEqual([mensen(), meldingen], [['Bram R (ik)', 'Chiara W', 'Marco C'], []])
+  for (let n = 0; n < 11; n++) await tik('Dringend')
+  lezing = null
+  await door(s)
+  assert.deepEqual([mensen(), wieOp(db, ID()).length, meldingen], [['Bram R (ik)', 'Chiara W', 'Marco C'], 3, []])
+  assert.deepEqual([s.velden().find((v) => v.tekst === 'Dringend')!.props['aria-pressed'], db.tabellen.ag_items[0].urgent], [true, true])
+})
+
+test('klik je nog iets aan terwijl "Laatste versie laden" leest, dan blijft ook dat staan', async () => {
+  const bram = await openTaak('bram')
+  await typ('chiara', await openTaak('chiara'), 'X')
+  await typ('bram', bram, 'Y')
+  await bram.klik('Dringend') // 409: de taak wordt opnieuw geladen
+  assert.equal(meldingen.splice(0).length, 1)
+  const door = vertraagLezing()
+  await bram.klik('Laatste versie laden')
+  lezing = null
+  await pauze()
+  await bram.klik('Dringend')
+  await door(bram)
+  assert.match(bram.tekst(), /Folder maken\. \/ X/)
+  assert.equal(bram.velden().find((v) => v.tekst === 'Dringend')!.props['aria-pressed'], true)
+  await pauze()
+  await bram.klik('Complete')
+  const { urgent, status } = db.tabellen.ag_items[0]
+  assert.deepEqual([urgent, status, meldingen], [true, 'klaar', []])
 })
 
 test('zonder verbinding blijft een getypte titel, plaats of link staan, en nog eens uit het veld gaan bewaart hem', async () => {
