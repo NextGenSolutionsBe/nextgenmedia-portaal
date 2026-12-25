@@ -98,6 +98,7 @@ export async function eersteVertrek(admin: Admin, itemIds: string[], nummer: str
  * Het nummer waarmee dit item al via Peppol of per mail vertrok, als het nog niet op het
  * item zelf staat (gemaild maar nog niet gemarkeerd). Zo krijgt het nooit een tweede nummer, ook niet als
  * Recommand of de maildienst geen duidelijk antwoord gaf (bezig, onzeker): opnieuw versturen gaat met hetzelfde.
+ * Lukt het lezen niet, dan een fout: dan weten we niet of er al een nummer is.
  */
 export async function uitgegevenNummer(admin: Admin, itemIds: string[]): Promise<string | null> {
   const lees = (tabel: string, statussen: string[]) => admin.from(tabel).select('nummer').in('item_id', itemIds).in('status', statussen).order('created_at', { ascending: false }).limit(1)

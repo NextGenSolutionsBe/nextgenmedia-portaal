@@ -99,6 +99,14 @@ test('factuur mailen: zonder goedkeuren weet de verzending dat ze een open factu
   assert.deepEqual(gemaild.map((o) => o.magUitreiken), [false, true])
 })
 
+test('via Peppol: zijn de bijlagen niet te lezen, dan is er een fout en geen factuur zonder bijlagen', async () => {
+  vast = false
+  const r = await vraag('invoices/peppol', `id=inv:${ANDER}`)
+  assert.equal(r.status, 200); assert.equal((await r.json()).bijlagen.mee[0], 'x.pdf')
+  bank.fouten.invoice_bijlagen = { message: 'geen verbinding vrij' }
+  assert.equal((await vraag('invoices/peppol', `id=inv:${ANDER}`)).status, 500)
+})
+
 test('factuurvoorstellen: de maand van een samengevoegde factuur telt als bestaand, een geannuleerde niet', async () => {
   vast = false
   bank = nepBank({

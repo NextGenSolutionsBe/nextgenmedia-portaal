@@ -26,7 +26,9 @@ export async function verwijderFactuur(admin: Admin, id: string, actor: Actor, m
     const { data: c } = await admin.from('clients').select('company_name').eq('id', inv.client_id).maybeSingle()
     klant = (c?.company_name as string | null) ?? null
   }
-  const { data: maand } = await admin.from('recurring_invoice_months').select('recurring_id, month').eq('invoice_id', id).maybeSingle()
+  const { data: maand, error: mf } = await admin.from('recurring_invoice_months').select('recurring_id, month').eq('invoice_id', id).maybeSingle()
+  // Zonder dit antwoord zou de maand van de reeks daarna opnieuw opduiken.
+  if (mf) throw new Error('Nakijken of deze factuur bij een maand van een reeks hoort, lukte niet. Er is niets verwijderd, probeer opnieuw.')
   const losgemaakt: Record<string, number> = {}
   for (const [tabel, kolom] of [['contract_facturatie_opdrachten', 'invoice_id'], ['opdrachten', 'invoice_id'], ['vesting_wam_termijnen', 'invoice_id'], ['recurring_invoice_months', 'invoice_id']] as const) {
     try {

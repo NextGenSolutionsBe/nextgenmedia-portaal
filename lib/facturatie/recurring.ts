@@ -1,6 +1,7 @@
 import 'server-only'
 import { billingDateFor, recurringActiveInMonth, inclFromExcl, normalizeInvoiceStatus, shiftYM, type RecurringInvoice } from '@/lib/invoices'
 import { logAudit } from '@/lib/audit'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { vandaagBrussel, ymVan } from './planner-model'
 
 /**
@@ -37,12 +38,16 @@ export type MaandStatusResultaat = { ok: true; taskId: null; warning: string | n
 /**
  * Status van één maand van een terugkerende facturatie. Bij 'verstuurd' wordt
  * het bedrag en de factuurdatum van dat moment vastgelegd (momentopname), zodat
- * een latere wijziging van de definitie de historiek niet meer raakt.
+ * een latere wijziging van de definitie de historiek niet meer raakt. Lukt een lezing
+ * niet, dan leggen we niets vast: de maand kan een eigen bedrag of datum hebben.
  */
 export async function zetMaandStatus(admin: Admin, recurringId: string, month: string, status: string, actor: Actor): Promise<MaandStatusResultaat> {
-  const { data: rec } = await admin.from('recurring_invoices').select('*').eq('id', recurringId).maybeSingle()
-  const r = rec as RecurringInvoice | null
-  const { data: bestaand } = await admin.from('recurring_invoice_months').select('*').eq('recurring_id', recurringId).eq('month', month).maybeSingle()
+  const [reeks, eigen] = await Promise.all([
+    admin.from('recurring_invoices').select('*').eq('id', recurringId).maybeSingle(),
+    admin.from('recurring_invoice_months').select('*').eq('recurring_id', recurringId).eq('month', month).maybeSingle(),
+  ])
+  stopBijLeesfout(reeks, eigen)
+  const r = reeks.data as RecurringInvoice | null, bestaand = eigen.data
   const datum = bestaand?.billing_date ?? (r ? billingDateFor(month, r.invoice_day) : null)
   const rij: Record<string, unknown> = { recurring_id: recurringId, month, status }
   if (status === 'verstuurd' && r) {
@@ -156,7 +161,8 @@ export async function verwijderMaand(admin: Admin, recurringId: string, maand: s
   const { data: rec } = await admin.from('recurring_invoices').select('*').eq('id', recurringId).maybeSingle()
   const r = rec as RecurringInvoice | null
   if (!r) throw new Error('Terugkerende facturatie niet gevonden.')
-  const { data: rij } = await admin.from('recurring_invoice_months').select('status, invoice_id, billing_date').eq('recurring_id', recurringId).eq('month', maand).maybeSingle()
+  const { data: rij, error: leesFout } = await admin.from('recurring_invoice_months').select('status, invoice_id, billing_date').eq('recurring_id', recurringId).eq('month', maand).maybeSingle()
+  stopBijLeesfout({ error: leesFout }) // haar eigen datum blijft bewaard
   await upsertMaand(admin, {
     recurring_id: recurringId, month: maand, status: 'geannuleerd', verwijderd_op: new Date().toISOString(), verwijderd_door: actor.email ?? null,
     billing_date: rij?.billing_date ?? billingDateFor(maand, r.invoice_day),

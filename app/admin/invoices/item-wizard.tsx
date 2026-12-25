@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   X, Plus, Trash2, Copy, ArrowUp, ArrowDown, Loader2, Check, ChevronLeft, ChevronRight, Search, UserPlus, Pencil, Car,
-  Bookmark, Paperclip, AlertTriangle, Building2, Settings2, Wallet,
+  Bookmark, Paperclip, AlertTriangle, Building2, Settings2, Wallet, RotateCcw,
 } from 'lucide-react'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { INP } from '@/app/admin/instellingen/ui'
@@ -60,6 +60,9 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
   const bewerken = !!invoiceId
   const [stap, setStap] = useState(0)
   const [laden, setLaden] = useState(true)
+  /** Een bestaande factuur of maand die niet te lezen was: dan tonen we geen leeg formulier, want opslaan zou de echte gegevens wissen. */
+  const [laadFout, setLaadFout] = useState('')
+  const [poging, setPoging] = useState(0)
   const [bezig, setBezig] = useState(false)
   // Eén sleutel per wizard: dezelfde opslagactie wordt op de server nooit twee keer verwerkt.
   const aanmaakSleutel = useRef(nieuweSleutel())
@@ -83,6 +86,8 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
   const [regels, setRegels] = useState<FactuurRegel[]>([])
   /** Regels uit samengevoegde facturen bij het openen: de server weigert als dat intussen veranderde. */
   const samengevoegd = useRef<string[]>([])
+  /** De regels die dit venster laadde of al verstuurde: staat er intussen iets anders op de factuur, dan weigert de server. */
+  const geladen = useRef<FactuurRegel[]>([])
   const [kosten, setKosten] = useState<InterneKost[]>([])
   // Interne kost is een verplichte keuze bij een nieuw item: een kost met bedrag, of uitdrukkelijk geen.
   const [geenKost, setGeenKost] = useState(false)
@@ -109,7 +114,12 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
         if (invoiceId) {
           const r = await fetch(`/api/admin/invoices/${invoiceId}`, { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error)
           const f = j.factuur
-          if (f.client_id) await kiesKlant(f.client_id, true)
+          if (f.client_id) {
+            const kr = await fetch(`/api/admin/invoices/klant?id=${f.client_id}`, { cache: 'no-store' }); const kj = await kr.json()
+            if (kr.ok) setKlant(kj.klant)
+            else if (kr.status === 404) toast.error(kj.error) // de klant is weg: kies er een andere
+            else throw new Error(kj.error)
+          }
           setBasis({
             datum: String(f.invoice_date).slice(0, 10), contract_id: f.contract_id ?? '', titel: f.description ?? '', type: (f.factuur_type ?? 'eenmalig') as FactuurType,
             prestatie_van: f.prestatie_van ? String(f.prestatie_van).slice(0, 10) : '', prestatie_tot: f.prestatie_tot ? String(f.prestatie_tot).slice(0, 10) : '',
@@ -117,12 +127,13 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
             klant_referentie: f.klant_referentie ?? '', eind_maand: '',
             terugkerende_omzet: typeof f.terugkerende_omzet === 'boolean' ? f.terugkerende_omzet : null,
           })
-          setRegels(j.regels ?? []); samengevoegd.current = samengevoegdeRegels(j.regels ?? []); setMededeling(f.mededeling ?? ''); setNotitie(f.note ?? '')
+          setRegels(j.regels ?? []); samengevoegd.current = samengevoegdeRegels(j.regels ?? []); geladen.current = j.regels ?? []; setMededeling(f.mededeling ?? ''); setNotitie(f.note ?? '')
         } else if (recurringMaand) {
           const haal = async (pad: string) => { const r = await fetch(`/api/admin/invoices/${pad}`, { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j }
           const [j, k] = await Promise.all([haal(`item?id=${encodeURIComponent(recurringMaand.momentId)}`), haal(`kosten?recurring_id=${recurringMaand.recurring_id}&maand=${recurringMaand.maand}`)])
           setMaandKost(Number(k.berekend?.directeKosten) || 0)
           const d = j.detail
+          if (!d) throw new Error('Voor deze maand bestaat al een eigen item. Open dat item om het aan te passen.')
           if (d.klant) setKlant(d.klant)
           setBasis((b) => ({ ...b, datum: d.datum, contract_id: j.contract_id ?? '', titel: d.titel ?? '', type: 'terugkerend', termijn: String(d.betaaltermijn ?? i.betalingstermijn_dagen) }))
           setRegels(hernummer((d.regels ?? []).map((x: FactuurRegel) => ({ ...x, id: null })))); setMededeling(d.mededeling ?? ''); setNotitie(d.notitie ?? '')
@@ -130,19 +141,23 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
           setBasis((b) => ({ ...b, termijn: String(i.betalingstermijn_dagen) }))
           setRegels([nieuweRegel({}, i.standaard_btw_pct)])
         }
-      } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { if (!weg) setLaden(false) }
+      } catch (e) {
+        const m = e instanceof Error && e.name === 'Error' ? e.message : 'De verbinding viel weg.'
+        toast.error(m)
+        if (!weg && (invoiceId || recurringMaand)) setLaadFout(m)
+      } finally { if (!weg) setLaden(false) }
     })()
     return () => { weg = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [invoiceId, recurringMaand?.momentId])
+  }, [invoiceId, recurringMaand?.momentId, poging])
 
-  const kiesKlant = useCallback(async (id: string, stil = false) => {
+  const kiesKlant = useCallback(async (id: string) => {
     try {
       const r = await fetch(`/api/admin/invoices/klant?id=${id}`, { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error)
       setKlant(j.klant)
       // Een contract van een andere klant past niet meer.
       setBasis((b) => (b.contract_id && !contracten.some((c) => c.id === b.contract_id && (!c.client_id || c.client_id === id)) ? { ...b, contract_id: '' } : b))
-      if (!stil) toast.success(`${j.klant.naam} geselecteerd.`)
+      toast.success(`${j.klant.naam} geselecteerd.`)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Klant laden mislukt') }
   }, [contracten])
 
@@ -219,7 +234,8 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
       const intussenAangepast = vorigePoging.current !== null && vorigePoging.current !== inhoud
       vorigePoging.current ??= inhoud
       const pasAan = async (itemId: string) => {
-        const r = await fetch(`/api/admin/invoices/${itemId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...kop, samengevoegde_regels: samengevoegd.current }) })
+        geladen.current = [...geladen.current, ...regels]
+        const r = await fetch(`/api/admin/invoices/${itemId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...kop, samengevoegde_regels: samengevoegd.current, ...(invoiceId ? { geladen_regels: geladen.current } : {}) }) })
         const j = await r.json(); if (!r.ok) throw new Error(j.error)
       }
       const zonderKost = geenKost && !kosten.some((k) => k.omschrijving.trim())
@@ -302,7 +318,12 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5">
-          {laden ? <div className="py-16 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div> : (
+          {laden ? <div className="py-16 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div> : laadFout ? (
+            <div className="py-16 text-center text-sm text-gray-600 space-y-3">
+              <p>Dit item kon niet geladen worden. {laadFout}</p>
+              <button type="button" onClick={() => { setLaadFout(''); setLaden(true); setPoging((n) => n + 1) }} className="btn-secondary text-sm"><RotateCcw className="h-4 w-4" />Opnieuw proberen</button>
+            </div>
+          ) : (
             <div className="bg-white rounded-2xl border border-gray-200 p-4 sm:p-6 space-y-5">
               {stap === 0 && <StapKlant klant={klant} klanten={klanten} onKies={kiesKlant} onKlant={(k) => { setKlant(k); setKlanten((l) => (l.some((x) => x.id === k.id) ? l.map((x) => (x.id === k.id ? { id: k.id, naam: k.naam, btw: k.btw } : x)) : [...l, { id: k.id, naam: k.naam, btw: k.btw }].sort((a, b) => a.naam.localeCompare(b.naam, 'nl')))) }} vastgezet={!!recurringMaand} />}
               {stap === 1 && <StapBasis basis={basis} setBasis={setBasis} contracten={contracten.filter((c) => !klant || !c.client_id || c.client_id === klant.id)} nieuw={!bewerken && !recurringMaand} />}
@@ -324,12 +345,12 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
         )}
         <div className="bg-white border-t border-gray-200 px-4 sm:px-6 py-3 flex items-center gap-2 flex-wrap">
           <div className="text-xs text-gray-600 tabular-nums mr-auto">
-            Totaal <b className="text-gray-900">{formatEuro(totalen.excl)}</b> excl. · <b className="text-gray-900">{formatEuro(totalen.incl)}</b> incl. btw
+            {!laadFout && <>Totaal <b className="text-gray-900">{formatEuro(totalen.excl)}</b> excl. · <b className="text-gray-900">{formatEuro(totalen.incl)}</b> incl. btw</>}
           </div>
           <button type="button" onClick={() => setStap((s) => Math.max(0, s - 1))} disabled={stap === 0} className="btn-secondary text-sm"><ChevronLeft className="h-4 w-4" />Vorige</button>
           {stap < STAPPEN.length - 1
-            ? <button type="button" onClick={volgende} className="btn-primary text-sm">Volgende<ChevronRight className="h-4 w-4" /></button>
-            : <button type="button" onClick={opslaan} disabled={bezig || laden} className="btn-primary text-sm">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}{bewerken ? 'Opslaan' : nieuweReeks ? 'Terugkerend opslaan' : 'Opslaan als te factureren'}</button>}
+            ? <button type="button" onClick={volgende} disabled={!!laadFout} className="btn-primary text-sm">Volgende<ChevronRight className="h-4 w-4" /></button>
+            : <button type="button" onClick={opslaan} disabled={bezig || laden || !!laadFout} className="btn-primary text-sm">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}{bewerken ? 'Opslaan' : nieuweReeks ? 'Terugkerend opslaan' : 'Opslaan als te factureren'}</button>}
         </div>
       </div>
     </div>

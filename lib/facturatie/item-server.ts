@@ -12,6 +12,7 @@ import { aandachtspunten, ontbrekendeGegevens, type ItemDetail, type KlantInfo }
 import { verschuifMaanden, maandenTussen } from '@/lib/facturatie/maanden'
 import { heeftEigenBedrag, lijnenDragenBedrag } from '@/lib/facturatie/reeks'
 import { uitgegevenNummer } from '@/lib/facturatie/factuurnummer-server'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 type Antwoord = { status: number; body: Record<string, unknown> }
@@ -26,38 +27,49 @@ const naarKlant = (r: KlantRij | null): KlantInfo | null => (r ? {
 const dag = (v: unknown) => (v ? String(v).slice(0, 10) : null)
 const svc = (s: string | null | undefined) => (s ? (SERVICE_LABELS[s] ?? s) : null)
 const lijnNaarRegel = (l: Record<string, unknown>) => ({ ...l, artikel: l.artikel ?? l.omschrijving })
+/** Niets te lezen (geen klant of contract op het item). */
+const LEEG = Promise.resolve({ data: null, error: null })
 
-/** Het item met sleutel `inv:…` of `rec:…:YYYY-MM`, zoals GET /api/admin/invoices/item het geeft. */
+/**
+ * Het item met sleutel `inv:…` of `rec:…:YYYY-MM`, zoals GET /api/admin/invoices/item het geeft.
+ * Lukt een lezing niet, dan een fout: van een half item mag nooit een factuur vertrekken.
+ */
 export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoord> {
   const sleutel = ontleedSleutel(id)
   if (!sleutel || (sleutel.bron !== 'invoice' && sleutel.bron !== 'recurring')) return json({ error: 'Onbekend item' }, { status: 400 })
   const vandaag = vandaagBrussel()
 
   if (sleutel.bron === 'invoice') {
-    const [{ data: inv }, { data: lijnen }, { data: bijlagen }, { data: maand }] = await Promise.all([
+    const [factuur, lijnenVan, { data: bijlagen }, maandVan] = await Promise.all([
       admin.from('invoices').select('*').eq('id', sleutel.bronId).maybeSingle(),
       admin.from('invoice_lines').select('*').eq('invoice_id', sleutel.bronId).order('volgnr'),
       admin.from('invoice_bijlagen').select('id, naam, grootte, mime, created_by, created_at').eq('invoice_id', sleutel.bronId).order('created_at'),
       admin.from('recurring_invoice_months').select('recurring_id, month').eq('invoice_id', sleutel.bronId).maybeSingle(),
     ])
+    const inv = rijOfFout(factuur)
     if (!inv) return json({ error: 'Item niet gevonden' }, { status: 404 })
+    stopBijLeesfout(lijnenVan, maandVan)
+    const lijnen = lijnenVan.data, maand = maandVan.data
     // Een maand van een contractreeks met eigen artikelen volgt het contract van die reeks.
     const reeksContract = !inv.contract_id && maand?.recurring_id
-      ? ((await admin.from('recurring_invoices').select('contract_id').eq('id', maand.recurring_id).maybeSingle()).data as { contract_id?: string | null } | null)?.contract_id ?? null
+      ? (rijOfFout(await admin.from('recurring_invoices').select('contract_id').eq('id', maand.recurring_id).maybeSingle()) as { contract_id?: string | null } | null)?.contract_id ?? null
       : null
     const contractId = (inv.contract_id as string | null) ?? reeksContract
     const open = normalizeInvoiceStatus(inv.status) === 'te_versturen'
-    const [{ data: klant }, { data: contract }, vertrokken] = await Promise.all([
-      inv.client_id ? admin.from('clients').select(KLANT).eq('id', inv.client_id).maybeSingle() : Promise.resolve({ data: null }),
-      contractId ? admin.from('contracts').select('title, status, bedrijf, bestelbon_nummer').eq('id', contractId).maybeSingle() : Promise.resolve({ data: null }),
+    const [klantVan, contractVan, vertrokken] = await Promise.all([
+      inv.client_id ? admin.from('clients').select(KLANT).eq('id', inv.client_id).maybeSingle() : LEEG,
+      contractId ? admin.from('contracts').select('title, status, bedrijf, bestelbon_nummer').eq('id', contractId).maybeSingle() : LEEG,
       open && !inv.extern_factuurnummer ? uitgegevenNummer(admin, [`inv:${inv.id}`, ...(maand ? [`rec:${maand.recurring_id}:${maand.month}`] : [])]) : Promise.resolve(null),
     ])
+    stopBijLeesfout(klantVan, contractVan)
+    const klant = klantVan.data, contract = contractVan.data
     const contractStatus = (contract as { status?: string | null } | null)?.status ?? null
     // Samengevoegd over contracten heen: ook de bestelbonnen van de andere contracten op de regels (eigen contract eerst).
     const andereContracten = [...new Set(((lijnen ?? []) as { contract_id?: string | null }[]).map((l) => l.contract_id).filter((x): x is string => !!x && x !== contractId))]
     const bonnen = [(contract as { bestelbon_nummer?: string | null } | null)?.bestelbon_nummer?.trim() || null]
     if (andereContracten.length) {
-      const { data: ac } = await admin.from('contracts').select('id, bestelbon_nummer').in('id', andereContracten)
+      const { data: ac, error } = await admin.from('contracts').select('id, bestelbon_nummer').in('id', andereContracten)
+      stopBijLeesfout({ error })
       for (const c of (ac ?? []) as { bestelbon_nummer?: string | null }[]) bonnen.push(c.bestelbon_nummer?.trim() || null)
     }
     const bestelbon = [...new Set(bonnen.filter((x): x is string => !!x))].join(', ') || null
@@ -95,18 +107,23 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
 
   // Een maand van een terugkerende facturatie (zonder eigen item).
   const maand = sleutel.maand!
-  const [{ data: rec }, { data: rij }, { data: lijnen }] = await Promise.all([
+  const [reeks, rijVan, lijnenVan] = await Promise.all([
     admin.from('recurring_invoices').select('*').eq('id', sleutel.bronId).maybeSingle(),
     admin.from('recurring_invoice_months').select('*').eq('recurring_id', sleutel.bronId).eq('month', maand).maybeSingle(),
     admin.from('invoice_lines').select('*').eq('recurring_id', sleutel.bronId).is('invoice_id', null).order('volgnr'),
   ])
+  const rec = rijOfFout(reeks)
   if (!rec) return json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
+  stopBijLeesfout(rijVan, lijnenVan)
+  const rij = rijVan.data, lijnen = lijnenVan.data
   if (rij?.invoice_id) return json({ doorverwijzen: `inv:${rij.invoice_id}` })
-  const [{ data: klant }, { data: contract }, vertrokken] = await Promise.all([
-    rec.client_id ? admin.from('clients').select(KLANT).eq('id', rec.client_id).maybeSingle() : Promise.resolve({ data: null }),
-    rec.contract_id ? admin.from('contracts').select('title, status, bedrijf, bestelbon_nummer').eq('id', rec.contract_id).maybeSingle() : Promise.resolve({ data: null }),
+  const [klantVan, contractVan, vertrokken] = await Promise.all([
+    rec.client_id ? admin.from('clients').select(KLANT).eq('id', rec.client_id).maybeSingle() : LEEG,
+    rec.contract_id ? admin.from('contracts').select('title, status, bedrijf, bestelbon_nummer').eq('id', rec.contract_id).maybeSingle() : LEEG,
     !rij?.extern_factuurnummer && normalizeInvoiceStatus(rij?.status) === 'te_versturen' ? uitgegevenNummer(admin, [`rec:${rec.id}:${maand}`]) : Promise.resolve(null),
   ])
+  stopBijLeesfout(klantVan, contractVan)
+  const klant = klantVan.data, contract = contractVan.data
   const contractStatus = (contract as { status?: string | null } | null)?.status ?? null
   const btw = btwOfStandaard(rij?.vat_pct ?? rec.vat_pct)
   // Een eigen bedrag voor deze maand gaat voor de reeksregels. Een gefactureerde maand bewaart ook

@@ -186,6 +186,28 @@ export function normaliseerRegels(input: unknown, btwStandaard = 21): FactuurReg
   return uit
 }
 
+/** Staat er een regel met een bedrag bij zonder artikel en omschrijving? Die zou stil wegvallen (normaliseerRegels). Een lege regel mag. */
+export const regelZonderNaam = (input: unknown): boolean => Array.isArray(input) && input.some((raw: Record<string, unknown> | null) => {
+  if (!raw || typeof raw !== 'object' || String(raw.artikel ?? '').trim() || String(raw.omschrijving ?? '').trim()) return false
+  return berekenRegel(normaliseerRegels([{ ...raw, artikel: '?' }])[0]).excl !== 0
+})
+
+/** De inhoud van een regel, los van haar id, plaats en dienst (een korting in % wordt op twee decimalen bewaard). */
+const inhoudVan = (r: FactuurRegel): string => JSON.stringify([r.artikel, r.omschrijving, r.aantal, r.eenheid, r.prijs_excl, r.btw_pct, Math.round(r.korting_pct * 100), r.korting_eur ?? 0, r.is_extra, r.classificatie, r.opmerking ?? null])
+
+/**
+ * Veranderden de bewaarde regels (`nu`) terwijl een venster open stond? Ja als er een regel bij kwam (uren, kilometers, een collega),
+ * als er een anders is (een andere prijs), of als een regel die het venster terugstuurt (`nieuw`) er niet meer staat.
+ * `geladen` = de regels die het venster kreeg en wat het zelf al verstuurde: zo houdt een eigen vorige poging een nieuwe nooit tegen.
+ */
+export function regelsIntussenAnders(nu: FactuurRegel[], geladen: unknown, nieuw: FactuurRegel[]): boolean {
+  const bekend = normaliseerRegels(geladen), ids = new Set(bekend.map((r) => r.id)), staat = new Set(nu.map((r) => r.id))
+  const kent = new Set(bekend.map((r) => `${r.id} ${inhoudVan(r)}`))
+  // Een regel met een onbekend id mag enkel als het venster ze zelf toevoegde (toen nog zonder id).
+  // Nog eens genormaliseerd: dat gebeurde met wat het venster terugstuurt ook.
+  return normaliseerRegels(nu).some((r) => !kent.has(`${ids.has(r.id) ? r.id : null} ${inhoudVan(r)}`)) || nieuw.some((r) => !!r.id && !staat.has(r.id))
+}
+
 /**
  * Kilometervergoeding als gewone factuurregel: kilometers × afgesproken tarief.
  * `km` is het TOTAAL aantal gereden kilometers — een retourrit wordt nooit

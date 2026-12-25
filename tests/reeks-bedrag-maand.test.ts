@@ -94,6 +94,22 @@ test('een factuur waarvan de artikelen niet het bedrag geven, vertrekt niet', as
   assert.equal(nieuweRegel({ prijs_excl: 5 }).prijs_excl, 5)
 })
 
+test('lukt een lezing niet, dan is er een fout en nooit een factuur met een ander bedrag, zonder klant of met een tweede nummer', async () => {
+  const { bereidFactuur } = await import('../lib/facturen/factuur-server')
+  const f = { id: FACTUUR, client_id: KLANT, contract_id: CONTRACT, status: 'te_versturen', invoice_date: '2026-12-31', description: 'Beheer', amount_excl: 1000, amount_incl: 1210, vat_pct: 21, payment_term_days: 30, bedrijf: 'nextgenmedia' }
+  const feb = { recurring_id: REEKS, month: '2027-02', status: 'te_versturen', amount_excl: 1400, vat_pct: 21 }
+  const vraag = (id: string, tabel?: string) => {
+    const b = bank({ facturen: [f], lijnen: [lijn('Beheer', 600, { invoice_id: FACTUUR }), lijn('Ads', 400, { invoice_id: FACTUUR, volgnr: 2 }), lijn('Reeks', 979, { recurring_id: REEKS })], maanden: [feb] })
+    if (tabel) b.fouten[tabel] = { message: 'geen verbinding vrij' }
+    return bereidFactuur(b as any, { id, veld: '2027-0099' }) as Promise<any>
+  }
+  for (const [id, bedrag, tabellen] of [[`inv:${FACTUUR}`, 1000, ['invoices', 'recurring_invoice_months']], [`rec:${REEKS}:2027-02`, 1400, ['recurring_invoices', 'recurring_invoice_months']]] as const) {
+    const goed = await vraag(id)
+    assert.deepEqual([goed.fouten, goed.doc.totalen.excl], [[], bedrag])
+    for (const tabel of [...tabellen, 'invoice_lines', 'clients', 'contracts', 'factuur_links', 'factuur_peppol']) await assert.rejects(() => vraag(id, tabel), /geen verbinding vrij/, `${id} ${tabel}`)
+  }
+})
+
 test('Facturen genereren: wat een maandreeks al klaarzet, staat er al', async () => {
   const { maandenVanReeksen, bestaandeFacturatie } = await import('../lib/facturatie/contract-plan-server')
   const r = { id: REEKS, client_id: KLANT, service_slug: null, start_month: '2027-01', end_month: '2027-03', description: 'Beheer', amount_excl: 500, vat_pct: 21, amount_incl: 605, active: true, revenue_id: null, invoice_day: 'prev_last' }
