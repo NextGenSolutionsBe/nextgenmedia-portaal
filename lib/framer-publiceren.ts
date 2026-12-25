@@ -80,7 +80,9 @@ export async function rondRijAf(admin: SupabaseClient, row: GepubliceerdeRij, sl
     if (idFout) throw new Error(idFout.message)
     // Het item staat nu in Framer: de volgende keer bijwerken, niet nog eens toevoegen.
     await admin.from('cms_items').update({ status: 'dirty' }).eq('id', row.id).eq('status', 'new')
-    const { data: nogDaar, error } = await admin.from('cms_items').select('id').eq('id', row.id)
+    const { data: nogDaar, error } = await admin.from('cms_items').select('id, framer_item_id').eq('id', row.id)
+    // Staat er een ander nummer op de rij, dan zette een andere publicatie het item net al op de website: dit is er een te veel.
+    if (nogDaar?.length && nogDaar[0].framer_item_id !== nieuwId) throw new Error('Dit item staat al op de website.')
     return !error && !nogDaar?.length
   }
   return false
