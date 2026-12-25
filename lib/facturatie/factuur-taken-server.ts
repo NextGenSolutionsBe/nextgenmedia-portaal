@@ -4,7 +4,8 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { laadMomenten } from './planner'
 import { vandaagBrussel } from './planner-model'
 import { appPersonen, kiesPersoon, maakAppTaak, notitieBijAppTaak, deadlineVan } from '@/lib/agenda/app-taken-server'
-import { BRON_PREFIX, venster, groepeer, beslis, taakTitel, taakBeschrijving, afdrukVan, leesRef, type Bestaand, type Groep } from './factuur-taken'
+import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
+import { BRON_PREFIX, SLOT, venster, groepeer, beslis, taakTitel, taakBeschrijving, afdrukVan, leesRef, type Bestaand, type Groep } from './factuur-taken'
 
 /**
  * Facturen → Agenda: per dag waarop iets te factureren staat één taak voor wie
@@ -20,14 +21,14 @@ const DOOR = 'De app'
 /** Hoogstens zoveel taken aanmaken of bijwerken per ronde (de rest volgt de volgende keer). */
 const MAX_PER_RONDE = 60
 
-type Rij = Bestaand & { bron_ref: string; titel: string; deadline_op: string | null }
+type Rij = Bestaand & { bron_ref: string; titel: string; beschrijving: string | null; deadline_op: string | null }
 
 export async function syncFactuurTaken(admin: Admin): Promise<{ gemaakt: number; bijgewerkt: number; afgevinkt: number; heropend: number }> {
   const telling = { gemaakt: 0, bijgewerkt: 0, afgevinkt: 0, heropend: 0 }
   const vandaag = vandaagBrussel()
 
   const { data: bestaandeRijen, error } = await admin.from('ag_items')
-    .select('id, bron_ref, status, afgerond_door, velden, titel, deadline_op')
+    .select('id, bron_ref, status, afgerond_door, velden, titel, beschrijving, deadline_op')
     .like('bron_ref', `${BRON_PREFIX}%`).is('verwijderd_op', null)
   if (error) throw new Error(error.message)
   const bestaand = new Map<string, Rij>()
@@ -41,6 +42,8 @@ export async function syncFactuurTaken(admin: Admin): Promise<{ gemaakt: number;
 
   const { van, tot } = venster(vandaag, oudsteOpen)
   const [{ momenten }, personen] = await Promise.all([laadMomenten(admin, van, tot, vandaag), appPersonen(admin)])
+  // Zonder personen hoort elke factuur bij niemand, en dan zou de app de taken van nu afvinken. De volgende ronde leest opnieuw.
+  if (!personen.length) return telling
   const perNaam = new Map<string, string | null>()
   const persoonVan = (naam: string | null) => {
     const k = (naam ?? '').trim()
@@ -61,11 +64,13 @@ export async function syncFactuurTaken(admin: Admin): Promise<{ gemaakt: number;
     const actie = beslis(g, b)
     if (actie.soort === 'niets') continue
     werk++
-    const velden = (extra: Record<string, unknown> | null) => ({ ...(extra ?? {}), facturen: { open: g?.open.map((m) => m.id) ?? [], afdruk: g ? afdrukVan(g) : '' } })
+    const vorige = b?.velden?.facturen?.tekst ?? ''
+    const tekst = g ? taakBeschrijving(g) : vorige
+    const velden = (extra: Record<string, unknown> | null) => ({ ...(extra ?? {}), facturen: { open: g?.open.map((m) => m.id) ?? [], afdruk: g ? afdrukVan(g) : '', tekst } })
 
     if (actie.soort === 'maak' && g) {
       const id = await maakAppTaak(admin, {
-        bron_ref: ref, titel: taakTitel(g), beschrijving: taakBeschrijving(g), deadline: g.datum,
+        bron_ref: ref, titel: taakTitel(g), beschrijving: tekst, deadline: g.datum,
         lijst: 'algemeen', toegewezen: g.persoonId ? [g.persoonId] : [], gemaakt_door: DOOR,
       })
       await admin.from('ag_items').update({ velden: velden(null) }).eq('id', id)
@@ -84,7 +89,7 @@ export async function syncFactuurTaken(admin: Admin): Promise<{ gemaakt: number;
     if (actie.soort === 'werk_bij' && g) {
       const patch: Record<string, unknown> = {
         titel: actie.sluit ? b.titel : taakTitel(g),
-        beschrijving: taakBeschrijving(g), beschrijving_json: null,
+        ...nieuweBeschrijving(tekst, b.beschrijving, SLOT, vorige),
         velden: velden(b.velden as Record<string, unknown> | null),
         in_app_gewijzigd_op: nu(), updated_at: nu(),
       }

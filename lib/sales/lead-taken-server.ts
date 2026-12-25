@@ -144,9 +144,11 @@ async function metStand(admin: Admin, tabel: Bron['tabel'], rijen: TaakRij[]): P
     const s = t.ag_item_id ? standen.get(t.ag_item_id) : null
     if (!s) return t
     const v = standVelden(s)
-    const anders = (Object.keys(v) as (keyof TaakRij)[]).some((k) => (v[k] ?? null) !== (t[k] ?? null))
+    // Staat ze in de agenda weer open, dan is ze hier ook niet meer af.
+    const heropend = !!t.afgerond_op && !s.klaar && !s.weg
+    const anders = heropend || (Object.keys(v) as (keyof TaakRij)[]).some((k) => (v[k] ?? null) !== (t[k] ?? null))
     if (!anders) return t
-    const extra = s.klaar && !t.afgerond_op ? { afgerond_op: nu() } : {}
+    const extra = heropend ? { afgerond_op: null } : s.klaar && !t.afgerond_op ? { afgerond_op: nu() } : {}
     const { data } = await admin.from(tabel).update({ ...v, ...extra, status_gelezen_op: nu(), updated_at: nu() }).eq('id', t.id).select('*').maybeSingle()
     return (data as TaakRij | null) ?? { ...t, ...v, ...extra }
   }))

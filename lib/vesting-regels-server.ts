@@ -2,6 +2,7 @@ import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { VENNOTEN, VENNOTEN_SLEUTEL, leesVennoten, vennootVan, type Vennoot } from '@/lib/vesting-akkoord'
 import { leesHandtekening } from '@/lib/contracten/tegenhandtekening'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import {
   controleerVestingRegels, tekenStandVoor, vestingRegelsTekst,
   type AlgemeneRegelsVersie, type RegelHandtekening, type RegelsData,
@@ -34,18 +35,20 @@ async function vennoten(admin: Admin) {
   return leesVennoten((data as { value?: unknown } | null)?.value)
 }
 
-/** De geldende versie (of geen), wie ze tekende, de namen en wie jij bent. */
-export async function laadVestingRegels(admin: Admin, userId: string | null): Promise<RegelsData> {
+/** De geldende versie (of geen), wie ze tekende, de namen en wie jij bent. `streng`: een fout als dat niet gelezen kon worden. */
+export async function laadVestingRegels(admin: Admin, userId: string | null, { streng = false }: { streng?: boolean } = {}): Promise<RegelsData> {
   const inst = await vennoten(admin)
   const namen = Object.fromEntries(VENNOTEN.map((k) => [k, inst[k].naam])) as Record<Vennoot, string>
   const ik = vennootVan(userId, inst)
   const { data, error } = await admin.from('vesting_regels').select('*').order('versie', { ascending: false }).limit(1).maybeSingle()
+  if (streng) stopBijLeesfout({ error })
   if (error) { if (MIST.test(error.message)) return { versie: null, handtekeningen: [], namen, ik }; throw new Error(error.message) }
   const versie = data ? naarVersie(data as Record<string, unknown>) : null
   let handtekeningen: RegelHandtekening[] = []
   if (versie) {
-    const { data: h } = await admin.from('vesting_regels_handtekeningen').select('vennoot, naam, getekend_op, inhoud_tekst, handtekening').eq('regels_id', versie.id)
-    handtekeningen = (h ?? []) as RegelHandtekening[]
+    const h = await admin.from('vesting_regels_handtekeningen').select('vennoot, naam, getekend_op, inhoud_tekst, handtekening').eq('regels_id', versie.id)
+    if (streng) stopBijLeesfout(h)
+    handtekeningen = (h.data ?? []) as RegelHandtekening[]
   }
   return { versie, handtekeningen, namen, ik }
 }
