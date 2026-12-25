@@ -66,13 +66,22 @@ export async function POST(req: NextRequest) {
             values: (row.field_data && typeof row.field_data === 'object') ? (row.field_data as PushItem['values']) : {},
           }))
           const { newIds, nietLeeg } = await pushItems(projectUrl, apiKey, col.framer_collection_id, fields, items)
+          const intussenWeg: string[] = []
           for (const { row, slug } of withSlug) {
             // Een veld dat niet leeg wilde, is niet live: de rij blijft openstaan.
             const velden = row.framer_item_id ? nietLeeg[row.framer_item_id] : undefined
             if (velden) errors.push({ collection: col.framer_collection_id, error: `${velden.map((v) => `"${v}"`).join(', ')} van "${slug}" kan op je website niet leeg zijn. Kies een andere waarde.` })
-            else await rondRijAf(admin, row, slug, newIds[slug])
+            else if (await rondRijAf(admin, row, slug, newIds[slug])) intussenWeg.push(newIds[slug])
           }
-          summary.pushed += toPush.length
+          summary.pushed += toPush.length - intussenWeg.length
+          // Verwijderde de klant een nieuw item tijdens het publiceren, dan mag het niet live komen.
+          if (intussenWeg.length) {
+            // Hoort dat id toch bij een andere rij (zelfde slug), dan blijven we eraf.
+            const { data: gebruikt, error } = await admin.from('cms_items').select('framer_item_id').eq('collection_id', col.id).in('framer_item_id', intussenWeg)
+            if (error) throw new Error(error.message)
+            const weg = intussenWeg.filter((id) => !gebruikt?.some((r) => r.framer_item_id === id))
+            if (weg.length) await removeItems(projectUrl, apiKey, col.framer_collection_id, weg)
+          }
         }
         summary.collections++
       } catch (e) {

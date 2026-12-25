@@ -8,7 +8,8 @@ import { alleRijen } from '@/lib/alle-rijen'
 // niet als ON CONFLICT-doel matchen → de upsert zou stil falen. Daarom manueel
 // "update-of-insert" op framer_item_id.
 //
-// - Enkel 'synced'-rijen worden overschreven; lokale new/dirty/deleted blijven staan.
+// - Enkel 'synced'-rijen worden overschreven; lokale new/dirty/deleted blijven staan,
+//   ook als de klant pas tijdens het verversen iets bewaart (vandaar de status in elke schrijfvraag).
 // - Synced-rijen waarvan het item niet meer in Framer bestaat, worden verwijderd.
 // Geeft het aantal verwerkte live-items terug.
 export async function mirrorSyncedItems(
@@ -27,7 +28,7 @@ export async function mirrorSyncedItems(
 
   // Synced-rijen die niet meer in Framer bestaan → opruimen.
   const gone = rows.filter((r) => r.status === 'synced' && r.framer_item_id && !liveIds.has(r.framer_item_id))
-  if (gone.length) await admin.from('cms_items').delete().in('id', gone.map((r) => r.id))
+  if (gone.length) await admin.from('cms_items').delete().in('id', gone.map((r) => r.id)).eq('status', 'synced')
 
   for (let i = 0; i < items.length; i++) {
     const it = items[i]
@@ -38,6 +39,7 @@ export async function mirrorSyncedItems(
         await admin.from('cms_items')
           .update({ slug: it.slug, field_data: it.values, position: i })
           .eq('id', existing.id)
+          .eq('status', 'synced')
       }
     } else {
       await admin.from('cms_items').insert({

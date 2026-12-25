@@ -4,7 +4,7 @@ import path from 'path'
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
 import { monoLabel, ngmFonts, ngmLogo, NGM_PDF } from '@/lib/pdf-merk'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { KLANT_ZIET_SHOOT } from '@/lib/shoots/klant'
+import { KLANT_ZIET_SHOOT, klantZietShoot } from '@/lib/shoots/klant'
 import {
   splitsInRegels, veilig, datumLang, datumKort, heeftInhoud,
   type ShootDocumentItem, type ShootDocumentShoot,
@@ -258,8 +258,8 @@ const plusDagen = (iso: string, dagen: number) => {
  * Laadt klant, shoot en content-items voor het shootdocument.
  *  - `shootId` opgegeven: die shoot (moet van deze klant zijn), anders de
  *    eerstvolgende shoot vanaf vandaag.
- *    Een geannuleerde shoot telt daarbij niet, en voor de klant ook geen concept
- *    dat hij nog niet kreeg.
+ *    Een geannuleerde shoot telt daarbij niet.
+ *  - `voorKlant`: een concept dat hij nog niet kreeg, krijgt de klant nooit.
  *  - Met shootdatum: items vanaf die datum tot de volgende shoot (of +60 dagen).
  *  - Zonder shoot(datum): alle nog niet gepubliceerde items.
  * De aanroeper bepaalt `clientId` (admin: URL na requireStaff; portaal: altijd
@@ -273,9 +273,9 @@ export async function laadShootDocumentData(admin: Admin, clientId: string, shoo
   const gaatDoor = (q: any) => { const open = q.neq('status', 'geannuleerd'); return voorKlant ? open.or(KLANT_ZIET_SHOOT) : open }
   let shootRij: ShootRij | null = null
   if (shootId) {
-    const { data } = await admin.from('shoot_briefings').select('id, shoot_date, start_time, end_time, location, briefing')
+    const { data } = await admin.from('shoot_briefings').select('id, shoot_date, start_time, end_time, location, briefing, status, laatst_verstuurd_op')
       .eq('id', shootId).eq('client_id', clientId).maybeSingle()
-    if (!data) return { leeg: true, reden: 'geen_shoot' }
+    if (!data || (voorKlant && !klantZietShoot(data))) return { leeg: true, reden: 'geen_shoot' }
     shootRij = data as ShootRij
   } else {
     const { data } = await gaatDoor(admin.from('shoot_briefings').select('id, shoot_date, start_time, end_time, location, briefing')

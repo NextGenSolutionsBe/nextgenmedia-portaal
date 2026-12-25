@@ -507,7 +507,9 @@ export async function updateSession(request: NextRequest) {
   if (!user) {
     const url = request.nextUrl.clone()
     url.pathname = '/login'
-    url.searchParams.set('redirect', path)
+    // Met de vraag achter het adres erbij: een link uit een mail (?tab=…&rapport=…) opent zo na het inloggen nog juist.
+    url.search = ''
+    url.searchParams.set('redirect', path + request.nextUrl.search)
     return NextResponse.redirect(url)
   }
 
@@ -672,7 +674,7 @@ export async function updateSession(request: NextRequest) {
       const url = request.nextUrl.clone()
       url.pathname = '/login/verify'
       url.search = ''
-      url.searchParams.set('redirect', path)
+      url.searchParams.set('redirect', path + request.nextUrl.search)
       return copyAuthCookies(supabaseResponse, NextResponse.redirect(url))
     }
     tweedeStapVoor = user.id

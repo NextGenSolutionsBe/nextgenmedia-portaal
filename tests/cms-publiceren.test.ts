@@ -113,6 +113,34 @@ test('een nieuw item aangepast tijdens het publiceren wordt geen tweede item', a
   assert.deepEqual([met[0].status, met[0].framer_item_id, met[0].slug], ['dirty', 'f1', 'mijn-item'])
 })
 
+test('leegmaken gaat één keer door: een latere titelwijziging wist geen nieuwe foto', async () => {
+  const db = [rij({ status: 'dirty', framer_item_id: 'f1', slug: 'a', field_data: { titel: 'A', foto: null, dag: { type: 'date', value: '2026-12-25' } } })]
+  assert.equal(await rondRijAf(nepAdmin(db), { ...db[0] }, 'a', undefined), false)
+  assert.equal(db[0].status, 'synced')
+  assert.deepEqual(db[0].field_data, { titel: 'A', foto: '', dag: { type: 'date', value: '2026-12-25' } })
+  const daarna = metLeeggemaakt(VELDEN, db[0].field_data, { ...db[0].field_data, titel: 'B' })
+  assert.equal('foto' in buildFieldDataInput(VELDEN, daarna as PushItem['values'], { metLeegmaken: true }), false)
+})
+
+test('een nieuw item verwijderd tijdens het publiceren: dat horen we, zodat het ook uit Framer gaat', async () => {
+  assert.equal(await rondRijAf(nepAdmin([]), rij(), 'item-1', 'f1'), true)
+  assert.equal(await rondRijAf(nepAdmin([rij({ updated_at: 'later' })]), rij(), 'item-1', 'f1'), false)
+  assert.equal(await rondRijAf(nepAdmin([rij()]), rij(), 'item-1', 'f1'), false)
+})
+
+test('bewaard tijdens het verversen: de wijziging van de klant blijft staan', async () => {
+  const db = [rij({ id: 'a', framer_item_id: 'f1', status: 'synced' }), rij({ id: 'b', framer_item_id: 'weg', status: 'synced' })]
+  const admin = nepAdmin(db)
+  let vraag = 0
+  // De klant bewaart net nadat de standen gelezen zijn (de eerste vraag).
+  const metBewaren = { from: (t: string) => {
+    if (++vraag === 2) for (const r of db) Object.assign(r, { status: 'dirty', field_data: { titel: 'klant' } })
+    return admin.from(t)
+  } } as any
+  await mirrorSyncedItems(metBewaren, 'c', [{ framerItemId: 'f1', slug: 's', fieldData: {}, values: { titel: 'framer' } }])
+  assert.deepEqual(db.map((r) => [r.id, r.status, r.field_data.titel]), [['a', 'dirty', 'klant'], ['b', 'dirty', 'klant']])
+})
+
 test('meer dan 1000 items: ook de laatste worden ververst', async () => {
   const db = Array.from({ length: 1500 }, (_, i) => rij({ id: `r${i}`, framer_item_id: `f${i}`, status: 'synced', field_data: { titel: 'oud' } }))
   await mirrorSyncedItems(nepAdmin(db), 'c', db.map((r) => ({ framerItemId: r.framer_item_id, slug: 's', fieldData: {}, values: { titel: 'nieuw' } })))

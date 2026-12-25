@@ -58,3 +58,12 @@ test('het team ziet ook een concept, en een gekozen shoot blijft altijd te opene
   assert.ok(!g.leeg)
   assert.equal(g.shootId, 'weg2')
 })
+
+test('een concept dat de klant nog niet kreeg, opent hij ook niet met het id', async () => {
+  assert.deepEqual(await laadShootDocumentData(admin, 'k', 'concept', true), { leeg: true, reden: 'geen_shoot' })
+  for (const [id, voorKlant] of [['concept', false], ['goed', true], ['weg2', true]] as const) {
+    const d = await laadShootDocumentData(admin, 'k', id, voorKlant)
+    assert.ok(!d.leeg, id)
+    assert.equal(d.shootId, id)
+  }
+})

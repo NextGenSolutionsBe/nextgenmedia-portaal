@@ -46,26 +46,37 @@ export async function schrijfUpdates(col: any, fields: FramerField[], updates: P
   return nietLeeg
 }
 
-export type GepubliceerdeRij = { id: string; framer_item_id: string | null; slug: string | null; updated_at: string }
+export type GepubliceerdeRij = { id: string; framer_item_id: string | null; slug: string | null; field_data?: unknown; updated_at: string }
 
 /**
  * Een doorgeschreven rij afronden. Ze wordt enkel 'synced' als er sinds het lezen niets
  * aan veranderde: bewaart of verwijdert de klant ze terwijl het publiceren loopt, dan
  * blijft die wijziging openstaan voor de volgende keer.
  *
+ * Een leeggemaakt veld (null) ging nu leeg door en wordt gewoon leeg (''): anders wist een
+ * latere titelwijziging ook een foto die intussen rechtstreeks in Framer gezet werd.
+ *
  * `updated_at` gaat terug zoals de databank het gaf; via Date vallen de microseconden weg.
+ *
+ * Geeft `true` als de klant een nieuw item intussen verwijderde: de rij is er niet meer,
+ * maar het item staat wel al in Framer.
  */
-export async function rondRijAf(admin: SupabaseClient, row: GepubliceerdeRij, slug: string, nieuwId: string | undefined): Promise<void> {
+export async function rondRijAf(admin: SupabaseClient, row: GepubliceerdeRij, slug: string, nieuwId: string | undefined): Promise<boolean> {
   const patch: Record<string, unknown> = { status: 'synced' }
   if (!row.framer_item_id && nieuwId) patch.framer_item_id = nieuwId
   if (!row.slug) patch.slug = slug
+  const waarden = Object.entries((row.field_data ?? {}) as Record<string, unknown>)
+  if (waarden.some(([, w]) => w === null)) patch.field_data = Object.fromEntries(waarden.map(([k, w]) => [k, w ?? '']))
   const { data } = await admin.from('cms_items').update(patch).eq('id', row.id).eq('updated_at', row.updated_at).select('id')
-  if (data?.length) return
+  if (data?.length) return false
 
   if (!row.slug) await admin.from('cms_items').update({ slug }).eq('id', row.id).or('slug.is.null,slug.eq.""')
   if (!row.framer_item_id && nieuwId) {
     await admin.from('cms_items').update({ framer_item_id: nieuwId }).eq('id', row.id).is('framer_item_id', null)
     // Het item staat nu in Framer: de volgende keer bijwerken, niet nog eens toevoegen.
     await admin.from('cms_items').update({ status: 'dirty' }).eq('id', row.id).eq('status', 'new')
+    const { data: nogDaar, error } = await admin.from('cms_items').select('id').eq('id', row.id)
+    return !error && !nogDaar?.length
   }
+  return false
 }
