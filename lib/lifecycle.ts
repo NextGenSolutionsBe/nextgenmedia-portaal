@@ -1,6 +1,8 @@
 // Klant-lifecycle berekeningen (afgeleid uit het social-mediacontract).
 // Batch = startmaand. Strategie-review elke 3 maanden vanaf de start.
 
+import { dagBrussel, vandaagAlsDatum } from '@/lib/personeel/tijd'
+
 export const MONTHS_NL = [
   'Januari', 'Februari', 'Maart', 'April', 'Mei', 'Juni',
   'Juli', 'Augustus', 'September', 'Oktober', 'November', 'December',
@@ -46,7 +48,7 @@ export function nextReviewDate(startISO: string | null, from = new Date()): stri
 
 export function daysUntil(iso: string | null): number | null {
   if (!iso) return null
-  return Math.round((d(iso).getTime() - Date.now()) / 86400000)
+  return Math.round((d(iso).getTime() - d(dagBrussel(new Date())).getTime()) / 86400000)
 }
 
 export type ClientLifecycle = {
@@ -65,7 +67,7 @@ export type ClientLifecycle = {
 
 export function buildLifecycle(input: {
   clientId: string; companyName: string; startDate: string | null; contractMonths: number | null; endDate: string | null; hasPlanning: boolean
-}, now = new Date()): ClientLifecycle {
+}, now = vandaagAlsDatum()): ClientLifecycle {
   const endDate = resolveEndDate(input.startDate, input.contractMonths, input.endDate)
   return {
     clientId: input.clientId, companyName: input.companyName,

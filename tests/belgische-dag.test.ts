@@ -15,6 +15,9 @@ const { dagBrussel } = require('../lib/personeel/tijd') as typeof import('../lib
 const { opvolgRedenen } = require('../lib/contracten/looptijd') as typeof import('../lib/contracten/looptijd')
 const { maintenanceStatus } = require('../lib/maintenance') as typeof import('../lib/maintenance')
 const { readPeriodParams } = require('../lib/finance-data') as typeof import('../lib/finance-data')
+const { thisMonthYM } = require('../lib/invoices') as typeof import('../lib/invoices')
+const { nextReportingDate } = require('../lib/lifecycle-data') as typeof import('../lib/lifecycle-data')
+const { buildLifecycle, daysUntil } = require('../lib/lifecycle') as typeof import('../lib/lifecycle')
 
 /** De klok op één moment, zoals de server hem ziet. */
 const op = <T,>(moment: string, doe: () => T): T => {
@@ -43,7 +46,16 @@ test('een halfuur na middernacht op 1 januari is het 2027, ook op de server', ()
     assert.ok(opvolgRedenen({ status: 'verstuurd', expires_at: '2026-12-31', client_id: 'k', created_at: '2026-12-30T10:00:00Z' } as any).includes('Tekenlink verlopen'))
     // Onderhoud dat op 31 december afliep, loopt niet "vandaag af".
     assert.equal(maintenanceStatus({ id: 'k', company_name: 'K', maintenance_included: true, maintenance_start_date: '2025-12-31', maintenance_months: 12 }).daysLeft, -1)
+    // De omzet van deze maand en de volgende rapportering op de klantfiche.
+    assert.equal(thisMonthYM(), '2027-01')
+    assert.equal(nextReportingDate(), '2027-01-29')
+    const lc = buildLifecycle({ clientId: 'k', companyName: 'K', startDate: '2026-10-01', contractMonths: 3, endDate: null, hasPlanning: true })
+    assert.deepEqual([lc.reviewThisMonth, lc.nextReview, lc.endDate, lc.daysUntilEnd], [true, '2027-01-01', '2027-01-01', 0])
   })
+})
+
+test('dagen tot een einddatum: hele dagen, ook in de namiddag', () => {
+  for (const uur of ['08:00', '14:30', '22:30']) op(`2026-12-14T${uur}:00Z`, () => assert.deepEqual(['2026-12-13', '2026-12-14', '2026-12-15', '2027-01-14'].map(daysUntil), [-1, 0, 1, 31], uur))
 })
 
 test('blogkalender in een Belgische browser: een blog staat op zijn eigen dag', async () => {

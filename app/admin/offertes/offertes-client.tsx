@@ -18,6 +18,7 @@ import { leesInhoud } from '@/lib/offerte-fiche'
 import { haalJson, uitGeheugen } from '@/lib/snel-laden'
 import { LaadFout } from '@/components/ui/laad-fout'
 import { haalKlanten } from '@/lib/klanten-lijst'
+import { useNieuwste } from '@/lib/laatste-vraag'
 
 type Rij = Offerte & { link: string }
 type Filter = 'alles' | 'opvolgen' | 'open' | 'geaccepteerd' | 'concept' | 'gesloten'
@@ -62,7 +63,7 @@ function OffertesLijst({ focus, alleBedrijven }: { focus: string | null; alleBed
 
   const beurt = useRef(0)
   const geladen = useRef<string | null>(null)
-  const laad = useCallback(async () => {
+  const laadKeuze = useCallback(async () => {
     const nr = ++beurt.current
     // Snel laden: meteen wat dit tabblad de vorige keer zag, daarna vers.
     const url = alleBedrijven ? '/api/admin/offertes?bedrijf=alle' : '/api/admin/offertes'
@@ -80,7 +81,8 @@ function OffertesLijst({ focus, alleBedrijven }: { focus: string | null; alleBed
       if (geladen.current !== url) setRijen(null)
     }
   }, [alleBedrijven])
-  useEffect(() => { void laad() }, [laad])
+  const laad = useNieuwste(laadKeuze)
+  useEffect(() => { void laadKeuze() }, [laadKeuze])
   useEffect(() => {
     if (focus && rijen?.length) document.getElementById(`offerte-${focus}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   }, [focus, rijen])

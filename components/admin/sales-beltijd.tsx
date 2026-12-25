@@ -6,7 +6,7 @@ import { Check, Clock, Loader2, Pencil, Play, Plus, Square, Trash2, X } from 'lu
 import {
   beltijdSeconden, brusselNaarUtc, sessieSeconden, toonTimer, toonUren, type BeltijdSessie,
 } from '@/lib/sales/beltijd'
-import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 
 /**
  * Beltijd loggen — de compacte start/stop-knop (pipeline) en de volledige kaart
@@ -33,7 +33,7 @@ function useBeltijd(medewerkerId?: string) {
   const [data, setData] = useState<Antwoord | null>(null)
   const [bezig, setBezig] = useState(false)
   const vraag = useLaatsteVraag()
-  const laad = useCallback(async () => {
+  const laadKeuze = useCallback(async () => {
     const geldt = vraag()
     try {
       const q = medewerkerId ? `?medewerker=${encodeURIComponent(medewerkerId)}` : ''
@@ -43,7 +43,8 @@ function useBeltijd(medewerkerId?: string) {
       if (geldt()) setData(j as Antwoord)
     } catch { if (geldt()) setData(null) }
   }, [medewerkerId, vraag])
-  useEffect(() => { laad() }, [laad])
+  const laad = useNieuwste(laadKeuze)
+  useEffect(() => { laadKeuze() }, [laadKeuze])
 
   const actie = useCallback(async (body: Record<string, unknown>, ok?: string): Promise<boolean> => {
     setBezig(true)

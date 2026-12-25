@@ -8,6 +8,7 @@ import { GoedkeuringAanvragen } from '@/components/admin/goedkeuring-aanvragen'
 import { naControleJson } from '@/components/admin/ter-controle'
 import { dagenTot, maandLabel, maandenTekst, vandaagBrussel, type Tellingen } from '@/lib/content/deadline-model'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { useNieuwste } from '@/lib/laatste-vraag'
 
 type Rij = {
   id: string; client_id: string; maanden: string[]; deadline: string; status: 'open' | 'afgerond'; notitie: string | null
@@ -57,7 +58,7 @@ export function GoedkeuringDeadlines({ clientId, onKiesKlant, vernieuw = 0, clie
   // Anders keur je hier de deadlines van een andere klant goed, of haal je ze weg.
   const lijstVan = tab === 'klant' && clientId ? clientId : ''
   const beurt = useRef(0)
-  const laad = useCallback(async () => {
+  const laadKeuze = useCallback(async () => {
     const nr = ++beurt.current
     try {
       const r = await fetch(`/api/admin/social-content/deadlines${lijstVan ? `?client_id=${lijstVan}` : ''}`, { cache: 'no-store' })
@@ -66,8 +67,9 @@ export function GoedkeuringDeadlines({ clientId, onKiesKlant, vernieuw = 0, clie
       setRijen(j.deadlines ?? []); setMislukt(false)
     } catch (e) { if (nr !== beurt.current) return; toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
   }, [lijstVan])
+  const laad = useNieuwste(laadKeuze)
   useEffect(() => { setRijen(null); setMislukt(false) }, [lijstVan])
-  useEffect(() => { laad() }, [laad, vernieuw])
+  useEffect(() => { laadKeuze() }, [laadKeuze, vernieuw])
   useEffect(() => { if (!clientId && tab === 'klant') setTab('alle') }, [clientId, tab])
 
   // Overzicht: open deadlines eerst (vroegste bovenaan), daarna de recent verwerkte.

@@ -13,6 +13,7 @@ import { TakenBord } from '@/components/werkopdrachten/taken-bord'
 import { Bestanden } from '@/components/werkopdrachten/bestanden'
 import { Fases, Uren, Tijdlijn } from '@/components/werkopdrachten/onderdelen'
 import { Briefing } from '@/components/werkopdrachten/briefing'
+import { brusselNaarIso } from '@/lib/personeel/tijd'
 
 const API = maakApi('/api/admin/werkopdrachten')
 
@@ -32,6 +33,8 @@ type Detail = {
 }
 
 const dagVan = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Europe/Brussels' }) : '')
+/** De databank schrijft een tijdstip anders op (+00:00) dan de browser (.000Z). */
+const zelfdeMoment = (a: string | null, b: string | null) => (a ? Date.parse(a) : null) === (b ? Date.parse(b) : null)
 const uurVan = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Europe/Brussels' }) : '17:00')
 
 /** Eén werkopdracht voor het team: alles op één scherm. */
@@ -155,8 +158,8 @@ export function Detail({ id, magAanpassen }: { id: string; magAanpassen: boolean
             <div className="grid grid-cols-2 gap-2">
               <label className="text-xs text-gray-600">Start<input type="date" className="input-base mt-1 !py-1.5 text-sm" defaultValue={wo.start_op ?? ''} disabled={!mag} onBlur={(e) => { if ((e.target.value || null) !== wo.start_op) void wijzig({ start_op: e.target.value || null }) }} /></label>
               <label className="text-xs text-gray-600">Geschatte uren<input inputMode="decimal" className="input-base mt-1 !py-1.5 text-sm" defaultValue={wo.geschatte_uren ?? ''} disabled={!mag} onBlur={(e) => { const v = e.target.value.trim(); if (v !== String(wo.geschatte_uren ?? '')) void wijzig({ geschatte_uren: v || null }) }} /></label>
-              <label className="text-xs text-gray-600">Deadline<input type="date" className="input-base mt-1 !py-1.5 text-sm" defaultValue={dagVan(wo.deadline_op)} disabled={!mag} onBlur={(e) => { const dag = e.target.value; const nieuw = dag ? new Date(`${dag}T${uurVan(wo.deadline_op)}:00`).toISOString() : null; if (nieuw !== wo.deadline_op) void wijzig({ deadline_op: nieuw }) }} /></label>
-              <label className="text-xs text-gray-600">Om<input type="time" className="input-base mt-1 !py-1.5 text-sm" defaultValue={uurVan(wo.deadline_op)} disabled={!mag || !wo.deadline_op} onBlur={(e) => { if (!wo.deadline_op) return; const nieuw = new Date(`${dagVan(wo.deadline_op)}T${e.target.value || '17:00'}:00`).toISOString(); if (nieuw !== wo.deadline_op) void wijzig({ deadline_op: nieuw }) }} /></label>
+              <label className="text-xs text-gray-600">Deadline<input type="date" className="input-base mt-1 !py-1.5 text-sm" defaultValue={dagVan(wo.deadline_op)} disabled={!mag} onBlur={(e) => { const dag = e.target.value; const nieuw = dag ? brusselNaarIso(dag, uurVan(wo.deadline_op)) : null; if (!zelfdeMoment(nieuw, wo.deadline_op)) void wijzig({ deadline_op: nieuw }) }} /></label>
+              <label className="text-xs text-gray-600">Om<input type="time" className="input-base mt-1 !py-1.5 text-sm" defaultValue={uurVan(wo.deadline_op)} disabled={!mag || !wo.deadline_op} onBlur={(e) => { if (!wo.deadline_op) return; const nieuw = brusselNaarIso(dagVan(wo.deadline_op), e.target.value || '17:00'); if (!zelfdeMoment(nieuw, wo.deadline_op)) void wijzig({ deadline_op: nieuw }) }} /></label>
             </div>
             <div className="flex gap-1.5 flex-wrap">
               {(['laag', 'normaal', 'hoog', 'dringend'] as const).map((p) => <button key={p} type="button" disabled={!mag} onClick={() => void wijzig({ prioriteit: p })} className={`rounded-full px-2.5 py-0.5 text-xs border capitalize ${wo.prioriteit === p ? 'bg-black text-white border-black' : 'border-gray-200 text-gray-600'}`}>{p}</button>)}

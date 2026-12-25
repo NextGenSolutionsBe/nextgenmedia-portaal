@@ -6,6 +6,7 @@ import { Loader2, Plus, Check, Pencil, Archive, RotateCcw, History, ChevronDown,
 import { zoekVeld } from '@/lib/zoekveld'
 import { leesStand, LEES_LABEL, sorteerInstructies, vraagtLezen, type Werkinstructie, type LeesStand } from '@/lib/team/werkinstructies'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { useNieuwste } from '@/lib/laatste-vraag'
 
 type Data = {
   instructies: Werkinstructie[]
@@ -35,13 +36,14 @@ export function WerkinstructiesClient() {
   const [bewerk, setBewerk] = useState<Werkinstructie | 'nieuw' | null>(null)
   const [bezig, setBezig] = useState<string | null>(null)
 
-  const laad = useCallback(() => {
+  const laadKeuze = useCallback(() => {
     const nr = ++beurt.current
     fetch(`/api/admin/werkinstructies${archief ? '?archief=1' : ''}`, { cache: 'no-store' })
       .then(async (r) => { const j = await r.json(); if (nr !== beurt.current) return; if (!r.ok) throw new Error(j.error); setD(j); setGeladen(archief); setMislukt(false) })
       .catch((e) => { if (nr !== beurt.current) return; toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) })
   }, [archief])
-  useEffect(() => { laad() }, [laad])
+  const laad = useNieuwste(laadKeuze)
+  useEffect(() => { laadKeuze() }, [laadKeuze])
 
   const post = async (body: Record<string, unknown>, sleutel: string, ok?: string) => {
     setBezig(sleutel)

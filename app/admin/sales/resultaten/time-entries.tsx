@@ -5,8 +5,8 @@ import { toast } from 'sonner'
 import { Loader2, Trash2, Clock, Plus, X, Pencil, Check } from 'lucide-react'
 import { secondsOf, hoursText, euro, earnedCents } from '@/lib/sales/earnings'
 import { uitFormulier, valideerPeriode } from '@/lib/sales/tijd-invoer'
-import { useLaatsteVraag } from '@/lib/laatste-vraag'
-import { dagBrussel } from '@/lib/personeel/tijd'
+import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
+import { dagBrussel, uurBrussel } from '@/lib/personeel/tijd'
 
 type Entry = {
   id: string
@@ -22,10 +22,6 @@ const time = (iso: string) =>
   new Date(iso).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })
 const day = (iso: string) =>
   new Date(iso).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
-const pad = (n: number) => String(n).padStart(2, '0')
-/** Lokale datum (JJJJ-MM-DD) en klokuur (UU:MM) — dezelfde tijdzone als uitFormulier. */
-const lokaleDatum = (iso: string) => { const d = new Date(iso); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` }
-const lokaalUur = (iso: string) => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}` }
 
 type Bewerk = { id: string; datum: string; van: string; tot: string; notitie: string }
 
@@ -56,7 +52,7 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
   const [bewerk, setBewerk] = useState<Bewerk | null>(null)
 
   const vraag = useLaatsteVraag()
-  const load = useCallback(async () => {
+  const loadKeuze = useCallback(async () => {
     const geldt = vraag()
     setLoading(true)
     try {
@@ -68,7 +64,8 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
     } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
     finally { if (geldt()) setLoading(false) }
   }, [month, setterId, vraag])
-  useEffect(() => { load() }, [load])
+  const load = useNieuwste(loadKeuze)
+  useEffect(() => { loadKeuze() }, [loadKeuze])
 
   const remove = async (e: Entry) => {
     const secs = secondsOf(e)
@@ -227,7 +224,7 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <label className="text-[11px] text-gray-500">Datum
                       <input type="date" className="input-base mt-0.5 text-sm" value={bewerk.datum}
-                        max={lokaleDatum(new Date().toISOString())} onChange={(x) => setBewerk({ ...bewerk, datum: x.target.value })} />
+                        max={dagBrussel(new Date().toISOString())} onChange={(x) => setBewerk({ ...bewerk, datum: x.target.value })} />
                     </label>
                     <label className="text-[11px] text-gray-500">Van
                       <input type="time" className="input-base mt-0.5 text-sm" value={bewerk.van} onChange={(x) => setBewerk({ ...bewerk, van: x.target.value })} />
@@ -268,7 +265,7 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
                   </div>
                 </div>
                 {!running && (
-                  <button onClick={() => setBewerk({ id: e.id, datum: lokaleDatum(e.started_at), van: lokaalUur(e.started_at), tot: lokaalUur(e.ended_at!), notitie: e.note ?? '' })}
+                  <button onClick={() => setBewerk({ id: e.id, datum: dagBrussel(e.started_at), van: uurBrussel(e.started_at), tot: uurBrussel(e.ended_at!), notitie: e.note ?? '' })}
                     disabled={busy === e.id} title="Deze periode aanpassen"
                     className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-gray-100 text-gray-400 hover:text-black disabled:opacity-50">
                     <Pencil className="h-3.5 w-3.5" />

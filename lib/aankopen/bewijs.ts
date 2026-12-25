@@ -228,7 +228,7 @@ export async function bevestigAankoop(admin: Admin, purchaseId: string, actorEma
   const certificateId = randomUUID()
   const bytes = await maakBewijsPdf(p, (goedkeuringen ?? []) as Goedkeuring[], certificateNo, certificateId)
   const sha = createHash('sha256').update(bytes).digest('hex')
-  const dag = p.confirmed_at!.slice(0, 10)
+  const dag = dagBrussel(p.confirmed_at!)
   const fileName = `Aankoopbevestiging_${p.reference}_${dag}${p.version > 1 ? `_v${p.version}` : ''}.pdf`
   const storagePath = `purchases/bewijs/${purchaseId}/${certificateNo}.pdf`
   const { error: upErr } = await admin.storage.from(BUCKET).upload(storagePath, Buffer.from(bytes), { contentType: 'application/pdf', upsert: false })

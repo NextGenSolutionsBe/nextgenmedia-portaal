@@ -20,6 +20,7 @@ import type { OpleveringVolledig } from '@/lib/opleveringen-server'
 import { BrandingKoppelen, BrandingTraject, ExtraRondeKnop } from '@/components/admin/branding-traject'
 import { naControle } from '@/components/admin/ter-controle'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { useNieuwste } from '@/lib/laatste-vraag'
 
 type Klant = { id: string; company_name: string; contact_name?: string | null; email?: string | null }
 type Opdracht = { id: string; titel: string; client_id: string | null; status: string }
@@ -64,7 +65,7 @@ export function OpleveringenAdmin({ magToevoegen, magAanpassen, magVerwijderen, 
   const [mislukt, setMislukt] = useState(false)
 
   const beurt = useRef(0)
-  const laad = useCallback(async () => {
+  const laadKeuze = useCallback(async () => {
     const nr = ++beurt.current
     try {
       const j = await api<{ opleveringen: OpleveringVolledig[]; klanten: Klant[]; opdrachten: Opdracht[]; hint?: string }>(`/api/admin/opleveringen${archief ? '?archief=1' : ''}`)
@@ -72,7 +73,8 @@ export function OpleveringenAdmin({ magToevoegen, magAanpassen, magVerwijderen, 
       setLijst(j.opleveringen); setKlanten(j.klanten); setOpdrachten(j.opdrachten); setHint(j.hint ?? null); setMislukt(false)
     } catch (e) { if (nr !== beurt.current) return; toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
   }, [archief])
-  useEffect(() => { void laad() }, [laad])
+  const laad = useNieuwste(laadKeuze)
+  useEffect(() => { void laadKeuze() }, [laadKeuze])
   useEffect(() => {
     try { const id = new URLSearchParams(window.location.search).get('oplevering'); if (id) setOpen(id) } catch { /* niets */ }
   }, [])

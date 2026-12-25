@@ -13,7 +13,7 @@ import { TimeEntries } from './time-entries'
 import { ExportKnop } from '@/components/admin/export-knop'
 import { resultatenWerkmap } from '@/lib/excel/rapporten/resultaten'
 import { vandaagAlsDatum } from '@/lib/personeel/tijd'
-import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 import { LaadFout } from '@/components/ui/laad-fout'
 
 type Stat = {
@@ -61,7 +61,7 @@ export function ResultsClient() {
   const [mislukt, setMislukt] = useState(false)
 
   const vraag = useLaatsteVraag()
-  const load = useCallback(async () => {
+  const loadKeuze = useCallback(async () => {
     const geldt = vraag()
     setLoading(true); setMislukt(false)
     let cijfers = false
@@ -88,7 +88,8 @@ export function ResultsClient() {
     }
     finally { if (geldt()) setLoading(false) }
   }, [month, focus, vraag])
-  useEffect(() => { load() }, [load])
+  const load = useNieuwste(loadKeuze)
+  useEffect(() => { loadKeuze() }, [loadKeuze])
 
   const mine = meId ? stats.find((s) => s.setter.id === meId) : stats[0]
   const totals = stats.reduce((acc, s) => ({

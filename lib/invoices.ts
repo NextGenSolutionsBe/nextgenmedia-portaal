@@ -1,5 +1,7 @@
 // Pure helpers voor het facturenpaneel (client-safe).
 
+import { dagBrussel } from '@/lib/personeel/tijd'
+
 // Betaald/onbetaald bestaat niet meer in deze module — enkel verstuur-opvolging.
 export const INVOICE_STATUSES = ['te_versturen', 'verstuurd', 'geannuleerd', 'gecrediteerd'] as const
 export type InvoiceStatus = (typeof INVOICE_STATUSES)[number]
@@ -67,7 +69,7 @@ export function monthLabel(ym: string): string {
 }
 
 export function thisMonthYM(d = new Date()): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  return dagBrussel(d).slice(0, 7)
 }
 
 export function shiftYM(ym: string, delta: number): string {

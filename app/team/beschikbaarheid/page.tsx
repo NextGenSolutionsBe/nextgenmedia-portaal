@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { Plus, Trash2, Loader2, Save, X } from 'lucide-react'
 import { WeekKalender, WeekNavigatie, maandagVan, plusDagen, type WkItem, type WkSelectie } from '@/components/personeel/week-kalender'
 import { api, dagLang, kortUur, vandaagBE, verwijderBeschikbaarheid, INP, LBL } from '@/components/personeel/ui'
-import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 
 type Beschikbaar = { id: string; datum: string; start_tijd: string; eind_tijd: string; status: string }
 type Blok = { id: string; datum: string; start_tijd: string; eind_tijd: string; taak: string | null; project: string | null; klant: string | null; status: string; bevestiging: string | null }
@@ -31,7 +31,7 @@ export default function BeschikbaarheidPagina() {
   const [snel, setSnel] = useState({ datum: vandaag, start: '10:00', eind: '17:00' })
 
   const vraag = useLaatsteVraag()
-  const laad = useCallback(async () => {
+  const laadKeuze = useCallback(async () => {
     const geldt = vraag()
     try {
       const j = await api<{ beschikbaarheid: Beschikbaar[]; planning: Blok[] }>(`/api/team/planning?van=${maandag}&tot=${plusDagen(maandag, 6)}`)
@@ -40,7 +40,8 @@ export default function BeschikbaarheidPagina() {
       setBlokken(j.planning.filter((p) => p.status !== 'geannuleerd' && p.bevestiging !== 'geweigerd'))
     } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
   }, [maandag, vraag])
-  useEffect(() => { laad() }, [laad])
+  const laad = useNieuwste(laadKeuze)
+  useEffect(() => { laadKeuze() }, [laadKeuze])
 
   const voegToe = async (datum: string, start: string, eind: string) => {
     if (datum < vandaag) { toast.error('Een dag in het verleden kan je niet meer doorgeven.'); return }
