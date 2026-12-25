@@ -3,6 +3,7 @@ import { safeMessage } from '@/lib/api-error'
 import { eisPersoneel, audit } from '@/lib/personeel/server'
 import { isUuid } from '@/lib/personeel/invoer'
 import { magEenOpEenZien, controleerActie, leesActies } from '@/lib/ritme/model'
+import { opNieuwste } from '@/lib/op-nieuwste'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,7 +24,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   } catch (err) { return NextResponse.json({ error: safeMessage(err) }, { status: 400 }) }
 }
 
-/** POST { datum, notities, afspraken, id? } — nieuw gesprek of aanpassen; { id, weg: true } = verbergen. */
+/** POST { datum, notities, afspraken, id?, gezien? } — nieuw gesprek of aanpassen (`gezien` = wat het formulier toonde); { id, weg: true } = verbergen. */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params
@@ -33,8 +34,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const { data: p } = await g.admin.from('personeel').select('auth_user_id').eq('id', id).maybeSingle()
     if (!p) return NextResponse.json({ error: 'Niet gevonden' }, { status: 404 })
     const nu = new Date().toISOString()
+    let velden = { datum: b.datum, notities: b.notities, afspraken: b.afspraken }
     if (typeof b.id === 'string' && isUuid(b.id)) {
-      const { data: oud } = await g.admin.from('een_op_een').select('id, met_user_id, medewerker_user_id').eq('id', b.id).eq('personeel_id', id).maybeSingle()
+      const { data: oud } = await g.admin.from('een_op_een').select('id, met_user_id, medewerker_user_id, datum, notities, afspraken').eq('id', b.id).eq('personeel_id', id).maybeSingle()
       if (!oud || !magEenOpEenZien({ isAdmin: g.persoon.isAdmin, userId: g.persoon.userId }, oud)) return NextResponse.json({ error: 'Niet gevonden' }, { status: 404 })
       if (b.weg === true) {
         const { error: wegFout } = await g.admin.from('een_op_een').update({ verwijderd_op: nu }).eq('id', b.id)
@@ -42,11 +44,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         await audit(g.admin, { personeel_id: id, entiteit: 'een_op_een', actie: 'verborgen', oud: { id: b.id }, nieuw: null, actor_email: g.persoon.email, actor_id: g.persoon.userId })
         return NextResponse.json({ ok: true })
       }
+      // Wat een collega intussen aan het gesprek toevoegde, blijft staan.
+      velden = opNieuwste(velden, b.gezien, { datum: oud.datum, notities: oud.notities, afspraken: leesActies(oud.afspraken) })
     }
-    const datum = typeof b.datum === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.datum) ? b.datum : null
+    const datum = typeof velden.datum === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(velden.datum) ? velden.datum : null
     if (!datum) return NextResponse.json({ error: 'Kies de datum van het gesprek.' }, { status: 400 })
-    const afspraken = (Array.isArray(b.afspraken) ? b.afspraken : []).flatMap((x) => { const c = controleerActie((x ?? {}) as Record<string, unknown>); return c.ok ? [{ id: typeof (x as { id?: unknown }).id === 'string' ? (x as { id: string }).id : crypto.randomUUID(), ...c.actie }] : [] }).slice(0, 30)
-    const rij = { datum, notities: String(b.notities ?? '').slice(0, 20000) || null, afspraken, updated_at: nu }
+    const afspraken = (Array.isArray(velden.afspraken) ? velden.afspraken : []).flatMap((x) => { const c = controleerActie((x ?? {}) as Record<string, unknown>); return c.ok ? [{ id: typeof (x as { id?: unknown }).id === 'string' ? (x as { id: string }).id : crypto.randomUUID(), ...c.actie }] : [] }).slice(0, 30)
+    const rij = { datum, notities: String(velden.notities ?? '').slice(0, 20000) || null, afspraken, updated_at: nu }
     if (typeof b.id === 'string' && isUuid(b.id)) {
       const { error } = await g.admin.from('een_op_een').update(rij).eq('id', b.id)
       if (error) throw new Error(error.message)

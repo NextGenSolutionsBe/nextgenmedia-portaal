@@ -1,11 +1,12 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Check, Loader2, Plus, ShieldCheck, Archive, Pencil } from 'lucide-react'
 import { CARE_STATUSSEN, type CareItem } from '@/lib/ngs/levering'
 import { Venster, inp, lbl, dagKort, eurCent } from '../ui'
 import { CareDetailVenster } from './care-detail'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 export type CareRij = CareItem & { klant?: string | null; volgende?: string | null; teLaat?: number | null }
 
@@ -67,10 +68,13 @@ function CareVenster({ c, basis, onSluit, onKlaar }: { c: CareRij | null; basis?
   }))
   const [bezig, setBezig] = useState(false)
   const zet = (p: Partial<typeof v>) => setV((x) => ({ ...x, ...p }))
+  const velden = { client_id: c?.client_id ?? basis?.client_id ?? null, project_id: c?.project_id ?? basis?.project_id ?? null, ...v }
+  // Zoals de rij bewaard stond toen het venster openging (dus zonder wat de app voorstelt): enkel wat je aanpast gaat mee.
+  const begin = useRef(c ? { ...velden, client_id: c.client_id, project_id: c.project_id, controle_elke_dagen: c.controle_elke_dagen ? String(c.controle_elke_dagen) : '' } : {})
   const bewaar = async () => {
     setBezig(true)
     try {
-      await lever({ actie: 'care.bewaar', id: c?.id, client_id: c?.client_id ?? basis?.client_id ?? null, project_id: c?.project_id ?? basis?.project_id ?? null, ...v })
+      await lever({ actie: 'care.bewaar', id: c?.id, ...enkelGewijzigd(velden, begin.current) })
       toast.success('Bewaard.'); onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); setBezig(false) }
   }

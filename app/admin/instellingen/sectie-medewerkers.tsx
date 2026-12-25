@@ -13,6 +13,7 @@ import { Kop, Badge, Bevestig, Dialoog, INP, Laden, datumTijd, Veld } from './ui
 import { NieuwAccount, OnboardingVenster, OffboardingVenster, Rolsjablonen, BedrijfKeuze, useSjablonen } from './medewerkers-fase4'
 import { bedrijvenLabel, sjabloonToepassen, type Bedrijf } from '@/lib/team/rollen'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 const moduleLabel = (k: string) => ADMIN_MODULES.find((m) => m.key === k)?.label ?? k
 const API = '/api/admin/instellingen/medewerkers'
@@ -206,6 +207,8 @@ function Formulier({ m, onSluit, onKlaar }: { m: Medewerker | null; onSluit: () 
   const { sjablonen } = useSjablonen()
   const [saving, setSaving] = useState(false)
   const [fout, setFout] = useState<string | null>(null)
+  const velden = { voornaam, achternaam, email: email.trim(), ...(admin ? {} : { functie, rol, permissions: perms, bedrijven, rol_sjabloon: sjabloon, start_datum: start || null, eind_datum: eind || null }) }
+  const [begin] = useState(velden)
   const toggle = (k: string) => setPerms((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]))
 
   const submit = async () => {
@@ -215,7 +218,11 @@ function Formulier({ m, onSluit, onKlaar }: { m: Medewerker | null; onSluit: () 
     if (password && password.length < 8) { setFout('Een wachtwoord telt minstens 8 tekens.'); return }
     setSaving(true)
     try {
-      const body = admin ? { voornaam, achternaam, email: email.trim(), ...(password ? { password } : {}) } : { voornaam, achternaam, email: email.trim(), functie, rol, permissions: perms, bedrijven, rol_sjabloon: sjabloon, start_datum: start || null, eind_datum: eind || null, ...(password ? { password } : {}) }
+      const body: Record<string, unknown> = { ...(isEdit ? enkelGewijzigd(velden, begin) : velden), ...(password ? { password } : {}) }
+      if ('voornaam' in body || 'achternaam' in body) Object.assign(body, { voornaam, achternaam })
+      // Een ander sjabloon zet rol, modules en toegang samen; anders past de server enkel de modules aan die je hier aan- of uitvinkte.
+      if (body.rol_sjabloon) Object.assign(body, { rol, permissions: perms, bedrijven })
+      else if (isEdit && !admin) Object.assign(body, { permissions: perms, permissions_gezien: begin.permissions })
       const r = await fetch(isEdit ? `${API}/${m!.id}` : API, { method: isEdit ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Mislukt')
       if (j.waarschuwing) toast.error(j.waarschuwing, { duration: 15000 })

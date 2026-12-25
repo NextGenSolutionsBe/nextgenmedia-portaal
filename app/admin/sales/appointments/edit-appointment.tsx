@@ -105,10 +105,11 @@ export function EditAppointment({ appt, pipelines, owners = [], isAdmin, onClose
     if (meetUrl.trim() && !/^https?:\/\/\S+$/i.test(meetUrl.trim())) { toast.error('De online link moet met https:// beginnen.'); return }
     if (attendee.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(attendee.trim())) { toast.error('Het e-mailadres van de genodigde klopt niet.'); return }
     if (agendaGewijzigd && !confirm(`De afspraak naar de agenda van ${nieuweAgendaNaam ?? 'een andere persoon'} zetten?\n\nHet agenda-item verhuist: de prospect krijgt een annulering van het oude en een nieuwe uitnodiging.`)) return
-    const body: Record<string, unknown> = {
-      id: appt.id, startsAt: startMs, endsAt: endMs,
-      leadId: leadId || null, pipelineId: pipelineId || null,
-    }
+    const body: Record<string, unknown> = { id: appt.id }
+    if (tijdGewijzigd) Object.assign(body, { startsAt: startMs, endsAt: endMs })
+    if (leadGewijzigd) body.leadId = leadId || null
+    // Bij een andere lead geldt het merk dat hier gekozen staat, niet dat van de lead.
+    if (leadGewijzigd || pipelineId !== (appt.pipeline_id ?? '')) body.pipelineId = pipelineId || null
     if (agendaGewijzigd) body.ownerId = ownerId
     if (tekstGewijzigd(titel, appt.titel)) body.titel = titel.trim()
     if (tekstGewijzigd(notes, appt.notes)) body.notes = notes.trim()

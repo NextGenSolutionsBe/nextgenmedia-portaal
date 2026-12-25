@@ -13,6 +13,7 @@ import {
 import { DOMEINEN, domeinLabel, isEigenaar, eindUur } from '@/lib/werking/instellingen'
 import { DeadlineVerschuiven } from '@/components/admin/deadline-verschuiven'
 import { zoneNaarIso } from '@/lib/meetings/model'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 const TABS = [['scorecard', 'Scorecard'], ['overleg', 'Weekoverleg'], ['doelen', 'Kwartaaldoelen'], ['beslissingen', 'Beslissingen'], ['beloftes', 'Beloftes']] as const
 type Tab = (typeof TABS)[number][0]
@@ -109,6 +110,7 @@ export function Scorecard({ compact = false }: { compact?: boolean }) {
 function ScorecardInstellen({ inst, onSluit, onBewaard }: { inst: ScorecardInstellingen; onSluit: () => void; onBewaard: () => void }) {
   const MENSEN = useMensen()
   const [v, setV] = useState(inst)
+  const begin = useRef(inst)
   const [bezig, setBezig] = useState(false)
   const zet = (k: string, p: Partial<ScorecardInstellingen[keyof ScorecardInstellingen]>) => setV((x) => ({ ...x, [k]: { ...x[k as keyof ScorecardInstellingen], ...p } }))
   return (
@@ -126,7 +128,7 @@ function ScorecardInstellen({ inst, onSluit, onBewaard }: { inst: ScorecardInste
         ))}
       </div>
       <datalist id="ritme-mensen">{MENSEN.map((m) => <option key={m} value={m} />)}</datalist>
-      <button type="button" disabled={bezig} onClick={async () => { setBezig(true); try { await api('/api/admin/ritme', { actie: 'scorecard.instellingen', instellingen: v }); toast.success('Bewaard.'); onBewaard() } catch (e) { toast.error((e as Error).message) } finally { setBezig(false) } }} className="btn-primary w-full justify-center">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button>
+      <button type="button" disabled={bezig} onClick={async () => { setBezig(true); try { await api('/api/admin/ritme', { actie: 'scorecard.instellingen', instellingen: v, gezien: begin.current }); toast.success('Bewaard.'); onBewaard() } catch (e) { toast.error((e as Error).message) } finally { setBezig(false) } }} className="btn-primary w-full justify-center">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button>
     </Venster>
   )
 }
@@ -347,6 +349,7 @@ function Kwartaaldoelen() {
 function DoelVenster({ d, kwartaal, onSluit, onBewaard }: { d: Doel | null; kwartaal: string; onSluit: () => void; onBewaard: () => void }) {
   const MENSEN = useMensen()
   const [v, setV] = useState({ titel: d?.titel ?? '', eigenaar: d?.eigenaar ?? '', bedrijf: d?.bedrijf ?? '', status: d?.status ?? 'op_schema', notitie: d?.notitie ?? '' })
+  const begin = useRef(v)
   const [bezig, setBezig] = useState(false)
   const doe = async (b: Record<string, unknown>) => { setBezig(true); try { await api('/api/admin/ritme', b); toast.success('Bewaard.'); onBewaard() } catch (e) { toast.error((e as Error).message) } finally { setBezig(false) } }
   return (
@@ -361,7 +364,7 @@ function DoelVenster({ d, kwartaal, onSluit, onBewaard }: { d: Doel | null; kwar
       <datalist id="ritme-mensen-3">{MENSEN.map((m) => <option key={m} value={m} />)}</datalist>
       <div className="flex gap-2">
         {d && <button type="button" disabled={bezig} onClick={() => { if (confirm('Doel archiveren?')) void doe({ actie: 'doel.archiveer', id: d.id }) }} className="btn-secondary text-sm">Archiveren</button>}
-        <button type="button" disabled={bezig} onClick={() => doe({ actie: d ? 'doel.wijzig' : 'doel.nieuw', id: d?.id, kwartaal: d?.kwartaal ?? kwartaal, ...v })} className="btn-primary flex-1 justify-center">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button>
+        <button type="button" disabled={bezig} onClick={() => doe(d ? { actie: 'doel.wijzig', id: d.id, ...enkelGewijzigd(v, begin.current) } : { actie: 'doel.nieuw', kwartaal, ...v })} className="btn-primary flex-1 justify-center">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button>
       </div>
     </Venster>
   )

@@ -11,6 +11,7 @@ import { rijVanVast } from '@/lib/bedrijven/afscherming'
 import { NgsFout, laadNgs, maakDeal, notities, verplaatsDeal, verwijderDeal, voegNotitieToe, wijzigDeal, zetVervolg, belpoging, auditStap, contractenVoorDeal, zetBeslisser } from '@/lib/ngs/server'
 import { RapportLinkFout, rapportAkkoord, rapportBuitenApp, rapportBuitenAppTerug } from '@/lib/ngs/rapport-link-server'
 import { zorgVoorDealKaart } from '@/lib/sales/deal-kaarten-server'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -80,7 +81,11 @@ export async function POST(req: NextRequest) {
     let samenvatting = ''
     switch (b.actie) {
       case 'nieuw': { const nieuw = await maakDeal(admin, b, door); antwoord = { ok: true, id: nieuw }; samenvatting = `Deal ${String(b.bedrijf ?? '')}`; b.id = nieuw; break }
-      case 'wijzig': await wijzigDeal(admin, moetId(), b, door); samenvatting = 'Deal aangepast'; break
+      case 'wijzig': {
+        // Enkel wat je aanpaste komt mee; de rest blijft zoals de deal nu bewaard staat.
+        const nu = rijOfFout(await admin.from('ngs_deals').select('*').eq('id', moetId()).is('verwijderd_op', null).maybeSingle())
+        await wijzigDeal(admin, moetId(), { ...nu, ...b }, door); samenvatting = 'Deal aangepast'; break
+      }
       case 'verplaats': {
         const fout = b.naar === 'audit' ? await auditFout(user.id, b) : null
         if (fout) throw new NgsFout(fout, 403)

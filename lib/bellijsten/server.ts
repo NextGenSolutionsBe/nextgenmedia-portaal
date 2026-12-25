@@ -124,9 +124,11 @@ export async function maakLijst(admin: Admin, naam: string, bedrijf: BelBedrijf 
   return data as BelLijst
 }
 
-export async function wijzigLijst(admin: Admin, id: string, naam: string, bedrijf: BelBedrijf | null): Promise<void> {
-  const { error } = await admin.from('abm_lijsten').update({ naam, bedrijf, updated_at: nu() }).eq('id', id)
+/** `undefined` = niet aangepast; `null` als bedrijf = beide. */
+export async function wijzigLijst(admin: Admin, id: string, naam: string | undefined, bedrijf: BelBedrijf | null | undefined): Promise<void> {
+  const { error } = await admin.from('abm_lijsten').update({ ...(naam === undefined ? {} : { naam }), ...(bedrijf === undefined ? {} : { bedrijf }), updated_at: nu() }).eq('id', id)
   if (error) throw new Error(error.message)
+  if (bedrijf === undefined) return
   // Het bedrijf van de leads volgt de lijst (zo tellen de belletjes bij het juiste bedrijf in de scorecard).
   const { error: leadsFout } = await admin.from('abm_bedrijven').update({ bedrijf, updated_at: nu() }).eq('lijst_id', id)
   if (leadsFout) throw new Error(leadsFout.message)

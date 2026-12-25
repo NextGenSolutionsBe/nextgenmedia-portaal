@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, X, Save, Mail, Send, Paperclip, FileSpreadsheet, ChevronRight } from 'lucide-react'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Pipeline = {
   id: string; key: string; name: string
@@ -74,10 +75,11 @@ export function ReminderSettings({ onClose, onMetaLeads }: { onClose: () => void
     className: `input-base ${beheerder ? '' : 'bg-gray-50 text-gray-500'}`,
   }
 
-  /** Bewaart één merk. Weigert de server het, dan een fout met de reden (en over welk merk, als dat niet openstaat). */
+  /** Bewaart één merk, enkel wat je aanpaste. Weigert de server het, dan een fout met de reden (en over welk merk, als dat niet openstaat). */
   const bewaar = async (r: Pipeline) => {
     const res = await fetch('/api/admin/sales/pipelines', {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(r),
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: r.id, ...enkelGewijzigd(r, bewaard.current.find((x) => x.id === r.id) ?? {}) }),
     })
     const j = await res.json(); if (!res.ok) throw new Error(r === p ? j.error : `${r.name}: ${j.error}`)
     bewaard.current = bewaard.current.map((x) => (x.id === r.id ? r : x))

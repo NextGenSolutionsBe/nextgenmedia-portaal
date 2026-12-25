@@ -14,6 +14,7 @@ import { blokkeerLogin, laatLoginToe } from '@/lib/team/login-server'
 import { uitloggenNaNieuwAdres } from '@/lib/twofa/server'
 import { stopSessiesVan } from '@/lib/remote/server'
 import { rijOfFout } from '@/lib/leesfout'
+import { opNieuwste } from '@/lib/op-nieuwste'
 
 export const dynamic = 'force-dynamic'
 
@@ -126,7 +127,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
 
     // ── Werknemer ──────────────────────────────────────────────────────────
-    const { data: staff } = await admin.from('staff_members').select('id, auth_user_id, email, name, active, rol, verwijderd_at').eq('id', id).maybeSingle()
+    const { data: staff } = await admin.from('staff_members').select('id, auth_user_id, email, name, active, rol, verwijderd_at, start_datum, eind_datum').eq('id', id).maybeSingle()
     if (!staff) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
 
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
@@ -151,6 +152,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const huidig = rijOfFout(await admin.from('staff_members').select('permissions, rol_sjabloon').eq('id', id).maybeSingle())
       const h = huidig as { permissions?: string[] | null; rol_sjabloon?: string | null } | null
       const sjabloonNa = 'rol_sjabloon' in patch ? (patch.rol_sjabloon as string | null) : h?.rol_sjabloon ?? null
+      // Modules die een collega intussen aan- of uitzette, blijven zoals ze nu staan.
+      if (patch.permissions) patch.permissions = opNieuwste(patch.permissions as string[], b.permissions_gezien, h?.permissions ?? [])
       const perms = (patch.permissions as string[] | undefined) ?? h?.permissions ?? []
       const zonder = zonderDealwaarden(perms, sjabloonNa)
       if (zonder.length !== perms.length) { patch.permissions = zonder; wijzigingen.push('zonder pipeline en cijfers (Uitvoerder Solutions)') }
@@ -161,7 +164,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       if (v !== null && v !== '' && !(typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v))) return NextResponse.json({ error: 'Kies een geldige datum.' }, { status: 400 })
       patch[veld] = v || null; wijzigingen.push(`${veld === 'start_datum' ? 'start' : 'einde'} → ${v || 'geen'}`)
     }
-    if (patch.start_datum && patch.eind_datum && String(patch.eind_datum) < String(patch.start_datum)) return NextResponse.json({ error: 'De einddatum ligt na de startdatum.' }, { status: 400 })
+    // Komt maar één van de twee mee, dan tegenover de datum die er al staat.
+    const van = 'start_datum' in patch ? patch.start_datum : staff.start_datum, tot = 'eind_datum' in patch ? patch.eind_datum : staff.eind_datum
+    if (('start_datum' in patch || 'eind_datum' in patch) && van && tot && String(tot) < String(van)) return NextResponse.json({ error: 'De einddatum ligt na de startdatum.' }, { status: 400 })
     if (typeof b.actief === 'boolean') {
       if (!b.actief && staff.auth_user_id === g.persoon.userId) return NextResponse.json({ error: 'Je kunt je eigen account niet deactiveren.' }, { status: 400 })
       patch.active = b.actief

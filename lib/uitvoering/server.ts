@@ -4,6 +4,7 @@ import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { kolomVan } from '@/lib/opdrachten-kanban'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { opNieuwste, zelfde } from '@/lib/op-nieuwste'
 import {
   KIEZEN, FASES_SLEUTEL, SOORTEN, BEDRIJF_NAAM, isNgsSoort, isUitvoeringBedrijf, fasesVan, faseVanKaart, beginFase, kaartenVoorProject,
   controleerFases, soortLabel, soortInfo, leesDeadline, leesWie, pipelineRegel, waaromNietNaarSoort,
@@ -249,7 +250,7 @@ export async function wijzigKaart(admin: Admin, id: string, b: Record<string, un
     }
   }
   if ('wie' in b) {
-    const w = leesWie(b.wie)
+    const w = leesWie(opNieuwste(leesWie(b.wie), b.wie_gezien, k.wie ?? []))
     if (w.join('|') !== (k.wie ?? []).join('|')) { patch.wie = w; regels.push(w.length ? `Wie: ${w.join(', ')}` : 'Niemand meer aangeduid') }
   }
   if ('deadline' in b) {
@@ -344,13 +345,16 @@ export async function voegLopendeToe(admin: Admin, bedrijf: UitvoeringBedrijf, o
 }
 
 /** Fases van één soort bewaren (enkel zaakvoerders; de route kijkt dat na). */
-export async function bewaarFases(admin: Admin, soort: unknown, fases: unknown): Promise<Fase[]> {
+export async function bewaarFases(admin: Admin, soort: unknown, fases: unknown, gezien?: unknown): Promise<Fase[]> {
   const s = typeof soort === 'string' ? soortInfo(soort) : null
   if (!s) throw new UitvoeringFout('Onbekende soort.')
   const c = controleerFases(fases)
   if (!c.ok) throw new UitvoeringFout(c.fout)
   const ruw = await leesOmTeWijzigen(admin, FASES_SLEUTEL)
   const huidig = await leesFaseInstellingen(admin)
+  // De lijst is één geheel: paste een andere zaakvoerder ze aan sinds dit venster openging, dan herlaad je eerst.
+  const nu = fasesVan(huidig, s.key)
+  if (gezien !== undefined && !zelfde(gezien, nu) && !zelfde(c.fases, nu)) throw new UitvoeringFout('Dit werd intussen aangepast. Herlaad de pagina.', 409)
   const waarde = { ...(ruw && typeof ruw === 'object' && !Array.isArray(ruw) ? ruw as Record<string, unknown> : {}), ...huidig, [s.key]: c.fases }
   const { error } = await admin.from('app_settings').upsert({ key: FASES_SLEUTEL, value: waarde }, { onConflict: 'key' })
   if (error) throw new Error(error.message)

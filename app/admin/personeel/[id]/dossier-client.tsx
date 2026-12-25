@@ -19,6 +19,7 @@ import { WerkingTab } from './werking'
 import { EXPERTISES } from '@/lib/aanvragen/model'
 import { laadOpViaLink } from '@/lib/opladen-via-link'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Medewerker = Record<string, unknown> & {
   id: string; voornaam: string; achternaam: string | null; email: string | null; telefoon: string | null; type: string; functie: string | null; afdeling: string | null
@@ -135,13 +136,17 @@ function Gegevens({ d, onKlaar }: { d: Dossier; onKlaar: () => void }) {
   })
   const [g, setG] = useState({ adres: d.gevoelig?.adres ?? '', geboortedatum: d.gevoelig?.geboortedatum ?? '', noodcontact: d.gevoelig?.noodcontact ?? '', rijksregisternummer: d.gevoelig?.rijksregisternummer ?? '', iban: d.gevoelig?.iban ?? '' })
   const [bezig, setBezig] = useState<string | null>(null)
+  // Het dossier kan al even openstaan: enkel wat je hier aanpaste gaat mee.
+  const begin = useRef(f), beginG = useRef(g)
+  // Onderaan op inactief gezet: het formulier volgt.
+  useEffect(() => { setF((x) => ({ ...x, actief: m.actief })); begin.current = { ...begin.current, actief: m.actief } }, [m.actief])
   const bewaar = async () => {
     setBezig('w')
-    try { await api(`/api/admin/personeel/${m.id}`, { method: 'PATCH', body: { ...f, ...(m.auth_user_id ? { email: undefined } : {}) } }); toast.success('Gegevens bewaard.'); onKlaar() } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
+    try { await api(`/api/admin/personeel/${m.id}`, { method: 'PATCH', body: { ...enkelGewijzigd(f, begin.current), ...(m.auth_user_id ? { email: undefined } : {}) } }); begin.current = f; toast.success('Gegevens bewaard.'); onKlaar() } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
   }
   const bewaarGevoelig = async () => {
     setBezig('g')
-    try { await api(`/api/admin/personeel/${m.id}/gevoelig`, { method: 'PUT', body: g }); toast.success('Gevoelige gegevens bewaard (versleuteld).'); onKlaar() } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
+    try { await api(`/api/admin/personeel/${m.id}/gevoelig`, { method: 'PUT', body: enkelGewijzigd(g, beginG.current) }); beginG.current = g; toast.success('Gevoelige gegevens bewaard (versleuteld).'); onKlaar() } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
   }
   const veld = (k: keyof typeof f, label: string, type = 'text') => <div><label className={LBL}>{label}</label><input type={type} className={INP} value={String(f[k] ?? '')} onChange={(e) => setF({ ...f, [k]: e.target.value })} disabled={k === 'email' && !!m.auth_user_id} /></div>
   return (
@@ -197,10 +202,13 @@ function Expertprofiel({ m, onKlaar }: { m: Medewerker; onKlaar: () => void }) {
   const [leden, setLeden] = useState<{ id: number; naam: string; email: string }[] | null>(null)
   const [bezig, setBezig] = useState(false)
   useEffect(() => { api<{ leden: { id: number; naam: string; email: string }[] }>('/api/admin/personeel/clickup-leden').then((j) => setLeden(j.leden)).catch(() => setLeden([])) }, [])
+  const velden = { expert_zichtbaar: zichtbaar, expert_rollen: rollen.split(',').map((r) => r.trim()).filter(Boolean), expertises, clickup_user_id: clickup ? Number(clickup) : null }
+  const begin = useRef(velden)
   const bewaar = async () => {
     setBezig(true)
     try {
-      await api(`/api/admin/personeel/${m.id}`, { method: 'PATCH', body: { expert_zichtbaar: zichtbaar, expert_rollen: rollen.split(',').map((r) => r.trim()).filter(Boolean), expertises, clickup_user_id: clickup ? Number(clickup) : null } })
+      await api(`/api/admin/personeel/${m.id}`, { method: 'PATCH', body: enkelGewijzigd(velden, begin.current) })
+      begin.current = velden
       toast.success(zichtbaar ? 'Expertprofiel bewaard. Klanten zien deze persoon bij passende aanvragen.' : 'Expertprofiel bewaard. Niet zichtbaar voor klanten.')
       onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
@@ -349,7 +357,7 @@ function Documenten({ id, d, onKlaar }: { id: string; d: Dossier; onKlaar: () =>
                       {doc.verplicht && <span className="text-amber-700 font-medium">Verplicht ·</span>}
                       <span>Toegevoegd door {doc.toegevoegd_door ?? '—'} op {datumNl(doc.created_at.slice(0, 10))}</span>
                       {doc.gewijzigd_door && doc.updated_at !== doc.created_at && <span>· aangepast door {doc.gewijzigd_door}</span>}
-                      <label className="inline-flex items-center gap-1">· vervalt <input type="date" className={`border rounded px-1 py-0.5 ${doc.vervalt_op && doc.vervalt_op < vandaag ? 'border-red-300 text-red-700' : 'border-gray-200'}`} defaultValue={doc.vervalt_op ?? ''} onBlur={(e) => e.target.value !== (doc.vervalt_op ?? '') && zetVervalt(doc, e.target.value)} /></label>
+                      <label className="inline-flex items-center gap-1">· vervalt <input key={doc.vervalt_op ?? ''} type="date" className={`border rounded px-1 py-0.5 ${doc.vervalt_op && doc.vervalt_op < vandaag ? 'border-red-300 text-red-700' : 'border-gray-200'}`} defaultValue={doc.vervalt_op ?? ''} onBlur={(e) => e.target.value !== (doc.vervalt_op ?? '') && zetVervalt(doc, e.target.value)} /></label>
                     </div>
                   </li>
                 ))}
@@ -375,11 +383,13 @@ function DocBewerk({ id, doc, mappen, onSluit, onKlaar }: { id: string; doc: Doc
   const [verplicht, setVerplicht] = useState(doc.verplicht)
   const [vervalt, setVervalt] = useState(doc.vervalt_op ?? '')
   const [bezig, setBezig] = useState(false)
+  const velden = { naam: naam.trim(), map, verplicht, vervalt_op: vervalt || null }
+  const begin = useRef(velden)
   const bewaar = async () => {
     if (!naam.trim()) { toast.error('De naam mag niet leeg zijn.'); return }
     setBezig(true)
     try {
-      await api(`/api/admin/personeel/${id}/documenten`, { method: 'PATCH', body: { doc: doc.id, naam: naam.trim(), map, verplicht, vervalt_op: vervalt || null } })
+      await api(`/api/admin/personeel/${id}/documenten`, { method: 'PATCH', body: { doc: doc.id, ...enkelGewijzigd(velden, begin.current) } })
       toast.success('Document bijgewerkt.')
       onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }

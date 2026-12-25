@@ -151,7 +151,7 @@ export async function POST(req: NextRequest) {
 
     if (actie === 'fases') {
       if (!t.zaakvoerder) return NextResponse.json({ error: 'Enkel de zaakvoerders passen de fases aan.' }, { status: 403 })
-      return NextResponse.json({ ok: true, fases: await bewaarFases(admin, b.soort, b.fases) })
+      return NextResponse.json({ ok: true, fases: await bewaarFases(admin, b.soort, b.fases, b.gezien) })
     }
     if (actie === 'nieuw') {
       // Een project zonder Pipeline: werk geven aan iemand, met of zonder klant.
@@ -192,7 +192,7 @@ export async function POST(req: NextRequest) {
     if (actie === 'archiveer') { await archiveer(admin, id, b.terug === true, t.door); return NextResponse.json({ ok: true }) }
     if (actie === 'kies') return NextResponse.json({ ok: true, kaart: await kiesSoort(admin, id, b.soort, t.door) })
     const doel = { soort: 'kaart' as const, id }
-    if (actie === 'briefing') { await bewaarBriefing(admin, id, b.json, b.tekst); return NextResponse.json({ ok: true }) }
+    if (actie === 'briefing') { await bewaarBriefing(admin, id, b.json, b.tekst, b.gezien); return NextResponse.json({ ok: true }) }
     if (actie === 'bijlage.upload') return NextResponse.json({ ok: true, ...(await uploadLink(admin, doel, b.naam, b.grootte)) })
     if (actie === 'bijlage.bewaar') return NextResponse.json({ ok: true, id: await bewaarBestand(admin, doel, b, t.door) })
     if (actie === 'bijlage.link') return NextResponse.json({ ok: true, id: await bewaarLink(admin, doel, b.url, b.naam, t.door) })

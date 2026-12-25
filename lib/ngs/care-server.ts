@@ -130,7 +130,7 @@ export async function careActie(admin: Admin, b: Record<string, unknown>, door: 
   }
   if (actie === 'care.gebruik') {
     const g = (v: unknown) => { const t = String(v ?? '').trim().replace(',', '.'); if (!t) return null; const n = Number(t); if (!Number.isFinite(n) || n < 0 || n > 100_000) throw new CareFout('Het gebruik is een aantal GB.'); return Math.round(n * 1000) / 1000 }
-    await zetCare(admin, care.id, { db_gb: g(b.db_gb), bestanden_gb: g(b.bestanden_gb), gemeten_op: nu(), meetbron: 'hand' })
+    await zetCare(admin, care.id, { ...('db_gb' in b ? { db_gb: g(b.db_gb) } : {}), ...('bestanden_gb' in b ? { bestanden_gb: g(b.bestanden_gb) } : {}), gemeten_op: nu(), meetbron: 'hand' })
     return { ok: true }
   }
   if (actie === 'care.meten') {

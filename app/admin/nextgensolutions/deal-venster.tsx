@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Check, Loader2, Trash2 } from 'lucide-react'
 import { leesGetal } from '@/lib/getal'
@@ -22,6 +22,7 @@ import { isOpvolgFase, volgendeBelDatum } from '@/lib/ngs/model'
 import type { Vervolg } from '@/lib/ngs/server'
 import type { WerkingInstellingen } from '@/lib/werking/instellingen'
 import { naarInvoer, vanInvoer } from '@/lib/personeel/tijd'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Velden = {
   bedrijf: string; contactpersoon: string; email: string; telefoon: string; titel: string; diensten: string[]
@@ -47,9 +48,6 @@ const opvolgDatum = (dagen: number) => volgendeBelDatum(new Intl.DateTimeFormat(
 
 /** Wat de server verwacht (afspraak als ISO). */
 const lichaam = (v: Velden) => ({ ...v, afspraak_op: vanInvoer(v.afspraak_op) })
-
-/** De velden van een bestaande deal, om enkel een paar te wijzigen (bv. de waarde bij Closed Won). */
-export const dealLichaam = (d: Deal, extra: Partial<Velden> = {}) => lichaam({ ...veldenVan(d, null), ...extra })
 
 function waardeUitleg(v: Pick<Velden, 'waarde_eenmalig' | 'waarde_maandelijks' | 'looptijd_maanden'>): string | null {
   const e = leesGetal(v.waarde_eenmalig) ?? 0, m = leesGetal(v.waarde_maandelijks) ?? 0
@@ -144,7 +142,9 @@ export function DealVenster({ deal, ik, namen, onSluit, onKlaar, onVerplaats, on
   const [nieuweNotitie, setNieuweNotitie] = useState('')
   const [notitieBezig, setNotitieBezig] = useState(false)
   const zet = (p: Partial<Velden>) => setV((x) => ({ ...x, ...p }))
-  const gewijzigd = deal ? JSON.stringify(veldenVan(deal, ik)) !== JSON.stringify(v) : true
+  // Zoals het venster openging, en zoals de deal toen bewaard stond (een voorgestelde verantwoordelijke is nog niet bewaard).
+  const geopend = useRef(v), begin = useRef(lichaam(veldenVan(deal, null)))
+  const gewijzigd = deal ? JSON.stringify(geopend.current) !== JSON.stringify(v) : true
 
   const laadNotities = useCallback(async () => {
     if (!deal) return
@@ -158,7 +158,7 @@ export function DealVenster({ deal, ik, namen, onSluit, onKlaar, onVerplaats, on
     if (!v.bedrijf.trim()) { toast.error('Vul de naam van het bedrijf in.'); return }
     setBezig(true)
     try {
-      if (deal) { await post({ actie: 'wijzig', id: deal.id, ...lichaam(v) }); onKlaar('Deal bewaard.') }
+      if (deal) { await post({ actie: 'wijzig', id: deal.id, ...enkelGewijzigd(lichaam(v), begin.current) }); onKlaar('Deal bewaard.') }
       else { const j = await post({ actie: 'nieuw', fase, datum, reden, ...lichaam(v), ...(beslisser.beslist_alleen !== null ? beslisser : {}), ...(fase === 'won' ? { rapport: buiten } : {}) }); onKlaar(`${v.bedrijf} staat in ${faseLabel(fase)}.`, { id: String(j.id), fase }) }
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt'); setBezig(false) }
   }
@@ -287,6 +287,7 @@ export function VerplaatsVenster({ deal, naar, onSluit, onKlaar, verkoop }: { de
   const [datum, setDatum] = useState(vandaag)
   const [reden, setReden] = useState('')
   const [w, setW] = useState(() => ({ waarde_eenmalig: bedragTekst(deal.waarde_eenmalig), waarde_maandelijks: bedragTekst(deal.waarde_maandelijks), looptijd_maanden: deal.looptijd_maanden ? String(deal.looptijd_maanden) : '', start_datum: deal.start_datum ?? '' }))
+  const beginW = useRef(w)
   const [afspraak, setAfspraak] = useState(naarInvoer(deal.afspraak_op))
   const [bezig, setBezig] = useState(false)
   // Closed Won: de waarde voorstellen uit wat de klant tekende (som van de gekozen workflows), als er nog niets staat.
@@ -358,7 +359,7 @@ export function VerplaatsVenster({ deal, naar, onSluit, onKlaar, verkoop }: { de
       setBezig(true)
       try {
         // Eerst de waarde (daar komen de cijfers uit), dan de fase.
-        await post({ actie: 'wijzig', id: deal.id, ...dealLichaam(deal, { ...w, start_datum: w.start_datum }) })
+        await post({ actie: 'wijzig', id: deal.id, ...enkelGewijzigd(w, beginW.current) })
         await verplaats({ datum }, `Closed Won: ${deal.bedrijf}. Proficiat!`)
       } catch (x) { toast.error(x instanceof Error ? x.message : 'Mislukt'); setBezig(false) }
     }
@@ -400,7 +401,7 @@ export function VerplaatsVenster({ deal, naar, onSluit, onKlaar, verkoop }: { de
       <button type="button" disabled={bezig} className="btn-primary w-full" onClick={async () => {
         setBezig(true)
         try {
-          if (afspraak !== naarInvoer(deal.afspraak_op)) await post({ actie: 'wijzig', id: deal.id, ...dealLichaam(deal, { afspraak_op: afspraak }) })
+          if (afspraak !== naarInvoer(deal.afspraak_op)) await post({ actie: 'wijzig', id: deal.id, afspraak_op: vanInvoer(afspraak) })
           await verplaats()
         } catch (x) { toast.error(x instanceof Error ? x.message : 'Mislukt'); setBezig(false) }
       }}>{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Naar Afspraak</button>

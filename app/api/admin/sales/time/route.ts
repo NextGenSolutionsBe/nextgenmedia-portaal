@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff, requireAdmin } from '@/lib/supabase/server'
 import { stopBijLeesfout } from '@/lib/leesfout'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { getOrCreateSetter, listSetters, monthPeriod } from '@/lib/sales/setters'
 import { valideerPeriode, type Blok } from '@/lib/sales/tijd-invoer'
 import { logAudit, requestMeta } from '@/lib/audit'
@@ -155,7 +156,7 @@ export async function POST(req: NextRequest) {
 }
 
 /**
- * PATCH { id, startIso?, eindIso?, note? } — een periode rechtzetten.
+ * PATCH { id, startIso?, eindIso?, note?, gezien? } — een periode rechtzetten.
  *
  * Zelfde regels als bijboeken (valideerPeriode): geen toekomst, geen blok
  * boven MAX_UREN en vooral GEEN OVERLAP met een ander blok van dezelfde setter
@@ -166,7 +167,9 @@ export async function PATCH(req: NextRequest) {
   try {
     const s = await scope()
     if (!s) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-    const b = await req.json().catch(() => ({}))
+    const { gezien, ...invoer } = await req.json().catch(() => ({}))
+    // `gezien` = wat het formulier toonde: een uur of notitie waar je niets aan deed, blijft zoals het nu bewaard staat.
+    const b = gezien ? enkelGewijzigd(invoer, gezien) : invoer
     const id = String(b.id ?? '')
     if (!id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
 

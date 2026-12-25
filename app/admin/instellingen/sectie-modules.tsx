@@ -66,7 +66,7 @@ export function SectieModules({ ctx }: { ctx: Ctx }) {
     toast('Tabbladen aangepast', {
       description: 'Vergist? Zet ze met één klik terug zoals ze stonden.',
       duration: 12000,
-      action: { label: 'Ongedaan maken', onClick: () => { ctx.opslaan('modules', vorige, alleEssentieel) } },
+      action: { label: 'Ongedaan maken', onClick: () => { ctx.opslaan('modules', vorige, alleEssentieel, v) } },
     })
   }
 

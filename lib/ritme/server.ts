@@ -11,6 +11,7 @@ import { nieuweCijfers, leesWerkingUit, type NieuweCijfers } from './doelen-serv
 import { isDomein, eigenaarVanDomein, isEigenaar, domeinLabel, eindUur } from '@/lib/werking/instellingen'
 import { klantcallScorecard } from '@/lib/klantcall-server'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
+import { opNieuwste } from '@/lib/op-nieuwste'
 import { gefactureerdeMaanden, laadMaandreeksen, openMaanden } from './maandreeksen'
 import {
   CIJFERS, EIGENAAR_DOMEIN, leesScorecard, weken, perWeek, maandagVan, leesActies, leesNotities, notitiesSamen, controleerActie, controleerDoel, isStem, uitslag, werkvoorraad, beslisWijze, startStatus, grootteVan, statusLabel, leesBeslisBedrag, BEDRAG_FOUT,
@@ -119,8 +120,9 @@ export async function scorecard(admin: Admin): Promise<{ weken: Week[]; rijen: S
   return { weken: w, instellingen, rijen }
 }
 
-export async function bewaarScorecard(admin: Admin, b: unknown, ik: Ik): Promise<ScorecardInstellingen> {
-  const inst = leesScorecard(b)
+export async function bewaarScorecard(admin: Admin, b: unknown, ik: Ik, gezien?: unknown): Promise<ScorecardInstellingen> {
+  // Enkel wat jij aanpaste tegenover wat je venster toonde: een doel of eigenaar die een collega intussen zette, blijft staan.
+  const inst = gezien === undefined ? leesScorecard(b) : opNieuwste(leesScorecard(b), gezien, leesScorecard(await leesOmTeWijzigen(admin, SCORECARD)))
   const { error } = await admin.from('app_settings').upsert({ key: SCORECARD, value: inst, updated_at: nu(), updated_by_email: ik.email }, { onConflict: 'key' })
   if (error) throw new Error(error.message)
   await logAudit({ action: 'scorecard.instellingen', entityType: 'instellingen', entityId: SCORECARD, summary: 'Scorecard aangepast (eigenaars en doelen)', actorUserId: ik.userId, actorEmail: ik.email })
@@ -249,7 +251,10 @@ export async function doelActie(admin: Admin, b: Record<string, unknown>, ik: Ik
   const id = String(b.id ?? '')
   if (!UUID.test(id)) throw new RitmeFout('Onbekend doel', 404)
   if (b.actie === 'doel.wijzig') {
-    const c = controleerDoel(b)
+    // Enkel wat je aanpaste komt mee; de rest blijft zoals het doel nu bewaard staat.
+    const oud = rijOfFout(await admin.from('ritme_kwartaaldoelen').select('kwartaal, titel, bedrijf, eigenaar, status, notitie').eq('id', id).maybeSingle())
+    if (!oud) throw new RitmeFout('Onbekend doel', 404)
+    const c = controleerDoel({ ...oud, ...b })
     if (!c.ok) throw new RitmeFout(c.fout)
     const { error } = await admin.from('ritme_kwartaaldoelen').update({ ...c.doel, updated_at: nu() }).eq('id', id)
     if (error) throw new Error(error.message)

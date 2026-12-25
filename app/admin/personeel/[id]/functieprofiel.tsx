@@ -55,7 +55,7 @@ export function FunctieprofielTab({ id }: { id: string }) {
   const bewaar = async () => {
     setBezig(true)
     try {
-      const r = await fetch(`/api/admin/personeel/${id}/profiel`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ profiel: { ...p, taken: regels(taken), verantwoordelijkheden: regels(verantw), competenties: regels(comp) } }) })
+      const r = await fetch(`/api/admin/personeel/${id}/profiel`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ profiel: { ...p, taken: regels(taken), verantwoordelijkheden: regels(verantw), competenties: regels(comp) }, gezien: d.profiel ?? LEEG_PROFIEL }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       setD({ ...d, profiel: j.profiel }); toast.success('Functieprofiel bewaard.')
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
