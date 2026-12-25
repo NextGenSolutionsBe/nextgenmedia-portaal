@@ -86,7 +86,7 @@ export default function BeschikbaarheidPagina() {
         <span className="inline-flex items-center gap-1"><span className="h-3 w-3 rounded-sm" style={{ background: `repeating-linear-gradient(135deg, ${ZWART}, ${ZWART} 3px, #6b7280 3px, #6b7280 6px)` }} />Wacht op jouw bevestiging</span>
       </div>
 
-      {open && <BewerkBlok b={open} onSluit={() => setOpen(null)} onKlaar={async () => { setOpen(null); await laad() }} />}
+      {open && <BewerkBlok key={open.id} b={open} onSluit={() => setOpen(null)} onKlaar={async () => { setOpen(null); await laad() }} />}
 
       {/* Snel toevoegen (handig op de telefoon) */}
       <form className="card-base p-3 space-y-2" onSubmit={(e) => { e.preventDefault(); voegToe(snel.datum, snel.start, snel.eind) }}>

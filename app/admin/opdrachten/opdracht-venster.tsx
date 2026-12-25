@@ -120,6 +120,8 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
   const { taken, setTaken, statusFout: takenFout, laad: laadTaken } = useKaartTaken(o?.id ?? null)
   const [gebeurtenissen, setGebeurtenissen] = useState<Gebeurtenis[]>([])
   const aangeraakt = useRef(new Set<Veld>())
+  // De diensten zoals ze er stonden toen je eraan begon: de server past enkel jouw keuzes toe, die van een collega blijven.
+  const dienstenGezien = useRef<string[]>([])
   // Wat er nu in de velden staat: tijdens het bewaren kan je verder typen.
   const nu = useRef(c)
   nu.current = c
@@ -150,7 +152,10 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
     })
   }, [o])
 
-  const zet = <K extends Veld>(k: K, v: Concept[K]) => { aangeraakt.current.add(k); setC((p) => ({ ...p, [k]: v })) }
+  const zet = <K extends Veld>(k: K, v: Concept[K]) => {
+    if (k === 'diensten' && !aangeraakt.current.has(k)) dienstenGezien.current = c.diensten
+    aangeraakt.current.add(k); setC((p) => ({ ...p, [k]: v }))
+  }
   const basis = useMemo(() => uit(o), [o])
   const gewijzigd = (Object.keys(c) as Veld[]).filter((k) => aangeraakt.current.has(k) && !gelijk(c[k], basis[k]))
   const vuil = !o ? !!c.titel.trim() : gewijzigd.length > 0
@@ -208,7 +213,7 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
     setBezig(true)
     maakt.current = !o
     try {
-      const body = o ? voorServer(gewijzigd, c, { id: o.id }) : voorServer(Object.keys(c) as Veld[], c, { status })
+      const body = o ? voorServer(gewijzigd, c, { id: o.id, diensten_gezien: dienstenGezien.current }) : voorServer(Object.keys(c) as Veld[], c, { status })
       if (!o && eersteNotitie.trim()) body.notitie = eersteNotitie.trim()
       const res = await stuur(body)
       const j = await res.json()
@@ -219,6 +224,7 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
       setDubbelNieuw(null)
       // Bewaard is wat we verstuurden. Een veld waarin je intussen verder typte, blijft nog te bewaren.
       for (const k of [...aangeraakt.current]) if (gelijk(nu.current[k], c[k])) aangeraakt.current.delete(k)
+      dienstenGezien.current = c.diensten
       toast.success(o ? 'Bewaard.' : 'Kaart toegevoegd.')
       // Een nieuwe kaart opent hierna opnieuw met wat bewaard is: wat je intussen verder typte, gaat er dus eerst nog bij.
       let al = c

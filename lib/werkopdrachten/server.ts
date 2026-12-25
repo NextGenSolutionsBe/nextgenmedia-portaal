@@ -8,6 +8,7 @@ import { rijVanVast } from '@/lib/bedrijven/afscherming'
 import { MEDIA, SOLUTIONS } from '@/lib/bedrijven/model'
 import { schoonDocJson } from '@/lib/agenda/doc-opmaak'
 import { TEKST_BOTSING, opNieuwste, tekstGekend } from '@/lib/op-nieuwste'
+import { brusselNaarIso, dagBrussel, isDag, isUur, uurBrussel } from '@/lib/personeel/tijd'
 import {
   WO_STATUS, statusUitMensen, magBeslissen, controleerWeigering, magOpleveren, projectAfronden, magTaakVerplaatsen,
   controleerTaak, controleerWerkopdracht, controleerUren, controleerBestand, veiligeNaam, isTaakStatus, voorMedewerker, isWoStatus,
@@ -371,12 +372,21 @@ export async function maak(admin: Admin, invoer: Record<string, unknown>, door: 
   return { id }
 }
 
+/** De deadline is in het scherm twee vakken, dag en uur: enkel het vak dat je aanpaste komt mee, de andere helft is wat er nu staat. */
+const metDeadline = (wo: WoRij): Record<string, unknown> => ({ ...wo, deadline_dag: wo.deadline_op && dagBrussel(wo.deadline_op), deadline_uur: wo.deadline_op ? uurBrussel(wo.deadline_op) : '17:00' })
+
 export async function wijzig(admin: Admin, id: string, invoer: Record<string, unknown>, door: Door & { soort: 'team' }) {
   let wo = await leesWo(admin, id)
   if (typeof invoer.versie === 'number' && invoer.versie !== wo.versie) throw Object.assign(new Error('Iemand anders paste deze opdracht intussen aan. Herlaad de pagina.'), { status: 409 })
   const eerst = wo
   const bewaar = async () => {
-    const c = controleerWerkopdracht({ ...wo, ...invoer })
+    const v = { ...metDeadline(wo), ...invoer }
+    if ('deadline_dag' in invoer || 'deadline_uur' in invoer) {
+      const { deadline_dag: dag, deadline_uur: uur } = v
+      if ((dag && !isDag(dag)) || !isUur(uur)) throw new Error('De deadline klopt niet.')
+      v.deadline_op = isDag(dag) ? brusselNaarIso(dag, uur) : null
+    }
+    const c = controleerWerkopdracht(v)
     if (!c.ok) throw new Error(c.fout)
     // De briefing bewaart vanzelf tijdens het typen: schreef een collega er intussen in, dan blijft zijn tekst staan.
     if ('briefing_json' in invoer && !tekstGekend(invoer.briefing_gezien, c.w.briefing, wo.briefing)) throw Object.assign(new Error(TEKST_BOTSING), { status: 409 })
@@ -392,7 +402,7 @@ export async function wijzig(admin: Admin, id: string, invoer: Record<string, un
   // niemand anders dezelfde velden aanpaste.
   for (let poging = 0; !c; poging++) {
     const vers = await leesWo(admin, id)
-    if (typeof invoer.versie === 'number' || poging >= 3 || !veldenOngewijzigd(invoer, eerst, vers)) throw Object.assign(new Error(TEKST_BOTSING), { status: 409 })
+    if (typeof invoer.versie === 'number' || poging >= 3 || !veldenOngewijzigd(invoer, metDeadline(eerst), metDeadline(vers))) throw Object.assign(new Error(TEKST_BOTSING), { status: 409 })
     wo = vers
     c = await bewaar()
   }

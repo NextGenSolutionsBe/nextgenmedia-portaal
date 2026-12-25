@@ -1,6 +1,6 @@
 /**
- * Een venster of pagina die al even openstond in Instellingen, Personeel, Verkoop, NextGenSolutions, Projecten,
- * Werkopdrachten en Ritme: Bewaren past enkel aan wat je zelf veranderde, wat een collega intussen deed blijft staan.
+ * Een venster of pagina die al even openstond in Instellingen, Personeel, Mijn werk, Verkoop, Pipeline, NextGenSolutions,
+ * Projecten, Werkopdrachten en Ritme: Bewaren past enkel aan wat je zelf veranderde, wat een collega intussen deed blijft staan.
  * De echte schermen, routes en servercode, met een nagebootste databank.
  * Draaien: npx tsx --test tests/oud-venster-mensen.test.ts
  */
@@ -15,7 +15,7 @@ const h = React.createElement, niets = () => {}, leeg = () => null
 const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const [IK, KLANT, DEAL, PROJECT, STORY, CARE, KAART, WO, AN, JAN, LIEN, TAAK, LIJST] = Array.from({ length: 13 }, (_, i) => U(i + 1))
 const START = Date.now() + 72 * 3600e3, UUR = 3600e3
-let t: Record<string, any[]> = {}, db: any = null
+let t: Record<string, any[]> = {}, db: any = null, gemeld: any[] = []
 
 /** De opgemaakte editor, als een gewoon tekstvak. */
 const Editor = (p: any) => {
@@ -33,9 +33,13 @@ Object.assign(nep, {
   '@/lib/audit': { logAudit: async () => {}, requestMeta: () => ({ ip: null, userAgent: null }) },
   '@/lib/admin-identiteit': { leesAdminIdentiteit: async () => ({ role: 'admin', naam: 'Jan Voorbeeld', email: null, modules: [] }) },
   '@/lib/uitvoering/rechten-server': { weigerActie: async () => null },
-  '@/lib/bedrijven/afscherming-server': { vastVoor: async () => null, magKlantKoppelen: async () => true, magRijZien: async () => true },
+  '@/lib/bedrijven/afscherming-server': { vastVoor: async () => null, magKlantKoppelen: async () => true, magRijZien: async () => true, magKaartZien: async () => true },
   '@/lib/sales/deal-kaarten-server': { zorgVoorDealKaart: async () => null },
-  '@/lib/personeel/server': { meld: async () => null },
+  '@/lib/personeel/server': {
+    BUCKET: 'personeel', meld: async (_: unknown, m: unknown) => { gemeld.push(m) }, audit: async () => {}, ruimNieuwOp: async () => {}, magGevoelig: async () => true,
+    eisPersoneel: async () => ({ ok: true, admin: db, persoon: { userId: IK, email: null, naam: 'An Voorbeeld', isAdmin: true } }),
+    eisTeamLid: async () => ({ ok: true, admin: db, lid: { id: JAN, voornaam: 'Jan', achternaam: null, email: null, auth_user_id: AN } }),
+  },
   '@/lib/sales/pipelines': { listPipelines: async () => (t.sales_pipelines ?? []).map((r) => ({ ...r })), defaultFromFor: () => null, defaultPipelineId: async () => null },
   '@/lib/sales/service': { getOrCreateSalesOrg: async () => ({ id: 'org', name: 'Verkoop', timezone: 'Europe/Brussels', max_per_day: 0 }), listOwners: async () => [{ id: 'agenda', name: 'Jan', status: 'connected', pipeline_id: null, account_email: null }], logLeadEvent: async () => null, moveLeadToPipeline: async () => null, loadCalendar: async () => ({}) },
   '@/lib/sales/google-calendar': { createEvent: async () => null, moveEvent: async () => null, werkEventBij: async () => null, deleteEvent: async () => null },
@@ -44,6 +48,8 @@ Object.assign(nep, {
   '@/lib/meetings/server': { afspraakHerinneringBijwerken: async () => true }, '@/lib/meetings/kalender-server': { controleerVrij: async () => ({ vrij: true }) },
   '@/components/admin/persoon-foto': { PersoonFoto: leeg, PersoonKnop: leeg, useTeamFotos: () => ({}) },
   '@/components/admin/clickup-taken': { ClickupTaken: leeg, NieuweTaak: leeg },
+  './kaart-activiteit': { KaartActiviteit: leeg, KaartTaken: leeg, useKaartTaken: () => ({ taken: [], setTaken: niets, statusFout: null, laad: niets }) },
+  ...Object.fromEntries(['./klant-koppelen', './mail-opvolging', './voorstel-voorbereiden', './dubbel-blok', '@/components/admin/offertes-bij', '@/components/werkopdrachten/bij-project', '@/components/admin/doorgeven-knop', '@/components/admin/doorverwezen-door', '@/components/admin/btw-opzoeken'].map((m) => [m, new Proxy({}, { get: () => leeg })])),
 })
 Object.assign(globalThis, { window: { addEventListener: niets, removeEventListener: niets }, document: { addEventListener: niets, removeEventListener: niets } })
 const { opNieuwste, tekstGekend, TEKST_BOTSING } = require('../lib/op-nieuwste') as typeof import('../lib/op-nieuwste')
@@ -56,10 +62,12 @@ const vraag = async (route: any, methode: string, body: unknown): Promise<{ stat
   const r = await route[methode](new NextRequest('https://app.test/x', { method: methode, body: JSON.stringify(body) }))
   return { status: r.status, body: await r.json() }
 }
+/** Een route met het id in het adres. */
+const vraagId = (route: any, methode: string, id: string, body: unknown) => vraag({ [methode]: (r: unknown) => route[methode](r, { params: Promise.resolve({ id }) }) }, methode, body)
 const ofFout = (r: { status: number; body: any }) => (r.status === 200 ? r.body : new Error(r.body.error))
 const leesDossier = async (route: any) => { const { NextRequest } = require('next/server'); return (await route.GET(new NextRequest(`https://app.test/x?deel=dossier&personeel=${JAN}`))).json() }
 
-beforeEach(() => { t = {}; db = nepDatabank(t); meldingen.length = 0; server.zoek = ''; console.warn = niets; console.error = niets })
+beforeEach(() => { t = {}; db = nepDatabank(t); meldingen.length = 0; gemeld = []; server.zoek = ''; console.warn = niets; console.error = niets })
 
 test('een lijst of object als geheel: enkel wat jij veranderde komt op wat er nu staat', () => {
   const gezien = { doel: 5, wie: 'An', rijen: [{ id: 'a', n: 1 }, { id: 'b', n: 1 }, { id: 'c', n: 1 }], tags: ['x', 'y'] }
@@ -132,6 +140,44 @@ test('Personeel: het dossier blijft open na het bewaren; een mislukte poging gaa
   assert.deepEqual([rij.functie, rij.telefoon], ['Editor', '011 22 22 22'])
 })
 
+test('Personeel: een werkdag of expertise die een collega intussen aanduidde, blijft aan', async () => {
+  const route = require('../app/api/admin/personeel/[id]/route') as typeof import('../app/api/admin/personeel/[id]/route')
+  const { DossierClient } = require('../app/admin/personeel/[id]/dossier-client') as typeof import('../app/admin/personeel/[id]/dossier-client')
+  t.personeel = [{ id: JAN, voornaam: 'Jan', type: 'student', actief: true, account_status: 'geen', standaard_werkdagen: [1, 4], expertises: ['ai'] }]
+  const [rij] = t.personeel
+  server.antwoord = async ({ url, body }) => (body ? ofFout(await vraagId(route, 'PATCH', JAN, body)) : url.endsWith(JAN) ? { medewerker: { ...rij }, gevoelig: null, documenten: [], verborgenDocumenten: 0, tarieven: [], logboek: [], magFinancieel: false, magGevoelig: false, historiek: {}, intern: { gekoppeld: null, kandidaat: null } } : {})
+  const s = await open(h(DossierClient, { id: JAN }))
+  const bewaar = async (welke: number) => { s.velden().filter((v) => v.type === 'button' && v.tekst === 'Bewaren').at(welke)!.props.onClick(); await s.rust() }
+  Object.assign(rij, { standaard_werkdagen: [1, 2, 4], expertises: ['ai', 'seo'] })
+  await s.klik('wo'); await s.klik('ma'); await bewaar(0)
+  await s.klik('Marketing'); await bewaar(-1)
+  assert.deepEqual([rij.standaard_werkdagen, rij.expertises.sort()], [[2, 3, 4], ['ai', 'marketing', 'seo']])
+  await s.klik('AI'); await bewaar(-1) // het dossier bleef open
+  assert.deepEqual([rij.expertises.sort(), meldingen.filter((m) => m.startsWith('fout'))], [['marketing', 'seo'], []])
+})
+
+test('Team in de klantapp: elke klik geldt op wat er nu staat, en na snelle klikken toont het scherm wat bewaard is', async () => {
+  const route = require('../app/api/admin/instellingen/team/route') as typeof import('../app/api/admin/instellingen/team/route')
+  const { SectieTeam } = require('../app/admin/instellingen/sectie-team') as typeof import('../app/admin/instellingen/sectie-team')
+  t.personeel = [{ id: JAN, voornaam: 'Jan', achternaam: null, actief: true, expert_zichtbaar: false, meeting_zichtbaar: true, klantapp_bedrijven: null }]
+  const [rij] = t.personeel
+  let wacht = Promise.resolve()
+  server.antwoord = async (v) => { if (!v.body) return (await route.GET()).json(); await wacht; return ofFout(await vraag(route, 'PATCH', v.body)) }
+  const s = await open(h(SectieTeam))
+  /** Klikken terwijl het bewaren van de vorige nog loopt; dan wat bewaard is en wat het scherm toont. */
+  const na = async (...knoppen: string[]) => {
+    let door = niets
+    wacht = new Promise((klaar) => { door = klaar })
+    for (const k of knoppen) await s.klik(k)
+    door(); await s.rust()
+    const aan = s.velden().filter((v) => v.type === 'button' && (v.props['aria-pressed'] || v.props['aria-checked'])).map((v) => v.tekst)
+    return [[...rij.klantapp_bedrijven].sort(), rij.expert_zichtbaar, ['NextGenMedia', 'NextGenSolutions', 'Kies jouw expert'].filter((k) => aan.some((x) => x.startsWith(k)))]
+  }
+  rij.klantapp_bedrijven = ['nextgenmedia'] // een collega
+  assert.deepEqual(await na('NextGenSolutions', 'Kies jouw expert'), [['nextgenmedia', 'nextgensolutions'], true, ['NextGenMedia', 'NextGenSolutions', 'Kies jouw expert']])
+  assert.deepEqual([await na('NextGenMedia', 'NextGenSolutions'), meldingen], [[[], true, ['Kies jouw expert']], []])
+})
+
 test('vast 1-op-1-gesprek: het venster toont wat ingesteld is, en een ander uur laat de dag, het ritme en de duur staan', async () => {
   const route = require('../app/api/admin/medewerkers/route') as typeof import('../app/api/admin/medewerkers/route')
   const { EenOpEenTab } = require('../app/admin/personeel/[id]/een-op-een') as typeof import('../app/admin/personeel/[id]/een-op-een')
@@ -153,6 +199,56 @@ test('vast 1-op-1-gesprek: het venster toont wat ingesteld is, en een ander uur 
   await n.klik('Vast gesprek instellen'); await n.klik('In de agenda zetten')
   const { dagen, van, tot, interval_weken } = t.ag_reeksen[1]
   assert.deepEqual([dagen, van, tot, interval_weken], [[2], '10:00', '10:30', 2])
+})
+
+test('1-op-1: ga je tijdens het aanpassen naar een ander gesprek, dan staat dat gesprek in het formulier', async () => {
+  const route = require('../app/api/admin/personeel/[id]/een-op-een/route') as typeof import('../app/api/admin/personeel/[id]/een-op-een/route')
+  const { EenOpEenTab } = require('../app/admin/personeel/[id]/een-op-een') as typeof import('../app/admin/personeel/[id]/een-op-een')
+  t.personeel = [{ id: JAN, auth_user_id: AN }]
+  t.een_op_een = [['2026-12-10', 'Eerste'], ['2026-12-03', 'Tweede']].map(([datum, notities], i) => ({ id: U(80 + i), personeel_id: JAN, datum, notities, afspraken: [], met_naam: 'An', met_user_id: IK, medewerker_user_id: AN, verwijderd_op: null }))
+  server.antwoord = async (v) => (!v.url.endsWith('/een-op-een') ? new Error() : v.body ? ofFout(await vraagId(route, 'POST', JAN, v.body)) : { gesprekken: t.een_op_een.map((g) => ({ ...g })) })
+  const s = await open(h(EenOpEenTab, { id: JAN }))
+  const aanpassen = async (i: number) => { s.velden().filter((v) => v.type === 'button' && v.tekst === 'Aanpassen')[i].props.onClick(); await s.rust() }
+  await aanpassen(0); await aanpassen(1)
+  assert.deepEqual([s.waarde('Datum'), s.waarde('Notities')], ['2026-12-03', 'Tweede'])
+  await s.typ('Notities', 'Tweede, aangevuld'); await s.klik('Bewaren')
+  assert.deepEqual(t.een_op_een.map((g) => [g.datum, g.notities]), [['2026-12-10', 'Eerste'], ['2026-12-03', 'Tweede, aangevuld']])
+})
+
+test('Mijn beschikbaarheid: een ander blok aanklikken toont de uren van dat blok, en Opslaan zonder iets te kiezen verandert niets', async () => {
+  const route = require('../app/api/team/beschikbaarheid/[id]/route') as typeof import('../app/api/team/beschikbaarheid/[id]/route')
+  const { default: Pagina } = require('../app/team/beschikbaarheid/page') as typeof import('../app/team/beschikbaarheid/page')
+  const { maandagVan, plusDagen } = require('../components/personeel/week-kalender') as typeof import('../components/personeel/week-kalender')
+  const { vandaagBE } = require('../components/personeel/ui') as typeof import('../components/personeel/ui')
+  const maandag = maandagVan(vandaagBE())
+  t.personeel_beschikbaarheid = [['09:00', '12:00'], ['13:00', '17:00']].map(([start_tijd, eind_tijd], i) => ({ id: U(70 + i), personeel_id: JAN, datum: plusDagen(maandag, i), start_tijd, eind_tijd, status: 'ingediend' }))
+  server.antwoord = async (v) => (v.body ? ofFout(await vraagId(route, 'PATCH', v.url.split('/').at(-1)!, v.body)) : { beschikbaarheid: t.personeel_beschikbaarheid.map((b) => ({ ...b })), planning: [] })
+  const s = await open(h(Pagina))
+  const blok = async (i: number) => { s.velden().filter((v) => v.props.onClick && v.tekst.includes('Beschikbaar') && v.type !== 'form')[i].props.onClick({ stopPropagation: niets }); await s.rust() }
+  const uren = () => t.personeel_beschikbaarheid.map((b) => `${b.start_tijd}-${b.eind_tijd}`)
+  await blok(0); await blok(1)
+  await s.klik('Opslaan')
+  assert.deepEqual([uren(), meldingen], [['09:00-12:00', '13:00-17:00'], ['Aangepast.']])
+})
+
+test('Mijn planning: enkel een andere status meldt nog altijd wat er al in het verslag staat', async () => {
+  const route = require('../app/api/team/planning/[id]/route') as typeof import('../app/api/team/planning/[id]/route')
+  t.personeel_planning = [{ id: TAAK, personeel_id: JAN, werkstatus: 'bezig', voortgang: 'Eerste versie is af', status: 'bevestigd', datum: '2026-12-24', taak: 'Montage' }]
+  const meldt = async (body: object) => { await vraagId(route, 'PATCH', TAAK, body); return gemeld.at(-1).tekst }
+  assert.equal(await meldt({ werkstatus: 'klaar_voor_controle' }), 'Montage (24/12/2026). Eerste versie is af')
+  assert.equal(await meldt({ werkstatus: 'geblokkeerd', voortgang: 'Wacht op de muziek' }), 'Montage (24/12/2026). Wacht op de muziek')
+  assert.equal(await meldt({ werkstatus: 'klaar_voor_controle', voortgang: '' }), 'Montage (24/12/2026).')
+})
+
+test('Personeel, document vervangen: het blijft in de map waar een collega het intussen zette', async () => {
+  const route = require('../app/api/admin/personeel/[id]/documenten/route') as typeof import('../app/api/admin/personeel/[id]/documenten/route')
+  t.personeel = [{ id: JAN }]
+  t.personeel_documenten = [{ id: TAAK, personeel_id: JAN, naam: 'Kaart.pdf', map: 'identiteit', pad: 'oud.pdf', vervalt_op: null }]
+  db.storage = { from: () => ({ download: async () => ({ data: { size: 10 }, error: null }), remove: async () => ({ error: null }) }) }
+  // Het scherm toonde het nog bij Overig.
+  const r = await vraagId(route, 'POST', JAN, { vervang: TAAK, map: 'overig', pad: `${JAN}/overig/${U(99)}-nieuw.pdf`, naam: 'Nieuw.pdf', mime: 'application/pdf' })
+  const [doc] = t.personeel_documenten
+  assert.deepEqual([r.status, doc.naam, doc.map], [200, 'Nieuw.pdf', 'identiteit'])
 })
 
 test('NextGenSolutions, deal: de waarde van een collega blijft, en de verantwoordelijke die de app voorstelde gaat mee', async () => {
@@ -268,6 +364,48 @@ test('werkopdracht: een veld verlaten zonder te typen bewaart niets; mensen, lin
   assert.deepEqual([taak.titel, taak.beschrijving, taak.geschatte_min], ['Montage', 'Drie versies', 90])
 })
 
+test('werkopdracht, deadline: dag en uur zijn twee vakken; de helft die je niet aanraakte, is wat er nu staat', async () => {
+  const wo = require('../lib/werkopdrachten/server') as typeof import('../lib/werkopdrachten/server')
+  const { Detail } = require('../app/admin/werkopdrachten/[id]/detail') as typeof import('../app/admin/werkopdrachten/[id]/detail')
+  const { brusselNaarIso: op, dagBrussel, uurBrussel } = require('../lib/personeel/tijd') as typeof import('../lib/personeel/tijd')
+  t.werkopdrachten = [{ id: WO, titel: 'Video', status: 'concept', prioriteit: 'normaal', versie: 1, start_op: null, deadline_op: op('2027-01-15', '17:00'), links: [], verwijderd_op: null }]
+  const [rij] = t.werkopdrachten, staat = () => (rij.deadline_op ? [dagBrussel(rij.deadline_op), uurBrussel(rij.deadline_op)] : null)
+  let ertussen: null | (() => void) = null
+  db = nepDatabank(t, { ervoor: () => { ertussen?.(); ertussen = null } })
+  server.antwoord = async ({ body }) => {
+    if (body) try { await wo.wijzig(db, WO, body, team); return { ok: true } } catch (e) { return e }
+    return { wo: { ...rij }, klant: null, project: null, contract: null, mensen: [], fases: [], taken: [], bestanden: [], uren: [], events: [], medewerkers: [], updates: [] }
+  }
+  const scherm = async () => {
+    const s = await open(h(Detail, { id: WO, magAanpassen: true }))
+    const vak = (label: string) => { const alles = s.velden(), i = alles.findIndex((v) => v.type === 'label' && v.tekst === label); return alles.slice(i).find((v) => v.props.onBlur)!.props }
+    return { waarde: (label: string) => vak(label).defaultValue, verlaat: async (label: string, value: string) => { await vak(label).onBlur({ target: { value } }); await s.rust() } }
+  }
+  const [een, twee] = [await scherm(), await scherm()]
+  rij.deadline_op = op('2027-01-15', '12:00') // een collega: ander uur
+  await een.verlaat('Deadline', '2027-01-18')
+  assert.deepEqual([staat(), een.waarde('Om')], [['2027-01-18', '12:00'], '12:00'])
+  await twee.verlaat('Om', '10:00') // daar staat nog 15 januari
+  assert.deepEqual(staat(), ['2027-01-18', '10:00'])
+  // Net ertussen: het uur van een collega telt mee, maar kozen jullie allebei een dag, dan hoor je het.
+  ertussen = () => Object.assign(rij, { versie: 90, deadline_op: op('2027-01-18', '09:30') })
+  await een.verlaat('Deadline', '2027-01-19')
+  assert.deepEqual([staat(), meldingen], [['2027-01-19', '09:30'], []])
+  ertussen = () => Object.assign(rij, { versie: 95, deadline_op: op('2027-01-25', '09:30') })
+  await een.verlaat('Deadline', '2027-01-20')
+  assert.deepEqual([staat(), meldingen], [['2027-01-25', '09:30'], [`fout: ${TEKST_BOTSING}`]])
+  // Weghalen, een ander uur als een collega ze intussen weghaalde, een nieuwe, en een tabblad van voor deze versie.
+  await een.verlaat('Deadline', '')
+  assert.equal(staat(), null)
+  await twee.verlaat('Om', '11:00')
+  assert.equal(staat(), null)
+  await een.verlaat('Deadline', '2027-02-01')
+  assert.deepEqual(staat(), ['2027-02-01', '17:00'])
+  await wo.wijzig(db, WO, { deadline_op: op('2027-02-02', '08:00') }, team)
+  assert.deepEqual(staat(), ['2027-02-02', '08:00'])
+  await assert.rejects(wo.wijzig(db, WO, { deadline_dag: '20270-02-02' }, team), { message: 'De deadline klopt niet.' })
+})
+
 test('project: wie een collega toevoegde blijft; fases die iemand anders intussen aanpaste, geven een melding', async () => {
   const { wijzigKaart, bewaarFases } = require('../lib/uitvoering/server') as typeof import('../lib/uitvoering/server')
   const { fasesVan } = require('../lib/uitvoering/model') as typeof import('../lib/uitvoering/model')
@@ -279,6 +417,49 @@ test('project: wie een collega toevoegde blijft; fases die iemand anders intusse
   const eerst = await bewaarFases(db, 'audit', [...gezien, { label: 'Nabespreken' }], gezien)
   await assert.rejects(bewaarFases(db, 'audit', gezien.slice(1), gezien), { message: AANGEPAST, status: 409 })
   assert.deepEqual(await bewaarFases(db, 'audit', eerst.slice(1), eerst), eerst.slice(1))
+})
+
+test('Pipeline, kaarten aanvullen: de dienst uit de titel komt enkel op een kaart die er nog geen heeft', async () => {
+  const route = require('../app/api/admin/opdrachten/aanvullen/route') as typeof import('../app/api/admin/opdrachten/aanvullen/route')
+  const { AanvullenDialoog } = require('../app/admin/opdrachten/aanvullen-dialoog') as typeof import('../app/admin/opdrachten/aanvullen-dialoog')
+  const kaart = (id: string) => ({ id, titel: 'Website', status: 'open', diensten: [], verantwoordelijke: null, client_id: null, btw_nummer: null })
+  t.opdrachten = [kaart(KAART), kaart(DEAL)]
+  server.antwoord = async (v) => ofFout(await vraag(route, 'POST', v.body))
+  const s = await open(h(AanvullenDialoog, { kaarten: t.opdrachten.map((o) => ({ ...o })) as any, onClose: niets, onKlaar: niets }))
+  t.opdrachten[0].diensten = ['grafisch'] // een collega
+  await s.klik('Bewaren')
+  assert.deepEqual([t.opdrachten.map((o) => o.diensten), meldingen], [[['grafisch'], ['webdesign']], ['1 kaart aangevuld.']])
+})
+
+test('Pipeline, kaartvenster en verplaatsvraag: een dienst die een collega intussen aanduidde, blijft op de kaart', async () => {
+  const route = require('../app/api/admin/opdrachten/route') as typeof import('../app/api/admin/opdrachten/route')
+  const { OpdrachtVenster } = require('../app/admin/opdrachten/opdracht-venster') as typeof import('../app/admin/opdrachten/opdracht-venster')
+  const { VerplaatsDialoog } = require('../app/admin/opdrachten/verplaats-dialoog') as typeof import('../app/admin/opdrachten/verplaats-dialoog')
+  t.opdrachten = [{ id: KAART, titel: 'Voorbeeld', status: 'open', diensten: ['webdesign'], verantwoordelijke: 'Bram', client_id: null, klant_vrij: 'Voorbeeld', contract_id: null, invoice_id: null }]
+  const [rij] = t.opdrachten
+  const diensten = () => [...rij.diensten].sort()
+  let wacht: Promise<void> | null = null, door = niets
+  server.antwoord = async (v) => { if (!v.body) return {}; const r = ofFout(await vraag(route, 'PATCH', v.body)); await wacht; return r }
+  /** Zoals het bord: na het bewaren komt de kaart opnieuw van de server. */
+  const Bord = () => {
+    const [o, zet] = React.useState({ ...rij })
+    return h(OpdrachtVenster, { o, nieuwKolom: 'potentieel', klanten: [], contracten: [], facturen: [], namen: ['Bram'], ik: 'Bram', onClose: niets, onVerplaats: niets, onStap: niets, onVerwijder: niets, onKlantNieuw: niets, onOpgeslagen: () => zet({ ...rij }) } as any)
+  }
+  const s = await open(h(Bord))
+  rij.diensten = ['webdesign', 'grafisch']
+  wacht = new Promise((klaar) => { door = klaar })
+  await s.klik('Gegevens'); await s.klik('Advertising'); await s.klik('Bewaren')
+  assert.deepEqual(diensten(), ['advertising', 'grafisch', 'webdesign'])
+  await s.klik('Advertising') // toch niet, terwijl het bewaren nog loopt
+  door(); await s.rust()
+  await s.klik('Bewaren')
+  assert.deepEqual([diensten(), meldingen], [['grafisch', 'webdesign'], ['Bewaard.', 'Bewaard.']])
+
+  // Verplaatsen: de vraag staat er enkel op een kaart zonder dienst.
+  const o = { ...rij, diensten: [] } as any
+  const v = await open(h(VerplaatsDialoog, { o, soort: 'afronden', contracten: [], onClose: niets, onBevestig: async (_, extra) => (await vraag(route, 'PATCH', { id: KAART, ...extra })).status === 200 }))
+  await v.klik('Marketing consultancy'); await v.klik('Toch afronden')
+  assert.deepEqual(diensten(), ['consultancy', 'grafisch', 'webdesign'])
 })
 
 test('verkoopafspraak: een notitie uit een ouder venster zet de afspraak niet terug op het vorige uur', async () => {

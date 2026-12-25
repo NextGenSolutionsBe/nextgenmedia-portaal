@@ -64,6 +64,8 @@ export type VerplaatsExtra = {
   notitie?: string | null
   btw_nummer?: string | null
   diensten?: string[]
+  /** De diensten die op de kaart stonden: wat een collega er intussen bij zette, blijft. */
+  diensten_gezien?: string[]
   klant_vrij?: string | null
 }
 

@@ -13,7 +13,6 @@ import { TakenBord } from '@/components/werkopdrachten/taken-bord'
 import { Bestanden } from '@/components/werkopdrachten/bestanden'
 import { Fases, Uren, Tijdlijn } from '@/components/werkopdrachten/onderdelen'
 import { Briefing } from '@/components/werkopdrachten/briefing'
-import { brusselNaarIso } from '@/lib/personeel/tijd'
 
 const API = maakApi('/api/admin/werkopdrachten')
 
@@ -156,8 +155,9 @@ export function Detail({ id, magAanpassen }: { id: string; magAanpassen: boolean
             <div className="grid grid-cols-2 gap-2">
               <label className="text-xs text-gray-600">Start<Vak type="date" className="input-base mt-1 !py-1.5 text-sm" waarde={wo.start_op ?? ''} disabled={!mag} onBewaar={(v) => wijzig({ start_op: v || null })} /></label>
               <label className="text-xs text-gray-600">Geschatte uren<Vak inputMode="decimal" className="input-base mt-1 !py-1.5 text-sm" waarde={String(wo.geschatte_uren ?? '')} disabled={!mag} onBewaar={(v) => wijzig({ geschatte_uren: v.trim() || null })} /></label>
-              <label className="text-xs text-gray-600">Deadline<Vak type="date" className="input-base mt-1 !py-1.5 text-sm" waarde={dagVan(wo.deadline_op)} disabled={!mag} onBewaar={(dag) => wijzig({ deadline_op: dag ? brusselNaarIso(dag, uurVan(wo.deadline_op)) : null })} /></label>
-              <label className="text-xs text-gray-600">Om<Vak type="time" className="input-base mt-1 !py-1.5 text-sm" waarde={uurVan(wo.deadline_op)} disabled={!mag || !wo.deadline_op} onBewaar={(uur) => !!wo.deadline_op && wijzig({ deadline_op: brusselNaarIso(dagVan(wo.deadline_op), uur || '17:00') })} /></label>
+              {/* Dag en uur apart: het vak dat je niet aanraakte, toont daarna wat een collega er intussen koos. */}
+              <label className="text-xs text-gray-600">Deadline<Vak key={dagVan(wo.deadline_op)} type="date" className="input-base mt-1 !py-1.5 text-sm" waarde={dagVan(wo.deadline_op)} disabled={!mag} onBewaar={(dag) => wijzig({ deadline_dag: dag || null })} /></label>
+              <label className="text-xs text-gray-600">Om<Vak key={uurVan(wo.deadline_op)} type="time" className="input-base mt-1 !py-1.5 text-sm" waarde={uurVan(wo.deadline_op)} disabled={!mag || !wo.deadline_op} onBewaar={(uur) => !!wo.deadline_op && wijzig({ deadline_uur: uur || '17:00' })} /></label>
             </div>
             <div className="flex gap-1.5 flex-wrap">
               {(['laag', 'normaal', 'hoog', 'dringend'] as const).map((p) => <button key={p} type="button" disabled={!mag} onClick={() => void wijzig({ prioriteit: p })} className={`rounded-full px-2.5 py-0.5 text-xs border capitalize ${wo.prioriteit === p ? 'bg-black text-white border-black' : 'border-gray-200 text-gray-600'}`}>{p}</button>)}
