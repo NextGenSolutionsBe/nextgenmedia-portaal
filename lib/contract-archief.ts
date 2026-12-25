@@ -152,7 +152,7 @@ function wikkel(tekst: string, font: PDFFont, grootte: number, breedte: number):
 }
 
 /** Onleesbare tekens (buiten WinAnsi) vervangen, anders weigert de standaardfont. */
-const veilig = (s: string) => s.replace(/[^\x20-\x7E -ÿ€]/g, '?').replace(/€/g, 'EUR ')
+const veilig = (s: string) => s.replace(/[^\x20-\x7E\xA0-\xFF€]/g, '?').replace(/€/g, 'EUR ')
 
 function hexKleur(hex: string | null | undefined, terugval: [number, number, number]): [number, number, number] {
   const m = String(hex ?? '').trim().match(/^#?([0-9a-f]{6})$/i)

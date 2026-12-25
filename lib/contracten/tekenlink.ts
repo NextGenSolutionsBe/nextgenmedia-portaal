@@ -6,8 +6,9 @@ import { klantVelden, saneerVelden } from './ons-velden'
  * server. Puur, getest in tests/tekenlink.test.ts. Enkel op de server gebruiken.
  */
 
-/** Eén regel tekst: geen nieuwe regels (die komen anders in de mail aan Legal terecht). */
-export const eenRegel = (v: unknown, max = 200): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '')
+/** Eén regel tekst: geen nieuwe regels (die komen anders in de mail aan Legal terecht), geen stuurtekens en geen halve emoji aan het einde. */
+export const eenRegel = (v: unknown, max = 200): string =>
+  typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max).replace(/[\ud800-\udbff]$/, '') : ''
 
 /** Merkteken van de pdf die de ondertekenaar ziet, zonder het pad te tonen. */
 export const documentVersie = (pdfPad: unknown): string => createHash('sha256').update(String(pdfPad ?? '')).digest('hex').slice(0, 32)

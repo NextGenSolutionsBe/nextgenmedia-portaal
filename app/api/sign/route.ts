@@ -247,11 +247,17 @@ async function postMetAkkoord(req: NextRequest) {
         ip_address: ip,
         user_agent: userAgent,
       }
-      let { error: sigErr } = await admin.from('contract_signatures').insert({
-        ...sigRij, voorwaarden_akkoord_op: signedAt, privacy_akkoord_op: signedAt, akkoord_details: akkoordDetails(signedAt, baseUrl(), eigenVoorwaarden),
-      })
+      const akkoord = { voorwaarden_akkoord_op: signedAt, privacy_akkoord_op: signedAt, akkoord_details: akkoordDetails(signedAt, baseUrl(), eigenVoorwaarden) }
+      let { error: sigErr } = await admin.from('contract_signatures').insert({ ...sigRij, ...akkoord })
       if (sigErr && /voorwaarden_akkoord_op|privacy_akkoord_op|akkoord_details|schema cache|column/i.test(sigErr.message)) {
         ({ error: sigErr } = await admin.from('contract_signatures').insert(sigRij))
+      }
+      // Het contract staat al op getekend: het bewijs hoort er altijd bij, desnoods zonder de contactgegevens uit
+      // het formulier. Enkel als er zeker nog geen rij staat (een weggevallen antwoord kan toch bewaard zijn).
+      if (sigErr) {
+        const { data: staatEr } = await admin.from('contract_signatures').select('id').eq('contract_id', contract_id).eq('signed_at', signedAt)
+        if (staatEr?.length) sigErr = null
+        else if (staatEr) ({ error: sigErr } = await admin.from('contract_signatures').insert({ ...sigRij, signer_phone: null, signer_address: null, signer_vat: null, ...akkoord }))
       }
       if (sigErr) console.error('[sign] handtekeningrij niet bewaard:', sigErr.message)
     } catch { }
