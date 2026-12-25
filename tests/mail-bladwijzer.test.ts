@@ -137,13 +137,13 @@ test('weigert de databank dat ene voorstel zelf, dan leest de app gewoon verder'
   assert.equal(scan.get('mail_project_scan')!.laatste_uid, 11)
 })
 
-test('staan er na een tijd zonder lezen honderden mails, dan leest de app ze ronde per ronde bij', async () => {
-  scan.set('mail_project_scan', { mailbox: BUS, uidvalidity: 7, laatste_uid: 10 })
+for (const [tabel, ronde, standen] of [['mail_project_scan', projecten, [55, 100]], ['ag_mail_scan', uitnodigingen, [260]]] as const) test(`${tabel}: staan er na een tijd zonder lezen honderden mails, dan leest de app ze gewoon bij`, async () => {
+  scan.set(tabel, { mailbox: BUS, uidvalidity: 7, laatste_uid: 10 })
   // Zo lang zijn de id's van Outlook.
   staat.mails = Array.from({ length: 250 }, (_, i) => ({ uid: 11 + i, onderwerp: `Vraag ${i}`, id: `<${adres(String(i).padStart(40, 'A'), 'db9pr04mb8234.eurprd04.prod.outlook.test')}>` }))
-  for (const tot of [55, 100]) {
-    assert.equal((await projecten())[0].fout, null)
-    assert.equal(scan.get('mail_project_scan')!.laatste_uid, tot)
+  for (const tot of standen) {
+    assert.equal((await ronde())[0].fout, null)
+    assert.equal(scan.get(tabel)!.laatste_uid, tot)
   }
 })
 

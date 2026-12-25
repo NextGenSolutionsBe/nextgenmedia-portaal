@@ -38,7 +38,7 @@ const { default: MeetingsPage } = require('../app/admin/meetings/page') as typeo
 /** Het antwoord van de server; null = een storing. */
 let antwoord: (url: string, body: any) => unknown = () => null
 globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
-  const a = antwoord(url, init.body ? JSON.parse(String(init.body)) : null)
+  const a = await antwoord(url, init.body ? JSON.parse(String(init.body)) : null)
   return Response.json(a ?? { error: 'Er ging iets mis.' }, { status: a ? 200 : 500 })
 }) as unknown as typeof fetch
 const open = async (Component: (p: any) => any, props: Record<string, unknown> = {}) => {
@@ -97,12 +97,13 @@ test('leads importeren: gaat een pakket mis, dan blijft het venster open en stuu
   assert.deepEqual([klaar, meldingen.at(-1)], [2, 'success: 1500 bedrijven toegevoegd aan "Proeflijst".'])
 })
 
+const setter = { id: 's1', name: 'An', hourly_rate_cents: 1500, commission_pct: 7 }
+const stat = { setter, seconds: 3600, earnedCents: 1500, closedSeconds: 3600, closedEarnedCents: 1500, runningSince: null, appointments: 1, won: 0, lost: 0, open: 1, dealValueCents: 0, commissionCents: 0, totalCents: 1500, gewogenOmzetCents: 0, resultaatCents: -1500, roi: null, deals: [] }
+const goed = (url: string) => (url.includes('/payouts')
+  ? { payouts: [{ setterId: 's1', setterName: 'An', month: new URL(url, 'https://app.test').searchParams.get('month'), kind: 'hours', amountCents: 1500, status: 'open', paidAt: null }] }
+  : { stats: [stat], isAdmin: true })
+
 test('resultaten: is een maand niet te laden, dan staan de uitbetalingen van een andere maand er niet onder', async () => {
-  const setter = { id: 's1', name: 'An', hourly_rate_cents: 1500, commission_pct: 7 }
-  const stat = { setter, seconds: 3600, earnedCents: 1500, closedSeconds: 3600, closedEarnedCents: 1500, runningSince: null, appointments: 1, won: 0, lost: 0, open: 1, dealValueCents: 0, commissionCents: 0, totalCents: 1500, gewogenOmzetCents: 0, resultaatCents: -1500, roi: null, deals: [] }
-  const goed = (url: string) => (url.includes('/payouts')
-    ? { payouts: [{ setterId: 's1', setterName: 'An', month: new URL(url, 'https://app.test').searchParams.get('month'), kind: 'hours', amountCents: 1500, status: 'open', paidAt: null }] }
-    : { stats: [stat], isAdmin: true })
   for (const route of ['/sales/stats', '/sales/payouts']) {
     antwoord = goed; meldingen.length = 0
     const s = await open(ResultsClient)
@@ -114,6 +115,23 @@ test('resultaten: is een maand niet te laden, dan staan de uitbetalingen van een
     assert.deepEqual(meldingen, ['error: Er ging iets mis.'])
     // Wat wel geladen is, blijft staan.
     assert.equal(/Per appointment setter/.test(s.tekst()), route === '/sales/payouts')
+  }
+})
+
+test('resultaten: wie snel van maand wisselt, krijgt nooit het tragere antwoord van een andere maand te zien', async () => {
+  for (const route of ['/sales/stats', '/sales/payouts']) {
+    let laatLos = () => {}, eerste = '', betaald = ''
+    antwoord = async (url, b) => {
+      if (b) { betaald = b.month; return { ok: true } }
+      if (url.includes(route) && !eerste) { eerste = new URL(url, 'https://app.test').searchParams.get('month')!; await new Promise<void>((r) => { laatLos = r }) }
+      return goed(url)
+    }
+    const s = await open(ResultsClient)
+    s.teken().find((e) => e.props['aria-label'] === 'Vorige maand')!.props.onClick()
+    s.teken(); await s.rust()
+    laatLos(); await s.rust()
+    await s.klik('Op betaald zetten')
+    assert.ok(eerste && betaald < eerste, `${route}: ${betaald} is de maand die er staat, niet ${eerste}`)
   }
 })
 
