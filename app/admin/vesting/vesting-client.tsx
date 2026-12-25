@@ -924,11 +924,11 @@ function WamDialoog({ rij, klanten, module, onClose }: { rij: WamRij | null; kla
 
   // Meelezen: hoeveel termijnen levert dit schema op, en wat is de prognose?
   const schema = wamSchema({
-    start_datum: f.start_datum || null, contract_maanden: n(f.contract_maanden), bedrag_per_factuur: n(f.bedrag_per_factuur),
-    frequentie: f.frequentie, btw_pct: n(f.btw_pct) ?? 21,
+    start_datum: f.start_datum || null, contract_maanden: leesGetal(f.contract_maanden), bedrag_per_factuur: leesGetal(f.bedrag_per_factuur),
+    frequentie: f.frequentie, btw_pct: leesGetal(f.btw_pct) ?? 21,
   })
   const prognoseSchema = schema.reduce((t, x) => t + x.bedrag_excl, 0)
-  const historiek = n(f.netto_ontvangen) ?? 0
+  const historiek = leesGetal(f.netto_ontvangen) ?? 0
   const gefactureerdeTermijnen = rij ? null : 0 // enkel informatief bij nieuw
 
   const bewaar = async () => {
@@ -1576,7 +1576,7 @@ function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; m
         <div className="rounded-lg border border-gray-200 bg-white p-2.5 space-y-1.5">
           <div className="text-[11px] font-medium text-gray-500">Uitgesloten kosten (€){(c.directe_kosten_facturen ?? 0) > 0 && <span className="font-normal"> · uit facturen {formatEuro(c.directe_kosten_facturen ?? 0)}</span>}</div>
           <input className="w-32 rounded-lg border border-gray-200 px-2 py-1.5 text-xs" inputMode="decimal" value={kosten} onChange={(e) => setKosten(e.target.value)} aria-label="Uitgesloten kosten"
-            onBlur={() => { const v = Number(kosten.replace(/\s/g, '').replace(',', '.')); if (!Number.isFinite(v) || v < 0) { toast.error('Geef een geldig bedrag.'); return } if (v !== Number(c.uitgesloten_kosten ?? 0)) zet('kosten', { uitgesloten_kosten: v }) }}
+            onBlur={() => { const v = kosten.trim() ? leesGetal(kosten) : 0; if (v === null || v < 0) { toast.error('Geef een geldig bedrag.'); return } if (v !== Number(c.uitgesloten_kosten ?? 0)) zet('kosten', { uitgesloten_kosten: v }) }}
             onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
         </div>
       </div>

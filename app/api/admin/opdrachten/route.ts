@@ -1,5 +1,6 @@
 import { waitUntil } from '@vercel/functions'
 import { safeMessage } from '@/lib/api-error'
+import { leesGetal } from '@/lib/getal'
 import { klantOntbreekt } from '@/lib/opdrachten-keuze'
 import { NextRequest, NextResponse } from 'next/server'
 import { vastBedrijf } from '@/lib/team/rollen'
@@ -123,16 +124,11 @@ const tekst = (v: unknown, max: number): string | null => {
   return s ? s.slice(0, max) : null
 }
 
-/** Bedrag in euro (komma of punt), >= 0. Leeg = null; onzin = undefined (weigeren). */
+/** Bedrag in euro zoals mensen het typen ("4.950" = 4950), >= 0. Leeg = null; onzin = undefined (weigeren). */
 const bedrag = (v: unknown): number | null | undefined => {
-  if (v === null || v === undefined) return null
-  let t = String(v).trim().replace(/\s|€/g, '')
-  if (!t) return null
-  // Belgische notatie: "4.950,50" → punten zijn duizendtallen, de komma is het decimaalteken.
-  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.')
-  if (!/^\d+(\.\d+)?$/.test(t)) return undefined
-  const n = Number(t)
-  return Number.isFinite(n) && n >= 0 && n < 1e9 ? Math.round(n * 100) / 100 : undefined
+  if (!String(v ?? '').replace(/[\s€]/g, '')) return null
+  const n = leesGetal(v)
+  return n !== null && n >= 0 && n < 1e9 ? Math.round(n * 100) / 100 : undefined
 }
 
 const uuid = (v: unknown): string | null => {

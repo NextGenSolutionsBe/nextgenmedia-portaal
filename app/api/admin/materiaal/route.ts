@@ -7,6 +7,7 @@ import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { mailUitgeleend, mailTeruggebracht, typeUitPersoneel, ONTLENER_TYPES, type Uitlening } from '@/lib/materiaal/model'
 import { regelsUit } from '@/lib/materiaal/factuur'
 import { isGewoonPad } from '@/lib/veilig-pad'
+import { leesGetal } from '@/lib/getal'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -32,7 +33,6 @@ const ISO = /^\d{4}-\d{2}-\d{2}$/
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const BUCKET = 'documenten'
 const tekst = (v: unknown, max = 500) => { const t = String(v ?? '').trim(); return t ? t.slice(0, max) : null }
-const getal = (v: unknown) => { if (v === null || v === undefined || v === '') return null; const n = Number(String(v).replace(',', '.')); return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null }
 /** Lijstje (inhoud, kenmerken): uit een array of een tekstvak met één per regel; leeg = null. */
 const lijstVan = (v: unknown) => { const l = regelsUit(v); return l.length ? l : null }
 const FACTUUR_PAD = /^materiaal\/facturen\/[0-9a-f-]{36}\/[^/]{1,200}$/i
@@ -249,9 +249,11 @@ export async function POST(req: NextRequest) {
       const categorie = typeof b.categorie_id === 'string' && UUID.test(b.categorie_id) ? b.categorie_id : null
       if (!naam) return NextResponse.json({ error: 'Geef het materiaal een naam.' }, { status: 400 })
       if (!categorie) return NextResponse.json({ error: 'Kies een categorie.' }, { status: 400 })
+      const waarde = leesGetal(b.aankoopwaarde)
+      if (String(b.aankoopwaarde ?? '').trim() && (waarde === null || waarde < 0)) return NextResponse.json({ error: 'De waarde is geen geldig bedrag.' }, { status: 400 })
       const velden: Record<string, unknown> = {
         naam, categorie_id: categorie, merk: tekst(b.merk, 120), model: tekst(b.model, 120), serienummer: tekst(b.serienummer, 120),
-        aankoopdatum: typeof b.aankoopdatum === 'string' && ISO.test(b.aankoopdatum) ? b.aankoopdatum : null, aankoopwaarde: getal(b.aankoopwaarde), opmerkingen: tekst(b.opmerkingen, 2000),
+        aankoopdatum: typeof b.aankoopdatum === 'string' && ISO.test(b.aankoopdatum) ? b.aankoopdatum : null, aankoopwaarde: waarde === null ? null : Math.round(waarde * 100) / 100, opmerkingen: tekst(b.opmerkingen, 2000),
         // Wat het is, wat erbij zit en de aankoop (ook uit de factuur gelezen).
         omschrijving: tekst(b.omschrijving, 1000), inhoud: lijstVan(b.inhoud), kenmerken: lijstVan(b.kenmerken),
         leverancier: tekst(b.leverancier, 160), factuurnummer: tekst(b.factuurnummer, 80),

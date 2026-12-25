@@ -17,6 +17,7 @@ import {
 } from '@/lib/opdrachten-kanban'
 import type { OpdrachtStatus } from '@/lib/opdrachten'
 import { formatEuro } from '@/lib/utils'
+import { leesGetal } from '@/lib/getal'
 import { geopendTekst } from '@/lib/klant-geopend'
 import { KlantKiezer, type KlantOptie } from '@/components/admin/klant-kiezer'
 import { KlantKoppelen } from './klant-koppelen'
@@ -154,10 +155,10 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
   // Wat een dicht blok in één regel toont. Niets is verplicht behalve de verantwoordelijke:
   // wat nog ontbreekt staat er rustig bij ("nog aan te vullen").
   const nogAanTeVullen = o ? ontbreektVoorFase(kolom, { naam: klantNaam, btw: klantBtw || c.btw_nummer, diensten: c.diensten }) : []
-  const waardeGetal = Number(String(c.bedrag_excl).replace(',', '.'))
+  const waardeGetal = leesGetal(c.bedrag_excl)
   const gegevensKort = [
     c.diensten.length ? projectOnderwerp(c.diensten) : null,
-    c.bedrag_excl && Number.isFinite(waardeGetal) ? formatEuro(waardeGetal) : o?.waarde ? formatEuro(o.waarde) : null,
+    waardeGetal !== null ? formatEuro(waardeGetal) : o?.waarde ? formatEuro(o.waarde) : null,
     nogAanTeVullen.length ? `nog aan te vullen: ${nogAanTeVullen.join(', ')}` : null,
   ].filter(Boolean).join(' · ')
   const OFFERTE_STAND: Record<string, string> = { concept: 'concept', verstuurd: 'verstuurd', geaccepteerd: 'bevestigd', ingetrokken: 'ingetrokken' }

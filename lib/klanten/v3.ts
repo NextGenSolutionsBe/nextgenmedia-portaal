@@ -3,6 +3,7 @@
  * tests/werking-v3-fase8.test.ts. De server staat in `v3-server.ts`.
  */
 import type { WerkingInstellingen } from '@/lib/werking/instellingen'
+import { leesGetal } from '@/lib/getal'
 
 export type Tak = 'nextgenmedia' | 'nextgensolutions'
 export const TAKKEN: { key: Tak; naam: string }[] = [{ key: 'nextgenmedia', naam: 'Media' }, { key: 'nextgensolutions', naam: 'Solutions' }]
@@ -32,10 +33,9 @@ export const gunstenDitKwartaal = (gunsten: Gunst[], dag: string) => gunsten.fil
 export function controleerGunst(v: { wat?: unknown; normaal_bedrag?: unknown }): { ok: true; wat: string; normaal_bedrag: number | null } | { ok: false; fout: string } {
   const wat = typeof v.wat === 'string' ? v.wat.replace(/\s+/g, ' ').trim().slice(0, 300) : ''
   if (wat.length < 3) return { ok: false, fout: 'Zeg wat je gratis doet.' }
-  const ruw = v.normaal_bedrag
-  if (ruw === null || ruw === undefined || ruw === '') return { ok: true, wat, normaal_bedrag: null }
-  const n = typeof ruw === 'string' ? Number(ruw.replace(/\./g, '').replace(',', '.')) : Number(ruw)
-  if (!Number.isFinite(n) || n < 0 || n > 1_000_000) return { ok: false, fout: 'Het bedrag klopt niet.' }
+  if (!String(v.normaal_bedrag ?? '').trim()) return { ok: true, wat, normaal_bedrag: null }
+  const n = leesGetal(v.normaal_bedrag)
+  if (n === null || n < 0 || n > 1_000_000) return { ok: false, fout: 'Het bedrag klopt niet.' }
   return { ok: true, wat, normaal_bedrag: Math.round(n * 100) / 100 }
 }
 
