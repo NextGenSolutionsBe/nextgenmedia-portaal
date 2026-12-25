@@ -214,7 +214,7 @@ export async function POST(req: NextRequest) {
     // overlapt. Intern mag elk tijdstip, dus dit is een waarschuwing: wie ze
     // gezien heeft, bevestigt met toch_conflict.
     if (b.controleer_vrij === true && b.toch_conflict !== true) {
-      const c = await controleerConflicten(admin, { agendaId: agenda.id, start: Date.parse(w.startsAt), eind: Date.parse(w.endsAt) })
+      const c = await controleerConflicten(admin, { agendaId: agenda.id, start: Date.parse(w.startsAt), eind: Date.parse(w.endsAt), kijker: persoon })
       if (c.lijst.length || !c.betrouwbaar) {
         return NextResponse.json({
           error: c.lijst.length ? 'Er staat al iets in de agenda op dit moment.' : `Conflicten konden niet gecontroleerd worden: ${c.fout}`,

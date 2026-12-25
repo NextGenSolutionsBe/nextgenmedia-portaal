@@ -4,8 +4,12 @@ import type { Space, Map as AgMap, Lijst, DocKort, BestandKort, Item, Label, Per
 import { dag } from '@/lib/meetings/model'
 import { shootAlsItem, zichtVoorBedrijf, type ShootRij } from '@/lib/agenda/model'
 import { persoonVanGebruiker } from '@/lib/agenda/personen-server'
-import { vastVoor, klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
-import { alleRijen } from '@/lib/alle-rijen'
+import { klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
+import { meetingVanVast } from '@/lib/bedrijven/afscherming'
+import { vastBedrijf } from '@/lib/team/rollen'
+import { getStaffRow } from '@/lib/supabase/server'
+import { magActie, rolVanStaff } from '@/lib/instellingen/model'
+import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { bestandZichtbaar } from '@/lib/agenda/bijlagen'
 
 type Admin = SupabaseClient
@@ -23,7 +27,7 @@ type Admin = SupabaseClient
  * van dat bedrijf is (zichtVoorBedrijf), plus wat van hem is.
  */
 
-export type Kijker = { persoonId: string; userId: string; naam: string; isAdmin: boolean; vast?: string | null }
+export type Kijker = { persoonId: string; userId: string; naam: string; isAdmin: boolean; vast?: string | null; /** Login en het adres in de agenda (kan verschillen). */ emails?: string[] }
 
 export type Zicht = {
   ik: string
@@ -39,8 +43,53 @@ export type Zicht = {
 export async function kijkerVan(admin: Admin, p: { userId: string; naam: string | null; email: string; isAdmin: boolean }): Promise<Kijker | null> {
   const persoon = await persoonVanGebruiker(admin, p.userId)
   if (!persoon) return null
-  const vast = p.isAdmin ? null : await vastVoor(p.userId).catch(() => null)
-  return { persoonId: persoon.id, userId: p.userId, naam: persoon.naam || p.naam || p.email, isAdmin: p.isAdmin, vast }
+  let vast: string | null = null
+  if (!p.isAdmin) {
+    // Niet te lezen is niet hetzelfde als "geen beperking": dan liever een fout dan de agenda van het andere bedrijf.
+    const staff = await getStaffRow(p.userId)
+    if (!staff) throw new Error(NIET_GELEZEN)
+    vast = vastBedrijf(staff.bedrijven ?? null)
+  }
+  return { persoonId: persoon.id, userId: p.userId, naam: persoon.naam || p.naam || p.email, isAdmin: p.isAdmin, vast, emails: [p.email, persoon.email].filter((e): e is string => !!e) }
+}
+
+const NIET_GELEZEN = 'De agenda kon niet gelezen worden. Probeer het opnieuw.'
+
+/**
+ * De kijker achter een agenda-abonnement (iCal). Daar is niemand ingelogd, dus kijken we zelf na of het
+ * account nog bestaat, niet geblokkeerd is, de agenda nog mag zien en aan één bedrijf vastzit.
+ * Null = geen toegang (meer). Lukt het lezen niet, dan een fout (nooit "geen toegang": agenda-apps
+ * gooien het abonnement dan weg).
+ */
+export async function kijkerVanLink(admin: Admin, persoon: { id: string; naam: string; user_id: string | null }): Promise<Kijker | null> {
+  const userId = persoon.user_id
+  if (!userId) return null
+  const [rol, st, au] = await Promise.all([
+    admin.from('user_roles').select('role').eq('user_id', userId).maybeSingle(),
+    admin.from('staff_members').select('active, verwijderd_at, permissions, rol, bedrijven').eq('auth_user_id', userId).maybeSingle(),
+    admin.auth.admin.getUserById(userId),
+  ])
+  if (rol.error || st.error || (au.error && au.error.status !== 404)) throw new Error(NIET_GELEZEN)
+  const user = au.data?.user as { banned_until?: string | null } | null
+  if (!user || (user.banned_until && Date.parse(user.banned_until) > Date.now())) return null
+  const k = { persoonId: persoon.id, userId, naam: persoon.naam }
+  // isAdmin doet niets in de zichtbaarheid (privé blijft privé), enkel de beperking per bedrijf valt weg.
+  if ((rol.data as { role?: string } | null)?.role === 'admin') return { ...k, isAdmin: true, vast: null }
+  const staff = st.data as { active: boolean | null; verwijderd_at: string | null; permissions: string[] | null; rol: string | null; bedrijven: string[] | null } | null
+  if (!staff || staff.active === false || staff.verwijderd_at) return null
+  const { leesInstellingen } = await import('@/lib/instellingen/laden')
+  if (!magActie(await leesInstellingen(), { rol: rolVanStaff(staff.rol), modules: staff.permissions ?? [] }, 'agenda', 'bekijken')) return null
+  return { ...k, isAdmin: false, vast: vastBedrijf(staff.bedrijven) }
+}
+
+/** Mag deze kijker deze meeting zien (rij uit klant_meetings)? Enkel wie aan één bedrijf vastzit, is beperkt. */
+export function meetingVanKijker(k: Pick<Kijker, 'vast' | 'userId' | 'emails'>, m: Parameters<typeof meetingVanVast>[2]): boolean {
+  return meetingVanVast(k.vast, { id: k.userId }, m) || (k.emails ?? []).some((email) => meetingVanVast(k.vast, { id: k.userId, email }, m))
+}
+
+/** Vast aan één bedrijf: enkel de meetings van dat bedrijf, of waar hij zelf op staat (agenda en takenlijst als pdf). */
+export function meetingsVoorKijker(k: Pick<Kijker, 'vast' | 'persoonId'>, meetings: Item[]): Item[] {
+  return k.vast ? meetings.filter((m) => m.bedrijf === k.vast || m.toegewezen.includes(k.persoonId)) : meetings
 }
 
 const SPACE_VELDEN = 'id, naam, kleur, prive, volgorde, clickup_id, verantwoordelijke_id'
@@ -51,15 +100,17 @@ const LIJST_VELDEN = 'id, space_id, map_id, naam, kleur, client_id, prive, volgo
 export async function laadZicht(admin: Admin, k: Kijker, opts: { metVerwijderd?: boolean } = {}): Promise<Zicht> {
   const extra = opts.metVerwijderd ? ', verwijderd_op, verwijderd_door' : ''
   const actief = <Q extends { is: (k: string, v: null) => Q }>(q: Q) => (opts.metVerwijderd ? q : q.is('verwijderd_op', null))
-  const [sp, mp, lj, ld, dl] = await Promise.all([
+  const [sp, mp, lj, ledenRijen, dl] = await Promise.all([
     actief(admin.from('ag_spaces').select(SPACE_VELDEN + extra)).order('volgorde'),
     actief(admin.from('ag_mappen').select(MAP_VELDEN + extra)).order('volgorde'),
     actief(admin.from('ag_lijsten').select(LIJST_VELDEN + extra)).order('volgorde'),
-    admin.from('ag_leden').select('soort, doel_id, persoon_id'),
+    alleRijen<{ soort: string; doel_id: string; persoon_id: string }>((a, b) => admin.from('ag_leden').select('soort, doel_id, persoon_id').order('soort').order('doel_id').order('persoon_id').range(a, b)),
     admin.from('ag_delen').select('eigenaar_id').eq('kijker_id', k.persoonId),
   ])
+  // Een halve lezing maakt privé mappen openbaar (zonder leden = iedereen): dan liever een fout.
+  if ([sp, mp, lj, dl].some((r) => r.error)) throw new Error(NIET_GELEZEN)
   const leden = new Map<string, string[]>()
-  for (const r of (ld.data ?? []) as { soort: string; doel_id: string; persoon_id: string }[]) {
+  for (const r of ledenRijen) {
     const s = `${r.soort}:${r.doel_id}`
     leden.set(s, [...(leden.get(s) ?? []), r.persoon_id])
   }
@@ -69,19 +120,20 @@ export async function laadZicht(admin: Admin, k: Kijker, opts: { metVerwijderd?:
     spaces: (sp.data ?? []) as unknown as Space[], mappen: (mp.data ?? []) as unknown as AgMap[], lijsten: (lj.data ?? []) as unknown as Lijst[],
     zichtbaar: { spaces: new Set(), mappen: new Set(), lijsten: new Set() },
   }
-  const mag = (soort: string, id: string) => {
+  const mag = (soort: string, { id, prive }: { id: string; prive: boolean }) => {
     const l = leden.get(`${soort}:${id}`) ?? []
-    return !l.length || l.includes(k.persoonId) || (l.length === 1 && gedeeldMet.has(l[0]))
+    // Privé zonder leden hoort niet voor te komen: dan ziet niemand het, zeker niet iedereen.
+    return (!l.length && !prive) || l.includes(k.persoonId) || (l.length === 1 && gedeeldMet.has(l[0]))
   }
-  for (const s of z.spaces) if (mag('space', s.id)) z.zichtbaar.spaces.add(s.id)
+  for (const s of z.spaces) if (mag('space', s)) z.zichtbaar.spaces.add(s.id)
   const mapPer = new Map(z.mappen.map((m) => [m.id, m]))
   const mapOk = (id: string, diepte = 0): boolean => {
     const m = mapPer.get(id)
-    if (!m || diepte > 6 || !z.zichtbaar.spaces.has(m.space_id) || !mag('map', m.id)) return false
+    if (!m || diepte > 6 || !z.zichtbaar.spaces.has(m.space_id) || !mag('map', m)) return false
     return m.parent_id ? mapOk(m.parent_id, diepte + 1) : true
   }
   for (const m of z.mappen) if (mapOk(m.id)) z.zichtbaar.mappen.add(m.id)
-  for (const l of z.lijsten) if (z.zichtbaar.spaces.has(l.space_id) && (!l.map_id || z.zichtbaar.mappen.has(l.map_id)) && mag('lijst', l.id)) z.zichtbaar.lijsten.add(l.id)
+  for (const l of z.lijsten) if (z.zichtbaar.spaces.has(l.space_id) && (!l.map_id || z.zichtbaar.mappen.has(l.map_id)) && mag('lijst', l)) z.zichtbaar.lijsten.add(l.id)
   if (k.vast) await beperkTotBedrijf(admin, z, k.vast)
   return z
 }
@@ -134,6 +186,39 @@ export function docZichtbaar(d: { space_id: string | null; map_id: string | null
   if (d.map_id) return z.zichtbaar.mappen.has(d.map_id)
   if (d.space_id) return z.zichtbaar.spaces.has(d.space_id)
   return !d.clickup_parent_id
+}
+
+type DocRij = Parameters<typeof docZichtbaar>[0]
+
+/**
+ * Een doc bij een taak: zolang het niet privé is, ziet wie de taak ziet het doc, ook als de taak
+ * verhuisde of privé werd nadat het doc gemaakt was.
+ */
+export function docBijTaakZichtbaar(d: DocRij, z: Zicht, taakZichtbaar: boolean): boolean {
+  if (d.eigenaar_id === z.ik) return true
+  return d.prive ? docZichtbaar(d, z) : taakZichtbaar
+}
+
+/** De docs die de kijker mag openen. Een doc bij een taak volgt die taak, de rest de eigen plek. */
+export async function zichtbareDocs<T extends DocRij & { item_id: string | null }>(admin: Admin, docs: T[], z: Zicht): Promise<T[]> {
+  const ids = [...new Set(docs.filter((d) => d.item_id && !d.prive && d.eigenaar_id !== z.ik).map((d) => d.item_id as string))]
+  const taken = new Set<string>()
+  if (ids.length) {
+    const [items, tw] = await Promise.all([
+      rijenBijIds<Pick<RuwItem, 'id' | 'lijst_id' | 'clickup_lijst_id' | 'prive' | 'eigenaar_id'>>(ids, (s, a, b) => admin.from('ag_items').select('id, lijst_id, clickup_lijst_id, prive, eigenaar_id').in('id', s).order('id').range(a, b)),
+      toegewezenVan(admin, ids),
+    ])
+    for (const i of items) if (itemZichtbaar(i, tw.get(i.id) ?? [], z)) taken.add(i.id)
+  }
+  return docs.filter((d) => (d.item_id ? docBijTaakZichtbaar(d, z, taken.has(d.item_id)) : docZichtbaar(d, z)))
+}
+
+/** Wie staat op deze items? Lukt het lezen niet, dan een fout. */
+export async function toegewezenVan(admin: Admin, ids: string[]): Promise<Map<string, string[]>> {
+  const per = new Map<string, string[]>()
+  const rijen = await rijenBijIds<{ item_id: string; persoon_id: string }>(ids, (s, a, b) => admin.from('ag_toegewezen').select('item_id, persoon_id').in('item_id', s).order('item_id').order('persoon_id').range(a, b))
+  for (const r of rijen) per.set(r.item_id, [...(per.get(r.item_id) ?? []), r.persoon_id])
+  return per
 }
 
 /** Bestanden in een space, map of lijst (5 dec 2026): regel in lib/agenda/bijlagen.ts. */

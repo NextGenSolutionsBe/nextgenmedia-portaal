@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Search, X, Folder, List as ListIcon, ChevronRight, Plus } from 'lucide-react'
+import { toast } from 'sonner'
 import { PersoonFoto, PersoonKnop } from '@/components/admin/persoon-foto'
 import { zoekVeld } from '@/lib/zoekveld'
 import type { Persoon, Label, Space, Map as AgMap, Lijst, DocKort, BestandKort, Item, KleurContext } from '@/lib/agenda/model'
@@ -48,7 +49,13 @@ export async function api<T>(url: string, body?: unknown): Promise<T> {
   if (!res.ok) throw new ApiFout((j as { error?: string }).error ?? 'Er ging iets mis', res.status)
   return j as T
 }
-export const actie = <T = { ok: true; id?: string; versie?: string }>(body: Record<string, unknown>) => api<T>('/api/admin/agenda', body)
+export const actie = async <T = { ok: true; id?: string; versie?: string }>(body: Record<string, unknown>): Promise<T> => {
+  const r = await api<T>('/api/admin/agenda', body)
+  // Bewaard, maar niet helemaal (bv. wie erop staat): nooit stil.
+  const melding = (r as { waarschuwing?: string } | null)?.waarschuwing
+  if (melding) toast.warning(melding)
+  return r
+}
 
 /** Kleurcontext voor kleurVan (klant via de map, labels, lijsten). */
 export function kleurContext(b: BoomData): KleurContext {

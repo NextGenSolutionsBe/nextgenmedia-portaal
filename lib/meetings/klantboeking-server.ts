@@ -214,8 +214,8 @@ export async function berekenVrijeSlots(admin: Admin, opts: { nu?: Date; van?: n
   const zonderEigen = (l: Interval[]) => (eigen ? l.filter((b) => !(b.start === eigen!.start && b.end === eigen!.end)) : l)
 
   // Vaste blokken uit de teamagenda (Sales, Focuswerk …) van de agenda-eigenaar en het gekozen teamlid: nooit boekbaar.
-  const blokken = (await Promise.all([...new Set([agenda.clickup_assignee_id, teamlid?.clickup_user_id].filter((x) => x !== null && x !== undefined && String(x) !== ''))]
-    .map((id) => vasteBlokkenVoor(admin, id as string | number, van, tot)))).flat().map((b) => ({ start: b.start, end: b.end }))
+  const blokken = (await Promise.all([{ id: agenda.clickup_assignee_id, naam: agenda.name }, ...(teamlid ? [{ id: teamlid.clickup_user_id, naam: teamlid.voornaam }] : [])]
+    .map((p) => vasteBlokkenVoor(admin, p.id, van, tot, p.naam)))).flat().map((b) => ({ start: b.start, end: b.end }))
   const slots = vrijeSlots(kandidaten, { werkuren, bezet: [...zonderEigen(google), ...clickup, ...meetings, ...blokken] })
   const waarde = { agendaId: agenda.id, slots }
   cache.set(sleutel, { tot: Date.now() + CACHE_MS, waarde })

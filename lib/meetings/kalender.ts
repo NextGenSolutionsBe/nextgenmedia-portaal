@@ -174,6 +174,18 @@ export function voegSamen(b: {
   return uit.sort((x, y) => x.start.localeCompare(y.start) || x.eind.localeCompare(y.eind) || x.key.localeCompare(y.key))
 }
 
+/**
+ * Wat de kijker niet mag zien, blijft staan als "Bezet": het tijdvak telt nog, maar zonder titel,
+ * klant, link of id. Altijd pas ná voegSamen, want de dubbels gaan op id. Een meeting krijgt de bron
+ * Google, zodat een klik erop geen meetingvenster opent.
+ */
+export function verbergItems(items: KalenderItem[], verborgen: (i: KalenderItem) => boolean): KalenderItem[] {
+  return items.map((i, n) => (verborgen(i) ? {
+    key: `bezet:${n}`, bron: i.bron === 'clickup' ? 'clickup' as const : 'google' as const, id: `bezet-${n}`, titel: 'Bezet', start: i.start, eind: i.eind,
+    meetUrl: null, link: null, verplaatsbaar: false, clickupTaskId: null, googleEventId: null, sub: null, gsm: null, locatie: null,
+  } : i))
+}
+
 /** Een Meet-link in een tekst (bv. de ClickUp-taaknaam), anders null. */
 export function meetLinkUit(tekst: string | null | undefined): string | null {
   const m = String(tekst ?? '').match(/https?:\/\/meet\.google\.com\/[a-z0-9-]+/i)

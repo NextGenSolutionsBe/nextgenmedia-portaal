@@ -4,20 +4,11 @@
  * zonder beschrijving (die kan gevoelig zijn): titel, tijd, plaats en een link naar de app.
  */
 import { dag, plusDagen, TZ, type Item } from './model'
+import { vouw } from '@/lib/meetings/uitnodiging'
 
-const ics = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n')
+const ics = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n')
 const tijd = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
 const datum = (d: string) => d.replace(/-/g, '')
-/** Lange regels vouwen (RFC 5545: hoogstens 75 tekens per regel). */
-function vouw(r: string): string {
-  if (r.length <= 74) return r
-  const delen: string[] = []
-  let rest = r
-  delen.push(rest.slice(0, 74)); rest = rest.slice(74)
-  while (rest.length > 73) { delen.push(rest.slice(0, 73)); rest = rest.slice(73) }
-  if (rest) delen.push(rest)
-  return delen.join('\r\n ')
-}
 
 export function icalFeed(items: Item[], o: { naam: string; appUrl: string; nu?: Date }): string {
   const stempel = tijd((o.nu ?? new Date()).toISOString())
