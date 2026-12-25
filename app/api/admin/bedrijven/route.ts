@@ -7,7 +7,7 @@ import { requestMeta } from '@/lib/audit'
 import { vastBedrijfVan } from '@/lib/bedrijven/weergave'
 import { vastVoor, vanVast, magKaartZien, magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { laadCatalogus, laadDeliverables, bewaarDeliverables, bewaarDienst, bewaarBedrijf, klassificatieLijst, klassificeer, bevestigVoorstellen, zetBedrijfOfDienst, type Actor } from '@/lib/bedrijven/server'
-import { isKlassificatieTabel, isBedrijfFilter, BEDRIJF_COOKIE, type KlassificatieVeld, type DienstInvoer, type BedrijfInvoer } from '@/lib/bedrijven/model'
+import { isKlassificatieTabel, isBedrijfFilter, BEDRIJF_COOKIE, STANDAARD_CATALOGUS, type KlassificatieVeld, type DienstInvoer, type BedrijfInvoer } from '@/lib/bedrijven/model'
 
 export const dynamic = 'force-dynamic'
 
@@ -34,6 +34,15 @@ async function magZetten(admin: ReturnType<typeof createAdminSupabaseClient>, us
 const isVeld = (v: unknown): v is KlassificatieVeld => v === 'bedrijf' || v === 'dienst'
 
 /**
+ * De catalogus voor Instellingen → Diensten, of niets als ze even niet te lezen is. Nooit de standaard:
+ * wie dan iets bewaart, zet die over de echte gegevens (website, antwoordadres, betaaltermijn …).
+ */
+async function echteCatalogus(admin: ReturnType<typeof createAdminSupabaseClient>) {
+  const catalogus = await laadCatalogus(admin)
+  return catalogus === STANDAARD_CATALOGUS ? undefined : catalogus
+}
+
+/**
  * Bedrijven en dienstencatalogus (verbeterplan fase 1).
  * GET: de catalogus (iedereen van het team); ?wachtrij=1: de open vragen "Te classificeren" (zaakvoerders).
  */
@@ -47,7 +56,10 @@ export async function GET(req: NextRequest) {
       if (!persoon.isAdmin) return NextResponse.json({ error: 'Enkel voor de zaakvoerders' }, { status: 403 })
       return NextResponse.json({ catalogus, wachtrij: await klassificatieLijst(admin) })
     }
-    if (req.nextUrl.searchParams.get('deliverables') === '1') return NextResponse.json({ catalogus, deliverables: await laadDeliverables(admin) })
+    if (req.nextUrl.searchParams.get('deliverables') === '1') {
+      if (catalogus === STANDAARD_CATALOGUS) return NextResponse.json({ error: 'De diensten konden niet geladen worden. Herlaad de pagina.' }, { status: 500 })
+      return NextResponse.json({ catalogus, deliverables: await laadDeliverables(admin) })
+    }
     return NextResponse.json({ catalogus })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
@@ -81,7 +93,7 @@ export async function POST(req: NextRequest) {
       const actor: Actor = { userId: g.persoon.userId, email: g.persoon.email, naam: g.persoon.naam, ...meta }
       const r = await bewaarDienst(admin, (b.invoer ?? {}) as DienstInvoer, typeof b.bestaand === 'string' ? b.bestaand : null, actor)
       if (!r.ok) return NextResponse.json({ error: r.fout }, { status: 400 })
-      return NextResponse.json({ ok: true, dienst: r.dienst, catalogus: await laadCatalogus(admin) })
+      return NextResponse.json({ ok: true, dienst: r.dienst, catalogus: await echteCatalogus(admin) })
     }
 
     if (b.actie === 'deliverables') {
@@ -101,7 +113,7 @@ export async function POST(req: NextRequest) {
       const actor: Actor = { userId: g.persoon.userId, email: g.persoon.email, naam: g.persoon.naam, ...meta }
       const r = await bewaarBedrijf(admin, b.slug, (b.invoer ?? {}) as BedrijfInvoer, actor)
       if (!r.ok) return NextResponse.json({ error: r.fout }, { status: 400 })
-      return NextResponse.json({ ok: true, catalogus: await laadCatalogus(admin) })
+      return NextResponse.json({ ok: true, catalogus: await echteCatalogus(admin) })
     }
 
     if (b.actie === 'klassificeer' || b.actie === 'bevestig_alle') {

@@ -4,6 +4,7 @@ import { appPersonen, deadlineVan, kiesPersoon, notitieBijAppTaak } from '@/lib/
 import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
 import { leesWerking, verantwoordelijkeVanDomein } from '@/lib/werking/instellingen'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
+import { rijOfFout } from '@/lib/leesfout'
 import { billingDateFor, termijnOfStandaard } from '@/lib/invoices'
 import {
   MODULE_START, afdrukVan, bijwerking, controleerWijziging, dimona, dividend, eindstatus, factuurOpvolging, genereer, isAfgewerkt,
@@ -128,15 +129,18 @@ export async function alleTaken(admin: Admin): Promise<FiscaleTaak[]> {
 
 // ── Synchroniseren ───────────────────────────────────────────────────────────
 
-/** Wie standaard verantwoordelijk is: Bram voor de eenmanszaak, de verantwoordelijke van Financiën & legal voor de BV. */
+/**
+ * Wie standaard verantwoordelijk is: Bram voor de eenmanszaak, de verantwoordelijke van Financiën & legal voor de BV.
+ * Lukt het lezen niet, dan een fout: wie op een nieuwe taak komt, past de volgende synchronisatie niet meer aan.
+ */
 async function standaardWie(admin: Admin): Promise<Record<Onderneming, string | null>> {
-  const [personen, { data: w }] = await Promise.all([appPersonen(admin), admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()])
+  const [personen, w] = await Promise.all([appPersonen(admin), leesOmTeWijzigen(admin, 'werking')])
   const volledig = (naam: string | null) => {
     if (!naam) return null
     const id = kiesPersoon(personen, { naam })
     return personen.find((p) => p.id === id)?.naam ?? naam
   }
-  const bv = volledig(verantwoordelijkeVanDomein(leesWerking(w?.value), 'financien_legal') ?? 'Bram')
+  const bv = volledig(verantwoordelijkeVanDomein(leesWerking(w), 'financien_legal') ?? 'Bram')
   return { eenmanszaak: volledig('Bram'), bv, beide: bv }
 }
 
@@ -353,9 +357,10 @@ async function werkSpiegelBij(admin: Admin, t: FiscaleTaak, persoonVan: (n: stri
 /**
  * Afgevinkt of terug open in de agenda: de status van de fiscale taak volgt.
  * Aangeroepen vanuit de agenda (item.wijzig); niets als het geen fiscale taak is.
+ * Lukt het niet, dan een fout: de agenda bewaart de taak zelf pas daarna.
  */
 export async function naAgendaStatus(admin: Admin, itemId: string, klaar: boolean, door: string | null): Promise<void> {
-  const { data } = await admin.from('fiscale_taken').select(TAAK_VELDEN).eq('ag_item_id', itemId).maybeSingle()
+  const data = rijOfFout(await admin.from('fiscale_taken').select(TAAK_VELDEN).eq('ag_item_id', itemId).maybeSingle())
   if (!data) return
   const t = naarTaak(data as Record<string, unknown>)
   let status: Status | null = null
@@ -412,10 +417,11 @@ export async function wijzigTaak(admin: Admin, id: string, b: Record<string, unk
   const { patch, fout } = controleerWijziging(t, b)
   if (fout) throw new FiscaalFout(fout)
   if (!Object.keys(patch).length) return t
+  // Eerst de datum van de laatste UBO-bevestiging, zoals bij afvinken in de agenda: lukt dat niet, dan blijft de taak open staan.
+  if (patch.status === 'ingediend' && t.status !== 'ingediend') await uboIngediend(admin, { ...t, ...patch } as FiscaleTaak)
   const { data: na, error } = await admin.from('fiscale_taken').update({ ...patch, bijgewerkt_door: door, updated_at: nu() }).eq('id', id).select(TAAK_VELDEN).single()
   if (error || !na) throw new FiscaalFout(error?.message ?? 'Bewaren mislukt.')
   const taak = naarTaak(na as Record<string, unknown>)
-  if (taak.status === 'ingediend' && t.status !== 'ingediend') await uboIngediend(admin, taak)
   // Wat er van de generator afhangt (UBO, neerlegging na goedkeuring) en de agenda zelf.
   const afhankelijk = isUboBevestiging(taak) || /^jr:bv:.*:goedkeuren$/.test(taak.sleutel)
   if (afhankelijk) await synchroniseer(admin)

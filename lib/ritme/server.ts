@@ -2,7 +2,7 @@ import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { logAudit } from '@/lib/audit'
 import { alleRijen } from '@/lib/alle-rijen'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { leesInstellingen, bewaarInstelling } from '@/lib/instellingen/laden'
 import { vergeetInstellingenCache } from '@/lib/instellingen/edge'
 import { leesVennoten, VENNOTEN_SLEUTEL } from '@/lib/vesting-akkoord'
@@ -283,7 +283,8 @@ export async function zetVastMoment(admin: Admin, ik: Ik): Promise<{ reeks_id: s
   if (!c.ok) throw new RitmeFout(c.fout)
   let id: string | null = null
   if (w.reeks_id) {
-    const { data: bestaand } = await admin.from('ag_reeksen').select('id').eq('id', w.reeks_id).is('verwijderd_op', null).maybeSingle()
+    // Een mislukte lezing is geen weggehaald blok: anders kwam er een tweede bij.
+    const bestaand = rijOfFout<{ id: string } | null>(await admin.from('ag_reeksen').select('id').eq('id', w.reeks_id).is('verwijderd_op', null).maybeSingle())
     if (bestaand) {
       const { soort: _s, start_datum: _st, ...wijzig } = c.reeks
       void _s; void _st
@@ -293,13 +294,15 @@ export async function zetVastMoment(admin: Admin, ik: Ik): Promise<{ reeks_id: s
     }
   }
   const nieuw = !id
-  if (!id) {
-    const { data, error } = await admin.from('ag_reeksen').insert({ ...c.reeks, eigenaar_id: eigen, gemaakt_door: ik.naam ?? ik.email }).select('id').single()
-    if (error) throw new Error(error.message)
-    id = data.id as string
-  }
+  // Een nieuw blok krijgt zijn id hier en staat eerst in de instellingen, dan pas in de agenda. Loopt
+  // het ertussen mis, dan maakt opnieuw klikken geen tweede blok.
+  id ??= randomUUID()
   await bewaarInstelling(admin, 'werking', { ...inst.werking, weekoverleg: { ...w, reeks_id: id } }, ik.email)
   vergeetInstellingenCache()
+  if (nieuw) {
+    const { error } = await admin.from('ag_reeksen').insert({ id, ...c.reeks, eigenaar_id: eigen, gemaakt_door: ik.naam ?? ik.email })
+    if (error) throw new Error(error.message)
+  }
   await logAudit({ action: 'overleg.vast_moment', entityType: 'ag_reeks', entityId: id, summary: `Weekoverleg vast gezet: ${['ma', 'di', 'wo', 'do', 'vr'][w.dag - 1]} ${w.van}–${eindUur(w.van, w.duur_min)}`, actorUserId: ik.userId, actorEmail: ik.email })
   return { reeks_id: id, nieuw }
 }
@@ -402,9 +405,11 @@ export async function beslissingActie(admin: Admin, b: Record<string, unknown>, 
     const stemmen = await lijstOfFout<{ stem: Stem }>(admin.from('ritme_stemmen').select('stem').eq('beslissing_id', id))
     const u = uitslag(stemmen)
     if (u !== 'open') {
-      const r = await bewaarVeerkrachtig((x) => admin.from('ritme_beslissingen').update(x).eq('id', id).eq('status', 'open'), { status: u, beslist_op: nu(), updated_at: nu() })
+      let r = await bewaarVeerkrachtig((x) => admin.from('ritme_beslissingen').update(x).eq('id', id).eq('status', 'open'), { status: u, beslist_op: nu(), updated_at: nu() })
       // Vóór de migratie kent de databank "niet_aangenomen" nog niet: dan als "verworpen".
-      if (r.error && u === 'niet_aangenomen') await admin.from('ritme_beslissingen').update({ status: 'verworpen', beslist_op: nu(), updated_at: nu() }).eq('id', id).eq('status', 'open')
+      if (r.error && u === 'niet_aangenomen') r = await admin.from('ritme_beslissingen').update({ status: 'verworpen', beslist_op: nu(), updated_at: nu() }).eq('id', id).eq('status', 'open')
+      // De stem staat er, de beslissing nog niet: opnieuw stemmen legt ze alsnog vast.
+      if (r.error) throw new RitmeFout('Je stem is bewaard, maar de beslissing kon niet vastgelegd worden. Stem nog eens.', 500)
     }
     await logAudit({ action: 'beslissing.stem', entityType: 'beslissing', entityId: id, summary: `Stem ${b.stem} op "${bes.titel}"${u !== 'open' ? ` · ${statusLabel(u).toLowerCase()}` : ''}`, actorUserId: ik.userId, actorEmail: ik.email })
     return

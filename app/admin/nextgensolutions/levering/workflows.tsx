@@ -182,7 +182,7 @@ function WorkflowKaart({ w, L, clientId, stories, bezig, doe, onVernieuw }: { w:
           </div>
 
           {w.fase === 'gepland' && (
-            <button type="button" disabled={!!bezig} onClick={() => { if (confirm(`"${w.naam}" weghalen uit de levering? Hij blijft bewaard.`)) void zet({ actie: 'wf.weg' }, `x${w.id}`, 'Weggehaald.') }} className="text-xs text-gray-500 inline-flex items-center gap-1 hover:text-gray-900"><Archive className="h-3.5 w-3.5" />Weghalen</button>
+            <button type="button" disabled={!!bezig} onClick={() => { if (confirm(`"${w.naam}" weghalen uit de levering? Hij blijft bewaard.`)) void zet({ actie: 'wf.weg' }, `x${w.id}`, 'Weggehaald.').then((j) => { if (j?.waarschuwing) toast.warning(String(j.waarschuwing)) }) }} className="text-xs text-gray-500 inline-flex items-center gap-1 hover:text-gray-900"><Archive className="h-3.5 w-3.5" />Weghalen</button>
           )}
         </div>
       )}

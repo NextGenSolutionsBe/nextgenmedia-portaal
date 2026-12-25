@@ -178,21 +178,18 @@ export async function zetBedrijfOfDienst(admin: Admin, tabel: string, id: string
     wijziging.dienst = keuze
     if (!oud.bedrijf) wijziging.bedrijf = vindDienst(cat, keuze)?.bedrijf ?? null
   }
-  const { error } = await admin.from(tabel).update(wijziging).eq('id', id)
-  if (error) return { ok: false, fout: error.message }
-
+  // Eerst wat ervan afhangt, dan het record zelf: dat sluit de open vraag. Lukt er iets niet, dan kies je gewoon opnieuw.
   const nieuwBedrijf = (wijziging.bedrijf as string | undefined) ?? null
   if (nieuwBedrijf) {
-    if (tabel === 'contracts') {
-      await admin.from('invoices').update({ bedrijf: nieuwBedrijf }).eq('contract_id', id).is('bedrijf', null)
-      await admin.from('recurring_invoices').update({ bedrijf: nieuwBedrijf }).eq('contract_id', id).is('bedrijf', null)
-      await admin.from('invoice_lines').update({ bedrijf: nieuwBedrijf }).eq('contract_id', id).is('bedrijf', null)
-    }
-    if (tabel === 'invoices') {
-      await admin.from('invoice_lines').update({ bedrijf: nieuwBedrijf }).eq('invoice_id', id).is('bedrijf', null)
-      await admin.from('invoice_costs').update({ bedrijf: nieuwBedrijf }).eq('invoice_id', id).is('bedrijf', null)
+    const mee = tabel === 'contracts' ? ['invoices', 'recurring_invoices', 'invoice_lines'] : tabel === 'invoices' ? ['invoice_lines', 'invoice_costs'] : []
+    const kolom = tabel === 'contracts' ? 'contract_id' : 'invoice_id'
+    for (const t of mee) {
+      const { error } = await admin.from(t).update({ bedrijf: nieuwBedrijf }).eq(kolom, id).is('bedrijf', null)
+      if (error) { console.error('[bedrijf doorgeven]', t, error.message); return { ok: false, fout: 'Het bedrijf kon niet overal bewaard worden. Probeer het opnieuw.' } }
     }
   }
+  const { error } = await admin.from(tabel).update(wijziging).eq('id', id)
+  if (error) return { ok: false, fout: error.message }
 
   // De open vraag zelf afsluiten (de trigger doet dat ook voor bedrijf en enkelvoudige dienst).
   const nu = new Date().toISOString()

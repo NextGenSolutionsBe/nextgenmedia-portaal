@@ -2,6 +2,7 @@ import 'server-only'
 import { revalidatePath } from 'next/cache'
 import { factuurBestaat, inclFromExcl } from '@/lib/invoices'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
+import { STANDAARD_FACTURATIE } from '@/lib/instellingen/model'
 import { leesInhoud } from '@/lib/offerte-fiche'
 import { brandingUitInhoud, type VorigeBranding } from '@/lib/offerte-presets'
 import { leesWerking } from '@/lib/werking/instellingen'
@@ -81,7 +82,8 @@ export async function brandingNaAkkoord(admin: Admin, offerteId: string, door: s
   const btw = Number.isFinite(btwRuw) && btwRuw >= 0 && btwRuw <= 100 ? btwRuw : 21
   // Eén keer per offerte: een factuur die het team intussen annuleerde of samenvoegde, komt niet opnieuw bij Te factureren.
   const [termijn, { data: al, error: alFout }, { data: bestaand, error: bestaandFout }] = await Promise.all([
-    betaaltermijnVan(admin, 'nextgenmedia'),
+    // Even niet te lezen: dan de gewone 30 dagen. Dat deze facturen er niet staan, zou niemand merken.
+    betaaltermijnVan(admin, 'nextgenmedia').catch(() => STANDAARD_FACTURATIE.betalingstermijn_dagen),
     admin.from('offerte_events').select('id').eq('offerte_id', o.id).eq('soort', 'branding_facturen').limit(1),
     admin.from('invoices').select('voorstel_sleutel').like('voorstel_sleutel', `branding:${o.id}:%`),
   ])

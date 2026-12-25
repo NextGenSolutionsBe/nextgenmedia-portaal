@@ -4,6 +4,7 @@ import { leesInstellingen } from '@/lib/instellingen/laden'
 import { inclFromExcl } from '@/lib/invoices'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { veiligOphalen } from '@/lib/veilig-ophalen'
+import { rijOfFout } from '@/lib/leesfout'
 import { careReeksId } from './care-reeks'
 import {
   pakketVan, opslagStand, opslagMelding, urenDezeMaand, deadlineNaWerkuren, supportStatus, monitoringAlarm, leesOverdracht,
@@ -185,7 +186,8 @@ export async function careActie(admin: Admin, b: Record<string, unknown>, door: 
  */
 async function careFactuurInstellen(admin: Admin, care: CareRijVol, inst: CareInst, startIn: unknown): Promise<string> {
   if (care.reeks_id) {
-    const { data: r } = await admin.from('recurring_invoices').select('id').eq('id', care.reeks_id).is('deleted_at', null).maybeSingle()
+    // Een mislukte lezing is geen weggehaalde reeks: anders kwam er een tweede maandreeks bij.
+    const r = rijOfFout(await admin.from('recurring_invoices').select('id').eq('id', care.reeks_id).is('deleted_at', null).maybeSingle())
     if (r) throw new CareFout('De Care-factuur staat al in Te factureren.')
   }
   const pakket = pakketVan(care.pakket, inst)
@@ -205,7 +207,7 @@ async function careFactuurInstellen(admin: Admin, care: CareRijVol, inst: CareIn
   for (let i = 0; i < 8 && ins.error; i++) {
     if (ins.error.code === '23505') {
       // Deze reeks bestaat al: iemand klikte net ook, of de vorige keer viel de koppeling weg.
-      const { data: al } = await admin.from('recurring_invoices').select('deleted_at').eq('id', String(rij.id)).maybeSingle()
+      const al = rijOfFout(await admin.from('recurring_invoices').select('deleted_at').eq('id', String(rij.id)).maybeSingle())
       if (!(al as { deleted_at: string | null } | null)?.deleted_at) {
         const q = admin.from('ngs_care').update({ reeks_id: rij.id, updated_at: nu() }).eq('id', care.id)
         await (care.reeks_id ? q.eq('reeks_id', care.reeks_id) : q.is('reeks_id', null))

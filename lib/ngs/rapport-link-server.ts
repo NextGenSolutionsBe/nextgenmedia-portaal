@@ -43,8 +43,10 @@ const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
 const basis = () => baseUrl().replace(/\/$/, '')
 const nu = () => new Date().toISOString()
 
+/** Lukt het lezen niet, dan een fout: anders tekent de klant bij andere voorwaarden of geldt zijn link niet zo lang als in Instellingen staat. */
 async function werking(admin: Admin) {
-  const { data } = await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()
+  const { data, error } = await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()
+  stopBijLeesfout({ error })
   return leesWerking(data?.value)
 }
 
@@ -242,7 +244,8 @@ export async function rapportBuitenAppTerug(admin: Admin, dealId: unknown, door:
   if (!d.rapport_getekend_op) return
   if (d.rapport_getekend_via === 'app') throw new RapportLinkFout('De klant tekende in de app: die handtekening blijft staan.', 409)
   if (d.fase === 'won') throw new RapportLinkFout('De deal staat al in Closed Won. Zet die eerst terug.', 409)
-  await admin.from('ngs_deals').update({ rapport_getekend_op: null, rapport_getekend_door: null, rapport_getekend_via: null, rapport_bestelbon: null, rapport_getekend_notitie: null, rapport_akkoord_details: null, updated_at: nu() }).eq('id', d.id)
+  const { error } = await admin.from('ngs_deals').update({ rapport_getekend_op: null, rapport_getekend_door: null, rapport_getekend_via: null, rapport_bestelbon: null, rapport_getekend_notitie: null, rapport_akkoord_details: null, updated_at: nu() }).eq('id', d.id)
+  if (error) throw new Error(error.message)
   await admin.from('ngs_workflows').update({ klant_gekozen: null }).eq('deal_id', d.id).then(() => null, () => null)
   await systeem(admin, d.id, 'Getekend buiten de app: teruggezet', door)
 }
