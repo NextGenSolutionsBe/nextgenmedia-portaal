@@ -326,3 +326,22 @@ test('geen interesse, dan Ongedaan maken: moest je hem terugbellen, dan staat da
   await bel.ongedaan(admin, await lead(), notitie, ik)
   assert.deepEqual([stand().weg, stand().terugbellen.opvolgen_op, stand().gebeld], [false, null, 1])
 })
+
+test('wel een duplicaat, dan Ongedaan maken: de terugbeltaak staat weer open in je agenda', async () => {
+  Object.assign(rijen('abm_bedrijven')[0], { opvolgen_op: overDagen(3), opvolgen_uur: '10:00', terugbel_taak_id: TAAK, verwijderd_op: null })
+  items().push({ id: TAAK, titel: 'Bakkerij Voorbeeld terugbellen', status: 'open', afgerond_op: null, verwijderd_op: null })
+  const weg = () => rijen('abm_bedrijven')[0]
+  const terug = async () => bel.herstel(admin, weg() as any)
+  await bel.welDubbel(admin, await lead(), ik)
+  assert.deepEqual([!!weg().verwijderd_op, items()[0].status], [true, 'klaar'])
+  hapering.bij = eenKeer((v) => v.soort === 'lees' && v.tabel === 'ag_items')
+  await assert.rejects(terug())
+  assert.ok(weg().verwijderd_op, 'lukt het niet, dan staat hij nog bij weggehaald: nog een klik doet het')
+  await terug()
+  assert.deepEqual([weg().verwijderd_op, items()[0].status, items()[0].afgerond_op], [null, 'open', null])
+  // Was de taak al af voor je de lead weghaalde, dan blijft ze af.
+  Object.assign(items()[0], { status: 'klaar', afgerond_op: new Date(Date.now() - 3_600_000).toISOString() })
+  await bel.welDubbel(admin, await lead(), ik)
+  await terug()
+  assert.deepEqual([weg().verwijderd_op, items()[0].status], [null, 'klaar'])
+})

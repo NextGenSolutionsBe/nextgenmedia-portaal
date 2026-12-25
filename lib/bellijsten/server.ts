@@ -530,6 +530,14 @@ async function sluitTerugbelTaak(admin: Admin, lead: Pick<BelLead, 'terugbel_taa
   await sluitAppTaak(admin as never, lead.terugbel_taak_id, ik.naam)
 }
 
+/** Terug open in de agenda, enkel als ze sinds dat moment afgevinkt werd: wie ze eerder zelf afvinkte, was klaar. */
+async function heropenTerugbelTaak(admin: Admin, taakId: string | null | undefined, sinds: string | null): Promise<void> {
+  if (!taakId || !sinds) return
+  const taak = rijOfFout(await admin.from('ag_items').select('afgerond_op').eq('id', taakId).maybeSingle()) as { afgerond_op: string | null } | null
+  // Afvinken gaat altijd vlak vóór het bewaren van de lead.
+  if (taak?.afgerond_op && Date.parse(taak.afgerond_op) >= Date.parse(sinds) - 60_000) await heropenAppTaak(admin as never, taakId)
+}
+
 async function update(admin: Admin, id: string, velden: Record<string, unknown>): Promise<void> {
   const { error } = await admin.from('abm_bedrijven').update({ ...velden, updated_at: nu() }).eq('id', id)
   if (error) throw new Error(error.message)
@@ -839,6 +847,12 @@ export async function welDubbel(admin: Admin, lead: BelLead, ik: Ik): Promise<vo
   await update(admin, lead.id, { verwijderd_op: nu(), verwijderd_reden: 'dubbel' })
 }
 
+/** Een weggehaalde lead terug in de lijst. Moet je hem nog terugbellen, dan staat ook die taak weer open. */
+export async function herstel(admin: Admin, lead: Pick<BelLead, 'id' | 'opvolgen_op' | 'terugbel_taak_id'> & { verwijderd_op: string | null }): Promise<void> {
+  if (lead.opvolgen_op) await heropenTerugbelTaak(admin, lead.terugbel_taak_id, lead.verwijderd_op)
+  await update(admin, lead.id, { verwijderd_op: null })
+}
+
 // ── Belklok: hoe lang iemand belt ───────────────────────────────────────────
 
 export type KlokStand = { id: string; start_op: string; lijst_id: string | null } | null
@@ -884,9 +898,7 @@ export async function ongedaan(admin: Admin, lead: BelLead, notitieId: string, i
   if (n.uitkomst === 'geen_interesse') {
     // Uit de prullenmand. Moest je hem terugbellen, dan staat dat er weer, met de taak die we toen afvinkten open in de agenda.
     Object.assign(velden, { geen_interesse_op: null, geen_interesse_door: null, geen_interesse_reden: null, ...n.vorige })
-    const taakId = n.vorige?.terugbel_taak_id
-    const taak = taakId ? rijOfFout(await admin.from('ag_items').select('afgerond_op').eq('id', taakId).maybeSingle()) as { afgerond_op: string | null } | null : null
-    if (taakId && taak?.afgerond_op && Date.parse(taak.afgerond_op) >= Date.parse(n.created_at) - 60_000) await heropenAppTaak(admin as never, taakId)
+    await heropenTerugbelTaak(admin, n.vorige?.terugbel_taak_id, n.created_at)
   }
   const { error } = await admin.from('abm_notities').delete().eq('id', n.id)
   if (error) throw new Error(error.message)
