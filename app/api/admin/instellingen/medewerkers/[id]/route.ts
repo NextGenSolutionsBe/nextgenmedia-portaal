@@ -28,7 +28,15 @@ async function actieveHoofdbeheerders(admin: Admin): Promise<number> {
 
 /** Het account zelf is dan al aangepast: geen fout, wel een duidelijke waarschuwing in het scherm en het logboek. */
 const BLOK_FOUT = 'Het account is aangepast, maar de login blokkeren lukte niet. Maak het account weer actief en probeer het opnieuw.'
+const SESSIE_FOUT = 'Het account is aangepast en de login geblokkeerd, maar wie nog ingelogd is kon niet uitgelogd worden. Maak het account weer actief en probeer het opnieuw.'
 const VRIJ_FOUT = 'Het account is aangepast, maar de login weer openzetten lukte niet. Deactiveer het account en maak het opnieuw actief.'
+
+/** Wat er misging bij het blokkeren: de waarschuwing voor het scherm en de korte versie voor het logboek. */
+async function blokkeer(admin: Admin, uid: string): Promise<{ waarschuwing: string; log: string } | null> {
+  const { banFout, sessiesFout } = await blokkeerLogin(admin, uid)
+  if (banFout) return { waarschuwing: BLOK_FOUT, log: 'login blokkeren mislukt' }
+  return sessiesFout ? { waarschuwing: SESSIE_FOUT, log: 'uitloggen mislukt' } : null
+}
 
 const herlaad = () => { try { revalidatePath('/admin/werknemers'); revalidatePath('/admin/instellingen') } catch { /* */ } }
 
@@ -173,8 +181,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     // inactieve rij al, dit sluit ook de deur bij de authenticatie zelf.
     let waarschuwing: string | undefined
     if (typeof b.actief === 'boolean' && staff.auth_user_id) {
-      const loginFout = b.actief ? await laatLoginToe(admin, staff.auth_user_id) : await blokkeerLogin(admin, staff.auth_user_id)
-      if (loginFout) { waarschuwing = b.actief ? VRIJ_FOUT : BLOK_FOUT; wijzigingen.push(b.actief ? 'login openzetten mislukt' : 'login blokkeren mislukt') }
+      const mis = !b.actief ? await blokkeer(admin, staff.auth_user_id)
+        : (await laatLoginToe(admin, staff.auth_user_id)) ? { waarschuwing: VRIJ_FOUT, log: 'login openzetten mislukt' } : null
+      if (mis) { waarschuwing = mis.waarschuwing; wijzigingen.push(mis.log) }
     }
 
     await logAudit({
@@ -225,12 +234,14 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       if (dErr) throw new Error(dErr.message)
       let loginVerwijderd = false
       let waarschuwing: string | undefined
+      let mis: Awaited<ReturnType<typeof blokkeer>> = null
       if (uid && ookAnders.length === 0) {
         try { await admin.from('user_roles').delete().eq('user_id', uid) } catch { /* cascade doet de rest */ }
         const { error } = await admin.auth.admin.deleteUser(uid)
         if (error) {
           // De werknemer is weg; het login-account blijft geblokkeerd bestaan.
-          if (await blokkeerLogin(admin, uid)) waarschuwing = 'De werknemer is verwijderd, maar de login verwijderen en blokkeren lukte niet. Blokkeer het account in Supabase.'
+          mis = await blokkeer(admin, uid)
+          if (mis) waarschuwing = `De werknemer is verwijderd, maar de login verwijderen lukte niet (${mis.log}). Verwijder de login in Supabase.`
         } else loginVerwijderd = true
       } else if (uid) {
         try { await admin.from('user_roles').delete().eq('user_id', uid).eq('role', 'staff') } catch { /* */ }
@@ -238,7 +249,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       const meta = requestMeta(req)
       await logAudit({
         action: 'staff.deleted', entityType: 'staff_member', entityId: id,
-        summary: `Medewerker definitief verwijderd: ${staff.email ?? id}${loginVerwijderd ? ' (login verwijderd)' : ookAnders.length ? ` (login behouden: ook ${ookAnders.join(', ')})` : waarschuwing ? ' (login blokkeren mislukt)' : ''}`,
+        summary: `Medewerker definitief verwijderd: ${staff.email ?? id}${loginVerwijderd ? ' (login verwijderd)' : ookAnders.length ? ` (login behouden: ook ${ookAnders.join(', ')})` : mis ? ` (${mis.log})` : ''}`,
         actorUserId: g.persoon.userId, actorEmail: g.persoon.email, actorRole: 'admin', metadata: { loginVerwijderd, ookAnders }, ip: meta.ip, userAgent: meta.userAgent,
       })
       herlaad()
@@ -246,14 +257,14 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     }
     const { error } = await admin.from('staff_members').update({ active: false, verwijderd_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', id)
     if (error) throw new Error(error.message)
-    const waarschuwing = staff.auth_user_id && (await blokkeerLogin(admin, staff.auth_user_id)) ? BLOK_FOUT : undefined
+    const mis = staff.auth_user_id ? await blokkeer(admin, staff.auth_user_id) : null
     const meta = requestMeta(req)
     await logAudit({
-      action: 'staff.archived', entityType: 'staff_member', entityId: id, summary: `Medewerker verwijderd (gearchiveerd): ${staff.email ?? id}${waarschuwing ? ' (login blokkeren mislukt)' : ''}`,
+      action: 'staff.archived', entityType: 'staff_member', entityId: id, summary: `Medewerker verwijderd (gearchiveerd): ${staff.email ?? id}${mis ? ` (${mis.log})` : ''}`,
       actorUserId: g.persoon.userId, actorEmail: g.persoon.email, actorRole: 'admin', ip: meta.ip, userAgent: meta.userAgent,
     })
     herlaad()
-    return NextResponse.json({ ok: true, waarschuwing })
+    return NextResponse.json({ ok: true, waarschuwing: mis?.waarschuwing })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

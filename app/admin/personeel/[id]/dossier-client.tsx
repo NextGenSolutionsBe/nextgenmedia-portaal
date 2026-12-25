@@ -447,7 +447,10 @@ function Account({ id, m, intern, onKlaar }: { id: string; m: Medewerker; intern
       await api(`/api/admin/personeel/${id}/account`, { body: { actie, email } })
       toast.success({ koppelen: 'Bestaande login gekoppeld — één account voor portaal en inklokken.', aanmaken: 'Login aangemaakt. Verstuur nu de uitnodiging.', uitnodigen: 'Uitnodiging verstuurd.', reset: 'Link om het wachtwoord te herstellen verstuurd.', blokkeren: 'Login geblokkeerd.', deblokkeren: 'Login weer actief.' }[actie] ?? 'Klaar.')
       onKlaar()
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Mislukt')
+      if (actie === 'blokkeren') onKlaar() // het dossier kan al geblokkeerd staan, ook als de login niet mee wilde
+    } finally { setBezig(null) }
   }
   const spin = (a: string) => bezig === a && <Loader2 className="h-4 w-4 animate-spin" />
   return (

@@ -118,6 +118,7 @@ async function openTakenVan(admin: Admin, persoonId: string): Promise<{ id: stri
 
 /** Staat in de lijst van wat er gebeurde als Supabase de blokkering weigerde (het account staat dan wel op non-actief). */
 export const BLOKKEREN_MISLUKT = 'LOGIN BLOKKEREN MISLUKT, probeer opnieuw'
+export const UITLOGGEN_MISLUKT = 'login geblokkeerd, maar UITLOGGEN MISLUKT, probeer opnieuw'
 
 /**
  * Iemand laten vertrekken: einddatum, login blokkeren, agenda-abonnementen intrekken.
@@ -135,9 +136,9 @@ export async function offboarden(admin: Admin, staffId: string, o: { eind_datum:
   if (error) throw new Error(error.message)
   if (o.eind_datum) gedaan.push(`einddatum ${o.eind_datum}`)
   if (o.blokkeren && s.auth_user_id) {
-    const banFout = await blokkeerLogin(admin, s.auth_user_id)
+    const { banFout, sessiesFout } = await blokkeerLogin(admin, s.auth_user_id)
     if (banFout) console.error('[offboarding] blokkeren', banFout)
-    gedaan.push(banFout ? BLOKKEREN_MISLUKT : 'login geblokkeerd')
+    gedaan.push(banFout ? BLOKKEREN_MISLUKT : sessiesFout ? UITLOGGEN_MISLUKT : 'login geblokkeerd')
   }
   if (o.icalIntrekken && s.auth_user_id) {
     const { data: p } = await admin.from('ag_personen').select('id').eq('user_id', s.auth_user_id).maybeSingle()

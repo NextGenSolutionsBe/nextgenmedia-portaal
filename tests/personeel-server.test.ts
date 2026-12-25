@@ -17,6 +17,7 @@ const jokers = (p: string) => new RegExp(`^${p.replace(/\\([\\%_])|([.+?^${}()|[
 let db: Db = {}
 let faal: string[] = []
 let voorUpdate: ((tabel: string) => void) | null = null
+let vragen: string[] = []
 function maakAdmin() {
   return {
     from(tabel: string) {
@@ -39,6 +40,7 @@ function maakAdmin() {
         maybeSingle() { eenRij = true; return q },
         single() { eenRij = true; return q },
         uitvoer(): { data: unknown; error: { message: string } | null; count: number | null } {
+          vragen.push(`${modus}:${tabel}`)
           const i = faal.indexOf(`${modus}:${tabel}`)
           if (i >= 0) { faal.splice(i, 1); return { data: null, error: { message: 'kapot' }, count: null } }
           if (modus === 'update') voorUpdate?.(tabel)
@@ -67,7 +69,7 @@ function maakAdmin() {
 }
 
 let gebruiker: { id: string; email: string } | null = null
-let tweedeStap = true, banFout = false, gebandTot: string | null = null
+let tweedeStap = true, uitgelogd = true, beheerder: Rij | null = null, banFout = false, gebandTot: string | null = null
 let mails: string[] = [], ingetrokken: string[] = [], audits: string[] = []
 const M = Module as unknown as { _load: (req: string, parent: unknown, isMain: boolean) => unknown }
 const laad = M._load
@@ -75,8 +77,8 @@ const nep: Record<string, unknown> = {
   'server-only': {},
   react: { cache: (f: unknown) => f },
   '@/lib/supabase/server': { createAdminSupabaseClient: () => maakAdmin(), getSessionUser: async () => gebruiker },
-  '@/lib/twofa/server': { tweedeStapVoltooid: async () => tweedeStap, trekAlleSessiesIn: async (id: string) => { ingetrokken.push(id) } },
-  '@/lib/instellingen/laden': { magIk: async () => null, leesPersoon: async () => null, leesInstellingen: async () => ({ werking: STANDAARD_WERKING }) },
+  '@/lib/twofa/server': { tweedeStapVoltooid: async () => tweedeStap, trekAlleSessiesIn: async (id: string) => { ingetrokken.push(id); return uitgelogd } },
+  '@/lib/instellingen/laden': { magIk: async () => beheerder, leesPersoon: async () => null, leesInstellingen: async () => ({ werking: STANDAARD_WERKING }) },
   '@/lib/email': { baseUrl: () => 'https://app.test', sendEmail: async (o: { subject: string }) => { mails.push(o.subject); return { ok: true, id: 'x' } } },
   '@/lib/audit': { logAudit: async (a: { action: string }) => { audits.push(a.action) } },
   '@/lib/agenda/app-taken-server': { maakAppTaak: async () => null },
@@ -89,13 +91,14 @@ const K = require('../lib/personeel/koppeling') as typeof import('../lib/persone
 const T = require('../lib/team/medewerkers-server') as typeof import('../lib/team/medewerkers-server')
 const N = require('../lib/team/nakijken-server') as typeof import('../lib/team/nakijken-server')
 const R = require('../lib/team/rollen-server') as typeof import('../lib/team/rollen-server')
+const A = require('../app/api/admin/personeel/[id]/account/route') as typeof import('../app/api/admin/personeel/[id]/account/route')
 /* eslint-enable @typescript-eslint/no-require-imports */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const admin = () => maakAdmin() as any
 
 beforeEach(() => {
   db = {}; faal = []; voorUpdate = null; gebruiker = null; tweedeStap = true; banFout = false; gebandTot = null
-  mails = []; ingetrokken = []; audits = []
+  mails = []; ingetrokken = []; audits = []; vragen = []; uitgelogd = true; beheerder = null
 })
 const dossier = (over: Rij = {}): Rij => ({ id: 'd1', voornaam: 'Jan', achternaam: 'Peeters', email: mail('jan.peeters'), auth_user_id: null, actief: true, account_status: 'geen', ...over })
 
@@ -318,4 +321,81 @@ test('vertrek: alle open taken, ook bij meer dan 1000 toewijzingen', async () =>
   const r = await R.offboardingVan(admin(), 's1')
   assert.equal(r.stand.openTaken, 300)
   assert.deepEqual(r.taken[0], { id: 'i1000', titel: 'T1000' })
+})
+
+test('Mijn werk leest de rol en de werknemersrij één keer per verzoek', async () => {
+  db = { personeel: [dossier({ auth_user_id: 'jan', account_status: 'actief' })], user_roles: [], staff_members: [{ auth_user_id: 'jan', active: true }] }
+  gebruiker = { id: 'jan', email: mail('jan.peeters') }
+  assert.equal((await P.eisTeamLid()).ok, true)
+  assert.deepEqual(vragen.sort(), ['select:personeel', 'select:staff_members', 'select:user_roles'])
+  faal = ['select:staff_members']
+  const g = await P.eisTeamLid()
+  assert.equal(!g.ok && g.response.status, 503)
+})
+
+test('een beslissing op wat al anders beslist of ingetrokken is, is geen succes', async () => {
+  for (const status of ['ingetrokken', 'afgekeurd']) {
+    db = { personeel_afwezigheid: [verlof({ status })], personeel: [dossier()], personeel_meldingen: [] }
+    await assert.rejects(T.beslisVerlof(admin(), ik, { id: u(1), goedkeuren: true }), (e: { status?: number }) => e.status === 409)
+    assert.equal(db.personeel_afwezigheid[0].status, status)
+  }
+  assert.deepEqual(await T.beslisVerlof(admin(), ik, { id: u(1), goedkeuren: false }), { status: 'afgekeurd' })
+  const aanvraag = (status: string): Rij => ({ id: u(1), soort: 'media_content', ref: 'x', titel: 'x', status, aanvrager_user_id: 'jan' })
+  db = { nakijk_aanvragen: [aanvraag('teruggestuurd')] }
+  await assert.rejects(T.beoordeel(admin(), ik, { id: u(1), goedkeuren: true }), (e: { status?: number }) => e.status === 409)
+  db = { nakijk_aanvragen: [aanvraag('goedgekeurd')] }
+  assert.deepEqual(await T.beoordeel(admin(), ik, { id: u(1), goedkeuren: true }), { status: 'goedgekeurd' })
+  assert.equal(audits.length, 0)
+})
+
+test('controle intrekken en ziekte aanpassen: een mislukte wijziging is een fout', async () => {
+  const jan = { ...ik, userId: 'jan', isAdmin: false }
+  const zet = (status: string) => { db = { nakijk_aanvragen: [{ id: u(1), status, aanvrager_user_id: 'jan' }] } }
+  zet('wacht'); faal = ['update:nakijk_aanvragen']
+  await assert.rejects(T.trekControleIn(admin(), jan, u(1)))
+  await T.trekControleIn(admin(), jan, u(1))
+  assert.equal(db.nakijk_aanvragen[0].status, 'ingetrokken')
+  await T.trekControleIn(admin(), jan, u(1)) // dubbele klik
+  zet('goedgekeurd')
+  await assert.rejects(T.trekControleIn(admin(), jan, u(1)), /intussen gewijzigd/)
+  db = { personeel_afwezigheid: [verlof({ soort: 'ziekte', status: 'goedgekeurd' })] }
+  for (const b of [{ weg: true }, { tot: '2099-01-08' }]) { faal = ['update:personeel_afwezigheid']; await assert.rejects(T.wijzigZiekte(admin(), ik, { id: u(1), ...b })) }
+  await T.wijzigZiekte(admin(), ik, { id: u(1), tot: '2099-01-08' })
+  assert.deepEqual([db.personeel_afwezigheid[0].tot, db.personeel_afwezigheid[0].status], ['2099-01-08', 'goedgekeurd'])
+  await T.wijzigZiekte(admin(), ik, { id: u(1), weg: true })
+  assert.deepEqual([db.personeel_afwezigheid[0].tot, db.personeel_afwezigheid[0].status], ['2099-01-08', 'ingetrokken'])
+})
+
+test('tarief weghalen: lukt het vorige openzetten niet, dan is er niets weg', async () => {
+  db = { personeel_tarieven: [{ id: 't1', geldig_tot: '2026-12-31' }, { id: 't2', geldig_tot: null }], personeel_sessies: [] }
+  faal = ['update:personeel_tarieven']
+  await assert.rejects(P.verwijderTarief(admin(), 't2', 't1'))
+  assert.deepEqual(db.personeel_tarieven, [{ id: 't1', geldig_tot: '2026-12-31' }, { id: 't2', geldig_tot: null }])
+})
+
+test('vertrek: niet kunnen uitloggen staat erbij', async () => {
+  db = { staff_members: [{ id: 's1', auth_user_id: 'jan', email: null, active: true }] }
+  uitgelogd = false
+  assert.deepEqual(await R.offboarden(admin(), 's1', { eind_datum: null, notitie: null, blokkeren: true, icalIntrekken: false }, 'An', 'z'), [R.UITLOGGEN_MISLUKT])
+})
+
+test('login van een dossier blokkeren: eerst het dossier dicht, en nooit een vals succes', async () => {
+  beheerder = { userId: 'z', email: null, isAdmin: true }
+  const zet = (account_status: string) => { db = { personeel: [dossier({ id: u(1), auth_user_id: 'jan', account_status })], staff_members: [], personeel_audit: [] }; ingetrokken = [] }
+  const doe = async (actie: string) => (await A.POST(new Request('https://app.test', { method: 'POST', body: JSON.stringify({ actie }) }) as never, { params: Promise.resolve({ id: u(1) }) })).status
+  const stand = () => db.personeel[0].account_status
+  zet('actief'); faal = ['update:personeel']
+  assert.equal(await doe('blokkeren'), 400)
+  assert.deepEqual([stand(), ingetrokken.length, db.personeel_audit.length], ['actief', 0, 0])
+  assert.equal(await doe('blokkeren'), 200)
+  assert.deepEqual([stand(), ingetrokken], ['geblokkeerd', ['jan']])
+  zet('actief'); banFout = true
+  assert.equal(await doe('blokkeren'), 502)
+  assert.equal(stand(), 'geblokkeerd')
+  assert.equal(await doe('deblokkeren'), 400)
+  assert.equal(stand(), 'geblokkeerd')
+  banFout = false; faal = ['update:personeel']
+  assert.equal(await doe('deblokkeren'), 400)
+  assert.equal(await doe('deblokkeren'), 200)
+  assert.equal(stand(), 'actief')
 })

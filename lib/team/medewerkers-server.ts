@@ -48,7 +48,11 @@ async function veilig<T>(p: PromiseLike<{ data: unknown; error: { message?: stri
  */
 async function alBeslist(admin: Admin, tabel: 'nakijk_aanvragen' | 'personeel_afwezigheid', id: string, gewenst: string): Promise<string> {
   const { data } = await admin.from(tabel).select('status').eq('id', id).maybeSingle()
-  if ((data as { status?: string } | null)?.status === gewenst) return gewenst
+  return zelfdeBeslissing((data as { status?: string } | null)?.status, gewenst)
+}
+
+function zelfdeBeslissing(status: string | null | undefined, gewenst: string): string {
+  if (status === gewenst) return gewenst
   throw new MedewerkerFout('Deze aanvraag is intussen gewijzigd.', 409)
 }
 
@@ -169,7 +173,9 @@ export async function vraagControle(admin: Admin, ik: Ik, b: Controle | null): P
 /** Zelf terugtrekken zolang niemand besliste. */
 export async function trekControleIn(admin: Admin, ik: Ik, id: unknown): Promise<void> {
   if (typeof id !== 'string' || !UUID.test(id)) throw new MedewerkerFout('Onbekende aanvraag.')
-  await admin.from('nakijk_aanvragen').update({ status: 'ingetrokken', updated_at: nu() }).eq('id', id).eq('aanvrager_user_id', ik.userId).eq('status', 'wacht')
+  const { data: bij, error } = await admin.from('nakijk_aanvragen').update({ status: 'ingetrokken', updated_at: nu() }).eq('id', id).eq('aanvrager_user_id', ik.userId).eq('status', 'wacht').select('id')
+  if (error) throw new Error(error.message)
+  if (!bij?.length) await alBeslist(admin, 'nakijk_aanvragen', id, 'ingetrokken')
 }
 
 /** De verantwoordelijke keurt goed of stuurt terug (met een opmerking). Voorwaardelijk op "wacht": twee klikken = één beslissing. */
@@ -178,14 +184,14 @@ export async function beoordeel(admin: Admin, ik: Ik, b: Record<string, unknown>
   const { data: rij } = await admin.from('nakijk_aanvragen').select('*').eq('id', b.id).maybeSingle()
   if (!rij) throw new MedewerkerFout('Deze aanvraag bestaat niet (meer).', 404)
   const a = rij as AanvraagRij
-  if (a.status !== 'wacht') return { status: a.status }
+  const goed = b.goedkeuren === true
+  const status = goed ? 'goedgekeurd' : 'teruggestuurd'
+  if (a.status !== 'wacht') return { status: zelfdeBeslissing(a.status, status) }
   const [{ w }, vennoten] = await Promise.all([instellingen(), laadVennoten(admin)])
   const soort = a.soort as NakijkSoort
   if (!magBeoordelen(ik, beoordelaarVoor(w, soort), vennoten)) throw new MedewerkerFout(`${voornaam(beoordelaarVoor(w, soort)) || 'De verantwoordelijke'} keurt dit goed.`, 403)
-  const goed = b.goedkeuren === true
   const opmerking = String(b.opmerking ?? '').trim().slice(0, 1000) || null
   if (!goed && !opmerking) throw new MedewerkerFout('Zeg wat er nog moet gebeuren.')
-  const status = goed ? 'goedgekeurd' : 'teruggestuurd'
   const { data: bij, error } = await admin.from('nakijk_aanvragen').update({ status, beoordeeld_door: ik.naam, beoordeeld_door_user_id: ik.userId, beoordeeld_op: nu(), opmerking, updated_at: nu() }).eq('id', a.id).eq('status', 'wacht').select('id')
   if (error) throw new Error(error.message)
   if (!bij?.length) return { status: await alBeslist(admin, 'nakijk_aanvragen', a.id, status) }
@@ -255,13 +261,13 @@ export async function beslisVerlof(admin: Admin, ik: Ik, b: Record<string, unkno
   const { data } = await admin.from('personeel_afwezigheid').select('*').eq('id', b.id).maybeSingle()
   const r = data as AfwezigRij | null
   if (!r || r.soort !== 'verlof') throw new MedewerkerFout('Deze aanvraag bestaat niet (meer).', 404)
-  if (r.status !== 'aangevraagd') return { status: r.status }
+  const goed = b.goedkeuren === true
+  const status = goed ? 'goedgekeurd' : 'afgekeurd'
+  if (r.status !== 'aangevraagd') return { status: zelfdeBeslissing(r.status, status) }
   // De goedkeurder van nu (kan intussen veranderd zijn in het dossier).
   const dossier = await dossierVan(admin, r.personeel_id)
   const goedkeurder = (dossier ? goedkeurderVan(dossier) : null) ?? r.goedkeurder_user_id
   if (!magVerlofBeslissen(ik, goedkeurder)) throw new MedewerkerFout('Een andere vennoot keurt dit verlof goed.', 403)
-  const goed = b.goedkeuren === true
-  const status = goed ? 'goedgekeurd' : 'afgekeurd'
   const opmerking = String(b.opmerking ?? '').trim().slice(0, 1000) || null
   const { data: bij, error } = await admin.from('personeel_afwezigheid').update({ status, beslist_door: ik.naam, beslist_door_user_id: ik.userId, beslist_op: nu(), opmerking, updated_at: nu() }).eq('id', r.id).eq('status', 'aangevraagd').select('id')
   if (error) throw new Error(error.message)
@@ -298,10 +304,10 @@ export async function wijzigZiekte(admin: Admin, ik: Ik, b: Record<string, unkno
   const { data } = await admin.from('personeel_afwezigheid').select('id, van, soort').eq('id', b.id).maybeSingle()
   const r = data as { van: string; soort: string } | null
   if (!r || r.soort !== 'ziekte') throw new MedewerkerFout('Deze ziekte bestaat niet (meer).', 404)
-  if (b.weg === true) { await admin.from('personeel_afwezigheid').update({ status: 'ingetrokken', updated_at: nu() }).eq('id', b.id); return }
   const tot = String(b.tot ?? '')
-  if (!DATUM.test(tot) || tot < r.van) throw new MedewerkerFout('Tot wanneer?')
-  await admin.from('personeel_afwezigheid').update({ tot, updated_at: nu() }).eq('id', b.id)
+  if (b.weg !== true && (!DATUM.test(tot) || tot < r.van)) throw new MedewerkerFout('Tot wanneer?')
+  const { error } = await admin.from('personeel_afwezigheid').update({ ...(b.weg === true ? { status: 'ingetrokken' } : { tot }), updated_at: nu() }).eq('id', b.id)
+  if (error) throw new Error(error.message)
 }
 
 export type AfwezigBezet = { start_op: string; eind_op: string; personen: string[]; label: 'Bezet' | 'Afwezig' }

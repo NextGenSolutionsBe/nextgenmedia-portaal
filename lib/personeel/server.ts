@@ -1,5 +1,4 @@
 import 'server-only'
-import { cache } from 'react'
 import { NextResponse } from 'next/server'
 import { createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
 import { magIk, leesPersoon, type IngelogdePersoon } from '@/lib/instellingen/laden'
@@ -60,8 +59,10 @@ export async function eisFinancieel(): Promise<Guard> {
 
 export type TeamLid = { id: string; voornaam: string; achternaam: string | null; email: string | null; type: string; functie: string | null; profielfoto_pad: string | null; auth_user_id: string }
 
-/** Rol en werknemersrij van deze login, één keer per verzoek. ok = false: niet kunnen lezen. */
-const loginStand = cache(async (userId: string): Promise<{ ok: boolean; rol: string | null; staffActief: boolean | null }> => {
+type LoginStand = { ok: boolean; rol: string | null; staffActief: boolean | null }
+
+/** Rol en werknemersrij van deze login. ok = false: niet kunnen lezen. */
+async function loginStand(userId: string): Promise<LoginStand> {
   const admin = createAdminSupabaseClient()
   const [r, s] = await Promise.all([
     admin.from('user_roles').select('role').eq('user_id', userId).limit(1).maybeSingle(),
@@ -69,7 +70,7 @@ const loginStand = cache(async (userId: string): Promise<{ ok: boolean; rol: str
   ])
   const staff = s.data as { active?: boolean | null } | null
   return { ok: !r.error && !s.error, rol: (r.data as { role?: string } | null)?.role ?? null, staffActief: staff ? staff.active !== false : null }
-})
+}
 
 /**
  * De medewerker achter de sessie. Enkel actieve medewerkers met een niet-
@@ -77,6 +78,11 @@ const loginStand = cache(async (userId: string): Promise<{ ok: boolean; rol: str
  * aanvaard), dan leggen we ze hier bij het eerste bezoek.
  */
 export async function leesTeamLid(): Promise<TeamLid | null> {
+  return (await leesLidEnLogin())?.lid ?? null
+}
+
+/** De medewerker samen met de stand van de login, zodat eisTeamLid die niet nog eens moet lezen (Mijn werk vraagt elke minuut naar meldingen). */
+async function leesLidEnLogin(): Promise<{ lid: TeamLid; login: LoginStand } | null> {
   const user = await getSessionUser()
   if (!user) return null
   const admin = createAdminSupabaseClient()
@@ -98,15 +104,15 @@ export async function leesTeamLid(): Promise<TeamLid | null> {
   }
   if (!data || data.actief === false || data.account_status === 'geblokkeerd') return null
   if (data.account_status === 'uitgenodigd') await admin.from('personeel').update({ account_status: 'actief' }).eq('id', data.id)
-  return data as TeamLid
+  return { lid: data as TeamLid, login }
 }
 
 type TeamGuard = { ok: true; lid: TeamLid; admin: Admin } | { ok: false; response: NextResponse }
 export async function eisTeamLid(): Promise<TeamGuard> {
-  const lid = await leesTeamLid()
-  if (!lid) return { ok: false, response: NextResponse.json({ error: 'Geen toegang.' }, { status: 403 }) }
+  const gelezen = await leesLidEnLogin()
+  if (!gelezen) return { ok: false, response: NextResponse.json({ error: 'Geen toegang.' }, { status: 403 }) }
+  const { lid, login } = gelezen
   // Beheerders en werknemers doen overal de tweede stap, dus ook hier. Wie enkel een dossier heeft, niet.
-  const login = await loginStand(lid.auth_user_id)
   if (!login.ok) return { ok: false, response: NextResponse.json({ error: 'De databank reageert even niet. Probeer het zo opnieuw.' }, { status: 503 }) }
   if (login.rol === 'admin' || login.staffActief) {
     if (!(await tweedeStapVoltooid(lid.auth_user_id))) return { ok: false, response: NextResponse.json({ error: 'Verificatie vereist', code: '2fa_required' }, { status: 401 }) }
@@ -178,16 +184,30 @@ export async function voegTariefToe(admin: Admin, bestaand: Tarief[], afsluiten:
   return data
 }
 
-/** De laatste versie weghalen, enkel als er zeker geen goedgekeurde uren mee berekend zijn. De vorige loopt dan weer door. */
+/**
+ * De laatste versie weghalen, enkel als er zeker geen goedgekeurde uren mee berekend zijn. De vorige
+ * loopt dan weer door, en gaat daarom eerst open: lukt dat niet, dan is er nog niets weg. Even twee
+ * open versies kan geen kwaad, want de meest recente telt.
+ */
 export async function verwijderTarief(admin: Admin, id: string, vorigeId: string | null): Promise<'ok' | 'in_gebruik'> {
   const { count, error } = await admin.from('personeel_sessies').select('id', { count: 'exact', head: true }).eq('tarief_id', id)
   if (error || typeof count !== 'number') throw new Error(error?.message || 'Kon niet nakijken of dit tarief gebruikt is. Probeer het opnieuw.')
   if (count > 0) return 'in_gebruik'
-  const { error: wisFout } = await admin.from('personeel_tarieven').delete().eq('id', id)
-  if (wisFout) throw new Error(wisFout.message)
+  let vorigTot: string | null = null
   if (vorigeId) {
+    const { data: vorige, error: leesFout } = await admin.from('personeel_tarieven').select('geldig_tot').eq('id', vorigeId).single()
+    if (leesFout) throw new Error(leesFout.message)
+    vorigTot = (vorige as { geldig_tot: string | null }).geldig_tot
     const { error: openFout } = await admin.from('personeel_tarieven').update({ geldig_tot: null }).eq('id', vorigeId)
-    if (openFout) throw new Error(`Het tarief is verwijderd, maar het vorige loopt nog niet door: ${openFout.message}`)
+    if (openFout) throw new Error(openFout.message)
+  }
+  const { error: wisFout } = await admin.from('personeel_tarieven').delete().eq('id', id)
+  if (wisFout) {
+    if (vorigeId) {
+      const { error: terugFout } = await admin.from('personeel_tarieven').update({ geldig_tot: vorigTot }).eq('id', vorigeId)
+      if (terugFout) console.error('[personeel-tarief] terugzetten', vorigeId, terugFout.message)
+    }
+    throw new Error(wisFout.message)
   }
   return 'ok'
 }
