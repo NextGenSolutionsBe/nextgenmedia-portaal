@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
       admin.from('clients').select('niche, company_name').eq('id', clientId).maybeSingle(),
       admin
         .from('service_contracts')
-        .select('config, start_date')
+        .select('*')
         .eq('client_id', clientId)
         .eq('service_slug', 'social-media')
         .maybeSingle(),
