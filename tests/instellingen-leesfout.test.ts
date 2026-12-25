@@ -1,5 +1,6 @@
-// Instellingen die even niet te lezen zijn. Tonen mag met de beginwaarden, maar wie iets bewaart met een bedrag, termijn,
-// drempel of persoon uit de instellingen, krijgt een fout vóór er iets geschreven wordt; opnieuw proberen maakt het af.
+// Instellingen die even niet te lezen zijn. Tonen (en de rechten per rol) gaat verder met wat er het laatst stond, maar wie
+// iets bewaart met een bedrag, termijn, drempel of persoon uit de instellingen, krijgt een fout vóór er iets geschreven
+// wordt; opnieuw proberen maakt het af.
 // Uitvoeren: npx tsx --test tests/instellingen-leesfout.test.ts
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
 import Module from 'node:module'
@@ -12,13 +13,15 @@ import assert from 'node:assert/strict'
 const uuid = (n: number) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`
 const IK = uuid(1), KLANT = uuid(2), DEAL = uuid(3), CARE = uuid(4), REEKS = uuid(5), KAART = uuid(6), CONTRACT = uuid(7), WORKFLOW = uuid(8), OPLEVERING = uuid(9), VERSIE = uuid(10), PERSOON = uuid(11)
 
+/** Wie er ingelogd is: een zaakvoerder, of deze werknemer. */
+let werknemer: object | null = null
 const laad = (Module as any)._load
 ;(Module as any)._load = function (n: string, ...r: unknown[]) {
   if (n === 'server-only') return {}
   if (n === 'react') return { ...laad.call(this, n, ...r), cache: (f: unknown) => f }
   if (n === 'next/cache') return { revalidatePath: () => {} }
   if (n === '@vercel/functions') return { waitUntil: () => {} }
-  if (n === '@/lib/supabase/server') return { ...laad.call(this, '@/lib/supabase/admin-client', ...r), getSessionUser: async () => ({ id: IK, email: ['jan', 'voorbeeld.test'].join('@') }), getUserRole: async () => 'admin', getStaffRow: async () => null }
+  if (n === '@/lib/supabase/server') return { ...laad.call(this, '@/lib/supabase/admin-client', ...r), getSessionUser: async () => ({ id: IK, email: ['jan', 'voorbeeld.test'].join('@') }), getUserRole: async () => (werknemer ? 'staff' : 'admin'), getStaffRow: async () => werknemer }
   if (n === '@/lib/audit') return { logAudit: async () => {}, requestMeta: () => ({ ip: null, userAgent: null }) }
   if (n === '@/lib/opleveringen-toegang') return { magOpleveringZien: async () => true }
   if (n === './opmaken-client') return { OfferteOpmaken: () => null }
@@ -41,7 +44,7 @@ const NIET_GELEZEN = /instellingen konden even niet gelezen worden/
 const ik = { userId: IK, email: null, naam: 'Jan', isAdmin: true } as any
 
 beforeEach(() => {
-  leegDb(); console.error = () => {}; console.warn = () => {}
+  leegDb(); werknemer = null; console.error = () => {}; console.warn = () => {}
   rijen('app_settings').push(
     { key: 'werking', value: WERKING }, { key: 'facturatie', value: { standaard_btw_pct: 6 } },
     { key: 'vesting_vennoten', value: { bram: { user_ids: [IK] } } }, { key: 'organisatie', value: { planning_persoon: 'An' } },
@@ -60,12 +63,26 @@ beforeEach(() => {
   rijen('social_content_items').push({ id: 'post', client_id: KLANT, title: 'Post', content_type: 'post', platforms: ['meta'], status: 'approved', planned_date: '2099-01-10' })
 })
 
-test('de instellingen lezen: tonen valt terug op de beginwaarden, een storing zet niemand buiten', async () => {
-  assert.equal((await leesInstellingen()).werking.beslissen.groot_vanaf, 300)
+// Deze test staat eerst: er is dan nog niets gelezen.
+test('de instellingen lezen: tonen valt terug op wat er het laatst stond, pas zonder op de beginwaarden, en een storing zet niemand buiten', async () => {
   hapering(); assert.deepEqual(await leesInstellingen(), std)
   hapering(); assert.ok(await magIk('invoices', 'bekijken'))
+  const gelezen = await leesInstellingen()
+  assert.equal(gelezen.werking.beslissen.groot_vanaf, 300)
+  hapering(); assert.deepEqual(await leesInstellingen(), gelezen)
   hapering(); await assert.rejects(leesInstellingen(true), NIET_GELEZEN)
   assert.equal((await leesInstellingen(true)).werking.beslissen.groot_vanaf, 300)
+})
+
+test('de rechten van een rol die je inperkte, blijven ingeperkt als de instellingen even niet te lezen zijn', async () => {
+  werknemer = { id: 'jo', name: 'Jo Voorbeeld', active: true, permissions: ['invoices'], rol: 'medewerker' }
+  rijen('app_settings').push({ key: 'rechten', value: { medewerker: { invoices: ['bekijken'] } } })
+  const mag = async () => [!!(await magIk('invoices', 'bekijken')), !!(await magIk('invoices', 'aanpassen'))]
+  assert.deepEqual(await mag(), [true, false])
+  db.leesfout = (t) => (t === 'app_settings' ? { code: '57014', message: 'canceling statement due to statement timeout' } : null)
+  assert.deepEqual(await mag(), [true, false])
+  werknemer = null
+  assert.deepEqual(await mag(), [true, true], 'een zaakvoerder altijd')
 })
 
 /** Wat er bewaart met een waarde uit de instellingen: [wat, de actie, wat er daarna staat, de zoveelste lezing]. */
@@ -101,6 +118,15 @@ test('Care: wat de instellingen niet nodig heeft, werkt gewoon door', async () =
   hapering()
   await care('care.overdracht', { stap: 'vercel' })
   assert.ok(rijen('ngs_care')[0].overdracht.vercel)
+})
+
+test('auditrapport: wat de prijzen niet nodig heeft, werkt gewoon door', async () => {
+  const rapport = (b: object) => (require('../lib/ngs/audit-server') as typeof import('../lib/ngs/audit-server')).rapportActie(admin(), { deal: DEAL, ...b }, 'Jan')
+  hapering(); await rapport({ actie: 'notities', audit_notities: 'Offertes opmaken: 5 uur per week' })
+  hapering(); await rapport({ actie: 'workflow.andere', naam: 'Klantenportaal' })
+  hapering(); await rapport({ actie: 'workflow.weg', id: WORKFLOW })
+  assert.equal(rijen('ngs_deals')[0].audit_notities, 'Offertes opmaken: 5 uur per week')
+  assert.deepEqual(rijen('ngs_workflows').map((w) => [w.naam, !!w.verwijderd_op]), [['Offertes', true], ['Klantenportaal', false]])
 })
 
 test('een oplevering verlengen: nooit een andere termijn dan ingesteld', async () => {

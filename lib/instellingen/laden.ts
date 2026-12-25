@@ -3,7 +3,7 @@ import { cache } from 'react'
 import { createAdminSupabaseClient, getSessionUser, getUserRole, getStaffRow } from '@/lib/supabase/server'
 import { FOUNDER_EMAILS } from '@/lib/founders'
 import {
-  samenvoegen, standaardInstellingen, INSTELLINGEN_SLEUTELS, moduleBeschikbaar, magActie, rolVanStaff, MODULE_INSTELLINGEN_KEY,
+  samenvoegen, INSTELLINGEN_SLEUTELS, moduleBeschikbaar, magActie, rolVanStaff, MODULE_INSTELLINGEN_KEY,
   type AlleInstellingen, type InstellingenSleutel, type Persoon, type Actie, type Rol,
 } from './model'
 
@@ -16,6 +16,9 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
 
+/** Wat deze serverinstantie het laatst kon lezen, zoals edge.ts dat voor de middleware vasthoudt. */
+let laatste: Partial<Record<InstellingenSleutel, unknown>> | null = null
+
 /** Alle instellingen, één keer per verzoek. Faalt de lezing, dan null. */
 export const leesInstellingenStrikt = cache(async (): Promise<AlleInstellingen | null> => {
   try {
@@ -24,6 +27,7 @@ export const leesInstellingenStrikt = cache(async (): Promise<AlleInstellingen |
     if (error) return null
     const ruw: Partial<Record<InstellingenSleutel, unknown>> = {}
     for (const r of (data ?? []) as { key: string; value: unknown }[]) (ruw as Record<string, unknown>)[r.key] = r.value
+    laatste = ruw
     return samenvoegen(ruw)
   } catch {
     return null
@@ -31,14 +35,15 @@ export const leesInstellingenStrikt = cache(async (): Promise<AlleInstellingen |
 })
 
 /**
- * Alle instellingen. Faalt de lezing, dan de standaard: een storing zet nooit alles dicht.
- * Wie iets bewaart met een waarde hieruit (bedrag, termijn, drempel, persoon …), vraagt `ofFout`: dan een fout
- * vóór er iets geschreven wordt, want met de standaard zou er iets anders bewaard worden dan ingesteld is.
+ * Alle instellingen. Faalt de lezing, dan wat er het laatst stond (ook de rechten per rol), en pas zonder dat de
+ * standaard: een storing zet nooit alles dicht. Wie iets bewaart met een waarde hieruit (bedrag, termijn, drempel,
+ * persoon …), vraagt `ofFout`: dan een fout vóór er iets geschreven wordt, want anders kan er iets anders bewaard
+ * worden dan ingesteld is.
  */
 export async function leesInstellingen(ofFout = false): Promise<AlleInstellingen> {
   const inst = await leesInstellingenStrikt()
   if (!inst && ofFout) throw new Error('De instellingen konden even niet gelezen worden. Probeer het opnieuw.')
-  return inst ?? standaardInstellingen()
+  return inst ?? samenvoegen(laatste)
 }
 
 /** Eén sleutel opslaan (één upsert = atomisch). Geeft de vorige waarde terug voor het logboek. */
