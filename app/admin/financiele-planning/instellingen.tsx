@@ -19,7 +19,7 @@ export function Instellingen({ inst, setInst, data }: { inst: PlanInstellingen; 
   const aandelen = VENNOTEN.reduce((t, v) => t + inst.vennoten[v.key].aandeel_pct, 0)
   return (
     <div className="grid lg:grid-cols-2 gap-4">
-      <Boekjaar data={data} />
+      <Boekjaar key={`${data.boekjaren[0]?.start}|${data.boekjaren[0]?.einde}`} data={data} />
 
       <Kaart titel="Doelen">
         <div className="grid sm:grid-cols-2 gap-3">
@@ -80,7 +80,7 @@ function Boekjaar({ data }: { data: PlanBasis }) {
     if (!start || !einde || start >= einde) { toast.error('Kies een begin vóór het einde.'); return }
     setBezig(true)
     try {
-      const r = await fetch('/api/admin/financiele-planning', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'boekjaar', eerste_start: start, eerste_einde: einde, einde: einde.slice(5) }) })
+      const r = await fetch('/api/admin/financiele-planning', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'boekjaar', eerste_start: start, eerste_einde: einde, einde: einde.slice(5), gezien: { eerste_start: eerste?.start, eerste_einde: eerste?.einde } }) })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Bewaren mislukt')
       toast.success('Boekjaar bewaard. Ook de fiscale taken volgen het nieuwe boekjaar.')

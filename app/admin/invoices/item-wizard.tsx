@@ -21,6 +21,7 @@ import { DubbelMelding } from './dubbel'
 import { KlantAanpassen, KlantFormulier, type KlantVelden } from './klant-gegevens'
 import { ArtikelVenster } from './artikel-venster'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 /**
  * Een facturatie-item toevoegen of aanpassen, in vier duidelijke stappen:
@@ -91,6 +92,8 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
   const eigenPeriode = useRef<string | null>(null)
   /** De regels die dit venster laadde of al verstuurde: staat er intussen iets anders op de factuur, dan weigert de server. */
   const geladen = useRef<FactuurRegel[]>([])
+  /** De kop zoals ze bij het openen bewaard stond: van de kop gaat enkel mee wat je zelf veranderde. */
+  const begin = useRef<Record<string, unknown> | null>(null)
   /** Kreeg de klant deze factuur al (of is ze gefactureerd)? Dan zegt het venster dat bovenaan. */
   const [vertrokken, setVertrokken] = useState<{ nummer: string | null } | null>(null)
   const [kosten, setKosten] = useState<InterneKost[]>([])
@@ -133,6 +136,8 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
             klant_referentie: f.klant_referentie ?? '', eind_maand: '',
             terugkerende_omzet: typeof f.terugkerende_omzet === 'boolean' ? f.terugkerende_omzet : null,
           })
+          const dag = (d: unknown) => (d ? String(d).slice(0, 10) : null)
+          begin.current = { ...f, invoice_date: dag(f.invoice_date), prestatie_van: dag(f.prestatie_van), prestatie_tot: dag(f.prestatie_tot) }
           // De factuur van een maand van een reeks gaat over die maand, ook als haar datum naar een andere maand verschuift.
           eigenPeriode.current = f.periode && (f.source === 'recurring' || f.periode !== String(f.invoice_date).slice(0, 7)) ? String(f.periode) : null
           setRegels(j.regels ?? []); samengevoegd.current = samengevoegdeRegels(j.regels ?? []); geladen.current = j.regels ?? []; setMededeling(f.mededeling ?? ''); setNotitie(f.note ?? '')
@@ -246,7 +251,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
       vorigePoging.current ??= inhoud
       const pasAan = async (itemId: string) => {
         geladen.current = [...geladen.current, ...regels]
-        const r = await fetch(`/api/admin/invoices/${itemId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...kop, samengevoegde_regels: samengevoegd.current, ...(invoiceId ? { geladen_regels: geladen.current, al_vertrokken: !!vertrokken } : {}) }) })
+        const r = await fetch(`/api/admin/invoices/${itemId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...(begin.current ? enkelGewijzigd(kop, begin.current) : kop), regels, samengevoegde_regels: samengevoegd.current, ...(invoiceId ? { geladen_regels: geladen.current, al_vertrokken: !!vertrokken } : {}) }) })
         const j = await r.json(); if (!r.ok) throw new Error(j.error)
       }
       const zonderKost = geenKost && !kosten.some((k) => k.omschrijving.trim())
@@ -752,7 +757,8 @@ function ArtikelBeheer({ artikelen, setArtikelen, onClose }: { artikelen: Artike
     setBezig(true)
     try {
       const nieuw = !bewerk.id
-      const r = await fetch('/api/admin/invoices/artikelen', { method: nieuw ? 'POST' : 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bewerk) })
+      const body = nieuw ? bewerk : { id: bewerk.id, ...enkelGewijzigd(bewerk, artikelen.find((a) => a.id === bewerk.id) ?? {}) }
+      const r = await fetch('/api/admin/invoices/artikelen', { method: nieuw ? 'POST' : 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       setArtikelen(nieuw ? [...artikelen, j.artikel] : artikelen.map((a) => (a.id === j.artikel.id ? j.artikel : a))); setBewerk(null); toast.success('Artikel bewaard.')
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }

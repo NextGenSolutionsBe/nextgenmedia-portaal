@@ -1,11 +1,12 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Loader2, Pencil, Check } from 'lucide-react'
 import { Dialoog, INP } from '@/app/admin/instellingen/ui'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 const ROLES = [
   { slug: 'photographer', label: 'Fotograaf' },
@@ -53,31 +54,22 @@ export function PartnerEdit({ partnerId, partner }: { partnerId: string; partner
   const [form, setForm] = useState(leeg)
   const zet = <K extends keyof ReturnType<typeof leeg>>(k: K, v: ReturnType<typeof leeg>[K]) => setForm((f) => ({ ...f, [k]: v }))
 
-  const openen = () => { setForm(leeg()); setOpen(true) }
+  const naarServer = (f: ReturnType<typeof leeg>) => ({ ...f, name: f.name.trim(), commission_pct: f.commission_pct ?? 0 })
+  /** De partner zoals hij bewaard stond toen het venster openging: enkel wat je veranderde gaat mee. */
+  const begin = useRef<Record<string, unknown>>({})
+
+  const openen = () => { setForm(leeg()); begin.current = { ...naarServer(leeg()), commission_pct: partner.commission_pct }; setOpen(true) }
 
   const opslaan = async () => {
     if (!form.name.trim()) { toast.error('Naam is verplicht'); return }
     setBezig(true)
     try {
-      const res = await fetch(`/api/admin/partners/${partnerId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: form.name.trim(),
-          company: form.company,
-          phone: form.phone,
-          vat_number: form.vat_number,
-          iban: form.iban,
-          region: form.region,
-          roles: form.roles,
-          hourly_rate: form.hourly_rate,
-          commission_pct: form.commission_pct ?? 0,
-          bio: form.bio,
-          notes: form.notes,
-        }),
-      })
-      const j = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(j.error ?? 'Opslaan mislukt')
+      const anders = enkelGewijzigd<Record<string, unknown>>(naarServer(form), begin.current)
+      if (Object.keys(anders).length) {
+        const res = await fetch(`/api/admin/partners/${partnerId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(anders) })
+        const j = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(j.error ?? 'Opslaan mislukt')
+      }
       toast.success('Gegevens opgeslagen.')
       setOpen(false)
       router.refresh()

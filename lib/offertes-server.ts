@@ -86,12 +86,17 @@ export async function sjablonen(admin: Admin, alles = false): Promise<Sjabloon[]
 }
 
 export async function bewaarSjabloon(admin: Admin, b: Record<string, unknown>, door: string | null): Promise<Sjabloon> {
-  const naam = String(b.naam ?? '').replace(/\s+/g, ' ').trim().slice(0, 120)
+  const id = typeof b.id === 'string' ? b.id : null
+  // Bij wijzigen komt enkel mee wat veranderde: de rest blijft zoals het bewaard staat.
+  const oud = id ? rijOfFout<Record<string, string | null> | null>(await admin.from('offerte_sjablonen').select('naam, merk, dienst, beschrijving, pdf_pad').eq('id', id).maybeSingle()) : null
+  if (id && !oud) throw new OfferteFout('Sjabloon niet gevonden.', 404)
+  const van = (veld: string) => (b[veld] === undefined ? oud?.[veld] : b[veld]) ?? ''
+  const naam = String(van('naam')).replace(/\s+/g, ' ').trim().slice(0, 120)
   if (naam.length < 2) throw new OfferteFout('Geef het sjabloon een naam, bv. "Offerte reel".')
-  const merk = b.merk === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia'
+  const merk = van('merk') === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia'
   const velden: Record<string, unknown> = {
-    naam, merk, dienst: String(b.dienst ?? '').trim().slice(0, 80) || null,
-    beschrijving: String(b.beschrijving ?? '').trim().slice(0, 500) || null, updated_at: nu(), updated_by_email: door,
+    naam, merk, dienst: String(van('dienst')).trim().slice(0, 80) || null,
+    beschrijving: String(van('beschrijving')).trim().slice(0, 500) || null, updated_at: nu(), updated_by_email: door,
   }
   if (typeof b.actief === 'boolean') velden.actief = b.actief
   // Nieuwe of vervangen pdf.
@@ -103,17 +108,14 @@ export async function bewaarSjabloon(admin: Admin, b: Record<string, unknown>, d
     if (beveiligd) throw new OfferteFout(beveiligd)
     velden.pdf_pad = b.pdf_pad; velden.pdf_naam = String(b.pdf_naam ?? '').slice(0, 160) || null; velden.bytes = f.bytes
   }
-  const id = typeof b.id === 'string' ? b.id : null
   if (velden.pdf_pad) {
     // Eén pdf per sjabloon: een sjabloon verwijderen of vervangen haalt zijn pdf mee weg.
     const { data: zelfde, error } = await admin.from('offerte_sjablonen').select('id').eq('pdf_pad', velden.pdf_pad).limit(5)
     if (error) throw new Error(error.message)
     if (((zelfde ?? []) as { id: string }[]).some((s) => s.id !== id)) throw new OfferteFout('Deze pdf hoort al bij een ander sjabloon. Laad ze opnieuw op.', 409)
   }
-  if (id) {
-    const { data: oud } = await admin.from('offerte_sjablonen').select('pdf_pad').eq('id', id).maybeSingle()
-    if (!oud) throw new OfferteFout('Sjabloon niet gevonden.', 404)
-    oudPad = velden.pdf_pad && (oud as { pdf_pad: string }).pdf_pad !== velden.pdf_pad ? (oud as { pdf_pad: string }).pdf_pad : null
+  if (id && oud) {
+    oudPad = velden.pdf_pad && oud.pdf_pad !== velden.pdf_pad ? oud.pdf_pad : null
     const { data, error } = await admin.from('offerte_sjablonen').update(velden).eq('id', id).select('*').single()
     if (error) throw new Error(error.message)
     // De oude pdf mag weg: verstuurde offertes hebben hun eigen kopie.

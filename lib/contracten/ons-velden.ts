@@ -57,6 +57,9 @@ export function saneerVeld(f: Record<string, unknown>): ContractField | null {
 export const saneerVelden = (lijst: unknown): ContractField[] =>
   (Array.isArray(lijst) ? lijst : []).map((f) => (f && typeof f === 'object' ? saneerVeld(f as Record<string, unknown>) : null)).filter((f): f is ContractField => !!f).slice(0, 80)
 
+/** Dezelfde velden, op dezelfde plek? (Wat bewaard staat tegenover wat een scherm toonde.) */
+export const zelfdeVelden = (a: unknown, b: unknown): boolean => JSON.stringify(saneerVelden(a)) === JSON.stringify(saneerVelden(b))
+
 /** De datum zoals we ze schrijven: 29/11/2026, in Belgische tijd. */
 export function datumKort(op: Date): string {
   const delen = new Intl.DateTimeFormat('nl-BE', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Brussels' }).formatToParts(op)

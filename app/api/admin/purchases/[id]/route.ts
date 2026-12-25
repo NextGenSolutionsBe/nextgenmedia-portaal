@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import { laadAankoopActor, rechtenVoor, BEVESTIGD } from '@/lib/aankopen/rechten'
 import { bevestigAankoop } from '@/lib/aankopen/bewijs'
 import { GOEDKEUR_VELDEN } from '@/lib/aankopen/gezien'
@@ -30,8 +31,7 @@ const tekst = (v: unknown): string | null => { const s = String(v ?? '').trim();
 const getal = (v: unknown): number | null => leesGetal(v)
 
 async function laad(admin: ReturnType<typeof createAdminSupabaseClient>, id: string) {
-  const { data } = await admin.from('purchases').select('*').eq('id', id).maybeSingle()
-  return data as Record<string, unknown> | null
+  return rijOfFout<Record<string, unknown> | null>(await admin.from('purchases').select('*').eq('id', id).maybeSingle())
 }
 
 async function patchMetAkkoord(req: NextRequest, { params }: { params: { id: string } }) {
@@ -47,10 +47,11 @@ async function patchMetAkkoord(req: NextRequest, { params }: { params: { id: str
     if (!rechten.bewerken) return NextResponse.json({ error: 'Je mag deze aanvraag niet aanpassen.' }, { status: 403 })
 
     const b = await req.json() as Record<string, unknown>
-    // Zelfde validatie als bij het aanmaken.
+    // Zelfde validatie als bij het aanmaken. Een veld dat niet meekomt, blijft zoals het bewaard staat.
+    const alles = { ...p, amount_excl: Number(p.amount_excl), vat_pct: Number(p.vat_pct), ...b } as Record<Veld, unknown>
     const nieuw: Record<string, unknown> = {
-      title: tekst(b.title), description: tekst(b.description), amount_excl: getal(b.amount_excl), vat_pct: getal(b.vat_pct) ?? 21,
-      supplier: tekst(b.supplier), category: tekst(b.category), entry_date: tekst(b.entry_date)?.slice(0, 10) ?? String(p.entry_date),
+      title: tekst(alles.title), description: tekst(alles.description), amount_excl: getal(alles.amount_excl), vat_pct: getal(alles.vat_pct) ?? 21,
+      supplier: tekst(alles.supplier), category: tekst(alles.category), entry_date: tekst(alles.entry_date)?.slice(0, 10) ?? String(p.entry_date),
     }
     if (!nieuw.title) return NextResponse.json({ error: 'Titel is verplicht' }, { status: 400 })
     if (!nieuw.amount_excl || Number(nieuw.amount_excl) <= 0) return NextResponse.json({ error: 'Bedrag is verplicht' }, { status: 400 })
@@ -65,6 +66,7 @@ async function patchMetAkkoord(req: NextRequest, { params }: { params: { id: str
     // Wat verandert er echt?
     const oud: Record<string, unknown> = {}; const wijzigingen: Record<string, unknown> = {}
     for (const v of VELDEN) {
+      if (!(v in b)) continue
       const was = p[v] === null || p[v] === undefined ? null : (v === 'amount_excl' || v === 'vat_pct' ? Number(p[v]) : String(p[v]))
       const wordt = nieuw[v] === null || nieuw[v] === undefined ? null : (v === 'amount_excl' || v === 'vat_pct' ? Number(nieuw[v]) : String(nieuw[v]))
       if (was !== wordt) { oud[v] = was; wijzigingen[v] = wordt }

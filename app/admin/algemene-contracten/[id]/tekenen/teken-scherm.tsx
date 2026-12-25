@@ -27,7 +27,7 @@ const alIngevuld = (f: AcVeld, al: VeldWaarden) => (isOnsVeld(f) ? f.label in al
  * andere partij), alles te verslepen, toe te voegen of weg te halen.
  * Rechts onze velden invullen en tekenen.
  */
-export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, onsKan, reden, onsGetekend, anderen, partijPlaatsen, beginOns, beginPartij, volgendeId, beginVelden, waardenAl, gezocht }: {
+export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, onsKan, reden, onsGetekend, anderen, partijPlaatsen, beginOns, beginPartij, partijGekozen, volgendeId, beginVelden, waardenAl, gezocht }: {
   contractId: string
   pdfUrl: string | null
   naam: string
@@ -43,6 +43,8 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
   partijPlaatsen: boolean
   beginOns: Zone
   beginPartij: Zone
+  /** Koos iemand al een plaats voor de andere partij, of is het de standaardplaats? */
+  partijGekozen: boolean
   volgendeId: string | null
   /** De invulvelden van het contract (van ons en van de andere partij). */
   beginVelden: AcVeld[]
@@ -55,6 +57,9 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
   const [ons, setOns] = useState<Zone>(beginOns)
   const [partij, setPartij] = useState<Zone>(beginPartij)
   const geraakt = useRef({ ons: false, partij: false })
+  const partijBewaard = useRef(partijGekozen)
+  /** De plaats voor de andere partij gaat mee als jij ze verzette of als er nog geen gekozen was: anders blijft wat een collega koos. */
+  const partijMee = () => (partijPlaatsen && (geraakt.current.partij || !partijBewaard.current) ? { partij_zone: partij } : {})
   const [actief, setActief] = useState<'ons' | 'partij'>(onsKan ? 'ons' : 'partij')
   const [pagina, setPagina] = useState(onsKan ? beginOns.page : beginPartij.page)
   const [png, setPng] = useState<string | null>(null)
@@ -69,6 +74,8 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
   const bewerkbaar = onsKan || partijPlaatsen
   const [velden, setVelden] = useState<AcVeld[]>(beginVelden)
   const [aangepast, setAangepast] = useState(false)
+  /** De velden zoals ze bewaard staan, voor zover dit scherm weet. */
+  const bewaardeVelden = useRef(beginVelden)
   const voorstel = (l: { label: string; type: string }) => voorstelOnsWaarde(l, { naam, email, op: new Date(), vennootschap: VENNOOTSCHAP })
   const [waarden, setWaarden] = useState<Record<string, string>>(() => {
     const uit: Record<string, string> = {}
@@ -82,6 +89,7 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
   // Nieuwe velden van de AI: een voorstel voor onze waarden, wat je al typte blijft. Begon het zoeken vanzelf,
   // dan blijven ook de velden die je intussen zelf toevoegde, op hun plaats in de lijst: zo versleep je altijd hetzelfde veld.
   const naZoeken = (nieuw: AcVeld[], vanzelf: boolean) => {
+    bewaardeVelden.current = nieuw
     const zelfde = (a: AcVeld, b: AcVeld) => a.label === b.label && isOnsVeld(a) === isOnsVeld(b)
     setVelden((v) => (vanzelf ? [...v, ...nieuw.filter((n) => !v.some((f) => zelfde(f, n)))] : nieuw))
     setWaarden((w) => {
@@ -101,7 +109,7 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
       if (!vanzelf) setAangepast(false)
       // De plaats van de handtekeningen enkel als je ze zelf nog niet verplaatste.
       if (j.ons && onsKan && !geraakt.current.ons && !onsGetekend) setOns(j.ons)
-      if (j.partij && partijPlaatsen && !geraakt.current.partij) setPartij(j.partij)
+      if (j.partij && partijPlaatsen) { partijBewaard.current = true; if (!geraakt.current.partij) setPartij(j.partij) }
       setZoeken('klaar')
     } catch (e) {
       setZoeken('fout')
@@ -168,7 +176,7 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
       for (const l of onsLijst) ingevuld[l.label] = waarden[l.label] ?? ''
       const r = await fetch(`/api/admin/algemene-contracten/${contractId}/tekenen`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ handtekening: png, zone: ons, ...(partijPlaatsen ? { partij_zone: partij } : {}), velden: ingevuld, ...(aangepast ? { veld_defs: velden } : {}) }),
+        body: JSON.stringify({ handtekening: png, zone: ons, ...partijMee(), velden: ingevuld, ...(aangepast ? { veld_defs: velden, gezien: bewaardeVelden.current } : {}) }),
       })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Tekenen mislukt')
@@ -183,13 +191,14 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
     setBezig(true)
     try {
       if (aangepast) {
-        const v = await fetch(`/api/admin/algemene-contracten/${contractId}/velden`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ velden }) })
+        const v = await fetch(`/api/admin/algemene-contracten/${contractId}/velden`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ velden, gezien: bewaardeVelden.current }) })
         const jv = await v.json().catch(() => ({}))
         if (!v.ok) throw new Error(jv.error || 'Velden bewaren mislukt')
+        bewaardeVelden.current = Array.isArray(jv.velden) ? jv.velden : velden
       }
       const r = await fetch(`/api/admin/algemene-contracten/${contractId}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...(onsKan ? { mijn_zone: ons } : {}), ...(partijPlaatsen ? { partij_zone: partij } : {}) }),
+        body: JSON.stringify({ ...(onsKan ? { mijn_zone: ons } : {}), ...partijMee() }),
       })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Bewaren mislukt')

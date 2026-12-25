@@ -338,22 +338,29 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       case 'wijziging.maak':
       case 'wijziging.wijzig': {
         // Vermindering of creditering registreren. De oorspronkelijke contractwaarde en de facturen blijven ongewijzigd.
-        const soort = b.soort
+        const wid = String(b.wijziging_id ?? '')
+        const nieuweRij = b.action === 'wijziging.maak'
+        if (!nieuweRij && !UUID.test(wid)) return NextResponse.json({ error: 'Onbekende registratie.' }, { status: 400 })
+        const oud = nieuweRij ? null : rijOfFout<Record<string, unknown> | null>(await admin.from('contract_waarde_wijzigingen').select('*').eq('id', wid).eq('contract_id', id).is('verwijderd_op', null).maybeSingle())
+        if (!nieuweRij && !oud) return NextResponse.json({ error: 'Deze registratie bestaat niet (meer).' }, { status: 404 })
+        // Bij aanpassen komt enkel mee wat veranderde; voor de rest geldt wat bewaard staat.
+        const w: Record<string, unknown> = { ...oud, ...b }
+        const soort = w.soort
         if (!isWijzigingSoort(soort)) return NextResponse.json({ error: 'Kies wat er gebeurt (geannuleerd, gaat niet door, …).' }, { status: 400 })
-        const bedrag = Math.round(Number(String(b.bedrag_excl ?? '').replace(/\s/g, '').replace(',', '.')) * 100) / 100
+        const bedrag = Math.round(Number(String(w.bedrag_excl ?? '').replace(/\s/g, '').replace(',', '.')) * 100) / 100
         if (!Number.isFinite(bedrag) || bedrag <= 0 || bedrag > 100_000_000) return NextResponse.json({ error: 'Geef het bedrag excl. btw (groter dan € 0).' }, { status: 400 })
-        const datum = b.datum ? String(b.datum).slice(0, 10) : null
+        const datum = w.datum ? String(w.datum).slice(0, 10) : null
         if (datum && !/^\d{4}-\d{2}-\d{2}$/.test(datum)) return NextResponse.json({ error: 'Geef een geldige datum.' }, { status: 400 })
-        const invoiceId = b.invoice_id ? String(b.invoice_id) : null
-        if (invoiceId) {
+        const invoiceId = w.invoice_id ? String(w.invoice_id) : null
+        if (invoiceId && 'invoice_id' in b) {
           if (!UUID.test(invoiceId)) return NextResponse.json({ error: 'Ongeldige factuur.' }, { status: 400 })
           const { data: f } = await admin.from('invoices').select('id, client_id, contract_id').eq('id', invoiceId).maybeSingle()
           if (!f || (f.contract_id !== id && ((f.client_id && f.client_id !== c.client_id) || !(await magRijZien(actor.userId, 'invoices', invoiceId))))) return NextResponse.json({ error: 'Kies een factuur van deze klant.' }, { status: 400 })
         }
         const tekst = (v: unknown, max: number) => { const t = String(v ?? '').trim(); return t ? t.slice(0, max) : null }
         const wie = actor.naam ?? actor.email ?? null
-        const velden = { soort, bedrag_excl: bedrag, datum, onderdeel: tekst(b.onderdeel, 200), reden: tekst(b.reden, 500), notitie: tekst(b.notitie, 2000), invoice_id: invoiceId }
-        if (b.action === 'wijziging.maak') {
+        const velden = { soort, bedrag_excl: bedrag, datum, onderdeel: tekst(w.onderdeel, 200), reden: tekst(w.reden, 500), notitie: tekst(w.notitie, 2000), invoice_id: invoiceId }
+        if (!oud) {
           // Dubbelklik: zelfde soort + bedrag + onderdeel binnen 30 seconden = niet nog eens.
           const sinds = new Date(Date.now() - 30_000).toISOString()
           const { data: recent, error: leesFout } = await admin.from('contract_waarde_wijzigingen').select('id').eq('contract_id', id).eq('soort', soort).eq('bedrag_excl', bedrag).is('verwijderd_op', null).gte('aangemaakt_op', sinds).limit(1)
@@ -365,11 +372,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           await audit(`${WIJZIGING_LABEL[soort]}: € ${bedrag} excl.${velden.onderdeel ? ` (${velden.onderdeel})` : ''}`, { wijziging_id: nieuw.id, ...velden })
           return klaar()
         }
-        const wid = String(b.wijziging_id ?? '')
-        if (!UUID.test(wid)) return NextResponse.json({ error: 'Onbekende registratie.' }, { status: 400 })
-        const { data: oud } = await admin.from('contract_waarde_wijzigingen').select('*').eq('id', wid).eq('contract_id', id).is('verwijderd_op', null).maybeSingle()
-        if (!oud) return NextResponse.json({ error: 'Deze registratie bestaat niet (meer).' }, { status: 404 })
-        const { error } = await admin.from('contract_waarde_wijzigingen').update({ ...velden, gewijzigd_door: wie, gewijzigd_op: new Date().toISOString() }).eq('id', wid).eq('contract_id', id)
+        const anders = Object.fromEntries(Object.entries(velden).filter(([k]) => k in b))
+        if (!Object.keys(anders).length) return klaar()
+        const { error } = await admin.from('contract_waarde_wijzigingen').update({ ...anders, gewijzigd_door: wie, gewijzigd_op: new Date().toISOString() }).eq('id', wid).eq('contract_id', id)
         if (error) throw new Error(error.message)
         await logContractEvent(admin, id, 'contractwaarde_vermindering_gewijzigd', { actor: actor.email ?? actor.userId, ip: meta.ip, ua: meta.userAgent, meta: { wijziging_id: wid, oud: { soort: oud.soort, bedrag_excl: oud.bedrag_excl, onderdeel: oud.onderdeel }, nieuw: velden } })
         await audit(`Vermindering aangepast: € ${oud.bedrag_excl} → € ${bedrag} excl.`, { wijziging_id: wid })

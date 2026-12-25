@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { Check, ChevronDown, Loader2 } from 'lucide-react'
 import { LOOPTIJDEN, LOOPTIJD_INFO, looptijdVan, verdelingTekst, type Looptijd } from '@/lib/contracten/looptijd'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 /**
  * Klikbare looptijdstatus (lopend / afgerond / stopgezet / verlopen).
@@ -38,6 +39,8 @@ export function LooptijdKiezer({
   const huidig = looptijdVan(waarde.looptijd_status)
   const [open, setOpen] = useState(false)
   const [stopForm, setStopForm] = useState<{ datum: string; reden: string } | null>(null)
+  /** Stopdatum en reden zoals ze op het contract stonden toen het formulier openging (leeg zolang het niet stopgezet was). */
+  const stopBegin = useRef<{ stop_datum: string | null; stop_reden: string | null }>({ stop_datum: null, stop_reden: null })
   const [bezig, setBezig] = useState(false)
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
   const knop = useRef<HTMLButtonElement>(null)
@@ -84,7 +87,7 @@ export function LooptijdKiezer({
     try {
       const r = await fetch(`/api/admin/contracts/${contractId}/looptijd`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ looptijd_status: status, stop_datum: extra?.datum || null, stop_reden: extra?.reden || null }),
+        body: JSON.stringify({ looptijd_status: status, ...(extra ? enkelGewijzigd({ stop_datum: extra.datum || null, stop_reden: extra.reden.trim() || null }, stopBegin.current) : {}) }),
       })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       onGewijzigd?.({ looptijd_status: j.looptijd_status, stop_datum: j.stop_datum ?? null, stop_reden: j.stop_reden ?? null })
@@ -94,7 +97,7 @@ export function LooptijdKiezer({
   }
 
   const kies = (l: Looptijd) => {
-    if (l === 'stopgezet') { setStopForm({ datum: waarde.stop_datum ?? dagBrussel(new Date()), reden: waarde.stop_reden ?? '' }); return }
+    if (l === 'stopgezet') { stopBegin.current = huidig === 'stopgezet' ? { stop_datum: waarde.stop_datum ?? null, stop_reden: waarde.stop_reden?.trim() || null } : { stop_datum: null, stop_reden: null }; setStopForm({ datum: waarde.stop_datum ?? dagBrussel(new Date()), reden: waarde.stop_reden ?? '' }); return }
     if (l === huidig) { setOpen(false); return }
     void bewaar(l)
   }

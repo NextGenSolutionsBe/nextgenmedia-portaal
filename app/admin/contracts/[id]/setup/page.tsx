@@ -63,6 +63,7 @@ export default async function ContractSetupPage({ params }: { params: Promise<{ 
           sig_height: contract.sig_height,
         }}
         initialOns={onsZoneVan(contract)}
+        onsBewaard={!!contractRaw.ons_sig_page}
       />
     </div>
   )

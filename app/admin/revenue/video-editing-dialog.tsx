@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { Loader2, X, Clapperboard, AlertTriangle, RefreshCw } from 'lucide-react'
 import { berekenVideoKost, leesUren, type VideoBerekening, type VideoTarief } from '@/lib/kosten/video-editing'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 /**
  * Kost "Video editing student": student kiezen, datum en uren invullen; de
@@ -39,6 +40,9 @@ export function VideoEditingDialog({ bestaand, onClose }: { bestaand?: Bestaand 
   const [dubbel, setDubbel] = useState<string | null>(null)
   const sleutel = useRef(typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`)
   const bezigRef = useRef(false)
+  /** Bij wijzigen gaat enkel mee wat je zelf veranderde; de rest vult de server aan met wat er staat. */
+  const velden = { datum, uren, omschrijving, client_id: klant || null }
+  const begin = useRef({ ...velden, datum: bestaand?.cost_date ? velden.datum : null })
 
   useEffect(() => {
     fetch('/api/admin/costs/video-editing', { cache: 'no-store' }).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); setMensen(j.medewerkers); setKlanten(j.klanten) })
@@ -72,7 +76,7 @@ export function VideoEditingDialog({ bestaand, onClose }: { bestaand?: Bestaand 
     try {
       const r = await fetch('/api/admin/costs/video-editing', {
         method: isEdit ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(isEdit ? { id: bestaand!.id, datum, uren, omschrijving, client_id: klant || null, herbereken_tarief: herbereken } : { personeel_id: pid, datum, uren, omschrijving, client_id: klant || null, sleutel: sleutel.current, bevestig_dubbel: bevestigDubbel }),
+        body: JSON.stringify(isEdit ? { id: bestaand!.id, ...enkelGewijzigd(velden, begin.current), herbereken_tarief: herbereken } : { personeel_id: pid, ...velden, sleutel: sleutel.current, bevestig_dubbel: bevestigDubbel }),
       })
       const j = await r.json()
       if (r.status === 409 && j.code === 'mogelijk_dubbel') { setDubbel(j.error); return }

@@ -111,10 +111,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       if (typeof m.database === 'boolean') patch.onderhoud_database = m.database
     }
 
-    if (Object.keys(patch).length === 0) return NextResponse.json({ ok: true })
-
-    // Veerkrachtig: een kolom die (nog) niet gemigreerd is, valt weg.
-    for (let i = 0; i < 4; i++) {
+    // Veerkrachtig: een kolom die (nog) niet gemigreerd is, valt weg. Veranderde er niets, dan halen we enkel het CMS opnieuw op.
+    for (let i = 0; i < 4 && Object.keys(patch).length > 0; i++) {
       const { error } = await admin.from('clients').update(patch).eq('id', id)
       if (!error) break
       const kol = String(error.message || '').match(/Could not find the '([^']+)' column/)?.[1]

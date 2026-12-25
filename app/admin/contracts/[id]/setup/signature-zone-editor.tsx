@@ -1,11 +1,12 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Save, Loader2, Sparkles, Plus, Trash2, Blocks } from 'lucide-react'
 import { toast } from 'sonner'
 import { FieldOverlayEditor, type OnsZone } from './field-overlay-editor'
 import { CONTRACT_BLOCKS } from '@/lib/contract-blocks'
 import { ONS_SNELLE_VELDEN } from '@/lib/contracten/ons-velden'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 interface Zone {
   sig_page: number
@@ -25,9 +26,12 @@ export function SignatureZoneEditor({
   initialFields = [],
   apiBase,
   initialOns,
+  onsBewaard = false,
 }: {
   /** Zone voor de handtekening van NextGenMedia; altijd mee te bewaren naast die van de klant. */
   initialOns?: OnsZone
+  /** Is onze zone al bewaard, of is het de standaardplaats naast die van de klant? */
+  onsBewaard?: boolean
   contractId: string
   pdfUrl: string | null
   initialZone: Zone
@@ -42,6 +46,8 @@ export function SignatureZoneEditor({
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [fields, setFields] = useState<Field[]>(initialFields)
+  /** Zoals het bewaard staat, voor zover dit scherm weet: enkel wat je veranderde gaat mee. */
+  const bewaard = useRef<{ zone: Zone; ons?: OnsZone; fields: Field[] }>({ zone: initialZone, ons: onsBewaard ? initialOns : undefined, fields: initialFields })
   const [analyzing, setAnalyzing] = useState(false)
   const [savingFields, setSavingFields] = useState(false)
   // Gedeeld met de PDF-editor: huidige zichtbare pagina + geselecteerd veld.
@@ -54,10 +60,17 @@ export function SignatureZoneEditor({
     try {
       const res = await fetch(`${base}/analyze`, { method: 'POST' })
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
-      setFields(j.fields ?? [])
-      if (j.signature) setZone((z) => ({ ...z, sig_page: j.signature.page, sig_x_pct: j.signature.x, sig_y_pct: j.signature.y, sig_width: j.signature.width, sig_height: j.signature.height }))
+      // De analyse bewaart zelf wat ze vond.
+      setFields(j.fields ?? []); bewaard.current.fields = j.fields ?? []
+      if (j.signature) {
+        const klant = { sig_page: j.signature.page, sig_x_pct: j.signature.x, sig_y_pct: j.signature.y, sig_width: j.signature.width, sig_height: j.signature.height }
+        setZone((z) => ({ ...z, ...klant })); bewaard.current.zone = { ...bewaard.current.zone, ...klant }
+      }
       // Onze zone (tegentekenen) in het kader naast dat van de klant, als er nog geen gekozen was.
-      if (j.ons) setOns((o) => (o ? { page: j.ons.page, x: j.ons.x, y: j.ons.y, w: j.ons.width, h: j.ons.height } : o))
+      if (j.ons) {
+        const wij = { page: j.ons.page, x: j.ons.x, y: j.ons.y, w: j.ons.width, h: j.ons.height }
+        setOns((o) => (o ? wij : o)); bewaard.current.ons = wij
+      }
       toast.success(`${(j.fields ?? []).length} veld(en) gedetecteerd. Controleer en pas aan.`)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Analyse mislukt') } finally { setAnalyzing(false) }
   }
@@ -107,8 +120,11 @@ export function SignatureZoneEditor({
   const saveFields = async () => {
     setSavingFields(true)
     try {
-      const res = await fetch(`${base}/field-values`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ detected_fields: fields }) })
-      const j = await res.json(); if (!res.ok) throw new Error(j.error)
+      if (JSON.stringify(fields) !== JSON.stringify(bewaard.current.fields)) {
+        const res = await fetch(`${base}/field-values`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ detected_fields: fields, gezien: bewaard.current.fields }) })
+        const j = await res.json(); if (!res.ok) throw new Error(j.error)
+        bewaard.current.fields = fields
+      }
       toast.success('Velden opgeslagen.')
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt') } finally { setSavingFields(false) }
   }
@@ -117,13 +133,17 @@ export function SignatureZoneEditor({
     setSaving(true)
     setError(null)
     try {
-      const res = await fetch(`${base}/signature-zone`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...zone, ...(ons ? { ons } : {}) }),
-      })
-      const json = await res.json()
-      if (!res.ok) throw new Error(json.error)
+      const anders = enkelGewijzigd({ zone, ons }, { zone: bewaard.current.zone, ons: bewaard.current.ons })
+      if (anders.zone || anders.ons) {
+        const res = await fetch(`${base}/signature-zone`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...anders.zone, ...(anders.ons ? { ons: anders.ons } : {}) }),
+        })
+        const json = await res.json()
+        if (!res.ok) throw new Error(json.error)
+        bewaard.current.zone = zone; bewaard.current.ons = ons
+      }
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
     } catch (err) {

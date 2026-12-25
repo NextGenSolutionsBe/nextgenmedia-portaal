@@ -5,6 +5,7 @@ import { Plus, X, Loader2, Pencil, Trash2, Paperclip, ListChecks, CheckCircle2 }
 import { formatDate } from '@/lib/utils'
 import { SendMailButton } from '@/components/admin/send-mail-button'
 import { readJson, fileTooBig, MAX_UPLOAD_MB } from '@/lib/upload'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { toast } from 'sonner'
 import { Bevestig } from '@/app/admin/instellingen/ui'
 import { LaadFout } from '@/components/ui/laad-fout'
@@ -154,15 +155,18 @@ function TaskDialog({ clientId, task, onClose, onSaved }: { clientId: string; ta
     setLoading(true); setError(null)
     try {
       let res: Response
+      // Bij aanpassen enkel wat je zelf veranderde: rondde de klant de taak intussen af, dan blijft ze afgerond.
+      const anders = enkelGewijzigd({ title, description, deadline, priority, status }, { ...task, description: task?.description ?? '', deadline: task?.deadline ?? '' })
       if (isEdit && (file || removeAttachment)) {
         const fd = new FormData()
-        fd.append('id', task!.id); fd.append('client_id', clientId); fd.append('title', title); fd.append('description', description)
-        fd.append('deadline', deadline); fd.append('priority', priority); fd.append('status', status)
+        fd.append('id', task!.id); fd.append('client_id', clientId)
+        for (const [veld, waarde] of Object.entries(anders)) fd.append(veld, waarde)
         if (file) fd.append('attachment', file)
         else fd.append('remove_attachment', 'true')
         res = await fetch('/api/admin/tasks', { method: 'PATCH', body: fd })
       } else if (isEdit) {
-        res = await fetch('/api/admin/tasks', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: task!.id, title, description, deadline: deadline || null, priority, status, client_id: clientId }) })
+        if (Object.keys(anders).length === 0) { onSaved(); return }
+        res = await fetch('/api/admin/tasks', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: task!.id, client_id: clientId, ...anders }) })
       } else {
         const fd = new FormData()
         fd.append('client_id', clientId); fd.append('title', title); fd.append('description', description)

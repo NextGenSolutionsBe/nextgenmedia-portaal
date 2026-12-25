@@ -8,6 +8,7 @@ import { NaarBody } from '@/components/admin/naar-body'
 import { INP } from '@/app/admin/instellingen/ui'
 import type { KlantInfo } from '@/lib/facturatie/item-model'
 import type { BtwGegevens } from '@/lib/btw-register'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 /**
  * Facturatiegegevens van een klant: één formulier voor Facturen (de editor, het
@@ -84,7 +85,8 @@ export function KlantAanpassen({ klant, onKlaar, onAnnuleer }: { klant: KlantInf
     if (!v.naam.trim()) { toast.error('De naam mag niet leeg zijn.'); return }
     setBezig(true)
     try {
-      const r = await fetch('/api/admin/invoices/klant', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: klant.id, ...v }) })
+      // Enkel wat je hier zelf aanpaste of overnam: het is de klant zelf, ook een collega vult hem aan.
+      const r = await fetch('/api/admin/invoices/klant', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: klant.id, ...enkelGewijzigd(v, veldenVan(klant)) }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       toast.success('Klantgegevens bijgewerkt in de klantenlijst.'); onKlaar(j.klant)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt') } finally { setBezig(false) }

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Plus, X, Loader2, HandCoins, Pencil, Trash2, Receipt, ArrowRight, ArrowLeft } from 'lucide-react'
 import { toast } from 'sonner'
@@ -8,6 +8,7 @@ import { Bevestig } from '@/app/admin/instellingen/ui'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { formatEuro, formatDate, SERVICE_LABELS, commissionYearForDate, commissionPctForYear, commissionForSale, referralPartnerPaysUs } from '@/lib/utils'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Client = { id: string; company_name: string; customer_since: string | null }
 
@@ -293,6 +294,7 @@ function ReferralDialog({
     pct_year_3: referral ? String(referral.pct_year_3) : '5',
     notes: referral?.notes ?? '',
   })
+  const begin = useRef(form)
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -300,23 +302,27 @@ function ReferralDialog({
     if (!form.client_id && !form.label.trim()) { setError('Kies een klant of geef een naam op'); return }
     setLoading(true)
     try {
-      const payload = {
-        client_id: form.client_id || null,
-        label: form.label || null,
-        direction: form.direction,
-        start_date: form.start_date,
-        pct_year_1: parseFloat(form.pct_year_1) || 0,
-        pct_year_2: parseFloat(form.pct_year_2) || 0,
-        pct_year_3: parseFloat(form.pct_year_3) || 0,
-        notes: form.notes || null,
-      }
-      const res = await fetch(`/api/admin/partners/${partnerId}/commission-deals`, {
-        method: isEdit ? 'PATCH' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(isEdit ? { deal_id: referral!.id, ...payload } : payload),
+      const naarServer = (f: typeof form) => ({
+        client_id: f.client_id || null,
+        label: f.label || null,
+        direction: f.direction,
+        start_date: f.start_date,
+        pct_year_1: parseFloat(f.pct_year_1) || 0,
+        pct_year_2: parseFloat(f.pct_year_2) || 0,
+        pct_year_3: parseFloat(f.pct_year_3) || 0,
+        notes: f.notes || null,
       })
-      const json = await res.json()
-      if (!res.ok) throw new Error(json.error)
+      // Bij bewerken enkel wat veranderde.
+      const payload = isEdit ? enkelGewijzigd(naarServer(form), naarServer(begin.current)) : naarServer(form)
+      if (Object.keys(payload).length) {
+        const res = await fetch(`/api/admin/partners/${partnerId}/commission-deals`, {
+          method: isEdit ? 'PATCH' : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(isEdit ? { deal_id: referral!.id, ...payload } : payload),
+        })
+        const json = await res.json()
+        if (!res.ok) throw new Error(json.error)
+      }
       onSaved()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Fout')
@@ -426,6 +432,7 @@ function AddSaleDialog({
     sale_amount: (sale ? Number(sale.sale_amount) : null) as number | null,
     sale_date: sale?.sale_date?.slice(0, 10) ?? dagBrussel(new Date()),
   })
+  const begin = useRef(form)
 
   // Live preview of the commission for the entered amount/date
   const preview = form.sale_amount && form.sale_amount > 0
@@ -441,19 +448,14 @@ function AddSaleDialog({
     setError(null)
     if (!form.sale_amount || form.sale_amount <= 0) { setError('Verkoopbedrag is verplicht'); return }
     setLoading(true)
+    const naarServer = (f: typeof form) => ({ sale_amount: f.sale_amount, sale_date: f.sale_date, service_slug: f.service_slug || null, description: f.description || null })
     try {
       const res = await fetch(`/api/admin/partners/${partnerId}/commission-deals`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          deal_id: referral.id,
-          action: isEdit ? 'edit_sale' : 'add_sale',
-          ...(isEdit ? { sale_id: sale!.id } : {}),
-          sale_amount: form.sale_amount,
-          sale_date: form.sale_date,
-          service_slug: form.service_slug || null,
-          description: form.description || null,
-        }),
+        body: JSON.stringify(isEdit
+          ? { deal_id: referral.id, action: 'edit_sale', sale_id: sale!.id, ...enkelGewijzigd(naarServer(form), naarServer(begin.current)) }
+          : { deal_id: referral.id, action: 'add_sale', ...naarServer(form) }),
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error)
