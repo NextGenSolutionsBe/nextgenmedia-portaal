@@ -30,7 +30,12 @@ export type FactuurRegel = {
   opmerking?: string | null
   /** Dienst van deze regel voor de omzetrapportage (undefined = niet meegestuurd → ongewijzigd laten). */
   dienst?: string | null
+  /** Kopie uit een samengevoegde factuur (id van die factuur). Enkel gelezen, nooit bewaard via de editor. */
+  gebundeld_uit?: string
 }
+
+/** De regels uit samengevoegde facturen zoals ze geladen zijn: zo ziet de server of er intussen iets bij of af ging. */
+export const samengevoegdeRegels = (regels: FactuurRegel[]): string[] => regels.flatMap((r) => (r.gebundeld_uit && r.id ? [r.id] : []))
 
 export type Bedragen = { excl: number; btw: number; incl: number }
 export type Totalen = Bedragen & {
@@ -175,6 +180,7 @@ export function normaliseerRegels(input: unknown, btwStandaard = 21): FactuurReg
       classificatie: klass,
       opmerking: raw.opmerking ? String(raw.opmerking).slice(0, 500) : null,
       ...('dienst' in raw || 'service_slug' in raw ? { dienst: isDienst(raw.dienst ?? raw.service_slug) ? String(raw.dienst ?? raw.service_slug) : null } : {}),
+      ...(typeof raw.gebundeld_uit === 'string' && raw.gebundeld_uit ? { gebundeld_uit: raw.gebundeld_uit } : {}),
     })
   }
   return uit

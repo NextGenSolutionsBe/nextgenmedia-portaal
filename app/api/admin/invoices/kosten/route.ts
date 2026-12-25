@@ -138,7 +138,8 @@ export async function POST(req: NextRequest) {
       if (b.line_id !== undefined) {
         const lid = tekst(b.line_id)
         if (lid && !voor.lijnen.some((l) => l.id === lid)) return NextResponse.json({ error: 'Die lijn hoort niet bij deze factuur.' }, { status: 400 })
-        velden.line_id = lid
+        // Een kost van een samengevoegde factuur toont hier de kopie van haar lijn: ongewijzigd laten, dan klopt ze ook nog na Terug apart.
+        if (actie === 'kost_toevoegen' || lid !== (voor.kosten.find((k) => k.id === tekst(b.cost_id))?.line_id ?? null)) velden.line_id = lid
       }
       if (velden.kostprijs_excl !== undefined && velden.kostprijs_excl !== null && Number(velden.kostprijs_excl) < 0) return NextResponse.json({ error: 'Een kostprijs kan niet negatief zijn.' }, { status: 400 })
       if (actie === 'kost_toevoegen') {

@@ -11,7 +11,7 @@ const echt = (Module as unknown as { _load: (r: string, ...a: unknown[]) => unkn
   return r === 'server-only' ? {} : echt.call(this, r, ...a)
 }
 
-import { berekenRegel, berekenTotalen, nieuweRegel, normaliseerRegels } from '../lib/facturen/regels'
+import { berekenRegel, berekenTotalen, nieuweRegel, normaliseerRegels, samengevoegdeRegels } from '../lib/facturen/regels'
 import { bouwFactuur, eenheidsprijsBe, factuurTotalen } from '../lib/facturen/factuur-document'
 import { bundelTotalen, regelsUitRijen } from '../lib/facturen/bundel'
 import { opFactuur, totaalVan, workflowRegels, auditRegels, verrekening } from '../lib/ngs/facturatie'
@@ -19,7 +19,7 @@ import { berekenKostenWinst, type Lijn } from '../lib/facturen/kosten-winst'
 import { isZelfdeItem, vertrokOpAnder } from '../lib/facturen/nummer-vertrokken'
 import { exportMaanden, type ExportMaand, type ExportReeks } from '../lib/facturen/export'
 import { naarCsv } from '../lib/financieel/fase7'
-import type { ItemDetail } from '../lib/facturatie/item-model'
+import { prijsTekst, regelKopie, type ItemDetail } from '../lib/facturatie/item-model'
 
 // ── Btw en kilometers ───────────────────────────────────────────────────────
 test('btw wordt per tarief op het totaal gerekend, zoals op de pdf en via Peppol', () => {
@@ -51,6 +51,10 @@ test('een kilometertarief houdt vier decimalen, een gewone prijs twee', () => {
   assert.equal(km.prijs_excl, 0.4415)
   assert.equal(berekenRegel(km).excl, 70.64) // 160 × 0,44 was 70,40
   assert.equal(stuk.prijs_excl, 10.01)
+  // De kopieertekst en het scherm tonen het tarief waarmee gerekend is.
+  assert.match(regelKopie(km), /160 km × €0,4415 excl\. btw = €70,64/)
+  assert.match(regelKopie(stuk), /3 stuks × €10,01 excl/)
+  assert.deepEqual([0.4415, 0.44, 250].map((n) => prijsTekst(n).replace(/\s/g, ' ')), ['€ 0,4415', '€ 0,44', '€ 250'])
   assert.equal(eenheidsprijsBe(0.4415), '€ 0,4415')
   assert.equal(eenheidsprijsBe(1250), '€ 1.250,00')
   assert.match(naarCsv([{ factuurnummer: '2026-001', datum: '2026-12-01', klant: 'K', btw_nummer: '', handelsnaam: '', bedrijf: '', dienst: '', omschrijving: 'km', aantal: 160, eenheidsprijs: 0.4415, btw_pct: 21, excl: 70.64, btw: 14.83, incl: 85.47, referentie: '' }]), /;160;0,4415;21;70,64;14,83;85,47;/)
@@ -112,6 +116,7 @@ function nepDb(tabellen: Record<string, Rij[]>, o: { fout?: string; zonderKolom?
       eq(k: string, v: unknown) { rijen = rijen.filter((r) => r[k] === v); return q },
       neq(k: string, v: unknown) { rijen = rijen.filter((r) => r[k] !== v); return q },
       or() { rijen = rijen.filter((r) => !r.kind || r.kind === 'client'); return q },
+      ilike(k: string, p: string) { rijen = rijen.filter((r) => new RegExp(`^${p.replace(/%/g, '.*')}$`, 'i').test(String(r[k] ?? ''))); return q },
       like(k: string, p: string) { rijen = rijen.filter((r) => String(r[k] ?? '').startsWith(p.replace('%', ''))); return q },
       order(k: string) { rijen = rijen.sort((a, b) => String(a[k] ?? '').localeCompare(String(b[k] ?? ''))); return q },
       limit() { return q },
@@ -141,6 +146,59 @@ test('kosten van een samengevoegde factuur tellen op de factuur waar ze in zit, 
   assert.equal(per.get('one:kind')!.berekend.directeKosten, 0) // geannuleerd
   assert.equal(per.get('one:hoofd')!.kosten.find((k) => k.id === 'k2')!.line_id, null)
   assert.equal((await directeKostenPerJaar(admin, 2027)).totaal, 400)
+})
+// Zoals factuur_bundel: de regels als kopie op de hoofdfactuur, met de verwijzing naar hun eigen factuur.
+const regelRij = (id: string, invoice_id: string, d: Rij = {}): Rij => ({ id, invoice_id, volgnr: 1, omschrijving: 'Dienst', aantal: 1, prijs_excl: 800, btw_pct: 21, classificatie: 'dienst', ...d })
+const metLijnen = () => {
+  const druk = { omschrijving: 'Drukwerk', prijs_excl: 200, classificatie: 'doorgerekende_kost' }
+  return {
+    invoices: [
+      factuur('hoofd', { contract_id: 'A', amount_excl: 2000 }),
+      factuur('kind', { contract_id: 'B', status: 'geannuleerd', gebundeld_in: 'hoofd' }),
+    ],
+    invoice_lines: [
+      regelRij('h1', 'hoofd', { prijs_excl: 1000 }),
+      regelRij('k1', 'kind'), regelRij('k2', 'kind', { volgnr: 2, ...druk }),
+      regelRij('c1', 'hoofd', { volgnr: 2, gebundeld_uit: 'kind' }), regelRij('c2', 'hoofd', { volgnr: 3, gebundeld_uit: 'kind', ...druk }),
+    ],
+    invoice_costs: [kost('kh', 'hoofd', 100), kost('kd', 'kind', 150, { line_id: 'k2' })],
+  }
+}
+test('een kost aan een lijn van een samengevoegde factuur hangt aan de kopie van die lijn', async () => {
+  const { kostenPerFactuur, directeKostenVoorContracten } = await import('../lib/facturen/kosten-data')
+  const lees = async (t: ReturnType<typeof metLijnen>, ids = ['hoofd']) => (await kostenPerFactuur(nepDb(t).admin, ids, [])).get('one:hoofd')!
+  for (const ids of [['hoofd'], ['hoofd', 'kind']]) {
+    const f = await lees(metLijnen(), ids)
+    assert.equal(f.kosten.find((k) => k.id === 'kd')!.line_id, 'c2')
+    assert.deepEqual([f.berekend.status, f.berekend.directeKosten, f.berekend.waarschuwingen.length], ['volledig', 250, 0])
+  }
+  // Prijs of tekst van de kopie intussen aangepast: nog altijd dezelfde lijn.
+  for (const d of [{ prijs_excl: 210 }, { omschrijving: 'Drukwerk flyers' }]) {
+    const t = metLijnen(); Object.assign(t.invoice_lines.find((l) => l.id === 'c2')!, d)
+    assert.equal((await lees(t)).kosten.find((k) => k.id === 'kd')!.line_id, 'c2')
+  }
+  // Met de hand aan een regel van deze factuur gehangen: dat blijft. Kopie weg: de hele factuur.
+  const hand = metLijnen(); hand.invoice_costs[1].line_id = 'h1'
+  assert.equal((await lees(hand)).kosten.find((k) => k.id === 'kd')!.line_id, 'h1')
+  const weg = metLijnen(); weg.invoice_lines = weg.invoice_lines.filter((l) => l.id !== 'c2')
+  assert.equal((await lees(weg)).kosten.find((k) => k.id === 'kd')!.line_id, null)
+  // Per contract: de kost bij haar eigen contract, en geen valse "voorlopig" bij het contract van de hoofdfactuur.
+  const m = await directeKostenVoorContracten(nepDb(metLijnen()).admin, ['A', 'B'])
+  assert.deepEqual([m.get('A')!.directeKosten, m.get('A')!.status, m.get('B')!.directeKosten], [100, 'volledig', 150])
+  assert.equal((await directeKostenVoorContracten(nepDb(metLijnen()).admin, ['A'])).get('A')!.directeKosten, 100)
+})
+test('dezelfde kost op twee samengevoegde facturen is geen dubbel, twee keer op één factuur wel', async () => {
+  const { kostenPerFactuur } = await import('../lib/facturen/kosten-data')
+  const t = samengevoegd(); t.invoice_costs = [kost('k1', 'hoofd', 300, { omschrijving: 'Videograaf' }), kost('k2', 'kind', 300, { omschrijving: 'Videograaf' })]
+  const lees = async () => (await kostenPerFactuur(nepDb(t).admin, ['hoofd'], [])).get('one:hoofd')!.berekend
+  assert.deepEqual([(await lees()).status, (await lees()).directeKosten], ['volledig', 600])
+  t.invoice_costs.push(kost('k3', 'kind', 300, { omschrijving: 'Videograaf' }))
+  assert.equal((await lees()).status, 'controle_vereist')
+})
+test('de regels uit samengevoegde facturen gaan mee, zodat een oud venster ze niet kan wissen', () => {
+  const r = normaliseerRegels([regelRij('h1', 'hoofd'), regelRij('c1', 'hoofd', { gebundeld_uit: 'kind' })])
+  assert.deepEqual(samengevoegdeRegels(r), ['c1'])
+  assert.ok(!('gebundeld_uit' in r[0]))
 })
 test('per contract blijft een kost bij het contract van de samengevoegde factuur', async () => {
   const { directeKostenVoorContracten } = await import('../lib/facturen/kosten-data')
@@ -186,6 +244,10 @@ test('een nummer dat al vertrok, hoort bij één item', async () => {
   assert.equal(await vertrokOpAnder(nepDb(links('verstuurd', 'inv:i2')).admin, '2027-0020', item), true)
   assert.equal(await vertrokOpAnder(nepDb(links('mislukt', 'inv:i2')).admin, '2027-0020', item), false)
   assert.equal(await vertrokOpAnder(nepDb(links('verstuurd', 'inv:i1')).admin, '2027-0020', item), false)
+  // Een andere schrijfwijze is hetzelfde nummer, een langer nummer dat zo eindigt niet.
+  assert.equal(await vertrokOpAnder(nepDb(links('onzeker', 'inv:i2')).admin, '2027-20', item), true)
+  assert.equal(await vertrokOpAnder(nepDb(links('verstuurd', 'inv:i2')).admin, '2027-020', item), true)
+  assert.equal(await vertrokOpAnder(nepDb({ factuur_links: [{ nummer: '2027-0120', status: 'verstuurd', item_id: 'inv:i2', invoice_id: null }], factuur_peppol: [] }).admin, '2027-20', item), false)
   assert.equal(await vertrokOpAnder(nepDb({ factuur_links: [], factuur_peppol: [{ nummer: '2027-0020', status: 'verstuurd', item_id: 'inv:i2', invoice_id: 'i2' }] }).admin, '2027-0020', item), true)
 })
 

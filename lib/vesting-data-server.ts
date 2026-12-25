@@ -125,7 +125,7 @@ export async function laadVestingData(admin: Admin = createAdminSupabaseClient()
   const [k, facturen] = await Promise.all([
     // Enkel een ontbrekende tabel telt als "kostenlaag nog niet beschikbaar". Een mislukte lezing
     // stopt hier: anders rekent (en tekent) iedereen op een contract zonder zijn kosten.
-    directeKostenVoorContracten(admin, gekoppeld).catch((e: Error) => { if (/does not exist|could not find the table|schema cache/i.test(String(e?.message))) return null; throw e }),
+    directeKostenVoorContracten(admin, gekoppeld).catch((e: Error) => { if (/does not exist|could not find the table/i.test(String(e?.message))) return null; throw e }),
     (async (): Promise<GekoppeldeFactuur[]> => {
       try {
         if (!gekoppeld.length) return []

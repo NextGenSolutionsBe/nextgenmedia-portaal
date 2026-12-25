@@ -33,6 +33,8 @@ export type Kost = {
   kostprijs_excl: number | null
   datum: string | null; bewijs_url: string | null; opmerking: string | null
   status: 'actief' | 'geannuleerd'
+  /** De samengevoegde factuur waar deze kost vandaan komt (leeg = van deze factuur zelf). */
+  van_factuur?: string | null
 }
 
 export type FactuurInvoer = {
@@ -222,13 +224,13 @@ export function berekenKostenWinst(f: FactuurInvoer): FactuurKostenWinst {
   }
 }
 
-/** Twee actieve kosten met dezelfde omschrijving én hetzelfde bedrag op één factuur. */
+/** Twee actieve kosten met dezelfde omschrijving én hetzelfde bedrag op één factuur. Dezelfde kost van twee samengevoegde facturen is geen dubbel. */
 export function mogelijkeDubbels(kosten: Kost[]): string[] {
   const gezien = new Map<string, number>()
   const uit: string[] = []
   for (const k of kosten) {
     if (k.status !== 'actief' || k.kostprijs_excl === null) continue
-    const sleutel = `${normaliseer(k.omschrijving).trim()}|${rond2(n(k.kostprijs_excl))}`
+    const sleutel = `${k.van_factuur ?? ''}|${normaliseer(k.omschrijving).trim()}|${rond2(n(k.kostprijs_excl))}`
     const aantal = (gezien.get(sleutel) ?? 0) + 1
     gezien.set(sleutel, aantal)
     if (aantal === 2) uit.push(`"${k.omschrijving}" (${rond2(n(k.kostprijs_excl))})`)

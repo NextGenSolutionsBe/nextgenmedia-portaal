@@ -3,7 +3,7 @@
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
 import { GetalInvoer } from '@/components/ui/getal-invoer'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { X, Plus, Trash2, Copy, ArrowUp, ArrowDown, Loader2, Save, Send, Ban, RotateCcw, Wallet, History, AlertTriangle, ExternalLink, Sparkles, CheckCircle2 } from 'lucide-react'
@@ -13,7 +13,7 @@ import { SlimInvullen } from './slim-invullen'
 import { formatEuro } from '@/lib/utils'
 import { DEFAULT_VAT } from '@/lib/invoices'
 import { factuurdagVan } from '@/lib/facturatie/reeks'
-import { heeftKilometers, berekenTotalen, berekenRegel, nieuweRegel, hernummer, verplaatsRegel, dupliceerRegel, verwijderRegel, getal, EENHEDEN, type FactuurRegel } from '@/lib/facturen/regels'
+import { heeftKilometers, berekenTotalen, berekenRegel, nieuweRegel, hernummer, samengevoegdeRegels, verplaatsRegel, dupliceerRegel, verwijderRegel, getal, EENHEDEN, type FactuurRegel } from '@/lib/facturen/regels'
 import { VERZENDSTATUS, KIESBARE_STATUSSEN, redenVerplicht, normaliseerVerzendstatus, type Verzendstatus, type Betaalstatus } from '@/lib/facturen/status'
 import { Bevestig, INP } from '@/app/admin/instellingen/ui'
 import { KostenEnWinstDialoog, KostenSamenvatting } from './kosten-en-winst'
@@ -133,6 +133,8 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
   const [klanten, setKlanten] = useState<Klant[]>([])
   const [contracten, setContracten] = useState<ContractOptie[]>([])
   const [factuur, setFactuur] = useState<Factuur | null>(null)
+  /** Regels uit samengevoegde facturen bij het laden: de server weigert als dat intussen veranderde. */
+  const samengevoegd = useRef<string[]>([])
   const [wijzigingen, setWijzigingen] = useState<Wijziging[]>([])
   const [laden, setLaden] = useState(!nieuw)
   const [bezig, setBezig] = useState<string | null>(null)
@@ -174,7 +176,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
         const inv = f.factuur as Factuur
         setFactuur(inv); setWijzigingen(f.wijzigingen ?? [])
         const k2 = { invoice_date: dag(inv.invoice_date), due_date: dag(inv.due_date), payment_term_days: inv.payment_term_days === null || inv.payment_term_days === undefined ? '' : String(inv.payment_term_days), periode: inv.periode ?? '', client_id: inv.client_id ?? '', contract_id: inv.contract_id ?? '', description: inv.description ?? '', reference: inv.reference ?? '', currency: inv.currency ?? 'EUR', note: inv.note ?? '', vat_pct: String(inv.vat_pct ?? DEFAULT_VAT), verantwoordelijke: inv.verantwoordelijke ?? '', klant_referentie: inv.klant_referentie ?? '' }
-        setKop(k2); setRegels(f.regels ?? []); setOrigineel(JSON.stringify({ k: k2, r: f.regels ?? [], v: dag(inv.sent_at) })); setVerzendDatum(dag(inv.sent_at))
+        setKop(k2); setRegels(f.regels ?? []); samengevoegd.current = samengevoegdeRegels(f.regels ?? []); setOrigineel(JSON.stringify({ k: k2, r: f.regels ?? [], v: dag(inv.sent_at) })); setVerzendDatum(dag(inv.sent_at))
       }
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLaden(false) }
   }, [id])
@@ -208,7 +210,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
         ? (herhaling === 'maandelijks'
           ? await fetch('/api/admin/invoices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'recurring', client_id: body.client_id, contract_id: body.contract_id, start_month: kop.invoice_date.slice(0, 7), end_month: null, description: kop.description, amount_excl: totalen.excl, vat_pct: btw, invoice_day: factuurdagVan(kop.invoice_date), verantwoordelijke: kop.verantwoordelijke, payment_term_days: body.payment_term_days, lines: regels.map((x) => ({ omschrijving: x.omschrijving || x.artikel, aantal: x.aantal, prijs_excl: x.prijs_excl, classificatie: x.classificatie })) }) })
           : await fetch('/api/admin/invoices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'aanmaken', ...body }) }))
-        : await fetch(`/api/admin/invoices/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ...(status === 'verstuurd' && verzendDatum ? { sent_at: verzendDatum } : {}) }) })
+        : await fetch(`/api/admin/invoices/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, samengevoegde_regels: samengevoegd.current, ...(status === 'verstuurd' && verzendDatum ? { sent_at: verzendDatum } : {}) }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       toast.success(nieuw ? (herhaling === 'maandelijks' ? 'Maandelijkse facturatie aangemaakt — elke maand verschijnt ze in de lijst en de planner.' : 'Factuur aangemaakt — staat in Facturen, in de planner en op het contract.') : 'Factuur opgeslagen.')
       onSaved?.(nieuw ? j.id : id!)

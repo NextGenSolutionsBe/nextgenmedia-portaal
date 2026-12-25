@@ -108,6 +108,8 @@ test('zonder duidelijk antwoord van de mailserver vertrekt er niet stil een twee
   assert.equal((await stuur()).status, 409)
   assert.equal(mails.length, 1)
   assert.equal(db.factuur_links[0].status, 'onzeker')
+  // In het E-mail Center staat ze niet als Fout: dan zou je ze gewoon opnieuw versturen.
+  assert.deepEqual([db.email_messages[0].status, db.email_messages[0].error], ['onzeker', een.body.error])
   // Kreeg de klant de mail toch, dan werkt zijn link.
   const token = 'a'.repeat(43)
   Object.assign(db.factuur_links[0], { token_hash: tokenHash(token) })

@@ -139,7 +139,8 @@ export async function peppolBevestiging(admin: Admin, o: {
   return u.status === 200 ? { ok: true, aan } : { ok: false, reden: String(u.body.error ?? 'Versturen mislukt') }
 }
 
-const ONZEKER = 'Het is niet zeker of de mail vertrok. Kijk in het E-mail Center voor je opnieuw verstuurt.'
+// Van elke factuurmail komt een kopie in invoices@: enkel daar zie je of ze echt vertrok.
+const ONZEKER = `Het is niet zeker of de mail vertrok. Kijk of de kopie in ${FACTUUR_BCC} zit voor je opnieuw verstuurt.`
 
 /** Een mail die zeker niet vertrok, geeft haar sleutel vrij: opnieuw op Versturen klikken moet kunnen. */
 async function geefSleutelVrij(admin: Admin, sleutel: string | null) {
@@ -249,7 +250,7 @@ async function verstuur(admin: Admin, v: Voorbereid & { doc: NonNullable<Voorber
     // Dubbel versturen houdt verzend_sleutel op factuur_links tegen.
     idempotencyKey: `factuurmail-${linkId}`,
   })
-  if (logId) await admin.from('email_messages').update({ status: res.ok ? 'sent' : 'error', error: res.ok ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
+  if (logId) await admin.from('email_messages').update({ status: res.ok ? 'sent' : res.onzeker ? 'onzeker' : 'error', error: res.ok ? null : res.onzeker ? ONZEKER : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
   await admin.from('factuur_links').update({ status: res.ok ? 'verstuurd' : res.onzeker ? 'onzeker' : 'mislukt', email_id: logId }).eq('id', linkId)
   if (!res.ok && res.onzeker) return { status: 409, body: { error: ONZEKER } }
   if (!res.ok) await geefSleutelVrij(admin, o.sleutel)
