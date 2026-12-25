@@ -20,7 +20,7 @@ const { kaartVoorOfferte, naOfferteAkkoord } = require('../lib/opdrachten-offert
 const { maakKaartUitMail } = require('../lib/mail-opvolging/projecten-server') as typeof import('../lib/mail-opvolging/projecten-server')
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
-const [KLANT, KAART, ANDERE, CONTRACT, OFFERTE, VOORSTEL] = [1, 11, 12, 21, 31, 41].map(id)
+const [KLANT, KAART, ANDERE, CONTRACT, OFFERTE, VOORSTEL, DEAL] = [1, 11, 12, 21, 31, 41, 51].map(id)
 const BTW = 'BE0123456749', ANDER_BTW = 'BE0987654394'
 
 const kaart = (extra: Rij = {}): Rij => ({
@@ -142,6 +142,44 @@ for (const [wat, modus] of [['te lezen', 'select'], ['te koppelen', 'update']]) 
   heel()
   assert.equal(await kaartVoorContract(maakAdmin(), CONTRACT), 'gekoppeld')
   assert.equal(vind().contract_id, CONTRACT)
+})
+
+test('contract of offerte: welke ene lezing ook mislukt, er komt nooit een tweede kaart', async () => {
+  for (const maak of [() => kaartVoorContract(maakAdmin(), CONTRACT), () => kaartVoorOfferte(maakAdmin(), OFFERTE)]) {
+    for (const tabel of ['opdrachten', 'clients', 'contracts', 'offertes']) for (let keer = 1; keer <= 6; keer++) {
+      stand.db = basis()
+      stuk('select', tabel, keer)
+      await maak().catch(() => null)
+      assert.equal(stand.db.opdrachten.length, 1, `${tabel}, lezing ${keer}`)
+    }
+  }
+})
+
+test('contract: zonder het contract zelf, zijn klant of de kaart van zijn deal wacht de app tot de volgende ronde', async () => {
+  // Zonder het contract weten we het bedrijf niet, zonder de klant niet wie het opvolgt.
+  for (const tabel of ['contracts', 'clients']) {
+    stand.db = { ...basis(), opdrachten: [] }
+    stuk('select', tabel, 1)
+    await assert.rejects(() => kaartVoorContract(maakAdmin(), CONTRACT), tabel)
+    assert.equal(stand.db.opdrachten.length, 0, tabel)
+    assert.equal(await kaartVoorContract(maakAdmin(), CONTRACT), 'aangemaakt', tabel)
+    assert.equal(stand.db.opdrachten[0].verantwoordelijke, 'Bram', tabel)
+  }
+  stand.db = basis()
+  Object.assign(stand.db.contracts[0], { bedrijf: 'nextgensolutions', ngs_deal_id: DEAL })
+  stand.db.opdrachten = [kaart({ ngs_deal_id: DEAL, client_id: null, klant_vrij: 'Atelier Noord', merk: 'nextgensolutions', diensten: ['ngs'] })]
+  stuk('select', 'opdrachten', 2)
+  await assert.rejects(() => kaartVoorContract(maakAdmin(), CONTRACT))
+  assert.equal(stand.db.opdrachten.length, 1)
+  assert.equal(await kaartVoorContract(maakAdmin(), CONTRACT), 'gekoppeld')
+  assert.deepEqual([stand.db.opdrachten.length, vind().contract_id], [1, CONTRACT])
+})
+
+test('contract: is de klant niet te lezen, dan gaat de net gekozen verantwoordelijke niet verloren', async () => {
+  stand.db.opdrachten = []
+  stuk('select', 'clients', 1)
+  assert.equal(await kaartVoorContract(maakAdmin(), CONTRACT, { verantwoordelijke: 'Marco' }), 'aangemaakt')
+  assert.equal(stand.db.opdrachten[0].verantwoordelijke, 'Marco')
 })
 
 test('contract: een gekozen kaart die even niet te lezen is, krijgt toch het contract', async () => {
