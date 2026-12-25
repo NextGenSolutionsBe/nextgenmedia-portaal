@@ -40,7 +40,7 @@ export function EenOpEenTab({ id }: { id: string }) {
       <VastGesprek id={id} />
       <div className="flex items-center justify-between"><p className="text-sm text-gray-500">Enkel voor de zaakvoerders, de medewerker en wie het gesprek voerde.</p><button type="button" onClick={() => setBewerk({ id: '', datum: vandaag(), notities: '', afspraken: [], met_naam: null })} className="btn-primary text-sm"><Plus className="h-4 w-4" />Gesprek</button></div>
       {fout && <div className="card-base text-sm text-gray-500">{fout}</div>}
-      {bewerk && <Formulier g={bewerk} onBewaar={bewaar} onAnnuleer={() => setBewerk(null)} />}
+      {bewerk && <Formulier key={bewerk.id || 'nieuw'} g={bewerk} onBewaar={bewaar} onAnnuleer={() => setBewerk(null)} />}
       {!lijst.length && !bewerk && !fout && <div className="card-base text-sm text-gray-500 text-center py-6">Nog geen 1-op-1's.</div>}
       {lijst.map((g) => (
         <div key={g.id} className="card-base space-y-1.5">

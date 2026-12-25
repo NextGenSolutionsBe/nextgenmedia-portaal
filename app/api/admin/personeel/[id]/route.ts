@@ -9,6 +9,7 @@ import { tekst, dagOf, getal, isUuid, verschillen } from '@/lib/personeel/invoer
 import { isExpertise } from '@/lib/aanvragen/model'
 import { internAccount } from '@/lib/personeel/koppeling'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { opNieuwste } from '@/lib/op-nieuwste'
 
 export const dynamic = 'force-dynamic'
 
@@ -95,7 +96,10 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   }
 }
 
-/** PATCH — werkgegevens en contactgegevens aanpassen (gevoelige gegevens: zie /gevoelig). */
+/**
+ * PATCH — werkgegevens en contactgegevens aanpassen (gevoelige gegevens: zie /gevoelig). Werkdagen en expertises gaan
+ * als hele lijst mee, met `…_gezien` = wat het formulier toonde: wat een collega intussen aanduidde, blijft.
+ */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params
@@ -115,7 +119,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     zet('startdatum', dagOf(b.startdatum)); zet('einddatum', dagOf(b.einddatum))
     if ('actief' in b) patch.actief = b.actief !== false
     zet('verantwoordelijke', tekst(b.verantwoordelijke, 120))
-    if ('standaard_werkdagen' in b) patch.standaard_werkdagen = Array.isArray(b.standaard_werkdagen) ? [...new Set((b.standaard_werkdagen as unknown[]).map(Number).filter((n) => n >= 1 && n <= 7))].sort() : []
+    if ('standaard_werkdagen' in b) patch.standaard_werkdagen = opNieuwste(Array.isArray(b.standaard_werkdagen) ? [...new Set((b.standaard_werkdagen as unknown[]).map(Number).filter((n) => n >= 1 && n <= 7))] : [], b.standaard_werkdagen_gezien, oud.standaard_werkdagen ?? []).sort()
     zet('max_uren_dag', getal(b.max_uren_dag)); zet('max_uren_week', getal(b.max_uren_week)); zet('max_uren_maand', getal(b.max_uren_maand))
     zet('interne_notities', tekst(b.interne_notities, 5000))
     // Kleur in de algemene planningskalender (#rrggbb).
@@ -123,7 +127,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     // Expertprofiel: of klanten deze persoon als expert mogen kiezen, met rollen en expertises.
     if ('expert_zichtbaar' in b) patch.expert_zichtbaar = b.expert_zichtbaar === true
     if ('expert_rollen' in b) patch.expert_rollen = [...new Set((Array.isArray(b.expert_rollen) ? b.expert_rollen : []).map((r) => tekst(r, 40)).filter((r): r is string => !!r))].slice(0, 4)
-    if ('expertises' in b) patch.expertises = [...new Set((Array.isArray(b.expertises) ? b.expertises : []).filter(isExpertise))]
+    if ('expertises' in b) patch.expertises = opNieuwste([...new Set((Array.isArray(b.expertises) ? b.expertises : []).filter(isExpertise))], b.expertises_gezien, oud.expertises ?? [])
     // ClickUp-gebruiker: op wie de ClickUp-taak van een aanvraag komt te staan.
     if ('clickup_user_id' in b) { const n = Number(b.clickup_user_id); patch.clickup_user_id = b.clickup_user_id && Number.isSafeInteger(n) && n > 0 ? n : null }
     if (!Object.keys(patch).length) return NextResponse.json({ ok: true })

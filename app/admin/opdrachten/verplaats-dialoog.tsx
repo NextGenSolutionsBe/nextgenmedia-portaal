@@ -65,7 +65,7 @@ export function VerplaatsDialoog({ o, soort, doel = 'offerte', contracten, onClo
     // Optioneel: enkel wat ingevuld is gaat mee. Een btw-nummer dat je typt moet wel kloppen.
     if (mist.includes('naam') && naam.trim()) extra.klant_vrij = naam.trim()
     if (mist.includes('btw-nummer') && btw.trim()) { if (!normaliseerBtw(btw)) { setFout('Dat btw-nummer klopt niet (bv. BE0123456789). Laat het leeg als je het nog niet hebt.'); return } extra.btw_nummer = normaliseerBtw(btw) }
-    if (mist.includes('dienst') && diensten.length) extra.diensten = diensten
+    if (mist.includes('dienst') && diensten.length) { extra.diensten = diensten; extra.diensten_gezien = o.diensten }
     if (soort === 'offerte') {
       const gekozen = via === 'andere' ? viaEigen.trim() : via
       if (!gekozen) { setFout('Kies hoe je de prijs of offerte gedeeld hebt.'); return }

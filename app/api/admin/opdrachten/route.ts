@@ -36,6 +36,7 @@ import { taakIsAf } from '@/lib/sales/lead-taken'
 import { gaatInUitvoering } from '@/lib/uitvoering/model'
 import { maakUitvoeringKaarten } from '@/lib/uitvoering/server'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { opNieuwste } from '@/lib/op-nieuwste'
 
 export const dynamic = 'force-dynamic'
 
@@ -692,8 +693,8 @@ export async function PATCH(req: NextRequest) {
     if (vastBij && b.merk && b.merk !== vastBij) return NextResponse.json({ error: 'Je kan deze kaart niet naar een ander bedrijf zetten.' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const voor = rijOfFout(await admin.from('opdrachten').select('client_id, klant_vrij, contract_id, invoice_id').eq('id', id).maybeSingle())
-    const oudeKaart = (voor as { client_id?: string | null; klant_vrij?: string | null; contract_id?: string | null; invoice_id?: string | null } | null) ?? null
+    const voor = rijOfFout(await admin.from('opdrachten').select('client_id, klant_vrij, contract_id, invoice_id, diensten').eq('id', id).maybeSingle())
+    const oudeKaart = (voor as { client_id?: string | null; klant_vrij?: string | null; contract_id?: string | null; invoice_id?: string | null; diensten?: string[] | null } | null) ?? null
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
 
     if ('titel' in b) {
@@ -728,6 +729,8 @@ export async function PATCH(req: NextRequest) {
 
     const fout = (await leesKoppelingen(admin, b, patch, { userId: actor.id, vast: vastBij, nu: oudeKaart }, id)) ?? leesKanban(b, patch)
     if (fout) return NextResponse.json({ error: fout }, { status: 400 })
+    // Enkel wat je aan- of uitzette tegenover wat je zag (`diensten_gezien`): wat een collega intussen koos, blijft.
+    if ('diensten' in patch) patch.diensten = normaliseerDiensten(opNieuwste(patch.diensten, b.diensten_gezien, normaliseerDiensten(oudeKaart?.diensten)))
     // Ook leegmaken mag niet: het bedrijf zou dan uit de diensten volgen.
     if (vastBij && 'merk' in patch) patch.merk = vastBij
 

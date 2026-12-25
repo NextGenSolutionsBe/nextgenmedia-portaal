@@ -25,8 +25,8 @@ const eigenPad = (pad: unknown, id: string, map: string): pad is string =>
  * opslag, want Vercel weigert alles boven 4,5 MB.
  *  1. { link: true, naam, grootte, map, vervang? } → uploadlink
  *  2. { pad, naam, mime, map, vervalt_op?, verplicht?, vervang? } → bewaren
- * Vervangen houdt dezelfde rij (en dus de geschiedenis), het oude bestand wordt
- * verwijderd. Wie het document toevoegde of aanpaste, wordt bewaard.
+ * Vervangen houdt dezelfde rij (en dus de geschiedenis) in de map waar ze nu staat, het oude
+ * bestand wordt verwijderd. Wie het document toevoegde of aanpaste, wordt bewaard.
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -76,13 +76,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const vervaltOp = dagOf(b.vervalt_op), verplicht = b.verplicht === true
 
     if (vervang && oud) {
-      const { data: rij, error } = await g.admin.from('personeel_documenten').update({ naam: file.name.slice(0, 200), pad, mime: file.type || null, grootte: file.size, map, vervalt_op: vervaltOp ?? oud.vervalt_op, gewijzigd_door: g.persoon.email, updated_at: new Date().toISOString() }).eq('id', vervang).eq('personeel_id', id).select('id').maybeSingle()
+      const { data: rij, error } = await g.admin.from('personeel_documenten').update({ naam: file.name.slice(0, 200), pad, mime: file.type || null, grootte: file.size, vervalt_op: vervaltOp ?? oud.vervalt_op, gewijzigd_door: g.persoon.email, updated_at: new Date().toISOString() }).eq('id', vervang).eq('personeel_id', id).select('id').maybeSingle()
       if (error || !rij) {
         await ruimNieuwOp(g.admin, 'personeel_documenten', 'pad', vervang, pad)
         throw new Error(error?.message ?? 'Vervangen mislukt. Probeer het opnieuw.')
       }
       await g.admin.storage.from(BUCKET).remove([String(oud.pad)])
-      await audit(g.admin, { personeel_id: id, entiteit: 'document', entiteit_id: vervang, actie: 'document_vervangen', oud: { naam: oud.naam, map: oud.map }, nieuw: { naam: file.name, map }, actor_email: g.persoon.email, actor_id: g.persoon.userId })
+      await audit(g.admin, { personeel_id: id, entiteit: 'document', entiteit_id: vervang, actie: 'document_vervangen', oud: { naam: oud.naam, map: oud.map }, nieuw: { naam: file.name, map: oud.map }, actor_email: g.persoon.email, actor_id: g.persoon.userId })
       return NextResponse.json({ ok: true, id: vervang })
     }
 
