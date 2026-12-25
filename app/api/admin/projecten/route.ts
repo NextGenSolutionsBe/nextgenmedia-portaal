@@ -16,7 +16,7 @@ import {
   syncUrenFacturen, minutenPerKaart, facturatiePerKaart, overzicht, mijnDag, urenExport, contractKandidaten, koppelContract, type Ik,
 } from '@/lib/uitvoering/tijd-server'
 import { periodeVan, isPeriodeSoort } from '@/lib/uitvoering/uren-export'
-import { dagInBrussel, isFacturatieSoort, leesBedrag } from '@/lib/uitvoering/tijd'
+import { dagInBrussel, isFacturatieSoort, leesBedrag, zonderBedragen } from '@/lib/uitvoering/tijd'
 import { schrijfWerkmap } from '@/lib/excel/xlsx-schrijf'
 import { xlsxAntwoord } from '@/lib/excel/antwoord'
 
@@ -115,7 +115,9 @@ export async function GET(req: NextRequest) {
       const d = await kaartDetail(admin, kaart)
       if (!t.mag(d.kaart.bedrijf)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
       const [werk, brief] = await Promise.all([werkVan(admin, { soort: 'kaart', id: kaart }), leesBriefing(admin, kaart)])
-      return NextResponse.json({ ...d, ...werk, ...brief }, { headers: { 'Cache-Control': 'no-store' } })
+      // Uurtarief, projectwaarde en factuurbedragen staan in de systeemregels van de tijdlijn: geld enkel voor de zaakvoerders.
+      const notities = t.zaakvoerder ? d.notities : d.notities.map((n) => (n.soort === 'systeem' ? { ...n, tekst: zonderBedragen(n.tekst) } : n))
+      return NextResponse.json({ ...d, notities, ...werk, ...brief }, { headers: { 'Cache-Control': 'no-store' } })
     }
     const bedrijf = BEDRIJF_VAN_PAD[sp.get('bedrijf') ?? ''] ?? (isUitvoeringBedrijf(sp.get('bedrijf')) ? sp.get('bedrijf') as UitvoeringBedrijf : null)
     if (!bedrijf) return NextResponse.json({ error: 'Kies Media of Solutions.' }, { status: 400 })

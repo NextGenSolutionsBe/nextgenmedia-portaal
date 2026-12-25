@@ -424,3 +424,15 @@ export function dagTotaal(regels: UurDagRegel[]): { bedrag: number; minuten: num
 export function regelsVingerafdruk(regels: { artikel: string | null; aantal: number | string | null; prijs_excl?: number | string | null }[]): string {
   return regels.map((r) => `${r.artikel ?? ''}|${Number(r.aantal ?? 0).toFixed(2)}|${Number(r.prijs_excl ?? 0).toFixed(2)}`).sort().join('\n')
 }
+
+/**
+ * Een systeemregel uit de tijdlijn zonder bedragen (uurtarief, projectwaarde, maanditem), voor
+ * wie geen zaakvoerder is: geld op een project zien enkel zij. Uren en datums blijven staan.
+ */
+export function zonderBedragen(tekst: string): string {
+  const bedrag = String.raw`(?:(?:€|\bEUR\b)\s*-?\s*\d+(?:[.\s]\d{3})*(?:,\d+)?|-?\b\d+(?:[.\s]\d{3})*(?:,\d+)?\s*(?:€|euro\b|EUR\b))`
+  return tekst
+    .replace(new RegExp(String.raw`\b(Uurtarief|Projectwaarde)\s*${bedrag}`, 'gi'), '$1 aangepast')
+    .replace(new RegExp(String.raw`,\s*${bedrag}(?=\))`, 'gi'), '')
+    .replace(new RegExp(bedrag, 'gi'), '(bedrag)')
+}
