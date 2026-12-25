@@ -303,9 +303,10 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     }
 
     // 1. Fetch contracts before deleting (need paths for storage cleanup)
+    // Alle kolommen: een kolom die nog ontbreekt mag deze lijst nooit leeg maken.
     const { data: clientContracts } = await admin
       .from('contracts')
-      .select('id, pdf_path, signed_pdf_path')
+      .select('*')
       .eq('client_id', id)
 
     // Contracten gaan mee weg: enkel als het scherm exact deze lijst toonde en
@@ -323,7 +324,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
 
       // Clean up storage files — best effort
       const paths = clientContracts.flatMap(c =>
-        [c.pdf_path, c.signed_pdf_path].filter((p): p is string => !!p)
+        [c.pdf_path, c.signed_pdf_path, c.klant_getekend_pdf_path].filter((p, i, a): p is string => !!p && a.indexOf(p) === i)
       )
       if (paths.length > 0) {
         try { await admin.storage.from('contracts').remove(paths) } catch { }

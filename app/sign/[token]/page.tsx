@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic'
 
 import { createAdminSupabaseClient, getSessionUser, getUserRole, isActiveStaff } from '@/lib/supabase/server'
 import { klantVelden, saneerVelden } from '@/lib/contracten/ons-velden'
-import { documentVersie } from '@/lib/contracten/tekenlink'
+import { documentVersie, gekendeTekenaar } from '@/lib/contracten/tekenlink'
 import { notFound } from 'next/navigation'
 import { headers } from 'next/headers'
 import { isAutomatischeBezoeker, toestelVan } from '@/lib/klant-geopend'
@@ -145,8 +145,7 @@ export default async function SignContractPage({ params }: { params: { token: st
   }
 
   // Resolve signer name/email: contract overrides → client contact → client email
-  const signerName = contract.signer_name || contactName || companyName || ''
-  const signerEmail = contract.signer_email || contactEmail || ''
+  const { naam: signerName, email: signerEmail } = gekendeTekenaar(contract, { company_name: companyName, contact_name: contactName, email: contactEmail })
 
   const alreadySigned = alreadySignedStatus
 
@@ -208,11 +207,12 @@ export default async function SignContractPage({ params }: { params: { token: st
           <div className="card-base text-center py-8 text-gray-400">
             <FileText className="h-8 w-8 mx-auto mb-2 opacity-30" />
             <p className="text-sm">PDF-document niet beschikbaar</p>
+            {!alreadySigned && <p className="text-sm mt-1">Neem contact op met NextGenMedia.</p>}
           </div>
         )}
 
-        {/* Signature form — only for unsigned contracts */}
-        {!alreadySigned && (
+        {/* Signature form — only for unsigned contracts, never without the document */}
+        {!alreadySigned && pdfUrl && (
           <SignatureForm
             voorwaarden={eigenVoorwaarden}
             betaling={betaling}

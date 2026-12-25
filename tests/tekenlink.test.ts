@@ -19,6 +19,8 @@ test('ondertekenaar: wat wij kennen gaat voor, anders wat ingevuld werd', () => 
   assert.deepEqual(ondertekenaarVan({}, null, { naam: 'Regel een\n\nregel twee', email: adres('een') }), { ok: true, naam: 'Regel een regel twee', email: adres('een') })
   assert.equal(ondertekenaarVan({}, null, { naam: '', email: adres('een') }).ok, false)
   assert.equal(ondertekenaarVan({}, null, { naam: 'Iemand', email: 'geen adres' }).ok, false)
+  // Enkel spaties is geen naam of adres: dan geldt het volgende dat wij kennen.
+  assert.deepEqual(ondertekenaarVan({ signer_name: ' ', signer_email: ' ' }, { company_name: 'Firma', contact_name: '  ', email: adres('een') }, { naam: '', email: '' }), { ok: true, naam: 'Firma', email: adres('een') })
   assert.equal(eenRegel({ a: 1 }), '')
 })
 
@@ -49,17 +51,20 @@ const db = {
   from: (tabel: string) => {
     const filters: ((r: any) => boolean)[] = []
     let upd: any = null
+    let weg = false
     const q: any = {
       select: () => q,
       eq: (k: string, v: unknown) => { filters.push((r) => r[k] === v); return q },
       not: (k: string, _op: string, lijst: string) => { filters.push((r) => !lijst.slice(1, -1).split(',').includes(r[k])); return q },
+      delete: () => { weg = true; return q },
       update: (u: any) => { upd = u; return q },
       insert: async (r: any) => { stand[tabel].push(r); return { error: null } },
       maybeSingle: async () => ({ data: structuredClone(stand[tabel].find((r: any) => filters.every((f) => f(r))) ?? null), error: null }),
       then: (ok: any, nok: any) => {
-        const hits = stand[tabel].filter((r: any) => filters.every((f) => f(r)))
+        const hits = (stand[tabel] ?? []).filter((r: any) => filters.every((f) => f(r)))
+        if (weg && stand[tabel]) stand[tabel] = stand[tabel].filter((r: any) => !hits.includes(r))
         if (upd) hits.forEach((r: any) => Object.assign(r, upd))
-        return Promise.resolve({ data: hits.map((r: any) => ({ id: r.id })), error: null }).then(ok, nok)
+        return Promise.resolve({ data: hits.map((r: any) => ({ id: r.id })), count: hits.length, error: null }).then(ok, nok)
       },
     }
     return q
@@ -73,7 +78,7 @@ const db = {
 }
 const nep: Record<string, unknown> = {
   'server-only': {},
-  '@/lib/supabase/server': { createAdminSupabaseClient: () => db },
+  '@/lib/supabase/server': { createAdminSupabaseClient: () => db, isActiveStaff: async () => true, createClient: async () => ({ auth: { getUser: async () => ({ data: { user: { id: 'u1' } } }) }, from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { role: 'admin' } }) }) }) }) }) },
   '@/lib/portal-auth': { resolvePortalSession: async () => null, canAccessContract: () => true },
   '@/lib/contract-audit': { logContractEvent: async (_a: unknown, _id: string, soort: string) => { stand.events.push(soort) } },
   '@/lib/contract-archief': { naOndertekening: async () => { stand.archief++ } },
@@ -83,10 +88,15 @@ const nep: Record<string, unknown> = {
   'next/cache': { revalidatePath: () => null },
   '@/lib/facturatie/contract-plan-server': { planNaOndertekening: async () => null },
   '@/lib/contracten/tegenhandtekening-server': { maakTegentekenTaak: async () => null },
+  '@/lib/audit': { logAudit: async () => null, requestMeta: () => ({}) },
+  '@/lib/contracten/velden-uitlijnen-server': { lijnAnalyseUit: async (_b: unknown, a: any) => { await stand.tijdensUitlijnen?.(); return a } },
   '@/lib/agenda/akkoord-taken-server': { metAkkoordTaken: (_s: unknown, f: unknown) => f },
 }
 ;(Module as any)._load = function (req: string, ...rest: unknown[]) { return req in nep ? nep[req] : laad.call(this, req, ...rest) }
 const { POST } = require('../app/api/sign/route') as { POST: (r: any) => Promise<Response> }
+const { DELETE } = require('../app/api/admin/contracts/[id]/route') as { DELETE: (r: any, p: any) => Promise<Response> }
+const { POST: vervang } = require('../app/api/admin/contracts/[id]/pdf-vervangen/route') as { POST: (r: any, p: any) => Promise<Response> }
+const { waaromNietTeTekenen } = require('../lib/contracten/pdf-opgeladen-server') as { waaromNietTeTekenen: (b: Uint8Array) => Promise<string | null> }
 
 function handtekening(): string {
   const blok = (soort: string, inhoud: Uint8Array) => { const l = Buffer.alloc(4); l.writeUInt32BE(inhoud.length); const k = Buffer.concat([Buffer.from(soort), inhoud]); const c = Buffer.alloc(4); c.writeUInt32BE(crc32(k) >>> 0); return Buffer.concat([l, k, c]) }
@@ -96,7 +106,7 @@ function handtekening(): string {
 }
 async function begin(contract: Record<string, unknown> = {}) {
   const pdf = await PDFDocument.create(); pdf.addPage([595, 842])
-  Object.assign(stand, { events: [], archief: 0, opslagStuk: false, contract_signatures: [], clients: [], opslag: new Map([['k/a.pdf', await pdf.save()]]) })
+  Object.assign(stand, { events: [], archief: 0, opslagStuk: false, tijdensUitlijnen: null, contract_signatures: [], clients: [], opslag: new Map([['k/a.pdf', await pdf.save()]]) })
   stand.contracts = [{ id: 'c1', access_token: 't1', status: 'viewed', pdf_path: 'k/a.pdf', signer_name: 'Öş Łř', signer_email: adres('een'), detected_fields: [], ...contract }]
 }
 const stuur = (extra: Record<string, unknown> = {}) => POST({
@@ -126,7 +136,7 @@ test('stempelen of bewaren mislukt, geen of een foute handtekening: niets geteke
   for (const s of [undefined, 'data:image/jpeg;base64,AAAA', `data:image/png;base64,${'A'.repeat(800)}`]) { assert.equal((await stuur({ signature_data_url: s })).status, 400); nietGetekend() }
 })
 
-test('verplicht veld leeg = 400, vervangen pdf = 409, zonder pdf blijft het te tekenen', async () => {
+test('verplicht veld leeg = 400, vervangen pdf of geen pdf = 409', async () => {
   await begin({ detected_fields: [{ label: 'Plaats', type: 'text', required: true, page_number: 1, x: 5, y: 5 }] })
   assert.equal((await stuur()).status, 400); nietGetekend()
   assert.equal((await stuur({ field_values: { Plaats: 'Łódź', vals: 'x' } })).status, 200)
@@ -134,7 +144,7 @@ test('verplicht veld leeg = 400, vervangen pdf = 409, zonder pdf blijft het te t
   await begin()
   assert.equal((await stuur({ document_versie: documentVersie('k/oud.pdf') })).status, 409); nietGetekend()
   await begin({ pdf_path: null })
-  assert.equal((await stuur({ document_versie: undefined, signature_data_url: undefined })).status, 200)
+  for (const s of [undefined, handtekening()]) { assert.equal((await stuur({ document_versie: undefined, signature_data_url: s })).status, 409); nietGetekend() }
 })
 
 test('twee keer tegelijk tekenen telt één keer', async () => {
@@ -146,4 +156,53 @@ test('twee keer tegelijk tekenen telt één keer', async () => {
   assert.equal(stand.events.filter((e: string) => e === 'signed').length, 1)
   assert.equal(stand.opslag.size, 2, 'het bestand van de tweede is weg')
   assert.ok(stand.opslag.has(stand.contracts[0].signed_pdf_path))
+})
+
+const ID = '11111111-1111-4111-8111-111111111111'
+const OPGELADEN = `opladen/${ID}.pdf`
+
+/** Een pdf met een beveiliging (die zonder wachtwoord opent): enkel het Encrypt-deel telt voor pdf-lib. */
+async function beveiligdePdf(): Promise<Uint8Array> {
+  const pdf = await PDFDocument.create(); pdf.addPage([595, 842])
+  pdf.context.trailerInfo.Encrypt = pdf.context.register(pdf.context.obj({ Filter: 'Standard', V: 1, R: 2, P: -4 }))
+  return pdf.save({ useObjectStreams: false })
+}
+
+test('getekend, tegengetekend en dan verwijderd: geen enkel bestand blijft achter', async () => {
+  await begin({ id: ID })
+  assert.equal((await stuur({ contract_id: ID })).status, 200)
+  const c = stand.contracts[0]
+  Object.assign(c, { klant_getekend_pdf_path: c.signed_pdf_path, signed_pdf_path: 'tegengetekend/x.pdf' })
+  stand.opslag.set('tegengetekend/x.pdf', new Uint8Array(1))
+  assert.equal(stand.opslag.size, 3)
+  assert.equal((await DELETE({ headers: new Headers(), json: async () => ({ force: true }) }, { params: { id: ID } })).status, 200)
+  assert.equal(stand.contracts.length, 0)
+  assert.deepEqual([...stand.opslag.keys()], [])
+})
+
+test('beveiligde pdf: geweigerd bij het opladen, en tekenen zegt niet "probeer opnieuw"', async () => {
+  const slot = await beveiligdePdf()
+  assert.match(String(await waaromNietTeTekenen(slot)), /beveiligd/)
+  assert.match(String(await waaromNietTeTekenen(new Uint8Array([1, 2, 3]))), /niet openen/)
+  await begin(); assert.equal(await waaromNietTeTekenen(stand.opslag.get('k/a.pdf')), null)
+  stand.opslag.set('k/a.pdf', slot)
+  const r = await stuur()
+  assert.equal(r.status, 409); assert.doesNotMatch((await r.json()).error, /[Pp]robeer opnieuw/); nietGetekend()
+
+  const doe = () => vervang({ json: async () => ({ pdf_pad: OPGELADEN }) }, { params: { id: ID } })
+  await begin({ id: ID }); stand.opslag.set(OPGELADEN, slot)
+  assert.equal((await doe()).status, 400)
+  assert.equal(stand.contracts[0].pdf_path, 'k/a.pdf')
+  stand.contracts[0].enkel_ons = true
+  assert.equal((await doe()).status, 200, 'tekenen enkel wij, dan mag het')
+})
+
+test('de klant tekent terwijl het team de pdf vervangt: het getekende contract blijft zoals het is', async () => {
+  await begin({ id: ID })
+  stand.opslag.set(OPGELADEN, stand.opslag.get('k/a.pdf'))
+  stand.tijdensUitlijnen = async () => { assert.equal((await stuur({ contract_id: ID })).status, 200) }
+  assert.equal((await vervang({ json: async () => ({ pdf_pad: OPGELADEN }) }, { params: { id: ID } })).status, 409)
+  assert.equal(stand.contracts[0].pdf_path, 'k/a.pdf')
+  assert.equal(stand.contracts[0].status, 'signed')
+  assert.deepEqual([...stand.opslag.keys()].sort(), ['k/a.pdf', OPGELADEN, stand.contracts[0].signed_pdf_path].sort(), 'de nieuwe pdf is weg')
 })

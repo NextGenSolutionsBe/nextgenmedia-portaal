@@ -15,15 +15,21 @@ export const documentVersie = (pdfPad: unknown): string => createHash('sha256').
 type Contract = { signer_name?: string | null; signer_email?: string | null }
 type Klant = { company_name?: string | null; contact_name?: string | null; email?: string | null } | null
 
+/** De naam en het e-mailadres die wij zelf kennen (tekenpagina en server gelijk). Enkel spaties telt als leeg. */
+export const gekendeTekenaar = (c: Contract, k: Klant): { naam: string; email: string } => ({
+  naam: eenRegel(c.signer_name) || eenRegel(k?.contact_name) || eenRegel(k?.company_name),
+  email: eenRegel(c.signer_email, 254) || eenRegel(k?.email, 254),
+})
+
 /**
  * Wie tekent: wat wij kennen gaat voor (zoals op de tekenpagina), enkel wat bij ons
  * ontbreekt komt uit het formulier.
  */
 export function ondertekenaarVan(c: Contract, k: Klant, invoer: { naam: unknown; email: unknown }): { ok: true; naam: string; email: string } | { ok: false; fout: string } {
-  const naam = eenRegel(c.signer_name || k?.contact_name || k?.company_name) || eenRegel(invoer.naam, 120)
+  const gekend = gekendeTekenaar(c, k)
+  const naam = gekend.naam || eenRegel(invoer.naam, 120)
   if (!naam) return { ok: false, fout: 'Vul uw naam in.' }
-  const gekend = eenRegel(c.signer_email || k?.email, 254)
-  if (gekend) return { ok: true, naam, email: gekend }
+  if (gekend.email) return { ok: true, naam, email: gekend.email }
   const email = eenRegel(invoer.email, 254)
   if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) return { ok: false, fout: 'Vul een geldig e-mailadres in.' }
   return { ok: true, naam, email }

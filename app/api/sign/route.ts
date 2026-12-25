@@ -17,6 +17,7 @@ import { waitUntil } from '@vercel/functions'
 import { planNaOndertekening } from '@/lib/facturatie/contract-plan-server'
 import { maakTegentekenTaak } from '@/lib/contracten/tegenhandtekening-server'
 import { leesHandtekening } from '@/lib/contracten/tegenhandtekening'
+import { isBeveiligdePdf } from '@/lib/contracten/pdf-opgeladen-server'
 import { documentVersie, eenRegel, klantWaarden, ondertekenaarVan, tekstVoorFont } from '@/lib/contracten/tekenlink'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 
@@ -84,7 +85,7 @@ async function postMetAkkoord(req: NextRequest) {
     const akkoord = controleerAkkoord({ akkoord_voorwaarden, akkoord_privacy })
     if (!akkoord.ok) return NextResponse.json({ error: akkoord.fout }, { status: 400 })
     // Eigen voorwaarden (Instellingen → Werking → Juridische teksten): de ondertekenaar moet de versie gezien hebben die nu geldt.
-    const kentTekenaar = !!contract.signer_name && !!contract.signer_email
+    const kentTekenaar = !!eenRegel(contract.signer_name) && !!eenRegel(contract.signer_email)
     const [juridisch, { data: klant }] = await Promise.all([
       leesInstellingen().then((i) => i.werking.juridisch).catch(() => null),
       !kentTekenaar && contract.client_id
@@ -96,14 +97,17 @@ async function postMetAkkoord(req: NextRequest) {
     // De pdf kan vervangen zijn terwijl de tekenpagina open stond: nooit tekenen op een document dat niemand las.
     if (typeof document_versie === 'string' && document_versie !== documentVersie(contract.pdf_path)) return NextResponse.json({ error: 'Het contract werd aangepast. Herlaad de pagina en lees het opnieuw.' }, { status: 409 })
 
+    // Zonder document valt er niets te tekenen.
+    if (!contract.pdf_path) return NextResponse.json({ error: 'Het document ontbreekt. Neem contact op met NextGenMedia.' }, { status: 409 })
+
     // Wat het formulier afdwingt, controleert de server ook: wie tekent, de verplichte velden en de handtekening.
     const tekenaar = ondertekenaarVan(contract, klant, { naam: ingevuldeNaam, email: ingevuldeEmail })
     if (!tekenaar.ok) return NextResponse.json({ error: tekenaar.fout }, { status: 400 })
     const { naam: signer_name, email: signer_email } = tekenaar
     const ingevuld = klantWaarden(contract.detected_fields, field_values)
     if (!ingevuld.ok) return NextResponse.json({ error: ingevuld.fout }, { status: 400 })
-    const hand = contract.pdf_path ? leesHandtekening(signature_data_url) : null
-    if (hand && !hand.ok) return NextResponse.json({ error: hand.fout }, { status: 400 })
+    const hand = leesHandtekening(signature_data_url)
+    if (!hand.ok) return NextResponse.json({ error: hand.fout }, { status: 400 })
 
     const signedAt = new Date().toISOString()
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
@@ -198,6 +202,8 @@ async function postMetAkkoord(req: NextRequest) {
       } catch (pdfErr) {
         // De handtekening staat nergens anders: zonder getekende pdf is er niets getekend.
         console.error(`[sign] PDF stamping error (contract ${contract_id}):`, pdfErr)
+        // Opnieuw proberen helpt niet bij een beveiligde pdf.
+        if (isBeveiligdePdf(pdfErr)) return NextResponse.json({ error: 'Op deze PDF kan geen handtekening geplaatst worden. Er is nog niets ondertekend. Neem contact op met NextGenMedia.' }, { status: 409 })
         return NextResponse.json({ error: 'Uw handtekening kon niet op het contract geplaatst worden. Er is nog niets ondertekend. Probeer opnieuw of neem contact op met NextGenMedia.' }, { status: 500 })
       }
     }

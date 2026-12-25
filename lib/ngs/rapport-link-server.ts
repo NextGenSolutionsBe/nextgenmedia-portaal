@@ -176,13 +176,15 @@ export async function tekenRapport(admin: Admin, token: string, b: Record<string
   }
   const { data: gelukt, error } = await admin.from('ngs_deals').update({
     rapport_getekend_op: op, rapport_getekend_door: naam, rapport_getekend_via: 'app', rapport_akkoord_details: details, rapport_handtekening_pad: pad, updated_at: op,
-  }).eq('id', r.deal.id).is('rapport_getekend_op', null).select('id')
+  }).eq('id', r.deal.id).is('rapport_getekend_op', null).eq('rapport_afgerond_op', r.deal.rapport_afgerond_op).select('id')
   if (error) throw new RapportLinkFout(error.message, 500)
   if (!(gelukt ?? []).length) {
     await admin.storage.from(RAPPORT_BUCKET).remove([pad]).catch(() => null)
     const nog = await rapportVanToken(admin, token)
     const g = nog?.rapport.getekend
-    return { op: g?.op ?? op, aantal: g?.workflows.length ?? 0, totaal: g?.totaal ?? 0 }
+    // Niemand anders tekende: het rapport werd net heropend.
+    if (!g) throw new RapportLinkFout('Het rapport werd aangepast. Herlaad de pagina en lees het opnieuw.', 409)
+    return { op: g.op, aantal: g.workflows.length, totaal: g.totaal }
   }
   await zetKeuze(admin, r.deal.id, keuze.workflows, r.rapport.workflows.map((w) => w.id))
   await systeem(admin, r.deal.id, `Auditrapport getekend door ${naam} in de app: ${gekozen.length} ${gekozen.length === 1 ? 'workflow' : 'workflows'} (${gekozen.map((w) => w.naam).join(', ')}), samen € ${details.totaal.toLocaleString('nl-BE')}`, naam)

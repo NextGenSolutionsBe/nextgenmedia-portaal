@@ -2,7 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { waitUntil } from '@vercel/functions'
 import { planNaOndertekening } from '@/lib/facturatie/contract-plan-server'
 import { MAX_UPLOAD_MB, fileTooBig } from '@/lib/upload'
-import { haalOpgeladenPdf, isOpgeladenPad, ruimOpgeladenOp } from '@/lib/contracten/pdf-opgeladen-server'
+import { haalOpgeladenPdf, isOpgeladenPad, ruimOpgeladenOp, waaromNietTeTekenen } from '@/lib/contracten/pdf-opgeladen-server'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient, insertResilient , isActiveStaff } from '@/lib/supabase/server'
 import { randomUUID } from 'crypto'
@@ -75,6 +75,11 @@ export async function POST(req: NextRequest) {
 
     // De pdf zelf: uit het formulier (klein) of uit de opslag (rechtstreeks opgeladen, tot 10 MB).
     const pdfBytes = pdfPad ? await haalOpgeladenPdf(admin, pdfPad) : new Uint8Array(await pdf!.arrayBuffer())
+    // Tekent de klant via de link, dan moet er een handtekening op de pdf kunnen: nu zeggen, niet pas als de klant vastzit.
+    if (!alreadySigned && !enkelOns) {
+      const nietTekenbaar = await waaromNietTeTekenen(pdfBytes)
+      if (nietTekenbaar) return NextResponse.json({ error: nietTekenbaar }, { status: 400 })
+    }
 
     // Aantal maanden afleiden uit het contractduur-type (eenmalig/onbepaald = geen einddatum).
     const PRESET_MONTHS: Record<string, number> = { maandelijks: 1, '3m': 3, '6m': 6, '12m': 12 }
