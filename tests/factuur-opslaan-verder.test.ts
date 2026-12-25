@@ -85,6 +85,25 @@ test('een reeks: valt het antwoord op het aanmaken weg, dan komt er geen tweede 
   await w.opslaan(); assert.ok(w.dicht()); assert.equal(reeksen.length, 1)
 })
 
+test('een reeks die er van de vorige poging al staat: het venster vraagt om na te kijken wat er toen op kwam', async () => {
+  const gelukt = 'Terugkerende facturatie opgeslagen — elke maand verschijnt apart in “Te factureren”.'
+  // Of het antwoord op de reeks zelf wegviel, of de verbinding pas bij een interne kost.
+  for (const o of [{ reeks: true }, { reeks: true, kost: true }]) {
+    reeksen = []; kosten = []
+    const w = await wizard(o)
+    val = { na: true, bij: (url, b) => (o.kost ? url.endsWith('/kosten') : b?.action === 'recurring') }
+    await w.opslaan(); assert.ok(!w.dicht())
+    meldingen.length = 0
+    await w.opslaan(); assert.ok(w.dicht()); assert.equal(reeksen.length, 1)
+    assert.deepEqual(meldingen, ['info: De vorige poging was toch gelukt. Kijk even na of alles erop staat.', gelukt])
+  }
+  // Lukt het meteen, dan valt er niets na te kijken.
+  const w = await wizard({ reeks: true })
+  meldingen.length = 0
+  await w.opslaan()
+  assert.deepEqual(meldingen, [gelukt])
+})
+
 test('een gewone factuur: kosten en bijlagen één keer, en wat je na een weggevallen antwoord aanpaste gaat mee', async () => {
   const w = await wizard({ kost: true })
   val = { na: true, bij: (url, b) => url.endsWith('/kosten') && b?.action === 'kost_toevoegen' }

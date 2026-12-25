@@ -254,7 +254,10 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
         <MailDialog context={{ type: 'factuur', itemId, nummer: controle.nummer, merk }}
           uitleg={`Met de pdf (en de xml als de factuur via Peppol ging), de QR-code om te betalen en een linkje naar de algemene voorwaarden. invoices@ krijgt een kopie (bcc).${alVerstuurd || gefactureerd || !cf?.adres ? '' : ' Niet via Peppol, dus de pdf gaat ook naar Clearfacts.'}`}
           onClose={() => setMailOpen(false)}
-          onSent={() => { setMailOpen(false); onGemaild?.(controle.nummer); void laadPeppol() }} />
+          onSent={(r) => {
+            setMailOpen(false); onGemaild?.(controle.nummer); void laadPeppol()
+            if (r.clearfacts_mislukt) toast.error('De mail is verstuurd, maar de kopie naar Clearfacts niet. Gebruik Naar Clearfacts sturen zodra de factuur gefactureerd is.')
+          }} />
       )}
 
       {/* Clearfacts: via Peppol komt de factuur er vanzelf; per mail (zonder Peppol) stuurt de app de pdf. */}

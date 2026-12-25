@@ -57,8 +57,11 @@ export type MailContext =
   // de knop "Bekijk factuur" (persoonlijke link, aangemaakt bij het versturen), de QR-code en de voorwaarden.
   | { type: 'factuur'; itemId: string; nummer: string; merk: 'nextgenmedia' | 'nextgensolutions' }
 
-/** Resultaat van een gelukte verzending (of van een eerder gelukte, bij dezelfde verzendpoging). */
-export type MailVerstuurd = { id: string | null; verstuurd_op: string | null; al_verstuurd?: boolean }
+/**
+ * Resultaat van een gelukte verzending (of van een eerder gelukte, bij dezelfde verzendpoging).
+ * `clearfacts_mislukt`: de factuur vertrok, maar haar kopie voor Clearfacts kon niet klaargezet worden.
+ */
+export type MailVerstuurd = { id: string | null; verstuurd_op: string | null; al_verstuurd?: boolean; clearfacts_mislukt?: boolean }
 
 export function MailComposer({ context, label = 'Verstuur mail', className = 'btn-secondary text-sm', onSent, waarschuwBijSluiten, uitleg }: { context: MailContext; label?: string; className?: string; onSent?: (r: MailVerstuurd) => void; waarschuwBijSluiten?: string; uitleg?: ReactNode }) {
   const [open, setOpen] = useState(false)
@@ -550,7 +553,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
       }
       const j = await res.json(); if (!res.ok) throw new Error(j.error || 'Verzenden mislukt')
       setDone(true)
-      onSent?.({ id: j.id ?? null, verstuurd_op: j.verstuurd_op ?? null, al_verstuurd: j.al_verstuurd === true })
+      onSent?.({ id: j.id ?? null, verstuurd_op: j.verstuurd_op ?? null, al_verstuurd: j.al_verstuurd === true, clearfacts_mislukt: j.clearfacts_mislukt === true })
       if (context.type === 'contract') setTimeout(() => window.location.reload(), 1000)
     } catch (e) { setError(e instanceof Error ? e.message : 'Fout') } finally { setSending(false) }
   }

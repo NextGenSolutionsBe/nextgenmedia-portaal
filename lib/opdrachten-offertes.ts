@@ -172,10 +172,12 @@ export async function naOfferteAkkoord(admin: Admin, offerteId: string): Promise
   await import('@/lib/content/media-pakket-server').then((m) => m.pakketNaAkkoord(admin as never, offerteId))
     .catch((e) => console.warn('[offertes] pakket op de klant mislukt:', e instanceof Error ? e.message : e))
   // Brandingpakket (versie 3, fase 6a): de facturen van het betaalschema bij Te factureren (versturen blijft een mens).
+  let facturenMislukt = false
   await import('@/lib/branding/server').then((m) => m.brandingNaAkkoord(admin, offerteId))
-    .catch((e) => console.warn('[offertes] brandingfacturen mislukt:', e instanceof Error ? e.message : e))
+    .catch((e) => { facturenMislukt = true; console.warn('[offertes] brandingfacturen mislukt:', e instanceof Error ? e.message : e) })
   const { opdrachtId } = await kaartVoorOfferte(admin, offerteId)
   if (!opdrachtId) return
+  if (facturenMislukt) await voegNotitieToe(admin, opdrachtId, 'De facturen van het betaalschema konden niet allemaal klaargezet worden. Kijk in Facturen welke er staan en maak de rest zelf aan.', 'systeem', null).catch(() => null)
   const o = await leesOfferte(admin, offerteId)
   if (!o || o.status !== 'geaccepteerd') return
   await naarGeaccepteerd(admin, opdrachtId, o).catch((e) => console.warn('[opdrachten] naar Offerte geaccepteerd mislukt:', e instanceof Error ? e.message : e))

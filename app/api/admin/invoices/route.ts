@@ -121,6 +121,8 @@ async function slaLijnenOp(admin: Admin, ref: FactuurRef, lijnen: unknown, actor
 
 /** Een mislukte factuur terugdraaien lukte ook niet: dan staat ze er wel, zonder haar regels of haar maand. */
 const HALF = 'Deze factuur staat in Facturen, maar is niet volledig bewaard. Verwijder ze daar en sla opnieuw op.'
+/** De vorige poging loopt nog: haar regels of haar maand volgen zo. */
+const NOG_BEZIG = 'Deze factuur wordt nog bewaard. Wacht even en probeer het dan opnieuw.'
 
 /** De sleutel van één opslagactie in het scherm, of null als er geen geldige meekwam. */
 const aanmaakSleutelVan = (v: unknown): string | null => (typeof v === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(v) ? `aanmaak:${v}` : null)
@@ -348,22 +350,26 @@ async function postHandler(req: NextRequest) {
       if (t.excl < 0) return NextResponse.json({ error: 'Het totaal kan niet negatief zijn.' }, { status: 400 })
       // Dezelfde opslagactie (dubbelklik, netwerk dat opnieuw probeert) wordt nooit twee keer verwerkt.
       const aanmaakSleutel = aanmaakSleutelVan(b.aanmaak_sleutel)
-      const alFactuur = async () => {
+      const alFactuur = async (keer = 1): Promise<NextResponse | null> => {
         if (!aanmaakSleutel) return null
-        const { data, error } = await admin.from('invoices').select('id, invoice_date, status').eq('voorstel_sleutel', aanmaakSleutel).maybeSingle()
+        const { data, error } = await admin.from('invoices').select('id, invoice_date, status, created_at').eq('voorstel_sleutel', aanmaakSleutel).maybeSingle()
         stopBijLeesfout({ error })
-        return data ? { id: data.id as string, invoice_date: data.invoice_date, status: data.status, al_opgeslagen: true } : null
-      }
-      const al = await alFactuur()
-      if (al) {
-        // Een vorige poging die half bleef steken (draaiTerug) is niet "al opgeslagen".
+        if (!data) return null
+        // Pas met haar regels (en haar maand) is ze opgeslagen.
         const heel = await Promise.all([
-          admin.from('invoice_lines').select('id').eq('invoice_id', al.id).limit(1),
-          ...(b.recurring_maand ? [admin.from('recurring_invoice_months').select('id').eq('invoice_id', al.id).limit(1)] : []),
+          admin.from('invoice_lines').select('id').eq('invoice_id', data.id).limit(1),
+          ...(b.recurring_maand ? [admin.from('recurring_invoice_months').select('id').eq('invoice_id', data.id).limit(1)] : []),
         ])
         stopBijLeesfout(...heel)
-        return heel.every((r) => r.data?.length) ? NextResponse.json(al) : NextResponse.json({ error: HALF }, { status: 409 })
+        if (heel.every((r) => r.data?.length)) return NextResponse.json({ id: data.id, invoice_date: data.invoice_date, status: data.status, al_opgeslagen: true })
+        // Jonger dan een verzoek kan duren: de vorige poging is er nog mee bezig, dus even wachten. Ouder: ze bleef half steken (draaiTerug).
+        if (!(Date.now() - Date.parse(data.created_at) < maxDuration * 1000)) return NextResponse.json({ error: HALF }, { status: 409 })
+        if (keer > 2) return NextResponse.json({ error: NOG_BEZIG }, { status: 409 })
+        await new Promise((klaar) => setTimeout(klaar, 700))
+        return alFactuur(keer + 1)
       }
+      const al = await alFactuur()
+      if (al) return al
       // Eén moment van een terugkerende facturatie met eigen artikelen: wordt
       // een eigen item, gekoppeld aan die maand. Nooit twee keer.
       const recMaand = b.recurring_maand && typeof b.recurring_maand === 'object' ? b.recurring_maand as { recurring_id?: string; maand?: string } : null
@@ -409,7 +415,7 @@ async function postHandler(req: NextRequest) {
       }) } catch (e) {
         // Unieke sleutel al gebruikt = dezelfde opslagactie liep al: dat verzoek bewaart de regels, dit geeft enkel het item terug.
         const net = /duplicate key|unique/i.test(e instanceof Error ? e.message : '') ? await alFactuur() : null
-        if (net) return NextResponse.json(net)
+        if (net) return net
         throw e
       }
       const draaiTerug = async () => {

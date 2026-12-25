@@ -121,6 +121,31 @@ test('een interne kost die bewaard is terwijl de winst even niet te lezen was: h
   } finally { server.antwoord = gewoon }
 })
 
+test('per mail gestuurd, maar de kopie naar Clearfacts niet: het venster zegt wat er wel en niet vertrok', async () => {
+  nep['@/lib/supabase/client'] = { createClient: () => ({ auth: { getUser: async () => ({ data: { user: null } }) } }) }
+  Object.assign((globalThis as any).window, { location: { origin: 'https://app.test' } })
+  const { FactuurMaken } = require('../app/admin/invoices/factuur-maken') as typeof import('../app/admin/invoices/factuur-maken')
+  const gewoon = server.antwoord
+  try {
+    for (const mislukt of [true, false]) {
+      server.antwoord = ({ url, body }) => {
+        if (url.includes('/pdf?')) return { fouten: [], waarschuwingen: [], merk: 'nextgenmedia', nummer: '2027-0021', datum: '2026-12-25', gefactureerd: false }
+        if (url.includes('/peppol?')) return { gekoppeld: false, verzending: null, clearfacts: { adres: true, kopie: null }, mails: [] }
+        if (url.includes('/mail?')) return { aan: ['jan', 'voorbeeld.test'].join('@'), onderwerp: 'Factuur', tekst: 'Beste', knop: 'Bekijk factuur' }
+        return body ? { ok: true, id: 'm1', clearfacts_mislukt: mislukt } : {}
+      }
+      const gemaild: string[] = []
+      meldingen.length = 0
+      const s = await open(React.createElement(FactuurMaken, { itemId: 'inv:i1', nummer: '2027-0021', onGemaild: (nr: string) => { gemaild.push(nr) } }))
+      await s.klik('Factuur maken')
+      await new Promise((r) => { setTimeout(r, 400) }); await s.rust()
+      await s.klik('Per mail sturen'); await s.klik('Mail versturen')
+      assert.deepEqual(gemaild, ['2027-0021'])
+      assert.deepEqual(meldingen, mislukt ? ['fout: De mail is verstuurd, maar de kopie naar Clearfacts niet. Gebruik Naar Clearfacts sturen zodra de factuur gefactureerd is.'] : [])
+    }
+  } finally { server.antwoord = gewoon }
+})
+
 test('elk venster zegt welke regels het laadde en al verstuurde, ook bij een tweede poging', async () => {
   const s = await editor()
   await s.typ('Referentie', 'REF-8'); await s.klik('Opslaan')

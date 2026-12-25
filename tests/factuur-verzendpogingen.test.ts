@@ -125,6 +125,28 @@ test('de xml van Peppol gaat mee met de mail', async () => {
   assert.deepEqual(mails[0].attachments!.map((b) => b.filename).filter((n) => n.endsWith('.xml')), ['Factuur 2027-0099.xml'])
 })
 
+test('zonder Peppol gaat de pdf ook naar Clearfacts; kon die kopie niet klaargezet worden, dan zegt het antwoord dat', async () => {
+  schoon()
+  const goed = await stuur()
+  await Promise.all(achtergrond)
+  assert.deepEqual([goed.status, goed.body.clearfacts_mislukt, db.factuur_clearfacts.map((r) => r.status), mails.length], [200, false, ['verstuurd'], 2])
+  // De databank weigert de rij: er staat niets klaar, dus ook de planner probeert het niet meer. De mail zelf is wel weg.
+  schoon()
+  const bank = admin as unknown as { from: (t: string) => unknown }
+  bank.from = (t) => (t === 'factuur_clearfacts' ? { ...vraag(t), insert: () => ({ select: () => ({ maybeSingle: async () => ({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }) }) }) } : vraag(t))
+  try {
+    const u = await stuur()
+    await Promise.all(achtergrond)
+    assert.deepEqual([u.status, u.body.ok, u.body.clearfacts_mislukt, db.factuur_links.map((r) => r.status), db.factuur_clearfacts ?? [], mails.length], [200, true, true, ['verstuurd'], [], 1])
+  } finally { bank.from = vraag }
+  // Staat ze wel klaar maar vertrok ze niet, dan probeert de planner het opnieuw en toont het venster dat zelf.
+  schoon()
+  antwoord = { get ok() { return mails.length < 2 }, error: 'druk' }
+  const later = await stuur()
+  await Promise.all(achtergrond)
+  assert.deepEqual([later.status, later.body.clearfacts_mislukt, db.factuur_clearfacts.map((r) => r.status)], [200, false, ['mislukt']])
+})
+
 const cf = (d: Partial<Parameters<typeof naarClearfacts>[1]> = {}) => naarClearfacts(admin, { nummer: '2027-0100', itemId: 'inv:a', invoiceId: 'a', kanaal: 'pdf', pdf: new TextEncoder().encode('%PDF a'), door: 'test', ...d })
 test('Clearfacts: een nieuwe poging stuurt exact dezelfde mail', async () => {
   schoon()

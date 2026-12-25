@@ -10,9 +10,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { nieuweRegel } from '../lib/facturen/regels'
 import { reeksLijnen } from '../lib/facturatie/reeks'
+import { legeInhoud } from '../lib/offerte-fiche'
+import { brandingInOfferte } from '../lib/offerte-presets'
+import { STANDAARD_WERKING } from '../lib/werking/instellingen'
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { volgendNummer } = require('../lib/facturatie/factuurnummer-server') as typeof import('../lib/facturatie/factuurnummer-server')
 const { laadMomenten } = require('../lib/facturatie/planner') as typeof import('../lib/facturatie/planner')
+const { naOfferteAkkoord } = require('../lib/opdrachten-offertes') as typeof import('../lib/opdrachten-offertes')
 /* eslint-enable @typescript-eslint/no-require-imports */
 
 const R = '22222222-2222-4222-8222-222222222222', K = '33333333-3333-4333-8333-333333333333'
@@ -141,8 +145,10 @@ test('een nieuwe reeks waarvan de databank één artikel weigert: de melding noe
   assert.deepEqual([r.status, r.body.warning, db.tabellen.invoice_lines.map((l) => l.artikel)], [200, 'artikel “Advertenties”', ['Beheer']])
 })
 
+/** Dezelfde opslagactie: een nieuwe factuur, of (met `recurring_maand`) een maand van een reeks met eigen artikelen. */
+const maak = (db: Db, d: Rij) => roep(db, '', 'POST', { body: { action: 'aanmaken', aanmaak_sleutel: SLEUTEL, client_id: K, description: 'Hosting', invoice_date: '2026-12-31', payment_term_days: 30, periode: '2026-12', regels: [{ volgnr: 1, artikel: 'Hosting', omschrijving: 'Hosting', aantal: 1, prijs_excl: 65, btw_pct: 21, korting_pct: 0 }], ...d } })
+
 test('een factuur die half bewaard bleef, heet nooit al opgeslagen', async () => {
-  const maak = (db: Db, d: Rij) => roep(db, '', 'POST', { body: { action: 'aanmaken', aanmaak_sleutel: SLEUTEL, client_id: K, description: 'Hosting', invoice_date: '2026-12-31', payment_term_days: 30, periode: '2026-12', regels: [{ volgnr: 1, artikel: 'Hosting', omschrijving: 'Hosting', aantal: 1, prijs_excl: 65, btw_pct: 21, korting_pct: 0 }], ...d } })
   for (const [tabel, d] of [['invoice_lines', {}], [MAAND, { recurring_maand: { recurring_id: R, maand: '2027-01' } }]] as const) {
     // Haar regels (of haar maand) geweigerd, en terugdraaien lukt ook niet.
     let db = wereld()
@@ -163,6 +169,73 @@ test('een factuur die half bewaard bleef, heet nooit al opgeslagen', async () =>
     weiger(db, tabel, 'select')
     assert.equal((await maak(db, d)).status, 400, tabel)
   }
+})
+
+test('nog eens opslaan terwijl de vorige poging nog loopt: even wachten, nooit de raad om een goede factuur te verwijderen', async () => {
+  const wacht = (ms: number) => new Promise((r) => { setTimeout(r, ms) })
+  for (const [stap, d] of [['invoice_lines', {}], [MAAND, { recurring_maand: { recurring_id: R, maand: '2027-01' } }]] as const) {
+    /** De eerste poging heeft de factuur al bewaard en blijft vlak voor haar laatste stap hangen: intussen klikt iemand nog eens. */
+    const samen = async (hang: (tweede: Promise<unknown>) => Promise<unknown>) => {
+      const db = wereld()
+      let tweede: ReturnType<typeof maak> | null = null
+      db.voor = async (t, s) => {
+        if (t !== stap || s === 'select' || tweede) return
+        db.tabellen.invoices[0].created_at = db.tijd()
+        tweede = maak(db, d)
+        await hang(tweede)
+      }
+      const eerste = await maak(db, d)
+      return { db, eerste, nogEens: await tweede! as Awaited<ReturnType<typeof maak>> }
+    }
+    // Is de eerste poging zo klaar, dan is de factuur gewoon opgeslagen.
+    let r = await samen(() => wacht(100))
+    assert.deepEqual([r.eerste.status, r.nogEens.status, r.nogEens.body.al_opgeslagen, r.nogEens.body.id, facturen(r.db)], [200, 200, true, r.eerste.body.id, [r.eerste.body.id]], stap)
+    // Duurt ze langer, dan zegt het antwoord dat ze nog loopt. Daarna staat ze er volledig.
+    r = await samen((tweede) => tweede)
+    assert.deepEqual([r.eerste.status, r.nogEens.status, r.nogEens.body.al_opgeslagen], [200, 409, undefined], stap); assert.match(r.nogEens.body.error, /wordt nog bewaard/)
+    assert.equal((await maak(r.db, d)).body.al_opgeslagen, true, stap)
+    // Bleef ze een tijd geleden half steken, dan is er niets meer om op te wachten.
+    r.db.tabellen[stap] = []; r.db.tabellen.invoices[0].created_at = new Date(Date.now() - 2 * 60_000).toISOString()
+    assert.match((await maak(r.db, d)).body.error, /niet volledig bewaard/, stap)
+  }
+})
+
+test('twee keer tegelijk opslaan: pas al opgeslagen als de factuur van het andere verzoek er echt staat', async () => {
+  /** Het andere verzoek was net voor: zijn factuur staat er al, haar regels nog niet. */
+  const tegelijk = async (verder: (db: Db) => void) => {
+    const db = wereld()
+    db.voor = (t, s) => {
+      if (t !== 'invoices' || s !== 'insert') return
+      db.voor = null
+      db.tabellen.invoices.push({ ...factuur(F), voorstel_sleutel: `aanmaak:${SLEUTEL}`, created_at: db.tijd() })
+      setTimeout(() => verder(db), 100)
+    }
+    return { db, r: await maak(db, {}) }
+  }
+  const goed = await tegelijk((db) => { db.tabellen.invoice_lines.push({ id: 'l1', invoice_id: F }) })
+  assert.deepEqual([goed.r.status, goed.r.body.id, goed.r.body.al_opgeslagen], [200, F, true])
+  // Kon het andere verzoek haar regels niet bewaren, dan draaide het haar terug: er staat niets, en het kan opnieuw.
+  const { db, r } = await tegelijk((bank) => { bank.tabellen.invoices = [] })
+  assert.deepEqual([r.status, facturen(db)], [400, []])
+  assert.equal((await maak(db, {})).status, 200)
+})
+
+test('een aanvaarde brandingofferte waarvan niet elke factuur er kwam: dat staat op de kaart van het project', async () => {
+  const nieuw = () => wereld({
+    offertes: [{ id: F, client_id: K, opdracht_id: G, merk: 'nextgenmedia', status: 'geaccepteerd', bron: 'opgemaakt', titel: 'Branding', geaccepteerd_op: '2026-11-28T09:00:00Z', inhoud: brandingInOfferte(legeInhoud('2026-11-28', '2026-12-28'), 'compleet', STANDAARD_WERKING.presets.branding) }],
+    opdrachten: [{ id: G, client_id: K, status: 'voorstel_voorgelegd', auto_status: null }], opdracht_notities: [], offerte_events: [],
+  })
+  const opKaart = (db: Db) => db.tabellen.opdracht_notities.filter((n) => /betaalschema/.test(n.tekst)).map((n) => n.opdracht_id)
+  let db = nieuw()
+  await naOfferteAkkoord(db, F)
+  assert.deepEqual([db.tabellen.invoices.length, opKaart(db)], [3, []])
+  db = nieuw()
+  let keer = 0
+  weiger(db, 'invoices', 'insert', () => ++keer === 2)
+  await naOfferteAkkoord(db, F)
+  assert.deepEqual([db.tabellen.invoices.length, opKaart(db)], [1, [G]])
+  // De rest gaat gewoon door: de kaart staat in Offerte geaccepteerd.
+  assert.equal(db.tabellen.opdrachten[0].status, 'interesse')
 })
 
 test('het startnummer niet kunnen lezen: geen voorstel, en zeker geen nummer uit een andere reeks', async () => {
