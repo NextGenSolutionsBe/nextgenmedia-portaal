@@ -6,6 +6,7 @@ import type { kijkerVan } from '@/lib/agenda/server'
 import { meetingVanVast } from '@/lib/bedrijven/afscherming'
 import { isBookable, mergeIntervals, type Interval } from '@/lib/sales/availability'
 import { veiligeFout } from '@/lib/meetings/server'
+import { rijOfFout } from '@/lib/leesfout'
 import { vasteBlokkenVoor, reeksZichtbaar } from '@/lib/agenda/team-server'
 import {
   voegSamen, verbergItems, clickupMeetingBezet, zelfdePersoon, clickupPersoon,
@@ -39,8 +40,9 @@ export type Negeer = { meetingId?: string | null; afspraakId?: string | null }
 
 /** Welke agenda tonen we zonder keuze? De vaste closer van NextGenMedia, anders de eerste. */
 async function standaardAgenda(admin: Admin, owners: CalendarOwner[]): Promise<CalendarOwner | null> {
-  const { data } = await admin.from('sales_pipelines').select('default_calendar_id').eq('key', 'nextgenmedia').maybeSingle()
-  const id = (data as { default_calendar_id?: string | null } | null)?.default_calendar_id
+  // Niet te lezen = een fout: anders toont (en plant) Calendar ongemerkt in de agenda van iemand anders.
+  const rij = rijOfFout<{ default_calendar_id?: string | null } | null>(await admin.from('sales_pipelines').select('default_calendar_id').eq('key', 'nextgenmedia').maybeSingle())
+  const id = rij?.default_calendar_id
   return owners.find((o) => o.id === id) ?? owners[0] ?? null
 }
 

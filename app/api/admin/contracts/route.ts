@@ -182,7 +182,9 @@ export async function POST(req: NextRequest) {
     } catch { }
 
     // Projecten: een contract opmaken zet meteen een kaart in "Contract verstuurd".
-    await kaartVoorContract(admin, contractId, { opdrachtId, verantwoordelijke: String(formData.get('verantwoordelijke') ?? '') || null, nieuweKaart: pipelineKeuze?.soort === 'nieuw' }).catch((e) => console.warn('[contracts] kaart voor contract:', e instanceof Error ? e.message : e))
+    // Mislukt dat, dan één nieuwe poging: het vangnet maakt later wel een kaart, maar kent de gekozen kaart en persoon niet.
+    const kaart = () => kaartVoorContract(admin, contractId, { opdrachtId, verantwoordelijke: String(formData.get('verantwoordelijke') ?? '') || null, nieuweKaart: pipelineKeuze?.soort === 'nieuw' })
+    await kaart().catch(async () => { await new Promise((r) => setTimeout(r, 1500)); return kaart() }).catch((e) => console.warn('[contracts] kaart voor contract:', e instanceof Error ? e.message : e))
     return NextResponse.json({ id: contractId })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

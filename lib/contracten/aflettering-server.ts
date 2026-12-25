@@ -5,6 +5,7 @@ import {
   berekenAflettering, berekenContractWinst, itemUitFactuur, itemsUitReeks, verminderingVan,
   type AflItem, type Aflettering, type ContractWinst, type RuweFactuur, type RuweKost, type RuweMaand, type RuweReeks, type RuweRegel, type Wijziging,
 } from './aflettering'
+import { rijenBijIds } from '@/lib/alle-rijen'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
@@ -26,18 +27,11 @@ export type ContractAflettering = {
 const FACTUUR_VELDEN = 'id, contract_id, invoice_date, description, status, amount_excl, amount_incl, contract_bedrag_excl, betaalstatus, betaald_bedrag, extern_factuurnummer, reference, kind, gebundeld_in'
 const brusselsMaand = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7)
 
-const stukken = <T,>(a: T[], n = 150): T[][] => { const uit: T[][] = []; for (let i = 0; i < a.length; i += n) uit.push(a.slice(i, i + n)); return uit }
-async function inLijst<T>(admin: Admin, tabel: string, velden: string, kolom: string, ids: string[]): Promise<T[]> {
-  if (!ids.length) return []
-  // De stukken tegelijk opvragen (na elkaar kostte dat een ronde per 150 id's).
-  const antwoorden = await Promise.all(stukken([...new Set(ids)]).map((s) => admin.from(tabel).select(velden).in(kolom, s)))
-  const uit: T[] = []
-  for (const { data, error } of antwoorden) {
-    if (error) throw new Error(error.message)
-    uit.push(...((data ?? []) as T[]))
-  }
-  return uit
-}
+/** Rijen bij deze ids: de stukken tegelijk, en alles (de databank geeft er hoogstens 1000 per vraag). */
+const inLijst = <T,>(admin: Admin, tabel: string, velden: string, kolom: string, ids: string[]): Promise<T[]> =>
+  rijenBijIds<T>(ids, (blok, van, tot) => admin.from(tabel).select(velden).in(kolom, blok).order('id').range(van, tot))
+/** Enkel een tabel of kolom die er nog niet is mag ontbreken. Niet te lezen is een fout: anders klopt het totaal niet. */
+const bestaatNog = <T,>(terugval: () => T | Promise<T>) => async (e: Error): Promise<T> => { if (/does not exist|could not find/i.test(e.message)) return terugval(); throw e }
 
 /** Aflettering voor de gegeven contracten (of alle contracten als ids leeg is). */
 export async function laadAflettering(admin: Admin, contractIds?: string[]): Promise<Map<string, ContractAflettering>> {
@@ -57,17 +51,17 @@ export async function laadAflettering(admin: Admin, contractIds?: string[]): Pro
   // Facturen van deze contracten + facturen waarvan een regel expliciet bij een van deze contracten hoort.
   const [rechtstreeks, regelsMetContract, reeksen] = await Promise.all([
     inLijst<RuweFactuur & { kind?: string }>(admin, 'invoices', FACTUUR_VELDEN, 'contract_id', ids),
-    inLijst<RuweRegel>(admin, 'invoice_lines', '*', 'contract_id', ids).catch(() => [] as RuweRegel[]),
+    inLijst<RuweRegel>(admin, 'invoice_lines', '*', 'contract_id', ids).catch(bestaatNog(() => [] as RuweRegel[])),
     inLijst<RuweReeks & { contract_id: string }>(admin, 'recurring_invoices', 'id, contract_id, description, start_month, end_month, amount_excl, invoice_day, deleted_at', 'contract_id', ids),
   ])
   const reeksIds = reeksen.map((r) => r.id)
   const [maanden, wijzigingen, regelsVanReeksen, kostenVanReeksen] = await Promise.all([
-    inLijst<RuweMaand>(admin, 'recurring_invoice_months', 'recurring_id, month, status, amount_excl, billing_date, invoice_id, betaald_op, verwijderd_op, cancelled_at, extern_factuurnummer', 'recurring_id', reeksIds).catch(async () =>
-      inLijst<RuweMaand>(admin, 'recurring_invoice_months', 'recurring_id, month, status, amount_excl, billing_date, invoice_id, cancelled_at', 'recurring_id', reeksIds)),
-    inLijst<Wijziging & { contract_id: string }>(admin, 'contract_waarde_wijzigingen', '*', 'contract_id', ids).catch(() => [] as (Wijziging & { contract_id: string })[]),
+    inLijst<RuweMaand>(admin, 'recurring_invoice_months', 'recurring_id, month, status, amount_excl, billing_date, invoice_id, betaald_op, verwijderd_op, cancelled_at, extern_factuurnummer', 'recurring_id', reeksIds).catch(bestaatNog(() =>
+      inLijst<RuweMaand>(admin, 'recurring_invoice_months', 'recurring_id, month, status, amount_excl, billing_date, invoice_id, cancelled_at', 'recurring_id', reeksIds))),
+    inLijst<Wijziging & { contract_id: string }>(admin, 'contract_waarde_wijzigingen', '*', 'contract_id', ids).catch(bestaatNog(() => [] as (Wijziging & { contract_id: string })[])),
     inLijst<RuweRegel>(admin, 'invoice_lines', '*', 'recurring_id', reeksIds),
     // Interne kosten van de reeksmaanden (Kosten en winst).
-    inLijst<RuweKost>(admin, 'invoice_costs', 'invoice_id, recurring_id, maand, line_id, kostprijs_excl, status', 'recurring_id', reeksIds).catch(() => [] as RuweKost[]),
+    inLijst<RuweKost>(admin, 'invoice_costs', 'invoice_id, recurring_id, maand, line_id, kostprijs_excl, status', 'recurring_id', reeksIds).catch(bestaatNog(() => [] as RuweKost[])),
   ])
   const bekend = new Set(rechtstreeks.map((f) => f.id))
   const extraIds = [...regelsMetContract.map((r) => r.invoice_id), ...maanden.map((m) => m.invoice_id)].filter((x): x is string => !!x && !bekend.has(x))
@@ -77,7 +71,7 @@ export async function laadAflettering(admin: Admin, contractIds?: string[]): Pro
   const [regelsVanFacturen, kostenVanFacturen] = await Promise.all([
     inLijst<RuweRegel>(admin, 'invoice_lines', '*', 'invoice_id', factuurIdLijst),
     // Interne kosten van die facturen (Kosten en winst).
-    inLijst<RuweKost>(admin, 'invoice_costs', 'invoice_id, recurring_id, maand, line_id, kostprijs_excl, status', 'invoice_id', factuurIdLijst).catch(() => [] as RuweKost[]),
+    inLijst<RuweKost>(admin, 'invoice_costs', 'invoice_id, recurring_id, maand, line_id, kostprijs_excl, status', 'invoice_id', factuurIdLijst).catch(bestaatNog(() => [] as RuweKost[])),
   ])
   // Zelfde volgorde als vroeger: eerst per factuur, dan per reeks.
   const regels = [...regelsVanFacturen, ...regelsVanReeksen]
