@@ -143,9 +143,11 @@ async function postHandler(req: NextRequest) {
       if (toekomst && reeks) {
         await stopVanaf(admin, reeks.recurring_id, reeks.maand, wieAct)
         // Latere maanden met een eigen, nog niet gefactureerd item: die items gaan mee.
-        const { data: later } = await admin.from('recurring_invoice_months').select('invoice_id, month').eq('recurring_id', reeks.recurring_id).gt('month', reeks.maand).not('invoice_id', 'is', null)
+        const { data: later, error: laterFout } = await admin.from('recurring_invoice_months').select('invoice_id, month').eq('recurring_id', reeks.recurring_id).gt('month', reeks.maand).not('invoice_id', 'is', null)
+        if (laterFout) waarschuwingen.push('Nakijken of er latere facturen van deze reeks zijn, lukte niet. Kijk in Te factureren of er nog een staat.')
         for (const l of (later ?? []) as { invoice_id: string; month: string }[]) {
-          const { data: inv } = await admin.from('invoices').select('status').eq('id', l.invoice_id).maybeSingle()
+          const { data: inv, error: invFout } = await admin.from('invoices').select('status').eq('id', l.invoice_id).maybeSingle()
+          if (invFout) { waarschuwingen.push(`De factuur van ${l.month} blijft staan: ze lezen lukte niet. Probeer opnieuw.`); continue }
           if (!inv || ['verstuurd', 'gefactureerd', 'betaald'].includes(String(inv.status))) continue
           // Een factuur waar andere in samengevoegd zijn, blijft staan tot ze terug apart staan.
           const { count: samen, error: samenFout } = await admin.from('invoices').select('id', { count: 'exact', head: true }).eq('gebundeld_in', l.invoice_id)

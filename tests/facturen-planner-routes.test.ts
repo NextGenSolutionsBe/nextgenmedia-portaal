@@ -8,7 +8,7 @@ import Module from 'module'
 import { nepBank, type NepBank } from './hulp-nepbank'
 
 const ANDER = '11111111-1111-4111-8111-111111111111', EIGEN = '22222222-2222-4222-8222-222222222222', SAMEN = '33333333-3333-4333-8333-333333333333'
-let rechten = new Set<string>(), bank: NepBank, vast = true, gemaild: any[] = []
+let rechten = new Set<string>(), bank: NepBank, vast = true, gemaild: any[] = [], naarCf: string[] = []
 const magRijZien = async (_u: string, _t: string, id: string) => !vast || id !== ANDER
 const wie = { id: 'u', userId: 'u', email: ['jan', 'voorbeeld.test'].join('@') }
 
@@ -28,6 +28,7 @@ M._load = function (req: string, parent: unknown, isMain: boolean) {
   if (req in NEP) return NEP[req]
   if (req === '@/lib/facturen/factuur-mail-server') return { factuurMailVoorbereid: async () => ({ status: 200, body: {} }), verstuurFactuurMail: async (_a: unknown, o: any) => { gemaild.push(o); return { status: 200, body: {} } }, factuurMails: async () => [], peppolBevestiging: async () => ({}) }
   const mod = origineel.call(this, req, parent, isMain) as Record<string, unknown>
+  if (req === '@/lib/facturen/clearfacts-verkoop-server') return { ...mod, naarClearfacts: async (_a: unknown, o: any) => { naarCf.push(o.nummer); return { ok: true, rij: {} } } }
   return req === 'react' && !mod.cache ? { ...mod, cache: (f: unknown) => f } : mod
 }
 
@@ -36,7 +37,7 @@ const vraag = async (p: string, qs: string) => { const { NextRequest } = await i
 const stuur = async (p: string, body: unknown, params?: unknown) => { const { NextRequest } = await import('next/server'); return ((await route(p)).POST(new NextRequest('http://app.test/x', { method: 'POST', body: JSON.stringify(body) }), params) as Promise<Response>) }
 
 beforeEach(() => {
-  rechten = new Set(['bekijken', 'toevoegen', 'aanpassen', 'goedkeuren', 'verwijderen']); vast = true; gemaild = []
+  rechten = new Set(['bekijken', 'toevoegen', 'aanpassen', 'goedkeuren', 'verwijderen']); vast = true; gemaild = []; naarCf = []
   bank = nepBank({
     invoices: [
       { id: ANDER, status: 'te_versturen', amount_excl: 100, vat_pct: 21, invoice_date: '2026-12-31', bedrijf: 'nextgenmedia' },
@@ -105,6 +106,27 @@ test('via Peppol: zijn de bijlagen niet te lezen, dan is er een fout en geen fac
   assert.equal(r.status, 200); assert.equal((await r.json()).bijlagen.mee[0], 'x.pdf')
   bank.fouten.invoice_bijlagen = { message: 'geen verbinding vrij' }
   assert.equal((await vraag('invoices/peppol', `id=inv:${ANDER}`)).status, 500)
+})
+
+test('naar Clearfacts: een factuur die via Peppol ging gaat er niet nog eens heen, ook niet als de app dat even niet kan lezen', async () => {
+  vast = false
+  const verzonden = () => nepBank({
+    invoices: [{ id: EIGEN, client_id: 'k1', status: 'verstuurd', sent_at: '2026-12-25T10:00:00Z', extern_factuurnummer: '2027-0099', amount_excl: 100, vat_pct: 21, amount_incl: 121, invoice_date: '2026-12-31', bedrijf: 'nextgenmedia' }],
+    clients: [{ id: 'k1', company_name: 'Voorbeeld BV', btw_nummer: 'BE0123456749', adres_straat: 'Straat 1', adres_postcode: '3500', adres_gemeente: 'Hasselt', adres_land: 'België' }],
+    factuur_peppol: [{ id: 'p1', item_id: `inv:${EIGEN}`, nummer: '2027-0099', status: 'verstuurd', levering: 'delivered', created_at: '2026-12-25T10:00:00Z' }],
+  })
+  const klik = () => stuur('invoices/clearfacts', { id: `inv:${EIGEN}`, merk: 'nextgenmedia' })
+  const gelezen = () => bank.vragen.filter((t) => t === 'factuur_peppol').length
+  bank = verzonden()
+  const r = await klik()
+  assert.equal(r.status, 409); assert.match((await r.json()).error, /ging via Peppol/)
+  // Elke lezing van de verzendingen één keer laten mislukken.
+  for (let n = gelezen(); n > 0; n--) {
+    bank = verzonden()
+    Object.defineProperty(bank.fouten, 'factuur_peppol', { get: () => (gelezen() === n ? { message: 'geen verbinding vrij' } : null) })
+    assert.ok((await klik()).status >= 400, `lezing ${n}`)
+  }
+  assert.deepEqual(naarCf, [])
 })
 
 test('factuurvoorstellen: de maand van een samengevoegde factuur telt als bestaand, een geannuleerde niet', async () => {
