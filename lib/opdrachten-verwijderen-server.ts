@@ -3,6 +3,7 @@ import { verwijderPlan, VERHUIST_MEE, VERWIJZINGEN, type ContractKort, type Kaar
 import { GEEN_TABEL, agendaTakenVan, linkAgendaTaken, verhuisAfgehandeld } from './opdrachten-verhuizen-server'
 import { voegNotitieToe, type Auteur } from './opdrachten-notities'
 import { stopBijLeesfout } from './leesfout'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = any
@@ -17,7 +18,8 @@ export type VerwijderUit = { ok: true; naar: { id: string; titel: string } | nul
  * voorstel (dat staat in de bevestiging); al de rest blijft.
  */
 export async function verwijderKaart(admin: Admin, id: string, auteur: Auteur | null): Promise<VerwijderUit> {
-  const { data: k } = await admin.from('opdrachten').select(SEL).eq('id', id).maybeSingle()
+  const { data: k, error: kFout } = await admin.from('opdrachten').select(SEL).eq('id', id).maybeSingle()
+  nietTeLezen(kFout)
   const kaart = k as KaartKort | null
   if (!kaart) return { ok: false, reden: 'Deze kaart bestaat niet meer.', status: 404 }
 

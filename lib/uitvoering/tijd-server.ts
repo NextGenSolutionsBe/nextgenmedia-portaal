@@ -388,7 +388,8 @@ export async function facturenVan(admin: Admin, k: TijdKaart, p?: Pipeline | nul
 export async function koppelFactuur(admin: Admin, kaartId: string, invoiceId: unknown, aan: boolean, door: string | null): Promise<void> {
   if (typeof invoiceId !== 'string' || !UUID.test(invoiceId)) throw new UitvoeringFout('Onbekende factuur.', 404)
   const k = await kaartVan(admin, kaartId)
-  const { data: f } = await admin.from('invoices').select('id, voorstel_sleutel, description').eq('id', invoiceId).maybeSingle()
+  const { data: f, error: fFout } = await admin.from('invoices').select('id, voorstel_sleutel, description').eq('id', invoiceId).maybeSingle()
+  nietTeLezen(fFout)
   const fr = f as { id: string; voorstel_sleutel: string | null; description: string | null } | null
   if (!fr) throw new UitvoeringFout('Die factuur bestaat niet.', 404)
   if (!aan && fr.voorstel_sleutel?.startsWith(`uren:${k.id}:`)) throw new UitvoeringFout('Dit is het maanditem met de uren van dit project; dat blijft erbij.', 409)
@@ -911,7 +912,8 @@ export async function koppelContract(admin: Admin, kaartId: string, contractId: 
     return
   }
   if (typeof contractId !== 'string' || !UUID.test(contractId)) throw new UitvoeringFout('Onbekend contract.', 404)
-  const { data } = await admin.from('contracts').select('id, title, client_id').eq('id', contractId).maybeSingle()
+  const { data, error: leesFout } = await admin.from('contracts').select('id, title, client_id').eq('id', contractId).maybeSingle()
+  nietTeLezen(leesFout)
   const c = data as { id: string; title: string | null; client_id: string | null } | null
   if (!c) throw new UitvoeringFout('Dat contract bestaat niet.', 404)
   // Vóór het koppelen lezen: lukt het niet, dan is er nog niets half gekoppeld.

@@ -1,7 +1,7 @@
 import 'server-only'
 import { controleerBlokken } from './planning'
 import { dagBrussel, minutenVanUur } from './tijd'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import type { Admin } from './server'
 
 /**
@@ -57,7 +57,8 @@ export async function voegBeschikbaarheidToe(admin: Admin, p: { personeelId: str
 export async function wijzigBeschikbaarheid(admin: Admin, p: { id: string; personeelId?: string; start?: unknown; eind?: unknown }): Promise<Uitkomst> {
   let q = admin.from('personeel_beschikbaarheid').select('id, personeel_id, datum, start_tijd, eind_tijd, status').eq('id', p.id)
   if (p.personeelId) q = q.eq('personeel_id', p.personeelId)
-  const { data: a } = await q.maybeSingle()
+  const { data: a, error: aFout } = await q.maybeSingle()
+  nietTeLezen(aFout)
   const rij = a as { id: string; personeel_id: string; datum: string; start_tijd: string; eind_tijd: string; status: string } | null
   if (!rij || !ACTIEF.includes(rij.status)) return fout('Niet gevonden', 404)
   const start = String(p.start ?? rij.start_tijd).slice(0, 5), eind = String(p.eind ?? rij.eind_tijd).slice(0, 5)
@@ -78,7 +79,8 @@ export async function wijzigBeschikbaarheid(admin: Admin, p: { id: string; perso
 export async function verwijderBeschikbaarheid(admin: Admin, p: { id: string; personeelId?: string; forceer?: boolean }): Promise<Uitkomst> {
   let q = admin.from('personeel_beschikbaarheid').select('id, personeel_id, datum, start_tijd, eind_tijd, status').eq('id', p.id)
   if (p.personeelId) q = q.eq('personeel_id', p.personeelId)
-  const { data: a } = await q.maybeSingle()
+  const { data: a, error: aFout } = await q.maybeSingle()
+  nietTeLezen(aFout)
   const rij = a as { id: string; personeel_id: string; datum: string; start_tijd: string; eind_tijd: string; status: string } | null
   if (!rij || !ACTIEF.includes(rij.status)) return fout('Niet gevonden', 404)
   const oud = { s: minutenVanUur(rij.start_tijd), e: minutenVanUur(rij.eind_tijd) }

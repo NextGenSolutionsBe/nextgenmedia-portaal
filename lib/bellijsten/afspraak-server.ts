@@ -16,7 +16,7 @@ import {
   type AanvraagInvoer, type Interval,
 } from './mail'
 import type { BelBedrijf } from './model'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Afspraak aanvragen (16 dec 2026). De prospect opent de persoonlijke link uit de mail
@@ -292,7 +292,8 @@ export async function openAanvragen(admin: Admin, vast: string | null): Promise<
 
 /** Afwijzen: geen mail naar de prospect (bel of mail zelf voor een ander moment). Een regel op de lead. */
 export async function wijsAf(admin: Admin, id: string, door: { naam: string; userId: string }, vast: string | null): Promise<void> {
-  const { data } = await admin.from('bel_afspraak_aanvragen').select('id, lead_id, bedrijf, status, starts_at').eq('id', id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('bel_afspraak_aanvragen').select('id, lead_id, bedrijf, status, starts_at').eq('id', id).maybeSingle()
+  nietTeLezen(leesFout)
   const a = data as { id: string; lead_id: string; bedrijf: string; status: string; starts_at: string } | null
   if (!a || (vast && a.bedrijf !== vast)) throw new AfspraakFout('Deze aanvraag bestaat niet (meer).', 404)
   if (a.status !== 'aangevraagd') throw new AfspraakFout('Over deze aanvraag is al beslist.', 409)

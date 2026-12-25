@@ -58,7 +58,8 @@ export async function mailTakenLijst(admin: Admin): Promise<MailTaak[]> {
  * van de taak uit de mail is de sleutel: twee keer klikken maakt één taak.
  */
 export async function planMailTaak(admin: Admin, id: string, b: { omschrijving?: unknown; deadline?: unknown; assignee_id?: unknown; merk?: unknown }, door: { userId: string | null; email: string | null; naam: string | null }): Promise<void> {
-  const { data } = await admin.from('mail_taken').select('*').eq('id', id).maybeSingle()
+  const { data, error: dataLeesfout } = await admin.from('mail_taken').select('*').eq('id', id).maybeSingle()
+  nietTeLezen(dataLeesfout)
   const t = data as { id: string; wat: string; deadline: string | null; citaat: string | null; status: string; client_id: string | null; opdracht_id: string | null; mail_id: string | null } | null
   if (!t) throw new LeadTaakFout('Taak niet gevonden.', 404)
   if (t.status === 'ingepland') return

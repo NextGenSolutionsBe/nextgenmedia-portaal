@@ -192,7 +192,8 @@ async function patchMetAkkoord(req: NextRequest) {
       const clientId = typeof body.client_id === 'string' && UUID.test(body.client_id) ? body.client_id : null
       const opdrachtId = clientId && typeof body.opdracht_id === 'string' && UUID.test(body.opdracht_id) ? body.opdracht_id : null
       if (opdrachtId) {
-        const { data: o } = await admin.from('opdrachten').select('client_id').eq('id', opdrachtId).maybeSingle()
+        const { data: o, error: oFout } = await admin.from('opdrachten').select('client_id').eq('id', opdrachtId).maybeSingle()
+        nietTeLezen(oFout)
         if (!o || o.client_id !== clientId) return NextResponse.json({ error: 'Dat project hoort niet bij die klant.' }, { status: 400 })
       }
       // Wie aan één bedrijf vastzit, kiest enkel klanten en projecten van dat bedrijf. Wat er al stond, mag blijven staan.

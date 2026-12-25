@@ -7,6 +7,7 @@ import { kijkerVan, laadZicht, itemZichtbaar, ITEM_VELDEN, type Kijker, type Ruw
 import { controleerReeks, leesReeksItemId, keren } from '@/lib/agenda/reeksen'
 import { controleerBeschikbaarheid } from '@/lib/agenda/team'
 import { eigenReeks, naarReeks, reeksZichtbaar, keerAlsItem, laadBeschikbaarheid, nieuweIcalLink, trekIcalIn, icalLinksVan } from '@/lib/agenda/team-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -40,7 +41,8 @@ export async function GET(req: NextRequest) {
   try {
     if (q.get('reeks')) return NextResponse.json({ reeks: await eigenReeks(admin, k, q.get('reeks')).catch(async () => {
       // Lezen mag ook wie de reeks enkel ziet (niet op de reeks staat).
-      const { data } = await admin.from('ag_reeksen').select('*').eq('id', q.get('reeks')).is('verwijderd_op', null).maybeSingle()
+      const { data, error: leesFout } = await admin.from('ag_reeksen').select('*').eq('id', q.get('reeks')).is('verwijderd_op', null).maybeSingle()
+      nietTeLezen(leesFout)
       const r = data ? naarReeks(data as Record<string, unknown>) : null
       if (!r || !reeksZichtbaar(r, await laadZicht(admin, k))) throw new Error('Deze reeks bestaat niet meer.')
       return r

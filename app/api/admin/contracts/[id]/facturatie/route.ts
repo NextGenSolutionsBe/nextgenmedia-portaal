@@ -255,7 +255,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         // Regels van een factuur van dezelfde klant (om ze over contracten te verdelen) — wijzigt niets.
         const invoiceId = String(b.invoice_id ?? '')
         if (!UUID.test(invoiceId)) return NextResponse.json({ error: 'invoice_id vereist' }, { status: 400 })
-        const { data: inv } = await admin.from('invoices').select('id, client_id, contract_id').eq('id', invoiceId).maybeSingle()
+        const { data: inv, error: invLeesfout } = await admin.from('invoices').select('id, client_id, contract_id').eq('id', invoiceId).maybeSingle()
+        nietTeLezen(invLeesfout)
         // Hangt ze al aan dit contract, dan hoort ze hier, ook als de klant van het contract intussen leeggemaakt werd.
         if (!inv || (inv.contract_id !== id && ((inv.client_id && inv.client_id !== c.client_id) || !(await magRijZien(actor.userId, 'invoices', invoiceId))))) return NextResponse.json({ error: 'Factuur niet gevonden bij deze klant.' }, { status: 404 })
         const { data: l } = await admin.from('invoice_lines').select('*').eq('invoice_id', invoiceId).order('volgnr')
@@ -307,7 +308,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         const { data: l, error: lFout } = await admin.from('invoice_lines').select('id, invoice_id, contract_id, is_extra, classificatie').eq('id', lineId).maybeSingle()
         nietTeLezen(lFout)
         if (!l?.invoice_id) return NextResponse.json({ error: 'Regel niet gevonden.' }, { status: 404 })
-        const { data: inv } = await admin.from('invoices').select('id, client_id, contract_id').eq('id', l.invoice_id).maybeSingle()
+        const { data: inv, error: invFout } = await admin.from('invoices').select('id, client_id, contract_id').eq('id', l.invoice_id).maybeSingle()
+        nietTeLezen(invFout)
         const hoortHier = (l.contract_id ?? inv?.contract_id) === id
         if (!inv || (!hoortHier && b.contract_id !== id)) return NextResponse.json({ error: 'Deze regel hoort niet bij dit contract.' }, { status: 400 })
         // Een regel hierheen halen kan enkel van een factuur die je mag zien.

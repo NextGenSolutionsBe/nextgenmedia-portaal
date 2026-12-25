@@ -340,7 +340,8 @@ export async function wijzigStory(admin: Admin, projectIdIn: unknown, idIn: unkn
   if ('workflow_id' in b) {
     if (b.workflow_id === null || b.workflow_id === '') patch.workflow_id = null
     else {
-      const { data: w } = await admin.from('ngs_workflows').select('id').eq('id', moetId(b.workflow_id, 'Workflow')).eq('project_id', p.id).is('verwijderd_op', null).maybeSingle()
+      const { data: w, error: wFout } = await admin.from('ngs_workflows').select('id').eq('id', moetId(b.workflow_id, 'Workflow')).eq('project_id', p.id).is('verwijderd_op', null).maybeSingle()
+      nietTeLezen(wFout)
       if (!w) throw new LeveringFout('Die workflow hoort niet bij dit project.')
       patch.workflow_id = (w as { id: string }).id
     }

@@ -3,6 +3,7 @@ import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit } from '@/lib/audit'
 import { ARCHIEF_BUCKET, ARCHIEF_SLEUTEL } from '@/lib/sales/pipeline-archief'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,7 +18,8 @@ export async function GET(req: Request) {
     const ik = await requireAdmin()
     if (!ik) return NextResponse.json({ error: 'Enkel voor admins' }, { status: 403 })
     const admin = createAdminSupabaseClient()
-    const { data } = await admin.from('app_settings').select('value').eq('key', ARCHIEF_SLEUTEL).maybeSingle()
+    const { data, error: leesFout } = await admin.from('app_settings').select('value').eq('key', ARCHIEF_SLEUTEL).maybeSingle()
+    nietTeLezen(leesFout)
     const info = (data?.value ?? null) as { pad?: string; op?: string; leads?: number } | null
     if (new URL(req.url).searchParams.get('info') === '1') return NextResponse.json({ archief: info ? { op: info.op ?? null, leads: info.leads ?? null } : null })
     if (!info?.pad) return NextResponse.json({ error: 'Er is nog geen archief van de pipeline.' }, { status: 404 })

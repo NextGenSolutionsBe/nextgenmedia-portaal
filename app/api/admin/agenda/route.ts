@@ -324,7 +324,8 @@ async function eenDoc(admin: Admin, k: Kijker, id: string) {
 async function docBeeldOpenen(admin: Admin, k: Kijker, pad: string) {
   const m = pad.match(BEELD_PAD)
   if (!m) return fout('Onbekende afbeelding', 404)
-  const { data: d } = await admin.from('ag_docs').select('id, space_id, map_id, lijst_id, item_id, prive, eigenaar_id, kijkers, clickup_parent_id').eq('id', m[1]).maybeSingle()
+  const { data: d, error: dFout } = await admin.from('ag_docs').select('id, space_id, map_id, lijst_id, item_id, prive, eigenaar_id, kijkers, clickup_parent_id').eq('id', m[1]).maybeSingle()
+  nietTeLezen(dFout)
   const z = await laadZicht(admin, k)
   if (!d || !(await zichtbareDocs(admin, [d], z)).length) return fout('Geen toegang', 403)
   const { data, error } = await admin.storage.from(BIJLAGE_BUCKET).createSignedUrl(`docs/${pad}`, 3600)
@@ -1105,7 +1106,8 @@ async function zichtbaarBestand(admin: Admin, z: Zicht, id: unknown, metVerwijde
   if (!isUuid(id)) throw new Error('Onbekend bestand')
   let q = admin.from('ag_bestanden').select('id, naam, pad, url, space_id, map_id, lijst_id, verwijderd_op').eq('id', id)
   if (!metVerwijderd) q = q.is('verwijderd_op', null)
-  const { data } = await q.maybeSingle()
+  const { data, error: leesFout } = await q.maybeSingle()
+  nietTeLezen(leesFout)
   const f = data as ({ id: string; naam: string; pad: string | null; url: string | null; verwijderd_op: string | null } & Plek) | null
   if (!f || !bestandZichtbaar(f, z)) throw new Error('Dit bestand bestaat niet meer.')
   return f

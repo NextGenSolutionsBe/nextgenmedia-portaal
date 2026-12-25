@@ -264,7 +264,8 @@ export async function mijnVerlof(admin: Admin, lid: { id: string }): Promise<{ l
 /** Zelf intrekken: een aanvraag die nog wacht, of goedgekeurd verlof dat nog niet begon. */
 export async function trekVerlofIn(admin: Admin, lid: { id: string }, id: unknown): Promise<void> {
   if (typeof id !== 'string' || !UUID.test(id)) throw new MedewerkerFout('Onbekende aanvraag.')
-  const { data } = await admin.from('personeel_afwezigheid').select('id, status, van, soort').eq('id', id).eq('personeel_id', lid.id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('personeel_afwezigheid').select('id, status, van, soort').eq('id', id).eq('personeel_id', lid.id).maybeSingle()
+  nietTeLezen(leesFout)
   const r = data as { status: string; van: string; soort: string } | null
   if (!r || r.soort !== 'verlof') throw new MedewerkerFout('Deze aanvraag bestaat niet (meer).', 404)
   if (!(r.status === 'aangevraagd' || (r.status === 'goedgekeurd' && r.van > vandaag()))) throw new MedewerkerFout('Dit verlof is al begonnen of beslist.')
@@ -277,7 +278,8 @@ export async function trekVerlofIn(admin: Admin, lid: { id: string }, id: unknow
 
 export async function beslisVerlof(admin: Admin, ik: Ik, b: Record<string, unknown>): Promise<{ status: string }> {
   if (typeof b.id !== 'string' || !UUID.test(b.id)) throw new MedewerkerFout('Onbekende aanvraag.')
-  const { data } = await admin.from('personeel_afwezigheid').select('*').eq('id', b.id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('personeel_afwezigheid').select('*').eq('id', b.id).maybeSingle()
+  nietTeLezen(leesFout)
   const r = data as AfwezigRij | null
   if (!r || r.soort !== 'verlof') throw new MedewerkerFout('Deze aanvraag bestaat niet (meer).', 404)
   const goed = b.goedkeuren === true
@@ -320,7 +322,8 @@ export async function zetZiekte(admin: Admin, ik: Ik, b: Record<string, unknown>
 export async function wijzigZiekte(admin: Admin, ik: Ik, b: Record<string, unknown>): Promise<void> {
   if (!ik.isAdmin) throw new MedewerkerFout('Enkel een zaakvoerder past een ziekte aan.', 403)
   if (typeof b.id !== 'string' || !UUID.test(b.id)) throw new MedewerkerFout('Onbekende ziekte.')
-  const { data } = await admin.from('personeel_afwezigheid').select('id, van, soort').eq('id', b.id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('personeel_afwezigheid').select('id, van, soort').eq('id', b.id).maybeSingle()
+  nietTeLezen(leesFout)
   const r = data as { van: string; soort: string } | null
   if (!r || r.soort !== 'ziekte') throw new MedewerkerFout('Deze ziekte bestaat niet (meer).', 404)
   const tot = String(b.tot ?? '')
@@ -604,7 +607,8 @@ export async function maakGebrokenOngedaan(admin: Admin, ik: Ik, id: unknown): P
 export async function zetStap(admin: Admin, ik: Ik, id: unknown): Promise<{ tekst: string; taak?: string | null }> {
   if (!ik.isAdmin) throw new MedewerkerFout('Enkel een zaakvoerder.', 403)
   if (typeof id !== 'string' || !UUID.test(id)) throw new MedewerkerFout('Onbekende registratie.')
-  const { data } = await admin.from('gebroken_afspraken').select('*').eq('id', id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('gebroken_afspraken').select('*').eq('id', id).maybeSingle()
+  nietTeLezen(leesFout)
   const g = data as GebrokenRij | null
   if (!g || g.status !== 'geregistreerd' || !g.stap) throw new MedewerkerFout('Hier hoort geen stap bij.', 404)
   if (g.stap_gedaan_op) return { tekst: 'Al gedaan.' }
@@ -693,7 +697,8 @@ export async function verschuifDeadline(admin: Admin, ik: Ik, b: Record<string, 
     if (!itemId) throw new MedewerkerFout('Deze taak staat (nog) niet in de agenda.')
   }
   if (!itemId) throw new MedewerkerFout('Onbekende taak.')
-  const { data: item } = await admin.from('ag_items').select('id, titel, deadline_op, eind_op, start_op, status, eigenaar_id, verwijderd_op').eq('id', itemId).maybeSingle()
+  const { data: item, error: itemFout } = await admin.from('ag_items').select('id, titel, deadline_op, eind_op, start_op, status, eigenaar_id, verwijderd_op').eq('id', itemId).maybeSingle()
+  nietTeLezen(itemFout)
   const it = item as { id: string; titel: string; deadline_op: string | null; eind_op: string | null; start_op: string | null; status: string; eigenaar_id: string | null; verwijderd_op: string | null } | null
   if (!it || it.verwijderd_op) throw new MedewerkerFout('Deze taak bestaat niet meer.', 404)
   if (it.status === 'klaar') throw new MedewerkerFout('Deze taak is al af.')

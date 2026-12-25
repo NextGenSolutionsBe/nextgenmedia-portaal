@@ -36,7 +36,8 @@ export async function PATCH(req: NextRequest) {
     if (!blog) return NextResponse.json({ error: 'Blog niet gevonden' }, { status: 404 })
 
     // Eigendomscheck: blog → blogaccount → klant van de sessie.
-    const { data: account } = await admin.from('blog_accounts').select(FRAMER_COLS).eq('id', blog.account_id).maybeSingle()
+    const { data: account, error: accountFout } = await admin.from('blog_accounts').select(FRAMER_COLS).eq('id', blog.account_id).maybeSingle()
+    nietTeLezen(accountFout)
     const ownClient = account?.client_id === session.clientId
     const ownBlog = blog.client_id === session.clientId
     if (!ownClient && !ownBlog) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })

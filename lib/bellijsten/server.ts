@@ -650,7 +650,8 @@ export async function naAfspraak(admin: Admin, leadId: string, meetingId: string
   const bedrijf: BelBedrijf | null = gekozen ?? (isBelBedrijf(lead.bedrijf) ? lead.bedrijf : null) ?? (isBelBedrijf(lead.lijst?.bedrijf) ? lead.lijst!.bedrijf : null)
   // De lead staat pas op deze meeting na de laatste stap hieronder: dan is alles al gebeurd.
   if (lead.meeting_id === meetingId) { await bevestigAanvragen(admin, lead.id, meetingId, ik); return { opdrachtId: lead.opdracht_id, nieuweKaart: false, al: true } }
-  const { data: m } = await admin.from('klant_meetings').select('id, titel, starts_at, project_id, client_id, bedrijf, created_by, created_by_email, organisator_email, deelnemers, klant_ontvangers').eq('id', meetingId).maybeSingle()
+  const { data: m, error: mFout } = await admin.from('klant_meetings').select('id, titel, starts_at, project_id, client_id, bedrijf, created_by, created_by_email, organisator_email, deelnemers, klant_ontvangers').eq('id', meetingId).maybeSingle()
+  nietTeLezen(mFout)
   const meeting = m as { id: string; titel: string; starts_at: string; project_id: string | null; client_id: string | null } & Parameters<typeof magMeetingZien>[1] | null
   if (!meeting) throw new BelFout('De meeting werd niet gevonden.', 404)
   // Wie aan één bedrijf vastzit: geen meeting of kaart van het andere bedrijf.

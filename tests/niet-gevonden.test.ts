@@ -19,7 +19,11 @@ test('elke route en serverfunctie die op één rij "niet gevonden" zegt, keek ee
     const regels = readFileSync(f, 'utf8').split('\n')
     regels.forEach((r, i) => {
       const m = /const \{ data(?:: (\w+))? \} = await .*\.(?:maybeSingle|single)\(\)/.exec(r)
-      if (m && new RegExp(`if \\(.*!${m[1] ?? 'data'}\\b`).test(regels[i + 1] ?? '') && /niet gevonden|bestaat niet|status: 404|, 404\)/.test(regels.slice(i + 1, i + 3).join('\n'))) fout.push(`${f}:${i + 1}`)
+      if (!m || f.endsWith('events-server.ts')) return // events staan uit; de planner probeert ze zelf opnieuw
+      // De rij zelf, of de naam waar ze op de volgende regel in gaat (const k = data as …).
+      const naam = m[1] ?? 'data', verder = new RegExp(`^\\s*const (\\w+) = \\(?${naam}\\b`).exec(regels[i + 1] ?? '')?.[1]
+      const kijkt = (n: string, r: string) => new RegExp(`if \\(.*!${n}\\b`).test(r) && /niet gevonden|Niet gevonden|bestaat niet|status: 404|, 404\)/.test(r)
+      if (kijkt(naam, regels.slice(i + 1, i + 3).join(' ')) || (verder && regels.slice(i + 2, i + 4).some((x) => kijkt(verder, x)))) fout.push(`${f}:${i + 1}`)
     })
   }
   assert.deepEqual(fout, [])

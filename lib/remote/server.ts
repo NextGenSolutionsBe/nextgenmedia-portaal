@@ -491,7 +491,8 @@ const WEIGERING: Partial<Record<LaptopStatus, { code: SessieFout; tekst: string 
 }
 
 export async function startSessie(admin: Db, ik: Ik, apparaatId: string, ip: string | null): Promise<SessieStart> {
-  const { data } = await admin.from('remote_apparaten').select(APPARAAT_VELDEN).eq('id', apparaatId).is('ingetrokken_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('remote_apparaten').select(APPARAAT_VELDEN).eq('id', apparaatId).is('ingetrokken_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   const a = data as ApparaatRij | null
   if (!a) throw new RemoteFout('Laptop niet gevonden', 404, 'geen_toegang')
   const eigen = a.eigenaar_id === ik.id
@@ -544,7 +545,8 @@ const STOP_REDENEN = new Set<EindeReden>(['gestopt_gsm', 'achtergrond', 'verbind
 
 /** Stoppen door wie de sessie startte, of door de eigenaar van de laptop. */
 export async function stopSessie(admin: Db, ik: Ik, sessieId: string, reden: unknown, ip: string | null) {
-  const { data } = await admin.from('remote_sessies').select('*').eq('id', sessieId).maybeSingle()
+  const { data, error: leesFout } = await admin.from('remote_sessies').select('*').eq('id', sessieId).maybeSingle()
+  nietTeLezen(leesFout)
   const s = data as (SessieRij & { sleutel?: string | null }) | null
   if (!s) throw new RemoteFout('Sessie niet gevonden', 404)
   let eigenaar = false
@@ -573,7 +575,8 @@ export async function stopSessie(admin: Db, ik: Ik, sessieId: string, reden: unk
 /** Verse TURN-gegevens voor een lopende sessie, voor de gsm of de laptop van die sessie. */
 export async function turnVoorSessie(admin: Db, sessieId: string, wie: { gebruiker?: string; apparaat?: string }) {
   if (!/^[0-9a-f-]{36}$/i.test(sessieId)) throw new RemoteFout('Onbekende sessie', 400)
-  const { data } = await admin.from('remote_sessies').select('id, apparaat_id, gebruiker_id, status').eq('id', sessieId).maybeSingle()
+  const { data, error: leesFout } = await admin.from('remote_sessies').select('id, apparaat_id, gebruiker_id, status').eq('id', sessieId).maybeSingle()
+  nietTeLezen(leesFout)
   const s = data as { apparaat_id: string; gebruiker_id: string; status: string } | null
   if (!s || !['aangevraagd', 'verbonden'].includes(s.status)) throw new RemoteFout('Deze sessie loopt niet meer', 404, 'sessie_weg')
   if (wie.gebruiker && s.gebruiker_id !== wie.gebruiker) throw new RemoteFout('Geen toegang', 403)
@@ -586,7 +589,8 @@ export async function turnVoorSessie(admin: Db, sessieId: string, wie: { gebruik
 
 async function eigenApparaat(admin: Db, ik: Ik, id: string): Promise<ApparaatRij> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new RemoteFout('Onbekende laptop', 400)
-  const { data } = await admin.from('remote_apparaten').select(APPARAAT_VELDEN).eq('id', id).is('ingetrokken_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('remote_apparaten').select(APPARAAT_VELDEN).eq('id', id).is('ingetrokken_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   const a = data as ApparaatRij | null
   if (!a) throw new RemoteFout('Laptop niet gevonden', 404)
   if (a.eigenaar_id !== ik.id) throw new RemoteFout('Enkel de eigenaar kan dit.', 403)

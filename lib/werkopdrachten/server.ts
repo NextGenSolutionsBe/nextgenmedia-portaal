@@ -579,7 +579,8 @@ export async function fase(admin: Admin, woId: string, b: Record<string, unknown
     return
   }
   const id = String(b.fase_id ?? '')
-  const { data } = await admin.from('werkopdracht_fases').select('id, naam, klaar_op').eq('id', id).eq('werkopdracht_id', woId).maybeSingle()
+  const { data, error: leesFout } = await admin.from('werkopdracht_fases').select('id, naam, klaar_op').eq('id', id).eq('werkopdracht_id', woId).maybeSingle()
+  nietTeLezen(leesFout)
   const f = data as { id: string; naam: string; klaar_op: string | null } | null
   if (!f) throw new Error('Fase niet gevonden.')
   if (actie === 'klaar') {
@@ -624,7 +625,8 @@ export async function taak(admin: Admin, woId: string, b: Record<string, unknown
     return { id: (data as { id: string }).id }
   }
   const id = String(b.taak_id ?? '')
-  const { data } = await admin.from('werkopdracht_taken').select('id, titel, beschrijving, status, personeel_id, deadline, geschatte_min, fase_id').eq('id', id).eq('werkopdracht_id', woId).is('verwijderd_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('werkopdracht_taken').select('id, titel, beschrijving, status, personeel_id, deadline, geschatte_min, fase_id').eq('id', id).eq('werkopdracht_id', woId).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   const t = data as { id: string; titel: string; beschrijving: string | null; status: TaakStatus; personeel_id: string | null; deadline: string | null; geschatte_min: number | null; fase_id: string | null } | null
   if (!t) throw new Error('Taak niet gevonden.')
   if (actie === 'verplaats') {
@@ -675,7 +677,8 @@ export async function uren(admin: Admin, woId: string, b: Record<string, unknown
   if (actie === 'verwijder') {
     // Na de goedkeuring liggen de uren vast; het team kan nog altijd een foute regel weghalen.
     if (door.soort === 'medewerker' && (await zichtbaarVoor(admin, woId, door.personeelId)).wo.status === 'afgerond') throw new Error('Deze opdracht is afgesloten.')
-    const { data } = await admin.from('werkopdracht_uren').select('id, personeel_id, created_at').eq('id', String(b.uur_id ?? '')).eq('werkopdracht_id', woId).is('verwijderd_op', null).maybeSingle()
+    const { data, error: leesFout } = await admin.from('werkopdracht_uren').select('id, personeel_id, created_at').eq('id', String(b.uur_id ?? '')).eq('werkopdracht_id', woId).is('verwijderd_op', null).maybeSingle()
+    nietTeLezen(leesFout)
     const u = data as { id: string; personeel_id: string; created_at: string } | null
     if (!u) throw new Error('Niet gevonden.')
     if (door.soort === 'medewerker' && (u.personeel_id !== door.personeelId || Date.now() - Date.parse(u.created_at) > 7 * 86_400_000)) throw new Error('Enkel je eigen uren van de voorbije week haal je weg.')
@@ -737,7 +740,8 @@ export async function bestandBewaar(admin: Admin, woId: string, b: Record<string
 /** Een update van deze werkopdracht waar deze persoon iets aan mag hangen (de medewerker enkel aan de zijne). */
 async function eigenUpdate(admin: Admin, woId: string, updateId: unknown, door: Door): Promise<string | null> {
   if (typeof updateId !== 'string' || !/^[0-9a-f-]{36}$/i.test(updateId)) return null
-  const { data } = await admin.from('werkopdracht_updates').select('id, personeel_id, van').eq('id', updateId).eq('werkopdracht_id', woId).is('verwijderd_op', null).maybeSingle()
+  const { data, error: dataLeesfout } = await admin.from('werkopdracht_updates').select('id, personeel_id, van').eq('id', updateId).eq('werkopdracht_id', woId).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(dataLeesfout)
   const u = data as { id: string; personeel_id: string | null; van: string } | null
   if (!u) throw new Error('Die update bestaat niet meer.')
   if (door.soort === 'medewerker' ? u.personeel_id !== door.personeelId : u.van !== 'team') throw new Error('Je voegt enkel bestanden toe aan je eigen update.')
@@ -746,7 +750,8 @@ async function eigenUpdate(admin: Admin, woId: string, updateId: unknown, door: 
 
 export async function bestandUrl(admin: Admin, woId: string, bestandId: string, door: Door, download: boolean): Promise<string> {
   if (door.soort === 'medewerker') await zichtbaarVoor(admin, woId, door.personeelId)
-  const { data } = await admin.from('werkopdracht_bestanden').select('pad, naam, intern').eq('id', bestandId).eq('werkopdracht_id', woId).is('verwijderd_op', null).maybeSingle()
+  const { data, error: dataLeesfout } = await admin.from('werkopdracht_bestanden').select('pad, naam, intern').eq('id', bestandId).eq('werkopdracht_id', woId).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(dataLeesfout)
   const f = data as { pad: string; naam: string; intern: boolean } | null
   if (!f || (door.soort === 'medewerker' && f.intern)) throw new Error('Niet gevonden.')
   const { data: link } = await admin.storage.from(BUCKET).createSignedUrl(f.pad, 300, download ? { download: f.naam } : undefined)
@@ -756,7 +761,8 @@ export async function bestandUrl(admin: Admin, woId: string, bestandId: string, 
 
 export async function bestandWeg(admin: Admin, woId: string, bestandId: string, door: Door) {
   if (door.soort === 'medewerker') await eisMagBestanden(admin, woId, door.personeelId)
-  const { data } = await admin.from('werkopdracht_bestanden').select('id, naam, van, personeel_id').eq('id', bestandId).eq('werkopdracht_id', woId).is('verwijderd_op', null).maybeSingle()
+  const { data, error: dataLeesfout } = await admin.from('werkopdracht_bestanden').select('id, naam, van, personeel_id').eq('id', bestandId).eq('werkopdracht_id', woId).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(dataLeesfout)
   const f = data as { id: string; naam: string; van: string; personeel_id: string | null } | null
   if (!f) throw new Error('Niet gevonden.')
   if (door.soort === 'medewerker' && f.personeel_id !== door.personeelId) throw new Error('Enkel je eigen bestanden haal je weg.')
