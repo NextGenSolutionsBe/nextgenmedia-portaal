@@ -7,6 +7,7 @@ import {
   PORTAL_MODULES, MODULE_ACTIONS, MODULE_LABELS, MODULE_IMPLEMENTED, ACTION_LABELS, PRESETS,
   presetPermissions, permissionSummary, metStandaard, STANDAARD_AAN, type Permissions, type PresetKey, type PortalModule,
 } from '@/lib/portal-permissions'
+import { stuurToegangsmail } from './toegangsmail'
 
 type CU = {
   id: string; name: string | null; email: string | null; phone: string | null
@@ -119,6 +120,10 @@ function UserDialog({
   const [sendMail, setSendMail] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Waarom de toegangsmail niet vertrok. Het account bestaat dan al: enkel de mail kan nog opnieuw.
+  const [mailFout, setMailFout] = useState<string | null>(null)
+  const [mailSleutel] = useState(() => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`))
+  const anderAdres = isEdit && !!email.trim() && email.trim().toLowerCase() !== (user?.email ?? '').toLowerCase()
 
   const applyPreset = (key: PresetKey) => {
     const p = PRESETS.find((x) => x.key === key)
@@ -132,6 +137,17 @@ function UserDialog({
     if (mod[a]) { if (STANDAARD_AAN.includes(m)) mod[a] = false; else delete mod[a] } else mod[a] = true
     return { ...p, [m]: mod }
   })
+
+  const stuurMail = async (): Promise<boolean> => {
+    const fout = await stuurToegangsmail({ naam: name, email, wachtwoord: password, clientId, klant: clientName, loginLink: `${window.location.origin}/login`, sleutel: mailSleutel })
+    if (fout) setMailFout(fout)
+    return !fout
+  }
+
+  const mailOpnieuw = async () => {
+    setSaving(true)
+    try { if (await stuurMail()) { toast.success('Toegangsmail verstuurd'); onDone() } } finally { setSaving(false) }
+  }
 
   const submit = async () => {
     if (!email.trim()) { setError('E-mail is verplicht'); return }
@@ -147,16 +163,10 @@ function UserDialog({
       const res = await fetch(url, { method: isEdit ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
 
-      // Optioneel: handmatige toegangsmail (geen automail).
-      if (!isEdit && sendMail) {
-        const loginLink = `${window.location.origin}/login`
-        const bodyText = `Beste ${name || email},\n\nJe hebt toegang gekregen tot het NextGenMedia klantenportaal van ${clientName}.\n\nLogin: ${email}\nTijdelijk wachtwoord: ${password}\n\nLog in via de knop hieronder en wijzig daarna je wachtwoord.\n\nMet vriendelijke groet,\nNextGenMedia`
-        await fetch('/api/admin/email/send', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ to_email: email, to_client_id: clientId, subject: 'Toegang tot NextGenMedia portaal', body: bodyText, cta_text: 'Inloggen', cta_link: loginLink, kind: 'generic' }),
-        }).catch(() => {})
-      }
-      toast.success(isEdit ? 'Opgeslagen' : 'Subaccount aangemaakt')
+      // Optioneel: handmatige toegangsmail (geen automail). Vertrekt ze niet, dan blijft het venster open.
+      if (!isEdit && sendMail && !(await stuurMail())) return
+      if (j.waarschuwing) toast.error(j.waarschuwing, { duration: 15000 })
+      else toast.success(isEdit ? 'Opgeslagen' : 'Subaccount aangemaakt')
       onDone()
     } catch (e) { setError(e instanceof Error ? e.message : 'Fout') } finally { setSaving(false) }
   }
@@ -168,8 +178,22 @@ function UserDialog({
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90dvh] overflow-y-auto">
         <div className="flex items-center justify-between p-5 border-b border-gray-100 sticky top-0 bg-white">
           <h3 className="font-semibold">{isEdit ? 'Gebruiker bewerken' : 'Nieuwe gebruiker'}</h3>
-          <button onClick={onClose} className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-gray-100"><X className="h-4 w-4" /></button>
+          <button onClick={mailFout ? onDone : onClose} className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-gray-100"><X className="h-4 w-4" /></button>
         </div>
+        {mailFout ? (
+        <div className="p-5 space-y-3">
+          <div className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">Het account is aangemaakt, maar de toegangsmail vertrok niet: {mailFout}</div>
+          <div className="text-sm space-y-1">
+            <div><span className="text-gray-500">Login:</span> <span className="font-medium break-all">{email.trim()}</span></div>
+            <div><span className="text-gray-500">Tijdelijk wachtwoord:</span> <span className="font-mono font-medium break-all">{password}</span></div>
+          </div>
+          <p className="text-xs text-gray-500">Het wachtwoord zie je enkel hier. Verstuur de mail opnieuw of geef de gegevens zelf door.</p>
+          <div className="flex gap-2 pt-1">
+            <button onClick={mailOpnieuw} disabled={saving} className="btn-primary flex-1 justify-center">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}Mail opnieuw versturen</button>
+            <button onClick={onDone} className="btn-secondary">Sluiten</button>
+          </div>
+        </div>
+        ) : (
         <div className="p-5 space-y-3">
           <div className="grid grid-cols-2 gap-2">
             <div><label className={lbl}>Naam</label><input className={inp} value={name} onChange={(e) => setName(e.target.value)} /></div>
@@ -183,6 +207,9 @@ function UserDialog({
             <label className={lbl}><KeyRound className="h-3 w-3 inline mr-1" />{isEdit ? 'Nieuw wachtwoord (optioneel)' : 'Wachtwoord *'}</label>
             <input type="text" className={inp} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={isEdit ? 'Laat leeg om niet te wijzigen' : 'Min. 8 tekens'} />
           </div>
+          {anderAdres && (
+            <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">Dit adres is ook de login. Geef je de login door aan iemand anders, stel dan ook een nieuw wachtwoord in: de vorige kent het oude nog.</div>
+          )}
 
           <div>
             <label className={lbl}>Preset</label>
@@ -230,6 +257,7 @@ function UserDialog({
             <button onClick={onClose} className="btn-secondary">Annuleer</button>
           </div>
         </div>
+        )}
       </div>
     </div>
   )

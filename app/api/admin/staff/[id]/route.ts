@@ -5,6 +5,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { sanitizeModules } from '@/lib/staff'
 import { loginOokVoor } from '@/lib/instellingen/medewerkers-server'
 import { stopSessiesVan } from '@/lib/remote/server'
+import { uitloggenNaNieuwAdres } from '@/lib/twofa/server'
 import { revalidatePath } from 'next/cache'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
@@ -99,6 +100,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       }
       throw new Error(error.message)
     }
+    const waarschuwing = patch.email && staff.auth_user_id && staff.auth_user_id !== actor.id ? await uitloggenNaNieuwAdres(staff.auth_user_id) : undefined
 
     // Wie Remote control niet meer mag, houdt ook geen lopende sessie op een laptop over.
     if (staff.auth_user_id && (patch.active === false || (Array.isArray(patch.permissions) && !patch.permissions.includes('remote')))) {
@@ -113,7 +115,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       metadata: { modules: Array.isArray(b.permissions) ? sanitizeModules(b.permissions) : undefined }, ip: meta.ip, userAgent: meta.userAgent,
     })
     try { revalidatePath('/admin/werknemers') } catch { }
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, waarschuwing })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
