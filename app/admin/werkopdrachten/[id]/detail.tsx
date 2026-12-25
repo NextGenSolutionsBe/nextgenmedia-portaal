@@ -101,7 +101,7 @@ export function Detail({ id, magAanpassen }: { id: string; magAanpassen: boolean
         <div className="space-y-5 min-w-0">
           <section className="card-base space-y-4">
             <h2 className="font-semibold">Briefing</h2>
-            <Briefing woId={id} json={wo.briefing_json} tekst={wo.briefing} mag={mag} onBewaar={(json) => void API.post({ actie: 'wijzig', id, briefing_json: json }).catch((e) => toast.error(e instanceof Error ? e.message : 'Bewaren mislukt'))} />
+            <Briefing woId={id} json={wo.briefing_json} tekst={wo.briefing} mag={mag} onBewaar={(json) => API.post({ actie: 'wijzig', id, briefing_json: json }).catch((e) => toast.error(e instanceof Error ? e.message : 'Bewaren mislukt'))} />
             <div className="grid gap-4 md:grid-cols-2">
               <TekstVeld label="Doel" hint="Waarom doen we dit, voor wie?" waarde={wo.doel} mag={mag} onBewaar={(v) => wijzig({ doel: v })} />
               <TekstVeld label="Wat leveren ze op?" hint="Bestanden, formaten, aantallen" waarde={wo.deliverables} mag={mag} onBewaar={(v) => wijzig({ deliverables: v })} />

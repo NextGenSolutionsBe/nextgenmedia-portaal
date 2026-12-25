@@ -25,6 +25,8 @@ type Admin = SupabaseClient
 const EERSTE_KEER_DAGEN = 14
 const MAX_UIDS = 400
 const MAX_AI = 8
+/** Grotere mails lezen we niet (bijlagen van vele MB). */
+const MAX_GROOTTE = 8_000_000
 const KOPPEN = ['list-unsubscribe', 'list-id', 'precedence', 'auto-submitted', 'x-autoreply', 'x-autorespond', 'x-auto-response-suppress']
 const LIJKT_MEETING = /uitnodiging|invitation|invite|meeting|vergadering|afspraak|teams|zoom|webinar|google meet|call|gesprek|overleg|bijgewerkt|updated|geannuleerd|cancel|verplaatst|accepted|aanvaard/i
 const ANTWOORD = /^(accepted|declined|tentative|geaccepteerd|aanvaard|geweigerd|voorlopig|accepté|refusé)\s*:/i
@@ -133,6 +135,8 @@ async function bewaar(admin: Admin, mb: string, mail: { message_id: string; van:
 async function scanMailbox(admin: Admin, mb: Mailbox, ctx: Context, tot: number, ai: { over: number }): Promise<Scan> {
   const uit: Scan = { mailbox: mb.gebruiker, gelezen: 0, voorstellen: 0, fout: null }
   const client = new ImapFlow({ host: mb.host, port: mb.poort, secure: mb.poort === 993, auth: { user: mb.gebruiker, pass: mb.wachtwoord }, logger: false, socketTimeout: 90_000 })
+  // Valt de verbinding weg, dan komt dat ook als afgewezen opdracht; zonder luisteraar zou een 'error' de hele functie laten crashen.
+  client.on('error', () => null)
   let uidValidity = 0
   let laatste: number | null = null
   try {
@@ -153,11 +157,11 @@ async function scanMailbox(admin: Admin, mb: Mailbox, ctx: Context, tot: number,
 
       // Eerst goedkoop: envelop, structuur en een paar koppen.
       const kandidaten: { uid: number; ics: boolean; message_id: string; van: string; vanNaam: string | null; onderwerp: string | null; ontvangen: string }[] = []
-      for await (const m of client.fetch(uids, { uid: true, envelope: true, bodyStructure: true, headers: KOPPEN }, { uid: true })) {
+      for await (const m of client.fetch(uids, { uid: true, envelope: true, bodyStructure: true, size: true, headers: KOPPEN }, { uid: true })) {
         uit.gelezen++
         const env = m.envelope
         const van = normEmail(env?.from?.[0]?.address)
-        if (!env || !van) continue
+        if (!env || !van || (m.size ?? 0) > MAX_GROOTTE) continue
         const onderwerp = env.subject ? String(env.subject).slice(0, 300) : null
         if (onderwerp && ANTWOORD.test(onderwerp)) continue // "Accepted: …" is een antwoord, geen uitnodiging
         const ics = heeftAgendabestand(m.bodyStructure as Deel | undefined)
@@ -182,8 +186,12 @@ async function scanMailbox(admin: Admin, mb: Mailbox, ctx: Context, tot: number,
         if (Date.now() > tot) { klaar = false; break }
         const k = perUid.get(uid)
         if (k && !bekend.has(k.message_id)) {
-          const msg = await client.fetchOne(String(uid), { source: true }, { uid: true }).catch(() => null)
-          if (msg && msg.source && msg.source.length <= 8_000_000) {
+          let msg: Awaited<ReturnType<typeof client.fetchOne>> | null = null
+          try { msg = await client.fetchOne(String(uid), { source: true }, { uid: true }) } catch (e) {
+            // Verbinding weg: de bladwijzer blijft vóór deze mail, de volgende ronde leest ze opnieuw.
+            if (!client.usable) { uit.fout = veiligeFout(e, mb); klaar = false; break }
+          }
+          if (msg && msg.source && msg.source.length <= MAX_GROOTTE) {
             const p = await simpleParser(msg.source, { skipImageLinks: true, skipTextToHtml: true }).catch(() => null)
             if (p) {
               const tekst = p.text ?? (typeof p.html === 'string' ? p.html.replace(/<[^>]+>/g, ' ') : '')
@@ -235,7 +243,8 @@ async function scanMailbox(admin: Admin, mb: Mailbox, ctx: Context, tot: number,
     uit.fout = veiligeFout(e, mb)
   } finally {
     await client.logout().catch(() => client.close())
-    await admin.from('ag_mail_scan').upsert({ mailbox: mb.gebruiker, uidvalidity: uidValidity || null, laatste_uid: laatste, laatst_gelezen_op: new Date().toISOString(), fout: uit.fout }, { onConflict: 'mailbox' }).then(() => null, () => null)
+    // Geraakten we niet in de mailbox (aanmelden mislukt), dan blijft de bladwijzer staan.
+    await admin.from('ag_mail_scan').upsert({ mailbox: mb.gebruiker, ...(uidValidity ? { uidvalidity: uidValidity, laatste_uid: laatste } : {}), laatst_gelezen_op: new Date().toISOString(), fout: uit.fout }, { onConflict: 'mailbox' }).then(() => null, () => null)
   }
   return uit
 }

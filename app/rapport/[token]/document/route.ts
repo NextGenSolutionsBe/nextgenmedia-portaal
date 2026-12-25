@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { BEDRIJF } from '@/lib/offerte-afzender'
+import { contentDisposition } from '@/lib/contract-archief-model'
 import { maakRapportPdf } from '@/lib/ngs/rapport-pdf'
 import { rapportVanToken, akkoordVoorPdf } from '@/lib/ngs/rapport-link-server'
 
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest, { params }: { params: { token: strin
     const naam = `Auditrapport ${r.rapport.bedrijf}`.replace(/[^\p{L}\p{N} _-]/gu, '').slice(0, 80)
     const download = req.nextUrl.searchParams.get('download') === '1'
     return new NextResponse(Buffer.from(bytes), {
-      headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${naam}.pdf"`, 'Cache-Control': 'private, no-store' },
+      headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': contentDisposition(`${naam}.pdf`, download ? 'attachment' : 'inline'), 'Cache-Control': 'private, no-store' },
     })
   } catch {
     return new NextResponse('Fout', { status: 500 })

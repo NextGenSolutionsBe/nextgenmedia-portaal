@@ -55,8 +55,10 @@ export async function laadOpvolgingen(admin: Admin, opts: { opdrachtId?: string;
 
   // Tegelijk met de rest: de drempel voor "Klant wacht op ons" (Instellingen → Werking).
   const werkingP = veilig<{ value: unknown }>(admin.from('app_settings').select('value').eq('key', 'werking'))
+  // Mails: de nieuwste eerst. De databank geeft er hoogstens 1000, en de laatste mail beslist wie er wacht
+  // (per project worden ze onderaan weer op tijd gezet).
   const [mails, offertes, contracten, meetings, afspraken, agenda, klaar] = await Promise.all([
-    veilig(admin.from('mail_berichten').select('id, message_id, richting, onderwerp, verzonden_op, client_id, opdracht_id, fragment, ai_soort, ai_samenvatting').or(of(inOf('opdracht_id', ids), inOf('client_id', clientIds))).gte('verzonden_op', sinds).order('verzonden_op').limit(5000)),
+    veilig(admin.from('mail_berichten').select('id, message_id, richting, onderwerp, verzonden_op, client_id, opdracht_id, fragment, ai_soort, ai_samenvatting').or(of(inOf('opdracht_id', ids), inOf('client_id', clientIds))).gte('verzonden_op', sinds).order('verzonden_op', { ascending: false }).limit(1000)),
     veilig(admin.from('offertes').select('id, titel, client_id, opdracht_id, verstuurd_op').not('verstuurd_op', 'is', null).or(of(inOf('opdracht_id', ids), inOf('client_id', clientIds))).gte('verstuurd_op', sinds).limit(2000)),
     contractIds.length ? veilig(admin.from('contracts').select('id, title, sent_at').in('id', contractIds).not('sent_at', 'is', null)) : Promise.resolve([]),
     veilig(admin.from('klant_meetings').select('id, titel, ends_at, client_id, project_id, lead_id, status').eq('status', 'ingepland').lt('ends_at', nu.toISOString()).gte('ends_at', sinds).or(of(inOf('project_id', ids), inOf('client_id', clientIds), inOf('lead_id', leadIds))).limit(2000)),

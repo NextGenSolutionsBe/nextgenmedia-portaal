@@ -439,7 +439,7 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
         <span className="block text-xs font-medium text-gray-600 mb-1">Briefing</span>
         <div className="rounded-xl border border-gray-200 px-3 py-2">
           <Briefing woId={`project-${k.id}`} json={d.briefing_json ?? null} tekst={d.briefing ?? null} mag
-            onBewaar={(json, tekst) => { void post({ actie: 'briefing', id, json, tekst }).catch((e) => toast.error(e instanceof Error ? e.message : 'Bewaren mislukt')) }} />
+            onBewaar={(json, tekst) => post({ actie: 'briefing', id, json, tekst }).catch((e) => toast.error(e instanceof Error ? e.message : 'Bewaren mislukt'))} />
         </div>
       </div>
       <WerkBijlagen bijlagen={d.bijlagen ?? []} post={(b) => post({ ...b, id })} open={(bid) => `/api/admin/projecten?bijlage=${bid}`} onVernieuw={laad} />

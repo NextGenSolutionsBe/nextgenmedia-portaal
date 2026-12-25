@@ -12,9 +12,11 @@ import { Gezicht, datumKort, vandaagIso, type Api, type Fase, type Mens, type Ta
  * medewerker verplaatst zijn eigen taken (of taken zonder eigenaar) zodra hij
  * de opdracht accepteerde. De server controleert dat nog eens.
  */
-export function TakenBord({ woId, api, taken, fases, mensen, team, ikId, nakijken, magWerken, onVeranderd }: {
+export function TakenBord({ woId, api, taken, fases, mensen, team, ikId, nakijken, magWerken, magWijzigen = true, onVeranderd }: {
   woId: string; api: Api; taken: Taak[]; fases: Fase[]; mensen: Mens[]
   team: boolean; ikId?: string; nakijken: boolean; magWerken: boolean
+  /** Medewerker: mag hij de tekst van een taak aanpassen (geaccepteerd en niet afgesloten)? */
+  magWijzigen?: boolean
   onVeranderd: () => void
 }) {
   const [fase, setFase] = useState<string>('')
@@ -99,15 +101,15 @@ export function TakenBord({ woId, api, taken, fases, mensen, team, ikId, nakijke
       </div>
 
       {(nieuw || open) && (
-        <TaakVenster woId={woId} api={api} taak={open} fases={fases} mensen={mensen} team={team} ikId={ikId}
+        <TaakVenster woId={woId} api={api} taak={open} fases={fases} mensen={mensen} team={team} ikId={ikId} magWijzigen={magWijzigen}
           onDicht={() => { setNieuw(false); setOpen(null) }} onBewaard={() => { setNieuw(false); setOpen(null); onVeranderd() }} />
       )}
     </div>
   )
 }
 
-function TaakVenster({ woId, api, taak, fases, mensen, team, ikId, onDicht, onBewaard }: {
-  woId: string; api: Api; taak: Taak | null; fases: Fase[]; mensen: Mens[]; team: boolean; ikId?: string
+function TaakVenster({ woId, api, taak, fases, mensen, team, ikId, magWijzigen, onDicht, onBewaard }: {
+  woId: string; api: Api; taak: Taak | null; fases: Fase[]; mensen: Mens[]; team: boolean; ikId?: string; magWijzigen: boolean
   onDicht: () => void; onBewaard: () => void
 }) {
   const [titel, setTitel] = useState(taak?.titel ?? '')
@@ -117,7 +119,7 @@ function TaakVenster({ woId, api, taak, fases, mensen, team, ikId, onDicht, onBe
   const [faseId, setFaseId] = useState(taak?.fase_id ?? '')
   const [schatting, setSchatting] = useState(taak?.geschatte_min ? String(taak.geschatte_min) : '')
   const [bezig, setBezig] = useState(false)
-  const magAanpassen = team || !taak || !taak.personeel_id || taak.personeel_id === ikId
+  const magAanpassen = team || !taak || (magWijzigen && (!taak.personeel_id || taak.personeel_id === ikId))
 
   const bewaar = async () => {
     setBezig(true)
